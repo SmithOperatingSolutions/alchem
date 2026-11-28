@@ -178,7 +178,9 @@ ip_arena_error:
  syscall
 # inspect (RDX 4): the value in RDI as text in source form, by the description
 # of its type at RSI. A description is a node: its length (16 bits), a tag
-# and what the tag needs:
+# and what the tag needs. The length counts the whole node; a node of more
+# than 65535 bytes has zero there and its length in 32 bits behind the tag,
+# before what the tag needs (ins_next):
 #   0 integer, 2 string, 3 boolean, 10 function, 22 atom, 23 range: nothing;
 #   24 float: the address of the float runtime's table entry (32 bits);
 #   4 option, 7 list, 25 set: the node of the element;
@@ -189,15 +191,14 @@ ip_arena_error:
 #   13 struct: the length of its name and the name, the field count, then per
 #      field the length of its name, the name and its node;
 #   14 sum type: the length of its name and the name, the variant count, then
-#      per variant its length (16 bits), the length of its name, the name, the
-#      field count and a node per field;
+#      per variant its length (16 bits, or zero and 32 bits), the length of
+#      its name, the name, the field count and a node per field;
 #   20 a node met before, by its offset from the first node (a type that
-#      refers to itself).
+#      refers to itself): 16 bits, or 32 bits in a node of 7 bytes.
 #   34 an option, as 4 (JSON.decode_as tells the two apart);
 #   35 five bytes of zero and the address (64 bits) of the first node of
 #      another description, which a 20 inside it counts from: the type a
 #      type variable stands for;
-#   36 one node, for inspect alone (the JSON library has no form for it).
 #   29 a regular expression: nothing;
 #   30 Date, 31 Time, 32 NaiveDateTime, 33 DateTime of the library: nothing.
 # The text is written at the arena's cursor, R12, behind a length filled in
@@ -243,6 +244,10 @@ ins:
  cmp eax,20
  jne 1f
  movzx eax,word ptr [rsi+3]
+ cmp byte ptr [rsi],7
+ jne 2f
+ mov eax,[rsi+3]
+2:
  lea rsi,[rbx+rax]
  jmp ins
 1:
@@ -255,16 +260,16 @@ ins:
  pop rbx
  ret
 1:
- cmp eax,36
- jne 1f
- add rsi,3
- jmp ins
-1:
  cmp eax,34
  jne 1f
  mov eax,4
 1:
  lea rdx,[rsi+3]
+ movzx ecx,word ptr [rsi]
+ test ecx,ecx
+ jnz 1f
+ lea rdx,[rsi+7]
+1:
  cmp eax,30
  jb ins_plain
  cmp eax,33
@@ -434,8 +439,7 @@ ins_result:
  call ins_text
  pop rsi
  pop rdi
- movzx eax,word ptr [rsi]
- add rsi,rax
+ call ins_next
 2:
  mov rdi,[rdi+8]
  call ins
@@ -468,8 +472,8 @@ ins_step:
  cmp qword ptr [rsp],0
  je 2f
  mov rsi,[rsp+8]
- movzx eax,word ptr [rsi]
- add [rsp+8],rax
+ call ins_next
+ mov [rsp+8],rsi
 2:
  lea rsi,[rip+ins_comma]
  mov ecx,2
@@ -734,10 +738,6 @@ ins_list:
  push rbx
  mov rsi,[rsi+8]
  mov rbx,rsi
- cmp byte ptr [rsi+2],36
- jne 3f
- add rsi,3
-3:
  call ins_items
  pop rbx
  jmp 8f
@@ -749,20 +749,26 @@ ins_list:
 ins_items:
  cmp byte ptr [rsi+2],5
  jne 5f
- cmp byte ptr [rsi+3],2
+ lea rdx,[rsi+3]
+ movzx eax,word ptr [rsi]
+ test eax,eax
+ jnz 3f
+ lea rdx,[rsi+7]
+3:
+ cmp byte ptr [rdx],2
  jne 5f
- cmp byte ptr [rsi+6],22
+ cmp byte ptr [rdx+3],22
  je 3f
- cmp byte ptr [rsi+6],35
+ cmp byte ptr [rdx+3],35
  jne 5f
- mov rax,[rsi+12]
+ mov rax,[rdx+9]
  cmp byte ptr [rax+2],22
  jne 5f
 3:
  test rcx,rcx
  jz 5f
- movzx eax,word ptr [rsi+4]
- lea rsi,[rsi+rax+4]
+ movzx eax,word ptr [rdx+1]
+ lea rsi,[rdx+rax+1]
  push rdi
  push rcx
  push rsi
@@ -878,8 +884,7 @@ ins_tree:
  mov rdi,[rsp+24]
  mov rdi,[rdi+8]
  mov rsi,[rsp+8]
- movzx eax,word ptr [rsi]
- add rsi,rax
+ call ins_next
  call ins
 3:
  add qword ptr [rsp+24],16
@@ -907,7 +912,10 @@ ins_tree:
  add rsp,32
  ret
 ins_struct:
-# A name that starts with # is the whole text: #fileHandle<>.
+# A name that starts with # is the whole text: #fileHandle<>. (Behind a
+# length of 255 stand 32 bits and no name yet.)
+ cmp byte ptr [rdx],255
+ je 0f
  cmp byte ptr [rdx+1],35
  jne 0f
  mov rsi,rdx
@@ -946,8 +954,8 @@ ins_struct:
  mov rsi,[rsp]
  call ins
  mov rsi,[rsp]
- movzx eax,word ptr [rsi]
- add [rsp],rax
+ call ins_next
+ mov [rsp],rsi
  add qword ptr [rsp+16],8
  dec qword ptr [rsp+8]
  jz 8f
@@ -988,14 +996,22 @@ ins_absent:
  mov rdi,[rsp+8]
  mov rcx,[rdi+8]
 1:
+ movzx eax,word ptr [rsi]
  test rcx,rcx
  jz 2f
- movzx eax,word ptr [rsi]
+ test eax,eax
+ jnz 4f
+ mov eax,[rsi+2]
+4:
  add rsi,rax
  dec rcx
  jmp 1b
 2:
  add rsi,2
+ test eax,eax
+ jnz 4f
+ add rsi,4
+4:
  call ins_count
  call ins_text
  pop rdx
@@ -1016,6 +1032,15 @@ ins_absent:
  call ins_seq
  jmp ins_close
 9:
+ ret
+# RSI past the node it is at. RAX is used.
+ins_next:
+ movzx eax,word ptr [rsi]
+ test eax,eax
+ jnz 1f
+ mov eax,[rsi+3]
+1:
+ add rsi,rax
  ret
 # A count or the length of a name at RSI, into ECX: one byte, or the byte
 # 255 and 32 bits. RSI moves past it.

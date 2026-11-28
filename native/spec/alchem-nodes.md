@@ -106,7 +106,14 @@ the type into the code and stores its address at R14-72
 `ac_typed` in the one line of `native-prelude.alc` that places a library
 call): a count, and per type the pinned text and a node per part of the type
 (the tags are listed at the top of `native-nodes.alc`; a type that holds
-itself points back at its own node). `Node._e` and `Node._d` walk a value by
+itself points back at its own node). Lengths are two bytes and a count one,
+and what those do not hold is written as in a description for `inspect`:
+a count from 255 on as the byte 255 and four bytes, a node or a variant of
+more than 65535 bytes with zero as its length and four bytes, the offset
+of a node 20 past 60000 in four bytes, and a form of more than 65535 bytes
+behind zero and four bytes (`Node._cnt`, `_nx`, `_vx`, `_back`, `_forms`;
+`Process._f0`). A type of more than 250 parts had no form before, and one
+whose text is longer than 65535 bytes has none. `Node._e` and `Node._d` walk a value by
 its node. A function written without parameters (`Stream.publish(:n, fn ->
 ... end)`) is compiled for its own type first, since the callee gives it
 none. The codecs of `Node.serve` and `Node.call` (the argument with the

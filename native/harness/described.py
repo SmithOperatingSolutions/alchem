@@ -7,6 +7,8 @@ import subprocess
 import sys
 import tempfile
 
+import long_types
+
 ROOT=Path(__file__).resolve().parents[1]
 spec=importlib.util.spec_from_file_location('alchem_bundle',ROOT/'scripts/bundle-alchem.py')
 bundler=importlib.util.module_from_spec(spec);spec.loader.exec_module(bundler)
@@ -2003,7 +2005,8 @@ def verify(compiler):
             out.unlink(missing_ok=True);out.write_bytes(result.stdout);out.chmod(0o700)
             run=subprocess.run([str(out)],capture_output=True,env={'PATH':''},cwd=home,timeout=120)
             assert (run.returncode,re.sub(rb'\(\d+\.\dms\)',b'(Xms)',run.stdout),run.stderr)==(status,stdout,stderr),(entry,run)
-    print(f'PASS described: {len(RUNS)} programs and {len(TESTS)} test files run as the pinned compiler runs them, {len(REJECTS)} rejected; inspect, JSON.encode and JSON.decode_as through type variables, generic structs, generic callers, fns, references, the types a read variable may not take, assertions in functions')
+    long=long_types.verify(compiler)
+    print(f'PASS described: {len(RUNS)} programs and {len(TESTS)} test files run as the pinned compiler runs them, {len(REJECTS)} rejected; inspect, JSON.encode and JSON.decode_as through type variables, generic structs, generic callers, fns, references, the types a read variable may not take, assertions in functions; {long} programs of types of 254 to 5,000 parts, with descriptions on both sides of 64 KiB (long_types.py)')
 
 
 if __name__=='__main__':verify(Path(sys.argv[1]).resolve())

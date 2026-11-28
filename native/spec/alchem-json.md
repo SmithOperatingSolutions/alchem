@@ -106,14 +106,23 @@ run time (`native-described.alc`):
 - A struct field whose declared type is a type variable may not be missing
   from the object even when the variable stands for an option: such a
   field is node 35 inside a generic function and node 34 in a description
-  without variables, and twins are made as for `decode_as`, with node 34
-  and with counts and the lengths of names in one byte, as the JSON
-  library reads them. A type that needs more (a tuple, a struct or a sum
-  type of 255 parts or more, a name of 255 bytes or more) has no such
-  description: its twin is the one `inspect` takes, inside node 36, which
-  `inspect` looks through and by which `encode` and `decode_as` give
-  `a type of 255 or more parts cannot be written as JSON` (`read from
-  JSON`) when the program runs.
+  without variables, and twins are made as for `decode_as`, with node 34.
+- The library reads a description as `inspect` does, whatever its size
+  (`JSON.nx`, `at`, `cnt`, `cx`, `vx`, `vn`, `back`; each length byte by
+  byte): a count or the length of a name is one byte, or the byte 255 and
+  four bytes; a node of more than 65535 bytes has zero as its two bytes of
+  length and four bytes of length behind its tag; a variant of more than
+  65535 bytes has zero and four bytes; node 20 holds its offset in two
+  bytes, or in four in a node of 7 bytes. A description that needs none of
+  these is byte for byte what it was when there was nothing else, and a
+  type of 255 parts or more, which had no description for JSON then (it
+  was refused where it was compiled, or, as the twin of a type variable,
+  when the program ran: node 36, which is gone), is written and read as
+  any other. `harness/long_types.py` has structs, tuples and sum types of
+  254 to 5,000 parts and descriptions on both sides of 64 KiB.
+- `decode_as` of a struct or a map reads the object's members from one
+  leaf (`Sys.flat`): an object of more than 64 members is a tree of
+  leaves, and reading it as one ended the program with `integer overflow`.
 
 Which functions are described is settled before code is kept
 (`jd_settle`, only when a function of the program mentions `inspect`,
@@ -177,7 +186,7 @@ empty text Go's `Indent` leaves.
 
 ## The library file
 
-`library/JSON.alc` has an entry for every function (138), each with the
+`library/JSON.alc` has an entry for every function (147), each with the
 functions it needs (`scripts/check-library-needs.py` finds none missing),
 so a program gets what it calls and what that calls: one that only decodes
 gets the reader of text and nothing of the writer or of `decode_as`.
@@ -196,8 +205,11 @@ gets the reader of text and nothing of the writer or of `decode_as`.
   follows any chain. What is being asked is kept in the 12 bytes the
   record of zeros behind the table has before its flags.
 - A function with more than 65,000 type variables gets no description of
-  one past that: a description names a type it has seen by a 16-bit
-  number (`ni_seen`), and a type variable's twin by such a number too.
+  one past that: node 35 names a type variable's twin by a 16-bit number
+  until the address takes its place (`jd_hole`, `jd_seed`).
+- A description of 16 MiB or more is not made (the type is one `inspect`
+  and JSON do not take): the offsets in it are worked out in 24 bits
+  (`jd_fixed`).
 - A generic function that calls itself with a larger type (`pong([x], n)`)
   is compiled and runs; the pinned compiler's Go build stops with
   `instantiation cycle`. That holds for any such function, with or without

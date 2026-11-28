@@ -30,19 +30,21 @@ defmodule NativeDescribed do
   def jd_on(table: bytes, id: integer): integer do
     if jd_byte(table,id) >= 128 do 1 else 0 end
   end
-  # Where a node's own bytes start: behind its length and its tag. The one
-  # place here that says how long a node's length is (jd_holes reads it
-  # with nc_read as jn_keyed does).
+  # Where the bytes of node 35 start: behind its length and its tag. (A
+  # node of more than 65535 bytes has them further on: ni_inside.)
   def jd_head(): integer do 3 end
   # Where node 35 has its address: 8 bytes from its start, behind zeros, so
   # that the word a walker reads a node's length from is never negative
   # (the JSON library takes the length as that word's remainder).
   def jd_at(): integer do 8 end
-  # names (length and name each) as their twins.
+  # names (length and name each) as their twins. A name of 255 bytes has
+  # none: the twin's name is a byte longer, and a byte holds its length.
+  # Such a variable is not described, so a function that needs its
+  # description is refused.
   def jd_twins(names: bytes, offset: integer): bytes do
     size = Enum.at(names,offset,0)
     if offset >= Enum.count(names) do b[] else
-      nc_join(b[size+1],nc_slice(names,offset+1,offset+1+size),Enum.concat(b[127],jd_twins(names,offset+1+size)))
+      Enum.concat(if size > 254 do b[] else nc_join(b[size+1],nc_slice(names,offset+1,offset+1+size),b[127]) end,jd_twins(names,offset+1+size))
     end
   end
   # The hidden arguments of function target: its type variables, and for a
@@ -59,7 +61,7 @@ defmodule NativeDescribed do
   def jd_seed_from(vars: bytes, offset: integer, index: integer): bytes do
     size = Enum.at(vars,offset,0)
     if offset >= Enum.count(vars) do b[] else if index > 65000 do b[] else
-      Enum.concat(if Enum.at(vars,offset+size,0) != 127 do b[] else nc_join(b[size+1,16,size-1],nc_slice(vars,offset+1,offset+size),nc_u16(index)) end,jd_seed_from(vars,offset+5+size,index+1))
+      Enum.concat(if Enum.at(vars,offset+size,0) != 127 do b[] else nc_join(Enum.concat(nc_u16(size+1),b[16,size-1]),nc_slice(vars,offset+1,offset+size),nc_u32(index)) end,jd_seed_from(vars,offset+5+size,index+1))
     end end
   end
   # The slot of entry index of vars.
@@ -72,7 +74,7 @@ defmodule NativeDescribed do
   def jd_all(names: bytes, offset: integer): bytes do
     size = Enum.at(names,offset,0)
     if offset >= Enum.count(names) do b[] else
-      nc_join(b[size+2,16,size],nc_slice(names,offset+1,offset+1+size),Enum.concat(b[0,0],jd_all(names,offset+1+size)))
+      nc_join(Enum.concat(nc_u16(size+2),b[16,size]),nc_slice(names,offset+1,offset+1+size),Enum.concat(b[0,0,0,0],jd_all(names,offset+1+size)))
     end
   end
   # The node of a type variable: 35 and the number of its twin's entry in
@@ -91,24 +93,83 @@ defmodule NativeDescribed do
   end
   # Where the nodes 35 of the description at offset stand, 3 bytes each.
   def jd_holes(node: bytes, offset: integer): bytes do
+    jd_spots(node,offset,b[35,1])
+  end
+  # The walk over a description that finds its nodes 35 or 20. about: the
+  # tag looked for, 1 for a description as inspect reads it or 0 for the
+  # form of a type on the wire (native-nodes.alc: no names, and tag 30
+  # holds a node), then where each long node and long variant around
+  # offset would start if no node around it were long, 3 bytes each.
+  # For 35 the result is where each stands. For 20 it is, per node whose
+  # offset is not what it has to be, where the node stands and the offset
+  # it needs (32 bits): an offset was worked out as if no node were long,
+  # and whatever lies inside a long one stands 4 bytes further on than
+  # that.
+  def jd_spots(node: bytes, offset: integer, about: bytes): bytes do
     tag = Enum.at(node,offset+2,0)
-    stop = offset+nc_read(node,offset)
-    inside = offset+jd_head()
-    if tag == 35 do nc_u24(offset) else if (tag-4)*(tag-7)*(tag-25)*(tag-34)*(tag-36) == 0 do jd_holes(node,inside) else
-      if (tag-6)*(tag-8) == 0 do jd_run(node,inside,stop) else if tag == 5 do jd_run(node,jd_counted(node,inside),stop) else
-        if tag == 13 do jd_fields(node,jd_counted(node,jd_named(node,inside)),stop) else if tag == 14 do jd_variants(node,jd_counted(node,jd_named(node,inside)),stop) else b[] end end
+    named = Enum.at(about,1,0)
+    stop = ni_after(node,offset)
+    inside = ni_inside(node,offset)
+    inner = if inside == offset+3 do about else Enum.concat(about,nc_u24(offset-jd_longs(about)*4)) end
+    if tag == Enum.at(about,0,0) do jd_spot(node,offset,about) else if (tag-20)*(tag-35) == 0 do b[] else if (tag-4)*(tag-7)*(tag-25)*(tag-34)*(tag-30+named*64) == 0 do jd_spots(node,inside,inner) else
+      if (tag-6)*(tag-8) == 0 do jd_run(node,inside,stop,inner) else if tag == 5 do jd_run(node,jd_counted(node,inside),stop,inner) else
+        if tag == 13 do if named == 1 do jd_fields(node,jd_counted(node,jd_named(node,inside)),stop,inner) else jd_run(node,jd_counted(node,inside),stop,inner) end else
+          if tag == 14 do jd_variants(node,jd_counted(node,if named == 1 do jd_named(node,inside) else inside end),stop,inner) else b[] end
+        end
       end end
-    end end
+    end end end
   end
-  def jd_run(node: bytes, offset: integer, stop: integer): bytes do
-    if offset >= stop do b[] else Enum.concat(jd_holes(node,offset),jd_run(node,offset+nc_read(node,offset),stop)) end
+  # How many long nodes and long variants about lists.
+  def jd_longs(about: bytes): integer do nc_units(Enum.count(about)-2,3) end
+  # How many of those from index on would start before offset back.
+  def jd_before(about: bytes, back: integer, index: integer): integer do
+    if index >= jd_longs(about) do 0 else (if nc_cursor(about,2+index*3) < back do 1 else 0 end)+jd_before(about,back,index+1) end
   end
-  def jd_fields(node: bytes, offset: integer, stop: integer): bytes do
+  def jd_spot(node: bytes, offset: integer, about: bytes): bytes do
+    back = if Enum.at(node,offset,0) == 5 do nc_read(node,offset+3) else nc_long(node,offset+3) end
+    more = if Enum.at(about,0,0) == 35 do 0 else jd_before(about,back,0)*4 end
+    if Enum.at(about,0,0) == 35 do nc_u24(offset) else if more == 0 do b[] else Enum.concat(nc_u24(offset),nc_u32(back+more)) end end
+  end
+  def jd_run(node: bytes, offset: integer, stop: integer, about: bytes): bytes do
+    if offset >= stop do b[] else Enum.concat(jd_spots(node,offset,about),jd_run(node,ni_after(node,offset),stop,about)) end
+  end
+  def jd_fields(node: bytes, offset: integer, stop: integer, about: bytes): bytes do
     start = jd_named(node,offset)
-    if offset >= stop do b[] else Enum.concat(jd_holes(node,start),jd_fields(node,start+nc_read(node,start),stop)) end
+    if offset >= stop do b[] else Enum.concat(jd_spots(node,start,about),jd_fields(node,ni_after(node,start),stop,about)) end
   end
-  def jd_variants(node: bytes, offset: integer, stop: integer): bytes do
-    if offset >= stop do b[] else Enum.concat(jd_run(node,jd_counted(node,jd_named(node,offset+2)),offset+nc_read(node,offset)),jd_variants(node,offset+nc_read(node,offset),stop)) end
+  def jd_variants(node: bytes, offset: integer, stop: integer, about: bytes): bytes do
+    named = Enum.at(about,1,0)
+    after = ni_variant_after(node,offset)
+    inside = ni_variant_inside(node,offset)
+    inner = if inside == offset+2 do about else Enum.concat(about,nc_u24(offset-jd_longs(about)*4)) end
+    if offset >= stop do b[] else Enum.concat(jd_run(node,jd_counted(node,if named == 1 do jd_named(node,inside) else inside end),after,inner),jd_variants(node,after,stop,about)) end
+  end
+  # A description as it was made, with the offsets of its nodes 20 put
+  # right (jd_spots); b[] for one of 16 MiB or more, whose offsets do not
+  # fit the 24 bits they are worked out in, and for one whose offset in 16
+  # bits would no longer fit them. One below 64 KiB holds no long node and
+  # is as it was made.
+  def jd_fixed(node: bytes, named: integer): bytes do
+    spots = if Enum.count(node) < 65536 do b[] else if Enum.count(node) > 16000000 do b[] else jd_spots(node,0,b[20,named]) end end
+    fixed = if Enum.count(spots) == 0 do node else jd_fix(node,spots,nc_join(nc_u24(0),nc_u24(nc_units(Enum.count(spots),7)),nc_u32(0)),Enum.count(node)) end
+    if Enum.count(node) > 16000000 do b[] else if Enum.count(fixed) != Enum.count(node) do b[] else fixed end end
+  end
+  # The bytes of node up to stop with the offsets spots lists written in.
+  # place: the first spot, the one behind the last, and where the bytes
+  # start. An offset that 16 bits do not hold leaves its node out, which
+  # jd_fixed sees by the length.
+  def jd_fix(node: bytes, spots: bytes, place: bytes, stop: integer): bytes do
+    first = nc_cursor(place,0)
+    last = nc_cursor(place,3)
+    middle = first+nc_half(last-first)
+    at = nc_cursor(spots,first*7)
+    value = nc_long(spots,first*7+3)
+    cut = nc_cursor(spots,middle*7)
+    if last-first == 1 do
+      nc_join(nc_slice(node,nc_long(place,6),at+3),if Enum.at(node,at,0) == 5 do if value > 65535 do b[] else nc_u16(value) end else nc_u32(value) end,nc_slice(node,at+nc_read(node,at),stop))
+    else
+      Enum.concat(jd_fix(node,spots,nc_join(nc_u24(first),nc_u24(middle),nc_slice(place,6,10)),cut),jd_fix(node,spots,nc_join(nc_u24(middle),nc_u24(last),nc_u32(cut)),stop))
+    end
   end
   # The code that leaves the address of the description node in RAX. One
   # without type variables stands behind the code; a type variable alone is
@@ -140,18 +201,13 @@ defmodule NativeDescribed do
   end
   # The twin a call passes for a type variable that stands for kind. It is
   # made as for JSON.decode_as (an option that a type variable of a struct
-  # stands for is node 34; counts and the lengths of names are one byte),
-  # since the callee may read by it. A type the JSON library has no
-  # description for (a count of 255 or more) is described as for inspect,
-  # inside node 36: inspect looks through it and the JSON library does not.
+  # stands for is node 34), since the callee may read by it.
   # b[] when the type mentions a variable of the caller that has no twin:
   # the caller needs descriptions too. A type that has no description
   # otherwise is passed as a function is, which inspect shows without
   # looking at it.
   def jd_twin(source: bytes, table: bytes, kind: bytes, vars: bytes): bytes do
-    narrow = ni_describe(source,table,kind,0,Enum.concat(b[1,255,0,0],jd_seed(vars,0)))
-    wide = if Enum.count(narrow) > 0 do b[] else ni_describe(source,table,kind,jd_head(),jd_seed(vars,0)) end
-    code = jd_placed(if Enum.count(narrow) > 0 do narrow else if Enum.count(wide) == 0 do b[] else ni_node(36,wide) end end,vars)
+    code = jd_placed(ni_describe(source,table,kind,0,Enum.concat(b[1,0,255,0,0,0,0],jd_seed(vars,0))),vars)
     if Enum.count(code) > 0 do code else
       if Enum.count(ni_describe(source,table,kind,0,jd_all(nu_names(kind,0,b[]),0))) > 0 do b[] else jn_node(ni_node(10,b[])) end
     end
@@ -200,7 +256,7 @@ defmodule NativeDescribed do
     scope = nf_capture_env(source,env,nf_unnamed(nc_u24(nc_cursor(env,0)),words,0),captures,0)
     target = if op != 3 do nt_item(words,0) else if nt_tag(wanted) != 6 do b[] else if nt_tag(nt_child(wanted,1)) != 2 do b[] else nt_child(wanted,0) end end end
     fits = if nc_pos(form) < 0 do 0 else if nc_tag(form) != count do 0 else if Enum.count(scope) == 0 do 0 else if nu_holes(target,0) == 1 do 0 else if op == 3 do if count != 1 do 0 else nq_comparable(source,table,target,b[])*(1-jd_poisoned(source,table,target)) end else if count == 1 do 1 else if op == 1 do if count == 2 do 1 else 0 end else 0 end end end end end end end
-    described = if fits == 0 do b[] else ni_describe(source,table,target,0,Enum.concat(if op == 3 do b[1,255,0,0] else b[1,254,0,0] end,jd_seed(nu_vars(scope,3),0))) end
+    described = if fits == 0 do b[] else ni_describe(source,table,target,0,Enum.concat(if op == 3 do b[1,0,255,0,0,0,0] else b[1,0,254,0,0,0,0] end,jd_seed(nu_vars(scope,3),0))) end
     node = if op != 3 do described else if Enum.count(described) == 0 do b[] else if jn_keyed(described,0) == 1 do b[] else described end end end
     value = if Enum.count(node) == 0 do b[] else jd_json_call(source,pos,scope,table,nc_join(b[Enum.at(plan,0,0),op,count],nt_cell(wanted),Enum.concat(nt_cell(words),node))) end
     kind = nt_function(Enum.concat(words,nt_cell(nc_kind(value))),count)
@@ -387,7 +443,7 @@ defmodule NativeDescribed do
   # or handle in it and no map whose keys are tuples; a type variable counts
   # as readable, since whoever chooses its type answers for it.
   def jd_readable(source: bytes, table: bytes, kind: bytes): integer do
-    node = if nq_comparable(source,table,kind,b[]) == 0 do b[] else ni_describe(source,table,kind,0,Enum.concat(b[1,255,0,0],jd_all(nu_names(kind,0,b[]),0))) end
+    node = if nq_comparable(source,table,kind,b[]) == 0 do b[] else ni_describe(source,table,kind,0,Enum.concat(b[1,0,255,0,0,0,0],jd_all(nu_names(kind,0,b[]),0))) end
     if Enum.count(node) == 0 do 0 else 1-jn_keyed(node,0) end
   end
   # 1 when a call of function target with the types subst gives its

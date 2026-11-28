@@ -27,6 +27,8 @@ import subprocess
 import sys
 import tempfile
 
+import long_types
+
 ROOT=Path(__file__).resolve().parents[1]
 
 # (program, status, standard output, standard error) as the pinned compiler runs it
@@ -1808,8 +1810,9 @@ def verify(compiler):
             result=subprocess.run([str(compiler)],input=source.encode(),capture_output=True,env={'PATH':''},timeout=120)
             assert (result.returncode,result.stdout)==(65,b''),(source,result.returncode)
     if not shook:print('SKIP the TLS 1.3 handshake with Python\'s ssl module, which this Python lacks')
+    sent=long_types.verify(compiler,cases=long_types.message_programs)
     print(f'PASS nodes: {len(RUNS)} programs of one node run as the pinned compiler runs them (the 17 examples of the references, {len(RUNS)-17} probes), {len(REJECTS)} rejected, '
-          f'{len(GROUPS)} pairs of nodes and three nodes together, a node of the pinned wire format answered byte for byte, {shook} TLS 1.3 handshake with another implementation')
+          f'{len(GROUPS)} pairs of nodes and three nodes together, a node of the pinned wire format answered byte for byte, {shook} TLS 1.3 handshake with another implementation, {sent} messages of types of 250 to 300 parts and of forms past 64 KiB (long_types.py)')
 
 
 if __name__=='__main__':verify(Path(sys.argv[1]).resolve())

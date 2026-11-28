@@ -3,43 +3,72 @@ defmodule NativeInspect do
   # Values carry no type at run time, so the compiler writes a description of
   # the value's type behind the call and the routine in the Integer.parse
   # runtime (spec/integer-parse-x86_64.s) walks the value by it. A
-  # description is a node: its length, a tag and what the tag needs.
-  def ni_node(tag: integer, payload: bytes): bytes do if Enum.count(payload) > 65532 do b[] else nc_join(nc_u16(Enum.count(payload)+3),b[tag],payload) end end
+  # description is a node: its length, a tag and what the tag needs. The
+  # length is 16 bits and counts the whole node; a node that is longer has
+  # zero there and its length in 32 bits behind the tag.
+  def ni_node(tag: integer, payload: bytes): bytes do
+    if Enum.count(payload) > 65532 do nc_join(b[0,0,tag],nc_u32(Enum.count(payload)+7),payload) else nc_join(nc_u16(Enum.count(payload)+3),b[tag],payload) end
+  end
+  # Where the node at offset has what its tag needs, and where it ends.
+  def ni_inside(node: bytes, offset: integer): integer do
+    if nc_read(node,offset) == 0 do offset+7 else offset+3 end
+  end
+  def ni_after(node: bytes, offset: integer): integer do
+    if nc_read(node,offset) == 0 do offset+nc_long(node,offset+3) else offset+nc_read(node,offset) end
+  end
+  # The length a variant's record starts with, which counts itself: 16
+  # bits, or zero and 32 bits; where the record at offset goes on behind
+  # it, and where it ends.
+  def ni_span(record: bytes): bytes do
+    if Enum.count(record) > 65533 do Enum.concat(b[0,0],nc_u32(Enum.count(record)+6)) else nc_u16(Enum.count(record)+2) end
+  end
+  def ni_variant_inside(node: bytes, offset: integer): integer do
+    if nc_read(node,offset) == 0 do offset+6 else offset+2 end
+  end
+  def ni_variant_after(node: bytes, offset: integer): integer do
+    if nc_read(node,offset) == 0 do offset+nc_long(node,offset+2) else offset+nc_read(node,offset) end
+  end
+  # Node 20, a node met before by its offset: 16 bits, or 32 in a node of
+  # 7 bytes for one past 60000 (no offset was larger while 16 bits were
+  # all there was, and what jd_fixed adds to one below still fits them).
+  def ni_back(back: integer): bytes do
+    ni_node(20,if back > 60000 do nc_u32(back) else nc_u16(back) end)
+  end
   # A count, and a name behind its length: one byte, or from 255 on the byte
   # 255 and 32 bits (ins_count of spec/integer-parse-x86_64.s).
   def ni_count(count: integer): bytes do
     if count < 255 do b[count] else Enum.concat(b[255],nc_u32(count)) end
   end
-  # 1 when the description is for the JSON library (seen starts with a type
-  # of the one byte 254 or 255), which reads a count and the length of a
-  # name as one byte: a type that needs more has no description there.
-  def ni_narrow(seen: bytes): integer do if Enum.at(seen,1,0) >= 254 do 1 else 0 end end
-  def ni_held(seen: bytes, count: integer): bytes do
-    if count*ni_narrow(seen) >= 255 do b[] else ni_count(count) end
-  end
   def ni_text(name: bytes): bytes do Enum.concat(ni_count(Enum.count(name)),name) end
-  # A count that a byte holds, for the descriptions that have no other; b[] past it.
-  def ni_small(count: integer): bytes do if count > 250 do b[] else b[count] end end
   # Where the node of a named type being described starts, -1 when it is not
-  # among them. seen: per type its length, the type and the offset.
+  # among them. seen: per type its length (16 bits), the type and the
+  # offset (32 bits). A description for the JSON library starts seen with a
+  # type of the one byte 254, or 255 for JSON.decode_as.
   def ni_seen(seen: bytes, kind: bytes, offset: integer): integer do
-    size = Enum.at(seen,offset,0)
+    size = nc_read(seen,offset)
     if offset >= Enum.count(seen) do -1 else
-      if nt_same(nc_slice(seen,offset+1,offset+1+size),kind) == 1 do nc_read(seen,offset+1+size) else ni_seen(seen,kind,offset+3+size) end
+      if nt_same(nc_slice(seen,offset+2,offset+2+size),kind) == 1 do nc_long(seen,offset+2+size) else ni_seen(seen,kind,offset+6+size) end
     end
   end
-  # The node of a type, which starts base bytes after the first node. b[] for
-  # a type that cannot be described: bytes, or a type variable whose twin
-  # is not among seen (native-described.alc).
+  # The description of a type; b[] for a type that cannot be described:
+  # bytes, or a type variable whose twin is not among seen
+  # (native-described.alc).
   def ni_describe(source: bytes, table: bytes, kind: bytes, base: integer, seen: bytes): bytes do
+    jd_fixed(ni_made(source,table,kind,base,seen),1)
+  end
+  # The node of a type, which starts base bytes after the first node when
+  # no node before it or around it is a long one: every offset is worked
+  # out as if each node had its tag's needs 3 bytes from its start and
+  # each variant 2, and jd_fixed puts right what that leaves wrong.
+  def ni_made(source: bytes, table: bytes, kind: bytes, base: integer, seen: bytes): bytes do
     tag = nt_tag(kind)
     if tag == 26 do ni_node(10,b[]) else if (tag-0)*(tag-2)*(tag-3)*(tag-10)*(tag-22)*(tag-23)*(tag-29) == 0 do ni_node(tag,b[]) else if tag == 24 do ni_node(24,nc_u32(4195456+ne_slot(table)*8)) else if tag == 9 do ni_node(0,b[]) else
-      if (tag-4)*(tag-7)*(tag-25) == 0 do ni_wrap(tag,ni_describe(source,table,nt_child(kind,0),base+3,seen),b[1]) else
+      if (tag-4)*(tag-7)*(tag-25) == 0 do ni_wrap(tag,ni_made(source,table,nt_child(kind,0),base+3,seen),b[1]) else
         if (tag-6)*(tag-8) == 0 do
-          first = ni_describe(source,table,nt_child(kind,0),base+3,seen)
-          ni_wrap(tag,first,if Enum.count(first) == 0 do b[] else ni_behind(ni_describe(source,table,nt_child(kind,1),base+3+Enum.count(first),seen)) end)
+          first = ni_made(source,table,nt_child(kind,0),base+3,seen)
+          ni_wrap(tag,first,if Enum.count(first) == 0 do b[] else ni_behind(ni_made(source,table,nt_child(kind,1),base+3+Enum.count(first),seen)) end)
         else
-          if tag == 5 do ni_wrap(5,ni_held(seen,nt_count(kind)),ni_items(source,table,nq_tuple_cells(kind,0),Enum.concat(nc_u24(0),nc_u24(base+3+Enum.count(ni_count(nt_count(kind))))),seen)) else if tag == 16 do jd_hole(seen,kind) else ni_named(source,table,kind,base,seen) end end
+          if tag == 5 do ni_wrap(5,ni_count(nt_count(kind)),ni_items(source,table,nq_tuple_cells(kind,0),Enum.concat(nc_u24(0),nc_u24(base+3+Enum.count(ni_count(nt_count(kind))))),seen)) else if tag == 16 do jd_hole(seen,kind) else ni_named(source,table,kind,base,seen) end end
         end
       end
     end end end end
@@ -57,7 +86,7 @@ defmodule NativeInspect do
   def ni_items(source: bytes, table: bytes, cells: bytes, place: bytes, seen: bytes): bytes do
     offset = nc_cursor(place,0)
     kind = nt_read(cells,offset)
-    node = if offset >= Enum.count(cells) do b[] else ni_describe(source,table,kind,nc_cursor(place,3),seen) end
+    node = if offset >= Enum.count(cells) do b[] else ni_made(source,table,kind,nc_cursor(place,3),seen) end
     rest = if Enum.count(node) == 0 do b[] else ni_items(source,table,cells,Enum.concat(nc_u24(nt_after(cells,offset)),nc_u24(nc_cursor(place,3)+Enum.count(node))),seen) end
     if offset >= Enum.count(cells) do b[1] else if Enum.count(rest) == 0 do b[] else nc_join(b[1],node,nc_slice(rest,1,Enum.count(rest))) end end
   end
@@ -66,14 +95,14 @@ defmodule NativeInspect do
     back = ni_seen(seen,kind,0)
     # The variants of step are written without the type's name.
     name = if id < 0 do b[] else if np_step(source,table,kind) == 1 do b[0] else ni_text(nc_slice(source,nc_meta(table,id,0),nc_meta(table,id,3))) end end
-    inner = if Enum.count(kind) > 255 do b[] else nc_join(seen,Enum.concat(b[Enum.count(kind)],kind),nc_u16(base)) end
+    inner = if Enum.count(kind) > 65535 do b[] else nc_join(seen,Enum.concat(nc_u16(Enum.count(kind)),kind),nc_u32(base)) end
     # A handle of the library is written as a name between # and <>: the process types (ac_shown) and a generator.
     fixed = if nt_same(name,b[9,103,101,110,101,114,97,116,111,114]) == 1 do b[12,35,103,101,110,101,114,97,116,111,114,60,62,0] else ac_shown(nc_slice(name,1,Enum.count(name))) end
     # A date or time of the library is written as its sigil.
     sigil = sg_calendar(source,table,id)
-    count = if id < 0 do b[] else if Enum.count(name)*ni_narrow(seen) > 255 do b[] else if Enum.at(table,id*40+21,0) == 64 do ni_held(seen,ni_field_count(source,table,id,0)) else ni_held(seen,ni_variant_count(source,table,id,0)) end end end
+    count = if id < 0 do b[] else if Enum.at(table,id*40+21,0) == 64 do ni_count(ni_field_count(source,table,id,0)) else ni_count(ni_variant_count(source,table,id,0)) end end
     start = base+3+Enum.count(name)+Enum.count(count)
-    if id < 0 do b[] else if sigil > 0 do ni_node(sigil,b[]) else if Enum.count(fixed) > 0 do ni_node(13,fixed) else if back >= 0 do ni_node(20,nc_u16(back)) else if start > 60000 do b[] else if Enum.count(kind) > 255 do b[] else if Enum.count(count) == 0 do b[] else
+    if id < 0 do b[] else if sigil > 0 do ni_node(sigil,b[]) else if Enum.count(fixed) > 0 do ni_node(13,fixed) else if back >= 0 do ni_back(back) else if start > 16000000 do b[] else if Enum.count(kind) > 65535 do b[] else if Enum.count(count) == 0 do b[] else
       if Enum.at(table,id*40+21,0) == 64 do
         ni_wrap(13,Enum.concat(name,count),ni_fields(source,table,kind,nc_join(nc_u24(0),nc_u24(start),nc_u32(nc_meta(table,id,9))),inner))
       else
@@ -106,31 +135,31 @@ defmodule NativeInspect do
     field = nd_field_here(source,table,nd_id(table,kind),nc_long(place,6))
     shown = ni_shown(source,field)
     name = if shown == 0 do b[] else ni_text(nc_slice(source,nc_long(nc_code(field),0),nc_end(source,nc_long(nc_code(field),0)))) end
-    plain = if shown == 0 do b[] else if Enum.count(name)*ni_narrow(seen) > 255 do b[] else ni_describe(source,table,nu_apply(nc_kind(field),nd_subst(source,table,kind)),base+Enum.count(name),seen) end end
+    plain = if shown == 0 do b[] else ni_made(source,table,nu_apply(nc_kind(field),nd_subst(source,table,kind)),base+Enum.count(name),seen) end
     # For JSON.decode_as (seen starts with a type of the one byte 255) an
     # option that a type variable stands for is tag 34: such a field may
     # not be left out, as one declared an option may.
-    node = if Enum.at(seen,1,0) != 255 do plain else if nt_tag(nc_kind(field)) != 16 do plain else if Enum.at(plain,2,0) != 4 do plain else nc_join(nc_slice(plain,0,2),b[34],nc_slice(plain,3,Enum.count(plain))) end end end
+    node = if Enum.at(seen,2,0) != 255 do plain else if nt_tag(nc_kind(field)) != 16 do plain else if Enum.at(plain,2,0) != 4 do plain else nc_join(nc_slice(plain,0,2),b[34],nc_slice(plain,3,Enum.count(plain))) end end end
     rest = if Enum.count(node) == 0 do b[] else ni_fields(source,table,kind,nc_join(nc_u24(index+1),nc_u24(base+Enum.count(name)+Enum.count(node)),nc_u32(nc_pos(field))),seen) end
     if shown == 0 do b[1] else if Enum.count(rest) == 0 do b[] else
       nc_join(b[1],Enum.concat(name,node),nc_slice(rest,1,Enum.count(rest)))
     end end
   end
-  # Per variant of a sum type its length, the length of its name, the name,
-  # the field count and a node per field, behind a 1.
+  # Per variant of a sum type its length (ni_span), the length of its name,
+  # the name, the field count and a node per field, behind a 1.
   def ni_variants(source: bytes, table: bytes, kind: bytes, place: bytes, seen: bytes): bytes do
     index = nc_cursor(place,0)
     base = nc_cursor(place,3)
     id = nd_id(table,kind)
     variant = nv_here(source,nc_long(place,6))
     name = if nc_pos(variant) < 0 do b[] else ni_text(nc_slice(source,nc_long(nc_code(variant),0),nc_end(source,nc_long(nc_code(variant),0)))) end
-    count = if Enum.count(name)*ni_narrow(seen) > 255 do b[] else ni_held(seen,nv_fields_of(nc_code(variant))) end
+    count = ni_count(nv_fields_of(nc_code(variant)))
     cells = if nc_pos(variant) < 0 do b[] else nu_apply_cells(nq_cells_of(source,table,id,nc_code(variant)),nd_subst(source,table,kind),0) end
     items = if nc_pos(variant) < 0 do b[] else if Enum.count(count) == 0 do b[] else ni_items(source,table,cells,Enum.concat(nc_u24(0),nc_u24(base+2+Enum.count(name)+Enum.count(count))),seen) end end
     record = nc_join(name,count,nc_slice(items,1,Enum.count(items)))
-    rest = if Enum.count(items) == 0 do b[] else if Enum.count(record) > 65000 do b[] else ni_variants(source,table,kind,nc_join(nc_u24(index+1),nc_u24(base+2+Enum.count(record)),nc_u32(nc_pos(variant))),seen) end end
+    rest = if Enum.count(items) == 0 do b[] else ni_variants(source,table,kind,nc_join(nc_u24(index+1),nc_u24(base+Enum.count(ni_span(record))+Enum.count(record)),nc_u32(nc_pos(variant))),seen) end
     if nc_pos(variant) < 0 do b[1] else if Enum.count(rest) == 0 do b[] else
-      nc_join(b[1],Enum.concat(nc_u16(Enum.count(record)+2),record),nc_slice(rest,1,Enum.count(rest)))
+      nc_join(b[1],Enum.concat(ni_span(record),record),nc_slice(rest,1,Enum.count(rest)))
     end end
   end
   # The text of the value in RDI, a string in RAX. b[] when its type cannot

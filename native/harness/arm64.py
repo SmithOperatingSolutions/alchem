@@ -10,6 +10,7 @@ import subprocess
 import sys
 import tempfile
 from run import ARM64_RUN, ROOT
+import long_types
 
 TOOLS=ROOT/'build/arm64-tools/bin'
 # (encoder call, the instructions GNU as reads for it)
@@ -147,9 +148,10 @@ def verify(compiler):
             run=subprocess.run([*ARM64_RUN,str(program)],capture_output=True,env={'PATH':''},timeout=120)
             assert (run.returncode,run.stdout,run.stderr)==expected,('ARM64 run',source,run.returncode,run.stdout,run.stderr[:300])
             ran+=1
+        long=long_types.verify(arm,ARM64_RUN,long_types.chosen)
         entries=compiler_entry(root,compiler,arm)
         size=self_hosted(root,compiler,arm)
-    print(f'PASS arm64: {words} encoded instructions as GNU as encodes them; {ran} programs compiled for ARM64 run under QEMU;'
+    print(f'PASS arm64: {words} encoded instructions as GNU as encodes them; {ran} programs compiled for ARM64 run under QEMU, and {long} of types of many parts and long descriptions (long_types.py);'
           f' a compiler entry answers {entries} inputs as its x86-64 build; the compiler built for ARM64 compiles its {size:,} bytes of source under QEMU to the x86-64 compiler, byte for byte')
 
 
