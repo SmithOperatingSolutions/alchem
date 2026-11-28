@@ -32,7 +32,7 @@ that only a template or a function added by `use` mentions is there.
    pinned compiler does not expand either), and the value of a module
    constant.
 2. **Pieces** (`mx_edits`, `mx_walk`). The rewritten text is a list of
-   pieces of 13 bytes: bytes of the program standing where they stood;
+   pieces of 17 bytes: bytes of the program standing where they stood;
    bytes standing for one place (a template's own text stands where the
    macro was called); up to five bytes of the compiler's own; and the
    pieces of an HTML template's values. A piece may also name a place whose
@@ -124,7 +124,6 @@ whose own names hold the byte is rejected (`mx_tainted`).
   already written when the pipe is met, and only the program's own text is
   cut back.
 - A program may hold 64 nested expansions. The rewriting keeps a place in
-  three bytes: a text of 16 MiB or more that may hold something to rewrite
-  is not compiled (`mx_prepare`, `source-capacity.md`); what a rewriting
-  makes may be as long as a source may be.
+  four bytes, so a text to rewrite, and what the rewriting makes, may be as
+  long as a source may be (`source-capacity.md`).
 - Every compile error is `E_COMPILE`.

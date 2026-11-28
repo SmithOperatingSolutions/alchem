@@ -7,12 +7,12 @@ defmodule NativeTesting do
   # and a module of the library's kind is added whose main calls the runner
   # (library/Testing.alc) with the tests of the first module.
   #
-  # The walk. A cursor is 48 bytes: the position, where the tags waiting for
+  # The walk. A cursor is 50 bytes: the position, where the tags waiting for
   # the next test start (0 for none), a status (0 in a module, 1 at the end
   # of the text, 2 for text that is no program, 3 between modules), the
   # describe block being read (its record's number plus one), how deep it
   # stands, 1 after def or @, the module's number, the number of records,
-  # and the describe blocks around the position. A record is 26 bytes: its
+  # and the describe blocks around the position. A record is 32 bytes: its
   # kind (1 test, 2 setup, 3 setup_all, 4 describe, 5 @moduletag, 6 doctest,
   # 7 the end of a describe, 8 tags nothing follows), where it starts, its
   # describe block and depth, its name, its tags, its parameter, its do, the
@@ -21,31 +21,31 @@ defmodule NativeTesting do
     # A record's number is two bytes: a file of tests with 65,535 records
     # is no program (tm_counted stops there), where it ended the compiler.
     full = if Enum.count(rest) < 7 do 0 else if nc_read(rest,5) >= 65535 do 1 else 0 end end
-    nc_join(nc_u24(pos),Enum.concat(nc_u24(pending),b[if full == 1 do 2 else status end]),rest)
+    nc_join(nc_u32(pos),Enum.concat(nc_u32(pending),b[if full == 1 do 2 else status end]),rest)
   end
-  def tm_rest(cur: bytes): bytes do nc_slice(cur,7,48) end
-  def tm_depth(cur: bytes): integer do Enum.at(cur,9,0) end
-  def tm_count(cur: bytes): integer do nc_read(cur,12) end
+  def tm_rest(cur: bytes): bytes do nc_slice(cur,9,50) end
+  def tm_depth(cur: bytes): integer do Enum.at(cur,11,0) end
+  def tm_count(cur: bytes): integer do nc_read(cur,14) end
   # The rest of a cursor with its guard set, or one record more.
   def tm_guarded(cur: bytes, guard: integer): bytes do
-    nc_join(nc_slice(cur,7,10),b[guard],nc_slice(cur,11,48))
+    nc_join(nc_slice(cur,9,12),b[guard],nc_slice(cur,13,50))
   end
   def tm_counted(cur: bytes): bytes do
-    nc_join(nc_slice(cur,7,10),b[0,Enum.at(cur,11,0)],Enum.concat(nc_u16(if tm_count(cur) >= 65535 do 65535 else tm_count(cur)+1 end),nc_slice(cur,14,48)))
+    nc_join(nc_slice(cur,9,12),b[0,Enum.at(cur,13,0)],Enum.concat(nc_u16(if tm_count(cur) >= 65535 do 65535 else tm_count(cur)+1 end),nc_slice(cur,16,50)))
   end
   def tm_record(kind: integer, at: integer, cur: bytes, name: integer, fields: bytes): bytes do
-    nc_join(Enum.concat(b[kind],nc_u24(at)),Enum.concat(nc_slice(cur,7,10),nc_u24(name)),nc_join(nc_slice(cur,3,6),fields,b[0,0,Enum.at(cur,11,0),0]))
+    nc_join(Enum.concat(b[kind],nc_u32(at)),Enum.concat(nc_slice(cur,9,12),nc_u32(name)),nc_join(nc_slice(cur,4,8),fields,b[0,0,Enum.at(cur,13,0),0]))
   end
-  def tm_kind(recs: bytes, i: integer): integer do Enum.at(recs,i*26,0) end
-  def tm_at(recs: bytes, i: integer): integer do nc_cursor(recs,i*26+1) end
-  def tm_of(recs: bytes, i: integer): integer do nc_read(recs,i*26+4) end
-  def tm_deep(recs: bytes, i: integer): integer do if tm_kind(recs,i) == 3 do 0-1 else Enum.at(recs,i*26+6,0) end end
-  def tm_name(recs: bytes, i: integer): integer do nc_cursor(recs,i*26+7) end
-  def tm_tags(recs: bytes, i: integer): integer do nc_cursor(recs,i*26+10) end
-  def tm_param(recs: bytes, i: integer): integer do nc_cursor(recs,i*26+13) end
-  def tm_do(recs: bytes, i: integer): integer do nc_cursor(recs,i*26+16) end
-  def tm_stop(recs: bytes, i: integer): integer do nc_cursor(recs,i*26+19) end
-  def tm_module(recs: bytes, i: integer): integer do Enum.at(recs,i*26+24,0) end
+  def tm_kind(recs: bytes, i: integer): integer do Enum.at(recs,i*32,0) end
+  def tm_at(recs: bytes, i: integer): integer do nc_long(recs,i*32+1) end
+  def tm_of(recs: bytes, i: integer): integer do nc_read(recs,i*32+5) end
+  def tm_deep(recs: bytes, i: integer): integer do if tm_kind(recs,i) == 3 do 0-1 else Enum.at(recs,i*32+7,0) end end
+  def tm_name(recs: bytes, i: integer): integer do nc_long(recs,i*32+8) end
+  def tm_tags(recs: bytes, i: integer): integer do nc_long(recs,i*32+12) end
+  def tm_param(recs: bytes, i: integer): integer do nc_long(recs,i*32+16) end
+  def tm_do(recs: bytes, i: integer): integer do nc_long(recs,i*32+20) end
+  def tm_stop(recs: bytes, i: integer): integer do nc_long(recs,i*32+24) end
+  def tm_module(recs: bytes, i: integer): integer do Enum.at(recs,i*32+30,0) end
   # Where the do that opens a block stands, from pos; -1 when none does
   # within 256 tokens.
   def tm_opening(source: bytes, pos: integer, left: integer): integer do
@@ -62,11 +62,11 @@ defmodule NativeTesting do
     next = nc_start(source,after)
     param = if kind == 1 do if nc_word(source,next,b[44]) == 1 do nc_start(source,nc_end(source,next)) else 0 end else if kind == 3 do 0 else if nc_opens(source,next) == 1 do 0 else next end end end
     opening = if param == 0 do if nc_opens(source,next) == 1 do next else 0-1 end else tm_opening(source,param,256) end
-    stop = if opening < 0 do 0-1 else nc_body_end(source,nc_end(source,opening),16777216) end
+    stop = if opening < 0 do 0-1 else nc_body_end(source,nc_end(source,opening),1073741824) end
     bad = if kind == 3 do tm_depth(cur) else 0 end
     empty = if kind != 1 do 0 else if nc_end(source,name)-name <= 2 do 1 else 0 end end
     if stop < 0 do tm_fail(cur) else if bad+empty > 0 do tm_fail(cur) else
-      Enum.concat(tm_cursor(nc_end(source,stop),0,0,tm_counted(cur)),tm_record(kind,start,cur,name,nc_join(nc_u24(param),nc_u24(opening),nc_u24(stop))))
+      Enum.concat(tm_cursor(nc_end(source,stop),0,0,tm_counted(cur)),tm_record(kind,start,cur,name,nc_join(nc_u32(param),nc_u32(opening),nc_u32(stop))))
     end end
   end
   # describe "name" do: its record, and the cursor inside it.
@@ -74,26 +74,26 @@ defmodule NativeTesting do
     name = nc_start(source,nc_end(source,start))
     opening = nc_start(source,nc_end(source,name))
     depth = tm_depth(cur)
-    inside = nc_join(Enum.concat(nc_u16(tm_count(cur)+1),b[depth+1,0,Enum.at(cur,11,0)]),Enum.concat(nc_u16(tm_count(cur)+1),nc_slice(cur,14,16+depth*2)),Enum.concat(nc_u16(tm_count(cur)+1),nc_slice(cur,18+depth*2,48)))
+    inside = nc_join(Enum.concat(nc_u16(tm_count(cur)+1),b[depth+1,0,Enum.at(cur,13,0)]),Enum.concat(nc_u16(tm_count(cur)+1),nc_slice(cur,16,18+depth*2)),Enum.concat(nc_u16(tm_count(cur)+1),nc_slice(cur,20+depth*2,50)))
     if nc_opens(source,opening) == 0 do tm_fail(cur) else if depth >= 16 do tm_fail(cur) else if nc_end(source,name)-name <= 2 do tm_fail(cur) else
-      Enum.concat(tm_cursor(nc_end(source,opening),0,0,inside),tm_record(4,start,cur,name,nc_join(b[0,0,0],nc_u24(opening),b[0,0,0])))
+      Enum.concat(tm_cursor(nc_end(source,opening),0,0,inside),tm_record(4,start,cur,name,nc_join(b[0,0,0,0],nc_u32(opening),b[0,0,0,0])))
     end end end
   end
   # end: of a describe block, or of the module.
   def tm_ended(source: bytes, cur: bytes, start: integer): bytes do
     depth = tm_depth(cur)
-    pending = nc_cursor(cur,3)
-    outer = nc_join(Enum.concat(nc_slice(cur,12+depth*2,14+depth*2),b[if depth == 0 do 0 else depth-1 end,0,Enum.at(cur,11,0)]),nc_u16(tm_count(cur)+1),nc_slice(cur,14,48))
-    left = nc_join(b[0,0,0,0,Enum.at(cur,11,0)+1],nc_u16(tm_count(cur)+if pending == 0 do 0 else 1 end),nc_zeros(34))
-    if depth > 0 do Enum.concat(tm_cursor(nc_end(source,start),0,0,outer),tm_record(7,start,cur,0,nc_zeros(9))) else
-      Enum.concat(tm_cursor(nc_end(source,start),0,3,left),if pending == 0 do b[] else tm_record(8,start,cur,0,nc_zeros(9)) end)
+    pending = nc_long(cur,4)
+    outer = nc_join(Enum.concat(nc_slice(cur,14+depth*2,16+depth*2),b[if depth == 0 do 0 else depth-1 end,0,Enum.at(cur,13,0)]),nc_u16(tm_count(cur)+1),nc_slice(cur,16,50))
+    left = nc_join(b[0,0,0,0,Enum.at(cur,13,0)+1],nc_u16(tm_count(cur)+if pending == 0 do 0 else 1 end),nc_zeros(34))
+    if depth > 0 do Enum.concat(tm_cursor(nc_end(source,start),0,0,outer),tm_record(7,start,cur,0,nc_zeros(12))) else
+      Enum.concat(tm_cursor(nc_end(source,start),0,3,left),if pending == 0 do b[] else tm_record(8,start,cur,0,nc_zeros(12)) end)
     end
   end
   # @: a tag waits for the test or describe that follows; @moduletag is the
   # module's; any other is a constant or a document.
   def tm_attribute(source: bytes, cur: bytes, start: integer): bytes do
     word = nc_start(source,nc_end(source,start))
-    pending = nc_cursor(cur,3)
+    pending = nc_long(cur,4)
     value = nc_start(source,nc_end(source,word))
     tagged = nc_word(source,word,b[116,97,103])+nc_word(source,word,b[100,101,115,99,114,105,98,101,116,97,103])+nc_word(source,word,b[109,111,100,117,108,101,116,97,103])
     # A tag is a name without spaces or commas.
@@ -101,18 +101,18 @@ defmodule NativeTesting do
     if wrong > 0 do tm_fail(cur) else tm_tagged(source,cur,start,word) end
   end
   def tm_tagged(source: bytes, cur: bytes, start: integer, word: integer): bytes do
-    pending = nc_cursor(cur,3)
+    pending = nc_long(cur,4)
     if nc_word(source,word,b[116,97,103])+nc_word(source,word,b[100,101,115,99,114,105,98,101,116,97,103]) > 0 do tm_cursor(tm_tag_end(source,start),if pending == 0 do start else pending end,0,tm_rest(cur)) else
-      if nc_word(source,word,b[109,111,100,117,108,101,116,97,103]) == 1 do Enum.concat(tm_cursor(tm_tag_end(source,start),pending,0,tm_counted(cur)),tm_record(5,start,cur,0,nc_zeros(9))) else
+      if nc_word(source,word,b[109,111,100,117,108,101,116,97,103]) == 1 do Enum.concat(tm_cursor(tm_tag_end(source,start),pending,0,tm_counted(cur)),tm_record(5,start,cur,0,nc_zeros(12))) else
         tm_cursor(nc_end(source,start),pending,0,tm_guarded(cur,1))
       end
     end
   end
   # Whatever else stands in a module: a block is passed whole.
   def tm_passed(source: bytes, cur: bytes, start: integer, guard: integer): bytes do
-    stop = if nc_opens(source,start)+nf_untyped(source,start) == 0 do start else nc_body_end(source,nc_end(source,start),16777216) end
+    stop = if nc_opens(source,start)+nf_untyped(source,start) == 0 do start else nc_body_end(source,nc_end(source,start),1073741824) end
     # The token at stop does not end when it is a string without its closing quote.
-    if stop < 0 do tm_fail(cur) else if nc_end(source,stop) < 0 do tm_fail(cur) else tm_cursor(nc_end(source,stop),nc_cursor(cur,3),0,tm_guarded(cur,guard)) end end
+    if stop < 0 do tm_fail(cur) else if nc_end(source,stop) < 0 do tm_fail(cur) else tm_cursor(nc_end(source,stop),nc_long(cur,4),0,tm_guarded(cur,guard)) end end
   end
   # Between modules: the next defmodule, or the end of the text.
   def tm_between(source: bytes, cur: bytes, start: integer): bytes do
@@ -122,10 +122,10 @@ defmodule NativeTesting do
     end end
   end
   def tm_step(source: bytes, cur: bytes): bytes do
-    start = nc_start(source,nc_cursor(cur,0))
+    start = nc_start(source,nc_long(cur,0))
     next = nc_start(source,nc_end(source,start))
-    guard = Enum.at(cur,10,0)
-    if Enum.at(cur,6,0) == 3 do tm_between(source,cur,start) else
+    guard = Enum.at(cur,12,0)
+    if Enum.at(cur,8,0) == 3 do tm_between(source,cur,start) else
       if start < 0 do tm_fail(cur) else if start >= Enum.count(source) do tm_fail(cur) else
         if guard >= 1 do tm_signed(source,cur,start,guard) else
           if nc_word(source,start,b[101,110,100]) == 1 do tm_ended(source,cur,start) else
@@ -142,7 +142,7 @@ defmodule NativeTesting do
       if nc_word(source,start,b[100,101,115,99,114,105,98,101])*text == 1 do tm_described(source,cur,start) else
         if nc_word(source,start,b[115,101,116,117,112]) == 1 do tm_declared(source,cur,start,2) else
           if nc_word(source,start,b[115,101,116,117,112,95,97,108,108]) == 1 do tm_declared(source,cur,start,3) else
-            if tm_depth(cur) > 0 do tm_fail(cur) else if nc_word(source,start,b[100,111,99,116,101,115,116])*tm_capital(source,next) == 1 do Enum.concat(tm_cursor(nc_end(source,next),nc_cursor(cur,3),0,tm_counted(cur)),tm_record(6,start,cur,next,nc_zeros(9))) else
+            if tm_depth(cur) > 0 do tm_fail(cur) else if nc_word(source,start,b[100,111,99,116,101,115,116])*tm_capital(source,next) == 1 do Enum.concat(tm_cursor(nc_end(source,next),nc_long(cur,4),0,tm_counted(cur)),tm_record(6,start,cur,next,nc_zeros(12))) else
               tm_passed(source,cur,start,if nc_word(source,start,b[100,101,102])+nc_word(source,start,b[100,101,102,112]) > 0 do 2 else if defs > 0 do 1 else if nc_word(source,start,b[100,101,102,105,109,112,108]) == 1 do 3 else 0 end end end)
             end end
           end
@@ -159,13 +159,13 @@ defmodule NativeTesting do
   # (guard 3 from its first word): the functions in it are.
   def tm_signed(source: bytes, cur: bytes, start: integer, guard: integer): bytes do
     opens = nc_opens(source,start)
-    stop = if opens == 0 do 0-1 else nc_body_end(source,nc_end(source,start),16777216) end
+    stop = if opens == 0 do 0-1 else nc_body_end(source,nc_end(source,start),1073741824) end
     over = nc_word(source,start,b[101,110,100])+nc_word(source,start,b[100,101,102])+nc_word(source,start,b[100,101,102,112])+nc_word(source,start,b[100,101,102,109,97,99,114,111])+nc_word(source,start,b[100,101,102,109,97,99,114,111,112])+nc_word(source,start,b[100,111])*(1-opens)
     if guard == 1 do tm_passed(source,cur,start,0) else if guard == 2 do tm_passed(source,cur,start,3) else
-      if over > 0 do tm_step(source,tm_cursor(nc_cursor(cur,0),nc_cursor(cur,3),0,tm_guarded(cur,0))) else
+      if over > 0 do tm_step(source,tm_cursor(nc_long(cur,0),nc_long(cur,4),0,tm_guarded(cur,0))) else
         if opens == 0 do tm_passed(source,cur,start,3) else
-          if stop < 0 do tm_fail(cur) else if nc_cursor(cur,3) != 0 do tm_cursor(nc_end(source,stop),nc_cursor(cur,3),0,tm_guarded(cur,0)) else
-            Enum.concat(tm_cursor(nc_end(source,stop),0,0,tm_counted(cur)),tm_record(9,start,cur,0,nc_join(b[0,0,0],nc_u24(start),nc_u24(stop))))
+          if stop < 0 do tm_fail(cur) else if nc_long(cur,4) != 0 do tm_cursor(nc_end(source,stop),nc_long(cur,4),0,tm_guarded(cur,0)) else
+            Enum.concat(tm_cursor(nc_end(source,stop),0,0,tm_counted(cur)),tm_record(9,start,cur,0,nc_join(b[0,0,0,0],nc_u32(start),nc_u32(stop))))
           end end
         end
       end
@@ -175,16 +175,16 @@ defmodule NativeTesting do
     if (byte_at(source,pos)-65)*(90-byte_at(source,pos)) >= 0 do 1 else 0 end
   end
   def tm_chunk(source: bytes, cur: bytes, count: integer): bytes do
-    if count == 0 do cur else if (Enum.at(cur,6,0)-1)*(Enum.at(cur,6,0)-2) == 0 do cur else tm_chunked(source,tm_step(source,cur),count) end end
+    if count == 0 do cur else if (Enum.at(cur,8,0)-1)*(Enum.at(cur,8,0)-2) == 0 do cur else tm_chunked(source,tm_step(source,cur),count) end end
   end
   def tm_chunked(source: bytes, made: bytes, count: integer): bytes do
-    next = tm_chunk(source,nc_slice(made,0,48),count-1)
-    nc_join(nc_slice(next,0,48),nc_slice(made,48,Enum.count(made)),nc_slice(next,48,Enum.count(next)))
+    next = tm_chunk(source,nc_slice(made,0,50),count-1)
+    nc_join(nc_slice(next,0,50),nc_slice(made,50,Enum.count(made)),nc_slice(next,50,Enum.count(next)))
   end
   def tm_walk(source: bytes, cur: bytes): bytes do
     part = tm_chunk(source,cur,64)
-    rest = if (Enum.at(part,6,0)-1)*(Enum.at(part,6,0)-2) == 0 do b[] else tm_walk(source,nc_slice(part,0,48)) end
-    if Enum.count(rest) == 0 do part else nc_join(nc_slice(rest,0,48),nc_slice(part,48,Enum.count(part)),nc_slice(rest,48,Enum.count(rest))) end
+    rest = if (Enum.at(part,8,0)-1)*(Enum.at(part,8,0)-2) == 0 do b[] else tm_walk(source,nc_slice(part,0,50)) end
+    if Enum.count(rest) == 0 do part else nc_join(nc_slice(rest,0,50),nc_slice(part,50,Enum.count(part)),nc_slice(rest,50,Enum.count(rest))) end
   end
   # 1 when some record from first up to stop is a test.
   def tm_any(recs: bytes, first: integer, stop: integer, kind: integer): integer do
@@ -211,7 +211,7 @@ defmodule NativeTesting do
     end
   end
   def tm_canons(source: bytes, recs: bytes, i: integer, canon: bytes): bytes do
-    if i*26 >= Enum.count(recs) do canon else
+    if i*32 >= Enum.count(recs) do canon else
       tm_canons(source,recs,i+1,Enum.concat(canon,nc_u16(if tm_kind(recs,i) != 4 do 0 else tm_first(source,recs,canon,i,0) end)))
     end
   end
@@ -237,7 +237,7 @@ defmodule NativeTesting do
   # block stand only those written above it.
   def tm_applies(recs: bytes, canon: bytes, i: integer, j: integer, d: integer): integer do
     kind = tm_kind(recs,j)
-    mine = tm_up(recs,tm_of(recs,i),Enum.at(recs,i*26+6,0)-d)
+    mine = tm_up(recs,tm_of(recs,i),Enum.at(recs,i*32+7,0)-d)
     earlier = if (tm_kind(recs,i)-1)*(tm_kind(recs,i)-6) == 0 do 1 else if tm_deep(recs,j) < tm_deep(recs,i) do 1 else if tm_deep(recs,j) != tm_deep(recs,i) do 0 else if j < i do 1 else 0 end end end end
     if (kind-2)*(kind-3) != 0 do 0 else if tm_deep(recs,j) != d do 0 else if tm_module(recs,j) != tm_module(recs,i) do 0 else if j == i do 0 else
       if earlier == 0 do 0 else if kind == 3 do 1 else if tm_canon(canon,tm_of(recs,j)) == tm_canon(canon,mine) do 1 else 0 end end end
@@ -270,12 +270,12 @@ defmodule NativeTesting do
     end
   end
   def tm_chain_opens(recs: bytes, canon: bytes, i: integer, d: integer): bytes do
-    if d > Enum.at(recs,i*26+6,0) do b[] else
+    if d > Enum.at(recs,i*32+7,0) do b[] else
       Enum.concat(tm_chain_opens(recs,canon,i,d+1),tm_opens(recs,canon,i*32+d+1,0,tm_setups(recs,canon)))
     end
   end
   def tm_chain(source: bytes, recs: bytes, canon: bytes, i: integer, d: integer): bytes do
-    if d > Enum.at(recs,i*26+6,0) do b[] else
+    if d > Enum.at(recs,i*32+7,0) do b[] else
       Enum.concat(tm_closes(source,recs,canon,i*32+d+1,0,tm_setups(recs,canon)),tm_chain(source,recs,canon,i,d+1))
     end
   end
@@ -283,18 +283,18 @@ defmodule NativeTesting do
     if value < 10 do b[48+value] else Enum.concat(tm_digits(nt_div(value,10)),b[48+nt_mod(value,10)]) end
   end
   def tm_body(source: bytes, recs: bytes, canon: bytes, i: integer): bytes do
-    tm_rewrite(source,Enum.concat(nc_u24(nc_end(source,tm_do(recs,i))),b[Enum.at(canon,nc_units(Enum.count(recs),26)*2,0)]),nc_end(source,tm_do(recs,i)),tm_stop(recs,i))
+    tm_rewrite(source,Enum.concat(nc_u32(nc_end(source,tm_do(recs,i))),b[Enum.at(canon,nc_units(Enum.count(recs),32)*2,0)]),nc_end(source,tm_do(recs,i)),tm_stop(recs,i))
   end
   # After the groups of the records, canon holds what the whole program
   # tells: 1 when it has a macro, and the numbers of its setup blocks.
   def tm_setups(recs: bytes, canon: bytes): integer do
-    nc_read(canon,nc_units(Enum.count(recs),26)*2+1)
+    nc_read(canon,nc_units(Enum.count(recs),32)*2+1)
   end
   def tm_setup(recs: bytes, canon: bytes, k: integer): integer do
-    nc_read(canon,nc_units(Enum.count(recs),26)*2+3+k*2)
+    nc_read(canon,nc_units(Enum.count(recs),32)*2+3+k*2)
   end
   def tm_setup_list(recs: bytes, i: integer): bytes do
-    if i*26 >= Enum.count(recs) do b[] else if (tm_kind(recs,i)-2)*(tm_kind(recs,i)-3) == 0 do Enum.concat(nc_u16(i),tm_setup_list(recs,i+1)) else tm_setup_list(recs,i+1) end end
+    if i*32 >= Enum.count(recs) do b[] else if (tm_kind(recs,i)-2)*(tm_kind(recs,i)-3) == 0 do Enum.concat(nc_u16(i),tm_setup_list(recs,i+1)) else tm_setup_list(recs,i+1) end end
   end
   def tm_facts(given: bytes, recs: bytes): bytes do
     list = tm_setup_list(recs,0)
@@ -357,7 +357,7 @@ defmodule NativeTesting do
 
   # What takes the place of record i, and the text up to the next record.
   def tm_edit_start(recs: bytes, i: integer): integer do
-    if i*26 >= Enum.count(recs) do 16777215 else
+    if i*32 >= Enum.count(recs) do 4294967295 else
       if tm_tags(recs,i) == 0 do tm_at(recs,i) else tm_tags(recs,i) end
     end
   end
@@ -386,9 +386,9 @@ defmodule NativeTesting do
   # tag is written as a string of the list the runner is given, after a comma.
   def tm_tag_value(source: bytes, pos: integer): bytes do
     start = nc_start(source,pos)
-    if byte_at(source,start) == 34 do Enum.concat(nc_u24(nc_end(source,start)),nc_slice(source,start+1,nc_end(source,start)-1)) else
-      if byte_at(source,start) == 58 do Enum.concat(nc_u24(nc_end(source,start+1)),nc_slice(source,start+1,nc_end(source,start+1))) else
-        Enum.concat(nc_u24(nc_end(source,start)),nc_slice(source,start,nc_end(source,start)))
+    if byte_at(source,start) == 34 do Enum.concat(nc_u32(nc_end(source,start)),nc_slice(source,start+1,nc_end(source,start)-1)) else
+      if byte_at(source,start) == 58 do Enum.concat(nc_u32(nc_end(source,start+1)),nc_slice(source,start+1,nc_end(source,start+1))) else
+        Enum.concat(nc_u32(nc_end(source,start)),nc_slice(source,start,nc_end(source,start)))
       end
     end
   end
@@ -396,19 +396,19 @@ defmodule NativeTesting do
     name = nc_start(source,pos)
     colon = nc_start(source,nc_end(source,name))
     value = tm_tag_value(source,nc_end(source,colon))
-    after = nc_start(source,nc_cursor(value,0))
-    one = nc_join(nc_join(b[44,32,34],nc_slice(source,name,nc_end(source,name)),b[58]),nc_slice(value,3,Enum.count(value)),b[34])
+    after = nc_start(source,nc_long(value,0))
+    one = nc_join(nc_join(b[44,32,34],nc_slice(source,name,nc_end(source,name)),b[58]),nc_slice(value,4,Enum.count(value)),b[34])
     more = if left == 0 do b[] else if nc_word(source,after,b[44]) == 0 do b[] else tm_tag_pairs(source,nc_end(source,after),left-1) end end
-    if Enum.count(more) == 0 do Enum.concat(nc_u24(nc_cursor(value,0)),one) else nc_join(nc_slice(more,0,3),one,nc_slice(more,3,Enum.count(more))) end
+    if Enum.count(more) == 0 do Enum.concat(nc_u32(nc_long(value,0)),one) else nc_join(nc_slice(more,0,4),one,nc_slice(more,4,Enum.count(more))) end
   end
   # One @tag from pos (its @): where it ends, then its strings.
   def tm_tag(source: bytes, pos: integer): bytes do
     word = nc_start(source,nc_end(source,pos))
     first = nc_start(source,nc_end(source,word))
     value = tm_tag_value(source,nc_end(source,word))
-    if (byte_at(source,first)-34)*(byte_at(source,first)-58) == 0 do nc_join(nc_slice(value,0,3),b[44,32,34],Enum.concat(nc_slice(value,3,Enum.count(value)),b[34])) else tm_tag_pairs(source,first,32) end
+    if (byte_at(source,first)-34)*(byte_at(source,first)-58) == 0 do nc_join(nc_slice(value,0,4),b[44,32,34],Enum.concat(nc_slice(value,4,Enum.count(value)),b[34])) else tm_tag_pairs(source,first,32) end
   end
-  def tm_tag_end(source: bytes, pos: integer): integer do nc_cursor(tm_tag(source,pos),0) end
+  def tm_tag_end(source: bytes, pos: integer): integer do nc_long(tm_tag(source,pos),0) end
   # The tags written from pos up to stop.
   def tm_tag_run(source: bytes, pos: integer, stop: integer): bytes do
     start = if pos == 0 do 0-1 else nc_start(source,pos) end
@@ -417,7 +417,7 @@ defmodule NativeTesting do
     end end end
   end
   def tm_module_tags(source: bytes, recs: bytes, i: integer): bytes do
-    if i*26 >= Enum.count(recs) do b[] else
+    if i*32 >= Enum.count(recs) do b[] else
       if tm_kind(recs,i) != 5 do tm_module_tags(source,recs,i+1) else if tm_module(recs,i) != 0 do tm_module_tags(source,recs,i+1) else
         Enum.concat(tm_tag_text(source,tm_at(recs,i)),tm_module_tags(source,recs,i+1))
       end end
@@ -425,7 +425,7 @@ defmodule NativeTesting do
   end
   def tm_tag_text(source: bytes, pos: integer): bytes do
     one = tm_tag(source,pos)
-    nc_slice(one,3,Enum.count(one))
+    nc_slice(one,4,Enum.count(one))
   end
   # The tags of a group: those of the last describe of the group that has any.
   def tm_group_last(recs: bytes, canon: bytes, group: integer, j: integer): integer do
@@ -436,7 +436,7 @@ defmodule NativeTesting do
     end
   end
   def tm_group_tags(source: bytes, recs: bytes, canon: bytes, group: integer): bytes do
-    if group == 0 do b[] else Enum.concat(tm_group_tags(source,recs,canon,tm_of(recs,group-1)),tm_group_own(source,recs,tm_group_last(recs,canon,tm_canon(canon,group),nc_units(Enum.count(recs),26)-1))) end
+    if group == 0 do b[] else Enum.concat(tm_group_tags(source,recs,canon,tm_of(recs,group-1)),tm_group_own(source,recs,tm_group_last(recs,canon,tm_canon(canon,group),nc_units(Enum.count(recs),32)-1))) end
   end
   def tm_group_own(source: bytes, recs: bytes, last: integer): bytes do
     if last < 0 do b[] else tm_tag_run(source,tm_tags(recs,last),tm_at(recs,last)) end
@@ -481,7 +481,7 @@ defmodule NativeTesting do
     end
   end
   def tm_refs(source: bytes, recs: bytes, canon: bytes, i: integer, d: integer): bytes do
-    if d > Enum.at(recs,i*26+6,0) do b[] else
+    if d > Enum.at(recs,i*32+7,0) do b[] else
       Enum.concat(tm_refs_in(source,recs,canon,i*32+d+1,0,tm_setups(recs,canon)),tm_refs(source,recs,canon,i,d+1))
     end
   end
@@ -494,11 +494,15 @@ defmodule NativeTesting do
   # of the describe blocks around it, where it stands, its tags, and the
   # functions to call.
   def tm_case(source: bytes, recs: bytes, canon: bytes, marks: bytes, i: integer): bytes do
+    # Only a test has a name: another record's is 0, where no string stands.
+    if tm_kind(recs,i) != 1 do b[] else if tm_module(recs,i) != 0 do b[] else tm_case_one(source,recs,canon,marks,i) end end
+  end
+  def tm_case_one(source: bytes, recs: bytes, canon: bytes, marks: bytes, i: integer): bytes do
     name = tm_name(recs,i)
     tags = nc_join(tm_module_tags(source,recs,0),tm_group_tags(source,recs,canon,tm_of(recs,i)),tm_tag_run(source,tm_tags(recs,i),tm_at(recs,i)))
     first = nc_join(nc_join(b[123,34],tm_path(source,recs,tm_of(recs,i)),tm_inner(source,name+1,nc_end(source,name)-1)),b[34,44,32,34],tm_where(source,marks,tm_at(recs,i)))
     second = nc_join(nc_join(nc_join(b[34,44,32,91,34,34],tags,b[93,44,32,91]),tm_refs(source,recs,canon,i,0),nc_join(b[38],tm_module_name(source),b[46,116,101,115,116,127])),tm_digits(i),b[47,49,93,125,44,10])
-    if tm_kind(recs,i) != 1 do b[] else if tm_module(recs,i) != 0 do b[] else Enum.concat(first,second) end end
+    Enum.concat(first,second)
   end
   def tm_cases(source: bytes, recs: bytes, canon: bytes, marks: bytes, first: integer, stop: integer): bytes do
     if stop-first <= 0 do b[] else
@@ -509,7 +513,7 @@ defmodule NativeTesting do
     end
   end
   def tm_alls(source: bytes, recs: bytes, i: integer): bytes do
-    if i*26 >= Enum.count(recs) do b[] else
+    if i*32 >= Enum.count(recs) do b[] else
       if tm_kind(recs,i) != 3 do tm_alls(source,recs,i+1) else if tm_module(recs,i) != 0 do tm_alls(source,recs,i+1) else
         Enum.concat(nc_join(nc_join(b[38],tm_module_name(source),b[46,115,101,116,117,112,127]),tm_digits(i),b[47,49,44,32]),tm_alls(source,recs,i+1))
       end end
@@ -518,7 +522,7 @@ defmodule NativeTesting do
   # The module whose main runs the tests: a module of the library's kind, so
   # that a trace shows nothing of it.
   def tm_main(source: bytes, recs: bytes, canon: bytes): bytes do
-    count = nc_units(Enum.count(recs),26)
+    count = nc_units(Enum.count(recs),32)
     marks = nz_marks(source,0,Enum.count(source),10,10)
     cases = Enum.concat(tm_cases(source,recs,canon,marks,0,count),tm_doc_cases(source,recs,canon,0))
     nc_join(nc_join(b[10,100,101,102,109,111,100,117,108,101,32,65,108,99,104,127,109,127,84,80,114,111,99,101,115,115,32,100,111,32,105,109,112,111,114,116,32,34,109,111,100,117,108,101,58],tm_module_name(source),b[34,10,100,101,102,32,109,97,105,110,40,41,32,100,111,10,108,127,32,61,32,91,10]),cases,nc_join(nc_join(b[123,34,34,44,32,34,34,44,32,91,34,34,93,44,32,91,102,110,40,99,127,58,32,105,110,116,101,103,101,114,41,58,32,105,110,116,101,103,101,114,32,100,111,32,99,127,32,101,110,100,93,125,93,10,97,127,32,61,32,91],tm_alls(source,recs,0),b[102,110,40,99,127,58,32,105,110,116,101,103,101,114,41,58,32,105,110,116,101,103,101,114,32,100,111,32,99,127,32,101,110,100,93,10,84,101,115,116,105,110,103,46,95,114,117,110,40,34]),tm_module_name(source),b[34,44,32,108,127,44,32,97,127,41,10,101,110,100,10,101,110,100,10]))
@@ -528,11 +532,9 @@ defmodule NativeTesting do
   # text and its tail (mx_made).
   def tm_prepare(given: bytes): bytes do
     size = Enum.count(given)
-    # A test file is under 16 MiB (its rewriting keeps a place in three
-    # bytes): a longer text is compiled as it is.
-    if size > 16777215 do b[0] else if mx_raw(given,0,size,b[116,101,115,116]) == 0 do b[0] else
+    if mx_raw(given,0,size,b[116,101,115,116]) == 0 do b[0] else
       if tm_entry(given,0) == 1 do b[0] else tm_found(given,tm_walk(given,tm_cursor(0,0,3,nc_zeros(41)))) end
-    end end
+    end
   end
   # 1 when the program defines native_compile, a compiler entry, which has
   # no tests: the word elsewhere (a comment, a string) makes no entry.
@@ -541,10 +543,10 @@ defmodule NativeTesting do
     if hit < 0 do 0 else if ac_leading(given,hit) == 1 do 1 else tm_entry(given,hit+1) end end
   end
   def tm_found(given: bytes, walked: bytes): bytes do
-    recs = nc_slice(walked,48,Enum.count(walked))
-    count = nc_units(Enum.count(recs),26)
+    recs = nc_slice(walked,50,Enum.count(walked))
+    count = nc_units(Enum.count(recs),32)
     tainted = if mx_raw(given,0,Enum.count(given),b[127]) == 0 do 0 else mx_tainted(given,0) end
-    if Enum.at(walked,6,0) != 1 do b[0] else if tm_any(recs,0,count,1)+tm_any(recs,0,count,6) == 0 do b[0] else
+    if Enum.at(walked,8,0) != 1 do b[0] else if tm_any(recs,0,count,1)+tm_any(recs,0,count,6) == 0 do b[0] else
       if tainted+tm_mained(given,nc_start(given,0),0) > 0 do b[] else if count > 60000 do b[] else tm_made(given,recs,Enum.concat(tm_canons(given,recs,0,b[]),tm_facts(given,recs))) end end
     end end
   end
@@ -555,7 +557,7 @@ defmodule NativeTesting do
     if hit < 0 do 0 else if ac_leading(given,hit) == 1 do 1 else tm_mained(given,pos,hit+1) end end
   end
   def tm_made(given: bytes, recs: bytes, canon: bytes): bytes do
-    count = nc_units(Enum.count(recs),26)
+    count = nc_units(Enum.count(recs),32)
     first = tm_edit_start(recs,0)
     pieces = nc_join(tm_src(0,first),tm_edits(given,recs,canon,0,count),tm_lit(tm_main(given,recs,canon),tm_at(recs,0)))
     mx_made(given,pieces)
@@ -591,27 +593,31 @@ defmodule NativeTesting do
     middle = first+nc_half(stop-first)
     if stop-first <= 1 do first else if nc_long(moved,middle*16) <= pos do tm_seat(moved,pos,middle,stop) else tm_seat(moved,pos,first,middle) end end
   end
+  # A moved record's place is the low 30 bits of its second word, under
+  # two bits that say how it stands (mx_moved_one): here 64 and 128.
+  def tm_flag(moved: bytes, k: integer): integer do nc_units(nc_long(moved,k*16+4),1073741824)*64 end
+  def tm_place(moved: bytes, k: integer): integer do nc_long(moved,k*16+4)-tm_flag(moved,k)*16777216 end
   # Where the place q of the first text stands in the program.
   def tm_point(m1: bytes, q: integer): integer do
     k = tm_seat(m1,q,0,nc_units(Enum.count(m1),16))
-    if Enum.at(m1,k*16+7,0) == 0 do nc_cursor(m1,k*16+4)+q-nc_long(m1,k*16) else nc_cursor(m1,k*16+4) end
+    if tm_flag(m1,k) == 0 do tm_place(m1,k)+q-nc_long(m1,k*16) else tm_place(m1,k) end
   end
   def tm_moved(start: integer, place: integer, flag: integer, rest: bytes): bytes do
-    nc_join(nc_u32(start),Enum.concat(nc_u24(place),b[flag]),rest)
+    nc_join(nc_u32(start),nc_u32(place+flag*16777216),rest)
   end
   # A run of left bytes of the second text from s that stood from p on in
   # the first, whose record k holds p.
   def tm_span(m1: bytes, s: integer, p: integer, left: integer, k: integer): bytes do
-    flag = Enum.at(m1,k*16+7,0)
-    place = if flag == 0 do nc_cursor(m1,k*16+4)+p-nc_long(m1,k*16) else nc_cursor(m1,k*16+4) end
+    flag = tm_flag(m1,k)
+    place = if flag == 0 do tm_place(m1,k)+p-nc_long(m1,k*16) else tm_place(m1,k) end
     room = if (k+1)*16 >= Enum.count(m1) do left else nc_long(m1,k*16+16)-p end
     one = tm_moved(s,place,flag,nc_slice(m1,k*16+8,k*16+16))
     if left <= room do one else Enum.concat(one,tm_span(m1,s+room,p+room,left-room,k+1)) end
   end
   def tm_joined(m2: bytes, m1: bytes, size: integer, first: integer, stop: integer): bytes do
     s = nc_long(m2,first*16)
-    place = nc_cursor(m2,first*16+4)
-    flag = Enum.at(m2,first*16+7,0)
+    flag = tm_flag(m2,first)
+    place = tm_place(m2,first)
     e = if (first+1)*16 >= Enum.count(m2) do size else nc_long(m2,first*16+16) end
     named = nc_long(m2,first*16+8)
     file = if flag >= 64 do if flag < 128 do nc_slice(m2,first*16+8,first*16+12) else if flag >= 192 do nc_slice(m2,first*16+8,first*16+12) else if nc_read(m2,first*16+8)+nc_read(m2,first*16+10) == 131070 do b[255,255,255,255] else nc_u32(tm_point(m1,named)) end end end else b[255,255,255,255] end
@@ -644,11 +650,11 @@ defmodule NativeTesting do
     paren = nc_expect(source,nc_end(source,name),b[40])
     first = if paren < 0 do b[] else nc_expression(source,paren,env,table,depth) end
     comma = if nc_pos(first) < 0 do 0-1 else nc_expect(source,nc_pos(first),b[44]) end
-    tm_second(source,Enum.concat(nc_u24(name),first),if comma < 0 do b[] else if nc_word(source,comma,b[102,110]) == 1 do nf_inferred(source,nc_start(source,comma),env,table,depth,Enum.concat(nt_cell(nc_kind(first)),b[1,9])) else nc_expression(source,comma,env,table,depth) end end)
+    tm_second(source,Enum.concat(nc_u32(name),first),if comma < 0 do b[] else if nc_word(source,comma,b[102,110]) == 1 do nf_inferred(source,nc_start(source,comma),env,table,depth,Enum.concat(nt_cell(nc_kind(first)),b[1,9])) else nc_expression(source,comma,env,table,depth) end end)
   end
   def tm_second(source: bytes, held: bytes, second: bytes): bytes do
-    name = nc_cursor(held,0)
-    first = nc_slice(held,3,Enum.count(held))
+    name = nc_long(held,0)
+    first = nc_slice(held,4,Enum.count(held))
     close = if nc_pos(second) < 0 do 0-1 else nc_expect(source,nc_pos(second),b[41]) end
     given = tm_gives(nc_kind(second))
     kept = if tm_provides(given) == 0 do nc_kind(first) else given end
@@ -779,7 +785,7 @@ defmodule NativeTesting do
     slash = if refer == 0 do 0 else tm_find(source,start+1,stop,5,0) end
     if start < 0 do st else if start >= stop do st else
       if refer == 0 do tm_scan(source,tm_next(source,start),stop,tm_seen(source,start,st)) else
-        if slash >= stop do st else tm_scan(source,nc_end(source,slash+1),stop,Enum.concat(b[0,1],nc_slice(st,2,9))) end
+        if slash >= stop do st else tm_scan(source,nc_end(source,slash+1),stop,Enum.concat(b[0,1],nc_slice(st,2,11))) end
       end
     end end
   end
@@ -793,30 +799,30 @@ defmodule NativeTesting do
     better = if prec == 0 do 0 else if best == 99 do 0 else if best == 0 do 1 else if prec < best do 1 else if prec > best do 0 else if prec == 8 do 0 else 1 end end end end end end
     block = nc_word(source,start,b[105,102])+nc_word(source,start,b[99,97,115,101])+nc_word(source,start,b[99,111,110,100])+nc_word(source,start,b[116,114,121])+nc_word(source,start,b[102,111,114])+nc_word(source,start,b[119,105,116,104])+nc_word(source,start,b[117,110,108,101,115,115])+nc_word(source,start,b[114,101,99,101,105,118,101])+nc_word(source,start,b[102,110])+nc_word(source,start,b[113,117,111,116,101])
     operand = if prec > 0 do 0 else if (kind-2)*(kind-3) == 0 do if nc_word(source,start,b[110,111,116]) == 1 do 0 else 1 end else if value == 126 do if tm_plen(source,start) == 3 do 0 else 1 end else if (value-34)*(value-41)*(value-93)*(value-125) == 0 do 1 else 0 end end end end
-    if depth > 0 do Enum.concat(b[next,if next == 0 do 1 else 0 end],nc_slice(st,2,9)) else
-      if block > 0 do Enum.concat(b[next,0,99],nc_slice(st,3,9)) else
-        if better == 1 do nc_join(b[next,0,prec],nc_u24(start),nc_u24(tm_next(source,start))) else Enum.concat(b[next,operand],nc_slice(st,2,9)) end
+    if depth > 0 do Enum.concat(b[next,if next == 0 do 1 else 0 end],nc_slice(st,2,11)) else
+      if block > 0 do Enum.concat(b[next,0,99],nc_slice(st,3,11)) else
+        if better == 1 do nc_join(b[next,0,prec],nc_u32(start),nc_u32(tm_next(source,start))) else Enum.concat(b[next,operand],nc_slice(st,2,11)) end
       end
     end
   end
-  def tm_blank(): bytes do b[0,0,0,0,0,0,0,0,0] end
+  def tm_blank(): bytes do b[0,0,0,0,0,0,0,0,0,0,0] end
   # An expression from a up to b, in parentheses when it binds looser than least.
   def tm_fmt(source: bytes, a: integer, b: integer, least: integer): bytes do
     s = nc_start(source,a)
     e = nz_before(source,b-1)+1
     if s < 0 do tm_no() else if s >= e do tm_no() else
       if byte_at(source,s) == 40 do
-        if tm_match(source,s,e) == e do tm_fmt(source,s+1,e-1,least) else tm_shaped(source,Enum.concat(nc_u24(s),nc_u24(e)),least,tm_scan(source,s,e,tm_blank())) end
-      else tm_shaped(source,Enum.concat(nc_u24(s),nc_u24(e)),least,tm_scan(source,s,e,tm_blank())) end
+        if tm_match(source,s,e) == e do tm_fmt(source,s+1,e-1,least) else tm_shaped(source,Enum.concat(nc_u32(s),nc_u32(e)),least,tm_scan(source,s,e,tm_blank())) end
+      else tm_shaped(source,Enum.concat(nc_u32(s),nc_u32(e)),least,tm_scan(source,s,e,tm_blank())) end
     end end
   end
   def tm_shaped(source: bytes, span: bytes, least: integer, st: bytes): bytes do
-    s = nc_cursor(span,0)
-    e = nc_cursor(span,3)
+    s = nc_long(span,0)
+    e = nc_long(span,4)
     prec = Enum.at(st,2,0)
     if prec == 99 do tm_no() else if prec == 0 do tm_unary(source,s,e,least) else
       text = tm_binary(source,span,st)
-      if tm_bad(text) == 1 do text else if tm_called(source,nc_cursor(st,3)) == 1 do text else if prec < least do nc_join(b[40],text,b[41]) else text end end end
+      if tm_bad(text) == 1 do text else if tm_called(source,nc_long(st,3)) == 1 do text else if prec < least do nc_join(b[40],text,b[41]) else text end end end
     end end
   end
   # 1 for an operator that is written as a call: the bitwise ones and =~.
@@ -829,17 +835,17 @@ defmodule NativeTesting do
     s = nc_start(source,a)
     e = nz_before(source,b-1)+1
     st = if s < 0 do tm_blank() else if s >= e do tm_blank() else tm_scan(source,s,e,tm_blank()) end end
-    p = nc_cursor(st,3)
+    p = nc_long(st,3)
     whole = if byte_at(source,s) != 40 do 0 else if tm_match(source,s,e) == e do 1 else 0 end end
     if whole == 1 do tm_root(source,s+1,e-1) else
       if Enum.at(st,2,0) > 2 do 0 else if nc_word(source,p,b[111,114]) == 1 do 1 else if nc_word(source,p,b[97,110,100]) == 1 do 2 else 0 end end end
     end
   end
   def tm_binary(source: bytes, span: bytes, st: bytes): bytes do
-    s = nc_cursor(span,0)
-    e = nc_cursor(span,3)
-    p = nc_cursor(st,3)
-    q = nc_cursor(st,6)
+    s = nc_long(span,0)
+    e = nc_long(span,4)
+    p = nc_long(st,3)
+    q = nc_long(st,7)
     prec = Enum.at(st,2,0)
     a = byte_at(source,p)
     pair = a*256+byte_at(source,p+1)
@@ -857,15 +863,15 @@ defmodule NativeTesting do
   end
   # roots: what the two sides are (tm_root), the left times four.
   def tm_sided(source: bytes, span: bytes, st: bytes, roots: integer): bytes do
-    p = nc_cursor(st,3)
-    q = nc_cursor(st,6)
+    p = nc_long(st,3)
+    q = nc_long(st,7)
     prec = Enum.at(st,2,0)
     mine = if prec > 2 do 0 else if classify_ascii(byte_at(source,p)) != 2 do 0 else prec end end
     left = nc_units(roots,4)
     right = roots-left*4
     low = if mine == 0 do if prec == 3 do 4 else if prec == 8 do 9 else prec end end else if left == 0 do prec else if left == mine do prec else 100 end end end
     high = if mine == 0 do if prec == 3 do 4 else if prec == 8 do 8 else prec+1 end end else if right == 0 do prec+1 else if right == mine do prec+1 else 100 end end end
-    tm_cat(tm_fmt(source,nc_cursor(span,0),p,low),nc_join(b[32],tm_raw(source,p,q),b[32]),tm_fmt(source,q,nc_cursor(span,3),high))
+    tm_cat(tm_fmt(source,nc_long(span,0),p,low),nc_join(b[32],tm_raw(source,p,q),b[32]),tm_fmt(source,q,nc_long(span,4),high))
   end
   def tm_floaty(source: bytes, s: integer, te: integer): integer do
     if byte_at(source,s)*256+byte_at(source,s+1) == 12408 do 0 else mx_raw(source,s,te,b[46])+mx_raw(source,s,te,b[101])+mx_raw(source,s,te,b[69]) end
@@ -923,13 +929,13 @@ defmodule NativeTesting do
     after = nc_start(source,s+1)
     whole = if is_digit(byte_at(source,after)) == 0 do 0 else if nc_end(source,after) == e do 1 else 0 end end
     core = tm_core(source,s+1,e)
-    inner = nc_cursor(core,0)
-    single = if is_digit(byte_at(source,inner)) == 0 do 0 else if nc_end(source,inner) == nc_cursor(core,3) do 1 else 0 end end
+    inner = nc_long(core,0)
+    single = if is_digit(byte_at(source,inner)) == 0 do 0 else if nc_end(source,inner) == nc_long(core,4) do 1 else 0 end end
     if nc_word(source,s,b[110,111,116]) == 1 do tm_cat(b[110,111,116,32],tm_fmt(source,nc_end(source,s),e,100),b[]) else
       if value == 45 do
         if single == 0 do tm_cat(b[45],tm_fmt(source,s+1,e,100),b[]) else
-          if tm_floaty(source,inner,nc_cursor(core,3)) == 0 do Enum.concat(b[45],tm_decimal(source,inner,nc_cursor(core,3))) else
-            if whole == 1 do nc_join(b[35,123,105,110,115,112,101,99,116,40,45],nc_slice(source,inner,e),b[41,125]) else nc_join(b[45,40,35,123,105,110,115,112,101,99,116,40],nc_slice(source,inner,nc_cursor(core,3)),b[41,125,41]) end
+          if tm_floaty(source,inner,nc_long(core,4)) == 0 do Enum.concat(b[45],tm_decimal(source,inner,nc_long(core,4))) else
+            if whole == 1 do nc_join(b[35,123,105,110,115,112,101,99,116,40,45],nc_slice(source,inner,e),b[41,125]) else nc_join(b[45,40,35,123,105,110,115,112,101,99,116,40],nc_slice(source,inner,nc_long(core,4)),b[41,125,41]) end
           end
         end
       else
@@ -943,8 +949,8 @@ defmodule NativeTesting do
   def tm_core(source: bytes, a: integer, b: integer): bytes do
     s = nc_start(source,a)
     e = nz_before(source,b-1)+1
-    if s < 0 do Enum.concat(nc_u24(a),nc_u24(a)) else if s >= e do Enum.concat(nc_u24(a),nc_u24(a)) else
-      if byte_at(source,s) != 40 do Enum.concat(nc_u24(s),nc_u24(e)) else if tm_match(source,s,e) == e do tm_core(source,s+1,e-1) else Enum.concat(nc_u24(s),nc_u24(e)) end end
+    if s < 0 do Enum.concat(nc_u32(a),nc_u32(a)) else if s >= e do Enum.concat(nc_u32(a),nc_u32(a)) else
+      if byte_at(source,s) != 40 do Enum.concat(nc_u32(s),nc_u32(e)) else if tm_match(source,s,e) == e do tm_core(source,s+1,e-1) else Enum.concat(nc_u32(s),nc_u32(e)) end end
     end end
   end
   # &name/2 and &Module.name/2.
@@ -999,7 +1005,7 @@ defmodule NativeTesting do
     made = tm_primary(source,s,e)
     constant = if byte_at(source,s) != 64 do 0 else if nc_end(source,s+1) >= e do 1 else 0 end end
     if constant == 1 do tm_constant(source,s+1,e,least) else
-      if Enum.at(made,3,0) == 255 do tm_no() else tm_post(source,nc_cursor(made,0),e,nc_slice(made,3,Enum.count(made))) end
+      if Enum.at(made,4,0) == 255 do tm_no() else tm_post(source,nc_long(made,0),e,nc_slice(made,4,Enum.count(made))) end
     end
   end
   def tm_post(source: bytes, pos: integer, e: integer, text: bytes): bytes do
@@ -1044,11 +1050,11 @@ defmodule NativeTesting do
     close = if (value-40)*(value-91)*(value-123) == 0 do tm_match(source,s,e) else 0-1 end
     te = if (kind-2)*(kind-3) == 0 do nc_end(source,s) else if (value-34)*(value-126) == 0 do nc_end(source,s) else s+1 end end
     if (value-40)*(value-91)*(value-123) == 0 do
-      if close < 0 do b[0,0,0,255] else Enum.concat(nc_u24(close),tm_bracket(source,s,close)) end
+      if close < 0 do b[0,0,0,0,255] else Enum.concat(nc_u32(close),tm_bracket(source,s,close)) end
     else
-      if kind == 3 do Enum.concat(nc_u24(te),if tm_floaty(source,s,te) == 0 do tm_raw(source,s,te) else tm_float(source,s,te) end) else
-        if value == 34 do Enum.concat(nc_u24(te),tm_cat(b[92,34],if byte_at(source,s+1)*256+byte_at(source,s+2) == 8738 do tm_heredoc(source,nz_line_end(source,s)+1,te-3,tm_indent(source,te-4,0)) else tm_string(source,s+1,te-1) end,b[92,34])) else
-          if value == 126 do Enum.concat(nc_u24(te),tm_sigil(source,s,te)) else tm_named(source,s,e) end
+      if kind == 3 do Enum.concat(nc_u32(te),if tm_floaty(source,s,te) == 0 do tm_raw(source,s,te) else tm_float(source,s,te) end) else
+        if value == 34 do Enum.concat(nc_u32(te),tm_cat(b[92,34],if byte_at(source,s+1)*256+byte_at(source,s+2) == 8738 do tm_heredoc(source,nz_line_end(source,s)+1,te-3,tm_indent(source,te-4,0)) else tm_string(source,s+1,te-1) end,b[92,34])) else
+          if value == 126 do Enum.concat(nc_u32(te),tm_sigil(source,s,te)) else tm_named(source,s,e) end
         end
       end
     end
@@ -1070,11 +1076,11 @@ defmodule NativeTesting do
     atom = if value != 58 do 0 else if byte_at(source,s+1) == 34 do nc_end(source,s+1) else nc_end(source,s+1) end end
     call = if byte_at(source,te) == 40 do 1 else 0 end
     wrapped = nc_word(source,s,b[115,111,109,101])+nc_word(source,s,b[110,111,110,101])+nc_word(source,s,b[111,107])+nc_word(source,s,b[101,114,114,111,114])
-    if value == 58 do Enum.concat(nc_u24(atom),tm_raw(source,s,atom)) else
-      if value == 64 do Enum.concat(nc_u24(nc_end(source,s+1)),tm_constant(source,s+1,nc_end(source,s+1),100)) else
+    if value == 58 do Enum.concat(nc_u32(atom),tm_raw(source,s,atom)) else
+      if value == 64 do Enum.concat(nc_u32(nc_end(source,s+1)),tm_constant(source,s+1,nc_end(source,s+1),100)) else
         if value == 37 do tm_struct(source,s,e) else
-          if classify_ascii(value) != 2 do b[0,0,0,255] else if wrapped > 0 do b[0,0,0,255] else
-            Enum.concat(nc_u24(te),Enum.concat(if call == 0 do b[] else if (value-65)*(90-value) >= 0 do b[] else tm_owned(source,s,te) end end,tm_raw(source,s,te)))
+          if classify_ascii(value) != 2 do b[0,0,0,0,255] else if wrapped > 0 do b[0,0,0,0,255] else
+            Enum.concat(nc_u32(te),Enum.concat(if call == 0 do b[] else if (value-65)*(90-value) >= 0 do b[] else tm_owned(source,s,te) end end,tm_raw(source,s,te)))
           end end
         end
       end
@@ -1092,7 +1098,7 @@ defmodule NativeTesting do
     owned = if mx_raw(source,s+1,brace,b[46]) == 1 do b[] else if mx_raw(source,home,last,nc_join(b[115,116,114,117,99,116,32],name,b[32,100,111]))+mx_raw(source,home,last,nc_join(b[115,116,114,117,99,116,32],name,b[91])) == 0 do b[] else Enum.concat(tm_home_name(source,home),b[46]) end end
     fields = tm_list(source,if bar >= close-1 do brace+1 else bar+1 end,close-1)
     base = if bar >= close-1 do b[] else tm_cat(tm_fmt(source,brace+1,bar,0),b[32,124,32],b[]) end
-    if close < 0 do b[0,0,0,255] else Enum.concat(nc_u24(close),tm_cat(nc_join(b[37],owned,name),tm_cat(b[123],base,fields),b[125])) end
+    if close < 0 do b[0,0,0,0,255] else Enum.concat(nc_u32(close),tm_cat(nc_join(b[37],owned,name),tm_cat(b[123],base,fields),b[125])) end
   end
   def tm_brace(source: bytes, pos: integer, e: integer): integer do
     if pos >= e do 0-1 else if byte_at(source,pos) == 123 do pos else if (byte_at(source,pos)-32)*(byte_at(source,pos)-10) == 0 do 0-1 else tm_brace(source,pos+1,e) end end end
@@ -1190,7 +1196,7 @@ defmodule NativeTesting do
     te = if named == start do tm_next(source,start) else if byte_at(source,tm_next(source,named)) != 40 do tm_next(source,start) else if tm_macro(source,named,tm_next(source,named)) < 0 do tm_next(source,start) else tm_next(source,named) end end end
     macro = if classify_ascii(byte_at(source,start)) != 2 do 0-1 else if byte_at(source,te) != 40 do 0-1 else tm_macro(source,if te == tm_next(source,start) do start else named end,te) end end
     close = if macro < 0 do 0-1 else tm_match(source,te,stop) end
-    made = if close < 0 do b[] else tm_template(source,macro,Enum.concat(nc_u24(te+1),nc_u24(close-1))) end
+    made = if close < 0 do b[] else tm_template(source,macro,Enum.concat(nc_u32(te+1),nc_u32(close-1))) end
     if start < 0 do nc_slice(source,pos,stop) else if start >= stop do nc_slice(source,pos,stop) else
       if Enum.count(made) == 0 do Enum.concat(nc_slice(source,pos,te),tm_expand(source,te,stop)) else
         nc_join(nc_slice(source,pos,start),nc_join(b[40],made,b[41]),tm_expand(source,close,stop))
@@ -1205,8 +1211,8 @@ defmodule NativeTesting do
     quoted = nc_start(source,nc_end(source,first))
     second = nc_start(source,nc_end(source,quoted))
     inside = nc_end(source,second)
-    last = if close < 0 do 0-1 else if nc_opens(source,first)*nc_word(source,quoted,b[113,117,111,116,101])*nc_opens(source,second) == 0 do 0-1 else nc_body_end(source,inside,16777216) end end
-    if last < 0 do b[] else tm_subst(source,inside,last,nc_join(nc_u24(open),span,b[])) end
+    last = if close < 0 do 0-1 else if nc_opens(source,first)*nc_word(source,quoted,b[113,117,111,116,101])*nc_opens(source,second) == 0 do 0-1 else nc_body_end(source,inside,1073741824) end end
+    if last < 0 do b[] else tm_subst(source,inside,last,nc_join(nc_u32(open),span,b[])) end
   end
   # Which of the names between a and b the name at name is; -1 for none.
   def tm_param_at(source: bytes, a: integer, b: integer, name: integer, index: integer): integer do
@@ -1224,11 +1230,11 @@ defmodule NativeTesting do
     start = nc_start(source,pos)
     te = tm_next(source,start)
     name = nc_start(source,te+1)
-    open = nc_cursor(plan,0)
+    open = nc_long(plan,0)
     index = if nc_word(source,start,b[117,110,113,117,111,116,101]) == 0 do 0-1 else if byte_at(source,te) != 40 do 0-1 else tm_param_at(source,open+1,tm_match(source,open,Enum.count(source))-1,name,0) end end
     if start < 0 do b[] else if start >= stop do b[] else
       if index < 0 do Enum.concat(nc_slice(source,pos,te),tm_subst(source,te,stop,plan)) else
-        nc_join(nc_slice(source,pos,start),nc_join(b[40],tm_argument(source,nc_cursor(plan,3),nc_cursor(plan,6),index),b[41]),tm_subst(source,tm_match(source,te,stop),stop,plan))
+        nc_join(nc_slice(source,pos,start),nc_join(b[40],tm_argument(source,nc_long(plan,4),nc_long(plan,8),index),b[41]),tm_subst(source,tm_match(source,te,stop),stop,plan))
       end
     end end
   end
@@ -1249,29 +1255,29 @@ defmodule NativeTesting do
   def tm_hit(source: bytes, pos: integer, stop: integer, count: integer): bytes do
     start = nc_start(source,pos)
     after = nc_end(source,start)
-    if start < 0 do Enum.concat(nc_u24(stop),b[3]) else if start >= stop do Enum.concat(nc_u24(stop),b[3]) else
-      if count == 0 do Enum.concat(nc_u24(start),b[0]) else
-        if nc_word(source,start,b[97,115,115,101,114,116])*nc_word(source,after,b[40]) == 1 do Enum.concat(nc_u24(start),b[if byte_at(source,start-1) == 46 do 0 else 1 end]) else
-          if nc_word(source,start,b[99,104,101,99,107])*nc_word(source,after,b[97,108,108]) == 1 do Enum.concat(nc_u24(start),b[2]) else tm_hit(source,after,stop,count-1) end
+    if start < 0 do Enum.concat(nc_u32(stop),b[3]) else if start >= stop do Enum.concat(nc_u32(stop),b[3]) else
+      if count == 0 do Enum.concat(nc_u32(start),b[0]) else
+        if nc_word(source,start,b[97,115,115,101,114,116])*nc_word(source,after,b[40]) == 1 do Enum.concat(nc_u32(start),b[if byte_at(source,start-1) == 46 do 0 else 1 end]) else
+          if nc_word(source,start,b[99,104,101,99,107])*nc_word(source,after,b[97,108,108]) == 1 do Enum.concat(nc_u32(start),b[2]) else tm_hit(source,after,stop,count-1) end
         end
       end
     end end
   end
   # held: where the text not yet written starts, and 1 when the program has a macro.
   def tm_rewrite(source: bytes, held: bytes, pos: integer, stop: integer): bytes do
-    from = nc_cursor(held,0)
+    from = nc_long(held,0)
     hit = tm_hit(source,pos,stop,64)
-    kind = Enum.at(hit,3,0)
-    at = nc_cursor(hit,0)
+    kind = Enum.at(hit,4,0)
+    at = nc_long(hit,0)
     if kind == 3 do tm_src(from,stop) else if kind == 0 do tm_rewrite(source,held,if at == pos do nc_end(source,at) else at end,stop) else
-      tm_rewritten(source,nc_join(nc_u24(from),nc_u24(at),nc_slice(held,3,4)),stop,if kind == 1 do tm_assert(source,at,stop,Enum.at(held,3,0)) else tm_check(source,at,stop,Enum.at(held,3,0)) end)
+      tm_rewritten(source,nc_join(nc_u32(from),nc_u32(at),nc_slice(held,4,5)),stop,if kind == 1 do tm_assert(source,at,stop,Enum.at(held,4,0)) else tm_check(source,at,stop,Enum.at(held,4,0)) end)
     end end
   end
   def tm_rewritten(source: bytes, span: bytes, stop: integer, made: bytes): bytes do
-    at = nc_cursor(span,3)
-    next = nc_cursor(made,0)
-    if Enum.count(made) == 0 do tm_rewrite(source,Enum.concat(nc_slice(span,0,3),nc_slice(span,6,7)),nc_end(source,at),stop) else
-      nc_join(tm_src(nc_cursor(span,0),at),nc_slice(made,3,Enum.count(made)),tm_rewrite(source,Enum.concat(nc_u24(next),nc_slice(span,6,7)),next,stop))
+    at = nc_long(span,4)
+    next = nc_long(made,0)
+    if Enum.count(made) == 0 do tm_rewrite(source,Enum.concat(nc_slice(span,0,4),nc_slice(span,8,9)),nc_end(source,at),stop) else
+      nc_join(tm_src(nc_long(span,0),at),nc_slice(made,4,Enum.count(made)),tm_rewrite(source,Enum.concat(nc_u32(next),nc_slice(span,8,9)),next,stop))
     end
   end
   # assert(left == right) in a test tells what both sides were:
@@ -1283,19 +1289,19 @@ defmodule NativeTesting do
     open = nc_end(source,at)
     close = tm_match(source,open,stop)
     one = if close < 0 do 0 else if tm_find(source,open+1,close-1,1,0) < close-1 do 0 else 1 end end
-    core = if one == 0 do b[0,0,0,0,0,0] else tm_core(source,open+1,close-1) end
-    st = if one == 0 do tm_blank() else tm_scan(source,nc_cursor(core,0),nc_cursor(core,3),tm_blank()) end
-    p = nc_cursor(st,3)
-    q = nc_cursor(st,6)
+    core = if one == 0 do b[0,0,0,0,0,0,0,0] else tm_core(source,open+1,close-1) end
+    st = if one == 0 do tm_blank() else tm_scan(source,nc_long(core,0),nc_long(core,4),tm_blank()) end
+    p = nc_long(st,3)
+    q = nc_long(st,7)
     pair = byte_at(source,p)*256+byte_at(source,p+1)
     compares = if Enum.at(st,2,0) != 3 do 0 else if classify_ascii(byte_at(source,p)) == 2 do 0 else if pair == 15742 do 0 else 1 end end end
     code = if one == 0 do tm_no() else if macros == 0 do tm_code(source,open+1,close-1) else tm_coded(source,open+1,close-1,8) end end
     line = if tm_bad(code) == 1 do b[] else Enum.concat(b[92,110,32,32,32,32,32,99,111,100,101,58,32,32],code) end
     if one == 0 do b[] else
       if compares == 1 do
-        Enum.concat(nc_u24(close),nc_join(nc_join(tm_lit(b[99,97,115,101,32],at),tm_src(nc_cursor(core,0),p),tm_lit(b[32,100,111,32,108,127,32,45,62,10,99,97,115,101,32,84,127,46,95,95,97,115,40,108,127,44,32],at)),tm_src(q,nc_cursor(core,3)),tm_lit(nc_join(nc_join(b[41,32,100,111,32,114,127,32,45,62,10,105,102,32,110,111,116,32,40,108,127,32],nc_slice(source,p,q),b[32,114,127,41,32,100,111,32,102,108,117,110,107,40,34,97,115,115,101,114,116,105,111,110,32,102,97,105,108,101,100]),line,b[92,110,32,32,32,32,32,108,101,102,116,58,32,32,34,32,60,62,32,105,110,115,112,101,99,116,40,108,127,41,32,60,62,32,34,92,110,32,32,32,32,32,114,105,103,104,116,58,32,34,32,60,62,32,105,110,115,112,101,99,116,40,114,127,41,41,32,101,110,100,10,101,110,100,10,101,110,100]),at)))
+        Enum.concat(nc_u32(close),nc_join(nc_join(tm_lit(b[99,97,115,101,32],at),tm_src(nc_long(core,0),p),tm_lit(b[32,100,111,32,108,127,32,45,62,10,99,97,115,101,32,84,127,46,95,95,97,115,40,108,127,44,32],at)),tm_src(q,nc_long(core,4)),tm_lit(nc_join(nc_join(b[41,32,100,111,32,114,127,32,45,62,10,105,102,32,110,111,116,32,40,108,127,32],nc_slice(source,p,q),b[32,114,127,41,32,100,111,32,102,108,117,110,107,40,34,97,115,115,101,114,116,105,111,110,32,102,97,105,108,101,100]),line,b[92,110,32,32,32,32,32,108,101,102,116,58,32,32,34,32,60,62,32,105,110,115,112,101,99,116,40,108,127,41,32,60,62,32,34,92,110,32,32,32,32,32,114,105,103,104,116,58,32,34,32,60,62,32,105,110,115,112,101,99,116,40,114,127,41,41,32,101,110,100,10,101,110,100,10,101,110,100]),at)))
       else
-        Enum.concat(nc_u24(close),nc_join(tm_lit(b[105,102,32,110,111,116,32,40],at),tm_src(open+1,close-1),tm_lit(nc_join(b[41,32,100,111,32,102,108,117,110,107,40,34,97,115,115,101,114,116,105,111,110,32,102,97,105,108,101,100],line,b[34,41,32,101,110,100]),at)))
+        Enum.concat(nc_u32(close),nc_join(tm_lit(b[105,102,32,110,111,116,32,40],at),tm_src(open+1,close-1),tm_lit(nc_join(b[41,32,100,111,32,102,108,117,110,107,40,34,97,115,115,101,114,116,105,111,110,32,102,97,105,108,101,100],line,b[34,41,32,101,110,100]),at)))
       end
     end
   end
@@ -1316,7 +1322,7 @@ defmodule NativeTesting do
     comma = tm_find(source,pos,opening,1,0)
     mine = if tm_clause_kind(source,pos,comma) == kind do 1 else 0 end
     if nc_start(source,pos) >= opening do b[] else
-      if mine*(1-index)*(1+index) == 1 do Enum.concat(nc_u24(pos),nc_u24(comma)) else if comma >= opening do b[] else tm_clause(source,comma+1,opening,kind,index-mine) end end
+      if mine*(1-index)*(1+index) == 1 do Enum.concat(nc_u32(pos),nc_u32(comma)) else if comma >= opening do b[] else tm_clause(source,comma+1,opening,kind,index-mine) end end
     end
   end
   def tm_clauses(source: bytes, pos: integer, opening: integer, kind: integer): integer do
@@ -1333,44 +1339,44 @@ defmodule NativeTesting do
   # plan: where the check stands, where its clauses start, the do, and how
   # many generators it has.
   def tm_generators(source: bytes, plan: bytes, j: integer): bytes do
-    at = nc_cursor(plan,0)
-    n = Enum.at(plan,9,0)
-    span = tm_clause(source,nc_cursor(plan,3),nc_cursor(plan,6),1,j)
-    arrow = tm_find(source,nc_cursor(span,0),nc_cursor(span,3),7,0)
+    at = nc_long(plan,0)
+    n = Enum.at(plan,12,0)
+    span = tm_clause(source,nc_long(plan,4),nc_long(plan,8),1,j)
+    arrow = tm_find(source,nc_long(span,0),nc_long(span,4),7,0)
     name = tm_drawn(at,j)
     inner = if j+1 < n do tm_generators(source,plan,j+1) else tm_lit(if n == 1 do name else nc_join(b[123],tm_drawn_all(at,0,n),b[125]) end,at) end
-    nc_join(nc_join(tm_lit(if j+1 < n do b[71,101,110,46,98,105,110,100,40] else b[71,101,110,46,109,97,112,40] end,at),tm_src(arrow+2,nc_cursor(span,3)),tm_lit(nc_join(nc_join(b[44,32,102,110,32],name,b[32,45,62,10,99,97,115,101,32]),name,b[32,100,111,32]),at)),nc_join(tm_src(nc_cursor(span,0),arrow),tm_lit(b[32,45,62,10],at),inner),tm_lit(b[10,101,110,100,10,101,110,100,41],at))
+    nc_join(nc_join(tm_lit(if j+1 < n do b[71,101,110,46,98,105,110,100,40] else b[71,101,110,46,109,97,112,40] end,at),tm_src(arrow+2,nc_long(span,4)),tm_lit(nc_join(nc_join(b[44,32,102,110,32],name,b[32,45,62,10,99,97,115,101,32]),name,b[32,100,111,32]),at)),nc_join(tm_src(nc_long(span,0),arrow),tm_lit(b[32,45,62,10],at),inner),tm_lit(b[10,101,110,100,10,101,110,100,41],at))
   end
   def tm_patterns(source: bytes, plan: bytes, j: integer): bytes do
-    at = nc_cursor(plan,0)
-    span = tm_clause(source,nc_cursor(plan,3),nc_cursor(plan,6),1,j)
-    arrow = tm_find(source,nc_cursor(span,0),nc_cursor(span,3),7,0)
-    if j >= Enum.at(plan,9,0) do b[] else nc_join(if j == 0 do b[] else tm_lit(b[44,32],at) end,tm_src(nc_cursor(span,0),arrow),tm_patterns(source,plan,j+1)) end
+    at = nc_long(plan,0)
+    span = tm_clause(source,nc_long(plan,4),nc_long(plan,8),1,j)
+    arrow = tm_find(source,nc_long(span,0),nc_long(span,4),7,0)
+    if j >= Enum.at(plan,12,0) do b[] else nc_join(if j == 0 do b[] else tm_lit(b[44,32],at) end,tm_src(nc_long(span,0),arrow),tm_patterns(source,plan,j+1)) end
   end
   def tm_whole(source: bytes, plan: bytes): bytes do
-    at = nc_cursor(plan,0)
-    if Enum.at(plan,9,0) == 1 do tm_patterns(source,plan,0) else nc_join(tm_lit(b[123],at),tm_patterns(source,plan,0),tm_lit(b[125],at)) end
+    at = nc_long(plan,0)
+    if Enum.at(plan,12,0) == 1 do tm_patterns(source,plan,0) else nc_join(tm_lit(b[123],at),tm_patterns(source,plan,0),tm_lit(b[125],at)) end
   end
   def tm_filters(source: bytes, plan: bytes, k: integer): bytes do
-    at = nc_cursor(plan,0)
-    span = tm_clause(source,nc_cursor(plan,3),nc_cursor(plan,6),2,k)
-    if Enum.count(span) == 0 do b[] else nc_join(tm_lit(if k == 0 do b[40] else b[41,32,97,110,100,32,40] end,at),tm_src(nc_cursor(span,0),nc_cursor(span,3)),tm_filters(source,plan,k+1)) end
+    at = nc_long(plan,0)
+    span = tm_clause(source,nc_long(plan,4),nc_long(plan,8),2,k)
+    if Enum.count(span) == 0 do b[] else nc_join(tm_lit(if k == 0 do b[40] else b[41,32,97,110,100,32,40] end,at),tm_src(nc_long(span,0),nc_long(span,4)),tm_filters(source,plan,k+1)) end
   end
   def tm_check(source: bytes, at: integer, stop: integer, macros: integer): bytes do
     first = nc_end(source,nc_start(source,nc_end(source,at)))
     opening = tm_find(source,first,stop,6,0)
     inside = nc_end(source,opening)
-    last = if opening >= stop do 0-1 else nc_body_end(source,inside,16777216) end
+    last = if opening >= stop do 0-1 else nc_body_end(source,inside,1073741824) end
     n = if last < 0 do 0 else tm_clauses(source,first,opening,1) end
-    plan = nc_join(nc_u24(at),nc_u24(first),Enum.concat(nc_u24(opening),b[if n > 250 do 0 else n end]))
+    plan = nc_join(nc_u32(at),nc_u32(first),Enum.concat(nc_u32(opening),b[if n > 250 do 0 else n end]))
     filtered = if n == 0 do 0 else tm_clauses(source,first,opening,2) end
     chosen = if n == 0 do b[] else tm_clause(source,first,opening,3,0) end
-    runs = if Enum.count(chosen) == 0 do b[] else Enum.concat(tm_lit(b[44,32],at),tm_src(nc_end(source,nc_start(source,nc_cursor(chosen,0)))+1,nc_cursor(chosen,3))) end
+    runs = if Enum.count(chosen) == 0 do b[] else Enum.concat(tm_lit(b[44,32],at),tm_src(nc_end(source,nc_start(source,nc_long(chosen,0)))+1,nc_long(chosen,4))) end
     sifted = if filtered == 0 do b[] else nc_join(nc_join(tm_lit(b[44,32,102,110,32],at),tm_whole(source,plan),tm_lit(b[32,45,62,10],at)),tm_filters(source,plan,0),tm_lit(b[41,10,101,110,100,41],at)) end
     # It starts with a generator, and takes one option, max_runs.
-    led = if n == 0 do 0 else if tm_clause_kind(source,first,tm_find(source,first,opening,1,0)) != 1 do 0 else if tm_clauses(source,first,opening,3) > 1 do 0 else if Enum.count(chosen) == 0 do 1 else nc_word(source,nc_start(source,nc_cursor(chosen,0)),b[109,97,120,95,114,117,110,115]) end end end end
+    led = if n == 0 do 0 else if tm_clause_kind(source,first,tm_find(source,first,opening,1,0)) != 1 do 0 else if tm_clauses(source,first,opening,3) > 1 do 0 else if Enum.count(chosen) == 0 do 1 else nc_word(source,nc_start(source,nc_long(chosen,0)),b[109,97,120,95,114,117,110,115]) end end end end
     if led == 0 do b[] else if last >= stop do b[] else
-      Enum.concat(nc_u24(nc_end(source,last)),nc_join(nc_join(tm_lit(if filtered == 0 do b[71,101,110,46,99,104,101,99,107,40] else b[71,101,110,46,99,104,101,99,107,40,71,101,110,46,102,105,108,116,101,114,40] end,at),tm_generators(source,plan,0),sifted),nc_join(tm_lit(b[44,32,102,110,32],at),tm_whole(source,plan),tm_lit(b[32,45,62,10],at)),nc_join(tm_rewrite(source,Enum.concat(nc_u24(inside),b[macros]),inside,last),tm_lit(b[10,101,110,100],at),Enum.concat(runs,tm_lit(b[41],at)))))
+      Enum.concat(nc_u32(nc_end(source,last)),nc_join(nc_join(tm_lit(if filtered == 0 do b[71,101,110,46,99,104,101,99,107,40] else b[71,101,110,46,99,104,101,99,107,40,71,101,110,46,102,105,108,116,101,114,40] end,at),tm_generators(source,plan,0),sifted),nc_join(tm_lit(b[44,32,102,110,32],at),tm_whole(source,plan),tm_lit(b[32,45,62,10],at)),nc_join(tm_rewrite(source,Enum.concat(nc_u32(inside),b[macros]),inside,last),tm_lit(b[10,101,110,100],at),Enum.concat(runs,tm_lit(b[41],at)))))
     end end
   end
   # doctest Module: one test for each function of that module whose @doc
@@ -1380,14 +1386,14 @@ defmodule NativeTesting do
   # Module.function/arity and everything in it stands where the function's
   # name does.
   # The documented functions of the module whose declarations start at pos:
-  # nine bytes each, where the string of the @doc starts and ends and
+  # twelve bytes each, where the string of the @doc starts and ends and
   # where the function's name stands.
   def tm_docs(source: bytes, pos: integer, held: integer): bytes do
     start = nc_start(source,pos)
     next = nc_start(source,nc_end(source,start))
     text = nc_start(source,nc_end(source,next))
     defs = nc_word(source,start,b[100,101,102])+nc_word(source,start,b[100,101,102,112])
-    stop = if nc_opens(source,start)+nf_untyped(source,start) == 0 do start else nc_body_end(source,nc_end(source,start),16777216) end
+    stop = if nc_opens(source,start)+nf_untyped(source,start) == 0 do start else nc_body_end(source,nc_end(source,start),1073741824) end
     if start < 0 do b[] else if start >= Enum.count(source) do b[] else if stop < 0 do b[] else if nc_word(source,start,b[101,110,100]) == 1 do b[] else
       if byte_at(source,start) == 64 do
         # The text may be a ~S or ~s sigil: its string starts after the two signs.
@@ -1396,7 +1402,7 @@ defmodule NativeTesting do
         end
       else
         if defs == 0 do tm_docs(source,nc_end(source,stop),held) else
-          Enum.concat(if held == 0 do b[] else nc_join(nc_u24(held),nc_u24(nc_end(source,held)),nc_u24(next)) end,tm_docs(source,nc_end(source,next),0))
+          Enum.concat(if held == 0 do b[] else nc_join(nc_u32(held),nc_u32(nc_end(source,held)),nc_u32(next)) end,tm_docs(source,nc_end(source,next),0))
         end
       end
     end end end end
@@ -1454,14 +1460,14 @@ defmodule NativeTesting do
   # The test of the documented function number n of record i; b[] when its
   # document holds no example.
   def tm_doc_test(source: bytes, recs: bytes, i: integer, docs: bytes, n: integer): bytes do
-    name = nc_cursor(docs,n*9+6)
-    body = tm_examples(tm_inside(source,nc_cursor(docs,n*9),nc_cursor(docs,n*9+3)),0,b[],b[],0)
-    pieces = tm_rewrite(body,b[0,0,0,0],0,Enum.count(body))
+    name = nc_long(docs,n*12+8)
+    body = tm_examples(tm_inside(source,nc_long(docs,n*12),nc_long(docs,n*12+4)),0,b[],b[],0)
+    pieces = tm_rewrite(body,b[0,0,0,0,0],0,Enum.count(body))
     head = nc_join(nc_join(b[100,101,102,32,116,101,115,116,127],tm_digits(i),b[127]),tm_digits(n),nc_join(b[40,99,127,58,32,105,110,116,101,103,101,114,41,58,32,105,110,116,101,103,101,114,32,100,111,32,35],tm_hex(tm_doc_name(source,tm_name(recs,i),name),0),b[10]))
-    if Enum.count(body) == 0 do b[] else tm_lit(nc_join(head,mx_text(body,pieces,0,nc_units(Enum.count(pieces),13)),b[10,101,110,100,10]),name) end
+    if Enum.count(body) == 0 do b[] else tm_lit(nc_join(head,mx_text(body,pieces,0,nc_units(Enum.count(pieces),17)),b[10,101,110,100,10]),name) end
   end
   def tm_doc_tests(source: bytes, recs: bytes, i: integer, docs: bytes, n: integer): bytes do
-    if n*9 >= Enum.count(docs) do b[] else Enum.concat(tm_doc_test(source,recs,i,docs,n),tm_doc_tests(source,recs,i,docs,n+1)) end
+    if n*12 >= Enum.count(docs) do b[] else Enum.concat(tm_doc_test(source,recs,i,docs,n),tm_doc_tests(source,recs,i,docs,n+1)) end
   end
   # What takes the place of doctest Module: the tests, or the words as
   # they stand when no module of the program has that name.
@@ -1471,23 +1477,26 @@ defmodule NativeTesting do
   end
   # The documented functions of record i as the runner takes them.
   def tm_doc_case(source: bytes, held: bytes, docs: bytes, n: integer): bytes do
-    i = nc_cursor(held,0)
-    recs = nc_slice(held,6+nc_cursor(held,3),Enum.count(held))
-    canon = nc_slice(held,6,6+nc_cursor(held,3))
-    name = nc_cursor(docs,n*9+6)
-    body = tm_examples(tm_inside(source,nc_cursor(docs,n*9),nc_cursor(docs,n*9+3)),0,b[],b[],0)
+    i = nc_long(held,0)
+    recs = nc_slice(held,8+nc_long(held,4),Enum.count(held))
+    canon = nc_slice(held,8,8+nc_long(held,4))
+    name = nc_long(docs,n*12+8)
+    body = tm_examples(tm_inside(source,nc_long(docs,n*12),nc_long(docs,n*12+4)),0,b[],b[],0)
     first = nc_join(nc_join(b[123,34],ac_quoted(tm_doc_name(source,tm_name(recs,i),name),0,Enum.count(tm_doc_name(source,tm_name(recs,i),name))),b[34,44,32,34]),tm_where(source,nz_marks(source,0,Enum.count(source),10,10),name),nc_join(b[34,44,32,91,34,34],tm_module_tags(source,recs,0),b[93,44,32,91]))
     second = nc_join(tm_refs(source,recs,canon,i,0),nc_join(nc_join(b[38],tm_module_name(source),b[46,116,101,115,116,127]),tm_digits(i),b[127]),Enum.concat(tm_digits(n),b[47,49,93,125,44,10]))
-    if n*9 >= Enum.count(docs) do b[] else Enum.concat(if Enum.count(body) == 0 do b[] else Enum.concat(first,second) end,tm_doc_case(source,held,docs,n+1)) end
+    if n*12 >= Enum.count(docs) do b[] else Enum.concat(if Enum.count(body) == 0 do b[] else Enum.concat(first,second) end,tm_doc_case(source,held,docs,n+1)) end
   end
   def tm_doc_cases(source: bytes, recs: bytes, canon: bytes, i: integer): bytes do
-    inside = if i*26 >= Enum.count(recs) do 0-1 else tm_module_at(source,tm_name(recs,i)) end
-    held = nc_join(nc_u24(i),nc_u24(Enum.count(canon)),Enum.concat(canon,recs))
-    if i*26 >= Enum.count(recs) do b[] else
+    if i*32 >= Enum.count(recs) do b[] else
       if tm_kind(recs,i) != 6 do tm_doc_cases(source,recs,canon,i+1) else if tm_module(recs,i) != 0 do tm_doc_cases(source,recs,canon,i+1) else
-        Enum.concat(if inside < 0 do b[] else tm_doc_case(source,held,tm_docs(source,inside,0),0) end,tm_doc_cases(source,recs,canon,i+1))
+        Enum.concat(tm_doc_cases_of(source,recs,canon,i),tm_doc_cases(source,recs,canon,i+1))
       end end
     end
+  end
+  def tm_doc_cases_of(source: bytes, recs: bytes, canon: bytes, i: integer): bytes do
+    inside = tm_module_at(source,tm_name(recs,i))
+    held = nc_join(nc_u32(i),nc_u32(Enum.count(canon)),Enum.concat(canon,recs))
+    if inside < 0 do b[] else tm_doc_case(source,held,tm_docs(source,inside,0),0) end
   end
   # Native smoke test; assembled with the compiler.
   def main() do System.halt(0) end
