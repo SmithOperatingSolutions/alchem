@@ -44,7 +44,7 @@ defmodule NativeProtocols do
     body = nc_expect(work,stop,b[100,111])
     last = if body < 0 do -1 else mp_declared(work,body,0) end
     if mx_upper(byte_at(work,name)) == 0 do b[] else if byte_at(work,stop) == 46 do b[] else if last < 0 do b[] else
-      nc_join(nc_u24(nc_end(work,last)),mx_record(5,cur,mx_three(name,stop,body),b[]),mx_record(7,cur,mx_two(pos,nc_end(work,last)),b[]))
+      nc_join(nc_u32(nc_end(work,last)),mx_record(5,cur,mx_three(name,stop,body),b[]),mx_record(7,cur,mx_two(pos,nc_end(work,last)),b[]))
     end end end
   end
   # The functions a module has defined so far, from record at on.
@@ -56,19 +56,19 @@ defmodule NativeProtocols do
   def mp_defined_from(ix: bytes, cur: integer, at: integer, count: integer): integer do
     kind = Enum.at(ix,at,0)
     if at >= Enum.count(ix) do count else
-      mp_defined_from(ix,cur,at+24,count+(if (kind-3)*(kind-6) != 0 do 0 else if nc_read(ix,at+1) == cur do 1 else 0 end end))
+      mp_defined_from(ix,cur,at+32,count+(if (kind-3)*(kind-6) != 0 do 0 else if nc_read(ix,at+1) == cur do 1 else 0 end end))
     end
   end
   # 1 when the tokens from a up to stop are those from b up to end.
   def mp_same(work: bytes, a: integer, stop: integer, places: bytes): integer do
-    b = nc_cursor(places,0)
+    b = nc_long(places,0)
     first = nc_start(work,a)
     second = nc_start(work,b)
     size = nc_end(work,first)-first
     done = if first >= stop do 1 else if first < 0 do 1 else 0 end end
-    over = if second >= nc_cursor(places,3) do 1 else if second < 0 do 1 else 0 end end
+    over = if second >= nc_long(places,4) do 1 else if second < 0 do 1 else 0 end end
     if done+over > 0 do if done+over == 2 do 1 else 0 end else
-      if mx_same(work,first,second,size) == 0 do 0 else mp_same(work,first+size,stop,Enum.concat(nc_u24(second+size),nc_slice(places,3,6))) end
+      if mx_same(work,first,second,size) == 0 do 0 else mp_same(work,first+size,stop,Enum.concat(nc_u32(second+size),nc_slice(places,4,8))) end
     end
   end
   # defimpl Protocol, for: Type do ... end at pos: where it ends, then its
@@ -80,7 +80,7 @@ defmodule NativeProtocols do
     typed = if colon < 0 do b[] else nc_type(work,colon) end
     body = nc_expect(work,nc_pos(typed),b[100,111])
     if mx_name(work,name) == 0 do b[] else if body < 0 do b[] else
-      mp_functions(work,body,nc_join(nc_join(nc_u16(cur),mx_two(name,nc_end(work,name)),mx_two(nc_start(work,colon),nc_pos(typed))),nc_u24(mp_defined(ix,cur,0)),nc_u24(pos)),b[],0)
+      mp_functions(work,body,nc_join(nc_join(nc_u16(cur),mx_two(name,nc_end(work,name)),mx_two(nc_start(work,colon),nc_pos(typed))),nc_u32(mp_defined(ix,cur,0)),nc_u32(pos)),b[],0)
     end end
   end
   # plan: the module, the protocol's name, the type (from, to), the number
@@ -90,10 +90,10 @@ defmodule NativeProtocols do
     cur = nc_read(plan,0)
     made = if nc_word(work,start,b[100,101,102])+nc_word(work,start,b[100,101,102,112]) == 0 do b[] else mp_function(work,start,plan) end
     if nc_word(work,start,b[101,110,100]) == 1 do
-      if count == 0 do b[] else nc_join(nc_u24(nc_end(work,start)),acc,mx_record(7,cur,mx_two(start,nc_end(work,start)),b[])) end
+      if count == 0 do b[] else nc_join(nc_u32(nc_end(work,start)),acc,mx_record(7,cur,mx_two(start,nc_end(work,start)),b[])) end
     else
-      if Enum.count(made) < 3 do b[] else
-        mp_functions(work,nc_cursor(made,0),plan,nc_join(acc,if count == 0 do mx_record(7,cur,mx_two(nc_cursor(plan,17),start),b[]) else b[] end,nc_slice(made,3,Enum.count(made))),count+1)
+      if Enum.count(made) < 4 do b[] else
+        mp_functions(work,nc_long(made,0),plan,nc_join(acc,if count == 0 do mx_record(7,cur,mx_two(nc_long(plan,22),start),b[]) else b[] end,nc_slice(made,4,Enum.count(made))),count+1)
       end
     end
   end
@@ -108,15 +108,15 @@ defmodule NativeProtocols do
     named = nc_end(work,first)
     typed = nc_expect(work,named,b[58])
     given = if typed < 0 do b[] else nc_type(work,typed) end
-    fits = if typed < 0 do nc_word(work,named,b[44])+nc_word(work,named,b[41]) else if nc_pos(given) < 0 do 0 else mp_same(work,typed,nc_pos(given),nc_slice(plan,8,14)) end end
-    close = np_close(work,stop,0,16777216)
+    fits = if typed < 0 do nc_word(work,named,b[44])+nc_word(work,named,b[41]) else if nc_pos(given) < 0 do 0 else mp_same(work,typed,nc_pos(given),nc_slice(plan,10,18)) end end
+    close = np_close(work,stop,0,1073741824)
     result = nc_expect(work,close,b[58])
     body = if result < 0 do -1 else nc_expect(work,nc_pos(nc_type(work,result)),b[100,111]) end
-    last = if body < 0 do -1 else nc_body_end(work,body,16777216) end
+    last = if body < 0 do -1 else nc_body_end(work,body,1073741824) end
     # stop is -1 when what stands for the name does not end (`def "name(`).
-    told = if stop < 0 do b[] else mx_record(6,nc_read(plan,0),nc_join(mx_two(name,stop),nc_slice(plan,2,14),nc_slice(plan,14,17)),b[]) end
+    told = if stop < 0 do b[] else mx_record(6,nc_read(plan,0),nc_join(mx_two(name,stop),nc_slice(plan,2,18),nc_slice(plan,18,22)),b[]) end
     if stop < 0 do b[] else if mx_name(work,name)*mx_name(work,first)*fits == 0 do b[] else if last < 0 do b[] else if mp_named(work,nc_start(work,nc_expect(work,if typed < 0 do named else nc_pos(given) end,b[44])),16) == 0 do b[] else
-      nc_join(Enum.concat(nc_u24(nc_end(work,last)),told),mx_record(8,nc_read(plan,0),mx_two(stop,stop),Enum.concat(nc_slice(plan,2,8),nc_slice(plan,14,17))),if typed < 0 do mx_record(9,nc_read(plan,0),mx_two(named,named),nc_slice(plan,8,14)) else b[] end)
+      nc_join(Enum.concat(nc_u32(nc_end(work,last)),told),mx_record(8,nc_read(plan,0),mx_two(stop,stop),Enum.concat(nc_slice(plan,2,10),nc_slice(plan,18,22))),if typed < 0 do mx_record(9,nc_read(plan,0),mx_two(named,named),nc_slice(plan,10,18)) else b[] end)
     end end end end
   end
   # 1 when the parameters from pos on (after the first) are names with their
@@ -132,13 +132,13 @@ defmodule NativeProtocols do
   # The record of a kind from first up to stop whose name is the name at
   # pos, of any module: the first one, -1 for none.
   def mp_first(work: bytes, ix: bytes, kind: integer, pos: integer, bounds: bytes): integer do
-    first = nc_cursor(bounds,0)
-    stop = nc_cursor(bounds,3)
+    first = nc_long(bounds,0)
+    stop = nc_long(bounds,4)
     middle = first+nc_half(stop-first)
-    base = mx_base(ix)+first*24
+    base = mx_base(ix)+first*32
     if stop-first <= 0 do -1 else
       if stop-first == 1 do
-        if Enum.at(ix,base,0) != kind do -1 else if mx_same(work,nc_cursor(ix,base+3),pos,nc_cursor(ix,base+6)-nc_cursor(ix,base+3)) == 1 do base else -1 end end
+        if Enum.at(ix,base,0) != kind do -1 else if mx_same(work,nc_long(ix,base+3),pos,nc_long(ix,base+7)-nc_long(ix,base+3)) == 1 do base else -1 end end
       else
         left = mp_first(work,ix,kind,pos,mx_two(first,middle))
         if left >= 0 do left else mp_first(work,ix,kind,pos,mx_two(middle,stop)) end
@@ -157,46 +157,46 @@ defmodule NativeProtocols do
     end
   end
   # How many arguments the function named at name takes, and where its
-  # result type stands (from, to; zeros for none): seven bytes.
+  # result type stands (from, to; zeros for none): nine bytes.
   def mp_outline(work: bytes, name: integer): bytes do
     stop = nc_end(work,name)
     open = nc_expect(work,stop,b[40])
-    spans = if nc_word(work,open,b[41]) == 1 do b[] else mx_narrow(nc_code(nc_list_collect(work,open,b[],0,41))) end
-    close = np_close(work,stop,0,16777216)
+    spans = if nc_word(work,open,b[41]) == 1 do b[] else nc_code(nc_list_collect(work,open,b[],0,41)) end
+    close = np_close(work,stop,0,1073741824)
     typed = nc_expect(work,close,b[58])
-    Enum.concat(b[nc_units(Enum.count(spans),6)],if typed < 0 do b[0,0,0,0,0,0] else mx_two(typed,nc_pos(nc_type(work,typed))) end)
+    Enum.concat(b[nc_units(Enum.count(spans),8)],if typed < 0 do b[0,0,0,0,0,0,0,0] else mx_two(typed,nc_pos(nc_type(work,typed))) end)
   end
   # 1 when the record at base, a function of a defimpl, is not one the
   # pinned compiler takes: its protocol is unknown or lacks the function,
   # the number of arguments or the result type differ, or the protocol has
   # the function for that type already.
   def mp_wrong_one(work: bytes, ix: bytes, base: integer): integer do
-    at = nc_units(base-mx_base(ix),24)
-    home = mp_first(work,ix,5,nc_cursor(ix,base+9),mx_two(0,mx_count(ix)))
-    wanted = if home < 0 do -1 else mp_declares(work,nc_cursor(ix,home+9),nc_cursor(ix,base+3)) end
-    ours = mp_outline(work,nc_cursor(ix,base+3))
-    theirs = if wanted < 0 do b[0,0,0,0,0,0,0] else mp_outline(work,wanted) end
-    typed = if nc_cursor(theirs,1) == 0 do 0 else mp_same(work,nc_cursor(ours,1),nc_cursor(ours,4),nc_slice(theirs,1,7)) end
+    at = nc_units(base-mx_base(ix),32)
+    home = mp_first(work,ix,5,nc_long(ix,base+11),mx_two(0,mx_count(ix)))
+    wanted = if home < 0 do -1 else mp_declares(work,nc_long(ix,home+11),nc_long(ix,base+3)) end
+    ours = mp_outline(work,nc_long(ix,base+3))
+    theirs = if wanted < 0 do b[0,0,0,0,0,0,0,0,0] else mp_outline(work,wanted) end
+    typed = if nc_long(theirs,1) == 0 do 0 else mp_same(work,nc_long(ours,1),nc_long(ours,5),nc_slice(theirs,1,9)) end
     if wanted < 0 do 1 else if Enum.at(ours,0,0) != Enum.at(theirs,0,0) do 1 else if typed == 0 do 1 else mp_twice(work,ix,base,0) end end end
   end
   # 1 when a record before the one at base implements the same function of
   # the same protocol for the same type, or is a clause of the same function.
   def mp_twice(work: bytes, ix: bytes, base: integer, at: integer): integer do
-    other = mx_base(ix)+at*24
-    alike = if Enum.at(ix,other,0) != 6 do 0 else mx_same(work,nc_cursor(ix,base+3),nc_cursor(ix,other+3),nc_cursor(ix,base+6)-nc_cursor(ix,base+3))*mx_same(work,nc_cursor(ix,base+9),nc_cursor(ix,other+9),nc_cursor(ix,base+12)-nc_cursor(ix,base+9)) end
-    block = if nc_cursor(ix,other+21) != nc_cursor(ix,base+21) do 0 else if nc_read(ix,other+1) == nc_read(ix,base+1) do 1 else 0 end end
+    other = mx_base(ix)+at*32
+    alike = if Enum.at(ix,other,0) != 6 do 0 else mx_same(work,nc_long(ix,base+3),nc_long(ix,other+3),nc_long(ix,base+7)-nc_long(ix,base+3))*mx_same(work,nc_long(ix,base+11),nc_long(ix,other+11),nc_long(ix,base+15)-nc_long(ix,base+11)) end
+    block = if nc_long(ix,other+27) != nc_long(ix,base+27) do 0 else if nc_read(ix,other+1) == nc_read(ix,base+1) do 1 else 0 end end
     if other >= base do 0 else
       if alike == 0 do mp_twice(work,ix,base,at+1) else
-        if block == 1 do 1 else if mp_same(work,nc_cursor(ix,base+15),nc_cursor(ix,base+18),nc_slice(ix,other+15,other+21)) == 1 do 1 else mp_twice(work,ix,base,at+1) end end
+        if block == 1 do 1 else if mp_same(work,nc_long(ix,base+19),nc_long(ix,base+23),nc_slice(ix,other+19,other+27)) == 1 do 1 else mp_twice(work,ix,base,at+1) end end
       end
     end
   end
   # 1 when the block of the record at base has the function named at pos.
   def mp_has(work: bytes, ix: bytes, base: integer, pos: integer, at: integer): integer do
-    other = mx_base(ix)+at*24
-    block = if Enum.at(ix,other,0) != 6 do 0 else if nc_cursor(ix,other+21) != nc_cursor(ix,base+21) do 0 else if nc_read(ix,other+1) == nc_read(ix,base+1) do 1 else 0 end end end
+    other = mx_base(ix)+at*32
+    block = if Enum.at(ix,other,0) != 6 do 0 else if nc_long(ix,other+27) != nc_long(ix,base+27) do 0 else if nc_read(ix,other+1) == nc_read(ix,base+1) do 1 else 0 end end end
     if other >= Enum.count(ix) do 0 else
-      if block*mx_same(work,pos,nc_cursor(ix,other+3),nc_end(work,pos)-pos) == 1 do 1 else mp_has(work,ix,base,pos,at+1) end
+      if block*mx_same(work,pos,nc_long(ix,other+3),nc_end(work,pos)-pos) == 1 do 1 else mp_has(work,ix,base,pos,at+1) end
     end
   end
   # 1 when the block of the record at base lacks a function its protocol
@@ -212,11 +212,11 @@ defmodule NativeProtocols do
   end
   # 1 when a protocol is declared twice or an implementation is not sound.
   def mp_wrong_from(work: bytes, ix: bytes, at: integer): integer do
-    base = mx_base(ix)+at*24
+    base = mx_base(ix)+at*32
     kind = Enum.at(ix,base,0)
-    home = if kind != 6 do -1 else mp_first(work,ix,5,nc_cursor(ix,base+9),mx_two(0,mx_count(ix))) end
-    bad = if kind == 5 do if mp_first(work,ix,5,nc_cursor(ix,base+3),mx_two(0,at)) >= 0 do 1 else 0 end else
-      if kind != 6 do 0 else if home < 0 do 1 else if mp_wrong_one(work,ix,base) == 1 do 1 else mp_lacks(work,ix,base,nc_cursor(ix,home+9)) end end end
+    home = if kind != 6 do -1 else mp_first(work,ix,5,nc_long(ix,base+11),mx_two(0,mx_count(ix))) end
+    bad = if kind == 5 do if mp_first(work,ix,5,nc_long(ix,base+3),mx_two(0,at)) >= 0 do 1 else 0 end else
+      if kind != 6 do 0 else if home < 0 do 1 else if mp_wrong_one(work,ix,base) == 1 do 1 else mp_lacks(work,ix,base,nc_long(ix,home+11)) end end end
     end
     if base >= Enum.count(ix) do 0 else if bad == 1 do 1 else mp_wrong_from(work,ix,at+1) end end
   end
@@ -305,10 +305,10 @@ defmodule NativeProtocols do
   end
   # &Protocol.function/2 is &Protocol.function(&1, &2).
   def mp_refer(work: bytes, ctx: bytes, state: bytes): bytes do
-    pos = nc_cursor(state,0)
+    pos = nc_long(state,0)
     stop = nc_end(work,nc_end(work,pos)+1)
     count = byte_at(work,stop+1)-48
-    mx_done(state,stop+2,stop+2,nc_join(mx_run(ctx,nc_cursor(state,9),stop),mx_lit(ctx,b[40],pos),Enum.concat(mp_places(ctx,pos,1,count),mx_lit(ctx,b[41],pos))))
+    mx_done(state,stop+2,stop+2,nc_join(mx_run(ctx,nc_long(state,12),stop),mx_lit(ctx,b[40],pos),Enum.concat(mp_places(ctx,pos,1,count),mx_lit(ctx,b[41],pos))))
   end
   def mp_places(ctx: bytes, pos: integer, index: integer, count: integer): bytes do
     if index > count do b[] else nc_join(mx_lit(ctx,b[38,48+index],pos),if index == count do b[] else mx_lit(ctx,b[44,32],pos) end,mp_places(ctx,pos,index+1,count)) end
@@ -325,7 +325,7 @@ defmodule NativeProtocols do
   def mp_any(ix: bytes, first: integer, stop: integer): integer do
     middle = first+nc_half(stop-first)
     if stop-first <= 0 do 0 else
-      if stop-first == 1 do if Enum.at(ix,mx_base(ix)+first*24,0) == 5 do 1 else 0 end else
+      if stop-first == 1 do if Enum.at(ix,mx_base(ix)+first*32,0) == 5 do 1 else 0 end else
         if mp_any(ix,first,middle) == 1 do 1 else mp_any(ix,middle,stop) end
       end
     end
