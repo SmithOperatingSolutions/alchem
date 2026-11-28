@@ -186,8 +186,11 @@ def long_words(compiler,root):
     name='f'*200000
     source='defmodule A'+name+' do\n  def '+name+'(n: integer): integer do\n    div(n, n - n)\n  end\n  def main() do\n    System.halt('+name+'(1))\n  end\nend\n'
     status,out,err=ran(compiler,root,'names',source)
-    # A trace names a function of at most 254 bytes (issue #70).
-    assert (status,out)==(2,b'') and err.startswith(b'<stdin>:3:5: division by zero\n'),('long names',status,err[:80])
+    assert (status,out)==(2,b'') and err==('<stdin>:3:5: division by zero\n  at A%s.%s (<stdin>:3)\n  at A%s.main (<stdin>:6)\n'%(name,name,name)).encode(),('long names',status,err[:80],err[-80:])
+    # A name of 254 bytes has its length in a byte of the trace's table, a longer one in four.
+    for size in [253,254,255,256]:
+        name='g'*(size-2);source='defmodule A do\n  def '+name+'(n: integer): integer do\n    div(n, n - n)\n  end\n  def main() do\n    System.halt('+name+'(1))\n  end\nend\n'
+        assert ran(compiler,root,'named',source)==(2,b'',('<stdin>:3:5: division by zero\n  at A.%s (<stdin>:3)\n  at A.main (<stdin>:6)\n'%name).encode()),('a name of',size)
     for size,status in [(16777215,0),(16777216,65)]:
         source='defmodule M do\n  def main() do\n    '+'v'*size+' = 42\n    System.halt(0)\n  end\nend\n'
         built=subprocess.run([str(compiler)],input=source.encode(),capture_output=True,env={'PATH':''},timeout=300)

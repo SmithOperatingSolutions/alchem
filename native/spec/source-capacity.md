@@ -278,7 +278,7 @@ What remains fixed, with the reason:
 | Functions; table records | 16,777,214; 16,777,215 | 24-bit numbers ("Limits that remain"); 65,535 and 65,536 until they were widened |
 | Parameters of one function | 65,534 | two bytes of the table record (the pinned compiler takes what its megabyte holds, about 140,000 one-letter parameters) |
 | The description of a type for `inspect`, the JSON library and node messages | 64 KiB a node: a struct of about 3,000 fields, a sum type of about 4,000 variants | a node's length is 16 bits in the format the inspect routine (`spec/integer-parse-x86_64.s`), `library/JSON.alc` and the node codec read. Counts and name lengths in it are one byte, or 255 and four bytes (`ni_count`, `ins_count`), which `inspect` reads; JSON and node messages read one byte, so a type with 255 fields, variants or tuple parts or more has no JSON or wire form (it is refused at compilation: `ni_held`, `ni_small`) |
-| The name of a function in a failure trace; of a type variable | 254 bytes; 255 | one length byte in the trace tables (`nz_named`) and in a type (tag 16) |
+| The name of a type variable | 255 bytes | one length byte in a type (tag 16). A function's name in a failure trace has no bound of its own: its length is a byte of the trace's table up to 254, and from 255 on the byte 255 and four bytes (`nz_named`, `tr_find`) |
 | Forms of one library function | 16 | `ny_forms` tries module names ...v2 to ...v16 |
 | Elements of a byte literal `b[...]` | 128 | the compiler's own dialect only |
 | Characters of a base64 byte literal `b"..."` | 4,096 | the compiler's own dialect only; the closing quote is found in steps of 64 characters, and a seed-built compiler fails past about 768 |
