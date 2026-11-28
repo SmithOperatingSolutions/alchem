@@ -222,7 +222,7 @@ and `examples/kv` of the pinned tree.)
 
 A file is bundled with its imports (`Bundler.bundle`) and the bundle
 compiled by `AlchemCompiler.nc_compile`, the function the standalone
-compiler's entry calls: a bundle over 4,194,303 bytes gives the
+compiler's entry calls: a bundle over 1,073,740,799 bytes gives the
 standalone compiler's `E_RUNTIME_INPUT: input exceeds byte limit`, and a
 program it does not take its one message. Inside `alchem` the compiler's
 code is an ordinary module of a traced program: its arithmetic is

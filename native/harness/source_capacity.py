@@ -104,6 +104,96 @@ def traced(compiler,root,total):
     return trace
 
 
+# What is rewritten before it is compiled (spec/alchem-macros.md): macros, a
+# block given to one, a protocol, a clause-style fn and an HTML template, and
+# a failure inside an expansion.
+REWRITTEN=['defmodule M do\n'
+           '  defmacro square(value) do\n    quote do\n      unquote(value) * unquote(value)\n    end\n  end\n'
+           '  defmacro wrap(do: body) do\n    quote do\n      IO.puts("before")\n      unquote(body)\n      IO.puts("after")\n    end\n  end\n'
+           '  defmacro over(value) do\n    quote do\n      div(unquote(value), unquote(value) - unquote(value))\n    end\n  end\n'
+           '  defprotocol Count do\n    def deep(value): integer\n  end\n'
+           '  defimpl Count, for: integer do\n    def deep(n): integer do\n      if n == 0 do 0 else 1 + Count.deep(n - 1) end\n    end\n  end\n'
+           '  def pick(f: fn[integer, string], x: integer): string do\n    f(x)\n  end\n',
+           '  def fail(n: integer): integer do\n    over(square(n))\n  end\n'
+           '  def main() do\n    IO.puts(Integer.to_string(square(7)))\n    wrap() do\n      IO.puts(Integer.to_string(Count.deep(3)))\n    end\n'
+           '    IO.puts(pick(fn\n      1 -> "a"\n      n when n > 5 -> "b"\n      _ -> "c"\n    end, 9))\n'
+           '    IO.puts(Markup.to_string(~h"<p>#{Integer.to_string(square(3))}</p>"))\n    IO.puts(Integer.to_string(fail(2)))\n  end\nend\n']
+REWRITTEN_OUT=b'49\nbefore\n3\nafter\nb\n<p>9</p>\n'
+# A file of tests: a describe block, a test that passes and one that does not.
+TESTS='defmodule T do\n  describe "sums" do\n    test "adds" do\n      assert(1 + 1 == 2)\n    end\n    test "fails" do\n      assert(1 + 1 == 3)\n    end\n  end\nend\n'
+BLANK=' '*79+'\n'
+
+
+def unmoved(text,first,lines):
+    """text with every line number past first taken back by lines."""
+    return re.sub(rb':(\d+)',lambda m:b':%d'%(int(m.group(1))-lines) if int(m.group(1))>first+lines else m.group(0),text)
+
+
+def ran(compiler,root,name,source):
+    built=subprocess.run([str(compiler)],input=source.encode(),capture_output=True,env={'PATH':''},timeout=600)
+    assert (built.returncode,built.stderr)==(0,b''),(name,'compile',len(source),built.returncode,built.stderr)
+    out=root/name;out.unlink(missing_ok=True);out.write_bytes(built.stdout);out.chmod(0o700)
+    run=started(out)
+    return run.returncode,run.stdout,run.stderr
+
+
+def rewritten(compiler,root,name,parts,front,middle):
+    """parts with front blank lines before them and middle between the first and
+    the rest: what the program does is what it does with none, every line moved."""
+    plain=ran(compiler,root,name+'-plain',''.join(parts))
+    moved=ran(compiler,root,name+f'-{front}-{middle}',BLANK*front+parts[0]+BLANK*middle+''.join(parts[1:]))
+    first=parts[0].count('\n')
+    back=lambda text:unmoved(unmoved(text,first+front,middle),0,front)
+    assert (moved[0],back(moved[1]),back(moved[2]))==plain,(name,front,middle,plain,moved)
+    return plain
+
+
+def long_comment(compiler,root,size):
+    """One comment line of size bytes, before the program, inside a function and
+    after a statement (a comment's scan stopped at 4 MiB)."""
+    line='#'+'c'*(size-1)+'\n'
+    source=line+'defmodule M do\n'+line+'  def main() do\n    value = 40 '+line+'    System.halt(value + 2)\n  end\nend\n'
+    assert ran(compiler,root,f'comment-{size}',source)==(42,b'',b''),('comment line',size)
+
+
+# A declared type is named in a type by where it is declared, so those bytes may
+# be any value, a type's tag among them: a generic call with a library type
+# (Markup) as its argument was refused when one was 26 or 29.
+PLACED='defmodule T do\n  def main() do\n    a = Markup.template("0123456789abcdef", ["b", ""], [Markup.of(1)])\n    IO.puts(inspect(Enum.member?([a], a)))\n  end\nend\n'
+
+
+def placed(compiler,size):
+    """PLACED behind size bytes of blank lines compiles."""
+    blank=(BLANK*(size//80)+(' '*(size%80-1)+'\n' if size%80 else '')).encode()
+    built=subprocess.run([str(compiler)],input=blank+PLACED.encode(),capture_output=True,env={'PATH':''},timeout=120)
+    assert built.returncode==0 and built.stderr==b'' and built.stdout,('a declared type at any place',size,built.returncode,built.stderr)
+    return built.stdout
+
+
+def long_words(compiler,root):
+    """A megabyte of one letter in a string and in a comment, for each letter a
+    word the compiler searches a text for starts with: the search read the
+    token at every byte of the run, a megabyte each time (minutes for 100,000
+    bytes). A name of 200,000 bytes for a function and for a module, which
+    showing the name went into a call deep for; and a name of 16 MiB, which
+    is refused (a record holds a name's length in three bytes)."""
+    for letter in 'SiFGIJnrs':
+        run=letter*1048576
+        source='defmodule M do\n  # '+run+'\n  def main() do\n    IO.puts(Integer.to_string(byte_size("'+run+'")))\n  end\nend\n'
+        built=subprocess.run([str(compiler)],input=source.encode(),capture_output=True,env={'PATH':''},timeout=120)
+        assert (built.returncode,built.stderr)==(0,b''),('a megabyte of',letter,built.returncode,built.stderr)
+    assert ran(compiler,root,'letters',source)==(0,b'1048576\n',b''),'a megabyte of one letter'
+    name='f'*200000
+    source='defmodule A'+name+' do\n  def '+name+'(n: integer): integer do\n    div(n, n - n)\n  end\n  def main() do\n    System.halt('+name+'(1))\n  end\nend\n'
+    status,out,err=ran(compiler,root,'names',source)
+    # A trace names a function of at most 254 bytes (issue #70).
+    assert (status,out)==(2,b'') and err.startswith(b'<stdin>:3:5: division by zero\n'),('long names',status,err[:80])
+    for size,status in [(16777215,0),(16777216,65)]:
+        source='defmodule M do\n  def main() do\n    '+'v'*size+' = 42\n    System.halt(0)\n  end\nend\n'
+        built=subprocess.run([str(compiler)],input=source.encode(),capture_output=True,env={'PATH':''},timeout=300)
+        assert (built.returncode,built.stderr,bool(built.stdout))==(status,REJECTED if status else b'',status==0),('a name of',size,built.returncode,built.stderr)
+
+
 def verify(compiler):
     with tempfile.TemporaryDirectory(prefix='alchem-source-capacity-') as d:
         root=Path(d)
@@ -163,6 +253,26 @@ def verify(compiler):
             jobs+=[pool.submit(deep,compiler,root,OLD+1026),pool.submit(deep,compiler,root,20971521),pool.submit(past,OLD+1,42),pool.submit(past,25165825,42),pool.submit(over)]
             wide=[job.result() for job in jobs]
         assert int(wide[2].split(':')[1])>2000000,wide[2][:200]
+        # What is rewritten keeps its places in four bytes too: the same program
+        # with 16 MiB of blank lines before it, between its macros and their
+        # calls, and both; a file of tests, also behind the 200,000 bytes that
+        # once walked a describe block a byte at a time; a comment line past 4 MiB
+        # and one past 16.
+        far=209716
+        with ThreadPoolExecutor(2) as pool:
+            jobs=[pool.submit(rewritten,compiler,root,'rewritten',REWRITTEN,front,middle) for front,middle in [(far,0),(0,far),(far,far)]]
+            jobs+=[pool.submit(rewritten,compiler,root,'tests',[TESTS],front,0) for front in [2500,far]]
+            jobs+=[pool.submit(long_comment,compiler,root,size) for size in [4194321,16777217]]
+            moved=[job.result() for job in jobs]
+        assert moved[0][0]==2 and moved[0][1].startswith(REWRITTEN_OUT) and b'division by zero' in moved[0][2] and b'M.fail' in moved[0][2],moved[0]
+        assert moved[3][0]==1 and moved[3][1].startswith(b'.F\n\n  1) test sums fails (T)\n     <stdin>:6\n     <stdin>:7:7: assertion failed\n'),moved[3]
+        long_words(compiler,root)
+        # Every value of the low byte of a library type's place, and of the next.
+        with ThreadPoolExecutor(4) as pool:
+            images=list(pool.map(lambda size:placed(compiler,size),[size for low in range(256) for size in (low,low*256)]))
+        out=root/'placed';out.write_bytes(images[-1]);out.chmod(0o700)
+        run=started(out)
+        assert (run.returncode,run.stdout,run.stderr)==(0,b'true\n',b''),('a declared type at any place',run)
         # The compiler's arena is every program's: 16 GiB reserved lazily, halved
         # until the system grants it down to 4 MiB, and collected, so a small
         # address space is enough for a small program: 3 GiB and 32 MiB are,

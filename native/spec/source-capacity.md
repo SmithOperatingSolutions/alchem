@@ -20,16 +20,25 @@ given to `alchem-compiler` directly may be larger than a megabyte because
 the compiler's own source has to pass through it; these are deliberate
 differences.
 
-Two things keep their own, smaller bound:
+What is rewritten before it is compiled has the same bound: macros,
+protocols, HTML templates and an `fn` whose clauses stand on the lines after
+it (`native-macros.alc`, `native-protocols.alc`, `native-templates.alc`) and
+a file of tests (`native-testing.alc`) keep a place of the text in four
+bytes, as the compiler does. They kept it in three until issue #170, and a
+text of 16 MiB or more that might hold one of them was not compiled, or was
+taken to hold no tests. The name an expansion gives what it binds is made of
+its place below 15,752,961 (four characters of 63), so two expansions that
+far apart give the same name; each uses only its own.
 
-- The rewriting of macros, protocols, HTML templates and an `fn` whose
-  clauses stand on the lines after it (`native-macros.alc`) keeps a place in
-  three bytes. A text of 16 MiB or more that may hold one of them
-  (`mx_wanted`: the words `defmacro`, `defprotocol`, `defimpl`, `~h`, `~H`,
-  the byte 127, or such an `fn`, anywhere in it) is not compiled. The text a
-  rewriting makes may pass 16 MiB.
-- A file of tests is under 16 MiB (`tm_prepare`): a longer text is compiled
-  as it is, and has no tests.
+A comment and a string have no bound of their own: a comment's line was
+scanned for at most 4 MiB until issue #174, and a longer one was refused. A
+name is under 16 MiB, since a record holds its length in three bytes
+(`nc_end`): a longer one is refused as a token that does not end, where it
+ended the compiler. Time follows the length of a text, not its square: a
+word looked for in a text (`nc_word`) is compared byte by byte before the
+token at the place is read, where a run of the word's first letter was read
+to its end from each of its bytes, and 100,000 of one letter took a minute
+and a half.
 
 ## What holds a position
 
@@ -265,7 +274,7 @@ What remains fixed, with the reason:
 
 | Limit | Number | Why |
 | --- | --- | --- |
-| Source | 1,073,740,799 bytes, a file or a program; 16,776,191 for a text with a macro, a protocol, a template, a clause-style `fn` or tests | a failure passes its position in 30 bits; the rewriting keeps a place in three bytes (above); the pinned compiler stops at 1,048,576 a file |
+| Source | 1,073,740,799 bytes, a file or a program, rewritten or not | a failure passes its position in 30 bits; the pinned compiler stops at 1,048,576 a file |
 | Functions; table records | 16,777,214; 16,777,215 | 24-bit numbers ("Limits that remain"); 65,535 and 65,536 until they were widened |
 | Parameters of one function | 65,534 | two bytes of the table record (the pinned compiler takes what its megabyte holds, about 140,000 one-letter parameters) |
 | The description of a type for `inspect`, the JSON library and node messages | 64 KiB a node: a struct of about 3,000 fields, a sum type of about 4,000 variants | a node's length is 16 bits in the format the inspect routine (`spec/integer-parse-x86_64.s`), `library/JSON.alc` and the node codec read. Counts and name lengths in it are one byte, or 255 and four bytes (`ni_count`, `ins_count`), which `inspect` reads; JSON and node messages read one byte, so a type with 255 fields, variants or tuple parts or more has no JSON or wire form (it is refused at compilation: `ni_held`, `ni_small`) |
@@ -518,7 +527,19 @@ end of sources of 16,777,217 and 20,971,521 bytes, programs of 16,776,192
 and 25,165,825 bytes that run, and refusal of 1,073,740,800 bytes as they
 are read; the compiler under 3 GiB of address space
 (the arena is halved until it is granted) and under 512 MiB (exit 71); and a
-21.6 MB image whose one function holds more than 16 MiB of code. `harness/modules.py` builds a project
+21.6 MB image whose one function holds more than 16 MiB of code. What is rewritten: a program with macros, a
+block given to one, a protocol, a clause-style `fn`, an HTML template and a
+failure inside an expansion, with 16,777,280 bytes of blank lines before it,
+between its macros and their calls, and both, does what it does with none,
+every line moved; so does a file of tests with a `describe` block, behind
+200,000 bytes and behind 16,777,280; a comment line of 4,194,321 bytes and
+one of 16,777,217 stand before a program, in a module and after a statement.
+A generic call given a library type compiles at each of the 256 values of the
+low byte of the type's place and of the next (a type's bytes were searched
+for a tag, and a place's byte was taken for one). A megabyte of one letter,
+in a comment and in a string, compiles for each letter a searched word
+starts with; a function and a module named in 200,000 bytes compile and
+run; a name of 16,777,215 bytes compiles and one of 16,777,216 is refused. `harness/modules.py` builds a project
 whose imported file is 16,777,217 bytes, with both bundlers, and has both
 refuse a file of 1,073,740,800 bytes, imported or the entry; `harness/file_read.py`
 reads files of 16,777,217 and 1,073,741,824 bytes and is given the error for one byte more. `harness/compiler_entry.py` reads

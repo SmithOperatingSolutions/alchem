@@ -166,7 +166,7 @@ defmodule NativeSourceCompiler do
       if nc_ignored(source,pos) == 0 do pos else
         if steps <= 1 do
           next = nc_spaces(source,pos,16)
-          if byte_at(source,next) == 35 do nc_line(source,next,262144) else next end
+          if byte_at(source,next) == 35 do nc_line(source,next,67108864) else next end
         else
           half = nc_half(steps)
           next = nc_skip(source,pos,half)
@@ -224,8 +224,10 @@ defmodule NativeSourceCompiler do
       kind = classify_ascii(byte_at(source,start))
       # A name may end in ? or !; != after a name is the operator.
       if kind == 2 do
-        stop = nc_scan(source,start,2,1073741824)
-        if byte_at(source,stop) == 63 do stop+1 else if byte_at(source,stop) == 33 do if byte_at(source,stop+1) == 61 do stop else stop+1 end else stop end end
+        # A name is under 16 MiB (a record holds its length in three bytes):
+        # a longer one is a token that does not end.
+        stop = nc_scan(source,start,2,16777215)
+        if stop < 0 do -1 else if byte_at(source,stop) == 63 do stop+1 else if byte_at(source,stop) == 33 do if byte_at(source,stop+1) == 61 do stop else stop+1 end else stop end end end
       else
         if kind == 3 do nh_end(source,start) else nc_punctuation_end(source,start) end
       end
@@ -277,9 +279,12 @@ defmodule NativeSourceCompiler do
   end
   def nc_word(source: bytes, pos: integer, word: bytes): integer do
     start = nc_start(source,pos)
-    # Most words asked for are not there: the first byte says so without reading the token.
+    # Most words asked for are not there: the first byte says so, and then
+    # the word's own bytes, before the token is read. Reading it first went
+    # to the end of a long run of letters from each byte of the run that a
+    # search stopped at (a megabyte of one letter took minutes).
     if start < 0 do 0 else if byte_at(source,start) != Enum.at(word,0,-1) do 0 else
-      if nc_end(source,start)-start != Enum.count(word) do 0 else nc_word_at(source,start,word,0) end
+      if nc_word_at(source,start,word,0) == 0 do 0 else if nc_end(source,start)-start != Enum.count(word) do 0 else 1 end end
     end end
   end
   # 1 for the do that opens a block: not the do: of a one-line if.
