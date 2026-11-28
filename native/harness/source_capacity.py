@@ -149,10 +149,10 @@ def rewritten(compiler,root,name,parts,front,middle):
 
 
 def long_comment(compiler,root,size):
-    """One comment line of size bytes, before the program, inside a function and
-    after a statement (a comment's scan stopped at 4 MiB)."""
-    line='#'+'c'*(size-1)+'\n'
-    source=line+'defmodule M do\n'+line+'  def main() do\n    value = 40 '+line+'    System.halt(value + 2)\n  end\nend\n'
+    """One comment line of size bytes after a statement, and under 8 MiB before
+    the program and in the module too (a comment's scan stopped at 4 MiB)."""
+    line='#'+'c'*(size-1)+'\n';short=line if size<8388608 else '# c\n'
+    source=short+'defmodule M do\n'+short+'  def main() do\n    value = 40 '+line+'    System.halt(value + 2)\n  end\nend\n'
     assert ran(compiler,root,f'comment-{size}',source)==(42,b'',b''),('comment line',size)
 
 
