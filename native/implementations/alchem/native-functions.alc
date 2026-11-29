@@ -459,7 +459,10 @@ defmodule NativeFunctions do
       # call has the type expected of it at its "(".
       start = nc_start(source,pos)
       paren = if piped == 0 do -1 else if nx_form(source,start)+nc_word(source,start,b[102,110]) > 0 do -1 else nf_pipe_target(source,start) end end
-      called = if paren < 0 do -1 else if np_close(source,paren,0,1073741824) != stop do -1 else paren end end
+      # A value in parentheses is expected to give the type at the last
+      # call inside them: ([5] |> Enum.map(f)) |> List.first(1).
+      inside = if piped == 0 do -1 else if byte_at(source,start) != 40 do -1 else if np_close(source,start,0,1073741824) != stop do -1 else nw_last_call(source,start+1) end end end
+      called = if inside >= 0 do inside else if paren < 0 do -1 else if np_close(source,paren,0,1073741824) != stop do -1 else paren end end end
       if nf_general(source,pos) == 0 do nf_expected(source,pos,env,table,depth,kind) else if piped == 1 do nc_unary(source,pos,if called >= 0 do nw_expect(env,called,kind) else nf_expecting(source,env,pos,kind) end,table,depth+1) else nc_expression(source,pos,if nw_last_call(source,pos) >= 0 do nw_expect(env,nw_last_call(source,pos),kind) else nf_expecting(source,env,pos,kind) end,table,depth+1) end end
     end
   end
@@ -768,9 +771,13 @@ defmodule NativeFunctions do
     called = if nf_worth(kind) > 0 do -1 else nf_emptied_at(source,start) end
     # A list or a tuple that holds such a call gives its parts their types.
     held = if nf_worth(kind) > 0 do 0 else if (byte_at(source,start)-91)*(byte_at(source,start)-123) != 0 do 0 else if np_close(source,start,0,1073741824) < 0 do 0 else nf_empty(source,start+1,np_close(source,start,0,1073741824)) end end end
-    if called >= 0 do nw_expect(env,called,kind) else
+    # A list before ++ or -- is typed alone, as the pinned compiler types the
+    # left operand of an operator: the right one takes its type.
+    close = if byte_at(source,start) != 91 do -1 else np_close(source,start,0,1073741824) end
+    joined = if close < 0 do 0 else nc_word(source,nc_start(source,close),b[43,43])+nc_word(source,nc_start(source,close),b[45,45]) end
+    if joined > 0 do env else if called >= 0 do nw_expect(env,called,kind) else
       if nf_worth(kind)+held == 0 do env else nw_expect(env,if block > 0 do 0 else start end,kind) end
-    end
+    end end
   end
   # env with kind expected of the call at pos, at its "(", where the value
   # there is one call that holds a lambda (the function a generic call is
@@ -815,7 +822,8 @@ defmodule NativeFunctions do
     piped = if name < 0 do 0 else if nc_pos(nf_piped(source,paren+1,env)) < 0 do 0 else 1 end end
     # Kernel.abs is abs.
     bare = if name < 0 do -1 else if nc_word_at(source,name,b[75,101,114,110,101,108,46],0) == 1 do name+7 else name end end
-    loose = if name < 0 do 0 else if nn_library(source,env,table) == 1 do 0 else en_find(source,bare,paren-bare,nc_units(Enum.count(nc_code(spans)),8)+piped,if Enum.count(nw_expected(env,paren,3)) > 0 do en_free_table() else en_bare_table() end,0) end end
+    # length types its argument alone, whatever is expected of it.
+    loose = if name < 0 do 0 else if nn_library(source,env,table) == 1 do 0 else if nc_word(source,bare,b[108,101,110,103,116,104]) == 1 do 1 else en_find(source,bare,paren-bare,nc_units(Enum.count(nc_code(spans)),8)+piped,if Enum.count(nw_expected(env,paren,3)) > 0 do en_free_table() else en_bare_table() end,0) end end end
     found = if nc_pos(spans) < 0 do b[] else nf_guess_places(source,env,nc_code(spans),0,if piped == 1 do nt_div(loose,2) else loose end) end
     # Inside a guess a call that holds a lambda is not guessed again: each
     # level would compile all below it four times more.
@@ -852,7 +860,7 @@ defmodule NativeFunctions do
     # gives says what the list holds: hd([]), Enum.max([]), [] |> hd(), not
     # Enum.reduce([], 0, f), whose value is of its second argument's type.
     inner = nc_start(source,found+1)
-    single = if found < 0 do 0 else if byte_at(source,inner) == 41 do 1 else if byte_at(source,inner) != 91 do 0 else if byte_at(source,nc_start(source,nc_start(source,inner+1)+1)) == 41 do 1 else 0 end end end end
+    single = if found < 0 do 0 else if byte_at(source,inner) == 41 do 1 else if byte_at(source,inner) != 91 do 0 else if byte_at(source,nc_start(source,nc_start(source,inner+1)+1)) == 41 do 1 else nf_led_call(source,found) end end end end
     emptied = if close < 0 do -1 else if single == 0 do -1 else if nf_closed(source,close,nc_long(spans,at+4),8) == 0 do -1 else found end end end
     # So is one call that holds a lambda (then(7, fn _ -> hd([]) end)), whose
     # result the lambda's may settle: the parameter's type is what it gives.
@@ -881,6 +889,15 @@ defmodule NativeFunctions do
     last = nw_last_call(source,start)
     close = if last < 0 do -1 else np_close(source,last,0,1073741824) end
     if close < 0 do -1 else if nc_start(source,close) != nc_start(source,stop) do -1 else if ny_has(source,start,close,b[102,110]) == 0 do -1 else nw_argument_key(nc_start(source,start)) end end end
+  end
+  # 1 when the call whose "(" is at paren is to a function whose result
+  # has its type variables from the first parameter (en_led_table), so that
+  # its type says what the [] given first holds: List.update_at([], 0, f),
+  # not Enum.reduce([], 0, f).
+  def nf_led_call(source: bytes, paren: integer): integer do
+    name = nj_back(source,paren)
+    spans = if nc_word(source,paren+1,b[41]) == 1 do b[] else nc_list_collect(source,paren+1,b[],0,41) end
+    if nc_pos(spans) < 0 do 0 else if en_find(source,name,paren-name,nc_units(Enum.count(nc_code(spans)),8),en_led_table(),0) == 0 do 0 else 1 end end
   end
   # number: the first place's type in its low two bits (0 integer, 1 float,
   # 2 string, 3 boolean), the others' above them.
@@ -948,6 +965,17 @@ defmodule NativeFunctions do
     # What branches are held to (tag 21) is no business of a value inside one.
     led = if Enum.at(found,0,0) != 21 do 0 else (nt_tag(kind)-9)*(nt_tag(kind)-30) end
     if nf_worth(kind) > 0 do nw_expect(env,0,b[9]) else if led == 0 do env else nw_expect(env,0,b[9]) end end
+  end
+  # env for a try or with at start that is the value of a binding with no
+  # type written, or an argument: it is expected to be of no type, not of
+  # the result type of the function it is in, which a body that ends in a
+  # call would take (nf_tail). env for one anywhere else.
+  def nf_free_value(source: bytes, start: integer, env: bytes, table: bytes): bytes do
+    sign = nz_before(source,start-1)
+    value = byte_at(source,sign)
+    bound = if value != 61 do 0 else if (byte_at(source,sign-1)-61)*(byte_at(source,sign-1)-33)*(byte_at(source,sign-1)-60)*(byte_at(source,sign-1)-62) == 0 do 0 else 1 end end
+    argument = if (value-40)*(value-44) == 0 do 1 else 0 end
+    if bound+argument == 0 do env else if Enum.count(nf_ambient(source,env,table)) > 0 do env else nw_expect(env,0,b[9]) end end
   end
   # A lambda captures every enclosing binding. Binding them after the parameters
   # rejects a parameter that shadows one, as the pinned language does.
@@ -1136,9 +1164,17 @@ defmodule NativeFunctions do
       call = if paren < 0 do b[] else if far == 1 do b[] else sg_indexed(source,gm_unary(source,target,Enum.concat(env,record),table,depth+1),Enum.concat(env,record),table,depth+1) end end
       # A call that took the value loads its slot, which nothing else uses.
       taken = if nc_pos(call) < 0 do 0 else nf_holds(nc_code(call),nc_slot(b[72,139,69],slot),0,Enum.count(nc_code(call))) end
+      # A stage that did not compile, holds a lambda and is piped on waits
+      # for the type of the call after it, as the pinned compiler reads a
+      # pipe as calls in calls: it is that call's first argument, and the
+      # value piped into the stage is computed first into its slot.
+      close = if paren < 0 do -1 else np_close(source,paren,0,1073741824) end
+      onward = if nc_pos(call) >= 0 do 0 else if close < 0 do 0 else if nc_tag(left) == 11 do 0 else if byte_at(source,nc_start(source,close))*256+byte_at(source,nc_start(source,close)+1) != 31806 do 0 else ny_has(source,paren,close,b[102,110])+ny_has(source,paren,close,b[38]) end end end end
+      waiting = if onward == 0 do b[] else nc_value(close,nc_join(nc_code(left),nc_slot(b[72,137,69],slot),b[]),nc_join(b[11],nc_u32(target),b[0,0,0])) end
+      if onward > 0 do if budget <= 0 do b[] else nf_pipe_call(source,waiting,Enum.concat(env,record),table,depth,budget-1) end else
       if nc_pos(call) < 0 do b[] else if nf_pipe_taken(source,call,taken) == 0 do b[] else
-        nf_pipes(source,nc_value(nc_pos(call),if nc_tag(left) == 11 do nc_code(call) else nc_join(nc_code(left),nc_slot(b[72,137,69],slot),nc_code(call)) end,nc_kind(call)),env,table,depth,budget-1)
-      end end
+        nf_pipes(source,nc_value(nc_pos(call),if nc_tag(left) == 11 do Enum.concat(nc_code(left),nc_code(call)) else nc_join(nc_code(left),nc_slot(b[72,137,69],slot),nc_code(call)) end,nc_kind(call)),env,table,depth,budget-1)
+      end end end
     end
   end
   # 1 when code holds the bytes wanted at a position from first up to stop.
