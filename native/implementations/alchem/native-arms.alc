@@ -257,6 +257,36 @@ defmodule NativeArms do
       if pa_any(trees,0,0) >= 0 do 1 else if plain == 0 do 0 else if pa_all(trees,0) == plain do 1 else 0 end end end
     end
   end
+  # The type the values of the arms first up to stop meet in, behind a
+  # byte: 1 when two of them do not meet (nf_clash), and then no type. An
+  # arm that leaves no value counts for nothing.
+  def pa_met(values: bytes, ends: bytes, first: integer, stop: integer): bytes do
+    middle = first+nc_half(stop-first)
+    if stop-first < 1 do b[0] else if stop-first == 1 do
+      body = nc_slice(values,pa_from(ends,first),nc_long(ends,first*4))
+      if nc_tag(body) < 0 do b[0] else if nc_tag(body) == 12 do b[0] else Enum.concat(b[0],nc_kind(body)) end end
+    else
+      left = pa_met(values,ends,first,middle)
+      right = pa_met(values,ends,middle,stop)
+      merged = nt_merge(nc_slice(left,1,Enum.count(left)),nc_slice(right,1,Enum.count(right)))
+      if Enum.at(left,0,0)+Enum.at(right,0,0) > 0 do b[1] else if Enum.count(left) == 1 do right else if Enum.count(right) == 1 do left else
+        if nt_tag(merged) < 0 do b[1] else Enum.concat(b[0],merged) end
+      end end end
+    end end
+  end
+  # 1 when two arms of the run give values whose types do not meet: one
+  # of them had its type from a guess, and np_arms (nk_cond_arms) has them
+  # give each other's (nf_lead, nf_turned).
+  def pa_clash(run: bytes): integer do
+    count = if Enum.count(run) == 0 do 0 else nc_long(run,6) end
+    if count < 2 do 0 else Enum.at(pa_met(pa_part(run,2),pa_sums(pa_part(run,1),1,0,count,0),0,count),0,0) end
+  end
+  # What the arms give: as compiled one by one (made), or all by np_arms
+  # (whole) where made is nothing, or where arms that did not meet left it
+  # without a value and whole has one.
+  def pa_chosen(made: bytes, whole: bytes): bytes do
+    if nc_pos(made) < 0 do whole else if nc_pos(whole) < 0 do made else if nc_tag(made) != 12 do made else if nc_tag(whole) == 12 do made else whole end end end end
+  end
   # What follows the arms of the run: the end of the case, or the arms
   # np_arms compiles.
   def pa_tail(source: bytes, env: bytes, table: bytes, plan: bytes, run: bytes, ends: bytes): bytes do
@@ -294,8 +324,10 @@ defmodule NativeArms do
     # An arm that waits for the type of the arms after it stands first, or
     # arms that np_arms would have given a type to expect did not compile:
     # it compiles them all.
-    if nc_pos(made) >= 0 do made else if Enum.count(run) == 0 do b[] else
-      if fresh+Enum.at(run,5,0) == 0 do b[] else np_arms(source,nc_long(plan,4),env,table,Enum.at(plan,0,0),nc_slice(plan,1,4)) end
+    # So it does where two arms gave types that do not meet.
+    clash = pa_clash(run)
+    if nc_pos(if clash == 1 do b[] else made end) >= 0 do made else if Enum.count(run) == 0 do b[] else
+      if fresh+Enum.at(run,5,0)+clash == 0 do b[] else pa_chosen(made,np_arms(source,nc_long(plan,4),env,table,Enum.at(plan,0,0),nc_slice(plan,1,4))) end
     end end
   end
   # The clauses of a function are put together the same way (they were
@@ -477,8 +509,9 @@ defmodule NativeArms do
     run = pk_grow(source,pk_step(source,nc_slice(plan,5,9),env,table,plan),env,table,plan,0)
     fresh = if Enum.count(run) == 0 do 0 else if nc_long(run,6) == 0 do if Enum.at(run,4,0) == 2 do 1 else 0 end else 0 end end
     made = if Enum.count(run) == 0 do b[] else if fresh == 1 do b[] else pk_finish(source,env,table,plan,run) end end
-    if nc_pos(made) >= 0 do made else if Enum.count(run) == 0 do b[] else
-      if fresh+Enum.at(run,5,0) == 0 do b[] else nk_cond_arms(source,nc_long(plan,5),env,table,Enum.at(plan,0,0),nc_long(plan,1)) end
+    clash = pa_clash(run)
+    if nc_pos(if clash == 1 do b[] else made end) >= 0 do made else if Enum.count(run) == 0 do b[] else
+      if fresh+Enum.at(run,5,0)+clash == 0 do b[] else pa_chosen(made,nk_cond_arms(source,nc_long(plan,5),env,table,Enum.at(plan,0,0),nc_long(plan,1))) end
     end end
   end
   # Native smoke test; the arms of a case.

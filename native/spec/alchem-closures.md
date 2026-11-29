@@ -84,6 +84,38 @@ parts of the type expected of it (`nf_part`).
   find where it ends (`nf_hinting`, type 30), then again expecting what the
   other branches gave (`nf_settling`). A list does not wait: its first
   element must have its type, as upstream has it.
+- **Branches that want a type of one another.** What holds for a lambda
+  holds for the other values that have their type from what is expected
+  of them (`nf_wants`): `JSON.decode_as(text)` and a library function
+  called with `[]` (`Enum.max([])`, `Enum.map_every([], 2, fn v -> v
+  end)`), alone, as the last call of a pipe or in parentheses. Such a
+  branch waits for the others when it comes first and is
+  expected to give their type when it comes later; two of them alone
+  settle nothing and are rejected, as upstream (`cannot infer the result
+  type`, `empty list requires an expected list type`). A call on `[]` may
+  compile alone with a type nothing gave it: `Enum.map_every([], 2, fn v
+  -> v end)` as a list of the empty tuple, the result of a lambda that
+  gives its parameter of unknown type; a call that ends its block as what
+  the function gives (`nf_tail`); `Enum.sum([])` as an integer. Where two
+  branches of an `if`, or two arms of a `case` or `cond`, both compile
+  and their types do not meet (`nf_clash`), the later ones are compiled
+  again expected to give the first's type (`nf_lead`), and failing that
+  the first expected to give theirs (`nf_turned`); a call that ends a
+  block expected to give a type its own value is not of is compiled
+  again with that type as its own expected one (`nf_fitted`). Arms
+  compiled one by one (`pa_arms`, `pk_arms`) are compiled by `np_arms` or
+  `nk_cond_arms` when two of them clash (`pa_clash`). The branches of
+  `try` and `with` wait for one another (`nf_trial`); they are not
+  compiled again when they clash, but a clash that leaves the form without
+  a value starts the trial, where a call on `[]` that took its type from
+  nothing stands for a value of unknown type (`nf_fitted`).
+- **A sum or product of no numbers.** `Enum.sum([])` and
+  `Enum.product([])` are of integers unless a float is expected of the
+  call (an annotated binding, the last call of a pipe that is its value,
+  a branch as above): the pinned compiler gives `[]` the element type the
+  result has (`enum[a] -> a`), and `v: float = Enum.sum([])` is `0.0`
+  (`ne_asked`, `ny_listed`). Unlike upstream, `Enum.sum([])` with nothing
+  expected of it is taken, as an integer.
 - **Arguments that hold a lambda.** An argument that does not compile and
   holds `fn` or `&` (a list of lambdas, an `if` between two, a lambda in
   parentheses) is set aside as a lambda argument is (`nf_late`), and

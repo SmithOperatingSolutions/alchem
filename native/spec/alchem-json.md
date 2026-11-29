@@ -43,8 +43,11 @@ code behind the call.
 
 `decode_as` takes its type from the annotation of the binding it is the
 value of (also as the last call of a pipe), or, as the value a function or
-typed `fn` ends with, from the declared result. Elsewhere it is rejected,
-as upstream (`cannot infer the result type`). A type with a function, a
+typed `fn` ends with, from the declared result; as the value a branch of
+an `if`, `try` or `with` or an arm of a `case` or `cond` ends with, from
+the other branches, which it waits for or follows
+(spec/alchem-closures.md, "Branches that want a type of one another").
+Elsewhere it is rejected, as upstream (`cannot infer the result type`). A type with a function, a
 stream, a regular expression or a map whose keys are tuples is rejected,
 as upstream.
 

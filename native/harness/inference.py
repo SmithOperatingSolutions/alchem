@@ -61,6 +61,14 @@ ACCEPTED=[
      'e: result[integer, string] = ok(1)\nf: list[integer] = Enum.take([], 2)\ng: list[integer] = Enum.reverse([])\nh: list[integer] = Enum.concat([], [1])\ni: option[integer] = List.first([])\n'
      'j: option[list[integer]] = some([])\nk: map[integer, integer] = Map.put(%{}, 1, 2)\nIO.puts(Integer.to_string(size(a) + size(b) + Enum.count(c) + Enum.count(f) + Enum.count(g) + Enum.count(h) + Map.get(k, 1, 0)))',b'6\n'),
     ('IO.puts(Integer.to_string(Integer.undigits([]) + Enum.sum([]) + Enum.at([], 0, 9)))\nm = %{"a" => [1]}\nIO.puts(Integer.to_string(Enum.count(Map.get(m, "b", [])) + Enum.count(Enum.at([[1]], 5, []))))',b'9\n0\n'),
+    # Found by the random search of 2026-11-28: a sum or product of [] where a float is expected; branches that
+    # take their type from one another (JSON.decode_as, a library function called with []).
+    ('a: float = Enum.sum([])\nb: float = Enum.product([])\nc: float = [] |> Enum.product()\nd: integer = Enum.product([])\ne: float = [] |> Enum.sum()\nIO.puts(Float.to_string(a) <> " " <> Float.to_string(b) <> " " <> Float.to_string(c) <> " " <> Integer.to_string(d) <> " " <> Float.to_string(e))',b'0.0 1.0 1.0 1 0.0\n'),
+    ('a = if true do 1.5 else Enum.sum([]) end\nb = if true do Enum.product([]) else 1.5 end\nc = case 1 do\n  1 -> Enum.sum([])\n  _ -> 2.5\nend\nd = cond do\n  false -> 2.5\n  true -> Enum.product([])\nend\nIO.puts(Float.to_string(a) <> " " <> Float.to_string(b) <> " " <> Float.to_string(c) <> " " <> Float.to_string(d))',b'1.5 1.0 0.0 1.0\n'),
+    ('a = case Shape.circle(2) do\n  Shape.circle(r) when r > 5 -> Integer.parse("abc")\n  Shape.circle(_) -> JSON.decode_as("7")\n  _ -> ok(7)\nend\nb = if true do JSON.decode_as("5") else Integer.parse("2") end\nc = cond do\n  false -> Integer.parse("1")\n  true -> JSON.decode_as("")\nend\nd = apply2("x", fn t -> case [1] do\n  [] -> JSON.decode_as(t)\n  [_] -> Integer.parse(t)\n  _ -> error("z" <> t)\nend end)\ne = try do\n  JSON.decode_as("5")\nrescue\n  _ -> Integer.parse("abc")\nend\nf = with some(n) <- some(1) do\n  JSON.decode_as("5")\nelse\n  none -> Integer.parse("abc")\nend\nIO.puts(inspect(a) <> " " <> inspect(b) <> " " <> inspect(c) <> " " <> inspect(d) <> " " <> inspect(e) <> " " <> inspect(f))',b'ok(7) ok(5) error("invalid JSON: EOF") error("\\"x\\" is not an integer") ok(5) ok(5)\n'),
+    ('a = case some(1) do\n  some(_) -> Enum.intersperse(["1"], "x")\n  none -> Enum.map_every([], 2, fn v -> v end)\nend\nb = case some(1) do\n  some(_) -> Enum.map_every([], 2, fn v -> v end)\n  none -> Enum.intersperse(["1"], "x")\nend\nc = cond do\n  false -> Enum.max_by([], fn v -> {255, "a"} end)\n  true -> 7\nend\nd = if true do [4] else Enum.map_every([], 2, fn v -> v end) end\ne = cond do\n  false -> [1.5]\n  false -> Enum.map_every([], 3, fn v -> v end)\n  true -> Enum.reject([], fn v -> v > 1.0 end)\nend\nf = try do\n  Enum.map_every([], 2, fn v -> v end)\nrescue\n  _ -> [1]\nend\ng = with some(n) <- some(1) do\n  Enum.map_every([], 2, fn v -> v end)\nelse\n  none -> [1]\nend\nIO.puts(inspect(a) <> inspect(b) <> inspect(c) <> inspect(d) <> inspect(e) <> inspect(f) <> inspect(g))',b'["1"][]7[4][][][]\n'),
+    # Found by the search of seed 2026-11-29: the body of a try that is a call on [], a branch in parentheses.
+    ('a = try do\n  Enum.max([])\nrescue\n  _ -> 3.75\nend\nb = try do\n  2.5\nrescue\n  _ -> Enum.max([])\nend\nc = if false do ("" |> JSON.decode_as()) else Integer.parse("1") end\nd = case some(1) do\n  some(_) -> (JSON.decode_as("4"))\n  none -> Integer.parse("1")\nend\ne = if true do 0.5 else ([] |> Enum.max()) end\nIO.puts(inspect(a) <> " " <> inspect(b) <> " " <> inspect(c) <> " " <> inspect(d) <> " " <> inspect(e))',b'3.75 2.5 ok(1) ok(4) 0.5\n'),
 ]
 # Main bodies the pinned compiler rejects: (body, what it could not type).
 REJECTED=[
@@ -82,6 +90,13 @@ REJECTED=[
     ('IO.puts(Integer.to_string(Enum.reduce([], 42, &add/2)))','reduce over an empty list'),('IO.puts(Integer.to_string(Enum.count(Enum.map([], &inc/1))))','map over an empty list'),
     ('IO.puts(Integer.to_string(Enum.count(Enum.filter([], &pos/1))))','filter of an empty list'),('IO.puts(if Enum.empty?([]) do "y" else "n" end)','empty? of an empty list'),
     ('IO.puts(Integer.to_string(Map.get(%{}, 1, 5)))','get from an empty map'),('IO.puts(Integer.to_string(Enum.count(Map.keys(%{}))))','keys of an empty map'),
+    ('x = case some(1) do\n  some(_) -> JSON.decode_as("")\n  none -> ok(7)\nend','decode_as beside ok alone, which settles no error type'),
+    ('x = case some(1) do\n  some(_) -> ok(7)\n  none -> JSON.decode_as("")\nend','ok alone before decode_as'),
+    ('x = Enum.map_every([], 2, fn v -> v end)','map_every over an empty list, without a type'),
+    ('x = Enum.max_by([], fn v -> {255, "a"} end)','max_by over an empty list, without a type'),
+    ('IO.puts(Float.to_string(Enum.product([]) + 1.5))','a product of an empty list as a left operand'),
+    ('x = if true do JSON.decode_as("1") else JSON.decode_as("2") end','decode_as in both branches'),
+    ('x = case some(1) do\n  some(_) -> Enum.map_every([], 2, fn v -> v end)\n  none -> Enum.max([])\nend','two arms that each call a function with an empty list'),
 ]
 
 
