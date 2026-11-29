@@ -90,10 +90,12 @@ defmodule NativeOperators do
         if nc_word(source,op,b[46,46]) == 1 do nk_range(source,left,env,table,depth) else if nc_word(source,op,b[43,43])+nc_word(source,op,b[45,45]) == 0 do left else
           if budget <= 0 do b[] else
             plain = nc_sum(source,nc_end(source,op),env,table,depth)
-            # A right operand that is one call holding a lambda, and does not
-            # compile without its type, is expected to give the left one's. A
-            # list of lambdas there takes none, as the pinned compiler has it.
-            right = if nc_pos(plain) >= 0 do plain else if nt_tag(nc_kind(left)) != 7 do plain else if nu_holes(nc_kind(left),0) == 1 do plain else nc_sum(source,nc_end(source,op),nf_called_late(source,env,nc_end(source,op),nc_kind(left)),table,depth) end end end
+            # A right operand that is one call holding a lambda, or a list
+            # written there, and does not compile without its type, is
+            # expected to give the left one's, once the left has one with no
+            # part unknown.
+            listed = if byte_at(source,nc_start(source,nc_end(source,op))) != 91 do env else nw_expect(env,nc_start(source,nc_end(source,op)),nc_kind(left)) end
+            right = if nc_pos(plain) >= 0 do plain else if nt_tag(nc_kind(left)) != 7 do plain else if nu_holes(nc_kind(left),0) == 1 do plain else nc_sum(source,nc_end(source,op),nf_called_late(source,listed,nc_end(source,op),nc_kind(left)),table,depth) end end end
             joined = if nc_pos(right) < 0 do b[] else nk_lists(source,table,Enum.concat(left,nc_u32(Enum.count(left))),right,Enum.concat(b[byte_at(source,op)],nu_vars(env,3))) end
             nk_join_tail(source,joined,env,table,depth,budget-1)
           end
@@ -479,7 +481,10 @@ defmodule NativeOperators do
     plain = if op == 0 do b[] else if begin < 0 do b[] else nc_arguments(source,begin,env,table,depth) end end
     # hd([]) and tl([]) where a type is expected of the call: the list has it,
     # so that what takes the value needs no other word of its type.
-    open = if (op-7)*(op-8) != 0 do 0 else if begin < 0 do 0 else if nc_pos(plain) < 0 do 1 else if nc_arg_count(plain) != 1 do 0 else nt_same(nc_arg_kind(plain,0),b[7,9]) end end end end
+    # So has a list whose elements' type is still open: a call on an empty
+    # list that needs a type (hd(List.update_at([], 0, f))).
+    loose = if nc_pos(plain) < 0 do 0 else if nc_arg_count(plain) != 1 do 0 else if nt_tag(nc_arg_kind(plain,0)) != 7 do 0 else if nw_arg_marked(plain,0)-nt_div(nw_arg_marked(plain,0),2)*2 == 1 do 1 else nu_holes(nc_arg_kind(plain,0),0) end end end end
+    open = if (op-7)*(op-8) != 0 do 0 else if begin < 0 do 0 else if nc_pos(plain) < 0 do 1 else if nc_arg_count(plain) != 1 do 0 else if loose == 1 do 1 else nt_same(nc_arg_kind(plain,0),b[7,9]) end end end end end
     asked = if open == 0 do b[] else nk_head_wanted(source,nc_start(source,nc_end(source,pos)),env,table,b[depth,op]) end
     args = if nc_pos(asked) >= 0 do asked else plain end
     if op == 0 do if nc_word(source,pos,b[114,97,105,115,101]) == 1 do ty_raise(source,pos,env,table,depth) else if nc_word(source,pos,b[116,104,114,111,119]) == 1 do ty_throw(source,pos,env,table,depth) else ny_bare(source,pos,env,table,depth) end end else if nc_pos(args) < 0 do b[] else nk_ordered(nw_library(if op == 12 do ni_call(source,table,args,env) else ne_call(table,args,op,nk_from(source,nc_start(source,pos))) end,args,if (op-7)*(op-8) == 0 do 1 else if (op-1)*(op-2) == 0 do 0 else 2 end end),source,pos,Enum.concat(b[depth,op],env),table) end end

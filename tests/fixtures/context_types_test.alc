@@ -37,4 +37,64 @@ defmodule ContextTypesTest do
     requirements: list[Version.Requirement] = [Version.parse_requirement!("~> 1.0")]
     assert(Enum.all?(requirements, fn(r: Version.Requirement): boolean do Version.match?("1.0.5", r) end))
   end
+
+  test "a list of lambdas after ++ has the type of the list before it" do
+    checks = [fn(a: atom): boolean do a == :ok end, fn a -> a == :b end] ++ [fn a -> a == :c end]
+    assert(Enum.map(checks, fn check -> check.(:c) end) == [false, false, true])
+  end
+
+  def factorial(0): integer do
+    1
+  end
+
+  def factorial(n: integer): integer do
+    n * factorial(n - 1)
+  end
+
+  def smallest_text(): string do
+    smallest = try do Enum.min([]) rescue _ -> factorial(5) end
+    inspect(smallest)
+  end
+
+  test "a try's call on an empty list has the rescue arm's type, not the function's result type" do
+    assert(smallest_text() == "120")
+  end
+
+  test "List.update_at of an empty list has the type of the library parameter it goes to" do
+    assert(String.join(List.update_at([], 0, fn v -> v end), ",") == "")
+  end
+
+  def checked(n: integer): result[integer, string] do
+    if n > 0 do ok(n) else error("not positive") end
+  end
+
+  def first_text(): string do
+    first = with ok(n) <- checked(3) do
+      List.first([n], 0)
+    else
+      error(_) -> Enum.min([])
+    end
+    inspect(first)
+  end
+
+  test "a with's else arm on an empty list has the type of a body that is a call, not the function's result type" do
+    assert(first_text() == "3")
+  end
+
+  test "a pipe's earlier stage has the type the last call's parameter gives it" do
+    pick: result[string, string] = [5] |> Enum.flat_map(fn _ -> [ok("42"), error("no")] end) |> List.first(ok("a"))
+    assert(pick == ok("42"))
+  end
+
+  test "a pipe in parentheses has the type the call it is piped into gives it" do
+    pick: result[string, string] = ([5] |> Enum.flat_map(fn _ -> [ok("42"), error("no")] end)) |> List.first(ok("a"))
+    assert(pick == ok("42"))
+  end
+
+  test "hd of List.update_at on an empty list has the type the binding gives it" do
+    assert_raise("the list is empty", fn ->
+      text: string = hd(List.update_at([], 0, fn v -> v end))
+      text
+    end)
+  end
 end

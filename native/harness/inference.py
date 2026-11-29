@@ -111,6 +111,8 @@ REJECTED=[
     ('IO.puts(inspect(Kernel.abs(hd([]))))','a call on an empty list for a Kernel parameter that is a bare type variable'),
     ('x: string = inspect(abs(then(7, fn _ -> hd([]) end)))\nIO.puts(x)','such a call where a type is expected of a call whose result does not have the variable'),
     ('m = %{:b => fn(v: string): integer do 1 end}\nIO.puts(inspect(Map.get(m, :c, fn v -> 0 end).("a")))','a lambda as the default of Map.get, whose parameter is a bare variable'),
+    ('l: list[fn[integer, integer]] = [fn x -> x + 1 end] ++ [fn(x: integer): integer do x end]\nIO.puts(inspect(length(l)))','a list of lambdas before ++, which takes no type from the binding'),
+    ('IO.puts(Integer.to_string(length(List.update_at([], 0, fn v -> v + 1 end))))','a call on an empty list given to length, which expects nothing of its argument'),
     ('IO.puts(inspect(max(hd([]), 1)))','a call on an empty list before the argument that settles its type variable'),
     ('IO.puts(inspect(abs(then(7, fn _ -> hd([]) end))))','a call holding a lambda for a parameter that is a bare type variable'),
     ('x: list[integer] = Enum.map([1], Enum.fetch!([fn v -> v + 1 end], 0))','a list of lambdas for a parameter that takes any collection'),

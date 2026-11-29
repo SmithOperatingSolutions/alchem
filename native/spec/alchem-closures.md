@@ -138,15 +138,32 @@ parts of the type expected of it (`nf_part`).
     says nothing of the list, and `IO.inspect(Enum.max([]))` is refused;
     so is a call with more behind it (`IO.inspect(hd([]) + 1)`), and one
     given more than the list (`Integer.to_string(Enum.reduce([], 0, f))`),
-    whose value is of another argument's type.
+    whose value is of another argument's type, but not one whose result
+    has its type variables from the list (`List.update_at([], 0, f)`,
+    `nf_led_call`); `hd` and `tl` of such a call, whose list has no type
+    of its own yet, give it the type expected of them (`nk_kernel`). So is
+    a call that holds a lambda, or a pipe into one
+    (`String.duplicate(then(7, fn _ -> hd([]) end), 2)`, `nf_guess_lambda`),
+    which takes the type as a lambda's parameter takes its own; inside a
+    guess such a call is not guessed again. No type is given where the
+    pinned library's parameter is `enum[...]` or has a type variable no
+    parameter before has (`abs(hd([]))`, `max(hd([]), 1)`), unless what is
+    expected of the call settles it and the result has it (`x: integer =
+    abs(hd([]))`), nor to the argument of `length`; the tables are made from
+    the pinned registrations (`scripts/generate-enumerable-params.py`).
 - **A call that holds a lambda, in a list.** One call with a lambda in it
   (the function a generic call is given, fetched out of a keyword list:
   `Enum.map([1], Keyword.fetch!([k: fn v -> v + 1 end], :k))`) that does
   not compile without its type is expected to give the type the list
   before it has, at its own `(` (`nf_called_late`): as an element after
   the first (`nl_led`), as the tail behind a `|` (`wc_cons`) and as the
-  right operand of `++`. A list of lambdas as the right operand of `++`
-  takes no type from the left, as the pinned compiler has it.
+  right operand of `++`. A list written after `++` takes the left list's
+  type once that has no part unknown; a list before `++` or `--` takes no
+  type from a binding, as the pinned compiler types an operator's left
+  operand alone (`nf_expecting`).
+- **`Map.get` and `Map.put`.** An `if` or `case` between two lambdas given
+  as the key or value takes the map's key or value type (`nm_typed`); a
+  lambda written there takes none, as in the pinned compiler.
 - **Arguments that hold a lambda.** An argument that does not compile and
   holds `fn` or `&` (a list of lambdas, an `if` between two, a lambda in
   parentheses) is set aside as a lambda argument is (`nf_late`), and
@@ -170,7 +187,11 @@ parts of the type expected of it (`nf_part`).
 - **Pipes.** `fn x -> x + 1 end |> apply(1)`, `[fn ...] |> each(1)` and an
   `if` or `case` piped the same way: a left side that does not compile and
   is a lambda, `&(...)`, a bracketed value or a block form waits as the
-  call's first argument (`nf_pipe_late`).
+  call's first argument (`nf_pipe_late`). So does a stage that holds a
+  lambda and does not compile, the value piped into it computed first
+  (`nf_pipe_call`): the pinned compiler reads `[5] |> Enum.flat_map(f) |>
+  List.first(d)` as `List.first(Enum.flat_map([5], f), d)`. A pipe in
+  parentheses that waits takes the type at its last call.
 - **Calls that end a block.** A call that is a block's whole last statement
   and does not compile is compiled again with the block's expected type as
   the call's own (`nf_tail`): `def f(): list[integer] do Enum.filter([],
@@ -178,7 +199,10 @@ parts of the type expected of it (`nf_part`).
   over a list take what is expected of the call: filter the type of an
   empty list, map the callback's result type, reduce the accumulator's.
   `Enum.f([], ...)` and `List.f([], ...)` are accepted where the call has
-  an expected type and rejected elsewhere, as upstream.
+  an expected type and rejected elsewhere, as upstream. A `try` or `with`
+  that is the value of a binding without a type, or an argument, expects
+  nothing, so its body does not take the result type of the function it
+  is in (`nf_free_value`).
 
 - **Forms.** Of a function with several forms, a lambda fits those whose
   function type has as many parameters as the lambda is written with
