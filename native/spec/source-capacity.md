@@ -270,15 +270,58 @@ pinned compiler; `scripts/generate-gaps-cases.py` holds the programs):
 | Entries of a map literal | from the 4,097th on an entry was compiled as the one 4,096 before it (the index shared a number with a flag, `nm_pair`): `map_size` of 5,000 entries gave 4,096 | every entry |
 | Arms of a `case` or `cond`; clauses of a function; `#{}` in a string; statements in a `for` or `try` body | about 2,000 (5,000 exhausted 6 GB: each was compiled inside the one before it and its code copied once for each) | linear, see below |
 
+The descriptions of types (issue 70). A description is what `inspect`, the
+JSON library and, in a form of its own, node messages go by
+(`spec/integer-parse-x86_64.s` lists the nodes). A node's length was 16
+bits, so a struct of about 3,000 fields or a sum type of about 4,000
+variants had no description; the JSON library and the node codec read a
+count as one byte, so a type of 255 parts or more (251 for a message) was
+refused where it was compiled, or failed when the program ran where a type
+variable stood for it. Now:
+
+| Field | Was | Now |
+| --- | --- | --- |
+| The length of a node | 16 bits | 16 bits, or zero there and 32 bits behind the tag, before what the tag needs (`ni_node`; `ins_next`, `JSON.nx` and `at`, `Node._nx` and `_at`) |
+| The length of a variant of a sum type | 16 bits | 16 bits, or zero and 32 bits (`ni_span`; `JSON.vx` and `vn`, `Node._vx` and `_vin`) |
+| The offset in node 20, a type that refers to itself | 16 bits, of a node at most 60,000 bytes in | 16 bits, or 32 bits in a node of 7 bytes for an offset past 60,000 (`ni_back`) |
+| A count; the length of a name | one byte, or 255 and 32 bits for `inspect` alone | the same for the JSON library (`JSON.cnt`, `cx`) and for messages (`Node._cnt`, `_cx`), which had one byte |
+| The length of a form of a message type | 16 bits | 16 bits, or zero and 32 bits (`dn_forms`; `Node._forms`, `Process._f0`) |
+
+Zero is no length (a node is 3 bytes at least, a variant 4, a form 5) and
+a node 20 was always 5 bytes, so whatever fitted the fields as they were
+is written with the bytes it had: with the compiler's side changed and
+the routine and the library as they were, the 11,421 programs of the
+corpus compile to the bytes they did for Linux x86-64, and every third of
+them for Linux ARM64, macOS and Windows.
+That matters past the description, since its length can decide how the
+code around it is made. The offsets of nodes 20 are worked out while the
+nodes around them are still being made, as if none were long, and are put
+right in one pass over the finished description (`jd_fixed`, `jd_spots`),
+which a description below 64 KiB never needs. Node 36, by which a type of
+many parts was passed for `inspect` alone, is gone. `harness/long_types.py`
+writes the programs: structs, tuples and sum types of 254, 255, 256 and
+300 parts, a struct of 4,000 fields and a sum type of 5,000 variants,
+descriptions and variants of exactly 65535 bytes and of one byte more,
+long nodes inside long nodes around a type that refers to itself, names
+of 255 bytes and more, and the same as messages; each through `inspect`, `JSON.encode`, `JSON.decode_as`
+and a type variable. The pinned compiler prints the same for each (its Go
+build runs out of memory where this was run for the sum type of 5,000
+variants and for one message type). Two faults stood in the way and
+are mended: `JSON.decode_as` of a struct or map from an object of more
+than 64 members ended the program with `integer overflow` (the object is
+a tree of leaves then: `Sys.flat`), and `Process.receive` of a message
+type with a struct or tuple of 256 parts or more ended the compiler with
+status 72 (`zf_record` had the count in a byte).
+
 What remains fixed, with the reason:
 
 | Limit | Number | Why |
 | --- | --- | --- |
 | Source | 1,073,740,799 bytes, a file or a program, rewritten or not | a failure passes its position in 30 bits; the pinned compiler stops at 1,048,576 a file |
 | Functions; table records | 16,777,214; 16,777,215 | 24-bit numbers ("Limits that remain"); 65,535 and 65,536 until they were widened |
-| Parameters of one function | 65,534 | two bytes of the table record (the pinned compiler takes what its megabyte holds, about 140,000 one-letter parameters) |
-| The description of a type for `inspect`, the JSON library and node messages | 64 KiB a node: a struct of about 3,000 fields, a sum type of about 4,000 variants | a node's length is 16 bits in the format the inspect routine (`spec/integer-parse-x86_64.s`), `library/JSON.alc` and the node codec read. Counts and name lengths in it are one byte, or 255 and four bytes (`ni_count`, `ins_count`), which `inspect` reads; JSON and node messages read one byte, so a type with 255 fields, variants or tuple parts or more has no JSON or wire form (it is refused at compilation: `ni_held`, `ni_small`) |
-| The name of a function in a failure trace; of a type variable | 254 bytes; 255 | one length byte in the trace tables (`nz_named`) and in a type (tag 16) |
+| Parameters of one function | 65,534 | two bytes of the table record (the pinned compiler takes what its megabyte holds, about 140,000 one-letter parameters). The time grows with the square: 10,000 parameters 8 s, 20,000 31 s, 40,000 123 s, 65,534 385 s (all four run, and so does a function of 65,535 that adds its first and last); 65,536 are refused at once (`harness/long_types.py`) |
+| The description of a type for `inspect` and the JSON library; the form of a type in a node message | 16 MiB | the offsets in it are worked out in 24 bits (`jd_fixed`); such a type has no description, as bytes have none. It was 64 KiB a node, and 254 parts for JSON and 250 for a message: see above |
+| The name of a type variable, or of a type parameter of a struct or sum type | 255 bytes; 254 in a function that needs the description of what the variable stands for (`inspect` or JSON through it) | one length byte in a type (tag 16), and in the name of the twin that carries the description, which is a byte longer (`nu_short`, `nd_parameters`, `jd_twins`). A longer name is refused; it ended the compiler with status 72, from 254 bytes where the variable is described and from 256 anywhere. The pinned compiler takes any name. A function's name in a failure trace has no bound of its own: its length is a byte of the trace's table up to 254, and from 255 on the byte 255 and four bytes (`nz_named`, `tr_find`) |
 | Forms of one library function | 16 | `ny_forms` tries module names ...v2 to ...v16 |
 | Elements of a byte literal `b[...]` | 128 | the compiler's own dialect only |
 | Characters of a base64 byte literal `b"..."` | 4,096 | the compiler's own dialect only; the closing quote is found in steps of 64 characters, and a seed-built compiler fails past about 768 |

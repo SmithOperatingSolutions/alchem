@@ -578,13 +578,61 @@
 # maps are halved, so that a long one costs few levels of calls.
 #: err/1
   def err(m: string): integer do Sys.addr(m) end
-#: enc/3 needs dec/2 enc/3 encs/3 encv/3 fnum/3 items/4 outcome/3 pairs/3 putw/3 quote/3 record/3 tuple/3 variant/3 Sys.flat/1
+# How a description is laid out (native-inspect.alc). A node is its length
+# in two bytes, its tag and what the tag needs; one of more than 65535
+# bytes has zero as those two bytes and its length in four behind the tag.
+# The four bytes at a:
+#: u32/1
+  def u32(a: integer): integer do
+    Sys.byte(a) + 256 * Sys.byte(a + 1) + 65536 * Sys.byte(a + 2) + 16777216 * Sys.byte(a + 3)
+  end
+# Where the node at k ends.
+#: nx/1 needs u32/1
+  def nx(k: integer): integer do
+    l = Sys.byte(k) + 256 * Sys.byte(k + 1)
+    if l == 0 do k + JSON.u32(k + 3) else k + l end
+  end
+# Where the node at k has what its tag needs.
+#: at/1
+  def at(k: integer): integer do
+    if Sys.byte(k) + Sys.byte(k + 1) == 0 do k + 7 else k + 3 end
+  end
+# A count, or the length of a name, is one byte, or the byte 255 and four
+# bytes: the count at q, and where what follows it stands.
+#: cnt/1 needs u32/1
+  def cnt(q: integer): integer do
+    c = Sys.byte(q)
+    if c == 255 do JSON.u32(q + 1) else c end
+  end
+#: cx/1
+  def cx(q: integer): integer do
+    if Sys.byte(q) == 255 do q + 5 else q + 1 end
+  end
+# A variant of a sum type starts with its length in two bytes, or zero and
+# four bytes: where the variant at v ends, and where the length of its
+# name stands.
+#: vx/1 needs u32/1
+  def vx(v: integer): integer do
+    l = Sys.byte(v) + 256 * Sys.byte(v + 1)
+    if l == 0 do v + JSON.u32(v + 2) else v + l end
+  end
+#: vn/1
+  def vn(v: integer): integer do
+    if Sys.byte(v) + Sys.byte(v + 1) == 0 do v + 6 else v + 2 end
+  end
+# The offset node 20 holds: two bytes, or four in a node of 7 bytes.
+#: back/1 needs u32/1
+  def back(k: integer): integer do
+    if Sys.byte(k) == 7 do JSON.u32(k + 3) else Sys.byte(k + 3) + 256 * Sys.byte(k + 4) end
+  end
+#: enc/3 needs back/1 dec/2 enc/3 encs/3 encv/3 fnum/3 items/4 outcome/3 pairs/3 putw/3 quote/3 record/3 tuple/3 variant/3 Sys.flat/1
   def enc(s: integer, w: integer, k: integer): integer do
     t = Sys.byte(k + 2)
-    if t == 20 do JSON.enc(s, w, Sys.peek(s + 136) + (Sys.byte(k + 3) + 256 * Sys.byte(k + 3 + 1))) else if t == 35 do JSON.encv(s, w, Sys.peek(k + 8)) else if t == 0 do JSON.dec(s, w) else if t == 2 or t == 22 do JSON.quote(s, w + 8, Sys.peek(w)) else
-      if t == 3 do if w != 0 do JSON.putw(s, 1702195828, 4) else JSON.putw(s, 435728179558, 5) end else if t == 24 do JSON.fnum(s, w, 1) else if t == 4 or t == 34 do if w == 0 or w == 4194304 do JSON.putw(s, 1819047278, 4) else JSON.enc(s, Sys.peek(w + 8), k + 3) end else
-        if t == 7 or t == 25 do JSON.items(s, if t == 25 do Sys.flat(w) else w end, k + 3, 16) else if t == 5 do JSON.tuple(s, w, k) else if t == 8 do JSON.pairs(s, Sys.flat(w), k + 3) else
-          if t == 13 do JSON.record(s, w, k + 3) else if t == 14 do if Sys.peek(w + 8) == -1 do JSON.putw(s, 1819047278, 4) else JSON.variant(s, w, k + 3) end else if t == 6 do if Sys.peek(w) == -1 do JSON.putw(s, 1819047278, 4) else JSON.outcome(s, w, k + 3) end else JSON.encs(s, w, t) end end end
+    p = if Sys.byte(k) + Sys.byte(k + 1) == 0 do k + 7 else k + 3 end
+    if t == 20 do JSON.enc(s, w, Sys.peek(s + 136) + JSON.back(k)) else if t == 35 do JSON.encv(s, w, Sys.peek(k + 8)) else if t == 0 do JSON.dec(s, w) else if t == 2 or t == 22 do JSON.quote(s, w + 8, Sys.peek(w)) else
+      if t == 3 do if w != 0 do JSON.putw(s, 1702195828, 4) else JSON.putw(s, 435728179558, 5) end else if t == 24 do JSON.fnum(s, w, 1) else if t == 4 or t == 34 do if w == 0 or w == 4194304 do JSON.putw(s, 1819047278, 4) else JSON.enc(s, Sys.peek(w + 8), p) end else
+        if t == 7 or t == 25 do JSON.items(s, if t == 25 do Sys.flat(w) else w end, p, 16) else if t == 5 do JSON.tuple(s, w, k) else if t == 8 do JSON.pairs(s, Sys.flat(w), p) else
+          if t == 13 do JSON.record(s, w, p) else if t == 14 do if Sys.peek(w + 8) == -1 do JSON.putw(s, 1819047278, 4) else JSON.variant(s, w, p) end else if t == 6 do if Sys.peek(w) == -1 do JSON.putw(s, 1819047278, 4) else JSON.outcome(s, w, p) end else JSON.encs(s, w, t) end end end
         end end end
       end end end
     end end end end
@@ -611,7 +659,7 @@
           JSON.colon(s)
           JSON.quote(s, Sys.peek(w + 64) + 8, Sys.peek(Sys.peek(w + 64)))
           JSON.ints(s, w + 72, ["utc_offset"], 0, 125)
-        else JSON.err(if t == 29 do "#Regexp<> cannot be written as JSON" else if t == 36 do "a type of 255 or more parts cannot be written as JSON" else "#Function<> cannot be written as JSON" end end) end
+        else JSON.err(if t == 29 do "#Regexp<> cannot be written as JSON" else "#Function<> cannot be written as JSON" end) end
       end end
     end end
   end
@@ -690,21 +738,23 @@
       if e != 0 do e else JSON.item(s, p, k, z, m, hi) end
     end end
   end
-#: tuple/3 needs into/2 out/3 parts/5
+#: tuple/3 needs cnt/1 into/2 out/3 parts/5
   def tuple(s: integer, w: integer, k: integer): integer do
-    c = Sys.byte(k + 3)
+    q = if Sys.byte(k) + Sys.byte(k + 1) == 0 do k + 7 else k + 3 end
+    c = (if Sys.byte(q) == 255 do JSON.cnt(q) else Sys.byte(q) end)
     JSON.into(s, 91)
-    e = JSON.parts(s, w + 8, c, k + 4, 1)
+    e = JSON.parts(s, w + 8, c, (if Sys.byte(q) == 255 do q + 5 else q + 1 end), 1)
     JSON.out(s, 93, c)
     e
   end
 # c values from p on, each by the next node from q on.
-#: parts/5 needs enc/3 parts/5 sep/2
+#: parts/5 needs enc/3 nx/1 parts/5 sep/2
   def parts(s: integer, p: integer, c: integer, q: integer, f: integer): integer do
     if c == 0 do 0 else
       JSON.sep(s, f)
       e = JSON.enc(s, Sys.peek(p), q)
-      if e != 0 do e else JSON.parts(s, p + 8, c - 1, q + (Sys.byte(q) + 256 * Sys.byte(q + 1)), 0) end
+      n = Sys.byte(q) + 256 * Sys.byte(q + 1)
+      if e != 0 do e else JSON.parts(s, p + 8, c - 1, if n == 0 do JSON.nx(q) else q + n end, 0) end
     end
   end
 # A map is an object. A key that is no string or atom is written as inspect
@@ -717,7 +767,7 @@
     JSON.out(s, 125, n)
     e
   end
-#: pair/5 needs colon/1 enc/3 pair/5 quote/3 sep/2
+#: pair/5 needs colon/1 enc/3 nx/1 pair/5 quote/3 sep/2
   def pair(s: integer, p: integer, k: integer, lo: integer, hi: integer): integer do
     m = lo + div(hi - lo, 2)
     if hi <= lo do 0 else if hi - lo == 1 do
@@ -726,7 +776,7 @@
       JSON.sep(s, if lo == 0 do 1 else 0 end)
       if Sys.byte(k + 2) == 2 or Sys.byte(k + 2) == 22 do JSON.quote(s, x + 8, Sys.peek(x)) else JSON.quote(s, Sys.addr(t), byte_size(t)) end
       JSON.colon(s)
-      JSON.enc(s, Sys.peek(p + lo * 16 + 8), k + (Sys.byte(k) + 256 * Sys.byte(k + 1)))
+      JSON.enc(s, Sys.peek(p + lo * 16 + 8), JSON.nx(k))
     else
       e = JSON.pair(s, p, k, lo, m)
       if e != 0 do e else JSON.pair(s, p, k, m, hi) end
@@ -734,43 +784,50 @@
   end
 # A struct is an object of its fields by name; q is at the length of the
 # type's name.
-#: record/3 needs err/1 fields/5 into/2 out/3
+#: record/3 needs cnt/1 err/1 fields/5 into/2 out/3
   def record(s: integer, w: integer, q: integer): integer do
-    l = Sys.byte(q)
-    c = Sys.byte(q + 1 + l)
-    if Sys.byte(q + 1) == 35 do JSON.err(Sys.text(q + 1, l) <> " cannot be written as JSON") else
+    l = (if Sys.byte(q) == 255 do JSON.cnt(q) else Sys.byte(q) end)
+    a = (if Sys.byte(q) == 255 do q + 5 else q + 1 end)
+    c = (if Sys.byte(a + l) == 255 do JSON.cnt(a + l) else Sys.byte(a + l) end)
+    if Sys.byte(a) == 35 do JSON.err(Sys.text(a, l) <> " cannot be written as JSON") else
       JSON.into(s, 123)
-      e = JSON.fields(s, w + 8, c, q + 2 + l, 1)
+      e = JSON.fields(s, w + 8, c, (if Sys.byte((a + l)) == 255 do (a + l) + 5 else (a + l) + 1 end), 1)
       JSON.out(s, 125, c)
       e
     end
   end
-#: fields/5 needs colon/1 enc/3 fields/5 quote/3 sep/2
+#: fields/5 needs cnt/1 colon/1 enc/3 fields/5 nx/1 quote/3 sep/2
   def fields(s: integer, p: integer, c: integer, q: integer, f: integer): integer do
-    l = if c == 0 do 0 else Sys.byte(q) end
+    l = if c == 0 do 0 else if Sys.byte(q) == 255 do JSON.cnt(q) else Sys.byte(q) end end
+    a = if c == 0 do q else if Sys.byte(q) == 255 do q + 5 else q + 1 end end
+    n = if c == 0 do 0 else Sys.byte(a + l) + 256 * Sys.byte(a + l + 1) end
     if c == 0 do 0 else
       JSON.sep(s, f)
-      JSON.quote(s, q + 1, l)
+      JSON.quote(s, a, l)
       JSON.colon(s)
-      e = JSON.enc(s, Sys.peek(p), q + 1 + l)
-      if e != 0 do e else JSON.fields(s, p + 8, c - 1, q + 1 + l + (Sys.byte(q + 1 + l) + 256 * Sys.byte(q + 1 + l + 1)), 0) end
+      e = JSON.enc(s, Sys.peek(p), a + l)
+      if e != 0 do e else JSON.fields(s, p + 8, c - 1, if n == 0 do JSON.nx(a + l) else a + l + n end, 0) end
     end
   end
 # A variant without fields is its name, one with fields {"name": [fields]};
 # a JSON value is the JSON it stands for.
-#: variant/3 needs enc/3 fnum/3 named/6 putw/3 quote/3 skip/2
+#: variant/3 needs cnt/1 cx/1 enc/3 fnum/3 named/6 putw/3 quote/3 skip/2 vn/1
   def variant(s: integer, w: integer, q: integer): integer do
-    l = Sys.byte(q)
-    v = JSON.skip(q + 2 + l, Sys.peek(w + 8))
-    n = Sys.byte(v + 2)
-    c = Sys.byte(v + 3 + n)
-    if l == 4 and rem(Sys.peek(q + 1), 4294967296) == 1313821514 do if c == 0 do JSON.putw(s, 1819047278, 4) else if Sys.peek(w + 8) == 3 do JSON.fnum(s, Sys.peek(w + 16), 0) else JSON.enc(s, Sys.peek(w + 16), v + 4 + n) end end else
-      if c == 0 do JSON.quote(s, v + 3, n) else JSON.named(s, v + 3, n, w + 16, c, v + 4 + n) end
+    l = (if Sys.byte(q) == 255 do JSON.cnt(q) else Sys.byte(q) end)
+    a = (if Sys.byte(q) == 255 do q + 5 else q + 1 end)
+    v = JSON.vn(JSON.skip(JSON.cx(a + l), Sys.peek(w + 8)))
+    n = (if Sys.byte(v) == 255 do JSON.cnt(v) else Sys.byte(v) end)
+    x = (if Sys.byte(v) == 255 do v + 5 else v + 1 end)
+    c = (if Sys.byte((x + n)) == 255 do JSON.cnt((x + n)) else Sys.byte((x + n)) end)
+    if l == 4 and rem(Sys.peek(a), 4294967296) == 1313821514 do if c == 0 do JSON.putw(s, 1819047278, 4) else if Sys.peek(w + 8) == 3 do JSON.fnum(s, Sys.peek(w + 16), 0) else JSON.enc(s, Sys.peek(w + 16), JSON.cx(x + n)) end end else
+      if c == 0 do JSON.quote(s, x, n) else JSON.named(s, x, n, w + 16, c, JSON.cx(x + n)) end
     end
   end
-#: skip/2 needs skip/2
+# The variant i places behind the one at v.
+#: skip/2 needs skip/2 vx/1
   def skip(v: integer, i: integer): integer do
-    if i == 0 do v else JSON.skip(v + (Sys.byte(v) + 256 * Sys.byte(v + 1)), i - 1) end
+    l = Sys.byte(v) + 256 * Sys.byte(v + 1)
+    if i == 0 do v else JSON.skip(if l == 0 do JSON.vx(v) else v + l end, i - 1) end
   end
 #: named/6 needs colon/1 into/2 out/3 parts/5 quote/3 sep/2
   def named(s: integer, a: integer, n: integer, p: integer, c: integer, q: integer): integer do
@@ -784,9 +841,9 @@
     JSON.out(s, 125, 1)
     e
   end
-#: outcome/3 needs named/6
+#: outcome/3 needs named/6 nx/1
   def outcome(s: integer, w: integer, k: integer): integer do
-    if Sys.peek(w) != 0 do JSON.named(s, Sys.addr("ok"), 2, w + 8, 1, k) else JSON.named(s, Sys.addr("error"), 5, w + 8, 1, k + (Sys.byte(k) + 256 * Sys.byte(k + 1))) end
+    if Sys.peek(w) != 0 do JSON.named(s, Sys.addr("ok"), 2, w + 8, 1, k) else JSON.named(s, Sys.addr("error"), 5, w + 8, 1, JSON.nx(k)) end
   end
 # A float as Go's strconv writes it with 'g' and the fewest digits that
 # give it back: with an exponent below -4 or from 6 up in the form d.ddde+XX.
@@ -1026,14 +1083,14 @@
       JSON.spread(r, o, m, hi)
     end end
   end
-#: fit/3 needs fit/3 fitv/3 fixed/3 listed/4 wrong/2 mapped/3 maybe/3 scalar/3 shaped/3 variantof/4
+#: fit/3 needs at/1 back/1 fit/3 fitv/3 fixed/3 listed/4 mapped/3 maybe/3 scalar/3 shaped/3 variantof/4
   def fit(e: integer, v: JSON, k: integer): integer do
     t = Sys.byte(k + 2)
-    if t == 20 do JSON.fit(e, v, Sys.peek(e + 16) + (Sys.byte(k + 3) + 256 * Sys.byte(k + 3 + 1))) else if t == 35 do JSON.fitv(e, v, Sys.peek(k + 8)) else if t == 36 do JSON.wrong(e, "a type of 255 or more parts cannot be read from JSON") else if t == 0 or t == 24 or t == 3 or t == 2 or t == 22 do JSON.scalar(e, v, t) else
-      if t == 4 or t == 34 do JSON.maybe(e, v, k + 3) else if t == 7 or t == 25 or t == 5 do JSON.listed(e, v, k, t) else if t == 8 do JSON.mapped(e, v, k + 3) else
-        if t == 13 do JSON.shaped(e, v, k + 3) else if t == 14 or t == 6 do JSON.variantof(e, v, k, t) else JSON.fixed(e, v, t) end end
+    if t == 20 do JSON.fit(e, v, Sys.peek(e + 16) + JSON.back(k)) else if t == 35 do JSON.fitv(e, v, Sys.peek(k + 8)) else if t == 0 or t == 24 or t == 3 or t == 2 or t == 22 do JSON.scalar(e, v, t) else
+      if t == 4 or t == 34 do JSON.maybe(e, v, JSON.at(k)) else if t == 7 or t == 25 or t == 5 do JSON.listed(e, v, k, t) else if t == 8 do JSON.mapped(e, v, JSON.at(k)) else
+        if t == 13 do JSON.shaped(e, v, JSON.at(k)) else if t == 14 or t == 6 do JSON.variantof(e, v, k, t) else JSON.fixed(e, v, t) end end
       end end end
-    end end end end
+    end end end
   end
 #: fitv/3 needs fit/3
   def fitv(e: integer, v: JSON, k: integer): integer do
@@ -1063,16 +1120,17 @@
     end
   end
 # A list, a set (25) or a tuple (5) from an array.
-#: listed/4 needs aslist/1 each/6 rec/1 set/2 tupled/5 unfit/3 wrong/2
+#: listed/4 needs aslist/1 at/1 cnt/1 cx/1 each/6 rec/1 set/2 tupled/5 unfit/3 wrong/2
   def listed(e: integer, v: JSON, k: integer, t: integer): integer do
     case v do
       JSON.list(l) ->
         n = length(l)
-        c = Sys.byte(k + 3)
+        q = JSON.at(k)
+        c = if t == 5 do JSON.cnt(q) else 0 end
         r = if t == 5 and n != c do 0 else JSON.rec(n) end
         if t == 5 and n != c do JSON.wrong(e, "expected a list of " <> Integer.to_string(c) <> ", found one of " <> Integer.to_string(n)) else
-          if t == 5 do JSON.tupled(e, JSON.__word(l), r, 0, k + 4) else JSON.each(e, JSON.__word(l), r, k + 3, 0, n) end
-          if t == 25 and Sys.peek(e) == 0 do JSON.set(r, k + 3) else if t == 5 or Sys.peek(e) != 0 do r else JSON.aslist(r) end end
+          if t == 5 do JSON.tupled(e, JSON.__word(l), r, 0, JSON.cx(q)) else JSON.each(e, JSON.__word(l), r, q, 0, n) end
+          if t == 25 and Sys.peek(e) == 0 do JSON.set(r, q) else if t == 5 or Sys.peek(e) != 0 do r else JSON.aslist(r) end end
         end
       _ -> JSON.unfit(e, "a list", v)
     end
@@ -1090,12 +1148,12 @@
     end end
   end
 # The items from i on of the list l, each by the next node from q on.
-#: tupled/5 needs fit/3 tupled/5 under/2
+#: tupled/5 needs fit/3 nx/1 tupled/5 under/2
   def tupled(e: integer, l: integer, r: integer, i: integer, q: integer): integer do
     x: JSON = JSON.__cast(if i < Sys.peek(l) do Sys.peek(l + 8 + i * 16) else JSON.__word(JSON.null) end)
     if i >= Sys.peek(l) do 0 else
       Sys.poke(r + 8 + i * 8, JSON.fit(e, x, q))
-      if Sys.peek(e) != 0 do JSON.under(e, "[" <> Integer.to_string(i) <> "]") else JSON.tupled(e, l, r, i + 1, q + (Sys.byte(q) + 256 * Sys.byte(q + 1))) end
+      if Sys.peek(e) != 0 do JSON.under(e, "[" <> Integer.to_string(i) <> "]") else JSON.tupled(e, l, r, i + 1, JSON.nx(q)) end
     end
   end
 # The set of the n values in the record r: a map from each to true. A map
@@ -1166,31 +1224,31 @@
     else JSON.count(r, k, x, lo, m, d) + JSON.count(r, k, x, m, hi, d) end end
   end
 # -1, 0 or 1 as the value x stands before, with or after y in a map's order.
-#: order/3 needs orders/4
+#: order/3 needs at/1 cnt/1 cx/1 orders/4
   def order(x: integer, y: integer, k: integer): integer do
     t = Sys.byte(k + 2)
     a: string = JSON.__cast(if t == 2 or t == 22 do x else JSON.__word("") end)
     b: string = JSON.__cast(if t == 2 or t == 22 do y else JSON.__word("") end)
     f: float = JSON.__cast(if t == 24 do x else 0 end)
     g: float = JSON.__cast(if t == 24 do y else 0 end)
-    if t == 5 do JSON.orders(x + 8, y + 8, Sys.byte(k + 3), k + 4) else
+    if t == 5 do JSON.orders(x + 8, y + 8, JSON.cnt(JSON.at(k)), JSON.cx(JSON.at(k))) else
       if t == 2 or t == 22 do if a < b do -1 else if a == b do 0 else 1 end end else
         if t == 24 do if f < g do -1 else if f == g do 0 else 1 end end else if x < y do -1 else if x == y do 0 else 1 end end end
       end
     end
   end
-#: orders/4 needs order/3 orders/4
+#: orders/4 needs nx/1 order/3 orders/4
   def orders(p: integer, q: integer, c: integer, k: integer): integer do
     d = if c == 0 do 0 else JSON.order(Sys.peek(p), Sys.peek(q), k) end
-    if c == 0 or d != 0 do d else JSON.orders(p + 8, q + 8, c - 1, k + (Sys.byte(k) + 256 * Sys.byte(k + 1))) end
+    if c == 0 or d != 0 do d else JSON.orders(p + 8, q + 8, c - 1, JSON.nx(k)) end
   end
 # A map from an object; k is the node of the key type. Text keys stand in
 # the object's order already.
-#: mapped/3 needs fill/3 keyed/2 member/7 rec/1 unfit/3
+#: mapped/3 needs fill/3 keyed/2 member/7 rec/1 unfit/3 Sys.flat/1
   def mapped(e: integer, v: JSON, k: integer): integer do
     case v do
       JSON.object(m) ->
-        w = JSON.__word(m)
+        w = Sys.flat(JSON.__word(m))
         n = Sys.peek(w)
         t = Sys.byte(k + 2)
         r = JSON.rec(if t == 2 or t == 22 do 2 * n else n end)
@@ -1210,14 +1268,14 @@
     end
   end
 # The members lo to hi of the object at w: key and value go to x, z bytes apart.
-#: member/7 needs fit/3 keyof/3 member/7 under/2
+#: member/7 needs fit/3 keyof/3 member/7 nx/1 under/2
   def member(e: integer, w: integer, x: integer, z: integer, k: integer, lo: integer, hi: integer): integer do
     m = lo + div(hi - lo, 2)
     if hi <= lo or Sys.peek(e) != 0 do 0 else if hi - lo == 1 do
       name: string = JSON.__cast(Sys.peek(w + 8 + lo * 16))
       y: JSON = JSON.__cast(Sys.peek(w + 16 + lo * 16))
       Sys.poke(x + lo * z, if Sys.byte(k + 2) == 2 or Sys.byte(k + 2) == 22 do Sys.peek(w + 8 + lo * 16) else JSON.keyof(e, name, Sys.byte(k + 2)) end)
-      if Sys.peek(e) == 0 do Sys.poke(x + lo * z + 8, JSON.fit(e, y, k + (Sys.byte(k) + 256 * Sys.byte(k + 1)))) end
+      if Sys.peek(e) == 0 do Sys.poke(x + lo * z + 8, JSON.fit(e, y, JSON.nx(k))) end
       if Sys.peek(e) != 0 do JSON.under(e, "." <> name) else 0 end
     else
       JSON.member(e, w, x, z, k, lo, m)
@@ -1251,26 +1309,30 @@
 # field declared an option may be left out; one that is an option only
 # through a type variable (node 34, or node 35 inside a generic function)
 # may not, as upstream has it.
-#: shaped/3 needs field/5 rec/1 unfit/3
+# A struct from an object by field name; a map of many entries is a tree
+# (alchem-memory.md), which Sys.flat gives as one leaf.
+#: shaped/3 needs cnt/1 cx/1 field/5 rec/1 unfit/3 Sys.flat/1
   def shaped(e: integer, v: JSON, q: integer): integer do
-    l = Sys.byte(q)
-    c = Sys.byte(q + 1 + l)
+    l = JSON.cnt(q)
+    a = JSON.cx(q)
+    c = JSON.cnt(a + l)
     case v do
       JSON.object(m) ->
         r = JSON.rec(c)
-        JSON.field(e, JSON.__word(m), r + 8, c, q + 2 + l)
+        JSON.field(e, Sys.flat(JSON.__word(m)), r + 8, c, JSON.cx(a + l))
         r
-      _ -> JSON.unfit(e, "an object for " <> Sys.text(q + 1, l), v)
+      _ -> JSON.unfit(e, "an object for " <> Sys.text(a, l), v)
     end
   end
-#: field/5 needs field/5 fit/3 look/4 under/2 wrong/2
+#: field/5 needs cnt/1 cx/1 field/5 fit/3 look/4 nx/1 under/2 wrong/2
   def field(e: integer, m: integer, p: integer, c: integer, q: integer): integer do
-    l = if c == 0 do 0 else Sys.byte(q) end
-    i = if c == 0 do -1 else JSON.look(m + 8, Sys.peek(m), q + 1, l) end
+    l = if c == 0 do 0 else JSON.cnt(q) end
+    a = if c == 0 do q else JSON.cx(q) end
+    i = if c == 0 do -1 else JSON.look(m + 8, Sys.peek(m), a, l) end
     v: JSON = JSON.__cast(if i < 0 do JSON.__word(JSON.null) else Sys.peek(m + 16 + i * 16) end)
     if c == 0 do 0 else
-      if i >= 0 do Sys.poke(p, JSON.fit(e, v, q + 1 + l)) else if Sys.byte(q + 3 + l) == 4 do Sys.poke(p, 0) else JSON.wrong(e, "missing") end end
-      if Sys.peek(e) != 0 do JSON.under(e, "." <> Sys.text(q + 1, l)) else JSON.field(e, m, p + 8, c - 1, q + 1 + l + (Sys.byte(q + 1 + l) + 256 * Sys.byte(q + 1 + l + 1))) end
+      if i >= 0 do Sys.poke(p, JSON.fit(e, v, a + l)) else if Sys.byte(a + l + 2) == 4 do Sys.poke(p, 0) else JSON.wrong(e, "missing") end end
+      if Sys.peek(e) != 0 do JSON.under(e, "." <> Sys.text(a, l)) else JSON.field(e, m, p + 8, c - 1, JSON.nx(a + l)) end
     end
   end
 # Which of the n members from p on has the l bytes at a as its name; -1: none.
@@ -1281,10 +1343,10 @@
   end
 # A variant from its name, or from {"name": [fields]}. A result (t 6) is
 # the variants ok and error of one field each.
-#: variantof/4 needs names/2 pick/5 under/2 unfit/3
+#: variantof/4 needs at/1 cnt/1 cx/1 names/2 pick/5 under/2 unfit/3
   def variantof(e: integer, v: JSON, k: integer, t: integer): integer do
-    l = Sys.byte(k + 3)
-    if t == 14 and l == 4 and rem(Sys.peek(k + 4), 4294967296) == 1313821514 do JSON.__word(v) else
+    l = if t == 14 do JSON.cnt(JSON.at(k)) else 0 end
+    if t == 14 and l == 4 and rem(Sys.peek(JSON.cx(JSON.at(k))), 4294967296) == 1313821514 do JSON.__word(v) else
       case v do
         JSON.string(name) ->
           el: list[JSON] = []
@@ -1305,23 +1367,28 @@
       end
     end
   end
-#: names/2 needs listing/2
-  def names(k: integer, t: integer): string do
-    l = Sys.byte(k + 3)
-    if t == 6 do "ok, error" else JSON.listing(k + 5 + l, Sys.byte(k + 4 + l)) end
+# Where a sum type whose node is at k has its variant count.
+#: vars/1 needs at/1 cnt/1 cx/1
+  def vars(k: integer): integer do
+    JSON.cx(JSON.at(k)) + JSON.cnt(JSON.at(k))
   end
-#: listing/2 needs listing/2
+#: names/2 needs cnt/1 cx/1 listing/2 vars/1
+  def names(k: integer, t: integer): string do
+    if t == 6 do "ok, error" else JSON.listing(JSON.cx(JSON.vars(k)), JSON.cnt(JSON.vars(k))) end
+  end
+#: listing/2 needs cnt/1 cx/1 listing/2 vn/1 vx/1
   def listing(v: integer, c: integer): string do
-    if c == 0 do "" else Sys.text(v + 3, Sys.byte(v + 2)) <> (if c > 1 do ", " else "" end) <> JSON.listing(v + (Sys.byte(v) + 256 * Sys.byte(v + 1)), c - 1) end
+    if c == 0 do "" else Sys.text(JSON.cx(JSON.vn(v)), JSON.cnt(JSON.vn(v))) <> (if c > 1 do ", " else "" end) <> JSON.listing(JSON.vx(v), c - 1) end
   end
 # The variant called name with the fields the JSON list w holds.
-#: pick/5 needs find/4 names/2 rec/1 skip/2 tupled/5 under/2 wrong/2
+#: pick/5 needs at/1 cnt/1 cx/1 find/4 names/2 nx/1 rec/1 skip/2 tupled/5 under/2 vars/1 vn/1 wrong/2
   def pick(e: integer, name: string, w: integer, k: integer, t: integer): integer do
-    l = Sys.byte(k + 3)
-    i = if t == 6 do if name == "ok" do 0 else if name == "error" do 1 else -1 end end else JSON.find(k + 5 + l, Sys.byte(k + 4 + l), name, 0) end
-    v = if t == 6 or i < 0 do 0 else JSON.skip(k + 5 + l, i) end
-    c = if t == 6 do 1 else if i < 0 do 0 else Sys.byte(v + 3 + Sys.byte(v + 2)) end end
-    q = if t == 6 do if i == 0 do k + 3 else k + 3 + (Sys.byte(k + 3) + 256 * Sys.byte(k + 3 + 1)) end else if i < 0 do 0 else v + 4 + Sys.byte(v + 2) end end
+    h = if t == 6 do 0 else JSON.vars(k) end
+    i = if t == 6 do if name == "ok" do 0 else if name == "error" do 1 else -1 end end else JSON.find(JSON.cx(h), JSON.cnt(h), name, 0) end
+    v = if t == 6 or i < 0 do 0 else JSON.vn(JSON.skip(JSON.cx(h), i)) end
+    g = if t == 6 or i < 0 do 0 else JSON.cx(v) + JSON.cnt(v) end
+    c = if t == 6 do 1 else if i < 0 do 0 else JSON.cnt(g) end end
+    q = if t == 6 do if i == 0 do JSON.at(k) else JSON.nx(JSON.at(k)) end else if i < 0 do 0 else JSON.cx(g) end end
     items = Sys.peek(w + 16)
     r = if i < 0 or Sys.peek(items) != c do 0 else JSON.rec(c + 1) end
     if i < 0 do JSON.wrong(e, "expected one of " <> JSON.names(k, t) <> ", found " <> name) else
@@ -1341,9 +1408,9 @@
       end
     end
   end
-#: find/4 needs find/4
+#: find/4 needs cnt/1 cx/1 find/4 vn/1 vx/1
   def find(v: integer, c: integer, name: string, i: integer): integer do
-    if c == 0 do -1 else if Sys.byte(v + 2) == byte_size(name) and Sys.same(v + 3, Sys.addr(name), byte_size(name)) == 1 do i else JSON.find(v + (Sys.byte(v) + 256 * Sys.byte(v + 1)), c - 1, name, i + 1) end end
+    if c == 0 do -1 else if JSON.cnt(JSON.vn(v)) == byte_size(name) and Sys.same(JSON.cx(JSON.vn(v)), Sys.addr(name), byte_size(name)) == 1 do i else JSON.find(JSON.vx(v), c - 1, name, i + 1) end end
   end
 # The structs of the library that a description names by a number only:
 # a range and the four of the calendar.

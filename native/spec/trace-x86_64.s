@@ -21,7 +21,8 @@
 #   lines: the position of every newline, 32 bits each, ascending;
 #   files: where each file starts (32 bits), the length of its path (16 bits)
 #          and the path, ascending;
-#   names: one per function-table slot, a length byte and Module.function;
+#   names: one per function-table slot, a length byte (or the byte 255 and
+#          the length in 32 bits) and Module.function;
 #   continuations: the position of every byte 0x80..0xBF, 32 bits each;
 #   moved: where a piece of the rewritten text starts and its place in the
 #          program as written, the place whose file it is shown in and a
@@ -295,6 +296,11 @@ tr_name:
  call tr_find
  movzx edx,byte ptr [rsi]
  inc rsi
+ cmp edx,255                   # a name of 255 bytes or more: its length is
+ jne 8f                        # the four bytes after the byte 255
+ mov edx,[rsi]
+ add rsi,4
+8:
  jmp tr_write
 # ZF when RBX is in a function of the library.
 tr_library:
@@ -327,7 +333,13 @@ tr_find:
  test rax,rax
  jz 7f
  movzx edx,byte ptr [rsi]
- lea rsi,[rsi+rdx+1]
+ inc rsi
+ cmp edx,255
+ jne 8f
+ mov edx,[rsi]
+ add rsi,4
+8:
+ add rsi,rdx
  dec rax
  jmp 6b
 7:

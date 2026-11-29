@@ -28,7 +28,12 @@
 # A codec is two words: the node of a type (native-nodes.alc) and the
 # first node, which a node of tag 20 counts from. A form is what the
 # compiler leaves at R14-72 for a type: two bytes of length, the type's
-# text, the node.
+# text, the node. What two bytes do not hold is written as native-nodes.alc
+# says: a node of more than 65535 bytes has zero as its length and four
+# bytes of length behind its tag (_nx, _at), a variant zero and four bytes
+# (_vx, _vin), a count from 255 on the byte 255 and four bytes (_cnt, _cx),
+# node 20 four bytes of offset in a node of 7 (_back), and a form zero and
+# four bytes of length (_forms).
 # The handle of another node's process is a block like a process's: 0 the
 # node's name, 8 the codec of its messages (it stands at 96), 16 the peer (0: none), 24 the
 # function of n + 144, 40 its number there, 320 the number 2.
@@ -60,9 +65,46 @@
     a = Sys.peek(Sys.stack() - 72)
     if a == 0 do 0 else Node._forms(a + 1, i) end
   end
-#: _forms/2 needs _u16/1
+#: _u32/1
+  def _u32(a: integer): integer do
+    Sys.byte(a) + 256 * Sys.byte(a + 1) + 65536 * Sys.byte(a + 2) + 16777216 * Sys.byte(a + 3)
+  end
+#: _forms/2 needs _forms/2 _u16/1 _u32/1
   def _forms(a: integer, i: integer): integer do
-    if i == 0 do a + 2 else Node._forms(a + 2 + Node._u16(a), i - 1) end
+    h = if Node._u16(a) == 0 do 6 else 2 end
+    if i == 0 do a + h else Node._forms(a + h + (if h == 6 do Node._u32(a + 2) else Node._u16(a) end), i - 1) end
+  end
+# Where the node at a ends, and where it has what its tag needs.
+#: _nx/1 needs _u16/1 _u32/1
+  def _nx(a: integer): integer do
+    if Node._u16(a) == 0 do a + Node._u32(a + 3) else a + Node._u16(a) end
+  end
+#: _at/1 needs _u16/1
+  def _at(a: integer): integer do
+    if Node._u16(a) == 0 do a + 7 else a + 3 end
+  end
+# The count at a, and where what follows it stands.
+#: _cnt/1 needs _u32/1
+  def _cnt(a: integer): integer do
+    if Sys.byte(a) == 255 do Node._u32(a + 1) else Sys.byte(a) end
+  end
+#: _cx/1
+  def _cx(a: integer): integer do
+    if Sys.byte(a) == 255 do a + 5 else a + 1 end
+  end
+# Where the variant at r ends, and where its count stands.
+#: _vx/1 needs _u16/1 _u32/1
+  def _vx(r: integer): integer do
+    if Node._u16(r) == 0 do r + Node._u32(r + 2) else r + Node._u16(r) end
+  end
+#: _vin/1 needs _u16/1
+  def _vin(r: integer): integer do
+    if Node._u16(r) == 0 do r + 6 else r + 2 end
+  end
+# The offset node 20 holds.
+#: _back/1 needs _u16/1 _u32/1
+  def _back(a: integer): integer do
+    if Sys.byte(a) == 7 do Node._u32(a + 3) else Node._u16(a + 3) end
   end
 # The text of a form's type and its codec.
 #: _kind/1 needs _u16/1
@@ -223,45 +265,46 @@
   end
 
 # A value, the word w, is written by the node of its type (codec.go).
-#: _e/4 needs _e8/3 _eb/2 _ef/5 _el/5 _em/6 _epid/4 _es/2 _ev/2 _u16/1 _var/2 Sys.flat/1
+#: _e/4 needs _at/1 _back/1 _cnt/1 _cx/1 _e/4 _e8/3 _eb/2 _ef/5 _el/5 _em/6 _epid/4 _es/2 _ev/2 _nx/1 _var/2 _vin/1 Sys.flat/1
   def _e(n: integer, node: integer, root: integer, w: integer): integer do
     t = Sys.byte(node + 2)
+    p = Node._at(node)
     if t == 0 do Node._ev(n, w) else if t == 2 or t == 22 do Node._es(n, Process.__any(w)) else if t == 3 do Node._eb(n, if w == 0 do 0 else 1 end) else if t == 24 do Node._e8(n, w, 56) else
       if t == 7 do
         Node._ev(n, Sys.peek(w))
-        Node._el(n, node + 3, root, w, Sys.peek(w))
-      else if t == 5 or t == 13 do Node._ef(n, node + 4, root, w + 8, Sys.byte(node + 3)) else
+        Node._el(n, p, root, w, Sys.peek(w))
+      else if t == 5 or t == 13 do Node._ef(n, Node._cx(p), root, w + 8, Node._cnt(p)) else
         if t == 14 do
           v = Sys.peek(w + 8)
-          r = Node._var(node + 4, v)
+          r = Node._vin(Node._var(Node._cx(p), v))
           Node._ev(n, v)
-          Node._ef(n, r + 3, root, w + 16, Sys.byte(r + 2))
+          Node._ef(n, Node._cx(r), root, w + 16, Node._cnt(r))
         else if t == 4 do
           if w == 0 do Node._eb(n, 0) else
             Node._eb(n, 2)
-            Node._e(n, node + 3, root, Sys.peek(w + 8))
+            Node._e(n, p, root, Sys.peek(w + 8))
           end
         else if t == 6 or t == 31 do
           first = Sys.peek(w) == 1
           Node._eb(n, if t == 31 do if first do 1 else 0 end else if first do 0 else 2 end end)
-          if first do Node._e(n, node + 3, root, Sys.peek(w + 8)) else
-            if t == 31 do Node._es(n, Process.__any(Sys.peek(w + 8))) else Node._e(n, node + 3 + Node._u16(node + 3), root, Sys.peek(w + 8)) end
+          if first do Node._e(n, p, root, Sys.peek(w + 8)) else
+            if t == 31 do Node._es(n, Process.__any(Sys.peek(w + 8))) else Node._e(n, Node._nx(p), root, Sys.peek(w + 8)) end
           end
         else if t == 8 or t == 25 do
           f = Sys.flat(w)
           Node._ev(n, Sys.peek(f))
-          Node._em(n, node + 3, root, f + 8, Sys.peek(f), t)
-        else if t == 30 do Node._epid(n, node + 3, root, Sys.peek(w + 8)) else if t == 20 do Node._e(n, root + Node._u16(node + 3), root, w) else
-          a = Sys.peek(node + 3)
+          Node._em(n, p, root, f + 8, Sys.peek(f), t)
+        else if t == 30 do Node._epid(n, p, root, Sys.peek(w + 8)) else if t == 20 do Node._e(n, root + Node._back(node), root, w) else
+          a = Sys.peek(p)
           Node._e(n, a, a, w)
         end end end end end end end
       end
     end end end end
   end
 # Variant v of a sum type whose variants start at r.
-#: _var/2 needs _u16/1
+#: _var/2 needs _var/2 _vx/1
   def _var(r: integer, v: integer): integer do
-    if v == 0 do r else Node._var(r + Node._u16(r), v - 1) end
+    if v == 0 do r else Node._var(Node._vx(r), v - 1) end
   end
 #: _el/5 needs _e/4
   def _el(n: integer, node: integer, root: integer, p: integer, k: integer): integer do
@@ -271,19 +314,19 @@
     end
   end
 # k fields, the first at a, by the nodes from node.
-#: _ef/5 needs _e/4 _u16/1
+#: _ef/5 needs _e/4 _ef/5 _nx/1
   def _ef(n: integer, node: integer, root: integer, a: integer, k: integer): integer do
     if k == 0 do 0 else
       Node._e(n, node, root, Sys.peek(a))
-      Node._ef(n, node + Node._u16(node), root, a + 8, k - 1)
+      Node._ef(n, Node._nx(node), root, a + 8, k - 1)
     end
   end
 # k entries of a map (t 8) or elements of a set, the first at a.
-#: _em/6 needs _e/4 _u16/1
+#: _em/6 needs _e/4 _em/6 _nx/1
   def _em(n: integer, node: integer, root: integer, a: integer, k: integer, t: integer): integer do
     if k == 0 do 0 else
       Node._e(n, node, root, Sys.peek(a))
-      if t == 8 do Node._e(n, node + Node._u16(node), root, Sys.peek(a + 8)) end
+      if t == 8 do Node._e(n, Node._nx(node), root, Sys.peek(a + 8)) end
       Node._em(n, node, root, a + 16, k - 1, t)
     end
   end
@@ -329,40 +372,41 @@
   end
 # The value the bytes hold, by the node of its type: its word. Once the
 # bytes did not fit, 0, which nothing may read.
-#: _d/3 needs _d8/3 _db/1 _df/5 _dfail/1 _dl/5 _dm/4 _dn/1 _dpid/3 _ds/1 _dv/1 _rec/2 _u16/1 _var/2
+#: _d/3 needs _at/1 _back/1 _cnt/1 _cx/1 _d/3 _d8/3 _db/1 _df/5 _dfail/1 _dl/5 _dm/4 _dn/1 _dpid/3 _ds/1 _dv/1 _nx/1 _rec/2 _var/2 _vin/1
   def _d(n: integer, node: integer, root: integer): integer do
     t = Sys.byte(node + 2)
+    p = Node._at(node)
     if Sys.peek(n + 128) == 1 do 0 else if t == 0 do Node._dv(n) else if t == 2 or t == 22 do Process.__word(Node._ds(n)) else if t == 3 do Node._db(n) else if t == 24 do Node._d8(n, 0, 0) else
       if t == 7 do
         empty: list[integer] = []
-        Node._dl(n, node + 3, root, Node._dn(n), empty)
+        Node._dl(n, p, root, Node._dn(n), empty)
       else if t == 5 or t == 13 do
-        w = Node._rec(Sys.byte(node + 3), Sys.byte(node + 3))
-        Node._df(n, node + 4, root, w + 8, Sys.byte(node + 3))
+        w = Node._rec(Node._cnt(p), Node._cnt(p))
+        Node._df(n, Node._cx(p), root, w + 8, Node._cnt(p))
         w
       else if t == 14 do
         v = Node._dv(n)
-        if v < 0 or v >= Sys.byte(node + 3) do Node._dfail(n) else
-          r = Node._var(node + 4, v)
-          w = Node._rec(Sys.byte(r + 2) + 1, Sys.byte(r + 2) + 1)
+        if v < 0 or v >= Node._cnt(p) do Node._dfail(n) else
+          r = Node._vin(Node._var(Node._cx(p), v))
+          w = Node._rec(Node._cnt(r) + 1, Node._cnt(r) + 1)
           Sys.poke(w + 8, v)
-          Node._df(n, r + 3, root, w + 16, Sys.byte(r + 2))
+          Node._df(n, Node._cx(r), root, w + 16, Node._cnt(r))
           w
         end
       else if t == 4 or t == 6 do
         v = Node._dv(n)
         if v < 0 or v > 1 do Node._dfail(n) else if t == 4 and v == 0 do 0 else
           w = Node._rec(if t == 4 do 1 else 1 - v end, 1)
-          Sys.poke(w + 8, Node._d(n, if t == 6 and v == 1 do node + 3 + Node._u16(node + 3) else node + 3 end, root))
+          Sys.poke(w + 8, Node._d(n, if t == 6 and v == 1 do Node._nx(p) else p end, root))
           w
         end end
       else if t == 31 do
         v = Node._db(n)
         w = Node._rec(v, 1)
-        Sys.poke(w + 8, if v == 1 do Node._d(n, node + 3, root) else Process.__word(Node._ds(n)) end)
+        Sys.poke(w + 8, if v == 1 do Node._d(n, p, root) else Process.__word(Node._ds(n)) end)
         w
-      else if t == 8 or t == 25 do Node._dm(n, node + 3, root, t) else if t == 30 do Node._dpid(n, node + 3, root) else if t == 20 do Node._d(n, root + Node._u16(node + 3), root) else
-        a = Sys.peek(node + 3)
+      else if t == 8 or t == 25 do Node._dm(n, p, root, t) else if t == 30 do Node._dpid(n, p, root) else if t == 20 do Node._d(n, root + Node._back(node), root) else
+        a = Sys.peek(p)
         Node._d(n, a, a)
       end end end end end end end end
     end end end end end
@@ -374,11 +418,11 @@
       Node._dl(n, node, root, k - 1, [v | got])
     end
   end
-#: _df/5 needs _d/3 _u16/1
+#: _df/5 needs _d/3 _df/5 _nx/1
   def _df(n: integer, node: integer, root: integer, a: integer, k: integer): integer do
     if k == 0 do 0 else
       Sys.poke(a, Node._d(n, node, root))
-      Node._df(n, node + Node._u16(node), root, a + 8, k - 1)
+      Node._df(n, Node._nx(node), root, a + 8, k - 1)
     end
   end
 # A map or a set: its entries in the order of their keys, a key that
@@ -396,11 +440,11 @@
     end
   end
 # The entries as read, the last first.
-#: _dme/6 needs _d/3 _u16/1
+#: _dme/6 needs _d/3 _dme/6 _nx/1
   def _dme(n: integer, node: integer, root: integer, k: integer, t: integer, got: list[tuple[integer, integer]]): list[tuple[integer, integer]] do
     if k == 0 or Sys.peek(n + 128) == 1 do got else
       key = Node._d(n, node, root)
-      v = if t == 8 do Node._d(n, node + Node._u16(node), root) else 1 end
+      v = if t == 8 do Node._d(n, Node._nx(node), root) else 1 end
       Node._dme(n, node, root, k - 1, t, [{key, v} | got])
     end
   end
@@ -427,7 +471,7 @@
     end
   end
 # The order of two keys, as the map routines keep it: -1, 0 or 1.
-#: _cmp/4 needs _cmpf/5 _u16/1
+#: _cmp/4 needs _at/1 _back/1 _cmp/4 _cmpf/5 _cnt/1 _cx/1
   def _cmp(node: integer, root: integer, a: integer, b: integer): integer do
     t = Sys.byte(node + 2)
     if t == 0 or t == 3 do if a < b do -1 else if a == b do 0 else 1 end end else
@@ -439,16 +483,16 @@
         fx: float = Process.__any(a)
         fy: float = Process.__any(b)
         if fx < fy do -1 else if fx == fy do 0 else 1 end end
-      else if t == 5 do Node._cmpf(node + 4, root, a + 8, b + 8, Sys.byte(node + 3)) else if t == 20 do Node._cmp(root + Node._u16(node + 3), root, a, b) else
+      else if t == 5 do Node._cmpf(Node._cx(Node._at(node)), root, a + 8, b + 8, Node._cnt(Node._at(node))) else if t == 20 do Node._cmp(root + Node._back(node), root, a, b) else
         Node._cmp(Sys.peek(node + 3), Sys.peek(node + 3), a, b)
       end end end end
     end
   end
-#: _cmpf/5 needs _cmp/4 _u16/1
+#: _cmpf/5 needs _cmp/4 _cmpf/5 _nx/1
   def _cmpf(node: integer, root: integer, a: integer, b: integer, k: integer): integer do
     if k == 0 do 0 else
       c = Node._cmp(node, root, Sys.peek(a), Sys.peek(b))
-      if c != 0 do c else Node._cmpf(node + Node._u16(node), root, a + 8, b + 8, k - 1) end
+      if c != 0 do c else Node._cmpf(Node._nx(node), root, a + 8, b + 8, k - 1) end
     end
   end
 # A handle: the process itself when it is one of this node whose messages
@@ -470,18 +514,18 @@
     Process.__word(h)
   end
 # 1 when two nodes describe one type.
-#: _fits/5 needs _fitn/6 _u16/1
+#: _fits/5 needs _at/1 _back/1 _cnt/1 _cx/1 _fitn/6 _fits/5 _nx/1
   def _fits(a: integer, ra: integer, b: integer, rb: integer, fuel: integer): integer do
     ta = Sys.byte(a + 2)
     tb = Sys.byte(b + 2)
     if fuel == 0 do 1 else if ta == 32 do Node._fits(Sys.peek(a + 3), Sys.peek(a + 3), b, rb, fuel) else if tb == 32 do Node._fits(a, ra, Sys.peek(b + 3), Sys.peek(b + 3), fuel) else
-      if ta == 20 and tb == 20 do if Node._u16(a + 3) == Node._u16(b + 3) do 1 else Node._fits(ra + Node._u16(a + 3), ra, rb + Node._u16(b + 3), rb, fuel - 1) end else
-        if ta == 20 do Node._fits(ra + Node._u16(a + 3), ra, b, rb, fuel - 1) else if tb == 20 do Node._fits(a, ra, rb + Node._u16(b + 3), rb, fuel - 1) else
+      if ta == 20 and tb == 20 do if Node._back(a) == Node._back(b) do 1 else Node._fits(ra + Node._back(a), ra, rb + Node._back(b), rb, fuel - 1) end else
+        if ta == 20 do Node._fits(ra + Node._back(a), ra, b, rb, fuel - 1) else if tb == 20 do Node._fits(a, ra, rb + Node._back(b), rb, fuel - 1) else
           if ta != tb do 0 else
-            if ta == 4 or ta == 7 or ta == 25 or ta == 30 or ta == 31 do Node._fits(a + 3, ra, b + 3, rb, fuel) else
-              if ta == 6 or ta == 8 do Node._fitn(a + 3, ra, b + 3, rb, 2, fuel) else
-                if ta == 5 or ta == 13 do if Sys.byte(a + 3) != Sys.byte(b + 3) do 0 else Node._fitn(a + 4, ra, b + 4, rb, Sys.byte(a + 3), fuel) end else
-                  if ta == 14 do if Node._u16(a) != Node._u16(b) do 0 else 1 end else 1 end
+            if ta == 4 or ta == 7 or ta == 25 or ta == 30 or ta == 31 do Node._fits(Node._at(a), ra, Node._at(b), rb, fuel) else
+              if ta == 6 or ta == 8 do Node._fitn(Node._at(a), ra, Node._at(b), rb, 2, fuel) else
+                if ta == 5 or ta == 13 do if Node._cnt(Node._at(a)) != Node._cnt(Node._at(b)) do 0 else Node._fitn(Node._cx(Node._at(a)), ra, Node._cx(Node._at(b)), rb, Node._cnt(Node._at(a)), fuel) end else
+                  if ta == 14 do if Node._nx(a) - a != Node._nx(b) - b do 0 else 1 end else 1 end
                 end
               end
             end
@@ -490,10 +534,10 @@
       end
     end end end
   end
-#: _fitn/6 needs _fits/5 _u16/1
+#: _fitn/6 needs _fitn/6 _fits/5 _nx/1
   def _fitn(a: integer, ra: integer, b: integer, rb: integer, k: integer, fuel: integer): integer do
     if k == 0 do 1 else
-      if Node._fits(a, ra, b, rb, fuel) == 0 do 0 else Node._fitn(a + Node._u16(a), ra, b + Node._u16(b), rb, k - 1, fuel) end
+      if Node._fits(a, ra, b, rb, fuel) == 0 do 0 else Node._fitn(Node._nx(a), ra, Node._nx(b), rb, k - 1, fuel) end
     end
   end
 #: _handle/5 needs Process._g/0 Process._take/2 _clear/2
