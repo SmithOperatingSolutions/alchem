@@ -878,7 +878,11 @@ func (g *generator) expr(e *ast.Expr, scope map[string]string) string {
 		}
 		return "rangeSeq(" + bounds + ")"
 	case "in":
-		return "enumMember(" + sequence(e.Right.Type, g.expr(e.Right, scope)) + "," + g.expr(e.Left, scope) + "," + equalityFunc(e.Left.Type) + ")"
+		member := "enumMember(" + sequence(e.Right.Type, g.expr(e.Right, scope)) + "," + g.expr(e.Left, scope) + "," + equalityFunc(e.Left.Type) + ")"
+		if e.Op == "not" {
+			return "!" + member
+		}
+		return member
 	case "owned":
 		return "actor.MapOwned(" + g.expr(e.Left, scope) + ")"
 	case "fixed":

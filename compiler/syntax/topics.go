@@ -77,11 +77,11 @@ func init() {
 			"Comparison: == != < <= > >=. == compares lists, tuples, maps, structs and sum types structurally.",
 			"Boolean: and, or, not (also && || !); operands must be booleans.",
 			"Strings: <> concatenates; text =~ ~r/pattern/ tests a regular expression.",
-			"Lists: ++ concatenates, -- removes, value in enumerable tests membership.",
+			"Lists: ++ concatenates, -- removes, value in enumerable tests membership and value not in enumerable its absence.",
 			"first..last is an inclusive range; first..last//step sets the step.",
 			"|> passes the left value as the first argument of the call on the right.",
 		}, []string{"pipes", "ranges", "strings"},
-		Sample{Title: "operators", Body: "assert(7 / 2 == 3 and 7 % 2 == 1)\nassert(2 ** 10 == 1024)\nassert(7.0 / 2.0 == 3.5)\nassert(\"al\" <> \"chem\" == \"alchem\")\nassert([1, 2] ++ [3] == [1, 2, 3])\nassert([1, 2, 3, 2] -- [2] == [1, 3, 2])\nassert(2 in [1, 2, 3] and not (5 in 1..3))\nassert(\"order 42\" =~ ~r/\\d+/)\nassert({1, \"a\"} == {1, \"a\"})"})
+		Sample{Title: "operators", Body: "assert(7 / 2 == 3 and 7 % 2 == 1)\nassert(2 ** 10 == 1024)\nassert(7.0 / 2.0 == 3.5)\nassert(\"al\" <> \"chem\" == \"alchem\")\nassert([1, 2] ++ [3] == [1, 2, 3])\nassert([1, 2, 3, 2] -- [2] == [1, 3, 2])\nassert(2 in [1, 2, 3] and 5 not in 1..3)\nassert(\"order 42\" =~ ~r/\\d+/)\nassert({1, \"a\"} == {1, \"a\"})"})
 
 	topic("Basics", "strings", "UTF-8 text with interpolation, heredocs and the String module.",
 		[]string{

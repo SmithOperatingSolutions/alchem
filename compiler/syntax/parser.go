@@ -814,6 +814,12 @@ func (p *parser) expr(min int) (*ast.Expr, error) {
 	for links := 0; ; links++ {
 		t := p.peek()
 		prec := precedence(t)
+		// x not in collection is the negation of x in collection, and binds
+		// as in does.
+		negated := t.Kind == lexer.Ident && t.Text == "not" && p.tokens[p.pos+1].Kind == lexer.Ident && p.tokens[p.pos+1].Text == "in"
+		if negated {
+			prec = precedence(p.tokens[p.pos+1])
+		}
 		if prec < min || (t.Text == "-" && p.newLine()) {
 			break
 		}
@@ -829,6 +835,9 @@ func (p *parser) expr(min int) (*ast.Expr, error) {
 			notes = p.notes(t)
 		}
 		p.pos++
+		if negated {
+			p.pos++
+		}
 		next := prec + 1
 		if t.Text == "**" {
 			next = prec // right associative
@@ -852,6 +861,11 @@ func (p *parser) expr(min int) (*ast.Expr, error) {
 		if t.Text == "=~" {
 			// text =~ regex is String.match?(text, regex).
 			left = &ast.Expr{Kind: "call", Name: "String.match?", Args: []*ast.Expr{left, right}, Line: t.Line, Column: t.Column}
+			compared = true
+			continue
+		}
+		if negated {
+			left = &ast.Expr{Kind: "in", Op: "not", Left: left, Right: right, Line: t.Line, Column: t.Column}
 			compared = true
 			continue
 		}

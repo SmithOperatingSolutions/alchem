@@ -606,7 +606,11 @@ func formatExpr(e *ast.Expr, n int) string {
 		return formatWithin(e.Left, n, dots) + ".." + formatWithin(e.Right, n, dots+1) + step
 	case "in":
 		compare := syntax.Precedence("in")
-		return formatWithin(e.Left, n, compare+1) + " in " + formatWithin(e.Right, n, compare+1)
+		operator := " in "
+		if e.Op == "not" {
+			operator = " not in "
+		}
+		return formatWithin(e.Left, n, compare+1) + operator + formatWithin(e.Right, n, compare+1)
 	case "value":
 		return strings.TrimSuffix(strings.TrimPrefix(formatBlock(e.Body, n), indent(n)), "\n")
 	case "closure":

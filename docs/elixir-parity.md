@@ -27,7 +27,7 @@ Status: **done** (implemented and covered by a fixture), **partial**, **todo**, 
 | `&(&1 + 1)`, `& &1.name`, `&String.length(&1)` | done | |
 | `&Module.function/arity`, overloads by arity | done | `&area/2` names one arity; `&area` works when there is only one. Functions of one name and different arities are different functions |
 | `first..last`, `first..last//step` | done | a range is a lazy `stream[integer]` |
-| `x in enumerable` | done | |
+| `x in enumerable`, `x not in enumerable` | done | |
 | `[head \| tail]` to build a list | done | `[a, b \| rest]` puts elements in front of a list |
 | `++`, `--`, `<>`, `**` | done | |
 | `&&`, `\|\|`, `!` | done | spellings of `and`, `or`, `not`; operands must be booleans |

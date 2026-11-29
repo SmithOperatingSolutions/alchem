@@ -101,7 +101,7 @@ Arithmetic, comparison, boolean, string and list operators.
 - Comparison: == != < <= > >=. == compares lists, tuples, maps, structs and sum types structurally.
 - Boolean: and, or, not (also && || !); operands must be booleans.
 - Strings: <> concatenates; text =~ ~r/pattern/ tests a regular expression.
-- Lists: ++ concatenates, -- removes, value in enumerable tests membership.
+- Lists: ++ concatenates, -- removes, value in enumerable tests membership and value not in enumerable its absence.
 - first..last is an inclusive range; first..last//step sets the step.
 - |> passes the left value as the first argument of the call on the right.
 
@@ -114,7 +114,7 @@ assert(7.0 / 2.0 == 3.5)
 assert("al" <> "chem" == "alchem")
 assert([1, 2] ++ [3] == [1, 2, 3])
 assert([1, 2, 3, 2] -- [2] == [1, 3, 2])
-assert(2 in [1, 2, 3] and not (5 in 1..3))
+assert(2 in [1, 2, 3] and 5 not in 1..3)
 assert("order 42" =~ ~r/\d+/)
 assert({1, "a"} == {1, "a"})
 ```

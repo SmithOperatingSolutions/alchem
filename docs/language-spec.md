@@ -510,7 +510,7 @@ Where no function type is expected, the types cannot be inferred; write the anno
 
 `first..last` is the integers from `first` to `last` inclusive, counting down when `first > last`; `first..last//step` uses the given step and is empty when the step points away from `last`. A zero step fails. A range is a lazy `stream[integer]`.
 
-`value in enumerable` is true when the list, map, set, range or stream contains the value; the element type must support equality. For a map the elements are its `{key, value}` entries.
+`value in enumerable` is true when the list, map, set, range or stream contains the value; the element type must support equality. For a map the elements are its `{key, value}` entries. `value not in enumerable` is its negation, `not (value in enumerable)`, and binds as `in` does. The enumerable is computed before the value.
 
 `left ++ right` concatenates two lists and `left -- right` removes, for each element of `right`, its first occurrence in `left`. `base ** exponent` raises integers (checked for overflow; a negative exponent fails) or floats. `&&`, `||` and a prefix `!` are spellings of `and`, `or` and `not`, with the same boolean-only operands. `..`, `++`, `--` and `<>` bind alike, below arithmetic and above comparison and `|>`; `**` binds tighter than `*` and associates to the right.
 
