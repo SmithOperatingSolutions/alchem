@@ -139,10 +139,14 @@ parts of the type expected of it (`nf_part`).
     so is a call with more behind it (`IO.inspect(hd([]) + 1)`), and one
     given more than the list (`Integer.to_string(Enum.reduce([], 0, f))`),
     whose value is of another argument's type.
-  Not taken, where the pinned compiler takes it: a lambda in a keyword
-  list fetched by `Keyword.fetch!` as the function of a generic call that
-  stands in a list (`[2 | Enum.map([1], Keyword.fetch!([k: fn v -> 1 end],
-  :k))]`).
+- **A call that holds a lambda, in a list.** One call with a lambda in it
+  (the function a generic call is given, fetched out of a keyword list:
+  `Enum.map([1], Keyword.fetch!([k: fn v -> v + 1 end], :k))`) that does
+  not compile without its type is expected to give the type the list
+  before it has, at its own `(` (`nf_called_late`): as an element after
+  the first (`nl_led`), as the tail behind a `|` (`wc_cons`) and as the
+  right operand of `++`. A list of lambdas as the right operand of `++`
+  takes no type from the left, as the pinned compiler has it.
 - **Arguments that hold a lambda.** An argument that does not compile and
   holds `fn` or `&` (a list of lambdas, an `if` between two, a lambda in
   parentheses) is set aside as a lambda argument is (`nf_late`), and

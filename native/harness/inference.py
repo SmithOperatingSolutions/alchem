@@ -76,9 +76,15 @@ ACCEPTED=[
     # a part of an annotated list or tuple, the arm of a rescue.
     ('IO.puts(try do inspect(String.duplicate(hd([]), 3)) rescue m -> "failed: " <> m end)\nIO.puts(try do inspect(Float.round(Enum.sum([]), 1)) rescue m -> "failed: " <> m end)\nIO.puts(try do inspect(Integer.to_string(Enum.product([]))) rescue m -> "failed: " <> m end)\nIO.puts(try do inspect(String.pad_leading(hd([]), Enum.max([]))) rescue m -> "failed: " <> m end)\nIO.puts(try do inspect(String.length((hd([])))) rescue m -> "failed: " <> m end)\nIO.puts(try do inspect([false, Enum.max([])]) rescue m -> "failed: " <> m end)\nIO.puts(try do inspect([1.5, Enum.sum([])]) rescue m -> "failed: " <> m end)\nIO.puts(try do inspect(1.5 + Enum.product([])) rescue m -> "failed: " <> m end)\nIO.puts(try do inspect(1 + Enum.max([])) rescue m -> "failed: " <> m end)\nIO.puts(try do inspect("a" <> hd([])) rescue m -> "failed: " <> m end)\nIO.puts(try do inspect(1.5 < Enum.sum([])) rescue m -> "failed: " <> m end)\nIO.puts(try do inspect(1.5 + Enum.sum([]) + 2.5) rescue m -> "failed: " <> m end)\nIO.puts(try do inspect(try do Enum.sum([]) rescue _ -> 1.5 end) rescue m -> "failed: " <> m end)\nx: list[float] = [Enum.sum([])]\ny: tuple[float, integer] = {Enum.sum([]), 1}\nIO.puts(inspect(x) <> " " <> inspect(y))',
      b'failed: the list is empty\n0.0\n"1"\nfailed: the list is empty\nfailed: the list is empty\nfailed: empty error\n[1.5, 0.0]\n2.5\nfailed: empty error\nfailed: the list is empty\nfalse\n4.0\n0.0\n[0.0] {0.0, 1}\n'),
+    # Found by the search of seed 2026-11-29: a call that holds a lambda (the
+    # function a generic call is given, fetched out of a keyword list) as an
+    # element after the first of a list, the tail of one, the right operand of ++.
+    ('a = [[2], Enum.map([1], Keyword.fetch!([k: fn v -> v + 1 end], :k))]\nb = [2 | Enum.map([1], Keyword.fetch!([k: fn v -> v * 3 end], :k))]\nc = [2.5] ++ Enum.map([1], Keyword.fetch!([k: fn v -> 1.5 end], :k))\nd = [[2], [3], Enum.map([1], hd(Keyword.values([k: fn v -> v end])))]\nIO.puts(inspect(a) <> " " <> inspect(b) <> " " <> inspect(c) <> " " <> inspect(d))',
+     b'[[2], [2]] [2, 3] [2.5, 1.5] [[2], [3], [1]]\n'),
 ]
 # Main bodies the pinned compiler rejects: (body, what it could not type).
 REJECTED=[
+    ('l: list[fn[integer, integer]] = [fn x -> x + 1 end] ++ [fn x -> x + 2 end]\nIO.puts(inspect(length(l)))','a list of lambdas as the right operand of ++'),
     ('IO.inspect(hd([]) + 1)','a call on an empty list with more behind it'),
     ('IO.inspect(Enum.max([]))','a call on an empty list given to a function that takes any type'),
     ('IO.puts(inspect(Enum.product([]) + 1.5))','a call on an empty list as a left operand'),
