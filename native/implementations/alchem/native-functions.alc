@@ -291,30 +291,99 @@ defmodule NativeFunctions do
     if stop <= 0 do b[] else nw_mark(nc_value(stop,b[],b[9])) end
   end
   # The first branch of an if, or an arm of a case or cond, that does not
-  # compile for want of a lambda's type waits for the branches after it, as
-  # the pinned compiler holds such a branch back: it is compiled with
-  # lambdas standing for values of unknown type (nf_hinting), only to find
-  # where it ends; the others then give the type, and it is compiled again
-  # expecting that. b[] inside such a trial: one is enough.
+  # compile for want of a type (a lambda's, that of JSON.decode_as or of a
+  # call on []: nf_wants) waits for the branches after it, as the pinned
+  # compiler holds such a branch back: it is compiled with lambdas and
+  # such calls standing for values of unknown type (nf_hinting), only to
+  # find where it ends; the others then give the type, and it is compiled
+  # again expecting that. b[] inside such a trial: one is enough.
+  # 1 when something that may take its type from the branches beside its
+  # own stands from pos up to stop: a lambda, a capture, JSON.decode_as,
+  # which gives what its place expects, or an empty list, whose elements a
+  # library function may have no other way to learn.
+  def nf_wants(source: bytes, pos: integer, stop: integer): integer do
+    if ny_has(source,pos,stop,b[102,110])+ny_has(source,pos,stop,b[38])+ny_has(source,pos,stop,b[100,101,99,111,100,101,95,97,115])+nf_empty(source,pos,stop) == 0 do 0 else 1 end
+  end
+  # 1 when [ ] with nothing between stands from first up to stop.
+  def nf_empty(source: bytes, first: integer, stop: integer): integer do
+    if stop-first > 64 do
+      middle = first+nc_half(stop-first)
+      if nf_empty(source,first,middle) == 1 do 1 else nf_empty(source,middle,stop) end
+    else nf_empty_run(source,first,stop) end
+  end
+  def nf_empty_run(source: bytes, pos: integer, stop: integer): integer do
+    if pos >= stop do 0 else if byte_at(source,pos) != 91 do nf_empty_run(source,pos+1,stop) else
+      if byte_at(source,nc_start(source,pos+1)) == 93 do 1 else nf_empty_run(source,pos+1,stop) end
+    end end
+  end
   def nf_hinting(source: bytes, env: bytes, table: bytes): bytes do
     if nt_tag(nf_ambient(source,env,table)) == 30 do b[] else nw_expect(env,0,b[30]) end
   end
-  # The same for the branch that starts at pos, and only when a lambda or
-  # capture stands before the end of its form: any other failure is no
-  # want of a type, and a trial at each of 250 nested forms would cost the
-  # cube of their number.
+  # The same for the branch that starts at pos, and only when something
+  # that may want a type (nf_wants) stands before the end of its form: any
+  # other failure is no want of a type, and a trial at each of 250 nested
+  # forms would cost the cube of their number.
   def nf_trial(source: bytes, pos: integer, env: bytes, table: bytes): bytes do
     # From a form in parentheses the scan ends at its own end.
     closing = wc_scan(source,pos,0)
     opener = if closing >= 0 do -1 else wc_scan(source,pos,3) end
     stop = if closing >= 0 do closing else if opener < 0 do -1 else wc_scan(source,nc_end(source,opener),0) end end
-    if stop < 0 do b[] else if ny_has(source,pos,stop,b[102,110])+ny_has(source,pos,stop,b[38]) == 0 do b[] else nf_hinting(source,env,table) end end
+    if stop < 0 do b[] else if nf_wants(source,pos,stop) == 0 do b[] else nf_hinting(source,env,table) end end
   end
   # env for the branch held back, given what the others made; b[] when
   # they give no settled type.
   def nf_settling(env: bytes, others: bytes): bytes do
     kind = nc_kind(others)
     if nc_pos(others) < 0 do b[] else if Enum.count(kind) == 0 do b[] else if (nt_tag(kind)-9)*(nt_tag(kind)-12) == 0 do b[] else if nu_holes(kind,0) == 1 do b[] else nw_expect(env,0,kind) end end end end
+  end
+  # 1 when two branches both give a value and the two types do not meet.
+  def nf_clash(first: bytes, second: bytes): integer do
+    if nc_pos(first) < 0 do 0 else if nc_pos(second) < 0 do 0 else if nc_tag(first) < 0 do 0 else if nc_tag(second) < 0 do 0 else
+      if (nc_tag(first)-12)*(nc_tag(second)-12) == 0 do 0 else if nt_tag(nt_merge(nc_kind(first),nc_kind(second))) < 0 do 1 else 0 end end
+    end end end end
+  end
+  # env for the branches after first where they compiled (later) and what
+  # they give does not meet what first gives: they are compiled again,
+  # expected to give that, as the pinned compiler expects of a branch what
+  # the branches before it gave. b[] when the types meet, or first gives no
+  # whole type, or it is expected already.
+  def nf_lead(source: bytes, env: bytes, table: bytes, first: bytes, later: bytes): bytes do
+    kind = nc_kind(first)
+    if nf_clash(first,later) == 0 do b[] else if (nt_tag(kind)-9)*(nt_tag(kind)-12)*(nt_tag(kind)+1) == 0 do b[] else if nu_holes(kind,0) == 1 do b[] else
+      if nt_same(nf_ambient(source,env,table),kind) == 1 do b[] else nw_expect(env,0,kind) end
+    end end end
+  end
+  # The branches after first: as they were compiled again (nf_lead, nf_led)
+  # where that meets what first gives, else as they were.
+  def nf_met(first: bytes, plain: bytes, again: bytes): bytes do
+    if nc_pos(plain) < 0 do again else if nc_pos(again) < 0 do plain else if nf_clash(first,again) == 1 do plain else again end end end
+  end
+  # env for a branch compiled again where what it gave does not meet what
+  # the branches after it give (rest): it had its type from no more than a
+  # guess (a call on [], a call taken to give its function's result), and
+  # is expected to give theirs, as the pinned compiler holds such a branch
+  # back until the others have given the type. b[] where the types meet.
+  def nf_turned(env: bytes, first: bytes, rest: bytes): bytes do
+    if nf_clash(first,rest) == 0 do b[] else nf_settling(env,rest) end
+  end
+  # first, or what it gave compiled again (other) where that ends where
+  # first does and meets rest.
+  def nf_kept(first: bytes, other: bytes, rest: bytes): bytes do
+    if nc_pos(other) != nc_pos(first) do first else if nf_clash(other,rest) == 1 do first else other end end
+  end
+  # A statement that is one call and ends a block expected to give a type
+  # the call's value is not of (a library function called with [] took
+  # the list's elements from its own guess): the call again, expected to
+  # give that type (nf_tail), where it then does. In a trial (type 30) such
+  # a call whose value is marked and of a whole type has that type from
+  # nothing, and stands for a value of unknown type as one that did not
+  # compile does.
+  def nf_fitted(source: bytes, start: integer, env: bytes, table: bytes, depth: integer, plain: bytes): bytes do
+    held = if nc_tag(plain) == 12 do b[] else nf_ambient(source,env,table) end
+    loose = if nt_tag(held) != 30 do 0 else if nw_marked(plain) == 0 do 0 else if nc_tag(plain) == 9 do 0 else if nu_holes(nc_kind(plain),0) == 1 do 0 else if nw_last_call(source,start) < 0 do 0 else ty_ends(source,nc_pos(plain),env) end end end end end
+    off = if Enum.count(held) == 0 do 0 else if (nt_tag(held)-9)*(nt_tag(held)-12)*(nt_tag(held)-30)*(nt_tag(held)+1) == 0 do 0 else if nu_holes(held,0) == 1 do 0 else if no_compatible(held,nc_kind(plain)) == 1 do 0 else if nw_last_call(source,start) < 0 do 0 else ty_ends(source,nc_pos(plain),env) end end end end end
+    again = if off == 0 do b[] else nf_tail(source,start,env,table,depth) end
+    if loose == 1 do nw_mark(nc_value(nc_pos(plain),b[],b[9])) else if nc_pos(again) != nc_pos(plain) do plain else if no_compatible(held,nc_kind(again)) == 0 do plain else again end end end
   end
   # name = value or name: type = value; the annotation types a lambda.
   def nf_binds(source: bytes, start: integer): integer do
@@ -427,13 +496,13 @@ defmodule NativeFunctions do
     if tag == 7 do nt_child(kind,0) else if tag == 8 do nt_child(kind,1) else if tag != 5 do b[] else if index >= nt_count(kind) do b[] else nt_child(kind,index) end end end end
   end
   # env for the later branches of an if, case or cond whose first one gave
-  # a type that holds a function, or where a lambda stands in what follows
-  # pos: they are expected to give it too. b[] when the first gives no such
-  # type, or it is expected already.
+  # a type that holds a function, or where something that may want a type
+  # (nf_wants) stands in what follows pos: they are expected to give it
+  # too. b[] when the first gives no such type, or it is expected already.
   def nf_led(source: bytes, env: bytes, table: bytes, first: bytes, pos: integer): bytes do
     kind = nc_kind(first)
     stop = if pos < 0 do -1 else if nc_pos(first) < 0 do -1 else wc_scan(source,pos,0) end end
-    held = if nc_pos(first) < 0 do 0 else if nu_holds(kind,10) == 1 do 1 else if (nt_tag(kind)-9)*(nt_tag(kind)-12)*(nt_tag(kind)+1) == 0 do 0 else if stop < 0 do 0 else ny_has(source,pos,stop,b[102,110])+ny_has(source,pos,stop,b[38]) end end end end
+    held = if nc_pos(first) < 0 do 0 else if nu_holds(kind,10) == 1 do 1 else if (nt_tag(kind)-9)*(nt_tag(kind)-12)*(nt_tag(kind)+1) == 0 do 0 else if stop < 0 do 0 else nf_wants(source,pos,stop) end end end end
     if held == 0 do b[] else if nu_holes(kind,0) == 1 do b[] else
       if nt_same(nf_ambient(source,env,table),kind) == 1 do b[] else nw_expect(env,0,kind) end
     end end
@@ -466,8 +535,9 @@ defmodule NativeFunctions do
   def nf_tail(source: bytes, start: integer, env: bytes, table: bytes, depth: integer): bytes do
     paren = nw_last_call(source,start)
     held = nf_ambient(source,env,table)
-    # In a trial (type 30) the call stands for a value of unknown type.
-    stop = if nt_tag(held) != 30 do -1 else if paren < 0 do -1 else np_close(source,paren,0,1073741824) end end
+    # In a trial (type 30) the call stands for a value of unknown type; one
+    # in parentheses ends where they end.
+    stop = if nt_tag(held) != 30 do -1 else if paren < 0 do -1 else np_close(source,if byte_at(source,nc_start(source,start)) == 40 do nc_start(source,start) else paren end,0,1073741824) end end
     wanted = if Enum.count(held) > 0 do held else nc_return_kind(source,table,nc_cursor(env,0)) end
     usable = if paren < 0 do 0 else if (nt_tag(wanted)-9)*(nt_tag(wanted)-30)*(nt_tag(wanted)+1) == 0 do 0 else if Enum.count(nw_expected(env,paren,3)) > 0 do 0 else 1 end end end
     value = if usable == 0 do b[] else nx_expression(source,start,nw_expect(env,paren,wanted),table,depth) end

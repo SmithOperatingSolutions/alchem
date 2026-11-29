@@ -456,6 +456,7 @@ RUNS=[('defmodule M do\n  def main() do\nIO.puts(inspect(Enum.all?([true, false]
  ('defmodule T do\n  def main() do\n    IO.puts(inspect(List.last!([1, 2])))\n  end\nend\n', 0, b'2\n', b''),
  ('defmodule T do\n  def main() do\n    IO.puts(inspect(List.pop_at([1, 2, 3], 1)))\n  end\nend\n', 0, b'{some(2), [1, 3]}\n', b''),
  ('defmodule T do\n  def main() do\n    IO.puts(inspect(List.range(1, 4)))\n  end\nend\n', 0, b'[1, 2, 3, 4]\n', b''),
+ ('defmodule T do\n  def main() do\n    IO.puts(inspect(List.range(9223372036854775807, 9223372036854775807)) <> inspect(List.range(9223372036854775806, 9223372036854775807)) <> inspect(List.range(-9223372036854775807 - 1, -9223372036854775807)) <> inspect(List.range(9223372036854775807, 9223372036854775806)))\n  end\nend\n', 0, b'[9223372036854775807][9223372036854775806, 9223372036854775807][-9223372036854775808, -9223372036854775807][]\n', b''),
  ('defmodule T do\n  def main() do\n    IO.puts(inspect(List.replace_at([4, 5, 6], 1, 0)))\n  end\nend\n', 0, b'[4, 0, 6]\n', b''),
  ('defmodule T do\n  def main() do\n    IO.puts(inspect(List.reverse([1, 2, 3])))\n  end\nend\n', 0, b'[3, 2, 1]\n', b''),
  ('defmodule T do\n  def main() do\n    IO.puts(inspect(List.sort([3, 1, 2])))\n  end\nend\n', 0, b'[1, 2, 3]\n', b''),
