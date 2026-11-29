@@ -116,6 +116,33 @@ parts of the type expected of it (`nf_part`).
   result has (`enum[a] -> a`), and `v: float = Enum.sum([])` is `0.0`
   (`ne_asked`, `ny_listed`). Unlike upstream, `Enum.sum([])` with nothing
   expected of it is taken, as an integer.
+- **A call given an empty list alone.** `hd([])`, `Enum.max([])`,
+  `Enum.sum([])` or `[] |> hd()` has the type its place asks for
+  (`nf_emptied`), as the pinned compiler unifies what the call gives with
+  what is expected before it types the list:
+  - a part of a list, a tuple or a map whose type is known, and an element
+    after the first of a list (`nf_expecting`, `nl_led`): `[1.5,
+    Enum.sum([])]` is `[1.5, 0.0]`;
+  - the right operand of an arithmetic operator, a comparison or `<>`,
+    which is expected to give what the left one gave (`nf_operand`); a left
+    operand takes no type from its operator, and `Enum.product([]) + 1.5`
+    is refused as upstream refuses it;
+  - the body of a `try` beside a `rescue` that gives a type (the sum of an
+    untyped empty list is marked as open, `ne_open`);
+  - an argument of a function that says nothing of its parameters before
+    its arguments are compiled, as the compiler's own do: the call is
+    compiled again with an integer expected of that argument, then a float,
+    a string and a boolean, and the first the function takes is the
+    parameter's type (`nf_guessed`). `String.duplicate(hd([]), 3)` fails
+    when it runs, with `the list is empty`. A function that takes all four
+    says nothing of the list, and `IO.inspect(Enum.max([]))` is refused;
+    so is a call with more behind it (`IO.inspect(hd([]) + 1)`), and one
+    given more than the list (`Integer.to_string(Enum.reduce([], 0, f))`),
+    whose value is of another argument's type.
+  Not taken, where the pinned compiler takes it: a lambda in a keyword
+  list fetched by `Keyword.fetch!` as the function of a generic call that
+  stands in a list (`[2 | Enum.map([1], Keyword.fetch!([k: fn v -> 1 end],
+  :k))]`).
 - **Arguments that hold a lambda.** An argument that does not compile and
   holds `fn` or `&` (a list of lambdas, an `if` between two, a lambda in
   parentheses) is set aside as a lambda argument is (`nf_late`), and

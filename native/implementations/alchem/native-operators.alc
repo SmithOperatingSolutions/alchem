@@ -44,7 +44,9 @@ defmodule NativeOperators do
       code = nk_product_code(source,table,op)
       if Enum.count(code) == 0 do left else
         if budget == 0 do b[] else
-          right = nk_power(source,nc_end(source,op),env,table,depth)
+          plain = nk_power(source,nc_end(source,op),env,table,depth)
+          asked = nf_operand(source,nc_end(source,op),env,left,plain)
+          right = if Enum.count(asked) == 0 do plain else nk_power(source,nc_end(source,op),asked,table,depth) end
           if nc_pos(right) < 0 do b[] else nk_product_tail(source,if nc_tag(left) == 24 do ne_arith(source,table,left,right,op) else nc_binary(left,right,code) end,env,table,depth,budget-1) end
         end
       end
@@ -70,7 +72,9 @@ defmodule NativeOperators do
       code = nk_sum_code(source,table,nc_pos(left),op)
       if Enum.count(code) == 0 do left else
         if budget == 0 do b[] else
-          right = nc_product(source,nc_end(source,op),env,table,depth)
+          plain = nc_product(source,nc_end(source,op),env,table,depth)
+          asked = nf_operand(source,nc_end(source,op),env,left,plain)
+          right = if Enum.count(asked) == 0 do plain else nc_product(source,nc_end(source,op),asked,table,depth) end
           if nc_pos(right) < 0 do b[] else nk_sum_tail(source,if nc_tag(left) == 24 do ne_arith(source,table,left,right,op) else nc_binary(left,right,code) end,env,table,depth,budget-1) end
         end
       end
@@ -467,7 +471,11 @@ defmodule NativeOperators do
     op = nk_op(source,pos)
     begin = nc_expect(source,nc_end(source,pos),b[40])
     plain = if op == 0 do b[] else if begin < 0 do b[] else nc_arguments(source,begin,env,table,depth) end end
-    args = if (op-7)*(op-8) != 0 do plain else if nc_pos(plain) >= 0 do plain else if begin < 0 do b[] else nk_head_wanted(source,nc_start(source,nc_end(source,pos)),env,table,b[depth,op]) end end end
+    # hd([]) and tl([]) where a type is expected of the call: the list has it,
+    # so that what takes the value needs no other word of its type.
+    open = if (op-7)*(op-8) != 0 do 0 else if begin < 0 do 0 else if nc_pos(plain) < 0 do 1 else if nc_arg_count(plain) != 1 do 0 else nt_same(nc_arg_kind(plain,0),b[7,9]) end end end end
+    asked = if open == 0 do b[] else nk_head_wanted(source,nc_start(source,nc_end(source,pos)),env,table,b[depth,op]) end
+    args = if nc_pos(asked) >= 0 do asked else plain end
     if op == 0 do if nc_word(source,pos,b[114,97,105,115,101]) == 1 do ty_raise(source,pos,env,table,depth) else if nc_word(source,pos,b[116,104,114,111,119]) == 1 do ty_throw(source,pos,env,table,depth) else ny_bare(source,pos,env,table,depth) end end else if nc_pos(args) < 0 do b[] else nk_ordered(nw_library(if op == 12 do ni_call(source,table,args,env) else ne_call(table,args,op,nk_from(source,nc_start(source,pos))) end,args,if (op-7)*(op-8) == 0 do 1 else if (op-1)*(op-2) == 0 do 0 else 2 end end),source,pos,Enum.concat(b[depth,op],env),table) end end
   end
   # The argument of hd or tl (plan: the nesting and which) where the list needs the type of its elements from
@@ -483,7 +491,10 @@ defmodule NativeOperators do
     value = if Enum.count(wanted) == 0 do b[] else nf_valued_held(source,at,env,table,kind,b[Enum.at(plan,0,0)+1,if slot < 0 do 0 else 1 end]) end
     close = if nc_pos(value) < 0 do -1 else nc_expect(source,if slot < 0 do nc_pos(value) else paren+1 end,b[41]) end
     kept = if slot < 0 do b[] else Enum.concat(nc_slot(b[72,137,69],slot),nc_slot(b[72,139,69],slot)) end
-    if close < 0 do b[] else nc_arg_packet(close,1,nt_cell(nc_kind(value)),nc_join(nc_code(value),kept,b[80])) end
+    # An empty list written there is one of what is expected: its own type
+    # says nothing of its elements.
+    held = if nt_same(nc_kind(value),b[7,9]) == 1 do kind else nc_kind(value) end
+    if close < 0 do b[] else nc_arg_packet(close,1,nt_cell(held),nc_join(nc_code(value),kept,b[80])) end
   end
   # Kernel.name for a name that is no function of the library (elem, some,
   # byte_size, put_elem) is the name alone. plan: the nesting, the environment.
