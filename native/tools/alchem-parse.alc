@@ -617,12 +617,15 @@ end
 
   def links(p: P, min: integer, left: AlchemJson.J, compared: boolean, count: integer): result[tuple[AlchemJson.J, P], string] do
     t = peek(p)
-    prec = precedence(t)
+    # x not in collection is the negation of x in collection, and binds as
+    # in does.
+    negated = t.kind == "identifier" and t.text == "not" and ahead(p, 1).kind == "identifier" and ahead(p, 1).text == "in"
+    prec = if negated do 3 else precedence(t) end
     if prec < min or (t.text == "-" and new_line?(p)) do ok({left, p}) else
       if count >= 1024 do error(chain_limit(t)) else
         if prec == 3 and compared do error(problem(t.line, t.column, "chained comparisons are unsupported")) else
           {stage_notes, p0} = if t.text == "|>" do notes(p, t) else {[], p} end
-          p1 = adv(p0)
+          p1 = if negated do adv_n(p0, 2) else adv(p0) end
           next = if t.text == "**" do prec else prec + 1 end
           with ok({right, p2}) <- expr_at(p1, next) do
             line = t.line
@@ -637,6 +640,7 @@ end
               else links(p2, min, ranged, compared, count + 1) end
             else
               if t.text == "=~" do links(p2, min, expr_of("call", line, col, [{"Name", s("String.match?")}, {"Args", AlchemJson.J.list([left, right])}]), true, count + 1) else
+                if negated do links(p2, min, expr_of("in", line, col, [{"Op", s("not")}, {"Left", left}, {"Right", right}]), true, count + 1) else
                 if t.text == "in" do links(p2, min, expr_of("in", line, col, [{"Left", left}, {"Right", right}]), true, count + 1) else
                   if t.text == "|>" do
                     if text(right, "Kind") != "call" do error(problem(line, col, "pipe target must be a function call")) else
@@ -646,6 +650,7 @@ end
                   else
                     links(p2, min, expr_of("binary", line, col, [{"Op", s(t.text)}, {"Left", left}, {"Right", right}]), compared or prec == 3, count + 1)
                   end
+                end
                 end
               end
             end

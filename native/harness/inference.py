@@ -99,9 +99,20 @@ ACCEPTED=[
     # the value of a branch.
     ('IO.puts(inspect(List.foldl(["a"], [1], -7 |> then(fn _ -> fn v, acc -> acc end end))))\nIO.puts(inspect(List.foldl(["a"], [1], :a |> then(fn _ -> fn v, acc -> acc end end))))\nIO.puts(inspect(List.foldl(["a"], [1], %{1 => 2} |> then(fn _ -> fn v, acc -> acc end end))))\nIO.puts(inspect(List.foldl(["a"], [1], not true |> then(fn _ -> fn v, acc -> acc end end))))\nIO.puts(inspect(List.foldl(["a"], [1], 1 + 2 |> then(fn _ -> fn v, acc -> acc end end))))\nIO.puts(inspect(List.foldl(["a"], [1], if true do 1 else 2 end |> then(fn _ -> fn v, acc -> acc end end))))\nf: fn[string, list[integer], list[integer]] = -7 |> then(fn _ -> fn v, acc -> acc end end)\nx: float = 1 + 2 |> then(fn _ -> Enum.sum([]) end)\ng: fn[integer, integer] = if true do :a |> then(fn _ -> fn v -> v end end) else fn v -> v end end\nIO.puts(inspect({List.foldl(["a"], [2], f), x, g(3)}))',
      b'[1]\n[1]\n[1]\n[1]\n[1]\n[1]\n{[2], 0.0, 3}\n'),
+    # A parameter that is a bare type variable gives a call on an empty list
+    # a type only where an argument before it or what is expected of the
+    # call settles the variable.
+    ('IO.puts(try do\n  x: integer = abs(hd([]))\n  inspect(x)\nrescue\n  m -> m\nend)\nIO.puts(try do inspect(min(1, hd([]))) rescue m -> m end)',
+     b'the list is empty\nthe list is empty\n'),
 ]
 # Main bodies the pinned compiler rejects: (body, what it could not type).
 REJECTED=[
+    ('IO.puts(inspect(abs(hd([]))))','a call on an empty list for a parameter that is a bare type variable'),
+    ('IO.puts(inspect(Kernel.abs(hd([]))))','a call on an empty list for a Kernel parameter that is a bare type variable'),
+    ('x: string = inspect(abs(then(7, fn _ -> hd([]) end)))\nIO.puts(x)','such a call where a type is expected of a call whose result does not have the variable'),
+    ('m = %{:b => fn(v: string): integer do 1 end}\nIO.puts(inspect(Map.get(m, :c, fn v -> 0 end).("a")))','a lambda as the default of Map.get, whose parameter is a bare variable'),
+    ('IO.puts(inspect(max(hd([]), 1)))','a call on an empty list before the argument that settles its type variable'),
+    ('IO.puts(inspect(abs(then(7, fn _ -> hd([]) end))))','a call holding a lambda for a parameter that is a bare type variable'),
     ('x: list[integer] = Enum.map([1], Enum.fetch!([fn v -> v + 1 end], 0))','a list of lambdas for a parameter that takes any collection'),
     ('x: list[integer] = Enum.map([1], hd(Enum.concat([fn v -> v + 1 end], [fn v -> v + 1 end])))','lists of lambdas for parameters that take any collection'),
     ('x: list[integer] = Enum.map([1], hd(List.flatten([[fn v -> v + 1 end]])))','a list of lists of lambdas for a parameter that takes any collection'),

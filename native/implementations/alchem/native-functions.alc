@@ -806,7 +806,17 @@ defmodule NativeFunctions do
     start = nc_start(source,pos)
     paren = if start < 0 do -1 else if classify_ascii(byte_at(source,start)) != 2 do -1 else nf_emptied_paren(source,start,8) end end
     spans = if paren < 0 do b[] else if byte_at(source,paren) != 40 do b[] else if nc_word(source,paren+1,b[41]) == 1 do b[] else nc_list_collect(source,paren+1,b[],0,41) end end end
-    places = if nc_pos(spans) < 0 do b[] else nf_guess_places(source,env,nc_code(spans),0) end
+    # A parameter the pinned library writes as a type variable no parameter
+    # before it has takes no type from here (abs(hd([]))), unless what is
+    # expected of the call settles it: not when the result does not have the
+    # variable (inspect(hd([])) where a string is expected).
+    name = if nc_pos(spans) < 0 do -1 else nj_back(source,paren) end
+    # A piped first argument stands before the spans.
+    piped = if name < 0 do 0 else if nc_pos(nf_piped(source,paren+1,env)) < 0 do 0 else 1 end end
+    # Kernel.abs is abs.
+    bare = if name < 0 do -1 else if nc_word_at(source,name,b[75,101,114,110,101,108,46],0) == 1 do name+7 else name end end
+    loose = if name < 0 do 0 else if nn_library(source,env,table) == 1 do 0 else en_find(source,bare,paren-bare,nc_units(Enum.count(nc_code(spans)),8)+piped,if Enum.count(nw_expected(env,paren,3)) > 0 do en_free_table() else en_bare_table() end,0) end end
+    places = if nc_pos(spans) < 0 do b[] else nf_guess_places(source,env,nc_code(spans),0,if piped == 1 do nt_div(loose,2) else loose end) end
     if Enum.count(places) == 0 do b[] else
       if Enum.count(places) == 4 do nf_guess_four(source,pos,env,table,Enum.concat(b[depth,0],places)) else
         # Two such arguments may be of two types: each of the first's with
@@ -828,7 +838,9 @@ defmodule NativeFunctions do
   end
   # Where the arguments that are calls on an empty list stand (their "("),
   # four bytes each: those nothing is expected of yet.
-  def nf_guess_places(source: bytes, env: bytes, spans: bytes, at: integer): bytes do
+  # loose: a bit for each argument from this one on whose parameter gives
+  # it no type.
+  def nf_guess_places(source: bytes, env: bytes, spans: bytes, at: integer, loose: integer): bytes do
     found = nf_emptied_at(source,nc_long(spans,at))
     # The call alone is the argument: with more behind it (hd([]) + 1) the
     # parameter says nothing of it, and the pinned compiler takes none.
@@ -838,10 +850,23 @@ defmodule NativeFunctions do
     # Enum.reduce([], 0, f), whose value is of its second argument's type.
     inner = nc_start(source,found+1)
     single = if found < 0 do 0 else if byte_at(source,inner) == 41 do 1 else if byte_at(source,inner) != 91 do 0 else if byte_at(source,nc_start(source,nc_start(source,inner+1)+1)) == 41 do 1 else 0 end end end end
-    place = if close < 0 do -1 else if single == 0 do -1 else if nf_closed(source,close,nc_long(spans,at+4),8) == 0 do -1 else found end end end
+    emptied = if close < 0 do -1 else if single == 0 do -1 else if nf_closed(source,close,nc_long(spans,at+4),8) == 0 do -1 else found end end end
+    # So is one call that holds a lambda (then(7, fn _ -> hd([]) end)), whose
+    # result the lambda's may settle: the parameter's type is what it gives.
+    place = if loose-nt_div(loose,2)*2 == 1 do -1 else if emptied >= 0 do emptied else nf_guess_lambda(source,nc_long(spans,at),nc_long(spans,at+4)) end end
+    rest = nt_div(loose,2)
     if at >= Enum.count(spans) do b[] else
-      if place < 0 do nf_guess_places(source,env,spans,at+8) else if Enum.count(nw_expected(env,place,3)) > 0 do nf_guess_places(source,env,spans,at+8) else Enum.concat(nc_u32(place),nf_guess_places(source,env,spans,at+8)) end end
+      if place < 0 do nf_guess_places(source,env,spans,at+8,rest) else if Enum.count(nw_expected(env,place,3)) > 0 do nf_guess_places(source,env,spans,at+8,rest) else Enum.concat(nc_u32(place),nf_guess_places(source,env,spans,at+8,rest)) end end
     end
+  end
+  # The key of the argument from start to stop (nw_argument_key), when it
+  # is one call, or a pipe into one, that holds a lambda: the argument takes
+  # the type recorded there as a parameter's type is given (nc_arg_step).
+  # -1 for any other argument.
+  def nf_guess_lambda(source: bytes, start: integer, stop: integer): integer do
+    last = nw_last_call(source,start)
+    close = if last < 0 do -1 else np_close(source,last,0,1073741824) end
+    if close < 0 do -1 else if nc_start(source,close) != nc_start(source,stop) do -1 else if ny_has(source,start,close,b[102,110]) == 0 do -1 else nw_argument_key(nc_start(source,start)) end end end
   end
   # number: the first place's type in its low two bits (0 integer, 1 float,
   # 2 string, 3 boolean), the others' above them.

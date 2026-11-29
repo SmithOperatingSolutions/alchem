@@ -49,7 +49,8 @@ defmodule NativeMaps do
       end
     end
     begin = nc_expect(source,nc_end(source,dot),b[40])
-    args = if begin < 0 do b[] else nc_arguments(source,begin,env,table,depth) end
+    open = if begin < 0 do b[] else nc_arguments_open(source,begin,env,table,depth) end
+    args = if (op-1)*(op-4) != 0 do nf_settled(open) else nm_typed(source,env,table,depth,open) end
     if op == 0 do b[] else
     if nc_pos(args) < 0 do b[] else
       if op == 9 do nw_library(nm_new(args,nu_vars(env,3)),args,1) else
@@ -63,6 +64,26 @@ defmodule NativeMaps do
     end
   end
     end
+  # The arguments of Map.get(map, key, default) and Map.put(map, key, value)
+  # where the key or the value waits for its type (an if or case between
+  # two lambdas): the map's key and value types give it theirs, as the
+  # pinned compiler types them in order. A lambda written there takes none,
+  # as in the pinned compiler, whose parameter there is a bare variable.
+  def nm_typed(source: bytes, env: bytes, table: bytes, depth: integer, args: bytes): bytes do
+    kind = nc_arg_kind(args,0)
+    bare = nm_lambda(source,args,1)+nm_lambda(source,args,2)
+    if nf_has_pending(args,0) == 0 do args else
+      if nc_arg_count(args) != 3 do b[] else if nt_tag(kind) != 8 do b[] else if bare > 0 do b[] else
+        nf_settled(nf_typed_all(source,env,table,depth,args,nc_join(nc_u24(2),nt_cell(kind),Enum.concat(nt_cell(nt_child(kind,0)),nt_cell(nt_child(kind,1))))))
+      end end end
+    end
+  end
+  # 1 when argument index waits for its type and is a lambda or capture as
+  # it is written.
+  def nm_lambda(source: bytes, args: bytes, index: integer): integer do
+    given = nc_arg_kind(args,index)
+    if nt_tag(given) != 11 do 0 else 1-nf_general(source,nu_bare(source,nc_long(given,1),64)) end
+  end
   def nm_put(args: bytes, vars: bytes, owned: integer): bytes do
     if nc_arg_count(args) != 3 do b[] else
       key = nt_merge(nt_child(nc_arg_kind(args,0),0),nc_arg_kind(args,1))
