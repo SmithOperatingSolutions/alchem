@@ -161,9 +161,21 @@ parts of the type expected of it (`nf_part`).
   type once that has no part unknown; a list before `++` or `--` takes no
   type from a binding, as the pinned compiler types an operator's left
   operand alone (`nf_expecting`).
-- **`Map.get` and `Map.put`.** An `if` or `case` between two lambdas given
-  as the key or value takes the map's key or value type (`nm_typed`); a
-  lambda written there takes none, as in the pinned compiler.
+- **`Map.get`, `fetch`, `has_key?`, `put` and `delete`.** A key or value
+  that waits for its type (an `if` or `case` between two lambdas, a call
+  that holds one) takes the map's key or value type (`nm_typed`); a lambda
+  written there takes none, as in the pinned compiler.
+- **`min` and `max`** give a second argument that waits the type of the
+  first (`nk_kernel`), as the pinned compiler types them in order.
+- **`some`, `ok` and `error`.** An argument that waits and is no lambda
+  itself (a list or map of lambdas, a call that gives one) takes the part
+  of the option or result expected of the constructor, also as an element
+  of an expected list (`no_held`); a lambda written there takes none.
+- **`JSON.decode_as` in a list** after the first element decodes to that
+  element's type (`nl_led`).
+- **A `try` that holds an empty list** takes an annotated binding's type,
+  whatever that type is (`nf_expecting`): its body and arms may all be
+  calls on one.
 - **Arguments that hold a lambda.** An argument that does not compile and
   holds `fn` or `&` (a list of lambdas, an `if` between two, a lambda in
   parentheses) is set aside as a lambda argument is (`nf_late`), and
@@ -191,7 +203,12 @@ parts of the type expected of it (`nf_part`).
   lambda and does not compile, the value piped into it computed first
   (`nf_pipe_call`): the pinned compiler reads `[5] |> Enum.flat_map(f) |>
   List.first(d)` as `List.first(Enum.flat_map([5], f), d)`. A pipe in
-  parentheses that waits takes the type at its last call.
+  parentheses that waits takes the type at its last call. A pipe that
+  does not compile and ends in a call to a function the compiler builds in
+  is compiled again with an integer, a float, a string and a boolean
+  expected of the stage before that call (`nf_pipe_guessed`), as a written
+  argument is (`nf_guessed`): `[] |> hd() |> Float.from_integer()`. An
+  empty list piped into `hd` or `tl` is one of what is expected of them.
 - **Calls that end a block.** A call that is a block's whole last statement
   and does not compile is compiled again with the block's expected type as
   the call's own (`nf_tail`): `def f(): list[integer] do Enum.filter([],

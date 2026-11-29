@@ -97,4 +97,56 @@ defmodule ContextTypesTest do
       text
     end)
   end
+
+  test "a try whose body and rescue arm are both calls on an empty list has the type the binding gives it" do
+    assert_raise("empty error", fn ->
+      smallest: integer = try do Enum.min([]) rescue _ -> Enum.max([]) end
+      smallest
+    end)
+  end
+
+  test "a call on an empty list piped into a library function has its parameter's type" do
+    assert_raise("the list is empty", fn -> [] |> List.first!() |> Float.from_integer() end)
+  end
+
+  test "JSON.decode_as after a list's first element decodes to that element's type" do
+    decoded = [URI.decode_www_form("1"), JSON.decode_as("\"two\"")]
+    assert(decoded == [ok("1"), ok("two")])
+  end
+
+  def run(value: a, f: fn[a, b]): b do
+    f(value)
+  end
+
+  test "a key that waits for its type has the type of the map's keys" do
+    colours = %{:red => 1, :blue => 2}
+    assert(Map.delete(colours, then("x", run(5, fn _ -> fn _ -> :red end end))) == %{:blue => 2})
+    assert(Map.has_key?(colours, then("x", run(5, fn _ -> fn _ -> :blue end end))))
+    assert(Map.fetch!(colours, then("x", run(5, fn _ -> fn _ -> :blue end end))) == 2)
+  end
+
+  test "a pipe in parentheses piped into a library function has its parameter's type" do
+    assert_raise("the list is empty", fn -> ([] |> List.first!()) |> Float.from_integer() end)
+  end
+
+  test "max and min give their second argument the type of the first" do
+    larger = max({1, ["a"]}, then("x", List.last!([fn _ -> {2, ["b"]} end, fn(text: string): tuple[integer, list[string]] do {3, [text]} end])))
+    assert(larger == {3, ["x"]})
+    smaller = min({1, ["a"]}, then("x", List.last!([fn _ -> {2, ["b"]} end])))
+    assert(smaller == {1, ["a"]})
+  end
+
+  test "a list of lambdas inside some has the type the option is expected to hold" do
+    held: option[list[fn[string]]] = some([fn -> "b" end])
+    texts = case held do
+      some(makers) -> Enum.map(makers, fn make -> make.() end)
+      none -> []
+    end
+    assert(texts == ["b"])
+  end
+
+  test "a list of lambdas inside some, in a list, has the type the list's options hold" do
+    held: list[option[list[fn[string]]]] = [some([fn -> "b" end]), none]
+    assert(length(held) == 2)
+  end
 end
