@@ -152,7 +152,15 @@ parts of the type expected of it (`nf_part`).
   parentheses) is set aside as a lambda argument is (`nf_late`), and
   compiled when the parameter's type is known (`nf_valued`). A generic
   parameter that is a bare type variable takes no lambda, also when the
-  call's expected type settles the variable (`nu_unshaped`).
+  call's expected type settles the variable (`nu_unshaped`). Such an
+  argument that is no lambda itself takes the type only where what is
+  expected of the call and the arguments before it settle it
+  (`nu_early`): the pinned compiler types the arguments in the order they
+  are written, and `Map.fetch!(%{1 => fn v -> v + 1 end}, 1)` is refused,
+  whose key type the argument after the map settles. A parameter the
+  pinned library writes `enum[...]` gives its argument no type
+  (`en_need`), and `Enum.fetch!([fn v -> v + 1 end], 0)` is refused
+  whatever is expected of it.
 - **Pipes.** `fn x -> x + 1 end |> apply(1)`, `[fn ...] |> each(1)` and an
   `if` or `case` piped the same way: a left side that does not compile and
   is a lambda, `&(...)`, a bracketed value or a block form waits as the

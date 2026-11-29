@@ -43,6 +43,14 @@ DECLARATIONS='''  type Tree[t] do
   def pos(v: integer): boolean do v > 0 end
   def mk(name: string): Account do %Account{owner: name} end
   def opt(o: option[integer]): integer do case o do some(n) -> n none -> 0 end end
+  def keyed(l: list[tuple[a, b]], key: a): b do
+    {_, v} = hd(l)
+    v
+  end
+  def keyed2(key: a, l: list[tuple[a, b]]): b do
+    {_, v} = hd(l)
+    v
+  end
   def yes(b: boolean): string do if b do "y" else "n" end end
 '''
 # Main bodies the pinned compiler accepts, with their output.
@@ -81,9 +89,21 @@ ACCEPTED=[
     # element after the first of a list, the tail of one, the right operand of ++.
     ('a = [[2], Enum.map([1], Keyword.fetch!([k: fn v -> v + 1 end], :k))]\nb = [2 | Enum.map([1], Keyword.fetch!([k: fn v -> v * 3 end], :k))]\nc = [2.5] ++ Enum.map([1], Keyword.fetch!([k: fn v -> 1.5 end], :k))\nd = [[2], [3], Enum.map([1], hd(Keyword.values([k: fn v -> v end])))]\nIO.puts(inspect(a) <> " " <> inspect(b) <> " " <> inspect(c) <> " " <> inspect(d))',
      b'[[2], [2]] [2, 3] [2.5, 1.5] [[2], [3], [1]]\n'),
+    # A list or a map that holds a lambda takes its parameter's type where
+    # what is expected of the call and the arguments before it settle that
+    # type, and the parameter takes lists alone.
+    ('x0: list[integer] = Enum.map([1], Keyword.fetch!([k: fn v -> v + 1 end], :k))\nx1: list[integer] = Enum.map([1], keyed2(1, [{1, fn v -> v + 1 end}]))\nx2: list[integer] = Enum.map([1], Keyword.get([k: fn v -> v + 1 end], :k, hd([fn v -> v + 1 end])))\nx3: list[integer] = Enum.map([1], List.last([fn v -> v + 1 end], hd([fn v -> v + 1 end])))\nIO.puts(inspect([x0, x1, x2, x3]))',
+     b'[[2], [2], [2], [2]]\n'),
 ]
 # Main bodies the pinned compiler rejects: (body, what it could not type).
 REJECTED=[
+    ('x: list[integer] = Enum.map([1], Enum.fetch!([fn v -> v + 1 end], 0))','a list of lambdas for a parameter that takes any collection'),
+    ('x: list[integer] = Enum.map([1], hd(Enum.concat([fn v -> v + 1 end], [fn v -> v + 1 end])))','lists of lambdas for parameters that take any collection'),
+    ('x: list[integer] = Enum.map([1], hd(List.flatten([[fn v -> v + 1 end]])))','a list of lists of lambdas for a parameter that takes any collection'),
+    ('x: list[integer] = Enum.map([1], Map.fetch!(%{1 => fn v -> v + 1 end}, 1))','a map of lambdas whose key type the argument after it settles'),
+    ('x: list[integer] = Enum.map([1], Map.get_lazy(%{1 => fn v -> v + 1 end}, 1, fn -> fn v -> v + 1 end end))','a map of lambdas before its key and a function'),
+    ('x: list[integer] = Enum.map([1], keyed([{1, fn v -> v + 1 end}], 1))','a list that holds a lambda before the argument that settles its type'),
+    ('IO.inspect([2 | Enum.map([1], Map.fetch!(%{1 => fn v -> v + 1 end}, 1))])','a map of lambdas in a call behind a |'),
     ('l: list[fn[integer, integer]] = [fn x -> x + 1 end] ++ [fn x -> x + 2 end]\nIO.puts(inspect(length(l)))','a list of lambdas as the right operand of ++'),
     ('IO.inspect(hd([]) + 1)','a call on an empty list with more behind it'),
     ('IO.inspect(Enum.max([]))','a call on an empty list given to a function that takes any type'),
