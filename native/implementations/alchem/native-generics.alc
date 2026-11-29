@@ -524,7 +524,47 @@ defmodule NativeGenerics do
     found = nw_last_piped(source,paren,stop,1024)
     # ( call ) is the call.
     alone = if found >= 0 do 0 else if value != 40 do 0 else if stop < 0 do 0 else if nw_operator(source,nc_start(source,stop)) > 0 do 0 else 1 end end end end
-    if alone == 1 do if byte_at(source,nc_start(source,stop))*256+byte_at(source,nc_start(source,stop)+1) == 31806 do -1 else nw_last_call(source,nc_end(source,start)) end else found end
+    if alone == 1 do if byte_at(source,nc_start(source,stop))*256+byte_at(source,nc_start(source,stop)+1) == 31806 do -1 else nw_last_call(source,nc_end(source,start)) end else
+      if found >= 0 do found else nw_last_wide(source,start) end
+    end
+  end
+  # The same for a pipe whose first value is more than one word (-7 |>
+  # then(f), :a |> f(), %{1 => 2} |> f(), 1 + 2 |> f(), if c do a else b
+  # end |> f()): the words of the value up to its first |>, and from there
+  # as nw_last_piped has it. -1 where a comparison or another operator that
+  # binds less than a pipe stands before it, or the value ends first: at a
+  # ",", a closing bracket, a word that ends a block or a new line.
+  def nw_last_wide(source: bytes, start: integer): integer do
+    block = nc_word(source,start,b[105,102])+nc_word(source,start,b[117,110,108,101,115,115])+nc_word(source,start,b[99,97,115,101])+nc_word(source,start,b[99,111,110,100])
+    body = if block == 0 do -1 else nw_block_end(source,start,0,1073741824) end
+    if block == 0 do nw_last_scan(source,start,start,64) else if body < 0 do -1 else nw_last_scan(source,start,nc_end(source,body),64) end end
+  end
+  # The end that closes the block form at pos (if, unless, case, cond),
+  # whose do opens it some words on: nc_body_scan, which is for a block
+  # already open, would stop after sixteen words of a condition.
+  def nw_block_end(source: bytes, pos: integer, nesting: integer, count: integer): integer do
+    state = nc_body_chunk(source,pos,nesting,16)
+    at = nc_pos(state)
+    if count <= 0 do -1 else if at < 0 do -1 else
+      if nc_read(state,4) > 0 do nw_block_end(source,at,nc_read(state,4),count-16) else
+        if nc_word(source,nc_start(source,at),b[101,110,100]) == 1 do nc_start(source,at) else nw_block_end(source,at,0,count-16) end
+      end
+    end end
+  end
+  def nw_last_scan(source: bytes, first: integer, at: integer, budget: integer): integer do
+    pos = nc_start(source,at)
+    value = byte_at(source,pos)
+    second = byte_at(source,pos+1)
+    piped = if value*256+second == 31806 do 1 else 0 end
+    target = if piped == 0 do -1 else nf_pipe_target(source,nc_start(source,pos+2)) end
+    close = if target < 0 do -1 else np_close(source,target,0,1073741824) end
+    barred = if (value-62)*(value-61)*(value-33)*(value-38)*(value-94)*(value-124) == 0 do 1 else if value*256+second == 11582 do 1 else if value == 60 do if second == 62 do 0 else 1 end else nc_word(source,pos,b[97,110,100])+nc_word(source,pos,b[111,114])+nc_word(source,pos,b[105,110])+nc_word(source,pos,b[119,104,101,110]) end end end
+    ended = if (value-44)*(value-41)*(value-93)*(value-125) == 0 do 1 else if pos >= Enum.count(source) do 1 else if pos > first do if nk_line_start(source,pos) == 1 do 1 else nc_word(source,pos,b[100,111])+nc_word(source,pos,b[101,110,100])+nc_word(source,pos,b[101,108,115,101])+nc_word(source,pos,b[114,101,115,99,117,101])+nc_word(source,pos,b[97,102,116,101,114])+nc_word(source,pos,b[99,97,116,99,104]) end else 0 end end end
+    bracket = if (value-40)*(value-91)*(value-123) == 0 do 1 else 0 end
+    next = if bracket == 1 do np_close(source,pos,0,1073741824) else nc_end(source,pos) end
+    if piped == 1 do if close < 0 do -1 else nw_last_piped(source,target,close,1024) end else
+      if budget == 0 do -1 else if barred+ended > 0 do -1 else if next <= pos do -1 else nw_last_scan(source,first,next,budget-1) end end end
+    end
   end
   def nw_last_piped(source: bytes, paren: integer, stop: integer, budget: integer): integer do
     next = nc_start(source,stop)

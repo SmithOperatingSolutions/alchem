@@ -161,6 +161,12 @@ parts of the type expected of it (`nf_part`).
   pinned library writes `enum[...]` gives its argument no type
   (`en_need`), and `Enum.fetch!([fn v -> v + 1 end], 0)` is refused
   whatever is expected of it.
+- **A pipe from more than one word.** Where a type is expected of a value
+  that is a pipe, it is expected of the pipe's last call (`nw_last_call`),
+  also where the first value is more than one word: `-7 |> then(f)`,
+  `:a |> f()`, `%{1 => 2} |> f()`, `1 + 2 |> f()`, `if c do a else b end
+  |> f()` (`nw_last_wide`). A comparison or another operator that binds
+  less than a pipe before the `|>` leaves the value as it was.
 - **Pipes.** `fn x -> x + 1 end |> apply(1)`, `[fn ...] |> each(1)` and an
   `if` or `case` piped the same way: a left side that does not compile and
   is a lambda, `&(...)`, a bracketed value or a block form waits as the

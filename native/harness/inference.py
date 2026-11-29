@@ -94,6 +94,11 @@ ACCEPTED=[
     # type, and the parameter takes lists alone.
     ('x0: list[integer] = Enum.map([1], Keyword.fetch!([k: fn v -> v + 1 end], :k))\nx1: list[integer] = Enum.map([1], keyed2(1, [{1, fn v -> v + 1 end}]))\nx2: list[integer] = Enum.map([1], Keyword.get([k: fn v -> v + 1 end], :k, hd([fn v -> v + 1 end])))\nx3: list[integer] = Enum.map([1], List.last([fn v -> v + 1 end], hd([fn v -> v + 1 end])))\nIO.puts(inspect([x0, x1, x2, x3]))',
      b'[[2], [2], [2], [2]]\n'),
+    # A pipe whose first value is more than one word (-7, :a, a map, a sum,
+    # an if) and whose last call needs a type: an argument, a bound value,
+    # the value of a branch.
+    ('IO.puts(inspect(List.foldl(["a"], [1], -7 |> then(fn _ -> fn v, acc -> acc end end))))\nIO.puts(inspect(List.foldl(["a"], [1], :a |> then(fn _ -> fn v, acc -> acc end end))))\nIO.puts(inspect(List.foldl(["a"], [1], %{1 => 2} |> then(fn _ -> fn v, acc -> acc end end))))\nIO.puts(inspect(List.foldl(["a"], [1], not true |> then(fn _ -> fn v, acc -> acc end end))))\nIO.puts(inspect(List.foldl(["a"], [1], 1 + 2 |> then(fn _ -> fn v, acc -> acc end end))))\nIO.puts(inspect(List.foldl(["a"], [1], if true do 1 else 2 end |> then(fn _ -> fn v, acc -> acc end end))))\nf: fn[string, list[integer], list[integer]] = -7 |> then(fn _ -> fn v, acc -> acc end end)\nx: float = 1 + 2 |> then(fn _ -> Enum.sum([]) end)\ng: fn[integer, integer] = if true do :a |> then(fn _ -> fn v -> v end end) else fn v -> v end end\nIO.puts(inspect({List.foldl(["a"], [2], f), x, g(3)}))',
+     b'[1]\n[1]\n[1]\n[1]\n[1]\n[1]\n{[2], 0.0, 3}\n'),
 ]
 # Main bodies the pinned compiler rejects: (body, what it could not type).
 REJECTED=[
