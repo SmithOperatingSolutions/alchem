@@ -22,6 +22,31 @@ defmodule Main do
     end
   end
 
+  # Whether the server's log comes to hold text: it is asked again, a little
+  # later each time, and not after a pause of a length the test would have
+  # to guess (a loaded machine restarted the server later than any guess).
+  def seen(server: server[Job, list[string]], text: string, tries: integer): boolean do
+    log = case Server.call(server, Job.ping, 1000) do
+      ok(entries) -> entries
+      error(_) -> []
+    end
+    if Enum.member?(log, text) do true else
+      if tries == 0 do false else
+        Process.sleep(10)
+        seen(server, text, tries - 1)
+      end
+    end
+  end
+
+  def gone(inbox: pid[string], tries: integer): boolean do
+    if not Process.alive(inbox) do true else
+      if tries == 0 do false else
+        Process.sleep(10)
+        gone(inbox, tries - 1)
+      end
+    end
+  end
+
   def main() do
     server = Server.start([], &jobs/2)
     Server.cast(server, Job.start)
@@ -29,16 +54,15 @@ defmodule Main do
     IO.inspect(Server.call(server, Job.note("checked"), 1000))
 
     # A mailbox turns plain messages into requests; for a supervised server
-    # it outlives restarts.
+    # it outlives restarts. The server restarted starts from an empty log.
     supervised = Server.start_supervised([], &jobs/2, 3, 5000)
     inbox: pid[string] = Server.mailbox(supervised, fn text -> Job.note("mail: " <> text) end)
     Process.send(inbox, "one", 1000)
-    Process.sleep(50)
-    IO.inspect(Server.call(supervised, Job.ping, 1000))
+    IO.inspect(seen(supervised, "mail: one", 500))
     IO.inspect(Server.call(supervised, Job.boom, 1000))
     Process.send(inbox, "two", 1000)
-    Process.sleep(50)
-    IO.inspect(Server.call(supervised, Job.ping, 1000))
+    IO.inspect(seen(supervised, "mail: two", 500))
+    IO.inspect(seen(supervised, "mail: one", 0))
     IO.inspect(Server.restarts(supervised))
 
     # A delayed message to a name reaches what holds the name when it fires.
@@ -46,14 +70,13 @@ defmodule Main do
     Process.send_after(:jobs, Job.note("named"), 10)
     Process.send_after(:nobody, Job.note("lost"), 10)
     Process.send_after(:jobs, "wrong type", 10)
-    Process.sleep(100)
-    IO.inspect(Server.call(server, Job.ping, 1000))
+    IO.inspect(seen(server, "named", 500))
+    IO.inspect(seen(server, "lost", 0))
 
     # The mailbox ends with its server.
     Server.stop(supervised)
     Server.await(supervised, 1000)
-    Process.sleep(50)
-    IO.inspect(Process.alive(inbox))
+    IO.inspect(gone(inbox, 500))
     Server.stop(server)
   end
 end
