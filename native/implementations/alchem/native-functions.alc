@@ -599,7 +599,7 @@ defmodule NativeFunctions do
   # 1 when the parts of the literal being compiled are expected to hold functions.
   def nf_parted(source: bytes, env: bytes, table: bytes): integer do
     kind = nf_ambient(source,env,table)
-    if (nt_tag(kind)-7)*(nt_tag(kind)-8)*(nt_tag(kind)-5) != 0 do 0 else nf_worth(kind) end
+    if (nt_tag(kind)-7)*(nt_tag(kind)-8)*(nt_tag(kind)-5) != 0 do 0 else 1 end
   end
   # The result type a lambda is held to: one with no part unknown. A longer
   # type than its record holds is left to the body, and checked where the
@@ -763,7 +763,131 @@ defmodule NativeFunctions do
   def nf_expecting(source: bytes, env: bytes, pos: integer, kind: bytes): bytes do
     start = nc_start(source,pos)
     block = nc_word(source,start,b[105,102])+nc_word(source,start,b[117,110,108,101,115,115])+nc_word(source,start,b[99,97,115,101])+nc_word(source,start,b[99,111,110,100])+nc_word(source,start,b[119,105,116,104])+nc_word(source,start,b[116,114,121])
-    if nf_worth(kind) == 0 do env else nw_expect(env,if block > 0 do 0 else start end,kind) end
+    # A call on an empty list has its type from what is expected of the call
+    # (ny_listed, nn_passes): the record stands at the call.
+    called = if nf_worth(kind) > 0 do -1 else nf_emptied_at(source,start) end
+    # A list or a tuple that holds such a call gives its parts their types.
+    held = if nf_worth(kind) > 0 do 0 else if (byte_at(source,start)-91)*(byte_at(source,start)-123) != 0 do 0 else if np_close(source,start,0,1073741824) < 0 do 0 else nf_empty(source,start+1,np_close(source,start,0,1073741824)) end end end
+    if called >= 0 do nw_expect(env,called,kind) else
+      if nf_worth(kind)+held == 0 do env else nw_expect(env,if block > 0 do 0 else start end,kind) end
+    end
+  end
+  # env with the left operand's type expected of the right one at pos, where
+  # that is a call on an empty list that did not compile, or gave a type the
+  # left's does not meet (Enum.sum([]) gives an integer where nothing asks
+  # for a float): b[] for every other operand, which is taken as it is.
+  def nf_operand(source: bytes, pos: integer, env: bytes, left: bytes, right: bytes): bytes do
+    paren = nf_emptied_at(source,pos)
+    meets = if nc_pos(right) < 0 do 0 else if nw_marked(right) == 1 do 0 else if nt_tag(nt_merge(nc_kind(left),nc_kind(right))) < 0 do 0 else 1 end end end
+    if paren < 0 do b[] else if meets == 1 do b[] else if nu_holes(nc_kind(left),0) == 1 do b[] else nw_expect(nw_expect(env,0,nc_kind(left)),paren,nc_kind(left)) end end end
+  end
+  # A call that did not compile and has an argument that is a call on an
+  # empty list (String.duplicate(hd([]), 3)): the parameter says what that
+  # list holds, and the compiler's own functions do not show their
+  # parameters before their arguments are compiled. The call is compiled
+  # again with an integer expected of such arguments, a float, a string
+  # and a boolean: the first the function takes is its parameter's type.
+  # One that takes all four says nothing of the list
+  # (IO.inspect(Enum.max([]))), and the call stays as it was, as the pinned
+  # compiler refuses it. b[] for every other call.
+  def nf_guessed(source: bytes, pos: integer, env: bytes, table: bytes, depth: integer): bytes do
+    start = nc_start(source,pos)
+    paren = if start < 0 do -1 else if classify_ascii(byte_at(source,start)) != 2 do -1 else nf_emptied_paren(source,start,8) end end
+    spans = if paren < 0 do b[] else if byte_at(source,paren) != 40 do b[] else if nc_word(source,paren+1,b[41]) == 1 do b[] else nc_list_collect(source,paren+1,b[],0,41) end end end
+    places = if nc_pos(spans) < 0 do b[] else nf_guess_places(source,env,nc_code(spans),0) end
+    if Enum.count(places) == 0 do b[] else
+      if Enum.count(places) == 4 do nf_guess_four(source,pos,env,table,Enum.concat(b[depth,0],places)) else
+        # Two such arguments may be of two types: each of the first's with
+        # each of the second's, which any further ones share.
+        nf_guess_one(nf_guess_four(source,pos,env,table,Enum.concat(b[depth,0],places)),nf_guess_four(source,pos,env,table,Enum.concat(b[depth,4],places)),nf_guess_four(source,pos,env,table,Enum.concat(b[depth,8],places)),nf_guess_four(source,pos,env,table,Enum.concat(b[depth,12],places)))
+      end
+    end
+  end
+  # The four types for the first place, from the plan's number on.
+  def nf_guess_four(source: bytes, pos: integer, env: bytes, table: bytes, plan: bytes): bytes do
+    rest = nc_slice(plan,2,Enum.count(plan))
+    base = Enum.at(plan,1,0)
+    nf_guess_one(nf_guess(source,pos,env,table,nc_join(b[Enum.at(plan,0,0),base],rest,b[])),nf_guess(source,pos,env,table,nc_join(b[Enum.at(plan,0,0),base+1],rest,b[])),nf_guess(source,pos,env,table,nc_join(b[Enum.at(plan,0,0),base+2],rest,b[])),nf_guess(source,pos,env,table,nc_join(b[Enum.at(plan,0,0),base+3],rest,b[])))
+  end
+  # The first of four values that compiled, b[] when none or all did.
+  def nf_guess_one(a: bytes, b: bytes, c: bytes, d: bytes): bytes do
+    count = (if nc_pos(a) < 0 do 0 else 1 end)+(if nc_pos(b) < 0 do 0 else 1 end)+(if nc_pos(c) < 0 do 0 else 1 end)+(if nc_pos(d) < 0 do 0 else 1 end)
+    if count == 0 do b[] else if count == 4 do b[] else if nc_pos(a) >= 0 do a else if nc_pos(b) >= 0 do b else if nc_pos(c) >= 0 do c else d end end end end end
+  end
+  # Where the arguments that are calls on an empty list stand (their "("),
+  # four bytes each: those nothing is expected of yet.
+  def nf_guess_places(source: bytes, env: bytes, spans: bytes, at: integer): bytes do
+    found = nf_emptied_at(source,nc_long(spans,at))
+    # The call alone is the argument: with more behind it (hd([]) + 1) the
+    # parameter says nothing of it, and the pinned compiler takes none.
+    close = if found < 0 do -1 else np_close(source,found,0,1073741824) end
+    # And the list alone is what the call is given, so that what the call
+    # gives says what the list holds: hd([]), Enum.max([]), [] |> hd(), not
+    # Enum.reduce([], 0, f), whose value is of its second argument's type.
+    inner = nc_start(source,found+1)
+    single = if found < 0 do 0 else if byte_at(source,inner) == 41 do 1 else if byte_at(source,inner) != 91 do 0 else if byte_at(source,nc_start(source,nc_start(source,inner+1)+1)) == 41 do 1 else 0 end end end end
+    place = if close < 0 do -1 else if single == 0 do -1 else if nf_closed(source,close,nc_long(spans,at+4),8) == 0 do -1 else found end end end
+    if at >= Enum.count(spans) do b[] else
+      if place < 0 do nf_guess_places(source,env,spans,at+8) else if Enum.count(nw_expected(env,place,3)) > 0 do nf_guess_places(source,env,spans,at+8) else Enum.concat(nc_u32(place),nf_guess_places(source,env,spans,at+8)) end end
+    end
+  end
+  # number: the first place's type in its low two bits (0 integer, 1 float,
+  # 2 string, 3 boolean), the others' above them.
+  def nf_guess_kind(index: integer): bytes do
+    if index == 0 do b[0] else if index == 1 do b[24] else if index == 2 do b[2] else b[3] end end end
+  end
+  # 1 when nothing but closing parentheses stands from pos up to stop.
+  def nf_closed(source: bytes, pos: integer, stop: integer, budget: integer): integer do
+    start = nc_start(source,pos)
+    if start < 0 do 1 else if start >= stop do 1 else if budget == 0 do 0 else if byte_at(source,start) != 41 do 0 else nf_closed(source,start+1,stop,budget-1) end end end end
+  end
+  def nf_guess_env(env: bytes, places: bytes, at: integer, number: integer): bytes do
+    kind = nf_guess_kind(if at == 0 do number-nc_units(number,4)*4 else nc_units(number,4) end)
+    if at >= Enum.count(places) do env else nf_guess_env(nw_expect(env,nc_long(places,at),kind),places,at+4,number) end
+  end
+  # plan: the depth, the number of the types to try (nf_guess_env) and the
+  # places.
+  def nf_guess(source: bytes, pos: integer, env: bytes, table: bytes, plan: bytes): bytes do
+    index = Enum.at(plan,1,0)
+    places = nc_slice(plan,2,Enum.count(plan))
+    # One place has the one type; the number says both of two.
+    made = nc_unary_one(source,pos,nf_guess_env(env,places,0,if Enum.count(places) == 4 do index*5 else index end),table,Enum.at(plan,0,0))
+    if nc_pos(made) < 0 do b[] else if nw_marked(made) == 1 do b[] else made end end
+  end
+  # 1 when a call whose first argument is [] starts at pos: Module.name([]
+  # or name([], in parentheses or not, or [] |> piped into one. Its elements
+  # have no type but the one the call is expected to give.
+  def nf_emptied(source: bytes, pos: integer, budget: integer): integer do
+    start = nc_start(source,pos)
+    value = byte_at(source,start)
+    if start < 0 do 0 else if budget == 0 do 0 else
+      if value == 40 do nf_emptied(source,start+1,budget-1) else
+        if value == 91 do if byte_at(source,nc_start(source,start+1)) != 93 do 0 else if byte_at(source,nc_start(source,nc_start(source,start+1)+1))*256+byte_at(source,nc_start(source,nc_start(source,start+1)+1)+1) == 31806 do 1 else 0 end end else
+          if classify_ascii(value) != 2 do 0 else nf_emptied_name(source,start,budget) end
+        end
+      end
+    end end
+  end
+  # The "(" of such a call, where what is expected of it stands: -1 for none.
+  # More may follow the call (an operator and its other operand).
+  def nf_emptied_at(source: bytes, pos: integer): integer do
+    start = nc_start(source,pos)
+    if nf_emptied(source,start,8) == 0 do -1 else
+      if classify_ascii(byte_at(source,start)) == 2 do nf_emptied_paren(source,start,8) else nw_last_call(source,pos) end
+    end
+  end
+  def nf_emptied_paren(source: bytes, start: integer, budget: integer): integer do
+    stop = nc_end(source,start)
+    if stop < 0 do -1 else if budget == 0 do -1 else if byte_at(source,stop) == 46 do nf_emptied_paren(source,stop+1,budget-1) else stop end end end
+  end
+  def nf_emptied_name(source: bytes, start: integer, budget: integer): integer do
+    stop = nc_end(source,start)
+    open = nc_start(source,stop+1)
+    if stop < 0 do 0 else if budget == 0 do 0 else
+      if byte_at(source,stop) == 46 do nf_emptied_name(source,stop+1,budget-1) else
+        if byte_at(source,stop) != 40 do 0 else if byte_at(source,open) != 91 do 0 else if byte_at(source,nc_start(source,open+1)) == 93 do 1 else 0 end end end
+      end
+    end end
   end
   # env for a value its surroundings give no type: a binding without
   # annotation, an argument.
