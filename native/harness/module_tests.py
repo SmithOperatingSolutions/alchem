@@ -20,7 +20,7 @@ ROOT = Path(__file__).resolve().parents[1]
 REPOSITORY = ROOT.parent
 # The modules that have no test file of their own yet.
 WITHOUT = ['Agent', 'Binary', 'Crypto', 'DiskStore', 'DynamicSupervisor',
-           'Enum', 'File', 'Gen', 'HTTP', 'IO', 'JSON', 'Logger', 'Map', 'Markup',
+           'Enum', 'File', 'Gen', 'HTTP', 'IO', 'JSON', 'Logger', 'Markup',
            'Node', 'OptionParser', 'Path', 'Port', 'Process', 'Regex', 'Registry', 'Server', 'Stream',
            'String', 'Supervisor', 'System', 'TCP', 'Task', 'Task.Supervisor', 'UDP', 'WebSocket']
 
