@@ -27,7 +27,7 @@ func init() {
 		"alx> TCP.controlling_process(listener, keeper)", "true")
 	doc("TCP.address", "The local address of a socket, host:port.",
 		listen, "alx> String.contains?(TCP.address(listener), \":\")", "true")
-	doc("TCP.setopts", "Sets socket options. active: true sends every packet to the controlling process as TCP.Event.data(text), then TCP.Event.closed or TCP.Event.error(reason); active: :once sends one and makes the socket passive again; active: n sends n; active: false stops. The controlling process is the one given to controlling_process, or the opener, and its messages must be TCP.Event. packet: :raw (the default) delivers what has arrived, packet: :line a line with its newline, and packet: 1, 2 or 4 a packet with a length header of that many bytes, which TCP.send adds. TCP.recv with length 0 reads one packet.",
+	doc("TCP.setopts", "Sets socket options. active: :true sends every packet to the controlling process as TCP.Event.data(text), then TCP.Event.closed or TCP.Event.error(reason); active: :once sends one and makes the socket passive again; active: n sends n; active: :false stops. The values are atoms: :true and :false, not the booleans. The controlling process is the one given to controlling_process, or the opener, and its messages must be TCP.Event. packet: :raw (the default) delivers what has arrived, packet: :line a line with its newline, and packet: 1, 2 or 4 a packet with a length header of that many bytes, which TCP.send adds. TCP.recv with length 0 reads one packet.",
 		listen, echo, connect, "alx> me: pid[TCP.Event] = Process.self(8)", "alx> TCP.setopts(conn, [active: :once])", "ok({})",
 		"alx> TCP.send(conn, \"hi\\n\")", "ok({})", "alx> Process.receive(me, 1000)", "{true, TCP.Event.data(\"HI\\n\")}",
 		"alx> TCP.setopts(conn, [packet: 4])", "ok({})")
@@ -48,7 +48,7 @@ func init() {
 		"alx> case UDP.recv(b, 1000) do", "...>   ok({_, text}) -> text", "...>   error(reason) -> reason", "...> end", "\"ping\"")
 	doc("UDP.recv", "Waits up to the given milliseconds for a datagram: ok({from, text}), or error(\"timeout\").",
 		"alx> ok(socket) = UDP.open(\"127.0.0.1:0\")", "alx> UDP.recv(socket, 10)", "error(\"timeout\")")
-	doc("UDP.setopts", "active: true, :once, false or a number sends datagrams to the controlling process as UDP.Event.datagram(from, text), as TCP.setopts does for TCP.",
+	doc("UDP.setopts", "active: :true, :once, :false or a number sends datagrams to the controlling process as UDP.Event.datagram(from, text), as TCP.setopts does for TCP.",
 		"alx> me: pid[UDP.Event] = Process.self(8)", "alx> ok(socket) = UDP.open(\"127.0.0.1:0\")", "alx> UDP.setopts(socket, [active: :once])", "ok({})",
 		"alx> UDP.send(socket, UDP.address(socket), \"self\")", "ok({})",
 		"alx> case Process.receive(me, 1000) do", "...>   {true, UDP.Event.datagram(_, text)} -> text", "...>   _ -> \"nothing\"", "...> end", "\"self\"")

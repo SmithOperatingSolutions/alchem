@@ -43,7 +43,7 @@ func init() {
 	doc("WebSocket.controlling_process", "Hands a socket to another process, whose end then closes it and to which an active socket sends its events.",
 		echo, connect, "alx> keeper: pid[WebSocket.Event] = Process.spawn(fn(self: pid[WebSocket.Event]): integer do", "...>   Process.receive(self, 60000)", "...>   0", "...> end, 1)",
 		"alx> WebSocket.controlling_process(ws, keeper)", "true")
-	doc("WebSocket.setopts", "active: true sends every event to the controlling process as a WebSocket.Event message, active: :once sends one, and active: false stops. The controlling process is the one given to controlling_process, or the socket's maker, and its messages must be WebSocket.Event.",
+	doc("WebSocket.setopts", "active: :true sends every event to the controlling process as a WebSocket.Event message, active: :once sends one, and active: :false stops. The controlling process is the one given to controlling_process, or the socket's maker, and its messages must be WebSocket.Event.",
 		echo, connect, "alx> me: pid[WebSocket.Event] = Process.self(8)", "alx> WebSocket.setopts(ws, [active: :once])", "ok({})",
 		"alx> WebSocket.send(ws, \"hi\")", "ok({})", "alx> Process.receive(me, 1000)", "{true, WebSocket.Event.text(\"HI\")}")
 	doc("WebSocket.peer", "The address of the other end, host:port.",

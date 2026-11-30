@@ -1,0 +1,141 @@
+defmodule UdpModuleTest do
+  @moduletag area: "UDP"
+
+  def received(socket: socket, wait: integer): string do
+    case UDP.recv(socket, wait) do
+      ok({_, text}) -> text
+      error(reason) -> "error: " <> reason
+    end
+  end
+
+  describe "sockets" do
+    test "open picks a free port for port 0, and address reports it" do
+      ok(socket) = UDP.open("127.0.0.1:0")
+      assert(String.starts_with?(UDP.address(socket), "127.0.0.1:"))
+      assert(String.to_integer(List.last!(String.split(UDP.address(socket), ":"))) > 0)
+      assert(UDP.close(socket))
+    end
+
+    test "close closes a socket once" do
+      ok(socket) = UDP.open("127.0.0.1:0")
+      assert(UDP.close(socket))
+      refute(UDP.close(socket))
+    end
+
+    test "open gives an error for an address that is none" do
+      answer = case UDP.open("not an address") do
+        ok(_) -> "opened"
+        error(_) -> "refused"
+      end
+      assert(answer == "refused")
+    end
+  end
+
+  describe "datagrams" do
+    test "send sends a datagram to an address, and recv gives it with where it came from" do
+      ok(a) = UDP.open("127.0.0.1:0")
+      ok(b) = UDP.open("127.0.0.1:0")
+      assert(UDP.send(a, UDP.address(b), "ping") == ok({}))
+      assert(UDP.recv(b, 5000) == ok({UDP.address(a), "ping"}))
+      assert(UDP.send(b, UDP.address(a), "pong") == ok({}))
+      assert(received(a, 5000) == "pong")
+      assert(UDP.close(a))
+      assert(UDP.close(b))
+    end
+
+    test "recv gives up after its time when nothing comes" do
+      ok(socket) = UDP.open("127.0.0.1:0")
+      assert(UDP.recv(socket, 10) == error("timeout"))
+      assert(UDP.close(socket))
+    end
+
+    test "a datagram keeps its bytes, an empty one too" do
+      ok(a) = UDP.open("127.0.0.1:0")
+      ok(b) = UDP.open("127.0.0.1:0")
+      assert(UDP.send(a, UDP.address(b), "a\x00b\nc") == ok({}))
+      assert(received(b, 5000) == "a\x00b\nc")
+      assert(UDP.send(a, UDP.address(b), "") == ok({}))
+      assert(received(b, 5000) == "")
+      assert(UDP.close(a))
+      assert(UDP.close(b))
+    end
+  end
+
+  describe "active sockets and owners" do
+    test "setopts with active: :once sends the next datagram to the owner as an event" do
+      me: pid[UDP.Event] = Process.self(8)
+      ok(socket) = UDP.open("127.0.0.1:0")
+      assert(UDP.setopts(socket, [active: :once]) == ok({}))
+      assert(UDP.send(socket, UDP.address(socket), "self") == ok({}))
+      got = case Process.receive(me, 5000) do
+        {true, UDP.Event.datagram(from, text)} -> {from, text}
+        _ -> {"", "nothing"}
+      end
+      assert(got == {UDP.address(socket), "self"})
+      assert(UDP.send(socket, UDP.address(socket), "passive again") == ok({}))
+      assert(received(socket, 5000) == "passive again")
+      assert(UDP.close(socket))
+    end
+
+    test "setopts with a number sends that many datagrams as events" do
+      me: pid[UDP.Event] = Process.self(8)
+      ok(socket) = UDP.open("127.0.0.1:0")
+      assert(UDP.setopts(socket, [active: 2]) == ok({}))
+      assert(UDP.send(socket, UDP.address(socket), "one") == ok({}))
+      assert(Process.receive(me, 5000) == {true, UDP.Event.datagram(UDP.address(socket), "one")})
+      assert(UDP.send(socket, UDP.address(socket), "two") == ok({}))
+      assert(Process.receive(me, 5000) == {true, UDP.Event.datagram(UDP.address(socket), "two")})
+      assert(UDP.send(socket, UDP.address(socket), "three") == ok({}))
+      assert(received(socket, 5000) == "three")
+      assert(UDP.close(socket))
+    end
+
+    test "controlling_process hands a socket to another process, which receives its events" do
+      ok(socket) = UDP.open("127.0.0.1:0")
+      heard = Agent.start(fn -> "nothing" end)
+      keeper: pid[UDP.Event] = Process.spawn(fn(self: pid[UDP.Event]): integer do
+        text = case Process.receive(self, 10000) do
+          {true, UDP.Event.datagram(_, sent)} -> sent
+          _ -> "no datagram"
+        end
+        Agent.update(heard, fn _ -> text end)
+        0
+      end, 4)
+      assert(UDP.controlling_process(socket, keeper))
+      assert(UDP.setopts(socket, [active: :once]) == ok({}))
+      ok(sender) = UDP.open("127.0.0.1:0")
+      assert(UDP.send(sender, UDP.address(socket), "for the keeper") == ok({}))
+      assert(Process.await(keeper, 15000) == {true, "normal"})
+      assert(Agent.get(heard, fn text -> text end) == "for the keeper")
+      assert(UDP.close(sender))
+      assert(Agent.stop(heard))
+    end
+  end
+
+  describe "properties" do
+    test "the datagrams sent to a socket on this machine are the ones received, in order" do
+      check all texts <- Gen.list_of(Gen.string(:printable), 0, 8), max_runs: 20 do
+        ok(a) = UDP.open("127.0.0.1:0")
+        ok(b) = UDP.open("127.0.0.1:0")
+        got = Enum.map(texts, fn text ->
+          UDP.send(a, UDP.address(b), text)
+          UDP.recv(b, 5000)
+        end)
+        assert(got == Enum.map(texts, fn text -> ok({UDP.address(a), text}) end))
+        assert(UDP.recv(b, 5) == error("timeout"))
+        assert(UDP.close(a))
+        assert(UDP.close(b))
+      end
+    end
+
+    test "any bytes fit a datagram as they are" do
+      check all bytes <- Gen.list_of(Gen.integer(0, 255), 0, 200), max_runs: 20 do
+        ok(socket) = UDP.open("127.0.0.1:0")
+        data = Binary.from_list(bytes)
+        assert(UDP.send(socket, UDP.address(socket), data) == ok({}))
+        assert(UDP.recv(socket, 5000) == ok({UDP.address(socket), data}))
+        assert(UDP.close(socket))
+      end
+    end
+  end
+end

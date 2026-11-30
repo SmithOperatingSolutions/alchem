@@ -10380,7 +10380,7 @@ TCP.setopts(socket, list[tuple[atom,atom]]) -> result[tuple[],string]
 TCP.setopts(socket, list[tuple[atom,integer]]) -> result[tuple[],string]
 ```
 
-Sets socket options. active: true sends every packet to the controlling process as TCP.Event.data(text), then TCP.Event.closed or TCP.Event.error(reason); active: :once sends one and makes the socket passive again; active: n sends n; active: false stops. The controlling process is the one given to controlling_process, or the opener, and its messages must be TCP.Event. packet: :raw (the default) delivers what has arrived, packet: :line a line with its newline, and packet: 1, 2 or 4 a packet with a length header of that many bytes, which TCP.send adds. TCP.recv with length 0 reads one packet.
+Sets socket options. active: :true sends every packet to the controlling process as TCP.Event.data(text), then TCP.Event.closed or TCP.Event.error(reason); active: :once sends one and makes the socket passive again; active: n sends n; active: :false stops. The values are atoms: :true and :false, not the booleans. The controlling process is the one given to controlling_process, or the opener, and its messages must be TCP.Event. packet: :raw (the default) delivers what has arrived, packet: :line a line with its newline, and packet: 1, 2 or 4 a packet with a length header of that many bytes, which TCP.send adds. TCP.recv with length 0 reads one packet.
 
 ```elixir
 alx> ok(listener) = TCP.listen("127.0.0.1:0")
@@ -10532,7 +10532,7 @@ UDP.setopts(socket, list[tuple[atom,atom]]) -> result[tuple[],string]
 UDP.setopts(socket, list[tuple[atom,integer]]) -> result[tuple[],string]
 ```
 
-active: true, :once, false or a number sends datagrams to the controlling process as UDP.Event.datagram(from, text), as TCP.setopts does for TCP.
+active: :true, :once, :false or a number sends datagrams to the controlling process as UDP.Event.datagram(from, text), as TCP.setopts does for TCP.
 
 ```elixir
 alx> me: pid[UDP.Event] = Process.self(8)
@@ -12776,7 +12776,7 @@ ok(WebSocket.Event.binary("\x01\xff"))
 WebSocket.setopts(websocket, list[tuple[atom,atom]]) -> result[tuple[],string]
 ```
 
-active: true sends every event to the controlling process as a WebSocket.Event message, active: :once sends one, and active: false stops. The controlling process is the one given to controlling_process, or the socket's maker, and its messages must be WebSocket.Event.
+active: :true sends every event to the controlling process as a WebSocket.Event message, active: :once sends one, and active: :false stops. The controlling process is the one given to controlling_process, or the socket's maker, and its messages must be WebSocket.Event.
 
 ```elixir
 alx> ok(server) = HTTP.serve("127.0.0.1:0", fn request ->
