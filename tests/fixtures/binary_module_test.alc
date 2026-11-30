@@ -1,0 +1,107 @@
+defmodule BinaryModuleTest do
+  @moduletag area: "Binary"
+
+  describe "bytes" do
+    test "at gives the byte at a position, and fails outside the string" do
+      assert(Binary.at("abc", 1) == 98)
+      assert(Binary.at("\xff", 0) == 255)
+      assert_raise("Binary.at: the position is outside the string", fn -> Binary.at("abc", 3) end)
+      assert_raise("Binary.at: the position is outside the string", fn -> Binary.at("abc", -1) end)
+    end
+
+    test "to_list gives the bytes, those of each character of a string" do
+      assert(Binary.to_list("hi") == [104, 105])
+      assert(Binary.to_list("é") == [195, 169])
+      assert(Binary.to_list("") == [])
+    end
+
+    test "from_list makes a string of bytes, from any enumerable" do
+      nothing: list[integer] = []
+      assert(Binary.from_list([104, 105]) == "hi")
+      assert(byte_size(Binary.from_list([0, 255])) == 2)
+      assert(Binary.from_list(1..3) == "\x01\x02\x03")
+      assert(Binary.from_list(nothing) == "")
+    end
+
+    test "from_list refuses a number that is no byte" do
+      assert_raise("Binary.from_list: a byte is a number from 0 to 255", fn -> Binary.from_list([256]) end)
+      assert_raise("Binary.from_list: a byte is a number from 0 to 255", fn -> Binary.from_list([-1]) end)
+    end
+  end
+
+  describe "numbers" do
+    test "encode writes a number highest byte first with :big, lowest first with :little" do
+      assert(Binary.to_list(Binary.encode(258, 2, :big)) == [1, 2])
+      assert(Binary.to_list(Binary.encode(258, 4, :little)) == [2, 1, 0, 0])
+      assert(Binary.to_list(Binary.encode(255, 1, :big)) == [255])
+      assert(Binary.to_list(Binary.encode(4294967295, 4, :big)) == [255, 255, 255, 255])
+      assert(Binary.to_list(Binary.encode(-1, 8, :big)) == [255, 255, 255, 255, 255, 255, 255, 255])
+    end
+
+    test "encode refuses a number that does not fit, a negative one in under eight bytes" do
+      assert_raise("Binary.encode: the number does not fit in the size", fn -> Binary.encode(256, 1, :big) end)
+      assert_raise("Binary.encode: the number does not fit in the size", fn -> Binary.encode(4294967296, 4, :big) end)
+      assert_raise("Binary.encode: the number does not fit in the size", fn -> Binary.encode(-1, 1, :big) end)
+      assert_raise("Binary.encode: the number does not fit in the size", fn -> Binary.encode(-1, 4, :little) end)
+    end
+
+    test "encode and decode refuse any size but 1, 2, 4 or 8 and any order but :big or :little" do
+      assert_raise("Binary.encode: the size is 1, 2, 4 or 8 bytes", fn -> Binary.encode(1, 3, :big) end)
+      assert_raise("Binary.encode: the order is :big or :little", fn -> Binary.encode(1, 2, :other) end)
+      assert_raise("Binary.decode: the size is 1, 2, 4 or 8 bytes", fn -> Binary.decode("abcd", 0, 3, :big) end)
+      assert_raise("Binary.decode: the order is :big or :little", fn -> Binary.decode("ab", 0, 2, :middle) end)
+    end
+
+    test "decode reads a number from a position on" do
+      assert(Binary.decode(Binary.from_list([9, 1, 2]), 1, 2, :big) == 258)
+      assert(Binary.decode(Binary.from_list([1, 2]), 0, 2, :little) == 513)
+      assert(Binary.decode(Binary.from_list([255]), 0, 1, :big) == 255)
+      assert(Binary.decode(Binary.from_list([255, 255, 255, 255]), 0, 4, :big) == 4294967295)
+      assert(Binary.decode(Binary.encode(-5, 8, :little), 0, 8, :little) == -5)
+    end
+
+    test "decode fails when the bytes are outside the string" do
+      assert_raise("Binary.decode: the bytes are outside the string", fn -> Binary.decode("ab", 1, 2, :big) end)
+      assert_raise("Binary.decode: the bytes are outside the string", fn -> Binary.decode("ab", -1, 1, :big) end)
+    end
+  end
+
+  describe "properties" do
+    test "a list of bytes made into a string gives the list back" do
+      check all bytes <- Gen.list_of(Gen.integer(0, 255)) do
+        text = Binary.from_list(bytes)
+        assert(Binary.to_list(text) == bytes)
+        assert(byte_size(text) == length(bytes))
+        assert(Enum.map(Enum.with_index(bytes), fn {_, at} -> Binary.at(text, at) end) == bytes)
+      end
+    end
+
+    test "a string's bytes make the string again" do
+      check all text <- Gen.string(:alphanumeric) do
+        assert(Binary.from_list(Binary.to_list(text)) == text)
+        assert(length(Binary.to_list(text)) == byte_size(text))
+      end
+    end
+
+    test "a number written in eight bytes is read back, in either order" do
+      check all value <- Gen.integer() do
+        big = Binary.encode(value, 8, :big)
+        little = Binary.encode(value, 8, :little)
+        assert(Binary.decode(big, 0, 8, :big) == value)
+        assert(Binary.decode(little, 0, 8, :little) == value)
+        assert(Binary.to_list(big) == Enum.reverse(Binary.to_list(little)))
+        assert(byte_size(big) == 8)
+      end
+    end
+
+    test "a number that fits a size is read back from any position" do
+      check all value <- Gen.integer(0, 65535), before <- Gen.list_of(Gen.integer(0, 255)), size <- Gen.member_of([2, 4, 8]) do
+        text = Binary.from_list(before) <> Binary.encode(value, size, :big) <> "tail"
+        assert(Binary.decode(text, length(before), size, :big) == value)
+        assert(Binary.decode(Binary.encode(value, size, :little), 0, size, :little) == value)
+        assert(Binary.decode(Binary.encode(value, size, :big), size - 2, 2, :big) == value)
+        assert(Binary.decode(Binary.encode(rem(value, 256), 1, :big), 0, 1, :little) == rem(value, 256))
+      end
+    end
+  end
+end
