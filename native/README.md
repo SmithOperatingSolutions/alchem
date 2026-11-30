@@ -127,6 +127,20 @@ gates and the corpus in a native Linux ARM64 container in about nine minutes.
 macOS checks every new program before its first run, a sixth of a second
 each, and the gates run thousands: there they take four times as long.
 
+**What a change does to compiled programs.** `scripts/compare-compilers.py
+BASE NEW` compiles a corpus of some eleven thousand programs with two builds
+of the compiler (keep `build/dev/A2` of the tree before a change under
+another name) and says how many compile to other bytes. Those are then run
+as each build made them, and must behave the same. Only they are run, since
+a program of the same bytes behaves the same; `FULL=1` runs every program:
+
+```sh
+cp build/dev/A2 build/A2-before                                        # before the change
+python3 scripts/verify-quick.py --build-only                           # with it
+python3 scripts/compare-compilers.py build/A2-before build/dev/A2
+FULL=1 python3 scripts/compare-compilers.py build/A2-before build/dev/A2
+```
+
 A file made from other files (the runtimes, the library's data, the tables
 of `tools/`) is committed, and CI makes every one of them again on each pull
 request and fails on a difference (*Derived files*). In the container, as the

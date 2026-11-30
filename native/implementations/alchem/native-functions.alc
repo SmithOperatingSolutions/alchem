@@ -775,8 +775,14 @@ defmodule NativeFunctions do
     # left operand of an operator: the right one takes its type.
     close = if byte_at(source,start) != 91 do -1 else np_close(source,start,0,1073741824) end
     joined = if close < 0 do 0 else nc_word(source,nc_start(source,close),b[43,43])+nc_word(source,nc_start(source,close),b[45,45]) end
+    # A try that holds an empty list has the type too: its body and its
+    # arms may all be calls on one (try do Enum.min([]) rescue _ ->
+    # Enum.max([]) end), and none of them says what the others give.
+    opener = if nc_word(source,start,b[116,114,121]) == 0 do -1 else wc_scan(source,start,3) end
+    stop = if opener < 0 do -1 else wc_scan(source,nc_end(source,opener),0) end
+    tried = if stop < 0 do 0 else nf_empty(source,start,stop) end
     if joined > 0 do env else if called >= 0 do nw_expect(env,called,kind) else
-      if nf_worth(kind)+held == 0 do env else nw_expect(env,if block > 0 do 0 else start end,kind) end
+      if nf_worth(kind)+held+tried == 0 do env else nw_expect(env,if block > 0 do 0 else start end,kind) end
     end end
   end
   # env with kind expected of the call at pos, at its "(", where the value
@@ -788,7 +794,8 @@ defmodule NativeFunctions do
   def nf_called_late(source: bytes, env: bytes, pos: integer, kind: bytes): bytes do
     last = nw_last_call(source,pos)
     close = if last < 0 do -1 else np_close(source,last,0,1073741824) end
-    lambda = if close < 0 do 0 else ny_has(source,last,close,b[102,110])+ny_has(source,last,close,b[38]) end
+    # So may what JSON.decode_as gives.
+    lambda = if close < 0 do 0 else ny_has(source,last,close,b[102,110])+ny_has(source,last,close,b[38])+ny_has(source,nj_back(source,last),last,b[100,101,99,111,100,101,95,97,115]) end
     if lambda == 0 do env else if Enum.count(nw_expected(env,last,3)) > 0 do env else nw_expect(env,last,kind) end end
   end
   # env with the left operand's type expected of the right one at pos, where
@@ -869,6 +876,49 @@ defmodule NativeFunctions do
     if at >= Enum.count(spans) do b[] else
       if place < 0 do nf_guess_places(source,env,spans,at+8,rest) else if Enum.count(nw_expected(env,place,3)) > 0 do nf_guess_places(source,env,spans,at+8,rest) else Enum.concat(nc_u32(place),nf_guess_places(source,env,spans,at+8,rest)) end end
     end
+  end
+  # A pipe that did not compile, whose last call is to a function that says
+  # nothing of its parameters before its arguments are compiled, and whose
+  # stage before it is a call ([] |> hd() |> Float.from_integer(), hd([]) |>
+  # Integer.to_string()): the pipe again with an integer expected of that
+  # stage, a float, a string and a boolean, as nf_guessed has it for a
+  # written argument. b[] for any other value, and inside a guess.
+  def nf_pipe_guessed(source: bytes, pos: integer, env: bytes, table: bytes, depth: integer): bytes do
+    start = nc_start(source,pos)
+    value = byte_at(source,start)
+    # First whether a |> follows the first value at all: the last call of
+    # a value is found by passing all of it, and thousands of nested
+    # parentheses would each pass all inside them.
+    form = if Enum.count(nw_expected(env,nf_guessing(),3)) > 0 do 1 else nx_form(source,start)+nc_word(source,start,b[102,110]) end
+    head = if form > 0 do -1 else nf_pipe_target(source,start) end
+    first = if form > 0 do -1 else if head >= 0 do np_close(source,head,0,1073741824) else if (value-91)*(value-123)*(value-40) == 0 do np_close(source,start,0,1073741824) else nc_end(source,start) end end end
+    piped = if first < 0 do 0 else if byte_at(source,nc_start(source,first))*256+byte_at(source,nc_start(source,first)+1) == 31806 do 1 else 0 end end
+    last = if piped == 0 do -1 else nw_last_call(source,start) end
+    # A first value in parentheses is typed at the last call inside them.
+    inside = if value != 40 do -1 else if last < 0 do -1 else nw_last_call(source,start+1) end end
+    before = if last < 0 do -1 else nf_stage_before(source,first,if head == last do -1 else if inside >= 0 do inside else head end end,last,64) end
+    # The piped value is the function's first argument: none where its
+    # parameter gives no type (nf_guessed).
+    name = if before < 0 do -1 else nj_back(source,last) end
+    bare = if name < 0 do -1 else if nc_word_at(source,name,b[75,101,114,110,101,108,46],0) == 1 do name+7 else name end end
+    spans = if name < 0 do b[] else if nc_word(source,last+1,b[41]) == 1 do nc_value(0,b[],b[0]) else nc_list_collect(source,last+1,b[],0,41) end end
+    loose = if nc_pos(spans) < 0 do 1 else if nn_library(source,env,table) == 1 do 1 else if nc_word(source,bare,b[108,101,110,103,116,104]) == 1 do 1 else en_find(source,bare,last-bare,nc_units(Enum.count(nc_code(spans)),8)+1,if Enum.count(nw_expected(env,last,3)) > 0 do en_free_table() else en_bare_table() end,0) end end end
+    if before < 0 do b[] else if loose-nt_div(loose,2)*2 == 1 do b[] else if Enum.count(nw_expected(env,before,3)) > 0 do b[] else
+      nf_guess_one(nf_pipe_guess(source,pos,nw_expect(env,before,b[0]),table,depth),nf_pipe_guess(source,pos,nw_expect(env,before,b[24]),table,depth),nf_pipe_guess(source,pos,nw_expect(env,before,b[2]),table,depth),nf_pipe_guess(source,pos,nw_expect(env,before,b[3]),table,depth))
+    end end end
+  end
+  def nf_pipe_guess(source: bytes, pos: integer, env: bytes, table: bytes, depth: integer): bytes do
+    made = nc_math_plain(source,pos,nw_expect(env,nf_guessing(),b[3]),table,depth)
+    if nc_pos(made) < 0 do b[] else if nw_marked(made) == 1 do b[] else made end end
+  end
+  # The "(" of the call piped into the one whose "(" is last: stages are
+  # passed from at, where the one whose "(" is found (-1 for a first value
+  # that is no call) ends. -1 when last is not reached by pipes alone.
+  def nf_stage_before(source: bytes, at: integer, found: integer, last: integer, budget: integer): integer do
+    pos = nc_start(source,at)
+    target = if byte_at(source,pos)*256+byte_at(source,pos+1) != 31806 do -1 else nf_pipe_target(source,nc_start(source,pos+2)) end
+    close = if target < 0 do -1 else np_close(source,target,0,1073741824) end
+    if budget == 0 do -1 else if target < 0 do -1 else if target == last do found else if close < 0 do -1 else nf_stage_before(source,close,target,last,budget-1) end end end end
   end
   # The key of the record that marks a guess (nf_guess): past every
   # position of a source, below every argument's key (nw_argument_key).
