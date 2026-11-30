@@ -1,0 +1,243 @@
+defmodule TcpModuleTest do
+  @moduletag area: "TCP"
+
+  # A task that takes one connection, and answers each line with the line in capitals until the other end closes.
+  def shouting(listener: socket): task[integer] do
+    Task.async(fn ->
+      ok(client) = TCP.accept(listener, 10000)
+      answered(client, 0)
+    end)
+  end
+
+  def answered(client: socket, count: integer): integer do
+    case TCP.recv_line(client, 10000) do
+      ok(line) ->
+        TCP.send(client, String.upcase(line) <> "\n")
+        answered(client, count + 1)
+      error(_) ->
+        TCP.close(client)
+        count
+    end
+  end
+
+  describe "listening" do
+    test "listen picks a free port for port 0, and address reports it" do
+      ok(listener) = TCP.listen("127.0.0.1:0")
+      assert(String.starts_with?(TCP.address(listener), "127.0.0.1:"))
+      assert(String.to_integer(List.last!(String.split(TCP.address(listener), ":"))) > 0)
+      assert(TCP.peer(listener) == none)
+      assert(TCP.close(listener))
+    end
+
+    test "listen takes options, and refuses an address that is in use" do
+      ok(listener) = TCP.listen("127.0.0.1:0", [packet: :raw])
+      assert_raise("the options are active: true, :once or false, and packet: :raw or :line, not packet: :other", fn -> TCP.listen("127.0.0.1:0", [packet: :other]) end)
+      taken = case TCP.listen(TCP.address(listener)) do
+        ok(_) -> "listening"
+        error(_) -> "in use"
+      end
+      assert(taken == "in use")
+      assert(TCP.close(listener))
+    end
+
+    test "accept gives up after its time when nobody connects" do
+      ok(listener) = TCP.listen("127.0.0.1:0")
+      waited = case TCP.accept(listener, 10) do
+        ok(_) -> "connected"
+        error(reason) -> reason
+      end
+      assert(waited == "timeout")
+      assert(TCP.close(listener))
+    end
+
+    test "close closes a socket once" do
+      ok(listener) = TCP.listen("127.0.0.1:0")
+      assert(TCP.close(listener))
+      refute(TCP.close(listener))
+    end
+
+    test "connect gives an error where nothing listens" do
+      ok(listener) = TCP.listen("127.0.0.1:0")
+      address = TCP.address(listener)
+      assert(TCP.close(listener))
+      answer = case TCP.connect(address, 1000) do
+        ok(_) -> "connected"
+        error(_) -> "refused"
+      end
+      assert(answer == "refused")
+    end
+  end
+
+  describe "a connection" do
+    test "send writes text, and recv_line reads a line without its ending" do
+      ok(listener) = TCP.listen("127.0.0.1:0")
+      server = shouting(listener)
+      ok(conn) = TCP.connect(TCP.address(listener), 5000)
+      assert(TCP.send(conn, "hi\n") == ok({}))
+      assert(TCP.recv_line(conn, 5000) == ok("HI"))
+      assert(TCP.send(conn, "line\r\n") == ok({}))
+      assert(TCP.recv_line(conn, 5000) == ok("LINE"))
+      assert(TCP.close(conn))
+      assert(Task.await(server, 15000) == 2)
+      assert(TCP.close(listener))
+    end
+
+    test "recv reads a count of bytes, or with 0 what has arrived, and says when the other end closed" do
+      ok(listener) = TCP.listen("127.0.0.1:0")
+      server = shouting(listener)
+      ok(conn) = TCP.connect(TCP.address(listener), 5000)
+      assert(TCP.send(conn, "abcdef\n") == ok({}))
+      assert(TCP.recv(conn, 4, 5000) == ok("ABCD"))
+      assert(TCP.recv(conn, 3, 5000) == ok("EF\n"))
+      assert(TCP.send(conn, "xy\n") == ok({}))
+      assert(TCP.recv(conn, 0, 5000) == ok("XY\n"))
+      assert(TCP.recv(conn, 1, 20) == error("timeout"))
+      assert(TCP.shutdown(conn, :write) == ok({}))
+      assert(Task.await(server, 15000) == 2)
+      assert(TCP.recv(conn, 0, 5000) == error("closed"))
+      assert(TCP.close(conn))
+      assert(TCP.close(listener))
+    end
+
+    test "peer and address name the two ends of a connection" do
+      ok(listener) = TCP.listen("127.0.0.1:0")
+      server = shouting(listener)
+      ok(conn) = TCP.connect(TCP.address(listener), 5000, [packet: :raw])
+      assert(TCP.peer(conn) == some(TCP.address(listener)))
+      assert(String.starts_with?(TCP.address(conn), "127.0.0.1:"))
+      assert(TCP.address(conn) != TCP.address(listener))
+      assert(TCP.close(conn))
+      assert(Task.await(server, 15000) == 0)
+      assert(TCP.close(listener))
+    end
+
+    test "shutdown of :write tells the other end there is no more, and its answer still comes" do
+      ok(listener) = TCP.listen("127.0.0.1:0")
+      server = shouting(listener)
+      ok(conn) = TCP.connect(TCP.address(listener), 5000)
+      assert(TCP.send(conn, "bye\n") == ok({}))
+      assert(TCP.shutdown(conn, :write) == ok({}))
+      assert(TCP.recv_line(conn, 5000) == ok("BYE"))
+      assert(Task.await(server, 15000) == 1)
+      assert(TCP.close(conn))
+      assert(TCP.close(listener))
+    end
+
+    test "connect_tls gives an error for a server that speaks no TLS" do
+      ok(server) = HTTP.serve("127.0.0.1:0", fn _ -> HTTP.text(200, "plain") end)
+      plain = case TCP.connect_tls(HTTP.address(server), 5000) do
+        ok(_) -> "encrypted"
+        error(_) -> "not a TLS server"
+      end
+      assert(plain == "not a TLS server")
+      with_options = case TCP.connect_tls(HTTP.address(server), 5000, [server_name: "localhost"]) do
+        ok(_) -> "encrypted"
+        error(_) -> "not a TLS server"
+      end
+      assert(with_options == "not a TLS server")
+      HTTP.stop(server)
+    end
+  end
+
+  describe "active sockets and owners" do
+    test "setopts with active: :once sends the next packet to the owner as an event" do
+      ok(listener) = TCP.listen("127.0.0.1:0")
+      server = shouting(listener)
+      ok(conn) = TCP.connect(TCP.address(listener), 5000)
+      me: pid[TCP.Event] = Process.self(8)
+      assert(TCP.setopts(conn, [active: :once]) == ok({}))
+      assert(TCP.send(conn, "hi\n") == ok({}))
+      assert(Process.receive(me, 5000) == {true, TCP.Event.data("HI\n")})
+      assert(TCP.send(conn, "again\n") == ok({}))
+      assert(TCP.recv_line(conn, 5000) == ok("AGAIN"))
+      assert(TCP.setopts(conn, [packet: 4]) == ok({}))
+      assert(TCP.close(conn))
+      assert(Task.await(server, 15000) == 2)
+      assert(TCP.close(listener))
+    end
+
+    test "an active socket tells its owner when the other end closes" do
+      ok(listener) = TCP.listen("127.0.0.1:0")
+      server = shouting(listener)
+      ok(conn) = TCP.connect(TCP.address(listener), 5000)
+      me: pid[TCP.Event] = Process.self(8)
+      assert(TCP.setopts(conn, [active: :true]) == ok({}))
+      assert(TCP.send(conn, "one\n") == ok({}))
+      assert(Process.receive(me, 5000) == {true, TCP.Event.data("ONE\n")})
+      assert(TCP.shutdown(conn, :write) == ok({}))
+      assert(Process.receive(me, 5000) == {true, TCP.Event.closed})
+      assert(Task.await(server, 15000) == 1)
+      TCP.close(conn)
+      assert(TCP.close(listener))
+    end
+
+    test "controlling_process hands a socket to another process" do
+      ok(listener) = TCP.listen("127.0.0.1:0")
+      keeper: pid[integer] = Process.spawn(fn(self: pid[integer]): integer do
+        Process.receive(self, 60000)
+        0
+      end, 1)
+      assert(TCP.controlling_process(listener, keeper))
+      address = TCP.address(listener)
+      assert(Process.send(keeper, 0, 1000))
+      assert(Process.await(keeper, 5000) == {true, "normal"})
+      reached = Enum.any?(List.range(1, 200), fn _ ->
+        Process.sleep(5)
+        case TCP.connect(address, 1000) do
+          ok(conn) ->
+            TCP.close(conn)
+            false
+          error(_) -> true
+        end
+      end)
+      assert(reached)
+    end
+  end
+
+  describe "properties" do
+    test "every line sent comes back in capitals, in order" do
+      check all lines <- Gen.list_of(Gen.string(:alphanumeric), 0, 8), max_runs: 15 do
+        ok(listener) = TCP.listen("127.0.0.1:0")
+        server = shouting(listener)
+        ok(conn) = TCP.connect(TCP.address(listener), 5000)
+        assert(Enum.all?(lines, fn line -> TCP.send(conn, line <> "\n") == ok({}) end))
+        assert(Enum.map(lines, fn _ -> TCP.recv_line(conn, 5000) end) == Enum.map(lines, fn line -> ok(String.upcase(line)) end))
+        assert(TCP.close(conn))
+        assert(Task.await(server, 15000) == length(lines))
+        assert(TCP.close(listener))
+      end
+    end
+
+    test "any bytes sent are the bytes received, whatever counts they are read in" do
+      check all bytes <- Gen.list_of(Gen.integer(0, 255), 1, 40), size <- Gen.integer(1, 7), max_runs: 15 do
+        ok(listener) = TCP.listen("127.0.0.1:0")
+        data = Binary.from_list(bytes)
+        sender = Task.async(fn ->
+          ok(client) = TCP.accept(listener, 10000)
+          sent = TCP.send(client, data)
+          TCP.close(client)
+          sent
+        end)
+        ok(conn) = TCP.connect(TCP.address(listener), 5000)
+        whole = div(length(bytes), size)
+        chunks = Enum.map(List.range(1, whole), fn _ ->
+          case TCP.recv(conn, size, 5000) do
+            ok(chunk) -> chunk
+            error(reason) -> reason
+          end
+        end)
+        rest = if rem(length(bytes), size) == 0 do "" else
+          case TCP.recv(conn, rem(length(bytes), size), 5000) do
+            ok(chunk) -> chunk
+            error(reason) -> reason
+          end
+        end
+        assert(Enum.join(chunks) <> rest == data)
+        assert(Task.await(sender, 15000) == ok({}))
+        assert(TCP.recv(conn, 0, 5000) == error("closed"))
+        assert(TCP.close(conn))
+        assert(TCP.close(listener))
+      end
+    end
+  end
+end
