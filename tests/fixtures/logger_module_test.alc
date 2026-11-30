@@ -1,0 +1,140 @@
+defmodule LoggerModuleTest do
+  @moduletag area: "Logger"
+
+  # What a handler of this name is sent while the function runs: "level|text|metadata".
+  def logged(name: atom, run: fn[integer]): list[string] do
+    me: pid[string] = Process.self(64)
+    Logger.remove_handler(:console)
+    Logger.add_handler(:console, fn _, _, _ -> 0 end)
+    Logger.add_handler(name, fn level, text, meta -> Process.send(me, to_string(level) <> "|" <> text <> "|" <> inspect(meta), 100) end)
+    run.()
+    Logger.remove_handler(name)
+    Logger.configure("debug")
+    taken(me)
+  end
+
+  def taken(me: pid[string]): list[string] do
+    {got, text} = Process.receive(me, 100)
+    if got do [text | taken(me)] else [] end
+  end
+
+  describe "messages" do
+    test "each level's function sends a message of that level" do
+      sent = logged(:logger_module_levels, fn ->
+        Logger.debug("d")
+        Logger.info("i")
+        Logger.warning("w")
+        Logger.error("e")
+        0
+      end)
+      assert(sent == ["debug|d|[]", "info|i|[]", "warning|w|[]", "error|e|[]"])
+    end
+
+    test "log takes the level as an atom, one of the four" do
+      sent = logged(:logger_module_log, fn ->
+        Logger.log(:warning, "logged")
+        Logger.log(:debug, "low")
+        0
+      end)
+      assert(sent == ["warning|logged|[]", "debug|low|[]"])
+      assert_raise("the log level is :debug, :info, :warning or :error, not :loud", fn -> Logger.log(:loud, "x") end)
+    end
+
+    test "a message may be a function, called only when the level lets it through" do
+      sent = logged(:logger_module_lazy, fn ->
+        Logger.info(fn -> "lazy" end)
+        Logger.error(fn -> "lazy error" end)
+        Logger.configure("warning")
+        Logger.debug(fn -> raise("called") end)
+        Logger.info(fn -> raise("called") end)
+        Logger.warning(fn -> "lazy warning" end)
+        0
+      end)
+      assert(sent == ["info|lazy|[]", "error|lazy error|[]", "warning|lazy warning|[]"])
+    end
+
+    test "a message may carry metadata of its own" do
+      sent = logged(:logger_module_meta, fn ->
+        Logger.debug("d", [k: "1"])
+        Logger.info("i", [k: "2"])
+        Logger.warning("w", [k: "3"])
+        Logger.error("e", [k: "4", l: "5"])
+        0
+      end)
+      assert(sent == ["debug|d|[k: \"1\"]", "info|i|[k: \"2\"]", "warning|w|[k: \"3\"]", "error|e|[k: \"4\", l: \"5\"]"])
+    end
+  end
+
+  describe "levels" do
+    test "configure sets the lowest level sent, and level reads it" do
+      sent = logged(:logger_module_configure, fn ->
+        Logger.configure("warning")
+        assert(Logger.level() == "warning")
+        Logger.debug("hidden")
+        Logger.info("hidden")
+        Logger.warning("shown")
+        Logger.error("shown too")
+        Logger.configure([level: "error"])
+        assert(Logger.level() == "error")
+        Logger.warning("hidden")
+        Logger.configure("none")
+        Logger.error("hidden")
+        0
+      end)
+      assert(sent == ["warning|shown|[]", "error|shown too|[]"])
+      assert(Logger.level() == "debug")
+    end
+
+    test "configure refuses a level that is none of the five, and an option it does not have" do
+      assert_raise("the log level is debug, info, warning, error or none, not \"loud\"", fn -> Logger.configure("loud") end)
+      assert_raise("Logger.configure takes level:, format: and metadata:", fn -> Logger.configure([color: "red"]) end)
+    end
+  end
+
+  describe "metadata and handlers" do
+    test "metadata adds pairs to what the process logs, a later value replacing an earlier" do
+      sent = logged(:logger_module_process, fn ->
+        Logger.metadata([request_id: "r1"])
+        Logger.metadata([user: "u", request_id: "r2"])
+        Logger.error("meta", [extra: "x"])
+        0
+      end)
+      assert(Logger.metadata() == [user: "u", request_id: "r2"])
+      assert(sent == ["error|meta|[user: \"u\", request_id: \"r2\", extra: \"x\"]"])
+    end
+
+    test "add_handler takes a name once, and remove_handler takes it away once" do
+      assert(Logger.add_handler(:logger_module_twice, fn _, _, _ -> 0 end))
+      refute(Logger.add_handler(:logger_module_twice, fn _, _, _ -> 0 end))
+      assert(Logger.remove_handler(:logger_module_twice))
+      refute(Logger.remove_handler(:logger_module_twice))
+      refute(Logger.remove_handler(:never_added))
+    end
+
+    test "a handler taken away is sent nothing more" do
+      sent = logged(:logger_module_removed, fn ->
+        Logger.error("before")
+        Logger.remove_handler(:logger_module_removed)
+        Logger.error("after")
+        0
+      end)
+      assert(sent == ["error|before|[]"])
+    end
+  end
+
+  describe "properties" do
+    test "every message at or above the level is sent, in order, and none below it" do
+      check all picks <- Gen.list_of(Gen.tuple(Gen.integer(0, 3), Gen.string(:alphanumeric)), 0, 8), floor <- Gen.integer(0, 4), max_runs: 25 do
+        names = ["debug", "info", "warning", "error", "none"]
+        atoms = [:debug, :info, :warning, :error]
+        sent = logged(:logger_module_property, fn ->
+          Logger.configure(Enum.at(names, floor, "none"))
+          Enum.each(picks, fn {level, text} -> Logger.log(Enum.at(atoms, level, :error), text) end)
+          0
+        end)
+        wanted = Enum.map(Enum.filter(picks, fn {level, _} -> level >= floor end), fn {level, text} -> Enum.at(names, level, "") <> "|" <> text <> "|[]" end)
+        assert(sent == wanted)
+      end
+    end
+  end
+end
