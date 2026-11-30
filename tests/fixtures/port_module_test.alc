@@ -1,0 +1,120 @@
+defmodule PortModuleTest do
+  @moduletag area: "Port"
+
+  describe "a program's output" do
+    test "open starts a program whose lines arrive as messages, and then its exit status" do
+      me: pid[PortEvent] = Process.self(16)
+      started = case Port.open("sort", [], me) do
+        ok(sorter) ->
+          Port.command(sorter, "pear\napple\n")
+          Port.close(sorter)
+        error(_) -> false
+      end
+      assert(started)
+      assert_receive(me, PortEvent.data(first), 5000)
+      assert(first == "apple")
+      assert_receive(me, PortEvent.data("pear"), 5000)
+      assert_receive(me, PortEvent.exit(status), 5000)
+      assert(status == 0)
+    end
+
+    test "open gives an error for a program that cannot be started" do
+      me: pid[PortEvent] = Process.self(8)
+      answer = case Port.open("alchem-no-such-program", [], me) do
+        ok(_) -> "started"
+        error(_) -> "not found"
+      end
+      assert(answer == "not found")
+    end
+
+    test "a program's arguments reach it, and its exit status comes back" do
+      me: pid[PortEvent] = Process.self(8)
+      ok(_) = Port.open("sh", ["-c", "echo one; echo two; exit 3"], me)
+      assert_receive(me, PortEvent.data("one"), 5000)
+      assert_receive(me, PortEvent.data("two"), 5000)
+      assert_receive(me, PortEvent.exit(3), 5000)
+    end
+
+    test "what a program writes to standard error arrives as lines too" do
+      me: pid[PortEvent] = Process.self(8)
+      ok(_) = Port.open("sh", ["-c", "echo wrong >&2"], me)
+      assert_receive(me, PortEvent.data("wrong"), 5000)
+      assert_receive(me, PortEvent.exit(0), 5000)
+    end
+  end
+
+  describe "a program's input" do
+    test "command writes to the program, and what it writes back arrives" do
+      me: pid[PortEvent] = Process.self(8)
+      wrote = case Port.open("cat", [], me) do
+        ok(echo) -> Port.command(echo, "hello\n") and Port.close(echo)
+        error(_) -> false
+      end
+      assert(wrote)
+      assert_receive(me, PortEvent.data("hello"), 5000)
+      assert_receive(me, PortEvent.exit(0), 5000)
+    end
+
+    test "close closes the program's input once, and no command is taken after" do
+      me: pid[PortEvent] = Process.self(8)
+      ok(echo) = Port.open("cat", [], me)
+      assert(Port.close(echo))
+      refute(Port.close(echo))
+      refute(Port.command(echo, "late\n"))
+      assert_receive(me, PortEvent.exit(0), 5000)
+    end
+  end
+
+  describe "the program itself" do
+    test "os_pid and info say what is running, and info is none once it has ended" do
+      me: pid[PortEvent] = Process.self(8)
+      ok(port) = Port.open("cat", [], me)
+      assert(Port.os_pid(port) > 0)
+      some(info) = Port.info(port)
+      assert(info.name == "cat")
+      assert(Port.command(port, "abc\n"))
+      assert_receive(me, PortEvent.data("abc"), 5000)
+      assert(Port.close(port))
+      assert_receive(me, PortEvent.exit(0), 5000)
+      ended = case Port.info(port) do
+        some(_) -> "running"
+        none -> "ended"
+      end
+      assert(ended == "ended")
+    end
+
+    test "kill ends the program once, and its owner is still told" do
+      me: pid[PortEvent] = Process.self(8)
+      ok(waiting) = Port.open("cat", [], me)
+      assert(Port.kill(waiting))
+      refute(Port.kill(waiting))
+      assert_receive(me, PortEvent.exit(_), 5000)
+    end
+
+    test "monitor has another process told of the exit too, while the program runs" do
+      me: pid[PortEvent] = Process.self(8)
+      ok(port) = Port.open("cat", [], me)
+      assert(Port.monitor(port, me))
+      assert(Port.close(port))
+      assert_receive(me, PortEvent.exit(0), 5000)
+      assert_receive(me, PortEvent.exit(0), 5000)
+      refute(Port.monitor(port, me))
+    end
+  end
+
+  describe "properties" do
+    test "the lines written to a program that copies them come back in order" do
+      check all lines <- Gen.list_of(Gen.string(:alphanumeric), 0, 6), max_runs: 10 do
+        kept = Enum.reject(lines, fn line -> line == "" end)
+        got = Task.await(Task.async(fn ->
+          me: pid[PortEvent] = Process.self(32)
+          ok(echo) = Port.open("cat", [], me)
+          Enum.each(kept, fn line -> Port.command(echo, line <> "\n") end)
+          Port.close(echo)
+          Enum.map(List.range(1, length(kept) + 1), fn _ -> elem(Process.receive(me, 5000), 1) end)
+        end), 30000)
+        assert(got == Enum.map(kept, fn line -> PortEvent.data(line) end) ++ [PortEvent.exit(0)])
+      end
+    end
+  end
+end

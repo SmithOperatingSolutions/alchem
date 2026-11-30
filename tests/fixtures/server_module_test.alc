@@ -1,0 +1,242 @@
+defmodule ServerModuleTest do
+  @moduletag area: "Server"
+
+  def counter(): server[integer, integer] do
+    Server.start(0, fn(total: integer, amount: integer): tuple[integer, integer] do {total + amount, total + amount} end)
+  end
+
+  def log(): server[string, list[string]] do
+    Server.start([], fn(seen: list[string], event: string): tuple[list[string], list[string]] do {seen ++ [event], seen ++ [event]} end)
+  end
+
+  # What the log has seen once it has seen that many events besides the question, asked every 10 milliseconds.
+  def seen(events: server[string, list[string]], count: integer, tries: integer): list[string] do
+    got = case Server.call(events, "?", 1000) do
+      ok(all) -> Enum.reject(all, fn event -> event == "?" end)
+      error(reason) -> [reason]
+    end
+    if length(got) >= count or tries == 0 do got else
+      Process.sleep(10)
+      seen(events, count, tries - 1)
+    end
+  end
+
+  describe "requests" do
+    test "start starts a server that answers requests one at a time, each from the state the last left" do
+      total = counter()
+      assert(Server.call(total, 5, 1000) == ok(5))
+      assert(Server.call(total, 2, 1000) == ok(7))
+      assert(Server.alive(total))
+      assert(Server.stop(total))
+    end
+
+    test "cast queues a request without waiting, answered before a later call" do
+      total = counter()
+      assert(Server.cast(total, 5))
+      assert(Server.cast(total, 1))
+      assert(Server.call(total, 0, 1000) == ok(6))
+      assert(Server.stop(total))
+    end
+
+    test "call says when the server is not running" do
+      total = counter()
+      assert(Server.stop(total))
+      {ended, _} = Server.await(total, 5000)
+      assert(ended)
+      refute(Server.alive(total))
+      assert(Server.call(total, 1, 1000) == error("server is not running"))
+      refute(Server.cast(total, 1))
+    end
+
+    test "call gives up after its time when the handler takes longer" do
+      slow = Server.start(0, fn(total: integer, wait: integer): tuple[integer, integer] do
+        Process.sleep(wait)
+        {total + 1, total + 1}
+      end)
+      assert(Server.call(slow, 300, 20) == error("timeout"))
+      assert(Server.call(slow, 0, 5000) == ok(2))
+      assert(Server.stop(slow))
+    end
+
+    test "await says a running server has not ended" do
+      total = counter()
+      {ended, _} = Server.await(total, 10)
+      refute(ended)
+      assert(Server.stop(total))
+    end
+  end
+
+  describe "requests a server makes of itself" do
+    test "self gives a handler its own server, to cast to" do
+      total = Server.start(0, fn(sum: integer, amount: integer): tuple[integer, integer] do
+        me: server[integer, integer] = Server.self()
+        if amount > 1 do
+          Server.cast(me, amount - 1)
+        end
+        {sum + amount, sum + amount}
+      end)
+      assert(Server.call(total, 3, 1000) == ok(3))
+      assert(Enum.any?(List.range(1, 200), fn _ ->
+        Process.sleep(5)
+        Server.call(total, 0, 1000) == ok(6)
+      end))
+      assert(Server.stop(total))
+    end
+
+    test "continue has a request handled next, ahead of those that wait" do
+      loader = Server.start([], fn(steps: list[string], step: string): tuple[list[string], list[string]] do
+        if step == "start" do
+          Server.continue("load")
+        end
+        {steps ++ [step], steps ++ [step]}
+      end)
+      assert(Server.call(loader, "start", 1000) == ok(["start"]))
+      assert(Server.call(loader, "check", 1000) == ok(["start", "load", "check"]))
+      assert(Server.stop(loader))
+    end
+
+    test "send_after casts a request later, and its timer can be cancelled" do
+      events = log()
+      assert(Server.send_after(events, "later", 10) > 0)
+      assert(seen(events, 1, 500) == ["later"])
+      never = Server.send_after(events, "never", 60000)
+      assert(Process.cancel_timer(never))
+      assert(seen(events, 1, 5) == ["later"])
+      assert(Server.stop(events))
+    end
+  end
+
+  describe "what a server hears from others" do
+    test "mailbox gives a pid whose messages become requests" do
+      events = log()
+      inbox: pid[integer] = Server.mailbox(events, fn n -> "got " <> to_string(n) end)
+      assert(Process.send(inbox, 7, 1000))
+      assert(Process.send(inbox, 8, 1000))
+      assert(seen(events, 2, 500) == ["got 7", "got 8"])
+      assert(Server.stop(events))
+    end
+
+    test "monitor turns a process's end into a request" do
+      events = log()
+      worker: pid[integer] = Process.spawn(fn(self: pid[integer]): integer do
+        Process.receive(self, 60000)
+        0
+      end, 1)
+      assert(Server.monitor(events, worker, fn reason -> "worker ended: " <> reason end))
+      assert(seen(events, 0, 0) == [])
+      assert(Process.send(worker, 0, 1000))
+      assert(seen(events, 1, 500) == ["worker ended: normal"])
+      assert(Server.stop(events))
+    end
+  end
+
+  describe "names" do
+    test "register gives a server a name once, and whereis finds it by its types" do
+      total = counter()
+      assert(Server.register(total, :server_module_test_named))
+      refute(Server.register(total, :server_module_test_named))
+      found: option[server[integer, integer]] = Server.whereis(:server_module_test_named)
+      answer = case found do
+        some(named) -> Server.call(named, 4, 1000)
+        none -> error("missing")
+      end
+      assert(answer == ok(4))
+      other: option[server[string, string]] = Server.whereis(:server_module_test_named)
+      of_other_types = case other do
+        some(_) -> "found"
+        none -> "not found"
+      end
+      assert(of_other_types == "not found")
+      assert(Process.unregister(:server_module_test_named))
+      gone: option[server[integer, integer]] = Server.whereis(:server_module_test_named)
+      after_freeing = case gone do
+        some(_) -> "found"
+        none -> "not found"
+      end
+      assert(after_freeing == "not found")
+      assert(Server.stop(total))
+    end
+  end
+
+  describe "supervised servers" do
+    test "a server that is not supervised stops when its handler fails" do
+      fragile = Server.start(0, fn(total: integer, amount: integer): tuple[integer, integer] do
+        if amount < 0 do
+          Process.crash("negative")
+        end
+        {total + amount, total + amount}
+      end)
+      assert(Server.restarts(fragile) == 0)
+      failed = case Server.call(fragile, -1, 5000) do
+        ok(_) -> "answered"
+        error(reason) -> reason
+      end
+      assert(String.starts_with?(failed, "server stopped"))
+      {ended, _} = Server.await(fragile, 5000)
+      assert(ended)
+    end
+
+    test "start_supervised starts the server again with its first state when the handler fails" do
+      steady = Server.start_supervised(0, fn(total: integer, amount: integer): tuple[integer, integer] do
+        if amount < 0 do
+          Process.crash("negative")
+        end
+        {total + amount, total + amount}
+      end, 3, 60000)
+      assert(Server.call(steady, 5, 1000) == ok(5))
+      assert(Server.restarts(steady) == 0)
+      failed = case Server.call(steady, -1, 5000) do
+        ok(_) -> "answered"
+        error(reason) -> reason
+      end
+      assert(failed != "answered")
+      assert(Enum.any?(List.range(1, 500), fn _ ->
+        Process.sleep(5)
+        Server.restarts(steady) == 1
+      end))
+      assert(Server.call(steady, 2, 5000) == ok(2))
+      assert(Server.alive(steady))
+      assert(Server.stop(steady))
+    end
+  end
+
+  describe "properties" do
+    test "a server's replies are the running totals of its requests, calls and casts alike" do
+      check all amounts <- Gen.list_of(Gen.integer(-100, 100), 0, 10), max_runs: 30 do
+        total = counter()
+        assert(Enum.map(amounts, fn amount -> Server.call(total, amount, 5000) end) == Enum.map(Enum.scan(amounts, fn amount, sum -> amount + sum end), fn sum -> ok(sum) end))
+        assert(Enum.all?(amounts, fn amount -> Server.cast(total, amount) end))
+        assert(Server.call(total, 0, 5000) == ok(Enum.sum(amounts) * 2))
+        assert(Server.stop(total))
+        {ended, _} = Server.await(total, 5000)
+        assert(ended)
+      end
+    end
+
+    test "requests from many processes are each answered once" do
+      check all count <- Gen.integer(0, 8), max_runs: 20 do
+        total = counter()
+        replies = Task.await_many(Enum.map(List.range(1, count), fn _ -> Task.async(fn -> Server.call(total, 1, 5000) end) end), 10000)
+        got = Enum.map(replies, fn reply ->
+          case reply do
+            ok(sum) -> sum
+            error(_) -> -1
+          end
+        end)
+        assert(Enum.sort(got) == List.range(1, count))
+        assert(Server.call(total, 0, 5000) == ok(count))
+        assert(Server.stop(total))
+      end
+    end
+
+    test "messages to a server's mailbox become its requests, in order" do
+      check all values <- Gen.list_of(Gen.integer(0, 99), 0, 8), max_runs: 20 do
+        events = log()
+        inbox: pid[integer] = Server.mailbox(events, fn n -> "got " <> to_string(n) end)
+        assert(Enum.all?(values, fn value -> Process.send(inbox, value, 5000) end))
+        assert(seen(events, length(values), 500) == Enum.map(values, fn value -> "got " <> to_string(value) end))
+        assert(Server.stop(events))
+      end
+    end
+  end
+end
