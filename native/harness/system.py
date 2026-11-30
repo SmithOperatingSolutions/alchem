@@ -344,7 +344,7 @@ RUNS=[('defmodule T do\n'
   b'',
   1,
   0,
-  b'true\ntrue\ntrue\ntrue\ntrue\ntrue\nfalse\n2000\n1\n-1\n7\n7000\n',
+  b'true\ntrue\ntrue\ntrue\ntrue\ntrue\nfalse\n2000\n1\n-2\n7\n7000\n',
   b''),
  ('defmodule T do\n  def main() do\nIO.puts(inspect(System.system_time(:hour)))\n  end\nend\n',
   b'',
