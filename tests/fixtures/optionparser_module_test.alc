@@ -1,0 +1,104 @@
+defmodule OptionparserModuleTest do
+  @moduletag area: "OptionParser"
+
+  describe "switches by name" do
+    test "parse gives the switches as text, the other arguments and the switches it does not know" do
+      {options, files, invalid} = OptionParser.parse(["--verbose", "--jobs=4", "a.txt", "--dry-run", "--color", "red", "b.txt"], %{"verbose" => "boolean", "jobs" => "integer", "dry_run" => "boolean"})
+      assert(options == %{"dry_run" => "true", "jobs" => "4", "verbose" => "true"})
+      assert(files == ["a.txt", "red", "b.txt"])
+      assert(invalid == [{"--color", ""}])
+    end
+
+    test "parse takes one-letter aliases, counts a count and reads --no- as false" do
+      {short, rest, invalid} = OptionParser.parse(["-v", "-v", "--no-color", "-n", "x"], %{"verbose" => "count", "color" => "boolean", "name" => "string"}, %{"v" => "verbose", "n" => "name"})
+      assert(short == %{"color" => "false", "name" => "x", "verbose" => "2"})
+      assert(rest == [])
+      assert(invalid == [])
+    end
+
+    test "a value of the wrong type, or none where one is needed, makes a switch invalid" do
+      nothing: map[string, string] = %{}
+      assert(OptionParser.parse(["--jobs", "x"], %{"jobs" => "integer"}) == {nothing, [], [{"--jobs", "x"}]})
+      assert(OptionParser.parse(["--rate=1.5", "--rate", "x"], %{"rate" => "float"}) == {%{"rate" => "1.5"}, [], [{"--rate", "x"}]})
+      assert(OptionParser.parse(["--name"], %{"name" => "string"}) == {nothing, [], [{"--name", ""}]})
+      assert(OptionParser.parse(["-x"], %{"verbose" => "boolean"}, %{"v" => "verbose"}) == {nothing, [], [{"-x", ""}]})
+    end
+
+    test "nothing after -- is a switch" do
+      nothing: map[string, string] = %{}
+      assert(OptionParser.parse(["a", "--", "--verbose"], %{"verbose" => "boolean"}) == {nothing, ["a", "--verbose"], []})
+    end
+  end
+
+  describe "switches by options" do
+    test "parse with strict: names every switch there is" do
+      assert(OptionParser.parse(["--x", "1", "cmd", "--y"], [strict: [x: :integer]]) == {[x: "1"], ["cmd"], [{"--y", none}]})
+    end
+
+    test "parse with switches: takes switches it was not told of" do
+      assert(OptionParser.parse(["--x", "1", "cmd", "--y", "2"], [switches: [x: :integer]]) == {[x: "1", y: "2"], ["cmd"], []})
+    end
+
+    test "parse takes aliases:, and no other option" do
+      assert(OptionParser.parse(["-x", "1"], [strict: [x: :integer], aliases: [x: :x]]) == {[x: "1"], [], []})
+      assert_raise("OptionParser.parse takes strict:, switches: and aliases:", fn -> OptionParser.parse(["--x", "1"], [other: [x: :integer]]) end)
+    end
+
+    test "parse_head stops at the first argument that is not a switch" do
+      assert(OptionParser.parse_head(["--x", "1", "cmd", "--y"], [strict: [x: :integer]]) == {[x: "1"], ["cmd", "--y"], []})
+      assert(OptionParser.parse_head(["cmd", "--x", "1"], [strict: [x: :integer]]) == {[], ["cmd", "--x", "1"], []})
+    end
+  end
+
+  describe "command lines" do
+    test "split cuts at spaces outside quotes, a backslash keeping the next character" do
+      assert(OptionParser.split("a 'b c' \"d e\"") == ["a", "b c", "d e"])
+      assert(OptionParser.split("  a   b  ") == ["a", "b"])
+      assert(OptionParser.split("a\\ b c") == ["a b", "c"])
+      assert(OptionParser.split("a \"b 'c' d\"") == ["a", "b 'c' d"])
+      assert(OptionParser.split("'unclosed") == ["unclosed"])
+      assert(OptionParser.split("") == [])
+    end
+
+    test "to_argv writes switches as arguments, true and false as --name and --no-name" do
+      assert(OptionParser.to_argv([name: "ada", debug: "true", color: "false"]) == ["--name", "ada", "--debug", "--no-color"])
+      assert(OptionParser.to_argv([dry_run: "true", n: "1"]) == ["--dry-run", "--n", "1"])
+      assert(OptionParser.to_argv([]) == [])
+    end
+  end
+
+  describe "properties" do
+    test "arguments that are no switches come back as they are" do
+      check all words <- Gen.list_of(Gen.string(:lower)) do
+        kept = Enum.reject(words, fn word -> word == "" end)
+        nothing: map[string, string] = %{}
+        assert(OptionParser.parse(kept, %{"verbose" => "boolean"}) == {nothing, kept, []})
+        assert(OptionParser.parse(kept, [strict: [x: :integer]]) == {[], kept, []})
+        assert(OptionParser.parse_head(kept, [strict: [x: :integer]]) == {[], kept, []})
+        assert(OptionParser.split(Enum.join(kept, " ")) == kept)
+        assert(OptionParser.split(Enum.join(Enum.map(kept, fn word -> "'" <> word <> "'" end), "  ")) == kept)
+      end
+    end
+
+    test "a number given to an integer switch is read, by = or as the next argument" do
+      check all jobs <- Gen.integer(0, 9999), word <- Gen.string(:lower), word != "" do
+        text = Integer.to_string(jobs)
+        assert(OptionParser.parse(["--jobs=" <> text, word], %{"jobs" => "integer"}) == {%{"jobs" => text}, [word], []})
+        assert(OptionParser.parse([word, "--jobs", text], %{"jobs" => "integer"}) == {%{"jobs" => text}, [word], []})
+        assert(OptionParser.parse(["-j", text], %{"jobs" => "integer"}, %{"j" => "jobs"}) == {%{"jobs" => text}, [], []})
+        assert(OptionParser.parse(["--jobs", text, word], [strict: [jobs: :integer]]) == {[jobs: text], [word], []})
+        assert(OptionParser.parse_head(["--jobs", text, word, "--jobs", "0"], [strict: [jobs: :integer]]) == {[jobs: text], [word, "--jobs", "0"], []})
+      end
+    end
+
+    test "switches written by to_argv are the ones parse reads" do
+      check all name <- Gen.string(:lower), debug <- Gen.boolean(), not (name in ["", "true", "false"]) do
+        flag = if debug do "true" else "false" end
+        written = OptionParser.to_argv([name: name, debug: flag])
+        assert(written == ["--name", name, (if debug do "--debug" else "--no-debug" end)])
+        assert(OptionParser.parse(written, [strict: [name: :string, debug: :boolean]]) == {[name: name, debug: flag], [], []})
+        assert(OptionParser.parse(written, %{"name" => "string", "debug" => "boolean"}) == {%{"debug" => flag, "name" => name}, [], []})
+      end
+    end
+  end
+end
