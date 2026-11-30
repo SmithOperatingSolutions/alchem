@@ -1,0 +1,168 @@
+defmodule TimeModuleTest do
+  @moduletag area: "Time"
+
+  describe "making and reading" do
+    test "new builds a time, with microseconds when they are given" do
+      assert(Time.new(13, 4, 5) == ok(~T[13:04:05]))
+      assert(Time.new(13, 4, 5, 250000) == ok(~T[13:04:05.250000]))
+    end
+
+    test "new gives an error for a part out of range" do
+      assert(Time.new(24, 0, 0) == error("invalid time"))
+      assert(Time.new(0, 60, 0) == error("invalid time"))
+      assert(Time.new(0, 0, 60) == error("invalid time"))
+      assert(Time.new(0, 0, 0, 1000000) == error("invalid time"))
+      assert(Time.new(-1, 0, 0) == error("invalid time"))
+    end
+
+    test "new! fails on one" do
+      assert(Time.new!(13, 4, 5) == ~T[13:04:05])
+      assert_raise("invalid time", fn -> Time.new!(25, 0, 0) end)
+    end
+
+    test "a time has its parts as fields" do
+      time = ~T[10:02:03.5]
+      assert({time.hour, time.minute, time.second, time.microsecond} == {10, 2, 3, 500000})
+    end
+
+    test "from_iso8601 reads HH:MM:SS, with a fraction when there is one" do
+      assert(Time.from_iso8601("13:04:05") == ok(~T[13:04:05]))
+      assert(Time.from_iso8601("13:04:05.25") == ok(~T[13:04:05.250000]))
+    end
+
+    test "from_iso8601 gives an error for text that is no time" do
+      assert(Time.from_iso8601("24:00:00") == error("invalid time: \"24:00:00\""))
+      assert(Time.from_iso8601("13:04") == error("invalid time: \"13:04\""))
+      assert(Time.from_iso8601("noon") == error("invalid time: \"noon\""))
+    end
+
+    test "from_iso8601! fails on it" do
+      assert(Time.from_iso8601!("13:04:05") == ~T[13:04:05])
+      assert_raise("invalid time: \"noon\"", fn -> Time.from_iso8601!("noon") end)
+    end
+
+    test "to_iso8601 and to_string write the fraction only as far as it goes" do
+      assert(Time.to_iso8601(~T[13:04:05]) == "13:04:05")
+      assert(Time.to_iso8601(~T[13:04:05.250000]) == "13:04:05.25")
+      assert(Time.to_string(~T[00:00:00.000001]) == "00:00:00.000001")
+    end
+  end
+
+  describe "comparing" do
+    test "compare gives :lt, :eq or :gt, down to the microsecond" do
+      assert(Time.compare(~T[10:00:00], ~T[10:00:00]) == :eq)
+      assert(Time.compare(~T[10:00:00], ~T[10:00:00.000001]) == :lt)
+      assert(Time.compare(~T[10:00:01], ~T[10:00:00]) == :gt)
+    end
+
+    test "before? and after? are false for the same time" do
+      assert(Time.before?(~T[09:00:00], ~T[10:00:00]))
+      assert(Time.after?(~T[10:00:00], ~T[09:00:00]))
+      refute(Time.after?(~T[10:00:00], ~T[10:00:00]) or Time.before?(~T[10:00:00], ~T[10:00:00]))
+    end
+
+    test "diff counts from the second time to the first, in seconds or the unit given" do
+      assert(Time.diff(~T[10:01:00], ~T[10:00:00]) == 60)
+      assert(Time.diff(~T[10:00:00], ~T[10:01:00]) == -60)
+      assert(Time.diff(~T[10:00:01.5], ~T[10:00:00], :millisecond) == 1500)
+      assert(Time.diff(~T[11:00:00], ~T[10:00:00], :minute) == 60)
+    end
+
+    test "diff drops what is less than the unit" do
+      assert(Time.diff(~T[10:00:01.9], ~T[10:00:00]) == 1)
+    end
+  end
+
+  describe "moving" do
+    test "add wraps around midnight, both ways" do
+      assert(Time.add(~T[23:59:30], 45) == ~T[00:00:15])
+      assert(Time.add(~T[00:00:00], -1) == ~T[23:59:59])
+      assert(Time.add(~T[10:00:00], 86400) == ~T[10:00:00])
+    end
+
+    test "add takes a unit, and fails on a name that is none" do
+      assert(Time.add(~T[10:00:00], 1500, :millisecond) == ~T[10:00:01.500000])
+      assert(Time.add(~T[10:00:00], 1, :hour) == ~T[11:00:00])
+      assert_raise("the unit is :day, :hour, :minute, :second, :millisecond or :microsecond, not :fortnight", fn -> Time.add(~T[10:00:00], 1, :fortnight) end)
+    end
+
+    test "shift moves by a duration of hours, minutes, seconds and microseconds" do
+      assert(Time.shift(~T[23:30:00], Duration.hours(1)) == ~T[00:30:00])
+      assert(Time.shift(~T[00:00:00], Duration.new!([second: -1])) == ~T[23:59:59])
+      assert(Time.shift(~T[10:00:00], Duration.microseconds(1)) == ~T[10:00:00.000001])
+    end
+
+    test "shift fails on a duration with date units" do
+      assert_raise("a time is shifted by hours, minutes, seconds and microseconds only", fn -> Time.shift(~T[10:00:00], Duration.days(1)) end)
+    end
+
+    test "truncate drops precision, and fails on a unit above a second" do
+      assert(Time.truncate(~T[10:00:00.123456], :millisecond) == ~T[10:00:00.123000])
+      assert(Time.truncate(~T[10:00:00.123456], :second) == ~T[10:00:00])
+      assert(Time.truncate(~T[10:00:00.123456], :microsecond) == ~T[10:00:00.123456])
+      assert_raise("truncate takes :second, :millisecond or :microsecond", fn -> Time.truncate(~T[10:00:00.123456], :minute) end)
+    end
+  end
+
+  describe "clocks" do
+    test "now counts milliseconds from the Unix epoch" do
+      assert(Time.now() > 1600000000000)
+    end
+
+    test "monotonic never goes backwards" do
+      started = Time.monotonic()
+      assert(Time.monotonic() >= started)
+    end
+
+    test "utc_now is a time of day" do
+      now = Time.utc_now()
+      assert(now.hour >= 0 and now.hour < 24 and Time.compare(now, now) == :eq)
+    end
+  end
+
+  describe "properties" do
+    test "a time reads back from its text" do
+      check all {hour, minute, second} <- Gen.tuple(Gen.integer(0, 23), Gen.integer(0, 59), Gen.integer(0, 59)),
+                microsecond <- Gen.integer(0, 999999) do
+        time = Time.new!(hour, minute, second)
+        assert(Time.from_iso8601(Time.to_iso8601(time)) == ok(time))
+        assert(Time.to_string(time) == Time.to_iso8601(time))
+        case Time.new(hour, minute, second, microsecond) do
+          ok(exact) -> assert(Time.from_iso8601(Time.to_iso8601(exact)) == ok(exact))
+          error(why) -> flunk(why)
+        end
+      end
+    end
+
+    test "adding seconds and taking them away gives the time back, and a day changes nothing" do
+      check all {hour, minute, second} <- Gen.tuple(Gen.integer(0, 23), Gen.integer(0, 59), Gen.integer(0, 59)),
+                seconds <- Gen.integer(-200000, 200000) do
+        time = Time.new!(hour, minute, second)
+        assert(Time.add(Time.add(time, seconds), 0 - seconds) == time)
+        assert(Time.add(time, seconds + 86400) == Time.add(time, seconds))
+      end
+    end
+
+    test "diff, compare, before? and after? agree" do
+      check all left <- Gen.tuple(Gen.integer(0, 23), Gen.integer(0, 59), Gen.integer(0, 59)),
+                right <- Gen.tuple(Gen.integer(0, 23), Gen.integer(0, 59), Gen.integer(0, 59)) do
+        {a, b, c} = left
+        {d, e, f} = right
+        one = Time.new!(a, b, c)
+        other = Time.new!(d, e, f)
+        seconds = Time.diff(one, other)
+        assert(seconds == (a - d) * 3600 + (b - e) * 60 + (c - f))
+        assert(Time.compare(one, other) == (if seconds < 0 do :lt else if seconds > 0 do :gt else :eq end end))
+        assert(Time.before?(one, other) == (seconds < 0) and Time.after?(one, other) == (seconds > 0))
+      end
+    end
+
+    test "shifting by a duration of seconds is adding them" do
+      check all {hour, minute, second} <- Gen.tuple(Gen.integer(0, 23), Gen.integer(0, 59), Gen.integer(0, 59)),
+                seconds <- Gen.integer(-200000, 200000) do
+        time = Time.new!(hour, minute, second)
+        assert(Time.shift(time, Duration.seconds(seconds)) == Time.add(time, seconds))
+      end
+    end
+  end
+end

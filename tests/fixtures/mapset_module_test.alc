@@ -1,0 +1,131 @@
+defmodule MapsetModuleTest do
+  @moduletag area: "MapSet"
+
+  describe "making" do
+    test "new keeps each value once, and to_list gives them in ascending order" do
+      assert(MapSet.to_list(MapSet.new([3, 1, 2, 1])) == [1, 2, 3])
+      assert(MapSet.to_list(MapSet.new(["b", "a"])) == ["a", "b"])
+      assert(MapSet.to_list(MapSet.new([:b, :a])) == [:a, :b])
+    end
+
+    test "new takes any enumerable, and a function to change each value" do
+      assert(MapSet.to_list(MapSet.new(1..3)) == [1, 2, 3])
+      assert(MapSet.to_list(MapSet.new([1, 2], fn n -> n * 10 end)) == [10, 20])
+    end
+
+    test "new with no arguments is an empty set of the type its binding says" do
+      empty: set[integer] = MapSet.new()
+      assert(MapSet.size(empty) == 0)
+      assert(MapSet.to_list(MapSet.put(empty, 4)) == [4])
+    end
+
+    test "a set of tuples keeps equal tuples once" do
+      assert(MapSet.size(MapSet.new([{1, "a"}, {1, "a"}, {2, "a"}])) == 2)
+    end
+  end
+
+  describe "one value" do
+    test "size counts the values, and member? finds one" do
+      assert(MapSet.size(MapSet.new([1, 1, 2])) == 2)
+      assert(MapSet.member?(MapSet.new([1, 2]), 2))
+      refute(MapSet.member?(MapSet.new([1, 2]), 3))
+      assert(3 in MapSet.new([1, 2, 3]))
+    end
+
+    test "put adds a value, once" do
+      assert(MapSet.to_list(MapSet.put(MapSet.new([1]), 2)) == [1, 2])
+      assert(MapSet.to_list(MapSet.put(MapSet.new([1]), 1)) == [1])
+    end
+
+    test "delete takes a value out, and leaves a set without it as it is" do
+      assert(MapSet.to_list(MapSet.delete(MapSet.new([1, 2]), 1)) == [2])
+      assert(MapSet.to_list(MapSet.delete(MapSet.new([1, 2]), 3)) == [1, 2])
+    end
+  end
+
+  describe "two sets" do
+    test "union, intersection, difference and symmetric_difference" do
+      assert(MapSet.to_list(MapSet.union(MapSet.new([1, 2]), MapSet.new([2, 3]))) == [1, 2, 3])
+      assert(MapSet.to_list(MapSet.intersection(MapSet.new([3, 4]), MapSet.new([4, 5]))) == [4])
+      assert(MapSet.to_list(MapSet.difference(MapSet.new([4, 5, 6]), MapSet.new([5, 9]))) == [4, 6])
+      assert(MapSet.to_list(MapSet.symmetric_difference(MapSet.new([3, 4]), MapSet.new([4, 5]))) == [3, 5])
+    end
+
+    test "the intersection of sets with nothing in common is empty" do
+      assert(MapSet.to_list(MapSet.intersection(MapSet.new([1]), MapSet.new([2]))) == [])
+    end
+
+    test "disjoint? and subset?" do
+      assert(MapSet.disjoint?(MapSet.new([1]), MapSet.new([2])))
+      refute(MapSet.disjoint?(MapSet.new([1]), MapSet.new([1, 2])))
+      assert(MapSet.subset?(MapSet.new([1]), MapSet.new([1, 2])))
+      assert(MapSet.subset?(MapSet.new([1]), MapSet.new([1])))
+      refute(MapSet.subset?(MapSet.new([1, 3]), MapSet.new([1, 2])))
+    end
+
+    test "equal? and == do not look at the order the values were given in" do
+      assert(MapSet.equal?(MapSet.new([3, 4]), MapSet.new([4, 3, 3])))
+      refute(MapSet.equal?(MapSet.new([3]), MapSet.new([4])))
+      assert(MapSet.new([1, 2]) == MapSet.new([2, 1]))
+    end
+  end
+
+  describe "by a function" do
+    test "filter keeps and reject drops the values the function is true of" do
+      assert(MapSet.to_list(MapSet.filter(MapSet.new(1..5), &(&1 > 3))) == [4, 5])
+      assert(MapSet.to_list(MapSet.reject(MapSet.new(1..5), &(&1 > 2))) == [1, 2])
+    end
+
+    test "split_with gives both sets at once" do
+      assert(MapSet.split_with(MapSet.new(1..3), &(&1 == 2)) == {MapSet.new([2]), MapSet.new([1, 3])})
+    end
+  end
+
+  describe "properties" do
+    test "a set is its values sorted with the repeats gone" do
+      check all values <- Gen.list_of(Gen.integer(-20, 20)) do
+        made = MapSet.new(values)
+        assert(MapSet.to_list(made) == Enum.sort(Enum.uniq(values)))
+        assert(MapSet.size(made) == length(Enum.uniq(values)))
+        assert(Enum.all?(values, fn value -> MapSet.member?(made, value) end))
+      end
+    end
+
+    test "the operations on two sets are those on their values" do
+      check all left <- Gen.list_of(Gen.integer(-10, 10)), right <- Gen.list_of(Gen.integer(-10, 10)) do
+        a = MapSet.new(left)
+        b = MapSet.new(right)
+        assert(MapSet.to_list(MapSet.union(a, b)) == Enum.sort(Enum.uniq(left ++ right)))
+        assert(MapSet.to_list(MapSet.intersection(a, b)) == Enum.filter(MapSet.to_list(a), fn value -> value in right end))
+        assert(MapSet.to_list(MapSet.difference(a, b)) == Enum.reject(MapSet.to_list(a), fn value -> value in right end))
+        assert(MapSet.symmetric_difference(a, b) == MapSet.union(MapSet.difference(a, b), MapSet.difference(b, a)))
+      end
+    end
+
+    test "disjoint?, subset? and equal? say what the operations show" do
+      check all left <- Gen.list_of(Gen.integer(-5, 5)), right <- Gen.list_of(Gen.integer(-5, 5)) do
+        a = MapSet.new(left)
+        b = MapSet.new(right)
+        assert(MapSet.disjoint?(a, b) == (MapSet.size(MapSet.intersection(a, b)) == 0))
+        assert(MapSet.subset?(a, b) == (MapSet.size(MapSet.difference(a, b)) == 0))
+        assert(MapSet.equal?(a, b) == (MapSet.subset?(a, b) and MapSet.subset?(b, a)))
+        assert(MapSet.equal?(a, b) == (a == b))
+      end
+    end
+
+    test "put and delete undo one another for a value that was not there" do
+      check all values <- Gen.list_of(Gen.integer(-10, 10)), value <- Gen.integer(11, 20) do
+        made = MapSet.new(values)
+        assert(MapSet.delete(MapSet.put(made, value), value) == made)
+        assert(MapSet.size(MapSet.put(made, value)) == MapSet.size(made) + 1)
+      end
+    end
+
+    test "filter and reject part a set as split_with does" do
+      check all values <- Gen.list_of(Gen.integer(-20, 20)), bound <- Gen.integer(-20, 20) do
+        made = MapSet.new(values)
+        assert(MapSet.split_with(made, fn value -> value < bound end) == {MapSet.filter(made, fn value -> value < bound end), MapSet.reject(made, fn value -> value < bound end)})
+      end
+    end
+  end
+end
