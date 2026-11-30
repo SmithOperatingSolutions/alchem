@@ -9733,7 +9733,33 @@ func tcpSetoptsNumbers(ctx *actor.Context, s *socketHandle, options L[pair[actor
 }
 
 // tcpActivate sets how many packets the socket sends as messages.
+// settled waits until what sends an active socket's events has stopped, so
+// that a socket made passive is passive when setopts returns: a read is
+// taken at once, and nothing more is sent to the owner. A second at most:
+// an owner whose mailbox is full, and who is the one asking, would wait for
+// itself.
+func settled(mu *sync.Mutex, sending *bool) {
+	until := time.Now().Add(time.Second)
+	for {
+		mu.Lock()
+		still := *sending
+		mu.Unlock()
+		if !still || time.Now().After(until) {
+			return
+		}
+		time.Sleep(time.Millisecond)
+	}
+}
+
 func tcpActivate(s *socketHandle, count int64) string {
+	problem := tcpActivating(s, count)
+	if problem == "" && count == 0 {
+		settled(&s.mu, &s.reading)
+	}
+	return problem
+}
+
+func tcpActivating(s *socketHandle, count int64) string {
 	if s.conn == nil {
 		return "not a connected socket"
 	}
@@ -10017,6 +10043,14 @@ func udpSetoptsNumbers(ctx *actor.Context, s *socketHandle, options L[pair[actor
 }
 
 func udpActivate(s *socketHandle, count int64) string {
+	problem := udpActivating(s, count)
+	if problem == "" && count == 0 {
+		settled(&s.mu, &s.reading)
+	}
+	return problem
+}
+
+func udpActivating(s *socketHandle, count int64) string {
 	if s.datagrams == nil {
 		return "not a UDP socket"
 	}
@@ -12738,6 +12772,9 @@ func wsSetopts(ctx *actor.Context, ws *wsConn, options L[pair[actor.Atom, actor.
 		ws.active = count
 		if count == 0 || ws.pumping {
 			ws.mu.Unlock()
+			if count == 0 {
+				settled(&ws.mu, &ws.pumping)
+			}
 			continue
 		}
 		var receiver *actor.PID[TWebSocket_oEvent]

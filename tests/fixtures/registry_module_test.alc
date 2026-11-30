@@ -53,7 +53,7 @@ defmodule RegistryModuleTest do
       Registry.register(rooms, "lobby", 2)
       Registry.register(rooms, "hall", 3)
       assert(Registry.entries(rooms, "lobby") == [{Process.id(me), 1}, {Process.id(me), 2}])
-      assert(Enum.sort(Registry.keys(rooms, me)) == ["hall", "lobby"])
+      assert(Registry.keys(rooms, me) == ["lobby", "hall"])
       assert(Registry.values(rooms, "lobby", me) == [1, 2])
       assert(Registry.values(rooms, "attic", me) == [])
     end
@@ -114,6 +114,25 @@ defmodule RegistryModuleTest do
       assert(Process.receive(me, 1000) == {true, "hello"})
       assert(Registry.dispatch(rooms, "sport", fn entries -> Enum.each(entries, fn {_, inbox} -> Process.send(inbox, "goal", 100) end) end) == :ok)
       assert(Process.receive(me, 50) == {false, ""})
+    end
+  end
+
+  describe "order" do
+    test "keys gives a process's keys in the order it first registered under each" do
+      rooms: registry[string, integer] = Registry.start_link([keys: :duplicate], [partitions: 8])
+      me: pid[string] = Process.self(4)
+      names = Enum.map(List.range(1, 40), fn n -> "room" <> Integer.to_string(rem(n * 7, 40)) end)
+      Enum.each(names, fn name -> Registry.register(rooms, name, 0) end)
+      Enum.each(Enum.take(names, 5), fn name -> Registry.register(rooms, name, 1) end)
+      assert(Registry.keys(rooms, me) == names)
+    end
+
+    test "select gives the entries in the order they were registered" do
+      rooms: registry[string, integer] = Registry.start_link([keys: :duplicate], [partitions: 8])
+      names = Enum.map(List.range(1, 40), fn n -> "room" <> Integer.to_string(rem(n * 7, 40)) end)
+      Enum.each(Enum.with_index(names), fn {name, at} -> Registry.register(rooms, name, at) end)
+      chosen = Registry.select(rooms, fn _, _, value -> rem(value, 2) == 0 end)
+      assert(Enum.map(chosen, fn {name, _, value} -> {name, value} end) == Enum.filter(Enum.with_index(names), fn {_, at} -> rem(at, 2) == 0 end))
     end
   end
 

@@ -65,7 +65,7 @@ func init() {
 		"alx> rooms: registry[string, integer] = Registry.start_link([keys: :duplicate])",
 		"alx> Registry.register(rooms, \"lobby\", 1)", "ok({})", "alx> Registry.register(rooms, \"lobby\", 2)", "ok({})",
 		"alx> Registry.lookup(rooms, \"lobby\")", "[1, 2]")
-	doc("Registry.keys", "The keys a process holds.",
+	doc("Registry.keys", "The keys a process holds, in the order it first registered under each.",
 		"alx> rooms: registry[string, integer] = Registry.start_link([keys: :duplicate])",
 		"alx> Registry.register(rooms, \"lobby\", 1)", "ok({})", "alx> me: pid[string] = Process.self(4)",
 		"alx> Registry.keys(rooms, me)", "[\"lobby\"]")
@@ -90,7 +90,7 @@ func init() {
 		"alx> Registry.register(rooms, \"news\", me)", "ok({})",
 		"alx> Registry.dispatch(rooms, \"news\", fn entries -> Enum.each(entries, fn {_, inbox} -> Process.send(inbox, \"hello\", 100) end) end)", ":ok",
 		"alx> Process.receive(me, 1000)", "{true, \"hello\"}")
-	doc("Registry.select", "Every entry whose key, process id and value pass the test, as {key, process id, value}: what Elixir's select does with a match specification.",
+	doc("Registry.select", "Every entry whose key, process id and value pass the test, as {key, process id, value}, in the order the entries were registered: what Elixir's select does with a match specification.",
 		lobby, "alx> Registry.register(rooms, \"lobby\", 1)", "ok({})", "alx> Registry.register(rooms, \"hall\", 2)", "ok({})",
 		"alx> Enum.map(Registry.select(rooms, fn key, _, _ -> key == \"hall\" end), fn {key, _, value} -> {key, value} end)", "[{\"hall\", 2}]")
 	doc("Registry.update_value", "Replaces the value of the calling process's entry under a key with the function's result: ok({new, old}), or error(\"not_registered\").",

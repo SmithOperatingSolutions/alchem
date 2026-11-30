@@ -76,7 +76,7 @@ func (c *checker) contexts(p *ast.Program) error {
 		if f.Type != "void" {
 			continue // already typed by an earlier analysis of this tree
 		}
-		body := lambdaTail(f.Body)
+		body := lambdaTail(f.Body, false)
 		produced := ""
 		inner := *c
 		inner.yield, inner.infer = nil, &produced

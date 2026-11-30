@@ -29,7 +29,7 @@ func endsInEffect(body []ast.Statement) bool {
 	case "output", "assert":
 		return true
 	case "call":
-		return last.Expr != nil && last.Expr.Kind == "call" && voidCall(last.Expr.Name)
+		return last.Expr != nil && last.Expr.Kind == "call" && voidName(last.Expr.Name)
 	}
 	return false
 }

@@ -194,6 +194,27 @@ defmodule TcpModuleTest do
     end
   end
 
+  describe "making an active socket passive" do
+    test "after active: :false nothing more is sent to the owner, and reads are taken at once" do
+      me: pid[TCP.Event] = Process.self(64)
+      Enum.each(List.range(1, 20), fn n ->
+        ok(listener) = TCP.listen("127.0.0.1:0")
+        server = shouting(listener)
+        ok(conn) = TCP.connect(TCP.address(listener), 5000)
+        assert(TCP.setopts(conn, [active: :true]) == ok({}))
+        assert(TCP.setopts(conn, [active: :false]) == ok({}))
+        assert(TCP.recv(conn, 0, 10) == error("timeout"))
+        assert(TCP.send(conn, "m" <> Integer.to_string(n) <> "\n") == ok({}))
+        assert(TCP.recv_line(conn, 5000) == ok("M" <> Integer.to_string(n)))
+        assert(TCP.close(conn))
+        assert(Task.await(server, 15000) == 1)
+        assert(TCP.close(listener))
+      end)
+      {arrived, _} = Process.receive(me, 100)
+      refute(arrived)
+    end
+  end
+
   describe "properties" do
     test "every line sent comes back in capitals, in order" do
       check all lines <- Gen.list_of(Gen.string(:alphanumeric), 0, 8), max_runs: 15 do

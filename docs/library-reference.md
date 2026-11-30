@@ -4005,7 +4005,7 @@ String.slice(string, Range) -> string
 String.slice(string, integer, integer) -> string
 ```
 
-The substring of a length starting at a zero-based position, or at a range of positions, counted in characters; a negative position counts from the end.
+The substring of a length starting at a zero-based position, or at a range of positions, counted in characters; a negative position counts from the end, and one before the start of the string gives "". A negative length fails.
 
 ```elixir
 alx> String.slice("hello world", 6..-1)
@@ -4014,6 +4014,8 @@ alx> String.slice("alchemy", 2, 4)
 "chem"
 alx> String.slice("héllo", 1, 9)
 "éllo"
+alx> String.slice("héllo", -3, 2)
+"ll"
 ```
 
 ### String.split
@@ -10380,7 +10382,7 @@ TCP.setopts(socket, list[tuple[atom,atom]]) -> result[tuple[],string]
 TCP.setopts(socket, list[tuple[atom,integer]]) -> result[tuple[],string]
 ```
 
-Sets socket options. active: :true sends every packet to the controlling process as TCP.Event.data(text), then TCP.Event.closed or TCP.Event.error(reason); active: :once sends one and makes the socket passive again; active: n sends n; active: :false stops. The values are atoms: :true and :false, not the booleans. The controlling process is the one given to controlling_process, or the opener, and its messages must be TCP.Event. packet: :raw (the default) delivers what has arrived, packet: :line a line with its newline, and packet: 1, 2 or 4 a packet with a length header of that many bytes, which TCP.send adds. TCP.recv with length 0 reads one packet.
+Sets socket options. active: :true sends every packet to the controlling process as TCP.Event.data(text), then TCP.Event.closed or TCP.Event.error(reason); active: :once sends one and makes the socket passive again; active: n sends n; active: :false stops, and the sending has stopped when setopts returns: a read is taken at once. The values are atoms: :true and :false, not the booleans. The controlling process is the one given to controlling_process, or the opener, and its messages must be TCP.Event. packet: :raw (the default) delivers what has arrived, packet: :line a line with its newline, and packet: 1, 2 or 4 a packet with a length header of that many bytes, which TCP.send adds. TCP.recv with length 0 reads one packet.
 
 ```elixir
 alx> ok(listener) = TCP.listen("127.0.0.1:0")
@@ -11811,7 +11813,7 @@ true
 Registry.keys(registry[k,v], pid[a]) -> list[k]
 ```
 
-The keys a process holds.
+The keys a process holds, in the order it first registered under each.
 
 Requires: k is a map key type.
 
@@ -11939,7 +11941,7 @@ error("already_registered")
 Registry.select(registry[k,v], fn[k,integer,v,boolean]) -> list[tuple[k,integer,v]]
 ```
 
-Every entry whose key, process id and value pass the test, as {key, process id, value}: what Elixir's select does with a match specification.
+Every entry whose key, process id and value pass the test, as {key, process id, value}, in the order the entries were registered: what Elixir's select does with a match specification.
 
 Requires: k is a map key type.
 
@@ -12776,7 +12778,7 @@ ok(WebSocket.Event.binary("\x01\xff"))
 WebSocket.setopts(websocket, list[tuple[atom,atom]]) -> result[tuple[],string]
 ```
 
-active: :true sends every event to the controlling process as a WebSocket.Event message, active: :once sends one, and active: :false stops. The controlling process is the one given to controlling_process, or the socket's maker, and its messages must be WebSocket.Event.
+active: :true sends every event to the controlling process as a WebSocket.Event message, active: :once sends one, and active: :false stops, the sending having stopped when setopts returns. The controlling process is the one given to controlling_process, or the socket's maker, and its messages must be WebSocket.Event.
 
 ```elixir
 alx> ok(server) = HTTP.serve("127.0.0.1:0", fn request ->

@@ -39,6 +39,7 @@ import signal
 import socket
 import ssl
 import subprocess
+from placing import placed
 import sys
 import tempfile
 import threading
@@ -599,8 +600,7 @@ def bounds(directory,seconds,more=None):
 def build(compiler,source,path):
     built=subprocess.run([str(compiler)],input=source.encode(),capture_output=True,env={'PATH':''},timeout=180)
     assert (built.returncode,built.stderr)==(0,b''),(source[:200],built.returncode,built.stderr)
-    path.unlink(missing_ok=True);path.write_bytes(built.stdout);path.chmod(0o700)
-    return path
+    return placed(path,built.stdout)
 
 
 def pinned(source,path):

@@ -2,6 +2,7 @@ package actor
 
 import (
 	"hash/maphash"
+	"sort"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -488,9 +489,12 @@ func (g *Registry[K, V]) UpdateValue(c *Context, key K, update func(V) V) (V, V,
 	return zero, zero, false
 }
 
-// All lists every living entry, by key and then in registration order.
+// All lists every living entry in the order the entries were registered:
+// the partitions and their maps are walked in no order, so the entries are
+// put in that of their serials.
 func (g *Registry[K, V]) All() []RegistryEntry[K, V] {
 	out := []RegistryEntry[K, V]{}
+	serials := []uint64{}
 	for i := range g.parts {
 		part := &g.parts[i]
 		part.mu.Lock()
@@ -498,17 +502,21 @@ func (g *Registry[K, V]) All() []RegistryEntry[K, V] {
 			for _, entry := range list {
 				if living(entry.owner) {
 					out = append(out, RegistryEntry[K, V]{key, entry.owner.id, entry.value})
+					serials = append(serials, entry.serial)
 				}
 			}
 		}
 		part.mu.Unlock()
 	}
+	sort.Sort(bySerial[RegistryEntry[K, V]]{out, serials})
 	return out
 }
 
-// Keys lists the keys a process holds.
+// Keys lists the keys a process holds, in the order it first registered
+// under each.
 func (g *Registry[K, V]) Keys(owner *Context) []K {
 	out := []K{}
+	serials := []uint64{}
 	for i := range g.parts {
 		part := &g.parts[i]
 		part.mu.Lock()
@@ -516,13 +524,29 @@ func (g *Registry[K, V]) Keys(owner *Context) []K {
 			for _, entry := range list {
 				if entry.owner == owner {
 					out = append(out, key)
+					serials = append(serials, entry.serial)
 					break
 				}
 			}
 		}
 		part.mu.Unlock()
 	}
+	sort.Sort(bySerial[K]{out, serials})
 	return out
+}
+
+// bySerial orders what a registry gathered by the serials of the entries it
+// came from.
+type bySerial[T any] struct {
+	items   []T
+	serials []uint64
+}
+
+func (s bySerial[T]) Len() int           { return len(s.items) }
+func (s bySerial[T]) Less(i, j int) bool { return s.serials[i] < s.serials[j] }
+func (s bySerial[T]) Swap(i, j int) {
+	s.items[i], s.items[j] = s.items[j], s.items[i]
+	s.serials[i], s.serials[j] = s.serials[j], s.serials[i]
 }
 
 // Count is the number of live entries.

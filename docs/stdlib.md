@@ -9,7 +9,7 @@ Functions here report an expected failure with `result` or an absent value with 
 | Function | Result |
 | --- | --- |
 | `String.length(text)` | `integer`: number of Unicode code points |
-| `String.slice(text, start, count)` | `string` of up to `count` code points from zero-based `start`; shorter or empty when the string ends first; negative arguments fail with `slice bounds must be nonnegative` |
+| `String.slice(text, start, count)` | `string` of up to `count` characters from zero-based `start`; shorter or empty when the string ends first; a negative `start` counts from the end, and a negative `count` fails with `slice bounds must be nonnegative` |
 | `String.contains(text, part)`, `String.starts_with(text, prefix)`, `String.ends_with(text, suffix)` | `boolean` |
 | `String.split(text, separator)` | `list[string]`, including empty pieces; an empty separator fails with `separator must not be empty` |
 | `String.join(parts, separator)` | `string` |

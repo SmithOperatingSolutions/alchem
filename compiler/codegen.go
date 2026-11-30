@@ -1721,7 +1721,7 @@ func lfrom[T any](l L[T],k int)L[T]{return L[T]{l.S[:len(l.S)-k],l.H}}
 // Strings are UTF-8; length and slice count grapheme clusters, what a
 // reader takes as characters, not bytes or code points.
 func strLength(s string)int64{return graphemeCount(s)}
-func strSlice(ctx *actor.Context,s string,start,count int64,where string)string{if start<0||count<0{failAt(ctx,where,"slice bounds must be nonnegative")};if simple(s){size:=int64(len(s));if start>=size{return ""};return s[start:min(size,start+count)]};from,to,seen,i:=len(s),len(s),int64(0),0;for i<len(s){if seen==start{from=i};if seen==start+count{to=i;break};i+=graphemeLen(s[i:]);seen++};if seen==start{from=min(from,i)};return s[from:to]}
+func strSlice(ctx *actor.Context,s string,start,count int64,where string)string{if count<0{failAt(ctx,where,"slice bounds must be nonnegative")};if start<0{start+=graphemeCount(s);if start<0{return ""}};if simple(s){size:=int64(len(s));if start>=size{return ""};return s[start:min(size,start+count)]};from,to,seen,i:=len(s),len(s),int64(0),0;for i<len(s){if seen==start{from=i};if seen==start+count{to=i;break};i+=graphemeLen(s[i:]);seen++};if seen==start{from=min(from,i)};return s[from:to]}
 func strSplit(ctx *actor.Context,s,separator string,where string)L[string]{if separator==""{failAt(ctx,where,"separator must not be empty")};return mk(strings.Split(s,separator))}
 func strJoin(parts L[string],separator string)string{return strings.Join(fwd(parts),separator)}
 func intToString(n int64)string{return strconv.FormatInt(n,10)}

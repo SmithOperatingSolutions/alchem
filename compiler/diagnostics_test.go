@@ -31,7 +31,6 @@ func TestRuntimeSourceDiagnostics(t *testing.T) {
 		{"negative drop", "  value = List.drop([1],0-1)", "List.drop", "count must be nonnegative"},
 		{"oversized range", "  value = List.range(0,1000000)", "List.range", "range exceeds 1000000 elements"},
 		{"extreme range", "  value = List.range(-9223372036854775808,9223372036854775807)", "List.range", "range exceeds 1000000 elements"},
-		{"negative slice start", "  value = String.slice(\"abc\",0-1,1)", "String.slice", "slice bounds must be nonnegative"},
 		{"negative slice count", "  value = String.slice(\"abc\",0,0-1)", "String.slice", "slice bounds must be nonnegative"},
 		{"empty separator", "  value = String.split(\"abc\",\"\")", "String.split", "separator must not be empty"},
 		{"nested pattern", "  [[],[x]]: list[list[integer]] = [[],[]]", "[[],[x]]", "pattern match failed"},

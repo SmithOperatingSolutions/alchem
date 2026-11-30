@@ -208,7 +208,7 @@ These operations never mutate their arguments and compose with pipes. `List` joi
 | `Time.monotonic()` | Microseconds since the program started, from a clock that never goes backwards; use it to measure intervals |
 | `Time.now()` | Milliseconds since the Unix epoch from the system clock; use it to report when something happened |
 
-`String.slice` fails with `slice bounds must be nonnegative` for a negative start or count, and `String.split` fails with `separator must not be empty`; both carry the call's source location. `Integer`, `String` and `Time` are reserved module names. There is no implicit conversion: `"n=" <> 1` is a compile error.
+`String.slice` fails with `slice bounds must be nonnegative` for a negative count (a negative start counts from the end), and `String.split` fails with `separator must not be empty`; both carry the call's source location. `Integer`, `String` and `Time` are reserved module names. There is no implicit conversion: `"n=" <> 1` is a compile error.
 
 ## Program input
 
