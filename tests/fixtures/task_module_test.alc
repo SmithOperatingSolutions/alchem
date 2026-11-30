@@ -1,0 +1,94 @@
+defmodule TaskModuleTest do
+  @moduletag area: "Task"
+
+  describe "one task" do
+    test "async runs a function in its own process, and await gives its result" do
+      task = Task.async(fn -> 6 * 7 end)
+      assert(Task.await(task) == 42)
+      assert(Task.await(Task.async(fn -> "done" end), 1000) == "done")
+    end
+
+    test "start and start_link run a function whose result can still be awaited" do
+      assert(Task.await(Task.start(fn -> 5 end)) == 5)
+      assert(Task.await(Task.start_link(fn -> 8 end), 1000) == 8)
+    end
+
+    test "a task runs beside its caller, which goes on meanwhile" do
+      seen = Agent.start(fn -> "nothing yet" end)
+      task = Task.async(fn ->
+        Agent.get(seen, fn held -> held end)
+      end)
+      Agent.update(seen, fn _ -> "the caller went on" end)
+      assert(Task.await(task) in ["nothing yet", "the caller went on"])
+      assert(Agent.stop(seen))
+    end
+
+    test "yield gives the result of a finished task, and none for one still running" do
+      assert(Task.yield(Task.async(fn -> 42 end), 1000) == some(ok(42)))
+      slow = Task.async(fn -> Process.sleep(60000) end)
+      assert(Task.yield(slow, 1) == none)
+      assert(Task.shutdown(slow))
+    end
+
+    test "yield gives the reason of a task that failed" do
+      failed = Task.start(fn -> String.to_integer("x") end)
+      reason = case Task.yield(failed, 5000) do
+        some(error(why)) -> why
+        some(ok(_)) -> "finished"
+        none -> "still running"
+      end
+      assert(String.contains?(reason, "is not an integer"))
+    end
+
+    test "shutdown stops a task nobody waits for" do
+      task = Task.async(fn -> Process.sleep(60000) end)
+      assert(Task.shutdown(task))
+    end
+  end
+
+  describe "many tasks" do
+    test "await_many gives every result in the order of the tasks" do
+      assert(Task.await_many([Task.async(fn -> 1 end), Task.async(fn -> 2 end)]) == [1, 2])
+      slow_first = [Task.async(fn ->
+        Process.sleep(20)
+        "slow"
+      end), Task.async(fn -> "fast" end)]
+      assert(Task.await_many(slow_first, 5000) == ["slow", "fast"])
+    end
+
+    test "async_stream runs a function over each element and gives results in input order" do
+      assert((Task.async_stream([1, 2, 3], fn n -> n * n end) |> Enum.to_list()) == [1, 4, 9])
+      assert((Task.async_stream(1..4, fn n -> n + 1 end, 2) |> Enum.sum()) == 14)
+      nothing: list[integer] = []
+      assert(Enum.to_list(Task.async_stream(nothing, fn n -> n end)) == [])
+    end
+
+    test "async_stream keeps input order when later elements finish first" do
+      waits = Task.async_stream([30, 1, 10], fn wait ->
+        Process.sleep(wait)
+        wait
+      end, 3)
+      assert(Enum.to_list(waits) == [30, 1, 10])
+    end
+  end
+
+  describe "properties" do
+    test "tasks give what their functions give, each to its own await" do
+      check all values <- Gen.list_of(Gen.integer(-100, 100), 0, 8), max_runs: 30 do
+        tasks = Enum.map(values, fn value -> Task.async(fn -> value * 2 end) end)
+        assert(Task.await_many(tasks) == Enum.map(values, fn value -> value * 2 end))
+        again = Enum.map(values, fn value -> Task.start(fn -> value + 1 end) end)
+        assert(Enum.map(again, fn task -> Task.await(task) end) == Enum.map(values, fn value -> value + 1 end))
+        yielded = Enum.map(values, fn value -> Task.yield(Task.async(fn -> value end), 5000) end)
+        assert(yielded == Enum.map(values, fn value -> some(ok(value)) end))
+      end
+    end
+
+    test "async_stream is map, whatever the number of tasks at a time" do
+      check all values <- Gen.list_of(Gen.integer(-100, 100), 0, 12), limit <- Gen.integer(1, 5), max_runs: 30 do
+        assert(Enum.to_list(Task.async_stream(values, fn value -> value * value end, limit)) == Enum.map(values, fn value -> value * value end))
+        assert(Enum.to_list(Task.async_stream(values, fn value -> Integer.to_string(value) end)) == Enum.map(values, fn value -> Integer.to_string(value) end))
+      end
+    end
+  end
+end

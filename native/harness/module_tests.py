@@ -22,9 +22,9 @@ import sys
 ROOT = Path(__file__).resolve().parents[1]
 REPOSITORY = ROOT.parent
 # The modules that have no test file of their own yet.
-WITHOUT = ['Agent', 'DiskStore', 'DynamicSupervisor', 'File', 'HTTP', 'Logger',
+WITHOUT = ['DiskStore', 'DynamicSupervisor', 'File', 'HTTP', 'Logger',
            'Node', 'Port', 'Process', 'Registry', 'Server', 'Supervisor',
-           'TCP', 'Task', 'Task.Supervisor', 'UDP', 'WebSocket']
+           'TCP', 'Task.Supervisor', 'UDP', 'WebSocket']
 
 # The functions a test file cannot call, each with the gate whose programs
 # call it: one reads the standard input of the test run itself, and
