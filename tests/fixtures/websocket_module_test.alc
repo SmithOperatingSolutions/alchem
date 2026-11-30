@@ -196,11 +196,8 @@ defmodule WebsocketModuleTest do
       assert(Process.receive(me, 5000) == {true, WebSocket.Event.text("ONE")})
       assert(Process.receive(me, 5000) == {true, WebSocket.Event.binary("two")})
       assert(WebSocket.setopts(ws, [active: :false]) == ok({}))
-      # The socket is passive once the sending under way has stopped.
-      assert(Enum.any?(List.range(1, 500), fn _ ->
-        Process.sleep(10)
-        WebSocket.recv(ws, 10) == error("timeout")
-      end))
+      # The socket is passive when setopts returns: a read is taken at once.
+      assert(WebSocket.recv(ws, 10) == error("timeout"))
       assert(WebSocket.send(ws, "three") == ok({}))
       assert(WebSocket.recv(ws, 5000) == ok(WebSocket.Event.text("THREE")))
       assert(WebSocket.close(ws))
@@ -226,6 +223,24 @@ defmodule WebsocketModuleTest do
       assert(Agent.get(heard, fn text -> text end) == "FOR THE KEEPER")
       assert(HTTP.stop(server))
       assert(Agent.stop(heard))
+    end
+  end
+
+  describe "making an active socket passive" do
+    test "after active: :false nothing more is sent to the owner, and reads are taken at once" do
+      server = echoing()
+      me: pid[WebSocket.Event] = Process.self(64)
+      Enum.each(List.range(1, 20), fn n ->
+        ok(ws) = WebSocket.connect("ws://" <> HTTP.address(server) <> "/echo", 5000)
+        assert(WebSocket.setopts(ws, [active: :true]) == ok({}))
+        assert(WebSocket.setopts(ws, [active: :false]) == ok({}))
+        assert(WebSocket.send(ws, "m" <> Integer.to_string(n)) == ok({}))
+        assert(WebSocket.recv(ws, 5000) == ok(WebSocket.Event.text("M" <> Integer.to_string(n))))
+        assert(WebSocket.close(ws))
+      end)
+      {arrived, _} = Process.receive(me, 100)
+      refute(arrived)
+      assert(HTTP.stop(server))
     end
   end
 
