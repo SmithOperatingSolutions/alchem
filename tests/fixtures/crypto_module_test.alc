@@ -1,0 +1,119 @@
+defmodule CryptoModuleTest do
+  @moduletag area: "Crypto"
+
+  def hex(bytes: string): string do
+    Base.encode16(bytes, [case: :lower])
+  end
+
+  describe "digests" do
+    test "hash gives the digest of each algorithm, as raw bytes" do
+      assert(hex(Crypto.hash(:md5, "")) == "d41d8cd98f00b204e9800998ecf8427e")
+      assert(hex(Crypto.hash(:sha1, "abc")) == "a9993e364706816aba3e25717850c26c9cd0d89d")
+      assert(hex(Crypto.hash(:sha224, "abc")) == "23097d223405d8228642a477bda255b32aadbce4bda0b3f7e36c9da7")
+      assert(hex(Crypto.hash(:sha256, "abc")) == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")
+      assert(byte_size(Crypto.hash(:sha384, "abc")) == 48)
+      assert(byte_size(Crypto.hash(:sha512, "abc")) == 64)
+    end
+
+    test "hmac signs data under a key" do
+      assert(hex(Crypto.hmac(:sha256, "Jefe", "what do ya want for nothing?")) == "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843")
+      assert(hex(Crypto.hmac(:sha1, "", "")) == "fbdb1d1b18aa6c08324b7d64b71fb76370690e1d")
+    end
+
+    test "an algorithm that is none of the six is refused by name" do
+      assert_raise("Crypto.hash: the algorithms are :md5, :sha1, :sha224, :sha256, :sha384 and :sha512, not :sha3", fn -> Crypto.hash(:sha3, "abc") end)
+      assert_raise("Crypto.hmac: the algorithms are :md5, :sha1, :sha224, :sha256, :sha384 and :sha512, not :other", fn -> Crypto.hmac(:other, "k", "d") end)
+      assert_raise("Crypto.pbkdf2: the algorithms are :md5, :sha1, :sha224, :sha256, :sha384 and :sha512, not :other", fn -> Crypto.pbkdf2(:other, "p", "s", 1, 8) end)
+    end
+
+    test "crc32 is the checksum zip and PNG use" do
+      assert(Crypto.crc32("123456789") == 3421780262)
+      assert(Crypto.crc32("a") == 3904355907)
+      assert(Crypto.crc32("") == 0)
+    end
+  end
+
+  describe "keys and passwords" do
+    test "pbkdf2 derives a key of the length asked for" do
+      assert(hex(Crypto.pbkdf2(:sha256, "password", "salt", 4096, 32)) == "c5e478d59288c841aa530db6845c4c8d962893a001ce4e11a4963873aa98134a")
+      assert(hex(Crypto.pbkdf2(:sha1, "password", "salt", 1, 20)) == "0c60c80f961f0e71f3a9b524af6012062fe037a6")
+    end
+
+    test "pbkdf2 refuses no iterations and no bytes" do
+      assert_raise("Crypto.pbkdf2 takes from 1 to 100000000 iterations", fn -> Crypto.pbkdf2(:sha256, "p", "s", 0, 32) end)
+      assert_raise("Crypto.pbkdf2 gives a key of 1 to 1024 bytes", fn -> Crypto.pbkdf2(:sha256, "p", "s", 1, 0) end)
+    end
+
+    test "hash_password writes the salt and the count with the key, differently each time" do
+      stored = Crypto.hash_password("correct horse", [iterations: 1000])
+      assert(String.starts_with?(stored, "$pbkdf2-sha256$i=1000$"))
+      assert(stored != Crypto.hash_password("correct horse", [iterations: 1000]))
+      assert(length(String.split(stored, "$")) == 5)
+    end
+
+    test "hash_password refuses no iterations and any other option" do
+      assert_raise("Crypto.hash_password takes from 1 to 100000000 iterations", fn -> Crypto.hash_password("x", [iterations: 0]) end)
+      assert_raise("Crypto.hash_password takes iterations:, not other:", fn -> Crypto.hash_password("x", [other: 1]) end)
+    end
+
+    test "verify_password takes the password a stored value was made from, and no other" do
+      stored = Crypto.hash_password("correct horse", [iterations: 1000])
+      assert(Crypto.verify_password("correct horse", stored))
+      refute(Crypto.verify_password("wrong", stored))
+      refute(Crypto.verify_password("correct horse", "not a stored password"))
+      refute(Crypto.verify_password("x", "$pbkdf2-sha256$i=1000$bad$bad"))
+    end
+
+    test "secure_compare says whether two strings are equal" do
+      assert(Crypto.secure_compare("token", "token"))
+      refute(Crypto.secure_compare("token", "tokem"))
+      refute(Crypto.secure_compare("a", "ab"))
+      assert(Crypto.secure_compare("", ""))
+    end
+
+    test "strong_rand_bytes gives that many bytes, different each time" do
+      assert(byte_size(Crypto.strong_rand_bytes(16)) == 16)
+      assert(Crypto.strong_rand_bytes(16) != Crypto.strong_rand_bytes(16))
+      assert(Crypto.strong_rand_bytes(0) == "")
+      assert_raise("Crypto.strong_rand_bytes takes a count from 0 to 1048576", fn -> Crypto.strong_rand_bytes(-1) end)
+    end
+  end
+
+  describe "properties" do
+    test "a digest has its algorithm's length and is the same each time" do
+      check all text <- Gen.string(:printable) do
+        assert(Enum.map([:md5, :sha1, :sha224, :sha256, :sha384, :sha512], fn name -> byte_size(Crypto.hash(name, text)) end) == [16, 20, 28, 32, 48, 64])
+        assert(Crypto.hash(:sha256, text) == Crypto.hash(:sha256, text))
+        assert(Crypto.hash(:sha256, text) != Crypto.hash(:sha256, text <> "x"))
+        assert(byte_size(Crypto.hmac(:sha256, "key", text)) == 32)
+        assert(Crypto.hmac(:sha256, "key", text) != Crypto.hmac(:sha256, "other", text))
+        assert(Crypto.crc32(text) >= 0 and Crypto.crc32(text) <= 4294967295)
+      end
+    end
+
+    test "secure_compare is equality" do
+      check all left <- Gen.string(:lower), right <- Gen.string(:lower) do
+        assert(Crypto.secure_compare(left, right) == (left == right))
+        assert(Crypto.secure_compare(left, left))
+        assert(Crypto.secure_compare(Crypto.hmac(:sha1, left, right), Crypto.hmac(:sha1, left, right)))
+      end
+    end
+
+    test "a derived key has the length asked for, and a longer one starts with the shorter" do
+      check all password <- Gen.string(:alphanumeric), size <- Gen.integer(1, 40) do
+        key = Crypto.pbkdf2(:sha256, password, "salt", 2, size)
+        assert(byte_size(key) == size)
+        assert(String.starts_with?(Crypto.pbkdf2(:sha256, password, "salt", 2, size + 5), key))
+        assert(byte_size(Crypto.strong_rand_bytes(size)) == size)
+      end
+    end
+
+    test "a stored password verifies its own password only" do
+      check all password <- Gen.string(:alphanumeric), max_runs: 10 do
+        stored = Crypto.hash_password(password, [iterations: 2])
+        assert(Crypto.verify_password(password, stored))
+        refute(Crypto.verify_password(password <> "x", stored))
+      end
+    end
+  end
+end
