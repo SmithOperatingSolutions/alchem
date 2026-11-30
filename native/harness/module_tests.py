@@ -21,7 +21,7 @@ REPOSITORY = ROOT.parent
 # The modules that have no test file of their own yet.
 WITHOUT = ['Agent', 'Crypto', 'DiskStore', 'DynamicSupervisor', 'File', 'Gen', 'HTTP', 'IO',
            'JSON', 'Logger', 'Markup', 'Node', 'OptionParser', 'Path', 'Port', 'Process',
-           'Registry', 'Server', 'Stream', 'Supervisor', 'System', 'TCP', 'Task',
+           'Registry', 'Server', 'Supervisor', 'System', 'TCP', 'Task',
            'Task.Supervisor', 'UDP', 'WebSocket']
 
 
