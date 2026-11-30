@@ -1,0 +1,211 @@
+defmodule DiskstoreModuleTest do
+  @moduletag area: "DiskStore"
+
+  # A path of a store of this file's own, with no file there.
+  def fresh(name: string): string do
+    path = Path.join(System.tmp_dir!(), "diskstore_module_test_" <> name <> "_" <> Base.encode16(Crypto.strong_rand_bytes(6)))
+    File.rm(path)
+    path
+  end
+
+  describe "one key" do
+    test "put stores a value under a key, replacing what it held, and get reads it" do
+      path = fresh("put")
+      ok(store) = DiskStore.open(path)
+      assert(DiskStore.get(store, "user:1") == none)
+      assert(DiskStore.put(store, "user:1", "al") == ok({}))
+      assert(DiskStore.get(store, "user:1") == some("al"))
+      assert(DiskStore.put(store, "user:1", "bo") == ok({}))
+      assert(DiskStore.get(store, "user:1") == some("bo"))
+      assert(DiskStore.size(store) == 1)
+      assert(DiskStore.close(store))
+      File.rm(path)
+    end
+
+    test "has_key? says whether a key holds a value, an empty one too" do
+      path = fresh("has")
+      ok(store) = DiskStore.open(path)
+      assert(DiskStore.put(store, "k", "") == ok({}))
+      assert(DiskStore.has_key?(store, "k"))
+      refute(DiskStore.has_key?(store, "other"))
+      assert(DiskStore.get(store, "k") == some(""))
+      assert(DiskStore.close(store))
+      File.rm(path)
+    end
+
+    test "delete removes a key, and leaves one that holds nothing as it is" do
+      path = fresh("delete")
+      ok(store) = DiskStore.open(path)
+      DiskStore.put(store, "k", "v")
+      assert(DiskStore.delete(store, "k") == ok({}))
+      assert(DiskStore.get(store, "k") == none)
+      assert(DiskStore.delete(store, "k") == ok({}))
+      assert(DiskStore.size(store) == 0)
+      assert(DiskStore.close(store))
+      File.rm(path)
+    end
+
+    test "update changes a key by a function of what it holds, and gives what the function gave" do
+      path = fresh("update")
+      ok(store) = DiskStore.open(path)
+      count = fn(held: option[string]): option[string] do
+        case held do
+          some(n) -> some(Integer.to_string(String.to_integer(n) + 1))
+          none -> some("1")
+        end
+      end
+      assert(DiskStore.update(store, "visits", count) == ok(some("1")))
+      assert(DiskStore.update(store, "visits", count) == ok(some("2")))
+      assert(DiskStore.get(store, "visits") == some("2"))
+      gone: option[string] = none
+      assert(DiskStore.update(store, "visits", fn(_: option[string]): option[string] do gone end) == ok(gone))
+      refute(DiskStore.has_key?(store, "visits"))
+      assert(DiskStore.close(store))
+      File.rm(path)
+    end
+  end
+
+  describe "many keys" do
+    test "commit stores pairs and removes keys as one change" do
+      path = fresh("commit")
+      ok(store) = DiskStore.open(path)
+      DiskStore.put(store, "cart:7", "pen")
+      assert(DiskStore.commit(store, [{"order:1", "pen"}, {"stock:pen", "4"}], ["cart:7"]) == ok({}))
+      assert(DiskStore.keys(store) == ["order:1", "stock:pen"])
+      assert(DiskStore.commit(store, [], []) == ok({}))
+      assert(DiskStore.size(store) == 2)
+      assert(DiskStore.close(store))
+      File.rm(path)
+    end
+
+    test "keys gives every key in order, and size counts them" do
+      path = fresh("keys")
+      ok(store) = DiskStore.open(path)
+      assert(DiskStore.keys(store) == [])
+      DiskStore.commit(store, [{"b", "2"}, {"a", "1"}, {"B", "3"}], [])
+      assert(DiskStore.keys(store) == ["B", "a", "b"])
+      assert(DiskStore.size(store) == 3)
+      assert(DiskStore.close(store))
+      File.rm(path)
+    end
+
+    test "prefix gives the pairs whose keys begin with a text, and range those between two keys" do
+      path = fresh("prefix")
+      ok(store) = DiskStore.open(path)
+      DiskStore.commit(store, [{"user:1", "al"}, {"user:2", "bo"}, {"visit:1", "x"}], [])
+      assert(DiskStore.prefix(store, "user:") == [{"user:1", "al"}, {"user:2", "bo"}])
+      assert(DiskStore.prefix(store, "") == [{"user:1", "al"}, {"user:2", "bo"}, {"visit:1", "x"}])
+      assert(DiskStore.prefix(store, "zebra") == [])
+      assert(DiskStore.range(store, "user:1", "visit:1") == [{"user:1", "al"}, {"user:2", "bo"}])
+      assert(DiskStore.range(store, "user:2", "user:2") == [])
+      assert(DiskStore.range(store, "a", "z") == [{"user:1", "al"}, {"user:2", "bo"}, {"visit:1", "x"}])
+      assert(DiskStore.close(store))
+      File.rm(path)
+    end
+  end
+
+  describe "the file" do
+    test "what a store held is there when its file is opened again" do
+      path = fresh("again")
+      ok(store) = DiskStore.open(path)
+      assert(DiskStore.put(store, "greeting", "hello") == ok({}))
+      DiskStore.put(store, "gone", "x")
+      DiskStore.delete(store, "gone")
+      assert(DiskStore.close(store))
+      ok(again) = DiskStore.open(path)
+      assert(DiskStore.get(again, "greeting") == some("hello"))
+      assert(DiskStore.keys(again) == ["greeting"])
+      assert(DiskStore.close(again))
+      File.rm(path)
+    end
+
+    test "close closes a store once, and a closed store refuses writes" do
+      path = fresh("close")
+      ok(store) = DiskStore.open(path)
+      assert(DiskStore.close(store))
+      refute(DiskStore.close(store))
+      assert(DiskStore.put(store, "k", "v") == error("closed"))
+      assert(DiskStore.delete(store, "k") == error("closed"))
+      assert(DiskStore.commit(store, [{"k", "v"}], []) == error("closed"))
+      File.rm(path)
+    end
+
+    test "compact writes the file afresh with what the store holds now" do
+      path = fresh("compact")
+      ok(store) = DiskStore.open(path)
+      Enum.each(List.range(1, 20), fn n -> DiskStore.put(store, "k", String.duplicate("old", n)) end)
+      DiskStore.put(store, "k", "new")
+      ok(before) = File.stat(path)
+      assert(DiskStore.compact(store) == ok({}))
+      ok(after_it) = File.stat(path)
+      assert(after_it.size < before.size)
+      assert(DiskStore.get(store, "k") == some("new"))
+      assert(DiskStore.close(store))
+      ok(again) = DiskStore.open(path)
+      assert(DiskStore.get(again, "k") == some("new"))
+      assert(DiskStore.close(again))
+      File.rm(path)
+    end
+
+    test "open gives an error for a file that is something else" do
+      path = fresh("other")
+      File.write!(path, "this is no store\n")
+      answer = case DiskStore.open(path) do
+        ok(_) -> "opened"
+        error(_) -> "refused"
+      end
+      assert(answer == "refused")
+      File.rm(path)
+    end
+  end
+
+  describe "properties" do
+    test "a store holds what a map of the same writes holds, before and after it is opened again" do
+      check all writes <- Gen.list_of(Gen.tuple(Gen.integer(0, 5), Gen.string(:alphanumeric), Gen.boolean()), 0, 12), max_runs: 15 do
+        path = fresh("property")
+        ok(store) = DiskStore.open(path)
+        start: map[string, string] = %{}
+        wanted = Enum.reduce(writes, start, fn {number, value, remove}, held ->
+          key = "key:" <> Integer.to_string(number)
+          if remove do
+            DiskStore.delete(store, key)
+            Map.delete(held, key)
+          else
+            DiskStore.put(store, key, value)
+            Map.put(held, key, value)
+          end
+        end)
+        assert(DiskStore.keys(store) == Map.keys(wanted))
+        assert(DiskStore.size(store) == map_size(wanted))
+        assert(DiskStore.prefix(store, "key:") == Map.entries(wanted))
+        assert(DiskStore.range(store, "key:0", "key:3") == Enum.filter(Map.entries(wanted), fn {key, _} -> key < "key:3" end))
+        assert(Enum.all?(List.range(0, 5), fn number ->
+          key = "key:" <> Integer.to_string(number)
+          DiskStore.get(store, key) == Map.get(wanted, key) and DiskStore.has_key?(store, key) == Map.has_key?(wanted, key)
+        end))
+        assert(DiskStore.compact(store) == ok({}))
+        assert(DiskStore.prefix(store, "") == Map.entries(wanted))
+        assert(DiskStore.close(store))
+        ok(again) = DiskStore.open(path)
+        assert(DiskStore.prefix(again, "") == Map.entries(wanted))
+        assert(DiskStore.close(again))
+        File.rm(path)
+      end
+    end
+
+    test "a commit is its puts and its deletes at once" do
+      check all pairs <- Gen.list_of(Gen.tuple(Gen.integer(0, 5), Gen.string(:lower)), 0, 6), removed <- Gen.list_of(Gen.integer(6, 9), 0, 4), max_runs: 15 do
+        path = fresh("commit_property")
+        ok(store) = DiskStore.open(path)
+        Enum.each(List.range(6, 9), fn number -> DiskStore.put(store, "key:" <> Integer.to_string(number), "old") end)
+        assert(DiskStore.commit(store, Enum.map(pairs, fn {number, value} -> {"key:" <> Integer.to_string(number), value} end), Enum.map(removed, fn number -> "key:" <> Integer.to_string(number) end)) == ok({}))
+        last = Map.new(pairs, fn {number, value} -> {"key:" <> Integer.to_string(number), value} end)
+        kept = Enum.reject(List.range(6, 9), fn number -> number in removed end)
+        assert(DiskStore.keys(store) == Map.keys(last) ++ Enum.map(kept, fn number -> "key:" <> Integer.to_string(number) end))
+        assert(Enum.all?(Map.entries(last), fn {key, value} -> DiskStore.get(store, key) == some(value) end))
+        assert(DiskStore.close(store))
+        File.rm(path)
+      end
+    end
+  end
+end
