@@ -1,0 +1,103 @@
+defmodule IoModuleTest do
+  @moduletag area: "IO"
+
+  def scratch(name: string): string do
+    Path.join(System.tmp_dir!(), "io_module_test_" <> name)
+  end
+
+  def holding(name: string, text: string): string do
+    path = scratch(name)
+    File.write!(path, text)
+    path
+  end
+
+  describe "writing" do
+    test "puts writes a line and write writes text as it is" do
+      assert(capture_io(fn -> IO.puts("hello") end) == "hello\n")
+      assert(capture_io(fn -> IO.puts("total: #{1 + 2}") end) == "total: 3\n")
+      assert(capture_io(fn -> IO.write("no newline") end) == "no newline")
+      assert(capture_io(fn -> IO.puts("") end) == "\n")
+    end
+
+    test "puts takes a device, :stdio or :stderr, and no other atom" do
+      assert(capture_io(fn -> IO.puts(:stdio, "out") end) == "out\n")
+      assert(capture_io(fn -> IO.puts(:stderr, "") end) == "")
+      assert_raise("IO.puts writes", fn -> IO.puts(:other, "x") end)
+    end
+
+    test "warn writes to standard error, not to standard output" do
+      assert(capture_io(fn -> IO.warn("") end) == "")
+    end
+
+    test "inspect writes a value in source form and gives it back" do
+      printed = capture_io(fn ->
+        assert(([1, 2] |> IO.inspect() |> length()) == 2)
+        assert(IO.inspect(%{1 => [some("a")]}) == %{1 => [some("a")]})
+      end)
+      assert(printed == "[1, 2]\n%{1 => [some(\"a\")]}\n")
+    end
+
+    test "puts and write to a file give ok, and the file holds what was written" do
+      path = scratch("write.txt")
+      ok(file) = File.open(path, [:write])
+      assert(IO.write(file, "bytes") == ok({}))
+      assert(IO.puts(file, " and a line") == ok({}))
+      assert(File.close(file))
+      assert(File.read(path) == ok("bytes and a line\n"))
+      File.rm(path)
+    end
+  end
+
+  describe "reading a file" do
+    test "read gives a line with its newline, a count of characters or the rest" do
+      path = holding("read.txt", "one\ntwo\n")
+      assert(File.open(path, [:read], fn file -> {IO.read(file, :line), IO.read(file, 2), IO.read(file, :eof)} end) == ok({some("one\n"), some("tw"), some("o\n")}))
+      File.rm(path)
+    end
+
+    test "read gives none at the end" do
+      path = holding("end.txt", "x")
+      assert(File.open(path, [:read], fn file -> {IO.read(file, :line), IO.read(file, :line), IO.read(file, 1)} end) == ok({some("x"), none, none}))
+      File.rm(path)
+    end
+
+    test "read counts characters and binread bytes" do
+      path = holding("bytes.txt", "héllo")
+      assert(File.open(path, [:read], fn file -> IO.read(file, 2) end) == ok(some("hé")))
+      assert(File.open(path, [:read], fn file -> {IO.binread(file, 1), IO.binread(file, 2), IO.binread(file, 9), IO.binread(file, 1)} end) == ok({some("h"), some("é"), some("llo"), none}))
+      File.rm(path)
+    end
+
+    test "read from standard input refuses anything but :line, :eof or a count" do
+      assert_raise("IO.read takes :line, :eof or a number of characters", fn -> IO.read(:other) end)
+    end
+  end
+
+  describe "properties" do
+    test "what is written is what is captured" do
+      check all lines <- Gen.list_of(Gen.string(:printable)) do
+        printed = capture_io(fn -> Enum.each(lines, fn line -> IO.puts(line) end) end)
+        assert(printed == Enum.join(Enum.map(lines, fn line -> line <> "\n" end)))
+        assert(capture_io(fn -> Enum.each(lines, fn line -> IO.write(line) end) end) == Enum.join(lines))
+        assert(capture_io(fn -> IO.inspect(length(lines)) end) == Integer.to_string(length(lines)) <> "\n")
+      end
+    end
+
+    test "a file written line by line is read back line by line, and whole" do
+      check all lines <- Gen.list_of(Gen.string(:alphanumeric), 0, 6), max_runs: 25 do
+        path = scratch("property.txt")
+        ok(file) = File.open(path, [:write])
+        Enum.each(lines, fn line -> IO.puts(file, line) end)
+        File.close(file)
+        text = Enum.join(Enum.map(lines, fn line -> line <> "\n" end))
+        read = File.open(path, [:read], fn from -> Enum.map(lines, fn _ -> IO.read(from, :line) end) end)
+        assert(read == ok(Enum.map(lines, fn line -> some(line <> "\n") end)))
+        whole = File.open(path, [:read], fn from -> IO.read(from, :eof) end)
+        assert(whole == ok(if text == "" do none else some(text) end))
+        bytes = File.open(path, [:read], fn from -> IO.binread(from, byte_size(text) + 1) end)
+        assert(bytes == ok(if text == "" do none else some(text) end))
+        File.rm(path)
+      end
+    end
+  end
+end

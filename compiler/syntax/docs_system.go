@@ -129,7 +129,7 @@ func init() {
 	doc("IO.write", "Writes a string to standard output without a newline.", "alx> IO.write(\"no newline\")")
 
 	doc("System.argv", "The command-line arguments after the program name.", "alx> length(System.argv()) >= 0", "true")
-	doc("System.cmd", "Runs a program with arguments and returns its combined output with its exit status.", "alx> System.cmd(\"echo\", [\"hello\"])", "{\"hello\\n\", 0}")
+	doc("System.cmd", "Runs a program with arguments and returns what it wrote to standard output with its exit status. The options are cd: for its directory, env: for a variable as NAME=value, and stderr_to_stdout: \"true\" to have what it wrote to standard error too.", "alx> System.cmd(\"echo\", [\"hello\"])", "{\"hello\\n\", 0}")
 	doc("System.cwd!", "The working directory.", "alx> System.cwd!() == File.cwd!()", "true")
 	doc("System.env", "The value of an environment variable. Same as System.get_env.", "alx> System.env(\"ALCHEM_NO_SUCH_VARIABLE\")", "none")
 	doc("System.find_executable", "The full path of a program on PATH.", "alx> System.find_executable(\"alchem-no-such-program\")", "none")

@@ -11,6 +11,9 @@ Here: every function the reference documents for a module that has such a
 file is called in it, by its full name. A module without a file yet is
 named in WITHOUT, which only gets shorter: a module there that has a file,
 or one that is nowhere, fails.
+
+A function no test file can call is named in ELSEWHERE with the gate whose
+programs call it, which is checked.
 """
 from pathlib import Path
 import re
@@ -19,9 +22,15 @@ import sys
 ROOT = Path(__file__).resolve().parents[1]
 REPOSITORY = ROOT.parent
 # The modules that have no test file of their own yet.
-WITHOUT = ['Agent', 'DiskStore', 'DynamicSupervisor', 'File', 'HTTP', 'IO', 'Logger',
+WITHOUT = ['Agent', 'DiskStore', 'DynamicSupervisor', 'File', 'HTTP', 'Logger',
            'Node', 'Port', 'Process', 'Registry', 'Server', 'Supervisor',
-           'System', 'TCP', 'Task', 'Task.Supervisor', 'UDP', 'WebSocket']
+           'TCP', 'Task', 'Task.Supervisor', 'UDP', 'WebSocket']
+
+# The functions a test file cannot call, each with the gate whose programs
+# call it: one reads the standard input of the test run itself, and
+# System.stop ends it.
+ELSEWHERE = {'IO.gets': 'system', 'IO.read_line': 'io_input', 'IO.read_all': 'io_input', 'IO.stream': 'system',
+             'System.stop': 'processes'}
 
 
 def documented():
@@ -39,6 +48,7 @@ def test_file(module):
 
 def verify(compiler=None):
     modules = documented()
+    assert all(name.rsplit('.', 1)[1] in modules.get(name.rsplit('.', 1)[0], ()) for name in ELSEWHERE), ELSEWHERE
     stale = [module for module in WITHOUT if module not in modules or test_file(module).exists()]
     assert not stale, ('named in WITHOUT, but they have a test file or are no module', stale)
     lacking = [module for module in modules if module not in WITHOUT and not test_file(module).exists()]
@@ -48,9 +58,15 @@ def verify(compiler=None):
         if module in WITHOUT:
             continue
         text = test_file(module).read_text()
-        uncalled = sorted(function for function in modules[module] if not re.search(r'(?<![\w.])' + re.escape(f'{module}.{function}') + r'\(', text))
+        called = lambda function, where: re.search(r'(?<![\w.])' + re.escape(f'{module}.{function}') + r'\(', where)
+        uncalled = sorted(function for function in modules[module] if f'{module}.{function}' not in ELSEWHERE and not called(function, text))
         assert not uncalled, (test_file(module).name, 'calls none of', uncalled)
-        covered += len(modules[module])
+        for function in modules[module]:
+            gate = ELSEWHERE.get(f'{module}.{function}')
+            if gate:
+                assert not called(function, text), (f'{module}.{function}', 'is called in its test file, and named in ELSEWHERE')
+                assert called(function, (ROOT / 'harness' / f'{gate}.py').read_text()), (f'{module}.{function}', 'is not called in harness', gate)
+        covered += sum(f'{module}.{function}' not in ELSEWHERE for function in modules[module])
     total = sum(map(len, modules.values()))
     print(f'module_tests: {len(modules) - len(WITHOUT)} of {len(modules)} modules have a test file that calls every function of theirs ({covered} of {total} functions)')
 

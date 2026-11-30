@@ -7275,7 +7275,7 @@ System.cmd(string, enum[string]) -> tuple[string,integer]
 System.cmd(string, enum[string], list[tuple[atom,string]]) -> tuple[string,integer]
 ```
 
-Runs a program with arguments and returns its combined output with its exit status.
+Runs a program with arguments and returns what it wrote to standard output with its exit status. The options are cd: for its directory, env: for a variable as NAME=value, and stderr_to_stdout: "true" to have what it wrote to standard error too.
 
 ```elixir
 alx> System.cmd("echo", ["hello"])

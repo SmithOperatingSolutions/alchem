@@ -1,0 +1,153 @@
+defmodule SystemModuleTest do
+  @moduletag area: "System"
+
+  describe "the environment" do
+    test "put_env sets a variable, and get_env and env read it as an option" do
+      System.put_env("ALCHEM_SYSTEM_MODULE_TEST", "on")
+      assert(System.get_env("ALCHEM_SYSTEM_MODULE_TEST") == some("on"))
+      assert(System.env("ALCHEM_SYSTEM_MODULE_TEST") == some("on"))
+      assert(System.get_env("ALCHEM_SYSTEM_MODULE_TEST", "") == "on")
+      System.put_env("ALCHEM_SYSTEM_MODULE_TEST", "off")
+      assert(System.get_env("ALCHEM_SYSTEM_MODULE_TEST") == some("off"))
+    end
+
+    test "a variable that is not set is none, or the default" do
+      assert(System.env("ALCHEM_NO_SUCH_VARIABLE") == none)
+      assert(System.get_env("ALCHEM_NO_SUCH_VARIABLE") == none)
+      assert(System.get_env("ALCHEM_NO_SUCH_VARIABLE", "fallback") == "fallback")
+      assert(System.get_env("") == none)
+    end
+
+    test "a command the program runs sees the variables it set" do
+      System.put_env("ALCHEM_SYSTEM_MODULE_SEEN", "by the child")
+      assert(System.cmd("sh", ["-c", "echo $ALCHEM_SYSTEM_MODULE_SEEN"]) == {"by the child\n", 0})
+    end
+
+    test "argv, pid and the directories say where the program runs" do
+      assert(length(System.argv()) >= 0)
+      assert(String.match?(System.pid(), ~r/^\d+$/))
+      assert(System.cwd!() == File.cwd!())
+      assert(System.tmp_dir() == some(System.tmp_dir!()))
+      assert(System.tmp_dir!() != "")
+      assert(System.user_home() != none)
+    end
+  end
+
+  describe "commands" do
+    test "cmd runs a program and gives what it wrote and its exit status" do
+      assert(System.cmd("echo", ["hello"]) == {"hello\n", 0})
+      assert(System.cmd("echo", ["a", "b"]) == {"a b\n", 0})
+      assert(System.cmd("sh", ["-c", "exit 3"]) == {"", 3})
+    end
+
+    test "cmd leaves out standard error unless stderr_to_stdout says otherwise" do
+      assert(System.cmd("sh", ["-c", "echo e >&2"]) == {"", 0})
+      assert(System.cmd("sh", ["-c", "echo e >&2"], [stderr_to_stdout: "false"]) == {"", 0})
+      assert(System.cmd("sh", ["-c", "echo e >&2"], [stderr_to_stdout: "true"]) == {"e\n", 0})
+    end
+
+    test "cmd takes a directory and a variable for the program" do
+      assert(System.cmd("sh", ["-c", "echo $X"], [env: "X=y"]) == {"y\n", 0})
+      {where, 0} = System.cmd("sh", ["-c", "pwd"], [cd: System.tmp_dir!()])
+      assert(String.trim(where) != "")
+    end
+
+    test "cmd refuses an option it does not have, and fails for a program that is not there" do
+      assert_raise("System.cmd: unknown option :other; the options are cd:, env: and stderr_to_stdout:", fn -> System.cmd("echo", [], [other: "x"]) end)
+      assert_raise("could not run", fn -> System.cmd("alchem-no-such-program", []) end)
+    end
+
+    test "find_executable gives the path of a program on PATH" do
+      assert(System.find_executable("alchem-no-such-program") == none)
+      assert(System.find_executable("sh") != none)
+    end
+  end
+
+  describe "time" do
+    test "convert_time_unit changes a unit, rounding down" do
+      assert(System.convert_time_unit(2, :second, :millisecond) == 2000)
+      assert(System.convert_time_unit(1, :second, :nanosecond) == 1000000000)
+      assert(System.convert_time_unit(1500, :millisecond, :second) == 1)
+      assert(System.convert_time_unit(7, :native, :nanosecond) == 7)
+    end
+
+    test "convert_time_unit rounds a negative amount down too" do
+      assert(System.convert_time_unit(-1500, :millisecond, :second) == -2)
+      assert(System.convert_time_unit(-1, :nanosecond, :second) == -1)
+      assert(System.convert_time_unit(-2000, :millisecond, :second) == -2)
+    end
+
+    test "convert_time_unit takes the four units and :native" do
+      assert_raise("the time units are :second, :millisecond, :microsecond, :nanosecond or :native", fn -> System.convert_time_unit(1, :second, :hour) end)
+      assert_raise("the time units are :second, :millisecond, :microsecond, :nanosecond or :native", fn -> System.convert_time_unit(1, :minute, :second) end)
+    end
+
+    test "the clocks give a time in nanoseconds, or in a unit" do
+      assert(System.monotonic_time(:millisecond) >= 0)
+      assert(System.system_time(:second) > 1700000000)
+      assert(System.os_time(:second) > 1700000000)
+      assert(System.system_time() > 1700000000 * 1000000000)
+      assert(System.os_time() > 1700000000 * 1000000000)
+      assert(System.monotonic_time() >= 0)
+      assert_raise("the time unit is :second, :millisecond, :microsecond, :nanosecond or :native, not :hour", fn -> System.monotonic_time(:hour) end)
+    end
+
+    test "the monotonic clock does not go back" do
+      first = System.monotonic_time()
+      second = System.monotonic_time()
+      assert(second >= first)
+      assert(System.monotonic_time(:microsecond) >= System.convert_time_unit(first, :nanosecond, :microsecond))
+    end
+  end
+
+  describe "the program itself" do
+    test "memory counts what the program holds, and collect_garbage runs a collection" do
+      memory = System.memory()
+      assert(Map.fetch!(memory, :in_use) > 0 and Map.fetch!(memory, :held) >= Map.fetch!(memory, :idle))
+      assert(Enum.sort(Map.keys(memory)) == [:collections, :held, :idle, :in_use, :stacks])
+      before = Map.fetch!(System.memory(), :collections)
+      System.collect_garbage()
+      assert(Map.fetch!(System.memory(), :collections) > before)
+    end
+
+    test "halt refuses a status no program can end with" do
+      assert_raise("exit status", fn -> System.halt(300) end)
+    end
+  end
+
+  describe "properties" do
+    test "a variable set is the variable read" do
+      check all value <- Gen.string(:alphanumeric), max_runs: 30 do
+        System.put_env("ALCHEM_SYSTEM_MODULE_PROPERTY", value)
+        assert(System.get_env("ALCHEM_SYSTEM_MODULE_PROPERTY", "unset") == (if value == "" do System.get_env("ALCHEM_SYSTEM_MODULE_PROPERTY", "unset") else value end))
+        if value != "" do
+          assert(System.env("ALCHEM_SYSTEM_MODULE_PROPERTY") == some(value))
+        end
+      end
+    end
+
+    test "an amount converted to a smaller unit and back is the amount" do
+      check all amount <- Gen.integer(-1000000, 1000000) do
+        assert(System.convert_time_unit(System.convert_time_unit(amount, :second, :millisecond), :millisecond, :second) == amount)
+        assert(System.convert_time_unit(System.convert_time_unit(amount, :millisecond, :nanosecond), :nanosecond, :millisecond) == amount)
+        assert(System.convert_time_unit(amount, :microsecond, :microsecond) == amount)
+        assert(System.convert_time_unit(amount, :native, :nanosecond) == amount)
+      end
+    end
+
+    test "an amount converted to a larger unit is rounded down, whatever its sign" do
+      check all amount <- Gen.integer(-1000000, 1000000) do
+        seconds = System.convert_time_unit(amount, :millisecond, :second)
+        assert(seconds * 1000 <= amount)
+        assert(amount < (seconds + 1) * 1000)
+        assert(seconds == Integer.floor_div(amount, 1000))
+      end
+    end
+
+    test "a command's arguments reach it as they are" do
+      check all words <- Gen.list_of(Gen.string(:alphanumeric), 1, 4), Enum.all?(words, fn word -> word != "" end), max_runs: 15 do
+        assert(System.cmd("echo", words) == {Enum.join(words, " ") <> "\n", 0})
+      end
+    end
+  end
+end
