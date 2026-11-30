@@ -4005,7 +4005,7 @@ String.slice(string, Range) -> string
 String.slice(string, integer, integer) -> string
 ```
 
-The substring of a length starting at a zero-based position, or at a range of positions, counted in characters; a negative position counts from the end.
+The substring of a length starting at a zero-based position, or at a range of positions, counted in characters; a negative position counts from the end, and one before the start of the string gives "". A negative length fails.
 
 ```elixir
 alx> String.slice("hello world", 6..-1)
@@ -4014,6 +4014,8 @@ alx> String.slice("alchemy", 2, 4)
 "chem"
 alx> String.slice("héllo", 1, 9)
 "éllo"
+alx> String.slice("héllo", -3, 2)
+"ll"
 ```
 
 ### String.split

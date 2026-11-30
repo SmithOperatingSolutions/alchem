@@ -36,7 +36,7 @@ that spells its length twice (`nc_literal_emit`, `nc_text_emit`,
 | 84 | `digit out of range for the base` | `Integer.undigits` |
 | 85 | `integer overflow` | `Integer.undigits` |
 | 86 | `separator must not be empty` | `String.split/2` |
-| 87 | `slice bounds must be nonnegative` | `String.slice/3` |
+| 87 | `slice bounds must be nonnegative` | `String.slice/3` with a negative count |
 | 88 | `input line exceeds 1048576 bytes` | `IO.read_line` |
 | 89 | `input is not valid UTF-8` | `IO.read_line`, `IO.read_all` |
 | 90 | `cannot read standard input` | `IO.read_all` |

@@ -269,7 +269,7 @@ func TestFloatRuntimeFailures(t *testing.T) {
 	for expression, want := range map[string]string{
 		"1.0 / 0.0":                  "division by zero",
 		"trunc(1.0e300)":             "float out of integer range",
-		`String.slice("abc", -1, 1)`: "slice bounds must be nonnegative",
+		`String.slice("abc", 1, -1)`: "slice bounds must be nonnegative",
 	} {
 		output, err := buildAndRun(t, map[string]string{"main.alc": "defmodule App do def main() do value = " + expression + " end end"})
 		if err == nil || !strings.Contains(output, want) {
