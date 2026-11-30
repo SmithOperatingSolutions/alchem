@@ -11811,7 +11811,7 @@ true
 Registry.keys(registry[k,v], pid[a]) -> list[k]
 ```
 
-The keys a process holds.
+The keys a process holds, in the order it first registered under each.
 
 Requires: k is a map key type.
 
@@ -11939,7 +11939,7 @@ error("already_registered")
 Registry.select(registry[k,v], fn[k,integer,v,boolean]) -> list[tuple[k,integer,v]]
 ```
 
-Every entry whose key, process id and value pass the test, as {key, process id, value}: what Elixir's select does with a match specification.
+Every entry whose key, process id and value pass the test, as {key, process id, value}, in the order the entries were registered: what Elixir's select does with a match specification.
 
 Requires: k is a map key type.
 
