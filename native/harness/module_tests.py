@@ -22,7 +22,7 @@ REPOSITORY = ROOT.parent
 WITHOUT = ['Agent', 'Binary', 'Crypto', 'DiskStore', 'DynamicSupervisor',
            'Enum', 'File', 'Gen', 'HTTP', 'IO', 'JSON', 'Logger', 'Markup',
            'Node', 'OptionParser', 'Path', 'Port', 'Process', 'Regex', 'Registry', 'Server', 'Stream',
-           'String', 'Supervisor', 'System', 'TCP', 'Task', 'Task.Supervisor', 'UDP', 'WebSocket']
+           'Supervisor', 'System', 'TCP', 'Task', 'Task.Supervisor', 'UDP', 'WebSocket']
 
 
 def documented():

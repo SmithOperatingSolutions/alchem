@@ -147,7 +147,7 @@ func init() {
 	module("Map", "Collections", "Immutable maps with integer, string or boolean keys.")
 	module("Keyword", "Collections", "Keyword lists: lists of {atom, value} pairs written [name: value], kept in order and allowing a key more than once.")
 	module("MapSet", "Collections", "Immutable sets of integers, strings or booleans; the type is set[T].")
-	module("String", "Text", "UTF-8 strings. Lengths and positions count Unicode code points.")
+	module("String", "Text", "UTF-8 strings. Lengths and positions count characters: a letter and the marks on it are one.")
 	module("Regex", "Text", "Regular expressions in RE2 syntax: no backreferences or lookaround. Written ~r/pattern/ or compiled from text.")
 	module("Integer", "Text", "Integer parsing, formatting and number theory.")
 	module("Float", "Text", "Float parsing, formatting and rounding.")
