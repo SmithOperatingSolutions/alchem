@@ -1,0 +1,159 @@
+defmodule IntegerModuleTest do
+  @moduletag area: "Integer"
+
+  describe "division" do
+    test "floor_div rounds toward negative infinity and ceil_div toward positive" do
+      assert(Integer.floor_div(-7, 2) == -4)
+      assert(Integer.floor_div(7, -2) == -4)
+      assert(Integer.ceil_div(7, 2) == 4)
+      assert(Integer.ceil_div(-7, 2) == -3)
+    end
+
+    test "mod has the sign of the divisor" do
+      assert(Integer.mod(-7, 3) == 2)
+      assert(Integer.mod(7, -3) == -2)
+    end
+
+    test "dividing by zero fails" do
+      assert_raise("division by zero", fn -> Integer.floor_div(7, 0) end)
+      assert_raise("division by zero", fn -> Integer.ceil_div(7, 0) end)
+      assert_raise("division by zero", fn -> Integer.mod(7, 0) end)
+    end
+
+    test "gcd is never negative, and is the other number beside zero" do
+      assert(Integer.gcd(12, 18) == 6)
+      assert(Integer.gcd(-12, 18) == 6)
+      assert(Integer.gcd(0, 5) == 5)
+      assert(Integer.gcd(0, 0) == 0)
+    end
+
+    test "extended_gcd gives the divisor and the coefficients that make it" do
+      assert(Integer.extended_gcd(99, 78) == {3, -11, 14})
+      assert(Integer.extended_gcd(0, 0) == {0, 1, 0})
+    end
+
+    test "is_even and is_odd" do
+      assert(Integer.is_even(0) and Integer.is_even(4))
+      assert(Integer.is_odd(-3))
+      refute(Integer.is_even(-3) or Integer.is_odd(4))
+    end
+  end
+
+  describe "digits" do
+    test "digits gives the digits, in a base when one is given" do
+      assert(Integer.digits(123) == [1, 2, 3])
+      assert(Integer.digits(0) == [0])
+      assert(Integer.digits(5, 2) == [1, 0, 1])
+      assert(Integer.digits(255, 16) == [15, 15])
+    end
+
+    test "the digits of a negative integer are negative" do
+      assert(Integer.digits(-12) == [-1, -2])
+    end
+
+    test "undigits builds the integer back" do
+      assert(Integer.undigits([1, 2, 3]) == 123)
+      assert(Integer.undigits([1, 0, 1], 2) == 5)
+      assert(Integer.undigits([15, 15], 16) == 255)
+    end
+
+    test "a base below 2 and a digit past the base fail" do
+      assert_raise("base must be at least 2", fn -> Integer.digits(5, 1) end)
+      assert_raise("digit out of range for the base", fn -> Integer.undigits([2], 2) end)
+    end
+  end
+
+  describe "text" do
+    test "parse reads a sign and digits, in a base when one is given" do
+      assert(Integer.parse("42") == ok(42))
+      assert(Integer.parse("-42") == ok(-42))
+      assert(Integer.parse("+42") == ok(42))
+      assert(Integer.parse("ff", 16) == ok(255))
+      assert(Integer.parse("z", 36) == ok(35))
+    end
+
+    test "parse gives an error for text that is not all an integer" do
+      assert(Integer.parse("12abc") == error("\"12abc\" is not an integer"))
+      assert(Integer.parse("") == error("\"\" is not an integer"))
+      assert(Integer.parse(" 1") == error("\" 1\" is not an integer"))
+    end
+
+    test "parse gives an error for a number past the largest integer" do
+      assert(Integer.parse("9223372036854775807") == ok(9223372036854775807))
+      assert(Integer.parse("9223372036854775808") == error("\"9223372036854775808\" is not an integer"))
+    end
+
+    test "to_string writes the integer, in a base when one is given" do
+      assert(Integer.to_string(255) == "255")
+      assert(Integer.to_string(255, 16) == "FF")
+      assert(Integer.to_string(-255, 2) == "-11111111")
+      assert(Integer.to_string(35, 36) == "Z")
+      assert(Integer.to_string(-9223372036854775807 - 1) == "-9223372036854775808")
+    end
+
+    test "a base outside 2 to 36 fails" do
+      assert_raise("base must be between 2 and 36", fn -> Integer.to_string(1, 1) end)
+      assert_raise("base must be between 2 and 36", fn -> Integer.parse("1", 37) end)
+    end
+  end
+
+  describe "pow" do
+    test "raises to a power that is not negative" do
+      assert(Integer.pow(2, 10) == 1024)
+      assert(Integer.pow(-2, 3) == -8)
+      assert(Integer.pow(2, 0) == 1)
+      assert(Integer.pow(0, 0) == 1)
+    end
+
+    test "fails on a negative power and on a result past the largest integer" do
+      assert_raise("integer power needs a nonnegative exponent", fn -> Integer.pow(2, -1) end)
+      assert_raise("integer overflow", fn -> Integer.pow(2, 63) end)
+    end
+  end
+
+  describe "properties" do
+    test "an integer reads back from its text in every base" do
+      check all n <- Gen.integer(), base <- Gen.integer(2, 36) do
+        assert(Integer.parse(Integer.to_string(n)) == ok(n))
+        assert(Integer.parse(Integer.to_string(n, base), base) == ok(n))
+      end
+    end
+
+    test "an integer that is not negative is built back from its digits in every base" do
+      check all n <- Gen.positive_integer(), base <- Gen.integer(2, 36) do
+        assert(Integer.undigits(Integer.digits(n, base), base) == n)
+        assert(Integer.undigits(Integer.digits(n)) == n)
+      end
+    end
+
+    test "the floor, the modulo and the divisor give the number back" do
+      check all n <- Gen.integer(-100000, 100000), d <- Gen.integer(-1000, 1000), d != 0 do
+        assert(Integer.floor_div(n, d) * d + Integer.mod(n, d) == n)
+        assert(Integer.mod(n, d) == 0 or (Integer.mod(n, d) > 0) == (d > 0))
+        assert(Integer.ceil_div(n, d) - Integer.floor_div(n, d) == (if Integer.mod(n, d) == 0 do 0 else 1 end))
+      end
+    end
+
+    test "the greatest common divisor divides both and is made by its coefficients" do
+      check all a <- Gen.integer(-10000, 10000), b <- Gen.integer(-10000, 10000) do
+        g = Integer.gcd(a, b)
+        {made, x, y} = Integer.extended_gcd(a, b)
+        assert(made == g and a * x + b * y == g)
+        assert(g >= 0 and (g == 0 or (rem(a, g) == 0 and rem(b, g) == 0)))
+      end
+    end
+
+    test "every integer is even or odd, and not both" do
+      check all n <- Gen.integer() do
+        assert(Integer.is_even(n) != Integer.is_odd(n))
+        assert(Integer.is_even(n) == (Integer.mod(n, 2) == 0))
+      end
+    end
+
+    test "a power is the number multiplied that many times" do
+      check all n <- Gen.integer(-9, 9), count <- Gen.integer(0, 15) do
+        assert(Integer.pow(n, count) == Enum.reduce(Enum.to_list(1..count//1), 1, fn _, product -> product * n end))
+      end
+    end
+  end
+end
