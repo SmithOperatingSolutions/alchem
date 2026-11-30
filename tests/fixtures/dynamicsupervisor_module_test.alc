@@ -1,0 +1,163 @@
+defmodule DynamicsupervisorModuleTest do
+  @moduletag area: "DynamicSupervisor"
+
+  # true once the supervisor has that many children, asked every 10 milliseconds, that many times at most.
+  def settled(sup: dynamic_supervisor, count: integer, tries: integer): boolean do
+    if DynamicSupervisor.count_children(sup) == count do true else
+      if tries == 0 do false else
+        Process.sleep(10)
+        settled(sup, count, tries - 1)
+      end
+    end
+  end
+
+  def restarted(sup: dynamic_supervisor, tries: integer): boolean do
+    if DynamicSupervisor.restarts(sup) > 0 do true else
+      if tries == 0 do false else
+        Process.sleep(10)
+        restarted(sup, tries - 1)
+      end
+    end
+  end
+
+  describe "a supervisor" do
+    test "start_link starts a supervisor with no children, and stop ends it" do
+      sup = DynamicSupervisor.start_link()
+      assert(DynamicSupervisor.alive(sup))
+      assert(DynamicSupervisor.count_children(sup) == 0)
+      assert(DynamicSupervisor.which_children(sup) == [])
+      assert(DynamicSupervisor.restarts(sup) == 0)
+      assert(DynamicSupervisor.stop(sup))
+      refute(DynamicSupervisor.alive(sup))
+    end
+
+    test "start_link takes limits on restarts and children" do
+      strict = DynamicSupervisor.start_link([max_restarts: 1, max_seconds: 10])
+      assert(DynamicSupervisor.alive(strict))
+      assert(DynamicSupervisor.stop(strict))
+      small = DynamicSupervisor.start_link([max_children: 1])
+      ok(first) = DynamicSupervisor.start_child(small, fn(self: pid[string]): integer do
+        Process.receive(self, 60000)
+        0
+      end)
+      refused = case DynamicSupervisor.start_child(small, fn(self: pid[string]): integer do 0 end, :temporary) do
+        ok(_) -> "started"
+        error(reason) -> reason
+      end
+      assert(refused == "max_children")
+      assert(DynamicSupervisor.terminate_child(small, first))
+      assert(DynamicSupervisor.stop(small))
+    end
+  end
+
+  describe "children" do
+    test "start_child starts a process under the supervisor and gives its pid" do
+      sup = DynamicSupervisor.start_link()
+      ok(worker) = DynamicSupervisor.start_child(sup, fn(self: pid[string]): integer do
+        Process.receive(self, 60000)
+        0
+      end)
+      assert(Process.alive(worker))
+      assert(DynamicSupervisor.count_children(sup) == 1)
+      assert(DynamicSupervisor.which_children(sup) == [Process.id(worker)])
+      assert(DynamicSupervisor.stop(sup))
+      refute(Process.alive(worker))
+    end
+
+    test "which_children gives the children in the order they were started" do
+      sup = DynamicSupervisor.start_link()
+      ok(first) = DynamicSupervisor.start_child(sup, fn(self: pid[string]): integer do
+        Process.receive(self, 60000)
+        0
+      end)
+      ok(second) = DynamicSupervisor.start_child(sup, fn(self: pid[integer]): integer do
+        Process.receive(self, 60000)
+        0
+      end)
+      assert(DynamicSupervisor.which_children(sup) == [Process.id(first), Process.id(second)])
+      assert(DynamicSupervisor.count_children(sup) == 2)
+      assert(DynamicSupervisor.stop(sup))
+    end
+
+    test "a temporary child that ends is not started again" do
+      sup = DynamicSupervisor.start_link()
+      ok(once) = DynamicSupervisor.start_child(sup, fn(self: pid[string]): integer do 0 end, :temporary)
+      assert(Process.await(once, 5000) == {true, "normal"})
+      assert(settled(sup, 0, 500))
+      assert(DynamicSupervisor.restarts(sup) == 0)
+      assert(DynamicSupervisor.stop(sup))
+    end
+
+    test "a transient child that ends without failing is not started again" do
+      sup = DynamicSupervisor.start_link()
+      ok(once) = DynamicSupervisor.start_child(sup, fn(self: pid[string]): integer do 0 end, :transient)
+      assert(Process.await(once, 5000) == {true, "normal"})
+      assert(settled(sup, 0, 500))
+      assert(DynamicSupervisor.restarts(sup) == 0)
+      assert(DynamicSupervisor.stop(sup))
+    end
+
+    test "a child that fails is started again, as a new process" do
+      sup = DynamicSupervisor.start_link([max_restarts: 1000, max_seconds: 1])
+      gate = Agent.start(fn -> 0 end)
+      ok(worker) = DynamicSupervisor.start_child(sup, fn(self: pid[string]): integer do
+        if Agent.get_and_update(gate, fn runs -> {runs, runs + 1} end) == 0 do
+          Process.crash("boom")
+        end
+        Process.receive(self, 60000)
+        0
+      end, :transient)
+      assert(restarted(sup, 500))
+      assert(settled(sup, 1, 500))
+      assert(DynamicSupervisor.which_children(sup) != [Process.id(worker)])
+      assert(Agent.get(gate, fn runs -> runs end) == 2)
+      assert(DynamicSupervisor.stop(sup))
+      assert(Agent.stop(gate))
+    end
+
+    test "terminate_child stops a child and forgets it" do
+      sup = DynamicSupervisor.start_link()
+      ok(worker) = DynamicSupervisor.start_child(sup, fn(self: pid[string]): integer do
+        Process.receive(self, 60000)
+        0
+      end)
+      assert(DynamicSupervisor.terminate_child(sup, worker))
+      assert(DynamicSupervisor.count_children(sup) == 0)
+      refute(DynamicSupervisor.terminate_child(sup, worker))
+      assert(DynamicSupervisor.restarts(sup) == 0)
+      assert(DynamicSupervisor.stop(sup))
+    end
+
+    test "start_server starts a server that stops with the supervisor" do
+      sup = DynamicSupervisor.start_link()
+      ok(counter) = DynamicSupervisor.start_server(sup, 0, fn(total: integer, amount: integer): tuple[integer, integer] do {total + amount, total + amount} end)
+      assert(Server.call(counter, 2, 1000) == ok(2))
+      assert(Server.call(counter, 3, 1000) == ok(5))
+      assert(DynamicSupervisor.stop(sup))
+      refute(Server.alive(counter))
+    end
+  end
+
+  describe "properties" do
+    test "a supervisor counts the children started and not yet terminated" do
+      check all count <- Gen.integer(0, 6), gone <- Gen.integer(0, 6), max_runs: 20 do
+        sup = DynamicSupervisor.start_link()
+        started = Enum.map(List.range(1, count), fn _ ->
+          ok(worker) = DynamicSupervisor.start_child(sup, fn(self: pid[integer]): integer do
+            Process.receive(self, 60000)
+            0
+          end)
+          worker
+        end)
+        assert(DynamicSupervisor.count_children(sup) == count)
+        assert(DynamicSupervisor.which_children(sup) == Enum.map(started, fn worker -> Process.id(worker) end))
+        leaving = Enum.take(started, gone)
+        assert(Enum.all?(leaving, fn worker -> DynamicSupervisor.terminate_child(sup, worker) end))
+        assert(DynamicSupervisor.count_children(sup) == count - length(leaving))
+        assert(DynamicSupervisor.which_children(sup) == Enum.map(Enum.drop(started, gone), fn worker -> Process.id(worker) end))
+        assert(DynamicSupervisor.stop(sup))
+        refute(Enum.any?(started, fn worker -> Process.alive(worker) end))
+      end
+    end
+  end
+end

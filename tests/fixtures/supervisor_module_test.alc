@@ -1,0 +1,168 @@
+defmodule SupervisorModuleTest do
+  @moduletag area: "Supervisor"
+
+  def idle(): fn[pid[integer], integer] do
+    fn(self: pid[integer]): integer do
+      Process.receive(self, 60000)
+      0
+    end
+  end
+
+  # true once the supervisor has restarted that many times, asked every 10 milliseconds, that many times at most.
+  def restarted(group: supervisor[integer], count: integer, tries: integer): boolean do
+    if Supervisor.restarts(group) >= count do true else
+      if tries == 0 do false else
+        Process.sleep(10)
+        restarted(group, count, tries - 1)
+      end
+    end
+  end
+
+  describe "a supervisor" do
+    test "start starts the children, and stop ends them with the supervisor" do
+      group = Supervisor.start("one_for_one", 3, 1000, [{"worker", "permanent", idle()}], 4)
+      assert(Supervisor.alive(group))
+      worker = Supervisor.child(group, "worker")
+      assert(Process.alive(worker))
+      assert(Supervisor.stop(group, 1000))
+      refute(Supervisor.alive(group))
+      refute(Process.alive(worker))
+    end
+
+    test "start_link starts a supervisor as start does" do
+      group = Supervisor.start_link("one_for_one", 3, 1000, [{"worker", "permanent", idle()}], 4)
+      assert(Supervisor.alive(group))
+      assert(Supervisor.restarts(group) == 0)
+      assert(Supervisor.stop(group, 1000))
+    end
+
+    test "await waits for the supervisor to end, and says whether it did" do
+      group = Supervisor.start("one_for_one", 3, 1000, [{"worker", "permanent", idle()}], 4)
+      {running, _} = Supervisor.await(group, 20)
+      refute(running)
+      assert(Supervisor.stop(group, 1000))
+      {ended, _} = Supervisor.await(group, 1000)
+      assert(ended)
+    end
+
+    test "children names each child with its process, in the order declared" do
+      group = Supervisor.start("one_for_one", 3, 1000, [{"first", "permanent", idle()}, {"second", "permanent", idle()}], 4)
+      assert(Enum.map(Supervisor.children(group), fn {name, _} -> name end) == ["first", "second"])
+      assert(Supervisor.children(group) == [{"first", Process.id(Supervisor.child(group, "first"))}, {"second", Process.id(Supervisor.child(group, "second"))}])
+      assert(Supervisor.stop(group, 1000))
+    end
+
+    test "child gives a pid to send a child messages" do
+      heard = Agent.start(fn -> 0 end)
+      group = Supervisor.start("one_for_one", 3, 1000, [{"worker", "permanent", fn(self: pid[integer]): integer do
+        {_, number} = Process.receive(self, 60000)
+        Agent.update(heard, fn _ -> number end)
+        Process.receive(self, 60000)
+        0
+      end}], 4)
+      assert(Process.send(Supervisor.child(group, "worker"), 7, 1000))
+      assert(Process.send(Supervisor.child(group, "worker"), 0, 1000))
+      assert(restarted(group, 1, 500))
+      assert(Agent.get(heard, fn number -> number end) == 7)
+      assert(Supervisor.stop(group, 1000))
+      assert(Agent.stop(heard))
+    end
+  end
+
+  describe "restarts" do
+    test "a permanent child that ends is started again, as a new process" do
+      runs = Agent.start(fn -> 0 end)
+      group = Supervisor.start("one_for_one", 1000, 1000, [{"worker", "permanent", fn(self: pid[integer]): integer do
+        if Agent.get_and_update(runs, fn n -> {n, n + 1} end) > 0 do
+          Process.receive(self, 60000)
+        end
+        0
+      end}], 4)
+      assert(restarted(group, 1, 500))
+      assert(Agent.get(runs, fn n -> n end) >= 2)
+      assert(Supervisor.alive(group))
+      assert(Process.alive(Supervisor.child(group, "worker")))
+      assert(Supervisor.stop(group, 1000))
+      assert(Agent.stop(runs))
+    end
+
+    test "a temporary child that ends is not started again" do
+      group = Supervisor.start("one_for_one", 3, 1000, [{"once", "temporary", fn(self: pid[integer]): integer do 0 end}, {"worker", "permanent", idle()}], 4)
+      Process.sleep(50)
+      assert(Supervisor.restarts(group) == 0)
+      assert(Supervisor.alive(group))
+      assert(Supervisor.stop(group, 1000))
+    end
+
+    test "a transient child is started again when it fails, and not when it ends" do
+      runs = Agent.start(fn -> 0 end)
+      group = Supervisor.start("one_for_one", 1000, 1000, [{"worker", "transient", fn(self: pid[integer]): integer do
+        if Agent.get_and_update(runs, fn n -> {n, n + 1} end) == 0 do
+          Process.crash("boom")
+        end
+        0
+      end}, {"other", "permanent", idle()}], 4)
+      assert(restarted(group, 1, 500))
+      Process.sleep(50)
+      assert(Supervisor.restarts(group) == 1)
+      assert(Agent.get(runs, fn n -> n end) == 2)
+      assert(Supervisor.stop(group, 1000))
+      assert(Agent.stop(runs))
+    end
+
+    test "one_for_all starts every child again when one fails" do
+      runs = Agent.start(fn -> 0 end)
+      group = Supervisor.start("one_for_all", 1000, 1000, [{"steady", "permanent", idle()}, {"worker", "permanent", fn(self: pid[integer]): integer do
+        if Agent.get_and_update(runs, fn n -> {n, n + 1} end) == 0 do
+          Process.sleep(30)
+          Process.crash("boom")
+        end
+        Process.receive(self, 60000)
+        0
+      end}], 4)
+      steady = Process.id(Supervisor.child(group, "steady"))
+      assert(restarted(group, 1, 500))
+      Process.sleep(50)
+      assert(Process.id(Supervisor.child(group, "steady")) != steady)
+      assert(Supervisor.stop(group, 1000))
+      assert(Agent.stop(runs))
+    end
+
+    test "a supervisor gives up after more restarts than it allows" do
+      group = Supervisor.start("one_for_one", 2, 60000, [{"worker", "permanent", fn(self: pid[integer]): integer do Process.crash("boom") end}], 4)
+      {ended, _} = Supervisor.await(group, 5000)
+      assert(ended)
+      refute(Supervisor.alive(group))
+    end
+  end
+
+  describe "servers as children" do
+    test "server makes a child that runs a server under a name" do
+      tree = Supervisor.start("one_for_one", 3, 1000, [Supervisor.server(:supervisor_module_test_total, "permanent", 0, fn(total: integer, n: integer): tuple[integer, integer] do {total + n, total + n} end)], 1)
+      found: option[server[integer, integer]] = Server.whereis(:supervisor_module_test_total)
+      answer = case found do
+        some(total) -> Server.call(total, 5, 1000)
+        none -> error("not found")
+      end
+      assert(answer == ok(5))
+      assert(Supervisor.stop(tree, 1000))
+    end
+  end
+
+  describe "properties" do
+    test "a supervisor has as many children as it was given, each alive until it stops" do
+      check all count <- Gen.integer(1, 6), strategy <- Gen.member_of(["one_for_one", "one_for_all", "rest_for_one"]), max_runs: 15 do
+        names = Enum.map(List.range(1, count), fn n -> "child" <> Integer.to_string(n) end)
+        group = Supervisor.start(strategy, 3, 1000, Enum.map(names, fn name -> {name, "permanent", idle()} end), 2)
+        assert(Enum.map(Supervisor.children(group), fn {name, _} -> name end) == names)
+        pids = Enum.map(names, fn name -> Supervisor.child(group, name) end)
+        assert(Enum.all?(pids, fn pid -> Process.alive(pid) end))
+        assert(length(Enum.uniq(Enum.map(pids, fn pid -> Process.id(pid) end))) == count)
+        assert(Supervisor.restarts(group) == 0)
+        assert(Supervisor.stop(group, 5000))
+        refute(Supervisor.alive(group))
+        refute(Enum.any?(pids, fn pid -> Process.alive(pid) end))
+      end
+    end
+  end
+end

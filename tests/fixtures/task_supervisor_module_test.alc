@@ -1,0 +1,100 @@
+defmodule TaskSupervisorModuleTest do
+  @moduletag area: "Task.Supervisor"
+
+  # true once the supervisor has that many tasks, asked every 10 milliseconds, that many times at most.
+  def settled(tasks: dynamic_supervisor, count: integer, tries: integer): boolean do
+    if length(Task.Supervisor.children(tasks)) == count do true else
+      if tries == 0 do false else
+        Process.sleep(10)
+        settled(tasks, count, tries - 1)
+      end
+    end
+  end
+
+  describe "tasks under a supervisor" do
+    test "start_link starts a supervisor with no tasks, and takes DynamicSupervisor's options" do
+      tasks = Task.Supervisor.start_link()
+      assert(Task.Supervisor.children(tasks) == [])
+      assert(DynamicSupervisor.alive(tasks))
+      assert(DynamicSupervisor.stop(tasks))
+      limited = Task.Supervisor.start_link([max_children: 4])
+      assert(DynamicSupervisor.stop(limited))
+    end
+
+    test "async runs a function as a task to await" do
+      tasks = Task.Supervisor.start_link()
+      assert(Task.await(Task.Supervisor.async(tasks, fn -> 6 * 7 end)) == 42)
+      assert(Task.await_many([Task.Supervisor.async(tasks, fn -> "a" end), Task.Supervisor.async(tasks, fn -> "b" end)]) == ["a", "b"])
+      assert(DynamicSupervisor.stop(tasks))
+    end
+
+    test "async_nolink runs a task whose failure is seen only by the one who yields it" do
+      tasks = Task.Supervisor.start_link()
+      task = Task.Supervisor.async_nolink(tasks, fn -> div(1, 0) end)
+      seen = case Task.yield(task, 5000) do
+        some(error(_)) -> "failed"
+        _ -> "other"
+      end
+      assert(seen == "failed")
+      assert(Task.await(Task.Supervisor.async_nolink(tasks, fn -> 5 end)) == 5)
+      assert(DynamicSupervisor.stop(tasks))
+    end
+
+    test "start_child starts a task nobody needs to await, which can be awaited all the same" do
+      tasks = Task.Supervisor.start_link()
+      ok(task) = Task.Supervisor.start_child(tasks, fn -> 1 end)
+      assert(Task.await(task) == 1)
+      assert(DynamicSupervisor.stop(tasks))
+    end
+
+    test "children gives the running tasks, and a finished one is no child" do
+      tasks = Task.Supervisor.start_link()
+      ok(slow) = Task.Supervisor.start_child(tasks, fn -> Process.sleep(60000) end)
+      ok(quick) = Task.Supervisor.start_child(tasks, fn -> 2 end)
+      assert(Task.await(quick) == 2)
+      assert(settled(tasks, 1, 500))
+      assert(Task.Supervisor.terminate_child(tasks, slow))
+      assert(settled(tasks, 0, 500))
+      assert(DynamicSupervisor.stop(tasks))
+    end
+
+    test "terminate_child stops a task once" do
+      tasks = Task.Supervisor.start_link()
+      ok(task) = Task.Supervisor.start_child(tasks, fn -> Process.sleep(60000) end)
+      assert(Task.Supervisor.terminate_child(tasks, task))
+      refute(Task.Supervisor.terminate_child(tasks, task))
+      assert(DynamicSupervisor.stop(tasks))
+    end
+
+    test "a supervisor runs no more tasks at once than max_children, and none once stopped" do
+      tasks = Task.Supervisor.start_link([max_children: 1])
+      ok(first) = Task.Supervisor.start_child(tasks, fn -> Process.sleep(60000) end)
+      refused = case Task.Supervisor.start_child(tasks, fn -> 0 end) do
+        ok(_) -> "started"
+        error(reason) -> reason
+      end
+      assert(refused == "max_children")
+      assert(Task.Supervisor.terminate_child(tasks, first))
+      assert(DynamicSupervisor.stop(tasks))
+      stopped = case Task.Supervisor.start_child(tasks, fn -> 0 end) do
+        ok(_) -> "started"
+        error(reason) -> reason
+      end
+      assert(stopped == "supervisor is not running")
+    end
+  end
+
+  describe "properties" do
+    test "tasks under a supervisor give what their functions give" do
+      check all values <- Gen.list_of(Gen.integer(-100, 100), 0, 6), max_runs: 20 do
+        tasks = Task.Supervisor.start_link()
+        linked = Enum.map(values, fn value -> Task.Supervisor.async(tasks, fn -> value * 2 end) end)
+        assert(Task.await_many(linked) == Enum.map(values, fn value -> value * 2 end))
+        unlinked = Enum.map(values, fn value -> Task.Supervisor.async_nolink(tasks, fn -> value + 1 end) end)
+        assert(Enum.map(unlinked, fn task -> Task.yield(task, 5000) end) == Enum.map(values, fn value -> some(ok(value + 1)) end))
+        assert(settled(tasks, 0, 500))
+        assert(DynamicSupervisor.stop(tasks))
+      end
+    end
+  end
+end
