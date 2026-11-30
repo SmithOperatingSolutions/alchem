@@ -1,0 +1,244 @@
+defmodule HttpModuleTest do
+  @moduletag area: "HTTP"
+
+  # A server that answers with the request's method, path and body.
+  def echoing(): http_server do
+    ok(server) = HTTP.serve("127.0.0.1:0", fn request ->
+      HTTP.text(200, request.method <> " " <> request.path <> " " <> request.body)
+    end)
+    server
+  end
+
+  def asked(method: string, path: string): HTTP.Request do
+    %HTTP.Request{method: method, path: path, query: "", headers: [], body: ""}
+  end
+
+  describe "responses" do
+    test "text and json make a response with a status and a body" do
+      response = HTTP.text(404, "not found")
+      assert({response.status, response.body} == {404, "not found"})
+      assert(HTTP.json(200, JSON.object(%{"ok" => JSON.boolean(true)})).body == "{\"ok\":true}")
+      assert(HTTP.json(201, JSON.list([JSON.integer(1)])).status == 201)
+    end
+
+    test "read gives the whole body of a response, its chunks too" do
+      assert(HTTP.read(HTTP.chunked(200, [], ["a", "b"])) == "ab")
+      assert(HTTP.read(HTTP.text(200, "c")) == "c")
+      assert(HTTP.read(HTTP.chunked(200, [], Stream.map(1..3, fn n -> to_string(n) end))) == "123")
+    end
+
+    test "header gives the first value of a header, by name in any case" do
+      assert(HTTP.header([{"content-type", "text/plain"}], "Content-Type") == some("text/plain"))
+      assert(HTTP.header([{"x-a", "1"}, {"x-a", "2"}], "x-a") == some("1"))
+      assert(HTTP.header([{"content-type", "text/plain"}], "accept") == none)
+      assert(HTTP.header([], "accept") == none)
+    end
+  end
+
+  describe "routes" do
+    test "match takes a method and a path pattern, and gives the parameters" do
+      nothing: map[string, string] = %{}
+      request = asked("GET", "/users/7")
+      assert(HTTP.match(request, "GET", "/users/:id") == some(%{"id" => "7"}))
+      assert(HTTP.match(request, "*", "/users/:id") == some(%{"id" => "7"}))
+      assert(HTTP.match(request, "GET", "/users/7") == some(nothing))
+      assert(HTTP.match(request, "GET", "/posts/:id") == none)
+      assert(HTTP.match(request, "POST", "/users/:id") == none)
+      assert(HTTP.match(request, "GET", "/users") == none)
+    end
+
+    test "a pattern's *name takes the rest of the path" do
+      request = asked("GET", "/files/a/b/c.txt")
+      assert(HTTP.match(request, "GET", "/files/*path") == some(%{"path" => "a/b/c.txt"}))
+      assert(HTTP.match(request, "GET", "/:kind/*path") == some(%{"kind" => "files", "path" => "a/b/c.txt"}))
+    end
+
+    test "route answers with the first route that matches, 404 for no path and 405 for another method" do
+      show = fn(_: HTTP.Request, params: map[string, string]): HTTP.Response do HTTP.text(200, Map.get(params, "id", "")) end
+      list = fn(_: HTTP.Request, _: map[string, string]): HTTP.Response do HTTP.text(200, "all") end
+      request = asked("GET", "/users/7")
+      assert(HTTP.route(request, [{"GET", "/users/:id", show}]).body == "7")
+      assert(HTTP.route(request, [{"GET", "/users", list}, {"GET", "/users/:id", show}]).body == "7")
+      assert(HTTP.route(asked("GET", "/users"), [{"GET", "/users", list}, {"GET", "/users/:id", show}]).body == "all")
+      assert(HTTP.route(request, [{"POST", "/users/:id", show}]).status == 405)
+      assert(HTTP.header(HTTP.route(request, [{"POST", "/users/:id", show}]).headers, "allow") == some("POST"))
+      assert(HTTP.route(request, [{"GET", "/posts/:id", show}]).status == 404)
+      assert(HTTP.route(request, []).status == 404)
+    end
+  end
+
+  describe "a server and its clients" do
+    test "serve answers requests with what its handler gives, and address says where" do
+      server = echoing()
+      assert(String.starts_with?(HTTP.address(server), "127.0.0.1:"))
+      base = "http://" <> HTTP.address(server)
+      ok(response) = HTTP.get(base <> "/hello")
+      assert({response.status, response.body} == {200, "GET /hello "})
+      assert(HTTP.stop(server))
+    end
+
+    test "get takes headers, and the handler sees them in lower case" do
+      ok(server) = HTTP.serve("127.0.0.1:0", fn request ->
+        case HTTP.header(request.headers, "x-asked") do
+          some(value) -> HTTP.text(200, value <> " " <> request.query)
+          none -> HTTP.text(400, "no header")
+        end
+      end)
+      base = "http://" <> HTTP.address(server)
+      ok(with_header) = HTTP.get(base <> "/a?b=c", [{"X-Asked", "yes"}])
+      assert({with_header.status, with_header.body} == {200, "yes b=c"})
+      ok(without) = HTTP.get(base <> "/a")
+      assert({without.status, without.body} == {400, "no header"})
+      assert(HTTP.stop(server))
+    end
+
+    test "post and request send a body with any method" do
+      server = echoing()
+      base = "http://" <> HTTP.address(server)
+      ok(posted) = HTTP.post(base <> "/items", "apple", [{"content-type", "text/plain"}])
+      assert(posted.body == "POST /items apple")
+      ok(replaced) = HTTP.request("PUT", base <> "/x", [], "v")
+      assert(replaced.body == "PUT /x v")
+      ok(deleted) = HTTP.request("DELETE", base <> "/x", [], "", 5000)
+      assert(deleted.body == "DELETE /x ")
+      ok(kept) = HTTP.request("GET", base <> "/x", [], "", [redirect: "false"])
+      assert(kept.status == 200)
+      assert(HTTP.stop(server))
+    end
+
+    test "a response with any status is ok, and a handler that fails answers 500" do
+      ok(server) = HTTP.serve("127.0.0.1:0", fn request ->
+        if request.path == "/fail" do
+          HTTP.text(String.to_integer("not a number"), "never")
+        else
+          HTTP.text(418, "teapot")
+        end
+      end)
+      base = "http://" <> HTTP.address(server)
+      ok(odd) = HTTP.get(base <> "/")
+      assert({odd.status, odd.body} == {418, "teapot"})
+      ok(failed) = HTTP.get(base <> "/fail")
+      assert(failed.status == 500)
+      ok(after_failure) = HTTP.get(base <> "/")
+      assert(after_failure.status == 418)
+      assert(HTTP.stop(server))
+    end
+
+    test "a request that gets no response is an error" do
+      ok(listener) = TCP.listen("127.0.0.1:0")
+      address = TCP.address(listener)
+      assert(TCP.close(listener))
+      answer = case HTTP.request("GET", "http://" <> address <> "/", [], "", 2000) do
+        ok(_) -> "answered"
+        error(_) -> "no response"
+      end
+      assert(answer == "no response")
+    end
+
+    test "request gives up after its time when the handler takes longer" do
+      ok(server) = HTTP.serve("127.0.0.1:0", fn _ ->
+        Process.sleep(2000)
+        HTTP.text(200, "late")
+      end)
+      answer = case HTTP.request("GET", "http://" <> HTTP.address(server) <> "/", [], "", 50) do
+        ok(_) -> "answered"
+        error(reason) -> reason
+      end
+      assert(answer == "timeout")
+      assert(HTTP.stop(server))
+    end
+
+    test "chunked sends a body as it is made, and stream reads one as it arrives" do
+      ok(server) = HTTP.serve("127.0.0.1:0", fn _ -> HTTP.chunked(200, [], Stream.map(1..3, fn n -> to_string(n) end)) end)
+      base = "http://" <> HTTP.address(server)
+      ok(whole) = HTTP.get(base)
+      assert(whole.body == "123")
+      ok(streamed) = HTTP.stream("GET", base <> "/s", [], "")
+      assert(streamed.status == 200)
+      assert(HTTP.read(streamed) == "123")
+      assert(HTTP.stop(server))
+    end
+
+    test "serve takes limits, and stop ends a server that await then sees ended" do
+      ok(server) = HTTP.serve("127.0.0.1:0", fn _ -> HTTP.text(200, "limited") end, [read_timeout: 5000, write_timeout: 5000])
+      refute(HTTP.await(server, 10))
+      ok(response) = HTTP.get("http://" <> HTTP.address(server))
+      assert(response.body == "limited")
+      address = HTTP.address(server)
+      assert(HTTP.stop(server))
+      assert(HTTP.await(server, 5000))
+      answer = case HTTP.request("GET", "http://" <> address <> "/", [], "", 2000) do
+        ok(_) -> "answered"
+        error(_) -> "no response"
+      end
+      assert(answer == "no response")
+    end
+
+    test "serve_tls needs a certificate and a key it can read" do
+      plain = case HTTP.serve_tls("127.0.0.1:0", fn _ -> HTTP.text(200, "secure") end, [certfile: "missing.pem", keyfile: "missing.pem"]) do
+        ok(_) -> "serving"
+        error(_) -> "no certificate"
+      end
+      assert(plain == "no certificate")
+      limited = case HTTP.serve_tls("127.0.0.1:0", fn _ -> HTTP.text(200, "secure") end, [certfile: "missing.pem", keyfile: "missing.pem"], [read_timeout: 1000]) do
+        ok(_) -> "serving"
+        error(_) -> "no certificate"
+      end
+      assert(limited == "no certificate")
+    end
+
+    test "take_over gives a handler its request's connection as a socket" do
+      ok(server) = HTTP.serve("127.0.0.1:0", fn request ->
+        case HTTP.take_over(request) do
+          ok(conn) ->
+            TCP.send(conn, "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nhi")
+            TCP.close(conn)
+            HTTP.text(200, "")
+          error(reason) -> HTTP.text(500, reason)
+        end
+      end)
+      ok(reply) = HTTP.get("http://" <> HTTP.address(server) <> "/")
+      assert(reply.body == "hi")
+      assert(HTTP.stop(server))
+    end
+  end
+
+  describe "properties" do
+    test "a body sent is the body the handler sees and sends back" do
+      check all text <- Gen.string(:printable), segment <- Gen.string(:lower), max_runs: 20 do
+        server = echoing()
+        base = "http://" <> HTTP.address(server)
+        ok(posted) = HTTP.post(base <> "/" <> segment, text, [])
+        assert({posted.status, posted.body} == {200, "POST /" <> segment <> " " <> text})
+        ok(got) = HTTP.get(base <> "/" <> segment)
+        assert(got.body == "GET /" <> segment <> " ")
+        ok(streamed) = HTTP.stream("PUT", base <> "/" <> segment, [], text)
+        assert(HTTP.read(streamed) == "PUT /" <> segment <> " " <> text)
+        assert(HTTP.stop(server))
+      end
+    end
+
+    test "a path matches the pattern its segments were made from, with those segments as parameters" do
+      check all id <- Gen.string(:alphanumeric), rest <- Gen.list_of(Gen.string(:lower), 1, 4), id != "" and Enum.all?(rest, fn part -> part != "" end) do
+        request = asked("GET", "/users/" <> id <> "/" <> Enum.join(rest, "/"))
+        assert(HTTP.match(request, "GET", "/users/:id/*rest") == some(%{"id" => id, "rest" => Enum.join(rest, "/")}))
+        assert(HTTP.match(request, "*", "/:kind/:id/*rest") == some(%{"id" => id, "kind" => "users", "rest" => Enum.join(rest, "/")}))
+        assert(HTTP.match(request, "POST", "/users/:id/*rest") == none)
+        assert(HTTP.match(request, "GET", "/users/:id") == none)
+        handler = fn(_: HTTP.Request, params: map[string, string]): HTTP.Response do HTTP.text(200, Map.get(params, "id", "") <> "|" <> Map.get(params, "rest", "")) end
+        assert(HTTP.route(request, [{"GET", "/users/:id", handler}, {"GET", "/users/:id/*rest", handler}]).body == id <> "|" <> Enum.join(rest, "/"))
+        assert(HTTP.route(request, [{"PUT", "/users/:id/*rest", handler}]).status == 405)
+      end
+    end
+
+    test "a chunked body read whole is its pieces joined" do
+      check all pieces <- Gen.list_of(Gen.string(:alphanumeric), 0, 6), max_runs: 20 do
+        assert(HTTP.read(HTTP.chunked(200, [], pieces)) == Enum.join(pieces))
+        ok(server) = HTTP.serve("127.0.0.1:0", fn _ -> HTTP.chunked(200, [], pieces) end)
+        ok(response) = HTTP.get("http://" <> HTTP.address(server))
+        assert(response.body == Enum.join(pieces))
+        assert(HTTP.stop(server))
+      end
+    end
+  end
+end

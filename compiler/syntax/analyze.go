@@ -507,10 +507,14 @@ func (c checker) expr(e *ast.Expr, scope map[string]string, expected ...string) 
 			if (!generated(param.Name) && !bindingName(param.Name)) || !validType(param.Type) || c.wellFormed(param.Type, c.vars) != "" {
 				return fail("invalid closure parameter")
 			}
-			if _, exists := local[param.Name]; exists {
+			// _ names no binding: a closure may leave several parameters
+			// unnamed, as a function may.
+			if _, exists := local[param.Name]; exists && param.Name != "_" {
 				return fail("closure parameter shadows an existing binding: " + param.Name)
 			}
-			local[param.Name] = param.Type
+			if param.Name != "_" {
+				local[param.Name] = param.Type
+			}
 			parts = append(parts, param.Type)
 		}
 		if message := c.wellFormed(e.ReturnType, c.vars); message != "" {

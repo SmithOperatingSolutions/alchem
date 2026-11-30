@@ -1,0 +1,265 @@
+defmodule WebsocketModuleTest do
+  @moduletag area: "WebSocket"
+
+  # Answers each text message in capitals and each binary one as it is, until the other end closes.
+  def echo(ws: websocket): integer do
+    case WebSocket.recv(ws, 10000) do
+      ok(WebSocket.Event.text(text)) ->
+        WebSocket.send(ws, String.upcase(text))
+        echo(ws)
+      ok(WebSocket.Event.binary(data)) ->
+        WebSocket.send_binary(ws, data)
+        echo(ws)
+      _ -> 0
+    end
+  end
+
+  def echoing(): http_server do
+    ok(server) = HTTP.serve("127.0.0.1:0", fn request ->
+      case WebSocket.upgrade(request) do
+        ok(ws) ->
+          echo(ws)
+          HTTP.text(200, "")
+        error(reason) -> HTTP.text(400, reason)
+      end
+    end)
+    server
+  end
+
+  describe "connecting" do
+    test "connect opens a socket to a server that upgrades its request" do
+      server = echoing()
+      ok(ws) = WebSocket.connect("ws://" <> HTTP.address(server) <> "/echo", 5000)
+      assert(WebSocket.send(ws, "hi") == ok({}))
+      assert(WebSocket.recv(ws, 5000) == ok(WebSocket.Event.text("HI")))
+      assert(String.starts_with?(WebSocket.peer(ws), "127.0.0.1:"))
+      assert(WebSocket.peer(ws) == HTTP.address(server))
+      assert(WebSocket.close(ws))
+      assert(HTTP.stop(server))
+    end
+
+    test "connect takes an address that starts with ws:// or wss://" do
+      server = echoing()
+      answer = case WebSocket.connect("http://" <> HTTP.address(server), 5000) do
+        ok(_) -> "connected"
+        error(reason) -> reason
+      end
+      assert(answer == "a WebSocket address starts with ws:// or wss://")
+      assert(HTTP.stop(server))
+    end
+
+    test "connect takes options and headers for the handshake" do
+      ok(server) = HTTP.serve("127.0.0.1:0", fn request ->
+        said = Enum.join(Enum.map(["origin", "x-token"], fn name ->
+          case HTTP.header(request.headers, name) do
+            some(value) -> value
+            none -> "none"
+          end
+        end), "|")
+        case WebSocket.upgrade(request) do
+          ok(ws) ->
+            WebSocket.send(ws, said)
+            WebSocket.recv(ws, 10000)
+            HTTP.text(200, "")
+          error(reason) -> HTTP.text(400, reason)
+        end
+      end)
+      ok(ws) = WebSocket.connect("ws://" <> HTTP.address(server), 5000, [origin: "http://example.test"], [{"x-token", "t1"}])
+      assert(WebSocket.recv(ws, 5000) == ok(WebSocket.Event.text("http://example.test|t1")))
+      assert(WebSocket.close(ws))
+      assert(HTTP.stop(server))
+    end
+
+    test "upgrade refuses a request that is no WebSocket handshake, and the handler answers it" do
+      server = echoing()
+      ok(plain) = HTTP.get("http://" <> HTTP.address(server) <> "/echo")
+      assert({plain.status, plain.body} == {400, "not a WebSocket request: no upgrade to websocket"})
+      assert(HTTP.stop(server))
+    end
+
+    test "a socket compresses its messages when both ends ask for it" do
+      ok(server) = HTTP.serve("127.0.0.1:0", fn request ->
+        ok(socket) = WebSocket.upgrade(request, [compress: true])
+        echo(socket)
+        HTTP.text(200, "")
+      end)
+      ok(ws) = WebSocket.connect("ws://" <> HTTP.address(server), 5000, [compress: "true"])
+      assert(WebSocket.compressed?(ws))
+      assert(WebSocket.send(ws, String.duplicate("abc", 200)) == ok({}))
+      assert(WebSocket.recv(ws, 5000) == ok(WebSocket.Event.text(String.duplicate("ABC", 200))))
+      ok(plain) = WebSocket.connect("ws://" <> HTTP.address(server), 5000)
+      refute(WebSocket.compressed?(plain))
+      assert(WebSocket.close(ws))
+      assert(WebSocket.close(plain))
+      assert(HTTP.stop(server))
+    end
+
+    test "upgrade bounds the messages it takes" do
+      ok(server) = HTTP.serve("127.0.0.1:0", fn request ->
+        ok(socket) = WebSocket.upgrade(request, [max_message_bytes: 8])
+        echo(socket)
+        HTTP.text(200, "")
+      end)
+      ok(ws) = WebSocket.connect("ws://" <> HTTP.address(server), 5000)
+      assert(WebSocket.send(ws, "short") == ok({}))
+      assert(WebSocket.recv(ws, 5000) == ok(WebSocket.Event.text("SHORT")))
+      assert(WebSocket.send(ws, "far too long a message") == ok({}))
+      ended = case WebSocket.recv(ws, 5000) do
+        ok(WebSocket.Event.text(_)) -> "answered"
+        _ -> "ended"
+      end
+      assert(ended == "ended")
+      WebSocket.close(ws)
+      assert(HTTP.stop(server))
+    end
+  end
+
+  describe "messages" do
+    test "send sends text, and send_binary any bytes" do
+      server = echoing()
+      ok(ws) = WebSocket.connect("ws://" <> HTTP.address(server) <> "/echo", 5000)
+      assert(WebSocket.send(ws, "abc") == ok({}))
+      assert(WebSocket.recv(ws, 5000) == ok(WebSocket.Event.text("ABC")))
+      assert(WebSocket.send_binary(ws, "\x01\xff") == ok({}))
+      assert(WebSocket.recv(ws, 5000) == ok(WebSocket.Event.binary("\x01\xff")))
+      assert(WebSocket.send(ws, "") == ok({}))
+      assert(WebSocket.recv(ws, 5000) == ok(WebSocket.Event.text("")))
+      assert(WebSocket.close(ws))
+      assert(HTTP.stop(server))
+    end
+
+    test "recv gives up after its time, and says when the socket has closed" do
+      server = echoing()
+      ok(ws) = WebSocket.connect("ws://" <> HTTP.address(server) <> "/echo", 5000)
+      assert(WebSocket.recv(ws, 10) == error("timeout"))
+      assert(WebSocket.send(ws, "x") == ok({}))
+      assert(WebSocket.recv(ws, 5000) == ok(WebSocket.Event.text("X")))
+      assert(WebSocket.close(ws))
+      assert(WebSocket.recv(ws, 5000) == ok(WebSocket.Event.closed(1000, "")))
+      assert(WebSocket.recv(ws, 5000) == error("closed"))
+      assert(HTTP.stop(server))
+    end
+
+    test "close closes a socket once, and a closed socket sends nothing" do
+      server = echoing()
+      ok(ws) = WebSocket.connect("ws://" <> HTTP.address(server) <> "/echo", 5000)
+      assert(WebSocket.close(ws))
+      refute(WebSocket.close(ws))
+      assert(WebSocket.send(ws, "late") == error("closed"))
+      assert(WebSocket.send_binary(ws, "late") == error("closed"))
+      assert(HTTP.stop(server))
+    end
+
+    test "close with a code and a reason tells the other end both" do
+      seen = Agent.start(fn -> "nothing" end)
+      ok(server) = HTTP.serve("127.0.0.1:0", fn request ->
+        ok(socket) = WebSocket.upgrade(request)
+        heard = case WebSocket.recv(socket, 10000) do
+          ok(WebSocket.Event.closed(code, reason)) -> Integer.to_string(code) <> " " <> reason
+          _ -> "something else"
+        end
+        Agent.update(seen, fn _ -> heard end)
+        HTTP.text(200, "")
+      end)
+      ok(ws) = WebSocket.connect("ws://" <> HTTP.address(server), 5000)
+      assert(WebSocket.close(ws, 3001, "done here"))
+      assert(Enum.any?(List.range(1, 500), fn _ ->
+        Process.sleep(5)
+        Agent.get(seen, fn heard -> heard end) == "3001 done here"
+      end))
+      assert(HTTP.stop(server))
+      assert(Agent.stop(seen))
+    end
+  end
+
+  describe "active sockets and owners" do
+    test "setopts with active: :once sends the next event to the owner" do
+      server = echoing()
+      ok(ws) = WebSocket.connect("ws://" <> HTTP.address(server) <> "/echo", 5000)
+      me: pid[WebSocket.Event] = Process.self(8)
+      assert(WebSocket.setopts(ws, [active: :once]) == ok({}))
+      assert(WebSocket.send(ws, "hi") == ok({}))
+      assert(Process.receive(me, 5000) == {true, WebSocket.Event.text("HI")})
+      assert(WebSocket.send(ws, "again") == ok({}))
+      assert(WebSocket.recv(ws, 5000) == ok(WebSocket.Event.text("AGAIN")))
+      assert(WebSocket.close(ws))
+      assert(HTTP.stop(server))
+    end
+
+    test "an active socket sends every event, the close among them" do
+      server = echoing()
+      ok(ws) = WebSocket.connect("ws://" <> HTTP.address(server) <> "/echo", 5000)
+      me: pid[WebSocket.Event] = Process.self(8)
+      assert(WebSocket.setopts(ws, [active: :true]) == ok({}))
+      assert(WebSocket.send(ws, "one") == ok({}))
+      assert(WebSocket.send_binary(ws, "two") == ok({}))
+      assert(Process.receive(me, 5000) == {true, WebSocket.Event.text("ONE")})
+      assert(Process.receive(me, 5000) == {true, WebSocket.Event.binary("two")})
+      assert(WebSocket.setopts(ws, [active: :false]) == ok({}))
+      # The socket is passive once the sending under way has stopped.
+      assert(Enum.any?(List.range(1, 500), fn _ ->
+        Process.sleep(10)
+        WebSocket.recv(ws, 10) == error("timeout")
+      end))
+      assert(WebSocket.send(ws, "three") == ok({}))
+      assert(WebSocket.recv(ws, 5000) == ok(WebSocket.Event.text("THREE")))
+      assert(WebSocket.close(ws))
+      assert(HTTP.stop(server))
+    end
+
+    test "controlling_process hands a socket to another process, which receives its events" do
+      server = echoing()
+      ok(ws) = WebSocket.connect("ws://" <> HTTP.address(server) <> "/echo", 5000)
+      heard = Agent.start(fn -> "nothing" end)
+      keeper: pid[WebSocket.Event] = Process.spawn(fn(self: pid[WebSocket.Event]): integer do
+        text = case Process.receive(self, 10000) do
+          {true, WebSocket.Event.text(sent)} -> sent
+          _ -> "no message"
+        end
+        Agent.update(heard, fn _ -> text end)
+        0
+      end, 4)
+      assert(WebSocket.controlling_process(ws, keeper))
+      assert(WebSocket.setopts(ws, [active: :once]) == ok({}))
+      assert(WebSocket.send(ws, "for the keeper") == ok({}))
+      assert(Process.await(keeper, 15000) == {true, "normal"})
+      assert(Agent.get(heard, fn text -> text end) == "FOR THE KEEPER")
+      assert(HTTP.stop(server))
+      assert(Agent.stop(heard))
+    end
+  end
+
+  describe "properties" do
+    test "every message sent comes back in order, text in capitals and bytes as they are" do
+      check all texts <- Gen.list_of(Gen.string(:alphanumeric), 0, 6), bytes <- Gen.list_of(Gen.integer(0, 255), 0, 60), max_runs: 12 do
+        server = echoing()
+        ok(ws) = WebSocket.connect("ws://" <> HTTP.address(server), 5000)
+        assert(Enum.all?(texts, fn text -> WebSocket.send(ws, text) == ok({}) end))
+        assert(Enum.map(texts, fn _ -> WebSocket.recv(ws, 5000) end) == Enum.map(texts, fn text -> ok(WebSocket.Event.text(String.upcase(text))) end))
+        data = Binary.from_list(bytes)
+        assert(WebSocket.send_binary(ws, data) == ok({}))
+        assert(WebSocket.recv(ws, 5000) == ok(WebSocket.Event.binary(data)))
+        assert(WebSocket.close(ws))
+        assert(WebSocket.recv(ws, 5000) == ok(WebSocket.Event.closed(1000, "")))
+        assert(HTTP.stop(server))
+      end
+    end
+
+    test "a message of any length comes back whole, compressed or not" do
+      check all size <- Gen.integer(0, 3000), compress <- Gen.boolean(), max_runs: 12 do
+        ok(server) = HTTP.serve("127.0.0.1:0", fn request ->
+          ok(socket) = WebSocket.upgrade(request, [compress: true])
+          echo(socket)
+          HTTP.text(200, "")
+        end)
+        ok(ws) = WebSocket.connect("ws://" <> HTTP.address(server), 5000, [compress: (if compress do "true" else "false" end)])
+        assert(WebSocket.compressed?(ws) == compress)
+        text = String.slice(String.duplicate("abcdefghij", div(size, 10) + 1), 0, size)
+        assert(WebSocket.send(ws, text) == ok({}))
+        assert(WebSocket.recv(ws, 5000) == ok(WebSocket.Event.text(String.upcase(text))))
+        assert(WebSocket.close(ws))
+        assert(HTTP.stop(server))
+      end
+    end
+  end
+end

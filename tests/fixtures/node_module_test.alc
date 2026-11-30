@@ -1,0 +1,185 @@
+defmodule NodeModuleTest do
+  @moduletag area: "Node"
+
+  # This program as a node: it becomes one once, here or in another test.
+  def started(): boolean do
+    answer = Node.start("node_module_test", "127.0.0.1:0", "node module test cookie")
+    answer == ok({}) or answer == error("this program is already a node")
+  end
+
+  describe "this node" do
+    test "start makes the program a node once, with a name and an address" do
+      assert(started())
+      assert(Node.start("again", "127.0.0.1:0", "secret") == error("this program is already a node"))
+      # With two arguments the cookie comes from ALCHEM_COOKIE, which is asked for first.
+      without_cookie = case Node.start("again", "127.0.0.1:0") do
+        ok(_) -> "started"
+        error(reason) -> reason
+      end
+      assert(without_cookie in ["this program is already a node", "set the ALCHEM_COOKIE environment variable, or pass the cookie to Node.start"])
+      assert(Node.self() != "")
+      assert(String.starts_with?(Node.address(), "127.0.0.1:"))
+      assert(String.to_integer(List.last!(String.split(Node.address(), ":"))) > 0)
+    end
+
+    test "start refuses an option it does not have" do
+      assert(Node.start("docs", "127.0.0.1:0", "secret", [loud: true]) == error("unknown option :loud; Node.start takes encrypted:"))
+    end
+
+    test "list names the nodes connected, and disconnect closes a connection there is" do
+      assert(started())
+      refute(Enum.member?(Node.list(), "nobody"))
+      refute(Node.disconnect("nobody"))
+    end
+
+    test "connect gives an error where no node listens" do
+      assert(started())
+      ok(listener) = TCP.listen("127.0.0.1:0")
+      address = TCP.address(listener)
+      assert(TCP.close(listener))
+      plain = case Node.connect(address) do
+        ok(name) -> name
+        error(_) -> "not reachable"
+      end
+      assert(plain == "not reachable")
+      once = case Node.connect(address, [reconnect: false]) do
+        ok(name) -> name
+        error(_) -> "not reachable"
+      end
+      assert(once == "not reachable")
+    end
+  end
+
+  describe "functions a node serves" do
+    test "serve offers a function under a name, and call runs it and gives its result" do
+      assert(started())
+      assert(Node.serve(:node_module_test_square, fn(n: integer): integer do n * n end))
+      squared: result[integer, string] = Node.call(Node.self(), :node_module_test_square, 7)
+      assert(squared == ok(49))
+      timed: result[integer, string] = Node.call(Node.self(), :node_module_test_square, -3, 5000)
+      assert(timed == ok(9))
+    end
+
+    test "call gives an error for a name nothing is served under, and for a function that fails" do
+      assert(started())
+      missing: result[integer, string] = Node.call(Node.self(), :node_module_test_nothing, 1)
+      absent = case missing do
+        ok(_) -> "answered"
+        error(_) -> "refused"
+      end
+      assert(absent == "refused")
+      assert(Node.serve(:node_module_test_fails, fn(text: string): integer do String.to_integer(text) end))
+      good: result[integer, string] = Node.call(Node.self(), :node_module_test_fails, "12")
+      assert(good == ok(12))
+      bad: result[integer, string] = Node.call(Node.self(), :node_module_test_fails, "x")
+      reason = case bad do
+        ok(_) -> "answered"
+        error(why) -> why
+      end
+      assert(String.contains?(reason, "is not an integer"))
+    end
+
+    test "cast runs a served function without waiting, and says whether the name is served here" do
+      assert(started())
+      seen = Agent.start(fn -> 0 end)
+      assert(Node.serve(:node_module_test_noted, fn(n: integer): integer do
+        Agent.update(seen, fn _ -> n end)
+        n
+      end))
+      assert(Node.cast(Node.self(), :node_module_test_noted, 5))
+      assert(Enum.any?(List.range(1, 500), fn _ ->
+        Process.sleep(5)
+        Agent.get(seen, fn n -> n end) == 5
+      end))
+      refute(Node.cast(Node.self(), :node_module_test_unserved, 1))
+      assert(Agent.stop(seen))
+    end
+  end
+
+  describe "processes and streams by name" do
+    test "register_global takes a name once, and whereis_global finds the process" do
+      assert(started())
+      me: pid[string] = Process.self(4)
+      assert(Node.register_global(me, :node_module_test_global))
+      refute(Node.register_global(me, :node_module_test_global))
+      found: option[pid[string]] = Node.whereis_global(:node_module_test_global)
+      sent = case found do
+        some(named) -> Process.send(named, "hello", 100)
+        none -> false
+      end
+      assert(sent)
+      assert(Process.receive(me, 1000) == {true, "hello"})
+      missing: option[pid[string]] = Node.whereis_global(:node_module_test_no_such)
+      absent = case missing do
+        some(_) -> "found"
+        none -> "missing"
+      end
+      assert(absent == "missing")
+    end
+
+    test "whereis finds nothing on a node that is not connected" do
+      assert(started())
+      found: option[pid[string]] = Node.whereis("elsewhere", :logger, 100)
+      sent = case found do
+        some(logger) -> Process.send(logger, "hello", 100)
+        none -> false
+      end
+      refute(sent)
+      quick: option[pid[string]] = Node.whereis("elsewhere", :logger)
+      absent = case quick do
+        some(_) -> "found"
+        none -> "missing"
+      end
+      assert(absent == "missing")
+    end
+
+    test "stream gives an error for a node that is not connected" do
+      assert(started())
+      squares: result[stream[integer], string] = Node.stream("elsewhere", :node_module_test_squares)
+      taken = case squares do
+        ok(found) -> Enum.take(found, 3)
+        error(_) -> [-1]
+      end
+      assert(taken == [-1])
+    end
+  end
+
+  describe "events" do
+    test "monitor of a node that is not connected gives its event at once" do
+      reference = Node.monitor("elsewhere")
+      {arrived, noticed, _, reason} = Process.event(5000)
+      assert(arrived and noticed == reference and reason == "nodedown elsewhere")
+    end
+
+    test "monitor_nodes subscribes to connections, and none is made here" do
+      assert(started())
+      reference = Node.monitor_nodes()
+      {arrived, _, _, _} = Process.event(10)
+      refute(arrived or reference == 0)
+    end
+  end
+
+  describe "properties" do
+    test "a served function gives every caller its own result" do
+      assert(started())
+      assert(Node.serve(:node_module_test_double, fn(n: integer): integer do n * 2 end))
+      check all values <- Gen.list_of(Gen.integer(-1000, 1000), 0, 8), max_runs: 20 do
+        answers = Task.await_many(Enum.map(values, fn value -> Task.async(fn ->
+          doubled: result[integer, string] = Node.call(Node.self(), :node_module_test_double, value, 10000)
+          doubled
+        end) end), 20000)
+        assert(answers == Enum.map(values, fn value -> ok(value * 2) end))
+      end
+    end
+
+    test "what crosses to a served function comes back as it was" do
+      assert(started())
+      assert(Node.serve(:node_module_test_same, fn(held: tuple[string, list[integer], option[boolean]]): tuple[string, list[integer], option[boolean]] do held end))
+      check all text <- Gen.string(:printable), numbers <- Gen.list_of(Gen.integer()), flag <- Gen.boolean(), max_runs: 30 do
+        held = {text, numbers, (if flag do some(flag) else none end)}
+        back: result[tuple[string, list[integer], option[boolean]], string] = Node.call(Node.self(), :node_module_test_same, held)
+        assert(back == ok(held))
+      end
+    end
+  end
+end
