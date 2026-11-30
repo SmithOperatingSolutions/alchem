@@ -3582,7 +3582,7 @@ alx> MapSet.union(MapSet.new([1]), MapSet.new([2])) |> MapSet.to_list()
 
 ## String
 
-UTF-8 strings. Lengths and positions count Unicode code points.
+UTF-8 strings. Lengths and positions count characters: a letter and the marks on it are one.
 
 ### String.at
 
@@ -3799,7 +3799,7 @@ some("c")
 String.length(string) -> integer
 ```
 
-The number of characters (code points).
+The number of characters (grapheme clusters).
 
 ```elixir
 alx> String.length("héllo")
@@ -4048,7 +4048,7 @@ alx> String.split("a, b;c", ~r/[,;]\s*/)
 String.split_at(string, integer) -> tuple[string,string]
 ```
 
-Splits into two at a position.
+Splits into two at a position counted in characters; a negative position counts from the end.
 
 ```elixir
 alx> String.split_at("alchemy", 2)
