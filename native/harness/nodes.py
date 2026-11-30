@@ -24,6 +24,7 @@ import importlib.util
 import os
 import signal
 import subprocess
+from placing import placed
 import sys
 import tempfile
 
@@ -1662,8 +1663,7 @@ def bounds(directory,seconds):
 def build(compiler,source,path):
     built=subprocess.run([str(compiler)],input=source,capture_output=True,env={'PATH':''},timeout=180)
     assert (built.returncode,built.stderr)==(0,b''),(source,built.returncode,built.stderr)
-    path.unlink(missing_ok=True);path.write_bytes(built.stdout);path.chmod(0o700)
-    return path
+    return placed(path,built.stdout)
 
 
 def killed(process):
