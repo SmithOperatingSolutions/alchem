@@ -1,0 +1,135 @@
+defmodule NaivedatetimeModuleTest do
+  @moduletag area: "NaiveDateTime"
+
+  describe "making and reading" do
+    test "new builds from a date and a time, or from six numbers" do
+      assert(NaiveDateTime.new(~D[2026-01-05], ~T[13:04:05]) == ok(~N[2026-01-05 13:04:05]))
+      assert(NaiveDateTime.new(2026, 1, 5, 13, 4, 5) == ok(~N[2026-01-05 13:04:05]))
+    end
+
+    test "new gives an error for a date or a time that does not exist" do
+      assert(NaiveDateTime.new(2026, 2, 30, 0, 0, 0) == error("invalid date or time"))
+      assert(NaiveDateTime.new(2026, 1, 5, 24, 0, 0) == error("invalid date or time"))
+    end
+
+    test "new! fails on one, and keeps a time's fraction" do
+      assert(NaiveDateTime.new!(~D[2026-01-05], ~T[13:04:05.5]) == ~N[2026-01-05 13:04:05.500000])
+      assert(NaiveDateTime.new!(2026, 1, 5, 13, 4, 5) == ~N[2026-01-05 13:04:05])
+      assert_raise("invalid date or time", fn -> NaiveDateTime.new!(2026, 2, 30, 0, 0, 0) end)
+    end
+
+    test "from_iso8601 reads a T or a space between the date and the time" do
+      assert(NaiveDateTime.from_iso8601("2026-01-05T13:04:05") == ok(~N[2026-01-05 13:04:05]))
+      assert(NaiveDateTime.from_iso8601("2026-01-05 13:04:05.25") == ok(~N[2026-01-05 13:04:05.250000]))
+    end
+
+    test "from_iso8601 gives an error for a zone, a date alone or a date that does not exist" do
+      assert(NaiveDateTime.from_iso8601("2026-01-05T13:04:05Z") == error("invalid date and time: \"2026-01-05T13:04:05Z\""))
+      assert(NaiveDateTime.from_iso8601("2026-01-05") == error("invalid date and time: \"2026-01-05\""))
+      assert(NaiveDateTime.from_iso8601("2026-02-30T00:00:00") == error("invalid date and time: \"2026-02-30T00:00:00\""))
+    end
+
+    test "from_iso8601! fails on text that is none" do
+      assert(NaiveDateTime.from_iso8601!("2026-01-05 13:04:05") == ~N[2026-01-05 13:04:05])
+      assert_raise("invalid date and time: \"soon\"", fn -> NaiveDateTime.from_iso8601!("soon") end)
+    end
+
+    test "to_iso8601 writes a T and to_string a space" do
+      assert(NaiveDateTime.to_iso8601(~N[2026-01-05 13:04:05]) == "2026-01-05T13:04:05")
+      assert(NaiveDateTime.to_iso8601(~N[2026-01-05 13:04:05.250000]) == "2026-01-05T13:04:05.25")
+      assert(NaiveDateTime.to_string(~N[2026-01-05 13:04:05]) == "2026-01-05 13:04:05")
+    end
+
+    test "to_date and to_time give the two parts" do
+      assert(NaiveDateTime.to_date(~N[2026-01-05 13:04:05]) == ~D[2026-01-05])
+      assert(NaiveDateTime.to_time(~N[2026-01-05 13:04:05.5]) == ~T[13:04:05.500000])
+    end
+
+    test "utc_now is a date and time of these years" do
+      assert(NaiveDateTime.after?(NaiveDateTime.utc_now(), ~N[2020-01-01 00:00:00]))
+    end
+  end
+
+  describe "comparing" do
+    test "compare gives :lt, :eq or :gt, down to the microsecond" do
+      assert(NaiveDateTime.compare(~N[2026-01-05 10:00:00], ~N[2026-01-05 10:00:00.000001]) == :lt)
+      assert(NaiveDateTime.compare(~N[2026-01-05 10:00:00], ~N[2026-01-05 10:00:00]) == :eq)
+      assert(NaiveDateTime.compare(~N[2026-01-06 00:00:00], ~N[2026-01-05 23:59:59]) == :gt)
+    end
+
+    test "before? and after? are false for the same moment" do
+      assert(NaiveDateTime.before?(~N[2026-01-05 00:00:00], ~N[2026-01-06 00:00:00]))
+      assert(NaiveDateTime.after?(~N[2026-01-06 00:00:00], ~N[2026-01-05 00:00:00]))
+      refute(NaiveDateTime.after?(~N[2026-01-05 00:00:00], ~N[2026-01-05 00:00:00]))
+    end
+
+    test "diff counts from the second to the first, in seconds or the unit given" do
+      assert(NaiveDateTime.diff(~N[2026-01-06 00:00:00], ~N[2026-01-05 00:00:00]) == 86400)
+      assert(NaiveDateTime.diff(~N[2026-01-05 00:00:00], ~N[2026-01-06 00:00:00], :hour) == -24)
+      assert(NaiveDateTime.diff(~N[2026-01-05 00:00:01.5], ~N[2026-01-05 00:00:00], :millisecond) == 1500)
+      assert(NaiveDateTime.diff(~N[2026-01-06 00:00:00], ~N[2026-01-05 00:00:00], :day) == 1)
+    end
+  end
+
+  describe "moving" do
+    test "add goes over midnight and the turn of the year" do
+      assert(NaiveDateTime.add(~N[2026-01-05 23:59:30], 45) == ~N[2026-01-06 00:00:15])
+      assert(NaiveDateTime.add(~N[2026-01-01 00:00:00], -1) == ~N[2025-12-31 23:59:59])
+    end
+
+    test "add takes a unit, and fails on a name that is none" do
+      assert(NaiveDateTime.add(~N[2026-01-05 10:00:00], 1500, :millisecond) == ~N[2026-01-05 10:00:01.500000])
+      assert(NaiveDateTime.add(~N[2026-01-05 10:00:00], 2, :day) == ~N[2026-01-07 10:00:00])
+      assert_raise("the unit is :day, :hour, :minute, :second, :millisecond or :microsecond, not :fortnight", fn -> NaiveDateTime.add(~N[2026-01-05 10:00:00], 1, :fortnight) end)
+    end
+
+    test "shift moves by the calendar units first and then the time units" do
+      assert(NaiveDateTime.shift(~N[2026-01-31 23:30:00], Duration.new!([month: 1, hour: 1])) == ~N[2026-03-01 00:30:00])
+      assert(NaiveDateTime.shift(~N[2026-01-01 00:00:00], Duration.new!([second: -1])) == ~N[2025-12-31 23:59:59])
+      assert(NaiveDateTime.shift(~N[2024-02-29 12:00:00], Duration.years(1)) == ~N[2025-02-28 12:00:00])
+    end
+
+    test "truncate drops precision, and fails on a unit above a second" do
+      assert(NaiveDateTime.truncate(~N[2026-01-01 10:00:00.123456], :millisecond) == ~N[2026-01-01 10:00:00.123000])
+      assert(NaiveDateTime.truncate(~N[2026-01-01 10:00:00.5], :second) == ~N[2026-01-01 10:00:00])
+      assert_raise("truncate takes :second, :millisecond or :microsecond", fn -> NaiveDateTime.truncate(~N[2026-01-01 10:00:00.5], :minute) end)
+    end
+  end
+
+  describe "properties" do
+    test "a date and time reads back from both its texts, and gives its parts back" do
+      check all {year, month, day} <- Gen.tuple(Gen.integer(1, 9999), Gen.integer(1, 12), Gen.integer(1, 28)),
+                {hour, minute, second} <- Gen.tuple(Gen.integer(0, 23), Gen.integer(0, 59), Gen.integer(0, 59)) do
+        made = NaiveDateTime.new!(year, month, day, hour, minute, second)
+        assert(NaiveDateTime.from_iso8601(NaiveDateTime.to_iso8601(made)) == ok(made))
+        assert(NaiveDateTime.from_iso8601(NaiveDateTime.to_string(made)) == ok(made))
+        assert(NaiveDateTime.new(NaiveDateTime.to_date(made), NaiveDateTime.to_time(made)) == ok(made))
+        assert(NaiveDateTime.to_date(made) == Date.new!(year, month, day) and NaiveDateTime.to_time(made) == Time.new!(hour, minute, second))
+      end
+    end
+
+    test "adding seconds and taking the difference undo one another" do
+      check all {year, month, day} <- Gen.tuple(Gen.integer(1600, 2400), Gen.integer(1, 12), Gen.integer(1, 28)),
+                {hour, minute, second} <- Gen.tuple(Gen.integer(0, 23), Gen.integer(0, 59), Gen.integer(0, 59)),
+                seconds <- Gen.integer(-100000000, 100000000) do
+        made = NaiveDateTime.new!(year, month, day, hour, minute, second)
+        moved = NaiveDateTime.add(made, seconds)
+        assert(NaiveDateTime.diff(moved, made) == seconds)
+        assert(NaiveDateTime.add(moved, 0 - seconds) == made)
+        assert(NaiveDateTime.compare(moved, made) == (if seconds < 0 do :lt else if seconds > 0 do :gt else :eq end end))
+      end
+    end
+
+    test "a day added is the date's next day at the same time" do
+      check all {year, month, day} <- Gen.tuple(Gen.integer(1600, 2400), Gen.integer(1, 12), Gen.integer(1, 28)),
+                {hour, minute, second} <- Gen.tuple(Gen.integer(0, 23), Gen.integer(0, 59), Gen.integer(0, 59)),
+                days <- Gen.integer(-1000, 1000) do
+        made = NaiveDateTime.new!(year, month, day, hour, minute, second)
+        moved = NaiveDateTime.add(made, days, :day)
+        assert(NaiveDateTime.to_date(moved) == Date.add(Date.new!(year, month, day), days))
+        assert(NaiveDateTime.to_time(moved) == NaiveDateTime.to_time(made))
+        assert(NaiveDateTime.shift(made, Duration.days(days)) == moved)
+      end
+    end
+  end
+end
