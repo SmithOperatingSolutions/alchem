@@ -81,7 +81,7 @@ func init() {
 	doc("Regex.split", "Splits the string wherever the pattern matches.", "alx> Regex.split(~r/\\s*,\\s*/, \"a , b,c\")", "[\"a\", \"b\", \"c\"]")
 
 	doc("Integer.ceil_div", "Integer division rounding toward positive infinity.", "alx> Integer.ceil_div(7, 2)", "4")
-	doc("Integer.digits", "The digits of a non-negative integer, optionally in a base.", "alx> Integer.digits(123)", "[1, 2, 3]", "alx> Integer.digits(5, 2)", "[1, 0, 1]")
+	doc("Integer.digits", "The digits of an integer, optionally in a base, the most significant first. The digits of a negative integer are negative.", "alx> Integer.digits(123)", "[1, 2, 3]", "alx> Integer.digits(5, 2)", "[1, 0, 1]", "alx> Integer.digits(-12)", "[-1, -2]")
 	doc("Integer.extended_gcd", "The greatest common divisor g with coefficients x and y such that a*x + b*y == g.", "alx> Integer.extended_gcd(99, 78)", "{3, -11, 14}")
 	doc("Integer.floor_div", "Integer division rounding toward negative infinity.", "alx> Integer.floor_div(-7, 2)", "-4")
 	doc("Integer.gcd", "The greatest common divisor.", "alx> Integer.gcd(12, 18)", "6")
@@ -92,7 +92,7 @@ func init() {
 		"alx> case Integer.parse(\"4x\") do", "...>   ok(_) -> \"number\"", "...>   error(_) -> \"not a number\"", "...> end", "\"not a number\"")
 	doc("Integer.pow", "Raises an integer to a non-negative power.", "alx> Integer.pow(2, 10)", "1024")
 	doc("Integer.to_string", "The integer as text, optionally in a base.", "alx> Integer.to_string(255)", "\"255\"", "alx> Integer.to_string(255, 16)", "\"FF\"")
-	doc("Integer.undigits", "Builds an integer from its digits, optionally in a base.", "alx> Integer.undigits([1, 2, 3])", "123", "alx> Integer.undigits([1, 0, 1], 2)", "5")
+	doc("Integer.undigits", "Builds an integer from its digits, optionally in a base. A digit is smaller than the base and may be negative, so that it takes back what Integer.digits gives for any integer.", "alx> Integer.undigits([1, 2, 3])", "123", "alx> Integer.undigits([1, 0, 1], 2)", "5")
 
 	doc("Float.ceil", "Rounds up, optionally keeping a number of decimal places. Rounding works on the exact value of the float, so 3.7, which is stored as slightly more than 3.7, rounds up to 3.8.", "alx> Float.ceil(2.11, 1)", "2.2", "alx> Float.ceil(2.1)", "3.0", "alx> Float.ceil(3.7, 1)", "3.8", "alx> Float.ceil(12.5, 1)", "12.5")
 	doc("Float.floor", "Rounds down, optionally keeping a number of decimal places, working on the exact value of the float: 0.3 is stored as slightly less than 0.3.", "alx> Float.floor(2.19, 1)", "2.1", "alx> Float.floor(0.3, 1)", "0.2")

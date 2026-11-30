@@ -12,7 +12,7 @@ not a claim that every standard-library API is ported.
 | Integer.to_string(i64) / to_string(i64,base) | Bases2..36, uppercase digits, signed endpoints including minimum i64 |
 | Integer.digits(i64) / digits(i64,base) | Base>=2, most significant first; negative input has negative digits; zero gives [0] |
 | Integer.parse(string) / parse(string,base) | result[integer,string]: Go ParseInt with base10 or2..36 (optional sign, case-insensitive digits, no prefixes/underscores/spaces, exact signed64 range); error is the strconv.Quote of the input plus " is not an integer", and " in base N" for the two-argument form |
-| Integer.undigits(list[integer]) / undigits(list[integer],base) | Base>=2; digits must be0..base-1; checked signed64 multiply/add; empty returns0 |
+| Integer.undigits(list[integer]) / undigits(list[integer],base) | Base>=2; each digit within the base either way (-base < digit < base); checked signed64 multiply/add; empty returns0 |
 | String.duplicate(string,count) | Exact bytes repeated count times; zero/empty produce fresh empty strings; count>=0 |
 | IO.read_line() | option[string]: next stdin line without its "\n" and then one "\r"; none at end of input; a final unterminated line is returned |
 | IO.read_all() | string: the rest of stdin to end of input |
