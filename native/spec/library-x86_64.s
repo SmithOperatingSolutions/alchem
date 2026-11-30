@@ -124,10 +124,12 @@
  test %rcx,%rcx
  jz 10f
  mov 8(%rdi),%rdx
- test %rdx,%rdx
- js 7f
+ # A digit is within the base either way: -base < digit < base.
  cmp %rsi,%rdx
- jae 7f
+ jge 7f
+ add %rsi,%rdx
+ jle 7f
+ sub %rsi,%rdx
  imul %rsi,%rax
  jo 8f
  add %rdx,%rax

@@ -4373,13 +4373,15 @@ Integer.digits(integer) -> list[integer]
 Integer.digits(integer, integer) -> list[integer]
 ```
 
-The digits of a non-negative integer, optionally in a base.
+The digits of an integer, optionally in a base, the most significant first. The digits of a negative integer are negative.
 
 ```elixir
 alx> Integer.digits(123)
 [1, 2, 3]
 alx> Integer.digits(5, 2)
 [1, 0, 1]
+alx> Integer.digits(-12)
+[-1, -2]
 ```
 
 ### Integer.extended_gcd
@@ -4517,7 +4519,7 @@ Integer.undigits(enum[integer]) -> integer
 Integer.undigits(enum[integer], integer) -> integer
 ```
 
-Builds an integer from its digits, optionally in a base.
+Builds an integer from its digits, optionally in a base. A digit is smaller than the base and may be negative, so that it takes back what Integer.digits gives for any integer.
 
 ```elixir
 alx> Integer.undigits([1, 2, 3])
