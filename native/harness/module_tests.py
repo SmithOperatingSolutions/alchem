@@ -22,7 +22,7 @@ import sys
 ROOT = Path(__file__).resolve().parents[1]
 REPOSITORY = ROOT.parent
 # The modules that have no test file of their own yet.
-WITHOUT = ['DiskStore', 'DynamicSupervisor', 'File', 'HTTP', 'Logger',
+WITHOUT = ['DiskStore', 'DynamicSupervisor', 'HTTP', 'Logger',
            'Node', 'Port', 'Process', 'Registry', 'Server', 'Supervisor',
            'TCP', 'Task.Supervisor', 'UDP', 'WebSocket']
 

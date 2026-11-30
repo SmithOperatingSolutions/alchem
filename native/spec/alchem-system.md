@@ -106,7 +106,9 @@ lands upstream.
 `IO.puts(file, text)` and `IO.write(file, text)` give a result where the
 value is used; as the statement that ends a `fn` or a `for` body they are
 run for their effect and the body gives `{}`, as upstream has it for every
-call whose name also has a form without a value.
+call whose name also has a form without a value. A `fn` that declares its
+result, `fn(f: file): result[tuple[], string] do IO.write(f, text) end`, gives
+what the call gives.
 
 ## Also changed in the compiler
 
