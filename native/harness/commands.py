@@ -352,11 +352,15 @@ def scripts(alchem):
         if os.name!='nt':
             # The program kept for hi is the one run: a stand-in says so.
             said=''
+            # A kept program is put in place whole, by its name: one that was
+            # run a moment ago may not be opened for writing yet (ETXTBSY).
+            def put(p,data):
+                new=p.with_name(p.name+'.new');new.write_bytes(data);new.chmod(0o700);os.replace(new,p)
             for p in kept:
-                original=p.read_bytes();p.write_text('#!/bin/sh\necho kept "$@"\n');p.chmod(0o700)
+                original=p.read_bytes();put(p,b'#!/bin/sh\necho kept "$@"\n')
                 said=go('hi','z')[1]
                 if said=='kept z\n':break
-                p.write_bytes(original);p.chmod(0o700)
+                put(p,original)
             assert said=='kept z\n',said
             # Another text is another program, which takes the old one's place.
             (root/'hi').write_text(program('hey'))
