@@ -1,0 +1,134 @@
+defmodule BaseModuleTest do
+  @moduletag area: "Base"
+
+  describe "base 16" do
+    test "encode16 writes two hexadecimal digits a byte, in upper case unless asked" do
+      assert(Base.encode16("hi") == "6869")
+      assert(Base.encode16(Binary.from_list([0, 255])) == "00FF")
+      assert(Base.encode16(Binary.from_list([0, 255]), [case: :lower]) == "00ff")
+      assert(Base.encode16("") == "")
+    end
+
+    test "decode16 reads upper case, or the case it is told" do
+      assert(Base.decode16("6869") == some("hi"))
+      assert(Base.decode16("6A") == some("j"))
+      assert(Base.decode16("6A", [case: :lower]) == none)
+      assert(Base.decode16("6a", [case: :mixed]) == some("j"))
+    end
+
+    test "decode16 gives none for an odd length or a digit that is none" do
+      assert(Base.decode16("686") == none)
+      assert(Base.decode16("zz") == none)
+    end
+
+    test "decode16! fails on text that is not valid" do
+      assert(Base.decode16!("6869") == "hi")
+      assert_raise("the encoded text is not valid", fn -> Base.decode16!("zz") end)
+    end
+  end
+
+  describe "base 32" do
+    test "encode32 pads to eight characters unless told not to" do
+      assert(Base.encode32("f") == "MY======")
+      assert(Base.encode32("f", [padding: false]) == "MY")
+      assert(Base.encode32("hi", [case: :lower]) == "nbuq====")
+      assert(Base.encode32("") == "")
+    end
+
+    test "decode32 wants the padding it is told to expect" do
+      assert(Base.decode32("MY======") == some("f"))
+      assert(Base.decode32("MY") == none)
+      assert(Base.decode32("MY", [padding: false]) == some("f"))
+      assert(Base.decode32("my======", [case: :lower]) == some("f"))
+    end
+
+    test "decode32! fails on text that is not valid" do
+      assert(Base.decode32!(Base.encode32("hi")) == "hi")
+      assert_raise("the encoded text is not valid", fn -> Base.decode32!("!") end)
+    end
+
+    test "hex_encode32 and hex_decode32 use the extended hexadecimal alphabet" do
+      assert(Base.hex_encode32("f") == "CO======")
+      assert(Base.hex_encode32("f", [padding: false]) == "CO")
+      assert(Base.hex_encode32("f", [case: :lower]) == "co======")
+      assert(Base.hex_decode32("CO======") == some("f"))
+      assert(Base.hex_decode32("zz") == none)
+    end
+  end
+
+  describe "base 64" do
+    test "encode64 pads to four characters unless told not to" do
+      assert(Base.encode64("hi") == "aGk=")
+      assert(Base.encode64("a") == "YQ==")
+      assert(Base.encode64("a", [padding: false]) == "YQ")
+      assert(Base.encode64("") == "")
+    end
+
+    test "decode64 wants the padding it is told to expect" do
+      assert(Base.decode64("YQ==") == some("a"))
+      assert(Base.decode64("YQ") == none)
+      assert(Base.decode64("YQ", [padding: false]) == some("a"))
+      assert(Base.decode64("!") == none)
+    end
+
+    test "decode64! fails on text that is not valid" do
+      assert(Base.decode64!("aGk=") == "hi")
+      assert_raise("the encoded text is not valid", fn -> Base.decode64!("!") end)
+    end
+
+    test "the URL-safe alphabet has - and _ for + and /" do
+      assert(Base.encode64(Binary.from_list([255, 239])) == "/+8=")
+      assert(Base.url_encode64(Binary.from_list([255, 239])) == "_-8=")
+      assert(Base.url_encode64("a", [padding: false]) == "YQ")
+      assert(Base.url_decode64("_-8=") == some(Binary.from_list([255, 239])))
+      assert(Base.url_decode64("/+8=") == none)
+    end
+
+    test "url_decode64! fails on text that is not valid" do
+      assert(Base.url_decode64!(Base.url_encode64("hi?")) == "hi?")
+      assert_raise("the encoded text is not valid", fn -> Base.url_decode64!("/+8=") end)
+    end
+  end
+
+  test "an option that is none of case: and padding: fails" do
+    assert_raise("Base takes case: :upper, :lower or :mixed and padding: true or false", fn -> Base.decode64("YQ==", [ignore: :whitespace]) end)
+  end
+
+  describe "properties" do
+    test "every encoding reads back the bytes it was given" do
+      check all bytes <- Gen.list_of(Gen.integer(0, 255)) do
+        text = Binary.from_list(bytes)
+        assert(Base.decode16(Base.encode16(text)) == some(text))
+        assert(Base.decode32(Base.encode32(text)) == some(text))
+        assert(Base.hex_decode32(Base.hex_encode32(text)) == some(text))
+        assert(Base.decode64(Base.encode64(text)) == some(text))
+        assert(Base.url_decode64(Base.url_encode64(text)) == some(text))
+      end
+    end
+
+    test "the encodings without padding read back too" do
+      check all bytes <- Gen.list_of(Gen.integer(0, 255)) do
+        text = Binary.from_list(bytes)
+        assert(Base.decode32(Base.encode32(text, [padding: false]), [padding: false]) == some(text))
+        assert(Base.decode64(Base.encode64(text, [padding: false]), [padding: false]) == some(text))
+      end
+    end
+
+    test "the lengths are what the encodings say" do
+      check all bytes <- Gen.list_of(Gen.integer(0, 255)) do
+        text = Binary.from_list(bytes)
+        count = length(bytes)
+        assert(byte_size(Base.encode16(text)) == count * 2)
+        assert(byte_size(Base.encode64(text)) == div(count + 2, 3) * 4)
+        assert(byte_size(Base.encode32(text)) == div(count + 4, 5) * 8)
+      end
+    end
+
+    test "the lower case of base 16 is the upper case, lowered" do
+      check all bytes <- Gen.list_of(Gen.integer(0, 255)) do
+        text = Binary.from_list(bytes)
+        assert(Base.encode16(text, [case: :lower]) == String.downcase(Base.encode16(text)))
+      end
+    end
+  end
+end

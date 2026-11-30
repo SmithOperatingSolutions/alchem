@@ -1,0 +1,119 @@
+defmodule DurationModuleTest do
+  @moduletag area: "Duration"
+
+  describe "making" do
+    test "each unit's function sets that unit and leaves the others zero" do
+      assert(Duration.years(3) == Duration.new!([year: 3]))
+      assert(Duration.months(3) == Duration.new!([month: 3]))
+      assert(Duration.weeks(3) == Duration.new!([week: 3]))
+      assert(Duration.days(3) == Duration.new!([day: 3]))
+      assert(Duration.hours(3) == Duration.new!([hour: 3]))
+      assert(Duration.minutes(3) == Duration.new!([minute: 3]))
+      assert(Duration.seconds(3) == Duration.new!([second: 3]))
+      assert(Duration.microseconds(3) == Duration.new!([microsecond: 3]))
+    end
+
+    test "new! takes the units by name" do
+      made = Duration.new!([hour: 2, minute: 30])
+      assert({made.year, made.hour, made.minute, made.second} == {0, 2, 30, 0})
+    end
+
+    test "new! fails on a name that is no unit" do
+      assert_raise("Duration.new! takes year:, month:, week:, day:, hour:, minute:, second: and microsecond:", fn -> Duration.new!([fortnight: 1]) end)
+    end
+  end
+
+  describe "arithmetic" do
+    test "add adds unit by unit and carries nothing" do
+      total = Duration.add(Duration.new!([minute: 50, second: 40]), Duration.new!([minute: 20, second: 30]))
+      assert({total.hour, total.minute, total.second} == {0, 70, 70})
+    end
+
+    test "subtract takes the second from the first, unit by unit" do
+      rest = Duration.subtract(Duration.days(10), Duration.new!([day: 3, hour: 1]))
+      assert({rest.day, rest.hour} == {7, -1})
+    end
+
+    test "multiply multiplies every unit" do
+      tripled = Duration.multiply(Duration.new!([hour: 2, minute: -1]), 3)
+      assert({tripled.hour, tripled.minute} == {6, -3})
+      assert(Duration.multiply(Duration.hours(2), 0) == Duration.hours(0))
+    end
+
+    test "negate gives the same amounts with the opposite sign" do
+      assert(Duration.negate(Duration.new!([year: 1, second: -5])) == Duration.new!([year: -1, second: 5]))
+    end
+  end
+
+  describe "ISO 8601" do
+    test "to_iso8601 leaves out the units that are zero" do
+      assert(Duration.to_iso8601(Duration.add(Duration.years(1), Duration.minutes(90))) == "P1YT90M")
+      assert(Duration.to_iso8601(Duration.weeks(2)) == "P2W")
+      assert(Duration.to_iso8601(Duration.new!([month: 14, hour: 25])) == "P14MT25H")
+    end
+
+    test "to_iso8601 of nothing is no seconds" do
+      assert(Duration.to_iso8601(Duration.days(0)) == "PT0S")
+    end
+
+    test "to_iso8601 writes seconds and microseconds as one number" do
+      assert(Duration.to_iso8601(Duration.new!([second: 1, microsecond: 500000])) == "PT1.5S")
+      assert(Duration.to_iso8601(Duration.microseconds(-1)) == "PT-0.000001S")
+    end
+
+    test "to_iso8601 writes a negative unit with its sign" do
+      assert(Duration.to_iso8601(Duration.negate(Duration.new!([year: 1, second: 5]))) == "P-1YT-5S")
+    end
+
+    test "from_iso8601 reads every unit" do
+      assert(Duration.from_iso8601("P2Y1M4DT3H7M1.5S") == ok(Duration.new!([year: 2, month: 1, day: 4, hour: 3, minute: 7, second: 1, microsecond: 500000])))
+      assert(Duration.from_iso8601("P1W") == ok(Duration.weeks(1)))
+      assert(Duration.from_iso8601("PT0S") == ok(Duration.seconds(0)))
+    end
+
+    test "from_iso8601 gives an error for text that is no duration" do
+      assert(Duration.from_iso8601("soon") == error("invalid duration \"soon\""))
+      assert(Duration.from_iso8601("P") == error("invalid duration \"P\""))
+      assert(Duration.from_iso8601("-P1D") == error("invalid duration \"-P1D\""))
+    end
+  end
+
+  describe "properties" do
+    test "a duration of amounts that are not negative reads back from its ISO 8601 form" do
+      check all {year, month, week} <- Gen.tuple(Gen.integer(0, 9999), Gen.integer(0, 9999), Gen.integer(0, 9999)),
+                {day, hour, minute} <- Gen.tuple(Gen.integer(0, 9999), Gen.integer(0, 9999), Gen.integer(0, 9999)),
+                {second, microsecond} <- Gen.tuple(Gen.integer(0, 9999), Gen.integer(0, 999999)) do
+        made = Duration.new!([year: year, month: month, week: week, day: day, hour: hour, minute: minute, second: second, microsecond: microsecond])
+        assert(Duration.from_iso8601(Duration.to_iso8601(made)) == ok(made))
+      end
+    end
+
+    test "negating twice gives the duration back, and a duration and its negation add to nothing" do
+      check all {year, day} <- Gen.tuple(Gen.integer(), Gen.integer()),
+                {hour, second} <- Gen.tuple(Gen.integer(), Gen.integer()) do
+        made = Duration.new!([year: year, day: day, hour: hour, second: second])
+        assert(Duration.negate(Duration.negate(made)) == made)
+        assert(Duration.add(made, Duration.negate(made)) == Duration.days(0))
+      end
+    end
+
+    test "subtracting is adding the negation, and multiplying by one changes nothing" do
+      check all {a, b} <- Gen.tuple(Gen.integer(), Gen.integer()),
+                {c, d} <- Gen.tuple(Gen.integer(), Gen.integer()) do
+        left = Duration.new!([month: a, minute: b])
+        right = Duration.new!([month: c, minute: d])
+        assert(Duration.subtract(left, right) == Duration.add(left, Duration.negate(right)))
+        assert(Duration.multiply(left, 1) == left)
+      end
+    end
+
+    test "multiplying by a count is adding that many times" do
+      check all {hour, second} <- Gen.tuple(Gen.integer(-1000, 1000), Gen.integer(-1000, 1000)),
+                count <- Gen.integer(0, 20) do
+        made = Duration.new!([hour: hour, second: second])
+        summed = Enum.reduce(Enum.to_list(1..count//1), Duration.days(0), fn _, total -> Duration.add(total, made) end)
+        assert(Duration.multiply(made, count) == summed)
+      end
+    end
+  end
+end

@@ -42,10 +42,10 @@ HERE = ROOT / 'build' / sys.platform
 # tools), core_tools (it builds Linux tools), test_driver (alchem run reaches
 # its standard input through /proc), and modules and gaps, whose programs of
 # megabytes take the compiler for macOS past their time (spec/darwin-arm64.md).
-GATES = ['atoms', 'binary', 'boolean_library', 'clauses', 'closures', 'commands', 'comprehensions', 'core_modules', 'crypto',
+GATES = ['atoms', 'binary', 'boolean_library', 'changed', 'clauses', 'closures', 'commands', 'comprehensions', 'core_modules', 'crypto',
          'described',
          'diskstore', 'front_end', 'equality', 'exceptions', 'facts', 'failures', 'fetch', 'fixtures', 'floats', 'forms', 'gen', 'generics', 'graphemes',
-         'inference', 'inspection', 'json_library', 'library', 'lists', 'literals', 'long_bodies', 'lsp', 'macros', 'maps',
+         'inference', 'inspection', 'json_library', 'library', 'lists', 'literals', 'long_bodies', 'lsp', 'macros', 'maps', 'module_tests',
          'nil_forms', 'nodes', 'operators', 'options', 'ordering', 'packages', 'parsing', 'past_limit', 'patterns', 'pipes', 'processes',
          'programs', 'protocols', 'ranges', 'refusals', 'regex', 'replaced', 'sets', 'sigils', 'speed', 'statements', 'streams', 'string_case',
          'templates', 'testing', 'traces', 'type_words', 'wide', 'written']
@@ -57,13 +57,13 @@ GATES = ['atoms', 'binary', 'boolean_library', 'clauses', 'closures', 'commands'
 SECONDS = {'front_end': 2169, 'ordering': 1242, 'core_modules': 1185, 'corpus': 840, 'graphemes': 601,
            'fixtures': 585, 'lists': 581, 'programs': 488, 'type_words': 456, 'boolean_library': 397,
            'replaced': 320, 'nodes': 298, 'library': 284, 'maps': 278, 'fetch': 270, 'lsp': 263, 'string_case': 198,
-           'testing': 193, 'binary': 188, 'processes': 166, 'failures': 159, 'commands': 150, 'refusals': 150,
+           'testing': 193, 'changed': 150, 'binary': 188, 'processes': 166, 'failures': 159, 'commands': 150, 'refusals': 150,
            'regex': 136, 'past_limit': 130, 'nil_forms': 129, 'options': 113, 'streams': 108, 'comprehensions': 94, 'json_library': 93,
            'long_bodies': 90, 'described': 83, 'sets': 76, 'macros': 75, 'floats': 69, 'gen': 68, 'crypto': 64,
            'speed': 62, 'written': 60, 'clauses': 57, 'sigils': 44, 'protocols': 31, 'exceptions': 27, 'parsing': 25,
            'operators': 23, 'closures': 20, 'diskstore': 20, 'equality': 19, 'templates': 19, 'patterns': 12,
            'generics': 11, 'inference': 9, 'pipes': 8, 'literals': 7, 'ranges': 6, 'forms': 4, 'packages': 4,
-           'atoms': 3, 'statements': 3, 'wide': 3, 'inspection': 2, 'facts': 1, 'traces': 1}
+           'atoms': 3, 'statements': 3, 'wide': 3, 'inspection': 2, 'facts': 1, 'module_tests': 1, 'traces': 1}
 
 
 def shard(names, k, n):
