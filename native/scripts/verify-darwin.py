@@ -42,10 +42,10 @@ HERE = ROOT / 'build' / sys.platform
 # tools), core_tools (it builds Linux tools), test_driver (alchem run reaches
 # its standard input through /proc), and modules and gaps, whose programs of
 # megabytes take the compiler for macOS past their time (spec/darwin-arm64.md).
-GATES = ['atoms', 'binary', 'boolean_library', 'clauses', 'closures', 'commands', 'comprehensions', 'core_modules', 'crypto',
+GATES = ['atoms', 'binary', 'boolean_library', 'changed', 'clauses', 'closures', 'commands', 'comprehensions', 'core_modules', 'crypto',
          'described',
          'diskstore', 'front_end', 'equality', 'exceptions', 'facts', 'failures', 'fetch', 'fixtures', 'floats', 'forms', 'gen', 'generics', 'graphemes',
-         'inference', 'inspection', 'json_library', 'library', 'lists', 'literals', 'long_bodies', 'lsp', 'macros', 'maps',
+         'inference', 'inspection', 'json_library', 'library', 'lists', 'literals', 'long_bodies', 'lsp', 'macros', 'maps', 'module_tests',
          'nil_forms', 'nodes', 'operators', 'options', 'ordering', 'packages', 'parsing', 'past_limit', 'patterns', 'pipes', 'processes',
          'programs', 'protocols', 'ranges', 'refusals', 'regex', 'replaced', 'sets', 'sigils', 'speed', 'statements', 'streams', 'string_case',
          'templates', 'testing', 'traces', 'type_words', 'wide', 'written']

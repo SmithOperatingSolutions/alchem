@@ -1,0 +1,120 @@
+defmodule UriModuleTest do
+  @moduletag area: "URI"
+
+  describe "parse and to_string" do
+    test "parse splits an address into its parts" do
+      uri = URI.parse("https://ada@example.com:8443/a/b?q=1#top")
+      assert({uri.scheme, uri.userinfo, uri.host, uri.port} == {some("https"), some("ada"), some("example.com"), some(8443)})
+      assert({uri.path, uri.query, uri.fragment} == {"/a/b", some("q=1"), some("top")})
+    end
+
+    test "parse leaves the parts an address lacks as none" do
+      uri = URI.parse("mailto:a@b.c")
+      assert({uri.scheme, uri.host, uri.port, uri.path} == {some("mailto"), none, none, "a@b.c"})
+    end
+
+    test "parse of text that is no address is a URI with a path alone" do
+      uri = URI.parse("/only/path")
+      assert({uri.scheme, uri.host, uri.path, uri.query} == {none, none, "/only/path", none})
+    end
+
+    test "to_string leaves out the usual port of the scheme and keeps another" do
+      assert(URI.to_string(URI.parse("https://example.com:443/a?b=1")) == "https://example.com/a?b=1")
+      assert(URI.to_string(URI.parse("ws://h:80/x")) == "ws://h/x")
+      assert(URI.to_string(URI.parse("http://h:8080")) == "http://h:8080")
+    end
+
+    test "new gives an error for an address that is not well formed" do
+      assert(URI.new("http://example.com/%zz") == error("malformed URI \"http://example.com/%zz\""))
+      assert(URI.new("http://example.com/a") == ok(URI.parse("http://example.com/a")))
+    end
+  end
+
+  describe "building" do
+    test "append_path adds a path to the URI's own" do
+      assert(URI.to_string(URI.append_path(URI.parse("http://a.com/api"), "/v1")) == "http://a.com/api/v1")
+      assert(URI.to_string(URI.append_path(URI.parse("http://a.com"), "/v1")) == "http://a.com/v1")
+    end
+
+    test "append_query joins a query to the URI's own with &" do
+      assert(URI.to_string(URI.append_query(URI.parse("http://a.com/?x=1"), "y=2")) == "http://a.com/?x=1&y=2")
+      assert(URI.to_string(URI.append_query(URI.parse("http://a.com/"), "y=2")) == "http://a.com/?y=2")
+    end
+
+    test "merge resolves a reference against a base as a browser does" do
+      assert(URI.to_string(URI.merge("http://a.com/x/y", "../z?q=1")) == "http://a.com/z?q=1")
+      assert(URI.to_string(URI.merge("http://a.com/x/y", "/z")) == "http://a.com/z")
+      assert(URI.to_string(URI.merge(URI.parse("http://a.com/x/y"), "z#f")) == "http://a.com/x/z#f")
+    end
+  end
+
+  describe "percent-encoding" do
+    test "encode escapes what is neither reserved nor unreserved" do
+      assert(URI.encode("https://example.com/a b?q=é") == "https://example.com/a%20b?q=%C3%A9")
+      assert(URI.encode("") == "")
+    end
+
+    test "decode reads the escapes and leaves a plus as it is" do
+      assert(URI.decode("a%20b") == ok("a b"))
+      assert(URI.decode("a+b") == ok("a+b"))
+    end
+
+    test "decode gives an error for a malformed escape" do
+      assert(URI.decode("%zz") == error("malformed URI \"%zz\""))
+      assert(URI.decode("a%2") == error("malformed URI \"a%2\""))
+    end
+  end
+
+  describe "forms and queries" do
+    test "encode_www_form escapes all but letters, digits and -_.~, and writes a space as +" do
+      assert(URI.encode_www_form("a b&c=d") == "a+b%26c%3Dd")
+      assert(URI.encode_www_form("~-_. é") == "~-_.+%C3%A9")
+    end
+
+    test "decode_www_form reads + as a space, and gives an error for a malformed escape" do
+      assert(URI.decode_www_form("a+b%26c") == ok("a b&c"))
+      assert(URI.decode_www_form("%zz") == error("malformed URI \"%zz\""))
+    end
+
+    test "encode_query writes the keys in ascending order" do
+      assert(URI.encode_query(%{"q" => "a b", "page" => "2"}) == "page=2&q=a+b")
+      assert(URI.encode_query(%{"a b" => "c&d"}) == "a+b=c%26d")
+    end
+
+    test "decode_query keeps the later of two pairs with one key, and a key alone has no value" do
+      assert(URI.decode_query("q=a+b&page=2") == %{"page" => "2", "q" => "a b"})
+      assert(URI.decode_query("a=1&a=2&b") == %{"a" => "2", "b" => ""})
+    end
+  end
+
+  describe "properties" do
+    test "a form value reads back as it was written" do
+      check all text <- Gen.string(:ascii) do
+        assert(URI.decode_www_form(URI.encode_www_form(text)) == ok(text))
+      end
+    end
+
+    test "an encoded form value holds letters, digits and -_.~+% alone" do
+      check all text <- Gen.string(:ascii) do
+        assert(String.match?(URI.encode_www_form(text), ~r/^[A-Za-z0-9._~+%-]*$/))
+      end
+    end
+
+    test "a query reads back as the map it was written from" do
+      check all pairs <- Gen.map_of(Gen.string(:ascii), Gen.string(:ascii)) do
+        assert(URI.decode_query(URI.encode_query(pairs)) == pairs)
+      end
+    end
+
+    test "an address of plain parts is written as it was parsed" do
+      check all host <- Gen.string(:lower),
+                path <- Gen.string(:alphanumeric),
+                port <- Gen.integer(1024, 65535),
+                host != "" do
+        address = "http://" <> host <> ":" <> Integer.to_string(port) <> "/" <> path
+        assert(URI.to_string(URI.parse(address)) == address)
+        assert(URI.parse(address).port == some(port))
+      end
+    end
+  end
+end
