@@ -1,0 +1,204 @@
+defmodule DatetimeModuleTest do
+  @moduletag area: "DateTime"
+
+  describe "making and reading" do
+    test "from_unix counts seconds from the epoch, before it too" do
+      assert(DateTime.from_unix(0) == ok(~U[1970-01-01T00:00:00Z]))
+      assert(DateTime.from_unix(86400) == ok(~U[1970-01-02T00:00:00Z]))
+      assert(DateTime.from_unix(-1) == ok(~U[1969-12-31T23:59:59Z]))
+    end
+
+    test "from_unix gives an error past the year 9999" do
+      assert(DateTime.from_unix(253402300799) == ok(~U[9999-12-31T23:59:59Z]))
+      assert(DateTime.from_unix(253402300800) == error("the Unix time is outside years -9999 to 9999"))
+    end
+
+    test "from_unix! fails there" do
+      assert(DateTime.from_unix!(0) == ~U[1970-01-01T00:00:00Z])
+      assert_raise("the Unix time is outside years -9999 to 9999", fn -> DateTime.from_unix!(253402300800) end)
+    end
+
+    test "to_unix counts the same seconds, whatever the zone" do
+      assert(DateTime.to_unix(~U[1970-01-02T00:00:00Z]) == 86400)
+      assert(DateTime.to_unix(~U[1969-12-31T23:59:59Z]) == -1)
+      assert(DateTime.to_unix(DateTime.shift_zone!(~U[1970-01-02T00:00:00Z], "Asia/Tokyo")) == 86400)
+    end
+
+    test "from_iso8601 gives the moment in UTC and the offset that was written" do
+      assert(DateTime.from_iso8601("2026-01-05T13:04:05Z") == ok({~U[2026-01-05T13:04:05Z], 0}))
+      assert(DateTime.from_iso8601("2026-01-05T13:04:05+02:00") == ok({~U[2026-01-05T11:04:05Z], 7200}))
+      assert(DateTime.from_iso8601("2026-01-05T13:04:05-05:30") == ok({~U[2026-01-05T18:34:05Z], -19800}))
+      assert(DateTime.from_iso8601("2026-01-05T13:04:05.25Z") == ok({~U[2026-01-05T13:04:05.250000Z], 0}))
+    end
+
+    test "from_iso8601 gives an error for text without an offset" do
+      assert(DateTime.from_iso8601("2026-01-05T13:04:05") == error("invalid date and time with offset: \"2026-01-05T13:04:05\""))
+      assert(DateTime.from_iso8601("soon") == error("invalid date and time with offset: \"soon\""))
+    end
+
+    test "to_iso8601 ends in Z in UTC and in the offset elsewhere" do
+      assert(DateTime.to_iso8601(~U[2026-01-05T13:04:05Z]) == "2026-01-05T13:04:05Z")
+      assert(DateTime.to_iso8601(~U[2026-01-05T13:04:05.250000Z]) == "2026-01-05T13:04:05.25Z")
+      assert(DateTime.to_iso8601(DateTime.shift_zone!(~U[2026-01-05T12:00:00Z], "Asia/Tokyo")) == "2026-01-05T21:00:00+09:00")
+    end
+
+    test "to_string names the zone outside UTC" do
+      assert(DateTime.to_string(~U[2026-01-05T13:04:05Z]) == "2026-01-05 13:04:05Z")
+      assert(DateTime.to_string(DateTime.shift_zone!(~U[2026-01-05T12:00:00Z], "Asia/Tokyo")) == "2026-01-05 21:00:00+09:00 JST Asia/Tokyo")
+    end
+
+    test "utc_now is a moment of these years" do
+      assert(DateTime.after?(DateTime.utc_now(), ~U[2020-01-01T00:00:00Z]))
+    end
+  end
+
+  describe "zones" do
+    test "shift_zone shows the same moment on another zone's wall clock" do
+      tokyo = DateTime.shift_zone!(~U[2026-01-05T12:00:00Z], "Asia/Tokyo")
+      assert({tokyo.hour, tokyo.utc_offset, tokyo.time_zone} == {21, 32400, "Asia/Tokyo"})
+      assert(DateTime.compare(tokyo, ~U[2026-01-05T12:00:00Z]) == :eq)
+      assert(DateTime.diff(tokyo, ~U[2026-01-05T12:00:00Z]) == 0)
+    end
+
+    test "shift_zone knows summer time" do
+      assert(DateTime.to_iso8601(DateTime.shift_zone!(~U[2026-07-05T12:00:00Z], "America/New_York")) == "2026-07-05T08:00:00-04:00")
+      assert(DateTime.to_iso8601(DateTime.shift_zone!(~U[2026-01-05T12:00:00Z], "America/New_York")) == "2026-01-05T07:00:00-05:00")
+    end
+
+    test "an unknown zone is an error, and shift_zone! fails on it" do
+      assert(DateTime.shift_zone(~U[2026-01-05T12:00:00Z], "Mars/Olympus") == error("unknown time zone \"Mars/Olympus\""))
+      assert_raise("unknown time zone \"Mars/Olympus\"", fn -> DateTime.shift_zone!(~U[2026-01-05T12:00:00Z], "Mars/Olympus") end)
+    end
+
+    test "now gives the moment in a zone, or an error for an unknown one" do
+      offset = case DateTime.now("Asia/Tokyo") do
+        ok(now) -> now.utc_offset
+        error(_) -> 0
+      end
+      assert(offset == 32400)
+      assert(DateTime.now("Mars/Olympus") == error("unknown time zone \"Mars/Olympus\""))
+    end
+
+    test "from_naive reads a wall clock of a zone" do
+      assert(DateTime.from_naive(~N[2026-01-05 13:04:05], "Etc/UTC") == ok(~U[2026-01-05T13:04:05Z]))
+      assert(DateTime.from_naive(~N[2026-01-05 13:04:05], "Mars/Olympus") == error("unknown time zone \"Mars/Olympus\""))
+      paris = case DateTime.from_naive(~N[2026-07-01 12:00:00], "Europe/Paris") do
+        ok(made) -> DateTime.to_iso8601(made)
+        error(why) -> why
+      end
+      assert(paris == "2026-07-01T12:00:00+02:00")
+    end
+
+    test "from_naive moves a time the clocks skipped forward, and takes the later of a time they repeated" do
+      skipped = case DateTime.from_naive(~N[2026-03-29 02:30:00], "Europe/Paris") do
+        ok(made) -> DateTime.to_iso8601(made)
+        error(why) -> why
+      end
+      repeated = case DateTime.from_naive(~N[2026-10-25 02:30:00], "Europe/Paris") do
+        ok(made) -> DateTime.to_iso8601(made)
+        error(why) -> why
+      end
+      assert({skipped, repeated} == {"2026-03-29T03:30:00+02:00", "2026-10-25T02:30:00+01:00"})
+    end
+
+    test "from_naive! reads a naive date and time as UTC" do
+      assert(DateTime.from_naive!(~N[2026-01-05 13:04:05]) == ~U[2026-01-05T13:04:05Z])
+    end
+
+    test "to_date, to_time and to_naive give the wall clock's parts" do
+      tokyo = DateTime.shift_zone!(~U[2026-01-05T20:00:00Z], "Asia/Tokyo")
+      assert(DateTime.to_date(tokyo) == ~D[2026-01-06])
+      assert(DateTime.to_time(tokyo) == ~T[05:00:00])
+      assert(DateTime.to_naive(tokyo) == ~N[2026-01-06 05:00:00])
+      assert(DateTime.to_naive(~U[2026-01-05T13:04:05Z]) == ~N[2026-01-05 13:04:05])
+    end
+  end
+
+  describe "comparing" do
+    test "compare, before? and after?" do
+      assert(DateTime.compare(~U[2026-01-06T00:00:00Z], ~U[2026-01-05T00:00:00Z]) == :gt)
+      assert(DateTime.compare(~U[2026-01-05T00:00:00Z], ~U[2026-01-05T00:00:00Z]) == :eq)
+      assert(DateTime.before?(~U[2026-01-05T00:00:00Z], ~U[2026-01-06T00:00:00Z]))
+      assert(DateTime.after?(~U[2026-01-06T00:00:00Z], ~U[2026-01-05T00:00:00Z]))
+      refute(DateTime.after?(~U[2026-01-05T00:00:00Z], ~U[2026-01-05T00:00:00Z]))
+    end
+
+    test "diff counts from the second to the first, in seconds or the unit given" do
+      assert(DateTime.diff(~U[2026-01-05T00:01:00Z], ~U[2026-01-05T00:00:00Z]) == 60)
+      assert(DateTime.diff(~U[2026-01-05T00:00:00Z], ~U[2026-01-06T00:00:00Z], :hour) == -24)
+    end
+  end
+
+  describe "moving" do
+    test "add adds seconds, or a count of a unit" do
+      assert(DateTime.add(~U[2026-01-05T23:59:59Z], 2) == ~U[2026-01-06T00:00:01Z])
+      assert(DateTime.add(~U[2026-01-05T10:00:00Z], 1500, :millisecond) == ~U[2026-01-05T10:00:01.500000Z])
+      assert(DateTime.add(~U[2026-01-05T10:00:00Z], -1, :day) == ~U[2026-01-04T10:00:00Z])
+      assert_raise("the unit is :day, :hour, :minute, :second, :millisecond or :microsecond, not :fortnight", fn -> DateTime.add(~U[2026-01-05T10:00:00Z], 1, :fortnight) end)
+    end
+
+    test "shift moves the calendar units and then the time units" do
+      assert(DateTime.shift(~U[2026-01-31T23:30:00Z], Duration.new!([month: 1, hour: 1])) == ~U[2026-03-01T00:30:00Z])
+    end
+
+    test "a day later is the same time of day across a clock change, and 24 hours later is not" do
+      before = DateTime.shift_zone!(~U[2026-03-28T12:00:00Z], "Europe/Paris")
+      assert(DateTime.to_iso8601(DateTime.shift(before, Duration.days(1))) == "2026-03-29T13:00:00+02:00")
+      assert(DateTime.to_iso8601(DateTime.shift(before, Duration.hours(24))) == "2026-03-29T14:00:00+02:00")
+    end
+
+    test "truncate drops precision, and fails on a unit above a second" do
+      assert(DateTime.truncate(~U[2026-01-01T10:00:00.5Z], :second) == ~U[2026-01-01T10:00:00Z])
+      assert(DateTime.truncate(~U[2026-01-01T10:00:00.123456Z], :millisecond) == ~U[2026-01-01T10:00:00.123000Z])
+      assert_raise("truncate takes :second, :millisecond or :microsecond", fn -> DateTime.truncate(~U[2026-01-01T10:00:00.5Z], :minute) end)
+    end
+  end
+
+  describe "properties" do
+    test "a count of seconds makes a moment that counts the same seconds" do
+      check all seconds <- Gen.integer(-60000000000, 250000000000) do
+        made = DateTime.from_unix!(seconds)
+        assert(DateTime.to_unix(made) == seconds)
+        assert(DateTime.from_unix(seconds) == ok(made))
+      end
+    end
+
+    test "a moment reads back from its text" do
+      check all seconds <- Gen.integer(-60000000000, 250000000000) do
+        made = DateTime.from_unix!(seconds)
+        assert(DateTime.from_iso8601(DateTime.to_iso8601(made)) == ok({made, 0}))
+      end
+    end
+
+    test "adding seconds moves the count by them, and diff finds them" do
+      check all seconds <- Gen.integer(0, 4000000000), more <- Gen.integer(-100000000, 100000000) do
+        made = DateTime.from_unix!(seconds)
+        moved = DateTime.add(made, more)
+        assert(DateTime.to_unix(moved) == seconds + more)
+        assert(DateTime.diff(moved, made) == more)
+        assert(DateTime.compare(moved, made) == (if more < 0 do :lt else if more > 0 do :gt else :eq end end))
+      end
+    end
+
+    test "another zone shows the same moment, its wall clock moved by its offset" do
+      check all seconds <- Gen.integer(0, 4000000000),
+                zone <- Gen.member_of(["Asia/Tokyo", "Europe/Paris", "America/New_York", "Australia/Sydney", "Etc/UTC"]) do
+        made = DateTime.from_unix!(seconds)
+        there = DateTime.shift_zone!(made, zone)
+        assert(DateTime.to_unix(there) == seconds)
+        assert(DateTime.compare(there, made) == :eq)
+        assert(DateTime.to_naive(there) == NaiveDateTime.add(DateTime.to_naive(made), there.utc_offset))
+        assert(DateTime.shift_zone!(there, "Etc/UTC") == made)
+      end
+    end
+
+    test "the date and time of a moment in UTC are those of its naive form" do
+      check all seconds <- Gen.integer(0, 4000000000) do
+        made = DateTime.from_unix!(seconds)
+        naive = DateTime.to_naive(made)
+        assert(DateTime.to_date(made) == NaiveDateTime.to_date(naive) and DateTime.to_time(made) == NaiveDateTime.to_time(naive))
+        assert(DateTime.from_naive!(naive) == made)
+      end
+    end
+  end
+end
