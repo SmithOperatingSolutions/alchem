@@ -19,10 +19,10 @@ import sys
 ROOT = Path(__file__).resolve().parents[1]
 REPOSITORY = ROOT.parent
 # The modules that have no test file of their own yet.
-WITHOUT = ['Agent', 'Atom', 'Base', 'Binary', 'Bitwise', 'Calendar', 'Crypto', 'Date', 'DateTime', 'DiskStore', 'DynamicSupervisor',
+WITHOUT = ['Agent', 'Binary', 'Calendar', 'Crypto', 'Date', 'DateTime', 'DiskStore', 'DynamicSupervisor',
            'Enum', 'File', 'Float', 'Gen', 'HTTP', 'IO', 'Integer', 'JSON', 'List', 'Logger', 'Map', 'MapSet', 'Markup',
            'NaiveDateTime', 'Node', 'OptionParser', 'Path', 'Port', 'Process', 'Range', 'Regex', 'Registry', 'Server', 'Stream',
-           'String', 'Supervisor', 'System', 'TCP', 'Task', 'Task.Supervisor', 'Time', 'UDP', 'Version', 'WebSocket']
+           'String', 'Supervisor', 'System', 'TCP', 'Task', 'Task.Supervisor', 'Time', 'UDP', 'WebSocket']
 
 
 def documented():

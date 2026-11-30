@@ -1,0 +1,139 @@
+defmodule VersionModuleTest do
+  @moduletag area: "Version"
+
+  describe "parse" do
+    test "reads the three numbers" do
+      parsed = Version.parse!("2.10.3")
+      assert({parsed.major, parsed.minor, parsed.patch, parsed.pre, parsed.build} == {2, 10, 3, [], none})
+    end
+
+    test "reads the pre-release identifiers and the build" do
+      assert(Version.parse("1.0.0-rc.1+build5") == ok(%Version{major: 1, minor: 0, patch: 0, pre: ["rc", "1"], build: some("build5")}))
+    end
+
+    test "gives an error for text that is no semantic version" do
+      assert(Version.parse("1.2") == error("invalid version \"1.2\""))
+      assert(Version.parse("01.2.3") == error("invalid version \"01.2.3\""))
+      assert(Version.parse("1.2.3-") == error("invalid version \"1.2.3-\""))
+    end
+
+    test "parse! fails on it" do
+      assert(Version.parse!("1.2.3").minor == 2)
+      assert_raise("invalid version \"x\"", fn -> Version.parse!("x") end)
+    end
+
+    test "to_string writes a version back" do
+      assert(Version.to_string(%Version{major: 2, minor: 0, patch: 1, pre: ["beta", "2"]}) == "2.0.1-beta.2")
+      assert(Version.to_string(Version.parse!("1.0.0-rc.1+build5")) == "1.0.0-rc.1+build5")
+    end
+  end
+
+  describe "compare" do
+    test "compares the numbers as numbers" do
+      assert(Version.compare("1.9.0", "1.10.0") == :lt)
+      assert(Version.compare("2.0.0", "1.99.99") == :gt)
+      assert(Version.compare("1.2.3", "1.2.3") == :eq)
+    end
+
+    test "a pre-release is lower than its release, and a shorter one than a longer" do
+      assert(Version.compare("2.0.0-rc.1", "2.0.0") == :lt)
+      assert(Version.compare("1.0.0-alpha", "1.0.0-alpha.1") == :lt)
+    end
+
+    test "numeric identifiers compare as numbers and stand before text" do
+      assert(Version.compare("1.0.0-2", "1.0.0-10") == :lt)
+      assert(Version.compare("1.0.0-a", "1.0.0-2") == :gt)
+    end
+
+    test "the build is no part of the order" do
+      assert(Version.compare("1.0.0+a", "1.0.0+b") == :eq)
+    end
+
+    test "takes parsed versions too, and fails on an invalid one" do
+      assert(Version.compare(Version.parse!("1.0.0"), Version.parse!("1.0.1")) == :lt)
+      assert_raise("invalid version \"1.0\"", fn -> Version.compare("1.0", "1.0.0") end)
+    end
+  end
+
+  describe "match?" do
+    test "~> allows the last part given to grow" do
+      assert(Version.match?("2.4.0", "~> 2.0"))
+      refute(Version.match?("3.0.0", "~> 2.0"))
+      assert(Version.match?("2.0.5", "~> 2.0.0"))
+      refute(Version.match?("2.1.0", "~> 2.0.0"))
+    end
+
+    test "comparisons join with and and or" do
+      assert(Version.match?("1.5.0", ">= 1.0.0 and < 2.0.0"))
+      assert(Version.match?("0.9.0", "< 1.0.0 or >= 2.0.0"))
+      refute(Version.match?("1.5.0", "< 1.0.0 or >= 2.0.0"))
+      assert(Version.match?("1.0.0", "== 1.0.0"))
+      assert(Version.match?("1.0.1", "!= 1.0.0"))
+    end
+
+    test "a pre-release matches unless told not to allow it" do
+      assert(Version.match?("2.0.0-rc.1", ">= 1.0.0"))
+      refute(Version.match?("2.0.0-rc.1", ">= 1.0.0", [allow_pre: false]))
+    end
+
+    test "takes a parsed version and a parsed requirement" do
+      wanted = Version.parse_requirement!(">= 1.0.0")
+      assert(Version.match?("1.0.0", wanted))
+      assert(Version.match?(Version.parse!("1.2.0"), wanted))
+      assert(Version.match?(Version.parse!("1.2.0"), ">= 1.0.0"))
+    end
+
+    test "fails on an invalid version or requirement" do
+      assert_raise("invalid requirement \"bogus\"", fn -> Version.match?("1.0.0", "bogus") end)
+      assert_raise("invalid version \"x\"", fn -> Version.match?("x", ">= 1.0.0") end)
+    end
+  end
+
+  describe "requirements" do
+    test "parse_requirement checks a requirement once" do
+      assert(Version.parse_requirement("bogus") == error("invalid requirement \"bogus\""))
+      matched = case Version.parse_requirement("~> 2.0") do
+        ok(wanted) -> Version.match?("2.4.0", wanted)
+        error(_) -> false
+      end
+      assert(matched)
+    end
+
+    test "parse_requirement! fails on an invalid one" do
+      assert_raise("invalid requirement \"bogus\"", fn -> Version.parse_requirement!("bogus") end)
+    end
+  end
+
+  describe "properties" do
+    test "a version of three numbers reads back and writes back" do
+      check all {major, minor, patch} <- Gen.tuple(Gen.integer(0, 9999), Gen.integer(0, 9999), Gen.integer(0, 9999)) do
+        text = Integer.to_string(major) <> "." <> Integer.to_string(minor) <> "." <> Integer.to_string(patch)
+        parsed = Version.parse!(text)
+        assert({parsed.major, parsed.minor, parsed.patch} == {major, minor, patch})
+        assert(Version.to_string(parsed) == text)
+      end
+    end
+
+    test "the order of versions is the order of their numbers" do
+      check all left <- Gen.tuple(Gen.integer(0, 30), Gen.integer(0, 30), Gen.integer(0, 30)),
+                right <- Gen.tuple(Gen.integer(0, 30), Gen.integer(0, 30), Gen.integer(0, 30)) do
+        {a, b, c} = left
+        {d, e, f} = right
+        one = Integer.to_string(a) <> "." <> Integer.to_string(b) <> "." <> Integer.to_string(c)
+        other = Integer.to_string(d) <> "." <> Integer.to_string(e) <> "." <> Integer.to_string(f)
+        lower = a < d or (a == d and b < e) or (a == d and b == e and c < f)
+        wanted = if left == right do :eq else if lower do :lt else :gt end end
+        assert(Version.compare(one, other) == wanted)
+        assert(Version.match?(one, ">= " <> other) == (wanted != :lt))
+      end
+    end
+
+    test "a version matches itself, and its pre-release is lower" do
+      check all {major, minor, patch} <- Gen.tuple(Gen.integer(0, 99), Gen.integer(0, 99), Gen.integer(0, 99)) do
+        text = Integer.to_string(major) <> "." <> Integer.to_string(minor) <> "." <> Integer.to_string(patch)
+        assert(Version.match?(text, "== " <> text))
+        assert(Version.compare(text <> "-rc.1", text) == :lt)
+      end
+    end
+  end
+end
