@@ -103,12 +103,14 @@ reads the type word `file`. A file's buffer is filled exactly as
 `bufio.Reader` fills its 4096 bytes, so a write after a read lands where it
 lands upstream.
 
-`IO.puts(file, text)` and `IO.write(file, text)` give a result where the
-value is used; as the statement that ends a `fn` or a `for` body they are
-run for their effect and the body gives `{}`, as upstream has it for every
-call whose name also has a form without a value. A `fn` that declares its
-result, `fn(f: file): result[tuple[], string] do IO.write(f, text) end`, gives
-what the call gives.
+`IO.puts(file, text)` and `IO.write(file, text)` give a result. As the
+last statement of a `fn` they are its value, so `fn file -> IO.write(file,
+text) end` gives the result of the write, as a `fn` that declares that
+result does. Two places run them for their effect alone and give `{}`: the
+end of a `for` body, and the end of a `fn` that is asked for the empty
+tuple, `fn[file, tuple[]]`. `IO.puts(text)`, `IO.write(text)` and
+`IO.puts(:stderr, text)` have no value, and a `fn` that ends in one gives
+`{}`.
 
 ## Also changed in the compiler
 

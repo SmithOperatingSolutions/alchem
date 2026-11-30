@@ -64,6 +64,56 @@ defmodule IoModuleTest do
     end
   end
 
+  describe "a fn that ends in a write" do
+    test "a fn that ends in IO.write or IO.puts to a file gives what the write gives" do
+      path = scratch("tail.txt")
+      ok(file) = File.open(path, [:write])
+      assert(Enum.map(["a", "b"], fn text -> IO.write(file, text) end) == [ok({}), ok({})])
+      assert(Enum.map(["c"], fn text -> IO.puts(file, text) end) == [ok({})])
+      assert(File.close(file))
+      assert(Enum.map(["late"], fn text -> IO.write(file, text) end) == [error("closed")])
+      assert(Enum.map(["late"], fn text -> IO.puts(file, text) end) == [error("closed")])
+      assert(File.read(path) == ok("abc\n"))
+      File.rm(path)
+    end
+
+    test "File.open gives what its function's write gave, a failure too" do
+      path = scratch("opened.txt")
+      done: result[tuple[], string] = ok({})
+      assert(File.open(path, [:write], fn file -> IO.write(file, "x") end) == ok(done))
+      closed: result[tuple[], string] = error("closed")
+      assert(File.open(path, [:append], fn file ->
+        File.close(file)
+        IO.puts(file, "y")
+      end) == ok(closed))
+      assert(File.read(path) == ok("x"))
+      File.rm(path)
+    end
+
+    test "a fn that ends in a write with no value gives the empty tuple" do
+      printed = capture_io(fn ->
+        assert(Enum.map(["a", "b"], fn text -> IO.write(text) end) == [{}, {}])
+        assert(Enum.map(["c"], fn text -> IO.puts(text) end) == [{}])
+        assert(Enum.map([""], fn text -> IO.puts(:stderr, text) end) == [{}])
+        assert(Enum.map(["d"], fn text -> IO.puts(:stdio, text) end) == [{}])
+      end)
+      assert(printed == "abc\nd\n")
+    end
+
+    test "a fn asked for the empty tuple still writes for the effect alone" do
+      path = scratch("unit.txt")
+      ok(file) = File.open(path, [:write])
+      each = fn(texts: list[string], say: fn[string, tuple[]]): integer do
+        Enum.each(texts, say)
+        length(texts)
+      end
+      assert(each.(["a", "b"], fn text -> IO.write(file, text) end) == 2)
+      assert(File.close(file))
+      assert(File.read(path) == ok("ab"))
+      File.rm(path)
+    end
+  end
+
   describe "reading a file" do
     test "read gives a line with its newline, a count of characters or the rest" do
       path = holding("read.txt", "one\ntwo\n")

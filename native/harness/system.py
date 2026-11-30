@@ -526,7 +526,11 @@ RUNS=[('defmodule T do\n'
   'IO.puts(inspect(File.open("x.txt", [:read], fn file -> {IO.binread(file, 3), IO.binread(file, 100), IO.binread(file, 1), IO.binread(file, 0)} '
   'end)))\n'
   'IO.puts(inspect(File.open("x.txt", [:read], fn file -> {IO.read(file, :all), IO.read(file, :line)} end)))\n'
-  'IO.puts(inspect(File.open("x.txt", [:read], fn file -> IO.write(file, "no") end)))\n'
+  'IO.puts(case File.open("x.txt", [:read], fn file -> IO.write(file, "no") end) do\n'
+  '  ok(error(_)) -> "the write failed"\n'
+  '  ok(ok(_)) -> "written"\n'
+  '  error(why) -> why\n'
+  'end)\n'
   'IO.puts(inspect(File.open("x.txt", [:write], fn file -> IO.read(file, :line) end)))\n'
   'IO.puts(inspect(File.open("x.txt", [:append], fn file -> IO.puts(file, "tail") end)))\n'
   'IO.puts(inspect(File.read("x.txt")))\n'
@@ -537,7 +541,7 @@ RUNS=[('defmodule T do\n'
   0,
   b'ok({})\nok({})\nok({})\ntrue\nerror("closed")\nerror("closed")\nok("line\\nmore")\nok(some("line\\n"))\nok({some("line\\n"), some("more"), none'
   b'})\nok({some("li"), some("ne\\nmore"), none, none, some("")})\nok({some("lin"), some("e\\nmore"), none, some("")})\nok({some("line\\nmore"), n'
-  b'one})\nok({})\nok(none)\nok({})\nok("tail\\n")\n',
+  b'one})\nthe write failed\nok(none)\nok(ok({}))\nok("tail\\n")\n',
   b''),
  ('defmodule T do\n'
   '  def main() do\n'

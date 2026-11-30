@@ -2,6 +2,7 @@ package syntax
 
 import (
 	"fmt"
+	"strconv"
 	"strings"
 
 	"github.com/SmithOperatingSolutions/alchem/compiler/ast"
@@ -195,35 +196,39 @@ func generated(name string) bool {
 }
 
 // lambdaTail makes the last expression of an inferred function its result.
-// A body that ends in a statement with no value, such as IO.puts, returns
-// the empty tuple, so functions run only for their effect need no dummy value.
-func lambdaTail(body []ast.Statement) []ast.Statement {
+// A body that ends in a statement with no value, such as IO.puts(text),
+// returns the empty tuple, so functions run only for their effect need no
+// dummy value. unit says the function is asked for the empty tuple: a last
+// call whose name has a form without a value is then run for its effect
+// whatever form it is, IO.write(file, text) too.
+func lambdaTail(body []ast.Statement, unit bool) []ast.Statement {
 	last := &body[len(body)-1]
-	unit := ast.Statement{Kind: "return", Line: last.Line, Column: last.Column, Expr: &ast.Expr{Kind: "tuple", Line: last.Line, Column: last.Column}}
+	empty := ast.Statement{Kind: "return", Line: last.Line, Column: last.Column, Expr: &ast.Expr{Kind: "tuple", Line: last.Line, Column: last.Column}}
 	switch last.Kind {
 	case "return":
 	case "call":
-		if last.Expr.Kind == "call" && voidCall(last.Expr.Name) {
-			return append(body, unit)
+		if last.Expr.Kind == "call" && (voidCall(last.Expr) || unit && voidName(last.Expr.Name)) {
+			return append(body, empty)
 		}
 		last.Kind = "return"
 	case "if":
 		if len(last.Else) == 0 {
-			return append(body, unit)
+			return append(body, empty)
 		}
-		last.Then, last.Else = lambdaTail(last.Then), lambdaTail(last.Else)
+		last.Then, last.Else = lambdaTail(last.Then, unit), lambdaTail(last.Else, unit)
 	case "case":
 		for i := range last.Arms {
-			last.Arms[i].Body = lambdaTail(last.Arms[i].Body)
+			last.Arms[i].Body = lambdaTail(last.Arms[i].Body, unit)
 		}
 	default:
-		return append(body, unit)
+		return append(body, empty)
 	}
 	return body
 }
 
-// voidCall reports a builtin that is run for its effect and has no value.
-func voidCall(name string) bool {
+// voidName reports a name with a form that is run for its effect and has no
+// value.
+func voidName(name string) bool {
 	if b, ok := SimpleBuiltins[name]; ok && b.Result == "void" {
 		return true
 	}
@@ -233,6 +238,34 @@ func voidCall(name string) bool {
 		}
 	}
 	return false
+}
+
+// voidCall reports a call that is run for its effect and has no value: the
+// forms of its name that take this many arguments have none. IO.write(text)
+// is one and IO.write(file, text), which gives a result, is not. Where some
+// forms of one length have a value and some have none, IO.puts(:stderr, text)
+// and IO.puts(file, text), a first argument written as an atom is the one
+// without.
+func voidCall(e *ast.Expr) bool {
+	if b, ok := SimpleBuiltins[e.Name]; ok && b.Result == "void" && len(b.Params) == len(e.Args) {
+		return true
+	}
+	base := e.Name + "/" + strconv.Itoa(len(e.Args))
+	without, with := false, false
+	for key, lib := range Libraries {
+		if key != base && !strings.HasPrefix(key, base+"#") {
+			continue
+		}
+		if lib.Result == "void" {
+			without = true
+		} else {
+			with = true
+		}
+	}
+	if without && with {
+		return e.Args[0].Kind == "literal" && e.Args[0].Value.Kind == "atom"
+	}
+	return without
 }
 
 // lambda types fn x -> ... end and &(...) against known parameter types, and
@@ -272,7 +305,7 @@ func (c checker) lambda(e *ast.Expr, scope map[string]string, params []string, r
 		}
 		local[param.Name] = param.Type
 	}
-	body := lambdaTail(append(binds, e.Body...))
+	body := lambdaTail(append(binds, e.Body...), result == "tuple[]")
 	produced := result
 	inner := c
 	inner.yield, inner.infer = nil, &produced

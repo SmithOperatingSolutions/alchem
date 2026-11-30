@@ -1954,16 +1954,40 @@ defmodule AlchemTyping do
     end
   end
 
+  # voidCall: a call that is run for its effect and has no value, the forms
+  # of its name that take this many arguments having none. Where some of one
+  # length have a value and some have none, IO.puts(:stderr, text) and
+  # IO.puts(file, text), a first argument written as an atom is the one
+  # without.
+  def void_form?(c: Ctx, e: AlchemJson.J): boolean do
+    name = tx(e, "Name")
+    args = its(e, "Args")
+    simple = case Map.get(c.t.simple, name) do
+      some({params, "void"}) -> length(params) == length(args)
+      _ -> false
+    end
+    base = name <> "/" <> Integer.to_string(length(args))
+    forms = Enum.filter(Map.values(c.t.libs), fn lib -> lib.key == base or String.starts_with?(lib.key, base <> "#") end)
+    without = Enum.any?(forms, fn lib -> lib.result == "void" end)
+    with_one = Enum.any?(forms, fn lib -> lib.result != "void" end)
+    simple or (if without and with_one do
+      first = Enum.at(args, 0, nojson())
+      tx(first, "Kind") == "literal" and tx(g(first, "Value"), "Kind") == "atom"
+    else without end)
+  end
+
   # lambdaTail: the last expression of an inferred function is its result; a
-  # body that ends in what has no value returns the empty tuple.
-  def lambda_tail(c: Ctx, body: list[AlchemJson.J]): list[AlchemJson.J] do
+  # body that ends in what has no value returns the empty tuple. unit says
+  # the function is asked for the empty tuple: a last call whose name has a
+  # form without a value is then run for its effect whatever form it is.
+  def lambda_tail(c: Ctx, body: list[AlchemJson.J], asked: boolean): list[AlchemJson.J] do
     last = List.last(body, nojson())
     unit = expression("return", last, [{"Expr", expression("tuple", last, [{"Args", AlchemJson.J.list(none_json())}])}])
     case tx(last, "Kind") do
       "return" -> body
-      "call" -> if tx(g(last, "Expr"), "Kind") == "call" and void_call?(c, tx(g(last, "Expr"), "Name")) do body ++ [unit] else Enum.drop(body, -1) ++ [with_kind(last, "return")] end
-      "if" -> if its(last, "Else") == [] do body ++ [unit] else Enum.drop(body, -1) ++ [AlchemJson.put(AlchemJson.put(last, "Then", AlchemJson.J.list(lambda_tail(c, its(last, "Then")))), "Else", AlchemJson.J.list(lambda_tail(c, its(last, "Else"))))] end
-      "case" -> Enum.drop(body, -1) ++ [AlchemJson.put(last, "Arms", AlchemJson.J.list(Enum.map(its(last, "Arms"), fn arm -> AlchemJson.put(arm, "Body", AlchemJson.J.list(lambda_tail(c, its(arm, "Body")))) end)))]
+      "call" -> if tx(g(last, "Expr"), "Kind") == "call" and (void_form?(c, g(last, "Expr")) or (asked and void_call?(c, tx(g(last, "Expr"), "Name")))) do body ++ [unit] else Enum.drop(body, -1) ++ [with_kind(last, "return")] end
+      "if" -> if its(last, "Else") == [] do body ++ [unit] else Enum.drop(body, -1) ++ [AlchemJson.put(AlchemJson.put(last, "Then", AlchemJson.J.list(lambda_tail(c, its(last, "Then"), asked))), "Else", AlchemJson.J.list(lambda_tail(c, its(last, "Else"), asked)))] end
+      "case" -> Enum.drop(body, -1) ++ [AlchemJson.put(last, "Arms", AlchemJson.J.list(Enum.map(its(last, "Arms"), fn arm -> AlchemJson.put(arm, "Body", AlchemJson.J.list(lambda_tail(c, its(arm, "Body"), asked))) end)))]
       _ -> body ++ [unit]
     end
   end
@@ -1999,7 +2023,7 @@ defmodule AlchemTyping do
       case bound do
         error(s) -> error(s)
         ok({local, binds}) ->
-          body = lambda_tail(c, binds ++ body0)
+          body = lambda_tail(c, binds ++ body0, result == "tuple[]")
           inner = %Flow{f | yielding: false, yield: "", inferring: true, infer: result}
           # Where every way out of the function raises it never returns a
           # value, and its result type does not matter.
@@ -3873,7 +3897,7 @@ defmodule AlchemTyping do
             error(stop) -> error(stop)
             ok({fun, scope}) ->
               if tx(fun, "Type") != "void" do ok(List.replace_at(now, i, fun)) else
-                body = lambda_tail(c, its(fun, "Body"))
+                body = lambda_tail(c, its(fun, "Body"), false)
                 case block(%Ctx{c | vars: none_strings(), current: tx(fun, "Name")}, body, scope, "?", %Flow{clause_flow() | inferring: true}) do
                   error(stop) -> error(located(tx(program, "Source"), stop))
                   ok({_, after}) -> ok(List.replace_at(now, i, AlchemJson.put(AlchemJson.put(fun, "Body", AlchemJson.J.list(body)), "Type", AlchemJson.str(if after.infer == "" do "tuple[]" else after.infer end))))
