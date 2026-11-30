@@ -1,0 +1,144 @@
+defmodule RegexModuleTest do
+  @moduletag area: "Regex"
+
+  describe "compiling" do
+    test "compile gives the pattern, or the reason a text is not one" do
+      matched = case Regex.compile("a+") do
+        ok(pattern) -> Regex.match?(pattern, "caat")
+        error(_) -> false
+      end
+      assert(matched)
+      reason = case Regex.compile("(") do
+        ok(_) -> ""
+        error(why) -> why
+      end
+      assert(reason == "error parsing regexp: missing closing ): `(`")
+    end
+
+    test "compile! gives the pattern, and fails on a text that is not one" do
+      assert(Regex.match?(Regex.compile!("^a"), "abc"))
+      assert_raise("error parsing regexp: missing closing ): `(`", fn -> Regex.compile!("(") end)
+    end
+
+    test "source gives the pattern's text, its flags written inside it" do
+      assert(Regex.source(~r/a+b/) == "a+b")
+      assert(Regex.source(Regex.compile!("a+")) == "a+")
+      assert(Regex.source(~r/a\/b/) == "a/b")
+      assert(Regex.source(~r/a+b/i) == "(?i)a+b")
+    end
+  end
+
+  describe "matching" do
+    test "match? finds the pattern anywhere in the string" do
+      assert(Regex.match?(~r/\d+/, "order 42"))
+      refute(Regex.match?(~r/\d+/, "order"))
+      assert(Regex.match?(~r/^$/, ""))
+      assert(Regex.match?(~r/\bfoo\b/, "a foo b"))
+    end
+
+    test "the flags i, s and m change what letters, the dot and the line ends match" do
+      assert(Regex.match?(~r/^hello/i, "HELLO there"))
+      assert(Regex.match?(~r/a.c/s, "a\nc"))
+      refute(Regex.match?(~r/a.c/, "a\nc"))
+      assert(Regex.match?(~r/^b/m, "a\nb"))
+      refute(Regex.match?(~r/^b/, "a\nb"))
+    end
+
+    test "run gives the first match and its groups, a group that took no part empty" do
+      assert(Regex.run(~r/(\w+)@(\w+)/, "mail joe@example now") == some(["joe@example", "joe", "example"]))
+      assert(Regex.run(~r/x/, "abc") == none)
+      assert(Regex.run(~r/(a)|(b)/, "b") == some(["b", "", "b"]))
+      assert(Regex.run(~r/(a)?b/, "b") == some(["b", ""]))
+      assert(Regex.run(~r//, "abc") == some([""]))
+      assert(Regex.run(~r/(?i)HELLO/, "say hello") == some(["hello"]))
+    end
+
+    test "scan gives every match as run gives the first" do
+      assert(Regex.scan(~r/\d+/, "1 and 22") == [["1"], ["22"]])
+      assert(Regex.scan(~r/(\w)(\d)/, "a1 b2") == [["a1", "a", "1"], ["b2", "b", "2"]])
+      assert(Regex.scan(~r/x/, "abc") == [])
+      assert(Regex.scan(~r/a*/, "baac") == [[""], ["aa"], [""]])
+      assert(Regex.scan(~r/é/, "éaé") == [["é"], ["é"]])
+    end
+
+    test "named_captures gives the named groups of the first match" do
+      nothing: map[string, string] = %{}
+      assert(Regex.named_captures(~r/(?P<key>\w+)=(?P<value>\w+)/, "a=1") == some(%{"key" => "a", "value" => "1"}))
+      assert(Regex.named_captures(~r/(?P<key>\w+)=(?P<value>\w+)/, "nothing") == none)
+      assert(Regex.named_captures(~r/(\w+)=(?P<value>\w*)/, "a=") == some(%{"value" => ""}))
+      assert(Regex.named_captures(~r/a/, "a") == some(nothing))
+    end
+  end
+
+  describe "changing" do
+    test "replace changes every match, and a pattern that matches nothing changes nothing" do
+      assert(Regex.replace(~r/\d/, "a1b2", "#") == "a#b#")
+      assert(Regex.replace(~r/x/, "abc", "y") == "abc")
+      assert(Regex.replace(~r//, "ab", "-") == "-a-b-")
+      assert(Regex.replace(~r/a*/, "baac", "-") == "-b-c-")
+    end
+
+    test "a backslash and a number in the replacement put a group in, 0 the whole match" do
+      assert(Regex.replace(~r/(\w)=(\d)/, "a=1 b=2", "\\2\\1") == "1a 2b")
+      assert(Regex.replace(~r/(a)|(b)/, "ab", "[\\1\\2]") == "[a][b]")
+      assert(Regex.replace(~r/a/, "aa", "\\0\\0") == "aaaa")
+      assert(Regex.replace(~r/a/, "a", "\\9") == "")
+    end
+
+    test "replace calls a function with each match, or with the match and its groups" do
+      assert(Regex.replace(~r/\d+/, "a1b22", fn digits -> "<" <> digits <> ">" end) == "a<1>b<22>")
+      swapped = Regex.replace(~r/(\w)=(\d)/, "a=1 b=2", fn(found: list[string]): string do Enum.at(found, 2, "") <> Enum.at(found, 1, "") end)
+      assert(swapped == "1a 2b")
+    end
+
+    test "split cuts the string at every match, empty pieces kept" do
+      assert(Regex.split(~r/\s*,\s*/, "a , b,c") == ["a", "b", "c"])
+      assert(Regex.split(~r/x/, "abc") == ["abc"])
+      assert(Regex.split(~r/,/, ",a,,b,") == ["", "a", "", "b", ""])
+      assert(Regex.split(~r/,/, "") == [""])
+      assert(Regex.split(~r//, "abc") == ["a", "b", "c"])
+    end
+  end
+
+  describe "properties" do
+    test "a pattern made from a word matches that word, and source gives the word back" do
+      check all word <- Gen.string(:alphanumeric), word != "" do
+        pattern = Regex.compile!(word)
+        assert(Regex.source(pattern) == word)
+        assert(Regex.match?(pattern, word))
+        assert(Regex.run(pattern, "-" <> word <> "-") == some([word]))
+        compiled = case Regex.compile(word) do
+          ok(same) -> Regex.source(same)
+          error(why) -> why
+        end
+        assert(compiled == word)
+        assert(Regex.replace(pattern, word, "") == "")
+      end
+    end
+
+    test "scan, split and replace agree on where the matches are" do
+      check all parts <- Gen.list_of(Gen.string(:lower)), parts != [] do
+        text = Enum.join(parts, "7")
+        assert(Regex.split(~r/\d/, text) == parts)
+        assert(Regex.scan(~r/\d/, text) == List.duplicate(["7"], length(parts) - 1))
+        assert(Regex.replace(~r/\d/, text, "") == Enum.join(parts))
+        assert(Regex.replace(~r/\d/, text, fn digit -> digit <> digit end) == Enum.join(parts, "77"))
+        assert(Regex.replace(~r/(\d)/, text, "\\1\\1") == Enum.join(parts, "77"))
+        assert(Regex.match?(~r/\d/, text) == (length(parts) > 1))
+        assert(Regex.run(~r/\d/, text) == (if length(parts) > 1 do some(["7"]) else none end))
+        assert(Regex.split(~r/\d/, text) == String.split(text, ~r/\d/))
+      end
+    end
+
+    test "run gives the first of what scan gives, and named groups hold what run's do" do
+      check all key <- Gen.string(:lower), value <- Gen.integer(0, 9999), key != "" do
+        text = "  " <> key <> "=" <> Integer.to_string(value) <> ";" <> key <> "=0"
+        found = Regex.scan(~r/(?P<key>[a-z]+)=(?P<value>\d+)/, text)
+        assert(length(found) == 2)
+        assert(Regex.run(~r/(?P<key>[a-z]+)=(?P<value>\d+)/, text) == List.first(found))
+        assert(List.first(found) == some([key <> "=" <> Integer.to_string(value), key, Integer.to_string(value)]))
+        assert(Regex.named_captures(~r/(?P<key>[a-z]+)=(?P<value>\d+)/, text) == some(%{"key" => key, "value" => Integer.to_string(value)}))
+      end
+    end
+  end
+end

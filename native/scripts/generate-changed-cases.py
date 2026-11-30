@@ -207,13 +207,19 @@ def sites(kind, line):
     raise ValueError(kind)
 
 
+# A program that listens or connects says what the network and the clock
+# let it: a server under load answers late, and the case fails for no change.
+NETWORK = re.compile(r'\b(HTTP|TCP|UDP|WebSocket|Node|TLS)\.')
+
+
 def sources():
-    """The programs of one file that import nothing: (name, text)."""
+    """The programs of one file that import nothing and open no connection:
+    (name, text)."""
     found = []
     for folder in ('tests/fixtures', 'examples', 'native/examples'):
         for path in sorted((REPOSITORY / folder).glob('*.alc')):
             text = path.read_text(errors='replace')
-            if 'import "' not in text and 'def main(' in text and not path.name.endswith('_test.alc') and len(text) < 60000:
+            if 'import "' not in text and 'def main(' in text and not path.name.endswith('_test.alc') and len(text) < 60000 and not NETWORK.search(text):
                 found.append((f'{folder}/{path.name}', text))
     return found
 

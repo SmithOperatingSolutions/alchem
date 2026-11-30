@@ -1003,7 +1003,7 @@ func (c checker) expr(e *ast.Expr, scope map[string]string, expected ...string) 
 		}
 		vars, bindings := set(names), map[string]string{}
 		if trial := map[string]string{}; len(names) > 0 && want != "" && unify(f.Type, want, vars, trial) {
-			bindings = trial
+			bindings = settled(trial)
 		}
 		if err := c.arguments(e, scope, params, vars, bindings, e.Name); err != nil {
 			return "", err

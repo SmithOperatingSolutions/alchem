@@ -193,11 +193,37 @@ func Orderable(t string) bool {
 	return false
 }
 
+// settled leaves out what an expected type with holes ("?", the hint of an
+// if or case whose earlier branch gave none or ok(1)) says of a type
+// variable: the arguments say it instead.
+func settled(bindings map[string]string) map[string]string {
+	for name, bound := range bindings {
+		if holed(bound) {
+			delete(bindings, name)
+		}
+	}
+	return bindings
+}
+
+// holed reports a type with a hole in it.
+func holed(t string) bool {
+	if t == "?" {
+		return true
+	}
+	_, parts := ast.Split(t)
+	for _, part := range parts {
+		if holed(part) {
+			return true
+		}
+	}
+	return false
+}
+
 // library types a call to a standard library function.
 func (c checker) library(e *ast.Expr, entry Library, scope map[string]string, want string) (string, error) {
 	vars, bindings := set(entry.Vars), map[string]string{}
 	if trial := map[string]string{}; want != "" && entry.Result != "void" && unify(entry.Result, want, vars, trial) {
-		bindings = trial
+		bindings = settled(trial)
 	}
 	order := make([]int, len(e.Args))
 	for i := range order {

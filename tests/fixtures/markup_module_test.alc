@@ -1,0 +1,95 @@
+defmodule MarkupModuleTest do
+  @moduletag area: "Markup"
+
+  describe "making" do
+    test "escape writes &, <, >, the two quotes as character references" do
+      assert(Markup.escape("<a href='x'>&</a>") == "&lt;a href=&#39;x&#39;&gt;&amp;&lt;/a&gt;")
+      assert(Markup.escape("a\"b") == "a&#34;b")
+      assert(Markup.escape("") == "")
+      assert(Markup.escape("plain") == "plain")
+    end
+
+    test "of escapes a string, keeps markup and writes a number or an atom as text" do
+      assert(Markup.to_string(Markup.of("1 < 2")) == "1 &lt; 2")
+      assert(Markup.to_string(Markup.of(~h"<i>kept</i>")) == "<i>kept</i>")
+      assert(Markup.to_string(Markup.of(42)) == "42")
+      assert(Markup.to_string(Markup.of(1.5)) == "1.5")
+      assert(Markup.to_string(Markup.of(:ok)) == "ok")
+    end
+
+    test "of joins a list of markup, as join does" do
+      assert(Markup.to_string(Markup.of([Markup.raw("<a>"), Markup.of("<")])) == "<a>&lt;")
+      items = Enum.map(["a", "b"], fn x -> ~h"<li>#{x}</li>" end)
+      assert(Markup.to_string(Markup.join(items)) == "<li>a</li><li>b</li>")
+      assert(Markup.to_string(Markup.join([])) == "")
+    end
+
+    test "raw keeps text as it is" do
+      assert(Markup.to_string(Markup.raw("<br>")) == "<br>")
+    end
+
+    test "a template escapes the values it is given" do
+      name = "<b>ada</b>"
+      assert(Markup.to_string(~h"<p>#{name}</p>") == "<p>&lt;b&gt;ada&lt;/b&gt;</p>")
+    end
+
+    test "template puts values between the pieces of fixed text" do
+      assert(Markup.to_string(Markup.template("greeting", ["<p>", "</p>"], [Markup.of("hi")])) == "<p>hi</p>")
+      assert(Markup.to_string(Markup.template("t", ["a"], [])) == "a")
+      assert(Markup.to_string(Markup.template("t", ["a", "b", "c"], [Markup.of("1")])) == "a1bc")
+    end
+  end
+
+  describe "taking apart" do
+    test "parts gives a template's fixed text and its values, escaped" do
+      name = "<ada>"
+      parts = Markup.parts(~h"<p>#{name}</p>")
+      assert(parts.fixed == ["<p>", "</p>"])
+      assert(parts.values == [Markup.Value.text("&lt;ada&gt;")])
+      assert(parts.template == Markup.parts(~h"<p>#{name}</p>").template)
+      assert(parts.template != Markup.parts(~h"<b>#{name}</b>").template)
+    end
+
+    test "parts of markup no template made is one value with nothing around it" do
+      parts = Markup.parts(Markup.raw("<br>"))
+      assert(parts.values == [Markup.Value.text("<br>")])
+      assert(parts.fixed == ["", ""])
+      assert(parts.template == "")
+    end
+  end
+
+  describe "properties" do
+    test "escaped text holds none of the characters HTML reads, and plain text is kept" do
+      check all text <- Gen.string(:printable) do
+        escaped = Markup.escape(text)
+        refute(String.contains?(escaped, ["<", ">", "\"", "'"]))
+        assert(Markup.to_string(Markup.of(text)) == escaped)
+        assert(String.length(escaped) >= String.length(text))
+        assert(Markup.to_string(Markup.raw(text)) == text)
+        assert(Markup.to_string(Markup.of(Markup.raw(text))) == text)
+      end
+    end
+
+    test "letters and digits are not changed by escaping" do
+      check all text <- Gen.string(:alphanumeric), number <- Gen.integer() do
+        assert(Markup.escape(text) == text)
+        assert(Markup.to_string(~h"<p>#{text}</p>") == "<p>" <> text <> "</p>")
+        assert(Markup.to_string(Markup.of(number)) == Integer.to_string(number))
+      end
+    end
+
+    test "join writes its pieces one after another, and a template its pieces and values in turn" do
+      check all texts <- Gen.list_of(Gen.string(:printable)) do
+        pieces = Enum.map(texts, fn text -> Markup.of(text) end)
+        written = Enum.join(Enum.map(texts, fn text -> Markup.escape(text) end))
+        assert(Markup.to_string(Markup.join(pieces)) == written)
+        assert(Markup.to_string(Markup.of(pieces)) == written)
+        fixed = List.duplicate("|", length(texts) + 1)
+        made = Markup.template("bars", fixed, pieces)
+        assert(Markup.to_string(made) == "|" <> Enum.join(Enum.map(texts, fn text -> Markup.escape(text) <> "|" end)))
+        assert(Markup.parts(made).fixed == fixed)
+        assert(length(Markup.parts(made).values) == length(texts))
+      end
+    end
+  end
+end

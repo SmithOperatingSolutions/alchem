@@ -1,0 +1,254 @@
+defmodule StreamModuleTest do
+  @moduletag area: "Stream"
+
+  describe "sources" do
+    test "from_index counts from 0, or from a start, without end" do
+      assert((Stream.from_index() |> Enum.take(3)) == [0, 1, 2])
+      assert((Stream.from_index(5) |> Enum.take(2)) == [5, 6])
+      assert(Enum.to_list(Stream.take(Stream.from_index(-2), 3)) == [-2, -1, 0])
+    end
+
+    test "iterate, repeatedly and cycle go on without end" do
+      nothing: list[integer] = []
+      assert((Stream.iterate(3, &(&1 * 3)) |> Enum.take(4)) == [3, 9, 27, 81])
+      assert((Stream.repeatedly(fn -> "x" end) |> Enum.take(2)) == ["x", "x"])
+      assert((Stream.cycle([1, 2]) |> Enum.take(5)) == [1, 2, 1, 2, 1])
+      assert_raise("cannot cycle over an empty enumerable", fn -> Enum.take(Stream.cycle(nothing), 2) end)
+    end
+
+    test "duplicate repeats a value a count of times, none for a count under 1" do
+      assert((Stream.duplicate("ab", 3) |> Enum.to_list()) == ["ab", "ab", "ab"])
+      assert(Enum.to_list(Stream.duplicate("a", 0)) == [])
+      assert(Enum.to_list(Stream.duplicate("a", -1)) == [])
+    end
+
+    test "unfold makes values from a state until its function gives none" do
+      assert((Stream.unfold(1, fn n -> if n > 20 do none else some({n, n * 3}) end end) |> Enum.to_list()) == [1, 3, 9])
+    end
+
+    test "resource makes a stream from three functions, the last always called" do
+      printed = capture_io(fn ->
+        counter = Stream.resource(fn -> 3 end, fn n -> if n == 0 do none else some({[n], n - 1}) end end, fn _ -> IO.write("closed") end)
+        assert(Enum.to_list(counter) == [3, 2, 1])
+        assert(Enum.take(counter, 1) == [3])
+      end)
+      assert(printed == "closedclosed")
+    end
+
+    test "interval counts with a wait before each, and timer gives 0 once" do
+      assert((Stream.interval(1) |> Enum.take(3)) == [0, 1, 2])
+      assert(Enum.take(Stream.interval(1), 0) == [])
+      assert((Stream.timer(1) |> Enum.to_list()) == [0])
+      assert(Enum.to_list(Stream.timer(0)) == [0])
+    end
+  end
+
+  describe "each element" do
+    test "map, filter and reject do nothing until the stream is read" do
+      assert((Stream.map(1..1000000000, &(&1 * 2)) |> Enum.take(3)) == [2, 4, 6])
+      assert((Stream.filter(1..10, &(rem(&1, 3) == 0)) |> Enum.to_list()) == [3, 6, 9])
+      assert((Stream.reject(1..6, &(rem(&1, 2) == 0)) |> Enum.to_list()) == [1, 3, 5])
+      assert(Enum.sum(Stream.map(1..4, fn n -> n * n end)) == 30)
+      assert(Enum.count(Stream.filter(1..10, fn n -> n > 3 end)) == 7)
+    end
+
+    test "each calls a function as the elements pass, and run reads a stream for that" do
+      printed = capture_io(fn ->
+        assert((Stream.each([1, 2], fn n -> IO.write(Integer.to_string(n)) end) |> Enum.to_list()) == [1, 2])
+        Stream.run(Stream.each(3..4, fn n -> IO.write(Integer.to_string(n)) end))
+      end)
+      assert(printed == "1234")
+    end
+
+    test "a stream that is not read calls nothing" do
+      printed = capture_io(fn ->
+        Stream.each([1, 2], fn n -> IO.write(Integer.to_string(n)) end)
+        Stream.map([1, 2], fn n -> IO.write(Integer.to_string(n)) end)
+      end)
+      assert(printed == "")
+    end
+
+    test "flat_map joins the lists a function makes" do
+      assert((Stream.flat_map(1..2, fn n -> [n, -n] end) |> Enum.to_list()) == [1, -1, 2, -2])
+    end
+
+    test "map_every changes every nth element, and none for 0" do
+      assert((Stream.map_every(1..5, 2, &(&1 * 10)) |> Enum.to_list()) == [10, 2, 30, 4, 50])
+      assert(Enum.to_list(Stream.map_every(1..5, 0, fn n -> n * 10 end)) == [1, 2, 3, 4, 5])
+    end
+
+    test "with_index pairs each element with its place, from 0 or an offset" do
+      assert((Stream.with_index(["a", "b"]) |> Enum.to_list()) == [{"a", 0}, {"b", 1}])
+      assert(Enum.to_list(Stream.with_index(["a"], 5)) == [{"a", 5}])
+    end
+
+    test "scan gives every result of a fold along the way" do
+      assert((Stream.scan(1..4, &(&1 + &2)) |> Enum.to_list()) == [1, 3, 6, 10])
+      assert(Enum.to_list(Stream.scan(1..3, 10, fn n, acc -> n + acc end)) == [11, 13, 16])
+    end
+
+    test "transform maps with a state, and stops when its function gives none" do
+      stopped = Stream.transform(1..10, 0, fn n, total -> if total + n > 6 do none else some({[total + n], total + n}) end end)
+      assert(Enum.to_list(stopped) == [1, 3, 6])
+      assert(Enum.to_list(Stream.transform(1..3, 0, fn n, acc -> some({[n, acc], acc + n}) end)) == [1, 0, 2, 1, 3, 3])
+    end
+  end
+
+  describe "parts" do
+    test "take and drop count from the front, or from the back when negative" do
+      assert((Stream.take(Stream.cycle([1]), 3) |> Enum.to_list()) == [1, 1, 1])
+      assert(Enum.to_list(Stream.take(1..5, 0)) == [])
+      assert(Enum.to_list(Stream.take(1..5, -2)) == [4, 5])
+      assert((Stream.drop(1..5, 3) |> Enum.to_list()) == [4, 5])
+      assert(Enum.to_list(Stream.drop(1..5, -2)) == [1, 2, 3])
+      assert(Enum.to_list(Stream.drop(1..5, 9)) == [])
+    end
+
+    test "take_while and drop_while stop at the first element a function refuses" do
+      assert((Stream.take_while(Stream.from_index(), &(&1 < 3)) |> Enum.to_list()) == [0, 1, 2])
+      assert((Stream.drop_while(1..6, &(&1 < 4)) |> Enum.to_list()) == [4, 5, 6])
+    end
+
+    test "take_every and drop_every count from the first element" do
+      assert((Stream.take_every(1..10, 4) |> Enum.to_list()) == [1, 5, 9])
+      assert(Enum.to_list(Stream.take_every(1..5, 0)) == [])
+      assert((Stream.drop_every(1..6, 2) |> Enum.to_list()) == [2, 4, 6])
+      assert(Enum.to_list(Stream.drop_every(1..5, 0)) == [1, 2, 3, 4, 5])
+      assert_raise("nth must be a nonnegative integer", fn -> Enum.to_list(Stream.take_every(1..5, -1)) end)
+    end
+
+    test "uniq and dedup leave repeats out, seen before or just before" do
+      assert((Stream.uniq(Stream.cycle([1, 2, 3])) |> Enum.take(3)) == [1, 2, 3])
+      assert((Stream.uniq_by(["a", "b", "cc"], &String.length(&1)) |> Enum.to_list()) == ["a", "cc"])
+      assert((Stream.dedup([5, 5, 6, 5]) |> Enum.to_list()) == [5, 6, 5])
+      assert((Stream.dedup_by([1, 3, 2], &rem(&1, 2)) |> Enum.to_list()) == [1, 2])
+    end
+  end
+
+  describe "chunks" do
+    test "chunk_every gives lists of a count, from an endless stream too" do
+      assert((Stream.chunk_every(11..18, 3) |> Enum.to_list()) == [[11, 12, 13], [14, 15, 16], [17, 18]])
+      assert((Stream.from_index() |> Stream.chunk_every(2) |> Enum.take(2)) == [[0, 1], [2, 3]])
+      assert(Enum.to_list(Stream.chunk_every(1..5, 2, 3)) == [[1, 2], [4, 5]])
+      assert(Enum.to_list(Stream.chunk_every(1..10, 3, 5)) == [[1, 2, 3], [6, 7, 8]])
+      assert_raise("chunk_every needs a positive count and step", fn -> Enum.to_list(Stream.chunk_every(1..5, 0)) end)
+    end
+
+    test "chunk_by starts a chunk each time what a function makes changes" do
+      assert((Stream.chunk_by([1, 1, 2, 3, 3], &(&1)) |> Enum.to_list()) == [[1, 1], [2], [3, 3]])
+    end
+
+    test "chunk_while makes chunks from a state its functions carry" do
+      sums = Stream.chunk_while(1..7, 0, fn n, total ->
+        if total + n >= 6 do {some(total + n), 0} else {none, total + n} end
+      end, fn total -> if total > 0 do some(total) else none end end)
+      assert(Enum.to_list(sums) == [6, 9, 6, 7])
+    end
+  end
+
+  describe "joining" do
+    test "concat joins two enumerables, or a list of lists" do
+      assert((Stream.concat([7, 8], 9..10) |> Enum.to_list()) == [7, 8, 9, 10])
+      assert(Enum.to_list(Stream.concat([[1], [], [2, 3]])) == [1, 2, 3])
+    end
+
+    test "intersperse puts a separator between elements" do
+      assert((Stream.intersperse(4..6, 0) |> Enum.to_list()) == [4, 0, 5, 0, 6])
+      assert(Enum.to_list(Stream.intersperse([1], 0)) == [1])
+    end
+
+    test "zip pairs as far as the shorter, an endless stream with a list" do
+      assert((Stream.zip(Stream.from_index(), ["a", "b"]) |> Enum.to_list()) == [{0, "a"}, {1, "b"}])
+      assert(Enum.to_list(Stream.zip([[1, 2], [3, 4]])) == [[1, 3], [2, 4]])
+      assert((Stream.zip_with(1..3, Stream.cycle([10]), &(&1 + &2)) |> Enum.to_list()) == [11, 12, 13])
+    end
+
+    test "into writes each element to a file as it passes, as it is or as a function writes it" do
+      path = Path.join(System.tmp_dir!(), "stream_module_test_into.txt")
+      ok(file) = File.open(path, [:write])
+      assert((Stream.into(["a\n", "b\n"], file) |> Enum.count()) == 2)
+      assert(Enum.to_list(Stream.into([1, 2], file, fn n -> Integer.to_string(n) <> ";" end)) == [1, 2])
+      assert(File.close(file))
+      assert(File.read(path) == ok("a\nb\n1;2;"))
+      File.rm(path)
+    end
+
+    test "publish offers a stream under a name, once" do
+      assert(Stream.publish(:stream_module_test_squares, fn -> Stream.map(Stream.from_index(1), &(&1 * &1)) end))
+      refute(Stream.publish(:stream_module_test_squares, fn -> Stream.map(1..3, &(&1 * &1)) end))
+    end
+  end
+
+  describe "properties" do
+    test "the lazy functions of each element give what the eager ones give" do
+      check all values <- Gen.list_of(Gen.integer(-20, 20)), nth <- Gen.integer(0, 5) do
+        assert(Enum.to_list(Stream.map(values, fn n -> n * 2 end)) == Enum.map(values, fn n -> n * 2 end))
+        assert(Enum.to_list(Stream.filter(values, fn n -> n > 0 end)) == Enum.filter(values, fn n -> n > 0 end))
+        assert(Enum.to_list(Stream.reject(values, fn n -> n > 0 end)) == Enum.reject(values, fn n -> n > 0 end))
+        assert(Enum.to_list(Stream.flat_map(values, fn n -> [n, n] end)) == Enum.flat_map(values, fn n -> [n, n] end))
+        assert(Enum.to_list(Stream.map_every(values, nth, fn n -> n + 100 end)) == Enum.map_every(values, nth, fn n -> n + 100 end))
+        assert(Enum.to_list(Stream.with_index(values)) == Enum.with_index(values))
+        assert(Enum.to_list(Stream.with_index(values, nth)) == Enum.with_index(values, nth))
+        assert(Enum.to_list(Stream.scan(values, fn n, acc -> n + acc end)) == Enum.scan(values, fn n, acc -> n + acc end))
+        assert(Enum.to_list(Stream.scan(values, 7, fn n, acc -> n + acc end)) == Enum.scan(values, 7, fn n, acc -> n + acc end))
+        assert(Enum.to_list(Stream.each(values, fn n -> n end)) == values)
+        assert(Enum.to_list(Stream.intersperse(values, 0)) == Enum.intersperse(values, 0))
+      end
+    end
+
+    test "the lazy functions of parts give what the eager ones give" do
+      check all values <- Gen.list_of(Gen.integer(-20, 20)), count <- Gen.integer(-8, 8), nth <- Gen.integer(0, 5) do
+        assert(Enum.to_list(Stream.take(values, count)) == Enum.take(values, count))
+        assert(Enum.to_list(Stream.drop(values, count)) == Enum.drop(values, count))
+        assert(Enum.to_list(Stream.take_every(values, nth)) == Enum.take_every(values, nth))
+        assert(Enum.to_list(Stream.drop_every(values, nth)) == Enum.drop_every(values, nth))
+        assert(Enum.to_list(Stream.take_while(values, fn n -> n < 5 end)) == Enum.take_while(values, fn n -> n < 5 end))
+        assert(Enum.to_list(Stream.drop_while(values, fn n -> n < 5 end)) == Enum.drop_while(values, fn n -> n < 5 end))
+        assert(Enum.to_list(Stream.uniq(values)) == Enum.uniq(values))
+        assert(Enum.to_list(Stream.uniq_by(values, fn n -> rem(n, 3) end)) == Enum.uniq_by(values, fn n -> rem(n, 3) end))
+        assert(Enum.to_list(Stream.dedup(values)) == Enum.dedup(values))
+        assert(Enum.to_list(Stream.dedup_by(values, fn n -> rem(n, 3) end)) == Enum.dedup_by(values, fn n -> rem(n, 3) end))
+      end
+    end
+
+    test "the lazy chunks give what the eager ones give" do
+      check all values <- Gen.list_of(Gen.integer(0, 3)), count <- Gen.integer(1, 5), step <- Gen.integer(1, 5) do
+        assert(Enum.to_list(Stream.chunk_every(values, count)) == Enum.chunk_every(values, count))
+        assert(Enum.to_list(Stream.chunk_every(values, count, step)) == Enum.chunk_every(values, count, step))
+        assert(Enum.to_list(Stream.chunk_by(values, fn n -> n end)) == Enum.chunk_by(values, fn n -> n end))
+        lazy = Stream.chunk_while(values, 0, fn n, total -> if total + n >= count do {some(total + n), 0} else {none, total + n} end end, fn total -> if total > 0 do some(total) else none end end)
+        eager = Enum.chunk_while(values, 0, fn n, total -> if total + n >= count do {some(total + n), 0} else {none, total + n} end end, fn total -> if total > 0 do some(total) else none end end)
+        assert(Enum.to_list(lazy) == eager)
+        assert(Enum.sum(eager) == Enum.sum(values))
+      end
+    end
+
+    test "the lazy joins give what the eager ones give" do
+      check all left <- Gen.list_of(Gen.integer(-20, 20)), right <- Gen.list_of(Gen.integer(-20, 20)) do
+        assert(Enum.to_list(Stream.concat(left, right)) == left ++ right)
+        assert(Enum.to_list(Stream.concat([left, right, left])) == left ++ right ++ left)
+        assert(Enum.to_list(Stream.zip(left, right)) == Enum.zip(left, right))
+        assert(Enum.to_list(Stream.zip([left, right])) == Enum.zip([left, right]))
+        assert(Enum.to_list(Stream.zip_with(left, right, fn a, b -> a * b end)) == Enum.zip_with(left, right, fn a, b -> a * b end))
+        assert(Enum.to_list(Stream.zip(Stream.from_index(), left)) == Enum.map(Enum.with_index(left), fn {n, i} -> {i, n} end))
+      end
+    end
+
+    test "the endless sources give as many elements as are taken" do
+      check all first <- Gen.integer(-20, 20), count <- Gen.integer(0, 12), values <- Gen.list_of(Gen.integer(-5, 5)) do
+        counted = Enum.take(Stream.from_index(first), count)
+        assert(counted == Enum.take(List.range(first, first + count), count))
+        assert(Enum.take(Stream.iterate(first, fn n -> n + 1 end), count) == counted)
+        assert(Enum.to_list(Stream.unfold(first, fn n -> if n >= first + count do none else some({n, n + 1}) end end)) == counted)
+        assert(Enum.to_list(Stream.resource(fn -> first end, fn n -> if n >= first + count do none else some({[n], n + 1}) end end, fn _ -> 0 end)) == counted)
+        assert(Enum.to_list(Stream.transform(Stream.from_index(first), 0, fn n, seen -> if seen == count do none else some({[n], seen + 1}) end end)) == counted)
+        assert(Enum.take(Stream.repeatedly(fn -> first end), count) == List.duplicate(first, count))
+        assert(Enum.to_list(Stream.duplicate(first, count)) == List.duplicate(first, count))
+        if values != [] do
+          turns = Enum.take(Stream.cycle(values), length(values) * 2 + 1)
+          assert(turns == values ++ values ++ Enum.take(values, 1))
+        end
+      end
+    end
+  end
+end

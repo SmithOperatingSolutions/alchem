@@ -1,0 +1,128 @@
+defmodule JsonModuleTest do
+  @moduletag area: "JSON"
+
+  describe "reading" do
+    test "decode reads each kind of JSON value" do
+      wanted = JSON.list([JSON.integer(1), JSON.float(2.5), JSON.string("a"), JSON.null, JSON.boolean(true), JSON.object(%{"k" => JSON.list([])})])
+      assert(JSON.decode("[1, 2.5, \"a\", null, true, {\"k\": []}]") == ok(wanted))
+      assert(JSON.decode(" 7 ") == ok(JSON.integer(7)))
+      assert(JSON.decode("\"\\u00e9\"") == ok(JSON.string("é")))
+    end
+
+    test "decode reads a number with an exponent, or too large for an integer, as a float" do
+      assert(JSON.decode("1e2") == ok(JSON.float(100.0)))
+      assert(JSON.decode("9223372036854775808") == ok(JSON.float(9.223372036854776e18)))
+    end
+
+    test "decode gives the reason text is not JSON" do
+      assert(JSON.decode("") == error("EOF"))
+      assert(JSON.decode("{") == error("unexpected EOF"))
+      assert(JSON.decode("1 2") == error("unexpected text after the JSON value"))
+    end
+
+    test "decode! gives the value, and fails on text that is not JSON" do
+      assert(JSON.decode!("{\"a\": null}") == JSON.object(%{"a" => JSON.null}))
+      assert(JSON.decode!("{\"b\": 1, \"a\": 2}") == JSON.object(%{"a" => JSON.integer(2), "b" => JSON.integer(1)}))
+      assert_raise("invalid JSON: unexpected EOF", fn -> JSON.decode!("{") end)
+    end
+
+    test "decode_as reads text or a JSON value as the type its binding says" do
+      prices: result[map[string, list[integer]], string] = JSON.decode_as("{\"pen\": [3, 4]}")
+      assert(prices == ok(%{"pen" => [3, 4]}))
+      pair: result[tuple[string, option[float]], string] = JSON.decode_as(JSON.decode!("[\"x\", null]"))
+      assert(pair == ok({"x", none}))
+    end
+
+    test "decode_as says where a value is not of the type" do
+      wrong: result[map[string, list[integer]], string] = JSON.decode_as("{\"pen\": [3, \"four\"]}")
+      assert(wrong == error("pen[1]: expected an integer, found a string"))
+    end
+  end
+
+  describe "writing" do
+    test "encode writes any value, and gives the reason one has no JSON form" do
+      assert(JSON.encode(%{"a" => [1, 2]}) == ok("{\"a\":[1,2]}"))
+      assert(JSON.encode(1.0) == ok("1"))
+      assert(JSON.encode(Float.max_finite() * 10.0) == error("+Inf cannot be written as JSON"))
+    end
+
+    test "encode! writes tuples, sets, atoms, options and maps with other keys" do
+      assert(JSON.encode!({:ok, some(1.5)}) == "[\"ok\",1.5]")
+      assert(JSON.encode!(MapSet.new([2, 1])) == "[1,2]")
+      assert(JSON.encode!(%{1 => true}) == "{\"1\":true}")
+      assert_raise("+Inf cannot be written as JSON", fn -> JSON.encode!(Float.max_finite() * 10.0) end)
+    end
+
+    test "encode! escapes quotes, line ends and the characters HTML reads" do
+      assert(JSON.encode!("a\"b\n\u00e9") == "\"a\\\"b\\né\"")
+      assert(JSON.encode!("<>&") == "\"\\u003c\\u003e\\u0026\"")
+    end
+
+    test "encode! writes a JSON value with its keys in ascending order" do
+      assert(JSON.encode!(JSON.object(%{"name" => JSON.string("al"), "tags" => JSON.list([JSON.integer(1)])})) == "{\"name\":\"al\",\"tags\":[1]}")
+      assert(JSON.encode!(JSON.decode!("{\"b\": 1, \"a\": [true, null, 1.5, \"x\"]}")) == "{\"a\":[true,null,1.5,\"x\"],\"b\":1}")
+      assert(JSON.encode!(JSON.null) == "null")
+      assert(JSON.encode!(JSON.float(2.0)) == "2")
+    end
+
+    test "encode! with pretty: true writes one member a line, and takes no other option" do
+      assert(JSON.encode!([1, 2], [pretty: true]) == "[\n  1,\n  2\n]")
+      assert(JSON.encode!(%{"a" => [1]}, [pretty: true]) == "{\n  \"a\": [\n    1\n  ]\n}")
+      assert(JSON.encode!([1, 2], [pretty: false]) == "[1,2]")
+      assert_raise("JSON.encode! takes pretty:", fn -> JSON.encode!(%{"a" => 1}, [other: true]) end)
+    end
+  end
+
+  describe "properties" do
+    test "a list of integers written is read back, plain or pretty" do
+      check all values <- Gen.list_of(Gen.integer()) do
+        text = JSON.encode!(values)
+        assert(JSON.encode(values) == ok(text))
+        assert(text == "[" <> Enum.join(values, ",") <> "]")
+        back: result[list[integer], string] = JSON.decode_as(text)
+        assert(back == ok(values))
+        pretty: result[list[integer], string] = JSON.decode_as(JSON.encode!(values, [pretty: true]))
+        assert(pretty == ok(values))
+        assert(JSON.decode(text) == ok(JSON.list(Enum.map(values, fn n -> JSON.integer(n) end))))
+        assert(JSON.encode!(JSON.decode!(text)) == text)
+      end
+    end
+
+    test "any string written is read back" do
+      check all text <- Gen.string(:printable) do
+        written = JSON.encode!(text)
+        assert(JSON.decode!(written) == JSON.string(text))
+        back: result[string, string] = JSON.decode_as(written)
+        assert(back == ok(text))
+        assert(JSON.encode!(JSON.string(text)) == written)
+        refute(String.contains?(written, ["<", ">", "&", "\n"]))
+      end
+    end
+
+    test "a map of strings to options and tuples written is read back" do
+      check all table <- Gen.map_of(Gen.string(:lower), Gen.tuple(Gen.integer(), Gen.boolean())), gone <- Gen.boolean() do
+        held = Map.new(Map.entries(table), fn {key, {number, flag}} -> {key, {(if gone do none else some(number) end), flag}} end)
+        text = JSON.encode!(held)
+        back: result[map[string, tuple[option[integer], boolean]], string] = JSON.decode_as(text)
+        assert(back == ok(held))
+        again: result[map[string, tuple[option[integer], boolean]], string] = JSON.decode_as(JSON.decode!(text))
+        assert(again == ok(held))
+        keys = case JSON.decode!(text) do
+          JSON.object(members) -> Map.keys(members)
+          _ -> ["not an object"]
+        end
+        assert(keys == Map.keys(table))
+      end
+    end
+
+    test "text cut short is not JSON" do
+      check all values <- Gen.list_of(Gen.integer(0, 9), 1, 8) do
+        text = JSON.encode!(values)
+        cut = String.slice(text, 0, String.length(text) - 1)
+        assert(JSON.decode(cut) == error("unexpected EOF"))
+        wrong: result[list[string], string] = JSON.decode_as(text)
+        assert(wrong == error("[0]: expected a string, found an integer"))
+      end
+    end
+  end
+end
