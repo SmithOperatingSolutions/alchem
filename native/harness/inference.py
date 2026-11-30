@@ -104,6 +104,10 @@ ACCEPTED=[
     # call settles the variable.
     ('IO.puts(try do\n  x: integer = abs(hd([]))\n  inspect(x)\nrescue\n  m -> m\nend)\nIO.puts(try do inspect(min(1, hd([]))) rescue m -> m end)',
      b'the list is empty\nthe list is empty\n'),
+    # A pipe in parentheses piped into a function the compiler builds in: the
+    # stage inside takes the parameter's type.
+    ('IO.puts(try do inspect(([] |> List.first!()) |> Float.from_integer()) rescue m -> m end)',
+     b'the list is empty\n'),
 ]
 # Main bodies the pinned compiler rejects: (body, what it could not type).
 REJECTED=[
