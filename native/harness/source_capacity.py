@@ -140,7 +140,9 @@ def ran(compiler,root,name,source):
 def rewritten(compiler,root,name,parts,front,middle):
     """parts with front blank lines before them and middle between the first and
     the rest: what the program does is what it does with none, every line moved."""
-    plain=ran(compiler,root,name+'-plain',''.join(parts))
+    # A name of its own: two of these run at a time, and one would write the
+    # program the other is running (ETXTBSY).
+    plain=ran(compiler,root,name+f'-plain-{front}-{middle}',''.join(parts))
     moved=ran(compiler,root,name+f'-{front}-{middle}',BLANK*front+parts[0]+BLANK*middle+''.join(parts[1:]))
     first=parts[0].count('\n')
     back=lambda text:unmoved(unmoved(text,first+front,middle),0,front)
