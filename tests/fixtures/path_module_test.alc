@@ -1,0 +1,163 @@
+defmodule PathModuleTest do
+  @moduletag area: "Path"
+
+  describe "the parts of a path" do
+    test "basename is the last component, without an extension when one is given" do
+      assert(Path.basename("src/main.alc") == "main.alc")
+      assert(Path.basename("src/") == "src")
+      assert(Path.basename("main") == "main")
+      assert(Path.basename("") == "")
+      assert(Path.basename("src/main.alc", ".alc") == "main")
+      assert(Path.basename("src/main.alc", ".go") == "main.alc")
+    end
+
+    test "dirname is everything before the last component, . when there is nothing" do
+      assert(Path.dirname("src/app/main.alc") == "src/app")
+      assert(Path.dirname("a/b/") == "a/b")
+      assert(Path.dirname("main.alc") == ".")
+      assert(Path.dirname("") == ".")
+    end
+
+    test "extname is the last component's extension, with its dot" do
+      assert(Path.extname("main.alc") == ".alc")
+      assert(Path.extname("README") == "")
+      assert(Path.extname("a.b/c") == "")
+      assert(Path.extname("a.tar.gz") == ".gz")
+      assert(Path.extname(".hidden") == ".hidden")
+    end
+
+    test "rootname is the path without its extension, or without the given one" do
+      assert(Path.rootname("src/main.alc") == "src/main")
+      assert(Path.rootname("main") == "main")
+      assert(Path.rootname("a.tar.gz") == "a.tar")
+      assert(Path.rootname("main.alc", ".go") == "main.alc")
+      assert(Path.rootname("main.alc", ".alc") == "main")
+    end
+
+    test "split gives the components, empty ones left out" do
+      assert(Path.split("src/app/main.alc") == ["src", "app", "main.alc"])
+      assert(Path.split("a//b/") == ["a", "b"])
+      assert(Path.split("a") == ["a"])
+      assert(Path.split("") == [])
+    end
+  end
+
+  describe "joining" do
+    test "join puts one separator between two components, and resolves . and .." do
+      assert(Path.join("src", "main.alc") == "src/main.alc")
+      assert(Path.join("src/", "/main.alc") == "src/main.alc")
+      assert(Path.join("", "a") == "a")
+      assert(Path.join("a", "") == "a")
+      assert(Path.join("a", "../b") == "b")
+    end
+
+    test "join takes a list of components, and refuses an empty one" do
+      nothing: list[string] = []
+      assert(Path.join(["a", "b", "c"]) == "a/b/c")
+      assert(Path.join(["a"]) == "a")
+      assert_raise("cannot join an empty list of paths", fn -> Path.join(nothing) end)
+    end
+  end
+
+  describe "absolute and relative" do
+    test "type says whether a path is relative or absolute" do
+      assert(Path.type("docs") == :relative)
+      assert(Path.type("./docs") == :relative)
+      assert(Path.type("") == :relative)
+      assert(Path.type(Path.expand("docs")) == :absolute)
+    end
+
+    test "absname and expand make a path absolute against the working directory" do
+      assert(Path.absname("a.txt") == Path.join(File.cwd!(), "a.txt"))
+      assert(String.ends_with?(Path.expand("a/b/../c"), "/a/c"))
+      assert(Path.expand("a/b/../c") == Path.join(Path.expand("a"), "c"))
+      assert(Path.type(Path.absname("a.txt")) == :absolute)
+    end
+
+    test "relative_to gives the path from a base, or the path when it is not under it" do
+      assert(Path.relative_to("/usr/local/bin", "/usr") == "local/bin")
+      assert(Path.relative_to("a/b/c", "a") == "b/c")
+      assert(Path.relative_to("a", "a") == ".")
+      assert(Path.relative_to(Path.expand("a/b"), Path.expand("a")) == "b")
+    end
+
+    test "safe_relative cleans a relative path that stays inside its directory" do
+      assert(Path.safe_relative("a/../b") == some("b"))
+      assert(Path.safe_relative("a/./b") == some("a/b"))
+      assert(Path.safe_relative(".") == some(""))
+      assert(Path.safe_relative("../etc") == none)
+      assert(Path.safe_relative("a/b/../../..") == none)
+      assert(Path.safe_relative(Path.expand("a")) == none)
+    end
+
+    test "safe_relative with a directory makes an absolute path inside it relative first" do
+      base = Path.expand("work")
+      assert(Path.safe_relative(Path.join(base, "a/b"), base) == some("a/b"))
+      assert(Path.safe_relative(Path.expand("elsewhere"), base) == none)
+      assert(Path.safe_relative("a/b", "a") == some("a/b"))
+    end
+  end
+
+  describe "files" do
+    test "wildcard gives the existing paths a pattern matches, sorted" do
+      top = Path.join(System.tmp_dir!(), "path_module_test_wildcard")
+      File.mkdir_p(top)
+      File.write!(Path.join(top, "b.txt"), "")
+      File.write!(Path.join(top, "a.txt"), "")
+      File.write!(Path.join(top, "c.md"), "")
+      assert(Enum.map(Path.wildcard(Path.join(top, "*.txt")), fn path -> Path.basename(path) end) == ["a.txt", "b.txt"])
+      assert(Enum.map(Path.wildcard(Path.join(top, "?.md")), fn path -> Path.basename(path) end) == ["c.md"])
+      assert(Path.wildcard(Path.join(top, "*.none")) == [])
+      assert(Path.wildcard("no_such_dir_here/*.txt") == [])
+      File.rm_rf(top)
+    end
+  end
+
+  describe "properties" do
+    test "a path joined from names splits into them, and its ends are the first and the last" do
+      check all names <- Gen.list_of(Gen.string(:lower), 1, 5), Enum.all?(names, fn name -> name != "" end) do
+        path = Path.join(names)
+        assert(Path.split(path) == names)
+        assert(path == Enum.join(names, "/"))
+        assert(Path.basename(path) == List.last!(names))
+        assert(Path.type(path) == :relative)
+        assert(Path.safe_relative(path) == some(path))
+        assert(Path.extname(path) == "")
+        assert(Path.rootname(path) == path)
+        if length(names) > 1 do
+          assert(Path.dirname(path) == Path.join(List.take(names, length(names) - 1)))
+          assert(Path.join(Path.dirname(path), Path.basename(path)) == path)
+          assert(Path.relative_to(path, List.first!(names)) == Path.join(List.drop(names, 1)))
+        else
+          assert(Path.dirname(path) == ".")
+        end
+      end
+    end
+
+    test "an extension put on a name is the one taken off" do
+      check all name <- Gen.string(:lower), extension <- Gen.string(:lower), name != "" and extension != "" do
+        file = name <> "." <> extension
+        path = Path.join("dir", file)
+        assert(Path.extname(path) == "." <> extension)
+        assert(Path.rootname(path) == Path.join("dir", name))
+        assert(Path.rootname(path, "." <> extension) == Path.join("dir", name))
+        assert(Path.basename(path, "." <> extension) == name)
+        assert(Path.basename(path) == file)
+        assert(Path.rootname(path) <> Path.extname(path) == path)
+      end
+    end
+
+    test "a path made absolute is under the working directory, and is the same made absolute again" do
+      check all names <- Gen.list_of(Gen.string(:lower), 1, 4), Enum.all?(names, fn name -> name != "" end) do
+        path = Path.join(names)
+        absolute = Path.expand(path)
+        assert(Path.type(absolute) == :absolute)
+        assert(Path.absname(path) == absolute)
+        assert(Path.expand(absolute) == absolute)
+        assert(Path.relative_to(absolute, Path.expand(".")) == path)
+        assert(Path.safe_relative(absolute, Path.expand(".")) == some(path))
+        assert(Path.expand(Path.join(path, "..")) == Path.expand(Path.dirname(path)))
+      end
+    end
+  end
+end
