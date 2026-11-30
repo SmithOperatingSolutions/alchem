@@ -19,7 +19,8 @@ two as well; all, or those whose names have one of the words given) give
 the compiler: each gate is run with a compiler that
 keeps what it is given and then compiles it, so a gate that fails counts
 what it compiled until then, and is named; --search, the random cases
-generate-program-cases.py makes with the pinned command; --programs, the
+generate-program-cases.py makes with the pinned command, and each it refuses
+alone; --programs, the
 .alc files of a directory. A program met twice is compiled once, and one of
 more than ALCHEM_REACH_LARGEST bytes (1 MiB: the compiler's own source and
 the commands bundled with it) is left out and counted. They are compiled a
@@ -295,8 +296,12 @@ def programs_of(args, directory):
     if args.search:
         pinned, count, seed = args.search
         generate = load('generate_program_cases', ROOT / 'scripts/generate-program-cases.py')
-        made = generate.batches(Path(pinned).resolve(), int(count), seed)
+        refused = []
+        made = generate.batches(Path(pinned).resolve(), int(count), seed, refused)
         texts += [generate.program(cases)[0].encode() for cases, _ in made if cases]
+        # The cases the pinned check refuses, each alone: what the compiler
+        # does to refuse them.
+        texts += [generate.program([case])[0].encode() for case in refused]
     if args.programs:
         texts += [p.read_bytes() for p in sorted(Path(args.programs).glob('*.alc'))]
     largest = int(os.environ.get('ALCHEM_REACH_LARGEST', 1 << 20))

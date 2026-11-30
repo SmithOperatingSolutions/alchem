@@ -6,8 +6,10 @@ and a search for changed programs the native compiler makes otherwise of.
     generate-changed-cases.py PINNED --search ALCHEM COUNT [--seed N] [--keep DIR]
 
 The random programs of generate-program-cases.py are made of the library's
-signatures; these are the programs of tests/fixtures and examples, each with
-one or two changes that keep its meaning (sites()):
+signatures; these are the programs and test files of tests/fixtures and
+examples, each with one or two changes that keep its meaning (sites()). A
+program is run with `run`, a test file with `test --seed 1`, and a time of
+day or a test run's length in what they print is not compared.
 
 parens       a bound value in parentheses: x = (f(1) + 2)
 condition    the condition of an if, unless or case in parentheses
@@ -20,9 +22,13 @@ hoisted      a lambda with its types written bound to a name first
 
 A change is made on one line, by the text, with no parser: where it does
 not keep a program a program (a type left out that the value needed, a line
-in the middle of a longer expression), the pinned command says so and the
-case is dropped. PINNED is that command (build/dev/alchem-upstream); a
-program is used when PINNED runs it, unchanged, to status 0 with the same
+in the middle of a longer expression), the pinned command refuses it. Such a
+case is kept, but in a program with macros, a use or a require, which the
+native front end does not check (spec/alchem-front-end.md): the native
+command must refuse it too, with the same message at the same line and
+column. Any other case the pinned command does not run
+to status 0 is dropped. PINNED is that command (build/dev/alchem-upstream);
+a program is used when PINNED runs it, unchanged, to status 0 with the same
 output twice, and ALCHEM gives that output too.
 
 --search makes COUNT cases, runs each as PINNED and as ALCHEM make it, and
@@ -219,7 +225,7 @@ def sources():
     for folder in ('tests/fixtures', 'examples', 'native/examples'):
         for path in sorted((REPOSITORY / folder).glob('*.alc')):
             text = path.read_text(errors='replace')
-            if 'import "' not in text and 'def main(' in text and not path.name.endswith('_test.alc') and len(text) < 60000 and not NETWORK.search(text):
+            if 'import "' not in text and ('def main(' in text) != tested(text) and len(text) < 60000 and not NETWORK.search(text):
                 found.append((f'{folder}/{path.name}', text))
     return found
 
@@ -248,17 +254,49 @@ def changed(rng, text):
     return text
 
 
+def tested(text):
+    """True for a test file: tests and no main."""
+    return 'def main(' not in text and re.search(r'^\s*test "', text, re.M) is not None
+
+
+# A program the native front end does not follow to its end.
+EXPANDED = re.compile(r'^\s*(defmacro|use|require) ', re.M)
+
+
+# What a run prints that is not the same twice: the time of day of a
+# Logger line, and how long a test run took.
+CLOCK = [(re.compile(r'\b\d\d:\d\d:\d\d\.\d{3}\b'), 'HH:MM:SS.mmm'), (re.compile(r'Finished in [0-9.]+ seconds'), 'Finished in N seconds')]
+
+
 def ran(tool, text, timeout=300):
-    """(status, what it printed) of the program as tool runs it: for a
-    program that does not end with status 0, what the tool said."""
+    """(status, what it printed) of the program as tool runs it, or of the
+    test file as tool tests it with seed 1: for one that does not end with
+    status 0, what the tool said."""
     with tempfile.TemporaryDirectory(prefix='alchem-changed-') as top:
-        path = Path(top).resolve() / 'm.alc'
+        top = str(Path(top).resolve())
+        path = Path(top) / ('m_test.alc' if tested(text) else 'm.alc')
         path.write_text(text)
+        verb = ['test', '--seed', '1'] if tested(text) else ['run']
+        # Its own directory for temporary files (System.tmp_dir!), so that
+        # cases of one test file run at once do not write the same files.
         try:
-            run = subprocess.run([str(tool), 'run', str(path)], capture_output=True, text=True, errors='replace', timeout=timeout, cwd=top, stdin=subprocess.DEVNULL)
+            run = subprocess.run([str(tool), *verb, str(path)], capture_output=True, text=True, errors='replace', timeout=timeout, cwd=top, stdin=subprocess.DEVNULL,
+                                 env=dict(os.environ, TMPDIR=top))
         except subprocess.TimeoutExpired:
             return 124, 'timed out'
-        return run.returncode, run.stdout if run.returncode == 0 else (run.stdout + run.stderr).replace(str(path), 'm.alc')[-600:]
+        out = run.stdout if run.returncode == 0 else (run.stdout + run.stderr).replace(str(path), path.name).replace(top, 'TMP')[-600:]
+        for pattern, fixed in CLOCK:
+            out = pattern.sub(fixed, out)
+        return run.returncode, out
+
+
+def refused(status, out):
+    """True when the command refused the text: status 1, and for a test file
+    that it did not compile, for a program the place of what it refuses with
+    no trace of a run after it (a failure of a run ends with status 2)."""
+    if status != 1:
+        return False
+    return 'did not compile' in out or re.match(r'm\.alc:\d+:\d+: ', out) is not None and '\n  at ' not in out
 
 
 def steady(pinned, alchem):
@@ -272,7 +310,7 @@ def steady(pinned, alchem):
 
 def cases(pinned, programs, count, seed):
     """[(number, the program it is of, text, the pinned status and output)]
-    for the cases the pinned command runs to status 0."""
+    for the cases the pinned command runs to status 0 or refuses."""
     def one(number):
         rng = random.Random(f'{seed}/{number}')
         name, text = rng.choice(programs)
@@ -280,7 +318,11 @@ def cases(pinned, programs, count, seed):
         if made is None or made == text:
             return None
         status, out = ran(pinned, made)
-        return (number, name, made, status, out) if status == 0 else None
+        # The native front end follows no program with macros to its end
+        # (spec/alchem-front-end.md): there the compiler alone refuses, and
+        # what it refuses is not held to the pinned messages.
+        kept = status == 0 or refused(status, out) and not EXPANDED.search(made)
+        return (number, name, made, status, out) if kept else None
     with ThreadPoolExecutor(os.cpu_count() or 4) as pool:
         return [case for case in pool.map(one, range(count)) if case]
 
@@ -300,7 +342,8 @@ def main():
     with ThreadPoolExecutor(os.cpu_count() or 4) as pool:
         given = list(pool.map(lambda case: ran(alchem, case[2]), made))
     found = [(case, got) for case, got in zip(made, given) if got != (case[3], case[4])]
-    print(f'{len(programs)} of {len(sources())} programs are changed; {len(made)} of {count} cases are programs; {len(found)} differ')
+    print(f'{len(programs)} of {len(sources())} programs are changed ({sum(tested(p[1]) for p in programs)} of them test files); {len(made)} of {count} cases are kept, '
+          f'{sum(case[3] != 0 for case in made)} of them refused by the pinned command; {len(found)} differ')
     if args.search:
         for (number, name, text, status, out), got in sorted(found, key=lambda item: len(item[0][2])):
             print(f'--- {number} ({name})')
