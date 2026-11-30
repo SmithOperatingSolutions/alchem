@@ -7,10 +7,13 @@ value in parentheses, a call turned into a pipe or a pipe into a call, a
 value bound to a name first, a type written or left out. Every refusal the
 random search found in ordinary code was such a change around it.
 
-harness/changed-cases.json.xz holds changed programs with the status and the
-output of the pinned compiler's program for each. Every one gives the same
-here, but those listed as refused: programs the pinned compiler takes and the
-native one does not, yet. The list only gets shorter (REFUSED).
+harness/changed-cases.json.xz holds changed programs and test files with the
+status and the output of the pinned compiler's program for each (a test file
+run with `test --seed 1`). Every one gives the same here, but those listed as
+refused: programs the pinned compiler takes and the native one does not,
+yet. The list only gets shorter (REFUSED). A change the pinned compiler
+refuses is kept, with its message: the native one must refuse it with the
+same message at the same line and column.
 
 The changes themselves are checked first, on lines written here: what each
 makes of a line, and the lines it leaves alone.
@@ -82,6 +85,10 @@ def verify(compiler):
     refused = set(held['refused'])
     assert len(refused) <= REFUSED, (len(refused), REFUSED)
     assert len(held['cases']) >= 300, len(held['cases'])
+    # Test files, run with `test --seed 1`, and texts the pinned command
+    # refuses, which must be refused with its message, are among them.
+    assert sum(made.tested(case[0]) for case in held['cases']) >= 100, 'too few test files'
+    assert sum(case[1] != 0 for case in held['cases']) >= 30, 'too few refusals'
     with tempfile.TemporaryDirectory(prefix='alchem-changed-') as top:
         alchem = Path(top) / 'alchem'
         builder.build(compiler, alchem, builder.platform_of(compiler).startswith('darwin/'))

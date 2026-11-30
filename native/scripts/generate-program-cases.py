@@ -12,10 +12,13 @@ command lists for the library and from the forms of the language (if, case,
 cond, with, for, fn, captures, pipes, patterns, structs, sum types, guards,
 interpolation, try), shown with inspect. A body that fails gives its message.
 A hundred cases are one program. The pinned `check` refuses a case by its
-line: the case is left out, as the point is what it takes.
+line: the case is left out of the program.
 
 --search runs COUNT cases through ALCHEM too, and prints, smallest first, the
-cases it refuses or that print otherwise; --keep writes each to DIR.
+cases it refuses or that print otherwise; --keep writes each to DIR. A case
+the pinned `check` refused is checked again alone, by both commands: ALCHEM
+must refuse it with the same status and say the same, the same message at
+the same line and column.
 --write keeps every case, with the numbers of those ALCHEM refuses (the gate
 lets these be refused, and no others). A case ALCHEM answers otherwise than
 the pinned command is an error: it is mended, not written down.
@@ -421,8 +424,9 @@ def command(tool, verb, text, *more, timeout=300):
         return run.returncode, run.stdout, (run.stdout + run.stderr).replace(str(path), 'm.alc')
 
 
-def taken(pinned, cases):
-    """The cases the pinned compiler takes, and what it prints for each."""
+def taken(pinned, cases, refused=None):
+    """The cases the pinned compiler takes, and what it prints for each. Those
+    its check refuses are added to refused, when given."""
     cases = list(cases)
     for _ in range(4 * len(cases)):
         text, of = program(cases)
@@ -433,6 +437,8 @@ def taken(pinned, cases):
         number = of.get(int(m.group(1))) if m else None
         if number is None:
             return [], {}
+        if refused is not None:
+            refused.extend(c for c in cases if c[0] == number)
         cases = [c for c in cases if c[0] != number]
     if not cases:
         return [], {}
@@ -446,7 +452,7 @@ def taken(pinned, cases):
         return [], {}
     # A case ends the program, or Go refuses what the check took.
     half = len(cases) // 2
-    (a, x), (b, y) = taken(pinned, cases[:half]), taken(pinned, cases[half:])
+    (a, x), (b, y) = taken(pinned, cases[:half], refused), taken(pinned, cases[half:], refused)
     return a + b, {**x, **y}
 
 
@@ -465,11 +471,25 @@ def differing(alchem, cases, wanted):
     return differing(alchem, cases[:half], wanted) + differing(alchem, cases[half:], wanted)
 
 
-def batches(pinned, count, seed):
+def refusal(alchem, pinned, case):
+    """(number, lines, what pinned says, what alchem says) for a case the
+    pinned check refuses, checked alone, when alchem says otherwise; None
+    when it says the same, or the pinned check takes the case alone."""
+    text = program([case])[0]
+    wanted = command(pinned, 'check', text)
+    if wanted[0] == 0:
+        return None
+    got = command(alchem, 'check', text)
+    if (got[0], got[2]) == (wanted[0], wanted[2]):
+        return None
+    return case[0], case[1], f'status {wanted[0]}: {wanted[2].strip()[:300]}', f'status {got[0]}: {got[2].strip()[:300]}'
+
+
+def batches(pinned, count, seed, refused=None):
     functions = library(pinned)
     def one(k):
         make = Make(f'{seed}/{k}', functions)
-        return taken(pinned, [(k * BATCH + i, make.case()) for i in range(BATCH)])
+        return taken(pinned, [(k * BATCH + i, make.case()) for i in range(BATCH)], refused)
     with ThreadPoolExecutor(os.cpu_count() or 4) as pool:
         return list(pool.map(one, range((count + BATCH - 1) // BATCH)))
 
@@ -485,11 +505,15 @@ def main():
     pinned = args.pinned.resolve()
     if args.search:
         alchem, count = Path(args.search[0]).resolve(), int(args.search[1])
-        made = batches(pinned, count, args.seed)
+        refused = []
+        made = batches(pinned, count, args.seed, refused)
         with ThreadPoolExecutor(os.cpu_count() or 4) as pool:
             found = [d for part in pool.map(lambda m: differing(alchem, *m) if m[0] else [], made) for d in part]
+            told = [d for d in pool.map(lambda case: refusal(alchem, pinned, case), refused) if d]
         total = sum(len(cases) for cases, _ in made)
         print(f'{total} of {count} cases are programs; {len(found)} differ')
+        print(f'{len(refused)} cases are refused by the pinned check; {len(told)} of them are refused otherwise')
+        found += told
         if total * 2 < count:
             raise SystemExit('fewer than half are programs: the generator or the pinned command is at fault')
         found.sort(key=lambda d: sum(map(len, d[1])))
