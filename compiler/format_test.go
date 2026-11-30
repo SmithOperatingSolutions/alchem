@@ -135,6 +135,10 @@ func TestFormatKeepsMeaning(t *testing.T) {
     l = 1..(c + 1)//2
     k = (a in [1, 2]) == true
     g = (a not in [1, 2]) == (not (b in [3]))
+    e = ([a] |> Enum.map(fn n -> n end)) |> Enum.count()
+    d = Enum.map([fn -> a end], fn make -> make.() end)
+    t = fn -> a end
+    n = t.()
     j = (a |> Integer.to_string()) <> "x"
     i = -(a + b)
     h = &(&1 * (&1 + 1))

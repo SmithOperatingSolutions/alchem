@@ -943,7 +943,12 @@ func (p *parser) primary() (*ast.Expr, error) {
 			}
 			if e.Kind == "name" && !strings.Contains(e.Name, ".") {
 				// f.(x) and (f)(x) are the call f(x), which reaches the
-				// binding f as it reaches a function.
+				// binding f as it reaches a function. f.() is f(): a call
+				// written with no arguments has none, not an empty list of
+				// them, so that alchem fmt, which writes f(), keeps the tree.
+				if len(args) == 0 {
+					args = nil
+				}
 				e = &ast.Expr{Kind: "call", Name: e.Name, Args: args, Line: e.Line, Column: e.Column}
 				continue
 			}
