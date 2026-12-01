@@ -57,7 +57,7 @@ writes that text and a line break and gives the value back:
 | --- | --- |
 | integer, boolean | `-5`, `true` |
 | float | `1.5`, `1000.0`, `1.0e16` (`alchem-floats.md`) |
-| string | quoted as Go's `strconv.Quote` does: `"a\n\"é\x01"` |
+| string | as Elixir's `inspect` writes it: `"a\n\"é\e\#{"`, with `\uXXXX` for the invisible characters Elixir names; one `String.printable?` refuses (another control character, a byte that is not UTF-8) as its bytes, `<<97, 1>>` |
 | option, result | `some(1)`, `none`, `ok(1)`, `error("bad")` |
 | tuple, list | `{1, "a"}`, `[1, 2]` |
 | map | `%{"a" => 1, "k" => 2}`, in key order |
@@ -69,9 +69,10 @@ Values carry no type at run time. The compiler writes a description of the
 value's type behind the call (a node per type: its length, a tag, and for a
 struct or sum type the names) and one routine walks the value by it; a type
 that refers to itself points back at its own node. The routine shares the
-quoting code of the Integer.parse runtime (`spec/integer-parse-x86_64.s`),
-which a program gets when it mentions `inspect`. `harness/inspection.py`
-holds the programs and the pinned compiler's output.
+decoding code of the Integer.parse runtime (`spec/integer-parse-x86_64.s`),
+which a program gets when it mentions `inspect`; Integer.parse's own error
+text keeps Go's `strconv.Quote`. `harness/inspection.py` holds the programs
+and their output, which is Elixir's where Elixir has the value.
 
 Inside a generic function a value whose type mentions a type variable is
 inspected as the type the function was called with: the function takes

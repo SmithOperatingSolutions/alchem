@@ -88,7 +88,7 @@ RUNS=[('defmodule Main do\n\n  def main() do\nst = Stream.map([1, 2, 3], fn x ->
   b'[1, 3, 6]\n',
   b''),
  ('defmodule Main do\n\n  def main() do\nIO.inspect(Enum.to_list(Stream.intersperse([1, 2], 0)))\n  end\nend\n', 0, b'[1, 0, 2]\n', b''),
- ('defmodule Main do\n\n  def main() do\nIO.inspect(Enum.to_list(Stream.chunk_every([1, 2, 3], 2, 1)))\n  end\nend\n', 0, b'[[1, 2], [2, 3]]\n', b''),
+ ('defmodule Main do\n\n  def main() do\nIO.inspect(Enum.to_list(Stream.chunk_every([1, 2, 3], 2, 1)))\n  end\nend\n', 0, b'[[1, 2], [2, 3], [3]]\n', b''),
  ('defmodule Main do\n\n  def main() do\nIO.inspect(Enum.to_list(Stream.chunk_every([1, 2, 3], 2)))\n  end\nend\n', 0, b'[[1, 2], [3]]\n', b''),
  ('defmodule Main do\n\n  def main() do\nIO.inspect(Enum.to_list(Stream.chunk_by([1, 1, 2], fn x -> x end)))\n  end\nend\n', 0, b'[[1, 1], [2]]\n', b''),
  ('defmodule Main do\n'
@@ -748,7 +748,7 @@ RUNS=[('defmodule Main do\n\n  def main() do\nst = Stream.map([1, 2, 3], fn x ->
   'end\n',
   0,
   b'[[1, 2, 3], [3, 4, 5], [5, 6, 7], [7, 8, 9], [9, 10]]\n[[1, 2], [4, 5], [7, 8], [10]]\n[[1, 2, 3], [2, 3, 4], [3, 4, 5], [4, 5, 6], [5, 6, 7], [6, 7, 8], '
-  b'[7, 8, 9], [8, 9, 10]]\n[[1, 2, 3, 4], [5, 6, 7, 8], [9, 10]]\n[]\n[[1, 2, 3], [4, 5, 6]]\n[[1, 2, 3], [6, 7]]\n',
+  b'[7, 8, 9], [8, 9, 10], [9, 10]]\n[[1, 2, 3, 4], [5, 6, 7, 8], [9, 10]]\n[[1, 2, 3]]\n[[1, 2, 3], [4, 5, 6]]\n[[1, 2, 3], [6, 7]]\n',
   b''),
  ('defmodule Main do\n  def main() do\nIO.inspect(Enum.to_list(Stream.chunk_every(1..10, 0)))\n  end\nend\n',
   2,

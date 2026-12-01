@@ -496,10 +496,15 @@ func Unescape(raw string) string {
 				i += size - 1
 				continue
 			}
-			// Elixir's \e (escape) and \s (space), which Go spells otherwise.
+			// Elixir's \e (escape), \d (delete) and \s (space), which Go
+			// spells otherwise.
 			switch raw[i+1] {
 			case 'e':
 				out.WriteString(`\x1b`)
+				i++
+				continue
+			case 'd':
+				out.WriteString(`\x7f`)
 				i++
 				continue
 			case 's':
@@ -545,7 +550,7 @@ func StringProblem(raw string) string {
 		escape := raw[i : i+2]
 		valid := true
 		switch c := raw[i+1]; c {
-		case 'a', 'b', 'f', 'n', 'r', 't', 'v', '\\', '"', '\'', 'e', 's', '#':
+		case 'a', 'b', 'd', 'f', 'n', 'r', 't', 'v', '\\', '"', '\'', 'e', 's', '#':
 		case '0', '1', '2', '3', '4', '5', '6', '7':
 			valid = i+3 < len(raw) && octal(raw[i+2]) && octal(raw[i+3])
 			escape = raw[i:min(len(raw)-1, i+4)]
@@ -579,7 +584,7 @@ func StringProblem(raw string) string {
 			valid = false
 		}
 		if !valid {
-			return "invalid escape " + escape + "; a string takes \\n, \\t, \\r, \\e, \\s, \\\\, \\\", \\#, \\xHH (a byte), \\uHHHH, \\UHHHHHHHH and \\u{H...} (a Unicode code point)"
+			return "invalid escape " + escape + "; a string takes \\n, \\t, \\r, \\e, \\s, \\a, \\b, \\d, \\f, \\v, \\\\, \\\", \\#, \\xHH (a byte), \\uHHHH, \\UHHHHHHHH and \\u{H...} (a Unicode code point)"
 		}
 		i++
 	}

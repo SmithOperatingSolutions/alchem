@@ -30,9 +30,9 @@ RUNS=[('defmodule T do\n'
   '  end\n'
   'end\n',
   0,
-  b'true\n~U[2026-02-28T12:00:00Z]\n"2026-03-29T12:00:00+02:00"\n"2026-03-29T13:00:00+02:00"\n"2026-01-05 13:00:00+01:00 CET Europe/Paris"\nerror("un'
-  b'known time zone \\"Mars/Olympus\\"")\n"2026-07-04T12:00:00-04:00"\n-14400\n:eq\n"12:00 EDT -0400"\n#DateTime<2026-07-05 01:00:00.250000+09:00 A'
-  b'sia/Tokyo>\n',
+  b'true\n~U[2026-02-28 12:00:00Z]\n"2026-03-29T12:00:00+02:00"\n"2026-03-29T13:00:00+02:00"\n"2026-01-05 13:00:00+01:00 CET Europe/Paris"\nerror("un'
+  b'known time zone \\"Mars/Olympus\\"")\n"2026-07-04T12:00:00-04:00"\n-14400\n:eq\n"12:00 EDT -0400"\n#DateTime<2026-07-05 01:00:00.250000+09:00 Asia/'
+  b'Tokyo>\n',
   b'',
   {'ZONEINFO': 'zi'},
   b''),
@@ -323,9 +323,9 @@ RUNS=[('defmodule T do\n'
   0,
   b'unknown time zone "Test/Magic"\nunknown time zone "Test/Short"\n#DateTime<1970-01-01 01:00:00+01:00 Test/Abbr> 1970-01-01 01:00:00+01:00 \x0e'
   b'\x10 Test/Abbr {3600, 0}\nunknown time zone "Test/Type"\nunknown time zone "Test/Empty"\nunknown time zone "Test"\nunknown time zone "Test/"\nun'
-  b'known time zone "Test/Nothing"\nunknown time zone ""\nunknown time zone "Local"\nunknown time zone "../zi/Test/Old"\nunknown time zone "/Test/Ol'
-  b'd"\nunknown time zone "Test/../Test/Old"\n~U[1970-01-01T00:00:00Z] 1970-01-01 00:00:00Z {0, 0}\n~U[1970-01-01T00:00:00Z] 1970-01-01 00:00:00Z {'
-  b'0, 0}\nunknown time zone "test/old"\nunknown time zone "Test/Old\\x00"\n',
+  b'known time zone "Test/Nothing"\nunknown time zone ""\nunknown time zone "Local"\nunknown time zone "../zi/Test/Old"\nunknown time zone "/Tes'
+  b't/Old"\nunknown time zone "Test/../Test/Old"\n~U[1970-01-01 00:00:00Z] 1970-01-01 00:00:00Z {0, 0}\n~U[1970-01-01 00:00:00Z] 1970-01-01 00:'
+  b'00:00Z {0, 0}\nunknown time zone "test/old"\nunknown time zone "Test/Old\\x00"\n',
   b'',
   {'ZONEINFO': 'zi'},
   b''),
@@ -510,7 +510,7 @@ RUNS=[('defmodule T do\n'
   '  end\n'
   'end\n',
   0,
-  b'unknown time zone "Mars/Olympus"\nunknown time zone "Test/Old"\n~U[1970-01-01T00:00:00Z] 1970-01-01 00:00:00Z {0, 0}\n~U[2001-09-09T01:46:40Z] '
+  b'unknown time zone "Mars/Olympus"\nunknown time zone "Test/Old"\n~U[1970-01-01 00:00:00Z] 1970-01-01 00:00:00Z {0, 0}\n~U[2001-09-09 01:46:40Z] '
   b'2001-09-09 01:46:40Z {0, 1000000000}\n',
   b'',
   {},
@@ -540,7 +540,7 @@ RUNS=[('defmodule T do\n'
   '  end\n'
   'end\n',
   0,
-  b'unknown time zone "Test/Old"\n~U[1970-01-01T00:00:00Z] 1970-01-01 00:00:00Z {0, 0}\n',
+  b'unknown time zone "Test/Old"\n~U[1970-01-01 00:00:00Z] 1970-01-01 00:00:00Z {0, 0}\n',
   b'',
   {'ZONEINFO': 'nowhere'},
   b''),

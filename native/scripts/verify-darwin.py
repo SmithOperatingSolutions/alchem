@@ -97,6 +97,7 @@ def self_build(compiler):
 
 def corpus(compiler):
     examples = load(ROOT / 'scripts/upstream-examples.py', 'upstream_examples')
+    departures = load(ROOT / 'scripts/elixir_departures.py', 'elixir_departures')
     pinned = examples.reference.command(HERE / 'alchem-upstream')
 
     def run(command, source, stdin):
@@ -138,14 +139,15 @@ def corpus(compiler):
             refused += 1  # the pinned compiler refuses it standalone
             continue
         counted += 1
-        if r[1] != 0 or r[2] != u[2]:
+        # Where Alchem follows Elixir, the pinned compiler's output differs.
+        if r[1] != 0 or not departures.agrees(u[2].encode(), r[2].encode(), name):
             failed += 1
             print(f'FAIL {name}: {r[0]} {r[1]} wanted {u[2][:80]!r} got {r[2][:80]!r} {r[3][:120]!r}')
     assert failed == 0, f'{failed} of {counted} examples differ'
     # An example the pinned compiler refuses is not compared: with nothing
     # compared the pinned compiler is at fault.
     assert counted > 800, f'only {counted} examples run; the pinned compiler says of the first: {wanted[0]}'
-    print(f'PASS corpus: {counted} examples print what the pinned compiler ({examples.reference.version()}) prints, {refused} it refuses standalone')
+    print(f'PASS corpus: {counted} examples print what the pinned compiler ({examples.reference.version()}) prints (or, where Alchem follows Elixir, Elixir does: scripts/elixir_departures.py), {refused} it refuses standalone')
 
 
 def gate(compiler, name):

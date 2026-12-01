@@ -9,8 +9,8 @@ func init() {
 		"alx> Enum.at([10, 20, 30], 1)", "some(20)", "alx> Enum.at([10, 20, 30], -1)", "some(30)", "alx> Enum.at([10, 20, 30], 9, 0)", "0")
 	doc("Enum.chunk_by", "Splits into lists, starting a new one each time the function's result changes.",
 		"alx> Enum.chunk_by([1, 3, 2, 4, 5], &(rem(&1, 2) == 1))", "[[1, 3], [2, 4], [5]]")
-	doc("Enum.chunk_every", "Splits into lists of count elements; with a step, a new chunk starts every step elements. The last chunk may be shorter.",
-		"alx> Enum.chunk_every([10, 20, 30, 40, 50], 2)", "[[10, 20], [30, 40], [50]]", "alx> Enum.chunk_every([5, 6, 7, 8], 3, 1)", "[[5, 6, 7], [6, 7, 8]]")
+	doc("Enum.chunk_every", "Splits into lists of count elements; with a step, a new chunk starts every step elements. The elements behind the last full chunk make a shorter last one, as in Elixir.",
+		"alx> Enum.chunk_every([10, 20, 30, 40, 50], 2)", "[[10, 20], [30, 40], [50]]", "alx> Enum.chunk_every([5, 6, 7, 8], 3, 1)", "[[5, 6, 7], [6, 7, 8], [7, 8]]")
 	doc("Enum.concat", "Joins two enumerables, or a list of lists, into one list.",
 		"alx> Enum.concat([1, 2], 3..4)", "[1, 2, 3, 4]", "alx> Enum.concat([[1], [2, 3]])", "[1, 2, 3]")
 	doc("Enum.count", "Counts the elements, or those satisfying the function.",

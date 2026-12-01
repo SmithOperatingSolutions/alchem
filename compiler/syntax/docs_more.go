@@ -103,7 +103,7 @@ func init() {
 	doc("NaiveDateTime.shift", "Moves a date and time by a duration: the calendar units first, then the time units.",
 		"alx> NaiveDateTime.shift(~N[2026-01-31 22:00:00], Duration.add(Duration.months(1), Duration.hours(3)))", "~N[2026-03-01 01:00:00]")
 	doc("DateTime.shift", "Moves a DateTime by a duration, staying in its time zone: calendar units move its wall clock, so a day later is the same time of day across a clock change, and time units are elapsed time.",
-		"alx> DateTime.shift(~U[2026-01-31T12:00:00Z], Duration.months(1))", "~U[2026-02-28T12:00:00Z]",
+		"alx> DateTime.shift(~U[2026-01-31T12:00:00Z], Duration.months(1))", "~U[2026-02-28 12:00:00Z]",
 		"alx> paris = DateTime.shift_zone!(~U[2026-03-28T11:00:00Z], \"Europe/Paris\")",
 		"alx> DateTime.to_iso8601(DateTime.shift(paris, Duration.days(1)))", "\"2026-03-29T12:00:00+02:00\"",
 		"alx> DateTime.to_iso8601(DateTime.shift(paris, Duration.hours(24)))", "\"2026-03-29T13:00:00+02:00\"")

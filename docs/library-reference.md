@@ -629,13 +629,13 @@ Enum.chunk_every(enum[a], integer, integer, atom) -> list[list[a]]
 Enum.chunk_every(enum[a], integer, integer, enum[a]) -> list[list[a]]
 ```
 
-Splits into lists of count elements; with a step, a new chunk starts every step elements. The last chunk may be shorter.
+Splits into lists of count elements; with a step, a new chunk starts every step elements. The elements behind the last full chunk make a shorter last one, as in Elixir.
 
 ```elixir
 alx> Enum.chunk_every([10, 20, 30, 40, 50], 2)
 [[10, 20], [30, 40], [50]]
 alx> Enum.chunk_every([5, 6, 7, 8], 3, 1)
-[[5, 6, 7], [6, 7, 8]]
+[[5, 6, 7], [6, 7, 8], [7, 8]]
 ```
 
 ### Enum.chunk_while
@@ -3855,7 +3855,7 @@ Splits off the first grapheme cluster, or none for an empty string.
 
 ```elixir
 alx> String.next_grapheme("e\u0301x")
-some({"e\u0301", "x"})
+some({"é", "x"})
 ```
 
 ### String.normalize
@@ -5837,7 +5837,7 @@ Adds a number of seconds.
 
 ```elixir
 alx> DateTime.add(~U[2026-01-05T23:59:59Z], 2)
-~U[2026-01-06T00:00:01Z]
+~U[2026-01-06 00:00:01Z]
 ```
 
 ### DateTime.after?
@@ -5903,7 +5903,7 @@ Parses text with a zone offset, returning the moment in UTC with the offset in s
 
 ```elixir
 alx> DateTime.from_iso8601("2026-01-05T13:04:05+02:00")
-ok({~U[2026-01-05T11:04:05Z], 7200})
+ok({~U[2026-01-05 11:04:05Z], 7200})
 ```
 
 ### DateTime.from_naive
@@ -5932,7 +5932,7 @@ Interprets a naive date and time as UTC.
 
 ```elixir
 alx> DateTime.from_naive!(~N[2026-01-05 13:04:05])
-~U[2026-01-05T13:04:05Z]
+~U[2026-01-05 13:04:05Z]
 ```
 
 ### DateTime.from_unix
@@ -5945,7 +5945,7 @@ The moment a number of seconds after the Unix epoch.
 
 ```elixir
 alx> DateTime.from_unix(86400)
-ok(~U[1970-01-02T00:00:00Z])
+ok(~U[1970-01-02 00:00:00Z])
 ```
 
 ### DateTime.from_unix!
@@ -5958,7 +5958,7 @@ The moment a number of seconds after the Unix epoch; fails when out of range.
 
 ```elixir
 alx> DateTime.from_unix!(0)
-~U[1970-01-01T00:00:00Z]
+~U[1970-01-01 00:00:00Z]
 ```
 
 ### DateTime.now
@@ -5987,7 +5987,7 @@ Moves a DateTime by a duration, staying in its time zone: calendar units move it
 
 ```elixir
 alx> DateTime.shift(~U[2026-01-31T12:00:00Z], Duration.months(1))
-~U[2026-02-28T12:00:00Z]
+~U[2026-02-28 12:00:00Z]
 alx> paris = DateTime.shift_zone!(~U[2026-03-28T11:00:00Z], "Europe/Paris")
 alx> DateTime.to_iso8601(DateTime.shift(paris, Duration.days(1)))
 "2026-03-29T12:00:00+02:00"
@@ -6121,7 +6121,7 @@ Drops precision, as Time.truncate does.
 
 ```elixir
 alx> DateTime.truncate(~U[2026-01-01T10:00:00.5Z], :second)
-~U[2026-01-01T10:00:00Z]
+~U[2026-01-01 10:00:00Z]
 ```
 
 ### DateTime.utc_now
@@ -6727,8 +6727,8 @@ Reads a whole file as the bytes it holds, whether or not they are text: an image
 
 ```elixir
 alx> File.write!("doc_read_binary.bin", "a\x00\xff")
-alx> File.read_binary("doc_read_binary.bin")
-ok("a\x00\xff")
+alx> File.read_binary("doc_read_binary.bin") == ok("a\x00\xff")
+true
 alx> File.read("doc_read_binary.bin")
 error("file is not valid UTF-8")
 ```
@@ -12770,8 +12770,8 @@ alx> ok(server) = HTTP.serve("127.0.0.1:0", fn request ->
 alx> ok(ws) = WebSocket.connect("ws://" <> HTTP.address(server) <> "/echo", 1000)
 alx> WebSocket.send_binary(ws, "\x01\xff")
 ok({})
-alx> WebSocket.recv(ws, 1000)
-ok(WebSocket.Event.binary("\x01\xff"))
+alx> WebSocket.recv(ws, 1000) == ok(WebSocket.Event.binary("\x01\xff"))
+true
 ```
 
 ### WebSocket.setopts

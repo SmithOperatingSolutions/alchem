@@ -1172,7 +1172,7 @@
   end
 # The user and the host of an address: what is wrong, the user, whether
 # there is one, the host.
-#: _authority/1 needs TCP._digits/2 TCP._last/3 TCP._sub/3 _hostbad/2
+#: _authority/1 needs TCP._digits/2 TCP._last/3 TCP._sub/3 _hostbad/2 Sys.q/1
   def _authority(t: string): tuple[string, string, string, string] do
     n = byte_size(t)
     p = Sys.addr(t)
@@ -1185,14 +1185,14 @@
       e = TCP._last(h, m, 93)
       if e < 0 do {"missing ']' in host", "", "", ""} else
         port = TCP._sub(host, e + 1, m - e - 1)
-        if port != "" and (Sys.byte(Sys.addr(port)) != 58 or TCP._digits(Sys.addr(port) + 1, byte_size(port) - 1) != byte_size(port) - 1) do {"invalid port " <> inspect(port) <> " after host", "", "", ""} else {"", user, if at < 0 do "" else "1" end, host} end
+        if port != "" and (Sys.byte(Sys.addr(port)) != 58 or TCP._digits(Sys.addr(port) + 1, byte_size(port) - 1) != byte_size(port) - 1) do {"invalid port " <> Sys.q(port) <> " after host", "", "", ""} else {"", user, if at < 0 do "" else "1" end, host} end
       end
     else
       c = TCP._last(h, m, 58)
       port = if c < 0 do "" else TCP._sub(host, c, m - c) end
-      if port != "" and TCP._digits(Sys.addr(port) + 1, byte_size(port) - 1) != byte_size(port) - 1 do {"invalid port " <> inspect(port) <> " after host", "", "", ""} else
+      if port != "" and TCP._digits(Sys.addr(port) + 1, byte_size(port) - 1) != byte_size(port) - 1 do {"invalid port " <> Sys.q(port) <> " after host", "", "", ""} else
         odd = HTTP._hostbad(h, m)
-        if odd >= 0 do {"invalid character " <> inspect(Sys.text(h + odd, 1)) <> " in host name", "", "", ""} else {"", user, if at < 0 do "" else "1" end, host} end
+        if odd >= 0 do {"invalid character " <> Sys.q(Sys.text(h + odd, 1)) <> " in host name", "", "", ""} else {"", user, if at < 0 do "" else "1" end, host} end
       end
     end
   end
@@ -1209,12 +1209,12 @@
   end
 # The path of an address as it is sent: as it was written when that is a
 # fit encoding, else its bytes escaped. And what is wrong with it.
-#: _urlpath/1 needs _badescape/1 _escape/3 _fits/2 _unescape/1
+#: _urlpath/1 needs _badescape/1 _escape/3 _fits/2 _unescape/1 Sys.q/1
   def _urlpath(t: string): tuple[string, string] do
     {plain, fine} = HTTP._unescape(t)
     if fine == 0 do
       i = Sys.find(Sys.addr(t), byte_size(t), 37)
-      {"", "invalid URL escape " <> inspect(HTTP._badescape(t))}
+      {"", "invalid URL escape " <> Sys.q(HTTP._badescape(t))}
     else
       if HTTP._fits(Sys.addr(t), byte_size(t)) == 1 do {t, ""} else {HTTP._escape(Sys.addr(plain), byte_size(plain), ""), ""} end
     end
@@ -1319,7 +1319,7 @@
   end
 # The head of an answer is read, answers that only say to go on passed
 # over: what went wrong ("" nothing), the status and the headers.
-#: _reshead/3 needs Enum.filter/2 TCP._sub/3 _fields/2 _hlines/5 _num/1
+#: _reshead/3 needs Enum.filter/2 TCP._sub/3 _fields/2 _hlines/5 _num/1 Sys.q/1
   def _reshead(g: integer, cb: integer, d: integer): tuple[string, integer, list[tuple[string, string]]] do
     blank: list[tuple[string, string]] = []
     empty: list[string] = []
@@ -1340,13 +1340,13 @@
       q = Sys.addr(proto)
       shaped = byte_size(proto) == 8 and TCP._sub(proto, 0, 5) == "HTTP/" and Sys.byte(q + 6) == 46 and Sys.byte(q + 5) >= 48 and Sys.byte(q + 5) <= 57 and Sys.byte(q + 7) >= 48 and Sys.byte(q + 7) <= 57
       Sys.poke(cb + 160, Process.__word(rest))
-      if a < 0 do {broken <> "malformed HTTP response " <> inspect(line), 0, blank} else
-        if byte_size(code) != 3 or HTTP._num(code) < 0 do {broken <> "malformed HTTP status code " <> inspect(code), 0, blank} else
-          if not shaped do {broken <> "malformed HTTP version " <> inspect(proto), 0, blank} else
+      if a < 0 do {broken <> "malformed HTTP response " <> Sys.q(line), 0, blank} else
+        if byte_size(code) != 3 or HTTP._num(code) < 0 do {broken <> "malformed HTTP status code " <> Sys.q(code), 0, blank} else
+          if not shaped do {broken <> "malformed HTTP version " <> Sys.q(proto), 0, blank} else
             {bad, h} = HTTP._fields(tl(lines), blank)
             if bad != 0 do
               odd = Enum.filter(tl(lines), fn l -> Sys.find(Sys.addr(l), byte_size(l), 58) < 0 end)
-              {broken <> (if odd == [] do "malformed MIME header line: " <> hd(tl(lines)) else "malformed MIME header: missing colon: " <> inspect(hd(odd)) end), 0, blank}
+              {broken <> (if odd == [] do "malformed MIME header line: " <> hd(tl(lines)) else "malformed MIME header: missing colon: " <> Sys.q(hd(odd)) end), 0, blank}
             else
               status = HTTP._num(code)
               if status >= 100 and status <= 199 and status != 101 do HTTP._reshead(g, cb, d) else {"", status, h} end
@@ -1434,17 +1434,17 @@
 # One request and its answer; an answer that sends elsewhere is followed
 # (left times at most). op is the first request's method as Go names it in
 # a failure.
-#: _hop/9 needs Enum.at/3 Enum.filter/2 Process._g/0 TCP._block/3 TCP._close/2 TCP._dial/3 _canon/1 _hostport/1 _parts/2 _proxy/2 _talk/7 _tokens/2 _urltext/2 _valok/2
+#: _hop/9 needs Enum.at/3 Enum.filter/2 Process._g/0 TCP._block/3 TCP._close/2 TCP._dial/3 _canon/1 _hostport/1 _parts/2 _proxy/2 _talk/7 _tokens/2 _urltext/2 _valok/2 Sys.q/1
   def _hop(op: string, method: string, u: list[string], h: list[tuple[string, string]], body: string, d: integer, stream: boolean, follow: boolean, left: integer): result[HTTP.Response, string] do
     g = Process._g()
     scheme = Enum.at(u, 0, "")
-    where = hd(HTTP._parts(op, 10)) <> " " <> inspect(HTTP._urltext(u, true)) <> ": "
+    where = hd(HTTP._parts(op, 10)) <> " " <> Sys.q(HTTP._urltext(u, true)) <> ": "
     names = Enum.filter(h, fn {k, v} -> byte_size(k) == 0 or HTTP._tokens(Sys.addr(k), byte_size(k)) == 0 end)
     values = Enum.filter(h, fn {k, v} -> HTTP._valok(Sys.addr(v), byte_size(v)) == 0 end)
     web = scheme == "http" or scheme == "https"
-    if web and names != [] do error(where <> "net/http: invalid header field name " <> inspect(elem(hd(names), 0))) else
-      if web and values != [] do error(where <> "net/http: invalid header field value for " <> inspect(HTTP._canon(elem(hd(values), 0)))) else
-        if not web do error(where <> "unsupported protocol scheme " <> inspect(scheme)) else
+    if web and names != [] do error(where <> "net/http: invalid header field name " <> Sys.q(elem(hd(names), 0))) else
+      if web and values != [] do error(where <> "net/http: invalid header field value for " <> Sys.q(HTTP._canon(elem(hd(values), 0)))) else
+        if not web do error(where <> "unsupported protocol scheme " <> Sys.q(scheme)) else
           if Enum.at(u, 3, "") == "" do error(where <> "http: no Host in request URL") else
             {to, via} = HTTP._proxy(g, u)
             {fd, why} = if to == "\x00" do {-1, via} else TCP._dial(g, if to == "" do HTTP._hostport(u) else to end, d) end
@@ -1499,15 +1499,15 @@
   end
 # An answer sent the request elsewhere: the next request, as Go's client
 # makes it.
-#: _follow/9 needs Enum.at/3 Enum.drop/2 Enum.filter/2 Enum.map/2 Enum.take/2 TCP._sub/3 _canon/1 _hop/9 _hostname/1 _parts/2 _resolve/2 _url/1 _urltext/2 _without/2
+#: _follow/9 needs Enum.at/3 Enum.drop/2 Enum.filter/2 Enum.map/2 Enum.take/2 TCP._sub/3 _canon/1 _hop/9 _hostname/1 _parts/2 _resolve/2 _url/1 _urltext/2 _without/2 Sys.q/1
   def _follow(op: string, method: string, u: list[string], h: list[tuple[string, string]], body: string, d: integer, stream: boolean, left: integer, moved: tuple[integer, string]): result[HTTP.Response, string] do
     {status, to} = moved
     {why, ref} = HTTP._url(to)
     named0 = hd(HTTP._parts(op, 10))
     first = Enum.at(HTTP._parts(op, 10), 1, "")
     given = Enum.at(HTTP._parts(op, 10), 2, "")
-    if why != "" do error(named0 <> " " <> inspect(HTTP._urltext(u, true)) <> ": failed to parse Location header " <> inspect(to) <> ": parse " <> inspect(to) <> ": " <> why) else
-      if left == 0 do error(named0 <> " " <> inspect(to) <> ": stopped after 10 redirects") else
+    if why != "" do error(named0 <> " " <> Sys.q(HTTP._urltext(u, true)) <> ": failed to parse Location header " <> Sys.q(to) <> ": parse " <> Sys.q(to) <> ": " <> why) else
+      if left == 0 do error(named0 <> " " <> Sys.q(to) <> ": stopped after 10 redirects") else
         next = HTTP._resolve(u, ref)
         same = status == 307 or status == 308
         m = if same or method == "HEAD" do method else "GET" end
@@ -1639,15 +1639,15 @@
   end
 # httpDo: a request with a method, headers and a body, waited for ms
 # milliseconds.
-#: _do/8 needs Process._check/1 Process._due/2 Process._g/0 TCP._sub/3 _has/2 _hop/9 _hostname/1 _tokens/2 _url/1
+#: _do/8 needs Process._check/1 Process._due/2 Process._g/0 TCP._sub/3 _has/2 _hop/9 _hostname/1 _tokens/2 _url/1 Sys.q/1
   def _do(method: string, address: string, h: list[tuple[string, string]], body: string, ms: integer, stream: boolean, follow: boolean, tls: string): result[HTTP.Response, string] do
     g = Process._g()
     Process._check(g)
     up = String.upcase(method)
     m = if up == "" do "GET" else up end
-    if HTTP._tokens(Sys.addr(m), byte_size(m)) == 0 do error("net/http: invalid method " <> inspect(m)) else
+    if HTTP._tokens(Sys.addr(m), byte_size(m)) == 0 do error("net/http: invalid method " <> Sys.q(m)) else
       {why, u} = HTTP._url(address)
-      if why != "" do error("parse " <> inspect(address) <> ": " <> why) else
+      if why != "" do error("parse " <> Sys.q(address) <> ": " <> why) else
         HTTP._hop(TCP._sub(m, 0, 1) <> String.downcase(TCP._sub(m, 1, byte_size(m) - 1)) <> "\n" <> HTTP._hostname(u) <> "\n" <> (if HTTP._has(h, "referer") do "1" else "" end) <> "\n" <> tls, m, u, h, body, Process._due(g, ms), stream, follow, 10)
       end
     end

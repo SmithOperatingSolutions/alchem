@@ -385,13 +385,39 @@ func inspectValue(x any)string{return inspectOf(reflect.ValueOf(x))}
 // shownFields counts the fields of a struct that are part of its value:
 // Markup's last field, P, is bookkeeping.
 func shownFields(v reflect.Value)int{n:=v.NumField();if n>0&&v.Type().Field(n-1).Name=="P"{return n-1};return n}
+// inspectString writes a string as Elixir's inspect does (Inspect for
+// BitString, Code.Identifier.escape): quoted when String.printable? holds,
+// with a letter for the control characters that have one and \uXXXX for the
+// invisible ones; otherwise its bytes, <<97, 1>>.
+func inspectString(s string)string{
+	letters:=map[rune]byte{7:'a',8:'b',9:'t',10:'n',11:'v',12:'f',13:'r',27:'e',127:'d'}
+	for i,r:=range s{
+		if r==utf8.RuneError{if _,n:=utf8.DecodeRuneInString(s[i:]);n==1{return inspectBytes(s)}}
+		if r>=0x20&&r<=0x7e||letters[r]!=0||r>=0xa0&&r<=0xd7ff||r>=0xe000&&r<=0xfffd||r>=0x10000{continue}
+		return inspectBytes(s)
+	}
+	var out strings.Builder
+	out.WriteByte('"')
+	for i,r:=range s{
+		switch{
+		case r=='"'||r=='\\':out.WriteByte('\\');out.WriteRune(r)
+		case r=='#'&&strings.HasPrefix(s[i+1:],"{"):out.WriteString("\\#")
+		case letters[r]!=0:out.WriteByte('\\');out.WriteByte(letters[r])
+		case r==0xa0||r==0x34f||r==0x61c||r>=0x2000&&r<=0x200f||r>=0x2028&&r<=0x202e||r>=0x205f&&r<=0x2064||r>=0x2066&&r<=0x2069||r==0xfeff||r>=0xfff9&&r<=0xfffc:fmt.Fprintf(&out,"\\u%04X",r)
+		default:out.WriteRune(r)
+		}
+	}
+	out.WriteByte('"')
+	return out.String()
+}
+func inspectBytes(s string)string{parts:=make([]string,len(s));for i:=0;i<len(s);i++{parts[i]=strconv.Itoa(int(s[i]))};return "<<"+strings.Join(parts,", ")+">>"}
 func inspectAll(values []reflect.Value)string{parts:=make([]string,len(values));for i,v:=range values{parts[i]=inspectOf(v)};return strings.Join(parts,", ")}
 func inspectOf(v reflect.Value)string{
 	if !v.IsValid(){return "nil"}
 	switch v.Kind(){
 	case reflect.Int64:return strconv.FormatInt(v.Int(),10)
 	case reflect.Float64:return floatInspect(v.Float())
-	case reflect.String:if v.Type().Name()=="Atom"{return ":"+v.String()};return strconv.Quote(v.String())
+	case reflect.String:if v.Type().Name()=="Atom"{return ":"+v.String()};return inspectString(v.String())
 	case reflect.Bool:return strconv.FormatBool(v.Bool())
 	case reflect.Interface:if v.IsNil(){return "nil"};return inspectOf(v.Elem())
 	case reflect.Func:return "#Function<>"
@@ -442,7 +468,7 @@ func inspectCalendar(name string,fields []reflect.Value)(string,bool){
 	case "DateTime":
 		zone:=fields[7].String()
 		day:=fmt.Sprintf("%04d-%02d-%02d %s",n(0),n(1),n(2),clock(n(3),n(4),n(5),n(6)))
-		if zone=="Etc/UTC"{return "~U["+strings.Replace(day," ","T",1)+"Z]",true}
+		if zone=="Etc/UTC"{return "~U["+day+"Z]",true}
 		offset:=n(8);sign:="+";if offset<0{sign,offset="-",-offset}
 		return fmt.Sprintf("#DateTime<%s%s%02d:%02d %s>",day,sign,offset/3600,offset%3600/60,zone),true
 	}

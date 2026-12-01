@@ -40,6 +40,10 @@ import statistics
 import threading
 import time
 
+# Beside this file in the scripts and on the Windows runner alike.
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import elixir_departures as departures  # noqa: E402
+
 ROOT = Path(__file__).resolve().parents[1]
 
 
@@ -433,7 +437,10 @@ def normal(text, where):
     windows = str(where) if '\\' in str(where) else 'Z:' + str(where).replace('/', '\\')
     for form in sorted({str(where), windows, windows.replace('\\', '/'), windows.replace('\\', '\\\\')}, key=len, reverse=True):
         text = text.replace(form.encode(), b'DIR')
-    return re.sub(rb'(127\.0\.0\.1|\[::1\]|localhost):\d+', rb'\1:N', text)
+    text = re.sub(rb'(127\.0\.0\.1|\[::1\]|localhost):\d+', rb'\1:N', text)
+    # And inside what inspect writes as bytes, <<104, 116, ...>>, as Elixir
+    # does a string that is not printable (scripts/elixir_departures.py).
+    return re.sub(rb'<<(\d+(?:, \d+)*)>>', lambda m: b'<<' + b', '.join(b'%d' % c for c in normal(bytes(int(n) for n in m.group(1).split(b', ')), where)) + b'>>', text)
 
 
 # Of those, what is a matter of timing on Windows, not of the program: the
@@ -508,7 +515,7 @@ def reference(directory, pinned_compiler, compiler, runner, only='', repeat=1):
                         shutil.rmtree(d / (f'run-{k}-' + program))
                     except OSError:
                         held.append(f'{name} ({program})')
-                if got[0] != got[1]:
+                if got[0][0] != got[1][0] or got[0][2] != got[1][2] or not departures.agrees(got[0][1], got[1][1]):
                     import difflib
                     diff = ''
                     for part, said in ((1, 'output'), (2, 'errors')):
