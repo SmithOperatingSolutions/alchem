@@ -130,6 +130,7 @@ UTF-8 text with interpolation, heredocs and the String module.
 - A heredoc starts with """ at the end of a line and ends at the next line that begins with """; the indentation of the closing quotes is removed from every line. What follows the closing quotes continues the expression, so a heredoc can be an argument, closed with """).
 - A heredoc has escapes and #{...} interpolation, as a string does; ~S""" starts one that is taken literally, as documentation with examples usually is.
 - inspect(value) renders any value as text; to_string renders the four primitive types.
+- <<104, 105>> is a string of the bytes written, as in Elixir: each integer gives its low byte, and a string joins as it is, a literal or any string written value::binary. inspect writes a string that is not printable text so, <<97, 0, 255>>.
 
 Example: interpolation and concatenation
 
@@ -150,6 +151,16 @@ text = """
     indented
   """
 assert(text == "first line\n  indented\n")
+```
+
+Example: binaries
+
+```elixir
+name = "hi"
+assert(<<104, 105>> == "hi")
+assert(<<name::binary, 0>> == "hi\x00")
+assert(<<256 + 33>> == "!")
+assert(inspect(<<97, 0>>) == "<<97, 0>>")
 ```
 
 See also: alchem syntax sigils, alchem doc String, alchem doc Regex

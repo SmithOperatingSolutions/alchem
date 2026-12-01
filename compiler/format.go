@@ -442,6 +442,13 @@ func formatExpr(e *ast.Expr, n int) string {
 		return "[\n" + strings.Join(items, ",\n") + "\n" + remarkLines(e.Closing, n+1) + indent(n) + "]"
 	case "tuple":
 		return "{" + strings.Join(args, ", ") + "}"
+	case "bits":
+		for i, kind := range e.Labels {
+			if kind != "" {
+				args[i] += "::" + kind
+			}
+		}
+		return "<<" + strings.Join(args, ", ") + ">>"
 	case "map":
 		for i, k := range e.Keys {
 			args[i] = formatExpr(k, n) + " => " + args[i]

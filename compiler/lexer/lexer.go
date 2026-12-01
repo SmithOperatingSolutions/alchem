@@ -252,7 +252,8 @@ func scan(source string) ([]Token, []Token, error) {
 			// of and, or and not.
 			if i+1 < len(source) {
 				two := source[i : i+2]
-				if text, ok := map[string]string{"..": "..", "++": "++", "--": "--", "**": "**", "//": "//", "&&": "and", "||": "or", "<-": "<-", "=~": "=~"}[two]; ok {
+				// << and >> enclose a binary, as in Elixir: <<104, 105>>.
+				if text, ok := map[string]string{"..": "..", "++": "++", "--": "--", "**": "**", "//": "//", "&&": "and", "||": "or", "<-": "<-", "=~": "=~", "<<": "<<", ">>": ">>"}[two]; ok {
 					tokens = append(tokens, Token{Operator, text, line, col})
 					i += 2
 					col += 2

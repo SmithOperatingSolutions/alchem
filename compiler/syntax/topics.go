@@ -90,9 +90,11 @@ func init() {
 			"A heredoc starts with \"\"\" at the end of a line and ends at the next line that begins with \"\"\"; the indentation of the closing quotes is removed from every line. What follows the closing quotes continues the expression, so a heredoc can be an argument, closed with \"\"\").",
 			"A heredoc has escapes and #{...} interpolation, as a string does; ~S\"\"\" starts one that is taken literally, as documentation with examples usually is.",
 			"inspect(value) renders any value as text; to_string renders the four primitive types.",
+			"<<104, 105>> is a string of the bytes written, as in Elixir: each integer gives its low byte, and a string joins as it is, a literal or any string written value::binary. inspect writes a string that is not printable text so, <<97, 0, 255>>.",
 		}, []string{"String", "Regex", "sigils"},
 		Sample{Title: "interpolation and concatenation", Body: "name = \"ada\"\nage = 36\nline = \"#{name} is #{age}\"\nassert(line == \"ada is 36\")\nassert(String.upcase(name) <> \"!\" == \"ADA!\")\nassert(inspect([1, 2]) == \"[1, 2]\")"},
-		Sample{Title: "heredoc", Body: "text = \"\"\"\n  first line\n    indented\n  \"\"\"\nassert(text == \"first line\\n  indented\\n\")"})
+		Sample{Title: "heredoc", Body: "text = \"\"\"\n  first line\n    indented\n  \"\"\"\nassert(text == \"first line\\n  indented\\n\")"},
+		Sample{Title: "binaries", Body: "name = \"hi\"\nassert(<<104, 105>> == \"hi\")\nassert(<<name::binary, 0>> == \"hi\\x00\")\nassert(<<256 + 33>> == \"!\")\nassert(inspect(<<97, 0>>) == \"<<97, 0>>\")"})
 
 	topic("Basics", "comments", "# comments, and @moduledoc, @doc and @typedoc documentation.",
 		[]string{
