@@ -1,0 +1,478 @@
+defmodule AlchemMacros do
+  import "alchem-json.alc"
+  # ExpandMacros of the pinned compiler (compiler/syntax/macros.go), on the
+  # modules of a program as the loader reads them: a call of a macro is
+  # replaced by a copy of its template with each unquote(parameter) made the
+  # argument, the names the template binds renamed for each expansion
+  # ($m1, $m2 ...), its calls of its own module's functions written
+  # Module.function where another module uses it, and every copied
+  # statement and expression placed at the call; `use` adds the functions
+  # of a module's __using__ template. Nothing is run. The modules are given
+  # with their constants resolved, as the pinned lowering leaves a template.
+
+  # The state of an expansion: the expansions made so far, which name the
+  # renamed bindings, and the first problem found ("" while there is none),
+  # "line:column: message" as the pinned diagnostic is placed.
+  struct X do
+    counter: integer
+    problem: string
+  end
+
+  def tx(v: AlchemJson.J, name: string): string do AlchemJson.text_of(AlchemJson.get(v, name)) end
+  def its(v: AlchemJson.J, name: string): list[AlchemJson.J] do AlchemJson.items_of(AlchemJson.get(v, name)) end
+  def number(v: AlchemJson.J, name: string): integer do AlchemJson.int_of(AlchemJson.get(v, name)) end
+  def null?(v: AlchemJson.J): boolean do AlchemJson.null?(v) end
+  def at(line: integer, column: integer, message: string): string do
+    Integer.to_string(line) <> ":" <> Integer.to_string(column) <> ": " <> message
+  end
+  def failed(x: X, line: integer, column: integer, message: string): X do
+    if x.problem != "" do x else %X{x | problem: at(line, column, message)} end
+  end
+  # A Go slice of statements: null when nothing was appended to it.
+  def slice(items: list[AlchemJson.J]): AlchemJson.J do
+    if items == [] do AlchemJson.J.null else AlchemJson.J.list(items) end
+  end
+  # A field that held a list, given its items again: null stays null.
+  def again(old: AlchemJson.J, items: list[AlchemJson.J]): AlchemJson.J do
+    if null?(old) do old else AlchemJson.J.list(items) end
+  end
+
+  # The modules of the program, in the loader's order, expanded; or the
+  # index of the module a problem was found in and the problem.
+  def expand(trees: list[AlchemJson.J]): result[list[AlchemJson.J], tuple[integer, string]] do
+    modules = Map.new(Enum.map(trees, fn t -> {tx(t, "Module"), t} end))
+    start = %X{counter: 0, problem: ""}
+    nothing: list[AlchemJson.J] = []
+    {done, _, x, index} = Enum.reduce(trees, {nothing, modules, start, -1}, fn tree, {sofar, known, given, found} ->
+      if given.problem != "" do {sofar, known, given, found} else
+        {made, x1} = expand_module(known, tree, given)
+        {sofar ++ [made], Map.put(known, tx(made, "Module"), made), x1, if x1.problem != "" do length(sofar) else found end}
+      end
+    end)
+    if x.problem != "" do error({index, x.problem}) else ok(done) end
+  end
+
+  # One module: its uses, the bodies of its functions, and a macro named as
+  # one of its functions.
+  def expand_module(modules: map[string, AlchemJson.J], tree: AlchemJson.J, x: X): tuple[AlchemJson.J, X] do
+    {used, x1} = Enum.reduce(its(tree, "Uses"), {tree, x}, fn u, {sofar, given} ->
+      if given.problem != "" do {sofar, given} else use(modules, sofar, u, given) end
+    end)
+    nothing: list[AlchemJson.J] = []
+    {functions, x2} = Enum.reduce(its(used, "Functions"), {nothing, x1}, fn f, {sofar, given} ->
+      if given.problem != "" do {sofar ++ [f], given} else
+        # A clause's guard, which the pinned lowering has made the guard of
+        # an arm of the merged function's case, before its body.
+        {guard, x_guard} = expr(modules, used, AlchemJson.get(f, "Guard"), 0, given)
+        {body, after_it} = block(modules, used, AlchemJson.get(f, "Body"), 0, x_guard)
+        {sofar ++ [AlchemJson.put_all(f, [{"Guard", guard}, {"Body", body}])], after_it}
+      end
+    end)
+    made = AlchemJson.put(used, "Functions", again(AlchemJson.get(used, "Functions"), functions))
+    x3 = Enum.reduce(its(made, "Macros"), x2, fn m, given ->
+      if function?(made, tx(m, "Name")) do failed(given, number(m, "Line"), number(m, "Column"), tx(m, "Name") <> " is both a macro and a function") else given end
+    end)
+    {made, x3}
+  end
+
+  def function?(module: AlchemJson.J, name: string): boolean do
+    Enum.any?(its(module, "Functions"), fn f -> tx(f, "Name") == name end)
+  end
+
+  # The macro a call names, with the module that defines it: a bare name in
+  # the module that defines it, or Module.name from anywhere.
+  def find(modules: map[string, AlchemJson.J], module: AlchemJson.J, name: string): option[tuple[AlchemJson.J, AlchemJson.J]] do
+    parts = String.split(name, ".")
+    {owner, local} = if length(parts) == 1 do {some(module), name} else
+      {Map.get(modules, Enum.join(Enum.take(parts, length(parts) - 1), ".")), List.last(parts, "")}
+    end
+    case owner do
+      none -> none
+      some(o) ->
+        case Enum.filter(its(o, "Macros"), fn m -> tx(m, "Name") == local and local != "__using__" end) do
+          [m | _] -> some({m, o})
+          [] -> none
+        end
+    end
+  end
+
+  # The statements of a body expanded: a macro called as a statement is
+  # replaced by all the statements of its template.
+  def block(modules: map[string, AlchemJson.J], module: AlchemJson.J, body: AlchemJson.J, depth: integer, x: X): tuple[AlchemJson.J, X] do
+    if null?(body) or x.problem != "" do {body, x} else
+      nothing: list[AlchemJson.J] = []
+      {out, x1} = Enum.reduce(AlchemJson.items_of(body), {nothing, x}, fn s, {sofar, given} ->
+        if given.problem != "" do {sofar, given} else
+          e = AlchemJson.get(s, "Expr")
+          called = if tx(s, "Kind") == "call" and not null?(e) and tx(e, "Kind") == "call" do find(modules, module, tx(e, "Name")) else none end
+          case called do
+            some({macro, owner}) ->
+              {expanded, after_it} = instantiate(modules, module, owner, macro, e, depth, given)
+              {Enum.reverse(expanded) ++ sofar, after_it}
+            none ->
+              {s1, after_it} = statement(modules, module, s, depth, given)
+              {[s1 | sofar], after_it}
+          end
+        end
+      end)
+      {slice(Enum.reverse(out)), x1}
+    end
+  end
+
+  # A statement that is no macro call: its expression, then and else, and
+  # each arm's guard and body.
+  def statement(modules: map[string, AlchemJson.J], module: AlchemJson.J, s: AlchemJson.J, depth: integer, x: X): tuple[AlchemJson.J, X] do
+    {e, x1} = expr(modules, module, AlchemJson.get(s, "Expr"), depth, x)
+    {then, x2} = block(modules, module, AlchemJson.get(s, "Then"), depth, x1)
+    {otherwise, x3} = block(modules, module, AlchemJson.get(s, "Else"), depth, x2)
+    nothing: list[AlchemJson.J] = []
+    {arms, x4} = Enum.reduce(its(s, "Arms"), {nothing, x3}, fn arm, {sofar, given} ->
+      {guard, g1} = expr(modules, module, AlchemJson.get(arm, "Guard"), depth, given)
+      {body, g2} = block(modules, module, AlchemJson.get(arm, "Body"), depth, g1)
+      {sofar ++ [AlchemJson.put_all(arm, [{"Guard", guard}, {"Body", body}])], g2}
+    end)
+    {AlchemJson.put_all(s, [{"Expr", e}, {"Then", then}, {"Else", otherwise}, {"Arms", again(AlchemJson.get(s, "Arms"), arms)}]), x4}
+  end
+
+  # The macro calls inside an expression expanded. One used as a value
+  # expands to a single expression, or to one if or case.
+  def expr(modules: map[string, AlchemJson.J], module: AlchemJson.J, e: AlchemJson.J, depth: integer, x: X): tuple[AlchemJson.J, X] do
+    if null?(e) or x.problem != "" do {e, x} else
+      called = if tx(e, "Kind") == "call" do find(modules, module, tx(e, "Name")) else none end
+      case called do
+        some({macro, owner}) ->
+          {expanded, x1} = instantiate(modules, module, owner, macro, e, depth, x)
+          if x1.problem != "" do {e, x1} else
+            case expanded do
+              [only] ->
+                kind = tx(only, "Kind")
+                if kind == "call" do {AlchemJson.get(only, "Expr"), x1} else
+                  if kind != "if" and kind != "case" do {e, failed(x1, number(e, "Line"), number(e, "Column"), tx(e, "Name") <> " expands to a statement without a value, so it is used as a statement")} else
+                    {valued(e, [only], number(e, "Line"), number(e, "Column")), x1}
+                  end
+                end
+              _ -> {e, failed(x1, number(e, "Line"), number(e, "Column"), tx(e, "Name") <> " expands to " <> Integer.to_string(length(expanded)) <> " statements, so it is used as a statement, not as a value")}
+            end
+          end
+        none ->
+          if tx(e, "Kind") == "call" and tx(e, "Op") == "do" do
+            {e, failed(x, number(e, "Line"), number(e, "Column"), "only a macro takes a do ... end block, and " <> tx(e, "Name") <> " is not one")}
+          else
+            {left, x1} = expr(modules, module, AlchemJson.get(e, "Left"), depth, x)
+            {right, x2} = expr(modules, module, AlchemJson.get(e, "Right"), depth, x1)
+            {args, x3} = exprs(modules, module, its(e, "Args"), depth, x2)
+            {keys, x4} = exprs(modules, module, its(e, "Keys"), depth, x3)
+            {body, x5} = block(modules, module, AlchemJson.get(e, "Body"), depth, x4)
+            {AlchemJson.put_all(e, [{"Left", left}, {"Right", right}, {"Args", again(AlchemJson.get(e, "Args"), args)}, {"Keys", again(AlchemJson.get(e, "Keys"), keys)}, {"Body", body}]), x5}
+          end
+      end
+    end
+  end
+  def exprs(modules: map[string, AlchemJson.J], module: AlchemJson.J, items: list[AlchemJson.J], depth: integer, x: X): tuple[list[AlchemJson.J], X] do
+    nothing: list[AlchemJson.J] = []
+    Enum.reduce(items, {nothing, x}, fn e, {sofar, given} ->
+      {made, after_it} = expr(modules, module, e, depth, given)
+      {sofar ++ [made], after_it}
+    end)
+  end
+
+  # An expression of kind value, which holds statements: the fields of e
+  # given their zero values, as Go's ast.Expr{Kind: "value", Body: ...}.
+  def valued(e: AlchemJson.J, body: list[AlchemJson.J], line: integer, column: integer): AlchemJson.J do
+    case e do
+      AlchemJson.J.object(fields) ->
+        AlchemJson.J.object(Enum.map(fields, fn {key, old} ->
+          case key do
+            "Kind" -> {key, AlchemJson.J.text("value")}
+            "Body" -> {key, AlchemJson.J.list(body)}
+            "Line" -> {key, AlchemJson.int(line)}
+            "Column" -> {key, AlchemJson.int(column)}
+            _ -> {key, zero(old)}
+          end
+        end))
+      other -> other
+    end
+  end
+  def zero(v: AlchemJson.J): AlchemJson.J do
+    case v do
+      AlchemJson.J.text(_) -> AlchemJson.J.text("")
+      AlchemJson.J.number(_) -> AlchemJson.int(0)
+      AlchemJson.J.truth(_) -> AlchemJson.J.truth(false)
+      _ -> AlchemJson.J.null
+    end
+  end
+
+  # The code one call of a macro stands for.
+  def instantiate(modules: map[string, AlchemJson.J], module: AlchemJson.J, owner: AlchemJson.J, macro: AlchemJson.J, call: AlchemJson.J, depth: integer, x: X): tuple[list[AlchemJson.J], X] do
+    nothing: list[AlchemJson.J] = []
+    line = number(call, "Line")
+    column = number(call, "Column")
+    name = tx(call, "Name")
+    params = Enum.map(its(macro, "Params"), fn p -> AlchemJson.text_of(p) end)
+    given_args = its(call, "Args")
+    blocked = tx(macro, "Block") != ""
+    if depth >= 64 do {nothing, failed(x, line, column, name <> " keeps expanding into more macro calls")} else
+      if length(given_args) != length(params) do {nothing, failed(x, line, column, name <> " takes " <> Integer.to_string(length(params)) <> " arguments, not " <> Integer.to_string(length(given_args)))} else
+        if blocked != (tx(call, "Op") == "do") do
+          {nothing, failed(x, line, column, if blocked do name <> " takes a do ... end block" else name <> " does not take a do ... end block" end)}
+        else
+          # The arguments are expanded first, in the module that wrote them.
+          {args, x1} = exprs(modules, module, given_args, depth, x)
+          {given, x2} = block(modules, module, AlchemJson.get(call, "Body"), depth, x1)
+          if x2.problem != "" do {nothing, x2} else
+            arguments = Map.new(Enum.zip(params, args))
+            counter = x2.counter + 1
+            renamed = rename(AlchemJson.get(macro, "Body"), "$m" <> Integer.to_string(counter))
+            adopted = adopt(renamed, owner, module)
+            placed = place_block(adopted, line, column)
+            {filled, problem} = fill(placed, arguments, tx(macro, "Block"), AlchemJson.items_of(given), call)
+            x3 = %X{x2 | counter: counter}
+            if problem != "" do {nothing, %X{x3 | problem: problem}} else
+              # The template may itself call macros: bare ones are written
+              # Module.name by adopt, so the using module serves.
+              {expanded, x4} = block(modules, module, filled, depth + 1, x3)
+              {AlchemJson.items_of(expanded), x4}
+            end
+          end
+        end
+      end
+    end
+  end
+
+  # The name an unquote holds, "" for an expression that is none, or
+  # "\u{0}" for one written with something else than one name.
+  def hole(e: AlchemJson.J): string do
+    if null?(e) or tx(e, "Kind") != "call" or tx(e, "Name") != "unquote" do "" else
+      case its(e, "Args") do
+        [a] -> if tx(a, "Kind") == "name" do tx(a, "Name") else "\u{0}" end
+        _ -> "\u{0}"
+      end
+    end
+  end
+
+  # fill: the arguments put where the template says unquote(name); a block
+  # argument written as a statement is spliced in whole. The problem is
+  # the last one found, as the pinned fill keeps it.
+  def fill(body: AlchemJson.J, arguments: map[string, AlchemJson.J], block_name: string, given: list[AlchemJson.J], call: AlchemJson.J): tuple[AlchemJson.J, string] do
+    fill_block(body, arguments, block_name, given, call, "")
+  end
+  def unquoted(call: AlchemJson.J): string do
+    at(number(call, "Line"), number(call, "Column"), "unquote takes the name of one of the macro's parameters")
+  end
+  def fill_block(body: AlchemJson.J, arguments: map[string, AlchemJson.J], block_name: string, given: list[AlchemJson.J], call: AlchemJson.J, problem: string): tuple[AlchemJson.J, string] do
+    if null?(body) do {body, problem} else
+      nothing: list[AlchemJson.J] = []
+      {out, last} = Enum.reduce(AlchemJson.items_of(body), {nothing, problem}, fn s, {sofar, wrong} ->
+        name = if tx(s, "Kind") == "call" do hole(AlchemJson.get(s, "Expr")) else "" end
+        seen = if name == "\u{0}" do unquoted(call) else wrong end
+        if name != "" and name != "\u{0}" and name == block_name do {Enum.reverse(given) ++ sofar, seen} else
+          {e, w1} = fill_expr(AlchemJson.get(s, "Expr"), arguments, block_name, given, call, seen)
+          {then, w2} = fill_block(AlchemJson.get(s, "Then"), arguments, block_name, given, call, w1)
+          {otherwise, w3} = fill_block(AlchemJson.get(s, "Else"), arguments, block_name, given, call, w2)
+          {arms, w4} = Enum.reduce(its(s, "Arms"), {nothing, w3}, fn arm, {done, w} ->
+            {guard, a1} = fill_expr(AlchemJson.get(arm, "Guard"), arguments, block_name, given, call, w)
+            {arm_body, a2} = fill_block(AlchemJson.get(arm, "Body"), arguments, block_name, given, call, a1)
+            {done ++ [AlchemJson.put_all(arm, [{"Guard", guard}, {"Body", arm_body}])], a2}
+          end)
+          {[AlchemJson.put_all(s, [{"Expr", e}, {"Then", then}, {"Else", otherwise}, {"Arms", again(AlchemJson.get(s, "Arms"), arms)}]) | sofar], w4}
+        end
+      end)
+      {slice(Enum.reverse(out)), last}
+    end
+  end
+  def fill_expr(e: AlchemJson.J, arguments: map[string, AlchemJson.J], block_name: string, given: list[AlchemJson.J], call: AlchemJson.J, problem: string): tuple[AlchemJson.J, string] do
+    name = hole(e)
+    if null?(e) do {e, problem} else
+      if name != "" and name != "\u{0}" do
+        case Map.get(arguments, name) do
+          some(argument) -> {argument, problem}
+          none ->
+            if name == block_name do
+              case given do
+                [only] -> if tx(only, "Kind") == "call" do {AlchemJson.get(only, "Expr"), problem} else
+                    {valued(e, given, number(call, "Line"), number(call, "Column")), if tx(only, "Kind") != "if" and tx(only, "Kind") != "case" do block_value(call) else problem end}
+                  end
+                _ -> {valued(e, given, number(call, "Line"), number(call, "Column")), block_value(call)}
+              end
+            else
+              {e, at(number(call, "Line"), number(call, "Column"), "unquote(" <> name <> ") names no parameter of " <> tx(call, "Name"))}
+            end
+        end
+      else
+        seen = if name == "\u{0}" do unquoted(call) else problem end
+        {left, w1} = fill_expr(AlchemJson.get(e, "Left"), arguments, block_name, given, call, seen)
+        {right, w2} = fill_expr(AlchemJson.get(e, "Right"), arguments, block_name, given, call, w1)
+        nothing: list[AlchemJson.J] = []
+        {args, w3} = Enum.reduce(its(e, "Args"), {nothing, w2}, fn a, {done, w} ->
+          {made, after_it} = fill_expr(a, arguments, block_name, given, call, w)
+          {done ++ [made], after_it}
+        end)
+        {keys, w4} = Enum.reduce(its(e, "Keys"), {nothing, w3}, fn a, {done, w} ->
+          {made, after_it} = fill_expr(a, arguments, block_name, given, call, w)
+          {done ++ [made], after_it}
+        end)
+        {body, w5} = fill_block(AlchemJson.get(e, "Body"), arguments, block_name, given, call, w4)
+        {AlchemJson.put_all(e, [{"Left", left}, {"Right", right}, {"Args", again(AlchemJson.get(e, "Args"), args)}, {"Keys", again(AlchemJson.get(e, "Keys"), keys)}, {"Body", body}]), w5}
+      end
+    end
+  end
+  def block_value(call: AlchemJson.J): string do
+    at(number(call, "Line"), number(call, "Column"), "the block given to " <> tx(call, "Name") <> " is used as a value there, so it must be a single expression")
+  end
+
+  # rename: every name the template binds given a name of its own.
+  def rename(body: AlchemJson.J, suffix: string): AlchemJson.J do
+    none_yet: map[string, boolean] = %{}
+    bound = Map.delete(collect_block(body, none_yet), "unquote")
+    rename_block(body, bound, suffix)
+  end
+  def binds?(kind: string): boolean do kind == "name" or kind == "in" or kind == "typed" end
+  def collect_pattern(p: AlchemJson.J, bound: map[string, boolean]): map[string, boolean] do
+    if null?(p) do bound else
+      own = if binds?(tx(p, "Kind")) do Map.put(bound, tx(p, "Name"), true) else bound end
+      collect_pattern(AlchemJson.get(p, "Tail"), Enum.reduce(its(p, "Children"), own, fn c, sofar -> collect_pattern(c, sofar) end))
+    end
+  end
+  def collect_expr(e: AlchemJson.J, bound: map[string, boolean]): map[string, boolean] do
+    if null?(e) do bound else
+      params = Enum.reduce(its(e, "Params"), bound, fn p, sofar ->
+        if null?(AlchemJson.get(p, "Pattern")) do Map.put(sofar, tx(p, "Name"), true) else collect_pattern(AlchemJson.get(p, "Pattern"), sofar) end
+      end)
+      sides = collect_expr(AlchemJson.get(e, "Right"), collect_expr(AlchemJson.get(e, "Left"), params))
+      collect_block(AlchemJson.get(e, "Body"), Enum.reduce(its(e, "Args") ++ its(e, "Keys"), sides, fn a, sofar -> collect_expr(a, sofar) end))
+    end
+  end
+  def collect_block(body: AlchemJson.J, bound: map[string, boolean]): map[string, boolean] do
+    Enum.reduce(AlchemJson.items_of(body), bound, fn s, sofar ->
+      own = collect_block(AlchemJson.get(s, "Else"), collect_block(AlchemJson.get(s, "Then"), collect_expr(AlchemJson.get(s, "Expr"), collect_pattern(AlchemJson.get(s, "Pattern"), sofar))))
+      Enum.reduce(its(s, "Arms"), own, fn arm, more ->
+        collect_block(AlchemJson.get(arm, "Body"), collect_expr(AlchemJson.get(arm, "Guard"), collect_pattern(AlchemJson.get(arm, "Pattern"), more)))
+      end)
+    end)
+  end
+  def renamed(v: AlchemJson.J, bound: map[string, boolean], suffix: string): AlchemJson.J do
+    if Map.get(bound, tx(v, "Name"), false) do AlchemJson.put(v, "Name", AlchemJson.J.text(tx(v, "Name") <> suffix)) else v end
+  end
+  def rename_pattern(p: AlchemJson.J, bound: map[string, boolean], suffix: string): AlchemJson.J do
+    if null?(p) do p else
+      kind = tx(p, "Kind")
+      own = if binds?(kind) or kind == "pin" do renamed(p, bound, suffix) else p end
+      children = Enum.map(its(p, "Children"), fn c -> rename_pattern(c, bound, suffix) end)
+      AlchemJson.put_all(own, [{"Children", again(AlchemJson.get(p, "Children"), children)}, {"Tail", rename_pattern(AlchemJson.get(p, "Tail"), bound, suffix)}])
+    end
+  end
+  def rename_expr(e: AlchemJson.J, bound: map[string, boolean], suffix: string): AlchemJson.J do
+    if null?(e) do e else
+      params = Enum.map(its(e, "Params"), fn p ->
+        if null?(AlchemJson.get(p, "Pattern")) do renamed(p, bound, suffix) else AlchemJson.put(p, "Pattern", rename_pattern(AlchemJson.get(p, "Pattern"), bound, suffix)) end
+      end)
+      kind = tx(e, "Kind")
+      own = if kind == "name" or kind == "call" or kind == "invoke" do renamed(e, bound, suffix) else e end
+      AlchemJson.put_all(own, [{"Params", again(AlchemJson.get(e, "Params"), params)},
+        {"Left", rename_expr(AlchemJson.get(e, "Left"), bound, suffix)}, {"Right", rename_expr(AlchemJson.get(e, "Right"), bound, suffix)},
+        {"Args", again(AlchemJson.get(e, "Args"), Enum.map(its(e, "Args"), fn a -> rename_expr(a, bound, suffix) end))},
+        {"Keys", again(AlchemJson.get(e, "Keys"), Enum.map(its(e, "Keys"), fn a -> rename_expr(a, bound, suffix) end))},
+        {"Body", rename_block(AlchemJson.get(e, "Body"), bound, suffix)}])
+    end
+  end
+  def rename_block(body: AlchemJson.J, bound: map[string, boolean], suffix: string): AlchemJson.J do
+    if null?(body) do body else
+      AlchemJson.J.list(Enum.map(AlchemJson.items_of(body), fn s ->
+        pattern = rename_pattern(AlchemJson.get(s, "Pattern"), bound, suffix)
+        name = if tx(s, "Kind") == "bind" and not null?(pattern) and tx(pattern, "Kind") == "name" do AlchemJson.get(pattern, "Name") else AlchemJson.get(s, "Name") end
+        arms = Enum.map(its(s, "Arms"), fn arm ->
+          AlchemJson.put_all(arm, [{"Pattern", rename_pattern(AlchemJson.get(arm, "Pattern"), bound, suffix)}, {"Guard", rename_expr(AlchemJson.get(arm, "Guard"), bound, suffix)}, {"Body", rename_block(AlchemJson.get(arm, "Body"), bound, suffix)}])
+        end)
+        AlchemJson.put_all(s, [{"Pattern", pattern}, {"Name", name}, {"Expr", rename_expr(AlchemJson.get(s, "Expr"), bound, suffix)},
+          {"Then", rename_block(AlchemJson.get(s, "Then"), bound, suffix)}, {"Else", rename_block(AlchemJson.get(s, "Else"), bound, suffix)}, {"Arms", again(AlchemJson.get(s, "Arms"), arms)}])
+      end))
+    end
+  end
+
+  # adopt: the template's calls of its own module's functions and macros
+  # written Module.name, where another module uses it.
+  def adopt(body: AlchemJson.J, owner: AlchemJson.J, user: AlchemJson.J): AlchemJson.J do
+    if tx(owner, "Module") == tx(user, "Module") do body else
+      local = Map.new(Enum.map(its(owner, "Functions") ++ its(owner, "Macros"), fn f -> {tx(f, "Name"), true} end))
+      adopt_block(body, local, tx(owner, "Module"))
+    end
+  end
+  def adopt_expr(e: AlchemJson.J, local: map[string, boolean], module: string): AlchemJson.J do
+    if null?(e) do e else
+      kind = tx(e, "Kind")
+      own = if (kind == "call" or kind == "funcref") and Map.get(local, tx(e, "Name"), false) do AlchemJson.put(e, "Name", AlchemJson.J.text(module <> "." <> tx(e, "Name"))) else e end
+      AlchemJson.put_all(own, [{"Left", adopt_expr(AlchemJson.get(e, "Left"), local, module)}, {"Right", adopt_expr(AlchemJson.get(e, "Right"), local, module)},
+        {"Args", again(AlchemJson.get(e, "Args"), Enum.map(its(e, "Args"), fn a -> adopt_expr(a, local, module) end))},
+        {"Keys", again(AlchemJson.get(e, "Keys"), Enum.map(its(e, "Keys"), fn a -> adopt_expr(a, local, module) end))},
+        {"Body", adopt_block(AlchemJson.get(e, "Body"), local, module)}])
+    end
+  end
+  def adopt_block(body: AlchemJson.J, local: map[string, boolean], module: string): AlchemJson.J do
+    if null?(body) do body else
+      AlchemJson.J.list(Enum.map(AlchemJson.items_of(body), fn s ->
+        arms = Enum.map(its(s, "Arms"), fn arm -> AlchemJson.put_all(arm, [{"Guard", adopt_expr(AlchemJson.get(arm, "Guard"), local, module)}, {"Body", adopt_block(AlchemJson.get(arm, "Body"), local, module)}]) end)
+        AlchemJson.put_all(s, [{"Expr", adopt_expr(AlchemJson.get(s, "Expr"), local, module)}, {"Then", adopt_block(AlchemJson.get(s, "Then"), local, module)},
+          {"Else", adopt_block(AlchemJson.get(s, "Else"), local, module)}, {"Arms", again(AlchemJson.get(s, "Arms"), arms)}])
+      end))
+    end
+  end
+
+  # placeBlock: copied statements and expressions given the place of the
+  # call they replace, where a problem in them is reported.
+  def place_block(body: AlchemJson.J, line: integer, column: integer): AlchemJson.J do
+    if null?(body) do body else
+      AlchemJson.J.list(Enum.map(AlchemJson.items_of(body), fn s ->
+        arms = Enum.map(its(s, "Arms"), fn arm -> AlchemJson.put_all(arm, [{"Guard", place_expr(AlchemJson.get(arm, "Guard"), line, column)}, {"Body", place_block(AlchemJson.get(arm, "Body"), line, column)}]) end)
+        AlchemJson.put_all(s, [{"Line", AlchemJson.int(line)}, {"Column", AlchemJson.int(column)}, {"Expr", place_expr(AlchemJson.get(s, "Expr"), line, column)},
+          {"Then", place_block(AlchemJson.get(s, "Then"), line, column)}, {"Else", place_block(AlchemJson.get(s, "Else"), line, column)}, {"Arms", again(AlchemJson.get(s, "Arms"), arms)}])
+      end))
+    end
+  end
+  def place_expr(e: AlchemJson.J, line: integer, column: integer): AlchemJson.J do
+    if null?(e) do e else
+      AlchemJson.put_all(e, [{"Line", AlchemJson.int(line)}, {"Column", AlchemJson.int(column)},
+        {"Left", place_expr(AlchemJson.get(e, "Left"), line, column)}, {"Right", place_expr(AlchemJson.get(e, "Right"), line, column)},
+        {"Args", again(AlchemJson.get(e, "Args"), Enum.map(its(e, "Args"), fn a -> place_expr(a, line, column) end))},
+        {"Keys", again(AlchemJson.get(e, "Keys"), Enum.map(its(e, "Keys"), fn a -> place_expr(a, line, column) end))},
+        {"Body", place_block(AlchemJson.get(e, "Body"), line, column)}])
+    end
+  end
+
+  # use: the functions of another module's __using__ template added to a
+  # module, with the options given put where the template unquotes them.
+  def use(modules: map[string, AlchemJson.J], module: AlchemJson.J, u: AlchemJson.J, x: X): tuple[AlchemJson.J, X] do
+    line = number(u, "Line")
+    column = number(u, "Column")
+    name = tx(u, "Module")
+    case Map.get(modules, name) do
+      none -> {module, failed(x, line, column, "use " <> name <> ": no imported module has that name")}
+      some(owner) ->
+        case Enum.reverse(Enum.filter(its(owner, "Macros"), fn m -> tx(m, "Name") == "__using__" end)) do
+          [] -> {module, failed(x, line, column, name <> " has no __using__ macro to use")}
+          [template | _] ->
+            params = Enum.map(its(template, "Params"), fn p -> AlchemJson.text_of(p) end)
+            arguments = Map.new(Enum.zip(Enum.map(its(u, "Names"), fn n -> AlchemJson.text_of(n) end), its(u, "Values")))
+            missing = Enum.filter(params, fn p -> Map.get(arguments, p) == none end)
+            case missing do
+              [first | _] -> {module, failed(x, line, column, "use " <> name <> " needs the option " <> first <> ":")}
+              [] ->
+                if map_size(arguments) != length(params) do {module, failed(x, line, column, "use " <> name <> " takes the options " <> Enum.join(params, ", "))} else
+                  call = AlchemJson.J.object([{"Kind", AlchemJson.J.text("call")}, {"Name", AlchemJson.J.text("use " <> name)}, {"Line", AlchemJson.int(line)}, {"Column", AlchemJson.int(column)}])
+                  Enum.reduce(its(template, "Definitions"), {module, x}, fn f, {sofar, given} ->
+                    if given.problem != "" do {sofar, given} else
+                      if function?(sofar, tx(f, "Name")) do {sofar, failed(given, line, column, "use " <> name <> " defines " <> tx(f, "Name") <> ", which this module also defines")} else
+                        nothing: list[AlchemJson.J] = []
+                        {body, problem} = fill(adopt(AlchemJson.get(f, "Body"), owner, sofar), arguments, "", nothing, call)
+                        if problem != "" do {sofar, %X{given | problem: problem}} else
+                          added = AlchemJson.put_all(f, [{"Body", body}, {"Source", AlchemJson.J.text("")}])
+                          {AlchemJson.put(sofar, "Functions", AlchemJson.J.list(its(sofar, "Functions") ++ [added])), given}
+                        end
+                      end
+                    end
+                  end)
+                end
+            end
+        end
+    end
+  end
+end

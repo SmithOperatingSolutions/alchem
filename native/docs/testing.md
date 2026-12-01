@@ -189,8 +189,8 @@ as the seed:
   each in a directory of its own that is also its `TMPDIR`; the time of
   day of a Logger line and the length of a test run are not compared. A
   change the pinned compiler refuses is kept, and the native compiler must
-  refuse it with the same message; not in a program with macros, a `use`
-  or a `require`, which the native front end does not follow to its end
+  refuse it with the same message; not in a program with a `require`,
+  which the native front end does not follow to its end
   ([spec/alchem-front-end.md](../spec/alchem-front-end.md)). The gate
   `changed` holds 576 such cases (`harness/changed-cases.json.xz`: 322 of
   them test files, 59 refused), and requires at least 100 test files and

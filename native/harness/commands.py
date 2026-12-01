@@ -195,6 +195,9 @@ REFUSING={'lib.alc':LIBRARY,
     'protocols.alc':entry('    IO.puts("y")\n', ('a.alc', 'b.alc')),
     'deep/lib.alc':'defmodule Deep do\n  def f(n: integer): integer do Other.g(n) end\nend\n',
     'deep.alc':entry('    IO.puts(Integer.to_string(Deep.f(1)))\n', ('deep/lib.alc',)),
+    # An imported file that does not parse: -json gives its diagnostic, not the import's.
+    'unparsed/lib.alc':'defmodule Unparsed do\n  def f( do\nend\n',
+    'unparsed.alc':entry('    IO.puts("x")\n', ('unparsed/lib.alc',)),
     'syntax.alc':entry('    x = [1, 2\n'),
     'gone.alc':entry('    IO.puts("x")\n', ('nothere.alc',)),
     # What the checker finds before any body: AlchemAnalyze.
@@ -202,7 +205,72 @@ REFUSING={'lib.alc':LIBRARY,
     'name.alc':'defmodule Main do\n  def Bad(): integer do 1 end\n  def main() do\n    IO.puts("x")\n  end\nend\n',
     'mainargs.alc':'defmodule Main do\n  def main(x: integer) do\n    IO.puts("x")\n  end\nend\n',
     'testsmain.alc':'defmodule MainTest do\n  test "a" do\n    assert(true)\n  end\n  def main() do\n    IO.puts("x")\n  end\nend\n'}
-REFUSALS=[line for name in ('missing', 'private', 'arity', 'reference', 'fits', 'twomains', 'protocols', 'deep', 'syntax', 'gone', 'void', 'name', 'mainargs', 'testsmain') for line in (['check', name + '.alc'], ['check', '--json', name + '.alc'])]
+REFUSALS=[line for name in ('missing', 'private', 'arity', 'reference', 'fits', 'twomains', 'protocols', 'deep', 'unparsed', 'syntax', 'gone', 'void', 'name', 'mainargs', 'testsmain') for line in (['check', name + '.alc'], ['check', '--json', name + '.alc'])]
+# Programs with macros and uses, which the front end expands as the pinned
+# ExpandMacros does (tools/alchem-macros.alc): each problem it finds, and one
+# inside a template, reported where the macro is called.
+MACRO_LIBRARY = '''defmodule Shapes do
+  defmacro square(value) do
+    quote do
+      unquote(value) * scale()
+    end
+  end
+
+  defmacro report(value) do
+    quote do
+      shown = unquote(value)
+      IO.puts(shown)
+    end
+  end
+
+  defmacro guarded(do: body) do
+    quote do
+      if ready() do
+        unquote(body)
+      end
+    end
+  end
+
+  defmacro __using__(greeting) do
+    quote do
+      def greet(): string do
+        unquote(greeting)
+      end
+    end
+  end
+
+  def scale(): integer do 2 end
+  def ready(): boolean do true end
+end
+'''
+
+def macro_main(body, extra=''):
+    return 'defmodule Main do\n  import "shapes.alc"\n' + extra + '  def main() do\n' + body + '  end\nend\n'
+
+def macro_local(body, macros):
+    return 'defmodule Main do\n' + macros + '  def main() do\n' + body + '  end\nend\n'
+
+MACRO_TWICE = '  defmacro twice(v) do\n    quote do\n      unquote(v) + unquote(v)\n    end\n  end\n\n'
+MACRO_FILES = {
+    'shapes.alc': MACRO_LIBRARY,
+    'fine.alc': macro_main('    IO.puts(Integer.to_string(Shapes.square(3)))\n    Shapes.report("x")\n    IO.puts(greet())\n', '  use Shapes, greeting: "hi"\n'),
+    'inside.alc': macro_main('    Shapes.report(3)\n'),
+    'value.alc': macro_main('    IO.puts(Shapes.square("a"))\n'),
+    'arity.alc': macro_main('    IO.puts(Integer.to_string(Shapes.square(1, 2)))\n'),
+    'noblock.alc': macro_main('    Shapes.guarded()\n'),
+    'block.alc': macro_main('    Shapes.square(2) do\n      IO.puts("x")\n    end\n'),
+    'statements.alc': macro_main('    x = Shapes.report("a")\n    IO.puts(x)\n'),
+    'notmacro.alc': macro_main('    Enum.each([1]) do\n      IO.puts("x")\n    end\n'),
+    'option.alc': macro_main('    IO.puts(greet())\n', '  use Shapes, welcome: "hi"\n'),
+    'unknown.alc': macro_main('    IO.puts("x")\n', '  use Missing, greeting: "hi"\n'),
+    'defined.alc': macro_main('    IO.puts(greet())\n', '  use Shapes, greeting: "hi"\n  def greet(): string do "mine" end\n'),
+    'clash.alc': macro_local('    IO.puts(Integer.to_string(twice(1)))\n', MACRO_TWICE + '  def twice(v: integer): integer do v end\n'),
+    'unquoted.alc': macro_local('    IO.puts(Integer.to_string(bad(1)))\n', '  defmacro bad(v) do\n    quote do\n      unquote(w) + 1\n    end\n  end\n\n'),
+    'forever.alc': macro_local('    IO.puts(Integer.to_string(again(1)))\n', '  defmacro again(v) do\n    quote do\n      again(unquote(v))\n    end\n  end\n\n'),
+    'guard.alc': macro_local('    IO.puts(Integer.to_string(f(3)))\n', MACRO_TWICE + '  def f(x: integer): integer when twice(x) > "a" do\n    1\n  end\n\n  def f(x: integer): integer do\n    0\n  end\n\n'),
+    'hygiene.alc': macro_local('    shown = 1\n    report(2)\n    IO.puts(shown)\n', '  defmacro report(v) do\n    quote do\n      shown = unquote(v)\n      IO.puts(Integer.to_string(shown))\n    end\n  end\n\n'),
+}
+MACRO_LINES=[line for name in MACRO_FILES if name != 'shapes.alc' for line in (['check', name], ['check', '--json', name])]
 SCENES=[
     ('alx',{'lib.alc':'defmodule Lib do\n  @doc "Twice a number."\n  def twice(n: integer): integer do n * 2 end\nend\n'},ALX),
     ('reads',{},READS),
@@ -218,6 +286,7 @@ SCENES=[
      [['agent-install','agents'],['agent-install','copilot'],['agent-install','--dir','one','agents'],['agent-install','--dir','two','agents'],['agent-install','--dir','three','agents'],['agent-install','--dir','three','--json','agents']]),
     ('fmt',FORMATTING,FORMAT),
     ('refusals',REFUSING,REFUSALS),
+    ('macros',MACRO_FILES,MACRO_LINES),
     ('docs',{'held/cli-reference.md':'old\n'},
      [['docs','--check'],['docs'],['docs'],['docs','--check'],['docs','--dir','out/ref'],['docs','--dir','./dot/'],['docs','--check','--dir','held'],['docs','--dir','held'],['docs','-check=false','-dir=held'],['docs','x']]),
 ]

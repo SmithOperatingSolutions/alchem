@@ -30,10 +30,9 @@ padded       a function's body started with 600 bindings, each of the one
 A change is made on one line, by the text, with no parser: where it does
 not keep a program a program (a type left out that the value needed, a line
 in the middle of a longer expression), the pinned command refuses it. Such a
-case is kept, but in a program with macros, a use or a require, which the
-native front end does not check (spec/alchem-front-end.md): the native
-command must refuse it too, with the same message at the same line and
-column. Any other case the pinned command does not run
+case is kept, but in a program with a require, which the native front end
+does not follow to its end (spec/alchem-front-end.md): the native command
+must refuse it too, with the same message at the same line and column. Any other case the pinned command does not run
 to status 0 is dropped. PINNED is that command (build/dev/alchem-upstream);
 a program is used when PINNED runs it, unchanged, to status 0 with the same
 output twice, and ALCHEM gives that output too.
@@ -303,8 +302,9 @@ def tested(text):
     return 'def main(' not in text and re.search(r'^\s*test "', text, re.M) is not None
 
 
-# A program the native front end does not follow to its end.
-EXPANDED = re.compile(r'^\s*(defmacro|use|require) ', re.M)
+# A program the native front end does not follow to its end: macros and
+# uses it expands (tools/alchem-macros.alc), a require it does not follow.
+EXPANDED = re.compile(r'^\s*require ', re.M)
 
 
 # What a run prints that is not the same twice: the time of day of a
@@ -365,9 +365,9 @@ def cases(pinned, programs, count, seed):
         if made is None or made == text:
             return None
         status, out = ran(pinned, made)
-        # The native front end follows no program with macros to its end
-        # (spec/alchem-front-end.md): there the compiler alone refuses, and
-        # what it refuses is not held to the pinned messages.
+        # The native front end does not follow a program with a require to
+        # its end (spec/alchem-front-end.md): there the compiler alone
+        # refuses, and what it refuses is not held to the pinned messages.
         kept = status == 0 or refused(status, out) and not EXPANDED.search(made)
         return (number, name, made, status, out) if kept else None
     with ThreadPoolExecutor(os.cpu_count() or 4) as pool:

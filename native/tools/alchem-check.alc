@@ -5,6 +5,7 @@ defmodule AlchemCheck do
   import "alchem-lower.alc"
   import "alchem-analyze.alc"
   import "alchem-typing.alc"
+  import "alchem-macros.alc"
   # What the pinned compiler says of a program it refuses, as far as this
   # module follows it (spec/alchem-front-end.md): the program an entry file
   # makes with the files it imports, read as the pinned compiler's
@@ -179,36 +180,61 @@ defmodule AlchemCheck do
     none_read: list[Unit] = []
     nothing_made: option[AlchemJson.J] = none
     case visit(path, %Loaded{names: names, active: nothing, done: nothing, remote: false, order: none_read, overlay: overlay}) do
-      ok(loaded) ->
-        if loaded.remote do {none, nothing_made} else
-          case merged(loaded, path) do
-            some(problem) -> {some(problem), nothing_made}
-            none ->
-              outside = if analyzing do extern_problem(loaded.order) else none end
-              if skipped?(loaded) or outside != none do {outside, nothing_made} else
-                made = assembled(loaded, path)
-                found = if analyzing do
-                  renamed = Enum.map(loaded.order, fn u -> {u, elem(AlchemLower.separate_arities(u.tree), 0)} end)
-                  first = AlchemAnalyze.problem(Enum.map(renamed, fn {u, functions} -> {shown(u.path), u.tree, functions} end), shown(path))
-                  # Then the walk over the bodies (AlchemTyping).
-                  analyzed = if first != "" do first else
-                    case AlchemTyping.problem(made) do
-                      some(message) -> message
-                      none -> ""
-                    end
-                  end
-                  if analyzed != "" do some(plain(analyzed)) else none end
-                else none end
-                {found, some(made)}
-              end
+      ok(read) ->
+        if read.remote do {none, nothing_made} else
+          case expanded(read) do
+            error(problem) -> {some(problem), nothing_made}
+            ok(loaded) -> made_of(loaded, path, analyzing)
           end
         end
       error(problem) -> {some(problem), nothing_made}
     end
   end
 
+  # The modules of the program once ExpandMacros has replaced every call
+  # of a macro and every use (tools/alchem-macros.alc), each with its
+  # constants resolved first as the pinned lowering resolves them; or the
+  # problem it finds, which the pinned loader reports as a syntax
+  # diagnostic of the file of that module. A program without macros and
+  # uses is as it was read.
+  def expanded(loaded: Loaded): result[Loaded, Problem] do
+    if not Enum.any?(loaded.order, fn u -> its(u.tree, "Macros") != [] or its(u.tree, "Uses") != [] end) do ok(loaded) else
+      case AlchemMacros.expand(Enum.map(loaded.order, fn u -> AlchemLower.resolve_constants(u.tree) end)) do
+        error({index, why}) -> error(syntax_problem(kept(hd(Enum.drop(loaded.order, index)).path), why))
+        ok(trees) -> ok(%Loaded{loaded | order: Enum.map(Enum.zip(loaded.order, trees), fn {u, tree} -> %Unit{u | tree: tree} end)})
+      end
+    end
+  end
+
+  def made_of(loaded: Loaded, path: string, analyzing: boolean): tuple[option[Problem], option[AlchemJson.J]] do
+    nothing_made: option[AlchemJson.J] = none
+    case merged(loaded, path) do
+      some(problem) -> {some(problem), nothing_made}
+      none ->
+        outside = if analyzing do extern_problem(loaded.order) else none end
+        if skipped?(loaded) or outside != none do {outside, nothing_made} else
+          made = assembled(loaded, path)
+          found = if analyzing do
+            renamed = Enum.map(loaded.order, fn u -> {u, elem(AlchemLower.separate_arities(u.tree), 0)} end)
+            first = AlchemAnalyze.problem(Enum.map(renamed, fn {u, functions} -> {shown(u.path), u.tree, functions} end), shown(path))
+            # Then the walk over the bodies (AlchemTyping).
+            analyzed = if first != "" do first else
+              case AlchemTyping.problem(made) do
+                some(message) -> message
+                none -> ""
+              end
+            end
+            if analyzed != "" do some(plain(analyzed)) else none end
+          else none end
+          {found, some(made)}
+        end
+      end
+  end
+
+  # A program whose loading is not followed to its end here: one with a
+  # require or a doctest (macros and uses are expanded first, expanded()).
   def skipped?(loaded: Loaded): boolean do
-    Enum.any?(loaded.order, fn u -> its(u.tree, "Macros") != [] or its(u.tree, "Uses") != [] or its(u.tree, "Requires") != [] or its(u.tree, "Doctests") != [] end)
+    Enum.any?(loaded.order, fn u -> its(u.tree, "Requires") != [] or its(u.tree, "Doctests") != [] end)
   end
 
   # --- the program as loadProjectAs gives it to the checker ---------------------------------
