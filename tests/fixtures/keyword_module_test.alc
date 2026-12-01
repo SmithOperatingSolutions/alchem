@@ -90,8 +90,8 @@ defmodule KeywordModuleTest do
       assert(Keyword.put_new_lazy([a: 1], :a, fn -> raise("not run") end) == [a: 1])
     end
 
-    test "update changes the first value under the key, or adds the default at the end" do
-      assert(Keyword.update([a: 1, a: 5], :a, 0, &(&1 + 1)) == [a: 2, a: 5])
+    test "update changes the first value under the key and drops the others, or adds the default at the end" do
+      assert(Keyword.update([a: 1, a: 5], :a, 0, &(&1 + 1)) == [a: 2])
       assert(Keyword.update([a: 1], :b, 0, &(&1 + 1)) == [a: 1, b: 0])
     end
 
@@ -106,16 +106,16 @@ defmodule KeywordModuleTest do
   end
 
   describe "validate" do
-    test "gives the list with the defaults of the allowed keys it lacks" do
-      assert(Keyword.validate([a: 1], [a: 0, b: 2]) == ok([a: 1, b: 2]))
+    test "gives the list after the defaults of the allowed keys it lacks" do
+      assert(Keyword.validate([a: 1], [a: 0, b: 2]) == ok([b: 2, a: 1]))
     end
 
     test "takes the allowed keys as names" do
       assert(Keyword.validate([a: 1], [:a, :b]) == ok([a: 1]))
     end
 
-    test "gives the unknown keys as an error, in order" do
-      assert(Keyword.validate([a: 1, z: 2, y: 3], [a: 0, b: 2]) == error([:z, :y]))
+    test "gives the unknown keys as an error, the last first" do
+      assert(Keyword.validate([a: 1, z: 2, y: 3], [a: 0, b: 2]) == error([:y, :z]))
       assert(Keyword.validate([q: 1], [:a, :b]) == error([:q]))
     end
   end
@@ -161,6 +161,82 @@ defmodule KeywordModuleTest do
       check all list <- Gen.list_of(Gen.tuple(Gen.member_of([:a, :b, :c]), Gen.integer())) do
         assert(Enum.zip(Keyword.keys(list), Keyword.values(list)) == list)
       end
+    end
+  end
+
+  describe "the rest of Elixir's Keyword" do
+    test "new keeps the last pair of each key, where it stands" do
+      empty: list[tuple[atom, integer]] = Keyword.new()
+      assert(empty == [])
+      assert(Keyword.new([{:c, 1}, {:a, 2}, {:c, 3}]) == [a: 2, c: 3])
+      assert(Keyword.new([3, 1], fn x -> {String.to_atom("k" <> Integer.to_string(x)), x} end) == [k3: 3, k1: 1])
+      assert(Keyword.from_keys([:a, :b], 0) == [a: 0, b: 0])
+      assert(Keyword.to_list([a: 1]) == [a: 1])
+    end
+
+    test "delete_first, pop_first and pop_values" do
+      list = [a: 1, b: 2, a: 3]
+      assert(Keyword.delete_first(list, :a) == [b: 2, a: 3])
+      assert(Keyword.pop_first(list, :a) == {some(1), [b: 2, a: 3]})
+      assert(Keyword.pop_first(list, :z, 0) == {0, list})
+      assert(Keyword.pop_values(list, :a) == {[1, 3], [b: 2]})
+      assert(Keyword.pop!(list, :a) == {1, [b: 2]})
+      assert_raise("key :z not found", fn -> Keyword.pop!(list, :z) end)
+    end
+
+    test "equal? ignores the order of the pairs" do
+      assert(Keyword.equal?([a: 1, b: 2], [b: 2, a: 1]))
+      assert(Keyword.equal?([a: 1, a: 2], [a: 2, a: 1]))
+      refute(Keyword.equal?([a: 1, b: 2, a: 3], [a: 1, b: 2]))
+    end
+
+    test "filter, reject and split_with take the pairs" do
+      list = [a: 1, b: 2, a: 3]
+      assert(Keyword.filter(list, fn {_, v} -> v > 1 end) == [b: 2, a: 3])
+      assert(Keyword.reject(list, fn {_, v} -> v > 1 end) == [a: 1])
+      assert(Keyword.split_with(list, fn {_, v} -> v > 1 end) == {[b: 2, a: 3], [a: 1]})
+    end
+
+    test "intersect keeps the first list's keys the second has" do
+      assert(Keyword.intersect([a: 1, b: 2], [b: 3, c: 4]) == [b: 3])
+      assert(Keyword.intersect([a: 1, b: 2], [b: 3, c: 4], fn _, x, y -> x + y end) == [b: 5])
+      assert(Keyword.intersect([a: 1, b: 2, a: 3], [a: 10, a: 20]) == [a: 10, a: 10])
+    end
+
+    test "replace, replace_lazy and update! change the first pair and drop the others" do
+      list = [a: 1, b: 2, a: 3]
+      assert(Keyword.replace(list, :a, 9) == [a: 9, b: 2])
+      assert(Keyword.replace(list, :z, 9) == list)
+      assert(Keyword.replace!(list, :a, 9) == [a: 9, b: 2])
+      assert(Keyword.replace_lazy(list, :a, fn v -> v + 100 end) == [a: 101, b: 2])
+      assert(Keyword.update!(list, :a, fn v -> v * 2 end) == [a: 2, b: 2])
+      assert_raise("key :z not found", fn -> Keyword.replace!(list, :z, 1) end)
+      assert_raise("key :z not found", fn -> Keyword.update!(list, :z, fn v -> v end) end)
+    end
+
+    test "get_and_update gives back a value and sets or removes the key" do
+      list = [a: 1, b: 2, a: 3]
+      assert(Keyword.get_and_update(list, :a, fn v -> {v, some(Keyword.get(list, :a, 0) + 1)} end) == {some(1), [a: 2, b: 2]})
+      assert(Keyword.get_and_update(list, :z, fn v -> {v, some(0)} end) == {none, [z: 0, a: 1, b: 2, a: 3]})
+      gone: option[integer] = none
+      assert(Keyword.get_and_update(list, :a, fn v -> {v, gone} end) == {some(1), [b: 2, a: 3]})
+      assert(Keyword.get_and_update!(list, :a, fn v -> {v, some(v * 5)} end) == {1, [a: 5, b: 2]})
+      assert_raise("key :z not found", fn -> Keyword.get_and_update!(list, :z, fn v -> {v, some(v)} end) end)
+    end
+
+    test "validate! fails on unknown keys, naming them and the allowed keys" do
+      assert(Keyword.validate!([a: 1], [a: 0, b: 2]) == [b: 2, a: 1])
+      assert_raise("unknown keys [:c, :d, :c], the allowed keys are: [:a]", fn -> Keyword.validate!([c: 1, d: 2, c: 3], [:a]) end)
+    end
+
+    test "validate takes each allowed key once" do
+      assert(Keyword.validate([b: 1, b: 5], [:b]) == error([:b]))
+      assert(Keyword.validate([b: 1, b: 5], [:b, :b]) == ok([b: 1, b: 5]))
+      assert(Keyword.validate([y: 5], [x: 1, y: 2, z: 3]) == ok([z: 3, x: 1, y: 5]))
+    end
+
+    test "merge with a function meets each pair once" do
+      assert(Keyword.merge([a: 1, b: 2, a: 3], [a: 7, a: 70], fn _, x, y -> x + y end) == [b: 2, a: 8, a: 73])
     end
   end
 end

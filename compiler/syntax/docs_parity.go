@@ -66,8 +66,46 @@ func init() {
 		"alx> Keyword.put_new_lazy([a: 1], :b, fn -> 2 end)", "[b: 2, a: 1]")
 	doc("Keyword.split", "Separates the pairs with the given keys from the others.",
 		"alx> Keyword.split([x: 1, y: 2, z: 3], [:x, :z])", "{[x: 1, z: 3], [y: 2]}")
-	doc("Keyword.validate", "Checks that a keyword list has only the allowed keys: ok(list), with the defaults of the allowed keys it lacks, or error(the unknown keys). The allowed keys are given as a keyword list of defaults, or as a list of names.",
-		"alx> Keyword.validate([a: 1], [a: 0, b: 2])", "ok([a: 1, b: 2])", "alx> Keyword.validate([c: 1], [:a, :b])", "error([:c])")
+	doc("Keyword.validate", "Checks that a keyword list has only the allowed keys: ok(list), after the defaults of the allowed keys it lacks (the last first), or error(the unknown keys, the last first). The allowed keys are given as a keyword list of defaults, or as a list of names; a key given twice must be allowed twice.",
+		"alx> Keyword.validate([a: 1], [a: 0, b: 2])", "ok([b: 2, a: 1])", "alx> Keyword.validate([c: 1, d: 2], [:a, :b])", "error([:d, :c])")
+	doc("Keyword.validate!", "Keyword.validate that fails on unknown keys, naming them and the allowed keys.",
+		"alx> Keyword.validate!([a: 1], [a: 0, b: 2])", "[b: 2, a: 1]")
+	doc("Keyword.new", "A keyword list: empty, from pairs, or from what the function makes of each element. Of pairs with the same key the last is kept, where it stands.",
+		"alx> Keyword.new([{:c, 1}, {:a, 2}, {:c, 3}])", "[a: 2, c: 3]", "alx> Keyword.new([1, 2], fn x -> {:n, x} end)", "[n: 2]")
+	doc("Keyword.from_keys", "Each key with the same value.",
+		"alx> Keyword.from_keys([:a, :b], 0)", "[a: 0, b: 0]")
+	doc("Keyword.to_list", "The keyword list itself.",
+		"alx> Keyword.to_list([a: 1])", "[a: 1]")
+	doc("Keyword.delete_first", "Removes the first pair with the key only.",
+		"alx> Keyword.delete_first([a: 1, b: 2, a: 3], :a)", "[b: 2, a: 3]")
+	doc("Keyword.equal?", "Reports whether two keyword lists have the same pairs, in any order.",
+		"alx> Keyword.equal?([a: 1, b: 2], [b: 2, a: 1])", "true", "alx> Keyword.equal?([a: 1, a: 3], [a: 1])", "false")
+	doc("Keyword.filter", "Keeps the pairs for which the function is true.",
+		"alx> Keyword.filter([a: 1, b: 2, a: 3], fn {_, v} -> v > 1 end)", "[b: 2, a: 3]")
+	doc("Keyword.reject", "Drops the pairs for which the function is true.",
+		"alx> Keyword.reject([a: 1, b: 2, a: 3], fn {_, v} -> v > 1 end)", "[a: 1]")
+	doc("Keyword.split_with", "The pairs for which the function is true, and the others.",
+		"alx> Keyword.split_with([a: 1, b: 2, a: 3], fn {_, v} -> v > 1 end)", "{[b: 2, a: 3], [a: 1]}")
+	doc("Keyword.intersect", "The pairs of the first list whose key the second has, with the second's value, or what the function makes of the key and both values.",
+		"alx> Keyword.intersect([a: 1, b: 2], [b: 3, c: 4])", "[b: 3]", "alx> Keyword.intersect([a: 1, b: 2], [b: 3, c: 4], fn _key, x, y -> x + y end)", "[b: 5]")
+	doc("Keyword.get_and_update", "Passes the first value under the key, or none, to the function, which returns what to give back and the new value, or none to remove that pair. The new value takes the place of the key's pairs, or goes first.",
+		"alx> Keyword.get_and_update([a: 1, b: 2], :a, fn current -> {current, some(5)} end)", "{some(1), [a: 5, b: 2]}")
+	doc("Keyword.get_and_update!", "Keyword.get_and_update for a key that must be there; the function is given its value.",
+		"alx> Keyword.get_and_update!([a: 1, b: 2], :a, fn v -> {v, some(v * 10)} end)", "{1, [a: 10, b: 2]}")
+	doc("Keyword.pop!", "The first value under the key and the list without the key; fails when it is absent.",
+		"alx> Keyword.pop!([a: 1, b: 2, a: 3], :a)", "{1, [b: 2]}")
+	doc("Keyword.pop_first", "The first value under the key, as an option or with a default, and the list without that pair only.",
+		"alx> Keyword.pop_first([a: 1, b: 2, a: 3], :a)", "{some(1), [b: 2, a: 3]}", "alx> Keyword.pop_first([a: 1], :z, 0)", "{0, [a: 1]}")
+	doc("Keyword.pop_values", "Every value under the key and the list without the key.",
+		"alx> Keyword.pop_values([a: 1, b: 2, a: 3], :a)", "{[1, 3], [b: 2]}")
+	doc("Keyword.replace", "Gives the first pair with the key the value and drops the others with it; a list without the key is unchanged.",
+		"alx> Keyword.replace([a: 1, b: 2, a: 3], :a, 9)", "[a: 9, b: 2]", "alx> Keyword.replace([a: 1], :z, 9)", "[a: 1]")
+	doc("Keyword.replace!", "Keyword.replace that fails when the key is absent.",
+		"alx> Keyword.replace!([a: 1, b: 2], :b, 9)", "[a: 1, b: 9]")
+	doc("Keyword.replace_lazy", "Keyword.replace with what the function makes of the first value; a list without the key is unchanged.",
+		"alx> Keyword.replace_lazy([a: 1, b: 2, a: 3], :a, fn v -> v + 100 end)", "[a: 101, b: 2]")
+	doc("Keyword.update!", "Applies the function to the first value under the key, dropping the other pairs with it; fails when the key is absent.",
+		"alx> Keyword.update!([a: 1, b: 2, a: 3], :a, fn v -> v * 2 end)", "[a: 2, b: 2]")
 	doc("List.myers_difference", "The edits that turn one list into another, as runs of {:eq | :del | :ins, elements}.",
 		"alx> List.myers_difference([1, 2, 3, 4], [1, 4, 5])", "[eq: [1], del: [2, 3], eq: [4], ins: [5]]")
 	doc("Map.get_and_update", "Passes the value under a key, or none, to the function, which returns what to give back and the new value, or none to remove the key; the result is that and the updated map.",

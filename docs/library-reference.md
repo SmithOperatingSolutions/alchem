@@ -3095,6 +3095,19 @@ alx> Keyword.delete([x: 1, y: 2, x: 3], :x)
 [y: 2]
 ```
 
+### Keyword.delete_first
+
+```
+Keyword.delete_first(list[tuple[atom,v]], atom) -> list[tuple[atom,v]]
+```
+
+Removes the first pair with the key only.
+
+```elixir
+alx> Keyword.delete_first([a: 1, b: 2, a: 3], :a)
+[b: 2, a: 3]
+```
+
 ### Keyword.drop
 
 ```
@@ -3106,6 +3119,23 @@ Removes the pairs whose key is in the list.
 ```elixir
 alx> Keyword.drop([x: 1, y: 2, z: 3], [:x, :z])
 [y: 2]
+```
+
+### Keyword.equal?
+
+```
+Keyword.equal?(list[tuple[atom,v]], list[tuple[atom,v]]) -> boolean
+```
+
+Reports whether two keyword lists have the same pairs, in any order.
+
+Requires: v supports equality.
+
+```elixir
+alx> Keyword.equal?([a: 1, b: 2], [b: 2, a: 1])
+true
+alx> Keyword.equal?([a: 1, a: 3], [a: 1])
+false
 ```
 
 ### Keyword.fetch
@@ -3134,6 +3164,32 @@ alx> Keyword.fetch!([a: 1], :a)
 1
 ```
 
+### Keyword.filter
+
+```
+Keyword.filter(list[tuple[atom,v]], fn[tuple[atom,v],boolean]) -> list[tuple[atom,v]]
+```
+
+Keeps the pairs for which the function is true.
+
+```elixir
+alx> Keyword.filter([a: 1, b: 2, a: 3], fn {_, v} -> v > 1 end)
+[b: 2, a: 3]
+```
+
+### Keyword.from_keys
+
+```
+Keyword.from_keys(list[atom], v) -> list[tuple[atom,v]]
+```
+
+Each key with the same value.
+
+```elixir
+alx> Keyword.from_keys([:a, :b], 0)
+[a: 0, b: 0]
+```
+
 ### Keyword.get
 
 ```
@@ -3148,6 +3204,32 @@ alx> Keyword.get([a: 1, b: 2], :b)
 some(2)
 alx> Keyword.get([a: 1], :z, 0)
 0
+```
+
+### Keyword.get_and_update
+
+```
+Keyword.get_and_update(list[tuple[atom,v]], atom, fn[option[v],tuple[r,option[v]]]) -> tuple[r,list[tuple[atom,v]]]
+```
+
+Passes the first value under the key, or none, to the function, which returns what to give back and the new value, or none to remove that pair. The new value takes the place of the key's pairs, or goes first.
+
+```elixir
+alx> Keyword.get_and_update([a: 1, b: 2], :a, fn current -> {current, some(5)} end)
+{some(1), [a: 5, b: 2]}
+```
+
+### Keyword.get_and_update!
+
+```
+Keyword.get_and_update!(list[tuple[atom,v]], atom, fn[v,tuple[r,option[v]]]) -> tuple[r,list[tuple[atom,v]]]
+```
+
+Keyword.get_and_update for a key that must be there; the function is given its value.
+
+```elixir
+alx> Keyword.get_and_update!([a: 1, b: 2], :a, fn v -> {v, some(v * 10)} end)
+{1, [a: 10, b: 2]}
 ```
 
 ### Keyword.get_lazy
@@ -3189,6 +3271,22 @@ alx> Keyword.has_key?([a: 1], :a)
 true
 ```
 
+### Keyword.intersect
+
+```
+Keyword.intersect(list[tuple[atom,v]], list[tuple[atom,v]]) -> list[tuple[atom,v]]
+Keyword.intersect(list[tuple[atom,v]], list[tuple[atom,v]], fn[atom,v,v,v]) -> list[tuple[atom,v]]
+```
+
+The pairs of the first list whose key the second has, with the second's value, or what the function makes of the key and both values.
+
+```elixir
+alx> Keyword.intersect([a: 1, b: 2], [b: 3, c: 4])
+[b: 3]
+alx> Keyword.intersect([a: 1, b: 2], [b: 3, c: 4], fn _key, x, y -> x + y end)
+[b: 5]
+```
+
 ### Keyword.keys
 
 ```
@@ -3209,11 +3307,30 @@ Keyword.merge(list[tuple[atom,v]], list[tuple[atom,v]]) -> list[tuple[atom,v]]
 Keyword.merge(list[tuple[atom,v]], list[tuple[atom,v]], fn[atom,v,v,v]) -> list[tuple[atom,v]]
 ```
 
-The first list without the keys the second has, followed by the second.
+The first list without the keys the second has, followed by the second; with a function, each pair of the second meets the first pair of the first with its key that no earlier pair met, and takes what the function makes of the key and both values.
 
 ```elixir
 alx> Keyword.merge([a: 1, b: 2], [b: 9, c: 3])
 [a: 1, b: 9, c: 3]
+alx> Keyword.merge([a: 1, b: 2], [b: 3], fn _key, x, y -> x + y end)
+[a: 1, b: 5]
+```
+
+### Keyword.new
+
+```
+Keyword.new() -> list[tuple[atom,v]]
+Keyword.new(list[tuple[atom,v]]) -> list[tuple[atom,v]]
+Keyword.new(enum[a], fn[a,tuple[atom,v]]) -> list[tuple[atom,v]]
+```
+
+A keyword list: empty, from pairs, or from what the function makes of each element. Of pairs with the same key the last is kept, where it stands.
+
+```elixir
+alx> Keyword.new([{:c, 1}, {:a, 2}, {:c, 3}])
+[a: 2, c: 3]
+alx> Keyword.new([1, 2], fn x -> {:n, x} end)
+[n: 2]
 ```
 
 ### Keyword.pop
@@ -3229,6 +3346,35 @@ alx> Keyword.pop([a: 1, b: 2], :a)
 {some(1), [b: 2]}
 ```
 
+### Keyword.pop!
+
+```
+Keyword.pop!(list[tuple[atom,v]], atom) -> tuple[v,list[tuple[atom,v]]]
+```
+
+The first value under the key and the list without the key; fails when it is absent.
+
+```elixir
+alx> Keyword.pop!([a: 1, b: 2, a: 3], :a)
+{1, [b: 2]}
+```
+
+### Keyword.pop_first
+
+```
+Keyword.pop_first(list[tuple[atom,v]], atom, v) -> tuple[v,list[tuple[atom,v]]]
+Keyword.pop_first(list[tuple[atom,v]], atom) -> tuple[option[v],list[tuple[atom,v]]]
+```
+
+The first value under the key, as an option or with a default, and the list without that pair only.
+
+```elixir
+alx> Keyword.pop_first([a: 1, b: 2, a: 3], :a)
+{some(1), [b: 2, a: 3]}
+alx> Keyword.pop_first([a: 1], :z, 0)
+{0, [a: 1]}
+```
+
 ### Keyword.pop_lazy
 
 ```
@@ -3240,6 +3386,19 @@ Removes a key and returns its value, or what the function gives when it is missi
 ```elixir
 alx> Keyword.pop_lazy([a: 1, b: 2], :a, fn -> 0 end)
 {1, [b: 2]}
+```
+
+### Keyword.pop_values
+
+```
+Keyword.pop_values(list[tuple[atom,v]], atom) -> tuple[list[v],list[tuple[atom,v]]]
+```
+
+Every value under the key and the list without the key.
+
+```elixir
+alx> Keyword.pop_values([a: 1, b: 2, a: 3], :a)
+{[1, 3], [b: 2]}
 ```
 
 ### Keyword.put
@@ -3283,6 +3442,60 @@ alx> Keyword.put_new_lazy([a: 1], :b, fn -> 2 end)
 [b: 2, a: 1]
 ```
 
+### Keyword.reject
+
+```
+Keyword.reject(list[tuple[atom,v]], fn[tuple[atom,v],boolean]) -> list[tuple[atom,v]]
+```
+
+Drops the pairs for which the function is true.
+
+```elixir
+alx> Keyword.reject([a: 1, b: 2, a: 3], fn {_, v} -> v > 1 end)
+[a: 1]
+```
+
+### Keyword.replace
+
+```
+Keyword.replace(list[tuple[atom,v]], atom, v) -> list[tuple[atom,v]]
+```
+
+Gives the first pair with the key the value and drops the others with it; a list without the key is unchanged.
+
+```elixir
+alx> Keyword.replace([a: 1, b: 2, a: 3], :a, 9)
+[a: 9, b: 2]
+alx> Keyword.replace([a: 1], :z, 9)
+[a: 1]
+```
+
+### Keyword.replace!
+
+```
+Keyword.replace!(list[tuple[atom,v]], atom, v) -> list[tuple[atom,v]]
+```
+
+Keyword.replace that fails when the key is absent.
+
+```elixir
+alx> Keyword.replace!([a: 1, b: 2], :b, 9)
+[a: 1, b: 9]
+```
+
+### Keyword.replace_lazy
+
+```
+Keyword.replace_lazy(list[tuple[atom,v]], atom, fn[v,v]) -> list[tuple[atom,v]]
+```
+
+Keyword.replace with what the function makes of the first value; a list without the key is unchanged.
+
+```elixir
+alx> Keyword.replace_lazy([a: 1, b: 2, a: 3], :a, fn v -> v + 100 end)
+[a: 101, b: 2]
+```
+
 ### Keyword.split
 
 ```
@@ -3296,6 +3509,19 @@ alx> Keyword.split([x: 1, y: 2, z: 3], [:x, :z])
 {[x: 1, z: 3], [y: 2]}
 ```
 
+### Keyword.split_with
+
+```
+Keyword.split_with(list[tuple[atom,v]], fn[tuple[atom,v],boolean]) -> tuple[list[tuple[atom,v]],list[tuple[atom,v]]]
+```
+
+The pairs for which the function is true, and the others.
+
+```elixir
+alx> Keyword.split_with([a: 1, b: 2, a: 3], fn {_, v} -> v > 1 end)
+{[b: 2, a: 3], [a: 1]}
+```
+
 ### Keyword.take
 
 ```
@@ -3307,6 +3533,19 @@ Keeps the pairs whose key is in the list.
 ```elixir
 alx> Keyword.take([x: 1, y: 2, z: 3], [:x, :z])
 [x: 1, z: 3]
+```
+
+### Keyword.to_list
+
+```
+Keyword.to_list(list[tuple[atom,v]]) -> list[tuple[atom,v]]
+```
+
+The keyword list itself.
+
+```elixir
+alx> Keyword.to_list([a: 1])
+[a: 1]
 ```
 
 ### Keyword.to_map
@@ -3328,13 +3567,26 @@ alx> Keyword.to_map([x: 1, y: 2, x: 3])
 Keyword.update(list[tuple[atom,v]], atom, v, fn[v,v]) -> list[tuple[atom,v]]
 ```
 
-Applies the function to the first value under the key, or adds the default at the end when the key is absent.
+Applies the function to the first value under the key, dropping the other pairs with it, or adds the default at the end when the key is absent.
 
 ```elixir
-alx> Keyword.update([a: 1], :a, 0, &(&1 + 1))
-[a: 2]
+alx> Keyword.update([a: 1, b: 2, a: 3], :a, 0, &(&1 + 1))
+[a: 2, b: 2]
 alx> Keyword.update([a: 1], :b, 0, &(&1 + 1))
 [a: 1, b: 0]
+```
+
+### Keyword.update!
+
+```
+Keyword.update!(list[tuple[atom,v]], atom, fn[v,v]) -> list[tuple[atom,v]]
+```
+
+Applies the function to the first value under the key, dropping the other pairs with it; fails when the key is absent.
+
+```elixir
+alx> Keyword.update!([a: 1, b: 2, a: 3], :a, fn v -> v * 2 end)
+[a: 2, b: 2]
 ```
 
 ### Keyword.validate
@@ -3344,13 +3596,27 @@ Keyword.validate(list[tuple[atom,v]], list[atom]) -> result[list[tuple[atom,v]],
 Keyword.validate(list[tuple[atom,v]], list[tuple[atom,v]]) -> result[list[tuple[atom,v]],list[atom]]
 ```
 
-Checks that a keyword list has only the allowed keys: ok(list), with the defaults of the allowed keys it lacks, or error(the unknown keys). The allowed keys are given as a keyword list of defaults, or as a list of names.
+Checks that a keyword list has only the allowed keys: ok(list), after the defaults of the allowed keys it lacks (the last first), or error(the unknown keys, the last first). The allowed keys are given as a keyword list of defaults, or as a list of names; a key given twice must be allowed twice.
 
 ```elixir
 alx> Keyword.validate([a: 1], [a: 0, b: 2])
-ok([a: 1, b: 2])
-alx> Keyword.validate([c: 1], [:a, :b])
-error([:c])
+ok([b: 2, a: 1])
+alx> Keyword.validate([c: 1, d: 2], [:a, :b])
+error([:d, :c])
+```
+
+### Keyword.validate!
+
+```
+Keyword.validate!(list[tuple[atom,v]], list[atom]) -> list[tuple[atom,v]]
+Keyword.validate!(list[tuple[atom,v]], list[tuple[atom,v]]) -> list[tuple[atom,v]]
+```
+
+Keyword.validate that fails on unknown keys, naming them and the allowed keys.
+
+```elixir
+alx> Keyword.validate!([a: 1], [a: 0, b: 2])
+[b: 2, a: 1]
 ```
 
 ### Keyword.values
