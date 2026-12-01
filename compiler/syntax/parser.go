@@ -974,6 +974,9 @@ func (p *parser) primary() (*ast.Expr, error) {
 func (p *parser) atom() (*ast.Expr, error) {
 	t := p.peek()
 	e := &ast.Expr{Line: t.Line, Column: t.Column}
+	if t.Kind == lexer.Operator && t.Text == "<<" {
+		return p.bits(e)
+	}
 	if t.Text == "fn" && t.Kind == lexer.Ident {
 		if p.tokens[p.pos+1].Kind == lexer.LParen {
 			return p.closure()
@@ -2665,6 +2668,7 @@ func lower(p *ast.Program) error {
 	desugarWiths(p)
 	desugarChecks(p)
 	desugarBitwise(p)
+	desugarBits(p)
 	Qualify(p)
 	return nil
 }
@@ -2684,6 +2688,90 @@ func desugarBitwise(p *ast.Program) {
 			args = append(args, e.Right)
 		}
 		*e = ast.Expr{Kind: "call", Name: name, Args: args, Line: e.Line, Column: e.Column}
+	}
+	for i := range p.Functions {
+		walkFunction(&p.Functions[i], rewrite)
+	}
+}
+
+// bits reads <<segment, ...>>, a binary as Elixir writes one: a segment is
+// an integer, of which the binary holds the low eight bits, or a string
+// (a literal, or any string as value::binary). Each segment is in Args and
+// its type, "" or "binary", in Labels.
+func (p *parser) bits(e *ast.Expr) (*ast.Expr, error) {
+	p.pos++
+	e.Kind = "bits"
+	closing := func() bool { return p.peek().Kind == lexer.Operator && p.peek().Text == ">>" }
+	if !closing() {
+		for {
+			value, err := p.expr(0)
+			if err != nil {
+				return nil, err
+			}
+			kind := ""
+			if p.peek().Kind == lexer.Colon {
+				colon := p.peek()
+				p.pos++
+				spec := p.peek()
+				if spec.Kind != lexer.Atom || spec.Text != "binary" {
+					return nil, fmt.Errorf("%d:%d: a segment of <<...>> is an integer, of which it keeps a byte, or a string written value::binary; sizes and other types are not taken", colon.Line, colon.Column)
+				}
+				p.pos++
+				kind = "binary"
+			}
+			e.Args = append(e.Args, value)
+			e.Labels = append(e.Labels, kind)
+			if p.peek().Kind != lexer.Comma {
+				break
+			}
+			p.pos++
+		}
+	}
+	if _, err := p.expect(lexer.Operator, ">>"); err != nil {
+		return nil, err
+	}
+	return e, nil
+}
+
+// desugarBits rewrites <<...>> into what makes the same string: the bytes
+// of integer segments by Binary.from_list (each by its low eight bits, as
+// Elixir keeps them), and the strings joined to them with <>.
+func desugarBits(p *ast.Program) {
+	rewrite := func(e *ast.Expr) {
+		if e.Kind != "bits" {
+			return
+		}
+		at := func(x *ast.Expr) *ast.Expr { x.Line, x.Column = e.Line, e.Column; return x }
+		var parts []*ast.Expr
+		var bytes []*ast.Expr
+		flush := func() {
+			if len(bytes) > 0 {
+				parts = append(parts, at(&ast.Expr{Kind: "call", Name: "Binary.from_list", Args: []*ast.Expr{at(&ast.Expr{Kind: "list", Args: bytes})}}))
+				bytes = nil
+			}
+		}
+		for i, value := range e.Args {
+			if e.Labels[i] == "binary" || value.Kind == "literal" && value.Value.Kind == "string" || value.Kind == "template" {
+				flush()
+				parts = append(parts, value)
+				continue
+			}
+			if value.Kind == "literal" && value.Value.Kind == "integer" {
+				bytes = append(bytes, at(&ast.Expr{Kind: "literal", Value: ast.Literal{Kind: "integer", Integer: value.Value.Integer & 255}}))
+				continue
+			}
+			bytes = append(bytes, at(&ast.Expr{Kind: "call", Name: "Bitwise.band", Args: []*ast.Expr{value, at(&ast.Expr{Kind: "literal", Value: ast.Literal{Kind: "integer", Integer: 255}})}}))
+		}
+		flush()
+		if len(parts) == 0 {
+			*e = *at(&ast.Expr{Kind: "literal", Value: ast.Literal{Kind: "string", Text: ""}})
+			return
+		}
+		joined := parts[0]
+		for _, part := range parts[1:] {
+			joined = at(&ast.Expr{Kind: "binary", Op: "<>", Left: joined, Right: part})
+		}
+		*e = *joined
 	}
 	for i := range p.Functions {
 		walkFunction(&p.Functions[i], rewrite)
