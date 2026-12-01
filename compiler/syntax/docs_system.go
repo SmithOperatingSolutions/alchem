@@ -121,7 +121,7 @@ func init() {
 	legacy("IO.puts", "IO.puts(string)")
 	doc("IO.puts", "Writes a string to standard output, or to the device given first, :stdio or :stderr, followed by a newline. Interpolate other values: IO.puts(\"total: #{n}\").", "alx> IO.puts(\"hello\")", "alx> IO.puts(\"total: #{1 + 2}\")", "alx> IO.puts(:stderr, \"to standard error\")")
 	doc("IO.gets", "Writes a prompt and reads one line from standard input without its line ending; none at end of input.")
-	doc("IO.inspect", "Writes any value to standard output in source form and returns it, so it can sit in a pipeline.", "alx> [1, 2] |> IO.inspect() |> length()", "2")
+	doc("IO.inspect", "Writes any value to standard output in source form and returns it, so it can sit in a pipeline. It takes inspect's limit: and printable_limit:, or label: \"name\", which writes name: before the value.", "alx> [1, 2] |> IO.inspect() |> length()", "2")
 	doc("IO.read_all", "Reads all of standard input.")
 	doc("IO.read_line", "Reads one line from standard input without its line ending; none at end of input.")
 	doc("IO.stream", "A lazy stream of the lines of standard input, each keeping its line ending.")

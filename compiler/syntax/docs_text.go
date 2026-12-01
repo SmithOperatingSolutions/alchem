@@ -7,7 +7,7 @@ func init() {
 	doc("div", "Integer division, truncating toward zero. Fails on division by zero.", "alx> div(7, 2)", "3", "alx> div(-7, 2)", "-3")
 	doc("floor", "Rounds a float down to an integer.", "alx> floor(2.9)", "2")
 	doc("hd", "The first element of a list; fails on an empty list.", "alx> hd([1, 2, 3])", "1")
-	doc("inspect", "Any value as text in source form, for diagnostics.", "alx> inspect([some(1), none])", "\"[some(1), none]\"", "alx> inspect({\"a\", 1.5})", "\"{\\\"a\\\", 1.5}\"")
+	doc("inspect", "Any value as text in source form, for diagnostics. As Elixir's, it writes 200 elements of collections (nested ones count too) before ... stands for the rest, and 4,096 characters of a string before <> ...; inspect(value, [limit: n, printable_limit: n]) sets them, and [limit: :infinity] or [printable_limit: :infinity] lifts them.", "alx> inspect([some(1), none])", "\"[some(1), none]\"", "alx> inspect({\"a\", 1.5})", "\"{\\\"a\\\", 1.5}\"")
 	doc("map_size", "The number of entries in a map.", "alx> map_size(%{\"a\" => 1, \"b\" => 2})", "2")
 	doc("max", "The greater of two integers, floats or strings.", "alx> max(3, 9)", "9")
 	doc("min", "The lesser of two integers, floats or strings.", "alx> min(3, 9)", "3")
