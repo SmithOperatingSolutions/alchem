@@ -392,7 +392,24 @@ def verify(compiler):
         text=f'alchem v9.8.7-test {target}\n';data=json.dumps({'version':'v9.8.7-test','platform':target},indent=2)+'\n'
         assert runs==[[0,text,''],[0,text,''],[0,data,''],[0,data,'']],runs
         scripts(alchem)
+        replaced(alchem)
     print(f'PASS commands: {count} command lines of help, syntax, doc (the library, files, a project and its packages), docs, agent-guide, agent-install, alx, fmt, the refusals of check and the flags of build, run, check and new in {len(known)} scenes as the pinned command line prints them, with the files they write; version for {target}; a refusal named by its function and place; scripts and the programs run keeps')
+
+
+def replaced(alchem):
+    """build puts a new file in place of the output, not the old one written
+    again: macOS keeps an executable's signature check with its file and
+    kills the next run of one changed in place (#233)."""
+    with tempfile.TemporaryDirectory(prefix='alchem-replaced-') as top:
+        (Path(top)/'calc.alc').write_text('defmodule Main do\n  def main() do\n    IO.puts("hi")\n  end\nend\n')
+        made=[]
+        for _ in range(2):
+            run=subprocess.run([str(alchem),'build','-o','calc','calc.alc'],cwd=top,capture_output=True,timeout=300)
+            assert (run.returncode,run.stdout,run.stderr)==(0,b'',b''),run
+            made.append(os.stat(Path(top)/'calc').st_ino)
+        assert made[0]!=made[1],('built over the old file in place',made)
+        assert sorted(os.listdir(top))==['calc','calc.alc'],os.listdir(top)
+        assert subprocess.run([str(Path(top)/'calc')],capture_output=True,timeout=60).stdout==b'hi\n'
 
 
 def scripts(alchem):

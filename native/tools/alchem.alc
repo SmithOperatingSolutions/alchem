@@ -585,13 +585,32 @@ defmodule AlchemCommand do
         if Enum.count(image) == 0 do
           refusal(elem(bundled, 1), rx_as(AlchemCompiler.nc_explain(source)))
         else
-          written = case File.write(out, rx_as(image)) do
-            ok(_) -> File.chmod(out, 448)
-            error(message) -> error(message)
+          # A new file renamed over the output, not the old one written
+          # again: macOS keeps an executable's signature check with its
+          # file, and kills the next run of one changed in place (#233).
+          # Where that cannot be done (a directory that takes no new file,
+          # an output that is a directory), the output is written as it
+          # was, and what fails is said of it.
+          slash = Enum.at(Enum.reverse(String.split(String.replace(out, "\\", "/"), "/")), 0, "")
+          directory = if slash == out do "." else binary_part(out, 0, byte_size(out) - byte_size(slash) - 1) end
+          temporary = joined(if directory == "" do "/" else directory end, ".alchem-build-" <> Integer.to_string(System.monotonic_time(:nanosecond)))
+          renamed = with ok(_) <- File.write(temporary, rx_as(image)),
+                         ok(_) <- File.chmod(temporary, 448),
+                         ok(_) <- File.rename(temporary, out) do
+            true
+          else
+            error(_) -> false
           end
-          case written do
-            ok(_) -> ""
-            error(message) -> message
+          if renamed do "" else
+            File.rm(temporary)
+            written = case File.write(out, rx_as(image)) do
+              ok(_) -> File.chmod(out, 448)
+              error(message) -> error(message)
+            end
+            case written do
+              ok(_) -> ""
+              error(message) -> message
+            end
           end
         end end
       end end
