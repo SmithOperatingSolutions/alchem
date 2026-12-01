@@ -6267,15 +6267,48 @@ func calValid(year, month, day, hour, minute, second, microsecond int64) bool {
 }
 
 func calDateOf(t time.Time) TDate { return TDate{int64(t.Year()), int64(t.Month()), int64(t.Day())} }
+// A microsecond is {value, precision}, as Elixir's: the precision is how
+// many of its six digits are written. One made from a moment has all six;
+// calTimeP and its kin give it another.
+func calUs(value, precision int64) pair[int64, int64] { return pair[int64, int64]{value, precision} }
 func calTimeOf(t time.Time) TTime {
-	return TTime{int64(t.Hour()), int64(t.Minute()), int64(t.Second()), int64(t.Nanosecond() / 1000)}
+	return TTime{int64(t.Hour()), int64(t.Minute()), int64(t.Second()), calUs(int64(t.Nanosecond()/1000), 6)}
 }
 func calNaiveOf(t time.Time) TNaiveDateTime {
-	return TNaiveDateTime{int64(t.Year()), int64(t.Month()), int64(t.Day()), int64(t.Hour()), int64(t.Minute()), int64(t.Second()), int64(t.Nanosecond() / 1000)}
+	return TNaiveDateTime{int64(t.Year()), int64(t.Month()), int64(t.Day()), int64(t.Hour()), int64(t.Minute()), int64(t.Second()), calUs(int64(t.Nanosecond()/1000), 6)}
 }
 func calDateTimeOf(t time.Time) TDateTime {
 	t = t.UTC()
-	return TDateTime{int64(t.Year()), int64(t.Month()), int64(t.Day()), int64(t.Hour()), int64(t.Minute()), int64(t.Second()), int64(t.Nanosecond() / 1000), "Etc/UTC", 0}
+	return TDateTime{int64(t.Year()), int64(t.Month()), int64(t.Day()), int64(t.Hour()), int64(t.Minute()), int64(t.Second()), calUs(int64(t.Nanosecond()/1000), 6), "Etc/UTC", 0}
+}
+func calTimeP(t TTime, precision int64) TTime                 { t.F3.E1 = precision; return t }
+func calNaiveP(n TNaiveDateTime, precision int64) TNaiveDateTime { n.F6.E1 = precision; return n }
+func calDateTimeP(d TDateTime, precision int64) TDateTime     { d.F6.E1 = precision; return d }
+
+// calUnitPrecision is the precision a unit of time has: :millisecond 3,
+// :microsecond 6, any larger unit 0.
+func calUnitPrecision(unit actor.Atom) int64 {
+	switch unit {
+	case "millisecond":
+		return 3
+	case "microsecond":
+		return 6
+	}
+	return 0
+}
+
+// calDigits is the precision ISO 8601 text gives: the digits after its
+// point, up to six.
+func calDigits(text string) int64 {
+	dot := strings.IndexByte(text, '.')
+	if dot < 0 {
+		return 0
+	}
+	n := int64(0)
+	for i := dot + 1; i < len(text) && text[i] >= '0' && text[i] <= '9'; i++ {
+		n++
+	}
+	return min(n, 6)
 }
 
 // calZone finds a time zone by its name in the zone database.
@@ -6308,7 +6341,7 @@ func calIn(t time.Time, name string) (TDateTime, bool) {
 	}
 	t = t.In(zone)
 	_, offset := t.Zone()
-	return TDateTime{int64(t.Year()), int64(t.Month()), int64(t.Day()), int64(t.Hour()), int64(t.Minute()), int64(t.Second()), int64(t.Nanosecond() / 1000), name, int64(offset)}, true
+	return TDateTime{int64(t.Year()), int64(t.Month()), int64(t.Day()), int64(t.Hour()), int64(t.Minute()), int64(t.Second()), calUs(int64(t.Nanosecond()/1000), 6), name, int64(offset)}, true
 }
 
 // calKeepZone expresses a moment in the zone another DateTime is in.
@@ -6321,12 +6354,12 @@ func calKeepZone(t time.Time, like TDateTime) TDateTime {
 
 func calFromDate(d TDate) time.Time { return calMoment(d.F0, d.F1, d.F2, 0, 0, 0, 0) }
 func calFromNaiveTime(n TNaiveDateTime) time.Time {
-	return calMoment(n.F0, n.F1, n.F2, n.F3, n.F4, n.F5, n.F6)
+	return calMoment(n.F0, n.F1, n.F2, n.F3, n.F4, n.F5, n.F6.E0)
 }
 // calFromDateTime is the moment a DateTime names: its wall clock less its
 // offset from UTC.
 func calFromDateTime(d TDateTime) time.Time {
-	return calMoment(d.F0, d.F1, d.F2, d.F3, d.F4, d.F5, d.F6).Add(-time.Duration(d.F8) * time.Second)
+	return calMoment(d.F0, d.F1, d.F2, d.F3, d.F4, d.F5, d.F6.E0).Add(-time.Duration(d.F8) * time.Second)
 }
 
 // calOffset writes an offset from UTC as +HH:MM, with an optional colon.
@@ -6339,11 +6372,21 @@ func calOffset(seconds int64, colon string) string {
 }
 
 // calMicros is a time of day as microseconds since midnight.
-func calMicros(t TTime) int64 { return ((t.F0*60+t.F1)*60+t.F2)*1000000 + t.F3 }
+func calMicros(t TTime) int64 { return ((t.F0*60+t.F1)*60+t.F2)*1000000 + t.F3.E0 }
 
 const calDay = 24 * 60 * 60 * 1000000
 
-func calFraction(microsecond int64) string {
+// calFraction writes a microsecond to its precision: ".5" for {500000, 1},
+// nothing for a precision of 0.
+func calFraction(microsecond pair[int64, int64]) string {
+	if microsecond.E1 <= 0 {
+		return ""
+	}
+	return "." + fmt.Sprintf("%06d", microsecond.E0)[:min(microsecond.E1, 6)]
+}
+
+// calTrimmed writes microseconds without the zeros they end in (a Duration's).
+func calTrimmed(microsecond int64) string {
 	if microsecond == 0 {
 		return ""
 	}
@@ -6430,17 +6473,17 @@ func calDateDiff(a, b TDate) int64 {
 }
 func calTimeAdd(ctx *actor.Context, t TTime, seconds int64, where string) TTime {
 	micros := ((calMicros(t)+(seconds%86400)*1000000)%calDay + calDay) % calDay
-	return TTime{micros / 3600000000, micros / 60000000 % 60, micros / 1000000 % 60, micros % 1000000}
+	return TTime{micros / 3600000000, micros / 60000000 % 60, micros / 1000000 % 60, calUs(micros%1000000, t.F3.E1)}
 }
 func calTimeDiff(a, b TTime) int64 { return (calMicros(a) - calMicros(b)) / 1000000 }
 func calNaiveDateTimeAdd(ctx *actor.Context, n TNaiveDateTime, seconds int64, where string) TNaiveDateTime {
-	return calNaiveOf(calSeconds(ctx, calFromNaiveTime(n), seconds, where))
+	return calNaiveP(calNaiveOf(calSeconds(ctx, calFromNaiveTime(n), seconds, where)), n.F6.E1)
 }
 func calNaiveDateTimeDiff(a, b TNaiveDateTime) int64 {
 	return int64(calFromNaiveTime(a).Sub(calFromNaiveTime(b)) / time.Second)
 }
 func calDateTimeAdd(ctx *actor.Context, d TDateTime, seconds int64, where string) TDateTime {
-	return calKeepZone(calSeconds(ctx, calFromDateTime(d), seconds, where), d)
+	return calDateTimeP(calKeepZone(calSeconds(ctx, calFromDateTime(d), seconds, where), d), d.F6.E1)
 }
 func calDateTimeDiff(a, b TDateTime) int64 {
 	return int64(calFromDateTime(a).Sub(calFromDateTime(b)) / time.Second)
@@ -6492,15 +6535,15 @@ func calMoveMicros(ctx *actor.Context, t time.Time, amount, per int64, where str
 }
 
 func calNaiveDateTimeAddUnit(ctx *actor.Context, n TNaiveDateTime, amount int64, unit actor.Atom, where string) TNaiveDateTime {
-	return calNaiveOf(calMoveMicros(ctx, calFromNaiveTime(n), amount, calUnit(ctx, unit, where), where))
+	return calNaiveP(calNaiveOf(calMoveMicros(ctx, calFromNaiveTime(n), amount, calUnit(ctx, unit, where), where)), max(n.F6.E1, calUnitPrecision(unit)))
 }
 func calDateTimeAddUnit(ctx *actor.Context, d TDateTime, amount int64, unit actor.Atom, where string) TDateTime {
-	return calKeepZone(calMoveMicros(ctx, calFromDateTime(d), amount, calUnit(ctx, unit, where), where), d)
+	return calDateTimeP(calKeepZone(calMoveMicros(ctx, calFromDateTime(d), amount, calUnit(ctx, unit, where), where), d), max(d.F6.E1, calUnitPrecision(unit)))
 }
 func calTimeAddUnit(ctx *actor.Context, t TTime, amount int64, unit actor.Atom, where string) TTime {
 	per := calUnit(ctx, unit, where)
 	micros := ((calMicros(t)+(amount%(calDay/per+1))*per)%calDay + calDay) % calDay
-	return TTime{micros / 3600000000, micros / 60000000 % 60, micros / 1000000 % 60, micros % 1000000}
+	return TTime{micros / 3600000000, micros / 60000000 % 60, micros / 1000000 % 60, calUs(micros%1000000, max(t.F3.E1, calUnitPrecision(unit)))}
 }
 
 func calNaiveDateTimeDiffUnit(ctx *actor.Context, a, b TNaiveDateTime, unit actor.Atom, where string) int64 {
@@ -6528,16 +6571,20 @@ func calTruncation(ctx *actor.Context, micro int64, precision actor.Atom, where 
 	return micro
 }
 
+// Truncating keeps the precision down to the unit's.
+func calTruncated(ctx *actor.Context, micro pair[int64, int64], precision actor.Atom, where string) pair[int64, int64] {
+	return calUs(calTruncation(ctx, micro.E0, precision, where), min(micro.E1, calUnitPrecision(precision)))
+}
 func calTimeTruncate(ctx *actor.Context, t TTime, precision actor.Atom, where string) TTime {
-	t.F3 = calTruncation(ctx, t.F3, precision, where)
+	t.F3 = calTruncated(ctx, t.F3, precision, where)
 	return t
 }
 func calNaiveDateTimeTruncate(ctx *actor.Context, n TNaiveDateTime, precision actor.Atom, where string) TNaiveDateTime {
-	n.F6 = calTruncation(ctx, n.F6, precision, where)
+	n.F6 = calTruncated(ctx, n.F6, precision, where)
 	return n
 }
 func calDateTimeTruncate(ctx *actor.Context, d TDateTime, precision actor.Atom, where string) TDateTime {
-	d.F6 = calTruncation(ctx, d.F6, precision, where)
+	d.F6 = calTruncated(ctx, d.F6, precision, where)
 	return d
 }
 
@@ -6626,23 +6673,27 @@ func calDateNew(year, month, day int64) Tresult[TDate, string] {
 	}
 	return okOf(TDate{year, month, day})
 }
+// An integer microsecond has all six digits, as Elixir's Time.new/4 gives it.
 func calTimeNewMicro(hour, minute, second, microsecond int64) Tresult[TTime, string] {
-	if !calValid(2000, 1, 1, hour, minute, second, microsecond) {
+	return calTimeNewAt(hour, minute, second, calUs(microsecond, 6))
+}
+func calTimeNewAt(hour, minute, second int64, microsecond pair[int64, int64]) Tresult[TTime, string] {
+	if !calValid(2000, 1, 1, hour, minute, second, microsecond.E0) {
 		return errOf[TTime]("invalid time")
 	}
 	return okOf(TTime{hour, minute, second, microsecond})
 }
 func calTimeNew(hour, minute, second int64) Tresult[TTime, string] {
-	return calTimeNewMicro(hour, minute, second, 0)
+	return calTimeNewAt(hour, minute, second, calUs(0, 0))
 }
 func calNaiveNew(year, month, day, hour, minute, second int64) Tresult[TNaiveDateTime, string] {
 	if !calValid(year, month, day, hour, minute, second, 0) {
 		return errOf[TNaiveDateTime]("invalid date or time")
 	}
-	return okOf(TNaiveDateTime{year, month, day, hour, minute, second, 0})
+	return okOf(TNaiveDateTime{year, month, day, hour, minute, second, calUs(0, 0)})
 }
 func calNaiveJoin(d TDate, t TTime) Tresult[TNaiveDateTime, string] {
-	if !calValid(d.F0, d.F1, d.F2, t.F0, t.F1, t.F2, t.F3) {
+	if !calValid(d.F0, d.F1, d.F2, t.F0, t.F1, t.F2, t.F3.E0) {
 		return errOf[TNaiveDateTime]("invalid date or time")
 	}
 	return okOf(TNaiveDateTime{d.F0, d.F1, d.F2, t.F0, t.F1, t.F2, t.F3})
@@ -6699,14 +6750,14 @@ func calTimeParse(text string) Tresult[TTime, string] {
 	if !ok {
 		return errOf[TTime]("invalid time: " + strconv.Quote(text))
 	}
-	return okOf(calTimeOf(moment))
+	return okOf(calTimeP(calTimeOf(moment), calDigits(text)))
 }
 func calNaiveParse(text string) Tresult[TNaiveDateTime, string] {
 	moment, ok := calParse(text, "2006-01-02T15:04:05", "2006-01-02 15:04:05")
 	if !ok {
 		return errOf[TNaiveDateTime]("invalid date and time: " + strconv.Quote(text))
 	}
-	return okOf(calNaiveOf(moment))
+	return okOf(calNaiveP(calNaiveOf(moment), calDigits(text)))
 }
 
 // A DateTime is kept in UTC; the offset the text carried is returned beside it.
@@ -6716,7 +6767,7 @@ func calDateTimeParse(text string) Tresult[pair[TDateTime, int64], string] {
 		return errOf[pair[TDateTime, int64]]("invalid date and time with offset: " + strconv.Quote(text))
 	}
 	_, offset := moment.Zone()
-	return okOf(pair[TDateTime, int64]{calDateTimeOf(moment), int64(offset)})
+	return okOf(pair[TDateTime, int64]{calDateTimeP(calDateTimeOf(moment), calDigits(text)), int64(offset)})
 }
 func calDateParseBang(ctx *actor.Context, text string, where string) TDate {
 	return calOk[TDate](ctx, calDateParse(text), where)
@@ -6753,7 +6804,7 @@ func calToNaive(d TDateTime) TNaiveDateTime {
 func calDateTimeDate(d TDateTime) TDate { return TDate{d.F0, d.F1, d.F2} }
 func calDateTimeTime(d TDateTime) TTime { return TTime{d.F3, d.F4, d.F5, d.F6} }
 func calFromNaive(ctx *actor.Context, n TNaiveDateTime, where string) TDateTime {
-	if !calValid(n.F0, n.F1, n.F2, n.F3, n.F4, n.F5, n.F6) {
+	if !calValid(n.F0, n.F1, n.F2, n.F3, n.F4, n.F5, n.F6.E0) {
 		failAt(ctx, where, "invalid date or time")
 	}
 	return TDateTime{n.F0, n.F1, n.F2, n.F3, n.F4, n.F5, n.F6, "Etc/UTC", 0}
@@ -6763,7 +6814,7 @@ func calFromUnix(seconds int64) Tresult[TDateTime, string] {
 	if seconds < -377705116800 || seconds > 253402300799 {
 		return errOf[TDateTime]("the Unix time is outside years -9999 to 9999")
 	}
-	return okOf(calDateTimeOf(time.Unix(seconds, 0)))
+	return okOf(calDateTimeP(calDateTimeOf(time.Unix(seconds, 0)), 0))
 }
 func calFromUnixBang(ctx *actor.Context, seconds int64, where string) TDateTime {
 	return calOk[TDateTime](ctx, calFromUnix(seconds), where)
@@ -6774,7 +6825,7 @@ func calToUnix(d TDateTime) int64 { return calFromDateTime(d).Unix() }
 // a padding flag (- for none, 0 for zeros, _ for spaces) and a width.
 func calStrftime[A any](ctx *actor.Context, value A, format string, where string) string {
 	var at time.Time
-	hasDate, hasTime, micro, zone := false, false, int64(0), false
+	hasDate, hasTime, micro, zone := false, false, calUs(0, 0), false
 	offset, abbreviation := int64(0), "UTC"
 	switch v := any(value).(type) {
 	case TDate:
@@ -6892,11 +6943,12 @@ func calStrftime[A any](ctx *actor.Context, value A, format string, where string
 			needs(hasTime, "time")
 			number(int64(at.Second()), 2, '0')
 		case 'f':
+			// As many digits as the precision, as Elixir writes them; 0 for none.
 			needs(hasTime, "time")
-			if micro == 0 {
+			if micro.E1 <= 0 {
 				out.WriteByte('0')
 			} else {
-				out.WriteString(strings.TrimRight(fmt.Sprintf("%06d", micro), "0"))
+				out.WriteString(fmt.Sprintf("%06d", micro.E0)[:min(micro.E1, 6)])
 			}
 		case 'p', 'P':
 			needs(hasTime, "time")
@@ -6983,7 +7035,7 @@ func durationIso(d TDuration) string {
 		if total < 0 {
 			sign, total = "-", -total
 		}
-		clock.WriteString(sign + strconv.FormatInt(total/1000000, 10) + calFraction(total%1000000) + "S")
+		clock.WriteString(sign + strconv.FormatInt(total/1000000, 10) + calTrimmed(total%1000000) + "S")
 	}
 	if clock.Len() > 0 {
 		out.WriteString("T" + clock.String())
@@ -7087,11 +7139,19 @@ func calTimeShift(ctx *actor.Context, t TTime, d TDuration, where string) TTime 
 	if d.F0 != 0 || d.F1 != 0 || d.F2 != 0 || d.F3 != 0 {
 		failAt(ctx, where, "a time is shifted by hours, minutes, seconds and microseconds only")
 	}
-	return calTimeOf(calShiftWall(ctx, calMoment(1970, 1, 1, t.F0, t.F1, t.F2, t.F3), d, where))
+	return calTimeP(calTimeOf(calShiftWall(ctx, calMoment(1970, 1, 1, t.F0, t.F1, t.F2, t.F3.E0), d, where)), calShiftedPrecision(t.F3.E1, d))
+}
+
+// A shift by microseconds gives the result all six digits.
+func calShiftedPrecision(precision int64, d TDuration) int64 {
+	if d.F7 != 0 {
+		return 6
+	}
+	return precision
 }
 
 func calNaiveDateTimeShift(ctx *actor.Context, n TNaiveDateTime, d TDuration, where string) TNaiveDateTime {
-	return calNaiveOf(calShiftWall(ctx, calFromNaiveTime(n), d, where))
+	return calNaiveP(calNaiveOf(calShiftWall(ctx, calFromNaiveTime(n), d, where)), calShiftedPrecision(n.F6.E1, d))
 }
 
 // A DateTime is shifted on its own wall clock for the calendar units and by
@@ -7104,7 +7164,7 @@ func calDateTimeShift(ctx *actor.Context, value TDateTime, d TDuration, where st
 	calendar := TDuration{d.F0, d.F1, d.F2, d.F3, 0, 0, 0, 0}
 	clock := TDuration{0, 0, 0, 0, d.F4, d.F5, d.F6, d.F7}
 	wall := calShiftWall(ctx, calFromDateTime(value).In(zone), calendar, where)
-	return calKeepZone(calShiftWall(ctx, wall, clock, where), value)
+	return calDateTimeP(calKeepZone(calShiftWall(ctx, wall, clock, where), value), calShiftedPrecision(value.F6.E1, d))
 }
 
 // ---- URI and Version ----
@@ -8139,7 +8199,7 @@ func calShiftZone(d TDateTime, name string) Tresult[TDateTime, string] {
 	if !ok {
 		return errOf[TDateTime]("unknown time zone " + strconv.Quote(name))
 	}
-	return okOf(moved)
+	return okOf(calDateTimeP(moved, d.F6.E1))
 }
 
 func calShiftZoneBang(ctx *actor.Context, d TDateTime, name string, where string) TDateTime {
@@ -8147,7 +8207,7 @@ func calShiftZoneBang(ctx *actor.Context, d TDateTime, name string, where string
 	if !ok {
 		failAt(ctx, where, "unknown time zone "+strconv.Quote(name))
 	}
-	return moved
+	return calDateTimeP(moved, d.F6.E1)
 }
 
 func calNowIn(name string) Tresult[TDateTime, string] {
@@ -8162,12 +8222,12 @@ func calFromNaiveIn(n TNaiveDateTime, name string) Tresult[TDateTime, string] {
 	if !ok {
 		return errOf[TDateTime]("unknown time zone " + strconv.Quote(name))
 	}
-	if !calValid(n.F0, n.F1, n.F2, n.F3, n.F4, n.F5, n.F6) {
+	if !calValid(n.F0, n.F1, n.F2, n.F3, n.F4, n.F5, n.F6.E0) {
 		return errOf[TDateTime]("invalid date or time")
 	}
-	moment := time.Date(int(n.F0), time.Month(n.F1), int(n.F2), int(n.F3), int(n.F4), int(n.F5), int(n.F6)*1000, zone)
+	moment := time.Date(int(n.F0), time.Month(n.F1), int(n.F2), int(n.F3), int(n.F4), int(n.F5), int(n.F6.E0)*1000, zone)
 	moved, _ := calIn(moment, name)
-	return okOf(moved)
+	return okOf(calDateTimeP(moved, n.F6.E1))
 }
 
 // ---- Atom and Keyword ----

@@ -5515,11 +5515,15 @@ Time.new(integer, integer, integer) -> result[Time,string]
 Time.new(integer, integer, integer, integer) -> result[Time,string]
 ```
 
-Builds a time from hour, minute, second and optionally microsecond, returning an error when out of range.
+Builds a time from hour, minute, second and optionally microsecond, returning an error when out of range. A microsecond given has all six digits of precision, as in Elixir.
 
 ```elixir
 alx> Time.new(13, 4, 5)
 ok(~T[13:04:05])
+alx> Time.new(13, 4, 5, 500)
+ok(~T[13:04:05.000500])
+alx> ~T[13:04:05.25].microsecond
+{250000, 2}
 ```
 
 ### Time.new!
@@ -5593,11 +5597,11 @@ alx> Time.to_string(~T[13:04:05])
 Time.truncate(Time, atom) -> Time
 ```
 
-Drops precision: :second keeps no fraction, :millisecond thousandths.
+Drops precision: :second keeps no fraction, :millisecond thousandths, and the precision goes down with it, as Elixir's.
 
 ```elixir
 alx> Time.truncate(~T[10:00:00.123456], :millisecond)
-~T[10:00:00.123000]
+~T[10:00:00.123]
 ```
 
 ### Time.utc_now

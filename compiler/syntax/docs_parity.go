@@ -119,7 +119,7 @@ func init() {
 		"alx> Date.range(~D[2026-01-30], ~D[2026-02-01]) |> Enum.to_list()", "[~D[2026-01-30], ~D[2026-01-31], ~D[2026-02-01]]",
 		"alx> Date.range(~D[2026-01-01], ~D[2026-01-31], 7) |> Enum.count()", "5")
 	doc("Date.week_of_year", "The ISO 8601 week of the year, from 1 to 53.", "alx> Date.week_of_year(~D[2026-01-01])", "1")
-	doc("Time.truncate", "Drops precision: :second keeps no fraction, :millisecond thousandths.", "alx> Time.truncate(~T[10:00:00.123456], :millisecond)", "~T[10:00:00.123000]")
+	doc("Time.truncate", "Drops precision: :second keeps no fraction, :millisecond thousandths, and the precision goes down with it, as Elixir's.", "alx> Time.truncate(~T[10:00:00.123456], :millisecond)", "~T[10:00:00.123]")
 	doc("NaiveDateTime.truncate", "Drops precision, as Time.truncate does.", "alx> NaiveDateTime.truncate(~N[2026-01-01 10:00:00.5], :second)", "~N[2026-01-01 10:00:00]")
 	doc("DateTime.truncate", "Drops precision, as Time.truncate does.", "alx> DateTime.truncate(~U[2026-01-01T10:00:00.5Z], :second)", "~U[2026-01-01 10:00:00Z]")
 	doc("Duration.new!", "A duration from a keyword list of year:, month:, week:, day:, hour:, minute:, second: and microsecond:.",

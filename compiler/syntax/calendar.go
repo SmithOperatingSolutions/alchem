@@ -8,6 +8,8 @@ import (
 	"github.com/SmithOperatingSolutions/alchem/compiler/ast"
 )
 
+// calendarFields are integer fields; the microsecond of a time, but a
+// Duration's, is {value, precision} as Elixir's (precise).
 func calendarFields(names ...string) []ast.Parameter {
 	out := make([]ast.Parameter, len(names))
 	for i, name := range names {
@@ -15,15 +17,23 @@ func calendarFields(names ...string) []ast.Parameter {
 	}
 	return out
 }
+func precise(fields []ast.Parameter) []ast.Parameter {
+	for i := range fields {
+		if fields[i].Name == "microsecond" {
+			fields[i].Type = "tuple[integer,integer]"
+		}
+	}
+	return fields
+}
 
 // CalendarTypes are the builtin date and time structs. A DateTime is always
 // in UTC; its time_zone and utc_offset fields record that.
 func CalendarTypes() []ast.TypeDecl {
-	dateTime := append(calendarFields("year", "month", "day", "hour", "minute", "second", "microsecond"), ast.Parameter{Name: "time_zone", Type: "string"}, ast.Parameter{Name: "utc_offset", Type: "integer"})
+	dateTime := append(precise(calendarFields("year", "month", "day", "hour", "minute", "second", "microsecond")), ast.Parameter{Name: "time_zone", Type: "string"}, ast.Parameter{Name: "utc_offset", Type: "integer"})
 	return []ast.TypeDecl{
 		{Kind: "struct", Name: "Date", Local: "Date", Fields: calendarFields("year", "month", "day")},
-		{Kind: "struct", Name: "Time", Local: "Time", Fields: calendarFields("hour", "minute", "second", "microsecond")},
-		{Kind: "struct", Name: "NaiveDateTime", Local: "NaiveDateTime", Fields: calendarFields("year", "month", "day", "hour", "minute", "second", "microsecond")},
+		{Kind: "struct", Name: "Time", Local: "Time", Fields: precise(calendarFields("hour", "minute", "second", "microsecond"))},
+		{Kind: "struct", Name: "NaiveDateTime", Local: "NaiveDateTime", Fields: precise(calendarFields("year", "month", "day", "hour", "minute", "second", "microsecond"))},
 		{Kind: "struct", Name: "DateTime", Local: "DateTime", Fields: dateTime},
 		// A parsed address; the parts it lacks are none.
 		{Kind: "struct", Name: "URI", Local: "URI", Fields: []ast.Parameter{
@@ -92,6 +102,20 @@ func ParseClock(kind, text string) (time.Time, int, bool) {
 	return time.Time{}, 0, false
 }
 
+// clockDigits is how many digits of a second's fraction a text writes, up
+// to six.
+func clockDigits(text string) int64 {
+	dot := strings.IndexByte(text, '.')
+	if dot < 0 {
+		return 0
+	}
+	n := int64(0)
+	for i := dot + 1; i < len(text) && text[i] >= '0' && text[i] <= '9'; i++ {
+		n++
+	}
+	return min(n, 6)
+}
+
 func init() {
 	// ~D[2026-01-05], ~T[13:04:05], ~N[2026-01-05 13:04:05] and
 	// ~U[2026-01-05T13:04:05Z] are checked here and become struct literals.
@@ -105,7 +129,9 @@ func init() {
 			return &ast.Expr{Kind: "literal", Value: ast.Literal{Kind: "integer", Integer: int64(n)}, Line: e.Line, Column: e.Column}
 		}
 		date := []*ast.Expr{number(moment.Year()), number(int(moment.Month())), number(moment.Day())}
-		clock := []*ast.Expr{number(moment.Hour()), number(moment.Minute()), number(moment.Second()), number(moment.Nanosecond() / 1000)}
+		// The microsecond and its precision, the digits the text writes.
+		micro := &ast.Expr{Kind: "tuple", Args: []*ast.Expr{number(moment.Nanosecond() / 1000), number(int(clockDigits(e.Value.Text)))}, Line: e.Line, Column: e.Column}
+		clock := []*ast.Expr{number(moment.Hour()), number(moment.Minute()), number(moment.Second()), micro}
 		e.Kind, e.Name, e.Labels, e.TypeArgs, e.Left = "struct", name, nil, nil, nil
 		switch name {
 		case "Date":
