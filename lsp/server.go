@@ -470,7 +470,13 @@ func (s *server) complete(uri string, at position) any {
 				add(f.Name, 3, signature(f))
 			}
 		}
+		// In order of name: a map's order changes from run to run.
+		modules := make([]string, 0, len(p.imported))
 		for module := range p.imported {
+			modules = append(modules, module)
+		}
+		sort.Strings(modules)
+		for _, module := range modules {
 			add(module, 9, "imported module")
 		}
 	}

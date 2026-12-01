@@ -6737,8 +6737,8 @@ Reads a whole file as the bytes it holds, whether or not they are text: an image
 
 ```elixir
 alx> File.write!("doc_read_binary.bin", "a\x00\xff")
-alx> File.read_binary("doc_read_binary.bin") == ok("a\x00\xff")
-true
+alx> File.read_binary("doc_read_binary.bin")
+ok(<<97, 0, 255>>)
 alx> File.read("doc_read_binary.bin")
 error("file is not valid UTF-8")
 ```
@@ -12787,8 +12787,8 @@ alx> ok(server) = HTTP.serve("127.0.0.1:0", fn request ->
 alx> ok(ws) = WebSocket.connect("ws://" <> HTTP.address(server) <> "/echo", 1000)
 alx> WebSocket.send_binary(ws, "\x01\xff")
 ok({})
-alx> WebSocket.recv(ws, 1000) == ok(WebSocket.Event.binary("\x01\xff"))
-true
+alx> WebSocket.recv(ws, 1000)
+ok(WebSocket.Event.binary(<<1, 255>>))
 ```
 
 ### WebSocket.setopts

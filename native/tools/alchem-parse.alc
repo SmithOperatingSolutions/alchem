@@ -738,6 +738,7 @@ end
   def atom(p: P): result[tuple[AlchemJson.J, P], string] do
     t = peek(p)
     e = expr(t.line, t.column)
+    if t.kind == "operator" and t.text == "<<" do bits(adv(p), e, [], []) else
     if t.text == "fn" and t.kind == "identifier" do
       if ahead(p, 1).kind == "(" do closure(p) else lambda(p) end
     else
@@ -776,6 +777,37 @@ end
         end
       end
     end
+    end
+  end
+
+  # <<segment, ...>> as the pinned parser's bits reads it: each segment in
+  # Args and its type, "" or "binary", in Labels.
+  def bits(p: P, e: AlchemJson.J, args: list[AlchemJson.J], kinds: list[string]): result[tuple[AlchemJson.J, P], string] do
+    t = peek(p)
+    if args == [] and t.kind == "operator" and t.text == ">>" do ok({bits_made(e, args, kinds), adv(p)}) else
+      case expr_at(p, 0) do
+        error(why) -> error(why)
+        ok({value, p1}) ->
+          c = peek(p1)
+          spec = ahead(p1, 1)
+          if c.kind != ":" do bits_next(p1, e, args ++ [value], kinds ++ [""]) else
+            if spec.kind != "atom" or spec.text != "binary" do
+              error(problem(c.line, c.column, "a segment of <<...>> is an integer, of which it keeps a byte, or a string written value::binary; sizes and other types are not taken"))
+            else bits_next(adv_n(p1, 2), e, args ++ [value], kinds ++ ["binary"]) end
+          end
+      end
+    end
+  end
+  def bits_next(p: P, e: AlchemJson.J, args: list[AlchemJson.J], kinds: list[string]): result[tuple[AlchemJson.J, P], string] do
+    if peek(p).kind == "," do bits(adv(p), e, args, kinds) else
+      case expect(p, "operator", ">>") do
+        error(why) -> error(why)
+        ok({_, p1}) -> ok({bits_made(e, args, kinds), p1})
+      end
+    end
+  end
+  def bits_made(e: AlchemJson.J, args: list[AlchemJson.J], kinds: list[string]): AlchemJson.J do
+    set(e, [{"Kind", s("bits")}, {"Args", made(args)}, {"Labels", made_strs(kinds)}])
   end
 
   def sigil(p: P, t: AlchemLexer.Token, e: AlchemJson.J): result[tuple[AlchemJson.J, P], string] do

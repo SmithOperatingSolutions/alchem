@@ -325,7 +325,8 @@ defmodule AlchemLower do
     {desugared, ran} = Enum.reduce(Enum.zip(kinds, statements), {merged, false}, fn {kind, visit}, {sofar, before} ->
       if before or Map.get(found, kind, false) do {rewrite_bodies(sofar, visit), true} else {sofar, false} end
     end)
-    qualify(if ran or Map.get(found, "bitwise", false) do desugar_bitwise(desugared) else desugared end)
+    bitwise = if ran or Map.get(found, "bitwise", false) do desugar_bitwise(desugared) else desugared end
+    qualify(if Map.get(found, "bits", false) do desugar_bits(bitwise) else bitwise end)
   end
 
   # What of the kinds the rewrites of lowered look for a module has: the
@@ -343,7 +344,8 @@ defmodule AlchemLower do
   end
   def kinds_expr(e: AlchemJson.J, sofar: map[string, boolean]): map[string, boolean] do
     if AlchemJson.null?(e) do sofar else
-      noted = if tx(e, "Op") in ["&&&", "|||", "^^^", "<<<", ">>>", "~~~"] do Map.put(sofar, "bitwise", true) else sofar end
+      operator = if tx(e, "Op") in ["&&&", "|||", "^^^", "<<<", ">>>", "~~~"] do Map.put(sofar, "bitwise", true) else sofar end
+      noted = if tx(e, "Kind") == "bits" do Map.put(operator, "bits", true) else operator end
       sides = kinds_expr(g(e, "Right"), kinds_expr(g(e, "Left"), noted))
       args = Enum.reduce(its(e, "Args"), sides, fn a, more -> kinds_expr(a, more) end)
       keys = Enum.reduce(its(e, "Keys"), args, fn k, more -> kinds_expr(k, more) end)
@@ -728,6 +730,45 @@ defmodule AlchemLower do
       end
     end
     AlchemJson.put(tree, "Functions", q_map(g(tree, "Functions"), fn f -> each_function(f, rewrite) end))
+  end
+
+  # desugarBits: <<...>> is the string the bytes of its integer segments
+  # make, by Binary.from_list (each by its low eight bits: Bitwise.band of a
+  # value that is no literal), joined to its string segments with <>.
+  def desugar_bits(tree: AlchemJson.J): AlchemJson.J do
+    rewrite = fn(e: AlchemJson.J): AlchemJson.J do
+      if tx(e, "Kind") != "bits" do e else bits_lowered(e) end
+    end
+    AlchemJson.put(tree, "Functions", q_map(g(tree, "Functions"), fn f -> each_function(f, rewrite) end))
+  end
+  def bits_lowered(e: AlchemJson.J): AlchemJson.J do
+    line = at_line(e)
+    column = at_column(e)
+    kinds = Enum.map(its(e, "Labels"), fn v -> AlchemJson.text_of(v) end)
+    nothing: list[AlchemJson.J] = []
+    {parts, bytes} = Enum.reduce(Enum.with_index(its(e, "Args")), {nothing, nothing}, fn {value, k}, {sofar, pending} ->
+      bits_segment(value, Enum.at(kinds, k, ""), sofar, pending, line, column)
+    end)
+    all = bits_flush(parts, bytes, line, column)
+    if all == [] do text_at("", line, column) else
+      Enum.reduce(tl(all), hd(all), fn part, joined -> ex("binary", line, column, [{"Op", AlchemJson.J.text("<>")}, {"Left", joined}, {"Right", part}]) end)
+    end
+  end
+  # A string segment ends the bytes before it; an integer one is a byte.
+  def bits_segment(value: AlchemJson.J, kind: string, sofar: list[AlchemJson.J], pending: list[AlchemJson.J], line: integer, column: integer): tuple[list[AlchemJson.J], list[AlchemJson.J]] do
+    nothing: list[AlchemJson.J] = []
+    literal = tx(value, "Kind") == "literal"
+    string = kind == "binary" or (literal and tx(g(value, "Value"), "Kind") == "string") or tx(value, "Kind") == "template"
+    number = literal and tx(g(value, "Value"), "Kind") == "integer"
+    byte = if number do integer_at(Bitwise.band(AlchemJson.int_of(g(g(value, "Value"), "Integer")), 255), line, column) else
+      ex("call", line, column, [{"Name", AlchemJson.J.text("Bitwise.band")}, {"Args", list_of([value, integer_at(255, line, column)])}])
+    end
+    if string do {bits_flush(sofar, pending, line, column) ++ [value], nothing} else {sofar, pending ++ [byte]} end
+  end
+  def bits_flush(parts: list[AlchemJson.J], bytes: list[AlchemJson.J], line: integer, column: integer): list[AlchemJson.J] do
+    if bytes == [] do parts else
+      parts ++ [ex("call", line, column, [{"Name", AlchemJson.J.text("Binary.from_list")}, {"Args", list_of([ex("list", line, column, [{"Args", list_of(bytes)}])])}])]
+    end
   end
 
   # resolveConstants: each @name replaced by a copy of its value, at the

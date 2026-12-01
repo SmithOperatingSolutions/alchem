@@ -110,11 +110,12 @@ Where the pinned Go compiler and Elixir disagreed, Alchem now follows Elixir (#2
 - `inspect` of a UTC `DateTime` writes a space between the date and the time, `~U[2026-01-06 00:00:01Z]`. The sigil still reads both forms.
 - `Enum.chunk_every` and `Stream.chunk_every` with a step keep the elements behind the last full chunk as a shorter last chunk, `[[5, 6, 7], [6, 7, 8], [7, 8]]`, even when they repeat the overlap of the chunk before.
 - A string takes Elixir's escapes `\a`, `\b`, `\d`, `\f` and `\v`.
+- `<<104, 105>>` builds a string of the bytes written: an integer segment gives its low byte (`<<300, -1>>` is `<<44, 255>>`), and a string segment, a literal or one written `value::binary`, joins as it is. So what `inspect` writes of a string that is not printable reads back as source (#227).
 - `inspect` stops where Elixir's does: 200 elements of collections, one budget for the whole value that nested collections spend too, then `...`; 4,096 characters of a string, then `" <> ...`; a string written as bytes spends the limit by its length. `inspect(value, [limit: n, printable_limit: n])` and `IO.inspect` set them, `:infinity` lifts them, and `IO.inspect(value, [label: "name"])` writes `name: ` before the value (#223).
 
 What is still different, to be done:
 
-- A `<<...>>` binary is not Alchem syntax yet, so what `inspect` writes of such a string does not read back as source.
+- A binary is built but not matched: `<<a, rest::binary>> = text` and binary patterns in `case` arms and parameters are not taken yet, and a segment is an integer or a string, without sizes or other types (`::16`, `::utf8`).
 - `Time`, `NaiveDateTime` and `DateTime` hold microseconds without Elixir's precision, so `Time.truncate(~T[10:00:00.123456], :millisecond)` is `~T[10:00:00.123000]`, not `~T[10:00:00.123]`.
 - The last argument of a call is not yet an unbracketed keyword list: Alchem takes `inspect(x, [limit: 2])`, which Elixir also takes, but not Elixir's `inspect(x, limit: 2)`.
 
