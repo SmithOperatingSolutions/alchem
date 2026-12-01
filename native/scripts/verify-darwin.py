@@ -41,7 +41,9 @@ HERE = ROOT / 'build' / sys.platform
 # port 0 is EADDRNOTAVAIL there), tls (it fakes the year with Linux's
 # tools), core_tools (it builds Linux tools), test_driver (alchem run reaches
 # its standard input through /proc), and modules and gaps, whose programs of
-# megabytes take the compiler for macOS past their time (spec/darwin-arm64.md).
+# megabytes take the compiler for macOS past their time (spec/darwin-arm64.md),
+# and elixir_parity, whose Elixir answers were recorded on Linux (the file
+# examples' errors are Linux's).
 GATES = ['atoms', 'binary', 'boolean_library', 'changed', 'clauses', 'closures', 'commands', 'comprehensions', 'core_modules', 'crypto',
          'described',
          'diskstore', 'front_end', 'equality', 'exceptions', 'facts', 'failures', 'fetch', 'fixtures', 'floats', 'forms', 'gen', 'generics', 'graphemes',

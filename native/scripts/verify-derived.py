@@ -77,6 +77,7 @@ GENERATORS = {
 # What a pinned program said once, held as a gate's expectations: made again
 # by hand when the reference moves, and compared with every build meanwhile.
 RECORDED = {
+    'elixir-cases': 'harness/elixir_parity.py (what Elixir prints for the library reference\'s examples; the Elixir job checks it)',
     'changed-cases': 'harness/changed.py (programs of tests/fixtures and examples, changed at random)',
     'command-cases': 'harness/commands.py',
     'front-end-cases': 'harness/front_end.py',

@@ -102,7 +102,9 @@ Status: **done** (implemented and covered by a fixture), **partial**, **todo**, 
 
 ## Elixir is the reference
 
-Where Alchem and Elixir share an expression, Alchem gives what Elixir gives; where the pinned Go compiler and Elixir disagreed, Alchem now follows Elixir:
+Where Alchem and Elixir share an expression, Alchem gives what Elixir gives. The `elixir_parity` gate (`native/harness/elixir_parity.py`) holds every example of the [library reference](library-reference.md) that Elixir runs to what Elixir prints for it, recorded by `native/scripts/generate-elixir-cases.py`; an example that differs by design names its reason in this document, among the conventions and the deliberate differences below.
+
+Where the pinned Go compiler and Elixir disagreed, Alchem now follows Elixir (#220):
 
 - `inspect` of a string writes it as Elixir does: `\e` for escape, `\d` for delete, `\#{` for the start of an interpolation, `\uXXXX` (upper case) for the invisible characters Elixir names, and every other printable character as it is. A string `String.printable?` refuses (another control character, or bytes that are not UTF-8) is written as its bytes, `<<97, 0, 255>>`.
 - `inspect` of a UTC `DateTime` writes a space between the date and the time, `~U[2026-01-06 00:00:01Z]`. The sigil still reads both forms.
@@ -139,6 +141,10 @@ An earlier version of these notes also listed distribution here. It is built: se
 - `DateTime.to_string` in a zone other than UTC writes the offset, the abbreviation and the zone name, as Elixir does; the zone database is Go's, built into the program.
 - `DateTime.from_naive` in a gap or an overlap of a zone's clock picks one time instead of returning the ambiguity.
 - `OptionParser.parse` returns every value as text, because a map has one value type.
+- A function returns one type: `Process.sleep` gives `0`, and `Task.shutdown` and `Node.disconnect` a boolean, where Elixir gives `:ok`, `nil` or `:ignored`.
+- `JSON.decode` gives a `JSON` value (`JSON.object(...)`, `JSON.null`), which `JSON.decode_as` turns into a type of the program; Elixir gives maps, lists and `nil`.
+- `IO.ANSI.format` gives a string, where Elixir gives chardata (nested lists of strings and tuples).
+- `System.monotonic_time` counts from a start of its own, as Elixir's does; Alchem's is not below zero, while the BEAM's monotonic clock may start below zero.
 - `Task.async_stream` yields the values themselves, not `{:ok, value}`: its tasks are linked to the caller, so a failure ends the caller and every value that arrives is a success.
 - `DynamicSupervisor` has no `extra_arguments`: a child is a function, which captures what it needs.
 - `TCP.Event` and `UDP.Event` messages carry the data but not the socket, which Elixir's `{:tcp, socket, data}` includes: give each socket its own receiving process, or a `Server.mailbox` whose conversion tags it. There is no `binary:` option, since text is always a binary.

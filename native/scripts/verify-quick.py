@@ -110,6 +110,7 @@ GATES={
     'refusals':'verify(compiler)',
     'binary':'verify(compiler)',
     'facts':'verify(compiler)',
+    'elixir_parity':'verify(compiler)',
     'front_end':'verify(compiler)',
     'testing':'verify(compiler)',
     'clauses':'verify(compiler)',
