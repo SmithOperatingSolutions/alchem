@@ -54,18 +54,19 @@ GATES = ['atoms', 'binary', 'boolean_library', 'changed', 'clauses', 'closures',
 
 
 # What each gate took, in seconds, on a runner of macos-15 running three at a
-# time; a gate not named takes about 30. SECONDS['corpus'] is the self-build
-# and the corpus.
-SECONDS = {'front_end': 2169, 'ordering': 1242, 'core_modules': 1185, 'corpus': 840, 'graphemes': 601,
-           'fixtures': 585, 'lists': 581, 'programs': 488, 'type_words': 456, 'boolean_library': 397,
-           'replaced': 320, 'nodes': 298, 'library': 284, 'maps': 278, 'fetch': 270, 'lsp': 263, 'string_case': 198,
-           'testing': 193, 'changed': 150, 'binary': 188, 'processes': 166, 'failures': 159, 'commands': 150, 'refusals': 150,
-           'regex': 136, 'past_limit': 130, 'nil_forms': 129, 'options': 113, 'streams': 108, 'comprehensions': 94, 'json_library': 93,
-           'long_bodies': 90, 'described': 83, 'sets': 76, 'macros': 75, 'floats': 69, 'gen': 68, 'crypto': 64,
-           'speed': 62, 'written': 60, 'clauses': 57, 'sigils': 44, 'protocols': 31, 'exceptions': 27, 'parsing': 25,
-           'operators': 23, 'closures': 20, 'diskstore': 20, 'equality': 19, 'templates': 19, 'patterns': 12,
-           'generics': 11, 'inference': 9, 'pipes': 8, 'literals': 7, 'ranges': 6, 'forms': 4, 'packages': 4,
-           'atoms': 3, 'statements': 3, 'wide': 3, 'inspection': 2, 'facts': 1, 'module_tests': 1, 'traces': 1}
+# time; a gate not named takes about 30. SECONDS['corpus'] is the corpus, which
+# the parts share, and SECONDS['self_build'] the first part's self-build.
+SECONDS = {'corpus': 650, 'self_build': 60, 'fixtures': 588, 'changed': 434, 'core_modules': 407, 'front_end': 403,
+           'past_limit': 248, 'ordering': 213, 'described': 201, 'programs': 197, 'lists': 138, 'nodes': 136,
+           'processes': 103, 'type_words': 96, 'graphemes': 81, 'regex': 64, 'library': 62, 'binary': 62,
+           'commands': 51, 'speed': 45, 'maps': 41, 'fetch': 40, 'gen': 34, 'testing': 32, 'nil_forms': 32,
+           'boolean_library': 29, 'string_case': 24, 'failures': 22, 'long_bodies': 20, 'crypto': 18,
+           'macros': 15, 'streams': 14, 'options': 11, 'sets': 11, 'clauses': 11, 'comprehensions': 10,
+           'written': 10, 'diskstore': 10, 'refusals': 9, 'json_library': 9, 'floats': 9, 'replaced': 6,
+           'sigils': 5, 'operators': 4, 'generics': 4, 'inference': 4, 'protocols': 3, 'exceptions': 3,
+           'closures': 3, 'templates': 3, 'patterns': 3, 'pipes': 3, 'lsp': 2, 'parsing': 2, 'equality': 2,
+           'literals': 2, 'packages': 2, 'ranges': 1, 'forms': 1, 'atoms': 1, 'statements': 1, 'wide': 0,
+           'inspection': 0, 'facts': 0, 'module_tests': 0, 'traces': 0}
 
 
 def shard(names, k, n):
@@ -74,7 +75,10 @@ def shard(names, k, n):
     corpus."""
     missing = [name for name in names if name not in SECONDS]
     assert not missing, f'SECONDS has no time for {missing}: the parts of CI are shared out by it'
-    load = [SECONDS['corpus']] + [0] * (n - 1)
+    # Every part runs a share of the corpus (corpus()), and the first the
+    # self-build as well.
+    load = [SECONDS['corpus'] // n] * n
+    load[0] += SECONDS['self_build']
     parts = [[] for _ in range(n)]
     for name in sorted(names, key=lambda g: (-SECONDS[g], g)):
         i = load.index(min(load))
@@ -97,7 +101,7 @@ def self_build(compiler):
     print(f'PASS self-build: {len(source):,} source bytes -> {len(made.stdout):,} bytes, identical')
 
 
-def corpus(compiler):
+def corpus(compiler, k=1, n=1):
     examples = load(ROOT / 'scripts/upstream-examples.py', 'upstream_examples')
     departures = load(ROOT / 'scripts/elixir_departures.py', 'elixir_departures')
     pinned = examples.reference.command(HERE / 'alchem-upstream')
@@ -131,7 +135,8 @@ def corpus(compiler):
                     time.sleep(0.01)
             return ['ran', r.returncode, r.stdout.decode('utf8', 'replace').replace(tmp, '/tmp'), r.stderr.decode('utf8', 'replace').replace(tmp, '/tmp')]
 
-    cases = [c for c in examples.cases() if '/'.join(c[0].split('/')[:2]) not in examples.DROPPED]
+    # The k-th of n parts runs every n-th example from the k-th.
+    cases = [c for c in examples.cases() if '/'.join(c[0].split('/')[:2]) not in examples.DROPPED][k - 1::n]
     with ThreadPoolExecutor(8) as pool:
         wanted = list(pool.map(lambda c: run([str(pinned), 'run'], c[1], False), cases))
         got = list(pool.map(lambda c: run([str(compiler)], c[1], True), cases))
@@ -148,7 +153,7 @@ def corpus(compiler):
     assert failed == 0, f'{failed} of {counted} examples differ'
     # An example the pinned compiler refuses is not compared: with nothing
     # compared the pinned compiler is at fault.
-    assert counted > 800, f'only {counted} examples run; the pinned compiler says of the first: {wanted[0]}'
+    assert counted > 800 // n, f'only {counted} examples run; the pinned compiler says of the first: {wanted[0]}'
     print(f'PASS corpus: {counted} examples print what the pinned compiler ({examples.reference.version()}) prints (or, where Alchem follows Elixir, Elixir does: scripts/elixir_departures.py), {refused} it refuses standalone')
 
 
@@ -229,8 +234,8 @@ def main():
     names = shard([name for name in names if name not in without], k, n)
     if k == 1:
         self_build(compiler)
-        if not skip:
-            corpus(compiler)
+    if not skip:
+        corpus(compiler, k, n)
     gates(compiler, names, jobs)
 
 
