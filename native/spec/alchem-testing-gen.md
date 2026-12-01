@@ -125,7 +125,14 @@ first's runs end.
   `case left do l -> case T.__as(l, right) do r -> if not (l op r) do
   flunk("assertion failed ... code: ... left: ... right: ...") end end
   end`, and any other `assert(condition)` an `if not (...)` with the
-  code. `__as` gives the right side the left's type, as the comparison
+  code. A statement that is an `assert` in parentheses, `(assert(c))`, is
+  `assert(c)` placed at the `(`, and one that pipes a value into it,
+  `value |> assert()`, is `assert(value)` placed where the value starts,
+  on its line or the lines above (`tm_assert_plan`), as the pinned parser
+  reads both; a statement starts a line or follows `->` or `do`. Where an
+  operator that binds less than `|>` stands before the pipe (`a == b |>
+  assert()`), or the pipe is inside an argument, the `assert` is a value,
+  which the pinned compiler refuses (#214). `__as` gives the right side the left's type, as the comparison
   does. The text after `code:` is what upstream's `formatExpr` prints of
   the analysed expression: operators spaced, only the parentheses
   precedence needs (and the ones upstream keeps around an `and` inside an

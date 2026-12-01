@@ -1269,8 +1269,10 @@ defmodule NativeTesting do
     hit = tm_hit(source,pos,stop,64)
     kind = Enum.at(hit,4,0)
     at = nc_long(hit,0)
+    plan = if kind == 1 do tm_assert_plan(source,at,stop) else b[] end
+    begin = if Enum.count(plan) == 0 do at else nc_long(plan,0) end
     if kind == 3 do tm_src(from,stop) else if kind == 0 do tm_rewrite(source,held,if at == pos do nc_end(source,at) else at end,stop) else
-      tm_rewritten(source,nc_join(nc_u32(from),nc_u32(at),nc_slice(held,4,5)),stop,if kind == 1 do tm_assert(source,at,stop,Enum.at(held,4,0)) else tm_check(source,at,stop,Enum.at(held,4,0)) end)
+      tm_rewritten(source,nc_join(nc_u32(from),nc_u32(begin),nc_slice(held,4,5)),stop,if kind == 1 do tm_assert(source,plan,Enum.at(held,4,0)) else tm_check(source,at,stop,Enum.at(held,4,0)) end)
     end end
   end
   def tm_rewritten(source: bytes, span: bytes, stop: integer, made: bytes): bytes do
@@ -1280,28 +1282,171 @@ defmodule NativeTesting do
       nc_join(tm_src(nc_long(span,0),at),nc_slice(made,4,Enum.count(made)),tm_rewrite(source,Enum.concat(nc_u32(next),nc_slice(span,8,9)),next,stop))
     end
   end
+  # What the assert at at stands for: where the text it replaces starts,
+  # where its condition starts and ends, and where the text after it
+  # starts; b[] for none. The pinned compiler reads a statement that is an
+  # assert in parentheses, (assert(c)), as assert(c), placed at the "(";
+  # and value |> assert() as assert(value), placed where the value starts
+  # (the value from the start of its line, or of the line its pipe starts
+  # on). An assert inside another expression is no assertion of the test.
+  def tm_assert_plan(source: bytes, at: integer, stop: integer): bytes do
+    open = nc_end(source,at)
+    close = tm_match(source,open,stop)
+    empty = if close < 0 do 0 else if nc_start(source,open+1) == close-1 do 1 else 0 end end
+    if close < 0 do b[] else if empty == 1 do tm_piped_plan(source,at,close) else tm_wrapped_plan(source,at,open,close) end end
+  end
+  # value |> assert(): the value from where it starts to the |>. One that
+  # is no single condition stays as it is, as assert(a, b) does; so does
+  # one where an operator that binds less than |> stands before the |>
+  # (a == b |> assert() pipes b alone, and the assert is a value).
+  def tm_piped_plan(source: bytes, at: integer, close: integer): bytes do
+    pipe = tm_pipe_before(source,at)
+    value = if pipe < 0 do -1 else tm_piped_start(source,pipe) end
+    last = if pipe < 0 do 0 else nz_before(source,pipe-1)+1 end
+    split = if value < 0 do 1 else if tm_find(source,value,last,1,0) < last do 1 else tm_weaker(source,value,last,0) end end
+    if split == 1 do b[] else nc_join(nc_u32(value),nc_u32(value),Enum.concat(nc_u32(last),nc_u32(close))) end
+  end
+  # 1 when an operator that binds less than |> (the pinned precedence: or,
+  # and, the comparisons, in, =~) stands outside brackets from pos to stop.
+  def tm_weaker(source: bytes, pos: integer, stop: integer, depth: integer): integer do
+    start = nc_start(source,pos)
+    if start < 0 do 0 else if start >= stop do 0 else
+      if depth == 0 and tm_weak(source,start) == 1 do 1 else tm_weaker(source,tm_next(source,start),stop,tm_deeper(source,start,depth)) end
+    end end
+  end
+  def tm_weak(source: bytes, start: integer): integer do
+    size = tm_plen(source,start)
+    a = byte_at(source,start)
+    pair = a*256+byte_at(source,start+1)
+    if size == 3 do (if (a-124)*(a-38)*(a-94) == 0 do 1 else 0 end) else
+      if size == 2 do (if pair == 15677 or pair == 8509 or pair == 15421 or pair == 15933 or pair == 15742 do 1 else 0 end) else
+        if (a-60)*(a-62) == 0 do 1 else nc_word(source,start,b[111,114])+nc_word(source,start,b[97,110,100])+nc_word(source,start,b[105,110]) end
+      end
+    end
+  end
+  # assert(c), and a statement that is (assert(c)): from the "(" that
+  # starts the statement to the ")" that ends it.
+  def tm_wrapped_plan(source: bytes, at: integer, open: integer, close: integer): bytes do
+    outer = tm_outer(source,at,close)
+    first = nc_long(outer,0)
+    last = nc_long(outer,4)
+    wrapped = if first == at do 0 else tm_opens_statement(source,first)*tm_closes_statement(source,last) end
+    if tm_find(source,open+1,close-1,1,0) < close-1 do b[] else nc_join(nc_u32(if wrapped == 1 do first else at end),nc_u32(open+1),Enum.concat(nc_u32(close-1),nc_u32(if wrapped == 1 do last else close end))) end
+  end
+  # The last byte before pos that is no blank, space, tab or line break; -1 for none.
+  def tm_back(source: bytes, pos: integer): integer do
+    value = byte_at(source,pos-1)
+    if pos <= 0 do -1 else if (value-32)*(value-9)*(value-10)*(value-13) == 0 do tm_back(source,pos-1) else pos-1 end end
+  end
+  # The first byte from pos that is no space or tab.
+  def tm_ahead(source: bytes, pos: integer): integer do
+    value = byte_at(source,pos)
+    if pos >= Enum.count(source) do pos else if (value-32)*(value-9) == 0 do tm_ahead(source,pos+1) else pos end end
+  end
+  # 1 when the line goes on with nothing after pos but blanks or a comment.
+  def tm_ends_line(source: bytes, pos: integer): integer do
+    next = tm_ahead(source,pos)
+    value = byte_at(source,next)
+    if next >= Enum.count(source) do 1 else if (value-10)*(value-13)*(value-35) == 0 do 1 else 0 end end
+  end
+  # The brackets around a..b: the outermost "(" ... ")" that hold only it.
+  def tm_outer(source: bytes, a: integer, b: integer): bytes do
+    before = tm_back(source,a)
+    after = tm_ahead(source,b)
+    if before < 0 do Enum.concat(nc_u32(a),nc_u32(b)) else
+      if byte_at(source,before)*256+byte_at(source,after) == 10281 do tm_outer(source,before,after+1) else Enum.concat(nc_u32(a),nc_u32(b)) end
+    end
+  end
+  # The |> just before pos, or -1.
+  def tm_pipe_before(source: bytes, pos: integer): integer do
+    last = tm_back(source,pos)
+    if last < 1 do -1 else if byte_at(source,last-1)*256+byte_at(source,last) == 31806 do last-1 else -1 end end
+  end
+  # The first word of the line pos stands on.
+  def tm_line_first(source: bytes, pos: integer): integer do
+    if pos <= 0 do tm_ahead(source,0) else if byte_at(source,pos-1) == 10 do tm_ahead(source,pos) else tm_line_first(source,pos-1) end end
+  end
+  # 1 when a statement starts at pos: at the start of a line, or after
+  # -> or do.
+  def tm_opens_statement(source: bytes, pos: integer): integer do
+    before = tm_back(source,pos)
+    arrow = if before < 1 do 0 else if byte_at(source,before-1)*256+byte_at(source,before) == 11582 do 1 else 0 end end
+    doing = if before < 1 do 0 else if byte_at(source,before-1)*256+byte_at(source,before) != 25711 do 0 else if before < 2 do 1 else if classify_ascii(byte_at(source,before-2)) == 2 do 0 else if classify_ascii(byte_at(source,before-2)) == 3 do 0 else 1 end end end end end
+    if nk_line_start(source,pos) == 1 do 1 else arrow+doing end
+  end
+  # 1 when the statement ends at pos: at the end of its line, or before end.
+  def tm_closes_statement(source: bytes, pos: integer): integer do
+    if tm_ends_line(source,pos) == 1 do 1 else nc_word(source,tm_ahead(source,pos),b[101,110,100]) end
+  end
+  # Where the value piped by the |> at pipe starts: the statement it is the
+  # end of, read from the first line from which no bracket or block closes
+  # that it did not open (a value over several lines, or a pipe whose line
+  # starts with |>); -1 for a |> inside brackets, whose value is an argument.
+  def tm_piped_start(source: bytes, pipe: integer): integer do
+    first = tm_piped_from(source,pipe,tm_line_first(source,pipe),64)
+    if first < 0 do -1 else tm_value_scan(source,first,pipe,0,Enum.concat(nc_u32(first),b[0])) end
+  end
+  def tm_piped_from(source: bytes, pipe: integer, first: integer, budget: integer): integer do
+    piped = if byte_at(source,first)*256+byte_at(source,first+1) == 31806 do 1 else 0 end
+    whole = if first >= pipe do 0 else if piped == 1 do 0 else tm_closed(source,first,pipe,0) end end
+    above = tm_back(source,first)
+    if whole == 1 do first else if budget == 0 do -1 else if above < 0 do -1 else tm_piped_from(source,pipe,tm_line_first(source,above),budget-1) end end end
+  end
+  # 1 when no bracket or block closes from pos to stop that did not open there.
+  def tm_closed(source: bytes, pos: integer, stop: integer, depth: integer): integer do
+    start = nc_start(source,pos)
+    next = if start < 0 do depth else tm_deeper(source,start,depth) end
+    if start < 0 do 1 else if start >= stop do 1 else
+      if next < 0 do 0 else tm_closed(source,tm_next(source,start),stop,next) end
+    end end
+  end
+  # The statements that start from pos to stop, each where it starts and
+  # how deep (5 bytes), those of the brackets and blocks closed since left
+  # out: the last at the depth reached at stop starts the value; -1 for none.
+  def tm_value_scan(source: bytes, pos: integer, stop: integer, depth: integer, starts: bytes): integer do
+    start = nc_start(source,pos)
+    next = if start < 0 do depth else tm_deeper(source,start,depth) end
+    opens = if start < 0 do 0 else if byte_at(source,start)*256+byte_at(source,start+1) == 11582 do 1 else nc_word(source,start,b[100,111]) end end
+    kept = tm_left(starts,next)
+    if start < 0 do tm_last_at(starts,depth) else if start >= stop do tm_last_at(starts,depth) else
+      tm_value_scan(source,tm_next(source,start),stop,next,if opens == 1 do Enum.concat(kept,Enum.concat(nc_u32(nc_start(source,tm_next(source,start))),b[next])) else kept end)
+    end end
+  end
+  # The starts without those deeper than depth at their end.
+  def tm_left(starts: bytes, depth: integer): bytes do
+    size = Enum.count(starts)
+    if size == 0 do starts else if Enum.at(starts,size-1,0) <= depth do starts else tm_left(nc_slice(starts,0,size-5),depth) end end
+  end
+  def tm_last_at(starts: bytes, depth: integer): integer do
+    size = Enum.count(starts)
+    if size == 0 do -1 else if Enum.at(starts,size-1,0) == depth do nc_long(starts,size-5) else -1 end end
+  end
   # assert(left == right) in a test tells what both sides were:
   #   case left do l -> case T.__as(l, right) do r ->
   #     if not (l == r) do flunk("assertion failed ... left: ... right: ...") end end end
-  # and any other assert(condition) fails with its source. Where the
-  # statement ends, then its pieces; b[] for one that stays as it is.
-  def tm_assert(source: bytes, at: integer, stop: integer, macros: integer): bytes do
-    open = nc_end(source,at)
-    close = tm_match(source,open,stop)
-    one = if close < 0 do 0 else if tm_find(source,open+1,close-1,1,0) < close-1 do 0 else 1 end end
-    core = if one == 0 do b[0,0,0,0,0,0,0,0] else tm_core(source,open+1,close-1) end
+  # and any other assert(condition) fails with its source. plan
+  # (tm_assert_plan): where the text replaced starts, which is where the
+  # assertion is placed, the condition, and where the text after it starts.
+  # Where the statement ends, then its pieces; b[] for one that stays as it is.
+  def tm_assert(source: bytes, plan: bytes, macros: integer): bytes do
+    at = nc_long(plan,0)
+    first = nc_long(plan,4)
+    last = nc_long(plan,8)
+    close = if Enum.count(plan) == 0 do -1 else nc_long(plan,12) end
+    one = if close < 0 do 0 else if tm_find(source,first,last,1,0) < last do 0 else 1 end end
+    core = if one == 0 do b[0,0,0,0,0,0,0,0] else tm_core(source,first,last) end
     st = if one == 0 do tm_blank() else tm_scan(source,nc_long(core,0),nc_long(core,4),tm_blank()) end
     p = nc_long(st,3)
     q = nc_long(st,7)
     pair = byte_at(source,p)*256+byte_at(source,p+1)
     compares = if Enum.at(st,2,0) != 3 do 0 else if classify_ascii(byte_at(source,p)) == 2 do 0 else if pair == 15742 do 0 else 1 end end end
-    code = if one == 0 do tm_no() else if macros == 0 do tm_code(source,open+1,close-1) else tm_coded(source,open+1,close-1,8) end end
+    code = if one == 0 do tm_no() else if macros == 0 do tm_code(source,first,last) else tm_coded(source,first,last,8) end end
     line = if tm_bad(code) == 1 do b[] else Enum.concat(b[92,110,32,32,32,32,32,99,111,100,101,58,32,32],code) end
     if one == 0 do b[] else
       if compares == 1 do
         Enum.concat(nc_u32(close),nc_join(nc_join(tm_lit(b[99,97,115,101,32],at),tm_src(nc_long(core,0),p),tm_lit(b[32,100,111,32,108,127,32,45,62,10,99,97,115,101,32,84,127,46,95,95,97,115,40,108,127,44,32],at)),tm_src(q,nc_long(core,4)),tm_lit(nc_join(nc_join(b[41,32,100,111,32,114,127,32,45,62,10,105,102,32,110,111,116,32,40,108,127,32],nc_slice(source,p,q),b[32,114,127,41,32,100,111,32,102,108,117,110,107,40,34,97,115,115,101,114,116,105,111,110,32,102,97,105,108,101,100]),line,b[92,110,32,32,32,32,32,108,101,102,116,58,32,32,34,32,60,62,32,105,110,115,112,101,99,116,40,108,127,41,32,60,62,32,34,92,110,32,32,32,32,32,114,105,103,104,116,58,32,34,32,60,62,32,105,110,115,112,101,99,116,40,114,127,41,41,32,101,110,100,10,101,110,100,10,101,110,100]),at)))
       else
-        Enum.concat(nc_u32(close),nc_join(tm_lit(b[105,102,32,110,111,116,32,40],at),tm_src(open+1,close-1),tm_lit(nc_join(b[41,32,100,111,32,102,108,117,110,107,40,34,97,115,115,101,114,116,105,111,110,32,102,97,105,108,101,100],line,b[34,41,32,101,110,100]),at)))
+        Enum.concat(nc_u32(close),nc_join(tm_lit(b[105,102,32,110,111,116,32,40],at),tm_src(first,last),tm_lit(nc_join(b[41,32,100,111,32,102,108,117,110,107,40,34,97,115,115,101,114,116,105,111,110,32,102,97,105,108,101,100],line,b[34,41,32,101,110,100]),at)))
       end
     end
   end
