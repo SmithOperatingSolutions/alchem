@@ -10,7 +10,7 @@ import tempfile
 from native_memory import floor_arena
 from run import FUNCTION_LIMIT,at_limit
 
-from graphemes import reference
+from graphemes import bounds_of
 from integer_parse import decode
 from string_case import convert
 
@@ -69,11 +69,10 @@ def verify(compiler):
     rng=random.Random(5151)
     all_cases=cases(rng)
     with tempfile.TemporaryDirectory(prefix='alchem-string-graphemes-') as d:
-        root=Path(d);oracle,_=reference(root)
+        root=Path(d)
         texts=sorted({data for _,data,_,_ in all_cases})
-        result=subprocess.run([str(oracle)],input=b'\n'.join(data.hex().encode() for data in texts)+b'\n',capture_output=True,timeout=120)
-        assert result.returncode==0,result.stderr
-        bounds=dict(zip(texts,[json.loads(line) for line in result.stdout.splitlines()]))
+        # The pinned runtime's boundaries, as recorded (harness/graphemes.py).
+        bounds=dict(zip(texts,bounds_of(texts)))
         def build(source):
             r=subprocess.run([str(compiler)],input=source.encode(),capture_output=True,env={'PATH':''},timeout=120)
             assert (r.returncode,r.stderr)==(0,b''),(source[:300],r.returncode,r.stderr)

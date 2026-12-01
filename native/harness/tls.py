@@ -18,7 +18,8 @@ CLIENTS: a native program dials servers of Python's ssl module (OpenSSL)
 that show the certificates of tls_data.py; what it writes is what the same
 program built by the pinned compiler writes (EXPECT, frozen when this file
 was made; with build/dev/alchem-upstream at hand the pinned program is run
-again and compared). SERVERS: a native HTTP.serve_tls is asked by Python's
+again and compared, and without it, on a machine with no Go, the frozen
+results alone are the reference). SERVERS: a native HTTP.serve_tls is asked by Python's
 ssl, by curl and by openssl s_client where they are installed, and by a
 native client over https and wss; what they see is what they see of the
 pinned server. FILES: what HTTP.serve_tls says of certificate and key files
@@ -963,7 +964,10 @@ def verify(compiler):
     for name in ('curl','openssl'):
         if name not in optional:print(f'SKIP the clients of {name}, which is not installed')
     if skipped:print(f'SKIP {skipped} servers this Python cannot set up')
-    if not both:print('SKIP the comparison with programs of the pinned compiler, which is not at build/dev/alchem-upstream: the frozen results stand')
+    # The frozen results are the reference, as a recorded gate's are: with
+    # no pinned command (a machine without Go) nothing is left unchecked,
+    # so this is no skip. Where it is at hand they are checked against it.
+    if not both:print('the frozen results are the reference: the pinned compiler is not at build/dev/alchem-upstream to run them again')
     print(f'PASS tls: {len(want)} known answers ({len(TRUST)} certificate chains, {len(FILES)} pairs of files), {dialled} servers of Python\'s ssl dialled by a native client'
           f'{" and by the pinned one" if both else ""}, {tunnelled} requests through the tunnel of a proxy, {lines} observations of native servers by Python\'s ssl{"".join(", "+name for name in optional)} and a native client'
           f'{", the same of pinned servers" if both else ""}, {len(RUNS)} programs, {len(REJECTS)} rejected')

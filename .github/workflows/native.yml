@@ -166,6 +166,68 @@ jobs:
           python3 scripts/verify-quick.py --seed --build-only
           cmp build/dev/A2 build/dev/A2-pinned
 
+  without-go:
+    # The gates need neither Go nor Rust (#152): every quick gate runs on a
+    # runner where neither is on the path and the pinned Go command was
+    # never built, against the answers the pinned compiler gave, recorded.
+    name: Gates without Go or Rust
+    needs: verified
+    if: needs.verified.outputs.run == ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: bash
+        working-directory: native
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: jdx/mise-action@6612f0ef07ed2a736cd1e00a94a065522dd41195 # v5.2.5
+        with:
+          working_directory: native
+          cache: false
+          install_args: python
+      - name: Tools
+        # strace for the fault-injection gates; an ARM64 assembler and QEMU
+        # for the gates that check ARM64 code from x86-64.
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q strace
+          bash scripts/fetch-arm64-tools.sh
+      - name: Memory limits
+        # As the x86-64 job: scripts/limited needs a systemd user manager.
+        run: |
+          sudo loginctl enable-linger "$USER"
+          echo "XDG_RUNTIME_DIR=/run/user/$(id -u)" >> "$GITHUB_ENV"
+          export XDG_RUNTIME_DIR="/run/user/$(id -u)"
+          for _ in $(seq 30); do
+            systemd-run --user --scope --quiet -p MemoryMax=1G true && exit 0
+            sleep 1
+          done
+          echo 'no systemd user manager' >&2
+          exit 1
+      - name: Fixpoint and gates, without Go or Rust
+        env:
+          ALCHEM_VERIFY_MEMORY: 14G
+        run: |
+          # The runner's image has Go and Rust: every directory of the path
+          # that holds go, cargo or rustc is left out. mise's Python is kept
+          # in a directory of its own, whatever directory it stood in.
+          python=$(mise which python3)
+          mkdir -p "$RUNNER_TEMP/python"
+          ln -sf "$python" "$RUNNER_TEMP/python/python3"
+          kept=("$RUNNER_TEMP/python")
+          IFS=: read -ra dirs <<< "$PATH"
+          for d in "${dirs[@]}"; do
+            [[ -x "$d/go" || -x "$d/cargo" || -x "$d/rustc" ]] || kept+=("$d")
+          done
+          PATH=$(IFS=:; echo "${kept[*]}")
+          export PATH
+          for tool in go cargo rustc; do
+            if command -v "$tool"; then echo "$tool is still on the path" >&2; exit 1; fi
+          done
+          test ! -e build/dev/alchem-upstream
+          python3 scripts/verify-quick.py --jobs 4
+
   derived:
     # Every file made from other files is what its generator makes of them
     # (native/scripts/verify-derived.py), with the assemblers and the C
@@ -405,7 +467,7 @@ jobs:
     # Every job passed: the inputs are recorded as verified, by an artifact
     # named for their key, which native-verified.sh looks for.
     name: Record as verified
-    needs: [verified, native, derived, windows-compiler, macos-compiler, macos, windows]
+    needs: [verified, native, without-go, derived, windows-compiler, macos-compiler, macos, windows]
     if: needs.verified.outputs.run == ''
     runs-on: ubuntu-24.04
     timeout-minutes: 5
