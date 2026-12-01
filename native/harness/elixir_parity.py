@@ -15,6 +15,7 @@ from the list, so it only gets shorter). An example Elixir does not run
 (Alchem's own functions and modules, typed forms) is counted, not compared.
 """
 from concurrent.futures import ThreadPoolExecutor
+import errno
 import hashlib
 import json
 import lzma
@@ -22,6 +23,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import time
 
 ROOT = Path(__file__).resolve().parents[1]
 REFERENCE = ROOT.parent / 'docs/library-reference.md'
@@ -161,10 +163,19 @@ def run(command, cwd, stdin=None, timeout=120, path='/usr/bin:/bin'):
     tmp = Path(cwd) / 'tmp'
     tmp.mkdir(exist_ok=True)
     env = {'PATH': path, 'HOME': str(cwd), 'TMPDIR': str(tmp), 'LANG': 'C.UTF-8'}
-    try:
-        r = subprocess.run(command, cwd=cwd, input=stdin, capture_output=True, timeout=timeout, env=env)
-    except subprocess.TimeoutExpired:
-        return ['timeout', '']
+    for attempt in range(50):
+        try:
+            r = subprocess.run(command, cwd=cwd, input=stdin, capture_output=True, timeout=timeout, env=env)
+            break
+        except subprocess.TimeoutExpired:
+            return ['timeout', '']
+        except OSError as error:
+            # Another thread's fork may still hold the program open for
+            # writing until its child execs (ETXTBSY), as in
+            # scripts/verify-darwin.py.
+            if error.errno != errno.ETXTBSY or attempt == 49:
+                raise
+            time.sleep(0.01)
     return [r.returncode, r.stdout.decode('utf-8', 'replace').replace(str(cwd), 'DIR')]
 
 
