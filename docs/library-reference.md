@@ -181,9 +181,11 @@ alx> hd([1, 2, 3])
 
 ```
 inspect(a) -> string
+inspect(a, list[tuple[atom,atom]]) -> string
+inspect(a, list[tuple[atom,integer]]) -> string
 ```
 
-Any value as text in source form, for diagnostics.
+Any value as text in source form, for diagnostics. As Elixir's, it writes 200 elements of collections (nested ones count too) before ... stands for the rest, and 4,096 characters of a string before <> ...; inspect(value, [limit: n, printable_limit: n]) sets them, and [limit: :infinity] or [printable_limit: :infinity] lifts them.
 
 ```elixir
 alx> inspect([some(1), none])
@@ -7159,9 +7161,12 @@ Writes a prompt and reads one line from standard input without its line ending; 
 
 ```
 IO.inspect(a) -> a
+IO.inspect(a, list[tuple[atom,atom]]) -> a
+IO.inspect(a, list[tuple[atom,string]]) -> a
+IO.inspect(a, list[tuple[atom,integer]]) -> a
 ```
 
-Writes any value to standard output in source form and returns it, so it can sit in a pipeline.
+Writes any value to standard output in source form and returns it, so it can sit in a pipeline. It takes inspect's limit: and printable_limit:, or label: "name", which writes name: before the value.
 
 ```elixir
 alx> [1, 2] |> IO.inspect() |> length()

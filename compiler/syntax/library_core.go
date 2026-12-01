@@ -30,6 +30,10 @@ func init() {
 	lib("map_size", "map[k,v] -> integer", "kernelMapSize")
 	lib("byte_size", "string -> integer", "kernelByteSize")
 	lib("inspect", "a -> string", "inspectValue")
+	// Elixir's limit: and printable_limit:, integers or :infinity; a keyword
+	// list holds one type of value.
+	lib("inspect", "a, list[tuple[atom,integer]] -> string", "inspectValueWith")
+	libAlso("inspect", "a, list[tuple[atom,atom]] -> string", "inspectValueEndless")
 	lib("Function.identity", "a -> a", "kernelIdentity")
 
 	lib("List.first", "list[a] -> option[a]", "listFirst")
@@ -331,6 +335,9 @@ func init() {
 	lib("Process.count", "-> integer", "processCount ctx")
 
 	lib("IO.inspect", "a -> a", "ioInspect")
+	lib("IO.inspect", "a, list[tuple[atom,integer]] -> a", "ioInspectWith")
+	libAlso("IO.inspect", "a, list[tuple[atom,atom]] -> a", "ioInspectEndless")
+	libAlso("IO.inspect", "a, list[tuple[atom,string]] -> a", "ioInspectLabeled")
 	lib("IO.warn", "string -> void", "ioWarn")
 	lib("IO.puts", "atom, string -> void", "ioPutsDevice ctx where")
 	libAlso("IO.puts", "file, string -> result[tuple[],string]", "fileHandlePuts ctx")

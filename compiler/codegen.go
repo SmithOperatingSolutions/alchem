@@ -205,7 +205,7 @@ func generateProgram(p ast.Program, options BuildOptions, plan *externPlan) stri
 	// The runtime that writes values is needed by the program's own code,
 	// or by the library sections it uses.
 	library := selectLibrary(generated)
-	inspection := strings.Contains(generated, "inspectValue(") || strings.Contains(generated, "ioInspect(") || strings.Contains(generated, "assertReceive") || strings.Contains(generated, "refuteReceive(") ||
+	inspection := strings.Contains(generated, "inspectValue") || strings.Contains(generated, "ioInspect") || strings.Contains(generated, "assertReceive") || strings.Contains(generated, "refuteReceive(") ||
 		strings.Contains(library, "inspectValue(") || strings.Contains(library, "inspectOf(") || strings.Contains(library, "inspectLess(") || strings.Contains(library, "typeNames[")
 	if !equality && !inspection {
 		return strings.Replace(generated, "/*dynamic*/", "", 1)
@@ -380,28 +380,77 @@ func typeNames(p ast.Program) string {
 // inspectRuntime renders any value as Alchem source would write it.
 const inspectRuntime = `
 type typeName struct{name string;fields []string;record bool}
+// inspectOpts are Elixir's limits: the elements of collections written
+// before ... stands for the rest (limit, spent as the walk goes, nested
+// collections too) and the characters of a string (printable).
+type inspectOpts struct{limit int64;printable int64}
+const inspectEndless=int64(1)<<62
+func inspectDefaults()*inspectOpts{return &inspectOpts{limit:200,printable:4096}}
 func ioInspect[A any](x A)A{fmt.Println(inspectValue(x));return x}
-func inspectValue(x any)string{return inspectOf(reflect.ValueOf(x))}
+func inspectValue(x any)string{return inspectDefaults().of(reflect.ValueOf(x))}
+func inspectOf(v reflect.Value)string{return inspectDefaults().of(v)}
+// The options of inspect/2 and IO.inspect/2, as Elixir's Inspect.Opts takes
+// them: the last of each name counts, others are passed over; below zero is
+// zero, and :infinity is no limit.
+func inspectLimits(options L[pair[actor.Atom,int64]])*inspectOpts{
+	o:=inspectDefaults()
+	for _,option:=range fwd(options){
+		n:=option.E1;if n<0{n=0}
+		switch option.E0{case "limit":o.limit=n;case "printable_limit":o.printable=n}
+	}
+	return o
+}
+func inspectEndlessLimits(options L[pair[actor.Atom,actor.Atom]])*inspectOpts{
+	o:=inspectDefaults()
+	for _,option:=range fwd(options){
+		if option.E1!="infinity"{continue}
+		switch option.E0{case "limit":o.limit=inspectEndless;case "printable_limit":o.printable=inspectEndless}
+	}
+	return o
+}
+func inspectValueWith[A any](x A,options L[pair[actor.Atom,int64]])string{return inspectLimits(options).of(reflect.ValueOf(x))}
+func inspectValueEndless[A any](x A,options L[pair[actor.Atom,actor.Atom]])string{return inspectEndlessLimits(options).of(reflect.ValueOf(x))}
+func ioInspectWith[A any](x A,options L[pair[actor.Atom,int64]])A{fmt.Println(inspectValueWith(x,options));return x}
+func ioInspectEndless[A any](x A,options L[pair[actor.Atom,actor.Atom]])A{fmt.Println(inspectValueEndless(x,options));return x}
+// IO.inspect(value, label: "x") writes x: before the value.
+func ioInspectLabeled[A any](x A,options L[pair[actor.Atom,string]])A{
+	label:=""
+	for _,option:=range fwd(options){if option.E0=="label"{label=option.E1+": "}}
+	fmt.Println(label+inspectValue(x));return x
+}
+// spend takes one element of a collection from the limit: false when none
+// is left, and ... stands for the rest.
+func (o *inspectOpts)spend()bool{if o.limit<=0{return false};o.limit--;return true}
 // shownFields counts the fields of a struct that are part of its value:
 // Markup's last field, P, is bookkeeping.
 func shownFields(v reflect.Value)int{n:=v.NumField();if n>0&&v.Type().Field(n-1).Name=="P"{return n-1};return n}
 // inspectString writes a string as Elixir's inspect does (Inspect for
 // BitString, Code.Identifier.escape): quoted when String.printable? holds,
 // with a letter for the control characters that have one and \uXXXX for the
-// invisible ones; otherwise its bytes, <<97, 1>>.
-func inspectString(s string)string{
+// invisible ones; otherwise its bytes, <<97, 1>>, as many as the limit
+// allows. As Elixir's printable_limit, only the first so many characters are
+// looked at and written: a longer string ends in " <> ... (#{ counts as one).
+func (o *inspectOpts)inspectString(s string)string{
 	letters:=map[rune]byte{7:'a',8:'b',9:'t',10:'n',11:'v',12:'f',13:'r',27:'e',127:'d'}
+	seen:=int64(0)
 	for i,r:=range s{
-		if r==utf8.RuneError{if _,n:=utf8.DecodeRuneInString(s[i:]);n==1{return inspectBytes(s)}}
+		if seen==o.printable{break}
+		seen++
+		if r==utf8.RuneError{if _,n:=utf8.DecodeRuneInString(s[i:]);n==1{return o.inspectBytes(s)}}
 		if r>=0x20&&r<=0x7e||letters[r]!=0||r>=0xa0&&r<=0xd7ff||r>=0xe000&&r<=0xfffd||r>=0x10000{continue}
-		return inspectBytes(s)
+		return o.inspectBytes(s)
 	}
 	var out strings.Builder
 	out.WriteByte('"')
+	left:=o.printable
+	skip:=false
 	for i,r:=range s{
+		if skip{skip=false;continue}
+		if left==0{out.WriteString("\" <> ...");return out.String()}
+		left--
 		switch{
 		case r=='"'||r=='\\':out.WriteByte('\\');out.WriteRune(r)
-		case r=='#'&&strings.HasPrefix(s[i+1:],"{"):out.WriteString("\\#")
+		case r=='#'&&strings.HasPrefix(s[i+1:],"{"):out.WriteString("\\#{");skip=true
 		case letters[r]!=0:out.WriteByte('\\');out.WriteByte(letters[r])
 		case r==0xa0||r==0x34f||r==0x61c||r>=0x2000&&r<=0x200f||r>=0x2028&&r<=0x202e||r>=0x205f&&r<=0x2064||r>=0x2066&&r<=0x2069||r==0xfeff||r>=0xfff9&&r<=0xfffc:fmt.Fprintf(&out,"\\u%04X",r)
 		default:out.WriteRune(r)
@@ -410,16 +459,34 @@ func inspectString(s string)string{
 	out.WriteByte('"')
 	return out.String()
 }
-func inspectBytes(s string)string{parts:=make([]string,len(s));for i:=0;i<len(s);i++{parts[i]=strconv.Itoa(int(s[i]))};return "<<"+strings.Join(parts,", ")+">>"}
-func inspectAll(values []reflect.Value)string{parts:=make([]string,len(values));for i,v:=range values{parts[i]=inspectOf(v)};return strings.Join(parts,", ")}
-func inspectOf(v reflect.Value)string{
+// Bytes spend the limit by their count, as Elixir's bitstrings do.
+func (o *inspectOpts)inspectBytes(s string)string{
+	parts:=make([]string,0,len(s))
+	for i:=0;i<len(s);i++{
+		if int64(i)>=o.limit{parts=append(parts,"...");break}
+		parts=append(parts,strconv.Itoa(int(s[i])))
+	}
+	o.limit-=int64(len(s));if o.limit<0{o.limit=0}
+	return "<<"+strings.Join(parts,", ")+">>"
+}
+// each writes the values n of them give, as many as the limit allows.
+func (o *inspectOpts)each(n int,value func(int)string)string{
+	parts:=make([]string,0,n)
+	for i:=0;i<n;i++{
+		if !o.spend(){parts=append(parts,"...");break}
+		parts=append(parts,value(i))
+	}
+	return strings.Join(parts,", ")
+}
+func (o *inspectOpts)all(values []reflect.Value)string{return o.each(len(values),func(i int)string{return o.of(values[i])})}
+func (o *inspectOpts)of(v reflect.Value)string{
 	if !v.IsValid(){return "nil"}
 	switch v.Kind(){
 	case reflect.Int64:return strconv.FormatInt(v.Int(),10)
 	case reflect.Float64:return floatInspect(v.Float())
-	case reflect.String:if v.Type().Name()=="Atom"{return ":"+v.String()};return inspectString(v.String())
+	case reflect.String:if v.Type().Name()=="Atom"{return ":"+v.String()};return o.inspectString(v.String())
 	case reflect.Bool:return strconv.FormatBool(v.Bool())
-	case reflect.Interface:if v.IsNil(){return "nil"};return inspectOf(v.Elem())
+	case reflect.Interface:if v.IsNil(){return "nil"};return o.of(v.Elem())
 	case reflect.Func:return "#Function<>"
 	case reflect.Pointer:name,_,_:=strings.Cut(v.Type().Elem().Name(),"[");return "#"+name+"<>"
 	case reflect.Struct:
@@ -429,30 +496,24 @@ func inspectOf(v reflect.Value)string{
 		if pairs,ok:=v.Interface().(interface{Pairs()[][2]any});ok{
 			entries:=pairs.Pairs()
 			sort.Slice(entries,func(i,j int)bool{return inspectLess(entries[i][0],entries[j][0])})
-			parts:=make([]string,len(entries))
 			set:=strings.HasSuffix(v.Type().Name(),",struct {}]")
-			for i,entry:=range entries{parts[i]=inspectValue(entry[0]);if !set{parts[i]+=" => "+inspectValue(entry[1])}}
-			if set{return "MapSet.new(["+strings.Join(parts,", ")+"])"}
-			return "%{"+strings.Join(parts,", ")+"}"
+			if set{return "MapSet.new(["+o.each(len(entries),func(i int)string{return o.of(reflect.ValueOf(entries[i][0]))})+"])"}
+			return "%{"+o.each(len(entries),func(i int)string{return o.of(reflect.ValueOf(entries[i][0]))+" => "+o.of(reflect.ValueOf(entries[i][1]))})+"}"
 		}
 		if name=="L"{
 			items:=make([]reflect.Value,fields[0].Len())
 			for i:=range items{items[i]=fields[0].Index(len(items)-1-i)}
 			// A list of {atom, value} pairs is written as a keyword list.
 			if element:=fields[0].Type().Elem();len(items)>0&&element.Kind()==reflect.Struct&&element.Name()==""&&element.NumField()==2&&element.Field(0).Type.Name()=="Atom"{
-				parts:=make([]string,len(items))
-				for i,item:=range items{parts[i]=item.Field(0).String()+": "+inspectOf(item.Field(1))}
-				return "["+strings.Join(parts,", ")+"]"
+				return "["+o.each(len(items),func(i int)string{return items[i].Field(0).String()+": "+o.of(items[i].Field(1))})+"]"
 			}
-			return "["+inspectAll(items)+"]"
+			return "["+o.all(items)+"]"
 		}
 		info,known:=typeNames[name]
-		if !known{return "{"+inspectAll(fields)+"}"}
+		if !known{return "{"+o.all(fields)+"}"}
 		if text,ok:=inspectCalendar(info.name,fields);ok{return text}
-		if !info.record{if len(fields)==0{return info.name};return info.name+"("+inspectAll(fields)+")"}
-		parts:=make([]string,len(fields))
-		for i,field:=range fields{parts[i]=info.fields[i]+": "+inspectOf(field)}
-		return "%"+info.name+"{"+strings.Join(parts,", ")+"}"
+		if !info.record{if len(fields)==0{return info.name};return info.name+"("+o.all(fields)+")"}
+		return "%"+info.name+"{"+o.each(len(fields),func(i int)string{return info.fields[i]+": "+o.of(fields[i])})+"}"
 	}
 	return "#"+v.Type().String()
 }
