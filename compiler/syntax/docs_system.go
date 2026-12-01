@@ -95,8 +95,8 @@ func init() {
 	doc("File.rename", "Renames or moves a file or directory.", "alx> File.write!(\"doc_rename.txt\", \"x\")", "alx> File.rename(\"doc_rename.txt\", \"doc_renamed.txt\")", "ok({})", "alx> File.exists?(\"doc_rename.txt\")", "false")
 	doc("File.rm", "Deletes a file.", "alx> File.write!(\"doc_rm.txt\", \"\")", "alx> File.rm(\"doc_rm.txt\")", "ok({})", "alx> File.exists?(\"doc_rm.txt\")", "false")
 	doc("File.rm!", "Deletes a file; fails when it cannot be deleted.", "alx> File.write!(\"doc_rm_bang.txt\", \"\")", "alx> File.rm!(\"doc_rm_bang.txt\")")
-	doc("File.rm_rf", "Deletes a file or a directory with everything in it; succeeds when the path does not exist.", "alx> File.mkdir_p(\"doc_rm_rf/a\")", "ok({})", "alx> File.rm_rf(\"doc_rm_rf\")", "ok({})")
-	doc("File.rmdir", "Deletes an empty directory.", "alx> File.mkdir(\"doc_rmdir\")", "ok({})", "alx> File.rmdir(\"doc_rmdir\")", "ok({})")
+	doc("File.rm_rf", "Deletes a file or a directory with everything in it, and gives the paths it removed, the path first; none when the path does not exist.", "alx> File.mkdir_p(\"doc_rm_rf/a\")", "ok({})", "alx> File.rm_rf(\"doc_rm_rf\")", "ok([\"doc_rm_rf\", \"doc_rm_rf/a\"])", "alx> File.rm_rf(\"doc_rm_rf\")", "ok([])")
+	doc("File.rmdir", "Deletes an empty directory; a file is not one.", "alx> File.mkdir(\"doc_rmdir\")", "ok({})", "alx> File.rmdir(\"doc_rmdir\")", "ok({})")
 	doc("File.stream!", "A lazy stream of a file's lines, each keeping its line ending; with a size, of chunks of that many bytes. The file is read as the stream is consumed and closed when it ends.",
 		"alx> File.write!(\"doc_stream.txt\", \"one\\ntwo\\nthree\\n\")", "alx> File.stream!(\"doc_stream.txt\") |> Stream.map(&String.trim(&1)) |> Enum.take(2)", "[\"one\", \"two\"]",
 		"alx> File.stream!(\"doc_stream.txt\", 4) |> Enum.take(1)", "[\"one\\n\"]")

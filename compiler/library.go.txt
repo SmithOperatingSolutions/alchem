@@ -11069,6 +11069,158 @@ func fileChmod(path string, mode int64) Tresult[struct{}, string] {
 
 // fileCpR copies a file or a directory and everything in it, and returns the
 // paths it wrote.
+// The rest of Elixir's File. A function that ends in ! fails with the text
+// the one without it gives as its error.
+
+// fileOr gives the value of an outcome, or fails with its error.
+func fileOr[A any](ctx *actor.Context, outcome Tresult[A, string], where string) A {
+	switch outcome := outcome.(type) {
+	case Tresult_c0[A, string]:
+		return outcome.F0
+	case Tresult_c1[A, string]:
+		failAt(ctx, where, outcome.F0)
+	}
+	var none A
+	return none
+}
+
+func fileCd(path string) Tresult[struct{}, string] { return done(os.Chdir(path)) }
+func fileCdBang(ctx *actor.Context, path string, where string) { must(ctx, fileCd(path), where) }
+func fileChown(path string, uid int64) Tresult[struct{}, string] {
+	return done(os.Chown(path, int(uid), -1))
+}
+func fileChownBang(ctx *actor.Context, path string, uid int64, where string) {
+	must(ctx, fileChown(path, uid), where)
+}
+func fileChgrp(path string, gid int64) Tresult[struct{}, string] {
+	return done(os.Chown(path, -1, int(gid)))
+}
+func fileChgrpBang(ctx *actor.Context, path string, gid int64, where string) {
+	must(ctx, fileChgrp(path, gid), where)
+}
+func fileChmodBang(ctx *actor.Context, path string, mode int64, where string) {
+	must(ctx, fileChmod(path, mode), where)
+}
+func fileCpBang(ctx *actor.Context, from, to string, where string) { must(ctx, fileCopy(from, to), where) }
+func fileCpRBang(ctx *actor.Context, from, to string, where string) L[string] {
+	return fileOr[L[string]](ctx, fileCpR(from, to), where)
+}
+func fileLnBang(ctx *actor.Context, from, to string, where string)  { must(ctx, fileLn(from, to), where) }
+func fileLnSBang(ctx *actor.Context, from, to string, where string) { must(ctx, fileLnS(from, to), where) }
+func fileStatBang(ctx *actor.Context, path string, where string) TFile_oStat {
+	return fileOr[TFile_oStat](ctx, fileStat(path), where)
+}
+func fileLstatBang(ctx *actor.Context, path string, where string) TFile_oStat {
+	return fileOr[TFile_oStat](ctx, fileLstat(path), where)
+}
+func fileMkdirBang(ctx *actor.Context, path string, where string)  { must(ctx, fileMkdir(path), where) }
+func fileMkdirPBang(ctx *actor.Context, path string, where string) { must(ctx, fileMkdirAll(path), where) }
+func fileRenameBang(ctx *actor.Context, from, to string, where string) {
+	must(ctx, fileRename(from, to), where)
+}
+func fileTouchBang(ctx *actor.Context, path string, where string) { must(ctx, fileTouch(path), where) }
+func fileOpenBang(ctx *actor.Context, path string, modes L[actor.Atom], where string) *fileHandle {
+	return fileOr[*fileHandle](ctx, fileOpen(ctx, path, modes, where), where)
+}
+func fileOpenWithBang[A any](ctx *actor.Context, path string, modes L[actor.Atom], f func(*actor.Context, *fileHandle) A, where string) A {
+	return fileOr[A](ctx, fileOpenWith(ctx, path, modes, f, where), where)
+}
+
+// rmdir removes a directory only, as Elixir's: a file is not one.
+func fileRmdir(path string) Tresult[struct{}, string] {
+	if info, err := os.Lstat(path); err == nil && !info.IsDir() {
+		return errOf[struct{}]("rmdir " + path + ": not a directory")
+	}
+	return done(os.Remove(path))
+}
+func fileRmdirBang(ctx *actor.Context, path string, where string) { must(ctx, fileRmdir(path), where) }
+
+// rm_rf gives the paths it removed, as Elixir's: the path, then what is
+// under it in filepath.WalkDir's order; none when nothing is there.
+func fileRemoveAllListed(path string) Tresult[L[string], string] {
+	var removed []string
+	if info, err := os.Lstat(path); err == nil {
+		if info.IsDir() {
+			filepath.WalkDir(path, func(at string, _ os.DirEntry, err error) error {
+				if err == nil {
+					removed = append(removed, at)
+				}
+				return nil
+			})
+		} else {
+			removed = []string{path}
+		}
+	}
+	if err := os.RemoveAll(path); err != nil {
+		return errOf[L[string]](err.Error())
+	}
+	return okOf(mk(removed))
+}
+func fileRemoveAllBang(ctx *actor.Context, path string, where string) L[string] {
+	return fileOr[L[string]](ctx, fileRemoveAllListed(path), where)
+}
+
+func fileReadLink(path string) Tresult[string, string] {
+	target, err := os.Readlink(path)
+	if err != nil {
+		return errOf[string](err.Error())
+	}
+	return okOf(target)
+}
+func fileReadLinkBang(ctx *actor.Context, path string, where string) string {
+	return fileOr[string](ctx, fileReadLink(path), where)
+}
+
+// copy gives the bytes it copied, as Elixir's; with a count, at most that
+// many.
+func fileCopyCounted(from, to string) Tresult[int64, string] { return fileCopyAtMost(from, to, -1) }
+func fileCopyAtMost(from, to string, most int64) Tresult[int64, string] {
+	source, err := os.Open(from)
+	if err != nil {
+		return errOf[int64](err.Error())
+	}
+	defer source.Close()
+	target, err := os.Create(to)
+	if err != nil {
+		return errOf[int64](err.Error())
+	}
+	var copied int64
+	if most < 0 {
+		copied, err = io.Copy(target, source)
+	} else {
+		copied, err = io.CopyN(target, source, most)
+		if err == io.EOF {
+			err = nil
+		}
+	}
+	if closing := target.Close(); err == nil {
+		err = closing
+	}
+	if err != nil {
+		return errOf[int64](err.Error())
+	}
+	return okOf(copied)
+}
+func fileCopyBang(ctx *actor.Context, from, to string, where string) int64 {
+	return fileOr[int64](ctx, fileCopyCounted(from, to), where)
+}
+func fileCopyAtMostBang(ctx *actor.Context, from, to string, most int64, where string) int64 {
+	return fileOr[int64](ctx, fileCopyAtMost(from, to, most), where)
+}
+
+// write_stat sets what a File.Stat holds that can be set: the permission
+// bits and the time of the last change (the last access too).
+func fileWriteStat(path string, stat TFile_oStat) Tresult[struct{}, string] {
+	if outcome := fileChmod(path, stat.F4); !isOk[struct{}, string](outcome) {
+		return outcome
+	}
+	when := time.Unix(stat.F3, 0)
+	return done(os.Chtimes(path, when, when))
+}
+func fileWriteStatBang(ctx *actor.Context, path string, stat TFile_oStat, where string) {
+	must(ctx, fileWriteStat(path, stat), where)
+}
+
 func fileCpR(source, destination string) Tresult[L[string], string] {
 	var written []string
 	err := filepath.WalkDir(source, func(path string, entry os.DirEntry, err error) error {

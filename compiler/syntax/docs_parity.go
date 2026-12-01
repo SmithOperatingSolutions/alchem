@@ -51,6 +51,60 @@ func init() {
 		"alx> case File.ln_s(path, link) do", "...>   ok(_) -> File.read(link)", "...>   error(_) -> ok(\"y\")", "...> end", "ok(\"y\")")
 	doc("File.chmod", "Sets a file's permission bits, written in octal as 0o644.",
 		scratch, "alx> File.write(path, \"z\")", "ok({})", "alx> File.chmod(path, 0o600)", "ok({})", "alx> ok(stat) = File.stat(path)", "alx> stat.access in [:read_write, :read]", "true")
+	doc("File.cd", "Makes a directory the program's working directory.",
+		"alx> File.cd(\".\")", "ok({})")
+	doc("File.cd!", "File.cd that fails when the directory cannot be entered.",
+		"alx> File.cd!(\".\")", "alx> File.exists?(\".\")", "true")
+	doc("File.chown", "Gives a file to the user of the number; Windows has no owners to change.",
+		"alx> case File.chown(\"doc_chown_missing\", 0) do\n...>   ok(_) -> \"changed\"\n...>   error(_) -> \"refused\"\n...> end", "\"refused\"")
+	doc("File.chown!", "File.chown that fails when the owner cannot be changed.",
+		"alx> File.write!(\"doc_chown_bang.txt\", \"x\")", "alx> File.exists?(\"doc_chown_bang.txt\")", "true")
+	doc("File.chgrp", "Gives a file to the group of the number; Windows has no groups to change.",
+		"alx> case File.chgrp(\"doc_chgrp_missing\", 0) do\n...>   ok(_) -> \"changed\"\n...>   error(_) -> \"refused\"\n...> end", "\"refused\"")
+	doc("File.chgrp!", "File.chgrp that fails when the group cannot be changed.",
+		"alx> File.write!(\"doc_chgrp_bang.txt\", \"x\")", "alx> File.exists?(\"doc_chgrp_bang.txt\")", "true")
+	doc("File.chmod!", "File.chmod that fails when the mode cannot be set.",
+		"alx> File.write!(\"doc_chmod_bang.txt\", \"x\")", "alx> File.chmod!(\"doc_chmod_bang.txt\", 0o644)", "alx> File.exists?(\"doc_chmod_bang.txt\")", "true")
+	doc("File.copy", "Copies a file's bytes, or at most a count of them, and gives how many it copied.",
+		"alx> File.write!(\"doc_copy.txt\", \"hello\")", "alx> File.copy(\"doc_copy.txt\", \"doc_copy_to.txt\")", "ok(5)",
+		"alx> File.copy(\"doc_copy.txt\", \"doc_copy_3.txt\", 3)", "ok(3)", "alx> File.read!(\"doc_copy_3.txt\")", "\"hel\"")
+	doc("File.copy!", "File.copy that fails when it cannot copy.",
+		"alx> File.write!(\"doc_copy_bang.txt\", \"hello\")", "alx> File.copy!(\"doc_copy_bang.txt\", \"doc_copy_bang_to.txt\")", "5")
+	doc("File.cp!", "File.cp that fails when it cannot copy.",
+		"alx> File.write!(\"doc_cp_bang.txt\", \"a\")", "alx> File.cp!(\"doc_cp_bang.txt\", \"doc_cp_bang_to.txt\")", "alx> File.read!(\"doc_cp_bang_to.txt\")", "\"a\"")
+	doc("File.cp_r!", "File.cp_r that fails when it cannot copy, and gives the paths written.",
+		"alx> File.write!(\"doc_cp_r_bang.txt\", \"a\")", "alx> File.cp_r!(\"doc_cp_r_bang.txt\", \"doc_cp_r_bang_to.txt\")", "[\"doc_cp_r_bang_to.txt\"]")
+	doc("File.ln!", "File.ln that fails when the link cannot be made.",
+		"alx> File.write!(\"doc_ln_bang.txt\", \"a\")", "alx> File.rm_rf(\"doc_ln_bang_link.txt\")", "alx> File.ln!(\"doc_ln_bang.txt\", \"doc_ln_bang_link.txt\")", "alx> File.read!(\"doc_ln_bang_link.txt\")", "\"a\"")
+	doc("File.ln_s!", "File.ln_s that fails when the link cannot be made.",
+		"alx> File.rm_rf(\"doc_ln_s_bang\")", "alx> File.ln_s!(\"doc_ln_s_target.txt\", \"doc_ln_s_bang\")", "alx> File.read_link!(\"doc_ln_s_bang\")", "\"doc_ln_s_target.txt\"")
+	doc("File.stat!", "File.stat that fails when the path cannot be read.",
+		"alx> File.write!(\"doc_stat_bang.txt\", \"abc\")", "alx> File.stat!(\"doc_stat_bang.txt\").size", "3")
+	doc("File.lstat!", "File.lstat that fails when the path cannot be read.",
+		"alx> File.write!(\"doc_lstat_bang.txt\", \"abc\")", "alx> File.lstat!(\"doc_lstat_bang.txt\").type", ":regular")
+	doc("File.mkdir!", "File.mkdir that fails when the directory cannot be made.",
+		"alx> File.rm_rf(\"doc_mkdir_bang\")", "alx> File.mkdir!(\"doc_mkdir_bang\")", "alx> File.dir?(\"doc_mkdir_bang\")", "true")
+	doc("File.mkdir_p!", "File.mkdir_p that fails when the directory cannot be made.",
+		"alx> File.mkdir_p!(\"doc_mkdir_p_bang/a/b\")", "alx> File.dir?(\"doc_mkdir_p_bang/a/b\")", "true")
+	doc("File.open!", "File.open that fails when the file cannot be opened: the file, or what the function gives.",
+		"alx> File.write!(\"doc_open_bang.txt\", \"one\")", "alx> File.open!(\"doc_open_bang.txt\", [:read], fn file -> IO.read(file, :line) end)", "some(\"one\")")
+	doc("File.read_link", "The path a symbolic link holds.",
+		"alx> File.rm_rf(\"doc_read_link\")", "alx> File.ln_s(\"doc_read_link_target.txt\", \"doc_read_link\")", "ok({})", "alx> File.read_link(\"doc_read_link\")", "ok(\"doc_read_link_target.txt\")")
+	doc("File.read_link!", "File.read_link that fails when the path is no link.",
+		"alx> File.rm_rf(\"doc_read_link_bang\")", "alx> File.ln_s!(\"doc_read_link_bang_target.txt\", \"doc_read_link_bang\")", "alx> File.read_link!(\"doc_read_link_bang\")", "\"doc_read_link_bang_target.txt\"")
+	doc("File.rename!", "File.rename that fails when it cannot move the path.",
+		"alx> File.write!(\"doc_rename_bang.txt\", \"a\")", "alx> File.rename!(\"doc_rename_bang.txt\", \"doc_rename_bang_to.txt\")", "alx> File.exists?(\"doc_rename_bang_to.txt\")", "true")
+	doc("File.rmdir!", "File.rmdir that fails when the path is no empty directory.",
+		"alx> File.mkdir_p!(\"doc_rmdir_bang\")", "alx> File.rmdir!(\"doc_rmdir_bang\")", "alx> File.dir?(\"doc_rmdir_bang\")", "false")
+	doc("File.rm_rf!", "File.rm_rf that fails when it cannot delete, and gives the paths it removed.",
+		"alx> File.mkdir_p!(\"doc_rm_rf_bang/a\")", "alx> File.rm_rf!(\"doc_rm_rf_bang\")", "[\"doc_rm_rf_bang\", \"doc_rm_rf_bang/a\"]")
+	doc("File.touch!", "File.touch that fails when it cannot make or touch the file.",
+		"alx> File.touch!(\"doc_touch_bang.txt\")", "alx> File.regular?(\"doc_touch_bang.txt\")", "true")
+	doc("File.write_stat", "Sets what a File.Stat holds that can be set: the permission bits, and the time of the last change.",
+		"alx> File.write!(\"doc_write_stat.txt\", \"a\")", "alx> stat = File.stat!(\"doc_write_stat.txt\")", "alx> File.write_stat(\"doc_write_stat.txt\", %File.Stat{stat | mtime: 1700000000})", "ok({})",
+		"alx> File.stat!(\"doc_write_stat.txt\").mtime", "1700000000")
+	doc("File.write_stat!", "File.write_stat that fails when it cannot set them.",
+		"alx> File.write!(\"doc_write_stat_bang.txt\", \"a\")", "alx> File.write_stat!(\"doc_write_stat_bang.txt\", File.stat!(\"doc_write_stat_bang.txt\"))", "alx> File.exists?(\"doc_write_stat_bang.txt\")", "true")
 	doc("File.cp_r", "Copies a file, or a directory and everything in it, and returns the paths written.",
 		"alx> from = Path.join(System.tmp_dir!(), \"cp_r_doc\")", "alx> File.rm_rf(from)", "alx> File.mkdir_p(from)", "alx> File.write(Path.join(from, \"a.txt\"), \"a\")", "ok({})",
 		"alx> to = from <> \"_copy\"", "alx> File.rm_rf(to)", "alx> ok(written) = File.cp_r(from, to)", "alx> length(written)", "2", "alx> File.read(Path.join(to, \"a.txt\"))", "ok(\"a\")")

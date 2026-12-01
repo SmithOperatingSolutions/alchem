@@ -167,6 +167,9 @@ defmodule FileModuleTest do
 
     test "rmdir deletes an empty directory only" do
       top = fresh("rmdir")
+      File.write!(Path.join(top, "g"), "")
+      assert(failed?(File.rmdir(Path.join(top, "g"))))
+      assert(File.regular?(Path.join(top, "g")))
       File.mkdir(Path.join(top, "a"))
       File.write!(Path.join(top, "a/f"), "")
       assert(failed?(File.rmdir(Path.join(top, "a"))))
@@ -176,13 +179,16 @@ defmodule FileModuleTest do
       File.rm_rf(top)
     end
 
-    test "rm_rf deletes a directory with everything in it, and takes a path that is not there" do
+    test "rm_rf deletes a directory with everything in it, gives the paths, and takes a path that is not there" do
       top = fresh("rmrf")
       File.mkdir_p(Path.join(top, "a/b"))
       File.write!(Path.join(top, "a/b/f"), "x")
-      assert(File.rm_rf(top) == ok({}))
+      case File.rm_rf(top) do
+        ok(removed) -> assert(length(removed) == 4 and Enum.at(removed, 0, "") == top)
+        error(why) -> flunk(why)
+      end
       refute(File.exists?(top))
-      assert(File.rm_rf(top) == ok({}))
+      assert(File.rm_rf(top) == ok([]))
     end
 
     test "cwd gives the working directory, which is one" do
@@ -403,6 +409,78 @@ defmodule FileModuleTest do
         assert(File.rmdir(top) == ok({}))
         refute(File.exists?(top))
       end
+    end
+  end
+
+  describe "the rest of Elixir's File" do
+    test "copy gives the bytes copied, or at most a count of them" do
+      top = fresh("copy")
+      from = Path.join(top, "a.txt")
+      File.write!(from, "hello")
+      assert(File.copy(from, Path.join(top, "b.txt")) == ok(5))
+      assert(File.copy(from, Path.join(top, "c.txt"), 3) == ok(3))
+      assert(File.read!(Path.join(top, "c.txt")) == "hel")
+      assert(File.copy!(from, Path.join(top, "d.txt"), 10) == 5)
+      assert(failed?(File.copy(Path.join(top, "missing"), Path.join(top, "e.txt"))))
+      File.rm_rf(top)
+    end
+
+    test "the bang functions do what the others do, and fail with their error" do
+      top = fresh("bangs")
+      File.mkdir_p!(Path.join(top, "a/b"))
+      File.mkdir!(Path.join(top, "c"))
+      File.touch!(Path.join(top, "t.txt"))
+      File.cp!(Path.join(top, "t.txt"), Path.join(top, "u.txt"))
+      File.rename!(Path.join(top, "u.txt"), Path.join(top, "v.txt"))
+      File.chmod!(Path.join(top, "v.txt"), 0o600)
+      File.rmdir!(Path.join(top, "c"))
+      assert(File.dir?(Path.join(top, "a/b")) and File.regular?(Path.join(top, "v.txt")) and not File.exists?(Path.join(top, "c")))
+      assert(File.stat!(Path.join(top, "v.txt")).type == :regular)
+      assert(length(File.cp_r!(Path.join(top, "a"), Path.join(top, "z"))) == 2)
+      assert(File.open!(Path.join(top, "v.txt"), [:read], fn file -> IO.read(file, :line) end) == none)
+      case File.mkdir(Path.join(top, "a")) do
+        error(why) -> assert_raise(why, fn -> File.mkdir!(Path.join(top, "a")) end)
+        ok(_) -> flunk("made a directory that is there")
+      end
+      assert(length(File.rm_rf!(top)) > 0)
+    end
+
+    test "read_link gives the path a link holds" do
+      top = fresh("links")
+      File.write!(Path.join(top, "a.txt"), "a")
+      File.ln_s!("a.txt", Path.join(top, "l"))
+      assert(File.read_link(Path.join(top, "l")) == ok("a.txt"))
+      assert(File.read_link!(Path.join(top, "l")) == "a.txt")
+      assert(File.lstat!(Path.join(top, "l")).type == :symlink)
+      assert(failed?(File.read_link(Path.join(top, "a.txt"))))
+      File.rm_rf(top)
+    end
+
+    test "write_stat sets the mode and the time of the last change" do
+      top = fresh("write_stat")
+      path = Path.join(top, "a.txt")
+      File.write!(path, "a")
+      stat = File.stat!(path)
+      assert(File.write_stat(path, %File.Stat{stat | mtime: 1700000000}) == ok({}))
+      assert(File.stat!(path).mtime == 1700000000)
+      File.rm_rf(top)
+    end
+
+    test "cd changes the working directory" do
+      here = File.cwd!()
+      top = fresh("cd")
+      File.cd!(top)
+      assert(File.regular?(File.cwd!()) == false)
+      File.write!("in_cd.txt", "x")
+      File.cd!(here)
+      assert(File.regular?(Path.join(top, "in_cd.txt")))
+      assert(failed?(File.cd(Path.join(top, "missing"))))
+      File.rm_rf(top)
+    end
+
+    test "chown and chgrp refuse a path that is not there" do
+      assert(failed?(File.chown("file_module_test_no_such_path", 0)))
+      assert(failed?(File.chgrp("file_module_test_no_such_path", 0)))
     end
   end
 end
