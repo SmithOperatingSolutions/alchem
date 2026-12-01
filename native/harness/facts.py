@@ -12,7 +12,12 @@ it; a version several files name must be one version.
   compiler (implementations/alchem/native-compiler.alc), where a name is
   the bytes of its letters; the compiler holds the names that can be a
   module's, those without a dot.
+
+The pinned lists are read from spec/pinned-facts.json, which
+scripts/generate-pinned-facts.py makes of the pinned source and
+verify-derived.py checks, so that the gate needs no Go and no module cache.
 """
+import json
 from importlib.util import module_from_spec, spec_from_file_location
 from pathlib import Path
 import re
@@ -21,6 +26,7 @@ import sys
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'scripts'))
 import reference  # noqa: E402
+PINNED = ROOT / 'spec/pinned-facts.json'
 
 MODULE = 'github.com/SmithOperatingSolutions/alchem'
 
@@ -33,13 +39,6 @@ def versions():
         if named:
             found[str(path.relative_to(ROOT))] = named.group(1)
     return found
-
-
-def go_names(text, function):
-    """The names of the case of a func NAME(name string) bool that returns true."""
-    body = text[text.index(f'func {function}(name string) bool'):]
-    case = body[body.index('case ') + 5:body.index(':\n')]
-    return re.findall(r'"([^"]+)"', case)
 
 
 def alchem_list(path, opening):
@@ -64,8 +63,9 @@ def compiler_words(function):
 def verify(compiler=None):
     named = versions()
     assert len(named) >= 6 and len(set(named.values())) == 1, f'the go.mod files of native/ name more than one version of the reference: {named}'
-    source = (reference.tree() / 'compiler/syntax/builtins.go').read_text()
-    reserved, retiring = go_names(source, 'ReservedModule'), go_names(source, 'RetiringModule')
+    recorded = json.loads(PINNED.read_text())
+    assert recorded['version'] == reference.version(), f'spec/pinned-facts.json is of {recorded["version"]}, the reference is {reference.version()}: run scripts/generate-pinned-facts.py'
+    reserved, retiring = recorded['reserved'], recorded['retiring']
     assert len(reserved) > 40 and len(retiring) >= 1, (reserved, retiring)
     copies = {
         'tools/alchem-check.alc reserved?': (alchem_list('tools/alchem-check.alc', 'def reserved?(name: string): boolean do\n    name in ['), reserved),
@@ -78,8 +78,7 @@ def verify(compiler=None):
     }
     for where, (held, pinned) in copies.items():
         assert sorted(held) == sorted(pinned), f'{where} is not the pinned list: only here {sorted(set(held) - set(pinned))}, only pinned {sorted(set(pinned) - set(held))}'
-    builtins = source[source.rfind('= map[', 0, source.index('"File.exists":')):source.index('\n}\n', source.index('"File.exists":'))]
-    pinned = {(name, 1 + types.count(',')) for name, types in re.findall(r'"([^"]+)":\s*\{\[\]string\{([^}]*)\}', builtins)}
+    pinned = {(name, count) for name, count in recorded['simple']}
     text = (ROOT / 'implementations/alchem/native-functions.alc').read_text()
     held = set()
     for count, function in ((3, 'nf_simple'), (1, 'nf_simple_one'), (2, 'nf_simple_two')):

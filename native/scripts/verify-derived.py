@@ -44,6 +44,7 @@ def go(name):
 # its file. One that writes no file checks what is written by hand.
 GENERATORS = {
     'case-ranges': (go('case-ranges'), ['spec/case-ranges.json']),
+    'pinned-facts': (python('pinned-facts'), ['spec/pinned-facts.json']),
     'errno-messages': (go('errno-messages'), ['spec/errno-messages.json']),
     'print-ranges': (go('print-ranges'), ['spec/print-ranges.json']),
     'regex-tables': (go('regex-tables'), ['spec/regex-tables.json']),
