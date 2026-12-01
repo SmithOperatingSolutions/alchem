@@ -44,6 +44,7 @@ def go(name):
 # its file. One that writes no file checks what is written by hand.
 GENERATORS = {
     'case-ranges': (go('case-ranges'), ['spec/case-ranges.json']),
+    'pinned-facts': (python('pinned-facts'), ['spec/pinned-facts.json']),
     'errno-messages': (go('errno-messages'), ['spec/errno-messages.json']),
     'print-ranges': (go('print-ranges'), ['spec/print-ranges.json']),
     'regex-tables': (go('regex-tables'), ['spec/regex-tables.json']),
@@ -81,6 +82,7 @@ RECORDED = {
     'front-end-cases': 'harness/front_end.py',
     'front-end-probes': 'harness/front_end.py',
     'gaps-cases': 'harness/gaps.py (chosen from random programs)',
+    'grapheme-cases': 'harness/graphemes.py and harness/string_graphemes.py (the pinned runtime\'s grapheme boundaries)',
     'list-cases': 'harness/lists.py (chosen from random programs)',
     'nil-forms-cases': 'harness/nil_forms.py (chosen from random programs)',
     'ordering-cases': 'harness/ordering.py (chosen from random programs)',

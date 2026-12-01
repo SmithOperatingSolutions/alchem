@@ -1,7 +1,14 @@
 #!/usr/bin/env python3
-"""Grapheme count/slice compatibility against the exact pinned Go runtime."""
+"""Grapheme count/slice compatibility against the exact pinned Go runtime.
+
+The boundaries the pinned runtime gives each text (graphemeLen of
+compiler/library.go.txt, built as a Go program by reference()) are recorded
+in harness/grapheme-cases.json.xz by scripts/generate-grapheme-cases.py,
+with the Unicode version and the hash of that code: the gate needs no Go,
+only the file, which is made again when the reference moves."""
 import hashlib
 import json
+import lzma
 import os
 from pathlib import Path
 from source_syntax import native_bytes
@@ -42,7 +49,27 @@ func main(){
     return binary,snapshot
 
 
-def verify(compiler):
+CASES=ROOT/'harness/grapheme-cases.json.xz'
+
+
+def recorded():
+    """The recorded boundaries, by the hex of each text."""
+    return json.loads(lzma.decompress(CASES.read_bytes()))
+
+
+def bounds_of(texts):
+    """The pinned runtime's grapheme ends of each text, as recorded."""
+    held=recorded()
+    snapshot=json.loads((ROOT/'spec/grapheme-ranges.json').read_text())
+    assert held['reference_sha256']==snapshot['reference_sha256'] and held['unicode']==snapshot['unicode'],'harness/grapheme-cases.json.xz is of another reference: run scripts/generate-grapheme-cases.py'
+    missing=[data for data in texts if data.hex() not in held['bounds']]
+    assert not missing,(f'{len(missing)} texts have no recorded boundaries: run scripts/generate-grapheme-cases.py',missing[:3])
+    return [held['bounds'][data.hex()] for data in texts]
+
+
+def texts(snapshot):
+    """The texts of the gate: fixed ones, seeded random ones, and one around
+    each boundary of the property ranges."""
     rng=random.Random(171120)
     base=['','hello','\r\n','A\r\nB','e\u0301','\u0600A','\u1100\u1161\u11a8','각','🇺🇸🇨🇦🇬','👩🏽\u200d🚀','👨\u200d👩\u200d👧\u200d👦','क्ष','a\u200cb','©\ufe0f','\u0915\u093e']
     cases=[s.encode() for s in base]+[bytes([v]) for v in range(256)]+[b'\xf0\x90\x80',b'\xed\xa0\x80',b'\xe0\x80\x80',b'\xf4\x90\x80\x80']
@@ -51,16 +78,20 @@ def verify(compiler):
     cases += [('a'+'\u0301'*200).encode(),b'a'*1024]
     cases += [(chr(block+offset)+'\u1160').encode() for block in [0xac00,0xb000,0xd780] for offset in range(28)]
     cases += [bytes(rng.randrange(256) for _ in range(rng.randrange(40))) for _ in range(128)]
+    # Exercise every property-range boundary inside a cluster-sensitive context.
+    for start,end,_ in snapshot['ranges']:
+        for value in {start,end}:
+            if 0xd800<=value<=0xdfff:continue
+            cp=chr(value).encode();cases.append(b'A'+cp+'\u0301\u200d👩'.encode())
+    return cases
+
+
+def verify(compiler):
+    snapshot=json.loads((ROOT/'spec/grapheme-ranges.json').read_text())
+    cases=texts(snapshot)
+    bounds=bounds_of(cases)
     with tempfile.TemporaryDirectory(prefix='alchem-graphemes-') as d:
-        root=Path(d);oracle,snapshot=reference(root)
-        # Exercise every property-range boundary inside a cluster-sensitive context.
-        for start,end,_ in snapshot['ranges']:
-            for value in {start,end}:
-                if 0xd800<=value<=0xdfff:continue
-                cp=chr(value).encode();cases.append(b'A'+cp+'\u0301\u200d👩'.encode())
-        result=subprocess.run([str(oracle)],input=b'\n'.join(data.hex().encode() for data in cases)+b'\n',capture_output=True,timeout=120)
-        assert result.returncode==0,result.stderr
-        bounds=[json.loads(line) for line in result.stdout.splitlines()];assert len(bounds)==len(cases)
+        root=Path(d)
         for first in range(0,len(cases),4):
             helpers=[];checks=[]
             for j,(data,ends) in enumerate(zip(cases[first:first+4],bounds[first:first+4])):
@@ -93,7 +124,7 @@ def verify(compiler):
                 option_calls+=1
         for expression in ['String.slice("x",1,-1)','String.slice("x",0,-1)']:
             verify_program('defmodule M do def main() do s='+expression+'\nSystem.halt(0) end end',compiler,root,expression,(2,b'slice bounds must be nonnegative'))
-    print(f'PASS {len(cases)} grapheme counts and {slices} slices and {option_calls} first/last options against pinned Unicode {snapshot["unicode"]} runtime')
+    print(f'PASS {len(cases)} grapheme counts and {slices} slices and {option_calls} first/last options against the pinned Unicode {snapshot["unicode"]} runtime, as recorded')
 
 
 if __name__=='__main__':verify(Path(sys.argv[1]).resolve())

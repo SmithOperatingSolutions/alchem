@@ -48,12 +48,33 @@ container. A change to `check.sh` or to those jobs is made to both.
 | ARM64 | pull requests | CI runs `verify-quick.py arm64` on an ARM64 runner; on a Mac, `bash scripts/verify-arm64.sh` runs the ARM64 compiler's gates in a native ARM64 container |
 | macOS ARM64, 4 parts | pull requests | `python3 scripts/verify-darwin.py build/dev/alchem-compiler-macos` on a Mac, after building it ([README](../README.md#macos-arm64)) |
 | Windows x64 | pull requests | on Windows only ([spec/windows.md](../spec/windows.md)) |
+| Gates without Go or Rust | pull requests | the quick gates with no `go`, `cargo` or `rustc` on the path and no `build/dev/alchem-upstream` (below) |
 | Complete suite | nightly, on request | `mise run linux:verify` (`verify-local.sh --with-source`) |
 | Fuzzing | nightly, on request; the gate `fuzz` on pull requests | `fuzz-compiler.py build/dev/A2 COUNT --seed S` (`.github/workflows/search.yml`) |
 | Random search | nightly, on request | `generate-program-cases.py build/dev/alchem-upstream --search build/dev/alchem COUNT --seed S` and `generate-changed-cases.py` with the same arguments (`.github/workflows/search.yml`; [Searches](#searches-against-the-pinned-compiler)) |
 
 A pull request whose inputs passed these jobs before is not checked again
 (`.github/scripts/native-verified.sh`).
+
+## Without Go or Rust
+
+The quick gates need neither Go nor Rust. What the pinned Go compiler said
+is recorded in files the gates read (`harness/*-cases.json.xz` and the
+others `scripts/verify-derived.py` lists as recorded), and made again by
+their generators, which do need it, when the reference moves:
+`harness/grapheme-cases.json.xz`, for one, holds where the pinned runtime
+ends each grapheme of the texts of `graphemes` and `string_graphemes`
+(`scripts/generate-grapheme-cases.py`), and `spec/pinned-facts.json` the
+library's namespaces and the builtins named without an arity that `facts`
+holds the compiler's copies to (`scripts/generate-pinned-facts.py`, checked
+by `verify-derived.py`). `tls` compares with its frozen
+results, and also with the pinned programs where the pinned command is at
+hand. The job *Gates without Go or Rust* runs them on a runner whose path
+holds no `go`, `cargo` or `rustc` and where the pinned command was never
+built, and with no module cache, so that a gate that comes to need Go
+fails there (#152). Only the
+seed (`--seed`) and the complete suite's backend differentials take Go and
+Rust.
 
 ## One build directory per machine
 
