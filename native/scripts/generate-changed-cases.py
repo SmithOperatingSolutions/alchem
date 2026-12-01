@@ -328,10 +328,12 @@ def ran(tool, text, timeout=300):
                                  env=dict(os.environ, TMPDIR=top))
         except subprocess.TimeoutExpired:
             return 124, 'timed out'
-        out = run.stdout if run.returncode == 0 else (run.stdout + run.stderr).replace(str(path), path.name).replace(top, 'TMP')[-600:]
+        out = run.stdout if run.returncode == 0 else (run.stdout + run.stderr).replace(str(path), path.name).replace(top, 'TMP')
+        # The times and lengths of a run are made the same before the last
+        # 600 characters are kept, so that a longer one does not move them.
         for pattern, fixed in CLOCK:
             out = pattern.sub(fixed, out)
-        return run.returncode, out
+        return run.returncode, out if run.returncode == 0 else out[-600:]
 
 
 def refused(status, out):
