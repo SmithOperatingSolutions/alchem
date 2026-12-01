@@ -195,7 +195,13 @@ parts of the type expected of it (`nf_part`).
   also where the first value is more than one word: `-7 |> then(f)`,
   `:a |> f()`, `%{1 => 2} |> f()`, `1 + 2 |> f()`, `if c do a else b end
   |> f()` (`nw_last_wide`). A comparison or another operator that binds
-  less than a pipe before the `|>` leaves the value as it was.
+  less than a pipe before the `|>` leaves the value as it was. A `(` or
+  `-` that starts the next line, or a `!` or `&` there that is no `!=` or
+  `&&`, begins the next statement, as the pinned parser reads it
+  (`newLine`), so the call before it is still the value's last call
+  (`nw_operator`): `xs: list[integer] = wrap(fn n -> to_string(n) end)`
+  followed by `(IO.puts("a"))` types the `fn` from `list[integer]` (#212).
+  A `+` or another binary operator there goes on with the value.
 - **Pipes.** `fn x -> x + 1 end |> apply(1)`, `[fn ...] |> each(1)` and an
   `if` or `case` piped the same way: a left side that does not compile and
   is a lambda, `&(...)`, a bracketed value or a block form waits as the
