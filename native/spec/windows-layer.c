@@ -1638,6 +1638,25 @@ void copy_resume_c(void) {
 #define STACK_TOP (64 << 10)
 #define STACK_GUARD (68 << 10)
 
+/* Memory the program is given stands at 4 GiB or above, as Linux puts it:
+   a comparator below 4 GiB is code to call and one above a function value
+   in the arena (native-equality.alc), so an arena Windows placed lower,
+   as it does at about 2 GiB, had its first function values called as code.
+   Each gigabyte from 4 GiB up is tried in turn, from past the last one
+   given; anywhere, when none is free. */
+static u64 next_high = 0x100000000ull;
+
+static void *reserve_high(u64 n, u32 type) {
+  for (u64 at = next_high; at < 0x7f0000000000ull; at += 0x40000000ull) {
+    void *m = imp_VirtualAlloc((void *)at, n, type, 4);
+    if (m) {
+      next_high = (at + n + 0x3fffffffull) & ~0x3fffffffull;
+      return m;
+    }
+  }
+  return imp_VirtualAlloc(0, n, type, 4);
+}
+
 static i64 sys_mmap_anonymous(i64 size, i64 flags) {
   u64 n = ((u64)size + 4095) & ~4095ull;
   if (!n) return -EINVAL;
@@ -1663,12 +1682,12 @@ static i64 sys_mmap_anonymous(i64 size, i64 flags) {
      alone were 2.3 GiB of commit for every process (#104). A stack asks
      for MAP_NORESERVE too, and is made as a stack above. */
   if (n > 0x100000000ull || (flags & 0x4000)) {
-    void *m = imp_VirtualAlloc(0, n, 0x2000, 4);                 /* MEM_RESERVE */
+    void *m = reserve_high(n, 0x2000);                           /* MEM_RESERVE */
     if (!m) return -ENOMEM;
     region_add((u64)m, n);
     return (i64)m;
   }
-  void *m = imp_VirtualAlloc(0, n, 0x3000, 4);
+  void *m = reserve_high(n, 0x3000);
   if (!m) return -ENOMEM;
   region_add((u64)m, n);
   return (i64)m;
