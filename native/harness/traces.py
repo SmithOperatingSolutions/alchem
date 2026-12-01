@@ -112,8 +112,10 @@ def verify(compiler):
         # Source given to the compiler directly has no file name.
         plain=subprocess.run([str(compiler)],input=b'defmodule M do\n  def main() do\n    IO.puts(System.cwd!())\n    [a] = [1, 2]\n  end\nend\n',capture_output=True,env={'PATH':''},timeout=120)
         assert (plain.returncode,plain.stderr)==(0,b''),plain.stderr
-        out.write_bytes(plain.stdout)
-        run=subprocess.run([str(out)],capture_output=True,cwd=root,env={'PATH':''},timeout=120)
+        # A file of its own: one the runs above made may still be held
+        # by a process of theirs that has not quite ended (ETXTBSY).
+        second=root/'plain';second.write_bytes(plain.stdout);second.chmod(0o700)
+        run=subprocess.run([str(second)],capture_output=True,cwd=root,env={'PATH':''},timeout=120)
         assert (run.returncode,run.stdout,run.stderr)==(2,str(root).encode()+b'\n',b'<stdin>:4:5: pattern match failed\n  at M.main (<stdin>:4)\n'),run
     print(f'PASS traces: {len(EXPECTED)} runs across two bundled files with the file, line, column and calls of each failure; closures, the 63-call limit of a trace, the call depth limit, System.cwd!')
 
