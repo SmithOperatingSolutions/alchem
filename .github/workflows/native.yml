@@ -19,7 +19,12 @@ name: Native compiler
 # too, and the Windows job runs it: it must make itself again byte for byte.
 # A pull request whose inputs to these jobs (.github/scripts/native-verified.sh)
 # have passed them already, in a run of this repository, is not checked
-# again; the nightly and requested runs always check.
+# again; the nightly and requested runs always check. The macOS and Windows
+# jobs run on a pull request that changes code that differs between
+# platforms, or is labelled "platforms" (.github/scripts/platform-changes.sh);
+# what a library computes is the same everywhere, and the nightly run checks
+# every platform. The x86-64 gates, and those run without Go or Rust, are
+# each shared out over two jobs by their times (verify-quick.py --shard).
 on:
   pull_request:
     paths:
@@ -57,9 +62,11 @@ jobs:
     permissions:
       contents: read
       actions: read
+      pull-requests: read
     outputs:
       key: ${{ steps.look.outputs.key }}
       run: ${{ steps.look.outputs.run }}
+      platforms: ${{ steps.look.outputs.platforms }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - id: look
@@ -67,14 +74,19 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           EVENT: ${{ github.event_name }}
           REPO: ${{ github.repository }}
+          NUMBER: ${{ github.event.pull_request.number }}
         run: |
           key=$(bash .github/scripts/native-verified.sh key)
           echo "key=$key" >> "$GITHUB_OUTPUT"
           run=''
+          platforms=true
           if [[ "$EVENT" == pull_request ]]; then
             run=$(bash .github/scripts/native-verified.sh run "$REPO" "$key")
+            platforms=$(bash .github/scripts/platform-changes.sh native "$REPO" "$NUMBER")
           fi
           echo "run=$run" >> "$GITHUB_OUTPUT"
+          echo "platforms=$platforms" >> "$GITHUB_OUTPUT"
+          echo "macOS and Windows run: $platforms" >> "$GITHUB_STEP_SUMMARY"
           if [[ -n "$run" ]]; then
             echo "The native jobs' inputs ($key) passed in $run: they are not checked again." >> "$GITHUB_STEP_SUMMARY"
           else
@@ -91,13 +103,19 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - name: x86-64
+          - name: x86-64 (1/2)
             runner: ubuntu-24.04
             gates: ''
+            shard: 1/2
+          - name: x86-64 (2/2)
+            runner: ubuntu-24.04
+            gates: ''
+            shard: 2/2
           - name: ARM64
             runner: ubuntu-24.04-arm
             # Matches arm64, x86_to_arm64 and arm64_floats.
             gates: arm64
+            shard: ''
     defaults:
       run:
         shell: bash
@@ -108,9 +126,9 @@ jobs:
         with:
           working_directory: native
           cache: false
-          # Rust only where the seed is made: the x86-64 job, and every job
-          # of the nightly and requested runs.
-          install_args: ${{ github.event_name == 'pull_request' && matrix.gates != '' && 'go python' || '' }}
+          # Rust only where the seed is made: the first x86-64 job, and every
+          # job of the nightly and requested runs.
+          install_args: ${{ github.event_name == 'pull_request' && (matrix.gates != '' || matrix.shard == '2/2') && 'go python' || '' }}
       - name: Tools
         # strace for the fault-injection gates; QEMU and an ARM64 assembler
         # unpacked into build/arm64-tools for the ARM64 gates. On ARM64,
@@ -142,9 +160,10 @@ jobs:
       - name: Dependencies
         env:
           GATES: ${{ matrix.gates }}
+          SHARD: ${{ matrix.shard }}
         run: |
           mise run fetch
-          if [[ "$GITHUB_EVENT_NAME" != pull_request || -z "$GATES" ]]; then mise run fetch:seed; fi
+          if [[ "$GITHUB_EVENT_NAME" != pull_request || ( -z "$GATES" && "$SHARD" != 2/2 ) ]]; then mise run fetch:seed; fi
       - name: Go compiler reference
         # build/dev/alchem-upstream, the Go compiler native/ is pinned to:
         # the tls gate also compares with the programs it builds.
@@ -157,16 +176,17 @@ jobs:
         env:
           ALCHEM_VERIFY_MEMORY: 14G
           GATES: ${{ matrix.gates }}
-        run: python3 scripts/verify-quick.py --jobs 4 $GATES
+          SHARD: ${{ matrix.shard }}
+        run: python3 scripts/verify-quick.py --jobs 4 ${SHARD:+--shard "$SHARD"} $GATES
       - name: Complete suite
-        if: github.event_name != 'pull_request' && matrix.gates == ''
+        if: github.event_name != 'pull_request' && matrix.gates == '' && matrix.shard == '1/2'
         env:
           ALCHEM_VERIFY_MEMORY: 14G
         run: bash scripts/verify-local.sh --with-source
       - name: The seed gives the compiler the pinned release gives
         # The first stage can still be made from the source, without a
         # released compiler, and it comes to the same compiler.
-        if: matrix.gates == ''
+        if: matrix.gates == '' && matrix.shard == '1/2'
         env:
           ALCHEM_VERIFY_LIMITED: '1'
         run: |
@@ -179,11 +199,15 @@ jobs:
     # The gates need neither Go nor Rust (#152): every quick gate runs on a
     # runner where neither is on the path and the pinned Go command was
     # never built, against the answers the pinned compiler gave, recorded.
-    name: Gates without Go or Rust
+    name: Gates without Go or Rust (${{ matrix.shard }})
     needs: verified
     if: needs.verified.outputs.run == ''
     runs-on: ubuntu-24.04
     timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1/2, 2/2]
     defaults:
       run:
         shell: bash
@@ -240,7 +264,7 @@ jobs:
             if command -v "$tool"; then echo "$tool is still on the path" >&2; exit 1; fi
           done
           test ! -e build/dev/alchem-upstream
-          python3 scripts/verify-quick.py --jobs 4
+          python3 scripts/verify-quick.py --jobs 4 --shard "${{ matrix.shard }}"
 
   derived:
     # Every file made from other files is what its generator makes of them
@@ -294,7 +318,7 @@ jobs:
     # gates.
     name: Compiler for Windows
     needs: verified
-    if: needs.verified.outputs.run == ''
+    if: needs.verified.outputs.run == '' && needs.verified.outputs.platforms == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     defaults:
@@ -342,7 +366,7 @@ jobs:
     # are Linux x86-64 programs, so it is built here, beside the gates.
     name: Compiler for macOS
     needs: verified
-    if: needs.verified.outputs.run == ''
+    if: needs.verified.outputs.run == '' && needs.verified.outputs.platforms == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     defaults:
@@ -503,11 +527,12 @@ jobs:
           test "$status" = 3
 
   record:
-    # Every job passed: the inputs are recorded as verified, by an artifact
-    # named for their key, which native-verified.sh looks for.
+    # Every job passed, the macOS and Windows ones skipped where the change
+    # does not need them: the inputs are recorded as verified, by an
+    # artifact named for their key, which native-verified.sh looks for.
     name: Record as verified
     needs: [verified, native, without-go, derived, elixir, windows-compiler, macos-compiler, macos, windows]
-    if: needs.verified.outputs.run == ''
+    if: ${{ !cancelled() && needs.verified.outputs.run == '' && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:

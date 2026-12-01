@@ -15,6 +15,7 @@ committing.
 import argparse
 from concurrent.futures import ThreadPoolExecutor,as_completed
 import importlib.util
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -201,6 +202,22 @@ def run_gate(name,frontend,backend,compiler):
     return name,result.returncode,time.monotonic()-started,output
 
 
+def shard(names,k,n):
+    """The gates of the k-th of n parts (from 1): each gate, the longest
+    first, goes to the part with the least time so far. A gate with no time
+    in scripts/gate-seconds.json (a new one) counts as a minute; the file is
+    the times of a CI run, written again when they drift (refresh it from a
+    job's log: the lines 'N.NNs pass name')."""
+    seconds=json.loads((ROOT/'scripts/gate-seconds.json').read_text())
+    load=[0]*n
+    parts=[[] for _ in range(n)]
+    for name in sorted(names,key=lambda g:(-seconds.get(g,60),g)):
+        i=load.index(min(load))
+        parts[i].append(name)
+        load[i]+=seconds.get(name,60)
+    return [g for g in names if g in parts[k-1]]
+
+
 def limited():
     """Re-run under scripts/limited: the gates run side by side and a compile may reserve 16 GiB."""
     if os.environ.get('ALCHEM_VERIFY_LIMITED')=='1':return
@@ -216,6 +233,7 @@ def main():
     parser.add_argument('--jobs',type=int,default=os.cpu_count(),help='parallel gates (default: CPU count)')
     parser.add_argument('--build-only',action='store_true',help='stop after the A1==A2 fixpoint')
     parser.add_argument('--converge',action='store_true',help='with --build-only: A2==A3 instead, for the release that moves the pin past a change of what the compiler makes of its own code')
+    parser.add_argument('--shard',metavar='K/N',help='only the k-th of n parts of the selected gates, shared out by their time in scripts/gate-seconds.json, for CI jobs side by side')
     parser.add_argument('--seed',action='store_true',help='start from the seed the Go frontend and the Rust backend make, not from the pinned release; the gates that take the two run only so')
     args=parser.parse_args()
     if args.list:print('\n'.join(GATES));return
@@ -230,6 +248,11 @@ def main():
     if not args.seed:
         selected=[name for name in selected if name not in seeded]
         if seeded:print(f'not run without --seed (they take the Go frontend and the Rust backend): {", ".join(seeded)}',flush=True)
+    if args.shard:
+        k,n=(int(x) for x in args.shard.split('/'))
+        if not 1<=k<=n:sys.exit(f'--shard {args.shard}: K is from 1 to N')
+        selected=shard(selected,k,n)
+        print(f'part {k} of {n}: {", ".join(selected)}',flush=True)
     if not selected and not args.build_only:sys.exit(f'No gate matches {args.gates}; see --list')
     started=time.monotonic()
     if args.converge and not args.build_only:sys.exit('--converge makes a compiler for a release: it goes with --build-only')
