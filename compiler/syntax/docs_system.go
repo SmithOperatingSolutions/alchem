@@ -84,7 +84,7 @@ func init() {
 	doc("File.mkdir", "Creates a directory whose parent exists.", "alx> File.mkdir(\"doc_mkdir\")", "ok({})", "alx> File.dir?(\"doc_mkdir\")", "true")
 	doc("File.mkdir_p", "Creates a directory and any missing parents; succeeds when it already exists.", "alx> File.mkdir_p(\"doc_mkdir_p/a/b\")", "ok({})")
 	doc("File.read_binary", "Reads a whole file as the bytes it holds, whether or not they are text: an image, an archive or an upload. File.read is for text and refuses bytes that are not UTF-8.",
-		"alx> File.write!(\"doc_read_binary.bin\", \"a\\x00\\xff\")", "alx> File.read_binary(\"doc_read_binary.bin\") == ok(\"a\\x00\\xff\")", "true",
+		"alx> File.write!(\"doc_read_binary.bin\", \"a\\x00\\xff\")", "alx> File.read_binary(\"doc_read_binary.bin\")", "ok(<<97, 0, 255>>)",
 		"alx> File.read(\"doc_read_binary.bin\")", "error(\"file is not valid UTF-8\")")
 	doc("File.read_binary!", "Reads a whole file as the bytes it holds; fails when it cannot be read.", "alx> File.write!(\"doc_read_binary_bang.bin\", \"\\xfe\\xff\")", "alx> byte_size(File.read_binary!(\"doc_read_binary_bang.bin\"))", "2")
 	doc("File.read", "Reads a whole file of text, returning ok(contents) or error(reason); a file whose bytes are not UTF-8 is error(\"file is not valid UTF-8\"), and File.read_binary reads it.", "alx> File.write!(\"doc_read.txt\", \"hello\")", "alx> File.read(\"doc_read.txt\")", "ok(\"hello\")",
