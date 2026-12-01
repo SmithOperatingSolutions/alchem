@@ -209,19 +209,24 @@ jobs:
         env:
           ALCHEM_VERIFY_MEMORY: 14G
         run: |
-          # The runner's image has Go and Rust: every directory of the path
-          # that holds go, cargo or rustc is left out. mise's Python is kept
-          # in a directory of its own, whatever directory it stood in.
-          python=$(mise which python3)
-          mkdir -p "$RUNNER_TEMP/python"
-          ln -sf "$python" "$RUNNER_TEMP/python/python3"
-          kept=("$RUNNER_TEMP/python")
+          # The runner's image has Go and Rust, in /usr/bin among others:
+          # the path becomes one directory of links to every program on it
+          # but those of Go and Rust, with mise's Python first.
+          bin="$RUNNER_TEMP/without-go"
+          mkdir -p "$bin"
+          ln -sf "$(mise which python3)" "$bin/python3"
           IFS=: read -ra dirs <<< "$PATH"
           for d in "${dirs[@]}"; do
-            [[ -x "$d/go" || -x "$d/cargo" || -x "$d/rustc" ]] || kept+=("$d")
+            [[ -d "$d" ]] || continue
+            for f in "$d"/*; do
+              name=${f##*/}
+              case "$name" in
+                go|gofmt|cargo|cargo-*|rustc|rustup|rustdoc|rustfmt|rust-*|clippy-driver) continue ;;
+              esac
+              [[ -x "$f" && ! -d "$f" && ! -e "$bin/$name" ]] && ln -s "$f" "$bin/$name"
+            done
           done
-          PATH=$(IFS=:; echo "${kept[*]}")
-          export PATH
+          export PATH="$bin"
           for tool in go cargo rustc; do
             if command -v "$tool"; then echo "$tool is still on the path" >&2; exit 1; fi
           done
