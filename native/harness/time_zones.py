@@ -31,8 +31,8 @@ RUNS=[('defmodule T do\n'
   'end\n',
   0,
   b'true\n~U[2026-02-28 12:00:00Z]\n"2026-03-29T12:00:00+02:00"\n"2026-03-29T13:00:00+02:00"\n"2026-01-05 13:00:00+01:00 CET Europe/Paris"\nerror("un'
-  b'known time zone \\"Mars/Olympus\\"")\n"2026-07-04T12:00:00-04:00"\n-14400\n:eq\n"12:00 EDT -0400"\n#DateTime<2026-07-05 01:00:00.250000+09:00 Asia/'
-  b'Tokyo>\n',
+  b'known time zone \\"Mars/Olympus\\"")\n"2026-07-04T12:00:00-04:00"\n-14400\n:eq\n"12:00 EDT -0400"\n#DateTime<2026-07-05 01:00:00.25+09:00 Asia/Toky'
+  b'o>\n',
   b'',
   {'ZONEINFO': 'zi'},
   b''),
@@ -377,20 +377,20 @@ RUNS=[('defmodule T do\n'
   b'#DateTime<2026-03-29 01:59:59+01:00 Europe/Paris> 2026-03-29 01:59:59+01:00 CET Europe/Paris {3600, 1774745999}\n#DateTime<2026-03-29 03:00:00+02'
   b':00 Europe/Paris> 2026-03-29 03:00:00+02:00 CEST Europe/Paris {7200, 1774746000}\n#DateTime<2026-03-29 03:30:00+02:00 Europe/Paris> 2026-03-29 03'
   b':30:00+02:00 CEST Europe/Paris {7200, 1774747800}\n#DateTime<2026-03-29 03:00:00+02:00 Europe/Paris> 2026-03-29 03:00:00+02:00 CEST Europe/Paris '
-  b'{7200, 1774746000}\n#DateTime<2026-10-25 01:59:59+02:00 Europe/Paris> 2026-10-25 01:59:59+02:00 CEST Europe/Paris {7200, 1792886399}\n#DateTim'
-  b'e<2026-10-25 02:00:00+01:00 Europe/Paris> 2026-10-25 02:00:00+01:00 CET Europe/Paris {3600, 1792890000}\n#DateTime<2026-10-25 02:30:00+01:00 Euro'
-  b'pe/Paris> 2026-10-25 02:30:00+01:00 CET Europe/Paris {3600, 1792891800}\n#DateTime<2026-10-25 03:00:00+01:00 Europe/Paris> 2026-10-25 03:00:00+01'
-  b':00 CET Europe/Paris {3600, 1792893600}\n#DateTime<1900-01-01 00:00:00+00:09 Europe/Paris> 1900-01-01 00:00:00+00:09 PMT Europe/Paris {561, -2208'
-  b'989361}\n#DateTime<2600-07-01 12:00:00.500000+02:00 Europe/Paris> 2600-07-01 12:00:00.5+02:00 CEST Europe/Paris {7200, 19896573600}\n#DateTime'
-  b'<2026-03-08 01:30:00-05:00 America/New_York> 2026-03-08 01:30:00-05:00 EST America/New_York {-18000, 1772951400}\n#DateTime<2026-11-01 01:30:00-0'
-  b'4:00 America/New_York> 2026-11-01 01:30:00-04:00 EDT America/New_York {-14400, 1793511000}\n#DateTime<2026-11-01 02:00:00-05:00 America/New_York>'
-  b' 2026-11-01 02:00:00-05:00 EST America/New_York {-18000, 1793516400}\n#DateTime<2026-01-01 00:00:00+09:00 Asia/Tokyo> 2026-01-01 00:00:00+09:00 J'
-  b'ST Asia/Tokyo {32400, 1767193200}\n#DateTime<1948-05-02 01:30:00+10:00 Asia/Tokyo> 1948-05-02 01:30:00+10:00 JDT Asia/Tokyo {36000, -68380020'
-  b'0}\n#DateTime<2025-10-05 03:30:00+11:00 Test/South> 2025-10-05 03:30:00+11:00 SDT Test/South {39600, 1759595400}\n#DateTime<2025-04-06 02:30:0'
-  b'0+10:00 Test/South> 2025-04-06 02:30:00+10:00 SST Test/South {36000, 1743870600}\n#DateTime<2025-01-01 00:00:00+11:00 Test/South> 2025-01-01 00:0'
-  b'0:00+11:00 SDT Test/South {39600, 1735650000}\n#DateTime<2000-02-29 00:29:00+00:00 Test/Days> 2000-02-29 00:29:00+00:00 ZZT Test/Days {0, 9517841'
-  b'40}\n#DateTime<2000-02-29 02:01:00+01:30 Test/Days> 2000-02-29 02:01:00+01:30 ZZS Test/Days {5400, 951784260}\n#DateTime<2000-10-27 01:15:00+0'
-  b'1:30 Test/Days> 2000-10-27 01:15:00+01:30 ZZS Test/Days {5400, 972603900}\nunknown time zone "Test/Nothing"\n',
+  b'{7200, 1774746000}\n#DateTime<2026-10-25 01:59:59+02:00 Europe/Paris> 2026-10-25 01:59:59+02:00 CEST Europe/Paris {7200, 1792886399}\n#DateTime<20'
+  b'26-10-25 02:00:00+01:00 Europe/Paris> 2026-10-25 02:00:00+01:00 CET Europe/Paris {3600, 1792890000}\n#DateTime<2026-10-25 02:30:00+01:00 Europe/P'
+  b'aris> 2026-10-25 02:30:00+01:00 CET Europe/Paris {3600, 1792891800}\n#DateTime<2026-10-25 03:00:00+01:00 Europe/Paris> 2026-10-25 03:00:00+01:00 '
+  b'CET Europe/Paris {3600, 1792893600}\n#DateTime<1900-01-01 00:00:00+00:09 Europe/Paris> 1900-01-01 00:00:00+00:09 PMT Europe/Paris {561, -22089893'
+  b'61}\n#DateTime<2600-07-01 12:00:00.5+02:00 Europe/Paris> 2600-07-01 12:00:00.5+02:00 CEST Europe/Paris {7200, 19896573600}\n#DateTime<2026-03-08 0'
+  b'1:30:00-05:00 America/New_York> 2026-03-08 01:30:00-05:00 EST America/New_York {-18000, 1772951400}\n#DateTime<2026-11-01 01:30:00-04:00 America/'
+  b'New_York> 2026-11-01 01:30:00-04:00 EDT America/New_York {-14400, 1793511000}\n#DateTime<2026-11-01 02:00:00-05:00 America/New_York> 2026-11-01 0'
+  b'2:00:00-05:00 EST America/New_York {-18000, 1793516400}\n#DateTime<2026-01-01 00:00:00+09:00 Asia/Tokyo> 2026-01-01 00:00:00+09:00 JST Asia/Tokyo'
+  b' {32400, 1767193200}\n#DateTime<1948-05-02 01:30:00+10:00 Asia/Tokyo> 1948-05-02 01:30:00+10:00 JDT Asia/Tokyo {36000, -683800200}\n#DateTime<2025'
+  b'-10-05 03:30:00+11:00 Test/South> 2025-10-05 03:30:00+11:00 SDT Test/South {39600, 1759595400}\n#DateTime<2025-04-06 02:30:00+10:00 Test/South> 2'
+  b'025-04-06 02:30:00+10:00 SST Test/South {36000, 1743870600}\n#DateTime<2025-01-01 00:00:00+11:00 Test/South> 2025-01-01 00:00:00+11:00 SDT Test/S'
+  b'outh {39600, 1735650000}\n#DateTime<2000-02-29 00:29:00+00:00 Test/Days> 2000-02-29 00:29:00+00:00 ZZT Test/Days {0, 951784140}\n#DateTime<2000-02'
+  b'-29 02:01:00+01:30 Test/Days> 2000-02-29 02:01:00+01:30 ZZS Test/Days {5400, 951784260}\n#DateTime<2000-10-27 01:15:00+01:30 Test/Days> 2000-10-2'
+  b'7 01:15:00+01:30 ZZS Test/Days {5400, 972603900}\nunknown time zone "Test/Nothing"\n',
   b'',
   {'ZONEINFO': 'zi'},
   b''),

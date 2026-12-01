@@ -693,8 +693,9 @@ ins_float:
 .endif
 # A date or time of the library is written as its sigil, the fields after
 # the struct's count: 30 Date (year, month, day), 31 Time (hour, minute,
-# second, microsecond), 32 NaiveDateTime (both), 33 DateTime (both, then the
-# time zone and the offset in seconds). A DateTime outside Etc/UTC is
+# second, microsecond: the address of the pair {value, precision}), 32
+# NaiveDateTime (both), 33 DateTime (both, then the time zone and the offset
+# in seconds). A DateTime outside Etc/UTC is
 # written #DateTime<day clock+hh:mm zone>.
 ins_calendar:
  push rdi
@@ -824,15 +825,63 @@ ins_clock:
  mov edx,2
  call ins_padded
  pop rdi
+# The microsecond is a pair, {value, precision} as Elixir's: after a
+# point, the first precision characters (six at most) of the value written
+# in six digits or more, a minus sign counted among them, as the pinned
+# runtime's fmt.Sprintf("%06d") writes it; nothing for a precision of 0.
  mov rdi,[rdi+32]
- test rdi,rdi
- jz 9f
- push rdi
+ mov rdx,[rdi+16]
+ test rdx,rdx
+ jle 9f
+ cmp rdx,6
+ jle 1f
+ mov edx,6
+1:
+ push rdx
+ mov rax,[rdi+8]
+ sub rsp,32
+ lea rsi,[rsp+32]
+ mov ecx,10
+ mov r8d,6
+ xor r9d,r9d
+ test rax,rax
+ jns 2f
+ neg rax
+ mov r9d,1
+ dec r8d
+2:
+ xor edx,edx
+ div rcx
+ add dl,48
+ dec rsi
+ mov [rsi],dl
+ dec r8d
+ test rax,rax
+ jnz 2b
+3:
+ test r8d,r8d
+ jle 4f
+ dec rsi
+ mov byte ptr [rsi],48
+ dec r8d
+ jmp 3b
+4:
+ test r9d,r9d
+ jz 5f
+ dec rsi
+ mov byte ptr [rsi],45
+5:
+ push rsi
  mov al,46
  call ins_char
- pop rdi
- mov edx,6
- jmp ins_padded
+6:
+ mov rsi,[rsp]
+ mov al,[rsi]
+ call ins_char
+ inc qword ptr [rsp]
+ dec qword ptr [rsp+40]
+ jnz 6b
+ add rsp,48
 9:
  ret
 # The integer in RDI in at least EDX characters: zeros after its sign, as

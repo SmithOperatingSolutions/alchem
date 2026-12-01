@@ -329,7 +329,8 @@ defmodule NativeSigils do
   end
   # hour:minute:second at a position, the hour in one digit or two, and a
   # fraction of any length after a point or a comma: the position after it
-  # (3 bytes), hour, minute, second and the microseconds (3 bytes).
+  # (3 bytes), hour, minute, second, the microseconds (3 bytes) and their
+  # precision, the digits written up to six.
   def sg_clock(text: bytes, at: integer): bytes do
     wide = if sg_digit(text,at+1) < 0 do 0 else 1 end
     hour = if wide == 1 do sg_pair(text,at) else sg_digit(text,at) end
@@ -341,7 +342,7 @@ defmodule NativeSigils do
     split = if (mark-46)*(mark-44) != 0 do 0 else if sg_digit(text,next+7) < 0 do 0 else 1 end end
     stop = if split == 1 do sg_digits_end(text,next+7) else next+6 end
     if hour < 0 do b[] else if hour > 23 do b[] else if minute < 0 do b[] else if minute > 59 do b[] else if second < 0 do b[] else if second > 59 do b[] else if colons == 0 do b[] else
-      nc_join(nc_u24(stop),b[hour,minute,second],nc_u24(if split == 1 do sg_fraction(text,next+7,stop,6) else 0 end))
+      nc_join(nc_u24(stop),b[hour,minute,second],Enum.concat(nc_u24(if split == 1 do sg_fraction(text,next+7,stop,6) else 0 end),b[if split == 0 do 0 else if stop-next-7 > 6 do 6 else stop-next-7 end end]))
     end end end end end end end
   end
   # Z, or a sign, two digits of hours, a colon and two of minutes: the
@@ -375,8 +376,8 @@ defmodule NativeSigils do
     end
   end
   # The moment total seconds into a date, in Coordinated Universal Time:
-  # the year and one (2 bytes), month, day, hour, minute, second and the
-  # microseconds (3 bytes).
+  # the year and one (2 bytes), month, day, hour, minute, second, the
+  # microseconds (3 bytes) and their precision.
   def sg_settle(date: bytes, total: integer, micro: bytes): bytes do
     hour = nc_units(total,3600)
     minute = nc_units(total-hour*3600,60)
@@ -391,12 +392,12 @@ defmodule NativeSigils do
     gap = Enum.at(text,nc_cursor(dated,0),0)
     joined = if (letter-68)*(letter-84) == 0 do 1 else if (gap-84)*(gap-32) == 0 do 1 else 0 end end
     from = if letter == 84 do 0 else nc_cursor(dated,0)+1 end
-    timed = if Enum.count(dated) == 0 do b[] else if letter == 68 do nc_join(nc_u24(nc_cursor(dated,0)),b[0,0,0],b[0,0,0]) else sg_clock(text,from) end end
+    timed = if Enum.count(dated) == 0 do b[] else if letter == 68 do nc_join(nc_u24(nc_cursor(dated,0)),b[0,0,0],b[0,0,0,0]) else sg_clock(text,from) end end
     zoned = if Enum.count(timed) == 0 do b[] else if letter != 85 do nc_join(nc_u24(nc_cursor(timed,0)),b[0],b[0,0,0]) else sg_zone(text,nc_cursor(timed,0)) end end
     shift = if Enum.at(zoned,3,0) == 1 do nc_cursor(zoned,4) else 0-nc_cursor(zoned,4) end
     total = Enum.at(timed,3,0)*3600+Enum.at(timed,4,0)*60+Enum.at(timed,5,0)+shift
     if Enum.count(zoned)*joined == 0 do b[] else if nc_cursor(zoned,0) != Enum.count(text) do b[] else
-      sg_settle(nc_join(nc_u16(nc_read(dated,3)+1),nc_slice(dated,5,7),b[]),total,nc_slice(timed,6,9))
+      sg_settle(nc_join(nc_u16(nc_read(dated,3)+1),nc_slice(dated,5,7),b[]),total,nc_slice(timed,6,10))
     end end
   end
   # The record of a function (kind 0) or struct (kind 64) called name in
@@ -441,13 +442,18 @@ defmodule NativeSigils do
     if found == 0 do 0 else if nc_owner(table,id) != sg_types(source,table) do 0 else found end end
   end
   # Push the numbers of a moment from index first up to stop: the year is
-  # kept as itself and one.
+  # kept as itself and one; the microseconds as the pair {value, precision}
+  # (sg_micro).
   def sg_pushes(moment: bytes, first: integer, stop: integer): bytes do
     year = nc_read(moment,0)-1
-    value = if first == 0 do b[] else if first < 6 do b[104,Enum.at(moment,first+1,0),0,0,0] else Enum.concat(b[104],nc_u32(nc_cursor(moment,7))) end end
+    value = if first == 0 do b[] else if first < 6 do b[104,Enum.at(moment,first+1,0),0,0,0] else sg_micro(moment) end end
     if first >= stop do b[] else
       Enum.concat(if first > 0 do value else if year < 0 do b[104,255,255,255,255] else Enum.concat(b[104],nc_u32(year)) end end,sg_pushes(moment,first+1,stop))
     end
+  end
+  # The pair of a moment's microseconds and their precision, made and pushed.
+  def sg_micro(moment: bytes): bytes do
+    nc_join(Enum.concat(b[104],nc_u32(nc_cursor(moment,7))),b[104,Enum.at(moment,10,0),0,0,0],nc_join(nc_allocate_emit(16),b[72,199,2,2,0,0,0],Enum.concat(nr_stores(2),b[82])))
   end
   # A calendar sigil: the struct of its name with the fields of its moment,
   # a DateTime in Etc/UTC with offset 0.

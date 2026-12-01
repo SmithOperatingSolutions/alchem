@@ -1,17 +1,22 @@
 # Time: times of day and the program clock, after the pinned runtime. The
 # struct and the functions named with two letters are in library/Date.alc,
 # which says how these files are written.
+# A microsecond given has all six digits of precision, as Elixir's
+# Time.new/4 gives it; none given is none.
 #: new/4 needs Date.cm/2
   def new(h: integer, m: integer, s: integer, u: integer): result[Time, string] do
-    if Date.cb([2000, 1, 1], [h, m, s, u]) do error("invalid time") else ok(%Time{hour: h, minute: m, second: s, microsecond: u}) end
+    if Date.cb([2000, 1, 1], [h, m, s, u]) do error("invalid time") else ok(%Time{hour: h, minute: m, second: s, microsecond: {u, 6}}) end
   end
-#: new/3 needs new/4
+#: new/3 needs new/4 Date.cm/2
   def new(h: integer, m: integer, s: integer): result[Time, string] do
-    Time.new(h, m, s, 0)
-  end
-#: new!/3 needs new/4
-  def new!(h: integer, m: integer, s: integer): Time do
     case Time.new(h, m, s, 0) do
+      ok(a) -> ok(Date.dp(a, 0))
+      error(e) -> error(e)
+    end
+  end
+#: new!/3 needs new/3
+  def new!(h: integer, m: integer, s: integer): Time do
+    case Time.new(h, m, s) do
       ok(a) -> a
       error(e) -> raise(e)
     end
@@ -19,7 +24,7 @@
 #: from_iso8601/1 needs Date.cr/2 Sys.q/1
   def from_iso8601(s: string): result[Time, string] do
     case Date.cr(s, 1) do
-      [h, m, c, u] -> ok(%Time{hour: h, minute: m, second: c, microsecond: u})
+      [h, m, c, u] -> ok(%Time{hour: h, minute: m, second: c, microsecond: {u, Date.dd(s, 0)}})
       _ -> error("invalid time: "<>Sys.q(s))
     end
   end
@@ -32,11 +37,11 @@
   end
 #: to_iso8601/1 needs Date.cm/2
   def to_iso8601(t: Time): string do
-    Date.ct([t.hour, t.minute, t.second, t.microsecond], "")
+    Date.ct([t.hour, t.minute, t.second, elem(t.microsecond, 0), elem(t.microsecond, 1)], "")
   end
 #: to_string/1 needs Date.cm/2
   def to_string(t: Time): string do
-    Date.ct([t.hour, t.minute, t.second, t.microsecond], "")
+    Date.ct([t.hour, t.minute, t.second, elem(t.microsecond, 0), elem(t.microsecond, 1)], "")
   end
 #: diff/3 needs Date.cm/2
   def diff(a: Time, b: Time, u: atom): integer do
@@ -63,7 +68,7 @@
 # day.
   def add(t: Time, a: integer, u: atom): Time do
     n = Date.cp(86400000000, u)
-    Date.ck(t, a%(n+1)*(86400000000/n))
+    Date.dp(Date.ck(t, a%(n+1)*(86400000000/n)), max(elem(t.microsecond, 1), Date.de(u, 0)))
   end
 #: add/2 needs Date.cm/2
   def add(t: Time, s: integer): Time do
@@ -71,17 +76,17 @@
   end
 #: truncate/2 needs Date.cm/2
   def truncate(t: Time, p: atom): Time do
-    %Time{t | microsecond: Date.cc(t.microsecond, p)}
+    %Time{t | microsecond: {Date.cc(elem(t.microsecond, 0), p), min(elem(t.microsecond, 1), Date.de(p, 0))}}
   end
 #: shift/2 needs Date.cm/2
   def shift(t: Time, b: Duration): Time do
     if b.year != 0 or b.month != 0 or b.week != 0 or b.day != 0 do raise("a time is shifted by hours, minutes, seconds and microseconds only") end
-    [y, m, d, h, i, s, u] = Date.ch([1970, 1, 1, t.hour, t.minute, t.second, t.microsecond], [0, 0, 0, 0, b.hour, b.minute, b.second, b.microsecond])
-    %Time{hour: h, minute: i, second: s, microsecond: u}
+    [y, m, d, h, i, s, u] = Date.ch([1970, 1, 1, t.hour, t.minute, t.second, elem(t.microsecond, 0)], [0, 0, 0, 0, b.hour, b.minute, b.second, b.microsecond])
+    %Time{hour: h, minute: i, second: s, microsecond: {u, if b.microsecond != 0 do 6 else elem(t.microsecond, 1) end}}
   end
 #: utc_now/0 needs Date.cm/2
   def utc_now(): Time do
-    Date.ck(%Time{hour: 0, minute: 0, second: 0, microsecond: 0}, System.system_time()/1000%86400000000)
+    Date.ck(%Time{hour: 0, minute: 0, second: 0, microsecond: {0, 6}}, System.system_time()/1000%86400000000)
   end
 #: now/0
   def now(): integer do

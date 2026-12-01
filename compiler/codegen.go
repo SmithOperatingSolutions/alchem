@@ -520,15 +520,17 @@ func (o *inspectOpts)of(v reflect.Value)string{
 // inspectCalendar writes dates and times as their sigils, as Elixir does.
 func inspectCalendar(name string,fields []reflect.Value)(string,bool){
 	n:=func(i int)int64{return fields[i].Int()}
-	clock:=func(h,m,sec,micro int64)string{t:=fmt.Sprintf("%02d:%02d:%02d",h,m,sec);if micro!=0{t+=fmt.Sprintf(".%06d",micro)};return t}
+	// A microsecond is {value, precision}: as many digits as the precision.
+	us:=func(i int)string{p:=fields[i].Field(1).Int();if p<=0{return ""};return "."+fmt.Sprintf("%06d",fields[i].Field(0).Int())[:min(p,6)]}
+	clock:=func(h,m,sec int64,micro string)string{return fmt.Sprintf("%02d:%02d:%02d",h,m,sec)+micro}
 	switch name{
 	case "Range":if n(2)==1||n(2)==-1&&n(0)>n(1){return fmt.Sprintf("%d..%d",n(0),n(1)),true};return fmt.Sprintf("%d..%d//%d",n(0),n(1),n(2)),true
 	case "Date":return fmt.Sprintf("~D[%04d-%02d-%02d]",n(0),n(1),n(2)),true
-	case "Time":return "~T["+clock(n(0),n(1),n(2),n(3))+"]",true
-	case "NaiveDateTime":return fmt.Sprintf("~N[%04d-%02d-%02d %s]",n(0),n(1),n(2),clock(n(3),n(4),n(5),n(6))),true
+	case "Time":return "~T["+clock(n(0),n(1),n(2),us(3))+"]",true
+	case "NaiveDateTime":return fmt.Sprintf("~N[%04d-%02d-%02d %s]",n(0),n(1),n(2),clock(n(3),n(4),n(5),us(6))),true
 	case "DateTime":
 		zone:=fields[7].String()
-		day:=fmt.Sprintf("%04d-%02d-%02d %s",n(0),n(1),n(2),clock(n(3),n(4),n(5),n(6)))
+		day:=fmt.Sprintf("%04d-%02d-%02d %s",n(0),n(1),n(2),clock(n(3),n(4),n(5),us(6)))
 		if zone=="Etc/UTC"{return "~U["+day+"Z]",true}
 		offset:=n(8);sign:="+";if offset<0{sign,offset="-",-offset}
 		return fmt.Sprintf("#DateTime<%s%s%02d:%02d %s>",day,sign,offset/3600,offset%3600/60,zone),true

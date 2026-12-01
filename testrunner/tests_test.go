@@ -98,6 +98,33 @@ end
 	}
 }
 
+// A date or time written as a sigil shows in a failed assertion's code as it
+// was written, as Elixir shows it, and a struct written out stays a struct.
+func TestFailedCodeKeepsCalendarSigils(t *testing.T) {
+	dir := project(t, `defmodule CalcTest do
+  test "sigil" do
+    assert(DateTime.add(~U[2026-01-05T10:00:00Z], 1500, :millisecond) == ~U[2026-01-05 10:00:01.5Z])
+  end
+
+  test "struct" do
+    assert(Time.add(~T[10:00:00], 1) == %Time{hour: 1, minute: 0, second: 0, microsecond: {0, 0}})
+  end
+end
+`)
+	_, out, err := run(t, dir, Options{Seed: 1})
+	if !errors.Is(err, ErrFailed) {
+		t.Fatalf("err=%v\n%s", err, out)
+	}
+	for _, want := range []string{
+		"code:  DateTime.add(~U[2026-01-05T10:00:00Z], 1500, :millisecond) == ~U[2026-01-05 10:00:01.5Z]",
+		"code:  Time.add(~T[10:00:00], 1) == %Time{hour: 1, minute: 0, second: 0, microsecond: {0, 0}}",
+	} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("missing %q in:\n%s", want, out)
+		}
+	}
+}
+
 func TestFailuresAreIsolatedAndReported(t *testing.T) {
 	dir := project(t, `defmodule CalcTest do
   import "calc.alc"

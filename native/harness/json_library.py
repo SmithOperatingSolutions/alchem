@@ -59,14 +59,14 @@ RUNS=[('defmodule Main do\n'
   'end\n',
   2,
   b'{"first":1,"last":3,"step":1}\n{"first":1,"last":10,"step":3}\n{"year":2024,"month":1,"day":2}\n{"hour":10,"minute":11,"second":12,"microsecond'
-  b'":500000}\n{"year":2024,"month":1,"day":2,"hour":10,"minute":11,"second":12,"microsecond":0}\n{"year":2024,"month":1,"day":2,"hour":10,"minute'
-  b'":11,"second":12,"microsecond":0,"time_zone":"Etc/UTC","utc_offset":0}\n[1,2,3]\n{"x":1,"name":"a\\u003cb\\u003e\\u0026\\u2028\\u0001\\n\\t\\b'
-  b'\\f\\r\\"\\\\/\xc3\xa9\x7f","tags":["a","b"],"opt":null}\n["dot",{"circle":[1.5]},{"rect":[1,2]}]\n[1,2]\n{"ok":[1]}\n{"1":"a","2":"b","10":"c'
-  b'"}\n[1.5]\n{"1.5":"a","2.0":"b","1.0e20":"c"}\n{"false":"b","true":"a"}\n{"{0, \\"b\\"}":"b","{1, \\"a\\"}":"a"}\n{"a":2,"b":1}\n[1,1.5,100000'
-  b',1e+06,1e+20,1e+21,1e+22,0.0001,1e-05,1.23456789e+08,1e-07,-0,1.23456789e+07,5e-324,1.7976931348623157e+308,0.1,1e+06,123456.7]\n{\n  "a": [],'
-  b'\n  "k": [\n    1,\n    2\n  ]\n}\n[\n  [],\n  {\n    "a": {}\n  },\n  [\n    []\n  ],\n  "s",\n  {}\n]\n5\nerror("#Function<> cannot be writt'
-  b'en as JSON")\nerror("#Function<> cannot be written as JSON")\nerror("#Regexp<> cannot be written as JSON")\nok("\\"x\\"")\n[null,2,"\xc3\xa9",{"'
-  b'a":false,"b":1}]\n[null,[1]]\n"\xef\xbf\xbd\xef\xbf\xbd ok \xef\xbf\xbd\xef\xbf\xbd"\n',
+  b'":[500000,1]}\n{"year":2024,"month":1,"day":2,"hour":10,"minute":11,"second":12,"microsecond":[0,0]}\n{"year":2024,"month":1,"day":2,"hour":10'
+  b',"minute":11,"second":12,"microsecond":[0,0],"time_zone":"Etc/UTC","utc_offset":0}\n[1,2,3]\n{"x":1,"name":"a\\u003cb\\u003e\\u0026\\u2028\\u0001\\n'
+  b'\\t\\b\\f\\r\\"\\\\/\xc3\xa9\x7f","tags":["a","b"],"opt":null}\n["dot",{"circle":[1.5]},{"rect":[1,2]}]\n[1,2]\n{"ok":[1]}\n{"1":"a","2":"b","10":"c"}\n[1.5]\n{"1'
+  b'.5":"a","2.0":"b","1.0e20":"c"}\n{"false":"b","true":"a"}\n{"{0, \\"b\\"}":"b","{1, \\"a\\"}":"a"}\n{"a":2,"b":1}\n[1,1.5,100000,1e+06,1e+20,1e+21,1'
+  b'e+22,0.0001,1e-05,1.23456789e+08,1e-07,-0,1.23456789e+07,5e-324,1.7976931348623157e+308,0.1,1e+06,123456.7]\n{\n  "a": [],\n  "k": [\n    1,\n   '
+  b' 2\n  ]\n}\n[\n  [],\n  {\n    "a": {}\n  },\n  [\n    []\n  ],\n  "s",\n  {}\n]\n5\nerror("#Function<> cannot be written as JSON")\nerror("#Function<> cann'
+  b'ot be written as JSON")\nerror("#Regexp<> cannot be written as JSON")\nok("\\"x\\"")\n[null,2,"\xc3\xa9",{"a":false,"b":1}]\n[null,[1]]\n"\xef\xbf\xbd\xef\xbf\xbd ok \xef\xbf\xbd\xef\xbf'
+  b'\xbd"\n',
   b'<stdin>:46:13: #Function<> cannot be written as JSON\n  at Main.main (<stdin>:46)\n',
   {},
   b''),
@@ -377,22 +377,22 @@ RUNS=[('defmodule Main do\n'
   'end\n',
   0,
   b'ok(1..3)\nok(~D[2024-01-02])\nerror("expected an object for Date, found a list")\nok(~U[2024-01-02 10:11:12Z])\nerror("microsecond: missing")\nok'
-  b'(~N[2024-01-02 10:11:12.500000])\nok(ok(1))\nok(error("e"))\nerror("expected one of ok, error, found nope")\nerror("ok: expected 1 fields, found'
-  b' 0")\nerror("right: missing")\nok(MapSet.new([{1, "z"}, {2, "a"}, {2, "b"}]))\nerror("0x10: expected a float as the key, found \\"0x10\\"")\nok(%{'
-  b'-5 => 3, 1 => 1, 7 => 4})\nerror("1.0: expected an integer as the key, found \\"1.0\\"")\nerror("True: expected true or false as the key, found '
-  b'\\"True\\"")\nok(%{:a => Shape.circle(2.0), :b => Shape.point, :c => Shape.square(1.0, 2.5)})\nerror("[1]: expected one of point, circle, square'
-  b', found oval")\nerror("[0].circle: expected 1 fields, found 0")\nerror("[1].point: expected 0 fields, found 1")\nerror("[0].circle: expected a '
-  b'list, found an integer")\nerror("[0]: expected one of point, circle, square, found an object")\nerror("square[1]: expected a float, found a st'
-  b'ring")\nerror("expected one of point, circle, square, found an integer")\nerror("expected one of point, circle, square, found an object")\nerro'
-  b'r("tags[1]: expected a string, found an integer")\nerror("price: missing")\nok(%Item{id: "a", price: 3, tags: [], note: none})\nerror("expected'
-  b' an object for Item, found a list")\nerror("[0].note: expected a string, found an integer")\nerror("expected a list of 2, found one of 1")\nerr'
-  b'or("[1]: expected a list of 2, found one of 1")\nerror("expected a list, found an object")\nerror("invalid JSON: invalid character \'o\' in lite'
-  b'ral null (expecting \'u\')")\nerror("expected an integer, found a float")\nok(2.0)\nok(none)\nerror("expected a boolean, found an integer")\nok(JSO'
-  b'N.object(%{"k" => JSON.integer(1)}))\nok(:hello world)\nerror("expected a string, found an integer")\nerror("expected a string, found null")\nok'
-  b'(MapSet.new([1, 2, 3]))\nerror("[2]: expected a string, found an integer")\nok(MapSet.new([1.5, 2.0]))\nok(MapSet.new([false, true]))\nok(MapSet'
-  b'.new([:a, :b]))\nerror("a.b[2]: expected an integer, found a string")\nerror("expected an object, found a list")\nerror("expected a list, found'
-  b' an object")\nerror("x.y.id: expected a string, found an integer")\nerror("[0].id: missing")\nerror("[1]: expected a boolean, found an integer"'
-  b')\nerror("expected a float, found a string")\nok([1, 2])\nerror("expected an integer, found a string")\n',
+  b'(~N[2024-01-02 10:11:12.5])\nok(ok(1))\nok(error("e"))\nerror("expected one of ok, error, found nope")\nerror("ok: expected 1 fields, found 0")\n'
+  b'error("right: missing")\nok(MapSet.new([{1, "z"}, {2, "a"}, {2, "b"}]))\nerror("0x10: expected a float as the key, found \\"0x10\\"")\nok(%{-5 =>'
+  b' 3, 1 => 1, 7 => 4})\nerror("1.0: expected an integer as the key, found \\"1.0\\"")\nerror("True: expected true or false as the key, found \\"Tru'
+  b'e\\"")\nok(%{:a => Shape.circle(2.0), :b => Shape.point, :c => Shape.square(1.0, 2.5)})\nerror("[1]: expected one of point, circle, square, fou'
+  b'nd oval")\nerror("[0].circle: expected 1 fields, found 0")\nerror("[1].point: expected 0 fields, found 1")\nerror("[0].circle: expected a list,'
+  b' found an integer")\nerror("[0]: expected one of point, circle, square, found an object")\nerror("square[1]: expected a float, found a string"'
+  b')\nerror("expected one of point, circle, square, found an integer")\nerror("expected one of point, circle, square, found an object")\nerror("ta'
+  b'gs[1]: expected a string, found an integer")\nerror("price: missing")\nok(%Item{id: "a", price: 3, tags: [], note: none})\nerror("expected an o'
+  b'bject for Item, found a list")\nerror("[0].note: expected a string, found an integer")\nerror("expected a list of 2, found one of 1")\nerror("['
+  b'1]: expected a list of 2, found one of 1")\nerror("expected a list, found an object")\nerror("invalid JSON: invalid character \'o\' in literal n'
+  b'ull (expecting \'u\')")\nerror("expected an integer, found a float")\nok(2.0)\nok(none)\nerror("expected a boolean, found an integer")\nok(JSON.obj'
+  b'ect(%{"k" => JSON.integer(1)}))\nok(:hello world)\nerror("expected a string, found an integer")\nerror("expected a string, found null")\nok(MapS'
+  b'et.new([1, 2, 3]))\nerror("[2]: expected a string, found an integer")\nok(MapSet.new([1.5, 2.0]))\nok(MapSet.new([false, true]))\nok(MapSet.new('
+  b'[:a, :b]))\nerror("a.b[2]: expected an integer, found a string")\nerror("expected an object, found a list")\nerror("expected a list, found an o'
+  b'bject")\nerror("x.y.id: expected a string, found an integer")\nerror("[0].id: missing")\nerror("[1]: expected a boolean, found an integer")\nerr'
+  b'or("expected a float, found a string")\nok([1, 2])\nerror("expected an integer, found a string")\n',
   b'',
   {},
   b''),
@@ -533,18 +533,17 @@ RUNS=[('defmodule Main do\n'
   'end\n',
   2,
   b'{"first":1,"last":3,"step":1}\n{"first":1,"last":10,"step":3}\n{"year":2024,"month":1,"day":2}\n{"hour":10,"minute":11,"second":12,"microsecond'
-  b'":500000}\n{"year":2024,"month":1,"day":2,"hour":10,"minute":11,"second":12,"microsecond":0}\n{"year":2024,"month":1,"day":2,"hour":10,"minute'
-  b'":11,"second":12,"microsecond":0,"time_zone":"Etc/UTC","utc_offset":0}\n[1,2,3]\n{"x":1,"name":"a\\u003cb\\u003e\\u0026\\u2028\\u0001\\n\\t\\b'
-  b'\\f\\r\\"\\\\/\xc3\xa9\x7f","tags":["a","b"],"opt":null}\n["dot",{"circle":[1.5]},{"rect":[1,2]}]\n[1,2]\n{"ok":[1]}\n[{"error":["bad"]}]\n{"1"'
-  b':"a","2":"b","10":"c"}\n{"1.5":"a","2.0":"b","1.0e20":"c"}\n{"false":"b","true":"a"}\n{"{0, \\"b\\"}":"b","{1, \\"a\\"}":"a"}\n{"a":2,"b":1}\n[1,'
-  b'1.5,100000,1e+06,1e+20,1e+21,1e+22,0.0001,1e-05,1.23456789e+08,1e-07,-0,1.23456789e+07,5e-324,1.7976931348623157e+308,0.1,1e+06,123456.7,1.23456'
-  b'7e+06,0.001234,100.5,-2.5e-10,3e+100]\n{\n  "a": [],\n  "k": [\n    1,\n    2\n  ]\n}\n[\n  [],\n  {\n    "a": {}\n  },\n  [\n    []\n  ],\n  "s'
-  b'",\n  {}\n]\n[\n  "dot",\n  {\n    "circle": [\n      1.5\n    ]\n  },\n  {\n    "rect": [\n      1,\n      2\n    ]\n  }\n]\n{\n  "x": 1,\n  "'
-  b'name": "n",\n  "tags": [\n    "a"\n  ],\n  "opt": 2.5\n}\n[\n  {\n    "ok": [\n      1\n    ]\n  },\n  {\n    "error": [\n      "bad"\n    ]\n  '
-  b'}\n]\n{\n  "year": 2024,\n  "month": 1,\n  "day": 2,\n  "hour": 10,\n  "minute": 11,\n  "second": 12,\n  "microsecond": 0,\n  "time_zone": "Et'
-  b'c/UTC",\n  "utc_offset": 0\n}\n5\nerror("#Function<> cannot be written as JSON")\nerror("#Function<> cannot be written as JSON")\nerror("#Rege'
-  b'xp<> cannot be written as JSON")\nok("\\"x\\"")\n[null,2,"\xc3\xa9",{"a":false,"b":1}]\n[null,[1]]\n"\xef\xbf\xbd\xef\xbf\xbd ok \xef'
-  b'\xbf\xbd\xef\xbf\xbd"\n{"node":[{"node":["leaf",1,"leaf"]},2,"leaf"]}\ntrue\ntrue\ntruefalse"atom"-5null\n',
+  b'":[500000,1]}\n{"year":2024,"month":1,"day":2,"hour":10,"minute":11,"second":12,"microsecond":[0,0]}\n{"year":2024,"month":1,"day":2,"hour":10'
+  b',"minute":11,"second":12,"microsecond":[0,0],"time_zone":"Etc/UTC","utc_offset":0}\n[1,2,3]\n{"x":1,"name":"a\\u003cb\\u003e\\u0026\\u2028\\u0001\\n'
+  b'\\t\\b\\f\\r\\"\\\\/\xc3\xa9\x7f","tags":["a","b"],"opt":null}\n["dot",{"circle":[1.5]},{"rect":[1,2]}]\n[1,2]\n{"ok":[1]}\n[{"error":["bad"]}]\n{"1":"a","2":"b"'
+  b',"10":"c"}\n{"1.5":"a","2.0":"b","1.0e20":"c"}\n{"false":"b","true":"a"}\n{"{0, \\"b\\"}":"b","{1, \\"a\\"}":"a"}\n{"a":2,"b":1}\n[1,1.5,100000,1e+06'
+  b',1e+20,1e+21,1e+22,0.0001,1e-05,1.23456789e+08,1e-07,-0,1.23456789e+07,5e-324,1.7976931348623157e+308,0.1,1e+06,123456.7,1.234567e+06,0.0012'
+  b'34,100.5,-2.5e-10,3e+100]\n{\n  "a": [],\n  "k": [\n    1,\n    2\n  ]\n}\n[\n  [],\n  {\n    "a": {}\n  },\n  [\n    []\n  ],\n  "s",\n  {}\n]\n[\n  "dot",\n  {'
+  b'\n    "circle": [\n      1.5\n    ]\n  },\n  {\n    "rect": [\n      1,\n      2\n    ]\n  }\n]\n{\n  "x": 1,\n  "name": "n",\n  "tags": [\n    "a"\n  ],\n  "'
+  b'opt": 2.5\n}\n[\n  {\n    "ok": [\n      1\n    ]\n  },\n  {\n    "error": [\n      "bad"\n    ]\n  }\n]\n{\n  "year": 2024,\n  "month": 1,\n  "day": 2,\n  "h'
+  b'our": 10,\n  "minute": 11,\n  "second": 12,\n  "microsecond": [\n    0,\n    0\n  ],\n  "time_zone": "Etc/UTC",\n  "utc_offset": 0\n}\n5\nerror("#Funct'
+  b'ion<> cannot be written as JSON")\nerror("#Function<> cannot be written as JSON")\nerror("#Regexp<> cannot be written as JSON")\nok("\\"x\\"")\n[n'
+  b'ull,2,"\xc3\xa9",{"a":false,"b":1}]\n[null,[1]]\n"\xef\xbf\xbd\xef\xbf\xbd ok \xef\xbf\xbd\xef\xbf\xbd"\n{"node":[{"node":["leaf",1,"leaf"]},2,"leaf"]}\ntrue\ntrue\ntruefalse"atom"-5null\n',
   b'<stdin>:59:13: JSON.encode! takes pretty:\n  at Main.main (<stdin>:59)\n',
   {},
   b''),

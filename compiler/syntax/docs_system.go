@@ -32,7 +32,7 @@ func init() {
 	doc("Time.from_iso8601", "Parses HH:MM:SS text, returning ok(time) or error(reason).", "alx> Time.from_iso8601(\"13:04:05\")", "ok(~T[13:04:05])")
 	doc("Time.from_iso8601!", "Parses HH:MM:SS text; fails when it is invalid.", "alx> Time.from_iso8601!(\"13:04:05\")", "~T[13:04:05]")
 	doc("Time.monotonic", "Milliseconds from a clock that never goes backwards, for measuring durations.", "alx> started = Time.monotonic()", "alx> Time.monotonic() >= started", "true")
-	doc("Time.new", "Builds a time from hour, minute, second and optionally microsecond, returning an error when out of range.", "alx> Time.new(13, 4, 5)", "ok(~T[13:04:05])")
+	doc("Time.new", "Builds a time from hour, minute, second and optionally microsecond, returning an error when out of range. A microsecond given has all six digits of precision, as in Elixir.", "alx> Time.new(13, 4, 5)", "ok(~T[13:04:05])", "alx> Time.new(13, 4, 5, 500)", "ok(~T[13:04:05.000500])", "alx> ~T[13:04:05.25].microsecond", "{250000, 2}")
 	doc("Time.new!", "Builds a time from hour, minute and second; fails when out of range.", "alx> Time.new!(13, 4, 5)", "~T[13:04:05]")
 	doc("Time.now", "Milliseconds since the Unix epoch.", "alx> Time.now() > 1600000000000", "true")
 	doc("Time.to_iso8601", "The time as HH:MM:SS text.", "alx> Time.to_iso8601(~T[13:04:05])", "\"13:04:05\"")
