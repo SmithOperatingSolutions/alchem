@@ -53,6 +53,16 @@ same name (`inspect` is below):
 `inspect(value)` is the value as text in source form and `IO.inspect(value)`
 writes that text and a line break and gives the value back:
 
+As Elixir's, it writes 200 elements of collections, one budget for the whole
+value that nested collections spend too, before `...` stands for the rest,
+and 4,096 characters of a string before `" <> ...`; a string written as bytes
+spends the limit by its length. `inspect(value, options)` and
+`IO.inspect(value, options)` take `limit:` and `printable_limit:` (integers,
+or `:infinity`), and `IO.inspect` takes `label:`. The runtime reads the
+options (`ins_options`); the limit left is kept at R14-488 while the walk
+spends it, the characters at R14-456.
+
+
 | Value | Text |
 | --- | --- |
 | integer, boolean | `-5`, `true` |

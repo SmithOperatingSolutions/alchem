@@ -110,12 +110,13 @@ Where the pinned Go compiler and Elixir disagreed, Alchem now follows Elixir (#2
 - `inspect` of a UTC `DateTime` writes a space between the date and the time, `~U[2026-01-06 00:00:01Z]`. The sigil still reads both forms.
 - `Enum.chunk_every` and `Stream.chunk_every` with a step keep the elements behind the last full chunk as a shorter last chunk, `[[5, 6, 7], [6, 7, 8], [7, 8]]`, even when they repeat the overlap of the chunk before.
 - A string takes Elixir's escapes `\a`, `\b`, `\d`, `\f` and `\v`.
+- `inspect` stops where Elixir's does: 200 elements of collections, one budget for the whole value that nested collections spend too, then `...`; 4,096 characters of a string, then `" <> ...`; a string written as bytes spends the limit by its length. `inspect(value, [limit: n, printable_limit: n])` and `IO.inspect` set them, `:infinity` lifts them, and `IO.inspect(value, [label: "name"])` writes `name: ` before the value (#223).
 
 What is still different, to be done:
 
 - A `<<...>>` binary is not Alchem syntax yet, so what `inspect` writes of such a string does not read back as source.
 - `Time`, `NaiveDateTime` and `DateTime` hold microseconds without Elixir's precision, so `Time.truncate(~T[10:00:00.123456], :millisecond)` is `~T[10:00:00.123000]`, not `~T[10:00:00.123]`.
-- `inspect` writes the whole of a string, where Elixir's default stops after 4,096 characters with `<> ...`.
+- The last argument of a call is not yet an unbracketed keyword list: Alchem takes `inspect(x, [limit: 2])`, which Elixir also takes, but not Elixir's `inspect(x, limit: 2)`.
 
 What the library says of a value it refuses (`invalid date: "..."`, `malformed URI "..."` and the like) is Alchem's own message and keeps Go's quoting of the value.
 
@@ -141,6 +142,7 @@ An earlier version of these notes also listed distribution here. It is built: se
 - `DateTime.to_string` in a zone other than UTC writes the offset, the abbreviation and the zone name, as Elixir does; the zone database is Go's, built into the program.
 - `DateTime.from_naive` in a gap or an overlap of a zone's clock picks one time instead of returning the ambiguity.
 - `OptionParser.parse` returns every value as text, because a map has one value type.
+- A keyword list holds one type of value, so `inspect`'s options are all integers or all `:infinity`, and `IO.inspect`'s `label:` stands alone: `[limit: :infinity, printable_limit: 10]` and `[label: "x", limit: 2]` do not type.
 - A function returns one type: `Process.sleep` gives `0`, and `Task.shutdown` and `Node.disconnect` a boolean, where Elixir gives `:ok`, `nil` or `:ignored`.
 - `JSON.decode` gives a `JSON` value (`JSON.object(...)`, `JSON.null`), which `JSON.decode_as` turns into a type of the program; Elixir gives maps, lists and `nil`.
 - `IO.ANSI.format` gives a string, where Elixir gives chardata (nested lists of strings and tuples).

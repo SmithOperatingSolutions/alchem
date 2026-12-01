@@ -31,8 +31,24 @@ def source(v):
     return v[1]+'.'+v[2]+('('+', '.join(source(x) for x in v[3])+')' if v[3] else '')
 
 
-# What inspect writes of a value is how the program writes it.
-shown=source
+# What inspect writes of a value is how the program writes it, as far as
+# Elixir's limit goes: 200 elements of collections (struct fields, tuple
+# parts, list elements, a variant's fields, an option's value), one budget
+# for the whole value, then ... for the rest.
+def shown(v,budget=None):
+    left=[200] if budget is None else budget
+    def items(values,each=lambda x:shown(x,left)):
+        out=[]
+        for x in values:
+            if left[0]<=0:out.append('...');break
+            left[0]-=1;out.append(each(x))
+        return ', '.join(out)
+    if isinstance(v,(bool,int,str)):return source(v)
+    if isinstance(v,list):return '['+items(v)+']'
+    if v[0]=='some':return 'some('+items([v[1]])+')'
+    if v[0]=='tuple':return '{'+items(v[1])+'}'
+    if v[0]=='struct':return '%'+v[1]+'{'+items(v[2],lambda f:f'{f[0]}: {shown(f[1],left)}')+'}'
+    return v[1]+'.'+v[2]+('('+items(v[3])+')' if v[3] else '')
 
 
 def json(v):
@@ -71,7 +87,8 @@ def exercised(kind,value,wrong,message):
            f'    z: result[{kind}, string] = JSON.decode_as("{wrong}")\n'
            f'    IO.puts(inspect(z))\n    IO.puts(inspect(read(x, "{wrong}")))\n')
     s=shown(value);j=json(value);said=f'error("{message}")'
-    return lines,f'{s}\n{s}\n{{[{s}], some({s})}}\n{j}\n{j}\n[{j}]\ntrue\ntrue\ntrue\n{said}\n{said}\n'
+    both=shown(('tuple',[[value],('some',value)]))
+    return lines,f'{s}\n{s}\n{both}\n{j}\n{j}\n[{j}]\ntrue\ntrue\ntrue\n{said}\n{said}\n'
 
 
 def program(declarations,parts):

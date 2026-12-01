@@ -163,32 +163,60 @@ defmodule NativeInspect do
     end end
   end
   # The text of the value in RDI, a string in RAX. b[] when its type cannot
-  # be described.
+  # be described. With Elixir's limits as they are when no option is given.
   def ni_code(source: bytes, table: bytes, kind: bytes): bytes do
+    ni_code_limited(source,table,kind,ni_defaults())
+  end
+  # limits: the code that puts the options in R8 and their kind in R9
+  # (spec/integer-parse-x86_64.s, ins_entry) just before the call.
+  def ni_code_limited(source: bytes, table: bytes, kind: bytes, limits: bytes): bytes do
     node = ni_describe(source,table,kind,0,b[])
     if Enum.count(node) == 0 do b[] else
-      nc_join(nc_join(xa_mark(Enum.count(node),b[72,141,53,19,0,0,0]),b[186,4,0,0,0],nc_call(nc_records(Enum.count(table)))),Enum.concat(b[233],nc_u32(Enum.count(node))),node)
+      nc_join(nc_join(Enum.concat(limits,xa_mark(Enum.count(node),b[72,141,53,19,0,0,0])),b[186,4,0,0,0],nc_call(nc_records(Enum.count(table)))),Enum.concat(b[233],nc_u32(Enum.count(node))),node)
     end
+  end
+  # xor r8d, r8d: no options, Elixir's limits (200 elements, 4096 characters).
+  def ni_defaults(): bytes do b[69,49,192] end
+  # The options on the stack: pop r8, and in R9 what their values are.
+  def ni_given(flag: integer): bytes do b[65,88,65,185,flag,0,0,0] end
+  # What the values of options of this type are: 0 integers, 1 atoms
+  # (:infinity), 2 strings (IO.inspect's label:); -1 for no keyword list.
+  def ni_flag(kind: bytes): integer do
+    pair = if nt_tag(kind) != 7 do b[] else nt_child(kind,0) end
+    value = if nt_tag(pair) != 5 do -1 else if nt_count(pair) != 2 do -1 else if nt_tag(nt_child(pair,0)) != 22 do -1 else nt_tag(nt_child(pair,1)) end end end
+    if Enum.count(pair) == 0 do -1 else if value == 0 do 0 else if value == 22 do 1 else if value == 2 do 2 else -1 end end end end
   end
   # The same where the type may mention the type variables of the function
   # the environment is of.
   def ni_shown_code(source: bytes, table: bytes, kind: bytes, env: bytes): bytes do
-    if nu_open(kind,0) == 0 do ni_code(source,table,kind) else jd_show(source,table,kind,nu_vars(env,3)) end
+    ni_shown_limited(source,table,kind,env,ni_defaults())
   end
-  # inspect(value): its text.
+  def ni_shown_limited(source: bytes, table: bytes, kind: bytes, env: bytes, limits: bytes): bytes do
+    if nu_open(kind,0) == 0 do ni_code_limited(source,table,kind,limits) else jd_show(source,table,kind,nu_vars(env,3),limits) end
+  end
+  # inspect(value) and inspect(value, options): its text. The options are
+  # Elixir's limit: and printable_limit:, integers or :infinity.
   def ni_call(source: bytes, table: bytes, args: bytes, env: bytes): bytes do
-    code = if nc_arg_count(args) != 1 do b[] else ni_shown_code(source,table,nc_arg_kind(args,0),env) end
-    if Enum.count(code) == 0 do b[] else nc_value(nc_pos(args),nc_join(nc_arg_code(args),b[95],code),b[2]) end
+    count = nc_arg_count(args)
+    flag = if count != 2 do -1 else ni_flag(nc_arg_kind(args,1)) end
+    code = if count == 1 do ni_shown_code(source,table,nc_arg_kind(args,0),env) else if (flag-0)*(flag-1) != 0 do b[] else ni_shown_limited(source,table,nc_arg_kind(args,0),env,ni_given(flag)) end end
+    # With options: pop rax, pop rdi, push rax; the options stay till the call.
+    if Enum.count(code) == 0 do b[] else nc_value(nc_pos(args),nc_join(nc_arg_code(args),if count == 1 do b[95] else b[88,95,80] end,code),b[2]) end
   end
   # IO.inspect(value) writes the text and a line break and gives the value.
   def ni_io(source: bytes, pos: integer, env: bytes, table: bytes, depth: integer): bytes do
     dot = nc_expect(source,nc_end(source,pos),b[46])
     begin = if nc_word(source,dot,b[105,110,115,112,101,99,116]) == 0 do -1 else nc_expect(source,nc_end(source,dot),b[40]) end
     args = if begin < 0 do b[] else nc_arguments(source,begin,env,table,depth) end
-    code = if nc_pos(args) < 0 do b[] else if nc_arg_count(args) != 1 do b[] else ni_shown_code(source,table,nc_arg_kind(args,0),env) end end
+    count = if nc_pos(args) < 0 do 0 else nc_arg_count(args) end
+    flag = if count != 2 do -1 else ni_flag(nc_arg_kind(args,1)) end
+    # IO.inspect(value, options) takes limit: and printable_limit:, or label:.
+    code = if count == 1 do ni_shown_code(source,table,nc_arg_kind(args,0),env) else if flag < 0 do b[] else ni_shown_limited(source,table,nc_arg_kind(args,0),env,ni_given(flag)) end end
+    # With options: pop rax, mov rdi,[rsp], push rax.
+    take = if count == 1 do b[72,139,60,36] else b[88,72,139,60,36,80] end
     # IO.ANSI.name() is a library module of its own, written in Alchem as ANSI.
     if nc_word(source,dot,b[65,78,83,73]) == 1 do ny_call(source,nc_start(source,dot),env,table,depth) else if begin < 0 do ny_or(na_input_limit(source,table,pos,zf_wrap(na_io(source,pos),table,nc_start(source,pos))),source,pos,env,table,depth) else if Enum.count(code) == 0 do b[] else
-      nw_library(nc_value(nc_pos(args),nc_join(nc_arg_code(args),Enum.concat(b[72,139,60,36],code),Enum.concat(ns_output_emit(2),b[88])),nc_arg_kind(args,0)),args,2)
+      nw_library(nc_value(nc_pos(args),nc_join(nc_arg_code(args),Enum.concat(take,code),Enum.concat(ns_output_emit(2),b[88])),nc_arg_kind(args,0)),args,2)
     end end end
   end
   # Whether the source mentions inspect, which needs the routine.
