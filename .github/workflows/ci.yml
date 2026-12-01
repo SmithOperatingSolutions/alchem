@@ -25,7 +25,11 @@ jobs:
   # that changes only the native compiler's files (go-changes.sh) gives the
   # Go checks nothing new: the jobs of one runner are skipped, and those of a
   # matrix, whose names the required checks give, start and skip their steps,
-  # since a skipped matrix job reports under its unexpanded name.
+  # since a skipped matrix job reports under its unexpanded name. The jobs on
+  # Windows, macOS and ARM64 do the same for a pull request that changes no
+  # code that differs between platforms and is not labelled "platforms"
+  # (platform-changes.sh): what the library computes is the same everywhere,
+  # and the push to main and the nightly run check every platform.
   verified:
     name: Already verified
     runs-on: ubuntu-latest
@@ -37,6 +41,7 @@ jobs:
     outputs:
       skip: ${{ steps.check.outputs.skip }}
       go: ${{ steps.check.outputs.go }}
+      platforms: ${{ steps.check.outputs.platforms }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -55,12 +60,15 @@ jobs:
             skip=$(.github/scripts/already-verified.sh "$REPOSITORY" "$COMMIT")
           fi
           go=true
+          platforms=true
           if [[ "$EVENT" == pull_request ]]; then
             go=$(.github/scripts/go-changes.sh "$REPOSITORY" "$NUMBER")
+            platforms=$(.github/scripts/platform-changes.sh go "$REPOSITORY" "$NUMBER")
           fi
           echo "skip=$skip" >> "$GITHUB_OUTPUT"
           echo "go=$go" >> "$GITHUB_OUTPUT"
-          echo "skip the checks: $skip; the Go side changes: $go"
+          echo "platforms=$platforms" >> "$GITHUB_OUTPUT"
+          echo "skip the checks: $skip; the Go side changes: $go; Windows, macOS and ARM64 run: $platforms"
 
   native:
     name: Native (${{ matrix.os }}, Go ${{ matrix.go }})
@@ -73,18 +81,22 @@ jobs:
           - os: ubuntu-latest
             go: 1.27.x
             exe: ''
+            platform: false
           - os: windows-latest
             go: 1.27.x
             exe: .exe
+            platform: true
           - os: macos-latest
             go: 1.27.x
             exe: ''
+            platform: true
           - os: ubuntu-latest
             go: stable
             exe: ''
+            platform: false
     runs-on: ${{ matrix.os }}
     env:
-      GO_CHANGES: ${{ needs.verified.outputs.go }}
+      GO_CHANGES: ${{ needs.verified.outputs.go == 'true' && (!matrix.platform || needs.verified.outputs.platforms == 'true') }}
     timeout-minutes: 40
     defaults:
       run:
@@ -92,7 +104,7 @@ jobs:
     steps:
       - name: Nothing of the Go side changes
         if: env.GO_CHANGES != 'true'
-        run: echo "Only the native compiler's files change, so the Go checks are skipped."
+        run: echo "Only the native compiler's files change, or nothing that differs between platforms, so these Go checks are skipped here."
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: env.GO_CHANGES == 'true'
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
@@ -225,7 +237,7 @@ jobs:
             exe: ''
     runs-on: ${{ matrix.os }}
     env:
-      GO_CHANGES: ${{ needs.verified.outputs.go }}
+      GO_CHANGES: ${{ needs.verified.outputs.go == 'true' && needs.verified.outputs.platforms == 'true' }}
     timeout-minutes: 40
     defaults:
       run:
@@ -233,7 +245,7 @@ jobs:
     steps:
       - name: Nothing of the Go side changes
         if: env.GO_CHANGES != 'true'
-        run: echo "Only the native compiler's files change, so the Go checks are skipped."
+        run: echo "Only the native compiler's files change, or nothing that differs between platforms, so these Go checks are skipped here."
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: env.GO_CHANGES == 'true'
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
