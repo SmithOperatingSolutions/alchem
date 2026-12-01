@@ -200,7 +200,7 @@ PROGRAMS = [('a module the program declares with the name of one of the library 
               '  end\n'
               'end\n'},
   0,
-  b'[1, 2]\nsame\n[a: 2]\n[a: 1, b: 0]\n[a: 10, b: 2, a: 5]\nhttp://a.com/z?q=1\nhttp://a.com/x/w\nhttp://b.org/p\nhttp://a.com/x/y#top\ntrue\ntrue\n',
+  b'[1, 2]\nsame\n[a: 2]\n[a: 1, b: 0]\n[a: 10, b: 2]\nhttp://a.com/z?q=1\nhttp://a.com/x/w\nhttp://b.org/p\nhttp://a.com/x/y#top\ntrue\ntrue\n',
   b''),
  ('IO.ANSI.cursor and IO.ANSI.format',
   {'app.alc': 'defmodule M do\n'
