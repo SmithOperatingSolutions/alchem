@@ -30,7 +30,7 @@ RUNS=[('defmodule M do\n  def main() do\nIO.puts(inspect(Enum.all?([true, false]
  ('defmodule M do\n  def main() do\nIO.puts(inspect(Enum.split_while([1, 2, 3, 1], &(&1 < 3))))\n  end\nend\n', 0, b'{[1, 2], [3, 1]}\n', b''),
  ('defmodule M do\n  def main() do\nIO.puts(inspect(Enum.split_with([1, 2, 3, 4], &(rem(&1, 2) == 0))))\n  end\nend\n', 0, b'{[2, 4], [1, 3]}\n', b''),
  ('defmodule M do\n  def main() do\nIO.puts(inspect(Enum.chunk_every([10, 20, 30, 40, 50], 2)))\n  end\nend\n', 0, b'[[10, 20], [30, 40], [50]]\n', b''),
- ('defmodule M do\n  def main() do\nIO.puts(inspect(Enum.chunk_every([5, 6, 7, 8], 3, 1)))\n  end\nend\n', 0, b'[[5, 6, 7], [6, 7, 8]]\n', b''),
+ ('defmodule M do\n  def main() do\nIO.puts(inspect(Enum.chunk_every([5, 6, 7, 8], 3, 1)))\n  end\nend\n', 0, b'[[5, 6, 7], [6, 7, 8], [7, 8]]\n', b''),
  ('defmodule M do\n  def main() do\nIO.puts(inspect(Enum.chunk_every([1, 2, 3, 4, 5, 6, 7], 2, 3)))\n  end\nend\n', 0, b'[[1, 2], [4, 5], [7]]\n', b''),
  ('defmodule M do\n  def main() do\nIO.puts(inspect(Enum.chunk_by([1, 3, 2, 4, 5], &(rem(&1, 2) == 1))))\n  end\nend\n', 0, b'[[1, 3], [2, 4], [5]]\n', b''),
  ('defmodule M do\n  def main() do\nIO.puts(inspect(Enum.scan([1, 2, 3, 4], &(&1 + &2))))\n  end\nend\n', 0, b'[1, 3, 6, 10]\n', b''),
@@ -215,7 +215,7 @@ RUNS=[('defmodule M do\n  def main() do\nIO.puts(inspect(Enum.all?([true, false]
   '  end\n'
   'end\n',
   0,
-  b'[[10, 20], [30, 40], [50]]\n[[5, 6, 7], [6, 7, 8]]\n',
+  b'[[10, 20], [30, 40], [50]]\n[[5, 6, 7], [6, 7, 8], [7, 8]]\n',
   b''),
  ('defmodule T do\n'
   '  def main() do\n'

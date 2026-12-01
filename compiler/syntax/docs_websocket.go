@@ -33,7 +33,7 @@ func init() {
 	doc("WebSocket.send", "Sends a text message.",
 		echo, connect, "alx> WebSocket.send(ws, \"abc\")", "ok({})", "alx> WebSocket.recv(ws, 1000)", "ok(WebSocket.Event.text(\"ABC\"))")
 	doc("WebSocket.send_binary", "Sends a binary message: any bytes, which arrive as WebSocket.Event.binary.",
-		echo, connect, "alx> WebSocket.send_binary(ws, \"\\x01\\xff\")", "ok({})", "alx> WebSocket.recv(ws, 1000)", "ok(WebSocket.Event.binary(\"\\x01\\xff\"))")
+		echo, connect, "alx> WebSocket.send_binary(ws, \"\\x01\\xff\")", "ok({})", "alx> WebSocket.recv(ws, 1000) == ok(WebSocket.Event.binary(\"\\x01\\xff\"))", "true")
 	doc("WebSocket.recv", "Waits up to the given milliseconds for the next event: a text or binary message, WebSocket.Event.closed(code, reason) when the other end closes, or WebSocket.Event.error(reason) when the connection fails. After the last event it is error(\"closed\").",
 		echo, connect, "alx> WebSocket.recv(ws, 10)", "error(\"timeout\")",
 		"alx> WebSocket.send(ws, \"x\")", "ok({})", "alx> WebSocket.recv(ws, 1000)", "ok(WebSocket.Event.text(\"X\"))",

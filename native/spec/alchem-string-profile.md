@@ -9,8 +9,9 @@ ordinary type checking. String results use RAX record pointers.
 Double-quoted literals have no length cap of their own. Raw non-control bytes
 are copied without normalization; valid UTF-8 source therefore preserves its
 encoded bytes. The escapes are the pinned language's: `\a`, `\b`, `\f`, `\n`,
-`\r`, `\t`, `\v`, `\e` (escape), `\s` (space), `\\`, `\"`, `\#`, three octal
-digits up to `\377` and `\xHH`, each one byte, including NUL and invalid UTF-8;
+`\r`, `\t`, `\v`, `\e` (escape), `\d` (delete, as Elixir reads it), `\s` (space),
+`\\`, `\"`, `\#`, three octal digits up to `\377` and `\xHH`, each one byte,
+including NUL and invalid UTF-8;
 and a Unicode code point as `\uHHHH`, `\UHHHHHHHH` or `\u{H...}` (one to six
 digits), written as UTF-8, surrogates and values past U+10FFFF excluded. Raw
 control bytes/newlines, unknown or incomplete escapes and unterminated

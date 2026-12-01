@@ -84,7 +84,7 @@ func init() {
 	doc("String.myers_difference", "The edits that turn one string into another, as runs of {:eq | :del | :ins, text}.",
 		"alx> String.myers_difference(\"abc\", \"adc\")", "[eq: \"a\", del: \"b\", ins: \"d\", eq: \"c\"]")
 	doc("String.next_grapheme", "Splits off the first grapheme cluster, or none for an empty string.",
-		"alx> String.next_grapheme(\"e\\u0301x\")", "some({\"e\\u0301\", \"x\"})")
+		"alx> String.next_grapheme(\"e\\u0301x\")", "some({\"é\", \"x\"})")
 	doc("String.normalize", "The string in Unicode normalization form :nfc, :nfd, :nfkc or :nfkd.",
 		"alx> String.normalize(\"e\\u0301\", :nfc)", "\"é\"", "alx> String.length(String.normalize(\"é\", :nfd))", "1",
 		"alx> String.normalize(\"ﬁ\", :nfkc)", "\"fi\"")
@@ -121,7 +121,7 @@ func init() {
 	doc("Date.week_of_year", "The ISO 8601 week of the year, from 1 to 53.", "alx> Date.week_of_year(~D[2026-01-01])", "1")
 	doc("Time.truncate", "Drops precision: :second keeps no fraction, :millisecond thousandths.", "alx> Time.truncate(~T[10:00:00.123456], :millisecond)", "~T[10:00:00.123000]")
 	doc("NaiveDateTime.truncate", "Drops precision, as Time.truncate does.", "alx> NaiveDateTime.truncate(~N[2026-01-01 10:00:00.5], :second)", "~N[2026-01-01 10:00:00]")
-	doc("DateTime.truncate", "Drops precision, as Time.truncate does.", "alx> DateTime.truncate(~U[2026-01-01T10:00:00.5Z], :second)", "~U[2026-01-01T10:00:00Z]")
+	doc("DateTime.truncate", "Drops precision, as Time.truncate does.", "alx> DateTime.truncate(~U[2026-01-01T10:00:00.5Z], :second)", "~U[2026-01-01 10:00:00Z]")
 	doc("Duration.new!", "A duration from a keyword list of year:, month:, week:, day:, hour:, minute:, second: and microsecond:.",
 		"alx> Duration.new!([hour: 2, minute: 30]).minute", "30")
 	doc("URI.merge", "Resolves a reference against a base URI, as a browser resolves a link.",

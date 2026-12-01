@@ -375,7 +375,7 @@ ins_string:
  add rsi,8
  xor edi,edi
  xor r11d,r11d
- call ip_quote
+ call ins_quote
  lea rax,[r12+r11+8]
  cmp rax,r13
  jbe 1f
@@ -386,7 +386,7 @@ ins_string:
  add rsi,8
  mov edi,1
  mov r11,r12
- call ip_quote
+ call ins_quote
  mov r12,r11
  ret
 ins_bool:
@@ -562,10 +562,6 @@ ins_calendar:
  cmp qword ptr [rsp],30
  je 3f
  mov al,32
- cmp qword ptr [rsp],33
- jne 4f
- mov al,84
-4:
  call ins_char
  mov rdi,[rsp+8]
  add rdi,24
@@ -1079,6 +1075,207 @@ ip_copy:
  dec ecx
  jnz ip_copy
  ret
+# inspect of the string RSI/RCX as Elixir writes it (Inspect for
+# BitString, Code.Identifier.escape): between quote marks when
+# String.printable? holds, with \ before " and \ and the # of #{, a letter
+# for the control characters that have one, \uXXXX for the invisible
+# characters and every other character as it is; otherwise its bytes as
+# <<b, b>>. RDI write flag, R11 output cursor.
+ins_quote:
+ call ins_printable
+ test edx,edx
+ jz ins_quote_bytes
+ put 34
+ins_quote_loop:
+ test rcx,rcx
+ jz ins_quote_done
+ call ip_decode
+ cmp eax,34
+ je ins_quote_backslash
+ cmp eax,92
+ je ins_quote_backslash
+ cmp eax,35
+ je ins_quote_hash
+ cmp eax,32
+ jb ins_quote_control
+ cmp eax,127
+ jb ins_quote_plain
+ je ins_quote_delete
+ call ins_invisible
+ test edx,edx
+ jnz ins_quote_unicode
+ xor r9d,r9d
+ins_quote_raw:
+ movzx edx,byte ptr [rsi+r9]
+ put dl
+ inc r9d
+ cmp r9d,r8d
+ jb ins_quote_raw
+ jmp ins_quote_next
+ins_quote_hash:
+ cmp rcx,2
+ jb ins_quote_plain
+ movzx edx,byte ptr [rsi+1]
+ cmp edx,123
+ jne ins_quote_plain
+ put 92
+ins_quote_plain:
+ put al
+ jmp ins_quote_next
+ins_quote_backslash:
+ put 92
+ put al
+ jmp ins_quote_next
+ins_quote_delete:
+ put 92
+ put 100
+ jmp ins_quote_next
+ins_quote_control:
+ mov edx,101
+ cmp eax,27
+ je ins_quote_letter
+ lea edx,[rax-7]
+ lea r9,[rip+ip_escapes]
+ movzx edx,byte ptr [r9+rdx]
+ins_quote_letter:
+ put 92
+ put dl
+ jmp ins_quote_next
+ins_quote_unicode:
+ mov r10d,eax
+ put 92
+ put 117
+ shl r10d,16
+ mov r9d,4
+ call ins_hex
+ins_quote_next:
+ add rsi,r8
+ sub rcx,r8
+ jmp ins_quote_loop
+ins_quote_done:
+ put 34
+ ret
+ins_quote_bytes:
+ put 60
+ put 60
+ jmp ins_quote_byte
+ins_quote_comma:
+ put 44
+ put 32
+ins_quote_byte:
+ movzx eax,byte ptr [rsi]
+ call ins_decimal
+ inc rsi
+ dec rcx
+ jnz ins_quote_comma
+ put 62
+ put 62
+ ret
+# The decimal digits of EAX, below 256.
+ins_decimal:
+ cmp eax,10
+ jb ins_decimal_one
+ cmp eax,100
+ jb ins_decimal_ten
+ xor edx,edx
+ mov r9d,100
+ div r9d
+ add eax,48
+ put al
+ mov eax,edx
+ins_decimal_ten:
+ xor edx,edx
+ mov r9d,10
+ div r9d
+ add eax,48
+ put al
+ mov eax,edx
+ins_decimal_one:
+ add eax,48
+ put al
+ ret
+# Uppercase hexadecimal: R9D digits from the top of R10D.
+ins_hex:
+ rol r10d,4
+ mov edx,r10d
+ and edx,15
+ add edx,48
+ cmp edx,58
+ jb ins_hex_digit
+ add edx,7
+ins_hex_digit:
+ put dl
+ dec r9d
+ jnz ins_hex
+ ret
+# EDX 1 when String.printable? holds for RSI/RCX, which are kept: every
+# character from space to ~, one of \a \b \t \n \v \f \r \e \d, or a valid
+# one from U+00A0 that is not a surrogate, U+FFFE or U+FFFF.
+ins_printable:
+ push rsi
+ push rcx
+ins_printable_loop:
+ test rcx,rcx
+ jz ins_printable_yes
+ call ip_decode
+ cmp eax,32
+ jb ins_printable_control
+ cmp eax,128
+ jb ins_printable_next
+ cmp eax,160
+ jb ins_printable_no
+ cmp r8d,1
+ je ins_printable_no
+ cmp eax,65534
+ jb ins_printable_next
+ cmp eax,65536
+ jb ins_printable_no
+ jmp ins_printable_next
+ins_printable_control:
+ cmp eax,27
+ je ins_printable_next
+ cmp eax,7
+ jb ins_printable_no
+ cmp eax,13
+ ja ins_printable_no
+ins_printable_next:
+ add rsi,r8
+ sub rcx,r8
+ jmp ins_printable_loop
+ins_printable_yes:
+ mov edx,1
+ pop rcx
+ pop rsi
+ ret
+ins_printable_no:
+ xor edx,edx
+ pop rcx
+ pop rsi
+ ret
+# EDX 1 for a character in EAX that Code.Identifier.escape writes as
+# \uXXXX: the invisible and the confusing ones, in the ranges of
+# ins_invisibles (first and last, 32 bits each).
+ins_invisible:
+ lea r9,[rip+ins_invisibles]
+ mov r10d,9
+ins_invisible_loop:
+ mov edx,[r9]
+ cmp eax,edx
+ jb ins_invisible_no
+ mov edx,[r9+4]
+ cmp eax,edx
+ jbe ins_invisible_yes
+ add r9,8
+ dec r10d
+ jnz ins_invisible_loop
+ins_invisible_no:
+ xor edx,edx
+ ret
+ins_invisible_yes:
+ mov edx,1
+ ret
+ins_invisibles:
+ .long 0xA0,0xA0,0x34F,0x34F,0x61C,0x61C,0x2000,0x200F,0x2028,0x202E,0x205F,0x2064,0x2066,0x2069,0xFEFF,0xFEFF,0xFFF9,0xFFFC
 # strconv.Quote of RSI/RCX bytes, including both quote marks.
 ip_quote:
  put 34

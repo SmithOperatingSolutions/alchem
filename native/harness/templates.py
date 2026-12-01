@@ -37,14 +37,14 @@ RUNS=[({'main.alc': 'defmodule T do\n'
   b't("&lt;ada&gt; &amp; &#39;x&#39; &#34;q&#34;")]}\n%Markup.Parts{template: "af63bd4c8601b7df", fixed: [""]'
   b', values: []}\n%Markup.Parts{template: "d94d12186c0f2fb7", fixed: ["", "", ""], values: [Markup.Value.tex'
   b't("&lt;ada&gt; &amp; &#39;x&#39; &#34;q&#34;"), Markup.Value.text("1")]}\n%Markup.Parts{template: "b62fc4'
-  b'b2b4c87f48", fixed: ["<p>#{name}</p>"], values: []}\n%Markup.Parts{template: "6eacf61851c8a7f0", fixed: ['
-  b'"a \\"q\\" ) b\\\\\\\\ ", " ", " ", " ", ""], values: [Markup.Value.text("1.5"), Markup.Value.text("at'
-  b'm"), Markup.Value.list([%Markup{html: "<i>"}, %Markup{html: "&"}]), Markup.Value.markup(%Markup{html: "x'
-  b'2"})]}\n%Markup.Parts{template: "19c64f540fcbb22f", fixed: ["x]y"], values: []}\n%Markup.Parts{templat'
-  b'e: "f45b8182c7a4c134", fixed: ["a>b"], values: []}\n%Markup.Parts{template: "2ca91427be96e849", fixed: ["'
-  b'a/b\\\\n\\\\t"], values: []}\n%Markup.Parts{template: "0e4e6383f898c582", fixed: ["a|b"], values: []}'
-  b'\n%Markup.Parts{template: "625549f8aef47dd1", fixed: ["a}b ", ""], values: [Markup.Value.text("3")]}\n'
-  b'%Markup.Parts{template: "ba533c82a782b5eb", fixed: ["a\'b"], values: []}\n',
+  b'b2b4c87f48", fixed: ["<p>\\#{name}</p>"], values: []}\n%Markup.Parts{template: "6eacf61851c8a7f0", fixed: '
+  b'["a \\"q\\" ) b\\\\\\\\ ", " ", " ", " ", ""], values: [Markup.Value.text("1.5"), Markup.Value.text("atm"), Ma'
+  b'rkup.Value.list([%Markup{html: "<i>"}, %Markup{html: "&"}]), Markup.Value.markup(%Markup{html: "x2"})]}\n'
+  b'%Markup.Parts{template: "19c64f540fcbb22f", fixed: ["x]y"], values: []}\n%Markup.Parts{template: "f45b818'
+  b'2c7a4c134", fixed: ["a>b"], values: []}\n%Markup.Parts{template: "2ca91427be96e849", fixed: ["a/b\\\\n\\\\t"]'
+  b', values: []}\n%Markup.Parts{template: "0e4e6383f898c582", fixed: ["a|b"], values: []}\n%Markup.Parts{temp'
+  b'late: "625549f8aef47dd1", fixed: ["a}b ", ""], values: [Markup.Value.text("3")]}\n%Markup.Parts{template:'
+  b' "ba533c82a782b5eb", fixed: ["a\'b"], values: []}\n',
   b''),
  ({'main.alc': 'defmodule T do\n  def main() do\n    IO.puts(inspect(~h"a#{"s"}b#{[]}"))\n  end\nend\n'},
   0,
@@ -124,9 +124,9 @@ RUNS=[({'main.alc': 'defmodule T do\n'
   0,
   b'<h1>2 names</h1>\n  <ul><li>ada</li><li>&lt;script&gt;</li></ul>\n"quoted" \\\\ 1\n\n%Markup.Parts{tem'
   b'plate: "1c9a395c1496f74b", fixed: ["<h1>", " names</h1>\\n  <ul>", "</ul>\\n\\"quoted\\" \\\\\\\\ ", "\\n'
-  b'"], values: [Markup.Value.text("2"), Markup.Value.list([%Markup{html: "<li>ada</li>"}, %Markup{html: "<l'
-  b'i>&lt;script&gt;</li>"}]), Markup.Value.text("1")]}\n%Markup.Parts{template: "70ce162ebb55b51d", fixed: ['
-  b'"<b>#{x}</b>\\n      tail\\\\n\\n"], values: []}\n',
+  b'"], values: [Markup.Value.text("2"), Markup.Value.list([%Markup{html: "<li>ada</li>"}, %Markup{h'
+  b'tml: "<li>&lt;script&gt;</li>"}]), Markup.Value.text("1")]}\n%Markup.Parts{template: "70ce162ebb5'
+  b'5b51d", fixed: ["<b>\\#{x}</b>\\n      tail\\\\n\\n"], values: []}\n',
   b''),
  ({'main.alc': 'defmodule T do\n'
                '  def main() do\n'

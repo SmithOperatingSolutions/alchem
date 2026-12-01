@@ -92,19 +92,24 @@ RUNS=[('defmodule Main do\n'
   'end\n',
   2,
   b'#storeHandle<>\nok({})\nsome("hello")\nnone\nok({})\n["a", "b", "user:1", "user:2", "visit:1"]\n5\n[{"u'
-  b'ser:1", "al"}, {"user:2", "bo"}]\n[{"a", "1"}, {"b", "2"}, {"user:1", "al"}, {"user:2", "bo"}, {"visit:1"'
-  b', "x"}]\n[]\n[{"a", "1"}, {"b", "2"}]\n[]\ntrue\nok({})\nok({})\nfalse\nok(some("1"))\nok(some("2"))\n'
-  b'ok(none)\nok(none)\nok({})\n4\n"ALCHEMSTORE1\\n\\x10\\x00\\x00\\x00\\xd0\\xc9}\\v\\x01\\bgreeting\\x05h'
-  b'ello>\\x00\\x00\\x00\\x01\\x17#O\\x02\\bgreeting\\x02\\anothing\\x01\\x01b\\x012\\x01\\x01a\\x011\\x01\\x'
-  b'06user:1\\x02al\\x01\\x06user:2\\x02bo\\x01\\avisit:1\\x01x\\x03\\x00\\x00\\x00\\xf3mk\\xdf\\x02\\x01a\\'
-  b'x03\\x00\\x00\\x00\\xf3mk\\xdf\\x02\\x01a\\n\\x00\\x00\\x00\\tQ\\xf8\\xe8\\x01\\x06visits\\x011\\n\\x00'
-  b'\\x00\\x00\\xb3\\x00\\xf1q\\x01\\x06visits\\x012\\b\\x00\\x00\\x00gu]\\xb1\\x02\\x06visits"\nok({})\n"ALC'
-  b'HEMSTORE1\\n\\x05\\x00\\x00\\x00G\\xc6a\\xd9\\x01\\x01b\\x012\\v\\x00\\x00\\x00\\x12]\\xf88\\x01\\x06u'
-  b'ser:1\\x02al\\v\\x00\\x00\\x00\\x85\\xf0i\\x98\\x01\\x06user:2\\x02bo\\v\\x00\\x00\\x00\\x9c\\xf9\\x1b'
-  b'\\a\\x01\\avisit:1\\x01x"\nfalse\ntrue\nfalse\nerror("closed")\nerror("closed")\nerror("closed")\nok({}'
-  b')\nerror("closed")\nerror("closed")\n["b", "user:1", "user:2", "visit:1"]\n[{"user:1", "al"}, {"user:2",'
-  b' "bo"}]\nerror("junk is not a store")\n[]\n"ALCHEMSTORE1\\n"\nerror("read DIR: is a directory")\nerror'
-  b'("enoent")\nerror("read CWD: is a directory")\n["b", "user:1", "user:2", "visit:1"]\ntrue\n',
+  b'ser:1", "al"}, {"user:2", "bo"}]\n[{"a", "1"}, {"b", "2"}, {"user:1", "al"}, {"user:2", "bo"}, {"'
+  b'visit:1", "x"}]\n[]\n[{"a", "1"}, {"b", "2"}]\n[]\ntrue\nok({})\nok({})\nfalse\nok(some("1"))\nok(some("2'
+  b'"))\nok(none)\nok(none)\nok({})\n4\n<<65, 76, 67, 72, 69, 77, 83, 84, 79, 82, 69, 49, 10, 16, 0, 0, 0'
+  b', 208, 201, 125, 11, 1, 8, 103, 114, 101, 101, 116, 105, 110, 103, 5, 104, 101, 108, 108, 111, 6'
+  b'2, 0, 0, 0, 1, 23, 35, 79, 2, 8, 103, 114, 101, 101, 116, 105, 110, 103, 2, 7, 110, 111, 116, 10'
+  b'4, 105, 110, 103, 1, 1, 98, 1, 50, 1, 1, 97, 1, 49, 1, 6, 117, 115, 101, 114, 58, 49, 2, 97, 108'
+  b', 1, 6, 117, 115, 101, 114, 58, 50, 2, 98, 111, 1, 7, 118, 105, 115, 105, 116, 58, 49, 1, 120, 3'
+  b', 0, 0, 0, 243, 109, 107, 223, 2, 1, 97, 3, 0, 0, 0, 243, 109, 107, 223, 2, 1, 97, 10, 0, 0, 0, '
+  b'9, 81, 248, 232, 1, 6, 118, 105, 115, 105, 116, 115, 1, 49, 10, 0, 0, 0, 179, 0, 241, 113, 1, 6,'
+  b' 118, 105, 115, 105, 116, 115, 1, 50, 8, 0, 0, 0, 103, 117, 93, 177, 2, 6, 118, 105, 115, 105, 1'
+  b'16, 115>>\nok({})\n<<65, 76, 67, 72, 69, 77, 83, 84, 79, 82, 69, 49, 10, 5, 0, 0, 0, 71, 198, 97, '
+  b'217, 1, 1, 98, 1, 50, 11, 0, 0, 0, 18, 93, 248, 56, 1, 6, 117, 115, 101, 114, 58, 49, 2, 97, 108'
+  b', 11, 0, 0, 0, 133, 240, 105, 152, 1, 6, 117, 115, 101, 114, 58, 50, 2, 98, 111, 11, 0, 0, 0, 15'
+  b'6, 249, 27, 7, 1, 7, 118, 105, 115, 105, 116, 58, 49, 1, 120>>\nfalse\ntrue\nfalse\nerror("closed")\n'
+  b'error("closed")\nerror("closed")\nok({})\nerror("closed")\nerror("closed")\n["b", "user:1", "user:2",'
+  b' "visit:1"]\n[{"user:1", "al"}, {"user:2", "bo"}]\nerror("junk is not a store")\n[]\n"ALCHEMSTORE1\\n'
+  b'"\nerror("read DIR: is a directory")\nerror("enoent")\nerror("read CWD: is a directory")\n["b", "use'
+  b'r:1", "user:2", "visit:1"]\ntrue\n',
   b'<stdin>:66:21: DiskStore.get: the store is closed\n  at Main.main (<stdin>:66)\n'),
  ('defmodule T do\n'
   '  def main() do\n'
@@ -363,11 +368,11 @@ RUNS=[('defmodule Main do\n'
   'end\n',
   2,
   b'{500, true, ["k102", "k105", "k108", "k109", "k11"], 54, 53}\n{250, ["k102", "k105", "k108"]}\nok({})\n'
-  b'{12320, 4486}\n{250, none, some("300")}\n["", "a", "a\\x00b", "\\xfe\\xff", "\\xff", "\\xff\\xff"]\n['
-  b'{"\\xff", "high"}, {"\\xff\\xff", "higher"}]\n[{"\\xfe\\xff", "x"}]\n[{"a", ""}, {"a\\x00b", "nul"}]\n[{"'
-  b'", "empty key"}, {"a", ""}, {"a\\x00b", "nul"}]\nsome("empty key")\ntrue\n{7, true, some("nul")}\n{true, '
-  b'true}\n{250, true}\nsome("tear")\nsome("20")\nsome("20")\nok({})\nsome("updated")\nok(some("updated"))\n'
-  b'true\n',
+  b'{12320, 4486}\n{250, none, some("300")}\n["", "a", <<97, 0, 98>>, <<254, 255>>, <<255>>, <<255, 255>>]'
+  b'\n[{<<255>>, "high"}, {<<255, 255>>, "higher"}]\n[{<<254, 255>>, "x"}]\n[{"a", ""}, {<<97, 0, 98>>, "nu'
+  b'l"}]\n[{"", "empty key"}, {"a", ""}, {<<97, 0, 98>>, "nul"}]\nsome("empty key")\ntrue\n{7, true, some("n'
+  b'ul")}\n{true, true}\n{250, true}\nsome("tear")\nsome("20")\nsome("20")\nok({})\nsome("updated")\nok(some("up'
+  b'dated"))\ntrue\n',
   b'<stdin>:66:21: DiskStore.keys: the store is closed\n  at Main.main (<stdin>:66)\n')]
 # the same, for programs that need ::1
 SIX=[]

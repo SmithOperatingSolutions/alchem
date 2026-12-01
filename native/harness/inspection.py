@@ -49,15 +49,15 @@ RUNS=[('defmodule M do\n'
   '  end\n'
   'end\n',
   0,
-  b'%P{x: 1, name: "a\\n\\"\xc3\xa9\\x01"}\n[Shape.circle(1), Shape.rect(2, 3), Shape.dot]\nTree.node(Tree.leaf, 5, Tree.node(Tree.leaf, 6, Tree.leaf))\n%Bo'
-  b'x{v: some("s")}\n{1, "a", true, [1, 2], %{"a" => [], "k" => [some(-5), none]}}\n[ok(1), error("bad")]\n#Function<>\n{}\n%{-1 => {0, 0}, 1 => {2, 3}}%{fal'
-  b'se => 2, true => 1}\n[]""-9223372036854775808\n{1, "two"}\n5\n6\n[1, 2]\n2\n%{}\nfalse\n',
+  b'%P{x: 1, name: <<97, 10, 34, 195, 169, 1>>}\n[Shape.circle(1), Shape.rect(2, 3), Shape.dot]\nTree.node(Tree.leaf, 5, Tree.node(Tree.leaf, 6, T'
+  b'ree.leaf))\n%Box{v: some("s")}\n{1, "a", true, [1, 2], %{"a" => [], "k" => [some(-5), none]}}\n[ok(1), error("bad")]\n#Function<>\n{}\n%{-1 => {0,'
+  b' 0}, 1 => {2, 3}}%{false => 2, true => 1}\n[]""-9223372036854775808\n{1, "two"}\n5\n6\n[1, 2]\n2\n%{}\nfalse\n',
   b''),
  ('defmodule M do\n  def main() do\nIO.puts("a\\u0001b\\u00e9\\u{1F600}\\U0001F601\\u{41}")\n  end\nend\n',
   0,
   b'a\x01b\xc3\xa9\xf0\x9f\x98\x80\xf0\x9f\x98\x81A\n',
   b''),
- ('defmodule M do\n  def main() do\nx = """\n  a\\u00e9\\e\n  """\nIO.puts(inspect(x))\n  end\nend\n', 0, b'"a\xc3\xa9\\x1b\\n"\n', b''),
+ ('defmodule M do\n  def main() do\nx = """\n  a\\u00e9\\e\n  """\nIO.puts(inspect(x))\n  end\nend\n', 0, b'"a\xc3\xa9\\e\\n"\n', b''),
  ('defmodule M do\n  def main() do\nx = 5\nIO.puts("\\u00e9#{x}\\u{1F600}")\n  end\nend\n', 0, b'\xc3\xa95\xf0\x9f\x98\x80\n', b''),
  ('defmodule M do\n  def main() do\n[1, 2] |> IO.inspect() |> length() |> IO.inspect()\n  end\nend\n', 0, b'[1, 2]\n2\n', b''),
  ('defmodule M do\n  def main() do\nx = 4\nx + 1 |> to_string() |> IO.puts()\n"a" <> "b" |> IO.puts()\n(x * 2) |> IO.inspect()\n  end\nend\n',

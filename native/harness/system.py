@@ -27,7 +27,7 @@ RUNS=[('defmodule T do\n'
   b'',
   1,
   0,
-  b'true\nerror("open x: no such file or directory")\nok("a\\x00\\xff")\n3\nerror("read .: is a directory")\n',
+  b'true\nerror("open x: no such file or directory")\nok(<<97, 0, 255>>)\n3\nerror("read .: is a directory")\n',
   b''),
  ('defmodule T do\n  def main() do\nIO.puts(inspect(File.read_binary!("x")))\n  end\nend\n',
   b'',
@@ -554,7 +554,8 @@ RUNS=[('defmodule T do\n'
   1,
   0,
   b'ok({some("h\xc3\xa9l"), some("lo w\xc3\xb6rld\\n"), some("\xe2\x82\xacuro \xef\xbf\xbd"), some("\xef\xbf\xbd\xef\xbf\xbd "), some("ok'
-  b' \xf0\x9f\x98\x80!")})\nok({some("h\\xc3"), some("\xef\xbf\xbdl"), some("lo w\xc3\xb6rld\\n"), some("\\xe2\\x82"), some("\xef\xbf\xbd")})\n',
+  b' \xf0\x9f\x98\x80!")})\nok({some(<<104, 195>>), some("\xef\xbf\xbdl"), some("lo w\xc3\xb6rld\\n"), some(<<226, 13'
+  b'0>>), some("\xef\xbf\xbd")})\n',
   b''),
  ('defmodule T do\n'
   '  def main() do\n'
@@ -718,13 +719,13 @@ RUNS=[('defmodule T do\n'
   b'abc\xf0\x9f\x98Z\nrest\n',
   1,
   0,
-  b'{some("abc\xef\xbf\xbd"), some("\\x9f\\x98Z\\n"), "rest\\n"}\n',
+  b'{some("abc\xef\xbf\xbd"), some(<<159, 152, 90, 10>>), "rest\\n"}\n',
   b''),
  ('defmodule T do\n  def main() do\nIO.puts(inspect({IO.read(4), IO.binread(2), IO.read(:all)}))\n  end\nend\n',
   b'abc\xf0\x9f\x98Z\nrest\n',
   1,
   0,
-  b'{some("abc\xef\xbf\xbd"), some("\\x9f\\x98"), some("Z\\nrest\\n")}\n',
+  b'{some("abc\xef\xbf\xbd"), some(<<159, 152>>), some("Z\\nrest\\n")}\n',
   b''),
  ('defmodule T do\n'
   '  def main() do\n'

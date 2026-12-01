@@ -100,6 +100,23 @@ Status: **done** (implemented and covered by a fixture), **partial**, **todo**, 
 | StringIO, Application, Config | n/a | | |
 | Access, Atom, Code, Macro, Module, Protocol, Record, Exception | n/a | | |
 
+## Elixir is the reference
+
+Where Alchem and Elixir share an expression, Alchem gives what Elixir gives; where the pinned Go compiler and Elixir disagreed, Alchem now follows Elixir:
+
+- `inspect` of a string writes it as Elixir does: `\e` for escape, `\d` for delete, `\#{` for the start of an interpolation, `\uXXXX` (upper case) for the invisible characters Elixir names, and every other printable character as it is. A string `String.printable?` refuses (another control character, or bytes that are not UTF-8) is written as its bytes, `<<97, 0, 255>>`.
+- `inspect` of a UTC `DateTime` writes a space between the date and the time, `~U[2026-01-06 00:00:01Z]`. The sigil still reads both forms.
+- `Enum.chunk_every` and `Stream.chunk_every` with a step keep the elements behind the last full chunk as a shorter last chunk, `[[5, 6, 7], [6, 7, 8], [7, 8]]`, even when they repeat the overlap of the chunk before.
+- A string takes Elixir's escapes `\a`, `\b`, `\d`, `\f` and `\v`.
+
+What is still different, to be done:
+
+- A `<<...>>` binary is not Alchem syntax yet, so what `inspect` writes of such a string does not read back as source.
+- `Time`, `NaiveDateTime` and `DateTime` hold microseconds without Elixir's precision, so `Time.truncate(~T[10:00:00.123456], :millisecond)` is `~T[10:00:00.123000]`, not `~T[10:00:00.123]`.
+- `inspect` writes the whole of a string, where Elixir's default stops after 4,096 characters with `<> ...`.
+
+What the library says of a value it refuses (`invalid date: "..."`, `malformed URI "..."` and the like) is Alchem's own message and keeps Go's quoting of the value.
+
 ## Next
 
 The numbered list this section used to hold is done. What remains is in the "Missing" column above; the larger pieces are the `Version` and `Duration` conveniences.

@@ -54,15 +54,15 @@ func init() {
 	doc("NaiveDateTime.to_time", "The time part.", "alx> NaiveDateTime.to_time(~N[2026-01-05 13:04:05])", "~T[13:04:05]")
 	doc("NaiveDateTime.utc_now", "The current date and time in UTC, without a zone.", "alx> NaiveDateTime.after?(NaiveDateTime.utc_now(), ~N[2020-01-01 00:00:00])", "true")
 
-	doc("DateTime.add", "Adds a number of seconds.", "alx> DateTime.add(~U[2026-01-05T23:59:59Z], 2)", "~U[2026-01-06T00:00:01Z]")
+	doc("DateTime.add", "Adds a number of seconds.", "alx> DateTime.add(~U[2026-01-05T23:59:59Z], 2)", "~U[2026-01-06 00:00:01Z]")
 	doc("DateTime.after?", "Reports whether the first is later than the second.", "alx> DateTime.after?(~U[2026-01-06T00:00:00Z], ~U[2026-01-05T00:00:00Z])", "true")
 	doc("DateTime.before?", "Reports whether the first is earlier than the second.", "alx> DateTime.before?(~U[2026-01-06T00:00:00Z], ~U[2026-01-05T00:00:00Z])", "false")
 	doc("DateTime.compare", "Returns :lt, :eq or :gt as the first is earlier than, equal to or later than the second.", "alx> DateTime.compare(~U[2026-01-06T00:00:00Z], ~U[2026-01-05T00:00:00Z])", ":gt")
 	doc("DateTime.diff", "The number of seconds from the second to the first.", "alx> DateTime.diff(~U[2026-01-05T00:01:00Z], ~U[2026-01-05T00:00:00Z])", "60")
-	doc("DateTime.from_iso8601", "Parses text with a zone offset, returning the moment in UTC with the offset in seconds.", "alx> DateTime.from_iso8601(\"2026-01-05T13:04:05+02:00\")", "ok({~U[2026-01-05T11:04:05Z], 7200})")
-	doc("DateTime.from_naive!", "Interprets a naive date and time as UTC.", "alx> DateTime.from_naive!(~N[2026-01-05 13:04:05])", "~U[2026-01-05T13:04:05Z]")
-	doc("DateTime.from_unix", "The moment a number of seconds after the Unix epoch.", "alx> DateTime.from_unix(86400)", "ok(~U[1970-01-02T00:00:00Z])")
-	doc("DateTime.from_unix!", "The moment a number of seconds after the Unix epoch; fails when out of range.", "alx> DateTime.from_unix!(0)", "~U[1970-01-01T00:00:00Z]")
+	doc("DateTime.from_iso8601", "Parses text with a zone offset, returning the moment in UTC with the offset in seconds.", "alx> DateTime.from_iso8601(\"2026-01-05T13:04:05+02:00\")", "ok({~U[2026-01-05 11:04:05Z], 7200})")
+	doc("DateTime.from_naive!", "Interprets a naive date and time as UTC.", "alx> DateTime.from_naive!(~N[2026-01-05 13:04:05])", "~U[2026-01-05 13:04:05Z]")
+	doc("DateTime.from_unix", "The moment a number of seconds after the Unix epoch.", "alx> DateTime.from_unix(86400)", "ok(~U[1970-01-02 00:00:00Z])")
+	doc("DateTime.from_unix!", "The moment a number of seconds after the Unix epoch; fails when out of range.", "alx> DateTime.from_unix!(0)", "~U[1970-01-01 00:00:00Z]")
 	doc("DateTime.to_date", "The date part.", "alx> DateTime.to_date(~U[2026-01-05T13:04:05Z])", "~D[2026-01-05]")
 	doc("DateTime.to_iso8601", "The value as ISO 8601 text, ending in Z in UTC and in the offset, such as +01:00, in another zone.", "alx> DateTime.to_iso8601(~U[2026-01-05T13:04:05Z])", "\"2026-01-05T13:04:05Z\"")
 	doc("DateTime.to_naive", "The same date and time without the zone.", "alx> DateTime.to_naive(~U[2026-01-05T13:04:05Z])", "~N[2026-01-05 13:04:05]")
@@ -84,7 +84,7 @@ func init() {
 	doc("File.mkdir", "Creates a directory whose parent exists.", "alx> File.mkdir(\"doc_mkdir\")", "ok({})", "alx> File.dir?(\"doc_mkdir\")", "true")
 	doc("File.mkdir_p", "Creates a directory and any missing parents; succeeds when it already exists.", "alx> File.mkdir_p(\"doc_mkdir_p/a/b\")", "ok({})")
 	doc("File.read_binary", "Reads a whole file as the bytes it holds, whether or not they are text: an image, an archive or an upload. File.read is for text and refuses bytes that are not UTF-8.",
-		"alx> File.write!(\"doc_read_binary.bin\", \"a\\x00\\xff\")", "alx> File.read_binary(\"doc_read_binary.bin\")", "ok(\"a\\x00\\xff\")",
+		"alx> File.write!(\"doc_read_binary.bin\", \"a\\x00\\xff\")", "alx> File.read_binary(\"doc_read_binary.bin\") == ok(\"a\\x00\\xff\")", "true",
 		"alx> File.read(\"doc_read_binary.bin\")", "error(\"file is not valid UTF-8\")")
 	doc("File.read_binary!", "Reads a whole file as the bytes it holds; fails when it cannot be read.", "alx> File.write!(\"doc_read_binary_bang.bin\", \"\\xfe\\xff\")", "alx> byte_size(File.read_binary!(\"doc_read_binary_bang.bin\"))", "2")
 	doc("File.read", "Reads a whole file of text, returning ok(contents) or error(reason); a file whose bytes are not UTF-8 is error(\"file is not valid UTF-8\"), and File.read_binary reads it.", "alx> File.write!(\"doc_read.txt\", \"hello\")", "alx> File.read(\"doc_read.txt\")", "ok(\"hello\")",

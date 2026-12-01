@@ -114,7 +114,7 @@ PROGRAMS = [('a module the program declares with the name of one of the library 
               '  end\n'
               'end\n'},
   0,
-  b'~U[2024-02-29T22:30:00Z]\n~U[2024-01-01T01:30:00Z]\n~U[2023-12-31T18:40:00Z]\n~U[2025-01-01T01:00:00Z]\n~U[2023-02-28T22:00:00Z]\n',
+  b'~U[2024-02-29 22:30:00Z]\n~U[2024-01-01 01:30:00Z]\n~U[2023-12-31 18:40:00Z]\n~U[2025-01-01 01:00:00Z]\n~U[2023-02-28 22:00:00Z]\n',
   b''),
  ('a reference to a library function of floats where nothing says its types (nf_simple_words)',
   {'app.alc': 'defmodule M do\n'
@@ -212,7 +212,7 @@ PROGRAMS = [('a module the program declares with the name of one of the library 
               '  end\n'
               'end\n'},
   0,
-  b'"\\x1b[2;5H"\n"alert"\n"\\x1b[1mx\\x1b[0m"\n"a\\x1b[31mb\\x1b[0mc\\x1b[0m"\n',
+  b'"\\e[2;5H"\n"alert"\n"\\e[1mx\\e[0m"\n"a\\e[31mb\\e[0mc\\e[0m"\n',
   b''),
  ('File.sync of a path, of a directory, of a file that is not there and of an open file',
   {'app.alc': 'defmodule M do\n'
