@@ -24,7 +24,7 @@
     hour: integer
     minute: integer
     second: integer
-    microsecond: integer
+    microsecond: tuple[integer, integer]
   end
   struct NaiveDateTime do
     year: integer
@@ -33,7 +33,7 @@
     hour: integer
     minute: integer
     second: integer
-    microsecond: integer
+    microsecond: tuple[integer, integer]
   end
   struct DateTime do
     year: integer
@@ -42,7 +42,7 @@
     hour: integer
     minute: integer
     second: integer
-    microsecond: integer
+    microsecond: tuple[integer, integer]
     time_zone: string
     utc_offset: integer
   end
@@ -131,12 +131,12 @@
   defp yn(n: integer, r: integer): NaiveDateTime do
     d = yd(n)
     c = r/1000000
-    %NaiveDateTime{year: d.year, month: d.month, day: d.day, hour: c/3600, minute: c/60%60, second: c%60, microsecond: r%1000000}
+    %NaiveDateTime{year: d.year, month: d.month, day: d.day, hour: c/3600, minute: c/60%60, second: c%60, microsecond: {r%1000000, 6}}
   end
   defp yt(n: integer, r: integer): DateTime do
     d = yd(n)
     c = r/1000000
-    %DateTime{year: d.year, month: d.month, day: d.day, hour: c/3600, minute: c/60%60, second: c%60, microsecond: r%1000000, time_zone: "Etc/UTC", utc_offset: 0}
+    %DateTime{year: d.year, month: d.month, day: d.day, hour: c/3600, minute: c/60%60, second: c%60, microsecond: {r%1000000, 6}, time_zone: "Etc/UTC", utc_offset: 0}
   end
   defp yc(e: integer, r: integer): integer do
     cond do
@@ -350,14 +350,15 @@
   def cz(n: integer, p: integer): string do
     if n<0 do "-"<>String.pad_leading(Integer.to_string(-n), p-1, "0") else String.pad_leading(Integer.to_string(n), p, "0") end
   end
-# ct: three fields as YYYY-MM-DD, four as HH:MM:SS and the fraction that is
-# not zero, seven as both with p between. zu: the date. zt: the time of
+# ct: three fields as YYYY-MM-DD; five as HH:MM:SS and the fraction, the
+# last two being the microseconds and how many of their digits are written;
+# eight as both with p between. zu: the date. zt: the time of
 # the fields from i on. zr: the digits of a fraction.
   def ct(f: list[integer], p: string): string do
     case f do
       [y, m, d] -> if yq(y, m, d) do yx(10, yy(y, m), yp(d), 0) else zu(f) end
-      [h, i, s, u] -> if ya(h, i, s) do yr(yx(8, yp(h)+3801088+yp(i)*16777216+63771674411008+yp(s)*281474976710656, 0, 0), u) else zt(f, 0) end
-      [y, m, d, h, i, s, u] -> if yq(y, m, d) and ya(h, i, s) and byte_size(p) == 1 do yr(yx(19, yy(y, m), yp(d)+Sys.byte(Sys.addr(p))*65536+yp(h)*16777216+63771674411008+yp(i)*281474976710656, 58+yp(s)*256), u) else zu(f)<>p<>zt(f, 3) end
+      [h, i, s, u, q] -> if ya(h, i, s) do yx(8, yp(h)+3801088+yp(i)*16777216+63771674411008+yp(s)*281474976710656, 0, 0)<>zh(u, q) else zt(f, 0) end
+      [y, m, d, h, i, s, u, q] -> if yq(y, m, d) and ya(h, i, s) and byte_size(p) == 1 do yx(19, yy(y, m), yp(d)+Sys.byte(Sys.addr(p))*65536+yp(h)*16777216+63771674411008+yp(i)*281474976710656, 58+yp(s)*256)<>zh(u, q) else zu(f)<>p<>zt(f, 3) end
       _ -> zu(f)<>p<>zt(f, 3)
     end
   end
@@ -386,66 +387,96 @@
     if n>16 do Sys.poke(q+16, c) end
     t
   end
-  defp yr(t: string, u: integer): string do
-    if u == 0 do t else t<>"."<>zr(u, 6) end
+# zh: the fraction of microseconds u of precision q: the first q characters
+# of u in six digits or more, as the pinned runtime writes them, after a
+# point; nothing for none.
+  defp zh(u: integer, q: integer): string do
+    if q<=0 do "" else "."<>Sys.text(Sys.addr(cz(u, 6)), min(q, 6)) end
   end
   defp zu(f: list[integer]): string do
     cz(o(f, 0), 4)<>"-"<>cz(o(f, 1), 2)<>"-"<>cz(o(f, 2), 2)
   end
   defp zt(f: list[integer], i: integer): string do
-    cz(o(f, i), 2)<>":"<>cz(o(f, i+1), 2)<>":"<>cz(o(f, i+2), 2)<>(if o(f, i+3) == 0 do "" else "."<>zr(o(f, i+3), 6) end)
-  end
-  defp zr(u: integer, p: integer): string do
-    if u%10 == 0 do zr(u/10, p-1) else cz(u, p) end
+    cz(o(f, i), 2)<>":"<>cz(o(f, i+1), 2)<>":"<>cz(o(f, i+2), 2)<>zh(o(f, i+3), o(f, i+4))
   end
 # ck: a time of day b microseconds later, around midnight. cg: the
 # microseconds from one time of day to another.
   def ck(t: Time, b: integer): Time do
-    if ys(t.hour, t.minute, t.second) and ys(t.microsecond, 0, 0) and yb(0, b) do
-      r = g(yh(t.hour, t.minute, t.second, t.microsecond)+b, 86400000000)
+    u = elem(t.microsecond, 0)
+    if ys(t.hour, t.minute, t.second) and ys(u, 0, 0) and yb(0, b) do
+      r = g(yh(t.hour, t.minute, t.second, u)+b, 86400000000)
       c = r/1000000
-      %Time{hour: c/3600, minute: c/60%60, second: c%60, microsecond: r%1000000}
+      %Time{hour: c/3600, minute: c/60%60, second: c%60, microsecond: {r%1000000, elem(t.microsecond, 1)}}
     else
-      f = cm([1970, 1, 1, t.hour, t.minute, t.second, t.microsecond], b)
-      %Time{hour: o(f, 3), minute: o(f, 4), second: o(f, 5), microsecond: o(f, 6)}
+      f = cm([1970, 1, 1, t.hour, t.minute, t.second, u], b)
+      %Time{hour: o(f, 3), minute: o(f, 4), second: o(f, 5), microsecond: {o(f, 6), elem(t.microsecond, 1)}}
     end
   end
   def cg(a: Time, b: Time): integer do
-    (((a.hour-b.hour)*60+a.minute-b.minute)*60+a.second-b.second)*1000000+a.microsecond-b.microsecond
+    (((a.hour-b.hour)*60+a.minute-b.minute)*60+a.second-b.second)*1000000+elem(a.microsecond, 0)-elem(b.microsecond, 0)
+  end
+# A microsecond is {value, precision}, as Elixir's: the precision is how
+# many of its six digits are written. dp, dj and dh: a Time, a
+# NaiveDateTime and a DateTime with precision p. de: the precision of a
+# unit of time (:millisecond 3, :microsecond 6, any larger 0). dd: the
+# digits ISO 8601 text writes after its point, up to six.
+  def dp(t: Time, p: integer): Time do
+    %Time{t | microsecond: {elem(t.microsecond, 0), p}}
+  end
+  def dj(n: NaiveDateTime, p: integer): NaiveDateTime do
+    %NaiveDateTime{n | microsecond: {elem(n.microsecond, 0), p}}
+  end
+  def dh(d: DateTime, p: integer): DateTime do
+    %DateTime{d | microsecond: {elem(d.microsecond, 0), p}}
+  end
+  def de(u: atom, z: integer): integer do
+    case u do
+      :millisecond -> 3
+      :microsecond -> 6
+      _ -> z
+    end
+  end
+  def dd(s: string, z: integer): integer do
+    a = Sys.addr(s)
+    c = Sys.find(a, byte_size(s), 46)
+    if c < 0 do z else min(zk(a, c+1, byte_size(s), 0), 6) end
+  end
+  defp zk(a: integer, i: integer, n: integer, c: integer): integer do
+    if i >= n do c else if Sys.byte(a+i) >= 48 and Sys.byte(a+i) <= 57 do zk(a, i+1, n, c+1) else c end end
   end
 # r: the seven fields of a NaiveDateTime, as they are. cw: they b
 # microseconds later. ca: the NaiveDateTime of seven fields b microseconds
 # later. cq: the microseconds from b to a. cx: one as text.
   defp r(n: NaiveDateTime): list[integer] do
-    [n.year, n.month, n.day, n.hour, n.minute, n.second, n.microsecond]
+    [n.year, n.month, n.day, n.hour, n.minute, n.second, elem(n.microsecond, 0)]
   end
   def cw(n: NaiveDateTime, b: integer): list[integer] do
     cm(r(n), b)
   end
   def ca(f: list[integer], b: integer): NaiveDateTime do
     t = cm(f, b)
-    %NaiveDateTime{year: o(t, 0), month: o(t, 1), day: o(t, 2), hour: o(t, 3), minute: o(t, 4), second: o(t, 5), microsecond: o(t, 6)}
+    %NaiveDateTime{year: o(t, 0), month: o(t, 1), day: o(t, 2), hour: o(t, 3), minute: o(t, 4), second: o(t, 5), microsecond: {o(t, 6), 6}}
   end
   def cq(a: NaiveDateTime, b: NaiveDateTime): integer do
     if yv(a) and yv(b) do
-      p = yh(a.hour, a.minute, a.second, a.microsecond)
-      c = yh(b.hour, b.minute, b.second, b.microsecond)
+      p = yh(a.hour, a.minute, a.second, elem(a.microsecond, 0))
+      c = yh(b.hour, b.minute, b.second, elem(b.microsecond, 0))
       yc(yj(a.year, a.month, a.day)+yo(p)-yj(b.year, b.month, b.day)-yo(c), yg(p)-yg(c))
     else cf(r(a), r(b)) end
   end
 # yv: whether the fields of a NaiveDateTime are within 2**31 of zero. cu:
 # one b microseconds later.
   defp yv(n: NaiveDateTime): boolean do
-    ys(n.year, n.month, n.day) and ys(n.hour, n.minute, n.second) and ys(n.microsecond, 0, 0)
+    ys(n.year, n.month, n.day) and ys(n.hour, n.minute, n.second) and ys(elem(n.microsecond, 0), 0, 0)
   end
   def cu(n: NaiveDateTime, b: integer): NaiveDateTime do
     if yv(n) and yb(0, b) do
-      p = yh(n.hour, n.minute, n.second, n.microsecond)+b
+      p = yh(n.hour, n.minute, n.second, elem(n.microsecond, 0))+b
       yn(yj(n.year, n.month, n.day)+yo(p), yg(p))
     else ca(cm(r(n), 0), b) end
   end
   def cx(n: NaiveDateTime, p: string): string do
-    ct(r(n), p)
+    ct([n.year, n.month, n.day, n.hour, n.minute, n.second, elem(n.microsecond, 0), elem(n.microsecond, 1)], p)
   end
 # dv: the abbreviation of a zone after the text b, "" for a zone that is
 # not known. An offset of whole hours is its own abbreviation.
@@ -468,7 +499,7 @@
 # its offset, b microseconds later. dg: the microseconds from b to a. du:
 # its seconds since 1970 and p more.
   def dr(d: DateTime, b: integer): list[integer] do
-    cm([d.year, d.month, d.day, d.hour, d.minute, d.second, d.microsecond], b+ce(-d.utc_offset, 1000000000))
+    cm([d.year, d.month, d.day, d.hour, d.minute, d.second, elem(d.microsecond, 0)], b+ce(-d.utc_offset, 1000000000))
   end
   def dg(a: DateTime, b: DateTime): integer do
     if yz(a) and yz(b) do
@@ -481,10 +512,10 @@
 # zero. yu: the microseconds of its time of day in UTC. dq: it b
 # microseconds later.
   defp yz(d: DateTime): boolean do
-    ys(d.year, d.month, d.day) and ys(d.hour, d.minute, d.second) and ys(d.microsecond, d.utc_offset, 0)
+    ys(d.year, d.month, d.day) and ys(d.hour, d.minute, d.second) and ys(elem(d.microsecond, 0), d.utc_offset, 0)
   end
   defp yu(d: DateTime): integer do
-    yh(d.hour, d.minute, d.second, d.microsecond)-d.utc_offset*1000000
+    yh(d.hour, d.minute, d.second, elem(d.microsecond, 0))-d.utc_offset*1000000
   end
   def du(d: DateTime, p: integer): integer do
     if yz(d) and yb(p, 0) do (yj(d.year, d.month, d.day)+yo(yu(d))-106751991073400)*86400+yg(yu(d))/1000000+p else x(zs(dr(d, 0), 0, 0), p-9223372028741760000) end
@@ -496,7 +527,7 @@
     (if d.utc_offset<0 do "-" else "+" end)<>cz(a/3600, 2)<>p<>cz(a%3600/60, 2)
   end
   def dt(d: DateTime, p: string): string do
-    ct([d.year, d.month, d.day, d.hour, d.minute, d.second, d.microsecond], p)<>(if d.utc_offset == 0 and d.time_zone == "Etc/UTC" do "Z" else df(d, ":") end)
+    ct([d.year, d.month, d.day, d.hour, d.minute, d.second, elem(d.microsecond, 0), elem(d.microsecond, 1)], p)<>(if d.utc_offset == 0 and d.time_zone == "Etc/UTC" do "Z" else df(d, ":") end)
   end
 #: cr/2 needs cm/2
 # cr: the fields ISO 8601 text writes, [] if it is not valid, as Go's
@@ -822,7 +853,7 @@
     z = dz(n, x(zs(f, 0, 0), -9223372028741760000))
     c = o(z, 1)
     t = cm(f, c*1000000)
-    %DateTime{year: o(t, 0), month: o(t, 1), day: o(t, 2), hour: o(t, 3), minute: o(t, 4), second: o(t, 5), microsecond: o(t, 6), time_zone: if o(z, 0) == 0 do "" else if n == "UTC" do "Etc/UTC" else n end end, utc_offset: c}
+    %DateTime{year: o(t, 0), month: o(t, 1), day: o(t, 2), hour: o(t, 3), minute: o(t, 4), second: o(t, 5), microsecond: {o(t, 6), 6}, time_zone: if o(z, 0) == 0 do "" else if n == "UTC" do "Etc/UTC" else n end end, utc_offset: c}
   end
   def dk(f: list[integer], n: string): DateTime do
     d = di(f, n)

@@ -41,7 +41,6 @@ REASONS = {
     'json': '`JSON.decode` gives a `JSON` value',
     'options as text': '`OptionParser.parse` returns every value as text',
     'ansi': '`IO.ANSI.format` gives a string',
-    'precision': 'hold microseconds without Elixir\'s precision',
     'clock': 'the BEAM\'s monotonic clock may start below zero',
 }
 
@@ -79,7 +78,6 @@ DEPARTURES = {
     'Date/Date.from_iso8601/1': 'result',
     'Time/Time.from_iso8601/1': 'result',
     'Time/Time.new/1': 'result',
-    'Time/Time.truncate/1': 'precision',
     'NaiveDateTime/NaiveDateTime.from_iso8601/1': 'result',
     'NaiveDateTime/NaiveDateTime.new/1': 'result',
     'DateTime/DateTime.from_iso8601/1': 'result',

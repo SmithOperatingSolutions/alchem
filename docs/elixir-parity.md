@@ -112,11 +112,12 @@ Where the pinned Go compiler and Elixir disagreed, Alchem now follows Elixir (#2
 - A string takes Elixir's escapes `\a`, `\b`, `\d`, `\f` and `\v`.
 - `<<104, 105>>` builds a string of the bytes written: an integer segment gives its low byte (`<<300, -1>>` is `<<44, 255>>`), and a string segment, a literal or one written `value::binary`, joins as it is. So what `inspect` writes of a string that is not printable reads back as source (#227).
 - `inspect` stops where Elixir's does: 200 elements of collections, one budget for the whole value that nested collections spend too, then `...`; 4,096 characters of a string, then `" <> ...`; a string written as bytes spends the limit by its length. `inspect(value, [limit: n, printable_limit: n])` and `IO.inspect` set them, `:infinity` lifts them, and `IO.inspect(value, [label: "name"])` writes `name: ` before the value (#223).
+- `Time`, `NaiveDateTime` and `DateTime` hold their microseconds as Elixir does, `{value, precision}`, the precision being how many of the six digits are written: a sigil or ISO 8601 text gives the digits it writes, `Time.new/4` and the clocks six, `Time.new/3` and `DateTime.from_unix` none. `add` keeps the finer of the value's and the unit's, `truncate` the coarser, and `inspect`, `to_string` and `%f` write that many digits, so `Time.truncate(~T[10:00:00.123456], :millisecond)` is `~T[10:00:00.123]`. JSON writes the microsecond as `[value, precision]` (#229).
 
 What is still different, to be done:
 
 - A binary is built but not matched: `<<a, rest::binary>> = text` and binary patterns in `case` arms and parameters are not taken yet, and a segment is an integer or a string, without sizes or other types (`::16`, `::utf8`).
-- `Time`, `NaiveDateTime` and `DateTime` hold microseconds without Elixir's precision, so `Time.truncate(~T[10:00:00.123456], :millisecond)` is `~T[10:00:00.123000]`, not `~T[10:00:00.123]`.
+- A `Duration` holds its microseconds as an integer, without the precision Elixir keeps beside them.
 - The last argument of a call is not yet an unbracketed keyword list: Alchem takes `inspect(x, [limit: 2])`, which Elixir also takes, but not Elixir's `inspect(x, limit: 2)`.
 
 What the library says of a value it refuses (`invalid date: "..."`, `malformed URI "..."` and the like) is Alchem's own message and keeps Go's quoting of the value.

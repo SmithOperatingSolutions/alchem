@@ -2,4 +2,4 @@ module pinnedmodule
 
 go 1.27
 
-require github.com/SmithOperatingSolutions/alchem v0.4.8-0.20261201181412-a38168a4632c
+require github.com/SmithOperatingSolutions/alchem v0.4.8-0.20261201193654-a69d0a090a79
