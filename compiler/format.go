@@ -362,6 +362,9 @@ func formatWithin(e *ast.Expr, n, least int) string {
 	return text
 }
 
+// calendarLetters are the sigils of the date and time structs.
+var calendarLetters = map[string]string{"Date": "D", "Time": "T", "NaiveDateTime": "N", "DateTime": "U"}
+
 func formatExpr(e *ast.Expr, n int) string {
 	if e == nil {
 		return ""
@@ -402,6 +405,13 @@ func formatExpr(e *ast.Expr, n int) string {
 	case "field":
 		return formatOperand(e.Left, n) + "." + e.Name
 	case "struct":
+		// A date or time written as a sigil is written back as that sigil,
+		// as a failed assertion shows its code.
+		if letter := calendarLetters[e.Name]; letter != "" && e.Left == nil && e.Value.Text != "" {
+			sigil := *e
+			sigil.Kind, sigil.Name = "sigil", letter
+			return formatExpr(&sigil, n)
+		}
 		for i, label := range e.Labels {
 			args[i] = label + ": " + args[i]
 		}

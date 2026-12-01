@@ -118,7 +118,9 @@ func clockDigits(text string) int64 {
 
 func init() {
 	// ~D[2026-01-05], ~T[13:04:05], ~N[2026-01-05 13:04:05] and
-	// ~U[2026-01-05T13:04:05Z] are checked here and become struct literals.
+	// ~U[2026-01-05T13:04:05Z] are checked here and become struct literals,
+	// which keep the sigil's text so that code shown in a message reads as
+	// written.
 	calendarSigil = func(e *ast.Expr) string {
 		moment, _, ok := ParseClock(e.Name, strings.TrimSpace(e.Value.Text))
 		name := map[string]string{"D": "Date", "T": "Time", "N": "NaiveDateTime", "U": "DateTime"}[e.Name]
