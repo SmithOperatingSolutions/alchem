@@ -132,7 +132,13 @@ first's runs end.
   reads both; a statement starts a line or follows `->` or `do`. Where an
   operator that binds less than `|>` stands before the pipe (`a == b |>
   assert()`), or the pipe is inside an argument, the `assert` is a value,
-  which the pinned compiler refuses (#214). `__as` gives the right side the left's type, as the comparison
+  which the pinned compiler refuses (#214). A failing assertion's trace
+  shows the line where the last closure written in its condition starts
+  (`fn`, typed or not, `&(...)`, or a capture of a library function, which
+  the pinned compiler wraps in one; one inside another closure does not
+  count), the message the assertion's own place (`tm_closure_in`): the
+  `flunk` stands at the assertion inside a statement that starts at the
+  closure. A capture of a library function writes no code line. `__as` gives the right side the left's type, as the comparison
   does. The text after `code:` is what upstream's `formatExpr` prints of
   the analysed expression: operators spaced, only the parentheses
   precedence needs (and the ones upstream keeps around an `and` inside an
