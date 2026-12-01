@@ -51,6 +51,7 @@ DEPARTURES = {
     'Enum/Enum.fetch/1': 'option',
     'Enum/Enum.find/1': 'option',
     'Enum/Enum.find_index/1': 'option',
+    'Keyword/Keyword.pop_first/1': 'option',
     'List/List.first/1': 'option',
     'List/List.last/1': 'option',
     'List/List.pop_at/1': 'option',

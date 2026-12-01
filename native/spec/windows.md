@@ -80,7 +80,10 @@ those not in KERNEL32).
   kept: the Linux contract. A call it does not make writes
   `E_RUNTIME_WINDOWS: unsupported system call 0x...` to standard error and
   returns -ENOSYS.
-- **Memory.** `mmap` of up to 4 GiB is reserved and committed; a larger
+- **Memory.** Anonymous memory stands at 4 GiB or above, as Linux puts it:
+  a comparator below 4 GiB is code to call, so an arena Windows placed at
+  about 2 GiB had its first function values called as code. `mmap` of up
+  to 4 GiB is reserved and committed; a larger
   one (the 16 GiB arena), and one asked for with `MAP_NORESERVE` (the arena,
   and the collector's tables beside it, about a seventh of its size), is
   only reserved, and the handler commits 64 KiB around an address when

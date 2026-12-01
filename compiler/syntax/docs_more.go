@@ -179,10 +179,10 @@ func init() {
 	doc("Keyword.delete", "Removes every pair with the key.", "alx> Keyword.delete([x: 1, y: 2, x: 3], :x)", "[y: 2]")
 	doc("Keyword.keys", "The keys in order, repeats included.", "alx> Keyword.keys([x: 1, y: 2])", "[:x, :y]")
 	doc("Keyword.values", "The values in order.", "alx> Keyword.values([x: 4, y: 5])", "[4, 5]")
-	doc("Keyword.merge", "The first list without the keys the second has, followed by the second.", "alx> Keyword.merge([a: 1, b: 2], [b: 9, c: 3])", "[a: 1, b: 9, c: 3]")
+	doc("Keyword.merge", "The first list without the keys the second has, followed by the second; with a function, each pair of the second meets the first pair of the first with its key that no earlier pair met, and takes what the function makes of the key and both values.", "alx> Keyword.merge([a: 1, b: 2], [b: 9, c: 3])", "[a: 1, b: 9, c: 3]", "alx> Keyword.merge([a: 1, b: 2], [b: 3], fn _key, x, y -> x + y end)", "[a: 1, b: 5]")
 	doc("Keyword.take", "Keeps the pairs whose key is in the list.", "alx> Keyword.take([x: 1, y: 2, z: 3], [:x, :z])", "[x: 1, z: 3]")
 	doc("Keyword.drop", "Removes the pairs whose key is in the list.", "alx> Keyword.drop([x: 1, y: 2, z: 3], [:x, :z])", "[y: 2]")
-	doc("Keyword.update", "Applies the function to the first value under the key, or adds the default at the end when the key is absent.", "alx> Keyword.update([a: 1], :a, 0, &(&1 + 1))", "[a: 2]", "alx> Keyword.update([a: 1], :b, 0, &(&1 + 1))", "[a: 1, b: 0]")
+	doc("Keyword.update", "Applies the function to the first value under the key, dropping the other pairs with it, or adds the default at the end when the key is absent.", "alx> Keyword.update([a: 1, b: 2, a: 3], :a, 0, &(&1 + 1))", "[a: 2, b: 2]", "alx> Keyword.update([a: 1], :b, 0, &(&1 + 1))", "[a: 1, b: 0]")
 	doc("Keyword.pop", "The first value under the key, as an option, with the list without that key.", "alx> Keyword.pop([a: 1, b: 2], :a)", "{some(1), [b: 2]}")
 	doc("Keyword.to_map", "A map from each key to its first value.", "alx> Keyword.to_map([x: 1, y: 2, x: 3])", "%{:x => 1, :y => 2}")
 
