@@ -153,7 +153,7 @@ program may have one (`defmodule TLS`), which the library's own calls must
 not find. `scripts/bootstrap-alchem-compiler.py`: the component
 `native-tls-data.alc`. `library/Process.alc`, `library/TCP.alc`: the
 struct lines name `TLS`; and a process's stack, when the system does not
-grant 256 MiB, is an eighth of the last size asked for and not a half
+grant 1 GiB, is an eighth of the last size asked for and not a half
 (`alchem-processes.md`): under a limit on the address space a program with
 a dozen processes otherwise ran out, which the larger programs of the
 HTTP client and `WebSocket.connect` (they now hold `TLS.alc`) met first.

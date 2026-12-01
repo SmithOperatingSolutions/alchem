@@ -96,7 +96,11 @@ in the gate).
 **A process** is a record of 384 bytes (`library/Process.alc` lists it) in
 blocks mapped for the purpose, never given back: a handle may outlive its
 process and still answer `Process.id`, `await` and `report`. Its stack is a
-mapping of 256 MiB reserved lazily, or an eighth of that, and of that again,
+mapping of 1 GiB reserved lazily, as large as the pinned runtime lets a
+goroutine's stack grow (a function of 350 bindings or more recursing to
+the call depth limit in a process ended the program with status 70 when it
+was 256 MiB, where the pinned one stops with `call depth exceeded`;
+`harness/long_bodies.py`), or an eighth of that, and of that again,
 down to 256 KiB when the system does not grant it (an eighth and not a half,
 so that under a limit on the address space the stacks to come find room
 too: with halves a dozen processes used up 3 GiB), reused once the process
