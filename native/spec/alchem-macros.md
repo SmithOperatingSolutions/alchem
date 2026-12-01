@@ -5,7 +5,11 @@ compiler (`compiler/syntax/macros.go`): a macro is a template, and a call is
 replaced by a copy of it with the arguments put in. `harness/macros.py`
 holds 61 programs with what the pinned compiler prints for each, traces
 included, and 41 it rejects. The code is
-`implementations/alchem/native-macros.alc`.
+`implementations/alchem/native-macros.alc`. What `alchem` says of a program
+with macros that is refused comes from the front end, which expands the
+modules' trees as the pinned compiler does (`tools/alchem-macros.alc`,
+`alchem-front-end.md`), and the scene `macros` of `harness/commands.py`
+holds each problem it finds as the pinned command says it.
 
 ## The rewriting
 

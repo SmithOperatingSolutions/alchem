@@ -61,10 +61,29 @@ Once every file is read, `AlchemCheck.merged` checks the program as one, as
 module, a call of a module the file does not import (after `Qualify`
 names a module's own types under it) or of another module's private
 function, and the arity of a call of another module's function
-(`ResolveArities`). A program with macros, a `use`, a `require` or a
-`doctest` is not followed past its files, since the steps those take
-(`ExpandMacros`, `documented`) are not here. Paths are kept with `/` and
-shown with the system's separators, as Go's `filepath` shows them.
+(`ResolveArities`). Before that, a program with macros or a `use` is
+expanded as `ExpandMacros` expands it (below). A program with a `require`
+or a `doctest` is not followed past its files, since the steps those take
+(the requirements of `loadProjectAs`, `documented`) are not here. Paths are
+kept with `/` and shown with the system's separators, as Go's `filepath`
+shows them.
+
+## Macros as the checker sees them: `tools/alchem-macros.alc`
+
+`AlchemMacros.expand` is the pinned `ExpandMacros`
+(`compiler/syntax/macros.go`) on the modules of a program, in the loader's
+order, each with its constants resolved first (`resolve_constants`), as
+the pinned lowering leaves a template: a module's `use`s add the functions
+of the `__using__` template with the options put in; then every call of a
+macro in a function's guard and body is replaced by a copy of the template,
+its arguments expanded first, the names the template binds renamed for
+the expansion (`$m1`, `$m2` ...), its calls of its own module's functions
+and macros written `Module.name` where another module uses it, and every
+copied statement and expression placed at the call; a macro named as a
+function of its module is refused. What it finds is reported as the pinned
+loader reports it, a syntax diagnostic of the module's file. The program is
+then checked as any other. The compiler expands the text itself
+(`alchem-macros.md`); this gives what is said of a program it refuses.
 
 ## The module as the checker reads it: `tools/alchem-lower.alc`
 
@@ -93,8 +112,9 @@ module its name in the program), the calls of another module's function of
 more than one arity named by the one they fit (`ResolveArities`), and the
 types, protocols and modules the program takes over. Before that, the one
 check `ExpandMacros` makes of a program without macros: only a macro takes
-a `do ... end` block. A program with macros, a `use`, a `require` or a
-`doctest` is not followed to its end. `scripts/loaded-dump.alc` writes it,
+a `do ... end` block; a program with macros or a `use` once they are
+expanded. A program with a `require` or a `doctest` is not followed to its
+end. `scripts/loaded-dump.alc` writes it,
 and `scripts/pinned-loaded.py` builds the pinned loader to write the same:
 the pinned module copied from the module cache with only an exported entry
 to the loader added and a test before the checker, so that it stops where

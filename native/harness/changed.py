@@ -4,7 +4,8 @@
 scripts/generate-changed-cases.py takes programs people wrote (tests/fixtures
 and examples) and makes one small change that keeps a program's meaning: a
 value in parentheses, a call turned into a pipe or a pipe into a call, a
-value bound to a name first, a type written or left out. Every refusal the
+value bound to a name first, a type written or left out, a body begun with
+600 bindings. Every refusal the
 random search found in ordinary code was such a change around it.
 
 harness/changed-cases.json.xz holds changed programs and test files with the
@@ -66,6 +67,10 @@ CHANGES = [
     ('hoisted', '    x = Enum.map(xs, fn(v: integer): integer do v + 1 end)', ['    changed_1 = fn(v: integer): integer do v + 1 end\n    x = Enum.map(xs, changed_1)']),
     ('hoisted', '    x = Enum.map(xs, fn v -> v + 1 end)', []),
     ('hoisted', '    f = fn(v: integer): integer do v + 1 end', []),
+    ('padded', '  def f(x: integer): integer do', ['  def f(x: integer): integer do' + ''.join(f'\n    padding_{k} = ' + ('1' if k == 1 else f'padding_{k - 1} + 1') for k in range(1, 601))]),
+    ('padded', '  test "adds" do', ['  test "adds" do' + ''.join(f'\n    padding_{k} = ' + ('1' if k == 1 else f'padding_{k - 1} + 1') for k in range(1, 601))]),
+    ('padded', '  def f(x), do: x', []),
+    ('padded', '  def f(a,', []),
 ]
 
 

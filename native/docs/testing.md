@@ -179,18 +179,28 @@ as the seed:
   alone by both, and the native compiler must refuse it with the same
   status and say the same: the same message at the same line and column.
 - `scripts/generate-changed-cases.py PINNED --search ALCHEM COUNT --seed S`
-  changes the programs and test files of `tests/fixtures` and `examples` a
-  little (a value in parentheses, a call turned into a pipe, a type left
-  out). A program is run with `run` and a test file with `test --seed 1`,
+  changes the programs and test files of `tests/fixtures` and `examples`
+  and the examples of the pinned compiler's syntax and library references
+  (the corpus of `verify-darwin.py`) a little (a value in parentheses, a
+  call turned into a pipe, a type left out, a body begun with 600
+  bindings, which is compiled in windows of its environment). The
+  documentation's examples are drawn as often as the other programs
+  together. A program is run with `run` and a test file with `test --seed 1`,
   each in a directory of its own that is also its `TMPDIR`; the time of
   day of a Logger line and the length of a test run are not compared. A
   change the pinned compiler refuses is kept, and the native compiler must
-  refuse it with the same message; not in a program with macros, a `use`
-  or a `require`, which the native front end does not follow to its end
+  refuse it with the same message; not in a program with a `require`,
+  which the native front end does not follow to its end
   ([spec/alchem-front-end.md](../spec/alchem-front-end.md)). The gate
   `changed` holds 576 such cases (`harness/changed-cases.json.xz`: 322 of
   them test files, 59 refused), and requires at least 100 test files and
   30 refusals among them.
+- With `--tools COMPILER N` it changes alchem's own modules (`tools/`) so as
+  well. They call what only the library may, so no pinned command builds
+  them: COMPILER does, as alchem is built, and a driver of
+  `scripts/*-dump.alc` built with the changed module must print what it
+  prints unchanged of four of those programs. A change the compiler
+  refuses is counted, not compared.
 
 `--keep DIR` writes every case that differs. A difference is mended in the
 compiler, with a test of `tests/fixtures` that shows it.
