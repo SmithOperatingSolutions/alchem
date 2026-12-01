@@ -726,10 +726,13 @@ defmodule NativeTesting do
     end
   end
   # How deep the token at start leaves what follows it.
+  # A fn that writes its types, fn(...): type do ... end, opens its block
+  # with its do, so only an fn with no "(" after it counts.
   def tm_deeper(source: bytes, start: integer, depth: integer): integer do
     value = byte_at(source,start)
+    lambda = if nc_word(source,start,b[102,110]) == 0 do 0 else if byte_at(source,start+2) == 40 do 0 else 1 end end
     if (value-40)*(value-91)*(value-123) == 0 do depth+1 else if (value-41)*(value-93)*(value-125) == 0 do depth-1 else
-      if nc_opens(source,start)+nc_word(source,start,b[102,110]) > 0 do depth+1 else if nc_word(source,start,b[101,110,100]) == 1 do depth-1 else depth end end
+      if nc_opens(source,start)+lambda > 0 do depth+1 else if nc_word(source,start,b[101,110,100]) == 1 do depth-1 else depth end end
     end end
   end
   # The position after what closes the bracket at open; -1 for none before stop.
@@ -955,6 +958,11 @@ defmodule NativeTesting do
   end
   # &name/2 and &Module.name/2.
   def tm_refer(source: bytes, name: integer, e: integer): bytes do
+    if tm_library_ref(source,name,e) == 1 do tm_no() else tm_refer_own(source,name,e) end
+  end
+  # A capture of the program's own function, as upstream's formatExpr
+  # writes it; one of a library function it does not write (no code line).
+  def tm_refer_own(source: bytes, name: integer, e: integer): bytes do
     slash = tm_find(source,name,e,5,0)
     stop = nz_before(source,slash-1)+1
     dotted = mx_raw(source,name,stop,b[46])
@@ -1442,13 +1450,79 @@ defmodule NativeTesting do
     compares = if Enum.at(st,2,0) != 3 do 0 else if classify_ascii(byte_at(source,p)) == 2 do 0 else if pair == 15742 do 0 else 1 end end end
     code = if one == 0 do tm_no() else if macros == 0 do tm_code(source,first,last) else tm_coded(source,first,last,8) end end
     line = if tm_bad(code) == 1 do b[] else Enum.concat(b[92,110,32,32,32,32,32,99,111,100,101,58,32,32],code) end
+    # What follows the condition stands, as the pinned compiler's line
+    # numbers have it, where the last closure written in the condition
+    # starts: the line a failure's trace shows.
+    after = tm_closure_in(source,first,last,at)
     if one == 0 do b[] else
       if compares == 1 do
-        Enum.concat(nc_u32(close),nc_join(nc_join(tm_lit(b[99,97,115,101,32],at),tm_src(nc_long(core,0),p),tm_lit(b[32,100,111,32,108,127,32,45,62,10,99,97,115,101,32,84,127,46,95,95,97,115,40,108,127,44,32],at)),tm_src(q,nc_long(core,4)),tm_lit(nc_join(nc_join(b[41,32,100,111,32,114,127,32,45,62,10,105,102,32,110,111,116,32,40,108,127,32],nc_slice(source,p,q),b[32,114,127,41,32,100,111,32,102,108,117,110,107,40,34,97,115,115,101,114,116,105,111,110,32,102,97,105,108,101,100]),line,b[92,110,32,32,32,32,32,108,101,102,116,58,32,32,34,32,60,62,32,105,110,115,112,101,99,116,40,108,127,41,32,60,62,32,34,92,110,32,32,32,32,32,114,105,103,104,116,58,32,34,32,60,62,32,105,110,115,112,101,99,116,40,114,127,41,41,32,101,110,100,10,101,110,100,10,101,110,100]),at)))
+        Enum.concat(nc_u32(close),nc_join(nc_join(tm_lit(b[99,97,115,101,32],at),tm_src(nc_long(core,0),p),tm_lit(b[32,100,111,32,108,127,32,45,62,10,99,97,115,101,32,84,127,46,95,95,97,115,40,108,127,44,32],at)),tm_src(q,nc_long(core,4)),tm_flunked(nc_join(b[41,32,100,111,32,114,127,32,45,62,10,105,102,32,110,111,116,32,40,108,127,32],nc_slice(source,p,q),b[32,114,127,41,32,100,111,32]),nc_join(b[102,108,117,110,107,40,34,97,115,115,101,114,116,105,111,110,32,102,97,105,108,101,100],line,b[92,110,32,32,32,32,32,108,101,102,116,58,32,32,34,32,60,62,32,105,110,115,112,101,99,116,40,108,127,41,32,60,62,32,34,92,110,32,32,32,32,32,114,105,103,104,116,58,32,34,32,60,62,32,105,110,115,112,101,99,116,40,114,127,41,41]),b[32,101,110,100,10,101,110,100,10,101,110,100],at,after)))
       else
-        Enum.concat(nc_u32(close),nc_join(tm_lit(b[105,102,32,110,111,116,32,40],at),tm_src(first,last),tm_lit(nc_join(b[41,32,100,111,32,102,108,117,110,107,40,34,97,115,115,101,114,116,105,111,110,32,102,97,105,108,101,100],line,b[34,41,32,101,110,100]),at)))
+        Enum.concat(nc_u32(close),nc_join(tm_lit(b[105,102,32,110,111,116,32,40],at),tm_src(first,last),tm_flunked(b[41,32,100,111,32],nc_join(b[102,108,117,110,107,40,34,97,115,115,101,114,116,105,111,110,32,102,97,105,108,101,100],line,b[34,41]),b[32,101,110,100],at,after)))
       end
     end
+  end
+  # What ends an assertion: before, the flunk call and after it. Where a
+  # closure in the condition moves the line (after is not at), the call
+  # stands at the assertion in a statement of its own that starts at the
+  # closure, ( flunk(...) ); otherwise the text is one piece, as it was,
+  # and the cover file has no statement more.
+  def tm_flunked(before: bytes, call: bytes, after_it: bytes, at: integer, after: integer): bytes do
+    if after == at do tm_lit(nc_join(before,call,after_it),at) else
+      nc_join(tm_lit(Enum.concat(before,b[40]),after),tm_lit(call,at),tm_lit(Enum.concat(b[41],after_it),after))
+    end
+  end
+  # Where the last closure written from pos to stop starts, those inside
+  # it left out; found where there is none. A closure is fn ... end, typed
+  # or not, &(...), and a capture of a library function (&abs/1,
+  # &Integer.to_string/1), which the pinned compiler wraps in one; a
+  # capture of the program's own function is none.
+  def tm_closure_in(source: bytes, pos: integer, stop: integer, found: integer): integer do
+    start = nc_start(source,pos)
+    lambda = if start < 0 do 0 else nc_word(source,start,b[102,110]) end
+    typed = if start < 0 do 0 else tm_typed_fn(source,start) end
+    pair = if start < 0 do 0 else byte_at(source,start)*256+byte_at(source,start+1) end
+    named = if pair < 9728 do 0 else if pair >= 9984 do 0 else if classify_ascii(byte_at(source,start+1)) == 2 do tm_library_ref(source,start+1,stop) else 0 end end end
+    opened = if typed == 1 do ac_seek(source,start,stop,b[32,100,111]) else -1 end
+    if start < 0 do found else if start >= stop do found else
+      if typed == 1 do tm_closure_in(source,if opened < 0 do stop else tm_block_after(source,opened+3,stop,1) end,stop,start) else
+        if lambda == 1 do tm_closure_in(source,tm_block_after(source,tm_next(source,start),stop,1),stop,start) else
+          if pair == 9768 do tm_closure_in(source,tm_match(source,start+1,stop),stop,start) else
+            tm_closure_in(source,tm_next(source,start),stop,if named == 1 do start else found end)
+          end
+        end
+      end
+    end end
+  end
+  # 1 for fn( at pos, the start of a fn that writes its types, which
+  # nc_word does not read as the word fn.
+  def tm_typed_fn(source: bytes, pos: integer): integer do
+    prior = if pos == 0 do 32 else byte_at(source,pos-1) end
+    if byte_at(source,pos)*65536+byte_at(source,pos+1)*256+byte_at(source,pos+2) != 6712872 do 0 else
+      if classify_ascii(prior) == 2 do 0 else if classify_ascii(prior) == 3 do 0 else 1 end end
+    end
+  end
+  # 1 when the capture whose name starts at name (up to its /arity before
+  # stop) is of a library function: a function the program does not
+  # define, or of a module it does not declare.
+  def tm_library_ref(source: bytes, name: integer, stop: integer): integer do
+    slash = tm_find(source,name,stop,5,0)
+    last = nz_before(source,slash-1)+1
+    dot = tm_last_dot(source,last-1,name)
+    size = Enum.count(source)
+    declared = if dot < 0 do
+      ac_seek(source,0,size,nc_join(b[100,101,102,32],nc_slice(source,name,last),b[40]))+ac_seek(source,0,size,nc_join(b[100,101,102,112,32],nc_slice(source,name,last),b[40]))
+    else ac_seek(source,0,size,nc_join(b[100,101,102,109,111,100,117,108,101,32],nc_slice(source,name,dot),b[32,100,111])) end
+    if slash >= stop do 0 else if dot < 0 do (if declared > -2 do 0 else 1 end) else (if declared >= 0 do 0 else 1 end) end end
+  end
+  def tm_last_dot(source: bytes, pos: integer, first: integer): integer do
+    if pos < first do -1 else if byte_at(source,pos) == 46 do pos else tm_last_dot(source,pos-1,first) end end
+  end
+  # The position after the end that closes the block the fn before pos opens.
+  def tm_block_after(source: bytes, pos: integer, stop: integer, depth: integer): integer do
+    start = nc_start(source,pos)
+    next = if start < 0 do 0 else tm_deeper(source,start,depth) end
+    if start < 0 do stop else if start >= stop do stop else if next == 0 do tm_next(source,start) else tm_block_after(source,tm_next(source,start),stop,next) end end end
   end
   # check all pattern <- generator, ..., filter, max_runs: n do body end is
   # the call the pinned compiler makes of it (its desugarChecks):
