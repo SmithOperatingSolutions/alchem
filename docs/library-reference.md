@@ -192,6 +192,14 @@ alx> inspect([some(1), none])
 "[some(1), none]"
 alx> inspect({"a", 1.5})
 "{\"a\", 1.5}"
+alx> inspect([1, 2, 3], [limit: 2])
+"[1, 2, ...]"
+alx> inspect("abcdef", [printable_limit: 3])
+"\"abc\" <> ..."
+alx> inspect(Enum.to_list(1..300)) |> String.ends_with?("200, ...]")
+true
+alx> inspect(Enum.to_list(1..300), [limit: :infinity]) |> String.ends_with?("300]")
+true
 ```
 
 ### length
@@ -7171,6 +7179,10 @@ Writes any value to standard output in source form and returns it, so it can sit
 ```elixir
 alx> [1, 2] |> IO.inspect() |> length()
 2
+alx> [1, 2, 3] |> IO.inspect([label: "xs"]) |> length()
+3
+alx> [1, 2, 3] |> IO.inspect([limit: 2]) |> length()
+3
 ```
 
 ### IO.puts

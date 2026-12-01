@@ -202,7 +202,11 @@ ip_arena_error:
 #   29 a regular expression: nothing;
 #   30 Date, 31 Time, 32 NaiveDateTime, 33 DateTime of the library: nothing.
 # The text is written at the arena's cursor, R12, behind a length filled in
-# at the end; RBX holds the first node.
+# at the end; RBX holds the first node. R8 is 0, or the options, a keyword
+# list whose values R9 says: 0 integers, 1 atoms, 2 strings (ins_options).
+# Elixir's limit, the elements of collections written before ... stands
+# for the rest, is kept at R14-488 while the walk spends it (ins_spend);
+# its printable_limit, the characters of a string written, at R14-456.
 # The text grows in room reserved for it (alchem-memory.md): the word at
 # R14-1536+224 is where it starts, since the room may move when it is made
 # larger (ins_more). 8 bytes always stay free behind the text.
@@ -215,6 +219,15 @@ ins_entry:
  mov [r14-1536+224],r12
  add r12,8
  mov rbx,rsi
+ mov qword ptr [r14-488],200
+ mov qword ptr [r14-456],4096
+ test r8,r8
+ jz 1f
+ push rdi
+ call ins_options
+ pop rdi
+ mov rsi,rbx
+1:
  call ins
  mov rax,[r14-1536+224]
  mov rdx,r12
@@ -381,13 +394,26 @@ ins_string:
  jbe 1f
  call ins_more
 1:
- pop rsi
+ mov rsi,[rsp]
  mov rcx,[rsi]
  add rsi,8
  mov edi,1
  mov r11,r12
  call ins_quote
  mov r12,r11
+ pop rsi
+# Written as bytes, it spends the limit by its length, as Elixir's
+# bitstrings do: what is left, or none.
+ test eax,eax
+ jz 2f
+ mov rax,[r14-488]
+ mov rcx,[rsi]
+ sub rax,rcx
+ jge 3f
+ xor eax,eax
+3:
+ mov [r14-488],rax
+2:
  ret
 ins_bool:
  lea rsi,[rip+ins_true]
@@ -397,6 +423,130 @@ ins_bool:
  lea rsi,[rip+ins_false]
  mov ecx,5
  jmp ins_text
+# The options at R8, whose values R9 says, as Elixir's Inspect.Opts takes
+# them: the last of each name counts, and others are passed over. limit:
+# and printable_limit: of an integer (one below zero is zero) or of
+# :infinity, which stands for no limit; label: of a string, which is written
+# with ": " before the value (IO.inspect). A list holds its count, then its
+# elements 16 bytes apart; a pair, its two values from +8.
+ins_options:
+ mov rcx,[r8]
+ lea rdi,[r8+8]
+ xor r10d,r10d
+1:
+ test rcx,rcx
+ jz 7f
+ mov rax,[rdi]
+ mov rsi,[rax+8]
+ mov rdx,[rax+16]
+ cmp r9,2
+ je 5f
+ test r9,r9
+ jz 2f
+# An atom: :infinity is no limit, any other leaves the default.
+ cmp qword ptr [rdx],8
+ jne 6f
+ lea r11,[rip+ins_infinity]
+ mov rax,rdx
+ call ins_same_text
+ test eax,eax
+ jz 6f
+ mov edx,1
+ shl rdx,62
+2:
+ test rdx,rdx
+ jns 3f
+ xor edx,edx
+3:
+ cmp qword ptr [rsi],5
+ jne 4f
+ lea r11,[rip+ins_limit_name]
+ mov rax,rsi
+ call ins_same_text
+ test eax,eax
+ jz 6f
+ mov [r14-488],rdx
+ jmp 6f
+4:
+ cmp qword ptr [rsi],15
+ jne 6f
+ lea r11,[rip+ins_printable_name]
+ mov rax,rsi
+ call ins_same_text
+ test eax,eax
+ jz 6f
+ mov [r14-456],rdx
+ jmp 6f
+5:
+ cmp qword ptr [rsi],5
+ jne 6f
+ lea r11,[rip+ins_label_name]
+ mov rax,rsi
+ call ins_same_text
+ test eax,eax
+ jz 6f
+ mov r10,rdx
+6:
+ add rdi,16
+ dec rcx
+ jmp 1b
+7:
+ test r10,r10
+ jz 8f
+ mov rsi,r10
+ mov rcx,[rsi]
+ add rsi,8
+ call ins_text
+ lea rsi,[rip+ins_colon]
+ mov ecx,2
+ call ins_text
+8:
+ ret
+# EAX 1 when the string at RAX holds the bytes at R11, as many as it has.
+# RAX, R8 and R11 are used.
+ins_same_text:
+ push rcx
+ push rdx
+ mov rcx,[rax]
+ add rax,8
+1:
+ test rcx,rcx
+ jz 2f
+ movzx r8d,byte ptr [rax]
+ movzx edx,byte ptr [r11]
+ cmp r8d,edx
+ jne 3f
+ inc rax
+ inc r11
+ dec rcx
+ jmp 1b
+2:
+ pop rdx
+ pop rcx
+ mov eax,1
+ ret
+3:
+ pop rdx
+ pop rcx
+ xor eax,eax
+ ret
+# One more element of a collection, as Elixir's limit allows it: EAX 1 and
+# the budget at R14-488 one less, or with none left ... written and EAX 0.
+# RAX, RCX and RSI are used.
+ins_spend:
+ mov rax,[r14-488]
+ test rax,rax
+ jle 1f
+ dec rax
+ mov [r14-488],rax
+ mov eax,1
+ ret
+1:
+ lea rsi,[rip+ins_ellipsis]
+ mov ecx,3
+ call ins_text
+ xor eax,eax
+ ret
 ins_option:
 # 0x400000 is the nil of an option and discriminant -1 that of a result
 # (zf_zero).
@@ -413,8 +563,11 @@ ins_option:
  lea rsi,[rip+ins_some]
  mov ecx,5
  call ins_text
+ call ins_spend
  pop rsi
  pop rdi
+ test eax,eax
+ jz ins_close
  mov rdi,[rdi+8]
  call ins
 ins_close:
@@ -441,6 +594,13 @@ ins_result:
  pop rdi
  call ins_next
 2:
+ push rdi
+ push rsi
+ call ins_spend
+ pop rsi
+ pop rdi
+ test eax,eax
+ jz ins_close
  mov rdi,[rdi+8]
  call ins
  jmp ins_close
@@ -461,6 +621,9 @@ ins_step:
  push rsi
  push r8
 1:
+ call ins_spend
+ test eax,eax
+ jz 8f
  mov rdi,[rsp+24]
  mov rdi,[rdi]
  mov rsi,[rsp+8]
@@ -769,6 +932,9 @@ ins_items:
  push rcx
  push rsi
 6:
+ call ins_spend
+ test eax,eax
+ jz 7f
  mov rsi,[rsp+16]
  mov rsi,[rsi]
  mov rsi,[rsi+8]
@@ -862,11 +1028,22 @@ ins_tree:
  push rdx
 1:
  cmp qword ptr [r14-496],0
+ jl ins_tree_cut
  je 2f
  lea rsi,[rip+ins_comma]
  mov ecx,2
  call ins_text
 2:
+ call ins_spend
+ test eax,eax
+ jnz ins_tree_entry
+# With none of the limit left, ... was written: the count says so to every
+# leaf after this one.
+ mov qword ptr [r14-496],-1
+ins_tree_cut:
+ add rsp,32
+ ret
+ins_tree_entry:
  inc qword ptr [r14-496]
  mov rdi,[rsp+24]
  mov rdi,[rdi]
@@ -938,6 +1115,9 @@ ins_struct:
  push rcx
  push rsi
 1:
+ call ins_spend
+ test eax,eax
+ jz 8f
  mov rsi,[rsp]
  call ins_count
  call ins_text
@@ -1066,6 +1246,11 @@ ins_utc: .ascii "Etc/UTC"
 ins_letters: .ascii "DTNU"
 ins_datetime: .ascii "#DateTime<"
 ins_dots: .ascii ".."
+ins_ellipsis: .ascii "..."
+ins_infinity: .ascii "infinity"
+ins_limit_name: .ascii "limit"
+ins_printable_name: .ascii "printable_limit"
+ins_label_name: .ascii "label"
 ins_slashes: .ascii "//"
 # RSI bytes, RCX count; RDI write flag, R11 output cursor.
 ip_copy:
@@ -1080,15 +1265,23 @@ ip_copy:
 # String.printable? holds, with \ before " and \ and the # of #{, a letter
 # for the control characters that have one, \uXXXX for the invisible
 # characters and every other character as it is; otherwise its bytes as
-# <<b, b>>. RDI write flag, R11 output cursor.
+# <<b, b>>, as many as the limit at R14-488 allows. As Elixir's
+# printable_limit (R14-456), only the first so many characters are looked
+# at and written: a longer string ends in " <> ... (#{ counts as one). The
+# count left is at [RSP]. RDI write flag, R11 output cursor.
 ins_quote:
  call ins_printable
  test edx,edx
  jz ins_quote_bytes
+ mov rdx,[r14-456]
+ push rdx
  put 34
 ins_quote_loop:
  test rcx,rcx
  jz ins_quote_done
+ mov rdx,[rsp]
+ test rdx,rdx
+ jz ins_quote_more
  call ip_decode
  cmp eax,34
  je ins_quote_backslash
@@ -1119,6 +1312,10 @@ ins_quote_hash:
  cmp edx,123
  jne ins_quote_plain
  put 92
+ put 35
+ put 123
+ mov r8d,2
+ jmp ins_quote_next
 ins_quote_plain:
  put al
  jmp ins_quote_next
@@ -1149,28 +1346,62 @@ ins_quote_unicode:
  mov r9d,4
  call ins_hex
 ins_quote_next:
+ mov rdx,[rsp]
+ dec rdx
+ mov [rsp],rdx
  add rsi,r8
  sub rcx,r8
  jmp ins_quote_loop
 ins_quote_done:
  put 34
+ add rsp,8
+ xor eax,eax
  ret
+ins_quote_more:
+ put 34
+ put 32
+ put 60
+ put 62
+ put 32
+ put 46
+ put 46
+ put 46
+ add rsp,8
+ xor eax,eax
+ ret
+# Bytes, as many as the limit at R14-488 allows, then ...: the count left
+# is at [RSP], and ins_string spends the limit (this runs twice). EAX 1.
 ins_quote_bytes:
  put 60
  put 60
+ mov rdx,[r14-488]
+ push rdx
  jmp ins_quote_byte
 ins_quote_comma:
  put 44
  put 32
 ins_quote_byte:
+ mov rdx,[rsp]
+ test rdx,rdx
+ jle ins_quote_cut
+ dec rdx
+ mov [rsp],rdx
  movzx eax,byte ptr [rsi]
  call ins_decimal
  inc rsi
  dec rcx
  jnz ins_quote_comma
+ins_quote_shut:
  put 62
  put 62
+ add rsp,8
+ mov eax,1
  ret
+ins_quote_cut:
+ put 46
+ put 46
+ put 46
+ jmp ins_quote_shut
 # The decimal digits of EAX, below 256.
 ins_decimal:
  cmp eax,10
@@ -1208,14 +1439,20 @@ ins_hex_digit:
  dec r9d
  jnz ins_hex
  ret
-# EDX 1 when String.printable? holds for RSI/RCX, which are kept: every
-# character from space to ~, one of \a \b \t \n \v \f \r \e \d, or a valid
-# one from U+00A0 that is not a surrogate, U+FFFE or U+FFFF.
+# EDX 1 when String.printable? holds for the first R14-456 characters of
+# RSI/RCX, which are kept: every character from space to ~, one of \a \b \t
+# \n \v \f \r \e \d, or a valid one from U+00A0 that is not a surrogate,
+# U+FFFE or U+FFFF. The count left is at [RSP].
 ins_printable:
  push rsi
  push rcx
+ mov rdx,[r14-456]
+ push rdx
 ins_printable_loop:
  test rcx,rcx
+ jz ins_printable_yes
+ mov rdx,[rsp]
+ test rdx,rdx
  jz ins_printable_yes
  call ip_decode
  cmp eax,32
@@ -1239,16 +1476,21 @@ ins_printable_control:
  cmp eax,13
  ja ins_printable_no
 ins_printable_next:
+ mov rdx,[rsp]
+ dec rdx
+ mov [rsp],rdx
  add rsi,r8
  sub rcx,r8
  jmp ins_printable_loop
 ins_printable_yes:
  mov edx,1
+ add rsp,8
  pop rcx
  pop rsi
  ret
 ins_printable_no:
  xor edx,edx
+ add rsp,8
  pop rcx
  pop rsi
  ret
