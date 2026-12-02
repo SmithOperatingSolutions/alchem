@@ -105,8 +105,8 @@ def native(src,comp):
 # and a module that uses GenServer, reach the compiler only as the front
 # end rewrites them (tools/alchem-tagged.alc): their examples run through
 # alchem, as the fixtures tests/fixtures/tagged_unions.alc and genserver.alc
-# do.
-DROPPED={'syntax/extern','syntax/tagged-unions','syntax/genserver'}
+# do. Elixir's Supervisor is the native compiler's alone (tests/elixir).
+DROPPED={'syntax/extern','syntax/tagged-unions','syntax/genserver','syntax/supervisor'}
 def main():
     build_upstream()
     a=sys.argv[1:];only='';show=0;comp=REPO+'/build/dev/A2';refresh=False

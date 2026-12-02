@@ -13,7 +13,9 @@ named in WITHOUT, which only gets shorter: a module there that has a file,
 or one that is nowhere, fails.
 
 A function no test file can call is named in ELSEWHERE with the gate whose
-programs call it, which is checked.
+programs call it, which is checked. One the native compiler has and the
+frozen Go reference does not is tested against Elixir instead, in the
+programs of tests/elixir (elixir_programs).
 """
 from pathlib import Path
 import re
@@ -28,7 +30,17 @@ WITHOUT = []
 # call it: one reads the standard input of the test run itself, and
 # System.stop ends it.
 ELSEWHERE = {'IO.gets': 'system', 'IO.read_line': 'io_input', 'IO.read_all': 'io_input', 'IO.stream': 'system',
-             'System.stop': 'processes'}
+             'System.stop': 'processes',
+             **{f'Supervisor.{name}': 'elixir_programs' for name in ('child_spec', 'count_children', 'delete_child', 'init', 'restart_child', 'start_child', 'terminate_child', 'which_children')}}
+
+
+def gate_text(gate):
+    """What a gate's programs are: its harness file, and for elixir_programs
+    the programs of tests/elixir."""
+    text = (ROOT / 'harness' / f'{gate}.py').read_text()
+    if gate == 'elixir_programs':
+        text += ''.join(path.read_text() for path in sorted((ROOT / 'tests/elixir').rglob('*.alc')))
+    return text
 
 
 def documented():
@@ -63,7 +75,7 @@ def verify(compiler=None):
             gate = ELSEWHERE.get(f'{module}.{function}')
             if gate:
                 assert not called(function, text), (f'{module}.{function}', 'is called in its test file, and named in ELSEWHERE')
-                assert called(function, (ROOT / 'harness' / f'{gate}.py').read_text()), (f'{module}.{function}', 'is not called in harness', gate)
+                assert called(function, gate_text(gate)), (f'{module}.{function}', 'is not called in harness', gate)
         covered += sum(f'{module}.{function}' not in ELSEWHERE for function in modules[module])
     total = sum(map(len, modules.values()))
     print(f'module_tests: {len(modules) - len(WITHOUT)} of {len(modules)} modules have a test file that calls every function of theirs ({covered} of {total} functions)')

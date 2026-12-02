@@ -66,12 +66,12 @@ defmodule AlchemTagged do
           end
         else {path, text, none, [], []} end
       end)
-      tables = [library_declared() | Enum.flat_map(parsed, fn {_, _, tree, _, _} ->
+      tables = library_declared() ++ Enum.flat_map(parsed, fn {_, _, tree, _, _} ->
         case tree do
           some(t) -> [declared(t)]
           none -> []
         end
-      end)]
+      end)
       Enum.map(parsed, fn {path, text, tree, spans, exprs} ->
         here = Enum.filter(made, fn {source, _, _, _, _} -> same_path?(source, path) end)
         {path, file_rewritten(text, tree, spans, exprs, tables, here)}
@@ -98,15 +98,16 @@ defmodule AlchemTagged do
       locals: locals ++ (if serving do ["GenServerMessage", "GenServerReply"] else [] end)}
   end
   # GenServer's results (library/GenServer.alc), unions of tagged tuples.
-  def library_declared(): Declared do
-    %Declared{module: "GenServer", tagged: ["on_start", "reason", "start_error", "continue", "init_result", "call_result", "noreply_result"], aliases: []}
+  def library_declared(): list[Declared] do
+    [%Declared{module: "GenServer", tagged: ["on_start", "reason", "start_error", "continue", "init_result", "call_result", "noreply_result"], aliases: []},
+     %Declared{module: "Supervisor", tagged: ["option", "init_result", "child", "done"], aliases: []}]
   end
 
   # Whether a text may use GenServer, mark a callback with @impl or end a
   # call with options written name: value, which the compiler is given
   # otherwise.
   def served?(text: string): boolean do
-    String.contains?(text, "GenServer") or String.contains?(text, "@impl") or
+    String.contains?(text, "GenServer") or String.contains?(text, "Supervisor") or String.contains?(text, "@impl") or
       Enum.any?(String.split(text, "\n"), fn line ->
         trimmed = String.trim_leading(line)
         not String.starts_with?(trimmed, "def") and not String.starts_with?(trimmed, "fn(") and Regex.match?(~r/[(,] *[a-z_][A-Za-z0-9_?!]*: /, line)
@@ -194,12 +195,18 @@ defmodule AlchemTagged do
     calls = Enum.flat_map(Enum.uniq(here), fn {_, line, column, constructor, fields} -> if fields == -1 do served_edits(text, offset(text, starts, line, column), constructor) else [] end end)
     wraps = Enum.flat_map(Enum.uniq(here), fn {_, line, column, constructor, fields} ->
       if fields == -2 do wrap_edits(text, starts, exprs, line, column, constructor) else
-        if fields == -3 do narrowed_edits(text, offset(text, starts, line, column), constructor) else
-          # A module's name written as a value: its atom.
-          if fields == -4 do
-            at = offset(text, starts, line, column)
-            if at < 0 do [] else [%Edit{start: at, stop: name_end(text, at), text: constructor}] end
-          else [] end
+        if fields == -3 do narrowed_edits(text, offset(text, starts, line, column), constructor) else [] end
+      end
+    end)
+    # A module's name written as a value is its atom (-4), and a child
+    # written {Module, arg} or Module where a child spec is expected is
+    # Module.child_spec(arg) (-5). Each comes before a wrap that starts
+    # where it does.
+    modules = Enum.flat_map(Enum.uniq(here), fn {_, line, column, constructor, fields} ->
+      at = offset(text, starts, line, column)
+      if at < 0 do [] else
+        if fields == -4 do [%Edit{start: at, stop: name_end(text, at), text: constructor}] else
+          if fields == -5 do child_edits(text, at, constructor) else [] end
         end
       end
     end)
@@ -209,11 +216,13 @@ defmodule AlchemTagged do
       none -> []
     end
     serving = case tree do
-      some(t) -> server_edits(text, starts, t, module, tables)
+      some(t) -> server_edits(text, starts, t, module, tables) ++ supervisor_edits(text, starts, t, module, tables)
       none -> []
     end
     kept = Enum.filter(types ++ values, fn e -> not Enum.any?(declarations, fn d -> e.start >= d.start and e.stop <= d.stop end) end)
-    applied(text, Enum.sort_by(declarations ++ kept ++ calls ++ wraps ++ options ++ serving ++ impl_edits(text), fn e -> -e.start end))
+    # Of the edits at one place, the one listed later is written first: a
+    # wrap's ) inside the ] of the options it is among.
+    applied(text, Enum.sort_by(declarations ++ kept ++ calls ++ modules ++ options ++ wraps ++ serving ++ impl_edits(text), fn e -> -e.start end))
   end
 
   # ---- Values of a type a union holds ----
@@ -286,6 +295,19 @@ defmodule AlchemTagged do
   # each "#k" for the k-th written or the text to write, separated by
   # \u{1E}. The arguments kept stay where they are, so that what is edited
   # in them still finds them.
+  # {Counter, 0} at at as Counter.child_spec(0), and Counter alone as
+  # Counter.child_spec([]): made is the call's name.
+  def child_edits(text: string, at: integer, made: string): list[Edit] do
+    if AlchemLexer.byte(text, at) != 123 do [%Edit{start: at, stop: name_end(text, at), text: made <> "([])"}] else
+      close = closing(text, at + 1, 1) - 1
+      spans = argument_spans(text, at + 1, close)
+      case spans do
+        [_, {second, _}] -> [%Edit{start: at, stop: second, text: made <> "("}, %Edit{start: close, stop: close + 1, text: ")"}]
+        _ -> []
+      end
+    end
+  end
+
   def served_edits(text: string, at: integer, made: string): list[Edit] do
     [callee | wanted] = String.split(made, "\u{1E}")
     open = name_end(text, at)
@@ -341,7 +363,7 @@ defmodule AlchemTagged do
   # compiler reads: f(x, [name: value]).
   # gaps: the text the calls made others replace, where options are gone.
   def keyword_edits(text: string, starts: map[integer, integer], tree: AlchemJson.J, gaps: list[Edit]): list[Edit] do
-    Enum.flat_map(keyword_places(tree), fn {line, column} ->
+    Enum.flat_map(Enum.uniq(keyword_places(tree)), fn {line, column} ->
       at = offset(text, starts, line, column)
       close = closing(text, at, 1) - 1
       gone = Enum.any?(gaps, fn gap -> at >= gap.start and at < gap.stop end)
@@ -392,7 +414,7 @@ defmodule AlchemTagged do
         end
         compiled = %AlchemGenServer.Shape{shape | timeout: timeout, arg: compiled_type(shape.arg, module, tables), state: compiled_type(shape.state, module, tables),
           request: given_type(shape.request, module, tables), reply: given_type(shape.reply, module, tables), cast: given_type(shape.cast, module, tables),
-          info: given_type(shape.info, module, tables), next: given_type(shape.next, module, tables)}
+          info: given_type(shape.info, module, tables), next: given_type(shape.next, module, tables), start: given_type(shape.start, module, tables)}
         results = Enum.flat_map(unwritten, fn {line, column, result} ->
           at = offset(text, starts, line, column)
           open = name_end(text, at)
@@ -413,6 +435,31 @@ defmodule AlchemTagged do
     end
   end
   def given_type(t: string, module: string, tables: list[Declared]): string do if t == "" do "" else compiled_type(t, module, tables) end end
+  # A module that uses Supervisor: the use taken out, its init given
+  # Supervisor's result type where it is written without one, and its
+  # __start and child_spec/1 before the module's last end.
+  def supervisor_edits(text: string, starts: map[integer, integer], tree: AlchemJson.J, module: string, tables: list[Declared]): list[Edit] do
+    case AlchemGenServer.supervised(tree) do
+      none -> []
+      some({arg, start, line, column}) ->
+        result = if line == 0 do [] else
+          at = offset(text, starts, line, column)
+          open = name_end(text, at)
+          close = if at < 0 or AlchemLexer.byte(text, open) != 40 do -1 else closing(text, open + 1, 1) end
+          if close < 0 do [] else [%Edit{start: close, stop: close, text: ": Supervisor.Init_result__tagged"}] end
+        end
+        uses = Enum.flat_map(AlchemJson.items_of(AlchemJson.get(tree, "Uses")), fn u ->
+          if text(u, "Module") != "Supervisor" do [] else
+            at = offset(text, starts, number(u, "Line"), number(u, "Column"))
+            stop = name_end(text, spaces_end(text, at + 3))
+            if at < 0 do [] else [%Edit{start: at, stop: stop, text: String.duplicate(" ", stop - at)}] end
+          end
+        end)
+        last = last_end(text)
+        added = if last < 0 do [] else [%Edit{start: last, stop: last, text: AlchemGenServer.supervisor_source(module, compiled_type(arg, module, tables), given_type(start, module, tables), true)}] end
+        result ++ uses ++ added
+    end
+  end
   # The start of the line of the module's last end.
   def last_end(text: string): integer do
     found = last_end_from(text, 0, -1)

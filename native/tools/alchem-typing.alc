@@ -605,6 +605,7 @@ defmodule AlchemTyping do
       "is_atom" -> "atom"
       "is_float" -> "float"
       "is_boolean" -> "boolean"
+      "is_pid" -> "pid[tuple[]]"
       _ -> ""
     end
   end
@@ -1250,6 +1251,49 @@ defmodule AlchemTyping do
 
   # Typing an expression: the checks every kind ends with.
   def ex(c: Ctx, e: AlchemJson.J, scope: map[string, string], want: string, st: boolean, f: Flow): result[tuple[string, Flow], tuple[string, string]] do
+    case child_form(c, e, scope, want) do
+      some({module, call}) -> child_called(c, e, module, call, scope, f)
+      none ->
+        # A list of children written {Module, arg} is a list of child specs
+        # though nothing says so, as Elixir's children = [...] is.
+        if want == "" and tx(e, "Kind") == "list" and Enum.any?(its(e, "Args"), fn a ->
+          case child_form(c, a, scope, "Supervisor.child_spec") do
+            some({module, _}) -> tx(a, "Kind") == "tuple" and Map.has_key?(c.functions, module <> ".child_spec")
+            none -> false
+          end
+        end) do
+          ex_typed(c, e, scope, "list[Supervisor.child_spec]", st, f)
+        else ex_typed(c, e, scope, want, st, f) end
+    end
+  end
+
+  # A child written {Module, arg}, or Module alone, where a child spec is
+  # expected: Module.child_spec(arg), as Elixir reads it, for a module that
+  # has child_spec/1.
+  def child_form(c: Ctx, e: AlchemJson.J, scope: map[string, string], want: string): option[tuple[string, AlchemJson.J]] do
+    if want != "Supervisor.child_spec" do none else
+      kind = tx(e, "Kind")
+      {named, arg} = if kind == "tuple" and length(its(e, "Args")) == 2 do {hd(its(e, "Args")), some(Enum.at(its(e, "Args"), 1, nojson()))} else
+        if kind == "name" do {e, some(expression("list", e, [{"Args", AlchemJson.J.list([])}]))} else {e, none} end
+      end
+      case arg do
+        none -> none
+        some(given) ->
+          if not written_module?(named, scope) do none else
+            module = if tx(named, "Name") == "__MODULE__" do module_of_current(c) else tx(named, "Name") end
+            some({module, expression("call", e, [{"Name", AlchemJson.str(module <> ".child_spec")}, {"Args", AlchemJson.J.list([given])}])})
+          end
+      end
+    end
+  end
+  def child_called(c: Ctx, e: AlchemJson.J, module: string, call: AlchemJson.J, scope: map[string, string], f: Flow): result[tuple[string, Flow], tuple[string, string]] do
+    if not Map.has_key?(c.functions, module <> ".child_spec") do fail(e, module <> " has no child_spec/1, which a child written as {" <> module <> ", arg} or " <> module <> " needs: a module that uses GenServer or Supervisor gets one when it defines start_link/1") else
+      note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), callee_text(c, module, "child_spec"), -5))
+      ex_typed(c, AlchemJson.put(call, "Name", AlchemJson.str(served_function(c, module, "child_spec"))), scope, "Supervisor.child_spec", false, f)
+    end
+  end
+
+  def ex_typed(c: Ctx, e: AlchemJson.J, scope: map[string, string], want: string, st: boolean, f: Flow): result[tuple[string, Flow], tuple[string, string]] do
     case kind_of(c, e, scope, want, st, f) do
       error(stop) -> error(carry(stop, f.thrown))
       ok({t, next}) ->
@@ -2692,8 +2736,9 @@ defmodule AlchemTyping do
   def served(c: Ctx, e: AlchemJson.J, scope: map[string, string], f: Flow): result[option[AlchemJson.J], tuple[string, string]] do
     n = tx(e, "Name")
     args = its(e, "Args")
-    if shadowed?(c, n, scope) or Map.has_key?(c.functions, n) or not (n in ["send", "Process.send_after"] or String.starts_with?(n, "GenServer.")) do ok(none) else
+    if shadowed?(c, n, scope) or Map.has_key?(c.functions, n) or not (n in ["send", "Process.send_after", "Supervisor.start_link"] or String.starts_with?(n, "GenServer.")) do ok(none) else
       case n do
+        "Supervisor.start_link" -> supervised_start(c, e, scope, f)
         "send" -> served_send(c, e, scope, f, 2, "__send")
         "Process.send_after" -> served_send(c, e, scope, f, 3, "__send_after")
         "GenServer.start_link" -> served_start(c, e, scope, f, true)
@@ -2804,6 +2849,39 @@ defmodule AlchemTyping do
     end
     note(c, Note.served(source, num(e, "Line"), num(e, "Column"), callee, args))
   end
+  # Supervisor.start_link(Module, arg) and (Module, arg, options) of a
+  # module that uses Supervisor: its __start, which runs its init in the
+  # supervisor (alchem-genserver.alc). Given children, it is the library's.
+  def supervised_start(c: Ctx, e: AlchemJson.J, scope: map[string, string], f: Flow): result[option[AlchemJson.J], tuple[string, string]] do
+    args = its(e, "Args")
+    if length(args) < 2 or length(args) > 3 or not written_module?(hd(args), scope) do ok(none) else
+      module = if tx(hd(args), "Name") == "__MODULE__" do module_of_current(c) else tx(hd(args), "Name") end
+      if not Map.has_key?(c.functions, module <> ".__start") do error(at(e, "Supervisor.start_link takes children and options, or a module that uses Supervisor and its init argument; " <> module <> " does not use Supervisor")) else
+        options = if length(args) == 3 do {Enum.at(args, 2, nojson()), "#2"} else {expression("list", e, [{"Args", AlchemJson.J.list([])}]), "[]"} end
+        note_served(c, e, callee_text(c, module, "__start"), ["#1", elem(options, 1)])
+        ok(some(expression("call", e, [{"Name", AlchemJson.str(served_function(c, module, "__start"))}, {"Args", AlchemJson.J.list([Enum.at(args, 1, nojson()), elem(options, 0)])}])))
+      end
+    end
+  end
+  # Whether a call of Supervisor's is one of Elixir's, which the library's
+  # table types, rather than the classic Supervisor's: start_link with five
+  # arguments and stop given a supervisor[t] are classic.
+  def elixir_supervisor?(c: Ctx, e: AlchemJson.J, scope: map[string, string], f: Flow): boolean do
+    n = tx(e, "Name")
+    args = its(e, "Args")
+    if not (n in ["Supervisor.start_link", "Supervisor.init", "Supervisor.child_spec", "Supervisor.which_children", "Supervisor.count_children", "Supervisor.terminate_child",
+                  "Supervisor.delete_child", "Supervisor.restart_child", "Supervisor.start_child", "Supervisor.stop", "Supervisor.__supervise", "Supervisor.__child", "Supervisor.__erased"]) do false else
+      if n == "Supervisor.start_link" do length(args) != 5 else
+        if n == "Supervisor.stop" and length(args) == 2 do
+          case one(c, hd(args), scope, "", f) do
+            ok({t, _}) -> elem(split(t), 0) != "supervisor"
+            error(_) -> true
+          end
+        else true end
+      end
+    end
+  end
+
   # GenServer.start_link and start: the module, its init argument and the
   # options, of which name: registers the server.
   def served_start(c: Ctx, e: AlchemJson.J, scope: map[string, string], f: Flow, link: boolean): result[option[AlchemJson.J], tuple[string, string]] do
@@ -3264,7 +3342,7 @@ defmodule AlchemTyping do
         end
       else
         if String.starts_with?(n, "Server.") do server(c, e, scope, f) else
-        if String.starts_with?(n, "Process.") or String.starts_with?(n, "Supervisor.") do actor(c, e, scope, want, f) else
+        if (String.starts_with?(n, "Process.") or String.starts_with?(n, "Supervisor.")) and not elixir_supervisor?(c, e, scope, f) do actor(c, e, scope, want, f) else
           case Map.get(c.t.simple, n) do
             some({ps, result}) ->
               if length(args) != length(ps) do fail(e, n <> " requires " <> Integer.to_string(length(ps)) <> " argument" <> (if length(ps) == 1 do "" else "s" end)) else

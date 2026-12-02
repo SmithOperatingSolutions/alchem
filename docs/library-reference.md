@@ -10545,6 +10545,14 @@ alx> Supervisor.stop(group, 1000)
 true
 ```
 
+### Supervisor.child_spec
+
+```
+Supervisor.child_spec(Supervisor.child_spec, id: atom) -> Supervisor.child_spec
+```
+
+The child spec with the options given changed: id, restart (:permanent, :transient or :temporary), shutdown (milliseconds, :brutal_kill or :infinity) and type. The child may be written {Module, arg}.
+
 ### Supervisor.children
 
 ```
@@ -10560,6 +10568,38 @@ alx> Enum.map(Supervisor.children(group), fn {name, _} -> name end)
 alx> Supervisor.stop(group, 1000)
 true
 ```
+
+### Supervisor.count_children
+
+```
+Supervisor.count_children(Supervisor.supervisor) -> map[atom,integer]
+```
+
+How many children the supervisor has: %{specs: n, active: n, supervisors: n, workers: n}.
+
+### Supervisor.delete_child
+
+```
+Supervisor.delete_child(Supervisor.supervisor, atom) -> Supervisor.done
+```
+
+Takes away the spec of a child that is not running: :ok, {:error, :running} or {:error, :not_found}.
+
+### Supervisor.init
+
+```
+Supervisor.init(list[Supervisor.child_spec], strategy: atom) -> Supervisor.init_result
+```
+
+What the init of a module that uses Supervisor returns: its children and the options strategy (required), max_restarts (3), max_seconds (5) and auto_shutdown.
+
+### Supervisor.restart_child
+
+```
+Supervisor.restart_child(Supervisor.supervisor, atom) -> GenServer.on_start[pid[tuple[]]]
+```
+
+Starts again a child that was terminated: {:ok, pid}, {:error, :running} or {:error, :not_found}.
 
 ### Supervisor.restarts
 
@@ -10613,13 +10653,23 @@ alx> Supervisor.stop(group, 1000)
 true
 ```
 
+### Supervisor.start_child
+
+```
+Supervisor.start_child(Supervisor.supervisor, Supervisor.child_spec) -> GenServer.on_start[pid[tuple[]]]
+```
+
+Adds a child and starts it: {:ok, pid}, {:error, {:already_started, pid}} when one with its id is running, {:error, :already_present} when its spec is there, or the child's own start error. The child may be written {Module, arg}.
+
 ### Supervisor.start_link
 
 ```
+Supervisor.start_link(list[Supervisor.child_spec], strategy: atom) -> GenServer.on_start[Supervisor.supervisor]
+Supervisor.start_link(Module, a, name: Module) -> GenServer.on_start[Supervisor.supervisor]
 Supervisor.start_link(string, integer, integer, list[tuple[string,string,fn[pid[t],integer]]], integer) -> supervisor[t]
 ```
 
-Like Supervisor.start, and also links the supervisor to the process starting it.
+Starts a supervisor, linked to the caller, as Elixir's does: the children given, with the options strategy (:one_for_one, :one_for_all or :rest_for_one), max_restarts, max_seconds and name, or the children a module that uses Supervisor gives from its init. Returns {:ok, supervisor}, or {:error, reason} when a child fails to start. With five arguments it is the classic supervisor: Supervisor.start, linked to the process starting it.
 
 ```elixir
 alx> group = Supervisor.start_link("one_for_one", 3, 1000, [{"worker", "permanent", fn(self: pid[integer]): integer do Process.sleep(60000) end}], 4)
@@ -10630,16 +10680,35 @@ true
 ### Supervisor.stop
 
 ```
+Supervisor.stop(Supervisor.supervisor) -> atom
+Supervisor.stop(Supervisor.supervisor, GenServer.reason) -> atom
+Supervisor.stop(Supervisor.supervisor, GenServer.reason, integer) -> atom
 Supervisor.stop(supervisor[t], integer) -> boolean
 ```
 
-Stops the supervisor and its children, waiting up to the given milliseconds; false when the wait ran out.
+Stops the children, the last started first, then the supervisor, and returns :ok; the supervisor may be given by its name. Given a classic supervisor and milliseconds, it waits that long and returns false when the wait ran out.
 
 ```elixir
 alx> group = Supervisor.start("one_for_one", 3, 1000, [{"worker", "permanent", fn(self: pid[integer]): integer do Process.sleep(60000) end}], 4)
 alx> Supervisor.stop(group, 1000)
 true
 ```
+
+### Supervisor.terminate_child
+
+```
+Supervisor.terminate_child(Supervisor.supervisor, atom) -> Supervisor.done
+```
+
+Stops the child with that id, keeping its spec unless it is temporary: :ok or {:error, :not_found}.
+
+### Supervisor.which_children
+
+```
+Supervisor.which_children(Supervisor.supervisor) -> list[tuple[atom,Supervisor.child,atom,list[atom]]]
+```
+
+Each child as {id, child, type, modules}, the last started first: child is its pid, or :undefined when it is not running.
 
 ## GenServer
 

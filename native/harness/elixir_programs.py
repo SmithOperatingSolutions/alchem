@@ -5,7 +5,9 @@ Each is written twice, NAME.alc as Alchem writes it and NAME.exs as Elixir
 does, and NAME.stdout (with NAME.status when it is not 0) is what Elixir
 printed, recorded by scripts/generate-elixir-programs.py, which needs
 Elixir; this gate does not. alchem run NAME.alc must print the same on
-standard output and end with the same status. What the language gains is
+standard output and end with the same status. The modules a program
+imports (Alchem's files hold one module each) are in the directory NAME,
+copied beside it. What the language gains is
 tested here, against Elixir: the Go compiler, whose reference is frozen,
 is not asked.
 """
@@ -35,6 +37,8 @@ def verify(compiler):
             work = base / program.stem
             work.mkdir()
             shutil.copy(program, work / program.name)
+            if (PROGRAMS / program.stem).is_dir():
+                shutil.copytree(PROGRAMS / program.stem, work / program.stem)
             done = subprocess.run([str(alchem), 'run', program.name], cwd=work, capture_output=True, timeout=300)
             status = int(program.with_suffix('.status').read_text()) if program.with_suffix('.status').exists() else 0
             expected = program.with_suffix('.stdout').read_bytes()
