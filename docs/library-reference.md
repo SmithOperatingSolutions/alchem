@@ -2878,6 +2878,19 @@ alx> Map.get_and_update(%{"a" => 1}, "a", fn current -> {current, some(5)} end)
 {some(1), %{"a" => 5}}
 ```
 
+### Map.get_and_update!
+
+```
+Map.get_and_update!(map[k,v], k, fn[v,tuple[r,option[v]]]) -> tuple[r,map[k,v]]
+```
+
+Map.get_and_update for a key that must be there; the function is given its value.
+
+```elixir
+alx> Map.get_and_update!(%{"a" => 1}, "a", fn v -> {v, some(v + 1)} end)
+{1, %{"a" => 2}}
+```
+
 ### Map.get_lazy
 
 ```
@@ -2978,6 +2991,19 @@ Removes a key, returning its value (an option, or the default) with the remainin
 ```elixir
 alx> Map.pop(%{"a" => 1}, "a")
 {some(1), Map.delete(%{"a" => 1}, "a")}
+```
+
+### Map.pop!
+
+```
+Map.pop!(map[k,v], k) -> tuple[v,map[k,v]]
+```
+
+The value under a key and the map without it; fails when the key is absent.
+
+```elixir
+alx> Map.pop!(%{"a" => 1, "b" => 2}, "a")
+{1, %{"b" => 2}}
 ```
 
 ### Map.pop_lazy
@@ -5747,6 +5773,19 @@ alx> Date.compare(~D[2026-01-01], ~D[2026-01-02])
 :lt
 ```
 
+### Date.day_of_era
+
+```
+Date.day_of_era(Date) -> tuple[integer,integer]
+```
+
+The day of the era and the era: era 1 counts from 0001-01-01 forward, era 0 from 0000-12-31 back.
+
+```elixir
+alx> Date.day_of_era(~D[2024-02-29])
+{738945, 1}
+```
+
 ### Date.day_of_week
 
 ```
@@ -5827,6 +5866,45 @@ alx> Date.end_of_week(~D[2026-03-18])
 ~D[2026-03-22]
 ```
 
+### Date.from_erl
+
+```
+Date.from_erl(tuple[integer,integer,integer]) -> result[Date,string]
+```
+
+The date of an Erlang {year, month, day}, or an error for one that is no date.
+
+```elixir
+alx> Date.from_erl({2024, 2, 29})
+ok(~D[2024-02-29])
+```
+
+### Date.from_erl!
+
+```
+Date.from_erl!(tuple[integer,integer,integer]) -> Date
+```
+
+Date.from_erl that fails on one that is no date.
+
+```elixir
+alx> Date.from_erl!({2024, 2, 29})
+~D[2024-02-29]
+```
+
+### Date.from_gregorian_days
+
+```
+Date.from_gregorian_days(integer) -> Date
+```
+
+The date a count of days since 0000-01-01 names.
+
+```elixir
+alx> Date.from_gregorian_days(739310)
+~D[2024-02-29]
+```
+
 ### Date.from_iso8601
 
 ```
@@ -5864,6 +5942,19 @@ Reports whether the date falls in a leap year.
 ```elixir
 alx> Date.leap_year?(~D[2024-01-01])
 true
+```
+
+### Date.months_in_year
+
+```
+Date.months_in_year(Date) -> integer
+```
+
+The months in the date's year: 12.
+
+```elixir
+alx> Date.months_in_year(~D[2024-02-29])
+12
 ```
 
 ### Date.new
@@ -5941,6 +6032,32 @@ alx> Date.shift(~D[2024-02-29], Duration.add(Duration.years(1), Duration.days(1)
 ~D[2025-03-01]
 ```
 
+### Date.to_erl
+
+```
+Date.to_erl(Date) -> tuple[integer,integer,integer]
+```
+
+The date as Erlang writes one: {year, month, day}.
+
+```elixir
+alx> Date.to_erl(~D[2024-02-29])
+{2024, 2, 29}
+```
+
+### Date.to_gregorian_days
+
+```
+Date.to_gregorian_days(Date) -> integer
+```
+
+The days since 0000-01-01 in the proleptic Gregorian calendar.
+
+```elixir
+alx> Date.to_gregorian_days(~D[2024-02-29])
+739310
+```
+
 ### Date.to_iso8601
 
 ```
@@ -5991,6 +6108,21 @@ The ISO 8601 week of the year, from 1 to 53.
 ```elixir
 alx> Date.week_of_year(~D[2026-01-01])
 1
+```
+
+### Date.year_of_era
+
+```
+Date.year_of_era(Date) -> tuple[integer,integer]
+```
+
+The year of the era and the era: era 1 from year 1 on, era 0 back from year 0, which is year 1 of it.
+
+```elixir
+alx> Date.year_of_era(~D[2024-02-29])
+{2024, 1}
+alx> Date.year_of_era(~D[0000-06-01])
+{1, 0}
 ```
 
 ## Time
@@ -6064,6 +6196,35 @@ alx> Time.diff(~T[10:01:00], ~T[10:00:00])
 60
 ```
 
+### Time.from_erl
+
+```
+Time.from_erl(tuple[integer,integer,integer]) -> result[Time,string]
+Time.from_erl(tuple[integer,integer,integer], tuple[integer,integer]) -> result[Time,string]
+```
+
+The time of an Erlang {hour, minute, second}, with no fraction or the microseconds given, or an error for one that is no time.
+
+```elixir
+alx> Time.from_erl({13, 4, 5})
+ok(~T[13:04:05])
+alx> Time.from_erl({13, 4, 5}, {5, 3})
+ok(~T[13:04:05.000])
+```
+
+### Time.from_erl!
+
+```
+Time.from_erl!(tuple[integer,integer,integer]) -> Time
+```
+
+Time.from_erl that fails on one that is no time.
+
+```elixir
+alx> Time.from_erl!({13, 4, 5})
+~T[13:04:05]
+```
+
 ### Time.from_iso8601
 
 ```
@@ -6088,6 +6249,22 @@ Parses HH:MM:SS text; fails when it is invalid.
 ```elixir
 alx> Time.from_iso8601!("13:04:05")
 ~T[13:04:05]
+```
+
+### Time.from_seconds_after_midnight
+
+```
+Time.from_seconds_after_midnight(integer) -> Time
+Time.from_seconds_after_midnight(integer, tuple[integer,integer]) -> Time
+```
+
+The time of day a count of seconds after midnight names, around the clock, with no fraction or the microseconds given.
+
+```elixir
+alx> Time.from_seconds_after_midnight(3600)
+~T[01:00:00]
+alx> Time.from_seconds_after_midnight(-1)
+~T[23:59:59]
 ```
 
 ### Time.monotonic
@@ -6161,6 +6338,19 @@ alx> Time.shift(~T[23:30:00], Duration.minutes(45))
 ~T[00:15:00]
 ```
 
+### Time.to_erl
+
+```
+Time.to_erl(Time) -> tuple[integer,integer,integer]
+```
+
+The time as Erlang writes one: {hour, minute, second}, without the microseconds.
+
+```elixir
+alx> Time.to_erl(~T[13:04:05.5])
+{13, 4, 5}
+```
+
 ### Time.to_iso8601
 
 ```
@@ -6172,6 +6362,19 @@ The time as HH:MM:SS text.
 ```elixir
 alx> Time.to_iso8601(~T[13:04:05])
 "13:04:05"
+```
+
+### Time.to_seconds_after_midnight
+
+```
+Time.to_seconds_after_midnight(Time) -> tuple[integer,integer]
+```
+
+The seconds since midnight and the microseconds.
+
+```elixir
+alx> Time.to_seconds_after_midnight(~T[13:04:05.5])
+{47045, 500000}
 ```
 
 ### Time.to_string
@@ -6258,6 +6461,19 @@ alx> NaiveDateTime.before?(~N[2026-01-06 00:00:00], ~N[2026-01-05 00:00:00])
 false
 ```
 
+### NaiveDateTime.beginning_of_day
+
+```
+NaiveDateTime.beginning_of_day(NaiveDateTime) -> NaiveDateTime
+```
+
+Midnight of the same day, keeping the precision.
+
+```elixir
+alx> NaiveDateTime.beginning_of_day(~N[2024-02-29 13:04:05.123])
+~N[2024-02-29 00:00:00.000]
+```
+
 ### NaiveDateTime.compare
 
 ```
@@ -6283,6 +6499,61 @@ The number of seconds from the second to the first.
 ```elixir
 alx> NaiveDateTime.diff(~N[2026-01-06 00:00:00], ~N[2026-01-05 00:00:00])
 86400
+```
+
+### NaiveDateTime.end_of_day
+
+```
+NaiveDateTime.end_of_day(NaiveDateTime) -> NaiveDateTime
+```
+
+The last moment of the same day its precision can write.
+
+```elixir
+alx> NaiveDateTime.end_of_day(~N[2024-02-29 13:04:05.123])
+~N[2024-02-29 23:59:59.999]
+alx> NaiveDateTime.end_of_day(~N[2024-02-29 13:04:05])
+~N[2024-02-29 23:59:59]
+```
+
+### NaiveDateTime.from_erl
+
+```
+NaiveDateTime.from_erl(tuple[tuple[integer,integer,integer],tuple[integer,integer,integer]]) -> result[NaiveDateTime,string]
+```
+
+The date and time of an Erlang {{year, month, day}, {hour, minute, second}}, or an error.
+
+```elixir
+alx> NaiveDateTime.from_erl({{2024, 2, 29}, {13, 4, 5}})
+ok(~N[2024-02-29 13:04:05])
+```
+
+### NaiveDateTime.from_erl!
+
+```
+NaiveDateTime.from_erl!(tuple[tuple[integer,integer,integer],tuple[integer,integer,integer]]) -> NaiveDateTime
+```
+
+NaiveDateTime.from_erl that fails on one that is no date and time.
+
+```elixir
+alx> NaiveDateTime.from_erl!({{2024, 2, 29}, {13, 4, 5}})
+~N[2024-02-29 13:04:05]
+```
+
+### NaiveDateTime.from_gregorian_seconds
+
+```
+NaiveDateTime.from_gregorian_seconds(integer) -> NaiveDateTime
+NaiveDateTime.from_gregorian_seconds(integer, tuple[integer,integer]) -> NaiveDateTime
+```
+
+The date and time a count of seconds since 0000-01-01 names, with no fraction or the microseconds given.
+
+```elixir
+alx> NaiveDateTime.from_gregorian_seconds(63876000000)
+~N[2024-02-24 13:20:00]
 ```
 
 ### NaiveDateTime.from_iso8601
@@ -6365,6 +6636,32 @@ The date part.
 ```elixir
 alx> NaiveDateTime.to_date(~N[2026-01-05 13:04:05])
 ~D[2026-01-05]
+```
+
+### NaiveDateTime.to_erl
+
+```
+NaiveDateTime.to_erl(NaiveDateTime) -> tuple[tuple[integer,integer,integer],tuple[integer,integer,integer]]
+```
+
+The date and time as Erlang writes them: {{year, month, day}, {hour, minute, second}}.
+
+```elixir
+alx> NaiveDateTime.to_erl(~N[2024-02-29 13:04:05])
+{{2024, 2, 29}, {13, 4, 5}}
+```
+
+### NaiveDateTime.to_gregorian_seconds
+
+```
+NaiveDateTime.to_gregorian_seconds(NaiveDateTime) -> tuple[integer,integer]
+```
+
+The seconds since 0000-01-01 00:00:00 and the microseconds.
+
+```elixir
+alx> NaiveDateTime.to_gregorian_seconds(~N[2024-02-29 13:04:05.123])
+{63876431045, 123000}
 ```
 
 ### NaiveDateTime.to_iso8601
@@ -6503,6 +6800,20 @@ alx> DateTime.diff(~U[2026-01-05T00:01:00Z], ~U[2026-01-05T00:00:00Z])
 60
 ```
 
+### DateTime.from_gregorian_seconds
+
+```
+DateTime.from_gregorian_seconds(integer) -> DateTime
+DateTime.from_gregorian_seconds(integer, tuple[integer,integer]) -> DateTime
+```
+
+The moment in UTC a count of seconds since 0000-01-01 names, with no fraction or the microseconds given.
+
+```elixir
+alx> DateTime.from_gregorian_seconds(63876000000)
+~U[2024-02-24 13:20:00Z]
+```
+
 ### DateTime.from_iso8601
 
 ```
@@ -6536,12 +6847,15 @@ true
 
 ```
 DateTime.from_naive!(NaiveDateTime) -> DateTime
+DateTime.from_naive!(NaiveDateTime, string) -> DateTime
 ```
 
-Interprets a naive date and time as UTC.
+Interprets a naive date and time as UTC, or as the wall clock of the zone given; fails where DateTime.from_naive gives an error.
 
 ```elixir
 alx> DateTime.from_naive!(~N[2026-01-05 13:04:05])
+~U[2026-01-05 13:04:05Z]
+alx> DateTime.from_naive!(~N[2026-01-05 13:04:05], "Etc/UTC")
 ~U[2026-01-05 13:04:05Z]
 ```
 
@@ -6571,6 +6885,34 @@ alx> DateTime.from_unix!(0)
 ~U[1970-01-01 00:00:00Z]
 ```
 
+### DateTime.new
+
+```
+DateTime.new(Date, Time) -> result[DateTime,string]
+DateTime.new(Date, Time, string) -> result[DateTime,string]
+```
+
+A date and a time of day in UTC, or as the wall clock of the zone given; an error for an unknown zone or a date and time that is none.
+
+```elixir
+alx> DateTime.new(~D[2024-02-29], ~T[13:04:05])
+ok(~U[2024-02-29 13:04:05Z])
+```
+
+### DateTime.new!
+
+```
+DateTime.new!(Date, Time) -> DateTime
+DateTime.new!(Date, Time, string) -> DateTime
+```
+
+DateTime.new that fails where it gives an error.
+
+```elixir
+alx> DateTime.new!(~D[2024-02-29], ~T[13:04:05])
+~U[2024-02-29 13:04:05Z]
+```
+
 ### DateTime.now
 
 ```
@@ -6585,6 +6927,19 @@ alx> case DateTime.now("Asia/Tokyo") do
 ...>   error(_) -> 0
 ...> end
 32400
+```
+
+### DateTime.now!
+
+```
+DateTime.now!(string) -> DateTime
+```
+
+DateTime.now that fails on an unknown zone.
+
+```elixir
+alx> DateTime.now!("Etc/UTC").time_zone
+"Etc/UTC"
 ```
 
 ### DateTime.shift
@@ -6654,6 +7009,19 @@ The date part.
 ```elixir
 alx> DateTime.to_date(~U[2026-01-05T13:04:05Z])
 ~D[2026-01-05]
+```
+
+### DateTime.to_gregorian_seconds
+
+```
+DateTime.to_gregorian_seconds(DateTime) -> tuple[integer,integer]
+```
+
+The seconds since 0000-01-01 00:00:00 in UTC and the microseconds.
+
+```elixir
+alx> DateTime.to_gregorian_seconds(~U[2024-02-29 13:04:05.25Z])
+{63876431045, 250000}
 ```
 
 ### DateTime.to_iso8601
