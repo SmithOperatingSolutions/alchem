@@ -393,6 +393,11 @@ def verify(compiler):
         assert runs==[[0,text,''],[0,text,''],[0,data,''],[0,data,'']],runs
         scripts(alchem)
         replaced(alchem)
+        # The reference pages under docs/ are what this alchem writes, from
+        # spec/guide.json: the documentation is the native compiler's.
+        if TREE:
+            pages=subprocess.run([str(alchem),'docs','--check','--dir',str(ROOT.parent/'docs')],capture_output=True,text=True)
+            assert pages.returncode==0,('docs/ is not what alchem docs writes; run native/build/dev/alchem docs --dir docs',pages.stdout,pages.stderr)
     print(f'PASS commands: {count} command lines of help, syntax, doc (the library, files, a project and its packages), docs, agent-guide, agent-install, alx, fmt, the refusals of check and the flags of build, run, check and new in {len(known)} scenes as the pinned command line prints them, with the files they write; version for {target}; a refusal named by its function and place; scripts and the programs run keeps')
 
 

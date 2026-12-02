@@ -38,7 +38,7 @@ alchem doc lib/cart.alc            # the @moduledoc and @doc text of a file
 
 `alchem agent-install <agent>` writes a short instruction file that tells a coding agent what Alchem is and to run `alchem agent-guide`; the file holds no reference material, so it does not go stale. Agents: `claude`, `cursor`, `windsurf`, `cline`, `copilot` and `agents` (`AGENTS.md`); `--list` shows the path each uses. `--scope user` installs for every project where the agent supports it, `--dir` chooses the directory, and `--force` replaces a file that has been edited. `AGENTS.md` and the Copilot instructions belong to the project, so only a marked block inside them is written and refreshed.
 
-`alchem docs` writes the generated reference files: [library reference](library-reference.md), [syntax reference](syntax-reference.md), [command reference](cli-reference.md) and [agent guide](agent-guide.md). `alchem docs --check` exits 1 and names the files that are out of date; the test suite runs it, so adding a library function, a syntax topic or a command option without regenerating fails CI.
+`alchem docs` writes the generated reference files: [library reference](library-reference.md), [syntax reference](syntax-reference.md), [command reference](cli-reference.md) and [agent guide](agent-guide.md). `alchem docs --check` exits 1 and names the files that are out of date; the native compiler's `commands` gate runs it on `docs/`, so adding a library function, a syntax topic or a command option without regenerating fails CI.
 
 Where the documentation lives:
 

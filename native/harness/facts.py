@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Facts written in more than one place say the same thing everywhere.
 
-A fact of the pinned language that the tools and the compiler each hold a
-copy of is read from the pinned compiler's source, and every copy must be
-it; a version several files name must be one version.
+A fact of the language that the tools and the compiler each hold a copy
+of is written once, in spec/library-facts.json, and every copy must be it;
+a version several files name must be one version.
 
 - The Go module every program of the reference is built from: the go.mod
   files under native/ name one version of it.
@@ -13,9 +13,10 @@ it; a version several files name must be one version.
   the bytes of its letters; the compiler holds the names that can be a
   module's, those without a dot.
 
-The pinned lists are read from spec/pinned-facts.json, which
-scripts/generate-pinned-facts.py makes of the pinned source and
-verify-derived.py checks, so that the gate needs no Go and no module cache.
+spec/library-facts.json is written by hand: it was taken from the pinned
+compiler's source (compiler/syntax/builtins.go), and a namespace or builtin
+the library gains is added there first. The gate needs no Go and no module
+cache.
 """
 import json
 from importlib.util import module_from_spec, spec_from_file_location
@@ -24,9 +25,7 @@ import re
 import sys
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / 'scripts'))
-import reference  # noqa: E402
-PINNED = ROOT / 'spec/pinned-facts.json'
+FACTS = ROOT / 'spec/library-facts.json'
 
 MODULE = 'github.com/SmithOperatingSolutions/alchem'
 
@@ -62,9 +61,8 @@ def compiler_words(function):
 
 def verify(compiler=None):
     named = versions()
-    assert len(named) >= 6 and len(set(named.values())) == 1, f'the go.mod files of native/ name more than one version of the reference: {named}'
-    recorded = json.loads(PINNED.read_text())
-    assert recorded['version'] == reference.version(), f'spec/pinned-facts.json is of {recorded["version"]}, the reference is {reference.version()}: run scripts/generate-pinned-facts.py'
+    assert len(named) >= 5 and len(set(named.values())) == 1, f'the go.mod files of native/ name more than one version of the reference: {named}'
+    recorded = json.loads(FACTS.read_text())
     reserved, retiring = recorded['reserved'], recorded['retiring']
     assert len(reserved) > 40 and len(retiring) >= 1, (reserved, retiring)
     copies = {
@@ -77,7 +75,7 @@ def verify(compiler=None):
         'the compiler, nc_retiring_module': (compiler_words('nc_retiring_module'), retiring),
     }
     for where, (held, pinned) in copies.items():
-        assert sorted(held) == sorted(pinned), f'{where} is not the pinned list: only here {sorted(set(held) - set(pinned))}, only pinned {sorted(set(pinned) - set(held))}'
+        assert sorted(held) == sorted(pinned), f'{where} is not the list of spec/library-facts.json: only here {sorted(set(held) - set(pinned))}, only there {sorted(set(pinned) - set(held))}'
     pinned = {(name, count) for name, count in recorded['simple']}
     text = (ROOT / 'implementations/alchem/native-functions.alc').read_text()
     held = set()
@@ -86,7 +84,7 @@ def verify(compiler=None):
         body = body[:body.index('\n  end')]
         for module, name in re.findall(r'nf_simple_pair\(source,name,last,b\[([0-9,]+)\],b\[([0-9,]+)\]\)', body):
             held.add(('.'.join(bytes(int(n) for n in word.split(',')).decode() for word in (module, name)), count))
-    assert held == pinned, f'the compiler, nf_simple: only here {sorted(held - pinned)}, only pinned {sorted(pinned - held)}'
+    assert held == pinned, f'the compiler, nf_simple: only here {sorted(held - pinned)}, only in spec/library-facts.json {sorted(pinned - held)}'
     # The seed (the Go frontend of adapters/alchem) knows a function by its
     # name alone, and only nightly runs start from it.
     spec = spec_from_file_location('bootstrap', ROOT / 'scripts/bootstrap-alchem-compiler.py')
@@ -95,7 +93,7 @@ def verify(compiler=None):
     defined = re.findall(r'^  def (\w+)\(', bootstrap.source_text('functions', False), re.M)
     twice = sorted({name for name in defined if defined.count(name) > 1}) if len(set(defined)) != len(defined) else []
     assert not twice and len(defined) > 3000, f'functions of the compiler defined twice: {twice}'
-    print(f'facts: {len(named)} go.mod files name {next(iter(named.values()))}; {len(copies)} copies of the library\'s namespaces are the pinned ones')
+    print(f'facts: {len(named)} go.mod files name {next(iter(named.values()))}; {len(copies)} copies of the library\'s namespaces are those of spec/library-facts.json')
 
 
 if __name__ == '__main__':

@@ -154,13 +154,19 @@ program.
 
 Building the compiler and `alchem`, and compiling a program, need neither.
 
-- **Go** is needed to run the gates, because the reference they compare
-  against is the Go compiler: the programs in `scripts/pinned-*` print the
-  Go lexer's, parser's, formatter's and checker's results from the module
-  of the release their `go.mod` names, and several gates run the Go
-  `alchem` beside the native one. Generating the recorded data
-  (`scripts/generate-*-cases.py`, `scripts/generate-guide-data.py`) needs
-  it too.
+- **Go** is needed to run some of the gates, because what the language
+  already did is still compared with the Go compiler of the release their
+  `go.mod` files name: the programs in `scripts/pinned-*` print its lexer's,
+  parser's, formatter's and module loader's results, and several gates run
+  the Go `alchem` beside the native one. That reference is frozen at the
+  GenServer release (#250): it no longer moves. What the language gains
+  from there is the native compiler's alone, and real Elixir is what its
+  behaviour is checked against (fixtures whose output Elixir printed,
+  `harness/elixir_parity.py`). The checker's tables
+  (`spec/check-data.tsv`), the library's namespaces
+  (`spec/library-facts.json`) and the documentation the commands print and
+  `docs/` holds (`spec/guide.json`) are written here by hand; they were
+  taken from the Go compiler once.
 - **Rust** is needed only for the seed: the first stage made from the
   source by the Go frontend (`adapters/alchem`) and a Rust backend
   (`implementations/rust`), as it was before there was a released

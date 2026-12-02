@@ -44,7 +44,6 @@ def go(name):
 # its file. One that writes no file checks what is written by hand.
 GENERATORS = {
     'case-ranges': (go('case-ranges'), ['spec/case-ranges.json']),
-    'pinned-facts': (python('pinned-facts'), ['spec/pinned-facts.json']),
     'errno-messages': (go('errno-messages'), ['spec/errno-messages.json']),
     'print-ranges': (go('print-ranges'), ['spec/print-ranges.json']),
     'regex-tables': (go('regex-tables'), ['spec/regex-tables.json']),
@@ -72,7 +71,7 @@ GENERATORS = {
     'trace-runtime': (python('trace-runtime'), ['implementations/alchem/native-trace-data.alc']),
     'windows-runtime': (python('windows-runtime'), ['implementations/alchem/native-windows-data.alc']),
     'arm64-runtimes': (python('arm64-runtimes'), ['implementations/alchem/native-runtimes-arm64.alc']),
-    'guide-data': (None, ['tools/alchem-guide-data.alc']),
+    'guide-data': (python('guide-data'), ['tools/alchem-guide-data.alc']),
 }
 # What a pinned program said once, held as a gate's expectations: made again
 # by hand when the reference moves, and compared with every build meanwhile.
@@ -122,13 +121,6 @@ def copy_of_tree(top):
     return root
 
 
-def pinned_command(top):
-    """The pinned command line, built from its module."""
-    sys.path.insert(0, str(ROOT / 'scripts'))
-    import reference
-    return reference.command(Path(top) / 'alchem-pinned')
-
-
 def files(root):
     return {path.relative_to(root): path.read_bytes() for folder in HELD for path in (root / folder).rglob('*') if path.is_file() and '__pycache__' not in path.parts}
 
@@ -140,10 +132,7 @@ def made(name):
     with tempfile.TemporaryDirectory(prefix='alchem-derived-') as top:
         root = copy_of_tree(top)
         before = files(root)
-        if name == 'guide-data':
-            arguments = [sys.executable, str(root / 'scripts/generate-guide-data.py'), str(pinned_command(top))]
-        else:
-            arguments = command(root)
+        arguments = command(root)
         prints = arguments[0] == 'go'
         where = root / 'scripts/pinned-print' if name == 'print-data' else root
         run = subprocess.run(arguments, cwd=where, capture_output=True, timeout=1800)
