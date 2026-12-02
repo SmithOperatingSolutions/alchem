@@ -210,6 +210,18 @@ func init() {
 		"alx> System.shell(\"exit 3\")", "{\"\", 3}")
 	doc("System.time_offset", "What adds to the monotonic time to give the system time, in nanoseconds.",
 		"alx> System.time_offset() > 0", "true")
+	doc("Duration.to_string", "Writes a duration as Elixir does: each unit that is not zero with its short name (a, mo, wk, d, h, min, s), apart by spaces; 0s for none.",
+		"alx> Duration.to_string(Duration.new!([hour: 1, minute: 30]))", "\"1h 30min\"", "alx> Duration.to_string(Duration.new!([]))", "\"0s\"")
+	doc("Duration.from_iso8601!", "Duration.from_iso8601 that fails on text that is no duration.",
+		"alx> Duration.to_string(Duration.from_iso8601!(\"P1DT2H\"))", "\"1d 2h\"")
+	doc("Logger.compare_levels", "Orders two of Elixir's levels of a log message, from :debug up to :emergency.",
+		"alx> Logger.compare_levels(:debug, :info)", ":lt", "alx> Logger.compare_levels(:error, :error)", ":eq")
+	doc("IO.iodata_to_binary", "The strings of a list joined into one.",
+		"alx> IO.iodata_to_binary([\"ab\", \"c\"])", "\"abc\"")
+	doc("IO.chardata_to_string", "The strings of a list joined into one.",
+		"alx> IO.chardata_to_string([\"a\", \"b\"])", "\"ab\"")
+	doc("IO.iodata_length", "The bytes the strings of a list hold together.",
+		"alx> IO.iodata_length([\"ab\", \"c\"])", "3")
 	doc("Keyword.get_lazy", "The value of a key, or what the function gives when it is missing; the function runs only then.",
 		"alx> Keyword.get_lazy([a: 1], :b, fn -> 2 end)", "2")
 	doc("Keyword.pop_lazy", "Removes a key and returns its value, or what the function gives when it is missing, with the rest of the list.",

@@ -5527,6 +5527,7 @@ var ansiCodes = map[string]string{
 	"light_black": "90", "light_red": "91", "light_green": "92", "light_yellow": "93", "light_blue": "94", "light_magenta": "95", "light_cyan": "96", "light_white": "97",
 	"light_black_background": "100", "light_red_background": "101", "light_green_background": "102", "light_yellow_background": "103",
 	"light_blue_background": "104", "light_magenta_background": "105", "light_cyan_background": "106", "light_white_background": "107",
+	"inverse": "7", "inverse_off": "27", "reverse_off": "27", "blink_off": "25", "reveal": "28", "not_crossed_out": "29", "primary_font": "10", "font_1": "11", "font_2": "12", "font_3": "13", "font_4": "14", "font_5": "15", "font_6": "16", "font_7": "17", "font_8": "18", "font_9": "19", "framed": "51", "encircled": "52", "overlined": "53", "not_framed_encircled": "54", "not_overlined": "55",
 }
 
 func ansi(name string) string { return "\x1b[" + ansiCodes[name] + "m" }
@@ -7581,6 +7582,66 @@ func durationIso(d TDuration) string {
 		return "PT0S"
 	}
 	return out.String()
+}
+
+// durationString writes a duration as Elixir's Duration.to_string does: each
+// unit that is not zero with its short name, apart by spaces, the
+// microseconds as the seconds' fraction; 0s for none.
+func durationString(d TDuration) string {
+	var parts []string
+	for _, part := range []struct {
+		amount int64
+		unit   string
+	}{{d.F0, "a"}, {d.F1, "mo"}, {d.F2, "wk"}, {d.F3, "d"}, {d.F4, "h"}, {d.F5, "min"}} {
+		if part.amount != 0 {
+			parts = append(parts, strconv.FormatInt(part.amount, 10)+part.unit)
+		}
+	}
+	if d.F6 != 0 || d.F7 != 0 {
+		total := d.F6*1000000 + d.F7
+		sign := ""
+		if total < 0 {
+			sign, total = "-", -total
+		}
+		parts = append(parts, sign+strconv.FormatInt(total/1000000, 10)+calTrimmed(total%1000000)+"s")
+	}
+	if len(parts) == 0 {
+		return "0s"
+	}
+	return strings.Join(parts, " ")
+}
+
+func durationParseBang(ctx *actor.Context, text string, where string) TDuration {
+	return calOk[TDuration](ctx, durationParse(text), where)
+}
+
+// compare_levels orders Elixir's levels of a log message, from :debug up.
+func logCompareLevels(ctx *actor.Context, a, b actor.Atom, where string) actor.Atom {
+	rank := func(level actor.Atom) int {
+		i := slices.Index([]actor.Atom{"debug", "info", "notice", "warning", "error", "critical", "alert", "emergency"}, level)
+		if i < 0 {
+			failAt(ctx, where, "the levels are :debug, :info, :notice, :warning, :error, :critical, :alert and :emergency, not :"+string(level))
+		}
+		return i
+	}
+	switch x, y := rank(a), rank(b); {
+	case x < y:
+		return "lt"
+	case x > y:
+		return "gt"
+	}
+	return "eq"
+}
+
+// The iodata of Alchem is a list of strings: its bytes joined, and their
+// count.
+func ioIodataToBinary(parts L[string]) string { return strings.Join(fwd(parts), "") }
+func ioIodataLength(parts L[string]) int64 {
+	n := 0
+	for _, part := range fwd(parts) {
+		n += len(part)
+	}
+	return int64(n)
 }
 
 func durationParse(text string) Tresult[TDuration, string] {
