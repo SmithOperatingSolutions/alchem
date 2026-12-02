@@ -8,6 +8,9 @@ import sys
 import tempfile
 from elixir_forms import elixir
 
+# What the pinned compiler printed, as Elixir writes it (scripts/windows-examples.py).
+AS_ELIXIR = elixir
+
 ROOT=Path(__file__).resolve().parents[1]
 spec=importlib.util.spec_from_file_location('alchem_bundle',ROOT/'scripts/bundle-alchem.py')
 bundler=importlib.util.module_from_spec(spec);spec.loader.exec_module(bundler)

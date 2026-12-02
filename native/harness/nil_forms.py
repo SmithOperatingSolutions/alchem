@@ -24,6 +24,9 @@ import sys
 import tempfile
 from elixir_forms import elixir
 
+# What the pinned compiler printed, as Elixir writes it (scripts/windows-examples.py).
+AS_ELIXIR = elixir
+
 
 def cases():
     return json.loads(lzma.decompress((Path(__file__).resolve().parent/'nil-forms-cases.json.xz').read_bytes()))

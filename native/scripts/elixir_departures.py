@@ -8,7 +8,9 @@ still run the pinned compiler beside the native one: the macOS corpus
   invisible characters, <<...>> for one String.printable? refuses), where
   the pinned compiler writes Go's strconv.Quote;
 - inspect writes a UTC DateTime with a space, ~U[2026-01-01 00:00:00Z];
-- chunk_every keeps the elements behind its last full chunk.
+- chunk_every keeps the elements behind its last full chunk;
+- atoms and maps of atoms are written as Elixir writes them, %{a: 1} and
+  nil (harness/elixir_forms.py).
 
 agrees(pinned, native) holds when each line native prints is the pinned
 one, with any of its quoted strings written as Elixir writes them (a
@@ -16,7 +18,12 @@ quoted string inside one, inspect of inspect, too) and its ~U sigils with
 a space.
 What cannot be read off the text is in ELIXIR: what Elixir prints for it.
 """
+from pathlib import Path
 import re
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'harness'))
+from elixir_forms import elixir as elixir_values  # noqa: E402
 
 INVISIBLE = [(0xA0, 0xA0), (0x34F, 0x34F), (0x61C, 0x61C), (0x2000, 0x200F), (0x2028, 0x202E),
              (0x205F, 0x2064), (0x2066, 0x2069), (0xFEFF, 0xFEFF), (0xFFF9, 0xFFFC)]
@@ -165,6 +172,7 @@ def agrees(pinned, native, name=''):
     Go's quoting, inspect is Elixir's), and each ~U sigil has its space."""
     if name in ELIXIR:
         return native == ELIXIR[name]
+    pinned = elixir_values(pinned)
     if pinned == native:
         return True
     a = pinned.decode('utf-8', 'surrogateescape').split('\n')
