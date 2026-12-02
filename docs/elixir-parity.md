@@ -9,7 +9,7 @@ Status: **done** (implemented and covered by a fixture), **partial**, **todo**, 
 | Elixir | Alchem |
 | --- | --- |
 | `nil` for "absent" (`Enum.at`, `Enum.find`, `List.first`, `Map.get/2`) | `option[T]`: `some(value)` or `none` |
-| `{:ok, value}` / `{:error, reason}` | `result[T,string]` |
+| `{:ok, value}` / `{:error, reason}` | `result[T,string]`; where a `result` is expected, `{:ok, value}` and `{:error, reason}` build and match it |
 | `{:ok, value}` / `:error` (`Map.fetch`, `Base.decode64`) | `option[T]` |
 | raising functions and `!` variants | fail the calling process with a message |
 | `{:cont, acc}` / `{:halt, acc}` (`Enum.reduce_while`) | `cont(acc)` / `halt(acc)`, of type `step[T]` |
@@ -42,6 +42,7 @@ Status: **done** (implemented and covered by a fixture), **partial**, **todo**, 
 | `#` comments | done | kept by the formatter |
 | `unless` | done | statement or value, with an optional `else` |
 | atoms | done | `:name`, of type `atom`; any atom fits that type, so use a sum type where the compiler should check the alternatives |
+| `@type`, `@typep`, `@opaque` | partial | a union of atoms and tuples that start with an atom, `@type request :: :read \| {:add, integer}`, is a sum type: where it is expected, `:read` and `{:add, 5}` build its values, they match as patterns, a `case` must cover them, and `inspect` writes them as Elixir does. Any other single type makes the name stand for it. Annotations may write `integer()`, `String.t()`, `list(t)` and a declared `request()` | parameters (`@type pair(t)`), other alternatives in a union (`integer \| :infinity`), `@spec`; a tagged value becomes the union only where the type is expected, so an unannotated `x = {:add, 5}` stays a tuple |
 | keyword lists | done | `[name: value]` is a `list[tuple[atom, T]]`; values share one type; not accepted as trailing call arguments |
 | heredocs | done | escapes and interpolation as in a string, `~S"""` for literal text, and sigil heredocs | |
 | charlists, bitstring syntax | n/a | `~c` gives code points |

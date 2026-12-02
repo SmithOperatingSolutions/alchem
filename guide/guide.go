@@ -61,7 +61,7 @@ func Usage() string {
 // differences are what most often trips up someone writing Elixir from memory.
 var differences = []string{
 	"Statically typed: parameters carry types (`def add(a: integer, b: integer): integer do`), checked before anything runs.",
-	"No `nil`, and `{:ok, value}` is not the convention: use `option[T]` (`some(x)` / `none`) and `result[T, E]` (`ok(x)` / `error(reason)`). Atoms exist as the type `atom`; a fixed set of alternatives is better as a sum type (`alchem syntax sum-types`).",
+	"No `nil`: use `option[T]` (`some(x)` / `none`) and `result[T, E]` (`ok(x)` / `error(reason)`, which `{:ok, x}` and `{:error, reason}` also build and match where a result is expected). Atoms exist as the type `atom`; a fixed set of alternatives is better as a sum type (`alchem syntax sum-types`), which may be written as Elixir's `@type request :: :read | {:add, integer}` (`alchem syntax tagged-unions`).",
 	"Library functions return `option` or `result` where Elixir returns `nil` or `{:ok, _}` tuples: `Map.get(map, key)` is an option, `Integer.parse(text)` a result.",
 	"Bindings are immutable and cannot be rebound: `x = 1` then `x = 2` is an error; choose a new name.",
 	"One module per file; other files are brought in with `import \"file.alc\"`, not `alias`, `use` or `require`.",

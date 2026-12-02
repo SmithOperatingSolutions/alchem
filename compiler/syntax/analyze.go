@@ -496,6 +496,13 @@ func (c checker) expr(e *ast.Expr, scope map[string]string, expected ...string) 
 		want = expected[0]
 	}
 	fail := func(message string) (string, error) { return "", diagnostic(e.Line, e.Column, "%s", message) }
+	if tag, rest, ok := atomTagged(e); ok {
+		// Where a sum type is expected, :read and {:add, 5} are its
+		// variants, as Elixir writes them.
+		if ref, found := c.tagged(tag, len(rest), want); found {
+			e.Kind, e.Name, e.Op, e.Args = "variant", ref.decl.Name, strconv.Itoa(ref.index), rest
+		}
+	}
 	switch e.Kind {
 	case "closure":
 		local := cloneScope(scope)
@@ -1106,6 +1113,10 @@ func (c checker) expr(e *ast.Expr, scope map[string]string, expected ...string) 
 		return fail(e.Name + " returns no value")
 	}
 	if want != "" && e.Type != want && !fillsHint(e.Type, want) {
+		if head, _ := ast.Split(want); c.types[head] != nil && c.types[head].Tagged && (e.Type == "atom" || strings.HasPrefix(e.Type, "tuple[atom")) {
+			// :tag and {:tag, ...} become the union only where it is expected.
+			return fail("expected " + want + ", found " + e.Type + "; an atom or tuple is a " + want + " where one is expected, so give its binding that type: name: " + c.types[head].Local + " = ...")
+		}
 		return fail("expected " + want + ", found " + e.Type)
 	}
 	return e.Type, nil

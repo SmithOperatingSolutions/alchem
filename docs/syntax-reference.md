@@ -10,7 +10,7 @@ One section per topic of `alchem syntax`. Every example is compiled and run by t
 
 **Control flow**: [if](#if), [case](#case), [cond](#cond), [patterns](#patterns), [pipes](#pipes), [with](#with), [for](#for), [try](#try)
 
-**Data**: [lists](#lists), [tuples](#tuples), [maps](#maps), [structs](#structs), [sum-types](#sum-types), [option-result](#option-result), [atoms](#atoms), [ranges](#ranges), [streams](#streams), [sigils](#sigils)
+**Data**: [lists](#lists), [tuples](#tuples), [maps](#maps), [structs](#structs), [sum-types](#sum-types), [tagged-unions](#tagged-unions), [option-result](#option-result), [atoms](#atoms), [ranges](#ranges), [streams](#streams), [sigils](#sigils)
 
 **Modules**: [modules](#modules), [packages](#packages), [constants](#constants), [protocols](#protocols), [macros](#macros)
 
@@ -831,7 +831,7 @@ type Name do variant(fields) ... end: a value that is one of several shapes.
 - Build with Name.variant(arguments), or Name.variant for one without fields; the same forms are patterns.
 - A case or set of clauses over a sum type must cover every variant or include a catch-all.
 - Sum types may be recursive and take type parameters: type Tree[t].
-- Use a sum type where Elixir would use atoms or tagged tuples.
+- Use a sum type where Elixir would use atoms or tagged tuples; @type writes one as Elixir does.
 
 Example: variants and matching
 
@@ -860,7 +860,45 @@ defmodule Example do
 end
 ```
 
-See also: alchem syntax case, alchem syntax structs, alchem syntax option-result
+See also: alchem syntax case, alchem syntax structs, alchem syntax option-result, alchem syntax tagged-unions
+
+## tagged-unions
+
+@type name :: :atom | {:tag, type}: a sum type written as Elixir writes a union.
+
+- Each atom, and each tuple that starts with an atom, is a variant; the rest of the tuple are its fields. A tag may come with tuples of different sizes.
+- Where the type is expected, :read and {:add, 5} build its values; against a value of the type they are patterns, and a case must cover every one or end in a catch-all.
+- Elsewhere they stay an atom and a tuple: give a binding the type, name: request = {:add, 5}.
+- inspect writes the values as Elixir does. The name may be written request or request(); @typep and @opaque declare the same way.
+- @type count :: integer, with one other type, makes count stand for it within the module.
+- Where a result is expected, {:ok, value} and {:error, reason} are ok(value) and error(reason), and match them.
+
+Example: a union of tagged tuples
+
+```elixir
+defmodule Example do
+  @type request :: :read | {:add, integer} | {:add, integer, String.t()}
+
+  def handle(request: request, total: integer): integer do
+    case request do
+      :read -> total
+      {:add, n} -> total + n
+      {:add, n, _why} -> total + n
+    end
+  end
+
+  def main() do
+    assert(handle({:add, 2}, 1) == 3)
+    assert(handle(:read, 1) == 1)
+    next: request = {:add, 5, "bonus"}
+    assert(inspect(next) == "{:add, 5, \"bonus\"}")
+    parsed: result[integer, string] = {:ok, 4}
+    assert(parsed == ok(4))
+  end
+end
+```
+
+See also: alchem syntax sum-types, alchem syntax atoms, alchem syntax option-result, alchem syntax case
 
 ## option-result
 
@@ -907,8 +945,8 @@ See also: alchem syntax case, alchem syntax with, alchem syntax try
 
 - An atom is a name used as a value, of type atom. Atoms compare, sort, match in patterns, key maps and interpolate as their name.
 - A colon starts an atom unless it follows a name or a closing bracket, where it introduces a type or a value: write a space before :name.
-- Any atom fits the type atom, so a case over atoms needs a catch-all. For a fixed set of alternatives the compiler should check, use a sum type.
-- Library functions do not return {:ok, value} tuples: they return option and result.
+- Any atom fits the type atom, so a case over atoms needs a catch-all. For a fixed set of alternatives the compiler should check, use a sum type, such as @type color :: :red | :green.
+- Library functions do not return {:ok, value} tuples: they return option and result, which {:ok, value} and {:error, reason} build and match where one is expected.
 - [name: value, other: value] is a keyword list, a list[tuple[atom, T]] whose values share one type. It keeps its order and may repeat a key; the Keyword module reads and changes it.
 
 Example: atoms and a keyword list

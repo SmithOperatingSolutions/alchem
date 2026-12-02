@@ -467,6 +467,14 @@ end
 
 A sum type lists its variants; each has zero or more typed fields. `Shape.circle(2.0)` and `Shape.empty` build values, and the same forms are patterns: `Shape.circle(r)`, `Shape.empty`. A `case` or set of function clauses over a sum type must cover every variant or include a catch-all. Sum types may be recursive.
 
+A sum type may also be written as Elixir writes a union of atoms and tagged tuples:
+
+```elixir
+@type request :: :read | {:add, integer} | {:add, integer, String.t()}
+```
+
+Each atom, and each tuple that starts with an atom, is a variant whose fields are the rest of the tuple; a tag may appear with tuples of different sizes. Where a value of the type is expected, from an annotation, a parameter, a return type, a field or the other side of a comparison, `:read` and `{:add, 5}` build its values, and against a value of the type they are patterns; elsewhere they remain an atom and a tuple. `inspect` writes the values as the atoms and tuples they are written as. `@typep` and `@opaque` declare the same way. The name is lowercase, as Elixir's are, and may be written `request` or `request()`. `@type count :: integer`, with one type that is not an atom or tagged tuple, makes `count` stand for that type within the module. Where a `result` or another sum type is expected, the same forms build and match its variants: `{:ok, value}` is `ok(value)` and `{:error, reason}` is `error(reason)`.
+
 Inside the declaring module a type is written `Shape`; other modules that import it write `Geometry.Shape`, `Geometry.Shape.circle(2.0)` and `%Geometry.Size{...}`.
 
 ## Option and result

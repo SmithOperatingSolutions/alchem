@@ -369,6 +369,10 @@ func typeNames(p ast.Program) string {
 				if decl.Name == decl.Local {
 					name = syntax.Constructor(decl, variant.Name)
 				}
+				if decl.Tagged {
+					// A tagged variant is shown as its atom or tuple.
+					name = ":" + variant.Tag
+				}
 				entry(fmt.Sprintf("%s_c%d", mangle(decl.Name), i), name, variant.Fields, false)
 			}
 		}
@@ -515,7 +519,7 @@ func (o *inspectOpts)of(v reflect.Value)string{
 		info,known:=typeNames[name]
 		if !known{return "{"+o.all(fields)+"}"}
 		if text,ok:=inspectCalendar(info.name,fields);ok{return text}
-		if !info.record{if len(fields)==0{return info.name};return info.name+"("+o.all(fields)+")"}
+		if !info.record{if len(fields)==0{return info.name};if info.name[0]==':'{return "{"+info.name+", "+o.all(fields)+"}"};return info.name+"("+o.all(fields)+")"}
 		return "%"+info.name+"{"+o.each(len(fields),func(i int)string{return info.fields[i]+": "+o.of(fields[i])})+"}"
 	}
 	return "#"+v.Type().String()

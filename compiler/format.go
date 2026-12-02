@@ -79,8 +79,11 @@ func Format(source string) (string, error) {
 		b.WriteString("  @" + constant.Name + " " + formatExpr(constant.Value, 1) + "\n")
 	}
 	implementing := ""
+	attributeType := func(decl ast.TypeDecl) bool { return decl.Kind == "alias" || decl.Tagged }
 	for i, decl := range p.Types {
-		if i > 0 || len(p.Imports)+len(p.Requires)+len(p.Constants)+len(p.ModuleDoc) > 0 {
+		// Types declared with @type one after another stay together.
+		together := i > 0 && attributeType(decl) && attributeType(p.Types[i-1]) && decl.Doc == "" && len(decl.Comments) == 0
+		if !together && (i > 0 || len(p.Imports)+len(p.Requires)+len(p.Constants)+len(p.ModuleDoc) > 0) {
 			b.WriteString("\n")
 		}
 		remark(decl.Comments, 1)
@@ -92,6 +95,10 @@ func Format(source string) (string, error) {
 				keyword = "  extern shared type "
 			}
 			b.WriteString(keyword + decl.Local + " = " + strconv.Quote(decl.Extern) + "\n")
+			continue
+		}
+		if attributeType(decl) {
+			b.WriteString(formatTypeAttribute(decl))
 			continue
 		}
 		keyword := "struct"
@@ -891,4 +898,31 @@ func formatHeredoc(written string, n int) string {
 		}
 	}
 	return b.String()
+}
+
+// formatTypeAttribute writes @type name :: alternatives on one line, or as
+// Elixir's formatter does when that is too long: each alternative on its
+// own line after the first, led by |.
+func formatTypeAttribute(decl ast.TypeDecl) string {
+	head := "  @" + decl.Attribute + " " + decl.Local + " ::"
+	if decl.Kind == "alias" {
+		return head + " " + spaced(decl.Alias) + "\n"
+	}
+	var alternatives []string
+	for _, variant := range decl.Variants {
+		if len(variant.Fields) == 0 {
+			alternatives = append(alternatives, ":"+variant.Tag)
+			continue
+		}
+		parts := []string{":" + variant.Tag}
+		for _, field := range variant.Fields {
+			parts = append(parts, spaced(field.Type))
+		}
+		alternatives = append(alternatives, "{"+strings.Join(parts, ", ")+"}")
+	}
+	line := head + " " + strings.Join(alternatives, " | ")
+	if len(line) <= 98 {
+		return line + "\n"
+	}
+	return head + "\n          " + strings.Join(alternatives, "\n          | ") + "\n"
 }
