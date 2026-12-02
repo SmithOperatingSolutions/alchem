@@ -5,11 +5,14 @@ in each. Not used by normal builds.
 
     generate-command-cases.py PINNED
 
-PINNED is the pinned command line (build/dev/alchem-upstream.bin). Each
-scene is run by it in a directory of its own: the status, standard output
-and standard error of every command line are written, and the files the
-directory holds at the end. The pinned command finds a package with the Go
-toolchain, so `go` is on the path here."""
+PINNED is the command line the scenes are recorded from: the Go command of
+the frozen reference (build/dev/alchem-upstream.bin) for what the language
+already did, or the native alchem (build/dev/alchem) once what it prints has
+changed by design, its documentation (spec/guide.json) say, after the change
+is reviewed. Each scene is run by it in a directory of its own: the status,
+standard output and standard error of every command line are written, and
+the files the directory holds at the end. A command finds a package with
+the Go toolchain, so `go` is on the path here."""
 from pathlib import Path
 import json
 import lzma

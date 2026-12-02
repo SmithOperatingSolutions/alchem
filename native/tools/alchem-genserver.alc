@@ -34,6 +34,11 @@ defmodule AlchemGenServer do
     info: string
     next: string
     terminate: boolean
+    # Whether terminate takes the reason as an atom, and the :timeout
+    # handle_info is given when a wait with a timeout ends with nothing,
+    # written as its type takes it ("" when it takes none).
+    terminate_atom: boolean = false
+    timeout: string = ""
   end
 
   # GenServer.from[r], whom a handle_call replies to, as what it is:
@@ -138,7 +143,9 @@ defmodule AlchemGenServer do
                   [name | _] -> error(first_at(tree, name, "the first parameter of " <> name <> " needs a type"))
                   [] ->
                     ok(%Shape{arg: arg, state: state, request: param(tree, "handle_call", 0), reply: reply, cast: param(tree, "handle_cast", 0),
-                      info: param(tree, "handle_info", 0), next: param(tree, "handle_continue", 0), terminate: clauses_of(tree, "terminate") != []})
+                      info: param(tree, "handle_info", 0), next: param(tree, "handle_continue", 0), terminate: clauses_of(tree, "terminate") != [],
+                      terminate_atom: clauses_of(tree, "terminate") != [] and resolved(tree, param(tree, "terminate", 0)) == "atom",
+                      timeout: if timeout_kind(tree, param(tree, "handle_info", 0)) == "" do "" else ":timeout" end})
                 end
             end
         end
@@ -162,6 +169,24 @@ defmodule AlchemGenServer do
             end
           end
         end
+    end
+  end
+
+  # How the message handle_info takes holds :timeout: "atom" (it is any
+  # atom), "tag" (a union of the module that lists :timeout), "plain" (one
+  # that holds any atom), or "" (none).
+  def timeout_kind(tree: AlchemJson.J, info: string): string do
+    t = resolved(tree, info)
+    if t == "" do "" else
+      if t == "atom" do "atom" else
+        case Enum.find(its(tree, "Types"), fn d -> tx(d, "Local") == t and AlchemJson.truth_of(g(d, "Tagged")) end) do
+          some(d) ->
+            if Enum.any?(its(d, "Variants"), fn v -> tx(v, "Tag") == "timeout" and its(v, "Fields") == [] end) do "tag" else
+              if Enum.any?(its(d, "Variants"), fn v -> tx(v, "Tag") == "" and AlchemParse.plain_type(v) == "atom" end) do "plain" else "" end
+            end
+          none -> ""
+        end
+      end
     end
   end
 
@@ -257,16 +282,20 @@ defmodule AlchemGenServer do
     next = if s.next == "" do "atom" else s.next end
     server = if classic do "server[" <> m <> ", " <> r <> "]" else "server" end
     name = if classic do ":gen_server_" <> String.replace(module, ".", "_") else ":gen_server_name" end
+    reason = library(classic, "reason")
     init = fn(tag: string, args: list[string]): string do spelled(classic, "Init_result", tag, args) end
     call = fn(tag: string, args: list[string]): string do spelled(classic, "Call_result", tag, args) end
     noreply = fn(tag: string, args: list[string]): string do spelled(classic, "Noreply_result", tag, args) end
     start = fn(tag: string, args: list[string]): string do spelled(classic, "On_start", tag, args) end
-    continued = spelled(classic, "Continue", "continue", ["value"])
+    failed = fn(tag: string, args: list[string]): string do spelled(classic, "Start_error", tag, args) end
+    because = fn(tag: string, args: list[string]): string do spelled(classic, "Reason", tag, args) end
+    after = fn(tag: string, args: list[string]): string do spelled(classic, "Continue", tag, args) end
     types = (if classic do [] else ["defmodule " <> module <> " do"] end) ++ ["  type " <> m <> " do", "    __init(arg: " <> s.arg <> ")"] ++
       given(s.request, ["    __call(request: " <> s.request <> ")"]) ++ given(s.cast, ["    __cast(request: " <> s.cast <> ")"]) ++
       given(s.info, ["    __info(message: " <> s.info <> ")"]) ++ given(s.next, ["    __continue(value: " <> s.next <> ")"]) ++
-      ["    __stop(reason: atom)", "  end", "  type " <> r <> " do", "    __none"] ++ given(s.reply, ["    __value(value: " <> s.reply <> ")"]) ++
-      ["    __started", "    __ignored", "    __failed(reason: atom)", "  end"]
+      ["    __timeout", "    __stop(reason: " <> reason <> ")", "  end", "  type " <> r <> " do", "    __none"] ++ given(s.reply, ["    __value(value: " <> s.reply <> ")"]) ++
+      ["    __started", "    __ignored", "    __failed(reason: " <> reason <> ")", "  end"]
+    timed_out = if s.timeout == "" do "raise(\"" <> module <> " waited with a timeout and its handle_info takes no :timeout\")" else "__noreply(handle_info(" <> s.timeout <> ", state))" end
     handler = ["  def __handle(state: option[" <> s.state <> "], message: " <> m <> "): " <> result <> " do", "    case state do",
       "      some(running) -> __running(running, message)", "      none ->", "        case message do",
       "          " <> m <> ".__init(arg) -> __initialized(init(arg))", "          _ -> {state, " <> r <> ".__none}", "        end", "    end", "  end",
@@ -276,36 +305,51 @@ defmodule AlchemGenServer do
       given(s.cast, ["      " <> m <> ".__cast(request) -> __noreply(handle_cast(request, state))"]) ++
       given(s.info, ["      " <> m <> ".__info(info) -> __noreply(handle_info(info, state))"]) ++
       given(s.next, ["      " <> m <> ".__continue(value) -> __noreply(handle_continue(value, state))"]) ++
-      ["      " <> m <> ".__stop(reason) -> __stopping(reason, state, " <> r <> ".__none)", "    end", "  end",
+      ["      " <> m <> ".__timeout -> " <> timed_out,
+      "      " <> m <> ".__stop(reason) -> __stopping(reason, state, " <> r <> ".__none)", "    end", "  end",
       "  defp __initialized(result: " <> library(classic, "init_result") <> "[" <> s.state <> ", " <> next <> "]): " <> result <> " do", "    case result do",
-      "      " <> init.("ok", ["state"]) <> " -> {some(state), " <> r <> ".__started}", "      " <> init.("ok", ["state", continued]) <> " ->", "        __continue(value)",
-      "        {some(state), " <> r <> ".__started}", "      " <> init.("ignore", []) <> " -> __halt(:normal, none, " <> r <> ".__ignored)",
+      "      " <> init.("ok", ["state"]) <> " -> {some(state), " <> r <> ".__started}", "      " <> init.("ok", ["state", "next"]) <> " ->", "        __next(next)",
+      "        {some(state), " <> r <> ".__started}", "      " <> init.("ignore", []) <> " -> __halt(" <> plain(classic, "Reason", "atom", ":normal") <> ", none, " <> r <> ".__ignored)",
       "      " <> init.("stop", ["reason"]) <> " -> __halt(reason, none, " <> r <> ".__failed(reason))", "    end", "  end"]
     calling = given(s.request, ["  defp __from(): fn[" <> s.reply <> ", atom] do",
       "    " <> primitive(classic, "from") <> "(fn(reply: " <> s.reply <> "): " <> r <> " do " <> r <> ".__value(reply) end)", "  end",
       "  defp __called(result: " <> library(classic, "call_result") <> "[" <> s.reply <> ", " <> s.state <> ", " <> next <> "]): " <> result <> " do", "    case result do",
-      "      " <> call.("reply", ["reply", "state"]) <> " -> {some(state), " <> r <> ".__value(reply)}", "      " <> call.("reply", ["reply", "state", continued]) <> " ->", "        __continue(value)",
+      "      " <> call.("reply", ["reply", "state"]) <> " -> {some(state), " <> r <> ".__value(reply)}", "      " <> call.("reply", ["reply", "state", "next"]) <> " ->", "        __next(next)",
       "        {some(state), " <> r <> ".__value(reply)}", "      " <> call.("noreply", ["state"]) <> " ->", "        " <> primitive(classic, "defer") <> "()", "        {some(state), " <> r <> ".__none}",
-      "      " <> call.("noreply", ["state", continued]) <> " ->", "        " <> primitive(classic, "defer") <> "()", "        __continue(value)", "        {some(state), " <> r <> ".__none}",
+      "      " <> call.("noreply", ["state", "next"]) <> " ->", "        " <> primitive(classic, "defer") <> "()", "        __next(next)", "        {some(state), " <> r <> ".__none}",
       "      " <> call.("stop", ["reason", "reply", "state"]) <> " -> __stopping(reason, state, " <> r <> ".__value(reply))", "      " <> call.("stop", ["reason", "state"]) <> " ->", "        " <> primitive(classic, "defer") <> "()",
       "        __stopping(reason, state, " <> r <> ".__none)", "    end", "  end"])
-    continuing = if s.next != "" do "    Server.continue(" <> m <> ".__continue(value))" else "    raise(\"" <> module <> " returned {:continue, _} and has no handle_continue/2\")" end
+    continuing = if s.next != "" do "Server.continue(" <> m <> ".__continue(value))" else "raise(\"" <> module <> " returned {:continue, _} and has no handle_continue/2\")" end
     running = ["  defp __noreply(result: " <> library(classic, "noreply_result") <> "[" <> s.state <> ", " <> next <> "]): " <> result <> " do", "    case result do",
-      "      " <> noreply.("noreply", ["state"]) <> " -> {some(state), " <> r <> ".__none}", "      " <> noreply.("noreply", ["state", continued]) <> " ->", "        __continue(value)",
+      "      " <> noreply.("noreply", ["state"]) <> " -> {some(state), " <> r <> ".__none}", "      " <> noreply.("noreply", ["state", "next"]) <> " ->", "        __next(next)",
       "        {some(state), " <> r <> ".__none}", "      " <> noreply.("stop", ["reason", "state"]) <> " -> __stopping(reason, state, " <> r <> ".__none)", "    end", "  end",
-      "  defp __continue(value: " <> next <> "): boolean do", continuing, "  end",
-      "  defp __stopping(reason: atom, state: " <> s.state <> ", reply: " <> r <> "): " <> result <> " do"] ++
-      (if s.terminate do ["    terminate(reason, state)"] else [] end) ++
+      "  defp __next(next: " <> library(classic, "continue") <> "[" <> next <> "]): boolean do", "    case next do",
+      "      " <> after.("continue", ["value"]) <> " -> " <> continuing, "      " <> after.("hibernate", []) <> " -> true", "      " <> after.("infinity", []) <> " -> true",
+      "      " <> plain_pattern(classic, "Continue", "integer", "ms", "is_integer") <> " -> " <> primitive(classic, "timeout") <> "(ms, " <> m <> ".__timeout)", "    end", "  end",
+      "  defp __stopping(reason: " <> reason <> ", state: " <> s.state <> ", reply: " <> r <> "): " <> result <> " do"] ++
+      (if s.terminate do ["    terminate(" <> (if s.terminate_atom do "__atom_of(reason)" else "reason" end) <> ", state)"] else [] end) ++
       ["    __halt(reason, some(state), reply)", "  end",
-      "  defp __halt(reason: atom, state: option[" <> s.state <> "], reply: " <> r <> "): " <> result <> " do", "    " <> primitive(classic, "exit") <> "(reason)", "    {state, reply}", "  end",
+      "  defp __halt(reason: " <> reason <> ", state: option[" <> s.state <> "], reply: " <> r <> "): " <> result <> " do", "    " <> primitive(classic, "exit") <> "(__exit_text(reason))", "    {state, reply}", "  end",
+      "  defp __exit_text(reason: " <> reason <> "): string do", "    case reason do", "      " <> plain_pattern(classic, "Reason", "atom", "name", "is_atom") <> " -> Atom.to_string(name)", "      _ -> inspect(reason)", "    end", "  end",
+      "  defp __atom_of(reason: " <> reason <> "): atom do", "    case reason do", "      " <> plain_pattern(classic, "Reason", "atom", "name", "is_atom") <> " -> name",
+      "      " <> plain_pattern(classic, "Reason", "string", "text", "is_binary") <> " -> String.to_atom(text)", "      " <> because.("shutdown", ["_"]) <> " -> :shutdown", "    end", "  end",
+      "  defp __start_error(reason: " <> reason <> "): " <> library(classic, "start_error") <> "[" <> server <> "] do", "    case reason do",
+      "      " <> plain_pattern(classic, "Reason", "atom", "name", "is_atom") <> " -> " <> plain(classic, "Start_error", "atom", "name"),
+      "      " <> plain_pattern(classic, "Reason", "string", "text", "is_binary") <> " -> " <> plain(classic, "Start_error", "string", "text"),
+      "      " <> because.("shutdown", ["inner"]) <> " -> " <> failed.("shutdown", ["inner"]), "    end", "  end",
       "  defp self(): " <> server <> " do", "    Server.self()", "  end"]
     client = ["  def __start(arg: " <> s.arg <> ", name: option[atom], link: boolean): " <> library(classic, "on_start") <> "[" <> server <> "] do",
-      "    started: " <> server <> " = Server.start(none, &__handle/2)", "    taken = case name do", "      some(registered) -> not Server.register(started, registered)",
-      "      none -> false", "    end", "    if taken do", "      Server.stop(started)", "      " <> start.("error", [":already_started"]), "    else",
-      "      case Server.call(started, " <> m <> ".__init(arg), -1) do", "        ok(" <> r <> ".__started) ->", "          if link do",
-      "            " <> primitive(classic, "link") <> "(started)", "          end", "          " <> start.("ok", ["started"]), "        ok(" <> r <> ".__ignored) -> " <> start.("ignore", []),
-      "        ok(" <> r <> ".__failed(reason)) -> " <> start.("error", ["reason"]), "        ok(_) -> " <> start.("error", [":badarg"]), "        error(reason) ->", "          if link do",
-      "            raise(\"" <> module <> " failed to start: \" <> reason)", "          else", "            " <> start.("error", [":crashed"]), "          end", "      end", "    end", "  end"] ++
+      "    started: " <> server <> " = Server.start(none, &__handle/2)", "    case name do", "      some(registered) ->",
+      "        if Server.register(started, registered) do", "          __begin(started, arg, link)", "        else", "          Server.stop(started)",
+      "          holder: option[" <> server <> "] = Server.whereis(registered)", "          case holder do",
+      "            some(found) -> " <> start.("error", [failed.("already_started", ["found"])]),
+      "            none -> " <> start.("error", [plain(classic, "Start_error", "atom", ":already_started")]), "          end", "        end",
+      "      none -> __begin(started, arg, link)", "    end", "  end",
+      "  defp __begin(started: " <> server <> ", arg: " <> s.arg <> ", link: boolean): " <> library(classic, "on_start") <> "[" <> server <> "] do",
+      "    case Server.call(started, " <> m <> ".__init(arg), -1) do", "      ok(" <> r <> ".__started) ->", "        if link do",
+      "          " <> primitive(classic, "link") <> "(started)", "        end", "        " <> start.("ok", ["started"]), "      ok(" <> r <> ".__ignored) -> " <> start.("ignore", []),
+      "      ok(" <> r <> ".__failed(reason)) -> " <> start.("error", ["__start_error(reason)"]), "      ok(_) -> " <> start.("error", [plain(classic, "Start_error", "atom", ":badarg")]), "      error(reason) ->", "        if link do",
+      "          raise(\"" <> module <> " failed to start: \" <> reason)", "        else", "          " <> start.("error", [plain(classic, "Start_error", "atom", ":crashed")]), "        end", "    end", "  end"] ++
       given(s.request, ["  def __call(server: " <> server <> ", request: " <> s.request <> ", timeout: integer): " <> s.reply <> " do",
         "    case Server.call(server, " <> m <> ".__call(request), timeout) do", "      ok(" <> r <> ".__value(reply)) -> reply",
         "      ok(_) -> raise(\"GenServer.call to " <> module <> ": the server stopped without replying\")",
@@ -313,11 +357,21 @@ defmodule AlchemGenServer do
       given(s.cast, ["  def __cast(server: " <> server <> ", request: " <> s.cast <> "): atom do", "    Server.cast(server, " <> m <> ".__cast(request))", "    :ok", "  end"]) ++
       given(s.info, ["  def __send(server: " <> server <> ", message: " <> s.info <> "): " <> s.info <> " do", "    Server.cast(server, " <> m <> ".__info(message))", "    message", "  end",
         "  def __send_after(server: " <> server <> ", message: " <> s.info <> ", time: integer): integer do", "    Server.send_after(server, " <> m <> ".__info(message), time)", "  end"]) ++
-      ["  def __stop(server: " <> server <> ", reason: atom, timeout: integer): atom do", "    Server.call(server, " <> m <> ".__stop(reason), timeout)",
+      ["  def __stop(server: " <> server <> ", reason: " <> reason <> ", timeout: integer): atom do", "    Server.call(server, " <> m <> ".__stop(reason), timeout)",
       "    Server.await(server, timeout)", "    :ok", "  end", "  def __whereis(): option[" <> server <> "] do", "    Server.whereis(" <> name <> ")", "  end",
       "  def __named(): " <> server <> " do", "    case __whereis() do", "      some(found) -> found",
       "      none -> raise(\"no process: " <> module <> " is not started under its name\")", "    end", "  end"] ++ (if classic do [] else ["end"] end)
     Enum.join(types ++ handler ++ calling ++ running ++ client, "\n") <> "\n"
+  end
+  # A value of a type one of GenServer's unions holds: itself, or classic,
+  # in its constructor.
+  def plain(classic: boolean, union: string, typ: string, value: string): string do
+    if classic do "GenServer." <> union <> "__tagged.__" <> typ <> "__1(" <> value <> ")" else value end
+  end
+  # The pattern of such a value: name when is_type(name), or classic, the
+  # constructor's.
+  def plain_pattern(classic: boolean, union: string, typ: string, binding: string, test: string): string do
+    if classic do "GenServer." <> union <> "__tagged.__" <> typ <> "__1(" <> binding <> ")" else binding <> " when " <> test <> "(" <> binding <> ")" end
   end
   # Server's functions for GenServer, which the compiler's library names
   # without the __ that marks the compiler's own.

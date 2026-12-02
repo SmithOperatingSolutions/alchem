@@ -10686,13 +10686,14 @@ GenServer.start_link(Module, a) -> GenServer.on_start[Module.server]
 GenServer.start_link(Module, a, name: Module) -> GenServer.on_start[Module.server]
 ```
 
-Starts the server of a module that uses GenServer, runs its init with the argument and links it to the caller: {:ok, server}, :ignore, or {:error, reason} for init's {:stop, reason} or a name already taken (:already_started). name: Module or name: :atom registers it.
+Starts the server of a module that uses GenServer, runs its init with the argument and links it to the caller: {:ok, server}, :ignore, or {:error, reason} for init's {:stop, reason}, or {:error, {:already_started, server}} for a name already taken. name: Module or name: :atom registers it.
 
 ### GenServer.stop
 
 ```
 GenServer.stop(Module.server) -> atom
-GenServer.stop(Module.server, atom, integer) -> atom
+GenServer.stop(Module.server, GenServer.reason) -> atom
+GenServer.stop(Module.server, GenServer.reason, integer) -> atom
 ```
 
 Stops the server with the reason, :normal unless given, after its terminate has run, waiting up to the timeout (:infinity unless given).

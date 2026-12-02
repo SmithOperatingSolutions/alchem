@@ -1,7 +1,10 @@
 # Server: a process that owns a state and answers requests one at a time
 # (compiler/actor/server.go and services.go). A server is a block: 0 its
 # process, or 8 the supervisor whose only child it is; 16 its type, 24 the
-# type of its requests, 32 a function that casts a request to it. A request
+# type of its requests, 32 a function that casts a request to it, 40 where
+# the answer to the request being handled goes (_step), 48 how long the next
+# wait for a request may last (-1: no end) and 56 the request handled when
+# it ends with none (GenServer's timeout). A request
 # is a cell: its value, or the function that makes it inside the server,
 # and the cell the answer goes to (0: nobody waits). An answer cell: 1 once
 # it is answered, the answer, who waits (0 when no longer).
@@ -32,17 +35,26 @@
 # handled goes: its cell, 0 when nobody waits for one or the handler left
 # the answer to a from (__defer), or minus a cell __from made, whose word
 # at 8 is the answer cell until either answers.
+# A wait the handler bounded (gen_timeout) that ends with no request is the
+# request it named, which nobody waits on.
 #: _step/1 needs Process._check/1 Process._free/2 Process._g/0 Process._recv/3 _answer/3 _more/3 _value/2 _left_answer/1
   def _step(x: integer): integer do
     g = Process._g()
     p = Sys.peek(g)
     Process._check(g)
-    Process._recv(g, p, -1)
-    m = Sys.peek(g + 184)
-    v = Server._value(Sys.peek(m + 8), Sys.peek(m + 16))
     b = Sys.peek(p + 272)
-    Sys.poke(b + 40, Sys.peek(m + 24))
-    Process._free(g, m)
+    wait = Sys.peek(b + 48)
+    Sys.poke(b + 48, -1)
+    v = if Process._recv(g, p, wait) == 0 do
+      Sys.poke(b + 40, 0)
+      Sys.peek(b + 56)
+    else
+      m = Sys.peek(g + 184)
+      got = Server._value(Sys.peek(m + 8), Sys.peek(m + 16))
+      Sys.poke(b + 40, Sys.peek(m + 24))
+      Process._free(g, m)
+      got
+    end
     h: fn[integer, integer, tuple[integer, integer]] = Process.__any(Sys.peek(x + 16))
     {n, r} = h(Sys.peek(x + 8), v)
     Sys.poke(x + 8, n)
@@ -96,12 +108,22 @@
   end
 # The server ends, once its handler returns, with the reason given:
 # GenServer's {:stop, reason, state}.
-#: gen_exit/1 needs Atom.to_string/1 Process._cancel/4 Process._g/0
-  def gen_exit(reason: atom): boolean do
+#: gen_exit/1 needs Process._cancel/4 Process._g/0
+  def gen_exit(reason: string): boolean do
     g = Process._g()
     p = Sys.peek(g)
     if Sys.peek(p + 272) == 0 do raise("only a server stops itself with a reason") end
-    Process._cancel(g, p, Process.__word(Atom.to_string(reason)), 0)
+    Process._cancel(g, p, Process.__word(reason), 0)
+    true
+  end
+# The next wait for a request lasts at most ms milliseconds, and ends, if
+# none comes, in the request w: GenServer's timeout, {:noreply, state, ms}.
+#: gen_timeout/2 needs Process._g/0
+  def gen_timeout(ms: integer, w: q): boolean do
+    b = Sys.peek(Sys.peek(Process._g()) + 272)
+    if b == 0 do raise("only a server waits with a timeout") end
+    Sys.poke(b + 56, Process.__word(w))
+    Sys.poke(b + 48, ms)
     true
   end
 # The calling process and the server are linked, as GenServer.start_link
@@ -127,8 +149,9 @@
 # A new server block of type t (0: not known).
 #: _block/2 needs Process._take/2 Process._tend/1 _caster/1
   def _block(g: integer, t: integer): integer do
-    s = Process._take(g, 48)
+    s = Process._take(g, 64)
     Sys.poke(s + 16, t)
+    Sys.poke(s + 48, -1)
     if t != 0 do
       a = t + 8 + 5
       Sys.poke(s + 24, Process.__word(Sys.text(a, Process._tend(a) - a)))
@@ -193,8 +216,9 @@
     {w, h, qt, place} = x
     p = Process._fresh(g, 1024)
     Sys.poke(p + 144, Process.__word("server"))
-    b = Process._take(g, 48)
+    b = Process._take(g, 64)
     Sys.poke(b + 24, qt)
+    Sys.poke(b + 48, -1)
     Server._caster(b)
     Sys.poke(b, p)
     f: fn[integer] = fn(): integer do Server._run(b, w, h) end

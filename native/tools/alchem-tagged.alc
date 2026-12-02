@@ -99,7 +99,7 @@ defmodule AlchemTagged do
   end
   # GenServer's results (library/GenServer.alc), unions of tagged tuples.
   def library_declared(): Declared do
-    %Declared{module: "GenServer", tagged: ["on_start", "continue", "init_result", "call_result", "noreply_result"], aliases: []}
+    %Declared{module: "GenServer", tagged: ["on_start", "reason", "start_error", "continue", "init_result", "call_result", "noreply_result"], aliases: []}
   end
 
   # Whether a text may use GenServer, mark a callback with @impl or end a
@@ -169,7 +169,7 @@ defmodule AlchemTagged do
     if args == [] and named != "tuple" do named else named <> "[" <> Enum.join(Enum.map(args, fn a -> owned(a, d) end), ", ") <> "]" end
   end
 
-  def file_rewritten(text: string, tree: option[AlchemJson.J], spans: list[tuple[integer, integer, integer, integer, string]], exprs: list[tuple[integer, integer, string, integer, integer, integer, integer]], tables: list[Declared], here: list[tuple[string, integer, integer, string, integer]]): string do
+  def file_rewritten(text: string, tree: option[AlchemJson.J], spans: list[tuple[integer, integer, integer, integer, string]], exprs: list[tuple[integer, integer, string, integer, integer, integer, integer]], tables: list[Declared], noted: list[tuple[string, integer, integer, string, integer]]): string do
     starts = line_starts(text)
     {module, attributes} = case tree do
       some(t) -> {text(t, "Module"), Enum.filter(AlchemJson.items_of(AlchemJson.get(t, "Types")), fn d -> text(d, "Kind") == "alias" or AlchemJson.truth_of(AlchemJson.get(d, "Tagged")) end)}
@@ -183,6 +183,13 @@ defmodule AlchemTagged do
       compiled = compiled_type(t, module, tables)
       if from < 0 or to < from or String.replace(AlchemLexer.part(text, from, to), " ", "") == String.replace(compiled, " ", "") do nothing else [%Edit{start: from, stop: to, text: compiled}] end
     end)
+    # What the checker noted of the code use GenServer made, which stands at
+    # the use, is not in the text.
+    used = case tree do
+      some(t) -> Enum.map(AlchemJson.items_of(AlchemJson.get(t, "Uses")), fn u -> {number(u, "Line"), number(u, "Column")} end)
+      none -> []
+    end
+    here = Enum.filter(noted, fn {_, line, column, _, _} -> not ({line, column} in used) end)
     values = Enum.flat_map(Enum.uniq(here), fn {_, line, column, constructor, fields} -> if fields < 0 do [] else value_edits(text, offset(text, starts, line, column), constructor, fields) end end)
     calls = Enum.flat_map(Enum.uniq(here), fn {_, line, column, constructor, fields} -> if fields == -1 do served_edits(text, offset(text, starts, line, column), constructor) else [] end end)
     wraps = Enum.flat_map(Enum.uniq(here), fn {_, line, column, constructor, fields} ->
@@ -370,7 +377,14 @@ defmodule AlchemTagged do
     case AlchemGenServer.shaped(tree) do
       none -> []
       some({shape, unwritten}) ->
-        compiled = %AlchemGenServer.Shape{shape | arg: compiled_type(shape.arg, module, tables), state: compiled_type(shape.state, module, tables),
+        info = compiled_type(shape.info, module, tables)
+        timeout = case AlchemGenServer.timeout_kind(tree, shape.info) do
+          "atom" -> ":timeout"
+          "tag" -> info <> ".timeout__0"
+          "plain" -> info <> ".__atom__1(:timeout)"
+          _ -> ""
+        end
+        compiled = %AlchemGenServer.Shape{shape | timeout: timeout, arg: compiled_type(shape.arg, module, tables), state: compiled_type(shape.state, module, tables),
           request: given_type(shape.request, module, tables), reply: given_type(shape.reply, module, tables), cast: given_type(shape.cast, module, tables),
           info: given_type(shape.info, module, tables), next: given_type(shape.next, module, tables)}
         results = Enum.flat_map(unwritten, fn {line, column, result} ->

@@ -1445,14 +1445,14 @@ See also: alchem syntax genserver, alchem doc Process, alchem doc Server, alchem
 
 use GenServer: a module of callbacks that a server process runs, as Elixir writes one.
 
-- init(arg) gives the first state: {:ok, state}, {:ok, state, {:continue, value}}, :ignore or {:stop, reason}.
-- handle_call(request, from, state) answers GenServer.call: {:reply, reply, state}, {:noreply, state} to answer later with GenServer.reply(from, reply), or {:stop, reason, reply, state}.
-- handle_cast(request, state) takes GenServer.cast, handle_info(message, state) what send and Process.send_after deliver, and handle_continue(value, state) the {:continue, value} of another result; each returns {:noreply, state} or {:stop, reason, state}.
-- terminate(reason, state) runs when the server stops by a result or by GenServer.stop.
+- init(arg) gives the first state: {:ok, state}, {:ok, state, timeout}, :ignore or {:stop, reason}, where a timeout is milliseconds, :infinity, :hibernate or {:continue, value}.
+- handle_call(request, from, state) answers GenServer.call: {:reply, reply, state} (and a timeout after it), {:noreply, state} to answer later with GenServer.reply(from, reply), or {:stop, reason, reply, state}.
+- handle_cast(request, state) takes GenServer.cast, handle_info(message, state) what send and Process.send_after deliver, and handle_continue(value, state) the {:continue, value} of another result; each returns {:noreply, state}, with a timeout after it, or {:stop, reason, state}. A timeout in milliseconds that ends with no message gives handle_info(:timeout, state).
+- terminate(reason, state) runs when the server stops by a result or by GenServer.stop; its reason may be taken as a GenServer.reason or as an atom.
 - Parameters are typed as in any function, and give the server its types: the state is the last parameter of every handle_*, the request the first, and handle_call's from is GenServer.from[reply]. A callback with no result type written gets GenServer's.
-- GenServer.start_link(Module, arg, name: Module) starts the server and links it to the caller; GenServer.start does not link. The result is {:ok, server}, :ignore or {:error, reason}.
+- GenServer.start_link(Module, arg, name: Module) starts the server and links it to the caller; GenServer.start does not link. The result is {:ok, server}, :ignore, or {:error, reason}: init's reason, or {:already_started, server} for a name already taken.
 - call, cast, send, stop and whereis take the server or the module's name. GenServer.call checks the request against handle_call's and returns the reply, waiting 5000 milliseconds unless given a timeout; self() in the module is its own server.
-- server, in the module, is the server's type, and Module.server elsewhere. Reasons are atoms; a stop reason other than :normal or :shutdown takes linked processes with it.
+- server, in the module, is the server's type, and Module.server elsewhere. A reason, GenServer.reason, is an atom, a string or {:shutdown, reason}; one other than :normal or :shutdown takes linked processes with it.
 
 Example: a counter
 
