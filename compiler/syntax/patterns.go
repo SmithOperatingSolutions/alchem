@@ -44,6 +44,10 @@ func (p *parser) typeName() (string, error) {
 		return t.Text, nil
 	}
 	parameterized := map[string]bool{"list": true, "tuple": true, "map": true, "fn": true, "pid": true, "supervisor": true, "server": true, "option": true, "result": true, "stream": true, "set": true, "task": true, "agent": true, "step": true, "registry": true, "generator": true}[t.Text]
+	if t.Text == "server" && p.peek().Kind != lexer.LBracket {
+		// In a module that uses GenServer, server is its server's type.
+		return t.Text, nil
+	}
 	if !parameterized && !(named && p.peek().Kind == lexer.LBracket) {
 		if !ast.ValidType(t.Text) {
 			return "", diagnostic(t.Line, t.Column, "unknown type %q", t.Text)
@@ -72,6 +76,9 @@ func (p *parser) typeName() (string, error) {
 	}
 	if t.Text == "list" && len(parts) != 1 {
 		return "", diagnostic(t.Line, t.Column, "list type requires one element type")
+	}
+	if t.Text == "GenServer.from" && len(parts) != 1 {
+		return "", diagnostic(t.Line, t.Column, "GenServer.from takes the type of the reply: GenServer.from[integer]")
 	}
 	result := t.Text + "[" + strings.Join(parts, ",") + "]"
 	if !ast.ValidType(result) {

@@ -47,11 +47,20 @@ func serve[S, Q, R any](s *Server[Q, R], state S, handle func(*Context, S, Q) st
 			if message.later != nil {
 				message.value = message.later(c)
 			}
-			next := handle(c, state, message.value)
-			state = next.E0
+			cold.answering, cold.deferred = nil, false
 			if message.reply != nil {
-				// The channel holds one reply, so an abandoned call never blocks.
-				message.reply <- next.E1
+				cold.answering = message.reply
+			}
+			next := handle(c, state, message.value)
+			cold.answering = nil
+			state = next.E0
+			if message.reply != nil && !cold.deferred {
+				// The channel holds one reply, so an abandoned call never
+				// blocks, and a reply given twice is given once.
+				select {
+				case message.reply <- next.E1:
+				default:
+				}
 			}
 			// Work a handler continues runs before the next request, and
 			// its replies go nowhere.
@@ -78,6 +87,75 @@ func ServerContinue[Q any](c *Context, value Q, where string) bool {
 		Fail(c, where, "Server.continue is given a request of another type than its server's")
 	}
 	cold.continued = append(cold.continued, value)
+	return true
+}
+
+// ServerFrom returns how the request the server is handling is answered
+// later, from this process or another: given a value, it answers the caller
+// with wrap of it, once. It is GenServer's from; ServerDefer says the
+// handler's own result answers nobody.
+func ServerFrom[A, R any](c *Context, wrap func(*Context, A) R, where string) func(*Context, A) Atom {
+	cold := c.more.Load()
+	if cold == nil || cold.serving == nil {
+		Fail(c, where, "a caller to reply to exists only in a server")
+	}
+	reply, _ := cold.answering.(chan R)
+	return func(c *Context, value A) Atom {
+		if reply != nil {
+			select {
+			case reply <- wrap(c, value):
+			default:
+			}
+		}
+		return "ok"
+	}
+}
+
+// ServerExit ends the server this process runs, once its handler returns,
+// with the given reason: GenServer's {:stop, reason, state}.
+func ServerExit(c *Context, reason Atom, where string) bool {
+	cold := c.more.Load()
+	if cold == nil || cold.serving == nil {
+		Fail(c, where, "only a server stops itself with a reason")
+	}
+	c.rt.mu.Lock()
+	defer c.rt.mu.Unlock()
+	c.cancel(string(reason), nil)
+	return true
+}
+
+// ServerLink links the calling process and a server, as GenServer.start_link
+// does once the server's init has succeeded.
+func ServerLink[Q, R any](c *Context, s *Server[Q, R], where string) bool {
+	Check(c)
+	s.target(c, where)
+	task := s.lifetime()
+	r := c.rt
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if task == c {
+		return false
+	}
+	if task.ended {
+		if c.trap {
+			c.enqueue(Event{0, task.id, task.reason})
+		} else if abnormal(task.reason) {
+			c.cancel("linked: "+task.reason, task.failure)
+		}
+		return false
+	}
+	relate(&c.links, task.id, task)
+	relate(&task.links, c.id, c)
+	return true
+}
+
+// ServerDefer leaves the reply to the request being handled to its from.
+func ServerDefer(c *Context, where string) bool {
+	cold := c.more.Load()
+	if cold == nil || cold.serving == nil {
+		Fail(c, where, "only a server defers a reply")
+	}
+	cold.deferred = true
 	return true
 }
 

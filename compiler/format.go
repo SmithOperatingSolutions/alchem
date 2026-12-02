@@ -83,7 +83,7 @@ func Format(source string) (string, error) {
 	for i, decl := range p.Types {
 		// Types declared with @type one after another stay together.
 		together := i > 0 && attributeType(decl) && attributeType(p.Types[i-1]) && decl.Doc == ""
-		if !together && (i > 0 || len(p.Imports)+len(p.Requires)+len(p.Constants)+len(p.ModuleDoc) > 0) {
+		if !together && (i > 0 || len(p.Imports)+len(p.Requires)+len(p.Uses)+len(p.Doctests)+len(p.GroupTags[""])+len(p.Constants)+len(p.ModuleDoc) > 0) {
 			b.WriteString("\n")
 		}
 		remark(decl.Comments, 1)
@@ -233,6 +233,13 @@ func Format(source string) (string, error) {
 		}
 		remark(f.Comments, len(open)+1+inner)
 		docstring("doc", f.Doc, len(open)+1+inner)
+		// Each @impl above the function, with the comments above it; its
+		// last line is the mark itself.
+		for n := 0; p.Notes[fmt.Sprintf("impl:%d:%d", i, n)] != nil; n++ {
+			lines := p.Notes[fmt.Sprintf("impl:%d:%d", i, n)]
+			remark(lines[:len(lines)-1], len(open)+1+inner)
+			b.WriteString(indent(len(open)+1+inner) + lines[len(lines)-1] + "\n")
+		}
 		remark(p.Notes[fmt.Sprintf("documented:%d", f.Line)], len(open)+1+inner)
 		if f.Test != "" || f.Setup {
 			depth := len(open) + 1
@@ -436,6 +443,10 @@ func formatExpr(e *ast.Expr, n int) string {
 		}
 		if e.Right != nil {
 			return "[" + strings.Join(args, ", ") + " | " + formatExpr(e.Right, n) + "]"
+		}
+		if e.Op == "keywords" {
+			// The options a call ends with, written without brackets.
+			return strings.Join(args, ", ")
 		}
 		// A long list puts each element on a line of its own, as does a list
 		// with comments among its elements, which stay where they were, and

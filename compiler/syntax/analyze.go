@@ -66,7 +66,7 @@ func analyze(p *ast.Program) (result error) {
 		source = p.Source
 		return diagnostic(1, 1, "missing main/0")
 	}
-	c := checker{functions: functions, statements: map[*ast.Expr]bool{}, needs: map[string]map[string]bool{}, reads: map[string]map[string]bool{}, uses: &[]instantiation{}, counter: new(int)}
+	c := checker{functions: functions, statements: map[*ast.Expr]bool{}, needs: map[string]map[string]bool{}, reads: map[string]map[string]bool{}, uses: &[]instantiation{}, counter: new(int), module: p.Module}
 	if where, err := c.protocols(p); err != nil {
 		source = where
 		return err
@@ -312,6 +312,9 @@ type checker struct {
 	// implementations the functions that implement it, one per type.
 	declared        map[string]ast.ProtocolFunction
 	implementations map[string][]*ast.Function
+	// module is the program's module, which __MODULE__ names in a function
+	// that does not record its own.
+	module string
 }
 
 func (c checker) fresh() int { *c.counter++; return *c.counter }
@@ -831,6 +834,11 @@ func (c checker) expr(e *ast.Expr, scope map[string]string, expected ...string) 
 			return fail("indexing requires a list or tuple")
 		}
 	case "call":
+		if rewritten, err := c.genServerCall(e, scope); err != nil {
+			return "", err
+		} else if rewritten {
+			return c.expr(e, scope, expected...)
+		}
 		if (e.Name == "elem" || e.Name == "put_elem") && c.functions[e.Name] == nil && scope[e.Name] == "" {
 			return c.tupleCall(e, scope, want)
 		}
@@ -1114,7 +1122,12 @@ func (c checker) expr(e *ast.Expr, scope map[string]string, expected ...string) 
 	}
 	if want != "" && e.Type != want && !fillsHint(e.Type, want) {
 		if head, _ := ast.Split(want); c.types[head] != nil && c.types[head].Tagged && (e.Type == "atom" || strings.HasPrefix(e.Type, "tuple[atom")) {
-			// :tag and {:tag, ...} become the union only where it is expected.
+			// :tag and {:tag, ...} become the union only where it is
+			// expected; one written where it is expected is not among its
+			// shapes.
+			if tag, rest, ok := atomTagged(e); ok {
+				return fail("expected " + want + ", found " + taggedShape(tag, len(rest)) + ", which is not one of its shapes: " + c.taggedShapes(c.types[head]))
+			}
 			return fail("expected " + want + ", found " + e.Type + "; an atom or tuple is a " + want + " where one is expected, so give its binding that type: name: " + c.types[head].Local + " = ...")
 		}
 		return fail("expected " + want + ", found " + e.Type)

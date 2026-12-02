@@ -172,6 +172,7 @@ func init() {
 	module("Process", "Concurrency", "Lightweight processes with typed mailboxes, links and monitors.")
 	module("Node", "Concurrency", "Connects this program to others so that their processes can exchange messages, which are copied between them.")
 	module("Supervisor", "Concurrency", "Restarts child processes according to a strategy.")
+	module("GenServer", "Concurrency", "Starts and talks to the server of a module that says use GenServer and defines Elixir's callbacks: init, handle_call, handle_cast, handle_info, handle_continue and terminate. See alchem syntax genserver.")
 	module("Server", "Concurrency", "A process owning a state that answers typed requests in order.")
 	module("Task", "Concurrency", "Runs a function in its own process and collects its result.")
 	module("Task.Supervisor", "Concurrency", "Runs tasks as temporary children of a supervisor: a task supervisor is a dynamic_supervisor, so DynamicSupervisor's functions apply to it too.")

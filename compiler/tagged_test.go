@@ -73,7 +73,7 @@ end
 
 func TestTaggedUnionErrors(t *testing.T) {
 	cases := []struct{ declarations, body, want string }{
-		{`@type r :: :a | {:b, integer}`, `x: r = :c`, "expected Main.r, found atom"},
+		{`@type r :: :a | {:b, integer}`, `x: r = :c`, "expected Main.r, found :c, which is not one of its shapes: :a | {:b, integer}"},
 		{`@type r :: :a | {:b, integer}`, `x: r = {:b, "s"}`, "expected integer, found string"},
 		{`@type r :: :a | {:b, integer}`, `x = {:b, 1} y: list[r] = [x]`, "give its binding that type: name: r = ..."},
 		{`@type r :: :a | {:b, integer} def f(x: r): integer do case x do :a -> 1 end end`, `assert(true)`, "non-exhaustive"},

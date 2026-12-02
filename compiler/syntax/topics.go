@@ -317,6 +317,7 @@ func init() {
 			"Any atom fits the type atom, so a case over atoms needs a catch-all. For a fixed set of alternatives the compiler should check, use a sum type, such as @type color :: :red | :green.",
 			"Library functions do not return {:ok, value} tuples: they return option and result, which {:ok, value} and {:error, reason} build and match where one is expected.",
 			"[name: value, other: value] is a keyword list, a list[tuple[atom, T]] whose values share one type. It keeps its order and may repeat a key; the Keyword module reads and changes it.",
+			"A call may end with options written without brackets, as Elixir's do: f(x, name: value) passes the keyword list [name: value].",
 		}, []string{"sum-types", "option-result", "Atom", "Keyword", "maps"},
 		Sample{Title: "atoms and a keyword list", Defs: "def status(code: integer): atom do\n  case code do\n    200 -> :ok\n    404 -> :not_found\n    _ -> :error\n  end\nend",
 			Body: "assert(status(404) == :not_found)\nassert(\"status: #{status(200)}\" == \"status: ok\")\ncounts = %{:red => 1, :blue => 2}\nassert(counts[:blue] == 2)\noptions = [verbose: true, color: false]\nassert(Keyword.get(options, :verbose) == some(true))\nassert(Keyword.put(options, :color, true) == [color: true, verbose: true])\nassert(options == [{:verbose, true}, {:color, false}])"})
@@ -442,12 +443,26 @@ func init() {
 			"pid[T] is a process whose mailbox carries T. Process.spawn(function, capacity) starts one; the function receives its own pid and returns an exit status.",
 			"Process.self(capacity) is the current process; annotate it to fix the message type.",
 			"Process.send(pid, message, timeout_ms) and Process.receive(self, timeout_ms) -> {arrived, message}.",
-			"For state, prefer Server (request/reply), Agent (shared state) or Task (one result) over raw processes.",
+			"For state, prefer a module that uses GenServer (see genserver), Server (request/reply), Agent (shared state) or Task (one result) over raw processes.",
 			"Supervisor restarts failed children; Process.monitor and Process.link observe failures.",
-		}, []string{"Process", "Server", "Task", "Agent", "Supervisor"},
+		}, []string{"genserver", "Process", "Server", "Task", "Agent", "Supervisor"},
 		Sample{Title: "send and receive", Body: "parent: pid[string] = Process.self(8)\nworker: pid[string] = Process.spawn(fn(self: pid[string]): integer do\n  {_, text} = Process.receive(self, 1000)\n  Process.send(parent, String.upcase(text), 1000)\n  0\nend, 8)\nProcess.send(worker, \"hello\", 1000)\nassert(Process.receive(parent, 1000) == {true, \"HELLO\"})"},
 		Sample{Title: "tasks and a server", Defs: "type Request do\n  add(amount: integer)\n  read\nend\n\ndef handle(total: integer, request: Request): tuple[integer, integer] do\n  case request do\n    Request.add(amount) -> {total + amount, total + amount}\n    Request.read -> {total, total}\n  end\nend",
 			Body: "squares = Task.async_stream(1..4, fn n -> n * n end) |> Enum.to_list()\nassert(squares == [1, 4, 9, 16])\ncounter = Server.start(0, &handle)\nassert(Server.call(counter, Request.add(5), 1000) == ok(5))\nassert(Server.call(counter, Request.read, 1000) == ok(5))\nServer.stop(counter)"})
+
+	topic("Concurrency", "genserver", "use GenServer: a module of callbacks that a server process runs, as Elixir writes one.",
+		[]string{
+			"init(arg) gives the first state: {:ok, state}, {:ok, state, {:continue, value}}, :ignore or {:stop, reason}.",
+			"handle_call(request, from, state) answers GenServer.call: {:reply, reply, state}, {:noreply, state} to answer later with GenServer.reply(from, reply), or {:stop, reason, reply, state}.",
+			"handle_cast(request, state) takes GenServer.cast, handle_info(message, state) what send and Process.send_after deliver, and handle_continue(value, state) the {:continue, value} of another result; each returns {:noreply, state} or {:stop, reason, state}.",
+			"terminate(reason, state) runs when the server stops by a result or by GenServer.stop.",
+			"Parameters are typed as in any function, and give the server its types: the state is the last parameter of every handle_*, the request the first, and handle_call's from is GenServer.from[reply]. A callback with no result type written gets GenServer's.",
+			"GenServer.start_link(Module, arg, name: Module) starts the server and links it to the caller; GenServer.start does not link. The result is {:ok, server}, :ignore or {:error, reason}.",
+			"call, cast, send, stop and whereis take the server or the module's name. GenServer.call checks the request against handle_call's and returns the reply, waiting 5000 milliseconds unless given a timeout; self() in the module is its own server.",
+			"server, in the module, is the server's type, and Module.server elsewhere. Reasons are atoms; a stop reason other than :normal or :shutdown takes linked processes with it.",
+		}, []string{"processes", "tagged-unions", "Server", "Supervisor"},
+		Sample{Title: "a counter", Defs: "use GenServer\n\n@type request :: :read | {:add, integer}\n\n@impl true\ndef init(total: integer) do\n  {:ok, total}\nend\n\n@impl true\ndef handle_call(:read: request, _from: GenServer.from[integer], total: integer) do\n  {:reply, total, total}\nend\n\ndef handle_call({:add, n}, _from, total) do\n  {:reply, total + n, total + n}\nend\n\n@impl true\ndef handle_cast(n: integer, total: integer) do\n  {:noreply, total + n}\nend",
+			Body: "{:ok, counter} = GenServer.start_link(__MODULE__, 1)\nassert(GenServer.call(counter, {:add, 2}) == 3)\nGenServer.cast(counter, 10)\nassert(GenServer.call(counter, :read) == 13)\nGenServer.stop(counter)"})
 
 	topic("Testing", "tests", "Test files end in _test.alc and are run by alchem test.",
 		[]string{

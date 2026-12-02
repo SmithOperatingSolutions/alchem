@@ -14,9 +14,12 @@ import (
 )
 
 // unexampled lists the functions whose effect cannot be shown by an example
-// that runs unattended: they read standard input or end the program.
+// that runs unattended: they read standard input or end the program. GenServer's
+// need a module of callbacks, which the genserver syntax topic's example has.
 var unexampled = map[string]bool{
 	"IO.gets": true, "IO.read_line": true, "IO.read_all": true, "IO.stream": true, "System.halt": true,
+	"GenServer.start_link": true, "GenServer.start": true, "GenServer.call": true, "GenServer.cast": true,
+	"GenServer.reply": true, "GenServer.stop": true, "GenServer.whereis": true,
 }
 
 func TestEveryLibraryFunctionIsDocumented(t *testing.T) {

@@ -16,7 +16,7 @@ One section per topic of `alchem syntax`. Every example is compiled and run by t
 
 **Text**: [templates](#templates)
 
-**Concurrency**: [nodes](#nodes), [processes](#processes)
+**Concurrency**: [nodes](#nodes), [processes](#processes), [genserver](#genserver)
 
 **Testing**: [tests](#tests), [properties](#properties), [doctests](#doctests)
 
@@ -949,6 +949,7 @@ See also: alchem syntax case, alchem syntax with, alchem syntax try
 - Any atom fits the type atom, so a case over atoms needs a catch-all. For a fixed set of alternatives the compiler should check, use a sum type, such as @type color :: :red | :green.
 - Library functions do not return {:ok, value} tuples: they return option and result, which {:ok, value} and {:error, reason} build and match where one is expected.
 - [name: value, other: value] is a keyword list, a list[tuple[atom, T]] whose values share one type. It keeps its order and may repeat a key; the Keyword module reads and changes it.
+- A call may end with options written without brackets, as Elixir's do: f(x, name: value) passes the keyword list [name: value].
 
 Example: atoms and a keyword list
 
@@ -1372,7 +1373,7 @@ Lightweight processes with typed mailboxes.
 - pid[T] is a process whose mailbox carries T. Process.spawn(function, capacity) starts one; the function receives its own pid and returns an exit status.
 - Process.self(capacity) is the current process; annotate it to fix the message type.
 - Process.send(pid, message, timeout_ms) and Process.receive(self, timeout_ms) -> {arrived, message}.
-- For state, prefer Server (request/reply), Agent (shared state) or Task (one result) over raw processes.
+- For state, prefer a module that uses GenServer (see genserver), Server (request/reply), Agent (shared state) or Task (one result) over raw processes.
 - Supervisor restarts failed children; Process.monitor and Process.link observe failures.
 
 Example: send and receive
@@ -1415,7 +1416,59 @@ defmodule Example do
 end
 ```
 
-See also: alchem doc Process, alchem doc Server, alchem doc Task, alchem doc Agent, alchem doc Supervisor
+See also: alchem syntax genserver, alchem doc Process, alchem doc Server, alchem doc Task, alchem doc Agent, alchem doc Supervisor
+
+## genserver
+
+use GenServer: a module of callbacks that a server process runs, as Elixir writes one.
+
+- init(arg) gives the first state: {:ok, state}, {:ok, state, {:continue, value}}, :ignore or {:stop, reason}.
+- handle_call(request, from, state) answers GenServer.call: {:reply, reply, state}, {:noreply, state} to answer later with GenServer.reply(from, reply), or {:stop, reason, reply, state}.
+- handle_cast(request, state) takes GenServer.cast, handle_info(message, state) what send and Process.send_after deliver, and handle_continue(value, state) the {:continue, value} of another result; each returns {:noreply, state} or {:stop, reason, state}.
+- terminate(reason, state) runs when the server stops by a result or by GenServer.stop.
+- Parameters are typed as in any function, and give the server its types: the state is the last parameter of every handle_*, the request the first, and handle_call's from is GenServer.from[reply]. A callback with no result type written gets GenServer's.
+- GenServer.start_link(Module, arg, name: Module) starts the server and links it to the caller; GenServer.start does not link. The result is {:ok, server}, :ignore or {:error, reason}.
+- call, cast, send, stop and whereis take the server or the module's name. GenServer.call checks the request against handle_call's and returns the reply, waiting 5000 milliseconds unless given a timeout; self() in the module is its own server.
+- server, in the module, is the server's type, and Module.server elsewhere. Reasons are atoms; a stop reason other than :normal or :shutdown takes linked processes with it.
+
+Example: a counter
+
+```elixir
+defmodule Example do
+  use GenServer
+
+  @type request :: :read | {:add, integer}
+
+  @impl true
+  def init(total: integer) do
+    {:ok, total}
+  end
+
+  @impl true
+  def handle_call(:read: request, _from: GenServer.from[integer], total: integer) do
+    {:reply, total, total}
+  end
+
+  def handle_call({:add, n}, _from, total) do
+    {:reply, total + n, total + n}
+  end
+
+  @impl true
+  def handle_cast(n: integer, total: integer) do
+    {:noreply, total + n}
+  end
+
+  def main() do
+    {:ok, counter} = GenServer.start_link(__MODULE__, 1)
+    assert(GenServer.call(counter, {:add, 2}) == 3)
+    GenServer.cast(counter, 10)
+    assert(GenServer.call(counter, :read) == 13)
+    GenServer.stop(counter)
+  end
+end
+```
+
+See also: alchem syntax processes, alchem syntax tagged-unions, alchem doc Server, alchem doc Supervisor
 
 ## tests
 

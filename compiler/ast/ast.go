@@ -49,6 +49,10 @@ type Program struct {
 	// them: an import, a use, a field, a describe block and so on, each
 	// under a key naming the part.
 	Notes map[string][]string
+	// Aliases holds the types the module names with @type name :: type,
+	// by their qualified names, for the modules that import it. They are
+	// expanded where the module itself writes them.
+	Aliases map[string]string `json:"-"`
 }
 
 // Constant is a module constant, @name value: every @name in the module

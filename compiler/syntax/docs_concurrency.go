@@ -99,6 +99,21 @@ func init() {
 	doc("Supervisor.await", "Waits up to the given milliseconds for the supervisor to end, returning whether it did and why.",
 		group, "alx> Supervisor.stop(group, 1000)", "true", "alx> {ended, _} = Supervisor.await(group, 1000)", "alx> ended", "true")
 
+	legacy("GenServer.start_link", "GenServer.start_link(Module, a) -> GenServer.on_start[Module.server]", "GenServer.start_link(Module, a, name: Module) -> GenServer.on_start[Module.server]")
+	legacy("GenServer.start", "GenServer.start(Module, a) -> GenServer.on_start[Module.server]", "GenServer.start(Module, a, name: Module) -> GenServer.on_start[Module.server]")
+	legacy("GenServer.call", "GenServer.call(Module.server, q) -> r", "GenServer.call(Module.server, q, integer) -> r")
+	legacy("GenServer.cast", "GenServer.cast(Module.server, c) -> atom")
+	legacy("GenServer.reply", "GenServer.reply(GenServer.from[r], r) -> atom")
+	legacy("GenServer.stop", "GenServer.stop(Module.server) -> atom", "GenServer.stop(Module.server, atom, integer) -> atom")
+	legacy("GenServer.whereis", "GenServer.whereis(Module) -> option[Module.server]")
+	doc("GenServer.start_link", "Starts the server of a module that uses GenServer, runs its init with the argument and links it to the caller: {:ok, server}, :ignore, or {:error, reason} for init's {:stop, reason} or a name already taken (:already_started). name: Module or name: :atom registers it.")
+	doc("GenServer.start", "Like GenServer.start_link, without the link.")
+	doc("GenServer.call", "Sends a request to handle_call and returns its reply, waiting up to 5000 milliseconds or the timeout given (:infinity waits for ever); the caller fails when no reply comes. The server may be given by its module's name.")
+	doc("GenServer.cast", "Sends a request to handle_cast without waiting; :ok.")
+	doc("GenServer.reply", "Answers the caller a handle_call received as from, from the server or another process; the call returns the value.")
+	doc("GenServer.stop", "Stops the server with the reason, :normal unless given, after its terminate has run, waiting up to the timeout (:infinity unless given).")
+	doc("GenServer.whereis", "The server registered under the module's name, if one is running.")
+
 	legacy("Server.start", "Server.start(s, fn[s,q,tuple[s,r]]) -> server[q,r]")
 	legacy("Server.start_supervised", "Server.start_supervised(s, fn[s,q,tuple[s,r]], integer, integer) -> server[q,r]")
 	legacy("Server.restarts", "Server.restarts(server[q,r]) -> integer")

@@ -207,6 +207,11 @@ func parse(source string, check bool, raw ...bool) (ast.Program, error) {
 	}
 	var docs, docstrings []pending
 	afterDoc := false
+	// impl holds the @impl marks written above the next function, implAt
+	// where the first of them is, and implNotes the comments above each.
+	var impl []string
+	var implAt lexer.Token
+	var implNotes [][]string
 	for {
 		keyword := p.peek()
 		// The comments above a declaration document the first thing it adds.
@@ -310,6 +315,28 @@ func parse(source string, check bool, raw ...bool) (ast.Program, error) {
 				}
 				continue
 			}
+			if name := p.tokens[p.pos+1]; name.Text == "impl" && p.tokens[p.pos+2].Kind == lexer.Ident && p.tokens[p.pos+2].Line == name.Line {
+				// @impl true marks a callback, as Elixir writes it; the
+				// compiler checks callbacks by their types, and alchem fmt
+				// keeps the mark above the function.
+				if len(impl) == 0 {
+					implAt = keyword
+				}
+				// The comments above it stay above it, and those below it
+				// stay between it and the function, as after a @doc.
+				above := doc
+				if len(doc) > 0 {
+					docs = docs[:len(docs)-1]
+				} else if key := fmt.Sprintf("documented:%d", keyword.Line); p.noted[key] != nil {
+					above = p.noted[key]
+					delete(p.noted, key)
+				}
+				p.pos += 3
+				impl = append(impl, p.tokens[p.pos-1].Text)
+				implNotes = append(implNotes, above)
+				afterDoc = true
+				continue
+			}
 			if name := p.tokens[p.pos+1]; typeAttributes[name.Text] && p.tokens[p.pos+2].Kind == lexer.Ident {
 				decl, err := p.typeAttribute()
 				if err != nil {
@@ -408,7 +435,18 @@ func parse(source string, check bool, raw ...bool) (ast.Program, error) {
 		if err != nil {
 			return ast.Program{}, err
 		}
+		if len(impl) > 0 {
+			// Kept by the function's place among the module's, which
+			// formatting does not change.
+			for i, value := range impl {
+				p.noteAs(fmt.Sprintf("impl:%d:%d", len(result.Functions), i), append(append([]string{}, implNotes[i]...), "@impl "+value))
+			}
+			impl, implNotes = nil, nil
+		}
 		result.Functions = append(result.Functions, f)
+	}
+	if len(impl) > 0 {
+		return ast.Program{}, diagnostic(implAt.Line, implAt.Column, "@impl %s is not followed by a function", impl[0])
 	}
 	for i, entry := range docs {
 		limitTypes, limitFunctions := len(result.Types), len(result.Functions)
@@ -935,6 +973,14 @@ func (p *parser) primary() (*ast.Expr, error) {
 			args := []*ast.Expr{}
 			if p.peek().Kind != lexer.RParen {
 				for {
+					if p.keywordNext() {
+						keywords, err := p.trailingKeywords()
+						if err != nil {
+							return nil, err
+						}
+						args = append(args, keywords)
+						break
+					}
 					arg, err := p.expr(0)
 					if err != nil {
 						return nil, err
@@ -1334,6 +1380,14 @@ func (p *parser) atom() (*ast.Expr, error) {
 			e.Kind = "call"
 			if p.peek().Kind != lexer.RParen {
 				for {
+					if p.keywordNext() {
+						keywords, err := p.trailingKeywords()
+						if err != nil {
+							return nil, err
+						}
+						e.Args = append(e.Args, keywords)
+						break
+					}
 					arg, err := p.expr(0)
 					if err != nil {
 						return nil, err
@@ -1353,6 +1407,36 @@ func (p *parser) atom() (*ast.Expr, error) {
 		return nil, fmt.Errorf("%d:%d: expected expression, found %q", t.Line, t.Column, t.Text)
 	}
 	return e, nil
+}
+
+// keywordNext reports an argument written name: value.
+func (p *parser) keywordNext() bool {
+	return p.peek().Kind == lexer.Ident && p.tokens[p.pos+1].Kind == lexer.Colon
+}
+
+// trailingKeywords reads the arguments f(x, name: value, ...) ends with, as
+// Elixir writes them: one keyword list, the last argument, kept apart from a
+// list written [name: value] by its Op so that alchem fmt writes it as it was.
+func (p *parser) trailingKeywords() (*ast.Expr, error) {
+	first := p.peek()
+	list := &ast.Expr{Kind: "list", Op: "keywords", Line: first.Line, Column: first.Column}
+	for {
+		key := p.peek()
+		if !p.keywordNext() {
+			return nil, diagnostic(key.Line, key.Column, "arguments written name: value come after the others")
+		}
+		p.pos += 2
+		value, err := p.expr(0)
+		if err != nil {
+			return nil, err
+		}
+		name := &ast.Expr{Kind: "literal", Value: ast.Literal{Kind: "atom", Text: key.Text}, Line: key.Line, Column: key.Column}
+		list.Args = append(list.Args, &ast.Expr{Kind: "tuple", Op: "keyword", Args: []*ast.Expr{name, value}, Line: key.Line, Column: key.Column})
+		if p.peek().Kind != lexer.Comma {
+			return list, nil
+		}
+		p.pos++
+	}
 }
 
 // memberName accepts the names of variants and fields, which are always
@@ -2663,6 +2747,10 @@ func (p *parser) implementation(index int) ([]ast.Function, error) {
 
 // lower rewrites a parsed module into the forms analysis works on.
 func lower(p *ast.Program) error {
+	expandFrom(p)
+	if err := genServer(p); err != nil {
+		return err
+	}
 	if err := separateArities(p); err != nil {
 		return err
 	}

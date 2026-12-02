@@ -14,7 +14,7 @@ Every library function with its signatures, a description and examples; `alchem 
 
 **Files and system**: [File](#file), [Path](#path), [IO](#io), [System](#system), [OptionParser](#optionparser), [Logger](#logger), [Port](#port), [DiskStore](#diskstore)
 
-**Concurrency**: [Process](#process), [Node](#node), [Supervisor](#supervisor), [Server](#server), [Task](#task), [Task.Supervisor](#task.supervisor), [Agent](#agent), [Registry](#registry), [DynamicSupervisor](#dynamicsupervisor)
+**Concurrency**: [Process](#process), [Node](#node), [Supervisor](#supervisor), [GenServer](#genserver), [Server](#server), [Task](#task), [Task.Supervisor](#task.supervisor), [Agent](#agent), [Registry](#registry), [DynamicSupervisor](#dynamicsupervisor)
 
 **Testing**: [Testing](#testing), [Gen](#gen)
 
@@ -10640,6 +10640,70 @@ alx> group = Supervisor.start("one_for_one", 3, 1000, [{"worker", "permanent", f
 alx> Supervisor.stop(group, 1000)
 true
 ```
+
+## GenServer
+
+Starts and talks to the server of a module that says use GenServer and defines Elixir's callbacks: init, handle_call, handle_cast, handle_info, handle_continue and terminate. See alchem syntax genserver.
+
+### GenServer.call
+
+```
+GenServer.call(Module.server, q) -> r
+GenServer.call(Module.server, q, integer) -> r
+```
+
+Sends a request to handle_call and returns its reply, waiting up to 5000 milliseconds or the timeout given (:infinity waits for ever); the caller fails when no reply comes. The server may be given by its module's name.
+
+### GenServer.cast
+
+```
+GenServer.cast(Module.server, c) -> atom
+```
+
+Sends a request to handle_cast without waiting; :ok.
+
+### GenServer.reply
+
+```
+GenServer.reply(GenServer.from[r], r) -> atom
+```
+
+Answers the caller a handle_call received as from, from the server or another process; the call returns the value.
+
+### GenServer.start
+
+```
+GenServer.start(Module, a) -> GenServer.on_start[Module.server]
+GenServer.start(Module, a, name: Module) -> GenServer.on_start[Module.server]
+```
+
+Like GenServer.start_link, without the link.
+
+### GenServer.start_link
+
+```
+GenServer.start_link(Module, a) -> GenServer.on_start[Module.server]
+GenServer.start_link(Module, a, name: Module) -> GenServer.on_start[Module.server]
+```
+
+Starts the server of a module that uses GenServer, runs its init with the argument and links it to the caller: {:ok, server}, :ignore, or {:error, reason} for init's {:stop, reason} or a name already taken (:already_started). name: Module or name: :atom registers it.
+
+### GenServer.stop
+
+```
+GenServer.stop(Module.server) -> atom
+GenServer.stop(Module.server, atom, integer) -> atom
+```
+
+Stops the server with the reason, :normal unless given, after its terminate has run, waiting up to the timeout (:infinity unless given).
+
+### GenServer.whereis
+
+```
+GenServer.whereis(Module) -> option[Module.server]
+```
+
+The server registered under the module's name, if one is running.
 
 ## Server
 
