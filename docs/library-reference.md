@@ -11189,6 +11189,14 @@ alx> Task.shutdown(slow)
 true
 ```
 
+### Task.child_spec
+
+```
+Task.child_spec(fn[a]) -> Supervisor.child_spec
+```
+
+The child a supervisor's children write {Task, fun}: a temporary child that runs the function, linked to the supervisor, and is removed once it ends.
+
 ## Task.Supervisor
 
 Runs tasks as temporary children of a supervisor: a task supervisor is a dynamic_supervisor, so DynamicSupervisor's functions apply to it too.
@@ -11314,6 +11322,14 @@ alx> Agent.get(counter, fn n -> n end)
 alx> Agent.stop(counter)
 true
 ```
+
+### Agent.child_spec
+
+```
+Agent.child_spec(fn[s]) -> Supervisor.child_spec
+```
+
+The child a supervisor's children write {Agent, fun}: an agent whose state the function gives, started with Agent.start_link and started again if it fails.
 
 ### Agent.get
 
