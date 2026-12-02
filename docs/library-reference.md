@@ -2200,6 +2200,24 @@ alx> Stream.zip_with(1..3, Stream.cycle([10]), &(&1 + &2)) |> Enum.to_list()
 
 Operations specific to lists, such as positional updates.
 
+### List.ascii_printable?
+
+```
+List.ascii_printable?(list[integer]) -> boolean
+List.ascii_printable?(list[integer], integer) -> boolean
+```
+
+Reports whether every element is a printable ASCII code, a space or one of the escapes (\n, \r, \t, \v, \b, \f, \e, \a); with a limit, among the first that many only.
+
+```elixir
+alx> List.ascii_printable?([97, 98, 99])
+true
+alx> List.ascii_printable?([97, 0])
+false
+alx> List.ascii_printable?([97, 0], 1)
+true
+```
+
 ### List.contains
 
 ```
@@ -2395,6 +2413,21 @@ alx> List.keyfind([{"a", 1}, {"b", 2}], "b")
 some({"b", 2})
 alx> List.keyfind([{"a", 1}], "z")
 none
+```
+
+### List.keyfind!
+
+```
+List.keyfind!(list[tuple[k,v]], k) -> tuple[k,v]
+```
+
+The first pair whose key is the one given; fails when there is none.
+
+Requires: k supports equality.
+
+```elixir
+alx> List.keyfind!([{:a, 1}, {:b, 2}], :b)
+{:b, 2}
 ```
 
 ### List.keymember?
@@ -2605,6 +2638,74 @@ Takes the first count elements, sharing storage with the original.
 ```elixir
 alx> List.take([1, 2, 3], 2)
 [1, 2]
+```
+
+### List.to_atom
+
+```
+List.to_atom(list[integer]) -> atom
+```
+
+The atom of a list of code points.
+
+```elixir
+alx> List.to_atom([120])
+:x
+```
+
+### List.to_charlist
+
+```
+List.to_charlist(list[integer]) -> list[integer]
+```
+
+A list of code points, as it is.
+
+```elixir
+alx> List.to_charlist([97, 98])
+[97, 98]
+```
+
+### List.to_float
+
+```
+List.to_float(list[integer]) -> float
+```
+
+The float a list of code points writes; fails on one that writes none.
+
+```elixir
+alx> List.to_float([49, 46, 53])
+1.5
+```
+
+### List.to_integer
+
+```
+List.to_integer(list[integer]) -> integer
+List.to_integer(list[integer], integer) -> integer
+```
+
+The integer a list of code points writes, in base 10 or the base given; fails on one that writes none.
+
+```elixir
+alx> List.to_integer([52, 50])
+42
+alx> List.to_integer([102, 102], 16)
+255
+```
+
+### List.to_string
+
+```
+List.to_string(list[integer]) -> string
+```
+
+The string of a list of code points.
+
+```elixir
+alx> List.to_string([104, 233])
+"hé"
 ```
 
 ### List.update_at
@@ -3875,6 +3976,36 @@ alx> String.at("abc", 9)
 none
 ```
 
+### String.bag_distance
+
+```
+String.bag_distance(string, string) -> float
+```
+
+How alike two strings' graphemes are, ignoring their order: one less the larger count either has beyond the other's, over the longer length; 0.0 when either is empty.
+
+```elixir
+alx> String.bag_distance("abc", "acb")
+1.0
+alx> String.bag_distance("abcd", "ab")
+0.5
+```
+
+### String.byte_slice
+
+```
+String.byte_slice(string, integer, integer) -> string
+```
+
+At most a count of bytes from a byte position (from the end when negative), without cutting a character: a start inside one moves on to the next, and one the count cuts is left out.
+
+```elixir
+alx> String.byte_slice("héllo", 1, 3)
+"él"
+alx> String.byte_slice("héllo", 0, 2)
+"h"
+```
+
 ### String.capitalize
 
 ```
@@ -3887,6 +4018,19 @@ Upper-cases the first character and lower-cases the rest.
 ```elixir
 alx> String.capitalize("hELLO")
 "Hello"
+```
+
+### String.chunk
+
+```
+String.chunk(string, atom) -> list[string]
+```
+
+Splits a string into runs of valid UTF-8 and of bytes that are not (:valid), or of printable characters and of others (:printable).
+
+```elixir
+alx> String.chunk("ab\x01c", :printable)
+["ab", <<1>>, "c"]
 ```
 
 ### String.codepoints
@@ -4000,6 +4144,19 @@ alx> String.ends_with?("main.alc", ".alc")
 true
 alx> String.ends_with?("main.alc", [".ex", ".exs"])
 false
+```
+
+### String.equivalent?
+
+```
+String.equivalent?(string, string) -> boolean
+```
+
+Reports whether two strings are the same text once decomposed (canonical equivalence): an accented letter written whole, or as a letter and its accent.
+
+```elixir
+alx> String.equivalent?("é", "e\u0301")
+true
 ```
 
 ### String.first
@@ -4134,6 +4291,19 @@ alx> String.next_grapheme("e\u0301x")
 some({"é", "x"})
 ```
 
+### String.next_grapheme_size
+
+```
+String.next_grapheme_size(string) -> option[tuple[integer,string]]
+```
+
+The bytes of the first grapheme and the rest of the string, or none for an empty one.
+
+```elixir
+alx> String.next_grapheme_size("éx")
+some({2, "x"})
+```
+
 ### String.normalize
 
 ```
@@ -4207,6 +4377,22 @@ alx> String.replace("a-b-c", "-", "+")
 "a+b+c"
 alx> String.replace("a1b22c", ~r/\d+/, "#")
 "a#b#c"
+```
+
+### String.replace_invalid
+
+```
+String.replace_invalid(string) -> string
+String.replace_invalid(string, string) -> string
+```
+
+Replaces each sequence that is not UTF-8 with the replacement character, or the text given: a truncated character is one sequence.
+
+```elixir
+alx> String.replace_invalid("a\xE6\x97b")
+"a�b"
+alx> String.replace_invalid("a\xFF", "?")
+"a?"
 ```
 
 ### String.replace_leading
@@ -4387,6 +4573,19 @@ The atom with the given name.
 ```elixir
 alx> String.to_atom("ok") == :ok
 true
+```
+
+### String.to_charlist
+
+```
+String.to_charlist(string) -> list[integer]
+```
+
+The code points of a string, as a list of integers.
+
+```elixir
+alx> String.to_charlist("hé")
+[104, 233]
 ```
 
 ### String.to_float

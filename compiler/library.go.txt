@@ -2782,6 +2782,234 @@ func graphemeCount(s string) int64 {
 
 func strGraphemes(s string) L[string] { return mk(graphemes(s)) }
 
+// The rest of Elixir's String.
+
+// bag_distance: one less the larger count of graphemes either string has
+// beyond the other's, over the longer length, as Elixir's; 0.0 when either
+// is empty.
+func strBagDistance(a, b string) float64 {
+	if a == "" || b == "" {
+		return 0.0
+	}
+	left, right := graphemes(a), graphemes(b)
+	bag := func(items []string) map[string]int {
+		counts := map[string]int{}
+		for _, g := range items {
+			counts[g]++
+		}
+		return counts
+	}
+	beyond := func(x, y map[string]int) int {
+		n := 0
+		for g, c := range x {
+			if c > y[g] {
+				n += c - y[g]
+			}
+		}
+		return n
+	}
+	one, other := bag(left), bag(right)
+	return 1 - float64(max(beyond(one, other), beyond(other, one)))/float64(max(len(left), len(right)))
+}
+
+// byte_slice: at most size bytes from start (from the end when negative),
+// as Elixir's: a start inside a character moves on to the next, and a
+// character the size cuts is left out.
+func strByteSlice(s string, start, size int64) string {
+	total := int64(len(s))
+	if start < 0 {
+		start = max(total+start, 0)
+	}
+	if size <= 0 || start >= total {
+		return ""
+	}
+	for start < total && s[start]&0xC0 == 0x80 {
+		start++
+	}
+	end := min(start+size, total)
+	if start >= end {
+		return ""
+	}
+	part := s[start:end]
+	for back := len(part) - 1; back >= 0 && back >= len(part)-4; back-- {
+		c := part[back]
+		if c&0xC0 == 0x80 {
+			continue
+		}
+		need := 1
+		switch {
+		case c >= 0xF0 && c <= 0xF7:
+			need = 4
+		case c >= 0xE0:
+			need = 3
+		case c >= 0xC0:
+			need = 2
+		}
+		if c >= 0xC0 && c <= 0xF7 && len(part)-back < need {
+			part = part[:back]
+		}
+		break
+	}
+	return part
+}
+
+// chunk: runs of valid UTF-8 and of the bytes that are not (:valid), or of
+// printable characters and of the others (:printable).
+func strChunk(ctx *actor.Context, s string, trait actor.Atom, where string) L[string] {
+	if trait != "valid" && trait != "printable" {
+		failAt(ctx, where, "String.chunk takes :valid or :printable, not :"+string(trait))
+	}
+	var out []string
+	var run strings.Builder
+	runKind := -1
+	flush := func() {
+		if run.Len() > 0 {
+			out = append(out, run.String())
+			run.Reset()
+		}
+	}
+	for i := 0; i < len(s); {
+		r, n := utf8.DecodeRuneInString(s[i:])
+		kind := 1
+		if r == utf8.RuneError && n == 1 {
+			kind = 0
+		} else if trait == "printable" && !strPrintable(s[i:i+n]) {
+			kind = 0
+		}
+		if kind != runKind {
+			flush()
+			runKind = kind
+		}
+		run.WriteString(s[i : i+n])
+		i += n
+	}
+	flush()
+	return mk(out)
+}
+
+// equivalent? holds for strings whose canonical decompositions are the same.
+func strEquivalent(ctx *actor.Context, a, b string, where string) bool {
+	return strNormalize(ctx, a, "nfd", where) == strNormalize(ctx, b, "nfd", where)
+}
+
+// next_grapheme_size: the bytes of the first grapheme and the rest.
+func strNextGraphemeSize(s string) Toption[pair[int64, string]] {
+	all := graphemes(s)
+	if len(all) == 0 {
+		return noneOf[pair[int64, string]]()
+	}
+	return someOf(pair[int64, string]{int64(len(all[0])), s[len(all[0]):]})
+}
+
+// replace_invalid: each maximal subpart of a sequence that is not UTF-8
+// becomes the replacement, as Elixir's (and Unicode's) rule has it: a
+// lead byte with the continuation bytes that could still begin a
+// character after it is one, any other byte that is not UTF-8 is one.
+func strReplaceInvalid(s string) string { return strReplaceInvalidWith(s, "\uFFFD") }
+func strReplaceInvalidWith(s, with string) string {
+	var out strings.Builder
+	for i := 0; i < len(s); {
+		r, n := utf8.DecodeRuneInString(s[i:])
+		if r != utf8.RuneError || n != 1 {
+			out.WriteString(s[i : i+n])
+			i += n
+			continue
+		}
+		out.WriteString(with)
+		i += strInvalidSubpart(s[i:])
+	}
+	return out.String()
+}
+
+// strInvalidSubpart: how many bytes the maximal subpart at the start of s
+// takes, s not starting with a whole character.
+func strInvalidSubpart(s string) int {
+	c := s[0]
+	need, low, high := 0, byte(0x80), byte(0xBF)
+	switch {
+	case c >= 0xC2 && c <= 0xDF:
+		need = 2
+	case c == 0xE0:
+		need, low = 3, 0xA0
+	case c == 0xED:
+		need, high = 3, 0x9F
+	case c >= 0xE1 && c <= 0xEF:
+		need = 3
+	case c == 0xF0:
+		need, low = 4, 0x90
+	case c == 0xF4:
+		need, high = 4, 0x8F
+	case c >= 0xF1 && c <= 0xF3:
+		need = 4
+	default:
+		return 1
+	}
+	n := 1
+	for n < need && n < len(s) {
+		b := s[n]
+		if n == 1 && (b < low || b > high) || n > 1 && (b < 0x80 || b > 0xBF) {
+			break
+		}
+		n++
+	}
+	return n
+}
+
+// to_charlist: the code points of a string, as integers.
+func strToCharlist(s string) L[int64] {
+	var out []int64
+	for _, r := range s {
+		out = append(out, int64(r))
+	}
+	return mk(out)
+}
+
+// The rest of Elixir's List, for lists of code points.
+
+func listAsciiPrintable(l L[int64]) bool { return listAsciiPrintableUpTo(l, -1) }
+
+// ascii_printable? looks at the first limit elements only (all when below
+// zero), as Elixir's.
+func listAsciiPrintableUpTo(l L[int64], limit int64) bool {
+	for i, c := range fwd(l) {
+		if limit >= 0 && int64(i) >= limit {
+			return true
+		}
+		if !(c >= 32 && c <= 126 || c == '\n' || c == '\r' || c == '\t' || c == '\v' || c == '\b' || c == '\f' || c == 27 || c == 7) {
+			return false
+		}
+	}
+	return true
+}
+
+func listCharlistString(l L[int64]) string {
+	var out strings.Builder
+	for _, c := range fwd(l) {
+		out.WriteRune(rune(c))
+	}
+	return out.String()
+}
+func listToCharlist(l L[int64]) L[int64] { return l }
+func listToAtom(l L[int64]) actor.Atom  { return actor.Atom(listCharlistString(l)) }
+func listToInteger(ctx *actor.Context, l L[int64], where string) int64 {
+	return strToInteger(ctx, listCharlistString(l), where)
+}
+func listToIntegerBase(ctx *actor.Context, l L[int64], base int64, where string) int64 {
+	return strToIntegerBase(ctx, listCharlistString(l), base, where)
+}
+func listToFloat(ctx *actor.Context, l L[int64], where string) float64 {
+	return strToFloat(ctx, listCharlistString(l), where)
+}
+
+// keyfind! is keyfind for a key that must be there.
+func listKeyFindBang[K, V any](ctx *actor.Context, l L[pair[K, V]], key K, eq func(K, K) bool, where string) pair[K, V] {
+	found, ok := listKeyFind(l, key, eq).(Toption_c1[pair[K, V]])
+	if !ok {
+		failAt(ctx, where, "key not found")
+	}
+	return found.F0
+}
+
 // strNextGrapheme splits off the first grapheme cluster.
 func strNextGrapheme(s string) Toption[pair[string, string]] {
 	if s == "" {

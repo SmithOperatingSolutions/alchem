@@ -112,6 +112,34 @@ func init() {
 	doc("JSON.encode", "Writes any value as JSON: ok(text), or error(reason) for a value with no JSON form, such as an infinite float. Structs become objects by field name, maps objects with their keys as text, lists, sets and tuples arrays, atoms strings, none null and some(x) x; a variant without fields becomes its name and one with fields {\"name\": [fields]}. JSON.encode! takes the same values, and [pretty: true] indents the result.",
 		"alx> JSON.encode(%{\"a\" => [1, 2]})", "ok(\"{\\\"a\\\":[1,2]}\")", "alx> JSON.encode!({:ok, some(1.5)})", "\"[\\\"ok\\\",1.5]\"")
 
+	doc("String.bag_distance", "How alike two strings' graphemes are, ignoring their order: one less the larger count either has beyond the other's, over the longer length; 0.0 when either is empty.",
+		"alx> String.bag_distance(\"abc\", \"acb\")", "1.0", "alx> String.bag_distance(\"abcd\", \"ab\")", "0.5")
+	doc("String.byte_slice", "At most a count of bytes from a byte position (from the end when negative), without cutting a character: a start inside one moves on to the next, and one the count cuts is left out.",
+		"alx> String.byte_slice(\"héllo\", 1, 3)", "\"él\"", "alx> String.byte_slice(\"héllo\", 0, 2)", "\"h\"")
+	doc("String.chunk", "Splits a string into runs of valid UTF-8 and of bytes that are not (:valid), or of printable characters and of others (:printable).",
+		"alx> String.chunk(\"ab\\x01c\", :printable)", "[\"ab\", <<1>>, \"c\"]")
+	doc("String.equivalent?", "Reports whether two strings are the same text once decomposed (canonical equivalence): an accented letter written whole, or as a letter and its accent.",
+		"alx> String.equivalent?(\"é\", \"e\\u0301\")", "true")
+	doc("String.next_grapheme_size", "The bytes of the first grapheme and the rest of the string, or none for an empty one.",
+		"alx> String.next_grapheme_size(\"éx\")", "some({2, \"x\"})")
+	doc("String.replace_invalid", "Replaces each sequence that is not UTF-8 with the replacement character, or the text given: a truncated character is one sequence.",
+		"alx> String.replace_invalid(\"a\\xE6\\x97b\")", "\"a�b\"", "alx> String.replace_invalid(\"a\\xFF\", \"?\")", "\"a?\"")
+	doc("String.to_charlist", "The code points of a string, as a list of integers.",
+		"alx> String.to_charlist(\"hé\")", "[104, 233]")
+	doc("List.ascii_printable?", "Reports whether every element is a printable ASCII code, a space or one of the escapes (\\n, \\r, \\t, \\v, \\b, \\f, \\e, \\a); with a limit, among the first that many only.",
+		"alx> List.ascii_printable?([97, 98, 99])", "true", "alx> List.ascii_printable?([97, 0])", "false", "alx> List.ascii_printable?([97, 0], 1)", "true")
+	doc("List.to_string", "The string of a list of code points.",
+		"alx> List.to_string([104, 233])", "\"hé\"")
+	doc("List.to_charlist", "A list of code points, as it is.",
+		"alx> List.to_charlist([97, 98])", "[97, 98]")
+	doc("List.to_atom", "The atom of a list of code points.",
+		"alx> List.to_atom([120])", ":x")
+	doc("List.to_integer", "The integer a list of code points writes, in base 10 or the base given; fails on one that writes none.",
+		"alx> List.to_integer([52, 50])", "42", "alx> List.to_integer([102, 102], 16)", "255")
+	doc("List.to_float", "The float a list of code points writes; fails on one that writes none.",
+		"alx> List.to_float([49, 46, 53])", "1.5")
+	doc("List.keyfind!", "The first pair whose key is the one given; fails when there is none.",
+		"alx> List.keyfind!([{:a, 1}, {:b, 2}], :b)", "{:b, 2}")
 	doc("Keyword.get_lazy", "The value of a key, or what the function gives when it is missing; the function runs only then.",
 		"alx> Keyword.get_lazy([a: 1], :b, fn -> 2 end)", "2")
 	doc("Keyword.pop_lazy", "Removes a key and returns its value, or what the function gives when it is missing, with the rest of the list.",
