@@ -3,6 +3,7 @@ defmodule AlchemTagged do
   import "alchem-json.alc"
   import "alchem-parse.alc"
   import "alchem-types.alc"
+  import "alchem-genserver.alc"
 
   # A union of atoms and tagged tuples declared with @type, and the atoms
   # and tuples the checker made its values (AlchemTyping, Note.tagged), are
@@ -37,6 +38,9 @@ defmodule AlchemTagged do
     module: string
     tagged: list[string]
     aliases: list[tuple[string, string]]
+    # Every other type the module declares, which another module names
+    # Module.name.
+    locals: list[string] = []
   end
 
   # One change to a text: the bytes from start to stop become text.
@@ -51,7 +55,7 @@ defmodule AlchemTagged do
   # the line and column, the constructor and how many values follow the
   # tag. A program with neither is given as it is.
   def rewritten(files: list[tuple[string, string]], made: list[tuple[string, integer, integer, string, integer]]): list[tuple[string, string]] do
-    declaring = Enum.any?(files, fn {_, text} -> String.contains?(text, "@type") or String.contains?(text, "@opaque") end)
+    declaring = Enum.any?(files, fn {_, text} -> String.contains?(text, "@type") or String.contains?(text, "@opaque") or served?(text) end)
     spelled = Enum.filter(files, fn {_, text} -> elixir_spelled?(text) end) != []
     if made == [] and not declaring and not spelled do files else
       parsed = Enum.map(files, fn {path, text} ->
@@ -62,12 +66,12 @@ defmodule AlchemTagged do
           end
         else {path, text, none, []} end
       end)
-      tables = Enum.flat_map(parsed, fn {_, _, tree, _} ->
+      tables = [library_declared() | Enum.flat_map(parsed, fn {_, _, tree, _} ->
         case tree do
           some(t) -> [declared(t)]
           none -> []
         end
-      end)
+      end)]
       Enum.map(parsed, fn {path, text, tree, spans} ->
         here = Enum.filter(made, fn {source, _, _, _, _} -> same_path?(source, path) end)
         {path, file_rewritten(text, tree, spans, tables, here)}
@@ -86,7 +90,27 @@ defmodule AlchemTagged do
     types = AlchemJson.items_of(AlchemJson.get(tree, "Types"))
     tagged = Enum.map(Enum.filter(types, fn d -> AlchemJson.truth_of(AlchemJson.get(d, "Tagged")) end), fn d -> text(d, "Local") end)
     aliases = Enum.map(Enum.filter(types, fn d -> text(d, "Kind") == "alias" end), fn d -> {text(d, "Local"), text(d, "Alias")} end)
-    %Declared{module: text(tree, "Module"), tagged: tagged, aliases: aliases}
+    locals = Enum.map(Enum.filter(types, fn d -> text(d, "Kind") != "alias" end), fn d -> text(d, "Local") end)
+    # A module that uses GenServer has its server's types, and server
+    # stands for its server.
+    serving = Enum.any?(AlchemJson.items_of(AlchemJson.get(tree, "Uses")), fn u -> text(u, "Module") == "GenServer" end)
+    %Declared{module: text(tree, "Module"), tagged: tagged, aliases: aliases ++ (if serving do [{"server", "server[GenServerMessage,GenServerReply]"}] else [] end),
+      locals: locals ++ (if serving do ["GenServerMessage", "GenServerReply"] else [] end)}
+  end
+  # GenServer's results (library/GenServer.alc), unions of tagged tuples.
+  def library_declared(): Declared do
+    %Declared{module: "GenServer", tagged: ["on_start", "continue", "init_result", "call_result", "noreply_result"], aliases: []}
+  end
+
+  # Whether a text may use GenServer, mark a callback with @impl or end a
+  # call with options written name: value, which the compiler is given
+  # otherwise.
+  def served?(text: string): boolean do
+    String.contains?(text, "GenServer") or String.contains?(text, "@impl") or
+      Enum.any?(String.split(text, "\n"), fn line ->
+        trimmed = String.trim_leading(line)
+        not String.starts_with?(trimmed, "def") and not String.starts_with?(trimmed, "fn(") and Regex.match?(~r/[(,] *[a-z_][A-Za-z0-9_?!]*: /, line)
+      end)
   end
 
   def text(j: AlchemJson.J, name: string): string do AlchemJson.text_of(AlchemJson.get(j, name)) end
@@ -100,10 +124,18 @@ defmodule AlchemTagged do
       some(d) -> d
       none -> %Declared{module: module, tagged: [], aliases: []}
     end
-    standing = if args == [] and depth < 64 do Enum.find(own.aliases, fn {name, _} -> name == head end) else none end
+    standing = if args == [] and depth < 64 do
+      case Enum.find(own.aliases, fn {name, _} -> name == head end) do
+        some({_, target}) -> some(target)
+        # Module.name, an @type another module declares (ExpandModuleAliases).
+        none -> crossing(head, tables)
+      end
+    else none end
     case standing do
-      some({_, target}) -> compiled_type_at(target, module, tables, depth + 1)
+      some(target) -> compiled_type_at(target, module, tables, depth + 1)
       none ->
+        # GenServer.from[r], whom a handle_call replies to, is fn[r, atom].
+        if head == "GenServer.from" and length(args) == 1 do "fn[" <> compiled_type_at(hd(args), module, tables, depth) <> ", atom]" else
         named = if head in own.tagged do renamed(head) else
           parts = String.split(head, ".")
           owner = Enum.join(Enum.drop(parts, -1), ".")
@@ -111,7 +143,30 @@ defmodule AlchemTagged do
           if length(parts) > 1 and Enum.any?(tables, fn d -> d.module == owner and last in d.tagged end) do owner <> "." <> renamed(last) else head end
         end
         if args == [] and named != "tuple" do named else named <> "[" <> Enum.join(Enum.map(args, fn a -> compiled_type_at(a, module, tables, depth) end), ", ") <> "]" end
+        end
     end
+  end
+  # What Module.name stands for where Module declares @type name :: type:
+  # the type, its module's own types named under the module.
+  def crossing(head: string, tables: list[Declared]): option[string] do
+    parts = String.split(head, ".")
+    owner = Enum.join(Enum.drop(parts, -1), ".")
+    last = List.last(parts, "")
+    if length(parts) < 2 do none else
+      case Enum.find(tables, fn d -> d.module == owner end) do
+        some(d) ->
+          case Enum.find(d.aliases, fn {name, _} -> name == last end) do
+            some({_, target}) -> some(owned(target, d))
+            none -> none
+          end
+        none -> none
+      end
+    end
+  end
+  def owned(t: string, d: Declared): string do
+    {head, args} = AlchemTypeNames.split_type(String.trim(t))
+    named = if head in d.locals or (args == [] and Enum.any?(d.aliases, fn {name, _} -> name == head end)) do d.module <> "." <> head else head end
+    if args == [] and named != "tuple" do named else named <> "[" <> Enum.join(Enum.map(args, fn a -> owned(a, d) end), ", ") <> "]" end
   end
 
   def file_rewritten(text: string, tree: option[AlchemJson.J], spans: list[tuple[integer, integer, integer, integer, string]], tables: list[Declared], here: list[tuple[string, integer, integer, string, integer]]): string do
@@ -128,9 +183,161 @@ defmodule AlchemTagged do
       compiled = compiled_type(t, module, tables)
       if from < 0 or to < from or String.replace(AlchemLexer.part(text, from, to), " ", "") == String.replace(compiled, " ", "") do nothing else [%Edit{start: from, stop: to, text: compiled}] end
     end)
-    values = Enum.flat_map(Enum.uniq(here), fn {_, line, column, constructor, fields} -> value_edits(text, offset(text, starts, line, column), constructor, fields) end)
+    values = Enum.flat_map(Enum.uniq(here), fn {_, line, column, constructor, fields} -> if fields < 0 do [] else value_edits(text, offset(text, starts, line, column), constructor, fields) end end)
+    calls = Enum.flat_map(Enum.uniq(here), fn {_, line, column, constructor, fields} -> if fields == -1 do served_edits(text, offset(text, starts, line, column), constructor) else [] end end)
+    gaps = Enum.filter(calls, fn e -> e.stop > e.start end)
+    options = case tree do
+      some(t) -> keyword_edits(text, starts, t, gaps)
+      none -> []
+    end
+    serving = case tree do
+      some(t) -> server_edits(text, starts, t, module, tables)
+      none -> []
+    end
     kept = Enum.filter(types ++ values, fn e -> not Enum.any?(declarations, fn d -> e.start >= d.start and e.stop <= d.stop end) end)
-    applied(text, Enum.sort_by(declarations ++ kept, fn e -> -e.start end))
+    applied(text, Enum.sort_by(declarations ++ kept ++ calls ++ options ++ serving ++ impl_edits(text), fn e -> -e.start end))
+  end
+
+  # ---- GenServer and the options a call ends with ----
+
+  # A call the checker made the call of what use GenServer gave a module
+  # (AlchemTyping, Note.served), at at: its callee, then its arguments
+  # each "#k" for the k-th written or the text to write, separated by
+  # \u{1E}. The arguments kept stay where they are, so that what is edited
+  # in them still finds them.
+  def served_edits(text: string, at: integer, made: string): list[Edit] do
+    [callee | wanted] = String.split(made, "\u{1E}")
+    open = name_end(text, at)
+    if at < 0 or AlchemLexer.byte(text, open) != 40 do [] else
+      close = closing(text, open + 1, 1) - 1
+      spans = argument_spans(text, open + 1, close)
+      kept = Enum.flat_map(wanted, fn w -> if String.starts_with?(w, "#") do [String.to_integer(String.slice(w, 1, String.length(w)))] else [] end end)
+      if close < 0 or Enum.any?(kept, fn k -> k >= length(spans) end) do [] else
+        # Each kept argument stays; what lies before it, after the one kept
+        # before it, becomes the texts written between them.
+        start: tuple[list[Edit], integer, list[string], boolean] = {[], open + 1, [], true}
+        {gaps, from, pending, first} = Enum.reduce(wanted, start, fn w, {sofar, from, pending, first} ->
+          if String.starts_with?(w, "#") do
+            {begin, stop} = Enum.at(spans, String.to_integer(String.slice(w, 1, String.length(w))), {0, 0})
+            between = if first do (if pending == [] do "" else Enum.join(pending, ", ") <> ", " end) else (if pending == [] do ", " else ", " <> Enum.join(pending, ", ") <> ", " end) end
+            {sofar ++ [%Edit{start: from, stop: begin, text: between}], stop, [], false}
+          else {sofar, from, pending ++ [w], first} end
+        end)
+        ending = if first do Enum.join(pending, ", ") else (if pending == [] do "" else ", " <> Enum.join(pending, ", ") end) end
+        [%Edit{start: at, stop: open, text: callee} | gaps ++ [%Edit{start: from, stop: close, text: ending}]]
+      end
+    end
+  end
+  # Where each argument between from and to starts and ends, without the
+  # spaces around it.
+  def argument_spans(text: string, from: integer, to: integer): list[tuple[integer, integer]] do
+    if spaces_end(text, from) >= to do [] else argument_spans_from(text, from, to, from, 0, []) end
+  end
+  def argument_spans_from(text: string, at: integer, to: integer, start: integer, depth: integer, done: list[tuple[integer, integer]]): list[tuple[integer, integer]] do
+    if at >= to do Enum.reverse([trimmed(text, start, to) | done]) else
+      b = AlchemLexer.byte(text, at)
+      if b == 34 do argument_spans_from(text, string_end(text, at), to, start, depth, done) else
+        if b == 35 do argument_spans_from(text, line_end(text, at), to, start, depth, done) else
+          if b == 40 or b == 91 or b == 123 do argument_spans_from(text, at + 1, to, start, depth + 1, done) else
+            if b == 41 or b == 93 or b == 125 do argument_spans_from(text, at + 1, to, start, depth - 1, done) else
+              if b == 44 and depth == 0 do argument_spans_from(text, at + 1, to, at + 1, depth, [trimmed(text, start, at) | done]) else argument_spans_from(text, at + 1, to, start, depth, done) end
+            end
+          end
+        end
+      end
+    end
+  end
+  def trimmed(text: string, from: integer, to: integer): tuple[integer, integer] do
+    start = spaces_end(text, from)
+    {start, trimmed_end(text, start, to)}
+  end
+  def trimmed_end(text: string, start: integer, to: integer): integer do
+    b = AlchemLexer.byte(text, to - 1)
+    if to > start and (b == 32 or b == 9 or b == 10 or b == 13) do trimmed_end(text, start, to - 1) else to end
+  end
+
+  # The options a call ends with, f(x, name: value), as the list the
+  # compiler reads: f(x, [name: value]).
+  # gaps: the text the calls made others replace, where options are gone.
+  def keyword_edits(text: string, starts: map[integer, integer], tree: AlchemJson.J, gaps: list[Edit]): list[Edit] do
+    Enum.flat_map(keyword_places(tree), fn {line, column} ->
+      at = offset(text, starts, line, column)
+      close = closing(text, at, 1) - 1
+      gone = Enum.any?(gaps, fn gap -> at >= gap.start and at < gap.stop end)
+      if at < 0 or close < 0 or gone do [] else [%Edit{start: at, stop: at, text: "["}, %Edit{start: close, stop: close, text: "]"}] end
+    end)
+  end
+  def keyword_places(j: AlchemJson.J): list[tuple[integer, integer]] do
+    case j do
+      AlchemJson.J.list(items) -> Enum.flat_map(items, fn i -> keyword_places(i) end)
+      AlchemJson.J.object(fields) ->
+        here = if text(j, "Kind") == "list" and text(j, "Op") == "keywords" do [{number(j, "Line"), number(j, "Column")}] else [] end
+        here ++ Enum.flat_map(fields, fn {_, v} -> keyword_places(v) end)
+      _ -> []
+    end
+  end
+
+  # @impl true, which the compiler does not read: spaces in its place.
+  def impl_edits(text: string): list[Edit] do
+    if not String.contains?(text, "@impl") do [] else impl_from(text, 0, []) end
+  end
+  def impl_from(text: string, at: integer, done: list[Edit]): list[Edit] do
+    found = AlchemLexer.find(text, at, "@impl")
+    if found < 0 do done else
+      stop = line_end(text, found)
+      line = AlchemLexer.part(text, found, stop)
+      if Regex.match?(~r/^@impl[ \t]+[A-Za-z_.]+[ \t]*$/, line) and String.trim(AlchemLexer.part(text, line_start(text, found), found)) == "" do
+        impl_from(text, stop, [%Edit{start: found, stop: stop, text: String.duplicate(" ", byte_size(line))} | done])
+      else impl_from(text, found + 5, done) end
+    end
+  end
+  def line_start(text: string, at: integer): integer do
+    if at <= 0 or AlchemLexer.byte(text, at - 1) == 10 do at else line_start(text, at - 1) end
+  end
+
+  # A module that uses GenServer: each callback written without a result
+  # type given GenServer's, and the server's types and functions added
+  # before the module's last end (AlchemGenServer.source).
+  def server_edits(text: string, starts: map[integer, integer], tree: AlchemJson.J, module: string, tables: list[Declared]): list[Edit] do
+    case AlchemGenServer.shaped(tree) do
+      none -> []
+      some({shape, unwritten}) ->
+        compiled = %AlchemGenServer.Shape{shape | arg: compiled_type(shape.arg, module, tables), state: compiled_type(shape.state, module, tables),
+          request: given_type(shape.request, module, tables), reply: given_type(shape.reply, module, tables), cast: given_type(shape.cast, module, tables),
+          info: given_type(shape.info, module, tables), next: given_type(shape.next, module, tables)}
+        results = Enum.flat_map(unwritten, fn {line, column, result} ->
+          at = offset(text, starts, line, column)
+          open = name_end(text, at)
+          close = if at < 0 or AlchemLexer.byte(text, open) != 40 do -1 else closing(text, open + 1, 1) end
+          if close < 0 do [] else [%Edit{start: close, stop: close, text: ": " <> compiled_type(result, module, tables)}] end
+        end)
+        last = last_end(text)
+        # The use itself, which the compiler does not read: spaces.
+        uses = Enum.flat_map(AlchemJson.items_of(AlchemJson.get(tree, "Uses")), fn u ->
+          if text(u, "Module") != "GenServer" do [] else
+            at = offset(text, starts, number(u, "Line"), number(u, "Column"))
+            stop = name_end(text, spaces_end(text, at + 3))
+            if at < 0 do [] else [%Edit{start: at, stop: stop, text: String.duplicate(" ", stop - at)}] end
+          end
+        end)
+        added = if last < 0 do [] else [%Edit{start: last, stop: last, text: AlchemGenServer.source(module, compiled, true)}] end
+        results ++ uses ++ added
+    end
+  end
+  def given_type(t: string, module: string, tables: list[Declared]): string do if t == "" do "" else compiled_type(t, module, tables) end end
+  # The start of the line of the module's last end.
+  def last_end(text: string): integer do
+    found = last_end_from(text, 0, -1)
+    if found < 0 do -1 else line_start(text, found) end
+  end
+  def last_end_from(text: string, at: integer, best: integer): integer do
+    found = AlchemLexer.find(text, at, "end")
+    if found < 0 do best else
+      before = if found == 0 do 10 else AlchemLexer.byte(text, found - 1) end
+      after = AlchemLexer.byte(text, found + 3)
+      word = (before == 10 or before == 32 or before == 9) and (after < 0 or after == 10 or after == 13 or after == 32)
+      last_end_from(text, found + 3, if word do found else best end)
+    end
   end
 
   # The edits made last to first, so that each finds its bytes where they were.
@@ -282,7 +489,7 @@ defmodule AlchemTagged do
   # A bundle (tools/alchem-bundle.alc: "#alchem-bundle N", a line
   # "# length path" for each file, then the files) with its files rewritten.
   def bundle_rewritten(bundle: string, made: list[tuple[string, integer, integer, string, integer]]): string do
-    if made == [] and not String.contains?(bundle, "@type") and not String.contains?(bundle, "@opaque") and not elixir_spelled?(bundle) do bundle else
+    if made == [] and not String.contains?(bundle, "@type") and not String.contains?(bundle, "@opaque") and not elixir_spelled?(bundle) and not served?(bundle) do bundle else
       [first | _] = String.split(bundle, "\n", [parts: 2])
       count = case Integer.parse(String.replace_prefix(first, "#alchem-bundle ", "")) do
         ok(n) -> n

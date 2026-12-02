@@ -22,7 +22,7 @@ import sys
 ROOT = Path(__file__).resolve().parents[1]
 REPOSITORY = ROOT.parent
 # The modules that have no test file of their own yet.
-WITHOUT = ['GenServer']
+WITHOUT = []
 
 # The functions a test file cannot call, each with the gate whose programs
 # call it: one reads the standard input of the test run itself, and

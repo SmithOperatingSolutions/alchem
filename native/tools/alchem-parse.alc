@@ -383,6 +383,8 @@ defmodule AlchemParse do
       named = upper_first?(t.text)
       opening = peek(p1)
       if opening.kind == "(" and opening.line == t.line and opening.column == t.column + byte_size(t.text) do elixir_type(t, adv(p1), given.depth) else
+      # In a module that uses GenServer, server is its server's type.
+      if t.text == "server" and peek(p1).kind != "[" do ok({t.text, ascend(p1, given.depth)}) else
       if not parameterized(t.text) and not (named and peek(p1).kind == "[") do
         if not AlchemTypeNames.valid?(t.text) do error(problem(t.line, t.column, "unknown type " <> quoted(t.text))) else ok({t.text, ascend(p1, given.depth)}) end
       else
@@ -390,12 +392,15 @@ defmodule AlchemParse do
              ok({found, p3}) <- (if peek(p2).kind != "]" do type_list(p2, []) else ok({[], p2}) end),
              ok({_, p4}) <- expect(p3, "]", "") do
           if t.text == "list" and length(found) != 1 do error(problem(t.line, t.column, "list type requires one element type")) else
+          if t.text == "GenServer.from" and length(found) != 1 do error(problem(t.line, t.column, "GenServer.from takes the type of the reply: GenServer.from[integer]")) else
             whole = t.text <> "[" <> Enum.join(found, ",") <> "]"
             if not AlchemTypeNames.valid?(whole) do error(problem(t.line, t.column, "invalid type " <> quoted(whole))) else ok({whole, ascend(p4, given.depth)}) end
+          end
           end
         else
           error(why) -> error(why)
         end
+      end
       end
       end
     else
@@ -764,10 +769,38 @@ end
     end
   end
   def expression_list(p: P, done: list[AlchemJson.J]): result[tuple[list[AlchemJson.J], P], string] do
-    with ok({arg, p1}) <- expr_at(p, 0) do
-      if peek(p1).kind != "," do ok({Enum.reverse([arg | done]), p1}) else expression_list(adv(p1), [arg | done]) end
+    if keyword_next?(p) do
+      first = peek(p)
+      with ok({keywords, p1}) <- trailing_keywords(p, expr_of("list", first.line, first.column, [{"Op", s("keywords")}]), []) do
+        ok({Enum.reverse([keywords | done]), p1})
+      else
+        error(why) -> error(why)
+      end
     else
-      error(why) -> error(why)
+      with ok({arg, p1}) <- expr_at(p, 0) do
+        if peek(p1).kind != "," do ok({Enum.reverse([arg | done]), p1}) else expression_list(adv(p1), [arg | done]) end
+      else
+        error(why) -> error(why)
+      end
+    end
+  end
+  # An argument written name: value.
+  def keyword_next?(p: P): boolean do
+    peek(p).kind == "identifier" and ahead(p, 1).kind == ":"
+  end
+  # The arguments f(x, name: value, ...) ends with, as Elixir writes them:
+  # one keyword list, the last argument, kept apart from a list written
+  # [name: value] by its Op so that alchem fmt writes it as it was.
+  def trailing_keywords(p: P, list: AlchemJson.J, pairs: list[AlchemJson.J]): result[tuple[AlchemJson.J, P], string] do
+    key = peek(p)
+    if not keyword_next?(p) do error(problem(key.line, key.column, "arguments written name: value come after the others")) else
+      with ok({value, p1}) <- expr_at(adv_n(p, 2), 0) do
+        name = expr_of("literal", key.line, key.column, [{"Value", set(literal("atom"), [{"Text", s(key.text)}])}])
+        pair = expr_of("tuple", key.line, key.column, [{"Op", s("keyword")}, {"Args", AlchemJson.J.list([name, value])}])
+        if peek(p1).kind != "," do ok({set(list, [{"Args", made(Enum.reverse([pair | pairs]))}]), p1}) else trailing_keywords(adv(p1), list, [pair | pairs]) end
+      else
+        error(why) -> error(why)
+      end
     end
   end
 
@@ -2141,6 +2174,9 @@ end
     made: integer
     docs: list[tuple[integer, integer, list[string]]]
     docstrings: list[tuple[integer, integer, list[string]]]
+    # The @impl marks written above the next function: each the @, the
+    # value and the comments above it.
+    impl: list[tuple[AlchemLexer.Token, string, list[string]]] = []
   end
 
   def put_group_tags(m: M, key: string, tags: list[string], adding: boolean): M do
@@ -2668,10 +2704,20 @@ end
             end
           else
             if keyword.text in ["def", "defp", "extern"] do
-              with ok({f, p1}) <- function_decl(p) do declarations(p1, %M{m | functions: [f | m.functions], made: m.made + 1}, false) else
-  error(why) -> error(why)
-end
-            else ok({m, p}) end
+              with ok({f, p1}) <- function_decl(p) do
+                # Kept by the function's place among the module's, which
+                # formatting does not change.
+                p2 = Enum.reduce(Enum.with_index(m.impl), p1, fn {{_, value, above}, i}, sofar -> note_as(sofar, "impl:" <> Integer.to_string(m.made) <> ":" <> Integer.to_string(i), above ++ ["@impl " <> value]) end)
+                declarations(p2, %M{m | functions: [f | m.functions], made: m.made + 1, impl: []}, false)
+              else
+                error(why) -> error(why)
+              end
+            else
+              case m.impl do
+                [{at, value, _} | _] -> error(problem(at.line, at.column, "@impl " <> value <> " is not followed by a function"))
+                [] -> ok({m, p})
+              end
+            end
           end
         end
       end
@@ -2696,6 +2742,21 @@ end
   end
 
   def attribute(p: P, m: M, doc: list[string], keyword: AlchemLexer.Token, kind: AlchemLexer.Token): result[tuple[M, P], string] do
+    # @impl true marks a callback, as Elixir writes it; the compiler checks
+    # callbacks by their types, and alchem fmt keeps the mark above the
+    # function.
+    if kind.text == "impl" and ahead(p, 2).kind == "identifier" and ahead(p, 2).line == kind.line do
+      # The comments above it stay above it, and those below it stay
+      # between it and the function, as after a @doc.
+      key = "documented:" <> Integer.to_string(keyword.line)
+      {above, p1, m1} = if doc != [] do {doc, p, %M{m | docs: Enum.drop(m.docs, 1)}} else
+        case Enum.find(p.noted, fn {k, _} -> k == key end) do
+          some({_, lines}) -> {lines, %P{p | noted: Enum.filter(p.noted, fn {k, _} -> k != key end)}, m}
+          none -> {[], p, m}
+        end
+      end
+      declarations(adv_n(p1, 3), %M{m1 | impl: m1.impl ++ [{keyword, ahead(p1, 2).text, above}]}, true)
+    else
     if kind.text in ["type", "typep", "opaque"] and ahead(p, 2).kind == "identifier" do
       with ok({decl, p1}) <- type_attribute(p) do declarations(p1, %M{m | types: m.types ++ [decl]}, false) else
         error(why) -> error(why)
@@ -2733,6 +2794,7 @@ end
   error(why) -> error(why)
 end
       end
+    end
     end
     end
   end

@@ -59,12 +59,22 @@ func main() {
 		}
 		variants := []string{}
 		for _, v := range d.Variants {
-			parts := []string{v.Name}
+			// A variant of a union of tagged tuples is name=tag.
+			head := v.Name
+			if d.Tagged {
+				head += "=" + v.Tag
+			}
+			parts := []string{head}
 			for _, f := range v.Fields {
 				parts = append(parts, f.Name+":"+f.Type)
 			}
 			variants = append(variants, strings.Join(parts, "\x1d"))
 		}
-		fmt.Fprintln(out, strings.Join([]string{"T", d.Kind, d.Name, d.Local, list(d.Params), list(fields), list(variants)}, "\x1f"))
+		row := []string{"T", d.Kind, d.Name, d.Local, list(d.Params), list(fields), list(variants)}
+		if d.Tagged {
+			// A union of tagged tuples ends with the attribute that declared it.
+			row = append(row, d.Attribute)
+		}
+		fmt.Fprintln(out, strings.Join(row, "\x1f"))
 	}
 }

@@ -1,0 +1,342 @@
+defmodule AlchemGenServer do
+  import "alchem-json.alc"
+  import "alchem-parse.alc"
+  import "alchem-types.alc"
+  import "alchem-macros.alc"
+
+  # use GenServer (compiler/syntax/genserver.go): a module that says it is a
+  # callback module, as in Elixir. Its callbacks' parameter types give its
+  # server its types; a callback written without a result type gets
+  # GenServer's; and the module gets the types and functions that run the
+  # callbacks on the typed Server runtime, made as Alchem source (source)
+  # and read as the pinned compiler reads it, every part of them placed at
+  # the use.
+
+  def g(o: AlchemJson.J, name: string): AlchemJson.J do AlchemJson.get(o, name) end
+  def tx(o: AlchemJson.J, name: string): string do AlchemJson.text_of(AlchemJson.get(o, name)) end
+  def its(o: AlchemJson.J, name: string): list[AlchemJson.J] do AlchemJson.items_of(AlchemJson.get(o, name)) end
+  def num(o: AlchemJson.J, name: string): integer do AlchemJson.int_of(AlchemJson.get(o, name)) end
+  def at(line: integer, column: integer, message: string): string do Integer.to_string(line) <> ":" <> Integer.to_string(column) <> ": " <> message end
+
+  # The callbacks a server runs, with their arities.
+  def callbacks(): list[tuple[string, integer]] do
+    [{"init", 1}, {"handle_call", 3}, {"handle_cast", 2}, {"handle_info", 2}, {"handle_continue", 2}, {"terminate", 2}]
+  end
+
+  # What a callback module's server takes and gives: "" for the callbacks
+  # it does not define.
+  struct Shape do
+    arg: string
+    state: string
+    request: string
+    reply: string
+    cast: string
+    info: string
+    next: string
+    terminate: boolean
+  end
+
+  # GenServer.from[r], whom a handle_call replies to, as what it is:
+  # fn[r, atom] (expandFrom).
+  def from_expanded(t: string): string do
+    if t == "" do t else
+      {head, args} = AlchemTypeNames.split_type(t)
+      inner = Enum.map(args, fn a -> from_expanded(a) end)
+      if head == "GenServer.from" and length(inner) == 1 do "fn[" <> hd(inner) <> ",atom]" else
+        if args == [] do t else head <> "[" <> Enum.join(inner, ",") <> "]" end
+      end
+    end
+  end
+
+  # The module as genServer leaves it: unchanged without a use GenServer,
+  # or with the use taken off, its callbacks' result types written and the
+  # server's types and functions added; or the problem.
+  def expanded(tree: AlchemJson.J): result[AlchemJson.J, string] do
+    uses = its(tree, "Uses")
+    found = Enum.reduce(Enum.with_index(uses), -1, fn {u, i}, last -> if tx(u, "Module") == "GenServer" do i else last end end)
+    if found < 0 do ok(tree) else
+      use = Enum.at(uses, found, AlchemJson.J.null)
+      rest = Enum.flat_map(Enum.with_index(uses), fn {u, i} -> if i == found do [] else [u] end end)
+      line = num(use, "Line")
+      column = num(use, "Column")
+      if its(use, "Names") != [] do error(at(line, column, "use GenServer takes no options")) else
+        clashing = Enum.filter(its(tree, "Types"), fn d -> tx(d, "Local") in ["GenServerMessage", "GenServerReply", "server"] end)
+        case clashing do
+          [d | _] -> error(at(num(d, "Line"), num(d, "Column"), "use GenServer declares " <> tx(d, "Local") <> " in this module; give this type another name"))
+          [] -> with_callbacks(AlchemJson.put(tree, "Uses", AlchemJson.J.list(rest)), line, column)
+        end
+      end
+    end
+  end
+
+  # The clauses of each callback, in order.
+  def clauses_of(tree: AlchemJson.J, name: string): list[AlchemJson.J] do
+    arity = Enum.reduce(callbacks(), 0, fn {n, a}, sofar -> if n == name do a else sofar end end)
+    Enum.filter(its(tree, "Functions"), fn f -> tx(f, "Name") == name and length(its(f, "Params")) == arity and tx(f, "Test") == "" end)
+  end
+  # The type a parameter of a callback is declared with, in whichever
+  # clause declares it.
+  def param(tree: AlchemJson.J, name: string, index: integer): string do
+    Enum.reduce(clauses_of(tree, name), "", fn f, sofar ->
+      if sofar != "" do sofar else from_expanded(tx(Enum.at(its(f, "Params"), index, AlchemJson.J.null), "Type")) end
+    end)
+  end
+  # A type as the aliases of the module leave it.
+  def resolved(tree: AlchemJson.J, t: string): string do
+    aliases = Enum.flat_map(its(tree, "Types"), fn d -> if tx(d, "Kind") == "alias" do [{tx(d, "Local"), from_expanded(tx(d, "Alias"))}] else [] end end)
+    resolved_at(aliases, t, 0)
+  end
+  def resolved_at(aliases: list[tuple[string, string]], t: string, depth: integer): string do
+    if depth > length(aliases) do t else
+      case Enum.find(aliases, fn {name, _} -> name == t end) do
+        some({_, target}) -> resolved_at(aliases, target, depth + 1)
+        none -> t
+      end
+    end
+  end
+  def first_at(tree: AlchemJson.J, name: string, message: string): string do
+    f = hd(clauses_of(tree, name))
+    at(num(f, "Line"), num(f, "Column"), message)
+  end
+
+  def with_callbacks(tree: AlchemJson.J, line: integer, column: integer): result[AlchemJson.J, string] do
+    case shape_of(tree, line, column) do
+      error(why) -> error(why)
+      ok(shape) -> generated(results_written(tree, shape), shape, line, column)
+    end
+  end
+
+  # For the compiler: the shape of a module that uses GenServer as it is
+  # written, and where each callback written without a result type is (its
+  # first clause's line and column) with GenServer's for it; none for
+  # another module, or one the checker refuses.
+  def shaped(tree: AlchemJson.J): option[tuple[Shape, list[tuple[integer, integer, string]]]] do
+    if not Enum.any?(its(tree, "Uses"), fn u -> tx(u, "Module") == "GenServer" end) do none else
+      case shape_of(tree, 0, 0) do
+        error(_) -> none
+        ok(shape) -> some({shape, Enum.flat_map(unwritten(tree, shape), fn {name, result} ->
+          f = hd(clauses_of(tree, name))
+          [{num(f, "Line"), num(f, "Column"), result}]
+        end)})
+      end
+    end
+  end
+
+  def shape_of(tree: AlchemJson.J, line: integer, column: integer): result[Shape, string] do
+    if clauses_of(tree, "init") == [] do error(at(line, column, "a module that uses GenServer defines init/1, which gives the server its first state")) else
+      arg = param(tree, "init", 0)
+      if arg == "" do error(first_at(tree, "init", "the parameter of init needs a type")) else
+        case state_of(tree, Enum.drop(callbacks(), 1), "", "") do
+          error(why) -> error(why)
+          ok("") -> error(at(line, column, "a module that uses GenServer defines handle_call/3, handle_cast/2 or handle_info/2, whose last parameter gives the state's type"))
+          ok(state) ->
+            case reply_of(tree) do
+              error(why) -> error(why)
+              ok(reply) ->
+                untyped = Enum.filter(["handle_cast", "handle_info", "handle_continue"], fn name -> clauses_of(tree, name) != [] and param(tree, name, 0) == "" end)
+                case untyped do
+                  [name | _] -> error(first_at(tree, name, "the first parameter of " <> name <> " needs a type"))
+                  [] ->
+                    ok(%Shape{arg: arg, state: state, request: param(tree, "handle_call", 0), reply: reply, cast: param(tree, "handle_cast", 0),
+                      info: param(tree, "handle_info", 0), next: param(tree, "handle_continue", 0), terminate: clauses_of(tree, "terminate") != []})
+                end
+            end
+        end
+      end
+    end
+  end
+
+  # The state: the last parameter of every handle_* and of terminate, the
+  # same type in each.
+  def state_of(tree: AlchemJson.J, left: list[tuple[string, integer]], state: string, from: string): result[string, string] do
+    case left do
+      [] -> ok(state)
+      [{name, arity} | rest] ->
+        if clauses_of(tree, name) == [] do state_of(tree, rest, state, from) else
+          t = param(tree, name, arity - 1)
+          if t == "" do error(first_at(tree, name, "the state, the last parameter of " <> name <> ", needs a type")) else
+            if state == "" do state_of(tree, rest, t, name) else
+              if resolved(tree, t) != resolved(tree, state) do error(first_at(tree, name, from <> " takes the state as " <> state <> ", and " <> name <> " as " <> t <> "; a server has one state")) else
+                state_of(tree, rest, state, from)
+              end
+            end
+          end
+        end
+    end
+  end
+
+  # The reply: what handle_call's from, GenServer.from[reply], answers with.
+  def reply_of(tree: AlchemJson.J): result[string, string] do
+    if clauses_of(tree, "handle_call") == [] do ok("") else
+      if param(tree, "handle_call", 0) == "" do error(first_at(tree, "handle_call", "the request, the first parameter of handle_call, needs a type")) else
+        {head, parts} = AlchemTypeNames.split_type(param(tree, "handle_call", 1))
+        if head == "fn" and length(parts) == 2 and Enum.at(parts, 1, "") == "atom" do ok(hd(parts)) else
+          error(first_at(tree, "handle_call", "the second parameter of handle_call is the caller, written _from: GenServer.from[reply] with the type of the reply"))
+        end
+      end
+    end
+  end
+
+  # Each callback written without a result type in any clause gets
+  # GenServer's on its first clause.
+  # The callbacks written without a result type in any clause, with
+  # GenServer's for each.
+  def unwritten(tree: AlchemJson.J, s: Shape): list[tuple[string, string]] do
+    next = if s.next == "" do "atom" else s.next end
+    results = [{"init", "GenServer.init_result[" <> s.state <> "," <> next <> "]"}, {"handle_call", "GenServer.call_result[" <> s.reply <> "," <> s.state <> "," <> next <> "]"},
+      {"handle_cast", "GenServer.noreply_result[" <> s.state <> "," <> next <> "]"}, {"handle_info", "GenServer.noreply_result[" <> s.state <> "," <> next <> "]"},
+      {"handle_continue", "GenServer.noreply_result[" <> s.state <> "," <> next <> "]"}]
+    Enum.filter(results, fn {name, _} -> clauses_of(tree, name) != [] and Enum.all?(clauses_of(tree, name), fn f -> tx(f, "Type") == "void" end) end)
+  end
+  def results_written(tree: AlchemJson.J, s: Shape): AlchemJson.J do
+    unwritten = unwritten(tree, s)
+    start: tuple[list[AlchemJson.J], list[string]] = {[], []}
+    {functions, _} = Enum.reduce(its(tree, "Functions"), start, fn f, {done, given} ->
+      name = tx(f, "Name")
+      wanted = Enum.find(unwritten, fn {callback, _} -> callback == name end)
+      case wanted do
+        some({_, result}) ->
+          if name in given or length(its(f, "Params")) != arity_of(name) or tx(f, "Test") != "" do {[f | done], given} else {[AlchemJson.put(f, "Type", AlchemJson.J.text(result)) | done], [name | given]} end
+        none -> {[f | done], given}
+      end
+    end)
+    AlchemJson.put(tree, "Functions", AlchemJson.J.list(Enum.reverse(functions)))
+  end
+  def arity_of(name: string): integer do Enum.reduce(callbacks(), 0, fn {n, a}, sofar -> if n == name do a else sofar end end) end
+
+  # The module with the server's types and functions added, each placed at
+  # the use, and server standing for its server's type.
+  def generated(tree: AlchemJson.J, s: Shape, line: integer, column: integer): result[AlchemJson.J, string] do
+    module = tx(tree, "Module")
+    case AlchemParse.parse_module(source(module, s, false)) do
+      error(why) -> error("use GenServer generated code that does not parse: " <> why)
+      ok(made) ->
+        functions = Enum.map(its(made, "Functions"), fn f ->
+          params = Enum.map(its(f, "Params"), fn p -> AlchemJson.put_all(p, [{"Line", AlchemJson.int(line)}, {"Column", AlchemJson.int(column)}]) end)
+          named = AlchemJson.put_all(f, [{"Line", AlchemJson.int(line)}, {"Column", AlchemJson.int(column)}, {"Params", if params == [] do g(f, "Params") else AlchemJson.J.list(params) end},
+            {"Body", renamed_block(AlchemMacros.place_block(g(f, "Body"), line, column), "Elixir." <> module)}])
+          named
+        end)
+        types = Enum.map(its(made, "Types"), fn d -> AlchemJson.put_all(d, [{"Line", AlchemJson.int(line)}, {"Column", AlchemJson.int(column)}]) end)
+        server = AlchemJson.put_all(AlchemParse.type_decl(line, column), [{"Kind", AlchemJson.J.text("alias")}, {"Name", AlchemJson.J.text("server")}, {"Local", AlchemJson.J.text("server")},
+          {"Attribute", AlchemJson.J.text("type")}, {"Alias", AlchemJson.J.text("server[GenServerMessage,GenServerReply]")}])
+        ok(AlchemJson.put_all(tree, [{"Types", AlchemJson.J.list(its(tree, "Types") ++ types ++ [server])}, {"Functions", AlchemJson.J.list(its(tree, "Functions") ++ functions)}]))
+    end
+  end
+
+  # The atom :gen_server_name of the source, as the name the server is
+  # registered under: Elixir.Module.
+  def renamed_block(body: AlchemJson.J, name: string): AlchemJson.J do
+    case body do
+      AlchemJson.J.list(items) -> AlchemJson.J.list(Enum.map(items, fn s -> renamed_value(s, name) end))
+      other -> other
+    end
+  end
+  def renamed_value(v: AlchemJson.J, name: string): AlchemJson.J do
+    case v do
+      AlchemJson.J.list(items) -> AlchemJson.J.list(Enum.map(items, fn i -> renamed_value(i, name) end))
+      AlchemJson.J.object(fields) ->
+        if AlchemJson.text_of(AlchemJson.get(v, "Kind")) == "atom" and AlchemJson.text_of(AlchemJson.get(v, "Text")) == "gen_server_name" do AlchemJson.put(v, "Text", AlchemJson.J.text(name)) else
+          AlchemJson.J.object(Enum.map(fields, fn {k, x} -> {k, renamed_value(x, name)} end))
+        end
+      other -> other
+    end
+  end
+
+  # The code that runs a callback module's server, as Alchem source
+  # (genServerSource). The server's state is none until init has given one.
+  # Classic, it is the code as the compiler is given it, without the
+  # module's first and last lines: GenServer's tagged results written as
+  # their constructors (library/GenServer.alc), server as the type it
+  # stands for and the name as an atom the compiler reads; the types of
+  # the shape are then as the compiler is given them too.
+  def source(module: string, s: Shape, classic: boolean): string do
+    m = "GenServerMessage"
+    r = "GenServerReply"
+    result = "tuple[option[" <> s.state <> "], " <> r <> "]"
+    next = if s.next == "" do "atom" else s.next end
+    server = if classic do "server[" <> m <> ", " <> r <> "]" else "server" end
+    name = if classic do ":gen_server_" <> String.replace(module, ".", "_") else ":gen_server_name" end
+    init = fn(tag: string, args: list[string]): string do spelled(classic, "Init_result", tag, args) end
+    call = fn(tag: string, args: list[string]): string do spelled(classic, "Call_result", tag, args) end
+    noreply = fn(tag: string, args: list[string]): string do spelled(classic, "Noreply_result", tag, args) end
+    start = fn(tag: string, args: list[string]): string do spelled(classic, "On_start", tag, args) end
+    continued = spelled(classic, "Continue", "continue", ["value"])
+    types = (if classic do [] else ["defmodule " <> module <> " do"] end) ++ ["  type " <> m <> " do", "    __init(arg: " <> s.arg <> ")"] ++
+      given(s.request, ["    __call(request: " <> s.request <> ")"]) ++ given(s.cast, ["    __cast(request: " <> s.cast <> ")"]) ++
+      given(s.info, ["    __info(message: " <> s.info <> ")"]) ++ given(s.next, ["    __continue(value: " <> s.next <> ")"]) ++
+      ["    __stop(reason: atom)", "  end", "  type " <> r <> " do", "    __none"] ++ given(s.reply, ["    __value(value: " <> s.reply <> ")"]) ++
+      ["    __started", "    __ignored", "    __failed(reason: atom)", "  end"]
+    handler = ["  def __handle(state: option[" <> s.state <> "], message: " <> m <> "): " <> result <> " do", "    case state do",
+      "      some(running) -> __running(running, message)", "      none ->", "        case message do",
+      "          " <> m <> ".__init(arg) -> __initialized(init(arg))", "          _ -> {state, " <> r <> ".__none}", "        end", "    end", "  end",
+      "  defp __running(state: " <> s.state <> ", message: " <> m <> "): " <> result <> " do", "    case message do",
+      "      " <> m <> ".__init(_) -> {some(state), " <> r <> ".__none}"] ++
+      given(s.request, ["      " <> m <> ".__call(request) -> __called(handle_call(request, __from(), state))"]) ++
+      given(s.cast, ["      " <> m <> ".__cast(request) -> __noreply(handle_cast(request, state))"]) ++
+      given(s.info, ["      " <> m <> ".__info(info) -> __noreply(handle_info(info, state))"]) ++
+      given(s.next, ["      " <> m <> ".__continue(value) -> __noreply(handle_continue(value, state))"]) ++
+      ["      " <> m <> ".__stop(reason) -> __stopping(reason, state, " <> r <> ".__none)", "    end", "  end",
+      "  defp __initialized(result: " <> library(classic, "init_result") <> "[" <> s.state <> ", " <> next <> "]): " <> result <> " do", "    case result do",
+      "      " <> init.("ok", ["state"]) <> " -> {some(state), " <> r <> ".__started}", "      " <> init.("ok", ["state", continued]) <> " ->", "        __continue(value)",
+      "        {some(state), " <> r <> ".__started}", "      " <> init.("ignore", []) <> " -> __halt(:normal, none, " <> r <> ".__ignored)",
+      "      " <> init.("stop", ["reason"]) <> " -> __halt(reason, none, " <> r <> ".__failed(reason))", "    end", "  end"]
+    calling = given(s.request, ["  defp __from(): fn[" <> s.reply <> ", atom] do",
+      "    " <> primitive(classic, "from") <> "(fn(reply: " <> s.reply <> "): " <> r <> " do " <> r <> ".__value(reply) end)", "  end",
+      "  defp __called(result: " <> library(classic, "call_result") <> "[" <> s.reply <> ", " <> s.state <> ", " <> next <> "]): " <> result <> " do", "    case result do",
+      "      " <> call.("reply", ["reply", "state"]) <> " -> {some(state), " <> r <> ".__value(reply)}", "      " <> call.("reply", ["reply", "state", continued]) <> " ->", "        __continue(value)",
+      "        {some(state), " <> r <> ".__value(reply)}", "      " <> call.("noreply", ["state"]) <> " ->", "        " <> primitive(classic, "defer") <> "()", "        {some(state), " <> r <> ".__none}",
+      "      " <> call.("noreply", ["state", continued]) <> " ->", "        " <> primitive(classic, "defer") <> "()", "        __continue(value)", "        {some(state), " <> r <> ".__none}",
+      "      " <> call.("stop", ["reason", "reply", "state"]) <> " -> __stopping(reason, state, " <> r <> ".__value(reply))", "      " <> call.("stop", ["reason", "state"]) <> " ->", "        " <> primitive(classic, "defer") <> "()",
+      "        __stopping(reason, state, " <> r <> ".__none)", "    end", "  end"])
+    continuing = if s.next != "" do "    Server.continue(" <> m <> ".__continue(value))" else "    raise(\"" <> module <> " returned {:continue, _} and has no handle_continue/2\")" end
+    running = ["  defp __noreply(result: " <> library(classic, "noreply_result") <> "[" <> s.state <> ", " <> next <> "]): " <> result <> " do", "    case result do",
+      "      " <> noreply.("noreply", ["state"]) <> " -> {some(state), " <> r <> ".__none}", "      " <> noreply.("noreply", ["state", continued]) <> " ->", "        __continue(value)",
+      "        {some(state), " <> r <> ".__none}", "      " <> noreply.("stop", ["reason", "state"]) <> " -> __stopping(reason, state, " <> r <> ".__none)", "    end", "  end",
+      "  defp __continue(value: " <> next <> "): boolean do", continuing, "  end",
+      "  defp __stopping(reason: atom, state: " <> s.state <> ", reply: " <> r <> "): " <> result <> " do"] ++
+      (if s.terminate do ["    terminate(reason, state)"] else [] end) ++
+      ["    __halt(reason, some(state), reply)", "  end",
+      "  defp __halt(reason: atom, state: option[" <> s.state <> "], reply: " <> r <> "): " <> result <> " do", "    " <> primitive(classic, "exit") <> "(reason)", "    {state, reply}", "  end",
+      "  defp self(): " <> server <> " do", "    Server.self()", "  end"]
+    client = ["  def __start(arg: " <> s.arg <> ", name: option[atom], link: boolean): " <> library(classic, "on_start") <> "[" <> server <> "] do",
+      "    started: " <> server <> " = Server.start(none, &__handle/2)", "    taken = case name do", "      some(registered) -> not Server.register(started, registered)",
+      "      none -> false", "    end", "    if taken do", "      Server.stop(started)", "      " <> start.("error", [":already_started"]), "    else",
+      "      case Server.call(started, " <> m <> ".__init(arg), -1) do", "        ok(" <> r <> ".__started) ->", "          if link do",
+      "            " <> primitive(classic, "link") <> "(started)", "          end", "          " <> start.("ok", ["started"]), "        ok(" <> r <> ".__ignored) -> " <> start.("ignore", []),
+      "        ok(" <> r <> ".__failed(reason)) -> " <> start.("error", ["reason"]), "        ok(_) -> " <> start.("error", [":badarg"]), "        error(reason) ->", "          if link do",
+      "            raise(\"" <> module <> " failed to start: \" <> reason)", "          else", "            " <> start.("error", [":crashed"]), "          end", "      end", "    end", "  end"] ++
+      given(s.request, ["  def __call(server: " <> server <> ", request: " <> s.request <> ", timeout: integer): " <> s.reply <> " do",
+        "    case Server.call(server, " <> m <> ".__call(request), timeout) do", "      ok(" <> r <> ".__value(reply)) -> reply",
+        "      ok(_) -> raise(\"GenServer.call to " <> module <> ": the server stopped without replying\")",
+        "      error(reason) -> raise(\"GenServer.call to " <> module <> ": \" <> reason)", "    end", "  end"]) ++
+      given(s.cast, ["  def __cast(server: " <> server <> ", request: " <> s.cast <> "): atom do", "    Server.cast(server, " <> m <> ".__cast(request))", "    :ok", "  end"]) ++
+      given(s.info, ["  def __send(server: " <> server <> ", message: " <> s.info <> "): " <> s.info <> " do", "    Server.cast(server, " <> m <> ".__info(message))", "    message", "  end",
+        "  def __send_after(server: " <> server <> ", message: " <> s.info <> ", time: integer): integer do", "    Server.send_after(server, " <> m <> ".__info(message), time)", "  end"]) ++
+      ["  def __stop(server: " <> server <> ", reason: atom, timeout: integer): atom do", "    Server.call(server, " <> m <> ".__stop(reason), timeout)",
+      "    Server.await(server, timeout)", "    :ok", "  end", "  def __whereis(): option[" <> server <> "] do", "    Server.whereis(" <> name <> ")", "  end",
+      "  def __named(): " <> server <> " do", "    case __whereis() do", "      some(found) -> found",
+      "      none -> raise(\"no process: " <> module <> " is not started under its name\")", "    end", "  end"] ++ (if classic do [] else ["end"] end)
+    Enum.join(types ++ handler ++ calling ++ running ++ client, "\n") <> "\n"
+  end
+  # Server's functions for GenServer, which the compiler's library names
+  # without the __ that marks the compiler's own.
+  def primitive(classic: boolean, name: string): string do
+    if classic do "Server.gen_" <> name else "Server.__" <> name end
+  end
+  # A value or pattern of one of GenServer's results: as Elixir writes it,
+  # {:ok, state}, or classic, as its constructor.
+  def spelled(classic: boolean, union: string, tag: string, args: list[string]): string do
+    if classic do
+      made = "GenServer." <> union <> "__tagged." <> tag <> "__" <> Integer.to_string(length(args))
+      if args == [] do made else made <> "(" <> Enum.join(args, ", ") <> ")" end
+    else
+      if args == [] do ":" <> tag else "{:" <> tag <> ", " <> Enum.join(args, ", ") <> "}" end
+    end
+  end
+  # One of GenServer's result types, as written or as the compiler is given it.
+  def library(classic: boolean, local: string): string do
+    if classic do "GenServer." <> String.upcase(String.slice(local, 0, 1)) <> String.slice(local, 1, String.length(local)) <> "__tagged" else "GenServer." <> local end
+  end
+  def given(v: string, lines: list[string]): list[string] do if v == "" do [] else lines end end
+end

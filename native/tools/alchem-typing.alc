@@ -115,6 +115,18 @@ defmodule AlchemTyping do
     end
   end
 
+  def builtin_decl(kind: string, name: string, local: string, params: string, fields: string, variants: string, attribute: string): Decl do
+    %Decl{kind: kind, name: name, local: local, params: items(params), fields: Enum.map(items(fields), &field_of/1),
+      variants: Enum.map(items(variants), fn v ->
+        [head | vfields] = String.split(v, "\u{1D}")
+        {vname, tag} = case String.split(head, "=", [parts: 2]) do
+          [before, after_it] -> {before, after_it}
+          _ -> {head, ""}
+        end
+        %Variant{name: vname, fields: Enum.map(vfields, &field_of/1), tag: tag}
+      end), exception: false, tagged: attribute != "", attribute: attribute}
+  end
+
   def tables(): Tables do
     rows = Enum.map(String.split(AlchemCheckData.records(), "\n"), fn line -> String.split(line, "\u{1F}") end)
     libs = Map.new(Enum.flat_map(rows, fn row ->
@@ -138,12 +150,9 @@ defmodule AlchemTyping do
     end))
     builtin = Enum.flat_map(rows, fn row ->
       case row do
-        ["T", kind, name, local, params, fields, variants] ->
-          [%Decl{kind: kind, name: name, local: local, params: items(params), fields: Enum.map(items(fields), &field_of/1),
-                 variants: Enum.map(items(variants), fn v ->
-                   [vname | vfields] = String.split(v, "\u{1D}")
-                   %Variant{name: vname, fields: Enum.map(vfields, &field_of/1)}
-                 end), exception: false}]
+        ["T", kind, name, local, params, fields, variants] -> [builtin_decl(kind, name, local, params, fields, variants, "")]
+        # A union of tagged tuples: its attribute, and each variant name=tag.
+        ["T", kind, name, local, params, fields, variants, attribute] -> [builtin_decl(kind, name, local, params, fields, variants, attribute)]
         _ -> []
       end
     end)
@@ -334,6 +343,11 @@ defmodule AlchemTyping do
     # file source, made the variant the constructor names, as the compiler
     # is given it (Tagged.rewritten); fields is how many follow the tag.
     tagged(source: string, line: integer, column: integer, constructor: string, fields: integer)
+    # A call of GenServer's functions, or send or Process.send_after given a
+    # server, at line and column of the file source, is the call of what use
+    # GenServer gave the module (genServerCall): the callee and each
+    # argument, "#k" for the k-th written or the text to write.
+    served(source: string, line: integer, column: integer, callee: string, args: list[string])
   end
 
   def note(c: Ctx, n: Note): boolean do
@@ -607,7 +621,9 @@ defmodule AlchemTyping do
           some(d) -> if length(args) != length(d.params) do d.local <> " requires " <> plural(length(d.params), "type argument") else "" end
           none ->
             if named(t) != none do "unknown type " <> AlchemLexer.go_quote(head) else
-              if (head == "pid" or head == "supervisor" or head == "server") and not Enum.all?(args, fn a -> sendable?(c, a) end) do "mailbox messages cannot contain functions" else "" end
+              if head == "server" and length(args) != 2 do "server takes the types of the requests and the replies, server[q, r]; written alone it is the server of a module that uses GenServer" else
+                if (head == "pid" or head == "supervisor" or head == "server") and not Enum.all?(args, fn a -> sendable?(c, a) end) do "mailbox messages cannot contain functions" else "" end
+              end
             end
         end
       end
@@ -1119,9 +1135,55 @@ defmodule AlchemTyping do
       error(stop) -> error(carry(stop, f.thrown))
       ok({t, next}) ->
         if t == "void" and not st do fail(e, tx(e, "Name") <> " returns no value") else
-          if want != "" and t != want and not fills_hint?(t, want) do fail(e, "expected " <> want <> ", found " <> t <> tagged_hint(c, want, t)) else ok({t, next}) end
+          if want != "" and t != want and not fills_hint?(t, want) do fail(e, mismatch(c, e, want, t)) else ok({t, next}) end
         end
     end
+  end
+
+  # What a value of another type than the one expected is told: an atom
+  # or tuple written where a tagged union is expected is not one of its
+  # shapes, which are listed.
+  def mismatch(c: Ctx, e: AlchemJson.J, want: string, t: string): string do
+    {head, _} = split(want)
+    shaped = case Map.get(c.types, head) do
+      some(d) ->
+        if d.tagged and (t == "atom" or String.starts_with?(t, "tuple[atom")) do
+          case atom_tagged(e, "Args") do
+            some({tag, rest}) -> some(tag_shape(tag, length(rest)) <> ", which is not one of its shapes: " <> tagged_shapes(c, d))
+            none -> none
+          end
+        else none end
+      none -> none
+    end
+    case shaped do
+      some(text) -> "expected " <> want <> ", found " <> text
+      none -> "expected " <> want <> ", found " <> t <> tagged_hint(c, want, t)
+    end
+  end
+  # A tag and a tuple size as a pattern: :read, {:add, _}.
+  def tag_shape(tag: string, fields: integer): string do
+    if fields == 0 do ":" <> tag else "{:" <> tag <> String.duplicate(", _", fields) <> "}" end
+  end
+  # The shapes of a union of tagged tuples, with the names of their
+  # fields, or their types where @type named them e1, e2 ...
+  def tagged_shapes(c: Ctx, d: Decl): string do
+    Enum.join(Enum.map(d.variants, fn v ->
+      tag = if v.tag == "" do v.name else v.tag end
+      if v.fields == [] do ":" <> tag else
+        parts = Enum.map(v.fields, fn field ->
+          {head, _} = split(field.type)
+          inner = case Map.get(c.types, head) do
+            some(x) -> if x.tagged and length(x.variants) == 1 do some(tagged_shapes(c, x)) else none end
+            none -> none
+          end
+          case inner do
+            some(text) -> text
+            none -> if Regex.match?(~r/^e[0-9]+$/, field.name) do field.type else field.name end
+          end
+        end)
+        "{" <> Enum.join([":" <> tag | parts], ", ") <> "}"
+      end
+    end), " | ")
   end
 
   # :tag and {:tag, ...} become a union declared with @type only where it
@@ -2433,12 +2495,234 @@ defmodule AlchemTyping do
   end
 
   def call(c: Ctx, e: AlchemJson.J, scope: map[string, string], want: string, st: boolean, f: Flow): result[tuple[string, Flow], tuple[string, string]] do
+    case served(c, e, scope, f) do
+      error(stop) -> error(stop)
+      ok(some(rewritten)) -> call(c, rewritten, scope, want, st, f)
+      ok(none) -> declared_call(c, e, scope, want, st, f)
+    end
+  end
+  def declared_call(c: Ctx, e: AlchemJson.J, scope: map[string, string], want: string, st: boolean, f: Flow): result[tuple[string, Flow], tuple[string, string]] do
     n = tx(e, "Name")
     tuple = (n == "elem" or n == "put_elem") and not Map.has_key?(c.functions, n) and Map.get(scope, n, "") == ""
     if tuple or not Map.has_key?(c.declared, n) do plain_call(c, e, scope, want, st, f) else
       case dispatch(c, e, scope, f) do
         error(s) -> error(s)
         ok({chosen, next}) -> plain_call(c, chosen, scope, want, st, next)
+      end
+    end
+  end
+
+  # ---- GenServer (genServerCall) ----
+
+  # A name written as a module's: Counter, MyApp.Counter.
+  def module_name?(n: string): boolean do n != "" and AlchemLower.upper_first?(n) end
+  def written_module?(e: AlchemJson.J, scope: map[string, string]): boolean do
+    n = tx(e, "Name")
+    tx(e, "Kind") == "name" and (n == "__MODULE__" or module_name?(n)) and Map.get(scope, n, "") == ""
+  end
+  def module_of_current(c: Ctx): string do
+    case Map.get(c.functions, c.current) do
+      some(fun) -> tx(fun, "Module")
+      none -> ""
+    end
+  end
+  # The module whose server a GenServer function is given, and whether it
+  # was named (Counter, __MODULE__) rather than given as a server.
+  def served_module(c: Ctx, e: AlchemJson.J, scope: map[string, string], what: string, f: Flow): result[tuple[string, boolean], tuple[string, string]] do
+    if written_module?(e, scope) do
+      module = if tx(e, "Name") == "__MODULE__" do module_of_current(c) else tx(e, "Name") end
+      if not Map.has_key?(c.types, module <> ".GenServerMessage") do error(at(e, what <> " takes a module that uses GenServer; " <> module <> " does not")) else ok({module, true}) end
+    else
+      case one(c, e, scope, "", f) do
+        error(stop) -> error(stop)
+        ok({t, _}) ->
+          case server_module(t) do
+            some(module) -> ok({module, false})
+            none -> error(at(e, what <> " takes a server started with GenServer.start_link, or the name of its module; found " <> t))
+          end
+      end
+    end
+  end
+  def server_module(t: string): option[string] do
+    {head, parts} = split(t)
+    if head == "server" and length(parts) == 2 and String.ends_with?(hd(parts), ".GenServerMessage") do some(String.slice(hd(parts), 0, String.length(hd(parts)) - 17)) else none end
+  end
+  # The name of a function use GenServer gave a module.
+  def served_function(c: Ctx, module: string, name: string): string do
+    if Map.has_key?(c.functions, module <> "." <> name) do module <> "." <> name else name end
+  end
+
+  # A call of GenServer's functions, or send and Process.send_after given a
+  # server, as the call of what use GenServer gave the server's module;
+  # none for any other call.
+  def served(c: Ctx, e: AlchemJson.J, scope: map[string, string], f: Flow): result[option[AlchemJson.J], tuple[string, string]] do
+    n = tx(e, "Name")
+    args = its(e, "Args")
+    if shadowed?(c, n, scope) or Map.has_key?(c.functions, n) or not (n in ["send", "Process.send_after"] or String.starts_with?(n, "GenServer.")) do ok(none) else
+      case n do
+        "send" -> served_send(c, e, scope, f, 2, "__send")
+        "Process.send_after" -> served_send(c, e, scope, f, 3, "__send_after")
+        "GenServer.start_link" -> served_start(c, e, scope, f, true)
+        "GenServer.start" -> served_start(c, e, scope, f, false)
+        "GenServer.call" ->
+          if length(args) != 2 and length(args) != 3 do error(at(e, "GenServer.call takes the server, the request and, if not 5000, a timeout in milliseconds")) else
+            timeout = if length(args) == 3 do Enum.at(args, 2, nojson()) else AlchemLower.integer_at(5000, num(e, "Line"), num(e, "Column")) end
+            timed = if infinity?(timeout) do {AlchemLower.integer_at(-1, num(e, "Line"), num(e, "Column")), "-1"} else {timeout, if length(args) == 3 do "#2" else "5000" end} end
+            served_targeted(c, e, scope, f, "__call", [{Enum.at(args, 1, nojson()), "#1"}, timed])
+          end
+        "GenServer.cast" ->
+          if length(args) != 2 do error(at(e, "GenServer.cast takes the server and the request")) else served_targeted(c, e, scope, f, "__cast", [{Enum.at(args, 1, nojson()), "#1"}]) end
+        "GenServer.stop" ->
+          if length(args) != 1 and length(args) != 3 do error(at(e, "GenServer.stop takes the server, or the server, a reason and a timeout")) else
+            line = num(e, "Line")
+            column = num(e, "Column")
+            rest = if length(args) == 3 do
+              timeout = Enum.at(args, 2, nojson())
+              [{Enum.at(args, 1, nojson()), "#1"}, if infinity?(timeout) do {AlchemLower.integer_at(-1, line, column), "-1"} else {timeout, "#2"} end]
+            else
+              [{atom_at("normal", line, column), ":normal"}, {AlchemLower.integer_at(-1, line, column), "-1"}]
+            end
+            served_targeted(c, e, scope, f, "__stop", rest)
+          end
+        "GenServer.whereis" ->
+          if length(args) != 1 do error(at(e, "GenServer.whereis takes the module a server is registered under")) else
+            case served_module(c, hd(args), scope, n, f) do
+              error(stop) -> error(stop)
+              ok({_, false}) -> error(at(e, "GenServer.whereis takes the name of a module that uses GenServer"))
+              ok({module, true}) -> served_made(c, e, module, "__whereis", [])
+            end
+          end
+        "GenServer.reply" ->
+          if length(args) != 2 do error(at(e, "GenServer.reply takes the from handle_call was given and the reply")) else
+            from = hd(args)
+            if tx(from, "Kind") != "name" or Map.get(scope, tx(from, "Name"), "") == "" do error(at(e, "GenServer.reply takes the from handle_call was given, by its name")) else
+              note_served(c, e, tx(from, "Name"), ["#1"])
+              ok(some(expression("call", e, [{"Name", g(from, "Name")}, {"Args", AlchemJson.J.list([Enum.at(args, 1, nojson())])}])))
+            end
+          end
+        _ -> error(at(e, n <> " is not one of GenServer's functions: start_link, start, call, cast, reply, stop and whereis"))
+      end
+    end
+  end
+  def infinity?(e: AlchemJson.J): boolean do tx(e, "Kind") == "literal" and tx(g(e, "Value"), "Kind") == "atom" and tx(g(e, "Value"), "Text") == "infinity" end
+  def atom_at(text: string, line: integer, column: integer): AlchemJson.J do
+    AlchemLower.ex("literal", line, column, [{"Value", AlchemLower.literal_of("atom", [{"Text", AlchemJson.J.text(text)}])}])
+  end
+  # send and Process.send_after: only a server goes this way, any other
+  # target to the functions that take it.
+  def served_send(c: Ctx, e: AlchemJson.J, scope: map[string, string], f: Flow, count: integer, function: string): result[option[AlchemJson.J], tuple[string, string]] do
+    args = its(e, "Args")
+    if length(args) != count do ok(none) else
+      first = hd(args)
+      going = if written_module?(first, scope) do true else
+        case one(c, first, scope, "", f) do
+          ok({t, _}) -> server_module(t) != none
+          error(_) -> false
+        end
+      end
+      if not going do ok(none) else
+        rest = Enum.map(Enum.with_index(Enum.drop(args, 1)), fn {a, k} -> {a, "#" <> Integer.to_string(k + 1)} end)
+        served_targeted(c, e, scope, f, function, rest)
+      end
+    end
+  end
+  # A call whose first argument is the server: given, or the one registered
+  # under the module's name.
+  def served_targeted(c: Ctx, e: AlchemJson.J, scope: map[string, string], f: Flow, function: string, rest: list[tuple[AlchemJson.J, string]]): result[option[AlchemJson.J], tuple[string, string]] do
+    first = hd(its(e, "Args"))
+    case served_module(c, first, scope, tx(e, "Name"), f) do
+      error(stop) -> error(stop)
+      ok({module, named}) ->
+        {target, text} = if named do
+          {AlchemLower.ex("call", num(first, "Line"), num(first, "Column"), [{"Name", AlchemJson.J.text(served_function(c, module, "__named"))}]), callee_text(c, module, "__named") <> "()"}
+        else {first, "#0"} end
+        served_made(c, e, module, function, [{target, text} | rest])
+    end
+  end
+  def served_made(c: Ctx, e: AlchemJson.J, module: string, function: string, args: list[tuple[AlchemJson.J, string]]): result[option[AlchemJson.J], tuple[string, string]] do
+    name = served_function(c, module, function)
+    if not Map.has_key?(c.functions, name) do
+      callback = case function do
+        "__call" -> "handle_call/3"
+        "__cast" -> "handle_cast/2"
+        _ -> "handle_info/2"
+      end
+      error(at(e, tx(e, "Name") <> ": " <> module <> " has no " <> callback))
+    else
+      note_served(c, e, callee_text(c, module, function), Enum.map(args, fn {_, text} -> text end))
+      ok(some(expression("call", e, [{"Name", AlchemJson.J.text(name)}, {"Args", AlchemJson.J.list(Enum.map(args, fn {a, _} -> a end))}])))
+    end
+  end
+  # How the compiler is given the call of a function use GenServer gave a
+  # module: by its name alone within the module.
+  def callee_text(c: Ctx, module: string, function: string): string do
+    if module_of_current(c) == module do function else module <> "." <> function end
+  end
+  def note_served(c: Ctx, e: AlchemJson.J, callee: string, args: list[string]): boolean do
+    source = case Map.get(c.functions, c.current) do
+      some(fun) -> tx(fun, "Source")
+      none -> ""
+    end
+    note(c, Note.served(source, num(e, "Line"), num(e, "Column"), callee, args))
+  end
+  # GenServer.start_link and start: the module, its init argument and the
+  # options, of which name: registers the server.
+  def served_start(c: Ctx, e: AlchemJson.J, scope: map[string, string], f: Flow, link: boolean): result[option[AlchemJson.J], tuple[string, string]] do
+    n = tx(e, "Name")
+    args = its(e, "Args")
+    line = num(e, "Line")
+    column = num(e, "Column")
+    if length(args) < 2 or length(args) > 3 do error(at(e, n <> " takes the module, its init argument and options: " <> n <> "(Counter, 0, name: Counter)")) else
+      case served_module(c, hd(args), scope, n, f) do
+        error(stop) -> error(stop)
+        ok({_, false}) -> error(at(e, n <> " takes the module that uses GenServer, written Counter or __MODULE__"))
+        ok({module, true}) ->
+          start: result[tuple[AlchemJson.J, string], tuple[string, string]] = ok({AlchemLower.ex("name", line, column, [{"Name", AlchemJson.J.text("none")}]), "none"})
+          registered = if length(args) < 3 do start else
+            options = Enum.at(args, 2, nojson())
+            if tx(options, "Kind") != "list" do error(at(e, "the options of " <> n <> " are written name: value")) else
+              Enum.reduce(its(options, "Args"), start, fn option, sofar ->
+                case sofar do
+                  error(stop) -> error(stop)
+                  ok(given) -> start_option(c, e, scope, f, module, option, given)
+                end
+              end)
+            end
+          end
+          case registered do
+            error(stop) -> error(stop)
+            ok({name, text}) -> served_made(c, e, module, "__start", [{Enum.at(args, 1, nojson()), "#1"}, {name, text}, {AlchemLower.truth_at(link, line, column), if link do "true" else "false" end}])
+          end
+      end
+    end
+  end
+  def start_option(c: Ctx, e: AlchemJson.J, scope: map[string, string], f: Flow, module: string, option: AlchemJson.J, given: tuple[AlchemJson.J, string]): result[tuple[AlchemJson.J, string], tuple[string, string]] do
+    n = tx(e, "Name")
+    pair = its(option, "Args")
+    key = Enum.at(pair, 0, nojson())
+    if tx(option, "Kind") != "tuple" or length(pair) != 2 or tx(key, "Kind") != "literal" or tx(g(key, "Value"), "Kind") != "atom" do error(at(e, "the options of " <> n <> " are written name: value")) else
+      value = Enum.at(pair, 1, nojson())
+      line = num(e, "Line")
+      column = num(e, "Column")
+      case tx(g(key, "Value"), "Text") do
+        "name" ->
+          named = if tx(value, "Kind") == "literal" and tx(g(value, "Value"), "Kind") == "atom" do ok({tx(g(value, "Value"), "Text"), ":" <> tx(g(value, "Value"), "Text")}) else
+            if written_module?(value, scope) do
+              case served_module(c, value, scope, "name:", f) do
+                error(stop) -> error(stop)
+                ok({other, _}) -> if other != module do error(at(e, "name: " <> other <> " registers a " <> module <> " server under another module's name")) else ok({"Elixir." <> module, ":gen_server_" <> String.replace(module, ".", "_")}) end
+              end
+            else error(at(e, "name: takes an atom or the module's name, written name: __MODULE__")) end
+          end
+          case named do
+            error(stop) -> error(stop)
+            ok({atom, text}) -> ok({AlchemLower.ex("call", line, column, [{"Name", AlchemJson.J.text("some")}, {"Args", AlchemJson.J.list([atom_at(atom, line, column)])}]), "some(" <> text <> ")"})
+          end
+        "timeout" -> ok(given)
+        "debug" -> ok(given)
+        "hibernate_after" -> ok(given)
+        "spawn_opt" -> ok(given)
+        other -> error(at(e, n <> " takes the options name:, timeout:, debug:, hibernate_after: and spawn_opt:, not " <> other <> ":"))
       end
     end
   end
@@ -3800,7 +4084,7 @@ defmodule AlchemTyping do
 
   def reserved?(name: string): boolean do
     name in ["IO", "List", "Map", "Process", "Supervisor", "Server", "String", "Integer", "Float", "File", "System", "Time",
-             "Kernel", "Enum", "Stream", "MapSet", "Path", "Base", "Binary", "Bitwise", "Regex", "Task", "Agent", "Function", "JSON", "Date", "DateTime", "NaiveDateTime", "Calendar", "URI", "Version", "Duration", "Logger", "OptionParser", "Atom", "Keyword", "Port", "Node", "Registry", "DynamicSupervisor", "TCP", "HTTP", "Task.Supervisor", "TCP.Event", "UDP", "UDP.Event", "Gen", "IO.ANSI", "Port.Info", "File.Stat", "Version.Requirement", "PortEvent", "Range", "WebSocket", "WebSocket.Event", "Markup.Value", "Markup.Parts", "Crypto", "Markup", "DiskStore"]
+             "Kernel", "Enum", "Stream", "MapSet", "Path", "Base", "Binary", "Bitwise", "Regex", "Task", "Agent", "Function", "JSON", "Date", "DateTime", "NaiveDateTime", "Calendar", "URI", "Version", "Duration", "Logger", "OptionParser", "Atom", "Keyword", "Port", "Node", "Registry", "DynamicSupervisor", "TCP", "HTTP", "Task.Supervisor", "TCP.Event", "UDP", "UDP.Event", "Gen", "IO.ANSI", "Port.Info", "File.Stat", "Version.Requirement", "PortEvent", "Range", "WebSocket", "WebSocket.Event", "Markup.Value", "Markup.Parts", "Crypto", "Markup", "DiskStore", "GenServer"]
   end
 
   # The checks of each declaration after all are known.
@@ -4093,6 +4377,7 @@ defmodule AlchemTyping do
     notes = Enum.filter(Agent.get(holder, fn held -> held end), fn n ->
       case n do
         Note.tagged(_, _, _, _, _) -> true
+        Note.served(_, _, _, _, _) -> true
         _ -> false
       end
     end)
@@ -4133,6 +4418,7 @@ defmodule AlchemTyping do
                   kept = Enum.filter(Agent.get(notes, fn held -> held end), fn n ->
                     case n do
                       Note.tagged(_, _, _, _, _) -> true
+                      Note.served(_, _, _, _, _) -> true
                       _ -> false
                     end
                   end)
