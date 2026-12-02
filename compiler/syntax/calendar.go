@@ -188,6 +188,7 @@ func init() {
 		lib("Logger."+level, "string, list[tuple[atom,string]] -> void", "logAt("+strconv.Itoa(index)+") ctx")
 	}
 	lib("Logger.log", "atom, string -> void", "logLog ctx where")
+	lib("Logger.compare_levels", "atom, atom -> atom", "logCompareLevels ctx where")
 	lib("Logger.metadata", "list[tuple[atom,string]] -> void", "logMetadata ctx")
 	lib("Logger.metadata", "-> list[tuple[atom,string]]", "logCurrentMetadata ctx")
 	lib("Logger.add_handler", "atom, fn[atom,string,list[tuple[atom,string]],b] -> boolean", "logAddHandler ctx")
@@ -234,6 +235,8 @@ func init() {
 	lib("Duration.multiply", "Duration, integer -> Duration", "durationMultiply")
 	lib("Duration.to_iso8601", "Duration -> string", "durationIso")
 	lib("Duration.from_iso8601", "string -> result[Duration,string]", "durationParse")
+	lib("Duration.to_string", "Duration -> string", "durationString")
+	lib("Duration.from_iso8601!", "string -> Duration", "durationParseBang ctx where")
 	lib("DateTime.shift_zone", "DateTime, string -> result[DateTime,string]", "calShiftZone")
 	lib("DateTime.shift_zone!", "DateTime, string -> DateTime", "calShiftZoneBang ctx where")
 	lib("DateTime.now", "string -> result[DateTime,string]", "calNowIn")

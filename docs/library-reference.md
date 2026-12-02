@@ -7188,6 +7188,19 @@ alx> case Duration.from_iso8601("soon") do
 "invalid"
 ```
 
+### Duration.from_iso8601!
+
+```
+Duration.from_iso8601!(string) -> Duration
+```
+
+Duration.from_iso8601 that fails on text that is no duration.
+
+```elixir
+alx> Duration.to_string(Duration.from_iso8601!("P1DT2H"))
+"1d 2h"
+```
+
 ### Duration.hours
 
 ```
@@ -7318,6 +7331,21 @@ alx> Duration.to_iso8601(Duration.add(Duration.years(1), Duration.minutes(90)))
 "P1YT90M"
 alx> Duration.to_iso8601(Duration.days(0))
 "PT0S"
+```
+
+### Duration.to_string
+
+```
+Duration.to_string(Duration) -> string
+```
+
+Writes a duration as Elixir does: each unit that is not zero with its short name (a, mo, wk, d, h, min, s), apart by spaces; 0s for none.
+
+```elixir
+alx> Duration.to_string(Duration.new!([hour: 1, minute: 30]))
+"1h 30min"
+alx> Duration.to_string(Duration.new!([]))
+"0s"
 ```
 
 ### Duration.weeks
@@ -8516,6 +8544,19 @@ alx> File.open(Path.join(System.tmp_dir!(), "io_binread_doc.txt"), [:read], fn f
 ok(some("byt"))
 ```
 
+### IO.chardata_to_string
+
+```
+IO.chardata_to_string(list[string]) -> string
+```
+
+The strings of a list joined into one.
+
+```elixir
+alx> IO.chardata_to_string(["a", "b"])
+"ab"
+```
+
 ### IO.gets
 
 ```
@@ -8542,6 +8583,32 @@ alx> [1, 2, 3] |> IO.inspect([label: "xs"]) |> length()
 3
 alx> [1, 2, 3] |> IO.inspect([limit: 2]) |> length()
 3
+```
+
+### IO.iodata_length
+
+```
+IO.iodata_length(list[string]) -> integer
+```
+
+The bytes the strings of a list hold together.
+
+```elixir
+alx> IO.iodata_length(["ab", "c"])
+3
+```
+
+### IO.iodata_to_binary
+
+```
+IO.iodata_to_binary(list[string]) -> string
+```
+
+The strings of a list joined into one.
+
+```elixir
+alx> IO.iodata_to_binary(["ab", "c"])
+"abc"
 ```
 
 ### IO.puts
@@ -9486,6 +9553,21 @@ alx> Process.receive(me, 1000)
 {true, "error handled"}
 alx> Logger.remove_handler(:doc_handler)
 true
+```
+
+### Logger.compare_levels
+
+```
+Logger.compare_levels(atom, atom) -> atom
+```
+
+Orders two of Elixir's levels of a log message, from :debug up to :emergency.
+
+```elixir
+alx> Logger.compare_levels(:debug, :info)
+:lt
+alx> Logger.compare_levels(:error, :error)
+:eq
 ```
 
 ### Logger.configure
@@ -12451,6 +12533,19 @@ alx> String.starts_with?(IO.ANSI.black_background(), "\e[")
 true
 ```
 
+### IO.ANSI.blink_off
+
+```
+IO.ANSI.blink_off() -> string
+```
+
+The escape sequence for blink off.
+
+```elixir
+alx> String.starts_with?(IO.ANSI.blink_off(), "\e[")
+true
+```
+
 ### IO.ANSI.blink_rapid
 
 ```
@@ -12724,6 +12819,19 @@ alx> IO.ANSI.enabled?() or not IO.ANSI.enabled?()
 true
 ```
 
+### IO.ANSI.encircled
+
+```
+IO.ANSI.encircled() -> string
+```
+
+The escape sequence for encircled.
+
+```elixir
+alx> String.starts_with?(IO.ANSI.encircled(), "\e[")
+true
+```
+
 ### IO.ANSI.faint
 
 ```
@@ -12734,6 +12842,123 @@ The escape sequence for faint.
 
 ```elixir
 alx> String.starts_with?(IO.ANSI.faint(), "\e[")
+true
+```
+
+### IO.ANSI.font_1
+
+```
+IO.ANSI.font_1() -> string
+```
+
+The escape sequence for font 1.
+
+```elixir
+alx> String.starts_with?(IO.ANSI.font_1(), "\e[")
+true
+```
+
+### IO.ANSI.font_2
+
+```
+IO.ANSI.font_2() -> string
+```
+
+The escape sequence for font 2.
+
+```elixir
+alx> String.starts_with?(IO.ANSI.font_2(), "\e[")
+true
+```
+
+### IO.ANSI.font_3
+
+```
+IO.ANSI.font_3() -> string
+```
+
+The escape sequence for font 3.
+
+```elixir
+alx> String.starts_with?(IO.ANSI.font_3(), "\e[")
+true
+```
+
+### IO.ANSI.font_4
+
+```
+IO.ANSI.font_4() -> string
+```
+
+The escape sequence for font 4.
+
+```elixir
+alx> String.starts_with?(IO.ANSI.font_4(), "\e[")
+true
+```
+
+### IO.ANSI.font_5
+
+```
+IO.ANSI.font_5() -> string
+```
+
+The escape sequence for font 5.
+
+```elixir
+alx> String.starts_with?(IO.ANSI.font_5(), "\e[")
+true
+```
+
+### IO.ANSI.font_6
+
+```
+IO.ANSI.font_6() -> string
+```
+
+The escape sequence for font 6.
+
+```elixir
+alx> String.starts_with?(IO.ANSI.font_6(), "\e[")
+true
+```
+
+### IO.ANSI.font_7
+
+```
+IO.ANSI.font_7() -> string
+```
+
+The escape sequence for font 7.
+
+```elixir
+alx> String.starts_with?(IO.ANSI.font_7(), "\e[")
+true
+```
+
+### IO.ANSI.font_8
+
+```
+IO.ANSI.font_8() -> string
+```
+
+The escape sequence for font 8.
+
+```elixir
+alx> String.starts_with?(IO.ANSI.font_8(), "\e[")
+true
+```
+
+### IO.ANSI.font_9
+
+```
+IO.ANSI.font_9() -> string
+```
+
+The escape sequence for font 9.
+
+```elixir
+alx> String.starts_with?(IO.ANSI.font_9(), "\e[")
 true
 ```
 
@@ -12750,6 +12975,19 @@ alx> IO.ANSI.format([red: "", text: "alert"], false)
 "alert"
 alx> IO.ANSI.format([bright: "", text: "x"], true)
 "\e[1mx\e[0m"
+```
+
+### IO.ANSI.framed
+
+```
+IO.ANSI.framed() -> string
+```
+
+The escape sequence for framed.
+
+```elixir
+alx> String.starts_with?(IO.ANSI.framed(), "\e[")
+true
 ```
 
 ### IO.ANSI.green
@@ -12789,6 +13027,32 @@ The sequence that moves the cursor to the top left.
 ```elixir
 alx> IO.ANSI.home()
 "\e[H"
+```
+
+### IO.ANSI.inverse
+
+```
+IO.ANSI.inverse() -> string
+```
+
+The escape sequence for inverse.
+
+```elixir
+alx> String.starts_with?(IO.ANSI.inverse(), "\e[")
+true
+```
+
+### IO.ANSI.inverse_off
+
+```
+IO.ANSI.inverse_off() -> string
+```
+
+The escape sequence for inverse off.
+
+```elixir
+alx> String.starts_with?(IO.ANSI.inverse_off(), "\e[")
+true
 ```
 
 ### IO.ANSI.italic
@@ -13064,6 +13328,32 @@ alx> String.starts_with?(IO.ANSI.normal(), "\e[")
 true
 ```
 
+### IO.ANSI.not_crossed_out
+
+```
+IO.ANSI.not_crossed_out() -> string
+```
+
+The escape sequence for not crossed out.
+
+```elixir
+alx> String.starts_with?(IO.ANSI.not_crossed_out(), "\e[")
+true
+```
+
+### IO.ANSI.not_framed_encircled
+
+```
+IO.ANSI.not_framed_encircled() -> string
+```
+
+The escape sequence for not framed encircled.
+
+```elixir
+alx> String.starts_with?(IO.ANSI.not_framed_encircled(), "\e[")
+true
+```
+
 ### IO.ANSI.not_italic
 
 ```
@@ -13074,6 +13364,45 @@ The escape sequence for not italic.
 
 ```elixir
 alx> String.starts_with?(IO.ANSI.not_italic(), "\e[")
+true
+```
+
+### IO.ANSI.not_overlined
+
+```
+IO.ANSI.not_overlined() -> string
+```
+
+The escape sequence for not overlined.
+
+```elixir
+alx> String.starts_with?(IO.ANSI.not_overlined(), "\e[")
+true
+```
+
+### IO.ANSI.overlined
+
+```
+IO.ANSI.overlined() -> string
+```
+
+The escape sequence for overlined.
+
+```elixir
+alx> String.starts_with?(IO.ANSI.overlined(), "\e[")
+true
+```
+
+### IO.ANSI.primary_font
+
+```
+IO.ANSI.primary_font() -> string
+```
+
+The escape sequence for primary font.
+
+```elixir
+alx> String.starts_with?(IO.ANSI.primary_font(), "\e[")
 true
 ```
 
@@ -13116,6 +13445,19 @@ alx> String.starts_with?(IO.ANSI.reset(), "\e[")
 true
 ```
 
+### IO.ANSI.reveal
+
+```
+IO.ANSI.reveal() -> string
+```
+
+The escape sequence for reveal.
+
+```elixir
+alx> String.starts_with?(IO.ANSI.reveal(), "\e[")
+true
+```
+
 ### IO.ANSI.reverse
 
 ```
@@ -13126,6 +13468,19 @@ The escape sequence for reverse.
 
 ```elixir
 alx> String.starts_with?(IO.ANSI.reverse(), "\e[")
+true
+```
+
+### IO.ANSI.reverse_off
+
+```
+IO.ANSI.reverse_off() -> string
+```
+
+The escape sequence for reverse off.
+
+```elixir
+alx> String.starts_with?(IO.ANSI.reverse_off(), "\e[")
 true
 ```
 

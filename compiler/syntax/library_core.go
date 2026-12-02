@@ -9,7 +9,8 @@ var ANSINames = []string{"reset", "bright", "faint", "italic", "underline", "bli
 	"black", "red", "green", "yellow", "blue", "magenta", "cyan", "white", "default_color",
 	"black_background", "red_background", "green_background", "yellow_background", "blue_background", "magenta_background", "cyan_background", "white_background", "default_background",
 	"light_black", "light_red", "light_green", "light_yellow", "light_blue", "light_magenta", "light_cyan", "light_white",
-	"light_black_background", "light_red_background", "light_green_background", "light_yellow_background", "light_blue_background", "light_magenta_background", "light_cyan_background", "light_white_background"}
+	"light_black_background", "light_red_background", "light_green_background", "light_yellow_background", "light_blue_background", "light_magenta_background", "light_cyan_background", "light_white_background",
+	"inverse", "inverse_off", "reverse_off", "blink_off", "reveal", "not_crossed_out", "primary_font", "font_1", "font_2", "font_3", "font_4", "font_5", "font_6", "font_7", "font_8", "font_9", "framed", "encircled", "overlined", "not_framed_encircled", "not_overlined"}
 
 func init() {
 	// Kernel functions are called without a module name.
@@ -375,6 +376,9 @@ func init() {
 	}
 	lib("IO.ANSI.enabled?", "-> boolean", "ansiEnabled")
 	lib("IO.ANSI.format", "list[tuple[atom,string]], boolean -> string", "ansiFormat")
+	lib("IO.iodata_to_binary", "list[string] -> string", "ioIodataToBinary")
+	lib("IO.iodata_length", "list[string] -> integer", "ioIodataLength")
+	lib("IO.chardata_to_string", "list[string] -> string", "ioIodataToBinary")
 	lib("IO.ANSI.clear", "-> string", "ansiClear")
 	lib("IO.ANSI.clear_line", "-> string", "ansiClearLine")
 	lib("IO.ANSI.home", "-> string", "ansiHome")
