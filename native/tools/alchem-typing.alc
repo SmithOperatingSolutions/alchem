@@ -236,7 +236,9 @@ defmodule AlchemTyping do
   # ast.Equatable.
   def equatable_shape?(t: string): boolean do
     {head, _} = split(t)
-    if capability?(t, "pid") or capability?(t, "supervisor") or head in handles() or fn_parts(t) != none or tvar?(t) do false else
+    process = head in ["pid", "supervisor", "server", "agent", "task", "registry", "dynamic_supervisor"]
+    if process do true else
+    if head in handles() or fn_parts(t) != none or tvar?(t) do false else
       args_ok = case named(t) do
         some({_, args}) -> Enum.all?(args, &equatable_shape?/1)
         none -> true
@@ -255,6 +257,7 @@ defmodule AlchemTyping do
             end
         end
       end
+    end
     end
   end
 
@@ -562,7 +565,9 @@ defmodule AlchemTyping do
     case Map.get(c.types, head) do
       some(d) ->
         if d.kind != "sum" do none else
-          case Enum.find_index(d.variants, fn v -> (if v.tag == "" do v.name else v.tag end) == tag and length(v.fields) == arity end) do
+          # A variant that holds a value of a type of a union (tag "", name
+          # __type) is no tag's.
+          case Enum.find_index(d.variants, fn v -> not (d.tagged and v.tag == "") and (if v.tag == "" do v.name else v.tag end) == tag and length(v.fields) == arity end) do
             some(index) -> some({d, index})
             none -> none
           end
@@ -570,6 +575,72 @@ defmodule AlchemTyping do
       none -> none
     end
   end
+  # The variant of a union declared with @type that holds a value of the
+  # type t (non_neg_integer | :infinity holds an integer): its declaration
+  # and index.
+  def plain_variant(c: Ctx, want: string, t: string): option[tuple[Decl, integer]] do
+    {head, _} = split(want)
+    case Map.get(c.types, head) do
+      some(d) ->
+        if not d.tagged do none else
+          found = Enum.find(Enum.with_index(d.variants), fn {v, i} ->
+            v.tag == "" and (case field_types(c, want, i) do
+              some({_, [only]}) -> only == t
+              _ -> false
+            end)
+          end)
+          case found do
+            some({_, i}) -> some({d, i})
+            none -> none
+          end
+        end
+      none -> none
+    end
+  end
+  # The plain variant a test such as is_integer(n) picks out of a union.
+  def tested_type(name: string): string do
+    case name do
+      "is_integer" -> "integer"
+      "is_binary" -> "string"
+      "is_atom" -> "atom"
+      "is_float" -> "float"
+      "is_boolean" -> "boolean"
+      _ -> ""
+    end
+  end
+  # An arm name when is_integer(name) -> of a case on a union that holds
+  # integers matches that variant, binding name to the integer: its pattern
+  # is the variant's and it has no guard.
+  def narrowed(c: Ctx, arm: AlchemJson.J, typ: string): AlchemJson.J do
+    pj = g(arm, "Pattern")
+    guard = g(arm, "Guard")
+    if null?(arm, "Guard") or AlchemJson.null?(pj) or tx(pj, "Kind") != "name" or tx(guard, "Kind") != "call" or length(its(guard, "Args")) != 1 do arm else
+      tested = hd(its(guard, "Args"))
+      wanted = tested_type(tx(guard, "Name"))
+      if wanted == "" or tx(tested, "Kind") != "name" or tx(tested, "Name") != tx(pj, "Name") do arm else
+        case plain_variant(c, typ, wanted) do
+          none -> arm
+          some({d, index}) ->
+            note(c, Note.tagged(current_source(c), num(pj, "Line"), num(pj, "Column"), written_constructor(c, d, index), -3))
+            variant = AlchemJson.put_all(pj, [{"Kind", AlchemJson.str("variant")}, {"Name", AlchemJson.str(variant_key(c, d, index))}, {"Children", AlchemJson.J.list([pj])}])
+            AlchemJson.put_all(arm, [{"Pattern", variant}, {"Guard", AlchemJson.J.null}])
+        end
+      end
+    end
+  end
+  def current_source(c: Ctx): string do
+    case Map.get(c.functions, c.current) do
+      some(fun) -> tx(fun, "Source")
+      none -> ""
+    end
+  end
+  # Where a value was made the variant of a union that holds it: the
+  # compiler is given it wrapped in the constructor (fields -2, the kind of
+  # the expression after \u{1E}).
+  def note_plain(c: Ctx, e: AlchemJson.J, d: Decl, index: integer, kind: string): boolean do
+    note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), written_constructor(c, d, index) <> "\u{1E}" <> kind, -2))
+  end
+
   # An atom, or a tuple that starts with one, taken apart into the atom and
   # the rest; for an expression and for a pattern alike.
   def atom_tagged(j: AlchemJson.J, children: string): option[tuple[string, list[AlchemJson.J]]] do
@@ -671,7 +742,8 @@ defmodule AlchemTyping do
   def equatable?(c: Ctx, t: string): boolean do
     equatable_shape?(t) and not contains?(c, t, fn part ->
       {head, _} = split(part)
-      fn_parts(part) != none or tvar?(part) or opaque?(c, part) or head == "pid" or head == "supervisor" or head in handles()
+      # A process is compared by its identity, as Elixir compares pids.
+      fn_parts(part) != none or tvar?(part) or opaque?(c, part) or (head in handles() and not (head in ["pid", "supervisor", "server", "agent", "task", "registry", "dynamic_supervisor"]))
     end, none_strings())
   end
 
@@ -801,7 +873,31 @@ defmodule AlchemTyping do
     end
     case found do
       some({d, index, variant}) -> variant_pattern(c, variant, raw(variant), d, index, typ, scope, outer)
-      none -> pattern_of(c, j, typ, scope, outer)
+      none ->
+        # A literal of a type a union holds, 5 or "x" (or any atom, where it
+        # holds atoms), matches that variant.
+        literal = if tx(j, "Kind") == "literal" do plain_variant(c, typ, tx(g(j, "Value"), "Kind")) else
+          # The pattern an arm name when is_integer(name) is made (narrowed).
+          if tx(j, "Kind") == "variant" do
+            case Map.get(c.variants, tx(j, "Name")) do
+              some({named, index}) ->
+                case Map.get(c.types, named) do
+                  some(d) -> if d.tagged and Enum.at(d.variants, index, %Variant{name: "", fields: []}).tag == "" do some({d, index}) else none end
+                  none -> none
+                end
+              none -> none
+            end
+          else none end
+        end
+        case literal do
+          some({d, index}) ->
+            if tx(j, "Kind") == "variant" do variant_pattern(c, j, raw(j), d, index, typ, scope, outer) else
+              note_plain(c, j, d, index, "literal")
+              variant = AlchemJson.put_all(j, [{"Kind", AlchemJson.str("variant")}, {"Name", AlchemJson.str(variant_key(c, d, index))}, {"Children", AlchemJson.J.list([j])}])
+              variant_pattern(c, variant, raw(variant), d, index, typ, scope, outer)
+            end
+          none -> pattern_of(c, j, typ, scope, outer)
+        end
     end
   end
   def pattern_of(c: Ctx, j: AlchemJson.J, typ: string, scope: map[string, string], outer: map[string, string]): result[tuple[Pat, map[string, string]], tuple[string, string]] do
@@ -1135,7 +1231,16 @@ defmodule AlchemTyping do
       error(stop) -> error(carry(stop, f.thrown))
       ok({t, next}) ->
         if t == "void" and not st do fail(e, tx(e, "Name") <> " returns no value") else
-          if want != "" and t != want and not fills_hint?(t, want) do fail(e, mismatch(c, e, want, t)) else ok({t, next}) end
+          if want != "" and t != want and not fills_hint?(t, want) do
+            # A union that holds a value of the type found is what the
+            # value is made, as Elixir takes 5 where a timeout is expected.
+            case plain_variant(c, want, t) do
+              some({d, index}) ->
+                note_plain(c, e, d, index, tx(e, "Kind"))
+                ok({want, next})
+              none -> fail(e, mismatch(c, e, want, t))
+            end
+          else ok({t, next}) end
         end
     end
   end
@@ -2573,14 +2678,19 @@ defmodule AlchemTyping do
         "GenServer.cast" ->
           if length(args) != 2 do error(at(e, "GenServer.cast takes the server and the request")) else served_targeted(c, e, scope, f, "__cast", [{Enum.at(args, 1, nojson()), "#1"}]) end
         "GenServer.stop" ->
-          if length(args) != 1 and length(args) != 3 do error(at(e, "GenServer.stop takes the server, or the server, a reason and a timeout")) else
-            line = num(e, "Line")
-            column = num(e, "Column")
-            rest = if length(args) == 3 do
-              timeout = Enum.at(args, 2, nojson())
-              [{Enum.at(args, 1, nojson()), "#1"}, if infinity?(timeout) do {AlchemLower.integer_at(-1, line, column), "-1"} else {timeout, "#2"} end]
-            else
-              [{atom_at("normal", line, column), ":normal"}, {AlchemLower.integer_at(-1, line, column), "-1"}]
+          if length(args) < 1 or length(args) > 3 do error(at(e, "GenServer.stop takes the server, and a reason and a timeout if not :normal and :infinity")) else
+            # What is made here stands nowhere in the text (line 0): the
+            # compiler is given the reason in its constructor.
+            forever = {AlchemLower.integer_at(-1, 0, 0), "-1"}
+            normal = case plain_variant(c, "GenServer.reason", "atom") do
+              some({d, index}) -> written_constructor(c, d, index) <> "(:normal)"
+              none -> ":normal"
+            end
+            timeout = Enum.at(args, 2, nojson())
+            rest = case length(args) do
+              3 -> [{Enum.at(args, 1, nojson()), "#1"}, if infinity?(timeout) do forever else {timeout, "#2"} end]
+              2 -> [{Enum.at(args, 1, nojson()), "#1"}, forever]
+              _ -> [{atom_at("normal", 0, 0), normal}, forever]
             end
             served_targeted(c, e, scope, f, "__stop", rest)
           end
@@ -3989,7 +4099,8 @@ defmodule AlchemTyping do
     reached: result[list[AlchemJson.J], tuple[string, string]] = if otherwise do reachable(c, s, typ, scope) else ok(its(s, "Arms")) end
     case reached do
       error(stop) -> error(stop)
-      ok(arms) ->
+      ok(written) ->
+        arms = Enum.map(written, fn arm -> narrowed(c, arm, typ) end)
         if otherwise and arms == [] do error(mark(at(s, "no else arm of this with handles a " <> typ <> " that does not match its clause"), f)) else
           checked: list[tuple[Pat, boolean]] = []
           start: result[tuple[list[tuple[Pat, boolean]], boolean, boolean, Flow, list[AlchemJson.J]], tuple[string, string]] = ok({checked, false, true, f, none_json()})
@@ -4331,7 +4442,7 @@ defmodule AlchemTyping do
   # it (AlchemTagged.renamed), and the module left out within its own.
   def written_constructor(c: Ctx, d: Decl, index: integer): string do
     chosen = Enum.at(d.variants, index, %Variant{name: "", fields: []})
-    variant = if d.tagged do AlchemTagged.variant_name(chosen.tag, length(chosen.fields)) else chosen.name end
+    variant = if d.tagged do AlchemTagged.variant_name(if chosen.tag == "" do chosen.name else chosen.tag end, length(chosen.fields)) else chosen.name end
     module = case Map.get(c.functions, c.current) do
       some(fun) -> tx(fun, "Module")
       none -> ""

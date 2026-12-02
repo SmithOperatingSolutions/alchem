@@ -56,6 +56,18 @@ container. A change to `check.sh` or to those jobs is made to both.
 A pull request whose inputs passed these jobs before is not checked again
 (`.github/scripts/native-verified.sh`).
 
+## Against Elixir
+
+What the language gains now that the Go reference is frozen is tested
+against Elixir itself. Each program of `tests/elixir` is written twice,
+`NAME.alc` as Alchem writes it and `NAME.exs` as Elixir does, and
+`NAME.stdout` (with `NAME.status` when it is not 0) is what Elixir printed.
+The gate `elixir_programs` runs each `.alc` and requires the same output and
+status; it needs no Elixir. `scripts/generate-elixir-programs.py` records
+the answers, and the *Elixir's answers* job checks with `--check` that they
+are what Elixir prints. A new behaviour comes with a program here, and its
+`.exs`, before its code.
+
 ## Without Go or Rust
 
 The quick gates need neither Go nor Rust. What the pinned Go compiler said

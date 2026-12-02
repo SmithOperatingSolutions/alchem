@@ -1,0 +1,71 @@
+defmodule Clock do
+  use GenServer
+
+  @type request :: :read | :wait | :quit
+  @type note :: :later | :stop
+  @type message :: :timeout
+
+  def init(start: integer) do
+    if start < 0 do
+      {:stop, "negative start"}
+    else
+      {:ok, start, 20}
+    end
+  end
+
+  def handle_call(:read: request, _from: GenServer.from[integer], ticks: integer) do
+    {:reply, ticks, ticks, :hibernate}
+  end
+
+  def handle_call(:wait, _from, ticks) do
+    {:reply, ticks, ticks, 20}
+  end
+
+  def handle_call(:quit, _from, ticks) do
+    {:stop, {:shutdown, :asked}, ticks, ticks}
+  end
+
+  def handle_cast(:later: note, ticks: integer) do
+    {:noreply, ticks, 20}
+  end
+
+  def handle_cast(:stop, ticks) do
+    {:stop, "told to stop", ticks}
+  end
+
+  def handle_info(:timeout: message, ticks: integer) do
+    IO.puts("timeout at #{ticks}")
+    {:noreply, ticks + 1}
+  end
+
+  def terminate(reason: GenServer.reason, ticks: integer): atom do
+    IO.puts("terminate #{inspect(reason)} at #{ticks}")
+    :ok
+  end
+
+  def main() do
+    {:ok, clock} = GenServer.start(Clock, 0, name: Clock)
+    Process.sleep(100)
+    IO.inspect(GenServer.call(clock, :read))
+    case GenServer.start(Clock, 5, name: Clock) do
+      {:error, {:already_started, found}} -> IO.puts("already started: #{found == clock}")
+      other -> IO.inspect(other)
+    end
+    GenServer.cast(clock, :later)
+    Process.sleep(100)
+    IO.inspect(GenServer.call(clock, :wait))
+    Process.sleep(100)
+    IO.inspect(GenServer.call(clock, :quit))
+    Process.sleep(20)
+    case GenServer.whereis(Clock) do
+      none -> IO.puts("stopped")
+      _ -> IO.puts("running")
+    end
+    IO.inspect(GenServer.start(Clock, -1))
+    {:ok, other} = GenServer.start(Clock, 10)
+    GenServer.cast(other, :stop)
+    Process.sleep(50)
+    {:ok, last} = GenServer.start(Clock, 7)
+    GenServer.stop(last, :closing)
+  end
+end

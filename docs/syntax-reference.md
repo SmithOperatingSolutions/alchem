@@ -864,11 +864,13 @@ See also: alchem syntax case, alchem syntax structs, alchem syntax option-result
 
 ## tagged-unions
 
-@type name :: :atom | {:tag, type}: a sum type written as Elixir writes a union.
+@type name :: :atom | {:tag, type} | type: a sum type written as Elixir writes a union.
 
 - Each atom, and each tuple that starts with an atom, is a variant; the rest of the tuple are its fields. A tag may come with tuples of different sizes.
 - Where the type is expected, :read and {:add, 5} build its values; against a value of the type they are patterns, and a case must cover every one or end in a catch-all.
 - Elsewhere they stay an atom and a tuple: give a binding the type, name: request = {:add, 5}.
+- A type listed among them, as in non_neg_integer | :infinity or atom | String.t() | {:shutdown, reason}, holds any value of that type: where the union is expected, 5 and "disk full" are its values. Listing atom takes in the atoms listed beside it.
+- A case picks such a value out as Elixir does, with a guard: n when is_integer(n) -> (is_binary, is_atom, is_float and is_boolean likewise), or with a literal of the type, such as 5; a function clause may be guarded so too.
 - Function clauses match them as Elixir's do: def handle(:read, total: integer) beside def handle({:add, n}: request, total: integer); one clause names the type.
 - inspect writes the values as Elixir does. The name may be written request or request(); @typep and @opaque declare the same way.
 - @type count :: integer, with one other type, makes count stand for it within the module.
@@ -895,6 +897,27 @@ defmodule Example do
     assert(inspect(next) == "{:add, 5, \"bonus\"}")
     parsed: result[integer, string] = {:ok, 4}
     assert(parsed == ok(4))
+  end
+end
+```
+
+Example: a union with other types
+
+```elixir
+defmodule Example do
+  @type wait :: non_neg_integer() | :infinity
+
+  def describe(wait: wait): string do
+    case wait do
+      :infinity -> "forever"
+      n when is_integer(n) -> "#{n} ms"
+    end
+  end
+
+  def main() do
+    waits: list[wait] = [5, :infinity]
+    assert(Enum.map(waits, &describe/1) == ["5 ms", "forever"])
+    assert(inspect(waits) == "[5, :infinity]")
   end
 end
 ```
@@ -1422,14 +1445,14 @@ See also: alchem syntax genserver, alchem doc Process, alchem doc Server, alchem
 
 use GenServer: a module of callbacks that a server process runs, as Elixir writes one.
 
-- init(arg) gives the first state: {:ok, state}, {:ok, state, {:continue, value}}, :ignore or {:stop, reason}.
-- handle_call(request, from, state) answers GenServer.call: {:reply, reply, state}, {:noreply, state} to answer later with GenServer.reply(from, reply), or {:stop, reason, reply, state}.
-- handle_cast(request, state) takes GenServer.cast, handle_info(message, state) what send and Process.send_after deliver, and handle_continue(value, state) the {:continue, value} of another result; each returns {:noreply, state} or {:stop, reason, state}.
-- terminate(reason, state) runs when the server stops by a result or by GenServer.stop.
+- init(arg) gives the first state: {:ok, state}, {:ok, state, timeout}, :ignore or {:stop, reason}, where a timeout is milliseconds, :infinity, :hibernate or {:continue, value}.
+- handle_call(request, from, state) answers GenServer.call: {:reply, reply, state} (and a timeout after it), {:noreply, state} to answer later with GenServer.reply(from, reply), or {:stop, reason, reply, state}.
+- handle_cast(request, state) takes GenServer.cast, handle_info(message, state) what send and Process.send_after deliver, and handle_continue(value, state) the {:continue, value} of another result; each returns {:noreply, state}, with a timeout after it, or {:stop, reason, state}. A timeout in milliseconds that ends with no message gives handle_info(:timeout, state).
+- terminate(reason, state) runs when the server stops by a result or by GenServer.stop; its reason may be taken as a GenServer.reason or as an atom.
 - Parameters are typed as in any function, and give the server its types: the state is the last parameter of every handle_*, the request the first, and handle_call's from is GenServer.from[reply]. A callback with no result type written gets GenServer's.
-- GenServer.start_link(Module, arg, name: Module) starts the server and links it to the caller; GenServer.start does not link. The result is {:ok, server}, :ignore or {:error, reason}.
+- GenServer.start_link(Module, arg, name: Module) starts the server and links it to the caller; GenServer.start does not link. The result is {:ok, server}, :ignore, or {:error, reason}: init's reason, or {:already_started, server} for a name already taken.
 - call, cast, send, stop and whereis take the server or the module's name. GenServer.call checks the request against handle_call's and returns the reply, waiting 5000 milliseconds unless given a timeout; self() in the module is its own server.
-- server, in the module, is the server's type, and Module.server elsewhere. Reasons are atoms; a stop reason other than :normal or :shutdown takes linked processes with it.
+- server, in the module, is the server's type, and Module.server elsewhere. A reason, GenServer.reason, is an atom, a string or {:shutdown, reason}; one other than :normal or :shutdown takes linked processes with it.
 
 Example: a counter
 

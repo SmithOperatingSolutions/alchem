@@ -306,6 +306,8 @@ ins_plain:
  je ins_map
  cmp eax,13
  je ins_struct
+ cmp eax,36
+ je ins_process
  cmp eax,14
  je ins_sum
  cmp eax,22
@@ -1275,6 +1277,8 @@ ins_absent:
 9:
  ret
 ins_tagged:
+ cmp byte ptr [rsi],0
+ je ins_alone
  push rsi
  call ins_count
  add rsi,rcx
@@ -1326,6 +1330,16 @@ ins_next:
  ret
 # A count or the length of a name at RSI, into ECX: one byte, or the byte
 # 255 and 32 bits. RSI moves past it.
+# A variant that holds a value of a type of its union, whose name is empty,
+# is that value alone.
+ins_alone:
+ inc rsi
+ pop rdx
+ pop rdi
+ call ins_count
+ add rdi,16
+ mov r8d,1
+ jmp ins_seq
 ins_count:
  movzx ecx,byte ptr [rsi]
  inc rsi
@@ -1335,6 +1349,53 @@ ins_count:
  add rsi,4
 1:
  ret
+# A process of the library (node 36) is written as Elixir writes a pid,
+# #PID<0.N.0>, N its number (the word at 40 of its record). The node's byte
+# says where the record is from the handle's first field: 0 that field, 1 a
+# server's block (its process, or its supervisor's while it has one), 2 the
+# first word of a supervisor's block.
+ins_process:
+# A handle that is nil (what a receive that ran out of time leaves) has no
+# process: #PID<>.
+ cmp rdi,4194304
+ je 5f
+ movzx eax,byte ptr [rdx]
+ mov rdi,[rdi+8]
+ cmp eax,1
+ jne 1f
+ mov rax,[rdi+8]
+ test rax,rax
+ jz 2f
+ mov rdi,[rax]
+ jmp 3f
+2:
+ mov rdi,[rdi]
+ jmp 3f
+1:
+ cmp eax,2
+ jne 3f
+ mov rdi,[rdi]
+3:
+ test rdi,rdi
+ jz 5f
+ push rdi
+ lea rsi,[rip+ins_pid]
+ mov ecx,7
+ call ins_text
+ pop rdi
+ mov rdi,[rdi+40]
+ call ins_int
+ lea rsi,[rip+ins_pid_end]
+ mov ecx,3
+ jmp ins_text
+5:
+ lea rsi,[rip+ins_pid]
+ mov ecx,5
+ call ins_text
+ mov al,62
+ jmp ins_char
+ins_pid: .ascii "#PID<0."
+ins_pid_end: .ascii ".0>"
 ins_function: .ascii "#Function<>"
 ins_mapset: .ascii "MapSet.new(["
 ins_regexp: .ascii "#Regexp<>"
