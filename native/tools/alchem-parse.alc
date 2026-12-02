@@ -107,6 +107,10 @@ defmodule AlchemParse do
     # token, and of the end of its last), with what it was read as: the
     # compiler is given the ones it reads otherwise (AlchemTagged).
     spans: list[tuple[integer, integer, integer, integer, string]] = []
+    # Each expression read: its line, column and kind as the tree has them,
+    # the line and column of its first token and of the token after it, so
+    # that the compiler can be given one wrapped (AlchemTagged).
+    exprs: list[tuple[integer, integer, string, integer, integer, integer, integer]] = []
   end
 
   def eof(): AlchemLexer.Token do %AlchemLexer.Token{kind: "EOF", text: "", line: 0, column: 0} end
@@ -651,10 +655,12 @@ end
   end
 
   def expr_at(given: P, min: integer): result[tuple[AlchemJson.J, P], string] do
+    first = peek(given)
     with ok(p) <- descend(given),
          ok({left, p1}) <- primary(p),
          ok({e, p2}) <- links(p1, min, left, false, 0) do
-      ok({e, ascend(p2, given.depth)})
+      next = peek(p2)
+      ok({e, %P{ascend(p2, given.depth) | exprs: [{line_of(e), column_of(e), text(e, "Kind"), first.line, first.column, next.line, next.column} | p2.exprs]}})
     else
       error(why) -> error(why)
     end
@@ -2840,12 +2846,43 @@ end
         end
       _ ->
         with ok({typ, p1}) <- type_name(p) do
-          if done != [] or peek(p1).kind == "|" do error(problem(alternative.line, alternative.column, "a @" <> attribute <> " union lists atoms and tuples that start with an atom, not " <> typ)) else
-            ok({set(decl, [{"Kind", s("alias")}, {"Tagged", b(false)}, {"Alias", s(typ)}]), p1})
+          if done == [] and peek(p1).kind != "|" do ok({set(decl, [{"Kind", s("alias")}, {"Tagged", b(false)}, {"Alias", s(typ)}]), p1}) else
+            # A type among atoms and tuples, as Elixir writes
+            # non_neg_integer | :infinity: a variant of its own, named by
+            # the type and holding a value of it.
+            if Enum.any?(done, fn v -> text(v, "Tag") == "" and plain_type(v) == typ end) do error(problem(alternative.line, alternative.column, "@" <> attribute <> " " <> name <> " lists " <> typ <> " twice")) else
+              field = set(parameter(alternative.line, alternative.column), [{"Name", s("e1")}, {"Type", s(typ)}])
+              plain = set(variant(plain_name(typ), alternative.line, alternative.column), [{"Tag", s("")}, {"Fields", made([field])}])
+              alternatives_from(p1, decl, attribute, name, done ++ [plain])
+            end
           end
         else
           error(why) -> error(why)
         end
+    end
+  end
+  # The name of the variant that holds a value of a type of a union: __
+  # and the type, its brackets and commas as _.
+  def plain_name(typ: string): string do "__" <> Regex.replace(~r/[^A-Za-z0-9_]/, typ, "_") end
+  def plain_type(v: AlchemJson.J): string do
+    case items(v, "Fields") do
+      [field] -> text(field, "Type")
+      _ -> ""
+    end
+  end
+  # The rest of a union, after one alternative: another behind |, or the
+  # union. One that holds any atom takes the atoms listed beside it: :normal
+  # is then an atom like any other.
+  def alternatives_from(p: P, decl: AlchemJson.J, attribute: string, name: string, all: list[AlchemJson.J]): result[tuple[AlchemJson.J, P], string] do
+    if peek(p).kind == "|" do type_alternatives(adv(p), decl, attribute, name, all) else
+      clash = Enum.find(Enum.with_index(all), fn {v, i} -> Enum.any?(Enum.take(all, i), fn other -> text(other, "Name") == text(v, "Name") end) end)
+      case clash do
+        some({v, _}) -> error(problem(AlchemJson.int_of(get(v, "Line")), AlchemJson.int_of(get(v, "Column")), "@" <> attribute <> " " <> name <> " has two variants named " <> text(v, "Name") <> ": an atom and a tag listed with tuples of two sizes; rename one"))
+        none ->
+          atoms = Enum.any?(all, fn v -> text(v, "Tag") == "" and plain_type(v) == "atom" end)
+          kept = if atoms and not p.keep do Enum.filter(all, fn v -> text(v, "Tag") == "" or items(v, "Fields") != [] end) else all end
+          ok({set(decl, [{"Variants", made(kept)}]), p})
+      end
     end
   end
   def tuple_fields(p: P, done: list[AlchemJson.J]): result[tuple[list[AlchemJson.J], P], string] do
@@ -2868,14 +2905,7 @@ end
       error(problem(at.line, at.column, "@" <> attribute <> " " <> name <> " lists " <> written <> " twice"))
     else
       named = if same == [] do tag else tag <> "_" <> Integer.to_string(arity + 1) end
-      all = done ++ [set(variant(named, at.line, at.column), [{"Tag", s(tag)}, {"Fields", made(fields)}])]
-      if peek(p).kind == "|" do type_alternatives(adv(p), decl, attribute, name, all) else
-        clash = Enum.find(Enum.with_index(all), fn {v, i} -> Enum.any?(Enum.take(all, i), fn other -> text(other, "Name") == text(v, "Name") end) end)
-        case clash do
-          some({v, _}) -> error(problem(AlchemJson.int_of(get(v, "Line")), AlchemJson.int_of(get(v, "Column")), "@" <> attribute <> " " <> name <> " has two variants named " <> text(v, "Name") <> ": an atom and a tag listed with tuples of two sizes; rename one"))
-          none -> ok({set(decl, [{"Variants", made(all)}]), p})
-        end
-      end
+      alternatives_from(p, decl, attribute, name, done ++ [set(variant(named, at.line, at.column), [{"Tag", s(tag)}, {"Fields", made(fields)}])])
     end
   end
 
@@ -2967,9 +2997,20 @@ end
   # outermost of them, first to last.
   def parse_spans(source: string): result[tuple[AlchemJson.J, list[tuple[integer, integer, integer, integer, string]]], string] do
     case parse_state(source, false) do
-      ok({tree, p}) ->
-        spans = Enum.reverse(p.spans)
-        ok({tree, Enum.filter(spans, fn {l1, c1, l2, c2, _} -> not Enum.any?(spans, fn {m1, d1, m2, d2, _} -> (m1 < l1 or (m1 == l1 and d1 <= c1)) and (m2 > l2 or (m2 == l2 and d2 >= c2)) and not (m1 == l1 and d1 == c1 and m2 == l2 and d2 == c2) end) end)})
+      ok({tree, p}) -> ok({tree, outermost(p.spans)})
+      error(why) -> error(why)
+    end
+  end
+  # The spans of the types no other holds.
+  def outermost(given: list[tuple[integer, integer, integer, integer, string]]): list[tuple[integer, integer, integer, integer, string]] do
+    spans = Enum.reverse(given)
+    Enum.filter(spans, fn {l1, c1, l2, c2, _} -> not Enum.any?(spans, fn {m1, d1, m2, d2, _} -> (m1 < l1 or (m1 == l1 and d1 <= c1)) and (m2 > l2 or (m2 == l2 and d2 >= c2)) and not (m1 == l1 and d1 == c1 and m2 == l2 and d2 == c2) end) end)
+  end
+
+  # The tree, its types' spans and its expressions' (P.exprs).
+  def parse_expressions(source: string): result[tuple[AlchemJson.J, list[tuple[integer, integer, integer, integer, string]], list[tuple[integer, integer, string, integer, integer, integer, integer]]], string] do
+    case parse_state(source, false) do
+      ok({tree, p}) -> ok({tree, outermost(p.spans), p.exprs})
       error(why) -> error(why)
     end
   end

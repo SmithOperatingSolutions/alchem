@@ -176,6 +176,19 @@ stays where it was. `inspect` writes a value of a type named `__tagged` as
 Elixir does, `{:add, 5}` and `:read` (`ni_tagged`, and `ins_tagged` in
 `spec/integer-parse-x86_64.s`).
 
+A union may also list other types, `non_neg_integer | :infinity`: each is a
+variant of its own, named `__` and the type (`__integer`), with no tag and
+one field, and one that lists `atom` takes in the atoms listed beside it.
+Where the union is expected, a value of such a type is accepted and noted
+(fields -2), and the compiler is given it wrapped in the constructor, its
+extent what the parser noted of each expression
+(`AlchemParse.parse_expressions`). A literal of the type is a pattern of the
+variant, and an arm `n when is_integer(n) ->` (or a clause so guarded) is
+the variant's pattern with no guard (fields -3; `is_binary`, `is_atom`,
+`is_float`, `is_boolean` likewise), given to the compiler as
+`Union.__integer__1(n)` with the test as spaces. `inspect` writes such a
+variant as its value alone (`ins_alone`).
+
 A module that says `use GenServer` is lowered as the pinned lowering
 lowers it (`tools/alchem-genserver.alc`, `AlchemGenServer.expanded`): the
 callbacks' parameter types give the server its types, a callback written

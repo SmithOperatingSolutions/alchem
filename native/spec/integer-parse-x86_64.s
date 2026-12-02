@@ -1275,6 +1275,8 @@ ins_absent:
 9:
  ret
 ins_tagged:
+ cmp byte ptr [rsi],0
+ je ins_alone
  push rsi
  call ins_count
  add rsi,rcx
@@ -1326,6 +1328,16 @@ ins_next:
  ret
 # A count or the length of a name at RSI, into ECX: one byte, or the byte
 # 255 and 32 bits. RSI moves past it.
+# A variant that holds a value of a type of its union, whose name is empty,
+# is that value alone.
+ins_alone:
+ inc rsi
+ pop rdx
+ pop rdi
+ call ins_count
+ add rdi,16
+ mov r8d,1
+ jmp ins_seq
 ins_count:
  movzx ecx,byte ptr [rsi]
  inc rsi
