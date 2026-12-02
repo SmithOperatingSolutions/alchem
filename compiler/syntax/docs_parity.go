@@ -159,7 +159,7 @@ func init() {
 	doc("Time.to_erl", "The time as Erlang writes one: {hour, minute, second}, without the microseconds.",
 		"alx> Time.to_erl(~T[13:04:05.5])", "{13, 4, 5}")
 	doc("Time.from_erl", "The time of an Erlang {hour, minute, second}, with no fraction or the microseconds given, or an error for one that is no time.",
-		"alx> Time.from_erl({13, 4, 5})", "ok(~T[13:04:05])", "alx> Time.from_erl({13, 4, 5}, {5, 3})", "ok(~T[13:04:05.000])")
+		"alx> Time.from_erl({13, 4, 5})", "ok(~T[13:04:05])", "alx> Time.from_erl({13, 4, 5}, {5000, 3})", "ok(~T[13:04:05.005])")
 	doc("Time.from_erl!", "Time.from_erl that fails on one that is no time.",
 		"alx> Time.from_erl!({13, 4, 5})", "~T[13:04:05]")
 	doc("Time.to_seconds_after_midnight", "The seconds since midnight and the microseconds.",

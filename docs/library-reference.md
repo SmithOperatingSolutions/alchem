@@ -6208,8 +6208,8 @@ The time of an Erlang {hour, minute, second}, with no fraction or the microsecon
 ```elixir
 alx> Time.from_erl({13, 4, 5})
 ok(~T[13:04:05])
-alx> Time.from_erl({13, 4, 5}, {5, 3})
-ok(~T[13:04:05.000])
+alx> Time.from_erl({13, 4, 5}, {5000, 3})
+ok(~T[13:04:05.005])
 ```
 
 ### Time.from_erl!
