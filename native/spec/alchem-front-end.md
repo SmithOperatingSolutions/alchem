@@ -143,11 +143,13 @@ statement and expression by expression as `checker.block` and
 `checker.expr` type them, with the patterns, the exhaustiveness of a case,
 calls of library functions (with their overloads and constraints), the
 oldest builtins, the program's own functions, constructors, structs and
-functions written in place. The tables the pinned checker types library
-calls with (`syntax.Libraries`, `Overloads`, `SimpleBuiltins`,
-`BuiltinTypes`) are `tools/alchem-check-data.alc`, which
-`scripts/generate-check-data.py` writes from the pinned module
-(`scripts/pinned-checkdata`). The calls of `Process`, `Server` and
+functions written in place. The tables library calls are typed with
+(the library's functions with their overloads and constraints, the
+builtins of one type and the builtin types; `syntax.Libraries`,
+`Overloads`, `SimpleBuiltins` and `BuiltinTypes` in the pinned compiler,
+from which they were taken) are written by hand in `spec/check-data.tsv`,
+which `scripts/generate-check-data.py` packs into
+`tools/alchem-check-data.alc`: what the library gains is a line there. The calls of `Process`, `Server` and
 `Supervisor`, `for` (with `uniq:`, `into:` and `reduce:`), a `with` clause
 that does not match, `put_elem`, a function of several forms called, the
 constraints of library functions that read JSON or send between nodes,

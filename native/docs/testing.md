@@ -64,10 +64,11 @@ others `scripts/verify-derived.py` lists as recorded), and made again by
 their generators, which do need it, when the reference moves:
 `harness/grapheme-cases.json.xz`, for one, holds where the pinned runtime
 ends each grapheme of the texts of `graphemes` and `string_graphemes`
-(`scripts/generate-grapheme-cases.py`), and `spec/pinned-facts.json` the
-library's namespaces and the builtins named without an arity that `facts`
-holds the compiler's copies to (`scripts/generate-pinned-facts.py`, checked
-by `verify-derived.py`). `tls` compares with its frozen
+(`scripts/generate-grapheme-cases.py`). The library's namespaces and the
+builtins named without an arity, which `facts` holds the compiler's copies
+to, are written by hand in `spec/library-facts.json`, as the checker's
+tables are in `spec/check-data.tsv`: both were taken from the pinned
+compiler, and what the language gains is added there. `tls` compares with its frozen
 results, and also with the pinned programs where the pinned command is at
 hand. The job *Gates without Go or Rust* runs them on a runner whose path
 holds no `go`, `cargo` or `rustc` and where the pinned command was never

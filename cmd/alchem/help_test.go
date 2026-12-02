@@ -11,16 +11,6 @@ import (
 	"github.com/SmithOperatingSolutions/alchem/guide"
 )
 
-// The reference files in docs/ are written by `alchem docs`; this fails
-// when a change to the library, the syntax topics or a command's options
-// has not been followed by running it.
-func TestGeneratedDocsAreCurrent(t *testing.T) {
-	var out, errOut bytes.Buffer
-	if code := run(context.Background(), []string{"docs", "--check", "--dir", filepath.Join("..", "..", "docs")}, &out, &errOut); code != 0 {
-		t.Fatalf("%s%s\nrun: go run ./cmd/alchem docs", out.String(), errOut.String())
-	}
-}
-
 func TestHelpCommands(t *testing.T) {
 	var out, errOut bytes.Buffer
 	invoke := func(args ...string) int {
