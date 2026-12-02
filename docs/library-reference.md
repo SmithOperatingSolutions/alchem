@@ -8677,6 +8677,19 @@ alx> Map.fetch!(System.memory(), :collections) > before
 true
 ```
 
+### System.compiled_endianness
+
+```
+System.compiled_endianness() -> atom
+```
+
+The byte order the program was compiled for: :little.
+
+```elixir
+alx> System.compiled_endianness()
+:little
+```
+
 ### System.convert_time_unit
 
 ```
@@ -8705,6 +8718,34 @@ alx> System.cwd!() == File.cwd!()
 true
 ```
 
+### System.delete_env
+
+```
+System.delete_env(string)
+```
+
+Removes an environment variable.
+
+```elixir
+alx> System.put_env("DOC_DELETE_ENV", "1")
+alx> System.delete_env("DOC_DELETE_ENV")
+alx> System.get_env("DOC_DELETE_ENV")
+none
+```
+
+### System.endianness
+
+```
+System.endianness() -> atom
+```
+
+The byte order of the machine: :little on every system Alchem runs on.
+
+```elixir
+alx> System.endianness()
+:little
+```
+
 ### System.env
 
 ```
@@ -8716,6 +8757,34 @@ The value of an environment variable. Same as System.get_env.
 ```elixir
 alx> System.env("ALCHEM_NO_SUCH_VARIABLE")
 none
+```
+
+### System.fetch_env
+
+```
+System.fetch_env(string) -> option[string]
+```
+
+The value of an environment variable, or none when it is not set.
+
+```elixir
+alx> System.put_env("DOC_FETCH_ENV", "1")
+alx> System.fetch_env("DOC_FETCH_ENV")
+some("1")
+```
+
+### System.fetch_env!
+
+```
+System.fetch_env!(string) -> string
+```
+
+The value of an environment variable; fails when it is not set.
+
+```elixir
+alx> System.put_env("DOC_FETCH_ENV_BANG", "1")
+alx> System.fetch_env!("DOC_FETCH_ENV_BANG")
+"1"
 ```
 
 ### System.find_executable
@@ -8827,6 +8896,19 @@ alx> System.get_env("ALCHEM_DOC_PUT", "")
 "on"
 ```
 
+### System.shell
+
+```
+System.shell(string) -> tuple[string,integer]
+```
+
+Runs a command line through the system's shell (sh -c, or cmd /c on Windows): what it wrote to standard output and its exit status.
+
+```elixir
+alx> System.shell("exit 3")
+{"", 3}
+```
+
 ### System.stop
 
 ```
@@ -8853,6 +8935,19 @@ The time since 1970 in nanoseconds, or in a unit as for monotonic_time.
 
 ```elixir
 alx> System.system_time(:second) > 1700000000
+true
+```
+
+### System.time_offset
+
+```
+System.time_offset() -> integer
+```
+
+What adds to the monotonic time to give the system time, in nanoseconds.
+
+```elixir
+alx> System.time_offset() > 0
 true
 ```
 
@@ -8892,6 +8987,19 @@ The user's home directory.
 
 ```elixir
 alx> System.user_home() != none
+true
+```
+
+### System.user_home!
+
+```
+System.user_home!() -> string
+```
+
+The user's home directory; fails when there is none.
+
+```elixir
+alx> String.length(System.user_home!()) > 0
 true
 ```
 

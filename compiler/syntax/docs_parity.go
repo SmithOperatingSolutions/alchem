@@ -194,6 +194,22 @@ func init() {
 		"alx> Map.pop!(%{\"a\" => 1, \"b\" => 2}, \"a\")", "{1, %{\"b\" => 2}}")
 	doc("Map.get_and_update!", "Map.get_and_update for a key that must be there; the function is given its value.",
 		"alx> Map.get_and_update!(%{\"a\" => 1}, \"a\", fn v -> {v, some(v + 1)} end)", "{1, %{\"a\" => 2}}")
+	doc("System.fetch_env", "The value of an environment variable, or none when it is not set.",
+		"alx> System.put_env(\"DOC_FETCH_ENV\", \"1\")", "alx> System.fetch_env(\"DOC_FETCH_ENV\")", "some(\"1\")")
+	doc("System.fetch_env!", "The value of an environment variable; fails when it is not set.",
+		"alx> System.put_env(\"DOC_FETCH_ENV_BANG\", \"1\")", "alx> System.fetch_env!(\"DOC_FETCH_ENV_BANG\")", "\"1\"")
+	doc("System.delete_env", "Removes an environment variable.",
+		"alx> System.put_env(\"DOC_DELETE_ENV\", \"1\")", "alx> System.delete_env(\"DOC_DELETE_ENV\")", "alx> System.get_env(\"DOC_DELETE_ENV\")", "none")
+	doc("System.endianness", "The byte order of the machine: :little on every system Alchem runs on.",
+		"alx> System.endianness()", ":little")
+	doc("System.compiled_endianness", "The byte order the program was compiled for: :little.",
+		"alx> System.compiled_endianness()", ":little")
+	doc("System.user_home!", "The user's home directory; fails when there is none.",
+		"alx> String.length(System.user_home!()) > 0", "true")
+	doc("System.shell", "Runs a command line through the system's shell (sh -c, or cmd /c on Windows): what it wrote to standard output and its exit status.",
+		"alx> System.shell(\"exit 3\")", "{\"\", 3}")
+	doc("System.time_offset", "What adds to the monotonic time to give the system time, in nanoseconds.",
+		"alx> System.time_offset() > 0", "true")
 	doc("Keyword.get_lazy", "The value of a key, or what the function gives when it is missing; the function runs only then.",
 		"alx> Keyword.get_lazy([a: 1], :b, fn -> 2 end)", "2")
 	doc("Keyword.pop_lazy", "Removes a key and returns its value, or what the function gives when it is missing, with the rest of the list.",
