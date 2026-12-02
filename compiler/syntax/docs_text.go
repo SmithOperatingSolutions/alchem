@@ -103,7 +103,7 @@ func init() {
 	doc("Float.to_string", "The float as the shortest text that reads back as the same value, in exponent form when that is shorter or the value is at least 2**53, as in Elixir. Interpolation and to_string do the same; inspect keeps plain digits up to 1.0e16.",
 		"alx> Float.to_string(2.5)", "\"2.5\"", "alx> Float.to_string(1000.0)", "\"1.0e3\"", "alx> Float.to_string(1250.0)", "\"1250.0\"", "alx> inspect(1000.0)", "\"1000.0\"")
 
-	doc("Base.decode16", "Decodes hexadecimal text, or none when it is invalid.", "alx> Base.decode16(\"6869\")", "some(\"hi\")")
+	doc("Base.decode16", "Decodes hexadecimal text, or none when it is invalid: upper-case letters unless case: :lower or :mixed is given, as Elixir's.", "alx> Base.decode16(\"6869\")", "some(\"hi\")", "alx> Base.decode16(\"ff\")", "none", "alx> Base.decode16(\"ff\", [case: :lower])", "some(<<255>>)")
 	doc("Base.decode16!", "Decodes hexadecimal text; fails when it is invalid.", "alx> Base.decode16!(\"6869\")", "\"hi\"")
 	doc("Base.decode32", "Decodes base 32 text, or none when it is invalid.", "alx> Base.decode32(Base.encode32(\"hi\"))", "some(\"hi\")")
 	doc("Base.decode32!", "Decodes base 32 text; fails when it is invalid.", "alx> Base.decode32!(Base.encode32(\"hi\"))", "\"hi\"")

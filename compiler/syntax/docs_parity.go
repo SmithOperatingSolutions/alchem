@@ -218,6 +218,34 @@ func init() {
 		"alx> binary_part(\"hello\", 1, 3)", "\"ell\"", "alx> binary_part(\"hello\", 5, -2)", "\"lo\"")
 	doc("Base.hex_encode32", "Encodes in base 32 with the extended hexadecimal alphabet; options as for encode32.",
 		"alx> Base.hex_encode32(\"f\")", "\"CO======\"", "alx> Base.hex_encode32(\"f\", [padding: false])", "\"CO\"")
+	doc("Base.valid16?", "Reports whether text is hexadecimal that Base.decode16 decodes, with the same options.",
+		"alx> Base.valid16?(\"FF00\")", "true", "alx> Base.valid16?(\"ff00\")", "false", "alx> Base.valid16?(\"ff00\", [case: :mixed])", "true")
+	doc("Base.valid32?", "Reports whether text is base 32 that Base.decode32 decodes, with the same options.",
+		"alx> Base.valid32?(\"MZXW6===\")", "true", "alx> Base.valid32?(\"mzxw6\", [case: :lower, padding: :false])", "true")
+	doc("Base.hex_valid32?", "Reports whether text is base 32 in the extended hexadecimal alphabet that Base.hex_decode32 decodes, with the same options.",
+		"alx> Base.hex_valid32?(\"CPNMU===\")", "true")
+	doc("Base.hex_decode32!", "Base.hex_decode32 that fails on text that is not valid.",
+		"alx> Base.hex_decode32!(\"CPNMU===\")", "\"foo\"")
+	doc("Base.valid64?", "Reports whether text is base 64 that Base.decode64 decodes, with the same options.",
+		"alx> Base.valid64?(\"Zm9v\")", "true", "alx> Base.valid64?(\"Zm9\")", "false", "alx> Base.valid64?(\"Zm9\", [padding: false])", "true")
+	doc("Base.url_valid64?", "Reports whether text is URL-safe base 64 that Base.url_decode64 decodes, with the same options.",
+		"alx> Base.url_valid64?(\"_-8=\")", "true", "alx> Base.url_valid64?(\"_-8\", [padding: false])", "true")
+	doc("URI.char_reserved?", "Reports whether a character (its code) is one RFC 3986 reserves: :/?#[]@!$&'()*+,;=",
+		"alx> URI.char_reserved?(58)", "true", "alx> URI.char_reserved?(97)", "false")
+	doc("URI.char_unreserved?", "Reports whether a character (its code) is one RFC 3986 leaves unreserved: a letter, a digit or -._~",
+		"alx> URI.char_unreserved?(126)", "true")
+	doc("URI.char_unescaped?", "Reports whether URI.encode leaves a character as it is: a reserved or unreserved one.",
+		"alx> URI.char_unescaped?(47)", "true", "alx> URI.char_unescaped?(32)", "false")
+	doc("URI.default_port", "The port a scheme has when none is given, or none for a scheme Elixir knows no port of.",
+		"alx> URI.default_port(\"https\")", "some(443)", "alx> URI.default_port(\"gopher\")", "none")
+	doc("URI.new!", "URI.new that fails on text that is not a URI.",
+		"alx> URI.new!(\"https://a.com/x?q=1\").path", "\"/x\"")
+	doc("URI.query_decoder", "The name and value pairs of a query, in order, each decoded as a form encodes them.",
+		"alx> URI.query_decoder(\"a=1&b=2+3&c\")", "[{\"a\", \"1\"}, {\"b\", \"2 3\"}, {\"c\", \"\"}]")
+	doc("Regex.escape", "Puts a backslash before each character a pattern gives meaning to, so that the text matches itself.",
+		"alx> Regex.escape(\"a.b*c\")", "\"a\\\\.b\\\\*c\"")
+	doc("Regex.names", "The names of a pattern's named groups, sorted.",
+		"alx> Regex.names(~r/(?<y>a)(?<x>b)/)", "[\"x\", \"y\"]")
 	doc("Base.hex_decode32", "Decodes base 32 with the extended hexadecimal alphabet; none when the text is not valid.",
 		"alx> Base.hex_decode32(\"CO======\")", "some(\"f\")")
 	doc("Path.type", "Whether a path is :absolute, :relative, or on Windows :volumerelative.",

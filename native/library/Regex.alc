@@ -574,3 +574,70 @@
     ms = Regex.rx_all(o, {t, 0})
     Regex.rx_join(t, {ms, Enum.map(ms, fn m -> f(Regex.rx_gs(o, {t, m / 4294967296 + (rem(m, 4294967296) / 2 + 1) * 4294967296})) end)})
   end
+# The rest of Elixir's Regex. These use no function of the library that
+# is written with Regex, which would make the two need each other.
+# escape puts a backslash before each character a pattern gives meaning to,
+# and before the whitespace extended mode would drop. They are all ASCII,
+# so the bytes of any other character pass as they are.
+#: escape/1
+  def escape(text: string): string do
+    esc_from(Sys.addr(text), 0, byte_size(text), "")
+  end
+  defp esc_from(a: integer, i: integer, n: integer, done: string): string do
+    if i >= n do done else
+      s = Sys.text(a + i, 1)
+      esc_from(a, i + 1, n, if Sys.byte(a + i) in [46, 94, 36, 42, 43, 63, 40, 41, 91, 93, 123, 125, 124, 92, 45, 35, 32, 9, 10, 13, 11, 12] do done <> "\\" <> s else done <> s end)
+    end
+  end
+# The names of the pattern's named groups, sorted: each (?<name> or
+# (?P<name> of its source that no backslash escapes and no character class
+# holds.
+#: names/1 needs source/1
+  def names(pattern: regex): list[string] do
+    t = Regex.source(pattern)
+    start: list[string] = []
+    nm_sort(nm_scan(Sys.addr(t), 0, byte_size(t), 0, start), start)
+  end
+  defp nm_scan(a: integer, i: integer, n: integer, k: integer, got: list[string]): list[string] do
+    if i >= n do got else
+      b = Sys.byte(a + i)
+      if b == 92 do nm_scan(a, i + 2, n, k, got) else
+        if k == 1 do nm_scan(a, i + 1, n, if b == 93 do 0 else 1 end, got) else
+          if b == 91 do nm_scan(a, i + 1, n, 1, got) else
+            nm_scan(a, nm_next(a, i, n), n, 0, nm_got(a, i, n, got))
+          end
+        end
+      end
+    end
+  end
+  # Where a name opens at i: ( ? then P or nothing, then <.
+  defp nm_open(a: integer, i: integer, n: integer): integer do
+    p = if i + 2 < n and Sys.byte(a + i + 2) == 80 do i + 3 else i + 2 end
+    if Sys.byte(a + i) == 40 and i + 1 < n and Sys.byte(a + i + 1) == 63 and p < n and Sys.byte(a + p) == 60 do p + 1 else -1 end
+  end
+  defp nm_end(a: integer, i: integer, n: integer): integer do
+    b = if i < n do Sys.byte(a + i) else 0 end
+    if i < n and ((b >= 48 and b <= 57) or (b >= 65 and b <= 90) or (b >= 97 and b <= 122) or b == 95) do nm_end(a, i + 1, n) else i end
+  end
+  defp nm_got(a: integer, i: integer, n: integer, got: list[string]): list[string] do
+    s = nm_open(a, i, n)
+    e = if s < 0 do -1 else nm_end(a, s, n) end
+    if s >= 0 and e > s and e < n and Sys.byte(a + e) == 62 do [Sys.text(a + s, e - s) | got] else got end
+  end
+  defp nm_next(a: integer, i: integer, n: integer): integer do
+    s = nm_open(a, i, n)
+    e = if s < 0 do -1 else nm_end(a, s, n) end
+    if s >= 0 and e > s and e < n and Sys.byte(a + e) == 62 do e + 1 else i + 1 end
+  end
+  defp nm_sort(l: list[string], done: list[string]): list[string] do
+    case l do
+      [] -> done
+      [x | rest] -> nm_sort(rest, nm_put(x, done))
+    end
+  end
+  defp nm_put(x: string, sorted: list[string]): list[string] do
+    case sorted do
+      [] -> [x]
+      [y | rest] -> if x <= y do [x | sorted] else [y | nm_put(x, rest)] end
+    end
+  end
