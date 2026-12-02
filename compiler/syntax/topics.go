@@ -292,6 +292,7 @@ func init() {
 			"Each atom, and each tuple that starts with an atom, is a variant; the rest of the tuple are its fields. A tag may come with tuples of different sizes.",
 			"Where the type is expected, :read and {:add, 5} build its values; against a value of the type they are patterns, and a case must cover every one or end in a catch-all.",
 			"Elsewhere they stay an atom and a tuple: give a binding the type, name: request = {:add, 5}.",
+			"Function clauses match them as Elixir's do: def handle(:read, total: integer) beside def handle({:add, n}: request, total: integer); one clause names the type.",
 			"inspect writes the values as Elixir does. The name may be written request or request(); @typep and @opaque declare the same way.",
 			"@type count :: integer, with one other type, makes count stand for it within the module.",
 			"Where a result is expected, {:ok, value} and {:error, reason} are ok(value) and error(reason), and match them.",

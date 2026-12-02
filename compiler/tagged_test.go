@@ -17,12 +17,16 @@ func TestTaggedUnions(t *testing.T) {
   @type request :: :read | {:add, integer} | {:add, integer, String.t()}
   @type count :: integer
 
-  def handle(request: request(), total: count): count do
-    case request do
-      :read -> total
-      {:add, n} -> total + n
-      {:add, n, _why} -> total + n
-    end
+  def handle(:read, total: count): count do
+    total
+  end
+
+  def handle({:add, n}: request(), total: count): count do
+    total + n
+  end
+
+  def handle({:add, n, _why}, total: count): count do
+    total + n
   end
 
   def parse(text: string): request do
