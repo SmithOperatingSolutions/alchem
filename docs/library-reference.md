@@ -4721,6 +4721,19 @@ alx> Regex.match?(Regex.compile!("^a"), "abc")
 true
 ```
 
+### Regex.escape
+
+```
+Regex.escape(string) -> string
+```
+
+Puts a backslash before each character a pattern gives meaning to, so that the text matches itself.
+
+```elixir
+alx> Regex.escape("a.b*c")
+"a\\.b\\*c"
+```
+
 ### Regex.match?
 
 ```
@@ -4747,6 +4760,19 @@ The named groups of the first match, as a map.
 ```elixir
 alx> Regex.named_captures(~r/(?P<key>\w+)=(?P<value>\w+)/, "a=1")
 some(%{"key" => "a", "value" => "1"})
+```
+
+### Regex.names
+
+```
+Regex.names(regex) -> list[string]
+```
+
+The names of a pattern's named groups, sorted.
+
+```elixir
+alx> Regex.names(~r/(?<y>a)(?<x>b)/)
+["x", "y"]
 ```
 
 ### Regex.replace
@@ -5169,11 +5195,15 @@ Base.decode16(string) -> option[string]
 Base.decode16(string, list[tuple[atom,atom]]) -> option[string]
 ```
 
-Decodes hexadecimal text, or none when it is invalid.
+Decodes hexadecimal text, or none when it is invalid: upper-case letters unless case: :lower or :mixed is given, as Elixir's.
 
 ```elixir
 alx> Base.decode16("6869")
 some("hi")
+alx> Base.decode16("ff")
+none
+alx> Base.decode16("ff", [case: :lower])
+some(<<255>>)
 ```
 
 ### Base.decode16!
@@ -5306,6 +5336,19 @@ alx> Base.hex_decode32("CO======")
 some("f")
 ```
 
+### Base.hex_decode32!
+
+```
+Base.hex_decode32!(string) -> string
+```
+
+Base.hex_decode32 that fails on text that is not valid.
+
+```elixir
+alx> Base.hex_decode32!("CPNMU===")
+"foo"
+```
+
 ### Base.hex_encode32
 
 ```
@@ -5323,10 +5366,27 @@ alx> Base.hex_encode32("f", [padding: false])
 "CO"
 ```
 
+### Base.hex_valid32?
+
+```
+Base.hex_valid32?(string) -> boolean
+Base.hex_valid32?(string, list[tuple[atom,atom]]) -> boolean
+Base.hex_valid32?(string, list[tuple[atom,boolean]]) -> boolean
+```
+
+Reports whether text is base 32 in the extended hexadecimal alphabet that Base.hex_decode32 decodes, with the same options.
+
+```elixir
+alx> Base.hex_valid32?("CPNMU===")
+true
+```
+
 ### Base.url_decode64
 
 ```
 Base.url_decode64(string) -> option[string]
+Base.url_decode64(string, list[tuple[atom,atom]]) -> option[string]
+Base.url_decode64(string, list[tuple[atom,boolean]]) -> option[string]
 ```
 
 Decodes URL-safe base 64 text, or none when it is invalid.
@@ -5362,6 +5422,77 @@ Encodes bytes as base 64 text using the URL-safe alphabet.
 ```elixir
 alx> Base.url_encode64("hi")
 "aGk="
+```
+
+### Base.url_valid64?
+
+```
+Base.url_valid64?(string) -> boolean
+Base.url_valid64?(string, list[tuple[atom,atom]]) -> boolean
+Base.url_valid64?(string, list[tuple[atom,boolean]]) -> boolean
+```
+
+Reports whether text is URL-safe base 64 that Base.url_decode64 decodes, with the same options.
+
+```elixir
+alx> Base.url_valid64?("_-8=")
+true
+alx> Base.url_valid64?("_-8", [padding: false])
+true
+```
+
+### Base.valid16?
+
+```
+Base.valid16?(string) -> boolean
+Base.valid16?(string, list[tuple[atom,atom]]) -> boolean
+```
+
+Reports whether text is hexadecimal that Base.decode16 decodes, with the same options.
+
+```elixir
+alx> Base.valid16?("FF00")
+true
+alx> Base.valid16?("ff00")
+false
+alx> Base.valid16?("ff00", [case: :mixed])
+true
+```
+
+### Base.valid32?
+
+```
+Base.valid32?(string) -> boolean
+Base.valid32?(string, list[tuple[atom,atom]]) -> boolean
+Base.valid32?(string, list[tuple[atom,boolean]]) -> boolean
+```
+
+Reports whether text is base 32 that Base.decode32 decodes, with the same options.
+
+```elixir
+alx> Base.valid32?("MZXW6===")
+true
+alx> Base.valid32?("mzxw6", [case: :lower, padding: :false])
+true
+```
+
+### Base.valid64?
+
+```
+Base.valid64?(string) -> boolean
+Base.valid64?(string, list[tuple[atom,atom]]) -> boolean
+Base.valid64?(string, list[tuple[atom,boolean]]) -> boolean
+```
+
+Reports whether text is base 64 that Base.decode64 decodes, with the same options.
+
+```elixir
+alx> Base.valid64?("Zm9v")
+true
+alx> Base.valid64?("Zm9")
+false
+alx> Base.valid64?("Zm9", [padding: false])
+true
 ```
 
 ## Binary
@@ -8426,6 +8557,49 @@ alx> URI.to_string(URI.append_query(URI.parse("http://a.com/?x=1"), "y=2"))
 "http://a.com/?x=1&y=2"
 ```
 
+### URI.char_reserved?
+
+```
+URI.char_reserved?(integer) -> boolean
+```
+
+Reports whether a character (its code) is one RFC 3986 reserves: :/?#[]@!$&'()*+,;=
+
+```elixir
+alx> URI.char_reserved?(58)
+true
+alx> URI.char_reserved?(97)
+false
+```
+
+### URI.char_unescaped?
+
+```
+URI.char_unescaped?(integer) -> boolean
+```
+
+Reports whether URI.encode leaves a character as it is: a reserved or unreserved one.
+
+```elixir
+alx> URI.char_unescaped?(47)
+true
+alx> URI.char_unescaped?(32)
+false
+```
+
+### URI.char_unreserved?
+
+```
+URI.char_unreserved?(integer) -> boolean
+```
+
+Reports whether a character (its code) is one RFC 3986 leaves unreserved: a letter, a digit or -._~
+
+```elixir
+alx> URI.char_unreserved?(126)
+true
+```
+
 ### URI.decode
 
 ```
@@ -8468,6 +8642,21 @@ Decodes a form value, where + is a space.
 ```elixir
 alx> URI.decode_www_form("a+b%26c")
 ok("a b&c")
+```
+
+### URI.default_port
+
+```
+URI.default_port(string) -> option[integer]
+```
+
+The port a scheme has when none is given, or none for a scheme Elixir knows no port of.
+
+```elixir
+alx> URI.default_port("https")
+some(443)
+alx> URI.default_port("gopher")
+none
 ```
 
 ### URI.encode
@@ -8539,6 +8728,19 @@ alx> case URI.new("http://example.com/%zz") do
 "malformed"
 ```
 
+### URI.new!
+
+```
+URI.new!(string) -> URI
+```
+
+URI.new that fails on text that is not a URI.
+
+```elixir
+alx> URI.new!("https://a.com/x?q=1").path
+"/x"
+```
+
 ### URI.parse
 
 ```
@@ -8557,6 +8759,19 @@ alx> URI.parse("http://example.com").port
 some(80)
 alx> URI.parse("/only/a/path").host
 none
+```
+
+### URI.query_decoder
+
+```
+URI.query_decoder(string) -> list[tuple[string,string]]
+```
+
+The name and value pairs of a query, in order, each decoded as a form encodes them.
+
+```elixir
+alx> URI.query_decoder("a=1&b=2+3&c")
+[{"a", "1"}, {"b", "2 3"}, {"c", ""}]
 ```
 
 ### URI.to_string

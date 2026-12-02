@@ -4543,11 +4543,19 @@ func decodedBang(ctx *actor.Context, text []byte, err error, where string) strin
 }
 
 func baseEncode16(s string) string { return strings.ToUpper(hex.EncodeToString([]byte(s))) }
+// decode16 takes upper-case letters only, as Elixir's does unless it is
+// given case: :lower or :mixed.
 func baseDecode16(s string) Toption[string] {
+	if strings.ToUpper(s) != s {
+		return noneOf[string]()
+	}
 	text, err := hex.DecodeString(s)
 	return decoded(text, err)
 }
 func baseDecode16Bang(ctx *actor.Context, s string, where string) string {
+	if strings.ToUpper(s) != s {
+		failAt(ctx, where, "the encoded text is not valid")
+	}
 	text, err := hex.DecodeString(s)
 	return decodedBang(ctx, text, err, where)
 }
@@ -4623,7 +4631,8 @@ func baseDecode16With(ctx *actor.Context, s string, options L[pair[actor.Atom, a
 	if letters == "upper" && strings.ToUpper(s) != s || letters == "lower" && strings.ToLower(s) != s {
 		return noneOf[string]()
 	}
-	return baseDecode16(s)
+	text, err := hex.DecodeString(s)
+	return decoded(text, err)
 }
 
 // base32Encoding is the standard alphabet, or the extended hex one, with or
@@ -4646,6 +4655,10 @@ func baseEncode32With(ctx *actor.Context, s string, options L[pair[actor.Atom, a
 
 func baseDecode32With(ctx *actor.Context, s string, options L[pair[actor.Atom, actor.Atom]], where string) Toption[string] {
 	letters, padding := baseOptions(ctx, options, where)
+	// case: :lower takes lower-case letters only, as Elixir's does.
+	if letters == "lower" && strings.ToLower(s) != s {
+		return noneOf[string]()
+	}
 	if letters != "upper" {
 		s = strings.ToUpper(s)
 	}
@@ -4664,6 +4677,10 @@ func baseHexDecode32(s string) Toption[string] {
 }
 func baseHexDecode32With(ctx *actor.Context, s string, options L[pair[actor.Atom, actor.Atom]], where string) Toption[string] {
 	letters, padding := baseOptions(ctx, options, where)
+	// case: :lower takes lower-case letters only, as Elixir's does.
+	if letters == "lower" && strings.ToLower(s) != s {
+		return noneOf[string]()
+	}
 	if letters != "upper" {
 		s = strings.ToUpper(s)
 	}
@@ -4691,6 +4708,122 @@ func baseURLEncode64With(ctx *actor.Context, s string, options L[pair[actor.Atom
 		return base64.RawURLEncoding.EncodeToString([]byte(s))
 	}
 	return base64.URLEncoding.EncodeToString([]byte(s))
+}
+
+// The rest of Elixir's Base: a text is valid when it decodes, with the same
+// options.
+func baseFits(o Toption[string]) bool { _, ok := o.(Toption_c1[string]); return ok }
+func baseValid16(s string) bool { return baseFits(baseDecode16(s)) }
+func baseValid16With(ctx *actor.Context, s string, options L[pair[actor.Atom, actor.Atom]], where string) bool {
+	return baseFits(baseDecode16With(ctx, s, options, where))
+}
+func baseValid32(s string) bool { return baseFits(baseDecode32(s)) }
+func baseValid32With(ctx *actor.Context, s string, options L[pair[actor.Atom, actor.Atom]], where string) bool {
+	return baseFits(baseDecode32With(ctx, s, options, where))
+}
+func baseValid32WithBool(ctx *actor.Context, s string, options L[pair[actor.Atom, bool]], where string) bool {
+	return baseFits(baseDecode32WithBool(ctx, s, options, where))
+}
+func baseHexValid32(s string) bool { return baseFits(baseHexDecode32(s)) }
+func baseHexValid32With(ctx *actor.Context, s string, options L[pair[actor.Atom, actor.Atom]], where string) bool {
+	return baseFits(baseHexDecode32With(ctx, s, options, where))
+}
+func baseHexValid32WithBool(ctx *actor.Context, s string, options L[pair[actor.Atom, bool]], where string) bool {
+	return baseFits(baseHexDecode32WithBool(ctx, s, options, where))
+}
+func baseHexDecode32Bang(ctx *actor.Context, s string, where string) string {
+	text, err := base32.HexEncoding.DecodeString(s)
+	return decodedBang(ctx, text, err, where)
+}
+func baseValid64(s string) bool { return baseFits(baseDecode64(s)) }
+func baseValid64With(ctx *actor.Context, s string, options L[pair[actor.Atom, actor.Atom]], where string) bool {
+	return baseFits(baseDecode64With(ctx, s, options, where))
+}
+func baseValid64WithBool(ctx *actor.Context, s string, options L[pair[actor.Atom, bool]], where string) bool {
+	return baseFits(baseDecode64WithBool(ctx, s, options, where))
+}
+func baseURLDecode64With(ctx *actor.Context, s string, options L[pair[actor.Atom, actor.Atom]], where string) Toption[string] {
+	if _, padding := baseOptions(ctx, options, where); !padding {
+		text, err := base64.RawURLEncoding.DecodeString(s)
+		return decoded(text, err)
+	}
+	return baseUrlDecode64(s)
+}
+func baseURLDecode64WithBool(ctx *actor.Context, s string, options L[pair[actor.Atom, bool]], where string) Toption[string] {
+	return baseURLDecode64With(ctx, s, atomOptions(options), where)
+}
+func baseURLValid64(s string) bool { return baseFits(baseUrlDecode64(s)) }
+func baseURLValid64With(ctx *actor.Context, s string, options L[pair[actor.Atom, actor.Atom]], where string) bool {
+	return baseFits(baseURLDecode64With(ctx, s, options, where))
+}
+func baseURLValid64WithBool(ctx *actor.Context, s string, options L[pair[actor.Atom, bool]], where string) bool {
+	return baseFits(baseURLDecode64WithBool(ctx, s, options, where))
+}
+
+// The rest of Elixir's URI.
+
+// The characters RFC 3986 reserves, those it leaves unreserved, and those
+// encode leaves as they are (either).
+func uriCharReserved(c int64) bool   { return c >= 0 && c < 128 && strings.ContainsRune(":/?#[]@!$&'()*+,;=", rune(c)) }
+func uriCharUnreserved(c int64) bool {
+	return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '-' || c == '.' || c == '_' || c == '~'
+}
+func uriCharUnescaped(c int64) bool { return uriCharReserved(c) || uriCharUnreserved(c) }
+
+// default_port: the port a scheme has when none is given, as Elixir knows
+// them.
+func uriDefaultPort(scheme string) Toption[int64] {
+	ports := map[string]int64{"ftp": 21, "sftp": 22, "tftp": 69, "http": 80, "https": 443, "ldap": 389, "ws": 80, "wss": 443}
+	if port, ok := ports[scheme]; ok {
+		return someOf(port)
+	}
+	return noneOf[int64]()
+}
+func uriNewBang(ctx *actor.Context, text string, where string) TURI {
+	return fileOr[TURI](ctx, uriNew(text), where)
+}
+
+// query_decoder: the pairs of a query in order, each name and value decoded
+// as a form encodes them; a pair without = has an empty value.
+func uriQueryDecoder(query string) L[pair[string, string]] {
+	var out []pair[string, string]
+	for _, part := range strings.Split(query, "&") {
+		if part == "" {
+			continue
+		}
+		name, value, _ := strings.Cut(part, "=")
+		key, _ := url.QueryUnescape(name)
+		val, _ := url.QueryUnescape(value)
+		out = append(out, pair[string, string]{key, val})
+	}
+	return mk(out)
+}
+
+// The rest of Elixir's Regex.
+
+// escape puts a backslash before each character a pattern gives meaning
+// to, and before the whitespace extended mode would drop, as Elixir's does.
+func regexEscape(text string) string {
+	var out strings.Builder
+	for _, r := range text {
+		if strings.ContainsRune(".^$*+?()[]{}|\\-# \t\n\r\v\f", r) {
+			out.WriteByte('\\')
+		}
+		out.WriteRune(r)
+	}
+	return out.String()
+}
+
+// names: the names of a pattern's named groups, sorted, as Elixir gives them.
+func regexNames(pattern *regexp.Regexp) L[string] {
+	var out []string
+	for _, name := range pattern.SubexpNames() {
+		if name != "" {
+			out = append(out, name)
+		}
+	}
+	slices.Sort(out)
+	return mk(out)
 }
 
 // pathType tells an absolute path from a relative one; on Windows a path
