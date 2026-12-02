@@ -12,3 +12,9 @@ IO.inspect({:true, [x: :false]})
 IO.inspect(%{String.to_atom("Elixir.Foo") => 1})
 IO.inspect(%{"x" => 1})
 IO.puts(Atom.to_string(String.to_atom("Elixir.Foo")))
+IO.inspect([:"hello world", :"Elixir.Counter", :"a\"b", :"ok"])
+IO.inspect({:"ok" == :ok, String.to_atom("a b") == :"a b"})
+case String.to_atom("Elixir.Counter") do
+  :"Elixir.Counter" -> IO.puts("a module's atom")
+  _ -> IO.puts("another atom")
+end

@@ -41,7 +41,7 @@ Status: **done** (implemented and covered by a fixture), **partial**, **todo**, 
 | `=~` | done | |
 | `#` comments | done | kept by the formatter |
 | `unless` | done | statement or value, with an optional `else` |
-| atoms | done | `:name`, of type `atom`; any atom fits that type, so use a sum type where the compiler should check the alternatives |
+| atoms | done | `:name`, and any text as `:"a b"` (in the native compiler; no `#{...}` in it), of type `atom`; any atom fits that type, so use a sum type where the compiler should check the alternatives |
 | `@type`, `@typep`, `@opaque` | partial | a union of atoms and tuples that start with an atom, `@type request :: :read \| {:add, integer}`, is a sum type: where it is expected, `:read` and `{:add, 5}` build its values, they match as patterns, a `case` must cover them, and `inspect` writes them as Elixir does. A union may list other types too, `@type wait :: non_neg_integer \| :infinity` or `atom \| String.t() \| {:shutdown, reason}`: a value of such a type is one of the union's where it is expected, a `case` picks it out with `n when is_integer(n)` or a literal, and `inspect` writes it alone (in the native compiler). Any other single type makes the name stand for it. Annotations may write `integer()`, `String.t()`, `list(t)` and a declared `request()` | parameters (`@type pair(t)`), `@spec`; a tagged value becomes the union only where the type is expected, so an unannotated `x = {:add, 5}` stays a tuple |
 | keyword lists | done | `[name: value]` is a `list[tuple[atom, T]]`; values share one type; a call may end with them unbracketed, `f(x, name: value)` |
 | heredocs | done | escapes and interpolation as in a string, `~S"""` for literal text, and sigil heredocs | |
