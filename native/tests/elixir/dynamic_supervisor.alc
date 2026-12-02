@@ -1,0 +1,39 @@
+defmodule Main do
+  import "dynamic_supervisor/worker.alc"
+  import "dynamic_supervisor/pool.alc"
+
+  def running(list: list[tuple[atom, Supervisor.child, atom, list[atom]]]): integer do
+    length(Enum.filter(list, fn {_, child, _, _} ->
+      case child do
+        p when is_pid(p) -> Process.alive(p)
+        _ -> false
+      end
+    end))
+  end
+
+  def main() do
+    {:ok, sup} = DynamicSupervisor.start_link(strategy: :one_for_one)
+    IO.inspect(DynamicSupervisor.count_children(sup)[:specs])
+    {:ok, _} = DynamicSupervisor.start_child(sup, {Worker, 1})
+    {:ok, b} = DynamicSupervisor.start_child(sup, {Worker, 2})
+    IO.inspect(Enum.map(DynamicSupervisor.which_children(sup), fn {id, _, type, modules} -> {id, type, modules} end))
+    counts = DynamicSupervisor.count_children(sup)
+    IO.inspect({counts[:specs], counts[:active], counts[:workers], counts[:supervisors]})
+    IO.inspect(running(DynamicSupervisor.which_children(sup)))
+    IO.inspect(DynamicSupervisor.terminate_child(sup, b))
+    IO.inspect(DynamicSupervisor.terminate_child(sup, b))
+    IO.inspect(DynamicSupervisor.count_children(sup)[:specs])
+    {:ok, _} = DynamicSupervisor.start_child(sup, Supervisor.child_spec({Worker, 3}, restart: :temporary))
+    IO.inspect(DynamicSupervisor.count_children(sup)[:specs])
+    IO.inspect(DynamicSupervisor.stop(sup))
+
+    {:ok, _} = Pool.start_link(1)
+    case DynamicSupervisor.start_child(Pool, {Worker, 5}) do
+      {:ok, _} -> IO.puts("started")
+      _ -> IO.puts("not started")
+    end
+    IO.inspect(DynamicSupervisor.start_child(Pool, {Worker, 6}))
+    IO.inspect(length(DynamicSupervisor.which_children(Pool)))
+    IO.inspect(DynamicSupervisor.stop(Pool))
+  end
+end

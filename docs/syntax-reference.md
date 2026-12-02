@@ -16,7 +16,7 @@ One section per topic of `alchem syntax`. Every example is compiled and run by t
 
 **Text**: [templates](#templates)
 
-**Concurrency**: [nodes](#nodes), [processes](#processes), [genserver](#genserver)
+**Concurrency**: [nodes](#nodes), [processes](#processes), [genserver](#genserver), [supervisor](#supervisor)
 
 **Testing**: [tests](#tests), [properties](#properties), [doctests](#doctests)
 
@@ -761,9 +761,11 @@ See also: alchem syntax patterns, alchem syntax structs
 
 ## maps
 
-map[K, V]: immutable, written %{key => value}.
+map[K, V]: immutable, written %{key => value}, or %{key: value} for atom keys.
 
-- Keys are integers, strings or booleans; all keys share one type and all values another.
+- Keys are integers, floats, strings, booleans, atoms or tuples of them; all keys share one type and all values another.
+- Where the keys are atoms, %{name: value} is %{:name => value}, map.name is the value at :name (failing when it is absent), and %{name: pattern} matches it (in the native compiler).
+- %{map | key => value} and %{map | name: value} replace the values of keys the map has, failing when one is absent, as Map.replace! does (in the native compiler).
 - map[key] fails when the key is absent; Map.get returns an option, or a default with a third argument.
 - Map.put, Map.delete, Map.update and friends return a new map; the original is unchanged.
 - Maps enumerate as {key, value} tuples in ascending key order.
@@ -1492,6 +1494,61 @@ end
 ```
 
 See also: alchem syntax processes, alchem syntax tagged-unions, alchem doc Server, alchem doc Supervisor
+
+## supervisor
+
+Supervisors as Elixir writes them: children started in order, watched, and started again when they fail.
+
+- Supervisor.start_link(children, strategy: :one_for_one) starts each child in order, linked to the supervisor, and returns {:ok, supervisor}. The options are strategy (:one_for_one, :one_for_all or :rest_for_one), max_restarts (3) within max_seconds (5), and name.
+- Write a child as {Module, arg}, or as Module alone for Module.child_spec([]), wherever a child spec is expected: in a list of children or in Supervisor.start_child. It stands for Module.child_spec(arg). A module that uses GenServer or Supervisor and defines start_link/1 gets child_spec/1, which starts it with start_link(arg); {Task, fun} and {Agent, fun} are children too. Supervisor.child_spec(child, id: :name, restart: :temporary) changes a spec.
+- use Supervisor: a module whose init(arg) returns Supervisor.init(children, strategy: ...). Supervisor.start_link(Module, arg, name: Module) runs that init in the new supervisor.
+- use DynamicSupervisor, or DynamicSupervisor.start_link(strategy: :one_for_one), gives a supervisor that starts its children later: DynamicSupervisor.start_child(supervisor, {Module, arg}) up to max_children, and terminate_child(supervisor, pid). Its children have no ids, and one that is not started again is removed.
+- A child's restart is :permanent (the default: always started again), :transient (started again unless it ended with :normal or :shutdown) or :temporary (never started again, and removed). :one_for_all restarts every child with the failed one, and :rest_for_one restarts those started after it. More restarts than max_restarts within max_seconds stop every child, then the supervisor.
+- which_children gives {id, child, type, modules} for each child, the last started first. child is a pid (pick it out with is_pid) or :undefined. count_children gives a map of specs, active, supervisors and workers.
+- start_child, terminate_child, restart_child, delete_child and stop take the supervisor, or the name it was started under, and answer as Elixir's do: :ok, {:ok, pid}, {:error, :not_found}, {:error, :running}, {:error, {:already_started, pid}}.
+- A module's name written as a value is its atom, so ids are written Counter. A child's process is a pid[tuple[]], and a supervisor is a Supervisor.supervisor. The classic Supervisor.start over {name, policy, function} tuples stays.
+
+Example: a supervised counter
+
+```elixir
+defmodule Example do
+  use GenServer
+
+  @type request :: :read | :crash
+
+  def start_link(total: integer): GenServer.on_start[server] do
+    GenServer.start_link(__MODULE__, total, name: __MODULE__)
+  end
+
+  @impl true
+  def init(total: integer) do
+    {:ok, total}
+  end
+
+  @impl true
+  def handle_call(:read: request, _from: GenServer.from[integer], total: integer) do
+    {:reply, total, total}
+  end
+
+  def handle_call(:crash, _from, _total) do
+    raise("crashed")
+  end
+
+  def main() do
+    {:ok, sup} = Supervisor.start_link([{__MODULE__, 5}], strategy: :one_for_one)
+    assert(GenServer.call(__MODULE__, :read) == 5)
+    [{id, _, :worker, _}] = Supervisor.which_children(sup)
+    assert(id == __MODULE__)
+    assert(Supervisor.terminate_child(sup, __MODULE__) == :ok)
+    assert(GenServer.whereis(__MODULE__) == none)
+    {:ok, _} = Supervisor.restart_child(sup, __MODULE__)
+    assert(GenServer.call(__MODULE__, :read) == 5)
+    Supervisor.stop(sup)
+  end
+end
+```
+
+See also: alchem syntax processes, alchem syntax genserver, alchem doc Supervisor
 
 ## tests
 

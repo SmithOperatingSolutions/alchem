@@ -84,7 +84,7 @@ By group; `alchem syntax --group <group>` describes a group's topics and `alchem
 - **Data** (`data`): `lists`, `tuples`, `maps`, `structs`, `sum-types`, `tagged-unions`, `option-result`, `atoms`, `ranges`, `streams`, `sigils`
 - **Modules** (`modules`): `modules`, `packages`, `constants`, `protocols`, `macros`
 - **Text** (`text`): `templates`
-- **Concurrency** (`concurrency`): `nodes`, `processes`, `genserver`
+- **Concurrency** (`concurrency`): `nodes`, `processes`, `genserver`, `supervisor`
 - **Testing** (`testing`): `tests`, `properties`, `doctests`
 
 ## Library modules

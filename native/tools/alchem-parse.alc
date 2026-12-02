@@ -468,9 +468,10 @@ defmodule AlchemParse do
           end
         "%{" ->
           p1 = adv(p)
-          with ok({{keys, children}, p2}) <- (if peek(p1).kind != "}" do map_patterns(p1, [], []) else ok({{[], []}, p1}) end),
+          with ok({{keys, children, keyed}, p2}) <- (if peek(p1).kind != "}" do map_patterns(p1, [], [], []) else ok({{[], [], []}, p1}) end),
                ok({_, p3}) <- expect(p2, "}", "") do
-            ok({set(pat, [{"Kind", s("map")}, {"Children", made(children)}, {"Keys", made(keys)}]), p3})
+            # The keys written key: pattern are the map pattern's Labels.
+            ok({set(pat, [{"Kind", s("map")}, {"Children", made(children)}, {"Keys", made(keys)}] ++ (if keyed == [] do [] else [{"Labels", made_strs(keyed)}] end)), p3})
           else
             error(why) -> error(why)
           end
@@ -509,18 +510,29 @@ defmodule AlchemParse do
     end
   end
 
-  def map_patterns(p: P, keys: list[AlchemJson.J], children: list[AlchemJson.J]): result[tuple[tuple[list[AlchemJson.J], list[AlchemJson.J]], P], string] do
-    with ok({key, p1}) <- pattern_of(p) do
-      if text(key, "Kind") != "literal" do error(problem(AlchemJson.int_of(get(key, "Line")), AlchemJson.int_of(get(key, "Column")), "map pattern keys must be literals")) else
-        with ok({_, p2}) <- expect(p1, "=>", ""),
-             ok({value, p3}) <- pattern_of(p2) do
-          if peek(p3).kind != "," do ok({{Enum.reverse([get(key, "Value") | keys]), Enum.reverse([value | children])}, p3}) else map_patterns(adv(p3), [get(key, "Value") | keys], [value | children]) end
-        else
-          error(why) -> error(why)
-        end
+  def map_patterns(p: P, keys: list[AlchemJson.J], children: list[AlchemJson.J], keyed: list[string]): result[tuple[tuple[list[AlchemJson.J], list[AlchemJson.J], list[string]], P], string] do
+    # key: pattern matches the atom key :key; the keys written so are kept.
+    if peek(p).kind == "identifier" and ahead(p, 1).kind == ":" do
+      name = peek(p)
+      with ok({value, p3}) <- pattern_of(adv_n(p, 2)) do
+        key = set(literal("atom"), [{"Text", s(name.text)}])
+        if peek(p3).kind != "," do ok({{Enum.reverse([key | keys]), Enum.reverse([value | children]), Enum.reverse([name.text | keyed])}, p3}) else map_patterns(adv(p3), [key | keys], [value | children], [name.text | keyed]) end
+      else
+        error(why) -> error(why)
       end
     else
-      error(why) -> error(why)
+      with ok({key, p1}) <- pattern_of(p) do
+        if text(key, "Kind") != "literal" do error(problem(AlchemJson.int_of(get(key, "Line")), AlchemJson.int_of(get(key, "Column")), "map pattern keys must be literals")) else
+          with ok({_, p2}) <- expect(p1, "=>", ""),
+               ok({value, p3}) <- pattern_of(p2) do
+            if peek(p3).kind != "," do ok({{Enum.reverse([get(key, "Value") | keys]), Enum.reverse([value | children]), Enum.reverse(keyed)}, p3}) else map_patterns(adv(p3), [get(key, "Value") | keys], [value | children], keyed) end
+          else
+            error(why) -> error(why)
+          end
+        end
+      else
+        error(why) -> error(why)
+      end
     end
   end
 
@@ -934,9 +946,23 @@ end
       "&" -> capture(adv(p), t, e)
       "%{" ->
         p1 = adv(p)
-        with ok({{keys, values}, p2}) <- (if peek(p1).kind != "}" do map_entries(p1, [], []) else ok({{[], []}, p1}) end),
+        # %{map | key => value, key: value}: the map with those keys'
+        # values replaced, as Elixir writes an update.
+        based = if peek(p1).kind == "}" or (peek(p1).kind == "identifier" and ahead(p1, 1).kind == ":") do ok({none, p1}) else
+          with ok({first, q}) <- expr_at(p1, 0) do
+            if peek(q).kind == "|" do ok({some(first), adv(q)}) else ok({none, p1}) end
+          else
+            error(why) -> error(why)
+          end
+        end
+        with ok({base, p1b}) <- based,
+             ok({{keys, values}, p2}) <- (if peek(p1b).kind != "}" do map_entries(p1b, [], []) else ok({{[], []}, p1b}) end),
              ok({_, p3}) <- expect(p2, "}", "") do
-          ok({set(e, [{"Kind", s("map")}, {"Keys", made(keys)}, {"Args", made(values)}]), p3})
+          updated = case base do
+            some(left) -> [{"Left", left}]
+            none -> []
+          end
+          ok({set(e, [{"Kind", s("map")}, {"Keys", made(keys)}, {"Args", made(values)}] ++ updated), p3})
         else
           error(why) -> error(why)
         end
@@ -1045,8 +1071,19 @@ end
   end
 
   def map_entries(p: P, keys: list[AlchemJson.J], values: list[AlchemJson.J]): result[tuple[tuple[list[AlchemJson.J], list[AlchemJson.J]], P], string] do
-    with ok({key, p1}) <- expr_at(p, 0),
-         ok({_, p2}) <- expect(p1, "=>", ""),
+    # key: value is the atom key :key, as in a keyword list.
+    keyed = if peek(p).kind == "identifier" and ahead(p, 1).kind == ":" do
+      name = peek(p)
+      ok({expr_of("literal", name.line, name.column, [{"Value", set(literal("atom"), [{"Text", s(name.text)}])}, {"Op", s("keyword")}]), adv_n(p, 2)})
+    else
+      with ok({key, p1}) <- expr_at(p, 0),
+           ok({_, p2}) <- expect(p1, "=>", "") do
+        ok({key, p2})
+      else
+        error(why) -> error(why)
+      end
+    end
+    with ok({key, p2}) <- keyed,
          ok({value, p3}) <- expr_at(p2, 0) do
       if peek(p3).kind != "," do ok({{Enum.reverse([key | keys]), Enum.reverse([value | values])}, p3}) else map_entries(adv(p3), [key | keys], [value | values]) end
     else

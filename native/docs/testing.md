@@ -63,7 +63,10 @@ against Elixir itself. Each program of `tests/elixir` is written twice,
 `NAME.alc` as Alchem writes it and `NAME.exs` as Elixir does, and
 `NAME.stdout` (with `NAME.status` when it is not 0) is what Elixir printed.
 The gate `elixir_programs` runs each `.alc` and requires the same output and
-status; it needs no Elixir. `scripts/generate-elixir-programs.py` records
+status; it needs no Elixir. A program whose modules are in files of their
+own (an Alchem file holds one) imports them from the directory `NAME`, and
+a library function only the native compiler has is tested here rather than
+in its module's test file (`module_tests`, `ELSEWHERE`). `scripts/generate-elixir-programs.py` records
 the answers, and the *Elixir's answers* job checks with `--check` that they
 are what Elixir prints. A new behaviour comes with a program here, and its
 `.exs`, before its code.
