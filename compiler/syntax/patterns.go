@@ -289,10 +289,11 @@ func (c checker) checkPatternIn(p *ast.Pattern, typ string, scope, outer map[str
 		// A bare none matches the empty option rather than binding a name.
 		p.Kind = "variant"
 	}
+	var tagged *variantRef
 	if tag, rest, ok := atomTaggedPattern(p); ok {
 		// Against a sum type, :read and {:add, n} match its variants.
 		if ref, found := c.tagged(tag, len(rest), typ); found {
-			p.Kind, p.Name, p.Children = "variant", c.variantKey(ref), rest
+			p.Kind, p.Name, p.Children, tagged = "variant", c.variantKey(ref), rest, &ref
 		}
 	}
 	switch p.Kind {
@@ -328,6 +329,9 @@ func (c checker) checkPatternIn(p *ast.Pattern, typ string, scope, outer map[str
 		return nil
 	case "variant":
 		ref, message, found := c.constructor(p.Name)
+		if tagged != nil {
+			ref, message, found = *tagged, "", true
+		}
 		if message != "" {
 			return diagnostic(p.Line, p.Column, "%s", message)
 		}

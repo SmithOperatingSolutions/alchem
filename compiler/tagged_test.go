@@ -51,7 +51,6 @@ end
     IO.puts("#{Counter.handle({:add, 5}, 1)} #{Counter.handle(:read, 1)}")
     asked: Counter.request = {:add, 2}
     assert(asked == {:add, 2} and asked != :read)
-    assert(Counter.parse("2") == Counter.request.add(2))
     IO.puts(name(:green))
     fetched: result[integer, string] = {:ok, 4}
     IO.inspect(fetched)
@@ -84,6 +83,9 @@ func TestTaggedUnionErrors(t *testing.T) {
 		{`@type a :: b @type b :: a def f(x: a): a do x end`, `assert(true)`, "stands for itself"},
 		{`@type r :: :a`, `x: r = r()`, "undefined"},
 		{``, `x: widget() = 1`, "unknown type"},
+		{`@type r :: :a | {:b, integer}`, `x: r = Main.r.b(1)`, "a variant of r, declared with @type, is written {:b, _}"},
+		{`@typep r :: :a | {:b, integer}`, `x: r = Main.r.a`, "a variant of r, declared with @typep, is written :a"},
+		{`@type r :: :a | {:b, integer} def f(x: r): integer do case x do Main.r.a -> 1 _ -> 2 end end`, `assert(true)`, "is written :a"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.declarations+tc.body, func(t *testing.T) {

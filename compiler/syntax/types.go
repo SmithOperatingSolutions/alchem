@@ -409,6 +409,15 @@ func display(ref variantRef) string {
 // a known sum type without that variant, it returns a message.
 func (c checker) constructor(name string) (variantRef, string, bool) {
 	if ref, ok := c.variants[name]; ok {
+		if ref.decl.Tagged {
+			// A tagged union's variants are its atoms and tuples.
+			variant := ref.decl.Variants[ref.index]
+			written := ":" + variant.Tag
+			if len(variant.Fields) > 0 {
+				written = "{" + written + strings.Repeat(", _", len(variant.Fields)) + "}"
+			}
+			return variantRef{}, fmt.Sprintf("a variant of %s, declared with @%s, is written %s", ref.decl.Local, ref.decl.Attribute, written), false
+		}
 		return ref, "", true
 	}
 	if index := strings.LastIndex(name, "."); index > 0 {
