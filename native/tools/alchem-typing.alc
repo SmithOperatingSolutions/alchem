@@ -638,6 +638,12 @@ defmodule AlchemTyping do
   # Where a value was made the variant of a union that holds it: the
   # compiler is given it wrapped in the constructor (fields -2, the kind of
   # the expression after \u{1E}).
+  # How many fields deep a.b.c is, among those written as one name.
+  def field_depth(e: AlchemJson.J): integer do
+    left = g(e, "Left")
+    if tx(left, "Kind") == "field" and num(left, "Line") == num(e, "Line") and num(left, "Column") == num(e, "Column") do 1 + field_depth(left) else 1 end
+  end
+
   # A module's name written as a value is its atom, as in Elixir: Counter
   # is :"Elixir.Counter", and __MODULE__ the current module's.
   def module_atom(c: Ctx, name: string): option[string] do
@@ -1017,6 +1023,7 @@ defmodule AlchemTyping do
             end
         end
       "map" ->
+        if its(j, "Labels") != [] do note(c, Note.tagged(current_source(c), num(j, "Line"), num(j, "Column"), "", -7)) end
         case map_parts(typ) do
           none -> error(at(j, "map pattern requires map value"))
           some({key, value}) ->
@@ -1442,6 +1449,17 @@ defmodule AlchemTyping do
         case ex(c, g(e, "Left"), scope, "", false, f) do
           error(s) -> error(s)
           ok({target, next}) ->
+            map_field = case map_parts(target) do
+              some({"atom", value}) -> some(value)
+              _ -> none
+            end
+            case map_field do
+              some(value) ->
+                # map.key of a map of atoms is the value at :key, which
+                # must be there, as Elixir's (for the compiler, map[:key], -9).
+                note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), tx(e, "Name") <> "\u{1E}" <> Integer.to_string(field_depth(e)), -9))
+                typed(value, next)
+              none ->
             case field_types(c, target, 0) do
               some({d, types}) ->
                 if d.kind != "struct" do fail(e, "field access requires a struct, found " <> target) else
@@ -1451,6 +1469,7 @@ defmodule AlchemTyping do
                   end
                 end
               none -> fail(e, "field access requires a struct, found " <> target)
+            end
             end
         end
       "range" ->
@@ -1566,6 +1585,47 @@ defmodule AlchemTyping do
   end
 
   def mapping(c: Ctx, e: AlchemJson.J, scope: map[string, string], want: string, f: Flow): result[tuple[string, Flow], tuple[string, string]] do
+    # A key written key: value is the atom :key (-7 at the map, for the
+    # compiler :key =>).
+    if not AlchemJson.null?(g(e, "Left")) do updating(c, e, scope, want, f) else
+      if Enum.any?(its(e, "Keys"), fn k -> tx(k, "Op") == "keyword" end) do note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), "", -7)) end
+      plain_mapping(c, e, scope, want, f)
+    end
+  end
+  # %{map | key => value}: the map with the values of keys it has replaced,
+  # of its type (for the compiler, Map.replace! of each, -8).
+  def updating(c: Ctx, e: AlchemJson.J, scope: map[string, string], want: string, f: Flow): result[tuple[string, Flow], tuple[string, string]] do
+    case ex(c, g(e, "Left"), scope, if map_parts(want) != none do want else "" end, false, f) do
+      error(s) -> error(s)
+      ok({t, f1}) ->
+        case map_parts(t) do
+          none -> fail(e, "%{map | ...} updates a map, found " <> t)
+          some({key, value}) ->
+            note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), Integer.to_string(length(its(e, "Keys"))), -8))
+            pairs = Enum.zip(its(e, "Keys"), its(e, "Args"))
+            start: result[Flow, tuple[string, string]] = ok(f1)
+            checked = Enum.reduce(pairs, start, fn {k, v}, sofar ->
+              case sofar do
+                error(s) -> error(s)
+                ok(now) ->
+                  case ex(c, k, scope, key, false, now) do
+                    error(s) -> error(s)
+                    ok({_, next}) ->
+                      case ex(c, v, scope, value, false, next) do
+                        error(s) -> error(s)
+                        ok({_, after}) -> ok(after)
+                      end
+                  end
+              end
+            end)
+            case checked do
+              error(s) -> error(s)
+              ok(done) -> typed(t, done)
+            end
+        end
+    end
+  end
+  def plain_mapping(c: Ctx, e: AlchemJson.J, scope: map[string, string], want: string, f: Flow): result[tuple[string, Flow], tuple[string, string]] do
     {key0, value0} = case map_parts(want) do
       some(kv) -> kv
       none -> {"", ""}

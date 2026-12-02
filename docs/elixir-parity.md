@@ -27,6 +27,7 @@ Status: **done** (implemented and covered by a fixture), **partial**, **todo**, 
 | `&(&1 + 1)`, `& &1.name`, `&String.length(&1)` | done | |
 | `&Module.function/arity`, overloads by arity | done | `&area/2` names one arity; `&area` works when there is only one. Functions of one name and different arities are different functions |
 | `first..last`, `first..last//step` | done | a range is a lazy `stream[integer]` |
+| maps | done | `%{key => value}` of one key type and one value type; with atom keys, `%{name: value}`, `map.name`, `%{map \| name: value}` (and `%{map \| key => value}`) and `%{name: pattern}` (in the native compiler) | a map holds one type of value, so Elixir's maps of mixed values are structs; `map.name` and `%{map \| ...}` fail without Elixir's `KeyError` text |
 | `x in enumerable`, `x not in enumerable` | done | |
 | `[head \| tail]` to build a list | done | `[a, b \| rest]` puts elements in front of a list |
 | `++`, `--`, `<>`, `**` | done | |

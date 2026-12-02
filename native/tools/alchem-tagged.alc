@@ -207,7 +207,13 @@ defmodule AlchemTagged do
       at = offset(text, starts, line, column)
       if at < 0 do [] else
         if fields == -4 do [%Edit{start: at, stop: name_end(text, at), text: constructor}] else
-          if fields == -5 do child_edits(text, at, constructor) else [] end
+          if fields == -5 do child_edits(text, at, constructor) else
+            if fields == -7 do keyword_key_edits(text, at) else
+              if fields == -8 do update_edits(text, at, String.to_integer(constructor)) else
+                if fields == -9 do field_edits(text, at, constructor) else [] end
+              end
+            end
+          end
         end
       end
     end)
@@ -296,6 +302,74 @@ defmodule AlchemTagged do
   # each "#k" for the k-th written or the text to write, separated by
   # \u{1E}. The arguments kept stay where they are, so that what is edited
   # in them still finds them.
+  # The keys of the map at at written key: as the compiler reads them,
+  # :key =>.
+  def keyword_key_edits(text: string, at: integer): list[Edit] do
+    if AlchemLexer.part(text, at, at + 2) != "%{" do [] else
+      close = closing(text, at + 2, 1) - 1
+      if close < 0 do [] else
+        Enum.flat_map(argument_spans(text, at + 2, close), fn {s, _} ->
+          stop = name_end(text, s)
+          if stop > s and AlchemLexer.byte(text, stop) == 58 and AlchemLexer.byte(text, stop + 1) != 58 do [%Edit{start: s, stop: stop + 1, text: ":" <> AlchemLexer.part(text, s, stop) <> " =>"}] else [] end
+        end)
+      end
+    end
+  end
+  # %{map | k => v, key: w} at at as Map.replace!(Map.replace!(map, k, v),
+  # :key, w): only the brackets, the bar and the arrows change, so what the
+  # base and the values hold is rewritten as it is anywhere.
+  def update_edits(text: string, at: integer, count: integer): list[Edit] do
+    open = at + 2
+    close = closing(text, open, 1) - 1
+    bar = top_level(text, open, close, 124)
+    entries = if bar < 0 do [] else argument_spans(text, bar + 1, close) end
+    if close < 0 or bar < 0 or length(entries) != count or count == 0 do [] else
+      {base_end, _} = {trimmed_end(text, open, bar), 0}
+      {first_start, _} = hd(entries)
+      keys = Enum.flat_map(entries, fn {s, e} ->
+        name_stop = name_end(text, s)
+        if name_stop > s and AlchemLexer.byte(text, name_stop) == 58 and AlchemLexer.byte(text, name_stop + 1) != 58 do [%Edit{start: s, stop: name_stop + 1, text: ":" <> AlchemLexer.part(text, s, name_stop) <> ","}] else
+          arrow = top_level_arrow(text, s, e)
+          if arrow < 0 do [] else [%Edit{start: arrow, stop: arrow + 2, text: ","}] end
+        end
+      end)
+      between = Enum.map(Enum.zip(Enum.drop(entries, -1), Enum.drop(entries, 1)), fn {{_, e1}, {s2, _}} -> %Edit{start: e1, stop: s2, text: "), "} end)
+      [%Edit{start: at, stop: open, text: String.duplicate("Map.replace!(", count)}, %Edit{start: base_end, stop: first_start, text: ", "}] ++ keys ++ between ++ [%Edit{start: close, stop: close + 1, text: ")"}]
+    end
+  end
+  # Where the byte b first stands between from and to outside brackets and
+  # strings, or -1.
+  def top_level(text: string, from: integer, to: integer, b: integer): integer do top_level_from(text, from, to, b, 0) end
+  def top_level_from(text: string, at: integer, to: integer, b: integer, depth: integer): integer do
+    if at >= to do -1 else
+      c = AlchemLexer.byte(text, at)
+      if c == 34 do top_level_from(text, string_end(text, at), to, b, depth) else
+        if c == b and depth == 0 do at else
+          if c == 40 or c == 91 or c == 123 do top_level_from(text, at + 1, to, b, depth + 1) else
+            if c == 41 or c == 93 or c == 125 do top_level_from(text, at + 1, to, b, depth - 1) else top_level_from(text, at + 1, to, b, depth) end
+          end
+        end
+      end
+    end
+  end
+  def top_level_arrow(text: string, from: integer, to: integer): integer do
+    found = top_level(text, from, to, 61)
+    if found < 0 do -1 else if AlchemLexer.byte(text, found + 1) == 62 do found else top_level_arrow(text, found + 1, to) end end
+  end
+  # map.key of a map of atoms as map[:key]: made is the key and how many
+  # fields deep it is among those written as one name.
+  def field_edits(text: string, at: integer, made: string): list[Edit] do
+    [name, depth] = String.split(made, "\u{1E}")
+    stop = name_end(text, at)
+    dot = nth_dot(text, at, stop, String.to_integer(depth))
+    if dot < 0 or AlchemLexer.part(text, dot + 1, dot + 1 + byte_size(name)) != name do [] else [%Edit{start: dot, stop: dot + 1 + byte_size(name), text: "[:" <> name <> "]"}] end
+  end
+  def nth_dot(text: string, at: integer, stop: integer, n: integer): integer do
+    if at >= stop do -1 else
+      if AlchemLexer.byte(text, at) == 46 do (if n == 1 do at else nth_dot(text, at + 1, stop, n - 1) end) else nth_dot(text, at + 1, stop, n) end
+    end
+  end
+
   # {Counter, 0} at at as Counter.child_spec(0), and Counter alone as
   # Counter.child_spec([]): made is the call's name.
   def child_edits(text: string, at: integer, made: string): list[Edit] do
