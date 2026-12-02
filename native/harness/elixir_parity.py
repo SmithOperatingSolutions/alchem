@@ -63,6 +63,8 @@ DEPARTURES = {
     'NaiveDateTime/NaiveDateTime.from_erl/1': 'result',
     'DateTime/DateTime.new/1': 'result',
     'Keyword/Keyword.pop_first/1': 'option',
+    'System/System.delete_env/1': 'option',
+    'System/System.fetch_env/1': 'ok option',
     'URI/URI.default_port/1': 'option',
     'URI/URI.query_decoder/1': 'a list',
     'String/String.next_grapheme_size/1': 'option',
