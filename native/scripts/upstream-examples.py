@@ -101,7 +101,11 @@ def native(src,comp):
                 if error.errno!=26 or attempt==49:raise
                 time.sleep(0.01)
         return ['ran',r.returncode,r.stdout.decode('utf8','replace').replace(tmp,'/tmp'),r.stderr.decode('utf8','replace').replace(tmp,'/tmp')]
-DROPPED={'syntax/extern'}
+# Examples the compiler alone is not given. A union declared with @type
+# reaches the compiler only as the front end rewrites it
+# (tools/alchem-tagged.alc): its example runs through alchem, as the
+# fixture tests/fixtures/tagged_unions.alc does.
+DROPPED={'syntax/extern','syntax/tagged-unions'}
 def main():
     build_upstream()
     a=sys.argv[1:];only='';show=0;comp=REPO+'/build/dev/A2';refresh=False

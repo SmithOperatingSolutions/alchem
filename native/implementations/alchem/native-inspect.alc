@@ -94,7 +94,9 @@ defmodule NativeInspect do
     id = nd_id(table,kind)
     back = ni_seen(seen,kind,0)
     # The variants of step are written without the type's name.
-    name = if id < 0 do b[] else if np_step(source,table,kind) == 1 do b[0] else ni_text(nc_slice(source,nc_meta(table,id,0),nc_meta(table,id,3))) end end
+    # A union declared with @type (tools/alchem-tagged.alc) has the name
+    # ":", which the runtime writes as Elixir writes its values: :read, {:add, 5}.
+    name = if id < 0 do b[] else if np_step(source,table,kind) == 1 do b[0] else if ni_tagged(source,table,id) == 1 do b[1,58] else ni_text(nc_slice(source,nc_meta(table,id,0),nc_meta(table,id,3))) end end end
     inner = if Enum.count(kind) > 65535 do b[] else nc_join(seen,Enum.concat(nc_u16(Enum.count(kind)),kind),nc_u32(base)) end
     # A handle of the library is written as a name between # and <>: the process types (ac_shown) and a generator.
     fixed = if nt_same(name,b[9,103,101,110,101,114,97,116,111,114]) == 1 do b[12,35,103,101,110,101,114,97,116,111,114,60,62,0] else ac_shown(nc_slice(name,1,Enum.count(name))) end
@@ -145,6 +147,16 @@ defmodule NativeInspect do
       nc_join(b[1],Enum.concat(name,node),nc_slice(rest,1,Enum.count(rest)))
     end end
   end
+  # 1 for a type whose name ends in __tagged: a union declared with @type.
+  def ni_tagged(source: bytes, table: bytes, id: integer): integer do
+    name = nc_slice(source,nc_meta(table,id,0),nc_meta(table,id,3))
+    size = Enum.count(name)
+    if size < 9 do 0 else nt_same(nc_slice(name,size-8,size),b[95,95,116,97,103,103,101,100]) end
+  end
+  # A variant's tag: its name up to the last __ (the number of its values follows).
+  def ni_tag(name: bytes, at: integer): bytes do
+    if at < 1 do name else if (Enum.at(name,at,0)-95)*(Enum.at(name,at-1,0)-95) == 0 do (if Enum.at(name,at,0)+Enum.at(name,at-1,0) == 190 do nc_slice(name,0,at-1) else ni_tag(name,at-1) end) else ni_tag(name,at-1) end end
+  end
   # Per variant of a sum type its length (ni_span), the length of its name,
   # the name, the field count and a node per field, behind a 1.
   def ni_variants(source: bytes, table: bytes, kind: bytes, place: bytes, seen: bytes): bytes do
@@ -152,7 +164,8 @@ defmodule NativeInspect do
     base = nc_cursor(place,3)
     id = nd_id(table,kind)
     variant = nv_here(source,nc_long(place,6))
-    name = if nc_pos(variant) < 0 do b[] else ni_text(nc_slice(source,nc_long(nc_code(variant),0),nc_end(source,nc_long(nc_code(variant),0)))) end
+    written = if nc_pos(variant) < 0 do b[] else nc_slice(source,nc_long(nc_code(variant),0),nc_end(source,nc_long(nc_code(variant),0))) end
+    name = if nc_pos(variant) < 0 do b[] else if ni_tagged(source,table,id) == 1 do ni_text(ni_tag(written,Enum.count(written)-1)) else ni_text(written) end end
     count = ni_count(nv_fields_of(nc_code(variant)))
     cells = if nc_pos(variant) < 0 do b[] else nu_apply_cells(nq_cells_of(source,table,id,nc_code(variant)),nd_subst(source,table,kind),0) end
     items = if nc_pos(variant) < 0 do b[] else if Enum.count(count) == 0 do b[] else ni_items(source,table,cells,Enum.concat(nc_u24(0),nc_u24(base+2+Enum.count(name)+Enum.count(count))),seen) end end

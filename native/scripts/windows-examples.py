@@ -560,7 +560,7 @@ def prepare(out, compiler):
     if out.exists():
         shutil.rmtree(out)
     out.mkdir(parents=True)
-    cases = [(n, s) for n, s in examples.cases() if not n.startswith('syntax/extern') and n not in SKIPPED]
+    cases = [(n, s) for n, s in examples.cases() if '/'.join(n.split('/')[:2]) not in examples.DROPPED and n not in SKIPPED]
     with ThreadPoolExecutor(os.cpu_count() or 4) as pool:
         results = list(pool.map(lambda c: examples.native(c[1], str(compiler)), cases))
     alike, otherwise, bundles = gate_cases()

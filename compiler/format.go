@@ -82,7 +82,7 @@ func Format(source string) (string, error) {
 	attributeType := func(decl ast.TypeDecl) bool { return decl.Kind == "alias" || decl.Tagged }
 	for i, decl := range p.Types {
 		// Types declared with @type one after another stay together.
-		together := i > 0 && attributeType(decl) && attributeType(p.Types[i-1]) && decl.Doc == "" && len(decl.Comments) == 0
+		together := i > 0 && attributeType(decl) && attributeType(p.Types[i-1]) && decl.Doc == ""
 		if !together && (i > 0 || len(p.Imports)+len(p.Requires)+len(p.Constants)+len(p.ModuleDoc) > 0) {
 			b.WriteString("\n")
 		}

@@ -667,7 +667,12 @@ defmodule AlchemFormat do
       (if i == 0 and constants_before do "\n" else "" end) <> remarks(lines_of(c, "Comments"), 1) <> "  @" <> tx(c, "Name") <> " " <> expr(g(c, "Value"), 1) <> "\n"
     end)
     types_before = count(p, ["Imports", "Requires", "Constants", "ModuleDoc"]) > 0
-    types = Enum.map(Enum.with_index(its(p, "Types")), fn {decl, i} -> (if i > 0 or types_before do "\n" else "" end) <> type_text(p, decl) end)
+    declared = its(p, "Types")
+    # Types declared with @type one after another stay together.
+    types = Enum.map(Enum.with_index(declared), fn {decl, i} ->
+      together = i > 0 and attribute_type?(decl) and attribute_type?(Enum.at(declared, i - 1, decl)) and tx(decl, "Doc") == ""
+      (if not together and (i > 0 or types_before) do "\n" else "" end) <> type_text(p, decl)
+    end)
     protocols_before = count(p, ["Imports", "Requires", "Types", "Doctests", "Tags", "Constants", "ModuleDoc"]) > 0
     protocols = Enum.map(Enum.with_index(its(p, "Protocols")), fn {protocol, i} -> (if i > 0 or protocols_before do "\n" else "" end) <> protocol_text(p, protocol) end)
     macros_before = count(p, ["Imports", "Requires", "Types", "Protocols", "Doctests", "Tags", "Constants", "ModuleDoc"]) > 0
@@ -684,6 +689,7 @@ defmodule AlchemFormat do
       keyword = if truth(decl, "Shared") do "  extern shared type " else "  extern type " end
       lead <> keyword <> tx(decl, "Local") <> " = " <> quote_text(tx(decl, "Extern")) <> "\n"
     else
+      if attribute_type?(decl) do lead <> type_attribute(decl) else
       keyword = if truth(decl, "Exception") do "defexception" else (if tx(decl, "Kind") == "sum" do "type" else "struct" end) end
       parameters = if lines_of(decl, "Params") != [] do "[" <> join(lines_of(decl, "Params"), ", ") <> "]" else "" end
       name = tx(decl, "Name")
@@ -696,6 +702,23 @@ defmodule AlchemFormat do
         remarks(note(p, "field:" <> name <> "." <> tx(v, "Name")), 2) <> "    " <> tx(v, "Name") <> shown <> "\n"
       end)
       lead <> "  " <> keyword <> " " <> tx(decl, "Local") <> parameters <> " do\n" <> join(fields, "") <> join(variants, "") <> remarks(note(p, "ends:type:" <> name), 2) <> "  end\n"
+      end
+    end
+  end
+
+  def attribute_type?(decl: AlchemJson.J): boolean do tx(decl, "Kind") == "alias" or truth(decl, "Tagged") end
+
+  # formatTypeAttribute: @type name :: alternatives on one line, or as
+  # Elixir's formatter writes one too long for it, each alternative on its
+  # own line after the first, led by |.
+  def type_attribute(decl: AlchemJson.J): string do
+    head = "  @" <> tx(decl, "Attribute") <> " " <> tx(decl, "Local") <> " ::"
+    if tx(decl, "Kind") == "alias" do head <> " " <> spaced(tx(decl, "Alias")) <> "\n" else
+      alternatives = Enum.map(its(decl, "Variants"), fn v ->
+        if its(v, "Fields") == [] do ":" <> tx(v, "Tag") else "{" <> join([":" <> tx(v, "Tag") | Enum.map(its(v, "Fields"), fn f -> spaced(tx(f, "Type")) end)], ", ") <> "}" end
+      end)
+      line = head <> " " <> join(alternatives, " | ")
+      if byte_size(line) <= 98 do line <> "\n" else head <> "\n          " <> join(alternatives, "\n          | ") <> "\n" end
     end
   end
 

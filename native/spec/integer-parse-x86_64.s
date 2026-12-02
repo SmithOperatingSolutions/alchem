@@ -1212,9 +1212,15 @@ ins_absent:
  push rdx
  mov rsi,rdx
  call ins_count
-# A type without a name here (step) has its variants written alone.
+# A type without a name here (step) has its variants written alone, and so
+# does a union declared with @type, whose name is ":".
  test ecx,ecx
  jz 3f
+ cmp ecx,1
+ jne 5f
+ cmp byte ptr [rsi],58
+ je 3f
+5:
  call ins_text
  mov al,46
  call ins_char
@@ -1242,6 +1248,11 @@ ins_absent:
  jnz 4f
  add rsi,4
 4:
+# A variant of a union declared with @type is :tag, or {:tag, values}.
+ mov rax,[rsp]
+ movzx eax,word ptr [rax]
+ cmp eax,14849
+ je ins_tagged
  call ins_count
  call ins_text
  pop rdx
@@ -1261,6 +1272,47 @@ ins_absent:
  mov r8d,1
  call ins_seq
  jmp ins_close
+9:
+ ret
+ins_tagged:
+ push rsi
+ call ins_count
+ add rsi,rcx
+ call ins_count
+ pop rsi
+ test ecx,ecx
+ jz 1f
+ push rsi
+ mov al,123
+ call ins_char
+ pop rsi
+1:
+ push rsi
+ mov al,58
+ call ins_char
+ pop rsi
+ call ins_count
+ call ins_text
+ pop rdx
+ pop rdi
+ call ins_count
+ test ecx,ecx
+ jz 9f
+ push rdi
+ push rsi
+ push rcx
+ mov al,44
+ call ins_char
+ mov al,32
+ call ins_char
+ pop rcx
+ pop rsi
+ pop rdi
+ add rdi,16
+ mov r8d,1
+ call ins_seq
+ mov al,125
+ jmp ins_char
 9:
  ret
 # RSI past the node it is at. RAX is used.

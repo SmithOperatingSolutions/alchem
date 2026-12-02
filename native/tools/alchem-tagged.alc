@@ -1,0 +1,315 @@
+defmodule AlchemTagged do
+  import "alchem-lexer.alc"
+  import "alchem-json.alc"
+  import "alchem-parse.alc"
+  import "alchem-types.alc"
+
+  # A union of atoms and tagged tuples declared with @type, and the atoms
+  # and tuples the checker made its values (AlchemTyping, Note.tagged), are
+  # given to the compiler as the sum type and constructors they stand for:
+  #
+  #     @type request :: :read | {:add, integer}
+  #     type Request__tagged do read__0 add__1(e1: integer) end
+  #
+  #     {:add, 5}, :read, {:ok, n}
+  #     Request__tagged.add__1(5), Request__tagged.read__0, ok(n)
+  #
+  # A type that names one is written with its new name, a type an
+  # @type name :: type stands for is written as that type, and Elixir's
+  # spellings (integer(), String.t(), list(t)) as the compiler reads them.
+  # Every line stays where it was, so a failing program still names the
+  # line it failed on. The compiler writes a value of a type whose name ends
+  # in __tagged as Elixir does, {:add, 5} and :read: each variant's name is
+  # its tag, then __ and the number of values after it.
+
+  # The name a type declared with @type is given to the compiler by.
+  def renamed(local: string): string do
+    String.upcase(String.slice(local, 0, 1)) <> String.slice(local, 1, String.length(local)) <> "__tagged"
+  end
+
+  # The name a variant of a tagged union is given to the compiler by: its
+  # tag and how many values follow it, which inspect takes off again.
+  def variant_name(tag: string, fields: integer): string do tag <> "__" <> Integer.to_string(fields) end
+
+  # What a module declares with @type: the names of its tagged unions, and
+  # what each other name stands for.
+  struct Declared do
+    module: string
+    tagged: list[string]
+    aliases: list[tuple[string, string]]
+  end
+
+  # One change to a text: the bytes from start to stop become text.
+  struct Edit do
+    start: integer
+    stop: integer
+    text: string
+  end
+
+  # The files of a bundle, path and text, as the compiler is given them;
+  # made is where the checker made an atom or a tuple a variant: the file,
+  # the line and column, the constructor and how many values follow the
+  # tag. A program with neither is given as it is.
+  def rewritten(files: list[tuple[string, string]], made: list[tuple[string, integer, integer, string, integer]]): list[tuple[string, string]] do
+    declaring = Enum.any?(files, fn {_, text} -> String.contains?(text, "@type") or String.contains?(text, "@opaque") end)
+    spelled = Enum.filter(files, fn {_, text} -> elixir_spelled?(text) end) != []
+    if made == [] and not declaring and not spelled do files else
+      parsed = Enum.map(files, fn {path, text} ->
+        if declaring or elixir_spelled?(text) do
+          case AlchemParse.parse_spans(text) do
+            ok({tree, spans}) -> {path, text, some(tree), spans}
+            error(_) -> {path, text, none, []}
+          end
+        else {path, text, none, []} end
+      end)
+      tables = Enum.flat_map(parsed, fn {_, _, tree, _} ->
+        case tree do
+          some(t) -> [declared(t)]
+          none -> []
+        end
+      end)
+      Enum.map(parsed, fn {path, text, tree, spans} ->
+        here = Enum.filter(made, fn {source, _, _, _, _} -> same_path?(source, path) end)
+        {path, file_rewritten(text, tree, spans, tables, here)}
+      end)
+    end
+  end
+
+  def same_path?(a: string, b: string): boolean do String.replace(a, "\\", "/") == String.replace(b, "\\", "/") end
+
+  # Whether a text may write a type as Elixir spells it.
+  def elixir_spelled?(text: string): boolean do
+    Enum.any?(["integer()", "float()", "boolean()", "atom()", "String.t()", "binary()", "module()", ": list(", "[list(", ", list("], fn spelling -> String.contains?(text, spelling) end)
+  end
+
+  def declared(tree: AlchemJson.J): Declared do
+    types = AlchemJson.items_of(AlchemJson.get(tree, "Types"))
+    tagged = Enum.map(Enum.filter(types, fn d -> AlchemJson.truth_of(AlchemJson.get(d, "Tagged")) end), fn d -> text(d, "Local") end)
+    aliases = Enum.map(Enum.filter(types, fn d -> text(d, "Kind") == "alias" end), fn d -> {text(d, "Local"), text(d, "Alias")} end)
+    %Declared{module: text(tree, "Module"), tagged: tagged, aliases: aliases}
+  end
+
+  def text(j: AlchemJson.J, name: string): string do AlchemJson.text_of(AlchemJson.get(j, name)) end
+  def number(j: AlchemJson.J, name: string): integer do AlchemJson.int_of(AlchemJson.get(j, name)) end
+
+  # A type as the compiler reads it, in the module module.
+  def compiled_type(t: string, module: string, tables: list[Declared]): string do compiled_type_at(t, module, tables, 0) end
+  def compiled_type_at(t: string, module: string, tables: list[Declared], depth: integer): string do
+    {head, args} = AlchemTypeNames.split_type(t)
+    own = case Enum.find(tables, fn d -> d.module == module end) do
+      some(d) -> d
+      none -> %Declared{module: module, tagged: [], aliases: []}
+    end
+    standing = if args == [] and depth < 64 do Enum.find(own.aliases, fn {name, _} -> name == head end) else none end
+    case standing do
+      some({_, target}) -> compiled_type_at(target, module, tables, depth + 1)
+      none ->
+        named = if head in own.tagged do renamed(head) else
+          parts = String.split(head, ".")
+          owner = Enum.join(Enum.drop(parts, -1), ".")
+          last = List.last(parts, "")
+          if length(parts) > 1 and Enum.any?(tables, fn d -> d.module == owner and last in d.tagged end) do owner <> "." <> renamed(last) else head end
+        end
+        if args == [] and named != "tuple" do named else named <> "[" <> Enum.join(Enum.map(args, fn a -> compiled_type_at(a, module, tables, depth) end), ", ") <> "]" end
+    end
+  end
+
+  def file_rewritten(text: string, tree: option[AlchemJson.J], spans: list[tuple[integer, integer, integer, integer, string]], tables: list[Declared], here: list[tuple[string, integer, integer, string, integer]]): string do
+    starts = line_starts(text)
+    {module, attributes} = case tree do
+      some(t) -> {text(t, "Module"), Enum.filter(AlchemJson.items_of(AlchemJson.get(t, "Types")), fn d -> text(d, "Kind") == "alias" or AlchemJson.truth_of(AlchemJson.get(d, "Tagged")) end)}
+      none -> {"", []}
+    end
+    declarations = Enum.flat_map(attributes, fn d -> declaration_edit(text, starts, d, module, tables) end)
+    nothing: list[Edit] = []
+    types = Enum.flat_map(Enum.uniq(spans), fn {l1, c1, l2, c2, t} ->
+      from = offset(text, starts, l1, c1)
+      to = offset(text, starts, l2, c2)
+      compiled = compiled_type(t, module, tables)
+      if from < 0 or to < from or String.replace(AlchemLexer.part(text, from, to), " ", "") == String.replace(compiled, " ", "") do nothing else [%Edit{start: from, stop: to, text: compiled}] end
+    end)
+    values = Enum.flat_map(Enum.uniq(here), fn {_, line, column, constructor, fields} -> value_edits(text, offset(text, starts, line, column), constructor, fields) end)
+    kept = Enum.filter(types ++ values, fn e -> not Enum.any?(declarations, fn d -> e.start >= d.start and e.stop <= d.stop end) end)
+    applied(text, Enum.sort_by(declarations ++ kept, fn e -> -e.start end))
+  end
+
+  # The edits made last to first, so that each finds its bytes where they were.
+  def applied(text: string, edits: list[Edit]): string do
+    Enum.reduce(edits, text, fn e, sofar -> AlchemLexer.part(sofar, 0, e.start) <> e.text <> AlchemLexer.part(sofar, e.stop, byte_size(sofar)) end)
+  end
+
+  # The byte each line starts at, by its number from 1.
+  def line_starts(text: string): map[integer, integer] do
+    start: list[tuple[integer, integer]] = [{1, 0}]
+    {_, found} = Enum.reduce(String.split(text, "\n"), {0, start}, fn line, {at, sofar} ->
+      next = at + byte_size(line) + 1
+      {next, [{length(sofar) + 1, next} | sofar]}
+    end)
+    Map.new(found)
+  end
+
+  # The byte at a line and column, columns counting runes as the lexer does.
+  def offset(text: string, starts: map[integer, integer], line: integer, column: integer): integer do
+    case Map.get(starts, line) do
+      some(at) -> runes_on(text, at, column - 1)
+      none -> -1
+    end
+  end
+  def runes_on(text: string, at: integer, left: integer): integer do
+    if left <= 0 or at >= byte_size(text) do at else runes_on(text, rune_end(text, at + 1), left - 1) end
+  end
+  def rune_end(text: string, at: integer): integer do
+    b = AlchemLexer.byte(text, at)
+    if b >= 128 and b < 192 do rune_end(text, at + 1) else at end
+  end
+
+  # @type name :: ... as the sum type it declares, or nothing in place of
+  # an @type that names another type; the lines it took stay.
+  def declaration_edit(text: string, starts: map[integer, integer], d: AlchemJson.J, module: string, tables: list[Declared]): list[Edit] do
+    from = offset(text, starts, number(d, "Line"), number(d, "Column"))
+    to = declaration_end(text, from)
+    if from < 0 or to <= from do [] else
+      lines = String.duplicate("\n", length(String.split(AlchemLexer.part(text, from, to), "\n")) - 1)
+      written = if text(d, "Kind") == "alias" do "" else
+        variants = Enum.map(AlchemJson.items_of(AlchemJson.get(d, "Variants")), fn v ->
+          fields = AlchemJson.items_of(AlchemJson.get(v, "Fields"))
+          named = variant_name(text(v, "Tag"), length(fields))
+          if fields == [] do named else named <> "(" <> Enum.join(Enum.map(fields, fn f -> text(f, "Name") <> ": " <> compiled_type(text(f, "Type"), module, tables) end), ", ") <> ")" end
+        end)
+        "type " <> renamed(text(d, "Local")) <> " do " <> Enum.join(variants, " ") <> " end"
+      end
+      [%Edit{start: from, stop: to, text: written <> lines}]
+    end
+  end
+
+  # Where @type name :: alternatives ends: after the last alternative, each
+  # an atom, a tuple or a type, separated by |.
+  def declaration_end(text: string, at: integer): integer do
+    colons = AlchemLexer.index_of(text, at, 58)
+    if colons < 0 or AlchemLexer.byte(text, colons + 1) != 58 do -1 else alternative_end(text, colons + 2) end
+  end
+  def alternative_end(text: string, at: integer): integer do
+    start = spaces_end(text, at)
+    b = AlchemLexer.byte(text, start)
+    stop = if b == 123 do closing(text, start + 1, 1) else
+      if b == 58 do name_end(text, start + 1) else type_end(text, start) end
+    end
+    after = spaces_end(text, stop)
+    if stop > 0 and AlchemLexer.byte(text, after) == 124 and AlchemLexer.byte(text, after + 1) != 124 do alternative_end(text, after + 1) else stop end
+  end
+  # A type: a name, then brackets or parentheses and what they hold.
+  def type_end(text: string, at: integer): integer do
+    stop = name_end(text, at)
+    b = AlchemLexer.byte(text, stop)
+    if b == 91 or b == 40 do closing(text, stop + 1, 1) else stop end
+  end
+  def spaces_end(text: string, at: integer): integer do
+    b = AlchemLexer.byte(text, at)
+    if b == 32 or b == 9 or b == 10 or b == 13 do spaces_end(text, at + 1) else at end
+  end
+  # The end of a name: letters, digits, _, ., ? and !.
+  def name_end(text: string, at: integer): integer do
+    b = AlchemLexer.byte(text, at)
+    if (b >= 97 and b <= 122) or (b >= 65 and b <= 90) or (b >= 48 and b <= 57) or b == 95 or b == 46 or b == 63 or b == 33 or b >= 128 do name_end(text, at + 1) else at end
+  end
+
+  # The byte after the bracket that closes depth open ones, from at: a
+  # string, with what it interpolates, and a comment are passed over whole.
+  def closing(text: string, at: integer, depth: integer): integer do
+    b = AlchemLexer.byte(text, at)
+    if b < 0 do -1 else
+      if b == 34 do closing(text, string_end(text, at), depth) else
+        if b == 35 do closing(text, line_end(text, at), depth) else
+          if b == 40 or b == 91 or b == 123 do closing(text, at + 1, depth + 1) else
+            if b == 41 or b == 93 or b == 125 do (if depth == 1 do at + 1 else closing(text, at + 1, depth - 1) end) else closing(text, at + 1, depth) end
+          end
+        end
+      end
+    end
+  end
+  def line_end(text: string, at: integer): integer do
+    b = AlchemLexer.byte(text, at)
+    if b < 0 or b == 10 do at else line_end(text, at + 1) end
+  end
+  # The byte after the string that starts at at: a heredoc to its closing
+  # quotes, a string to its closing quote past escapes and interpolations.
+  def string_end(text: string, at: integer): integer do
+    if AlchemLexer.starts?(text, at, "\"\"\"") do
+      close = AlchemLexer.find(text, at + 3, "\"\"\"")
+      if close < 0 do -1 else close + 3 end
+    else string_rest(text, at + 1) end
+  end
+  def string_rest(text: string, at: integer): integer do
+    b = AlchemLexer.byte(text, at)
+    if b < 0 do -1 else
+      if b == 92 do string_rest(text, at + 2) else
+        if b == 34 do at + 1 else
+          if b == 35 and AlchemLexer.byte(text, at + 1) == 123 do
+            inside = closing(text, at + 2, 1)
+            if inside < 0 do -1 else string_rest(text, inside) end
+          else string_rest(text, at + 1) end
+        end
+      end
+    end
+  end
+
+  # An atom or a tuple that starts with one, at at, as the constructor:
+  # :read is Name.read; {:add, 5} is Name.add(5), its braces made
+  # parentheses; {:add} is Name.add.
+  def value_edits(text: string, at: integer, constructor: string, fields: integer): list[Edit] do
+    b = AlchemLexer.byte(text, at)
+    if at < 0 do [] else
+      if b == 58 do [%Edit{start: at, stop: name_end(text, at + 1), text: constructor}] else
+        if b != 123 do [] else
+          tag = spaces_end(text, at + 1)
+          after = spaces_end(text, name_end(text, tag + 1))
+          if AlchemLexer.byte(text, tag) != 58 do [] else
+            if fields == 0 do
+              close = spaces_end(text, after)
+              if AlchemLexer.byte(text, close) != 125 do [] else [%Edit{start: at, stop: close + 1, text: constructor}] end
+            else
+              if AlchemLexer.byte(text, after) != 44 do [] else
+                close = closing(text, after + 1, 1)
+                if close < 0 do [] else [%Edit{start: at, stop: after + 1, text: constructor <> "("}, %Edit{start: close - 1, stop: close, text: ")"}] end
+              end
+            end
+          end
+        end
+      end
+    end
+  end
+
+  # A bundle (tools/alchem-bundle.alc: "#alchem-bundle N", a line
+  # "# length path" for each file, then the files) with its files rewritten.
+  def bundle_rewritten(bundle: string, made: list[tuple[string, integer, integer, string, integer]]): string do
+    if made == [] and not String.contains?(bundle, "@type") and not String.contains?(bundle, "@opaque") and not elixir_spelled?(bundle) do bundle else
+      [first | _] = String.split(bundle, "\n", [parts: 2])
+      count = case Integer.parse(String.replace_prefix(first, "#alchem-bundle ", "")) do
+        ok(n) -> n
+        error(_) -> -1
+      end
+      parts = String.split(bundle, "\n", [parts: count + 2])
+      if count < 1 or length(parts) != count + 2 do bundle else
+        heads = Enum.take(tl(parts), count)
+        entries = Enum.map(heads, fn line ->
+          case String.split(line, " ", [parts: 3]) do
+            ["#", size, path] ->
+              case Integer.parse(size) do
+                ok(n) -> {n, path}
+                error(_) -> {-1, path}
+              end
+            _ -> {-1, ""}
+          end
+        end)
+        body = List.last(parts, "")
+        if Enum.any?(entries, fn {n, _} -> n < 0 end) do bundle else
+          {_, files} = Enum.reduce(entries, {0, []}, fn {n, path}, {at, sofar} -> {at + n, sofar ++ [{path, AlchemLexer.part(body, at, at + n)}]} end)
+          changed = rewritten(files, made)
+          if changed == files do bundle else
+            first <> "\n" <> Enum.join(Enum.map(changed, fn {path, text} -> "# " <> Integer.to_string(byte_size(text)) <> " " <> path <> "\n" end), "") <> Enum.join(Enum.map(changed, fn {_, text} -> text end), "")
+          end
+        end
+      end
+    end
+  end
+end
