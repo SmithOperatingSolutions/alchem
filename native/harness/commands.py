@@ -378,13 +378,13 @@ def verify(compiler):
         refused={'lib/lib.alc':'defmodule Lib do\n  def ok(n: integer): integer do n end\n\n  def twice(n: integer): integer do\n    day = ~N[2026-01-05  13:04:05]\n    n * 2\n  end\nend\n',
                  'a.alc':'defmodule Main do\n  import "lib/lib.alc"\n  def main() do\n    IO.puts(Integer.to_string(Lib.twice(2)))\n  end\nend\n',
                  'b.alc':'defmodule Main do\n  def helper(x: integer): string do\n    day = ~N[2026-01-05  13:04:05]\n    Integer.to_string(x)\n  end\n  def main() do\n    IO.puts(helper(1))\n  end\nend\n'}
-        runs,_=scene(alchem,refused,[['check','a.alc'],['build','b.alc'],['alx','<x = 1\nString.to_charlist("a")\ndef f(n: integer): string do\n  n <> "a"\nend\nx\n']])
+        runs,_=scene(alchem,refused,[['check','a.alc'],['build','b.alc'],['alx','<x = 1\nString.to_charlists("a")\ndef f(n: integer): string do\n  n <> "a"\nend\nx\n']])
         compiler='E_COMPILE: the native compiler does not take something in '
         assert runs[0]==[1,'',f'.{os.sep}lib{os.sep}lib.alc:4:3: {compiler}Lib.twice/1\n'],runs[0]
         assert runs[1]==[1,'',f'.{os.sep}b.alc:2:3: {compiler}Main.helper/1\n'],runs[1]
         # alx's inputs, explained by the checker's walk, as the pinned alx
         # says them.
-        assert 'alx(2)> ** line 1: undefined function String.to_charlist\nalx(3)> ...(3)> ...(3)> ** line 2: expected integer, found string\nalx(4)> 1\n' in runs[2][1],runs[2]
+        assert 'alx(2)> ** line 1: undefined function String.to_charlists\nalx(3)> ...(3)> ...(3)> ** line 2: expected integer, found string\nalx(4)> 1\n' in runs[2][1],runs[2]
         # One it does explain is said as the pinned compiler says it.
         runs,_=scene(alchem,{'lib/lib.alc':refused['lib/lib.alc'].replace('    day = ~N[2026-01-05  13:04:05]\n    n * 2\n','    nope_here(n) * 2\n'),'a.alc':refused['a.alc']},[['check','a.alc']])
         assert runs[0]==[1,'',f'.{os.sep}lib{os.sep}lib.alc:5:5: undefined function nope_here\n'],runs[0]

@@ -58,6 +58,7 @@ DEPARTURES = {
     'File/File.read_link/1': 'result',
     'File/File.write_stat/1': 'stat',
     'Keyword/Keyword.pop_first/1': 'option',
+    'String/String.next_grapheme_size/1': 'option',
     'List/List.first/1': 'option',
     'List/List.last/1': 'option',
     'List/List.pop_at/1': 'option',
