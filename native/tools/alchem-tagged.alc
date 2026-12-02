@@ -100,7 +100,8 @@ defmodule AlchemTagged do
   # GenServer's results (library/GenServer.alc), unions of tagged tuples.
   def library_declared(): list[Declared] do
     [%Declared{module: "GenServer", tagged: ["on_start", "reason", "start_error", "continue", "init_result", "call_result", "noreply_result"], aliases: []},
-     %Declared{module: "Supervisor", tagged: ["option", "init_result", "child", "done"], aliases: []}]
+     %Declared{module: "Supervisor", tagged: ["option", "init_result", "child", "done"], aliases: []},
+     %Declared{module: "DynamicSupervisor", tagged: ["init_result"], aliases: []}]
   end
 
   # Whether a text may use GenServer, mark a callback with @impl or end a
@@ -441,22 +442,22 @@ defmodule AlchemTagged do
   def supervisor_edits(text: string, starts: map[integer, integer], tree: AlchemJson.J, module: string, tables: list[Declared]): list[Edit] do
     case AlchemGenServer.supervised(tree) do
       none -> []
-      some({arg, start, line, column}) ->
+      some({kind, arg, start, line, column}) ->
         result = if line == 0 do [] else
           at = offset(text, starts, line, column)
           open = name_end(text, at)
           close = if at < 0 or AlchemLexer.byte(text, open) != 40 do -1 else closing(text, open + 1, 1) end
-          if close < 0 do [] else [%Edit{start: close, stop: close, text: ": Supervisor.Init_result__tagged"}] end
+          if close < 0 do [] else [%Edit{start: close, stop: close, text: ": " <> kind <> ".Init_result__tagged"}] end
         end
         uses = Enum.flat_map(AlchemJson.items_of(AlchemJson.get(tree, "Uses")), fn u ->
-          if text(u, "Module") != "Supervisor" do [] else
+          if text(u, "Module") != kind do [] else
             at = offset(text, starts, number(u, "Line"), number(u, "Column"))
             stop = name_end(text, spaces_end(text, at + 3))
             if at < 0 do [] else [%Edit{start: at, stop: stop, text: String.duplicate(" ", stop - at)}] end
           end
         end)
         last = last_end(text)
-        added = if last < 0 do [] else [%Edit{start: last, stop: last, text: AlchemGenServer.supervisor_source(module, compiled_type(arg, module, tables), given_type(start, module, tables), true)}] end
+        added = if last < 0 do [] else [%Edit{start: last, stop: last, text: AlchemGenServer.supervisor_source(module, compiled_type(arg, module, tables), given_type(start, module, tables), true, kind)}] end
         result ++ uses ++ added
     end
   end

@@ -14131,16 +14131,25 @@ true
 ### DynamicSupervisor.count_children
 
 ```
+DynamicSupervisor.count_children(Supervisor.supervisor) -> map[atom,integer]
 DynamicSupervisor.count_children(dynamic_supervisor) -> integer
 ```
 
-How many children are running.
+Given Elixir's supervisor, %{specs: n, active: n, supervisors: n, workers: n}. How many children are running.
 
 ```elixir
 alx> sup = DynamicSupervisor.start_link()
 alx> DynamicSupervisor.count_children(sup)
 0
 ```
+
+### DynamicSupervisor.init
+
+```
+DynamicSupervisor.init(strategy: atom) -> DynamicSupervisor.init_result
+```
+
+What the init of a module that uses DynamicSupervisor returns: the options strategy (:one_for_one), max_children (:infinity), max_restarts (3) and max_seconds (5).
 
 ### DynamicSupervisor.restarts
 
@@ -14163,11 +14172,12 @@ true
 ### DynamicSupervisor.start_child
 
 ```
+DynamicSupervisor.start_child(Supervisor.supervisor, Supervisor.child_spec) -> GenServer.on_start[pid[tuple[]]]
 DynamicSupervisor.start_child(dynamic_supervisor, fn[pid[a],integer]) -> result[pid[a],string]
 DynamicSupervisor.start_child(dynamic_supervisor, fn[pid[a],integer], atom) -> result[pid[a],string]
 ```
 
-Starts a process under the supervisor and returns its pid. The restart is :permanent (restarted whenever it ends, the default), :transient (restarted when it fails) or :temporary (never restarted). A restarted child is a new process with a new pid.
+Given Elixir's supervisor and a child ({Module, arg}), starts it: {:ok, pid}, {:error, :max_children}, or the child's own start error. Starts a process under the supervisor and returns its pid. The restart is :permanent (restarted whenever it ends, the default), :transient (restarted when it fails) or :temporary (never restarted). A restarted child is a new process with a new pid.
 
 ```elixir
 alx> sup = DynamicSupervisor.start_link()
@@ -14188,11 +14198,13 @@ alx> DynamicSupervisor.count_children(sup)
 ### DynamicSupervisor.start_link
 
 ```
+DynamicSupervisor.start_link(strategy: atom) -> GenServer.on_start[Supervisor.supervisor]
+DynamicSupervisor.start_link(Module, a, name: Module) -> GenServer.on_start[Supervisor.supervisor]
 DynamicSupervisor.start_link() -> dynamic_supervisor
 DynamicSupervisor.start_link(list[tuple[atom,integer]]) -> dynamic_supervisor
 ```
 
-Starts a supervisor with no children. It gives up, stopping its children, after more than max_restarts restarts within max_seconds: 3 within 5 unless the options say otherwise. With max_children: it runs at most that many children at once, and start_child returns error("max_children") beyond them.
+Given options (strategy, max_children, max_restarts, max_seconds, name) or a module that uses DynamicSupervisor and its init argument, Elixir's: {:ok, supervisor}, a supervisor with no children yet. Starts a supervisor with no children. It gives up, stopping its children, after more than max_restarts restarts within max_seconds: 3 within 5 unless the options say otherwise. With max_children: it runs at most that many children at once, and start_child returns error("max_children") beyond them.
 
 ```elixir
 alx> sup = DynamicSupervisor.start_link()
@@ -14225,10 +14237,11 @@ false
 ### DynamicSupervisor.stop
 
 ```
+DynamicSupervisor.stop(Supervisor.supervisor) -> atom
 DynamicSupervisor.stop(dynamic_supervisor) -> boolean
 ```
 
-Stops the supervisor and its children, waiting up to five seconds; true when they ended.
+Given Elixir's supervisor, stops its children and it, returning :ok. Stops the supervisor and its children, waiting up to five seconds; true when they ended.
 
 ```elixir
 alx> sup = DynamicSupervisor.start_link()
@@ -14241,10 +14254,11 @@ false
 ### DynamicSupervisor.terminate_child
 
 ```
+DynamicSupervisor.terminate_child(Supervisor.supervisor, pid[tuple[]]) -> Supervisor.done
 DynamicSupervisor.terminate_child(dynamic_supervisor, pid[a]) -> boolean
 ```
 
-Stops a child and forgets it, so it is not restarted; false when the pid is not a child.
+Given Elixir's supervisor and a child's pid, stops and removes it: :ok or {:error, :not_found}. Stops a child and forgets it, so it is not restarted; false when the pid is not a child.
 
 ```elixir
 alx> sup = DynamicSupervisor.start_link()
@@ -14263,10 +14277,11 @@ false
 ### DynamicSupervisor.which_children
 
 ```
+DynamicSupervisor.which_children(Supervisor.supervisor) -> list[tuple[atom,Supervisor.child,atom,list[atom]]]
 DynamicSupervisor.which_children(dynamic_supervisor) -> list[integer]
 ```
 
-The process ids of the running children, in the order they were started.
+Given Elixir's supervisor, each child as {:undefined, pid, type, modules}. The process ids of the running children, in the order they were started.
 
 ```elixir
 alx> sup = DynamicSupervisor.start_link()

@@ -396,24 +396,32 @@ defmodule AlchemGenServer do
   end
 
   # use Supervisor: a module whose init/1 gives its children and strategy
-  # (Supervisor.init(children, strategy: ...)). Its init gets Supervisor's
-  # result type when written without one, and the module __start, which
-  # Supervisor.start_link(Module, arg, options) calls, and child_spec/1.
+  # (Supervisor.init(children, strategy: ...)), and use DynamicSupervisor,
+  # whose init/1 gives its options (DynamicSupervisor.init(strategy: ...)).
+  # Its init gets the kind's result type when written without one, and the
+  # module __start, which start_link(Module, arg, options) calls, and
+  # child_spec/1.
   def expanded_supervisor(tree: AlchemJson.J): result[AlchemJson.J, string] do
+    case expanded_kind(tree, "Supervisor") do
+      error(why) -> error(why)
+      ok(done) -> expanded_kind(done, "DynamicSupervisor")
+    end
+  end
+  def expanded_kind(tree: AlchemJson.J, kind: string): result[AlchemJson.J, string] do
     uses = its(tree, "Uses")
-    found = Enum.reduce(Enum.with_index(uses), -1, fn {u, i}, last -> if tx(u, "Module") == "Supervisor" do i else last end end)
+    found = Enum.reduce(Enum.with_index(uses), -1, fn {u, i}, last -> if tx(u, "Module") == kind do i else last end end)
     if found < 0 do ok(tree) else
       use = Enum.at(uses, found, AlchemJson.J.null)
       rest = Enum.flat_map(Enum.with_index(uses), fn {u, i} -> if i == found do [] else [u] end end)
       line = num(use, "Line")
       column = num(use, "Column")
-      case supervisor_shape(tree, line, column) do
+      case supervisor_shape(tree, line, column, kind) do
         error(why) -> error(why)
         ok({arg, start}) ->
           module = tx(tree, "Module")
-          typed = AlchemJson.put(supervisor_result(tree), "Uses", AlchemJson.J.list(rest))
-          case AlchemParse.parse_module(supervisor_source(module, arg, start, false)) do
-            error(why) -> error("use Supervisor generated code that does not parse: " <> why)
+          typed = AlchemJson.put(supervisor_result(tree, kind), "Uses", AlchemJson.J.list(rest))
+          case AlchemParse.parse_module(supervisor_source(module, arg, start, false, kind)) do
+            error(why) -> error("use " <> kind <> " generated code that does not parse: " <> why)
             ok(made) ->
               functions = Enum.map(its(made, "Functions"), fn f ->
                 params = Enum.map(its(f, "Params"), fn p -> AlchemJson.put_all(p, [{"Line", AlchemJson.int(line)}, {"Column", AlchemJson.int(column)}]) end)
@@ -426,46 +434,51 @@ defmodule AlchemGenServer do
   end
   # What a module that uses Supervisor gives: its init's argument and the
   # type start_link/1 takes ("" without one).
-  def supervisor_shape(tree: AlchemJson.J, line: integer, column: integer): result[tuple[string, string], string] do
+  def supervisor_shape(tree: AlchemJson.J, line: integer, column: integer, kind: string): result[tuple[string, string], string] do
     inits = Enum.filter(its(tree, "Functions"), fn f -> tx(f, "Name") == "init" and length(its(f, "Params")) == 1 and tx(f, "Test") == "" end)
     case inits do
-      [] -> error(at(line, column, "a module that uses Supervisor defines init/1, which gives its children and strategy: Supervisor.init(children, strategy: :one_for_one)"))
+      [] -> error(at(line, column, if kind == "Supervisor" do "a module that uses Supervisor defines init/1, which gives its children and strategy: Supervisor.init(children, strategy: :one_for_one)" else
+        "a module that uses DynamicSupervisor defines init/1, which gives its options: DynamicSupervisor.init(strategy: :one_for_one)" end))
       [f | _] ->
         arg = from_expanded(tx(hd(its(f, "Params")), "Type"))
         if arg == "" do error(at(num(f, "Line"), num(f, "Column"), "the parameter of init needs a type")) else ok({arg, start_arg(tree)}) end
     end
   end
-  # init/1 written without a result type gets Supervisor.init_result.
-  def supervisor_result(tree: AlchemJson.J): AlchemJson.J do
+  # init/1 written without a result type gets the kind's init_result.
+  def supervisor_result(tree: AlchemJson.J, kind: string): AlchemJson.J do
     unwritten = Enum.all?(supervisor_inits(tree), fn f -> tx(f, "Type") == "void" end)
     if not unwritten do tree else
       AlchemJson.put(tree, "Functions", AlchemJson.J.list(Enum.map(its(tree, "Functions"), fn f ->
-        if tx(f, "Name") == "init" and length(its(f, "Params")) == 1 and tx(f, "Test") == "" do AlchemJson.put(f, "Type", AlchemJson.J.text("Supervisor.init_result")) else f end
+        if tx(f, "Name") == "init" and length(its(f, "Params")) == 1 and tx(f, "Test") == "" do AlchemJson.put(f, "Type", AlchemJson.J.text(kind <> ".init_result")) else f end
       end)))
     end
   end
   def supervisor_inits(tree: AlchemJson.J): list[AlchemJson.J] do
     Enum.filter(its(tree, "Functions"), fn f -> tx(f, "Name") == "init" and length(its(f, "Params")) == 1 and tx(f, "Test") == "" end)
   end
-  # For the compiler: a module that uses Supervisor, its init's argument,
-  # the type start_link/1 takes, and where its init is when it is written
-  # without a result type (line 0 when it is written with one).
-  def supervised(tree: AlchemJson.J): option[tuple[string, string, integer, integer]] do
-    if not Enum.any?(its(tree, "Uses"), fn u -> tx(u, "Module") == "Supervisor" end) do none else
-      case supervisor_shape(tree, 0, 0) do
-        error(_) -> none
-        ok({arg, start}) ->
-          f = hd(supervisor_inits(tree))
-          unwritten = Enum.all?(supervisor_inits(tree), fn i -> tx(i, "Type") == "void" end)
-          some({arg, start, if unwritten do num(f, "Line") else 0 end, if unwritten do num(f, "Column") else 0 end})
-      end
+  # For the compiler: a module that uses Supervisor or DynamicSupervisor,
+  # which, its init's argument, the type start_link/1 takes, and where its
+  # init is when it is written without a result type (line 0 when it is
+  # written with one).
+  def supervised(tree: AlchemJson.J): option[tuple[string, string, string, integer, integer]] do
+    kinds = Enum.filter(["Supervisor", "DynamicSupervisor"], fn kind -> Enum.any?(its(tree, "Uses"), fn u -> tx(u, "Module") == kind end) end)
+    case kinds do
+      [] -> none
+      [kind | _] ->
+        case supervisor_shape(tree, 0, 0, kind) do
+          error(_) -> none
+          ok({arg, start}) ->
+            f = hd(supervisor_inits(tree))
+            unwritten = Enum.all?(supervisor_inits(tree), fn i -> tx(i, "Type") == "void" end)
+            some({kind, arg, start, if unwritten do num(f, "Line") else 0 end, if unwritten do num(f, "Column") else 0 end})
+        end
     end
   end
   # __start and child_spec/1, as written or as the compiler is given them.
-  def supervisor_source(module: string, arg: string, start: string, classic: boolean): string do
+  def supervisor_source(module: string, arg: string, start: string, classic: boolean, kind: string): string do
     options = if classic do "Supervisor.Option__tagged" else "Supervisor.option" end
     begun = if classic do "GenServer.On_start__tagged[Supervisor.supervisor]" else "GenServer.on_start[Supervisor.supervisor]" end
-    body = if classic do "Supervisor.supervise(fn(): Supervisor.Init_result__tagged do init(arg) end, options)" else "Supervisor.__supervise(fn -> init(arg) end, options)" end
+    body = if classic do kind <> ".supervise(fn(): " <> kind <> ".Init_result__tagged do init(arg) end, options)" else kind <> ".__supervise(fn -> init(arg) end, options)" end
     lines = (if classic do [] else ["defmodule " <> module <> " do"] end) ++
       ["  def __start(arg: " <> arg <> ", options: list[tuple[atom, " <> options <> "]]): " <> begun <> " do", "    " <> body, "  end"] ++
       child_spec(classic, module, start, ":supervisor") ++ (if classic do [] else ["end"] end)

@@ -2736,9 +2736,10 @@ defmodule AlchemTyping do
   def served(c: Ctx, e: AlchemJson.J, scope: map[string, string], f: Flow): result[option[AlchemJson.J], tuple[string, string]] do
     n = tx(e, "Name")
     args = its(e, "Args")
-    if shadowed?(c, n, scope) or Map.has_key?(c.functions, n) or not (n in ["send", "Process.send_after", "Supervisor.start_link"] or String.starts_with?(n, "GenServer.")) do ok(none) else
+    if shadowed?(c, n, scope) or Map.has_key?(c.functions, n) or not (n in ["send", "Process.send_after", "Supervisor.start_link", "DynamicSupervisor.start_link"] or String.starts_with?(n, "GenServer.")) do ok(none) else
       case n do
         "Supervisor.start_link" -> supervised_start(c, e, scope, f)
+        "DynamicSupervisor.start_link" -> supervised_start(c, e, scope, f)
         "send" -> served_send(c, e, scope, f, 2, "__send")
         "Process.send_after" -> served_send(c, e, scope, f, 3, "__send_after")
         "GenServer.start_link" -> served_start(c, e, scope, f, true)
@@ -2856,7 +2857,9 @@ defmodule AlchemTyping do
     args = its(e, "Args")
     if length(args) < 2 or length(args) > 3 or not written_module?(hd(args), scope) do ok(none) else
       module = if tx(hd(args), "Name") == "__MODULE__" do module_of_current(c) else tx(hd(args), "Name") end
-      if not Map.has_key?(c.functions, module <> ".__start") do error(at(e, "Supervisor.start_link takes children and options, or a module that uses Supervisor and its init argument; " <> module <> " does not use Supervisor")) else
+      kind = hd(String.split(tx(e, "Name"), "."))
+      if not Map.has_key?(c.functions, module <> ".__start") do error(at(e, if kind == "Supervisor" do "Supervisor.start_link takes children and options, or a module that uses Supervisor and its init argument; " <> module <> " does not use Supervisor" else
+        "DynamicSupervisor.start_link takes options, or a module that uses DynamicSupervisor and its init argument; " <> module <> " does not use DynamicSupervisor" end)) else
         options = if length(args) == 3 do {Enum.at(args, 2, nojson()), "#2"} else {expression("list", e, [{"Args", AlchemJson.J.list([])}]), "[]"} end
         note_served(c, e, callee_text(c, module, "__start"), ["#1", elem(options, 1)])
         ok(some(expression("call", e, [{"Name", AlchemJson.str(served_function(c, module, "__start"))}, {"Args", AlchemJson.J.list([Enum.at(args, 1, nojson()), elem(options, 0)])}])))

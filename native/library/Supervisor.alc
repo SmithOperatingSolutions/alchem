@@ -412,6 +412,7 @@
     intensity: integer = 3
     period: integer = 5
     auto_shutdown: atom = :never
+    max_children: integer = -1
   end
 #: struct Supervisor.Option__tagged
   type Supervisor.Option__tagged do
@@ -445,10 +446,14 @@
     flags: Supervisor.flags
     kids: list[Supervisor.Kid]
     restarts: list[integer]
+    # A DynamicSupervisor's: its children have no ids, and one that is not
+    # started again is removed.
+    dynamic: boolean = false
   end
 #: struct Supervisor.Ask
   type Supervisor.Ask do
-    begin(init: fn[Supervisor.Init_result__tagged])
+    begin(init: fn[Supervisor.Init_result__tagged], dynamic: boolean)
+    terminate_number(number: integer)
     which
     count
     terminate(id: atom)
@@ -584,15 +589,21 @@
   end
 # A supervisor whose init is the function given, registered under the name
 # option if there is one, and linked to the caller once it has started.
-#: supervise/2 needs Server.start/2 Server.register/2 Server.whereis/1 Server.stop/1 _sup_atom/3 _sup_begin/2 _sup_handle/2
+#: supervise/2 needs sup_start/3
   def supervise(init: fn[Supervisor.Init_result__tagged], o: list[tuple[atom, Supervisor.Option__tagged]]): GenServer.On_start__tagged[Supervisor.supervisor] do
+    Supervisor.sup_start(init, o, false)
+  end
+# A supervisor, or with dynamic a DynamicSupervisor, whose init is the
+# function given.
+#: sup_start/3 needs Server.start/2 Server.register/2 Server.whereis/1 Server.stop/1 _sup_atom/3 _sup_begin/3 _sup_handle/2
+  def sup_start(init: fn[Supervisor.Init_result__tagged], o: list[tuple[atom, Supervisor.Option__tagged]], dynamic: boolean): GenServer.On_start__tagged[Supervisor.supervisor] do
     empty: list[Supervisor.Kid] = []
     times: list[integer] = []
     state = %Supervisor.State{flags: %Supervisor.flags{strategy: :one_for_one}, kids: empty, restarts: times}
     started: server[Supervisor.Ask, Supervisor.Answer] = Server.start(state, fn(s: Supervisor.State, q: Supervisor.Ask): tuple[Supervisor.State, Supervisor.Answer] do Supervisor._sup_handle(s, q) end)
     name = Supervisor._sup_atom(o, :name, :"")
-    if name == :"" do Supervisor._sup_begin(started, init) else
-      if Server.register(started, name) do Supervisor._sup_begin(started, init) else
+    if name == :"" do Supervisor._sup_begin(started, init, dynamic) else
+      if Server.register(started, name) do Supervisor._sup_begin(started, init, dynamic) else
         Server.stop(started)
         found: option[server[Supervisor.Ask, Supervisor.Answer]] = Server.whereis(name)
         case found do
@@ -602,9 +613,9 @@
       end
     end
   end
-#: _sup_begin/2 needs Server.call/3 Server.gen_link/1 _sup_lost/1
-  def _sup_begin(s: server[Supervisor.Ask, Supervisor.Answer], init: fn[Supervisor.Init_result__tagged]): GenServer.On_start__tagged[Supervisor.supervisor] do
-    case Server.call(s, Supervisor.Ask.begin(init), -1) do
+#: _sup_begin/3 needs Server.call/3 Server.gen_link/1 _sup_lost/1
+  def _sup_begin(s: server[Supervisor.Ask, Supervisor.Answer], init: fn[Supervisor.Init_result__tagged], dynamic: boolean): GenServer.On_start__tagged[Supervisor.supervisor] do
+    case Server.call(s, Supervisor.Ask.begin(init, dynamic), -1) do
       ok(Supervisor.Answer.began(r)) ->
         case r do
           GenServer.On_start__tagged.ok__1(_) ->
@@ -618,12 +629,13 @@
   end
 # What the supervisor's server does with a request: the state, and what it
 # answers.
-#: _sup_handle/2 needs _sup_drain/1 _sup_init/2 _sup_which/2 _sup_count/1 _sup_terminate/2 _sup_restart/2 _sup_delete/2 _sup_add/2 _sup_ended/3 _sup_halt_all/1 Server.gen_exit/1 Enum.reverse/1
+#: _sup_handle/2 needs _sup_drain/1 _sup_init/2 _sup_which/3 _sup_terminate_number/2 _sup_count/1 _sup_terminate/2 _sup_restart/2 _sup_delete/2 _sup_add/2 _sup_ended/3 _sup_halt_all/1 Server.gen_exit/1 Enum.reverse/1
   def _sup_handle(s: Supervisor.State, q: Supervisor.Ask): tuple[Supervisor.State, Supervisor.Answer] do
     Supervisor._sup_drain(0)
     case q do
-      Supervisor.Ask.begin(init) -> Supervisor._sup_init(s, init)
-      Supervisor.Ask.which -> {s, Supervisor.Answer.children(Supervisor._sup_which(s.kids, []))}
+      Supervisor.Ask.begin(init, dynamic) -> Supervisor._sup_init(%Supervisor.State{flags: s.flags, kids: s.kids, restarts: s.restarts, dynamic: dynamic}, init)
+      Supervisor.Ask.which -> {s, Supervisor.Answer.children(Supervisor._sup_which(s.kids, [], s.dynamic))}
+      Supervisor.Ask.terminate_number(n) -> Supervisor._sup_terminate_number(s, n)
       Supervisor.Ask.count -> {s, Supervisor.Answer.counts(Supervisor._sup_count(s.kids))}
       Supervisor.Ask.terminate(id) -> Supervisor._sup_terminate(s, id)
       Supervisor.Ask.restart(id) -> Supervisor._sup_restart(s, id)
@@ -634,7 +646,7 @@
         Supervisor._sup_halt_all(Enum.reverse(s.kids))
         Server.gen_exit(reason)
         empty: list[Supervisor.Kid] = []
-        {%Supervisor.State{flags: s.flags, kids: empty, restarts: s.restarts}, Supervisor.Answer.nothing}
+        {%Supervisor.State{flags: s.flags, kids: empty, restarts: s.restarts, dynamic: s.dynamic}, Supervisor.Answer.nothing}
     end
   end
 # The exits of linked children, which arrive as events once exits are
@@ -657,7 +669,7 @@
         empty: list[Supervisor.Kid] = []
         {kids, failed} = Supervisor._sup_launch_all(specs, empty)
         case failed do
-          none -> {%Supervisor.State{flags: flags, kids: kids, restarts: s.restarts}, Supervisor.Answer.began(GenServer.On_start__tagged.ok__1(Supervisor._sup_pid(0)))}
+          none -> {%Supervisor.State{flags: flags, kids: kids, restarts: s.restarts, dynamic: s.dynamic}, Supervisor.Answer.began(GenServer.On_start__tagged.ok__1(Supervisor._sup_pid(0)))}
           some(_) ->
             Supervisor._sup_halt_all(Enum.reverse(kids))
             Server.gen_exit("shutdown")
@@ -722,13 +734,15 @@
     end
   end
 # The children as which_children gives them: the last started first.
-#: _sup_which/2 needs _sup_pid/1
-  def _sup_which(kids: list[Supervisor.Kid], done: list[tuple[atom, Supervisor.Child__tagged, atom, list[atom]]]): list[tuple[atom, Supervisor.Child__tagged, atom, list[atom]]] do
+# The children as which_children gives them: the last started first, and
+# a DynamicSupervisor's with the id :undefined.
+#: _sup_which/3 needs _sup_pid/1
+  def _sup_which(kids: list[Supervisor.Kid], done: list[tuple[atom, Supervisor.Child__tagged, atom, list[atom]]], dynamic: boolean): list[tuple[atom, Supervisor.Child__tagged, atom, list[atom]]] do
     case kids do
       [] -> done
       [k | rest] ->
         child = if k.at == 0 do Supervisor.Child__tagged.undefined__0 else Supervisor.Child__tagged.__pid_tuple_____1(Supervisor._sup_pid(k.at)) end
-        Supervisor._sup_which(rest, [{k.spec.id, child, k.spec.type, k.spec.modules} | done])
+        Supervisor._sup_which(rest, [{if dynamic do :undefined else k.spec.id end, child, k.spec.type, k.spec.modules} | done], dynamic)
     end
   end
 #: _sup_count/1 needs Enum.filter/2
@@ -753,7 +767,7 @@
   end
 #: _sup_kids/2
   def _sup_kids(s: Supervisor.State, kids: list[Supervisor.Kid]): Supervisor.State do
-    %Supervisor.State{flags: s.flags, kids: kids, restarts: s.restarts}
+    %Supervisor.State{flags: s.flags, kids: kids, restarts: s.restarts, dynamic: s.dynamic}
   end
 #: _sup_stopped/1
   def _sup_stopped(k: Supervisor.Kid): Supervisor.Kid do
@@ -792,6 +806,15 @@
   end
 #: _sup_add/2 needs _sup_find/3 _sup_launch/1 _sup_kids/2 _sup_pid/1
   def _sup_add(s: Supervisor.State, spec: Supervisor.child_spec): tuple[Supervisor.State, Supervisor.Answer] do
+    if s.dynamic do
+      if s.flags.max_children >= 0 and length(s.kids) >= s.flags.max_children do {s, Supervisor.Answer.started(GenServer.On_start__tagged.error__1(GenServer.Start_error__tagged.__atom__1(:max_children)))} else
+        {k, r} = Supervisor._sup_launch(spec)
+        case r do
+          GenServer.On_start__tagged.ok__1(_) -> {Supervisor._sup_kids(s, s.kids ++ [k]), Supervisor.Answer.started(r)}
+          _ -> {s, Supervisor.Answer.started(r)}
+        end
+      end
+    else
     case Supervisor._sup_find(s.kids, spec.id, 0) do
       some({k, _}) ->
         if k.at != 0 do {s, Supervisor.Answer.started(GenServer.On_start__tagged.error__1(GenServer.Start_error__tagged.already_started__1(Supervisor._sup_pid(k.at))))} else
@@ -804,6 +827,17 @@
           _ -> {Supervisor._sup_kids(s, s.kids ++ [k]), Supervisor.Answer.started(r)}
         end
     end
+    end
+  end
+# A DynamicSupervisor's child, by its process: stopped and removed.
+#: _sup_terminate_number/2 needs _sup_numbered/3 _sup_halt/1 _sup_kids/2 List.delete_at/2
+  def _sup_terminate_number(s: Supervisor.State, n: integer): tuple[Supervisor.State, Supervisor.Answer] do
+    case Supervisor._sup_numbered(s.kids, n, 0) do
+      none -> {s, Supervisor.Answer.done(Supervisor.Done__tagged.error__1(:not_found))}
+      some({k, i}) ->
+        Supervisor._sup_halt(k)
+        {Supervisor._sup_kids(s, List.delete_at(s.kids, i)), Supervisor.Answer.done(Supervisor.Done__tagged.ok__0)}
+    end
   end
 # Whether a reason is one a transient child is not started again for.
 #: _sup_normal/1 needs String.starts_with?/2
@@ -815,9 +849,10 @@
     case Supervisor._sup_numbered(s.kids, n, 0) do
       none -> {s, Supervisor.Answer.nothing}
       some({k, i}) ->
-        if k.spec.restart == :temporary do {Supervisor._sup_kids(s, List.delete_at(s.kids, i)), Supervisor.Answer.nothing} else
+        removed = Supervisor._sup_kids(s, List.delete_at(s.kids, i))
+        if k.spec.restart == :temporary do {removed, Supervisor.Answer.nothing} else
           stopped = Supervisor._sup_kids(s, List.replace_at(s.kids, i, Supervisor._sup_stopped(k)))
-          if k.spec.restart == :transient and Supervisor._sup_normal(reason) do {stopped, Supervisor.Answer.nothing} else Supervisor._sup_restarted(stopped, i) end
+          if k.spec.restart == :transient and Supervisor._sup_normal(reason) do {if s.dynamic do removed else stopped end, Supervisor.Answer.nothing} else Supervisor._sup_restarted(stopped, i) end
         end
     end
   end
@@ -833,14 +868,14 @@
       Supervisor._sup_halt_all(Enum.reverse(s.kids))
       Server.gen_exit("shutdown")
       empty: list[Supervisor.Kid] = []
-      {%Supervisor.State{flags: s.flags, kids: empty, restarts: recent}, Supervisor.Answer.nothing}
+      {%Supervisor.State{flags: s.flags, kids: empty, restarts: recent, dynamic: s.dynamic}, Supervisor.Answer.nothing}
     else
       first = if s.flags.strategy == :one_for_all do 0 else i end
       last = if s.flags.strategy == :one_for_one do i else length(s.kids) - 1 end
       affected = Enum.slice(s.kids, first, last - first + 1)
       Supervisor._sup_halt_all(Enum.reverse(affected))
       again = Enum.flat_map(affected, fn k -> if k.spec.restart == :temporary do [] else [elem(Supervisor._sup_launch(k.spec), 0)] end end)
-      {%Supervisor.State{flags: s.flags, kids: Enum.take(s.kids, first) ++ again ++ Enum.drop(s.kids, last + 1), restarts: recent}, Supervisor.Answer.nothing}
+      {%Supervisor.State{flags: s.flags, kids: Enum.take(s.kids, first) ++ again ++ Enum.drop(s.kids, last + 1), restarts: recent, dynamic: s.dynamic}, Supervisor.Answer.nothing}
     end
   end
 #: which_children/1 needs Server.call/3 _sup_server/1
