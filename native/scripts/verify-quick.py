@@ -112,6 +112,7 @@ GATES={
     'binary':'verify(compiler)',
     'facts':'verify(compiler)',
     'elixir_parity':'verify(compiler)',
+    'elixir_programs':'verify(compiler)',
     'front_end':'verify(compiler)',
     'testing':'verify(compiler)',
     'clauses':'verify(compiler)',
