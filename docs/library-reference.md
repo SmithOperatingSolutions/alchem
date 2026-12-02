@@ -6669,6 +6669,63 @@ alx> File.read("doc_append.txt")
 ok("ab")
 ```
 
+### File.cd
+
+```
+File.cd(string) -> result[tuple[],string]
+```
+
+Makes a directory the program's working directory.
+
+```elixir
+alx> File.cd(".")
+ok({})
+```
+
+### File.cd!
+
+```
+File.cd!(string)
+```
+
+File.cd that fails when the directory cannot be entered.
+
+```elixir
+alx> File.cd!(".")
+alx> File.exists?(".")
+true
+```
+
+### File.chgrp
+
+```
+File.chgrp(string, integer) -> result[tuple[],string]
+```
+
+Gives a file to the group of the number; Windows has no groups to change.
+
+```elixir
+alx> case File.chgrp("doc_chgrp_missing", 0) do
+...>   ok(_) -> "changed"
+...>   error(_) -> "refused"
+...> end
+"refused"
+```
+
+### File.chgrp!
+
+```
+File.chgrp!(string, integer)
+```
+
+File.chgrp that fails when the group cannot be changed.
+
+```elixir
+alx> File.write!("doc_chgrp_bang.txt", "x")
+alx> File.exists?("doc_chgrp_bang.txt")
+true
+```
+
 ### File.chmod
 
 ```
@@ -6685,6 +6742,51 @@ alx> File.chmod(path, 0o600)
 ok({})
 alx> ok(stat) = File.stat(path)
 alx> stat.access in [:read_write, :read]
+true
+```
+
+### File.chmod!
+
+```
+File.chmod!(string, integer)
+```
+
+File.chmod that fails when the mode cannot be set.
+
+```elixir
+alx> File.write!("doc_chmod_bang.txt", "x")
+alx> File.chmod!("doc_chmod_bang.txt", 0o644)
+alx> File.exists?("doc_chmod_bang.txt")
+true
+```
+
+### File.chown
+
+```
+File.chown(string, integer) -> result[tuple[],string]
+```
+
+Gives a file to the user of the number; Windows has no owners to change.
+
+```elixir
+alx> case File.chown("doc_chown_missing", 0) do
+...>   ok(_) -> "changed"
+...>   error(_) -> "refused"
+...> end
+"refused"
+```
+
+### File.chown!
+
+```
+File.chown!(string, integer)
+```
+
+File.chown that fails when the owner cannot be changed.
+
+```elixir
+alx> File.write!("doc_chown_bang.txt", "x")
+alx> File.exists?("doc_chown_bang.txt")
 true
 ```
 
@@ -6705,6 +6807,40 @@ alx> File.close(f)
 false
 ```
 
+### File.copy
+
+```
+File.copy(string, string) -> result[integer,string]
+File.copy(string, string, integer) -> result[integer,string]
+```
+
+Copies a file's bytes, or at most a count of them, and gives how many it copied.
+
+```elixir
+alx> File.write!("doc_copy.txt", "hello")
+alx> File.copy("doc_copy.txt", "doc_copy_to.txt")
+ok(5)
+alx> File.copy("doc_copy.txt", "doc_copy_3.txt", 3)
+ok(3)
+alx> File.read!("doc_copy_3.txt")
+"hel"
+```
+
+### File.copy!
+
+```
+File.copy!(string, string) -> integer
+File.copy!(string, string, integer) -> integer
+```
+
+File.copy that fails when it cannot copy.
+
+```elixir
+alx> File.write!("doc_copy_bang.txt", "hello")
+alx> File.copy!("doc_copy_bang.txt", "doc_copy_bang_to.txt")
+5
+```
+
 ### File.cp
 
 ```
@@ -6719,6 +6855,21 @@ alx> File.cp("doc_cp.txt", "doc_cp_copy.txt")
 ok({})
 alx> File.read!("doc_cp_copy.txt")
 "data"
+```
+
+### File.cp!
+
+```
+File.cp!(string, string)
+```
+
+File.cp that fails when it cannot copy.
+
+```elixir
+alx> File.write!("doc_cp_bang.txt", "a")
+alx> File.cp!("doc_cp_bang.txt", "doc_cp_bang_to.txt")
+alx> File.read!("doc_cp_bang_to.txt")
+"a"
 ```
 
 ### File.cp_r
@@ -6742,6 +6893,20 @@ alx> length(written)
 2
 alx> File.read(Path.join(to, "a.txt"))
 ok("a")
+```
+
+### File.cp_r!
+
+```
+File.cp_r!(string, string) -> list[string]
+```
+
+File.cp_r that fails when it cannot copy, and gives the paths written.
+
+```elixir
+alx> File.write!("doc_cp_r_bang.txt", "a")
+alx> File.cp_r!("doc_cp_r_bang.txt", "doc_cp_r_bang_to.txt")
+["doc_cp_r_bang_to.txt"]
 ```
 
 ### File.cwd
@@ -6845,6 +7010,22 @@ alx> File.read(link)
 ok("x")
 ```
 
+### File.ln!
+
+```
+File.ln!(string, string)
+```
+
+File.ln that fails when the link cannot be made.
+
+```elixir
+alx> File.write!("doc_ln_bang.txt", "a")
+alx> File.rm_rf("doc_ln_bang_link.txt")
+alx> File.ln!("doc_ln_bang.txt", "doc_ln_bang_link.txt")
+alx> File.read!("doc_ln_bang_link.txt")
+"a"
+```
+
 ### File.ln_s
 
 ```
@@ -6864,6 +7045,21 @@ alx> case File.ln_s(path, link) do
 ...>   error(_) -> ok("y")
 ...> end
 ok("y")
+```
+
+### File.ln_s!
+
+```
+File.ln_s!(string, string)
+```
+
+File.ln_s that fails when the link cannot be made.
+
+```elixir
+alx> File.rm_rf("doc_ln_s_bang")
+alx> File.ln_s!("doc_ln_s_target.txt", "doc_ln_s_bang")
+alx> File.read_link!("doc_ln_s_bang")
+"doc_ln_s_target.txt"
 ```
 
 ### File.ls
@@ -6911,6 +7107,20 @@ alx> stat.type in [:directory, :symlink]
 true
 ```
 
+### File.lstat!
+
+```
+File.lstat!(string) -> File.Stat
+```
+
+File.lstat that fails when the path cannot be read.
+
+```elixir
+alx> File.write!("doc_lstat_bang.txt", "abc")
+alx> File.lstat!("doc_lstat_bang.txt").type
+:regular
+```
+
 ### File.mkdir
 
 ```
@@ -6926,6 +7136,21 @@ alx> File.dir?("doc_mkdir")
 true
 ```
 
+### File.mkdir!
+
+```
+File.mkdir!(string)
+```
+
+File.mkdir that fails when the directory cannot be made.
+
+```elixir
+alx> File.rm_rf("doc_mkdir_bang")
+alx> File.mkdir!("doc_mkdir_bang")
+alx> File.dir?("doc_mkdir_bang")
+true
+```
+
 ### File.mkdir_p
 
 ```
@@ -6937,6 +7162,20 @@ Creates a directory and any missing parents; succeeds when it already exists.
 ```elixir
 alx> File.mkdir_p("doc_mkdir_p/a/b")
 ok({})
+```
+
+### File.mkdir_p!
+
+```
+File.mkdir_p!(string)
+```
+
+File.mkdir_p that fails when the directory cannot be made.
+
+```elixir
+alx> File.mkdir_p!("doc_mkdir_p_bang/a/b")
+alx> File.dir?("doc_mkdir_p_bang/a/b")
+true
 ```
 
 ### File.open
@@ -6962,6 +7201,21 @@ alx> case File.open(Path.join(System.tmp_dir!(), "no/such/dir/x"), [:read]) do
 ...>   error(reason) -> reason
 ...> end
 "enoent"
+```
+
+### File.open!
+
+```
+File.open!(string, list[atom]) -> file
+File.open!(string, list[atom], fn[file,a]) -> a
+```
+
+File.open that fails when the file cannot be opened: the file, or what the function gives.
+
+```elixir
+alx> File.write!("doc_open_bang.txt", "one")
+alx> File.open!("doc_open_bang.txt", [:read], fn file -> IO.read(file, :line) end)
+some("one")
 ```
 
 ### File.read
@@ -7027,6 +7281,37 @@ alx> byte_size(File.read_binary!("doc_read_binary_bang.bin"))
 2
 ```
 
+### File.read_link
+
+```
+File.read_link(string) -> result[string,string]
+```
+
+The path a symbolic link holds.
+
+```elixir
+alx> File.rm_rf("doc_read_link")
+alx> File.ln_s("doc_read_link_target.txt", "doc_read_link")
+ok({})
+alx> File.read_link("doc_read_link")
+ok("doc_read_link_target.txt")
+```
+
+### File.read_link!
+
+```
+File.read_link!(string) -> string
+```
+
+File.read_link that fails when the path is no link.
+
+```elixir
+alx> File.rm_rf("doc_read_link_bang")
+alx> File.ln_s!("doc_read_link_bang_target.txt", "doc_read_link_bang")
+alx> File.read_link!("doc_read_link_bang")
+"doc_read_link_bang_target.txt"
+```
+
 ### File.regular?
 
 ```
@@ -7070,6 +7355,21 @@ alx> File.exists?("doc_rename.txt")
 false
 ```
 
+### File.rename!
+
+```
+File.rename!(string, string)
+```
+
+File.rename that fails when it cannot move the path.
+
+```elixir
+alx> File.write!("doc_rename_bang.txt", "a")
+alx> File.rename!("doc_rename_bang.txt", "doc_rename_bang_to.txt")
+alx> File.exists?("doc_rename_bang_to.txt")
+true
+```
+
 ### File.rm
 
 ```
@@ -7102,16 +7402,32 @@ alx> File.rm!("doc_rm_bang.txt")
 ### File.rm_rf
 
 ```
-File.rm_rf(string) -> result[tuple[],string]
+File.rm_rf(string) -> result[list[string],string]
 ```
 
-Deletes a file or a directory with everything in it; succeeds when the path does not exist.
+Deletes a file or a directory with everything in it, and gives the paths it removed, the path first; none when the path does not exist.
 
 ```elixir
 alx> File.mkdir_p("doc_rm_rf/a")
 ok({})
 alx> File.rm_rf("doc_rm_rf")
-ok({})
+ok(["doc_rm_rf", "doc_rm_rf/a"])
+alx> File.rm_rf("doc_rm_rf")
+ok([])
+```
+
+### File.rm_rf!
+
+```
+File.rm_rf!(string) -> list[string]
+```
+
+File.rm_rf that fails when it cannot delete, and gives the paths it removed.
+
+```elixir
+alx> File.mkdir_p!("doc_rm_rf_bang/a")
+alx> File.rm_rf!("doc_rm_rf_bang")
+["doc_rm_rf_bang", "doc_rm_rf_bang/a"]
 ```
 
 ### File.rmdir
@@ -7120,13 +7436,28 @@ ok({})
 File.rmdir(string) -> result[tuple[],string]
 ```
 
-Deletes an empty directory.
+Deletes an empty directory; a file is not one.
 
 ```elixir
 alx> File.mkdir("doc_rmdir")
 ok({})
 alx> File.rmdir("doc_rmdir")
 ok({})
+```
+
+### File.rmdir!
+
+```
+File.rmdir!(string)
+```
+
+File.rmdir that fails when the path is no empty directory.
+
+```elixir
+alx> File.mkdir_p!("doc_rmdir_bang")
+alx> File.rmdir!("doc_rmdir_bang")
+alx> File.dir?("doc_rmdir_bang")
+false
 ```
 
 ### File.stat
@@ -7144,6 +7475,20 @@ ok({})
 alx> ok(stat) = File.stat(path)
 alx> {stat.size, stat.type}
 {5, :regular}
+```
+
+### File.stat!
+
+```
+File.stat!(string) -> File.Stat
+```
+
+File.stat that fails when the path cannot be read.
+
+```elixir
+alx> File.write!("doc_stat_bang.txt", "abc")
+alx> File.stat!("doc_stat_bang.txt").size
+3
 ```
 
 ### File.stream!
@@ -7197,6 +7542,20 @@ alx> File.exists?("doc_touch.txt")
 true
 ```
 
+### File.touch!
+
+```
+File.touch!(string)
+```
+
+File.touch that fails when it cannot make or touch the file.
+
+```elixir
+alx> File.touch!("doc_touch_bang.txt")
+alx> File.regular?("doc_touch_bang.txt")
+true
+```
+
 ### File.write
 
 ```
@@ -7223,6 +7582,38 @@ Writes text to a file; fails when it cannot be written.
 alx> File.write!("doc_write_bang.txt", "hello")
 alx> File.read!("doc_write_bang.txt")
 "hello"
+```
+
+### File.write_stat
+
+```
+File.write_stat(string, File.Stat) -> result[tuple[],string]
+```
+
+Sets what a File.Stat holds that can be set: the permission bits, and the time of the last change.
+
+```elixir
+alx> File.write!("doc_write_stat.txt", "a")
+alx> stat = File.stat!("doc_write_stat.txt")
+alx> File.write_stat("doc_write_stat.txt", %File.Stat{stat | mtime: 1700000000})
+ok({})
+alx> File.stat!("doc_write_stat.txt").mtime
+1700000000
+```
+
+### File.write_stat!
+
+```
+File.write_stat!(string, File.Stat)
+```
+
+File.write_stat that fails when it cannot set them.
+
+```elixir
+alx> File.write!("doc_write_stat_bang.txt", "a")
+alx> File.write_stat!("doc_write_stat_bang.txt", File.stat!("doc_write_stat_bang.txt"))
+alx> File.exists?("doc_write_stat_bang.txt")
+true
 ```
 
 ## Path

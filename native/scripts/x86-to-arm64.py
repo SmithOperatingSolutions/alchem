@@ -1462,7 +1462,7 @@ DARWIN_IMPORTS = ['_exit', '_mmap', '_write', '_read', '_close', '_munmap', '_mp
                   '_pipe', '___getdirentries64', '_clock_gettime', '_getentropy', '_poll', '_sigaction', '_mkstemp',
                   '_getpid', '_socket', '_connect', '_bind', '_listen', '_accept', '_sendto', '_recvfrom',
                   '_shutdown', '_setsockopt', '_getsockopt', '_getsockname', '_getpeername', '_mkdirat',
-                  '_unlinkat', '_readlinkat', '_fchmodat', '_utimensat', '_faccessat']
+                  '_unlinkat', '_readlinkat', '_fchmodat', '_utimensat', '_faccessat', '_fchownat']
 
 
 def darwin_head():
@@ -1489,7 +1489,7 @@ DARWIN_CALLS = [
     (87, '_unlink', 'plain'), (88, '_symlink', 'plain'), (89, '_readlink', 'plain'), (90, '_chmod', 'plain'),
     (217, '___getdirentries64', 'dents'), (228, '_clock_gettime', 'clock'), (231, '_exit', 'plain'),
     (257, '_openat', 'openat'), (258, '_mkdirat', 'atfd'), (262, '_fstatat', 'fstatat'), (263, '_unlinkat', 'unlinkat'),
-    (267, '_readlinkat', 'atfd'), (268, '_fchmodat', 'atflags'), (271, '_poll', 'ppoll'),
+    (260, '_fchownat', 'atfd'), (267, '_readlinkat', 'atfd'), (268, '_fchmodat', 'atflags'), (271, '_poll', 'ppoll'),
     (280, '_utimensat', 'utimensat'), (288, '_accept', 'accept4'), (293, '_pipe', 'pipe2'),
     (318, '_getentropy', 'random'), (319, '_mkstemp', 'memfd'), (439, '_faccessat', 'atflags'),
 ]

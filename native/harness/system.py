@@ -164,8 +164,8 @@ RUNS=[('defmodule T do\n'
   b'',
   1,
   0,
-  b'ok({})\nok({})\nok({})\nok({})\nfalse\nerror("unlinkat f/x: not a directory")\nok({})\nerror("RemoveAll .: invalid argument")\nerror("RemoveAll '
-  b'a/.: invalid argument")\nok({})\nok({})\nok({})\nok([])\n',
+  b'ok([])\nok({})\nok({})\nok(["d", "d/e", "d/e/f", "d/e/x", "d/l", "d/y"])\nfalse\nerror("unlinkat f/x: not a directory")\nok(["f"])\nerror("Remo'
+  b'veAll .: invalid argument")\nerror("RemoveAll a/.: invalid argument")\nok([])\nok({})\nok(["g//h/"])\nok([])\n',
   b''),
  ('defmodule T do\n'
   '  def main() do\n'
@@ -951,7 +951,7 @@ RUNS=[('defmodule T do\n'
   b'',
   1,
   0,
-  b'208\nok(["x"])\nok({})\nok(["a"])\n',
+  b'208\nok(["x"])\nok(["b", "b/x"])\nok(["a"])\n',
   b'')]
 # The pinned compiler rejects these too.
 REJECTED=['x = File.rename("a")','x = File.stat(1)','x = File.open("a")','x = File.open("a", ["read"])','x = File.close("a")','x = File.cp("a")','x = File.chmod("a", "b")',

@@ -22,9 +22,10 @@
   def rm(p: string): result[tuple[], string] do
     File.remove(p)
   end
-#: rmdir/1
+# A directory only, as Elixir's: a file is not one.
+#: rmdir/1 needs Sys.kind/0 Sys.stat/2
   def rmdir(p: string): result[tuple[], string] do
-    File.remove(p)
+    if Sys.stat(p, 0) == 0 and Sys.kind() != 4 do error("rmdir " <> p <> ": not a directory") else File.remove(p) end
   end
 #: rm!/1
   def rm!(p: string): tuple[] do
@@ -250,9 +251,30 @@
       if r == 0 do "" else cp_slow(s, d, a, b) end
     end end end
   end
+# The paths rm_rf removes, as Elixir gives them: the path, then what is
+# under it in filepath.WalkDir's order, joined to it with / on every system;
+# none when nothing is there.
+#: rm_rf/1 needs _listed/1 _rm_rf/1
+  def rm_rf(p: string): result[list[string], string] do
+    l = File._listed(p)
+    case File._rm_rf(p) do
+      ok(_) -> ok(l)
+      error(e) -> error(e)
+    end
+  end
+#: _listed/1 needs ls/1 Enum.flat_map/2 String.ends_with?/2 Sys.kind/0 Sys.stat/2
+  def _listed(p: string): list[string] do
+    if Sys.stat(p, 0) != 0 do [] else if Sys.kind() != 4 do [p] else
+      names = case File.ls(p) do
+        ok(n) -> n
+        error(_) -> []
+      end
+      [p] ++ Enum.flat_map(names, fn n -> File._listed(if String.ends_with?(p, "/") do p <> n else p <> "/" <> n end) end)
+    end end
+  end
 # os.RemoveAll.
-#: rm_rf/1 needs Sys.fail/3 Sys.open/3 Sys.remove/1 Sys.up/3 Sys.wipe/2
-  def rm_rf(p: string): result[tuple[], string] do
+#: _rm_rf/1 needs Sys.fail/3 Sys.open/3 Sys.remove/1 Sys.up/3 Sys.wipe/2
+  def _rm_rf(p: string): result[tuple[], string] do
     a = Sys.addr(p)
     n = byte_size(p)
     dot = n > 0 and Sys.byte(a + n - 1) == 46 and (n == 1 or Sys.byte(a + n - 2) == 47)
@@ -372,4 +394,224 @@
     Sys.call(3, fd)
     if r < 0 do Stream.__fail(place, "could not read " <> p <> ": " <> Sys.errno(0 - r)) end
     Sys.got()
+  end
+# The rest of Elixir's File. A function that ends in ! fails with the text
+# the one without it gives as its error.
+#: cd/1 needs Sys.done/3 Sys.z/1
+  def cd(p: string): result[tuple[], string] do
+    z = Sys.z(p)
+    Sys.done(if z == 0 do -22 else Sys.call(80, z) end, "chdir", p)
+  end
+#: cd!/1 needs cd/1
+  def cd!(p: string): tuple[] do
+    case File.cd(p) do
+      ok(_) -> {}
+      error(e) -> raise(e)
+    end
+  end
+# Go's os.Chown: Windows has no owners to change.
+#: chown/2 needs Sys.done/3 Sys.z/1
+  def chown(p: string, u: integer): result[tuple[], string] do
+    z = Sys.z(p)
+    if Sys.windows() == 1 do error("chown " <> p <> ": not supported by windows") else Sys.done(if z == 0 do -22 else Sys.call(260, -100, z, u, -1, 0) end, "chown", p) end
+  end
+#: chown!/2 needs chown/2
+  def chown!(p: string, u: integer): tuple[] do
+    case File.chown(p, u) do
+      ok(_) -> {}
+      error(e) -> raise(e)
+    end
+  end
+#: chgrp/2 needs Sys.done/3 Sys.z/1
+  def chgrp(p: string, g: integer): result[tuple[], string] do
+    z = Sys.z(p)
+    if Sys.windows() == 1 do error("chown " <> p <> ": not supported by windows") else Sys.done(if z == 0 do -22 else Sys.call(260, -100, z, -1, g, 0) end, "chown", p) end
+  end
+#: chgrp!/2 needs chgrp/2
+  def chgrp!(p: string, g: integer): tuple[] do
+    case File.chgrp(p, g) do
+      ok(_) -> {}
+      error(e) -> raise(e)
+    end
+  end
+#: chmod!/2 needs chmod/2
+  def chmod!(p: string, m: integer): tuple[] do
+    case File.chmod(p, m) do
+      ok(_) -> {}
+      error(e) -> raise(e)
+    end
+  end
+# The bytes copied, as Elixir's copy gives them; with a count, at most that
+# many (below zero: all).
+#: copy/2 needs copy/3
+  def copy(a: string, b: string): result[integer, string] do
+    File.copy(a, b, -1)
+  end
+#: copy/3 needs Sys.fail/3 Sys.open/3 Sys.put/3 Sys.state/0
+  def copy(a: string, b: string, most: integer): result[integer, string] do
+    s = Sys.open(a, 0, 0)
+    d = if s < 0 do 0 else Sys.open(b, 578, 0o666) end
+    r = if s < 0 or d < 0 do {0, ""} else copy_pour(s, d, a, b, most, 0) end
+    if s >= 0 do Sys.call(3, s) end
+    c = if d > 0 do Sys.call(3, d) else 0 end
+    if s < 0 do error(Sys.fail("open", a, s)) else if d < 0 do error(Sys.fail("open", b, d)) else
+      if elem(r, 1) != "" do error(elem(r, 1)) else if c < 0 do error(Sys.fail("close", b, c)) else ok(elem(r, 0)) end end
+    end end
+  end
+  defp copy_pour(s: integer, d: integer, a: string, b: string, most: integer, n: integer): tuple[integer, string] do
+    m = Sys.state() + 4096
+    want = if most < 0 or most - n > 12288 do 12288 else most - n end
+    r = if want == 0 do 0 else Sys.call(0, s, m, want) end
+    w = if r > 0 do Sys.put(d, m, r) else 0 end
+    if r == -4 do copy_pour(s, d, a, b, most, n) else if r < 0 do {n, Sys.fail("read", a, r)} else if w < 0 do {n, Sys.fail("write", b, w)} else
+      if r == 0 do {n, ""} else copy_pour(s, d, a, b, most, n + r) end
+    end end end
+  end
+#: copy!/2 needs copy/3
+  def copy!(a: string, b: string): integer do
+    case File.copy(a, b, -1) do
+      ok(n) -> n
+      error(e) -> raise(e)
+    end
+  end
+#: copy!/3 needs copy/3
+  def copy!(a: string, b: string, most: integer): integer do
+    case File.copy(a, b, most) do
+      ok(n) -> n
+      error(e) -> raise(e)
+    end
+  end
+#: cp!/2 needs cp/2
+  def cp!(a: string, b: string): tuple[] do
+    case File.cp(a, b) do
+      ok(_) -> {}
+      error(e) -> raise(e)
+    end
+  end
+#: cp_r!/2 needs cp_r/2
+  def cp_r!(a: string, b: string): list[string] do
+    case File.cp_r(a, b) do
+      ok(l) -> l
+      error(e) -> raise(e)
+    end
+  end
+#: ln!/2 needs ln/2
+  def ln!(a: string, b: string): tuple[] do
+    case File.ln(a, b) do
+      ok(_) -> {}
+      error(e) -> raise(e)
+    end
+  end
+#: ln_s!/2 needs ln_s/2
+  def ln_s!(a: string, b: string): tuple[] do
+    case File.ln_s(a, b) do
+      ok(_) -> {}
+      error(e) -> raise(e)
+    end
+  end
+#: stat!/1 needs stat/1
+  def stat!(p: string): File.Stat do
+    case File.stat(p) do
+      ok(s) -> s
+      error(e) -> raise(e)
+    end
+  end
+#: lstat!/1 needs lstat/1
+  def lstat!(p: string): File.Stat do
+    case File.lstat(p) do
+      ok(s) -> s
+      error(e) -> raise(e)
+    end
+  end
+#: mkdir!/1 needs mkdir/1
+  def mkdir!(p: string): tuple[] do
+    case File.mkdir(p) do
+      ok(_) -> {}
+      error(e) -> raise(e)
+    end
+  end
+#: mkdir_p!/1 needs mkdir_p/1
+  def mkdir_p!(p: string): tuple[] do
+    case File.mkdir_p(p) do
+      ok(_) -> {}
+      error(e) -> raise(e)
+    end
+  end
+#: open!/2 needs open/2
+  def open!(p: string, m: list[atom]): file do
+    case File.open(p, m) do
+      ok(h) -> h
+      error(e) -> raise(e)
+    end
+  end
+#: open!/3 needs open/3
+  def open!(p: string, m: list[atom], f: fn[file, a]): a do
+    case File.open(p, m, f) do
+      ok(v) -> v
+      error(e) -> raise(e)
+    end
+  end
+#: read_link/1 needs Sys.fail/3 Sys.state/0 Sys.z/1
+  def read_link(p: string): result[string, string] do
+    z = Sys.z(p)
+    m = Sys.state() + 4096
+    r = if z == 0 do -22 else Sys.call(267, -100, z, m, 12288) end
+    if r < 0 do error(Sys.fail("readlink", p, r)) else ok(Sys.text(m, r)) end
+  end
+#: read_link!/1 needs read_link/1
+  def read_link!(p: string): string do
+    case File.read_link(p) do
+      ok(s) -> s
+      error(e) -> raise(e)
+    end
+  end
+#: rename!/2 needs rename/2
+  def rename!(a: string, b: string): tuple[] do
+    case File.rename(a, b) do
+      ok(_) -> {}
+      error(e) -> raise(e)
+    end
+  end
+#: rmdir!/1 needs rmdir/1
+  def rmdir!(p: string): tuple[] do
+    case File.rmdir(p) do
+      ok(_) -> {}
+      error(e) -> raise(e)
+    end
+  end
+#: rm_rf!/1 needs rm_rf/1
+  def rm_rf!(p: string): list[string] do
+    case File.rm_rf(p) do
+      ok(l) -> l
+      error(e) -> raise(e)
+    end
+  end
+#: touch!/1 needs touch/1
+  def touch!(p: string): tuple[] do
+    case File.touch(p) do
+      ok(_) -> {}
+      error(e) -> raise(e)
+    end
+  end
+# What a File.Stat holds that can be set: the permission bits, and the time
+# of the last change (the last access too), as os.Chtimes sets them.
+#: write_stat/2 needs chmod/2 Sys.at/5 Sys.done/3 Sys.state/0
+  def write_stat(p: string, s: File.Stat): result[tuple[], string] do
+    case File.chmod(p, s.mode) do
+      error(e) -> error(e)
+      ok(_) ->
+        t = Sys.state() + 512
+        Sys.poke(t, s.mtime)
+        Sys.poke(t + 8, 0)
+        Sys.poke(t + 16, s.mtime)
+        Sys.poke(t + 24, 0)
+        Sys.done(Sys.at(280, -100, p, t, 0), "chtimes", p)
+    end
+  end
+#: write_stat!/2 needs write_stat/2
+  def write_stat!(p: string, s: File.Stat): tuple[] do
+    case File.write_stat(p, s) do
+      ok(_) -> {}
+      error(e) -> raise(e)
+    end
   end

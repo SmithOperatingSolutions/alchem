@@ -42,6 +42,7 @@ REASONS = {
     'options as text': '`OptionParser.parse` returns every value as text',
     'ansi': '`IO.ANSI.format` gives a string',
     'clock': 'the BEAM\'s monotonic clock may start below zero',
+    'stat': '`stat` and `write_stat` hold size, type, access, mtime and mode',
 }
 
 # Examples that differ from Elixir by design, by name, and why.
@@ -51,6 +52,11 @@ DEPARTURES = {
     'Enum/Enum.fetch/1': 'option',
     'Enum/Enum.find/1': 'option',
     'Enum/Enum.find_index/1': 'option',
+    'File/File.cd/1': 'result',
+    'File/File.copy/1': 'result',
+    'File/File.open!/1': 'option',
+    'File/File.read_link/1': 'result',
+    'File/File.write_stat/1': 'stat',
     'Keyword/Keyword.pop_first/1': 'option',
     'List/List.first/1': 'option',
     'List/List.last/1': 'option',
