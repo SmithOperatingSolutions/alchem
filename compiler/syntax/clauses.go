@@ -18,6 +18,10 @@ func generatedName(name string) bool { return strings.Contains(name, "$") }
 func mergeClauses(p *ast.Program) error {
 	var out []ast.Function
 	seen := map[string]bool{}
+	tagged := map[string]bool{}
+	for _, decl := range p.Types {
+		tagged[decl.Local] = decl.Tagged
+	}
 	for i := 0; i < len(p.Functions); {
 		first := p.Functions[i]
 		j := i + 1
@@ -26,6 +30,7 @@ func mergeClauses(p *ast.Program) error {
 		}
 		group := p.Functions[i:j]
 		i = j
+		atomsTagged(group, tagged)
 		if first.Test != "" || first.Setup {
 			// Tests and setup blocks take their context's type from analysis.
 			out = append(out, first)
@@ -63,6 +68,36 @@ func mergeClauses(p *ast.Program) error {
 	}
 	p.Functions = out
 	return nil
+}
+
+// atomsTagged gives a parameter written as an atom the type another clause
+// declares for it when that is a union declared with @type: def f(:read)
+// beside def f({:add, n}: request) is a clause of f(request), not of a form
+// for atoms.
+func atomsTagged(group []ast.Function, tagged map[string]bool) {
+	if len(group) < 2 {
+		return
+	}
+	for k := range group[0].Params {
+		union := ""
+		for _, clause := range group {
+			if k < len(clause.Params) && tagged[clause.Params[k].Type] {
+				union = clause.Params[k].Type
+				break
+			}
+		}
+		if union == "" {
+			continue
+		}
+		for c := range group {
+			if k < len(group[c].Params) {
+				param := &group[c].Params[k]
+				if param.Type == "" && param.Pattern != nil && param.Pattern.Kind == "literal" && param.Pattern.Value.Kind == "atom" {
+					param.Type = union
+				}
+			}
+		}
+	}
 }
 
 // A function may be defined for arguments of different types: clauses of one

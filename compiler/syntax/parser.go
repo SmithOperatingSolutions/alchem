@@ -310,6 +310,14 @@ func parse(source string, check bool, raw ...bool) (ast.Program, error) {
 				}
 				continue
 			}
+			if name := p.tokens[p.pos+1]; typeAttributes[name.Text] && p.tokens[p.pos+2].Kind == lexer.Ident {
+				decl, err := p.typeAttribute()
+				if err != nil {
+					return ast.Program{}, err
+				}
+				result.Types = append(result.Types, decl)
+				continue
+			}
 			if name := p.tokens[p.pos+1]; name.Kind == lexer.Ident && !reservedAttribute[name.Text] {
 				constant, err := p.constant(result.Constants)
 				if err != nil {
@@ -2669,6 +2677,9 @@ func lower(p *ast.Program) error {
 	desugarChecks(p)
 	desugarBitwise(p)
 	desugarBits(p)
+	if err := expandAliases(p); err != nil {
+		return err
+	}
 	Qualify(p)
 	return nil
 }
@@ -2893,6 +2904,99 @@ func (p *parser) use() (ast.Use, error) {
 
 // reservedAttribute names the attributes that are not module constants.
 var reservedAttribute = map[string]bool{"moduledoc": true, "doc": true, "typedoc": true, "tag": true, "moduletag": true, "describetag": true}
+
+// typeAttributes are the attributes that declare a type, as Elixir's do.
+var typeAttributes = map[string]bool{"type": true, "typep": true, "opaque": true}
+
+// typeAttribute parses @type name :: alternatives. A union of atoms and of
+// tuples that start with an atom is a tagged sum type, whose values are
+// those atoms and tuples; a single other type makes name stand for it.
+func (p *parser) typeAttribute() (ast.TypeDecl, error) {
+	at := p.peek()
+	attribute := p.tokens[p.pos+1].Text
+	name := p.tokens[p.pos+2]
+	p.pos += 3
+	decl := ast.TypeDecl{Kind: "sum", Tagged: true, Attribute: attribute, Name: name.Text, Local: name.Text, Line: at.Line, Column: at.Column}
+	if !ast.TypeVariable(name.Text) || strings.ContainsAny(name.Text, ".?!") || name.Text[0] == '_' {
+		return decl, diagnostic(name.Line, name.Column, "a type declared with @%s has a lowercase name that no builtin type has: @%s name :: ...", attribute, attribute)
+	}
+	if p.peek().Kind == lexer.LParen {
+		return decl, diagnostic(name.Line, name.Column, "a type declared with @%s takes no parameters; declare type %s[t] do ... end for a generic one", attribute, strings.ToUpper(name.Text[:1])+name.Text[1:])
+	}
+	first := p.peek()
+	if first.Kind != lexer.Colon || p.tokens[p.pos+1].Kind != lexer.Colon {
+		return decl, diagnostic(first.Line, first.Column, "expected :: after @%s %s", attribute, name.Text)
+	}
+	p.pos += 2
+	arities := map[string][]int{}
+	for {
+		alternative := p.peek()
+		variant := ast.Variant{Line: alternative.Line, Column: alternative.Column}
+		switch alternative.Kind {
+		case lexer.Atom:
+			p.pos++
+			variant.Tag = alternative.Text
+		case lexer.LBrace:
+			p.pos++
+			tag := p.peek()
+			if tag.Kind != lexer.Atom {
+				return decl, diagnostic(tag.Line, tag.Column, "a tuple in a @%s union starts with an atom: {:tag, type, ...}", attribute)
+			}
+			p.pos++
+			variant.Tag = tag.Text
+			for p.peek().Kind == lexer.Comma {
+				p.pos++
+				field := p.peek()
+				typ, err := p.typeName()
+				if err != nil {
+					return decl, err
+				}
+				variant.Fields = append(variant.Fields, ast.Parameter{Name: fmt.Sprintf("e%d", len(variant.Fields)+1), Type: typ, Line: field.Line, Column: field.Column})
+			}
+			if _, err := p.expect(lexer.RBrace, ""); err != nil {
+				return decl, err
+			}
+		default:
+			typ, err := p.typeName()
+			if err != nil {
+				return decl, err
+			}
+			if len(decl.Variants) > 0 || p.peek().Kind == lexer.Bar {
+				return decl, diagnostic(alternative.Line, alternative.Column, "a @%s union lists atoms and tuples that start with an atom, not %s", attribute, typ)
+			}
+			decl.Kind, decl.Tagged, decl.Alias = "alias", false, typ
+			return decl, nil
+		}
+		for _, arity := range arities[variant.Tag] {
+			if arity == len(variant.Fields) {
+				written := ":" + variant.Tag
+				if arity > 0 {
+					written = "{" + written + strings.Repeat(", _", arity) + "}"
+				}
+				return decl, diagnostic(variant.Line, variant.Column, "@%s %s lists %s twice", attribute, name.Text, written)
+			}
+		}
+		variant.Name = variant.Tag
+		if len(arities[variant.Tag]) > 0 {
+			// The same tag with another tuple size is another variant.
+			variant.Name = fmt.Sprintf("%s_%d", variant.Tag, len(variant.Fields)+1)
+		}
+		arities[variant.Tag] = append(arities[variant.Tag], len(variant.Fields))
+		decl.Variants = append(decl.Variants, variant)
+		if p.peek().Kind != lexer.Bar {
+			break
+		}
+		p.pos++
+	}
+	seen := map[string]bool{}
+	for _, variant := range decl.Variants {
+		if seen[variant.Name] {
+			return decl, diagnostic(variant.Line, variant.Column, "@%s %s has two variants named %s: an atom and a tag listed with tuples of two sizes; rename one", attribute, name.Text, variant.Name)
+		}
+		seen[variant.Name] = true
+	}
+	return decl, nil
+}
 
 // constant parses @name value, a module constant. The value is a literal,
 // or lists, tuples, maps, operators and earlier constants built from

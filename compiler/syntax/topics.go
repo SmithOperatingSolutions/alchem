@@ -282,10 +282,23 @@ func init() {
 			"Build with Name.variant(arguments), or Name.variant for one without fields; the same forms are patterns.",
 			"A case or set of clauses over a sum type must cover every variant or include a catch-all.",
 			"Sum types may be recursive and take type parameters: type Tree[t].",
-			"Use a sum type where Elixir would use atoms or tagged tuples.",
-		}, []string{"case", "structs", "option-result"},
+			"Use a sum type where Elixir would use atoms or tagged tuples; @type writes one as Elixir does.",
+		}, []string{"case", "structs", "option-result", "tagged-unions"},
 		Sample{Title: "variants and matching", Defs: "type Shape do\n  circle(radius: float)\n  rect(width: float, height: float)\n  empty\nend\n\ndef area(shape: Shape): float do\n  case shape do\n    Shape.circle(radius) -> 3.14159 * radius * radius\n    Shape.rect(width, height) -> width * height\n    Shape.empty -> 0.0\n  end\nend",
 			Body: "assert(area(Shape.rect(2.0, 3.0)) == 6.0)\nassert(area(Shape.empty) == 0.0)\nshapes = [Shape.circle(1.0), Shape.empty]\nassert(length(shapes) == 2)"})
+
+	topic("Data", "tagged-unions", "@type name :: :atom | {:tag, type}: a sum type written as Elixir writes a union.",
+		[]string{
+			"Each atom, and each tuple that starts with an atom, is a variant; the rest of the tuple are its fields. A tag may come with tuples of different sizes.",
+			"Where the type is expected, :read and {:add, 5} build its values; against a value of the type they are patterns, and a case must cover every one or end in a catch-all.",
+			"Elsewhere they stay an atom and a tuple: give a binding the type, name: request = {:add, 5}.",
+			"Function clauses match them as Elixir's do: def handle(:read, total: integer) beside def handle({:add, n}: request, total: integer); one clause names the type.",
+			"inspect writes the values as Elixir does. The name may be written request or request(); @typep and @opaque declare the same way.",
+			"@type count :: integer, with one other type, makes count stand for it within the module.",
+			"Where a result is expected, {:ok, value} and {:error, reason} are ok(value) and error(reason), and match them.",
+		}, []string{"sum-types", "atoms", "option-result", "case"},
+		Sample{Title: "a union of tagged tuples", Defs: "@type request :: :read | {:add, integer} | {:add, integer, String.t()}\n\ndef handle(request: request, total: integer): integer do\n  case request do\n    :read -> total\n    {:add, n} -> total + n\n    {:add, n, _why} -> total + n\n  end\nend",
+			Body: "assert(handle({:add, 2}, 1) == 3)\nassert(handle(:read, 1) == 1)\nnext: request = {:add, 5, \"bonus\"}\nassert(inspect(next) == \"{:add, 5, \\\"bonus\\\"}\")\nparsed: result[integer, string] = {:ok, 4}\nassert(parsed == ok(4))"})
 
 	topic("Data", "option-result", "option[T] is some(value) or none; result[T, E] is ok(value) or error(reason).",
 		[]string{
@@ -301,8 +314,8 @@ func init() {
 		[]string{
 			"An atom is a name used as a value, of type atom. Atoms compare, sort, match in patterns, key maps and interpolate as their name.",
 			"A colon starts an atom unless it follows a name or a closing bracket, where it introduces a type or a value: write a space before :name.",
-			"Any atom fits the type atom, so a case over atoms needs a catch-all. For a fixed set of alternatives the compiler should check, use a sum type.",
-			"Library functions do not return {:ok, value} tuples: they return option and result.",
+			"Any atom fits the type atom, so a case over atoms needs a catch-all. For a fixed set of alternatives the compiler should check, use a sum type, such as @type color :: :red | :green.",
+			"Library functions do not return {:ok, value} tuples: they return option and result, which {:ok, value} and {:error, reason} build and match where one is expected.",
 			"[name: value, other: value] is a keyword list, a list[tuple[atom, T]] whose values share one type. It keeps its order and may repeat a key; the Keyword module reads and changes it.",
 		}, []string{"sum-types", "option-result", "Atom", "Keyword", "maps"},
 		Sample{Title: "atoms and a keyword list", Defs: "def status(code: integer): atom do\n  case code do\n    200 -> :ok\n    404 -> :not_found\n    _ -> :error\n  end\nend",

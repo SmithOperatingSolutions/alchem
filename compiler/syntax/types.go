@@ -409,6 +409,15 @@ func display(ref variantRef) string {
 // a known sum type without that variant, it returns a message.
 func (c checker) constructor(name string) (variantRef, string, bool) {
 	if ref, ok := c.variants[name]; ok {
+		if ref.decl.Tagged {
+			// A tagged union's variants are its atoms and tuples.
+			variant := ref.decl.Variants[ref.index]
+			written := ":" + variant.Tag
+			if len(variant.Fields) > 0 {
+				written = "{" + written + strings.Repeat(", _", len(variant.Fields)) + "}"
+			}
+			return variantRef{}, fmt.Sprintf("a variant of %s, declared with @%s, is written %s", ref.decl.Local, ref.decl.Attribute, written), false
+		}
 		return ref, "", true
 	}
 	if index := strings.LastIndex(name, "."); index > 0 {
@@ -689,4 +698,58 @@ func (c checker) recordHint(decl *ast.TypeDecl, bindings map[string]string) {
 		return
 	}
 	*c.hint = ast.Join(decl.Name, known)
+}
+
+// tagged finds the variant that an atom, or a tuple starting with an atom,
+// stands for where a value of a sum type is expected: :read, or {:add, 5}
+// for add(5). The tag is the variant's name, and the rest of the tuple its
+// fields; a type declared with @type may give a tag several sizes.
+func (c checker) tagged(tag string, arity int, want string) (variantRef, bool) {
+	head, _ := ast.Split(want)
+	decl := c.types[head]
+	if decl == nil || decl.Kind != "sum" {
+		return variantRef{}, false
+	}
+	for i, variant := range decl.Variants {
+		name := variant.Tag
+		if name == "" {
+			name = variant.Name
+		}
+		if name == tag && len(variant.Fields) == arity {
+			return variantRef{decl, i}, true
+		}
+	}
+	return variantRef{}, false
+}
+
+// variantKey is the name a variant is known by among the constructors.
+func (c checker) variantKey(ref variantRef) string {
+	name := ref.decl.Variants[ref.index].Name
+	if key := ref.decl.Name + "." + name; c.variants[key] == ref {
+		return key
+	}
+	return Constructor(*ref.decl, name)
+}
+
+// atomTagged takes an atom, or a tuple starting with one, apart into the
+// atom and the rest.
+func atomTagged(e *ast.Expr) (string, []*ast.Expr, bool) {
+	if e.Kind == "literal" && e.Value.Kind == "atom" {
+		return e.Value.Text, nil, true
+	}
+	if e.Kind == "tuple" && len(e.Args) > 0 && e.Args[0].Kind == "literal" && e.Args[0].Value.Kind == "atom" {
+		return e.Args[0].Value.Text, e.Args[1:], true
+	}
+	return "", nil, false
+}
+
+// atomTaggedPattern is atomTagged for a pattern.
+func atomTaggedPattern(p *ast.Pattern) (string, []*ast.Pattern, bool) {
+	if p.Kind == "literal" && p.Value.Kind == "atom" {
+		return p.Value.Text, nil, true
+	}
+	if p.Kind == "tuple" && len(p.Children) > 0 && p.Children[0].Kind == "literal" && p.Children[0].Value.Kind == "atom" {
+		return p.Children[0].Value.Text, p.Children[1:], true
+	}
+	return "", nil, false
 }

@@ -18,6 +18,31 @@ func (p *parser) typeName() (string, error) {
 		return "", err
 	}
 	named := unicode.IsUpper([]rune(t.Text)[0])
+	if open := p.peek(); open.Kind == lexer.LParen && open.Line == t.Line && open.Column == t.Column+len(t.Text) {
+		// Elixir's spellings: integer(), String.t(), a declared request()
+		// and list(t).
+		p.pos++
+		if t.Text == "list" {
+			elem, err := p.typeName()
+			if err != nil {
+				return "", err
+			}
+			if _, err = p.expect(lexer.RParen, ""); err != nil {
+				return "", err
+			}
+			return "list[" + elem + "]", nil
+		}
+		if _, err = p.expect(lexer.RParen, ""); err != nil {
+			return "", err
+		}
+		if spelled, ok := elixirTypes[t.Text]; ok {
+			return spelled, nil
+		}
+		if !ast.ValidType(t.Text) || strings.ContainsAny(t.Text, "[]") {
+			return "", diagnostic(t.Line, t.Column, "unknown type %s()", t.Text)
+		}
+		return t.Text, nil
+	}
 	parameterized := map[string]bool{"list": true, "tuple": true, "map": true, "fn": true, "pid": true, "supervisor": true, "server": true, "option": true, "result": true, "stream": true, "set": true, "task": true, "agent": true, "step": true, "registry": true, "generator": true}[t.Text]
 	if !parameterized && !(named && p.peek().Kind == lexer.LBracket) {
 		if !ast.ValidType(t.Text) {
@@ -264,6 +289,13 @@ func (c checker) checkPatternIn(p *ast.Pattern, typ string, scope, outer map[str
 		// A bare none matches the empty option rather than binding a name.
 		p.Kind = "variant"
 	}
+	var tagged *variantRef
+	if tag, rest, ok := atomTaggedPattern(p); ok {
+		// Against a sum type, :read and {:add, n} match its variants.
+		if ref, found := c.tagged(tag, len(rest), typ); found {
+			p.Kind, p.Name, p.Children, tagged = "variant", c.variantKey(ref), rest, &ref
+		}
+	}
 	switch p.Kind {
 	case "struct":
 		decl, types := c.fieldTypes(typ, 0)
@@ -297,6 +329,9 @@ func (c checker) checkPatternIn(p *ast.Pattern, typ string, scope, outer map[str
 		return nil
 	case "variant":
 		ref, message, found := c.constructor(p.Name)
+		if tagged != nil {
+			ref, message, found = *tagged, "", true
+		}
 		if message != "" {
 			return diagnostic(p.Line, p.Column, "%s", message)
 		}
@@ -494,4 +529,12 @@ func (c checker) exhaustive(arms []ast.Arm, typ string) bool {
 		}
 	}
 	return c.covers(rows, []string{typ})
+}
+
+// elixirTypes are Elixir's names for the types Alchem has, as a type
+// annotation or @type may write them: integer(), String.t().
+var elixirTypes = map[string]string{
+	"integer": "integer", "non_neg_integer": "integer", "pos_integer": "integer", "neg_integer": "integer",
+	"float": "float", "boolean": "boolean", "atom": "atom", "module": "atom",
+	"String.t": "string", "binary": "string",
 }

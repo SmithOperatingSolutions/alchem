@@ -145,13 +145,26 @@ type TypeDecl struct {
 	Params []string
 	// Exception marks a struct declared with defexception: it can be raised,
 	// and has a message field.
-	Exception    bool
+	Exception bool
+	// Tagged marks a sum type declared as Elixir declares a union, with
+	// @type name :: :atom | {:tag, type}: its values are written, matched
+	// and shown as those atoms and tuples. Attribute is the attribute that
+	// declared it: type, typep or opaque.
+	Tagged    bool
+	Attribute string
+	// Alias, for Kind "alias", is the type an @type name :: type stands for.
+	// Aliases are replaced by what they name before analysis.
+	Alias        string
 	Fields       []Parameter
 	Variants     []Variant
 	Line, Column int
 }
+
+// Variant is one shape of a sum type. Tag is the atom that starts it when
+// the type is tagged; it differs from Name only when the union lists the
+// tag with tuples of more than one size.
 type Variant struct {
-	Name         string
+	Name, Tag    string
 	Fields       []Parameter
 	Line, Column int
 }

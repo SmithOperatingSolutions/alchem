@@ -48,6 +48,15 @@ func Qualify(m *ast.Program) {
 		}
 		return n
 	}
+	rewrite(m, typ, name)
+	for i := range m.Types {
+		m.Types[i].Name = qualified(m.Types[i].Local)
+	}
+}
+
+// rewrite replaces every type a module writes by typ of it, and every
+// struct or constructor name by name of it.
+func rewrite(m *ast.Program, typ, name func(string) string) {
 	params := func(list []ast.Parameter) {
 		for i := range list {
 			list[i].Type = typ(list[i].Type)
@@ -116,7 +125,6 @@ func Qualify(m *ast.Program) {
 	}
 	for i := range m.Types {
 		decl := &m.Types[i]
-		decl.Name = qualified(decl.Local)
 		params(decl.Fields)
 		for _, variant := range decl.Variants {
 			params(variant.Fields)
@@ -132,4 +140,45 @@ func Qualify(m *ast.Program) {
 		expr(f.Guard)
 		block(f.Body)
 	}
+}
+
+// expandAliases replaces each name a module declares with @type name :: type
+// by the type it stands for, and drops the declarations.
+func expandAliases(m *ast.Program) error {
+	aliases := map[string]*ast.TypeDecl{}
+	kept := m.Types[:0:0]
+	for i := range m.Types {
+		if m.Types[i].Kind == "alias" {
+			aliases[m.Types[i].Local] = &m.Types[i]
+			continue
+		}
+		kept = append(kept, m.Types[i])
+	}
+	if len(aliases) == 0 {
+		return nil
+	}
+	var problem error
+	var typ func(string, int) string
+	typ = func(t string, depth int) string {
+		if t == "" {
+			return t
+		}
+		head, args := ast.Split(t)
+		if alias := aliases[head]; alias != nil && len(args) == 0 {
+			if depth > len(aliases) {
+				if problem == nil {
+					problem = diagnostic(alias.Line, alias.Column, "@%s %s stands for itself", alias.Attribute, alias.Local)
+				}
+				return t
+			}
+			return typ(alias.Alias, depth+1)
+		}
+		for i := range args {
+			args[i] = typ(args[i], depth)
+		}
+		return ast.Join(head, args)
+	}
+	m.Types = kept
+	rewrite(m, func(t string) string { return typ(t, 0) }, func(n string) string { return n })
+	return problem
 }
