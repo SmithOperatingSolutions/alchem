@@ -157,6 +157,23 @@ defaults, a `with` and its `else`, and the sigils are followed too: `~s`,
 native `Regex` must compile) and the calendar's `~D`, `~T`, `~N` and `~U`,
 whose text is read as Go's `time.Parse` reads the layouts of `ParseClock`.
 
+A union of atoms and tagged tuples declared with `@type` is checked as the
+sum type it is, and where the walk makes an atom or a tuple that starts
+with one a variant of a sum type (`{:add, 5}` where a `request` is
+expected, `{:ok, n}` against a `result`), it notes the place and the
+constructor. The compiler is given the program rewritten by
+`tools/alchem-tagged.alc` (`AlchemTagged`): each such declaration as the
+`type ... do ... end` it stands for, named `Request__tagged`, with variants
+named by their tag and the number of values after it (`add__1`); each
+noted atom and tuple as its constructor (`Request__tagged.add__1(5)`,
+`ok(n)`); each type that names a union by its new name, and each that an
+`@type name :: type` stands for, or that Elixir spells (`integer()`,
+`String.t()`, `list(t)`), as the compiler reads it. The parser notes where
+every type is written for this (`AlchemParse.parse_spans`). Every line
+stays where it was. `inspect` writes a value of a type named `__tagged` as
+Elixir does, `{:add, 5}` and `:read` (`ni_tagged`, and `ins_tagged` in
+`spec/integer-parse-x86_64.s`).
+
 Before the bodies come the program's protocols (`checker.protocols`: each
 `defimpl` against what its protocol declares, and each implementation
 whole), and a call through a protocol is the call of the function that

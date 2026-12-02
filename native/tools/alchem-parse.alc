@@ -77,11 +77,11 @@ defmodule AlchemParse do
   def type_decl(line: integer, col: integer): AlchemJson.J do
     obj([{"Doc", s("")}, {"Comments", nul()}, {"Kind", s("")}, {"Name", s("")}, {"Local", s("")}, {"Source", s("")},
       {"Extern", s("")}, {"ExternDir", s("")}, {"Shared", b(false)}, {"Params", nul()}, {"Exception", b(false)},
-      {"Fields", nul()}, {"Variants", nul()}, {"Line", n(line)}, {"Column", n(col)}])
+      {"Tagged", b(false)}, {"Attribute", s("")}, {"Alias", s("")}, {"Fields", nul()}, {"Variants", nul()}, {"Line", n(line)}, {"Column", n(col)}])
   end
 
   def variant(name: string, line: integer, col: integer): AlchemJson.J do
-    obj([{"Name", s(name)}, {"Fields", nul()}, {"Line", n(line)}, {"Column", n(col)}])
+    obj([{"Name", s(name)}, {"Tag", s("")}, {"Fields", nul()}, {"Line", n(line)}, {"Column", n(col)}])
   end
 
   # --- the state ------------------------------------------------------------------
@@ -103,6 +103,10 @@ defmodule AlchemParse do
     trying: integer
     source: string
     starts: map[integer, integer]
+    # Each type read, where it starts and ends (line and column of its first
+    # token, and of the end of its last), with what it was read as: the
+    # compiler is given the ones it reads otherwise (AlchemTagged).
+    spans: list[tuple[integer, integer, integer, integer, string]] = []
   end
 
   def eof(): AlchemLexer.Token do %AlchemLexer.Token{kind: "EOF", text: "", line: 0, column: 0} end
@@ -367,9 +371,18 @@ defmodule AlchemParse do
   end
 
   def type_name(given: P): result[tuple[string, P], string] do
+    first = peek(given)
+    case type_name_read(given) do
+      ok({t, p}) -> ok({t, %P{p | spans: [{first.line, first.column, p.last.line, p.last.column + String.length(p.last.text), t} | p.spans]}})
+      error(why) -> error(why)
+    end
+  end
+  def type_name_read(given: P): result[tuple[string, P], string] do
     with ok(p0) <- descend(given),
          ok({t, p1}) <- expect(p0, "identifier", "") do
       named = upper_first?(t.text)
+      opening = peek(p1)
+      if opening.kind == "(" and opening.line == t.line and opening.column == t.column + byte_size(t.text) do elixir_type(t, adv(p1), given.depth) else
       if not parameterized(t.text) and not (named and peek(p1).kind == "[") do
         if not AlchemTypeNames.valid?(t.text) do error(problem(t.line, t.column, "unknown type " <> quoted(t.text))) else ok({t.text, ascend(p1, given.depth)}) end
       else
@@ -384,9 +397,36 @@ defmodule AlchemParse do
           error(why) -> error(why)
         end
       end
+      end
     else
       error(why) -> error(why)
     end
+  end
+  # Elixir's spellings of a type, after the name and its opening
+  # parenthesis: integer(), String.t(), a declared request() and list(t).
+  def elixir_type(t: AlchemLexer.Token, p: P, depth: integer): result[tuple[string, P], string] do
+    if t.text == "list" do
+      with ok({element, p1}) <- type_name(p),
+           ok({_, p2}) <- expect(p1, ")", "") do
+        ok({"list[" <> element <> "]", ascend(p2, depth)})
+      else
+        error(why) -> error(why)
+      end
+    else
+      with ok({_, p1}) <- expect(p, ")", "") do
+        case Enum.find(elixir_types(), fn {name, _} -> name == t.text end) do
+          some({_, spelled}) -> ok({spelled, ascend(p1, depth)})
+          none ->
+            if not AlchemTypeNames.valid?(t.text) or String.contains?(t.text, "[") or String.contains?(t.text, "]") do error(problem(t.line, t.column, "unknown type " <> t.text <> "()")) else ok({t.text, ascend(p1, depth)}) end
+        end
+      else
+        error(why) -> error(why)
+      end
+    end
+  end
+  def elixir_types(): list[tuple[string, string]] do
+    [{"integer", "integer"}, {"non_neg_integer", "integer"}, {"pos_integer", "integer"}, {"neg_integer", "integer"},
+      {"float", "float"}, {"boolean", "boolean"}, {"atom", "atom"}, {"module", "atom"}, {"String.t", "string"}, {"binary", "string"}]
   end
   def type_list(p: P, done: list[string]): result[tuple[list[string], P], string] do
     with ok({one, p1}) <- type_name(p) do
@@ -2656,6 +2696,11 @@ end
   end
 
   def attribute(p: P, m: M, doc: list[string], keyword: AlchemLexer.Token, kind: AlchemLexer.Token): result[tuple[M, P], string] do
+    if kind.text in ["type", "typep", "opaque"] and ahead(p, 2).kind == "identifier" do
+      with ok({decl, p1}) <- type_attribute(p) do declarations(p1, %M{m | types: m.types ++ [decl]}, false) else
+        error(why) -> error(why)
+      end
+    else
     if kind.text in ["moduledoc", "doc", "typedoc"] do
       p1 = adv_n(p, 2)
       read = if peek(p1).text != "false" do
@@ -2687,6 +2732,87 @@ end
         with ok({m2, p2}) <- tag_decl(p1, m1) do declarations(p2, m2, false) else
   error(why) -> error(why)
 end
+      end
+    end
+    end
+  end
+
+  # @type name :: alternatives (typeAttribute), with p at the @. A union of
+  # atoms and of tuples that start with an atom is a tagged sum type, whose
+  # values are those atoms and tuples; a single other type makes name stand
+  # for it.
+  def type_attribute(p: P): result[tuple[AlchemJson.J, P], string] do
+    at = peek(p)
+    attribute = ahead(p, 1).text
+    name = ahead(p, 2)
+    p1 = adv_n(p, 3)
+    decl = set(type_decl(at.line, at.column), [{"Kind", s("sum")}, {"Name", s(name.text)}, {"Local", s(name.text)}, {"Tagged", b(true)}, {"Attribute", s(attribute)}])
+    if not AlchemTypeNames.variable?(name.text) or String.contains?(name.text, "?") or String.contains?(name.text, "!") or String.starts_with?(name.text, "_") do
+      error(problem(name.line, name.column, "a type declared with @" <> attribute <> " has a lowercase name that no builtin type has: @" <> attribute <> " name :: ..."))
+    else
+      if peek(p1).kind == "(" do
+        error(problem(name.line, name.column, "a type declared with @" <> attribute <> " takes no parameters; declare type " <> String.upcase(binary_part(name.text, 0, 1)) <> binary_part(name.text, 1, byte_size(name.text) - 1) <> "[t] do ... end for a generic one"))
+      else
+        first = peek(p1)
+        if first.kind != ":" or ahead(p1, 1).kind != ":" do error(problem(first.line, first.column, "expected :: after @" <> attribute <> " " <> name.text)) else
+          none_yet: list[AlchemJson.J] = []
+          type_alternatives(adv_n(p1, 2), decl, attribute, name.text, none_yet)
+        end
+      end
+    end
+  end
+  def type_alternatives(p: P, decl: AlchemJson.J, attribute: string, name: string, done: list[AlchemJson.J]): result[tuple[AlchemJson.J, P], string] do
+    alternative = peek(p)
+    no_fields: list[AlchemJson.J] = []
+    case alternative.kind do
+      "atom" -> tagged_alternative(adv(p), decl, attribute, name, done, alternative, alternative.text, no_fields)
+      "{" ->
+        tag = peek(adv(p))
+        if tag.kind != "atom" do error(problem(tag.line, tag.column, "a tuple in a @" <> attribute <> " union starts with an atom: {:tag, type, ...}")) else
+          with ok({fields, p1}) <- tuple_fields(adv_n(p, 2), no_fields),
+               ok({_, p2}) <- expect(p1, "}", "") do
+            tagged_alternative(p2, decl, attribute, name, done, alternative, tag.text, fields)
+          else
+            error(why) -> error(why)
+          end
+        end
+      _ ->
+        with ok({typ, p1}) <- type_name(p) do
+          if done != [] or peek(p1).kind == "|" do error(problem(alternative.line, alternative.column, "a @" <> attribute <> " union lists atoms and tuples that start with an atom, not " <> typ)) else
+            ok({set(decl, [{"Kind", s("alias")}, {"Tagged", b(false)}, {"Alias", s(typ)}]), p1})
+          end
+        else
+          error(why) -> error(why)
+        end
+    end
+  end
+  def tuple_fields(p: P, done: list[AlchemJson.J]): result[tuple[list[AlchemJson.J], P], string] do
+    if peek(p).kind != "," do ok({done, p}) else
+      field = peek(adv(p))
+      with ok({typ, p1}) <- type_name(adv(p)) do
+        tuple_fields(p1, done ++ [set(parameter(field.line, field.column), [{"Name", s("e" <> Integer.to_string(length(done) + 1))}, {"Type", s(typ)}])])
+      else
+        error(why) -> error(why)
+      end
+    end
+  end
+  # One alternative read: a tag listed again with as many values is
+  # refused, and one listed with another size is another variant.
+  def tagged_alternative(p: P, decl: AlchemJson.J, attribute: string, name: string, done: list[AlchemJson.J], at: AlchemLexer.Token, tag: string, fields: list[AlchemJson.J]): result[tuple[AlchemJson.J, P], string] do
+    arity = length(fields)
+    same = Enum.filter(done, fn v -> text(v, "Tag") == tag end)
+    if Enum.any?(same, fn v -> length(items(v, "Fields")) == arity end) do
+      written = if arity == 0 do ":" <> tag else "{:" <> tag <> String.duplicate(", _", arity) <> "}" end
+      error(problem(at.line, at.column, "@" <> attribute <> " " <> name <> " lists " <> written <> " twice"))
+    else
+      named = if same == [] do tag else tag <> "_" <> Integer.to_string(arity + 1) end
+      all = done ++ [set(variant(named, at.line, at.column), [{"Tag", s(tag)}, {"Fields", made(fields)}])]
+      if peek(p).kind == "|" do type_alternatives(adv(p), decl, attribute, name, all) else
+        clash = Enum.find(Enum.with_index(all), fn {v, i} -> Enum.any?(Enum.take(all, i), fn other -> text(other, "Name") == text(v, "Name") end) end)
+        case clash do
+          some({v, _}) -> error(problem(AlchemJson.int_of(get(v, "Line")), AlchemJson.int_of(get(v, "Column")), "@" <> attribute <> " " <> name <> " has two variants named " <> text(v, "Name") <> ": an atom and a tag listed with tuples of two sizes; rename one"))
+          none -> ok({set(decl, [{"Variants", made(all)}]), p})
+        end
       end
     end
   end
@@ -2769,6 +2895,24 @@ end
   end
 
   def parse_as(source: string, keep: boolean): result[AlchemJson.J, string] do
+    case parse_state(source, keep) do
+      ok({tree, _}) -> ok(tree)
+      error(why) -> error(why)
+    end
+  end
+
+  # The tree of a source file with where each type is written in it: the
+  # outermost of them, first to last.
+  def parse_spans(source: string): result[tuple[AlchemJson.J, list[tuple[integer, integer, integer, integer, string]]], string] do
+    case parse_state(source, false) do
+      ok({tree, p}) ->
+        spans = Enum.reverse(p.spans)
+        ok({tree, Enum.filter(spans, fn {l1, c1, l2, c2, _} -> not Enum.any?(spans, fn {m1, d1, m2, d2, _} -> (m1 < l1 or (m1 == l1 and d1 <= c1)) and (m2 > l2 or (m2 == l2 and d2 >= c2)) and not (m1 == l1 and d1 == c1 and m2 == l2 and d2 == c2) end) end)})
+      error(why) -> error(why)
+    end
+  end
+
+  def parse_state(source: string, keep: boolean): result[tuple[AlchemJson.J, P], string] do
     if byte_size(source) > 1073740799 do error(problem(1, 1, "source exceeds 1073740799 bytes")) else
       case AlchemLexer.scan(source) do
         error(why) -> error(why)
@@ -2785,7 +2929,7 @@ end
                   {trail, p5} = before(p4, peek(p4))
                   with ok({_, p6}) <- expect(p5, "identifier", "end") do
                     {trail2, p7} = before(p6, peek(p6))
-                    with ok({_, _}) <- expect(p7, "EOF", "") do ok(program(%M{m2 | trailing: m2.trailing ++ trail ++ trail2}, p7)) else
+                    with ok({_, _}) <- expect(p7, "EOF", "") do ok({program(%M{m2 | trailing: m2.trailing ++ trail ++ trail2}, p7), p7}) else
   error(why) -> error(why)
 end
                   else

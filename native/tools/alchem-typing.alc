@@ -5,6 +5,7 @@ defmodule AlchemTyping do
   import "alchem-types.alc"
   import "alchem-lower.alc"
   import "alchem-check-data.alc"
+  import "alchem-tagged.alc"
   # The pinned checker's walk over the bodies of a program's functions
   # (syntax.Analyze after its first pass: compiler/syntax/analyze.go,
   # types.go, patterns.go, library.go, builtins.go, lambda.go of the pinned
@@ -51,9 +52,12 @@ defmodule AlchemTyping do
     default: AlchemJson.J
   end
 
+  # tag is the atom that starts a variant of a type declared with @type,
+  # where it differs from the name.
   struct Variant do
     name: string
     fields: list[Field]
+    tag: string = ""
   end
 
   struct Decl do
@@ -64,6 +68,8 @@ defmodule AlchemTyping do
     fields: list[Field]
     variants: list[Variant]
     exception: boolean
+    tagged: boolean = false
+    attribute: string = ""
   end
 
   struct Tables do
@@ -324,6 +330,10 @@ defmodule AlchemTyping do
     needs(of: string, variable: string)
     reads(of: string, variable: string)
     taken(caller: string, callee: string, source: string, names: list[string], types: list[string], at: AlchemJson.J)
+    # An atom or a tuple that starts with one, at line and column of the
+    # file source, made the variant the constructor names, as the compiler
+    # is given it (Tagged.rewritten); fields is how many follow the tag.
+    tagged(source: string, line: integer, column: integer, constructor: string, fields: integer)
   end
 
   def note(c: Ctx, n: Note): boolean do
@@ -525,8 +535,47 @@ defmodule AlchemTyping do
 
   def decl_of(j: AlchemJson.J): Decl do
     fields = Enum.map(its(j, "Fields"), fn f -> %Field{name: tx(f, "Name"), type: tx(f, "Type"), line: num(f, "Line"), column: num(f, "Column"), default: g(f, "Default")} end)
-    variants = Enum.map(its(j, "Variants"), fn v -> %Variant{name: tx(v, "Name"), fields: Enum.map(its(v, "Fields"), fn f -> %Field{name: tx(f, "Name"), type: tx(f, "Type"), line: num(f, "Line"), column: num(f, "Column"), default: g(f, "Default")} end)} end)
-    %Decl{kind: tx(j, "Kind"), name: tx(j, "Name"), local: tx(j, "Local"), params: texts(j, "Params"), fields: fields, variants: variants, exception: truth(j, "Exception")}
+    variants = Enum.map(its(j, "Variants"), fn v -> %Variant{name: tx(v, "Name"), fields: Enum.map(its(v, "Fields"), fn f -> %Field{name: tx(f, "Name"), type: tx(f, "Type"), line: num(f, "Line"), column: num(f, "Column"), default: g(f, "Default")} end), tag: tx(v, "Tag")} end)
+    %Decl{kind: tx(j, "Kind"), name: tx(j, "Name"), local: tx(j, "Local"), params: texts(j, "Params"), fields: fields, variants: variants, exception: truth(j, "Exception"), tagged: truth(j, "Tagged"), attribute: tx(j, "Attribute")}
+  end
+
+  # tagged: the variant an atom, or a tuple starting with an atom, stands
+  # for where a value of the sum type want is expected: :read, or {:add, 5}
+  # for add(5). The tag is the variant's name, and the rest of the tuple its
+  # fields; a type declared with @type may give a tag several sizes.
+  def tagged(c: Ctx, tag: string, arity: integer, want: string): option[tuple[Decl, integer]] do
+    {head, _} = split(want)
+    case Map.get(c.types, head) do
+      some(d) ->
+        if d.kind != "sum" do none else
+          case Enum.find_index(d.variants, fn v -> (if v.tag == "" do v.name else v.tag end) == tag and length(v.fields) == arity end) do
+            some(index) -> some({d, index})
+            none -> none
+          end
+        end
+      none -> none
+    end
+  end
+  # An atom, or a tuple that starts with one, taken apart into the atom and
+  # the rest; for an expression and for a pattern alike.
+  def atom_tagged(j: AlchemJson.J, children: string): option[tuple[string, list[AlchemJson.J]]] do
+    kind = tx(j, "Kind")
+    if kind == "literal" and tx(g(j, "Value"), "Kind") == "atom" do
+      nothing: list[AlchemJson.J] = []
+      some({tx(g(j, "Value"), "Text"), nothing})
+    else
+      parts = its(j, children)
+      if kind != "tuple" or parts == [] do none else
+        first = hd(parts)
+        if tx(first, "Kind") == "literal" and tx(g(first, "Value"), "Kind") == "atom" do some({tx(g(first, "Value"), "Text"), tl(parts)}) else none end
+      end
+    end
+  end
+  # The name a variant is known by among the constructors.
+  def variant_key(c: Ctx, d: Decl, index: integer): string do
+    name = Enum.at(d.variants, index, %Variant{name: "", fields: []}).name
+    key = d.name <> "." <> name
+    if Map.get(c.variants, key) == some({d.name, index}) do key else constructor_name(d, name) end
   end
 
   def constructor_name(d: Decl, variant: string): string do
@@ -668,7 +717,14 @@ defmodule AlchemTyping do
   # sum type that has none of that name.
   def constructor(c: Ctx, name: string): tuple[option[tuple[Decl, integer]], string] do
     case Map.get(c.variants, name) do
-      some({decl, index}) -> {some({Map.get(c.types, decl, hd(c.t.builtin)), index}), ""}
+      some({decl, index}) ->
+        d = Map.get(c.types, decl, hd(c.t.builtin))
+        if not d.tagged do {some({d, index}), ""} else
+          # A tagged union's variants are its atoms and tuples.
+          v = Enum.at(d.variants, index, %Variant{name: "", fields: []})
+          written = if v.fields == [] do ":" <> v.tag else "{:" <> v.tag <> String.duplicate(", _", length(v.fields)) <> "}" end
+          {none, "a variant of " <> d.local <> ", declared with @" <> d.attribute <> ", is written " <> written}
+        end
       none ->
         cut = String.split(name, ".")
         if length(cut) < 2 do {none, ""} else
@@ -681,8 +737,58 @@ defmodule AlchemTyping do
     end
   end
 
+  # A variant pattern, once it is known which variant of d it names.
+  def variant_pattern(c: Ctx, j: AlchemJson.J, p: Pat, d: Decl, index: integer, typ: string, scope: map[string, string], outer: map[string, string]): result[tuple[Pat, map[string, string]], tuple[string, string]] do
+    matching = case field_types(c, typ, 0) do
+      some({fd, _}) -> fd.name == d.name
+      none -> false
+    end
+    if not matching do error(at(j, "pattern " <> display(d, index) <> " does not match " <> typ)) else
+      types = case field_types(c, typ, index) do
+        some({_, ts}) -> ts
+        none -> none_strings()
+      end
+      children = its(j, "Children")
+      if length(types) != length(children) do error(at(j, display(d, index) <> " requires " <> plural(length(types), "argument"))) else
+        nothing: list[Pat] = []
+        start: result[tuple[list[Pat], map[string, string]], tuple[string, string]] = ok({nothing, scope})
+        done = Enum.reduce(Enum.zip(children, types), start, fn {child, t}, sofar ->
+          case sofar do
+            error(e) -> error(e)
+            ok({kids, now}) ->
+              case pattern(c, child, t, now, outer) do
+                error(e) -> error(e)
+                ok({kid, next}) -> ok({kids ++ [kid], next})
+              end
+          end
+        end)
+        case done do
+          error(e) -> error(e)
+          ok({kids, now}) -> ok({%Pat{p | kind: "variant", index: index, children: kids}, now})
+        end
+      end
+    end
+  end
+
   # checkPatternIn: the pattern as checked, with the bindings it adds.
   def pattern(c: Ctx, j: AlchemJson.J, typ: string, scope: map[string, string], outer: map[string, string]): result[tuple[Pat, map[string, string]], tuple[string, string]] do
+    # Against a sum type, :read and {:add, n} match its variants.
+    found = case atom_tagged(j, "Children") do
+      some({tag, rest}) ->
+        case tagged(c, tag, length(rest), typ) do
+          some({d, index}) ->
+            note_tagged(c, j, d, index, length(rest))
+            some({d, index, AlchemJson.put_all(j, [{"Kind", AlchemJson.str("variant")}, {"Name", AlchemJson.str(variant_key(c, d, index))}, {"Children", AlchemJson.J.list(rest)}])})
+          none -> none
+        end
+      none -> none
+    end
+    case found do
+      some({d, index, variant}) -> variant_pattern(c, variant, raw(variant), d, index, typ, scope, outer)
+      none -> pattern_of(c, j, typ, scope, outer)
+    end
+  end
+  def pattern_of(c: Ctx, j: AlchemJson.J, typ: string, scope: map[string, string], outer: map[string, string]): result[tuple[Pat, map[string, string]], tuple[string, string]] do
     p = raw(j)
     {head, _} = split(typ)
     kind = if p.kind == "name" and p.name == "none" and head == "option" do "variant" else p.kind end
@@ -730,37 +836,7 @@ defmodule AlchemTyping do
         case ref do
           none -> if message != "" do error(at(j, message)) else error(at(j, "unknown constructor " <> p.name)) end
           some({d, index}) ->
-            if message != "" do error(at(j, message)) else
-            matching = case field_types(c, typ, 0) do
-              some({fd, _}) -> fd.name == d.name
-              none -> false
-            end
-            if not matching do error(at(j, "pattern " <> display(d, index) <> " does not match " <> typ)) else
-              types = case field_types(c, typ, index) do
-                some({_, ts}) -> ts
-                none -> none_strings()
-              end
-              children = its(j, "Children")
-              if length(types) != length(children) do error(at(j, display(d, index) <> " requires " <> plural(length(types), "argument"))) else
-                nothing: list[Pat] = []
-                start: result[tuple[list[Pat], map[string, string]], tuple[string, string]] = ok({nothing, scope})
-                done = Enum.reduce(Enum.zip(children, types), start, fn {child, t}, sofar ->
-                  case sofar do
-                    error(e) -> error(e)
-                    ok({kids, now}) ->
-                      case pattern(c, child, t, now, outer) do
-                        error(e) -> error(e)
-                        ok({kid, next}) -> ok({kids ++ [kid], next})
-                      end
-                  end
-                end)
-                case done do
-                  error(e) -> error(e)
-                  ok({kids, now}) -> ok({%Pat{p | kind: "variant", index: index, children: kids}, now})
-                end
-              end
-            end
-            end
+            if message != "" do error(at(j, message)) else variant_pattern(c, j, p, d, index, typ, scope, outer) end
         end
       "wildcard" -> ok({p, scope})
       "pin" ->
@@ -1043,8 +1119,18 @@ defmodule AlchemTyping do
       error(stop) -> error(carry(stop, f.thrown))
       ok({t, next}) ->
         if t == "void" and not st do fail(e, tx(e, "Name") <> " returns no value") else
-          if want != "" and t != want and not fills_hint?(t, want) do fail(e, "expected " <> want <> ", found " <> t) else ok({t, next}) end
+          if want != "" and t != want and not fills_hint?(t, want) do fail(e, "expected " <> want <> ", found " <> t <> tagged_hint(c, want, t)) else ok({t, next}) end
         end
+    end
+  end
+
+  # :tag and {:tag, ...} become a union declared with @type only where it
+  # is expected: the hint says to give the binding its type.
+  def tagged_hint(c: Ctx, want: string, t: string): string do
+    {head, _} = split(want)
+    case Map.get(c.types, head) do
+      some(d) -> if d.tagged and (t == "atom" or String.starts_with?(t, "tuple[atom")) do "; an atom or tuple is a " <> want <> " where one is expected, so give its binding that type: name: " <> d.local <> " = ..." else "" end
+      none -> ""
     end
   end
 
@@ -1063,6 +1149,24 @@ defmodule AlchemTyping do
   end
 
   def kind_of(c: Ctx, e: AlchemJson.J, scope: map[string, string], want: string, st: boolean, f: Flow): result[tuple[string, Flow], tuple[string, string]] do
+    # Where a sum type is expected, :read and {:add, 5} are its variants,
+    # as Elixir writes them.
+    found = case atom_tagged(e, "Args") do
+      some({tag, rest}) ->
+        case tagged(c, tag, length(rest), want) do
+          some({d, index}) -> some({d, index, AlchemJson.put(e, "Args", AlchemJson.J.list(rest))})
+          none -> none
+        end
+      none -> none
+    end
+    case found do
+      some({d, index, variant}) ->
+        note_tagged(c, e, d, index, length(its(variant, "Args")))
+        construct(c, variant, d, index, scope, want, st, f)
+      none -> kind_of_written(c, e, scope, want, st, f)
+    end
+  end
+  def kind_of_written(c: Ctx, e: AlchemJson.J, scope: map[string, string], want: string, st: boolean, f: Flow): result[tuple[string, Flow], tuple[string, string]] do
     case tx(e, "Kind") do
       "literal" -> typed(tx(g(e, "Value"), "Kind"), f)
       "name" -> name(c, e, scope, want, st, f)
@@ -3922,10 +4026,45 @@ defmodule AlchemTyping do
   # functions, or none when it finds none or the walk stops at what is not
   # followed here.
   def problem(program: AlchemJson.J): option[string] do
-    case outcome(program) do
+    case elem(outcome_noted(program), 0) do
       {"found", message} -> some(message)
       _ -> none
     end
+  end
+
+  # The problem, as problem, and where an atom or tagged tuple was made a
+  # variant: what the compiler is to be given in their place.
+  def problem_tagged(program: AlchemJson.J): tuple[option[string], list[Note]] do
+    {said, notes} = outcome_noted(program)
+    case said do
+      {"found", message} -> {some(message), notes}
+      _ -> {none, notes}
+    end
+  end
+
+  # The constructor a variant of d is written as in the module of the
+  # function being walked: a tagged type by the name the compiler is given
+  # it (AlchemTagged.renamed), and the module left out within its own.
+  def written_constructor(c: Ctx, d: Decl, index: integer): string do
+    chosen = Enum.at(d.variants, index, %Variant{name: "", fields: []})
+    variant = if d.tagged do AlchemTagged.variant_name(chosen.tag, length(chosen.fields)) else chosen.name end
+    module = case Map.get(c.functions, c.current) do
+      some(fun) -> tx(fun, "Module")
+      none -> ""
+    end
+    named = if d.tagged do
+      parts = String.split(d.name, ".")
+      Enum.join(Enum.drop(parts, -1), ".") <> "." <> AlchemTagged.renamed(List.last(parts, ""))
+    else d.name end
+    whole = constructor_name(%Decl{d | name: named}, variant)
+    if module != "" and String.starts_with?(whole, module <> ".") and String.contains?(binary_part(whole, byte_size(module) + 1, byte_size(whole) - byte_size(module) - 1), ".") do binary_part(whole, byte_size(module) + 1, byte_size(whole) - byte_size(module) - 1) else whole end
+  end
+  def note_tagged(c: Ctx, j: AlchemJson.J, d: Decl, index: integer, fields: integer): boolean do
+    source = case Map.get(c.functions, c.current) do
+      some(fun) -> tx(fun, "Source")
+      none -> ""
+    end
+    note(c, Note.tagged(source, num(j, "Line"), num(j, "Column"), written_constructor(c, d, index), fields))
   end
 
   # The first type whose name is a library module's (ReservedModule), as
@@ -3947,7 +4086,21 @@ defmodule AlchemTyping do
   end
 
   # What the walk ends in: {"found", message}, {"skip", why} or {"clean", ""}.
-  def outcome(program: AlchemJson.J): tuple[string, string] do
+  def outcome_noted(program: AlchemJson.J): tuple[tuple[string, string], list[Note]] do
+    nothing: list[Note] = []
+    holder = Agent.start(fn -> nothing end)
+    said = outcome(program, holder)
+    notes = Enum.filter(Agent.get(holder, fn held -> held end), fn n ->
+      case n do
+        Note.tagged(_, _, _, _, _) -> true
+        _ -> false
+      end
+    end)
+    Agent.stop(holder)
+    {said, notes}
+  end
+
+  def outcome(program: AlchemJson.J, holder: agent[list[Note]]): tuple[string, string] do
     functions = its(program, "Functions")
     named = reserved_type(program)
     if elem(named, 0) == "found" do named else if not null?(program, "Replaced") or Enum.any?(functions, fn fun -> tx(fun, "Extern") != "" end) do {"skip", "replaced modules, or an extern (AlchemCheck.extern_problem)"} else
@@ -3976,6 +4129,14 @@ defmodule AlchemTyping do
                       ok(_) -> function(walking, fun)
                     end
                   end)
+                  # What was made a variant, kept for the one that asked.
+                  kept = Enum.filter(Agent.get(notes, fn held -> held end), fn n ->
+                    case n do
+                      Note.tagged(_, _, _, _, _) -> true
+                      _ -> false
+                    end
+                  end)
+                  Agent.update(holder, fn _ -> kept end)
                   case walked do
                     error(stop) -> stop
                     ok(_) ->

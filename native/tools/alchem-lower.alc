@@ -27,8 +27,38 @@ defmodule AlchemLower do
     constants = constants_problem(tree)
     if constants != "" do constants else
       {renamed, arities} = separate_arities(tree)
-      if arities != "" do arities else merge_problem(renamed) end
+      if arities != "" do arities else
+        merged = merge_problem(renamed, tagged_locals(tree))
+        if merged != "" do merged else alias_problem(tree) end
+      end
     end
+  end
+
+  # expandAliases: an @type name :: type that stands for itself through
+  # others, where a type the module writes first meets it.
+  def alias_problem(tree: AlchemJson.J): string do
+    aliases = aliases_of(tree)
+    if aliases == [] do "" else
+      written = Enum.flat_map(its(tree, "Types"), fn d -> Enum.map(its(d, "Fields"), fn f -> tx(f, "Type") end) ++ Enum.flat_map(its(d, "Variants"), fn v -> Enum.map(its(v, "Fields"), fn f -> tx(f, "Type") end) end) end) ++
+        Enum.flat_map(its(tree, "Functions"), fn f -> Enum.map(its(f, "Params"), fn p -> tx(p, "Type") end) ++ [tx(f, "Type")] end)
+      Enum.reduce(written, "", fn t, found -> if found != "" do found else alias_loop(aliases, t, 0) end end)
+    end
+  end
+  def alias_loop(aliases: list[tuple[string, AlchemJson.J]], t: string, depth: integer): string do
+    if t == "" do "" else
+      {head, args} = AlchemTypeNames.split_type(t)
+      case Enum.find(aliases, fn {name, _} -> name == head end) do
+        some({_, d}) ->
+          if args != [] do "" else
+            if depth > length(aliases) do at(d, "@" <> tx(d, "Attribute") <> " " <> tx(d, "Local") <> " stands for itself") else alias_loop(aliases, tx(d, "Alias"), depth + 1) end
+          end
+        none -> Enum.reduce(args, "", fn a, found -> if found != "" do found else alias_loop(aliases, a, depth) end end)
+      end
+    end
+  end
+  # The module's @type name :: type declarations, by name.
+  def aliases_of(tree: AlchemJson.J): list[tuple[string, AlchemJson.J]] do
+    Enum.map(Enum.filter(its(tree, "Types"), fn d -> tx(d, "Kind") == "alias" end), fn d -> {tx(d, "Local"), d} end)
   end
 
   # --- the expressions walkExpr visits, in its order -------------------------------------
@@ -261,21 +291,48 @@ defmodule AlchemLower do
     end
   end
 
-  def merge_problem(functions: list[AlchemJson.J]): string do
+  def merge_problem(functions: list[AlchemJson.J], tagged: list[string]): string do
     nothing: map[string, boolean] = %{}
-    merge_from(functions, nothing)
+    merge_from(functions, nothing, tagged)
+  end
+  # The names of the unions a module declares with @type.
+  def tagged_locals(tree: AlchemJson.J): list[string] do
+    Enum.map(Enum.filter(its(tree, "Types"), fn d -> truth(d, "Tagged") end), fn d -> tx(d, "Local") end)
+  end
+  # atomsTagged: a parameter written as an atom takes the type another
+  # clause declares for it when that is a union declared with @type.
+  def atoms_tagged(group: list[AlchemJson.J], tagged: list[string]): list[AlchemJson.J] do
+    count = length(its(hd(group), "Params"))
+    if tagged == [] or length(group) < 2 or count == 0 do group else
+      unions = Enum.map(Enum.to_list(0..(count - 1)), fn k ->
+        case Enum.find(group, fn clause -> tx(Enum.at(its(clause, "Params"), k, AlchemJson.J.null), "Type") in tagged end) do
+          some(clause) -> tx(Enum.at(its(clause, "Params"), k, AlchemJson.J.null), "Type")
+          none -> ""
+        end
+      end)
+      if Enum.all?(unions, fn u -> u == "" end) do group else
+        Enum.map(group, fn clause ->
+          params = Enum.map(Enum.with_index(its(clause, "Params")), fn {param, k} ->
+            union = Enum.at(unions, k, "")
+            pattern = g(param, "Pattern")
+            if union != "" and tx(param, "Type") == "" and not AlchemJson.null?(pattern) and tx(pattern, "Kind") == "literal" and tx(g(pattern, "Value"), "Kind") == "atom" do AlchemJson.put(param, "Type", AlchemJson.J.text(union)) else param end
+          end)
+          AlchemJson.put(clause, "Params", AlchemJson.J.list(params))
+        end)
+      end
+    end
   end
   # seen: the names of the functions before these, a map (a list was read
   # and copied for every function).
-  def merge_from(functions: list[AlchemJson.J], seen: map[string, boolean]): string do
+  def merge_from(functions: list[AlchemJson.J], seen: map[string, boolean], tagged: list[string]): string do
     case functions do
       [] -> ""
       [first | rest] ->
         count = group_end(functions, first, rest, 0)
-        group = [first | Enum.take(rest, count)]
+        group = atoms_tagged([first | Enum.take(rest, count)], tagged)
         left = Enum.drop(rest, count)
         name = tx(first, "Name")
-        if tx(first, "Test") != "" or truth(first, "Setup") do merge_from(left, seen) else
+        if tx(first, "Test") != "" or truth(first, "Setup") do merge_from(left, seen, tagged) else
           if Map.get(seen, name, false) and tx(first, "Extern") == "" and its(first, "Params") != [] do at(first, "clauses of " <> name <> " must be adjacent") else
             earlier: list[string] = []
             found = Enum.reduce(forms(group), {"", earlier}, fn form, {wrong, before} ->
@@ -291,7 +348,7 @@ defmodule AlchemLower do
                 end
               end
             end)
-            if elem(found, 0) != "" do elem(found, 0) else merge_from(left, Map.put(seen, name, true)) end
+            if elem(found, 0) != "" do elem(found, 0) else merge_from(left, Map.put(seen, name, true), tagged) end
           end
         end
     end
@@ -563,22 +620,22 @@ defmodule AlchemLower do
 
   def merge_clauses(tree: AlchemJson.J): AlchemJson.J do
     # A module of no functions has none, nil as Go writes it.
-    AlchemJson.put(tree, "Functions", slice_of(merged_list(its(tree, "Functions"))))
+    AlchemJson.put(tree, "Functions", slice_of(merged_list(its(tree, "Functions"), tagged_locals(tree))))
   end
-  def merged_list(functions: list[AlchemJson.J]): list[AlchemJson.J] do
+  def merged_list(functions: list[AlchemJson.J], tagged: list[string]): list[AlchemJson.J] do
     nothing: list[AlchemJson.J] = []
-    merged_onto(functions, nothing)
+    merged_onto(functions, nothing, tagged)
   end
   # done: the functions made so far, the last one first. The call is the
   # function's whole value, so a module of any number of functions is a
   # loop (each function was a call inside the one before it, and its list
   # joined to the rest).
-  def merged_onto(functions: list[AlchemJson.J], done: list[AlchemJson.J]): list[AlchemJson.J] do
+  def merged_onto(functions: list[AlchemJson.J], done: list[AlchemJson.J], tagged: list[string]): list[AlchemJson.J] do
     case functions do
       [] -> Enum.reverse(done)
       [first | rest] ->
         count = group_end(functions, first, rest, 0)
-        group = [first | Enum.take(rest, count)]
+        group = atoms_tagged([first | Enum.take(rest, count)], tagged)
         left = Enum.drop(rest, count)
         made = if tx(first, "Test") != "" or AlchemJson.truth_of(g(first, "Setup")) do [first] else
           Enum.map(Enum.with_index(forms(group)), fn {form, k} ->
@@ -589,7 +646,7 @@ defmodule AlchemLower do
           end)
         end
         # Each put before the rest: ++ would copy the rest as well.
-        merged_onto(left, Enum.reduce(made, done, fn one, sofar -> [one | sofar] end))
+        merged_onto(left, Enum.reduce(made, done, fn one, sofar -> [one | sofar] end), tagged)
     end
   end
 
@@ -806,6 +863,7 @@ defmodule AlchemLower do
     module: string
     local: list[string]
     retiring: boolean
+    aliases: list[tuple[string, string]]
   end
 
   def q_name(n: Names, name: string): string do
@@ -816,11 +874,18 @@ defmodule AlchemLower do
     first = hd(String.split(name, "."))
     if n.retiring and first == n.module do name else n.module <> "." <> name end
   end
-  def q_type(n: Names, t: string): string do
+  # A name an @type stands for is replaced by its type first (expandAliases).
+  def q_type(n: Names, t: string): string do q_type_at(n, t, 0) end
+  def q_type_at(n: Names, t: string, depth: integer): string do
     if t == "" do t else
       {head, args} = AlchemTypeNames.split_type(t)
-      named = if head in n.local do q_qualified(n, head) else head end
-      if args == [] and named != "tuple" do named else named <> "[" <> Enum.join(Enum.map(args, fn a -> q_type(n, a) end), ",") <> "]" end
+      standing = if args == [] and depth <= length(n.aliases) do Enum.find(n.aliases, fn {name, _} -> name == head end) else none end
+      case standing do
+        some({_, target}) -> q_type_at(n, target, depth + 1)
+        none ->
+          named = if head in n.local do q_qualified(n, head) else head end
+          if args == [] and named != "tuple" do named else named <> "[" <> Enum.join(Enum.map(args, fn a -> q_type_at(n, a, depth) end), ",") <> "]" end
+      end
     end
   end
   def q_params(n: Names, list: AlchemJson.J): AlchemJson.J do
@@ -872,8 +937,10 @@ defmodule AlchemLower do
 
   def qualify(tree: AlchemJson.J): AlchemJson.J do
     module = tx(tree, "Module")
-    n = %Names{module: module, local: Enum.map(its(tree, "Types"), fn d -> tx(d, "Local") end), retiring: module in ["DiskStore", "WebSocket", "Version", "OptionParser"]}
-    types = q_map(g(tree, "Types"), fn d ->
+    kept = Enum.filter(its(tree, "Types"), fn d -> tx(d, "Kind") != "alias" end)
+    aliases = Enum.map(aliases_of(tree), fn {name, d} -> {name, tx(d, "Alias")} end)
+    n = %Names{module: module, local: Enum.map(kept, fn d -> tx(d, "Local") end), retiring: module in ["DiskStore", "WebSocket", "Version", "OptionParser"], aliases: aliases}
+    types = q_map(if aliases == [] do g(tree, "Types") else (if kept == [] do AlchemJson.J.null else AlchemJson.J.list(kept) end) end, fn d ->
       AlchemJson.put_all(d, [{"Name", AlchemJson.J.text(q_qualified(n, tx(d, "Local")))}, {"Fields", q_params(n, g(d, "Fields"))},
         {"Variants", q_map(g(d, "Variants"), fn v -> AlchemJson.put(v, "Fields", q_params(n, g(v, "Fields"))) end)}])
     end)
