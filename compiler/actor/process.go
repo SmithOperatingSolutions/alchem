@@ -150,6 +150,11 @@ type coldState struct {
 	// continued holds the requests a handler asked to handle next, with
 	// Server.continue, ahead of any waiting in the mailbox.
 	continued []any
+	// answering is where the reply to the request being handled goes, nil
+	// when nobody waits for one, and deferred says the handler left the
+	// reply to whoever holds the caller (ServerFrom), not to its result.
+	answering any
+	deferred  bool
 	// remoteLinks are the links to processes of other programs, by their
 	// handles, so that Unlink can end one.
 	remoteLinks any

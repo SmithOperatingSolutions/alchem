@@ -199,7 +199,8 @@ func ValidType(t string) bool {
 	case "pid", "supervisor":
 		return len(args) == 1 && Sendable(args[0])
 	case "server":
-		return len(args) == 2 && Sendable(args[0]) && Sendable(args[1])
+		// A bare server is, in a module that uses GenServer, its server.
+		return len(args) == 0 || len(args) == 2 && Sendable(args[0]) && Sendable(args[1])
 	case "map":
 		return len(args) == 2 && KeyType(args[0])
 	case "fn":

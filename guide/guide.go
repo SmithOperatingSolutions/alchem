@@ -65,11 +65,11 @@ var differences = []string{
 	"Library functions return `option` or `result` where Elixir returns `nil` or `{:ok, _}` tuples: `Map.get(map, key)` is an option, `Integer.parse(text)` a result.",
 	"Bindings are immutable and cannot be rebound: `x = 1` then `x = 2` is an error; choose a new name.",
 	"One module per file; other files are brought in with `import \"file.alc\"`, not `alias`, `use` or `require`.",
-	"No behaviours, charlists, binaries pattern matching or `receive do` blocks. Protocols are resolved when the program is compiled (`alchem syntax protocols`), and macros are templates that substitute their arguments (`alchem syntax macros`): no code runs inside the compiler.",
+	"No behaviours but GenServer's, no charlists, binaries pattern matching or `receive do` blocks. Protocols are resolved when the program is compiled (`alchem syntax protocols`), and macros are templates that substitute their arguments (`alchem syntax macros`): no code runs inside the compiler.",
 	"Integers are 64-bit and overflow is an error; `1 + 1.5` is a type error; integer `/` truncates.",
 	"Failures carry a string message: `raise(\"message\")`, rescued by matching the text. There are no exception structs.",
 	"Map keys are integers, strings, booleans or atoms, and a map's keys share one type, as do its values. Use structs for records.",
-	"Processes have typed mailboxes (`pid[T]`); `Server`, `Task` and `Agent` cover what GenServer, Task and Agent do.",
+	"Processes have typed mailboxes (`pid[T]`). A module that says `use GenServer` defines Elixir's callbacks with typed parameters and returns Elixir's tuples, `{:reply, reply, state}` and the rest (`alchem syntax genserver`); `Task` and `Agent` cover what Elixir's do, and `Server` is a lighter typed request/reply process.",
 	"Nodes connect with `Node.start` and `Node.connect`, and messages between them are copied (`alchem syntax nodes`); a process is reached by a registered name, not by an Erlang-style pid from another system.",
 	"Hex packages do not work, and Go packages are not called: a program uses the library and packages written in Alchem.",
 }

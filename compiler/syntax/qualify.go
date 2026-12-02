@@ -52,6 +52,13 @@ func Qualify(m *ast.Program) {
 	for i := range m.Types {
 		m.Types[i].Name = qualified(m.Types[i].Local)
 	}
+	if len(m.Aliases) > 0 {
+		aliases := map[string]string{}
+		for local, target := range m.Aliases {
+			aliases[qualified(local)] = typ(target)
+		}
+		m.Aliases = aliases
+	}
 }
 
 // rewrite replaces every type a module writes by typ of it, and every
@@ -180,5 +187,46 @@ func expandAliases(m *ast.Program) error {
 	}
 	m.Types = kept
 	rewrite(m, func(t string) string { return typ(t, 0) }, func(n string) string { return n })
+	// What other modules may write as Module.name, once qualified.
+	for local, alias := range aliases {
+		if alias.Attribute == "typep" {
+			continue
+		}
+		if m.Aliases == nil {
+			m.Aliases = map[string]string{}
+		}
+		m.Aliases[local] = typ(alias.Alias, 1)
+	}
 	return problem
+}
+
+// ExpandModuleAliases replaces Module.name, where another module declares
+// name with @type name :: type, by the type it stands for.
+func ExpandModuleAliases(modules []*ast.Program) {
+	aliases := map[string]string{}
+	for _, m := range modules {
+		for name, target := range m.Aliases {
+			aliases[name] = target
+		}
+	}
+	if len(aliases) == 0 {
+		return
+	}
+	var typ func(string, int) string
+	typ = func(t string, depth int) string {
+		head, args := ast.Split(t)
+		if target, ok := aliases[head]; ok && len(args) == 0 && depth <= len(aliases) {
+			return typ(target, depth+1)
+		}
+		if len(args) == 0 {
+			return t
+		}
+		for i := range args {
+			args[i] = typ(args[i], depth)
+		}
+		return ast.Join(head, args)
+	}
+	for _, m := range modules {
+		rewrite(m, func(t string) string { return typ(t, 0) }, func(n string) string { return n })
+	}
 }

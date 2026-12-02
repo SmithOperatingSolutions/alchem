@@ -342,6 +342,24 @@ func typeDefinition(decl ast.TypeDecl) string {
 	if len(decl.Params) > 0 {
 		name += "[" + strings.Join(decl.Params, ", ") + "]"
 	}
+	switch {
+	case decl.Kind == "alias":
+		return "@" + decl.Attribute + " " + name + " :: " + decl.Alias
+	case decl.Tagged:
+		var shapes []string
+		for _, variant := range decl.Variants {
+			parts := []string{":" + variant.Tag}
+			for _, field := range variant.Fields {
+				parts = append(parts, field.Type)
+			}
+			if len(parts) == 1 {
+				shapes = append(shapes, parts[0])
+			} else {
+				shapes = append(shapes, "{"+strings.Join(parts, ", ")+"}")
+			}
+		}
+		return "@" + decl.Attribute + " " + name + " :: " + strings.Join(shapes, " | ")
+	}
 	switch decl.Kind {
 	case "struct":
 		return "struct " + name + " { " + parameters(decl.Fields) + " }"

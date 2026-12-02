@@ -66,11 +66,11 @@ Save it as `hello.alc`, then `alchem build hello.alc && ./hello`.
 - Library functions return `option` or `result` where Elixir returns `nil` or `{:ok, _}` tuples: `Map.get(map, key)` is an option, `Integer.parse(text)` a result.
 - Bindings are immutable and cannot be rebound: `x = 1` then `x = 2` is an error; choose a new name.
 - One module per file; other files are brought in with `import "file.alc"`, not `alias`, `use` or `require`.
-- No behaviours, charlists, binaries pattern matching or `receive do` blocks. Protocols are resolved when the program is compiled (`alchem syntax protocols`), and macros are templates that substitute their arguments (`alchem syntax macros`): no code runs inside the compiler.
+- No behaviours but GenServer's, no charlists, binaries pattern matching or `receive do` blocks. Protocols are resolved when the program is compiled (`alchem syntax protocols`), and macros are templates that substitute their arguments (`alchem syntax macros`): no code runs inside the compiler.
 - Integers are 64-bit and overflow is an error; `1 + 1.5` is a type error; integer `/` truncates.
 - Failures carry a string message: `raise("message")`, rescued by matching the text. There are no exception structs.
 - Map keys are integers, strings, booleans or atoms, and a map's keys share one type, as do its values. Use structs for records.
-- Processes have typed mailboxes (`pid[T]`); `Server`, `Task` and `Agent` cover what GenServer, Task and Agent do.
+- Processes have typed mailboxes (`pid[T]`). A module that says `use GenServer` defines Elixir's callbacks with typed parameters and returns Elixir's tuples, `{:reply, reply, state}` and the rest (`alchem syntax genserver`); `Task` and `Agent` cover what Elixir's do, and `Server` is a lighter typed request/reply process.
 - Nodes connect with `Node.start` and `Node.connect`, and messages between them are copied (`alchem syntax nodes`); a process is reached by a registered name, not by an Erlang-style pid from another system.
 - Hex packages do not work, and Go packages are not called: a program uses the library and packages written in Alchem.
 
@@ -84,7 +84,7 @@ By group; `alchem syntax --group <group>` describes a group's topics and `alchem
 - **Data** (`data`): `lists`, `tuples`, `maps`, `structs`, `sum-types`, `tagged-unions`, `option-result`, `atoms`, `ranges`, `streams`, `sigils`
 - **Modules** (`modules`): `modules`, `packages`, `constants`, `protocols`, `macros`
 - **Text** (`text`): `templates`
-- **Concurrency** (`concurrency`): `nodes`, `processes`
+- **Concurrency** (`concurrency`): `nodes`, `processes`, `genserver`
 - **Testing** (`testing`): `tests`, `properties`, `doctests`
 
 ## Library modules
@@ -96,6 +96,6 @@ No import is needed. By group; `alchem doc --group <group>` describes a group's 
 - **Text** (`text`): `String`, `Regex`, `Integer`, `Float`, `Base`, `Binary`, `JSON`, `URI`, `Version`, `Markup`, `Crypto`
 - **Dates and times** (`dates-and-times`): `Date`, `Time`, `NaiveDateTime`, `DateTime`, `Calendar`, `Duration`
 - **Files and system** (`files-and-system`): `File`, `Path`, `IO`, `System`, `OptionParser`, `Logger`, `Port`, `DiskStore`
-- **Concurrency** (`concurrency`): `Process`, `Node`, `Supervisor`, `Server`, `Task`, `Task.Supervisor`, `Agent`, `Registry`, `DynamicSupervisor`
+- **Concurrency** (`concurrency`): `Process`, `Node`, `Supervisor`, `GenServer`, `Server`, `Task`, `Task.Supervisor`, `Agent`, `Registry`, `DynamicSupervisor`
 - **Testing** (`testing`): `Testing`, `Gen`
 - **Network** (`network`): `TCP`, `UDP`, `HTTP`, `WebSocket`

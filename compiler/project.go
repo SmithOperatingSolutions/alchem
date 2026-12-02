@@ -376,6 +376,7 @@ func loadProjectAs(ctx context.Context, entry string, library bool) (ast.Program
 		}
 		parsed = append(parsed, modules[path])
 	}
+	syntax.ExpandModuleAliases(parsed)
 	if err := syntax.ExpandMacros(parsed); err != nil {
 		if source, problem, located := syntax.MacroSource(err); located {
 			return ast.Program{}, syntaxDiagnostic(source, problem)

@@ -17,7 +17,7 @@ type variantRef struct {
 // BuiltinTypes are the sum types every program has: option and result. Their
 // constructors are written unqualified: none, some(x), ok(x), error(x).
 func BuiltinTypes() []ast.TypeDecl {
-	return append(CalendarTypes(), []ast.TypeDecl{
+	return append(append(CalendarTypes(), GenServerTypes()...), []ast.TypeDecl{
 		{Kind: "sum", Name: "option", Local: "option", Params: []string{"t"}, Variants: []ast.Variant{{Name: "none"}, {Name: "some", Fields: []ast.Parameter{{Name: "value", Type: "t"}}}}},
 		{Kind: "sum", Name: "result", Local: "result", Params: []string{"t", "e"}, Variants: []ast.Variant{{Name: "ok", Fields: []ast.Parameter{{Name: "value", Type: "t"}}}, {Name: "error", Fields: []ast.Parameter{{Name: "reason", Type: "e"}}}}},
 		// step tells Enum.reduce_while whether to continue with a new
@@ -194,6 +194,9 @@ func (c checker) wellFormed(t string, vars map[string]bool) string {
 	}
 	if _, _, named := ast.Named(t); named {
 		return fmt.Sprintf("unknown type %q", head)
+	}
+	if head == "server" && len(args) != 2 {
+		return "server takes the types of the requests and the replies, server[q, r]; written alone it is the server of a module that uses GenServer"
 	}
 	if head == "pid" || head == "supervisor" || head == "server" {
 		for _, arg := range args {
