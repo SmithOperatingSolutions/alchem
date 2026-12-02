@@ -2453,6 +2453,28 @@ func mapGetAndUpdate[K comparable, V, R any](ctx *actor.Context, m actor.Map[K, 
 	return pair[R, actor.Map[K, V]]{result.E0, actor.MapDelete(m, key)}
 }
 
+// pop! and get_and_update! are pop and get_and_update for a key that must be
+// there, failing as fetch! does.
+func mapPopBang[K comparable, V any](ctx *actor.Context, m actor.Map[K, V], key K, where string) pair[V, actor.Map[K, V]] {
+	value, ok := actor.MapGet(m, key)
+	if !ok {
+		failAt(ctx, where, "map key not found")
+	}
+	return pair[V, actor.Map[K, V]]{value, actor.MapDelete(m, key)}
+}
+
+func mapGetAndUpdateBang[K comparable, V, R any](ctx *actor.Context, m actor.Map[K, V], key K, f func(*actor.Context, V) pair[R, Toption[V]], where string) pair[R, actor.Map[K, V]] {
+	value, ok := actor.MapGet(m, key)
+	if !ok {
+		failAt(ctx, where, "map key not found")
+	}
+	result := f(ctx, value)
+	if next, kept := result.E1.(Toption_c1[V]); kept {
+		return pair[R, actor.Map[K, V]]{result.E0, actor.MapPut(m, key, next.F0)}
+	}
+	return pair[R, actor.Map[K, V]]{result.E0, actor.MapDelete(m, key)}
+}
+
 func mapPopLazy[K comparable, V any](ctx *actor.Context, m actor.Map[K, V], key K, f func(*actor.Context) V) pair[V, actor.Map[K, V]] {
 	if value, ok := actor.MapGet(m, key); ok {
 		return pair[V, actor.Map[K, V]]{value, actor.MapDelete(m, key)}
@@ -6763,7 +6785,15 @@ func calSeconds(ctx *actor.Context, t time.Time, seconds int64, where string) ti
 	return t.Add(time.Duration(seconds) * time.Second)
 }
 
-func calDateIso(d TDate) string    { return fmt.Sprintf("%04d-%02d-%02d", d.F0, d.F1, d.F2) }
+// calIsoYear writes a year in four digits at least, after its sign when
+// it is below zero, as Elixir writes it: -0001.
+func calIsoYear(year int64) string {
+	if year < 0 {
+		return fmt.Sprintf("-%04d", -year)
+	}
+	return fmt.Sprintf("%04d", year)
+}
+func calDateIso(d TDate) string { return fmt.Sprintf("%s-%02d-%02d", calIsoYear(d.F0), d.F1, d.F2) }
 func calDateString(d TDate) string { return calDateIso(d) }
 func calTimeIso(t TTime) string {
 	return fmt.Sprintf("%02d:%02d:%02d", t.F0, t.F1, t.F2) + calFraction(t.F3)
@@ -7169,6 +7199,121 @@ func calFromNaive(ctx *actor.Context, n TNaiveDateTime, where string) TDateTime 
 		failAt(ctx, where, "invalid date or time")
 	}
 	return TDateTime{n.F0, n.F1, n.F2, n.F3, n.F4, n.F5, n.F6, "Etc/UTC", 0}
+}
+
+// Gregorian days and seconds count from 0000-01-01 in the proleptic
+// Gregorian calendar, as Elixir's do.
+const calGregorianZero = -62167219200
+
+func calFloorDiv(a, b int64) int64 {
+	q := a / b
+	if a%b != 0 && (a < 0) != (b < 0) {
+		q--
+	}
+	return q
+}
+func calDateToGregorianDays(d TDate) int64 {
+	return calFloorDiv(calMoment(d.F0, d.F1, d.F2, 0, 0, 0, 0).Unix()-calGregorianZero, 86400)
+}
+func calDateFromGregorianDays(days int64) TDate {
+	return calDateOf(time.Unix(days*86400+calGregorianZero, 0).UTC())
+}
+
+// day_of_era and year_of_era count from 0001-01-01 forward (era 1), or
+// from 0000-12-31 back (era 0).
+func calDayOfEra(d TDate) pair[int64, int64] {
+	days := calDateToGregorianDays(d)
+	if d.F0 > 0 {
+		return pair[int64, int64]{days - 365, 1}
+	}
+	return pair[int64, int64]{366 - days, 0}
+}
+func calYearOfEra(d TDate) pair[int64, int64] {
+	if d.F0 > 0 {
+		return pair[int64, int64]{d.F0, 1}
+	}
+	return pair[int64, int64]{1 - d.F0, 0}
+}
+func calMonthsInYear(d TDate) int64 { return 12 }
+
+func calNaiveToGregorianSeconds(n TNaiveDateTime) pair[int64, int64] {
+	return pair[int64, int64]{calMoment(n.F0, n.F1, n.F2, n.F3, n.F4, n.F5, 0).Unix() - calGregorianZero, n.F6.E0}
+}
+func calNaiveFromGregorianSeconds(seconds int64) TNaiveDateTime {
+	return calNaiveFromGregorianSecondsAt(seconds, calUs(0, 0))
+}
+func calNaiveFromGregorianSecondsAt(seconds int64, microsecond pair[int64, int64]) TNaiveDateTime {
+	n := calNaiveOf(time.Unix(seconds+calGregorianZero, 0).UTC())
+	n.F6 = microsecond
+	return n
+}
+func calDateTimeToGregorianSeconds(d TDateTime) pair[int64, int64] {
+	return pair[int64, int64]{calFromDateTime(d).Unix() - calGregorianZero, d.F6.E0}
+}
+func calDateTimeFromGregorianSeconds(seconds int64) TDateTime {
+	return calDateTimeFromGregorianSecondsAt(seconds, calUs(0, 0))
+}
+func calDateTimeFromGregorianSecondsAt(seconds int64, microsecond pair[int64, int64]) TDateTime {
+	d := calDateTimeOf(time.Unix(seconds+calGregorianZero, 0))
+	d.F6 = microsecond
+	return d
+}
+
+// beginning_of_day and end_of_day keep the precision: the last moment of a
+// day is as many nines as it has digits.
+func calBeginningOfDay(n TNaiveDateTime) TNaiveDateTime {
+	return TNaiveDateTime{n.F0, n.F1, n.F2, 0, 0, 0, calUs(0, n.F6.E1)}
+}
+func calEndOfDay(n TNaiveDateTime) TNaiveDateTime {
+	value := int64(0)
+	if p := n.F6.E1; p > 0 {
+		scale := int64(1)
+		for i := int64(0); i < 6-min(p, 6); i++ {
+			scale *= 10
+		}
+		value = 999999 / scale * scale
+	}
+	return TNaiveDateTime{n.F0, n.F1, n.F2, 23, 59, 59, calUs(value, n.F6.E1)}
+}
+
+func calTimeToSecondsAfterMidnight(t TTime) pair[int64, int64] {
+	return pair[int64, int64]{t.F0*3600 + t.F1*60 + t.F2, t.F3.E0}
+}
+func calTimeFromSecondsAfterMidnight(seconds int64) TTime {
+	return calTimeFromSecondsAfterMidnightAt(seconds, calUs(0, 0))
+}
+func calTimeFromSecondsAfterMidnightAt(seconds int64, microsecond pair[int64, int64]) TTime {
+	s := (seconds%86400 + 86400) % 86400
+	return TTime{s / 3600, s / 60 % 60, s % 60, microsecond}
+}
+
+// The Erlang forms: {year, month, day}, {hour, minute, second} and the two
+// together, without the microseconds.
+func calDateToErl(d TDate) triple[int64, int64, int64] { return triple[int64, int64, int64]{d.F0, d.F1, d.F2} }
+func calDateFromErl(e triple[int64, int64, int64]) Tresult[TDate, string] {
+	return calDateNew(e.E0, e.E1, e.E2)
+}
+func calDateFromErlBang(ctx *actor.Context, e triple[int64, int64, int64], where string) TDate {
+	return calOk[TDate](ctx, calDateFromErl(e), where)
+}
+func calTimeToErl(t TTime) triple[int64, int64, int64] { return triple[int64, int64, int64]{t.F0, t.F1, t.F2} }
+func calTimeFromErl(e triple[int64, int64, int64]) Tresult[TTime, string] {
+	return calTimeNew(e.E0, e.E1, e.E2)
+}
+func calTimeFromErlAt(e triple[int64, int64, int64], microsecond pair[int64, int64]) Tresult[TTime, string] {
+	return calTimeNewAt(e.E0, e.E1, e.E2, microsecond)
+}
+func calTimeFromErlBang(ctx *actor.Context, e triple[int64, int64, int64], where string) TTime {
+	return calOk[TTime](ctx, calTimeFromErl(e), where)
+}
+func calNaiveToErl(n TNaiveDateTime) pair[triple[int64, int64, int64], triple[int64, int64, int64]] {
+	return pair[triple[int64, int64, int64], triple[int64, int64, int64]]{triple[int64, int64, int64]{n.F0, n.F1, n.F2}, triple[int64, int64, int64]{n.F3, n.F4, n.F5}}
+}
+func calNaiveFromErl(e pair[triple[int64, int64, int64], triple[int64, int64, int64]]) Tresult[TNaiveDateTime, string] {
+	return calNaiveNew(e.E0.E0, e.E0.E1, e.E0.E2, e.E1.E0, e.E1.E1, e.E1.E2)
+}
+func calNaiveFromErlBang(ctx *actor.Context, e pair[triple[int64, int64, int64], triple[int64, int64, int64]], where string) TNaiveDateTime {
+	return calOk[TNaiveDateTime](ctx, calNaiveFromErl(e), where)
 }
 
 func calFromUnix(seconds int64) Tresult[TDateTime, string] {
@@ -8573,6 +8718,33 @@ func calShiftZoneBang(ctx *actor.Context, d TDateTime, name string, where string
 
 func calNowIn(name string) Tresult[TDateTime, string] {
 	return calShiftZone(calDateTimeOf(time.Now()), name)
+}
+
+// DateTime.new: a date and a time of day, in UTC or as the wall clock of a
+// zone.
+func calDateTimeNew(d TDate, t TTime) Tresult[TDateTime, string] {
+	return calDateTimeNewIn(d, t, "Etc/UTC")
+}
+func calDateTimeNewIn(d TDate, t TTime, zone string) Tresult[TDateTime, string] {
+	switch n := calNaiveJoin(d, t).(type) {
+	case Tresult_c0[TNaiveDateTime, string]:
+		return calFromNaiveIn(n.F0, zone)
+	case Tresult_c1[TNaiveDateTime, string]:
+		return errOf[TDateTime](n.F0)
+	}
+	panic("unreachable")
+}
+func calDateTimeNewBang(ctx *actor.Context, d TDate, t TTime, where string) TDateTime {
+	return calOk[TDateTime](ctx, calDateTimeNew(d, t), where)
+}
+func calDateTimeNewInBang(ctx *actor.Context, d TDate, t TTime, zone string, where string) TDateTime {
+	return calOk[TDateTime](ctx, calDateTimeNewIn(d, t, zone), where)
+}
+func calNowInBang(ctx *actor.Context, zone string, where string) TDateTime {
+	return calOk[TDateTime](ctx, calNowIn(zone), where)
+}
+func calFromNaiveInBang(ctx *actor.Context, n TNaiveDateTime, zone string, where string) TDateTime {
+	return calOk[TDateTime](ctx, calFromNaiveIn(n, zone), where)
 }
 
 // calFromNaiveIn reads a date and time as the wall clock of a zone. A time

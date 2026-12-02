@@ -140,6 +140,60 @@ func init() {
 		"alx> List.to_float([49, 46, 53])", "1.5")
 	doc("List.keyfind!", "The first pair whose key is the one given; fails when there is none.",
 		"alx> List.keyfind!([{:a, 1}, {:b, 2}], :b)", "{:b, 2}")
+	doc("Date.to_gregorian_days", "The days since 0000-01-01 in the proleptic Gregorian calendar.",
+		"alx> Date.to_gregorian_days(~D[2024-02-29])", "739310")
+	doc("Date.from_gregorian_days", "The date a count of days since 0000-01-01 names.",
+		"alx> Date.from_gregorian_days(739310)", "~D[2024-02-29]")
+	doc("Date.day_of_era", "The day of the era and the era: era 1 counts from 0001-01-01 forward, era 0 from 0000-12-31 back.",
+		"alx> Date.day_of_era(~D[2024-02-29])", "{738945, 1}")
+	doc("Date.year_of_era", "The year of the era and the era: era 1 from year 1 on, era 0 back from year 0, which is year 1 of it.",
+		"alx> Date.year_of_era(~D[2024-02-29])", "{2024, 1}", "alx> Date.year_of_era(~D[0000-06-01])", "{1, 0}")
+	doc("Date.months_in_year", "The months in the date's year: 12.",
+		"alx> Date.months_in_year(~D[2024-02-29])", "12")
+	doc("Date.to_erl", "The date as Erlang writes one: {year, month, day}.",
+		"alx> Date.to_erl(~D[2024-02-29])", "{2024, 2, 29}")
+	doc("Date.from_erl", "The date of an Erlang {year, month, day}, or an error for one that is no date.",
+		"alx> Date.from_erl({2024, 2, 29})", "ok(~D[2024-02-29])")
+	doc("Date.from_erl!", "Date.from_erl that fails on one that is no date.",
+		"alx> Date.from_erl!({2024, 2, 29})", "~D[2024-02-29]")
+	doc("Time.to_erl", "The time as Erlang writes one: {hour, minute, second}, without the microseconds.",
+		"alx> Time.to_erl(~T[13:04:05.5])", "{13, 4, 5}")
+	doc("Time.from_erl", "The time of an Erlang {hour, minute, second}, with no fraction or the microseconds given, or an error for one that is no time.",
+		"alx> Time.from_erl({13, 4, 5})", "ok(~T[13:04:05])", "alx> Time.from_erl({13, 4, 5}, {5000, 3})", "ok(~T[13:04:05.005])")
+	doc("Time.from_erl!", "Time.from_erl that fails on one that is no time.",
+		"alx> Time.from_erl!({13, 4, 5})", "~T[13:04:05]")
+	doc("Time.to_seconds_after_midnight", "The seconds since midnight and the microseconds.",
+		"alx> Time.to_seconds_after_midnight(~T[13:04:05.5])", "{47045, 500000}")
+	doc("Time.from_seconds_after_midnight", "The time of day a count of seconds after midnight names, around the clock, with no fraction or the microseconds given.",
+		"alx> Time.from_seconds_after_midnight(3600)", "~T[01:00:00]", "alx> Time.from_seconds_after_midnight(-1)", "~T[23:59:59]")
+	doc("NaiveDateTime.to_erl", "The date and time as Erlang writes them: {{year, month, day}, {hour, minute, second}}.",
+		"alx> NaiveDateTime.to_erl(~N[2024-02-29 13:04:05])", "{{2024, 2, 29}, {13, 4, 5}}")
+	doc("NaiveDateTime.from_erl", "The date and time of an Erlang {{year, month, day}, {hour, minute, second}}, or an error.",
+		"alx> NaiveDateTime.from_erl({{2024, 2, 29}, {13, 4, 5}})", "ok(~N[2024-02-29 13:04:05])")
+	doc("NaiveDateTime.from_erl!", "NaiveDateTime.from_erl that fails on one that is no date and time.",
+		"alx> NaiveDateTime.from_erl!({{2024, 2, 29}, {13, 4, 5}})", "~N[2024-02-29 13:04:05]")
+	doc("NaiveDateTime.to_gregorian_seconds", "The seconds since 0000-01-01 00:00:00 and the microseconds.",
+		"alx> NaiveDateTime.to_gregorian_seconds(~N[2024-02-29 13:04:05.123])", "{63876431045, 123000}")
+	doc("NaiveDateTime.from_gregorian_seconds", "The date and time a count of seconds since 0000-01-01 names, with no fraction or the microseconds given.",
+		"alx> NaiveDateTime.from_gregorian_seconds(63876000000)", "~N[2024-02-24 13:20:00]")
+	doc("NaiveDateTime.beginning_of_day", "Midnight of the same day, keeping the precision.",
+		"alx> NaiveDateTime.beginning_of_day(~N[2024-02-29 13:04:05.123])", "~N[2024-02-29 00:00:00.000]")
+	doc("NaiveDateTime.end_of_day", "The last moment of the same day its precision can write.",
+		"alx> NaiveDateTime.end_of_day(~N[2024-02-29 13:04:05.123])", "~N[2024-02-29 23:59:59.999]", "alx> NaiveDateTime.end_of_day(~N[2024-02-29 13:04:05])", "~N[2024-02-29 23:59:59]")
+	doc("DateTime.to_gregorian_seconds", "The seconds since 0000-01-01 00:00:00 in UTC and the microseconds.",
+		"alx> DateTime.to_gregorian_seconds(~U[2024-02-29 13:04:05.25Z])", "{63876431045, 250000}")
+	doc("DateTime.from_gregorian_seconds", "The moment in UTC a count of seconds since 0000-01-01 names, with no fraction or the microseconds given.",
+		"alx> DateTime.from_gregorian_seconds(63876000000)", "~U[2024-02-24 13:20:00Z]")
+	doc("DateTime.new", "A date and a time of day in UTC, or as the wall clock of the zone given; an error for an unknown zone or a date and time that is none.",
+		"alx> DateTime.new(~D[2024-02-29], ~T[13:04:05])", "ok(~U[2024-02-29 13:04:05Z])")
+	doc("DateTime.new!", "DateTime.new that fails where it gives an error.",
+		"alx> DateTime.new!(~D[2024-02-29], ~T[13:04:05])", "~U[2024-02-29 13:04:05Z]")
+	doc("DateTime.now!", "DateTime.now that fails on an unknown zone.",
+		"alx> DateTime.now!(\"Etc/UTC\").time_zone", "\"Etc/UTC\"")
+	doc("Map.pop!", "The value under a key and the map without it; fails when the key is absent.",
+		"alx> Map.pop!(%{\"a\" => 1, \"b\" => 2}, \"a\")", "{1, %{\"b\" => 2}}")
+	doc("Map.get_and_update!", "Map.get_and_update for a key that must be there; the function is given its value.",
+		"alx> Map.get_and_update!(%{\"a\" => 1}, \"a\", fn v -> {v, some(v + 1)} end)", "{1, %{\"a\" => 2}}")
 	doc("Keyword.get_lazy", "The value of a key, or what the function gives when it is missing; the function runs only then.",
 		"alx> Keyword.get_lazy([a: 1], :b, fn -> 2 end)", "2")
 	doc("Keyword.pop_lazy", "Removes a key and returns its value, or what the function gives when it is missing, with the rest of the list.",

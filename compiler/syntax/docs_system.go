@@ -60,7 +60,7 @@ func init() {
 	doc("DateTime.compare", "Returns :lt, :eq or :gt as the first is earlier than, equal to or later than the second.", "alx> DateTime.compare(~U[2026-01-06T00:00:00Z], ~U[2026-01-05T00:00:00Z])", ":gt")
 	doc("DateTime.diff", "The number of seconds from the second to the first.", "alx> DateTime.diff(~U[2026-01-05T00:01:00Z], ~U[2026-01-05T00:00:00Z])", "60")
 	doc("DateTime.from_iso8601", "Parses text with a zone offset, returning the moment in UTC with the offset in seconds.", "alx> DateTime.from_iso8601(\"2026-01-05T13:04:05+02:00\")", "ok({~U[2026-01-05 11:04:05Z], 7200})")
-	doc("DateTime.from_naive!", "Interprets a naive date and time as UTC.", "alx> DateTime.from_naive!(~N[2026-01-05 13:04:05])", "~U[2026-01-05 13:04:05Z]")
+	doc("DateTime.from_naive!", "Interprets a naive date and time as UTC, or as the wall clock of the zone given; fails where DateTime.from_naive gives an error.", "alx> DateTime.from_naive!(~N[2026-01-05 13:04:05])", "~U[2026-01-05 13:04:05Z]", "alx> DateTime.from_naive!(~N[2026-01-05 13:04:05], \"Etc/UTC\")", "~U[2026-01-05 13:04:05Z]")
 	doc("DateTime.from_unix", "The moment a number of seconds after the Unix epoch.", "alx> DateTime.from_unix(86400)", "ok(~U[1970-01-02 00:00:00Z])")
 	doc("DateTime.from_unix!", "The moment a number of seconds after the Unix epoch; fails when out of range.", "alx> DateTime.from_unix!(0)", "~U[1970-01-01 00:00:00Z]")
 	doc("DateTime.to_date", "The date part.", "alx> DateTime.to_date(~U[2026-01-05T13:04:05Z])", "~D[2026-01-05]")

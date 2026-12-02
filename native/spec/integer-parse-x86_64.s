@@ -793,7 +793,12 @@ ins_zoned:
 ins_day:
  push rdi
  mov rdi,[rdi+8]
+# A year below zero has four digits after its sign, as Elixir writes it.
  mov edx,4
+ test rdi,rdi
+ jns 1f
+ mov edx,5
+1:
  call ins_padded
  mov al,45
  call ins_char

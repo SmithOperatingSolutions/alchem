@@ -90,6 +90,8 @@ func init() {
 	lib("Map.pop", "map[k,v], k -> tuple[option[v],map[k,v]]", "mapPop")
 	lib("Map.get_and_update", "map[k,v], k, fn[option[v],tuple[r,option[v]]] -> tuple[r,map[k,v]]", "mapGetAndUpdate ctx")
 	lib("Map.pop_lazy", "map[k,v], k, fn[v] -> tuple[v,map[k,v]]", "mapPopLazy ctx")
+	lib("Map.pop!", "map[k,v], k -> tuple[v,map[k,v]]", "mapPopBang ctx where")
+	lib("Map.get_and_update!", "map[k,v], k, fn[v,tuple[r,option[v]]] -> tuple[r,map[k,v]]", "mapGetAndUpdateBang ctx where")
 	lib("Map.replace_lazy", "map[k,v], k, fn[v,v] -> map[k,v]", "mapReplaceLazy ctx")
 	lib("Map.pop", "map[k,v], k, v -> tuple[v,map[k,v]]", "mapPopOr")
 	lib("Map.merge", "map[k,v], map[k,v], fn[k,v,v,v] -> map[k,v]", "mapMergeWith ctx ord:k")
