@@ -22,6 +22,10 @@ import lzma
 import subprocess
 import sys
 import tempfile
+from elixir_forms import elixir
+
+# What the pinned compiler printed, as Elixir writes it (scripts/windows-examples.py).
+AS_ELIXIR = elixir
 
 
 def cases():
@@ -45,7 +49,7 @@ def verify(compiler):
                     # Another thread's fork may still hold the file open for writing.
                     if error.errno!=26 or attempt==49:raise
             out.unlink()
-            assert (run.returncode,run.stdout.decode('utf8','replace'),run.stderr.decode('utf8','replace'))==(status,stdout,stderr),(source,run,status,stdout,stderr)
+            assert (run.returncode,run.stdout.decode('utf8','replace'),run.stderr.decode('utf8','replace'))==(status,elixir(stdout),elixir(stderr)),(source,run,status,stdout,stderr)
             return 1
         with ThreadPoolExecutor(8) as pool:ran=sum(pool.map(one,enumerate(held)))
     print(f'PASS nil_forms: {ran} programs run as the pinned compiler runs them, {len(held)-ran} rejected; the nil of options, results and sum types read every way, calls that are no statements and calls that give no value')

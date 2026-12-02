@@ -4,6 +4,13 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+from elixir_forms import elixir
+
+
+def AS_ELIXIR(out):
+    """What the pinned compiler printed, as Elixir writes it: an atom it
+    quotes, too (scripts/windows-examples.py)."""
+    return elixir(out).replace(b'ok(:hello world)', b'ok(:"hello world")')
 
 # (program, status, standard output, standard error, environment, standard input) as the pinned compiler runs it
 RUNS=[('defmodule Main do\n'
@@ -1099,7 +1106,7 @@ def verify(compiler):
             assert (result.returncode,result.stderr)==(0,b''),(source,result.returncode,result.stderr)
             out.unlink(missing_ok=True);out.write_bytes(result.stdout);out.chmod(0o700)
             run=subprocess.run([str(out)],capture_output=True,env={'PATH':'',**env},input=stdin,cwd=d,timeout=120)
-            assert (run.returncode,run.stdout,run.stderr)==(status,stdout,stderr),(source,run)
+            assert (run.returncode,run.stdout,run.stderr)==(status,AS_ELIXIR(stdout),stderr),(source,run)
         for source in REJECTS:
             result=subprocess.run([str(compiler)],input=source.encode(),capture_output=True,env={'PATH':''},timeout=120)
             assert (result.returncode,result.stdout)==(65,b''),(source,result.returncode)

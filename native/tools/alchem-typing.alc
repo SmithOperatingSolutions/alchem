@@ -637,6 +637,19 @@ defmodule AlchemTyping do
   # Where a value was made the variant of a union that holds it: the
   # compiler is given it wrapped in the constructor (fields -2, the kind of
   # the expression after \u{1E}).
+  # A module's name written as a value is its atom, as in Elixir: Counter
+  # is :"Elixir.Counter", and __MODULE__ the current module's.
+  def module_atom(c: Ctx, name: string): option[string] do
+    if name == "__MODULE__" do some("Elixir." <> module_of_current(c)) else
+      if Regex.match?(~r/^[A-Z][A-Za-z0-9_]*(\.[A-Z][A-Za-z0-9_]*)*$/, name) do some("Elixir." <> name) else none end
+    end
+  end
+  # The compiler is given the atom, :"Elixir.Counter", where the name stands
+  # (fields -4).
+  def note_module(c: Ctx, e: AlchemJson.J, text: string): boolean do
+    note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), ":" <> AlchemLexer.go_quote(text), -4))
+  end
+
   def note_plain(c: Ctx, e: AlchemJson.J, d: Decl, index: integer, kind: string): boolean do
     note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), written_constructor(c, d, index) <> "\u{1E}" <> kind, -2))
   end
@@ -902,6 +915,8 @@ defmodule AlchemTyping do
   end
   def pattern_of(c: Ctx, j: AlchemJson.J, typ: string, scope: map[string, string], outer: map[string, string]): result[tuple[Pat, map[string, string]], tuple[string, string]] do
     p = raw(j)
+    # __MODULE__ in a pattern is the module's atom, as in Elixir.
+    if p.kind == "name" and p.name == "__MODULE__" do pattern_of(c, AlchemJson.put_all(j, [{"Kind", AlchemJson.str("variant")}, {"Children", AlchemJson.J.list([])}]), typ, scope, outer) else
     {head, _} = split(typ)
     kind = if p.kind == "name" and p.name == "none" and head == "option" do "variant" else p.kind end
     case kind do
@@ -945,8 +960,15 @@ defmodule AlchemTyping do
         end
       "variant" ->
         {ref, message} = constructor(c, p.name)
+        module = if its(j, "Children") == [] and message == "" do module_atom(c, p.name) else none end
         case ref do
-          none -> if message != "" do error(at(j, message)) else error(at(j, "unknown constructor " <> p.name)) end
+          none ->
+            case module do
+              some(text) ->
+                note_module(c, j, text)
+                pattern(c, AlchemJson.put_all(j, [{"Kind", AlchemJson.str("literal")}, {"Value", AlchemJson.put_all(AlchemParse.literal("atom"), [{"Text", AlchemJson.str(text)}])}, {"Children", AlchemJson.J.list([])}]), typ, scope, outer)
+              none -> if message != "" do error(at(j, message)) else error(at(j, "unknown constructor " <> p.name)) end
+            end
           some({d, index}) ->
             if message != "" do error(at(j, message)) else variant_pattern(c, j, p, d, index, typ, scope, outer) end
         end
@@ -1045,6 +1067,7 @@ defmodule AlchemTyping do
           none -> error(at(j, "tuple pattern arity/type mismatch"))
         end
       _ -> error(skip("pattern " <> kind))
+    end
     end
   end
 
@@ -1452,7 +1475,13 @@ defmodule AlchemTyping do
         {ref, message} = constructor(c, tx(e, "Name"))
         if message != "" do fail(e, message) else
           case ref do
-            none -> fail(e, "undefined binding " <> tx(e, "Name"))
+            none ->
+              case module_atom(c, tx(e, "Name")) do
+                some(text) ->
+                  note_module(c, e, text)
+                  typed("atom", f)
+                none -> fail(e, "undefined binding " <> tx(e, "Name"))
+              end
             some({d, i}) -> construct(c, e, d, i, scope, want, st, f)
           end
         end

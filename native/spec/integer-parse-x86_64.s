@@ -930,14 +930,328 @@ ins_padded:
  call ins_text
  add rsp,40
  ret
+# An atom as Elixir writes it (Macro.inspect_atom): nil, true and false
+# alone; Elixir.Foo.Bar, a module, as Foo.Bar; an identifier or an operator
+# after a colon; anything else quoted after a colon, :"a b".
 ins_atom:
  push rdi
- mov al,58
- call ins_char
- pop rsi
+ mov rsi,rdi
  mov rcx,[rsi]
  add rsi,8
+ call ins_atom_kind
+ pop rdi
+ cmp eax,2
+ jne 1f
+ lea rsi,[rdi+15]
+ mov rcx,[rdi]
+ sub rcx,7
  jmp ins_text
+1:
+ cmp eax,3
+ jb 2f
+ lea rsi,[rdi+8]
+ mov rcx,[rdi]
+ jmp ins_text
+2:
+ push rdi
+ push rax
+ mov al,58
+ call ins_char
+ pop rax
+ pop rdi
+ test eax,eax
+ jnz ins_string
+ lea rsi,[rdi+8]
+ mov rcx,[rdi]
+ jmp ins_text
+# The atom at RSI as the key of a keyword list or of a map of atoms,
+# followed by ": ": a: and nil:, or "a b": quoted.
+ins_key:
+ push rsi
+ mov rcx,[rsi]
+ add rsi,8
+ call ins_atom_kind
+ pop rdi
+ cmp eax,1
+ je 1f
+ cmp eax,4
+ je 1f
+ lea rsi,[rdi+8]
+ mov rcx,[rdi]
+ call ins_text
+ jmp 2f
+1:
+ call ins_string
+2:
+ lea rsi,[rip+ins_colon]
+ mov ecx,2
+ jmp ins_text
+# What Elixir makes of an atom whose text is the RCX bytes at RSI: EAX 0
+# written as it is after a colon (an identifier, or an operator), 1 quoted
+# after a colon, 2 a module (Elixir.Foo.Bar written Foo.Bar), 3 nil, true
+# and false, written alone, 4 Elixir, written alone but quoted as a key.
+# Bytes above 127 count as letters. Only EAX changes.
+ins_atom_kind:
+ push rdi
+ push rdx
+ push r8
+ push r9
+ lea rdi,[rip+ins_atom_bare]
+ call ins_atom_in
+ test eax,eax
+ jz 1f
+ mov eax,3
+ jmp 9f
+1:
+ lea rdi,[rip+ins_atom_elixir]
+ call ins_atom_in
+ test eax,eax
+ jz 2f
+ mov eax,4
+ jmp 9f
+2:
+ push rsi
+ sub rsi,8
+ call ins_prefixed
+ pop rsi
+ test eax,eax
+ jz 3f
+ call ins_atom_alias
+ add eax,1
+ jmp 9f
+3:
+ call ins_atom_identifier
+ test eax,eax
+ jz 4f
+ xor eax,eax
+ jmp 9f
+4:
+ lea rdi,[rip+ins_atom_operators]
+ call ins_atom_in
+ xor eax,1
+9:
+ pop r9
+ pop r8
+ pop rdx
+ pop rdi
+ ret
+# EAX 1 when the RCX bytes at RSI are one of the table at RDI: each entry
+# its length and its bytes, a length of 0 after the last. RDI, R8 and R9
+# are used.
+ins_atom_in:
+ movzx r8d,byte ptr [rdi]
+ test r8d,r8d
+ jz 3f
+ cmp r8,rcx
+ jne 2f
+ xor r9d,r9d
+1:
+ cmp r9,rcx
+ je 4f
+ movzx eax,byte ptr [rdi+r9+1]
+ cmp al,[rsi+r9]
+ jne 2f
+ inc r9
+ jmp 1b
+2:
+ lea rdi,[rdi+r8+1]
+ jmp ins_atom_in
+3:
+ xor eax,eax
+ ret
+4:
+ mov eax,1
+ ret
+# EAX 1 when the string at RSI begins with Elixir. (a module's atom, which
+# is never a keyword's key). Only EAX changes.
+ins_prefixed:
+ xor eax,eax
+ cmp qword ptr [rsi],7
+ jb 1f
+ push rdi
+ push rcx
+ lea rdi,[rip+ins_elixir_dot]
+ xor ecx,ecx
+2:
+ cmp ecx,7
+ je 3f
+ movzx eax,byte ptr [rsi+rcx+8]
+ cmp al,[rdi+rcx]
+ jne 4f
+ inc ecx
+ jmp 2b
+3:
+ mov eax,1
+ jmp 5f
+4:
+ xor eax,eax
+5:
+ pop rcx
+ pop rdi
+1:
+ ret
+# EAX 1 when what follows Elixir. in the RCX bytes at RSI is an alias:
+# names that begin with a capital letter and hold letters, digits and _,
+# with a dot between two. R8 and R9 are used.
+ins_atom_alias:
+ mov r8d,7
+1:
+ cmp r8,rcx
+ jae 8f
+ movzx eax,byte ptr [rsi+r8]
+ sub eax,65
+ cmp eax,25
+ ja 8f
+ inc r8
+2:
+ cmp r8,rcx
+ jae 7f
+ movzx eax,byte ptr [rsi+r8]
+ cmp eax,46
+ jne 3f
+ inc r8
+ jmp 1b
+3:
+ mov r9d,eax
+ or r9d,32
+ sub r9d,97
+ cmp r9d,25
+ jbe 4f
+ mov r9d,eax
+ sub r9d,48
+ cmp r9d,9
+ jbe 4f
+ cmp eax,95
+ jne 8f
+4:
+ inc r8
+ jmp 2b
+7:
+ mov eax,1
+ ret
+8:
+ xor eax,eax
+ ret
+# EAX 1 when the RCX bytes at RSI are an identifier: a letter or _, then
+# letters, digits, _ and @, and at the end a ? or ! if any. R8 and R9 are
+# used.
+ins_atom_identifier:
+ test rcx,rcx
+ jz 8f
+ xor r8d,r8d
+ movzx eax,byte ptr [rsi]
+ cmp eax,128
+ jae 4f
+ cmp eax,95
+ je 4f
+ mov r9d,eax
+ or r9d,32
+ sub r9d,97
+ cmp r9d,25
+ jbe 4f
+ jmp 8f
+4:
+ inc r8
+ cmp r8,rcx
+ jae 7f
+ movzx eax,byte ptr [rsi+r8]
+ cmp eax,128
+ jae 4b
+ cmp eax,95
+ je 4b
+ cmp eax,64
+ je 4b
+ mov r9d,eax
+ or r9d,32
+ sub r9d,97
+ cmp r9d,25
+ jbe 4b
+ mov r9d,eax
+ sub r9d,48
+ cmp r9d,9
+ jbe 4b
+ lea r9,[r8+1]
+ cmp r9,rcx
+ jne 8f
+ cmp eax,63
+ je 7f
+ cmp eax,33
+ je 7f
+ jmp 8f
+7:
+ mov eax,1
+ ret
+8:
+ xor eax,eax
+ ret
+# EAX 1 when no key of the RCX {atom, value} tuples at RDI, 16 bytes apart,
+# is a module's atom: the list is then a keyword list. Only EAX changes.
+ins_list_keyable:
+ push rdi
+ push rcx
+ push rsi
+1:
+ test rcx,rcx
+ jz 2f
+ mov rsi,[rdi]
+ mov rsi,[rsi+8]
+ call ins_prefixed
+ test eax,eax
+ jnz 3f
+ add rdi,16
+ dec rcx
+ jmp 1b
+2:
+ mov eax,1
+ jmp 4f
+3:
+ xor eax,eax
+4:
+ pop rsi
+ pop rcx
+ pop rdi
+ ret
+# EAX 1 when no key of the map at RDI (as ins_tree walks it) is a module's
+# atom. RAX, RCX, RDX, RSI and RDI are used.
+ins_tree_keyable:
+ mov rax,[rdi]
+ bt rax,62
+ jc 5f
+ lea rdx,[rdi+8]
+ mov rcx,rax
+1:
+ test rcx,rcx
+ jz 8f
+ mov rsi,[rdx]
+ call ins_prefixed
+ test eax,eax
+ jnz 9f
+ add rdx,16
+ dec rcx
+ jmp 1b
+5:
+ mov rcx,[rdi+8]
+ lea rdx,[rdi+16]
+6:
+ test rcx,rcx
+ jz 8f
+ push rcx
+ push rdx
+ mov rdi,[rdx+8]
+ call ins_tree_keyable
+ pop rdx
+ pop rcx
+ test eax,eax
+ jz 9f
+ add rdx,16
+ dec rcx
+ jmp 6b
+8:
+ mov eax,1
+ ret
+9:
+ xor eax,eax
+ ret
 # A list of {atom, value} tuples is written as a keyword list.
 ins_list:
  push rdi
@@ -982,6 +1296,9 @@ ins_items:
 3:
  test rcx,rcx
  jz 5f
+ call ins_list_keyable
+ test eax,eax
+ jz 5f
  movzx eax,word ptr [rdx+1]
  lea rsi,[rdx+rax+1]
  push rdi
@@ -994,12 +1311,7 @@ ins_items:
  mov rsi,[rsp+16]
  mov rsi,[rsi]
  mov rsi,[rsi+8]
- mov rcx,[rsi]
- add rsi,8
- call ins_text
- lea rsi,[rip+ins_colon]
- mov ecx,2
- call ins_text
+ call ins_key
  mov rdi,[rsp+16]
  mov rdi,[rdi]
  mov rdi,[rdi+16]
@@ -1043,7 +1355,18 @@ ins_map:
  pop rdi
  push qword ptr [r14-496]
  mov qword ptr [r14-496],0
+# A map whose keys are atoms, none a module's, is written as Elixir writes
+# it, %{a: 1} (EDX 2).
  mov edx,1
+ cmp byte ptr [rsi+2],22
+ jne 1f
+ push rdi
+ push rsi
+ call ins_tree_keyable
+ pop rsi
+ pop rdi
+ lea edx,[rax+1]
+1:
  call ins_tree
  pop qword ptr [r14-496]
  mov al,125
@@ -1103,6 +1426,12 @@ ins_tree_entry:
  inc qword ptr [r14-496]
  mov rdi,[rsp+24]
  mov rdi,[rdi]
+ cmp qword ptr [rsp],2
+ jne ins_tree_arrow
+ mov rsi,rdi
+ call ins_key
+ jmp ins_tree_value
+ins_tree_arrow:
  mov rsi,[rsp+8]
  call ins
  cmp qword ptr [rsp],0
@@ -1110,6 +1439,7 @@ ins_tree_entry:
  lea rsi,[rip+ins_arrow]
  mov ecx,4
  call ins_text
+ins_tree_value:
  mov rdi,[rsp+24]
  mov rdi,[rdi+8]
  mov rsi,[rsp+8]
@@ -1408,6 +1738,65 @@ ins_ok: .ascii "ok("
 ins_error: .ascii "error("
 ins_comma: .ascii ", "
 ins_arrow: .ascii " => "
+ins_elixir_dot: .ascii "Elixir."
+ins_atom_bare:
+ .byte 3, 110, 105, 108
+ .byte 4, 116, 114, 117, 101
+ .byte 5, 102, 97, 108, 115, 101
+ .byte 0
+ins_atom_elixir:
+ .byte 6, 69, 108, 105, 120, 105, 114
+ .byte 0
+ins_atom_operators:
+ .byte 1, 64
+ .byte 1, 38
+ .byte 1, 33
+ .byte 1, 94
+ .byte 1, 43
+ .byte 1, 45
+ .byte 2, 124, 124
+ .byte 3, 124, 124, 124
+ .byte 2, 38, 38
+ .byte 3, 38, 38, 38
+ .byte 2, 61, 61
+ .byte 2, 33, 61
+ .byte 2, 61, 126
+ .byte 3, 61, 61, 61
+ .byte 3, 33, 61, 61
+ .byte 1, 60
+ .byte 1, 62
+ .byte 2, 60, 61
+ .byte 2, 62, 61
+ .byte 2, 124, 62
+ .byte 3, 60, 60, 60
+ .byte 3, 62, 62, 62
+ .byte 3, 60, 60, 126
+ .byte 3, 126, 62, 62
+ .byte 2, 60, 126
+ .byte 2, 126, 62
+ .byte 3, 60, 126, 62
+ .byte 2, 43, 43
+ .byte 2, 45, 45
+ .byte 3, 43, 43, 43
+ .byte 3, 45, 45, 45
+ .byte 2, 46, 46
+ .byte 2, 60, 62
+ .byte 2, 42, 42
+ .byte 1, 42
+ .byte 1, 47
+ .byte 1, 124
+ .byte 1, 61
+ .byte 2, 60, 45
+ .byte 2, 92, 92
+ .byte 2, 45, 62
+ .byte 3, 46, 46, 46
+ .byte 4, 46, 46, 47, 47
+ .byte 2, 123, 125
+ .byte 3, 37, 123, 125
+ .byte 1, 37
+ .byte 4, 60, 60, 62, 62
+ .byte 1, 46
+ .byte 0
 ins_colon: .ascii ": "
 ins_utc: .ascii "Etc/UTC"
 ins_letters: .ascii "DTNU"

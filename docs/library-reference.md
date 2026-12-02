@@ -3685,7 +3685,7 @@ A map from each key to its first value.
 
 ```elixir
 alx> Keyword.to_map([x: 1, y: 2, x: 3])
-%{:x => 1, :y => 2}
+%{x: 1, y: 2}
 ```
 
 ### Keyword.update
