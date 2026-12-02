@@ -6,6 +6,9 @@ import sys
 import tempfile
 from elixir_forms import elixir
 
+# What the pinned compiler printed, as Elixir writes it (scripts/windows-examples.py).
+AS_ELIXIR = elixir
+
 # (program, status, standard output, standard error) as the pinned compiler runs it
 RUNS=[('defmodule M do\n'
   '  def main() do\n'

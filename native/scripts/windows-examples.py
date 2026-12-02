@@ -348,6 +348,11 @@ def gate_case(gate, module, i, run):
         case.update(source=run[0]['main.alc'], status=run[1], out=run[2], err=run[3].replace(b'@/main.alc', b'<stdin>'))
     else:
         raise AssertionError(f'{gate}: a record of RUNS of a form unknown here: {kinds}')
+    # A gate that compares with the pinned compiler's output as Elixir
+    # writes its values (harness/elixir_forms.py) says how.
+    fix = getattr(module, 'AS_ELIXIR', None)
+    if fix:
+        case.update(out=fix(case['out']), err=fix(case['err']))
     return case
 
 
