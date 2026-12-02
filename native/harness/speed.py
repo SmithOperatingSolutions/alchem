@@ -12,6 +12,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+from elixir_forms import elixir
 
 # (name, program, standard output) as the pinned compiler runs it: status 0, nothing on standard error
 RUNS=[('literals',
@@ -32917,6 +32918,7 @@ def verify(compiler):
     with tempfile.TemporaryDirectory(prefix='alchem-speed-') as d:
         out=Path(d)/'out'
         for name,source,stdout in RUNS:
+            stdout=elixir(stdout)
             result=subprocess.run([str(compiler)],input=source.encode(),capture_output=True,env={'PATH':''},timeout=300)
             assert (result.returncode,result.stderr)==(0,b''),(name,result.returncode,result.stderr)
             out.unlink(missing_ok=True);out.write_bytes(result.stdout);out.chmod(0o700)

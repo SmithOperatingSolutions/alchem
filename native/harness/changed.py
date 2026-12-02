@@ -24,6 +24,7 @@ from importlib.util import module_from_spec, spec_from_file_location
 import json
 import lzma
 from pathlib import Path
+from elixir_forms import elixir
 import sys
 import tempfile
 
@@ -100,9 +101,9 @@ def verify(compiler):
         with ThreadPoolExecutor(4) as pool:
             found = list(pool.map(lambda case: made.ran(alchem, case[0]), held['cases']))
     wrong = [(number, case[0][-400:], case[1:], given) for number, (case, given) in enumerate(zip(held['cases'], found))
-             if number not in refused and list(given) != case[1:]]
+             if number not in refused and list(given) != [case[1], elixir(case[2])]]
     assert not wrong, (len(wrong), wrong[:2])
-    still = [number for number in refused if list(found[number]) != held['cases'][number][1:]]
+    still = [number for number in refused if list(found[number]) != [held['cases'][number][1], elixir(held['cases'][number][2])]]
     assert all('E_COMPILE' in found[number][1] for number in still), still
     print(f'changed: {len(CHANGES)} lines are changed as said; {len(held["cases"]) - len(refused)} changed programs give what the pinned compiler gives; {len(still)} of the {len(refused)} known refusals remain')
 

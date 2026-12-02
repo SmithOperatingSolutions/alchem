@@ -68,6 +68,12 @@ the answers, and the *Elixir's answers* job checks with `--check` that they
 are what Elixir prints. A new behaviour comes with a program here, and its
 `.exs`, before its code.
 
+Where the native compiler now writes a value as Elixir does and the frozen
+reference did not (`%{a: 1}` for its `%{:a => 1}`, `nil` for `:nil`), the
+gates that hold the reference's output compare with it rewritten by
+`harness/elixir_forms.py`, and the few answers no rule can rewrite are
+written in the gate as Elixir gives them.
+
 ## Without Go or Rust
 
 The quick gates need neither Go nor Rust. What the pinned Go compiler said

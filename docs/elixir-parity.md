@@ -108,6 +108,7 @@ Where Alchem and Elixir share an expression, Alchem gives what Elixir gives. The
 Where the pinned Go compiler and Elixir disagreed, Alchem now follows Elixir (#220):
 
 - `inspect` of a string writes it as Elixir does: `\e` for escape, `\d` for delete, `\#{` for the start of an interpolation, `\uXXXX` (upper case) for the invisible characters Elixir names, and every other printable character as it is. A string `String.printable?` refuses (another control character, or bytes that are not UTF-8) is written as its bytes, `<<97, 0, 255>>`.
+- `inspect` of an atom writes it as Elixir does (in the native compiler): `nil`, `true` and `false` alone, a module's atom `:"Elixir.Foo.Bar"` as `Foo.Bar`, an identifier or an operator after a colon (`:ok`, `:foo?`, `:+`), and any other atom quoted, `:"a b"`. A map whose keys are all atoms is written as a keyword list is, `%{a: 1, "a b": 2}`, and a list or map with a module's atom as a key uses `{Foo, 1}` and `=>`. Bytes beyond ASCII count as letters, where Elixir follows Unicode's identifier rules. The Go compiler writes `:nil`, `:a b` and `%{:a => 1}`.
 - `inspect` of a UTC `DateTime` writes a space between the date and the time, `~U[2026-01-06 00:00:01Z]`. The sigil still reads both forms.
 - `Enum.chunk_every` and `Stream.chunk_every` with a step keep the elements behind the last full chunk as a shorter last chunk, `[[5, 6, 7], [6, 7, 8], [7, 8]]`, even when they repeat the overlap of the chunk before.
 - A string takes Elixir's escapes `\a`, `\b`, `\d`, `\f` and `\v`.

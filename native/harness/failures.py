@@ -6,6 +6,7 @@ import os
 import subprocess
 import sys
 import tempfile
+from elixir_forms import elixir
 
 ROOT=Path(__file__).resolve().parents[1]
 spec=importlib.util.spec_from_file_location('alchem_bundle',ROOT/'scripts/bundle-alchem.py')
@@ -7076,7 +7077,7 @@ def verify(compiler):
         for source,status,stdout,stderr in RUNS+OWN:
             build(compiler,source.encode(),out)
             run=subprocess.run([str(out)],capture_output=True,stdin=subprocess.DEVNULL,env={'PATH':''},timeout=120)
-            assert (run.returncode,run.stdout,run.stderr)==(status,stdout,stderr),(source,run)
+            assert (run.returncode,run.stdout,run.stderr)==(status,elixir(stdout),elixir(stderr)),(source,run)
         for index,(files,entry,status,stdout,stderr) in enumerate(TESTS):
             d=Path(top)/f't{index}';d.mkdir()
             for path,text in files.items():
@@ -7084,7 +7085,7 @@ def verify(compiler):
             build(compiler,bundler.bundle(d/entry),d/'out')
             run=subprocess.run([str(d/'out')],capture_output=True,env={'PATH':'','ALCHEM_SEED':'7'},cwd=d,timeout=120)
             seen=(run.returncode,run.stdout.replace(str(d).encode()+b'/',b''),run.stderr.replace(str(d).encode()+b'/',b''))
-            assert seen==(status,stdout,stderr),(entry,seen)
+            assert seen==(status,elixir(stdout),elixir(stderr)),(entry,seen)
         for index,(files,entry,wanted) in enumerate(COVER):
             d=Path(top)/f'c{index}';d.mkdir()
             for path,text in files.items():

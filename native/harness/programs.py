@@ -14,6 +14,7 @@ from importlib.util import module_from_spec, spec_from_file_location
 import json
 import lzma
 from pathlib import Path
+from elixir_forms import elixir
 import sys
 import tempfile
 
@@ -30,6 +31,15 @@ def load(name, path):
     return module
 
 
+# Atoms Elixir quotes and the reference wrote bare, with Elixir's answers.
+QUOTED = {'956': '":\\"  pad \\""', '4957': '":\\"\\\\e[9m\\""', '6984': '":\\"<b>\\""', '7832': '":\\"\\""'}
+
+
+def as_elixir(wanted):
+    """The answers the reference gave, as Elixir writes their values."""
+    return {n: QUOTED.get(n, elixir(answer) if isinstance(answer, str) else answer) for n, answer in wanted.items()}
+
+
 def verify(compiler):
     made = load('program_cases', ROOT / 'scripts/generate-program-cases.py')
     builder = load('build_alchem', ROOT / 'scripts/build-alchem.py')
@@ -42,13 +52,13 @@ def verify(compiler):
 
         def program(item):
             cases, wanted = item
-            return made.differing(alchem, [c for c in cases if c[0] not in refused], wanted)
+            return made.differing(alchem, [c for c in cases if c[0] not in refused], as_elixir(wanted))
         with ThreadPoolExecutor(4) as pool:
             found = [d for part in pool.map(program, held['programs']) for d in part]
-        assert not found, (len(found), found[:3])
+        assert not found, (len(found), found[:8])
         known = [(c, wanted) for cases, wanted in held['programs'] for c in cases if c[0] in refused]
         with ThreadPoolExecutor(4) as pool:
-            still = [d for part in pool.map(lambda k: made.differing(alchem, [k[0]], k[1]), known) for d in part]
+            still = [d for part in pool.map(lambda k: made.differing(alchem, [k[0]], as_elixir(k[1])), known) for d in part]
         assert all('E_COMPILE' in (d[3] or '') for d in still), still
     total = sum(len(cases) for cases, _ in held['programs'])
     print(f'programs: {total - len(refused)} random programs give what the pinned compiler gives; {len(still)} of the {len(refused)} known refusals remain')
