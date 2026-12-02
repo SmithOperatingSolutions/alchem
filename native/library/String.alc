@@ -407,6 +407,123 @@
     a = Regex.split(pattern, t)
     if trim do Enum.filter(a, fn x -> x != "" end) else a end
   end
+# The rest of Elixir's String.
+# bag_distance: one less the larger count of graphemes either string has
+# beyond the other's, over the longer length; 0.0 when either is empty.
+#: bag_distance/2 needs graphemes/1
+  def bag_distance(a: string, b: string): float do
+    if a == "" or b == "" do 0.0 else
+      l = String.graphemes(a)
+      r = String.graphemes(b)
+      x = bd_bag(l)
+      y = bd_bag(r)
+      1.0 - Float.from_integer(max(bd_beyond(x, y), bd_beyond(y, x))) / Float.from_integer(max(length(l), length(r)))
+    end
+  end
+  defp bd_bag(l: list[string]): map[string, integer] do
+    e: map[string, integer] = %{}
+    Enum.reduce(l, e, fn g, m -> Map.put(m, g, Map.get(m, g, 0) + 1) end)
+  end
+  defp bd_beyond(x: map[string, integer], y: map[string, integer]): integer do
+    Enum.reduce(Map.to_list(x), 0, fn p, n -> if elem(p, 1) > Map.get(y, elem(p, 0), 0) do n + elem(p, 1) - Map.get(y, elem(p, 0), 0) else n end end)
+  end
+# byte_slice: at most size bytes from start (from the end when negative): a
+# start inside a character moves on to the next, and a character the size
+# cuts is left out.
+#: byte_slice/3
+  def byte_slice(s: string, start: integer, size: integer): string do
+    total = byte_size(s)
+    from = if start < 0 do max(total + start, 0) else start end
+    a = Sys.addr(s)
+    if size <= 0 or from >= total do "" else
+      at = bs_on(a, from, total)
+      stop = min(at + size, total)
+      if at >= stop do "" else Sys.text(a + at, bs_back(a + at, stop - at, stop - at - 1)) end
+    end
+  end
+  defp bs_on(a: integer, i: integer, n: integer): integer do
+    if i < n and div(Sys.byte(a + i), 64) == 2 do bs_on(a, i + 1, n) else i end
+  end
+  defp bs_back(p: integer, len: integer, k: integer): integer do
+    if k < 0 or k < len - 4 do len else
+      c = Sys.byte(p + k)
+      if div(c, 64) == 2 do bs_back(p, len, k - 1) else
+        need = if c >= 240 do 4 else if c >= 224 do 3 else if c >= 192 do 2 else 1 end end end
+        if c >= 192 and c <= 247 and len - k < need do k else len end
+      end
+    end
+  end
+# chunk: runs of valid UTF-8 and of bytes that are not (:valid), or of
+# printable characters and of others (:printable).
+#: chunk/2 needs printable?/1 Sys.rune/2
+  def chunk(s: string, t: atom): list[string] do
+    if t != :valid and t != :printable do raise("String.chunk takes :valid or :printable, not :#{t}") end
+    start: list[string] = []
+    Enum.reverse(ch_run(Sys.addr(s), byte_size(s), 0, 0, -1, t == :printable, start))
+  end
+  defp ch_run(a: integer, n: integer, i: integer, from: integer, kind: integer, printable: boolean, done: list[string]): list[string] do
+    if i >= n do if i > from do [Sys.text(a + from, i - from) | done] else done end else
+      v = Sys.rune(a + i, n - i)
+      w = if v == 0 do 1 else div(v, 2097152) end
+      k = if v == 0 or v == 2162685 do 0 else if printable and not String.printable?(Sys.text(a + i, w)) do 0 else 1 end end
+      if kind >= 0 and k != kind do ch_run(a, n, i + w, i, k, printable, [Sys.text(a + from, i - from) | done]) else ch_run(a, n, i + w, from, k, printable, done) end
+    end
+  end
+#: equivalent?/2 needs normalize/2
+  def equivalent?(a: string, b: string): boolean do
+    String.normalize(a, :nfd) == String.normalize(b, :nfd)
+  end
+#: next_grapheme_size/1 needs graphemes/1
+  def next_grapheme_size(s: string): option[tuple[integer, string]] do
+    case String.graphemes(s) do
+      [] -> none
+      [g | _] -> some({byte_size(g), Sys.text(Sys.addr(s) + byte_size(g), byte_size(s) - byte_size(g))})
+    end
+  end
+# replace_invalid: each maximal subpart of a sequence that is not UTF-8
+# becomes the replacement, as Unicode's rule has it.
+#: replace_invalid/1 needs replace_invalid/2
+  def replace_invalid(s: string): string do
+    String.replace_invalid(s, "\uFFFD")
+  end
+#: replace_invalid/2 needs Sys.rune/2
+  def replace_invalid(s: string, by: string): string do
+    start: list[string] = []
+    Enum.join(Enum.reverse(ri_run(Sys.addr(s), byte_size(s), 0, by, start)), "")
+  end
+  defp ri_run(a: integer, n: integer, i: integer, by: string, done: list[string]): list[string] do
+    if i >= n do done else
+      v = Sys.rune(a + i, n - i)
+      w = if v == 0 do 1 else div(v, 2097152) end
+      if v == 0 or v == 2162685 do ri_run(a, n, i + ri_part(a + i, n - i), by, [by | done]) else ri_run(a, n, i + w, by, [Sys.text(a + i, w) | done]) end
+    end
+  end
+  defp ri_part(p: integer, left: integer): integer do
+    c = Sys.byte(p)
+    need = if c >= 194 and c <= 223 do 2 else if c >= 224 and c <= 239 do 3 else if c >= 240 and c <= 244 do 4 else 0 end end end
+    low = if c == 224 do 160 else if c == 240 do 144 else 128 end end
+    high = if c == 237 do 159 else if c == 244 do 143 else 191 end end
+    if need == 0 do 1 else ri_more(p, left, 1, need, low, high) end
+  end
+  defp ri_more(p: integer, left: integer, k: integer, need: integer, low: integer, high: integer): integer do
+    if k >= need or k >= left do k else
+      b = Sys.byte(p + k)
+      fits = if k == 1 do b >= low and b <= high else b >= 128 and b <= 191 end
+      if fits do ri_more(p, left, k + 1, need, low, high) else k end
+    end
+  end
+#: to_charlist/1 needs Sys.rune/2
+  def to_charlist(s: string): list[integer] do
+    start: list[integer] = []
+    Enum.reverse(tc_run(Sys.addr(s), byte_size(s), start))
+  end
+  defp tc_run(a: integer, n: integer, done: list[integer]): list[integer] do
+    if n == 0 do done else
+      v = Sys.rune(a, n)
+      w = if v == 0 do 1 else div(v, 2097152) end
+      tc_run(a + w, n - w, [if v == 0 do 65533 else rem(v, 2097152) end | done])
+    end
+  end
 # String.normalize: generated by scripts/generate-normalization.py from the pinned runtime's tables (Unicode 17.0.0); do not edit below.
 #: normalize/2 needs Sys.rune/2 Sys.pad/0 Sys.push/2 Sys.got/0 Enum.sort_by/2 Enum.reverse/1
   def normalize(text: string, form: atom): string do
@@ -643,121 +760,3 @@
       _ -> "026B00<i026K026D00<i026_027@00<i027=027B00<i027?027D00<i027>028300<i0284028800<i0289028;00<i028<028S00<i028T028U00<i028V028m00<i0291029300<i0294029500<i0297029800<i0299029=00<i029^029Q00<i029R029T00<i029a029U00<i029b029c00<i029e029d00<i029f029g00<i029i029h00<i029j029k00<i02:0029l00<i02:1029m00<i02;P029n00<i02;Q02:200<i02:402:300<i02:502:600<i02:802:700<i02:902:A00<i02;R02:B00<i02;S02:R00<i02:]02:X00<i02:^02:Y00<i02:_02:[00<i02:`02:c00<i02;Z02:d00<i02;[02:e00<i02;]02:f00<i02;^0316032I032D031;032I031<031=032I031>031?032I031@031A032I031B031C032I031D031E032I031F031G032I031H031I032I031J031K032I031L031M032I031N031O032I031P031Q032I031R031T032I031U031V032I031W031X032I031Y031`032I031a031`032J031b031c032I031d031c032J031e031f032I031g031f032J031h031i032I031j031i032J031k031l032I031m031l032J031n032M032I032N032V032I033e032[032I032]032^032I032_032`032I032a032b032I032c032d032I032e032f032I032g032h032I032i032j032I032k032l032I032m032n032I032o032p032I03300331032I03320334032I03350336032I03370338032I0339033?032I033@033?032J033A033B032I033C033B032J033D033E032I033F033E032J033G033H032I033I033H032J033J033K032I033L033K032J033M033`032I033h033a032I033i033b032I033j033c032I033k033n032I033o0@GB00<70@G90@GJ00<70@GT0A2I0A2k0A2J0A2K0A2k0A2L0A2U0A2k0A2[0A4b0A4W0A4_0A4c0A4W0A4`0A=70A<o0A=;0A=70A=G0A=<0A>20A?90A>30A>40A>l0A>50A>;0A?20A>>0A>@0A?90A>A0A?20A>i0A?70A?20A?20A?50A?20A?90A?80ABj0ABa0ABm0ABj0ABk0ABl0ABj0ABn0ABo0AFi0AF`0AFk0AFj0AF`0AFl0ATf0ATa0ATi0F4N0F4N0F4Q0F4N0F4O0F4S0F4N0F4P0F4U0F4N0F4Y0F4R0F4Q0F4O0F4V0F4Q0F4P0F4X0F4R0F4O0F4W0F4Y0F4O0F4T0FfS0FfW0FfY0FfW0FfW0FfX0FfY0FfW0FfZ"
     end
   end
-# The rest of Elixir's String.
-# bag_distance: one less the larger count of graphemes either string has
-# beyond the other's, over the longer length; 0.0 when either is empty.
-#: bag_distance/2 needs graphemes/1
-  def bag_distance(a: string, b: string): float do
-    if a == "" or b == "" do 0.0 else
-      l = String.graphemes(a)
-      r = String.graphemes(b)
-      x = bd_bag(l)
-      y = bd_bag(r)
-      1.0 - Float.from_integer(max(bd_beyond(x, y), bd_beyond(y, x))) / Float.from_integer(max(length(l), length(r)))
-    end
-  end
-  defp bd_bag(l: list[string]): map[string, integer] do
-    e: map[string, integer] = %{}
-    Enum.reduce(l, e, fn g, m -> Map.put(m, g, Map.get(m, g, 0) + 1) end)
-  end
-  defp bd_beyond(x: map[string, integer], y: map[string, integer]): integer do
-    Enum.reduce(Map.to_list(x), 0, fn p, n -> if elem(p, 1) > Map.get(y, elem(p, 0), 0) do n + elem(p, 1) - Map.get(y, elem(p, 0), 0) else n end end)
-  end
-# byte_slice: at most size bytes from start (from the end when negative): a
-# start inside a character moves on to the next, and a character the size
-# cuts is left out.
-#: byte_slice/3
-  def byte_slice(s: string, start: integer, size: integer): string do
-    total = byte_size(s)
-    from = if start < 0 do max(total + start, 0) else start end
-    a = Sys.addr(s)
-    if size <= 0 or from >= total do "" else
-      at = bs_on(a, from, total)
-      stop = min(at + size, total)
-      if at >= stop do "" else Sys.text(a + at, bs_back(a + at, stop - at, stop - at - 1)) end
-    end
-  end
-  defp bs_on(a: integer, i: integer, n: integer): integer do
-    if i < n and div(Sys.byte(a + i), 64) == 2 do bs_on(a, i + 1, n) else i end
-  end
-  defp bs_back(p: integer, len: integer, k: integer): integer do
-    if k < 0 or k < len - 4 do len else
-      c = Sys.byte(p + k)
-      if div(c, 64) == 2 do bs_back(p, len, k - 1) else
-        need = if c >= 240 do 4 else if c >= 224 do 3 else if c >= 192 do 2 else 1 end end end
-        if c >= 192 and c <= 247 and len - k < need do k else len end
-      end
-    end
-  end
-# chunk: runs of valid UTF-8 and of bytes that are not (:valid), or of
-# printable characters and of others (:printable).
-#: chunk/2 needs printable?/1 Sys.rune/2
-  def chunk(s: string, t: atom): list[string] do
-    if t != :valid and t != :printable do raise("String.chunk takes :valid or :printable, not :#{t}") end
-    start: list[string] = []
-    Enum.reverse(ch_run(Sys.addr(s), byte_size(s), 0, 0, -1, t == :printable, start))
-  end
-  defp ch_run(a: integer, n: integer, i: integer, from: integer, kind: integer, printable: boolean, done: list[string]): list[string] do
-    if i >= n do if i > from do [Sys.text(a + from, i - from) | done] else done end else
-      v = Sys.rune(a + i, n - i)
-      w = if v == 0 do 1 else div(v, 2097152) end
-      k = if v == 0 or v == 2162685 do 0 else if printable and not String.printable?(Sys.text(a + i, w)) do 0 else 1 end end
-      if kind >= 0 and k != kind do ch_run(a, n, i + w, i, k, printable, [Sys.text(a + from, i - from) | done]) else ch_run(a, n, i + w, from, k, printable, done) end
-    end
-  end
-#: equivalent?/2 needs normalize/2
-  def equivalent?(a: string, b: string): boolean do
-    String.normalize(a, :nfd) == String.normalize(b, :nfd)
-  end
-#: next_grapheme_size/1 needs graphemes/1
-  def next_grapheme_size(s: string): option[tuple[integer, string]] do
-    case String.graphemes(s) do
-      [] -> none
-      [g | _] -> some({byte_size(g), Sys.text(Sys.addr(s) + byte_size(g), byte_size(s) - byte_size(g))})
-    end
-  end
-# replace_invalid: each maximal subpart of a sequence that is not UTF-8
-# becomes the replacement, as Unicode's rule has it.
-#: replace_invalid/1 needs replace_invalid/2
-  def replace_invalid(s: string): string do
-    String.replace_invalid(s, "\uFFFD")
-  end
-#: replace_invalid/2 needs Sys.rune/2
-  def replace_invalid(s: string, by: string): string do
-    start: list[string] = []
-    Enum.join(Enum.reverse(ri_run(Sys.addr(s), byte_size(s), 0, by, start)), "")
-  end
-  defp ri_run(a: integer, n: integer, i: integer, by: string, done: list[string]): list[string] do
-    if i >= n do done else
-      v = Sys.rune(a + i, n - i)
-      w = if v == 0 do 1 else div(v, 2097152) end
-      if v == 0 or v == 2162685 do ri_run(a, n, i + ri_part(a + i, n - i), by, [by | done]) else ri_run(a, n, i + w, by, [Sys.text(a + i, w) | done]) end
-    end
-  end
-  defp ri_part(p: integer, left: integer): integer do
-    c = Sys.byte(p)
-    need = if c >= 194 and c <= 223 do 2 else if c >= 224 and c <= 239 do 3 else if c >= 240 and c <= 244 do 4 else 0 end end end
-    low = if c == 224 do 160 else if c == 240 do 144 else 128 end end
-    high = if c == 237 do 159 else if c == 244 do 143 else 191 end end
-    if need == 0 do 1 else ri_more(p, left, 1, need, low, high) end
-  end
-  defp ri_more(p: integer, left: integer, k: integer, need: integer, low: integer, high: integer): integer do
-    if k >= need or k >= left do k else
-      b = Sys.byte(p + k)
-      fits = if k == 1 do b >= low and b <= high else b >= 128 and b <= 191 end
-      if fits do ri_more(p, left, k + 1, need, low, high) else k end
-    end
-  end
-#: to_charlist/1 needs Sys.rune/2
-  def to_charlist(s: string): list[integer] do
-    start: list[integer] = []
-    Enum.reverse(tc_run(Sys.addr(s), byte_size(s), start))
-  end
-  defp tc_run(a: integer, n: integer, done: list[integer]): list[integer] do
-    if n == 0 do done else
-      v = Sys.rune(a, n)
-      w = if v == 0 do 1 else div(v, 2097152) end
-      tc_run(a + w, n - w, [if v == 0 do 65533 else rem(v, 2097152) end | done])
-    end
-  end
-
