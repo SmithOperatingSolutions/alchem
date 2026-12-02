@@ -43,6 +43,7 @@ REASONS = {
     'ansi': '`IO.ANSI.format` gives a string',
     'clock': 'the BEAM\'s monotonic clock may start below zero',
     'stat': '`stat` and `write_stat` hold size, type, access, mtime and mode',
+    'a list': '`query_decoder` (a list)',
 }
 
 # Examples that differ from Elixir by design, by name, and why.
@@ -58,6 +59,8 @@ DEPARTURES = {
     'File/File.read_link/1': 'result',
     'File/File.write_stat/1': 'stat',
     'Keyword/Keyword.pop_first/1': 'option',
+    'URI/URI.default_port/1': 'option',
+    'URI/URI.query_decoder/1': 'a list',
     'String/String.next_grapheme_size/1': 'option',
     'List/List.first/1': 'option',
     'List/List.last/1': 'option',

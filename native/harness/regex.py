@@ -2198,7 +2198,7 @@ REJECTS=['defmodule Main do\n  def main() do\n    IO.puts(inspect(~r/a/ == ~r/a/
  'defmodule Main do\n  def main() do\n    IO.puts(inspect(Regex.run(~r/a/)))\n  end\nend\n',
  'defmodule Main do\n  def main() do\n    x: regex = "a"\n    IO.puts(inspect(x))\n  end\nend\n',
  'defmodule Main do\n  def main() do\n    IO.puts(inspect(~r/a/ < ~r/b/))\n  end\nend\n',
- 'defmodule Main do\n  def main() do\n    IO.puts(inspect(Regex.escape("a.b")))\n  end\nend\n',
+ 'defmodule Main do\n  def main() do\n    IO.puts(inspect(Regex.unescape("a.b")))\n  end\nend\n',
  'defmodule Main do\n  def main() do\n    IO.puts(inspect(~r/a/x == 1))\n  end\nend\n',
  'defmodule Main do\n  def main() do\n    IO.puts(inspect(Enum.to_list(String.splitter("a1b2c", ~r/\\d/))))\n  end\nend\n',
  'defmodule Main do\n  def main() do\n    IO.puts(Regex.source(~r/(?!a)\\E/))\n  end\nend\n',
