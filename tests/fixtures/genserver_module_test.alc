@@ -1,0 +1,111 @@
+defmodule GenserverModuleTest do
+  @moduletag area: "GenServer"
+
+  use GenServer
+
+  @type request :: :read | :hold | :release | {:add, integer}
+  @type note :: :reset | {:set, integer}
+
+  @impl true
+  def init(total: integer) do
+    if total < 0 do
+      {:stop, :negative}
+    else
+      if total == 0 do :ignore else {:ok, total} end
+    end
+  end
+
+  @impl true
+  def handle_call(:read: request, _from: GenServer.from[integer], total: integer) do
+    {:reply, total, total}
+  end
+
+  def handle_call(:hold, from, total) do
+    Task.start(fn -> GenServer.reply(from, total * 10) end)
+    {:noreply, total}
+  end
+
+  def handle_call(:release, _from, total) do
+    {:stop, :normal, total, total}
+  end
+
+  def handle_call({:add, n}, _from, total) do
+    {:reply, total + n, total + n}
+  end
+
+  @impl true
+  def handle_cast(:reset: note, _total: integer) do
+    {:noreply, 1}
+  end
+
+  def handle_cast({:set, n}, _total) do
+    {:noreply, n}
+  end
+
+  describe "starting" do
+    test "start_link runs init in the server and gives {:ok, server}" do
+      {:ok, server} = GenServer.start_link(__MODULE__, 5)
+      assert(GenServer.call(server, :read) == 5)
+      GenServer.stop(server)
+    end
+
+    test "start gives :ignore and {:error, reason} for what init says" do
+      case GenServer.start(__MODULE__, 0) do
+        :ignore -> assert(true)
+        _ -> flunk("init's :ignore")
+      end
+      case GenServer.start(__MODULE__, -1) do
+        {:error, reason} -> assert(reason == :negative)
+        _ -> flunk("init's {:stop, :negative}")
+      end
+    end
+
+    test "a name is registered once, and whereis finds the server under it" do
+      {:ok, server} = GenServer.start(__MODULE__, 2, name: __MODULE__)
+      case GenServer.start(__MODULE__, 3, name: __MODULE__) do
+        {:error, reason} -> assert(reason == :already_started)
+        _ -> flunk("started twice under one name")
+      end
+      case GenServer.whereis(__MODULE__) do
+        some(found) -> assert(GenServer.call(found, :read) == 2)
+        none -> flunk("not registered")
+      end
+      GenServer.stop(server, :normal, 1000)
+      case GenServer.whereis(__MODULE__) do
+        some(_) -> flunk("still registered")
+        none -> assert(true)
+      end
+    end
+  end
+
+  describe "requests" do
+    test "call returns handle_call's reply, by the server or the module's name" do
+      {:ok, server} = GenServer.start(__MODULE__, 1, name: __MODULE__)
+      assert(GenServer.call(server, {:add, 2}) == 3)
+      assert(GenServer.call(__MODULE__, {:add, 4}, 1000) == 7)
+      GenServer.stop(server)
+    end
+
+    test "cast changes the state without waiting" do
+      {:ok, server} = GenServer.start(__MODULE__, 4)
+      GenServer.cast(server, {:set, 9})
+      assert(GenServer.call(server, :read) == 9)
+      GenServer.cast(server, :reset)
+      assert(GenServer.call(server, :read) == 1)
+      GenServer.stop(server)
+    end
+
+    test "reply answers a call that handle_call left for later" do
+      {:ok, server} = GenServer.start(__MODULE__, 3)
+      assert(GenServer.call(server, :hold) == 30)
+      GenServer.stop(server)
+    end
+
+    test "{:stop, reason, reply, state} replies and then stops the server" do
+      {:ok, server} = GenServer.start(__MODULE__, 6)
+      assert(GenServer.call(server, :release) == 6)
+      {ended, _} = Server.await(server, 1000)
+      assert(ended)
+    end
+  end
+end

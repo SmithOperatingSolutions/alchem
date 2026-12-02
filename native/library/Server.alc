@@ -28,7 +28,11 @@
     Sys.poke(s + 32, Process.__word(f))
     s
   end
-#: _step/1 needs Process._check/1 Process._free/2 Process._g/0 Process._recv/3 _answer/3 _more/3 _value/2
+# The server block's last word is where the answer to the request being
+# handled goes: its cell, 0 when nobody waits for one or the handler left
+# the answer to a from (__defer), or minus a cell __from made, whose word
+# at 8 is the answer cell until either answers.
+#: _step/1 needs Process._check/1 Process._free/2 Process._g/0 Process._recv/3 _answer/3 _more/3 _value/2 _left_answer/1
   def _step(x: integer): integer do
     g = Process._g()
     p = Sys.peek(g)
@@ -36,13 +40,77 @@
     Process._recv(g, p, -1)
     m = Sys.peek(g + 184)
     v = Server._value(Sys.peek(m + 8), Sys.peek(m + 16))
-    a = Sys.peek(m + 24)
+    b = Sys.peek(p + 272)
+    Sys.poke(b + 40, Sys.peek(m + 24))
     Process._free(g, m)
     h: fn[integer, integer, tuple[integer, integer]] = Process.__any(Sys.peek(x + 16))
     {n, r} = h(Sys.peek(x + 8), v)
     Sys.poke(x + 8, n)
+    a = Server._left_answer(b)
     if a != 0 do Server._answer(g, a, r) end
     Server._more(g, p, x)
+  end
+# The cell the handler's result answers, once it has returned: none when
+# it deferred or a from answered already.
+#: _left_answer/1
+  def _left_answer(b: integer): integer do
+    w = Sys.peek(b + 40)
+    Sys.poke(b + 40, 0)
+    if w >= 0 do w else
+      a = Sys.peek(0 - w + 8)
+      Sys.poke(0 - w + 8, 0)
+      a
+    end
+  end
+# How the request being handled is answered later, from this process or
+# another: given a value, it answers the caller with wrap of it, once
+# (GenServer's from; Server.__from to the checker, whose library this
+# names gen_from, as a name with __ is the compiler's own).
+#: gen_from/1 needs Process._cell/4 Process._g/0 _answered/2
+  def gen_from(wrap: fn[a, r]): fn[a, atom] do
+    g = Process._g()
+    b = Sys.peek(Sys.peek(g) + 272)
+    if b == 0 do raise("a caller to reply to exists only in a server") end
+    w = Sys.peek(b + 40)
+    a = if w >= 0 do w else Sys.peek(0 - w + 8) end
+    once = Process._cell(g, a, 0, 0)
+    if w != 0 do Sys.poke(b + 40, 0 - once) end
+    fn(v: a): atom do Server._answered(once, Process.__word(wrap(v))) end
+  end
+#: _answered/2 needs Process._g/0 _answer/3
+  def _answered(once: integer, w: integer): atom do
+    a = Sys.peek(once + 8)
+    if a != 0 do
+      Sys.poke(once + 8, 0)
+      Server._answer(Process._g(), a, w)
+    end
+    :ok
+  end
+# The handler leaves the answer to the request it handles to a from.
+#: gen_defer/0 needs Process._g/0
+  def gen_defer(): boolean do
+    b = Sys.peek(Sys.peek(Process._g()) + 272)
+    if b == 0 do raise("only a server defers a reply") end
+    Sys.poke(b + 40, 0)
+    true
+  end
+# The server ends, once its handler returns, with the reason given:
+# GenServer's {:stop, reason, state}.
+#: gen_exit/1 needs Atom.to_string/1 Process._cancel/4 Process._g/0
+  def gen_exit(reason: atom): boolean do
+    g = Process._g()
+    p = Sys.peek(g)
+    if Sys.peek(p + 272) == 0 do raise("only a server stops itself with a reason") end
+    Process._cancel(g, p, Process.__word(Atom.to_string(reason)), 0)
+    true
+  end
+# The calling process and the server are linked, as GenServer.start_link
+# links them once the server's init has succeeded.
+#: gen_link/1 needs Process._check/1 Process._g/0 Process._link/3 _life/1
+  def gen_link(s: server[q, r]): boolean do
+    g = Process._g()
+    Process._check(g)
+    Process._link(g, Sys.peek(g), Server._life(s.at)) == 1
   end
 #: _some/1
   def _some(b: integer): option[server[q, r]] do

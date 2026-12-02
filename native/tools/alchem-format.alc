@@ -322,6 +322,8 @@ defmodule AlchemFormat do
     items = its(e, "Args")
     args = Enum.map(items, fn item -> if keyword?(item) do keyword_text(item, n) else expr(item, n) end end)
     if present?(g(e, "Right")) do "[" <> join(args, ", ") <> " | " <> expr(g(e, "Right"), n) <> "]" else
+    # The options a call ends with, written without brackets.
+    if tx(e, "Op") == "keywords" do join(args, ", ") else
       # A long list puts each element on a line of its own, as does a list
       # with comments among its elements, and one holding a heredoc among
       # other elements.
@@ -335,6 +337,7 @@ defmodule AlchemFormat do
         end)
         "[\n" <> join(lines, ",\n") <> "\n" <> remarks(lines_of(e, "Closing"), n + 1) <> indent(n) <> "]"
       end
+    end
     end
   end
 
@@ -666,7 +669,7 @@ defmodule AlchemFormat do
     constants = Enum.map(Enum.with_index(its(p, "Constants")), fn {c, i} ->
       (if i == 0 and constants_before do "\n" else "" end) <> remarks(lines_of(c, "Comments"), 1) <> "  @" <> tx(c, "Name") <> " " <> expr(g(c, "Value"), 1) <> "\n"
     end)
-    types_before = count(p, ["Imports", "Requires", "Constants", "ModuleDoc"]) > 0
+    types_before = count(p, ["Imports", "Requires", "Uses", "Doctests", "Tags", "Constants", "ModuleDoc"]) > 0
     declared = its(p, "Types")
     # Types declared with @type one after another stay together.
     types = Enum.map(Enum.with_index(declared), fn {decl, i} ->
@@ -802,9 +805,18 @@ defmodule AlchemFormat do
         inner = if block_name != "" do 1 else 0 end
         {described, open2} = open_describes(p, open1, Enum.drop(path, shared), [])
         d = length(open2) + 1 + inner
-        lead = remarks(lines_of(f, "Comments"), d) <> docstring("doc", tx(f, "Doc"), d) <> remarks(note(p, line_key("documented:", f)), d)
+        lead = remarks(lines_of(f, "Comments"), d) <> docstring("doc", tx(f, "Doc"), d) <> impl_marks(p, i, 0, d) <> remarks(note(p, line_key("documented:", f)), d)
         text = closed <> ended <> gap <> started <> described <> lead <> function_text(f, length(open2) + 1)
         functions_text(p, rest, i + 1, before, open2, block_name, [text | done])
+    end
+  end
+
+  # Each @impl above the i-th function, with the comments above it; the
+  # last line of its note is the mark itself.
+  def impl_marks(p: AlchemJson.J, i: integer, n: integer, d: integer): string do
+    lines = note(p, "impl:" <> Integer.to_string(i) <> ":" <> Integer.to_string(n))
+    if lines == [] do "" else
+      remarks(Enum.drop(lines, -1), d) <> indent(d) <> List.last(lines, "") <> "\n" <> impl_marks(p, i, n + 1, d)
     end
   end
 

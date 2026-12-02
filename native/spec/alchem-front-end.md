@@ -174,6 +174,26 @@ stays where it was. `inspect` writes a value of a type named `__tagged` as
 Elixir does, `{:add, 5}` and `:read` (`ni_tagged`, and `ins_tagged` in
 `spec/integer-parse-x86_64.s`).
 
+A module that says `use GenServer` is lowered as the pinned lowering
+lowers it (`tools/alchem-genserver.alc`, `AlchemGenServer.expanded`): the
+callbacks' parameter types give the server its types, a callback written
+without a result type gets GenServer's, and the types and functions that
+run the callbacks on `Server` are made as Alchem source, the same text as
+`genServerSource`, read by the parser and placed at the `use`. The walk
+checks `GenServer.call` and its kin, `send` and `Process.send_after` given a
+server, as the calls of those functions, and notes each with its callee and
+arguments. `AlchemTagged` then gives the compiler, besides the unions:
+each noted call as that call, its arguments kept where they are; the
+result types written; the module's server code in classic form
+(`AlchemGenServer.source` with `classic`), before its last `end`, GenServer's
+results as the constructors of `library/GenServer.alc` and the library's
+deferred reply, exit and link (`Server.__from` and the rest) as
+`Server.gen_from` and its kin, since a name with `__` is the compiler's own;
+the `use` and each `@impl` as spaces; a type another module's
+`@type name :: type` names, `Counter.server`, as the type it stands for;
+`GenServer.from[r]` as `fn[r, atom]`; and the options a call ends with,
+`f(x, name: value)`, in brackets. Every line stays where it was.
+
 Before the bodies come the program's protocols (`checker.protocols`: each
 `defimpl` against what its protocol declares, and each implementation
 whole), and a call through a protocol is the call of the function that

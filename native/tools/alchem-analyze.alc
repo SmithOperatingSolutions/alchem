@@ -33,18 +33,20 @@ defmodule AlchemAnalyze do
   # each group of clauses of one name, or more where the clauses' types make
   # forms of it, the later named name#2, name#3; a test or a setup block
   # stays as it is.
-  def forms_of(functions: list[AlchemJson.J]): list[tuple[string, AlchemJson.J, string]] do
+  # tagged: the unions the module declares with @type, whose type a clause
+  # that matches an atom takes from another (atomsTagged).
+  def forms_of(functions: list[AlchemJson.J], tagged: list[string]): list[tuple[string, AlchemJson.J, string]] do
     nothing: list[tuple[string, AlchemJson.J, string]] = []
-    forms_onto(functions, nothing)
+    forms_onto(functions, nothing, tagged)
   end
   # done: the forms so far, the last one first; a loop, as
   # AlchemLower.merged_onto is.
-  def forms_onto(functions: list[AlchemJson.J], done: list[tuple[string, AlchemJson.J, string]]): list[tuple[string, AlchemJson.J, string]] do
+  def forms_onto(functions: list[AlchemJson.J], done: list[tuple[string, AlchemJson.J, string]], tagged: list[string]): list[tuple[string, AlchemJson.J, string]] do
     case functions do
       [] -> Enum.reverse(done)
       [first | rest] ->
         count = AlchemLower.group_end(functions, first, rest, 0)
-        group = [first | Enum.take(rest, count)]
+        group = AlchemLower.atoms_tagged([first | Enum.take(rest, count)], tagged)
         left = Enum.drop(rest, count)
         made = if tx(first, "Test") != "" or truth(first, "Setup") do [{tx(first, "Name"), first, tx(first, "Type")}] else
           Enum.map(Enum.with_index(AlchemLower.forms(group)), fn {form, n} ->
@@ -59,7 +61,7 @@ defmodule AlchemAnalyze do
             {if n > 0 do tx(first, "Name") <> "#" <> Integer.to_string(n + 1) else tx(first, "Name") end, clause, returns}
           end)
         end
-        forms_onto(left, Enum.reduce(made, done, fn one, sofar -> [one | sofar] end))
+        forms_onto(left, Enum.reduce(made, done, fn one, sofar -> [one | sofar] end), tagged)
     end
   end
 
@@ -80,7 +82,7 @@ defmodule AlchemAnalyze do
     Enum.flat_map(units, fn {path, tree, renamed} ->
       module = tx(tree, "Module")
       types = Enum.map(Enum.filter(its(tree, "Types"), fn d -> tx(d, "Kind") != "alias" end), fn d -> tx(d, "Local") end)
-      Enum.map(forms_of(renamed), fn {local, clause, returns} ->
+      Enum.map(forms_of(renamed, AlchemLower.tagged_locals(tree)), fn {local, clause, returns} ->
         name = if path == entry and local == "main" do "main" else module <> "." <> local end
         %Defined{name: name, local: local, clause: clause, type: qualified_type(returns, module, types), path: path}
       end)

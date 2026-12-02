@@ -3,6 +3,7 @@ defmodule AlchemLower do
   import "alchem-parse.alc"
   import "alchem-types.alc"
   import "alchem-format.alc"
+  import "alchem-genserver.alc"
   # The module as the pinned compiler's ParseModule gives it, the tree its
   # checker reads (lower_module), and what ParseModule finds wrong in it once
   # it is parsed (problem): resolveConstants and lower (separateArities,
@@ -26,10 +27,14 @@ defmodule AlchemLower do
   def problem(tree: AlchemJson.J): string do
     constants = constants_problem(tree)
     if constants != "" do constants else
-      {renamed, arities} = separate_arities(tree)
-      if arities != "" do arities else
-        merged = merge_problem(renamed, tagged_locals(tree))
-        if merged != "" do merged else alias_problem(tree) end
+      case AlchemGenServer.expanded(tree) do
+        error(why) -> why
+        ok(served) ->
+          {renamed, arities} = separate_arities(served)
+          if arities != "" do arities else
+            merged = merge_problem(renamed, tagged_locals(served))
+            if merged != "" do merged else alias_problem(served) end
+          end
       end
     end
   end
@@ -368,7 +373,12 @@ defmodule AlchemLower do
   end
 
   def lowered(tree: AlchemJson.J): AlchemJson.J do
-    merged = merge_clauses(rename_arities(resolve_constants(tree)))
+    resolved = resolve_constants(tree)
+    served = case AlchemGenServer.expanded(resolved) do
+      ok(made) -> made
+      error(_) -> resolved
+    end
+    merged = merge_clauses(rename_arities(served))
     statements = [fn(b: list[AlchemJson.J]): list[AlchemJson.J] do desugar_unless(b) end, fn(b: list[AlchemJson.J]): list[AlchemJson.J] do desugar_receives(b) end,
       fn(b: list[AlchemJson.J]): list[AlchemJson.J] do desugar_clauses(b) end, fn(b: list[AlchemJson.J]): list[AlchemJson.J] do desugar_conds(b) end,
       fn(b: list[AlchemJson.J]): list[AlchemJson.J] do desugar_withs(b) end, fn(b: list[AlchemJson.J]): list[AlchemJson.J] do desugar_checks(b) end]
@@ -878,7 +888,9 @@ defmodule AlchemLower do
   def q_type(n: Names, t: string): string do q_type_at(n, t, 0) end
   def q_type_at(n: Names, t: string, depth: integer): string do
     if t == "" do t else
-      {head, args} = AlchemTypeNames.split_type(t)
+      {head0, args0} = AlchemTypeNames.split_type(t)
+      # GenServer.from[r] is what it is, fn[r, atom] (expandFrom).
+      {head, args} = if head0 == "GenServer.from" and length(args0) == 1 do {"fn", args0 ++ ["atom"]} else {head0, args0} end
       standing = if args == [] and depth <= length(n.aliases) do Enum.find(n.aliases, fn {name, _} -> name == head end) else none end
       case standing do
         some({_, target}) -> q_type_at(n, target, depth + 1)
@@ -935,11 +947,39 @@ defmodule AlchemLower do
     c >= 65 and c <= 90
   end
 
-  def qualify(tree: AlchemJson.J): AlchemJson.J do
+  # What a module's public @type aliases stand for, by their qualified
+  # names, for the modules that import it (Program.Aliases).
+  def module_aliases(tree: AlchemJson.J): list[tuple[string, string]] do
+    n = names_of(tree)
+    Enum.flat_map(aliases_of(tree), fn {name, d} -> if tx(d, "Attribute") == "typep" do [] else [{q_qualified(n, name), q_type(n, tx(d, "Alias"))}] end end)
+  end
+  # ExpandModuleAliases: Module.name, where another module declares name
+  # with @type name :: type, replaced by the type it stands for.
+  def aliases_expanded(tree: AlchemJson.J, aliases: list[tuple[string, string]]): AlchemJson.J do
+    n = %Names{module: "", local: [], retiring: false, aliases: aliases}
+    types = q_map(g(tree, "Types"), fn d ->
+      AlchemJson.put_all(d, [{"Fields", q_params(n, g(d, "Fields"))}, {"Variants", q_map(g(d, "Variants"), fn v -> AlchemJson.put(v, "Fields", q_params(n, g(v, "Fields"))) end)}])
+    end)
+    functions = q_map(g(tree, "Functions"), fn f ->
+      params = q_map(q_params(n, g(f, "Params")), fn p -> AlchemJson.put(p, "Pattern", q_pattern(n, g(p, "Pattern"))) end)
+      AlchemJson.put_all(f, [{"Params", params}, {"Type", AlchemJson.J.text(q_type(n, tx(f, "Type")))}, {"Guard", q_expr(n, g(f, "Guard"))}, {"Body", q_block(n, g(f, "Body"))}])
+    end)
+    AlchemJson.put_all(tree, [{"Types", types}, {"Functions", functions}])
+  end
+
+  # The names a module's own types are known by, and what its @type
+  # aliases stand for.
+  def names_of(tree: AlchemJson.J): Names do
     module = tx(tree, "Module")
     kept = Enum.filter(its(tree, "Types"), fn d -> tx(d, "Kind") != "alias" end)
     aliases = Enum.map(aliases_of(tree), fn {name, d} -> {name, tx(d, "Alias")} end)
-    n = %Names{module: module, local: Enum.map(kept, fn d -> tx(d, "Local") end), retiring: module in ["DiskStore", "WebSocket", "Version", "OptionParser"], aliases: aliases}
+    %Names{module: module, local: Enum.map(kept, fn d -> tx(d, "Local") end), retiring: module in ["DiskStore", "WebSocket", "Version", "OptionParser"], aliases: aliases}
+  end
+
+  def qualify(tree: AlchemJson.J): AlchemJson.J do
+    kept = Enum.filter(its(tree, "Types"), fn d -> tx(d, "Kind") != "alias" end)
+    aliases = Enum.map(aliases_of(tree), fn {name, d} -> {name, tx(d, "Alias")} end)
+    n = names_of(tree)
     types = q_map(if aliases == [] do g(tree, "Types") else (if kept == [] do AlchemJson.J.null else AlchemJson.J.list(kept) end) end, fn d ->
       AlchemJson.put_all(d, [{"Name", AlchemJson.J.text(q_qualified(n, tx(d, "Local")))}, {"Fields", q_params(n, g(d, "Fields"))},
         {"Variants", q_map(g(d, "Variants"), fn v -> AlchemJson.put(v, "Fields", q_params(n, g(v, "Fields"))) end)}])

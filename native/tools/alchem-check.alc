@@ -6,6 +6,7 @@ defmodule AlchemCheck do
   import "alchem-analyze.alc"
   import "alchem-typing.alc"
   import "alchem-macros.alc"
+  import "alchem-genserver.alc"
   # What the pinned compiler says of a program it refuses, as far as this
   # module follows it (spec/alchem-front-end.md): the program an entry file
   # makes with the files it imports, read as the pinned compiler's
@@ -84,7 +85,7 @@ defmodule AlchemCheck do
 
   def reserved?(name: string): boolean do
     name in ["IO", "List", "Map", "Process", "Supervisor", "Server", "String", "Integer", "Float", "File", "System", "Time",
-      "Kernel", "Enum", "Stream", "MapSet", "Path", "Base", "Binary", "Bitwise", "Regex", "Task", "Agent", "Function", "JSON", "Date", "DateTime", "NaiveDateTime", "Calendar", "URI", "Version", "Duration", "Logger", "OptionParser", "Atom", "Keyword", "Port", "Node", "Registry", "DynamicSupervisor", "TCP", "HTTP", "Task.Supervisor", "TCP.Event", "UDP", "UDP.Event", "Gen", "IO.ANSI", "Port.Info", "File.Stat", "Version.Requirement", "PortEvent", "Range", "WebSocket", "WebSocket.Event", "Markup.Value", "Markup.Parts", "Crypto", "Markup", "DiskStore"]
+      "Kernel", "Enum", "Stream", "MapSet", "Path", "Base", "Binary", "Bitwise", "Regex", "Task", "Agent", "Function", "JSON", "Date", "DateTime", "NaiveDateTime", "Calendar", "URI", "Version", "Duration", "Logger", "OptionParser", "Atom", "Keyword", "Port", "Node", "Registry", "DynamicSupervisor", "TCP", "HTTP", "Task.Supervisor", "TCP.Event", "UDP", "UDP.Event", "Gen", "IO.ANSI", "Port.Info", "File.Stat", "Version.Requirement", "PortEvent", "Range", "WebSocket", "WebSocket.Event", "Markup.Value", "Markup.Parts", "Crypto", "Markup", "DiskStore", "GenServer"]
   end
   def retiring?(name: string): boolean do name in ["DiskStore", "WebSocket", "Version", "OptionParser"] end
 
@@ -239,6 +240,9 @@ defmodule AlchemCheck do
               places = Enum.flat_map(notes, fn n ->
                 case n do
                   AlchemTyping.Note.tagged(source, line, column, constructor, fields) -> [{source, line, column, constructor, fields}]
+                  # A call made the call of what use GenServer gave a module
+                  # (AlchemTagged.served_edits): its callee and arguments.
+                  AlchemTyping.Note.served(source, line, column, callee, args) -> [{source, line, column, Enum.join([callee | args], "\u{1E}"), -1}]
                   _ -> none_tagged
                 end
               end)
@@ -296,7 +300,11 @@ defmodule AlchemCheck do
   end
 
   def assembled(loaded: Loaded, entry: string): AlchemJson.J do
-    lowered = Enum.map(loaded.order, fn u -> {u, AlchemLower.lowered(u.tree)} end)
+    aliases = Enum.flat_map(loaded.order, fn u -> AlchemLower.module_aliases(u.tree) end)
+    lowered = Enum.map(loaded.order, fn u ->
+      tree = AlchemLower.lowered(u.tree)
+      {u, if aliases == [] do tree else AlchemLower.aliases_expanded(tree, aliases) end}
+    end)
     functions = Enum.flat_map(lowered, fn {u, tree} ->
       module = tx(tree, "Module")
       keyed = fn(name: string): string do if u.path == entry and name == "main" do "main" else module <> "." <> name end end
@@ -362,7 +370,15 @@ defmodule AlchemCheck do
                   error(why) -> error(syntax_problem(path, why))
                   ok(tree) ->
                     lowered = AlchemLower.problem(tree)
-                    if lowered != "" do error(syntax_problem(path, lowered)) else declared(path, tree, given) end
+                    if lowered != "" do error(syntax_problem(path, lowered)) else
+                      # A use GenServer is expanded where the module is read,
+                      # as the pinned lowering expands it.
+                      served = case AlchemGenServer.expanded(tree) do
+                        ok(made) -> made
+                        error(_) -> tree
+                      end
+                      declared(path, served, given)
+                    end
                 end
               end
           end
