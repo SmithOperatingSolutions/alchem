@@ -339,8 +339,14 @@ def surroundings(home,pinned=False,building=False):
 
 def against(pinned,alchem):
     count=0
-    for name,files,lines in [(s['name'],s['files'],s['lines']) for s in cases()]:
+    for recorded in cases():
+        name,files,lines=recorded['name'],recorded['files'],recorded['lines']
         theirs,left=scene(pinned,files,lines,True);ours,kept=scene(alchem,files,lines)
+        # What departs from the frozen reference by design (the native
+        # documentation, say) is what was recorded, there being nothing of
+        # the platform in it.
+        for i in recorded.get('departs',[]):theirs[i]=recorded['runs'][i]
+        if recorded.get('departs_left'):left=recorded['left']
         for arguments,seen,expected in zip(lines,ours,theirs):
             assert seen==expected,(name,arguments,seen,expected)
             count+=1
