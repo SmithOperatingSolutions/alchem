@@ -490,15 +490,28 @@ defmodule AlchemParse do
         "[" -> sequence_pattern(adv(p), pat, "list", "]")
         "identifier" -> name_pattern(adv(p), t, pat)
         _ ->
+          if t.kind == "operator" and t.text == "<<" do bits_pattern(adv(p), pat, [], []) else
           if t.kind in ["integer", "float", "string", "atom", "operator"] do
             with ok({e, p1}) <- atom(p) do
               if text(e, "Kind") != "literal" do error(problem(t.line, t.column, "expected literal pattern")) else
-                ok({set(pat, [{"Kind", s("literal")}, {"Value", get(e, "Value")}]), p1})
+                value = set(pat, [{"Kind", s("literal")}, {"Value", get(e, "Value")}])
+                # "prefix" <> rest: the string and then the rest of it.
+                if t.kind == "string" and peek(p1).kind == "operator" and peek(p1).text == "<>" do
+                  case pattern_of(adv(p1)) do
+                    error(why) -> error(why)
+                    ok({rest, p2}) ->
+                      rest_kind = text(rest, "Kind")
+                      if rest_kind != "name" and rest_kind != "wildcard" do error(problem(line_of(rest), column_of(rest), "the rest after \"...\" <> is a name or _")) else
+                        ok({set(pat, [{"Kind", s("bits")}, {"Children", made([value, rest])}, {"Labels", made_strs(["", "<>"])}]), p2})
+                      end
+                  end
+                else ok({value, p1}) end
               end
             else
               error(why) -> error(why)
             end
           else error(problem(t.line, t.column, "expected pattern")) end
+          end
       end
       case outcome do
         ok({made_pattern, after_it}) -> ok({made_pattern, ascend(after_it, given.depth)})
@@ -891,11 +904,100 @@ end
         error(why) -> error(why)
         ok({value, p1}) ->
           c = peek(p1)
-          spec = ahead(p1, 1)
           if c.kind != ":" do bits_next(p1, e, args ++ [value], kinds ++ [""]) else
-            if spec.kind != "atom" or spec.text != "binary" do
-              error(problem(c.line, c.column, "a segment of <<...>> is an integer, of which it keeps a byte, or a string written value::binary; sizes and other types are not taken"))
-            else bits_next(adv_n(p1, 2), e, args ++ [value], kinds ++ ["binary"]) end
+            # The sizes written as expressions are the bits' Keys, a
+            # modifier naming the k-th size(#k).
+            sized = AlchemJson.items_of(get(e, "Keys"))
+            case modifiers(adv(p1), length(sized), false) do
+              error(why) -> error(why)
+              ok({label, more, p2}) -> bits_next(p2, set(e, [{"Keys", AlchemJson.J.list(sized ++ more)}]), args ++ [value], kinds ++ [label])
+            end
+          end
+      end
+    end
+  end
+  # What follows :: in a segment of <<...>>: its type, size and the rest,
+  # Elixir's binary-size(4), 16-little, size(n)-unit(8) or utf8, as one
+  # label of the items apart by "-", as written (16 a size). A size given
+  # by an expression is size(#k), k counted from first, and the expression
+  # one of those given back; in a pattern a size is a number or a name,
+  # size(@name), or size(@^name) written pinned.
+  def modifiers(p: P, first: integer, in_pattern: boolean): result[tuple[string, list[AlchemJson.J], P], string] do
+    t = peek(p)
+    if t.kind == ":" and ahead(p, 1).kind == "integer" do
+      more(adv_n(p, 2), [ahead(p, 1).text], [], first, in_pattern)
+    else
+      if t.kind != "atom" do error(problem(t.line, t.column, "a segment's type follows ::, as integer, binary, size(8) or 16")) else
+        case modifier_argument(adv(p), t.text, [], first, in_pattern) do
+          error(why) -> error(why)
+          ok({item, sized, p1}) -> more(p1, [item], sized, first, in_pattern)
+        end
+      end
+    end
+  end
+  def more(p: P, items: list[string], sized: list[AlchemJson.J], first: integer, in_pattern: boolean): result[tuple[string, list[AlchemJson.J], P], string] do
+    t = peek(p)
+    if t.kind == "operator" and t.text == "-" and (ahead(p, 1).kind == "identifier" or ahead(p, 1).kind == "integer") do
+      word = ahead(p, 1)
+      if word.kind == "integer" do more(adv_n(p, 2), items ++ [word.text], sized, first, in_pattern) else
+        case modifier_argument(adv_n(p, 2), word.text, sized, first, in_pattern) do
+          error(why) -> error(why)
+          ok({item, now, p1}) -> more(p1, items ++ [item], now, first, in_pattern)
+        end
+      end
+    else ok({Enum.join(items, "-"), sized, p}) end
+  end
+  def modifier_argument(p: P, name: string, sized: list[AlchemJson.J], first: integer, in_pattern: boolean): result[tuple[string, list[AlchemJson.J], P], string] do
+    if peek(p).kind != "(" do
+      if name in ["integer", "float", "binary", "bytes", "bitstring", "bits", "utf8", "utf16", "utf32", "signed", "unsigned", "big", "little", "native"] do ok({name, sized, p}) else
+        t = peek(p)
+        error(problem(t.line, t.column, "unknown type of a segment: " <> name))
+      end
+    else
+      if name != "size" and name != "unit" do error(problem(peek(p).line, peek(p).column, "only size(...) and unit(...) take a value in a segment")) else
+        # size(^n): a name bound outside the pattern, as Elixir writes it.
+        pinned = peek(adv(p)).kind == "^" and ahead(p, 2).kind == "identifier" and ahead(p, 3).kind == ")"
+        if pinned do
+          n = ahead(p, 2).text
+          if in_pattern do ok({"size(@^" <> n <> ")", sized, adv_n(p, 4)}) else ok({"size(#" <> Integer.to_string(first + length(sized)) <> ")", sized ++ [expr_of("name", ahead(p, 2).line, ahead(p, 2).column, [{"Name", s(n)}])], adv_n(p, 4)}) end
+        else
+        with ok({value, p1}) <- expr_at(adv(p), 0),
+             ok({_, p2}) <- expect(p1, ")", "") do
+          kind = text(value, "Kind")
+          if kind == "literal" and text(get(value, "Value"), "Kind") == "integer" do
+            ok({name <> "(" <> Integer.to_string(AlchemJson.int_of(get(get(value, "Value"), "Integer"))) <> ")", sized, p2})
+          else
+            if name == "unit" do error(problem(line_of(value), column_of(value), "unit(...) is a number")) else
+              if in_pattern do
+                if kind != "name" do error(problem(line_of(value), column_of(value), "a size in a pattern is a number or a name bound before")) else ok({"size(@" <> text(value, "Name") <> ")", sized, p2}) end
+              else ok({"size(#" <> Integer.to_string(first + length(sized)) <> ")", sized ++ [value], p2}) end
+            end
+          end
+        else
+          error(why) -> error(why)
+        end
+        end
+      end
+    end
+  end
+  # <<segment, ...>> as a pattern: each segment a name, _, a number, a
+  # string or ^name, and what follows its ::.
+  def bits_pattern(p: P, pat: AlchemJson.J, children: list[AlchemJson.J], labels: list[string]): result[tuple[AlchemJson.J, P], string] do
+    t = peek(p)
+    if children == [] and t.kind == "operator" and t.text == ">>" do ok({set(pat, [{"Kind", s("bits")}, {"Children", made(children)}, {"Labels", made_strs(labels)}]), adv(p)}) else
+      case pattern_of(p) do
+        error(why) -> error(why)
+        ok({child, p1}) ->
+          labeled = if peek(p1).kind != ":" do ok({"", [], p1}) else modifiers(adv(p1), 0, true) end
+          case labeled do
+            error(why) -> error(why)
+            ok({label, _, p2}) ->
+              if peek(p2).kind == "," do bits_pattern(adv(p2), pat, children ++ [child], labels ++ [label]) else
+                case expect(p2, "operator", ">>") do
+                  error(why) -> error(why)
+                  ok({_, p3}) -> ok({set(pat, [{"Kind", s("bits")}, {"Children", made(children ++ [child])}, {"Labels", made_strs(labels ++ [label])}]), p3})
+                end
+              end
           end
       end
     end

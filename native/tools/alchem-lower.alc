@@ -888,6 +888,25 @@ defmodule AlchemLower do
     line = at_line(e)
     column = at_column(e)
     kinds = Enum.map(its(e, "Labels"), fn v -> AlchemJson.text_of(v) end)
+    if Enum.any?(kinds, fn k -> k != "" and k != "binary" end) do built(e, kinds, line, column) else plain_bits(e, kinds, line, column) end
+  end
+  # <<...>> with sizes and types: Binary.build of its parts, each an
+  # integer, a float or a string as its type says, and its sizes, which the
+  # checker types (AlchemTagged.bits_edits writes what the compiler gets).
+  def built(e: AlchemJson.J, kinds: list[string], line: integer, column: integer): AlchemJson.J do
+    parts = Enum.map(Enum.with_index(its(e, "Args")), fn {value, k} ->
+      items = String.split(Enum.at(kinds, k, ""), "-")
+      literal_text = tx(value, "Kind") == "literal" and tx(g(value, "Value"), "Kind") == "string"
+      variant = if Enum.any?(items, fn i -> i == "float" end) do "float" else
+        if Enum.any?(items, fn i -> i in ["binary", "bytes", "bits", "bitstring"] end) or (Enum.at(kinds, k, "") == "" and literal_text) do "text" else "int" end
+      end
+      ex("call", line, column, [{"Name", AlchemJson.J.text("Binary.Part." <> variant)}, {"Args", list_of([value])}])
+    end)
+    sizes = ex("list", line, column, [{"Args", list_of(its(e, "Keys"))}])
+    nothing = ex("list", line, column, [{"Args", list_of([])}])
+    ex("call", line, column, [{"Name", AlchemJson.J.text("Binary.build")}, {"Args", list_of([ex("list", line, column, [{"Args", list_of(parts)}]), nothing, nothing, sizes])}])
+  end
+  def plain_bits(e: AlchemJson.J, kinds: list[string], line: integer, column: integer): AlchemJson.J do
     nothing: list[AlchemJson.J] = []
     {parts, bytes} = Enum.reduce(Enum.with_index(its(e, "Args")), {nothing, nothing}, fn {value, k}, {sofar, pending} ->
       bits_segment(value, Enum.at(kinds, k, ""), sofar, pending, line, column)

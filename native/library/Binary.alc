@@ -62,3 +62,288 @@
     Sys.copy(s, Sys.addr(data) + index, size)
     if little do Sys.peek(s) else Binary._turned(Sys.peek(s), size, 0) end
   end
+# Elixir's <<...>> with sizes and types, in patterns and in values (the
+# front end writes them as calls of these, AlchemTagged.bits_edits). A
+# segment is five numbers: its kind (0 an integer, 1 a float, 2 bytes, 3
+# utf8, 4 utf16, 5 utf32, 6 the text texts[extra], 7 the integer extra),
+# its size (-1 its kind's own; from 0 that many units; -2-k sizes[k];
+# -1000-i the integer part i took), its unit in bits, its flags (1 signed,
+# 2 little-endian) and extra. A part is what a segment holds.
+#: struct Binary.Part also Binary
+  type Binary.Part do
+    int(value: integer)
+    float(value: float)
+    text(value: string)
+  end
+# The parts of data the segments take, all of it, or none.
+#: parts/4 needs _parts/7
+  def parts(data: string, spec: list[integer], texts: list[string], sizes: list[integer]): option[list[Binary.Part]] do
+    none_yet: list[Binary.Part] = []
+    Binary._parts(data, 0, byte_size(data) * 8, spec, texts, sizes, none_yet)
+  end
+# The number of bits a segment takes, -1 when it takes none it can.
+#: _width/7 needs Enum.at/3 Enum.reverse/1
+  def _width(kind: integer, size: integer, unit: integer, left: integer, sizes: list[integer], done: list[Binary.Part], texts: list[string]): integer do
+    if size == -1 do
+      if kind == 0 or kind == 7 do 8 else if kind == 1 do 64 else if kind == 2 do left else -1 end end end
+    else
+      count = if size >= 0 do size else
+        if size <= -1000 do
+          case Enum.at(Enum.reverse(done), -1000 - size, Binary.Part.text("")) do
+            Binary.Part.int(v) -> v
+            _ -> -1
+          end
+        else Enum.at(sizes, -2 - size, -1) end
+      end
+      if count < 0 do -1 else count * unit end
+    end
+  end
+#: _parts/7 needs _width/7 _read/3 _signed/2 _swapped/2 _slice/3 _float/2 _utf/4 Enum.at/3 Enum.reverse/1
+  def _parts(data: string, at: integer, total: integer, spec: list[integer], texts: list[string], sizes: list[integer], done: list[Binary.Part]): option[list[Binary.Part]] do
+    case spec do
+      [kind, size, unit, flags, extra | rest] ->
+        if kind >= 3 and kind <= 5 do
+          case Binary._utf(data, at, total, kind * 8 - 16 + (if kind == 3 do 0 else flags &&& 2 end)) do
+            some({c, n}) -> Binary._parts(data, at + n, total, rest, texts, sizes, [Binary.Part.int(c) | done])
+            none -> none
+          end
+        else
+          n = if kind == 6 do 8 * byte_size(Enum.at(texts, extra, "")) else Binary._width(kind, size, unit, total - at, sizes, done, texts) end
+          if n < 0 or at + n > total do none else
+            if kind == 0 or kind == 7 do
+              if n > 64 do none else
+                raw = Binary._read(data, at, n)
+                plain = if (flags &&& 2) == 2 do Binary._swapped(raw, n) else raw end
+                v = if (flags &&& 1) == 1 do Binary._signed(plain, n) else plain end
+                if kind == 7 do
+                  if v == extra or plain == extra do Binary._parts(data, at + n, total, rest, texts, sizes, done) else none end
+                else Binary._parts(data, at + n, total, rest, texts, sizes, [Binary.Part.int(v) | done]) end
+              end
+            else
+              if kind == 1 do
+                if n != 64 and n != 32 do none else
+                  raw = Binary._read(data, at, n)
+                  plain = if (flags &&& 2) == 2 do Binary._swapped(raw, n) else raw end
+                  Binary._parts(data, at + n, total, rest, texts, sizes, [Binary.Part.float(Binary._float(plain, n)) | done])
+                end
+              else
+                if (n &&& 7) != 0 do none else
+                  s = Binary._slice(data, at, n)
+                  if kind == 6 do
+                    if s == Enum.at(texts, extra, "") do Binary._parts(data, at + n, total, rest, texts, sizes, done) else none end
+                  else Binary._parts(data, at + n, total, rest, texts, sizes, [Binary.Part.text(s) | done]) end
+                end
+              end
+            end
+          end
+        end
+      _ -> if at == total do some(Enum.reverse(done)) else none end
+    end
+  end
+# n bits of data from bit at on, the first the highest.
+#: _read/3
+  def _read(data: string, at: integer, n: integer): integer do
+    if n == 0 do 0 else
+      if (at &&& 7) == 0 and n >= 8 do
+        b = Sys.byte(Sys.addr(data) + (at >>> 3))
+        (b <<< (n - 8)) ||| Binary._read(data, at + 8, n - 8)
+      else
+        bit = (Sys.byte(Sys.addr(data) + (at >>> 3)) >>> (7 - (at &&& 7))) &&& 1
+        (bit <<< (n - 1)) ||| Binary._read(data, at + 1, n - 1)
+      end
+    end
+  end
+# The bytes of an n-bit number the other way round.
+#: _swapped/2
+  def _swapped(v: integer, n: integer): integer do
+    if n <= 8 do v else ((v &&& 255) <<< (n - 8)) ||| Binary._swapped(v >>> 8, n - 8) end
+  end
+# An n-bit number read as signed.
+#: _signed/2
+  def _signed(v: integer, n: integer): integer do
+    if n == 0 or n >= 64 do v else
+      if ((v >>> (n - 1)) &&& 1) == 1 do v - (1 <<< n) else v end
+    end
+  end
+# n bits from bit at on as bytes.
+#: _slice/3 needs _unaligned/3 Kernel.binary_part/3
+  def _slice(data: string, at: integer, n: integer): string do
+    if rem(at, 8) == 0 do binary_part(data, div(at, 8), div(n, 8)) else Binary._unaligned(data, at, n) end
+  end
+#: _unaligned/3 needs from_list/1 _bytes_of/4
+  def _unaligned(data: string, at: integer, n: integer): string do
+    none_yet: list[integer] = []
+    Binary.from_list(Binary._bytes_of(data, at, div(n, 8), none_yet))
+  end
+#: _bytes_of/4 needs _read/3 Enum.reverse/1
+  def _bytes_of(data: string, at: integer, k: integer, done: list[integer]): list[integer] do
+    if k == 0 do Enum.reverse(done) else Binary._bytes_of(data, at + 8, k - 1, [Binary._read(data, at, 8) | done]) end
+  end
+# The float whose IEEE 754 bits are v, of 32 or 64 bits.
+#: _float/2
+  def _float(v: integer, n: integer): float do
+    if n == 64 do
+      f: float = Process.__any(v)
+      f
+    else
+      sign = (v >>> 31) &&& 1
+      e = (v >>> 23) &&& 255
+      m = v &&& 8388607
+      wide = if e == 0 and m == 0 do 0 else
+        if e == 255 do 2047 <<< 52 ||| (m <<< 29) else ((e - 127 + 1023) <<< 52) ||| (m <<< 29) end
+      end
+      f: float = Process.__any((sign <<< 63) ||| wide)
+      f
+    end
+  end
+# A code point of UTF-8 (form 8), UTF-16 (16 big-endian, 18 little) or
+# UTF-32 (24, 26) at bit at: it and the bits it takes, or none.
+#: _utf/4 needs _read/3 _swapped/2 _utf8_rest/5
+  def _utf(data: string, at: integer, total: integer, form: integer): option[tuple[integer, integer]] do
+    if (at &&& 7) != 0 do none else
+      if form == 8 do
+        if at + 8 > total do none else
+          b = Binary._read(data, at, 8)
+          n = if b < 128 do 1 else if b >>> 5 == 6 do 2 else if b >>> 4 == 14 do 3 else if b >>> 3 == 30 do 4 else 0 end end end end
+          if n == 0 or at + 8 * n > total do none else
+            first = if n == 1 do b else if n == 2 do b &&& 31 else if n == 3 do b &&& 15 else b &&& 7 end end end
+            Binary._utf8_rest(data, at + 8, n - 1, first, n)
+          end
+        end
+      else
+        little = (form &&& 2) == 2
+        wide = if form >= 24 do 32 else 16 end
+        if at + wide > total do none else
+          raw = Binary._read(data, at, wide)
+          v = if little do Binary._swapped(raw, wide) else raw end
+          if wide == 32 do (if v > 1114111 or (v >= 55296 and v <= 57343) do none else some({v, 32}) end) else
+            if v >= 55296 and v <= 56319 do
+              if at + 32 > total do none else
+                raw2 = Binary._read(data, at + 16, 16)
+                w = if little do Binary._swapped(raw2, 16) else raw2 end
+                if w >= 56320 and w <= 57343 do some({65536 + ((v - 55296) <<< 10) + (w - 56320), 32}) else none end
+              end
+            else
+              if v >= 56320 and v <= 57343 do none else some({v, 16}) end
+            end
+          end
+        end
+      end
+    end
+  end
+#: _utf8_rest/5 needs _read/3
+  def _utf8_rest(data: string, at: integer, k: integer, v: integer, n: integer): option[tuple[integer, integer]] do
+    if k == 0 do
+      low = if n == 2 do 128 else if n == 3 do 2048 else if n == 4 do 65536 else 0 end end end
+      if v < low or v > 1114111 or (v >= 55296 and v <= 57343) do none else some({v, 8 * n}) end
+    else
+      b = Binary._read(data, at, 8)
+      if b >>> 6 != 2 do none else Binary._utf8_rest(data, at + 8, k - 1, (v <<< 6) ||| (b &&& 63), n) end
+    end
+  end
+# The string the segments make of the parts (each segment but a literal
+# takes the next part): Elixir's <<...>> as a value.
+#: build/4 needs _build/7 from_list/1 Enum.reverse/1
+  def build(parts: list[Binary.Part], spec: list[integer], texts: list[string], sizes: list[integer]): string do
+    none_yet: list[integer] = []
+    {bytes, bits, count} = Binary._build(parts, spec, texts, sizes, none_yet, 0, 0)
+    if count != 0 do raise("a binary is a whole number of bytes: <<...>> made " <> Integer.to_string(count) <> " bits more") end
+    Binary.from_list(Enum.reverse(bytes))
+  end
+# The bytes so far (last first), and the bits not yet a byte and how many.
+#: _build/7 needs _put_bits/3 _put_text/4 _width/7 _swapped/2 _utf_bytes/3 _narrow/1 _mask/2 Enum.at/3 Kernel.binary_part/3
+  def _build(parts: list[Binary.Part], spec: list[integer], texts: list[string], sizes: list[integer], bytes: list[integer], bits: integer, count: integer): tuple[list[integer], integer, integer] do
+    case spec do
+      [kind, size, unit, flags, extra | rest] ->
+        if kind == 6 or kind == 7 do
+          {b1, v1, c1} = if kind == 6 do Binary._put_text(Enum.at(texts, extra, ""), bytes, bits, count) else
+            n = Binary._width(0, size, unit, 0, sizes, [], texts)
+            Binary._put_bits(if (flags &&& 2) == 2 do Binary._swapped(Binary._mask(extra, n), n) else extra end, n, {bytes, bits, count})
+          end
+          Binary._build(parts, rest, texts, sizes, b1, v1, c1)
+        else
+          case parts do
+            [part | more] ->
+              made = case part do
+                Binary.Part.int(v) ->
+                  if kind >= 3 and kind <= 5 do Binary._put_text(Binary._utf_bytes(v, kind, flags), bytes, bits, count) else
+                    n = Binary._width(0, size, unit, 0, sizes, [], texts)
+                    masked = Binary._mask(v, n)
+                    Binary._put_bits(if (flags &&& 2) == 2 do Binary._swapped(masked, n) else masked end, n, {bytes, bits, count})
+                  end
+                Binary.Part.float(f) ->
+                  n = Binary._width(1, size, unit, 0, sizes, [], texts)
+                  raw = if n == 32 do Binary._narrow(f) else Process.__word(f) end
+                  Binary._put_bits(if (flags &&& 2) == 2 do Binary._swapped(raw, n) else raw end, n, {bytes, bits, count})
+                Binary.Part.text(s) ->
+                  n = if size == -1 do 8 * byte_size(s) else Binary._width(2, size, unit, 0, sizes, [], texts) end
+                  if n > 8 * byte_size(s) do raise("a binary segment's size is more than the string has") end
+                  Binary._put_text(binary_part(s, 0, n >>> 3), bytes, bits, count)
+              end
+              {b1, v1, c1} = made
+              Binary._build(more, rest, texts, sizes, b1, v1, c1)
+            [] -> {bytes, bits, count}
+          end
+        end
+      _ -> {bytes, bits, count}
+    end
+  end
+#: _put_text/4 needs _put_bits/3 to_list/1 Enum.reduce/3
+  def _put_text(s: string, bytes: list[integer], bits: integer, count: integer): tuple[list[integer], integer, integer] do
+    Enum.reduce(Binary.to_list(s), {bytes, bits, count}, fn b, sofar -> Binary._put_bits(b, 8, sofar) end)
+  end
+# n bits of v, the highest first, after what is made so far.
+#: _put_bits/3
+  def _put_bits(v: integer, n: integer, made: tuple[list[integer], integer, integer]): tuple[list[integer], integer, integer] do
+    {bytes, bits, count} = made
+    if n == 0 do made else
+      bit = (v >>> (n - 1)) &&& 1
+      now = (bits <<< 1) ||| bit
+      if count == 7 do Binary._put_bits(v, n - 1, {[now | bytes], 0, 0}) else Binary._put_bits(v, n - 1, {bytes, now, count + 1}) end
+    end
+  end
+# The low n bits of v.
+#: _mask/2
+  def _mask(v: integer, n: integer): integer do
+    if n >= 64 do v else v &&& ((1 <<< n) - 1) end
+  end
+# A float's 32 bits.
+#: _narrow/1
+  def _narrow(f: float): integer do
+    v = Process.__word(f)
+    sign = (v >>> 63) &&& 1
+    e = (v >>> 52) &&& 2047
+    m = v &&& 4503599627370495
+    if e == 0 and m == 0 do sign <<< 31 else
+      if e == 2047 do (sign <<< 31) ||| (255 <<< 23) ||| (m >>> 29) else
+        e32 = e - 1023 + 127
+        if e32 >= 255 do (sign <<< 31) ||| (255 <<< 23) else
+          if e32 <= 0 do sign <<< 31 else (sign <<< 31) ||| (e32 <<< 23) ||| (m >>> 29) end
+        end
+      end
+    end
+  end
+# The bytes of a code point in UTF-8 (kind 3), UTF-16 (4) or UTF-32 (5).
+#: _utf_bytes/3 needs from_list/1 _unit_bytes/3 Enum.flat_map/2
+  def _utf_bytes(c: integer, kind: integer, flags: integer): string do
+    if c < 0 or c > 1114111 or (c >= 55296 and c <= 57343) do raise("not a code point: " <> Integer.to_string(c)) end
+    little = (flags &&& 2) == 2
+    if kind == 3 do
+      if c < 128 do Binary.from_list([c]) else
+        if c < 2048 do Binary.from_list([192 ||| (c >>> 6), 128 ||| (c &&& 63)]) else
+          if c < 65536 do Binary.from_list([224 ||| (c >>> 12), 128 ||| ((c >>> 6) &&& 63), 128 ||| (c &&& 63)]) else
+            Binary.from_list([240 ||| (c >>> 18), 128 ||| ((c >>> 12) &&& 63), 128 ||| ((c >>> 6) &&& 63), 128 ||| (c &&& 63)])
+          end
+        end
+      end
+    else
+      units = if kind == 5 do [c] else if c < 65536 do [c] else [55296 + ((c - 65536) >>> 10), 56320 + ((c - 65536) &&& 1023)] end end
+      wide = if kind == 5 do 4 else 2 end
+      Binary.from_list(Enum.flat_map(units, fn u -> Binary._unit_bytes(u, wide, little) end))
+    end
+  end
+#: _unit_bytes/3 needs Enum.reverse/1
+  def _unit_bytes(u: integer, wide: integer, little: boolean): list[integer] do
+    big = if wide == 4 do [(u >>> 24) &&& 255, (u >>> 16) &&& 255, (u >>> 8) &&& 255, u &&& 255] else [(u >>> 8) &&& 255, u &&& 255] end
+    if little do Enum.reverse(big) else big end
+  end
