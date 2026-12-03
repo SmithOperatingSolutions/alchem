@@ -1824,9 +1824,21 @@ end
     end
   end
 
+  # if c do ... end, if c, do: a, else: b; and Elixir's if(c, do: a, else:
+  # b) and if(c) do ... end, its bracket right after the word.
   def if_statement(p: P, t: AlchemLexer.Token, st: AlchemJson.J): result[tuple[AlchemJson.J, P], string] do
+    o = peek(adv(p))
+    opened = o.kind == "(" and o.line == t.line and o.column == t.column + byte_size(t.text)
+    if not opened do if_parts(p, t, st, adv(p), false) else
+      case expr_at(adv_n(p, 2), 0) do
+        error(why) -> error(why)
+        ok({_, p1}) -> if peek(p1).kind == ")" do if_parts(p, t, st, adv(p), false) else if_parts(p, t, st, adv_n(p, 2), true) end
+      end
+    end
+  end
+  def if_parts(p: P, t: AlchemLexer.Token, st: AlchemJson.J, from: P, bracketed: boolean): result[tuple[AlchemJson.J, P], string] do
     base = set(st, [{"Kind", s("if")}, {"Name", s(if t.text == "unless" do "unless" else "" end)}])
-    with ok({e, p1}) <- expr_at(adv(p), 0) do
+    with ok({e, p1}) <- expr_at(from, 0) do
       with_condition = set(base, [{"Expr", e}])
       if keyword_ahead?(p1, "do") do
         with ok({then_e, p2}) <- expr_at(adv_n(p1, 3), 0),
@@ -1841,8 +1853,9 @@ end
               error(why) -> error(why)
             end
           else ok({[], p2}) end
-          with ok({otherwise, p4}) <- elsed do
-            ok({set(with_condition, [{"Then", AlchemJson.J.list([then_st])}, {"Else", made(otherwise)}, {"Declared", s(if p.keep do "do:" else "" end)}]), p4})
+          with ok({otherwise, p4}) <- elsed,
+               ok({_, p5}) <- (if bracketed do expect(p4, ")", "") else ok({peek(p4), p4}) end) do
+            ok({set(with_condition, [{"Then", AlchemJson.J.list([then_st])}, {"Else", made(otherwise)}, {"Declared", s(if p.keep do "do:" else "" end)}]), p5})
           else
             error(why) -> error(why)
           end

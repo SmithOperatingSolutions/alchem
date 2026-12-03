@@ -138,6 +138,42 @@ def charlists(text):
     return ''.join(out)
 
 
+def unlaid(text):
+    """Text IO.inspect laid out at 80 columns, as Elixir's does, back on one
+    line, as the reference wrote it: a line break inside brackets, and the
+    spaces after it, are taken out after an opening bracket and before a
+    closing one, and are one space after a comma."""
+    if isinstance(text, bytes):
+        return unlaid(text.decode('utf-8', 'surrogateescape')).encode('utf-8', 'surrogateescape')
+    if text is None:
+        return None
+    out, depth, quoted, i = [], 0, False, 0
+    while i < len(text):
+        c = text[i]
+        if quoted:
+            out.append(c)
+            if c == '\\' and i + 1 < len(text):
+                out.append(text[i + 1]); i += 2; continue
+            if c == '"':
+                quoted = False
+            i += 1; continue
+        if c == '"':
+            quoted = True
+        elif c in '[{(':
+            depth += 1
+        elif c in ']})':
+            depth = max(depth - 1, 0)
+        elif c == '\n' and depth > 0:
+            j = i + 1
+            while j < len(text) and text[j] == ' ':
+                j += 1
+            before = ''.join(out).rstrip()[-1:]
+            out.append('' if before in '[{(' or text[j:j + 1] in ']})' else ' ')
+            i = j; continue
+        out.append(c); i += 1
+    return ''.join(out)
+
+
 def elixir(text):
     """The reference's text, str or bytes, as Elixir writes its values."""
     if isinstance(text, bytes):

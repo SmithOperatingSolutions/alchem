@@ -2443,9 +2443,26 @@ defmodule AlchemTyping do
   # rescue e in Module, and Elixir's rescue Module -> that the compiler is
   # given as _ in Module (-29).
   def rescued_in(c: Ctx, p: AlchemJson.J, plain: AlchemJson.J): result[tuple[string, AlchemJson.J], tuple[string, string]] do
+    kind = tx(p, "Type")
+    if kind in ["ArithmeticError", "ArgumentError", "KeyError", "MatchError", "CaseClauseError", "Enum.OutOfBoundsError", "Enum.EmptyError"] and not Enum.any?(c.functions, fn {_, f} -> names_module?(f, kind) end) do
+      # Elixir's exception of a failure of the runtime, which the program
+      # does not raise itself: the arm takes a failure of that kind, its
+      # message bound (-39, Kernel._failed).
+      note(c, Note.tagged(current_source(c), num(p, "Line"), num(p, "Column"), kind, -39))
+      ok({"string", plain})
+    else
     if not exception?(c, tx(p, "Type")) do error(at(p, tx(p, "Type") <> " is not an exception; declare it with defexception")) else
       if tx(p, "Name") == "_" and num(p, "Index") == 1 do note(c, Note.tagged(current_source(c), num(p, "Line"), num(p, "Column"), exception_name(c, tx(p, "Type")), -29)) end
       ok({exception_name(c, tx(p, "Type")), plain})
+    end
+    end
+  end
+  # Whether a function names a module: raise Module, %Module{}.
+  def names_module?(j: AlchemJson.J, module: string): boolean do
+    case j do
+      AlchemJson.J.list(items) -> Enum.any?(items, fn i -> names_module?(i, module) end)
+      AlchemJson.J.object(fields) -> if tx(j, "Name") == module do true else Enum.any?(fields, fn {_, v} -> names_module?(v, module) end) end
+      _ -> false
     end
   end
   # An arm's pattern; and of Elixir's catch kind, value (-30) the kind:
@@ -3214,6 +3231,7 @@ defmodule AlchemTyping do
   end
 
   def call(c: Ctx, e: AlchemJson.J, scope: map[string, string], want: string, st: boolean, f: Flow): result[tuple[string, Flow], tuple[string, string]] do
+    inspected(c, e, tx(e, "Name"))
     case served(c, e, scope, f) do
       error(stop) -> error(stop)
       ok(some(rewritten)) -> call(c, rewritten, scope, want, st, f)
@@ -4170,6 +4188,12 @@ defmodule AlchemTyping do
           "Integer.to_string", "Integer.parse", "Time.monotonic", "Time.now", "System.argv", "IO.read_line", "IO.read_all", "File.read"]
   end
 
+  # IO.inspect writes as Elixir's lays its text out (-34): the compiler is
+  # given a function the module is made to have (AlchemTagged.laid_edits).
+  def inspected(c: Ctx, e: AlchemJson.J, n: string): boolean do
+    if n == "IO.inspect" do note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), "", -34)) end
+    true
+  end
   def other_call(c: Ctx, e: AlchemJson.J, scope: map[string, string], want: string, st: boolean, f: Flow): result[tuple[string, Flow], tuple[string, string]] do
     n = tx(e, "Name")
     args = its(e, "Args")
