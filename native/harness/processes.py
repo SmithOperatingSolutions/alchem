@@ -1136,7 +1136,7 @@ RUNS=[('defmodule Example do\n'
   '  end\n'
   'end\n',
   0,
-  b'[{:ok, 1}, {:ok, 4}, {:ok, 9}, {:ok, 16}]\nok(5)\nok(5)\ntrue\n',
+  b'[ok: 1, ok: 4, ok: 9, ok: 16]\nok(5)\nok(5)\ntrue\n',
   b''),
  ('defmodule Example do\n'
   '  def pong(self: pid[tuple[pid[integer], integer]]): integer do\n'
