@@ -130,7 +130,7 @@ defmodule AlchemTagged do
       # and what receives them (receive_edits).
       messaging = Enum.any?(made, fn {_, _, _, _, fields} -> fields == -14 end)
       parsed = Enum.map(files, fn {path, text} ->
-        if declaring or elixir_spelled?(text) or messaging or bare or String.contains?(text, "<<") or Enum.any?(made, fn {_, _, _, _, fields} -> fields == -17 or fields == -18 or fields == -19 or fields == -29 end) do
+        if declaring or elixir_spelled?(text) or messaging or bare or String.contains?(text, "<<") or Enum.any?(made, fn {_, _, _, _, fields} -> fields == -17 or fields == -18 or fields == -19 or fields == -29 or fields == -30 or fields == -31 end) do
           case AlchemParse.parse_expressions(text) do
             ok({tree, spans, exprs}) -> {path, text, some(tree), spans, exprs}
             error(_) -> {path, text, none, [], []}
@@ -391,6 +391,122 @@ defmodule AlchemTagged do
         here = if text(j, "Kind") == "call" and String.starts_with?(text(j, "Name"), ":math.") do [j] else [] end
         here ++ Enum.flat_map(fields, fn {_, v} -> erlang_calls(v) end)
       _ -> []
+    end
+  end
+  # Elixir's catch kind, value (-30): catch value, the kind's name :throw
+  # in the arm; and reraise value, __STACKTRACE__ (-31): raise(value),
+  # Elixir's RuntimeError where the value is a message (-28).
+  def caught_edits(text: string, starts: map[integer, integer], tree: AlchemJson.J, noted: list[tuple[string, integer, integer, string, integer]], module: string): list[Edit] do
+    Enum.flat_map(noted, fn {_, line, column, typ, fields} ->
+      if fields == -30 do
+        case classed_arm(tree, line, column) do
+          some(a) ->
+            pat = AlchemJson.get(a, "Pattern")
+            from = offset(text, starts, line, column)
+            to = offset(text, starts, number(pat, "Line"), number(pat, "Column"))
+            uses = if typ == "" do [] else Enum.map(Enum.uniq_by(named_nodes(AlchemJson.get(a, "Body"), typ), fn n -> {number(n, "Line"), number(n, "Column")} end), fn n ->
+              at = offset(text, starts, number(n, "Line"), number(n, "Column"))
+              %Edit{start: at, stop: at + byte_size(typ), text: ":throw"}
+            end) end
+            if from < 0 or to < from do [] else [%Edit{start: from, stop: to, text: ""} | Enum.filter(uses, fn u -> u.start >= 0 end)] end
+          none -> []
+        end
+      else
+        if fields == -28 do [] else
+          case found_named(tree, line, column, "reraise") do
+            some(call) -> reraise_edit(text, starts, call, Enum.find(noted, fn {_, l, c, _, k} -> l == line and c == column and k == -28 end), module)
+            none -> []
+          end
+        end
+      end
+    end)
+  end
+  def reraise_edit(text: string, starts: map[integer, integer], call: AlchemJson.J, messaged: option[tuple[string, integer, integer, string, integer]], module: string): list[Edit] do
+    [first, trace] = AlchemJson.items_of(AlchemJson.get(call, "Args"))
+    start = offset(text, starts, number(call, "Line"), number(call, "Column"))
+    from = offset(text, starts, number(first, "Line"), number(first, "Column"))
+    traced = offset(text, starts, number(trace, "Line"), number(trace, "Column"))
+    comma = comma_before(text, traced)
+    first_end = if comma < 0 do -1 else trimmed_end(text, from, comma) end
+    wrapped = case messaged do
+      some({_, _, _, typ, _}) ->
+        named = if String.starts_with?(typ, module <> ".") do String.slice(typ, byte_size(module) + 1, byte_size(typ) - byte_size(module) - 1) else typ end
+        [%Edit{start: from, stop: first_end, text: "%" <> named <> "{message: " <> AlchemLexer.part(text, from, first_end) <> "}"}]
+      none -> []
+    end
+    if start < 0 or from < 0 or traced < 0 or first_end < from or comma > traced do [] else
+      [%Edit{start: start, stop: start + 7, text: "raise"}, %Edit{start: first_end, stop: traced + 14, text: ""}] ++ wrapped
+    end
+  end
+  # The , before at, past blanks; -1 for none.
+  def comma_before(text: string, at: integer): integer do
+    b = AlchemLexer.byte(text, at - 1)
+    if at < 1 do -1 else if b == 32 or b == 10 or b == 13 or b == 9 do comma_before(text, at - 1) else if b == 44 do at - 1 else -1 end end end
+  end
+  def classed_arm(j: AlchemJson.J, line: integer, column: integer): option[AlchemJson.J] do
+    case j do
+      AlchemJson.J.list(items) -> Enum.reduce(items, none, fn i, found -> if found != none do found else classed_arm(i, line, column) end end)
+      AlchemJson.J.object(fields) ->
+        class = AlchemJson.get(j, "Class")
+        if not AlchemJson.null?(class) and number(class, "Line") == line and number(class, "Column") == column do some(j) else
+          Enum.reduce(fields, none, fn {_, v}, found -> if found != none do found else classed_arm(v, line, column) end end)
+        end
+      _ -> none
+    end
+  end
+  def named_nodes(j: AlchemJson.J, name: string): list[AlchemJson.J] do
+    case j do
+      AlchemJson.J.list(items) -> Enum.flat_map(items, fn i -> named_nodes(i, name) end)
+      AlchemJson.J.object(fields) ->
+        here = if text(j, "Kind") == "name" and text(j, "Name") == name and AlchemJson.get(j, "Line") != AlchemJson.J.null do [j] else [] end
+        here ++ Enum.flat_map(fields, fn {_, v} -> named_nodes(v, name) end)
+      _ -> []
+    end
+  end
+  def found_named(j: AlchemJson.J, line: integer, column: integer, name: string): option[AlchemJson.J] do
+    case j do
+      AlchemJson.J.list(items) -> Enum.reduce(items, none, fn i, found -> if found != none do found else found_named(i, line, column, name) end end)
+      AlchemJson.J.object(fields) ->
+        if text(j, "Kind") == "call" and text(j, "Name") == name and number(j, "Line") == line and number(j, "Column") == column do some(j) else
+          Enum.reduce(fields, none, fn {_, v}, found -> if found != none do found else found_named(v, line, column, name) end end)
+        end
+      _ -> none
+    end
+  end
+  # Elixir's for <<c <- text>> (AlchemParse.bytes_generator): the compiler
+  # is given c <- Binary.to_list(text), or String.to_charlist for c::utf8.
+  def generated_edits(text: string, starts: map[integer, integer], tree: AlchemJson.J): list[Edit] do
+    Enum.flat_map(Enum.uniq_by(bytes_arms(tree), fn a -> {number(AlchemJson.get(a, "Guard"), "Line"), number(AlchemJson.get(a, "Guard"), "Column")} end), fn a ->
+      taken = AlchemJson.get(a, "Guard")
+      pat = AlchemJson.get(a, "Pattern")
+      lt = offset(text, starts, number(taken, "Line"), number(taken, "Column"))
+      arrow = if lt < 0 do -1 else AlchemLexer.find(text, lt, "<-") end
+      gt = if arrow < 0 do -1 else shifts_end(text, arrow + 2, 0) end
+      name = if text(pat, "Kind") == "name" do text(pat, "Name") else "_" end
+      if gt < 0 do [] else [%Edit{start: lt, stop: arrow + 2, text: name <> " <- " <> text(taken, "Name") <> "("}, %Edit{start: gt, stop: gt + 2, text: ")"}] end
+    end)
+  end
+  def bytes_arms(j: AlchemJson.J): list[AlchemJson.J] do
+    case j do
+      AlchemJson.J.list(items) -> Enum.flat_map(items, fn i -> bytes_arms(i) end)
+      AlchemJson.J.object(fields) ->
+        here = if (text(j, "Type") == "bytes" or text(j, "Type") == "utf8") and not AlchemJson.null?(AlchemJson.get(j, "Pattern")) and text(AlchemJson.get(j, "Guard"), "Kind") == "call" do [j] else [] end
+        here ++ Enum.flat_map(fields, fn {_, v} -> bytes_arms(v) end)
+      _ -> []
+    end
+  end
+  # Where the >> that closes a generator <<... <- text>> stands, past
+  # strings and brackets; -1 for none.
+  def shifts_end(text: string, at: integer, depth: integer): integer do
+    b = AlchemLexer.byte(text, at)
+    if b < 0 do -1 else
+      if b == 34 do shifts_end(text, string_end(text, at), depth) else
+        if b == 40 or b == 91 or b == 123 do shifts_end(text, at + 1, depth + 1) else
+          if b == 41 or b == 93 or b == 125 do shifts_end(text, at + 1, depth - 1) else
+            if b == 62 and AlchemLexer.byte(text, at + 1) == 62 and depth == 0 do at else shifts_end(text, at + 1, depth) end
+          end
+        end
+      end
     end
   end
   # Elixir's rescue Module -> (-29): _ in Module, the module's exception.
@@ -706,7 +822,7 @@ defmodule AlchemTagged do
     # Of two edits at one place the later stands first: a case's last arm
     # after the end of the case an arm of <<...>> is made into.
     end ++ case_edits(text, starts, Enum.filter(Enum.uniq(here), fn {_, _, _, _, fields} -> fields == -22 end)) ++ bits_made ++ (if functions == "" or ending < 0 do [] else [%Edit{start: ending, stop: ending, text: functions}] end) ++ clause_edits(text, starts, Enum.filter(Enum.uniq(here), fn {_, _, _, _, fields} -> fields == -15 end)) ++ (case tree do
-      some(t) -> struct_edits(text, starts, t, Enum.filter(Enum.uniq(here), fn {_, _, _, _, fields} -> fields == -23 or fields == -24 end), module, tables) ++ raise_edits(text, starts, t, exprs, Enum.filter(Enum.uniq(here), fn {_, _, _, _, fields} -> fields == -25 or fields == -28 end), module) ++ bare_rescue_edits(text, starts, Enum.filter(Enum.uniq(here), fn {_, _, _, _, fields} -> fields == -29 end), module) ++ erlang_edits(text, starts, t)
+      some(t) -> struct_edits(text, starts, t, Enum.filter(Enum.uniq(here), fn {_, _, _, _, fields} -> fields == -23 or fields == -24 end), module, tables) ++ raise_edits(text, starts, t, exprs, Enum.filter(Enum.uniq(here), fn {_, _, _, _, fields} -> fields == -25 or fields == -28 end), module) ++ bare_rescue_edits(text, starts, Enum.filter(Enum.uniq(here), fn {_, _, _, _, fields} -> fields == -29 end), module) ++ caught_edits(text, starts, t, Enum.filter(Enum.uniq(here), fn {_, _, _, _, fields} -> fields == -30 or fields == -31 or fields == -28 end), module) ++ generated_edits(text, starts, t) ++ erlang_edits(text, starts, t)
       none -> []
     end)
     # What a receive's timeout becomes holds what was made of it.
