@@ -171,7 +171,7 @@ WINDOWS_ONLY = [
      '    IO.puts(inspect(System.cmd("cmd", ["/c", "echo err 1>&2"], [{:stderr_to_stdout, "true"}])))\n'
      '    IO.puts(inspect(System.find_executable("alchem-no-such-program")))\n'
      '  end\nend\n',
-     '{"\\"hello there\\"\\r\\n", 0}\n{"", 300}\n{"err \\r\\n", 0}\nnone\n'),
+     '{"\\"hello there\\"\\r\\n", 0}\n{"", 300}\n{"err \\r\\n", 0}\nnil\n'),
     ('windows/Port', 'defmodule T do\n  def main() do\n'
      '    me: pid[PortEvent] = Process.self(16)\n'
      '    IO.puts(inspect(case Port.open("cmd", ["/c", "echo from port&& echo second"], me) do\n'
