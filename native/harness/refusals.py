@@ -109,6 +109,12 @@ def verify(compiler):
             # Several modules in one file, as Elixir's: taken, or refused for
             # what follows.
             departed += 1
+        elif held[key] and re.search(r': (immutable binding "[^"]*" already defined|[a-z_]+ is reserved for a builtin and cannot name a (binding|parameter)|(closure )?parameter [a-z_]* ?shadows an existing binding(: [a-z_]+)?|unsupported syntax: expected operator "<-", found : ":"|no else arm of this with handles a .*)$', held[key]) and (seen[key] == '' or re.match(r'm\.alc:\d+:\d+: ', seen[key])):
+            # Elixir's rebinding, x = x + 1, a parameter or an arm that names
+            # a variable bound outside (an else arm of a with among them), a
+            # variable named map or length, and with ..., do: value: taken,
+            # or refused for what follows.
+            departed += 1
         elif held[key] and started(text):
             departed += 1
             assert re.match(r'm\.alc:\d+:\d+: ', seen[key]), (text, seen[key])

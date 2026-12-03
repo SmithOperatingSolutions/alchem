@@ -1095,13 +1095,19 @@ defmodule AlchemTyping do
           none -> error(at(j, "pinned binding " <> AlchemLexer.go_quote(p.name) <> " is not defined before this pattern"))
           some(bound) ->
             if bound != typ do error(at(j, "pinned binding " <> AlchemLexer.go_quote(p.name) <> " has type " <> bound <> ", pattern requires " <> typ)) else
-              if not compare?(c, typ) do error(at(j, "pinned binding " <> AlchemLexer.go_quote(p.name) <> " has a type without equality")) else ok({p, scope}) end
+              if not compare?(c, typ) do error(at(j, "pinned binding " <> AlchemLexer.go_quote(p.name) <> " has a type without equality")) else
+                renamed_use(c, j, outer, p.name)
+                ok({p, scope})
+              end
             end
         end
       "name" ->
         if builtin_name?(p.name) do error(at(j, p.name <> " is reserved for a builtin and cannot name a binding")) else
-          if not generated_name?(p.name) and not AlchemParse.binding_name?(p.name) do error(at(j, "invalid pattern binding " <> AlchemLexer.go_quote(p.name))) else
-            if Map.has_key?(scope, p.name) do error(at(j, "immutable binding " <> AlchemLexer.go_quote(p.name) <> " already defined")) else ok({p, Map.put(scope, p.name, typ)}) end
+          if not generated_name?(p.name) and not bindable?(p.name) do error(at(j, "invalid pattern binding " <> AlchemLexer.go_quote(p.name))) else
+            # Bound again in this pattern: the same name twice. Bound before
+            # it: Elixir's rebinding, a variable of its own from here on.
+            here = Map.get(scope, p.name <> "#name") != Map.get(outer, p.name <> "#name") or not Map.has_key?(outer, p.name)
+            if Map.has_key?(scope, p.name) and here do error(at(j, "immutable binding " <> AlchemLexer.go_quote(p.name) <> " already defined")) else ok({p, rebound(c, j, scope, p.name, typ)}) end
           end
         end
       "literal" -> if p.vkind != typ do error(at(j, "pattern type does not match " <> typ)) else ok({p, scope}) end
@@ -1278,8 +1284,31 @@ defmodule AlchemTyping do
     end
   end
 
+  # Elixir names a variable map, get or length as any other: the names of
+  # alchem's builtins name bindings and parameters too, which the compiler
+  # is given renamed (AlchemTagged.builtin_names).
   def builtin_name?(name: string): boolean do
-    name != "main" and AlchemParse.member_name?(name) and not AlchemParse.binding_name?(name)
+    false
+  end
+  # Elixir's rebinding, x = x + 1, and a parameter or an arm's name that is
+  # bound outside: a variable of its own from here on, which the compiler is
+  # given as x__LINE_COLUMN, here and where it is used (-49, the name and
+  # the one given). scope holds it under x#name.
+  def rebound(c: Ctx, j: AlchemJson.J, scope: map[string, string], n: string, t: string): map[string, string] do
+    if Map.has_key?(scope, n) and not generated?(n) and n != "_" do
+      fresh = n <> "__" <> Integer.to_string(num(j, "Line")) <> "_" <> Integer.to_string(num(j, "Column"))
+      note(c, Note.tagged(current_source(c), num(j, "Line"), num(j, "Column"), n <> "\u{1E}" <> fresh, -49))
+      Map.put(Map.put(scope, n, t), n <> "#name", fresh)
+    else Map.put(scope, n, t) end
+  end
+  def renamed_use(c: Ctx, e: AlchemJson.J, scope: map[string, string], n: string): boolean do
+    case Map.get(scope, n <> "#name") do
+      some(fresh) -> note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), n <> "\u{1E}" <> fresh, -49))
+      none -> false
+    end
+  end
+  def bindable?(name: string): boolean do
+    AlchemParse.binding_name?(name) or name in ["length", "prepend", "concat", "map", "filter", "reduce", "put", "get", "has_key"]
   end
 
   def generated_name?(name: string): boolean do String.contains?(name, "$") end
@@ -1841,7 +1870,9 @@ defmodule AlchemTyping do
 
   def name(c: Ctx, e: AlchemJson.J, scope: map[string, string], want: string, st: boolean, f: Flow): result[tuple[string, Flow], tuple[string, string]] do
     case Map.get(scope, tx(e, "Name")) do
-      some(t) -> typed(t, f)
+      some(t) ->
+        renamed_use(c, e, scope, tx(e, "Name"))
+        typed(t, f)
       none ->
         {ref, message} = constructor(c, tx(e, "Name"))
         if message != "" do fail(e, message) else
@@ -2273,9 +2304,90 @@ defmodule AlchemTyping do
           {from, from_args} = split(source)
           {to, to_args} = split(want)
           if source == want or (from == "result" and to == "result" and Enum.at(from_args, 1, "") == Enum.at(to_args, 1, "")) or (from == "option" and to == "option") do typed(want, f1) else
-            fail(e, "a " <> source <> " that does not match its with clause cannot become the " <> want <> " this with produces; add an else")
+            name = tx(g(e, "Left"), "Name")
+            covers = case Map.get(scope, name <> "#covers") do
+              some(shape) -> shape
+              none -> ""
+            end
+            case converted(c, source, want, covers) do
+              some(arms) ->
+                # with$LINE_COLUMN_k: where the with is.
+                place = String.split(String.slice(name, 5, String.length(name) - 5), "_")
+                line = case Integer.parse(Enum.at(place, 0, "")) do
+                  ok(n) -> n
+                  error(_) -> 0
+                end
+                column = case Integer.parse(Enum.at(place, 1, "")) do
+                  ok(n) -> n
+                  error(_) -> 0
+                end
+                note(c, Note.tagged(current_source(c), line, column, Enum.join(arms, "\u{1D}"), -48))
+                typed(want, f1)
+              none -> fail(e, "a " <> source <> " that does not match its with clause cannot become the " <> want <> " this with produces; add an else")
+            end
           end
         end
+    end
+  end
+  # What a with clause's pattern takes whole: tag/count of {:tag, a, b} or
+  # :tag whose places are names or _, "" otherwise.
+  def covered_shape(pj: AlchemJson.J): string do
+    case atom_tagged(pj, "Children") do
+      some({tag, rest}) -> if Enum.all?(rest, fn r -> tx(r, "Kind") in ["name", "wildcard"] end) do tag <> "/" <> Integer.to_string(length(rest)) else "" end
+      none -> ""
+    end
+  end
+  # Elixir's with without else gives a value that does not match a clause
+  # as it is: where the with produces a union that holds each shape the
+  # clause's value may have past its pattern, the same tag and the same
+  # types, the compiler is given an else that makes it of that union (-48,
+  # AlchemTagged.with_else_edits): each arm kind \u{1F} source \u{1F} tag
+  # \u{1F} target \u{1F} count.
+  def converted(c: Ctx, source: string, want: string, covers: string): option[list[string]] do
+    {to, _} = split(want)
+    case Map.get(c.types, to) do
+      none -> none
+      some(target) ->
+        if target.kind != "sum" or not target.tagged do none else
+          past = past_shapes(c, source, covers)
+          arms = Enum.map(past, fn {kind, tag, name, types} -> converted_arm(c, target, want, {kind, tag, name, types}, source) end)
+          if past == [] or "" in arms do none else some(arms) end
+        end
+    end
+  end
+  # The shapes a clause's value may have past its pattern: kind (none,
+  # error or sum; "" for one not known), tag, the variant's name, its types.
+  def past_shapes(c: Ctx, source: string, covers: string): list[tuple[string, string, string, list[string]]] do
+    {from, from_args} = split(source)
+    if from == "option" and covers == "ok/1" do [{"none", "error", "", []}] else
+      if from == "result" and covers == "ok/1" do [{"error", "error", "", [Enum.at(from_args, 1, "")]}] else
+        case Map.get(c.types, from) do
+          some(d) ->
+            if d.kind != "sum" or not d.tagged do [{"", "", "", []}] else
+              Enum.flat_map(Enum.with_index(d.variants), fn {v, i} ->
+                if v.tag <> "/" <> Integer.to_string(length(v.fields)) == covers do [] else
+                  case field_types(c, source, i) do
+                    some({_, types}) -> [{"sum", v.tag, v.name, types}]
+                    none -> [{"", "", "", []}]
+                  end
+                end
+              end)
+            end
+          none -> [{"", "", "", []}]
+        end
+      end
+    end
+  end
+  def converted_arm(c: Ctx, target: Decl, want: string, shape: tuple[string, string, string, list[string]], source: string): string do
+    {kind, tag, name, types} = shape
+    found = if kind == "" or tag == "" do none else Enum.find(Enum.with_index(target.variants), fn {w, _} -> w.tag == tag and length(w.fields) == length(types) end) end
+    case found do
+      some({w, j}) ->
+        case field_types(c, want, j) do
+          some({_, made}) -> if made != types or name == "-" do "" else Enum.join([kind, source, tag, want, Integer.to_string(length(types))], "\u{1F}") end
+          none -> ""
+        end
+      none -> ""
     end
   end
 
@@ -2811,8 +2923,8 @@ defmodule AlchemTyping do
           n = tx(p, "Name")
           t = tx(p, "Type")
           if builtin_name?(n) do error(at(e, n <> " is reserved for a builtin and cannot name a parameter")) else
-            if (not generated?(n) and not AlchemParse.binding_name?(n)) or not valid_type?(t) or well_formed(c, t, c.vars) != "" do error(at(e, "invalid closure parameter")) else
-              if n == "_" do ok({local, parts ++ [t]}) else if Map.has_key?(local, n) do error(at(e, "closure parameter shadows an existing binding: " <> n)) else ok({Map.put(local, n, t), parts ++ [t]}) end end
+            if (not generated?(n) and not bindable?(n)) or not valid_type?(t) or well_formed(c, t, c.vars) != "" do error(at(e, "invalid closure parameter")) else
+              if n == "_" do ok({local, parts ++ [t]}) else ok({rebound(c, p, local, n, t), parts ++ [t]}) end
             end
           end
       end
@@ -2967,8 +3079,8 @@ defmodule AlchemTyping do
             else
               n = tx(p, "Name")
               if builtin_name?(n) do error(at(p, n <> " is reserved for a builtin and cannot name a parameter")) else
-                if not generated?(n) and not AlchemParse.binding_name?(n) do error(at(p, "invalid parameter name " <> AlchemLexer.go_quote(n))) else
-                  if Map.has_key?(local, n) do error(at(p, "parameter " <> n <> " shadows an existing binding")) else ok({Map.put(local, n, t), binds}) end
+                if not generated?(n) and not bindable?(n) do error(at(p, "invalid parameter name " <> AlchemLexer.go_quote(n))) else
+                  ok({rebound(c, p, local, n, t), binds})
                 end
               end
             end
@@ -5715,7 +5827,10 @@ defmodule AlchemTyping do
                         note(c, Note.tagged(current_source(c), num(pj, "Line"), num(pj, "Column"), "", -42))
                         ok({done, covered, all, flow, deferred})
                       else error(mark(stop, flow)) end
-                    ok({p, branch}) ->
+                    ok({p, branch0}) ->
+                      # A with's clause that does not match: what its pattern
+                      # takes whole, for the else it may be given (unmatched).
+                      branch = if String.starts_with?(tx(pj, "Name"), "with$") do Map.put(branch0, tx(pj, "Name") <> "#covers", covered_shape(g(hd(its(s, "Arms")), "Pattern"))) else branch0 end
                       # Not the cases a with or a receive is made into.
                       clauses = String.starts_with?(tx(s, "Name"), "clauses:")
                       # A fn's clauses are arms (AlchemTagged.arm_bits).
@@ -5927,7 +6042,7 @@ defmodule AlchemTyping do
                 n = tx(p, "Name")
                 t = tx(p, "Type")
                 if builtin_name?(n) do error(at(p, n <> " is reserved for a builtin and cannot name a parameter")) else
-                  if (not generated_name?(n) and not AlchemParse.binding_name?(n)) or not valid_type?(t) do error(at(p, "invalid parameter name or type")) else
+                  if (not generated_name?(n) and not bindable?(n)) or not valid_type?(t) do error(at(p, "invalid parameter name or type")) else
                     wf = well_formed(c, t, vars)
                     if wf != "" do error(at(p, wf)) else
                       if Map.has_key?(scope, n) do error(at(p, "duplicate parameter " <> AlchemLexer.go_quote(n))) else ok(Map.put(scope, n, t)) end

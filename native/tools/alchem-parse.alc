@@ -1859,8 +1859,23 @@ end
   end
 
   def with_statement(p: P, t: AlchemLexer.Token, st: AlchemJson.J): result[tuple[AlchemJson.J, P], string] do
-    with ok({clauses, p1}) <- with_clauses(p, []),
-         ok({_, p2}) <- expect(p1, "identifier", "do"),
+    case with_clauses(p, []) do
+      ok({clauses, p1}) -> if keyword_ahead?(p1, "do") do with_keyword(p1, clauses, st) else with_block(p1, clauses, t, st) end
+      error(why) -> error(why)
+    end
+  end
+  # Elixir's with ..., do: value.
+  def with_keyword(p1: P, clauses: list[AlchemJson.J], st: AlchemJson.J): result[tuple[AlchemJson.J, P], string] do
+    with ok({then_e, p2}) <- expr_at(adv_n(p1, 3), 0),
+         ok(then_st) <- call_statement(statement(line_of(then_e), column_of(then_e)), then_e) do
+      none_else: list[AlchemJson.J] = []
+      ok({set(st, [{"Arms", made(clauses)}, {"Then", AlchemJson.J.list([then_st])}, {"Else", made(none_else)}, {"Declared", s("do:")}]), p2})
+    else
+      error(why) -> error(why)
+    end
+  end
+  def with_block(p1: P, clauses: list[AlchemJson.J], t: AlchemLexer.Token, st: AlchemJson.J): result[tuple[AlchemJson.J, P], string] do
+    with ok({_, p2}) <- expect(p1, "identifier", "do"),
          ok({body, p3}) <- block(p2, false) do
       elsed = if peek(p3).text == "else" do
         case arms_of(adv(p3)) do
@@ -1884,7 +1899,7 @@ end
          ok({_, p2}) <- expect(p1, "operator", "<-"),
          ok({value, p3}) <- expr_at(p2, 0) do
       clause = set(arm(), [{"Pattern", pat}, {"Guard", value}, {"Comments", made_strs(above)}])
-      if peek(p3).kind != "," do ok({done ++ [clause], p3}) else with_clauses(adv(p3), done ++ [clause]) end
+      if peek(p3).kind != "," or keyword_ahead?(p3, "do") do ok({done ++ [clause], p3}) else with_clauses(adv(p3), done ++ [clause]) end
     else
       error(why) -> error(why)
     end
