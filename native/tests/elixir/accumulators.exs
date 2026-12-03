@@ -14,6 +14,7 @@ defmodule Accumulators do
     IO.inspect(Enum.sort_by(people, & &1.city) |> Enum.map(&(&1.name)))
     IO.inspect(Enum.map([1, 2, 3], & &1))
     IO.inspect(String.split("a,b;c d", [",", ";", " "]))
+    IO.puts(Enum.join(Enum.map(1..3, &"item#{&1}"), ", "))
   end
 end
 
