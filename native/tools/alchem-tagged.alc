@@ -135,7 +135,7 @@ defmodule AlchemTagged do
       # and what receives them (receive_edits).
       messaging = Enum.any?(made, fn {_, _, _, _, fields} -> fields == -14 end)
       parsed = Enum.map(files, fn {path, text} ->
-        if declaring or elixir_spelled?(text) or messaging or bare or String.contains?(text, "<<") or Enum.any?(made, fn {_, _, _, _, fields} -> fields == -17 or fields == -18 or fields == -19 or fields == -29 or fields == -30 or fields == -31 or fields == -35 or fields == -36 or fields == -37 or fields == -38 or fields == -33 or fields == -34 or fields == -39 or fields == -40 or fields == -41 or fields == -42 or fields == -44 or fields == -46 end) do
+        if declaring or elixir_spelled?(text) or messaging or bare or String.contains?(text, "<<") or Enum.any?(made, fn {_, _, _, _, fields} -> fields == -17 or fields == -18 or fields == -19 or fields == -29 or fields == -30 or fields == -31 or fields == -35 or fields == -36 or fields == -37 or fields == -38 or fields == -33 or fields == -34 or fields == -39 or fields == -40 or fields == -41 or fields == -42 or fields == -43 or fields == -44 or fields == -46 end) do
           case AlchemParse.parse_expressions(text) do
             ok({tree, spans, exprs}) -> {path, text, some(tree), spans, exprs}
             error(_) -> {path, text, none, [], []}
@@ -768,7 +768,7 @@ defmodule AlchemTagged do
     # its end, as the gathering function places those of <<...>>.
     ending = trimmed_end(text, 0, byte_size(text)) - 3
     laid = laid_edits(text, starts, some(tree), Enum.filter(here, fn {_, _, _, _, fields} -> fields == -34 end), ending)
-    keyword_if_edits(text, starts, tree, exprs) ++ floated ++ laid ++ record_edits(text, starts, Enum.filter(here, fn {_, _, _, _, fields} -> fields == -44 end)) ++ record_call_edits(text, starts, tree, exprs, Enum.filter(here, fn {_, _, _, _, fields} -> fields == -46 end)) ++ thunk_edits(text, starts, Enum.filter(here, fn {_, _, _, _, fields} -> fields == -40 or fields == -41 end), module, tables)
+    keyword_if_edits(text, starts, tree, exprs) ++ floated ++ laid ++ thunk_edits(text, starts, Enum.filter(here, fn {_, _, _, _, fields} -> fields == -40 or fields == -41 end), module, tables) ++ option_edits(text, starts, Enum.filter(here, fn {_, _, _, _, fields} -> fields == -43 end)) ++ record_edits(text, starts, Enum.filter(here, fn {_, _, _, _, fields} -> fields == -44 end)) ++ record_call_edits(text, starts, tree, exprs, Enum.filter(here, fn {_, _, _, _, fields} -> fields == -46 end))
   end
   # fn -> ... end standing alone (-40, AlchemTyping.thunk): fn(): type do
   # ... end, of the type its body gives.
@@ -826,6 +826,29 @@ defmodule AlchemTagged do
           if what == "has" do [%Edit{start: at, stop: ended, text: key}] else
             if what == "get" and a0 > at and a0_end > a0 do [%Edit{start: at, stop: a0, text: "("}, %Edit{start: a0_end, stop: ended, text: ")." <> key}] else
               if what == "put" and a0 > at and a2 > a0_end and a2_end > a2 do [%Edit{start: at, stop: a0, text: "%AlchemRecords." <> Enum.at(String.split(key, ":"), 1, "") <> "{"}, %Edit{start: a0_end, stop: a2, text: " | " <> hd(String.split(key, ":")) <> ": "}, %Edit{start: a2_end, stop: ended, text: "}"}] else [] end
+            end
+          end
+        end
+      end
+    end)
+  end
+  # A case over an option written as Elixir's (-43, AlchemTyping.option_arms):
+  # nil or :error is none, {:ok, p} is some(p), and any other pattern after
+  # a nil arm some(p).
+  def option_edits(text: string, starts: map[integer, integer], noted: list[tuple[string, integer, integer, string, integer]]): list[Edit] do
+    Enum.flat_map(Enum.uniq(noted), fn {_, line, column, made, _} ->
+      at = offset(text, starts, line, column)
+      stop = if at < 0 do -1 else pattern_end(text, at, false) end
+      if stop <= at do [] else
+        if made == "none" do [%Edit{start: at, stop: stop, text: "none"}] else
+          if made == "some" do [%Edit{start: at, stop: at, text: "some("}, %Edit{start: stop, stop: stop, text: ")"}] else
+            case String.split(made, ":") do
+              ["ok", l, c] ->
+                inner = offset(text, starts, String.to_integer(l), String.to_integer(c))
+                # The tuple's own closing brace (a with's clause ends at <-).
+                close = if AlchemLexer.byte(text, at) == 123 do closing(text, at + 1, 1) else -1 end
+                if inner <= at or close <= inner do [] else [%Edit{start: at, stop: inner, text: "some("}, %Edit{start: close - 1, stop: close, text: ")"}] end
+              _ -> []
             end
           end
         end
