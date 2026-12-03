@@ -3884,9 +3884,21 @@ defmodule AlchemTyping do
       if tx(m, "Kind") == "literal" and typ == "atom" do {"message:" <> atom_written(m) <> "/0", []} else {"message:#" <> typ, [typ]} end
     end
   end
+  # A walk that only learns names learns the message's shape even where the
+  # process is not known yet (a pid bound by a spawn whose function
+  # receives what is sent later).
+  def learn_sent(c: Ctx, m: AlchemJson.J, scope: map[string, string], f: Flow, stop: tuple[string, string]): result[tuple[string, Flow], tuple[string, string]] do
+    case one(c, m, scope, "", f) do
+      ok({typ, _}) ->
+        {key, held} = message_shape(m, typ)
+        note(c, Note.named(key, held))
+        error(stop)
+      error(_) -> error(stop)
+    end
+  end
   def elixir_send(c: Ctx, e: AlchemJson.J, target: AlchemJson.J, m: AlchemJson.J, scope: map[string, string], f: Flow): result[tuple[string, Flow], tuple[string, string]] do
     case one(c, target, scope, "", f) do
-      error(stop) -> error(stop)
+      error(stop) -> if c.gathering do learn_sent(c, m, scope, f, stop) else error(stop) end
       ok({to, f1}) ->
         {head, _} = split(to)
         if head != "pid" do fail(target, "send takes a process, a pid, and a message; found " <> to) else
@@ -3914,7 +3926,11 @@ defmodule AlchemTyping do
       ok({typ, f1}) ->
         {head, parts} = split(typ)
         if head != "fn" or length(parts) != 1 do fail(body, n <> " takes a function of no parameters, fn -> ... end; found " <> typ) else
-          note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), "Kernel._" <> n, -4))
+          # Where the program traps exits, a spawn_link's end comes as a
+          # message {:EXIT, pid, reason} (-38, Kernel._spawn_trapped).
+          trapped = n == "spawn_link" and Map.has_key?(c.names, "message:EXIT/2")
+          note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), if trapped do "Kernel._spawn_trapped" else "Kernel._" <> n end, -4))
+          if trapped do note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), "", -38)) end
           typed("pid[tuple[]]", f1)
         end
     end
@@ -4167,7 +4183,7 @@ defmodule AlchemTyping do
         end
       else
         if String.starts_with?(n, "Server.") do server(c, e, scope, f) else
-        if (String.starts_with?(n, "Process.") or String.starts_with?(n, "Supervisor.")) and not elixir_supervisor?(c, e, scope, f) do actor(c, e, scope, want, f) else
+        if (String.starts_with?(n, "Process.") or String.starts_with?(n, "Supervisor.")) and not elixir_supervisor?(c, e, scope, f) do actors(c, e, scope, want, f) else
           case Map.get(c.t.simple, n) do
             some({ps, result}) ->
               if length(args) != length(ps) do fail(e, n <> " requires " <> Integer.to_string(length(ps)) <> " argument" <> (if length(ps) == 1 do "" else "s" end)) else
@@ -4238,6 +4254,47 @@ defmodule AlchemTyping do
     end
   end
 
+  # Elixir's Process.demonitor(ref) (-36): no {:DOWN, ...} message comes of
+  # the monitor after it (Kernel._demonitor). Its name is short: the
+  # function that calls it is as long as the compiler takes one.
+  def actors(c: Ctx, e: AlchemJson.J, scope: map[string, string], want: string, f: Flow): result[tuple[string, Flow], tuple[string, string]] do
+    if tx(e, "Name") == "Process.flag" do flagged(c, e, scope, f) else
+    if tx(e, "Name") == "Process.demonitor" and length(its(e, "Args")) == 1 do
+      case ex(c, hd(its(e, "Args")), scope, "integer", false, f) do
+        error(s) -> error(s)
+        ok({_, next}) ->
+          note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), "", -36))
+          typed("boolean", next)
+      end
+    else actor(c, e, scope, want, f) end
+    end
+  end
+  # Elixir's Process.flag(:trap_exit, v): the process traps exits, and the
+  # end of a process it spawn_links comes as {:EXIT, pid, reason}, a shape
+  # of the program's messages (-37, Process.trap_exits).
+  def flagged(c: Ctx, e: AlchemJson.J, scope: map[string, string], f: Flow): result[tuple[string, Flow], tuple[string, string]] do
+    args = its(e, "Args")
+    if length(args) != 2 or atom_written(hd(args)) != "trap_exit" do fail(e, "Process.flag takes :trap_exit and a boolean") else
+      case ex(c, Enum.at(args, 1, nojson()), scope, "boolean", false, f) do
+        error(s) -> error(s)
+        ok({_, next}) ->
+          note(c, Note.named("message:EXIT/2", ["pid[tuple[]]", "atom"]))
+          note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), "", -37))
+          typed("boolean", next)
+      end
+    end
+  end
+  # Elixir's Process.monitor(pid) of a process of Elixir's messages: a
+  # message {:DOWN, ref, :process, pid, reason} comes to the caller when the
+  # process ends, so the program's messages hold that shape, and the
+  # compiler is given Kernel._monitor with the function that makes it (-35).
+  def monitored(c: Ctx, e: AlchemJson.J, n: string, m: string): boolean do
+    if n == "Process.monitor" and m == "tuple[]" do
+      note(c, Note.named("message:DOWN/4", ["integer", "atom", "pid[tuple[]]", "atom"]))
+      note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), "", -35))
+    end
+    true
+  end
   # actorBuiltin: the operations of processes and supervisors.
   def actor(c: Ctx, e: AlchemJson.J, scope: map[string, string], want: string, f: Flow): result[tuple[string, Flow], tuple[string, string]] do
     n = tx(e, "Name")
@@ -4356,7 +4413,7 @@ defmodule AlchemTyping do
                                       ok({_, f2}) -> typed(if n == "Process.receive" do "tuple[boolean," <> m <> "]" else if n == "Process.await" do "tuple[boolean,string]" else "boolean" end end, f2)
                                     end
                                   else
-                                    typed(if n == "Process.id" or n == "Process.monitor" do "integer" else if n == "Process.report" do "string" else "boolean" end end, f1)
+                                    typed(if monitored(c, e, n, m) and (n == "Process.id" or n == "Process.monitor") do "integer" else if n == "Process.report" do "string" else "boolean" end end, f1)
                                   end
                                 end
                             end

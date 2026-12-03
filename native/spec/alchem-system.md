@@ -55,7 +55,8 @@ collections counted, 40 and 48 bytes of standard input read ahead, 56/64/72
 the pad (a mapped buffer that grows and is reused: files, command output
 and lines are gathered there and copied to the arena once), 120 the last
 `System.unique_integer`, 128 the functions `System.at_exit` was given (run
-by `Process._close` as `main` returns or fails), 512 small
+by `Process._close` as `main` returns or fails), 136 the monitors
+`Process.demonitor` let go (Elixir's monitors, `Kernel._monitor`), 512 small
 results, 496 the table of the CRC-32 (`Sys.crc`), 1024 a stat record, 4096 a buffer of 12288 bytes.
 
 ### The environment
