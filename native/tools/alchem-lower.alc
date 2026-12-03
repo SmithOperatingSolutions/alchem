@@ -378,7 +378,7 @@ defmodule AlchemLower do
       ok(made) -> made
       error(_) -> resolved
     end
-    merged = merge_clauses(rename_arities(served))
+    merged = merge_clauses(rename_arities(struct_types(served)))
     statements = [fn(b: list[AlchemJson.J]): list[AlchemJson.J] do desugar_unless(b) end, fn(b: list[AlchemJson.J]): list[AlchemJson.J] do desugar_receives(b) end,
       fn(b: list[AlchemJson.J]): list[AlchemJson.J] do desugar_clauses(b) end, fn(b: list[AlchemJson.J]): list[AlchemJson.J] do desugar_conds(b) end,
       fn(b: list[AlchemJson.J]): list[AlchemJson.J] do desugar_withs(b) end, fn(b: list[AlchemJson.J]): list[AlchemJson.J] do desugar_checks(b) end,
@@ -556,6 +556,54 @@ defmodule AlchemLower do
         st("case", line, column, [{"Name", AlchemJson.J.text("receive")}, {"Expr", taken}, {"Arms", AlchemJson.J.list(its(s, "Arms") ++ waited)}])
       end
     end)
+  end
+
+  # Elixir's defstruct (AlchemParse.defstruct_decl): each field's type the
+  # one @type t :: %__MODULE__{...} gives it, else that of its default when
+  # that is a literal, else "" for the checker to learn from the values the
+  # program gives it (AlchemTyping.struct_fields); t, that type, stands for
+  # the struct, and %__MODULE__{...} is the module's struct.
+  def struct_types(tree: AlchemJson.J): AlchemJson.J do
+    types = its(tree, "Types")
+    case Enum.find(types, fn d -> tx(d, "Attribute") == "defstruct" end) do
+      none -> tree
+      some(made) ->
+        local = tx(made, "Local")
+        spec = Enum.find(types, fn d -> tx(d, "Kind") == "alias" and String.starts_with?(tx(d, "Alias"), "%") end)
+        spec_fields = case spec do
+          some(d) -> its(d, "Fields")
+          none -> []
+        end
+        fields = Enum.map(its(made, "Fields"), fn f ->
+          given = Enum.find(spec_fields, fn s -> tx(s, "Name") == tx(f, "Name") end)
+          typ = case given do
+            some(s) -> tx(s, "Type")
+            none -> literal_type(g(f, "Default"))
+          end
+          AlchemJson.put(f, "Type", AlchemJson.J.text(typ))
+        end)
+        kept = Enum.map(types, fn d ->
+          if tx(d, "Attribute") == "defstruct" do AlchemJson.put(d, "Fields", list_of(fields)) else
+            if tx(d, "Kind") == "alias" and String.starts_with?(tx(d, "Alias"), "%") do AlchemJson.put_all(d, [{"Alias", AlchemJson.J.text(local)}, {"Fields", AlchemJson.J.null}]) else d end
+          end
+        end)
+        named = fn(e: AlchemJson.J): AlchemJson.J do
+          if tx(e, "Kind") == "struct" and tx(e, "Name") == "__MODULE__" do AlchemJson.put(e, "Name", AlchemJson.J.text(local)) else e end
+        end
+        functions = q_map(g(tree, "Functions"), fn f -> each_function(f, named) end)
+        AlchemJson.put_all(tree, [{"Types", list_of(kept)}, {"Functions", functions}])
+    end
+  end
+  # The type of a literal default, "" for any other (nil among them).
+  def literal_type(e: AlchemJson.J): string do
+    if tx(e, "Kind") == "literal" do
+      kind = tx(g(e, "Value"), "Kind")
+      if kind == "atom" and tx(g(e, "Value"), "Text") == "nil" do "" else
+        if kind in ["string", "integer", "float", "boolean", "atom"] do kind else "" end
+      end
+    else
+      if tx(e, "Kind") == "unary" and tx(g(g(e, "Left"), "Value"), "Kind") in ["integer", "float"] do tx(g(g(e, "Left"), "Value"), "Kind") else "" end
+    end
   end
 
   # desugarWiths: a case for each clause, its value going on when it
