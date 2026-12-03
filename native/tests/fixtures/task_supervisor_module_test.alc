@@ -2,7 +2,7 @@ defmodule TaskSupervisorModuleTest do
   @moduletag area: "Task.Supervisor"
 
   # true once the supervisor has that many tasks, asked every 10 milliseconds, that many times at most.
-  def settled(tasks: dynamic_supervisor, count: integer, tries: integer): boolean do
+  def settled(tasks: Supervisor.supervisor, count: integer, tries: integer): boolean do
     if length(Task.Supervisor.children(tasks)) == count do true else
       if tries == 0 do false else
         Process.sleep(10)
@@ -13,23 +13,22 @@ defmodule TaskSupervisorModuleTest do
 
   describe "tasks under a supervisor" do
     test "start_link starts a supervisor with no tasks, and takes DynamicSupervisor's options" do
-      tasks = Task.Supervisor.start_link()
+      {:ok, tasks} = Task.Supervisor.start_link()
       assert(Task.Supervisor.children(tasks) == [])
-      assert(DynamicSupervisor.alive(tasks))
-      assert(DynamicSupervisor.stop(tasks))
-      limited = Task.Supervisor.start_link([max_children: 4])
-      assert(DynamicSupervisor.stop(limited))
+      assert(Supervisor.stop(tasks) == :ok)
+      {:ok, limited} = Task.Supervisor.start_link(max_children: 4)
+      assert(Supervisor.stop(limited) == :ok)
     end
 
     test "async runs a function as a task to await" do
-      tasks = Task.Supervisor.start_link()
+      {:ok, tasks} = Task.Supervisor.start_link()
       assert(Task.await(Task.Supervisor.async(tasks, fn -> 6 * 7 end)) == 42)
       assert(Task.await_many([Task.Supervisor.async(tasks, fn -> "a" end), Task.Supervisor.async(tasks, fn -> "b" end)]) == ["a", "b"])
-      assert(DynamicSupervisor.stop(tasks))
+      assert(Supervisor.stop(tasks) == :ok)
     end
 
     test "async_nolink runs a task whose failure is seen only by the one who yields it" do
-      tasks = Task.Supervisor.start_link()
+      {:ok, tasks} = Task.Supervisor.start_link()
       task = Task.Supervisor.async_nolink(tasks, fn -> div(1, 0) end)
       seen = case Task.yield(task, 5000) do
         {:exit, _} -> "failed"
@@ -37,63 +36,72 @@ defmodule TaskSupervisorModuleTest do
       end
       assert(seen == "failed")
       assert(Task.await(Task.Supervisor.async_nolink(tasks, fn -> 5 end)) == 5)
-      assert(DynamicSupervisor.stop(tasks))
+      assert(Supervisor.stop(tasks) == :ok)
     end
 
-    test "start_child starts a task nobody needs to await, which can be awaited all the same" do
-      tasks = Task.Supervisor.start_link()
-      ok(task) = Task.Supervisor.start_child(tasks, fn -> 1 end)
-      assert(Task.await(task) == 1)
-      assert(DynamicSupervisor.stop(tasks))
+    test "a supervisor started with a name is given by it" do
+      {:ok, _} = Task.Supervisor.start_link(name: TaskSupervisorModuleTest.Named)
+      assert(Task.await(Task.Supervisor.async(TaskSupervisorModuleTest.Named, fn -> "named" end)) == "named")
+      assert(Task.await(Task.Supervisor.async_nolink(TaskSupervisorModuleTest.Named, fn -> 3 end)) == 3)
+      {:ok, slow} = Task.Supervisor.start_child(TaskSupervisorModuleTest.Named, fn -> Process.sleep(60000) end)
+      assert(Task.Supervisor.children(TaskSupervisorModuleTest.Named) == [slow])
+      assert(Task.Supervisor.terminate_child(TaskSupervisorModuleTest.Named, slow) == :ok)
+      assert(Supervisor.stop(TaskSupervisorModuleTest.Named) == :ok)
+    end
+
+    test "a supervisor's child spec starts a task supervisor under it" do
+      spec = Task.Supervisor.child_spec(name: TaskSupervisorModuleTest.Spec)
+      assert(spec.id == TaskSupervisorModuleTest.Spec and spec.type == :supervisor)
+      {:ok, top} = Supervisor.start_link([{Task.Supervisor, name: TaskSupervisorModuleTest.Child}], strategy: :one_for_one)
+      assert(Task.await(Task.Supervisor.async(TaskSupervisorModuleTest.Child, fn -> :under end)) == :under)
+      assert(Supervisor.count_children(top)[:supervisors] == 1)
+      assert(Supervisor.stop(top) == :ok)
     end
 
     test "children gives the running tasks, and a finished one is no child" do
-      tasks = Task.Supervisor.start_link()
-      ok(slow) = Task.Supervisor.start_child(tasks, fn -> Process.sleep(60000) end)
-      ok(quick) = Task.Supervisor.start_child(tasks, fn -> 2 end)
-      assert(Task.await(quick) == 2)
+      {:ok, tasks} = Task.Supervisor.start_link()
+      {:ok, slow} = Task.Supervisor.start_child(tasks, fn -> Process.sleep(60000) end)
+      {:ok, _} = Task.Supervisor.start_child(tasks, fn -> 2 end)
       assert(settled(tasks, 1, 500))
-      assert(Task.Supervisor.terminate_child(tasks, slow))
+      assert(Task.Supervisor.children(tasks) == [slow])
+      assert(Task.Supervisor.terminate_child(tasks, slow) == :ok)
       assert(settled(tasks, 0, 500))
-      assert(DynamicSupervisor.stop(tasks))
+      assert(Supervisor.stop(tasks) == :ok)
     end
 
     test "terminate_child stops a task once" do
-      tasks = Task.Supervisor.start_link()
-      ok(task) = Task.Supervisor.start_child(tasks, fn -> Process.sleep(60000) end)
-      assert(Task.Supervisor.terminate_child(tasks, task))
-      refute(Task.Supervisor.terminate_child(tasks, task))
-      assert(DynamicSupervisor.stop(tasks))
+      {:ok, tasks} = Task.Supervisor.start_link()
+      {:ok, task} = Task.Supervisor.start_child(tasks, fn -> Process.sleep(60000) end)
+      assert(Task.Supervisor.terminate_child(tasks, task) == :ok)
+      assert(Task.Supervisor.terminate_child(tasks, task) == {:error, :not_found})
+      assert(Supervisor.stop(tasks) == :ok)
     end
 
     test "a supervisor runs no more tasks at once than max_children, and none once stopped" do
-      tasks = Task.Supervisor.start_link([max_children: 1])
-      ok(first) = Task.Supervisor.start_child(tasks, fn -> Process.sleep(60000) end)
+      {:ok, tasks} = Task.Supervisor.start_link(max_children: 1)
+      {:ok, first} = Task.Supervisor.start_child(tasks, fn -> Process.sleep(60000) end)
       refused = case Task.Supervisor.start_child(tasks, fn -> 0 end) do
-        ok(_) -> "started"
-        error(reason) -> reason
+        {:ok, _} -> :started
+        {:error, :max_children} -> :max_children
+        _ -> :other
       end
-      assert(refused == "max_children")
-      assert(Task.Supervisor.terminate_child(tasks, first))
-      assert(DynamicSupervisor.stop(tasks))
-      stopped = case Task.Supervisor.start_child(tasks, fn -> 0 end) do
-        ok(_) -> "started"
-        error(reason) -> reason
-      end
-      assert(stopped == "supervisor is not running")
+      assert(refused == :max_children)
+      assert(Task.Supervisor.terminate_child(tasks, first) == :ok)
+      assert(Supervisor.stop(tasks) == :ok)
+      assert_raise("no supervisor", fn -> Task.Supervisor.start_child(tasks, fn -> 0 end) end)
     end
   end
 
   describe "properties" do
     test "tasks under a supervisor give what their functions give" do
       check all values <- Gen.list_of(Gen.integer(-100, 100), 0, 6), max_runs: 20 do
-        tasks = Task.Supervisor.start_link()
+        {:ok, tasks} = Task.Supervisor.start_link()
         linked = Enum.map(values, fn value -> Task.Supervisor.async(tasks, fn -> value * 2 end) end)
         assert(Task.await_many(linked) == Enum.map(values, fn value -> value * 2 end))
         unlinked = Enum.map(values, fn value -> Task.Supervisor.async_nolink(tasks, fn -> value + 1 end) end)
         assert(Enum.map(unlinked, fn task -> Task.yield(task, 5000) end) == Enum.map(values, fn value -> {:ok, value + 1} end))
         assert(settled(tasks, 0, 500))
-        assert(DynamicSupervisor.stop(tasks))
+        assert(Supervisor.stop(tasks) == :ok)
       end
     end
   end
