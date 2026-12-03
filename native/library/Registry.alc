@@ -5,7 +5,9 @@
 # (a list of {key, process, value, serial}, oldest first), 8 set when a key
 # has one entry at most, 16 the values put with put_meta (a list of {name,
 # type, value}), 24 the last serial, 32 its partitions, 40 the servers
-# named in it with :via, 48 the locks Registry.lock holds. An entry goes
+# named in it with :via, 48 the locks Registry.lock holds, 56 the names of
+# its listeners, 64 and 72 the functions that send them {:register, ...}
+# and {:unregister, ...} (0 when it has none), 80 its name. An entry goes
 # when its process ends.
 #: struct registry also Process Agent Task Server Supervisor Registry Port _receive _self _send _spawn
   struct registry[k, v] do
@@ -38,7 +40,7 @@
 # partitions: and name: (:"" for none).
 #: _options/1 needs Atom.to_string/1 Enum.each/2 Supervisor._sup_atom/3 Supervisor._sup_number/3
   def _options(o: list[tuple[atom, Supervisor.Option__tagged]]): tuple[integer, integer, atom] do
-    Enum.each(o, fn {k, _} -> if not (k in [:keys, :name, :partitions]) do raise("unknown option :" <> Atom.to_string(k) <> "; Registry.start_link takes keys:, name: and partitions:") end end)
+    Enum.each(o, fn {k, _} -> if not (k in [:keys, :name, :partitions, :listeners]) do raise("unknown option :" <> Atom.to_string(k) <> "; Registry.start_link takes keys:, name:, partitions: and listeners:") end end)
     keys = Supervisor._sup_atom(o, :keys, :"")
     if keys == :"" do raise("Registry.start_link needs keys: :unique or keys: :duplicate") end
     if keys != :unique and keys != :duplicate do raise("keys: is :unique or :duplicate, not :" <> Atom.to_string(keys)) end
@@ -48,7 +50,7 @@
   end
 #: _new/2 needs Process._g/0 Process._take/2
   def _new(u: integer, n: integer): integer do
-    b = Process._take(Process._g(), 56)
+    b = Process._take(Process._g(), 88)
     e: list[integer] = []
     Sys.poke(b, Process.__word(e))
     Sys.poke(b + 8, u)
@@ -56,6 +58,10 @@
     Sys.poke(b + 32, n)
     Sys.poke(b + 40, Process.__word(e))
     Sys.poke(b + 48, Process.__word(e))
+    Sys.poke(b + 56, 0)
+    Sys.poke(b + 64, 0)
+    Sys.poke(b + 72, 0)
+    Sys.poke(b + 80, 0)
     b
   end
 #: _set/2
@@ -147,7 +153,7 @@
   def _living(p: integer): boolean do
     Sys.peek(p + 56) + Sys.peek(p + 376) == 0
   end
-#: register/3 needs Enum.any?/2 Enum.filter/2 Enum.find/2 Process._check/1 Process._g/0 Process._onend/3 _all/1 _living/1 _pid/1 _set/2
+#: register/3 needs Enum.any?/2 Enum.filter/2 Enum.find/2 Process._check/1 Process._g/0 Process._onend/3 _all/1 _living/1 _pid/1 _set/2 _told/4
   def register(r: registry[k, v], key: k, value: v): Registry.Registered__tagged do
     g = Process._g()
     Process._check(g)
@@ -162,7 +168,70 @@
         Registry._set(r, all ++ [{key, c, value, n}])
         f: fn[string, integer] = fn(why: string): integer do Registry._set(r, Enum.filter(Registry._all(r), fn e -> elem(e, 1) != c end)) end
         Process._onend(g, c, Process.__word(f))
+        Registry._told(r, key, c, value)
         Registry.Registered__tagged.ok__1(Registry._pid(c))
+    end
+  end
+# Elixir's listeners: [names], the program's messages made by told and
+# dropped (start_link as the compiler is given it where it has them).
+#: start_listened/2 needs _listened/3
+  def start_listened(told: fn[pid[tuple[]], atom, k, pid[tuple[]], v, m], dropped: fn[pid[tuple[]], atom, k, pid[tuple[]], m]): fn[list[tuple[atom, Supervisor.Option__tagged]], GenServer.On_start__tagged[registry[k, v]]] do
+    fn(o: list[tuple[atom, Supervisor.Option__tagged]]): GenServer.On_start__tagged[registry[k, v]] do Registry._listened(o, told, dropped) end
+  end
+#: _listened/3 needs start_link/1 _listen/5 Supervisor._sup_word/2 Supervisor._sup_atom/3
+  def _listened(o: list[tuple[atom, Supervisor.Option__tagged]], told: fn[pid[tuple[]], atom, k, pid[tuple[]], v, m], dropped: fn[pid[tuple[]], atom, k, pid[tuple[]], m]): GenServer.On_start__tagged[registry[k, v]] do
+    started: GenServer.On_start__tagged[registry[k, v]] = Registry.start_link(o)
+    kept = case started do
+      GenServer.On_start__tagged.ok__1(r) -> Registry._listen(r, Supervisor._sup_word(o, :listeners), Process.__word(told), Process.__word(dropped), Supervisor._sup_atom(o, :name, :""))
+      _ -> 0
+    end
+    if kept < 0 do raise("Registry: no listeners kept") end
+    started
+  end
+#: _listen/5
+  def _listen(r: registry[k, v], names: option[integer], told: integer, dropped: integer, name: atom): integer do
+    case names do
+      some(w) ->
+        Sys.poke(r.at + 56, w)
+        Sys.poke(r.at + 64, told)
+        Sys.poke(r.at + 72, dropped)
+        Sys.poke(r.at + 80, Process.__word(name))
+        0
+      none -> 0
+    end
+  end
+# The processes of the registry's listeners, by their names.
+#: _listeners/1 needs Enum.map/2 Process.whereis/1
+  def _listeners(r: registry[k, v]): list[pid[tuple[]]] do
+    names: list[atom] = Process.__any(Sys.peek(r.at + 56))
+    Enum.map(names, fn l ->
+      found: option[pid[tuple[]]] = Process.whereis(l)
+      case found do
+        some(p) -> p
+        none -> raise("errors were found at the given arguments:\n\n  * 1st argument: invalid destination\n")
+      end
+    end)
+  end
+# {:register, name, key, pid, value} to each listener.
+#: _told/4 needs Enum.each/2 _listeners/1 _pid/1
+  def _told(r: registry[k, v], key: k, c: integer, value: v): boolean do
+    w = Sys.peek(r.at + 64)
+    if w == 0 do false else
+      f: fn[pid[tuple[]], atom, k, pid[tuple[]], v, integer] = Process.__any(w)
+      name: atom = Process.__any(Sys.peek(r.at + 80))
+      Enum.each(Registry._listeners(r), fn l -> f(l, name, key, Registry._pid(c), value) end)
+      true
+    end
+  end
+# {:unregister, name, key, pid} to each listener.
+#: _dropped/3 needs Enum.each/2 _listeners/1 _pid/1
+  def _dropped(r: registry[k, v], key: k, c: integer): boolean do
+    w = Sys.peek(r.at + 72)
+    if w == 0 do false else
+      f: fn[pid[tuple[]], atom, k, pid[tuple[]], integer] = Process.__any(w)
+      name: atom = Process.__any(Sys.peek(r.at + 80))
+      Enum.each(Registry._listeners(r), fn l -> f(l, name, key, Registry._pid(c)) end)
+      true
     end
   end
 #: register/3 form 2 needs _named/1 register/3
@@ -171,13 +240,15 @@
     Registry.register(r, key, value)
   end
 # The caller's entries under key whose value f takes are removed: :ok.
-#: unregister_match/3 needs Enum.filter/2 Enum.map/2 Process._g/0 _all/1 _set/2
+#: unregister_match/3 needs Enum.any?/2 Enum.filter/2 Enum.map/2 Process._g/0 _all/1 _set/2 _dropped/3
   def unregister_match(r: registry[k, v], key: k, f: fn[v, boolean]): atom do
     c = Sys.peek(Process._g())
     all = Registry._all(r)
     gone = Enum.filter(all, fn e -> elem(e, 0) == key and elem(e, 1) == c and f(elem(e, 2)) end)
     serials = Enum.map(gone, fn e -> elem(e, 3) end)
     Registry._set(r, Enum.filter(Registry._all(r), fn e -> not (elem(e, 3) in serials) end))
+    # Its listeners are told once the caller holds nothing under key.
+    if not Enum.any?(Registry._all(r), fn e -> elem(e, 0) == key and elem(e, 1) == c end) do Registry._dropped(r, key, c) end
     :ok
   end
 #: unregister_match/3 form 2 needs _named/1 unregister_match/3

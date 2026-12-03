@@ -942,7 +942,7 @@ RUNS=[('defmodule Example do\n'
   'end\n',
   2,
   b'',
-  b'<stdin>:3:60: unknown option :key; Registry.start_link takes keys:, name: and partitions:\n  at Example.main (<stdin>:3)\n'),
+  b'<stdin>:3:60: unknown option :key; Registry.start_link takes keys:, name:, partitions: and listeners:\n  at Example.main (<stdin>:3)\n'),
  ('defmodule Example do\n'
   '  def main() do\n'
   'r: GenServer.On_start__tagged[registry[string, integer]] = Registry.start_link([])\n'
@@ -967,7 +967,7 @@ RUNS=[('defmodule Example do\n'
   'end\n',
   2,
   b'',
-  b'<stdin>:3:60: unknown option :parts; Registry.start_link takes keys:, name: and partitions:\n  at Example.main (<stdin>:3)\n'),
+  b'<stdin>:3:60: unknown option :parts; Registry.start_link takes keys:, name:, partitions: and listeners:\n  at Example.main (<stdin>:3)\n'),
  ('defmodule Example do\n'
   '  def main() do\n'
   'me: pid[tuple[string, integer]] = Process.self(8)\n'

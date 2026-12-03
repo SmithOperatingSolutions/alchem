@@ -114,12 +114,23 @@ defmodule AlchemModules do
   # and a call of main between them: any other is read as it is, and said
   # wrong where it is.
   def several?(text: string): boolean do
+    length(spans(text)) > 1 and clean?(text)
+  end
+  # Whether a file of one module ends with Elixir's call of its main, which
+  # is read as the file without it.
+  def called?(text: string): boolean do
+    all = spans(text)
+    names = Enum.map(all, fn {n, _, _} -> written_name(n) end)
+    calls = Enum.any?(String.split(text, "\n"), fn line -> passed?(line, names) and String.trim(line) != "" and not String.starts_with?(String.trim(line), "#") end)
+    length(all) == 1 and calls and clean?(text)
+  end
+  def clean?(text: string): boolean do
     all = spans(text)
     lines = String.split(text, "\n")
     names = Enum.map(all, fn {n, _, _} -> written_name(n) end)
     closed = Enum.all?(all, fn {_, _, last} -> String.starts_with?(Enum.at(lines, last - 1, ""), "end") end)
     between = Enum.all?(Enum.with_index(lines), fn {line, i} -> Enum.any?(all, fn {_, a, b} -> i + 1 >= a and i + 1 <= b end) or passed?(line, names) end)
-    length(all) > 1 and closed and between
+    closed and between
   end
 
   # The module the file's own path reads as: the one that defines main,
@@ -218,7 +229,7 @@ defmodule AlchemModules do
   def read(path: string, read_file: fn[string, result[string, string]]): result[string, string] do
     case read_file.(path) do
       ok(text) ->
-        if not several?(text) do ok(text) else
+        if not several?(text) and not called?(text) do ok(text) else
           base = List.last(String.split(path, "/"), path)
           case unit(text, primary(text), true, base) do
             some(made) -> ok(made)
@@ -265,7 +276,7 @@ defmodule AlchemModules do
   # are (fmt); f of a file of one. A problem's line is the file's.
   def each(text: string, f: fn[string, result[string, string]]): result[string, string] do
     all = spans(text)
-    if length(all) < 2 do f.(text) else
+    if length(all) < 2 and not called?(text) do f.(text) else
       lines = String.split(text, "\n")
       start: result[tuple[string, integer], string] = ok({"", 1})
       made = Enum.reduce(all, start, fn {name, first, last}, sofar ->
