@@ -2443,9 +2443,26 @@ defmodule AlchemTyping do
   # rescue e in Module, and Elixir's rescue Module -> that the compiler is
   # given as _ in Module (-29).
   def rescued_in(c: Ctx, p: AlchemJson.J, plain: AlchemJson.J): result[tuple[string, AlchemJson.J], tuple[string, string]] do
+    kind = tx(p, "Type")
+    if kind in ["ArithmeticError", "ArgumentError", "KeyError", "MatchError", "CaseClauseError", "Enum.OutOfBoundsError", "Enum.EmptyError"] and not Enum.any?(c.functions, fn {_, f} -> names_module?(f, kind) end) do
+      # Elixir's exception of a failure of the runtime, which the program
+      # does not raise itself: the arm takes a failure of that kind, its
+      # message bound (-39, Kernel._failed).
+      note(c, Note.tagged(current_source(c), num(p, "Line"), num(p, "Column"), kind, -39))
+      ok({"string", plain})
+    else
     if not exception?(c, tx(p, "Type")) do error(at(p, tx(p, "Type") <> " is not an exception; declare it with defexception")) else
       if tx(p, "Name") == "_" and num(p, "Index") == 1 do note(c, Note.tagged(current_source(c), num(p, "Line"), num(p, "Column"), exception_name(c, tx(p, "Type")), -29)) end
       ok({exception_name(c, tx(p, "Type")), plain})
+    end
+    end
+  end
+  # Whether a function names a module: raise Module, %Module{}.
+  def names_module?(j: AlchemJson.J, module: string): boolean do
+    case j do
+      AlchemJson.J.list(items) -> Enum.any?(items, fn i -> names_module?(i, module) end)
+      AlchemJson.J.object(fields) -> if tx(j, "Name") == module do true else Enum.any?(fields, fn {_, v} -> names_module?(v, module) end) end
+      _ -> false
     end
   end
   # An arm's pattern; and of Elixir's catch kind, value (-30) the kind:
@@ -2848,7 +2865,7 @@ defmodule AlchemTyping do
       pair_type(c, Enum.at(args, 1, nojson()), Enum.at(args, 2, nojson()), scope, f)
     else
       if tx(e, "Kind") == "call" and on_acc and name == "Map.update" and length(args) == 4 do pair_type(c, Enum.at(args, 1, nojson()), Enum.at(args, 2, nojson()), scope, f) else
-        if tx(e, "Kind") == "list" and its(e, "Args") != [] and tx(g(e, "Tail"), "Name") == acc do
+        if tx(e, "Kind") == "list" and its(e, "Args") != [] and tx(g(e, "Right"), "Name") == acc do
           case ex(c, hd(its(e, "Args")), scope, "", false, f) do
             ok({t, _}) -> "list[" <> t <> "]"
             error(_) -> ""
@@ -3873,7 +3890,10 @@ defmodule AlchemTyping do
         problem = library_problem(c, entry, b)
         if problem != "" do fail(e, problem) else
           result = instantiate(entry.result, vars, b)
-          if b0 != b00 or b != b1 do settled_call(c, e, entry, args, b, result) end
+          # An empty accumulator typed by its function (emptied): the
+          # compiler is given the function's types too.
+          filled = tx(List.last(args, nojson()), "Kind") == "lambda" and Enum.any?(args, fn a -> (tx(a, "Kind") == "list" and its(a, "Args") == []) or (tx(a, "Kind") == "map" and its(a, "Keys") == []) end)
+          if b0 != b00 or b != b1 or filled do settled_call(c, e, entry, args, b, result) end
           if result == "void" do typed(result, next) else
             message = well_formed(c, result, c.vars)
             if message != "" do fail(e, message) else
@@ -4713,11 +4733,11 @@ defmodule AlchemTyping do
       end
     end
     if length(args) != arity do fail(e, n <> " requires " <> Integer.to_string(arity) <> " arguments") else
-      # String.split(text, [a, b]): at any of them (-4, String._split_any).
+      # String.split(text, [a, b]): at any of them (-4, String.split_any).
       listed = n == "String.split" and tx(Enum.at(args, 1, nojson()), "Kind") == "list"
       case (if listed do some({["string", "list[string]"], "list[string]"}) else fixed(n) end) do
         some({ps, result}) ->
-          if listed do note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), "String._split_any", -4)) end
+          if listed do note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), "String.split_any", -4)) end
           case each(c, args, scope, ps, f) do
             error(s) -> error(s)
             ok({_, next}) -> typed(result, next)
