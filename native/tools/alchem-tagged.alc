@@ -126,7 +126,7 @@ defmodule AlchemTagged do
   def rewritten(given: list[tuple[string, string]], made_all: list[tuple[string, integer, integer, string, integer]]): list[tuple[string, string]] do
     files = Enum.map(given, fn {path, text} -> {path, if String.contains?(text, "def") do bracketed(text) else text end} end)
     made = errors_kept(Enum.map(files, fn {_, text} -> text end), made_all)
-    declaring = Enum.any?(files, fn {_, text} -> String.contains?(text, "@type") or String.contains?(text, "@opaque") or served?(text) or String.contains?(text, "defstruct") or String.contains?(text, "defexception") or errors_named(text) != [] or String.contains?(text, ":math.") or String.contains?(text, ", do:") end)
+    declaring = Enum.any?(files, fn {_, text} -> String.contains?(text, "@type") or String.contains?(text, "@opaque") or served?(text) or String.contains?(text, "defstruct") or String.contains?(text, "defexception") or errors_named(text) != [] or erlang_text?(text) or String.contains?(text, ", do:") end)
     spelled = Enum.filter(files, fn {_, text} -> elixir_spelled?(text) end) != []
     bare = Enum.any?(made, fn {_, _, _, _, fields} -> fields == -26 end)
     bitty = Enum.any?(files, fn {_, text} -> String.contains?(text, "<<") end)
@@ -256,6 +256,11 @@ defmodule AlchemTagged do
       end), "") <> "  end\n"
     end)
     "defmodule AlchemRecords do\n" <> Enum.join(structs, "") <> "end\n"
+  end
+  # Whether a text calls Erlang's :math or a function of Erlang's the library
+  # has under Elixir's name (erlang_edits).
+  def erlang_text?(text: string): boolean do
+    Enum.any?([":math.", ":timer.", ":erlang.", ":os.", ":lists.", ":rand."], fn m -> String.contains?(text, m) end)
   end
   def same_path?(a: string, b: string): boolean do String.replace(a, "\\", "/") == String.replace(b, "\\", "/") end
 
@@ -435,8 +440,15 @@ defmodule AlchemTagged do
     Enum.flat_map(Enum.uniq_by(erlang_calls(tree), fn c -> {number(c, "Line"), number(c, "Column")} end), fn c ->
       at = offset(text, starts, number(c, "Line"), number(c, "Column"))
       stop = at + byte_size(text(c, "Name"))
-      if at < 0 or not AlchemLexer.starts?(text, at, ":math.") do [] else
-        [%Edit{start: at, stop: at + 5, text: "ErlangMath"}] ++ (if AlchemLexer.byte(text, stop) == 40 do [] else [%Edit{start: stop, stop: stop, text: "()"}] end)
+      if at < 0 or AlchemLexer.byte(text, at) != 58 do [] else
+        if AlchemLexer.starts?(text, at, ":math.") do
+          [%Edit{start: at, stop: at + 5, text: "ErlangMath"}] ++ (if AlchemLexer.byte(text, stop) == 40 do [] else [%Edit{start: stop, stop: stop, text: "()"}] end)
+        else
+          # Erlang's function the library has under Elixir's name
+          # (AlchemParse.erlang_alias); :rand.uniform( draws from 1..
+          written_end = name_end(text, at + 1)
+          if text(c, "Name") == "Enum.random" and AlchemLexer.byte(text, written_end) == 40 do [%Edit{start: at, stop: written_end + 1, text: "Enum.random(1.."}] else [%Edit{start: at, stop: written_end, text: text(c, "Name")}] end
+        end
       end
     end)
   end
@@ -444,7 +456,7 @@ defmodule AlchemTagged do
     case j do
       AlchemJson.J.list(items) -> Enum.flat_map(items, fn i -> erlang_calls(i) end)
       AlchemJson.J.object(fields) ->
-        here = if text(j, "Kind") == "call" and String.starts_with?(text(j, "Name"), ":math.") do [j] else [] end
+        here = if text(j, "Kind") == "call" and text(j, "Name") != "" do [j] else [] end
         here ++ Enum.flat_map(fields, fn {_, v} -> erlang_calls(v) end)
       _ -> []
     end
@@ -2072,7 +2084,7 @@ defmodule AlchemTagged do
   # A bundle (tools/alchem-bundle.alc: "#alchem-bundle N", a line
   # "# length path" for each file, then the files) with its files rewritten.
   def bundle_rewritten(bundle: string, made: list[tuple[string, integer, integer, string, integer]]): string do
-    if errors_kept([bundle], made) == [] and errors_named(bundle) == [] and not String.contains?(bundle, ":math.") and not String.contains?(bundle, ", do:") and not String.contains?(bundle, "@type") and not String.contains?(bundle, "@opaque") and not elixir_spelled?(bundle) and not served?(bundle) and not String.contains?(bundle, "<<") and bracketed(bundle) == bundle do bundle else
+    if errors_kept([bundle], made) == [] and errors_named(bundle) == [] and not erlang_text?(bundle) and not String.contains?(bundle, ", do:") and not String.contains?(bundle, "@type") and not String.contains?(bundle, "@opaque") and not elixir_spelled?(bundle) and not served?(bundle) and not String.contains?(bundle, "<<") and bracketed(bundle) == bundle do bundle else
       [first | _] = String.split(bundle, "\n", [parts: 2])
       count = case Integer.parse(String.replace_prefix(first, "#alchem-bundle ", "")) do
         ok(n) -> n
