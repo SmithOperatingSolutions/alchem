@@ -1,0 +1,211 @@
+defmodule AlchemModules do
+  # Elixir's files of several modules. Each top-level defmodule of a file
+  # is a unit of its own: the file's path reads as the module that defines
+  # main (else the first), and dir/file.alc/Name.alc as module Name. A
+  # unit keeps its lines where they are, the others' blank, and imports on
+  # its defmodule line the modules of the file it names, as Elixir's modules
+  # of one file name each other.
+
+  # The top-level modules of a text: their names and first and last lines,
+  # each defmodule at the start of a line to the end at the start of one.
+  def spans(text: string): list[tuple[string, integer, integer]] do
+    lines = String.split(text, "\n")
+    start: tuple[list[tuple[string, integer, integer]], option[tuple[string, integer]]] = {[], none}
+    {found, open} = Enum.reduce(Enum.with_index(lines), start, fn {line, i}, {done, current} ->
+      case current do
+        none ->
+          if String.starts_with?(line, "defmodule ") do
+            rest = String.slice(line, 10, String.length(line) - 10)
+            name = hd(String.split(String.trim(hd(String.split(rest, " do"))), ","))
+            {done, some({name, i + 1})}
+          else {done, none} end
+        some({name, first}) ->
+          if line == "end" or String.starts_with?(line, "end ") or String.starts_with?(line, "end#") do {done ++ [{name, first, i + 1}], none} else {done, current} end
+      end
+    end)
+    case open do
+      some({name, first}) -> found ++ [{name, first, length(lines)}]
+      none -> found
+    end
+  end
+
+  # Whether a file is one of several modules here.
+  def several?(text: string): boolean do
+    length(spans(text)) > 1
+  end
+
+  # The module the file's own path reads as: the one that defines main,
+  # else the first.
+  def primary(text: string): string do
+    all = spans(text)
+    lines = String.split(text, "\n")
+    defining = Enum.find(all, fn {_, a, b} -> Enum.any?(Enum.slice(lines, a - 1, b - a + 1), fn l -> String.starts_with?(String.trim(l), "def main") end) end)
+    case defining do
+      some({name, _, _}) -> name
+      none ->
+        case all do
+          [{name, _, _} | _] -> name
+          [] -> ""
+        end
+    end
+  end
+
+  # The text of module name of a file of several, at path (the file's own,
+  # or dir/file.alc/Name.alc), and none where the file has no such module.
+  def unit(text: string, name: string, own: boolean, base: string): option[string] do
+    all = spans(text)
+    case Enum.find(all, fn {n, _, _} -> n == name end) do
+      none -> none
+      some({_, first, last}) ->
+        lines = String.split(text, "\n")
+        mine = Enum.slice(lines, first - 1, last - first + 1)
+        body = Enum.join(Enum.drop(mine, 1), "\n")
+        main_name = primary(text)
+        imports = Enum.flat_map(all, fn {other, _, _} ->
+          if other == name or not mentions?(body, other) do [] else
+            # The file's own module is the file; the others within it.
+            target = if other == main_name do (if own do base else "../" <> base end) else (if own do base <> "/" else "" end) <> other <> ".alc" end
+            [" import \"" <> target <> "\""]
+          end
+        end)
+        names = Enum.map(all, fn {n, _, _} -> n end)
+        kept = Enum.map(Enum.with_index(lines), fn {line, i} ->
+          if i + 1 < first or i + 1 > last do
+            # Outside the modules: Elixir's call of main is what alchem
+            # does itself; any other line stays in the file's own module's
+            # text, where it is refused as it would be.
+            inside = Enum.any?(all, fn {_, a, b} -> i + 1 >= a and i + 1 <= b end)
+            if inside or not own or passed?(line, names) do "" else line end
+          else
+            if i + 1 == first do line <> Enum.join(imports, "") else line end
+          end
+        end)
+        some(Enum.join(kept, "\n"))
+    end
+  end
+
+  # A line outside the modules passed over: blank, a comment, or a call of
+  # a module's main.
+  def passed?(line: string, names: list[string]): boolean do
+    s = String.trim(line)
+    s == "" or String.starts_with?(s, "#") or Enum.any?(names, fn n -> s == n <> ".main()" or s == n <> ".main" end)
+  end
+  # Whether text names a module: Name not within a longer name.
+  def mentions?(text: string, name: string): boolean do
+    parts = String.split(text, name)
+    pairs = Enum.zip(Enum.drop(parts, -1), Enum.drop(parts, 1))
+    Enum.any?(pairs, fn {before, after} ->
+      b = if before == "" do "" else String.slice(before, String.length(before) - 1, 1) end
+      a = String.slice(after, 0, 1)
+      not word?(b) and b != "." and not word?(a)
+    end)
+  end
+  def word?(c: string): boolean do
+    c != "" and (String.match?(c, ~r/^[A-Za-z0-9_]$/))
+  end
+
+  # The file and module of a path within a file, dir/file.alc/Name.alc:
+  # {"dir/file.alc", "Name"}, else {"", ""}.
+  def within(path: string): tuple[string, string] do
+    parts = String.split(path, "/")
+    last = List.last(parts, "")
+    file = Enum.join(Enum.drop(parts, -1), "/")
+    if length(parts) > 1 and String.ends_with?(last, ".alc") and String.ends_with?(file, ".alc") do {file, String.slice(last, 0, String.length(last) - 4)} else {"", ""} end
+  end
+
+  # The text path reads as, read: a file of one module as it is.
+  def read(path: string, read_file: fn[string, result[string, string]]): result[string, string] do
+    case read_file.(path) do
+      ok(text) ->
+        if not several?(text) do ok(text) else
+          base = List.last(String.split(path, "/"), path)
+          case unit(text, primary(text), true, base) do
+            some(made) -> ok(made)
+            none -> ok(text)
+          end
+        end
+      error(why) ->
+        {file, name} = within(path)
+        if file == "" do error(why) else
+          case read_file.(file) do
+            ok(text) ->
+              base = List.last(String.split(file, "/"), file)
+              case (if several?(text) do unit(text, name, false, base) else none end) do
+                some(made) -> ok(made)
+                none -> error(why)
+              end
+            error(_) -> error(why)
+          end
+        end
+    end
+  end
+
+  # A bundle whose files are named by the files they are within, as its
+  # failures and traces say them.
+  def headed(bundle: string): string do
+    if not String.starts_with?(bundle, "#alchem-bundle ") do bundle else
+      lines = String.split(bundle, "\n")
+      count = case Integer.parse(String.trim(String.slice(hd(lines), 15, String.length(hd(lines)) - 15))) do
+        ok(n) -> n
+        error(_) -> 0
+      end
+      renamed = Enum.map(Enum.with_index(lines), fn {line, i} ->
+        if i < 1 or i > count or not String.starts_with?(line, "# ") do line else
+          case String.split(line, " ", [parts: 3]) do
+            [mark, size, path] -> mark <> " " <> size <> " " <> shown(path)
+            _ -> line
+          end
+        end
+      end)
+      Enum.join(renamed, "\n")
+    end
+  end
+  # f of each module of a file of several, the lines between them as they
+  # are (fmt); f of a file of one. A problem's line is the file's.
+  def each(text: string, f: fn[string, result[string, string]]): result[string, string] do
+    all = spans(text)
+    if length(all) < 2 do f.(text) else
+      lines = String.split(text, "\n")
+      start: result[tuple[string, integer], string] = ok({"", 1})
+      made = Enum.reduce(all, start, fn {_, first, last}, sofar ->
+        case sofar do
+          error(why) -> error(why)
+          ok({done, next}) ->
+            gap = Enum.join(Enum.map(Enum.slice(lines, next - 1, first - next), fn l -> l <> "\n" end), "")
+            block = Enum.join(Enum.slice(lines, first - 1, last - first + 1), "\n") <> "\n"
+            case f.(block) do
+              ok(formatted) -> ok({done <> gap <> formatted, last + 1})
+              error(why) -> error(moved(why, first - 1))
+            end
+        end
+      end)
+      case made do
+        error(why) -> error(why)
+        ok({done, next}) ->
+          rest = Enum.slice(lines, next - 1, length(lines) - next + 1)
+          ok(done <> Enum.join(rest, "\n"))
+      end
+    end
+  end
+  # line:column: message with its line past by.
+  def moved(why: string, by: integer): string do
+    case String.split(why, ":", [parts: 2]) do
+      [line, rest] ->
+        case Integer.parse(line) do
+          ok(n) -> Integer.to_string(n + by) <> ":" <> rest
+          error(_) -> why
+        end
+      _ -> why
+    end
+  end
+  # A problem's text with each module of a file of several said by the
+  # file: dir/file.alc/Name.alc:3:5 is dir/file.alc:3:5.
+  def said(text: string): string do
+    Regex.replace(~r/\.alc\/[A-Z][A-Za-z0-9_.]*\.alc:/, text, ".alc:")
+  end
+  # The path a person knows a unit's by: the file it is within.
+  def shown(path: string): string do
+    {file, _} = within(path)
+    if file == "" do path else file end
+  end
+end

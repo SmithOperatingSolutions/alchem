@@ -105,6 +105,10 @@ def verify(compiler):
             # A fn standing alone, typed by its body or its patterns, as
             # Elixir takes it: taken, or refused for what follows.
             departed += 1
+        elif held[key] and held[key].endswith(': unsupported syntax: expected EOF "", found identifier "defmodule"') and (seen[key] == '' or re.match(r'm\.alc:\d+:\d+: ', seen[key])):
+            # Several modules in one file, as Elixir's: taken, or refused for
+            # what follows.
+            departed += 1
         elif held[key] and started(text):
             departed += 1
             assert re.match(r'm\.alc:\d+:\d+: ', seen[key]), (text, seen[key])

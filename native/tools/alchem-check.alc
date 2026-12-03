@@ -7,6 +7,7 @@ defmodule AlchemCheck do
   import "alchem-typing.alc"
   import "alchem-macros.alc"
   import "alchem-genserver.alc"
+  import "alchem-modules.alc"
   # What the pinned compiler says of a program it refuses, as far as this
   # module follows it (spec/alchem-front-end.md): the program an entry file
   # makes with the files it imports, read as the pinned compiler's
@@ -56,7 +57,9 @@ defmodule AlchemCheck do
   end
 
   def diagnostic(file: string, line: integer, column: integer, message: string): Problem do
-    %Problem{text: shown(file) <> ":" <> Integer.to_string(line) <> ":" <> Integer.to_string(column) <> ": " <> message, file: shown(file), line: line, column: column, message: message}
+    # A module of a file of several is said by the file (AlchemModules).
+    said = shown(AlchemModules.shown(file))
+    %Problem{text: said <> ":" <> Integer.to_string(line) <> ":" <> Integer.to_string(column) <> ": " <> message, file: said, line: line, column: column, message: message}
   end
   def plain(text: string): Problem do %Problem{text: text, file: "", line: 0, column: 0, message: ""} end
 
@@ -121,11 +124,14 @@ defmodule AlchemCheck do
   end
 
   # A file's text: the overlay's, or the file's.
+  # A file of several modules reads as the one path names (AlchemModules).
   def source(path: string, overlay: map[string, string]): result[string, string] do
-    case Map.get(overlay, path) do
-      some(text) -> ok(text)
-      none -> File.read_binary(path)
-    end
+    AlchemModules.read(path, fn(p: string): result[string, string] do
+      case Map.get(overlay, p) do
+        some(text) -> ok(text)
+        none -> File.read_binary(p)
+      end
+    end)
   end
 
   # The library function that does what a Go function did, as the message
@@ -480,7 +486,11 @@ defmodule AlchemCheck do
           error(diagnostic(path, line, column, "imports must be nonempty relative .alc paths"))
         else
           if String.contains?(imp, "@") do ok(%Loaded{given | remote: true}) else
-            case visit(clean(directory_of(path) <> "/" <> kept(imp)), given) do
+            target = clean(directory_of(path) <> "/" <> kept(imp))
+            case visit(target, given) do
+              # A module of the same file (AlchemModules) was not imported
+              # by its text: its problem is said as it is.
+              error(inner) when AlchemModules.shown(target) == AlchemModules.shown(path) -> error(inner)
               error(inner) ->
                 # wrapImport: the place of the import, and inside it the
                 # diagnostic of the file, or this place where there is none.
