@@ -9932,6 +9932,62 @@ Writes a warning to standard error.
 alx> Logger.warning("retrying")
 ```
 
+### Logger.notice
+
+```
+Logger.notice(string)
+Logger.notice(fn[string])
+Logger.notice(string, list[tuple[atom,string]])
+```
+
+Writes a notice, a normal but significant event, to standard error, as Elixir's level :notice.
+
+```elixir
+alx> Logger.notice("disk almost full")
+```
+
+### Logger.critical
+
+```
+Logger.critical(string)
+Logger.critical(fn[string])
+Logger.critical(string, list[tuple[atom,string]])
+```
+
+Writes a critical message to standard error, as Elixir's level :critical.
+
+```elixir
+alx> Logger.critical("disk almost full")
+```
+
+### Logger.alert
+
+```
+Logger.alert(string)
+Logger.alert(fn[string])
+Logger.alert(string, list[tuple[atom,string]])
+```
+
+Writes an alert, a message to act on at once, to standard error, as Elixir's level :alert.
+
+```elixir
+alx> Logger.alert("disk almost full")
+```
+
+### Logger.emergency
+
+```
+Logger.emergency(string)
+Logger.emergency(fn[string])
+Logger.emergency(string, list[tuple[atom,string]])
+```
+
+Writes an emergency, when the system is unusable, to standard error, as Elixir's level :emergency.
+
+```elixir
+alx> Logger.emergency("disk almost full")
+```
+
 ## Port
 
 Runs an external program and exchanges text with it: its output arrives as messages, a line at a time.

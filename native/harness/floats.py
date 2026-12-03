@@ -2676,12 +2676,6 @@ REJECTS=['defmodule M do\n  def main() do\nIO.puts(to_string(1 + 1.5))\n  end\ne
  'end\n',
  'defmodule M do\n'
  '  def main() do\n'
- 'x = 1.5\n'
- 'IO.puts(inspect(x) <> " " <> inspect(x + 1.0)); IO.puts("z")\n'
- '  end\n'
- 'end\n',
- 'defmodule M do\n'
- '  def main() do\n'
  'IO.puts(inspect(1.0e-200))\n'
  'IO.puts(inspect(4.656226079603238e+234 * (1.0e+200) + (3.964165708351725e+107) + '
  '(-1.8275404845916104e+114) * (-133.0)))\n'

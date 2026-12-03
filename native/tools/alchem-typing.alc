@@ -3181,6 +3181,12 @@ defmodule AlchemTyping do
             timed = if infinity?(timeout) do {AlchemLower.integer_at(-1, num(e, "Line"), num(e, "Column")), "-1"} else {timeout, if length(args) == 3 do "#2" else "5000" end} end
             served_targeted(c, e, scope, f, "__call", [{Enum.at(args, 1, nojson()), "#1"}, timed])
           end
+        # multi_call and abcast: to the server of that name on every node,
+        # this one (Node.list() is not followed).
+        "GenServer.multi_call" ->
+          if length(args) != 2 do error(at(e, "GenServer.multi_call takes the name and the request")) else served_targeted(c, e, scope, f, "__multi_call", [{Enum.at(args, 1, nojson()), "#1"}]) end
+        "GenServer.abcast" ->
+          if length(args) != 2 do error(at(e, "GenServer.abcast takes the name and the request")) else served_targeted(c, e, scope, f, "__abcast", [{Enum.at(args, 1, nojson()), "#1"}]) end
         "GenServer.cast" ->
           if length(args) != 2 do error(at(e, "GenServer.cast takes the server and the request")) else served_targeted(c, e, scope, f, "__cast", [{Enum.at(args, 1, nojson()), "#1"}]) end
         "GenServer.stop" ->
@@ -3246,6 +3252,17 @@ defmodule AlchemTyping do
   # under the module's name.
   def served_targeted(c: Ctx, e: AlchemJson.J, scope: map[string, string], f: Flow, function: string, rest: list[tuple[AlchemJson.J, string]]): result[option[AlchemJson.J], tuple[string, string]] do
     first = hd(its(e, "Args"))
+    atom_name = server_atom(first)
+    if atom_name != "" do
+      # A server named :name or {:global, :name}: of the module whose server
+      # the program starts under that name.
+      case Map.get(c.names, "named:" <> atom_name) do
+        some([module]) ->
+          target = AlchemLower.ex("call", num(first, "Line"), num(first, "Column"), [{"Name", AlchemJson.J.text(served_function(c, module, "__named_as"))}, {"Args", AlchemJson.J.list([atom_at(atom_name, num(first, "Line"), num(first, "Column"))])}])
+          served_made(c, e, module, function, [{target, callee_text(c, module, "__named_as") <> "(" <> atom_text(atom_name) <> ")"} | rest])
+        _ -> error(at(e, "cannot infer the server named " <> atom_text(atom_name) <> ": no server is started with name: " <> atom_text(atom_name) <> " in this program"))
+      end
+    else
     if via_tuple?(first) do
       # A server named {:via, Registry, {Reg, key}}: of the module whose
       # servers the program starts under that registry.
@@ -3266,6 +3283,19 @@ defmodule AlchemTyping do
         served_made(c, e, module, function, [{target, text} | rest])
     end
     end
+    end
+  end
+  # The name a server is registered under when written as an atom, :name,
+  # or as {:global, :name} (global:name, one node being the whole cluster);
+  # "" for any other.
+  def server_atom(e: AlchemJson.J): string do
+    if tx(e, "Kind") == "literal" and tx(g(e, "Value"), "Kind") == "atom" and tx(g(e, "Value"), "Text") != "nil" do tx(g(e, "Value"), "Text") else
+      parts = its(e, "Args")
+      if tx(e, "Kind") == "tuple" and length(parts) == 2 and atom_written(hd(parts)) == "global" and tx(Enum.at(parts, 1, nojson()), "Kind") == "literal" and atom_written(Enum.at(parts, 1, nojson())) != "" do "global:" <> atom_written(Enum.at(parts, 1, nojson())) else "" end
+    end
+  end
+  def atom_text(name: string): string do
+    if Regex.match?(~r/^[a-z_][A-Za-z0-9_]*[?!]?$/, name) do ":" <> name else ":" <> inspect(name) end
   end
   def served_made(c: Ctx, e: AlchemJson.J, module: string, function: string, args: list[tuple[AlchemJson.J, string]]): result[option[AlchemJson.J], tuple[string, string]] do
     name = served_function(c, module, function)
@@ -3414,7 +3444,9 @@ defmodule AlchemTyping do
       column = num(e, "Column")
       case tx(g(key, "Value"), "Text") do
         "name" ->
-          named = if tx(value, "Kind") == "literal" and tx(g(value, "Value"), "Kind") == "atom" do ok({tx(g(value, "Value"), "Text"), ":" <> tx(g(value, "Value"), "Text")}) else
+          atom_name = server_atom(value)
+          if atom_name != "" do note(c, Note.named("named:" <> atom_name, [module])) end
+          named = if atom_name != "" do ok({atom_name, atom_text(atom_name)}) else
             if written_module?(value, scope) do
               case served_module(c, value, scope, "name:", f) do
                 error(stop) -> error(stop)
