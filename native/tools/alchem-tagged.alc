@@ -38,68 +38,6 @@ defmodule AlchemTagged do
       _ -> []
     end
   end
-  # A variable Elixir names map, get, length or another of alchem's
-  # builtins (AlchemTyping.bindable?): the compiler is given it as map__.
-  # A call, a type, a keyword, a capture and a qualified name keep theirs.
-  def builtin_names(text: string): list[Edit] do
-    names = ["length", "prepend", "concat", "map", "filter", "reduce", "put", "get", "has_key"]
-    if not Enum.any?(names, fn n -> String.contains?(text, n) end) do [] else
-      case AlchemLexer.scan(text) do
-        error(_) -> []
-        ok({found, _}) ->
-          starts = line_starts(text)
-          placed = Enum.map(found, fn k -> {offset(text, starts, k.line, k.column), k} end)
-          # A function's parameters, written name: type.
-          params = case AlchemParse.parse_expressions(text) do
-            ok({tree, _, _}) -> Enum.flat_map(AlchemJson.items_of(AlchemJson.get(tree, "Functions")), fn f ->
-              Enum.flat_map(AlchemJson.items_of(AlchemJson.get(f, "Params")), fn param -> if text(param, "Name") in names do [{number(param, "Line"), number(param, "Column")}] else [] end end)
-            end)
-            error(_) -> []
-          end
-          interpolated(text, names, 0) ++ Enum.flat_map(Enum.with_index(placed), fn {{at, k}, i} ->
-            if k.kind != "identifier" or not (k.text in names) or at < 0 do [] else
-              after = AlchemLexer.byte(text, at + byte_size(k.text))
-              before = if at > 0 do AlchemLexer.byte(text, at - 1) else -1 end
-              # ( [ : / after it; . & % before it.
-              kept = (after in [40, 91, 58, 47] and not ({k.line, k.column} in params)) or before in [46, 38, 37] or i == 0
-              if kept do [] else [%Edit{start: at, stop: at + byte_size(k.text), text: k.text <> "__"}] end
-            end
-          end)
-      end
-    end
-  end
-
-  # The names among those within each #{...} of text from at, as
-  # builtin_names renames them.
-  def interpolated(text: string, names: list[string], at: integer): list[Edit] do
-    rest = binary_part(text, at, byte_size(text) - at)
-    case String.split(rest, "#" <> "{", [parts: 2]) do
-      [before, _] ->
-        open = at + byte_size(before) + 2
-        close = closing(text, open, 1)
-        stop = if close < 0 do byte_size(text) else close end
-        here = Enum.flat_map(names, fn n -> named_within(text, n, open, stop) end)
-        here ++ interpolated(text, names, stop)
-      _ -> []
-    end
-  end
-  def named_within(text: string, n: string, from: integer, to: integer): list[Edit] do
-    if from >= to do [] else
-      case String.split(binary_part(text, from, to - from), n, [parts: 2]) do
-        [before, _] ->
-          at = from + byte_size(before)
-          after = AlchemLexer.byte(text, at + byte_size(n))
-          prior = AlchemLexer.byte(text, at - 1)
-          kept = word_byte?(after) or word_byte?(prior) or after in [40, 91, 58, 47] or prior in [46, 38, 37, 58]
-          (if kept do [] else [%Edit{start: at, stop: at + byte_size(n), text: n <> "__"}] end) ++ named_within(text, n, at + byte_size(n), to)
-        _ -> []
-      end
-    end
-  end
-  def word_byte?(b: integer): boolean do
-    b == 95 or (b >= 48 and b <= 57) or (b >= 65 and b <= 90) or (b >= 97 and b <= 122)
-  end
-
   # def name do, def name: type do and def name when guard do, as Elixir
   # writes a function of no parameters: the compiler is given def name().
   def bracketed(text: string): string do
@@ -202,7 +140,7 @@ defmodule AlchemTagged do
     spelled = Enum.filter(files, fn {_, text} -> elixir_spelled?(text) end) != []
     bare = Enum.any?(made, fn {_, _, _, _, fields} -> fields == -26 end)
     bitty = Enum.any?(files, fn {_, text} -> String.contains?(text, "<<") end)
-    if made == [] and not declaring and not spelled and not bare and not bitty do Enum.map(files, fn {path, text} -> {path, applied(text, Enum.sort_by(builtin_names(text), fn e -> -e.start end))} end) else
+    if made == [] and not declaring and not spelled and not bare and not bitty do files else
       # A program that sends messages: where a message is made a variant,
       # and what receives them (receive_edits).
       messaging = Enum.any?(made, fn {_, _, _, _, fields} -> fields == -14 end)
@@ -1439,8 +1377,7 @@ defmodule AlchemTagged do
     # A type test the checker settled is given as its value: what was to
     # be made of the value it tested is not written.
     settled = Enum.flat_map(Enum.uniq(here), fn {_, line, column, constructor, fields} -> if fields == -10 do test_edits(text, offset(text, starts, line, column), constructor, false) else [] end end)
-    # (A variable bound again has the name rebound gives it.)
-    all = declarations ++ kept ++ calls ++ modules ++ options ++ wraps ++ serving ++ impl_edits(text) ++ Enum.filter(builtin_names(text), fn b -> not Enum.any?(modules, fn e -> e.start == b.start end) end)
+    all = declarations ++ kept ++ calls ++ modules ++ options ++ wraps ++ serving ++ impl_edits(text)
     outside = Enum.filter(all, fn e -> not Enum.any?(settled, fn s -> e.start >= s.start and e.stop <= s.stop and not (e.start == s.start and e.stop == s.stop) end) end)
     {bits_made, functions} = case tree do
       some(t) -> bits_edits(text, starts, t, exprs, Enum.uniq(here), outside, module, tables)
