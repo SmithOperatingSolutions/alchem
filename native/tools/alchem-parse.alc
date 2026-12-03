@@ -1349,6 +1349,13 @@ end
   end
 
   # A parameter of a pattern: its name when it is one, else the pattern.
+  # Whether a pattern takes a string apart with <<...>> or binds a name to
+  # what it matches.
+  def bits_in?(j: AlchemJson.J): boolean do
+    if text(j, "Kind") == "bits" or text(j, "Kind") == "as" do true else
+      Enum.any?(AlchemJson.items_of(get(j, "Children")), fn k -> bits_in?(k) end) or (not AlchemJson.null?(get(j, "Tail")) and bits_in?(get(j, "Tail")))
+    end
+  end
   def pattern_parameter(pat: AlchemJson.J): AlchemJson.J do
     base = parameter(AlchemJson.int_of(get(pat, "Line")), AlchemJson.int_of(get(pat, "Column")))
     if text(pat, "Kind") == "name" do set(base, [{"Name", get(pat, "Name")}]) else set(base, [{"Pattern", pat}]) end
@@ -1375,7 +1382,17 @@ end
            ok({_, p3}) <- expect(p2, "->", ""),
            ok({body, p4}) <- block(inner.(p3), false),
            ok({_, p5}) <- expect(p4, "identifier", "end") do
-        ok({set(e, [{"Params", made(params)}, {"Body", made(body)}]), back.(p5)})
+        pattern = if length(params) == 1 do get(hd(params), "Pattern") else nul() end
+        if not AlchemJson.null?(pattern) and bits_in?(pattern) do
+          # fn <<...>> -> ... end: one clause, as the clauses on the lines
+          # after fn are (a binary pattern is taken in an arm).
+          name = "fn$#{t.line}_#{t.column}"
+          clause = set(arm(), [{"Pattern", pattern}, {"Body", made(body)}])
+          clauses = set(statement(t.line, t.column), [{"Kind", s("clauses")}, {"Name", s(name)}, {"Arms", AlchemJson.J.list([clause])}])
+          ok({set(e, [{"Params", AlchemJson.J.list([set(parameter(t.line, t.column), [{"Name", s(name)}])])}, {"Body", AlchemJson.J.list([clauses])}]), back.(p5)})
+        else
+          ok({set(e, [{"Params", made(params)}, {"Body", made(body)}]), back.(p5)})
+        end
       else
         error(why) -> error(why)
       end
@@ -1383,7 +1400,7 @@ end
   end
   def lambda_params(p: P, done: list[AlchemJson.J]): result[tuple[list[AlchemJson.J], P], string] do
     if peek(p).kind == "->" do ok({Enum.reverse(done), p}) else
-      with ok({pat, p1}) <- pattern_of(p) do
+      with ok({pat, p1}) <- bound_pattern(p) do
         if peek(p1).kind != "," do ok({Enum.reverse([pattern_parameter(pat) | done]), p1}) else lambda_params(adv(p1), [pattern_parameter(pat) | done]) end
       else
         error(why) -> error(why)
