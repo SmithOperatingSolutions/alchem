@@ -32,9 +32,14 @@ defmodule Tally do
 end
 
 defmodule SeveralModules do
+  def shifted(p, by) do
+    %Point{p | x: p.x + by}
+  end
+
   def main() do
     IO.puts(Greeting.hello("modules"))
     IO.inspect(%Point{x: 3})
+    IO.inspect(shifted(%Point{x: 3}, 2))
     {:ok, tally} = Tally.start_link(1)
     GenServer.cast(tally, {:add, 41})
     IO.inspect(GenServer.call(tally, :total))
