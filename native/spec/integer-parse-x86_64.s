@@ -1184,6 +1184,163 @@ ins_atom_identifier:
 8:
  xor eax,eax
  ret
+# A list of a union's values (declared with @type, its name ":"), each
+# {:tag, value} with a tag written as a name, is written as a keyword list,
+# as Elixir writes [ok: 1, ok: 4]. RSI is the union's node, RDI the
+# values, 16 bytes apart, RCX how many; anything else is written as items.
+ins_sum_items:
+ lea rdx,[rsi+3]
+ cmp word ptr [rsi],0
+ jne 1f
+ lea rdx,[rsi+7]
+1:
+ cmp byte ptr [rdx],1
+ jne 9f
+ cmp byte ptr [rdx+1],58
+ jne 9f
+ test rcx,rcx
+ jz 9f
+ lea r8,[rdx+2]
+ push rdi
+ push rcx
+2:
+ mov rax,[rdi]
+ mov r9,[rax+8]
+ test r9,r9
+ js 8f
+ call ins_sum_record
+ call ins_sum_keyable
+ test eax,eax
+ jz 8f
+ add rdi,16
+ dec rcx
+ jnz 2b
+ pop rcx
+ pop rdi
+ push r8
+ push rdi
+ push rcx
+3:
+ call ins_spend
+ test eax,eax
+ jz 7f
+ mov rdi,[rsp+8]
+ mov rdi,[rdi]
+ push rdi
+ mov r8,[rsp+24]
+ mov r9,[rdi+8]
+ call ins_sum_record
+ movzx ecx,byte ptr [rax]
+ lea rsi,[rax+1]
+ push rsi
+ push rcx
+ call ins_text
+ mov al,58
+ call ins_char
+ mov al,32
+ call ins_char
+ pop rcx
+ pop rsi
+ add rsi,rcx
+ add rsi,1
+ pop rdi
+ add rdi,16
+ mov ecx,1
+ mov r8d,1
+ call ins_seq
+ add qword ptr [rsp+8],16
+ dec qword ptr [rsp]
+ jz 7f
+ lea rsi,[rip+ins_comma]
+ mov ecx,2
+ call ins_text
+ jmp 3b
+7:
+ add rsp,24
+ ret
+8:
+ pop rcx
+ pop rdi
+9:
+ xor r8d,r8d
+ jmp ins_pairs
+# The body of variant R9 of a union whose variant count is at R8: its name,
+# field count and field nodes, into RAX. R9 and R10 are used.
+ins_sum_record:
+ mov rax,r8
+ movzx r10d,byte ptr [rax]
+ inc rax
+ cmp r10d,255
+ jne 1f
+ add rax,4
+1:
+ test r9,r9
+ jz 3f
+2:
+ movzx r10d,word ptr [rax]
+ test r10d,r10d
+ jnz 4f
+ mov r10d,[rax+2]
+4:
+ add rax,r10
+ dec r9
+ jnz 2b
+3:
+ movzx r10d,word ptr [rax]
+ add rax,2
+ test r10d,r10d
+ jnz 5f
+ add rax,4
+5:
+ ret
+# EAX 1 when the variant body at RAX holds one value and its tag is a name
+# (a letter or _ first, then letters, digits and _). R9, R10 and R11 are used.
+ins_sum_keyable:
+ movzx r10d,byte ptr [rax]
+ test r10d,r10d
+ jz 8f
+ cmp r10d,255
+ je 8f
+ cmp byte ptr [rax+r10+1],1
+ jne 8f
+ movzx r11d,byte ptr [rax+1]
+ cmp r11d,95
+ je 2f
+ cmp r11d,97
+ jb 8f
+ cmp r11d,122
+ ja 8f
+2:
+ lea r11,[rax+2]
+ dec r10
+3:
+ test r10,r10
+ jz 7f
+ movzx r9d,byte ptr [r11]
+ cmp r9d,95
+ je 4f
+ cmp r9d,48
+ jb 8f
+ cmp r9d,57
+ jbe 4f
+ cmp r9d,65
+ jb 8f
+ cmp r9d,90
+ jbe 4f
+ cmp r9d,97
+ jb 8f
+ cmp r9d,122
+ ja 8f
+4:
+ inc r11
+ dec r10
+ jmp 3b
+7:
+ mov eax,1
+ ret
+8:
+ xor eax,eax
+ ret
 # EAX 1 when no key of the RCX {atom, value} tuples at RDI, 16 bytes apart,
 # is a module's atom: the list is then a keyword list. Only EAX changes.
 ins_list_keyable:
@@ -1276,6 +1433,8 @@ ins_list:
  mov al,93
  jmp ins_char
 ins_items:
+ cmp byte ptr [rsi+2],14
+ je ins_sum_items
  cmp byte ptr [rsi+2],5
  jne 5f
  lea rdx,[rsi+3]
