@@ -135,7 +135,7 @@ defmodule AlchemTagged do
       # and what receives them (receive_edits).
       messaging = Enum.any?(made, fn {_, _, _, _, fields} -> fields == -14 end)
       parsed = Enum.map(files, fn {path, text} ->
-        if declaring or elixir_spelled?(text) or messaging or bare or String.contains?(text, "<<") or Enum.any?(made, fn {_, _, _, _, fields} -> fields == -17 or fields == -18 or fields == -19 or fields == -29 or fields == -30 or fields == -31 or fields == -35 or fields == -36 or fields == -37 or fields == -38 or fields == -33 or fields == -39 end) do
+        if declaring or elixir_spelled?(text) or messaging or bare or String.contains?(text, "<<") or Enum.any?(made, fn {_, _, _, _, fields} -> fields == -17 or fields == -18 or fields == -19 or fields == -29 or fields == -30 or fields == -31 or fields == -35 or fields == -36 or fields == -37 or fields == -38 or fields == -33 or fields == -39 or fields == -40 end) do
           case AlchemParse.parse_expressions(text) do
             ok({tree, spans, exprs}) -> {path, text, some(tree), spans, exprs}
             error(_) -> {path, text, none, [], []}
@@ -701,7 +701,16 @@ defmodule AlchemTagged do
   # edits stays as long as the compiler takes.
   def later_edits(text: string, starts: map[integer, integer], tree: AlchemJson.J, exprs: list[tuple[integer, integer, string, integer, integer, integer, integer]], here: list[tuple[string, integer, integer, string, integer]]): list[Edit] do
     floated = floated_edits(text, starts, tree, exprs, Enum.filter(here, fn {_, _, _, _, fields} -> fields == -33 end))
-    keyword_if_edits(text, starts, tree, exprs) ++ floated
+    keyword_if_edits(text, starts, tree, exprs) ++ floated ++ thunk_edits(text, starts, Enum.filter(here, fn {_, _, _, _, fields} -> fields == -40 end))
+  end
+  # fn -> ... end standing alone (-40, AlchemTyping.thunk): fn(): type do
+  # ... end, of the type its body gives.
+  def thunk_edits(text: string, starts: map[integer, integer], noted: list[tuple[string, integer, integer, string, integer]]): list[Edit] do
+    Enum.flat_map(noted, fn {_, line, column, typ, _} ->
+      at = offset(text, starts, line, column)
+      arrow = if at < 0 or not AlchemLexer.starts?(text, at, "fn") do -1 else space_end(text, at + 2) end
+      if typ == "" or arrow < 0 or not AlchemLexer.starts?(text, arrow, "->") do [] else [%Edit{start: at, stop: arrow + 2, text: "fn(): " <> typ <> " do"}] end
+    end)
   end
   # Where an expression starts: where the parser noted its extent from (an
   # operation stands at its operator), else where it stands.

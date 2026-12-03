@@ -23,7 +23,7 @@ Status: **done** (implemented and covered by a fixture), **partial**, **todo**, 
 
 | Form | Status | Notes |
 | --- | --- | --- |
-| `fn x, y -> ... end` | done | parameter and result types are inferred from where the function is passed; parameters may be patterns |
+| `fn x, y -> ... end` | done | parameter and result types are inferred from where the function is passed; parameters may be patterns; in the native compiler `fn -> ... end` standing alone, bound to a name or called where it is, is of the type its body gives |
 | `&(&1 + 1)`, `& &1.name`, `&String.length(&1)` | done | |
 | `&Module.function/arity`, overloads by arity | done | `&area/2` names one arity; `&area` works when there is only one. Functions of one name and different arities are different functions |
 | `first..last`, `first..last//step` | done | a range is a lazy `stream[integer]` |
