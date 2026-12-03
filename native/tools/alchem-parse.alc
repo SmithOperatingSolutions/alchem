@@ -1191,7 +1191,8 @@ end
     else
       parenthesized = next.kind == "("
       call = next.kind == "identifier" and ahead(p, 1).kind == "(" and ahead(p, 1).line == next.line
-      if parenthesized or call or next.kind == "&" do
+      # (&"text #{&1}", a template of placeholders, too.)
+      if parenthesized or call or next.kind == "&" or next.kind == "template" do
         if p.capture >= 0 do error(problem(t.line, t.column, "captures cannot be nested")) else
           p1 = %P{(if parenthesized do adv(p) else p end) | capture: 0}
           case expr_at(p1, 0) do
@@ -1503,9 +1504,10 @@ end
   # An interpolated string as literal text and expressions.
   def template(p: P, t: AlchemLexer.Token): result[tuple[AlchemJson.J, P], string] do
     raw = t.text
+    # (A placeholder &1 within it counts for the capture it stands in.)
     case template_parts(p, t, raw, 1, 1, []) do
       error(why) -> error(why)
-      ok(args) -> ok({expr_of("template", t.line, t.column, [{"Args", made(args)}]), p})
+      ok({args, held}) -> ok({expr_of("template", t.line, t.column, [{"Args", made(args)}]), %P{p | capture: held}})
     end
   end
   def template_text(t: AlchemLexer.Token, raw: string, from: integer, to: integer, done: list[AlchemJson.J]): result[list[AlchemJson.J], string] do
@@ -1522,10 +1524,10 @@ end
       end
     end
   end
-  def template_parts(p: P, t: AlchemLexer.Token, raw: string, i: integer, start: integer, done: list[AlchemJson.J]): result[list[AlchemJson.J], string] do
+  def template_parts(p: P, t: AlchemLexer.Token, raw: string, i: integer, start: integer, done: list[AlchemJson.J]): result[tuple[list[AlchemJson.J], integer], string] do
     if i >= byte_size(raw) - 1 do
       case template_text(t, raw, start, byte_size(raw) - 1, done) do
-        ok(all) -> ok(Enum.reverse(all))
+        ok(all) -> ok({Enum.reverse(all), p.capture})
         error(why) -> error(why)
       end
     else
@@ -1542,7 +1544,7 @@ end
                 inner = %P{p | rest: moved, last: %AlchemLexer.Token{kind: "", text: "", line: 0, column: 0}, comments: [], in_arm: false, cond_arms: false, trying: 0, probing: false, keep: false, tags: [], noted: [], carry: [], source: ""}
                 with ok({value, p1}) <- expr_at(inner, 0),
                      ok({_, _}) <- expect(p1, "EOF", "") do
-                  template_parts(p, t, raw, stop + 1, stop + 1, [value | with_text])
+                  template_parts(%P{p | capture: p1.capture}, t, raw, stop + 1, stop + 1, [value | with_text])
                 else
                   error(why) -> error(why)
                 end
