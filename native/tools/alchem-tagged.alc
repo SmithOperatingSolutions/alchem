@@ -135,7 +135,7 @@ defmodule AlchemTagged do
       # and what receives them (receive_edits).
       messaging = Enum.any?(made, fn {_, _, _, _, fields} -> fields == -14 end)
       parsed = Enum.map(files, fn {path, text} ->
-        if declaring or elixir_spelled?(text) or messaging or bare or String.contains?(text, "<<") or Enum.any?(made, fn {_, _, _, _, fields} -> fields == -17 or fields == -18 or fields == -19 or fields == -29 or fields == -30 or fields == -31 or fields == -35 or fields == -36 or fields == -37 or fields == -38 or fields == -33 or fields == -39 or fields == -40 or fields == -41 end) do
+        if declaring or elixir_spelled?(text) or messaging or bare or String.contains?(text, "<<") or Enum.any?(made, fn {_, _, _, _, fields} -> fields == -17 or fields == -18 or fields == -19 or fields == -29 or fields == -30 or fields == -31 or fields == -35 or fields == -36 or fields == -37 or fields == -38 or fields == -33 or fields == -39 or fields == -40 or fields == -41 or fields == -42 end) do
           case AlchemParse.parse_expressions(text) do
             ok({tree, spans, exprs}) -> {path, text, some(tree), spans, exprs}
             error(_) -> {path, text, none, [], []}
@@ -1060,7 +1060,7 @@ defmodule AlchemTagged do
     end
     ending = trimmed_end(text, 0, byte_size(text)) - 3
     receiving = case tree do
-      some(t) -> receive_edits(text, starts, t, outside ++ bits_made)
+      some(t) -> receive_edits(text, starts, t, outside ++ bits_made, Enum.flat_map(Enum.uniq(here), fn {_, line, column, _, fields} -> if fields == -42 do [{line, column}] else [] end end))
       none -> []
     # Of two edits at one place the later stands first: a case's last arm
     # after the end of the case an arm of <<...>> is made into.
@@ -1687,14 +1687,23 @@ defmodule AlchemTagged do
   # them), or the union's __after variant when the time runs out, whose arm
   # is after's. A catch-all ends the case, which the compiler wants; each
   # line stays where it is.
-  def receive_edits(text: string, starts: map[integer, integer], tree: AlchemJson.J, edits: list[Edit]): list[Edit] do
+  def receive_edits(text: string, starts: map[integer, integer], tree: AlchemJson.J, edits: list[Edit], dropped: list[tuple[integer, integer]]): list[Edit] do
     blocks = Enum.uniq_by(receive_blocks(tree), fn r -> {number(r, "Line"), number(r, "Column")} end)
     if blocks == [] do [] else
       tokens = case AlchemLexer.scan(text) do
         ok({found, _}) -> Enum.map(found, fn k -> {offset(text, starts, k.line, k.column), k} end)
         error(_) -> []
       end
-      Enum.flat_map(blocks, fn r -> receive_block_edits(text, starts, r, edits, tokens) end)
+      # An arm of a shape no message has (AlchemTyping, -42): left out, its
+      # lines kept.
+      gone = Enum.flat_map(dropped, fn {line, column} ->
+        from = offset(text, starts, line, column)
+        case arm_end(tree, tokens, line, column) do
+          some(stop) -> if from < 0 or stop < from do [] else [%Edit{start: from, stop: stop, text: String.duplicate("\n", length(String.split(AlchemLexer.part(text, from, stop), "\n")) - 1)}] end
+          none -> []
+        end
+      end)
+      Enum.flat_map(blocks, fn r -> receive_block_edits(text, starts, r, edits, tokens, dropped) end) ++ gone
     end
   end
   def receive_blocks(j: AlchemJson.J): list[AlchemJson.J] do
@@ -1706,14 +1715,14 @@ defmodule AlchemTagged do
       _ -> []
     end
   end
-  def receive_block_edits(text: string, starts: map[integer, integer], r: AlchemJson.J, edits: list[Edit], tokens: list[tuple[integer, AlchemLexer.Token]]): list[Edit] do
+  def receive_block_edits(text: string, starts: map[integer, integer], r: AlchemJson.J, edits: list[Edit], tokens: list[tuple[integer, AlchemLexer.Token]], dropped: list[tuple[integer, integer]]): list[Edit] do
     at = offset(text, starts, number(r, "Line"), number(r, "Column"))
     after_it = Enum.filter(tokens, fn {o, _} -> o >= at end)
     {opened, closed} = block_end(after_it, 0, -1)
     if at < 0 or opened < 0 or closed < 0 do [] else
       message = "AlchemMessages.Message__tagged"
       timed = message <> ".__after__0"
-      arms = AlchemJson.items_of(AlchemJson.get(r, "Arms"))
+      arms = Enum.filter(AlchemJson.items_of(AlchemJson.get(r, "Arms")), fn arm -> not ({number(AlchemJson.get(arm, "Pattern"), "Line"), number(AlchemJson.get(arm, "Pattern"), "Column")} in dropped) end)
       tests = Enum.map(arms, fn arm ->
         pat = AlchemJson.get(arm, "Pattern")
         from = offset(text, starts, number(pat, "Line"), number(pat, "Column"))
