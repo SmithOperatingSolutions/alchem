@@ -345,7 +345,7 @@ RUNS=[('defmodule Main do\n'
   'end\n',
   2,
   b'',
-  b'debug before\n<stdin>:5:5: the log level is debug, info, warning, error or none, not "loud"\n  at Main.main (<stdin>:5)\n',
+  b'debug before\n<stdin>:5:5: the log level is debug, info, notice, warning, error, critical, alert, emergency or none, not "loud"\n  at Main.main (<stdin>:5)\n',
   {},
   b''),
  ('defmodule Main do\n'
@@ -357,7 +357,7 @@ RUNS=[('defmodule Main do\n'
   'end\n',
   2,
   b'',
-  b'debug before\n<stdin>:5:5: the log level is :debug, :info, :warning or :error, not :none\n  at Main.main (<stdin>:5)\n',
+  b'debug before\n<stdin>:5:5: the log level is :debug, :info, :notice, :warning, :error, :critical, :alert or :emergency, not :none\n  at Main.main (<stdin>:5)\n',
   {},
   b''),
  ('defmodule Main do\n'
@@ -369,7 +369,7 @@ RUNS=[('defmodule Main do\n'
   'end\n',
   2,
   b'',
-  b'debug before\n<stdin>:5:5: the log level is :debug, :info, :warning or :error, not :trace\n  at Main.main (<stdin>:5)\n',
+  b'debug before\n<stdin>:5:5: the log level is :debug, :info, :notice, :warning, :error, :critical, :alert or :emergency, not :trace\n  at Main.main (<stdin>:5)\n',
   {},
   b''),
  ('defmodule Main do\n'
@@ -380,7 +380,7 @@ RUNS=[('defmodule Main do\n'
   'end\n',
   2,
   b'',
-  b'<stdin>:4:5: the log level is debug, info, warning, error or none, not "quiet"\n  at Main.main (<stdin>:4)\n',
+  b'<stdin>:4:5: the log level is debug, info, notice, warning, error, critical, alert, emergency or none, not "quiet"\n  at Main.main (<stdin>:4)\n',
   {},
   b''),
  ('defmodule Main do\n'
@@ -1800,7 +1800,6 @@ REJECTS=['defmodule Main do\n  def main() do\n    Logger.info(5)\n  end\nend\n',
  'defmodule Main do\n  def main() do\n    Logger.info("a", "b")\n  end\nend\n',
  'defmodule Main do\n  def main() do\n    Logger.info("a", [k: 1])\n  end\nend\n',
  'defmodule Main do\n  def main() do\n    Logger.configure(:debug)\n  end\nend\n',
- 'defmodule Main do\n  def main() do\n    Logger.configure([level: :debug])\n  end\nend\n',
  'defmodule Main do\n  def main() do\n    Logger.log("debug", "x")\n  end\nend\n',
  'defmodule Main do\n  def main() do\n    Logger.metadata([a: 1])\n  end\nend\n',
  'defmodule Main do\n  def main() do\n    Logger.add_handler("h", fn _, _, _ -> 1 end)\n  end\nend\n',
