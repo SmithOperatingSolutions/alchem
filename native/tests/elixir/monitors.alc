@@ -7,8 +7,11 @@ defmodule Monitors do
   end
 
   def main do
-    IO.inspect(watch(spawn(fn -> :ok end)))
-    IO.inspect(watch(spawn(fn -> exit(:boom) end)))
+    IO.inspect(watch(spawn(fn -> Process.sleep(20) end)))
+    IO.inspect(watch(spawn(fn ->
+      Process.sleep(20)
+      exit(:boom)
+    end)))
     done = spawn(fn -> :ok end)
     Process.sleep(50)
     IO.inspect(watch(done))
