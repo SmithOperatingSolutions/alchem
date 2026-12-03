@@ -56,6 +56,18 @@ alx> binary_part("hello", 5, -2)
 "lo"
 ```
 
+### exit
+
+```
+exit(atom)
+```
+
+Ends the running process with the reason, as Elixir's exit/1: :normal as its function returning would, and the program when it is main; another reason as a failure that nothing rescues or catches, which its links and monitors see.
+
+```elixir
+alx> spawn(fn -> exit(:normal) end)
+```
+
 ### byte_size
 
 ```
@@ -10093,6 +10105,20 @@ Reports whether the process is still running.
 ```elixir
 alx> me: pid[integer] = Process.self(1)
 alx> Process.alive(me)
+true
+```
+
+### Process.alive?
+
+```
+Process.alive?(pid[t]) -> boolean
+```
+
+Reports whether the process is still running: Process.alive, by Elixir's name.
+
+```elixir
+alx> me: pid[integer] = Process.self(1)
+alx> Process.alive?(me)
 true
 ```
 
