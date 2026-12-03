@@ -11417,13 +11417,14 @@ Runs tasks as temporary children of a supervisor: a task supervisor is a dynamic
 ### Task.Supervisor.async
 
 ```
-Task.Supervisor.async(dynamic_supervisor, fn[a]) -> task[a]
+Task.Supervisor.async(Supervisor.supervisor, fn[a]) -> task[a]
+Task.Supervisor.async(atom, fn[a]) -> task[a]
 ```
 
-Runs the function as a task under the supervisor, linked to the caller, and returns it to await.
+Runs the function as a task under the supervisor, given by its value or by the name it was started under, linked to the caller as Task.async's is; await it as any task.
 
 ```elixir
-alx> tasks = Task.Supervisor.start_link()
+alx> {:ok, tasks} = Task.Supervisor.start_link()
 alx> Task.await(Task.Supervisor.async(tasks, fn -> 6 * 7 end))
 42
 ```
@@ -11431,86 +11432,93 @@ alx> Task.await(Task.Supervisor.async(tasks, fn -> 6 * 7 end))
 ### Task.Supervisor.async_nolink
 
 ```
-Task.Supervisor.async_nolink(dynamic_supervisor, fn[a]) -> task[a]
+Task.Supervisor.async_nolink(Supervisor.supervisor, fn[a]) -> task[a]
+Task.Supervisor.async_nolink(atom, fn[a]) -> task[a]
 ```
 
-Runs the function as a task under the supervisor, not linked to the caller: a failure is seen only by awaiting or yielding the task.
+Like Task.Supervisor.async, but not linked to the caller: a task that fails is seen by Task.yield as {:exit, reason}, and the caller goes on.
 
 ```elixir
-alx> tasks = Task.Supervisor.start_link()
-alx> task = Task.Supervisor.async_nolink(tasks, fn -> div(1, 0) end)
-alx> case Task.yield(task, 1000) do
-...>   some(error(_)) -> "failed"
-...>   _ -> "other"
-...> end
-"failed"
+alx> {:ok, tasks} = Task.Supervisor.start_link()
+alx> Task.yield(Task.Supervisor.async_nolink(tasks, fn -> 1 end), 1000)
+{:ok, 1}
+```
+
+### Task.Supervisor.child_spec
+
+```
+Task.Supervisor.child_spec(list[tuple[atom,Supervisor.option]]) -> Supervisor.child_spec
+```
+
+The child spec of {Task.Supervisor, options} among a supervisor's children: a task supervisor started with the options, given by its name: when it has one.
+
+```elixir
+alx> Task.Supervisor.child_spec(name: Workers).type
+:supervisor
 ```
 
 ### Task.Supervisor.children
 
 ```
-Task.Supervisor.children(dynamic_supervisor) -> list[integer]
+Task.Supervisor.children(Supervisor.supervisor) -> list[pid[tuple[]]]
+Task.Supervisor.children(atom) -> list[pid[tuple[]]]
 ```
 
-The process ids of the supervisor's running tasks.
+The processes of the tasks running under the supervisor.
 
 ```elixir
-alx> tasks = Task.Supervisor.start_link()
-alx> ok(_) = Task.Supervisor.start_child(tasks, fn -> Process.sleep(60000) end)
-alx> length(Task.Supervisor.children(tasks))
-1
-alx> DynamicSupervisor.stop(tasks)
-true
+alx> {:ok, tasks} = Task.Supervisor.start_link()
+alx> Task.Supervisor.children(tasks)
+[]
 ```
 
 ### Task.Supervisor.start_child
 
 ```
-Task.Supervisor.start_child(dynamic_supervisor, fn[a]) -> result[task[a],string]
+Task.Supervisor.start_child(Supervisor.supervisor, fn[a]) -> GenServer.on_start[pid[tuple[]]]
+Task.Supervisor.start_child(atom, fn[a]) -> GenServer.on_start[pid[tuple[]]]
 ```
 
-Starts a task under the supervisor that nobody needs to await, unlinked: ok(task), or error("max_children") or error("supervisor is not running").
+Runs the function as a task under the supervisor that nobody awaits: {:ok, pid}, or {:error, :max_children} when the supervisor runs as many as it takes.
 
 ```elixir
-alx> tasks = Task.Supervisor.start_link()
-alx> ok(task) = Task.Supervisor.start_child(tasks, fn -> 1 end)
-alx> Task.await(task)
-1
+alx> {:ok, tasks} = Task.Supervisor.start_link(max_children: 1)
+alx> {:ok, _} = Task.Supervisor.start_child(tasks, fn -> Process.sleep(1000) end)
+alx> Task.Supervisor.start_child(tasks, fn -> 1 end)
+{:error, :max_children}
 ```
 
 ### Task.Supervisor.start_link
 
 ```
-Task.Supervisor.start_link() -> dynamic_supervisor
-Task.Supervisor.start_link(list[tuple[atom,integer]]) -> dynamic_supervisor
+Task.Supervisor.start_link() -> GenServer.on_start[Supervisor.supervisor]
+Task.Supervisor.start_link(list[tuple[atom,Supervisor.option]]) -> GenServer.on_start[Supervisor.supervisor]
 ```
 
-Starts a task supervisor, with DynamicSupervisor's options such as max_children:.
+Starts a supervisor of tasks: {:ok, supervisor}. It takes DynamicSupervisor's options: name:, max_children:, max_restarts: and max_seconds:. Stop it with Supervisor.stop.
 
 ```elixir
-alx> tasks = Task.Supervisor.start_link()
-alx> Task.Supervisor.children(tasks)
-[]
-alx> limited = Task.Supervisor.start_link([max_children: 4])
-alx> DynamicSupervisor.stop(limited)
-true
+alx> {:ok, tasks} = Task.Supervisor.start_link()
+alx> Supervisor.stop(tasks)
+:ok
 ```
 
 ### Task.Supervisor.terminate_child
 
 ```
-Task.Supervisor.terminate_child(dynamic_supervisor, task[a]) -> boolean
+Task.Supervisor.terminate_child(Supervisor.supervisor, pid[tuple[]]) -> Supervisor.done
+Task.Supervisor.terminate_child(atom, pid[tuple[]]) -> Supervisor.done
 ```
 
-Stops one of the supervisor's tasks; false when it is not running there.
+Stops a task started with start_child: :ok, or {:error, :not_found} for a process that is not a task of the supervisor.
 
 ```elixir
-alx> tasks = Task.Supervisor.start_link()
-alx> ok(task) = Task.Supervisor.start_child(tasks, fn -> Process.sleep(60000) end)
-alx> Task.Supervisor.terminate_child(tasks, task)
-true
-alx> Task.Supervisor.terminate_child(tasks, task)
-false
+alx> {:ok, tasks} = Task.Supervisor.start_link()
+alx> {:ok, pid} = Task.Supervisor.start_child(tasks, fn -> Process.sleep(60000) end)
+alx> Task.Supervisor.terminate_child(tasks, pid)
+:ok
+alx> Task.Supervisor.terminate_child(tasks, pid)
+{:error, :not_found}
 ```
 
 ## Agent

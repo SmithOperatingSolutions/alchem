@@ -337,47 +337,98 @@
     Process._push(g, g + 264, Process.__word(body), 0, 0)
     {name, policy, body}
   end
-# Task.Supervisor: tasks as temporary children of a dynamic supervisor (the
-# compiler looks Task.Supervisor.name up as Supervisor.name).
-#: start_link/0 needs DynamicSupervisor._begin/4 DynamicSupervisor._made/1 Process._g/0
-  def start_link(): dynamic_supervisor do
-    DynamicSupervisor._made(DynamicSupervisor._begin(Sys.peek(Process._g()), 3, 5000, Stream.__where()))
+# Task.Supervisor as Elixir has it (the compiler looks Task.Supervisor.name
+# up as Supervisor.name): a DynamicSupervisor (Supervisor.supervisor) whose
+# children are temporary tasks. Each task is started in the supervisor's
+# process, linked to it, by Task.child_spec's function; async also links it
+# to the caller. The supervisor is given by its value or by the name it was
+# started under.
+#: start_link/0 needs DynamicSupervisor.supervise/2 DynamicSupervisor.init/1
+  def start_link(): GenServer.On_start__tagged[Supervisor.supervisor] do
+    none_given: list[tuple[atom, Supervisor.Option__tagged]] = []
+    DynamicSupervisor.supervise(fn(): DynamicSupervisor.Init_result__tagged do DynamicSupervisor.init(none_given) end, none_given)
   end
-#: start_link/1 needs DynamicSupervisor._made/1 DynamicSupervisor._options/3
-  def start_link(o: list[tuple[atom, integer]]): dynamic_supervisor do
-    DynamicSupervisor._made(DynamicSupervisor._options(o, {3, 5, 0}, Stream.__where()))
+#: start_link/1 needs DynamicSupervisor.supervise/2 DynamicSupervisor.init/1
+  def start_link(o: list[tuple[atom, Supervisor.Option__tagged]]): GenServer.On_start__tagged[Supervisor.supervisor] do
+    DynamicSupervisor.supervise(fn(): DynamicSupervisor.Init_result__tagged do DynamicSupervisor.init(o) end, o)
   end
-#: async/2 needs DynamicSupervisor._problem/1 Process._g/0 Process._link/3 _under/2
-  def async(s: dynamic_supervisor, f: fn[a]): task[a] do
-    p = Supervisor._under(s.at, f)
-    if p < 0 do raise("Task.Supervisor.async: " <> DynamicSupervisor._problem(0 - p)) end
-    g = Process._g()
-    Process._link(g, Sys.peek(g), p)
-    r: task[a] = %task{at: p}
-    r
-  end
-#: async_nolink/2 needs DynamicSupervisor._problem/1 _under/2
-  def async_nolink(s: dynamic_supervisor, f: fn[a]): task[a] do
-    p = Supervisor._under(s.at, f)
-    if p < 0 do raise("Task.Supervisor.async_nolink: " <> DynamicSupervisor._problem(0 - p)) end
-    r: task[a] = %task{at: p}
-    r
-  end
-#: start_child/2 needs DynamicSupervisor._problem/1 _under/2
-  def start_child(s: dynamic_supervisor, f: fn[a]): result[task[a], string] do
-    p = Supervisor._under(s.at, f)
-    if p < 0 do error(DynamicSupervisor._problem(0 - p)) else
-      r: task[a] = %task{at: p}
-      ok(r)
+# The task of f, started under the supervisor s; linked to the caller when
+# linked, as async's is.
+#: _sup_task/4 needs Atom.to_string/1 Process._g/0 Process._link/3 Task.child_spec/1 _sup_started/2
+  def _sup_task(s: Supervisor.supervisor, f: fn[a], linked: boolean, what: string): task[a] do
+    case Supervisor._sup_started(s, Supervisor.Ask.add(Task.child_spec(f))) do
+      GenServer.On_start__tagged.ok__1(p) ->
+        if linked do
+          g = Process._g()
+          Process._link(g, Sys.peek(g), p.at)
+        end
+        r: task[a] = %task{at: p.at}
+        r
+      GenServer.On_start__tagged.error__1(GenServer.Start_error__tagged.__atom__1(why)) -> raise("Task.Supervisor." <> what <> ": " <> Atom.to_string(why))
+      _ -> raise("Task.Supervisor." <> what <> ": the task did not start")
     end
   end
-#: children/1 form 2 needs DynamicSupervisor.which_children/1
-  def children(s: dynamic_supervisor): list[integer] do
-    DynamicSupervisor.which_children(s)
+#: async/2 needs _sup_task/4
+  def async(s: Supervisor.supervisor, f: fn[a]): task[a] do
+    Supervisor._sup_task(s, f, true, "async")
   end
-#: terminate_child/2 needs DynamicSupervisor._end/2
-  def terminate_child(s: dynamic_supervisor, t: task[a]): boolean do
-    DynamicSupervisor._end(s.at, Sys.peek(t.at + 40))
+#: async/2 form 2 needs _sup_task/4 _sup_named/1
+  def async(n: atom, f: fn[a]): task[a] do
+    Supervisor._sup_task(Supervisor._sup_named(n), f, true, "async")
+  end
+#: async_nolink/2 needs _sup_task/4
+  def async_nolink(s: Supervisor.supervisor, f: fn[a]): task[a] do
+    Supervisor._sup_task(s, f, false, "async_nolink")
+  end
+#: async_nolink/2 form 2 needs _sup_task/4 _sup_named/1
+  def async_nolink(n: atom, f: fn[a]): task[a] do
+    Supervisor._sup_task(Supervisor._sup_named(n), f, false, "async_nolink")
+  end
+# Elixir's {:ok, pid}, or {:error, :max_children}.
+#: start_child/2 form 3 needs Task.child_spec/1 _sup_started/2
+  def start_child(s: Supervisor.supervisor, f: fn[a]): GenServer.On_start__tagged[pid[tuple[]]] do
+    Supervisor._sup_started(s, Supervisor.Ask.add(Task.child_spec(f)))
+  end
+#: start_child/2 form 4 needs Task.child_spec/1 _sup_started/2 _sup_named/1
+  def start_child(n: atom, f: fn[a]): GenServer.On_start__tagged[pid[tuple[]]] do
+    Supervisor._sup_started(Supervisor._sup_named(n), Supervisor.Ask.add(Task.child_spec(f)))
+  end
+# The processes of the tasks running under s.
+#: children/1 form 2 needs Enum.flat_map/2 which_children/1
+  def children(s: Supervisor.supervisor): list[pid[tuple[]]] do
+    Enum.flat_map(Supervisor.which_children(s), fn {_, child, _, _} ->
+      case child do
+        Supervisor.Child__tagged.__pid_tuple_____1(p) -> [p]
+        _ -> []
+      end
+    end)
+  end
+#: children/1 form 3 needs children/1 _sup_named/1
+  def children(n: atom): list[pid[tuple[]]] do
+    Supervisor.children(Supervisor._sup_named(n))
+  end
+# :ok, or {:error, :not_found} for a process that is not a child of s.
+#: terminate_child/2 form 3 needs Process.id/1 _sup_done/2
+  def terminate_child(s: Supervisor.supervisor, p: pid[tuple[]]): Supervisor.Done__tagged do
+    Supervisor._sup_done(s, Supervisor.Ask.terminate_number(Process.id(p)))
+  end
+#: terminate_child/2 form 4 needs Process.id/1 _sup_done/2 _sup_named/1
+  def terminate_child(n: atom, p: pid[tuple[]]): Supervisor.Done__tagged do
+    Supervisor._sup_done(Supervisor._sup_named(n), Supervisor.Ask.terminate_number(Process.id(p)))
+  end
+# The child spec of {Task.Supervisor, options}: a task supervisor started
+# with them.
+#: child_spec/1 needs Server._life/1 _sup_atom/3 _sup_failed/1 _sup_pid/1 start_link/1 sup_child/3
+  def child_spec(o: list[tuple[atom, Supervisor.Option__tagged]]): Supervisor.child_spec do
+    start: fn[GenServer.On_start__tagged[pid[tuple[]]]] = fn(): GenServer.On_start__tagged[pid[tuple[]]] do
+      case Supervisor.start_link(o) do
+        GenServer.On_start__tagged.ok__1(s) -> GenServer.On_start__tagged.ok__1(Supervisor._sup_pid(Server._life(s.at)))
+        GenServer.On_start__tagged.ignore__0 -> GenServer.On_start__tagged.ignore__0
+        GenServer.On_start__tagged.error__1(e) -> GenServer.On_start__tagged.error__1(Supervisor._sup_failed(e))
+      end
+    end
+    spec = Supervisor.sup_child(Supervisor._sup_atom(o, :name, :"Elixir.Task.Supervisor"), start, :supervisor)
+    %Supervisor.child_spec{id: spec.id, start: spec.start, restart: spec.restart, shutdown: -1, type: :supervisor, modules: spec.modules}
   end
 # Elixir's Supervisor: start_link with children and options, or for a
 # module that uses Supervisor (its __start, made by tools/alchem-genserver.alc,
@@ -804,10 +855,13 @@
         end
     end
   end
-#: _sup_add/2 needs _sup_find/3 _sup_launch/1 _sup_kids/2 _sup_pid/1
+#: _sup_add/2 needs Enum.count/2 _sup_find/3 _sup_launch/1 _sup_kids/2 _sup_pid/1
   def _sup_add(s: Supervisor.State, spec: Supervisor.child_spec): tuple[Supervisor.State, Supervisor.Answer] do
     if s.dynamic do
-      if s.flags.max_children >= 0 and length(s.kids) >= s.flags.max_children do {s, Supervisor.Answer.started(GenServer.On_start__tagged.error__1(GenServer.Start_error__tagged.__atom__1(:max_children)))} else
+      # A child whose end the supervisor has not yet been told of (a task
+      # its caller has already awaited) is not counted.
+      living = Enum.count(s.kids, fn k -> k.at != 0 and Sys.peek(k.at + 56) + Sys.peek(k.at + 376) == 0 end)
+      if s.flags.max_children >= 0 and living >= s.flags.max_children do {s, Supervisor.Answer.started(GenServer.On_start__tagged.error__1(GenServer.Start_error__tagged.__atom__1(:max_children)))} else
         {k, r} = Supervisor._sup_launch(spec)
         case r do
           GenServer.On_start__tagged.ok__1(_) -> {Supervisor._sup_kids(s, s.kids ++ [k]), Supervisor.Answer.started(r)}
@@ -914,11 +968,11 @@
       _ -> raise("Supervisor: no supervisor is running there")
     end
   end
-#: terminate_child/2 form 2 needs _sup_done/2
+#: terminate_child/2 needs _sup_done/2
   def terminate_child(s: Supervisor.supervisor, id: atom): Supervisor.Done__tagged do
     Supervisor._sup_done(s, Supervisor.Ask.terminate(id))
   end
-#: terminate_child/2 form 3 needs _sup_done/2 _sup_named/1
+#: terminate_child/2 form 2 needs _sup_done/2 _sup_named/1
   def terminate_child(n: atom, id: atom): Supervisor.Done__tagged do
     Supervisor._sup_done(Supervisor._sup_named(n), Supervisor.Ask.terminate(id))
   end
@@ -938,11 +992,11 @@
   def restart_child(n: atom, id: atom): GenServer.On_start__tagged[pid[tuple[]]] do
     Supervisor._sup_started(Supervisor._sup_named(n), Supervisor.Ask.restart(id))
   end
-#: start_child/2 form 2 needs _sup_started/2
+#: start_child/2 needs _sup_started/2
   def start_child(s: Supervisor.supervisor, spec: Supervisor.child_spec): GenServer.On_start__tagged[pid[tuple[]]] do
     Supervisor._sup_started(s, Supervisor.Ask.add(spec))
   end
-#: start_child/2 form 3 needs _sup_started/2 _sup_named/1
+#: start_child/2 form 2 needs _sup_started/2 _sup_named/1
   def start_child(n: atom, spec: Supervisor.child_spec): GenServer.On_start__tagged[pid[tuple[]]] do
     Supervisor._sup_started(Supervisor._sup_named(n), Supervisor.Ask.add(spec))
   end
