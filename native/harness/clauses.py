@@ -2087,12 +2087,6 @@ REJECTS=[('defmodule Example do\n'
   'end\n',
   'unsupported syntax: clauses of f must be adjacent'),
  ('defmodule Example do\n'
-  '  def f(n: integer): integer when n > 0 do 1 end\n'
-  '  def f(n: integer) when n <= 0 do 2 end\n'
-  '  def main() do IO.puts(inspect(f(1))) end\n'
-  'end\n',
-  'non-exhaustive case: add a catch-all pattern'),
- ('defmodule Example do\n'
   '  def f(n: integer): integer do 1 end\n'
   '  def f(n: integer) when n <= 0 do 2 end\n'
   '  def main() do IO.puts(inspect(f(1))) end\n'
@@ -2148,11 +2142,6 @@ REJECTS=[('defmodule Example do\n'
   'end\n',
   'f takes 2 arguments, not 1'),
  ('defmodule Example do\n'
-  '  def f(n: integer): integer when n > 0 do 1 end\n'
-  '  def main() do IO.puts(inspect(f(1))) end\n'
-  'end\n',
-  'non-exhaustive case: add a catch-all pattern'),
- ('defmodule Example do\n'
   '  def f(n: integer): integer do 1 end\n'
   '  def f(0) do 2 end\n'
   '  def main() do IO.puts(inspect(f(1))) end\n'
@@ -2172,11 +2161,6 @@ REJECTS=[('defmodule Example do\n'
   '  def main() do IO.puts(inspect(f([1, 2, 3], 0))) end\n'
   'end\n',
   'unsupported syntax: parameter 1 of f needs a type in one clause'),
- ('defmodule Example do\n'
-  '  def f({a, b}: tuple[integer, integer], true): integer do a + b end\n'
-  '  def main() do IO.puts(inspect(f({5, 1}, true))) end\n'
-  'end\n',
-  'non-exhaustive case: add a catch-all pattern'),
  ('defmodule Example do\n'
   '  def f(): integer do 1 end\n'
   '  def f() do 2 end\n'
@@ -2209,17 +2193,6 @@ REJECTS=[('defmodule Example do\n'
   '  end\n'
   'end\n',
   'unsupported syntax: area takes area/1 or area/2; no area/3 is defined'),
- ('defmodule Example do\n'
-  '  type Shape do\n'
-  '    circle(r: integer)\n'
-  '    empty\n'
-  '  end\n'
-  '  def area(Shape.circle(r): Shape): integer do 3 * r * r end\n'
-  '  def main() do\n'
-  '    IO.puts(inspect(area(Shape.circle(2))))\n'
-  '  end\n'
-  'end\n',
-  'non-exhaustive case: add a catch-all pattern'),
  ('defmodule Example do\n'
   '  @k 5\n'
   '  def f(a: integer, b: integer \\\\ length([1])): integer do b end\n'
@@ -2388,16 +2361,6 @@ REJECTS=[('defmodule Example do\n'
   'end\n',
   'wrong argument count for Example.max'),
  ('defmodule Example do\n'
-  '  def f({some(x), [y | _]}: tuple[option[integer], list[integer]]): integer do x + y end\n'
-  '  def f({none, [y, z | _]}) do y * z end\n'
-  '  def f({some(x), []}) do x end\n'
-  '  def f({none, []}) do -1 end\n'
-  '  def main() do\n'
-  '    IO.puts(inspect(f({some(1), [2]})))\n'
-  '  end\n'
-  'end\n',
-  'non-exhaustive case: add a catch-all pattern'),
- ('defmodule Example do\n'
   '  def f(0): string do "zero" end\n'
   '  def f(0) do "again" end\n'
   '  def f(n: integer) do inspect(n) end\n'
@@ -2481,17 +2444,6 @@ REJECTS=[('defmodule Example do\n'
   'unsupported syntax: a default value is a constant: literals, lists, tuples and maps of them, none, some(...), '
   'ok(...) or error(...)'),
  ('defmodule Example do\n'
-  '  def f([a, b]: list[integer]): integer do a + b end\n'
-  '  def main() do IO.puts(inspect(f([1, 2]))) end\n'
-  'end\n',
-  'non-exhaustive case: add a catch-all pattern'),
- ('defmodule Example do\n'
-  '  def f(true): string when 1 > 0 do "t" end\n'
-  '  def f(false) do "f" end\n'
-  '  def main() do IO.puts(f(true)) end\n'
-  'end\n',
-  'non-exhaustive case: add a catch-all pattern'),
- ('defmodule Example do\n'
   '  def show(n: integer): string do "i" end\n'
   '  def show(text: string): string do "s" end\n'
   '  def main() do IO.puts(show(true)) end\n'
@@ -2519,12 +2471,6 @@ REJECTS=[('defmodule Example do\n'
   '  def main() do IO.puts(join("a", "b") <> join(1, 2) <> join("z", 3) <> join(0, "!") <> join(7, "?")) end\n'
   'end\n',
   'unsupported syntax: join needs a return type in one clause'),
- ('defmodule Example do\n'
-  '  def show(n: integer): string do "i" end\n'
-  '  def show(""): string do "empty" end\n'
-  '  def main() do IO.puts(show(1)) end\n'
-  'end\n',
-  'non-exhaustive case: add a catch-all pattern'),
  ('defmodule Example do\n'
   '  def show(n: integer): string do "i" end\n'
   '  def show(text: string): string do "s" end\n'

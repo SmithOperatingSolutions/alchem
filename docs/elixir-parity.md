@@ -51,6 +51,8 @@ Status: **done** (implemented and covered by a fixture), **partial**, **todo**, 
 | macros, `use` | partial | template macros: `defmacro` with `quote` and `unquote`, `do` blocks, hygiene, and `use` adding functions through `__using__`. A macro substitutes its arguments; it cannot inspect them, compute while compiling, or define types |
 | behaviours | n/a | a protocol covers the common use |
 | guards with `is_integer/1` and friends | partial | `is_integer`, `is_binary`, `is_atom`, `is_float` and `is_boolean` pick a value of that type out of a union that lists it, `n when is_integer(n) ->` (in the native compiler) | elsewhere types are static, so a test is not needed |
+| `def name do`, `def name(x), do: expression` | done | in the native compiler; `alchem fmt` writes them `def name() do` and as a block |
+| function clauses that leave arguments out | done | in the native compiler, an argument no clause takes fails the call, `no function clause matching in Module.name/arity`, as Elixir's `FunctionClauseError`; the Go compiler requires the clauses to cover every argument. A function of no parameters has one clause |
 | multi-clause anonymous functions | done | clauses on the lines after `fn`; one argument, so match a tuple for several |
 | default arguments (`\\`) | done | trailing parameters; the value is a constant, filled in at each call |
 | module attributes as constants (`@name value`) | done | built from literals, operators and earlier constants; visible in the whole module, defined once; not readable from other modules |
