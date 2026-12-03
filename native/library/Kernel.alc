@@ -83,16 +83,32 @@
 # down making it of the program's messages. A process of its own waits for
 # the end; the reason is the end's name as an atom (:noproc for a process
 # already over).
-#: _monitor/2 needs _self/0 _send/2 _spawn/1 System.unique_integer/1 Process.alive/1 Process.await/2
+#: _monitor/2 needs _self/0 _send/2 _spawn/1 _dropped/1 System.unique_integer/1 Process.alive/1 Process.await/2
   def _monitor(p: pid[tuple[]], down: fn[integer, pid[tuple[]], atom, m]): integer do
     me = Kernel._self()
     ref = System.unique_integer([:positive])
     gone = not Process.alive(p)
     Kernel._spawn(fn ->
       {_, why} = Process.await(p, -1)
-      Kernel._send(me, down(ref, p, if gone do :noproc else String.to_atom(why) end))
+      if not Kernel._dropped(ref) do Kernel._send(me, down(ref, p, if gone do :noproc else String.to_atom(why) end)) end
     end)
     ref
+  end
+# Process.demonitor(ref), as Elixir's: the monitor's message does not come.
+# The references let go are kept in the state block's word 136.
+#: _demonitor/1 needs Sys.state/0 _refs/1
+  def _demonitor(ref: integer): boolean do
+    s = Sys.state()
+    Sys.poke(s + 136, Process.__word([ref | Kernel._refs(Sys.peek(s + 136))]))
+    true
+  end
+#: _dropped/1 needs Sys.state/0 _refs/1
+  def _dropped(ref: integer): boolean do
+    ref in Kernel._refs(Sys.peek(Sys.state() + 136))
+  end
+#: _refs/1
+  def _refs(w: integer): list[integer] do
+    if w == 0 do [] else Process.__any(w) end
   end
 #: _spawn/1 needs _spawned/2
   def _spawn(f: fn[a]): pid[tuple[]] do

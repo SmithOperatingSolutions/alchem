@@ -22,6 +22,13 @@ defmodule Monitors do
     receive do
       {:DOWN, ^ref, :process, _, why} -> IO.puts("worker ended: #{why}")
     end
+    sleeper = spawn(fn -> Process.sleep(50) end)
+    IO.inspect(Process.demonitor(Process.monitor(sleeper)))
+    receive do
+      {:DOWN, _, :process, _, _} -> IO.puts("a monitor let go still came")
+    after
+      200 -> IO.puts("no message of a monitor let go")
+    end
     send(self(), {:EXIT, 7})
     receive do
       m -> IO.inspect(m)
