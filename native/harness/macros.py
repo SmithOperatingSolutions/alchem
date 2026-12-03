@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
 """Macros: defmacro, quote and unquote, blocks, use and __using__: every program runs as the pinned compiler runs it."""
 from elixir_forms import charlists
+# Windows' run of these programs (scripts/windows-examples.py) takes their
+# output as Elixir writes it, as this gate does.
+AS_ELIXIR = charlists
 import importlib.util
 from pathlib import Path
 import subprocess

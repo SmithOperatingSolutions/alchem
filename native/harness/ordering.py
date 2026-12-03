@@ -11,6 +11,9 @@ booleans, atoms, and tuples and lists of them, nested), lists, maps and
 ranges, empty and with duplicates, and the types the pinned language gives
 no order."""
 from elixir_forms import charlists
+# Windows' run of these programs (scripts/windows-examples.py) takes their
+# output as Elixir writes it, as this gate does.
+AS_ELIXIR = charlists
 from pathlib import Path
 import json
 import lzma

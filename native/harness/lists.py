@@ -13,6 +13,9 @@ map, filter, a range, String.split, Map.keys and the other makers of lists
 give. harness/list-cases.json.xz holds random programs of the same kind
 with the pinned compiler's output (scripts/generate-list-cases.py)."""
 from elixir_forms import charlists
+# Windows' run of these programs (scripts/windows-examples.py) takes their
+# output as Elixir writes it, as this gate does.
+AS_ELIXIR = charlists
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import json
