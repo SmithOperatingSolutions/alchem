@@ -2444,6 +2444,7 @@ defmodule AlchemTyping do
   # given as _ in Module (-29).
   def rescued_in(c: Ctx, p: AlchemJson.J, plain: AlchemJson.J): result[tuple[string, AlchemJson.J], tuple[string, string]] do
     kind = tx(p, "Type")
+    if String.starts_with?(kind, "[") do rescued_any(c, p, plain, String.split(String.slice(kind, 1, String.length(kind) - 2), ", ")) else
     if kind in ["ArithmeticError", "ArgumentError", "KeyError", "MatchError", "CaseClauseError", "Enum.OutOfBoundsError", "Enum.EmptyError"] and not Enum.any?(c.functions, fn {_, f} -> names_module?(f, kind) end) do
       # Elixir's exception of a failure of the runtime, which the program
       # does not raise itself: the arm takes a failure of that kind, its
@@ -2455,6 +2456,19 @@ defmodule AlchemTyping do
       if tx(p, "Name") == "_" and num(p, "Index") == 1 do note(c, Note.tagged(current_source(c), num(p, "Line"), num(p, "Column"), exception_name(c, tx(p, "Type")), -29)) end
       ok({exception_name(c, tx(p, "Type")), plain})
     end
+    end
+    end
+  end
+  # e in [A, B]: Elixir's exceptions of the runtime's failures alone, which
+  # the program does not raise itself, the arm given the failure's message
+  # (-39 of them all, Kernel._failed).
+  def rescued_any(c: Ctx, p: AlchemJson.J, plain: AlchemJson.J, kinds: list[string]): result[tuple[string, AlchemJson.J], tuple[string, string]] do
+    runtime = ["ArithmeticError", "ArgumentError", "KeyError", "MatchError", "CaseClauseError", "Enum.OutOfBoundsError", "Enum.EmptyError", "RuntimeError"]
+    case Enum.find(kinds, fn k -> not (k in runtime) or Enum.any?(c.functions, fn {_, f} -> names_module?(f, k) end) end) do
+      some(k) -> error(at(p, "rescue of a list takes the exceptions of the runtime's failures, which the program does not raise itself; " <> k <> " is not one; write an arm of its own for it"))
+      none ->
+        note(c, Note.tagged(current_source(c), num(p, "Line"), num(p, "Column"), Enum.join(kinds, "|"), -39))
+        ok({"string", plain})
     end
   end
   # Whether a function names a module: raise Module, %Module{}.
@@ -2724,9 +2738,72 @@ defmodule AlchemTyping do
     end
   end
 
+  # fn whose parameters' patterns say their types (a pinned name, <<...>>, a
+  # literal), where no function type is expected: of those types and what
+  # its body gives, the name it is bound to given the type (-41).
+  def patterned_function(c: Ctx, e: AlchemJson.J, scope: map[string, string], params: list[string], f: Flow): result[tuple[string, Flow], tuple[string, string]] do
+    case lambda(c, e, scope, params, "", f) do
+      error(s) -> error(s)
+      ok({typ, next}) ->
+        note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), typ, -41))
+        ok({typ, next})
+    end
+  end
+  # The types a fn's parameters' patterns say, "" for one they do not.
+  def patterned(e: AlchemJson.J, scope: map[string, string]): list[string] do
+    params = its(e, "Params")
+    if length(params) == 1 and String.starts_with?(tx(hd(params), "Name"), "fn$") do
+      arms = its(Enum.at(its(e, "Body"), 0, nojson()), "Arms")
+      found = Enum.find(Enum.map(arms, fn a -> pattern_says(g(a, "Pattern"), scope) end), fn t -> t != "" end)
+      [case found do
+        some(t) -> t
+        none -> ""
+      end]
+    else Enum.map(params, fn p -> if AlchemJson.null?(g(p, "Pattern")) do "" else pattern_says(g(p, "Pattern"), scope) end end) end
+  end
+  def pattern_says(p: AlchemJson.J, scope: map[string, string]): string do
+    kind = tx(p, "Kind")
+    if kind == "literal" do
+      v = tx(g(p, "Value"), "Kind")
+      if v in ["integer", "string", "atom", "boolean", "float"] do v else "" end
+    else
+      if kind == "pin" do Map.get(scope, tx(p, "Name"), "") else
+        if kind == "bits" do "string" else
+          if kind == "as" do
+            case Enum.find(Enum.map(its(p, "Children"), fn k -> pattern_says(k, scope) end), fn t -> t != "" end) do
+              some(t) -> t
+              none -> ""
+            end
+          else
+            if kind != "tuple" do "" else
+              parts = Enum.map(its(p, "Children"), fn k -> pattern_says(k, scope) end)
+              if "" in parts or parts == [] do "" else "tuple[" <> Enum.join(parts, ",") <> "]" end
+            end
+          end
+        end
+      end
+    end
+  end
+  # fn -> ... end where no function type is expected: of the type its body
+  # gives, the compiler given fn(): type do ... end (-40).
+  def thunk(c: Ctx, e: AlchemJson.J, scope: map[string, string], f: Flow): result[tuple[string, Flow], tuple[string, string]] do
+    case lambda(c, e, scope, [], "", f) do
+      error(s) -> error(s)
+      ok({typ, next}) ->
+        {_, parts} = split(typ)
+        note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), Enum.at(parts, 0, ""), -40))
+        ok({typ, next})
+    end
+  end
   def written_function(c: Ctx, e: AlchemJson.J, scope: map[string, string], want: string, f: Flow): result[tuple[string, Flow], tuple[string, string]] do
     case fn_parts(want) do
-      none -> fail(e, "cannot infer the parameter types of this function here; write fn(name: type): type do ... end, or pass it where a function type is expected")
+      none ->
+        guessed = if tx(e, "Kind") == "lambda" do patterned(e, scope) else [] end
+        if tx(e, "Kind") == "lambda" and its(e, "Params") == [] do thunk(c, e, scope, f) else
+          if guessed != [] and not ("" in guessed) do patterned_function(c, e, scope, guessed, f) else
+            fail(e, "cannot infer the parameter types of this function here; write fn(name: type): type do ... end, or pass it where a function type is expected")
+          end
+        end
       some({params, result}) -> lambda(c, e, scope, params, result, f)
     end
   end
@@ -5324,11 +5401,18 @@ defmodule AlchemTyping do
                 subsumed = Enum.any?(done, fn {previous, guarded} -> not guarded and subsumes?(previous, here) end)
                 if covered or subsumed do error(mark(at(pj, "unreachable case branch"), flow)) else
                   case pattern(c, pj, typ, scope, scope) do
-                    error(stop) -> error(mark(stop, flow))
+                    # A receive's arm of a shape the program sends no message
+                    # of takes none, as Elixir's: left out (-42).
+                    error(stop) ->
+                      if tx(s, "Name") == "receive" and typ == message_type() do
+                        note(c, Note.tagged(current_source(c), num(pj, "Line"), num(pj, "Column"), "", -42))
+                        ok({done, covered, all, flow, deferred})
+                      else error(mark(stop, flow)) end
                     ok({p, branch}) ->
                       # Not the cases a with or a receive is made into.
                       clauses = String.starts_with?(tx(s, "Name"), "clauses:")
-                      made = (tx(s, "Name") != "" and not clauses) or Enum.any?(its(s, "Arms"), fn a -> String.starts_with?(tx(g(a, "Pattern"), "Name"), "with$") end)
+                      # A fn's clauses are arms (AlchemTagged.arm_bits).
+                      made = (tx(s, "Name") != "" and tx(s, "Name") != "receive" and not clauses and not String.starts_with?(tx(s, "Name"), "fn$")) or Enum.any?(its(s, "Arms"), fn a -> String.starts_with?(tx(g(a, "Pattern"), "Name"), "with$") end)
                       if not made do note_bits(c, pj, typ, scope, branch, if clauses do -18 else -17 end) end
                       guard = g(arm, "Guard")
                       guarded = case (if AlchemJson.null?(guard) do ok({"boolean", flow}) else ex(c, guard, branch, "boolean", false, flow) end) do
@@ -5398,10 +5482,16 @@ defmodule AlchemTyping do
     subject = tx(g(s, "Expr"), "Name")
     written = tx(s, "Name") == "" and (not String.contains?(subject, "$") or String.starts_with?(subject, "fn$"))
     opener = if String.starts_with?(subject, "fn$") do "fn" else "case" end
+    # A fn's last clause that takes a string apart, of no guard, takes every
+    # value as the compiler is given it, and fails itself (arm_bits).
+    last = List.last(its(s, "Arms"), nojson())
+    taken = opener == "fn" and has_bits?(g(last, "Pattern")) and AlchemJson.null?(g(last, "Guard"))
+    if written and taken do ok({all, scope, flow}) else
     if written do
       note(c, Note.tagged(current_source(c), num(s, "Line"), num(s, "Column"), opener, -22))
       ok({all, scope, flow})
     else error(mark(at(s, "non-exhaustive case: add a catch-all pattern"), flow)) end
+    end
   end
   # A function whose clauses do not take every value: the compiler is given
   # one more after the last, which fails as Elixir's FunctionClauseError
