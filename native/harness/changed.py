@@ -27,8 +27,9 @@ from importlib.util import module_from_spec, spec_from_file_location
 import json
 import lzma
 from pathlib import Path
-from elixir_forms import elixir, started, unlaid
+from elixir_forms import elixir, started, unlaid, differ, elixir_tested
 import re
+OPTION = re.compile(r'(?<![\w.])(some|ok|error)\(|(?<![\w.])none(?=[,\]})])|^none$')
 REBOUND = re.compile(r'immutable binding "[^"]*" already defined|is reserved for a builtin and cannot name a (binding|parameter)|shadows an existing binding')
 import sys
 import tempfile
@@ -87,6 +88,45 @@ def load(name, path):
     return module
 
 
+def writes_options(text):
+    """Whether a string a text writes holds an option or a result as the
+    reference wrote them, some(1) or none: what inspect gives is compared
+    with it."""
+    i = 0
+    while i < len(text):
+        c = text[i]
+        if c == '#':
+            i = text.find('\n', i)
+            if i < 0:
+                return False
+            continue
+        if c == '"':
+            j = i + 1
+            while j < len(text) and text[j] != '"':
+                j += 2 if text[j] == '\\' else 1
+            if OPTION.search(text[i + 1:j]):
+                return True
+            i = j + 1
+            continue
+        i += 1
+    return False
+
+
+def alike(given, case):
+    """Whether a run gives what the pinned compiler's gave, as Elixir writes
+    it. A refusal is held as its last 600 characters, which begin elsewhere
+    once the text is written otherwise: its whole lines are compared from
+    the end."""
+    wanted = elixir_tested(case[2])
+    if list(given) == [case[1], wanted] or [given[0], unlaid(given[1])] == [case[1], wanted]:
+        return True
+    if given[0] != case[1] or case[1] == 0:
+        return False
+    seen, held = given[1].split('\n')[1:], wanted.split('\n')[1:]
+    n = min(len(seen), len(held))
+    return n > 0 and seen[-n:] == held[-n:]
+
+
 def verify(compiler):
     made = load('changed_cases', ROOT / 'scripts/generate-changed-cases.py')
     for kind, line, wanted in CHANGES:
@@ -111,12 +151,16 @@ def verify(compiler):
     # the pinned compiler refused for them runs, or is refused with a place.
     rebound = {number for number, case in enumerate(held['cases']) if case[1] != 0 and REBOUND.search(case[2]) and (found[number][0] == 0 or re.search(r'\.alc:\d+:\d+: ', found[number][1]))}
     departed |= rebound
+    # A text that compares what inspect gives with a string written as the
+    # reference wrote an option or a result: Elixir writes it otherwise.
+    inspected = {number for number, case in enumerate(held['cases']) if writes_options(case[0]) and not alike(found[number], case)}
+    departed |= inspected
     wrong = [(number, case[0][-400:], case[1:], given) for number, (case, given) in enumerate(zip(held['cases'], found))
-             if number not in refused and number not in departed and list(given) != [case[1], elixir(case[2])] and [given[0], unlaid(given[1])] != [case[1], elixir(case[2])]]
-    assert not wrong, (len(wrong), wrong[:2])
+             if number not in refused and number not in departed and not alike(given, case)]
+    assert not wrong, (len(wrong), [(w[0], w[1][-200:], differ(w[3], [w[2][0], elixir(w[2][1])]) or (w[3][0], w[2][0], w[3][1][-300:], elixir(w[2][1])[-300:])) for w in wrong[:6]])
     still = [number for number in refused if list(found[number]) != [held['cases'][number][1], elixir(held['cases'][number][2])]]
     assert all('E_COMPILE' in found[number][1] for number in still), still
-    print(f'changed: {len(CHANGES)} lines are changed as said; {len(held["cases"]) - len(refused) - len(departed)} changed programs give what the pinned compiler gives ({len(departed) - len(rebound)} call a function whose result follows Elixir, {len(rebound)} rebind a name as Elixir does); {len(still)} of the {len(refused)} known refusals remain')
+    print(f'changed: {len(CHANGES)} lines are changed as said; {len(held["cases"]) - len(refused) - len(departed)} changed programs give what the pinned compiler gives ({len(departed) - len(rebound) - len(inspected)} call a function whose result follows Elixir, {len(rebound)} rebind a name as Elixir does, {len(inspected)} compare inspect with an option written as the reference wrote it); {len(still)} of the {len(refused)} known refusals remain')
 
 
 if __name__ == '__main__':

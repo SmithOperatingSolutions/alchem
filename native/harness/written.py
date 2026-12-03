@@ -12,6 +12,7 @@ import json
 from pathlib import Path
 import sys
 import tempfile
+from elixir_forms import optioned
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -33,7 +34,7 @@ def verify(compiler):
         builder.build(compiler, alchem, builder.platform_of(compiler).startswith('darwin/'))
         with ThreadPoolExecutor(4) as pool:
             found = list(pool.map(lambda case: made.result(alchem, case['source']), cases))
-    wrong = [(case, given) for case, given in zip(cases, found) if given != case['result']]
+    wrong = [(case, given) for case, given in zip(cases, found) if given != optioned(case['result'])]
     assert not wrong, (len(wrong), wrong[:3])
     print(f'written: {len(cases)} programs give what the pinned compiler gives')
 

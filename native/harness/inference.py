@@ -5,6 +5,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+from elixir_forms import options
 
 DECLARATIONS='''  type Tree[t] do
     leaf
@@ -169,7 +170,7 @@ def verify(compiler):
             assert (result.returncode,result.stderr)==(0,b''),(body[:100],result.returncode,result.stderr)
             out=root/'out';out.unlink(missing_ok=True);out.write_bytes(result.stdout);out.chmod(0o700)
             run=subprocess.run([str(out)],capture_output=True,env={'PATH':''},timeout=120)
-            assert (run.returncode,run.stdout,run.stderr)==(0,stdout,b''),(body[:100],run)
+            assert (run.returncode,run.stdout,run.stderr)==(0,options(stdout),b''),(body[:100],run)
         for body,label in REJECTED:
             result=compiled(body+'\nIO.puts("x")')
             assert (result.returncode,result.stdout)==(65,b''),(label,result.returncode)

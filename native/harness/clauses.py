@@ -8,6 +8,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+from elixir_forms import options
 
 ROOT=Path(__file__).resolve().parents[1]
 spec=importlib.util.spec_from_file_location('alchem_bundle',ROOT/'scripts/bundle-alchem.py')
@@ -2609,7 +2610,7 @@ def verify(compiler):
             return subprocess.run([str(out)],capture_output=True,env={'PATH':''},timeout=120)
         for source,status,stdout,stderr in RUNS:
             done=run(source.encode(),source)
-            assert (done.returncode,done.stdout,done.stderr)==(status,stdout,stderr),(source,done)
+            assert (done.returncode,done.stdout,done.stderr)==(status,options(stdout),options(stderr)),(source,done)
         for source,reason in REJECTS:
             result=compiled(source.encode())
             assert (result.returncode,result.stdout)==(65,b''),(source,reason,result.returncode)

@@ -5,6 +5,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+from elixir_forms import options
 
 ROOT=Path(__file__).resolve().parents[1]
 spec=importlib.util.spec_from_file_location('alchem_bundle',ROOT/'scripts/bundle-alchem.py')
@@ -283,7 +284,7 @@ def verify(compiler):
                 assert (result.returncode,result.stderr)==(0,b''),(files['main.alc'],result.returncode,result.stderr)
                 out.unlink(missing_ok=True);out.write_bytes(result.stdout);out.chmod(0o700)
                 run=subprocess.run([str(out)],capture_output=True,env={'PATH':''},timeout=120)
-                assert (run.returncode,run.stdout,run.stderr)==(status,stdout,expected),(files['main.alc'],run,expected)
+                assert (run.returncode,run.stdout,run.stderr)==(status,options(stdout),options(expected)),(files['main.alc'],run,expected)
         for index,files in enumerate(REJECTS):
             directory=d/f'reject{index}';directory.mkdir()
             sources=[bundled(files,directory)]+([files['main.alc'].encode()] if len(files)==1 else [])

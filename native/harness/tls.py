@@ -49,6 +49,7 @@ import warnings
 
 sys.path.insert(0,str(Path(__file__).resolve().parent))
 import tls_data as DATA
+from elixir_forms import options
 
 ROOT=Path(__file__).resolve().parents[1]
 
@@ -646,7 +647,8 @@ def clients(programs,directory):
     for (name,server,arguments,env,expected),got in zip(cases,results):
         if got is None:skipped+=1;continue
         for which,text in zip(('native','pinned'),got):
-            assert text==expected,(name,which,text,expected)
+            # (The native compiler writes options and results as Elixir's.)
+            assert text==(options(expected) if which=='native' else expected),(name,which,text,expected)
         count+=1
     return count,skipped
 
@@ -876,7 +878,7 @@ def servers(programs,client,directory,optional):
     for kind,got in zip(kinds,results):
         native=got[0]
         for line,expected in zip(native,expected_of(kind,optional)):
-            assert expected is None or line==expected,(kind,line,expected)
+            assert expected is None or line==options(expected),(kind,line,expected)
         # What no expectation above pins down (the words of Python's and OpenSSL's failures) is at least what was asked for.
         assert native[9].startswith('ERR ') and 'HANDSHAKE_FAILURE' in native[9],(kind,native[9])
         assert native[12].startswith('ERR ') and 'CERTIFICATE_VERIFY_FAILED' in native[12],(kind,native[12])
@@ -930,7 +932,7 @@ def verify(compiler):
         paths=set()
         for index,(line,expected) in enumerate(zip(got,want)):
             if expected is not None:
-                assert line==expected,(index,line,expected);continue
+                assert line==options(expected),(index,line,expected);continue
             check=checks[index]
             if check[0]=='gcm':
                 _,i,force,v=check
@@ -957,7 +959,7 @@ def verify(compiler):
         for source,status,stdout,stderr in RUNS:
             program=build(compiler,source,Path(base)/'run')
             done=subprocess.run([str(ROOT/'scripts/limited'),str(program)],capture_output=True,env=bounds(directory,40),cwd=directory,stdin=subprocess.DEVNULL,timeout=120)
-            assert (done.returncode,done.stdout,done.stderr)==(status,stdout,stderr),(source,done.returncode,done.stdout,done.stderr)
+            assert (done.returncode,done.stdout,done.stderr)==(status,options(stdout),options(stderr)),(source,done.returncode,done.stdout,done.stderr)
         for source in REJECTS:
             result=subprocess.run([str(compiler)],input=source.encode(),capture_output=True,env={'PATH':''},timeout=120)
             assert (result.returncode,result.stdout)==(65,b''),(source,result.returncode)
