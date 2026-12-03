@@ -2445,6 +2445,27 @@ defmodule AlchemTyping do
       ok({exception_name(c, tx(p, "Type")), plain})
     end
   end
+  # An arm's pattern; and of Elixir's catch kind, value (-30) the kind:
+  # :throw, _ or a name, which is :throw, as a catch is given only what
+  # throw throws. The compiler is given catch value, the name :throw.
+  def classed_pattern(c: Ctx, arm: AlchemJson.J, pj: AlchemJson.J, matched: string, scope: map[string, string]): result[tuple[Pat, map[string, string]], tuple[string, string]] do
+    class = g(arm, "Class")
+    if AlchemJson.null?(class) do pattern(c, pj, matched, scope, scope) else
+      kind = tx(class, "Kind")
+      atom = if kind == "literal" do tx(g(class, "Value"), "Text") else "" end
+      if kind == "literal" and atom != "throw" do
+        error(at(class, "a catch arm takes what throw throws, catch :throw, value or catch value; rescue takes what raise raises, and :" <> atom <> " is not caught"))
+      else
+        if kind != "literal" and kind != "name" and kind != "wildcard" do error(at(class, "a catch arm's kind is :throw or a name")) else
+          note(c, Note.tagged(current_source(c), num(class, "Line"), num(class, "Column"), if kind == "name" do tx(class, "Name") else "" end, -30))
+          case pattern(c, pj, matched, scope, scope) do
+            error(stop) -> error(stop)
+            ok({made, branch}) -> ok({made, if kind == "name" do Map.put(branch, tx(class, "Name"), "atom") else branch end})
+          end
+        end
+      end
+    end
+  end
   def with_errors(types: map[string, Decl]): map[string, Decl] do
     Enum.reduce(AlchemParse.elixir_errors(), types, fn {name, message}, acc ->
       if Map.has_key?(acc, name) or Map.has_key?(acc, name <> "." <> name) do acc else
@@ -2574,7 +2595,7 @@ defmodule AlchemTyping do
               case arm_type(c, arm, body_type, thrown) do
                 error(stop) -> error(stop)
                 ok({matched, pj}) ->
-                  case pattern(c, pj, matched, scope, scope) do
+                  case classed_pattern(c, arm, pj, matched, scope) do
                     error(stop) -> error(stop)
                     ok({_, branch}) ->
                       guard = g(arm, "Guard")
@@ -4098,7 +4119,7 @@ defmodule AlchemTyping do
   def other_call(c: Ctx, e: AlchemJson.J, scope: map[string, string], want: string, st: boolean, f: Flow): result[tuple[string, Flow], tuple[string, string]] do
     n = tx(e, "Name")
     args = its(e, "Args")
-    if n == "raise" or (n == "throw" and length(args) == 1) do raising(c, e, scope, want, st, f) else
+    if n == "raise" or (n == "throw" and length(args) == 1) or n == "reraise" do raised_again(c, e, scope, want, st, f) else
       if n == "length" do
         if length(args) != 1 do fail(e, "length requires one argument") else
           case ex(c, hd(args), scope, "", false, f) do
@@ -4410,6 +4431,20 @@ defmodule AlchemTyping do
     end
   end
 
+  # Elixir's reraise value, __STACKTRACE__ (-31) raises the value again:
+  # the compiler is given raise(value).
+  def raised_again(c: Ctx, e: AlchemJson.J, scope: map[string, string], want: string, st: boolean, f: Flow): result[tuple[string, Flow], tuple[string, string]] do
+    args = its(e, "Args")
+    if tx(e, "Name") != "reraise" do raising(c, e, scope, want, st, f) else
+      trace = Enum.at(args, 1, nojson())
+      if length(args) != 2 do fail(e, "reraise takes the value and __STACKTRACE__") else
+        if tx(trace, "Kind") != "name" or tx(trace, "Name") != "__STACKTRACE__" do fail(trace, "reraise's stacktrace is __STACKTRACE__, in a rescue arm") else
+          note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), "", -31))
+          raising(c, AlchemJson.put_all(e, [{"Name", AlchemJson.str("raise")}, {"Args", AlchemJson.J.list([hd(args)])}]), scope, want, st, f)
+        end
+      end
+    end
+  end
   def raising(c: Ctx, e: AlchemJson.J, scope: map[string, string], want: string, st: boolean, f: Flow): result[tuple[string, Flow], tuple[string, string]] do
     n = tx(e, "Name")
     args = its(e, "Args")
