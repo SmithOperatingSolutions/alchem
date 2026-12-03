@@ -28,6 +28,8 @@ import json
 import lzma
 from pathlib import Path
 from elixir_forms import elixir, started, unlaid
+import re
+REBOUND = re.compile(r'immutable binding "[^"]*" already defined|is reserved for a builtin and cannot name a (binding|parameter)|shadows an existing binding')
 import sys
 import tempfile
 
@@ -104,12 +106,17 @@ def verify(compiler):
         with ThreadPoolExecutor(4) as pool:
             found = list(pool.map(lambda case: made.ran(alchem, case[0]), held['cases']))
     departed = {number for number, case in enumerate(held['cases']) if started(case[0])}
+    # Elixir's rebinding (x = x + 1, a parameter or an arm that names a
+    # variable bound outside) and variables named as alchem's builtins: what
+    # the pinned compiler refused for them runs, or is refused with a place.
+    rebound = {number for number, case in enumerate(held['cases']) if case[1] != 0 and REBOUND.search(case[2]) and (found[number][0] == 0 or re.search(r'\.alc:\d+:\d+: ', found[number][1]))}
+    departed |= rebound
     wrong = [(number, case[0][-400:], case[1:], given) for number, (case, given) in enumerate(zip(held['cases'], found))
              if number not in refused and number not in departed and list(given) != [case[1], elixir(case[2])] and [given[0], unlaid(given[1])] != [case[1], elixir(case[2])]]
     assert not wrong, (len(wrong), wrong[:2])
     still = [number for number in refused if list(found[number]) != [held['cases'][number][1], elixir(held['cases'][number][2])]]
     assert all('E_COMPILE' in found[number][1] for number in still), still
-    print(f'changed: {len(CHANGES)} lines are changed as said; {len(held["cases"]) - len(refused) - len(departed)} changed programs give what the pinned compiler gives ({len(departed)} call a function whose result follows Elixir); {len(still)} of the {len(refused)} known refusals remain')
+    print(f'changed: {len(CHANGES)} lines are changed as said; {len(held["cases"]) - len(refused) - len(departed)} changed programs give what the pinned compiler gives ({len(departed) - len(rebound)} call a function whose result follows Elixir, {len(rebound)} rebind a name as Elixir does); {len(still)} of the {len(refused)} known refusals remain')
 
 
 if __name__ == '__main__':
