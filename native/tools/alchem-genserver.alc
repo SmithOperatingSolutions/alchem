@@ -398,20 +398,48 @@ defmodule AlchemGenServer do
     functions = its(tree, "Functions")
     starts = Enum.filter(functions, fn f -> tx(f, "Name") == "start_link" and length(its(f, "Params")) == 1 and tx(f, "Test") == "" end)
     specs = Enum.filter(functions, fn f -> tx(f, "Name") == "child_spec" and length(its(f, "Params")) == 1 end)
+    # Without a start_link/1, a start_link of two to four parameters takes
+    # a DynamicSupervisor's extra_arguments before its own, as Elixir's
+    # child_spec/1 starts it: their types and its, joined by \u{1F}.
+    longer = Enum.filter(functions, fn f -> extra_start?(f) end)
     case starts do
       [f | _] -> if specs != [] do "" else from_expanded(tx(hd(its(f, "Params")), "Type")) end
-      [] -> ""
+      [] ->
+        case longer do
+          [f | _] ->
+            types = Enum.map(its(f, "Params"), fn param -> from_expanded(tx(param, "Type")) end)
+            if specs != [] or "" in types do "" else Enum.join(types, "\u{1F}") end
+          [] -> ""
+        end
     end
   end
   # child_spec/1, as written or as the compiler is given it: the module's
   # id, its start_link(arg) as a child's start, and the type of child.
   def child_spec(classic: boolean, module: string, start: string, kind: string): list[string] do
+    if String.contains?(start, "\u{1F}") do extras_spec(classic, module, String.split(start, "\u{1F}"), kind) else
     if start == "" do [] else
       body = if classic do
         "Supervisor.sup_child(:\"Elixir." <> module <> "\", fn(): GenServer.On_start__tagged[pid[tuple[]]] do Supervisor.sup_erased(start_link(arg)) end, " <> kind <> ")"
       else "Supervisor.__child(__MODULE__, fn -> Supervisor.__erased(start_link(arg)) end, " <> kind <> ")" end
       ["  def child_spec(arg: " <> start <> "): Supervisor.child_spec do", "    " <> body, "  end"]
     end
+    end
+  end
+  def extra_start?(f: AlchemJson.J): boolean do
+    n = length(its(f, "Params"))
+    tx(f, "Name") == "start_link" and n >= 2 and n <= 4 and tx(f, "Test") == ""
+  end
+  # child_spec/1 of a module whose start_link takes a DynamicSupervisor's
+  # extra arguments before its own: types are theirs and its.
+  def extras_spec(classic: boolean, module: string, types: list[string], kind: string): list[string] do
+    extras = Enum.take(types, length(types) - 1)
+    given = if length(extras) == 1 do hd(extras) else "tuple[" <> Enum.join(extras, ", ") <> "]" end
+    passed = if length(extras) == 1 do ["given"] else Enum.map(Enum.with_index(extras), fn {_, i} -> "elem(given, " <> Integer.to_string(i) <> ")" end) end
+    call = "start_link(" <> Enum.join(passed ++ ["arg"], ", ") <> ")"
+    body = if classic do
+      "Supervisor.sup_extras(:\"Elixir." <> module <> "\", fn(given: " <> given <> "): GenServer.On_start__tagged[pid[tuple[]]] do Supervisor.sup_erased(" <> call <> ") end, " <> kind <> ")"
+    else "Supervisor.__extras(__MODULE__, fn(given: " <> given <> "): GenServer.on_start[pid[tuple[]]] do Supervisor.__erased(" <> call <> ") end, " <> kind <> ")" end
+    ["  def child_spec(arg: " <> Enum.at(types, length(types) - 1, "") <> "): Supervisor.child_spec do", "    " <> body, "  end"]
   end
 
   # use Supervisor: a module whose init/1 gives its children and strategy

@@ -507,6 +507,9 @@
     shutdown: integer = 5000
     type: atom = :worker
     modules: list[atom] = []
+    # A child that takes a DynamicSupervisor's extra_arguments: its start,
+    # given them as one word.
+    extra: option[fn[integer, GenServer.On_start__tagged[pid[tuple[]]]]] = none
   end
 #: struct Supervisor.flags also Supervisor
   struct Supervisor.flags do
@@ -515,6 +518,8 @@
     period: integer = 5
     auto_shutdown: atom = :never
     max_children: integer = -1
+    # A DynamicSupervisor's extra_arguments, as one word (Supervisor.sup_extra).
+    extra: option[integer] = none
   end
 #: struct Supervisor.Option__tagged
   type Supervisor.Option__tagged do
@@ -633,13 +638,60 @@
 #: child_spec/2 needs _sup_atom/3 _sup_number/3
   def child_spec(spec: Supervisor.child_spec, o: list[tuple[atom, Supervisor.Option__tagged]]): Supervisor.child_spec do
     %Supervisor.child_spec{id: Supervisor._sup_atom(o, :id, spec.id), start: spec.start, restart: Supervisor._sup_atom(o, :restart, spec.restart),
-      shutdown: Supervisor._sup_number(o, :shutdown, spec.shutdown), type: Supervisor._sup_atom(o, :type, spec.type), modules: spec.modules}
+      shutdown: Supervisor._sup_number(o, :shutdown, spec.shutdown), type: Supervisor._sup_atom(o, :type, spec.type), modules: spec.modules, extra: spec.extra}
   end
 # The spec use GenServer and use Supervisor give a module that defines
 # start_link/1, and the result of its start_link as a child's.
 #: sup_child/3
   def sup_child(id: atom, start: fn[GenServer.On_start__tagged[pid[tuple[]]]], type: atom): Supervisor.child_spec do
     %Supervisor.child_spec{id: id, start: start, restart: :permanent, shutdown: if type == :supervisor do -1 else 5000 end, type: type, modules: [id]}
+  end
+# Elixir's extra_arguments: [a, b] of a DynamicSupervisor, kept as one
+# word of {a, b} (of a alone when it is one) among its options; and a
+# Registry's listeners: [names], the list.
+#: sup_extra/1
+  def sup_extra(x: a): Supervisor.Option__tagged do
+    Supervisor.Option__tagged.__integer__1(Process.__word(x))
+  end
+# The word sup_extra kept under key: a DynamicSupervisor's
+# extra_arguments, a Registry's listeners.
+#: _sup_word/2
+  def _sup_word(o: list[tuple[atom, Supervisor.Option__tagged]], key: atom): option[integer] do
+    case o do
+      [] -> none
+      [{k, v} | rest] ->
+        if k != key do Supervisor._sup_word(rest, key) else
+          case v do
+            Supervisor.Option__tagged.__integer__1(n) -> some(n)
+            _ -> Supervisor._sup_word(rest, key)
+          end
+        end
+    end
+  end
+# The spec of a module whose start_link takes a DynamicSupervisor's extra
+# arguments before its own: f is given them, as sup_extra keeps them.
+#: sup_extras/3 needs sup_child/3 Atom.to_string/1
+  def sup_extras(id: atom, f: fn[a, GenServer.On_start__tagged[pid[tuple[]]]], type: atom): Supervisor.child_spec do
+    unstarted: fn[GenServer.On_start__tagged[pid[tuple[]]]] = fn(): GenServer.On_start__tagged[pid[tuple[]]] do
+      raise("the start_link of :" <> Atom.to_string(id) <> " takes extra arguments, which its supervisor does not give")
+    end
+    spec = Supervisor.sup_child(id, unstarted, type)
+    g: fn[integer, GenServer.On_start__tagged[pid[tuple[]]]] = fn(w: integer): GenServer.On_start__tagged[pid[tuple[]]] do f(Process.__any(w)) end
+    %Supervisor.child_spec{id: spec.id, start: spec.start, restart: spec.restart, shutdown: spec.shutdown, type: spec.type, modules: spec.modules, extra: some(g)}
+  end
+# A child as a supervisor with extra arguments starts it: given them.
+#: _sup_given/2
+  def _sup_given(flags: Supervisor.flags, spec: Supervisor.child_spec): Supervisor.child_spec do
+    case flags.extra do
+      some(w) ->
+        case spec.extra do
+          some(g) ->
+            start: fn[GenServer.On_start__tagged[pid[tuple[]]]] = fn(): GenServer.On_start__tagged[pid[tuple[]]] do g(w) end
+            %Supervisor.child_spec{id: spec.id, start: start, restart: spec.restart, shutdown: spec.shutdown, type: spec.type, modules: spec.modules, extra: spec.extra}
+          none -> spec
+        end
+      none -> spec
+    end
   end
 #: sup_erased/1 needs Server._life/1 _sup_pid/1 _sup_failed/1
   def sup_erased(r: GenServer.On_start__tagged[server[q, a]]): GenServer.On_start__tagged[pid[tuple[]]] do
@@ -906,14 +958,14 @@
         end
     end
   end
-#: _sup_add/2 needs Enum.count/2 _sup_find/3 _sup_launch/1 _sup_kids/2 _sup_pid/1
+#: _sup_add/2 needs Enum.count/2 _sup_find/3 _sup_launch/1 _sup_kids/2 _sup_pid/1 _sup_given/2
   def _sup_add(s: Supervisor.State, spec: Supervisor.child_spec): tuple[Supervisor.State, Supervisor.Answer] do
     if s.dynamic do
       # A child whose end the supervisor has not yet been told of (a task
       # its caller has already awaited) is not counted.
       living = Enum.count(s.kids, fn k -> k.at != 0 and Sys.peek(k.at + 56) + Sys.peek(k.at + 376) == 0 end)
       if s.flags.max_children >= 0 and living >= s.flags.max_children do {s, Supervisor.Answer.started(GenServer.On_start__tagged.error__1(GenServer.Start_error__tagged.__atom__1(:max_children)))} else
-        {k, r} = Supervisor._sup_launch(spec)
+        {k, r} = Supervisor._sup_launch(Supervisor._sup_given(s.flags, spec))
         case r do
           GenServer.On_start__tagged.ok__1(_) -> {Supervisor._sup_kids(s, s.kids ++ [k]), Supervisor.Answer.started(r)}
           _ -> {s, Supervisor.Answer.started(r)}

@@ -1585,6 +1585,7 @@ defmodule AlchemTyping do
   end
 
   def ex_typed(c: Ctx, e: AlchemJson.J, scope: map[string, string], want: string, st: boolean, f: Flow): result[tuple[string, Flow], tuple[string, string]] do
+    if want == "Supervisor.option" and tx(e, "Kind") == "list" do extra_arguments(c, e, scope, f) else
     case kind_of(c, e, scope, want, st, f) do
       error(stop) -> error(carry(stop, f.thrown))
       ok({t, next}) ->
@@ -1600,6 +1601,29 @@ defmodule AlchemTyping do
             end
           else ok({t, next}) end
         end
+    end
+    end
+  end
+  # Elixir's extra_arguments: [a, b] among a DynamicSupervisor's options:
+  # values of any types, which the supervisor keeps as one and gives a
+  # child's start_link before its own argument (Supervisor.sup_extra).
+  def extra_arguments(c: Ctx, e: AlchemJson.J, scope: map[string, string], f: Flow): result[tuple[string, Flow], tuple[string, string]] do
+    start: result[Flow, tuple[string, string]] = ok(f)
+    typed = Enum.reduce(its(e, "Args"), start, fn arg, sofar ->
+      case sofar do
+        error(s) -> error(s)
+        ok(now) ->
+          case ex(c, arg, scope, "", false, now) do
+            error(s) -> error(s)
+            ok({_, next}) -> ok(next)
+          end
+      end
+    end)
+    case typed do
+      error(s) -> error(s)
+      ok(next) ->
+        note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), "Supervisor.sup_extra\u{1E}list", -2))
+        ok({"Supervisor.option", next})
     end
   end
 
@@ -3815,7 +3839,7 @@ defmodule AlchemTyping do
     n = tx(e, "Name")
     args = its(e, "Args")
     if not (n in ["Supervisor.start_link", "Supervisor.init", "Supervisor.child_spec", "Supervisor.which_children", "Supervisor.count_children", "Supervisor.terminate_child",
-                  "Supervisor.delete_child", "Supervisor.restart_child", "Supervisor.start_child", "Supervisor.stop", "Supervisor.__supervise", "Supervisor.__child", "Supervisor.__erased"]) do false else
+                  "Supervisor.delete_child", "Supervisor.restart_child", "Supervisor.start_child", "Supervisor.stop", "Supervisor.__supervise", "Supervisor.__child", "Supervisor.__extras", "Supervisor.__erased"]) do false else
       if n == "Supervisor.start_link" do length(args) != 5 else
         if n == "Supervisor.stop" and length(args) == 2 do
           case one(c, hd(args), scope, "", f) do
@@ -4161,6 +4185,7 @@ defmodule AlchemTyping do
       error(s) -> error(s)
       ok({b1, next}) ->
         name_noted(c, entry, args, b1)
+        listened(c, e, entry, args)
         # A registry started under a name nothing gives types to holds
         # nothing that needs them.
         # Nor does metadata under a key nothing puts: meta gives :error. A
@@ -4207,7 +4232,10 @@ defmodule AlchemTyping do
   # of the program are the union of them (AlchemMessages.message), which a
   # receive's arms match and send makes its message a variant of. The
   # compiler is given send as Kernel._send, and the union as the module
-  # AlchemMessages (-14).
+  # AlchemMessages (-14). __after is what a receive gives when its time
+  # runs out, and __never, which nothing sends, leaves the arm a receive
+  # ends with for any other message one it can reach where its arms take
+  # every shape.
   def message_type(): string do "AlchemMessages.message" end
   def with_messages(types: map[string, Decl], variants: map[string, tuple[string, integer]], names: map[string, list[string]]): tuple[map[string, Decl], map[string, tuple[string, integer]]] do
     shapes = Enum.filter(Enum.sort(Map.keys(names)), fn k -> String.starts_with?(k, "message:") end)
@@ -4222,7 +4250,7 @@ defmodule AlchemTyping do
           named = if Enum.any?(sofar, fn v -> v.tag == tag end) do tag <> "_" <> Integer.to_string(length(fields) + 1) else tag end
           sofar ++ [%Variant{name: named, fields: fields, tag: tag}]
         end
-      end) ++ [%Variant{name: "__after", fields: [], tag: "__after"}]
+      end) ++ [%Variant{name: "__after", fields: [], tag: "__after"}, %Variant{name: "__never", fields: [], tag: "__never"}]
       d = %Decl{kind: "sum", name: message_type(), local: "message", params: [], fields: [], variants: made, exception: false, tagged: true, attribute: "type"}
       {Map.put(types, d.name, d), Enum.reduce(Enum.with_index(made), variants, fn {v, i}, vs -> Map.put(vs, d.name <> "." <> v.name, {d.name, i}) end)}
     end
@@ -4379,6 +4407,33 @@ defmodule AlchemTyping do
       else false end
     end
     end
+  end
+
+  # Elixir's Registry.start_link(..., listeners: [names]): its listeners
+  # are sent {:register, name, key, pid, value} and {:unregister, name, key,
+  # pid}, so the program's messages hold those shapes, of the registry's
+  # types, and the compiler is given Registry.start_listened with the
+  # functions that send them (-47, the key's and value's types).
+  def listened(c: Ctx, e: AlchemJson.J, entry: Lib, args: list[AlchemJson.J]): boolean do
+    name = given_name(entry, args)
+    if entry.name != "Registry.start_link" or name == "" or not listeners?(hd(args)) do false else
+      note(c, Note.named("listened:" <> name, ["atom"]))
+      case Map.get(c.names, name) do
+        some([k, v]) ->
+          note(c, Note.named("message:register/4", ["atom", k, "pid[tuple[]]", v]))
+          note(c, Note.named("message:unregister/3", ["atom", k, "pid[tuple[]]"]))
+          note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), k <> "\u{1E}" <> v, -47))
+        _ -> false
+      end
+    end
+  end
+  def listeners?(options: AlchemJson.J): boolean do
+    Enum.any?(its(options, "Args"), fn pair ->
+      case its(pair, "Args") do
+        [key, _] -> tx(key, "Kind") == "literal" and atom_written(key) == "listeners"
+        _ -> false
+      end
+    end)
   end
 
   def into_target(arg: AlchemJson.J, element: string): string do
