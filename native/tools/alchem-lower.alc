@@ -703,15 +703,20 @@ defmodule AlchemLower do
       AlchemJson.put_all(AlchemParse.parameter(at_line(p), at_column(p)), [{"Default", g(p, "Default")}, {"Name", AlchemJson.J.text("arg$" <> Integer.to_string(i + 1))}, {"Type", AlchemJson.J.text(t)}])
     end)
     subjects = Enum.map(Enum.with_index(params), fn {_, i} -> AlchemParse.expr_of("name", line, column, [{"Name", AlchemJson.J.text("arg$" <> Integer.to_string(i + 1))}]) end)
-    subject = if length(subjects) > 1 do AlchemParse.expr_of("tuple", line, column, [{"Args", AlchemJson.J.list(subjects)}]) else hd(subjects) end
+    # A function of no parameters (def f when guard do) matches {}.
+    subject = if length(subjects) != 1 do AlchemParse.expr_of("tuple", line, column, [{"Args", AlchemJson.J.list(subjects)}]) else hd(subjects) end
     arms = Enum.map(form, fn clause ->
       patterns = Enum.map(its(clause, "Params"), fn p ->
         if AlchemJson.null?(g(p, "Pattern")) do AlchemJson.put_all(AlchemParse.pattern(at_line(p), at_column(p)), [{"Kind", AlchemJson.J.text("name")}, {"Name", AlchemJson.J.text(tx(p, "Name"))}]) else g(p, "Pattern") end
       end)
-      pattern = if length(patterns) > 1 do AlchemJson.put_all(AlchemParse.pattern(at_line(clause), at_column(clause)), [{"Kind", AlchemJson.J.text("tuple")}, {"Children", AlchemJson.J.list(patterns)}]) else hd(patterns) end
+      pattern = if length(patterns) != 1 do AlchemJson.put_all(AlchemParse.pattern(at_line(clause), at_column(clause)), [{"Kind", AlchemJson.J.text("tuple")}, {"Children", AlchemJson.J.list(patterns)}]) else hd(patterns) end
       AlchemJson.put_all(AlchemParse.arm(), [{"Pattern", pattern}, {"Guard", g(clause, "Guard")}, {"Body", g(clause, "Body")}])
     end)
-    match = AlchemJson.put_all(AlchemParse.statement(line, column), [{"Kind", AlchemJson.J.text("case")}, {"Expr", subject}, {"Arms", AlchemJson.J.list(arms)}])
+    # Named clauses:LINE:COLUMN, where the last clause is: a value no
+    # clause takes fails there, as Elixir's FunctionClauseError
+    # (AlchemTyping.case_statement).
+    last = List.last(form, first)
+    match = AlchemJson.put_all(AlchemParse.statement(line, column), [{"Kind", AlchemJson.J.text("case")}, {"Name", AlchemJson.J.text("clauses:" <> Integer.to_string(at_line(last)) <> ":" <> Integer.to_string(at_column(last)))}, {"Expr", subject}, {"Arms", AlchemJson.J.list(arms)}])
     AlchemJson.put_all(AlchemParse.function(line, column), [{"Name", AlchemJson.J.text(tx(first, "Name"))}, {"Type", AlchemJson.J.text(returns)},
       {"Private", g(first, "Private")}, {"Doc", AlchemJson.J.text(Enum.at(docs, 0, ""))}, {"Comments", g(first, "Comments")},
       {"Params", if params == [] do AlchemJson.J.null else AlchemJson.J.list(params) end}, {"Body", AlchemJson.J.list([match])}])

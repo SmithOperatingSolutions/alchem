@@ -582,6 +582,7 @@ defmodule AlchemFormat do
     e = if kind == "bind" or kind == "call" or kind == "yield" or kind == "return" do pipeline(g(s, "Expr"), n) else expr(g(s, "Expr"), n) end
     case kind do
       "comment" -> trim_spaces_end(pad <> "# " <> tx(s, "Name")) <> "\n"
+      "blank" -> "\n"
       "bind" ->
         annotation = if tx(s, "Declared") != "" do ": " <> spaced(tx(s, "Declared")) else "" end
         pad <> pattern(g(s, "Pattern")) <> annotation <> " = " <> e <> "\n"
@@ -663,9 +664,60 @@ defmodule AlchemFormat do
 
   def format(source: string): result[string, string] do
     case AlchemParse.parse(source) do
-      ok(tree) -> ok(shebang_kept(source, module_text(tree)))
+      ok(tree) -> ok(shebang_kept(source, module_text(spaced(tree, blank_lines(source)))))
       error(why) -> error(why)
     end
+  end
+
+  # A blank line between two statements of a body stays, one for several,
+  # as Elixir's formatter keeps it; it goes before the comments above the
+  # statement. Lines of the source that are blank, by number.
+  def blank_lines(source: string): map[integer, boolean] do
+    lines = String.split(source, "\n")
+    nothing: map[integer, boolean] = %{}
+    Enum.reduce(Enum.with_index(lines), nothing, fn {line, i}, sofar ->
+      plain = String.trim(line)
+      if plain == "" do Map.put(sofar, i + 1, true) else
+        if String.starts_with?(plain, "#") do Map.put(sofar, i + 1, false) else sofar end
+      end
+    end)
+  end
+  # Whether a blank line stands above the line, past the comments there.
+  def blank_above?(blanks: map[integer, boolean], line: integer): boolean do
+    if line <= 1 do false else
+      case Map.get(blanks, line - 1) do
+        some(true) -> true
+        some(false) -> blank_above?(blanks, line - 1)
+        none -> false
+      end
+    end
+  end
+  # A statement, by the field only statements have (AlchemParse.statement).
+  def statement?(j: AlchemJson.J): boolean do
+    case j do
+      AlchemJson.J.object(fields) -> Enum.any?(fields, fn {k, _} -> k == "Assertion" end)
+      _ -> false
+    end
+  end
+  def spaced(j: AlchemJson.J, blanks: map[integer, boolean]): AlchemJson.J do
+    case j do
+      AlchemJson.J.list(items) ->
+        inner = Enum.map(items, fn i -> spaced(i, blanks) end)
+        if inner != [] and Enum.all?(inner, fn i -> statement?(i) end) do AlchemJson.J.list(blanked(inner, blanks)) else AlchemJson.J.list(inner) end
+      AlchemJson.J.object(fields) -> AlchemJson.J.object(Enum.map(fields, fn {k, v} -> {k, spaced(v, blanks)} end))
+      _ -> j
+    end
+  end
+  def blanked(body: list[AlchemJson.J], blanks: map[integer, boolean]): list[AlchemJson.J] do
+    nothing: list[AlchemJson.J] = []
+    {made, waiting} = Enum.reduce(body, {nothing, nothing}, fn s, {out, comments} ->
+      if tx(s, "Kind") == "comment" do {out, comments ++ [s]} else
+        line = AlchemJson.int_of(AlchemJson.get(s, "Line"))
+        gap = if out != [] and blank_above?(blanks, line) do [AlchemJson.put(s, "Kind", AlchemJson.J.text("blank"))] else [] end
+        {out ++ gap ++ comments ++ [s], nothing}
+      end
+    end)
+    made ++ waiting
   end
 
   # A first line #!... (a script's, run by the system) stays as it is

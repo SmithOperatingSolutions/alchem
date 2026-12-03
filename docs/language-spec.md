@@ -47,7 +47,7 @@ end
 
 ## Functions
 
-Functions other than `main` require typed parameters and an explicit return type. The final expression of a body is its value and `return` exits early (see Implicit returns and function clauses). Zero parameters are allowed. `return expression` must match the declared type, and all paths must return. Unreachable statements after a guaranteed return are rejected. `main` has no return annotation and cannot use `return`.
+Functions other than `main` require typed parameters and an explicit return type. The final expression of a body is its value and `return` exits early (see Implicit returns and function clauses). Zero parameters are allowed, written `def name() do` or, as Elixir writes them, `def name do` (`def name: type do` with a return type). A body may be one expression on the line, `def name(x: integer): integer, do: x + 1`. `return expression` must match the declared type, and all paths must return. Unreachable statements after a guaranteed return are rejected. `main` has no return annotation and cannot use `return`.
 
 ```elixir
 defmodule Example do
@@ -346,7 +346,7 @@ def fact(_) do
 end
 ```
 
-Clauses are tried in source order and must be adjacent. Each parameter needs a type in at least one clause (a literal pattern supplies its own), and the return type is written on at least one clause. The clauses together must cover every argument: a missing case is the compile error `non-exhaustive case`, and a clause that can never be reached is rejected. `main` cannot have clauses. Clause parameters accept every pattern form, including lists, tuples, maps, structs and variants.
+Clauses are tried in source order and must be adjacent. Each parameter needs a type in at least one clause (a literal pattern supplies its own), and the return type is written on at least one clause. In the native compiler, an argument no clause takes fails the call where it is made, `no function clause matching in Module.name/arity`, as Elixir's `FunctionClauseError` does; the Go compiler requires the clauses together to cover every argument, a missing case being the compile error `non-exhaustive case`. A clause that can never be reached is rejected. `main` cannot have clauses. Clause parameters accept every pattern form, including lists, tuples, maps, structs and variants.
 
 ### Functions for arguments of several types
 
@@ -473,7 +473,7 @@ type Shape do
 end
 ```
 
-A sum type lists its variants; each has zero or more typed fields. `Shape.circle(2.0)` and `Shape.empty` build values, and the same forms are patterns: `Shape.circle(r)`, `Shape.empty`. A `case` or set of function clauses over a sum type must cover every variant or include a catch-all. Sum types may be recursive.
+A sum type lists its variants; each has zero or more typed fields. `Shape.circle(2.0)` and `Shape.empty` build values, and the same forms are patterns: `Shape.circle(r)`, `Shape.empty`. A `case` over a sum type must cover every variant or include a catch-all; function clauses that do not fail as any others do. Sum types may be recursive.
 
 A sum type may also be written as Elixir writes a union of atoms and tagged tuples:
 

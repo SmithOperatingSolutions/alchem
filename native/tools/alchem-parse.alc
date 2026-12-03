@@ -2164,10 +2164,13 @@ end
   def function_decl(p: P): result[tuple[AlchemJson.J, P], string] do
     is_extern = peek(p).text == "extern"
     private = peek(p).text == "defp"
+    # def name do, def name: type do and def name when guard do: no
+    # parameters, as Elixir writes them without brackets.
+    bare = ahead(p, 2).text in ["do", "when"] or ahead(p, 2).kind == ":" or ahead(p, 2).kind == ","
     with ok({name, p1}) <- expect(adv(p), "identifier", ""),
-         ok({_, p2}) <- expect(p1, "(", ""),
-         ok({params, p3}) <- (if peek(p2).kind != ")" do function_params(p2, is_extern, []) else ok({[], p2}) end),
-         ok({_, p4}) <- expect(p3, ")", "") do
+         ok({_, p2}) <- (if bare and not is_extern do ok({peek(p1), p1}) else expect(p1, "(", "") end),
+         ok({params, p3}) <- (if bare and not is_extern do ok({[], p2}) else (if peek(p2).kind != ")" do function_params(p2, is_extern, []) else ok({[], p2}) end) end),
+         ok({_, p4}) <- (if bare and not is_extern do ok({peek(p3), p3}) else expect(p3, ")", "") end) do
       typed = if peek(p4).kind == ":" do type_name(adv(p4)) else ok({"void", p4}) end
       with ok({type, p5}) <- typed do
         f = set(function(name.line, name.column), [{"Name", s(name.text)}, {"Type", s(type)}, {"Private", b(private)}, {"Params", made(params)}])
@@ -2183,18 +2186,33 @@ end
           end
         else
           guarded = if peek(p5).text == "when" do expr_at(adv(p5), 0) else ok({nul(), p5}) end
-          with ok({guard, p6}) <- guarded,
-               ok({_, p7}) <- expect(p6, "identifier", "do"),
-               ok({body, p8}) <- block(p7, false),
-               ok({_, p9}) <- expect(p8, "identifier", "end") do
-            ok({set(f, [{"Guard", guard}, {"Body", made(body)}]), p9})
-          else
+          # def name(...), do: expression
+          one_line = fn(q: P): boolean do peek(q).kind == "," and ahead(q, 1).text == "do" and ahead(q, 2).kind == ":" end
+          case guarded do
+            ok({guard, p6}) ->
+              if one_line.(p6) do
+                case expr_at(adv_n(p6, 3), 0) do
+                  ok({value, p7}) ->
+                    body = set(statement(line_of(value), column_of(value)), [{"Kind", s("call")}, {"Expr", value}])
+                    ok({set(f, [{"Guard", guard}, {"Body", AlchemJson.J.list([body])}]), p7})
+                  error(why) -> error(why)
+                end
+              else function_body(f, guard, p6) end
             error(why) -> error(why)
           end
         end
       else
         error(why) -> error(why)
       end
+    else
+      error(why) -> error(why)
+    end
+  end
+  def function_body(f: AlchemJson.J, guard: AlchemJson.J, p6: P): result[tuple[AlchemJson.J, P], string] do
+    with ok({_, p7}) <- expect(p6, "identifier", "do"),
+         ok({body, p8}) <- block(p7, false),
+         ok({_, p9}) <- expect(p8, "identifier", "end") do
+      ok({set(f, [{"Guard", guard}, {"Body", made(body)}]), p9})
     else
       error(why) -> error(why)
     end

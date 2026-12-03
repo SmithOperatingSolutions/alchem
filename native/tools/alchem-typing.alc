@@ -4845,9 +4845,37 @@ defmodule AlchemTyping do
           case again do
             error(stop) -> error(stop)
             # A receive takes only a message an arm matches.
-            ok({rows, all, flow}) -> if not otherwise and tx(s, "Name") != "receive" and not exhaustive?(c, rows, typ) do error(mark(at(s, "non-exhaustive case: add a catch-all pattern"), flow)) else ok({all, scope, flow}) end
+            ok({rows, all, flow}) ->
+              if not otherwise and tx(s, "Name") != "receive" and not exhaustive?(c, rows, typ) do
+                if String.starts_with?(tx(s, "Name"), "clauses:") do
+                  if length(its(s, "Arms")) > 1 and typ == "tuple[]" do error(mark(at(s, "a function of no parameters has one clause; a guard on it fails when false"), flow)) else
+                    uncovered(c, tx(s, "Name"))
+                    ok({all, scope, flow})
+                  end
+                else error(mark(at(s, "non-exhaustive case: add a catch-all pattern"), flow)) end
+              else ok({all, scope, flow}) end
           end
         end
+    end
+  end
+
+  # A function whose clauses do not take every value: the compiler is given
+  # one more after the last, which fails as Elixir's FunctionClauseError
+  # does (-15): def or defp, its name, its arity and its module.
+  def uncovered(c: Ctx, named: string): boolean do
+    case Map.get(c.functions, c.current) do
+      some(fun) ->
+        [_, line, column] = String.split(named, ":")
+        local = if tx(fun, "LocalName") != "" do tx(fun, "LocalName") else List.last(String.split(tx(fun, "Name"), "."), "") end
+        plain = hd(String.split(local, "#"))
+        kind = if truth(fun, "Private") do "defp" else "def" end
+        arity = length(its(fun, "Params"))
+        place = case {Integer.parse(line), Integer.parse(column)} do
+          {ok(l), ok(k)} -> {l, k}
+          _ -> {0, 0}
+        end
+        note(c, Note.tagged(current_source(c), elem(place, 0), elem(place, 1), Enum.join([kind, plain, Integer.to_string(arity), tx(fun, "Module")], "\u{1E}"), -15))
+      none -> false
     end
   end
 
