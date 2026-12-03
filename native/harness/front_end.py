@@ -16,7 +16,13 @@ out, or added with spaces at the ends of lines and none after commas, or
 blank lines moved and operators spaced). scripts/lexer-dump.alc,
 scripts/parser-dump.alc, scripts/format-dump.alc and scripts/module-dump.alc,
 built by an alchem the
-compiler under test builds, must give the same bytes for every text."""
+compiler under test builds, must give the same bytes for every text.
+
+Where alchem follows Elixir and the pinned compiler did not, a digest is of
+what alchem gives: the formatter keeps a blank line between two statements
+of a body, as Elixir's does, the lowering names a function's clauses
+(clauses:LINE:COLUMN, where an argument no clause takes fails the call),
+and def name do parses."""
 from pathlib import Path
 import hashlib
 import json

@@ -28,6 +28,69 @@ defmodule AlchemTagged do
     String.upcase(String.slice(local, 0, 1)) <> String.slice(local, 1, String.length(local)) <> "__tagged"
   end
 
+  # def name do, def name: type do and def name when guard do, as Elixir
+  # writes a function of no parameters: the compiler is given def name().
+  def bracketed(text: string): string do
+    lines = String.split(text, "\n")
+    made = Enum.map(lines, fn line -> bracketed_line(line) end)
+    if made == lines do text else Enum.join(made, "\n") end
+  end
+  def bracketed_line(line: string): string do
+    rest = String.trim_leading(line)
+    word = if String.starts_with?(rest, "def ") do "def " else if String.starts_with?(rest, "defp ") do "defp " else "" end end
+    if word == "" do line else
+      head = byte_size(line) - byte_size(rest) + byte_size(word)
+      after_word = String.trim_leading(binary_part(line, head, byte_size(line) - head))
+      start = byte_size(line) - byte_size(after_word)
+      stop = name_stop(line, start)
+      tail = binary_part(line, stop, byte_size(line) - stop)
+      spaced = String.trim_leading(tail)
+      bare = stop > start and (String.starts_with?(tail, ":") or String.starts_with?(tail, ", do:") or ((spaced == "do" or String.starts_with?(spaced, "do ") or String.starts_with?(spaced, "when ")) and spaced != tail))
+      named = if not bare or String.starts_with?(tail, "::") do line else binary_part(line, 0, stop) <> "()" <> tail end
+      one_lined(named, stop)
+    end
+  end
+  # def name(...), do: expression, all on its line: def name(...) do
+  # expression end.
+  def one_lined(line: string, from: integer): string do
+    at = keyword_do(line, from, 0)
+    if at < 0 do line else
+      rest = binary_part(line, at + 5, byte_size(line) - at - 5)
+      if bracket_depth(rest, 0, 0) != 0 do line else binary_part(line, 0, at) <> " do" <> rest <> " end" end
+    end
+  end
+  # Where ", do:" stands outside brackets and strings, or -1.
+  def keyword_do(line: string, at: integer, depth: integer): integer do
+    b = AlchemLexer.byte(line, at)
+    if b < 0 do -1 else
+      if b == 34 do keyword_do(line, string_end(line, at), depth) else
+        if b == 40 or b == 91 or b == 123 do keyword_do(line, at + 1, depth + 1) else
+          if b == 41 or b == 93 or b == 125 do keyword_do(line, at + 1, depth - 1) else
+            if depth == 0 and b == 44 and binary_part(line, at, min(5, byte_size(line) - at)) == ", do:" do at else keyword_do(line, at + 1, depth) end
+          end
+        end
+      end
+    end
+  end
+  # The brackets left open at the end of the text, strings skipped.
+  def bracket_depth(text: string, at: integer, depth: integer): integer do
+    b = AlchemLexer.byte(text, at)
+    if b < 0 do depth else
+      if b == 34 do bracket_depth(text, string_end(text, at), depth) else
+        if b == 40 or b == 91 or b == 123 do bracket_depth(text, at + 1, depth + 1) else
+          if b == 41 or b == 93 or b == 125 do bracket_depth(text, at + 1, depth - 1) else bracket_depth(text, at + 1, depth) end
+        end
+      end
+    end
+  end
+  # Past the name that starts at at: letters, digits and _, then ? or !.
+  def name_stop(line: string, at: integer): integer do
+    b = AlchemLexer.byte(line, at)
+    if (b >= 97 and b <= 122) or (b >= 65 and b <= 90) or (b >= 48 and b <= 57) or b == 95 do name_stop(line, at + 1) else
+      if b == 63 or b == 33 do at + 1 else at end
+    end
+  end
+
   # The name a variant of a tagged union is given to the compiler by: its
   # tag and how many values follow it, which inspect takes off again.
   def variant_name(tag: string, fields: integer): string do tag <> "__" <> Integer.to_string(fields) end
@@ -54,7 +117,8 @@ defmodule AlchemTagged do
   # made is where the checker made an atom or a tuple a variant: the file,
   # the line and column, the constructor and how many values follow the
   # tag. A program with neither is given as it is.
-  def rewritten(files: list[tuple[string, string]], made: list[tuple[string, integer, integer, string, integer]]): list[tuple[string, string]] do
+  def rewritten(given: list[tuple[string, string]], made: list[tuple[string, integer, integer, string, integer]]): list[tuple[string, string]] do
+    files = Enum.map(given, fn {path, text} -> {path, if String.contains?(text, "def") do bracketed(text) else text end} end)
     declaring = Enum.any?(files, fn {_, text} -> String.contains?(text, "@type") or String.contains?(text, "@opaque") or served?(text) end)
     spelled = Enum.filter(files, fn {_, text} -> elixir_spelled?(text) end) != []
     if made == [] and not declaring and not spelled do files else
@@ -298,7 +362,7 @@ defmodule AlchemTagged do
     receiving = case tree do
       some(t) -> receive_edits(text, starts, t, outside)
       none -> []
-    end
+    end ++ clause_edits(text, starts, Enum.filter(Enum.uniq(here), fn {_, _, _, _, fields} -> fields == -15 end))
     # What a receive's timeout becomes holds what was made of it.
     taken = Enum.filter(outside, fn e -> not Enum.any?(receiving, fn r -> r.stop > r.start and e.start >= r.start and e.stop <= r.stop end) end)
     applied(text, Enum.sort_by(taken ++ receiving, fn e -> -e.start end))
@@ -957,6 +1021,38 @@ defmodule AlchemTagged do
       [%Edit{start: at, stop: opened, text: header} | rest] ++ [%Edit{start: closed, stop: closed + 3, text: "_ -> raise(\"receive: no arm took the message\") end"}]
     end
   end
+  # A function whose clauses do not take every value (AlchemTyping.uncovered):
+  # after the end of its last clause, on that line, one more that takes any
+  # and fails as Elixir's FunctionClauseError does.
+  def clause_edits(text: string, starts: map[integer, integer], noted: list[tuple[string, integer, integer, string, integer]]): list[Edit] do
+    if noted == [] do [] else
+      tokens = case AlchemLexer.scan(text) do
+        ok({found, _}) -> Enum.map(found, fn k -> {offset(text, starts, k.line, k.column), k} end)
+        error(_) -> []
+      end
+      Enum.flat_map(noted, fn {_, line, column, written, _} ->
+        at = offset(text, starts, line, column)
+        [kind, name, arity, module] = String.split(written, "\u{1E}")
+        {opened, closed} = block_end(Enum.filter(tokens, fn {o, _} -> o >= at end), 0, -1)
+        count = case Integer.parse(arity) do
+          ok(n) -> n
+          error(_) -> 0
+        end
+        whole = (if module == "" do "" else module <> "." end) <> name <> "/" <> arity
+        failing = "raise(\"no function clause matching in " <> whole <> "\")"
+        if at < 0 or opened < 0 or closed < 0 do [] else
+          if count > 0 do [%Edit{start: closed + 3, stop: closed + 3, text: " " <> kind <> " " <> name <> "(" <> Enum.join(List.duplicate("_", count), ", ") <> ") do " <> failing <> " end"}] else
+            # The compiler has no guard on a function of no parameters: the
+            # guard is the body's if.
+            case Enum.find(tokens, fn {o, k} -> o > at and o < opened and k.kind == "identifier" and k.text == "when" end) do
+              some({o, _}) -> [%Edit{start: o, stop: o + 4, text: "do if"}, %Edit{start: closed, stop: closed + 3, text: "else " <> failing <> " end end"}]
+              none -> []
+            end
+          end
+        end
+      end)
+    end
+  end
   # From the receive on: where its do ends and where its end begins, by do
   # and fn opened and end closed.
   def block_end(tokens: list[tuple[integer, AlchemLexer.Token]], depth: integer, opened: integer): tuple[integer, integer] do
@@ -1007,7 +1103,7 @@ defmodule AlchemTagged do
   # A bundle (tools/alchem-bundle.alc: "#alchem-bundle N", a line
   # "# length path" for each file, then the files) with its files rewritten.
   def bundle_rewritten(bundle: string, made: list[tuple[string, integer, integer, string, integer]]): string do
-    if made == [] and not String.contains?(bundle, "@type") and not String.contains?(bundle, "@opaque") and not elixir_spelled?(bundle) and not served?(bundle) do bundle else
+    if made == [] and not String.contains?(bundle, "@type") and not String.contains?(bundle, "@opaque") and not elixir_spelled?(bundle) and not served?(bundle) and bracketed(bundle) == bundle do bundle else
       [first | _] = String.split(bundle, "\n", [parts: 2])
       count = case Integer.parse(String.replace_prefix(first, "#alchem-bundle ", "")) do
         ok(n) -> n
