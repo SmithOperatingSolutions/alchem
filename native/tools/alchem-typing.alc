@@ -2422,6 +2422,23 @@ defmodule AlchemTyping do
     if discard do unit_tail(body) else yields(body) end
   end
 
+  # rescue e in Module, and Elixir's rescue Module -> that the compiler is
+  # given as _ in Module (-29).
+  def rescued_in(c: Ctx, p: AlchemJson.J, plain: AlchemJson.J): result[tuple[string, AlchemJson.J], tuple[string, string]] do
+    if not exception?(c, tx(p, "Type")) do error(at(p, tx(p, "Type") <> " is not an exception; declare it with defexception")) else
+      if tx(p, "Name") == "_" and num(p, "Index") == 1 do note(c, Note.tagged(current_source(c), num(p, "Line"), num(p, "Column"), exception_name(c, tx(p, "Type")), -29)) end
+      ok({exception_name(c, tx(p, "Type")), plain})
+    end
+  end
+  def with_errors(types: map[string, Decl]): map[string, Decl] do
+    Enum.reduce(AlchemParse.elixir_errors(), types, fn {name, message}, acc ->
+      if Map.has_key?(acc, name) or Map.has_key?(acc, name <> "." <> name) do acc else
+        default = AlchemJson.J.object([{"Kind", AlchemJson.str("literal")}, {"Value", AlchemJson.J.object([{"Kind", AlchemJson.str("string")}, {"Text", AlchemJson.str(message)}])}])
+        field = %Field{name: "message", type: "string", line: 0, column: 0, default: default}
+        Map.put(acc, name <> "." <> name, %Decl{kind: "struct", name: name <> "." <> name, local: name, params: [], fields: [field], variants: [], exception: true, attribute: "defstruct"})
+      end
+    end)
+  end
   def exception?(c: Ctx, name: string): boolean do
     case struct_named(c, name) do
       some(d) -> d.exception
@@ -2469,7 +2486,7 @@ defmodule AlchemTyping do
         end
       _ ->
         case kind do
-          "in" -> if exception?(c, tx(p, "Type")) do ok({exception_name(c, tx(p, "Type")), plain}) else error(at(p, tx(p, "Type") <> " is not an exception; declare it with defexception")) end
+          "in" -> rescued_in(c, p, plain)
           "struct" -> if exception?(c, tx(p, "Name")) do ok({exception_name(c, tx(p, "Name")), p}) else error(at(p, tx(p, "Name") <> " is not an exception; declare it with defexception")) end
           "typed" -> error(at(p, "a rescue arm matches a message or an exception; name: type is for catch"))
           _ -> ok({"string", p})
@@ -4372,7 +4389,11 @@ defmodule AlchemTyping do
         else
           case ex(c, arg, scope, "string", false, f) do
             error(s) -> error(s)
-            ok({_, next}) -> ok(next)
+            ok({_, next}) ->
+              # raise "message" is Elixir's RuntimeError (-28), where the
+              # program rescues it by name (AlchemTagged.bundle_rewritten).
+              if n == "raise" and exception?(c, "RuntimeError") do note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), exception_name(c, "RuntimeError"), -28)) end
+              ok(next)
           end
         end
       end
@@ -5531,7 +5552,7 @@ defmodule AlchemTyping do
             error(stop) -> stop
             ok({declared_types, declared_variants}) ->
               {messaged, variants} = with_messages(declared_types, declared_variants, names)
-              types = struct_fields(messaged, names)
+              types = with_errors(struct_fields(messaged, names))
               nothing: list[Note] = []
               notes = held(Agent.start(fn -> nothing end))
               c = %Ctx{t: t, functions: Map.new(Enum.map(functions, fn fun -> {tx(fun, "Name"), fun} end)), types: types, variants: variants, vars: none_strings(), current: "", declared: declared, implementations: implementations, notes: notes, names: names, gathering: gathering}
