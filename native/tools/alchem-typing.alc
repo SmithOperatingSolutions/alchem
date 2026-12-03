@@ -1366,19 +1366,96 @@ defmodule AlchemTyping do
 
   # Typing an expression: the checks every kind ends with.
   def ex(c: Ctx, e: AlchemJson.J, scope: map[string, string], want: string, st: boolean, f: Flow): result[tuple[string, Flow], tuple[string, string]] do
+    if want == "Supervisor.child_spec" and child_map?(e) do map_child(c, e, scope, f) else
     case child_form(c, e, scope, want) do
       some({module, call}) -> child_called(c, e, module, call, scope, f)
       none ->
         # A list of children written {Module, arg} is a list of child specs
         # though nothing says so, as Elixir's children = [...] is.
         if want == "" and tx(e, "Kind") == "list" and Enum.any?(its(e, "Args"), fn a ->
-          case child_form(c, a, scope, "Supervisor.child_spec") do
+          child_map?(a) or (case child_form(c, a, scope, "Supervisor.child_spec") do
             some({module, _}) -> tx(a, "Kind") == "tuple" and (Map.has_key?(c.functions, module <> ".child_spec") or Map.has_key?(c.t.libs, module <> ".child_spec/1"))
             none -> false
-          end
+          end)
         end) do
           ex_typed(c, e, scope, "list[Supervisor.child_spec]", st, f)
         else ex_typed(c, e, scope, want, st, f) end
+    end
+    end
+  end
+
+  # A child spec written as Elixir's map, %{id: id, start: {Module, :function,
+  # [args]}} with restart:, shutdown:, type: and modules: if wanted: the
+  # Supervisor.child_spec it stands for, whose start calls the function
+  # (-16 at the map: the call's result as a child's, and what the map is
+  # to be given).
+  def child_map?(e: AlchemJson.J): boolean do
+    tx(e, "Kind") == "map" and AlchemJson.null?(g(e, "Left")) and its(e, "Keys") != [] and
+      Enum.all?(its(e, "Keys"), fn k -> tx(k, "Op") == "keyword" end) and Enum.any?(its(e, "Keys"), fn k -> atom_written(k) == "start" end)
+  end
+  def map_child(c: Ctx, e: AlchemJson.J, scope: map[string, string], f: Flow): result[tuple[string, Flow], tuple[string, string]] do
+    pairs = Enum.map(Enum.zip(its(e, "Keys"), its(e, "Args")), fn {k, v} -> {atom_written(k), v} end)
+    known = ["id", "start", "restart", "shutdown", "type", "modules"]
+    case Enum.find(pairs, fn {k, _} -> not (k in known) end) do
+      some({k, v}) -> fail(v, "a child spec map has id:, start:, restart:, shutdown:, type: and modules:, not " <> k <> ":")
+      none ->
+        if not Enum.any?(pairs, fn {k, _} -> k == "id" end) do fail(e, "a child spec map needs id:") else
+          {_, started} = hd(Enum.filter(pairs, fn {k, _} -> k == "start" end))
+          parts = its(started, "Args")
+          module = Enum.at(parts, 0, nojson())
+          named = Enum.at(parts, 1, nojson())
+          given = Enum.at(parts, 2, nojson())
+          if tx(started, "Kind") != "tuple" or length(parts) != 3 or not written_module?(module, scope) or atom_written(named) == "" or tx(named, "Kind") != "literal" or tx(given, "Kind") != "list" do
+            fail(started, "start: is {Module, :function, [arguments]}")
+          else
+            target = if tx(module, "Name") == "__MODULE__" do module_of_current(c) else tx(module, "Name") end
+            call = expression("call", started, [{"Name", AlchemJson.str(target <> "." <> atom_written(named))}, {"Args", AlchemJson.J.list(its(given, "Args"))}])
+            case one(c, call, scope, "", f) do
+              error(stop) -> error(stop)
+              ok({t, f1}) ->
+                {head, inner} = split(t)
+                held = Enum.at(inner, 0, "")
+                erased = if held == "pid[tuple[]]" do "" else "Supervisor.sup_erased" end
+                if head != "GenServer.on_start" or not (held == "pid[tuple[]]" or held == "Supervisor.supervisor" or String.starts_with?(held, "server[")) do
+                  fail(started, "start: calls a function whose result is a child's, {:ok, pid}: a start_link of a GenServer or a Supervisor; found " <> t)
+                else
+                  first: result[Flow, tuple[string, string]] = ok(f1)
+                  checked = Enum.reduce(pairs, first, fn {k, v}, sofar ->
+                    case sofar do
+                      error(stop) -> error(stop)
+                      ok(now) ->
+                        if k == "start" do ok(now) else
+                          wanted = case k do
+                            "modules" -> "list[atom]"
+                            "shutdown" -> if tx(v, "Kind") == "literal" and atom_written(v) in ["brutal_kill", "infinity"] do "atom" else "integer" end
+                            _ -> "atom"
+                          end
+                          case ex_typed(c, v, scope, wanted, false, now) do
+                            error(stop) -> error(stop)
+                            ok({_, next}) -> ok(next)
+                          end
+                        end
+                    end
+                  end)
+                  case checked do
+                    error(stop) -> error(stop)
+                    ok(f2) ->
+                      kind = case Enum.find(pairs, fn {k, _} -> k == "type" end) do
+                        some({_, v}) -> atom_written(v)
+                        none -> "worker"
+                      end
+                      shutdown = case Enum.find(pairs, fn {k, _} -> k == "shutdown" end) do
+                        some({_, v}) -> atom_written(v)
+                        none -> if kind == "supervisor" do "infinity" else "" end
+                      end
+                      modules = if Enum.any?(pairs, fn {k, _} -> k == "modules" end) do "" else "[:\"Elixir." <> target <> "\"]" end
+                      note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), Enum.join([erased, shutdown, modules, target <> "." <> atom_written(named)], "\u{1E}"), -16))
+                      typed("Supervisor.child_spec", f2)
+                  end
+                end
+            end
+          end
+        end
     end
   end
 

@@ -4,8 +4,9 @@
 # kind 3, whose handle is the block). A registry is a block: 0 its entries
 # (a list of {key, process, value, serial}, oldest first), 8 set when a key
 # has one entry at most, 16 the values put with put_meta (a list of {name,
-# type, value}), 24 the last serial, 32 its partitions. An entry goes when
-# its process ends.
+# type, value}), 24 the last serial, 32 its partitions, 40 the servers
+# named in it with :via, 48 the locks Registry.lock holds. An entry goes
+# when its process ends.
 #: struct registry also Process Agent Task Server Supervisor Registry Port _receive _self _send _spawn
   struct registry[k, v] do
     at: integer
@@ -47,13 +48,14 @@
   end
 #: _new/2 needs Process._g/0 Process._take/2
   def _new(u: integer, n: integer): integer do
-    b = Process._take(Process._g(), 48)
+    b = Process._take(Process._g(), 56)
     e: list[integer] = []
     Sys.poke(b, Process.__word(e))
     Sys.poke(b + 8, u)
     Sys.poke(b + 16, Process.__word(e))
     Sys.poke(b + 32, n)
     Sys.poke(b + 40, Process.__word(e))
+    Sys.poke(b + 48, Process.__word(e))
     b
   end
 #: _set/2
@@ -242,6 +244,49 @@
   def keys(n: atom, p: pid[a]): list[k] do
     r: registry[k, integer] = Registry._named(n)
     Registry.keys(r, p)
+  end
+# lock(registry, key, fun): fun, run by the calling process while no other
+# runs under the same key, as Elixir's. The lock keys are apart from the
+# registry's own: a list of {key, process} at 48. A process waits by
+# sleeping a millisecond at a time; a lock whose process has ended is free.
+#: lock/3 needs Process._g/0 _acquire/3 _release/3
+  def lock(r: registry[k, v], key: l, f: fn[a]): a do
+    me = Sys.peek(Process._g())
+    Registry._acquire(r.at, key, me)
+    try do
+      f()
+    after
+      Registry._release(r.at, key, me)
+    end
+  end
+#: lock/3 form 2 needs _named/1 lock/3
+  def lock(n: atom, key: l, f: fn[a]): a do
+    r: registry[integer, integer] = Registry._named(n)
+    Registry.lock(r, key, f)
+  end
+#: _acquire/3 needs Enum.filter/2 Enum.find/2 Process.sleep/1 _living/1
+  def _acquire(b: integer, key: l, me: integer): integer do
+    held: list[tuple[l, integer]] = Process.__any(Sys.peek(b + 48))
+    case Enum.find(held, fn {k, _} -> k == key end) do
+      none ->
+        Sys.poke(b + 48, Process.__word([{key, me} | held]))
+        0
+      some({_, owner}) ->
+        if owner == me do raise("Registry.lock: this process already holds the lock") end
+        if Registry._living(owner) do
+          Process.sleep(1)
+          Registry._acquire(b, key, me)
+        else
+          Sys.poke(b + 48, Process.__word([{key, me} | Enum.filter(held, fn {k, _} -> k != key end)]))
+          0
+        end
+    end
+  end
+#: _release/3 needs Enum.filter/2
+  def _release(b: integer, key: l, me: integer): integer do
+    held: list[tuple[l, integer]] = Process.__any(Sys.peek(b + 48))
+    Sys.poke(b + 48, Process.__word(Enum.filter(held, fn {k, p} -> k != key or p != me end)))
+    0
   end
 #: count/1 needs Enum.filter/2 _all/1 _living/1
   def count(r: registry[k, v]): integer do
