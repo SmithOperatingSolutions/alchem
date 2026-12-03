@@ -1374,20 +1374,24 @@ defmodule AlchemTagged do
     if at < 0 or patterns == [] do {[], ""} else
       spans = Enum.map(patterns, fn p ->
         from = offset(text, starts, number(p, "Line"), number(p, "Column"))
-        {from, pattern_end(text, from, fields == -18)}
+        # pattern = name runs past its =, to the end of what follows.
+        if text(p, "Kind") == "as" do {from, as_end(text, starts, p)} else {from, pattern_end(text, from, fields == -18)} end
       end)
       {written_patterns, matches, sizes} = taken_apart(text, starts, patterns, spans, edits)
       subject = if length(written_patterns) == 1 do hd(written_patterns) else "{" <> Enum.join(written_patterns, ", ") <> "}" end
       result = "option[tuple[" <> Enum.join(Enum.map(pairs, fn {_, t} -> compiled_type(t, module, tables) end), ", ") <> "]]"
       inner = Enum.reduce(Enum.reverse(matches), "some(" <> names <> ")", fn {bin, spec, texts, parts}, body ->
-        "case Binary.parts(" <> bin <> ", " <> numbers(spec) <> ", " <> quoted_texts(texts) <> ", bits__sizes) do some([" <> Enum.join(parts, ", ") <> "]) -> " <> body <> " _ -> none end"
+        # pattern = name: the name's value matched by the pattern.
+        if spec == [-1] do "case " <> bin <> " do " <> hd(texts) <> " -> " <> body <> (if Enum.at(texts, 1, "") == "sure" do "" else " _ -> none" end) <> " end" else
+          "case Binary.parts(" <> bin <> ", " <> numbers(spec) <> ", " <> quoted_texts(texts) <> ", bits__sizes) do some([" <> Enum.join(parts, ", ") <> "]) -> " <> body <> " _ -> none end"
+        end
       end)
       # The compiler refuses an arm no value reaches.
       failing = if Enum.all?(patterns, fn p -> sure_bits?(p) end) do "" else "\n      _ -> none" end
       function = "\n  defp " <> helper <> "(bits__value: " <> compiled_type(typ, module, tables) <> ", bits__sizes: list[integer]): " <> result <> " do\n    case bits__value do\n      " <> subject <> " -> " <> inner <> failing <> "\n    end\n  end\n"
       given = "[" <> Enum.join(sizes, ", ") <> "]"
       placed = if fields == -17 do arm_bits(text, tokens, spans, at, tree, line, column, helper, names, given, edits) else
-        if fields == -19 do bind_bits(text, starts, exprs, tree, spans, line, column, helper, names, given) else clause_bits(text, starts, tokens, tree, spans, line, column, helper, names, given, edits, tag) end
+        if fields == -19 do bind_bits(text, starts, exprs, tree, spans, line, column, helper, names, given) else clause_bits(text, starts, tokens, tree, spans, line, column, helper, names, given, edits, tag, Enum.any?(patterns, fn p -> can_fail?(p) end)) end
       end
       # A clause's guard is a call (the compiler takes no case there): the
       # match and the guard written, of the names.
@@ -1497,6 +1501,7 @@ defmodule AlchemTagged do
       start_one: tuple[list[Edit], list[tuple[string, list[integer], list[string], list[string]]], list[string]] = {[], matches, sizes}
       {swaps, more, sized} = Enum.reduce(bits, start_one, fn node, {sofar, found, now} ->
         bs = offset(text, starts, number(node, "Line"), number(node, "Column"))
+        if text(node, "Kind") == "as" do as_taken(text, starts, node, bs, edits, sofar, found, now) else
         labels = Enum.map(AlchemJson.items_of(AlchemJson.get(node, "Labels")), fn l -> AlchemJson.text_of(l) end)
         children = AlchemJson.items_of(AlchemJson.get(node, "Children"))
         be = if labels == ["", "<>"] do
@@ -1518,18 +1523,46 @@ defmodule AlchemTagged do
           end
         end)
         {sofar ++ [%Edit{start: bs, stop: be, text: bin}], found ++ [{bin, spec, texts, parts}], sizes1}
+        end
       end)
       outside = Enum.filter(edits, fn e -> not Enum.any?(swaps, fn s -> e.start >= s.start and e.stop <= s.stop end) end)
       {done ++ [String.trim(edited(text, from, to, outside ++ swaps))], more, sized}
     end)
   end
+  def as_end(text: string, starts: map[integer, integer], node: AlchemJson.J): integer do
+    right = List.last(AlchemJson.items_of(AlchemJson.get(node, "Children")), AlchemJson.J.null)
+    rs = offset(text, starts, number(right, "Line"), number(right, "Column"))
+    if text(right, "Kind") == "name" do name_end(text, rs) else pattern_end(text, rs, true) end
+  end
+  # pattern = name (or name = pattern) at bs: the name in its place, and the
+  # pattern to match its value against.
+  def as_taken(text: string, starts: map[integer, integer], node: AlchemJson.J, bs: integer, edits: list[Edit], sofar: list[Edit], found: list[tuple[string, list[integer], list[string], list[string]]], now: list[string]): tuple[list[Edit], list[tuple[string, list[integer], list[string], list[string]]], list[string]] do
+    [left, right] = AlchemJson.items_of(AlchemJson.get(node, "Children"))
+    rs = offset(text, starts, number(right, "Line"), number(right, "Column"))
+    be = if text(right, "Kind") == "name" do name_end(text, rs) else pattern_end(text, rs, true) end
+    eq = trimmed_end(text, bs, AlchemLexer.index_of(text, bs, 61))
+    {name, from, to} = if text(right, "Kind") == "name" do {text(right, "Name"), bs, pattern_end(text, bs, true)} else {text(left, "Name"), rs, be} end
+    stop = if text(right, "Kind") == "name" do min(to, eq) else to end
+    if text(right, "Kind") != "name" and text(left, "Kind") != "name" do {sofar, found, now} else
+      pattern_side = if text(right, "Kind") == "name" do left else right end
+      {sofar ++ [%Edit{start: bs, stop: be, text: name}], found ++ [{name, [-1], [String.trim(edited(text, from, stop, edits)), if can_fail?(pattern_side) do "fail" else "sure" end], []}], now}
+    end
+  end
+  # Whether a pattern may not match: <<...>> may not, pattern = name as its
+  # pattern, a tuple as its parts.
+  def can_fail?(j: AlchemJson.J): boolean do
+    kind = text(j, "Kind")
+    if kind in ["name", "wildcard", ""] do false else
+      if kind == "as" or kind == "tuple" do Enum.any?(AlchemJson.items_of(AlchemJson.get(j, "Children")), fn k -> can_fail?(k) end) else true end
+    end
+  end
   # Whether a pattern with its <<...>> parts as names matches every value.
   def sure_bits?(j: AlchemJson.J): boolean do
     kind = text(j, "Kind")
-    kind in ["name", "wildcard", "bits", ""] or (kind == "tuple" and Enum.all?(AlchemJson.items_of(AlchemJson.get(j, "Children")), fn k -> sure_bits?(k) end))
+    kind in ["name", "wildcard", "bits", "as", ""] or (kind == "tuple" and Enum.all?(AlchemJson.items_of(AlchemJson.get(j, "Children")), fn k -> sure_bits?(k) end))
   end
   def bits_nodes(j: AlchemJson.J): list[AlchemJson.J] do
-    if text(j, "Kind") == "bits" do [j] else
+    if text(j, "Kind") == "bits" or text(j, "Kind") == "as" do [j] else
       Enum.flat_map(AlchemJson.items_of(AlchemJson.get(j, "Children")), fn k -> bits_nodes(k) end) ++
         (if AlchemJson.get(j, "Tail") != AlchemJson.J.null do bits_nodes(AlchemJson.get(j, "Tail")) else [] end)
     end
@@ -1644,7 +1677,7 @@ defmodule AlchemTagged do
   end
   # A function's clause: its parameters names, its guard the function's
   # test and its body within a case binding the names.
-  def clause_bits(text: string, starts: map[integer, integer], tokens: list[tuple[integer, AlchemLexer.Token]], tree: AlchemJson.J, spans: list[tuple[integer, integer]], line: integer, column: integer, helper: string, names: string, given: string, edits: list[Edit], tag: string): list[Edit] do
+  def clause_bits(text: string, starts: map[integer, integer], tokens: list[tuple[integer, AlchemLexer.Token]], tree: AlchemJson.J, spans: list[tuple[integer, integer]], line: integer, column: integer, helper: string, names: string, given: string, edits: list[Edit], tag: string, failing: boolean): list[Edit] do
     functions = AlchemJson.items_of(AlchemJson.get(tree, "Functions"))
     found = Enum.find(functions, fn f ->
       params = AlchemJson.items_of(AlchemJson.get(f, "Params"))
@@ -1663,8 +1696,9 @@ defmodule AlchemTagged do
               do_at = opened - 2
               guard = AlchemJson.get(f, "Guard")
               tested = helper <> "_when(" <> subject <> ", " <> given <> ")"
+              # A pattern that takes every value needs no test.
               guarding = if guard == AlchemJson.J.null do
-                [%Edit{start: trimmed_end(text, 0, do_at), stop: trimmed_end(text, 0, do_at), text: " when " <> tested}]
+                if not failing do [] else [%Edit{start: trimmed_end(text, 0, do_at), stop: trimmed_end(text, 0, do_at), text: " when " <> tested}] end
               else
                 gs = offset(text, starts, number(guard, "Line"), number(guard, "Column"))
                 [%Edit{start: gs, stop: trimmed_end(text, gs, do_at), text: tested}]
