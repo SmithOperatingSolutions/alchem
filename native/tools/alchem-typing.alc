@@ -3315,14 +3315,58 @@ defmodule AlchemTyping do
       ok(none) -> declared_call(c, e, scope, want, st, f)
     end
   end
+  # Elixir's Integer.parse and Float.parse where their result is matched as
+  # Elixir's, {n, rest} or :error (parsed_want): of that union, the compiler
+  # given the library's function of it (-4).
+  def parsed_want(e: AlchemJson.J, patterns: list[AlchemJson.J]): string do
+    n = tx(e, "Name")
+    elixir = Enum.any?(patterns, fn p -> elixir_parsed?(p) end)
+    if tx(e, "Kind") != "call" or not elixir do "" else
+      if n == "Integer.parse" do "Binary.integer_parsed" else
+        if n == "Float.parse" do "Binary.float_parsed" else "" end
+      end
+    end
+  end
+  # {n, rest} (a tuple whose first part is no atom: {:ok, n} is the
+  # result's) or :error.
+  def elixir_parsed?(p: AlchemJson.J): boolean do
+    if tx(p, "Kind") == "tuple" do
+      first = Enum.at(its(p, "Children"), 0, nojson())
+      length(its(p, "Children")) == 2 and not (tx(first, "Kind") == "literal" and tx(g(first, "Value"), "Kind") == "atom")
+    else
+      if tx(p, "Kind") != "literal" do false else tx(g(p, "Value"), "Kind") == "atom" and tx(g(p, "Value"), "Text") == "error" end
+    end
+  end
+  def statement_want(s: AlchemJson.J, kind: string, e: AlchemJson.J, expected: string): string do
+    if expected != "" do expected else
+      if kind == "bind" do parsed_want(e, [g(s, "Pattern")]) else
+        if kind == "case" do parsed_want(e, Enum.map(its(s, "Arms"), fn a -> g(a, "Pattern") end)) else "" end
+      end
+    end
+  end
+  def parsed_call(c: Ctx, e: AlchemJson.J, scope: map[string, string], want: string, f: Flow): result[tuple[string, Flow], tuple[string, string]] do
+    args = its(e, "Args")
+    floating = want == "Binary.float_parsed"
+    if length(args) < 1 or length(args) > (if floating do 1 else 2 end) do fail(e, tx(e, "Name") <> " takes a string" <> (if floating do "" else " and a base" end)) else
+      case each(c, args, scope, Enum.take(["string", "integer"], length(args)), f) do
+        error(s) -> error(s)
+        ok({_, next}) ->
+          made = if floating do "Kernel._float_parse" else (if length(args) == 2 do "Kernel._integer_parse" else "Kernel._integer_text" end) end
+          note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), made, -4))
+          typed(want, next)
+      end
+    end
+  end
   def declared_call(c: Ctx, e: AlchemJson.J, scope: map[string, string], want: string, st: boolean, f: Flow): result[tuple[string, Flow], tuple[string, string]] do
     n = tx(e, "Name")
+    if (n == "Integer.parse" and want == "Binary.integer_parsed") or (n == "Float.parse" and want == "Binary.float_parsed") do parsed_call(c, e, scope, want, f) else
     tuple = (n == "elem" or n == "put_elem") and not Map.has_key?(c.functions, n) and Map.get(scope, n, "") == ""
     if tuple or not Map.has_key?(c.declared, n) do plain_call(c, e, scope, want, st, f) else
       case dispatch(c, e, scope, f) do
         error(s) -> error(s)
         ok({chosen, next}) -> plain_call(c, chosen, scope, want, st, next)
       end
+    end
     end
   end
 
@@ -5240,8 +5284,10 @@ defmodule AlchemTyping do
             end
           end
           e = g(s, "Expr")
+          # Integer.parse matched as Elixir's result, {n, rest} or :error.
+          wanted = statement_want(s, kind, e, expected)
           # Only the expression a branch ends with adds to the hint.
-          case ex(c, e, scope, expected, kind == "call", %Flow{f | hint_for: if kind == "yield" do spot(e) <> ":" <> tx(e, "Name") else "" end}) do
+          case ex(c, e, scope, wanted, kind == "call", %Flow{f | hint_for: if kind == "yield" do spot(e) <> ":" <> tx(e, "Name") else "" end}) do
             error(stop) -> error(stop)
             ok({typ, entered}) ->
               next = %Flow{entered | hint_for: f.hint_for}
