@@ -2954,6 +2954,17 @@ defmodule AlchemTyping do
   # under the module's name.
   def served_targeted(c: Ctx, e: AlchemJson.J, scope: map[string, string], f: Flow, function: string, rest: list[tuple[AlchemJson.J, string]]): result[option[AlchemJson.J], tuple[string, string]] do
     first = hd(its(e, "Args"))
+    if via_tuple?(first) do
+      # A server named {:via, Registry, {Reg, key}}: of the module whose
+      # servers the program starts under that registry.
+      registry = via_registry(first)
+      case Map.get(c.names, "via:" <> registry) do
+        some([module]) ->
+          target = AlchemLower.ex("call", num(first, "Line"), num(first, "Column"), [{"Name", AlchemJson.J.text(served_function(c, module, "__via"))}, {"Args", AlchemJson.J.list([first])}])
+          served_made(c, e, module, function, [{target, callee_text(c, module, "__via") <> "({#0})"} | rest])
+        _ -> error(at(e, tx(e, "Name") <> ": no server is started with name: {:via, Registry, {" <> String.replace_prefix(registry, "Elixir.", "") <> ", key}} in this program"))
+      end
+    else
     case served_module(c, first, scope, tx(e, "Name"), f) do
       error(stop) -> error(stop)
       ok({module, named}) ->
@@ -2961,6 +2972,7 @@ defmodule AlchemTyping do
           {AlchemLower.ex("call", num(first, "Line"), num(first, "Column"), [{"Name", AlchemJson.J.text(served_function(c, module, "__named"))}]), callee_text(c, module, "__named") <> "()"}
         else {first, "#0"} end
         served_made(c, e, module, function, [{target, text} | rest])
+    end
     end
   end
   def served_made(c: Ctx, e: AlchemJson.J, module: string, function: string, args: list[tuple[AlchemJson.J, string]]): result[option[AlchemJson.J], tuple[string, string]] do
@@ -3036,23 +3048,68 @@ defmodule AlchemTyping do
         error(stop) -> error(stop)
         ok({_, false}) -> error(at(e, n <> " takes the module that uses GenServer, written Counter or __MODULE__"))
         ok({module, true}) ->
-          start: result[tuple[AlchemJson.J, string], tuple[string, string]] = ok({AlchemLower.ex("name", line, column, [{"Name", AlchemJson.J.text("none")}]), "none"})
-          registered = if length(args) < 3 do start else
-            options = Enum.at(args, 2, nojson())
-            if tx(options, "Kind") != "list" do error(at(e, "the options of " <> n <> " are written name: value")) else
-              Enum.reduce(its(options, "Args"), start, fn option, sofar ->
-                case sofar do
-                  error(stop) -> error(stop)
-                  ok(given) -> start_option(c, e, scope, f, module, option, given)
-                end
-              end)
-            end
-          end
-          case registered do
-            error(stop) -> error(stop)
-            ok({name, text}) -> served_made(c, e, module, "__start", [{Enum.at(args, 1, nojson()), "#1"}, {name, text}, {AlchemLower.truth_at(link, line, column), if link do "true" else "false" end}])
+          via = if length(args) < 3 do none else via_option(Enum.at(args, 2, nojson())) end
+          case via do
+            some(given) -> via_start(c, e, scope, f, module, Enum.at(args, 1, nojson()), given, link)
+            none -> named_start(c, e, scope, f, module, args, link)
           end
       end
+    end
+  end
+  # name: {:via, Registry, {Reg, key}} among the options: the via tuple.
+  def via_option(options: AlchemJson.J): option[AlchemJson.J] do
+    found = Enum.flat_map(its(options, "Args"), fn option ->
+      case its(option, "Args") do
+        [key, value] -> if tx(key, "Kind") == "literal" and atom_written(key) == "name" and via_tuple?(value) do [value] else [] end
+        _ -> []
+      end
+    end)
+    case found do
+      [value | _] -> some(value)
+      [] -> none
+    end
+  end
+  # {:via, Registry, {Reg, key}}, as Elixir names a process in a registry.
+  def via_tuple?(e: AlchemJson.J): boolean do
+    parts = its(e, "Args")
+    tx(e, "Kind") == "tuple" and length(parts) == 3 and atom_written(hd(parts)) == "via" and tx(Enum.at(parts, 1, nojson()), "Name") == "Registry" and
+      tx(Enum.at(parts, 2, nojson()), "Kind") == "tuple" and length(its(Enum.at(parts, 2, nojson()), "Args")) == 2 and atom_written(hd(its(Enum.at(parts, 2, nojson()), "Args"))) != ""
+  end
+  def via_registry(e: AlchemJson.J): string do atom_written(hd(its(Enum.at(its(e, "Args"), 2, nojson()), "Args"))) end
+  # A server started under a via name: the module's __start_via, and what
+  # the registry then holds, the module's servers by keys of the key's type.
+  def via_start(c: Ctx, e: AlchemJson.J, scope: map[string, string], f: Flow, module: string, arg: AlchemJson.J, via: AlchemJson.J, link: boolean): result[option[AlchemJson.J], tuple[string, string]] do
+    key = Enum.at(its(Enum.at(its(via, "Args"), 2, nojson()), "Args"), 1, nojson())
+    case one(c, key, scope, "", f) do
+      error(stop) -> error(stop)
+      ok({typ, _}) ->
+        registry = via_registry(via)
+        note(c, Note.named("via:" <> registry, [module]))
+        note(c, Note.named("registry:" <> registry, [typ, "atom"]))
+        line = num(e, "Line")
+        column = num(e, "Column")
+        served_made(c, e, module, "__start_via", [{arg, "#1"}, {via, "{@" <> Integer.to_string(num(via, "Line")) <> ":" <> Integer.to_string(num(via, "Column")) <> "}"}, {AlchemLower.truth_at(link, line, column), if link do "true" else "false" end}])
+    end
+  end
+  def named_start(c: Ctx, e: AlchemJson.J, scope: map[string, string], f: Flow, module: string, args: list[AlchemJson.J], link: boolean): result[option[AlchemJson.J], tuple[string, string]] do
+    n = tx(e, "Name")
+    line = num(e, "Line")
+    column = num(e, "Column")
+    start: result[tuple[AlchemJson.J, string], tuple[string, string]] = ok({AlchemLower.ex("name", line, column, [{"Name", AlchemJson.J.text("none")}]), "none"})
+    registered = if length(args) < 3 do start else
+      options = Enum.at(args, 2, nojson())
+      if tx(options, "Kind") != "list" do error(at(e, "the options of " <> n <> " are written name: value")) else
+        Enum.reduce(its(options, "Args"), start, fn option, sofar ->
+          case sofar do
+            error(stop) -> error(stop)
+            ok(given) -> start_option(c, e, scope, f, module, option, given)
+          end
+        end)
+      end
+    end
+    case registered do
+      error(stop) -> error(stop)
+      ok({name, text}) -> served_made(c, e, module, "__start", [{Enum.at(args, 1, nojson()), "#1"}, {name, text}, {AlchemLower.truth_at(link, line, column), if link do "true" else "false" end}])
     end
   end
   def start_option(c: Ctx, e: AlchemJson.J, scope: map[string, string], f: Flow, module: string, option: AlchemJson.J, given: tuple[AlchemJson.J, string]): result[tuple[AlchemJson.J, string], tuple[string, string]] do
