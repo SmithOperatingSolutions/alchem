@@ -8,6 +8,7 @@ for it.
 PROGRAMS: (what it reaches, its files, status, standard output, standard
 error). The entry is app.alc. REFUSED: programs the compiler refuses, as
 the pinned command does."""
+from elixir_forms import charlists
 import importlib.util
 from pathlib import Path
 import subprocess
@@ -253,7 +254,7 @@ def verify(compiler):
             program.chmod(0o700)
             run = subprocess.run([str(program)], capture_output=True, stdin=subprocess.DEVNULL, cwd=place, env={'PATH': ''}, timeout=120)
             seen = (run.returncode, run.stdout, run.stderr.replace(str(place).encode() + b'/', b''))
-            assert seen == (status, stdout, stderr), (what, seen, (status, stdout, stderr))
+            assert seen == (status, charlists(stdout), charlists(stderr)), (what, seen, (status, stdout, stderr))
         for what, text in REFUSED:
             built = subprocess.run([str(compiler)], input=text.encode(), capture_output=True, env={'PATH': ''}, timeout=300)
             assert (built.returncode, built.stdout) == (65, b''), (what, built.returncode)

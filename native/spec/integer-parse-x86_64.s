@@ -1410,7 +1410,49 @@ ins_tree_keyable:
  xor eax,eax
  ret
 # A list of {atom, value} tuples is written as a keyword list.
+# A list of integers that are all printable (32 to 126, 7 to 13 and 27) is
+# written as Elixir writes it, as a charlist: ~c"...". A list holds its
+# count, then 16 bytes an item, the value first.
 ins_list:
+ movzx eax,byte ptr [rdx+2]
+ cmp eax,35
+ jne 1f
+ mov rax,[rdx+8]
+ movzx eax,byte ptr [rax+2]
+1:
+ test eax,eax
+ jnz ins_list_plain
+ mov rcx,[rdi]
+ test rcx,rcx
+ jz ins_list_plain
+ lea r8,[rdi+8]
+2:
+ mov rax,[r8]
+ cmp rax,32
+ jb 3f
+ cmp rax,126
+ ja ins_list_plain
+ jmp 4f
+3:
+ cmp rax,27
+ je 4f
+ cmp rax,7
+ jb ins_list_plain
+ cmp rax,13
+ ja ins_list_plain
+4:
+ add r8,16
+ dec rcx
+ jnz 2b
+# The items are spent from inspect's limit as a list's are; where there are
+# not enough left the list is written as one, to its ellipsis.
+ mov rax,[r14-488]
+ cmp rax,[rdi]
+ jl ins_list_plain
+ sub rax,[rdi]
+ mov [r14-488],rax
+ jmp ins_charlist
+ins_list_plain:
  push rdi
  push rdx
  mov al,91
@@ -1431,6 +1473,64 @@ ins_list:
  call ins_items
 8:
  mov al,93
+ jmp ins_char
+# ~c"..." with Elixir's escapes: \a to \r, \e, \", \\ and \# before {.
+ins_charlist:
+ lea rax,[rdi+8]
+ push rax
+ mov rax,[rdi]
+ push rax
+ mov al,126
+ call ins_char
+ mov al,99
+ call ins_char
+ mov al,34
+ call ins_char
+1:
+ mov rdx,[rsp+8]
+ mov rax,[rdx]
+ add qword ptr [rsp+8],16
+ cmp eax,7
+ jb 2f
+ cmp eax,13
+ ja 2f
+ push rax
+ mov al,92
+ call ins_char
+ pop rax
+ lea rdx,[rip+ins_escapes]
+ mov al,[rdx+rax-7]
+ jmp 4f
+2:
+ cmp eax,27
+ jne 2f
+ mov al,92
+ call ins_char
+ mov al,101
+ jmp 4f
+2:
+ cmp eax,34
+ je 3f
+ cmp eax,92
+ je 3f
+ cmp eax,35
+ jne 4f
+ cmp qword ptr [rsp],1
+ je 4f
+ mov rdx,[rsp+8]
+ cmp qword ptr [rdx],123
+ jne 4f
+3:
+ push rax
+ mov al,92
+ call ins_char
+ pop rax
+4:
+ call ins_char
+ dec qword ptr [rsp]
+ jnz 1b
+ add rsp,16
+ mov al,34
  jmp ins_char
 ins_items:
  cmp byte ptr [rsi+2],14
@@ -1911,6 +2011,7 @@ ins_some: .ascii "some("
 ins_ok: .ascii "ok("
 ins_error: .ascii "error("
 ins_comma: .ascii ", "
+ins_escapes: .ascii "abtnvfr"
 ins_arrow: .ascii " => "
 ins_elixir_dot: .ascii "Elixir."
 ins_atom_bare:

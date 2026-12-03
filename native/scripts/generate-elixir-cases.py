@@ -5,8 +5,8 @@ normal builds; needs Elixir (mise install elixir, or erlef/setup-beam).
 
     generate-elixir-cases.py [--check] [ELIXIR]
 
-Each example is a script of its lines, a shown value printed with inspect
-(charlists: :as_lists), run by elixir in an empty directory of its own. It
+Each example is a script of its lines, a shown value printed with inspect,
+run by elixir in an empty directory of its own. It
 is run twice: an example whose answer is not the same both times (a clock,
 an order Elixir does not keep) is recorded as one Elixir does not run, so
 nothing compared depends on the moment. With --check nothing is written:

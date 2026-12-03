@@ -1535,7 +1535,7 @@ RUNS=[('defmodule Example do\n'
   '  end\n'
   'end\n',
   0,
-  b'[101, 102]\n[2, 3]\n[101, 102]\n',
+  b'~c"ef"\n[2, 3]\n~c"ef"\n',
   b''),
  ('defmodule Example do\n'
   '  def greet("", greeting: string \\\\ "hello"): string do greeting end\n'
@@ -1926,7 +1926,7 @@ RUNS=[('defmodule Example do\n'
   '  def main() do IO.puts(inspect([f(), f(5), f(5, 6)])) end\n'
   'end\n',
   0,
-  b'[12, 52, 56]\n',
+  b'~c"\\f48"\n',
   b''),
  ('defmodule Example do\n'
   '  def even?(0): boolean do true end\n'
@@ -2583,7 +2583,7 @@ PROJECTS=[
           '    IO.puts(inspect(Shapes.len(["a", "b"]) + Shapes.len([1])))',
           '    IO.puts(inspect(3 |> Shapes.area() |> Shapes.area(2) |> Shapes.perimeter()))',
           '    IO.puts(Shapes.kind(-1))','  end']),
-     2,b'[9, 10, 7]\n[9, 11, 9]\nnonesome\n[1, 4]\n6\n["none", "some"]\n3\n26\n',
+     2,b'~c"\\t\\n\\a"\n~c"\\t\\v\\t"\nnonesome\n[1, 4]\n6\n["none", "some"]\n3\n26\n',
      '{base}/shapes.alc:7:38: negative size\n  at Shapes.kind ({base}/shapes.alc:7)\n  at App.main ({base}/app.alc:13)\n'),
     (app(['  def main() do','    IO.puts(inspect(Shapes.show(4)))','    IO.puts(inspect(Shapes.perimeter(1,','       2)))','  end']),0,b'4\n11\n',''),
 ]
