@@ -121,13 +121,13 @@ defmodule AlchemTagged do
     files = Enum.map(given, fn {path, text} -> {path, if String.contains?(text, "def") do bracketed(text) else text end} end)
     declaring = Enum.any?(files, fn {_, text} -> String.contains?(text, "@type") or String.contains?(text, "@opaque") or served?(text) or String.contains?(text, "defstruct") or String.contains?(text, "defexception") end)
     spelled = Enum.filter(files, fn {_, text} -> elixir_spelled?(text) end) != []
-    bare = Enum.any?(files, fn {_, text} -> bare_written?(text) end)
+    bare = Enum.any?(made, fn {_, _, _, _, fields} -> fields == -26 end)
     if made == [] and not declaring and not spelled and not bare do files else
       # A program that sends messages: where a message is made a variant,
       # and what receives them (receive_edits).
       messaging = Enum.any?(made, fn {_, _, _, _, fields} -> fields == -14 end)
       parsed = Enum.map(files, fn {path, text} ->
-        if declaring or elixir_spelled?(text) or messaging or bare_written?(text) do
+        if declaring or elixir_spelled?(text) or messaging or bare do
           case AlchemParse.parse_expressions(text) do
             ok({tree, spans, exprs}) -> {path, text, some(tree), spans, exprs}
             error(_) -> {path, text, none, [], []}
@@ -317,24 +317,26 @@ defmodule AlchemTagged do
       end
     end
   end
-  # Whether a text may hold a call written without brackets (bare_edits):
-  # a name and, after spaces, what may start an argument.
-  def bare_written?(text: string): boolean do
-    Regex.match?(~r/[a-z_][A-Za-z0-9_.?!]* +["':%\[{A-Za-z0-9~]/, text)
-  end
   # A call written without brackets (AlchemParse.bare_call?): the space
   # after its name a (, and a ) after its last argument, so the arguments
   # keep their columns.
   def bare_edits(text: string, starts: map[integer, integer], tree: AlchemJson.J, exprs: list[tuple[integer, integer, string, integer, integer, integer, integer]]): list[Edit] do
+    # The extents of the expressions by where each starts and its kind,
+    # looked up once each.
+    extents = Map.new(Enum.map(exprs, fn {l, c, k, l1, c1, l2, c2} -> {{l, c, k}, {l1, c1, l2, c2}} end))
     Enum.flat_map(Enum.uniq_by(bare_calls(tree), fn n -> {number(n, "Line"), number(n, "Column")} end), fn n ->
       at = offset(text, starts, number(n, "Line"), number(n, "Column"))
       # IO.puts x is a statement of its own, its value the expression.
       output = text(n, "Kind") == "output"
       space = at + (if output do 7 else byte_size(text(n, "Name")) end)
       last = if output do AlchemJson.get(n, "Expr") else n end
-      stop = case Enum.find(exprs, fn {l, c, k, _, _, _, _} -> l == number(last, "Line") and c == number(last, "Column") and k == text(last, "Kind") end) do
-        some({_, _, _, l1, c1, l2, c2}) -> if l2 == 0 do byte_size(text) else trimmed_end(text, offset(text, starts, l1, c1), offset(text, starts, l2, c2)) end
-        none -> -1
+      # Only a name and a space before what it calls need brackets.
+      bare = at >= 0 and AlchemLexer.byte(text, space) == 32
+      stop = if not bare do -1 else
+        case Map.get(extents, {number(last, "Line"), number(last, "Column"), text(last, "Kind")}) do
+          some({l1, c1, l2, c2}) -> if l2 == 0 do byte_size(text) else trimmed_end(text, offset(text, starts, l1, c1), offset(text, starts, l2, c2)) end
+          none -> -1
+        end
       end
       # Its options, name: value at its end, as the list the compiler reads.
       raising_module = text(n, "Name") == "raise" and Enum.any?(AlchemJson.items_of(AlchemJson.get(n, "Args")), fn a -> text(a, "Kind") == "name" end)
@@ -1347,7 +1349,7 @@ defmodule AlchemTagged do
   # A bundle (tools/alchem-bundle.alc: "#alchem-bundle N", a line
   # "# length path" for each file, then the files) with its files rewritten.
   def bundle_rewritten(bundle: string, made: list[tuple[string, integer, integer, string, integer]]): string do
-    if made == [] and not String.contains?(bundle, "@type") and not String.contains?(bundle, "@opaque") and not elixir_spelled?(bundle) and not served?(bundle) and bracketed(bundle) == bundle and not bare_written?(bundle) do bundle else
+    if made == [] and not String.contains?(bundle, "@type") and not String.contains?(bundle, "@opaque") and not elixir_spelled?(bundle) and not served?(bundle) and bracketed(bundle) == bundle do bundle else
       [first | _] = String.split(bundle, "\n", [parts: 2])
       count = case Integer.parse(String.replace_prefix(first, "#alchem-bundle ", "")) do
         ok(n) -> n

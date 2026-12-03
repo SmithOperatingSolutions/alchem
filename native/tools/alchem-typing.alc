@@ -1366,6 +1366,10 @@ defmodule AlchemTyping do
 
   # Typing an expression: the checks every kind ends with.
   def ex(c: Ctx, e: AlchemJson.J, scope: map[string, string], want: string, st: boolean, f: Flow): result[tuple[string, Flow], tuple[string, string]] do
+    # A call written without brackets: the compiler is given them (-26).
+    if tx(e, "Op") == "bare" and tx(e, "Kind") == "call" do note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), "", -26)) end
+    # x y, x a binding: not a call, two expressions side by side.
+    if tx(e, "Op") == "bare" and tx(e, "Kind") == "call" and Map.get(scope, tx(e, "Name"), "") != "" and its(e, "Args") != [] do fail(hd(its(e, "Args")), "expected binding or function call") else
     if want == "Supervisor.child_spec" and child_map?(e) do map_child(c, e, scope, f) else
     case child_form(c, e, scope, want) do
       some({module, call}) -> child_called(c, e, module, call, scope, f)
@@ -1380,6 +1384,7 @@ defmodule AlchemTyping do
         end) do
           ex_typed(c, e, scope, "list[Supervisor.child_spec]", st, f)
         else ex_typed(c, e, scope, want, st, f) end
+    end
     end
     end
   end
@@ -2869,12 +2874,13 @@ defmodule AlchemTyping do
   # (an integer, a float, an atom or a boolean): given to the compiler as
   # to_string of it (-2).
   def printed(c: Ctx, s: AlchemJson.J, typ: string, scope: map[string, string], next: Flow): result[tuple[boolean, map[string, string], Flow], tuple[string, string]] do
+    if tx(s, "Name") == "bare" do note(c, Note.tagged(current_source(c), num(s, "Line"), num(s, "Column"), "", -26)) end
     if typ == "string" do ok({false, scope, next}) else
       if typ in ["integer", "float", "atom", "boolean"] do
         e = g(s, "Expr")
         note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), "to_string\u{1E}" <> tx(e, "Kind"), -2))
         ok({false, scope, next})
-      else error(at(s, "IO.puts requires a string, or a value to_string writes; found " <> typ)) end
+      else error(at(s, "IO.puts requires a string")) end
     end
   end
   # A struct by its name, or one Elixir's defstruct declares in the module
