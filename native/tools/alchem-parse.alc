@@ -3294,6 +3294,23 @@ end
       "atom" -> tagged_alternative(adv(p), decl, attribute, name, done, alternative, alternative.text, no_fields)
       # nil is the atom :nil, as Elixir writes it in a type.
       "identifier" when alternative.text == "nil" -> tagged_alternative(adv(p), decl, attribute, name, done, alternative, "nil", no_fields)
+      # A tuple of no tag, {integer, String.t()}, is a type of the union, as
+      # Elixir's Integer.parse gives {integer, binary} | :error: a variant
+      # holding the tuple.
+      "{" when peek(adv(p)).kind != "atom" ->
+        first = peek(adv(p))
+        with ok({head, p0}) <- type_name(adv(p)),
+             ok({fields, p1}) <- tuple_fields(p0, [set(parameter(first.line, first.column), [{"Name", s("e1")}, {"Type", s(head)}])]),
+             ok({_, p2}) <- expect(p1, "}", "") do
+          typ = "tuple[" <> Enum.join(Enum.map(fields, fn f -> text(f, "Type") end), ",") <> "]"
+          if Enum.any?(done, fn v -> text(v, "Tag") == "" and plain_type(v) == typ end) do error(problem(alternative.line, alternative.column, "@" <> attribute <> " " <> name <> " lists " <> typ <> " twice")) else
+            field = set(parameter(alternative.line, alternative.column), [{"Name", s("e1")}, {"Type", s(typ)}])
+            plain = set(variant(plain_name(typ), alternative.line, alternative.column), [{"Tag", s("")}, {"Fields", made([field])}])
+            alternatives_from(p2, decl, attribute, name, done ++ [plain])
+          end
+        else
+          error(why) -> error(why)
+        end
       "{" ->
         tag = peek(adv(p))
         if tag.kind != "atom" do error(problem(tag.line, tag.column, "a tuple in a @" <> attribute <> " union starts with an atom: {:tag, type, ...}")) else
