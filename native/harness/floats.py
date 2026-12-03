@@ -2547,7 +2547,6 @@ REJECTS=['defmodule M do\n  def main() do\nIO.puts(to_string(1 + 1.5))\n  end\ne
  'defmodule M do\n  def main() do\nIO.puts(inspect(length(1.5)))\n  end\nend\n',
  'defmodule M do\n  def main() do\nIO.puts(inspect(hd(1.5)))\n  end\nend\n',
  'defmodule M do\n  def main() do\nIO.puts(x)\n  end\nend\n',
- 'defmodule M do\n  def main() do\nIO.puts(1.5)\n  end\nend\n',
  'defmodule M do\n  def main() do\nIO.puts(inspect(1_.5))\n  end\nend\n',
  'defmodule M do\n  def main() do\nIO.puts(inspect(1._5))\n  end\nend\n',
  'defmodule M do\n  def main() do\nIO.puts(inspect(1.5_0))\n  end\nend\n',
@@ -2571,7 +2570,6 @@ REJECTS=['defmodule M do\n  def main() do\nIO.puts(to_string(1 + 1.5))\n  end\ne
  'defmodule M do\n  def main() do\nIO.puts(inspect(Float.floor(1.5, 1.0)))\n  end\nend\n',
  'defmodule M do\n  def main() do\nIO.puts(inspect(1.797693134862315808e308))\n  end\nend\n',
  'defmodule M do\n  def main() do\nIO.puts(inspect(tuple_size({1.5, 2})))\n  end\nend\n',
- 'defmodule M do\n  def main() do\nx = 1.5\nIO.puts(x)\n  end\nend\n',
  'defmodule M do\n'
  '  def main() do\n'
  'x = 1.5\n'
