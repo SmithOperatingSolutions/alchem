@@ -165,21 +165,26 @@
 # The function over each element in a task of its own, at most n at a time,
 # the results in the order of the elements. A task that fails is named
 # where the stream was made.
-#: async_stream/3 needs Enum.each/2 Process._halt/1 Process._reason/1 _yield/2 async/1
-  def async_stream(s: stream[a], f: fn[a, b], n: integer): stream[b] do
+# Elixir's async_stream: each element given to f in a task of its own, at
+# most n at a time, and what each task gives in the order of the elements,
+# as {:ok, value}. A task that fails ends the stream when it is linked
+# (its caller would end), and is {:exit, reason} when it is not; one that
+# takes longer than ms milliseconds (-1 for none) ends the stream.
+# w is where the program called async_stream, which a failure is said at.
+#: _stream/6 needs Enum.each/2 Process._halt/1 Process._reason/1 _exit/1 _yield/2
+  def _stream(s: stream[a], start: fn[a, task[b]], n: integer, ms: integer, linked: boolean, w: integer): stream[Task.Yield_result__tagged[b]] do
     if n < 1 do raise("async_stream needs a concurrency of at least 1") end
-    w = Stream.__where()
-    Stream.__make(fn c -> spread(c, Stream.__start(s, c), f, {n, w}, {some([]), some(false), some(false)}) end)
+    Stream.__make(fn c -> spread(c, Stream.__start(s, c), start, {n, w, ms, linked}, {some([]), some(false), some(false)}) end)
   end
-  defp spread(c: option[fn[integer]], it: fn[option[a]], f: fn[a, b], nw: tuple[integer, integer], cells: tuple[option[list[task[b]]], option[boolean], option[boolean]]): fn[option[b]] do
-    fn -> spread_step(c, it, f, nw, cells) end
+  defp spread(c: option[fn[integer]], it: fn[option[a]], start: fn[a, task[b]], nw: tuple[integer, integer, integer, boolean], cells: tuple[option[list[task[b]]], option[boolean], option[boolean]]): fn[option[Task.Yield_result__tagged[b]]] do
+    fn -> spread_step(c, it, start, nw, cells) end
   end
-  defp spread_step(c: option[fn[integer]], it: fn[option[a]], f: fn[a, b], nw: tuple[integer, integer], cells: tuple[option[list[task[b]]], option[boolean], option[boolean]]): option[b] do
+  defp spread_step(c: option[fn[integer]], it: fn[option[a]], start: fn[a, task[b]], nw: tuple[integer, integer, integer, boolean], cells: tuple[option[list[task[b]]], option[boolean], option[boolean]]): option[Task.Yield_result__tagged[b]] do
     o = if Stream.__get(elem(cells, 2)) do 0 else spread_open(c, cells, Stream.__get(c)) end
-    running = spread_fill(it, f, elem(nw, 0), cells, Stream.__get(elem(cells, 0)))
+    running = spread_fill(it, start, elem(nw, 0), cells, Stream.__get(elem(cells, 0)))
     case running do
       [] -> Stream.__then(Stream.__put(elem(cells, 0), running), none)
-      [first | rest] -> spread_take(first, rest, elem(nw, 1), cells)
+      [first | rest] -> spread_take(first, rest, nw, cells)
     end
   end
   defp spread_open(c: option[fn[integer]], cells: tuple[option[list[task[b]]], option[boolean], option[boolean]], old: fn[integer]): integer do
@@ -192,23 +197,45 @@
     Enum.each(Stream.__get(elem(cells, 0)), fn t -> Process._halt(t.at) end)
     0
   end
-  defp spread_fill(it: fn[option[a]], f: fn[a, b], n: integer, cells: tuple[option[list[task[b]]], option[boolean], option[boolean]], running: list[task[b]]): list[task[b]] do
+  defp spread_fill(it: fn[option[a]], start: fn[a, task[b]], n: integer, cells: tuple[option[list[task[b]]], option[boolean], option[boolean]], running: list[task[b]]): list[task[b]] do
     if length(running) >= n or Stream.__get(elem(cells, 1)) do running else
       case it() do
-        some(x) -> spread_fill(it, f, n, cells, running ++ [Task.async(fn -> f(x) end)])
+        some(x) -> spread_fill(it, start, n, cells, running ++ [start(x)])
         none -> Stream.__then(Stream.__put(elem(cells, 1), true), running)
       end
     end
   end
-  defp spread_take(first: task[b], rest: list[task[b]], w: integer, cells: tuple[option[list[task[b]]], option[boolean], option[boolean]]): option[b] do
-    k = Task._yield(first.at, -1)
-    if k == 2 do Stream.__fail(w, "task failed: " <> Process._reason(first.at)) end
+  defp spread_take(first: task[b], rest: list[task[b]], nw: tuple[integer, integer, integer, boolean], cells: tuple[option[list[task[b]]], option[boolean], option[boolean]]): option[Task.Yield_result__tagged[b]] do
+    k = Task._yield(first.at, elem(nw, 2))
+    if k == 0 do Stream.__fail(elem(nw, 1), "async_stream: a task timed out") end
+    if k == 2 and elem(nw, 3) do Stream.__fail(elem(nw, 1), "task failed: " <> Process._reason(first.at)) end
     v = Stream.__put(elem(cells, 0), rest)
-    some(Process.__any(Sys.peek(first.at + 304)))
+    if k == 2 do some(Task.Yield_result__tagged.exit__1(Task._exit(Process._reason(first.at)))) else
+      some(Task.Yield_result__tagged.ok__1(Process.__any(Sys.peek(first.at + 304))))
+    end
   end
-#: async_stream/2 needs async_stream/3
-  def async_stream(s: stream[a], f: fn[a, b]): stream[b] do
-    Task.async_stream(s, f, 16)
+# The concurrency and the timeout Elixir's options give: max_concurrency:
+# (16 by default) and timeout: (5000 milliseconds, or :infinity).
+#: _stream_options/1 needs Atom.to_string/1 Enum.each/2 Supervisor._sup_number/3
+  def _stream_options(o: list[tuple[atom, Supervisor.Option__tagged]]): tuple[integer, integer] do
+    Enum.each(o, fn {k, _} -> if not (k in [:max_concurrency, :timeout, :ordered]) do raise("unknown option :" <> Atom.to_string(k) <> "; async_stream takes max_concurrency: and timeout:") end end)
+    {Supervisor._sup_number(o, :max_concurrency, 16), Supervisor._sup_number(o, :timeout, 5000)}
+  end
+#: async_stream/3 needs _stream/6 async/1
+  def async_stream(s: stream[a], f: fn[a, b], n: integer): stream[Task.Yield_result__tagged[b]] do
+    w = Stream.__where()
+    Task._stream(s, fn x -> Task.async(fn -> f(x) end) end, n, -1, true, w)
+  end
+#: async_stream/3 form 2 needs _stream/6 _stream_options/1 async/1
+  def async_stream(s: stream[a], f: fn[a, b], o: list[tuple[atom, Supervisor.Option__tagged]]): stream[Task.Yield_result__tagged[b]] do
+    w = Stream.__where()
+    {n, ms} = Task._stream_options(o)
+    Task._stream(s, fn x -> Task.async(fn -> f(x) end) end, n, ms, true, w)
+  end
+#: async_stream/2 needs _stream/6 async/1
+  def async_stream(s: stream[a], f: fn[a, b]): stream[Task.Yield_result__tagged[b]] do
+    w = Stream.__where()
+    Task._stream(s, fn x -> Task.async(fn -> f(x) end) end, 16, 5000, true, w)
   end
 # The child spec of {Task, fun} in a supervisor's children, as Elixir's:
 # a temporary child that runs the function, linked to the supervisor.

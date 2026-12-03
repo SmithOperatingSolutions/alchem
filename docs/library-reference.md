@@ -11270,16 +11270,17 @@ alx> Task.await(task)
 ### Task.async_stream
 
 ```
-Task.async_stream(enum[a], fn[a,b]) -> stream[b]
-Task.async_stream(enum[a], fn[a,b], integer) -> stream[b]
+Task.async_stream(enum[a], fn[a,b]) -> stream[Task.yield_result[b]]
+Task.async_stream(enum[a], fn[a,b], list[tuple[atom,Supervisor.option]]) -> stream[Task.yield_result[b]]
+Task.async_stream(enum[a], fn[a,b], integer) -> stream[Task.yield_result[b]]
 ```
 
-Runs the function over each element concurrently, at most one task per processor (or the given number) at a time, yielding results in input order.
+Runs the function over each element, each in a task of its own and at most max_concurrency: of them at a time (16 by default), and gives {:ok, result} for each in the order of the elements, as Elixir's does. A task that fails ends the caller, to which its tasks are linked; one that takes longer than timeout: (5000 milliseconds by default) ends the stream. An integer in place of the options is the concurrency, with no timeout.
 
 ```elixir
-alx> Task.async_stream([1, 2, 3], fn n -> n * n end) |> Enum.to_list()
+alx> Task.async_stream([1, 2, 3], fn n -> n * n end) |> Enum.map(fn {:ok, v} -> v end)
 [1, 4, 9]
-alx> Task.async_stream(1..4, fn n -> n + 1 end, 2) |> Enum.sum()
+alx> Task.async_stream(1..4, fn n -> n + 1 end, max_concurrency: 2) |> Enum.map(fn {:ok, v} -> v end) |> Enum.sum()
 14
 ```
 
@@ -11455,6 +11456,40 @@ Like Task.Supervisor.async, but not linked to the caller: a task that fails is s
 alx> {:ok, tasks} = Task.Supervisor.start_link()
 alx> Task.yield(Task.Supervisor.async_nolink(tasks, fn -> 1 end), 1000)
 {:ok, 1}
+```
+
+### Task.Supervisor.async_stream
+
+```
+Task.Supervisor.async_stream(Supervisor.supervisor, enum[a], fn[a,b]) -> stream[Task.yield_result[b]]
+Task.Supervisor.async_stream(atom, enum[a], fn[a,b]) -> stream[Task.yield_result[b]]
+Task.Supervisor.async_stream(Supervisor.supervisor, enum[a], fn[a,b], list[tuple[atom,Supervisor.option]]) -> stream[Task.yield_result[b]]
+Task.Supervisor.async_stream(atom, enum[a], fn[a,b], list[tuple[atom,Supervisor.option]]) -> stream[Task.yield_result[b]]
+```
+
+Task.async_stream with each task under the supervisor, given by its value or its name: {:ok, result} for each element, in order.
+
+```elixir
+alx> {:ok, sup} = Task.Supervisor.start_link()
+alx> Task.Supervisor.async_stream(sup, [1, 2], fn n -> n * 10 end) |> Enum.map(fn {:ok, v} -> v end)
+[10, 20]
+```
+
+### Task.Supervisor.async_stream_nolink
+
+```
+Task.Supervisor.async_stream_nolink(Supervisor.supervisor, enum[a], fn[a,b]) -> stream[Task.yield_result[b]]
+Task.Supervisor.async_stream_nolink(atom, enum[a], fn[a,b]) -> stream[Task.yield_result[b]]
+Task.Supervisor.async_stream_nolink(Supervisor.supervisor, enum[a], fn[a,b], list[tuple[atom,Supervisor.option]]) -> stream[Task.yield_result[b]]
+Task.Supervisor.async_stream_nolink(atom, enum[a], fn[a,b], list[tuple[atom,Supervisor.option]]) -> stream[Task.yield_result[b]]
+```
+
+Like Task.Supervisor.async_stream, with tasks not linked to the caller: a task that fails gives {:exit, reason} and the stream goes on.
+
+```elixir
+alx> {:ok, sup} = Task.Supervisor.start_link()
+alx> Task.Supervisor.async_stream_nolink(sup, [1, 2], fn n -> n * 10 end) |> Enum.map(fn {:ok, v} -> v end)
+[10, 20]
 ```
 
 ### Task.Supervisor.child_spec
