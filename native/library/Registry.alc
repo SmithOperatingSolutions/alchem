@@ -47,12 +47,13 @@
   end
 #: _new/2 needs Process._g/0 Process._take/2
   def _new(u: integer, n: integer): integer do
-    b = Process._take(Process._g(), 40)
+    b = Process._take(Process._g(), 48)
     e: list[integer] = []
     Sys.poke(b, Process.__word(e))
     Sys.poke(b + 8, u)
     Sys.poke(b + 16, Process.__word(e))
     Sys.poke(b + 32, n)
+    Sys.poke(b + 40, Process.__word(e))
     b
   end
 #: _set/2
@@ -102,6 +103,38 @@
       end
     end
     Supervisor.sup_child(Supervisor._sup_atom(o, :name, :"Elixir.Registry"), start, :supervisor)
+  end
+# The servers started with name: {:via, Registry, {registry, key}}, at 40
+# of the block: {key, the server's block, its process}.
+#: _vias/1
+  def _vias(r: registry[k, v]): list[tuple[k, integer, integer]] do
+    Process.__any(Sys.peek(r.at + 40))
+  end
+# The server registered in the registry n under key by a via name, while
+# its process runs.
+#: via_server/2 needs Enum.find/2 _living/1 _named/1 _vias/1
+  def via_server(n: atom, key: k): option[server[m, r]] do
+    reg: registry[k, atom] = Registry._named(n)
+    case Enum.find(Registry._vias(reg), fn e -> elem(e, 0) == key and Registry._living(elem(e, 2)) end) do
+      some(e) ->
+        s: server[m, r] = %server{at: elem(e, 1)}
+        some(s)
+      none -> none
+    end
+  end
+# The server s, started with {:via, Registry, {n, key}}: under key among
+# the registry's via servers, and its process registered under key with
+# nil, until it ends.
+#: via_register/3 needs Enum.filter/2 Process._g/0 Process._onend/3 Server._life/1 _all/1 _living/1 _named/1 _set/2 _vias/1
+  def via_register(n: atom, key: k, s: server[m, q]): integer do
+    p = Server._life(s.at)
+    reg: registry[k, atom] = Registry._named(n)
+    Sys.poke(reg.at + 40, Process.__word(Enum.filter(Registry._vias(reg), fn e -> Registry._living(elem(e, 2))  end) ++ [{key, s.at, p}]))
+    serial = Sys.peek(reg.at + 24) + 1
+    Sys.poke(reg.at + 24, serial)
+    Registry._set(reg, Registry._all(reg) ++ [{key, p, :nil, serial}])
+    f: fn[string, integer] = fn(why: string): integer do Registry._set(reg, Enum.filter(Registry._all(reg), fn e -> elem(e, 1) != p end)) end
+    Process._onend(Process._g(), p, Process.__word(f))
   end
 #: _all/1
   def _all(r: registry[k, v]): list[tuple[k, integer, v, integer]] do
