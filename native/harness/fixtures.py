@@ -5,7 +5,8 @@ tests/fixtures, the suite the Go compiler's CI runs, passes under `alchem
 test`, with the test files of tests/fixtures here (native/tests/fixtures),
 which only this compiler runs: those whose results follow Elixir where the
 frozen Go compiler's do not. The programs of native/tests/programs give what
-the files beside them say. Every program of these and examples that imports
+the files beside them say, and examples/kv is checked and its tests pass.
+Every program of these and examples that imports
 nothing is accepted by `alchem check`, but those the fixtures hold to be
 refused. And a
 reference to a builtin of one type (&String.reverse, Builtins of
@@ -97,6 +98,14 @@ def verify(compiler):
         tests = subprocess.run([str(alchem), 'test', 'fixtures'], capture_output=True, text=True, cwd=base, env=env, timeout=1800)
         counted = re.search(r'^(\d+) tests, 0 failures$', tests.stdout, re.M)
         assert tests.returncode == 0 and counted and int(counted.group(1)) >= TESTS, (tests.returncode, tests.stdout[-3000:], tests.stderr[-1000:])
+        # The key-value server example, which imports its modules: its
+        # programs are accepted and its tests pass.
+        shutil.copytree(REPOSITORY / 'examples/kv', base / 'kv')
+        for program in ('main.alc', 'client.alc'):
+            done = subprocess.run([str(alchem), 'check', program], capture_output=True, text=True, cwd=base / 'kv', env=env, timeout=600)
+            assert done.returncode == 0, (program, done.stdout + done.stderr)
+        kv = subprocess.run([str(alchem), 'test', 'test'], capture_output=True, text=True, cwd=base / 'kv', env=env, timeout=1800)
+        assert kv.returncode == 0 and re.search(r'^\d+ tests, 0 failures$', kv.stdout, re.M), (kv.returncode, kv.stdout[-3000:], kv.stderr[-1000:])
         shutil.copytree(ROOT / 'tests/programs', base / 'programs')
         programs = subprocess.run([str(alchem), 'test', 'programs'], capture_output=True, text=True, cwd=base, env=env, timeout=1800)
         passed = programs.stdout.count('PASS ')
