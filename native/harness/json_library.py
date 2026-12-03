@@ -10,7 +10,7 @@ from elixir_forms import elixir
 def AS_ELIXIR(out):
     """What the pinned compiler printed, as Elixir writes it: an atom it
     quotes, too (scripts/windows-examples.py)."""
-    return elixir(out).replace(b'ok(:hello world)', b'ok(:"hello world")')
+    return elixir(out.replace(b'ok(:hello world)', b'ok(:"hello world")'))
 
 # (program, status, standard output, standard error, environment, standard input) as the pinned compiler runs it
 RUNS=[('defmodule Main do\n'

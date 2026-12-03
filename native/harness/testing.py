@@ -6,6 +6,7 @@ import re
 import subprocess
 import sys
 import tempfile
+from elixir_forms import optioned
 
 ROOT=Path(__file__).resolve().parents[1]
 spec=importlib.util.spec_from_file_location('alchem_bundle',ROOT/'scripts/bundle-alchem.py')
@@ -2254,7 +2255,7 @@ def verify(compiler):
             out=d/'out';out.unlink(missing_ok=True);out.write_bytes(built.stdout);out.chmod(0o700)
             run=subprocess.run([str(out)],capture_output=True,env={'PATH':'',**env},cwd=d,timeout=120)
             seen=(run.returncode,re.sub(rb'\(\d+\.\dms\)',b'(Xms)',run.stdout),run.stderr,(d/'result.txt').read_bytes() if 'ALCHEM_TEST_RESULT' in env else b'')
-            assert seen==(status,stdout,stderr,result),(entry,env,mode,seen)
+            assert seen==optioned((status,stdout,stderr,result)),(entry,env,mode,seen)
         for source in REJECTS:
             built=subprocess.run([str(compiler)],input=source.encode(),capture_output=True,env={'PATH':''},timeout=120)
             assert (built.returncode,built.stdout)==(65,b''),(source,built.returncode)

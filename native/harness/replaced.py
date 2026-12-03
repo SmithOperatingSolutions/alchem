@@ -22,6 +22,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+from elixir_forms import optioned
 
 ROOT = Path(__file__).resolve().parents[1]
 CASES = ROOT / 'harness/replaced-cases.json'
@@ -100,7 +101,7 @@ def verify(compiler):
         builder.build(compiler, alchem, builder.platform_of(compiler).startswith('darwin/'))
         for (name, files), expected in zip(PROGRAMS, held):
             seen = run(alchem, files)
-            assert seen == expected['gives'], (name, seen, expected['gives'])
+            assert seen == optioned(expected['gives']), (name, seen, expected['gives'])
     print(f'replaced: {len(held)} programs give what the pinned command gives')
 
 

@@ -171,7 +171,7 @@ WINDOWS_ONLY = [
      '    IO.puts(inspect(System.cmd("cmd", ["/c", "echo err 1>&2"], [{:stderr_to_stdout, "true"}])))\n'
      '    IO.puts(inspect(System.find_executable("alchem-no-such-program")))\n'
      '  end\nend\n',
-     '{"\\"hello there\\"\\r\\n", 0}\n{"", 300}\n{"err \\r\\n", 0}\nnone\n'),
+     '{"\\"hello there\\"\\r\\n", 0}\n{"", 300}\n{"err \\r\\n", 0}\nnil\n'),
     ('windows/Port', 'defmodule T do\n  def main() do\n'
      '    me: pid[PortEvent] = Process.self(16)\n'
      '    IO.puts(inspect(case Port.open("cmd", ["/c", "echo from port&& echo second"], me) do\n'
@@ -354,6 +354,11 @@ def gate_case(gate, module, i, run):
     fix = getattr(module, 'AS_ELIXIR', None)
     if fix:
         case.update(out=fix(case['out']), err=fix(case['err']))
+    # A gate that reads the reference's options and results as Elixir
+    # writes them (harness/elixir_forms.py, options) is read alike.
+    if any(hasattr(module, name) for name in ('options', 'optioned', 'tested', 'elixir', 'elixir_tested')):
+        from elixir_forms import options
+        case.update(out=options(case['out']), err=options(case['err']))
     # And one that gives the compiler its programs otherwise than they are
     # written says how (harness/elixir_forms.py, bound); a program is named
     # by its text as written.

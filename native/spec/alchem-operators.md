@@ -68,7 +68,7 @@ spends it, the characters at R14-456.
 | integer, boolean | `-5`, `true` |
 | float | `1.5`, `1000.0`, `1.0e16` (`alchem-floats.md`) |
 | string | as Elixir's `inspect` writes it: `"a\n\"é\e\#{"`, with `\uXXXX` for the invisible characters Elixir names; one `String.printable?` refuses (another control character, a byte that is not UTF-8) as its bytes, `<<97, 1>>` |
-| option, result | `some(1)`, `none`, `ok(1)`, `error("bad")` |
+| option, result | as Elixir writes a value that may be `nil` and its `{:ok, value}` and `{:error, reason}`: `1`, `nil`, `{:ok, 1}`, `{:error, "bad"}` |
 | tuple, list | `{1, "a"}`, `[1, 2]` |
 | map | `%{"a" => 1, "k" => 2}`, in key order |
 | struct | `%Point{x: 1, y: 2}`; a generic struct without its arguments |

@@ -29,6 +29,7 @@ import subprocess
 from placing import placed
 import sys
 import tempfile
+from elixir_forms import options
 
 ROOT=Path(__file__).resolve().parents[1]
 
@@ -2909,7 +2910,7 @@ def verify(compiler):
         with ThreadPoolExecutor(6) as pool:
             got=list(pool.map(lambda item:run(compiler,item[1][0],base,item[0]),enumerate(todo)))
         for (source,status,stdout,stderr),result in zip(todo,got):
-            assert result==(status,stdout,stderr),(source,result,(status,stdout,stderr))
+            assert result==(status,options(stdout),options(stderr)),(source,result,(status,stdout,stderr))
         for source in REJECTS:
             result=subprocess.run([str(compiler)],input=source.encode(),capture_output=True,env={'PATH':''},timeout=120)
             assert (result.returncode,result.stdout)==(65,b''),(source,result.returncode)

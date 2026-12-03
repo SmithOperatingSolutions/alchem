@@ -14,7 +14,7 @@ words that may name a binding, programs at and past each fixed limit the
 native compiler had and at sizes of a few thousand (spec/source-capacity.md),
 generic functions that need equality for a type variable (spec/alchem-generics.md)
 and arguments of the library's enum parameters."""
-from elixir_forms import charlists
+from elixir_forms import charlists, options
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import json
@@ -55,7 +55,7 @@ def verify(compiler):
                     # Another thread's fork may still hold the file open for writing.
                     if error.errno!=26 or attempt==49:raise
             out.unlink()
-            assert (run.returncode,run.stdout.decode('utf8','replace'),run.stderr.decode('utf8','replace'))==(status,charlists(stdout),charlists(stderr)),(source,run,status,stdout,stderr)
+            assert (run.returncode,run.stdout.decode('utf8','replace'),run.stderr.decode('utf8','replace'))==(status,charlists(options(stdout)),charlists(options(stderr))),(source,run,status,stdout,stderr)
             return 1
         with ThreadPoolExecutor(8) as pool:ran=sum(pool.map(one,enumerate(held)))
         sizes=[]

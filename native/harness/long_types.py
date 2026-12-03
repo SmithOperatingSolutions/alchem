@@ -11,7 +11,7 @@ checked then: the name of a type variable and the parameters of a function.
     long_types.py COMPILER [RUNNER...]     the programs made by COMPILER, run by RUNNER
     long_types.py --reference COMMAND...   each program as `COMMAND file.alc` runs it
 """
-from elixir_forms import charlists
+from elixir_forms import charlists, optioned
 from pathlib import Path
 import subprocess
 import sys
@@ -333,7 +333,7 @@ def verify(compiler,runner=(),cases=programs):
             out.unlink(missing_ok=True);out.write_bytes(result.stdout);out.chmod(0o700)
             run=subprocess.run([*runner,str(out)],capture_output=True,timeout=600)
             assert (run.returncode,run.stderr)==(0,b''),(what,run.returncode,run.stderr[:300])
-            assert run.stdout==stdout,(what,[(a[:200],b[:200]) for a,b in zip(run.stdout.split(b'\n'),stdout.split(b'\n')) if a!=b][:2])
+            assert run.stdout==optioned(stdout),(what,[(a[:200],b[:200]) for a,b in zip(run.stdout.split(b'\n'),stdout.split(b'\n')) if a!=b][:2])
             count+=1
         for what,text_ in refused() if cases is programs else ():
             result=subprocess.run([str(compiler)],input=text_.encode(),capture_output=True,env={'PATH':''},timeout=600)

@@ -6,7 +6,7 @@ import os
 import subprocess
 import sys
 import tempfile
-from elixir_forms import elixir
+from elixir_forms import elixir, elixir_tested, differ
 
 # What the pinned compiler printed, as Elixir writes it (scripts/windows-examples.py).
 AS_ELIXIR = elixir
@@ -7088,7 +7088,7 @@ def verify(compiler):
             build(compiler,bundler.bundle(d/entry),d/'out')
             run=subprocess.run([str(d/'out')],capture_output=True,env={'PATH':'','ALCHEM_SEED':'7'},cwd=d,timeout=120)
             seen=(run.returncode,run.stdout.replace(str(d).encode()+b'/',b''),run.stderr.replace(str(d).encode()+b'/',b''))
-            assert seen==(status,elixir(stdout),elixir(stderr)),(entry,seen)
+            assert seen==(status,elixir_tested(stdout),elixir_tested(stderr)),(entry,differ(seen,(status,elixir_tested(stdout),elixir_tested(stderr))))
         for index,(files,entry,wanted) in enumerate(COVER):
             d=Path(top)/f'c{index}';d.mkdir()
             for path,text in files.items():

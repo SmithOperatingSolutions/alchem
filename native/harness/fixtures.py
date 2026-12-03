@@ -19,6 +19,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+from elixir_forms import optioned
 
 ROOT = Path(__file__).resolve().parents[1]
 REPOSITORY = ROOT.parent
@@ -79,7 +80,7 @@ def verify(compiler):
             body = [f'f = &{name}', f'IO.inspect(f({arguments}))', f'g = &{name}/{1 + arguments.count(", ")}', f'IO.inspect(g({arguments}))']
             (work / 'm.alc').write_text('defmodule M do\n  def main() do\n' + ''.join(f'    {line}\n' for line in body) + '  end\nend\n')
             done = subprocess.run([str(alchem), 'run', 'm.alc'], capture_output=True, text=True, cwd=work, env=env, timeout=600)
-            assert (done.returncode, done.stdout, done.stderr) == (0, f'{shown}\n{shown}\n', ''), (name, done)
+            assert (done.returncode, done.stdout, done.stderr) == (0, optioned(f'{shown}\n{shown}\n'), ''), (name, done)
         # A branch with a list that starts with none takes its type from the
         # other branch.
         held = ['a = if true do [none, some(1)] else [some(2)] end', 'b = case 1 do\n      1 -> [none]\n      _ -> [some(2)]\n    end',
@@ -87,7 +88,7 @@ def verify(compiler):
                 'e = if false do [some(:a)] else [none] end', 'IO.inspect({a, b, c, d, e})']
         (work / 'm.alc').write_text('defmodule M do\n  def main() do\n' + ''.join(f'    {line}\n' for line in held) + '  end\nend\n')
         done = subprocess.run([str(alchem), 'run', 'm.alc'], capture_output=True, text=True, cwd=work, env=env, timeout=600)
-        assert (done.returncode, done.stdout, done.stderr) == (0, '{[none, some(1)], [none], [none, some(1.5)], [none], [none]}\n', ''), done
+        assert (done.returncode, done.stdout, done.stderr) == (0, '{[nil, 1], [nil], [nil, 1.5], [nil], [nil]}\n', ''), done
         (work / 'm.alc').write_text(REGEXES)
         done = subprocess.run([str(alchem), 'run', 'm.alc'], capture_output=True, text=True, cwd=work, env=env, timeout=600)
         assert (done.returncode, done.stdout, done.stderr) == (0, 'true\n"x+"\ntrue\n"y"\n"z"\n["a", "b"]\n', ''), done

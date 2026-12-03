@@ -174,13 +174,137 @@ def unlaid(text):
     return ''.join(out)
 
 
+WRAPPED = re.compile(r'(some|ok|error)\(')
+
+
+def quoted_closing(text, start):
+    """Where the bracket opened at start is closed, past the strings within
+    it, or -1."""
+    depth, i = 0, start
+    while i < len(text):
+        c = text[i]
+        if text.startswith('\\"', i):
+            # A string inspected within a string: to its escaped close.
+            end = text.find('\\"', i + 2)
+            while end > 0 and text[end - 1] == '\\' and text[end - 2:end] == '\\\\':
+                end = text.find('\\"', end + 2)
+            i = (end + 2) if end >= 0 else len(text)
+            continue
+        if c == '\\':
+            i += 2
+            continue
+        if c == '"':
+            i += 1
+            while i < len(text) and text[i] != '"':
+                i += 2 if text[i] == '\\' else 1
+        elif c in OPEN:
+            depth += 1
+        elif c in CLOSE:
+            depth -= 1
+            if depth == 0:
+                return i
+        i += 1
+    return -1
+
+
+def options(text):
+    """The reference's options and results as Elixir writes them: some(x) is
+    x and none nil, ok(x) is {:ok, x} and error(e) {:error, e}, wherever
+    they stand (inside an inspected string too, or one right after another,
+    as inspect(a) <> inspect(b) writes them)."""
+    if isinstance(text, bytes):
+        return options(text.decode('utf-8', 'surrogateescape')).encode('utf-8', 'surrogateescape')
+    if text is None:
+        return None
+    out, i, after = [], 0, False
+    while i < len(text):
+        before = text[i - 1] if i > 0 else ' '
+        free = after or not (before.isalnum() or before in '_.:@')
+        m = WRAPPED.match(text, i)
+        if m and free:
+            close = quoted_closing(text, m.end() - 1)
+            if close >= 0:
+                inner = options(text[m.end():close])
+                word = m.group(1)
+                out.append(inner if word == 'some' else '{:' + word + ', ' + inner + '}')
+                i, after = close + 1, True
+                continue
+        if free and before not in '"/' and text.startswith('none', i):
+            rest = text[i + 4:]
+            # Not a word of a sentence, none was, nor a name, none.txt.
+            prose = rest[:1] in (' ', '.', '-', "'") and rest[1:2].isalpha() and not rest[1:].startswith(('none', 'nil', 'some(', 'ok(', 'error(', 'true', 'false'))
+            if (not (rest[:1].isalnum() or rest[:1] in ('_', '(', '?', '!')) and not prose) or rest.startswith(('none', 'some(', 'ok(', 'error(')):
+                out.append('nil')
+                i, after = i + 4, True
+                continue
+        out.append(text[i]); i += 1; after = False
+    return ''.join(out)
+
+
+def tested(text):
+    """options of what a test run printed, but a test's name and a failure's
+    right: string, which the test file wrote as it is."""
+    if isinstance(text, bytes):
+        return tested(text.decode('utf-8', 'surrogateescape')).encode('utf-8', 'surrogateescape')
+    if text is None:
+        return None
+    kept = re.compile(r'\s*(right: +"|\d+\) test |at test )')
+    return ''.join(line if kept.match(line) else options(line) for line in text.splitlines(keepends=True))
+
+
+def differ(seen, wanted):
+    """The first lines that differ between two outputs, for a gate's
+    message."""
+    def lines(v):
+        if isinstance(v, (tuple, list)):
+            return [x for part in v for x in lines(part)]
+        if isinstance(v, bytes):
+            v = v.decode('utf-8', 'replace')
+        return str(v).split('\n')
+    return [(a, b) for a, b in zip(lines(seen), lines(wanted)) if a != b][:3]
+
+
+def optioned(value):
+    """options of each text a value holds: in tuples, lists and dicts, as
+    gates keep what was printed."""
+    if isinstance(value, (str, bytes)):
+        return options(value)
+    if isinstance(value, tuple):
+        return tuple(optioned(v) for v in value)
+    if isinstance(value, list):
+        return [optioned(v) for v in value]
+    if isinstance(value, dict):
+        return {k: optioned(v) for k, v in value.items()}
+    return value
+
+
 def elixir(text):
     """The reference's text, str or bytes, as Elixir writes its values."""
     if isinstance(text, bytes):
         return elixir(text.decode('utf-8', 'surrogateescape')).encode('utf-8', 'surrogateescape')
     if text is None:
         return None
+    # (A list of options is no charlist: options after charlists.)
+    return options(unoptioned(text))
+
+
+def unoptioned(text):
+    """elixir but for options and results."""
+    if isinstance(text, bytes):
+        return unoptioned(text.decode('utf-8', 'surrogateescape')).encode('utf-8', 'surrogateescape')
+    if text is None:
+        return None
     return charlists(EMPTY.sub(':""', BARE.sub(lambda m: m.group(1), maps(text))))
+
+
+def elixir_tested(text):
+    """elixir of what a test run printed, a failure's right: value as the
+    test file wrote it (tested)."""
+    if isinstance(text, bytes):
+        return elixir_tested(text.decode('utf-8', 'surrogateescape')).encode('utf-8', 'surrogateescape')
+    if text is None:
+        return None
+    return tested(charlists(EMPTY.sub(':""', BARE.sub(lambda m: m.group(1), maps(text)))))
 
 
 STARTED = re.compile(r'(?<![\w.])(?:Agent\.start(?:_link)?|Task\.start(?:_link)?|Task\.yield|Task\.shutdown|Task\.async_stream|Registry\.\w+|Task\.Supervisor\.\w+|Logger\.\w+)\(')

@@ -25,7 +25,7 @@ import os
 import signal
 import subprocess
 from placing import placed
-from elixir_forms import bound
+from elixir_forms import bound, options, optioned, differ
 
 # How a program of RUNS is given to the compiler (scripts/windows-examples.py
 # too): with a start bound to what it gives beside :ok.
@@ -1810,9 +1810,9 @@ def verify(compiler):
             trio(compiler,bundler,base)
             shook=shaken(compiler,bundler,base)
             for item,future in zip(GROUPS,groups):
-                assert future.result()==item[7:],(item[0],future.result(),item[7:])
+                assert future.result()==optioned(item[7:]),(item[0],differ(future.result(),optioned(item[7:])))
         for (source,status,stdout,stderr),result in zip(RUNS,got):
-            assert result==(status,stdout,stderr),(source,result,(status,stdout,stderr))
+            assert result==(status,options(stdout),options(stderr)),(source,result,(status,stdout,stderr))
         for source in REJECTS:
             result=subprocess.run([str(compiler)],input=source.encode(),capture_output=True,env={'PATH':''},timeout=120)
             assert (result.returncode,result.stdout)==(65,b''),(source,result.returncode)

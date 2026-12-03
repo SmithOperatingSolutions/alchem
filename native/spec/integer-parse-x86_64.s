@@ -551,30 +551,28 @@ ins_spend:
  ret
 ins_option:
 # 0x400000 is the nil of an option and discriminant -1 that of a result
-# (zf_zero).
+# (zf_zero). An option is written as Elixir writes a value that may be
+# nil: the value alone, or nil.
  cmp rdi,0x400000
  je ins_absent
  test rdi,rdi
- jnz 1f
- lea rsi,[rip+ins_none]
- mov ecx,4
- jmp ins_text
-1:
+ jz ins_absent
+# (It counts toward the limit as it did written some(x).)
  push rdi
  push rdx
- lea rsi,[rip+ins_some]
- mov ecx,5
- call ins_text
  call ins_spend
  pop rsi
  pop rdi
  test eax,eax
- jz ins_close
+ jz 1f
  mov rdi,[rdi+8]
- call ins
+ jmp ins
+1:
+ ret
 ins_close:
  mov al,41
  jmp ins_char
+# A result as Elixir's {:ok, value} and {:error, reason}.
 ins_result:
  cmp qword ptr [rdi],-1
  je ins_absent
@@ -583,14 +581,14 @@ ins_result:
  cmp qword ptr [rdi],0
  je 1f
  lea rsi,[rip+ins_ok]
- mov ecx,3
+ mov ecx,6
  call ins_text
  pop rsi
  pop rdi
  jmp 2f
 1:
  lea rsi,[rip+ins_error]
- mov ecx,6
+ mov ecx,9
  call ins_text
  pop rsi
  pop rdi
@@ -602,10 +600,12 @@ ins_result:
  pop rsi
  pop rdi
  test eax,eax
- jz ins_close
+ jz ins_brace
  mov rdi,[rdi+8]
  call ins
- jmp ins_close
+ins_brace:
+ mov al,125
+ jmp ins_char
 # RCX values from RDI on, separated by ", ": each by the node at RSI, or
 # when R8 is set by the next node in turn. ins_pairs reads the elements of
 # a list, which lie 16 bytes apart (alchem-lists.md).
@@ -2005,11 +2005,9 @@ ins_mapset: .ascii "MapSet.new(["
 ins_regexp: .ascii "#Regexp<>"
 ins_true: .ascii "true"
 ins_false: .ascii "false"
-ins_none: .ascii "none"
 ins_nil: .ascii "nil"
-ins_some: .ascii "some("
-ins_ok: .ascii "ok("
-ins_error: .ascii "error("
+ins_ok: .ascii "{:ok, "
+ins_error: .ascii "{:error, "
 ins_comma: .ascii ", "
 ins_escapes: .ascii "abtnvfr"
 ins_arrow: .ascii " => "

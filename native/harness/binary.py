@@ -15,6 +15,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from elixir_forms import optioned
 
 ROOT = Path(__file__).resolve().parents[1]
 CASES = ROOT / 'harness/binary-cases.json'
@@ -88,7 +89,7 @@ def verify(compiler):
         builder.build(compiler, alchem, builder.platform_of(compiler).startswith('darwin/'))
         for text, expected in zip(PROGRAMS, held):
             seen = run(alchem, text)
-            assert seen == expected, (text, seen, expected)
+            assert seen == optioned(expected), (text, seen, expected)
         (Path(top) / 'binary_test.alc').write_bytes(FIXTURE.read_bytes())
         tests = subprocess.run([str(alchem), 'test', 'binary_test.alc'], capture_output=True, text=True, cwd=top, env={'PATH': '/usr/bin:/bin', 'HOME': top}, timeout=600)
         assert tests.returncode == 0 and '\n5 tests, 0 failures\n' in tests.stdout, tests

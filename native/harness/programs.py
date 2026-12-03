@@ -14,7 +14,7 @@ from importlib.util import module_from_spec, spec_from_file_location
 import json
 import lzma
 from pathlib import Path
-from elixir_forms import elixir
+from elixir_forms import elixir, options, unoptioned
 import sys
 import tempfile
 
@@ -37,7 +37,16 @@ QUOTED = {'956': '":\\"  pad \\""', '4957': '":\\"\\\\e[9m\\""', '6984': '":\\"<
 
 def as_elixir(wanted):
     """The answers the reference gave, as Elixir writes their values."""
-    return {n: QUOTED.get(n, elixir(answer) if isinstance(answer, str) else answer) for n, answer in wanted.items()}
+    return {n: QUOTED.get(n, quoted_elixir(answer) if isinstance(answer, str) else answer) for n, answer in wanted.items()}
+
+
+def quoted_elixir(answer):
+    """elixir of an answer, the inspected text of what inspect gave: within
+    its quotes, where its value is written."""
+    made = unoptioned(answer)
+    if len(made) >= 2 and made[0] == '"' and made[-1] == '"':
+        return '"' + options(made[1:-1]) + '"'
+    return options(made)
 
 
 def verify(compiler):
