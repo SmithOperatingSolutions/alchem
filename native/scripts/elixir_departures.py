@@ -24,6 +24,7 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'harness'))
 from elixir_forms import elixir as elixir_values  # noqa: E402
+from elixir_forms import started  # noqa: E402,F401
 
 INVISIBLE = [(0xA0, 0xA0), (0x34F, 0x34F), (0x61C, 0x61C), (0x2000, 0x200F), (0x2028, 0x202E),
              (0x205F, 0x2064), (0x2066, 0x2069), (0xFEFF, 0xFEFF), (0xFFF9, 0xFFFC)]
