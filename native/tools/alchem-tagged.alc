@@ -135,7 +135,7 @@ defmodule AlchemTagged do
       # and what receives them (receive_edits).
       messaging = Enum.any?(made, fn {_, _, _, _, fields} -> fields == -14 end)
       parsed = Enum.map(files, fn {path, text} ->
-        if declaring or elixir_spelled?(text) or messaging or bare or String.contains?(text, "<<") or Enum.any?(made, fn {_, _, _, _, fields} -> fields == -17 or fields == -18 or fields == -19 or fields == -29 or fields == -30 or fields == -31 or fields == -35 or fields == -36 or fields == -37 or fields == -38 or fields == -33 or fields == -34 or fields == -39 or fields == -40 or fields == -41 or fields == -42 end) do
+        if declaring or elixir_spelled?(text) or messaging or bare or String.contains?(text, "<<") or Enum.any?(made, fn {_, _, _, _, fields} -> fields == -17 or fields == -18 or fields == -19 or fields == -29 or fields == -30 or fields == -31 or fields == -35 or fields == -36 or fields == -37 or fields == -38 or fields == -33 or fields == -34 or fields == -39 or fields == -40 or fields == -41 or fields == -42 or fields == -44 or fields == -46 end) do
           case AlchemParse.parse_expressions(text) do
             ok({tree, spans, exprs}) -> {path, text, some(tree), spans, exprs}
             error(_) -> {path, text, none, [], []}
@@ -158,11 +158,19 @@ defmodule AlchemTagged do
       # The messages the program sends (AlchemTyping.messages_noted): a
       # module after the entry, which each module that uses it imports as
       # the bundler writes an import, on the line of its defmodule.
+      # The records the program's maps make (AlchemTyping.records_noted), as
+      # the messages are given.
+      recorded = case Enum.find(made, fn {_, _, _, _, fields} -> fields == -45 end) do
+        some({_, _, _, written, _}) ->
+          importing = Enum.map(rewritten_files, fn {path, text} -> {path, if String.contains?(text, "AlchemRecords.") do module_imported(text, "AlchemRecords") else text end} end)
+          [hd(importing), {"alchem-records.alc", records_module(written, tables)} | tl(importing)]
+        none -> rewritten_files
+      end
       case Enum.find(made, fn {_, _, _, _, fields} -> fields == -14 end) do
         some({_, _, _, written, _}) ->
-          importing = Enum.map(rewritten_files, fn {path, text} -> {path, if String.contains?(text, "AlchemMessages.") do messages_imported(text) else text end} end)
+          importing = Enum.map(recorded, fn {path, text} -> {path, if String.contains?(text, "AlchemMessages.") do messages_imported(text) else text end} end)
           errors_inserted([hd(importing), {"alchem-messages.alc", messages_module(written, tables)} | tl(importing)], errors)
-        none -> errors_inserted(rewritten_files, errors)
+        none -> errors_inserted(recorded, errors)
       end
     end
   end
@@ -234,6 +242,20 @@ defmodule AlchemTagged do
       end
     end)
     "defmodule AlchemMessages do\n  type Message__tagged do\n" <> Enum.join(variants, "\n") <> "\n  end\nend\n"
+  end
+  # The records' module: a struct of each, its fields in the order of their
+  # names, as Elixir writes a map of atom keys.
+  def records_module(written: string, tables: list[Declared]): string do
+    structs = Enum.map(String.split(written, "\u{1D}"), fn r ->
+      [name | fields] = String.split(r, "\u{1F}")
+      "  struct " <> name <> " do\n" <> Enum.join(Enum.map(fields, fn fd ->
+        case String.split(fd, ":", [parts: 2]) do
+          [n, t] -> "    " <> n <> ": " <> compiled_type(t, "", tables) <> "\n"
+          _ -> ""
+        end
+      end), "") <> "  end\n"
+    end)
+    "defmodule AlchemRecords do\n" <> Enum.join(structs, "") <> "end\n"
   end
   def same_path?(a: string, b: string): boolean do String.replace(a, "\\", "/") == String.replace(b, "\\", "/") end
 
@@ -746,7 +768,7 @@ defmodule AlchemTagged do
     # its end, as the gathering function places those of <<...>>.
     ending = trimmed_end(text, 0, byte_size(text)) - 3
     laid = laid_edits(text, starts, some(tree), Enum.filter(here, fn {_, _, _, _, fields} -> fields == -34 end), ending)
-    keyword_if_edits(text, starts, tree, exprs) ++ floated ++ laid ++ thunk_edits(text, starts, Enum.filter(here, fn {_, _, _, _, fields} -> fields == -40 or fields == -41 end), module, tables)
+    keyword_if_edits(text, starts, tree, exprs) ++ floated ++ laid ++ record_edits(text, starts, Enum.filter(here, fn {_, _, _, _, fields} -> fields == -44 end)) ++ record_call_edits(text, starts, tree, exprs, Enum.filter(here, fn {_, _, _, _, fields} -> fields == -46 end)) ++ thunk_edits(text, starts, Enum.filter(here, fn {_, _, _, _, fields} -> fields == -40 or fields == -41 end), module, tables)
   end
   # fn -> ... end standing alone (-40, AlchemTyping.thunk): fn(): type do
   # ... end, of the type its body gives.
@@ -770,6 +792,54 @@ defmodule AlchemTagged do
   def blank_before(text: string, at: integer): integer do
     if at < 0 do -1 else
       if AlchemLexer.byte(text, at) == 32 do blank_before(text, at - 1) else at end
+    end
+  end
+  # A map that is a record (-44, AlchemTyping.record_mapping): %{ is the
+  # record's struct, %AlchemRecords.Map__...{.
+  def record_edits(text: string, starts: map[integer, integer], noted: list[tuple[string, integer, integer, string, integer]]): list[Edit] do
+    Enum.flat_map(Enum.uniq(noted), fn {_, line, column, name, _} ->
+      at = offset(text, starts, line, column)
+      if at < 0 or not AlchemLexer.starts?(text, at, "%{") do [] else [%Edit{start: at, stop: at + 2, text: "%AlchemRecords." <> name <> "{"}] end
+    end)
+  end
+  # Map.get, put, has_key? and keys of a record (-46, AlchemTyping.record_call):
+  # (r).key, %{r | key: v}, its answer, its keys.
+  def record_call_edits(text: string, starts: map[integer, integer], tree: AlchemJson.J, exprs: list[tuple[integer, integer, string, integer, integer, integer, integer]], noted: list[tuple[string, integer, integer, string, integer]]): list[Edit] do
+    Enum.flat_map(Enum.uniq(noted), fn {_, line, column, made, _} ->
+      at = offset(text, starts, line, column)
+      ended = case Enum.find(exprs, fn {l, c, k, _, _, _, _} -> l == line and c == column and k == "call" end) do
+        some({_, _, _, l1, c1, l2, c2}) -> trimmed_end(text, offset(text, starts, l1, c1), if l2 == 0 do byte_size(text) else offset(text, starts, l2, c2) end)
+        none -> -1
+      end
+      parts = String.split(made, ":", [parts: 2])
+      what = Enum.at(parts, 0, "")
+      key = Enum.at(parts, 1, "")
+      args = case call_at(tree, line, column) do
+        some(call) -> AlchemJson.items_of(AlchemJson.get(call, "Args"))
+        none -> []
+      end
+      spans = Enum.map(args, fn a -> widest(text, starts, exprs, a) end)
+      {a0, a0_end} = Enum.at(spans, 0, {-1, -1})
+      {a2, a2_end} = Enum.at(spans, 2, {-1, -1})
+      if at < 0 or ended <= at do [] else
+        if what == "keys" do [%Edit{start: at, stop: ended, text: "[:" <> Enum.join(String.split(key, ","), ", :") <> "]"}] else
+          if what == "has" do [%Edit{start: at, stop: ended, text: key}] else
+            if what == "get" and a0 > at and a0_end > a0 do [%Edit{start: at, stop: a0, text: "("}, %Edit{start: a0_end, stop: ended, text: ")." <> key}] else
+              if what == "put" and a0 > at and a2 > a0_end and a2_end > a2 do [%Edit{start: at, stop: a0, text: "%AlchemRecords." <> Enum.at(String.split(key, ":"), 1, "") <> "{"}, %Edit{start: a0_end, stop: a2, text: " | " <> hd(String.split(key, ":")) <> ": "}, %Edit{start: a2_end, stop: ended, text: "}"}] else [] end
+            end
+          end
+        end
+      end
+    end)
+  end
+  def call_at(j: AlchemJson.J, line: integer, column: integer): option[AlchemJson.J] do
+    case j do
+      AlchemJson.J.list(items) -> Enum.reduce(items, none, fn i, found -> if found != none do found else call_at(i, line, column) end end)
+      AlchemJson.J.object(fields) ->
+        if text(j, "Kind") == "call" and number(j, "Line") == line and number(j, "Column") == column do some(j) else
+          Enum.reduce(fields, none, fn {_, v}, found -> if found != none do found else call_at(v, line, column) end end)
+        end
+      _ -> none
     end
   end
   # Where an expression starts: where the parser noted its extent from (an
@@ -1610,8 +1680,11 @@ defmodule AlchemTagged do
   def alternative_end(text: string, at: integer): integer do
     start = spaces_end(text, at)
     b = AlchemLexer.byte(text, start)
+    # (%{name: type, ...}, a record's type, is bracketed too.)
     stop = if b == 123 do closing(text, start + 1, 1) else
-      if b == 58 do name_end(text, start + 1) else type_end(text, start) end
+      if b == 37 and AlchemLexer.byte(text, start + 1) == 123 do closing(text, start + 2, 1) else
+        if b == 58 do name_end(text, start + 1) else type_end(text, start) end
+      end
     end
     after = spaces_end(text, stop)
     if stop > 0 and AlchemLexer.byte(text, after) == 124 and AlchemLexer.byte(text, after + 1) != 124 do alternative_end(text, after + 1) else stop end

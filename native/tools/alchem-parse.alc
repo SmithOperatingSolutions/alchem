@@ -111,6 +111,9 @@ defmodule AlchemParse do
     # the line and column of its first token and of the token after it, so
     # that the compiler can be given one wrapped (AlchemTagged).
     exprs: list[tuple[integer, integer, string, integer, integer, integer, integer]] = []
+    # Each map type written as Elixir's, %{name: type, ...}: the record it
+    # names and its fields in the order written (AlchemTyping.record_mapping).
+    records: list[tuple[string, list[tuple[string, string]]]] = []
   end
 
   def eof(): AlchemLexer.Token do %AlchemLexer.Token{kind: "EOF", text: "", line: 0, column: 0} end
@@ -401,7 +404,30 @@ defmodule AlchemParse do
       error(why) -> error(why)
     end
   end
+  # %{name: type, ...}: the record of those keys.
+  def record_type(given: P): result[tuple[string, P], string] do
+    with ok(p0) <- descend(given),
+         ok({fields, p1}) <- record_fields(adv(p0), []),
+         ok({_, p2}) <- expect(p1, "}", "") do
+      name = "AlchemRecords.Map__" <> Enum.join(Enum.sort(Enum.map(fields, fn {k, _} -> k end)), "__")
+      ok({name, ascend(%P{p2 | records: p2.records ++ [{name, fields}]}, given.depth)})
+    else
+      error(why) -> error(why)
+    end
+  end
+  def record_fields(p: P, done: list[tuple[string, string]]): result[tuple[list[tuple[string, string]], P], string] do
+    t = peek(p)
+    if t.kind != "identifier" or ahead(p, 1).kind != ":" do error(problem(t.line, t.column, "a map's type lists name: type")) else
+      case type_name(adv_n(p, 2)) do
+        error(why) -> error(why)
+        ok({typ, p1}) -> if peek(p1).kind == "," do record_fields(adv(p1), done ++ [{t.text, typ}]) else ok({done ++ [{t.text, typ}], p1}) end
+      end
+    end
+  end
   def type_name_read(given: P): result[tuple[string, P], string] do
+    if peek(given).kind == "%{" do record_type(given) else type_name_plain(given) end
+  end
+  def type_name_plain(given: P): result[tuple[string, P], string] do
     with ok(p0) <- descend(given),
          ok({t, p1}) <- expect(p0, "identifier", "") do
       named = upper_first?(t.text)
@@ -3549,10 +3575,17 @@ end
     else m.functions end
     obj([{"Leading", made_strs(m.leading)}, {"Trailing", made_strs(m.trailing)}, {"Doctests", made_strs(m.doctests)}, {"ModuleDoc", s(m.module_doc)},
       {"Library", b(false)}, {"Protocols", made(m.protocols)}, {"Macros", made(m.macros)}, {"Uses", made(m.uses)}, {"GroupTags", map_of(m.group_tags)},
-      {"Constants", made(m.constants)}, {"Remotes", nul()}, {"Fetched", b(false)}, {"Replaced", nul()}, {"Types", made(m.types)},
+      {"Constants", made(m.constants)}, {"Remotes", nul()}, {"Fetched", b(false)}, {"Replaced", nul()}, {"Types", made(record_decls(p.records) ++ m.types)},
       {"Requires", made(m.requires)}, {"Imports", made_strs(m.imports)}, {"ImportPositions", made(m.import_positions)},
       {"ModuleLine", n(m.line)}, {"ModuleColumn", n(m.column)}, {"Source", s("")}, {"Functions", made(functions)},
       {"Statements", if null?(statements) do nul() else AlchemJson.J.list(shown_output) end}, {"Module", s(m.name)}, {"Output", s(output)},
       {"Comparison", comparison}, {"Assertion", assertion}, {"Notes", map_of(p.noted)}])
+  end
+  # The structs of the records the module's types name (P.records).
+  def record_decls(records: list[tuple[string, list[tuple[string, string]]]]): list[AlchemJson.J] do
+    Enum.map(Enum.uniq_by(records, fn {n, _} -> n end), fn {name, fields} ->
+      params = Enum.map(fields, fn {k, typ} -> set(parameter(0, 0), [{"Name", s(k)}, {"Type", s(typ)}]) end)
+      set(type_decl(0, 0), [{"Kind", s("struct")}, {"Name", s(name)}, {"Local", s(String.slice(name, 14, String.length(name) - 14))}, {"Fields", made(params)}])
+    end)
   end
 end
