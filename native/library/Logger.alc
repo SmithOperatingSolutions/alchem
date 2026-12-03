@@ -34,18 +34,52 @@
     Sys.poke(m + 136, Logger.__word({}))
     m
   end
+# Elixir's eight levels, from 0 for debug up, and none (8).
+#: named/1
+  def named(l: integer): string do
+    case l do
+      0 -> "debug"
+      1 -> "info"
+      2 -> "notice"
+      3 -> "warning"
+      4 -> "error"
+      5 -> "critical"
+      6 -> "alert"
+      7 -> "emergency"
+      _ -> "none"
+    end
+  end
+# The bytes of a text pushed one by one (Sys.push).
+#: pushed/2 needs Sys.push/2
+  def pushed(s: string, i: integer): integer do
+    if i >= byte_size(s) do 0 else
+      Sys.push(Sys.byte(Sys.addr(s) + i), 1)
+      Logger.pushed(s, i + 1)
+    end
+  end
 #: index/1
   def index(n: string): integer do
-    if n == "debug" do 0 else if n == "info" do 1 else if n == "warning" do 2 else if n == "error" do 3 else if n == "none" do 4 else -1 end end end end end
+    case n do
+      "debug" -> 0
+      "info" -> 1
+      "notice" -> 2
+      "warning" -> 3
+      "error" -> 4
+      "critical" -> 5
+      "alert" -> 6
+      "emergency" -> 7
+      "none" -> 8
+      _ -> -1
+    end
   end
-#: level/0 needs rec/0
+#: level/0 needs named/1 rec/0
   def level(): string do
     l = Sys.peek(Logger.rec() + 8)
-    if l == 0 do "debug" else if l == 1 do "info" else if l == 2 do "warning" else if l == 3 do "error" else "none" end end end end
+    Logger.named(l)
   end
 #: set/1 needs index/1 rec/0 Sys.q/1
   def set(l: string): integer do
-    if Logger.index(l) < 0 do raise("the log level is debug, info, warning, error or none, not " <> Sys.q(l)) end
+    if Logger.index(l) < 0 do raise("the log level is debug, info, warning, error or none, not " <> Sys.q(l) <> " (or Elixir's notice, critical, alert or emergency)") end
     Sys.poke(Logger.rec() + 8, Logger.index(l))
   end
 #: configure/1 needs set/1
@@ -58,6 +92,12 @@
 #: configure/1 form 2 needs setting/2
   def configure(o: list[tuple[atom, string]]): tuple[] do
     Logger.setting(o, 0)
+    {}
+  end
+# level: :error and the rest as Elixir writes them, atoms.
+#: configure/1 form 3 needs setting/2 Enum.map/2 Atom.to_string/1
+  def configure(o: list[tuple[atom, atom]]): tuple[] do
+    Logger.setting(Enum.map(o, fn {k, v} -> {k, Atom.to_string(v)} end), 0)
     {}
   end
 #: setting/2 needs Enum.at/3 Enum.map/2 String.split/2 rec/0 set/1 setting/2
@@ -161,7 +201,7 @@
 #: log/2 needs emit/3 index/1
   def log(l: atom, t: string): tuple[] do
     i = Logger.index(to_string(l))
-    if i < 0 or i == 4 do raise("the log level is :debug, :info, :warning or :error, not :#{l}") end
+    if i < 0 or i == 8 do raise("the log level is :debug, :info, :warning or :error, not :#{l} (or Elixir's :notice, :critical, :alert or :emergency)") end
     Logger.emit(i, t, 1)
   end
 # A message at level l: to the handlers, then to the console. own 1 puts
@@ -192,11 +232,11 @@
     if Sys.peek(hs) > 0 do Logger.handle(hs, 0, l, t, meta) end
     if Sys.peek(r + 16) == 0 do Logger.line(r, l, t, Logger.__word(meta)) else 0 end
   end
-#: handle/5 needs handle/5
+#: handle/5 needs handle/5 named/1
   def handle(hs: integer, i: integer, l: integer, t: string, meta: list[tuple[atom, string]]): integer do
     f: fn[atom, string, list[tuple[atom, string]], integer] = Logger.__cast(Sys.peek(Sys.peek(hs + 8 + 16 * (if i < Sys.peek(hs) do i else 0 end)) + 16))
     if i >= Sys.peek(hs) do 0 else
-      given = f.((if l == 0 do :debug else if l == 1 do :info else if l == 2 do :warning else :error end end end), t, meta)
+      given = f.(String.to_atom(Logger.named(l)), t, meta)
       Logger.handle(hs, i + 1, l, t, meta)
     end
   end
@@ -243,11 +283,11 @@
   def low(a: integer, m: integer): integer do
     if m == 0 do 0 else Sys.byte(a) + 256 * Logger.low(a + 1, m - 1) end
   end
-#: part/2 needs Sys.keep/2 Sys.push/2 clock/1 day/1 pairs/1
+#: part/2 needs Sys.keep/2 Sys.push/2 clock/1 day/1 pairs/1 named/1 pushed/2
   def part(r: integer, k: integer): integer do
     l = Sys.peek(r + 96)
     if k == 1 do Logger.clock(r) else if k == 2 do Logger.day(r) else if k == 4 do Logger.pairs(r) else if k == 5 do Sys.keep(Sys.peek(r + 104), Sys.peek(r + 112)) else
-      if k == 3 do Sys.push((if l == 0 do 444351014244 else if l == 1 do 1868983913 else if l == 2 do 29113321704808823 else 491496043109 end end end), if l == 1 do 4 else if l == 2 do 7 else 5 end end) else 0 end
+      if k == 3 do Logger.pushed(Logger.named(l), 0) else 0 end
     end end end end
   end
 # Local time as Go's Format("15:04:05.000") and the date as
@@ -363,31 +403,83 @@
 #: info/2 needs emit/4
   def info(t: string, m: list[tuple[atom, string]]): tuple[] do Logger.emit(1, t, 1, m) end
 #: warning/1 needs emit/3
-  def warning(t: string): tuple[] do Logger.emit(2, t, 0) end
+  def warning(t: string): tuple[] do Logger.emit(3, t, 0) end
 #: warning/1 form 2 needs emit/3 rec/0
   def warning(f: fn[string]): tuple[] do
-    if Sys.peek(Logger.rec() + 8) <= 2 do Logger.emit(2, f.(), 1) else Logger.emit(-1, "", 0) end
+    if Sys.peek(Logger.rec() + 8) <= 3 do Logger.emit(3, f.(), 1) else Logger.emit(-1, "", 0) end
   end
 # A function that only fails gives no text: it is called for its failure.
 #: warning/1 form 3 needs emit/3 rec/0
   def warning(f: fn[tuple[]]): tuple[] do
-    if Sys.peek(Logger.rec() + 8) <= 2 do f.() else Logger.emit(-1, "", 0) end
+    if Sys.peek(Logger.rec() + 8) <= 3 do f.() else Logger.emit(-1, "", 0) end
   end
 #: warning/2 needs emit/4
-  def warning(t: string, m: list[tuple[atom, string]]): tuple[] do Logger.emit(2, t, 1, m) end
+  def warning(t: string, m: list[tuple[atom, string]]): tuple[] do Logger.emit(3, t, 1, m) end
 #: error/1 needs emit/3
-  def error(t: string): tuple[] do Logger.emit(3, t, 0) end
+  def error(t: string): tuple[] do Logger.emit(4, t, 0) end
 #: error/1 form 2 needs emit/3 rec/0
   def error(f: fn[string]): tuple[] do
-    if Sys.peek(Logger.rec() + 8) <= 3 do Logger.emit(3, f.(), 1) else Logger.emit(-1, "", 0) end
+    if Sys.peek(Logger.rec() + 8) <= 4 do Logger.emit(4, f.(), 1) else Logger.emit(-1, "", 0) end
   end
 # A function that only fails gives no text: it is called for its failure.
 #: error/1 form 3 needs emit/3 rec/0
   def error(f: fn[tuple[]]): tuple[] do
-    if Sys.peek(Logger.rec() + 8) <= 3 do f.() else Logger.emit(-1, "", 0) end
+    if Sys.peek(Logger.rec() + 8) <= 4 do f.() else Logger.emit(-1, "", 0) end
   end
 #: error/2 needs emit/4
-  def error(t: string, m: list[tuple[atom, string]]): tuple[] do Logger.emit(3, t, 1, m) end
+  def error(t: string, m: list[tuple[atom, string]]): tuple[] do Logger.emit(4, t, 1, m) end
+#: notice/1 needs emit/3
+  def notice(t: string): tuple[] do Logger.emit(2, t, 0) end
+#: notice/1 form 2 needs emit/3 rec/0
+  def notice(f: fn[string]): tuple[] do
+    if Sys.peek(Logger.rec() + 8) <= 2 do Logger.emit(2, f.(), 1) else Logger.emit(-1, "", 0) end
+  end
+# A function that only fails gives no text: it is called for its failure.
+#: notice/1 form 3 needs emit/3 rec/0
+  def notice(f: fn[tuple[]]): tuple[] do
+    if Sys.peek(Logger.rec() + 8) <= 2 do f.() else Logger.emit(-1, "", 0) end
+  end
+#: notice/2 needs emit/4
+  def notice(t: string, m: list[tuple[atom, string]]): tuple[] do Logger.emit(2, t, 1, m) end
+#: critical/1 needs emit/3
+  def critical(t: string): tuple[] do Logger.emit(5, t, 0) end
+#: critical/1 form 2 needs emit/3 rec/0
+  def critical(f: fn[string]): tuple[] do
+    if Sys.peek(Logger.rec() + 8) <= 5 do Logger.emit(5, f.(), 1) else Logger.emit(-1, "", 0) end
+  end
+# A function that only fails gives no text: it is called for its failure.
+#: critical/1 form 3 needs emit/3 rec/0
+  def critical(f: fn[tuple[]]): tuple[] do
+    if Sys.peek(Logger.rec() + 8) <= 5 do f.() else Logger.emit(-1, "", 0) end
+  end
+#: critical/2 needs emit/4
+  def critical(t: string, m: list[tuple[atom, string]]): tuple[] do Logger.emit(5, t, 1, m) end
+#: alert/1 needs emit/3
+  def alert(t: string): tuple[] do Logger.emit(6, t, 0) end
+#: alert/1 form 2 needs emit/3 rec/0
+  def alert(f: fn[string]): tuple[] do
+    if Sys.peek(Logger.rec() + 8) <= 6 do Logger.emit(6, f.(), 1) else Logger.emit(-1, "", 0) end
+  end
+# A function that only fails gives no text: it is called for its failure.
+#: alert/1 form 3 needs emit/3 rec/0
+  def alert(f: fn[tuple[]]): tuple[] do
+    if Sys.peek(Logger.rec() + 8) <= 6 do f.() else Logger.emit(-1, "", 0) end
+  end
+#: alert/2 needs emit/4
+  def alert(t: string, m: list[tuple[atom, string]]): tuple[] do Logger.emit(6, t, 1, m) end
+#: emergency/1 needs emit/3
+  def emergency(t: string): tuple[] do Logger.emit(7, t, 0) end
+#: emergency/1 form 2 needs emit/3 rec/0
+  def emergency(f: fn[string]): tuple[] do
+    if Sys.peek(Logger.rec() + 8) <= 7 do Logger.emit(7, f.(), 1) else Logger.emit(-1, "", 0) end
+  end
+# A function that only fails gives no text: it is called for its failure.
+#: emergency/1 form 3 needs emit/3 rec/0
+  def emergency(f: fn[tuple[]]): tuple[] do
+    if Sys.peek(Logger.rec() + 8) <= 7 do f.() else Logger.emit(-1, "", 0) end
+  end
+#: emergency/2 needs emit/4
+  def emergency(t: string, m: list[tuple[atom, string]]): tuple[] do Logger.emit(7, t, 1, m) end
 # Elixir's levels of a log message, from :debug up.
 #: compare_levels/2
   def compare_levels(a: atom, b: atom): atom do
