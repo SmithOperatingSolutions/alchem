@@ -1442,6 +1442,7 @@ defmodule AlchemTyping do
     if tx(e, "Op") == "bare" and tx(e, "Kind") == "call" do note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), "", -26)) end
     # x y, x a binding: not a call, two expressions side by side.
     if tx(e, "Op") == "bare" and tx(e, "Kind") == "call" and Map.get(scope, tx(e, "Name"), "") != "" and its(e, "Args") != [] do fail(hd(its(e, "Args")), "expected binding or function call") else
+    if tx(e, "Kind") == "call" and tx(e, "Name") == "Exception.message" and length(its(e, "Args")) == 1 do exception_message(c, e, scope, f) else
     if want == "Supervisor.child_spec" and child_map?(e) do map_child(c, e, scope, f) else
     case child_form(c, e, scope, want) do
       some({module, call}) -> child_called(c, e, module, call, scope, f)
@@ -1456,6 +1457,7 @@ defmodule AlchemTyping do
         end) do
           ex_typed(c, e, scope, "list[Supervisor.child_spec]", st, f)
         else ex_typed(c, e, scope, want, st, f) end
+    end
     end
     end
     end
@@ -2900,6 +2902,23 @@ defmodule AlchemTyping do
     if head != d.name or length(args) != length(d.params) do none else some(Map.new(Enum.zip(d.params, args))) end
   end
 
+  # Exception.message(e): the message of a failure rescued as e (a string)
+  # or of an exception; the compiler is given e or e.message (-27).
+  def exception_message(c: Ctx, e: AlchemJson.J, scope: map[string, string], f: Flow): result[tuple[string, Flow], tuple[string, string]] do
+    case one(c, hd(its(e, "Args")), scope, "", f) do
+      error(stop) -> error(stop)
+      ok({t, f1}) ->
+        if t == "string" do
+          note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), "", -27))
+          typed("string", f1)
+        else
+          if exception?(c, t) do
+            note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), ".message", -27))
+            typed("string", f1)
+          else fail(e, "Exception.message takes an exception, or the message of a failure rescued as a name; found " <> t) end
+        end
+    end
+  end
   # The module of an Elixir defstruct, and its t, written as types: the
   # struct (User and User.t are User.User), in every type the program
   # writes, and %User{} where it builds or matches one.
@@ -4378,10 +4397,12 @@ defmodule AlchemTyping do
       none -> fail(e, name <> " is not an exception; declare it with defexception")
       some(d) ->
         if not d.exception do fail(e, name <> " is not an exception; declare it with defexception") else
-          options = if length(args) == 2 do its(Enum.at(args, 1, nojson()), "Args") else [] end
-          labels = Enum.map(options, fn o -> atom_written(Enum.at(its(o, "Args"), 0, nojson())) end)
-          values = Enum.map(options, fn o -> Enum.at(its(o, "Args"), 1, nojson()) end)
-          if length(args) == 2 and tx(Enum.at(args, 1, nojson()), "Kind") != "list" do fail(e, "raise " <> name <> ", ... takes its fields: field: value") else
+          # raise Module, "message": its message.
+          plain_message = length(args) == 2 and tx(Enum.at(args, 1, nojson()), "Kind") != "list"
+          options = if length(args) == 2 and not plain_message do its(Enum.at(args, 1, nojson()), "Args") else [] end
+          labels = if plain_message do ["message"] else Enum.map(options, fn o -> atom_written(Enum.at(its(o, "Args"), 0, nojson())) end) end
+          values = if plain_message do [Enum.at(args, 1, nojson())] else Enum.map(options, fn o -> Enum.at(its(o, "Args"), 1, nojson()) end) end
+          if false do fail(e, "") else
             built = AlchemJson.put_all(e, [{"Kind", AlchemJson.str("struct")}, {"Name", AlchemJson.str(d.name)}, {"Labels", AlchemJson.J.list(Enum.map(labels, fn l -> AlchemJson.str(l) end))}, {"Args", AlchemJson.J.list(values)}, {"Left", AlchemJson.J.null}])
             case struct_literal(c, built, scope, "", f) do
               error(s) -> error(s)
@@ -5142,7 +5163,7 @@ defmodule AlchemTyping do
 
   def reserved?(name: string): boolean do
     name in ["IO", "List", "Map", "Process", "Supervisor", "Server", "String", "Integer", "Float", "File", "System", "Time",
-             "Kernel", "Enum", "Stream", "MapSet", "Path", "Base", "Binary", "Bitwise", "Regex", "Task", "Agent", "Function", "JSON", "Date", "DateTime", "NaiveDateTime", "Calendar", "URI", "Version", "Duration", "Logger", "OptionParser", "Atom", "Keyword", "Port", "Node", "Registry", "DynamicSupervisor", "TCP", "HTTP", "Task.Supervisor", "TCP.Event", "UDP", "UDP.Event", "Gen", "IO.ANSI", "Port.Info", "File.Stat", "Version.Requirement", "PortEvent", "Range", "WebSocket", "WebSocket.Event", "Markup.Value", "Markup.Parts", "Binary.Part", "Crypto", "Markup", "DiskStore", "GenServer"]
+             "Kernel", "Enum", "Stream", "MapSet", "Path", "Base", "Binary", "Bitwise", "Regex", "Task", "Agent", "Function", "JSON", "Date", "DateTime", "NaiveDateTime", "Calendar", "URI", "Version", "Duration", "Logger", "OptionParser", "Atom", "Keyword", "Port", "Node", "Registry", "DynamicSupervisor", "TCP", "HTTP", "Task.Supervisor", "TCP.Event", "UDP", "UDP.Event", "Gen", "IO.ANSI", "Port.Info", "File.Stat", "Version.Requirement", "PortEvent", "Range", "WebSocket", "WebSocket.Event", "Markup.Value", "Markup.Parts", "Binary.Part", "Exception", "Crypto", "Markup", "DiskStore", "GenServer"]
   end
 
   # The checks of each declaration after all are known.

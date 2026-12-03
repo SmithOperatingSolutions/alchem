@@ -277,6 +277,17 @@ defmodule AlchemTagged do
         end
     end
   end
+  # Exception.message(e) (AlchemTyping.exception_message, -27): (e), or
+  # (e).message of an exception.
+  def message_edits(text: string, starts: map[integer, integer], noted: list[tuple[string, integer, integer, string, integer]]): list[Edit] do
+    Enum.flat_map(noted, fn {_, line, column, field, _} ->
+      at = offset(text, starts, line, column)
+      if at < 0 or not AlchemLexer.starts?(text, at, "Exception.message(") do [] else
+        close = closing(text, at + 18, 1)
+        if close < 0 do [] else [%Edit{start: at, stop: at + 17, text: ""}, %Edit{start: close, stop: close, text: field}] end
+      end
+    end)
+  end
   # raise Module, field: value (AlchemTyping.raised_module, -25): what
   # follows raise is the exception, %Module{field: value}.
   def raise_edits(text: string, starts: map[integer, integer], tree: AlchemJson.J, exprs: list[tuple[integer, integer, string, integer, integer, integer, integer]], noted: list[tuple[string, integer, integer, string, integer]], module: string): list[Edit] do
@@ -289,6 +300,8 @@ defmodule AlchemTagged do
           named = if String.starts_with?(typ, module <> ".") do String.slice(typ, byte_size(module) + 1, byte_size(typ) - byte_size(module) - 1) else typ end
           if length(args) == 1 do [%Edit{start: from, stop: from + byte_size(text(first, "Name")), text: "%" <> named <> "{}"}] else
             options = Enum.at(args, 1, AlchemJson.J.null)
+            # raise Module, "message": the message's field written for it.
+            plain_message = text(options, "Kind") != "list"
             os = offset(text, starts, number(options, "Line"), number(options, "Column"))
             # The options end where the call does, before its ) if it has one.
             ended = case Enum.find(exprs, fn {l, c, k, _, _, _, _} -> l == line and c == column and k == "call" end) do
@@ -296,7 +309,7 @@ defmodule AlchemTagged do
               none -> -1
             end
             stop = if text(call, "Op") != "bare" and ended > 0 and AlchemLexer.byte(text, ended - 1) == 41 do trimmed_end(text, os, ended - 1) else ended end
-            if from < 0 or os < 0 or stop < os do [] else [%Edit{start: from, stop: stop, text: "%" <> named <> "{" <> AlchemLexer.part(text, os, stop) <> "}"}] end
+            if from < 0 or os < 0 or stop < os do [] else [%Edit{start: from, stop: stop, text: "%" <> named <> "{" <> (if plain_message do "message: " else "" end) <> AlchemLexer.part(text, os, stop) <> "}"}] end
           end
         none -> []
       end
@@ -616,7 +629,7 @@ defmodule AlchemTagged do
     bracketing = case tree do
       some(t) -> bare_edits(text, starts, t, exprs)
       none -> []
-    end
+    end ++ message_edits(text, starts, Enum.filter(Enum.uniq(here), fn {_, _, _, _, fields} -> fields == -27 end))
     applied(text, Enum.sort_by(taken ++ receiving ++ bracketing, fn e -> -e.start end))
   end
 
