@@ -626,6 +626,7 @@ defmodule AlchemTyping do
   def narrowed(c: Ctx, arm: AlchemJson.J, typ: string): AlchemJson.J do
     pj = g(arm, "Pattern")
     guard = g(arm, "Guard")
+    if not null?(arm, "Guard") and not AlchemJson.null?(pj) and tx(pj, "Kind") == "tuple" and tx(guard, "Kind") == "call" and length(its(guard, "Args")) == 1 do nested_narrowed(c, arm, typ) else
     if null?(arm, "Guard") or AlchemJson.null?(pj) or tx(pj, "Kind") != "name" or tx(guard, "Kind") != "call" or length(its(guard, "Args")) != 1 do arm else
       tested = hd(its(guard, "Args"))
       wanted = tested_type(tx(guard, "Name"))
@@ -638,6 +639,72 @@ defmodule AlchemTyping do
             AlchemJson.put_all(arm, [{"Pattern", variant}, {"Guard", AlchemJson.J.null}])
         end
       end
+    end
+    end
+  end
+  # {:error, reason} when is_atom(reason) ->: a name within a tuple, whose
+  # type the tuple's place gives (a field of a tagged union's variant, or
+  # of a tuple), narrowed as a name alone is.
+  def nested_narrowed(c: Ctx, arm: AlchemJson.J, typ: string): AlchemJson.J do
+    pj = g(arm, "Pattern")
+    guard = g(arm, "Guard")
+    tested = hd(its(guard, "Args"))
+    wanted = tested_type(tx(guard, "Name"))
+    if wanted == "" or tx(tested, "Kind") != "name" do arm else
+      case placed(c, pj, typ, tx(tested, "Name")) do
+        none -> arm
+        some({node, at_type}) ->
+          case plain_variant(c, at_type, wanted) do
+            none -> arm
+            some({d, index}) ->
+              note(c, Note.tagged(current_source(c), num(node, "Line"), num(node, "Column"), written_constructor(c, d, index), -3))
+              variant = AlchemJson.put_all(node, [{"Kind", AlchemJson.str("variant")}, {"Name", AlchemJson.str(variant_key(c, d, index))}, {"Children", AlchemJson.J.list([node])}])
+              AlchemJson.put_all(arm, [{"Pattern", swapped(pj, node, variant)}, {"Guard", AlchemJson.J.null}])
+          end
+      end
+    end
+  end
+  # The name pattern called name within the pattern, with the type its place
+  # in a value of typ has.
+  def placed(c: Ctx, pj: AlchemJson.J, typ: string, name: string): option[tuple[AlchemJson.J, string]] do
+    case tx(pj, "Kind") do
+      "name" -> if tx(pj, "Name") == name do some({pj, typ}) else none end
+      "tuple" ->
+        children = its(pj, "Children")
+        {head, args} = split(typ)
+        types = if head == "tuple" and length(args) == length(children) do some(args) else tagged_fields(c, children, typ) end
+        case types do
+          none -> none
+          some(given) -> Enum.reduce(Enum.zip(children, given), none, fn {child, t}, found -> if found != none do found else placed(c, child, t, name) end end)
+        end
+      _ -> none
+    end
+  end
+  # {:tag, a, b} against a tagged union: the types of its places, the tag's
+  # an atom.
+  def tagged_fields(c: Ctx, children: list[AlchemJson.J], typ: string): option[list[string]] do
+    {head, _} = split(typ)
+    first = Enum.at(children, 0, nojson())
+    tag = if tx(first, "Kind") == "literal" and tx(g(first, "Value"), "Kind") == "atom" do tx(g(first, "Value"), "Text") else "" end
+    case Map.get(c.types, head) do
+      some(d) ->
+        if not d.tagged or tag == "" do none else
+          found = Enum.find(Enum.with_index(d.variants), fn {v, _} -> (if v.tag == "" do v.name else v.tag end) == tag and length(v.fields) == length(children) - 1 end)
+          case found do
+            some({_, index}) ->
+              case field_types(c, typ, index) do
+                some({_, fields}) -> some(["atom" | fields])
+                none -> none
+              end
+            none -> none
+          end
+        end
+      none -> none
+    end
+  end
+  def swapped(pj: AlchemJson.J, node: AlchemJson.J, made: AlchemJson.J): AlchemJson.J do
+    if tx(pj, "Kind") == "name" and num(pj, "Line") == num(node, "Line") and num(pj, "Column") == num(node, "Column") do made else
+      if tx(pj, "Kind") == "tuple" do AlchemJson.put(pj, "Children", AlchemJson.J.list(Enum.map(its(pj, "Children"), fn child -> swapped(child, node, made) end))) else pj end
     end
   end
   def current_source(c: Ctx): string do

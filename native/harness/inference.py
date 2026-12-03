@@ -108,6 +108,10 @@ ACCEPTED=[
     # stage inside takes the parameter's type.
     ('IO.puts(try do inspect(([] |> List.first!()) |> Float.from_integer()) rescue m -> m end)',
      b'the list is empty\n'),
+    # A struct or a variant is a pattern for a lambda's parameter, as in Elixir.
+    ('IO.puts(Enum.join(Enum.map([mk("a")], fn %Account{owner: o} -> o end), ","))',b'a\n'),
+    ('IO.puts(Enum.join(Enum.map([{mk("a"), 1}], fn {%Account{owner: o}, n} -> o end), ","))',b'a\n'),
+    ('IO.puts(Integer.to_string(Enum.sum(Enum.map([Shape.circle(2)], fn Shape.circle(r) -> r end))))',b'2\n'),
 ]
 # Main bodies the pinned compiler rejects: (body, what it could not type).
 REJECTED=[
@@ -138,9 +142,6 @@ REJECTED=[
     ('y = twice(fn x -> x * 3 end, 2)','a lambda before the argument that settles it, without a type'),('IO.puts(Integer.to_string(twice(fn x -> x * 3 end, 2) + 1))','such a call as a left operand'),
     ('IO.puts(twice(fn x -> x <> "!" end, "b") <> "a")','such a call as a left operand of <>'),('IO.puts(apply(fn n -> Integer.to_string(n + 1) end, 4))','a lambda whose parameter only a later argument settles'),
     ('f = make(fn x -> x + 1 end)','a lambda only the result type settles, without one'),('x = if true do [] else [] end','branches that are both open'),
-    ('IO.puts(Enum.join(Enum.map([mk("a")], fn %Account{owner: o} -> o end), ","))','a struct pattern as a lambda parameter'),
-    ('IO.puts(Enum.join(Enum.map([{mk("a"), 1}], fn {%Account{owner: o}, n} -> o end), ","))','a struct pattern inside a lambda parameter'),
-    ('IO.puts(Integer.to_string(Enum.sum(Enum.map([Shape.circle(2)], fn Shape.circle(r) -> r end))))','a variant pattern as a lambda parameter'),
     ('IO.puts(Enum.join(Enum.map(["a"], &id/1), ","))','a generic function reference as a callback'),('IO.puts(Integer.to_string(apply(&id/1, 4)))','a generic function reference for a generic parameter'),
     ('IO.puts(Integer.to_string(both(Tree.leaf, Tree.node(Tree.leaf, 1, Tree.leaf))))','an open first argument'),('IO.puts(Integer.to_string(both(Tree.node(Tree.leaf, 1, Tree.leaf), Tree.leaf)))','an open argument of a constructor'),
     ('x = Tree.node(Tree.leaf, 1, Tree.leaf)','a constructor whose first argument is open, without a type'),('x = Enum.concat([], [1])','an empty first argument of concat, without a type'),

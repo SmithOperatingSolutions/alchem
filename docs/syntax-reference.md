@@ -872,7 +872,7 @@ See also: alchem syntax case, alchem syntax structs, alchem syntax option-result
 - Where the type is expected, :read and {:add, 5} build its values; against a value of the type they are patterns, and a case must cover every one or end in a catch-all.
 - Elsewhere they stay an atom and a tuple: give a binding the type, name: request = {:add, 5}.
 - A type listed among them, as in non_neg_integer | :infinity or atom | String.t() | {:shutdown, reason}, holds any value of that type: where the union is expected, 5 and "disk full" are its values. Listing atom takes in the atoms listed beside it.
-- A case picks such a value out as Elixir does, with a guard: n when is_integer(n) -> (is_binary, is_atom, is_float and is_boolean likewise), or with a literal of the type, such as 5; a function clause may be guarded so too.
+- A case picks such a value out as Elixir does, with a guard: n when is_integer(n) -> (is_binary, is_atom, is_float and is_boolean likewise), also on a name within a tuple, {:error, reason} when is_atom(reason) ->, or with a literal of the type, such as 5; a function clause may be guarded so too.
 - Function clauses match them as Elixir's do: def handle(:read, total: integer) beside def handle({:add, n}: request, total: integer); one clause names the type.
 - inspect writes the values as Elixir does. The name may be written request or request(); @typep and @opaque declare the same way.
 - @type count :: integer, with one other type, makes count stand for it within the module.
