@@ -113,7 +113,7 @@ end
 
 `case` evaluates its subject once, selects the first matching arm in source order, and runs that arm only. Each arm has a nonempty body and its own scope; captures cannot escape the arm or shadow outer names. Nested `if`/`case` and returns are supported. A function using a terminal `case` must return from every arm.
 
-Cases must be statically exhaustive. The checker recognizes an irrefutable name/`_`, an irrefutable tuple pattern, both boolean literals, or `[]` together with an irrefutable `[head | tail]` pattern. More complex combinations require a final catch-all even if a human could prove coverage. Duplicate branches, branches subsumed by an earlier pattern, and branches after proven complete coverage are rejected when the checker can prove them unreachable. Other overlaps retain first-match semantics. Guard conditions are described below; pattern alternatives and case expressions remain deferred.
+In the native compiler, a value no arm of a `case` takes fails where the case is, `no case clause matching: value`, as Elixir's `CaseClauseError` does, and one no clause of a `fn` takes fails its call (`FunctionClauseError`). The Go compiler requires cases to be statically exhaustive; to tell, it recognizes an irrefutable name/`_`, an irrefutable tuple pattern, both boolean literals, or `[]` together with an irrefutable `[head | tail]` pattern. More complex combinations require a final catch-all even if a human could prove coverage. Duplicate branches, branches subsumed by an earlier pattern, and branches after proven complete coverage are rejected when the checker can prove them unreachable. Other overlaps retain first-match semantics. Guard conditions are described below; pattern alternatives and case expressions remain deferred.
 
 ## Pin patterns
 
@@ -372,7 +372,7 @@ end
 
 `show` has two forms, the second with two clauses, and `area` has two that return the same type; forms may also return different types. Each call takes the first form, in source order, whose parameters its arguments fit, so `show(3)` and `show("x")` call different bodies, chosen when the program is compiled. A function written in place (`fn`, `&(...)`, `&name/2`) is told by its number of parameters. Calls that fit no form are the compile error `show takes (integer) or (string), not (float)`.
 
-- Each form is complete in itself: its clauses must cover every argument of its types, and it has its own return type.
+- Each form is complete in itself, and it has its own return type; an argument its clauses do not take fails the call, as Elixir's `FunctionClauseError` does.
 - Two forms may not declare the same parameter types (`show is defined twice for (integer)`), and the forms of one function are all `def` or all `defp`.
 - A reference `&show/1` is the form the expected function type names, as in `Enum.map(names, &show/1)` or `f: fn[integer, string] = &show/1`; where nothing says, the compiler asks for the type.
 - Forms and arities combine: `size(text)`, `size(items)` and `size(text, extra)` are three functions.
@@ -471,7 +471,7 @@ type Shape do
 end
 ```
 
-A sum type lists its variants; each has zero or more typed fields. `Shape.circle(2.0)` and `Shape.empty` build values, and the same forms are patterns: `Shape.circle(r)`, `Shape.empty`. A `case` over a sum type must cover every variant or include a catch-all; function clauses that do not fail as any others do. Sum types may be recursive.
+A sum type lists its variants; each has zero or more typed fields. `Shape.circle(2.0)` and `Shape.empty` build values, and the same forms are patterns: `Shape.circle(r)`, `Shape.empty`. A `case` or set of function clauses over a sum type that leaves a variant out fails on it as on any other value they do not take (the Go compiler requires every variant or a catch-all). Sum types may be recursive.
 
 A sum type may also be written as Elixir writes a union of atoms and tagged tuples:
 
