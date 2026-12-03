@@ -135,7 +135,7 @@ defmodule AlchemTagged do
       # and what receives them (receive_edits).
       messaging = Enum.any?(made, fn {_, _, _, _, fields} -> fields == -14 end)
       parsed = Enum.map(files, fn {path, text} ->
-        if declaring or elixir_spelled?(text) or messaging or bare or String.contains?(text, "<<") or Enum.any?(made, fn {_, _, _, _, fields} -> fields == -17 or fields == -18 or fields == -19 or fields == -29 or fields == -30 or fields == -31 or fields == -35 or fields == -36 or fields == -37 or fields == -38 or fields == -33 end) do
+        if declaring or elixir_spelled?(text) or messaging or bare or String.contains?(text, "<<") or Enum.any?(made, fn {_, _, _, _, fields} -> fields == -17 or fields == -18 or fields == -19 or fields == -29 or fields == -30 or fields == -31 or fields == -35 or fields == -36 or fields == -37 or fields == -38 or fields == -33 or fields == -34 end) do
           case AlchemParse.parse_expressions(text) do
             ok({tree, spans, exprs}) -> {path, text, some(tree), spans, exprs}
             error(_) -> {path, text, none, [], []}
@@ -514,6 +514,40 @@ defmodule AlchemTagged do
       end
     end
   end
+  # IO.inspect as Elixir's lays its text out (-34, IO.laid_out): the call is
+  # of a function the module is given at its end, IO.inspect(value) and
+  # IO.inspect(value, label: text) both; with other options it stays. The
+  # functions' names are as long as IO.inspect, so a failure's column holds.
+  def laid_edits(text: string, starts: map[integer, integer], tree: option[AlchemJson.J], noted: list[tuple[string, integer, integer, string, integer]], ending: integer): list[Edit] do
+    case tree do
+      none -> []
+      some(t) ->
+        calls = Enum.flat_map(noted, fn {_, line, column, _, _} ->
+          case found_named(t, line, column, "IO.inspect") do
+            some(call) ->
+              at = offset(text, starts, line, column)
+              args = AlchemJson.items_of(AlchemJson.get(call, "Args"))
+              form = if length(args) == 1 do "inspect___" else if length(args) == 2 and labelled?(Enum.at(args, 1, AlchemJson.J.null)) do "inspect__l" else "" end end
+              if at < 0 or form == "" or not AlchemLexer.starts?(text, at, "IO.inspect") do [] else [{form, %Edit{start: at, stop: at + 10, text: form}}] end
+            none -> []
+          end
+        end)
+        forms = Enum.uniq(Enum.map(calls, fn {form, _} -> form end))
+        helpers = Enum.join(Enum.map(forms, fn form -> if form == "inspect___" do
+          "\n  def inspect___(x: a): a do\n    IO.puts(IO.laid_out(inspect(x)))\n    x\n  end\n"
+        else
+          "\n  def inspect__l(x: a, o: list[tuple[atom, string]]): a do\n    IO.puts(inspect__label(o) <> IO.laid_out(inspect(x)))\n    x\n  end\n  def inspect__label(o: list[tuple[atom, string]]): string do\n    case o do\n      [] -> \"\"\n      [{k, v} | rest] -> if k == :label do v <> \": \" else inspect__label(rest) end\n    end\n  end\n"
+        end end), "")
+        Enum.map(calls, fn {_, edit} -> edit end) ++ (if helpers == "" or ending < 0 do [] else [%Edit{start: ending, stop: ending, text: helpers}] end)
+    end
+  end
+  # Options of which the first is label:.
+  def labelled?(options: AlchemJson.J): boolean do
+    items = AlchemJson.items_of(AlchemJson.get(options, "Args"))
+    first = Enum.at(items, 0, AlchemJson.J.null)
+    key = Enum.at(AlchemJson.items_of(AlchemJson.get(first, "Args")), 0, AlchemJson.J.null)
+    text(options, "Kind") == "list" and length(items) == 1 and text(AlchemJson.get(key, "Value"), "Text") == "label"
+  end
   # Elixir's Process.flag(:trap_exit, v) (-37): Process.trap_exits(v); and
   # where the program traps exits a spawn_link (-38, named
   # Kernel._spawn_trapped by its -4) is given the function that makes the
@@ -664,7 +698,11 @@ defmodule AlchemTagged do
   # edits stays as long as the compiler takes.
   def later_edits(text: string, starts: map[integer, integer], tree: AlchemJson.J, exprs: list[tuple[integer, integer, string, integer, integer, integer, integer]], here: list[tuple[string, integer, integer, string, integer]]): list[Edit] do
     floated = floated_edits(text, starts, tree, exprs, Enum.filter(here, fn {_, _, _, _, fields} -> fields == -33 end))
-    keyword_if_edits(text, starts, tree, exprs) ++ floated
+    # IO.inspect laid out as Elixir's (-34): the module's functions go before
+    # its end, as the gathering function places those of <<...>>.
+    ending = trimmed_end(text, 0, byte_size(text)) - 3
+    laid = laid_edits(text, starts, some(tree), Enum.filter(here, fn {_, _, _, _, fields} -> fields == -34 end), ending)
+    keyword_if_edits(text, starts, tree, exprs) ++ floated ++ laid
   end
   # Where an expression starts: where the parser noted its extent from (an
   # operation stands at its operator), else where it stands.

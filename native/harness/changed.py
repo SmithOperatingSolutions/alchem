@@ -27,7 +27,7 @@ from importlib.util import module_from_spec, spec_from_file_location
 import json
 import lzma
 from pathlib import Path
-from elixir_forms import elixir, started
+from elixir_forms import elixir, started, unlaid
 import sys
 import tempfile
 
@@ -105,7 +105,7 @@ def verify(compiler):
             found = list(pool.map(lambda case: made.ran(alchem, case[0]), held['cases']))
     departed = {number for number, case in enumerate(held['cases']) if started(case[0])}
     wrong = [(number, case[0][-400:], case[1:], given) for number, (case, given) in enumerate(zip(held['cases'], found))
-             if number not in refused and number not in departed and list(given) != [case[1], elixir(case[2])]]
+             if number not in refused and number not in departed and list(given) != [case[1], elixir(case[2])] and [given[0], unlaid(given[1])] != [case[1], elixir(case[2])]]
     assert not wrong, (len(wrong), wrong[:2])
     still = [number for number in refused if list(found[number]) != [held['cases'][number][1], elixir(held['cases'][number][2])]]
     assert all('E_COMPILE' in found[number][1] for number in still), still
