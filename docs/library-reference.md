@@ -525,6 +525,19 @@ alx> round(2.5)
 3
 ```
 
+### self
+
+```
+self() -> pid[tuple[]]
+```
+
+The process running, as a pid of no particular messages: what Registry.keys and Registry.values take, and what a process compares with another. In a module that uses GenServer, self() is its server.
+
+```elixir
+alx> is_pid(self())
+true
+```
+
 ### tap
 
 ```
@@ -14015,10 +14028,26 @@ alx> Range.to_list(5..1//-2)
 
 Finds processes by key. Each entry belongs to the process that registered it, holds a value, and goes away when that process ends.
 
+### Registry.child_spec
+
+```
+Registry.child_spec(list[tuple[atom,Supervisor.option]]) -> Supervisor.child_spec
+```
+
+The child spec of {Registry, options} among a supervisor's children: a registry started with the options, given by its name.
+
+```elixir
+alx> {:ok, _} = Supervisor.start_link([{Registry, keys: :unique, name: Sessions}], strategy: :one_for_one)
+alx> {:ok, _} = Registry.register(Sessions, "ada", "admin")
+alx> Enum.map(Registry.lookup(Sessions, "ada"), fn {_, role} -> role end)
+["admin"]
+```
+
 ### Registry.count
 
 ```
 Registry.count(registry[k,v]) -> integer
+Registry.count(atom) -> integer
 ```
 
 The number of entries held by living processes.
@@ -14026,183 +14055,179 @@ The number of entries held by living processes.
 Requires: k is a map key type.
 
 ```elixir
-alx> started: GenServer.on_start[registry[string, integer]] = Registry.start_link([keys: :duplicate])
-alx> {:ok, rooms} = started
-alx> worker: pid[integer] = Process.spawn(fn(self: pid[integer]): integer do
-...>   Registry.register(rooms, "lobby", 1)
-...>   Process.receive(self, 60000)
-...>   0
-...> end, 1)
-alx> Process.sleep(50)
-alx> Registry.count(rooms)
+alx> {:ok, _} = Registry.start_link(keys: :duplicate, name: Rooms)
+alx> {:ok, _} = Registry.register(Rooms, "lobby", 1)
+alx> Registry.count(Rooms)
 1
-alx> Process.send(worker, 0, 100)
-true
-alx> Process.await(worker, 1000)
-{true, "normal"}
-alx> Registry.count(rooms)
-0
 ```
 
 ### Registry.count_match
 
 ```
 Registry.count_match(registry[k,v], k, fn[v,boolean]) -> integer
+Registry.count_match(atom, k, fn[v,boolean]) -> integer
 ```
 
-How many entries under a key have values that pass the test.
+How many entries under a key have values that pass the test (a function, where Elixir takes a match pattern).
 
 Requires: k is a map key type.
 
 ```elixir
-alx> started: GenServer.on_start[registry[string, integer]] = Registry.start_link([keys: :duplicate])
-alx> {:ok, rooms} = started
-alx> Registry.register(rooms, "lobby", 1)
-ok({})
-alx> Registry.register(rooms, "lobby", 7)
-ok({})
-alx> Registry.count_match(rooms, "lobby", fn n -> n > 5 end)
+alx> {:ok, _} = Registry.start_link(keys: :duplicate, name: Rooms)
+alx> {:ok, _} = Registry.register(Rooms, "lobby", 1)
+alx> {:ok, _} = Registry.register(Rooms, "lobby", 7)
+alx> Registry.count_match(Rooms, "lobby", fn n -> n > 5 end)
 1
+```
+
+### Registry.count_select
+
+```
+Registry.count_select(registry[k,v], fn[k,pid[tuple[]],v,boolean]) -> integer
+Registry.count_select(atom, fn[k,pid[tuple[]],v,boolean]) -> integer
+```
+
+How many entries pass the test Registry.select takes.
+
+Requires: k is a map key type.
+
+```elixir
+alx> {:ok, _} = Registry.start_link(keys: :duplicate, name: Rooms)
+alx> {:ok, _} = Registry.register(Rooms, "lobby", 1)
+alx> {:ok, _} = Registry.register(Rooms, "hall", 2)
+alx> Registry.count_select(Rooms, fn _, _, value -> value > 1 end)
+1
+```
+
+### Registry.delete_meta
+
+```
+Registry.delete_meta(registry[k,v], atom) -> atom
+Registry.delete_meta(atom, atom) -> atom
+```
+
+Removes a value stored with put_meta: :ok.
+
+Requires: k is a map key type.
+
+```elixir
+alx> {:ok, _} = Registry.start_link(keys: :duplicate, name: Rooms)
+alx> Registry.put_meta(Rooms, :owner, "chat")
+:ok
+alx> Registry.delete_meta(Rooms, :owner)
+:ok
+alx> Registry.meta(Rooms, :owner)
+:error
 ```
 
 ### Registry.dispatch
 
 ```
-Registry.dispatch(registry[k,v], k, fn[list[tuple[integer,v]],b]) -> atom
+Registry.dispatch(registry[k,v], k, fn[list[tuple[pid[tuple[]],v]],b]) -> atom
+Registry.dispatch(atom, k, fn[list[tuple[pid[tuple[]],v]],b]) -> atom
 ```
 
-Calls the function with the entries under a key, as {process id, value}, when there are any, and returns :ok. Put a pid in the value to send to the processes.
+Calls the function with the entries under a key, as {pid, value}, when there are any, and returns :ok.
 
 Requires: k is a map key type.
 
 ```elixir
-alx> started: GenServer.on_start[registry[string, pid[string]]] = Registry.start_link([keys: :duplicate])
-alx> {:ok, rooms} = started
-alx> me: pid[string] = Process.self(4)
-alx> Registry.register(rooms, "news", me)
-ok({})
-alx> Registry.dispatch(rooms, "news", fn entries -> Enum.each(entries, fn {_, inbox} -> Process.send(inbox, "hello", 100) end) end)
+alx> {:ok, _} = Registry.start_link(keys: :duplicate, name: Rooms)
+alx> {:ok, _} = Registry.register(Rooms, "lobby", 1)
+alx> Registry.dispatch(Rooms, "lobby", fn entries -> Enum.each(entries, fn {_, value} -> IO.inspect(value) end) end)
 :ok
-alx> Process.receive(me, 1000)
-{true, "hello"}
-```
-
-### Registry.entries
-
-```
-Registry.entries(registry[k,v], k) -> list[tuple[integer,v]]
-```
-
-The process ids and values registered under a key by living processes, in the order they registered, as Elixir's lookup gives pids and values. Process.id gives a pid's id.
-
-Requires: k is a map key type.
-
-```elixir
-alx> started: GenServer.on_start[registry[string, integer]] = Registry.start_link([keys: :duplicate])
-alx> {:ok, rooms} = started
-alx> Registry.register(rooms, "lobby", 1)
-ok({})
-alx> me: pid[string] = Process.self(4)
-alx> Registry.entries(rooms, "lobby") == [{Process.id(me), 1}]
-true
 ```
 
 ### Registry.keys
 
 ```
 Registry.keys(registry[k,v], pid[a]) -> list[k]
+Registry.keys(atom, pid[a]) -> list[k]
 ```
 
-The keys a process holds, in the order it first registered under each.
+A key for each of a process's entries, in the order registered: a key of a duplicate registry registered under twice comes twice.
 
 Requires: k is a map key type.
 
 ```elixir
-alx> started: GenServer.on_start[registry[string, integer]] = Registry.start_link([keys: :duplicate])
-alx> {:ok, rooms} = started
-alx> Registry.register(rooms, "lobby", 1)
-ok({})
-alx> me: pid[string] = Process.self(4)
-alx> Registry.keys(rooms, me)
+alx> {:ok, _} = Registry.start_link(keys: :duplicate, name: Rooms)
+alx> {:ok, _} = Registry.register(Rooms, "lobby", 1)
+alx> Registry.keys(Rooms, self())
 ["lobby"]
 ```
 
 ### Registry.lookup
 
 ```
-Registry.lookup(registry[k,v], k) -> list[v]
+Registry.lookup(registry[k,v], k) -> list[tuple[pid[tuple[]],v]]
+Registry.lookup(atom, k) -> list[tuple[pid[tuple[]],v]]
 ```
 
-The values registered under a key by living processes, in the order they registered. Elixir also returns each entry's pid; put the pid in the value when it is needed.
+The processes registered under a key, each with its value, in the order they registered: [{pid, value}].
 
 Requires: k is a map key type.
 
 ```elixir
-alx> started: GenServer.on_start[registry[string, integer]] = Registry.start_link([keys: :duplicate])
-alx> {:ok, rooms} = started
-alx> Registry.register(rooms, "lobby", 1)
-ok({})
-alx> Registry.register(rooms, "lobby", 2)
-ok({})
-alx> Registry.lookup(rooms, "lobby")
-[1, 2]
+alx> {:ok, _} = Registry.start_link(keys: :duplicate, name: Rooms)
+alx> {:ok, _} = Registry.register(Rooms, "lobby", 1)
+alx> Enum.map(Registry.lookup(Rooms, "lobby"), fn {_, value} -> value end)
+[1]
 ```
 
 ### Registry.match
 
 ```
-Registry.match(registry[k,v], k, fn[v,boolean]) -> list[tuple[integer,v]]
+Registry.match(registry[k,v], k, fn[v,boolean]) -> list[tuple[pid[tuple[]],v]]
+Registry.match(atom, k, fn[v,boolean]) -> list[tuple[pid[tuple[]],v]]
 ```
 
-The entries under a key whose values pass the test, as {process id, value}.
+The entries under a key whose values pass the test, as {pid, value} (a function, where Elixir takes a match pattern).
 
 Requires: k is a map key type.
 
 ```elixir
-alx> started: GenServer.on_start[registry[string, integer]] = Registry.start_link([keys: :duplicate])
-alx> {:ok, rooms} = started
-alx> Registry.register(rooms, "lobby", 1)
-ok({})
-alx> Registry.register(rooms, "lobby", 7)
-ok({})
-alx> Enum.map(Registry.match(rooms, "lobby", fn n -> n > 5 end), fn {_, n} -> n end)
+alx> {:ok, _} = Registry.start_link(keys: :duplicate, name: Rooms)
+alx> {:ok, _} = Registry.register(Rooms, "lobby", 1)
+alx> {:ok, _} = Registry.register(Rooms, "lobby", 7)
+alx> Enum.map(Registry.match(Rooms, "lobby", fn n -> n > 5 end), fn {_, n} -> n end)
 [7]
 ```
 
 ### Registry.meta
 
 ```
-Registry.meta(registry[k,v], atom) -> option[m]
+Registry.meta(registry[k,v], atom) -> Registry.found[m]
+Registry.meta(atom, atom) -> Registry.found[m]
 ```
 
-A value stored with put_meta. Its type comes from the annotation; a value of another type is not found.
+A value stored with put_meta: {:ok, value}, or :error. Its type is the one put_meta was given under the key.
 
 Requires: k is a map key type.
 
 ```elixir
-alx> started: GenServer.on_start[registry[string, integer]] = Registry.start_link([keys: :duplicate])
-alx> {:ok, rooms} = started
-alx> Registry.put_meta(rooms, :owner, "chat")
+alx> {:ok, _} = Registry.start_link(keys: :duplicate, name: Rooms)
+alx> Registry.put_meta(Rooms, :owner, "chat")
 :ok
-alx> owner: option[string] = Registry.meta(rooms, :owner)
-alx> owner
-some("chat")
+alx> Registry.meta(Rooms, :owner)
+{:ok, "chat"}
+alx> Registry.meta(Rooms, :nobody)
+:error
 ```
 
 ### Registry.partitions
 
 ```
 Registry.partitions(registry[k,v]) -> integer
+Registry.partitions(atom) -> integer
 ```
 
-The number of partitions; start_link takes [partitions: n] after the keys option. Each partition has its own lock, so processes registering under different keys seldom wait for each other.
+The number of partitions start_link was given with partitions:.
 
 Requires: k is a map key type.
 
 ```elixir
-alx> started: GenServer.on_start[registry[string, integer]] = Registry.start_link([keys: :duplicate], [partitions: 8])
-alx> {:ok, rooms} = started
-alx> Registry.partitions(rooms)
+alx> {:ok, _} = Registry.start_link(keys: :duplicate, name: Rooms, partitions: 8)
+alx> Registry.partitions(Rooms)
 8
 ```
 
@@ -14210,144 +14235,142 @@ alx> Registry.partitions(rooms)
 
 ```
 Registry.put_meta(registry[k,v], atom, m) -> atom
+Registry.put_meta(atom, atom, m) -> atom
 ```
 
-Stores a value under a name for the whole registry, and returns :ok.
+Stores a value under a key for the whole registry: :ok.
 
 Requires: k is a map key type.
 
 ```elixir
-alx> started: GenServer.on_start[registry[string, integer]] = Registry.start_link([keys: :duplicate])
-alx> {:ok, rooms} = started
-alx> Registry.put_meta(rooms, :owner, "chat")
+alx> {:ok, _} = Registry.start_link(keys: :duplicate, name: Rooms)
+alx> Registry.put_meta(Rooms, :owner, "chat")
 :ok
 ```
 
 ### Registry.register
 
 ```
-Registry.register(registry[k,v], k, v) -> result[tuple[],string]
+Registry.register(registry[k,v], k, v) -> Registry.registered
+Registry.register(atom, k, v) -> Registry.registered
 ```
 
-Registers the calling process under a key with a value, until it ends or unregisters. In a unique registry a key held by a living process gives error("already_registered").
+Registers the calling process under a key with a value, until it ends or unregisters: {:ok, pid}. In a unique registry a key a living process holds gives {:error, {:already_registered, pid}}.
 
 Requires: k is a map key type.
 
 ```elixir
-alx> started: GenServer.on_start[registry[atom, integer]] = Registry.start_link([keys: :unique])
-alx> {:ok, names} = started
-alx> Registry.register(names, :alpha, 1)
-ok({})
-alx> Registry.register(names, :alpha, 2)
-error("already_registered")
+alx> {:ok, _} = Registry.start_link(keys: :unique, name: Names)
+alx> {:ok, _} = Registry.register(Names, :alpha, 1)
+alx> case Registry.register(Names, :alpha, 2) do
+...>   {:error, {:already_registered, _}} -> :taken
+...>   _ -> :registered
+...> end
+:taken
 ```
 
 ### Registry.select
 
 ```
-Registry.select(registry[k,v], fn[k,integer,v,boolean]) -> list[tuple[k,integer,v]]
+Registry.select(registry[k,v], fn[k,pid[tuple[]],v,boolean]) -> list[tuple[k,pid[tuple[]],v]]
+Registry.select(atom, fn[k,pid[tuple[]],v,boolean]) -> list[tuple[k,pid[tuple[]],v]]
 ```
 
-Every entry whose key, process id and value pass the test, as {key, process id, value}, in the order the entries were registered: what Elixir's select does with a match specification.
+Every entry whose key, process and value pass the test, as {key, pid, value}, in the order registered: what Elixir's select does with a match specification.
 
 Requires: k is a map key type.
 
 ```elixir
-alx> started: GenServer.on_start[registry[string, integer]] = Registry.start_link([keys: :duplicate])
-alx> {:ok, rooms} = started
-alx> Registry.register(rooms, "lobby", 1)
-ok({})
-alx> Registry.register(rooms, "hall", 2)
-ok({})
-alx> Enum.map(Registry.select(rooms, fn key, _, _ -> key == "hall" end), fn {key, _, value} -> {key, value} end)
+alx> {:ok, _} = Registry.start_link(keys: :duplicate, name: Rooms)
+alx> {:ok, _} = Registry.register(Rooms, "lobby", 1)
+alx> {:ok, _} = Registry.register(Rooms, "hall", 2)
+alx> Enum.map(Registry.select(Rooms, fn key, _, _ -> key == "hall" end), fn {key, _, value} -> {key, value} end)
 [{"hall", 2}]
 ```
 
 ### Registry.start_link
 
 ```
-Registry.start_link(list[tuple[atom,atom]]) -> GenServer.on_start[registry[k,v]]
-Registry.start_link(list[tuple[atom,atom]], list[tuple[atom,integer]]) -> GenServer.on_start[registry[k,v]]
+Registry.start_link(list[tuple[atom,Supervisor.option]]) -> GenServer.on_start[registry[k,v]]
 ```
 
-Starts a registry: {:ok, registry}. keys: :unique allows one living entry per key; keys: :duplicate allows any number, from one process or several. The key and value types come from the annotation; keys are integers, strings, booleans or atoms.
+Starts a registry: {:ok, registry}. keys: :unique allows one living entry per key, keys: :duplicate any number; name: registers it under a name the other functions take in its place, and partitions: gives it more locks. The key and value types are those Registry.register is given under the name.
 
 Requires: k is a map key type.
 
 ```elixir
-alx> started: GenServer.on_start[registry[string, pid[string]]] = Registry.start_link([keys: :duplicate])
-alx> {:ok, rooms} = started
-alx> Registry.count(rooms)
-0
+alx> {:ok, _} = Registry.start_link(keys: :duplicate, name: Rooms)
+alx> {:ok, _} = Registry.register(Rooms, "lobby", 1)
+alx> Registry.count(Rooms)
+1
 ```
 
 ### Registry.unregister
 
 ```
-Registry.unregister(registry[k,v], k) -> boolean
+Registry.unregister(registry[k,v], k) -> atom
+Registry.unregister(atom, k) -> atom
 ```
 
-Removes the calling process's entries under a key; false when it had none.
+Removes the calling process's entries under a key: :ok.
 
 Requires: k is a map key type.
 
 ```elixir
-alx> started: GenServer.on_start[registry[atom, integer]] = Registry.start_link([keys: :unique])
-alx> {:ok, names} = started
-alx> Registry.register(names, :alpha, 1)
-ok({})
-alx> Registry.unregister(names, :alpha)
-true
-alx> Registry.lookup(names, :alpha)
+alx> {:ok, _} = Registry.start_link(keys: :unique, name: Names)
+alx> {:ok, _} = Registry.register(Names, :alpha, 1)
+alx> Registry.unregister(Names, :alpha)
+:ok
+alx> Registry.lookup(Names, :alpha)
 []
 ```
 
 ### Registry.unregister_match
 
 ```
-Registry.unregister_match(registry[k,v], k, fn[v,boolean]) -> integer
+Registry.unregister_match(registry[k,v], k, fn[v,boolean]) -> atom
+Registry.unregister_match(atom, k, fn[v,boolean]) -> atom
 ```
 
-Removes the calling process's entries under a key whose values pass the test, and returns how many it removed.
+Removes the calling process's entries under a key whose values pass the test: :ok.
 
 Requires: k is a map key type.
 
 ```elixir
-alx> started: GenServer.on_start[registry[string, integer]] = Registry.start_link([keys: :duplicate])
-alx> {:ok, rooms} = started
-alx> Registry.register(rooms, "lobby", 1)
-ok({})
-alx> Registry.register(rooms, "lobby", 7)
-ok({})
-alx> Registry.unregister_match(rooms, "lobby", fn n -> n > 5 end)
+alx> {:ok, _} = Registry.start_link(keys: :duplicate, name: Rooms)
+alx> {:ok, _} = Registry.register(Rooms, "lobby", 1)
+alx> {:ok, _} = Registry.register(Rooms, "lobby", 7)
+alx> Registry.unregister_match(Rooms, "lobby", fn n -> n > 5 end)
+:ok
+alx> Registry.count(Rooms)
 1
-alx> Registry.lookup(rooms, "lobby")
-[1]
 ```
 
 ### Registry.update_value
 
 ```
-Registry.update_value(registry[k,v], k, fn[v,v]) -> result[tuple[v,v],string]
+Registry.update_value(registry[k,v], k, fn[v,v]) -> Registry.updated[v]
+Registry.update_value(atom, k, fn[v,v]) -> Registry.updated[v]
 ```
 
-Replaces the value of the calling process's entry under a key with the function's result: ok({new, old}), or error("not_registered").
+Replaces the value of the calling process's entry under a key with the function's result: {new, old}, or :error when it has none.
 
 Requires: k is a map key type.
 
 ```elixir
-alx> started: GenServer.on_start[registry[atom, integer]] = Registry.start_link([keys: :unique])
-alx> {:ok, names} = started
-alx> Registry.register(names, :hits, 1)
-ok({})
-alx> Registry.update_value(names, :hits, fn n -> n + 1 end)
-ok({2, 1})
+alx> {:ok, _} = Registry.start_link(keys: :unique, name: Names)
+alx> {:ok, _} = Registry.register(Names, :hits, 1)
+alx> Registry.update_value(Names, :hits, fn n -> n + 1 end)
+{2, 1}
+alx> Registry.update_value(Names, :misses, fn n -> n + 1 end)
+:error
 ```
 
 ### Registry.values
 
 ```
 Registry.values(registry[k,v], k, pid[a]) -> list[v]
+Registry.values(atom, k, pid[a]) -> list[v]
 ```
 
 The values one process registered under a key.
@@ -14355,12 +14378,9 @@ The values one process registered under a key.
 Requires: k is a map key type.
 
 ```elixir
-alx> started: GenServer.on_start[registry[string, integer]] = Registry.start_link([keys: :duplicate])
-alx> {:ok, rooms} = started
-alx> Registry.register(rooms, "lobby", 1)
-ok({})
-alx> me: pid[string] = Process.self(4)
-alx> Registry.values(rooms, "lobby", me)
+alx> {:ok, _} = Registry.start_link(keys: :duplicate, name: Rooms)
+alx> {:ok, _} = Registry.register(Rooms, "lobby", 1)
+alx> Registry.values(Rooms, "lobby", self())
 [1]
 ```
 
