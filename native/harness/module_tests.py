@@ -35,7 +35,8 @@ ELSEWHERE = {'IO.gets': 'system', 'IO.read_line': 'io_input', 'IO.read_all': 'io
              'System.stop': 'processes',
              **{f'Supervisor.{name}': 'elixir_programs' for name in ('child_spec', 'count_children', 'delete_child', 'init', 'restart_child', 'start_child', 'terminate_child', 'which_children')},
              'DynamicSupervisor.init': 'elixir_programs', 'Task.child_spec': 'elixir_programs', 'Agent.child_spec': 'elixir_programs',
-             'Registry.lock': 'elixir_programs'}
+             'Registry.lock': 'elixir_programs',
+             **{f'Logger.{name}': 'elixir_programs' for name in ('notice', 'critical', 'alert', 'emergency')}}
 
 
 def gate_text(gate):
