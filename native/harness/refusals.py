@@ -6,8 +6,10 @@ command says of each, its file, line, column and reason, is in
 harness/refusals.json.xz by the program's SHA-256, and alchem says the same,
 word for word. A program the pinned check accepts and the compiler refuses
 (UNSAID: the pinned command then fails to build it and names no place) is
-said with the place of the function at least. Nothing is refused with the
-one message alone.
+said with the place of the function at least, and so is one that calls a
+function whose result follows Elixir where the pinned one's did not
+(elixir_forms.started), which the pinned reason may no longer fit. Nothing
+is refused with the one message alone.
 
     refusals.py --record PINNED   write refusals.json.xz from the pinned command line
 """
@@ -23,6 +25,7 @@ import re
 import subprocess
 import sys
 import tempfile
+from elixir_forms import started
 
 ROOT = Path(__file__).resolve().parents[1]
 CASES = ROOT / 'harness/refusals.json.xz'
@@ -87,19 +90,22 @@ def verify(compiler):
         alchem = Path(top) / 'alchem'
         builder.build(compiler, alchem, builder.platform_of(compiler).startswith('darwin/'))
         seen = all_of(alchem, texts)
-    unsaid = 0
+    unsaid = departed = 0
     loose = {hashlib.sha256(text.encode()).hexdigest() for text in LOOSE}
     for key, text in texts.items():
         if key in loose:
             # Some of these are programs.
             assert seen[key] == held[key], (text, seen[key], held[key])
+        elif held[key] and started(text):
+            departed += 1
+            assert re.match(r'm\.alc:\d+:\d+: ', seen[key]), (text, seen[key])
         elif held[key]:
             assert seen[key] == held[key], (text, seen[key], held[key])
         else:
             unsaid += 1
             assert re.match(r'm\.alc:\d+:\d+: ', seen[key]), (text, seen[key])
     assert unsaid <= UNSAID, unsaid
-    print(f'refusals: {len(texts) - unsaid} programs are refused word for word as the pinned command refuses them, and {unsaid} more with a place')
+    print(f'refusals: {len(texts) - unsaid - departed} programs are refused word for word as the pinned command refuses them, and {unsaid + departed} more with a place')
 
 
 if __name__ == '__main__':

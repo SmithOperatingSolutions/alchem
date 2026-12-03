@@ -1620,11 +1620,26 @@ ins_tagged:
  mov al,123
  call ins_char
  pop rsi
+# The tag is an atom, which Elixir writes after a colon but nil alone.
 1:
+ push rsi
+ push rdi
+ push r8
+ push r9
+ call ins_count
+ lea rdi,[rip+ins_atom_bare]
+ call ins_atom_in
+ pop r9
+ pop r8
+ pop rdi
+ pop rsi
+ test eax,eax
+ jnz 2f
  push rsi
  mov al,58
  call ins_char
  pop rsi
+2:
  call ins_count
  call ins_text
  pop rdx

@@ -35,13 +35,14 @@
     Process._link(g, Sys.peek(g), t.at)
     t
   end
+# Elixir's {:ok, pid}: the task's process, which may be awaited here.
 #: start/1 needs _start/1
-  def start(f: fn[a]): task[a] do
-    Task._start(f)
+  def start(f: fn[a]): tuple[atom, task[a]] do
+    {:ok, Task._start(f)}
   end
 #: start_link/1 needs async/1
-  def start_link(f: fn[a]): task[a] do
-    Task.async(f)
+  def start_link(f: fn[a]): tuple[atom, task[a]] do
+    {:ok, Task.async(f)}
   end
 # The task of process q after up to ms milliseconds: 0 still running, 1
 # over with its result, 2 over without one.
@@ -63,10 +64,30 @@
   def await(t: task[a]): a do
     Task.await(t, 5000)
   end
-#: yield/2 needs Process._reason/1 _yield/2
-  def yield(t: task[a], ms: integer): option[result[a, string]] do
+# Elixir's {:ok, result}, {:exit, reason} or nil when the task is still
+# running.
+#: struct Task.Yield_result__tagged
+  type Task.Yield_result__tagged[a] do
+    ok__1(e1: a)
+    exit__1(e1: GenServer.Reason__tagged)
+    nil__0
+  end
+# The reason a process ended with: the atoms Elixir gives as atoms, any
+# other text as it is.
+#: _exit/1
+  def _exit(r: string): GenServer.Reason__tagged do
+    case r do
+      "normal" -> GenServer.Reason__tagged.__atom__1(:normal)
+      "shutdown" -> GenServer.Reason__tagged.__atom__1(:shutdown)
+      "killed" -> GenServer.Reason__tagged.__atom__1(:killed)
+      "noproc" -> GenServer.Reason__tagged.__atom__1(:noproc)
+      _ -> GenServer.Reason__tagged.__string__1(r)
+    end
+  end
+#: yield/2 needs Process._reason/1 _exit/1 _yield/2
+  def yield(t: task[a], ms: integer): Task.Yield_result__tagged[a] do
     k = Task._yield(t.at, ms)
-    if k == 0 do none else if k == 2 do some(error(Process._reason(t.at))) else some(ok(Process.__any(Sys.peek(t.at + 304)))) end end
+    if k == 0 do Task.Yield_result__tagged.nil__0 else if k == 2 do Task.Yield_result__tagged.exit__1(Task._exit(Process._reason(t.at))) else Task.Yield_result__tagged.ok__1(Process.__any(Sys.peek(t.at + 304))) end end
   end
 #: shutdown/1 needs Process._halt/1
   def shutdown(t: task[a]): boolean do
@@ -138,10 +159,10 @@
   end
 # The child spec of {Task, fun} in a supervisor's children, as Elixir's:
 # a temporary child that runs the function, linked to the supervisor.
-#: child_spec/1 needs start_link/1 Supervisor.sup_child/3 Supervisor._sup_pid/1
+#: child_spec/1 needs async/1 Supervisor.sup_child/3 Supervisor._sup_pid/1
   def child_spec(f: fn[a]): Supervisor.child_spec do
     start: fn[GenServer.On_start__tagged[pid[tuple[]]]] = fn(): GenServer.On_start__tagged[pid[tuple[]]] do
-      t = Task.start_link(f)
+      t = Task.async(f)
       GenServer.On_start__tagged.ok__1(Supervisor._sup_pid(t.at))
     end
     spec = Supervisor.sup_child(:"Elixir.Task", start, :worker)

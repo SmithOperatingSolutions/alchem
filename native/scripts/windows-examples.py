@@ -353,6 +353,13 @@ def gate_case(gate, module, i, run):
     fix = getattr(module, 'AS_ELIXIR', None)
     if fix:
         case.update(out=fix(case['out']), err=fix(case['err']))
+    # And one that gives the compiler its programs otherwise than they are
+    # written says how (harness/elixir_forms.py, bound); a program is named
+    # by its text as written.
+    case['written'] = case['source']
+    compiled = getattr(module, 'AS_COMPILED', None)
+    if compiled:
+        case['source'] = compiled(case['source'])
     return case
 
 
@@ -374,11 +381,11 @@ def gate_cases():
             case = gate_case(path.stem, module, i, run)
             if case is None:
                 bundles += 1
-            elif hashlib.sha1(case['source'].encode()).hexdigest()[:16] in GATE_SKIPPED:
+            elif hashlib.sha1(case['written'].encode()).hexdigest()[:16] in GATE_SKIPPED:
                 otherwise.append(case)
             else:
                 alike.append(case)
-    named = {hashlib.sha1(c['source'].encode()).hexdigest()[:16] for c in otherwise}
+    named = {hashlib.sha1(c['written'].encode()).hexdigest()[:16] for c in otherwise}
     assert named == set(GATE_SKIPPED), f'programs of GATE_SKIPPED are gone: take them out: {sorted(set(GATE_SKIPPED) - named)}'
     return alike, otherwise, bundles
 

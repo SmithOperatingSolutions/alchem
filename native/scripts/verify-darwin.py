@@ -136,7 +136,10 @@ def corpus(compiler, k=1, n=1):
             return ['ran', r.returncode, r.stdout.decode('utf8', 'replace').replace(tmp, '/tmp'), r.stderr.decode('utf8', 'replace').replace(tmp, '/tmp')]
 
     # The k-th of n parts runs every n-th example from the k-th.
-    cases = [c for c in examples.cases() if '/'.join(c[0].split('/')[:2]) not in examples.DROPPED][k - 1::n]
+    # An example that calls a function whose result follows Elixir where the
+    # pinned compiler's does not ({:ok, agent} = Agent.start(...)) is built
+    # through alchem and compared with Elixir by harness/elixir_parity.py.
+    cases = [c for c in examples.cases() if '/'.join(c[0].split('/')[:2]) not in examples.DROPPED and not departures.started(c[1])][k - 1::n]
     with ThreadPoolExecutor(8) as pool:
         wanted = list(pool.map(lambda c: run([str(pinned), 'run'], c[1], False), cases))
         got = list(pool.map(lambda c: run([str(compiler)], c[1], True), cases))

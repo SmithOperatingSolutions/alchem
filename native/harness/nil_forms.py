@@ -22,7 +22,7 @@ import lzma
 import subprocess
 import sys
 import tempfile
-from elixir_forms import elixir
+from elixir_forms import bound, elixir
 
 # What the pinned compiler printed, as Elixir writes it (scripts/windows-examples.py).
 AS_ELIXIR = elixir
@@ -37,6 +37,8 @@ def verify(compiler):
     with tempfile.TemporaryDirectory(prefix='alchem-nil-forms-') as d:
         def one(item):
             number,(source,status,stdout,stderr)=item
+            # An agent's start gives {:ok, agent} as in Elixir (elixir_forms.bound).
+            source=bound(source)
             built=subprocess.run([str(compiler)],input=source.encode(),capture_output=True,env={'PATH':''},timeout=120)
             if status is None:
                 assert (built.returncode,built.stdout)==(65,b''),(source,built.returncode)

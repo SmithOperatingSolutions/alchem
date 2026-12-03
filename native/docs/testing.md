@@ -77,6 +77,17 @@ gates that hold the reference's output compare with it rewritten by
 `harness/elixir_forms.py`, and the few answers no rule can rewrite are
 written in the gate as Elixir gives them.
 
+Where a function's result now follows Elixir's and the reference's did not
+(`{:ok, agent}` from `Agent.start`, `{:ok, value}`, `{:exit, reason}` or
+`nil` from `Task.yield`: `elixir_forms.STARTED`), the tests that call it
+are this compiler's alone: `tests/fixtures` (the test files) and
+`tests/programs` (programs with the output they give beside them, run by
+`alchem test` as a directory of programs), which the gate `fixtures` runs
+with the shared `../tests/fixtures`. A text of a gate that holds the
+reference's word for such a call departs from it (`started`), and a program
+written for the reference binds the start to what it gives beside `:ok`
+(`bound`, `matched`).
+
 ## Without Go or Rust
 
 The quick gates need neither Go nor Rust. What the pinned Go compiler said

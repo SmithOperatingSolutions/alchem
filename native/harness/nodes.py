@@ -25,6 +25,11 @@ import os
 import signal
 import subprocess
 from placing import placed
+from elixir_forms import bound
+
+# How a program of RUNS is given to the compiler (scripts/windows-examples.py
+# too): with a start bound to what it gives beside :ok.
+AS_COMPILED = bound
 import sys
 import tempfile
 
@@ -1661,6 +1666,8 @@ def bounds(directory,seconds):
 
 
 def build(compiler,source,path):
+    # An agent's start gives {:ok, agent} as in Elixir (elixir_forms.bound).
+    source=bound(source.decode('utf8','surrogateescape')).encode('utf8','surrogateescape')
     built=subprocess.run([str(compiler)],input=source,capture_output=True,env={'PATH':''},timeout=180)
     assert (built.returncode,built.stderr)==(0,b''),(source,built.returncode,built.stderr)
     return placed(path,built.stdout)

@@ -11146,13 +11146,13 @@ true
 ### Task.start
 
 ```
-Task.start(fn[a]) -> task[a]
+Task.start(fn[a]) -> tuple[atom,task[a]]
 ```
 
-Runs the function in its own process, not linked to the caller, for work nobody needs to wait for; the task can still be awaited or shut down.
+Runs the function in its own process, not linked to the caller, for work nobody needs to wait for: {:ok, task}, as Elixir gives {:ok, pid}. The task can still be awaited or shut down.
 
 ```elixir
-alx> task = Task.start(fn -> 5 end)
+alx> {:ok, task} = Task.start(fn -> 5 end)
 alx> Task.await(task)
 5
 ```
@@ -11160,13 +11160,13 @@ alx> Task.await(task)
 ### Task.start_link
 
 ```
-Task.start_link(fn[a]) -> task[a]
+Task.start_link(fn[a]) -> tuple[atom,task[a]]
 ```
 
 Like Task.start, linked to the caller: a task that fails takes the caller with it.
 
 ```elixir
-alx> task = Task.start_link(fn -> 8 end)
+alx> {:ok, task} = Task.start_link(fn -> 8 end)
 alx> Task.await(task, 1000)
 8
 ```
@@ -11174,17 +11174,17 @@ alx> Task.await(task, 1000)
 ### Task.yield
 
 ```
-Task.yield(task[a], integer) -> option[result[a,string]]
+Task.yield(task[a], integer) -> Task.yield_result[a]
 ```
 
-Waits up to the given milliseconds: some(ok(value)) when the task finished, some(error(reason)) when it failed, none when it is still running.
+Waits up to the given milliseconds: {:ok, value} when the task finished, {:exit, reason} when it failed, nil when it is still running.
 
 ```elixir
 alx> Task.yield(Task.async(fn -> 42 end), 1000)
-some(ok(42))
+{:ok, 42}
 alx> slow = Task.async(fn -> Process.sleep(60000) end)
 alx> Task.yield(slow, 1)
-none
+nil
 alx> Task.shutdown(slow)
 true
 ```
@@ -11307,20 +11307,20 @@ A process holding a state that functions read and update.
 ### Agent.cast
 
 ```
-Agent.cast(atom, fn[s,s]) -> boolean
-Agent.cast(agent[s], fn[s,s]) -> boolean
+Agent.cast(atom, fn[s,s]) -> atom
+Agent.cast(agent[s], fn[s,s]) -> atom
 ```
 
-Queues a state update without waiting for it; false when the agent has stopped.
+Queues a state update without waiting for it: :ok, as in Elixir, whether or not the agent is still running.
 
 ```elixir
-alx> counter = Agent.start(fn -> 0 end)
+alx> {:ok, counter} = Agent.start(fn -> 0 end)
 alx> Agent.cast(counter, fn n -> n + 1 end)
-true
+:ok
 alx> Agent.get(counter, fn n -> n end)
 1
 alx> Agent.stop(counter)
-true
+:ok
 ```
 
 ### Agent.child_spec
@@ -11342,11 +11342,11 @@ Agent.get(agent[s], fn[s,r], integer) -> r
 Runs the function on the state inside the agent and returns its result. A last argument waits that many milliseconds instead of 5 seconds.
 
 ```elixir
-alx> counter = Agent.start(fn -> 41 end)
+alx> {:ok, counter} = Agent.start(fn -> 41 end)
 alx> Agent.get(counter, fn n -> n + 1 end)
 42
 alx> Agent.stop(counter)
-true
+:ok
 ```
 
 ### Agent.get_and_update
@@ -11360,47 +11360,47 @@ Agent.get_and_update(agent[s], fn[s,tuple[r,s]], integer) -> r
 The function returns {reply, next_state}: one step that reads and changes the state.
 
 ```elixir
-alx> counter = Agent.start(fn -> 10 end)
+alx> {:ok, counter} = Agent.start(fn -> 10 end)
 alx> Agent.get_and_update(counter, fn n -> {n, n + 1} end)
 10
 alx> Agent.get(counter, fn n -> n end)
 11
 alx> Agent.stop(counter)
-true
+:ok
 ```
 
 ### Agent.start
 
 ```
-Agent.start(fn[s]) -> agent[s]
-Agent.start(fn[s], list[tuple[atom,atom]]) -> agent[s]
+Agent.start(fn[s]) -> GenServer.on_start[agent[s]]
+Agent.start(fn[s], list[tuple[atom,atom]]) -> GenServer.on_start[agent[s]]
 ```
 
-Starts a process holding the state the function returns.
+Starts a process holding the state the function returns: {:ok, agent}, as Elixir gives {:ok, pid}. With [name: :name] a name a living process has already gives {:error, {:already_started, agent}}.
 
 ```elixir
-alx> counter = Agent.start(fn -> 0 end)
+alx> {:ok, counter} = Agent.start(fn -> 0 end)
 alx> Agent.get(counter, fn n -> n end)
 0
 alx> Agent.stop(counter)
-true
+:ok
 ```
 
 ### Agent.start_link
 
 ```
-Agent.start_link(fn[s]) -> agent[s]
-Agent.start_link(fn[s], list[tuple[atom,atom]]) -> agent[s]
+Agent.start_link(fn[s]) -> GenServer.on_start[agent[s]]
+Agent.start_link(fn[s], list[tuple[atom,atom]]) -> GenServer.on_start[agent[s]]
 ```
 
 Like Agent.start, and also links the agent to the process starting it. With [name: :name] the agent is registered under the name, and the functions that take an agent also take the name; the state's type then comes from the function's annotation.
 
 ```elixir
-alx> names = Agent.start_link(fn -> ["ada"] end)
+alx> {:ok, names} = Agent.start_link(fn -> ["ada"] end)
 alx> Agent.get(names, &length(&1))
 1
 alx> Agent.stop(names)
-true
+:ok
 alx> Agent.start_link(fn -> 1 end, [name: :doc_agent])
 alx> Agent.get(:doc_agent, fn(n: integer): integer do n + 1 end)
 2
@@ -11409,34 +11409,34 @@ alx> Agent.get(:doc_agent, fn(n: integer): integer do n + 1 end)
 ### Agent.stop
 
 ```
-Agent.stop(agent[s]) -> boolean
+Agent.stop(agent[s]) -> atom
 ```
 
-Stops the agent.
+Stops the agent: :ok. An agent that is no longer running cannot be stopped, which raises.
 
 ```elixir
-alx> counter = Agent.start(fn -> 0 end)
+alx> {:ok, counter} = Agent.start(fn -> 0 end)
 alx> Agent.stop(counter)
-true
+:ok
 ```
 
 ### Agent.update
 
 ```
-Agent.update(atom, fn[s,s])
-Agent.update(agent[s], fn[s,s])
-Agent.update(agent[s], fn[s,s], integer)
+Agent.update(atom, fn[s,s]) -> atom
+Agent.update(agent[s], fn[s,s]) -> atom
+Agent.update(agent[s], fn[s,s], integer) -> atom
 ```
 
-Replaces the state with the function's result, waiting until it is done.
+Replaces the state with the function's result, waiting until it is done: :ok.
 
 ```elixir
-alx> counter = Agent.start(fn -> 0 end)
+alx> {:ok, counter} = Agent.start(fn -> 0 end)
 alx> Agent.update(counter, fn n -> n + 5 end)
 alx> Agent.get(counter, fn n -> n end)
 5
 alx> Agent.stop(counter)
-true
+:ok
 ```
 
 ### Agent.whereis
@@ -13805,7 +13805,8 @@ The number of entries held by living processes.
 Requires: k is a map key type.
 
 ```elixir
-alx> rooms: registry[string, integer] = Registry.start_link([keys: :duplicate])
+alx> started: GenServer.on_start[registry[string, integer]] = Registry.start_link([keys: :duplicate])
+alx> {:ok, rooms} = started
 alx> worker: pid[integer] = Process.spawn(fn(self: pid[integer]): integer do
 ...>   Registry.register(rooms, "lobby", 1)
 ...>   Process.receive(self, 60000)
@@ -13833,7 +13834,8 @@ How many entries under a key have values that pass the test.
 Requires: k is a map key type.
 
 ```elixir
-alx> rooms: registry[string, integer] = Registry.start_link([keys: :duplicate])
+alx> started: GenServer.on_start[registry[string, integer]] = Registry.start_link([keys: :duplicate])
+alx> {:ok, rooms} = started
 alx> Registry.register(rooms, "lobby", 1)
 ok({})
 alx> Registry.register(rooms, "lobby", 7)
@@ -13853,7 +13855,8 @@ Calls the function with the entries under a key, as {process id, value}, when th
 Requires: k is a map key type.
 
 ```elixir
-alx> rooms: registry[string, pid[string]] = Registry.start_link([keys: :duplicate])
+alx> started: GenServer.on_start[registry[string, pid[string]]] = Registry.start_link([keys: :duplicate])
+alx> {:ok, rooms} = started
 alx> me: pid[string] = Process.self(4)
 alx> Registry.register(rooms, "news", me)
 ok({})
@@ -13874,7 +13877,8 @@ The process ids and values registered under a key by living processes, in the or
 Requires: k is a map key type.
 
 ```elixir
-alx> rooms: registry[string, integer] = Registry.start_link([keys: :duplicate])
+alx> started: GenServer.on_start[registry[string, integer]] = Registry.start_link([keys: :duplicate])
+alx> {:ok, rooms} = started
 alx> Registry.register(rooms, "lobby", 1)
 ok({})
 alx> me: pid[string] = Process.self(4)
@@ -13893,7 +13897,8 @@ The keys a process holds, in the order it first registered under each.
 Requires: k is a map key type.
 
 ```elixir
-alx> rooms: registry[string, integer] = Registry.start_link([keys: :duplicate])
+alx> started: GenServer.on_start[registry[string, integer]] = Registry.start_link([keys: :duplicate])
+alx> {:ok, rooms} = started
 alx> Registry.register(rooms, "lobby", 1)
 ok({})
 alx> me: pid[string] = Process.self(4)
@@ -13912,7 +13917,8 @@ The values registered under a key by living processes, in the order they registe
 Requires: k is a map key type.
 
 ```elixir
-alx> rooms: registry[string, integer] = Registry.start_link([keys: :duplicate])
+alx> started: GenServer.on_start[registry[string, integer]] = Registry.start_link([keys: :duplicate])
+alx> {:ok, rooms} = started
 alx> Registry.register(rooms, "lobby", 1)
 ok({})
 alx> Registry.register(rooms, "lobby", 2)
@@ -13932,7 +13938,8 @@ The entries under a key whose values pass the test, as {process id, value}.
 Requires: k is a map key type.
 
 ```elixir
-alx> rooms: registry[string, integer] = Registry.start_link([keys: :duplicate])
+alx> started: GenServer.on_start[registry[string, integer]] = Registry.start_link([keys: :duplicate])
+alx> {:ok, rooms} = started
 alx> Registry.register(rooms, "lobby", 1)
 ok({})
 alx> Registry.register(rooms, "lobby", 7)
@@ -13952,7 +13959,8 @@ A value stored with put_meta. Its type comes from the annotation; a value of ano
 Requires: k is a map key type.
 
 ```elixir
-alx> rooms: registry[string, integer] = Registry.start_link([keys: :duplicate])
+alx> started: GenServer.on_start[registry[string, integer]] = Registry.start_link([keys: :duplicate])
+alx> {:ok, rooms} = started
 alx> Registry.put_meta(rooms, :owner, "chat")
 :ok
 alx> owner: option[string] = Registry.meta(rooms, :owner)
@@ -13971,7 +13979,8 @@ The number of partitions; start_link takes [partitions: n] after the keys option
 Requires: k is a map key type.
 
 ```elixir
-alx> rooms: registry[string, integer] = Registry.start_link([keys: :duplicate], [partitions: 8])
+alx> started: GenServer.on_start[registry[string, integer]] = Registry.start_link([keys: :duplicate], [partitions: 8])
+alx> {:ok, rooms} = started
 alx> Registry.partitions(rooms)
 8
 ```
@@ -13987,7 +13996,8 @@ Stores a value under a name for the whole registry, and returns :ok.
 Requires: k is a map key type.
 
 ```elixir
-alx> rooms: registry[string, integer] = Registry.start_link([keys: :duplicate])
+alx> started: GenServer.on_start[registry[string, integer]] = Registry.start_link([keys: :duplicate])
+alx> {:ok, rooms} = started
 alx> Registry.put_meta(rooms, :owner, "chat")
 :ok
 ```
@@ -14003,7 +14013,8 @@ Registers the calling process under a key with a value, until it ends or unregis
 Requires: k is a map key type.
 
 ```elixir
-alx> names: registry[atom, integer] = Registry.start_link([keys: :unique])
+alx> started: GenServer.on_start[registry[atom, integer]] = Registry.start_link([keys: :unique])
+alx> {:ok, names} = started
 alx> Registry.register(names, :alpha, 1)
 ok({})
 alx> Registry.register(names, :alpha, 2)
@@ -14021,7 +14032,8 @@ Every entry whose key, process id and value pass the test, as {key, process id, 
 Requires: k is a map key type.
 
 ```elixir
-alx> rooms: registry[string, integer] = Registry.start_link([keys: :duplicate])
+alx> started: GenServer.on_start[registry[string, integer]] = Registry.start_link([keys: :duplicate])
+alx> {:ok, rooms} = started
 alx> Registry.register(rooms, "lobby", 1)
 ok({})
 alx> Registry.register(rooms, "hall", 2)
@@ -14033,16 +14045,17 @@ alx> Enum.map(Registry.select(rooms, fn key, _, _ -> key == "hall" end), fn {key
 ### Registry.start_link
 
 ```
-Registry.start_link(list[tuple[atom,atom]]) -> registry[k,v]
-Registry.start_link(list[tuple[atom,atom]], list[tuple[atom,integer]]) -> registry[k,v]
+Registry.start_link(list[tuple[atom,atom]]) -> GenServer.on_start[registry[k,v]]
+Registry.start_link(list[tuple[atom,atom]], list[tuple[atom,integer]]) -> GenServer.on_start[registry[k,v]]
 ```
 
-Starts a registry. keys: :unique allows one living entry per key; keys: :duplicate allows any number, from one process or several. The key and value types come from the annotation; keys are integers, strings, booleans or atoms.
+Starts a registry: {:ok, registry}. keys: :unique allows one living entry per key; keys: :duplicate allows any number, from one process or several. The key and value types come from the annotation; keys are integers, strings, booleans or atoms.
 
 Requires: k is a map key type.
 
 ```elixir
-alx> rooms: registry[string, pid[string]] = Registry.start_link([keys: :duplicate])
+alx> started: GenServer.on_start[registry[string, pid[string]]] = Registry.start_link([keys: :duplicate])
+alx> {:ok, rooms} = started
 alx> Registry.count(rooms)
 0
 ```
@@ -14058,7 +14071,8 @@ Removes the calling process's entries under a key; false when it had none.
 Requires: k is a map key type.
 
 ```elixir
-alx> names: registry[atom, integer] = Registry.start_link([keys: :unique])
+alx> started: GenServer.on_start[registry[atom, integer]] = Registry.start_link([keys: :unique])
+alx> {:ok, names} = started
 alx> Registry.register(names, :alpha, 1)
 ok({})
 alx> Registry.unregister(names, :alpha)
@@ -14078,7 +14092,8 @@ Removes the calling process's entries under a key whose values pass the test, an
 Requires: k is a map key type.
 
 ```elixir
-alx> rooms: registry[string, integer] = Registry.start_link([keys: :duplicate])
+alx> started: GenServer.on_start[registry[string, integer]] = Registry.start_link([keys: :duplicate])
+alx> {:ok, rooms} = started
 alx> Registry.register(rooms, "lobby", 1)
 ok({})
 alx> Registry.register(rooms, "lobby", 7)
@@ -14100,7 +14115,8 @@ Replaces the value of the calling process's entry under a key with the function'
 Requires: k is a map key type.
 
 ```elixir
-alx> names: registry[atom, integer] = Registry.start_link([keys: :unique])
+alx> started: GenServer.on_start[registry[atom, integer]] = Registry.start_link([keys: :unique])
+alx> {:ok, names} = started
 alx> Registry.register(names, :hits, 1)
 ok({})
 alx> Registry.update_value(names, :hits, fn n -> n + 1 end)
@@ -14118,7 +14134,8 @@ The values one process registered under a key.
 Requires: k is a map key type.
 
 ```elixir
-alx> rooms: registry[string, integer] = Registry.start_link([keys: :duplicate])
+alx> started: GenServer.on_start[registry[string, integer]] = Registry.start_link([keys: :duplicate])
+alx> {:ok, rooms} = started
 alx> Registry.register(rooms, "lobby", 1)
 ok({})
 alx> me: pid[string] = Process.self(4)

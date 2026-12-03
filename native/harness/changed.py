@@ -14,7 +14,10 @@ run with `test --seed 1`). Every one gives the same here, but those listed as
 refused: programs the pinned compiler takes and the native one does not,
 yet. The list only gets shorter (REFUSED). A change the pinned compiler
 refuses is kept, with its message: the native one must refuse it with the
-same message at the same line and column.
+same message at the same line and column. A program that calls a function
+whose result follows Elixir where the pinned compiler's did not
+(elixir_forms.started) is left out: what it was written for no longer holds
+(native/tests/fixtures has its tests as they are now).
 
 The changes themselves are checked first, on lines written here: what each
 makes of a line, and the lines it leaves alone.
@@ -24,7 +27,7 @@ from importlib.util import module_from_spec, spec_from_file_location
 import json
 import lzma
 from pathlib import Path
-from elixir_forms import elixir
+from elixir_forms import elixir, started
 import sys
 import tempfile
 
@@ -100,12 +103,13 @@ def verify(compiler):
         builder.build(compiler, alchem, builder.platform_of(compiler).startswith('darwin/'))
         with ThreadPoolExecutor(4) as pool:
             found = list(pool.map(lambda case: made.ran(alchem, case[0]), held['cases']))
+    departed = {number for number, case in enumerate(held['cases']) if started(case[0])}
     wrong = [(number, case[0][-400:], case[1:], given) for number, (case, given) in enumerate(zip(held['cases'], found))
-             if number not in refused and list(given) != [case[1], elixir(case[2])]]
+             if number not in refused and number not in departed and list(given) != [case[1], elixir(case[2])]]
     assert not wrong, (len(wrong), wrong[:2])
     still = [number for number in refused if list(found[number]) != [held['cases'][number][1], elixir(held['cases'][number][2])]]
     assert all('E_COMPILE' in found[number][1] for number in still), still
-    print(f'changed: {len(CHANGES)} lines are changed as said; {len(held["cases"]) - len(refused)} changed programs give what the pinned compiler gives; {len(still)} of the {len(refused)} known refusals remain')
+    print(f'changed: {len(CHANGES)} lines are changed as said; {len(held["cases"]) - len(refused) - len(departed)} changed programs give what the pinned compiler gives ({len(departed)} call a function whose result follows Elixir); {len(still)} of the {len(refused)} known refusals remain')
 
 
 if __name__ == '__main__':

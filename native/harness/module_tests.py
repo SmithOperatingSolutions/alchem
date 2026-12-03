@@ -2,7 +2,9 @@
 """Every function of a library module is called in the module's test file.
 
 tests/fixtures/<module>_module_test.alc (io_ansi_module_test.alc for
-IO.ANSI) holds a module's tests: what each function gives, at its bounds
+IO.ANSI), or the same name in native/tests/fixtures for a module whose
+results follow Elixir where the frozen Go reference's do not, holds a
+module's tests: what each function gives, at its bounds
 and where it fails, as docs/library-reference.md says and the pinned
 compiler's programs give it. The fixtures run under both compilers, so a
 test is also a comparison of the two.
@@ -54,7 +56,9 @@ def documented():
 
 
 def test_file(module):
-    return REPOSITORY / 'tests/fixtures' / (module.lower().replace('.', '_') + '_module_test.alc')
+    name = module.lower().replace('.', '_') + '_module_test.alc'
+    native = ROOT / 'tests/fixtures' / name
+    return native if native.exists() else REPOSITORY / 'tests/fixtures' / name
 
 
 def verify(compiler=None):

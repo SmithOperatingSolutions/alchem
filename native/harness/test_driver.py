@@ -23,6 +23,7 @@ import subprocess
 import sys
 import tempfile
 from importlib.util import module_from_spec,spec_from_file_location
+from elixir_forms import bound, matched, rebundled
 
 ROOT=Path(__file__).resolve().parents[1]
 
@@ -41,6 +42,8 @@ def shown(text,root):
 
 def lay(files,root):
     for path,text in files.items():
+        # An agent's start gives {:ok, agent} as in Elixir (elixir_forms.matched).
+        if path.endswith('.alc'):text=matched(text)
         (root/path).parent.mkdir(parents=True,exist_ok=True);(root/path).write_bytes(text.encode('utf8','surrogateescape'))
 
 
@@ -66,7 +69,8 @@ def covered(compiler,made,root,temporary,test):
     """The cover file of one test file's program."""
     bundle=subprocess.run([str(made['alchem-bundle']),test],capture_output=True,cwd=root,env={'PATH':''},timeout=120)
     assert bundle.returncode==0,(test,bundle.stderr)
-    built=subprocess.run([str(compiler)],input=bundle.stdout,capture_output=True,env={'PATH':''},timeout=300)
+    # The compiler alone is given {:ok, agent} as the front end gives it (elixir_forms.bound).
+    built=subprocess.run([str(compiler)],input=rebundled(bundle.stdout,bound),capture_output=True,env={'PATH':''},timeout=300)
     assert (built.returncode,built.stderr)==(0,b''),(test,built.returncode,built.stderr)
     out=temporary/'covered';out.unlink(missing_ok=True);out.write_bytes(built.stdout);out.chmod(0o700);cover=temporary/'cover'
     if cover.exists():cover.unlink()

@@ -7,12 +7,20 @@ programs are ones whose outcome does not depend on how the pinned runtime's
 goroutines are scheduled: nothing here prints a process number that a race
 decides, an address or a time. Each native program runs under
 scripts/limited with a few seconds to live, since a scheduler that goes
-wrong is exactly what never ends."""
+wrong is exactly what never ends. Where a result now follows Elixir (an
+agent's start gives {:ok, agent}, Task.yield {:exit, reason} or nil,
+Agent.stop and cast :ok), a program binds it so (elixir_forms.bound) and
+what it prints is Elixir's form."""
 from pathlib import Path
 import os
 import subprocess
 import sys
 import tempfile
+from elixir_forms import bound
+
+# How a program of RUNS is given to the compiler (scripts/windows-examples.py
+# too): with a start bound to what it gives beside :ok.
+AS_COMPILED = bound
 
 ROOT=Path(__file__).resolve().parents[1]
 # (program, status, standard output, standard error) as the pinned compiler runs it
@@ -436,7 +444,7 @@ RUNS=[('defmodule Example do\n'
   '  end\n'
   'end\n',
   0,
-  b'some(error("division by zero"))\n{true, 0, 2, "division by zero"}\n',
+  b'{:exit, "division by zero"}\n{true, 0, 2, "division by zero"}\n',
   b''),
  ('defmodule Example do\n'
   '  def main() do\n'
@@ -464,7 +472,7 @@ RUNS=[('defmodule Example do\n'
   '  end\n'
   'end\n',
   0,
-  b'some(error("oops"))\nsome(error("oops"))\n',
+  b'{:exit, "oops"}\n{:exit, "oops"}\n',
   b''),
  ('defmodule Example do\n'
   '  def main() do\n'
@@ -478,7 +486,7 @@ RUNS=[('defmodule Example do\n'
   b''),
  ('defmodule Example do\n'
   '  def main() do\n'
-  'ts = [Task.start(fn -> 1 end), Task.start(fn -> Process.sleep(300) end)]\n'
+  'ts = [elem(Task.start(fn -> 1 end), 1), elem(Task.start(fn -> Process.sleep(300) end), 1)]\n'
   'IO.puts(inspect(Task.await_many(ts, 20)))\n'
   '  end\n'
   'end\n',
@@ -541,14 +549,23 @@ RUNS=[('defmodule Example do\n'
   'IO.puts(inspect(Agent.get_and_update(counter, fn n -> {"was #{n}", n + 1} end)))\n'
   'IO.puts(inspect(Agent.get(counter, fn n -> n end, 100)))\n'
   'IO.puts(inspect(Agent.stop(counter)))\n'
-  'IO.puts(inspect(Agent.stop(counter)))\n'
   'IO.puts(inspect(Agent.cast(counter, fn n -> n + 1 end)))\n'
   'IO.puts(inspect(Agent.get(counter, fn n -> n end)))\n'
   '  end\n'
   'end\n',
   2,
-  b'true\n10\n"was 10"\n11\ntrue\nfalse\nfalse\n',
-  b'<stdin>:12:17: agent is not running\n  at Example.main (<stdin>:12)\n'),
+  b':ok\n10\n"was 10"\n11\n:ok\n:ok\n',
+  b'<stdin>:11:17: agent is not running\n  at Example.main (<stdin>:11)\n'),
+ ('defmodule Example do\n'
+  '  def main() do\n'
+  'counter = Agent.start(fn -> 0 end)\n'
+  'IO.puts(inspect(Agent.stop(counter)))\n'
+  'IO.puts(inspect(Agent.stop(counter)))\n'
+  '  end\n'
+  'end\n',
+  2,
+  b':ok\n',
+  b'<stdin>:5:17: no process: the agent is not alive\n  at Example.main (<stdin>:5)\n'),
  ('defmodule Example do\n'
   '  def main() do\n'
   'counter = Agent.start(fn -> 0 end)\n'
@@ -573,7 +590,7 @@ RUNS=[('defmodule Example do\n'
   '  end\n'
   'end\n',
   0,
-  b'agent stopped: division by zero\n-1\nfalse\n',
+  b'agent stopped: division by zero\n-1\n:ok\n',
   b''),
  ('defmodule Example do\n'
   '  def main() do\n'
@@ -598,12 +615,15 @@ RUNS=[('defmodule Example do\n'
   '  some(_) -> "yes"\n'
   '  none -> "no"\n'
   'end))\n'
-  'Agent.start(fn -> 2 end, [name: :doc_agent])\n'
+  'IO.puts(inspect(case Agent.start(fn -> 2 end, [name: :doc_agent]) do\n'
+  '  GenServer.On_start__tagged.error__1(GenServer.Start_error__tagged.already_started__1(_)) -> "already started"\n'
+  '  _ -> "started"\n'
+  'end))\n'
   '  end\n'
   'end\n',
-  2,
-  b'2\n6\ntrue\n5\n"no"\n',
-  b'<stdin>:14:1: the name :doc_agent is already taken\n  at Example.main (<stdin>:14)\n'),
+  0,
+  b'2\n6\n:ok\n5\n"no"\n"already started"\n',
+  b''),
  ('defmodule Example do\n  def main() do\nAgent.start(fn -> 2 end, [nme: :doc_agent])\n  end\nend\n',
   2,
   b'',
@@ -901,7 +921,7 @@ RUNS=[('defmodule Example do\n'
   '  end\n'
   'end\n',
   2,
-  b'42\nsome(error("division by zero"))\n1\n[true, false]\n[]\n"max_children"\ntrue\n"supervisor is not run'
+  b'42\n{:exit, "division by zero"}\n1\n[true, false]\n[]\n"max_children"\ntrue\n"supervisor is not run'
   b'ning"\n',
   b'<stdin>:22:5: Task.Supervisor.async: supervisor is not running\n  at Example.main (<stdin>:22)\n'),
  ('defmodule Example do\n'
@@ -917,45 +937,45 @@ RUNS=[('defmodule Example do\n'
   b'<stdin>:4:40: division by zero\n  at Example.main <closure> (<stdin>:4)\n'),
  ('defmodule Example do\n'
   '  def main() do\n'
-  'r: registry[string, integer] = Registry.start_link([keys: :some])\n'
+  'r: GenServer.On_start__tagged[registry[string, integer]] = Registry.start_link([keys: :some])\n'
   '  end\n'
   'end\n',
   2,
   b'',
-  b'<stdin>:3:32: keys: is :unique or :duplicate, not :some\n  at Example.main (<stdin>:3)\n'),
+  b'<stdin>:3:60: keys: is :unique or :duplicate, not :some\n  at Example.main (<stdin>:3)\n'),
  ('defmodule Example do\n'
   '  def main() do\n'
-  'r: registry[string, integer] = Registry.start_link([key: :unique])\n'
+  'r: GenServer.On_start__tagged[registry[string, integer]] = Registry.start_link([key: :unique])\n'
   '  end\n'
   'end\n',
   2,
   b'',
-  b'<stdin>:3:32: unknown option :key; Registry.start_link takes keys:\n  at Example.main (<stdin>:3)\n'),
+  b'<stdin>:3:60: unknown option :key; Registry.start_link takes keys:\n  at Example.main (<stdin>:3)\n'),
  ('defmodule Example do\n'
   '  def main() do\n'
-  'r: registry[string, integer] = Registry.start_link([])\n'
+  'r: GenServer.On_start__tagged[registry[string, integer]] = Registry.start_link([])\n'
   '  end\n'
   'end\n',
   2,
   b'',
-  b'<stdin>:3:32: Registry.start_link needs keys: :unique or keys: :duplicate\n  at Example.main (<stdin>'
+  b'<stdin>:3:60: Registry.start_link needs keys: :unique or keys: :duplicate\n  at Example.main (<stdin>'
   b':3)\n'),
  ('defmodule Example do\n'
   '  def main() do\n'
-  'r: registry[string, integer] = Registry.start_link([keys: :unique], [partitions: 0])\n'
+  'r: GenServer.On_start__tagged[registry[string, integer]] = Registry.start_link([keys: :unique], [partitions: 0])\n'
   '  end\n'
   'end\n',
   2,
   b'',
-  b'<stdin>:3:32: partitions: is from 1 to 1024\n  at Example.main (<stdin>:3)\n'),
+  b'<stdin>:3:60: partitions: is from 1 to 1024\n  at Example.main (<stdin>:3)\n'),
  ('defmodule Example do\n'
   '  def main() do\n'
-  'r: registry[string, integer] = Registry.start_link([keys: :unique], [parts: 2])\n'
+  'r: GenServer.On_start__tagged[registry[string, integer]] = Registry.start_link([keys: :unique], [parts: 2])\n'
   '  end\n'
   'end\n',
   2,
   b'',
-  b'<stdin>:3:32: unknown option :parts; the numbers Registry.start_link takes are partitions:\n  at Example.'
+  b'<stdin>:3:60: unknown option :parts; the numbers Registry.start_link takes are partitions:\n  at Example.'
   b'main (<stdin>:3)\n'),
  ('defmodule Example do\n'
   '  def main() do\n'
@@ -1922,13 +1942,14 @@ def verify(compiler):
     with tempfile.TemporaryDirectory(prefix='alchem-processes-') as d:
         out=Path(d)/'out'
         for source,status,stdout,stderr in RUNS:
-            result=subprocess.run([str(compiler)],input=source.encode(),capture_output=True,env={'PATH':''},timeout=120)
+            # A start gives {:ok, agent} as in Elixir (elixir_forms.bound).
+            result=subprocess.run([str(compiler)],input=bound(source).encode(),capture_output=True,env={'PATH':''},timeout=120)
             assert (result.returncode,result.stderr)==(0,b''),(source,result.returncode,result.stderr)
             out.unlink(missing_ok=True);out.write_bytes(result.stdout);out.chmod(0o700)
             run=subprocess.run(limited+[str(out)],capture_output=True,env=bounds,cwd=d,timeout=120)
             assert (run.returncode,run.stdout,run.stderr)==(status,stdout,stderr),(source,run)
         for source in REJECTS:
-            result=subprocess.run([str(compiler)],input=source.encode(),capture_output=True,env={'PATH':''},timeout=120)
+            result=subprocess.run([str(compiler)],input=bound(source).encode(),capture_output=True,env={'PATH':''},timeout=120)
             assert (result.returncode,result.stdout)==(65,b''),(source,result.returncode)
         # A failure and its trace are one step: no other process runs while
         # the trace is written, so no wait of another runs out over it and a
