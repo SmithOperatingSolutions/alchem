@@ -1,4 +1,5 @@
 defmodule Bundler do
+  import "alchem-modules.alc"
   # alchem-bundle ENTRY.alc: bundles an entry file and its imports for the
   # self-hosted compiler, which reads one source and opens no files. Follows
   # import "path.alc" lines (relative to the importing file) and writes every
@@ -78,6 +79,15 @@ defmodule Bundler do
     end
   end
 
+  # defmodule Name do import "a.alc" import "b.alc": the line without its
+  # imports, and their targets (a module of a file of several,
+  # AlchemModules.unit).
+  def inline_imports(line: string): tuple[string, list[string]] do
+    if not String.starts_with?(line, "defmodule ") or not String.contains?(line, " import \"") do {line, []} else
+      [head | rest] = String.split(line, " import \"")
+      {head, Enum.map(rest, fn r -> hd(String.split(r, "\"")) end)}
+    end
+  end
   # def main(...) or, without brackets, def main do.
   def defines_main(line: string): boolean do
     parts = String.split(line, "(")
@@ -312,8 +322,8 @@ defmodule Bundler do
 
   def parse(text: string, real: string, root: string, stack: string, state: tuple[list[string], map[string, string], map[string, string], map[string, string], map[string, string], map[string, string]]): result[tuple[list[string], map[string, string], map[string, string], map[string, string], map[string, string], map[string, string]], string] do
     lines = String.split(text, "\n")
-    body = lines |> Enum.map(fn line -> if import_target(line) == "" do line else "" end end) |> Enum.join("\n")
-    targets = lines |> Enum.map(&import_target/1) |> Enum.filter(&(&1 != ""))
+    body = lines |> Enum.map(fn line -> if import_target(line) == "" do elem(inline_imports(line), 0) else "" end end) |> Enum.join("\n")
+    targets = (lines |> Enum.map(&import_target/1) |> Enum.filter(&(&1 != ""))) ++ Enum.flat_map(lines, fn line -> elem(inline_imports(line), 1) end)
     parts = split_module(body)
     name = elem(parts, 0)
     if name == "" do error(real <> ": expected defmodule Name do") else
@@ -330,7 +340,8 @@ defmodule Bundler do
     real = clean(path)
     if String.contains?(stack, "\n" <> real <> "\n") do error(real <> ": import cycle") else
       if Map.has_key?(elem(state, 2), real) do ok(state) else
-        case File.read(real) do
+        # A file of several modules reads as the one path names.
+        case AlchemModules.read(real, fn(p: string): result[string, string] do File.read(p) end) do
           # The pinned compiler reads no source file over 1 MiB.
           ok(text) -> if byte_size(text) > 1073740799 do error(real <> ": read source: source exceeds 1073740799 bytes") else parse(text, real, root, stack, state) end
           error(reason) -> error(reason)
