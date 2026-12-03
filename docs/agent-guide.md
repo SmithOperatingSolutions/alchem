@@ -67,7 +67,7 @@ Save it as `hello.alc`, then `alchem build hello.alc && ./hello`.
 - Bindings are immutable and cannot be rebound: `x = 1` then `x = 2` is an error; choose a new name.
 - One module per file; other files are brought in with `import "file.alc"`, not `alias`, `use` or `require`.
 - No behaviours but GenServer's, no charlists, binaries pattern matching or `receive do` blocks. Protocols are resolved when the program is compiled (`alchem syntax protocols`), and macros are templates that substitute their arguments (`alchem syntax macros`): no code runs inside the compiler.
-- Integers are 64-bit and overflow is an error; `1 + 1.5` is a type error; integer `/` truncates.
+- Integers are 64-bit and overflow is an error; `/` gives a float, as Elixir's (`div` the integer quotient), and `1 + 1.5` is the float 2.5.
 - Failures carry a string message: `raise("message")`, rescued by matching the text. There are no exception structs.
 - Map keys are integers, strings, booleans or atoms, and a map's keys share one type, as do its values. Use structs for records.
 - Processes have typed mailboxes (`pid[T]`). A module that says `use GenServer` defines Elixir's callbacks with typed parameters and returns Elixir's tuples, `{:reply, reply, state}` and the rest (`alchem syntax genserver`); `Task` and `Agent` cover what Elixir's do, and `Server` is a lighter typed request/reply process.
@@ -95,7 +95,7 @@ No import is needed. By group; `alchem doc --group <group>` describes a group's 
 - **Collections** (`collections`): `Enum`, `Stream`, `List`, `Map`, `Keyword`, `MapSet`, `Range`
 - **Text** (`text`): `String`, `Regex`, `Integer`, `Float`, `Base`, `Binary`, `JSON`, `URI`, `Version`, `Markup`, `Crypto`
 - **Dates and times** (`dates-and-times`): `Date`, `Time`, `NaiveDateTime`, `DateTime`, `Calendar`, `Duration`
-- **Files and system** (`files-and-system`): `File`, `Path`, `IO`, `System`, `OptionParser`, `Logger`, `Port`, `DiskStore`
+- **Files and system** (`files-and-system`): `File`, `Path`, `IO`, `System`, `OptionParser`, `Logger`, `:math`, `Port`, `DiskStore`
 - **Concurrency** (`concurrency`): `Process`, `Node`, `Supervisor`, `GenServer`, `Server`, `Task`, `Task.Supervisor`, `Agent`, `Registry`, `DynamicSupervisor`
 - **Testing** (`testing`): `Testing`, `Gen`
 - **Network** (`network`): `TCP`, `UDP`, `HTTP`, `WebSocket`

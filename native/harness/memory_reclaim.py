@@ -236,6 +236,8 @@ RUNS=[('server',
   '  end\n'
   'end\n',
   b'8699964\n'),
+ # The pinned 103489523 less the 232 bytes that [n, n + 1] written as Elixir's
+ # charlist saves where both are printable (n from 7 to 12 and from 32 to 125).
  ('inspecting',
   'inspect of a list of 200,000 tuples (text that grows where it is written) and of 60,000 nested values',
   'defmodule Example do\n'
@@ -253,7 +255,7 @@ RUNS=[('server',
   '    IO.puts(inspect(loop(60000, 0, "")))\n'
   '  end\n'
   'end\n',
-  b'3777790\n {199999, "199999"}, {200000, "200000"}]\n103489523\n'),
+  b'3777790\n {199999, "199999"}, {200000, "200000"}]\n103489291\n'),
  ('sorting',
   '4,000 sorts by a function that makes strings, with group_by and MapSet',
   'defmodule Example do\n'

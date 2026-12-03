@@ -121,7 +121,7 @@ defmodule AlchemTagged do
   def rewritten(given: list[tuple[string, string]], made_all: list[tuple[string, integer, integer, string, integer]]): list[tuple[string, string]] do
     files = Enum.map(given, fn {path, text} -> {path, if String.contains?(text, "def") do bracketed(text) else text end} end)
     made = errors_kept(Enum.map(files, fn {_, text} -> text end), made_all)
-    declaring = Enum.any?(files, fn {_, text} -> String.contains?(text, "@type") or String.contains?(text, "@opaque") or served?(text) or String.contains?(text, "defstruct") or String.contains?(text, "defexception") or errors_named(text) != [] end)
+    declaring = Enum.any?(files, fn {_, text} -> String.contains?(text, "@type") or String.contains?(text, "@opaque") or served?(text) or String.contains?(text, "defstruct") or String.contains?(text, "defexception") or errors_named(text) != [] or String.contains?(text, ":math.") end)
     spelled = Enum.filter(files, fn {_, text} -> elixir_spelled?(text) end) != []
     bare = Enum.any?(made, fn {_, _, _, _, fields} -> fields == -26 end)
     bitty = Enum.any?(files, fn {_, text} -> String.contains?(text, "<<") end)
@@ -130,7 +130,7 @@ defmodule AlchemTagged do
       # and what receives them (receive_edits).
       messaging = Enum.any?(made, fn {_, _, _, _, fields} -> fields == -14 end)
       parsed = Enum.map(files, fn {path, text} ->
-        if declaring or elixir_spelled?(text) or messaging or bare or String.contains?(text, "<<") or Enum.any?(made, fn {_, _, _, _, fields} -> fields == -17 or fields == -18 or fields == -19 or fields == -29 or fields == -30 or fields == -31 or fields == -34 end) do
+        if declaring or elixir_spelled?(text) or messaging or bare or String.contains?(text, "<<") or Enum.any?(made, fn {_, _, _, _, fields} -> fields == -17 or fields == -18 or fields == -19 or fields == -29 or fields == -30 or fields == -31 or fields == -33 or fields == -34 end) do
           case AlchemParse.parse_expressions(text) do
             ok({tree, spans, exprs}) -> {path, text, some(tree), spans, exprs}
             error(_) -> {path, text, none, [], []}
@@ -373,6 +373,26 @@ defmodule AlchemTagged do
       end
     end)
   end
+  # Erlang's :math.name(...) (AlchemParse.erlang_call): ErlangMath.name(...),
+  # with () where the call has none.
+  def erlang_edits(text: string, starts: map[integer, integer], tree: AlchemJson.J): list[Edit] do
+    Enum.flat_map(Enum.uniq_by(erlang_calls(tree), fn c -> {number(c, "Line"), number(c, "Column")} end), fn c ->
+      at = offset(text, starts, number(c, "Line"), number(c, "Column"))
+      stop = at + byte_size(text(c, "Name"))
+      if at < 0 or not AlchemLexer.starts?(text, at, ":math.") do [] else
+        [%Edit{start: at, stop: at + 5, text: "ErlangMath"}] ++ (if AlchemLexer.byte(text, stop) == 40 do [] else [%Edit{start: stop, stop: stop, text: "()"}] end)
+      end
+    end)
+  end
+  def erlang_calls(j: AlchemJson.J): list[AlchemJson.J] do
+    case j do
+      AlchemJson.J.list(items) -> Enum.flat_map(items, fn i -> erlang_calls(i) end)
+      AlchemJson.J.object(fields) ->
+        here = if text(j, "Kind") == "call" and String.starts_with?(text(j, "Name"), ":math.") do [j] else [] end
+        here ++ Enum.flat_map(fields, fn {_, v} -> erlang_calls(v) end)
+      _ -> []
+    end
+  end
   # Elixir's catch kind, value (-30): catch value, the kind's name :throw
   # in the arm; and reraise value, __STACKTRACE__ (-31): raise(value),
   # Elixir's RuntimeError where the value is a message (-28).
@@ -522,6 +542,51 @@ defmodule AlchemTagged do
     first = Enum.at(items, 0, AlchemJson.J.null)
     key = Enum.at(AlchemJson.items_of(AlchemJson.get(first, "Args")), 0, AlchemJson.J.null)
     text(options, "Kind") == "list" and length(items) == 1 and text(AlchemJson.get(key, "Value"), "Text") == "label"
+  end
+  # An integer operation where a float is wanted (-33, AlchemTyping.floated):
+  # the operand on the noted side of the operator, Float.from_integer around
+  # it. A right operand's extent is what the parser noted of it; a left
+  # one's, where the parser noted none, runs from its leftmost name to the
+  # operator.
+  def floated_edits(text: string, starts: map[integer, integer], tree: AlchemJson.J, exprs: list[tuple[integer, integer, string, integer, integer, integer, integer]], noted: list[tuple[string, integer, integer, string, integer]]): list[Edit] do
+    Enum.flat_map(Enum.uniq(noted), fn {_, line, column, side, _} ->
+      case operation_at(tree, line, column) do
+        some(op) ->
+          operand = AlchemJson.get(op, if side == "left" do "Left" else "Right" end)
+          noted_extent = Enum.find(exprs, fn {l, c, k, _, _, _, _} -> l == number(operand, "Line") and c == number(operand, "Column") and k == "binary" end)
+          extent = case noted_extent do
+            some({_, _, _, l1, c1, l2, c2}) ->
+              from = offset(text, starts, l1, c1)
+              to = if l2 == 0 do byte_size(text) else offset(text, starts, l2, c2) end
+              if from < 0 or to < from do none else some({from, trimmed_end(text, from, to)}) end
+            none ->
+              if side != "left" do none else
+                from = leftmost(text, starts, operand)
+                to = offset(text, starts, line, column)
+                if from < 0 or to < from do none else some({from, trimmed_end(text, from, to)}) end
+              end
+          end
+          case extent do
+            some({from, to}) -> if to > from do [%Edit{start: from, stop: from, text: "Float.from_integer("}, %Edit{start: to, stop: to, text: ")"}] else [] end
+            none -> []
+          end
+        none -> []
+      end
+    end)
+  end
+  def operation_at(j: AlchemJson.J, line: integer, column: integer): option[AlchemJson.J] do
+    case j do
+      AlchemJson.J.list(items) -> Enum.reduce(items, none, fn i, found -> if found != none do found else operation_at(i, line, column) end end)
+      AlchemJson.J.object(fields) ->
+        if text(j, "Kind") == "binary" and number(j, "Line") == line and number(j, "Column") == column do some(j) else
+          Enum.reduce(fields, none, fn {_, v}, found -> if found != none do found else operation_at(v, line, column) end end)
+        end
+      _ -> none
+    end
+  end
+  # Where an operation's leftmost operand starts.
+  def leftmost(text: string, starts: map[integer, integer], j: AlchemJson.J): integer do
+    if text(j, "Kind") == "binary" do leftmost(text, starts, AlchemJson.get(j, "Left")) else offset(text, starts, number(j, "Line"), number(j, "Column")) end
   end
   # Elixir's rescue Module -> (-29): _ in Module, the module's exception.
   def bare_rescue_edits(text: string, starts: map[integer, integer], noted: list[tuple[string, integer, integer, string, integer]], module: string): list[Edit] do
@@ -836,7 +901,7 @@ defmodule AlchemTagged do
     # Of two edits at one place the later stands first: a case's last arm
     # after the end of the case an arm of <<...>> is made into.
     end ++ case_edits(text, starts, Enum.filter(Enum.uniq(here), fn {_, _, _, _, fields} -> fields == -22 end)) ++ bits_made ++ (if functions == "" or ending < 0 do [] else [%Edit{start: ending, stop: ending, text: functions}] end) ++ laid_edits(text, starts, tree, Enum.filter(Enum.uniq(here), fn {_, _, _, _, fields} -> fields == -34 end), ending) ++ clause_edits(text, starts, Enum.filter(Enum.uniq(here), fn {_, _, _, _, fields} -> fields == -15 end)) ++ (case tree do
-      some(t) -> struct_edits(text, starts, t, Enum.filter(Enum.uniq(here), fn {_, _, _, _, fields} -> fields == -23 or fields == -24 end), module, tables) ++ raise_edits(text, starts, t, exprs, Enum.filter(Enum.uniq(here), fn {_, _, _, _, fields} -> fields == -25 or fields == -28 end), module) ++ bare_rescue_edits(text, starts, Enum.filter(Enum.uniq(here), fn {_, _, _, _, fields} -> fields == -29 end), module) ++ caught_edits(text, starts, t, Enum.filter(Enum.uniq(here), fn {_, _, _, _, fields} -> fields == -30 or fields == -31 or fields == -28 end), module) ++ generated_edits(text, starts, t)
+      some(t) -> struct_edits(text, starts, t, Enum.filter(Enum.uniq(here), fn {_, _, _, _, fields} -> fields == -23 or fields == -24 end), module, tables) ++ raise_edits(text, starts, t, exprs, Enum.filter(Enum.uniq(here), fn {_, _, _, _, fields} -> fields == -25 or fields == -28 end), module) ++ bare_rescue_edits(text, starts, Enum.filter(Enum.uniq(here), fn {_, _, _, _, fields} -> fields == -29 end), module) ++ caught_edits(text, starts, t, Enum.filter(Enum.uniq(here), fn {_, _, _, _, fields} -> fields == -30 or fields == -31 or fields == -28 end), module) ++ generated_edits(text, starts, t) ++ erlang_edits(text, starts, t) ++ floated_edits(text, starts, t, exprs, Enum.filter(Enum.uniq(here), fn {_, _, _, _, fields} -> fields == -33 end))
       none -> []
     end)
     # What a receive's timeout becomes holds what was made of it.
@@ -1623,7 +1688,7 @@ defmodule AlchemTagged do
   # A bundle (tools/alchem-bundle.alc: "#alchem-bundle N", a line
   # "# length path" for each file, then the files) with its files rewritten.
   def bundle_rewritten(bundle: string, made: list[tuple[string, integer, integer, string, integer]]): string do
-    if errors_kept([bundle], made) == [] and errors_named(bundle) == [] and not String.contains?(bundle, "@type") and not String.contains?(bundle, "@opaque") and not elixir_spelled?(bundle) and not served?(bundle) and not String.contains?(bundle, "<<") and bracketed(bundle) == bundle do bundle else
+    if errors_kept([bundle], made) == [] and errors_named(bundle) == [] and not String.contains?(bundle, ":math.") and not String.contains?(bundle, "@type") and not String.contains?(bundle, "@opaque") and not elixir_spelled?(bundle) and not served?(bundle) and not String.contains?(bundle, "<<") and bracketed(bundle) == bundle do bundle else
       [first | _] = String.split(bundle, "\n", [parts: 2])
       count = case Integer.parse(String.replace_prefix(first, "#alchem-bundle ", "")) do
         ok(n) -> n

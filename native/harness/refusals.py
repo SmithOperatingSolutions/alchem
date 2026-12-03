@@ -8,7 +8,9 @@ word for word. A program the pinned check accepts and the compiler refuses
 (UNSAID: the pinned command then fails to build it and names no place) is
 said with the place of the function at least, and so is one that calls a
 function whose result follows Elixir where the pinned one's did not
-(elixir_forms.started), which the pinned reason may no longer fit. Nothing
+(elixir_forms.started), which the pinned reason may no longer fit; one the
+pinned command refused for an integer met by a float is taken, as Elixir's
+arithmetic takes it. Nothing
 is refused with the one message alone.
 
     refusals.py --record PINNED   write refusals.json.xz from the pinned command line
@@ -96,6 +98,9 @@ def verify(compiler):
         if key in loose:
             # Some of these are programs.
             assert seen[key] == held[key], (text, seen[key], held[key])
+        elif held[key] and seen[key] == '' and re.search(r': expected (integer, found float|float, found integer)$', held[key]):
+            # An integer with a float, which Elixir's arithmetic takes.
+            departed += 1
         elif held[key] and started(text):
             departed += 1
             assert re.match(r'm\.alc:\d+:\d+: ', seen[key]), (text, seen[key])
