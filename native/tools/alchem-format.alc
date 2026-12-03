@@ -780,6 +780,7 @@ defmodule AlchemFormat do
       lead <> keyword <> tx(decl, "Local") <> " = " <> quote_text(tx(decl, "Extern")) <> "\n"
     else
       if attribute_type?(decl) do lead <> type_attribute(decl) else
+      if tx(decl, "Attribute") == "defstruct" do lead <> defstruct_text(decl) else
       keyword = if truth(decl, "Exception") do "defexception" else (if tx(decl, "Kind") == "sum" do "type" else "struct" end) end
       parameters = if lines_of(decl, "Params") != [] do "[" <> join(lines_of(decl, "Params"), ", ") <> "]" else "" end
       name = tx(decl, "Name")
@@ -793,9 +794,22 @@ defmodule AlchemFormat do
       end)
       lead <> "  " <> keyword <> " " <> tx(decl, "Local") <> parameters <> " do\n" <> join(fields, "") <> join(variants, "") <> remarks(note(p, "ends:type:" <> name), 2) <> "  end\n"
       end
+      end
     end
   end
 
+  # Elixir's defstruct (or defexception of fields): name: default, or :name
+  # for a field that defaults to nil, those first in brackets.
+  def defstruct_text(decl: AlchemJson.J): string do
+    keyword = if truth(decl, "Exception") do "defexception" else "defstruct" end
+    items = Enum.map(its(decl, "Fields"), fn f ->
+      d = g(f, "Default")
+      bare = tx(d, "Kind") == "literal" and tx(g(d, "Value"), "Kind") == "atom" and tx(g(d, "Value"), "Text") == "nil"
+      if bare do ":" <> tx(f, "Name") else tx(f, "Name") <> ": " <> expr(d, 2) end
+    end)
+    listed = Enum.any?(items, fn i -> String.starts_with?(i, ":") end)
+    "  " <> keyword <> " " <> (if listed do "[" <> join(items, ", ") <> "]" else join(items, ", ") end) <> "\n"
+  end
   def attribute_type?(decl: AlchemJson.J): boolean do tx(decl, "Kind") == "alias" or truth(decl, "Tagged") end
 
   # formatTypeAttribute: @type name :: alternatives on one line, or as
@@ -803,6 +817,10 @@ defmodule AlchemFormat do
   # own line after the first, led by |.
   def type_attribute(decl: AlchemJson.J): string do
     head = "  @" <> tx(decl, "Attribute") <> " " <> tx(decl, "Local") <> " ::"
+    # %__MODULE__{field: type, ...}, a struct's type.
+    if tx(decl, "Kind") == "alias" and String.starts_with?(tx(decl, "Alias"), "%") do
+      head <> " " <> tx(decl, "Alias") <> "{" <> join(Enum.map(its(decl, "Fields"), fn f -> tx(f, "Name") <> ": " <> spaced(tx(f, "Type")) end), ", ") <> "}\n"
+    else
     if tx(decl, "Kind") == "alias" do head <> " " <> spaced(tx(decl, "Alias")) <> "\n" else
       alternatives = Enum.map(its(decl, "Variants"), fn v ->
         if tx(v, "Tag") == "" do spaced(tx(hd(its(v, "Fields")), "Type")) else
@@ -811,6 +829,7 @@ defmodule AlchemFormat do
       end)
       line = head <> " " <> join(alternatives, " | ")
       if byte_size(line) <= 98 do line <> "\n" else head <> "\n          " <> join(alternatives, "\n          | ") <> "\n" end
+    end
     end
   end
 

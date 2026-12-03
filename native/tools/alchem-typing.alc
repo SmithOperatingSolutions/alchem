@@ -1037,7 +1037,7 @@ defmodule AlchemTyping do
     case kind do
       "bits" -> bits_pattern(c, j, p, typ, scope, outer)
       "struct" ->
-        case Map.get(c.types, p.name) do
+        case struct_named(c, p.name) do
           none -> error(at(j, "unknown type " <> AlchemLexer.go_quote(p.name)))
           some(d) ->
             if d.kind != "struct" do error(at(j, "unknown type " <> AlchemLexer.go_quote(p.name))) else
@@ -1438,6 +1438,10 @@ defmodule AlchemTyping do
 
   # Typing an expression: the checks every kind ends with.
   def ex(c: Ctx, e: AlchemJson.J, scope: map[string, string], want: string, st: boolean, f: Flow): result[tuple[string, Flow], tuple[string, string]] do
+    # A call written without brackets: the compiler is given them (-26).
+    if tx(e, "Op") == "bare" and tx(e, "Kind") == "call" do note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), "", -26)) end
+    # x y, x a binding: not a call, two expressions side by side.
+    if tx(e, "Op") == "bare" and tx(e, "Kind") == "call" and Map.get(scope, tx(e, "Name"), "") != "" and its(e, "Args") != [] do fail(hd(its(e, "Args")), "expected binding or function call") else
     if want == "Supervisor.child_spec" and child_map?(e) do map_child(c, e, scope, f) else
     case child_form(c, e, scope, want) do
       some({module, call}) -> child_called(c, e, module, call, scope, f)
@@ -1452,6 +1456,7 @@ defmodule AlchemTyping do
         end) do
           ex_typed(c, e, scope, "list[Supervisor.child_spec]", st, f)
         else ex_typed(c, e, scope, want, st, f) end
+    end
     end
     end
   end
@@ -1856,7 +1861,7 @@ defmodule AlchemTyping do
       error(s) -> error(s)
       ok({t, f1}) ->
         case map_parts(t) do
-          none -> fail(e, "%{map | ...} updates a map, found " <> t)
+          none -> if struct_named(c, t) != none do struct_updating(c, e, t, scope, want, f) else fail(e, "%{map | ...} updates a map, found " <> t) end
           some({key, value}) ->
             note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), Integer.to_string(length(its(e, "Keys"))), -8))
             pairs = Enum.zip(its(e, "Keys"), its(e, "Args"))
@@ -2416,9 +2421,16 @@ defmodule AlchemTyping do
   end
 
   def exception?(c: Ctx, name: string): boolean do
-    case Map.get(c.types, name) do
+    case struct_named(c, name) do
       some(d) -> d.exception
       none -> false
+    end
+  end
+  # An exception's type by its name, or by its module's (defexception).
+  def exception_name(c: Ctx, name: string): string do
+    case struct_named(c, name) do
+      some(d) -> d.name
+      none -> name
     end
   end
 
@@ -2455,8 +2467,8 @@ defmodule AlchemTyping do
         end
       _ ->
         case kind do
-          "in" -> if exception?(c, tx(p, "Type")) do ok({tx(p, "Type"), plain}) else error(at(p, tx(p, "Type") <> " is not an exception; declare it with defexception")) end
-          "struct" -> if exception?(c, tx(p, "Name")) do ok({tx(p, "Name"), p}) else error(at(p, tx(p, "Name") <> " is not an exception; declare it with defexception")) end
+          "in" -> if exception?(c, tx(p, "Type")) do ok({exception_name(c, tx(p, "Type")), plain}) else error(at(p, tx(p, "Type") <> " is not an exception; declare it with defexception")) end
+          "struct" -> if exception?(c, tx(p, "Name")) do ok({exception_name(c, tx(p, "Name")), p}) else error(at(p, tx(p, "Name") <> " is not an exception; declare it with defexception")) end
           "typed" -> error(at(p, "a rescue arm matches a message or an exception; name: type is for catch"))
           _ -> ok({"string", p})
         end
@@ -2888,8 +2900,107 @@ defmodule AlchemTyping do
     if head != d.name or length(args) != length(d.params) do none else some(Map.new(Enum.zip(d.params, args))) end
   end
 
+  # The module of an Elixir defstruct, and its t, written as types: the
+  # struct (User and User.t are User.User), in every type the program
+  # writes, and %User{} where it builds or matches one.
+  def struct_aliased(program: AlchemJson.J): AlchemJson.J do
+    structs = Enum.flat_map(its(program, "Types"), fn d ->
+      if tx(d, "Attribute") != "defstruct" do [] else
+        name = tx(d, "Name")
+        module = Enum.join(Enum.drop(String.split(name, "."), -1), ".")
+        [{module, name}, {module <> ".t", name}]
+      end
+    end)
+    if structs == [] do program else aliased_json(program, Map.new(structs)) end
+  end
+  def aliased_json(j: AlchemJson.J, structs: map[string, string]): AlchemJson.J do
+    case j do
+      AlchemJson.J.list(items) -> AlchemJson.J.list(Enum.map(items, fn i -> aliased_json(i, structs) end))
+      AlchemJson.J.object(fields) ->
+        AlchemJson.J.object(Enum.map(fields, fn {k, v} ->
+          if k in ["Type", "Declared", "ReturnType", "Alias"] do {k, AlchemJson.J.text(aliased_type(AlchemJson.text_of(v), structs))} else {k, aliased_json(v, structs)} end
+        end))
+      _ -> j
+    end
+  end
+  # A type with each name of the map replaced: names are letters, digits, _
+  # and dots, apart by brackets, commas and spaces.
+  def aliased_type(typ: string, structs: map[string, string]): string do
+    if typ == "" do typ else
+      {done, word} = Enum.reduce(String.graphemes(typ), {"", ""}, fn ch, {out, current} ->
+        if ch in ["[", "]", ",", "|", " ", "(", ")"] do {out <> Map.get(structs, current, current) <> ch, ""} else {out, current <> ch} end
+      end)
+      done <> Map.get(structs, word, word)
+    end
+  end
+  # %{value | field: new}, of a struct: as %Struct{value | field: new}
+  # (-24, the compiler given the struct's name).
+  def struct_updating(c: Ctx, e: AlchemJson.J, typ: string, scope: map[string, string], want: string, f: Flow): result[tuple[string, Flow], tuple[string, string]] do
+    labels = Enum.map(its(e, "Keys"), fn k -> atom_written(k) end)
+    if Enum.any?(labels, fn l -> l == "" end) do fail(e, "a struct's update names its fields, field: value") else
+      note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), typ, -24))
+      struct_literal(c, AlchemJson.put_all(e, [{"Kind", AlchemJson.str("struct")}, {"Name", AlchemJson.str(typ)}, {"Labels", AlchemJson.J.list(Enum.map(labels, fn l -> AlchemJson.str(l) end))}]), scope, want, f)
+    end
+  end
+  # IO.puts of a string, or as Elixir's of a value String.Chars writes
+  # (an integer, a float, an atom or a boolean): given to the compiler as
+  # to_string of it (-2).
+  def printed(c: Ctx, s: AlchemJson.J, typ: string, scope: map[string, string], next: Flow): result[tuple[boolean, map[string, string], Flow], tuple[string, string]] do
+    if tx(s, "Name") == "bare" do note(c, Note.tagged(current_source(c), num(s, "Line"), num(s, "Column"), "", -26)) end
+    if typ == "string" do ok({false, scope, next}) else
+      e = g(s, "Expr")
+      # Code a macro made stands where the macro is called, the statement
+      # and its value both: there is no text to give to_string in.
+      expanded = num(s, "Line") == num(e, "Line") and num(s, "Column") == num(e, "Column")
+      if typ in ["integer", "float", "atom", "boolean"] and not expanded do
+        note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), "to_string\u{1E}" <> tx(e, "Kind"), -2))
+        ok({false, scope, next})
+      else error(at(s, "IO.puts requires a string")) end
+    end
+  end
+  # A struct by its name, or one Elixir's defstruct declares in the module
+  # of that name (%User{} is the struct User.User).
+  def struct_named(c: Ctx, name: string): option[Decl] do
+    case Map.get(c.types, name) do
+      some(d) -> some(d)
+      none ->
+        case Map.get(c.types, name <> "." <> List.last(String.split(name, "."), name)) do
+          some(d) -> if d.attribute == "defstruct" do some(d) else none end
+          none -> none
+        end
+    end
+  end
+  # Whether a field's default fits it: nil fits a field of atoms only.
+  def given_default?(fd: Field): boolean do
+    nil_default = tx(fd.default, "Kind") == "literal" and tx(g(fd.default, "Value"), "Kind") == "atom" and tx(g(fd.default, "Value"), "Text") == "nil"
+    not nil_default or fd.type == "atom" or fd.type == ""
+  end
+  # A field of a defstruct whose type is not yet known: of the value given,
+  # learned as a name's type is (struct_fields).
+  def learned_field(c: Ctx, d: Decl, label: string, arg: AlchemJson.J, scope: map[string, string], b: map[string, string], seen: list[string], now: Flow): result[tuple[map[string, string], list[string], Flow], tuple[string, string]] do
+    case ex(c, arg, scope, "", false, now) do
+      error(s) -> error(s)
+      ok({t, next}) ->
+        note(c, Note.named("struct:" <> d.name <> "." <> label, [t]))
+        ok({b, seen ++ [label], next})
+    end
+  end
+  def struct_fields(types: map[string, Decl], names: map[string, list[string]]): map[string, Decl] do
+    Map.new(Enum.map(Map.to_list(types), fn {k, d} ->
+      if d.attribute != "defstruct" do {k, d} else
+        {k, %Decl{d | fields: Enum.map(d.fields, fn fd ->
+          if fd.type != "" do fd else
+            case Map.get(names, "struct:" <> d.name <> "." <> fd.name) do
+              some([t]) -> %Field{fd | type: t}
+              _ -> fd
+            end
+          end
+        end)}}
+      end
+    end))
+  end
   def struct_literal(c: Ctx, e: AlchemJson.J, scope: map[string, string], want: string, f: Flow): result[tuple[string, Flow], tuple[string, string]] do
-    case Map.get(c.types, tx(e, "Name")) do
+    case struct_named(c, tx(e, "Name")) do
       none -> fail(e, "unknown type " <> AlchemLexer.go_quote(tx(e, "Name")))
       some(d) ->
         if d.kind != "struct" do fail(e, "unknown type " <> AlchemLexer.go_quote(tx(e, "Name"))) else
@@ -2914,7 +3025,7 @@ defmodule AlchemTyping do
               labels0 = texts(e, "Labels")
               args0 = its(e, "Args")
               extra0: list[Field] = []
-              extra = if null?(e, "Left") do Enum.filter(d.fields, fn fd -> not (fd.name in labels0) and not AlchemJson.null?(fd.default) end) else extra0 end
+              extra = if null?(e, "Left") do Enum.filter(d.fields, fn fd -> not (fd.name in labels0) and not AlchemJson.null?(fd.default) and given_default?(fd) end) else extra0 end
               labels = labels0 ++ Enum.map(extra, fn fd -> fd.name end)
               args = args0 ++ Enum.map(extra, fn fd -> fd.default end)
               start: result[tuple[map[string, string], list[string], Flow], tuple[string, string]] = ok({b0, none_strings(), f0})
@@ -2926,6 +3037,7 @@ defmodule AlchemTyping do
                       none -> error(at(e, d.local <> " has no field " <> label))
                       some(fd) ->
                         if label in seen do error(at(e, "duplicate field " <> label)) else
+                          if fd.type == "" do learned_field(c, d, label, arg, scope, b, seen, now) else
                           expected = if resolved?(fd.type, d.params, b) do instantiate(fd.type, d.params, b) else "" end
                           case ex(c, arg, scope, expected, false, now) do
                             error(s) -> error(s)
@@ -2934,6 +3046,7 @@ defmodule AlchemTyping do
                                 some(b1) -> ok({b1, seen ++ [label], next})
                                 none -> error(at(arg, "field " <> label <> ": expected " <> instantiate(fd.type, d.params, b) <> ", found " <> t))
                               end
+                          end
                           end
                         end
                     end
@@ -2944,7 +3057,7 @@ defmodule AlchemTyping do
                 ok({b, seen, next}) ->
                   missing = if null?(e, "Left") do Enum.find(d.fields, fn fd -> not (fd.name in seen) end) else none end
                   case missing do
-                    some(fd) -> fail(e, "missing field " <> fd.name)
+                    some(fd) -> if d.attribute == "defstruct" and fd.type != "" do fail(e, "missing field " <> fd.name <> ": its default, nil, is no " <> fd.type) else fail(e, "missing field " <> fd.name) end
                     none ->
                       case Enum.find(d.params, fn p -> not Map.has_key?(b, p) end) do
                         some(p) -> fail(e, "cannot infer type parameter " <> p <> " of " <> d.local <> "; annotate the binding it is assigned to")
@@ -4217,6 +4330,8 @@ defmodule AlchemTyping do
   def raising(c: Ctx, e: AlchemJson.J, scope: map[string, string], want: string, st: boolean, f: Flow): result[tuple[string, Flow], tuple[string, string]] do
     n = tx(e, "Name")
     args = its(e, "Args")
+    module_raised = n == "raise" and args != [] and tx(hd(args), "Kind") == "name" and AlchemParse.upper_first?(tx(hd(args), "Name")) and length(args) <= 2
+    if module_raised do raised_module(c, e, scope, want, st, f) else
     if length(args) != 1 do fail(e, "raise requires one argument") else
       arg = hd(args)
       checked = if n == "throw" do
@@ -4250,8 +4365,36 @@ defmodule AlchemTyping do
           end
       end
     end
+    end
   end
 
+  # raise Module and raise Module, field: value: the module's exception
+  # (defexception) with those fields and its defaults, as Elixir's
+  # raise/2 makes it (-25, the compiler given raise(%Module{...})).
+  def raised_module(c: Ctx, e: AlchemJson.J, scope: map[string, string], want: string, st: boolean, f: Flow): result[tuple[string, Flow], tuple[string, string]] do
+    args = its(e, "Args")
+    name = tx(hd(args), "Name")
+    case struct_named(c, name) do
+      none -> fail(e, name <> " is not an exception; declare it with defexception")
+      some(d) ->
+        if not d.exception do fail(e, name <> " is not an exception; declare it with defexception") else
+          options = if length(args) == 2 do its(Enum.at(args, 1, nojson()), "Args") else [] end
+          labels = Enum.map(options, fn o -> atom_written(Enum.at(its(o, "Args"), 0, nojson())) end)
+          values = Enum.map(options, fn o -> Enum.at(its(o, "Args"), 1, nojson()) end)
+          if length(args) == 2 and tx(Enum.at(args, 1, nojson()), "Kind") != "list" do fail(e, "raise " <> name <> ", ... takes its fields: field: value") else
+            built = AlchemJson.put_all(e, [{"Kind", AlchemJson.str("struct")}, {"Name", AlchemJson.str(d.name)}, {"Labels", AlchemJson.J.list(Enum.map(labels, fn l -> AlchemJson.str(l) end))}, {"Args", AlchemJson.J.list(values)}, {"Left", AlchemJson.J.null}])
+            case struct_literal(c, built, scope, "", f) do
+              error(s) -> error(s)
+              ok({_, next}) ->
+                note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), d.name, -25))
+                if want != "" do typed(want, next) else
+                  if not st do error(carry(at(e, "cannot infer the type this raise stands in for"), next.thrown)) else typed("void", next) end
+                end
+            end
+          end
+        end
+    end
+  end
   def fixed(n: string): option[tuple[list[string], string]] do
     case n do
       "String.length" -> some({["string"], "integer"})
@@ -4790,7 +4933,7 @@ defmodule AlchemTyping do
                       if not String.starts_with?(tx(g(s, "Expr"), "Name"), "arg$") do note_bits(c, g(s, "Pattern"), typ, scope, bound, -19) end
                       ok({false, bound, next})
                   end
-                "output" -> if typ != "string" do error(at(s, "IO.puts requires a string")) else ok({false, scope, next}) end
+                "output" -> printed(c, s, typ, scope, next)
                 "assert" -> if typ != "boolean" do error(at(s, "assert requires boolean or comparison")) else ok({false, scope, next}) end
                 "call" ->
                   final = final_kind(c, e, scope)
@@ -5009,12 +5152,30 @@ defmodule AlchemTyping do
       case sofar do
         error(stop) -> error(stop)
         ok(_) ->
-          d = decl_of(j)
-          fields = d.fields ++ Enum.flat_map(d.variants, fn v -> v.fields end)
-          wrong = Enum.find(fields, fn fd -> well_formed(c, fd.type, d.params) != "" end)
+          written = decl_of(j)
+          d = case Map.get(c.types, written.name) do
+            some(known) -> known
+            none -> written
+          end
+          unknown = if c.gathering or d.attribute != "defstruct" do none else Enum.find(d.fields, fn fd -> fd.type == "" end) end
+          # What the compiler is to be given for a defstruct: each field,
+          # its type, and whether its default stays (-23, AlchemTagged).
+          if d.attribute == "defstruct" and unknown == none do
+            written_fields = Enum.map(d.fields, fn fd ->
+              kept = if given_default?(fd) do "1" else "0" end
+              Enum.join([fd.name, fd.type, kept], "\u{1F}")
+            end)
+            note(c, Note.tagged(tx(j, "Source"), num(j, "Line"), num(j, "Column"), Enum.join(written_fields, "\u{1E}"), -23))
+          end
+          fields = if unknown != none do [] else d.fields ++ Enum.flat_map(d.variants, fn v -> v.fields end) end
+          wrong = Enum.find(fields, fn fd -> fd.type != "" and well_formed(c, fd.type, d.params) != "" end)
+          case unknown do
+            some(fd) -> error(located(tx(j, "Source"), {"found", Integer.to_string(fd.line) <> ":" <> Integer.to_string(fd.column) <> ": cannot infer the type of " <> d.local <> "." <> fd.name <> ": no %" <> d.local <> "{...} gives it a value; give it a default, or the type in @type t :: %__MODULE__{" <> fd.name <> ": type}"}))
+            none ->
           case wrong do
             some(fd) -> error(located(tx(j, "Source"), {"found", Integer.to_string(fd.line) <> ":" <> Integer.to_string(fd.column) <> ": " <> well_formed(c, fd.type, d.params)}))
             none -> if d.kind == "struct" and inline?(c, d.name, d.name, none_strings()) do error(located(tx(j, "Source"), at(j, "struct " <> d.local <> " contains itself; put the recursion behind a list, option or sum type"))) else ok(0) end
+          end
           end
       end
     end)
@@ -5285,7 +5446,8 @@ defmodule AlchemTyping do
   end
 
   # What the walk ends in: {"found", message}, {"skip", why} or {"clean", ""}.
-  def outcome_noted(program: AlchemJson.J): tuple[tuple[string, string], list[Note]] do
+  def outcome_noted(written: AlchemJson.J): tuple[tuple[string, string], list[Note]] do
+    program = struct_aliased(written)
     nothing: list[Note] = []
     none_named: map[string, list[string]] = %{}
     # A name given its types somewhere types every call given it: the walk
@@ -5347,7 +5509,8 @@ defmodule AlchemTyping do
           case declare(program, t) do
             error(stop) -> stop
             ok({declared_types, declared_variants}) ->
-              {types, variants} = with_messages(declared_types, declared_variants, names)
+              {messaged, variants} = with_messages(declared_types, declared_variants, names)
+              types = struct_fields(messaged, names)
               nothing: list[Note] = []
               notes = held(Agent.start(fn -> nothing end))
               c = %Ctx{t: t, functions: Map.new(Enum.map(functions, fn fun -> {tx(fun, "Name"), fun} end)), types: types, variants: variants, vars: none_strings(), current: "", declared: declared, implementations: implementations, notes: notes, names: names, gathering: gathering}

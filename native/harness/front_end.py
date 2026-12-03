@@ -22,7 +22,8 @@ Where alchem follows Elixir and the pinned compiler did not, a digest is of
 what alchem gives: the formatter keeps a blank line between two statements
 of a body, as Elixir's does, the lowering names a function's clauses
 (clauses:LINE:COLUMN, where an argument no clause takes fails the call),
-and def name do parses."""
+def name do parses, and so does a call written without brackets,
+f a, b."""
 from pathlib import Path
 import hashlib
 import json
