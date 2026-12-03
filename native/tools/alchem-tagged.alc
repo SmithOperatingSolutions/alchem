@@ -550,17 +550,15 @@ defmodule AlchemTagged do
   def keyword_if_edits(text: string, starts: map[integer, integer], tree: AlchemJson.J, exprs: list[tuple[integer, integer, string, integer, integer, integer, integer]]): list[Edit] do
     Enum.flat_map(Enum.uniq_by(if_nodes(tree), fn n -> {number(n, "Line"), number(n, "Column")} end), fn n ->
       cond_end = extent_end(text, starts, exprs, AlchemJson.get(n, "Expr"))
-      then_e = inner_expression(Enum.at(AlchemJson.items_of(AlchemJson.get(n, "Then")), 0, AlchemJson.J.null))
-      else_e = inner_expression(Enum.at(AlchemJson.items_of(AlchemJson.get(n, "Else")), 0, AlchemJson.J.null))
-      then_at = if AlchemJson.null?(then_e) do -1 else offset(text, starts, number(then_e, "Line"), number(then_e, "Column")) end
-      then_end = if AlchemJson.null?(then_e) do -1 else extent_end(text, starts, exprs, then_e) end
+      then_e = Enum.at(AlchemJson.items_of(AlchemJson.get(n, "Then")), 0, AlchemJson.J.null)
+      else_e = Enum.at(AlchemJson.items_of(AlchemJson.get(n, "Else")), 0, AlchemJson.J.null)
+      {then_at, then_end} = if AlchemJson.null?(then_e) do {-1, -1} else widest(text, starts, exprs, then_e) end
       keyword = cond_end > 0 and then_at > cond_end and String.contains?(AlchemLexer.part(text, cond_end, then_at), "do:")
       if not keyword or then_end < then_at do [] else
         if AlchemJson.null?(else_e) do
           [%Edit{start: cond_end, stop: then_at, text: " do "}, %Edit{start: then_end, stop: then_end, text: " end"}]
         else
-          else_at = offset(text, starts, number(else_e, "Line"), number(else_e, "Column"))
-          else_end = extent_end(text, starts, exprs, else_e)
+          {else_at, else_end} = widest(text, starts, exprs, else_e)
           if else_at < then_end or else_end < else_at or not String.contains?(AlchemLexer.part(text, then_end, else_at), "else:") do [] else
             [%Edit{start: cond_end, stop: then_at, text: " do "}, %Edit{start: then_end, stop: else_at, text: " else "}, %Edit{start: else_end, stop: else_end, text: " end"}]
           end
@@ -582,6 +580,27 @@ defmodule AlchemTagged do
     if AlchemJson.null?(s) do s else
       e = AlchemJson.get(s, "Expr")
       if AlchemJson.null?(e) do s else e end
+    end
+  end
+  # The widest extent the parser noted of an expression where a statement
+  # stands (a statement stands where its expression does; an operation at
+  # its operator): its start and end, {-1, -1} for none.
+  def widest(text: string, starts: map[integer, integer], exprs: list[tuple[integer, integer, string, integer, integer, integer, integer]], s: AlchemJson.J): tuple[integer, integer] do
+    found = Enum.flat_map(exprs, fn {l, c, _, l1, c1, l2, c2} ->
+      if l == number(s, "Line") and c == number(s, "Column") do
+        from = offset(text, starts, l1, c1)
+        to = if l2 == 0 do byte_size(text) else offset(text, starts, l2, c2) end
+        if from < 0 or to < from do [] else [{from, trimmed_end(text, from, to)}] end
+      else [] end
+    end)
+    Enum.reduce(found, {-1, -1}, fn {a, b}, {x, y} -> if b - a > y - x do {a, b} else {x, y} end end)
+  end
+  # Where an expression starts: where the parser noted its extent from (an
+  # operation stands at its operator), else where it stands.
+  def extent_start(text: string, starts: map[integer, integer], exprs: list[tuple[integer, integer, string, integer, integer, integer, integer]], e: AlchemJson.J): integer do
+    case Enum.find(exprs, fn {l, c, k, _, _, _, _} -> l == number(e, "Line") and c == number(e, "Column") and k == text(e, "Kind") end) do
+      some({_, _, _, l1, c1, _, _}) -> offset(text, starts, l1, c1)
+      none -> offset(text, starts, number(e, "Line"), number(e, "Column"))
     end
   end
   # Where the expression the parser noted the extent of ends; -1 where it
