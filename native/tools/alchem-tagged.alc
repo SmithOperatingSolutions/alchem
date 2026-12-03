@@ -142,10 +142,10 @@ defmodule AlchemTagged do
           none -> []
         end
       end)
-      rewritten_files = Enum.map(parsed, fn {path, text, tree, spans, exprs} ->
+      rewritten_files = reached_imports(Enum.map(parsed, fn {path, text, tree, spans, exprs} ->
         here = Enum.filter(made, fn {source, _, _, _, _} -> same_path?(source, path) end)
         {path, file_rewritten(text, tree, spans, exprs, tables, here)}
-      end)
+      end))
       # The messages the program sends (AlchemTyping.messages_noted): a
       # module after the entry, which each module that uses it imports as
       # the bundler writes an import, on the line of its defmodule.
@@ -158,6 +158,33 @@ defmodule AlchemTagged do
     end
   end
 
+  # A module that names a struct (Module.Module) of a module the program loads, which
+  # Elixir needs no import for, imports it: the compiler is given the struct
+  # Module.Name only where the module is imported. The entry may import any
+  # module; any other one those before it, which keeps every module after
+  # those it imports.
+  def reached_imports(files: list[tuple[string, string]]): list[tuple[string, string]] do
+    modules = Enum.map(files, fn {_, text} -> module_named(text) end)
+    Enum.map(Enum.with_index(files), fn {{path, text}, i} ->
+      earlier = if i == 0 do tl(modules) else Enum.slice(modules, 1, i - 1) end
+      own = Enum.at(modules, i, "")
+      wanted = Enum.filter(earlier, fn m -> m != "" and m != own and not String.contains?(text, "import \"module:" <> m <> "\"") and String.contains?(text, m <> "." <> m) end)
+      {path, Enum.reduce(wanted, text, fn m, acc -> module_imported(acc, m) end)}
+    end)
+  end
+  def module_named(text: string): string do
+    case Regex.run(~r/^\s*defmodule ([A-Z][A-Za-z0-9_.]*) do/m, text) do
+      some([_, name]) -> name
+      _ -> ""
+    end
+  end
+  def module_imported(text: string, name: string): string do
+    lines = String.split(text, "\n")
+    case Enum.find_index(lines, fn line -> String.starts_with?(String.trim_leading(line), "defmodule ") end) do
+      some(i) -> Enum.join(List.update_at(lines, i, fn line -> line <> " import \"module:" <> name <> "\"" end), "\n")
+      none -> text
+    end
+  end
   def messages_imported(text: string): string do
     lines = String.split(text, "\n")
     case Enum.find_index(lines, fn line -> String.starts_with?(String.trim_leading(line), "defmodule ") end) do
