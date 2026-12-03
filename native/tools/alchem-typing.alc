@@ -5170,7 +5170,7 @@ defmodule AlchemTyping do
               next = %Flow{entered | hint_for: f.hint_for}
               case kind do
                 "bind" ->
-                  case pattern(c, g(s, "Pattern"), typ, scope, scope) do
+                  case pattern(c, bound_option(c, s, typ), typ, scope, scope) do
                     error(stop) -> error(mark(stop, next))
                     ok({_, bound}) ->
                       # A function's parameter is bound from arg$...: no binding written.
@@ -5239,9 +5239,56 @@ defmodule AlchemTyping do
     end
   end
 
+  # A case over an option written as Elixir matches its value: nil (or
+  # :error) is none, {:ok, p} is some(p), and with a nil arm any other
+  # pattern p is some(p); each noted for the compiler (-43).
+  def option_arms(c: Ctx, s: AlchemJson.J, arms: list[AlchemJson.J], typ: string): list[AlchemJson.J] do
+    pats = Enum.map(arms, fn a -> g(a, "Pattern") end)
+    nil_style = Enum.any?(pats, fn p -> literal_atom(p) == "nil" end)
+    ok_style = Enum.any?(pats, fn p -> literal_atom(p) == "error" or ok_tuple?(p) end)
+    # (Not a with's clauses: the statements after such a with go unchecked.)
+    clauses = Enum.any?(pats, fn p -> String.starts_with?(tx(p, "Name"), "with$") end)
+    if not String.starts_with?(typ, "option[") or tx(s, "Name") == "receive" or clauses or not (nil_style or ok_style) do arms else
+      Enum.map(arms, fn arm ->
+        p = g(arm, "Pattern")
+        here = fn(made: string): boolean do note(c, Note.tagged(current_source(c), num(p, "Line"), num(p, "Column"), made, -43)) end
+        atom = literal_atom(p)
+        if atom == "nil" or atom == "error" do
+          here.("none")
+          AlchemJson.put(arm, "Pattern", AlchemJson.put_all(p, [{"Kind", AlchemJson.str("name")}, {"Name", AlchemJson.str("none")}]))
+        else
+          if ok_tuple?(p) do
+            inner = Enum.at(its(p, "Children"), 1, nojson())
+            here.("ok:" <> Integer.to_string(num(inner, "Line")) <> ":" <> Integer.to_string(num(inner, "Column")))
+            AlchemJson.put(arm, "Pattern", AlchemJson.put_all(p, [{"Kind", AlchemJson.str("variant")}, {"Name", AlchemJson.str("some")}, {"Children", AlchemJson.J.list([inner])}]))
+          else
+            if nil_style and tx(p, "Kind") != "wildcard" do
+              here.("some")
+              AlchemJson.put(arm, "Pattern", AlchemJson.put_all(p, [{"Kind", AlchemJson.str("variant")}, {"Name", AlchemJson.str("some")}, {"Children", AlchemJson.J.list([p])}]))
+            else arm end
+          end
+        end
+      end)
+    end
+  end
+  # {:ok, p} = an option, as Elixir binds Map.fetch's: some(p).
+  def bound_option(c: Ctx, s: AlchemJson.J, typ: string): AlchemJson.J do
+    p = g(s, "Pattern")
+    if not String.starts_with?(typ, "option[") or not ok_tuple?(p) do p else
+      g(hd(option_arms(c, s, [AlchemJson.put(AlchemParse.arm(), "Pattern", p)], typ)), "Pattern")
+    end
+  end
+  def literal_atom(p: AlchemJson.J): string do
+    if tx(p, "Kind") == "literal" and tx(g(p, "Value"), "Kind") == "atom" do tx(g(p, "Value"), "Text") else "" end
+  end
+  def ok_tuple?(p: AlchemJson.J): boolean do
+    if tx(p, "Kind") != "tuple" or length(its(p, "Children")) != 2 do false else literal_atom(hd(its(p, "Children"))) == "ok" end
+  end
   def case_statement(c: Ctx, s: AlchemJson.J, typ: string, scope: map[string, string], result: string, f: Flow): result[tuple[boolean, map[string, string], Flow], tuple[string, string]] do
     otherwise = tx(s, "Name") == "with-else"
-    reached: result[list[AlchemJson.J], tuple[string, string]] = if otherwise do reachable(c, s, typ, scope) else ok(its(s, "Arms")) end
+    # (Arms written as Elixir's over an option: option_arms.)
+    s_opt = AlchemJson.put(s, "Arms", AlchemJson.J.list(option_arms(c, s, its(s, "Arms"), typ)))
+    reached: result[list[AlchemJson.J], tuple[string, string]] = if otherwise do reachable(c, s_opt, typ, scope) else ok(its(s_opt, "Arms")) end
     case reached do
       error(stop) -> error(stop)
       ok(written) ->
