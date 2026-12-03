@@ -2902,6 +2902,66 @@ defmodule AlchemTyping do
     end
   end
 
+  # An empty %{} or [] that an accumulator starts from, as in
+  # Enum.reduce(list, %{}, fn x, acc -> Map.put(acc, k, v) end): of the type
+  # what the function's last line makes of it gives, typed with the
+  # function's first parameter bound to its element; "" where it says none.
+  def emptied(c: Ctx, arg: AlchemJson.J, args: list[AlchemJson.J], entry: Lib, scope: map[string, string], vars: list[string], b: map[string, string], f: Flow): string do
+    kind = tx(arg, "Kind")
+    empty = (kind == "list" and its(arg, "Args") == []) or (kind == "map" and its(arg, "Keys") == [] and AlchemJson.null?(g(arg, "Left")))
+    reducer = List.last(args, nojson())
+    fn_param = List.last(entry.params, "")
+    if not empty or tx(reducer, "Kind") != "lambda" or length(its(reducer, "Params")) != 2 do "" else
+      element = case fn_parts(fn_param) do
+        some({[first | _], _}) -> if resolved?(first, vars, b) do instantiate(first, vars, b) else "" end
+        _ -> ""
+      end
+      [x, acc] = its(reducer, "Params")
+      acc_name = tx(acc, "Name")
+      bound = if element == "" do none else
+        if tx(x, "Name") != "" and AlchemJson.null?(g(x, "Pattern")) do some(Map.put(scope, tx(x, "Name"), element)) else
+          case pattern(c, g(x, "Pattern"), element, scope, scope) do
+            ok({_, branch}) -> some(branch)
+            error(_) -> none
+          end
+        end
+      end
+      last = List.last(its(reducer, "Body"), nojson())
+      made = if AlchemJson.null?(g(last, "Expr")) do last else g(last, "Expr") end
+      case bound do
+        none -> ""
+        some(inner) -> made_type(c, made, acc_name, inner, f)
+      end
+    end
+  end
+  def made_type(c: Ctx, e: AlchemJson.J, acc: string, scope: map[string, string], f: Flow): string do
+    name = tx(e, "Name")
+    args = its(e, "Args")
+    on_acc = args != [] and tx(hd(args), "Kind") == "name" and tx(hd(args), "Name") == acc
+    if tx(e, "Kind") == "call" and on_acc and (name == "Map.put" or name == "Map.put_new") and length(args) == 3 do
+      pair_type(c, Enum.at(args, 1, nojson()), Enum.at(args, 2, nojson()), scope, f)
+    else
+      if tx(e, "Kind") == "call" and on_acc and name == "Map.update" and length(args) == 4 do pair_type(c, Enum.at(args, 1, nojson()), Enum.at(args, 2, nojson()), scope, f) else
+        if tx(e, "Kind") == "list" and its(e, "Args") != [] and tx(g(e, "Right"), "Name") == acc do
+          case ex(c, hd(its(e, "Args")), scope, "", false, f) do
+            ok({t, _}) -> "list[" <> t <> "]"
+            error(_) -> ""
+          end
+        else ""
+        end
+      end
+    end
+  end
+  def pair_type(c: Ctx, k: AlchemJson.J, v: AlchemJson.J, scope: map[string, string], f: Flow): string do
+    case ex(c, k, scope, "", false, f) do
+      ok({kt, _}) ->
+        case ex(c, v, scope, "", false, f) do
+          ok({vt, _}) -> "map[" <> kt <> "," <> vt <> "]"
+          error(_) -> ""
+        end
+      error(_) -> ""
+    end
+  end
   def lambda_argument(c: Ctx, arg: AlchemJson.J, scope: map[string, string], param: string, vars: list[string], b: map[string, string], f: Flow): result[tuple[string, Flow], tuple[string, string]] do
     case fn_parts(param) do
       none -> fail(arg, "a function is not expected here; expected " <> instantiate(param, vars, b))
@@ -3922,7 +3982,7 @@ defmodule AlchemTyping do
             kind = tx(arg, "Kind")
             got = if kind == "lambda" or kind == "capture" do lambda_argument(c, arg, scope, param, vars, b, now) else
               chosen = chosen_reference(c, arg, param, vars, b)
-              expected0 = if resolved?(param, vars, b) do instantiate(param, vars, b) else "" end
+              expected0 = if resolved?(param, vars, b) do instantiate(param, vars, b) else emptied(c, chosen, args, entry, scope, vars, b, now) end
               expected = if entry.name == "Enum.into" and expected0 == "" and its(chosen, "Args") == [] and its(chosen, "Keys") == [] do into_target(chosen, Map.get(b, "a", "")) else expected0 end
               ex(c, chosen, scope, expected, false, now)
             end
@@ -3951,7 +4011,10 @@ defmodule AlchemTyping do
         problem = library_problem(c, entry, b)
         if problem != "" do fail(e, problem) else
           result = instantiate(entry.result, vars, b)
-          if b0 != b00 or b != b1 do settled_call(c, e, entry, args, b, result) end
+          # An empty accumulator typed by its function (emptied): the
+          # compiler is given the function's types too.
+          filled = tx(List.last(args, nojson()), "Kind") == "lambda" and Enum.any?(Enum.with_index(args), fn {a, i} -> Enum.at(entry.params, i, "") in vars and ((tx(a, "Kind") == "list" and its(a, "Args") == []) or (tx(a, "Kind") == "map" and its(a, "Keys") == [])) end)
+          if b0 != b00 or b != b1 or filled do settled_call(c, e, entry, args, b, result) end
           if result == "void" do typed(result, next) else
             message = well_formed(c, result, c.vars)
             if message != "" do fail(e, message) else
@@ -4791,8 +4854,11 @@ defmodule AlchemTyping do
       end
     end
     if length(args) != arity do fail(e, n <> " requires " <> Integer.to_string(arity) <> " arguments") else
-      case fixed(n) do
+      # String.split(text, [a, b]): at any of them (-4, String.split_any).
+      listed = n == "String.split" and tx(Enum.at(args, 1, nojson()), "Kind") == "list"
+      case (if listed do some({["string", "list[string]"], "list[string]"}) else fixed(n) end) do
         some({ps, result}) ->
+          if listed do note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), "String.split_any", -4)) end
           case each(c, args, scope, ps, f) do
             error(s) -> error(s)
             ok({_, next}) -> typed(result, next)
