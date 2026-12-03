@@ -56,6 +56,18 @@ alx> binary_part("hello", 5, -2)
 "lo"
 ```
 
+### exit
+
+```
+exit(atom)
+```
+
+Ends the running process with the reason, as Elixir's exit/1: :normal as its function returning would, and the program when it is main; another reason as a failure that nothing rescues or catches, which its links and monitors see.
+
+```elixir
+alx> spawn(fn -> exit(:normal) end)
+```
+
 ### byte_size
 
 ```
@@ -9252,6 +9264,59 @@ alx> String.length(System.user_home!()) > 0
 true
 ```
 
+### System.at_exit
+
+```
+System.at_exit(fun: fn[integer, a]) -> atom
+```
+
+Gives a function (and returns :ok) the program runs as it ends: after main returns, with 0, or after it fails, with 1. The last function given runs first; none runs after System.halt or System.stop.
+
+```elixir
+alx> System.at_exit(fn status -> IO.puts("bye #{status}") end)
+:ok
+```
+
+### System.schedulers
+
+```
+System.schedulers() -> integer
+```
+
+The number of schedulers: 1, as the processes of a program run as coroutines of one thread.
+
+```elixir
+alx> System.schedulers() >= 1
+true
+```
+
+### System.schedulers_online
+
+```
+System.schedulers_online() -> integer
+```
+
+The number of schedulers online: 1, as for System.schedulers.
+
+```elixir
+alx> System.schedulers_online() >= 1
+true
+```
+
+### System.unique_integer
+
+```
+System.unique_integer() -> integer
+System.unique_integer(modifiers: list[atom]) -> integer
+```
+
+A number no other call in the program gives, each larger than the one before. With :positive it is above zero, else below; :monotonic is taken too, and any other modifier is refused.
+
+```elixir
+alx> System.unique_integer([:positive]) > 0
+true
+```
+
 ## URI
 
 Percent-encoding and query strings.
@@ -9716,7 +9781,7 @@ alx> OptionParser.to_argv([name: "ada", debug: "true", color: "false"])
 
 ## Logger
 
-Leveled messages on standard error.
+Leveled messages on standard output, after an empty line, as Elixir's console writes them.
 
 ### Logger.add_handler
 
@@ -9776,7 +9841,7 @@ Logger.debug(fn[string])
 Logger.debug(string, list[tuple[atom,string]])
 ```
 
-Writes a debug message to standard error, when the level allows it.
+Writes a debug message to standard output, when the level allows it.
 
 ```elixir
 alx> Logger.debug("cache miss")
@@ -9790,7 +9855,7 @@ Logger.error(fn[string])
 Logger.error(string, list[tuple[atom,string]])
 ```
 
-Writes an error message to standard error.
+Writes an error message to standard output.
 
 ```elixir
 alx> Logger.error("connection lost")
@@ -9804,7 +9869,7 @@ Logger.info(fn[string])
 Logger.info(string, list[tuple[atom,string]])
 ```
 
-Writes an informational message to standard error as time, level and text.
+Writes an informational message to standard output as time, level and text.
 
 ```elixir
 alx> Logger.info("listening on 8080")
@@ -9813,15 +9878,15 @@ alx> Logger.info("listening on 8080")
 ### Logger.level
 
 ```
-Logger.level() -> string
+Logger.level() -> atom
 ```
 
-The lowest level that is currently written.
+The lowest level that is currently written, an atom as in Elixir.
 
 ```elixir
 alx> Logger.configure("info")
 alx> Logger.level()
-"info"
+:info
 alx> Logger.configure("debug")
 ```
 
@@ -9873,7 +9938,7 @@ Logger.warning(fn[string])
 Logger.warning(string, list[tuple[atom,string]])
 ```
 
-Writes a warning to standard error.
+Writes a warning to standard output.
 
 ```elixir
 alx> Logger.warning("retrying")
@@ -9887,7 +9952,7 @@ Logger.notice(fn[string])
 Logger.notice(string, list[tuple[atom,string]])
 ```
 
-Writes a notice, a normal but significant event, to standard error, as Elixir's level :notice.
+Writes a notice, a normal but significant event, to standard output, as Elixir's level :notice.
 
 ```elixir
 alx> Logger.notice("disk almost full")
@@ -9901,7 +9966,7 @@ Logger.critical(fn[string])
 Logger.critical(string, list[tuple[atom,string]])
 ```
 
-Writes a critical message to standard error, as Elixir's level :critical.
+Writes a critical message to standard output, as Elixir's level :critical.
 
 ```elixir
 alx> Logger.critical("disk almost full")
@@ -9915,7 +9980,7 @@ Logger.alert(fn[string])
 Logger.alert(string, list[tuple[atom,string]])
 ```
 
-Writes an alert, a message to act on at once, to standard error, as Elixir's level :alert.
+Writes an alert, a message to act on at once, to standard output, as Elixir's level :alert.
 
 ```elixir
 alx> Logger.alert("disk almost full")
@@ -9929,7 +9994,7 @@ Logger.emergency(fn[string])
 Logger.emergency(string, list[tuple[atom,string]])
 ```
 
-Writes an emergency, when the system is unusable, to standard error, as Elixir's level :emergency.
+Writes an emergency, when the system is unusable, to standard output, as Elixir's level :emergency.
 
 ```elixir
 alx> Logger.emergency("disk almost full")
@@ -10093,6 +10158,20 @@ Reports whether the process is still running.
 ```elixir
 alx> me: pid[integer] = Process.self(1)
 alx> Process.alive(me)
+true
+```
+
+### Process.alive?
+
+```
+Process.alive?(pid[t]) -> boolean
+```
+
+Reports whether the process is still running: Process.alive, by Elixir's name.
+
+```elixir
+alx> me: pid[integer] = Process.self(1)
+alx> Process.alive?(me)
 true
 ```
 

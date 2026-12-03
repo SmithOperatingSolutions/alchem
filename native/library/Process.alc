@@ -35,12 +35,12 @@
 #      function returned, 360 left by a stop, 368 among those that wait for
 #      a time, 376 over.
 # A cell is four words: the next cell, then three of whatever the list holds.
-#: struct pid also Process Agent Task Server Supervisor Registry Port _receive _self _send _spawn TCP UDP HTTP WebSocket DiskStore Node Stream.publish TLS
+#: struct pid also Process Agent Task Server Supervisor Registry Port _receive _self exit _send _spawn TCP UDP HTTP WebSocket DiskStore Node Stream.publish TLS
   struct pid[t] do
     at: integer
     k: option[fn[t, t]] = none
   end
-#: struct Process.Exit also Process Agent Task Server Supervisor Registry Port _receive _self _send _spawn TCP UDP HTTP WebSocket DiskStore Node Stream.publish TLS
+#: struct Process.Exit also Process Agent Task Server Supervisor Registry Port _receive _self exit _send _spawn TCP UDP HTTP WebSocket DiskStore Node Stream.publish TLS
   struct Process.Exit do
     r: integer
   end
@@ -1065,9 +1065,11 @@
 # asked to stop and awaited. f is 1 when the main process failed: a failure
 # of its own passes on from here, and one it was stopped for is written.
 # The status the program ends with.
-#: _close/1 needs Sys.put/3 Sys.state/0 _abnormal/1 _last/2
+#: _close/1 needs Sys.put/3 Sys.state/0 _abnormal/1 _last/2 _exits/2
   def _close(f: integer): integer do
     g = Sys.peek(Sys.state() + 96)
+    # System.at_exit's functions, unless System.stop ends the program.
+    if g == 0 do Process._exits(Sys.peek(Sys.state() + 128), f) else if Sys.peek(g + 120) < 0 do Process._exits(Sys.peek(Sys.state() + 128), f) end end
     if g == 0 do 0 else
       r = Sys.peek(g + 128)
       Sys.poke(g + 112, 1)
@@ -1090,6 +1092,21 @@
     end
   end
 
+# The functions System.at_exit gave, the word of a list of their words,
+# each given the status s.
+#: _exits/2 needs _exits/2
+  def _exits(w: integer, s: integer): integer do
+    if w == 0 do 0 else
+      fs: list[integer] = Process.__any(w)
+      case fs do
+        [] -> 0
+        [x | rest] ->
+          h: fn[integer, integer] = Process.__any(x)
+          h(s)
+          Process._exits(Process.__word(rest), s)
+      end
+    end
+  end
 # Where the type that starts at a ends (the compiler's type bytes).
 #: _tend/1 needs _tends/2 _tcount/1 _tfirst/1
   def _tend(a: integer): integer do
@@ -1239,6 +1256,11 @@
     if Process.__word(h) == 0 or h.at == 0 do raise("invalid or foreign PID") end
     Process._check(Process._g())
     if Sys.peek(h.at + 320) == 2 do Process._far(2, h.at, 0) == 1 else Sys.peek(h.at + 56) + Sys.peek(h.at + 376) == 0 end
+  end
+# Elixir's name for alive.
+#: alive?/1 needs alive/1
+  def alive?(h: pid[t]): boolean do
+    Process.alive(h)
   end
 #: count/0 needs _g/0
   def count(): integer do

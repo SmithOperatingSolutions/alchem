@@ -22,7 +22,9 @@ start_link {:ok, task}, Registry.start_link {:ok, registry}, Task.yield and
 shutdown {:ok, value}, {:exit, reason} or nil, and Task.Supervisor's
 functions what Elixir's give (start_link {:ok, supervisor}, start_child
 {:ok, pid}, children pids, terminate_child :ok), as Registry's do
-(register {:ok, pid}, lookup {pid, value} pairs, unregister :ok). A text that calls one is one the
+(register {:ok, pid}, lookup {pid, value} pairs, unregister :ok), and
+Logger's (level an atom; the console on standard output, each message after
+an empty line). A text that calls one is one the
 reference's word no longer holds for (started), and a program written for
 the reference that binds a name to such a start is given to the compiler
 binding the name to what the result holds (bound).
@@ -145,7 +147,7 @@ def elixir(text):
     return charlists(EMPTY.sub(':""', BARE.sub(lambda m: m.group(1), maps(text))))
 
 
-STARTED = re.compile(r'(?<![\w.])(?:Agent\.start(?:_link)?|Task\.start(?:_link)?|Task\.yield|Task\.shutdown|Task\.async_stream|Registry\.\w+|Task\.Supervisor\.\w+)\(')
+STARTED = re.compile(r'(?<![\w.])(?:Agent\.start(?:_link)?|Task\.start(?:_link)?|Task\.yield|Task\.shutdown|Task\.async_stream|Registry\.\w+|Task\.Supervisor\.\w+|Logger\.\w+)\(')
 AGENT = re.compile(r'^(\s*)(?:\{:ok, ([a-z_]\w*)\}|([a-z_]\w*)) = (Agent\.start(?:_link)?\()', re.M)
 TYPED = re.compile(r'^(\s*)([a-z_]\w*): (agent|registry)\[([^\n=]*)\] = ((?:Agent\.start(?:_link)?|Registry\.start_link)\([^\n]*)$', re.M)
 TASK = re.compile(r'^(\s*)([a-z_]\w*)(?:: task\[[^\n=]*\])? = (Task\.start(?:_link)?\()', re.M)

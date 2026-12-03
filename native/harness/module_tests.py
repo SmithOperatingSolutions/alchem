@@ -32,10 +32,10 @@ WITHOUT = []
 # call it: one reads the standard input of the test run itself, and
 # System.stop ends it.
 ELSEWHERE = {'IO.gets': 'system', 'IO.read_line': 'io_input', 'IO.read_all': 'io_input', 'IO.stream': 'system',
-             'System.stop': 'processes',
+             'System.stop': 'processes', 'Process.alive?': 'elixir_programs',
              **{f'Supervisor.{name}': 'elixir_programs' for name in ('child_spec', 'count_children', 'delete_child', 'init', 'restart_child', 'start_child', 'terminate_child', 'which_children')},
              'DynamicSupervisor.init': 'elixir_programs', 'Task.child_spec': 'elixir_programs', 'Agent.child_spec': 'elixir_programs',
-             'Registry.lock': 'elixir_programs',
+             'Registry.lock': 'elixir_programs', 'System.at_exit': 'elixir_programs', 'System.unique_integer': 'elixir_programs', 'System.schedulers': 'elixir_programs', 'System.schedulers_online': 'elixir_programs',
              **{f'Logger.{name}': 'elixir_programs' for name in ('notice', 'critical', 'alert', 'emergency')}}
 
 
