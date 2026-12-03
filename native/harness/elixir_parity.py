@@ -4,7 +4,8 @@
 Every example of docs/library-reference.md (alx> lines, a shown value after
 each) is run as an Alchem program, each shown line printed with inspect,
 and compared with what Elixir printed for the same lines as a script
-(inspect with charlists: :as_lists, since Alchem has no charlists). Elixir's
+(inspect, which writes a list of printable integers as a charlist, as
+Alchem's does). Elixir's
 answers are recorded in harness/elixir-cases.json.xz by
 scripts/generate-elixir-cases.py, which needs Elixir; this gate does not.
 
@@ -172,7 +173,7 @@ def alchem_program(entries):
 
 
 def elixir_script(entries):
-    return '\n'.join(f'IO.puts(inspect({text}, charlists: :as_lists))' if shown else text for text, shown in entries) + '\n'
+    return '\n'.join(f'IO.puts(inspect({text}))' if shown else text for text, shown in entries) + '\n'
 
 
 def run(command, cwd, stdin=None, timeout=120, path='/usr/bin:/bin'):

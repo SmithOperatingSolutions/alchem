@@ -52,10 +52,10 @@ RUNS=[('defmodule M do\n'
   '  end\n'
   'end\n',
   0,
-  b'["red", "green", "blue"]\n[]\n["a", "b"]\n["a", "b"]\n["a", "b"]\n["x", "y"]\n["x", "y"]\n["x", "y"]\n["x", "y"]\n["x", "y"]\nsay "hi"\na\\nb\na)'
-  b'b\na\\\\b\nraw #{name} \\n\na]b\na\nhello ada\nhello ada and 3 true at!\n["ada", "lovelace"]\n["adaada", "x"]\n[104, 105, 33]\n[104, 105, 32, 35,'
-  b' 123, 120, 125]\n[233, 8364, 128512]\n[]\nADA]\na\\ada\na)b (x)\n100% ##{#}\n3\n["a", "b", "c"]\ntrue\n[1, 2]\ntab\tin\xc3\xa9"\'\n"q\\"q"\n["a'
-  b'\\\\", "b", "c)d"]\n["a", "b", "c"]\nADAv}\n',
+  b'["red", "green", "blue"]\n[]\n["a", "b"]\n["a", "b"]\n["a", "b"]\n["x", "y"]\n["x", "y"]\n["x", "y"]\n["x", "y"]'
+  b'\n["x", "y"]\nsay "hi"\na\\nb\na)b\na\\\\b\nraw #{name} \\n\na]b\na\nhello ada\nhello ada and 3 true at!\n["ada", "'
+  b'lovelace"]\n["adaada", "x"]\n~c"hi!"\n~c"hi \\#{x}"\n[233, 8364, 128512]\n[]\nADA]\na\\ada\na)b (x)\n100% ##{#}'
+  b'\n3\n["a", "b", "c"]\ntrue\n[1, 2]\ntab\tin\xc3\xa9"\'\n"q\\"q"\n["a\\\\", "b", "c)d"]\n["a", "b", "c"]\nADAv}\n',
   b''),
  ('defmodule M do\n'
   '  def main() do\n'
@@ -82,7 +82,7 @@ RUNS=[('defmodule M do\n'
   '  end\n'
   'end\n',
   0,
-  b'hello 2\n  "quoted" \t tab\n\nraw #{x} \\n\n  "quoted"\n\n["a", "b", "c"]\n[97, 98, 10]\n["a", "v", "c"]\n',
+  b'hello 2\n  "quoted" \t tab\n\nraw #{x} \\n\n  "quoted"\n\n["a", "b", "c"]\n~c"ab\\n"\n["a", "v", "c"]\n',
   b''),
  ('defmodule Example do\n'
   '  def sigil_p(text: string, modifiers: string): list[string] do\n'
@@ -114,7 +114,7 @@ RUNS=[('defmodule M do\n'
   b''),
  ('defmodule M do\n  def main() do\n    IO.puts(inspect(~w(a\u3000b c d e f)))\n    IO.puts(inspect(~c(a\\xffb)))\n  end\nend\n',
   0,
-  b'["a", "b", "c", "d", "e", "f"]\n[97, 92, 120, 102, 102, 98]\n',
+  b'["a", "b", "c", "d", "e", "f"]\n~c"a\\\\xffb"\n',
   b''),
  ('defmodule M do\n'
   '  def f(a: string, b: list[string] \\\\ ~w(d e)): string do a <> Enum.join(b, "") end\n'
@@ -179,7 +179,7 @@ RUNS=[('defmodule M do\n'
   '  end\n'
   'end\n',
   0,
-  b'["a", "b", "d"]\n"\xc3\xa9"\n[41, 92, 92, 110]\n',
+  b'["a", "b", "d"]\n"\xc3\xa9"\n~c")\\\\\\\\n"\n',
   b''),
  ('defmodule M do\n'
   '  @a ~s(plain)\n'
@@ -191,7 +191,7 @@ RUNS=[('defmodule M do\n'
   '  end\n'
   'end\n',
   0,
-  b'plain["x", "y"][97, 98]raw\n',
+  b'plain["x", "y"]~c"ab"raw\n',
   b''),
  ('defmodule M do\n  def sigil_u(t: string, m: string): string do t <> m end\n  @a ~u(x)\n  def main() do\n    IO.puts(@a)\n  end\nend\n',
   0,
@@ -533,9 +533,9 @@ RUNS=[('defmodule M do\n'
   '  end\n'
   'end\n',
   0,
-  b'{1, 1, 1, "a", 3, "a"}\n11\n"\\e[31m"\n["\\e[38;5;1m"]\n"a"\n["a"]\n[1]\n["a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l", "m", "n", "'
-  b'o", "p", "q", "r", "s", "t", "u", "v", "w", "x", "y", "z"]\n[97, 98, 99, 100, 101, 102, 103, 104, 105, 106, 107, 108, 109, 110, 111, 112,'
-  b' 113, 114, 115, 116, 117, 118, 119, 120, 121, 122]\n78\n',
+  b'{1, 1, 1, "a", 3, "a"}\n11\n"\\e[31m"\n["\\e[38;5;1m"]\n"a"\n["a"]\n[1]\n["a", "b", "c", "d", "e", "f", "g", "h",'
+  b' "i", "j", "k", "l", "m", "n", "o", "p", "q", "r", "s", "t", "u", "v", "w", "x", "y", "z"]\n~c"abcdefghijklmnopqr'
+  b'stuvwxyz"\n78\n',
   b''),
  ('defmodule M do\n'
   '  @other 1\n'
@@ -590,8 +590,8 @@ RUNS=[('defmodule M do\n'
   '  end\n'
   'end\n',
   0,
-  b'%{"k" => [1, -2]}\n[a: 1, b: 2]\nfalse\n9\ntrue\n"ab"\n[1, 2]\n8\n:atom\n[1, 2]\n1\nfalse\n"ab"\n{}\n2\n[1, 2]\n["a", "b"]\n{:a, [1, 2]}\n[1, '
-  b'2]\n3\nfalse\n[97, 98]\n',
+  b'%{"k" => [1, -2]}\n[a: 1, b: 2]\nfalse\n9\ntrue\n"ab"\n[1, 2]\n8\n:atom\n[1, 2]\n1\nfalse\n"ab"\n{}\n2\n[1, 2]\n["a"'
+  b', "b"]\n{:a, [1, 2]}\n[1, 2]\n3\nfalse\n~c"ab"\n',
   b''),
  ('defmodule M do\n  @moduledoc false\n  @doc """\n  Says k.\n  """\n  def main() do\n    IO.puts("k")\n  end\nend\n', 0, b'k\n', b''),
  ('defmodule M do\n'
@@ -730,11 +730,12 @@ RUNS=[('defmodule M do\n'
   '  end\n'
   'end\n',
   0,
-  b'["a"]\n["a"]\n["a", "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"]\n["a", "b", "c", "d", "e", "f", "g",'
-  b' "hhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhh"]\n["aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
-  b'aaaaaaaaaaaaa", "b", "c", "d"]\n["\xe6\x97\xa5\xe6\x9c\xac", "\xe8\xaa\x9e", "x", "y", "\xc3\xa9\xe2\x82\xac", "\xf0\x9f\x98\x80\xf0\x9f\x98'
-  b'\x80"]\n["a", "b", "c", "d", "e", "f"]\n["a", "b", "c", "d", "e", "f"]\n[26085, 26412, 35486, 233, 8364, 128512, 97, 98, 99, 100, 101, 102, 10'
-  b'3, 104, 105, 106, 107, 108, 109, 110, 111, 112, 128512]\n[97]\n["tab", "sep"]\n600\n41161800\n5000\n',
+  b'["a"]\n["a"]\n["a", "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"]\n["a", "'
+  b'b", "c", "d", "e", "f", "g", "hhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhh'
+  b'hhhh"]\n["aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "b", "c", "d"]\n["\xe6\x97\xa5\xe6\x9c\xac"'
+  b', "\xe8\xaa\x9e", "x", "y", "\xc3\xa9\xe2\x82\xac", "\xf0\x9f\x98\x80\xf0\x9f\x98\x80"]\n["a", "b", "c", "d", "e"'
+  b', "f"]\n["a", "b", "c", "d", "e", "f"]\n[26085, 26412, 35486, 233, 8364, 128512, 97, 98, 99, 100, 101, 102, 103, 1'
+  b'04, 105, 106, 107, 108, 109, 110, 111, 112, 128512]\n~c"a"\n["tab", "sep"]\n600\n41161800\n5000\n',
   b''),
  ('defmodule M do\n'
   '  def main() do\n'
@@ -781,7 +782,7 @@ RUNS=[('defmodule M do\n'
   '  end\n'
   'end\n',
   0,
-  b'2\n[1]\n1\n2\n[9]\n1\n',
+  b'2\n[1]\n1\n2\n~c"\\t"\n1\n',
   b''),
  ('defmodule M do\n'
   '  def main() do\n'

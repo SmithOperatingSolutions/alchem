@@ -8,7 +8,9 @@ gate compares what it runs with the reference's text rewritten here
 - a map whose keys are all atoms is written as Elixir writes it, as a
   keyword list: %{:a => 1} is %{a: 1};
 - the atoms nil, true and false are written alone: :nil is nil;
-- the empty atom is quoted, :"".
+- the empty atom is quoted, :"";
+- a list of integers that are all printable is a charlist: [72, 105] is
+  ~c"Hi".
 
 The rewriting reads brackets and not strings, so it is for the values
 programs inspect, wherever they stand in what was printed (inside an
@@ -95,13 +97,54 @@ def maps(text):
         i = k + 1
 
 
+INTEGERS = re.compile(r'\[(-?\d+(?:, -?\d+)*)\]')
+ESCAPES = {7: '\\a', 8: '\\b', 9: '\\t', 10: '\\n', 11: '\\v', 12: '\\f', 13: '\\r', 27: '\\e', 34: '\\"', 92: '\\\\'}
+
+
+def charlist(found):
+    """A list of integers as Elixir writes it: ~c"..." when every one is
+    printable (32 to 126, 7 to 13 and 27)."""
+    values = [int(v) for v in found.group(1).split(', ')]
+    if not all(32 <= v <= 126 or 7 <= v <= 13 or v == 27 for v in values):
+        return found.group(0)
+    shown = ''.join(ESCAPES.get(v, '\\#' if v == 35 and i + 1 < len(values) and values[i + 1] == 123 else chr(v)) for i, v in enumerate(values))
+    return '~c"' + shown + '"'
+
+
+def charlists(text):
+    """The reference's text, str or bytes, with its lists of printable integers
+    written as Elixir writes them (charlist), but in MapSet.new([...]). Inside an inspected string the
+    charlist's quotes and backslashes are escaped as the string's are."""
+    if isinstance(text, bytes):
+        return charlists(text.decode('utf-8', 'surrogateescape')).encode('utf-8', 'surrogateescape')
+    if text is None:
+        return None
+    out, i, quoted = [], 0, False
+    while i < len(text):
+        c = text[i]
+        if quoted and c == '\\':
+            out.append(text[i:i + 2]); i += 2; continue
+        if c == '"':
+            quoted = not quoted
+        if c == '[':
+            # A MapSet writes its items as a list, never a charlist.
+            found = None if text.endswith('MapSet.new(', 0, i) else INTEGERS.match(text, i)
+            if found:
+                written = charlist(found)
+                if quoted and written != found.group(0):
+                    written = written.replace('\\', '\\\\').replace('"', '\\"')
+                out.append(written); i = found.end(); continue
+        out.append(c); i += 1
+    return ''.join(out)
+
+
 def elixir(text):
     """The reference's text, str or bytes, as Elixir writes its values."""
     if isinstance(text, bytes):
         return elixir(text.decode('utf-8', 'surrogateescape')).encode('utf-8', 'surrogateescape')
     if text is None:
         return None
-    return EMPTY.sub(':""', BARE.sub(lambda m: m.group(1), maps(text)))
+    return charlists(EMPTY.sub(':""', BARE.sub(lambda m: m.group(1), maps(text))))
 
 
 STARTED = re.compile(r'(?<![\w.])(?:Agent\.start(?:_link)?|Task\.start(?:_link)?|Task\.yield|Task\.shutdown|Task\.async_stream|Registry\.\w+|Task\.Supervisor\.\w+|Logger\.\w+)\(')
