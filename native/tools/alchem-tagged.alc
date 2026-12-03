@@ -135,7 +135,7 @@ defmodule AlchemTagged do
       # and what receives them (receive_edits).
       messaging = Enum.any?(made, fn {_, _, _, _, fields} -> fields == -14 end)
       parsed = Enum.map(files, fn {path, text} ->
-        if declaring or elixir_spelled?(text) or messaging or bare or String.contains?(text, "<<") or Enum.any?(made, fn {_, _, _, _, fields} -> fields == -17 or fields == -18 or fields == -19 or fields == -29 or fields == -30 or fields == -31 or fields == -35 or fields == -36 or fields == -37 or fields == -38 or fields == -33 end) do
+        if declaring or elixir_spelled?(text) or messaging or bare or String.contains?(text, "<<") or Enum.any?(made, fn {_, _, _, _, fields} -> fields == -17 or fields == -18 or fields == -19 or fields == -29 or fields == -30 or fields == -31 or fields == -35 or fields == -36 or fields == -37 or fields == -38 or fields == -33 or fields == -39 end) do
           case AlchemParse.parse_expressions(text) do
             ok({tree, spans, exprs}) -> {path, text, some(tree), spans, exprs}
             error(_) -> {path, text, none, [], []}
@@ -345,7 +345,29 @@ defmodule AlchemTagged do
       at = offset(text, starts, line, column)
       if at < 0 or not AlchemLexer.starts?(text, at, "Exception.message(") do [] else
         close = closing(text, at + 18, 1)
-        if close < 0 do [] else [%Edit{start: at, stop: at + 17, text: ""}, %Edit{start: close, stop: close, text: field}] end
+        if close < 0 do [] else
+          # The message of a failure, as Elixir writes it (as long a name).
+          if field == "" do [%Edit{start: at, stop: at + 17, text: "Kernel._exception"}] else [%Edit{start: at, stop: at + 17, text: ""}, %Edit{start: close, stop: close, text: field}] end
+        end
+      end
+    end)
+  end
+  # A rescue arm of Elixir's exception of a failure of the runtime (-39,
+  # AlchemTyping.rescued_in): e in Kind is e when Kernel._failed(e) ==
+  # "Kind" (Elixir's rescue arms have no guards); rescue Kind is so of a
+  # name of its own.
+  def failed_edits(text: string, starts: map[integer, integer], noted: list[tuple[string, integer, integer, string, integer]]): list[Edit] do
+    Enum.flat_map(noted, fn {_, line, column, kind, _} ->
+      at = offset(text, starts, line, column)
+      bare = at >= 0 and AlchemLexer.starts?(text, at, kind)
+      named_end = if at < 0 or bare do at else token_end(text, at) end
+      name = if bare do "failed__" else AlchemLexer.part(text, at, named_end) end
+      word = if at < 0 or bare do at else AlchemLexer.find(text, named_end, " in ") end
+      from = if bare do at else word end
+      to = if bare do at + byte_size(kind) else word + 4 + byte_size(kind) end
+      test = "Kernel._failed(" <> name <> ") == \"" <> kind <> "\""
+      if at < 0 or word < 0 or (not bare and not AlchemLexer.starts?(text, word + 4, kind)) do [] else
+        [%Edit{start: from, stop: to, text: (if bare do name else "" end) <> " when " <> test}]
       end
     end)
   end
@@ -805,7 +827,9 @@ defmodule AlchemTagged do
       if at < 0 or not AlchemLexer.starts?(text, at, "%{") do [] else [%Edit{start: at, stop: at + 2, text: "%" <> written <> "{"}] end
     end)
     # rescue e in Module: the exception defexception declares in Module.
-    rescued = Enum.flat_map(Enum.uniq_by(Enum.filter(in_nodes(tree), fn n -> not (text(n, "Name") == "_" and number(n, "Index") == 1) end), fn n -> {number(n, "Line"), number(n, "Column")} end), fn n ->
+    # (Not an arm of a failure of the runtime, -39, failed_edits.)
+    failures = Enum.flat_map(noted_all, fn {_, line, column, _, fields} -> if fields == -39 do [{line, column}] else [] end end)
+    rescued = Enum.flat_map(Enum.uniq_by(Enum.filter(in_nodes(tree), fn n -> not (text(n, "Name") == "_" and number(n, "Index") == 1) and not ({number(n, "Line"), number(n, "Column")} in failures) end), fn n -> {number(n, "Line"), number(n, "Column")} end), fn n ->
       typ = text(n, "Type")
       at = offset(text, starts, number(n, "Line"), number(n, "Column"))
       word = if at < 0 do -1 else AlchemLexer.find(text, at, " in ") end
@@ -998,7 +1022,7 @@ defmodule AlchemTagged do
     # Of two edits at one place the later stands first: a case's last arm
     # after the end of the case an arm of <<...>> is made into.
     end ++ case_edits(text, starts, Enum.filter(Enum.uniq(here), fn {_, _, _, _, fields} -> fields == -22 end)) ++ bits_made ++ (if functions == "" or ending < 0 do [] else [%Edit{start: ending, stop: ending, text: functions}] end) ++ clause_edits(text, starts, Enum.filter(Enum.uniq(here), fn {_, _, _, _, fields} -> fields == -15 end)) ++ (case tree do
-      some(t) -> struct_edits(text, starts, t, Enum.filter(Enum.uniq(here), fn {_, _, _, _, fields} -> fields == -23 or fields == -24 end), module, tables) ++ raise_edits(text, starts, t, exprs, Enum.filter(Enum.uniq(here), fn {_, _, _, _, fields} -> fields == -25 or fields == -28 end), module) ++ bare_rescue_edits(text, starts, Enum.filter(Enum.uniq(here), fn {_, _, _, _, fields} -> fields == -29 end), module) ++ caught_edits(text, starts, t, Enum.filter(Enum.uniq(here), fn {_, _, _, _, fields} -> fields == -30 or fields == -31 or fields == -28 end), module) ++ generated_edits(text, starts, t) ++ erlang_edits(text, starts, t) ++ monitor_edits(text, starts, t, exprs, Enum.filter(Enum.uniq(here), fn {_, _, _, _, fields} -> fields == -35 or fields == -36 end)) ++ trap_edits(text, starts, t, exprs, Enum.filter(Enum.uniq(here), fn {_, _, _, _, fields} -> fields == -37 or fields == -38 end)) ++ later_edits(text, starts, t, exprs, Enum.uniq(here))
+      some(t) -> struct_edits(text, starts, t, Enum.filter(Enum.uniq(here), fn {_, _, _, _, fields} -> fields == -23 or fields == -24 or fields == -39 end), module, tables) ++ raise_edits(text, starts, t, exprs, Enum.filter(Enum.uniq(here), fn {_, _, _, _, fields} -> fields == -25 or fields == -28 end), module) ++ bare_rescue_edits(text, starts, Enum.filter(Enum.uniq(here), fn {_, _, _, _, fields} -> fields == -29 end), module) ++ caught_edits(text, starts, t, Enum.filter(Enum.uniq(here), fn {_, _, _, _, fields} -> fields == -30 or fields == -31 or fields == -28 end), module) ++ generated_edits(text, starts, t) ++ erlang_edits(text, starts, t) ++ monitor_edits(text, starts, t, exprs, Enum.filter(Enum.uniq(here), fn {_, _, _, _, fields} -> fields == -35 or fields == -36 end)) ++ trap_edits(text, starts, t, exprs, Enum.filter(Enum.uniq(here), fn {_, _, _, _, fields} -> fields == -37 or fields == -38 end)) ++ later_edits(text, starts, t, exprs, Enum.uniq(here))
       none -> []
     end)
     # What a receive's timeout becomes holds what was made of it.
@@ -1007,7 +1031,7 @@ defmodule AlchemTagged do
     bracketing = case tree do
       some(t) -> bare_edits(text, starts, t, exprs)
       none -> []
-    end ++ message_edits(text, starts, Enum.filter(Enum.uniq(here), fn {_, _, _, _, fields} -> fields == -27 end))
+    end ++ message_edits(text, starts, Enum.filter(Enum.uniq(here), fn {_, _, _, _, fields} -> fields == -27 end)) ++ failed_edits(text, starts, Enum.filter(Enum.uniq(here), fn {_, _, _, _, fields} -> fields == -39 end))
     applied(text, Enum.sort_by(taken ++ receiving ++ bracketing, fn e -> -e.start end))
   end
 
