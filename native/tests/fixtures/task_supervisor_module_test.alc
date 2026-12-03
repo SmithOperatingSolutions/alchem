@@ -39,6 +39,23 @@ defmodule TaskSupervisorModuleTest do
       assert(Supervisor.stop(tasks) == :ok)
     end
 
+    test "async_stream runs each element in a task under the supervisor, and the nolink form gives {:exit, reason} for a task that fails" do
+      {:ok, tasks} = Task.Supervisor.start_link()
+      assert(Task.Supervisor.async_stream(tasks, [1, 2, 3], fn n -> n * 10 end) |> Enum.to_list() == [{:ok, 10}, {:ok, 20}, {:ok, 30}])
+      assert(Task.Supervisor.async_stream(tasks, [1, 2], fn n -> n end, max_concurrency: 1) |> Enum.map(fn {:ok, v} -> v end) == [1, 2])
+      results = Task.Supervisor.async_stream_nolink(tasks, [1, 0, 2], fn n -> div(10, n) end) |> Enum.map(fn
+        {:ok, v} -> v
+        {:exit, _} -> -1
+        _ -> -2
+      end)
+      assert(results == [10, -1, 5])
+      assert(Task.Supervisor.async_stream_nolink(tasks, [4], fn n -> n end, timeout: 1000) |> Enum.to_list() == [{:ok, 4}])
+      {:ok, _} = Task.Supervisor.start_link(name: TaskSupervisorModuleTest.Streams)
+      assert(Task.Supervisor.async_stream(TaskSupervisorModuleTest.Streams, [5], fn n -> n end) |> Enum.to_list() == [{:ok, 5}])
+      assert(Task.Supervisor.async_stream_nolink(TaskSupervisorModuleTest.Streams, [6], fn n -> n end) |> Enum.to_list() == [{:ok, 6}])
+      assert(Supervisor.stop(tasks) == :ok)
+    end
+
     test "a supervisor started with a name is given by it" do
       {:ok, _} = Task.Supervisor.start_link(name: TaskSupervisorModuleTest.Named)
       assert(Task.await(Task.Supervisor.async(TaskSupervisorModuleTest.Named, fn -> "named" end)) == "named")

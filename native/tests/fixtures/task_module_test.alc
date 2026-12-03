@@ -86,11 +86,13 @@ defmodule TaskModuleTest do
       assert(Task.await_many(slow_first, 5000) == ["slow", "fast"])
     end
 
-    test "async_stream runs a function over each element and gives results in input order" do
-      assert((Task.async_stream([1, 2, 3], fn n -> n * n end) |> Enum.to_list()) == [1, 4, 9])
-      assert((Task.async_stream(1..4, fn n -> n + 1 end, 2) |> Enum.sum()) == 14)
+    test "async_stream runs a function over each element and gives {:ok, result} in input order" do
+      assert((Task.async_stream([1, 2, 3], fn n -> n * n end) |> Enum.to_list()) == [{:ok, 1}, {:ok, 4}, {:ok, 9}])
+      assert((Task.async_stream(1..4, fn n -> n + 1 end, max_concurrency: 2) |> Enum.map(fn {:ok, v} -> v end) |> Enum.sum()) == 14)
+      assert((Task.async_stream(1..4, fn n -> n + 1 end, 2) |> Enum.map(fn {:ok, v} -> v end) |> Enum.sum()) == 14)
       nothing: list[integer] = []
       assert(Enum.to_list(Task.async_stream(nothing, fn n -> n end)) == [])
+      assert_raise("timed out", fn -> Task.async_stream([1], fn n -> Process.sleep(500) end, timeout: 10) |> Enum.to_list() end)
     end
 
     test "async_stream keeps input order when later elements finish first" do
@@ -98,7 +100,7 @@ defmodule TaskModuleTest do
         Process.sleep(wait)
         wait
       end, 3)
-      assert(Enum.to_list(waits) == [30, 1, 10])
+      assert(Enum.to_list(waits) == [{:ok, 30}, {:ok, 1}, {:ok, 10}])
     end
   end
 
@@ -116,8 +118,8 @@ defmodule TaskModuleTest do
 
     test "async_stream is map, whatever the number of tasks at a time" do
       check all values <- Gen.list_of(Gen.integer(-100, 100), 0, 12), limit <- Gen.integer(1, 5), max_runs: 30 do
-        assert(Enum.to_list(Task.async_stream(values, fn value -> value * value end, limit)) == Enum.map(values, fn value -> value * value end))
-        assert(Enum.to_list(Task.async_stream(values, fn value -> Integer.to_string(value) end)) == Enum.map(values, fn value -> Integer.to_string(value) end))
+        assert(Enum.to_list(Task.async_stream(values, fn value -> value * value end, max_concurrency: limit)) == Enum.map(values, fn value -> {:ok, value * value} end))
+        assert(Enum.to_list(Task.async_stream(values, fn value -> Integer.to_string(value) end)) == Enum.map(values, fn value -> {:ok, Integer.to_string(value)} end))
       end
     end
   end
