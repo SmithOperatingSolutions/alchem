@@ -1106,7 +1106,11 @@ end
         with ok({template, p1}) <- template(adv(p), t) do ok({set(template, [{"Heredoc", s(heredoc_of(p, t))}]), p1}) else
   error(why) -> error(why)
 end
-      "atom" -> ok({set(e, [{"Kind", s("literal")}, {"Value", set(literal("atom"), [{"Text", s(atom_text(t.text))}])}]), adv(p)})
+      "atom" ->
+        # Erlang's :math.name(...), a call of the library's ErlangMath.
+        if t.text == "math" and ahead(p, 1).kind == "." and ahead(p, 2).kind == "identifier" do erlang_call(p, t, e) else
+          ok({set(e, [{"Kind", s("literal")}, {"Value", set(literal("atom"), [{"Text", s(atom_text(t.text))}])}]), adv(p)})
+        end
       "string" -> ok({set(e, [{"Kind", s("literal")}, {"Value", set(literal("string"), [{"Text", s(unquote(t.text))}])}, {"Heredoc", s(heredoc_of(p, t))}]), adv(p)})
       "identifier" -> name(adv(p), t, e)
       _ -> error(problem(t.line, t.column, "expected expression, found " <> quoted(t.text)))
@@ -1268,6 +1272,16 @@ end
     end
   end
 
+  def erlang_call(p: P, t: AlchemLexer.Token, e: AlchemJson.J): result[tuple[AlchemJson.J, P], string] do
+    f = ahead(p, 2)
+    p1 = adv_n(p, 3)
+    named = set(e, [{"Kind", s("call")}, {"Name", s(":" <> t.text <> "." <> f.text)}])
+    if peek(p1).kind == "(" and not new_line?(p1) do
+      with ok({args, p2}) <- call_arguments(adv(p1)) do ok({set(named, [{"Args", made(args)}]), p2}) else
+        error(why) -> error(why)
+      end
+    else ok({named, p1}) end
+  end
   def name(p: P, t: AlchemLexer.Token, e: AlchemJson.J): result[tuple[AlchemJson.J, P], string] do
     if t.text == "true" or t.text == "false" do
       ok({set(e, [{"Kind", s("literal")}, {"Value", set(literal("boolean"), [{"Boolean", b(t.text == "true")}])}]), p})
