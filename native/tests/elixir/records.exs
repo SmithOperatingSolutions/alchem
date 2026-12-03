@@ -33,6 +33,12 @@ defmodule Records do
     IO.inspect(Map.put(ann, :age, 40))
     IO.inspect(Map.keys(ann))
     IO.inspect(Map.has_key?(ann, :age))
+    IO.inspect(Map.get(ann, :age, 0))
+    IO.inspect(Map.update(ann, :age, 0, fn a -> a + 10 end))
+    case Map.fetch(ann, :name) do
+      {:ok, n} -> IO.puts("name " <> n)
+      :error -> IO.puts("no name")
+    end
     IO.inspect(ann == %{name: "Ann", age: 31})
   end
 end
