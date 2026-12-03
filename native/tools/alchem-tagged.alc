@@ -363,14 +363,17 @@ defmodule AlchemTagged do
   def failed_edits(text: string, starts: map[integer, integer], noted: list[tuple[string, integer, integer, string, integer]]): list[Edit] do
     Enum.flat_map(noted, fn {_, line, column, kind, _} ->
       at = offset(text, starts, line, column)
-      bare = at >= 0 and AlchemLexer.starts?(text, at, kind)
+      kinds = String.split(kind, "|")
+      listed = length(kinds) > 1
+      bare = at >= 0 and (AlchemLexer.starts?(text, at, kind) or (listed and AlchemLexer.byte(text, at) == 91))
       named_end = if at < 0 or bare do at else token_end(text, at) end
       name = if bare do "failed__" else AlchemLexer.part(text, at, named_end) end
       word = if at < 0 or bare do at else AlchemLexer.find(text, named_end, " in ") end
       from = if bare do at else word end
-      to = if bare do at + byte_size(kind) else word + 4 + byte_size(kind) end
-      test = "Kernel._failed(" <> name <> ") == \"" <> kind <> "\""
-      if at < 0 or word < 0 or (not bare and not AlchemLexer.starts?(text, word + 4, kind)) do [] else
+      written_at = if bare do at else word + 4 end
+      to = if listed do closing(text, written_at + 1, 1) else written_at + byte_size(kind) end
+      test = if listed do "Kernel._failed(" <> name <> ") in [" <> Enum.join(Enum.map(kinds, fn k -> "\"" <> k <> "\"" end), ", ") <> "]" else "Kernel._failed(" <> name <> ") == \"" <> kind <> "\"" end
+      if at < 0 or word < 0 or to <= written_at or (not listed and not AlchemLexer.starts?(text, written_at, kind)) do [] else
         [%Edit{start: from, stop: to, text: (if bare do name else "" end) <> " when " <> test}]
       end
     end)

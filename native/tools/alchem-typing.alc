@@ -2444,6 +2444,7 @@ defmodule AlchemTyping do
   # given as _ in Module (-29).
   def rescued_in(c: Ctx, p: AlchemJson.J, plain: AlchemJson.J): result[tuple[string, AlchemJson.J], tuple[string, string]] do
     kind = tx(p, "Type")
+    if String.starts_with?(kind, "[") do rescued_any(c, p, plain, String.split(String.slice(kind, 1, String.length(kind) - 2), ", ")) else
     if kind in ["ArithmeticError", "ArgumentError", "KeyError", "MatchError", "CaseClauseError", "Enum.OutOfBoundsError", "Enum.EmptyError"] and not Enum.any?(c.functions, fn {_, f} -> names_module?(f, kind) end) do
       # Elixir's exception of a failure of the runtime, which the program
       # does not raise itself: the arm takes a failure of that kind, its
@@ -2455,6 +2456,19 @@ defmodule AlchemTyping do
       if tx(p, "Name") == "_" and num(p, "Index") == 1 do note(c, Note.tagged(current_source(c), num(p, "Line"), num(p, "Column"), exception_name(c, tx(p, "Type")), -29)) end
       ok({exception_name(c, tx(p, "Type")), plain})
     end
+    end
+    end
+  end
+  # e in [A, B]: Elixir's exceptions of the runtime's failures alone, which
+  # the program does not raise itself, the arm given the failure's message
+  # (-39 of them all, Kernel._failed).
+  def rescued_any(c: Ctx, p: AlchemJson.J, plain: AlchemJson.J, kinds: list[string]): result[tuple[string, AlchemJson.J], tuple[string, string]] do
+    runtime = ["ArithmeticError", "ArgumentError", "KeyError", "MatchError", "CaseClauseError", "Enum.OutOfBoundsError", "Enum.EmptyError", "RuntimeError"]
+    case Enum.find(kinds, fn k -> not (k in runtime) or Enum.any?(c.functions, fn {_, f} -> names_module?(f, k) end) end) do
+      some(k) -> error(at(p, "rescue of a list takes the exceptions of the runtime's failures, which the program does not raise itself; " <> k <> " is not one; write an arm of its own for it"))
+      none ->
+        note(c, Note.tagged(current_source(c), num(p, "Line"), num(p, "Column"), Enum.join(kinds, "|"), -39))
+        ok({"string", plain})
     end
   end
   # Whether a function names a module: raise Module, %Module{}.

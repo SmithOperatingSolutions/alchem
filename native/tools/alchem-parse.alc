@@ -645,7 +645,7 @@ end
       end
     else
       # A rescue's e in Module -> starts an arm too.
-      rescued = peek(p).kind == "identifier" and ahead(p, 1).text == "in" and ahead(p, 2).kind == "identifier" and (ahead(p, 3).kind == "->" or ahead(p, 3).text == "when")
+      rescued = peek(p).kind == "identifier" and ahead(p, 1).text == "in" and (ahead(p, 2).kind == "[" or (ahead(p, 2).kind == "identifier" and (ahead(p, 3).kind == "->" or ahead(p, 3).text == "when")))
       # and a catch's kind, value ->.
       classed = (peek(p).kind == "identifier" or peek(p).kind == "atom") and ahead(p, 1).kind == "," and arm_start?(adv_n(p, 2))
       if rescued or classed do true else
@@ -2031,12 +2031,42 @@ end
       end
     else pattern_of(p) end
   end
+  # The modules of [A, B] after its [, and what follows its ].
+  def module_list(p: P, done: list[string]): result[tuple[list[string], P], string] do
+    case expect(p, "identifier", "") do
+      error(why) -> error(why)
+      ok({name, p1}) ->
+        if peek(p1).kind == "," do module_list(adv(p1), done ++ [name.text]) else
+          case expect(p1, "]", "") do
+            error(why) -> error(why)
+            ok({_, p2}) -> ok({done ++ [name.text], p2})
+          end
+        end
+    end
+  end
   def handler_list(p: P, rescuing: boolean, done: list[AlchemJson.J]): result[tuple[list[AlchemJson.J], P], string] do
     if ends?(p) do ok({done, p}) else
       {above, p0} = notes(p, peek(p))
       t = peek(p0)
       next = ahead(p0, 1)
-      handled = if rescuing and t.kind == "identifier" and next.kind == "identifier" and next.text == "in" do
+      handled = if rescuing and t.kind == "identifier" and next.kind == "identifier" and next.text == "in" and ahead(p0, 2).kind == "[" do
+        # e in [A, B]: its type the list as written.
+        case module_list(adv_n(p0, 3), []) do
+          error(why) -> error(why)
+          ok({names, p1}) ->
+            if not binding_name?(t.text) and t.text != "_" do error(problem(t.line, t.column, "invalid binding name " <> quoted(t.text))) else
+              ok({set(pattern(t.line, t.column), [{"Kind", s("in")}, {"Name", s(t.text)}, {"Type", s("[" <> Enum.join(names, ", ") <> "]")}]), p1})
+            end
+        end
+      else
+      if rescuing and t.kind == "[" and ahead(p0, 1).kind == "identifier" and upper_first?(ahead(p0, 1).text) do
+        # rescue [A, B] ->: of no name.
+        case module_list(adv(p0), []) do
+          error(why) -> error(why)
+          ok({names, p1}) -> ok({set(pattern(t.line, t.column), [{"Kind", s("in")}, {"Name", s("_")}, {"Type", s("[" <> Enum.join(names, ", ") <> "]")}, {"Index", n(1)}]), p1})
+        end
+      else
+      if rescuing and t.kind == "identifier" and next.kind == "identifier" and next.text == "in" do
         case expect(adv_n(p0, 2), "identifier", "") do
           error(why) -> error(why)
           ok({kind, p1}) ->
@@ -2057,6 +2087,8 @@ end
           end
         else pattern_of(p0) end
         end
+      end
+      end
       end
       # catch kind, value -> (Elixir's): the kind, then the value's pattern.
       classed = if not rescuing and peek(p0).kind != "" and ahead(p0, 1).kind == "," and (peek(p0).kind == "identifier" or peek(p0).kind == "atom") do
