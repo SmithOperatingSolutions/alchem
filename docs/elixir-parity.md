@@ -38,7 +38,7 @@ Status: **done** (implemented and covered by a fixture), **partial**, **todo**, 
 | calls without brackets | done | in the native compiler, `IO.puts "x"`, `raise MyError, message: "m"` and `f a, b`, the arguments to the line's end | |
 | names ending in `?` and `!` | done | |
 | `with` | done | without `else`, a non-matching `error` or `none` becomes the result |
-| `for` comprehensions | done | generators, filters, pattern skipping, and one of `into:`, `uniq:` or `reduce:`; an empty `reduce:` value needs a type annotation |
+| `for` comprehensions | done | generators, filters, pattern skipping, and one of `into:`, `uniq:` or `reduce:`; in the native compiler `<<c <- text>>` over a text's bytes and `<<c::utf8 <- text>>` over its code points; an empty `reduce:` value needs a type annotation |
 | `try`/`rescue`/`catch`/`else`/`after` | done | rescue arms match `e in Exception` (any arm, in the native compiler), `Exception ->`, `%Exception{...}` or the message; catch arms take a thrown value of one type, written `value`, `:throw, value` or `kind, value` (the kind `:throw`); else arms match the body's value | `rescue e ->` binds the message, not an exception; `e in [A, B]`; a catch arm takes only what `throw` throws, and `catch :error, value` and `catch :exit, reason` are refused |
 | sigils | done | `~r`, `~w`, `~s`, `~S`, `~c`, `~D`, `~T`, `~N`, `~U`, and any other letter through a `sigil_x(text, modifiers)` function; lower-case text sigils interpolate. `~c` is a list of code points, since there are no charlists |
 | `=~` | done | |

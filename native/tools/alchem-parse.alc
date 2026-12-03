@@ -2087,6 +2087,31 @@ end
 
   def generators(p: P, arms: list[AlchemJson.J], noted: boolean): result[tuple[AlchemJson.J, P], string] do
     {above, p0} = if noted and arms != [] do notes(p, peek(p)) else {[], p} end
+    t0 = peek(p0)
+    if t0.kind == "operator" and t0.text == "<<" and ahead(p0, 1).kind == "identifier" and (ahead(p0, 2).text == "<-" or ahead(p0, 2).kind == ":") do bytes_generator(p0, above, noted) else
+      plain_generator(p0, above, noted)
+    end
+  end
+  # Elixir's <<c <- text>>: each byte of the text, an integer, or with
+  # <<c::utf8 <- text>> each code point (AlchemTagged.generated_edits).
+  def bytes_generator(p: P, above: list[string], noted: boolean): result[tuple[AlchemJson.J, P], string] do
+    open = peek(p)
+    n = ahead(p, 1)
+    labeled = if ahead(p, 2).kind != ":" do ok({"", [], adv_n(p, 2)}) else modifiers(adv_n(p, 3), 0, true) end
+    with ok({label, _, p1}) <- labeled,
+         ok({_, p2}) <- expect(p1, "operator", "<-"),
+         ok({value, p3}) <- expr_at(p2, 0),
+         ok({_, p4}) <- expect(p3, "operator", ">>") do
+      if label != "" and label != "utf8" and label != "8" and label != "integer" do error(problem(n.line, n.column, "a generator <<name <- text>> takes each byte, or each code point with name::utf8")) else
+        pat = set(pattern(n.line, n.column), if n.text == "_" do [{"Kind", s("wildcard")}] else [{"Kind", s("name")}, {"Name", s(n.text)}] end)
+        taken = expr_of("call", open.line, open.column, [{"Name", s(if label == "utf8" do "String.to_charlist" else "Binary.to_list" end)}, {"Args", AlchemJson.J.list([value])}])
+        ok({set(arm(), [{"Pattern", pat}, {"Guard", taken}, {"Type", s(if label == "utf8" do "utf8" else "bytes" end)}] ++ if noted do [{"Comments", made_strs(above)}] else [] end), p4})
+      end
+    else
+      error(why) -> error(why)
+    end
+  end
+  def plain_generator(p0: P, above: list[string], noted: boolean): result[tuple[AlchemJson.J, P], string] do
     probe = pattern_of(%P{p0 | probing: true})
     {pat, p1} = case probe do
       ok({found, after_it}) -> if peek(after_it).kind == "operator" and peek(after_it).text == "<-" do {found, %P{adv(after_it) | probing: p0.probing}} else {nul(), p0} end
