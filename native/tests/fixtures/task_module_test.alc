@@ -29,7 +29,7 @@ defmodule TaskModuleTest do
       assert(Task.yield(Task.async(fn -> 42 end), 1000) == {:ok, 42})
       slow = Task.async(fn -> Process.sleep(60000) end)
       assert(Task.yield(slow, 1) == nil)
-      assert(Task.shutdown(slow))
+      assert(Task.shutdown(slow) == nil)
     end
 
     test "yield gives {:exit, reason} of a task that failed" do
@@ -46,9 +46,33 @@ defmodule TaskModuleTest do
       assert(String.contains?(reason, "is not an integer"))
     end
 
-    test "shutdown stops a task nobody waits for" do
+    test "shutdown stops a task nobody waits for, and gives the result of one that is over" do
       task = Task.async(fn -> Process.sleep(60000) end)
-      assert(Task.shutdown(task))
+      assert(Task.shutdown(task) == nil)
+      done = Task.async(fn -> 5 end)
+      assert(Task.await(Task.completed(:wait)) == :wait)
+      Process.sleep(20)
+      assert(Task.shutdown(done, 100) == {:ok, 5})
+      assert(Task.shutdown(Task.async(fn -> Process.sleep(60000) end), :brutal_kill) == nil)
+    end
+
+    test "completed is a task already over, and ignore lets a task run on unlinked" do
+      assert(Task.await(Task.completed(3)) == 3)
+      assert(Task.yield(Task.completed("x")) == {:ok, "x"})
+      running = Task.async(fn -> Process.sleep(50) end)
+      assert(Task.ignore(running) == nil)
+      over = Task.async(fn -> 1 end)
+      Process.sleep(20)
+      assert(Task.ignore(over) == {:ok, 1})
+    end
+
+    test "yield_many waits for several tasks together" do
+      slow = Task.async(fn -> Process.sleep(60000) end)
+      quick = Task.async(fn -> 1 end)
+      found = Task.yield_many([quick, slow], 200)
+      assert(Enum.map(found, fn {_, result} -> result end) == [{:ok, 1}, nil])
+      assert(Enum.map(Task.yield_many([Task.async(fn -> 2 end)]), fn {_, result} -> result end) == [{:ok, 2}])
+      assert(Task.shutdown(slow) == nil)
     end
   end
 

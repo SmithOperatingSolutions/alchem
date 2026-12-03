@@ -3977,7 +3977,7 @@ defmodule AlchemTyping do
     n = tx(e, "Name")
     args0 = its(e, "Args")
     case Map.get(c.functions, n) do
-      none -> undefined(c, e, n, length(args0))
+      none -> if type_test?(n, args0) do type_test(c, e, n, hd(args0), scope, f) else undefined(c, e, n, length(args0)) end
       some(fun0) ->
         if tx(fun0, "Name") == "main" do undefined(c, e, n, length(args0)) else
           picked = if Map.has_key?(c.functions, form_name(n, 2)) do form(c, e, scope, f) else ok(fun0) end
@@ -4005,6 +4005,68 @@ defmodule AlchemTyping do
               end
           end
         end
+    end
+  end
+
+  # is_integer(x) and the other type tests of Elixir's Kernel. A value's
+  # type is settled where it is written, so a test is true or false there,
+  # and the compiler is given that (-10); is_nil of an atom compares it with
+  # :nil (-11). A union whose variants differ in what they test is tested
+  # by the variant, in a case.
+  def type_test?(n: string, args: list[AlchemJson.J]): boolean do
+    length(args) == 1 and n in ["is_integer", "is_float", "is_number", "is_binary", "is_bitstring", "is_atom", "is_boolean", "is_list", "is_map", "is_tuple", "is_function", "is_pid", "is_nil"]
+  end
+  def type_test(c: Ctx, e: AlchemJson.J, n: string, arg: AlchemJson.J, scope: map[string, string], f: Flow): result[tuple[string, Flow], tuple[string, string]] do
+    case one(c, arg, scope, "", f) do
+      error(s) -> error(s)
+      ok({typ, f1}) ->
+        {head, _} = split(typ)
+        variants = case Map.get(c.types, head) do
+          some(d) -> if d.tagged do some(d.variants) else none end
+          none -> none
+        end
+        atoms = case variants do
+          some(vs) -> Enum.all?(vs, fn v -> v.fields == [] end)
+          none -> false
+        end
+        tuples = case variants do
+          some(vs) -> Enum.all?(vs, fn v -> v.fields != [] and not String.starts_with?(v.name, "__") end)
+          none -> false
+        end
+        mixed = variants != none and (Enum.any?(elem_or(variants), fn v -> String.starts_with?(v.name, "__") end) or ((n == "is_atom" or n == "is_tuple" or n == "is_nil") and not atoms and not tuples))
+        if mixed do fail(e, n <> " of a " <> typ <> " depends on its variant; test it in a case: x when " <> n <> "(x) -> ...") else
+          if n == "is_nil" and (typ == "atom" or atoms) do
+            note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), "", -11))
+            typed("boolean", f1)
+          else
+            answer = case n do
+              "is_integer" -> typ == "integer"
+              "is_float" -> typ == "float"
+              "is_number" -> typ == "integer" or typ == "float"
+              "is_binary" -> typ == "string"
+              "is_bitstring" -> typ == "string"
+              "is_atom" -> typ == "atom" or typ == "boolean" or atoms
+              "is_boolean" -> typ == "boolean"
+              "is_list" -> head == "list"
+              "is_map" -> head == "map" or (case Map.get(c.types, head) do
+                some(d) -> d.kind == "struct"
+                none -> false
+              end)
+              "is_tuple" -> head == "tuple" or tuples
+              "is_function" -> head == "fn"
+              "is_pid" -> head in ["pid", "task", "agent", "server", "supervisor", "dynamic_supervisor", "registry", "Supervisor.supervisor"]
+              _ -> false
+            end
+            note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), if answer do "true" else "false" end, -10))
+            typed("boolean", f1)
+          end
+        end
+    end
+  end
+  def elem_or(o: option[list[Variant]]): list[Variant] do
+    case o do
+      some(vs) -> vs
+      none -> []
     end
   end
 

@@ -84,14 +84,67 @@
       _ -> GenServer.Reason__tagged.__string__1(r)
     end
   end
-#: yield/2 needs Process._reason/1 _exit/1 _yield/2
+#: yield/2 needs _yield/2 _yielded/2
   def yield(t: task[a], ms: integer): Task.Yield_result__tagged[a] do
-    k = Task._yield(t.at, ms)
+    Task._yielded(t, Task._yield(t.at, ms))
+  end
+#: yield/1 needs yield/2
+  def yield(t: task[a]): Task.Yield_result__tagged[a] do
+    Task.yield(t, 5000)
+  end
+# What _yield's answer k says of the task t.
+#: _yielded/2 needs Process._reason/1 _exit/1
+  def _yielded(t: task[a], k: integer): Task.Yield_result__tagged[a] do
     if k == 0 do Task.Yield_result__tagged.nil__0 else if k == 2 do Task.Yield_result__tagged.exit__1(Task._exit(Process._reason(t.at))) else Task.Yield_result__tagged.ok__1(Process.__any(Sys.peek(t.at + 304))) end end
   end
-#: shutdown/1 needs Process._halt/1
-  def shutdown(t: task[a]): boolean do
-    Process._halt(t.at)
+# Elixir's: the result of a task that is over ({:ok, value} or {:exit,
+# reason}), or nil for one still running, which is stopped.
+#: shutdown/1 needs Process._halt/1 _yield/2 _yielded/2
+  def shutdown(t: task[a]): Task.Yield_result__tagged[a] do
+    k = Task._yield(t.at, 0)
+    if k == 0 do Process._halt(t.at) end
+    Task._yielded(t, k)
+  end
+# The task is stopped at once, so the time given to it to end is not needed.
+#: shutdown/2 needs shutdown/1
+  def shutdown(t: task[a], ms: integer): Task.Yield_result__tagged[a] do
+    if ms < 0 do raise("Task.shutdown takes a timeout of 0 or more, or :brutal_kill") end
+    Task.shutdown(t)
+  end
+#: shutdown/2 form 2 needs shutdown/1
+  def shutdown(t: task[a], how: atom): Task.Yield_result__tagged[a] do
+    if how != :brutal_kill do raise("Task.shutdown takes a timeout or :brutal_kill") end
+    Task.shutdown(t)
+  end
+# A task whose result is the value, as Elixir's Task.completed.
+#: completed/1 needs _start/1
+  def completed(v: a): task[a] do
+    Task._start(fn -> v end)
+  end
+# The task goes on unlinked from the caller, whose result nobody awaits:
+# its result if it is over, else nil.
+#: ignore/1 needs Process._g/0 Process._lcut/2 Process._lhas/4 _yield/2 _yielded/2
+  def ignore(t: task[a]): Task.Yield_result__tagged[a] do
+    g = Process._g()
+    c = Sys.peek(g)
+    x = Process._lhas(Sys.peek(c + 224), t.at, Sys.peek(t.at + 224), c)
+    if x != 0 do
+      Process._lcut(g, Sys.peek(x + 16))
+      Process._lcut(g, x)
+    end
+    Task._yielded(t, Task._yield(t.at, 0))
+  end
+# Each task with what yield gives of it, all waited for up to ms
+# milliseconds together.
+#: yield_many/2 needs Enum.map/2 Process._g/0 Process._now/1 _left/3 _yield/2 _yielded/2
+  def yield_many(ts: list[task[a]], ms: integer): list[tuple[task[a], Task.Yield_result__tagged[a]]] do
+    g = Process._g()
+    s = Process._now(g)
+    Enum.map(ts, fn t -> {t, Task._yielded(t, Task._yield(t.at, Task._left(g, s, ms)))} end)
+  end
+#: yield_many/1 needs yield_many/2
+  def yield_many(ts: list[task[a]]): list[tuple[task[a], Task.Yield_result__tagged[a]]] do
+    Task.yield_many(ts, 5000)
   end
 #: await_many/2 needs Enum.map/2 Process._g/0 Process._now/1 _left/3 await/2
   def await_many(ts: list[task[a]], ms: integer): list[a] do

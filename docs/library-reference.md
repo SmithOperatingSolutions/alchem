@@ -202,6 +202,175 @@ alx> inspect(Enum.to_list(1..300), [limit: :infinity]) |> String.ends_with?("300
 true
 ```
 
+### is_atom
+
+```
+is_atom(a) -> boolean
+```
+
+Whether the value is an atom (true, false and nil are atoms, as are the values of a union of atoms), in an expression or a guard. A value's type is settled where it is written, so the answer is too; a union whose variants differ in it (an atom beside a string) is tested in a case, x when is_atom(x) -> ..., and is_nil of an atom compares it with nil.
+
+```elixir
+alx> is_atom(:ok)
+true
+```
+
+### is_binary
+
+```
+is_binary(a) -> boolean
+```
+
+Whether the value is a string, in an expression or a guard. A value's type is settled where it is written, so the answer is too; a union whose variants differ in it (an atom beside a string) is tested in a case, x when is_binary(x) -> ..., and is_nil of an atom compares it with nil.
+
+```elixir
+alx> is_binary("text")
+true
+```
+
+### is_bitstring
+
+```
+is_bitstring(a) -> boolean
+```
+
+Whether the value is a string, in an expression or a guard. A value's type is settled where it is written, so the answer is too; a union whose variants differ in it (an atom beside a string) is tested in a case, x when is_bitstring(x) -> ..., and is_nil of an atom compares it with nil.
+
+```elixir
+alx> is_bitstring("text")
+true
+```
+
+### is_boolean
+
+```
+is_boolean(a) -> boolean
+```
+
+Whether the value is true or false, in an expression or a guard. A value's type is settled where it is written, so the answer is too; a union whose variants differ in it (an atom beside a string) is tested in a case, x when is_boolean(x) -> ..., and is_nil of an atom compares it with nil.
+
+```elixir
+alx> is_boolean(true)
+true
+```
+
+### is_float
+
+```
+is_float(a) -> boolean
+```
+
+Whether the value is a float, in an expression or a guard. A value's type is settled where it is written, so the answer is too; a union whose variants differ in it (an atom beside a string) is tested in a case, x when is_float(x) -> ..., and is_nil of an atom compares it with nil.
+
+```elixir
+alx> is_float(1.5)
+true
+```
+
+### is_function
+
+```
+is_function(a) -> boolean
+```
+
+Whether the value is a function, in an expression or a guard. A value's type is settled where it is written, so the answer is too; a union whose variants differ in it (an atom beside a string) is tested in a case, x when is_function(x) -> ..., and is_nil of an atom compares it with nil.
+
+```elixir
+alx> is_function(5)
+false
+```
+
+### is_integer
+
+```
+is_integer(a) -> boolean
+```
+
+Whether the value is an integer, in an expression or a guard. A value's type is settled where it is written, so the answer is too; a union whose variants differ in it (an atom beside a string) is tested in a case, x when is_integer(x) -> ..., and is_nil of an atom compares it with nil.
+
+```elixir
+alx> is_integer(5)
+true
+```
+
+### is_list
+
+```
+is_list(a) -> boolean
+```
+
+Whether the value is a list, in an expression or a guard. A value's type is settled where it is written, so the answer is too; a union whose variants differ in it (an atom beside a string) is tested in a case, x when is_list(x) -> ..., and is_nil of an atom compares it with nil.
+
+```elixir
+alx> is_list([1, 2])
+true
+```
+
+### is_map
+
+```
+is_map(a) -> boolean
+```
+
+Whether the value is a map or a struct, in an expression or a guard. A value's type is settled where it is written, so the answer is too; a union whose variants differ in it (an atom beside a string) is tested in a case, x when is_map(x) -> ..., and is_nil of an atom compares it with nil.
+
+```elixir
+alx> is_map(%{"a" => 1})
+true
+```
+
+### is_nil
+
+```
+is_nil(a) -> boolean
+```
+
+Whether the value is the atom nil, in an expression or a guard. A value's type is settled where it is written, so the answer is too; a union whose variants differ in it (an atom beside a string) is tested in a case, x when is_nil(x) -> ..., and is_nil of an atom compares it with nil.
+
+```elixir
+alx> is_nil(nil)
+true
+```
+
+### is_number
+
+```
+is_number(a) -> boolean
+```
+
+Whether the value is an integer or a float, in an expression or a guard. A value's type is settled where it is written, so the answer is too; a union whose variants differ in it (an atom beside a string) is tested in a case, x when is_number(x) -> ..., and is_nil of an atom compares it with nil.
+
+```elixir
+alx> is_number(1.5)
+true
+```
+
+### is_pid
+
+```
+is_pid(a) -> boolean
+```
+
+Whether the value is a process: a pid, task, agent, server, supervisor or registry, in an expression or a guard. A value's type is settled where it is written, so the answer is too; a union whose variants differ in it (an atom beside a string) is tested in a case, x when is_pid(x) -> ..., and is_nil of an atom compares it with nil.
+
+```elixir
+alx> is_pid(5)
+false
+```
+
+### is_tuple
+
+```
+is_tuple(a) -> boolean
+```
+
+Whether the value is a tuple (or a value of a union of tagged tuples), in an expression or a guard. A value's type is settled where it is written, so the answer is too; a union whose variants differ in it (an atom beside a string) is tested in a case, x when is_tuple(x) -> ..., and is_nil of an atom compares it with nil.
+
+```elixir
+alx> is_tuple({1, 2})
+true
+```
+
 ### length
 
 ```
@@ -11129,18 +11298,46 @@ alx> Task.await_many([Task.async(fn -> 1 end), Task.async(fn -> 2 end)])
 [1, 2]
 ```
 
+### Task.completed
+
+```
+Task.completed(a) -> task[a]
+```
+
+A task that is already over, whose result is the value given.
+
+```elixir
+alx> Task.await(Task.completed(5))
+5
+```
+
+### Task.ignore
+
+```
+Task.ignore(task[a]) -> Task.yield_result[a]
+```
+
+Unlinks the task from the caller, which no longer awaits it, and lets it run on: {:ok, value} or {:exit, reason} for a task that is already over, nil for one still running.
+
+```elixir
+alx> Task.ignore(Task.async(fn -> Process.sleep(100) end))
+nil
+```
+
 ### Task.shutdown
 
 ```
-Task.shutdown(task[a]) -> boolean
+Task.shutdown(task[a]) -> Task.yield_result[a]
+Task.shutdown(task[a], integer) -> Task.yield_result[a]
+Task.shutdown(task[a], atom) -> Task.yield_result[a]
 ```
 
-Stops a task whose result is no longer wanted.
+Stops a task whose result is no longer wanted: {:ok, value} or {:exit, reason} for a task that is already over, as Elixir gives, and nil for one that was still running. A timeout or :brutal_kill may be given; the task is stopped at once either way.
 
 ```elixir
 alx> task = Task.async(fn -> Process.sleep(60000) end)
 alx> Task.shutdown(task)
-true
+nil
 ```
 
 ### Task.start
@@ -11174,10 +11371,11 @@ alx> Task.await(task, 1000)
 ### Task.yield
 
 ```
+Task.yield(task[a]) -> Task.yield_result[a]
 Task.yield(task[a], integer) -> Task.yield_result[a]
 ```
 
-Waits up to the given milliseconds: {:ok, value} when the task finished, {:exit, reason} when it failed, nil when it is still running.
+Waits up to the given milliseconds, 5000 when none are given: {:ok, value} when the task finished, {:exit, reason} when it failed, nil when it is still running.
 
 ```elixir
 alx> Task.yield(Task.async(fn -> 42 end), 1000)
@@ -11186,7 +11384,22 @@ alx> slow = Task.async(fn -> Process.sleep(60000) end)
 alx> Task.yield(slow, 1)
 nil
 alx> Task.shutdown(slow)
-true
+nil
+```
+
+### Task.yield_many
+
+```
+Task.yield_many(list[task[a]]) -> list[tuple[task[a],Task.yield_result[a]]]
+Task.yield_many(list[task[a]], integer) -> list[tuple[task[a],Task.yield_result[a]]]
+```
+
+Waits for several tasks together, up to the given milliseconds (5000 when none are given): each task with what Task.yield gives of it.
+
+```elixir
+alx> tasks = [Task.async(fn -> 1 end), Task.async(fn -> Process.sleep(60000) end)]
+alx> Enum.map(Task.yield_many(tasks, 100), fn {_, result} -> result end)
+[{:ok, 1}, nil]
 ```
 
 ### Task.child_spec
