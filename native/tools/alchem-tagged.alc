@@ -588,7 +588,8 @@ defmodule AlchemTagged do
     end) ++ demonitor_edits(text, starts, noted)
   end
   # if c, do: a, else: b where a call takes it as a value, whose commas the
-  # compiler takes for the call's: if c do a else b end, on its line.
+  # compiler takes for the call's: if c do a else b end, on its line; and so
+  # Elixir's if(c, do: a, else: b), its brackets left out.
   def keyword_if_edits(text: string, starts: map[integer, integer], tree: AlchemJson.J, exprs: list[tuple[integer, integer, string, integer, integer, integer, integer]]): list[Edit] do
     Enum.flat_map(Enum.uniq_by(if_nodes(tree), fn n -> {number(n, "Line"), number(n, "Column")} end), fn n ->
       cond_end = extent_end(text, starts, exprs, AlchemJson.get(n, "Expr"))
@@ -598,15 +599,29 @@ defmodule AlchemTagged do
       keyword = cond_end > 0 and then_at > cond_end and String.contains?(AlchemLexer.part(text, cond_end, then_at), "do:")
       if not keyword or then_end < then_at do [] else
         if AlchemJson.null?(else_e) do
-          [%Edit{start: cond_end, stop: then_at, text: " do "}, %Edit{start: then_end, stop: then_end, text: " end"}]
+          [%Edit{start: cond_end, stop: then_at, text: " do "}] ++ bracket_edits(text, starts, n, then_end)
         else
           {else_at, else_end} = widest(text, starts, exprs, else_e)
           if else_at < then_end or else_end < else_at or not String.contains?(AlchemLexer.part(text, then_end, else_at), "else:") do [] else
-            [%Edit{start: cond_end, stop: then_at, text: " do "}, %Edit{start: then_end, stop: else_at, text: " else "}, %Edit{start: else_end, stop: else_end, text: " end"}]
+            [%Edit{start: cond_end, stop: then_at, text: " do "}, %Edit{start: then_end, stop: else_at, text: " else "}] ++ bracket_edits(text, starts, n, else_end)
           end
         end
       end
     end)
+  end
+  # The end after the last value; of if(c, do: a) the bracket after the word
+  # a space, and the one after the last value the end.
+  def bracket_edits(text: string, starts: map[integer, integer], n: AlchemJson.J, ended: integer): list[Edit] do
+    at = offset(text, starts, number(n, "Line"), number(n, "Column"))
+    word = if text(n, "Name") == "unless" do 6 else 2 end
+    close = space_end(text, ended)
+    if at < 0 or AlchemLexer.byte(text, at + word) != 40 or AlchemLexer.byte(text, close) != 41 do [%Edit{start: ended, stop: ended, text: " end"}] else
+      [%Edit{start: at + word, stop: at + word + 1, text: " "}, %Edit{start: ended, stop: close + 1, text: " end"}]
+    end
+  end
+  def space_end(text: string, at: integer): integer do
+    b = AlchemLexer.byte(text, at)
+    if b == 32 or b == 10 or b == 9 do space_end(text, at + 1) else at end
   end
   def if_nodes(j: AlchemJson.J): list[AlchemJson.J] do
     case j do
