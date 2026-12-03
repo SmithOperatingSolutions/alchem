@@ -351,12 +351,14 @@ def gate_case(gate, module, i, run):
         raise AssertionError(f'{gate}: a record of RUNS of a form unknown here: {kinds}')
     # A gate that compares with the pinned compiler's output as Elixir
     # writes its values (harness/elixir_forms.py) says how.
-    # Options and results are written as Elixir's everywhere (options).
-    from elixir_forms import options
     fix = getattr(module, 'AS_ELIXIR', None)
     if fix:
         case.update(out=fix(case['out']), err=fix(case['err']))
-    case.update(out=options(case['out']), err=options(case['err']))
+    # A gate that reads the reference's options and results as Elixir
+    # writes them (harness/elixir_forms.py, options) is read alike.
+    if any(hasattr(module, name) for name in ('options', 'optioned', 'tested', 'elixir', 'elixir_tested')):
+        from elixir_forms import options
+        case.update(out=options(case['out']), err=options(case['err']))
     # And one that gives the compiler its programs otherwise than they are
     # written says how (harness/elixir_forms.py, bound); a program is named
     # by its text as written.
