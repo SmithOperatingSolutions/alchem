@@ -768,7 +768,58 @@ defmodule AlchemTagged do
     # its end, as the gathering function places those of <<...>>.
     ending = trimmed_end(text, 0, byte_size(text)) - 3
     laid = laid_edits(text, starts, some(tree), Enum.filter(here, fn {_, _, _, _, fields} -> fields == -34 end), ending)
-    keyword_if_edits(text, starts, tree, exprs) ++ floated ++ laid ++ thunk_edits(text, starts, Enum.filter(here, fn {_, _, _, _, fields} -> fields == -40 or fields == -41 end), module, tables) ++ option_edits(text, starts, Enum.filter(here, fn {_, _, _, _, fields} -> fields == -43 end)) ++ record_edits(text, starts, Enum.filter(here, fn {_, _, _, _, fields} -> fields == -44 end)) ++ record_call_edits(text, starts, tree, exprs, Enum.filter(here, fn {_, _, _, _, fields} -> fields == -46 end))
+    keyword_if_edits(text, starts, tree, exprs) ++ floated ++ laid ++ capture_edits(text, starts, tree, exprs) ++ thunk_edits(text, starts, Enum.filter(here, fn {_, _, _, _, fields} -> fields == -40 or fields == -41 end), module, tables) ++ option_edits(text, starts, Enum.filter(here, fn {_, _, _, _, fields} -> fields == -43 end)) ++ record_edits(text, starts, Enum.filter(here, fn {_, _, _, _, fields} -> fields == -44 end)) ++ record_call_edits(text, starts, tree, exprs, Enum.filter(here, fn {_, _, _, _, fields} -> fields == -46 end))
+  end
+  # A capture the compiler does not take, & &1 with no bracket or &1.field
+  # within one: fn c1__ -> ... end, each &N its cN__, on its line.
+  def capture_edits(text: string, starts: map[integer, integer], tree: AlchemJson.J, exprs: list[tuple[integer, integer, string, integer, integer, integer, integer]]): list[Edit] do
+    Enum.flat_map(Enum.uniq_by(capture_nodes(tree), fn c -> {number(c, "Line"), number(c, "Column")} end), fn c -> capture_edit(text, starts, exprs, c) end)
+  end
+  def capture_edit(text: string, starts: map[integer, integer], exprs: list[tuple[integer, integer, string, integer, integer, integer, integer]], c: AlchemJson.J): list[Edit] do
+      at = offset(text, starts, number(c, "Line"), number(c, "Column"))
+      holders = Enum.map(holder_nodes(AlchemJson.get(c, "Left")), fn h -> {offset(text, starts, number(h, "Line"), number(h, "Column")), holder_number(h)} end)
+      open = space_end(text, at + 1)
+      bracketed = AlchemLexer.byte(text, open) == 40
+      fielded = Enum.any?(holders, fn {o, n} -> AlchemLexer.byte(text, o + 1 + byte_size(n)) == 46 and AlchemLexer.byte(text, o + 2 + byte_size(n)) >= 97 end)
+      count = AlchemJson.int_of(AlchemJson.get(AlchemJson.get(c, "Value"), "Integer"))
+      params = holder_params(max(count, 1))
+      if at < 0 or holders == [] or (bracketed and not fielded) or Enum.any?(holders, fn {o, _} -> o < 0 end) do [] else
+        names = Enum.map(holders, fn {o, n} -> %Edit{start: o, stop: o + 1 + byte_size(n), text: "c" <> n <> "__"} end)
+        if bracketed do
+          close = closing(text, open + 1, 1) - 1
+          if close < open do [] else [%Edit{start: at, stop: open + 1, text: "fn " <> params <> " -> "}, %Edit{start: close, stop: close + 1, text: " end"}] ++ names end
+        else
+          {_, ended} = widest(text, starts, exprs, c)
+          if ended <= at do [] else [%Edit{start: at, stop: at + 1, text: "fn " <> params <> " ->"}, %Edit{start: ended, stop: ended, text: " end"}] ++ names end
+        end
+      end
+  end
+  def capture_nodes(j: AlchemJson.J): list[AlchemJson.J] do
+    case j do
+      AlchemJson.J.list(items) -> Enum.flat_map(items, fn i -> capture_nodes(i) end)
+      AlchemJson.J.object(fields) ->
+        here = if text(j, "Kind") == "capture" and AlchemJson.get(j, "Left") != AlchemJson.J.null do [j] else [] end
+        here ++ Enum.flat_map(fields, fn {_, v} -> capture_nodes(v) end)
+      _ -> []
+    end
+  end
+  # c1__, ..., cN__.
+  def holder_params(n: integer): string do
+    if n <= 1 do "c1__" else holder_params(n - 1) <> ", c" <> Integer.to_string(n) <> "__" end
+  end
+  # The number of a placeholder, &N: N.
+  def holder_number(h: AlchemJson.J): string do
+    name = text(h, "Name")
+    String.slice(name, 1, String.length(name) - 1)
+  end
+  def holder_nodes(j: AlchemJson.J): list[AlchemJson.J] do
+    case j do
+      AlchemJson.J.list(items) -> Enum.flat_map(items, fn i -> holder_nodes(i) end)
+      AlchemJson.J.object(fields) ->
+        here = if text(j, "Kind") == "name" and String.starts_with?(text(j, "Name"), "&") do [j] else [] end
+        here ++ Enum.flat_map(fields, fn {_, v} -> holder_nodes(v) end)
+      _ -> []
+    end
   end
   # fn -> ... end standing alone (-40, AlchemTyping.thunk): fn(): type do
   # ... end, of the type its body gives.
@@ -1356,7 +1407,9 @@ defmodule AlchemTagged do
   def field_edits(text: string, at: integer, made: string): list[Edit] do
     [name, depth] = String.split(made, "\u{1E}")
     stop = name_end(text, at)
-    dot = nth_dot(text, at, stop, String.to_integer(depth))
+    found = nth_dot(text, at, stop, String.to_integer(depth))
+    # A capture's &1.field is noted at its field, after the dot.
+    dot = if found < 0 and depth == "1" and AlchemLexer.byte(text, at - 1) == 46 do at - 1 else found end
     if dot < 0 or AlchemLexer.part(text, dot + 1, dot + 1 + byte_size(name)) != name do [] else [%Edit{start: dot, stop: dot + 1 + byte_size(name), text: "[:" <> name <> "]"}] end
   end
   def nth_dot(text: string, at: integer, stop: integer, n: integer): integer do

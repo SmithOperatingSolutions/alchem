@@ -22,9 +22,9 @@ One section per topic of `alchem syntax`. Every example is compiled and run by t
 
 ## program
 
-A file is one module; the entry module has a main function.
+A file holds a module, or several as Elixir's do; the entry module has a main function.
 
-- A file holds exactly one defmodule with an uppercase name.
+- Each top-level defmodule has an uppercase name; the modules of one file name each other freely, and the file runs as the one that defines main.
 - The entry module has exactly one main/0; imported modules have none.
 - alchem build main.alc compiles to a native executable; alchem check only reports errors.
 - The whole file is type-checked before anything runs, including unused functions.
