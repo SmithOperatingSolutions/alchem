@@ -213,7 +213,7 @@ RUNS=[('defmodule Main do\n'
   '  end\n'
   'end\n',
   0,
-  b'true\ntrue\n[7, 7, 7]\ntrue\n5\ntrue\ntrue\ntrue\ntrue\ntrue\ntrue\ntrue\ntrue\n4\ntrue\ntrue\n',
+  b'true\ntrue\n~c"\\a\\a\\a"\ntrue\n5\ntrue\ntrue\ntrue\ntrue\ntrue\ntrue\ntrue\ntrue\n4\ntrue\ntrue\n',
   b'',
   {},
   b''),
@@ -427,8 +427,8 @@ RUNS=[('defmodule Main do\n'
   'end\n',
   2,
   b'before\n',
-  b'<stdin>:4:5: property failed after 1 of 100 runs; smallest failing value, after 10 shrinking steps:\n[50, 50]\nassertion failed\n  at Main.main'
-  b' (<stdin>:4)\n',
+  b'<stdin>:4:5: property failed after 1 of 100 runs; smallest failing value, after 10 shrinking steps:\n~c"22"\nasser'
+  b'tion failed\n  at Main.main (<stdin>:4)\n',
   {'ALCHEM_SEED': '6'},
   b''),
  ('defmodule Main do\n'

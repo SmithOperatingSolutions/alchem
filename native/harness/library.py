@@ -29,12 +29,12 @@ RUNS=[('defmodule M do\n  def main() do\nIO.puts(inspect(Enum.all?([true, false]
  ('defmodule M do\n  def main() do\nIO.puts(inspect(Enum.split([1, 2, 3], -1)))\n  end\nend\n', 0, b'{[1, 2], [3]}\n', b''),
  ('defmodule M do\n  def main() do\nIO.puts(inspect(Enum.split_while([1, 2, 3, 1], &(&1 < 3))))\n  end\nend\n', 0, b'{[1, 2], [3, 1]}\n', b''),
  ('defmodule M do\n  def main() do\nIO.puts(inspect(Enum.split_with([1, 2, 3, 4], &(rem(&1, 2) == 0))))\n  end\nend\n', 0, b'{[2, 4], [1, 3]}\n', b''),
- ('defmodule M do\n  def main() do\nIO.puts(inspect(Enum.chunk_every([10, 20, 30, 40, 50], 2)))\n  end\nend\n', 0, b'[[10, 20], [30, 40], [50]]\n', b''),
- ('defmodule M do\n  def main() do\nIO.puts(inspect(Enum.chunk_every([5, 6, 7, 8], 3, 1)))\n  end\nend\n', 0, b'[[5, 6, 7], [6, 7, 8], [7, 8]]\n', b''),
- ('defmodule M do\n  def main() do\nIO.puts(inspect(Enum.chunk_every([1, 2, 3, 4, 5, 6, 7], 2, 3)))\n  end\nend\n', 0, b'[[1, 2], [4, 5], [7]]\n', b''),
+ ('defmodule M do\n  def main() do\nIO.puts(inspect(Enum.chunk_every([10, 20, 30, 40, 50], 2)))\n  end\nend\n', 0, b'[[10, 20], [30, 40], ~c"2"]\n', b''),
+ ('defmodule M do\n  def main() do\nIO.puts(inspect(Enum.chunk_every([5, 6, 7, 8], 3, 1)))\n  end\nend\n', 0, b'[[5, 6, 7], [6, 7, 8], ~c"\\a\\b"]\n', b''),
+ ('defmodule M do\n  def main() do\nIO.puts(inspect(Enum.chunk_every([1, 2, 3, 4, 5, 6, 7], 2, 3)))\n  end\nend\n', 0, b'[[1, 2], [4, 5], ~c"\\a"]\n', b''),
  ('defmodule M do\n  def main() do\nIO.puts(inspect(Enum.chunk_by([1, 3, 2, 4, 5], &(rem(&1, 2) == 1))))\n  end\nend\n', 0, b'[[1, 3], [2, 4], [5]]\n', b''),
  ('defmodule M do\n  def main() do\nIO.puts(inspect(Enum.scan([1, 2, 3, 4], &(&1 + &2))))\n  end\nend\n', 0, b'[1, 3, 6, 10]\n', b''),
- ('defmodule M do\n  def main() do\nIO.puts(inspect(Enum.scan([1, 2], 10, &(&1 + &2))))\n  end\nend\n', 0, b'[11, 13]\n', b''),
+ ('defmodule M do\n  def main() do\nIO.puts(inspect(Enum.scan([1, 2], 10, &(&1 + &2))))\n  end\nend\n', 0, b'~c"\\v\\r"\n', b''),
  ('defmodule M do\n  def main() do\nIO.puts(inspect(Enum.map_reduce([5, 6, 7], 0, fn n, acc -> {n * 2, acc + n} end)))\n  end\nend\n',
   0,
   b'{[10, 12, 14], 18}\n',
@@ -215,7 +215,7 @@ RUNS=[('defmodule M do\n  def main() do\nIO.puts(inspect(Enum.all?([true, false]
   '  end\n'
   'end\n',
   0,
-  b'[[10, 20], [30, 40], [50]]\n[[5, 6, 7], [6, 7, 8], [7, 8]]\n',
+  b'[[10, 20], [30, 40], ~c"2"]\n[[5, 6, 7], [6, 7, 8], ~c"\\a\\b"]\n',
   b''),
  ('defmodule T do\n'
   '  def main() do\n'
@@ -364,7 +364,7 @@ RUNS=[('defmodule M do\n  def main() do\nIO.puts(inspect(Enum.all?([true, false]
   '  end\n'
   'end\n',
   0,
-  b'[1, 3, 6, 10]\n[11, 13]\n',
+  b'[1, 3, 6, 10]\n~c"\\v\\r"\n',
   b''),
  ('defmodule T do\n  def main() do\n    IO.puts(inspect(Enum.slide([:a, :b, :c, :d], 0, 2)))\n  end\nend\n', 0, b'[:b, :c, :a, :d]\n', b''),
  ('defmodule T do\n  def main() do\n    IO.puts(inspect(Enum.sort([3, 1, 2])))\n    IO.puts(inspect(Enum.sort([3, 1, 2], &(&1 >= &2))))\n  end\nend\n',

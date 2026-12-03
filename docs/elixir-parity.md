@@ -50,7 +50,7 @@ Status: **done** (implemented and covered by a fixture), **partial**, **todo**, 
 | keyword lists | done | `[name: value]` is a `list[tuple[atom, T]]`; values share one type; a call may end with them unbracketed, `f(x, name: value)` |
 | heredocs | done | escapes and interpolation as in a string, `~S"""` for literal text, and sigil heredocs | |
 | binaries, `<<...>>` | partial | in the native compiler, as values and as patterns: segments of integers of any size in bits (`x::16`, `x::4`, `size(n)`, `unit(8)`), `signed` and `little`, `float` of 32 or 64 bits, `binary`, `bytes` and `bits` with or without a size, `utf8`, `utf16` and `utf32`, literal integers and strings, and sizes taken from a segment before or a name bound outside (`size(^n)`); `"GET " <> rest` as a pattern. Patterns are taken in `case` arms, a function's clauses and bindings | not yet in `fn` heads, `with` clauses, `receive` arms or `for <<c <- text>>` generators; a value is a whole number of bytes, so a bitstring of another length is refused |
-| charlists | n/a | `~c` gives code points |
+| charlists | n/a | `~c` gives code points; `inspect` writes a list of integers that are all printable as Elixir writes a charlist, `~c"Hi"`, in the native compiler |
 | protocols | done | `defprotocol` and `defimpl`, resolved when the program is compiled from the type of the first argument; no dispatch on a type variable, no `@derive`, no `Any` fallback |
 | macros, `use` | partial | template macros: `defmacro` with `quote` and `unquote`, `do` blocks, hygiene, and `use` adding functions through `__using__`. A macro substitutes its arguments; it cannot inspect them, compute while compiling, or define types |
 | behaviours | n/a | a protocol covers the common use |
