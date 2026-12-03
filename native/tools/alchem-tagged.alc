@@ -246,7 +246,7 @@ defmodule AlchemTagged do
     end
     here = Enum.filter(noted, fn {_, line, column, _, _} -> not ({line, column} in used) end)
     values = Enum.flat_map(Enum.uniq(here), fn {_, line, column, constructor, fields} -> if fields < 0 do [] else value_edits(text, offset(text, starts, line, column), constructor, fields) end end)
-    calls = Enum.flat_map(Enum.uniq(here), fn {_, line, column, constructor, fields} -> if fields == -1 do served_edits(text, offset(text, starts, line, column), constructor) else [] end end)
+    calls = Enum.flat_map(Enum.uniq(here), fn {_, line, column, constructor, fields} -> if fields == -1 do served_edits(text, starts, exprs, offset(text, starts, line, column), constructor) else [] end end)
     wraps = Enum.flat_map(Enum.uniq(here), fn {_, line, column, constructor, fields} ->
       if fields == -2 do wrap_edits(text, starts, exprs, line, column, constructor) else
         if fields == -3 do narrowed_edits(text, offset(text, starts, line, column), constructor) else [] end
@@ -466,26 +466,57 @@ defmodule AlchemTagged do
     end
   end
 
-  def served_edits(text: string, at: integer, made: string): list[Edit] do
+  # What the checker wrote for each argument of a served call: #k, the k-th
+  # argument written, kept where it is; text written in its place; or text
+  # around {#k} or {@line:column}, an argument or an expression within one
+  # kept where it is with the text before and after it (M.__via({#0})).
+  def served_edits(text: string, starts: map[integer, integer], exprs: list[tuple[integer, integer, string, integer, integer, integer, integer]], at: integer, made: string): list[Edit] do
     [callee | wanted] = String.split(made, "\u{1E}")
     open = name_end(text, at)
     if at < 0 or AlchemLexer.byte(text, open) != 40 do [] else
       close = closing(text, open + 1, 1) - 1
       spans = argument_spans(text, open + 1, close)
-      kept = Enum.flat_map(wanted, fn w -> if String.starts_with?(w, "#") do [String.to_integer(String.slice(w, 1, String.length(w)))] else [] end end)
-      if close < 0 or Enum.any?(kept, fn k -> k >= length(spans) end) do [] else
+      parts = Enum.map(wanted, fn w -> served_part(text, starts, exprs, spans, w) end)
+      found = Enum.all?(parts, fn {_, place, _} -> case place do
+        some({begin, stop}) -> begin >= 0 and stop >= begin
+        none -> true
+      end end)
+      if close < 0 or not found do [] else
         # Each kept argument stays; what lies before it, after the one kept
         # before it, becomes the texts written between them.
-        start: tuple[list[Edit], integer, list[string], boolean] = {[], open + 1, [], true}
-        {gaps, from, pending, first} = Enum.reduce(wanted, start, fn w, {sofar, from, pending, first} ->
-          if String.starts_with?(w, "#") do
-            {begin, stop} = Enum.at(spans, String.to_integer(String.slice(w, 1, String.length(w))), {0, 0})
-            between = if first do (if pending == [] do "" else Enum.join(pending, ", ") <> ", " end) else (if pending == [] do ", " else ", " <> Enum.join(pending, ", ") <> ", " end) end
-            {sofar ++ [%Edit{start: from, stop: begin, text: between}], stop, [], false}
-          else {sofar, from, pending ++ [w], first} end
+        start: tuple[list[Edit], integer, list[string], boolean, string] = {[], open + 1, [], true, ""}
+        {gaps, from, pending, first, carried} = Enum.reduce(parts, start, fn {before, place, after}, {sofar, from, pending, first, carried} ->
+          case place do
+            some({begin, stop}) ->
+              between = if first do (if pending == [] do "" else Enum.join(pending, ", ") <> ", " end) else (if pending == [] do ", " else ", " <> Enum.join(pending, ", ") <> ", " end) end
+              {sofar ++ [%Edit{start: from, stop: begin, text: carried <> between <> before}], stop, [], false, after}
+            none -> {sofar, from, pending ++ [before], first, carried}
+          end
         end)
-        ending = if first do Enum.join(pending, ", ") else (if pending == [] do "" else ", " <> Enum.join(pending, ", ") end) end
-        [%Edit{start: at, stop: open, text: callee} | gaps ++ [%Edit{start: from, stop: close, text: ending}]]
+        ending = carried <> (if first do Enum.join(pending, ", ") else (if pending == [] do "" else ", " <> Enum.join(pending, ", ") end) end)
+        ordered = Enum.all?(Enum.zip(gaps, tl(gaps ++ [%Edit{start: close, stop: close, text: ""}])), fn {g1, g2} -> g1.stop <= g2.start end)
+        if not ordered do [] else [%Edit{start: at, stop: open, text: callee} | gaps ++ [%Edit{start: from, stop: close, text: ending}]] end
+      end
+    end
+  end
+  # One argument's text: what comes before what it keeps, where that is
+  # (none for text alone), what comes after.
+  def served_part(text: string, starts: map[integer, integer], exprs: list[tuple[integer, integer, string, integer, integer, integer, integer]], spans: list[tuple[integer, integer]], w: string): tuple[string, option[tuple[integer, integer]], string] do
+    if Regex.match?(~r/^#[0-9]+$/, w) do {"", some(Enum.at(spans, String.to_integer(String.slice(w, 1, String.length(w))), {-1, -1})), ""} else
+      case Regex.run(~r/^(.*?)\{(#[0-9]+|@[0-9]+:[0-9]+)\}(.*)$/, w) do
+        some([_, before, mark, after]) ->
+          place = if String.starts_with?(mark, "#") do Enum.at(spans, String.to_integer(String.slice(mark, 1, String.length(mark))), {-1, -1}) else
+            [line, column] = Enum.map(String.split(String.slice(mark, 1, String.length(mark)), ":"), fn n -> String.to_integer(n) end)
+            case Enum.find(exprs, fn {l, c, _, _, _, _, _} -> l == line and c == column end) do
+              some({_, _, _, l1, c1, l2, c2}) ->
+                from = offset(text, starts, l1, c1)
+                to = if l2 == 0 do byte_size(text) else offset(text, starts, l2, c2) end
+                if from < 0 or to < from do {-1, -1} else {from, trimmed_end(text, from, to)} end
+              none -> {-1, -1}
+            end
+          end
+          {before, some(place), after}
+        _ -> {w, none, ""}
       end
     end
   end
