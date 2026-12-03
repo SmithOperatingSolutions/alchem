@@ -1,4 +1,5 @@
 defmodule AlchemModules do
+  import "alchem-lexer.alc"
   # Elixir's files of several modules. Each top-level defmodule of a file
   # is a unit of its own: the file's path reads as the module that defines
   # main (else the first), and dir/file.alc/Name.alc as module Name. A
@@ -8,7 +9,44 @@ defmodule AlchemModules do
 
   # The top-level modules of a text: their names and first and last lines,
   # each defmodule at the start of a line to the end at the start of one.
+  # By the tokens: a defmodule, defprotocol or defimpl outside any block
+  # to the end that closes it (do and fn open one, end closes it). A text
+  # that does not scan is read by its lines.
   def spans(text: string): list[tuple[string, integer, integer]] do
+    case AlchemLexer.scan(text) do
+      error(_) -> line_spans(text)
+      ok({tokens, _}) ->
+        lines = String.split(text, "\n")
+        indexed = Enum.with_index(tokens)
+        start: tuple[list[tuple[string, integer, integer]], integer, option[tuple[string, integer]]] = {[], 0, none}
+        {found, _, open} = Enum.reduce(indexed, start, fn {k, i}, {done, depth, current} ->
+          next = Enum.at(tokens, i + 1, k)
+          opens = k.kind == "identifier" and ((k.text == "do" and next.kind != ":") or k.text == "fn")
+          closes = k.kind == "identifier" and k.text == "end"
+          if depth == 0 and current == none and k.kind == "identifier" and k.column == 1 and k.text in ["defmodule", "defprotocol", "defimpl"] do
+            line = Enum.at(lines, k.line - 1, "")
+            name = if k.text == "defmodule" do hd(String.split(String.trim(hd(String.split(String.slice(line, 10, String.length(line) - 10), " do"))), ",")) else wrapped_name(String.trim_leading(line)) end
+            {done, depth, some({name, k.line})}
+          else
+            if opens do {done, depth + 1, current} else
+              if closes and depth == 1 do
+                case current do
+                  some({name, first}) -> {done ++ [{name, first, k.line}], 0, none}
+                  none -> {done, 0, none}
+                end
+              else
+                if closes do {done, depth - 1, current} else {done, depth, current} end
+              end
+            end
+          end
+        end)
+        case open do
+          some({name, first}) -> found ++ [{name, first, length(lines)}]
+          none -> found
+        end
+    end
+  end
+  def line_spans(text: string): list[tuple[string, integer, integer]] do
     lines = String.split(text, "\n")
     start: tuple[list[tuple[string, integer, integer]], option[tuple[string, integer]]] = {[], none}
     {found, open} = Enum.reduce(Enum.with_index(lines), start, fn {line, i}, {done, current} ->
@@ -72,8 +110,16 @@ defmodule AlchemModules do
     end
   end
   # Whether a file is one of several modules here.
+  # Only a file whose blocks close, with nothing but blank lines, comments
+  # and a call of main between them: any other is read as it is, and said
+  # wrong where it is.
   def several?(text: string): boolean do
-    length(spans(text)) > 1
+    all = spans(text)
+    lines = String.split(text, "\n")
+    names = Enum.map(all, fn {n, _, _} -> written_name(n) end)
+    closed = Enum.all?(all, fn {_, _, last} -> String.starts_with?(Enum.at(lines, last - 1, ""), "end") end)
+    between = Enum.all?(Enum.with_index(lines), fn {line, i} -> Enum.any?(all, fn {_, a, b} -> i + 1 >= a and i + 1 <= b end) or passed?(line, names) end)
+    length(all) > 1 and closed and between
   end
 
   # The module the file's own path reads as: the one that defines main,
