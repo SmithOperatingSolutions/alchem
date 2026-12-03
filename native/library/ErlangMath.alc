@@ -1,0 +1,960 @@
+# ErlangMath: Erlang's :math, which a program calls as :math.sqrt(x) (the
+# parser reads :math as this module). The functions are fdlibm's, as Go's
+# math package has them; a result that is not a number, or is infinite,
+# raises Erlang's badarith. An integer is taken where a float is, as Erlang
+# takes one.
+#: pi/0
+  def pi(): float do
+    3.141592653589793
+  end
+#: tau/0
+  def tau(): float do
+    6.283185307179586
+  end
+# The bits of a float, and the float of bits: a float stands in a list's
+# item as its bits.
+#: _bits/1
+  def _bits(x: float): integer do
+    Sys.peek(ErlangMath.__word([x]) + 8)
+  end
+#: _float/1
+  def _float(b: integer): float do
+    l = [Float.from_integer(b &&& 0)]
+    Sys.poke(ErlangMath.__word(l) + 8, b)
+    hd(l)
+  end
+# The high 32 bits, signed, and the float with its low 32 bits cleared.
+#: _hi/1 needs _bits/1
+  def _hi(x: float): integer do
+    ErlangMath._bits(x) >>> 32
+  end
+#: _lo0/1 needs _bits/1 _float/1
+  def _lo0(x: float): float do
+    ErlangMath._float(ErlangMath._bits(x) &&& -4294967296)
+  end
+#: _inf/0 needs _float/1
+  def _inf(): float do
+    ErlangMath._float(9218868437227405312)
+  end
+#: _nan/0 needs _float/1
+  def _nan(): float do
+    ErlangMath._float(9221120237041090561)
+  end
+#: _finite?/1
+  def _finite?(x: float): boolean do
+    x == x and x <= 1.7976931348623157e308 and x >= -1.7976931348623157e308
+  end
+# Erlang's :math raises badarith where the result is not a finite number.
+#: _ok/1 needs _finite?/1
+  def _ok(x: float): float do
+    if ErlangMath._finite?(x) do x else raise("bad argument in arithmetic expression") end
+  end
+# frexp: x as a fraction in [0.5, 1) and a power of two.
+#: _frexp/1 needs _bits/1 _float/1 _finite?/1
+  def _frexp(f: float): tuple[float, integer] do
+    if f == 0.0 or not ErlangMath._finite?(f) do {f, 0} else
+      small = f < 2.2250738585072014e-308 and f > -2.2250738585072014e-308
+      g = if small do f * 4503599627370496.0 else f end
+      x = ErlangMath._bits(g)
+      e = (if small do -52 else 0 end) + ((x >>> 52) &&& 2047) - 1022
+      {ErlangMath._float((x &&& -9218868437227405313) ||| (1022 <<< 52)), e}
+    end
+  end
+# ldexp: frac times 2 to the power exp.
+#: _ldexp/2 needs _bits/1 _float/1 _finite?/1 _inf/0
+  def _ldexp(frac: float, exp: integer): float do
+    if frac == 0.0 or not ErlangMath._finite?(frac) do frac else
+      small = frac < 2.2250738585072014e-308 and frac > -2.2250738585072014e-308
+      g = if small do frac * 4503599627370496.0 else frac end
+      x = ErlangMath._bits(g)
+      e = exp + (if small do -52 else 0 end) + ((x >>> 52) &&& 2047) - 1023
+      if e < -1075 do frac * 0.0 else
+        if e > 1023 do (if frac < 0.0 do 0.0 - ErlangMath._inf() else ErlangMath._inf() end) else
+          m = if e < -1022 do 1.1102230246251565e-16 else 1.0 end
+          e2 = if e < -1022 do e + 53 else e end
+          m * ErlangMath._float((x &&& -9218868437227405313) ||| ((e2 + 1023) <<< 52))
+        end
+      end
+    end
+  end
+
+#: sqrt/1 needs _ok/1
+  def sqrt(x: float): float do
+    if x < 0.0 do raise("bad argument in arithmetic expression") else ErlangMath._ok(Float.pow(x, 0.5)) end
+  end
+# x to the power y: e to the power y log x, worked out to 106 bits; a
+# negative x takes a whole y only.
+#: pow/2 needs _ok/1 _finite?/1 _exp_dd/1 _log_dd/1 _muld/2 _round/1
+  def pow(x: float, y: float): float do
+    if y == 0.0 do 1.0 else
+      whole = ErlangMath._finite?(y) and y == Float.floor(y)
+      odd = whole and Float.floor(y * 0.5) * 2.0 != y
+      if x == 0.0 do (if y < 0.0 do raise("bad argument in arithmetic expression") else (if odd do x else 0.0 end) end) else
+        if x < 0.0 and not whole do raise("bad argument in arithmetic expression") else
+          a = ErlangMath._muld(ErlangMath._log_dd({if x < 0.0 do 0.0 - x else x end, 0.0}), y)
+          v = if elem(a, 0) < -745.2 do 0.0 else
+            if elem(a, 0) > 709.8 do raise("bad argument in arithmetic expression") else ErlangMath._round(ErlangMath._exp_dd(a)) end
+          end
+          ErlangMath._ok(if x < 0.0 and odd do 0.0 - v else v end)
+        end
+      end
+    end
+  end
+#: floor/1
+  def floor(x: float): float do
+    Float.floor(x)
+  end
+#: ceil/1
+  def ceil(x: float): float do
+    Float.ceil(x)
+  end
+
+#: _exp/1 needs _expmulti/3 _inf/0
+  def _exp(x: float): float do
+    if x != x do x else
+      if x > 709.782712893383973096 do ErlangMath._inf() else
+        if x < -745.13321910194110842 do 0.0 else
+          if x > -3.725290298461914e-09 and x < 3.725290298461914e-09 do 1.0 + x else
+            k = if x < 0.0 do trunc(1.44269504088896338700 * x - 0.5) else trunc(1.44269504088896338700 * x + 0.5) end
+            fk = Float.from_integer(k)
+            ErlangMath._expmulti(x - fk * 6.93147180369123816490e-01, fk * 1.90821492927058770002e-10, k)
+          end
+        end
+      end
+    end
+  end
+#: _expmulti/3 needs _ldexp/2
+  def _expmulti(hi: float, lo: float, k: integer): float do
+    r = hi - lo
+    t = r * r
+    c = r - t * (1.66666666666666657415e-01 + t * (-2.77777777770155933842e-03 + t * (6.61375632143793436117e-05 + t * (-1.65339022054652515390e-06 + t * 4.13813679705723846039e-08))))
+    y = 1.0 - ((lo - (r * c) / (2.0 - c)) - hi)
+    ErlangMath._ldexp(y, k)
+  end
+
+#: _log/1 needs _frexp/1 _nan/0 _inf/0
+  def _log(x: float): float do
+    if x != x or x > 1.7976931348623157e308 do x else
+      if x < 0.0 do ErlangMath._nan() else
+        if x == 0.0 do 0.0 - ErlangMath._inf() else
+          {f1, ki} = ErlangMath._frexp(x)
+          f2 = if f1 < 0.7071067811865476 do f1 * 2.0 else f1 end
+          k = Float.from_integer(if f1 < 0.7071067811865476 do ki - 1 else ki end)
+          f = f2 - 1.0
+          s = f / (2.0 + f)
+          s2 = s * s
+          s4 = s2 * s2
+          t1 = s2 * (6.666666666666735130e-01 + s4 * (2.857142874366239149e-01 + s4 * (1.818357216161805012e-01 + s4 * 1.479819860511658591e-01)))
+          t2 = s4 * (3.999999999940941908e-01 + s4 * (2.222219843214978396e-01 + s4 * 1.531383769920937332e-01))
+          hfsq = 0.5 * f * f
+          k * 6.93147180369123816490e-01 - ((hfsq - (s * (hfsq + (t1 + t2)) + k * 1.90821492927058770002e-10)) - f)
+        end
+      end
+    end
+  end
+# The trigonometric functions: x less a multiple of pi/2 (rem_pio2, to
+# 2^19 times pi/2 as fdlibm's medium case), then a kernel on [-pi/4, pi/4].
+#: _rem_pio2/1 needs _hi/1 _near_pio2/3 _medium/3
+  def _rem_pio2(x: float): tuple[integer, float, float] do
+    hx = ErlangMath._hi(x)
+    ix = hx &&& 2147483647
+    if ix <= 1072243195 do {0, x, 0.0} else
+      if ix < 1073928572 do ErlangMath._near_pio2(x, hx, ix) else ErlangMath._medium(x, hx, ix) end
+    end
+  end
+#: _near_pio2/3
+  def _near_pio2(x: float, hx: integer, ix: integer): tuple[integer, float, float] do
+    if hx > 0 do
+      z = x - 1.57079632673412561417e+00
+      if ix != 1073291771 do
+        y0 = z - 6.07710050650619224932e-11
+        {1, y0, (z - y0) - 6.07710050650619224932e-11}
+      else
+        z2 = z - 6.07710050630396597660e-11
+        y0 = z2 - 2.02226624879595063154e-21
+        {1, y0, (z2 - y0) - 2.02226624879595063154e-21}
+      end
+    else
+      z = x + 1.57079632673412561417e+00
+      if ix != 1073291771 do
+        y0 = z + 6.07710050650619224932e-11
+        {-1, y0, (z - y0) + 6.07710050650619224932e-11}
+      else
+        z2 = z + 6.07710050630396597660e-11
+        y0 = z2 + 2.02226624879595063154e-21
+        {-1, y0, (z2 - y0) + 2.02226624879595063154e-21}
+      end
+    end
+  end
+#: _medium/3 needs _hi/1
+  def _medium(x: float, hx: integer, ix: integer): tuple[integer, float, float] do
+    t = if x < 0.0 do 0.0 - x else x end
+    n = trunc(t * 6.36619772367581382433e-01 + 0.5)
+    nf = Float.from_integer(n)
+    r1 = t - nf * 1.57079632673412561417e+00
+    w1 = nf * 6.07710050650619224932e-11
+    j = ix >>> 20
+    y1 = r1 - w1
+    i1 = j - ((ErlangMath._hi(y1) >>> 20) &&& 2047)
+    w2 = if i1 > 16 do nf * 6.07710050630396597660e-11 else 0.0 end
+    r2 = if i1 > 16 do r1 - w2 else r1 end
+    w2b = if i1 > 16 do nf * 2.02226624879595063154e-21 - ((r1 - r2) - w2) else w1 end
+    y2 = r2 - w2b
+    i2 = j - ((ErlangMath._hi(y2) >>> 20) &&& 2047)
+    third = i1 > 16 and i2 > 49
+    w3 = if third do nf * 2.02226624871116645580e-21 else 0.0 end
+    r3 = if third do r2 - w3 else r2 end
+    w3b = if third do nf * 8.47842766036889956997e-32 - ((r2 - r3) - w3) else w2b end
+    y0 = r3 - w3b
+    y = (r3 - y0) - w3b
+    if hx < 0 do {0 - n, 0.0 - y0, 0.0 - y} else {n, y0, y} end
+  end
+#: _ksin/3 needs _hi/1
+  def _ksin(x: float, y: float, iy: integer): float do
+    if (ErlangMath._hi(x) &&& 2147483647) < 1044381696 and trunc(x) == 0 do x else
+      z = x * x
+      v = z * x
+      r = 8.33333333332248946124e-03 + z * (-1.98412698298579493134e-04 + z * (2.75573137070700676789e-06 + z * (-2.50507602534068634195e-08 + z * 1.58969099521155010221e-10)))
+      if iy == 0 do x + v * (-1.66666666666666324348e-01 + z * r) else x - ((z * (0.5 * y - v * r) - y) - v * -1.66666666666666324348e-01) end
+    end
+  end
+#: _kcos/2 needs _hi/1 _float/1
+  def _kcos(x: float, y: float): float do
+    ix = ErlangMath._hi(x) &&& 2147483647
+    if ix < 1044381696 and trunc(x) == 0 do 1.0 else
+      z = x * x
+      r = z * (4.16666666666666019037e-02 + z * (-1.38888888888741095749e-03 + z * (2.48015872894767294178e-05 + z * (-2.75573143513906633035e-07 + z * (2.08757232129817482790e-09 + z * -1.13596475577881948265e-11)))))
+      if ix < 1070805811 do 1.0 - (0.5 * z - (z * r - x * y)) else
+        qx = if ix > 1072234496 do 0.28125 else ErlangMath._float((ix - 2097152) <<< 32) end
+        hz = 0.5 * z - qx
+        a = 1.0 - qx
+        a - (hz - (z * r - x * y))
+      end
+    end
+  end
+#: _ktan/3 needs _hi/1 _lo0/1 _minus_inverse/3
+  def _ktan(x0: float, y0: float, iy: integer): float do
+    hx = ErlangMath._hi(x0)
+    ix = hx &&& 2147483647
+    if ix < 1043333120 and trunc(x0) == 0 do
+      if iy == 1 do x0 else ErlangMath._minus_inverse(x0 + y0, x0, y0) end
+    else
+      big = ix >= 1072010280
+      xa = if hx < 0 do 0.0 - x0 else x0 end
+      ya = if hx < 0 do 0.0 - y0 else y0 end
+      x = if big do (7.85398163397448278999e-01 - xa) + (3.06161699786838301793e-17 - ya) else x0 end
+      y = if big do 0.0 else y0 end
+      z = x * x
+      w = z * z
+      r = 1.33333333333201242699e-01 + w * (2.18694882948595424599e-02 + w * (3.59207910759131235356e-03 + w * (5.88041240820264096874e-04 + w * (7.81794442939557092300e-05 + w * -1.85586374855275456654e-05))))
+      v = z * (5.39682539762260521377e-02 + w * (8.86323982359930005737e-03 + w * (1.45620945432529025516e-03 + w * (2.46463134818469906812e-04 + w * (7.14072491382608190305e-05 + w * 2.59073051863633712884e-05)))))
+      s = z * x
+      r1 = y + z * (s * (r + v) + y)
+      r2 = r1 + 3.33333333333334091986e-01 * s
+      w2 = x + r2
+      if big do
+        vv = Float.from_integer(iy)
+        Float.from_integer(1 - ((hx >>> 30) &&& 2)) * (vv - 2.0 * (x - (w2 * w2 / (w2 + vv) - r2)))
+      else
+        if iy == 1 do w2 else ErlangMath._minus_inverse(w2, x, r2) end
+      end
+    end
+  end
+# -1/w, w being x + y, worked out carefully (fdlibm): z its high part and v
+# what that leaves.
+#: _minus_inverse/3 needs _lo0/1
+  def _minus_inverse(w: float, x: float, y: float): float do
+    z = ErlangMath._lo0(w)
+    v = y - (z - x)
+    a = -1.0 / w
+    t = ErlangMath._lo0(a)
+    s = 1.0 + t * z
+    t + a * (s + t * v)
+  end
+#: _sin0/1 needs _ok/1 _hi/1 _ksin/3 _kcos/2 _rem_pio2/1
+  def _sin0(x: float): float do
+    if (ErlangMath._hi(x) &&& 2147483647) <= 1072243195 do ErlangMath._ksin(x, 0.0, 0) else
+      {n, y0, y1} = ErlangMath._rem_pio2(x)
+      q = n &&& 3
+      ErlangMath._ok(if q == 0 do ErlangMath._ksin(y0, y1, 1) else if q == 1 do ErlangMath._kcos(y0, y1) else if q == 2 do 0.0 - ErlangMath._ksin(y0, y1, 1) else 0.0 - ErlangMath._kcos(y0, y1) end end end)
+    end
+  end
+#: _cos0/1 needs _ok/1 _hi/1 _ksin/3 _kcos/2 _rem_pio2/1
+  def _cos0(x: float): float do
+    if (ErlangMath._hi(x) &&& 2147483647) <= 1072243195 do ErlangMath._kcos(x, 0.0) else
+      {n, y0, y1} = ErlangMath._rem_pio2(x)
+      q = n &&& 3
+      ErlangMath._ok(if q == 0 do ErlangMath._kcos(y0, y1) else if q == 1 do 0.0 - ErlangMath._ksin(y0, y1, 1) else if q == 2 do 0.0 - ErlangMath._kcos(y0, y1) else ErlangMath._ksin(y0, y1, 1) end end end)
+    end
+  end
+#: _tan0/1 needs _ok/1 _hi/1 _ktan/3 _rem_pio2/1
+  def _tan0(x: float): float do
+    if (ErlangMath._hi(x) &&& 2147483647) <= 1072243195 do ErlangMath._ktan(x, 0.0, 1) else
+      {n, y0, y1} = ErlangMath._rem_pio2(x)
+      ErlangMath._ok(ErlangMath._ktan(y0, y1, 1 - ((n &&& 1) <<< 1)))
+    end
+  end
+
+# atan, atan2, asin and acos.
+#: _atan0/1 needs _hi/1 _atan_poly/3
+  def _atan0(x0: float): float do
+    hx = ErlangMath._hi(x0)
+    ix = hx &&& 2147483647
+    if ix >= 1141899264 do (if hx > 0 do 1.57079632679489655800e+00 + 6.12323399573676603587e-17 else -1.57079632679489655800e+00 - 6.12323399573676603587e-17 end) else
+      if ix < 1071382528 do
+        if ix < 1042284544 do x0 else ErlangMath._atan_poly(x0, -1, 0) end
+      else
+        x = if x0 < 0.0 do 0.0 - x0 else x0 end
+        if ix < 1072889856 do
+          if ix < 1072037888 do ErlangMath._atan_poly((2.0 * x - 1.0) / (2.0 + x), 0, hx) else ErlangMath._atan_poly((x - 1.0) / (x + 1.0), 1, hx) end
+        else
+          if ix < 1073971200 do ErlangMath._atan_poly((x - 1.5) / (1.0 + 1.5 * x), 2, hx) else ErlangMath._atan_poly(-1.0 / x, 3, hx) end
+        end
+      end
+    end
+  end
+#: _atan_poly/3
+  def _atan_poly(x: float, id: integer, hx: integer): float do
+    z = x * x
+    w = z * z
+    s1 = z * (3.33333333333329318027e-01 + w * (1.42857142725034663711e-01 + w * (9.09088713343650656196e-02 + w * (6.66107313738753120669e-02 + w * (4.97687799461593236017e-02 + w * 1.62858201153657823623e-02)))))
+    s2 = w * (-1.99999999998764832476e-01 + w * (-1.11111104054623557880e-01 + w * (-7.69187620504482999495e-02 + w * (-5.83357013379057348645e-02 + w * -3.65315727442169155270e-02))))
+    if id < 0 do x - x * (s1 + s2) else
+      hi = if id == 0 do 4.63647609000806093515e-01 else if id == 1 do 7.85398163397448278999e-01 else if id == 2 do 9.82793723247329054082e-01 else 1.57079632679489655800e+00 end end end
+      lo = if id == 0 do 2.26987774529616870924e-17 else if id == 1 do 3.06161699786838301793e-17 else if id == 2 do 1.39033110312309984516e-17 else 6.12323399573676603587e-17 end end end
+      r = hi - ((x * (s1 + s2) - lo) - x)
+      if hx < 0 do 0.0 - r else r end
+    end
+  end
+#: _atan2_0/2 needs _hi/1 _atan0/1
+  def _atan2_0(y: float, x: float): float do
+    hx = ErlangMath._hi(x)
+    hy = ErlangMath._hi(y)
+    ix = hx &&& 2147483647
+    iy = hy &&& 2147483647
+    m = ((hy >>> 31) &&& 1) ||| ((hx >>> 30) &&& 2)
+    if x == 1.0 do ErlangMath._atan0(y) else
+      if y == 0.0 do (if m < 2 do y else if m == 2 do 3.1415926535897931160 else -3.1415926535897931160 end end) else
+        if x == 0.0 do (if hy < 0 do -1.5707963267948965580 else 1.5707963267948965580 end) else
+          k = (iy - ix) >>> 20
+          q = y / x
+          z = if k > 60 do 1.5707963267948965580 + 0.5 * 1.2246467991473531772e-16 else
+            if hx < 0 and k < -60 do 0.0 else ErlangMath._atan0(if q < 0.0 do 0.0 - q else q end) end
+          end
+          if m == 0 do z else if m == 1 do 0.0 - z else if m == 2 do 3.1415926535897931160 - (z - 1.2246467991473531772e-16) else (z - 1.2246467991473531772e-16) - 3.1415926535897931160 end end end
+        end
+      end
+    end
+  end
+#: _asin_r/1
+  def _asin_r(t: float): float do
+    p = t * (1.66666666666666657415e-01 + t * (-3.25565818622400915405e-01 + t * (2.01212532134862925881e-01 + t * (-4.00555345006794114027e-02 + t * (7.91534994289814532176e-04 + t * 3.47933107596021167570e-05)))))
+    q = 1.0 + t * (-2.40339491173441421878e+00 + t * (2.02094576023350569471e+00 + t * (-6.88283971605453293030e-01 + t * 7.70381505559019352791e-02)))
+    p / q
+  end
+#: _asin0/1 needs _hi/1 _lo0/1 _asin_r/1 sqrt/1
+  def _asin0(x: float): float do
+    hx = ErlangMath._hi(x)
+    ix = hx &&& 2147483647
+    if x > 1.0 or x < -1.0 do raise("bad argument in arithmetic expression") else
+      if x == 1.0 or x == -1.0 do x * 1.57079632679489655800e+00 + x * 6.12323399573676603587e-17 else
+        if ix < 1071644672 do
+          if ix < 1044381696 do x else x + x * ErlangMath._asin_r(x * x) end
+        else
+          t = (1.0 - (if x < 0.0 do 0.0 - x else x end)) * 0.5
+          s = ErlangMath.sqrt(t)
+          r = ErlangMath._asin_r(t)
+          w = ErlangMath._lo0(s)
+          c = (t - w * w) / (s + w)
+          near = 1.57079632679489655800e+00 - (2.0 * (s + s * r) - 6.12323399573676603587e-17)
+          far = 7.85398163397448278999e-01 - ((2.0 * s * r - (6.12323399573676603587e-17 - 2.0 * c)) - (7.85398163397448278999e-01 - 2.0 * w))
+          t2 = if ix >= 1072640819 do near else far end
+          if hx > 0 do t2 else 0.0 - t2 end
+        end
+      end
+    end
+  end
+#: _acos0/1 needs _hi/1 _lo0/1 _asin_r/1 sqrt/1
+  def _acos0(x: float): float do
+    hx = ErlangMath._hi(x)
+    ix = hx &&& 2147483647
+    if x > 1.0 or x < -1.0 do raise("bad argument in arithmetic expression") else
+      if x == 1.0 do 0.0 else
+        if x == -1.0 do 3.14159265358979311600e+00 + 2.0 * 6.12323399573676603587e-17 else
+          if ix < 1071644672 do
+            if ix <= 1012924416 do 1.57079632679489655800e+00 + 6.12323399573676603587e-17 else
+              1.57079632679489655800e+00 - (x - (6.12323399573676603587e-17 - x * ErlangMath._asin_r(x * x)))
+            end
+          else
+            if hx < 0 do
+              z = (1.0 + x) * 0.5
+              s = ErlangMath.sqrt(z)
+              3.14159265358979311600e+00 - 2.0 * (s + (ErlangMath._asin_r(z) * s - 6.12323399573676603587e-17))
+            else
+              z = (1.0 - x) * 0.5
+              s = ErlangMath.sqrt(z)
+              df = ErlangMath._lo0(s)
+              c = (z - df * df) / (s + df)
+              2.0 * (df + (ErlangMath._asin_r(z) * s + c))
+            end
+          end
+        end
+      end
+    end
+  end
+
+# fmod: x less as many times y as fit, exactly (Go's math.Mod).
+#: fmod/2 needs _frexp/1 _fmod/4
+  def fmod(x: float, y0: float): float do
+    if y0 == 0.0 do raise("bad argument in arithmetic expression") else
+      y = if y0 < 0.0 do 0.0 - y0 else y0 end
+      {yfr, yexp} = ErlangMath._frexp(y)
+      r = ErlangMath._fmod(if x < 0.0 do 0.0 - x else x end, y, yfr, yexp)
+      if x < 0.0 do 0.0 - r else r end
+    end
+  end
+#: _fmod/4 needs _frexp/1 _ldexp/2 _fmod/4
+  def _fmod(r: float, y: float, yfr: float, yexp: integer): float do
+    if r < y do r else
+      {rfr, rexp} = ErlangMath._frexp(r)
+      e = if rfr < yfr do rexp - 1 else rexp end
+      ErlangMath._fmod(r - ErlangMath._ldexp(y, e - yexp), y, yfr, yexp)
+    end
+  end
+
+# Double-double arithmetic: a value as the sum of two floats, hi and lo,
+# good to about 106 bits. The functions below work their result out so and
+# round it once, which gives the float nearest the true value as the C
+# library Erlang calls does; fdlibm's result is the first approximation.
+#: _ts/2
+  def _ts(a: float, b: float): tuple[float, float] do
+    s = a + b
+    bb = s - a
+    {s, (a - (s - bb)) + (b - bb)}
+  end
+#: _fts/2
+  def _fts(a: float, b: float): tuple[float, float] do
+    s = a + b
+    {s, b - (s - a)}
+  end
+#: _split/1
+  def _split(a: float): tuple[float, float] do
+    c = 134217729.0 * a
+    h = c - (c - a)
+    {h, a - h}
+  end
+#: _tp/2 needs _split/1
+  def _tp(a: float, b: float): tuple[float, float] do
+    p = a * b
+    {ah, al} = ErlangMath._split(a)
+    {bh, bl} = ErlangMath._split(b)
+    {p, ((ah * bh - p) + ah * bl + al * bh) + al * bl}
+  end
+#: _add/2 needs _ts/2 _fts/2
+  def _add(a: tuple[float, float], b: tuple[float, float]): tuple[float, float] do
+    {ah, al} = a
+    {bh, bl} = b
+    {s, e} = ErlangMath._ts(ah, bh)
+    {u, f} = ErlangMath._ts(al, bl)
+    {s2, e2} = ErlangMath._fts(s, e + u)
+    ErlangMath._fts(s2, e2 + f)
+  end
+#: _sub/2 needs _add/2
+  def _sub(a: tuple[float, float], b: tuple[float, float]): tuple[float, float] do
+    {bh, bl} = b
+    ErlangMath._add(a, {0.0 - bh, 0.0 - bl})
+  end
+#: _mul/2 needs _tp/2 _fts/2
+  def _mul(a: tuple[float, float], b: tuple[float, float]): tuple[float, float] do
+    {ah, al} = a
+    {bh, bl} = b
+    {p, e} = ErlangMath._tp(ah, bh)
+    ErlangMath._fts(p, e + (ah * bl + al * bh))
+  end
+#: _muld/2 needs _tp/2 _fts/2
+  def _muld(a: tuple[float, float], b: float): tuple[float, float] do
+    {ah, al} = a
+    {p, e} = ErlangMath._tp(ah, b)
+    ErlangMath._fts(p, e + al * b)
+  end
+#: _divd/2 needs _tp/2 _fts/2
+  def _divd(a: tuple[float, float], d: float): tuple[float, float] do
+    {ah, al} = a
+    q = ah / d
+    {p, e} = ErlangMath._tp(q, d)
+    ErlangMath._fts(q, (((ah - p) - e) + al) / d)
+  end
+#: _div/2 needs _sub/2 _muld/2 _fts/2 _add/2
+  def _div(a: tuple[float, float], b: tuple[float, float]): tuple[float, float] do
+    {bh, _} = b
+    q1 = elem(a, 0) / bh
+    r1 = ErlangMath._sub(a, ErlangMath._muld(b, q1))
+    q2 = elem(r1, 0) / bh
+    r2 = ErlangMath._sub(r1, ErlangMath._muld(b, q2))
+    ErlangMath._add(ErlangMath._fts(q1, q2), {elem(r2, 0) / bh, 0.0})
+  end
+#: _round/1
+  def _round(a: tuple[float, float]): float do
+    elem(a, 0) + elem(a, 1)
+  end
+#: _sqrt_dd/1 needs _sub/2 _tp/2 _fts/2
+  def _sqrt_dd(a: tuple[float, float]): tuple[float, float] do
+    s = Float.pow(elem(a, 0), 0.5)
+    if s == 0.0 do {0.0, 0.0} else
+      r = ErlangMath._sub(a, ErlangMath._tp(s, s))
+      ErlangMath._fts(s, elem(r, 0) / (2.0 * s))
+    end
+  end
+
+# e to the power a: a less k times ln 2, divided by 512, by its series, then
+# squared nine times and multiplied by 2 to the power k.
+#: _exp_dd/1 needs _sub/2 _muld/2 _add/2 _ldexp/2 _taylor/4 _squared/2
+  def _exp_dd(a: tuple[float, float]): tuple[float, float] do
+    ah = elem(a, 0)
+    k = if ah < 0.0 do trunc(ah * 1.4426950408889634 - 0.5) else trunc(ah * 1.4426950408889634 + 0.5) end
+    r = ErlangMath._sub(a, ErlangMath._muld({0.6931471805599453, 2.3190468138462996e-17}, Float.from_integer(k)))
+    s = {elem(r, 0) / 512.0, elem(r, 1) / 512.0}
+    e = ErlangMath._squared(ErlangMath._taylor(s, s, ErlangMath._add({1.0, 0.0}, s), 2), 9)
+    {ErlangMath._ldexp(elem(e, 0), k), ErlangMath._ldexp(elem(e, 1), k)}
+  end
+#: _taylor/4 needs _mul/2 _divd/2 _add/2 _taylor/4
+  def _taylor(term: tuple[float, float], s: tuple[float, float], sum: tuple[float, float], n: integer): tuple[float, float] do
+    if n > 11 do sum else
+      t = ErlangMath._divd(ErlangMath._mul(term, s), Float.from_integer(n))
+      ErlangMath._taylor(t, s, ErlangMath._add(sum, t), n + 1)
+    end
+  end
+#: _squared/2 needs _mul/2 _squared/2
+  def _squared(e: tuple[float, float], m: integer): tuple[float, float] do
+    if m == 0 do e else ErlangMath._squared(ErlangMath._mul(e, e), m - 1) end
+  end
+# The natural logarithm of a: a as m times 2 to the power k, m near 1;
+# log m from fdlibm's y, then y + (m e^-y - 1).
+#: _log_dd/1 needs _frexp/1 _ldexp/2 _log/1 _exp_dd/1 _sub/2 _mul/2 _add/2 _muld/2
+  def _log_dd(a: tuple[float, float]): tuple[float, float] do
+    {f, k0} = ErlangMath._frexp(elem(a, 0))
+    k = if f < 0.7071067811865476 do k0 - 1 else k0 end
+    m = {ErlangMath._ldexp(elem(a, 0), 0 - k), ErlangMath._ldexp(elem(a, 1), 0 - k)}
+    y = ErlangMath._log(elem(m, 0))
+    t = ErlangMath._sub(ErlangMath._mul(m, ErlangMath._exp_dd({0.0 - y, 0.0})), {1.0, 0.0})
+    ErlangMath._add(ErlangMath._add({y, 0.0}, t), ErlangMath._muld({0.6931471805599453, 2.3190468138462996e-17}, Float.from_integer(k)))
+  end
+
+#: exp/1 needs _ok/1 _exp_dd/1 _round/1
+  def exp(x: float): float do
+    if x > 709.782712893384 do raise("bad argument in arithmetic expression") else
+      if x < -745.1332191019412 do 0.0 else ErlangMath._ok(ErlangMath._round(ErlangMath._exp_dd({x, 0.0}))) end
+    end
+  end
+#: log/1 needs _ok/1 _log_dd/1 _round/1
+  def log(x: float): float do
+    if x <= 0.0 do raise("bad argument in arithmetic expression") else ErlangMath._ok(ErlangMath._round(ErlangMath._log_dd({x, 0.0}))) end
+  end
+#: log2/1 needs _ok/1 _log_dd/1 _mul/2 _round/1
+  def log2(x: float): float do
+    if x <= 0.0 do raise("bad argument in arithmetic expression") else ErlangMath._ok(ErlangMath._round(ErlangMath._mul(ErlangMath._log_dd({x, 0.0}), {1.4426950408889634, 2.0355273740931033e-17}))) end
+  end
+# log10 as the C library has it (fdlibm's e_log10 around log): x as m
+# times 2 to the power k, then k log10 2 in two parts and log m over ln 10.
+#: log10/1 needs _ok/1 _bits/1 _float/1 _log_dd/1 _round/1
+  def log10(x: float): float do
+    if x <= 0.0 do raise("bad argument in arithmetic expression") else
+      small = x < 2.2250738585072014e-308
+      g = if small do x * 18014398509481984.0 else x end
+      b = ErlangMath._bits(g)
+      hx = b >>> 32
+      k = (if small do -54 else 0 end) + (hx >>> 20) - 1023
+      i = if k < 0 do 1 else 0 end
+      m = ErlangMath._float((((hx &&& 1048575) ||| ((1023 - i) <<< 20)) <<< 32) ||| (b &&& 4294967295))
+      y = Float.from_integer(k + i)
+      z = y * 3.69423907715893078616e-13 + 4.34294481903251816668e-01 * ErlangMath._round(ErlangMath._log_dd({m, 0.0}))
+      ErlangMath._ok(z + y * 3.01029995663611771306e-01)
+    end
+  end
+
+# x less n times pi/2 (pi/2 in three parts), and the series of sin and cos
+# on what is left.
+#: _reduce/1 needs _sub/2 _tp/2 _big_reduce/1
+  def _reduce(x: float): tuple[integer, tuple[float, float]] do
+    if x <= 0.7853981633974483 and x >= -0.7853981633974483 do {0, {x, 0.0}} else
+    if x > 1.0e9 or x < -1.0e9 do ErlangMath._big_reduce(x) else
+      n = if x < 0.0 do trunc(x * 0.6366197723675814 - 0.5) else trunc(x * 0.6366197723675814 + 0.5) end
+      nf = Float.from_integer(n)
+      r1 = ErlangMath._sub({x, 0.0}, ErlangMath._tp(nf, 1.5707963267948966))
+      r2 = ErlangMath._sub(r1, ErlangMath._tp(nf, 6.123233995736766e-17))
+      {n, ErlangMath._sub(r2, {nf * -1.4973849048591698e-33, 0.0})}
+    end
+    end
+  end
+# 2/pi, 24 bits a number: 2/pi is the sum of c_i times 2 to the power
+# -24(i+1).
+#: _two_pi/0
+  def _two_pi(): list[integer] do
+    [10680707, 7228996, 1387004, 2578385, 16069853, 12639074, 9804092, 4427841, 16666979, 11263675, 12935607, 2387514, 4345298, 14681673, 3074569, 13734428, 16653803, 1880361, 10960616, 8533493, 3062596, 8710556, 7349940, 6258241, 3772886, 3769171, 3798172, 8675211, 12450088, 3874808, 9961438, 366607, 15675153, 9132554, 7151469, 3571407, 2607881, 12013382, 4155038, 6285869, 7677882, 13102053, 15825725, 473591, 9065106, 15363067, 6271263, 9264392, 5636912, 4652155, 7056368, 13614112, 10155062, 1944035, 9527646, 15080200, 6658437, 6231200, 6832269, 16767104, 5075751, 3212806]
+  end
+# Payne and Hanek's reduction of a large x: x is m times 2 to the power e,
+# and m times the eight 24-bit numbers of 2/pi that reach below its units,
+# kept as 24-bit limbs, gives x times 2/pi, of which the integer's last two
+# bits are n and the fraction what is left, to some 140 bits.
+#: _big_reduce/1 needs _bits/1 _two_pi/0 _carried/3 _fraction/5 _sub/2 _mul/2 _two_to/1 Enum.map/2 Enum.sum/1 Enum.at/3 Enum.slice/3
+  def _big_reduce(x0: float): tuple[integer, tuple[float, float]] do
+    x = if x0 < 0.0 do 0.0 - x0 else x0 end
+    b = ErlangMath._bits(x)
+    e = ((b >>> 52) &&& 2047) - 1075
+    mm = (b &&& 4503599627370495) ||| 4503599627370496
+    m = [mm &&& 16777215, (mm >>> 24) &&& 16777215, mm >>> 48]
+    i0 = if e >= 26 do div(e - 26, 24) + 1 else 0 end
+    cs = Enum.slice(ErlangMath._two_pi(), i0, 8)
+    raw = Enum.map([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11], fn p -> Enum.sum(Enum.map([0, 1, 2], fn k -> if k + 7 - p >= 0 and k + 7 - p <= 7 do Enum.at(m, k, 0) * Enum.at(cs, k + 7 - p, 0) else 0 end end)) end)
+    l = ErlangMath._carried(raw, 0, [])
+    q = 24 * (i0 + 8) - e
+    lq = div(q, 24)
+    o = rem(q, 24)
+    n0 = ((Enum.at(l, lq, 0) >>> o) ||| (Enum.at(l, lq + 1, 0) <<< (24 - o))) &&& 3
+    top = Enum.at(l, lq, 0) &&& ((1 <<< o) - 1)
+    f = ErlangMath._fraction(l, lq, q, {Float.from_integer(top) * ErlangMath._two_to(24 * lq - q), 0.0}, 6)
+    half = elem(f, 0) > 0.5
+    n1 = if half do n0 + 1 else n0 end
+    r = ErlangMath._mul(if half do ErlangMath._sub(f, {1.0, 0.0}) else f end, {1.5707963267948966, 6.123233995736766e-17})
+    if x0 < 0.0 do {0 - n1, {0.0 - elem(r, 0), 0.0 - elem(r, 1)}} else {n1, r} end
+  end
+# The limbs with each one's carry taken into the next.
+#: _carried/3 needs _carried/3 Enum.reverse/1
+  def _carried(raw: list[integer], carry: integer, done: list[integer]): list[integer] do
+    case raw do
+      [] -> Enum.reverse(done)
+      [v | rest] ->
+        s = v + carry
+        ErlangMath._carried(rest, s >>> 24, [s &&& 16777215 | done])
+    end
+  end
+# The limbs below lq as the fraction they make, added to f, k limbs deep.
+#: _fraction/5 needs _add/2 _two_to/1 _fraction/5 Enum.at/3
+  def _fraction(l: list[integer], p: integer, q: integer, f: tuple[float, float], k: integer): tuple[float, float] do
+    if k == 0 or p == 0 do f else
+      ErlangMath._fraction(l, p - 1, q, ErlangMath._add(f, {Float.from_integer(Enum.at(l, p - 1, 0)) * ErlangMath._two_to(24 * (p - 1) - q), 0.0}), k - 1)
+    end
+  end
+#: _two_to/1 needs _ldexp/2
+  def _two_to(k: integer): float do
+    ErlangMath._ldexp(1.0, k)
+  end
+#: _series/5 needs _mul/2 _divd/2 _add/2 _series/5
+  def _series(term: tuple[float, float], r2: tuple[float, float], sum: tuple[float, float], k: integer, odd: integer): tuple[float, float] do
+    if k > 16 do sum else
+      d = Float.from_integer((2 * k - 1 + odd) * (2 * k + odd))
+      t = ErlangMath._divd(ErlangMath._mul(term, r2), 0.0 - d)
+      ErlangMath._series(t, r2, ErlangMath._add(sum, t), k + 1, odd)
+    end
+  end
+#: _sin_r/1 needs _mul/2 _series/5
+  def _sin_r(r: tuple[float, float]): tuple[float, float] do
+    ErlangMath._series(r, ErlangMath._mul(r, r), r, 1, 1)
+  end
+#: _cos_r/1 needs _mul/2 _series/5
+  def _cos_r(r: tuple[float, float]): tuple[float, float] do
+    ErlangMath._series({1.0, 0.0}, ErlangMath._mul(r, r), {1.0, 0.0}, 1, 0)
+  end
+#: _sin_dd/1 needs _reduce/1 _sin_r/1 _cos_r/1
+  def _sin_dd(x: float): tuple[float, float] do
+    {n, r} = ErlangMath._reduce(x)
+    q = n &&& 3
+    v = if q == 0 or q == 2 do ErlangMath._sin_r(r) else ErlangMath._cos_r(r) end
+    if q < 2 do v else {0.0 - elem(v, 0), 0.0 - elem(v, 1)} end
+  end
+#: _cos_dd/1 needs _reduce/1 _sin_r/1 _cos_r/1
+  def _cos_dd(x: float): tuple[float, float] do
+    {n, r} = ErlangMath._reduce(x)
+    q = n &&& 3
+    v = if q == 0 or q == 2 do ErlangMath._cos_r(r) else ErlangMath._sin_r(r) end
+    if q == 0 or q == 3 do v else {0.0 - elem(v, 0), 0.0 - elem(v, 1)} end
+  end
+#: sin/1 needs _ok/1 _sin_dd/1 _round/1
+  def sin(x: float): float do
+    ErlangMath._ok(ErlangMath._round(ErlangMath._sin_dd(x)))
+  end
+#: cos/1 needs _ok/1 _cos_dd/1 _round/1
+  def cos(x: float): float do
+    ErlangMath._ok(ErlangMath._round(ErlangMath._cos_dd(x)))
+  end
+#: tan/1 needs _ok/1 _reduce/1 _sin_r/1 _cos_r/1 _div/2 _round/1
+  def tan(x: float): float do
+    {n, r} = ErlangMath._reduce(x)
+    s = ErlangMath._sin_r(r)
+    c = ErlangMath._cos_r(r)
+    ErlangMath._ok(if (n &&& 1) == 0 do ErlangMath._round(ErlangMath._div(s, c)) else 0.0 - ErlangMath._round(ErlangMath._div(c, s)) end)
+  end
+
+# The inverse functions: fdlibm's angle, then one step of Newton's method
+# on the angle's sin and cos worked out to 106 bits.
+#: atan/1 needs _atan0/1 _sin_dd/1 _cos_dd/1 _sub/2 _muld/2
+  def atan(x: float): float do
+    t0 = ErlangMath._atan0(x)
+    if x == 0.0 or x > 1.0e18 or x < -1.0e18 do t0 else
+      s = ErlangMath._sin_dd(t0)
+      c = ErlangMath._cos_dd(t0)
+      g = ErlangMath._sub(s, ErlangMath._muld(c, x))
+      t0 - elem(g, 0) / (elem(c, 0) + x * elem(s, 0))
+    end
+  end
+#: asin/1 needs _asin0/1 _sin_dd/1 _cos_dd/1 _sub/2
+  def asin(x: float): float do
+    t0 = ErlangMath._asin0(x)
+    if x == 0.0 or x == 1.0 or x == -1.0 do t0 else
+      g = ErlangMath._sub(ErlangMath._sin_dd(t0), {x, 0.0})
+      t0 - elem(g, 0) / elem(ErlangMath._cos_dd(t0), 0)
+    end
+  end
+#: acos/1 needs _acos0/1 _sin_dd/1 _cos_dd/1 _sub/2
+  def acos(x: float): float do
+    t0 = ErlangMath._acos0(x)
+    if x == 1.0 or x == -1.0 do t0 else
+      g = ErlangMath._sub(ErlangMath._cos_dd(t0), {x, 0.0})
+      t0 + elem(g, 0) / elem(ErlangMath._sin_dd(t0), 0)
+    end
+  end
+#: atan2/2 needs _atan2_0/2 _hi/1 _frexp/1 _ldexp/2 _sin_dd/1 _cos_dd/1 _sub/2 _muld/2
+  def atan2(y: float, x: float): float do
+    t0 = ErlangMath._atan2_0(y, x)
+    k = ((ErlangMath._hi(y) &&& 2147483647) - (ErlangMath._hi(x) &&& 2147483647)) >>> 20
+    if x == 0.0 or y == 0.0 or k > 60 or k < -60 do t0 else
+      ay = if y < 0.0 do 0.0 - y else y end
+      ax = if x < 0.0 do 0.0 - x else x end
+      {_, e} = ErlangMath._frexp(if ay > ax do ay else ax end)
+      xs = ErlangMath._ldexp(x, 0 - e)
+      ys = ErlangMath._ldexp(y, 0 - e)
+      s = ErlangMath._sin_dd(t0)
+      c = ErlangMath._cos_dd(t0)
+      g = ErlangMath._sub(ErlangMath._muld(s, xs), ErlangMath._muld(c, ys))
+      t0 - elem(g, 0) / (xs * elem(c, 0) + ys * elem(s, 0))
+    end
+  end
+
+# The hyperbolic functions, from e^x.
+#: sinh/1 needs _ok/1 _exp_dd/1 _div/2 _sub/2 _round/1
+  def sinh(x: float): float do
+    ax = if x < 0.0 do 0.0 - x else x end
+    if ax < 1.0e-150 do x else
+      if ax > 709.0 do
+        v = ErlangMath._round(ErlangMath._exp_dd({ax - 0.6931471805599453, -2.3190468138462996e-17}))
+        ErlangMath._ok(if x < 0.0 do 0.0 - v else v end)
+      else
+        e = ErlangMath._exp_dd({x, 0.0})
+        d = ErlangMath._sub(e, ErlangMath._div({1.0, 0.0}, e))
+        ErlangMath._round({elem(d, 0) * 0.5, elem(d, 1) * 0.5})
+      end
+    end
+  end
+#: cosh/1 needs _ok/1 _exp_dd/1 _div/2 _add/2 _round/1
+  def cosh(x: float): float do
+    ax = if x < 0.0 do 0.0 - x else x end
+    if ax > 709.0 do ErlangMath._ok(ErlangMath._round(ErlangMath._exp_dd({ax - 0.6931471805599453, -2.3190468138462996e-17}))) else
+      e = ErlangMath._exp_dd({ax, 0.0})
+      d = ErlangMath._add(e, ErlangMath._div({1.0, 0.0}, e))
+      ErlangMath._round({elem(d, 0) * 0.5, elem(d, 1) * 0.5})
+    end
+  end
+#: tanh/1 needs _exp_dd/1 _div/2 _sub/2 _add/2 _round/1
+  def tanh(x: float): float do
+    ax = if x < 0.0 do 0.0 - x else x end
+    if ax < 1.0e-150 do x else
+      if ax > 22.0 do (if x < 0.0 do -1.0 else 1.0 end) else
+        e2 = ErlangMath._exp_dd({2.0 * x, 0.0})
+        ErlangMath._round(ErlangMath._div(ErlangMath._sub(e2, {1.0, 0.0}), ErlangMath._add(e2, {1.0, 0.0})))
+      end
+    end
+  end
+#: asinh/1 needs _log_dd/1 _sqrt_dd/1 _tp/2 _add/2 _muld/2 _round/1
+  def asinh(x: float): float do
+    ax = if x < 0.0 do 0.0 - x else x end
+    v = if ax < 1.0e-150 do ax else
+      if ax > 1.0e150 do ErlangMath._round(ErlangMath._add(ErlangMath._log_dd({ax, 0.0}), {0.6931471805599453, 2.3190468138462996e-17})) else
+        ErlangMath._round(ErlangMath._log_dd(ErlangMath._add({ax, 0.0}, ErlangMath._sqrt_dd(ErlangMath._add(ErlangMath._tp(ax, ax), {1.0, 0.0})))))
+      end
+    end
+    if x < 0.0 do 0.0 - v else v end
+  end
+#: acosh/1 needs _log_dd/1 _sqrt_dd/1 _tp/2 _add/2 _sub/2 _round/1
+  def acosh(x: float): float do
+    if x < 1.0 do raise("bad argument in arithmetic expression") else
+      if x > 1.0e150 do ErlangMath._round(ErlangMath._add(ErlangMath._log_dd({x, 0.0}), {0.6931471805599453, 2.3190468138462996e-17})) else
+        ErlangMath._round(ErlangMath._log_dd(ErlangMath._add({x, 0.0}, ErlangMath._sqrt_dd(ErlangMath._sub(ErlangMath._tp(x, x), {1.0, 0.0})))))
+      end
+    end
+  end
+#: atanh/1 needs _log_dd/1 _div/2 _round/1
+  def atanh(x: float): float do
+    if x >= 1.0 or x <= -1.0 do raise("bad argument in arithmetic expression") else
+      if x < 1.0e-150 and x > -1.0e-150 do x else
+        l = ErlangMath._log_dd(ErlangMath._div({1.0 + x, (1.0 - (1.0 + x)) + x}, {1.0 - x, (1.0 - (1.0 - x)) - x}))
+        ErlangMath._round({elem(l, 0) * 0.5, elem(l, 1) * 0.5})
+      end
+    end
+  end
+
+# erf by its series, and erfc beyond 3 by its continued fraction.
+#: _erf_series/5 needs _mul/2 _divd/2 _add/2 _erf_series/5
+  def _erf_series(term: tuple[float, float], x2: tuple[float, float], sum: tuple[float, float], n: integer, left: integer): tuple[float, float] do
+    if left == 0 do sum else
+      t = ErlangMath._divd(ErlangMath._mul(term, x2), 0.0 - Float.from_integer(n))
+      ErlangMath._erf_series(t, x2, ErlangMath._add(sum, ErlangMath._divd(t, Float.from_integer(2 * n + 1))), n + 1, left - 1)
+    end
+  end
+#: _erf_dd/1 needs _erf_series/5 _tp/2 _mul/2
+  def _erf_dd(x: float): tuple[float, float] do
+    s = ErlangMath._erf_series({x, 0.0}, ErlangMath._tp(x, x), {x, 0.0}, 1, 60 + trunc(x * x * 4.0))
+    ErlangMath._mul(s, {1.1283791670955126, 1.533545961316588e-17})
+  end
+#: _cf/3 needs _add/2 _div/2 _cf/3
+  def _cf(x: float, k: integer, f: tuple[float, float]): tuple[float, float] do
+    if k == 0 do f else ErlangMath._cf(x, k - 1, ErlangMath._add({x, 0.0}, ErlangMath._div({Float.from_integer(k) * 0.5, 0.0}, f))) end
+  end
+#: _erfc_dd/1 needs _cf/3 _exp_dd/1 _tp/2 _div/2 _mul/2
+  def _erfc_dd(x: float): tuple[float, float] do
+    q = ErlangMath._tp(x, x)
+    e = ErlangMath._exp_dd({0.0 - elem(q, 0), 0.0 - elem(q, 1)})
+    k = if x < 4.0 do 400 else if x < 8.0 do 200 else 80 end end
+    ErlangMath._mul(ErlangMath._div(e, ErlangMath._cf(x, k, {x, 0.0})), {0.5641895835477563, 7.66772980658294e-18})
+  end
+#: erf/1 needs _erf_dd/1 _erfc_dd/1 _sub/2 _round/1 _muld/2
+  def erf(x: float): float do
+    ax = if x < 0.0 do 0.0 - x else x end
+    v = if ax < 1.0e-150 do ErlangMath._round(ErlangMath._muld({1.1283791670955126, 1.533545961316588e-17}, ax)) else
+      if ax > 6.0 do 1.0 else
+        if ax < 3.0 do ErlangMath._round(ErlangMath._erf_dd(ax)) else ErlangMath._round(ErlangMath._sub({1.0, 0.0}, ErlangMath._erfc_dd(ax))) end
+      end
+    end
+    if x < 0.0 do 0.0 - v else v end
+  end
+#: erfc/1 needs _erf_dd/1 _erfc_dd/1 _sub/2 _add/2 _round/1
+  def erfc(x: float): float do
+    if x > 27.3 do 0.0 else
+      if x < -6.0 do 2.0 else
+        if x < 3.0 and x > -3.0 do ErlangMath._round(ErlangMath._sub({1.0, 0.0}, ErlangMath._erf_dd(x))) else
+          if x > 0.0 do ErlangMath._round(ErlangMath._erfc_dd(x)) else ErlangMath._round(ErlangMath._sub({2.0, 0.0}, ErlangMath._erfc_dd(0.0 - x))) end
+        end
+      end
+    end
+  end
+
+# Erlang takes an integer where a float is.
+#: sqrt/1 form 2 needs sqrt/1
+  def sqrt(x: integer): float do
+    ErlangMath.sqrt(Float.from_integer(x))
+  end
+#: floor/1 form 2 needs floor/1
+  def floor(x: integer): float do
+    ErlangMath.floor(Float.from_integer(x))
+  end
+#: ceil/1 form 2 needs ceil/1
+  def ceil(x: integer): float do
+    ErlangMath.ceil(Float.from_integer(x))
+  end
+#: exp/1 form 2 needs exp/1
+  def exp(x: integer): float do
+    ErlangMath.exp(Float.from_integer(x))
+  end
+#: log/1 form 2 needs log/1
+  def log(x: integer): float do
+    ErlangMath.log(Float.from_integer(x))
+  end
+#: log2/1 form 2 needs log2/1
+  def log2(x: integer): float do
+    ErlangMath.log2(Float.from_integer(x))
+  end
+#: log10/1 form 2 needs log10/1
+  def log10(x: integer): float do
+    ErlangMath.log10(Float.from_integer(x))
+  end
+#: sin/1 form 2 needs sin/1
+  def sin(x: integer): float do
+    ErlangMath.sin(Float.from_integer(x))
+  end
+#: cos/1 form 2 needs cos/1
+  def cos(x: integer): float do
+    ErlangMath.cos(Float.from_integer(x))
+  end
+#: tan/1 form 2 needs tan/1
+  def tan(x: integer): float do
+    ErlangMath.tan(Float.from_integer(x))
+  end
+#: atan/1 form 2 needs atan/1
+  def atan(x: integer): float do
+    ErlangMath.atan(Float.from_integer(x))
+  end
+#: asin/1 form 2 needs asin/1
+  def asin(x: integer): float do
+    ErlangMath.asin(Float.from_integer(x))
+  end
+#: acos/1 form 2 needs acos/1
+  def acos(x: integer): float do
+    ErlangMath.acos(Float.from_integer(x))
+  end
+#: sinh/1 form 2 needs sinh/1
+  def sinh(x: integer): float do
+    ErlangMath.sinh(Float.from_integer(x))
+  end
+#: cosh/1 form 2 needs cosh/1
+  def cosh(x: integer): float do
+    ErlangMath.cosh(Float.from_integer(x))
+  end
+#: tanh/1 form 2 needs tanh/1
+  def tanh(x: integer): float do
+    ErlangMath.tanh(Float.from_integer(x))
+  end
+#: asinh/1 form 2 needs asinh/1
+  def asinh(x: integer): float do
+    ErlangMath.asinh(Float.from_integer(x))
+  end
+#: acosh/1 form 2 needs acosh/1
+  def acosh(x: integer): float do
+    ErlangMath.acosh(Float.from_integer(x))
+  end
+#: atanh/1 form 2 needs atanh/1
+  def atanh(x: integer): float do
+    ErlangMath.atanh(Float.from_integer(x))
+  end
+#: erf/1 form 2 needs erf/1
+  def erf(x: integer): float do
+    ErlangMath.erf(Float.from_integer(x))
+  end
+#: erfc/1 form 2 needs erfc/1
+  def erfc(x: integer): float do
+    ErlangMath.erfc(Float.from_integer(x))
+  end
+#: pow/2 form 2 needs pow/2
+  def pow(x: integer, y: integer): float do
+    ErlangMath.pow(Float.from_integer(x), Float.from_integer(y))
+  end
+#: pow/2 form 3 needs pow/2
+  def pow(x: integer, y: float): float do
+    ErlangMath.pow(Float.from_integer(x), y)
+  end
+#: pow/2 form 4 needs pow/2
+  def pow(x: float, y: integer): float do
+    ErlangMath.pow(x, Float.from_integer(y))
+  end
+#: atan2/2 form 2 needs atan2/2
+  def atan2(x: integer, y: integer): float do
+    ErlangMath.atan2(Float.from_integer(x), Float.from_integer(y))
+  end
+#: atan2/2 form 3 needs atan2/2
+  def atan2(x: integer, y: float): float do
+    ErlangMath.atan2(Float.from_integer(x), y)
+  end
+#: atan2/2 form 4 needs atan2/2
+  def atan2(x: float, y: integer): float do
+    ErlangMath.atan2(x, Float.from_integer(y))
+  end
+#: fmod/2 form 2 needs fmod/2
+  def fmod(x: integer, y: integer): float do
+    ErlangMath.fmod(Float.from_integer(x), Float.from_integer(y))
+  end
+#: fmod/2 form 3 needs fmod/2
+  def fmod(x: integer, y: float): float do
+    ErlangMath.fmod(Float.from_integer(x), y)
+  end
+#: fmod/2 form 4 needs fmod/2
+  def fmod(x: float, y: integer): float do
+    ErlangMath.fmod(x, Float.from_integer(y))
+  end

@@ -12,7 +12,7 @@ Every library function with its signatures, a description and examples; `alchem 
 
 **Dates and times**: [Date](#date), [Time](#time), [NaiveDateTime](#naivedatetime), [DateTime](#datetime), [Calendar](#calendar), [Duration](#duration)
 
-**Files and system**: [File](#file), [Path](#path), [IO](#io), [System](#system), [OptionParser](#optionparser), [Logger](#logger), [Port](#port), [DiskStore](#diskstore)
+**Files and system**: [File](#file), [Path](#path), [IO](#io), [System](#system), [OptionParser](#optionparser), [Logger](#logger), [:math](#:math), [Port](#port), [DiskStore](#diskstore)
 
 **Concurrency**: [Process](#process), [Node](#node), [Supervisor](#supervisor), [GenServer](#genserver), [Server](#server), [Task](#task), [Task.Supervisor](#task.supervisor), [Agent](#agent), [Registry](#registry), [DynamicSupervisor](#dynamicsupervisor)
 
@@ -9998,6 +9998,287 @@ Writes an emergency, when the system is unusable, to standard output, as Elixir'
 
 ```elixir
 alx> Logger.emergency("disk almost full")
+```
+
+## :math
+
+Erlang's math functions, called as :math.sqrt(x): each result the float nearest the true value, as Erlang's, or within one unit in the last place of it for the hyperbolic functions and erf; a result that is not a number, or infinite, raises. An integer is taken where a float is.
+
+### :math.pi
+
+```
+:math.pi() -> float
+```
+
+Pi.
+
+```elixir
+alx> :math.pi()
+3.141592653589793
+```
+
+### :math.tau
+
+```
+:math.tau() -> float
+```
+
+Two times pi.
+
+### :math.sqrt
+
+```
+:math.sqrt(x: float) -> float
+:math.sqrt(x: integer) -> float
+```
+
+The square root; a negative number raises.
+
+```elixir
+alx> :math.sqrt(2)
+1.4142135623730951
+```
+
+### :math.pow
+
+```
+:math.pow(x: float, y: float) -> float
+:math.pow(x: integer, y: integer) -> float
+```
+
+x to the power y, worked out to the nearest float; a negative x takes a whole y only.
+
+```elixir
+alx> :math.pow(2, 10)
+1024.0
+```
+
+### :math.exp
+
+```
+:math.exp(x: float) -> float
+:math.exp(x: integer) -> float
+```
+
+e to the power x.
+
+```elixir
+alx> :math.exp(1)
+2.718281828459045
+```
+
+### :math.log
+
+```
+:math.log(x: float) -> float
+:math.log(x: integer) -> float
+```
+
+The natural logarithm; zero or less raises.
+
+```elixir
+alx> :math.log(10)
+2.302585092994046
+```
+
+### :math.log2
+
+```
+:math.log2(x: float) -> float
+:math.log2(x: integer) -> float
+```
+
+The logarithm to base 2.
+
+### :math.log10
+
+```
+:math.log10(x: float) -> float
+:math.log10(x: integer) -> float
+```
+
+The logarithm to base 10.
+
+```elixir
+alx> :math.log10(1000)
+3.0
+```
+
+### :math.sin
+
+```
+:math.sin(x: float) -> float
+:math.sin(x: integer) -> float
+```
+
+The sine of an angle in radians.
+
+```elixir
+alx> :math.sin(0.0)
+0.0
+```
+
+### :math.cos
+
+```
+:math.cos(x: float) -> float
+:math.cos(x: integer) -> float
+```
+
+The cosine of an angle in radians.
+
+### :math.tan
+
+```
+:math.tan(x: float) -> float
+:math.tan(x: integer) -> float
+```
+
+The tangent of an angle in radians.
+
+### :math.asin
+
+```
+:math.asin(x: float) -> float
+:math.asin(x: integer) -> float
+```
+
+The arcsine, in radians; outside -1 to 1 raises.
+
+### :math.acos
+
+```
+:math.acos(x: float) -> float
+:math.acos(x: integer) -> float
+```
+
+The arccosine, in radians; outside -1 to 1 raises.
+
+### :math.atan
+
+```
+:math.atan(x: float) -> float
+:math.atan(x: integer) -> float
+```
+
+The arctangent, in radians.
+
+### :math.atan2
+
+```
+:math.atan2(x: float, y: float) -> float
+:math.atan2(x: integer, y: integer) -> float
+```
+
+The angle of the point (x, y) from the x axis, in radians, given y and x.
+
+```elixir
+alx> :math.atan2(1, 1)
+0.7853981633974483
+```
+
+### :math.sinh
+
+```
+:math.sinh(x: float) -> float
+:math.sinh(x: integer) -> float
+```
+
+The hyperbolic sine.
+
+### :math.cosh
+
+```
+:math.cosh(x: float) -> float
+:math.cosh(x: integer) -> float
+```
+
+The hyperbolic cosine.
+
+### :math.tanh
+
+```
+:math.tanh(x: float) -> float
+:math.tanh(x: integer) -> float
+```
+
+The hyperbolic tangent.
+
+### :math.asinh
+
+```
+:math.asinh(x: float) -> float
+:math.asinh(x: integer) -> float
+```
+
+The inverse hyperbolic sine.
+
+### :math.acosh
+
+```
+:math.acosh(x: float) -> float
+:math.acosh(x: integer) -> float
+```
+
+The inverse hyperbolic cosine; below 1 raises.
+
+### :math.atanh
+
+```
+:math.atanh(x: float) -> float
+:math.atanh(x: integer) -> float
+```
+
+The inverse hyperbolic tangent; outside -1 to 1 raises.
+
+### :math.erf
+
+```
+:math.erf(x: float) -> float
+:math.erf(x: integer) -> float
+```
+
+The error function.
+
+### :math.erfc
+
+```
+:math.erfc(x: float) -> float
+:math.erfc(x: integer) -> float
+```
+
+The complementary error function, 1 - erf(x).
+
+### :math.floor
+
+```
+:math.floor(x: float) -> float
+:math.floor(x: integer) -> float
+```
+
+The largest whole number not above x, as a float.
+
+### :math.ceil
+
+```
+:math.ceil(x: float) -> float
+:math.ceil(x: integer) -> float
+```
+
+The smallest whole number not below x, as a float.
+
+### :math.fmod
+
+```
+:math.fmod(x: float, y: float) -> float
+:math.fmod(x: integer, y: integer) -> float
+```
+
+The remainder of x divided by y, exactly, with the sign of x; a zero y raises.
+
+```elixir
+alx> :math.fmod(5.5, 2)
+1.5
 ```
 
 ## Port
