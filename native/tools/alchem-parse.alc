@@ -1136,7 +1136,7 @@ end
 end
       "atom" ->
         # Erlang's :math.name(...), a call of the library's ErlangMath.
-        if t.text == "math" and ahead(p, 1).kind == "." and ahead(p, 2).kind == "identifier" do erlang_call(p, t, e) else
+        if (t.text == "math" or erlang_alias(t.text, ahead(p, 2).text) != "") and ahead(p, 1).kind == "." and ahead(p, 2).kind == "identifier" do erlang_call(p, t, e) else
           ok({set(e, [{"Kind", s("literal")}, {"Value", set(literal("atom"), [{"Text", s(atom_text(t.text))}])}]), adv(p)})
         end
       "string" -> ok({set(e, [{"Kind", s("literal")}, {"Value", set(literal("string"), [{"Text", s(unquote(t.text))}])}, {"Heredoc", s(heredoc_of(p, t))}]), adv(p)})
@@ -1300,12 +1300,31 @@ end
     end
   end
 
+  # Erlang's functions Elixir programs call that the library has under
+  # Elixir's names: :timer.sleep is Process.sleep (AlchemTagged.erlang_edits
+  # writes the name in its place); :rand.uniform(n) is Enum.random(1..n).
+  def erlang_alias(module: string, f: string): string do
+    pairs = [{"timer.sleep", "Process.sleep"}, {"erlang.system_time", "System.system_time"}, {"os.system_time", "System.system_time"},
+      {"erlang.monotonic_time", "System.monotonic_time"}, {"lists.reverse", "Enum.reverse"}, {"lists.sum", "Enum.sum"}, {"lists.max", "Enum.max"},
+      {"lists.min", "Enum.min"}, {"lists.sort", "Enum.sort"}, {"lists.flatten", "List.flatten"},
+      {"erlang.integer_to_binary", "Integer.to_string"}, {"erlang.binary_to_integer", "String.to_integer"}, {"erlang.atom_to_binary", "Atom.to_string"},
+      {"erlang.length", "length"}, {"erlang.abs", "abs"}, {"rand.uniform", "Enum.random"}]
+    case Enum.find(pairs, fn {k, _} -> k == module <> "." <> f end) do
+      some({_, v}) -> v
+      none -> ""
+    end
+  end
   def erlang_call(p: P, t: AlchemLexer.Token, e: AlchemJson.J): result[tuple[AlchemJson.J, P], string] do
     f = ahead(p, 2)
     p1 = adv_n(p, 3)
-    named = set(e, [{"Kind", s("call")}, {"Name", s(":" <> t.text <> "." <> f.text)}])
+    alias = erlang_alias(t.text, f.text)
+    named = set(e, [{"Kind", s("call")}, {"Name", s(if alias == "" do ":" <> t.text <> "." <> f.text else alias end)}])
     if peek(p1).kind == "(" and not new_line?(p1) do
-      with ok({args, p2}) <- call_arguments(adv(p1)) do ok({set(named, [{"Args", made(args)}]), p2}) else
+      with ok({given, p2}) <- call_arguments(adv(p1)) do
+        # (:rand.uniform(n) draws from 1..n.)
+        args = if alias == "Enum.random" and length(given) == 1 do [expr_of("range", t.line, t.column, [{"Left", expr_of("literal", t.line, t.column, [{"Value", set(literal("integer"), [{"Integer", n(1)}])}])}, {"Right", hd(given)}])] else given end
+        ok({set(named, [{"Args", made(args)}]), p2})
+      else
         error(why) -> error(why)
       end
     else ok({named, p1}) end
