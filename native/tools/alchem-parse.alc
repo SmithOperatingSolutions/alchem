@@ -376,6 +376,15 @@ defmodule AlchemParse do
     name in ["list", "tuple", "map", "fn", "pid", "supervisor", "server", "option", "result", "stream", "set", "task", "agent", "step", "registry", "generator"]
   end
 
+  # Elixir's exceptions of a message that a program raises and rescues
+  # without declaring them, each with the message raise Module gives it:
+  # the checker declares each as a module of its name would
+  # (AlchemTyping.with_errors), and the rewriter writes those the program
+  # names (AlchemTagged.errors_module). A module of the program of such a
+  # name stands instead.
+  def elixir_errors(): list[tuple[string, string]] do
+    [{"RuntimeError", "runtime error"}, {"ArgumentError", "argument error"}, {"ArithmeticError", "bad argument in arithmetic expression"}, {"KeyError", "key nil not found"}]
+  end
   def upper_first?(text: string): boolean do
     first = String.slice(text, 0, 1)
     first != "" and first == String.upcase(first) and first != String.downcase(first)
@@ -635,9 +644,13 @@ end
         ok({_, p1}) -> peek(p1).kind == "->"
       end
     else
-      case pattern_of(p) do
-        error(_) -> false
-        ok({_, p1}) -> peek(p1).kind == "->" or peek(p1).text == "when"
+      # A rescue's e in Module -> starts an arm too.
+      rescued = peek(p).kind == "identifier" and ahead(p, 1).text == "in" and ahead(p, 2).kind == "identifier" and (ahead(p, 3).kind == "->" or ahead(p, 3).text == "when")
+      if rescued do true else
+        case pattern_of(p) do
+          error(_) -> false
+          ok({_, p1}) -> peek(p1).kind == "->" or peek(p1).text == "when"
+        end
       end
     end
   end
@@ -1903,13 +1916,27 @@ end
   def one_arm(p: P): result[tuple[AlchemJson.J, P], string] do
     {above, p0} = notes(p, peek(p))
     column = peek(p0).column
-    with ok({pat, p1}) <- pattern_of(p0),
+    with ok({pat, p1}) <- bound_pattern(p0),
          ok({guard, p2}) <- guard_of(p1),
          ok({_, p3}) <- expect(p2, "->", ""),
          ok({body, p4}) <- block(%P{p3 | arm_column: column}, true) do
       ok({set(arm(), [{"Pattern", pat}, {"Guard", guard}, {"Body", made(body)}, {"Comments", made_strs(above)}]), p4})
     else
       error(why) -> error(why)
+    end
+  end
+  # pattern = name, or name = pattern, in an arm or a parameter: the value
+  # matched by the pattern and bound to the name too, as Elixir's.
+  def bound_pattern(p: P): result[tuple[AlchemJson.J, P], string] do
+    case pattern_of(p) do
+      error(why) -> error(why)
+      ok({left, p1}) ->
+        if peek(p1).kind != "=" do ok({left, p1}) else
+          case pattern_of(adv(p1)) do
+            error(why) -> error(why)
+            ok({right, p2}) -> ok({set(left, [{"Kind", s("as")}, {"Children", made([left, right])}, {"Name", s("")}]), p2})
+          end
+        end
     end
   end
   def guard_of(p: P): result[tuple[AlchemJson.J, P], string] do
@@ -1962,12 +1989,18 @@ end
             end
         end
       else
+        # rescue Module -> (Elixir's): e in Module that binds no name, its
+        # Index 1 (a pattern's object holds the fields pattern gives it).
+        if rescuing and t.kind == "identifier" and upper_first?(t.text) and (next.kind == "->" or next.text == "when") do
+          ok({set(pattern(t.line, t.column), [{"Kind", s("in")}, {"Name", s("_")}, {"Type", s(t.text)}, {"Index", n(1)}]), adv(p0)})
+        else
         if t.kind == "identifier" and next.kind == ":" and binding_name?(t.text) do
           case type_name(adv_n(p0, 2)) do
             error(why) -> error(why)
             ok({type, p1}) -> ok({set(pattern(t.line, t.column), [{"Kind", s("typed")}, {"Name", s(t.text)}, {"Type", s(type)}]), p1})
           end
         else pattern_of(p0) end
+        end
       end
       with ok({pat, p1}) <- handled,
            ok({guard, p2}) <- guard_of(p1),
@@ -2239,7 +2272,7 @@ end
     end
   end
   def function_params(p: P, is_extern: boolean, done: list[AlchemJson.J]): result[tuple[list[AlchemJson.J], P], string] do
-    with ok({pat, p1}) <- pattern_of(p) do
+    with ok({pat, p1}) <- bound_pattern(p) do
       base = pattern_parameter(pat)
       typed = if peek(p1).kind == ":" do
         case type_name(adv(p1)) do
