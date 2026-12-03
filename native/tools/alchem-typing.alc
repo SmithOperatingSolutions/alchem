@@ -1132,6 +1132,10 @@ defmodule AlchemTyping do
                 end
             end
         end
+      # %{name: n} of a record (record_mapping): its struct's pattern (-44).
+      "map" when String.starts_with?(typ, "AlchemRecords.") and its(j, "Labels") != [] ->
+        note(c, Note.tagged(current_source(c), num(j, "Line"), num(j, "Column"), String.slice(typ, 14, String.length(typ) - 14), -44))
+        pattern(c, AlchemJson.put_all(j, [{"Kind", AlchemJson.str("struct")}, {"Name", AlchemJson.str(typ)}]), typ, scope, outer)
       "map" ->
         if its(j, "Labels") != [] do note(c, Note.tagged(current_source(c), num(j, "Line"), num(j, "Column"), "", -7)) end
         case map_parts(typ) do
@@ -1867,8 +1871,14 @@ defmodule AlchemTyping do
     # A key written key: value is the atom :key (-7 at the map, for the
     # compiler :key =>).
     if not AlchemJson.null?(g(e, "Left")) do updating(c, e, scope, want, f) else
-      if Enum.any?(its(e, "Keys"), fn k -> tx(k, "Op") == "keyword" end) do note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), "", -7)) end
-      plain_mapping(c, e, scope, want, f)
+      made = plain_mapping(c, e, scope, want, f)
+      # (Not a record's: its keys stay key: value.)
+      recorded = case made do
+        ok({t, _}) -> String.starts_with?(t, "AlchemRecords.")
+        error(_) -> false
+      end
+      if not recorded and Enum.any?(its(e, "Keys"), fn k -> tx(k, "Op") == "keyword" end) do note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), "", -7)) end
+      made
     end
   end
   # %{map | key => value}: the map with the values of keys it has replaced,
@@ -1904,7 +1914,66 @@ defmodule AlchemTyping do
         end
     end
   end
+  # Elixir's map of atom keys whose values are of more than one type,
+  # %{name: "Ann", age: 31}: a record, a struct of the generated module
+  # AlchemRecords named by its keys (AlchemRecords.Map__age__name), which
+  # inspect writes as the map. A walk that learns names learns its fields'
+  # types (record:age,name); the compiler is given the struct (-44 here,
+  # -45 its declaration). none where the map is no record.
+  def record_mapping(c: Ctx, e: AlchemJson.J, scope: map[string, string], want: string, f: Flow): option[result[tuple[string, Flow], tuple[string, string]]] do
+    keys = its(e, "Keys")
+    named = Enum.map(keys, fn k -> if tx(k, "Op") == "keyword" or (tx(k, "Kind") == "literal" and tx(g(k, "Value"), "Kind") == "atom") do tx(g(k, "Value"), "Text") else "" end end)
+    if length(keys) < 2 or "" in named or (want != "" and not String.starts_with?(want, "AlchemRecords.")) do none else
+      typed_values = Enum.map(its(e, "Args"), fn v ->
+        case ex(c, v, scope, "", false, f) do
+          ok({t, _}) -> t
+          error(_) -> ""
+        end
+      end)
+      if "" in typed_values or length(Enum.uniq(typed_values)) < 2 do none else
+        pairs = Enum.sort_by(Enum.zip(named, typed_values), fn {k, _} -> k end)
+        record = record_name(Enum.map(pairs, fn {k, _} -> k end))
+        note(c, Note.named("record:" <> Enum.join(Enum.map(pairs, fn {k, _} -> k end), ","), Enum.map(pairs, fn {_, t} -> t end)))
+        # Elixir writes the keys in the order of its own: as the map wrote them.
+        note(c, Note.named("record-order:" <> Enum.join(Enum.map(pairs, fn {k, _} -> k end), ","), named))
+        if not Map.has_key?(c.types, record) do (if c.gathering do some(typed("map[atom,integer]", f)) else none end) else
+          note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), String.slice(record, 14, String.length(record) - 14), -44))
+          some(struct_literal(c, AlchemJson.put_all(e, [{"Kind", AlchemJson.str("struct")}, {"Name", AlchemJson.str(record)}, {"Labels", AlchemJson.J.list(Enum.map(named, fn k -> AlchemJson.str(k) end))}]), scope, want, f))
+        end
+      end
+    end
+  end
+  def record_name(keys: list[string]): string do "AlchemRecords.Map__" <> Enum.join(keys, "__") end
+  # The records the program's maps make (record_mapping), as structs.
+  def with_records(types: map[string, Decl], names: map[string, list[string]]): map[string, Decl] do
+    Enum.reduce(Enum.filter(Enum.sort(Map.keys(names)), fn k -> String.starts_with?(k, "record:") end), types, fn k, sofar ->
+      keys = String.split(String.slice(k, 7, String.length(k) - 7), ",")
+      held = Map.get(names, k, [])
+      order = Map.get(names, "record-order:" <> String.slice(k, 7, String.length(k) - 7), keys)
+      typed_keys = Enum.zip(keys, held)
+      fields = Enum.map(order, fn name -> %Field{name: name, type: case Enum.find(typed_keys, fn {n, _} -> n == name end) do
+        some({_, typ}) -> typ
+        none -> ""
+      end, line: 0, column: 0, default: AlchemJson.J.null} end)
+      name = record_name(keys)
+      Map.put(sofar, name, %Decl{kind: "struct", name: name, local: String.slice(name, 14, String.length(name) - 14), params: [], fields: fields, variants: [], exception: false, tagged: false, attribute: ""})
+    end)
+  end
+  # The records the compiler is to be given: each its name and fields (-45).
+  def records_noted(c: Ctx): boolean do
+    records = Enum.filter(Map.values(c.types), fn d -> String.starts_with?(d.name, "AlchemRecords.") end)
+    if records == [] do false else
+      written = Enum.map(Enum.sort_by(records, fn d -> d.name end), fn d -> Enum.join([d.local | Enum.map(d.fields, fn fd -> fd.name <> ":" <> fd.type end)], "\u{1F}") end)
+      note(c, Note.tagged("", 0, 0, Enum.join(written, "\u{1D}"), -45))
+    end
+  end
   def plain_mapping(c: Ctx, e: AlchemJson.J, scope: map[string, string], want: string, f: Flow): result[tuple[string, Flow], tuple[string, string]] do
+    case record_mapping(c, e, scope, want, f) do
+      some(made) -> made
+      none -> plain_map_literal(c, e, scope, want, f)
+    end
+  end
+  def plain_map_literal(c: Ctx, e: AlchemJson.J, scope: map[string, string], want: string, f: Flow): result[tuple[string, Flow], tuple[string, string]] do
     {key0, value0} = case map_parts(want) do
       some(kv) -> kv
       none -> {"", ""}
@@ -3375,6 +3444,55 @@ defmodule AlchemTyping do
       ok(none) -> declared_call(c, e, scope, want, st, f)
     end
   end
+  # Map.get, Map.put, Map.has_key? and Map.keys of a record (record_mapping)
+  # with its key written: the field, the record with it replaced, whether
+  # it is one, its keys (-46, for the compiler as the struct's).
+  def record_call(c: Ctx, e: AlchemJson.J, scope: map[string, string], f: Flow): option[result[tuple[string, Flow], tuple[string, string]]] do
+    n = tx(e, "Name")
+    args = its(e, "Args")
+    first = Enum.at(args, 0, nojson())
+    key_j = Enum.at(args, 1, nojson())
+    key = if tx(key_j, "Kind") == "literal" and tx(g(key_j, "Value"), "Kind") == "atom" do tx(g(key_j, "Value"), "Text") else "" end
+    if not (n in ["Map.get", "Map.put", "Map.has_key?", "Map.keys", "Map.fetch!"]) or args == [] do none else
+      case ex(c, first, scope, "", false, f) do
+        ok({t, next}) ->
+          case (if String.starts_with?(t, "AlchemRecords.") do struct_named(c, t) else none end) do
+            none -> none
+            some(d) ->
+              here = fn(made: string): boolean do note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), made, -46)) end
+              field = Enum.find(d.fields, fn fd -> fd.name == key end)
+              if n == "Map.keys" and length(args) == 1 do
+                here.("keys:" <> Enum.join(Enum.map(d.fields, fn fd -> fd.name end), ","))
+                some(typed("list[atom]", next))
+              else
+                if n == "Map.has_key?" and length(args) == 2 and key != "" do
+                  here.("has:" <> (if Enum.any?(d.fields, fn fd -> fd.name == key end) do "true" else "false" end))
+                  some(typed("boolean", next))
+                else
+                  case field do
+                    none -> none
+                    some(fd) ->
+                      if (n == "Map.get" or n == "Map.fetch!") and length(args) == 2 do
+                        here.("get:" <> key)
+                        some(typed(fd.type, next))
+                      else
+                        if n == "Map.put" and length(args) == 3 do
+                          case ex(c, Enum.at(args, 2, nojson()), scope, fd.type, false, next) do
+                            error(s) -> some(error(s))
+                            ok({_, after}) ->
+                              here.("put:" <> key <> ":" <> String.slice(t, 14, String.length(t) - 14))
+                              some(typed(t, after))
+                          end
+                        else none end
+                      end
+                  end
+                end
+              end
+          end
+        error(_) -> none
+      end
+    end
+  end
   # Elixir's Integer.parse and Float.parse where their result is matched as
   # Elixir's, {n, rest} or :error (parsed_want): of that union, the compiler
   # given the library's function of it (-4).
@@ -3418,6 +3536,12 @@ defmodule AlchemTyping do
     end
   end
   def declared_call(c: Ctx, e: AlchemJson.J, scope: map[string, string], want: string, st: boolean, f: Flow): result[tuple[string, Flow], tuple[string, string]] do
+    case record_call(c, e, scope, f) do
+      some(made) -> made
+      none -> declared_plain_call(c, e, scope, want, st, f)
+    end
+  end
+  def declared_plain_call(c: Ctx, e: AlchemJson.J, scope: map[string, string], want: string, st: boolean, f: Flow): result[tuple[string, Flow], tuple[string, string]] do
     n = tx(e, "Name")
     if (n == "Integer.parse" and want == "Binary.integer_parsed") or (n == "Float.parse" and want == "Binary.float_parsed") do parsed_call(c, e, scope, want, f) else
     tuple = (n == "elem" or n == "put_elem") and not Map.has_key?(c.functions, n) and Map.get(scope, n, "") == ""
@@ -6003,11 +6127,12 @@ defmodule AlchemTyping do
             error(stop) -> stop
             ok({declared_types, declared_variants}) ->
               {messaged, variants} = with_messages(declared_types, declared_variants, names)
-              types = with_errors(struct_fields(messaged, names))
+              types = with_records(with_errors(struct_fields(messaged, names)), names)
               nothing: list[Note] = []
               notes = held(Agent.start(fn -> nothing end))
               c = %Ctx{t: t, functions: Map.new(Enum.map(functions, fn fun -> {tx(fun, "Name"), fun} end)), types: types, variants: variants, vars: none_strings(), current: "", declared: declared, implementations: implementations, notes: notes, names: names, gathering: gathering}
               messages_noted(c)
+              records_noted(c)
               given: result[list[AlchemJson.J], tuple[string, string]] = case declarations(c, program) do
                 error(stop) -> error(stop)
                 ok(_) -> if Enum.any?(functions, fn fun -> tx(fun, "Test") != "" end) do contexts(c, program, functions) else ok(functions) end
