@@ -78,6 +78,57 @@
     r: pid[tuple[]] = %pid{at: p}
     r
   end
+# Process.monitor(pid), as Elixir's: a reference, and a {:DOWN, ref,
+# :process, pid, reason} message to the caller once the process has ended,
+# down making it of the program's messages. A process of its own waits for
+# the end; the reason is the end's name as an atom (:noproc for a process
+# already over).
+#: _monitor/2 needs _self/0 _send/2 _spawn/1 _dropped/1 System.unique_integer/1 Process.alive/1 Process.await/2
+  def _monitor(p: pid[tuple[]], down: fn[integer, pid[tuple[]], atom, m]): integer do
+    me = Kernel._self()
+    ref = System.unique_integer([:positive])
+    gone = not Process.alive(p)
+    Kernel._spawn(fn ->
+      {_, why} = Process.await(p, -1)
+      if not Kernel._dropped(ref) do Kernel._send(me, down(ref, p, if gone do :noproc else String.to_atom(why) end)) end
+    end)
+    ref
+  end
+# Process.demonitor(ref), as Elixir's: the monitor's message does not come.
+# The references let go are kept in the state block's word 136.
+#: _demonitor/1 needs Sys.state/0 _refs/1
+  def _demonitor(ref: integer): boolean do
+    s = Sys.state()
+    Sys.poke(s + 136, Process.__word([ref | Kernel._refs(Sys.peek(s + 136))]))
+    true
+  end
+#: _dropped/1 needs Sys.state/0 _refs/1
+  def _dropped(ref: integer): boolean do
+    ref in Kernel._refs(Sys.peek(Sys.state() + 136))
+  end
+#: _refs/1
+  def _refs(w: integer): list[integer] do
+    if w == 0 do [] else Process.__any(w) end
+  end
+# spawn_link where the caller traps exits, as Elixir's: once the process
+# has ended, a {:EXIT, pid, reason} message to the caller while it traps
+# exits, exited making it of the program's messages. (An end it does not
+# trap stops the caller, as links do.)
+#: _spawn_trapped/2 needs _spawned/2 _self/0 _send/2 _spawn/1 _traps/1 Process.await/2
+  def _spawn_trapped(f: fn[a], exited: fn[pid[tuple[]], atom, m]): pid[tuple[]] do
+    me = Kernel._self()
+    p = Kernel._spawned(f, true)
+    Kernel._spawn(fn ->
+      {_, why} = Process.await(p, -1)
+      if Kernel._traps(me) do Kernel._send(me, exited(p, String.to_atom(why))) end
+    end)
+    p
+  end
+# Whether a process traps exits and is not over.
+#: _traps/1
+  def _traps(p: pid[tuple[]]): boolean do
+    Sys.peek(p.at + 312) == 1 and Sys.peek(p.at + 376) == 0
+  end
 #: _spawn/1 needs _spawned/2
   def _spawn(f: fn[a]): pid[tuple[]] do
     Kernel._spawned(f, false)
