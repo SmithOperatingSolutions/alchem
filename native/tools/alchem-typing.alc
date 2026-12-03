@@ -1035,6 +1035,7 @@ defmodule AlchemTyping do
     {head, _} = split(typ)
     kind = if p.kind == "name" and p.name == "none" and head == "option" do "variant" else p.kind end
     case kind do
+      "bits" -> bits_pattern(c, j, p, typ, scope, outer)
       "struct" ->
         case Map.get(c.types, p.name) do
           none -> error(at(j, "unknown type " <> AlchemLexer.go_quote(p.name)))
@@ -1184,6 +1185,77 @@ defmodule AlchemTyping do
         end
       _ -> error(skip("pattern " <> kind))
     end
+    end
+  end
+
+  # Where a pattern takes a string apart with <<...>>, what the compiler is
+  # to be given in its place (AlchemTagged.bits_edits): the type it
+  # matches and each name it binds with its type, at the pattern (-17 an
+  # arm of a case, -18 a function's clauses, -19 a binding).
+  def bits_within(j: AlchemJson.J): list[AlchemJson.J] do
+    if tx(j, "Kind") == "bits" do [j] else
+      Enum.flat_map(its(j, "Children"), fn k -> bits_within(k) end) ++ (if AlchemJson.null?(g(j, "Tail")) do [] else bits_within(g(j, "Tail")) end)
+    end
+  end
+  def has_bits?(j: AlchemJson.J): boolean do
+    tx(j, "Kind") == "bits" or Enum.any?(its(j, "Children"), fn k -> has_bits?(k) end) or (not AlchemJson.null?(g(j, "Tail")) and has_bits?(g(j, "Tail")))
+  end
+  def note_bits(c: Ctx, j: AlchemJson.J, typ: string, scope: map[string, string], bound: map[string, string], kind: integer): boolean do
+    if not has_bits?(j) do false else
+      Enum.each(bits_within(j), fn b -> note(c, Note.tagged(current_source(c), num(b, "Line"), num(b, "Column"), "", -21)) end)
+      names = Enum.filter(Enum.sort(Map.keys(bound)), fn k -> Map.get(scope, k, "") != Map.get(bound, k, "") and not String.starts_with?(k, "_") end)
+      written = Enum.join([typ | Enum.map(names, fn k -> k <> "\u{1F}" <> Map.get(bound, k, "") end)], "\u{1E}")
+      note(c, Note.tagged(current_source(c), num(j, "Line"), num(j, "Column"), written, kind))
+    end
+  end
+  # <<segment::type, ...>> and "prefix" <> rest: a string taken apart, each
+  # segment's name bound to an integer, a float or a string as its type
+  # says; it matches some strings, never all.
+  def segment_type(label: string, child: AlchemJson.J): string do
+    items = String.split(label, "-")
+    if Enum.any?(items, fn i -> i == "float" end) do "float" else
+      if Enum.any?(items, fn i -> i in ["binary", "bytes", "bits", "bitstring", "<>"] end) do "string" else
+        if label == "" and tx(child, "Kind") == "literal" and tx(g(child, "Value"), "Kind") == "string" do "string" else "integer" end
+      end
+    end
+  end
+  def bits_pattern(c: Ctx, j: AlchemJson.J, p: Pat, typ: string, scope: map[string, string], outer: map[string, string]): result[tuple[Pat, map[string, string]], tuple[string, string]] do
+    note(c, Note.tagged(current_source(c), num(j, "Line"), num(j, "Column"), "", -20))
+    if typ != "string" do error(at(j, "a binary pattern <<...>> matches a string, not " <> typ)) else
+      children = its(j, "Children")
+      labels = Enum.map(its(j, "Labels"), fn l -> AlchemJson.text_of(l) end)
+      count = length(children)
+      start: result[map[string, string], tuple[string, string]] = ok(scope)
+      done = Enum.reduce(Enum.with_index(children), start, fn {child, k}, sofar ->
+        case sofar do
+          error(stop) -> error(stop)
+          ok(now) ->
+            label = Enum.at(labels, k, "")
+            items = String.split(label, "-")
+            wanted = segment_type(label, child)
+            sized = Enum.any?(items, fn i -> String.starts_with?(i, "size(") or Regex.match?(~r/^[0-9]+$/, i) end)
+            unsized_rest = wanted == "string" and not sized and not (label == "" and tx(child, "Kind") == "literal")
+            if unsized_rest and k != count - 1 do error(at(child, "a binary segment without a size comes last in a pattern")) else
+              named = Enum.filter(items, fn i -> String.starts_with?(i, "size(@") end)
+              bad = Enum.find(named, fn i ->
+                n = String.replace_prefix(String.slice(i, 6, String.length(i) - 7), "^", "")
+                Map.get(now, n, Map.get(outer, n, "")) != "integer"
+              end)
+              case bad do
+                some(i) -> error(at(child, "the size " <> String.replace_prefix(String.slice(i, 6, String.length(i) - 7), "^", "") <> " is an integer bound before the segment"))
+                none ->
+                  case pattern(c, child, wanted, now, outer) do
+                    error(stop) -> error(stop)
+                    ok({_, next}) -> ok(next)
+                  end
+              end
+            end
+        end
+      end)
+      case done do
+        error(stop) -> error(stop)
+        ok(now) -> ok({%Pat{p | kind: "literal", value: "<<>>" <> Integer.to_string(num(j, "Line")) <> ":" <> Integer.to_string(num(j, "Column")), vkind: "string", children: []}, now})
+      end
     end
   end
 
@@ -4713,7 +4785,10 @@ defmodule AlchemTyping do
                 "bind" ->
                   case pattern(c, g(s, "Pattern"), typ, scope, scope) do
                     error(stop) -> error(mark(stop, next))
-                    ok({_, bound}) -> ok({false, bound, next})
+                    ok({_, bound}) ->
+                      # A function's parameter is bound from arg$...: no binding written.
+                      if not String.starts_with?(tx(g(s, "Expr"), "Name"), "arg$") do note_bits(c, g(s, "Pattern"), typ, scope, bound, -19) end
+                      ok({false, bound, next})
                   end
                 "output" -> if typ != "string" do error(at(s, "IO.puts requires a string")) else ok({false, scope, next}) end
                 "assert" -> if typ != "boolean" do error(at(s, "assert requires boolean or comparison")) else ok({false, scope, next}) end
@@ -4798,6 +4873,10 @@ defmodule AlchemTyping do
                   case pattern(c, pj, typ, scope, scope) do
                     error(stop) -> error(mark(stop, flow))
                     ok({p, branch}) ->
+                      # Not the cases a with or a receive is made into.
+                      clauses = String.starts_with?(tx(s, "Name"), "clauses:")
+                      made = (tx(s, "Name") != "" and not clauses) or Enum.any?(its(s, "Arms"), fn a -> String.starts_with?(tx(g(a, "Pattern"), "Name"), "with$") end)
+                      if not made do note_bits(c, pj, typ, scope, branch, if clauses do -18 else -17 end) end
                       guard = g(arm, "Guard")
                       guarded = case (if AlchemJson.null?(guard) do ok({"boolean", flow}) else ex(c, guard, branch, "boolean", false, flow) end) do
                         error(stop) -> error(mark(stop, flow))
@@ -4920,7 +4999,7 @@ defmodule AlchemTyping do
 
   def reserved?(name: string): boolean do
     name in ["IO", "List", "Map", "Process", "Supervisor", "Server", "String", "Integer", "Float", "File", "System", "Time",
-             "Kernel", "Enum", "Stream", "MapSet", "Path", "Base", "Binary", "Bitwise", "Regex", "Task", "Agent", "Function", "JSON", "Date", "DateTime", "NaiveDateTime", "Calendar", "URI", "Version", "Duration", "Logger", "OptionParser", "Atom", "Keyword", "Port", "Node", "Registry", "DynamicSupervisor", "TCP", "HTTP", "Task.Supervisor", "TCP.Event", "UDP", "UDP.Event", "Gen", "IO.ANSI", "Port.Info", "File.Stat", "Version.Requirement", "PortEvent", "Range", "WebSocket", "WebSocket.Event", "Markup.Value", "Markup.Parts", "Crypto", "Markup", "DiskStore", "GenServer"]
+             "Kernel", "Enum", "Stream", "MapSet", "Path", "Base", "Binary", "Bitwise", "Regex", "Task", "Agent", "Function", "JSON", "Date", "DateTime", "NaiveDateTime", "Calendar", "URI", "Version", "Duration", "Logger", "OptionParser", "Atom", "Keyword", "Port", "Node", "Registry", "DynamicSupervisor", "TCP", "HTTP", "Task.Supervisor", "TCP.Event", "UDP", "UDP.Event", "Gen", "IO.ANSI", "Port.Info", "File.Stat", "Version.Requirement", "PortEvent", "Range", "WebSocket", "WebSocket.Event", "Markup.Value", "Markup.Parts", "Binary.Part", "Crypto", "Markup", "DiskStore", "GenServer"]
   end
 
   # The checks of each declaration after all are known.

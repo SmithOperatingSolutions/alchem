@@ -46,7 +46,8 @@ Status: **done** (implemented and covered by a fixture), **partial**, **todo**, 
 | `@type`, `@typep`, `@opaque` | partial | a union of atoms and tuples that start with an atom, `@type request :: :read \| {:add, integer}`, is a sum type: where it is expected, `:read` and `{:add, 5}` build its values, they match as patterns, a `case` must cover them, and `inspect` writes them as Elixir does. A union may list other types too, `@type wait :: non_neg_integer \| :infinity` or `atom \| String.t() \| {:shutdown, reason}`: a value of such a type is one of the union's where it is expected, a `case` picks it out with `n when is_integer(n)` or a literal, and `inspect` writes it alone (in the native compiler). Any other single type makes the name stand for it. Annotations may write `integer()`, `String.t()`, `list(t)` and a declared `request()` | parameters (`@type pair(t)`), `@spec`; a tagged value becomes the union only where the type is expected, so an unannotated `x = {:add, 5}` stays a tuple |
 | keyword lists | done | `[name: value]` is a `list[tuple[atom, T]]`; values share one type; a call may end with them unbracketed, `f(x, name: value)` |
 | heredocs | done | escapes and interpolation as in a string, `~S"""` for literal text, and sigil heredocs | |
-| charlists, bitstring syntax | n/a | `~c` gives code points |
+| binaries, `<<...>>` | partial | in the native compiler, as values and as patterns: segments of integers of any size in bits (`x::16`, `x::4`, `size(n)`, `unit(8)`), `signed` and `little`, `float` of 32 or 64 bits, `binary`, `bytes` and `bits` with or without a size, `utf8`, `utf16` and `utf32`, literal integers and strings, and sizes taken from a segment before or a name bound outside (`size(^n)`); `"GET " <> rest` as a pattern. Patterns are taken in `case` arms, a function's clauses and bindings | not yet in `fn` heads, `with` clauses, `receive` arms or `for <<c <- text>>` generators; a value is a whole number of bytes, so a bitstring of another length is refused |
+| charlists | n/a | `~c` gives code points |
 | protocols | done | `defprotocol` and `defimpl`, resolved when the program is compiled from the type of the first argument; no dispatch on a type variable, no `@derive`, no `Any` fallback |
 | macros, `use` | partial | template macros: `defmacro` with `quote` and `unquote`, `do` blocks, hygiene, and `use` adding functions through `__using__`. A macro substitutes its arguments; it cannot inspect them, compute while compiling, or define types |
 | behaviours | n/a | a protocol covers the common use |
@@ -123,7 +124,6 @@ Where the pinned Go compiler and Elixir disagreed, Alchem now follows Elixir (#2
 
 What is still different, to be done:
 
-- A binary is built but not matched: `<<a, rest::binary>> = text` and binary patterns in `case` arms and parameters are not taken yet, and a segment is an integer or a string, without sizes or other types (`::16`, `::utf8`).
 - A `Duration` holds its microseconds as an integer, without the precision Elixir keeps beside them.
 
 What the library says of a value it refuses (`invalid date: "..."`, `malformed URI "..."` and the like) is Alchem's own message and keeps Go's quoting of the value.
