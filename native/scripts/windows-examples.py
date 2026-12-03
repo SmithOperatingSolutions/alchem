@@ -30,6 +30,7 @@ with the pinned compiler as its windows/amd64 program and with the Windows
 compiler, runs both in the same directory, and compares their status and
 output. pinned (on Linux) builds the pinned compiler as a Windows program."""
 import os
+import re
 from pathlib import Path
 import shutil
 import subprocess
@@ -576,8 +577,11 @@ def prepare(out, compiler):
     with ThreadPoolExecutor(os.cpu_count() or 4) as pool:
         results = list(pool.map(lambda c: examples.native(c[1], str(compiler)), cases))
     alike, otherwise, bundles = gate_cases()
+    # An example whose output holds the time of day (Logger's console, as
+    # Elixir's, on standard output) prints otherwise on every run.
+    clock = re.compile(r'\b\d\d:\d\d:\d\d\.\d{3}\b')
     programs = [{'name': name, 'source': source, 'out': result[2].encode()}
-                for (name, source), result in zip(cases, results) if result[0] == 'ran' and result[1] == 0]
+                for (name, source), result in zip(cases, results) if result[0] == 'ran' and result[1] == 0 and not clock.search(result[2])]
     assert len(programs) >= EXAMPLES_AT_LEAST, f'only {len(programs)} upstream examples build and run to exit 0 on Linux'
     programs += alike
     programs += [{'name': name, 'source': source, 'out': printed.encode()} for name, source, printed in WINDOWS_ONLY]

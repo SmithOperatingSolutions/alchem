@@ -126,7 +126,7 @@ defmodule AlchemTagged do
   def rewritten(given: list[tuple[string, string]], made_all: list[tuple[string, integer, integer, string, integer]]): list[tuple[string, string]] do
     files = Enum.map(given, fn {path, text} -> {path, if String.contains?(text, "def") do bracketed(text) else text end} end)
     made = errors_kept(Enum.map(files, fn {_, text} -> text end), made_all)
-    declaring = Enum.any?(files, fn {_, text} -> String.contains?(text, "@type") or String.contains?(text, "@opaque") or served?(text) or String.contains?(text, "defstruct") or String.contains?(text, "defexception") or errors_named(text) != [] or String.contains?(text, ", do:") end)
+    declaring = Enum.any?(files, fn {_, text} -> String.contains?(text, "@type") or String.contains?(text, "@opaque") or served?(text) or String.contains?(text, "defstruct") or String.contains?(text, "defexception") or errors_named(text) != [] or String.contains?(text, ":math.") or String.contains?(text, ", do:") end)
     spelled = Enum.filter(files, fn {_, text} -> elixir_spelled?(text) end) != []
     bare = Enum.any?(made, fn {_, _, _, _, fields} -> fields == -26 end)
     bitty = Enum.any?(files, fn {_, text} -> String.contains?(text, "<<") end)
@@ -377,6 +377,26 @@ defmodule AlchemTagged do
         none -> []
       end
     end)
+  end
+  # Erlang's :math.name(...) (AlchemParse.erlang_call): ErlangMath.name(...),
+  # with () where the call has none.
+  def erlang_edits(text: string, starts: map[integer, integer], tree: AlchemJson.J): list[Edit] do
+    Enum.flat_map(Enum.uniq_by(erlang_calls(tree), fn c -> {number(c, "Line"), number(c, "Column")} end), fn c ->
+      at = offset(text, starts, number(c, "Line"), number(c, "Column"))
+      stop = at + byte_size(text(c, "Name"))
+      if at < 0 or not AlchemLexer.starts?(text, at, ":math.") do [] else
+        [%Edit{start: at, stop: at + 5, text: "ErlangMath"}] ++ (if AlchemLexer.byte(text, stop) == 40 do [] else [%Edit{start: stop, stop: stop, text: "()"}] end)
+      end
+    end)
+  end
+  def erlang_calls(j: AlchemJson.J): list[AlchemJson.J] do
+    case j do
+      AlchemJson.J.list(items) -> Enum.flat_map(items, fn i -> erlang_calls(i) end)
+      AlchemJson.J.object(fields) ->
+        here = if text(j, "Kind") == "call" and String.starts_with?(text(j, "Name"), ":math.") do [j] else [] end
+        here ++ Enum.flat_map(fields, fn {_, v} -> erlang_calls(v) end)
+      _ -> []
+    end
   end
   # Elixir's catch kind, value (-30): catch value, the kind's name :throw
   # in the arm; and reraise value, __STACKTRACE__ (-31): raise(value),
@@ -927,7 +947,7 @@ defmodule AlchemTagged do
     # Of two edits at one place the later stands first: a case's last arm
     # after the end of the case an arm of <<...>> is made into.
     end ++ case_edits(text, starts, Enum.filter(Enum.uniq(here), fn {_, _, _, _, fields} -> fields == -22 end)) ++ bits_made ++ (if functions == "" or ending < 0 do [] else [%Edit{start: ending, stop: ending, text: functions}] end) ++ clause_edits(text, starts, Enum.filter(Enum.uniq(here), fn {_, _, _, _, fields} -> fields == -15 end)) ++ (case tree do
-      some(t) -> struct_edits(text, starts, t, Enum.filter(Enum.uniq(here), fn {_, _, _, _, fields} -> fields == -23 or fields == -24 end), module, tables) ++ raise_edits(text, starts, t, exprs, Enum.filter(Enum.uniq(here), fn {_, _, _, _, fields} -> fields == -25 or fields == -28 end), module) ++ bare_rescue_edits(text, starts, Enum.filter(Enum.uniq(here), fn {_, _, _, _, fields} -> fields == -29 end), module) ++ caught_edits(text, starts, t, Enum.filter(Enum.uniq(here), fn {_, _, _, _, fields} -> fields == -30 or fields == -31 or fields == -28 end), module) ++ generated_edits(text, starts, t) ++ monitor_edits(text, starts, t, exprs, Enum.filter(Enum.uniq(here), fn {_, _, _, _, fields} -> fields == -35 or fields == -36 end)) ++ trap_edits(text, starts, t, exprs, Enum.filter(Enum.uniq(here), fn {_, _, _, _, fields} -> fields == -37 or fields == -38 end)) ++ keyword_if_edits(text, starts, t, exprs)
+      some(t) -> struct_edits(text, starts, t, Enum.filter(Enum.uniq(here), fn {_, _, _, _, fields} -> fields == -23 or fields == -24 end), module, tables) ++ raise_edits(text, starts, t, exprs, Enum.filter(Enum.uniq(here), fn {_, _, _, _, fields} -> fields == -25 or fields == -28 end), module) ++ bare_rescue_edits(text, starts, Enum.filter(Enum.uniq(here), fn {_, _, _, _, fields} -> fields == -29 end), module) ++ caught_edits(text, starts, t, Enum.filter(Enum.uniq(here), fn {_, _, _, _, fields} -> fields == -30 or fields == -31 or fields == -28 end), module) ++ generated_edits(text, starts, t) ++ erlang_edits(text, starts, t) ++ monitor_edits(text, starts, t, exprs, Enum.filter(Enum.uniq(here), fn {_, _, _, _, fields} -> fields == -35 or fields == -36 end)) ++ trap_edits(text, starts, t, exprs, Enum.filter(Enum.uniq(here), fn {_, _, _, _, fields} -> fields == -37 or fields == -38 end)) ++ keyword_if_edits(text, starts, t, exprs)
       none -> []
     end)
     # What a receive's timeout becomes holds what was made of it.
@@ -1717,7 +1737,7 @@ defmodule AlchemTagged do
   # A bundle (tools/alchem-bundle.alc: "#alchem-bundle N", a line
   # "# length path" for each file, then the files) with its files rewritten.
   def bundle_rewritten(bundle: string, made: list[tuple[string, integer, integer, string, integer]]): string do
-    if errors_kept([bundle], made) == [] and errors_named(bundle) == [] and not String.contains?(bundle, ", do:") and not String.contains?(bundle, "@type") and not String.contains?(bundle, "@opaque") and not elixir_spelled?(bundle) and not served?(bundle) and not String.contains?(bundle, "<<") and bracketed(bundle) == bundle do bundle else
+    if errors_kept([bundle], made) == [] and errors_named(bundle) == [] and not String.contains?(bundle, ":math.") and not String.contains?(bundle, ", do:") and not String.contains?(bundle, "@type") and not String.contains?(bundle, "@opaque") and not elixir_spelled?(bundle) and not served?(bundle) and not String.contains?(bundle, "<<") and bracketed(bundle) == bundle do bundle else
       [first | _] = String.split(bundle, "\n", [parts: 2])
       count = case Integer.parse(String.replace_prefix(first, "#alchem-bundle ", "")) do
         ok(n) -> n
