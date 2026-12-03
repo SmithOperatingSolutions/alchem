@@ -381,14 +381,15 @@ defmodule AlchemLower do
     merged = merge_clauses(rename_arities(served))
     statements = [fn(b: list[AlchemJson.J]): list[AlchemJson.J] do desugar_unless(b) end, fn(b: list[AlchemJson.J]): list[AlchemJson.J] do desugar_receives(b) end,
       fn(b: list[AlchemJson.J]): list[AlchemJson.J] do desugar_clauses(b) end, fn(b: list[AlchemJson.J]): list[AlchemJson.J] do desugar_conds(b) end,
-      fn(b: list[AlchemJson.J]): list[AlchemJson.J] do desugar_withs(b) end, fn(b: list[AlchemJson.J]): list[AlchemJson.J] do desugar_checks(b) end]
+      fn(b: list[AlchemJson.J]): list[AlchemJson.J] do desugar_withs(b) end, fn(b: list[AlchemJson.J]): list[AlchemJson.J] do desugar_checks(b) end,
+      fn(b: list[AlchemJson.J]): list[AlchemJson.J] do desugar_receive_blocks(b) end]
     # A rewrite goes through every statement and expression of the module
     # and makes each again. One that has nothing to rewrite is left out:
     # the module is read once for what it has (kinds_of), and a rewrite
     # runs when its kind is there or a rewrite before it ran, whose
     # statements it has not seen.
     found = kinds_of(merged)
-    kinds = ["unless", "receive", "clauses", "cond", "with", "check"]
+    kinds = ["unless", "receive", "clauses", "cond", "with", "check", "receive_block"]
     {desugared, ran} = Enum.reduce(Enum.zip(kinds, statements), {merged, false}, fn {kind, visit}, {sofar, before} ->
       if before or Map.get(found, kind, false) do {rewrite_bodies(sofar, visit), true} else {sofar, false} end
     end)
@@ -423,7 +424,7 @@ defmodule AlchemLower do
     Enum.reduce(AlchemJson.items_of(body), sofar, fn s, more ->
       kind = tx(s, "Kind")
       noted = if kind == "if" do (if tx(s, "Name") == "unless" do Map.put(more, "unless", true) else more end) else
-        if kind in ["receive", "clauses", "cond", "with", "check"] do Map.put(more, kind, true) else more end
+        if kind in ["receive", "clauses", "cond", "with", "check", "receive_block"] do Map.put(more, kind, true) else more end
       end
       arms = Enum.reduce(its(s, "Arms"), noted, fn arm, sofar_arms -> kinds_block(g(arm, "Body"), kinds_expr(g(arm, "Guard"), sofar_arms)) end)
       kinds_block(g(s, "Else"), kinds_block(g(s, "Then"), kinds_expr(g(s, "Expr"), arms)))
@@ -533,6 +534,28 @@ defmodule AlchemLower do
         if kind == "tuple" or kind == "struct" do Enum.all?(its(p, "Children"), fn c -> irrefutable?(c) end) else false end
       end
     end
+  end
+
+  # Elixir's receive do ... after timeout -> ... end: a case named receive
+  # over the message Kernel.__receive(timeout) takes from the mailbox (-1
+  # for no timeout), whose arms are the receive's, and the after's body the
+  # arm of the atom :__after, what it gives when the time runs out.
+  def desugar_receive_blocks(body: list[AlchemJson.J]): list[AlchemJson.J] do
+    Enum.map(body, fn s ->
+      if tx(s, "Kind") != "receive_block" do s else
+        line = at_line(s)
+        column = at_column(s)
+        timed = not AlchemJson.null?(g(s, "Expr"))
+        timeout = if timed do g(s, "Expr") else integer_at(-1, line, column) end
+        waited = if not timed do [] else
+          t = g(s, "Expr")
+          pattern = AlchemJson.put_all(AlchemParse.pattern(at_line(t), at_column(t)), [{"Kind", AlchemJson.J.text("literal")}, {"Value", AlchemJson.put_all(AlchemParse.literal("atom"), [{"Text", AlchemJson.J.text("__after")}])}])
+          [AlchemJson.put_all(AlchemParse.arm(), [{"Pattern", pattern}, {"Body", g(s, "Else")}])]
+        end
+        taken = ex("call", line, column, [{"Name", AlchemJson.J.text("Kernel.__receive")}, {"Args", AlchemJson.J.list([timeout])}])
+        st("case", line, column, [{"Name", AlchemJson.J.text("receive")}, {"Expr", taken}, {"Arms", AlchemJson.J.list(its(s, "Arms") ++ waited)}])
+      end
+    end)
   end
 
   # desugarWiths: a case for each clause, its value going on when it

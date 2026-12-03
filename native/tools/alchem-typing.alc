@@ -586,6 +586,32 @@ defmodule AlchemTyping do
       none -> none
     end
   end
+  def tuple_variant(c: Ctx, j: AlchemJson.J, want: string, scope: map[string, string], outer: map[string, string]): option[tuple[Decl, integer]] do
+    {head, _} = split(want)
+    case Map.get(c.types, head) do
+      some(d) ->
+        if not d.tagged do none else
+          found = Enum.find(Enum.with_index(d.variants), fn {v, i} ->
+            v.tag == "" and (case field_types(c, want, i) do
+              some({_, [only]}) ->
+                case tuple_elems(only) do
+                  some(elems) -> length(elems) == length(its(j, "Children")) and (case pattern_of(c, j, only, scope, outer) do
+                    ok(_) -> true
+                    error(_) -> false
+                  end)
+                  none -> false
+                end
+              _ -> false
+            end)
+          end)
+          case found do
+            some({_, i}) -> some({d, i})
+            none -> none
+          end
+        end
+      none -> none
+    end
+  end
   # The variant of a union declared with @type that holds a value of the
   # type t (non_neg_integer | :infinity holds an integer): its declaration
   # and index.
@@ -975,6 +1001,9 @@ defmodule AlchemTyping do
         # A literal of a type a union holds, 5 or "x" (or any atom, where it
         # holds atoms), matches that variant.
         literal = if tx(j, "Kind") == "literal" do plain_variant(c, typ, tx(g(j, "Value"), "Kind")) else
+          # {a, b} matches the first variant of a union that holds a tuple
+          # of its size whose places it matches.
+          if tx(j, "Kind") == "tuple" do tuple_variant(c, j, typ, scope, outer) else
           # The pattern an arm name when is_integer(name) is made (narrowed).
           if tx(j, "Kind") == "variant" do
             case Map.get(c.variants, tx(j, "Name")) do
@@ -986,11 +1015,12 @@ defmodule AlchemTyping do
               none -> none
             end
           else none end
+          end
         end
         case literal do
           some({d, index}) ->
             if tx(j, "Kind") == "variant" do variant_pattern(c, j, raw(j), d, index, typ, scope, outer) else
-              note_plain(c, j, d, index, "literal")
+              note_plain(c, j, d, index, tx(j, "Kind"))
               variant = AlchemJson.put_all(j, [{"Kind", AlchemJson.str("variant")}, {"Name", AlchemJson.str(variant_key(c, d, index))}, {"Children", AlchemJson.J.list([j])}])
               variant_pattern(c, variant, raw(variant), d, index, typ, scope, outer)
             end
@@ -3146,6 +3176,7 @@ defmodule AlchemTyping do
   def plain_call(c: Ctx, e0: AlchemJson.J, scope: map[string, string], want: string, st: boolean, f: Flow): result[tuple[string, Flow], tuple[string, string]] do
     n0 = tx(e0, "Name")
     args0 = its(e0, "Args")
+    if n0 == "Kernel.__receive" or n0 == "__receive" do received(c, e0, scope, f) else
     if (n0 == "elem" or n0 == "put_elem") and not Map.has_key?(c.functions, n0) and Map.get(scope, n0, "") == "" do tuple_call(c, e0, scope, want, f) else
       key0 = n0 <> "/" <> Integer.to_string(length(args0))
       regex = case key0 do
@@ -3177,6 +3208,7 @@ defmodule AlchemTyping do
             end
         end
       end
+    end
     end
   end
 
@@ -3401,6 +3433,97 @@ defmodule AlchemTyping do
     words = Regex.split(~r/[^A-Za-z0-9_]+/, entry.result)
     open = Enum.any?(entry.vars, fn v -> v in words end)
     if result != "void" and open do note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), result, -12)) else false end
+  end
+
+  # Elixir's messages. Each send(pid, message) gives the shape of a message
+  # (its tag and how many values follow it, or the type of a value without
+  # one) the types of what it holds, learned as a name's are; the messages
+  # of the program are the union of them (AlchemMessages.message), which a
+  # receive's arms match and send makes its message a variant of. The
+  # compiler is given send as Kernel._send, and the union as the module
+  # AlchemMessages (-14).
+  def message_type(): string do "AlchemMessages.message" end
+  def with_messages(types: map[string, Decl], variants: map[string, tuple[string, integer]], names: map[string, list[string]]): tuple[map[string, Decl], map[string, tuple[string, integer]]] do
+    shapes = Enum.filter(Enum.sort(Map.keys(names)), fn k -> String.starts_with?(k, "message:") end)
+    if shapes == [] do {types, variants} else
+      start: list[Variant] = []
+      made = Enum.reduce(shapes, start, fn k, sofar ->
+        shape = String.slice(k, 8, String.length(k))
+        held = Map.get(names, k, [])
+        fields = Enum.map(Enum.with_index(held), fn {typ, i} -> %Field{name: "e" <> Integer.to_string(i + 1), type: typ, line: 0, column: 0, default: AlchemJson.J.null} end)
+        if String.starts_with?(shape, "#") do sofar ++ [%Variant{name: AlchemParse.plain_name(String.slice(shape, 1, String.length(shape))), fields: fields, tag: ""}] else
+          tag = hd(String.split(shape, "/"))
+          named = if Enum.any?(sofar, fn v -> v.tag == tag end) do tag <> "_" <> Integer.to_string(length(fields) + 1) else tag end
+          sofar ++ [%Variant{name: named, fields: fields, tag: tag}]
+        end
+      end) ++ [%Variant{name: "__after", fields: [], tag: "__after"}]
+      d = %Decl{kind: "sum", name: message_type(), local: "message", params: [], fields: [], variants: made, exception: false, tagged: true, attribute: "type"}
+      {Map.put(types, d.name, d), Enum.reduce(Enum.with_index(made), variants, fn {v, i}, vs -> Map.put(vs, d.name <> "." <> v.name, {d.name, i}) end)}
+    end
+  end
+  # The union the compiler is to be given, each variant its name and its
+  # values' types.
+  def messages_noted(c: Ctx): boolean do
+    case Map.get(c.types, message_type()) do
+      some(d) ->
+        written = Enum.map(d.variants, fn v -> Enum.join([AlchemTagged.variant_name(if v.tag == "" do v.name else v.tag end, length(v.fields)) | Enum.map(v.fields, fn fd -> fd.type end)], "\u{1F}") end)
+        note(c, Note.tagged("", 0, 0, Enum.join(written, "\u{1D}"), -14))
+      none -> false
+    end
+  end
+  # The shape of a message as send gives it: the key names keeps it by and
+  # the types it holds.
+  def message_shape(m: AlchemJson.J, typ: string): tuple[string, list[string]] do
+    {head, parts} = split(typ)
+    first = Enum.at(its(m, "Args"), 0, nojson())
+    if tx(m, "Kind") == "tuple" and head == "tuple" and atom_written(first) != "" and tx(first, "Kind") == "literal" do {"message:" <> atom_written(first) <> "/" <> Integer.to_string(length(parts) - 1), tl(parts)} else
+      if tx(m, "Kind") == "literal" and typ == "atom" do {"message:" <> atom_written(m) <> "/0", []} else {"message:#" <> typ, [typ]} end
+    end
+  end
+  def elixir_send(c: Ctx, e: AlchemJson.J, target: AlchemJson.J, m: AlchemJson.J, scope: map[string, string], f: Flow): result[tuple[string, Flow], tuple[string, string]] do
+    case one(c, target, scope, "", f) do
+      error(stop) -> error(stop)
+      ok({to, f1}) ->
+        {head, _} = split(to)
+        if head != "pid" do fail(target, "send takes a process, a pid, and a message; found " <> to) else
+          case one(c, m, scope, "", f1) do
+            error(stop) -> error(stop)
+            ok({typ, f2}) ->
+              {key, held} = message_shape(m, typ)
+              note(c, Note.named(key, held))
+              note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), "Kernel._send", -4))
+              if Map.has_key?(c.types, message_type()) do
+                case ex_typed(c, m, scope, message_type(), false, f1) do
+                  error(stop) -> error(stop)
+                  ok({_, f3}) -> typed(message_type(), f3)
+                end
+              else typed(typ, f2) end
+          end
+        end
+    end
+  end
+  def elixir_spawn(c: Ctx, e: AlchemJson.J, n: string, body: AlchemJson.J, scope: map[string, string], f: Flow): result[tuple[string, Flow], tuple[string, string]] do
+    # fn -> ... end: of the type its body gives.
+    given = if tx(body, "Kind") == "lambda" and its(body, "Params") == [] do lambda(c, body, scope, [], "", f) else one(c, body, scope, "", f) end
+    case given do
+      error(stop) -> error(stop)
+      ok({typ, f1}) ->
+        {head, parts} = split(typ)
+        if head != "fn" or length(parts) != 1 do fail(body, n <> " takes a function of no parameters, fn -> ... end; found " <> typ) else
+          note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), "Kernel._" <> n, -4))
+          typed("pid[tuple[]]", f1)
+        end
+    end
+  end
+  # What a receive takes: a message of the program's union, waited for up
+  # to the timeout.
+  def received(c: Ctx, e: AlchemJson.J, scope: map[string, string], f: Flow): result[tuple[string, Flow], tuple[string, string]] do
+    if not Map.has_key?(c.types, message_type()) do fail(e, "cannot infer what receive takes: nothing in this program sends a message with send(pid, message)") else
+      case ex_typed(c, hd(its(e, "Args")), scope, "integer", false, f) do
+        error(stop) -> error(stop)
+        ok({_, f1}) -> typed(message_type(), f1)
+      end
+    end
   end
 
   # The name a call is given as its first argument, written as an atom or
@@ -4218,7 +4341,13 @@ defmodule AlchemTyping do
           if n == "self" and args0 == [] do
             note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), "Kernel._self", -4))
             typed("pid[tuple[]]", f)
-          else undefined(c, e, n, length(args0)) end
+          else
+            if n == "__receive" and length(args0) == 1 do received(c, e, scope, f) else
+            if n == "send" and length(args0) == 2 do elixir_send(c, e, hd(args0), Enum.at(args0, 1, nojson()), scope, f) else
+              if (n == "spawn" or n == "spawn_link") and length(args0) == 1 do elixir_spawn(c, e, n, hd(args0), scope, f) else undefined(c, e, n, length(args0)) end
+            end
+            end
+          end
         end
       some(fun0) ->
         if tx(fun0, "Name") == "main" do undefined(c, e, n, length(args0)) else
@@ -4637,7 +4766,8 @@ defmodule AlchemTyping do
           end
           case again do
             error(stop) -> error(stop)
-            ok({rows, all, flow}) -> if not otherwise and not exhaustive?(c, rows, typ) do error(mark(at(s, "non-exhaustive case: add a catch-all pattern"), flow)) else ok({all, scope, flow}) end
+            # A receive takes only a message an arm matches.
+            ok({rows, all, flow}) -> if not otherwise and tx(s, "Name") != "receive" and not exhaustive?(c, rows, typ) do error(mark(at(s, "non-exhaustive case: add a catch-all pattern"), flow)) else ok({all, scope, flow}) end
           end
         end
     end
@@ -5019,10 +5149,12 @@ defmodule AlchemTyping do
         ok({declared, implementations}) ->
           case declare(program, t) do
             error(stop) -> stop
-            ok({types, variants}) ->
+            ok({declared_types, declared_variants}) ->
+              {types, variants} = with_messages(declared_types, declared_variants, names)
               nothing: list[Note] = []
               notes = held(Agent.start(fn -> nothing end))
               c = %Ctx{t: t, functions: Map.new(Enum.map(functions, fn fun -> {tx(fun, "Name"), fun} end)), types: types, variants: variants, vars: none_strings(), current: "", declared: declared, implementations: implementations, notes: notes, names: names, gathering: gathering}
+              messages_noted(c)
               given: result[list[AlchemJson.J], tuple[string, string]] = case declarations(c, program) do
                 error(stop) -> error(stop)
                 ok(_) -> if Enum.any?(functions, fn fun -> tx(fun, "Test") != "" end) do contexts(c, program, functions) else ok(functions) end
