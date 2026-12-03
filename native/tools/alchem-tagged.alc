@@ -101,7 +101,8 @@ defmodule AlchemTagged do
   def library_declared(): list[Declared] do
     [%Declared{module: "GenServer", tagged: ["on_start", "reason", "start_error", "continue", "init_result", "call_result", "noreply_result"], aliases: []},
      %Declared{module: "Supervisor", tagged: ["option", "init_result", "child", "done"], aliases: []},
-     %Declared{module: "DynamicSupervisor", tagged: ["init_result"], aliases: []}]
+     %Declared{module: "DynamicSupervisor", tagged: ["init_result"], aliases: []},
+     %Declared{module: "Task", tagged: ["yield_result"], aliases: []}]
   end
 
   # Whether a text may use GenServer, mark a callback with @impl or end a
@@ -109,10 +110,33 @@ defmodule AlchemTagged do
   # otherwise.
   def served?(text: string): boolean do
     String.contains?(text, "GenServer") or String.contains?(text, "Supervisor") or String.contains?(text, "@impl") or
+      String.contains?(text, "Agent.start") or String.contains?(text, "Task.") or String.contains?(text, "Registry.start_link") or Regex.match?(~r/\bnil\b/, text) or
       Enum.any?(String.split(text, "\n"), fn line ->
         trimmed = String.trim_leading(line)
         not String.starts_with?(trimmed, "def") and not String.starts_with?(trimmed, "fn(") and Regex.match?(~r/[(,] *[a-z_][A-Za-z0-9_?!]*: /, line)
       end)
+  end
+
+  # nil written as a value or a pattern is the atom :nil, as Elixir has it;
+  # the compiler is given :nil.
+  def nil_edits(text: string, starts: map[integer, integer]): list[Edit] do
+    case AlchemLexer.scan(text) do
+      error(_) -> []
+      ok({tokens, _}) -> nil_tokens(text, starts, "", tokens, [])
+    end
+  end
+  def nil_tokens(text: string, starts: map[integer, integer], before: string, tokens: list[AlchemLexer.Token], done: list[Edit]): list[Edit] do
+    case tokens do
+      [] -> Enum.reverse(done)
+      [t | rest] ->
+        after = case rest do
+          [next | _] -> next.kind
+          [] -> ""
+        end
+        at = offset(text, starts, t.line, t.column)
+        written = t.kind == "identifier" and t.text == "nil" and after != ":" and not (before in ["def", "defp", "."]) and at >= 0
+        nil_tokens(text, starts, t.text, rest, if written do [%Edit{start: at, stop: at + 3, text: ":nil"} | done] else done end)
+    end
   end
 
   def text(j: AlchemJson.J, name: string): string do AlchemJson.text_of(AlchemJson.get(j, name)) end
@@ -226,7 +250,7 @@ defmodule AlchemTagged do
       some(t) -> server_edits(text, starts, t, module, tables) ++ supervisor_edits(text, starts, t, module, tables)
       none -> []
     end
-    kept = Enum.filter(types ++ values, fn e -> not Enum.any?(declarations, fn d -> e.start >= d.start and e.stop <= d.stop end) end)
+    kept = Enum.filter(types ++ values ++ Enum.filter(nil_edits(text, starts), fn n -> not Enum.any?(values, fn v -> v.start == n.start end) end), fn e -> not Enum.any?(declarations, fn d -> e.start >= d.start and e.stop <= d.stop end) end)
     # Of the edits at one place, the one listed later is written first: a
     # wrap's ) inside the ] of the options it is among.
     applied(text, Enum.sort_by(declarations ++ kept ++ calls ++ modules ++ options ++ wraps ++ serving ++ impl_edits(text), fn e -> -e.start end))
@@ -677,6 +701,7 @@ defmodule AlchemTagged do
     b = AlchemLexer.byte(text, at)
     if at < 0 do [] else
       if b == 58 do [%Edit{start: at, stop: name_end(text, at + 1), text: constructor}] else
+        if at + 3 <= byte_size(text) and AlchemLexer.part(text, at, at + 3) == "nil" and name_end(text, at) == at + 3 do [%Edit{start: at, stop: at + 3, text: constructor}] else
         if b != 123 do [] else
           tag = spaces_end(text, at + 1)
           after = spaces_end(text, name_end(text, tag + 1))
@@ -691,6 +716,7 @@ defmodule AlchemTagged do
               end
             end
           end
+        end
         end
       end
     end

@@ -229,6 +229,7 @@ defmodule AlchemCheck do
       some(problem) -> {some(problem), nothing_made, none_tagged}
       none ->
         outside = if analyzing do extern_problem(loaded.order) else none end
+        if outside == none and analyzing and doctested?(loaded) do {none, nothing_made, noted_only(loaded, path)} else
         if skipped?(loaded) or outside != none do {outside, nothing_made, none_tagged} else
           made = assembled(loaded, path)
           {found, tagged} = if analyzing do
@@ -255,7 +256,27 @@ defmodule AlchemCheck do
           else {none, none_tagged} end
           {found, some(made), tagged}
         end
+        end
       end
+  end
+
+  # A program with doctests and no require: what is checked of it is not
+  # said, as the pinned checker did not follow it, but where the walk makes
+  # an atom or a tuple a variant is noted all the same, for the compiler is
+  # given the program those make ({:ok, pid} = Agent.start(...) in a test).
+  def doctested?(loaded: Loaded): boolean do
+    Enum.any?(loaded.order, fn u -> its(u.tree, "Doctests") != [] end) and not Enum.any?(loaded.order, fn u -> its(u.tree, "Requires") != [] end)
+  end
+  def noted_only(loaded: Loaded, path: string): list[tuple[string, integer, integer, string, integer]] do
+    made = assembled(loaded, path)
+    {_, notes} = AlchemTyping.problem_tagged(made)
+    Enum.flat_map(notes, fn n ->
+      case n do
+        AlchemTyping.Note.tagged(source, line, column, constructor, fields) -> [{source, line, column, constructor, fields}]
+        AlchemTyping.Note.served(source, line, column, callee, args) -> [{source, line, column, Enum.join([callee | args], "\u{1E}"), -1}]
+        _ -> []
+      end
+    end)
   end
 
   # A program whose loading is not followed to its end here: one with a

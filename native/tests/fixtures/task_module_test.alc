@@ -8,34 +8,40 @@ defmodule TaskModuleTest do
       assert(Task.await(Task.async(fn -> "done" end), 1000) == "done")
     end
 
-    test "start and start_link run a function whose result can still be awaited" do
-      assert(Task.await(Task.start(fn -> 5 end)) == 5)
-      assert(Task.await(Task.start_link(fn -> 8 end), 1000) == 8)
+    test "start and start_link give {:ok, pid} of a task whose result can still be awaited" do
+      {:ok, started} = Task.start(fn -> 5 end)
+      assert(Task.await(started) == 5)
+      {:ok, linked} = Task.start_link(fn -> 8 end)
+      assert(Task.await(linked, 1000) == 8)
     end
 
     test "a task runs beside its caller, which goes on meanwhile" do
-      seen = Agent.start(fn -> "nothing yet" end)
+      {:ok, seen} = Agent.start(fn -> "nothing yet" end)
       task = Task.async(fn ->
         Agent.get(seen, fn held -> held end)
       end)
       Agent.update(seen, fn _ -> "the caller went on" end)
       assert(Task.await(task) in ["nothing yet", "the caller went on"])
-      assert(Agent.stop(seen))
+      assert(Agent.stop(seen) == :ok)
     end
 
-    test "yield gives the result of a finished task, and none for one still running" do
-      assert(Task.yield(Task.async(fn -> 42 end), 1000) == some(ok(42)))
+    test "yield gives {:ok, result} of a finished task, and nil for one still running" do
+      assert(Task.yield(Task.async(fn -> 42 end), 1000) == {:ok, 42})
       slow = Task.async(fn -> Process.sleep(60000) end)
-      assert(Task.yield(slow, 1) == none)
+      assert(Task.yield(slow, 1) == nil)
       assert(Task.shutdown(slow))
     end
 
-    test "yield gives the reason of a task that failed" do
-      failed = Task.start(fn -> String.to_integer("x") end)
+    test "yield gives {:exit, reason} of a task that failed" do
+      {:ok, failed} = Task.start(fn -> String.to_integer("x") end)
       reason = case Task.yield(failed, 5000) do
-        some(error(why)) -> why
-        some(ok(_)) -> "finished"
-        none -> "still running"
+        {:exit, why} ->
+          case why do
+            text when is_binary(text) -> text
+            _ -> "another reason"
+          end
+        {:ok, _} -> "finished"
+        nil -> "still running"
       end
       assert(String.contains?(reason, "is not an integer"))
     end
@@ -77,10 +83,10 @@ defmodule TaskModuleTest do
       check all values <- Gen.list_of(Gen.integer(-100, 100), 0, 8), max_runs: 30 do
         tasks = Enum.map(values, fn value -> Task.async(fn -> value * 2 end) end)
         assert(Task.await_many(tasks) == Enum.map(values, fn value -> value * 2 end))
-        again = Enum.map(values, fn value -> Task.start(fn -> value + 1 end) end)
+        again = Enum.map(values, fn value -> elem(Task.start(fn -> value + 1 end), 1) end)
         assert(Enum.map(again, fn task -> Task.await(task) end) == Enum.map(values, fn value -> value + 1 end))
         yielded = Enum.map(values, fn value -> Task.yield(Task.async(fn -> value end), 5000) end)
-        assert(yielded == Enum.map(values, fn value -> some(ok(value)) end))
+        assert(yielded == Enum.map(values, fn value -> {:ok, value} end))
       end
     end
 

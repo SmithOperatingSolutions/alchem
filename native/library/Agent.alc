@@ -72,14 +72,28 @@
       Process._ready(g, c)
     end
   end
-# The agent q takes the name n, its state of type t; without the name it
-# is stopped.
-#: _take/3 needs Process._g/0 Process._halt/1 Process._name/6
+# The agent q takes the name n, its state of type t: 0, or, when a living
+# process has the name, q is stopped and the agent that has it is given
+# (-1 for a process of another kind).
+#: _take/3 needs Process._g/0 Process._halt/1 Process._lookup/2 Process._name/6
   def _take(q: integer, n: string, t: integer): integer do
     if n == "" do 0 else
       if Process._name(Process._g(), n, q, 2, t, q) == 1 do 0 else
         Process._halt(q)
-        raise("the name :" <> n <> " is already taken")
+        x = Process._lookup(Process._g(), n)
+        if x == 0 do -1 else if Sys.peek(x + 8) != 2 do -1 else Sys.peek(x + 24) end end
+      end
+    end
+  end
+# What starting the agent a with the name the options give gives, as
+# Elixir's {:ok, pid} or {:error, {:already_started, pid}}.
+#: _started/3 needs _take/3
+  def _started(a: agent[s], n: string, t: integer): GenServer.On_start__tagged[agent[s]] do
+    k = Agent._take(a.at, n, t)
+    if k == 0 do GenServer.On_start__tagged.ok__1(a) else
+      if k < 0 do GenServer.On_start__tagged.error__1(GenServer.Start_error__tagged.__atom__1(:already_started)) else
+        other: agent[s] = %agent{at: k}
+        GenServer.On_start__tagged.error__1(GenServer.Start_error__tagged.already_started__1(other))
       end
     end
   end
@@ -116,8 +130,8 @@
       end
     end
   end
-#: start/1 needs Process._fresh/2 Process._g/0 Process._start/3 _run/1
-  def start(f: fn[s]): agent[s] do
+#: _start/1 needs Process._fresh/2 Process._g/0 Process._start/3 _run/1
+  def _start(f: fn[s]): agent[s] do
     g = Process._g()
     p = Process._fresh(g, 1024)
     Sys.poke(p + 144, Process.__word("agent"))
@@ -126,9 +140,13 @@
     r: agent[s] = %agent{at: p}
     r
   end
-#: start_link/1 needs start/1
-  def start_link(f: fn[s]): agent[s] do
-    Agent.start(f)
+#: start/1 needs _start/1
+  def start(f: fn[s]): GenServer.On_start__tagged[agent[s]] do
+    GenServer.On_start__tagged.ok__1(Agent._start(f))
+  end
+#: start_link/1 needs _start/1
+  def start_link(f: fn[s]): GenServer.On_start__tagged[agent[s]] do
+    GenServer.On_start__tagged.ok__1(Agent._start(f))
   end
 # The name the options give, "" for none.
 #: _option/2 needs Atom.to_string/1
@@ -146,21 +164,17 @@
     Process._check(g)
     Process._send(g, q, Process._cell(g, 3, w, 0), 0) == 1
   end
-#: start/2 needs _option/2 _take/3 start/1
-  def start(f: fn[s], o: list[tuple[atom, atom]]): agent[s] do
+#: start/2 needs _option/2 _start/1 _started/3
+  def start(f: fn[s], o: list[tuple[atom, atom]]): GenServer.On_start__tagged[agent[s]] do
     t = Sys.peek(Sys.stack() - 48)
     n = Agent._option(o, "")
-    a = Agent.start(f)
-    Agent._take(a.at, n, t)
-    a
+    Agent._started(Agent._start(f), n, t)
   end
-#: start_link/2 needs _option/2 _take/3 start/1
-  def start_link(f: fn[s], o: list[tuple[atom, atom]]): agent[s] do
+#: start_link/2 needs _option/2 _start/1 _started/3
+  def start_link(f: fn[s], o: list[tuple[atom, atom]]): GenServer.On_start__tagged[agent[s]] do
     t = Sys.peek(Sys.stack() - 48)
     n = Agent._option(o, "")
-    a = Agent.start(f)
-    Agent._take(a.at, n, t)
-    a
+    Agent._started(Agent._start(f), n, t)
   end
 #: whereis/1 needs Atom.to_string/1 Process._g/0 Process._lookup/2 Process._same/2 _some/1
   def whereis(n: atom): option[agent[s]] do
@@ -185,16 +199,19 @@
     Process.__any(Agent._ask(Agent._find(n), 0, Process.__word(f), 5000))
   end
 #: update/3 needs _ask/4
-  def update(a: agent[s], f: fn[s, s], ms: integer): integer do
+  def update(a: agent[s], f: fn[s, s], ms: integer): atom do
     Agent._ask(a.at, 1, Process.__word(f), ms)
+    :ok
   end
 #: update/2 needs _ask/4
-  def update(a: agent[s], f: fn[s, s]): integer do
+  def update(a: agent[s], f: fn[s, s]): atom do
     Agent._ask(a.at, 1, Process.__word(f), 5000)
+    :ok
   end
 #: update/2 form 2 needs _ask/4 _find/1
-  def update(n: atom, f: fn[s, s]): integer do
+  def update(n: atom, f: fn[s, s]): atom do
     Agent._ask(Agent._find(n), 1, Process.__word(f), 5000)
+    :ok
   end
 #: get_and_update/3 needs _ask/4
   def get_and_update(a: agent[s], f: fn[s, tuple[r, s]], ms: integer): r do
@@ -208,23 +225,28 @@
   def get_and_update(n: atom, f: fn[s, tuple[r, s]]): r do
     Process.__any(Agent._ask(Agent._find(n), 2, Process.__word(f), 5000))
   end
+# :ok, as Elixir's, whether or not the agent is still there to take it.
 #: cast/2 needs _cast/2
-  def cast(a: agent[s], f: fn[s, s]): boolean do
+  def cast(a: agent[s], f: fn[s, s]): atom do
     Agent._cast(a.at, Process.__word(f))
+    :ok
   end
 #: cast/2 form 2 needs _cast/2 _find/1
-  def cast(n: atom, f: fn[s, s]): boolean do
+  def cast(n: atom, f: fn[s, s]): atom do
     Agent._cast(Agent._find(n), Process.__word(f))
+    :ok
   end
+# :ok, as Elixir's; an agent that is no longer running cannot be stopped.
 #: stop/1 needs Process._halt/1
-  def stop(a: agent[s]): boolean do
-    Process._halt(a.at)
-  end# The child spec of {Agent, fun} in a supervisor's children, as Elixir's:
+  def stop(a: agent[s]): atom do
+    if Process._halt(a.at) do :ok else raise("no process: the agent is not alive") end
+  end
+# The child spec of {Agent, fun} in a supervisor's children, as Elixir's:
 # an agent whose state the function gives, linked to the supervisor.
-#: child_spec/1 needs start_link/1 Supervisor.sup_child/3 Supervisor._sup_pid/1
+#: child_spec/1 needs _start/1 Supervisor.sup_child/3 Supervisor._sup_pid/1
   def child_spec(f: fn[s]): Supervisor.child_spec do
     start: fn[GenServer.On_start__tagged[pid[tuple[]]]] = fn(): GenServer.On_start__tagged[pid[tuple[]]] do
-      a = Agent.start_link(f)
+      a = Agent._start(f)
       GenServer.On_start__tagged.ok__1(Supervisor._sup_pid(a.at))
     end
     Supervisor.sup_child(:"Elixir.Agent", start, :worker)

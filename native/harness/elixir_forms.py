@@ -13,6 +13,14 @@ gate compares what it runs with the reference's text rewritten here
 The rewriting reads brackets and not strings, so it is for the values
 programs inspect, wherever they stand in what was printed (inside an
 inspected string too).
+
+And a few functions give what Elixir's give where the reference's did not
+(STARTED): Agent.start and start_link give {:ok, agent}, Task.start and
+start_link {:ok, task}, Registry.start_link {:ok, registry}, and Task.yield
+{:ok, value}, {:exit, reason} or nil. A text that calls one is one the
+reference's word no longer holds for (started), and a program written for
+the reference that binds a name to such a start is given to the compiler
+binding the name to what the result holds (bound).
 """
 import re
 
@@ -89,3 +97,50 @@ def elixir(text):
     if text is None:
         return None
     return EMPTY.sub(':""', BARE.sub(lambda m: m.group(1), maps(text)))
+
+
+STARTED = re.compile(r'(?<![\w.])(?:Agent\.start(?:_link)?|Task\.start(?:_link)?|Task\.yield|Registry\.start_link)\(')
+AGENT = re.compile(r'^(\s*)(?:\{:ok, ([a-z_]\w*)\}|([a-z_]\w*)) = (Agent\.start(?:_link)?\()', re.M)
+TYPED = re.compile(r'^(\s*)([a-z_]\w*): (agent|registry)\[([^\n=]*)\] = ((?:Agent\.start(?:_link)?|Registry\.start_link)\([^\n]*)$', re.M)
+TASK = re.compile(r'^(\s*)([a-z_]\w*)(?:: task\[[^\n=]*\])? = (Task\.start(?:_link)?\()', re.M)
+
+
+def started(text):
+    """Whether a text calls a function whose result follows Elixir where the
+    reference's did not."""
+    return bool(STARTED.search(text))
+
+
+def bound(text):
+    """A program written for the reference, with each name bound to the
+    start of an agent, a task or a registry bound to what the start gives
+    beside :ok, as the compiler reads it: the variant the front end makes of
+    {:ok, name} (tools/alchem-tagged.alc), or a tuple."""
+    text = AGENT.sub(lambda m: f'{m[1]}GenServer.On_start__tagged.ok__1({m[2] or m[3]}) = {m[4]}', text)
+    text = TASK.sub(r'\1{_, \2} = \3', text)
+    return TYPED.sub(r'\1started_\2: GenServer.On_start__tagged[\3[\4]] = \5\n\1GenServer.On_start__tagged.ok__1(\2) = started_\2', text)
+
+
+def matched(text):
+    """A program written for the reference with each name bound to the start
+    of an agent, a task or a registry matched to {:ok, name}, as Elixir
+    writes it."""
+    text = re.sub(r'^(\s*)([a-z_]\w*) = ((?:Agent|Task)\.start(?:_link)?\()', r'\1{:ok, \2} = \3', text, flags=re.M)
+    return re.sub(r'^(\s*)([a-z_]\w*): registry\[([^\n=]*)\] = (Registry\.start_link\([^\n]*)$', r'\1started_\2: GenServer.on_start[registry[\3]] = \4\n\1{:ok, \2} = started_\2', text, flags=re.M)
+
+
+def rebundled(bundle, change):
+    """A bundle (tools/alchem-bundle.alc: "#alchem-bundle N", a line
+    "# length path" for each file, then the files) with change made to the
+    text of each file."""
+    first, rest = bundle.split(b'\n', 1)
+    count = int(first.split()[1])
+    lines = rest.split(b'\n', count)
+    heads, body = lines[:count], lines[count]
+    files, at = [], 0
+    for head in heads:
+        _, size, path = head.split(b' ', 2)
+        files.append((path, body[at:at + int(size)]))
+        at += int(size)
+    files = [(path, change(text.decode('utf8', 'surrogateescape')).encode('utf8', 'surrogateescape')) for path, text in files]
+    return first + b'\n' + b''.join(b'# %d %s\n' % (len(text), path) for path, text in files) + b''.join(text for _, text in files)

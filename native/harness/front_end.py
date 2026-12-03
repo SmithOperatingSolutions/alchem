@@ -28,6 +28,7 @@ import sys
 import tempfile
 from concurrent.futures import ThreadPoolExecutor
 from importlib.util import module_from_spec, spec_from_file_location
+from elixir_forms import started
 
 ROOT = Path(__file__).resolve().parents[1]
 CASES = Path(__file__).resolve().parent / 'front-end-cases.json.xz'
@@ -106,10 +107,12 @@ MODULE_ATOM = re.compile(r':\d+:\d+: undefined binding [A-Z]\w*(?:\.[A-Z]\w*)*\n
 
 def quiet(seen, text, pinned=None):
     """What check may say that is not the pinned compiler's word: nothing,
-    its own message, that an extern the text has is gone, or what follows
-    a module's name the pinned checker did not take."""
+    its own message, that an extern the text has is gone, what follows a
+    module's name the pinned checker did not take, or anything of a text
+    that calls a function whose result follows Elixir where the pinned
+    one's did not (elixir_forms.started)."""
     return (seen[0] == 0 or any(word in seen[1] for word in UNEXPLAINED) or (EXTERN in seen[1] and 'extern ' in text)
-            or (pinned is not None and pinned[0] != 0 and bool(MODULE_ATOM.search(pinned[1]))))
+            or (pinned is not None and pinned[0] != 0 and bool(MODULE_ATOM.search(pinned[1]))) or started(text))
 # How many of the texts the pinned compiler refuses check explains as it
 # does, at the least: the count may only grow.
 EXPLAINED = 2005

@@ -2,8 +2,12 @@
 """The repository's own programs: alchem takes each the Go compiler takes.
 
 tests/fixtures, the suite the Go compiler's CI runs, passes under `alchem
-test`. Every program of tests/fixtures and examples that imports nothing is
-accepted by `alchem check`, but those the fixtures hold to be refused. And a
+test`, with the test files of tests/fixtures here (native/tests/fixtures),
+which only this compiler runs: those whose results follow Elixir where the
+frozen Go compiler's do not. The programs of native/tests/programs give what
+the files beside them say. Every program of these and examples that imports
+nothing is accepted by `alchem check`, but those the fixtures hold to be
+refused. And a
 reference to a builtin of one type (&String.reverse, Builtins of
 compiler/syntax/builtins.go) needs neither its arity nor an expected type.
 """
@@ -63,7 +67,7 @@ def verify(compiler):
         def check(path):
             done = subprocess.run([str(alchem), 'check', str(path)], capture_output=True, text=True, env=env, timeout=600)
             return path, done.returncode, done.stdout + done.stderr
-        alone = [path for folder in ('tests/fixtures', 'examples') for path in sorted((REPOSITORY / folder).rglob('*.alc')) if 'import "' not in path.read_text()]
+        alone = [path for folder in ('tests/fixtures', 'examples', 'native/tests/fixtures', 'native/tests/programs') for path in sorted((REPOSITORY / folder).rglob('*.alc')) if 'import "' not in path.read_text()]
         assert len(alone) > 80, len(alone)
         with ThreadPoolExecutor(4) as pool:
             for path, status, said in pool.map(check, alone):
@@ -87,10 +91,17 @@ def verify(compiler):
         done = subprocess.run([str(alchem), 'run', 'm.alc'], capture_output=True, text=True, cwd=work, env=env, timeout=600)
         assert (done.returncode, done.stdout, done.stderr) == (0, 'true\n"x+"\ntrue\n"y"\n"z"\n["a", "b"]\n', ''), done
         shutil.copytree(REPOSITORY / 'tests/fixtures', base / 'fixtures')
+        for path in sorted((ROOT / 'tests/fixtures').glob('*')):
+            assert not (base / 'fixtures' / path.name).exists(), path.name
+            shutil.copy(path, base / 'fixtures' / path.name)
         tests = subprocess.run([str(alchem), 'test', 'fixtures'], capture_output=True, text=True, cwd=base, env=env, timeout=1800)
         counted = re.search(r'^(\d+) tests, 0 failures$', tests.stdout, re.M)
         assert tests.returncode == 0 and counted and int(counted.group(1)) >= TESTS, (tests.returncode, tests.stdout[-3000:], tests.stderr[-1000:])
-    print(f'fixtures: {counted.group(1)} tests pass, {len(alone)} programs are accepted, {len(REFERENCES)} builtins are referred to')
+        shutil.copytree(ROOT / 'tests/programs', base / 'programs')
+        programs = subprocess.run([str(alchem), 'test', 'programs'], capture_output=True, text=True, cwd=base, env=env, timeout=1800)
+        passed = programs.stdout.count('PASS ')
+        assert programs.returncode == 0 and passed == len(list((ROOT / 'tests/programs').glob('*.alc'))), (programs.returncode, programs.stdout[-3000:], programs.stderr[-1000:])
+    print(f'fixtures: {counted.group(1)} tests pass, {passed} programs give what they should, {len(alone)} programs are accepted, {len(REFERENCES)} builtins are referred to')
 
 
 if __name__ == '__main__':

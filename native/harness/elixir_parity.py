@@ -17,6 +17,7 @@ from the list, so it only gets shorter). An example Elixir does not run
 from concurrent.futures import ThreadPoolExecutor
 import errno
 import hashlib
+from importlib.util import module_from_spec, spec_from_file_location
 import json
 import lzma
 from pathlib import Path
@@ -198,14 +199,16 @@ def recorded():
     return json.loads(lzma.decompress(CASES.read_bytes()))
 
 
-def ours(compiler, entries):
+def ours(alchem, entries):
+    """What the example gives built as alx builds it: through the front end,
+    which reads what Elixir writes ({:ok, agent} = Agent.start(...))."""
     with tempfile.TemporaryDirectory(prefix='alchem-elixir-parity-') as d:
-        built = subprocess.run([str(compiler)], input=alchem_program(entries).encode(), capture_output=True, env={'PATH': ''}, timeout=300)
-        if built.returncode:
-            return ['refused', built.stderr.decode('utf-8', 'replace')[:300]]
+        source = Path(d) / 't.alc'
+        source.write_text(alchem_program(entries))
         program = Path(d) / 'p'
-        program.write_bytes(built.stdout)
-        program.chmod(0o700)
+        built = subprocess.run([str(alchem), 'build', '-o', str(program), str(source)], capture_output=True, env={'PATH': '/usr/bin:/bin', 'HOME': d}, cwd=d, timeout=300)
+        if built.returncode:
+            return ['refused', (built.stdout + built.stderr).decode('utf-8', 'replace').replace(str(d), 'DIR')[:300]]
         work = Path(d) / 'work'
         work.mkdir()
         return run([str(program)], work, b'')
@@ -224,8 +227,14 @@ def verify(compiler):
     names = {name for name, _ in cases}
     assert set(DEPARTURES) <= names, f'departures of no example: {sorted(set(DEPARTURES) - names)}'
     compared = [(name, entries) for name, entries in cases if answers[key(entries)][0] == 0]
-    with ThreadPoolExecutor(8) as pool:
-        got = list(pool.map(lambda case: ours(compiler, case[1]), compared))
+    spec = spec_from_file_location('build_alchem', ROOT / 'scripts/build-alchem.py')
+    builder = module_from_spec(spec)
+    spec.loader.exec_module(builder)
+    with tempfile.TemporaryDirectory(prefix='alchem-elixir-parity-') as top:
+        alchem = Path(top) / 'alchem'
+        builder.build(compiler, alchem, builder.platform_of(compiler).startswith('darwin/'))
+        with ThreadPoolExecutor(8) as pool:
+            got = list(pool.map(lambda case: ours(alchem, case[1]), compared))
     wrong = []
     for (name, entries), (status, out) in zip(compared, got):
         theirs = answers[key(entries)][1]
