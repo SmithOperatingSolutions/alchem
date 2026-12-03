@@ -287,8 +287,7 @@ REJECTS=['defmodule Main do\n  def main() do\ns = Stream.map([1], fn x -> x end)
  'defmodule Main do\n  def f(s: stream[integer]): list[integer] do\n    Enum.to_list(s)\n  end\n  def main() do\nIO.inspect(f(MapSet.new([1])))\n  end\nend\n',
  'defmodule Main do\n\n  def main() do\nIO.inspect(Enum.to_list(Stream.cycle()))\n  end\nend\n',
  'defmodule Main do\n\n  def main() do\ns: set[list[integer]] = MapSet.new()\nIO.inspect(s)\n  end\nend\n',
- 'defmodule Main do\n\n  def main() do\nIO.inspect(MapSet.new([1]) |> Enum.map(fn x -> x end) |> MapSet.size())\n  end\nend\n',
- 'defmodule Main do\n\n  def main() do\nIO.inspect(send(self(), Stream.map([1], fn x -> x end)))\n  end\nend\n']
+ 'defmodule Main do\n\n  def main() do\nIO.inspect(MapSet.new([1]) |> Enum.map(fn x -> x end) |> MapSet.size())\n  end\nend\n']
 
 
 def verify(compiler):

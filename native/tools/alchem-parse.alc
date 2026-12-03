@@ -842,7 +842,7 @@ end
         end
       else
         if t.kind == "sigil" do sigil(p, t, e) else
-          if t.kind == "identifier" and t.text in ["if", "unless", "case", "cond", "with"] do
+          if t.kind == "identifier" and t.text in ["if", "unless", "case", "cond", "with", "receive"] and (t.text != "receive" or ahead(p, 1).text == "do") do
             with ok({st, p1}) <- compound(plain(p), statement(t.line, t.column)) do
               ok({set(e, [{"Kind", s("value")}, {"Body", AlchemJson.J.list([st])}]), restore(p1, p)})
             else
@@ -1511,7 +1511,7 @@ end
   def one_statement(p: P, t: AlchemLexer.Token): result[tuple[AlchemJson.J, P], string] do
     st = statement(t.line, t.column)
     next = ahead(p, 1)
-    if t.kind == "identifier" and t.text in ["if", "unless", "case", "cond", "with"] do compound(p, st) else
+    if t.kind == "identifier" and t.text in ["if", "unless", "case", "cond", "with", "receive"] and (t.text != "receive" or ahead(p, 1).text == "do") do compound(p, st) else
       if t.kind == "identifier" and t.text == "check" and next.text == "all" and next.kind == "identifier" do check_all(p, st) else
         if t.text == "return" do
           with ok({e, p1}) <- expr_at(adv(p), 0) do ok({set(st, [{"Kind", s("return")}, {"Expr", e}]), p1}) else
@@ -1612,6 +1612,11 @@ end
           error(why) -> error(why)
         end
       "with" -> with_statement(adv(p), t, set(st, [{"Kind", s("with")}]))
+      "receive" ->
+        case receive_statement(%P{p | cond_arms: false, trying: p.trying + 1}, t, st) do
+          ok({made_st, p1}) -> ok({made_st, %P{p1 | cond_arms: p.cond_arms, trying: p.trying}})
+          error(why) -> error(why)
+        end
       "case" ->
         case case_statement(%P{p | cond_arms: false}, t, st) do
           ok({made_st, p1}) -> ok({made_st, %P{p1 | cond_arms: p.cond_arms}})
@@ -1725,6 +1730,43 @@ end
       end
     else
       error(why) -> error(why)
+    end
+  end
+  # receive do pattern -> body ... after timeout -> body end, as Elixir's:
+  # the arms in Arms, and with after, the timeout in Expr and its body in
+  # Else. The arms end at after, as a try's body does (trying).
+  def receive_statement(p: P, t: AlchemLexer.Token, st: AlchemJson.J): result[tuple[AlchemJson.J, P], string] do
+    with ok({_, p1}) <- expect(adv(p), "identifier", "do"),
+         ok({arms, p2}) <- receive_arms(p1, []) do
+      {closed, p3} = closing(p2, arms)
+      if peek(p3).text == "after" do
+        column = peek(adv(p3)).column
+        with ok({timeout, p4}) <- expr_at(adv(p3), 0),
+             ok({_, p5}) <- expect(p4, "->", ""),
+             ok({body, p6}) <- block(%P{p5 | arm_column: column}, true),
+             ok({_, p7}) <- expect(p6, "identifier", "end") do
+          ok({set(st, [{"Kind", s("receive_block")}, {"Arms", made(closed)}, {"Expr", timeout}, {"Else", made(body)}]), p7})
+        else
+          error(why) -> error(why)
+        end
+      else
+        if closed == [] do error(problem(t.line, t.column, "receive requires branches or after")) else
+          with ok({_, p4}) <- expect(p3, "identifier", "end") do
+            ok({set(st, [{"Kind", s("receive_block")}, {"Arms", made(closed)}]), p4})
+          else
+            error(why) -> error(why)
+          end
+        end
+      end
+    else
+      error(why) -> error(why)
+    end
+  end
+  def receive_arms(p: P, done: list[AlchemJson.J]): result[tuple[list[AlchemJson.J], P], string] do
+    if peek(p).text == "end" or peek(p).text == "after" or peek(p).kind == "EOF" do ok({done, p}) else
+      with ok({one, p1}) <- one_arm(p) do receive_arms(p1, done ++ [one]) else
+        error(why) -> error(why)
+      end
     end
   end
   def case_arms(p: P, done: list[AlchemJson.J]): result[tuple[list[AlchemJson.J], P], string] do

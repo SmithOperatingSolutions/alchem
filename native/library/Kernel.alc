@@ -51,6 +51,51 @@
     r: pid[tuple[]] = %pid{at: Sys.peek(Process._g())}
     r
   end
+# Elixir's messages (AlchemTyping.elixir_send). A process takes up to
+# 65536 messages waiting: one that has none set takes them when sent to.
+#: _mailbox/1
+  def _mailbox(p: integer): integer do
+    if Sys.peek(p + 136) == 0 do Sys.poke(p + 136, 65536) else 0 end
+  end
+# send(pid, message): the message, given to the process's mailbox.
+#: _send/2 needs Process._check/1 Process._g/0 Process._send/4 _mailbox/1
+  def _send(p: pid[a], m: b): b do
+    if Process.__word(p) == 0 or p.at == 0 do raise("invalid or foreign PID") end
+    g = Process._g()
+    Process._check(g)
+    Kernel._mailbox(p.at)
+    Process._send(g, p.at, Process.__word(m), -1)
+    m
+  end
+# spawn(fn -> ... end): the function run in a process of its own.
+#: _spawned/2 needs Process._fresh/2 Process._g/0 Process._link/3 Process._start/3 Task._run/1
+  def _spawned(f: fn[a], link: boolean): pid[tuple[]] do
+    g = Process._g()
+    p = Process._fresh(g, 65536)
+    w: fn[integer] = fn(): integer do Task._run(f) end
+    Process._start(g, p, Process.__word(w))
+    if link do Process._link(g, Sys.peek(g), p) end
+    r: pid[tuple[]] = %pid{at: p}
+    r
+  end
+#: _spawn/1 needs _spawned/2
+  def _spawn(f: fn[a]): pid[tuple[]] do
+    Kernel._spawned(f, false)
+  end
+#: _spawn_link/1 needs _spawned/2
+  def _spawn_link(f: fn[a]): pid[tuple[]] do
+    Kernel._spawned(f, true)
+  end
+# receive: the first message of the running process that f takes, waited
+# for up to ms milliseconds (-1 for no end); timed when none came.
+#: _receive/3 needs Process._check/1 Process._g/0 Process._match/4 _mailbox/1
+  def _receive(f: fn[m, boolean], ms: integer, timed: m): m do
+    g = Process._g()
+    Process._check(g)
+    p = Sys.peek(g)
+    Kernel._mailbox(p)
+    if Process._match(g, p, ms, Process.__word(f)) == 0 do timed else Process.__any(Sys.peek(g + 184)) end
+  end
 #: then/2
   def then(value: a, f: fn[a, b]): b do
     f(value)
