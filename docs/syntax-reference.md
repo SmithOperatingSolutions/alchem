@@ -51,7 +51,7 @@ Integers, floats, booleans and strings.
 
 - integer is signed 64-bit and overflow fails at run time; float is 64-bit.
 - A float literal needs digits on both sides of the point: 1.0, not 1.
-- There is no implicit conversion: 1 + 1.5 is a type error. Use Float.from_integer, round, trunc.
+- An integer meets a float as a float, as in Elixir: 1 + 1.5 is 2.5, and 7 / 2 is 3.5. div(7, 2) is the integer quotient; round and trunc give integers back.
 - A float in interpolation or to_string is its shortest text, in exponent form when that is shorter: 1000.0 is "1.0e3" and 1250.0 is "1250.0". inspect keeps plain digits.
 - There is no nil: use option and result. Atoms are a type of their own (see atoms).
 
@@ -97,7 +97,7 @@ See also: alchem syntax patterns, alchem syntax values
 
 Arithmetic, comparison, boolean, string and list operators.
 
-- Arithmetic: + - * / on two integers or two floats; integer / truncates; % and rem are integer remainder; ** is power.
+- Arithmetic: + - * on numbers, an integer with a float giving a float; / always gives a float, as Elixir's; div is the integer quotient; % and rem are integer remainder; ** is power.
 - Comparison: == != < <= > >=. == compares lists, tuples, maps, structs and sum types structurally.
 - Boolean: and, or, not (also && || !); operands must be booleans.
 - Strings: <> concatenates; text =~ ~r/pattern/ tests a regular expression.
@@ -108,7 +108,7 @@ Arithmetic, comparison, boolean, string and list operators.
 Example: operators
 
 ```elixir
-assert(7 / 2 == 3 and 7 % 2 == 1)
+assert(div(7, 2) == 3 and 7 % 2 == 1 and 7 / 2 == 3.5)
 assert(2 ** 10 == 1024)
 assert(7.0 / 2.0 == 3.5)
 assert("al" <> "chem" == "alchem")
@@ -643,7 +643,7 @@ Example: rescuing a failure
 defmodule Example do
   def safe_div(a: integer, b: integer): result[integer, string] do
     try do
-      ok(a / b)
+      ok(div(a, b))
     rescue
       "division by zero" -> error("cannot divide by zero")
       message -> error(message)
@@ -941,7 +941,7 @@ Example: returning and matching
 defmodule Example do
   def halve(n: integer): result[integer, string] do
     if n % 2 == 0 do
-      ok(n / 2)
+      ok(div(n, 2))
     else
       error("#{n} is odd")
     end
