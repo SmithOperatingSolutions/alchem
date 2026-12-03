@@ -929,7 +929,7 @@ RUNS=[('defmodule Example do\n'
   b'<stdin>:4:40: division by zero\n  at Example.main <closure> (<stdin>:4)\n'),
  ('defmodule Example do\n'
   '  def main() do\n'
-  'r: GenServer.On_start__tagged[registry[string, integer]] = Registry.start_link([keys: :some])\n'
+  'r: GenServer.On_start__tagged[registry[string, integer]] = Registry.start_link([{:keys, Supervisor.Option__tagged.__atom__1(:some)}])\n'
   '  end\n'
   'end\n',
   2,
@@ -937,12 +937,12 @@ RUNS=[('defmodule Example do\n'
   b'<stdin>:3:60: keys: is :unique or :duplicate, not :some\n  at Example.main (<stdin>:3)\n'),
  ('defmodule Example do\n'
   '  def main() do\n'
-  'r: GenServer.On_start__tagged[registry[string, integer]] = Registry.start_link([key: :unique])\n'
+  'r: GenServer.On_start__tagged[registry[string, integer]] = Registry.start_link([{:key, Supervisor.Option__tagged.__atom__1(:unique)}])\n'
   '  end\n'
   'end\n',
   2,
   b'',
-  b'<stdin>:3:60: unknown option :key; Registry.start_link takes keys:\n  at Example.main (<stdin>:3)\n'),
+  b'<stdin>:3:60: unknown option :key; Registry.start_link takes keys:, name: and partitions:\n  at Example.main (<stdin>:3)\n'),
  ('defmodule Example do\n'
   '  def main() do\n'
   'r: GenServer.On_start__tagged[registry[string, integer]] = Registry.start_link([])\n'
@@ -954,7 +954,7 @@ RUNS=[('defmodule Example do\n'
   b':3)\n'),
  ('defmodule Example do\n'
   '  def main() do\n'
-  'r: GenServer.On_start__tagged[registry[string, integer]] = Registry.start_link([keys: :unique], [partitions: 0])\n'
+  'r: GenServer.On_start__tagged[registry[string, integer]] = Registry.start_link([{:keys, Supervisor.Option__tagged.__atom__1(:unique)}, {:partitions, Supervisor.Option__tagged.__integer__1(0)}])\n'
   '  end\n'
   'end\n',
   2,
@@ -962,13 +962,12 @@ RUNS=[('defmodule Example do\n'
   b'<stdin>:3:60: partitions: is from 1 to 1024\n  at Example.main (<stdin>:3)\n'),
  ('defmodule Example do\n'
   '  def main() do\n'
-  'r: GenServer.On_start__tagged[registry[string, integer]] = Registry.start_link([keys: :unique], [parts: 2])\n'
+  'r: GenServer.On_start__tagged[registry[string, integer]] = Registry.start_link([{:keys, Supervisor.Option__tagged.__atom__1(:unique)}, {:parts, Supervisor.Option__tagged.__integer__1(2)}])\n'
   '  end\n'
   'end\n',
   2,
   b'',
-  b'<stdin>:3:60: unknown option :parts; the numbers Registry.start_link takes are partitions:\n  at Example.'
-  b'main (<stdin>:3)\n'),
+  b'<stdin>:3:60: unknown option :parts; Registry.start_link takes keys:, name: and partitions:\n  at Example.main (<stdin>:3)\n'),
  ('defmodule Example do\n'
   '  def main() do\n'
   'me: pid[tuple[string, integer]] = Process.self(8)\n'
@@ -1591,15 +1590,21 @@ RUNS=[('defmodule Example do\n'
   b''),
  ('defmodule Example do\n'
   '  def main() do\n'
-  'rooms: registry[string, integer] = Registry.start_link([keys: :duplicate])\n'
-  'IO.puts(inspect([Registry.register(rooms, "lobby", 1), Registry.register(rooms, "hall", 2)]))\n'
+  'started: GenServer.On_start__tagged[registry[string, integer]] = Registry.start_link([{:keys, Supervisor.Option__tagged.__atom__1(:duplicate)}])\n'
+  'GenServer.On_start__tagged.ok__1(rooms) = started\n'
+  'IO.puts(inspect(Enum.map([Registry.register(rooms, "lobby", 1), Registry.register(rooms, "hall", 2)], fn(r: Registry.Registered__tagged): atom do\n'
+  '  case r do\n'
+  '    Registry.Registered__tagged.ok__1(_) -> :ok\n'
+  '    _ -> :error\n'
+  '  end\n'
+  'end)))\n'
   'IO.puts(inspect(Enum.map(Registry.select(rooms, fn key, _, _ -> key == "hall" end), fn {key, _, value} -> '
   '{key, value} end)))\n'
   'IO.puts(inspect(length(Registry.select(rooms, fn _, _, _ -> true end))))\n'
   '  end\n'
   'end\n',
   0,
-  b'[ok({}), ok({})]\n[{"hall", 2}]\n2\n',
+  b'[:ok, :ok]\n[{"hall", 2}]\n2\n',
   b''),
  ('defmodule Example do\n'
   '  def echo(self: pid[integer], total: integer): integer do\n'

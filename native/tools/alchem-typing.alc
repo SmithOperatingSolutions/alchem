@@ -332,6 +332,12 @@ defmodule AlchemTyping do
     declared: map[string, AlchemJson.J]
     implementations: map[string, list[AlchemJson.J]]
     notes: agent[list[Note]]
+    # The types of the registries and agents a program names (named notes
+    # of a walk before), by kind:name, which a call given the name takes.
+    names: map[string, list[string]]
+    # A walk that only learns names: a call given a name it does not know
+    # yet goes on as if it held integers.
+    gathering: boolean
   end
 
   # What the walk notes of type variables as it goes (the checker's needs,
@@ -351,6 +357,11 @@ defmodule AlchemTyping do
     # GenServer gave the module (genServerCall): the callee and each
     # argument, "#k" for the k-th written or the text to write.
     served(source: string, line: integer, column: integer, callee: string, args: list[string])
+    # What a name stands for, learned where it is given its types: a
+    # registry's key and value types where Registry.register is given its
+    # name, an agent's state where Agent.start or start_link is given
+    # name:. kind:name, as names keeps it.
+    named(name: string, types: list[string])
   end
 
   def note(c: Ctx, n: Note): boolean do
@@ -3176,13 +3187,14 @@ defmodule AlchemTyping do
 
   def library_call(c: Ctx, e: AlchemJson.J, entry: Lib, scope: map[string, string], want: string, f: Flow): result[tuple[string, Flow], tuple[string, string]] do
     vars = entry.vars
-    b0 = if want != "" and entry.result != "void" do
+    args = its(e, "Args")
+    b00 = if want != "" and entry.result != "void" do
       case unify(entry.result, want, vars, none_map()) do
         some(trial) -> settled(trial)
         none -> none_map()
       end
     else none_map() end
-    args = its(e, "Args")
+    b0 = named_types(c, entry, args, b00)
     order = if entry.name == "Enum.into" and length(args) == 3 do [0, 2, 1] else Enum.map(Enum.with_index(args), fn {_, i} -> i end) end
     start: result[tuple[map[string, string], Flow], tuple[string, string]] = ok({b0, f})
     walked = Enum.reduce(order, start, fn i, sofar ->
@@ -3228,10 +3240,19 @@ defmodule AlchemTyping do
     end)
     case walked do
       error(s) -> error(s)
-      ok({b, next}) ->
+      ok({b1, next}) ->
+        name_noted(c, entry, args, b1)
+        # A registry started under a name nothing gives types to holds
+        # nothing that needs them.
+        # Nor does metadata under a key nothing puts: meta gives :error. A
+        # walk that learns names goes on past any name it does not know.
+        b = if (c.gathering or entry.name == "Registry.start_link" or entry.name == "Registry.meta") and given_name(entry, args) != "" do
+          Enum.reduce(["k", "v", "m", "s"], b1, fn v, sofar -> if Map.has_key?(sofar, v) or not (v in entry.vars) do sofar else Map.put(sofar, v, "integer") end end)
+        else b1 end
         problem = library_problem(c, entry, b)
         if problem != "" do fail(e, problem) else
           result = instantiate(entry.result, vars, b)
+          if b0 != b00 or b != b1 do settled_call(c, e, entry, args, b, result) end
           if result == "void" do typed(result, next) else
             message = well_formed(c, result, c.vars)
             if message != "" do fail(e, message) else
@@ -3239,6 +3260,95 @@ defmodule AlchemTyping do
             end
           end
         end
+    end
+  end
+
+  # A call whose types come from what its name stands for, which the
+  # compiler cannot see: it is given the call's result type (-12) and the
+  # types of each function written without them (-13).
+  def settled_call(c: Ctx, e: AlchemJson.J, entry: Lib, args: list[AlchemJson.J], b: map[string, string], result: string): boolean do
+    Enum.each(Enum.with_index(args), fn {arg, i} ->
+      if tx(arg, "Kind") == "lambda" do
+        {head, parts} = split(instantiate(Enum.at(entry.params, i, ""), entry.vars, b))
+        if head == "fn" do note(c, Note.tagged(current_source(c), num(arg, "Line"), num(arg, "Column"), Enum.join(parts, "\u{1E}"), -13)) else false end
+      else false end
+    end)
+    # A result of no variable is given by the function already.
+    words = Regex.split(~r/[^A-Za-z0-9_]+/, entry.result)
+    open = Enum.any?(entry.vars, fn v -> v in words end)
+    if result != "void" and open do note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), result, -12)) else false end
+  end
+
+  # The name a call is given as its first argument, written as an atom or
+  # a module's name, as kind:name; "" for none.
+  def given_name(entry: Lib, args: list[AlchemJson.J]): string do
+    kind = if String.starts_with?(entry.name, "Registry.") do "registry" else if String.starts_with?(entry.name, "Agent.") do "agent" else "" end end
+    if entry.name == "Registry.start_link" and length(args) == 1 do
+      written = option_name(hd(args))
+      if written == "" do "" else "registry:" <> written end
+    else
+      if kind == "" or args == [] or Enum.at(entry.params, 0, "") != "atom" do "" else
+        written = atom_written(hd(args))
+        if written == "" do "" else kind <> ":" <> written end
+      end
+    end
+  end
+  # The name a keyword list of options gives with name:, "" for none.
+  def option_name(options: AlchemJson.J): string do
+    given = Enum.flat_map(its(options, "Args"), fn pair ->
+      case its(pair, "Args") do
+        [key, value] -> if tx(key, "Kind") == "literal" and atom_written(key) == "name" do [atom_written(value)] else [] end
+        _ -> []
+      end
+    end)
+    case given do
+      [written] -> written
+      _ -> ""
+    end
+  end
+  def atom_written(a: AlchemJson.J): string do
+    case tx(a, "Kind") do
+      "literal" -> if tx(g(a, "Value"), "Kind") == "atom" do tx(g(a, "Value"), "Text") else "" end
+      "name" -> if AlchemParse.upper_first?(tx(a, "Name")) do "Elixir." <> tx(a, "Name") else "" end
+      "variant" -> if its(a, "Children") == [] and AlchemParse.upper_first?(tx(a, "Name")) do "Elixir." <> tx(a, "Name") else "" end
+      _ -> ""
+    end
+  end
+  # The variables a call given a name takes from what the name stands for.
+  def named_types(c: Ctx, entry: Lib, args: list[AlchemJson.J], b: map[string, string]): map[string, string] do
+    name = given_name(entry, args)
+    metaed = if entry.name == "Registry.meta" and name != "" do Map.get(c.names, meta_name(name, args)) else none end
+    case metaed do
+      some([m]) -> if Map.has_key?(b, "m") do b else Map.put(b, "m", m) end
+      _ -> named_kinds(c, entry, name, b)
+    end
+  end
+  # A registry's metadata under a key: meta:kind:name:key.
+  def meta_name(name: string, args: list[AlchemJson.J]): string do
+    key = atom_written(Enum.at(args, 1, nojson()))
+    if key == "" do "" else "meta:" <> name <> ":" <> key end
+  end
+  def named_kinds(c: Ctx, entry: Lib, name: string, b: map[string, string]): map[string, string] do
+    if name == "" do b else
+      case Map.get(c.names, name) do
+        none -> b
+        some(types) ->
+          wanted = if String.starts_with?(name, "registry:") do ["k", "v"] else ["s"] end
+          Enum.reduce(Enum.zip(wanted, types), b, fn {v, typ}, sofar -> if v in entry.vars and not Map.has_key?(sofar, v) do Map.put(sofar, v, typ) else sofar end end)
+      end
+    end
+  end
+  # Where a name is given its types: Registry.register(Name, key, value),
+  # Agent.start or start_link with name: Name.
+  def name_noted(c: Ctx, entry: Lib, args: list[AlchemJson.J], b: map[string, string]): boolean do
+    name = given_name(entry, args)
+    if entry.name == "Registry.put_meta" and name != "" and meta_name(name, args) != "" and Map.has_key?(b, "m") do note(c, Note.named(meta_name(name, args), [Map.get(b, "m", "")])) else
+    if entry.name == "Registry.register" and name != "" and Map.has_key?(b, "k") and Map.has_key?(b, "v") do note(c, Note.named(name, [Map.get(b, "k", ""), Map.get(b, "v", "")])) else
+      if (entry.name == "Agent.start" or entry.name == "Agent.start_link") and length(args) == 2 and Map.has_key?(b, "s") do
+        written = option_name(Enum.at(args, 1, nojson()))
+        if written != "" do note(c, Note.named("agent:" <> written, [Map.get(b, "s", "")])) else false end
+      else false end
+    end
     end
   end
 
@@ -3977,7 +4087,15 @@ defmodule AlchemTyping do
     n = tx(e, "Name")
     args0 = its(e, "Args")
     case Map.get(c.functions, n) do
-      none -> if type_test?(n, args0) do type_test(c, e, n, hd(args0), scope, f) else undefined(c, e, n, length(args0)) end
+      none ->
+        if type_test?(n, args0) do type_test(c, e, n, hd(args0), scope, f) else
+          # Elixir's self(): the process running, which the compiler is
+          # given as Kernel._self().
+          if n == "self" and args0 == [] do
+            note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), "Kernel._self", -4))
+            typed("pid[tuple[]]", f)
+          else undefined(c, e, n, length(args0)) end
+        end
       some(fun0) ->
         if tx(fun0, "Name") == "main" do undefined(c, e, n, length(args0)) else
           picked = if Map.has_key?(c.functions, form_name(n, 2)) do form(c, e, scope, f) else ok(fun0) end
@@ -4228,7 +4346,9 @@ defmodule AlchemTyping do
         ok({returned, now, flow}) ->
           step = if returned do error(at(s, "unreachable statement after return")) else statement(c, s, i == count - 1, now, result, flow) end
           case step do
-            error(stop) -> error(mark(stop, flow))
+            # A walk that only learns names goes on past what it cannot
+            # type yet.
+            error(stop) -> if c.gathering do ok({returned, now, flow}) else error(mark(stop, flow)) end
             ok(done) -> ok(done)
           end
       end
@@ -4716,17 +4836,45 @@ defmodule AlchemTyping do
   # What the walk ends in: {"found", message}, {"skip", why} or {"clean", ""}.
   def outcome_noted(program: AlchemJson.J): tuple[tuple[string, string], list[Note]] do
     nothing: list[Note] = []
-    holder = held(Agent.start(fn -> nothing end))
-    said = outcome(program, holder)
-    notes = Enum.filter(Agent.get(holder, fn held -> held end), fn n ->
+    none_named: map[string, list[string]] = %{}
+    # A name given its types somewhere types every call given it: the walk
+    # is made again knowing them, until it learns no more.
+    {first, made} = walked(program, none_named, false)
+    learned = learned_names(made, none_named)
+    {again, notes} = if map_size(learned) == 0 and not (elem(first, 0) == "found" and String.contains?(elem(first, 1), "cannot infer")) do {first, made} else
+      walked(program, gathered(program, learned, 4), false)
+    end
+    {again, Enum.filter(notes, fn n ->
       case n do
         Note.tagged(_, _, _, _, _) -> true
         Note.served(_, _, _, _, _) -> true
         _ -> false
       end
-    end)
+    end)}
+  end
+
+  def walked(program: AlchemJson.J, names: map[string, list[string]], gathering: boolean): tuple[tuple[string, string], list[Note]] do
+    nothing: list[Note] = []
+    holder = held(Agent.start(fn -> nothing end))
+    said = outcome(program, holder, names, gathering)
+    made = Agent.get(holder, fn held -> held end)
     Agent.stop(holder)
-    {said, notes}
+    {said, made}
+  end
+  def learned_names(made: list[Note], names: map[string, list[string]]): map[string, list[string]] do
+    Enum.reduce(made, names, fn n, sofar ->
+      case n do
+        Note.named(name, types) -> if Map.has_key?(sofar, name) do sofar else Map.put(sofar, name, types) end
+        _ -> sofar
+      end
+    end)
+  end
+  # The names the program gives types to, learned by walks that go on past
+  # a call of a name not known yet, until a walk learns no more.
+  def gathered(program: AlchemJson.J, names: map[string, list[string]], left: integer): map[string, list[string]] do
+    {_, made} = walked(program, names, true)
+    learned = learned_names(made, names)
+    if map_size(learned) == map_size(names) or left <= 1 do learned else gathered(program, learned, left - 1) end
   end
 
   # The agent a start gave.
@@ -4737,7 +4885,7 @@ defmodule AlchemTyping do
     end
   end
 
-  def outcome(program: AlchemJson.J, holder: agent[list[Note]]): tuple[string, string] do
+  def outcome(program: AlchemJson.J, holder: agent[list[Note]], names: map[string, list[string]], gathering: boolean): tuple[string, string] do
     functions = its(program, "Functions")
     named = reserved_type(program)
     if elem(named, 0) == "found" do named else if not null?(program, "Replaced") or Enum.any?(functions, fn fun -> tx(fun, "Extern") != "" end) do {"skip", "replaced modules, or an extern (AlchemCheck.extern_problem)"} else
@@ -4750,7 +4898,7 @@ defmodule AlchemTyping do
             ok({types, variants}) ->
               nothing: list[Note] = []
               notes = held(Agent.start(fn -> nothing end))
-              c = %Ctx{t: t, functions: Map.new(Enum.map(functions, fn fun -> {tx(fun, "Name"), fun} end)), types: types, variants: variants, vars: none_strings(), current: "", declared: declared, implementations: implementations, notes: notes}
+              c = %Ctx{t: t, functions: Map.new(Enum.map(functions, fn fun -> {tx(fun, "Name"), fun} end)), types: types, variants: variants, vars: none_strings(), current: "", declared: declared, implementations: implementations, notes: notes, names: names, gathering: gathering}
               given: result[list[AlchemJson.J], tuple[string, string]] = case declarations(c, program) do
                 error(stop) -> error(stop)
                 ok(_) -> if Enum.any?(functions, fn fun -> tx(fun, "Test") != "" end) do contexts(c, program, functions) else ok(functions) end
@@ -4760,9 +4908,13 @@ defmodule AlchemTyping do
                 ok(made) ->
                   walking = %Ctx{c | functions: Map.new(Enum.map(made, fn fun -> {tx(fun, "Name"), fun} end))}
                   start: result[integer, tuple[string, string]] = ok(0)
+                  # Every function is walked, the first that fails saying
+                  # why: what a later one names is learned all the same.
                   walked = Enum.reduce(made, start, fn fun, sofar ->
                     case sofar do
-                      error(stop) -> error(stop)
+                      error(stop) ->
+                        function(walking, fun)
+                        error(stop)
                       ok(_) -> function(walking, fun)
                     end
                   end)
@@ -4771,6 +4923,7 @@ defmodule AlchemTyping do
                     case n do
                       Note.tagged(_, _, _, _, _) -> true
                       Note.served(_, _, _, _, _) -> true
+                      Note.named(_, _) -> true
                       _ -> false
                     end
                   end)

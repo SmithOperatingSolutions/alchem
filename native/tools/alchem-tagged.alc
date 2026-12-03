@@ -102,7 +102,8 @@ defmodule AlchemTagged do
     [%Declared{module: "GenServer", tagged: ["on_start", "reason", "start_error", "continue", "init_result", "call_result", "noreply_result"], aliases: []},
      %Declared{module: "Supervisor", tagged: ["option", "init_result", "child", "done"], aliases: []},
      %Declared{module: "DynamicSupervisor", tagged: ["init_result"], aliases: []},
-     %Declared{module: "Task", tagged: ["yield_result"], aliases: []}]
+     %Declared{module: "Task", tagged: ["yield_result"], aliases: []},
+     %Declared{module: "Registry", tagged: ["registered", "taken", "updated", "found"], aliases: []}]
   end
 
   # Whether a text may use GenServer, mark a callback with @impl or end a
@@ -235,7 +236,11 @@ defmodule AlchemTagged do
             if fields == -7 do keyword_key_edits(text, at) else
               if fields == -8 do update_edits(text, at, String.to_integer(constructor)) else
                 if fields == -9 do field_edits(text, at, constructor) else
-                  if fields == -10 or fields == -11 do test_edits(text, at, constructor, fields == -11) else [] end
+                  if fields == -10 or fields == -11 do test_edits(text, at, constructor, fields == -11) else
+                    if fields == -12 do typed_call_edits(text, at, compiled_type(constructor, module, tables)) else
+                      if fields == -13 do typed_lambda_edits(text, at, Enum.map(String.split(constructor, "\u{1E}"), fn typ -> compiled_type(typ, module, tables) end)) else [] end
+                    end
+                  end
                 end
               end
             end
@@ -255,7 +260,12 @@ defmodule AlchemTagged do
     kept = Enum.filter(types ++ values ++ Enum.filter(nil_edits(text, starts), fn n -> not Enum.any?(values, fn v -> v.start == n.start end) end), fn e -> not Enum.any?(declarations, fn d -> e.start >= d.start and e.stop <= d.stop end) end)
     # Of the edits at one place, the one listed later is written first: a
     # wrap's ) inside the ] of the options it is among.
-    applied(text, Enum.sort_by(declarations ++ kept ++ calls ++ modules ++ options ++ wraps ++ serving ++ impl_edits(text), fn e -> -e.start end))
+    # A type test the checker settled is given as its value: what was to
+    # be made of the value it tested is not written.
+    settled = Enum.flat_map(Enum.uniq(here), fn {_, line, column, constructor, fields} -> if fields == -10 do test_edits(text, offset(text, starts, line, column), constructor, false) else [] end end)
+    all = declarations ++ kept ++ calls ++ modules ++ options ++ wraps ++ serving ++ impl_edits(text)
+    outside = Enum.filter(all, fn e -> not Enum.any?(settled, fn s -> e.start >= s.start and e.stop <= s.stop and not (e.start == s.start and e.stop == s.stop) end) end)
+    applied(text, Enum.sort_by(outside, fn e -> -e.start end))
   end
 
   # ---- Values of a type a union holds ----
@@ -403,7 +413,9 @@ defmodule AlchemTagged do
       close = closing(text, at + 1, 1) - 1
       spans = argument_spans(text, at + 1, close)
       case spans do
-        [_, {second, _}] -> [%Edit{start: at, stop: second, text: made <> "("}, %Edit{start: close, stop: close + 1, text: ")"}]
+        # The rest may be a keyword list written without brackets,
+        # {Registry, keys: :unique, name: Reg}.
+        [_, {second, _} | _] -> [%Edit{start: at, stop: second, text: made <> "("}, %Edit{start: close, stop: close + 1, text: ")"}]
         _ -> []
       end
     end
@@ -721,6 +733,28 @@ defmodule AlchemTagged do
         end
         end
       end
+    end
+  end
+
+  # A call at at whose result type the compiler is not given otherwise: a
+  # function of that result, called at once.
+  def typed_call_edits(text: string, at: integer, typ: string): list[Edit] do
+    open = spaces_end(text, name_end(text, at))
+    if AlchemLexer.byte(text, open) != 40 do [] else
+      close = closing(text, open + 1, 1)
+      if close < 0 do [] else [%Edit{start: at, stop: at, text: "(fn(): " <> typ <> " do "}, %Edit{start: close, stop: close, text: " end).()"}] end
+    end
+  end
+  # fn a, b -> at at, written with the types the checker gave its
+  # parameters and result: fn(a: A, b: B): R do. Patterns are left alone.
+  def typed_lambda_edits(text: string, at: integer, types: list[string]): list[Edit] do
+    arrow = AlchemLexer.find(text, at, "->")
+    head = if arrow < 0 do "" else AlchemLexer.part(text, at + 2, arrow) end
+    names = Enum.map(String.split(head, ","), fn n -> String.trim(n) end)
+    plain = arrow > 0 and not String.contains?(head, "\n") and length(names) == length(types) - 1 and Enum.all?(names, fn n -> Regex.match?(~r/^[a-z_][A-Za-z0-9_]*$/, n) end)
+    if not plain do [] else
+      written = Enum.join(Enum.map(Enum.zip(names, Enum.take(types, length(names))), fn {n, typ} -> n <> ": " <> typ end), ", ")
+      [%Edit{start: at, stop: arrow + 2, text: "fn(" <> written <> "): " <> List.last(types, "") <> " do"}]
     end
   end
 

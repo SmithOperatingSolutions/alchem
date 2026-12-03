@@ -40,10 +40,16 @@ def shown(text,root):
     return re.sub(r'( did not compile:\n)(  [^\n]*\n)+',r'\1  (message)\n',text)
 
 
+# The files of the key-value example that use Registry, whose results follow
+# Elixir's now ({pid, value} from lookup), are the example's as it is.
+CURRENT={'kv':('lib/kv.alc','lib/connection.alc')}
+
+
 def lay(files,root):
     for path,text in files.items():
         # An agent's start gives {:ok, agent} as in Elixir (elixir_forms.matched).
         if path.endswith('.alc'):text=matched(text)
+        if path in CURRENT.get(root.name,()):text=(ROOT.parent/'examples'/root.name/path).read_text()
         (root/path).parent.mkdir(parents=True,exist_ok=True);(root/path).write_bytes(text.encode('utf8','surrogateescape'))
 
 

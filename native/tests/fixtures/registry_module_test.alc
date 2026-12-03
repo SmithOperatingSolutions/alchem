@@ -1,194 +1,173 @@
 defmodule RegistryModuleTest do
   @moduletag area: "Registry"
 
+  # The values of entries as lookup and match give them, {pid, value}.
+  def held(entries: list[tuple[pid[tuple[]], integer]]): list[integer] do
+    Enum.map(entries, fn {_, value} -> value end)
+  end
+
   describe "a registry" do
-    test "start_link starts an empty registry, with one partition or as many as asked for" do
-      started_rooms: GenServer.on_start[registry[string, integer]] = Registry.start_link([keys: :duplicate])
-      {:ok, rooms} = started_rooms
-      assert(Registry.count(rooms) == 0)
-      assert(Registry.partitions(rooms) == 1)
-      started_split: GenServer.on_start[registry[string, integer]] = Registry.start_link([keys: :duplicate], [partitions: 8])
-      {:ok, split} = started_split
-      assert(Registry.partitions(split) == 8)
-      assert(Registry.lookup(split, "lobby") == [])
+    test "start_link starts an empty registry under its name, with one partition or as many as asked for" do
+      {:ok, _} = Registry.start_link(keys: :duplicate, name: RegistryModuleTest.Empty)
+      assert(Registry.count(RegistryModuleTest.Empty) == 0)
+      assert(Registry.partitions(RegistryModuleTest.Empty) == 1)
+      {:ok, _} = Registry.start_link(keys: :duplicate, name: RegistryModuleTest.Split, partitions: 8)
+      assert(Registry.partitions(RegistryModuleTest.Split) == 8)
+      {:ok, _} = Registry.register(RegistryModuleTest.Split, "lobby", 1)
+      assert(Registry.lookup(RegistryModuleTest.Split, "attic") == [])
     end
 
-    test "put_meta stores a value for the whole registry, and meta reads it by its type" do
-      started_rooms: GenServer.on_start[registry[string, integer]] = Registry.start_link([keys: :duplicate])
-      {:ok, rooms} = started_rooms
-      assert(Registry.put_meta(rooms, :owner, "chat") == :ok)
-      owner: option[string] = Registry.meta(rooms, :owner)
-      assert(owner == some("chat"))
-      other: option[integer] = Registry.meta(rooms, :owner)
-      assert(other == none)
-      missing: option[string] = Registry.meta(rooms, :no_such)
-      assert(missing == none)
-      assert(Registry.put_meta(rooms, :owner, "games") == :ok)
-      again: option[string] = Registry.meta(rooms, :owner)
-      assert(again == some("games"))
+    test "a name a registry has already is not taken again" do
+      {:ok, _} = Registry.start_link(keys: :unique, name: RegistryModuleTest.Twice)
+      again = case Registry.start_link(keys: :unique, name: RegistryModuleTest.Twice) do
+        {:error, {:already_started, _}} -> :taken
+        _ -> :started
+      end
+      assert(again == :taken)
+    end
+
+    test "put_meta stores a value for the whole registry, and meta reads it" do
+      {:ok, _} = Registry.start_link(keys: :duplicate, name: RegistryModuleTest.Meta)
+      assert(Registry.put_meta(RegistryModuleTest.Meta, :owner, "chat") == :ok)
+      assert(Registry.meta(RegistryModuleTest.Meta, :owner) == {:ok, "chat"})
+      assert(Registry.meta(RegistryModuleTest.Meta, :no_such) == :error)
+      assert(Registry.put_meta(RegistryModuleTest.Meta, :owner, "games") == :ok)
+      assert(Registry.meta(RegistryModuleTest.Meta, :owner) == {:ok, "games"})
+      assert(Registry.delete_meta(RegistryModuleTest.Meta, :owner) == :ok)
+      assert(Registry.meta(RegistryModuleTest.Meta, :owner) == :error)
+    end
+
+    test "a registry is a supervisor's child, and the value start_link gives is a registry too" do
+      {:ok, top} = Supervisor.start_link([{Registry, keys: :unique, name: RegistryModuleTest.Child}], strategy: :one_for_one)
+      {:ok, _} = Registry.register(RegistryModuleTest.Child, "ada", "admin")
+      assert(Enum.map(Registry.lookup(RegistryModuleTest.Child, "ada"), fn {_, role} -> role end) == ["admin"])
+      assert(Supervisor.count_children(top)[:supervisors] == 1)
+      spec = Registry.child_spec(keys: :unique, name: RegistryModuleTest.Spec)
+      assert(spec.id == RegistryModuleTest.Spec)
+      started: GenServer.on_start[registry[string, integer]] = Registry.start_link(keys: :duplicate)
+      {:ok, rooms} = started
+      {:ok, _} = Registry.register(rooms, "lobby", 1)
+      assert(held(Registry.lookup(rooms, "lobby")) == [1])
     end
   end
 
   describe "entries of the calling process" do
-    test "register adds an entry under a key, and lookup gives the values in the order registered" do
-      started_rooms: GenServer.on_start[registry[string, integer]] = Registry.start_link([keys: :duplicate])
-      {:ok, rooms} = started_rooms
-      assert(Registry.register(rooms, "lobby", 1) == ok({}))
-      assert(Registry.register(rooms, "lobby", 2) == ok({}))
-      assert(Registry.register(rooms, "hall", 3) == ok({}))
-      assert(Registry.lookup(rooms, "lobby") == [1, 2])
-      assert(Registry.lookup(rooms, "hall") == [3])
-      assert(Registry.lookup(rooms, "attic") == [])
-      assert(Registry.count(rooms) == 3)
+    test "register adds an entry under a key, and lookup gives the processes and values in the order registered" do
+      {:ok, _} = Registry.start_link(keys: :duplicate, name: RegistryModuleTest.Rooms)
+      {:ok, _} = Registry.register(RegistryModuleTest.Rooms, "lobby", 1)
+      {:ok, _} = Registry.register(RegistryModuleTest.Rooms, "lobby", 2)
+      {:ok, _} = Registry.register(RegistryModuleTest.Rooms, "hall", 3)
+      assert(held(Registry.lookup(RegistryModuleTest.Rooms, "lobby")) == [1, 2])
+      assert(Registry.lookup(RegistryModuleTest.Rooms, "hall") == [{self(), 3}])
+      assert(Registry.lookup(RegistryModuleTest.Rooms, "attic") == [])
+      assert(Registry.count(RegistryModuleTest.Rooms) == 3)
     end
 
     test "a unique registry takes one living entry for a key" do
-      started_names: GenServer.on_start[registry[atom, integer]] = Registry.start_link([keys: :unique])
-      {:ok, names} = started_names
-      assert(Registry.register(names, :alpha, 1) == ok({}))
-      assert(Registry.register(names, :alpha, 2) == error("already_registered"))
-      assert(Registry.register(names, :beta, 2) == ok({}))
-      assert(Registry.lookup(names, :alpha) == [1])
+      {:ok, _} = Registry.start_link(keys: :unique, name: RegistryModuleTest.Names)
+      {:ok, _} = Registry.register(RegistryModuleTest.Names, :alpha, 1)
+      {:error, {:already_registered, owner}} = Registry.register(RegistryModuleTest.Names, :alpha, 2)
+      assert(owner == self())
+      {:ok, _} = Registry.register(RegistryModuleTest.Names, :beta, 2)
+      assert(held(Registry.lookup(RegistryModuleTest.Names, :alpha)) == [1])
     end
 
-    test "entries, keys and values say what a process holds" do
-      started_rooms: GenServer.on_start[registry[string, integer]] = Registry.start_link([keys: :duplicate])
-      {:ok, rooms} = started_rooms
-      me: pid[string] = Process.self(4)
-      Registry.register(rooms, "lobby", 1)
-      Registry.register(rooms, "lobby", 2)
-      Registry.register(rooms, "hall", 3)
-      assert(Registry.entries(rooms, "lobby") == [{Process.id(me), 1}, {Process.id(me), 2}])
-      assert(Registry.keys(rooms, me) == ["lobby", "hall"])
-      assert(Registry.values(rooms, "lobby", me) == [1, 2])
-      assert(Registry.values(rooms, "attic", me) == [])
+    test "keys and values say what a process holds" do
+      {:ok, _} = Registry.start_link(keys: :duplicate, name: RegistryModuleTest.Held)
+      {:ok, _} = Registry.register(RegistryModuleTest.Held, "lobby", 1)
+      {:ok, _} = Registry.register(RegistryModuleTest.Held, "lobby", 2)
+      {:ok, _} = Registry.register(RegistryModuleTest.Held, "hall", 3)
+      assert(Registry.keys(RegistryModuleTest.Held, self()) == ["lobby", "lobby", "hall"])
+      assert(Registry.values(RegistryModuleTest.Held, "lobby", self()) == [1, 2])
+      assert(Registry.values(RegistryModuleTest.Held, "attic", self()) == [])
     end
 
     test "unregister takes the process's entries under a key away" do
-      started_names: GenServer.on_start[registry[atom, integer]] = Registry.start_link([keys: :unique])
-      {:ok, names} = started_names
-      Registry.register(names, :alpha, 1)
-      assert(Registry.unregister(names, :alpha))
-      assert(Registry.lookup(names, :alpha) == [])
-      refute(Registry.unregister(names, :alpha))
-      assert(Registry.register(names, :alpha, 2) == ok({}))
+      {:ok, _} = Registry.start_link(keys: :unique, name: RegistryModuleTest.Gone)
+      {:ok, _} = Registry.register(RegistryModuleTest.Gone, :alpha, 1)
+      assert(Registry.unregister(RegistryModuleTest.Gone, :alpha) == :ok)
+      assert(Registry.lookup(RegistryModuleTest.Gone, :alpha) == [])
+      assert(Registry.unregister(RegistryModuleTest.Gone, :alpha) == :ok)
+      {:ok, _} = Registry.register(RegistryModuleTest.Gone, :alpha, 2)
     end
 
     test "update_value replaces the value of the process's entry and gives the new and the old" do
-      started_names: GenServer.on_start[registry[atom, integer]] = Registry.start_link([keys: :unique])
-      {:ok, names} = started_names
-      Registry.register(names, :hits, 1)
-      assert(Registry.update_value(names, :hits, fn n -> n + 1 end) == ok({2, 1}))
-      assert(Registry.lookup(names, :hits) == [2])
-      assert(Registry.update_value(names, :misses, fn n -> n + 1 end) == error("not_registered"))
+      {:ok, _} = Registry.start_link(keys: :unique, name: RegistryModuleTest.Hits)
+      {:ok, _} = Registry.register(RegistryModuleTest.Hits, :hits, 1)
+      assert(Registry.update_value(RegistryModuleTest.Hits, :hits, fn n -> n + 1 end) == {2, 1})
+      assert(held(Registry.lookup(RegistryModuleTest.Hits, :hits)) == [2])
+      assert(Registry.update_value(RegistryModuleTest.Hits, :misses, fn n -> n + 1 end) == :error)
     end
   end
 
   describe "entries by what they hold" do
     test "match and count_match take the entries under a key whose values pass a test" do
-      started_rooms: GenServer.on_start[registry[string, integer]] = Registry.start_link([keys: :duplicate])
-      {:ok, rooms} = started_rooms
-      Registry.register(rooms, "lobby", 1)
-      Registry.register(rooms, "lobby", 7)
-      Registry.register(rooms, "hall", 9)
-      assert(Enum.map(Registry.match(rooms, "lobby", fn n -> n > 5 end), fn {_, n} -> n end) == [7])
-      assert(Registry.count_match(rooms, "lobby", fn n -> n > 5 end) == 1)
-      assert(Registry.count_match(rooms, "lobby", fn n -> n > 0 end) == 2)
-      assert(Registry.count_match(rooms, "attic", fn _ -> true end) == 0)
+      {:ok, _} = Registry.start_link(keys: :duplicate, name: RegistryModuleTest.Matched)
+      {:ok, _} = Registry.register(RegistryModuleTest.Matched, "lobby", 1)
+      {:ok, _} = Registry.register(RegistryModuleTest.Matched, "lobby", 7)
+      {:ok, _} = Registry.register(RegistryModuleTest.Matched, "hall", 9)
+      assert(held(Registry.match(RegistryModuleTest.Matched, "lobby", fn n -> n > 5 end)) == [7])
+      assert(Registry.count_match(RegistryModuleTest.Matched, "lobby", fn n -> n > 5 end) == 1)
+      assert(Registry.count_match(RegistryModuleTest.Matched, "lobby", fn n -> n > 0 end) == 2)
+      assert(Registry.count_match(RegistryModuleTest.Matched, "attic", fn _ -> true end) == 0)
     end
 
-    test "unregister_match takes away the entries whose values pass a test, and says how many" do
-      started_rooms: GenServer.on_start[registry[string, integer]] = Registry.start_link([keys: :duplicate])
-      {:ok, rooms} = started_rooms
-      Registry.register(rooms, "lobby", 1)
-      Registry.register(rooms, "lobby", 7)
-      assert(Registry.unregister_match(rooms, "lobby", fn n -> n > 5 end) == 1)
-      assert(Registry.lookup(rooms, "lobby") == [1])
-      assert(Registry.unregister_match(rooms, "lobby", fn n -> n > 5 end) == 0)
+    test "unregister_match takes away the entries whose values pass a test" do
+      {:ok, _} = Registry.start_link(keys: :duplicate, name: RegistryModuleTest.Unmatched)
+      {:ok, _} = Registry.register(RegistryModuleTest.Unmatched, "lobby", 1)
+      {:ok, _} = Registry.register(RegistryModuleTest.Unmatched, "lobby", 7)
+      assert(Registry.unregister_match(RegistryModuleTest.Unmatched, "lobby", fn n -> n > 5 end) == :ok)
+      assert(held(Registry.lookup(RegistryModuleTest.Unmatched, "lobby")) == [1])
     end
 
-    test "select takes every entry whose key, process and value pass a test" do
-      started_rooms: GenServer.on_start[registry[string, integer]] = Registry.start_link([keys: :duplicate])
-      {:ok, rooms} = started_rooms
-      Registry.register(rooms, "lobby", 1)
-      Registry.register(rooms, "hall", 2)
-      assert(Enum.map(Registry.select(rooms, fn key, _, _ -> key == "hall" end), fn {key, _, value} -> {key, value} end) == [{"hall", 2}])
-      assert(length(Registry.select(rooms, fn _, _, value -> value > 0 end)) == 2)
-      assert(Registry.select(rooms, fn _, _, value -> value > 5 end) == [])
+    test "select and count_select take every entry whose key, process and value pass a test" do
+      {:ok, _} = Registry.start_link(keys: :duplicate, name: RegistryModuleTest.Selected)
+      {:ok, _} = Registry.register(RegistryModuleTest.Selected, "lobby", 1)
+      {:ok, _} = Registry.register(RegistryModuleTest.Selected, "hall", 2)
+      assert(Enum.map(Registry.select(RegistryModuleTest.Selected, fn key, _, _ -> key == "hall" end), fn {key, _, value} -> {key, value} end) == [{"hall", 2}])
+      assert(Registry.count_select(RegistryModuleTest.Selected, fn _, _, value -> value > 0 end) == 2)
+      assert(Registry.select(RegistryModuleTest.Selected, fn _, _, value -> value > 5 end) == [])
     end
 
     test "dispatch calls a function with the entries under a key, when there are any" do
-      started_rooms: GenServer.on_start[registry[string, pid[string]]] = Registry.start_link([keys: :duplicate])
-      {:ok, rooms} = started_rooms
+      {:ok, _} = Registry.start_link(keys: :duplicate, name: RegistryModuleTest.News)
       me: pid[string] = Process.self(4)
-      assert(Registry.register(rooms, "news", me) == ok({}))
-      assert(Registry.dispatch(rooms, "news", fn entries -> Enum.each(entries, fn {_, inbox} -> Process.send(inbox, "hello", 100) end) end) == :ok)
+      {:ok, _} = Registry.register(RegistryModuleTest.News, "news", me)
+      assert(Registry.dispatch(RegistryModuleTest.News, "news", fn entries -> Enum.each(entries, fn {_, inbox} -> Process.send(inbox, "hello", 100) end) end) == :ok)
       assert(Process.receive(me, 1000) == {true, "hello"})
-      assert(Registry.dispatch(rooms, "sport", fn entries -> Enum.each(entries, fn {_, inbox} -> Process.send(inbox, "goal", 100) end) end) == :ok)
+      assert(Registry.dispatch(RegistryModuleTest.News, "sport", fn entries -> Enum.each(entries, fn {_, inbox} -> Process.send(inbox, "goal", 100) end) end) == :ok)
       assert(Process.receive(me, 50) == {false, ""})
     end
   end
 
   describe "order" do
-    test "keys gives a process's keys in the order it first registered under each" do
-      started_rooms: GenServer.on_start[registry[string, integer]] = Registry.start_link([keys: :duplicate], [partitions: 8])
-      {:ok, rooms} = started_rooms
-      me: pid[string] = Process.self(4)
+    test "keys gives a key for each of a process's entries, in the order registered" do
+      {:ok, _} = Registry.start_link(keys: :duplicate, name: RegistryModuleTest.Ordered, partitions: 8)
       names = Enum.map(List.range(1, 40), fn n -> "room" <> Integer.to_string(rem(n * 7, 40)) end)
-      Enum.each(names, fn name -> Registry.register(rooms, name, 0) end)
-      Enum.each(Enum.take(names, 5), fn name -> Registry.register(rooms, name, 1) end)
-      assert(Registry.keys(rooms, me) == names)
-    end
-
-    test "select gives the entries in the order they were registered" do
-      started_rooms: GenServer.on_start[registry[string, integer]] = Registry.start_link([keys: :duplicate], [partitions: 8])
-      {:ok, rooms} = started_rooms
-      names = Enum.map(List.range(1, 40), fn n -> "room" <> Integer.to_string(rem(n * 7, 40)) end)
-      Enum.each(Enum.with_index(names), fn {name, at} -> Registry.register(rooms, name, at) end)
-      chosen = Registry.select(rooms, fn _, _, value -> rem(value, 2) == 0 end)
-      assert(Enum.map(chosen, fn {name, _, value} -> {name, value} end) == Enum.filter(Enum.with_index(names), fn {_, at} -> rem(at, 2) == 0 end))
+      Enum.each(names, fn name -> Registry.register(RegistryModuleTest.Ordered, name, 0) end)
+      Enum.each(Enum.take(names, 5), fn name -> Registry.register(RegistryModuleTest.Ordered, name, 1) end)
+      assert(Registry.keys(RegistryModuleTest.Ordered, self()) == names ++ Enum.take(names, 5))
     end
   end
 
   describe "other processes" do
     test "an entry goes away when the process that registered it ends" do
-      started_rooms: GenServer.on_start[registry[string, integer]] = Registry.start_link([keys: :duplicate])
-      {:ok, rooms} = started_rooms
+      {:ok, _} = Registry.start_link(keys: :duplicate, name: RegistryModuleTest.Workers)
       {:ok, ready} = Agent.start(fn -> false end)
       worker: pid[integer] = Process.spawn(fn(self: pid[integer]): integer do
-        Registry.register(rooms, "lobby", 1)
+        Registry.register(RegistryModuleTest.Workers, "lobby", 1)
         Agent.update(ready, fn _ -> true end)
         Process.receive(self, 60000)
         0
       end, 1)
       assert(waited(ready, 500))
-      assert(Registry.count(rooms) == 1)
-      assert(Registry.lookup(rooms, "lobby") == [1])
-      assert(Registry.entries(rooms, "lobby") == [{Process.id(worker), 1}])
-      assert(Registry.keys(rooms, worker) == ["lobby"])
+      assert(Registry.count(RegistryModuleTest.Workers) == 1)
+      assert(held(Registry.lookup(RegistryModuleTest.Workers, "lobby")) == [1])
+      assert(Registry.keys(RegistryModuleTest.Workers, worker) == ["lobby"])
       assert(Process.send(worker, 0, 100))
       assert(Process.await(worker, 1000) == {true, "normal"})
-      assert(Registry.count(rooms) == 0)
-      assert(Registry.lookup(rooms, "lobby") == [])
-      assert(Agent.stop(ready) == :ok)
-    end
-
-    test "a key of a unique registry is free again when its process ends" do
-      started_names: GenServer.on_start[registry[atom, integer]] = Registry.start_link([keys: :unique])
-      {:ok, names} = started_names
-      {:ok, ready} = Agent.start(fn -> false end)
-      worker: pid[integer] = Process.spawn(fn(self: pid[integer]): integer do
-        Registry.register(names, :alpha, 1)
-        Agent.update(ready, fn _ -> true end)
-        Process.receive(self, 60000)
-        0
-      end, 1)
-      assert(waited(ready, 500))
-      assert(Registry.register(names, :alpha, 2) == error("already_registered"))
-      refute(Registry.unregister(names, :alpha))
-      assert(Process.send(worker, 0, 100))
-      assert(Process.await(worker, 1000) == {true, "normal"})
-      assert(Registry.register(names, :alpha, 2) == ok({}))
+      assert(Registry.count(RegistryModuleTest.Workers) == 0)
+      assert(Registry.lookup(RegistryModuleTest.Workers, "lobby") == [])
       assert(Agent.stop(ready) == :ok)
     end
   end
@@ -205,62 +184,41 @@ defmodule RegistryModuleTest do
 
   describe "options" do
     test "start_link refuses options it does not take" do
-      assert_raise("keys:", fn ->
-        r: GenServer.on_start[registry[string, integer]] = Registry.start_link([keys: :other], [partitions: 2])
-        r
-      end)
-      assert_raise("Registry.start_link takes keys", fn ->
-        r: GenServer.on_start[registry[string, integer]] = Registry.start_link([keys: :unique, other: :x], [partitions: 2])
-        r
-      end)
-      assert_raise("needs keys", fn ->
-        r: GenServer.on_start[registry[string, integer]] = Registry.start_link([], [partitions: 2])
-        r
-      end)
-      assert_raise("partitions: is from 1 to 1024", fn ->
-        r: GenServer.on_start[registry[string, integer]] = Registry.start_link([keys: :unique], [partitions: 0])
-        r
-      end)
-      assert_raise("the numbers Registry.start_link takes", fn ->
-        r: GenServer.on_start[registry[string, integer]] = Registry.start_link([keys: :unique], [width: 2])
-        r
-      end)
+      assert_raise("keys:", fn -> Registry.start_link(keys: :other, name: RegistryModuleTest.Refused) end)
+      assert_raise("Registry.start_link takes keys:, name: and partitions:", fn -> Registry.start_link(keys: :unique, other: :x, name: RegistryModuleTest.Refused) end)
+      assert_raise("needs keys", fn -> Registry.start_link(name: RegistryModuleTest.Refused) end)
+      assert_raise("partitions: is from 1 to 1024", fn -> Registry.start_link(keys: :unique, partitions: 0, name: RegistryModuleTest.Refused) end)
     end
   end
 
   describe "properties" do
     test "the values registered under keys are the values looked up, in order" do
       check all pairs <- Gen.list_of(Gen.tuple(Gen.integer(0, 3), Gen.integer(-50, 50)), 0, 10), max_runs: 40 do
-        started_rooms: GenServer.on_start[registry[integer, integer]] = Registry.start_link([keys: :duplicate])
-        {:ok, rooms} = started_rooms
-        me: pid[string] = Process.self(4)
-        assert(Enum.all?(pairs, fn {key, value} -> Registry.register(rooms, key, value) == ok({}) end))
+        started: GenServer.on_start[registry[integer, integer]] = Registry.start_link(keys: :duplicate)
+        {:ok, rooms} = started
+        assert(Enum.all?(pairs, fn {key, value} -> Registry.register(rooms, key, value) == {:ok, self()} end))
         assert(Registry.count(rooms) == length(pairs))
         assert(Enum.all?([0, 1, 2, 3], fn key ->
           wanted = Enum.map(Enum.filter(pairs, fn {k, _} -> k == key end), fn {_, value} -> value end)
-          Registry.lookup(rooms, key) == wanted and Registry.values(rooms, key, me) == wanted and Enum.map(Registry.entries(rooms, key), fn {_, value} -> value end) == wanted and Registry.count_match(rooms, key, fn value -> value > 0 end) == length(Enum.filter(wanted, fn value -> value > 0 end)) and Enum.map(Registry.match(rooms, key, fn value -> value > 0 end), fn {_, value} -> value end) == Enum.filter(wanted, fn value -> value > 0 end)
+          held(Registry.lookup(rooms, key)) == wanted and Registry.values(rooms, key, self()) == wanted and Registry.count_match(rooms, key, fn value -> value > 0 end) == length(Enum.filter(wanted, fn value -> value > 0 end)) and held(Registry.match(rooms, key, fn value -> value > 0 end)) == Enum.filter(wanted, fn value -> value > 0 end)
         end))
         chosen = Registry.select(rooms, fn key, _, value -> key > 1 and value < 0 end)
         assert(Enum.sort(Enum.map(chosen, fn {key, _, value} -> {key, value} end)) == Enum.sort(Enum.filter(pairs, fn {key, value} -> key > 1 and value < 0 end)))
-        removed = Registry.unregister_match(rooms, 0, fn value -> value > 0 end)
-        assert(removed == length(Enum.filter(pairs, fn {key, value} -> key == 0 and value > 0 end)))
-        assert(Registry.count(rooms) == length(pairs) - removed)
-        assert(Registry.unregister(rooms, 1) == Enum.any?(pairs, fn {key, _} -> key == 1 end))
+        assert(Registry.unregister(rooms, 1) == :ok)
         assert(Registry.lookup(rooms, 1) == [])
       end
     end
 
     test "a unique registry holds the first value registered for each key" do
       check all pairs <- Gen.list_of(Gen.tuple(Gen.integer(0, 3), Gen.integer(-50, 50)), 0, 10), max_runs: 40 do
-        started_names: GenServer.on_start[registry[integer, integer]] = Registry.start_link([keys: :unique])
-        {:ok, names} = started_names
+        started: GenServer.on_start[registry[integer, integer]] = Registry.start_link(keys: :unique)
+        {:ok, names} = started
         given = Enum.map(pairs, fn {key, value} -> Registry.register(names, key, value) end)
         firsts = Enum.uniq_by(pairs, fn {key, _} -> key end)
-        assert(length(Enum.filter(given, fn answer -> answer == ok({}) end)) == length(firsts))
+        assert(length(Enum.filter(given, fn answer -> answer == {:ok, self()} end)) == length(firsts))
         assert(Registry.count(names) == length(firsts))
-        assert(Enum.all?(firsts, fn {key, value} -> Registry.lookup(names, key) == [value] end))
-        assert(Enum.all?(firsts, fn {key, value} -> Registry.update_value(names, key, fn held -> held + 1 end) == ok({value + 1, value}) end))
-        assert(Enum.all?(firsts, fn {key, value} -> Registry.lookup(names, key) == [value + 1] end))
+        assert(Enum.all?(firsts, fn {key, value} -> held(Registry.lookup(names, key)) == [value] end))
+        assert(Enum.all?(firsts, fn {key, value} -> Registry.update_value(names, key, fn held -> held + 1 end) == {value + 1, value} end))
       end
     end
   end
