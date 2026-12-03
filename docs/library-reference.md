@@ -14191,6 +14191,23 @@ alx> Registry.keys(Rooms, self())
 ["lobby"]
 ```
 
+### Registry.lock
+
+```
+Registry.lock(registry[k,v], l, fn[a]) -> a
+Registry.lock(atom, l, fn[a]) -> a
+```
+
+Runs the function in the calling process while no other process runs one under the same lock key, and returns its result. The lock keys are apart from the registry's keys; a process waiting for a lock sleeps until it is free, and a lock whose process has ended is free.
+
+Requires: k is a map key type; l supports equality.
+
+```elixir
+alx> {:ok, _} = Registry.start_link(keys: :unique, name: Locks)
+alx> Registry.lock(Locks, :job, fn -> :done end)
+:done
+```
+
 ### Registry.lookup
 
 ```
