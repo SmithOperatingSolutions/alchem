@@ -1036,6 +1036,7 @@ defmodule AlchemTyping do
     kind = if p.kind == "name" and p.name == "none" and head == "option" do "variant" else p.kind end
     case kind do
       "bits" -> bits_pattern(c, j, p, typ, scope, outer)
+      "as" -> as_pattern(c, j, typ, scope, outer)
       "struct" ->
         case struct_named(c, p.name) do
           none -> error(at(j, "unknown type " <> AlchemLexer.go_quote(p.name)))
@@ -1193,12 +1194,12 @@ defmodule AlchemTyping do
   # matches and each name it binds with its type, at the pattern (-17 an
   # arm of a case, -18 a function's clauses, -19 a binding).
   def bits_within(j: AlchemJson.J): list[AlchemJson.J] do
-    if tx(j, "Kind") == "bits" do [j] else
+    if tx(j, "Kind") == "bits" or tx(j, "Kind") == "as" do [j] ++ (if tx(j, "Kind") == "as" do Enum.flat_map(its(j, "Children"), fn k -> bits_within(k) end) else [] end) else
       Enum.flat_map(its(j, "Children"), fn k -> bits_within(k) end) ++ (if AlchemJson.null?(g(j, "Tail")) do [] else bits_within(g(j, "Tail")) end)
     end
   end
   def has_bits?(j: AlchemJson.J): boolean do
-    tx(j, "Kind") == "bits" or Enum.any?(its(j, "Children"), fn k -> has_bits?(k) end) or (not AlchemJson.null?(g(j, "Tail")) and has_bits?(g(j, "Tail")))
+    tx(j, "Kind") == "bits" or tx(j, "Kind") == "as" or Enum.any?(its(j, "Children"), fn k -> has_bits?(k) end) or (not AlchemJson.null?(g(j, "Tail")) and has_bits?(g(j, "Tail")))
   end
   def note_bits(c: Ctx, j: AlchemJson.J, typ: string, scope: map[string, string], bound: map[string, string], kind: integer): boolean do
     if not has_bits?(j) do false else
@@ -1217,6 +1218,20 @@ defmodule AlchemTyping do
       if Enum.any?(items, fn i -> i in ["binary", "bytes", "bits", "bitstring", "<>"] end) do "string" else
         if label == "" and tx(child, "Kind") == "literal" and tx(g(child, "Value"), "Kind") == "string" do "string" else "integer" end
       end
+    end
+  end
+  # pattern = name: the value matched by the pattern and bound to the name;
+  # it takes what the pattern takes (-20, as <<...>> is given the compiler).
+  def as_pattern(c: Ctx, j: AlchemJson.J, typ: string, scope: map[string, string], outer: map[string, string]): result[tuple[Pat, map[string, string]], tuple[string, string]] do
+    note(c, Note.tagged(current_source(c), num(j, "Line"), num(j, "Column"), "", -20))
+    [left, right] = its(j, "Children")
+    case pattern(c, left, typ, scope, outer) do
+      error(stop) -> error(stop)
+      ok({lp, s1}) ->
+        case pattern(c, right, typ, s1, outer) do
+          error(stop) -> error(stop)
+          ok({rp, s2}) -> ok({if rp.kind == "name" or rp.kind == "wildcard" do lp else rp end, s2})
+        end
     end
   end
   def bits_pattern(c: Ctx, j: AlchemJson.J, p: Pat, typ: string, scope: map[string, string], outer: map[string, string]): result[tuple[Pat, map[string, string]], tuple[string, string]] do

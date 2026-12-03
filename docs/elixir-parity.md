@@ -58,6 +58,7 @@ Status: **done** (implemented and covered by a fixture), **partial**, **todo**, 
 | `def name do`, `def name(x), do: expression` | done | in the native compiler; `alchem fmt` writes them `def name() do` and as a block |
 | `case` arms that leave values out | done | in the native compiler, a value no arm takes fails where the case is, `no case clause matching: value`, as Elixir's `CaseClauseError`; a `fn` whose clauses leave arguments out fails its call; the Go compiler requires every value covered |
 | function clauses that leave arguments out | done | in the native compiler, an argument no clause takes fails the call, `no function clause matching in Module.name/arity`, as Elixir's `FunctionClauseError`; the Go compiler requires the clauses to cover every argument. A function of no parameters has one clause |
+| `pattern = name` in an arm or a parameter | done | in the native compiler, `{:ok, v} = whole ->` and `def f(%User{} = user)`, the value matched by the pattern and bound to the name; in `case` arms, a function's clauses and bindings | not yet in `fn` heads, `with` clauses or `receive` arms |
 | multi-clause anonymous functions | done | clauses on the lines after `fn`; one argument, so match a tuple for several |
 | default arguments (`\\`) | done | trailing parameters; the value is a constant, filled in at each call |
 | module attributes as constants (`@name value`) | done | built from literals, operators and earlier constants; visible in the whole module, defined once; not readable from other modules |
