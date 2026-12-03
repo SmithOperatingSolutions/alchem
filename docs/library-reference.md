@@ -9252,6 +9252,59 @@ alx> String.length(System.user_home!()) > 0
 true
 ```
 
+### System.at_exit
+
+```
+System.at_exit(fun: fn[integer, a])
+```
+
+Gives a function the program runs as it ends: after main returns, with 0, or after it fails, with 1. The last function given runs first; none runs after System.halt or System.stop.
+
+```elixir
+alx> System.at_exit(fn status -> IO.puts("bye #{status}") end)
+:ok
+```
+
+### System.schedulers
+
+```
+System.schedulers() -> integer
+```
+
+The number of schedulers: 1, as the processes of a program run as coroutines of one thread.
+
+```elixir
+alx> System.schedulers()
+1
+```
+
+### System.schedulers_online
+
+```
+System.schedulers_online() -> integer
+```
+
+The number of schedulers online: 1, as for System.schedulers.
+
+```elixir
+alx> System.schedulers_online()
+1
+```
+
+### System.unique_integer
+
+```
+System.unique_integer() -> integer
+System.unique_integer(modifiers: list[atom]) -> integer
+```
+
+A number no other call in the program gives, each larger than the one before. With :positive it is above zero, else below; :monotonic is taken too, and any other modifier is refused.
+
+```elixir
+alx> System.unique_integer([:positive]) > 0
+true
+```
+
 ## URI
 
 Percent-encoding and query strings.
