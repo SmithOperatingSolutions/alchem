@@ -120,15 +120,16 @@ defmodule AlchemTagged do
   # tag. A program with neither is given as it is.
   def rewritten(given: list[tuple[string, string]], made: list[tuple[string, integer, integer, string, integer]]): list[tuple[string, string]] do
     files = Enum.map(given, fn {path, text} -> {path, if String.contains?(text, "def") do bracketed(text) else text end} end)
-    declaring = Enum.any?(files, fn {_, text} -> String.contains?(text, "@type") or String.contains?(text, "@opaque") or served?(text) end)
+    declaring = Enum.any?(files, fn {_, text} -> String.contains?(text, "@type") or String.contains?(text, "@opaque") or served?(text) or String.contains?(text, "defstruct") or String.contains?(text, "defexception") end)
     spelled = Enum.filter(files, fn {_, text} -> elixir_spelled?(text) end) != []
+    bare = Enum.any?(made, fn {_, _, _, _, fields} -> fields == -26 end)
     bitty = Enum.any?(files, fn {_, text} -> String.contains?(text, "<<") end)
-    if made == [] and not declaring and not spelled and not bitty do files else
+    if made == [] and not declaring and not spelled and not bare and not bitty do files else
       # A program that sends messages: where a message is made a variant,
       # and what receives them (receive_edits).
       messaging = Enum.any?(made, fn {_, _, _, _, fields} -> fields == -14 end)
       parsed = Enum.map(files, fn {path, text} ->
-        if declaring or elixir_spelled?(text) or messaging or String.contains?(text, "<<") or Enum.any?(made, fn {_, _, _, _, fields} -> fields == -17 or fields == -18 or fields == -19 end) do
+        if declaring or elixir_spelled?(text) or messaging or bare or String.contains?(text, "<<") or Enum.any?(made, fn {_, _, _, _, fields} -> fields == -17 or fields == -18 or fields == -19 end) do
           case AlchemParse.parse_expressions(text) do
             ok({tree, spans, exprs}) -> {path, text, some(tree), spans, exprs}
             error(_) -> {path, text, none, [], []}
@@ -183,7 +184,12 @@ defmodule AlchemTagged do
   def declared(tree: AlchemJson.J): Declared do
     types = AlchemJson.items_of(AlchemJson.get(tree, "Types"))
     tagged = Enum.map(Enum.filter(types, fn d -> AlchemJson.truth_of(AlchemJson.get(d, "Tagged")) end), fn d -> text(d, "Local") end)
-    aliases = Enum.map(Enum.filter(types, fn d -> text(d, "Kind") == "alias" end), fn d -> {text(d, "Local"), text(d, "Alias")} end)
+    own_struct = case Enum.find(types, fn d -> text(d, "Attribute") == "defstruct" end) do
+      some(d) -> text(d, "Local")
+      none -> ""
+    end
+    # @type t :: %__MODULE__{...}: t is the struct defstruct declares.
+    aliases = Enum.map(Enum.filter(types, fn d -> text(d, "Kind") == "alias" end), fn d -> {text(d, "Local"), if String.starts_with?(text(d, "Alias"), "%") do own_struct else text(d, "Alias") end} end)
     locals = Enum.map(Enum.filter(types, fn d -> text(d, "Kind") != "alias" end), fn d -> text(d, "Local") end)
     # A module that uses GenServer has its server's types, and server
     # stands for its server.
@@ -248,8 +254,12 @@ defmodule AlchemTagged do
     standing = if args == [] and depth < 64 do
       case Enum.find(own.aliases, fn {name, _} -> name == head end) do
         some({_, target}) -> some(target)
-        # Module.name, an @type another module declares (ExpandModuleAliases).
-        none -> crossing(head, tables)
+        # Module.name, an @type another module declares (ExpandModuleAliases),
+        # or a module that declares its struct with defstruct.
+        none -> case crossing(head, tables) do
+          some(found) -> some(found)
+          none -> struct_module(head, module, tables)
+        end
       end
     else none end
     case standing do
@@ -265,6 +275,231 @@ defmodule AlchemTagged do
         end
         if args == [] and named != "tuple" do named else named <> "[" <> Enum.join(Enum.map(args, fn a -> compiled_type_at(a, module, tables, depth) end), ", ") <> "]" end
         end
+    end
+  end
+  # raise Module, field: value (AlchemTyping.raised_module, -25): what
+  # follows raise is the exception, %Module{field: value}.
+  def raise_edits(text: string, starts: map[integer, integer], tree: AlchemJson.J, exprs: list[tuple[integer, integer, string, integer, integer, integer, integer]], noted: list[tuple[string, integer, integer, string, integer]], module: string): list[Edit] do
+    Enum.flat_map(noted, fn {_, line, column, typ, _} ->
+      case found_call(tree, line, column) do
+        some(call) ->
+          args = AlchemJson.items_of(AlchemJson.get(call, "Args"))
+          first = hd(args)
+          from = offset(text, starts, number(first, "Line"), number(first, "Column"))
+          named = if String.starts_with?(typ, module <> ".") do String.slice(typ, byte_size(module) + 1, byte_size(typ) - byte_size(module) - 1) else typ end
+          if length(args) == 1 do [%Edit{start: from, stop: from + byte_size(text(first, "Name")), text: "%" <> named <> "{}"}] else
+            options = Enum.at(args, 1, AlchemJson.J.null)
+            os = offset(text, starts, number(options, "Line"), number(options, "Column"))
+            # The options end where the call does, before its ) if it has one.
+            ended = case Enum.find(exprs, fn {l, c, k, _, _, _, _} -> l == line and c == column and k == "call" end) do
+              some({_, _, _, l1, c1, l2, c2}) -> trimmed_end(text, offset(text, starts, l1, c1), if l2 == 0 do byte_size(text) else offset(text, starts, l2, c2) end)
+              none -> -1
+            end
+            stop = if text(call, "Op") != "bare" and ended > 0 and AlchemLexer.byte(text, ended - 1) == 41 do trimmed_end(text, os, ended - 1) else ended end
+            if from < 0 or os < 0 or stop < os do [] else [%Edit{start: from, stop: stop, text: "%" <> named <> "{" <> AlchemLexer.part(text, os, stop) <> "}"}] end
+          end
+        none -> []
+      end
+    end)
+  end
+  def found_call(j: AlchemJson.J, line: integer, column: integer): option[AlchemJson.J] do
+    case j do
+      AlchemJson.J.list(items) -> first_call(items, line, column)
+      AlchemJson.J.object(fields) ->
+        if text(j, "Kind") == "call" and text(j, "Name") == "raise" and number(j, "Line") == line and number(j, "Column") == column do some(j) else first_call(Enum.map(fields, fn {_, v} -> v end), line, column) end
+      _ -> none
+    end
+  end
+  def first_call(items: list[AlchemJson.J], line: integer, column: integer): option[AlchemJson.J] do
+    case items do
+      [] -> none
+      [i | rest] -> case found_call(i, line, column) do
+        some(f) -> some(f)
+        none -> first_call(rest, line, column)
+      end
+    end
+  end
+  # A call written without brackets (AlchemParse.bare_call?): the space
+  # after its name a (, and a ) after its last argument, so the arguments
+  # keep their columns.
+  def bare_edits(text: string, starts: map[integer, integer], tree: AlchemJson.J, exprs: list[tuple[integer, integer, string, integer, integer, integer, integer]]): list[Edit] do
+    # The extents of the expressions by where each starts and its kind,
+    # looked up once each.
+    extents = Map.new(Enum.map(exprs, fn {l, c, k, l1, c1, l2, c2} -> {{l, c, k}, {l1, c1, l2, c2}} end))
+    Enum.flat_map(Enum.uniq_by(bare_calls(tree), fn n -> {number(n, "Line"), number(n, "Column")} end), fn n ->
+      at = offset(text, starts, number(n, "Line"), number(n, "Column"))
+      # IO.puts x is a statement of its own, its value the expression.
+      output = text(n, "Kind") == "output"
+      space = at + (if output do 7 else byte_size(text(n, "Name")) end)
+      last = if output do AlchemJson.get(n, "Expr") else n end
+      # Only a name and a space before what it calls need brackets.
+      bare = at >= 0 and AlchemLexer.byte(text, space) == 32
+      stop = if not bare do -1 else
+        case Map.get(extents, {number(last, "Line"), number(last, "Column"), text(last, "Kind")}) do
+          some({l1, c1, l2, c2}) -> if l2 == 0 do byte_size(text) else trimmed_end(text, offset(text, starts, l1, c1), offset(text, starts, l2, c2)) end
+          none -> -1
+        end
+      end
+      # Its options, name: value at its end, as the list the compiler reads.
+      raising_module = text(n, "Name") == "raise" and Enum.any?(AlchemJson.items_of(AlchemJson.get(n, "Args")), fn a -> text(a, "Kind") == "name" end)
+      options = if output or raising_module do none else Enum.find(AlchemJson.items_of(AlchemJson.get(n, "Args")), fn a -> text(a, "Op") == "keywords" end) end
+      opened = case options do
+        some(o) -> [%Edit{start: offset(text, starts, number(o, "Line"), number(o, "Column")), stop: offset(text, starts, number(o, "Line"), number(o, "Column")), text: "["}]
+        none -> []
+      end
+      if at < 0 or stop <= space or AlchemLexer.byte(text, space) != 32 do [] else [%Edit{start: space, stop: space + 1, text: "("}, %Edit{start: stop, stop: stop, text: if options == none do ")" else "])" end}] ++ opened end
+    end)
+  end
+  def bare_calls(j: AlchemJson.J): list[AlchemJson.J] do
+    case j do
+      AlchemJson.J.list(items) -> Enum.flat_map(items, fn i -> bare_calls(i) end)
+      AlchemJson.J.object(fields) ->
+        here = if (text(j, "Kind") == "call" and text(j, "Op") == "bare") or text(j, "Kind") == "output" do [j] else [] end
+        here ++ Enum.flat_map(fields, fn {_, v} -> bare_calls(v) end)
+      _ -> []
+    end
+  end
+  # A module named as a type, outside it, whose struct defstruct declares
+  # (named as the module's last part): Module.Last.
+  def struct_module(head: string, module: string, tables: list[Declared]): option[string] do
+    last = List.last(String.split(head, "."), head)
+    if head == module do none else
+      case Enum.find(tables, fn d -> d.module == head and last in d.locals end) do
+        some(_) -> some(head <> "." <> last)
+        none -> none
+      end
+    end
+  end
+  # Elixir's defstruct: the struct (defexception's an exception) the
+  # compiler is given in its place, each field with the type the checker
+  # gave it (-23) and its default when it holds it, on the same lines; and
+  # %Module{...} outside the module, or %__MODULE__{...} in it, the struct.
+  def struct_edits(text: string, starts: map[integer, integer], tree: AlchemJson.J, noted_all: list[tuple[string, integer, integer, string, integer]], module: string, tables: list[Declared]): list[Edit] do
+    noted = Enum.filter(noted_all, fn {_, _, _, _, fields} -> fields == -23 end)
+    local = List.last(String.split(module, "."), module)
+    own = Enum.find(AlchemJson.items_of(AlchemJson.get(tree, "Types")), fn d -> text(d, "Attribute") == "defstruct" end)
+    declared_edits = case own do
+      some(d) ->
+        at = offset(text, starts, number(d, "Line"), number(d, "Column"))
+        case Enum.find(noted, fn {_, l, c, _, _} -> l == number(d, "Line") and c == number(d, "Column") end) do
+          some({_, _, _, written, _}) -> if at < 0 do [] else struct_decl_edit(text, at, written, AlchemJson.truth_of(AlchemJson.get(d, "Exception")), local, module, tables) end
+          none -> []
+        end
+      none -> []
+    end
+    spec_edits = Enum.flat_map(AlchemJson.items_of(AlchemJson.get(tree, "Types")), fn d ->
+      if text(d, "Kind") == "alias" and String.starts_with?(text(d, "Alias"), "%") do
+        from = offset(text, starts, number(d, "Line"), number(d, "Column"))
+        colons = AlchemLexer.index_of(text, from, 58)
+        brace = if colons < 0 do -1 else AlchemLexer.index_of(text, colons, 123) end
+        to = if brace < 0 do -1 else closing(text, brace + 1, 1) end
+        if from < 0 or to < 0 do [] else [%Edit{start: from, stop: to, text: String.duplicate("\n", length(String.split(AlchemLexer.part(text, from, to), "\n")) - 1)}] end
+      else [] end
+    end)
+    named = Enum.flat_map(Enum.uniq_by(struct_nodes(tree), fn n -> {number(n, "Line"), number(n, "Column")} end), fn n ->
+      name = text(n, "Name")
+      at = offset(text, starts, number(n, "Line"), number(n, "Column"))
+      target = if name == "__MODULE__" do (if own != none do local else module end) else
+        case struct_module(name, module, tables) do
+          some(found) -> found
+          none -> ""
+        end
+      end
+      if at < 0 or target == "" or AlchemLexer.byte(text, at) != 37 do [] else [%Edit{start: at + 1, stop: at + 1 + byte_size(name), text: target}] end
+    end)
+    # %{value | field: new} of a struct (-24): %Struct{...}.
+    updates = Enum.flat_map(Enum.filter(noted_all, fn {_, _, _, _, fields} -> fields == -24 end), fn {_, line, column, typ, _} ->
+      at = offset(text, starts, line, column)
+      written = if String.starts_with?(typ, module <> ".") do String.slice(typ, byte_size(module) + 1, byte_size(typ) - byte_size(module) - 1) else typ end
+      if at < 0 or not AlchemLexer.starts?(text, at, "%{") do [] else [%Edit{start: at, stop: at + 2, text: "%" <> written <> "{"}] end
+    end)
+    # rescue e in Module: the exception defexception declares in Module.
+    rescued = Enum.flat_map(Enum.uniq_by(in_nodes(tree), fn n -> {number(n, "Line"), number(n, "Column")} end), fn n ->
+      typ = text(n, "Type")
+      at = offset(text, starts, number(n, "Line"), number(n, "Column"))
+      word = if at < 0 do -1 else AlchemLexer.find(text, at, " in ") end
+      named_type = case struct_module(typ, module, tables) do
+        some(found) -> found
+        none -> ""
+      end
+      if word < 0 or named_type == "" or not AlchemLexer.starts?(text, word + 4, typ) do [] else [%Edit{start: word + 4, stop: word + 4 + byte_size(typ), text: named_type}] end
+    end)
+    declared_edits ++ spec_edits ++ named ++ updates ++ rescued
+  end
+  def in_nodes(j: AlchemJson.J): list[AlchemJson.J] do
+    case j do
+      AlchemJson.J.list(items) -> Enum.flat_map(items, fn i -> in_nodes(i) end)
+      AlchemJson.J.object(fields) ->
+        here = if text(j, "Kind") == "in" and text(j, "Type") != "" do [j] else [] end
+        here ++ Enum.flat_map(fields, fn {_, v} -> in_nodes(v) end)
+      _ -> []
+    end
+  end
+  def struct_nodes(j: AlchemJson.J): list[AlchemJson.J] do
+    case j do
+      AlchemJson.J.list(items) -> Enum.flat_map(items, fn i -> struct_nodes(i) end)
+      AlchemJson.J.object(fields) ->
+        here = if text(j, "Kind") == "struct" and text(j, "Name") != "" do [j] else [] end
+        here ++ Enum.flat_map(fields, fn {_, v} -> struct_nodes(v) end)
+      _ -> []
+    end
+  end
+  # The struct written in place of defstruct ... at at.
+  def struct_decl_edit(text: string, at: integer, written: string, exception: boolean, local: string, module: string, tables: list[Declared]): list[Edit] do
+    word = if exception do 12 else 9 end
+    start = struct_space(text, at + word)
+    bracketed = AlchemLexer.byte(text, start) == 91
+    stop = if bracketed do closing(text, start + 1, 1) else struct_items_end(text, start, 0) end
+    inner = if bracketed do AlchemLexer.part(text, start + 1, stop - 1) else AlchemLexer.part(text, start, stop) end
+    defaults = Enum.map(struct_parts(inner, 0, 0, 0, []), fn part ->
+      trimmed = String.trim(part)
+      if String.starts_with?(trimmed, ":") do {String.slice(trimmed, 1, String.length(trimmed) - 1), "nil"} else
+        case String.split(trimmed, ":", [parts: 2]) do
+          [name, value] -> {String.trim(name), String.trim(value)}
+          _ -> {trimmed, ""}
+        end
+      end
+    end)
+    fields = Enum.map(String.split(written, "\u{1E}"), fn f ->
+      [name, typ, keep] = String.split(f, "\u{1F}")
+      given = case Enum.find(defaults, fn {n, _} -> n == name end) do
+        some({_, v}) -> v
+        none -> ""
+      end
+      name <> ": " <> compiled_type(typ, module, tables) <> (if keep == "1" and given != "" do " = " <> given else "" end)
+    end)
+    lines = String.duplicate("\n", length(String.split(AlchemLexer.part(text, at, stop), "\n")) - 1)
+    [%Edit{start: at, stop: stop, text: (if exception do "defexception " else "struct " end) <> local <> " do " <> Enum.join(fields, " ") <> " end" <> lines}]
+  end
+  def struct_space(text: string, at: integer): integer do
+    b = AlchemLexer.byte(text, at)
+    if b == 32 or b == 9 do struct_space(text, at + 1) else at end
+  end
+  # Where fields written without brackets end: a line's end, outside
+  # brackets and strings, that no comma comes before.
+  def struct_items_end(text: string, at: integer, depth: integer): integer do
+    b = AlchemLexer.byte(text, at)
+    if b < 0 do at else
+      if b == 34 do struct_items_end(text, string_end(text, at), depth) else
+        if b == 40 or b == 91 or b == 123 do struct_items_end(text, at + 1, depth + 1) else
+          if b == 41 or b == 93 or b == 125 do struct_items_end(text, at + 1, depth - 1) else
+            if b == 10 and depth == 0 and String.trim_trailing(AlchemLexer.part(text, 0, at)) |> String.ends_with?(",") == false do at else struct_items_end(text, at + 1, depth) end
+          end
+        end
+      end
+    end
+  end
+  # The parts of fields apart by commas outside brackets and strings.
+  def struct_parts(text: string, at: integer, begin: integer, depth: integer, done: list[string]): list[string] do
+    b = AlchemLexer.byte(text, at)
+    if b < 0 do (if String.trim(AlchemLexer.part(text, begin, at)) == "" do done else done ++ [AlchemLexer.part(text, begin, at)] end) else
+      if b == 34 do struct_parts(text, string_end(text, at), begin, depth, done) else
+        if b == 40 or b == 91 or b == 123 do struct_parts(text, at + 1, begin, depth + 1, done) else
+          if b == 41 or b == 93 or b == 125 do struct_parts(text, at + 1, begin, depth - 1, done) else
+            if b == 44 and depth == 0 do struct_parts(text, at + 1, at + 1, depth, done ++ [AlchemLexer.part(text, begin, at)]) else struct_parts(text, at + 1, begin, depth, done) end
+          end
+        end
+      end
     end
   end
   # What Module.name stands for where Module declares @type name :: type:
@@ -293,7 +528,7 @@ defmodule AlchemTagged do
   def file_rewritten(text: string, tree: option[AlchemJson.J], spans: list[tuple[integer, integer, integer, integer, string]], exprs: list[tuple[integer, integer, string, integer, integer, integer, integer]], tables: list[Declared], noted: list[tuple[string, integer, integer, string, integer]]): string do
     starts = line_starts(text)
     {module, attributes} = case tree do
-      some(t) -> {text(t, "Module"), Enum.filter(AlchemJson.items_of(AlchemJson.get(t, "Types")), fn d -> text(d, "Kind") == "alias" or AlchemJson.truth_of(AlchemJson.get(d, "Tagged")) end)}
+      some(t) -> {text(t, "Module"), Enum.filter(AlchemJson.items_of(AlchemJson.get(t, "Types")), fn d -> (text(d, "Kind") == "alias" and not String.starts_with?(text(d, "Alias"), "%")) or AlchemJson.truth_of(AlchemJson.get(d, "Tagged")) end)}
       none -> {"", []}
     end
     declarations = Enum.flat_map(attributes, fn d -> declaration_edit(text, starts, d, module, tables) end)
@@ -371,10 +606,18 @@ defmodule AlchemTagged do
       none -> []
     # Of two edits at one place the later stands first: a case's last arm
     # after the end of the case an arm of <<...>> is made into.
-    end ++ case_edits(text, starts, Enum.filter(Enum.uniq(here), fn {_, _, _, _, fields} -> fields == -22 end)) ++ bits_made ++ (if functions == "" or ending < 0 do [] else [%Edit{start: ending, stop: ending, text: functions}] end) ++ clause_edits(text, starts, Enum.filter(Enum.uniq(here), fn {_, _, _, _, fields} -> fields == -15 end))
+    end ++ case_edits(text, starts, Enum.filter(Enum.uniq(here), fn {_, _, _, _, fields} -> fields == -22 end)) ++ bits_made ++ (if functions == "" or ending < 0 do [] else [%Edit{start: ending, stop: ending, text: functions}] end) ++ clause_edits(text, starts, Enum.filter(Enum.uniq(here), fn {_, _, _, _, fields} -> fields == -15 end)) ++ (case tree do
+      some(t) -> struct_edits(text, starts, t, Enum.filter(Enum.uniq(here), fn {_, _, _, _, fields} -> fields == -23 or fields == -24 end), module, tables) ++ raise_edits(text, starts, t, exprs, Enum.filter(Enum.uniq(here), fn {_, _, _, _, fields} -> fields == -25 end), module)
+      none -> []
+    end)
     # What a receive's timeout becomes holds what was made of it.
     taken = Enum.filter(outside, fn e -> not Enum.any?(receiving, fn r -> r.stop > r.start and e.start >= r.start and e.stop <= r.stop end) end)
-    applied(text, Enum.sort_by(taken ++ receiving, fn e -> -e.start end))
+    # A bare call's brackets cover nothing.
+    bracketing = case tree do
+      some(t) -> bare_edits(text, starts, t, exprs)
+      none -> []
+    end
+    applied(text, Enum.sort_by(taken ++ receiving ++ bracketing, fn e -> -e.start end))
   end
 
   # ---- Values of a type a union holds ----
@@ -703,7 +946,10 @@ defmodule AlchemTagged do
       AlchemJson.J.list(items) -> Enum.flat_map(items, fn i -> keyword_places(i) end)
       AlchemJson.J.object(fields) ->
         here = if text(j, "Kind") == "list" and text(j, "Op") == "keywords" do [{number(j, "Line"), number(j, "Column")}] else [] end
-        here ++ Enum.flat_map(fields, fn {_, v} -> keyword_places(v) end)
+        # A call written without brackets brackets its own (bare_edits).
+        if text(j, "Kind") == "call" and text(j, "Op") == "bare" do Enum.flat_map(AlchemJson.items_of(AlchemJson.get(j, "Args")), fn a -> if text(a, "Op") == "keywords" do Enum.flat_map(AlchemJson.items_of(AlchemJson.get(a, "Args")), fn k -> keyword_places(k) end) else keyword_places(a) end end) else
+          here ++ Enum.flat_map(fields, fn {_, v} -> keyword_places(v) end)
+        end
       _ -> []
     end
   end

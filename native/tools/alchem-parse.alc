@@ -147,6 +147,17 @@ defmodule AlchemParse do
     else ok({t, adv(p)}) end
   end
 
+  # Whether the name t, followed on its line by what starts an argument, is
+  # a call written without brackets.
+  def bare_call?(p: P, t: AlchemLexer.Token): boolean do
+    next = peek(p)
+    words = ["do", "end", "when", "in", "and", "or", "not", "else", "after", "rescue", "catch", "fn", "true", "false", "nil", "do:", "else:", "->", "return"]
+    # x [1] stays an index, as it was before such calls were taken.
+    starts = next.kind in ["string", "integer", "float", "atom", "%Name", "%{", "sigil", "{"] or (next.kind == "identifier" and not (next.text in words))
+    # f [1] is a call and f[1] an access: a space follows the name.
+    spaced = next.column > t.column + String.length(t.text)
+    not new_line?(p) and next.line == t.line and spaced and starts and not (t.text in words) and not p.probing and t.text != "_" and not String.starts_with?(t.text, "_") and AlchemTypeNames.variable?(String.replace(List.last(String.split(t.text, "."), t.text), "?", "")) == true and not (next.kind == "identifier" and ahead(p, 1).kind == "->")
+  end
   def new_line?(p: P): boolean do
     p.last.line > 0 and peek(p).line > p.last.line
   end
@@ -1267,7 +1278,15 @@ end
             with ok({args, p1}) <- call_arguments(adv(p)) do ok({set(named, [{"Kind", s("call")}, {"Args", made(args)}]), p1}) else
   error(why) -> error(why)
 end
-          else ok({named, p}) end
+          else
+            # raise "message", IO.puts x, f a, b: a call written without
+            # brackets, as Elixir takes one, its arguments to the line's end.
+            if bare_call?(p, t) do
+              with ok({args, p1}) <- expression_list(p, []) do ok({set(named, [{"Kind", s("call")}, {"Op", s("bare")}, {"Args", made(args)}]), p1}) else
+                error(why) -> error(why)
+              end
+            else ok({named, p}) end
+          end
         end
       end
     end end
@@ -1561,7 +1580,8 @@ end
       kind = if text(e, "Name") == "assert" do "assert" else if text(e, "Name") == "IO.puts" and length(items(e, "Args")) != 2 do "output" else "call" end end
       if kind == "call" do ok(base) else
         if length(items(e, "Args")) != 1 do error(problem(line_of(e), column_of(e), text(e, "Name") <> " requires one argument")) else
-          ok(set(base, [{"Kind", s(kind)}, {"Expr", hd(items(e, "Args"))}]))
+          # IO.puts x, written without brackets, is named so (AlchemTagged.bare_edits).
+          ok(set(base, [{"Kind", s(kind)}, {"Expr", hd(items(e, "Args"))}] ++ (if text(e, "Op") == "bare" do [{"Name", s("bare")}] else [] end)))
         end
       end
     end
@@ -2311,6 +2331,53 @@ end
       end
     end
   end
+  # defstruct name: default, ... or defstruct [:name, age: 0]: a struct
+  # named as the module's last part, each field's type that of its default
+  # (AlchemLower.struct_types), a field written :name defaulting to nil.
+  def defstruct_decl(p: P, keyword: AlchemLexer.Token, module: string): result[tuple[AlchemJson.J, P], string] do
+    local = List.last(String.split(module, "."), module)
+    bracketed = peek(p).kind == "["
+    fielded = struct_items(if bracketed do adv(p) else p end, [], bracketed)
+    case fielded do
+      error(why) -> error(why)
+      ok({fields, p1}) ->
+        closed = if bracketed do (case expect(p1, "]", "") do
+          ok({_, p2}) -> ok(p2)
+          error(why) -> error(why)
+        end) else ok(p1) end
+        case closed do
+          error(why) -> error(why)
+          ok(p2) ->
+            exception = keyword.text == "defexception"
+            if fields == [] do error(problem(keyword.line, keyword.column, keyword.text <> " takes fields: :name, or name: default")) else
+              if exception and not Enum.any?(fields, fn f -> text(f, "Name") == "message" end) do error(problem(keyword.line, keyword.column, "an exception has a message field: defexception message: \"...\"")) else
+                ok({set(type_decl(keyword.line, keyword.column), [{"Kind", s("struct")}, {"Name", s(local)}, {"Local", s(local)}, {"Exception", b(exception)}, {"Attribute", s("defstruct")}, {"Fields", made(fields)}]), p2})
+              end
+            end
+        end
+    end
+  end
+  def struct_items(p: P, done: list[AlchemJson.J], bracketed: boolean): result[tuple[list[AlchemJson.J], P], string] do
+    t = peek(p)
+    one = if t.kind == "atom" do
+      nothing = expr_of("literal", t.line, t.column, [{"Value", set(literal("atom"), [{"Text", s("nil")}])}])
+      ok({set(parameter(t.line, t.column), [{"Name", s(t.text)}, {"Type", s("")}, {"Default", nothing}]), adv(p)})
+    else
+      if t.kind == "identifier" and ahead(p, 1).kind == ":" do
+        case expr_at(adv_n(p, 2), 0) do
+          error(why) -> error(why)
+          ok({value, p1}) -> ok({set(parameter(t.line, t.column), [{"Name", s(t.text)}, {"Type", s("")}, {"Default", value}]), p1})
+        end
+      else error(problem(t.line, t.column, "a struct's field is written :name, or name: default")) end
+    end
+    case one do
+      error(why) -> error(why)
+      ok({field, p1}) ->
+        if Enum.any?(done, fn f -> text(f, "Name") == text(field, "Name") end) do error(problem(t.line, t.column, "duplicate field " <> text(field, "Name"))) else
+          if peek(p1).kind == "," do struct_items(adv(p1), done ++ [field], bracketed) else ok({done ++ [field], p1}) end
+        end
+    end
+  end
   def type_params(p: P, done: list[string]): result[tuple[list[string], P], string] do
     with ok({param, p1}) <- expect(p, "identifier", "") do
       if not AlchemTypeNames.variable?(param.text) do error(problem(param.line, param.column, "type parameters are lowercase names")) else
@@ -2870,8 +2937,11 @@ end
       else
         shared = keyword.text == "extern" and next.text == "shared" and ahead(p1, 2).text == "type" and ahead(p1, 3).kind == "identifier"
         if shared or (keyword.text == "extern" and next.text == "type" and ahead(p1, 2).kind == "identifier") do extern_type(adv_n(p1, if shared do 3 else 2 end), m0, shared) else
-          if keyword.text in ["struct", "type", "defexception"] and next.kind == "identifier" do
-            with ok({decl, p2}) <- type_declaration(p1) do declarations(p2, %M{m0 | types: m0.types ++ [decl]}, false) else
+          # Elixir's defstruct, and its defexception of fields (the module
+          # itself the exception), beside Alchem's struct Name do ... end.
+          elixir_struct = keyword.text == "defstruct" or (keyword.text == "defexception" and (next.kind == "[" or (next.kind == "identifier" and not upper_first?(next.text))))
+          if elixir_struct or (keyword.text in ["struct", "type", "defexception"] and next.kind == "identifier") do
+            with ok({decl, p2}) <- (if elixir_struct do defstruct_decl(adv(p1), keyword, m0.name) else type_declaration(p1) end) do declarations(p2, %M{m0 | types: m0.types ++ [decl]}, false) else
   error(why) -> error(why)
 end
           else
@@ -3062,6 +3132,16 @@ end
     alternative = peek(p)
     no_fields: list[AlchemJson.J] = []
     case alternative.kind do
+      # %__MODULE__{field: type, ...}, as Elixir writes a struct's type: the
+      # struct defstruct declares, its fields' types given.
+      "%Name" when done == [] ->
+        with ok({_, p1}) <- expect(adv(p), "{", ""),
+             ok({fields, p2}) <- spec_fields(p1, []),
+             ok({_, p3}) <- expect(p2, "}", "") do
+          ok({set(decl, [{"Kind", s("alias")}, {"Tagged", b(false)}, {"Alias", s("%" <> alternative.text)}, {"Fields", made(fields)}]), p3})
+        else
+          error(why) -> error(why)
+        end
       "atom" -> tagged_alternative(adv(p), decl, attribute, name, done, alternative, alternative.text, no_fields)
       # nil is the atom :nil, as Elixir writes it in a type.
       "identifier" when alternative.text == "nil" -> tagged_alternative(adv(p), decl, attribute, name, done, alternative, "nil", no_fields)
@@ -3090,6 +3170,19 @@ end
         else
           error(why) -> error(why)
         end
+    end
+  end
+  def spec_fields(p: P, done: list[AlchemJson.J]): result[tuple[list[AlchemJson.J], P], string] do
+    t = peek(p)
+    if t.kind == "}" do ok({done, p}) else
+      if t.kind != "identifier" or ahead(p, 1).kind != ":" do error(problem(t.line, t.column, "a struct's type lists name: type")) else
+        case type_name(adv_n(p, 2)) do
+          error(why) -> error(why)
+          ok({typ, p1}) ->
+            field = set(parameter(t.line, t.column), [{"Name", s(t.text)}, {"Type", s(typ)}])
+            if peek(p1).kind == "," do spec_fields(adv(p1), done ++ [field]) else ok({done ++ [field], p1}) end
+        end
+      end
     end
   end
   # The name of the variant that holds a value of a type of a union: __
