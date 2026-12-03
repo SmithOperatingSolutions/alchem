@@ -62,6 +62,7 @@ Status: **done** (implemented and covered by a fixture), **partial**, **todo**, 
 | `pattern = name` in an arm or a parameter | done | in the native compiler, `{:ok, v} = whole ->` and `def f(%User{} = user)`, the value matched by the pattern and bound to the name; in `case` arms, a function's clauses and bindings | not yet in `fn` heads, `with` clauses or `receive` arms |
 | multi-clause anonymous functions | done | clauses on the lines after `fn`; one argument, so match a tuple for several |
 | default arguments (`\\`) | done | trailing parameters; the value is a constant, filled in at each call |
+| several modules in one file | done | in the native compiler, each top-level `defmodule` of a file a module of its own that names the others as Elixir's do; the file runs as the module that defines `main`, and a call of it after the modules (`Main.main()`) is what `alchem run` does itself; problems and traces name the file; `alchem fmt` formats each module and keeps what stands between them | other statements outside the modules; two modules that name each other |
 | module attributes as constants (`@name value`) | done | built from literals, operators and earlier constants; visible in the whole module, defined once; not readable from other modules |
 | HTML templates | done | `~h` interpolates with escaping into a `Markup` value, as a HEEx template escapes; no component syntax or compile-time HTML validation |
 
