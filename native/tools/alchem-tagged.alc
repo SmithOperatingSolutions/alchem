@@ -597,7 +597,7 @@ defmodule AlchemTagged do
     receiving = case tree do
       some(t) -> receive_edits(text, starts, t, outside)
       none -> []
-    end ++ clause_edits(text, starts, Enum.filter(Enum.uniq(here), fn {_, _, _, _, fields} -> fields == -15 end)) ++ (case tree do
+    end ++ clause_edits(text, starts, Enum.filter(Enum.uniq(here), fn {_, _, _, _, fields} -> fields == -15 end)) ++ case_edits(text, starts, Enum.filter(Enum.uniq(here), fn {_, _, _, _, fields} -> fields == -22 end)) ++ (case tree do
       some(t) -> struct_edits(text, starts, t, Enum.filter(Enum.uniq(here), fn {_, _, _, _, fields} -> fields == -23 or fields == -24 end), module, tables) ++ raise_edits(text, starts, t, exprs, Enum.filter(Enum.uniq(here), fn {_, _, _, _, fields} -> fields == -25 end), module)
       none -> []
     end)
@@ -1294,6 +1294,38 @@ defmodule AlchemTagged do
               some({o, _}) -> [%Edit{start: o, stop: o + 4, text: "do if"}, %Edit{start: closed, stop: closed + 3, text: "else " <> failing <> " end end"}]
               none -> []
             end
+          end
+        end
+      end)
+    end
+  end
+  # A case, or the clauses of a fn, that leave values out: before its end,
+  # on the line of its last arm, an arm that takes any and fails as
+  # Elixir's CaseClauseError or FunctionClauseError does.
+  def case_edits(text: string, starts: map[integer, integer], noted: list[tuple[string, integer, integer, string, integer]]): list[Edit] do
+    if noted == [] do [] else
+      tokens = case AlchemLexer.scan(text) do
+        ok({found, _}) -> Enum.map(found, fn k -> {offset(text, starts, k.line, k.column), k} end)
+        error(_) -> []
+      end
+      Enum.flat_map(noted, fn {_, line, column, kind, _} ->
+        at = offset(text, starts, line, column)
+        following = Enum.filter(tokens, fn {o, _} -> o >= at end)
+        first = case following do
+          [{_, k} | _] -> k.text
+          [] -> ""
+        end
+        if at < 0 or first != kind do [] else
+          {found_open, closed} = block_end(following, 0, -1)
+          # A fn opens at fn, not at a do.
+          opened = if kind == "fn" do at + 2 else found_open end
+          if opened < 0 or closed < 0 do [] else
+            last = Enum.filter(tokens, fn {o, k} -> o >= opened and o < closed and k.kind != "EOF" end) |> List.last({-1, %AlchemLexer.Token{kind: "", text: "", line: 0, column: 0}})
+            stop = case last do
+              {o, k} -> if o < 0 do opened else (if k.kind == "string" do string_end(text, o) else o + byte_size(k.text) end) end
+            end
+            failing = if kind == "case" do "unmatched__ -> raise(\"no case clause matching: \" <> inspect(unmatched__))" else "unmatched__ -> raise(\"no function clause matching in anonymous fn/1\")" end
+            [%Edit{start: stop, stop: stop, text: " " <> failing}]
           end
         end
       end)

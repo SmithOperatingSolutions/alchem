@@ -2590,7 +2590,6 @@ REJECTS=['defmodule M do\n  def main() do\nIO.puts(to_string(1 + 1.5))\n  end\ne
  'IO.puts(y)\n'
  '  end\n'
  'end\n',
- 'defmodule M do\n  def main() do\nx = 1.5\ny = case x do\n  1.5 -> "a"\nend\nIO.puts(y)\n  end\nend\n',
  'defmodule M do\n'
  '  def main() do\n'
  'x = 1.5\n'
