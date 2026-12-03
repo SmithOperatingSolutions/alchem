@@ -260,7 +260,8 @@ defmodule AlchemTagged do
   # Whether a text calls Erlang's :math or a function of Erlang's the library
   # has under Elixir's name (erlang_edits).
   def erlang_text?(text: string): boolean do
-    Enum.any?([":math.", ":timer.", ":erlang.", ":os.", ":lists.", ":rand."], fn m -> String.contains?(text, m) end)
+    # (And Elixir's ?a, a character's code: char_edits.)
+    Enum.any?([":math.", ":timer.", ":erlang.", ":os.", ":lists.", ":rand."], fn m -> String.contains?(text, m) end) or Regex.match?(~r/(^|[^A-Za-z0-9_?!])\?[^\s=]/, text)
   end
   def same_path?(a: string, b: string): boolean do String.replace(a, "\\", "/") == String.replace(b, "\\", "/") end
 
@@ -780,7 +781,7 @@ defmodule AlchemTagged do
     # its end, as the gathering function places those of <<...>>.
     ending = trimmed_end(text, 0, byte_size(text)) - 3
     laid = laid_edits(text, starts, some(tree), Enum.filter(here, fn {_, _, _, _, fields} -> fields == -34 end), ending)
-    keyword_if_edits(text, starts, tree, exprs) ++ floated ++ laid ++ capture_edits(text, starts, tree, exprs) ++ thunk_edits(text, starts, Enum.filter(here, fn {_, _, _, _, fields} -> fields == -40 or fields == -41 end), module, tables) ++ option_edits(text, starts, Enum.filter(here, fn {_, _, _, _, fields} -> fields == -43 end)) ++ record_edits(text, starts, Enum.filter(here, fn {_, _, _, _, fields} -> fields == -44 end)) ++ record_call_edits(text, starts, tree, exprs, Enum.filter(here, fn {_, _, _, _, fields} -> fields == -46 end))
+    keyword_if_edits(text, starts, tree, exprs) ++ floated ++ laid ++ capture_edits(text, starts, tree, exprs) ++ thunk_edits(text, starts, Enum.filter(here, fn {_, _, _, _, fields} -> fields == -40 or fields == -41 end), module, tables) ++ option_edits(text, starts, Enum.filter(here, fn {_, _, _, _, fields} -> fields == -43 end)) ++ record_edits(text, starts, Enum.filter(here, fn {_, _, _, _, fields} -> fields == -44 end)) ++ record_call_edits(text, starts, tree, exprs, Enum.filter(here, fn {_, _, _, _, fields} -> fields == -46 end)) ++ char_edits(text, starts)
   end
   # A capture the compiler does not take, & &1 with no bracket or &1.field
   # within one: fn c1__ -> ... end, each &N its cN__, on its line.
@@ -935,6 +936,20 @@ defmodule AlchemTagged do
           Enum.reduce(fields, none, fn {_, v}, found -> if found != none do found else call_at(v, line, column) end end)
         end
       _ -> none
+    end
+  end
+  # Elixir's ?a (AlchemLexer.char_code): the code written in its place.
+  def char_edits(text: string, starts: map[integer, integer]): list[Edit] do
+    case AlchemLexer.scan(text) do
+      error(_) -> []
+      ok({tokens, _}) ->
+        Enum.flat_map(tokens, fn k ->
+          at = offset(text, starts, k.line, k.column)
+          if k.kind != "integer" or at < 0 or AlchemLexer.byte(text, at) != 63 do [] else
+            {_, width} = AlchemLexer.char_code(text, at + 1)
+            [%Edit{start: at, stop: at + 1 + width, text: k.text}]
+          end
+        end)
     end
   end
   # Where an expression starts: where the parser noted its extent from (an
