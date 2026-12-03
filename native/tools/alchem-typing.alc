@@ -1957,7 +1957,9 @@ defmodule AlchemTyping do
       case ex(c, left, scope, "", false, f) do
         error(s) -> error(s)
         ok({a, next}) ->
-          case ex(c, right, scope, a, false, next) do
+          # An integer and a float meet as two floats, as Elixir's do.
+          numeric = (a == "integer" or a == "float") and tx(e, "Op") in ["+", "-", "*", "/", "**", "==", "!=", "<", ">", "<=", ">="]
+          case ex(c, right, scope, if numeric do "" else a end, false, next) do
             error(s) -> error(s)
             ok({b, after}) -> ok({a, b, after})
           end
@@ -1965,8 +1967,9 @@ defmodule AlchemTyping do
     end
     case sides do
       error(s) -> error(s)
-      ok({a, b, next}) ->
+      ok({a0, b0, next}) ->
         op = tx(e, "Op")
+        {a, b} = floated(c, e, a0, b0)
         if a != b do fail(e, "operands must have the same type") else
           if op == "and" or op == "or" do (if a != "boolean" do fail(e, "boolean operator requires booleans") else typed("boolean", next) end) else
             if op in ["+", "-", "*", "/"] do (if a != "integer" and a != "float" do fail(e, "arithmetic requires integers or floats") else typed(a, next) end) else
@@ -2464,6 +2467,27 @@ defmodule AlchemTyping do
           end
         end
       end
+    end
+  end
+  # Elixir's arithmetic: / gives a float of integers too, and an integer
+  # meets a float as a float. Each integer operand made a float is noted for
+  # the compiler (-2, Float.from_integer around it).
+  def floated(c: Ctx, e: AlchemJson.J, a: string, b: string): tuple[string, string] do
+    op = tx(e, "Op")
+    numbers = (a == "integer" or a == "float") and (b == "integer" or b == "float")
+    divided = op == "/" and numbers
+    mixed = numbers and a != b and op in ["+", "-", "*", "**", "==", "!=", "<", ">", "<=", ">="]
+    if not divided and not mixed do {a, b} else
+      # An operand that is itself an operation stands at its operator, not
+      # where it starts: it is noted at this one's, with its side (-33).
+      Enum.each([{g(e, "Left"), a, "left"}, {g(e, "Right"), b, "right"}], fn {side, typ, which} ->
+        if typ == "integer" do
+          if tx(side, "Kind") == "binary" do note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), which, -33)) else
+            note(c, Note.tagged(current_source(c), num(side, "Line"), num(side, "Column"), "Float.from_integer\u{1E}" <> tx(side, "Kind"), -2))
+          end
+        end
+      end)
+      {"float", "float"}
     end
   end
   def with_errors(types: map[string, Decl]): map[string, Decl] do
