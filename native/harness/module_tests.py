@@ -34,7 +34,8 @@ WITHOUT = []
 ELSEWHERE = {'IO.gets': 'system', 'IO.read_line': 'io_input', 'IO.read_all': 'io_input', 'IO.stream': 'system',
              'System.stop': 'processes',
              **{f'Supervisor.{name}': 'elixir_programs' for name in ('child_spec', 'count_children', 'delete_child', 'init', 'restart_child', 'start_child', 'terminate_child', 'which_children')},
-             'DynamicSupervisor.init': 'elixir_programs', 'Task.child_spec': 'elixir_programs', 'Agent.child_spec': 'elixir_programs'}
+             'DynamicSupervisor.init': 'elixir_programs', 'Task.child_spec': 'elixir_programs', 'Agent.child_spec': 'elixir_programs',
+             'Registry.lock': 'elixir_programs'}
 
 
 def gate_text(gate):

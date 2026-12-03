@@ -330,7 +330,9 @@ defmodule AlchemTagged do
                 if fields == -9 do field_edits(text, at, constructor) else
                   if fields == -10 or fields == -11 do test_edits(text, at, constructor, fields == -11) else
                     if fields == -12 do typed_call_edits(text, at, compiled_type(constructor, module, tables)) else
-                      if fields == -13 do typed_lambda_edits(text, at, Enum.map(String.split(constructor, "\u{1E}"), fn typ -> compiled_type(typ, module, tables) end)) else [] end
+                      if fields == -13 do typed_lambda_edits(text, at, Enum.map(String.split(constructor, "\u{1E}"), fn typ -> compiled_type(typ, module, tables) end)) else
+                        if fields == -16 do child_map_edits(text, at, constructor) else [] end
+                      end
                     end
                   end
                 end
@@ -517,6 +519,70 @@ defmodule AlchemTagged do
 
   # {Counter, 0} at at as Counter.child_spec(0), and Counter alone as
   # Counter.child_spec([]): made is the call's name.
+  # A child spec written as a map (AlchemTyping.map_child): the struct, its
+  # start a function that calls what {Module, :function, [args]} names,
+  # a shutdown of :brutal_kill or :infinity the number the struct holds,
+  # and modules: when the map has none.
+  def child_map_edits(text: string, at: integer, made: string): list[Edit] do
+    [erased, shutdown, modules, called] = String.split(made, "\u{1E}")
+    open = at + 1
+    if AlchemLexer.byte(text, at) != 37 or AlchemLexer.byte(text, open) != 123 do [] else
+      close = closing(text, open + 1, 1) - 1
+      started = key_value(text, open + 1, close, "start")
+      head = [%Edit{start: at, stop: open + 1, text: "%Supervisor.child_spec{"}]
+      start_edits = if started < 0 or AlchemLexer.byte(text, started) != 123 do [] else
+        tuple_close = closing(text, started + 1, 1) - 1
+        list_open = key_list(text, started + 1, tuple_close)
+        if list_open < 0 do [] else
+          list_close = closing(text, list_open + 1, 1) - 1
+          wrap = if erased == "" do "" else erased <> "(" end
+          [%Edit{start: started, stop: list_open + 1, text: "fn(): GenServer.On_start__tagged[pid[tuple[]]] do " <> wrap <> called <> "("},
+           %Edit{start: list_close, stop: tuple_close + 1, text: (if erased == "" do ")" else "))" end) <> " end"}]
+        end
+      end
+      given = key_value(text, open + 1, close, "shutdown")
+      ended = if given >= 0 do
+        if AlchemLexer.starts?(text, given, ":brutal_kill") do [%Edit{start: given, stop: given + 12, text: "0"}] else
+          if AlchemLexer.starts?(text, given, ":infinity") do [%Edit{start: given, stop: given + 9, text: "-1"}] else [] end
+        end
+      else
+        if shutdown == "infinity" do [%Edit{start: close, stop: close, text: ", shutdown: -1"}] else [] end
+      end
+      listed = if modules == "" do [] else [%Edit{start: close, stop: close, text: ", modules: " <> modules}] end
+      head ++ start_edits ++ ended ++ listed
+    end
+  end
+  # Where the value of key: starts among the entries between at and stop
+  # (outside brackets and strings), or -1.
+  def key_value(text: string, at: integer, stop: integer, key: string): integer do
+    if at >= stop or at < 0 do -1 else
+      b = AlchemLexer.byte(text, at)
+      if b == 34 do key_value(text, string_end(text, at), stop, key) else
+        if b == 40 or b == 91 or b == 123 do key_value(text, closing(text, at + 1, 1), stop, key) else
+          before = AlchemLexer.byte(text, at - 1)
+          word = before == 123 or before == 44 or before == 32 or before == 10 or before == 9
+          if word and AlchemLexer.starts?(text, at, key <> ":") and AlchemLexer.byte(text, at + byte_size(key) + 1) != 58 do
+            skip_blank(text, at + byte_size(key) + 1)
+          else key_value(text, at + 1, stop, key) end
+        end
+      end
+    end
+  end
+  def skip_blank(text: string, at: integer): integer do
+    b = AlchemLexer.byte(text, at)
+    if b == 32 or b == 10 or b == 9 or b == 13 do skip_blank(text, at + 1) else at end
+  end
+  # The [ of the list among the parts between at and stop, or -1.
+  def key_list(text: string, at: integer, stop: integer): integer do
+    if at >= stop or at < 0 do -1 else
+      b = AlchemLexer.byte(text, at)
+      if b == 34 do key_list(text, string_end(text, at), stop) else
+        if b == 91 do at else
+          if b == 40 or b == 123 do key_list(text, closing(text, at + 1, 1), stop) else key_list(text, at + 1, stop) end
+        end
+      end
+    end
+  end
   def child_edits(text: string, at: integer, made: string): list[Edit] do
     if AlchemLexer.byte(text, at) != 123 do [%Edit{start: at, stop: name_end(text, at), text: made <> "([])"}] else
       close = closing(text, at + 1, 1) - 1
