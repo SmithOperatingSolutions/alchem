@@ -278,7 +278,8 @@ defmodule AlchemFormat do
       "tuple" -> "{" <> join(args_of(e, n), ", ") <> "}"
       "bits" ->
         kinds = lines_of(e, "Labels")
-        parts = Enum.map(Enum.with_index(args_of(e, n)), fn {a, k} -> if Enum.at(kinds, k, "") == "" do a else a <> "::" <> Enum.at(kinds, k, "") end end)
+        sized = Enum.map(its(e, "Keys"), fn k -> expr(k, n) end)
+        parts = Enum.map(Enum.with_index(args_of(e, n)), fn {a, k} -> if Enum.at(kinds, k, "") == "" do a else a <> "::" <> segment_label(Enum.at(kinds, k, ""), sized) end end)
         "<<" <> join(parts, ", ") <> ">>"
       "map" ->
         keys = its(e, "Keys")
@@ -535,6 +536,11 @@ defmodule AlchemFormat do
             end)
             "%{" <> join(keyed, ", ") <> "}"
           "tuple" -> "{" <> join(parts, ", ") <> "}"
+          "bits" ->
+            labels = lines_of(p, "Labels")
+            if labels == ["", "<>"] do join(parts, " <> ") else
+              "<<" <> join(Enum.map(Enum.with_index(parts), fn {part, k} -> if Enum.at(labels, k, "") == "" do part else part <> "::" <> segment_label(Enum.at(labels, k, ""), []) end end), ", ") <> ">>"
+            end
           _ ->
             tail = if present?(g(p, "Tail")) do " | " <> pattern(g(p, "Tail")) else "" end
             "[" <> join(parts, ", ") <> tail <> "]"
@@ -641,6 +647,16 @@ defmodule AlchemFormat do
       head = indent(n) <> pattern(g(arm, "Pattern")) <> guard <> " ->"
       remarks(lines_of(arm, "Comments"), n) <> arm_text(arm, head, n + 1, n)
     end), "")
+  end
+
+  # A segment's label as written: size(#k) the k-th size expression,
+  # size(@name) a name (AlchemParse.modifiers).
+  def segment_label(label: string, sized: list[string]): string do
+    Enum.join(Enum.map(String.split(label, "-"), fn item ->
+      if String.starts_with?(item, "size(#") do "size(" <> Enum.at(sized, String.to_integer(String.slice(item, 6, String.length(item) - 7)), "") <> ")" else
+        if String.starts_with?(item, "size(@") do "size(" <> String.slice(item, 6, String.length(item) - 7) <> ")" else item end
+      end
+    end), "-")
   end
 
   # --- the module ---------------------------------------------------------------------

@@ -57,12 +57,13 @@ defmodule AlchemTagged do
   def rewritten(files: list[tuple[string, string]], made: list[tuple[string, integer, integer, string, integer]]): list[tuple[string, string]] do
     declaring = Enum.any?(files, fn {_, text} -> String.contains?(text, "@type") or String.contains?(text, "@opaque") or served?(text) end)
     spelled = Enum.filter(files, fn {_, text} -> elixir_spelled?(text) end) != []
-    if made == [] and not declaring and not spelled do files else
+    bitty = Enum.any?(files, fn {_, text} -> String.contains?(text, "<<") end)
+    if made == [] and not declaring and not spelled and not bitty do files else
       # A program that sends messages: where a message is made a variant,
       # and what receives them (receive_edits).
       messaging = Enum.any?(made, fn {_, _, _, _, fields} -> fields == -14 end)
       parsed = Enum.map(files, fn {path, text} ->
-        if declaring or elixir_spelled?(text) or messaging do
+        if declaring or elixir_spelled?(text) or messaging or String.contains?(text, "<<") or Enum.any?(made, fn {_, _, _, _, fields} -> fields == -17 or fields == -18 or fields == -19 end) do
           case AlchemParse.parse_expressions(text) do
             ok({tree, spans, exprs}) -> {path, text, some(tree), spans, exprs}
             error(_) -> {path, text, none, [], []}
@@ -293,10 +294,15 @@ defmodule AlchemTagged do
     settled = Enum.flat_map(Enum.uniq(here), fn {_, line, column, constructor, fields} -> if fields == -10 do test_edits(text, offset(text, starts, line, column), constructor, false) else [] end end)
     all = declarations ++ kept ++ calls ++ modules ++ options ++ wraps ++ serving ++ impl_edits(text)
     outside = Enum.filter(all, fn e -> not Enum.any?(settled, fn s -> e.start >= s.start and e.stop <= s.stop and not (e.start == s.start and e.stop == s.stop) end) end)
+    {bits_made, functions} = case tree do
+      some(t) -> bits_edits(text, starts, t, exprs, Enum.uniq(here), outside, module, tables)
+      none -> {[], ""}
+    end
+    ending = trimmed_end(text, 0, byte_size(text)) - 3
     receiving = case tree do
       some(t) -> receive_edits(text, starts, t, outside)
       none -> []
-    end
+    end ++ bits_made ++ (if functions == "" or ending < 0 do [] else [%Edit{start: ending, stop: ending, text: functions}] end)
     # What a receive's timeout becomes holds what was made of it.
     taken = Enum.filter(outside, fn e -> not Enum.any?(receiving, fn r -> r.stop > r.start and e.start >= r.start and e.stop <= r.stop end) end)
     applied(text, Enum.sort_by(taken ++ receiving, fn e -> -e.start end))
@@ -941,7 +947,7 @@ defmodule AlchemTagged do
   # A bundle (tools/alchem-bundle.alc: "#alchem-bundle N", a line
   # "# length path" for each file, then the files) with its files rewritten.
   def bundle_rewritten(bundle: string, made: list[tuple[string, integer, integer, string, integer]]): string do
-    if made == [] and not String.contains?(bundle, "@type") and not String.contains?(bundle, "@opaque") and not elixir_spelled?(bundle) and not served?(bundle) do bundle else
+    if made == [] and not String.contains?(bundle, "@type") and not String.contains?(bundle, "@opaque") and not elixir_spelled?(bundle) and not served?(bundle) and not String.contains?(bundle, "<<") do bundle else
       [first | _] = String.split(bundle, "\n", [parts: 2])
       count = case Integer.parse(String.replace_prefix(first, "#alchem-bundle ", "")) do
         ok(n) -> n
@@ -971,4 +977,512 @@ defmodule AlchemTagged do
       end
     end
   end
+  # --- Elixir's <<...>> with sizes and types ----------------------------------------------
+
+  # What the compiler is given for <<...>>: a value with sizes or types is
+  # Binary.build of its parts, and a pattern that takes a string apart
+  # (AlchemTyping.note_bits) a name that a function of the module, made
+  # here, takes apart with Binary.parts: an arm of a case tests it in its
+  # guard and binds its names around the arm's body, a function's clause
+  # does so in its guard and body, and a binding binds them from it. Each
+  # line stays where it is; the functions go before the module's end. The
+  # edits made, and the functions' text.
+  def bits_edits(text: string, starts: map[integer, integer], tree: AlchemJson.J, exprs: list[tuple[integer, integer, string, integer, integer, integer, integer]], noted: list[tuple[string, integer, integer, string, integer]], edits: list[Edit], module: string, tables: list[Declared]): tuple[list[Edit], string] do
+    built = Enum.flat_map(Enum.uniq_by(bits_values(tree), fn e -> {number(e, "Line"), number(e, "Column")} end), fn e -> built_edits(text, starts, e, edits) end)
+    taken = Enum.filter(noted, fn {_, _, _, _, fields} -> fields == -17 or fields == -18 or fields == -19 end)
+    if taken == [] do {built, ""} else
+      tokens = case AlchemLexer.scan(text) do
+        ok({found, _}) -> Enum.map(found, fn k -> {offset(text, starts, k.line, k.column), k} end)
+        error(_) -> []
+      end
+      # An arm whose pattern is no case's is a function's clause, as the
+      # checker is given them.
+      made = Enum.map(Enum.uniq(taken), fn {_, line, column, written, fields} ->
+        kind = if fields == -17 and case_of_arm(tree, line, column) == none do -18 else fields end
+        pattern_bits(text, starts, tree, exprs, tokens, line, column, written, kind, edits, module, tables)
+      end)
+      {built ++ Enum.flat_map(made, fn {e, _} -> e end), Enum.join(Enum.map(made, fn {_, f} -> f end), "")}
+    end
+  end
+  def bits_values(j: AlchemJson.J): list[AlchemJson.J] do
+    case j do
+      AlchemJson.J.list(items) -> Enum.flat_map(items, fn i -> bits_values(i) end)
+      AlchemJson.J.object(fields) ->
+        labels = Enum.map(AlchemJson.items_of(AlchemJson.get(j, "Labels")), fn l -> AlchemJson.text_of(l) end)
+        here = if text(j, "Kind") == "bits" and AlchemJson.get(j, "Args") != AlchemJson.J.null and Enum.any?(labels, fn l -> l != "" and l != "binary" end) do [j] else [] end
+        here ++ Enum.flat_map(fields, fn {_, v} -> bits_values(v) end)
+      _ -> []
+    end
+  end
+  # The text between at and stop with the edits within it.
+  def edited(text: string, from: integer, to: integer, edits: list[Edit]): string do
+    inside = Enum.flat_map(edits, fn e -> if e.start >= from and e.stop <= to and not (e.start == from and e.stop == to and e.start == e.stop) do [%Edit{start: e.start - from, stop: e.stop - from, text: e.text}] else [] end end)
+    applied(AlchemLexer.part(text, from, to), Enum.sort_by(Enum.uniq(inside), fn e -> -e.start end))
+  end
+  # The parts of text between from and to apart at commas outside brackets
+  # and strings (<< and >> brackets too): their bounds.
+  def top_parts(text: string, from: integer, to: integer): list[tuple[integer, integer]] do
+    top_split(text, from, to, from, 0, [])
+  end
+  def top_split(text: string, at: integer, to: integer, begin: integer, depth: integer, done: list[tuple[integer, integer]]): list[tuple[integer, integer]] do
+    if at >= to do done ++ [{begin, to}] else
+      b = AlchemLexer.byte(text, at)
+      if b == 34 do top_split(text, string_end(text, at), to, begin, depth, done) else
+        if AlchemLexer.starts?(text, at, "<<") do top_split(text, at + 2, to, begin, depth + 1, done) else
+          if AlchemLexer.starts?(text, at, ">>") do top_split(text, at + 2, to, begin, depth - 1, done) else
+            if b == 40 or b == 91 or b == 123 do top_split(text, at + 1, to, begin, depth + 1, done) else
+              if b == 41 or b == 93 or b == 125 do top_split(text, at + 1, to, begin, depth - 1, done) else
+                if b == 44 and depth == 0 do top_split(text, at + 1, to, at + 1, depth, done ++ [{begin, at}]) else top_split(text, at + 1, to, begin, depth, done) end
+              end
+            end
+          end
+        end
+      end
+    end
+  end
+  # Where :: is at the top of a segment, or -1.
+  def segment_mark(text: string, at: integer, to: integer, depth: integer): integer do
+    if at >= to do -1 else
+      b = AlchemLexer.byte(text, at)
+      if b == 34 do segment_mark(text, string_end(text, at), to, depth) else
+        if b == 40 or b == 91 or b == 123 do segment_mark(text, at + 1, to, depth + 1) else
+          if b == 41 or b == 93 or b == 125 do segment_mark(text, at + 1, to, depth - 1) else
+            if depth == 0 and AlchemLexer.starts?(text, at, "::") do at else segment_mark(text, at + 1, to, depth) end
+          end
+        end
+      end
+    end
+  end
+  # Past the >> that closes the << at at.
+  def bits_close(text: string, at: integer, depth: integer): integer do
+    if at < 0 or at >= byte_size(text) do -1 else
+      b = AlchemLexer.byte(text, at)
+      if b == 34 do bits_close(text, string_end(text, at), depth) else
+        if AlchemLexer.starts?(text, at, "<<") do bits_close(text, at + 2, depth + 1) else
+          if AlchemLexer.starts?(text, at, ">>") do (if depth == 1 do at + 2 else bits_close(text, at + 2, depth - 1) end) else bits_close(text, at + 1, depth) end
+        end
+      end
+    end
+  end
+  # A segment's five numbers (Binary.parts): its kind, size, unit, flags
+  # and extra, from what follows its :: and the segment's value; sizes
+  # are the names whose values give sizes (size(#k) and size(@name)), and
+  # named the parts' names so far (a size of a part before).
+  def segment_spec(label: string, literal: string, literal_kind: string, texts: list[string], sizes: list[string], named: list[string]): tuple[list[integer], list[string], list[string]] do
+    items = if label == "" do [] else String.split(label, "-") end
+    kind0 = if Enum.any?(items, fn i -> i == "float" end) do 1 else
+      if Enum.any?(items, fn i -> i in ["binary", "bytes", "bits", "bitstring", "<>"] end) do 2 else
+        if "utf8" in items do 3 else if "utf16" in items do 4 else if "utf32" in items do 5 else 0 end end end
+      end
+    end
+    unit0 = if Enum.any?(items, fn i -> i in ["binary", "bytes", "<>"] end) do 8 else 1 end
+    unit = case Enum.find(items, fn i -> String.starts_with?(i, "unit(") end) do
+      some(i) -> String.to_integer(String.slice(i, 5, String.length(i) - 6))
+      none -> unit0
+    end
+    sized = Enum.find(items, fn i -> String.starts_with?(i, "size(") or Regex.match?(~r/^[0-9]+$/, i) end)
+    {size, sizes1} = case sized do
+      none -> {-1, sizes}
+      some(i) ->
+        inner = if String.starts_with?(i, "size(") do String.slice(i, 5, String.length(i) - 6) else i end
+        if String.starts_with?(inner, "@") do
+          n = String.replace_prefix(String.slice(inner, 1, String.length(inner) - 1), "^", "")
+          case Enum.find_index(named, fn x -> x == n end) do
+            some(k) -> {-1000 - k, sizes}
+            none -> case Enum.find_index(sizes, fn x -> x == n end) do
+              some(k) -> {-2 - k, sizes}
+              none -> {-2 - length(sizes), sizes ++ [n]}
+            end
+          end
+        else
+          if String.starts_with?(inner, "#") do {-2 - String.to_integer(String.slice(inner, 1, String.length(inner) - 1)), sizes} else {String.to_integer(inner), sizes} end
+        end
+    end
+    flags = (if "signed" in items do 1 else 0 end) + (if "little" in items or "native" in items do 2 else 0 end)
+    if literal_kind == "string" do {[6, -1, 8, 0, length(texts)], texts ++ [literal], sizes1} else
+      if literal_kind == "integer" do {[7, size, unit, flags, String.to_integer(literal)], texts, sizes1} else {[kind0, size, unit, flags, 0], texts, sizes1} end
+    end
+  end
+  def part_name(spec: list[integer]): string do
+    k = hd(spec)
+    if k == 1 do "Binary.Part.float" else if k == 2 do "Binary.Part.text" else "Binary.Part.int" end end
+  end
+  def numbers(items: list[integer]): string do "[" <> Enum.join(Enum.map(items, fn i -> Integer.to_string(i) end), ", ") <> "]" end
+  def quoted_texts(items: list[string]): string do "[" <> Enum.join(Enum.map(items, fn s -> inspect(s) end), ", ") <> "]" end
+
+  # A value <<...>> with sizes or types: Binary.build of its parts.
+  def built_edits(text: string, starts: map[integer, integer], e: AlchemJson.J, edits: list[Edit]): list[Edit] do
+    at = offset(text, starts, number(e, "Line"), number(e, "Column"))
+    close = bits_close(text, at, 0)
+    if at < 0 or close < 0 do [] else
+      labels = Enum.map(AlchemJson.items_of(AlchemJson.get(e, "Labels")), fn l -> AlchemJson.text_of(l) end)
+      parts = top_parts(text, at + 2, close - 2)
+      sized_texts = Enum.map(AlchemJson.items_of(AlchemJson.get(e, "Keys")), fn k -> expression_text(text, starts, k, edits) end)
+      start: tuple[list[string], list[integer]] = {[], []}
+      {made, spec} = Enum.reduce(Enum.with_index(parts), start, fn {{from, to}, k}, {sofar, numbers_so_far} ->
+        mark = segment_mark(text, from, to, 0)
+        value = String.trim(edited(text, from, if mark < 0 do to else mark end, edits))
+        label = Enum.at(labels, k, "")
+        string_literal = label == "" and String.starts_with?(value, "\"")
+        {one, _, _} = segment_spec(if string_literal do "binary" else label end, "", "", [], [], [])
+        {sofar ++ [part_name(one) <> "(" <> value <> ")"], numbers_so_far ++ one}
+      end)
+      lines = length(String.split(AlchemLexer.part(text, at, close), "\n")) - 1
+      call = "Binary.build([" <> Enum.join(made, ", ") <> "], " <> numbers(spec) <> ", [], [" <> Enum.join(sized_texts, ", ") <> "]" <> String.duplicate("\n", lines) <> ")"
+      [%Edit{start: at, stop: close, text: call}]
+    end
+  end
+  # An expression's text as the compiler is given it.
+  def expression_text(text: string, starts: map[integer, integer], e: AlchemJson.J, edits: list[Edit]): string do
+    from = offset(text, starts, number(e, "Line"), number(e, "Column"))
+    to = trimmed_end(text, from, expression_end(text, from))
+    edited(text, from, to, edits)
+  end
+  # The end of an expression that starts at at: before a comma, a closing
+  # bracket or a newline outside brackets and strings.
+  def expression_end(text: string, at: integer): integer do expression_from(text, at, 0) end
+  def expression_from(text: string, at: integer, depth: integer): integer do
+    b = AlchemLexer.byte(text, at)
+    if b < 0 do at else
+      if b == 34 do expression_from(text, string_end(text, at), depth) else
+        if b == 40 or b == 91 or b == 123 do expression_from(text, at + 1, depth + 1) else
+          if b == 41 or b == 93 or b == 125 do (if depth == 0 do at else expression_from(text, at + 1, depth - 1) end) else
+            if depth == 0 and (b == 44 or b == 10) do at else expression_from(text, at + 1, depth) end
+          end
+        end
+      end
+    end
+  end
+
+  # A pattern that takes a string apart: the edits where it stands, and
+  # the function, bits__LINE_COLUMN, that takes the value it matches and
+  # the sizes it reads from names bound before it, and gives the names it
+  # binds or none.
+  def pattern_bits(text: string, starts: map[integer, integer], tree: AlchemJson.J, exprs: list[tuple[integer, integer, string, integer, integer, integer, integer]], tokens: list[tuple[integer, AlchemLexer.Token]], line: integer, column: integer, written: string, fields: integer, edits: list[Edit], module: string, tables: list[Declared]): tuple[list[Edit], string] do
+    [typ | named] = String.split(written, "\u{1E}")
+    pairs = Enum.map(named, fn n -> case String.split(n, "\u{1F}") do
+      [a, b] -> {a, b}
+      _ -> {n, ""}
+    end end)
+    tag = Integer.to_string(line) <> "_" <> Integer.to_string(column)
+    helper = "bits__" <> tag
+    names = "{" <> Enum.join(Enum.map(pairs, fn {n, _} -> n end), ", ") <> "}"
+    at = offset(text, starts, line, column)
+    patterns = if fields == -18 do clause_patterns(tree, line, column) else
+      case found_at(tree, line, column, "Pattern") do
+        some(p) -> [p]
+        none -> []
+      end
+    end
+    if at < 0 or patterns == [] do {[], ""} else
+      spans = Enum.map(patterns, fn p ->
+        from = offset(text, starts, number(p, "Line"), number(p, "Column"))
+        {from, pattern_end(text, from, fields == -18)}
+      end)
+      {written_patterns, matches, sizes} = taken_apart(text, starts, patterns, spans, edits)
+      subject = if length(written_patterns) == 1 do hd(written_patterns) else "{" <> Enum.join(written_patterns, ", ") <> "}" end
+      result = "option[tuple[" <> Enum.join(Enum.map(pairs, fn {_, t} -> compiled_type(t, module, tables) end), ", ") <> "]]"
+      inner = Enum.reduce(Enum.reverse(matches), "some(" <> names <> ")", fn {bin, spec, texts, parts}, body ->
+        "case Binary.parts(" <> bin <> ", " <> numbers(spec) <> ", " <> quoted_texts(texts) <> ", bits__sizes) do some([" <> Enum.join(parts, ", ") <> "]) -> " <> body <> " _ -> none end"
+      end)
+      # The compiler refuses an arm no value reaches.
+      failing = if Enum.all?(patterns, fn p -> sure_bits?(p) end) do "" else "\n      _ -> none" end
+      function = "\n  defp " <> helper <> "(bits__value: " <> compiled_type(typ, module, tables) <> ", bits__sizes: list[integer]): " <> result <> " do\n    case bits__value do\n      " <> subject <> " -> " <> inner <> failing <> "\n    end\n  end\n"
+      given = "[" <> Enum.join(sizes, ", ") <> "]"
+      placed = if fields == -17 do arm_bits(text, tokens, spans, at, tree, line, column, helper, names, given, edits) else
+        if fields == -19 do bind_bits(text, starts, exprs, tree, spans, line, column, helper, names, given) else clause_bits(text, starts, tokens, tree, spans, line, column, helper, names, given, edits, tag) end
+      end
+      # A clause's guard is a call (the compiler takes no case there): the
+      # match and the guard written, of the names.
+      testing = if fields != -18 do "" else
+        guard_text = case clause_guard(tree, line, column) do
+          some(g) ->
+            gs = offset(text, starts, number(g, "Line"), number(g, "Column"))
+            edited(text, gs, trimmed_end(text, gs, guard_stop(text, gs)), edits)
+          none -> "true"
+        end
+        "\n  defp " <> helper <> "_when(bits__value: " <> compiled_type(typ, module, tables) <> ", bits__sizes: list[integer]): boolean do\n    case " <> helper <> "(bits__value, bits__sizes) do\n      some(" <> names <> ") -> " <> guard_text <> "\n      _ -> false\n    end\n  end\n"
+      end
+      if placed == [] do {[], ""} else {placed, function <> testing} end
+    end
+  end
+  # The object at line and column that is a key's value of another (an
+  # arm's Pattern, a binding's): the one holding it.
+  def found_at(j: AlchemJson.J, line: integer, column: integer, key: string): option[AlchemJson.J] do
+    case j do
+      AlchemJson.J.list(items) -> first_found(items, line, column, key)
+      AlchemJson.J.object(fields) ->
+        held = AlchemJson.get(j, key)
+        if held != AlchemJson.J.null and text(held, "Kind") != "" and number(held, "Line") == line and number(held, "Column") == column do some(held) else
+          first_found(Enum.map(fields, fn {_, v} -> v end), line, column, key)
+        end
+      _ -> none
+    end
+  end
+  def first_found(items: list[AlchemJson.J], line: integer, column: integer, key: string): option[AlchemJson.J] do
+    case items do
+      [] -> none
+      [i | rest] -> case found_at(i, line, column, key) do
+        some(f) -> some(f)
+        none -> first_found(rest, line, column, key)
+      end
+    end
+  end
+  # The patterns of the parameters of the clause at line and column (its
+  # def, or its one parameter's pattern), each a pattern or a name.
+  def clause_patterns(tree: AlchemJson.J, line: integer, column: integer): list[AlchemJson.J] do
+    functions = AlchemJson.items_of(AlchemJson.get(tree, "Functions"))
+    case Enum.find(functions, fn f ->
+      params = AlchemJson.items_of(AlchemJson.get(f, "Params"))
+      (number(f, "Line") == line and number(f, "Column") == column) or (length(params) == 1 and param_pattern_at(hd(params), line, column))
+    end) do
+      some(f) -> Enum.map(AlchemJson.items_of(AlchemJson.get(f, "Params")), fn p ->
+        if AlchemJson.get(p, "Pattern") != AlchemJson.J.null do AlchemJson.get(p, "Pattern") else p end
+      end)
+      none -> []
+    end
+  end
+  def clause_guard(tree: AlchemJson.J, line: integer, column: integer): option[AlchemJson.J] do
+    functions = AlchemJson.items_of(AlchemJson.get(tree, "Functions"))
+    case Enum.find(functions, fn f ->
+      params = AlchemJson.items_of(AlchemJson.get(f, "Params"))
+      (number(f, "Line") == line and number(f, "Column") == column) or (length(params) == 1 and param_pattern_at(hd(params), line, column))
+    end) do
+      some(f) -> if AlchemJson.get(f, "Guard") == AlchemJson.J.null do none else some(AlchemJson.get(f, "Guard")) end
+      none -> none
+    end
+  end
+  # Where a clause's guard that starts at at ends: before its do.
+  def guard_stop(text: string, at: integer): integer do
+    b = AlchemLexer.byte(text, at)
+    if b < 0 do at else
+      if b == 34 do guard_stop(text, string_end(text, at)) else
+        if b == 40 or b == 91 or b == 123 do guard_stop(text, closing(text, at + 1, 1)) else
+          if AlchemLexer.starts?(text, at, " do") and (AlchemLexer.byte(text, at + 3) == 10 or AlchemLexer.byte(text, at + 3) == 32 or AlchemLexer.byte(text, at + 3) == 13) do at else guard_stop(text, at + 1) end
+        end
+      end
+    end
+  end
+  def param_pattern_at(p: AlchemJson.J, line: integer, column: integer): boolean do
+    q = if AlchemJson.get(p, "Pattern") != AlchemJson.J.null do AlchemJson.get(p, "Pattern") else p end
+    number(q, "Line") == line and number(q, "Column") == column
+  end
+  # Where a pattern that starts at at ends: before ->, when, = or, for a
+  # parameter, its type, a comma or the closing bracket, outside brackets.
+  def pattern_end(text: string, at: integer, parameter: boolean): integer do
+    trimmed_end(text, at, pattern_from(text, at, 0, parameter, at))
+  end
+  def pattern_from(text: string, at: integer, depth: integer, parameter: boolean, first: integer): integer do
+    b = AlchemLexer.byte(text, at)
+    if b < 0 do at else
+      if b == 34 do pattern_from(text, string_end(text, at), depth, parameter, first) else
+        if AlchemLexer.starts?(text, at, "<<") do pattern_from(text, at + 2, depth + 1, parameter, first) else
+          if AlchemLexer.starts?(text, at, ">>") do pattern_from(text, at + 2, depth - 1, parameter, first) else
+            if b == 40 or b == 91 or b == 123 do pattern_from(text, at + 1, depth + 1, parameter, first) else
+              if b == 41 or b == 93 or b == 125 do (if depth == 0 do at else pattern_from(text, at + 1, depth - 1, parameter, first) end) else
+                if depth == 0 and (AlchemLexer.starts?(text, at, "->") or AlchemLexer.starts?(text, at, " when ") or (b == 61 and AlchemLexer.byte(text, at + 1) != 61 and AlchemLexer.byte(text, at + 1) != 62 and AlchemLexer.byte(text, at - 1) != 61) or (parameter and (b == 44 or (b == 58 and at > first and AlchemLexer.byte(text, at + 1) == 32)))) do at else
+                  pattern_from(text, at + 1, depth, parameter, first)
+                end
+              end
+            end
+          end
+        end
+      end
+    end
+  end
+  # Each pattern written with its <<...>> parts as names bin__k, and for
+  # each part the name, its segments' numbers and texts and the patterns of
+  # what Binary.parts gives; and the names the sizes are read from.
+  def taken_apart(text: string, starts: map[integer, integer], patterns: list[AlchemJson.J], spans: list[tuple[integer, integer]], edits: list[Edit]): tuple[list[string], list[tuple[string, list[integer], list[string], list[string]]], list[string]] do
+    start: tuple[list[string], list[tuple[string, list[integer], list[string], list[string]]], list[string]] = {[], [], []}
+    Enum.reduce(Enum.zip(patterns, spans), start, fn {p, {from, to}}, {done, matches, sizes} ->
+      bits = bits_nodes(p)
+      start_one: tuple[list[Edit], list[tuple[string, list[integer], list[string], list[string]]], list[string]] = {[], matches, sizes}
+      {swaps, more, sized} = Enum.reduce(bits, start_one, fn node, {sofar, found, now} ->
+        bs = offset(text, starts, number(node, "Line"), number(node, "Column"))
+        labels = Enum.map(AlchemJson.items_of(AlchemJson.get(node, "Labels")), fn l -> AlchemJson.text_of(l) end)
+        children = AlchemJson.items_of(AlchemJson.get(node, "Children"))
+        be = if labels == ["", "<>"] do
+          rest = List.last(children, AlchemJson.J.null)
+          r = offset(text, starts, number(rest, "Line"), number(rest, "Column"))
+          name_end(text, r)
+        else bits_close(text, bs, 0) end
+        bin = "bin__" <> Integer.to_string(length(found) + 1)
+        seg_start: tuple[list[integer], list[string], list[string], list[string], list[string]] = {[], [], now, [], []}
+        {spec, texts, sizes1, parts, part_names} = Enum.reduce(Enum.zip(children, labels), seg_start, fn {child, label}, {sp, tx, sz, ps, pn} ->
+          kind = text(child, "Kind")
+          value_kind = text(AlchemJson.get(child, "Value"), "Kind")
+          literal = if kind == "literal" do (if value_kind == "string" do text(AlchemJson.get(child, "Value"), "Text") else Integer.to_string(AlchemJson.int_of(AlchemJson.get(AlchemJson.get(child, "Value"), "Integer"))) end) else "" end
+          lk = if kind == "literal" do value_kind else "" end
+          {one, tx1, sz1} = segment_spec(label, literal, lk, tx, sz, pn)
+          if kind == "literal" do {sp ++ one, tx1, sz1, ps, pn} else
+            n = if kind == "name" do text(child, "Name") else "_" end
+            {sp ++ one, tx1, sz1, ps ++ [part_name(one) <> "(" <> n <> ")"], pn ++ [n]}
+          end
+        end)
+        {sofar ++ [%Edit{start: bs, stop: be, text: bin}], found ++ [{bin, spec, texts, parts}], sizes1}
+      end)
+      outside = Enum.filter(edits, fn e -> not Enum.any?(swaps, fn s -> e.start >= s.start and e.stop <= s.stop end) end)
+      {done ++ [String.trim(edited(text, from, to, outside ++ swaps))], more, sized}
+    end)
+  end
+  # Whether a pattern with its <<...>> parts as names matches every value.
+  def sure_bits?(j: AlchemJson.J): boolean do
+    kind = text(j, "Kind")
+    kind in ["name", "wildcard", "bits", ""] or (kind == "tuple" and Enum.all?(AlchemJson.items_of(AlchemJson.get(j, "Children")), fn k -> sure_bits?(k) end))
+  end
+  def bits_nodes(j: AlchemJson.J): list[AlchemJson.J] do
+    if text(j, "Kind") == "bits" do [j] else
+      Enum.flat_map(AlchemJson.items_of(AlchemJson.get(j, "Children")), fn k -> bits_nodes(k) end) ++
+        (if AlchemJson.get(j, "Tail") != AlchemJson.J.null do bits_nodes(AlchemJson.get(j, "Tail")) else [] end)
+    end
+  end
+  # Past the last token before stop that is after at.
+  def last_token_end(text: string, tokens: list[tuple[integer, AlchemLexer.Token]], at: integer, stop: integer): integer do
+    case Enum.filter(tokens, fn {o, k} -> o >= at and o < stop and k.kind != "EOF" end) |> List.last({-1, %AlchemLexer.Token{kind: "", text: "", line: 0, column: 0}}) do
+      {o, k} -> if o < 0 do at else (if k.kind == "string" do string_end(text, o) else o + byte_size(k.text) end) end
+    end
+  end
+  # An arm of a case: its pattern a name, its guard what the function
+  # gives, its body within a case binding the names.
+  def arm_bits(text: string, tokens: list[tuple[integer, AlchemLexer.Token]], spans: list[tuple[integer, integer]], at: integer, tree: AlchemJson.J, line: integer, column: integer, helper: string, names: string, given: string, edits: list[Edit]): list[Edit] do
+    {_, pe} = hd(spans)
+    arrow = arrow_at(text, pe)
+    value = "bits__v" <> String.slice(helper, 6, String.length(helper) - 6)
+    guard_text = if AlchemLexer.starts?(text, skip_blank(text, pe), "when ") do
+      gs = skip_blank(text, skip_blank(text, pe) + 4)
+      edited(text, gs, trimmed_end(text, gs, arrow), edits)
+    else "true" end
+    called = helper <> "(" <> value <> ", " <> given <> ")"
+    header = value <> " when (case " <> called <> " do some(" <> names <> ") -> " <> guard_text <> " _ -> false end) -> case " <> called <> " do some(" <> names <> ") ->"
+    case arm_end(tree, tokens, line, column) do
+      some(stop) ->
+        body_end = last_token_end(text, tokens, arrow + 2, stop)
+        [%Edit{start: at, stop: arrow + 2, text: header}, %Edit{start: body_end, stop: body_end, text: " _ -> raise(\"no clause matches the binary\") end"}]
+      none -> []
+    end
+  end
+  # Where the arm whose pattern is at line and column ends: the next arm's
+  # pattern, or the end of its case.
+  def arm_end(tree: AlchemJson.J, tokens: list[tuple[integer, AlchemLexer.Token]], line: integer, column: integer): option[integer] do
+    case case_of_arm(tree, line, column) do
+      some({s, index}) ->
+        arms = AlchemJson.items_of(AlchemJson.get(s, "Arms"))
+        if index + 1 < length(arms) do
+          next = AlchemJson.get(Enum.at(arms, index + 1, AlchemJson.J.null), "Pattern")
+          case Enum.find(tokens, fn {_, k} -> k.line == number(next, "Line") and k.column == number(next, "Column") end) do
+            some({o, _}) -> some(o)
+            none -> none
+          end
+        else
+          start_at = Enum.find_index(tokens, fn {_, k} -> k.line == number(s, "Line") and k.column == number(s, "Column") end)
+          case start_at do
+            some(i) ->
+              {_, closed} = block_end(Enum.drop(tokens, i), 0, -1)
+              if closed < 0 do none else some(closed) end
+            none -> none
+          end
+        end
+      none -> none
+    end
+  end
+  def case_of_arm(j: AlchemJson.J, line: integer, column: integer): option[tuple[AlchemJson.J, integer]] do
+    case j do
+      AlchemJson.J.list(items) -> first_case(items, line, column)
+      AlchemJson.J.object(fields) ->
+        arms = if text(j, "Kind") == "case" do AlchemJson.items_of(AlchemJson.get(j, "Arms")) else [] end
+        case Enum.find_index(arms, fn a -> number(AlchemJson.get(a, "Pattern"), "Line") == line and number(AlchemJson.get(a, "Pattern"), "Column") == column end) do
+          some(i) -> some({j, i})
+          none -> first_case(Enum.map(fields, fn {_, v} -> v end), line, column)
+        end
+      _ -> none
+    end
+  end
+  def first_case(items: list[AlchemJson.J], line: integer, column: integer): option[tuple[AlchemJson.J, integer]] do
+    case items do
+      [] -> none
+      [i | rest] -> case case_of_arm(i, line, column) do
+        some(f) -> some(f)
+        none -> first_case(rest, line, column)
+      end
+    end
+  end
+  # A binding: the names from what the function gives of the value, or a
+  # failure as Elixir's MatchError.
+  def bind_bits(text: string, starts: map[integer, integer], exprs: list[tuple[integer, integer, string, integer, integer, integer, integer]], tree: AlchemJson.J, spans: list[tuple[integer, integer]], line: integer, column: integer, helper: string, names: string, given: string): list[Edit] do
+    {ps, pe} = hd(spans)
+    eq = skip_blank(text, pe)
+    case found_bind(tree, line, column) do
+      some(s) ->
+        e = AlchemJson.get(s, "Expr")
+        from = offset(text, starts, number(e, "Line"), number(e, "Column"))
+        to = case Enum.find(exprs, fn {l, c, k, _, _, _, _} -> l == number(e, "Line") and c == number(e, "Column") and k == text(e, "Kind") end) do
+          some({_, _, _, l1, c1, l2, c2}) -> if l2 == 0 do byte_size(text) else trimmed_end(text, offset(text, starts, l1, c1), offset(text, starts, l2, c2)) end
+          none -> trimmed_end(text, from, expression_end(text, from))
+        end
+        if AlchemLexer.byte(text, eq) != 61 or from < 0 or to < from do [] else
+          [%Edit{start: ps, stop: eq + 1, text: names <> " ="}, %Edit{start: from, stop: from, text: "case " <> helper <> "("},
+           %Edit{start: to, stop: to, text: ", " <> given <> ") do some(bits__t) -> bits__t _ -> raise(\"no match of right hand side value\") end"}]
+        end
+      none -> []
+    end
+  end
+  def found_bind(j: AlchemJson.J, line: integer, column: integer): option[AlchemJson.J] do
+    case j do
+      AlchemJson.J.list(items) -> bind_in(items, line, column)
+      AlchemJson.J.object(fields) ->
+        held = AlchemJson.get(j, "Pattern")
+        if text(j, "Kind") == "bind" and number(held, "Line") == line and number(held, "Column") == column do some(j) else bind_in(Enum.map(fields, fn {_, v} -> v end), line, column) end
+      _ -> none
+    end
+  end
+  def bind_in(items: list[AlchemJson.J], line: integer, column: integer): option[AlchemJson.J] do
+    case items do
+      [] -> none
+      [i | rest] -> case found_bind(i, line, column) do
+        some(f) -> some(f)
+        none -> bind_in(rest, line, column)
+      end
+    end
+  end
+  # A function's clause: its parameters names, its guard the function's
+  # test and its body within a case binding the names.
+  def clause_bits(text: string, starts: map[integer, integer], tokens: list[tuple[integer, AlchemLexer.Token]], tree: AlchemJson.J, spans: list[tuple[integer, integer]], line: integer, column: integer, helper: string, names: string, given: string, edits: list[Edit], tag: string): list[Edit] do
+    functions = AlchemJson.items_of(AlchemJson.get(tree, "Functions"))
+    found = Enum.find(functions, fn f ->
+      params = AlchemJson.items_of(AlchemJson.get(f, "Params"))
+      (number(f, "Line") == line and number(f, "Column") == column) or (length(params) == 1 and param_pattern_at(hd(params), line, column))
+    end)
+    case found do
+      some(f) ->
+        def_at = Enum.find_index(tokens, fn {_, k} -> k.line == number(f, "Line") and k.column == number(f, "Column") end)
+        case def_at do
+          some(i) ->
+            {opened, closed} = block_end(Enum.drop(tokens, i), 0, -1)
+            if opened < 0 or closed < 0 do [] else
+              renamed = Enum.map(Enum.with_index(spans), fn {{from, to}, k} -> {%Edit{start: from, stop: to, text: "bits__p" <> Integer.to_string(k + 1) <> "_" <> tag}, "bits__p" <> Integer.to_string(k + 1) <> "_" <> tag} end)
+              subject = if length(renamed) == 1 do elem(hd(renamed), 1) else "{" <> Enum.join(Enum.map(renamed, fn {_, n} -> n end), ", ") <> "}" end
+              called = helper <> "(" <> subject <> ", " <> given <> ")"
+              do_at = opened - 2
+              guard = AlchemJson.get(f, "Guard")
+              tested = helper <> "_when(" <> subject <> ", " <> given <> ")"
+              guarding = if guard == AlchemJson.J.null do
+                [%Edit{start: trimmed_end(text, 0, do_at), stop: trimmed_end(text, 0, do_at), text: " when " <> tested}]
+              else
+                gs = offset(text, starts, number(guard, "Line"), number(guard, "Column"))
+                [%Edit{start: gs, stop: trimmed_end(text, gs, do_at), text: tested}]
+              end
+              body_end = last_token_end(text, tokens, opened, closed)
+              Enum.map(renamed, fn {e, _} -> e end) ++ guarding ++ [%Edit{start: opened, stop: opened, text: " case " <> called <> " do some(" <> names <> ") ->"}, %Edit{start: body_end, stop: body_end, text: " _ -> raise(\"no function clause matches the binary\") end"}]
+            end
+          none -> []
+        end
+      none -> []
+    end
+  end
+  def skip_blank(text: string, at: integer): integer do
+    b = AlchemLexer.byte(text, at)
+    if b == 32 or b == 10 or b == 9 or b == 13 do skip_blank(text, at + 1) else at end
+  end
+
 end
