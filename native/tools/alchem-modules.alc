@@ -18,7 +18,11 @@ defmodule AlchemModules do
             rest = String.slice(line, 10, String.length(line) - 10)
             name = hd(String.split(String.trim(hd(String.split(rest, " do"))), ","))
             {done, some({name, i + 1})}
-          else {done, none} end
+          else
+            # Elixir's protocol and implementation at the top of a file: each
+            # a module of its own here (wrapped).
+            if String.starts_with?(line, "defprotocol ") or String.starts_with?(line, "defimpl ") do {done, some({wrapped_name(line), i + 1})} else {done, none} end
+          end
         some({name, first}) ->
           if line == "end" or String.starts_with?(line, "end ") or String.starts_with?(line, "end#") do {done ++ [{name, first, i + 1}], none} else {done, current} end
       end
@@ -29,6 +33,44 @@ defmodule AlchemModules do
     end
   end
 
+  # The module a top-level defprotocol P (P__protocol) or defimpl P, for: T
+  # (P__for__T) stands in.
+  def wrapped_name(line: string): string do
+    word = if String.starts_with?(line, "defprotocol ") do 12 else 8 end
+    rest = String.trim(hd(String.split(String.slice(line, word, String.length(line) - word), " do")))
+    parts = String.split(rest, ",")
+    protocol = String.replace(String.trim(hd(parts)), ".", "_")
+    if word == 12 do protocol <> "__protocol" else
+      target = String.trim(String.replace(Enum.at(parts, 1, ""), "for:", ""))
+      protocol <> "__for__" <> String.replace(target, ".", "_")
+    end
+  end
+  # defimpl P, for: T as the type T stands for: Elixir's Integer, Float,
+  # BitString and Atom the types, a module its struct, Module.t().
+  def targeted(line: string): string do
+    if not String.starts_with?(line, "defimpl ") or not String.contains?(line, "for:") do line else
+      [before, after] = String.split(line, "for:", [parts: 2])
+      target = String.trim(hd(String.split(after, " do")))
+      rest = String.slice(after, String.length(hd(String.split(after, " do"))), String.length(after))
+      written = case target do
+        "Integer" -> "integer"
+        "Float" -> "float"
+        "BitString" -> "string"
+        "Atom" -> "atom"
+        _ -> target <> ".t()"
+      end
+      before <> "for: " <> written <> rest
+    end
+  end
+  def wrapped?(name: string): boolean do
+    String.ends_with?(name, "__protocol") or String.contains?(name, "__for__")
+  end
+  # The name the program writes for a unit: a protocol's own name.
+  def written_name(name: string): string do
+    if String.ends_with?(name, "__protocol") do String.slice(name, 0, String.length(name) - 10) else
+      if String.contains?(name, "__for__") do "" else name end
+    end
+  end
   # Whether a file is one of several modules here.
   def several?(text: string): boolean do
     length(spans(text)) > 1
@@ -59,17 +101,26 @@ defmodule AlchemModules do
       some({_, first, last}) ->
         lines = String.split(text, "\n")
         mine = Enum.slice(lines, first - 1, last - first + 1)
-        body = Enum.join(Enum.drop(mine, 1), "\n")
+        # (A wrapped unit's first line names the protocol and the type.)
+        body = Enum.join(if wrapped?(name) do mine else Enum.drop(mine, 1) end, "\n")
         main_name = primary(text)
         imports = Enum.flat_map(all, fn {other, _, _} ->
-          if other == name or not mentions?(body, other) do [] else
+          seen = written_name(other)
+          # The file's own module takes in each protocol and implementation.
+          taken = name == main_name and wrapped?(other)
+          if other == name or (not taken and (seen == "" or not mentions?(body, seen))) do [] else
             # The file's own module is the file; the others within it.
             target = if other == main_name do (if own do base else "../" <> base end) else (if own do base <> "/" else "" end) <> other <> ".alc" end
             [" import \"" <> target <> "\""]
           end
         end)
         names = Enum.map(all, fn {n, _, _} -> n end)
+        opening = if wrapped?(name) do "defmodule " <> name <> " do " else "" end
+        closing = if wrapped?(name) do " end" else "" end
         kept = Enum.map(Enum.with_index(lines), fn {line, i} ->
+          # A wrapped unit opens on the (blank) line before its block, with
+          # its imports, where there is one.
+          if wrapped?(name) and first > 1 and i + 2 == first do opening <> Enum.join(imports, "") else
           if i + 1 < first or i + 1 > last do
             # Outside the modules: Elixir's call of main is what alchem
             # does itself; any other line stays in the file's own module's
@@ -77,7 +128,11 @@ defmodule AlchemModules do
             inside = Enum.any?(all, fn {_, a, b} -> i + 1 >= a and i + 1 <= b end)
             if inside or not own or passed?(line, names) do "" else line end
           else
-            if i + 1 == first do line <> Enum.join(imports, "") else line end
+            if i + 1 == first do
+              # A wrapped unit's imports go on its defmodule, before its block.
+              if wrapped?(name) do (if first > 1 do targeted(line) else opening <> targeted(line) end) <> (if first == last do closing else "" end) else line <> Enum.join(imports, "") end
+            else (if i + 1 == last do line <> closing else line end) end
+          end
           end
         end)
         some(Enum.join(kept, "\n"))
@@ -167,13 +222,14 @@ defmodule AlchemModules do
     if length(all) < 2 do f.(text) else
       lines = String.split(text, "\n")
       start: result[tuple[string, integer], string] = ok({"", 1})
-      made = Enum.reduce(all, start, fn {_, first, last}, sofar ->
+      made = Enum.reduce(all, start, fn {name, first, last}, sofar ->
         case sofar do
           error(why) -> error(why)
           ok({done, next}) ->
             gap = Enum.join(Enum.map(Enum.slice(lines, next - 1, first - next), fn l -> l <> "\n" end), "")
             block = Enum.join(Enum.slice(lines, first - 1, last - first + 1), "\n") <> "\n"
-            case f.(block) do
+            # (A top-level protocol or implementation stays as written.)
+            case (if wrapped?(name) do ok(block) else f.(block) end) do
               ok(formatted) -> ok({done <> gap <> formatted, last + 1})
               error(why) -> error(moved(why, first - 1))
             end
