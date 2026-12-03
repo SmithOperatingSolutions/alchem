@@ -1,5 +1,4 @@
 defmodule Bundler do
-  import "alchem-modules.alc"
   # alchem-bundle ENTRY.alc: bundles an entry file and its imports for the
   # self-hosted compiler, which reads one source and opens no files. Follows
   # import "path.alc" lines (relative to the importing file) and writes every
@@ -267,8 +266,8 @@ defmodule Bundler do
   end
 
   # Load an imported file and note its module's name.
-  def follow(path: string, root: string, stack: string, state: tuple[list[string], map[string, string], map[string, string], map[string, string], map[string, string], map[string, string]], names: list[string]): result[tuple[tuple[list[string], map[string, string], map[string, string], map[string, string], map[string, string], map[string, string]], list[string]], string] do
-    case load(path, root, stack, state) do
+  def follow(path: string, root: string, stack: string, state: tuple[list[string], map[string, string], map[string, string], map[string, string], map[string, string], map[string, string]], names: list[string], read: fn[string, result[string, string]]): result[tuple[tuple[list[string], map[string, string], map[string, string], map[string, string], map[string, string], map[string, string]], list[string]], string] do
+    case load(path, root, stack, state, read) do
       error(reason) -> error(reason)
       ok(next) -> ok({next, add_import(names, Map.get(elem(next, 2), path, ""))})
     end
@@ -276,7 +275,7 @@ defmodule Bundler do
 
   # One import of the file real, which belongs to the package at root ("" for
   # a file of the program). acc is {state, names imported so far}.
-  def import_step(real: string, root: string, target: string, stack: string, acc: result[tuple[tuple[list[string], map[string, string], map[string, string], map[string, string], map[string, string], map[string, string]], list[string]], string]): result[tuple[tuple[list[string], map[string, string], map[string, string], map[string, string], map[string, string], map[string, string]], list[string]], string] do
+  def import_step(real: string, root: string, target: string, stack: string, acc: result[tuple[tuple[list[string], map[string, string], map[string, string], map[string, string], map[string, string], map[string, string]], list[string]], string], read: fn[string, result[string, string]]): result[tuple[tuple[list[string], map[string, string], map[string, string], map[string, string], map[string, string], map[string, string]], list[string]], string] do
     case acc do
       error(reason) -> error(reason)
       ok(pair) ->
@@ -285,20 +284,20 @@ defmodule Bundler do
           if String.contains?(target, "@") do
             case package(real, target, elem(pair, 0)) do
               error(reason) -> error(reason)
-              ok(found) -> follow(clean(elem(found, 1) <> "/" <> elem(remote(target), 2)), elem(found, 1), stack, elem(found, 0), elem(pair, 1))
+              ok(found) -> follow(clean(elem(found, 1) <> "/" <> elem(remote(target), 2)), elem(found, 1), stack, elem(found, 0), elem(pair, 1), read)
             end
           else
-            if root != "" and not String.starts_with?(path <> "/", root <> "/") do error(real <> ": import \"" <> target <> "\" leaves the package") else follow(path, root, stack, elem(pair, 0), elem(pair, 1)) end
+            if root != "" and not String.starts_with?(path <> "/", root <> "/") do error(real <> ": import \"" <> target <> "\" leaves the package") else follow(path, root, stack, elem(pair, 0), elem(pair, 1), read) end
           end
         end
     end
   end
 
   # Imports are followed in the order of their text, as the pinned compiler does.
-  def imports(targets: list[string], real: string, root: string, stack: string, state: tuple[list[string], map[string, string], map[string, string], map[string, string], map[string, string], map[string, string]]): result[tuple[tuple[list[string], map[string, string], map[string, string], map[string, string], map[string, string], map[string, string]], list[string]], string] do
+  def imports(targets: list[string], real: string, root: string, stack: string, state: tuple[list[string], map[string, string], map[string, string], map[string, string], map[string, string], map[string, string]], read: fn[string, result[string, string]]): result[tuple[tuple[list[string], map[string, string], map[string, string], map[string, string], map[string, string], map[string, string]], list[string]], string] do
     unnamed: list[string] = []
     start: result[tuple[tuple[list[string], map[string, string], map[string, string], map[string, string], map[string, string], map[string, string]], list[string]], string] = ok({state, unnamed})
-    Enum.reduce(sort(targets), start, fn target, acc -> import_step(real, root, target, stack, acc) end)
+    Enum.reduce(sort(targets), start, fn target, acc -> import_step(real, root, target, stack, acc, read) end)
   end
 
   # Store the module's text with its imports on the header's line.
@@ -320,7 +319,7 @@ defmodule Bundler do
     {if elem(state, 0) == [] do [name] else elem(state, 0) end, elem(state, 1), Map.put(elem(state, 2), real, name), Map.put(elem(state, 3), name, real), elem(state, 4), elem(state, 5)}
   end
 
-  def parse(text: string, real: string, root: string, stack: string, state: tuple[list[string], map[string, string], map[string, string], map[string, string], map[string, string], map[string, string]]): result[tuple[list[string], map[string, string], map[string, string], map[string, string], map[string, string], map[string, string]], string] do
+  def parse(text: string, real: string, root: string, stack: string, state: tuple[list[string], map[string, string], map[string, string], map[string, string], map[string, string], map[string, string]], read: fn[string, result[string, string]]): result[tuple[list[string], map[string, string], map[string, string], map[string, string], map[string, string], map[string, string]], string] do
     lines = String.split(text, "\n")
     body = lines |> Enum.map(fn line -> if import_target(line) == "" do elem(inline_imports(line), 0) else "" end end) |> Enum.join("\n")
     targets = (lines |> Enum.map(&import_target/1) |> Enum.filter(&(&1 != ""))) ++ Enum.flat_map(lines, fn line -> elem(inline_imports(line), 1) end)
@@ -329,21 +328,21 @@ defmodule Bundler do
     if name == "" do error(real <> ": expected defmodule Name do") else
       if Map.has_key?(elem(state, 3), name) do error(real <> ": duplicate module " <> name <> " (also " <> Map.get(elem(state, 3), name, "") <> ")") else
         if stack != "\n" and Enum.count(Enum.filter(lines, &defines_main/1)) > 0 do error(real <> ": imported modules cannot define main") else
-          finish(parts, imports(targets, real, root, stack <> real <> "\n", register(state, name, real)))
+          finish(parts, imports(targets, real, root, stack <> real <> "\n", register(state, name, real), read))
         end
       end
     end
   end
 
   # stack holds the cleaned paths being loaded, each between newlines.
-  def load(path: string, root: string, stack: string, state: tuple[list[string], map[string, string], map[string, string], map[string, string], map[string, string], map[string, string]]): result[tuple[list[string], map[string, string], map[string, string], map[string, string], map[string, string], map[string, string]], string] do
+  def load(path: string, root: string, stack: string, state: tuple[list[string], map[string, string], map[string, string], map[string, string], map[string, string], map[string, string]], read: fn[string, result[string, string]]): result[tuple[list[string], map[string, string], map[string, string], map[string, string], map[string, string], map[string, string]], string] do
     real = clean(path)
     if String.contains?(stack, "\n" <> real <> "\n") do error(real <> ": import cycle") else
       if Map.has_key?(elem(state, 2), real) do ok(state) else
         # A file of several modules reads as the one path names.
-        case AlchemModules.read(real, fn(p: string): result[string, string] do File.read(p) end) do
+        case read.(real) do
           # The pinned compiler reads no source file over 1 MiB.
-          ok(text) -> if byte_size(text) > 1073740799 do error(real <> ": read source: source exceeds 1073740799 bytes") else parse(text, real, root, stack, state) end
+          ok(text) -> if byte_size(text) > 1073740799 do error(real <> ": read source: source exceeds 1073740799 bytes") else parse(text, real, root, stack, state, read) end
           error(reason) -> error(reason)
         end
       end
@@ -444,17 +443,22 @@ defmodule Bundler do
   # A program of the caller's files keeps its lock; one run straight from a
   # package keeps none.
   def bundle(entry: string, locked: boolean): tuple[integer, string] do
+    bundle_read(entry, locked, fn(p: string): result[string, string] do File.read(p) end)
+  end
+  # As bundle, each file read by read (alchem reads a file of several modules
+  # as the one its path names, AlchemModules).
+  def bundle_read(entry: string, locked: boolean, read: fn[string, result[string, string]]): tuple[integer, string] do
     if elem(remote(entry), 0) != "" do
       case package(entry, entry, start()) do
         error(reason) -> {1, "E_BUNDLE: " <> reason}
         ok(found) ->
-          case load(elem(found, 1) <> "/" <> elem(remote(entry), 2), elem(found, 1), "\n", elem(found, 0)) do
+          case load(elem(found, 1) <> "/" <> elem(remote(entry), 2), elem(found, 1), "\n", elem(found, 0), read) do
             ok(state) -> manifest(state)
             error(reason) -> {1, "E_BUNDLE: " <> reason}
           end
       end
     else
-      case load(entry, "", "\n", start()) do
+      case load(entry, "", "\n", start(), read) do
         error(reason) -> {1, "E_BUNDLE: " <> reason}
         ok(state) ->
           case sync(clean(entry), elem(state, 5), locked) do
