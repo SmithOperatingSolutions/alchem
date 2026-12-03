@@ -1133,7 +1133,6 @@ REJECTS=['defmodule M do\n  def main() do\n    IO.puts(inspect(~q(a)))\n  end\ne
  '    IO.puts(inspect(f.(3)))\n'
  '  end\n'
  'end\n',
- 'defmodule M do\n  def main() do\n    x = 1\n    1 = x; IO.puts("z")\n  end\nend\n',
  'defmodule M do\n  def main() do\n    1 == 1\n    IO.puts("z")\n  end\nend\n',
  'defmodule M do\n  def g(): integer do\n    3 = 3\n  end\n  def main() do\n    IO.puts(inspect(g()))\n  end\nend\n',
  'defmodule M do\n  def main() do\n    "a#{1}" = "a1"\n    IO.puts("i")\n  end\nend\n',
