@@ -1308,7 +1308,7 @@ RUNS=[('defmodule M do\n'
   '  end\n'
   'end\n',
   0,
-  b'[11, 12]\n[[10], [20, 30]]\n',
+  b'~c"\\v\\f"\n[~c"\\n", [20, 30]]\n',
   b''),
  ('defmodule M do\n'
   '  def main() do\n'
@@ -2487,7 +2487,7 @@ RUNS=[('defmodule M do\n'
   '  end\n'
   'end\n',
   2,
-  b'[50, 52, 58, 60]\n54\n[[13, 13], [14, 14]]\n',
+  b'~c"24:<"\n54\n[~c"\\r\\r", [14, 14]]\n',
   b'<stdin>:3:5: pattern match failed\n  at M.boom (<stdin>:3)\n  at M.main <closure> (<stdin>:38)\n  at M.main <closur'
   b'e> (<stdin>:39)\n  at M.main <closure> (<stdin>:48)\n  at M.main <closure> (<stdin>:45)\n  at M.main <closure> (<st'
   b'din>:42)\n  at M.main <closure> (<stdin>:39)\n  at M.main (<stdin>:49)\n'),

@@ -11,6 +11,7 @@ checked then: the name of a type variable and the parameters of a function.
     long_types.py COMPILER [RUNNER...]     the programs made by COMPILER, run by RUNNER
     long_types.py --reference COMMAND...   each program as `COMMAND file.alc` runs it
 """
+from elixir_forms import charlists
 from pathlib import Path
 import subprocess
 import sys
@@ -44,6 +45,11 @@ def shown(v,budget=None):
             left[0]-=1;out.append(each(x))
         return ', '.join(out)
     if isinstance(v,(bool,int,str)):return source(v)
+    if isinstance(v,list) and v and left[0]>=len(v) and all(isinstance(x,int) and not isinstance(x,bool) and (32<=x<=126 or 7<=x<=13 or x==27) for x in v):
+        # a list of printable integers is written as Elixir's charlist,
+        # its items spent from the limit as a list's are
+        left[0]-=len(v)
+        return charlists('['+', '.join(str(x) for x in v)+']')
     if isinstance(v,list):return '['+items(v)+']'
     if v[0]=='some':return 'some('+items([v[1]])+')'
     if v[0]=='tuple':return '{'+items(v[1])+'}'

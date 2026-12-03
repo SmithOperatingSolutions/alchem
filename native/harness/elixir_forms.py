@@ -109,13 +109,40 @@ def charlist(found):
     return '~c"' + shown + '"'
 
 
+def charlists(text):
+    """The reference's text, str or bytes, with its lists of printable integers
+    written as Elixir writes them (charlist), but in MapSet.new([...]). Inside an inspected string the
+    charlist's quotes and backslashes are escaped as the string's are."""
+    if isinstance(text, bytes):
+        return charlists(text.decode('utf-8', 'surrogateescape')).encode('utf-8', 'surrogateescape')
+    if text is None:
+        return None
+    out, i, quoted = [], 0, False
+    while i < len(text):
+        c = text[i]
+        if quoted and c == '\\':
+            out.append(text[i:i + 2]); i += 2; continue
+        if c == '"':
+            quoted = not quoted
+        if c == '[':
+            # A MapSet writes its items as a list, never a charlist.
+            found = None if text.endswith('MapSet.new(', 0, i) else INTEGERS.match(text, i)
+            if found:
+                written = charlist(found)
+                if quoted and written != found.group(0):
+                    written = written.replace('\\', '\\\\').replace('"', '\\"')
+                out.append(written); i = found.end(); continue
+        out.append(c); i += 1
+    return ''.join(out)
+
+
 def elixir(text):
     """The reference's text, str or bytes, as Elixir writes its values."""
     if isinstance(text, bytes):
         return elixir(text.decode('utf-8', 'surrogateescape')).encode('utf-8', 'surrogateescape')
     if text is None:
         return None
-    return INTEGERS.sub(charlist, EMPTY.sub(':""', BARE.sub(lambda m: m.group(1), maps(text))))
+    return charlists(EMPTY.sub(':""', BARE.sub(lambda m: m.group(1), maps(text))))
 
 
 STARTED = re.compile(r'(?<![\w.])(?:Agent\.start(?:_link)?|Task\.start(?:_link)?|Task\.yield|Task\.shutdown|Task\.async_stream|Registry\.\w+|Task\.Supervisor\.\w+)\(')

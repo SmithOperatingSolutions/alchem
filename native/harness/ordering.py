@@ -10,6 +10,7 @@ type with an order (integers, floats with NaN and infinities, strings,
 booleans, atoms, and tuples and lists of them, nested), lists, maps and
 ranges, empty and with duplicates, and the types the pinned language gives
 no order."""
+from elixir_forms import charlists
 from pathlib import Path
 import json
 import lzma
@@ -62,7 +63,7 @@ def verify(compiler):
             assert (result.returncode,result.stderr)==(0,b''),(source,result.returncode,result.stderr)
             out.unlink(missing_ok=True);out.write_bytes(result.stdout);out.chmod(0o700)
             run=subprocess.run([str(out)],capture_output=True,env={'PATH':''},timeout=60)
-            assert (run.returncode,run.stdout,run.stderr)==(status,stdout,stderr),(source,run,status,stdout,stderr)
+            assert (run.returncode,run.stdout,run.stderr)==(status,charlists(stdout),charlists(stderr)),(source,run,status,stdout,stderr)
         for source in rejects:
             result=subprocess.run([str(compiler)],input=source.encode(),capture_output=True,env={'PATH':''},timeout=60)
             assert (result.returncode,result.stdout)==(65,b''),(source,result.returncode)

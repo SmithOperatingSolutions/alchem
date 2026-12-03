@@ -12,6 +12,7 @@ which a block is full, and onto what drop, take, slice, reverse, ++, --, sort,
 map, filter, a range, String.split, Map.keys and the other makers of lists
 give. harness/list-cases.json.xz holds random programs of the same kind
 with the pinned compiler's output (scripts/generate-list-cases.py)."""
+from elixir_forms import charlists
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import json
@@ -769,7 +770,7 @@ def verify(compiler):
             assert (result.returncode,result.stderr)==(0,b''),(source,result.returncode,result.stderr)
             out.unlink(missing_ok=True);out.write_bytes(result.stdout);out.chmod(0o700)
             run=started(out)
-            assert (run.returncode,run.stdout,run.stderr)==(status,stdout,stderr),(source,run,status,stdout,stderr)
+            assert (run.returncode,run.stdout,run.stderr)==(status,charlists(stdout),charlists(stderr)),(source,run,status,stdout,stderr)
             out.unlink()
         with ThreadPoolExecutor(4) as pool:list(pool.map(one,enumerate(runs)))
         for source in REJECTS:

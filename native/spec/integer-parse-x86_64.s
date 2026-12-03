@@ -1444,6 +1444,13 @@ ins_list:
  add r8,16
  dec rcx
  jnz 2b
+# The items are spent from inspect's limit as a list's are; where there are
+# not enough left the list is written as one, to its ellipsis.
+ mov rax,[r14-488]
+ cmp rax,[rdi]
+ jl ins_list_plain
+ sub rax,[rdi]
+ mov [r14-488],rax
  jmp ins_charlist
 ins_list_plain:
  push rdi
