@@ -22,7 +22,7 @@ functions what Elixir's give (start_link {:ok, supervisor}, start_child
 {:ok, pid}, children pids, terminate_child :ok), as Registry's do
 (register {:ok, pid}, lookup {pid, value} pairs, unregister :ok), and
 Logger's (level an atom; the console on standard output, each message after
-an empty line). A text that calls one is one the
+an empty line), and / (a float, of integers too). A text that calls one is one the
 reference's word no longer holds for (started), and a program written for
 the reference that binds a name to such a start is given to the compiler
 binding the name to what the result holds (bound).
@@ -110,10 +110,16 @@ TYPED = re.compile(r'^(\s*)([a-z_]\w*): (agent|registry)\[([^\n=]*)\] = ((?:Agen
 TASK = re.compile(r'^(\s*)([a-z_]\w*)(?:: task\[[^\n=]*\])? = (Task\.start(?:_link)?\()', re.M)
 
 
+# What is not code in a text, for the search of a division: strings,
+# comments, sigils and captures written name/arity.
+HIDDEN = re.compile(r'"(?:[^"\\]|\\.)*"|#[^\n]*|~[a-zA-Z](?:/[^/\n]*/|\([^)\n]*\)|\[[^\]\n]*\]|\{[^}\n]*\}|\|[^|\n]*\||<[^>\n]*>)|&[\w.?!]+/\d+')
+
+
 def started(text):
     """Whether a text calls a function whose result follows Elixir where the
-    reference's did not."""
-    return bool(STARTED.search(text))
+    reference's did not, or divides: / gives a float, as Elixir's, where the
+    reference's divided integers to an integer."""
+    return bool(STARTED.search(text)) or '/' in HIDDEN.sub('', text)
 
 
 def bound(text):

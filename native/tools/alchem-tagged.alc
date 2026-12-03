@@ -135,7 +135,7 @@ defmodule AlchemTagged do
       # and what receives them (receive_edits).
       messaging = Enum.any?(made, fn {_, _, _, _, fields} -> fields == -14 end)
       parsed = Enum.map(files, fn {path, text} ->
-        if declaring or elixir_spelled?(text) or messaging or bare or String.contains?(text, "<<") or Enum.any?(made, fn {_, _, _, _, fields} -> fields == -17 or fields == -18 or fields == -19 or fields == -29 or fields == -30 or fields == -31 or fields == -35 or fields == -36 or fields == -37 or fields == -38 end) do
+        if declaring or elixir_spelled?(text) or messaging or bare or String.contains?(text, "<<") or Enum.any?(made, fn {_, _, _, _, fields} -> fields == -17 or fields == -18 or fields == -19 or fields == -29 or fields == -30 or fields == -31 or fields == -35 or fields == -36 or fields == -37 or fields == -38 or fields == -33 end) do
           case AlchemParse.parse_expressions(text) do
             ok({tree, spans, exprs}) -> {path, text, some(tree), spans, exprs}
             error(_) -> {path, text, none, [], []}
@@ -615,6 +615,57 @@ defmodule AlchemTagged do
     end)
     Enum.reduce(found, {-1, -1}, fn {a, b}, {x, y} -> if b - a > y - x do {a, b} else {x, y} end end)
   end
+  # An integer operation where a float is wanted (-33, AlchemTyping.floated):
+  # the operand on the noted side of the operator, Float.from_integer around
+  # it. A right operand's extent is what the parser noted of it; a left
+  # one's, where the parser noted none, runs from its leftmost name to the
+  # operator.
+  def floated_edits(text: string, starts: map[integer, integer], tree: AlchemJson.J, exprs: list[tuple[integer, integer, string, integer, integer, integer, integer]], noted: list[tuple[string, integer, integer, string, integer]]): list[Edit] do
+    Enum.flat_map(Enum.uniq(noted), fn {_, line, column, side, _} ->
+      case operation_at(tree, line, column) do
+        some(op) ->
+          operand = AlchemJson.get(op, if side == "left" do "Left" else "Right" end)
+          noted_extent = Enum.find(exprs, fn {l, c, k, _, _, _, _} -> l == number(operand, "Line") and c == number(operand, "Column") and k == "binary" end)
+          extent = case noted_extent do
+            some({_, _, _, l1, c1, l2, c2}) ->
+              from = offset(text, starts, l1, c1)
+              to = if l2 == 0 do byte_size(text) else offset(text, starts, l2, c2) end
+              if from < 0 or to < from do none else some({from, trimmed_end(text, from, to)}) end
+            none ->
+              if side != "left" do none else
+                from = leftmost(text, starts, operand)
+                to = offset(text, starts, line, column)
+                if from < 0 or to < from do none else some({from, trimmed_end(text, from, to)}) end
+              end
+          end
+          case extent do
+            some({from, to}) -> if to > from do [%Edit{start: from, stop: from, text: "Float.from_integer("}, %Edit{start: to, stop: to, text: ")"}] else [] end
+            none -> []
+          end
+        none -> []
+      end
+    end)
+  end
+  def operation_at(j: AlchemJson.J, line: integer, column: integer): option[AlchemJson.J] do
+    case j do
+      AlchemJson.J.list(items) -> Enum.reduce(items, none, fn i, found -> if found != none do found else operation_at(i, line, column) end end)
+      AlchemJson.J.object(fields) ->
+        if text(j, "Kind") == "binary" and number(j, "Line") == line and number(j, "Column") == column do some(j) else
+          Enum.reduce(fields, none, fn {_, v}, found -> if found != none do found else operation_at(v, line, column) end end)
+        end
+      _ -> none
+    end
+  end
+  # Where an operation's leftmost operand starts.
+  def leftmost(text: string, starts: map[integer, integer], j: AlchemJson.J): integer do
+    if text(j, "Kind") == "binary" do leftmost(text, starts, AlchemJson.get(j, "Left")) else offset(text, starts, number(j, "Line"), number(j, "Column")) end
+  end
+  # One-line ifs and arithmetic: apart, so the function that gathers the
+  # edits stays as long as the compiler takes.
+  def later_edits(text: string, starts: map[integer, integer], tree: AlchemJson.J, exprs: list[tuple[integer, integer, string, integer, integer, integer, integer]], here: list[tuple[string, integer, integer, string, integer]]): list[Edit] do
+    floated = floated_edits(text, starts, tree, exprs, Enum.filter(here, fn {_, _, _, _, fields} -> fields == -33 end))
+    keyword_if_edits(text, starts, tree, exprs) ++ floated
+  end
   # Where an expression starts: where the parser noted its extent from (an
   # operation stands at its operator), else where it stands.
   def extent_start(text: string, starts: map[integer, integer], exprs: list[tuple[integer, integer, string, integer, integer, integer, integer]], e: AlchemJson.J): integer do
@@ -947,7 +998,7 @@ defmodule AlchemTagged do
     # Of two edits at one place the later stands first: a case's last arm
     # after the end of the case an arm of <<...>> is made into.
     end ++ case_edits(text, starts, Enum.filter(Enum.uniq(here), fn {_, _, _, _, fields} -> fields == -22 end)) ++ bits_made ++ (if functions == "" or ending < 0 do [] else [%Edit{start: ending, stop: ending, text: functions}] end) ++ clause_edits(text, starts, Enum.filter(Enum.uniq(here), fn {_, _, _, _, fields} -> fields == -15 end)) ++ (case tree do
-      some(t) -> struct_edits(text, starts, t, Enum.filter(Enum.uniq(here), fn {_, _, _, _, fields} -> fields == -23 or fields == -24 end), module, tables) ++ raise_edits(text, starts, t, exprs, Enum.filter(Enum.uniq(here), fn {_, _, _, _, fields} -> fields == -25 or fields == -28 end), module) ++ bare_rescue_edits(text, starts, Enum.filter(Enum.uniq(here), fn {_, _, _, _, fields} -> fields == -29 end), module) ++ caught_edits(text, starts, t, Enum.filter(Enum.uniq(here), fn {_, _, _, _, fields} -> fields == -30 or fields == -31 or fields == -28 end), module) ++ generated_edits(text, starts, t) ++ erlang_edits(text, starts, t) ++ monitor_edits(text, starts, t, exprs, Enum.filter(Enum.uniq(here), fn {_, _, _, _, fields} -> fields == -35 or fields == -36 end)) ++ trap_edits(text, starts, t, exprs, Enum.filter(Enum.uniq(here), fn {_, _, _, _, fields} -> fields == -37 or fields == -38 end)) ++ keyword_if_edits(text, starts, t, exprs)
+      some(t) -> struct_edits(text, starts, t, Enum.filter(Enum.uniq(here), fn {_, _, _, _, fields} -> fields == -23 or fields == -24 end), module, tables) ++ raise_edits(text, starts, t, exprs, Enum.filter(Enum.uniq(here), fn {_, _, _, _, fields} -> fields == -25 or fields == -28 end), module) ++ bare_rescue_edits(text, starts, Enum.filter(Enum.uniq(here), fn {_, _, _, _, fields} -> fields == -29 end), module) ++ caught_edits(text, starts, t, Enum.filter(Enum.uniq(here), fn {_, _, _, _, fields} -> fields == -30 or fields == -31 or fields == -28 end), module) ++ generated_edits(text, starts, t) ++ erlang_edits(text, starts, t) ++ monitor_edits(text, starts, t, exprs, Enum.filter(Enum.uniq(here), fn {_, _, _, _, fields} -> fields == -35 or fields == -36 end)) ++ trap_edits(text, starts, t, exprs, Enum.filter(Enum.uniq(here), fn {_, _, _, _, fields} -> fields == -37 or fields == -38 end)) ++ later_edits(text, starts, t, exprs, Enum.uniq(here))
       none -> []
     end)
     # What a receive's timeout becomes holds what was made of it.
