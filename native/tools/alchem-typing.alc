@@ -4774,13 +4774,26 @@ defmodule AlchemTyping do
                     uncovered(c, tx(s, "Name"))
                     ok({all, scope, flow})
                   end
-                else error(mark(at(s, "non-exhaustive case: add a catch-all pattern"), flow)) end
+                else unmatched(c, s, all, scope, flow) end
               else ok({all, scope, flow}) end
           end
         end
     end
   end
 
+  # A case written, or the clauses of a fn, that leave values out: a value
+  # no arm takes fails where it is, as Elixir's CaseClauseError and
+  # FunctionClauseError do (-22; the compiler is given an arm that takes it
+  # and fails). Another case made of what was written must take all.
+  def unmatched(c: Ctx, s: AlchemJson.J, all: boolean, scope: map[string, string], flow: Flow): result[tuple[boolean, map[string, string], Flow], tuple[string, string]] do
+    subject = tx(g(s, "Expr"), "Name")
+    written = tx(s, "Name") == "" and (not String.contains?(subject, "$") or String.starts_with?(subject, "fn$"))
+    opener = if String.starts_with?(subject, "fn$") do "fn" else "case" end
+    if written do
+      note(c, Note.tagged(current_source(c), num(s, "Line"), num(s, "Column"), opener, -22))
+      ok({all, scope, flow})
+    else error(mark(at(s, "non-exhaustive case: add a catch-all pattern"), flow)) end
+  end
   # A function whose clauses do not take every value: the compiler is given
   # one more after the last, which fails as Elixir's FunctionClauseError
   # does (-15): def or defp, its name, its arity and its module.
