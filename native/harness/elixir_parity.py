@@ -123,8 +123,6 @@ DEPARTURES = {
     'OptionParser/OptionParser.to_argv/1': 'options as text',
     'Process/Process.sleep/1': 'typed',
     'Node/Node.disconnect/1': 'typed',
-    'Task/Task.shutdown/1': 'typed',
-    'Task/Task.yield/1': 'option',
     'IO.ANSI/IO.ANSI.format/1': 'ansi',
 }
 
