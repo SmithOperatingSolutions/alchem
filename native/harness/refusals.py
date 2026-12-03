@@ -101,6 +101,10 @@ def verify(compiler):
         elif held[key] and seen[key] == '' and re.search(r': expected (integer, found float|float, found integer)$', held[key]):
             # An integer with a float, which Elixir's arithmetic takes.
             departed += 1
+        elif held[key] and held[key].endswith(': cannot infer the parameter types of this function here; write fn(name: type): type do ... end, or pass it where a function type is expected') and (seen[key] == '' or re.match(r'm\.alc:\d+:\d+: ', seen[key])):
+            # A fn standing alone, typed by its body or its patterns, as
+            # Elixir takes it: taken, or refused for what follows.
+            departed += 1
         elif held[key] and held[key].endswith(': unsupported syntax: expected EOF "", found identifier "defmodule"') and (seen[key] == '' or re.match(r'm\.alc:\d+:\d+: ', seen[key])):
             # Several modules in one file, as Elixir's: taken, or refused for
             # what follows.

@@ -645,7 +645,7 @@ end
       end
     else
       # A rescue's e in Module -> starts an arm too.
-      rescued = peek(p).kind == "identifier" and ahead(p, 1).text == "in" and ahead(p, 2).kind == "identifier" and (ahead(p, 3).kind == "->" or ahead(p, 3).text == "when")
+      rescued = peek(p).kind == "identifier" and ahead(p, 1).text == "in" and (ahead(p, 2).kind == "[" or (ahead(p, 2).kind == "identifier" and (ahead(p, 3).kind == "->" or ahead(p, 3).text == "when")))
       # and a catch's kind, value ->.
       classed = (peek(p).kind == "identifier" or peek(p).kind == "atom") and ahead(p, 1).kind == "," and arm_start?(adv_n(p, 2))
       if rescued or classed do true else
@@ -1349,6 +1349,13 @@ end
   end
 
   # A parameter of a pattern: its name when it is one, else the pattern.
+  # Whether a pattern takes a string apart with <<...>> or binds a name to
+  # what it matches.
+  def bits_in?(j: AlchemJson.J): boolean do
+    if text(j, "Kind") == "bits" or text(j, "Kind") == "as" do true else
+      Enum.any?(AlchemJson.items_of(get(j, "Children")), fn k -> bits_in?(k) end) or (not AlchemJson.null?(get(j, "Tail")) and bits_in?(get(j, "Tail")))
+    end
+  end
   def pattern_parameter(pat: AlchemJson.J): AlchemJson.J do
     base = parameter(AlchemJson.int_of(get(pat, "Line")), AlchemJson.int_of(get(pat, "Column")))
     if text(pat, "Kind") == "name" do set(base, [{"Name", get(pat, "Name")}]) else set(base, [{"Pattern", pat}]) end
@@ -1375,7 +1382,17 @@ end
            ok({_, p3}) <- expect(p2, "->", ""),
            ok({body, p4}) <- block(inner.(p3), false),
            ok({_, p5}) <- expect(p4, "identifier", "end") do
-        ok({set(e, [{"Params", made(params)}, {"Body", made(body)}]), back.(p5)})
+        pattern = if length(params) == 1 do get(hd(params), "Pattern") else nul() end
+        if not AlchemJson.null?(pattern) and bits_in?(pattern) do
+          # fn <<...>> -> ... end: one clause, as the clauses on the lines
+          # after fn are (a binary pattern is taken in an arm).
+          name = "fn$#{t.line}_#{t.column}"
+          clause = set(arm(), [{"Pattern", pattern}, {"Body", made(body)}])
+          clauses = set(statement(t.line, t.column), [{"Kind", s("clauses")}, {"Name", s(name)}, {"Arms", AlchemJson.J.list([clause])}])
+          ok({set(e, [{"Params", AlchemJson.J.list([set(parameter(t.line, t.column), [{"Name", s(name)}])])}, {"Body", AlchemJson.J.list([clauses])}]), back.(p5)})
+        else
+          ok({set(e, [{"Params", made(params)}, {"Body", made(body)}]), back.(p5)})
+        end
       else
         error(why) -> error(why)
       end
@@ -1383,7 +1400,7 @@ end
   end
   def lambda_params(p: P, done: list[AlchemJson.J]): result[tuple[list[AlchemJson.J], P], string] do
     if peek(p).kind == "->" do ok({Enum.reverse(done), p}) else
-      with ok({pat, p1}) <- pattern_of(p) do
+      with ok({pat, p1}) <- bound_pattern(p) do
         if peek(p1).kind != "," do ok({Enum.reverse([pattern_parameter(pat) | done]), p1}) else lambda_params(adv(p1), [pattern_parameter(pat) | done]) end
       else
         error(why) -> error(why)
@@ -2014,12 +2031,42 @@ end
       end
     else pattern_of(p) end
   end
+  # The modules of [A, B] after its [, and what follows its ].
+  def module_list(p: P, done: list[string]): result[tuple[list[string], P], string] do
+    case expect(p, "identifier", "") do
+      error(why) -> error(why)
+      ok({name, p1}) ->
+        if peek(p1).kind == "," do module_list(adv(p1), done ++ [name.text]) else
+          case expect(p1, "]", "") do
+            error(why) -> error(why)
+            ok({_, p2}) -> ok({done ++ [name.text], p2})
+          end
+        end
+    end
+  end
   def handler_list(p: P, rescuing: boolean, done: list[AlchemJson.J]): result[tuple[list[AlchemJson.J], P], string] do
     if ends?(p) do ok({done, p}) else
       {above, p0} = notes(p, peek(p))
       t = peek(p0)
       next = ahead(p0, 1)
-      handled = if rescuing and t.kind == "identifier" and next.kind == "identifier" and next.text == "in" do
+      handled = if rescuing and t.kind == "identifier" and next.kind == "identifier" and next.text == "in" and ahead(p0, 2).kind == "[" do
+        # e in [A, B]: its type the list as written.
+        case module_list(adv_n(p0, 3), []) do
+          error(why) -> error(why)
+          ok({names, p1}) ->
+            if not binding_name?(t.text) and t.text != "_" do error(problem(t.line, t.column, "invalid binding name " <> quoted(t.text))) else
+              ok({set(pattern(t.line, t.column), [{"Kind", s("in")}, {"Name", s(t.text)}, {"Type", s("[" <> Enum.join(names, ", ") <> "]")}]), p1})
+            end
+        end
+      else
+      if rescuing and t.kind == "[" and ahead(p0, 1).kind == "identifier" and upper_first?(ahead(p0, 1).text) do
+        # rescue [A, B] ->: of no name.
+        case module_list(adv(p0), []) do
+          error(why) -> error(why)
+          ok({names, p1}) -> ok({set(pattern(t.line, t.column), [{"Kind", s("in")}, {"Name", s("_")}, {"Type", s("[" <> Enum.join(names, ", ") <> "]")}, {"Index", n(1)}]), p1})
+        end
+      else
+      if rescuing and t.kind == "identifier" and next.kind == "identifier" and next.text == "in" do
         case expect(adv_n(p0, 2), "identifier", "") do
           error(why) -> error(why)
           ok({kind, p1}) ->
@@ -2040,6 +2087,8 @@ end
           end
         else pattern_of(p0) end
         end
+      end
+      end
       end
       # catch kind, value -> (Elixir's): the kind, then the value's pattern.
       classed = if not rescuing and peek(p0).kind != "" and ahead(p0, 1).kind == "," and (peek(p0).kind == "identifier" or peek(p0).kind == "atom") do
@@ -3245,6 +3294,23 @@ end
       "atom" -> tagged_alternative(adv(p), decl, attribute, name, done, alternative, alternative.text, no_fields)
       # nil is the atom :nil, as Elixir writes it in a type.
       "identifier" when alternative.text == "nil" -> tagged_alternative(adv(p), decl, attribute, name, done, alternative, "nil", no_fields)
+      # A tuple of no tag, {integer, String.t()}, is a type of the union, as
+      # Elixir's Integer.parse gives {integer, binary} | :error: a variant
+      # holding the tuple.
+      "{" when peek(adv(p)).kind != "atom" ->
+        first = peek(adv(p))
+        with ok({head, p0}) <- type_name(adv(p)),
+             ok({fields, p1}) <- tuple_fields(p0, [set(parameter(first.line, first.column), [{"Name", s("e1")}, {"Type", s(head)}])]),
+             ok({_, p2}) <- expect(p1, "}", "") do
+          typ = "tuple[" <> Enum.join(Enum.map(fields, fn f -> text(f, "Type") end), ",") <> "]"
+          if Enum.any?(done, fn v -> text(v, "Tag") == "" and plain_type(v) == typ end) do error(problem(alternative.line, alternative.column, "@" <> attribute <> " " <> name <> " lists " <> typ <> " twice")) else
+            field = set(parameter(alternative.line, alternative.column), [{"Name", s("e1")}, {"Type", s(typ)}])
+            plain = set(variant(plain_name(typ), alternative.line, alternative.column), [{"Tag", s("")}, {"Fields", made([field])}])
+            alternatives_from(p2, decl, attribute, name, done ++ [plain])
+          end
+        else
+          error(why) -> error(why)
+        end
       "{" ->
         tag = peek(adv(p))
         if tag.kind != "atom" do error(problem(tag.line, tag.column, "a tuple in a @" <> attribute <> " union starts with an atom: {:tag, type, ...}")) else
