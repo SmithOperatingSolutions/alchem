@@ -109,6 +109,9 @@ EXTERN = 'extern is no longer in the language: '
 # A module's name written as a value is its atom, as in Elixir
 # (AlchemTyping.module_atom): where the pinned checker said such a name is
 # undefined, check takes it and goes on to what follows.
+# [] or %{} nothing types, which Elixir takes: taken, or refused for what
+# follows.
+EMPTY = re.compile(r': empty (list|map) requires an expected (list|map) type\n$')
 MODULE_ATOM = re.compile(r':\d+:\d+: undefined binding [A-Z]\w*(?:\.[A-Z]\w*)*\n$')
 
 
@@ -119,14 +122,17 @@ def quiet(seen, text, pinned=None):
     that calls a function whose result follows Elixir where the pinned
     one's did not (elixir_forms.started)."""
     return (seen[0] == 0 or any(word in seen[1] for word in UNEXPLAINED) or (EXTERN in seen[1] and 'extern ' in text)
-            or (pinned is not None and pinned[0] != 0 and bool(MODULE_ATOM.search(pinned[1]))) or started(text))
+            or (pinned is not None and pinned[0] != 0 and bool(MODULE_ATOM.search(pinned[1]))) or started(text)
+            or (pinned is not None and pinned[0] != 0 and bool(EMPTY.search(pinned[1]))))
 # How many of the texts the pinned compiler refuses check explains as it
 # does, at the least: the count may only grow.
 EXPLAINED = 2005
 # And of the probes, how many check answers as the pinned command does.
 # Four the pinned command refused compare an integer with a string in a
-# test's assert, which Elixir takes (false), as check now does.
-PROBED = 423
+# test's assert, which Elixir takes (false), as check now does. Twelve it
+# refused for a [] nothing types, which Elixir takes, are taken, or refused
+# for what follows.
+PROBED = 411
 
 
 def verify(compiler):

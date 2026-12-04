@@ -1949,7 +1949,7 @@ defmodule AlchemTyping do
     end
   end
   def listed(c: Ctx, e: AlchemJson.J, scope: map[string, string], given: string, f: Flow): result[tuple[string, Flow], tuple[string, string]] do
-    case given == "" and not Map.has_key?(scope, "bound@" <> spot(e)) and (empty_noted(c, e, "list", "=list[integer]") or mixed_list_noted(c, e, scope, f)) do
+    case given == "" and not Map.has_key?(scope, "bound@" <> spot(e)) and mixed_list_noted(c, e, scope, f) do
       _ -> list_items(c, e, scope, given, f)
     end
   end
@@ -1967,13 +1967,6 @@ defmodule AlchemTyping do
           end
       end
     end
-  end
-  # [] or %{} where no type is expected and no name binds it, as
-  # IO.inspect([]) and List.first([]) have it: any type of its values
-  # would do, so it is a list of integers, or a map of atoms to them, given
-  # so where it is written (-54 value).
-  def empty_noted(c: Ctx, e: AlchemJson.J, kind: string, typ: string): boolean do
-    if its(e, "Args") != [] or not null?(e, "Right") do false else note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), "value\u{1F}" <> kind <> "\u{1F}" <> typ, -54)) end
   end
   def list_typed?(c: Ctx, e: AlchemJson.J, scope: map[string, string], f: Flow): boolean do
     nothing: list[Note] = []
@@ -2120,7 +2113,7 @@ defmodule AlchemTyping do
     end
   end
   def noted_map(c: Ctx, e: AlchemJson.J, scope: map[string, string], want: string, f: Flow): result[tuple[string, Flow], tuple[string, string]] do
-    case not Map.has_key?(scope, "bound@" <> spot(e)) and ((its(e, "Keys") == [] and map_parts(want) == none and empty_noted(c, e, "map", "=map[atom, integer]")) or (want == "" and mixed_map_noted(c, e, scope, f))) do
+    case not Map.has_key?(scope, "bound@" <> spot(e)) and want == "" and mixed_map_noted(c, e, scope, f) do
       _ -> plain_map_literal(c, e, scope, want, f)
     end
   end
@@ -7106,9 +7099,23 @@ defmodule AlchemTyping do
         Note.served(_, _, _, _, _) -> true
         _ -> false
       end
-    end) ++ probe_noted(program, known) ++ shapes_noted(program, known)}
+    end) ++ probe_noted(program, known) ++ shapes_noted(program, known) ++ empty_noted(again)}
   end
 
+  # [] or %{} that nothing types, where the walks end for it, as
+  # List.first([]) and IO.inspect(%{}) have it: any type of its values
+  # would do, so it is a list of integers, or a map of atoms to them, given
+  # so where it is written (-54 value).
+  def empty_noted(said: tuple[string, string]): list[Note] do
+    {kind, message} = said
+    case Regex.run(~r/^(.*):(\d+):(\d+): empty (list|map) requires an expected (list|map) type$/, message) do
+      some([_, source, line, column, what, _]) ->
+        if kind != "found" do [] else
+          [Note.tagged(source, String.to_integer(line), String.to_integer(column), "value\u{1F}" <> what <> "\u{1F}" <> (if what == "list" do "=list[integer]" else "=map[atom, integer]" end), -54)]
+        end
+      _ -> []
+    end
+  end
   # What the walks learned of a probe (AlchemGenServer.probe), as notes
   # (-53) the checker's caller writes the types from: MODULE\u{1E}probed;
   # MODULE\u{1E}FUNCTION\u{1E}TYPES, the types each function of the module
