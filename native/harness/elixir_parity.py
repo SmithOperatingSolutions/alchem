@@ -54,7 +54,6 @@ DEPARTURES = {
     'System/System.monotonic_time/1': 'clock',
     'OptionParser/OptionParser.parse_head/1': 'options as text',
     'OptionParser/OptionParser.to_argv/1': 'options as text',
-    'Process/Process.sleep/1': 'typed',
     'Node/Node.disconnect/1': 'typed',
     'IO.ANSI/IO.ANSI.format/1': 'ansi',
 }

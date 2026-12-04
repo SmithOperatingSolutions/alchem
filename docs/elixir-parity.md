@@ -162,7 +162,7 @@ An earlier version of these notes also listed distribution here. It is built: se
 - `DateTime.from_naive` in a gap or an overlap of a zone's clock picks one time instead of returning the ambiguity.
 - `OptionParser.parse` returns every value as text, because a map has one value type.
 - A keyword list holds one type of value, so `inspect`'s options are all integers or all `:infinity`, and `IO.inspect`'s `label:` stands alone: `[limit: :infinity, printable_limit: 10]` and `[label: "x", limit: 2]` do not type.
-- A function returns one type: `Process.sleep` gives `0`, since the function a process is spawned with gives an integer, and `Node.disconnect` a boolean, where Elixir gives `:ok` and `true`, `false` or `:ignored`. (`Task.shutdown` gives `{:ok, value}`, `{:exit, reason}` or `nil` in the native compiler, as Elixir's does; the Go compiler gives a boolean.)
+- A function returns one type: `Node.disconnect` gives a boolean, where Elixir gives `true`, `false` or `:ignored`. `Process.sleep` gives `:ok` in the native compiler, as Elixir's, and `0` where an integer is expected of it, since the function a process is spawned with gives an integer; the Go compiler gives `0`. (`Task.shutdown` gives `{:ok, value}`, `{:exit, reason}` or `nil` in the native compiler, as Elixir's does; the Go compiler gives a boolean.)
 - `JSON.decode` gives a `JSON` value (`JSON.object(...)`, `JSON.null`), which `JSON.decode_as` turns into a type of the program; Elixir gives maps, lists and `nil`.
 - `IO.ANSI.format` gives a string, where Elixir gives chardata (nested lists of strings and tuples).
 - `System.monotonic_time` counts from a start of its own, as Elixir's does; Alchem's is not below zero, while the BEAM's monotonic clock may start below zero.
