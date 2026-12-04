@@ -126,7 +126,9 @@ def quiet(seen, text, pinned=None):
             or (pinned is not None and pinned[0] != 0 and bool(EMPTY.search(pinned[1]))))
 # How many of the texts the pinned compiler refuses check explains as it
 # does, at the least: the count may only grow.
-EXPLAINED = 2005
+# (Ten fewer since File's results are Elixir's: a text that used one as a
+# result of a text reason is refused for that first.)
+EXPLAINED = 1995
 # And of the probes, how many check answers as the pinned command does.
 # Four the pinned command refused compare an integer with a string in a
 # test's assert, which Elixir takes (false), as check now does. Twelve it

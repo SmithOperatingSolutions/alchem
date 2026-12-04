@@ -2,6 +2,8 @@
 # (spec/alchem-system.md). File.read, write/2, append and remove are the
 # compiler's own. Go's os package is followed call by call, so that the
 # results and the texts of errors are upstream's.
+# A program is given Elixir's reasons, POSIX errors as atoms (Kernel._posix).
+
 #: exists?/1 needs Sys.stat/2
   def exists?(p: string): boolean do
     Sys.stat(p, 1) == 0
@@ -18,18 +20,19 @@
   def regular?(p: string): boolean do
     Sys.stat(p, 1) == 0 and Sys.kind() == 8
   end
-#: rm/1
+# A file only, as Elixir's: a directory is not removed (:eperm).
+#: rm/1 needs Sys.kind/0 Sys.stat/2
   def rm(p: string): result[tuple[], string] do
-    File.remove(p)
+    if Sys.stat(p, 0) == 0 and Sys.kind() == 4 do error("rm " <> p <> ": operation not permitted") else File.remove(p) end
   end
 # A directory only, as Elixir's: a file is not one.
 #: rmdir/1 needs Sys.kind/0 Sys.stat/2
   def rmdir(p: string): result[tuple[], string] do
     if Sys.stat(p, 0) == 0 and Sys.kind() != 4 do error("rmdir " <> p <> ": not a directory") else File.remove(p) end
   end
-#: rm!/1
+#: rm!/1 needs rm/1
   def rm!(p: string): tuple[] do
-    case File.remove(p) do
+    case File.rm(p) do
       ok(_) -> {}
       error(e) -> raise(e)
     end
@@ -613,5 +616,70 @@
     case File.write_stat(p, s) do
       ok(_) -> {}
       error(e) -> raise(e)
+    end
+  end
+# Elixir's reason for a failed file operation, the POSIX error as an atom
+# (:enoent, :eacces): of the text the functions here give, a name already
+# or what the system says after the last colon.
+#: _posix/1 needs Enum.at/3 String.split/2 _posix_at/2 _posix_name/1
+  def _posix(reason: string): atom do
+    parts = String.split(reason, ": ")
+    said = Enum.at(parts, length(parts) - 1, reason)
+    if said == "closed" do :terminated else
+      if String.starts_with?(said, "file exceeds") do :efbig else
+      if String.ends_with?(said, "not valid UTF-8") do :einval else File._posix_at(said, 1) end
+      end
+    end
+  end
+#: _posix_at/2 needs Atom.to_string/1 _posix_at/2 _posix_name/1
+  def _posix_at(said: string, n: integer): atom do
+    if n > 40 do :eio else
+      if said == Sys.errno(n) or said == Atom.to_string(File._posix_name(n)) do File._posix_name(n) else File._posix_at(said, n + 1) end
+    end
+  end
+#: _posix_name/1
+  def _posix_name(n: integer): atom do
+    case n do
+      1 -> :eperm
+      2 -> :enoent
+      3 -> :esrch
+      4 -> :eintr
+      5 -> :eio
+      6 -> :enxio
+      7 -> :e2big
+      8 -> :enoexec
+      9 -> :ebadf
+      10 -> :echild
+      11 -> :eagain
+      12 -> :enomem
+      13 -> :eacces
+      14 -> :efault
+      15 -> :enotblk
+      16 -> :ebusy
+      17 -> :eexist
+      18 -> :exdev
+      19 -> :enodev
+      20 -> :enotdir
+      21 -> :eisdir
+      22 -> :einval
+      23 -> :enfile
+      24 -> :emfile
+      25 -> :enotty
+      26 -> :etxtbsy
+      27 -> :efbig
+      28 -> :enospc
+      29 -> :espipe
+      30 -> :erofs
+      31 -> :emlink
+      32 -> :epipe
+      33 -> :edom
+      34 -> :erange
+      35 -> :edeadlk
+      36 -> :enametoolong
+      37 -> :enolck
+      38 -> :enosys
+      39 -> :enotempty
+      40 -> :eloop
+      _ -> :eio
     end
   end

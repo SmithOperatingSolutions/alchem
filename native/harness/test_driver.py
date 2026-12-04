@@ -41,8 +41,10 @@ def shown(text,root):
 
 
 # The files of the key-value example that use Registry, whose results follow
-# Elixir's now ({pid, value} from lookup), are the example's as it is.
-CURRENT={'kv':('lib/kv.alc','lib/connection.alc')}
+# Elixir's now ({pid, value} from lookup), and the one that writes files,
+# whose results are Elixir's too (:ok or {:error, reason}), are the example's
+# as it is.
+CURRENT={'kv':('lib/kv.alc','lib/connection.alc','lib/log.alc')}
 
 
 def lay(files,root):

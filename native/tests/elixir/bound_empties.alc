@@ -3,7 +3,7 @@ defmodule Main do
     m = %{}
     m = Map.put(m, :a, 1)
     m = Map.put(m, :b, 2)
-    IO.inspect(m)
+    IO.inspect(Enum.sort(Map.to_list(m)))
     acc = []
     acc = [1 | acc]
     acc = acc ++ [2]

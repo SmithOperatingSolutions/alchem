@@ -9,7 +9,7 @@ defmodule FileModuleTest do
     top
   end
 
-  def failed?(given: result[a, string]): boolean do
+  def failed?(given: result[a, atom]): boolean do
     case given do
       ok(_) -> false
       error(reason) -> reason != ""
@@ -20,9 +20,9 @@ defmodule FileModuleTest do
     test "write replaces a file's contents and read gives them" do
       top = fresh("write")
       path = Path.join(top, "f.txt")
-      assert(File.write(path, "hello") == ok({}))
+      assert(File.write(path, "hello") == :ok)
       assert(File.read(path) == ok("hello"))
-      assert(File.write(path, "bye") == ok({}))
+      assert(File.write(path, "bye") == :ok)
       assert(File.read(path) == ok("bye"))
       assert(File.read!(path) == "bye")
       File.rm_rf(top)
@@ -31,10 +31,10 @@ defmodule FileModuleTest do
     test "write with :append adds to a file, and with :exclusive makes only a new one" do
       top = fresh("modes")
       path = Path.join(top, "f.txt")
-      assert(File.write(path, "a", [:exclusive]) == ok({}))
-      assert(File.write(path, "b", [:append]) == ok({}))
+      assert(File.write(path, "a", [:exclusive]) == :ok)
+      assert(File.write(path, "b", [:append]) == :ok)
       assert(File.read(path) == ok("ab"))
-      assert(File.write(path, "x", [:exclusive]) == error("eexist"))
+      assert(File.write(path, "x", [:exclusive]) == {:error, :eexist})
       assert_raise("File.write takes the modes :append, :exclusive, :write, :utf8 and :binary", fn -> File.write(path, "x", [:other]) end)
       File.rm_rf(top)
     end
@@ -42,10 +42,10 @@ defmodule FileModuleTest do
     test "append adds to a file, making it when it is not there" do
       top = fresh("append")
       path = Path.join(top, "f.txt")
-      assert(File.append(path, "a") == ok({}))
-      assert(File.append(path, "b") == ok({}))
+      assert(File.append(path, "a") == :ok)
+      assert(File.append(path, "b") == :ok)
       assert(File.read(path) == ok("ab"))
-      assert(failed?(File.append(top, "!")))
+      assert(File.append(top, "!") != :ok)
       File.rm_rf(top)
     end
 
@@ -62,8 +62,8 @@ defmodule FileModuleTest do
     test "read refuses bytes that are no text, and read_binary gives any bytes" do
       top = fresh("binary")
       path = Path.join(top, "f.bin")
-      assert(File.write(path, Binary.from_list([97, 0, 255])) == ok({}))
-      assert(File.read(path) == error("file is not valid UTF-8"))
+      assert(File.write(path, Binary.from_list([97, 0, 255])) == :ok)
+      assert(File.read(path) == error(:einval))
       assert(File.read_binary(path) == ok("a\x00\xff"))
       assert(byte_size(File.read_binary!(path)) == 3)
       assert(failed?(File.read_binary(Path.join(top, "missing"))))
@@ -104,7 +104,7 @@ defmodule FileModuleTest do
       done: result[tuple[], string] = ok({})
       assert(File.open(path, [:append], fn(file: file): result[tuple[], string] do IO.write(file, "!") end) == ok(done))
       assert(File.read(path) == ok("line\nmore!"))
-      assert(File.open(Path.join(top, "missing"), [:read], fn file -> IO.read(file, 3) end) == error("enoent"))
+      assert(File.open(Path.join(top, "missing"), [:read], fn file -> IO.read(file, 3) end) == error(:enoent))
       File.rm_rf(top)
     end
 
@@ -113,15 +113,15 @@ defmodule FileModuleTest do
       path = Path.join(top, "f.txt")
       File.write!(path, "x")
       missing = case File.open(Path.join(top, "no/such/dir/x"), [:read]) do
-        ok(_) -> "opened"
+        ok(_) -> :opened
         error(reason) -> reason
       end
-      assert(missing == "enoent")
+      assert(missing == :enoent)
       there = case File.open(path, [:write, :exclusive]) do
-        ok(_) -> "opened"
+        ok(_) -> :opened
         error(reason) -> reason
       end
-      assert(there == "eexist")
+      assert(there == :eexist)
       assert_raise("File.open takes :read, :write, :append, :exclusive, :utf8 and :binary", fn -> File.open(path, [:other]) end)
       File.rm_rf(top)
     end
@@ -130,11 +130,10 @@ defmodule FileModuleTest do
       top = fresh("sync")
       path = Path.join(top, "f.txt")
       File.write!(path, "x")
-      assert(File.sync(path) == ok({}))
-      assert(File.sync(top) == ok({}))
-      done: result[tuple[], string] = ok({})
-      assert(File.open(path, [:append], fn file -> File.sync(file) end) == ok(done))
-      assert(failed?(File.sync(Path.join(top, "missing"))))
+      assert(File.sync(path) == :ok)
+      assert(File.sync(top) == :ok)
+      assert(File.open(path, [:append], fn file -> File.sync(file) == :ok end) == ok(true))
+      assert(File.sync(Path.join(top, "missing")) != :ok)
       File.rm_rf(top)
     end
   end
@@ -142,11 +141,11 @@ defmodule FileModuleTest do
   describe "directories" do
     test "mkdir makes a directory whose parent is there, and mkdir_p the parents too" do
       top = fresh("mkdir")
-      assert(File.mkdir(Path.join(top, "a")) == ok({}))
-      assert(failed?(File.mkdir(Path.join(top, "a"))))
-      assert(failed?(File.mkdir(Path.join(top, "x/y"))))
-      assert(File.mkdir_p(Path.join(top, "x/y")) == ok({}))
-      assert(File.mkdir_p(Path.join(top, "x/y")) == ok({}))
+      assert(File.mkdir(Path.join(top, "a")) == :ok)
+      assert(File.mkdir(Path.join(top, "a")) != :ok)
+      assert(File.mkdir(Path.join(top, "x/y")) != :ok)
+      assert(File.mkdir_p(Path.join(top, "x/y")) == :ok)
+      assert(File.mkdir_p(Path.join(top, "x/y")) == :ok)
       assert(File.dir?(Path.join(top, "x/y")))
       File.rm_rf(top)
     end
@@ -168,14 +167,14 @@ defmodule FileModuleTest do
     test "rmdir deletes an empty directory only" do
       top = fresh("rmdir")
       File.write!(Path.join(top, "g"), "")
-      assert(failed?(File.rmdir(Path.join(top, "g"))))
+      assert(File.rmdir(Path.join(top, "g")) != :ok)
       assert(File.regular?(Path.join(top, "g")))
       File.mkdir(Path.join(top, "a"))
       File.write!(Path.join(top, "a/f"), "")
-      assert(failed?(File.rmdir(Path.join(top, "a"))))
+      assert(File.rmdir(Path.join(top, "a")) != :ok)
       File.rm(Path.join(top, "a/f"))
-      assert(File.rmdir(Path.join(top, "a")) == ok({}))
-      assert(failed?(File.rmdir(Path.join(top, "a"))))
+      assert(File.rmdir(Path.join(top, "a")) == :ok)
+      assert(File.rmdir(Path.join(top, "a")) != :ok)
       File.rm_rf(top)
     end
 
@@ -185,7 +184,7 @@ defmodule FileModuleTest do
       File.write!(Path.join(top, "a/b/f"), "x")
       case File.rm_rf(top) do
         ok(removed) -> assert(length(removed) == 4 and Enum.at(removed, 0, "") == top)
-        error(why) -> flunk(why)
+        error(why) -> flunk(Atom.to_string(why))
       end
       refute(File.exists?(top))
       assert(File.rm_rf(top) == ok([]))
@@ -224,7 +223,7 @@ defmodule FileModuleTest do
       assert(stat.mtime > 1700000000)
       ok(of_directory) = File.stat(top)
       assert(of_directory.type == :directory)
-      assert(File.stat(Path.join(top, "missing")) == error("enoent"))
+      assert(File.stat(Path.join(top, "missing")) == error(:enoent))
       File.rm_rf(top)
     end
 
@@ -234,13 +233,13 @@ defmodule FileModuleTest do
       File.write!(path, "hello")
       ok(stat) = File.lstat(path)
       assert({stat.size, stat.type} == {5, :regular})
-      assert(File.lstat(Path.join(top, "missing")) == error("enoent"))
+      assert(File.lstat(Path.join(top, "missing")) == error(:enoent))
       link = Path.join(top, "soft")
       kind = case File.ln_s(path, link) do
-        ok(_) ->
+        :ok ->
           ok(of_link) = File.lstat(link)
           of_link.type
-        error(_) -> :symlink
+        {:error, _} -> :symlink
       end
       assert(kind == :symlink)
       File.rm_rf(top)
@@ -249,14 +248,14 @@ defmodule FileModuleTest do
     test "chmod sets a file's permission bits, and touch makes a file or changes its time" do
       top = fresh("chmod")
       path = Path.join(top, "f.txt")
-      assert(File.touch(path) == ok({}))
+      assert(File.touch(path) == :ok)
       assert(File.read(path) == ok(""))
-      assert(File.touch(path) == ok({}))
-      assert(File.chmod(path, 0o600) == ok({}))
+      assert(File.touch(path) == :ok)
+      assert(File.chmod(path, 0o600) == :ok)
       ok(stat) = File.stat(path)
       assert(stat.access in [:read_write, :read])
-      assert(File.chmod(Path.join(top, "missing"), 0o644) == error("enoent"))
-      assert(failed?(File.touch(Path.join(top, "no/such/dir/t"))))
+      assert(File.chmod(Path.join(top, "missing"), 0o644) == {:error, :enoent})
+      assert(File.touch(Path.join(top, "no/such/dir/t")) != :ok)
       File.rm_rf(top)
     end
   end
@@ -266,10 +265,10 @@ defmodule FileModuleTest do
       top = fresh("cp")
       path = Path.join(top, "f.txt")
       File.write!(path, "data")
-      assert(File.cp(path, Path.join(top, "copy.txt")) == ok({}))
+      assert(File.cp(path, Path.join(top, "copy.txt")) == :ok)
       assert(File.read!(Path.join(top, "copy.txt")) == "data")
       assert(File.read!(path) == "data")
-      assert(failed?(File.cp(Path.join(top, "missing"), Path.join(top, "copy2.txt"))))
+      assert(File.cp(Path.join(top, "missing"), Path.join(top, "copy2.txt")) != :ok)
       File.rm_rf(top)
     end
 
@@ -288,11 +287,11 @@ defmodule FileModuleTest do
       # The paths written are named with the system's separator.
       one = case File.cp_r(Path.join(top, "from/a.txt"), Path.join(top, "one.txt")) do
         ok(paths) -> Enum.map(paths, fn path -> Path.basename(path) end)
-        error(reason) -> [reason]
+        error(reason) -> [Atom.to_string(reason)]
       end
       assert(one == ["one.txt"])
       assert(File.read(Path.join(top, "one.txt")) == ok("a"))
-      assert(File.cp_r(Path.join(top, "missing"), Path.join(top, "to2")) == error("enoent"))
+      assert(File.cp_r(Path.join(top, "missing"), Path.join(top, "to2")) == error(:enoent))
       File.rm_rf(top)
     end
 
@@ -300,10 +299,10 @@ defmodule FileModuleTest do
       top = fresh("rename")
       path = Path.join(top, "f.txt")
       File.write!(path, "x")
-      assert(File.rename(path, Path.join(top, "g.txt")) == ok({}))
+      assert(File.rename(path, Path.join(top, "g.txt")) == :ok)
       refute(File.exists?(path))
       assert(File.read(Path.join(top, "g.txt")) == ok("x"))
-      assert(failed?(File.rename(path, Path.join(top, "h.txt"))))
+      assert(File.rename(path, Path.join(top, "h.txt")) != :ok)
       File.rm_rf(top)
     end
 
@@ -311,12 +310,12 @@ defmodule FileModuleTest do
       top = fresh("rm")
       path = Path.join(top, "f.txt")
       File.write!(path, "x")
-      assert(File.rm(path) == ok({}))
+      assert(File.rm(path) == :ok)
       refute(File.exists?(path))
-      assert(failed?(File.rm(path)))
+      assert(File.rm(path) != :ok)
       File.write!(path, "x")
-      assert(File.remove(path) == ok({}))
-      assert(failed?(File.remove(path)))
+      assert(File.remove(path) == :ok)
+      assert(File.remove(path) != :ok)
       File.write!(path, "x")
       File.rm!(path)
       refute(File.exists?(path))
@@ -328,11 +327,11 @@ defmodule FileModuleTest do
       top = fresh("ln")
       path = Path.join(top, "f.txt")
       File.write!(path, "x")
-      assert(File.ln(path, Path.join(top, "hard")) == ok({}))
+      assert(File.ln(path, Path.join(top, "hard")) == :ok)
       assert(File.read(Path.join(top, "hard")) == ok("x"))
       File.append(path, "y")
       assert(File.read(Path.join(top, "hard")) == ok("xy"))
-      assert(File.ln(path, Path.join(top, "hard")) == error("eexist"))
+      assert(File.ln(path, Path.join(top, "hard")) == {:error, :eexist})
       File.rm_rf(top)
     end
 
@@ -341,8 +340,8 @@ defmodule FileModuleTest do
       path = Path.join(top, "f.txt")
       File.write!(path, "y")
       read = case File.ln_s(path, Path.join(top, "soft")) do
-        ok(_) -> File.read(Path.join(top, "soft"))
-        error(_) -> ok("y")
+        :ok -> File.read(Path.join(top, "soft"))
+        {:error, _} -> ok("y")
       end
       assert(read == ok("y"))
       File.rm_rf(top)
@@ -356,7 +355,7 @@ defmodule FileModuleTest do
         path = Path.join(top, "f.txt")
         kept = Enum.map(lines, fn line -> String.replace(String.replace(line, "\n", " "), "\r", " ") end)
         text = Enum.join(Enum.map(kept, fn line -> line <> "\n" end))
-        assert(File.write(path, text) == ok({}))
+        assert(File.write(path, text) == :ok)
         assert(File.read(path) == ok(text))
         assert(File.read_binary(path) == ok(text))
         assert(Enum.to_list(File.stream!(path)) == Enum.map(kept, fn line -> line <> "\n" end))
@@ -372,12 +371,12 @@ defmodule FileModuleTest do
         top = fresh("property_bytes")
         path = Path.join(top, "f.bin")
         held = Binary.from_list(bytes)
-        assert(File.write(path, held) == ok({}))
+        assert(File.write(path, held) == :ok)
         assert(File.read_binary(path) == ok(held))
         assert(File.read_binary!(path) == held)
-        assert(File.cp(path, path <> ".copy") == ok({}))
+        assert(File.cp(path, path <> ".copy") == :ok)
         assert(File.read_binary(path <> ".copy") == ok(held))
-        assert(File.read(path) == (if String.valid?(held) do ok(held) else error("file is not valid UTF-8") end))
+        assert(File.read(path) == (if String.valid?(held) do ok(held) else error(:einval) end))
         File.rm_rf(top)
       end
     end
@@ -406,7 +405,7 @@ defmodule FileModuleTest do
         assert(Enum.map(Path.wildcard(Path.join(top, "*")), fn path -> Path.basename(path) end) == wanted)
         Enum.each(wanted, fn name -> File.rm(Path.join(top, name)) end)
         assert(File.ls(top) == ok([]))
-        assert(File.rmdir(top) == ok({}))
+        assert(File.rmdir(top) == :ok)
         refute(File.exists?(top))
       end
     end
@@ -439,8 +438,8 @@ defmodule FileModuleTest do
       assert(length(File.cp_r!(Path.join(top, "a"), Path.join(top, "z"))) == 2)
       assert(File.open!(Path.join(top, "v.txt"), [:read], fn file -> IO.read(file, :line) end) == none)
       case File.mkdir(Path.join(top, "a")) do
-        error(why) -> assert_raise(why, fn -> File.mkdir!(Path.join(top, "a")) end)
-        ok(_) -> flunk("made a directory that is there")
+        {:error, :eexist} -> assert_raise("file exists", fn -> File.mkdir!(Path.join(top, "a")) end)
+        :ok -> flunk("made a directory that is there")
       end
       assert(length(File.rm_rf!(top)) > 0)
     end
@@ -461,7 +460,7 @@ defmodule FileModuleTest do
       path = Path.join(top, "a.txt")
       File.write!(path, "a")
       stat = File.stat!(path)
-      assert(File.write_stat(path, %File.Stat{stat | mtime: 1700000000}) == ok({}))
+      assert(File.write_stat(path, %File.Stat{stat | mtime: 1700000000}) == :ok)
       assert(File.stat!(path).mtime == 1700000000)
       File.rm_rf(top)
     end
@@ -474,14 +473,14 @@ defmodule FileModuleTest do
       File.write!("in_cd.txt", "x")
       File.cd!(here)
       assert(File.regular?(Path.join(top, "in_cd.txt")))
-      assert(failed?(File.cd(Path.join(top, "missing"))))
+      assert(File.cd(Path.join(top, "missing")) != :ok)
       File.rm_rf(top)
     end
 
     test "chown and chgrp refuse a path that is not there, and their bang forms fail" do
       missing = "file_module_test_no_such_path"
-      assert(failed?(File.chown(missing, 0)))
-      assert(failed?(File.chgrp(missing, 0)))
+      assert(File.chown(missing, 0) != :ok)
+      assert(File.chgrp(missing, 0) != :ok)
       owner = try do
         File.chown!(missing, 0)
         "changed"
