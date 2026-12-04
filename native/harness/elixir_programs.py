@@ -26,10 +26,7 @@ PROGRAMS = ROOT / 'tests/elixir'
 # The programs whose .exs, as Elixir writes it, alchem does not run yet, and
 # what each needs.
 WRITTEN = {
-    'child_maps': 'the type of a message no call sends',
-    'processes': 'self() compared with a pid',
     'supervisor_restarts': 'modules defined in a for',
-    'unions': '== of values of different types, and a map of several types of values passed as it is',
 }
 
 

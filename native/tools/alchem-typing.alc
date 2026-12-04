@@ -2079,7 +2079,12 @@ defmodule AlchemTyping do
   def plain_mapping(c: Ctx, e: AlchemJson.J, scope: map[string, string], want: string, f: Flow): result[tuple[string, Flow], tuple[string, string]] do
     case record_mapping(c, e, scope, want, f) do
       some(made) -> made
-      none -> plain_map_literal(c, e, scope, want, f)
+      none -> noted_map(c, e, scope, want, f)
+    end
+  end
+  def noted_map(c: Ctx, e: AlchemJson.J, scope: map[string, string], want: string, f: Flow): result[tuple[string, Flow], tuple[string, string]] do
+    case want == "" and mixed_map_noted(c, e, scope, f) do
+      _ -> plain_map_literal(c, e, scope, want, f)
     end
   end
   def plain_map_literal(c: Ctx, e: AlchemJson.J, scope: map[string, string], want: string, f: Flow): result[tuple[string, Flow], tuple[string, string]] do
@@ -2149,8 +2154,26 @@ defmodule AlchemTyping do
           # x == nil where x may be nil: nil is none.
           nil_right = (op0 == "==" or op0 == "!=") and held_type(a1) != none and tx(right, "Kind") == "literal" and atom_written(right) == "nil"
           if nil_right do note(c, Note.tagged(current_source(c), num(right, "Line"), num(right, "Column"), "none", 0)) end
-          case (if nil_right do ok({a1, next}) else right_side(c, right, scope, a, numeric, next) end) do
-            error(s) -> error(s)
+          sided = if nil_right do ok({a1, next}) else right_side(c, right, scope, a, numeric, next) end
+          case sided do
+            error(s) ->
+              # GenServer.whereis(M) == server, a value that may be nil
+              # compared with a value: with some(value) (-2).
+              inner = case held_type(a1) do
+                some(t) -> t
+                none -> ""
+              end
+              if (op0 == "==" or op0 == "!=") and inner != "" and quietly(c, right, scope, inner, next) == some(inner) do
+                present(c, right, "some")
+                ok({a1, a1, next})
+              else
+              # x == :infinity where x is an integer: false, as Elixir's
+              # values of different types are never equal (-56).
+              if differing?(c, op0, left, right, a1, scope, next) do
+                note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), tx(e, "Kind") <> "\u{1F}" <> (if op0 == "==" do "false" else "true" end), -56))
+                ok({"?differ", "?differ", next})
+              else error(s) end
+              end
             ok({b, after}) ->
               if held != none do
                 if op0 == "or" do or_else(c, e, left, right) else present(c, left, "Kernel._present") end
@@ -2164,6 +2187,7 @@ defmodule AlchemTyping do
       error(s) -> error(s)
       ok({a00, b00, next}) ->
         op = tx(e, "Op")
+        if a00 == "?differ" do typed("boolean", next) else
         if String.starts_with?(a00, "?or") do (if String.slice(a00, 3, String.length(a00) - 3) != b00 do fail(e, "operands must have the same type") else typed(b00, next) end) else
         # A value that may be nil on the right, as on the left.
         b0 = case (if op == "==" or op == "!=" or op == "or" do none else held_type(b00) end) do
@@ -2195,8 +2219,20 @@ defmodule AlchemTyping do
           end
         end
         end
+        end
     end
   end
+  # == or != of a name or a literal and another of a type of its own, both
+  # of types that compare.
+  def differing?(c: Ctx, op: string, left: AlchemJson.J, right: AlchemJson.J, a: string, scope: map[string, string], f: Flow): boolean do
+    if not (op == "==" or op == "!=") or not plain_side?(left) or not plain_side?(right) or not compare?(c, a) do false else
+      case quietly(c, right, scope, "", f) do
+        some(b) -> b != a and not holed?(b) and compare?(c, b) and held_type(a) == none and held_type(b) == none
+        none -> false
+      end
+    end
+  end
+  def plain_side?(e: AlchemJson.J): boolean do tx(e, "Kind") == "name" or tx(e, "Kind") == "literal" end
   # x || default where x may be nil (-51): the compiler is given
   # Kernel._or_else(x, fn -> default end); the expression's kind.
   def or_else(c: Ctx, e: AlchemJson.J, left: AlchemJson.J, right: AlchemJson.J): boolean do
@@ -5626,6 +5662,12 @@ defmodule AlchemTyping do
         end
       some(fun0) ->
         if tx(fun0, "Name") == "main" do undefined(c, e, n, length(args0)) else
+        # self() in main of a module that uses GenServer: main runs in the
+        # program's process, not its server, so self() is Elixir's there.
+        if args0 == [] and main_of_server?(c, fun0) do
+          note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), "Kernel._self", -4))
+          typed("pid[tuple[]]", f)
+        else
           picked = if Map.has_key?(c.functions, form_name(n, 2)) do form(c, e, scope, f) else ok(fun0) end
           if untyped?(fun0) do untyped_call(c, e, fun0, scope, want, f) else
           case picked do
@@ -5654,7 +5696,18 @@ defmodule AlchemTyping do
           end
           end
         end
+        end
     end
+  end
+  # Whether fun is the self() use GenServer gives a module (AlchemGenServer),
+  # called in that module's main.
+  def main_of_server?(c: Ctx, fun: AlchemJson.J): boolean do
+    module = tx(fun, "Module")
+    current = case Map.get(c.functions, c.current) do
+      some(here) -> local_name(here)
+      none -> ""
+    end
+    current == "main" and Map.has_key?(c.types, module <> ".GenServerMessage") and local_name(fun) == "self"
   end
   # A call of a function whose parameters were inferred from another call,
   # given arguments of other types: those parameters are learned to be type
@@ -6144,6 +6197,36 @@ defmodule AlchemTyping do
             note(c, Note.tagged(current_source(c), num(pattern, "Line"), num(pattern, "Column"), "list\u{1F}" <> tx(pattern, "Name") <> "\u{1F}" <> Enum.join(shapes, " | "), -54))
           end
       end
+    end
+  end
+  # %{"short" => 10, "never" => :infinity} where no map type is expected,
+  # whose values are of several types: of the union the module declares
+  # that holds each, else of one made of their shapes, given so where it is
+  # written (-54 value, AlchemTagged.shape_typed).
+  def mixed_map_noted(c: Ctx, e: AlchemJson.J, scope: map[string, string], f: Flow): boolean do
+    values = its(e, "Args")
+    keys = Enum.uniq(Enum.map(its(e, "Keys"), fn k -> shape_type(c, k, scope, f) end))
+    shapes = Enum.uniq(Enum.map(values, fn v -> shape_of(c, v, scope, f) end))
+    if values == [] or length(keys) != 1 or "" in keys or "" in shapes or length(shapes) < 2 or map_typed?(c, e, scope, f) do false else
+      key = hd(keys)
+      case declared_holding(c, values, scope, f) do
+        some(held) -> note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), "value\u{1F}map\u{1F}=map[" <> key <> ", " <> held <> "]", -54))
+        none ->
+          if Enum.filter(shapes, fn shape -> tag_shape?(shape) end) == [] do false else
+            note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), "value\u{1F}map\u{1F}" <> key <> "\u{1E}" <> Enum.join(shapes, " | "), -54))
+          end
+      end
+    end
+  end
+  # Whether a map literal types as it is, what that notes kept apart.
+  def map_typed?(c: Ctx, e: AlchemJson.J, scope: map[string, string], f: Flow): boolean do
+    nothing: list[Note] = []
+    scratch = held(Agent.start(fn -> nothing end))
+    typed = plain_map_literal(%Ctx{c | notes: scratch}, e, scope, "", f)
+    Agent.stop(scratch)
+    case typed do
+      ok(_) -> true
+      error(_) -> false
     end
   end
   # The first union the current module declares with @type that each of
