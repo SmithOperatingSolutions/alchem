@@ -3931,7 +3931,9 @@ defmodule AlchemTyping do
     if expected != "" do expected else
       pats = if kind == "bind" do [g(s, "Pattern")] else (if kind == "case" do Enum.map(its(s, "Arms"), fn a -> g(a, "Pattern") end) else none_json() end) end
       if tx(e, "Kind") == "tuple" do tuple_want(e, pats) else
-        if Enum.any?(pats, fn p -> result_spelled?(p) or result_tuple?(p) end) do parse_result(e) else parsed_want(e, pats) end
+        if Enum.any?(pats, fn p -> result_spelled?(p) end) do parse_result(e) else
+          if tx(e, "Name") in ["Integer.parse", "Float.parse"] and Enum.any?(pats, fn p -> result_tuple?(p) end) do parse_result(e) else parsed_want(e, pats) end
+        end
       end
     end
   end
@@ -3955,13 +3957,20 @@ defmodule AlchemTyping do
     if tx(e, "Kind") != "call" do "" else
       n = tx(e, "Name")
       if n == "Integer.parse" do "result[integer,string]" else
-        if n == "Float.parse" do "result[float,string]" else (if n == "URI.decode" or n == "URI.decode_www_form" do "result[string,string]" else "" end) end
+        if n == "Float.parse" do "result[float,string]" else (if n == "URI.decode" or n == "URI.decode_www_form" do "result[string,string]" else calendar_library(e) end) end
       end
     end
   end
   # {:ok, n} or {:error, reason} as a pattern: the result's too.
   def result_tuple?(p: AlchemJson.J): boolean do
     if tx(p, "Kind") != "tuple" or length(its(p, "Children")) != 2 do false else literal_atom(hd(its(p, "Children"))) in ["ok", "error"] end
+  end
+  def calendar_library(e: AlchemJson.J): string do
+    {made, _, _} = calendar_made(e)
+    n = tx(e, "Name")
+    if made == "" do "" else
+      if n == "DateTime.from_iso8601" do "result[tuple[DateTime,integer],string]" else "result[" <> hd(String.split(n, ".")) <> ",string]" end
+    end
   end
   def result_spelled?(p: AlchemJson.J): boolean do
     kind = tx(p, "Kind")
@@ -4024,6 +4033,8 @@ defmodule AlchemTyping do
     n = tx(e, "Name")
     if n == "String.replace" and length(its(e, "Args")) == 4 do replaced_call(c, e, scope, f) else
     union = if n == "Integer.parse" do "Binary.integer_parsed" else (if n == "Float.parse" do "Binary.float_parsed" else "" end) end
+    {made, given, params} = calendar_made(e)
+    if made != "" and (want == "" or want == given) and not Map.has_key?(c.functions, n) and not result_spelling?(c) do calendar_call(c, e, scope, made, given, params, f) else
     elixir = (union != "" or n == "URI.decode" or n == "URI.decode_www_form") and not Map.has_key?(c.functions, n) and want == "" and not result_spelling?(c)
     if union != "" and (want == union or elixir) do parsed_call(c, e, scope, union, f) else
     if union == "" and (elixir or ((n == "URI.decode" or n == "URI.decode_www_form") and want == "string")) do decoded_call(c, e, scope, f) else
@@ -4033,6 +4044,7 @@ defmodule AlchemTyping do
         error(s) -> error(s)
         ok({chosen, next}) -> plain_call(c, chosen, scope, want, st, next)
       end
+    end
     end
     end
     end
@@ -5007,11 +5019,50 @@ defmodule AlchemTyping do
       note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), "_fetched", -59))
       "Binary.fetched[" <> hd(parts) <> "]"
     else
+    if calendar?(name) and head == "result" and Enum.at(parts, 1, "") == "string" and not result_spelling?(c) do
+      note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), "_calendar", -59))
+      "result[" <> hd(parts) <> ",atom]"
+    else
     if not String.starts_with?(name, "File.") or head != "result" or Enum.at(parts, 1, "") != "string" do result else
       done = hd(parts) == "tuple[]"
       note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), if done do "_done" else "" end, -59))
       if done do "Binary.file_done" else "result[" <> hd(parts) <> ",atom]" end
     end
+    end
+    end
+  end
+  # Elixir's calendar functions fail with a reason that is an atom,
+  # {:error, :invalid_date}: a result of theirs whose reason is the
+  # library's text is one whose reason is that atom, the compiler given
+  # Kernel._calendar of the call (-59), but in a function that writes
+  # Alchem's ok(value) or error(reason), or where the text is expected.
+  def calendar?(name: string): boolean do
+    Enum.any?(["Date.", "Time.", "NaiveDateTime.", "DateTime.", "Duration."], fn m -> String.starts_with?(name, m) end)
+  end
+  # Those that say more than the library's message does, or give another
+  # shape, are functions of their own (-4): what a call is made, and its
+  # result.
+  def calendar_made(e: AlchemJson.J): tuple[string, string, list[string]] do
+    n = tx(e, "Name")
+    count = length(its(e, "Args"))
+    if count == 1 and n == "Date.from_iso8601" do {"Kernel._date_iso", "result[Date,atom]", ["string"]} else
+    if count == 1 and n == "Time.from_iso8601" do {"Kernel._time_iso", "result[Time,atom]", ["string"]} else
+    if count == 1 and n == "NaiveDateTime.from_iso8601" do {"Kernel._naive_iso", "result[NaiveDateTime,atom]", ["string"]} else
+    if count == 1 and n == "DateTime.from_iso8601" do {"Kernel._datetime_iso", "Binary.datetime_parsed", ["string"]} else
+    if count == 6 and n == "NaiveDateTime.new" do {"Kernel._naive_new", "result[NaiveDateTime,atom]", ["integer", "integer", "integer", "integer", "integer", "integer"]} else
+    if count == 1 and n == "Version.parse" do {"Kernel._version_parsed", "Binary.fetched[Version]", ["string"]} else {"", "", none_strings()} end
+    end
+    end
+    end
+    end
+    end
+  end
+  def calendar_call(c: Ctx, e: AlchemJson.J, scope: map[string, string], made: string, result: string, params: list[string], f: Flow): result[tuple[string, Flow], tuple[string, string]] do
+    case each(c, its(e, "Args"), scope, params, f) do
+      error(s) -> error(s)
+      ok({_, next}) ->
+        note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), made, -4))
+        typed(result, next)
     end
   end
   # Alchem's own spelling of a fetch's result still reads. A pattern
@@ -5040,7 +5091,7 @@ defmodule AlchemTyping do
     end
   end
   def plain_fetch(c: Ctx, e: AlchemJson.J): boolean do
-    if tx(e, "Kind") == "call" and fetch?(tx(e, "Name")) do
+    if tx(e, "Kind") == "call" and (fetch?(tx(e, "Name")) or calendar?(tx(e, "Name"))) do
       line = num(e, "Line")
       column = num(e, "Column")
       Agent.update(c.notes, fn held -> Enum.filter(held, fn n -> not fetch_note?(n, line, column) end) end)
@@ -5049,17 +5100,22 @@ defmodule AlchemTyping do
   end
   def fetch_note?(n: Note, line: integer, column: integer): boolean do
     case n do
-      Note.tagged(_, l, k, made, fields) -> if fields == -59 and made == "_fetched" do l == line and k == column else false end
+      Note.tagged(_, l, k, made, fields) -> if fields == -59 and (made == "_fetched" or made == "_calendar") do l == line and k == column else false end
       _ -> false
     end
   end
   def fetch_given(c: Ctx, e: AlchemJson.J, t: string, want: string): string do
     {found, parts} = split(t)
     {wanted, held} = split(want)
+    # (A calendar result where the library's, of a text reason, is expected.)
+    if found == "result" and wanted == "result" and length(parts) == 2 and length(held) == 2 do
+      if hd(parts) == hd(held) and Enum.at(parts, 1, "") == "atom" and Enum.at(held, 1, "") == "string" and tx(e, "Kind") == "call" and calendar?(tx(e, "Name")) and plain_fetch(c, e) do want else "" end
+    else
     if length(parts) != 1 or length(held) != 1 or (hd(parts) != hd(held) and hd(held) != "?") do "" else
       if found == "option" and wanted == "Binary.fetched" and present(c, e, "Kernel._fetched") do "Binary.fetched[" <> hd(parts) <> "]" else
         if found == "Binary.fetched" and wanted == "option" and plain_fetch(c, e) do "option[" <> hd(parts) <> "]" else "" end
       end
+    end
     end
   end
   def option_spelled(e: AlchemJson.J, want: string): string do
