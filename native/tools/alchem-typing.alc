@@ -2113,7 +2113,7 @@ defmodule AlchemTyping do
     end
   end
   def noted_map(c: Ctx, e: AlchemJson.J, scope: map[string, string], want: string, f: Flow): result[tuple[string, Flow], tuple[string, string]] do
-    case want == "" and mixed_map_noted(c, e, scope, f) do
+    case not Map.has_key?(scope, "bound@" <> spot(e)) and want == "" and mixed_map_noted(c, e, scope, f) do
       _ -> plain_map_literal(c, e, scope, want, f)
     end
   end
@@ -6122,7 +6122,7 @@ defmodule AlchemTyping do
     e = g(s, "Expr")
     pattern = g(s, "Pattern")
     # (A list bound to a name is typed at its binding, listed_noted.)
-    scope = if tx(s, "Kind") == "bind" and tx(e, "Kind") == "list" do Map.put(scope0, "bound@" <> spot(e), "") else scope0 end
+    scope = if tx(s, "Kind") == "bind" and (tx(e, "Kind") == "list" or tx(e, "Kind") == "map") do Map.put(scope0, "bound@" <> spot(e), "") else scope0 end
     if tx(s, "Kind") != "bind" or tx(s, "Declared") != "" or tx(e, "Kind") != "list" or its(e, "Args") != [] or not null?(e, "Right") or tx(pattern, "Kind") != "name" do scope else
       if agnostic?(AlchemJson.J.list(rest), tx(pattern, "Name")) do Map.put(scope, "empty@" <> spot(e), spot(pattern)) else scope end
     end
@@ -7115,9 +7115,23 @@ defmodule AlchemTyping do
         Note.served(_, _, _, _, _) -> true
         _ -> false
       end
-    end) ++ probe_noted(program, known) ++ shapes_noted(program, known)}
+    end) ++ probe_noted(program, known) ++ shapes_noted(program, known) ++ empty_noted(again)}
   end
 
+  # [] or %{} that nothing types, where the walks end for it, as
+  # List.first([]) and IO.inspect(%{}) have it: any type of its values
+  # would do, so it is a list of integers, or a map of atoms to them, given
+  # so where it is written (-54 value).
+  def empty_noted(said: tuple[string, string]): list[Note] do
+    {kind, message} = said
+    case Regex.run(~r/^(.*):(\d+):(\d+): empty (list|map) requires an expected (list|map) type$/, message) do
+      some([_, source, line, column, what, _]) ->
+        if kind != "found" do [] else
+          [Note.tagged(source, String.to_integer(line), String.to_integer(column), "value\u{1F}" <> what <> "\u{1F}" <> (if what == "list" do "=list[integer]" else "=map[atom, integer]" end), -54)]
+        end
+      _ -> []
+    end
+  end
   # What the walks learned of a probe (AlchemGenServer.probe), as notes
   # (-53) the checker's caller writes the types from: MODULE\u{1E}probed;
   # MODULE\u{1E}FUNCTION\u{1E}TYPES, the types each function of the module

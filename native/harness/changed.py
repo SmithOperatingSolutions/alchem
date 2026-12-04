@@ -30,7 +30,7 @@ from pathlib import Path
 from elixir_forms import elixir, started, unlaid, differ, elixir_tested
 import re
 OPTION = re.compile(r'(?<![\w.])(some|ok|error)\(|(?<![\w.])none(?=[,\]})])|^none$')
-REBOUND = re.compile(r'immutable binding "[^"]*" already defined|is reserved for a builtin and cannot name a (binding|parameter)|shadows an existing binding|needs a (return )?type in one clause|returns void, which is not a valid type')
+REBOUND = re.compile(r'immutable binding "[^"]*" already defined|is reserved for a builtin and cannot name a (binding|parameter)|shadows an existing binding|needs a (return )?type in one clause|returns void, which is not a valid type|empty (list|map) requires an expected (list|map) type')
 import sys
 import tempfile
 
