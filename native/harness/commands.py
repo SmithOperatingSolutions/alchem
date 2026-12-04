@@ -201,7 +201,7 @@ REFUSING={'lib.alc':LIBRARY,
     'syntax.alc':entry('    x = [1, 2\n'),
     'gone.alc':entry('    IO.puts("x")\n', ('nothere.alc',)),
     # What the checker finds before any body: AlchemAnalyze.
-    'void.alc':'defmodule Main do\n  def helper() do\n    IO.puts("x")\n  end\n  def main() do\n    helper()\n  end\nend\n',
+    'void.alc':'defmodule Main do\n  def helper(): Nope do\n    1\n  end\n  def main() do\n    helper()\n  end\nend\n',
     'name.alc':'defmodule Main do\n  def Bad(): integer do 1 end\n  def main() do\n    IO.puts("x")\n  end\nend\n',
     'mainargs.alc':'defmodule Main do\n  def main(x: integer) do\n    IO.puts("x")\n  end\nend\n',
     'testsmain.alc':'defmodule MainTest do\n  test "a" do\n    assert(true)\n  end\n  def main() do\n    IO.puts("x")\n  end\nend\n'}
