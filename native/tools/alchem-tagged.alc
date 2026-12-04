@@ -36,11 +36,16 @@ defmodule AlchemTagged do
         stop = param_end(text, at, 0)
         if at < 0 or stop < 0 do [] else [%Edit{start: stop, stop: stop, text: ": " <> compiled_type(typ, module, tables)}] end
       ["result", typ] ->
-        open = name_end(text, at)
+        # (A protocol's function is placed at its def.)
+        open = name_end(text, if AlchemLexer.starts?(text, at, "def ") do at + 4 else at end)
         if at < 0 or AlchemLexer.byte(text, open) != 40 do [] else
           close = bracket_end(text, open + 1, 1)
           [%Edit{start: close, stop: close, text: ": " <> compiled_type(typ, module, tables)}]
         end
+      # A name bound to an fn its later call types (AlchemTyping.called_function).
+      ["bound", typ] ->
+        stop = name_end(text, at)
+        if at < 0 or stop <= at do [] else [%Edit{start: stop, stop: stop, text: ": " <> compiled_type(typ, module, tables)}] end
       ["void", _] ->
         open = name_end(text, at)
         if at < 0 or AlchemLexer.byte(text, open) != 40 do [] else
@@ -98,6 +103,27 @@ defmodule AlchemTagged do
   # taken, after the parameters of the function at at (result) or after
   # the name bound at at (list, a list of it).
   def shape_typed(text: string, line: integer, column: integer, kind: string, name: string, union: string, last: integer): string do
+    if kind == "value" do value_typed(text, line, column, name, union, last) else shape_bound(text, line, column, kind, name, union, last) end
+  end
+  # A map written where no type is expected (value): given to a function
+  # of the module that takes its type, __typed_LINE_COLUMN(%{...}), made
+  # before the module's last line with the union where one is made.
+  def value_typed(text: string, line: integer, column: integer, name: string, union: string, last: integer): string do
+    starts = line_starts(text)
+    at = offset(text, starts, line, column)
+    ending = if last < 1 do -1 else offset(text, starts, last, 1) end
+    closed = if at < 0 do -1 else closing(text, at + 2, 1) end
+    if at < 0 or ending < 0 or closed < 0 or not AlchemLexer.starts?(text, at, "%{") do text else
+      {typ, declared} = if String.starts_with?(union, "=") do {String.slice(union, 1, String.length(union) - 1), ""} else
+        [key, shapes] = String.split(union, "\u{1E}")
+        {"map[" <> key <> ", " <> name <> "]", "  @type " <> name <> " :: " <> shapes <> "\n"}
+      end
+      helper = "__typed_" <> Integer.to_string(line) <> "_" <> Integer.to_string(column)
+      made = declared <> "  defp " <> helper <> "(value: " <> typ <> "): " <> typ <> " do value end\n"
+      applied(text, [%Edit{start: ending, stop: ending, text: made}, %Edit{start: closed, stop: closed, text: ")"}, %Edit{start: at, stop: at, text: helper <> "("}])
+    end
+  end
+  def shape_bound(text: string, line: integer, column: integer, kind: string, name: string, union: string, last: integer): string do
     starts = line_starts(text)
     at = offset(text, starts, line, column)
     taken = if at < 0 do [] else
@@ -226,7 +252,7 @@ defmodule AlchemTagged do
   # tag. A program with neither is given as it is.
   def rewritten(given: list[tuple[string, string]], made_all: list[tuple[string, integer, integer, string, integer]]): list[tuple[string, string]] do
     files = Enum.map(given, fn {path, text} -> {path, if String.contains?(text, "def") do bracketed(text) else text end} end)
-    made = errors_kept(Enum.map(files, fn {_, text} -> text end), made_all)
+    made = protocols_placed(files, errors_kept(Enum.map(files, fn {_, text} -> text end), made_all))
     declaring = Enum.any?(files, fn {_, text} -> String.contains?(text, "@type") or String.contains?(text, "@opaque") or served?(text) or String.contains?(text, "defstruct") or String.contains?(text, "defexception") or errors_named(text) != [] or erlang_text?(text) or String.contains?(text, ", do:") end)
     spelled = Enum.filter(files, fn {_, text} -> elixir_spelled?(text) end) != []
     bare = Enum.any?(made, fn {_, _, _, _, fields} -> fields == -26 end)
@@ -236,7 +262,7 @@ defmodule AlchemTagged do
       # and what receives them (receive_edits).
       messaging = Enum.any?(made, fn {_, _, _, _, fields} -> fields == -14 end)
       parsed = Enum.map(files, fn {path, text} ->
-        if declaring or elixir_spelled?(text) or messaging or bare or String.contains?(text, "<<") or Enum.any?(made, fn {_, _, _, _, fields} -> fields == -17 or fields == -18 or fields == -19 or fields == -29 or fields == -30 or fields == -31 or fields == -35 or fields == -36 or fields == -37 or fields == -38 or fields == -33 or fields == -34 or fields == -39 or fields == -40 or fields == -41 or fields == -42 or fields == -43 or fields == -44 or fields == -46 or fields == -47 or fields == -48 or fields == -51 end) or String.contains?(text, "match?(") do
+        if declaring or elixir_spelled?(text) or messaging or bare or String.contains?(text, "<<") or Enum.any?(made, fn {_, _, _, _, fields} -> fields == -17 or fields == -18 or fields == -19 or fields == -29 or fields == -30 or fields == -31 or fields == -35 or fields == -36 or fields == -37 or fields == -38 or fields == -33 or fields == -34 or fields == -39 or fields == -40 or fields == -41 or fields == -42 or fields == -43 or fields == -44 or fields == -46 or fields == -47 or fields == -48 or fields == -51 or fields == -56 end) or String.contains?(text, "match?(") do
           case AlchemParse.parse_expressions(text) do
             ok({tree, spans, exprs}) -> {path, text, some(tree), spans, exprs}
             error(_) -> {path, text, none, [], []}
@@ -276,6 +302,33 @@ defmodule AlchemTagged do
     end
   end
 
+  # A protocol's function given its implementations' result type
+  # (AlchemTyping.protocol_noted): in the file that declares the protocol.
+  def protocols_placed(files: list[tuple[string, string]], made: list[tuple[string, integer, integer, string, integer]]): list[tuple[string, integer, integer, string, integer]] do
+    Enum.flat_map(made, fn {source, line, column, text, fields} ->
+      case String.split(text, "\u{1F}") do
+        ["protocol", name, function, typ] ->
+          case Enum.find(files, fn {_, body} -> declares_protocol?(body, name) end) do
+            some({path, body}) ->
+              # Its def function( within the protocol's block.
+              lines = String.split(body, "\n")
+              opened = Enum.find_index(lines, fn l -> String.contains?(l, "defprotocol " <> name <> " do") end)
+              start = case opened do
+                some(i) -> i
+                none -> 0
+              end
+              found = Enum.find(Enum.drop(Enum.with_index(lines), start), fn {l, _} -> String.starts_with?(String.trim(l), "def " <> function <> "(") end)
+              case found do
+                some({l, i}) -> [{path, i + 1, byte_size(l) - byte_size(String.trim_leading(l)) + 5, "result\u{1F}" <> typ, fields}]
+                none -> []
+              end
+            none -> []
+          end
+        _ -> [{source, line, column, text, fields}]
+      end
+    end)
+  end
+  def declares_protocol?(text: string, name: string): boolean do String.contains?(text, "defprotocol " <> name <> " do") end
   # Elixir's exceptions (AlchemParse.elixir_errors) a text names.
   def errors_named(text: string): list[string] do
     Enum.flat_map(AlchemParse.elixir_errors(), fn {name, _} -> if String.contains?(text, name) and Regex.match?(Regex.compile!("\\b" <> name <> "\\b"), text) do [name] else [] end end)
@@ -882,7 +935,7 @@ defmodule AlchemTagged do
     # its end, as the gathering function places those of <<...>>.
     ending = trimmed_end(text, 0, byte_size(text)) - 3
     laid = laid_edits(text, starts, some(tree), Enum.filter(here, fn {_, _, _, _, fields} -> fields == -34 end), ending)
-    keyword_if_edits(text, starts, tree, exprs) ++ floated ++ laid ++ capture_edits(text, starts, tree, exprs) ++ thunk_edits(text, starts, Enum.filter(here, fn {_, _, _, _, fields} -> fields == -40 or fields == -41 end), module, tables) ++ option_edits(text, starts, Enum.filter(here, fn {_, _, _, _, fields} -> fields == -43 end)) ++ record_edits(text, starts, Enum.filter(here, fn {_, _, _, _, fields} -> fields == -44 end)) ++ record_call_edits(text, starts, tree, exprs, Enum.filter(here, fn {_, _, _, _, fields} -> fields == -46 end)) ++ char_edits(text, starts) ++ listener_edits(text, starts, exprs, Enum.filter(here, fn {_, _, _, _, fields} -> fields == -47 end), module, tables) ++ with_else_edits(text, starts, tree, exprs, Enum.filter(here, fn {_, _, _, _, fields} -> fields == -48 end), module, tables) ++ or_else_edits(text, starts, exprs, Enum.filter(here, fn {_, _, _, _, fields} -> fields == -51 end))
+    keyword_if_edits(text, starts, tree, exprs) ++ floated ++ laid ++ capture_edits(text, starts, tree, exprs) ++ thunk_edits(text, starts, Enum.filter(here, fn {_, _, _, _, fields} -> fields == -40 or fields == -41 end), module, tables) ++ option_edits(text, starts, Enum.filter(here, fn {_, _, _, _, fields} -> fields == -43 end)) ++ record_edits(text, starts, Enum.filter(here, fn {_, _, _, _, fields} -> fields == -44 end)) ++ record_call_edits(text, starts, tree, exprs, Enum.filter(here, fn {_, _, _, _, fields} -> fields == -46 end)) ++ char_edits(text, starts) ++ listener_edits(text, starts, exprs, Enum.filter(here, fn {_, _, _, _, fields} -> fields == -47 end), module, tables) ++ with_else_edits(text, starts, tree, exprs, Enum.filter(here, fn {_, _, _, _, fields} -> fields == -48 end), module, tables) ++ or_else_edits(text, starts, exprs, Enum.filter(here, fn {_, _, _, _, fields} -> fields == -51 end)) ++ settled_edits(text, starts, exprs, Enum.filter(here, fn {_, _, _, _, fields} -> fields == -56 end))
   end
   # x || default where x may be nil (-51, AlchemTyping.or_else):
   # Kernel._or_else(x, fn -> default end), on its line.
@@ -893,6 +946,20 @@ defmodule AlchemTagged do
           op = top_operator(text, from, to, 0)
           if op < 0 do [] else [%Edit{start: from, stop: from, text: "Kernel._or_else("}, %Edit{start: op, stop: op + 2, text: ", fn ->"}, %Edit{start: to, stop: to, text: " end)"}] end
         none -> []
+      end
+    end)
+  end
+  # A comparison of values of different types (-56,
+  # AlchemTyping.differing?): the value it gives, false or true.
+  def settled_edits(text: string, starts: map[integer, integer], exprs: list[tuple[integer, integer, string, integer, integer, integer, integer]], noted: list[tuple[string, integer, integer, string, integer]]): list[Edit] do
+    Enum.flat_map(Enum.uniq(noted), fn {_, line, column, made, _} ->
+      case String.split(made, "\u{1F}") do
+        [kind, value] ->
+          case extent_of(text, starts, exprs, kind, Integer.to_string(line), Integer.to_string(column)) do
+            some({from, to}) -> [%Edit{start: from, stop: trimmed_end(text, from, to), text: value}]
+            none -> []
+          end
+        _ -> []
       end
     end)
   end
