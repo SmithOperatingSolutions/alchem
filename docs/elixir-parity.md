@@ -120,7 +120,7 @@ Status: **done** (implemented and covered by a fixture), **partial**, **todo**, 
 
 ## Elixir is the reference
 
-Where Alchem and Elixir share an expression, Alchem gives what Elixir gives. The `elixir_parity` gate (`native/harness/elixir_parity.py`) holds every example of the [library reference](library-reference.md) that Elixir runs to what Elixir prints for it, recorded by `native/scripts/generate-elixir-cases.py`; an example that differs by design names its reason in this document, among the conventions and the deliberate differences below.
+Where Alchem and Elixir share an expression, Alchem gives what Elixir gives. The `elixir_parity` gate (`native/harness/elixir_parity.py`) holds every example of the [library reference](library-reference.md) that Elixir runs to what Elixir prints for it, recorded by `native/scripts/generate-elixir-cases.py`; an example that differs by design names its reason in this document, among the conventions and the deliberate differences below. The `elixir_coverage` gate (`native/harness/elixir_coverage.py`) counts what is held to Elixir, the programs of `native/tests/elixir` and those that run as Elixir writes them, the examples that agree and those that depart, and the rows here marked done and partial, and keeps each at a floor that may only move toward Elixir: a change that lets one go fails, and one that gains moves the floor with it.
 
 Where the pinned Go compiler and Elixir disagreed, Alchem now follows Elixir (#220):
 
