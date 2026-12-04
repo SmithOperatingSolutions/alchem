@@ -271,7 +271,13 @@ defmodule AlchemModules do
   end
 
   # The text path reads as, read: a file of one module as it is.
-  def read(path: string, read_file: fn[string, result[string, string]]): result[string, string] do
+  def read(path: string, given: fn[string, result[string, string]]): result[string, string] do
+    read_file = fn(p: string): result[string, string] do
+      case given.(p) do
+        ok(text) -> ok(expanded(text))
+        error(why) -> error(why)
+      end
+    end
     case read_file.(path) do
       ok(text) ->
         if String.ends_with?(path, ".exs") and script?(text) do ok(scripted(text)) else
@@ -297,6 +303,63 @@ defmodule AlchemModules do
           end
         end
     end
+  end
+
+  # Elixir's modules defined in a for outside any module,
+  #
+  #     for name <- [First, Second] do
+  #       defmodule name do
+  #         ...
+  #       end
+  #     end
+  #
+  # are the module written once for each name: the first where the for
+  # is, its lines where they were, and the others after the file's last
+  # line. A for that is not written so is left as it is.
+  def expanded(text: string): string do
+    if not String.contains?(text, "\nfor ") and not String.starts_with?(text, "for ") do text else
+      lines = String.split(text, "\n")
+      case Enum.find(Enum.with_index(lines), fn {line, i} -> module_for(lines, line, i) != none end) do
+        none -> text
+        some({line, i}) ->
+          case module_for(lines, line, i) do
+            none -> text
+            some({names, opened, closed, ended}) ->
+              body = Enum.slice(lines, opened + 1, closed - opened - 1)
+              first = Enum.map(Enum.with_index(lines), fn {l, k} ->
+                if k == i or k == ended do "" else
+                  if k == opened do "defmodule " <> hd(names) <> " do" else (if k == closed do "end" else l end) end
+                end
+              end)
+              others = Enum.flat_map(tl(names), fn n -> ["defmodule " <> n <> " do"] ++ body ++ ["end"] end)
+              expanded(Enum.join(first ++ others, "\n") <> "\n")
+          end
+      end
+    end
+  end
+  # The names of a for of modules that starts on a line, and the lines
+  # (from 0) of its defmodule, of the end that closes the module and of the
+  # end that closes the for.
+  def module_for(lines: list[string], line: string, i: integer): option[tuple[list[string], integer, integer, integer]] do
+    case Regex.run(~r/^for ([a-z_][A-Za-z0-9_]*) <- \[([A-Z][A-Za-z0-9_., ]*)\] do$/, String.trim_trailing(line)) do
+      some([_, name, listed]) ->
+        after = Enum.drop(Enum.with_index(lines), i + 1)
+        opened = Enum.find(after, fn {l, _} -> String.trim(l) != "" end)
+        ended = Enum.find(after, fn {l, _} -> String.trim_trailing(l) == "end" end)
+        case {opened, ended} do
+          {some({first, o}), some({_, e})} ->
+            closed = last_code(lines, e - 1)
+            if String.trim(first) != "defmodule " <> name <> " do" or closed <= o or String.trim(Enum.at(lines, closed, "")) != "end" do none else
+              some({Enum.map(String.split(listed, ","), fn n -> String.trim(n) end), o, closed, e})
+            end
+          _ -> none
+        end
+      _ -> none
+    end
+  end
+  # The last line at or before one that is not blank.
+  def last_code(lines: list[string], at: integer): integer do
+    if at < 0 or String.trim(Enum.at(lines, at, "")) != "" do at else last_code(lines, at - 1) end
   end
 
   # A script of no module, as Elixir runs one (file.exs): statements

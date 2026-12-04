@@ -1217,10 +1217,35 @@ defmodule AlchemTyping do
   def note_bits(c: Ctx, j: AlchemJson.J, typ: string, scope: map[string, string], bound: map[string, string], kind: integer): boolean do
     if not has_bits?(j) do false else
       Enum.each(bits_within(j), fn b -> note(c, Note.tagged(current_source(c), num(b, "Line"), num(b, "Column"), "", -21)) end)
-      names = Enum.filter(Enum.sort(Map.keys(bound)), fn k -> Map.get(scope, k, "") != Map.get(bound, k, "") and not String.starts_with?(k, "_") end)
-      written = Enum.join([typ | Enum.map(names, fn k -> k <> "\u{1F}" <> Map.get(bound, k, "") end)], "\u{1E}")
+      names = Enum.filter(Enum.sort(Map.keys(bound)), fn k -> Map.get(scope, k, "") != Map.get(bound, k, "") and not String.starts_with?(k, "_") and not String.contains?(k, "#") end)
+      # (A name bound again, or one of a builtin's, as the compiler is given it: rebound.)
+      written = Enum.join([typ | Enum.map(names, fn k -> Map.get(bound, k <> "#name", k) <> "\u{1F}" <> Map.get(bound, k, "") end)], "\u{1E}")
       note(c, Note.tagged(current_source(c), num(j, "Line"), num(j, "Column"), written, kind))
     end
+  end
+  # A with's clause that takes a string apart, in a with that has an else
+  # (-61, as an arm's -17): the case the clause is made into holds its
+  # pattern and then the name the value takes when it does not match,
+  # whose body is the case of the else arms. With it (-62), where each
+  # else arm starts and which of them a value of the clause's type
+  # reaches, as LINE:COLUMN, the first list all of them.
+  def with_bits_noted(c: Ctx, s: AlchemJson.J, pj: AlchemJson.J, typ: string, scope: map[string, string], branch: map[string, string]): boolean do
+    arms = its(s, "Arms")
+    missed = Enum.at(arms, 1, nojson())
+    otherwise = Enum.at(its(missed, "Body"), 0, nojson())
+    first = g(hd(arms), "Pattern")
+    here = num(first, "Line") == num(pj, "Line") and num(first, "Column") == num(pj, "Column")
+    if not has_bits?(pj) or not here or not String.starts_with?(tx(g(missed, "Pattern"), "Name"), "with$") or tx(otherwise, "Name") != "with-else" do false else
+      reached = case reachable(c, otherwise, typ, scope) do
+        ok(kept) -> kept
+        error(_) -> none_json()
+      end
+      note_bits(c, pj, typ, scope, branch, -61)
+      note(c, Note.tagged(current_source(c), num(pj, "Line"), num(pj, "Column"), arm_places(its(otherwise, "Arms")) <> "|" <> arm_places(reached), -62))
+    end
+  end
+  def arm_places(arms: list[AlchemJson.J]): string do
+    Enum.join(Enum.map(arms, fn arm -> Integer.to_string(num(g(arm, "Pattern"), "Line")) <> ":" <> Integer.to_string(num(g(arm, "Pattern"), "Column")) end), ",")
   end
   # <<segment::type, ...>> and "prefix" <> rest: a string taken apart, each
   # segment's name bound to an integer, a float or a string as its type
@@ -1819,6 +1844,7 @@ defmodule AlchemTyping do
       "binary" -> binary(c, e, scope, f)
       "index" -> index(c, e, scope, f)
       "field" ->
+        if tx(e, "Name") == "message" and rescued_name?(g(e, "Left"), scope) and note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), "Kernel._exception(" <> tx(g(e, "Left"), "Name") <> ")", -4)) do typed("string", f) else
         case ex(c, g(e, "Left"), scope, "", false, f) do
           error(s) -> error(s)
           ok({target, next}) ->
@@ -1844,6 +1870,7 @@ defmodule AlchemTyping do
               none -> fail(e, "field access requires a struct, found " <> target)
             end
             end
+        end
         end
       "range" ->
         bounds = [g(e, "Left"), g(e, "Right")] ++ its(e, "Args")
@@ -3047,7 +3074,8 @@ defmodule AlchemTyping do
                 ok({matched, pj}) ->
                   case classed_pattern(c, arm, pj, matched, scope) do
                     error(stop) -> error(stop)
-                    ok({_, branch}) ->
+                    ok({_, branch0}) ->
+                      branch = rescued_scope(arm, pj, matched, branch0)
                       guard = g(arm, "Guard")
                       guarded: result[tuple[string, Flow], tuple[string, string]] = if AlchemJson.null?(guard) do ok({"boolean", f}) else ex(c, guard, branch, "boolean", false, f) end
                       case guarded do
@@ -3600,6 +3628,23 @@ defmodule AlchemTyping do
     if head != d.name or length(args) != length(d.params) do none else some(Map.new(Enum.zip(d.params, args))) end
   end
 
+  # A rescue arm's name is bound to the failure's message, where Elixir's
+  # is the exception. It is marked in the arm's scope (name#rescued), and
+  # used as Elixir uses an exception it is one: e.message is its message
+  # as Exception.message gives it (-4, Kernel._exception(e)), and inspect
+  # and IO.inspect of it write %RuntimeError{message: "..."}, or Elixir's
+  # exception of a failure of the runtime (-4, Kernel._rescued_inspect and
+  # Kernel._rescued_show).
+  def rescued_scope(arm: AlchemJson.J, pj: AlchemJson.J, matched: string, branch: map[string, string]): map[string, string] do
+    if tx(arm, "Kind") in ["else", "catch"] or matched != "string" or tx(pj, "Kind") != "name" do branch else Map.put(branch, tx(pj, "Name") <> "#rescued", "1") end
+  end
+  def rescued_name?(e: AlchemJson.J, scope: map[string, string]): boolean do
+    tx(e, "Kind") == "name" and Map.get(scope, tx(e, "Name") <> "#rescued", "") == "1" and Map.get(scope, tx(e, "Name"), "") == "string"
+  end
+  def rescued_inspect(c: Ctx, e: AlchemJson.J, f: Flow): result[tuple[string, Flow], tuple[string, string]] do
+    note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), if tx(e, "Name") == "inspect" do "Kernel._rescued_inspect" else "Kernel._rescued_show" end, -4))
+    typed("string", f)
+  end
   # Exception.message(e): the message of a failure rescued as e (a string)
   # or of an exception; the compiler is given e or e.message (-27).
   def exception_message(c: Ctx, e: AlchemJson.J, scope: map[string, string], f: Flow): result[tuple[string, Flow], tuple[string, string]] do
@@ -3821,7 +3866,8 @@ defmodule AlchemTyping do
   end
 
   def call(c: Ctx, e: AlchemJson.J, scope: map[string, string], want: string, st: boolean, f: Flow): result[tuple[string, Flow], tuple[string, string]] do
-    inspected(c, e, tx(e, "Name"))
+    # (IO.inspect of a rescue arm's name is written as the exception, rescued_inspect.)
+    if not (length(its(e, "Args")) == 1 and rescued_name?(hd(its(e, "Args")), scope)) do inspected(c, e, tx(e, "Name")) end
     case served(c, e, scope, f) do
       error(stop) -> error(stop)
       ok(some(rewritten)) -> call(c, rewritten, scope, want, st, f)
@@ -4042,6 +4088,7 @@ defmodule AlchemTyping do
     n = tx(e, "Name")
     if n == "String.replace" and length(its(e, "Args")) == 4 do replaced_call(c, e, scope, f) else
     union = if n == "Integer.parse" do "Binary.integer_parsed" else (if n == "Float.parse" do "Binary.float_parsed" else "" end) end
+    if (n == "inspect" or n == "IO.inspect") and length(its(e, "Args")) == 1 and rescued_name?(hd(its(e, "Args")), scope) and not Map.has_key?(c.functions, n) do rescued_inspect(c, e, f) else
     {made, given, params} = calendar_made(e)
     if made != "" and (want == "" or want == given) and not Map.has_key?(c.functions, n) and not result_spelling?(c) do calendar_call(c, e, scope, made, given, params, f) else
     elixir = (union != "" or n == "URI.decode" or n == "URI.decode_www_form") and not Map.has_key?(c.functions, n) and want == "" and not result_spelling?(c)
@@ -4053,6 +4100,7 @@ defmodule AlchemTyping do
         error(s) -> error(s)
         ok({chosen, next}) -> plain_call(c, chosen, scope, want, st, next)
       end
+    end
     end
     end
     end
@@ -6983,6 +7031,7 @@ defmodule AlchemTyping do
                       # A fn's clauses are arms (AlchemTagged.arm_bits).
                       made = (tx(s, "Name") != "" and tx(s, "Name") != "receive" and not clauses and not String.starts_with?(tx(s, "Name"), "fn$")) or Enum.any?(its(s, "Arms"), fn a -> String.starts_with?(tx(g(a, "Pattern"), "Name"), "with$") end)
                       if not made do note_bits(c, pj, typ, scope, branch, if clauses do -18 else -17 end) end
+                      with_bits_noted(c, s, pj, typ, scope, branch)
                       guard = g(arm, "Guard")
                       guarded = case (if AlchemJson.null?(guard) do ok({"boolean", flow}) else ex(c, guard, branch, "boolean", false, flow) end) do
                         error(stop) -> error(mark(stop, flow))

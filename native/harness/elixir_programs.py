@@ -26,7 +26,6 @@ PROGRAMS = ROOT / 'tests/elixir'
 # The programs whose .exs, as Elixir writes it, alchem does not run yet, and
 # what each needs.
 WRITTEN = {
-    'supervisor_restarts': 'modules defined in a for',
 }
 
 
