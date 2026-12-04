@@ -476,6 +476,9 @@ defmodule AlchemTyping do
     hint: string
     hint_for: string
     thrown: map[string, string]
+    # Whether the walk learns a function's result, whose tails of other
+    # shapes are passed over for a union (shapes_seen); not an fn's.
+    shaping: boolean = false
   end
 
   def at(e: AlchemJson.J, message: string): tuple[string, string] do
@@ -3181,7 +3184,7 @@ defmodule AlchemTyping do
         error(s) -> error(s)
         ok({local, binds}) ->
           body = lambda_tail(c, binds ++ body0, result == "tuple[]")
-          inner = %Flow{f | yielding: false, yield: "", inferring: true, infer: result}
+          inner = %Flow{f | yielding: false, yield: "", inferring: true, infer: result, shaping: false}
           # Where every way out of the function raises it never returns a
           # value, and its result type does not matter.
           walked = case block(c, body, local, "?", inner) do
@@ -5991,7 +5994,7 @@ defmodule AlchemTyping do
   # walk checks it).
   def shapes_seen(c: Ctx, s: AlchemJson.J, e: AlchemJson.J, result: string, scope: map[string, string], f: Flow): boolean do
     kind = tx(s, "Kind")
-    if kind == "return" and result == "?" do tail_seen(c, e, scope, f) else
+    if kind == "return" and result == "?" and f.shaping do tail_seen(c, e, scope, f) else
       if kind == "bind" and tx(s, "Declared") == "" and tx(e, "Kind") == "list" do listed_seen(c, s, e, scope, f) else false end
     end
   end
@@ -6004,7 +6007,7 @@ defmodule AlchemTyping do
     noted and false
   end
   def conflicting?(c: Ctx, e: AlchemJson.J, scope: map[string, string], f: Flow): boolean do
-    if f.infer == "" or String.starts_with?(f.infer, "result[") or not literal_shape?(e) do false else shape_type(c, e, scope, f) != f.infer end
+    if not f.shaping or f.infer == "" or String.starts_with?(f.infer, "result[") or not literal_shape?(e) do false else shape_type(c, e, scope, f) != f.infer end
   end
   # An atom or a tuple of a tag, written so.
   def literal_shape?(e: AlchemJson.J): boolean do
@@ -6024,7 +6027,8 @@ defmodule AlchemTyping do
     shapes = Enum.uniq(Enum.map(its(e, "Args"), fn arg -> shape_of(c, arg, scope, f) end))
     pattern = g(s, "Pattern")
     results = Enum.filter(shapes, fn shape -> result_shape?(shape) end)
-    if "" in shapes or length(shapes) < 2 or tx(pattern, "Kind") != "name" do false else
+    # Only a list the walk cannot type as it is.
+    if "" in shapes or length(shapes) < 2 or tx(pattern, "Kind") != "name" or quietly(c, e, scope, "", f) != none do false else
       # A union the module declares that holds each value: a list of it.
       case declared_holding(c, its(e, "Args"), scope, f) do
         some(held) -> note(c, Note.tagged(current_source(c), num(pattern, "Line"), num(pattern, "Column"), "list\u{1F}" <> tx(pattern, "Name") <> "\u{1F}=" <> held, -54))
@@ -6509,7 +6513,7 @@ defmodule AlchemTyping do
         tagged = tail_tags(body) == "tagged"
         # Strictly, even in a walk that learns names: a result is learned
         # only where the whole body types.
-        case block(%Ctx{c | gathering: false}, body, scope, "?", %Flow{clause_flow() | inferring: true, infer: if tagged do "result[?,?]" else "" end}) do
+        case block(%Ctx{c | gathering: false}, body, scope, "?", %Flow{clause_flow() | inferring: true, infer: if tagged do "result[?,?]" else "" end, shaping: true}) do
           error(stop) -> error(located(tx(fun, "Source"), stop))
           ok({_, after}) ->
             made = if tagged do filled_result(after.infer) else after.infer end
