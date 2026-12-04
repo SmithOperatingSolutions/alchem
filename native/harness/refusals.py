@@ -120,6 +120,10 @@ def verify(compiler):
             # == or != of values of different types, which Elixir takes:
             # false, or true.
             departed += 1
+        elif held[key] and held[key].endswith(': expected binding or function call') and (seen[key] == '' or re.match(r'm\.alc:\d+:\d+: ', seen[key])):
+            # A block that ends in a value nothing takes, as Elixir's may:
+            # taken, or refused for what follows.
+            departed += 1
         elif held[key] and started(text):
             departed += 1
             assert re.match(r'm\.alc:\d+:\d+: ', seen[key]), (text, seen[key])

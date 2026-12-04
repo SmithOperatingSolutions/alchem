@@ -1949,6 +1949,36 @@ defmodule AlchemTyping do
     end
   end
   def listed(c: Ctx, e: AlchemJson.J, scope: map[string, string], given: string, f: Flow): result[tuple[string, Flow], tuple[string, string]] do
+    case given == "" and not Map.has_key?(scope, "bound@" <> spot(e)) and mixed_list_noted(c, e, scope, f) do
+      _ -> list_items(c, e, scope, given, f)
+    end
+  end
+  # [5, :infinity] where no list type is expected and not bound to a name,
+  # of values of several types: as a map of such values is (-54 value).
+  def mixed_list_noted(c: Ctx, e: AlchemJson.J, scope: map[string, string], f: Flow): boolean do
+    given = its(e, "Args")
+    shapes = Enum.uniq(Enum.map(given, fn v -> shape_of(c, v, scope, f) end))
+    if length(given) < 2 or not null?(e, "Right") or "" in shapes or length(shapes) < 2 or list_typed?(c, e, scope, f) do false else
+      case declared_holding(c, given, scope, f) do
+        some(held) -> note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), "value\u{1F}list\u{1F}=list[" <> held <> "]", -54))
+        none ->
+          if Enum.filter(shapes, fn shape -> tag_shape?(shape) end) == [] do false else
+            note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), "value\u{1F}list\u{1F}\u{1E}" <> Enum.join(shapes, " | "), -54))
+          end
+      end
+    end
+  end
+  def list_typed?(c: Ctx, e: AlchemJson.J, scope: map[string, string], f: Flow): boolean do
+    nothing: list[Note] = []
+    scratch = held(Agent.start(fn -> nothing end))
+    typed = list_items(%Ctx{c | notes: scratch}, e, scope, "", f)
+    Agent.stop(scratch)
+    case typed do
+      ok(_) -> true
+      error(_) -> false
+    end
+  end
+  def list_items(c: Ctx, e: AlchemJson.J, scope: map[string, string], given: string, f: Flow): result[tuple[string, Flow], tuple[string, string]] do
     args = its(e, "Args")
     if args == [] and given == "" do fail(e, "empty list requires an expected list type") else
       start: result[tuple[string, Flow], tuple[string, string]] = ok({given, f})
@@ -4366,6 +4396,7 @@ defmodule AlchemTyping do
     n0 = tx(e0, "Name")
     args0 = its(e0, "Args")
     if n0 == "Kernel.__receive" or n0 == "__receive" do received(c, e0, scope, f) else
+    if n0 == "Process.exit" and length(args0) == 2 and Map.has_key?(c.names, "message:EXIT/2") do exit_trapped(c, e0, scope, f) else
     if (n0 == "elem" or n0 == "put_elem") and not Map.has_key?(c.functions, n0) and Map.get(scope, n0, "") == "" do tuple_call(c, e0, scope, want, f) else
       key0 = n0 <> "/" <> Integer.to_string(length(args0))
       regex = case key0 do
@@ -4397,6 +4428,7 @@ defmodule AlchemTyping do
             end
         end
       end
+    end
     end
     end
   end
@@ -5041,6 +5073,19 @@ defmodule AlchemTyping do
         end
         end
       end
+    end
+  end
+  # Process.exit(pid, reason) in a program that traps exits: a process
+  # that traps them is sent {:EXIT, from, reason}, as Elixir's is; the
+  # compiler is given Kernel._exit_trapped with what makes the message
+  # (-4, -38).
+  def exit_trapped(c: Ctx, e: AlchemJson.J, scope: map[string, string], f: Flow): result[tuple[string, Flow], tuple[string, string]] do
+    case each(c, its(e, "Args"), scope, ["pid[tuple[]]", "atom"], f) do
+      error(s) -> error(s)
+      ok({_, next}) ->
+        note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), "Kernel._exit_trapped", -4))
+        note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), "", -38))
+        typed("boolean", next)
     end
   end
   # Server.of_pid(pid): the server a supervisor's child runs, of the server
@@ -6063,9 +6108,11 @@ defmodule AlchemTyping do
   # name = [] whose later uses take a list of any type (IO.inspect,
   # length): a list of integers, under empty@LINE:COLUMN of the list with
   # where the name is bound (list).
-  def empty_hinted(s: AlchemJson.J, rest: list[AlchemJson.J], scope: map[string, string]): map[string, string] do
+  def empty_hinted(s: AlchemJson.J, rest: list[AlchemJson.J], scope0: map[string, string]): map[string, string] do
     e = g(s, "Expr")
     pattern = g(s, "Pattern")
+    # (A list bound to a name is typed at its binding, listed_noted.)
+    scope = if tx(s, "Kind") == "bind" and tx(e, "Kind") == "list" do Map.put(scope0, "bound@" <> spot(e), "") else scope0 end
     if tx(s, "Kind") != "bind" or tx(s, "Declared") != "" or tx(e, "Kind") != "list" or its(e, "Args") != [] or not null?(e, "Right") or tx(pattern, "Kind") != "name" do scope else
       if agnostic?(AlchemJson.J.list(rest), tx(pattern, "Name")) do Map.put(scope, "empty@" <> spot(e), spot(pattern)) else scope end
     end
@@ -6143,7 +6190,9 @@ defmodule AlchemTyping do
                 "assert" -> if typ != "boolean" do error(at(s, "assert requires boolean or comparison")) else ok({false, scope, next}) end
                 "call" ->
                   final = final_kind(c, e, scope)
+                  if last and final == "literal" do left_value(c, e, scope, next) else
                   if not (final in ["call", "invoke", "try", "for", "unmatched"]) and not (last and final == "variant") do error(at(s, "expected binding or function call")) else ok({false, scope, next}) end
+                  end
                 "yield" -> ok({true, scope, %Flow{next | yield: typ}})
                 "return" ->
                   if result == "?" do ok({true, scope, %Flow{next | infer: typ}}) else
@@ -6310,6 +6359,13 @@ defmodule AlchemTyping do
     end)
   end
 
+  # A literal a block ends with where nothing takes its value, :ok in an
+  # arm of a case or a receive that is a statement, as Elixir writes them:
+  # the compiler is given Kernel._left(:ok) (-2).
+  def left_value(c: Ctx, e: AlchemJson.J, scope: map[string, string], f: Flow): result[tuple[boolean, map[string, string], Flow], tuple[string, string]] do
+    present(c, e, "Kernel._left")
+    ok({false, scope, f})
+  end
   def if_statement(c: Ctx, s: AlchemJson.J, typ: string, scope: map[string, string], result: string, f: Flow): result[tuple[boolean, map[string, string], Flow], tuple[string, string]] do
     # if over a value that may be nil: whether it holds one, as Elixir's.
     optioned = held_type(typ) != none and present(c, g(s, "Expr"), "Kernel._truthy")
