@@ -1535,6 +1535,8 @@ ins_charlist:
 ins_items:
  cmp byte ptr [rsi+2],14
  je ins_sum_items
+ cmp byte ptr [rsi+2],6
+ je ins_result_items
  cmp byte ptr [rsi+2],5
  jne 5f
  lea rdx,[rsi+3]
@@ -1587,6 +1589,74 @@ ins_items:
  add rsp,24
  ret
 5:
+ xor r8d,r8d
+ jmp ins_pairs
+# A list of results is written as a keyword list, as Elixir writes
+# [ok: 1, error: "bad"]: each {:ok, value} or {:error, reason} as its tag,
+# a key, and its value. RSI is the result's node, RDI the items, 16 bytes
+# apart, RCX how many.
+ins_result_items:
+ test rcx,rcx
+ jz 9f
+# One that holds no result (a value never given) is written as items.
+ mov r8,rdi
+ mov r9,rcx
+0:
+ mov rax,[r8]
+ cmp qword ptr [rax],-1
+ je 7f
+ add r8,16
+ dec r9
+ jnz 0b
+ push rdi
+ push rcx
+ push rsi
+1:
+ call ins_spend
+ test eax,eax
+ jz 8f
+ mov rdi,[rsp+16]
+ mov rdi,[rdi]
+ push rdi
+ cmp qword ptr [rdi],0
+ je 2f
+ lea rsi,[rip+ins_ok_key]
+ mov ecx,4
+ call ins_text
+ jmp 3f
+2:
+ lea rsi,[rip+ins_error_key]
+ mov ecx,7
+ call ins_text
+3:
+ mov rsi,[rsp+8]
+ lea rdx,[rsi+3]
+ cmp word ptr [rsi],0
+ jne 4f
+ lea rdx,[rsi+7]
+4:
+ mov rsi,rdx
+ pop rdi
+ cmp qword ptr [rdi],0
+ jne 5f
+ push rdi
+ call ins_next
+ pop rdi
+5:
+ mov rdi,[rdi+8]
+ call ins
+ add qword ptr [rsp+16],16
+ dec qword ptr [rsp+8]
+ jz 8f
+ lea rsi,[rip+ins_comma]
+ mov ecx,2
+ call ins_text
+ jmp 1b
+8:
+ add rsp,24
+9:
+ ret
+7:
  xor r8d,r8d
  jmp ins_pairs
 ins_tuple:
@@ -2009,6 +2079,8 @@ ins_nil: .ascii "nil"
 ins_ok: .ascii "{:ok, "
 ins_error: .ascii "{:error, "
 ins_comma: .ascii ", "
+ins_ok_key: .ascii "ok: "
+ins_error_key: .ascii "error: "
 ins_escapes: .ascii "abtnvfr"
 ins_arrow: .ascii " => "
 ins_elixir_dot: .ascii "Elixir."

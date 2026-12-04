@@ -102,6 +102,9 @@ defmodule AlchemParse do
     tags: list[string]
     trying: integer
     source: string
+    # Whether the text defines a match? of its own, which Kernel's then
+    # is not read for (matched).
+    own_match: boolean = false
     starts: map[integer, integer]
     # Each type read, where it starts and ends (line and column of its first
     # token, and of the end of its last), with what it was read as: the
@@ -921,6 +924,8 @@ end
               error(why) -> error(why)
             end
           else
+          # (Not in a text that defines a match? of its own.)
+          if t.kind == "identifier" and t.text == "match?" and ahead(p, 1).kind == "(" and not p.own_match do matched(p, t, e) else
             if t.kind == "(" do
               with ok({v, p1}) <- expr_at(adv(p), 0),
                    ok({_, p2}) <- expect(p1, ")", "") do
@@ -937,9 +942,28 @@ end
               end
             end
           end
+          end
         end
       end
     end
+    end
+  end
+
+  # Elixir's match?(pattern, value): case value do pattern -> true; _ ->
+  # false end, the pattern with a guard when it has one.
+  def matched(p: P, t: AlchemLexer.Token, e: AlchemJson.J): result[tuple[AlchemJson.J, P], string] do
+    with ok({pat, p1}) <- pattern_of(adv_n(p, 2)),
+         ok({guard, p2}) <- (if peek(p1).kind == "identifier" and peek(p1).text == "when" do expr_at(adv(p1), 0) else ok({nul(), p1}) end),
+         ok({_, p3}) <- expect(p2, ",", ""),
+         ok({value, p4}) <- expr_at(p3, 0),
+         ok({_, p5}) <- expect(p4, ")", "") do
+      truth = fn(v: boolean): AlchemJson.J do set(statement(t.line, t.column), [{"Kind", s("call")}, {"Expr", expr_of("literal", t.line, t.column, [{"Value", set(literal("boolean"), [{"Boolean", b(v)}])}])}]) end
+      taken = set(arm(), [{"Pattern", pat}, {"Guard", guard}, {"Body", AlchemJson.J.list([truth.(true)])}])
+      rest = set(arm(), [{"Pattern", set(pattern(t.line, t.column), [{"Kind", s("wildcard")}])}, {"Body", AlchemJson.J.list([truth.(false)])}])
+      chosen = set(statement(t.line, t.column), [{"Kind", s("case")}, {"Expr", value}, {"Arms", AlchemJson.J.list([taken, rest])}])
+      ok({set(e, [{"Kind", s("value")}, {"Name", s("match?")}, {"Body", AlchemJson.J.list([chosen])}]), p5})
+    else
+      error(why) -> error(why)
     end
   end
 
@@ -3579,7 +3603,7 @@ end
       case AlchemLexer.scan(source) do
         error(why) -> error(why)
         ok({tokens, comments}) ->
-          p = %P{rest: tokens, last: %AlchemLexer.Token{kind: "", text: "", line: 0, column: 0}, depth: 0, in_arm: false, probing: false, noted: [], carry: [], arm_column: 0, cond_arms: false, capture: -1, comments: comments, keep: keep, tags: [], trying: 0, source: if keep do source else "" end, starts: if keep do line_starts(source) else %{} end}
+          p = %P{rest: tokens, last: %AlchemLexer.Token{kind: "", text: "", line: 0, column: 0}, depth: 0, in_arm: false, probing: false, noted: [], carry: [], arm_column: 0, cond_arms: false, capture: -1, comments: comments, keep: keep, tags: [], trying: 0, source: if keep do source else "" end, own_match: String.contains?(source, "def match?("), starts: if keep do line_starts(source) else %{} end}
           {leading, p0} = before(p, peek(p))
           with ok({_, p1}) <- expect(p0, "identifier", "defmodule"),
                ok({module, p2}) <- expect(p1, "identifier", "") do

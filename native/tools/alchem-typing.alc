@@ -4087,7 +4087,15 @@ defmodule AlchemTyping do
       end
     else
     case served_module(c, first, scope, tx(e, "Name"), f) do
-      error(stop) -> error(stop)
+      error(stop) ->
+        # A pid, as a supervisor's child is given: the server of the one
+        # module whose function takes what is sent (Server.of_pid).
+        case pid_served(c, first, function, rest, scope, f) do
+          some(module) ->
+            target = AlchemLower.ex("call", num(first, "Line"), num(first, "Column"), [{"Name", AlchemJson.J.text(served_function(c, module, "__of"))}, {"Args", AlchemJson.J.list([first])}])
+            probe_made(c, e, scope, f, module, function, [{target, callee_text(c, module, "__of") <> "({#0})"} | rest])
+          none -> error(stop)
+        end
       ok({module, named}) ->
         {target, text} = if named do
           {AlchemLower.ex("call", num(first, "Line"), num(first, "Column"), [{"Name", AlchemJson.J.text(served_function(c, module, "__named"))}]), callee_text(c, module, "__named") <> "()"}
@@ -4095,6 +4103,30 @@ defmodule AlchemTyping do
         probe_made(c, e, scope, f, module, function, [{target, text} | rest])
     end
     end
+    end
+  end
+  # The module whose server a pid given to GenServer's function is: of
+  # those that use GenServer and have the function, the one whose takes
+  # what is sent; none where it is not a pid, or not one module.
+  def pid_served(c: Ctx, first: AlchemJson.J, function: string, rest: list[tuple[AlchemJson.J, string]], scope: map[string, string], f: Flow): option[string] do
+    given = quietly(c, first, scope, "", f)
+    sent = Enum.map(rest, fn {a, _} -> a end)
+    if given != some("pid[tuple[]]") or sent == [] do none else
+      modules = Enum.flat_map(Map.to_list(c.types), fn {name, _} -> if String.ends_with?(name, ".GenServerMessage") do [String.slice(name, 0, String.length(name) - 17)] else [] end end)
+      taking = Enum.filter(modules, fn module -> takes_sent?(c, module, function, hd(sent), scope, f) end)
+      case taking do
+        [module] -> some(module)
+        _ -> none
+      end
+    end
+  end
+  def takes_sent?(c: Ctx, module: string, function: string, sent: AlchemJson.J, scope: map[string, string], f: Flow): boolean do
+    case Map.get(c.functions, served_function(c, module, function)) do
+      some(fun) ->
+        want = tx(Enum.at(its(fun, "Params"), 1, nojson()), "Type")
+        # (A probe's takes any: a type variable, AlchemGenServer.probe.)
+        want != "" and (Regex.match?(~r/^[a-z]$/, want) or quietly(c, sent, scope, want, f) == some(want))
+      none -> false
     end
   end
   # The name a server is registered under when written as an atom, :name,
@@ -4978,6 +5010,7 @@ defmodule AlchemTyping do
           end
         end
       else
+        if n == "Server.of_pid" do of_pid(c, e, scope, want, f) else
         if String.starts_with?(n, "Server.") do server(c, e, scope, f) else
         if (String.starts_with?(n, "Process.") or String.starts_with?(n, "Supervisor.")) and not elixir_supervisor?(c, e, scope, f) do actors(c, e, scope, want, f) else
           case Map.get(c.t.simple, n) do
@@ -5006,6 +5039,18 @@ defmodule AlchemTyping do
           end
         end
         end
+        end
+      end
+    end
+  end
+  # Server.of_pid(pid): the server a supervisor's child runs, of the server
+  # type it is wanted as (AlchemGenServer's __of).
+  def of_pid(c: Ctx, e: AlchemJson.J, scope: map[string, string], want: string, f: Flow): result[tuple[string, Flow], tuple[string, string]] do
+    args = its(e, "Args")
+    if length(args) != 1 or elem(split(want), 0) != "server" do fail(e, "Server.of_pid takes a pid where a server is expected") else
+      case one(c, hd(args), scope, "pid[tuple[]]", f) do
+        error(s) -> error(s)
+        ok({_, next}) -> typed(want, next)
       end
     end
   end
