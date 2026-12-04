@@ -223,7 +223,12 @@ defmodule AlchemModules do
   # a module's main.
   def passed?(line: string, names: list[string]): boolean do
     s = String.trim(line)
-    s == "" or String.starts_with?(s, "#") or main_call?(s, names) or scripted?(s)
+    s == "" or String.starts_with?(s, "#") or main_call?(s, names) or scripted?(s) or required?(s)
+  end
+  # require Logger outside the modules, as a script writes it: each module
+  # may call another's macros here without one.
+  def required?(s: string): boolean do
+    String.starts_with?(s, "require ") and Regex.match?(~r/^require [A-Z][A-Za-z0-9_.]*$/, s)
   end
   def main_call?(s: string, names: list[string]): boolean do
     Enum.any?(names, fn n -> s == n <> ".main()" or s == n <> ".main" end)
@@ -269,12 +274,14 @@ defmodule AlchemModules do
   def read(path: string, read_file: fn[string, result[string, string]]): result[string, string] do
     case read_file.(path) do
       ok(text) ->
+        if script?(text) do ok(scripted(text)) else
         if not several?(text) and not called?(text) do ok(text) else
           base = List.last(String.split(path, "/"), path)
           case unit(text, primary(text), true, base) do
             some(made) -> ok(made)
             none -> ok(text)
           end
+        end
         end
       error(why) ->
         {file, name} = within(path)
@@ -290,6 +297,20 @@ defmodule AlchemModules do
           end
         end
     end
+  end
+
+  # A script of no module, as Elixir runs one: statements alone, which
+  # the file's main makes. It reads as a module Main whose main holds them,
+  # each on its line.
+  def script?(text: string): boolean do
+    spans(text) == [] and Enum.any?(String.split(text, "\n"), fn line -> code_line?(line) end) and not String.contains?(text, "defmodule ")
+  end
+  def code_line?(line: string): boolean do
+    s = String.trim(line)
+    s != "" and not String.starts_with?(s, "#")
+  end
+  def scripted(text: string): string do
+    "defmodule Main do def main() do " <> text <> "\nend\nend\n"
   end
 
   # A bundle whose files are named by the files they are within, as its

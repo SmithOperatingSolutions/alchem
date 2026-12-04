@@ -2354,6 +2354,26 @@ defmodule AlchemTyping do
     end
   end
 
+  # A with that gives what a clause does not match as it is, in a function
+  # whose result is learned: what it produces and what it gives so are the
+  # function's shapes (-54, shapes_noted): {:error, reason} of a result
+  # whose {:ok, _} the clause takes, :error of an option (Map.fetch's), and
+  # each of a value whose shapes the clause takes only some of.
+  def unmatched_shapes(c: Ctx, source: string, covers: string, want: string): boolean do
+    {from, args} = split(source)
+    ok_shape = "{:ok, " <> Enum.at(args, 0, "") <> "}"
+    other = if from == "result" do "{:error, " <> Enum.at(args, 1, "") <> "}" else ":error" end
+    left = if not (from == "result" and length(args) == 2) and not (from == "option" and length(args) == 1) do [] else
+      if covers == "ok/1" do [other] else
+        if covers == "error/1" and from == "result" do [ok_shape] else
+          if covers == "" do [ok_shape, other] else [] end
+        end
+      end
+    end
+    if left == [] or holed?(want) do false else
+      Enum.all?([want | left], fn shape -> note(c, Note.named("shapes:" <> c.current <> "\u{1F}" <> shape, [shape])) end)
+    end
+  end
   # A with clause that does not match, which becomes what the with produces.
   def unmatched(c: Ctx, e: AlchemJson.J, scope: map[string, string], want: string, st: boolean, f: Flow): result[tuple[string, Flow], tuple[string, string]] do
     case ex(c, g(e, "Left"), scope, "", false, f) do
@@ -2384,7 +2404,9 @@ defmodule AlchemTyping do
                 end
                 note(c, Note.tagged(current_source(c), line, column, Enum.join(arms, "\u{1D}"), -48))
                 typed(want, f1)
-              none -> fail(e, "a " <> source <> " that does not match its with clause cannot become the " <> want <> " this with produces; add an else")
+              none ->
+                unmatched_shapes(c, source, covers, want)
+                fail(e, "a " <> source <> " that does not match its with clause cannot become the " <> want <> " this with produces; add an else")
             end
           end
         end
@@ -2422,6 +2444,11 @@ defmodule AlchemTyping do
     {from, from_args} = split(source)
     if from == "option" and covers == "ok/1" do [{"none", "error", "", []}] else
       if from == "result" and covers == "ok/1" do [{"error", "error", "", [Enum.at(from_args, 1, "")]}] else
+      # A clause that takes some of a result's or an option's values, {:ok,
+      # 0}: each of its shapes past it.
+      if from == "result" and covers != "error/1" and covers != "ok/1" and length(from_args) == 2 do [{"ok", "ok", "", [hd(from_args)]}, {"error", "error", "", [Enum.at(from_args, 1, "")]}] else
+      if from == "result" and covers == "error/1" do [{"ok", "ok", "", [hd(from_args)]}] else
+      if from == "option" and covers == "" and length(from_args) == 1 do [{"some", "ok", "", [hd(from_args)]}, {"none", "error", "", []}] else
         case Map.get(c.types, from) do
           some(d) ->
             if d.kind != "sum" or not d.tagged do [{"", "", "", []}] else
@@ -2436,6 +2463,9 @@ defmodule AlchemTyping do
             end
           none -> [{"", "", "", []}]
         end
+      end
+      end
+      end
       end
     end
   end
@@ -5885,6 +5915,7 @@ defmodule AlchemTyping do
             end
           end
           e = g(s, "Expr")
+          if shapes_seen(c, s, e, result, scope, f) do ok({true, scope, f}) else
           # Integer.parse matched as Elixir's result, {n, rest} or :error.
           wanted = statement_want(s, kind, e, expected)
           # Only the expression a branch ends with adds to the hint.
@@ -5915,9 +5946,138 @@ defmodule AlchemTyping do
                 _ -> if_statement(c, s, typ, scope, result, next)
               end
           end
+          end
         end
       end
     end
+  end
+
+  # The shape of a value, as a union of Elixir's writes it: {:tag, type, ...}
+  # for a tuple of a tag, :tag for an atom, nil, or its type; "" for one
+  # not typed yet.
+  def shape_of(c: Ctx, e: AlchemJson.J, scope: map[string, string], f: Flow): string do
+    parts = its(e, "Args")
+    tag = atom_written(e)
+    if tx(e, "Kind") == "literal" and tag != "" and not String.starts_with?(tag, "Elixir.") do (if tag == "nil" do "nil" else atom_text(tag) end) else
+      first = if tx(e, "Kind") == "tuple" and parts != [] do atom_written(hd(parts)) else "" end
+      if first != "" and tx(hd(parts), "Kind") == "literal" and not String.starts_with?(first, "Elixir.") do
+        typed = Enum.map(tl(parts), fn part -> shape_type(c, part, scope, f) end)
+        if "" in typed do "" else "{" <> Enum.join([atom_text(first) | typed], ", ") <> "}" end
+      else shape_type(c, e, scope, f) end
+    end
+  end
+  def shape_type(c: Ctx, e: AlchemJson.J, scope: map[string, string], f: Flow): string do
+    case quietly(c, e, scope, "", f) do
+      some(t) -> if holed?(t) or t == "void" do "" else t end
+      none -> ""
+    end
+  end
+  # A value's type with want, what the walk notes of it kept apart: it is
+  # typed again where it stands.
+  def quietly(c: Ctx, e: AlchemJson.J, scope: map[string, string], want: string, f: Flow): option[string] do
+    nothing: list[Note] = []
+    scratch = held(Agent.start(fn -> nothing end))
+    typed = one(%Ctx{c | notes: scratch}, e, scope, want, f)
+    Agent.stop(scratch)
+    case typed do
+      ok({t, _}) -> some(t)
+      error(_) -> none
+    end
+  end
+  # What a statement says of shapes: a tail of a function whose result is
+  # learned, and a list bound to a name.
+  # Whether the statement is passed over: a tail written as a shape that
+  # differs from the tails before it, which the union noted takes (the last
+  # walk checks it).
+  def shapes_seen(c: Ctx, s: AlchemJson.J, e: AlchemJson.J, result: string, scope: map[string, string], f: Flow): boolean do
+    kind = tx(s, "Kind")
+    if kind == "return" and result == "?" do tail_seen(c, e, scope, f) else
+      if kind == "bind" and tx(s, "Declared") == "" and tx(e, "Kind") == "list" do listed_seen(c, s, e, scope, f) else false end
+    end
+  end
+  def tail_seen(c: Ctx, e: AlchemJson.J, scope: map[string, string], f: Flow): boolean do
+    noted = shape_noted(c, "shapes:" <> c.current, e, scope, f)
+    conflicting?(c, e, scope, f) and (noted or not noted)
+  end
+  def listed_seen(c: Ctx, s: AlchemJson.J, e: AlchemJson.J, scope: map[string, string], f: Flow): boolean do
+    noted = listed_noted(c, s, e, scope, f)
+    noted and false
+  end
+  def conflicting?(c: Ctx, e: AlchemJson.J, scope: map[string, string], f: Flow): boolean do
+    if f.infer == "" or String.starts_with?(f.infer, "result[") or not literal_shape?(e) do false else shape_type(c, e, scope, f) != f.infer end
+  end
+  # An atom or a tuple of a tag, written so.
+  def literal_shape?(e: AlchemJson.J): boolean do
+    parts = its(e, "Args")
+    if tx(e, "Kind") == "literal" do atom_written(e) != "" else
+      if tx(e, "Kind") != "tuple" or parts == [] do false else tx(hd(parts), "Kind") == "literal" and atom_written(hd(parts)) != "" end
+    end
+  end
+  # A tail of a function whose result is learned (-54, shapes_noted).
+  def shape_noted(c: Ctx, key: string, e: AlchemJson.J, scope: map[string, string], f: Flow): boolean do
+    shape = shape_of(c, e, scope, f)
+    if shape == "" do false else note(c, Note.named(key <> "\u{1F}" <> shape, [shape])) end
+  end
+  # x = [...] of values of several shapes: the list's, noted at the
+  # binding (-54) when they differ.
+  def listed_noted(c: Ctx, s: AlchemJson.J, e: AlchemJson.J, scope: map[string, string], f: Flow): boolean do
+    shapes = Enum.uniq(Enum.map(its(e, "Args"), fn arg -> shape_of(c, arg, scope, f) end))
+    pattern = g(s, "Pattern")
+    results = Enum.filter(shapes, fn shape -> result_shape?(shape) end)
+    if "" in shapes or length(shapes) < 2 or tx(pattern, "Kind") != "name" do false else
+      # A union the module declares that holds each value: a list of it.
+      case declared_holding(c, its(e, "Args"), scope, f) do
+        some(held) -> note(c, Note.tagged(current_source(c), num(pattern, "Line"), num(pattern, "Column"), "list\u{1F}" <> tx(pattern, "Name") <> "\u{1F}=" <> held, -54))
+        none ->
+      if length(results) == length(shapes) do
+        # Of {:ok, _} and {:error, _} alone: a list of results.
+        oks = Enum.uniq(Enum.flat_map(shapes, fn shape -> if String.starts_with?(shape, "{:ok, ") do [String.slice(shape, 6, String.length(shape) - 7)] else [] end end))
+        errors = Enum.uniq(Enum.flat_map(shapes, fn shape -> if String.starts_with?(shape, "{:error, ") do [String.slice(shape, 9, String.length(shape) - 10)] else [] end end))
+        if length(oks) != 1 or length(errors) != 1 do false else
+          note(c, Note.tagged(current_source(c), num(pattern, "Line"), num(pattern, "Column"), "list\u{1F}" <> tx(pattern, "Name") <> "\u{1F}=result[" <> hd(oks) <> ", " <> hd(errors) <> "]", -54))
+        end
+      else
+        if not literal_shapes?(shapes) do false else
+          note(c, Note.tagged(current_source(c), num(pattern, "Line"), num(pattern, "Column"), "list\u{1F}" <> tx(pattern, "Name") <> "\u{1F}" <> Enum.join(shapes, " | "), -54))
+        end
+      end
+      end
+    end
+  end
+  # The first union the current module declares with @type that each of
+  # the values is one of, by its local name.
+  def declared_holding(c: Ctx, values: list[AlchemJson.J], scope: map[string, string], f: Flow): option[string] do
+    module = module_of_current(c)
+    unions = Enum.filter(Map.to_list(c.types), fn {name, d} -> own_union?(name, d, module) end)
+    case Enum.find(Enum.sort_by(unions, fn {_, d} -> d.local end), fn {name, _} -> Enum.all?(values, fn v -> holds?(c, v, scope, name, f) end) end) do
+      some({_, d}) -> some(d.local)
+      none -> none
+    end
+  end
+  def own_union?(name: string, d: Decl, module: string): boolean do String.starts_with?(name, module <> ".") and d.kind == "sum" and d.tagged and d.params == [] end
+  def holds?(c: Ctx, v: AlchemJson.J, scope: map[string, string], want: string, f: Flow): boolean do
+    quietly(c, v, scope, want, f) == some(want)
+  end
+  # Shapes a union is wanted for: one at least an atom or a tuple of a tag,
+  # and not only {:ok, _} and {:error, _} (a result).
+  def literal_shapes?(shapes: list[string]): boolean do
+    tagged = Enum.filter(shapes, fn s -> tag_shape?(s) end)
+    results = Enum.filter(shapes, fn s -> result_shape?(s) end)
+    tagged != [] and length(results) < length(shapes) and not (length(shapes) == 2 and "nil" in shapes and length(tagged) == 0)
+  end
+  def tag_shape?(s: string): boolean do String.starts_with?(s, ":") or String.starts_with?(s, "{:") end
+  def result_shape?(s: string): boolean do String.starts_with?(s, "{:ok, ") or String.starts_with?(s, "{:error, ") end
+  # The functions whose result is learned from tails of several shapes
+  # (shape_noted), as notes (-54) at the function: result, its name and the
+  # union of the shapes.
+  def shapes_noted(program: AlchemJson.J, names: map[string, list[string]]): list[Note] do
+    Enum.flat_map(its(program, "Functions"), fn fun ->
+      key = "shapes:" <> tx(fun, "Name") <> "\u{1F}"
+      shapes = Enum.flat_map(Map.to_list(names), fn {k, v} -> if String.starts_with?(k, key) do v else [] end end)
+      if length(shapes) < 2 or not literal_shapes?(shapes) or tx(fun, "Type") != "void" or local_name(fun) == "main" or tx(fun, "Test") != "" do [] else
+        [Note.tagged(tx(fun, "Source"), num(fun, "Line"), num(fun, "Column"), "result\u{1F}" <> List.last(String.split(tx(fun, "Name"), "."), "") <> "\u{1F}" <> Enum.join(Enum.sort(shapes), " | "), -54)]
+      end
+    end)
   end
 
   def if_statement(c: Ctx, s: AlchemJson.J, typ: string, scope: map[string, string], result: string, f: Flow): result[tuple[boolean, map[string, string], Flow], tuple[string, string]] do
@@ -6633,7 +6793,7 @@ defmodule AlchemTyping do
         Note.served(_, _, _, _, _) -> true
         _ -> false
       end
-    end) ++ probe_noted(program, known)}
+    end) ++ probe_noted(program, known) ++ shapes_noted(program, known)}
   end
 
   # What the walks learned of a probe (AlchemGenServer.probe), as notes

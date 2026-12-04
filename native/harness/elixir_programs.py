@@ -26,20 +26,13 @@ PROGRAMS = ROOT / 'tests/elixir'
 # The programs whose .exs, as Elixir writes it, alchem does not run yet, and
 # what each needs.
 WRITTEN = {
-    'atoms': 'a module whose main is called with arguments',
-    'binaries': 'a binary pattern of sizes whose types are learned',
-    'bound_patterns': 'a pinned value in a function head',
     'child_maps': 'the type of a message no call sends',
-    'keyword_unions': 'keyword options of several types',
-    'logger_levels': 'require at the top of a script',
-    'nil_atom': 'nil and :ok in one list',
+    'keyword_unions': 'an empty list bound with nothing to type it',
     'processes': 'self() compared with a pid',
-    'string_forms': 'a default argument of a string function',
     'supervisor_restarts': 'modules defined in a for',
     'top_protocols': 'a protocol function without types',
-    'unions': "Elixir's non_neg_integer() and like types",
+    'unions': '== of values of different types, and a map of several types of values passed as it is',
     'unmatched_cases': 'an fn whose parameters nothing types',
-    'with_unmatched': 'a with whose result is another type than its else',
 }
 
 
