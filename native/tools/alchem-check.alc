@@ -213,9 +213,11 @@ defmodule AlchemCheck do
   def program_probed(entry: string, directory: string, analyzing: boolean, overlay: map[string, string], round: integer): tuple[option[Problem], option[AlchemJson.J], list[tuple[string, integer, integer, string, integer]], map[string, string]] do
     {found, made, noted} = program_once(entry, directory, analyzing, overlay)
     probes = Enum.filter(noted, fn {_, _, _, _, k} -> k == -53 end)
-    if probes == [] do {found, made, noted, overlay} else
-      written = probe_overlay(probes, overlay)
-      if round >= 6 or written == overlay do {some(unwritten_problem(probes, overlay, found)), made, Enum.filter(noted, fn {_, _, _, _, k} -> k != -53 end), overlay} else
+    shapes = Enum.filter(noted, fn {_, _, _, _, k} -> k == -54 end)
+    if probes == [] and shapes == [] do {found, made, noted, overlay} else
+      # A probe's types first; the unions of shapes once none is left.
+      written = if probes != [] do probe_overlay(probes, overlay) else shapes_overlay(shapes, overlay) end
+      if round >= 6 or written == overlay do {if probes == [] do found else some(unwritten_problem(probes, overlay, found)) end, made, Enum.filter(noted, fn {_, _, _, _, k} -> k != -53 and k != -54 end), overlay} else
         program_probed(entry, directory, analyzing, written, round + 1)
       end
     end
@@ -249,6 +251,34 @@ defmodule AlchemCheck do
     end)
   end
   def none_strings(): list[string] do [] end
+  # The texts of the files with the unions of shapes the checker learned
+  # written in (AlchemTagged.shape_typed), the last in a file first: a
+  # union's line moves those after it.
+  def shapes_overlay(shapes: list[tuple[string, integer, integer, string, integer]], overlay: map[string, string]): map[string, string] do
+    ordered = Enum.sort_by(Enum.uniq(shapes), fn {_, line, _, _, _} -> 0 - line end)
+    {written, _} = Enum.reduce(ordered, {overlay, none_strings()}, fn {unit_path, line, column, note, _}, {sofar, named} ->
+      file = probe_file(unit_path)
+      text = file_text(file, sofar)
+      case String.split(note, "\u{1F}") do
+        [kind, base, union] ->
+          spans = AlchemModules.spans(text)
+          last = case Enum.find(spans, fn {_, a, b} -> line >= a and line <= b end) do
+            some({_, _, b}) -> b
+            none -> 0
+          end
+          name = fresh_type(base <> (if kind == "result" do "_result" else "_item" end), text, named)
+          typed = AlchemTagged.shape_typed(text, line, column, kind, name, union, last)
+          if typed == text do {sofar, named} else {Map.put(sofar, file, typed), [name | named]} end
+        _ -> {sofar, named}
+      end
+    end)
+    written
+  end
+  # A type name no @type of the text takes, nor one written before.
+  def fresh_type(name: string, text: string, named: list[string]): string do
+    plain = String.replace(String.replace(name, "?", ""), "!", "")
+    if plain in named or String.contains?(text, "@type " <> plain <> " ") do fresh_type(plain <> "_", text, named) else plain end
+  end
   # A file's text as written: written's, else the file's.
   def written_or_read(path: string, written: map[string, string]): result[string, string] do
     absolute = clean(if rooted?(kept(path)) do kept(path) else kept(File.cwd!()) <> "/" <> kept(path) end)
