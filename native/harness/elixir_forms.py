@@ -386,7 +386,7 @@ def elixir_tested(text):
     return tested(charlists(EMPTY.sub(':""', BARE.sub(lambda m: m.group(1), maps(text)))))
 
 
-STARTED = re.compile(r'(?<![\w.])(?:Agent\.start(?:_link)?|Task\.start(?:_link)?|Task\.yield|Task\.shutdown|Task\.async_stream|Registry\.\w+|Task\.Supervisor\.\w+|Logger\.\w+)\(')
+STARTED = re.compile(r'(?<![\w.])(?:Agent\.start(?:_link)?|Task\.start(?:_link)?|Task\.yield|Task\.shutdown|Task\.async_stream|Registry\.\w+|Task\.Supervisor\.\w+|Logger\.\w+|File\.(?:read|read_binary|read_link|write|append|rm|rm_rf|rmdir|mkdir|mkdir_p|cd|cwd|cp|cp_r|copy|rename|touch|ln|ln_s|ls|stat|lstat|open|sync|chmod|chown|chgrp|write_stat))\(')
 AGENT = re.compile(r'^(\s*)(?:\{:ok, ([a-z_]\w*)\}|([a-z_]\w*)) = (Agent\.start(?:_link)?\()', re.M)
 TYPED = re.compile(r'^(\s*)([a-z_]\w*): (agent|registry)\[([^\n=]*)\] = ((?:Agent\.start(?:_link)?|Registry\.start_link)\([^\n]*)$', re.M)
 TASK = re.compile(r'^(\s*)([a-z_]\w*)(?:: task\[[^\n=]*\])? = (Task\.start(?:_link)?\()', re.M)

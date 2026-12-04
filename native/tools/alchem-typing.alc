@@ -4718,7 +4718,7 @@ defmodule AlchemTyping do
           if result == "void" do typed(result, next) else
             message = well_formed(c, result, c.vars)
             if message != "" do fail(e, message) else
-              if not valid_type?(result) do fail(e, entry.name <> " cannot produce " <> result) else typed(result, next) end
+              if not valid_type?(result) do fail(e, entry.name <> " cannot produce " <> result) else typed(posix_result(c, e, entry, result), next) end
             end
           end
         end
@@ -4928,6 +4928,19 @@ defmodule AlchemTyping do
     end
   end
 
+  # Elixir's File functions fail with a POSIX error as an atom, {:error,
+  # :enoent}: a result of File's whose reason is the library's text is
+  # one whose reason is that atom, the compiler given Kernel._posix of the
+  # call (-59).
+  def posix_result(c: Ctx, e: AlchemJson.J, entry: Lib, result: string): string do posix_named(c, e, entry.name, result) end
+  def posix_named(c: Ctx, e: AlchemJson.J, name: string, result: string): string do
+    {head, parts} = split(result)
+    if not String.starts_with?(name, "File.") or head != "result" or Enum.at(parts, 1, "") != "string" do result else
+      done = hd(parts) == "tuple[]"
+      note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), if done do "_done" else "" end, -59))
+      if done do "Binary.file_done" else "result[" <> hd(parts) <> ",atom]" end
+    end
+  end
   # Elixir's Registry.start_link(..., listeners: [names]): its listeners
   # are sent {:register, name, key, pid, value} and {:unregister, name, key,
   # pid}, so the program's messages hold those shapes, of the registry's
@@ -5167,7 +5180,7 @@ defmodule AlchemTyping do
               if length(args) != length(ps) do fail(e, n <> " requires " <> Integer.to_string(length(ps)) <> " argument" <> (if length(ps) == 1 do "" else "s" end)) else
                 case each(c, args, scope, ps, f) do
                   error(s) -> error(s)
-                  ok({_, next}) -> typed(result, next)
+                  ok({_, next}) -> typed(posix_named(c, e, n, result), next)
                 end
               end
             none ->
@@ -5656,7 +5669,7 @@ defmodule AlchemTyping do
           if listed do note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), "String.split_any", -4)) end
           case each(c, args, scope, ps, f) do
             error(s) -> error(s)
-            ok({_, next}) -> typed(result, next)
+            ok({_, next}) -> typed(posix_named(c, e, n, result), next)
           end
         none -> old_builtin(c, e, n, args, scope, want, f)
       end

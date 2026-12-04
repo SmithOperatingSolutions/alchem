@@ -7575,7 +7575,7 @@ Reading, writing and managing files; File.stream! reads lazily.
 ### File.append
 
 ```
-File.append(string, string) -> result[tuple[],string]
+File.append(string, string) -> :ok | {:error, atom}
 ```
 
 Appends text, or any bytes, to a file, creating it when missing.
@@ -7592,7 +7592,7 @@ ok("ab")
 ### File.cd
 
 ```
-File.cd(string) -> result[tuple[],string]
+File.cd(string) -> :ok | {:error, atom}
 ```
 
 Makes a directory the program's working directory.
@@ -7619,7 +7619,7 @@ true
 ### File.chgrp
 
 ```
-File.chgrp(string, integer) -> result[tuple[],string]
+File.chgrp(string, integer) -> :ok | {:error, atom}
 ```
 
 Gives a file to the group of the number; Windows has no groups to change.
@@ -7649,7 +7649,7 @@ true
 ### File.chmod
 
 ```
-File.chmod(string, integer) -> result[tuple[],string]
+File.chmod(string, integer) -> :ok | {:error, atom}
 ```
 
 Sets a file's permission bits, written in octal as 0o644.
@@ -7683,7 +7683,7 @@ true
 ### File.chown
 
 ```
-File.chown(string, integer) -> result[tuple[],string]
+File.chown(string, integer) -> :ok | {:error, atom}
 ```
 
 Gives a file to the user of the number; Windows has no owners to change.
@@ -7730,8 +7730,8 @@ false
 ### File.copy
 
 ```
-File.copy(string, string) -> result[integer,string]
-File.copy(string, string, integer) -> result[integer,string]
+File.copy(string, string) -> result[integer,atom]
+File.copy(string, string, integer) -> result[integer,atom]
 ```
 
 Copies a file's bytes, or at most a count of them, and gives how many it copied.
@@ -7764,7 +7764,7 @@ alx> File.copy!("doc_copy_bang.txt", "doc_copy_bang_to.txt")
 ### File.cp
 
 ```
-File.cp(string, string) -> result[tuple[],string]
+File.cp(string, string) -> :ok | {:error, atom}
 ```
 
 Copies a file.
@@ -7795,7 +7795,7 @@ alx> File.read!("doc_cp_bang_to.txt")
 ### File.cp_r
 
 ```
-File.cp_r(string, string) -> result[list[string],string]
+File.cp_r(string, string) -> result[list[string],atom]
 ```
 
 Copies a file, or a directory and everything in it, and returns the paths written.
@@ -7832,7 +7832,7 @@ alx> File.cp_r!("doc_cp_r_bang.txt", "doc_cp_r_bang_to.txt")
 ### File.cwd
 
 ```
-File.cwd() -> result[string,string]
+File.cwd() -> result[string,atom]
 ```
 
 The working directory, as a result.
@@ -7897,7 +7897,7 @@ true
 ### File.list
 
 ```
-File.list(string) -> result[list[string],string]
+File.list(string) -> result[list[string],atom]
 ```
 
 The names in a directory, sorted. Same as File.ls.
@@ -7913,7 +7913,7 @@ ok(["a.txt"])
 ### File.ln
 
 ```
-File.ln(string, string) -> result[tuple[],string]
+File.ln(string, string) -> :ok | {:error, atom}
 ```
 
 Makes a hard link: a second name for the same file.
@@ -7949,7 +7949,7 @@ alx> File.read!("doc_ln_bang_link.txt")
 ### File.ln_s
 
 ```
-File.ln_s(string, string) -> result[tuple[],string]
+File.ln_s(string, string) -> :ok | {:error, atom}
 ```
 
 Makes a symbolic link to a path.
@@ -7985,7 +7985,7 @@ alx> File.read_link!("doc_ln_s_bang")
 ### File.ls
 
 ```
-File.ls(string) -> result[list[string],string]
+File.ls(string) -> result[list[string],atom]
 ```
 
 The names in a directory, sorted.
@@ -8016,7 +8016,7 @@ Enum.take([""], 0)
 ### File.lstat
 
 ```
-File.lstat(string) -> result[File.Stat,string]
+File.lstat(string) -> result[File.Stat,atom]
 ```
 
 Like File.stat, describing a symbolic link itself rather than what it points to.
@@ -8044,7 +8044,7 @@ alx> File.lstat!("doc_lstat_bang.txt").type
 ### File.mkdir
 
 ```
-File.mkdir(string) -> result[tuple[],string]
+File.mkdir(string) -> :ok | {:error, atom}
 ```
 
 Creates a directory whose parent exists.
@@ -8074,7 +8074,7 @@ true
 ### File.mkdir_p
 
 ```
-File.mkdir_p(string) -> result[tuple[],string]
+File.mkdir_p(string) -> :ok | {:error, atom}
 ```
 
 Creates a directory and any missing parents; succeeds when it already exists.
@@ -8101,8 +8101,8 @@ true
 ### File.open
 
 ```
-File.open(string, list[atom]) -> result[file,string]
-File.open(string, list[atom], fn[file,a]) -> result[a,string]
+File.open(string, list[atom]) -> result[file,atom]
+File.open(string, list[atom], fn[file,a]) -> result[a,atom]
 ```
 
 Opens a file with modes: :read (the default), :write (from empty), :append, :exclusive (only a new file), with :utf8 and :binary accepted. The file belongs to the process that opened it and closes when it ends. Given a function, the file is passed to it and closed afterwards, and the result is the function's.
@@ -8141,10 +8141,10 @@ some("one")
 ### File.read
 
 ```
-File.read(string) -> result[string,string]
+File.read(string) -> result[string,atom]
 ```
 
-Reads a whole file of text, returning ok(contents) or error(reason); a file whose bytes are not UTF-8 is error("file is not valid UTF-8"), and File.read_binary reads it.
+Reads a whole file of text, returning ok(contents) or error(reason), the reason the POSIX error as an atom, as in Elixir (:enoent for a file that is not there); a file whose bytes are not UTF-8 is error(:einval), and File.read_binary reads it.
 
 ```elixir
 alx> File.write!("doc_read.txt", "hello")
@@ -8174,7 +8174,7 @@ alx> File.read!("doc_read_bang.txt")
 ### File.read_binary
 
 ```
-File.read_binary(string) -> result[string,string]
+File.read_binary(string) -> result[string,atom]
 ```
 
 Reads a whole file as the bytes it holds, whether or not they are text: an image, an archive or an upload. File.read is for text and refuses bytes that are not UTF-8.
@@ -8184,7 +8184,7 @@ alx> File.write!("doc_read_binary.bin", "a\x00\xff")
 alx> File.read_binary("doc_read_binary.bin")
 ok(<<97, 0, 255>>)
 alx> File.read("doc_read_binary.bin")
-error("file is not valid UTF-8")
+error(:einval)
 ```
 
 ### File.read_binary!
@@ -8204,7 +8204,7 @@ alx> byte_size(File.read_binary!("doc_read_binary_bang.bin"))
 ### File.read_link
 
 ```
-File.read_link(string) -> result[string,string]
+File.read_link(string) -> result[string,atom]
 ```
 
 The path a symbolic link holds.
@@ -8248,7 +8248,7 @@ false
 ### File.remove
 
 ```
-File.remove(string) -> result[tuple[],string]
+File.remove(string) -> :ok | {:error, atom}
 ```
 
 Deletes a file. Same as File.rm.
@@ -8262,7 +8262,7 @@ ok({})
 ### File.rename
 
 ```
-File.rename(string, string) -> result[tuple[],string]
+File.rename(string, string) -> :ok | {:error, atom}
 ```
 
 Renames or moves a file or directory.
@@ -8293,7 +8293,7 @@ true
 ### File.rm
 
 ```
-File.rm(string) -> result[tuple[],string]
+File.rm(string) -> :ok | {:error, atom}
 ```
 
 Deletes a file.
@@ -8322,7 +8322,7 @@ alx> File.rm!("doc_rm_bang.txt")
 ### File.rm_rf
 
 ```
-File.rm_rf(string) -> result[list[string],string]
+File.rm_rf(string) -> result[list[string],atom]
 ```
 
 Deletes a file or a directory with everything in it, and gives the paths it removed, the path first; none when the path does not exist.
@@ -8353,7 +8353,7 @@ alx> File.rm_rf!("doc_rm_rf_bang")
 ### File.rmdir
 
 ```
-File.rmdir(string) -> result[tuple[],string]
+File.rmdir(string) -> :ok | {:error, atom}
 ```
 
 Deletes an empty directory; a file is not one.
@@ -8383,7 +8383,7 @@ false
 ### File.stat
 
 ```
-File.stat(string) -> result[File.Stat,string]
+File.stat(string) -> result[File.Stat,atom]
 ```
 
 What is known about a file: its size in bytes, type (:regular, :directory, :symlink or :other), the access this program has (:read, :write, :read_write or :none), when it last changed in seconds since 1970, and its permission bits.
@@ -8431,8 +8431,8 @@ alx> File.stream!("doc_stream.txt", 4) |> Enum.take(1)
 ### File.sync
 
 ```
-File.sync(file) -> result[tuple[],string]
-File.sync(string) -> result[tuple[],string]
+File.sync(file) -> :ok | {:error, atom}
+File.sync(string) -> :ok | {:error, atom}
 ```
 
 Has the system write what it holds of a file, given its path or the open file, to the disk before returning, so that the contents survive a loss of power; given the path of a directory, the names in it, which makes a File.rename into it last. A write alone is kept by the system for a while.
@@ -8450,7 +8450,7 @@ ok(ok({}))
 ### File.touch
 
 ```
-File.touch(string) -> result[tuple[],string]
+File.touch(string) -> :ok | {:error, atom}
 ```
 
 Creates an empty file, or updates the modification time of an existing one.
@@ -8479,8 +8479,8 @@ true
 ### File.write
 
 ```
-File.write(string, string) -> result[tuple[],string]
-File.write(string, string, list[atom]) -> result[tuple[],string]
+File.write(string, string) -> :ok | {:error, atom}
+File.write(string, string, list[atom]) -> :ok | {:error, atom}
 ```
 
 Writes text, or any bytes, to a file, replacing its contents.
@@ -8507,7 +8507,7 @@ alx> File.read!("doc_write_bang.txt")
 ### File.write_stat
 
 ```
-File.write_stat(string, File.Stat) -> result[tuple[],string]
+File.write_stat(string, File.Stat) -> :ok | {:error, atom}
 ```
 
 Sets what a File.Stat holds that can be set: the permission bits, and the time of the last change.
@@ -14527,7 +14527,7 @@ Requires: k is a map key type.
 alx> {:ok, _} = Registry.start_link(keys: :duplicate, name: Rooms)
 alx> {:ok, _} = Registry.register(Rooms, "lobby", 1)
 alx> {:ok, _} = Registry.register(Rooms, "lobby", 7)
-alx> Registry.count_match(Rooms, "lobby", fn n -> n > 5 end)
+alx> Registry.count_match(Rooms, "lobby", :"$1", [{:>, :"$1", 5}])
 1
 ```
 
@@ -14657,7 +14657,7 @@ Requires: k is a map key type.
 alx> {:ok, _} = Registry.start_link(keys: :duplicate, name: Rooms)
 alx> {:ok, _} = Registry.register(Rooms, "lobby", 1)
 alx> {:ok, _} = Registry.register(Rooms, "lobby", 7)
-alx> Enum.map(Registry.match(Rooms, "lobby", fn n -> n > 5 end), fn {_, n} -> n end)
+alx> Enum.map(Registry.match(Rooms, "lobby", :"$1", [{:>, :"$1", 5}]), fn {_, n} -> n end)
 [7]
 ```
 
@@ -14808,7 +14808,7 @@ Requires: k is a map key type.
 alx> {:ok, _} = Registry.start_link(keys: :duplicate, name: Rooms)
 alx> {:ok, _} = Registry.register(Rooms, "lobby", 1)
 alx> {:ok, _} = Registry.register(Rooms, "lobby", 7)
-alx> Registry.unregister_match(Rooms, "lobby", fn n -> n > 5 end)
+alx> Registry.unregister_match(Rooms, "lobby", :"$1", [{:>, :"$1", 5}])
 :ok
 alx> Registry.count(Rooms)
 1
