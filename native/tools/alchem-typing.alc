@@ -1949,6 +1949,36 @@ defmodule AlchemTyping do
     end
   end
   def listed(c: Ctx, e: AlchemJson.J, scope: map[string, string], given: string, f: Flow): result[tuple[string, Flow], tuple[string, string]] do
+    case given == "" and not Map.has_key?(scope, "bound@" <> spot(e)) and mixed_list_noted(c, e, scope, f) do
+      _ -> list_items(c, e, scope, given, f)
+    end
+  end
+  # [5, :infinity] where no list type is expected and not bound to a name,
+  # of values of several types: as a map of such values is (-54 value).
+  def mixed_list_noted(c: Ctx, e: AlchemJson.J, scope: map[string, string], f: Flow): boolean do
+    given = its(e, "Args")
+    shapes = Enum.uniq(Enum.map(given, fn v -> shape_of(c, v, scope, f) end))
+    if length(given) < 2 or not null?(e, "Right") or "" in shapes or length(shapes) < 2 or list_typed?(c, e, scope, f) do false else
+      case declared_holding(c, given, scope, f) do
+        some(held) -> note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), "value\u{1F}list\u{1F}=list[" <> held <> "]", -54))
+        none ->
+          if Enum.filter(shapes, fn shape -> tag_shape?(shape) end) == [] do false else
+            note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), "value\u{1F}list\u{1F}\u{1E}" <> Enum.join(shapes, " | "), -54))
+          end
+      end
+    end
+  end
+  def list_typed?(c: Ctx, e: AlchemJson.J, scope: map[string, string], f: Flow): boolean do
+    nothing: list[Note] = []
+    scratch = held(Agent.start(fn -> nothing end))
+    typed = list_items(%Ctx{c | notes: scratch}, e, scope, "", f)
+    Agent.stop(scratch)
+    case typed do
+      ok(_) -> true
+      error(_) -> false
+    end
+  end
+  def list_items(c: Ctx, e: AlchemJson.J, scope: map[string, string], given: string, f: Flow): result[tuple[string, Flow], tuple[string, string]] do
     args = its(e, "Args")
     if args == [] and given == "" do fail(e, "empty list requires an expected list type") else
       start: result[tuple[string, Flow], tuple[string, string]] = ok({given, f})
@@ -6063,9 +6093,11 @@ defmodule AlchemTyping do
   # name = [] whose later uses take a list of any type (IO.inspect,
   # length): a list of integers, under empty@LINE:COLUMN of the list with
   # where the name is bound (list).
-  def empty_hinted(s: AlchemJson.J, rest: list[AlchemJson.J], scope: map[string, string]): map[string, string] do
+  def empty_hinted(s: AlchemJson.J, rest: list[AlchemJson.J], scope0: map[string, string]): map[string, string] do
     e = g(s, "Expr")
     pattern = g(s, "Pattern")
+    # (A list bound to a name is typed at its binding, listed_noted.)
+    scope = if tx(s, "Kind") == "bind" and tx(e, "Kind") == "list" do Map.put(scope0, "bound@" <> spot(e), "") else scope0 end
     if tx(s, "Kind") != "bind" or tx(s, "Declared") != "" or tx(e, "Kind") != "list" or its(e, "Args") != [] or not null?(e, "Right") or tx(pattern, "Kind") != "name" do scope else
       if agnostic?(AlchemJson.J.list(rest), tx(pattern, "Name")) do Map.put(scope, "empty@" <> spot(e), spot(pattern)) else scope end
     end
