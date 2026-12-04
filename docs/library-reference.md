@@ -6063,10 +6063,10 @@ alx> Date.end_of_week(~D[2026-03-18])
 ### Date.from_erl
 
 ```
-Date.from_erl(tuple[integer,integer,integer]) -> result[Date,string]
+Date.from_erl(tuple[integer,integer,integer]) -> result[Date,atom]
 ```
 
-The date of an Erlang {year, month, day}, or an error for one that is no date.
+The date of an Erlang {year, month, day}, or an error for one that is no date. The reason is an atom, as Elixir's (:invalid_format, :invalid_date, :invalid_time, :invalid_unix_time, :invalid_duration, :time_zone_not_found); matched as error(text), in a function that writes ok(...) or error(...), it is the library's message.
 
 ```elixir
 alx> Date.from_erl({2024, 2, 29})
@@ -6102,10 +6102,10 @@ alx> Date.from_gregorian_days(739310)
 ### Date.from_iso8601
 
 ```
-Date.from_iso8601(string) -> result[Date,string]
+Date.from_iso8601(string) -> result[Date,atom]
 ```
 
-Parses YYYY-MM-DD text, returning ok(date) or error(reason).
+Parses YYYY-MM-DD text, returning ok(date) or error(reason). The reason is an atom, as Elixir's (:invalid_format, :invalid_date, :invalid_time, :invalid_unix_time, :invalid_duration, :time_zone_not_found); matched as error(text), in a function that writes ok(...) or error(...), it is the library's message.
 
 ```elixir
 alx> Date.from_iso8601("2026-03-18")
@@ -6154,10 +6154,10 @@ alx> Date.months_in_year(~D[2024-02-29])
 ### Date.new
 
 ```
-Date.new(integer, integer, integer) -> result[Date,string]
+Date.new(integer, integer, integer) -> result[Date,atom]
 ```
 
-Builds a date from year, month and day, returning an error for a date that does not exist.
+Builds a date from year, month and day, returning an error for a date that does not exist. The reason is an atom, as Elixir's (:invalid_format, :invalid_date, :invalid_time, :invalid_unix_time, :invalid_duration, :time_zone_not_found); matched as error(text), in a function that writes ok(...) or error(...), it is the library's message.
 
 ```elixir
 alx> Date.new(2026, 3, 18)
@@ -6393,11 +6393,11 @@ alx> Time.diff(~T[10:01:00], ~T[10:00:00])
 ### Time.from_erl
 
 ```
-Time.from_erl(tuple[integer,integer,integer]) -> result[Time,string]
-Time.from_erl(tuple[integer,integer,integer], tuple[integer,integer]) -> result[Time,string]
+Time.from_erl(tuple[integer,integer,integer]) -> result[Time,atom]
+Time.from_erl(tuple[integer,integer,integer], tuple[integer,integer]) -> result[Time,atom]
 ```
 
-The time of an Erlang {hour, minute, second}, with no fraction or the microseconds given, or an error for one that is no time.
+The time of an Erlang {hour, minute, second}, with no fraction or the microseconds given, or an error for one that is no time. The reason is an atom, as Elixir's (:invalid_format, :invalid_date, :invalid_time, :invalid_unix_time, :invalid_duration, :time_zone_not_found); matched as error(text), in a function that writes ok(...) or error(...), it is the library's message.
 
 ```elixir
 alx> Time.from_erl({13, 4, 5})
@@ -6422,10 +6422,10 @@ alx> Time.from_erl!({13, 4, 5})
 ### Time.from_iso8601
 
 ```
-Time.from_iso8601(string) -> result[Time,string]
+Time.from_iso8601(string) -> result[Time,atom]
 ```
 
-Parses HH:MM:SS text, returning ok(time) or error(reason).
+Parses HH:MM:SS text, returning ok(time) or error(reason). The reason is an atom, as Elixir's (:invalid_format, :invalid_date, :invalid_time, :invalid_unix_time, :invalid_duration, :time_zone_not_found); matched as error(text), in a function that writes ok(...) or error(...), it is the library's message.
 
 ```elixir
 alx> Time.from_iso8601("13:04:05")
@@ -6478,11 +6478,11 @@ true
 ### Time.new
 
 ```
-Time.new(integer, integer, integer) -> result[Time,string]
-Time.new(integer, integer, integer, integer) -> result[Time,string]
+Time.new(integer, integer, integer) -> result[Time,atom]
+Time.new(integer, integer, integer, integer) -> result[Time,atom]
 ```
 
-Builds a time from hour, minute, second and optionally microsecond, returning an error when out of range. A microsecond given has all six digits of precision, as in Elixir.
+Builds a time from hour, minute, second and optionally microsecond, returning an error when out of range. A microsecond given has all six digits of precision, as in Elixir. The reason is an atom, as Elixir's (:invalid_format, :invalid_date, :invalid_time, :invalid_unix_time, :invalid_duration, :time_zone_not_found); matched as error(text), in a function that writes ok(...) or error(...), it is the library's message.
 
 ```elixir
 alx> Time.new(13, 4, 5)
@@ -6713,10 +6713,10 @@ alx> NaiveDateTime.end_of_day(~N[2024-02-29 13:04:05])
 ### NaiveDateTime.from_erl
 
 ```
-NaiveDateTime.from_erl(tuple[tuple[integer,integer,integer],tuple[integer,integer,integer]]) -> result[NaiveDateTime,string]
+NaiveDateTime.from_erl(tuple[tuple[integer,integer,integer],tuple[integer,integer,integer]]) -> result[NaiveDateTime,atom]
 ```
 
-The date and time of an Erlang {{year, month, day}, {hour, minute, second}}, or an error.
+The date and time of an Erlang {{year, month, day}, {hour, minute, second}}, or an error. The reason is an atom, as Elixir's (:invalid_format, :invalid_date, :invalid_time, :invalid_unix_time, :invalid_duration, :time_zone_not_found); matched as error(text), in a function that writes ok(...) or error(...), it is the library's message.
 
 ```elixir
 alx> NaiveDateTime.from_erl({{2024, 2, 29}, {13, 4, 5}})
@@ -6753,10 +6753,10 @@ alx> NaiveDateTime.from_gregorian_seconds(63876000000)
 ### NaiveDateTime.from_iso8601
 
 ```
-NaiveDateTime.from_iso8601(string) -> result[NaiveDateTime,string]
+NaiveDateTime.from_iso8601(string) -> result[NaiveDateTime,atom]
 ```
 
-Parses date and time text, returning ok(value) or error(reason).
+Parses date and time text, returning ok(value) or error(reason). The reason is an atom, as Elixir's (:invalid_format, :invalid_date, :invalid_time, :invalid_unix_time, :invalid_duration, :time_zone_not_found); matched as error(text), in a function that writes ok(...) or error(...), it is the library's message.
 
 ```elixir
 alx> NaiveDateTime.from_iso8601("2026-01-05T13:04:05")
@@ -6779,11 +6779,11 @@ alx> NaiveDateTime.from_iso8601!("2026-01-05 13:04:05")
 ### NaiveDateTime.new
 
 ```
-NaiveDateTime.new(Date, Time) -> result[NaiveDateTime,string]
-NaiveDateTime.new(integer, integer, integer, integer, integer, integer) -> result[NaiveDateTime,string]
+NaiveDateTime.new(Date, Time) -> result[NaiveDateTime,atom]
+NaiveDateTime.new(integer, integer, integer, integer, integer, integer) -> result[NaiveDateTime,atom]
 ```
 
-Builds from a date and a time, or from year, month, day, hour, minute and second.
+Builds from a date and a time, or from year, month, day, hour, minute and second. The reason is an atom, as Elixir's (:invalid_format, :invalid_date, :invalid_time, :invalid_unix_time, :invalid_duration, :time_zone_not_found); matched as error(text), in a function that writes ok(...) or error(...), it is the library's message.
 
 ```elixir
 alx> NaiveDateTime.new(~D[2026-01-05], ~T[13:04:05])
@@ -7011,10 +7011,10 @@ alx> DateTime.from_gregorian_seconds(63876000000)
 ### DateTime.from_iso8601
 
 ```
-DateTime.from_iso8601(string) -> result[tuple[DateTime,integer],string]
+DateTime.from_iso8601(string) -> {:ok, DateTime, integer} | {:error, atom}
 ```
 
-Parses text with a zone offset, returning the moment in UTC with the offset in seconds.
+Parses text with a zone offset, returning the moment in UTC with the offset in seconds. As Elixir's: {:ok, datetime, offset}, or {:error, reason}, the reason :invalid_format, :invalid_date, :invalid_time or :missing_offset. Matched as ok({datetime, offset}) or error(text), it is the library's result.
 
 ```elixir
 alx> DateTime.from_iso8601("2026-01-05T13:04:05+02:00")
@@ -7024,10 +7024,10 @@ ok({~U[2026-01-05 11:04:05Z], 7200})
 ### DateTime.from_naive
 
 ```
-DateTime.from_naive(NaiveDateTime, string) -> result[DateTime,string]
+DateTime.from_naive(NaiveDateTime, string) -> result[DateTime,atom]
 ```
 
-Reads a date and time as the wall clock of a time zone. A time the clocks skipped moves forward by the gap, and one they repeated takes its first occurrence.
+Reads a date and time as the wall clock of a time zone. A time the clocks skipped moves forward by the gap, and one they repeated takes its first occurrence. The reason is an atom, as Elixir's (:invalid_format, :invalid_date, :invalid_time, :invalid_unix_time, :invalid_duration, :time_zone_not_found); matched as error(text), in a function that writes ok(...) or error(...), it is the library's message.
 
 ```elixir
 alx> case DateTime.from_naive(~N[2026-01-05 13:00:00], "Europe/Paris") do
@@ -7056,10 +7056,10 @@ alx> DateTime.from_naive!(~N[2026-01-05 13:04:05], "Etc/UTC")
 ### DateTime.from_unix
 
 ```
-DateTime.from_unix(integer) -> result[DateTime,string]
+DateTime.from_unix(integer) -> result[DateTime,atom]
 ```
 
-The moment a number of seconds after the Unix epoch.
+The moment a number of seconds after the Unix epoch. The reason is an atom, as Elixir's (:invalid_format, :invalid_date, :invalid_time, :invalid_unix_time, :invalid_duration, :time_zone_not_found); matched as error(text), in a function that writes ok(...) or error(...), it is the library's message.
 
 ```elixir
 alx> DateTime.from_unix(86400)
@@ -7082,11 +7082,11 @@ alx> DateTime.from_unix!(0)
 ### DateTime.new
 
 ```
-DateTime.new(Date, Time) -> result[DateTime,string]
-DateTime.new(Date, Time, string) -> result[DateTime,string]
+DateTime.new(Date, Time) -> result[DateTime,atom]
+DateTime.new(Date, Time, string) -> result[DateTime,atom]
 ```
 
-A date and a time of day in UTC, or as the wall clock of the zone given; an error for an unknown zone or a date and time that is none.
+A date and a time of day in UTC, or as the wall clock of the zone given; an error for an unknown zone or a date and time that is none. The reason is an atom, as Elixir's (:invalid_format, :invalid_date, :invalid_time, :invalid_unix_time, :invalid_duration, :time_zone_not_found); matched as error(text), in a function that writes ok(...) or error(...), it is the library's message.
 
 ```elixir
 alx> DateTime.new(~D[2024-02-29], ~T[13:04:05])
@@ -7110,10 +7110,10 @@ alx> DateTime.new!(~D[2024-02-29], ~T[13:04:05])
 ### DateTime.now
 
 ```
-DateTime.now(string) -> result[DateTime,string]
+DateTime.now(string) -> result[DateTime,atom]
 ```
 
-The current moment in a time zone.
+The current moment in a time zone. The reason is an atom, as Elixir's (:invalid_format, :invalid_date, :invalid_time, :invalid_unix_time, :invalid_duration, :time_zone_not_found); matched as error(text), in a function that writes ok(...) or error(...), it is the library's message.
 
 ```elixir
 alx> case DateTime.now("Asia/Tokyo") do
@@ -7157,10 +7157,10 @@ alx> DateTime.to_iso8601(DateTime.shift(paris, Duration.hours(24)))
 ### DateTime.shift_zone
 
 ```
-DateTime.shift_zone(DateTime, string) -> result[DateTime,string]
+DateTime.shift_zone(DateTime, string) -> result[DateTime,atom]
 ```
 
-The same moment as the wall clock of another time zone shows it, by its name in the zone database, which is built into the program. An unknown name is an error.
+The same moment as the wall clock of another time zone shows it, by its name in the zone database, which is built into the program. An unknown name is an error. The reason is an atom, as Elixir's (:invalid_format, :invalid_date, :invalid_time, :invalid_unix_time, :invalid_duration, :time_zone_not_found); matched as error(text), in a function that writes ok(...) or error(...), it is the library's message.
 
 ```elixir
 alx> case DateTime.shift_zone(~U[2026-01-05T12:00:00Z], "Europe/Paris") do
@@ -7367,10 +7367,10 @@ alx> Duration.days(3).day
 ### Duration.from_iso8601
 
 ```
-Duration.from_iso8601(string) -> result[Duration,string]
+Duration.from_iso8601(string) -> result[Duration,atom]
 ```
 
-Parses an ISO 8601 duration such as P1Y2M3DT4H5M6S.
+Parses an ISO 8601 duration such as P1Y2M3DT4H5M6S. The reason is an atom, as Elixir's (:invalid_format, :invalid_date, :invalid_time, :invalid_unix_time, :invalid_duration, :time_zone_not_found); matched as error(text), in a function that writes ok(...) or error(...), it is the library's message.
 
 ```elixir
 alx> Duration.from_iso8601("P2Y1M4DT3H7M1.5S")
@@ -9636,10 +9636,10 @@ true
 ### Version.parse
 
 ```
-Version.parse(string) -> result[Version,string]
+Version.parse(string) -> {:ok, Version} | :error
 ```
 
-Parses a semantic version into a Version struct, with its pre-release identifiers and build metadata.
+Parses a semantic version into a Version struct, with its pre-release identifiers and build metadata. As Elixir's: {:ok, version} or :error. Matched as ok(version) or error(text), it is the library's result.
 
 ```elixir
 alx> ok(v) = Version.parse("2.10.3")

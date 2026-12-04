@@ -196,6 +196,106 @@
   def _uri_decoded_www_form(text: string): string do
     Kernel._uri_decoded(String.replace(text, "+", " "))
   end
+# Elixir's reasons of the calendar's results, as atoms: what a library's
+# message says (AlchemTyping.calendar_named).
+#: _calendar/1 needs _calendar_reason/1
+  def _calendar(r: result[a, string]): result[a, atom] do
+    case r do
+      ok(v) -> ok(v)
+      error(reason) -> error(Kernel._calendar_reason(reason))
+    end
+  end
+#: _calendar_reason/1
+  def _calendar_reason(reason: string): atom do
+    if String.starts_with?(reason, "unknown time zone") do :time_zone_not_found else
+      if String.starts_with?(reason, "the Unix time") do :invalid_unix_time else
+        if String.starts_with?(reason, "invalid duration") do :invalid_duration else
+          if String.starts_with?(reason, "invalid time") do :invalid_time else
+            if String.starts_with?(reason, "invalid date") do :invalid_date else :invalid_format end
+          end
+        end
+      end
+    end
+  end
+# Whether a text starts as a shape says: d a digit, any other character
+# itself.
+#: _shaped/3 needs _shaped/3 Kernel.binary_part/3
+  def _shaped(text: string, shape: string, at: integer): boolean do
+    if at == byte_size(shape) do true else
+      if at >= byte_size(text) do false else
+        want = binary_part(shape, at, 1)
+        have = binary_part(text, at, 1)
+        if (if want == "d" do have >= "0" and have <= "9" else want == have end) do Kernel._shaped(text, shape, at + 1) else false end
+      end
+    end
+  end
+# Elixir's Date.from_iso8601: :invalid_format for a text that is not
+# written as a date, :invalid_date for one that names no day.
+#: _date_iso/1 needs Date.from_iso8601/1 _shaped/3
+  def _date_iso(text: string): result[Date, atom] do
+    case Date.from_iso8601(text) do
+      ok(d) -> ok(d)
+      error(_) -> error(if byte_size(text) == 10 and Kernel._shaped(text, "dddd-dd-dd", 0) do :invalid_date else :invalid_format end)
+    end
+  end
+#: _time_iso/1 needs Time.from_iso8601/1 _shaped/3
+  def _time_iso(text: string): result[Time, atom] do
+    case Time.from_iso8601(text) do
+      ok(t) -> ok(t)
+      error(_) -> error(if Kernel._shaped(text, "dd:dd:dd", 0) do :invalid_time else :invalid_format end)
+    end
+  end
+# Why a text is no date and time: its date, its time, or how it is written.
+#: _naive_reason/1 needs Date.from_iso8601/1 _shaped/3 Kernel.binary_part/3
+  def _naive_reason(text: string): atom do
+    if not (Kernel._shaped(text, "dddd-dd-ddTdd:dd:dd", 0) or Kernel._shaped(text, "dddd-dd-dd dd:dd:dd", 0)) do :invalid_format else
+      case Date.from_iso8601(binary_part(text, 0, 10)) do
+        ok(_) -> :invalid_time
+        error(_) -> :invalid_date
+      end
+    end
+  end
+#: _naive_iso/1 needs NaiveDateTime.from_iso8601/1 _naive_reason/1
+  def _naive_iso(text: string): result[NaiveDateTime, atom] do
+    case NaiveDateTime.from_iso8601(text) do
+      ok(n) -> ok(n)
+      error(_) -> error(Kernel._naive_reason(text))
+    end
+  end
+# Elixir's DateTime.from_iso8601: {:ok, datetime, offset}, or {:error,
+# reason}, :missing_offset for a date and time that says none.
+#: _datetime_iso/1 needs DateTime.from_iso8601/1 NaiveDateTime.from_iso8601/1 _naive_reason/1
+  def _datetime_iso(text: string): Binary.Datetime_parsed__tagged do
+    case DateTime.from_iso8601(text) do
+      ok({d, offset}) -> Binary.Datetime_parsed__tagged.ok__2(d, offset)
+      error(_) ->
+        case NaiveDateTime.from_iso8601(text) do
+          ok(_) -> Binary.Datetime_parsed__tagged.error__1(:missing_offset)
+          error(_) -> Binary.Datetime_parsed__tagged.error__1(Kernel._naive_reason(text))
+        end
+    end
+  end
+# Elixir's NaiveDateTime.new/6, which says whether the date or the time is
+# the one that is not.
+#: _naive_new/6 needs NaiveDateTime.new/6 Date.new/3
+  def _naive_new(y: integer, m: integer, d: integer, h: integer, i: integer, s: integer): result[NaiveDateTime, atom] do
+    case NaiveDateTime.new(y, m, d, h, i, s) do
+      ok(n) -> ok(n)
+      error(_) ->
+        case Date.new(y, m, d) do
+          ok(_) -> error(:invalid_time)
+          error(_) -> error(:invalid_date)
+        end
+    end
+  end
+# Elixir's Version.parse: {:ok, version} or :error.
+#: _version_parsed/1 needs Version.parse/1
+  def _version_parsed(text: string): Binary.Fetched__tagged[Version] do
+    case Version.parse(text) do
+      ok(v) -> Binary.Fetched__tagged.ok__1(v)
+      error(_) -> Binary.Fetched__tagged.error__0
+    end
+  end
 # Whether a process traps exits and is not over.
 #: _traps/1
   def _traps(p: pid[tuple[]]): boolean do
