@@ -124,7 +124,9 @@ def quiet(seen, text, pinned=None):
 # does, at the least: the count may only grow.
 EXPLAINED = 2005
 # And of the probes, how many check answers as the pinned command does.
-PROBED = 427
+# Four the pinned command refused compare an integer with a string in a
+# test's assert, which Elixir takes (false), as check now does.
+PROBED = 423
 
 
 def verify(compiler):

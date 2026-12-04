@@ -761,9 +761,9 @@ defmodule AlchemGenServer do
     {head, parts} = AlchemTypeNames.split_type(param(tree, "handle_call", 1))
     reply = first_known([if head == "fn" and length(parts) == 2 do hd(parts) else "" end, learned(noted, "__probe_reply", 0), learned(noted, "__probe_reply_next", 0)])
     names = Enum.map(its(tree, "Types"), fn d -> tx(d, "Local") end)
-    {call, call_union} = message_type(tree, "handle_call", "call", fresh_name("call_request", names), noted)
-    {cast, cast_union} = message_type(tree, "handle_cast", "cast", fresh_name("cast_request", names), noted)
-    {info, info_union} = message_type(tree, "handle_info", "info", fresh_name("info_message", names), noted)
+    {call, call_union} = message_type(tree, state, "handle_call", "call", fresh_name("call_request", names), noted)
+    {cast, cast_union} = message_type(tree, state, "handle_cast", "cast", fresh_name("cast_request", names), noted)
+    {info, info_union} = message_type(tree, state, "handle_info", "info", fresh_name("info_message", names), noted)
     next = if Enum.all?(clauses_of(tree, "handle_continue"), fn f -> String.starts_with?(shape_of_param(hd(its(f, "Params"))), ":") end) do "atom" else learned(noted, "__probe_next", 1) end
     stated = Enum.map(Enum.drop(callbacks(), 1), fn {name, arity} -> {name, arity - 1, state} end)
     extras = case Enum.find(noted, fn {k, _} -> k == "probe:extras:" end) do
@@ -841,7 +841,7 @@ defmodule AlchemGenServer do
   # take and the program sends: atom where every one is an atom, else a
   # union of them, named name, its tuples' values of the types sent; "" where
   # that is not known.
-  def message_type(tree: AlchemJson.J, callback: string, kind: string, name: string, noted: list[tuple[string, list[string]]]): tuple[string, string] do
+  def message_type(tree: AlchemJson.J, state: string, callback: string, kind: string, name: string, noted: list[tuple[string, list[string]]]): tuple[string, string] do
     if clauses_of(tree, callback) == [] or param(tree, callback, 0) != "" do {"", ""} else
       prefix = "probe:" <> kind <> ":"
       sent = Enum.flat_map(noted, fn {k, types} -> if String.starts_with?(k, prefix) do [{String.replace_prefix(k, prefix, ""), types}] else [] end end)
@@ -854,7 +854,7 @@ defmodule AlchemGenServer do
           if tuples == [] and atoms == [] and length(others) == 1 do {usable(String.replace_prefix(hd(others), "=", "")), ""} else {"", ""} end
         else
           if tuples == [] do {"atom", ""} else
-            variants = Enum.map(atoms, fn a -> {a, true} end) ++ Enum.map(tuples, fn s -> variant_written(s, sent) end)
+            variants = Enum.map(atoms, fn a -> {a, true} end) ++ Enum.map(tuples, fn s -> variant_written(s, sent, tree, callback, state) end)
             if Enum.any?(variants, fn {_, known} -> not known end) do {"", ""} else
               {name, "@type " <> name <> " :: " <> Enum.join(Enum.map(variants, fn {v, _} -> v end), " | ")}
             end
@@ -864,13 +864,55 @@ defmodule AlchemGenServer do
     end
   end
   def tuple_shape?(s: string): boolean do String.contains?(s, "/") and not String.starts_with?(s, "=") end
-  def variant_written(shape: string, sent: list[tuple[string, list[string]]]): tuple[string, boolean] do
+  def variant_written(shape: string, sent: list[tuple[string, list[string]]], tree: AlchemJson.J, callback: string, state: string): tuple[string, boolean] do
     tag = hd(String.split(shape, "/"))
-    case Enum.find(sent, fn {s, _} -> s == shape end) do
-      some({_, types}) ->
-        kept = Enum.map(types, fn t -> usable(t) end)
-        {"{:" <> tag <> ", " <> Enum.join(kept, ", ") <> "}", not ("" in kept)}
-      none -> {"", false}
+    types = case Enum.find(sent, fn {s, _} -> s == shape end) do
+      some({_, given}) -> Enum.map(given, fn t -> usable(t) end)
+      none -> guessed_fields(tree, callback, shape, state)
+    end
+    if types == [] or "" in types do {"", false} else {"{:" <> tag <> ", " <> Enum.join(types, ", ") <> "}", true} end
+  end
+  # The values of a message no call sends, which only its clause names:
+  # each of the state's type where the clause puts it with the state in
+  # arithmetic (n + k), of its elements' where it is the head of a list
+  # onto the state ([k | items]); [] where that does not say.
+  def guessed_fields(tree: AlchemJson.J, callback: string, shape: string, state: string): list[string] do
+    case Enum.find(clauses_of(tree, callback), fn f -> shape_of_param(hd(its(f, "Params"))) == shape end) do
+      some(f) ->
+        held = tx(List.last(its(f, "Params"), AlchemJson.J.null), "Name")
+        fields = Enum.drop(its(g(hd(its(f, "Params")), "Pattern"), "Children"), 1)
+        Enum.map(fields, fn field -> guessed_field(g(f, "Body"), tx(field, "Name"), held, state) end)
+      none -> []
+    end
+  end
+  def guessed_field(body: AlchemJson.J, name: string, held: string, state: string): string do
+    {head, parts} = AlchemTypeNames.split_type(state)
+    if name == "" or held == "" or state == "" do "" else
+      if (state == "integer" or state == "float") and beside?(body, name, held) do state else
+        if head == "list" and length(parts) == 1 and consed?(body, name, held) do hd(parts) else "" end
+      end
+    end
+  end
+  # name op held or held op name, op arithmetic, somewhere in j.
+  def beside?(j: AlchemJson.J, name: string, held: string): boolean do
+    case j do
+      AlchemJson.J.list(items) -> Enum.any?(items, fn i -> beside?(i, name, held) end)
+      AlchemJson.J.object(fields) ->
+        if tx(j, "Kind") == "binary" and tx(j, "Op") in ["+", "-", "*", "/"] and paired?(g(j, "Left"), g(j, "Right"), name, held) do true else Enum.any?(fields, fn {_, v} -> beside?(v, name, held) end) end
+      _ -> false
+    end
+  end
+  def paired?(a: AlchemJson.J, b: AlchemJson.J, name: string, held: string): boolean do
+    (named_as?(a, name) and named_as?(b, held)) or (named_as?(a, held) and named_as?(b, name))
+  end
+  def named_as?(e: AlchemJson.J, name: string): boolean do tx(e, "Kind") == "name" and tx(e, "Name") == name end
+  # [name | held] somewhere in j.
+  def consed?(j: AlchemJson.J, name: string, held: string): boolean do
+    case j do
+      AlchemJson.J.list(items) -> Enum.any?(items, fn i -> consed?(i, name, held) end)
+      AlchemJson.J.object(fields) ->
+        if tx(j, "Kind") == "list" and length(its(j, "Args")) == 1 and named_as?(hd(its(j, "Args")), name) and named_as?(g(j, "Right"), held) do true else Enum.any?(fields, fn {_, v} -> consed?(v, name, held) end) end
+      _ -> false
     end
   end
 end

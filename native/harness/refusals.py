@@ -10,7 +10,8 @@ said with the place of the function at least, and so is one that calls a
 function whose result follows Elixir where the pinned one's did not
 (elixir_forms.started), which the pinned reason may no longer fit; one the
 pinned command refused for an integer met by a float is taken, as Elixir's
-arithmetic takes it. Nothing
+arithmetic takes it, and so is one that compares values of different types
+with == or !=, as Elixir does. Nothing
 is refused with the one message alone.
 
     refusals.py --record PINNED   write refusals.json.xz from the pinned command line
@@ -114,6 +115,10 @@ def verify(compiler):
             # a variable bound outside (an else arm of a with among them), a
             # variable named map or length, and with ..., do: value: taken,
             # or refused for what follows.
+            departed += 1
+        elif held[key] and seen[key] == '' and re.search(r': expected [a-z_\[\], ]+, found [a-z_\[\], ]+$', held[key]) and re.search(r'[=!]= ', text):
+            # == or != of values of different types, which Elixir takes:
+            # false, or true.
             departed += 1
         elif held[key] and started(text):
             departed += 1
