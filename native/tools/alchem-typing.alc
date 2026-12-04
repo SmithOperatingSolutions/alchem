@@ -1930,21 +1930,9 @@ defmodule AlchemTyping do
       none -> ""
     end
     args = its(e, "Args")
-    hinted = if args == [] and given == "" do Map.get(scope, "empty@" <> spot(e)) else none end
+    hinted = if args == [] and given == "" do empty_bound(c, e, scope, f) else none end
     case hinted do
-      some(bound) ->
-        # (empty_hinted): the compiler is given name: list[integer] = [].
-        place = String.split(bound, ":")
-        line = case Integer.parse(Enum.at(place, 0, "")) do
-          ok(n) -> n
-          error(_) -> 0
-        end
-        column = case Integer.parse(Enum.at(place, 1, "")) do
-          ok(n) -> n
-          error(_) -> 0
-        end
-        note(c, Note.tagged(current_source(c), line, column, "bound\u{1F}list[integer]", -52))
-        typed("list[integer]", f)
+      some(made) -> made
       none -> listed(c, e, scope, given, f)
     end
   end
@@ -2113,8 +2101,13 @@ defmodule AlchemTyping do
     end
   end
   def noted_map(c: Ctx, e: AlchemJson.J, scope: map[string, string], want: string, f: Flow): result[tuple[string, Flow], tuple[string, string]] do
-    case not Map.has_key?(scope, "bound@" <> spot(e)) and want == "" and mixed_map_noted(c, e, scope, f) do
-      _ -> plain_map_literal(c, e, scope, want, f)
+    hinted = if its(e, "Keys") == [] and want == "" do empty_bound(c, e, scope, f) else none end
+    case hinted do
+      some(made) -> made
+      none ->
+        case not Map.has_key?(scope, "bound@" <> spot(e)) and want == "" and mixed_map_noted(c, e, scope, f) do
+          _ -> plain_map_literal(c, e, scope, want, f)
+        end
     end
   end
   def plain_map_literal(c: Ctx, e: AlchemJson.J, scope: map[string, string], want: string, f: Flow): result[tuple[string, Flow], tuple[string, string]] do
@@ -6103,7 +6096,7 @@ defmodule AlchemTyping do
       case sofar do
         error(stop) -> error(stop)
         ok({returned, now, flow}) ->
-          step = if returned do error(at(s, "unreachable statement after return")) else statement(c, s, i == count - 1, empty_hinted(s, Enum.drop(body, i + 1), fn_hinted(c, s, Enum.drop(body, i + 1), now, flow)), result, flow) end
+          step = if returned do error(at(s, "unreachable statement after return")) else statement(c, s, i == count - 1, empty_hinted(c, flow, s, Enum.drop(body, i + 1), fn_hinted(c, s, Enum.drop(body, i + 1), now, flow)), result, flow) end
           case step do
             # A walk that only learns names goes on past what it cannot
             # type yet.
@@ -6137,13 +6130,78 @@ defmodule AlchemTyping do
   # name = [] whose later uses take a list of any type (IO.inspect,
   # length): a list of integers, under empty@LINE:COLUMN of the list with
   # where the name is bound (list).
-  def empty_hinted(s: AlchemJson.J, rest: list[AlchemJson.J], scope0: map[string, string]): map[string, string] do
+  def empty_hinted(c: Ctx, f: Flow, s: AlchemJson.J, rest: list[AlchemJson.J], scope0: map[string, string]): map[string, string] do
     e = g(s, "Expr")
     pattern = g(s, "Pattern")
     # (A list bound to a name is typed at its binding, listed_noted.)
     scope = if tx(s, "Kind") == "bind" and (tx(e, "Kind") == "list" or tx(e, "Kind") == "map") do Map.put(scope0, "bound@" <> spot(e), "") else scope0 end
-    if tx(s, "Kind") != "bind" or tx(s, "Declared") != "" or tx(e, "Kind") != "list" or its(e, "Args") != [] or not null?(e, "Right") or tx(pattern, "Kind") != "name" do scope else
-      if agnostic?(AlchemJson.J.list(rest), tx(pattern, "Name")) do Map.put(scope, "empty@" <> spot(e), spot(pattern)) else scope end
+    listed = tx(e, "Kind") == "list" and its(e, "Args") == [] and null?(e, "Right")
+    mapped = tx(e, "Kind") == "map" and its(e, "Keys") == [] and null?(e, "Left")
+    if tx(s, "Kind") != "bind" or tx(s, "Declared") != "" or tx(pattern, "Kind") != "name" or not (listed or mapped) do scope else
+      # What its first later use makes it: Map.put(name, k, v), [x | name],
+      # name ++ list; else a list any type of which its uses take.
+      used = used_type(c, AlchemJson.J.list(rest), tx(pattern, "Name"), scope, f)
+      fits = used != "" and String.starts_with?(used, if listed do "list[" else "map[" end)
+      if fits do Map.put(scope, "empty@" <> spot(e), spot(pattern) <> "\u{1E}" <> used) else
+        if listed and agnostic?(AlchemJson.J.list(rest), tx(pattern, "Name")) do Map.put(scope, "empty@" <> spot(e), spot(pattern) <> "\u{1E}list[integer]") else scope end
+      end
+    end
+  end
+  # The type the first use of name in j gives it, "" for none.
+  def used_type(c: Ctx, j: AlchemJson.J, name: string, scope: map[string, string], f: Flow): string do
+    case j do
+      AlchemJson.J.list(items) -> first_used(c, items, name, scope, f)
+      AlchemJson.J.object(fields) ->
+        here = use_type(c, j, name, scope, f)
+        if here != "" do here else first_used(c, Enum.map(fields, fn {_, v} -> v end), name, scope, f) end
+      _ -> ""
+    end
+  end
+  def first_used(c: Ctx, items: list[AlchemJson.J], name: string, scope: map[string, string], f: Flow): string do
+    case items do
+      [] -> ""
+      [i | rest] ->
+        found = used_type(c, i, name, scope, f)
+        if found != "" do found else first_used(c, rest, name, scope, f) end
+    end
+  end
+  def use_type(c: Ctx, j: AlchemJson.J, name: string, scope: map[string, string], f: Flow): string do
+    args = its(j, "Args")
+    kind = tx(j, "Kind")
+    if kind == "call" and tx(j, "Name") in ["Map.put", "Map.put_new", "Map.update", "Map.update!"] and length(args) >= 3 and named_use?(hd(args), name) do
+      k = shape_type(c, Enum.at(args, 1, nojson()), scope, f)
+      v = shape_type(c, Enum.at(args, 2, nojson()), scope, f)
+      if k == "" or v == "" do "" else "map[" <> k <> "," <> v <> "]" end
+    else
+      if kind == "list" and args != [] and named_use?(g(j, "Right"), name) do
+        head = shape_type(c, hd(args), scope, f)
+        if head == "" do "" else "list[" <> head <> "]" end
+      else
+        if kind == "binary" and tx(j, "Op") == "++" and named_use?(g(j, "Left"), name) do shape_type(c, g(j, "Right"), scope, f) else
+          if kind == "binary" and tx(j, "Op") == "++" and named_use?(g(j, "Right"), name) do shape_type(c, g(j, "Left"), scope, f) else "" end
+        end
+      end
+    end
+  end
+  def named_use?(e: AlchemJson.J, name: string): boolean do tx(e, "Kind") == "name" and tx(e, "Name") == name end
+  # An empty list or map its binding's later use types (empty_hinted): of
+  # that type, the compiler given name: type = [] (-52).
+  def empty_bound(c: Ctx, e: AlchemJson.J, scope: map[string, string], f: Flow): option[result[tuple[string, Flow], tuple[string, string]]] do
+    case Map.get(scope, "empty@" <> spot(e)) do
+      none -> none
+      some(hint) ->
+        [bound, typ] = String.split(hint, "\u{1E}")
+        place = String.split(bound, ":")
+        line = case Integer.parse(Enum.at(place, 0, "")) do
+          ok(n) -> n
+          error(_) -> 0
+        end
+        column = case Integer.parse(Enum.at(place, 1, "")) do
+          ok(n) -> n
+          error(_) -> 0
+        end
+        note(c, Note.tagged(current_source(c), line, column, "bound\u{1F}" <> typ, -52))
+        some(typed(typ, f))
     end
   end
   def agnostic?(j: AlchemJson.J, name: string): boolean do
