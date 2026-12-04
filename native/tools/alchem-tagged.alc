@@ -143,6 +143,29 @@ defmodule AlchemTagged do
       applied(text, Enum.sort_by(taken ++ declared, fn e -> 0 - e.start end))
     end
   end
+  # A rescue arm's name made Elixir's RuntimeError of the failure's
+  # message (-64, AlchemTyping.rescued_branch): the arm takes the message
+  # as name__r and binds the name where its body starts.
+  def rescued_edits(text: string, at: integer, name: string): list[Edit] do
+    stop = at + byte_size(name)
+    arrow = arrow_at(text, stop)
+    after = arrow + 2
+    line_end = line_stop(text, after)
+    alone = String.trim(AlchemLexer.part(text, after, line_end)) == ""
+    if not AlchemLexer.starts?(text, at, name) or not AlchemLexer.starts?(text, arrow, "->") do [] else
+      # (Bound on the line the body starts on, which keeps the lines a
+      # test's coverage counts.)
+      first = if alone do skip_blank(text, line_end + 1) else skip_blank(text, after) end
+      made = name <> " = %RuntimeError.RuntimeError{message: Kernel._exception(" <> name <> "__r)}"
+      # (A comment before the body: bound where the arrow is.)
+      [%Edit{start: at, stop: stop, text: name <> "__r"},
+       if AlchemLexer.byte(text, first) == 35 do %Edit{start: after, stop: after, text: " " <> made} else %Edit{start: first, stop: first, text: made <> "; "} end]
+    end
+  end
+  def line_stop(text: string, at: integer): integer do
+    b = AlchemLexer.byte(text, at)
+    if b < 0 or b == 10 do at else line_stop(text, at + 1) end
+  end
   # A variable bound again (-49, AlchemTyping.rebound): its name at at
   # (past a pin's ^) the one it is given.
   def rename_edits(text: string, at: integer, made: string): list[Edit] do
@@ -266,7 +289,7 @@ defmodule AlchemTagged do
       # and what receives them (receive_edits).
       messaging = Enum.any?(made, fn {_, _, _, _, fields} -> fields == -14 end)
       parsed = Enum.map(files, fn {path, text} ->
-        if declaring or elixir_spelled?(text) or messaging or bare or String.contains?(text, "<<") or Enum.any?(made, fn {_, _, _, _, fields} -> fields == -17 or fields == -61 or fields == -18 or fields == -19 or fields == -29 or fields == -30 or fields == -31 or fields == -35 or fields == -36 or fields == -37 or fields == -38 or fields == -33 or fields == -34 or fields == -39 or fields == -40 or fields == -41 or fields == -42 or fields == -43 or fields == -44 or fields == -46 or fields == -47 or fields == -48 or fields == -51 or fields == -56 or fields == -57 or fields == -58 or fields == -59 end) or String.contains?(text, "match?(") do
+        if declaring or elixir_spelled?(text) or messaging or bare or String.contains?(text, "<<") or Enum.any?(made, fn {_, _, _, _, fields} -> fields == -17 or fields == -61 or fields == -64 or fields == -65 or fields == -18 or fields == -19 or fields == -29 or fields == -30 or fields == -31 or fields == -35 or fields == -36 or fields == -37 or fields == -38 or fields == -33 or fields == -34 or fields == -39 or fields == -40 or fields == -41 or fields == -42 or fields == -43 or fields == -44 or fields == -46 or fields == -47 or fields == -48 or fields == -51 or fields == -56 or fields == -57 or fields == -58 or fields == -59 end) or String.contains?(text, "match?(") do
           case AlchemParse.parse_expressions(text) do
             ok({tree, spans, exprs}) -> {path, text, some(tree), spans, exprs}
             error(_) -> {path, text, none, [], []}
@@ -280,7 +303,9 @@ defmodule AlchemTagged do
         end
       end)
       # Elixir's exceptions the program names and declares no module for.
-      errors = Enum.filter(Enum.uniq(Enum.flat_map(files, fn {_, text} -> errors_named(text) end)), fn name -> not Enum.any?(own_tables, fn d -> d.module == name end) end)
+      # (And RuntimeError where a rescue arm's name is made one, -64.)
+      rescued = if Enum.any?(made, fn {_, _, _, _, fields} -> fields == -64 end) do ["RuntimeError"] else [] end
+      errors = Enum.filter(Enum.uniq(Enum.flat_map(files, fn {_, text} -> errors_named(text) end) ++ rescued), fn name -> not Enum.any?(own_tables, fn d -> d.module == name end) end)
       tables = library_declared() ++ Enum.map(errors, fn name -> %Declared{module: name, tagged: [], aliases: [], locals: [name]} end) ++ own_tables
       rewritten_files = Enum.map(parsed, fn {path, text, tree, spans, exprs} ->
         here = Enum.filter(made, fn {source, _, _, _, _} -> same_path?(source, path) end)
@@ -1726,8 +1751,10 @@ defmodule AlchemTagged do
                     if fields == -12 do typed_call_edits(text, at, compiled_type(constructor, module, tables)) else
                       if fields == -13 do typed_lambda_edits(text, at, Enum.map(String.split(constructor, "\u{1E}"), fn typ -> compiled_type(typ, module, tables) end)) else
                         if fields == -16 do child_map_edits(text, at, constructor) else
+                          if fields == -64 do rescued_edits(text, at, constructor) else
                           if fields == -49 do rename_edits(text, at, constructor) else
                             if fields == -52 do inferred_edits(text, at, constructor, module, tables) else [] end
+                          end
                           end
                         end
                       end
@@ -1778,7 +1805,10 @@ defmodule AlchemTagged do
       some(t) -> bare_edits(text, starts, t, exprs)
       none -> []
     end ++ message_edits(text, starts, Enum.filter(Enum.uniq(here), fn {_, _, _, _, fields} -> fields == -27 end)) ++ failed_edits(text, starts, Enum.filter(Enum.uniq(here), fn {_, _, _, _, fields} -> fields == -39 end))
-    applied(text, Enum.sort_by(taken ++ receiving ++ bracketing, fn e -> -e.start end))
+    # An arm written once more (both_edits) holds what was made of it.
+    written = taken ++ receiving ++ bracketing
+    again = both_edits(text, starts, Enum.filter(Enum.uniq(here), fn {_, _, _, _, fields} -> fields == -65 end), written)
+    applied(text, Enum.sort_by(written ++ again, fn e -> -e.start end))
   end
 
   # ---- Values of a type a union holds ----
@@ -2680,6 +2710,56 @@ defmodule AlchemTagged do
         pattern_bits(text, starts, tree, exprs, tokens, line, column, written <> "\u{1D}" <> arms, kind, edits, module, tables)
       end)
       {built ++ Enum.flat_map(made, fn {e, _} -> e end), Enum.join(Enum.map(made, fn {_, f} -> f end), "")}
+    end
+  end
+  # A rescue arm of an exception the program raises itself that is also
+  # one of the runtime's failures (-65, AlchemTyping.both_rescued): the arm
+  # written once more after it, taking a failure of that kind by its
+  # message and binding the name to the exception of it.
+  def both_edits(text: string, starts: map[integer, integer], noted: list[tuple[string, integer, integer, string, integer]], edits: list[Edit]): list[Edit] do
+    if noted == [] do [] else
+      tokens = case AlchemLexer.scan(text) do
+        ok({found, _}) -> Enum.map(found, fn k -> {offset(text, starts, k.line, k.column), k} end)
+        error(_) -> []
+      end
+      Enum.flat_map(Enum.uniq(noted), fn {_, line, column, written, _} -> both_arm(text, starts, tokens, offset(text, starts, line, column), String.split(written, "\u{1E}"), edits) end)
+    end
+  end
+  def both_arm(text: string, starts: map[integer, integer], tokens: list[tuple[integer, AlchemLexer.Token]], at: integer, said: list[string], edits: list[Edit]): list[Edit] do
+    kind = Enum.at(said, 0, "")
+    name = Enum.at(said, 1, "")
+    exception = Enum.at(said, 2, "")
+    arrow = if at < 0 do -1 else arrow_at(text, at) end
+    ending = if arrow < 0 do -1 else arm_stop(Enum.filter(tokens, fn {o, _} -> o > arrow + 1 end), 0) end
+    next = case place_offsets(text, starts, Enum.at(said, 3, "")) do
+      [o] -> if o > arrow and (ending < 0 or o < ending) do o else ending end
+      _ -> ending
+    end
+    if arrow < 0 or next < 0 or not AlchemLexer.starts?(text, arrow, "->") do [] else
+      body = edited(text, arrow + 2, trimmed_end(text, arrow + 2, next), edits)
+      alone = String.trim(hd(String.split(body, "\n"))) == ""
+      taken = if name == "_" or name == "" do "failed__" else name <> "__f" end
+      bound = if name == "_" or name == "" do "" else " " <> name <> " = %" <> exception <> "{message: Kernel._exception(" <> taken <> ")}" <> (if alone do "" else ";" end) end
+      indent = String.duplicate(" ", next - line_start(text, next))
+      [%Edit{start: next, stop: next, text: taken <> " when Kernel._failed(" <> taken <> ") == \"" <> kind <> "\" ->" <> bound <> body <> "\n" <> indent}]
+    end
+  end
+  # Where the arm that the tokens are within stops: at the end that closes
+  # the try, or the word that starts its next part.
+  def arm_stop(tokens: list[tuple[integer, AlchemLexer.Token]], depth: integer): integer do
+    case tokens do
+      [] -> -1
+      [{o, k} | rest] ->
+        keyed = case rest do
+          [{_, n} | _] -> n.kind == ":"
+          [] -> false
+        end
+        word = if k.kind == "identifier" and not keyed do k.text else "" end
+        if word == "do" or word == "fn" do arm_stop(rest, depth + 1) else
+          if word == "end" do (if depth == 0 do o else arm_stop(rest, depth - 1) end) else
+            if depth == 0 and word in ["rescue", "catch", "else", "after"] do o else arm_stop(rest, depth) end
+          end
+        end
     end
   end
   def bits_values(j: AlchemJson.J): list[AlchemJson.J] do

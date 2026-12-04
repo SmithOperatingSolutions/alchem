@@ -3075,7 +3075,8 @@ defmodule AlchemTyping do
                   case classed_pattern(c, arm, pj, matched, scope) do
                     error(stop) -> error(stop)
                     ok({_, branch0}) ->
-                      branch = rescued_scope(arm, pj, matched, branch0)
+                      branch = rescued_branch(c, arm, pj, matched, branch0, st, now)
+                      both_rescued(c, arm, arms)
                       guard = g(arm, "Guard")
                       guarded: result[tuple[string, Flow], tuple[string, string]] = if AlchemJson.null?(guard) do ok({"boolean", f}) else ex(c, guard, branch, "boolean", false, f) end
                       case guarded do
@@ -3638,6 +3639,74 @@ defmodule AlchemTyping do
   def rescued_scope(arm: AlchemJson.J, pj: AlchemJson.J, matched: string, branch: map[string, string]): map[string, string] do
     if tx(arm, "Kind") in ["else", "catch"] or matched != "string" or tx(pj, "Kind") != "name" do branch else Map.put(branch, tx(pj, "Name") <> "#rescued", "1") end
   end
+  # Where the arm's body takes the name as an exception, it is one:
+  # Elixir's RuntimeError of the failure's message, which the compiler is
+  # given bound from the message where the arm starts (-64,
+  # AlchemTagged.rescued_edits; the message is name__r). So rescue e -> e
+  # and {:error, e} give the exception, as Elixir's do. A body that takes
+  # the name as text, "failed: " <> e, keeps the message. The body is
+  # walked once to see, its notes left out.
+  def rescued_branch(c: Ctx, arm: AlchemJson.J, pj: AlchemJson.J, matched: string, branch: map[string, string], st: boolean, now: Flow): map[string, string] do
+    marked = rescued_scope(arm, pj, matched, branch)
+    name = tx(pj, "Name")
+    # (Not where the program has exceptions of its own, which the arm may
+    # take and a RuntimeError would misname; nor where the arm raises the
+    # failure again, which goes on as it was.)
+    if Map.get(marked, name <> "#rescued", "") != "1" or not AlchemJson.null?(g(arm, "Guard")) or tx(g(arm, "Pattern"), "Kind") == "in" or own_exceptions?(c) or Enum.any?(calls_within(g(arm, "Body")), fn call -> tx(call, "Name") == "reraise" end) do marked else
+      trial = Map.put(Map.put(branch, name, exception_name(c, "RuntimeError")), name <> "#rescued", "2")
+      nothing: list[Note] = []
+      scratch = held(Agent.start(fn -> nothing end))
+      walked = block(%Ctx{c | notes: scratch}, prepared(its(arm, "Body"), st), trial, "void", now)
+      Agent.stop(scratch)
+      case walked do
+        error(_) -> marked
+        ok(_) ->
+          note(c, Note.tagged(current_source(c), num(pj, "Line"), num(pj, "Column"), name, -64))
+          trial
+      end
+    end
+  end
+  # rescue e in ArgumentError where the program raises ArgumentError
+  # itself: the arm takes the exception raised, and a failure of the
+  # runtime that is Elixir's ArgumentError too, as Elixir's arm does. The
+  # compiler is given the arm once more after it, for the failure, its
+  # name bound to the exception of the failure's message (-65,
+  # AlchemTagged.both_edits): the kind, the name, the exception's type and
+  # where the next arm starts.
+  def both_rescued(c: Ctx, arm: AlchemJson.J, arms: list[AlchemJson.J]): boolean do
+    p = g(arm, "Pattern")
+    kind = tx(p, "Type")
+    runtime = kind in ["ArithmeticError", "ArgumentError", "KeyError"]
+    if tx(arm, "Kind") in ["else", "catch"] or tx(p, "Kind") != "in" or not runtime or not exception?(c, kind) or not Enum.any?(c.functions, fn {_, f} -> names_module?(f, kind) end) do false else
+      later = Enum.filter(arms, fn a -> later_arm?(a, p) end)
+      next = case later do
+        [a | _] -> Integer.to_string(num(g(a, "Pattern"), "Line")) <> ":" <> Integer.to_string(num(g(a, "Pattern"), "Column"))
+        [] -> ""
+      end
+      note(c, Note.tagged(current_source(c), num(p, "Line"), num(p, "Column"), Enum.join([kind, tx(p, "Name"), exception_name(c, kind), next], "\u{1E}"), -65))
+    end
+  end
+  def later_arm?(a: AlchemJson.J, p: AlchemJson.J): boolean do
+    q = g(a, "Pattern")
+    if num(q, "Line") == num(p, "Line") do num(q, "Column") > num(p, "Column") else num(q, "Line") > num(p, "Line") end
+  end
+  def own_exceptions?(c: Ctx): boolean do
+    builtin = Enum.map(AlchemParse.elixir_errors(), fn {n, _} -> n <> "." <> n end)
+    Enum.any?(Map.to_list(c.types), fn {name, d} -> d.exception and not (name in builtin) end)
+  end
+  def rescued_struct?(e: AlchemJson.J, scope: map[string, string]): boolean do
+    tx(e, "Kind") == "name" and Map.get(scope, tx(e, "Name") <> "#rescued", "") == "2"
+  end
+  # inspect and IO.inspect of an exception a rescue arm made of a message
+  # write the exception the failure is of: of the message (name__r).
+  def rescued_shown(c: Ctx, e: AlchemJson.J, scope: map[string, string], f: Flow): result[tuple[string, Flow], tuple[string, string]] do
+    arg = hd(its(e, "Args"))
+    raw = tx(arg, "Name") <> "__r"
+    plain = tx(e, "Name") == "inspect"
+    note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), if plain do "Kernel._rescued_inspect" else "Kernel._rescued_shown" end, -4))
+    note(c, Note.tagged(current_source(c), num(arg, "Line"), num(arg, "Column"), if plain do raw else raw <> ", " <> tx(arg, "Name") end, -4))
+    typed(if plain do "string" else Map.get(scope, tx(arg, "Name"), "") end, f)
+  end
   def rescued_name?(e: AlchemJson.J, scope: map[string, string]): boolean do
     tx(e, "Kind") == "name" and Map.get(scope, tx(e, "Name") <> "#rescued", "") == "1" and Map.get(scope, tx(e, "Name"), "") == "string"
   end
@@ -3867,7 +3936,7 @@ defmodule AlchemTyping do
 
   def call(c: Ctx, e: AlchemJson.J, scope: map[string, string], want: string, st: boolean, f: Flow): result[tuple[string, Flow], tuple[string, string]] do
     # (IO.inspect of a rescue arm's name is written as the exception, rescued_inspect.)
-    if not (length(its(e, "Args")) == 1 and rescued_name?(hd(its(e, "Args")), scope)) do inspected(c, e, tx(e, "Name")) end
+    if not (length(its(e, "Args")) == 1 and (rescued_name?(hd(its(e, "Args")), scope) or rescued_struct?(hd(its(e, "Args")), scope))) do inspected(c, e, tx(e, "Name")) end
     case served(c, e, scope, f) do
       error(stop) -> error(stop)
       ok(some(rewritten)) -> call(c, rewritten, scope, want, st, f)
@@ -4089,6 +4158,7 @@ defmodule AlchemTyping do
     if n == "String.replace" and length(its(e, "Args")) == 4 do replaced_call(c, e, scope, f) else
     union = if n == "Integer.parse" do "Binary.integer_parsed" else (if n == "Float.parse" do "Binary.float_parsed" else "" end) end
     if (n == "inspect" or n == "IO.inspect") and length(its(e, "Args")) == 1 and rescued_name?(hd(its(e, "Args")), scope) and not Map.has_key?(c.functions, n) do rescued_inspect(c, e, f) else
+    if (n == "inspect" or n == "IO.inspect") and length(its(e, "Args")) == 1 and rescued_struct?(hd(its(e, "Args")), scope) and not Map.has_key?(c.functions, n) do rescued_shown(c, e, scope, f) else
     {made, given, params} = calendar_made(e)
     if made != "" and (want == "" or want == given) and not Map.has_key?(c.functions, n) and not result_spelling?(c) do calendar_call(c, e, scope, made, given, params, f) else
     elixir = (union != "" or n == "URI.decode" or n == "URI.decode_www_form") and not Map.has_key?(c.functions, n) and want == "" and not result_spelling?(c)
@@ -4100,6 +4170,7 @@ defmodule AlchemTyping do
         error(s) -> error(s)
         ok({chosen, next}) -> plain_call(c, chosen, scope, want, st, next)
       end
+    end
     end
     end
     end
