@@ -1598,6 +1598,16 @@ ins_items:
 ins_result_items:
  test rcx,rcx
  jz 9f
+# One that holds no result (a value never given) is written as items.
+ mov r8,rdi
+ mov r9,rcx
+0:
+ mov rax,[r8]
+ cmp qword ptr [rax],-1
+ je 7f
+ add r8,16
+ dec r9
+ jnz 0b
  push rdi
  push rcx
  push rsi
@@ -1646,6 +1656,9 @@ ins_result_items:
  add rsp,24
 9:
  ret
+7:
+ xor r8d,r8d
+ jmp ins_pairs
 ins_tuple:
  push rdi
  push rdx

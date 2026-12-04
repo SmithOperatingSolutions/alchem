@@ -269,7 +269,7 @@ def keyworded(text):
             inside = before >= 0 and text.count('"', 0, i) % 2 == 1
             marks = 2 * level + 1 if inside else 0
             close = _closing(text, i, marks)
-            if close > i:
+            if close > i and text[close] == ']':
                 inner = keyworded(text[i + 1:close])
                 items = _parts(inner, marks) if inner.strip() else []
                 keys = []
