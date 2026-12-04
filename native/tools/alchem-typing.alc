@@ -3262,6 +3262,12 @@ defmodule AlchemTyping do
     end
   end
 
+  def never_returning(c: Ctx, e: AlchemJson.J, body: list[AlchemJson.J], local: map[string, string], params: list[string], inner: Flow, f: Flow): result[tuple[string, Flow], tuple[string, string]] do
+    case block(c, body, local, "?", %Flow{inner | infer: "tuple[]"}) do
+      error(s) -> error(remark(s, f, true))
+      ok({_, after}) -> typed("fn[" <> Enum.join(params ++ ["tuple[]"], ",") <> "]", back(f, after))
+    end
+  end
   def lambda(c: Ctx, e: AlchemJson.J, scope: map[string, string], params: list[string], result: string, f: Flow): result[tuple[string, Flow], tuple[string, string]] do
     {written, body0} = if tx(e, "Kind") == "capture" do
       n = num(g(e, "Value"), "Integer")
@@ -3305,7 +3311,11 @@ defmodule AlchemTyping do
           case walked do
             error(s) -> error(remark(s, f, true))
             ok({returns, after}) ->
+              # A body no way out of which gives a value, a receive no
+              # message is sent for: it never returns, as one that raises.
+              if returns and after.infer == "" and result == "" do never_returning(c, e, body, local, params, inner, f) else
               if not returns or after.infer == "" do fail(e, "every path of this function must produce a value") else typed("fn[" <> Enum.join(params ++ [after.infer], ",") <> "]", back(f, after)) end
+              end
           end
       end
     end
@@ -4765,7 +4775,12 @@ defmodule AlchemTyping do
   # What a receive takes: a message of the program's union, waited for up
   # to the timeout.
   def received(c: Ctx, e: AlchemJson.J, scope: map[string, string], f: Flow): result[tuple[string, Flow], tuple[string, string]] do
-    if not Map.has_key?(c.types, message_type()) do fail(e, "cannot infer what receive takes: nothing in this program sends a message with send(pid, message)") else
+    if not Map.has_key?(c.types, message_type()) do
+      # A program that sends nothing, as one whose process only waits: its
+      # messages are of one shape no send makes, so each arm takes none.
+      note(c, Note.named("message:__unsent/0", none_strings()))
+      fail(e, "cannot infer what receive takes: nothing in this program sends a message with send(pid, message)")
+    else
       case ex_typed(c, hd(its(e, "Args")), scope, "integer", false, f) do
         error(stop) -> error(stop)
         ok({_, f1}) -> typed(message_type(), f1)
