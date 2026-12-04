@@ -275,7 +275,7 @@ def keyworded(text):
                 keys = []
                 for item in items:
                     m = re.match(r'\{:(ok|error), (.*)\}$', item, re.S)
-                    if not m or _closing(item, 0, marks) != len(item) - 1:
+                    if not m or _closing(item, 0, marks) != len(item) - 1 or len(_parts(m.group(2), marks)) != 1:
                         keys = None
                         break
                     keys.append(m.group(1) + ': ' + m.group(2))
