@@ -1949,7 +1949,7 @@ defmodule AlchemTyping do
     end
   end
   def listed(c: Ctx, e: AlchemJson.J, scope: map[string, string], given: string, f: Flow): result[tuple[string, Flow], tuple[string, string]] do
-    case given == "" and not Map.has_key?(scope, "bound@" <> spot(e)) and mixed_list_noted(c, e, scope, f) do
+    case given == "" and not Map.has_key?(scope, "bound@" <> spot(e)) and (empty_noted(c, e, "list", "=list[integer]") or mixed_list_noted(c, e, scope, f)) do
       _ -> list_items(c, e, scope, given, f)
     end
   end
@@ -1967,6 +1967,13 @@ defmodule AlchemTyping do
           end
       end
     end
+  end
+  # [] or %{} where no type is expected and no name binds it, as
+  # IO.inspect([]) and List.first([]) have it: any type of its values
+  # would do, so it is a list of integers, or a map of atoms to them, given
+  # so where it is written (-54 value).
+  def empty_noted(c: Ctx, e: AlchemJson.J, kind: string, typ: string): boolean do
+    if its(e, "Args") != [] or not null?(e, "Right") do false else note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), "value\u{1F}" <> kind <> "\u{1F}" <> typ, -54)) end
   end
   def list_typed?(c: Ctx, e: AlchemJson.J, scope: map[string, string], f: Flow): boolean do
     nothing: list[Note] = []
@@ -2113,7 +2120,7 @@ defmodule AlchemTyping do
     end
   end
   def noted_map(c: Ctx, e: AlchemJson.J, scope: map[string, string], want: string, f: Flow): result[tuple[string, Flow], tuple[string, string]] do
-    case want == "" and mixed_map_noted(c, e, scope, f) do
+    case not Map.has_key?(scope, "bound@" <> spot(e)) and ((its(e, "Keys") == [] and map_parts(want) == none and empty_noted(c, e, "map", "=map[atom, integer]")) or (want == "" and mixed_map_noted(c, e, scope, f))) do
       _ -> plain_map_literal(c, e, scope, want, f)
     end
   end
@@ -6112,7 +6119,7 @@ defmodule AlchemTyping do
     e = g(s, "Expr")
     pattern = g(s, "Pattern")
     # (A list bound to a name is typed at its binding, listed_noted.)
-    scope = if tx(s, "Kind") == "bind" and tx(e, "Kind") == "list" do Map.put(scope0, "bound@" <> spot(e), "") else scope0 end
+    scope = if tx(s, "Kind") == "bind" and (tx(e, "Kind") == "list" or tx(e, "Kind") == "map") do Map.put(scope0, "bound@" <> spot(e), "") else scope0 end
     if tx(s, "Kind") != "bind" or tx(s, "Declared") != "" or tx(e, "Kind") != "list" or its(e, "Args") != [] or not null?(e, "Right") or tx(pattern, "Kind") != "name" do scope else
       if agnostic?(AlchemJson.J.list(rest), tx(pattern, "Name")) do Map.put(scope, "empty@" <> spot(e), spot(pattern)) else scope end
     end
