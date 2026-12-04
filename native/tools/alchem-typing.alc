@@ -4775,12 +4775,7 @@ defmodule AlchemTyping do
   # What a receive takes: a message of the program's union, waited for up
   # to the timeout.
   def received(c: Ctx, e: AlchemJson.J, scope: map[string, string], f: Flow): result[tuple[string, Flow], tuple[string, string]] do
-    if not Map.has_key?(c.types, message_type()) do
-      # A program that sends nothing, as one whose process only waits: its
-      # messages are of one shape no send makes, so each arm takes none.
-      note(c, Note.named("message:__unsent/0", none_strings()))
-      fail(e, "cannot infer what receive takes: nothing in this program sends a message with send(pid, message)")
-    else
+    if not Map.has_key?(c.types, message_type()) do fail(e, "cannot infer what receive takes: nothing in this program sends a message with send(pid, message)") else
       case ex_typed(c, hd(its(e, "Args")), scope, "integer", false, f) do
         error(stop) -> error(stop)
         ok({_, f1}) -> typed(message_type(), f1)
@@ -7106,8 +7101,14 @@ defmodule AlchemTyping do
     {first, made} = walked(program, none_named, false)
     learned = learned_names(made, none_named)
     settled = map_size(learned) == 0 and not (elem(first, 0) == "found" and String.contains?(elem(first, 1), "cannot infer"))
-    known = if settled do learned else gathered(program, learned, 24) end
-    {again, notes} = if settled do {first, made} else walked(program, known, false) end
+    known0 = if settled do learned else gathered(program, learned, 24) end
+    {again0, notes0} = if settled do {first, made} else walked(program, known0, false) end
+    # A program that sends nothing, as one whose process only waits: its
+    # messages are of one shape no send makes, so each arm of a receive
+    # takes none, and the walks are made again knowing it.
+    unsent = elem(again0, 0) == "found" and String.contains?(elem(again0, 1), "cannot infer what receive takes") and not Map.has_key?(known0, "message:__unsent/0")
+    known = if unsent do gathered(program, Map.put(known0, "message:__unsent/0", none_strings()), 24) else known0 end
+    {again, notes} = if unsent do walked(program, known, false) else {again0, notes0} end
     {again, Enum.filter(notes, fn n ->
       case n do
         Note.tagged(_, _, _, _, _) -> true
