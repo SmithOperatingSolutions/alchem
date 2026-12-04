@@ -8,7 +8,7 @@ Status: **done** (implemented and covered by a fixture), **partial**, **todo**, 
 
 | Elixir | Alchem |
 | --- | --- |
-| `nil` for "absent" (`Enum.at`, `Enum.find`, `List.first`, `Map.get/2`) | `option[T]`: `some(value)` or `none`; in the native compiler a `case` over one with a `nil` arm reads `nil` as `none` and its other patterns as `some(...)`, as Elixir matches it, and `inspect` writes it as Elixir writes the value or `nil`, and a result as `{:ok, value}` or `{:error, reason}` |
+| `nil` for "absent" (`Enum.at`, `Enum.find`, `List.first`, `Map.get/2`) | `option[T]`: `some(value)` or `none`; in the native compiler a `case` over one with a `nil` arm reads `nil` as `none` and its other patterns as `some(...)`, as Elixir matches it, and `inspect` writes it as Elixir writes the value or `nil`, and a result as `{:ok, value}` or `{:error, reason}`. Used as Elixir uses a value that may be `nil`, it is the value: given where its value is expected (`String.at(s, 0) <> "!"`, `v * 2`, `String.upcase(String.first(s))`), failing on `nil` as Elixir's operation does; `x \|\| default` gives the value or the default; `if x do` tests whether there is one; `"#{x}"` writes nothing for `nil`; and `x == nil` |
 | `{:ok, value}` / `{:error, reason}` | `result[T,string]`; where a `result` is expected, `{:ok, value}` and `{:error, reason}` build and match it |
 | `{:ok, value}` / `:error` (`Map.fetch`, `Base.decode64`) | `option[T]`; in the native compiler `{:ok, p}` and `:error` in a `case`, a `with`'s clauses and `else`, and `{:ok, p} = ...`, are read as `some(p)` and `none`, as Elixir matches them |
 | raising functions and `!` variants | fail the calling process with a message |

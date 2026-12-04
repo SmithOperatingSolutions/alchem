@@ -145,7 +145,7 @@ defmodule AlchemTagged do
       # and what receives them (receive_edits).
       messaging = Enum.any?(made, fn {_, _, _, _, fields} -> fields == -14 end)
       parsed = Enum.map(files, fn {path, text} ->
-        if declaring or elixir_spelled?(text) or messaging or bare or String.contains?(text, "<<") or Enum.any?(made, fn {_, _, _, _, fields} -> fields == -17 or fields == -18 or fields == -19 or fields == -29 or fields == -30 or fields == -31 or fields == -35 or fields == -36 or fields == -37 or fields == -38 or fields == -33 or fields == -34 or fields == -39 or fields == -40 or fields == -41 or fields == -42 or fields == -43 or fields == -44 or fields == -46 or fields == -47 or fields == -48 end) do
+        if declaring or elixir_spelled?(text) or messaging or bare or String.contains?(text, "<<") or Enum.any?(made, fn {_, _, _, _, fields} -> fields == -17 or fields == -18 or fields == -19 or fields == -29 or fields == -30 or fields == -31 or fields == -35 or fields == -36 or fields == -37 or fields == -38 or fields == -33 or fields == -34 or fields == -39 or fields == -40 or fields == -41 or fields == -42 or fields == -43 or fields == -44 or fields == -46 or fields == -47 or fields == -48 or fields == -51 end) do
           case AlchemParse.parse_expressions(text) do
             ok({tree, spans, exprs}) -> {path, text, some(tree), spans, exprs}
             error(_) -> {path, text, none, [], []}
@@ -791,7 +791,54 @@ defmodule AlchemTagged do
     # its end, as the gathering function places those of <<...>>.
     ending = trimmed_end(text, 0, byte_size(text)) - 3
     laid = laid_edits(text, starts, some(tree), Enum.filter(here, fn {_, _, _, _, fields} -> fields == -34 end), ending)
-    keyword_if_edits(text, starts, tree, exprs) ++ floated ++ laid ++ capture_edits(text, starts, tree, exprs) ++ thunk_edits(text, starts, Enum.filter(here, fn {_, _, _, _, fields} -> fields == -40 or fields == -41 end), module, tables) ++ option_edits(text, starts, Enum.filter(here, fn {_, _, _, _, fields} -> fields == -43 end)) ++ record_edits(text, starts, Enum.filter(here, fn {_, _, _, _, fields} -> fields == -44 end)) ++ record_call_edits(text, starts, tree, exprs, Enum.filter(here, fn {_, _, _, _, fields} -> fields == -46 end)) ++ char_edits(text, starts) ++ listener_edits(text, starts, exprs, Enum.filter(here, fn {_, _, _, _, fields} -> fields == -47 end), module, tables) ++ with_else_edits(text, starts, tree, exprs, Enum.filter(here, fn {_, _, _, _, fields} -> fields == -48 end), module, tables)
+    keyword_if_edits(text, starts, tree, exprs) ++ floated ++ laid ++ capture_edits(text, starts, tree, exprs) ++ thunk_edits(text, starts, Enum.filter(here, fn {_, _, _, _, fields} -> fields == -40 or fields == -41 end), module, tables) ++ option_edits(text, starts, Enum.filter(here, fn {_, _, _, _, fields} -> fields == -43 end)) ++ record_edits(text, starts, Enum.filter(here, fn {_, _, _, _, fields} -> fields == -44 end)) ++ record_call_edits(text, starts, tree, exprs, Enum.filter(here, fn {_, _, _, _, fields} -> fields == -46 end)) ++ char_edits(text, starts) ++ listener_edits(text, starts, exprs, Enum.filter(here, fn {_, _, _, _, fields} -> fields == -47 end), module, tables) ++ with_else_edits(text, starts, tree, exprs, Enum.filter(here, fn {_, _, _, _, fields} -> fields == -48 end), module, tables) ++ or_else_edits(text, starts, exprs, Enum.filter(here, fn {_, _, _, _, fields} -> fields == -51 end))
+  end
+  # x || default where x may be nil (-51, AlchemTyping.or_else):
+  # Kernel._or_else(x, fn -> default end), on its line.
+  def or_else_edits(text: string, starts: map[integer, integer], exprs: list[tuple[integer, integer, string, integer, integer, integer, integer]], noted: list[tuple[string, integer, integer, string, integer]]): list[Edit] do
+    Enum.flat_map(Enum.uniq(noted), fn {_, line, column, kind, _} ->
+      case extent_of(text, starts, exprs, kind, Integer.to_string(line), Integer.to_string(column)) do
+        some({from, to}) ->
+          op = top_operator(text, from, to, 0)
+          if op < 0 do [] else [%Edit{start: from, stop: from, text: "Kernel._or_else("}, %Edit{start: op, stop: op + 2, text: ", fn ->"}, %Edit{start: to, stop: to, text: " end)"}] end
+        none -> []
+      end
+    end)
+  end
+  # The last || in text from at to to outside brackets and strings; -1.
+  def top_operator(text: string, at: integer, to: integer, depth: integer): integer do
+    if at >= to do -1 else
+      b = AlchemLexer.byte(text, at)
+      if b == 34 do top_operator(text, string_end(text, at), to, depth) else
+        if b == 40 or b == 91 or b == 123 do top_operator(text, at + 1, to, depth + 1) else
+          if b == 41 or b == 93 or b == 125 do top_operator(text, at + 1, to, depth - 1) else
+            if depth == 0 and AlchemLexer.starts?(text, at, "||") do
+              later = top_operator(text, at + 2, to, depth)
+              if later >= 0 do later else at end
+            else top_operator(text, at + 1, to, depth) end
+          end
+        end
+      end
+    end
+  end
+  # Where the expression of a kind at a line and column is, its end past
+  # the spaces after it.
+  def extent_of(text: string, starts: map[integer, integer], exprs: list[tuple[integer, integer, string, integer, integer, integer, integer]], kind: string, line: string, column: string): option[tuple[integer, integer]] do
+    l = case Integer.parse(line) do
+      ok(n) -> n
+      error(_) -> 0
+    end
+    k = case Integer.parse(column) do
+      ok(n) -> n
+      error(_) -> 0
+    end
+    case Enum.find(exprs, fn {el, ec, ek, _, _, _, _} -> el == l and ec == k and ek == kind end) do
+      some({_, _, _, l1, c1, l2, c2}) ->
+        from = offset(text, starts, l1, c1)
+        to = if l2 == 0 do byte_size(text) else offset(text, starts, l2, c2) end
+        if from < 0 or to < from do none else some({from, trimmed_end(text, from, to)}) end
+      none -> none
+    end
   end
   # A with without else whose values past a clause's pattern are made the
   # union it produces (-48, AlchemTyping.converted): an else before its end,

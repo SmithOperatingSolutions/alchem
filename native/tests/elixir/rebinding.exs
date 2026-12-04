@@ -47,7 +47,7 @@ defmodule Rebinding do
     reduce = Enum.map([1, 2], fn map -> map * 10 end)
     IO.inspect(reduce)
     updated = %{map | a: 7}
-    IO.inspect(updated)
+    IO.inspect({updated.a, updated.b})
     IO.puts("map has #{map_size(map)} keys")
   end
 end

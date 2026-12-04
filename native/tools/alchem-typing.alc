@@ -1622,6 +1622,9 @@ defmodule AlchemTyping do
       ok({t, next}) ->
         if t == "void" and not st do fail(e, tx(e, "Name") <> " returns no value") else
           if want != "" and t != want and not fills_hint?(t, want) do
+            # A value that may be nil where its value is wanted, as Elixir
+            # uses it: the value (present).
+            if t == "option[" <> want <> "]" and present(c, e, "Kernel._present") do ok({want, next}) else
             # A union that holds a value of the type found is what the
             # value is made, as Elixir takes 5 where a timeout is expected.
             case plain_variant(c, want, t) do
@@ -1630,10 +1633,21 @@ defmodule AlchemTyping do
                 ok({want, next})
               none -> fail(e, mismatch(c, e, want, t))
             end
+            end
           else ok({t, next}) end
         end
     end
     end
+  end
+  # The compiler is given the value an option holds, through f (-2).
+  def present(c: Ctx, e: AlchemJson.J, f: string): boolean do
+    note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), f <> "\u{1E}" <> tx(e, "Kind"), -2))
+    true
+  end
+  # The option a type is of: option[x] gives x.
+  def held_type(t: string): option[string] do
+    {head, args} = split(t)
+    if head == "option" and length(args) == 1 do some(hd(args)) else none end
   end
   # Elixir's extra_arguments: [a, b] among a DynamicSupervisor's options:
   # values of any types, which the supervisor keeps as one and gives a
@@ -1770,7 +1784,19 @@ defmodule AlchemTyping do
             ok({_, now}) ->
               case ex(c, part, scope, "", false, now) do
                 error(s) -> error(s)
-                ok({t, next}) -> if t in ["string", "integer", "float", "boolean", "atom"] do ok({"string", next}) else fail(part, "interpolation requires a string, integer, float, boolean or atom, found " <> t) end
+                ok({t, next}) ->
+                  if t in ["string", "integer", "float", "boolean", "atom"] do ok({"string", next}) else
+                    # A value that may be nil writes nothing for nil, as Elixir's.
+                    shown = case held_type(t) do
+                      some("string") -> "Kernel._text"
+                      some("integer") -> "Kernel._integer_shown"
+                      some("float") -> "Kernel._float_shown"
+                      some("atom") -> "Kernel._atom_shown"
+                      some("boolean") -> "Kernel._boolean_shown"
+                      _ -> ""
+                    end
+                    if shown != "" and present(c, part, shown) do ok({"string", next}) else fail(part, "interpolation requires a string, integer, float, boolean or atom, found " <> t) end
+                  end
               end
           end
         end)
@@ -2082,19 +2108,43 @@ defmodule AlchemTyping do
     else
       case ex(c, left, scope, "", false, f) do
         error(s) -> error(s)
-        ok({a, next}) ->
+        ok({a1, next}) ->
+          # A value that may be nil on the left, as Elixir uses it: x ||
+          # default gives the value or the default, and another operator
+          # the value (present). == and != compare it as it is.
+          op0 = tx(e, "Op")
+          held = if op0 == "==" or op0 == "!=" do none else held_type(a1) end
+          a = case held do
+            some(inner) -> inner
+            none -> a1
+          end
           # An integer and a float meet as two floats, as Elixir's do.
           numeric = (a == "integer" or a == "float") and tx(e, "Op") in ["+", "-", "*", "/", "**", "==", "!=", "<", ">", "<=", ">="]
-          case right_side(c, right, scope, a, numeric, next) do
+          # x == nil where x may be nil: nil is none.
+          nil_right = (op0 == "==" or op0 == "!=") and held_type(a1) != none and tx(right, "Kind") == "literal" and atom_written(right) == "nil"
+          if nil_right do note(c, Note.tagged(current_source(c), num(right, "Line"), num(right, "Column"), "none", 0)) end
+          case (if nil_right do ok({a1, next}) else right_side(c, right, scope, a, numeric, next) end) do
             error(s) -> error(s)
-            ok({b, after}) -> ok({a, b, after})
+            ok({b, after}) ->
+              if held != none do
+                if op0 == "or" do or_else(c, e, left, right) else present(c, left, "Kernel._present") end
+              end
+              # (x || default over two values that may be nil is the first's.)
+              ok({if held != none and op0 == "or" do "?or" <> a else a end, b, after})
           end
       end
     end
     case sides do
       error(s) -> error(s)
-      ok({a0, b0, next}) ->
+      ok({a00, b00, next}) ->
         op = tx(e, "Op")
+        if String.starts_with?(a00, "?or") do (if String.slice(a00, 3, String.length(a00) - 3) != b00 do fail(e, "operands must have the same type") else typed(b00, next) end) else
+        # A value that may be nil on the right, as on the left.
+        b0 = case (if op == "==" or op == "!=" or op == "or" do none else held_type(b00) end) do
+          some(inner) -> if inner == a00 and present(c, right, "Kernel._present") do inner else b00 end
+          none -> b00
+        end
+        a0 = a00
         {a, b} = floated(c, e, a0, b0)
         if a != b do fail(e, "operands must have the same type") else
           if op == "and" or op == "or" do (if a != "boolean" do fail(e, "boolean operator requires booleans") else typed("boolean", next) end) else
@@ -2118,7 +2168,13 @@ defmodule AlchemTyping do
             end
           end
         end
+        end
     end
+  end
+  # x || default where x may be nil (-51): the compiler is given
+  # Kernel._or_else(x, fn -> default end); the expression's kind.
+  def or_else(c: Ctx, e: AlchemJson.J, left: AlchemJson.J, right: AlchemJson.J): boolean do
+    note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), tx(e, "Kind"), -51))
   end
 
   def index(c: Ctx, e: AlchemJson.J, scope: map[string, string], f: Flow): result[tuple[string, Flow], tuple[string, string]] do
@@ -5715,7 +5771,9 @@ defmodule AlchemTyping do
   end
 
   def if_statement(c: Ctx, s: AlchemJson.J, typ: string, scope: map[string, string], result: string, f: Flow): result[tuple[boolean, map[string, string], Flow], tuple[string, string]] do
-    if typ != "boolean" do error(at(s, "if requires boolean condition")) else
+    # if over a value that may be nil: whether it holds one, as Elixir's.
+    optioned = held_type(typ) != none and present(c, g(s, "Expr"), "Kernel._truthy")
+    if typ != "boolean" and not optioned do error(at(s, "if requires boolean condition")) else
       case block(c, its(s, "Then"), scope, result, f) do
         error(stop) ->
           if not undetermined?(stop) do error(stop) else

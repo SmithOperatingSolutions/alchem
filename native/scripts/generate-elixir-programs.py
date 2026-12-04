@@ -30,6 +30,13 @@ def answer(elixir, script):
         return done.stdout, done.returncode
 
 
+def differs(a, b):
+    """Where two (output, status) pairs part: the statuses, and the first
+    line that differs, for the message."""
+    lines = [(x, y) for x, y in zip((a[0] or b'').split(b'\n'), (b[0] or b'').split(b'\n')) if x != y][:1]
+    return f'status {a[1]} and {b[1]}, first differing line {lines}, {len(a[0] or b"")} and {len(b[0] or b"")} bytes'
+
+
 def main():
     args = [a for a in sys.argv[1:] if a != '--check']
     check = '--check' in sys.argv[1:]
@@ -42,13 +49,15 @@ def main():
             raise SystemExit(f'{script.name} has no {script.stem}.alc')
         first, second = answer(elixir, script), answer(elixir, script)
         if first != second:
-            raise SystemExit(f'{script.name} prints otherwise each time it is run')
+            raise SystemExit(f'{script.name} prints otherwise each time it is run: {differs(first, second)}')
         stdout, status = first
         recorded = (script.with_suffix('.stdout').read_bytes() if script.with_suffix('.stdout').exists() else None,
                     int(script.with_suffix('.status').read_text()) if script.with_suffix('.status').exists() else 0)
         if recorded == (stdout, status):
             continue
         wrong.append(script.stem)
+        if check:
+            print(f'{script.name}: {differs(recorded, (stdout, status))}')
         if not check:
             script.with_suffix('.stdout').write_bytes(stdout)
             if status:
