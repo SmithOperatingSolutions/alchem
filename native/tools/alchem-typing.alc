@@ -3984,7 +3984,10 @@ defmodule AlchemTyping do
     if parts == [] or not spelled or Enum.any?(parts, fn t -> t == "" end) do "" else "tuple[" <> Enum.join(parts, ",") <> "]" end
   end
   def side_want(left: AlchemJson.J, right: AlchemJson.J, op: string): string do
-    if (op == "==" or op == "!=") and result_spelled?(right) do parse_result(left) else "" end
+    if (op == "==" or op == "!=") and result_spelled?(right) do parse_result(left) else
+      # (Process.sleep(1) == 0: the library's integer.)
+      if tx(left, "Kind") == "call" and tx(left, "Name") == "Process.sleep" and tx(right, "Kind") == "literal" and tx(g(right, "Value"), "Kind") == "integer" do "integer" else "" end
+    end
   end
   # Elixir's URI.decode and URI.decode_www_form give the text, an escape
   # that is not one left as it is written (-4, Kernel._uri_decoded), where the
@@ -3999,6 +4002,12 @@ defmodule AlchemTyping do
           typed("string", next)
       end
     end
+  end
+  # Elixir's Process.sleep gives :ok: where no integer is expected of it,
+  # the compiler is given Kernel._slept of the call (-2), the library's
+  # giving an integer, which a process's function may end in.
+  def slept(c: Ctx, e: AlchemJson.J, n: string, want: string, result: string): string do
+    if n == "Process.sleep" and (want == "" or want == "atom") and present(c, e, "Kernel._slept") do "atom" else result end
   end
   def parsed_call(c: Ctx, e: AlchemJson.J, scope: map[string, string], want: string, f: Flow): result[tuple[string, Flow], tuple[string, string]] do
     args = its(e, "Args")
@@ -5569,7 +5578,7 @@ defmodule AlchemTyping do
                   some({given, result}) ->
                     case one(c, Enum.at(args, 0, nojson()), scope, given, f) do
                       error(s) -> error(s)
-                      ok({_, f1}) -> typed(result, f1)
+                      ok({_, f1}) -> typed(slept(c, e, n, want, result), f1)
                     end
                   none ->
                     if n == "Supervisor.start" or n == "Supervisor.start_link" do supervisor_start(c, e, args, scope, f) else

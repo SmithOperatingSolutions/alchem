@@ -10729,7 +10729,7 @@ true
 Process.sleep(integer) -> integer
 ```
 
-Pauses the current process for a number of milliseconds and returns 0. Process.sleep(0) yields to other processes.
+Pauses the current process for a number of milliseconds. It gives :ok, as Elixir's, and 0 where an integer is expected of it, as where a process's function ends in it. Process.sleep(0) yields to other processes.
 
 ```elixir
 alx> Process.sleep(1)
