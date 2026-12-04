@@ -1121,17 +1121,33 @@ defmodule AlchemTagged do
   # is given Registry.start_listened(told, dropped).(options), which make
   # {:register, ...} and {:unregister, ...} of the program's messages.
   def listener_edits(text: string, starts: map[integer, integer], exprs: list[tuple[integer, integer, string, integer, integer, integer, integer]], noted: list[tuple[string, integer, integer, string, integer]], module: string, tables: list[Declared]): list[Edit] do
-    message = "AlchemMessages.Message__tagged"
     Enum.flat_map(noted, fn {_, line, column, types, _} ->
       at = offset(text, starts, line, column)
-      [k, v] = Enum.map(String.split(types, "\u{1E}"), fn typ -> compiled_type(typ, module, tables) end)
+      parts = String.split(types, "\u{1E}")
+      k = compiled_type(Enum.at(parts, 0, ""), module, tables)
+      v = compiled_type(Enum.at(parts, 1, ""), module, tables)
+      plain = Enum.at(parts, 2, "") == "plain"
+      served = Enum.map(Enum.drop(parts, 3), fn one -> listener_served(one, tables) end)
       if at < 0 or not AlchemLexer.starts?(text, at, "Registry.start_link(") do [] else
-        told = "fn(l__: pid[tuple[]], r__: atom, k__: " <> k <> ", p__: pid[tuple[]], v__: " <> v <> "): " <> message <> " do Kernel._send(l__, " <> message <> "." <> variant_name("register", 4) <> "(r__, k__, p__, v__)) end"
-        dropped = ", fn(l__: pid[tuple[]], r__: atom, k__: " <> k <> ", p__: pid[tuple[]]): " <> message <> " do Kernel._send(l__, " <> message <> "." <> variant_name("unregister", 3) <> "(r__, k__, p__)) end"
+        told = "fn(l__: atom, r__: atom, k__: " <> k <> ", p__: pid[tuple[]], v__: " <> v <> "): boolean do " <> listener_told(served, plain, variant_name("register", 4) <> "(r__, k__, p__, v__)") <> " end"
+        dropped = ", fn(l__: atom, r__: atom, k__: " <> k <> ", p__: pid[tuple[]]): boolean do " <> listener_told(served, plain, variant_name("unregister", 3) <> "(r__, k__, p__)") <> " end"
         # (Past Registry., where the call may be wrapped to give its type.)
         [%Edit{start: at + 9, stop: at + 19, text: "start_listened(" <> told <> dropped <> ")."}]
       end
     end)
+  end
+  # A listener that is a server (MODULE=TYPE): its module, and the type
+  # its handle_info takes as the compiler has it.
+  def listener_served(one: string, tables: list[Declared]): tuple[string, string] do
+    m = hd(String.split(one, "="))
+    {m, compiled_type(String.replace_prefix(one, m <> "=", ""), m, tables)}
+  end
+  # What tells a listener by its name: a server through what its module
+  # sends itself, of the type its handle_info takes; a plain process by a
+  # send, of the program's messages.
+  def listener_told(served: list[tuple[string, string]], plain: boolean, made: string): string do
+    last = if plain do "Kernel._left(Kernel._send(Kernel._listener(l__), AlchemMessages.Message__tagged." <> made <> "))" else "false" end
+    List.foldr(served, last, fn {m, t}, rest -> "if l__ == :\"Elixir." <> m <> "\" do Kernel._left(" <> m <> ".__send(" <> m <> ".__named(), " <> t <> "." <> made <> ")) else " <> rest <> " end" end)
   end
   # A capture the compiler does not take, & &1 with no bracket or &1.field
   # within one: fn c1__ -> ... end, each &N its cN__, on its line.
