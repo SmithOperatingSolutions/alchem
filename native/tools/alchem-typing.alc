@@ -5818,10 +5818,27 @@ defmodule AlchemTyping do
       true
     end
   end
+  # A parameter calls give arguments of different types: of the union its
+  # function's module declares that holds this one ({:circle, 2}, where
+  # @type shape lists it), else a type variable.
+  def mixed_noted(c: Ctx, fun: AlchemJson.J, a: AlchemJson.J, i: integer, scope: map[string, string], f: Flow): boolean do
+    key = tx(fun, "Name") <> ":" <> Integer.to_string(i)
+    case held_in(c, tx(fun, "Module"), a, scope, f) do
+      some(union) -> note(c, Note.named("union:" <> key, [union]))
+      none -> note(c, Note.named("generic:" <> key, ["a"]))
+    end
+  end
+  def held_in(c: Ctx, module: string, a: AlchemJson.J, scope: map[string, string], f: Flow): option[string] do
+    unions = Enum.filter(Map.to_list(c.types), fn {name, d} -> own_union?(name, d, module) end)
+    case Enum.find(Enum.sort_by(unions, fn {name, _} -> name end), fn {name, _} -> holds?(c, a, scope, name, f) end) do
+      some({name, _}) -> some(name)
+      none -> none
+    end
+  end
   def generic_arg(c: Ctx, fun: AlchemJson.J, a: AlchemJson.J, p: AlchemJson.J, i: integer, scope: map[string, string], f: Flow): boolean do
     if not truth(p, "Inferred") or tvar?(tx(p, "Type")) do false else
       case ex(c, a, scope, "", false, f) do
-        ok({t, _}) -> if t != tx(p, "Type") and concrete?(t) do note(c, Note.named("generic:" <> tx(fun, "Name") <> ":" <> Integer.to_string(i), ["a"])) else false end
+        ok({t, _}) -> if t != tx(p, "Type") and concrete?(t) do mixed_noted(c, fun, a, i, scope, f) else false end
         error(_) -> false
       end
     end
@@ -5833,6 +5850,8 @@ defmodule AlchemTyping do
     args = its(e, "Args")
     params = its(fun, "Params")
     if length(args) != length(params) do fail(e, "wrong argument count for " <> tx(fun, "Name")) else
+      # (A parameter an earlier call typed, given another type here.)
+      differing = generic_noted(c, fun, args, scope, f)
       start: result[tuple[list[string], Flow], tuple[string, string]] = ok({none_strings(), f})
       typed_args = Enum.reduce(Enum.zip(args, params), start, fn {a, p}, sofar ->
         case sofar do
@@ -6836,7 +6855,11 @@ defmodule AlchemTyping do
       params = Enum.map(Enum.with_index(its(fun, "Params")), fn {p, i} ->
         # Calls that gave it arguments of different types: a type variable.
         mixed = Map.has_key?(names, "generic:" <> n <> ":" <> Integer.to_string(i))
-        typ = if mixed do "a" <> Integer.to_string(i + 1) else Enum.at(given, i, "") end
+        # (Of a union its module declares, where one holds them: mixed_noted.)
+        typ = case Map.get(names, "union:" <> n <> ":" <> Integer.to_string(i)) do
+          some([union]) -> union
+          _ -> if mixed do "a" <> Integer.to_string(i + 1) else Enum.at(given, i, "") end
+        end
         if tx(p, "Type") != "" or typ == "" do p else with_field(AlchemJson.put(p, "Type", AlchemJson.str(typ)), "Inferred", AlchemJson.bool(true)) end
       end)
       result = case Map.get(names, result_key(AlchemJson.put(fun, "Params", AlchemJson.J.list(params)))) do
