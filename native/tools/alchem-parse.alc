@@ -921,6 +921,7 @@ end
               error(why) -> error(why)
             end
           else
+          if t.kind == "identifier" and t.text == "match?" and ahead(p, 1).kind == "(" do matched(p, t, e) else
             if t.kind == "(" do
               with ok({v, p1}) <- expr_at(adv(p), 0),
                    ok({_, p2}) <- expect(p1, ")", "") do
@@ -937,9 +938,28 @@ end
               end
             end
           end
+          end
         end
       end
     end
+    end
+  end
+
+  # Elixir's match?(pattern, value): case value do pattern -> true; _ ->
+  # false end, the pattern with a guard when it has one.
+  def matched(p: P, t: AlchemLexer.Token, e: AlchemJson.J): result[tuple[AlchemJson.J, P], string] do
+    with ok({pat, p1}) <- pattern_of(adv_n(p, 2)),
+         ok({guard, p2}) <- (if peek(p1).kind == "identifier" and peek(p1).text == "when" do expr_at(adv(p1), 0) else ok({nul(), p1}) end),
+         ok({_, p3}) <- expect(p2, ",", ""),
+         ok({value, p4}) <- expr_at(p3, 0),
+         ok({_, p5}) <- expect(p4, ")", "") do
+      truth = fn(v: boolean): AlchemJson.J do set(statement(t.line, t.column), [{"Kind", s("call")}, {"Expr", expr_of("literal", t.line, t.column, [{"Value", set(literal("boolean"), [{"Boolean", b(v)}])}])}]) end
+      taken = set(arm(), [{"Pattern", pat}, {"Guard", guard}, {"Body", AlchemJson.J.list([truth.(true)])}])
+      rest = set(arm(), [{"Pattern", set(pattern(t.line, t.column), [{"Kind", s("wildcard")}])}, {"Body", AlchemJson.J.list([truth.(false)])}])
+      chosen = set(statement(t.line, t.column), [{"Kind", s("case")}, {"Expr", value}, {"Arms", AlchemJson.J.list([taken, rest])}])
+      ok({set(e, [{"Kind", s("value")}, {"Name", s("match?")}, {"Body", AlchemJson.J.list([chosen])}]), p5})
+    else
+      error(why) -> error(why)
     end
   end
 

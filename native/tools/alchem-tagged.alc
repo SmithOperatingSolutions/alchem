@@ -224,13 +224,13 @@ defmodule AlchemTagged do
     declaring = Enum.any?(files, fn {_, text} -> String.contains?(text, "@type") or String.contains?(text, "@opaque") or served?(text) or String.contains?(text, "defstruct") or String.contains?(text, "defexception") or errors_named(text) != [] or erlang_text?(text) or String.contains?(text, ", do:") end)
     spelled = Enum.filter(files, fn {_, text} -> elixir_spelled?(text) end) != []
     bare = Enum.any?(made, fn {_, _, _, _, fields} -> fields == -26 end)
-    bitty = Enum.any?(files, fn {_, text} -> String.contains?(text, "<<") end)
+    bitty = Enum.any?(files, fn {_, text} -> String.contains?(text, "<<") or String.contains?(text, "match?(") end)
     if made == [] and not declaring and not spelled and not bare and not bitty do files else
       # A program that sends messages: where a message is made a variant,
       # and what receives them (receive_edits).
       messaging = Enum.any?(made, fn {_, _, _, _, fields} -> fields == -14 end)
       parsed = Enum.map(files, fn {path, text} ->
-        if declaring or elixir_spelled?(text) or messaging or bare or String.contains?(text, "<<") or Enum.any?(made, fn {_, _, _, _, fields} -> fields == -17 or fields == -18 or fields == -19 or fields == -29 or fields == -30 or fields == -31 or fields == -35 or fields == -36 or fields == -37 or fields == -38 or fields == -33 or fields == -34 or fields == -39 or fields == -40 or fields == -41 or fields == -42 or fields == -43 or fields == -44 or fields == -46 or fields == -47 or fields == -48 or fields == -51 end) do
+        if declaring or elixir_spelled?(text) or messaging or bare or String.contains?(text, "<<") or Enum.any?(made, fn {_, _, _, _, fields} -> fields == -17 or fields == -18 or fields == -19 or fields == -29 or fields == -30 or fields == -31 or fields == -35 or fields == -36 or fields == -37 or fields == -38 or fields == -33 or fields == -34 or fields == -39 or fields == -40 or fields == -41 or fields == -42 or fields == -43 or fields == -44 or fields == -46 or fields == -47 or fields == -48 or fields == -51 end) or String.contains?(text, "match?(") do
           case AlchemParse.parse_expressions(text) do
             ok({tree, spans, exprs}) -> {path, text, some(tree), spans, exprs}
             error(_) -> {path, text, none, [], []}
@@ -952,6 +952,25 @@ defmodule AlchemTagged do
   # Elixir's with ..., do: value: with ... do value end as the compiler is
   # given it, on its line, the else its clauses need before the end (-48).
   # The value is written with what is made of it (edits).
+  # Elixir's match?(pattern, value) (AlchemParse.matched): the compiler is
+  # given case value do pattern -> true; _ -> false end.
+  def match_edits(text: string, starts: map[integer, integer], tree: AlchemJson.J, edits: list[Edit]): list[Edit] do
+    found = Enum.filter(nodes_of(tree, "value"), fn n -> text(n, "Name") == "match?" end)
+    Enum.flat_map(Enum.uniq_by(found, fn n -> {number(n, "Line"), number(n, "Column")} end), fn n ->
+      at = offset(text, starts, number(n, "Line"), number(n, "Column"))
+      if at < 0 or not AlchemLexer.starts?(text, at, "match?(") do [] else
+        close = closing(text, at + 7, 1)
+        parts = if close < 0 do [] else top_parts(text, at + 7, close - 1) end
+        case parts do
+          [{ps, pe}, {vs, ve}] ->
+            value = String.trim(edited(text, vs, ve, edits))
+            pattern = String.trim(edited(text, ps, pe, edits))
+            [%Edit{start: at, stop: close, text: "case " <> value <> " do " <> pattern <> " -> true; _ -> false end"}]
+          _ -> []
+        end
+      end
+    end)
+  end
   def keyword_with_edits(text: string, starts: map[integer, integer], tree: AlchemJson.J, exprs: list[tuple[integer, integer, string, integer, integer, integer, integer]], edits: list[Edit], noted: list[tuple[string, integer, integer, string, integer]], module: string, tables: list[Declared]): list[Edit] do
     withs = Enum.uniq_by(nodes_of(tree, "with"), fn n -> {number(n, "Line"), number(n, "Column")} end)
     Enum.flat_map(Enum.filter(withs, fn n -> text(n, "Declared") == "do:" end), fn n ->
@@ -1519,7 +1538,7 @@ defmodule AlchemTagged do
     end
     ending = trimmed_end(text, 0, byte_size(text)) - 3
     receiving = case tree do
-      some(t) -> receive_edits(text, starts, t, outside ++ bits_made, Enum.flat_map(Enum.uniq(here), fn {_, line, column, _, fields} -> if fields == -42 do [{line, column}] else [] end end)) ++ keyword_with_edits(text, starts, t, exprs, outside ++ bits_made, Enum.uniq(here), module, tables)
+      some(t) -> receive_edits(text, starts, t, outside ++ bits_made, Enum.flat_map(Enum.uniq(here), fn {_, line, column, _, fields} -> if fields == -42 do [{line, column}] else [] end end)) ++ keyword_with_edits(text, starts, t, exprs, outside ++ bits_made, Enum.uniq(here), module, tables) ++ match_edits(text, starts, t, outside ++ bits_made)
       none -> []
     # Of two edits at one place the later stands first: a case's last arm
     # after the end of the case an arm of <<...>> is made into.
@@ -2363,7 +2382,7 @@ defmodule AlchemTagged do
   # A bundle (tools/alchem-bundle.alc: "#alchem-bundle N", a line
   # "# length path" for each file, then the files) with its files rewritten.
   def bundle_rewritten(bundle: string, made: list[tuple[string, integer, integer, string, integer]]): string do
-    if errors_kept([bundle], made) == [] and errors_named(bundle) == [] and not erlang_text?(bundle) and not String.contains?(bundle, ", do:") and not String.contains?(bundle, "@type") and not String.contains?(bundle, "@opaque") and not elixir_spelled?(bundle) and not served?(bundle) and not String.contains?(bundle, "<<") and bracketed(bundle) == bundle do bundle else
+    if errors_kept([bundle], made) == [] and errors_named(bundle) == [] and not erlang_text?(bundle) and not String.contains?(bundle, ", do:") and not String.contains?(bundle, "@type") and not String.contains?(bundle, "@opaque") and not elixir_spelled?(bundle) and not served?(bundle) and not String.contains?(bundle, "<<") and not String.contains?(bundle, "match?(") and bracketed(bundle) == bundle do bundle else
       case bundle_files(bundle) do
         none -> bundle
         some(files) ->
