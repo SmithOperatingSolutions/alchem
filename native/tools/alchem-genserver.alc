@@ -60,12 +60,22 @@ defmodule AlchemGenServer do
   # or with the use taken off, its callbacks' result types written and the
   # server's types and functions added; or the problem.
   def expanded(tree: AlchemJson.J): result[AlchemJson.J, string] do
-    case expanded_server(tree) do
+    case served_as(tree, false) do
       error(why) -> error(why)
-      ok(served) -> expanded_supervisor(served)
+      ok(served) -> supervisor_as(served, false)
     end
   end
-  def expanded_server(tree: AlchemJson.J): result[AlchemJson.J, string] do
+  # As expanded, for the checker: a module whose callbacks leave a type
+  # of the server unwritten is a probe (probe), whose types the checker
+  # learns from the program.
+  def expanded_probing(tree: AlchemJson.J): result[AlchemJson.J, string] do
+    case served_as(tree, true) do
+      error(why) -> error(why)
+      ok(served) -> supervisor_as(served, true)
+    end
+  end
+  def expanded_server(tree: AlchemJson.J): result[AlchemJson.J, string] do served_as(tree, false) end
+  def served_as(tree: AlchemJson.J, probing: boolean): result[AlchemJson.J, string] do
     uses = its(tree, "Uses")
     found = Enum.reduce(Enum.with_index(uses), -1, fn {u, i}, last -> if tx(u, "Module") == "GenServer" do i else last end end)
     if found < 0 do ok(tree) else
@@ -77,7 +87,9 @@ defmodule AlchemGenServer do
         clashing = Enum.filter(its(tree, "Types"), fn d -> tx(d, "Local") in ["GenServerMessage", "GenServerReply", "server"] end)
         case clashing do
           [d | _] -> error(at(num(d, "Line"), num(d, "Column"), "use GenServer declares " <> tx(d, "Local") <> " in this module; give this type another name"))
-          [] -> with_callbacks(AlchemJson.put(tree, "Uses", AlchemJson.J.list(rest)), line, column)
+          [] ->
+            used = AlchemJson.put(tree, "Uses", AlchemJson.J.list(rest))
+            if probing and needs_types?(used) do probe(used, line, column) else with_callbacks(used, line, column) end
         end
       end
     end
@@ -244,18 +256,23 @@ defmodule AlchemGenServer do
     module = tx(tree, "Module")
     case AlchemParse.parse_module(source(module, s, false)) do
       error(why) -> error("use GenServer generated code that does not parse: " <> why)
-      ok(made) ->
-        functions = Enum.map(its(made, "Functions"), fn f ->
-          params = Enum.map(its(f, "Params"), fn p -> AlchemJson.put_all(p, [{"Line", AlchemJson.int(line)}, {"Column", AlchemJson.int(column)}]) end)
-          named = AlchemJson.put_all(f, [{"Line", AlchemJson.int(line)}, {"Column", AlchemJson.int(column)}, {"Params", if params == [] do g(f, "Params") else AlchemJson.J.list(params) end},
-            {"Body", renamed_block(AlchemMacros.place_block(g(f, "Body"), line, column), "Elixir." <> module)}])
-          named
-        end)
-        types = Enum.map(its(made, "Types"), fn d -> AlchemJson.put_all(d, [{"Line", AlchemJson.int(line)}, {"Column", AlchemJson.int(column)}]) end)
-        server = AlchemJson.put_all(AlchemParse.type_decl(line, column), [{"Kind", AlchemJson.J.text("alias")}, {"Name", AlchemJson.J.text("server")}, {"Local", AlchemJson.J.text("server")},
-          {"Attribute", AlchemJson.J.text("type")}, {"Alias", AlchemJson.J.text("server[GenServerMessage,GenServerReply]")}])
-        ok(AlchemJson.put_all(tree, [{"Types", AlchemJson.J.list(its(tree, "Types") ++ types ++ [server])}, {"Functions", AlchemJson.J.list(its(tree, "Functions") ++ functions)}]))
+      ok(made) -> ok(placed(tree, made, line, column))
     end
+  end
+  # The module with the functions and types of made added, each placed at
+  # the use, and server standing for its server's type.
+  def placed(tree: AlchemJson.J, made: AlchemJson.J, line: integer, column: integer): AlchemJson.J do
+    module = tx(tree, "Module")
+    functions = Enum.map(its(made, "Functions"), fn f ->
+      params = Enum.map(its(f, "Params"), fn p -> AlchemJson.put_all(p, [{"Line", AlchemJson.int(line)}, {"Column", AlchemJson.int(column)}]) end)
+      named = AlchemJson.put_all(f, [{"Line", AlchemJson.int(line)}, {"Column", AlchemJson.int(column)}, {"Params", if params == [] do g(f, "Params") else AlchemJson.J.list(params) end},
+        {"Body", renamed_block(AlchemMacros.place_block(g(f, "Body"), line, column), "Elixir." <> module)}])
+      named
+    end)
+    types = Enum.map(its(made, "Types"), fn d -> AlchemJson.put_all(d, [{"Line", AlchemJson.int(line)}, {"Column", AlchemJson.int(column)}]) end)
+    server = AlchemJson.put_all(AlchemParse.type_decl(line, column), [{"Kind", AlchemJson.J.text("alias")}, {"Name", AlchemJson.J.text("server")}, {"Local", AlchemJson.J.text("server")},
+      {"Attribute", AlchemJson.J.text("type")}, {"Alias", AlchemJson.J.text("server[GenServerMessage,GenServerReply]")}])
+    AlchemJson.put_all(tree, [{"Types", AlchemJson.J.list(its(tree, "Types") ++ types ++ [server])}, {"Functions", AlchemJson.J.list(its(tree, "Functions") ++ functions)}])
   end
 
   # The atom :gen_server_name of the source, as the name the server is
@@ -448,13 +465,17 @@ defmodule AlchemGenServer do
   # Its init gets the kind's result type when written without one, and the
   # module __start, which start_link(Module, arg, options) calls, and
   # child_spec/1.
-  def expanded_supervisor(tree: AlchemJson.J): result[AlchemJson.J, string] do
-    case expanded_kind(tree, "Supervisor") do
+  def expanded_supervisor(tree: AlchemJson.J): result[AlchemJson.J, string] do supervisor_as(tree, false) end
+  def supervisor_as(tree: AlchemJson.J, probing: boolean): result[AlchemJson.J, string] do
+    case expanded_kind(tree, "Supervisor", probing) do
       error(why) -> error(why)
-      ok(done) -> expanded_kind(done, "DynamicSupervisor")
+      ok(done) -> expanded_kind(done, "DynamicSupervisor", probing)
     end
   end
-  def expanded_kind(tree: AlchemJson.J, kind: string): result[AlchemJson.J, string] do
+  # Probing, a module whose init leaves its parameter's type unwritten
+  # gets a __start that takes any argument, which the checker learns it
+  # from (AlchemGenServer.probe); its child_spec/1 likewise.
+  def expanded_kind(tree: AlchemJson.J, kind: string, probing: boolean): result[AlchemJson.J, string] do
     uses = its(tree, "Uses")
     found = Enum.reduce(Enum.with_index(uses), -1, fn {u, i}, last -> if tx(u, "Module") == kind do i else last end end)
     if found < 0 do ok(tree) else
@@ -462,12 +483,17 @@ defmodule AlchemGenServer do
       rest = Enum.flat_map(Enum.with_index(uses), fn {u, i} -> if i == found do [] else [u] end end)
       line = num(use, "Line")
       column = num(use, "Column")
-      case supervisor_shape(tree, line, column, kind) do
+      untyped = supervisor_inits(tree) != [] and from_expanded(tx(hd(its(hd(supervisor_inits(tree)), "Params")), "Type")) == ""
+      probe_kind = probing and (untyped or untyped_start?(tree))
+      shaped = if probing and untyped do ok({"", start_arg(tree)}) else supervisor_shape(tree, line, column, kind) end
+      case shaped do
         error(why) -> error(why)
         ok({arg, start}) ->
           module = tx(tree, "Module")
           typed = AlchemJson.put(supervisor_result(tree, kind), "Uses", AlchemJson.J.list(rest))
-          case AlchemParse.parse_module(supervisor_source(module, arg, start, false, kind)) do
+          written = supervisor_source(module, arg, start, false, kind)
+          probed = ["  def __probe_state(state) do", "    :ok", "  end"] ++ probe_child(tree)
+          case AlchemParse.parse_module(if probe_kind do String.replace_suffix(written, "end\n", Enum.join(probed, "\n") <> "\nend\n") else written end) do
             error(why) -> error("use " <> kind <> " generated code that does not parse: " <> why)
             ok(made) ->
               functions = Enum.map(its(made, "Functions"), fn f ->
@@ -527,7 +553,7 @@ defmodule AlchemGenServer do
     begun = if classic do "GenServer.On_start__tagged[Supervisor.supervisor]" else "GenServer.on_start[Supervisor.supervisor]" end
     body = if classic do kind <> ".supervise(fn(): " <> kind <> ".Init_result__tagged do init(arg) end, options)" else kind <> ".__supervise(fn -> init(arg) end, options)" end
     lines = (if classic do [] else ["defmodule " <> module <> " do"] end) ++
-      ["  def __start(arg: " <> arg <> ", options: list[tuple[atom, " <> options <> "]]): " <> begun <> " do", "    " <> body, "  end"] ++
+      ["  def __start(" <> (if arg == "" do "arg" else "arg: " <> arg end) <> ", options: list[tuple[atom, " <> options <> "]]): " <> begun <> " do", "    " <> body, "  end"] ++
       child_spec(classic, module, start, ":supervisor") ++ (if classic do [] else ["end"] end)
     Enum.join(lines, "\n") <> "\n"
   end
@@ -562,4 +588,289 @@ defmodule AlchemGenServer do
     if classic do "GenServer." <> String.upcase(String.slice(local, 0, 1)) <> String.slice(local, 1, String.length(local)) <> "__tagged" else "GenServer." <> local end
   end
   def given(v: string, lines: list[string]): list[string] do if v == "" do [] else lines end end
+
+  # --- Callbacks written without types --------------------------------------------------
+
+  # Elixir's callbacks are written without types: a module that leaves a
+  # type its server needs unwritten (the parameter of init, the state, a
+  # message, the caller of handle_call) is read by the checker as a probe,
+  # whose types it learns from the program (AlchemTyping.probe_noted); they
+  # are then written in (AlchemTagged.probe_typed) and the program read
+  # again (AlchemCheck.program_noted).
+  def needs_types?(tree: AlchemJson.J): boolean do
+    Enum.any?(callbacks(), fn {name, arity} -> unwritten_param?(tree, name, arity) end) or untyped_start?(tree)
+  end
+  # A start_link/1 written without its parameter's type and no
+  # child_spec/1: the child_spec/1 use GenServer gives takes its type.
+  def untyped_start?(tree: AlchemJson.J): boolean do probe_child(tree) != [] end
+  def unwritten_param?(tree: AlchemJson.J, name: string, arity: integer): boolean do
+    if clauses_of(tree, name) == [] do false else Enum.any?(needed_params(name, arity), fn i -> param(tree, name, i) == "" end) end
+  end
+  # The parameters of a callback the server's types are read from.
+  def needed_params(name: string, arity: integer): list[integer] do
+    if name == "init" do [0] else
+      if name == "handle_call" do [0, 1, 2] else [0, arity - 1] end
+    end
+  end
+
+  # The probe: the module without the server, its callbacks plain
+  # functions whose results, where they end in GenServer's tuples, are
+  # calls of functions that take their parts (sunk), and GenServer's
+  # functions of a server, whose calls the checker notes (probe_source).
+  def probe(tree: AlchemJson.J, line: integer, column: integer): result[AlchemJson.J, string] do
+    module = tx(tree, "Module")
+    sunk_functions = Enum.map(its(tree, "Functions"), fn f -> if callback_clause?(f) do AlchemJson.put(f, "Body", AlchemJson.J.list(sunk(its(f, "Body"), tx(f, "Name")))) else f end end)
+    case AlchemParse.parse_module(probe_source(module, tree)) do
+      error(why) -> error("use GenServer generated code that does not parse: " <> why)
+      ok(made) -> ok(placed(AlchemJson.put(tree, "Functions", AlchemJson.J.list(sunk_functions)), made, line, column))
+    end
+  end
+  def callback_clause?(f: AlchemJson.J): boolean do
+    arity_of(tx(f, "Name")) > 0 and length(its(f, "Params")) == arity_of(tx(f, "Name")) and tx(f, "Test") == ""
+  end
+  # A body whose tails that are GenServer's tuples are the probe's calls.
+  def sunk(body: list[AlchemJson.J], callback: string): list[AlchemJson.J] do
+    if body == [] do body else
+      last = List.last(body, AlchemJson.J.null)
+      kind = tx(last, "Kind")
+      changed = if kind == "call" or kind == "return" do AlchemJson.put(last, "Expr", sink(g(last, "Expr"), callback)) else
+        if kind == "if" do AlchemJson.put_all(last, [{"Then", AlchemJson.J.list(sunk(its(last, "Then"), callback))}, {"Else", AlchemJson.J.list(sunk(its(last, "Else"), callback))}]) else
+          if kind == "case" or kind == "cond" do AlchemJson.put(last, "Arms", AlchemJson.J.list(Enum.map(its(last, "Arms"), fn arm -> AlchemJson.put(arm, "Body", AlchemJson.J.list(sunk(its(arm, "Body"), callback))) end))) else last end
+        end
+      end
+      Enum.drop(body, -1) ++ [changed]
+    end
+  end
+  def atom_of(e: AlchemJson.J): string do
+    if tx(e, "Kind") == "literal" and tx(g(e, "Value"), "Kind") == "atom" do tx(g(e, "Value"), "Text") else "" end
+  end
+  # {:ok, state}, {:reply, reply, state}, {:noreply, state} and the others
+  # as the calls of __probe_state, __probe_reply and __probe_next, which
+  # the checker learns the state's, the reply's and the continue's types
+  # from; :ignore and {:stop, reason} as __probe_none().
+  def sink(e: AlchemJson.J, callback: string): AlchemJson.J do
+    args = its(e, "Args")
+    line = num(e, "Line")
+    column = num(e, "Column")
+    if atom_of(e) == "ignore" do sink_call("__probe_none", [], line, column) else
+      if tx(e, "Kind") != "tuple" or args == [] or atom_of(hd(args)) == "" do e else
+        tag = atom_of(hd(args))
+        rest = tl(args)
+        n = length(rest)
+        if callback == "init" do
+          if tag == "ok" and n >= 1 do stated(rest, 0, line, column) else sink_call("__probe_none", [], line, column) end
+        else
+          if tag == "reply" and n >= 2 do replied(rest, 0, line, column) else
+            if tag == "noreply" and n >= 1 do stated(rest, 0, line, column) else
+              if tag == "stop" and n == 3 do replied(rest, 1, line, column) else
+                if tag == "stop" and n == 2 do stated(rest, 1, line, column) else e end
+              end
+            end
+          end
+        end
+      end
+    end
+  end
+  def stated(rest: list[AlchemJson.J], i: integer, line: integer, column: integer): AlchemJson.J do
+    state = Enum.at(rest, i, AlchemJson.J.null)
+    case continued(Enum.at(rest, i + 1, AlchemJson.J.null)) do
+      some(v) -> sink_call("__probe_next", [state, v], line, column)
+      none -> sink_call("__probe_state", [state], line, column)
+    end
+  end
+  def replied(rest: list[AlchemJson.J], i: integer, line: integer, column: integer): AlchemJson.J do
+    reply = Enum.at(rest, i, AlchemJson.J.null)
+    state = Enum.at(rest, i + 1, AlchemJson.J.null)
+    case continued(Enum.at(rest, i + 2, AlchemJson.J.null)) do
+      some(v) -> sink_call("__probe_reply_next", [reply, state, v], line, column)
+      none -> sink_call("__probe_reply", [reply, state], line, column)
+    end
+  end
+  # The value of {:continue, value}.
+  def continued(e: AlchemJson.J): option[AlchemJson.J] do
+    args = its(e, "Args")
+    if tx(e, "Kind") == "tuple" and length(args) == 2 and atom_of(hd(args)) == "continue" do some(Enum.at(args, 1, AlchemJson.J.null)) else none end
+  end
+  def sink_call(name: string, args: list[AlchemJson.J], line: integer, column: integer): AlchemJson.J do
+    AlchemParse.expr_of("call", line, column, [{"Name", AlchemJson.J.text(name)}, {"Args", AlchemJson.J.list(args)}])
+  end
+
+  # The state as the module writes it, or "".
+  def state_written(tree: AlchemJson.J): string do
+    Enum.reduce(Enum.drop(callbacks(), 1), "", fn {name, arity}, sofar -> if sofar != "" or clauses_of(tree, name) == [] do sofar else param(tree, name, arity - 1) end end)
+  end
+
+  # A probe's child_spec/1, where the module defines start_link/1 and no
+  # child_spec/1: it takes any argument, which the checker learns
+  # start_link's from.
+  def probe_child(tree: AlchemJson.J): list[string] do
+    starts = Enum.filter(its(tree, "Functions"), fn f -> tx(f, "Name") == "start_link" and length(its(f, "Params")) == 1 end)
+    specs = Enum.filter(its(tree, "Functions"), fn f -> tx(f, "Name") == "child_spec" and length(its(f, "Params")) == 1 end)
+    longer = Enum.filter(its(tree, "Functions"), fn f -> extra_start?(f) end)
+    if specs != [] do [] else
+      if starts != [] do
+        if from_expanded(tx(hd(its(hd(starts), "Params")), "Type")) != "" do [] else ["  def child_spec(arg): Supervisor.child_spec do", "    start_link(arg)", "    raise(\"probe\")", "  end"] end
+      else
+        # A start_link that takes a DynamicSupervisor's extra arguments
+        # first: its last parameter's type is the argument's.
+        if longer == [] or not ("" in Enum.map(its(hd(longer), "Params"), fn p -> from_expanded(tx(p, "Type")) end)) do [] else ["  def child_spec(arg): Supervisor.child_spec do", "    raise(\"probe\")", "  end"] end
+      end
+    end
+  end
+
+  # The probe's functions: what takes the parts of the callbacks' results;
+  # GenServer's functions of a server, which raise (the probe is checked,
+  # never run), __start running init with the argument it is given; and,
+  # where the module writes a callback's message and the state, a
+  # function that calls the callback with them, so its body is walked.
+  def probe_source(module: string, tree: AlchemJson.J): string do
+    state = state_written(tree)
+    from = param(tree, "handle_call", 1)
+    {head, parts} = AlchemTypeNames.split_type(from)
+    reply = if head == "fn" and length(parts) == 2 do hd(parts) else "GenServerProbe" end
+    caller = if head == "fn" and length(parts) == 2 do from else "fn[GenServerProbe, atom]" end
+    raising = fn(header: string): list[string] do ["  " <> header <> " do", "    raise(\"probe\")", "  end"] end
+    giving = fn(header: string, value: string): list[string] do ["  " <> header <> " do", "    " <> value, "  end"] end
+    drivers = Enum.flat_map([{"handle_call", "__probe_call", "request", "handle_call(request, __probe_from(), state)"}, {"handle_cast", "__probe_cast", "request", "handle_cast(request, state)"},
+      {"handle_info", "__probe_info", "message", "handle_info(message, state)"}, {"handle_continue", "__probe_continue", "value", "handle_continue(value, state)"}], fn {name, driver, taken, call} ->
+      written = param(tree, name, 0)
+      if clauses_of(tree, name) == [] or written == "" or state == "" do [] else ["  def " <> driver <> "(" <> taken <> ": " <> written <> ", state: " <> state <> "): atom do", "    " <> call, "    :ok", "  end"] end
+    end)
+    child = probe_child(tree)
+    lines = ["defmodule " <> module <> " do", "  type GenServerMessage do", "    __probe", "  end", "  type GenServerReply do", "    __probe", "  end", "  type GenServerProbe do", "    __probe", "  end"] ++
+      giving.("def __probe_none(): atom", ":ok") ++ giving.("def __probe_state(state)", ":ok") ++ giving.("def __probe_next(state, next)", ":ok") ++
+      giving.("def __probe_reply(reply, state)", ":ok") ++ giving.("def __probe_reply_next(reply, state, next)", ":ok") ++
+      ["  def __start(arg, name: option[atom], link: boolean): GenServer.on_start[server] do", "    init(arg)", "    raise(\"probe\")", "  end",
+       "  def __start_via(arg, via, link: boolean): GenServer.on_start[server] do", "    init(arg)", "    raise(\"probe\")", "  end"] ++
+      raising.("def __call(server: server, request: q, timeout: integer): " <> reply) ++ raising.("def __multi_call(server: server, request: q): tuple[list[tuple[atom, " <> reply <> "]], list[atom]]") ++
+      giving.("def __cast(server: server, request: q): atom", ":ok") ++ giving.("def __abcast(server: server, request: q): atom", ":abcast") ++
+      giving.("def __send(server: server, message: q): q", "message") ++ giving.("def __send_after(server: server, message: q, time: integer): integer", "time") ++
+      giving.("def __stop(server: server, reason: GenServer.reason, timeout: integer): atom", ":ok") ++ raising.("def __whereis(): option[server]") ++ raising.("def __named(): server") ++
+      raising.("def __named_as(n: atom): server") ++ raising.("def __via(via: tuple[atom, atom, tuple[atom, k]]): server") ++ raising.("defp self(): server") ++
+      raising.("defp __probe_from(): " <> caller) ++ drivers ++ child ++ ["end"]
+    Enum.join(lines, "\n") <> "\n"
+  end
+
+  # The types a probe learned (AlchemTyping.probe_noted: each function's
+  # parameter types by its name, and probe:KIND:SHAPE, what was sent):
+  # where each parameter to be written starts, line and column, and its
+  # type; and the @type lines of the unions of messages they name.
+  def probe_types(tree: AlchemJson.J, noted: list[tuple[string, list[string]]]): tuple[list[tuple[integer, integer, string]], list[string]] do
+    arg = first_known([param(tree, "init", 0), learned(noted, "init", 0), learned(noted, "__start", 0), learned(noted, "__start_via", 0)])
+    state = first_known([state_written(tree), learned(noted, "__probe_state", 0), learned(noted, "__probe_next", 0), learned(noted, "__probe_reply", 1), learned(noted, "__probe_reply_next", 1)])
+    {head, parts} = AlchemTypeNames.split_type(param(tree, "handle_call", 1))
+    reply = first_known([if head == "fn" and length(parts) == 2 do hd(parts) else "" end, learned(noted, "__probe_reply", 0), learned(noted, "__probe_reply_next", 0)])
+    names = Enum.map(its(tree, "Types"), fn d -> tx(d, "Local") end)
+    {call, call_union} = message_type(tree, "handle_call", "call", fresh_name("call_request", names), noted)
+    {cast, cast_union} = message_type(tree, "handle_cast", "cast", fresh_name("cast_request", names), noted)
+    {info, info_union} = message_type(tree, "handle_info", "info", fresh_name("info_message", names), noted)
+    next = if Enum.all?(clauses_of(tree, "handle_continue"), fn f -> String.starts_with?(shape_of_param(hd(its(f, "Params"))), ":") end) do "atom" else learned(noted, "__probe_next", 1) end
+    stated = Enum.map(Enum.drop(callbacks(), 1), fn {name, arity} -> {name, arity - 1, state} end)
+    extras = case Enum.find(noted, fn {k, _} -> k == "probe:extras:" end) do
+      some({_, types}) -> types
+      none -> []
+    end
+    starts = Enum.flat_map(Enum.filter(its(tree, "Functions"), fn f -> tx(f, "Name") == "start_link" and tx(f, "Test") == "" end), fn f ->
+      n = length(its(f, "Params"))
+      Enum.map(Enum.with_index(its(f, "Params")), fn {p, i} -> {p, start_param(noted, extras, n, i)} end)
+    end)
+    wanted = [{"init", 0, arg}, {"handle_call", 0, call}, {"handle_call", 1, if reply == "" do "" else "GenServer.from[" <> reply <> "]" end}, {"handle_cast", 0, cast},
+      {"handle_info", 0, info}, {"handle_continue", 0, next}, {"terminate", 0, reason_type(tree)}] ++ stated
+    written = Enum.flat_map(wanted, fn {name, i, typ} ->
+      if typ == "" or clauses_of(tree, name) == [] or param(tree, name, i) != "" do [] else
+        p = Enum.at(its(hd(clauses_of(tree, name)), "Params"), i, AlchemJson.J.null)
+        [{num(p, "Line"), num(p, "Column"), typ}]
+      end
+    end)
+    started = Enum.flat_map(starts, fn {p, typ} -> if typ == "" or tx(p, "Type") != "" do [] else [{num(p, "Line"), num(p, "Column"), typ}] end end)
+    unions = Enum.filter([call_union, cast_union, info_union], fn u -> u != "" end)
+    used = Enum.filter(unions, fn u -> Enum.any?(written, fn {_, _, typ} -> String.starts_with?(u, "@type " <> typ <> " ::") end) end)
+    {written ++ started, used}
+  end
+  # terminate's reason: GenServer's, which inspect shows as Elixir does;
+  # an atom where a clause puts it in a string, "#{reason}".
+  def reason_type(tree: AlchemJson.J): string do
+    if Enum.any?(clauses_of(tree, "terminate"), fn f -> interpolated?(g(f, "Body"), tx(hd(its(f, "Params")), "Name")) end) do "atom" else "GenServer.reason" end
+  end
+  def interpolated?(v: AlchemJson.J, name: string): boolean do
+    case v do
+      AlchemJson.J.list(items) -> Enum.any?(items, fn i -> interpolated?(i, name) end)
+      AlchemJson.J.object(fields) ->
+        if tx(v, "Kind") == "template" and Enum.any?(its(v, "Args"), fn a -> named?(a, name) end) do true else Enum.any?(fields, fn {_, x} -> interpolated?(x, name) end) end
+      _ -> false
+    end
+  end
+  def named?(e: AlchemJson.J, name: string): boolean do tx(e, "Kind") == "name" and tx(e, "Name") == name and name != "" end
+  # start_link's parameter i of n: as calls give it; else, of one that
+  # takes a DynamicSupervisor's extra arguments first, theirs and then the
+  # argument its child_spec/1 is given.
+  def start_param(noted: list[tuple[string, list[string]]], extras: list[string], n: integer, i: integer): string do
+    given = learned(noted, "start_link", i)
+    if given != "" or n < 2 do given else
+      if i == n - 1 do learned(noted, "child_spec", 0) else
+        if length(extras) == n - 1 do usable(Enum.at(extras, i, "")) else "" end
+      end
+    end
+  end
+  def learned(noted: list[tuple[string, list[string]]], name: string, i: integer): string do
+    case Enum.find(noted, fn {k, _} -> k == name end) do
+      some({_, types}) -> usable(Enum.at(types, i, ""))
+      none -> ""
+    end
+  end
+  # A type learned that can be written: not "?" nor a type variable.
+  def usable(t: string): string do
+    if t == "" or String.contains?(t, "?") or String.contains?(t, "GenServerProbe") or Regex.match?(~r/(^|[\[, ])a[0-9]+([\], ]|$)/, t) do "" else t end
+  end
+  def first_known(types: list[string]): string do
+    Enum.reduce(types, "", fn t, sofar -> if sofar != "" do sofar else t end end)
+  end
+  def fresh_name(name: string, taken: list[string]): string do
+    if name in taken do fresh_name(name <> "_", taken) else name end
+  end
+  # A parameter as a message's shape: :tag for an atom, tag/N for a tuple
+  # of a tag and N values, "" for a name, which takes any.
+  def shape_of_param(p: AlchemJson.J): string do
+    pattern = g(p, "Pattern")
+    args = its(pattern, "Children")
+    if atom_of(pattern) != "" do ":" <> atom_of(pattern) else
+      if tx(pattern, "Kind") == "tuple" and args != [] and atom_of(hd(args)) != "" do atom_of(hd(args)) <> "/" <> Integer.to_string(length(args) - 1) else "" end
+    end
+  end
+  # The type of the messages a callback takes, from the shapes its clauses
+  # take and the program sends: atom where every one is an atom, else a
+  # union of them, named name, its tuples' values of the types sent; "" where
+  # that is not known.
+  def message_type(tree: AlchemJson.J, callback: string, kind: string, name: string, noted: list[tuple[string, list[string]]]): tuple[string, string] do
+    if clauses_of(tree, callback) == [] or param(tree, callback, 0) != "" do {"", ""} else
+      prefix = "probe:" <> kind <> ":"
+      sent = Enum.flat_map(noted, fn {k, types} -> if String.starts_with?(k, prefix) do [{String.replace_prefix(k, prefix, ""), types}] else [] end end)
+      shapes = Enum.uniq(Enum.filter(Enum.map(clauses_of(tree, callback), fn f -> shape_of_param(hd(its(f, "Params"))) end), fn s -> s != "" end) ++ Enum.map(sent, fn {s, _} -> s end))
+      others = Enum.filter(shapes, fn s -> String.starts_with?(s, "=") end)
+      tuples = Enum.filter(shapes, fn s -> tuple_shape?(s) end)
+      atoms = Enum.filter(shapes, fn s -> String.starts_with?(s, ":") end)
+      if shapes == [] do {"", ""} else
+        if others != [] do
+          if tuples == [] and atoms == [] and length(others) == 1 do {usable(String.replace_prefix(hd(others), "=", "")), ""} else {"", ""} end
+        else
+          if tuples == [] do {"atom", ""} else
+            variants = Enum.map(atoms, fn a -> {a, true} end) ++ Enum.map(tuples, fn s -> variant_written(s, sent) end)
+            if Enum.any?(variants, fn {_, known} -> not known end) do {"", ""} else
+              {name, "@type " <> name <> " :: " <> Enum.join(Enum.map(variants, fn {v, _} -> v end), " | ")}
+            end
+          end
+        end
+      end
+    end
+  end
+  def tuple_shape?(s: string): boolean do String.contains?(s, "/") and not String.starts_with?(s, "=") end
+  def variant_written(shape: string, sent: list[tuple[string, list[string]]]): tuple[string, boolean] do
+    tag = hd(String.split(shape, "/"))
+    case Enum.find(sent, fn {s, _} -> s == shape end) do
+      some({_, types}) ->
+        kept = Enum.map(types, fn t -> usable(t) end)
+        {"{:" <> tag <> ", " <> Enum.join(kept, ", ") <> "}", not ("" in kept)}
+      none -> {"", false}
+    end
+  end
 end

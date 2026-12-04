@@ -172,6 +172,23 @@ defmodule AlchemModules do
           end
         end)
         names = Enum.map(all, fn {n, _, _} -> n end)
+        # The calls outside the modules (scripted?), made where main starts:
+        # on the line of def main ... do, after it.
+        seen = Enum.map(all, fn {n, _, _} -> written_name(n) end)
+        script = if not own or name != main_name do [] else
+          Enum.flat_map(Enum.with_index(lines), fn {line, i} ->
+            s = String.trim(line)
+            inside = Enum.any?(all, fn {_, a, b} -> i + 1 >= a and i + 1 <= b end)
+            if inside or not scripted?(s) or main_call?(s, seen) do [] else [s] end
+          end)
+        end
+        starting = if script == [] do -1 else
+          case Enum.find(Enum.with_index(lines), fn {line, i} -> starts_main?(line, i + 1, first, last) end) do
+            some({_, i}) -> i
+            none -> -1
+          end
+        end
+        started = " " <> Enum.join(script, "; ")
         opening = if wrapped?(name) do "defmodule " <> name <> " do " else "" end
         closing = if wrapped?(name) do " end" else "" end
         kept = Enum.map(Enum.with_index(lines), fn {line, i} ->
@@ -188,7 +205,7 @@ defmodule AlchemModules do
             if i + 1 == first do
               # A wrapped unit's imports go on its defmodule, before its block.
               if wrapped?(name) do (if first > 1 do targeted(line) else opening <> targeted(line) end) <> (if first == last do closing else "" end) else line <> Enum.join(imports, "") end
-            else (if i + 1 == last do line <> closing else line end) end
+            else (if i + 1 == last do line <> closing else (if i == starting do String.replace(line, "def main do", "def main() do") <> started else line end) end) end
           end
           end
         end)
@@ -196,11 +213,33 @@ defmodule AlchemModules do
     end
   end
 
+  def starts_main?(line: string, n: integer, first: integer, last: integer): boolean do n > first and n < last and main_line?(line) end
+  # The line def main ... do that starts main's block.
+  def main_line?(line: string): boolean do
+    s = String.trim(line)
+    String.starts_with?(s, "def main") and (String.ends_with?(s, " do") or s == "def main do")
+  end
   # A line outside the modules passed over: blank, a comment, or a call of
   # a module's main.
   def passed?(line: string, names: list[string]): boolean do
     s = String.trim(line)
-    s == "" or String.starts_with?(s, "#") or Enum.any?(names, fn n -> s == n <> ".main()" or s == n <> ".main" end)
+    s == "" or String.starts_with?(s, "#") or main_call?(s, names) or scripted?(s)
+  end
+  def main_call?(s: string, names: list[string]): boolean do
+    Enum.any?(names, fn n -> s == n <> ".main()" or s == n <> ".main" end)
+  end
+  # A call outside the modules, as an Elixir script makes one before its
+  # modules (Logger.configure(level: :none)): on a line of its own, it is
+  # made where main starts (unit).
+  def scripted?(s: string): boolean do
+    first = String.slice(s, 0, 1)
+    words = ["def", "defp", "defmodule", "defprotocol", "defimpl", "end", "import", "alias", "require", "use"]
+    head = hd(String.split(hd(String.split(s, "(")), " "))
+    word?(first) and not (first >= "0" and first <= "9") and String.contains?(s, "(") and String.ends_with?(s, ")") and not (head in words) and balanced?(s)
+  end
+  def balanced?(s: string): boolean do
+    count = fn(c: string): integer do length(String.split(s, c)) - 1 end
+    count.("(") == count.(")") and count.("[") == count.("]") and count.("{") == count.("}")
   end
   # Whether text names a module: Name not within a longer name.
   def mentions?(text: string, name: string): boolean do
@@ -217,12 +256,13 @@ defmodule AlchemModules do
   end
 
   # The file and module of a path within a file, dir/file.alc/Name.alc:
-  # {"dir/file.alc", "Name"}, else {"", ""}.
+  # {"dir/file.alc", "Name"}, else {"", ""}. An Elixir script, file.exs,
+  # holds its modules so too.
   def within(path: string): tuple[string, string] do
     parts = String.split(path, "/")
     last = List.last(parts, "")
     file = Enum.join(Enum.drop(parts, -1), "/")
-    if length(parts) > 1 and String.ends_with?(last, ".alc") and String.ends_with?(file, ".alc") do {file, String.slice(last, 0, String.length(last) - 4)} else {"", ""} end
+    if length(parts) > 1 and String.ends_with?(last, ".alc") and (String.ends_with?(file, ".alc") or String.ends_with?(file, ".exs")) do {file, String.slice(last, 0, String.length(last) - 4)} else {"", ""} end
   end
 
   # The text path reads as, read: a file of one module as it is.
@@ -314,7 +354,7 @@ defmodule AlchemModules do
   # A problem's text with each module of a file of several said by the
   # file: dir/file.alc/Name.alc:3:5 is dir/file.alc:3:5.
   def said(text: string): string do
-    Regex.replace(~r/\.alc\/[A-Z][A-Za-z0-9_.]*\.alc:/, text, ".alc:")
+    Regex.replace(~r/\.exs\/[A-Z][A-Za-z0-9_.]*\.alc:/, Regex.replace(~r/\.alc\/[A-Z][A-Za-z0-9_.]*\.alc:/, text, ".alc:"), ".exs:")
   end
   # The path a person knows a unit's by: the file it is within.
   def shown(path: string): string do

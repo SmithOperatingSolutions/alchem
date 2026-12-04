@@ -8,6 +8,7 @@ defmodule AlchemCheck do
   import "alchem-macros.alc"
   import "alchem-genserver.alc"
   import "alchem-modules.alc"
+  import "alchem-tagged.alc"
   # What the pinned compiler says of a program it refuses, as far as this
   # module follows it (spec/alchem-front-end.md): the program an entry file
   # makes with the files it imports, read as the pinned compiler's
@@ -191,6 +192,123 @@ defmodule AlchemCheck do
   end
 
   def program_noted(entry: string, directory: string, analyzing: boolean, overlay: map[string, string]): tuple[option[Problem], option[AlchemJson.J], list[tuple[string, integer, integer, string, integer]]] do
+    {found, made, noted, _} = program_probed(entry, directory, analyzing, overlay, 0)
+    {found, made, noted}
+  end
+  # As load_tagged, with the texts the files are read as where the types of
+  # GenServer's callbacks were written in: by path, those of the files
+  # that changed.
+  def load_typed(entry: string, directory: string): tuple[option[Problem], list[tuple[string, integer, integer, string, integer]], map[string, string]] do
+    nothing: map[string, string] = %{}
+    {found, _, made, written} = program_probed(entry, directory, true, nothing, 0)
+    {found, made, written}
+  end
+
+  # A program with a module that uses GenServer and leaves types of its
+  # callbacks unwritten, as Elixir's are: the checker reads it as a probe
+  # (AlchemGenServer.probe) and notes what it learns (-53); those types are
+  # written into the files' texts, which are read again, until none is
+  # left unwritten. Where the probe learns no more, the problem is the
+  # type left unwritten.
+  def program_probed(entry: string, directory: string, analyzing: boolean, overlay: map[string, string], round: integer): tuple[option[Problem], option[AlchemJson.J], list[tuple[string, integer, integer, string, integer]], map[string, string]] do
+    {found, made, noted} = program_once(entry, directory, analyzing, overlay)
+    probes = Enum.filter(noted, fn {_, _, _, _, k} -> k == -53 end)
+    if probes == [] do {found, made, noted, overlay} else
+      written = probe_overlay(probes, overlay)
+      if round >= 6 or written == overlay do {some(unwritten_problem(probes, overlay, found)), made, Enum.filter(noted, fn {_, _, _, _, k} -> k != -53 end), overlay} else
+        program_probed(entry, directory, analyzing, written, round + 1)
+      end
+    end
+  end
+  # The texts of the files with the types the probes learned written in.
+  def probe_overlay(probes: list[tuple[string, integer, integer, string, integer]], overlay: map[string, string]): map[string, string] do
+    modules = Enum.uniq(Enum.map(probes, fn {unit_path, _, _, text, _} -> {unit_path, hd(String.split(text, "\u{1E}"))} end))
+    # The last module of a file first: the unions added before a module's
+    # last line move the lines of those after it.
+    ordered = Enum.sort_by(modules, fn {unit_path, module} -> 0 - module_last(file_text(probe_file(unit_path), overlay), module) end)
+    Enum.reduce(ordered, overlay, fn {unit_path, module}, sofar ->
+      file = probe_file(unit_path)
+      text = file_text(file, sofar)
+      noted = Enum.flat_map(probes, fn {s, _, _, note, _} ->
+        case String.split(note, "\u{1E}") do
+          [m, key, types] -> if s == unit_path and m == module and key != "probed" do [{key, if types == "" do none_strings() else String.split(types, "\u{1D}") end}] else [] end
+          _ -> []
+        end
+      end)
+      case source(unit_path, sofar) do
+        error(_) -> sofar
+        ok(unit) ->
+          case AlchemParse.parse_module(unit) do
+            error(_) -> sofar
+            ok(tree) ->
+              {params, unions} = AlchemGenServer.probe_types(tree, noted)
+              typed = AlchemTagged.probe_typed(text, params, unions, module_last(text, module))
+              if typed == text do sofar else Map.put(sofar, file, typed) end
+          end
+      end
+    end)
+  end
+  def none_strings(): list[string] do [] end
+  # A file's text as written: written's, else the file's.
+  def written_or_read(path: string, written: map[string, string]): result[string, string] do
+    absolute = clean(if rooted?(kept(path)) do kept(path) else kept(File.cwd!()) <> "/" <> kept(path) end)
+    case Map.get(written, absolute) do
+      some(text) -> ok(text)
+      none -> File.read(path)
+    end
+  end
+  # The file a unit is read from: dir/file.alc/Name.alc is within
+  # dir/file.alc (AlchemModules).
+  def probe_file(source: string): string do
+    {file, _} = AlchemModules.within(kept(source))
+    if file == "" do kept(source) else file end
+  end
+  def file_text(file: string, overlay: map[string, string]): string do
+    case Map.get(overlay, file) do
+      some(text) -> text
+      none ->
+        case File.read_binary(file) do
+          ok(text) -> text
+          error(_) -> ""
+        end
+    end
+  end
+  # The line of the end of a module of a file.
+  def module_last(text: string, module: string): integer do
+    case Enum.find(AlchemModules.spans(text), fn {name, _, _} -> name == module end) do
+      some({_, _, last}) -> last
+      none -> length(String.split(text, "\n"))
+    end
+  end
+  # The problem of a probe that learned no more: the first type its module
+  # leaves unwritten, as the expansion says it; else what the walk found.
+  def unwritten_problem(probes: list[tuple[string, integer, integer, string, integer]], overlay: map[string, string], found: option[Problem]): Problem do
+    units = Enum.uniq(Enum.map(probes, fn {unit_path, _, _, _, _} -> unit_path end))
+    said = Enum.flat_map(units, fn unit_path ->
+      case source(unit_path, overlay) do
+        ok(unit) ->
+          case AlchemParse.parse_module(unit) do
+            ok(tree) ->
+              case AlchemGenServer.expanded(tree) do
+                error(why) -> [syntax_problem(unit_path, why)]
+                ok(_) -> []
+              end
+            error(_) -> []
+          end
+        error(_) -> []
+      end
+    end)
+    case said do
+      [problem | _] -> problem
+      [] ->
+        case found do
+          some(problem) -> problem
+          none -> plain("use GenServer: the types of the callbacks could not be learned")
+        end
+    end
+  end
+
+  def program_once(entry: string, directory: string, analyzing: boolean, overlay: map[string, string]): tuple[option[Problem], option[AlchemJson.J], list[tuple[string, integer, integer, string, integer]]] do
     absolute = clean(if rooted?(kept(entry)) do kept(entry) else kept(directory) <> "/" <> kept(entry) end)
     path = case File.stat(absolute) do
       ok(info) -> if info.type == :directory do clean(absolute <> "/main.alc") else absolute end
@@ -408,7 +526,7 @@ defmodule AlchemCheck do
                     if lowered != "" do error(syntax_problem(path, lowered)) else
                       # A use GenServer is expanded where the module is read,
                       # as the pinned lowering expands it.
-                      served = case AlchemGenServer.expanded(tree) do
+                      served = case AlchemGenServer.expanded_probing(tree) do
                         ok(made) -> made
                         error(_) -> tree
                       end

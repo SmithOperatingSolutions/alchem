@@ -71,6 +71,21 @@ defmodule AlchemTagged do
       end
     end
   end
+  # A file with the types a probe learned written in
+  # (AlchemGenServer.probe_types): each parameter's after its pattern, and
+  # the unions they name on lines of their own before the module's last
+  # line, last.
+  def probe_typed(text: string, written: list[tuple[integer, integer, string]], unions: list[string], last: integer): string do
+    starts = line_starts(text)
+    edits = Enum.flat_map(written, fn {line, column, typ} ->
+      at = offset(text, starts, line, column)
+      stop = if at < 0 do -1 else param_end(text, at, 0) end
+      if stop < 0 do [] else [%Edit{start: stop, stop: stop, text: ": " <> typ}] end
+    end)
+    at = if unions == [] or last < 1 do -1 else offset(text, starts, last, 1) end
+    added = if at < 0 do [] else [%Edit{start: at, stop: at, text: Enum.join(Enum.map(unions, fn u -> "  " <> u <> "\n" end), "")}] end
+    applied(text, Enum.sort_by(edits ++ added, fn e -> 0 - e.start end))
+  end
   # A variable bound again (-49, AlchemTyping.rebound): its name at at
   # (past a pin's ^) the one it is given.
   def rename_edits(text: string, at: integer, made: string): list[Edit] do
@@ -99,8 +114,14 @@ defmodule AlchemTagged do
       tail = binary_part(line, stop, byte_size(line) - stop)
       spaced = String.trim_leading(tail)
       bare = stop > start and (String.starts_with?(tail, ":") or String.starts_with?(tail, ", do:") or ((spaced == "do" or String.starts_with?(spaced, "do ") or String.starts_with?(spaced, "when ")) and spaced != tail))
-      named = if not bare or String.starts_with?(tail, "::") do line else binary_part(line, 0, stop) <> "()" <> tail end
-      one_lined(named, stop)
+      # def name, do: x is def name() do x end: "() do" where ", do:" was,
+      # so what follows keeps its column, as the checker noted it.
+      cut = min(5, byte_size(tail))
+      done = binary_part(tail, cut, byte_size(tail) - cut)
+      if bare and String.starts_with?(tail, ", do:") and bracket_depth(done, 0, 0) == 0 do binary_part(line, 0, stop) <> "() do" <> done <> " end" else
+        named = if not bare or String.starts_with?(tail, "::") do line else binary_part(line, 0, stop) <> "()" <> tail end
+        one_lined(named, stop)
+      end
     end
   end
   # def name(...), do: expression, all on its line: def name(...) do
@@ -2322,34 +2343,43 @@ defmodule AlchemTagged do
   # "# length path" for each file, then the files) with its files rewritten.
   def bundle_rewritten(bundle: string, made: list[tuple[string, integer, integer, string, integer]]): string do
     if errors_kept([bundle], made) == [] and errors_named(bundle) == [] and not erlang_text?(bundle) and not String.contains?(bundle, ", do:") and not String.contains?(bundle, "@type") and not String.contains?(bundle, "@opaque") and not elixir_spelled?(bundle) and not served?(bundle) and not String.contains?(bundle, "<<") and bracketed(bundle) == bundle do bundle else
-      [first | _] = String.split(bundle, "\n", [parts: 2])
-      count = case Integer.parse(String.replace_prefix(first, "#alchem-bundle ", "")) do
-        ok(n) -> n
-        error(_) -> -1
-      end
-      parts = String.split(bundle, "\n", [parts: count + 2])
-      if count < 1 or length(parts) != count + 2 do bundle else
-        heads = Enum.take(tl(parts), count)
-        entries = Enum.map(heads, fn line ->
-          case String.split(line, " ", [parts: 3]) do
-            ["#", size, path] ->
-              case Integer.parse(size) do
-                ok(n) -> {n, path}
-                error(_) -> {-1, path}
-              end
-            _ -> {-1, ""}
-          end
-        end)
-        body = List.last(parts, "")
-        if Enum.any?(entries, fn {n, _} -> n < 0 end) do bundle else
-          {_, files} = Enum.reduce(entries, {0, []}, fn {n, path}, {at, sofar} -> {at + n, sofar ++ [{path, AlchemLexer.part(body, at, at + n)}]} end)
+      case bundle_files(bundle) do
+        none -> bundle
+        some(files) ->
           changed = rewritten(files, made)
-          if changed == files do bundle else
-            "#alchem-bundle " <> Integer.to_string(length(changed)) <> "\n" <> Enum.join(Enum.map(changed, fn {path, text} -> "# " <> Integer.to_string(byte_size(text)) <> " " <> path <> "\n" end), "") <> Enum.join(Enum.map(changed, fn {_, text} -> text end), "")
-          end
-        end
+          if changed == files do bundle else bundle_of(changed) end
       end
     end
+  end
+  # The files of a bundle, path and text; none for a text that is not one.
+  def bundle_files(bundle: string): option[list[tuple[string, string]]] do
+    [first | _] = String.split(bundle, "\n", [parts: 2])
+    count = case Integer.parse(String.replace_prefix(first, "#alchem-bundle ", "")) do
+      ok(n) -> n
+      error(_) -> -1
+    end
+    parts = String.split(bundle, "\n", [parts: count + 2])
+    if not String.starts_with?(bundle, "#alchem-bundle ") or count < 1 or length(parts) != count + 2 do none else
+      heads = Enum.take(tl(parts), count)
+      entries = Enum.map(heads, fn line ->
+        case String.split(line, " ", [parts: 3]) do
+          ["#", size, path] ->
+            case Integer.parse(size) do
+              ok(n) -> {n, path}
+              error(_) -> {-1, path}
+            end
+          _ -> {-1, ""}
+        end
+      end)
+      body = List.last(parts, "")
+      if Enum.any?(entries, fn {n, _} -> n < 0 end) do none else
+        {_, files} = Enum.reduce(entries, {0, []}, fn {n, path}, {at, sofar} -> {at + n, sofar ++ [{path, AlchemLexer.part(body, at, at + n)}]} end)
+        some(files)
+      end
+    end
+  end
+  def bundle_of(files: list[tuple[string, string]]): string do
+    "#alchem-bundle " <> Integer.to_string(length(files)) <> "\n" <> Enum.join(Enum.map(files, fn {path, text} -> "# " <> Integer.to_string(byte_size(text)) <> " " <> path <> "\n" end), "") <> Enum.join(Enum.map(files, fn {_, text} -> text end), "")
   end
   # --- Elixir's <<...>> with sizes and types ----------------------------------------------
 
