@@ -28,6 +28,49 @@ defmodule AlchemTagged do
     String.upcase(String.slice(local, 0, 1)) <> String.slice(local, 1, String.length(local)) <> "__tagged"
   end
 
+  # A type the checker inferred (-52, AlchemTyping.inferred_noted): a
+  # parameter's after its pattern, the result's after the head's bracket.
+  def inferred_edits(text: string, at: integer, made: string, module: string, tables: list[Declared]): list[Edit] do
+    case String.split(made, "\u{1F}") do
+      ["param", typ] ->
+        stop = param_end(text, at, 0)
+        if at < 0 or stop < 0 do [] else [%Edit{start: stop, stop: stop, text: ": " <> compiled_type(typ, module, tables)}] end
+      ["result", typ] ->
+        open = name_end(text, at)
+        if at < 0 or AlchemLexer.byte(text, open) != 40 do [] else
+          close = bracket_end(text, open + 1, 1)
+          [%Edit{start: close, stop: close, text: ": " <> compiled_type(typ, module, tables)}]
+        end
+      ["void", _] ->
+        open = name_end(text, at)
+        if at < 0 or AlchemLexer.byte(text, open) != 40 do [] else
+          close = bracket_end(text, open + 1, 1)
+          tokens = case AlchemLexer.scan(text) do
+            ok({found, _}) ->
+              starts = line_starts(text)
+              Enum.filter(Enum.map(found, fn k -> {offset(text, starts, k.line, k.column), k} end), fn {o, _} -> o >= at end)
+            error(_) -> []
+          end
+          {opened, ended} = block_end(tokens, 0, -1)
+          if opened < 0 or ended < 0 do [] else [%Edit{start: close, stop: close, text: ": tuple[]"}, %Edit{start: ended, stop: ended, text: "{} "}] end
+        end
+      _ -> []
+    end
+  end
+  # Where a parameter's pattern written from at ends: before the comma, the
+  # bracket or the default that follows it, past no spaces.
+  def param_end(text: string, at: integer, depth: integer): integer do
+    b = AlchemLexer.byte(text, at)
+    if b < 0 or b == 10 do -1 else
+      if b == 34 do param_end(text, string_end(text, at), depth) else
+        if depth == 0 and (b == 44 or b == 41 or AlchemLexer.starts?(text, at, "\\\\")) do trimmed_end(text, 0, at) else
+          if b == 40 or b == 91 or b == 123 do param_end(text, at + 1, depth + 1) else
+            if b == 41 or b == 93 or b == 125 do param_end(text, at + 1, depth - 1) else param_end(text, at + 1, depth) end
+          end
+        end
+      end
+    end
+  end
   # A variable bound again (-49, AlchemTyping.rebound): its name at at
   # (past a pin's ^) the one it is given.
   def rename_edits(text: string, at: integer, made: string): list[Edit] do
@@ -1397,7 +1440,9 @@ defmodule AlchemTagged do
                     if fields == -12 do typed_call_edits(text, at, compiled_type(constructor, module, tables)) else
                       if fields == -13 do typed_lambda_edits(text, at, Enum.map(String.split(constructor, "\u{1E}"), fn typ -> compiled_type(typ, module, tables) end)) else
                         if fields == -16 do child_map_edits(text, at, constructor) else
-                          if fields == -49 do rename_edits(text, at, constructor) else [] end
+                          if fields == -49 do rename_edits(text, at, constructor) else
+                            if fields == -52 do inferred_edits(text, at, constructor, module, tables) else [] end
+                          end
                         end
                       end
                     end

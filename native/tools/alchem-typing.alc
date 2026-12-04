@@ -3109,7 +3109,7 @@ defmodule AlchemTyping do
     unit = expression("return", last, [{"Expr", expression("tuple", last, [{"Args", AlchemJson.J.list(none_json())}])}])
     case tx(last, "Kind") do
       "return" -> body
-      "call" -> if tx(g(last, "Expr"), "Kind") == "call" and (void_form?(c, g(last, "Expr")) or (asked and void_call?(c, tx(g(last, "Expr"), "Name")))) do body ++ [unit] else Enum.drop(body, -1) ++ [with_kind(last, "return")] end
+      "call" -> if tx(g(last, "Expr"), "Kind") == "call" and (void_form?(c, g(last, "Expr")) or (asked and void_call?(c, tx(g(last, "Expr"), "Name"))) or tx(hd(outputs([last])), "Kind") == "output") do body ++ [unit] else Enum.drop(body, -1) ++ [with_kind(last, "return")] end
       "if" -> if its(last, "Else") == [] do body ++ [unit] else Enum.drop(body, -1) ++ [AlchemJson.put(AlchemJson.put(last, "Then", AlchemJson.J.list(lambda_tail(c, its(last, "Then"), asked))), "Else", AlchemJson.J.list(lambda_tail(c, its(last, "Else"), asked)))] end
       "case" -> Enum.drop(body, -1) ++ [AlchemJson.put(last, "Arms", AlchemJson.J.list(Enum.map(its(last, "Arms"), fn arm -> AlchemJson.put(arm, "Body", AlchemJson.J.list(lambda_tail(c, its(arm, "Body"), asked))) end)))]
       _ -> body ++ [unit]
@@ -3335,6 +3335,7 @@ defmodule AlchemTyping do
                 case picked do
                   none -> fail(e, local_name(fun0) <> " is defined for arguments of several types, and a reference to it needs an expected function type: one of " <> form_list(c, n))
                   some(fun) ->
+                    if untyped?(fun) do untyped_reference(c, e, fun, want, f) else
                     if tx(fun, "Type") == "void" do fail(e, tx(fun, "Name") <> " returns no value and cannot be referenced") else
                       op = tx(e, "Op")
                       if op != "" and op != Integer.to_string(length(its(fun, "Params"))) do fail(e, local_name(fun) <> " takes " <> Integer.to_string(length(its(fun, "Params"))) <> " arguments, not " <> op) else
@@ -3351,11 +3352,39 @@ defmodule AlchemTyping do
                         end
                       end
                     end
+                    end
                 end
               end
           end
         end
     end
+  end
+
+  # &f/1 of a function whose types are not all known yet: the function type
+  # expected gives its parameters theirs (params:NAME), and its result, once
+  # learned, is the reference's.
+  # A reference to a program's function whose types are inferred.
+  def untyped_named?(c: Ctx, arg: AlchemJson.J): boolean do
+    if tx(arg, "Kind") != "funcref" do false else
+      case Map.get(c.functions, tx(arg, "Name")) do
+        some(fun) -> untyped?(fun)
+        none -> false
+      end
+    end
+  end
+  # A type of no hole and no type variable in it (a type variable is one
+  # lower-case letter).
+  def concrete?(t: string): boolean do
+    t != "" and not holed?(t) and tvars(t, none_strings()) == []
+  end
+  def untyped_reference(c: Ctx, e: AlchemJson.J, fun: AlchemJson.J, want: string, f: Flow): result[tuple[string, Flow], tuple[string, string]] do
+    params = its(fun, "Params")
+    given = case fn_parts(want) do
+      some({ps, _}) -> if length(ps) == length(params) and Enum.all?(ps, fn p -> concrete?(p) end) do ps else none_strings() end
+      none -> none_strings()
+    end
+    if given != [] do note(c, Note.named("params:" <> tx(fun, "Name"), given)) end
+    if tx(fun, "Type") == "void" or Enum.any?(params, fn p -> tx(p, "Type") == "" end) do fail(e, "cannot infer the type of " <> local_name(fun) <> " here yet") else typed(fn_type(fun), f) end
   end
 
   # ---- Constructors and structs ----
@@ -3372,11 +3401,15 @@ defmodule AlchemTyping do
           missing = Enum.find(d.params, fn p -> not Map.has_key?(b, p) end)
           case missing do
             some(_) ->
+              # Where a result with a side not known yet is inferred
+              # (result_inferred): the side this value leaves open.
+              if d.name == "result" and wh == "result" and holed?(want) and next.inferring and String.starts_with?(next.infer, "result[") do typed(join(d.name, Enum.map(d.params, fn p -> Map.get(b, p, "?") end)), next) else
               if st do typed(join(d.name, Enum.map(d.params, fn p -> Map.get(b, p, "tuple[]") end)), next) else
                 {_, message} = at(e, "cannot infer the type of " <> display(d, index) <> " here; annotate the binding it is assigned to")
                 # recordHint: what this constructor showed of its type,
                 # for the other branches of the value it ends a branch of.
                 if next.hint_for == spot(e) <> ":" <> tx(e, "Name") and next.hinting and next.yielding and next.yield == "" do error({"found\u{1F}h" <> hinted(d, b, next.hint), message}) else error({"found", message}) end
+              end
               end
             none -> typed(join(d.name, Enum.map(d.params, fn p -> Map.get(b, p, "") end)), next)
           end
@@ -3390,7 +3423,7 @@ defmodule AlchemTyping do
       case sofar do
         error(s) -> error(s)
         ok({b, now}) ->
-          expected = if resolved?(param, vars, b) do instantiate(param, vars, b) else "" end
+          expected = if resolved?(param, vars, b) do instantiate(param, vars, b) else (if untyped_named?(c, arg) do instantiate(param, vars, b) else "" end) end
           kind = tx(arg, "Kind")
           got = if kind == "lambda" or kind == "capture" do lambda_argument(c, arg, scope, param, vars, b, now) else ex(c, chosen_reference(c, arg, param, vars, b), scope, expected, false, now) end
           case got do
@@ -4337,7 +4370,10 @@ defmodule AlchemTyping do
             got = if kind == "lambda" or kind == "capture" do lambda_argument(c, arg, scope, param, vars, b, now) else
               chosen = chosen_reference(c, arg, param, vars, b)
               expected0 = if resolved?(param, vars, b) do instantiate(param, vars, b) else emptied(c, chosen, args, entry, scope, vars, b, now) end
-              expected = if entry.name == "Enum.into" and expected0 == "" and its(chosen, "Args") == [] and its(chosen, "Keys") == [] do into_target(chosen, Map.get(b, "a", "")) else expected0 end
+              expected1 = if entry.name == "Enum.into" and expected0 == "" and its(chosen, "Args") == [] and its(chosen, "Keys") == [] do into_target(chosen, Map.get(b, "a", "")) else expected0 end
+              # &f/1 of a function whose types are inferred: the parameters
+              # known so far (untyped_reference).
+              expected = if expected1 == "" and untyped_named?(c, chosen) do instantiate(param, vars, b) else expected1 end
               ex(c, chosen, scope, expected, false, now)
             end
             case got do
@@ -5460,9 +5496,11 @@ defmodule AlchemTyping do
       some(fun0) ->
         if tx(fun0, "Name") == "main" do undefined(c, e, n, length(args0)) else
           picked = if Map.has_key?(c.functions, form_name(n, 2)) do form(c, e, scope, f) else ok(fun0) end
+          if untyped?(fun0) do untyped_call(c, e, fun0, scope, want, f) else
           case picked do
             error(s) -> error(s)
             ok(fun) ->
+              generic_noted(c, fun, args0, scope, f)
               params = its(fun, "Params")
               defaults = Enum.drop(params, length(args0))
               filled = take_defaults(defaults, g(e, "Line"), g(e, "Column"))
@@ -5483,7 +5521,64 @@ defmodule AlchemTyping do
                 end
               end
           end
+          end
         end
+    end
+  end
+  # A call of a function whose parameters were inferred from another call,
+  # given arguments of other types: those parameters are learned to be type
+  # variables (generic:NAME:INDEX), as a function written generic is.
+  def generic_noted(c: Ctx, fun: AlchemJson.J, args: list[AlchemJson.J], scope: map[string, string], f: Flow): boolean do
+    if not Enum.any?(its(fun, "Params"), fn p -> truth(p, "Inferred") end) do false else
+      Enum.each(Enum.with_index(Enum.zip(args, its(fun, "Params"))), fn {{a, p}, i} -> generic_arg(c, fun, a, p, i, scope, f) end)
+      true
+    end
+  end
+  def generic_arg(c: Ctx, fun: AlchemJson.J, a: AlchemJson.J, p: AlchemJson.J, i: integer, scope: map[string, string], f: Flow): boolean do
+    if not truth(p, "Inferred") or tvar?(tx(p, "Type")) do false else
+      case ex(c, a, scope, "", false, f) do
+        ok({t, _}) -> if t != tx(p, "Type") and concrete?(t) do note(c, Note.named("generic:" <> tx(fun, "Name") <> ":" <> Integer.to_string(i), ["a"])) else false end
+        error(_) -> false
+      end
+    end
+  end
+  # A call of a function whose types are not all known yet: the types of its
+  # arguments are what its parameters are learned to be (params:NAME), and
+  # its result, once learned, is the call's.
+  def untyped_call(c: Ctx, e: AlchemJson.J, fun: AlchemJson.J, scope: map[string, string], want: string, f: Flow): result[tuple[string, Flow], tuple[string, string]] do
+    args = its(e, "Args")
+    params = its(fun, "Params")
+    if length(args) != length(params) do fail(e, "wrong argument count for " <> tx(fun, "Name")) else
+      start: result[tuple[list[string], Flow], tuple[string, string]] = ok({none_strings(), f})
+      typed_args = Enum.reduce(Enum.zip(args, params), start, fn {a, p}, sofar ->
+        case sofar do
+          error(s) -> error(s)
+          ok({ts, now}) ->
+            case ex(c, a, scope, tx(p, "Type"), false, now) do
+              error(s) -> error(s)
+              ok({t, next}) -> ok({ts ++ [t], next})
+            end
+        end
+      end)
+      case typed_args do
+        error(s) -> error(s)
+        ok({ts, next}) ->
+          note(c, Note.named("params:" <> tx(fun, "Name"), ts))
+          # A call of the function whose result is being inferred, within
+          # it, or of one not known yet while a result is inferred (one
+          # calls the other): what is expected there, or what the other
+          # clauses gave. The last walk, of every type learned, checks it.
+          own = if tx(fun, "Type") == "void" and (tx(fun, "Name") == c.current or next.inferring) do
+            if concrete?(want) do want else
+              if next.yield != "" and concrete?(next.yield) do next.yield else
+                if next.infer != "" and concrete?(next.infer) do next.infer else "" end
+              end
+            end
+          else "" end
+          if own != "" do typed(own, next) else
+            if tx(fun, "Type") == "void" do fail(e, "cannot infer the result of " <> local_name(fun) <> " here yet") else typed(tx(fun, "Type"), next) end
+          end
+      end
     end
   end
 
@@ -5720,7 +5815,8 @@ defmodule AlchemTyping do
     end
   end
 
-  def statement(c: Ctx, s: AlchemJson.J, last: boolean, scope: map[string, string], result: string, f: Flow): result[tuple[boolean, map[string, string], Flow], tuple[string, string]] do
+  def statement(c: Ctx, s0: AlchemJson.J, last: boolean, scope: map[string, string], result: string, f: Flow): result[tuple[boolean, map[string, string], Flow], tuple[string, string]] do
+    s = hd(outputs([s0]))
     kind = tx(s, "Kind")
     declared = tx(s, "Declared")
     message = if declared != "" do well_formed(c, declared, c.vars) else "" end
@@ -6088,6 +6184,20 @@ defmodule AlchemTyping do
     c = %Ctx{c0 | vars: vars, current: tx(fun, "Name")}
     path = tx(fun, "Source")
     rtype = tx(fun, "Type")
+    untaken = Enum.find(its(fun, "Params"), fn p -> tx(p, "Type") == "" end)
+    if untaken != none and inferable?(fun) do
+      p = case untaken do
+        some(q) -> q
+        none -> fun
+      end
+      index = case Enum.find_index(its(fun, "Params"), fn q -> num(q, "Line") == num(p, "Line") and num(q, "Column") == num(p, "Column") end) do
+        some(i) -> i + 1
+        none -> 1
+      end
+      error(located(path, at(p, "cannot infer the type of parameter " <> Integer.to_string(index) <> " of " <> local_name(fun) <> ": no call gives it one; write it, name: type")))
+    else
+    if rtype == "void" and inferable?(fun) and not truth(fun, "Settled") do result_inferred(c, fun) else
+    if not c.gathering do inferred_noted(c, fun) end
     stray = Enum.find(tvars(rtype, none_strings()), fn v -> not (v in vars) end)
     checked = case stray do
       some(v) -> error(at(fun, "type variable " <> v <> " does not appear in a parameter of " <> local_name(fun)))
@@ -6114,7 +6224,7 @@ defmodule AlchemTyping do
           case params do
             error(stop) -> error(stop)
             ok(scope) ->
-              body = if rtype != "void" do returns_of(its(fun, "Body")) else its(fun, "Body") end
+              body = if rtype != "void" do returns_of(outputs(its(fun, "Body"))) else outputs(its(fun, "Body")) end
               case block(c, body, scope, rtype, clause_flow()) do
                 error(stop) -> error(stop)
                 ok({returns, _}) -> if rtype != "void" and not returns do error(at(fun, "function " <> AlchemLexer.go_quote(tx(fun, "Name")) <> " must return on every path")) else ok(0) end
@@ -6126,9 +6236,133 @@ defmodule AlchemTyping do
       error(stop) -> error(located(path, stop))
       ok(n) -> ok(n)
     end
+    end
+    end
+  end
+  # def f(x), do: IO.puts(x): the body's IO.puts is the statement, as it is
+  # where a block writes it (AlchemParse.call_statement).
+  def outputs(body: list[AlchemJson.J]): list[AlchemJson.J] do
+    Enum.map(body, fn s ->
+      e = g(s, "Expr")
+      if tx(s, "Kind") == "call" and tx(e, "Kind") == "call" and tx(e, "Name") == "IO.puts" and length(its(e, "Args")) == 1 do
+        AlchemJson.put_all(s, [{"Kind", AlchemJson.str("output")}, {"Expr", hd(its(e, "Args"))}])
+      else s end
+    end)
+  end
+  # What a body's tails are: "tagged" where each is {:ok, value} or
+  # {:error, reason}, or a call, at least one a tuple; "plain" where some
+  # other value ends it; "call" where only calls do.
+  def tail_tags(body: list[AlchemJson.J]): string do
+    last = List.last(body, nojson())
+    case tx(last, "Kind") do
+      "return" ->
+        e = g(last, "Expr")
+        case atom_tagged(e, "Args") do
+          some({tag, rest}) -> if (tag == "ok" or tag == "error") and length(rest) == 1 and tx(e, "Kind") == "tuple" do "tagged" else "plain" end
+          none -> if tx(e, "Kind") == "call" do "call" else "plain" end
+        end
+      "case" -> tails_joined(Enum.map(its(last, "Arms"), fn arm -> tail_tags(its(arm, "Body")) end))
+      "if" -> tails_joined([tail_tags(its(last, "Then")), tail_tags(its(last, "Else"))])
+      _ -> "plain"
+    end
+  end
+  def tails_joined(found: list[string]): string do
+    if "plain" in found or found == [] do "plain" else if "tagged" in found do "tagged" else "call" end end
+  end
+  # A result whose tails left a side open: string for a reason never given.
+  def filled_result(t: string): string do
+    {head, args} = split(t)
+    if head != "result" or length(args) != 2 do t else
+      "result[" <> (if hd(args) == "?" do "tuple[]" else hd(args) end) <> "," <> (if List.last(args, "") == "?" do "string" else List.last(args, "") end) <> "]"
+    end
+  end
+  # A function whose result is not written: its body's type, learned as
+  # result:NAME; the next walk takes it as written.
+  def result_inferred(c: Ctx, fun: AlchemJson.J): result[integer, tuple[string, string]] do
+    start: result[map[string, string], tuple[string, string]] = ok(none_map())
+    params = Enum.reduce(its(fun, "Params"), start, fn p, sofar ->
+      case sofar do
+        error(stop) -> error(stop)
+        ok(scope) -> ok(rebound(c, p, scope, tx(p, "Name"), tx(p, "Type")))
+      end
+    end)
+    case params do
+      error(stop) -> error(stop)
+      ok(scope) ->
+        body = lambda_tail(c, outputs(its(fun, "Body")), false)
+        # Elixir's {:ok, value} and {:error, reason} where the body ends:
+        # a result, of the types its tails give.
+        tagged = tail_tags(body) == "tagged"
+        # Strictly, even in a walk that learns names: a result is learned
+        # only where the whole body types.
+        case block(%Ctx{c | gathering: false}, body, scope, "?", %Flow{clause_flow() | inferring: true, infer: if tagged do "result[?,?]" else "" end}) do
+          error(stop) -> error(located(tx(fun, "Source"), stop))
+          ok({_, after}) ->
+            made = if tagged do filled_result(after.infer) else after.infer end
+            # (A body of no value ends in the {} lambda_tail gives it.)
+            note(c, Note.named(result_key(fun), [if made == "" or made == "tuple[]" or made == "void" do "void" else made end]))
+            if c.gathering do ok(0) else error(located(tx(fun, "Source"), at(fun, "cannot infer the result of " <> local_name(fun) <> " yet"))) end
+        end
+    end
   end
 
   def describe_type(t: string): string do if t == "void" do "nothing" else t end end
+
+  # Elixir's functions are written without types: a parameter no clause
+  # types takes the types its calls give it (params:NAME, learned where it
+  # is called), and a result not written the type its body gives
+  # (result:NAME). Inferred marks what was filled, for the compiler (-52).
+  def inferable?(fun: AlchemJson.J): boolean do
+    n = tx(fun, "Name")
+    n != "main" and not String.ends_with?(n, ".main") and tx(fun, "Test") == "" and not truth(fun, "Setup") and tx(fun, "Extern") == ""
+  end
+  def untyped?(fun: AlchemJson.J): boolean do
+    inferable?(fun) and (Enum.any?(its(fun, "Params"), fn p -> tx(p, "Type") == "" end) or (tx(fun, "Type") == "void" and not truth(fun, "Settled")))
+  end
+  def inferred(fun: AlchemJson.J, names: map[string, list[string]]): AlchemJson.J do
+    if not untyped?(fun) do fun else
+      n = tx(fun, "Name")
+      given = Map.get(names, "params:" <> n, none_strings())
+      params = Enum.map(Enum.with_index(its(fun, "Params")), fn {p, i} ->
+        # Calls that gave it arguments of different types: a type variable.
+        mixed = Map.has_key?(names, "generic:" <> n <> ":" <> Integer.to_string(i))
+        typ = if mixed do "a" <> Integer.to_string(i + 1) else Enum.at(given, i, "") end
+        if tx(p, "Type") != "" or typ == "" do p else with_field(AlchemJson.put(p, "Type", AlchemJson.str(typ)), "Inferred", AlchemJson.bool(true)) end
+      end)
+      result = case Map.get(names, result_key(AlchemJson.put(fun, "Params", AlchemJson.J.list(params)))) do
+        some([r]) -> if tx(fun, "Type") == "void" do r else "" end
+        _ -> ""
+      end
+      with_params = AlchemJson.put(fun, "Params", AlchemJson.J.list(params))
+      # A body that gives no value: a function of no result, as before.
+      if result == "void" do with_field(with_params, "Settled", AlchemJson.bool(true)) else
+      if result == "" do with_params else with_field(AlchemJson.put(with_params, "Type", AlchemJson.str(result)), "InferredType", AlchemJson.bool(true)) end
+      end
+    end
+  end
+  # The name a result is learned under: of the function and its parameters'
+  # types, learned again when they change (a parameter made generic).
+  def result_key(fun: AlchemJson.J): string do
+    "result:" <> tx(fun, "Name") <> "(" <> Enum.join(Enum.map(its(fun, "Params"), fn p -> tx(p, "Type") end), ",") <> ")"
+  end
+  # An object with a field more, or that field given another value.
+  def with_field(o: AlchemJson.J, name: string, v: AlchemJson.J): AlchemJson.J do
+    case o do
+      AlchemJson.J.object(fields) -> if Enum.any?(fields, fn {k, _} -> k == name end) do AlchemJson.put(o, name, v) else AlchemJson.J.object(fields ++ [{name, v}]) end
+      other -> other
+    end
+  end
+  # What the compiler is given of a function whose types were inferred: each
+  # filled parameter's type after it, and the result after its head (-52).
+  def inferred_noted(c: Ctx, fun: AlchemJson.J): boolean do
+    Enum.each(its(fun, "Params"), fn p ->
+      if truth(p, "Inferred") do note(c, Note.tagged(tx(fun, "Source"), num(p, "Line"), num(p, "Column"), "param\u{1F}" <> tx(p, "Type"), -52)) end
+    end)
+    if truth(fun, "InferredType") do note(c, Note.tagged(tx(fun, "Source"), num(fun, "Line"), num(fun, "Column"), "result\u{1F}" <> tx(fun, "Type"), -52)) end
+    # One of no value: the compiler is given it as giving {}.
+    if truth(fun, "Settled") do note(c, Note.tagged(tx(fun, "Source"), num(fun, "Line"), num(fun, "Column"), "void\u{1F}", -52)) end
+    true
+  end
 
   # protocols: what the program's protocols declare and which functions
   # implement them, each implementation whole.
@@ -6337,7 +6571,7 @@ defmodule AlchemTyping do
     {first, made} = walked(program, none_named, false)
     learned = learned_names(made, none_named)
     {again, notes} = if map_size(learned) == 0 and not (elem(first, 0) == "found" and String.contains?(elem(first, 1), "cannot infer")) do {first, made} else
-      walked(program, gathered(program, learned, 4), false)
+      walked(program, gathered(program, learned, 24), false)
     end
     {again, Enum.filter(notes, fn n ->
       case n do
@@ -6381,7 +6615,7 @@ defmodule AlchemTyping do
   end
 
   def outcome(program: AlchemJson.J, holder: agent[list[Note]], names: map[string, list[string]], gathering: boolean): tuple[string, string] do
-    functions = its(program, "Functions")
+    functions = Enum.map(its(program, "Functions"), fn fun -> inferred(fun, names) end)
     named = reserved_type(program)
     if elem(named, 0) == "found" do named else if not null?(program, "Replaced") or Enum.any?(functions, fn fun -> tx(fun, "Extern") != "" end) do {"skip", "replaced modules, or an extern (AlchemCheck.extern_problem)"} else
       t = tables()

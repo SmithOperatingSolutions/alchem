@@ -14,7 +14,7 @@ Status: **done** (implemented and covered by a fixture), **partial**, **todo**, 
 | raising functions and `!` variants | fail the calling process with a message |
 | `{:cont, acc}` / `{:halt, acc}` (`Enum.reduce_while`) | `cont(acc)` / `halt(acc)`, of type `step[T]` |
 | `{:halt, acc}` vs `{[items], acc}` (`Stream.transform`, `Stream.resource`, `Stream.unfold`) | `none` to stop, `some({items, acc})` to continue |
-| truthiness | booleans only; `find_value` takes a function returning `option` |
+| truthiness | booleans, and in the native compiler a value that may be `nil` (`if x do`, `x \|\| default`); `find_value` takes a function returning `option` |
 | any term is comparable and orderable | equality and ordering are checked per type; functions are neither |
 | options as keyword lists and atoms (`Enum.sort(list, :desc)`) | pass a function (`Enum.sort(list, &(&1 >= &2))`) |
 | protocols (`Enumerable`, `String.Chars`, `Inspect`) | built in: lists, maps, sets, ranges and streams are enumerable; `inspect` works on every type |
@@ -23,6 +23,7 @@ Status: **done** (implemented and covered by a fixture), **partial**, **todo**, 
 
 | Form | Status | Notes |
 | --- | --- | --- |
+| `def f(x, y) do ... end` without types | done | in the native compiler, as Elixir writes it: a parameter no clause types takes the types its calls give it (through `&f/1` too; calls of different types make it a type variable), and a result not written the type the body gives, a body that ends in `{:ok, value}` and `{:error, reason}` a `result`, one that gives no value none; recursive and mutually recursive functions, several clauses, guards and default arguments included. Types may still be written, `x: integer` and `): integer` | a function nothing calls needs its parameters' types written. One called with arguments of different types takes a type variable for that parameter, so its body must take any type there, as a generic function's does |
 | `fn x, y -> ... end` | done | parameter and result types are inferred from where the function is passed; parameters may be patterns; in the native compiler `fn -> ... end` standing alone, bound to a name or called where it is, is of the type its body gives |
 | an empty accumulator, `Enum.reduce(list, %{}, fn x, acc -> ... end)` | done | in the native compiler `%{}` or `[]` that a function's result fills: of the type its last line makes of it, `Map.put(acc, k, v)`, `Map.put_new`, `Map.update(acc, k, default, f)` or `[v \| acc]` | an accumulator its function builds otherwise needs its type written |
 | `?a`, a character's code | done | in the native compiler, with Elixir's escapes (`?\n`, `?\s`) and any UTF-8 character |
