@@ -6747,6 +6747,21 @@ defmodule AlchemTyping do
     end
   end
 
+  # Whether a function that is called names fun in its body, in a call or
+  # as &name/arity.
+  def named_somewhere?(c: Ctx, fun: AlchemJson.J): boolean do
+    names = [tx(fun, "Name"), local_name(fun)]
+    # (One no call types is not called itself: what it names does not count.)
+    Enum.any?(Map.values(c.functions), fn other -> typed_params?(other) and names_in?(g(other, "Body"), names) end)
+  end
+  def typed_params?(fun: AlchemJson.J): boolean do Enum.all?(its(fun, "Params"), fn p -> tx(p, "Type") != "" end) end
+  def names_in?(j: AlchemJson.J, names: list[string]): boolean do
+    case j do
+      AlchemJson.J.list(items) -> Enum.any?(items, fn i -> names_in?(i, names) end)
+      AlchemJson.J.object(fields) -> if tx(j, "Name") in names and tx(j, "Kind") != "" do true else Enum.any?(fields, fn {_, v} -> names_in?(v, names) end) end
+      _ -> false
+    end
+  end
   def function(c0: Ctx, fun: AlchemJson.J): result[integer, tuple[string, string]] do
     vars = generic(fun)
     c = %Ctx{c0 | vars: vars, current: tx(fun, "Name")}
@@ -6765,7 +6780,7 @@ defmodule AlchemTyping do
       # A function nothing in the program calls, as Elixir may have one:
       # it never runs, so the compiler is given the program without it
       # (-57). A walk that still learns names says so, and goes on.
-      if c.gathering or local_name(fun) == "main" or tx(fun, "Test") != "" do
+      if c.gathering or local_name(fun) == "main" or tx(fun, "Test") != "" or named_somewhere?(c, fun) do
         error(located(path, at(p, "cannot infer the type of parameter " <> Integer.to_string(index) <> " of " <> local_name(fun) <> ": no call gives it one; write it, name: type")))
       else
         note(c, Note.tagged(path, num(fun, "Line"), num(fun, "Column"), local_name(fun) <> "/" <> Integer.to_string(length(its(fun, "Params"))), -57))
