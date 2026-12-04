@@ -540,6 +540,24 @@ defmodule AlchemCommand do
 
   def build(file: string, out: string, locked: boolean): string do build_from(file, out, locked, file) end
 
+  # What the compiler is given of a bundle, with the problem the front end
+  # finds: the atoms and tuples the checker made variants, and the types
+  # declared with @type, as the constructors and sum types they stand for
+  # (AlchemTagged); where the callbacks of a module that uses GenServer
+  # are written without types, its files bundled with the types learned
+  # for them (AlchemCheck.load_typed).
+  def given_bundle(file: string, locked: boolean, origin: string, bundle: string): tuple[option[AlchemCheck.Problem], string] do
+    {found, made, written} = AlchemCheck.load_typed(origin, File.cwd!())
+    if found != none do {found, bundle} else
+      typed = if map_size(written) == 0 do bundle else written_bundle(file, locked, written, bundle) end
+      {found, AlchemTagged.bundle_rewritten(typed, made)}
+    end
+  end
+  def written_bundle(file: string, locked: boolean, written: map[string, string], bundle: string): string do
+    made = Bundler.bundle_read(file, locked, fn(p: string): result[string, string] do AlchemModules.read(p, fn(q: string): result[string, string] do AlchemCheck.written_or_read(q, written) end) end)
+    if elem(made, 0) == 0 do elem(made, 1) else bundle end
+  end
+
   # The bundle of a file, each package the bundler finds in no cache
   # fetched (AlchemFetch) and the file bundled again; a package that cannot
   # be fetched is said where the bundler says it is missing.
@@ -578,8 +596,7 @@ defmodule AlchemCommand do
       # to the compiler, which may take it. The atoms and tuples it made
       # variants, and the types declared with @type, are given to the
       # compiler as the constructors and sum types they stand for.
-      {found, made} = AlchemCheck.load_tagged(origin, File.cwd!())
-      given = if found != none do elem(bundled, 1) else AlchemTagged.bundle_rewritten(elem(bundled, 1), made) end
+      {found, given} = given_bundle(file, locked, origin, elem(bundled, 1))
       source = rx_ab(AlchemModules.headed(given))
       if found != none do said(found) else
       if Enum.count(source) > 1073740799 do "E_RUNTIME_INPUT: input exceeds byte limit" else

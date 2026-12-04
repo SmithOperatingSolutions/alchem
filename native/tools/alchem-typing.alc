@@ -1653,21 +1653,24 @@ defmodule AlchemTyping do
   # values of any types, which the supervisor keeps as one and gives a
   # child's start_link before its own argument (Supervisor.sup_extra).
   def extra_arguments(c: Ctx, e: AlchemJson.J, scope: map[string, string], f: Flow): result[tuple[string, Flow], tuple[string, string]] do
-    start: result[Flow, tuple[string, string]] = ok(f)
+    start: result[tuple[Flow, list[string]], tuple[string, string]] = ok({f, none_strings()})
     typed = Enum.reduce(its(e, "Args"), start, fn arg, sofar ->
       case sofar do
         error(s) -> error(s)
-        ok(now) ->
+        ok({now, types}) ->
           case ex(c, arg, scope, "", false, now) do
             error(s) -> error(s)
-            ok({_, next}) -> ok(next)
+            ok({t, next}) -> ok({next, types ++ [t]})
           end
       end
     end)
     case typed do
       error(s) -> error(s)
-      ok(next) ->
+      ok({next, types}) ->
         note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), "Supervisor.sup_extra\u{1E}list", -2))
+        # The types of the extra arguments, which a probe's start_link takes
+        # first (AlchemGenServer.probe_types).
+        note(c, Note.named("extras:", types))
         ok({"Supervisor.option", next})
     end
   end
@@ -3955,7 +3958,7 @@ defmodule AlchemTyping do
       case Map.get(c.names, "named:" <> atom_name) do
         some([module]) ->
           target = AlchemLower.ex("call", num(first, "Line"), num(first, "Column"), [{"Name", AlchemJson.J.text(served_function(c, module, "__named_as"))}, {"Args", AlchemJson.J.list([atom_at(atom_name, num(first, "Line"), num(first, "Column"))])}])
-          served_made(c, e, module, function, [{target, callee_text(c, module, "__named_as") <> "(" <> atom_text(atom_name) <> ")"} | rest])
+          probe_made(c, e, scope, f, module, function, [{target, callee_text(c, module, "__named_as") <> "(" <> atom_text(atom_name) <> ")"} | rest])
         _ -> error(at(e, "cannot infer the server named " <> atom_text(atom_name) <> ": no server is started with name: " <> atom_text(atom_name) <> " in this program"))
       end
     else
@@ -3966,7 +3969,7 @@ defmodule AlchemTyping do
       case Map.get(c.names, "via:" <> registry) do
         some([module]) ->
           target = AlchemLower.ex("call", num(first, "Line"), num(first, "Column"), [{"Name", AlchemJson.J.text(served_function(c, module, "__via"))}, {"Args", AlchemJson.J.list([first])}])
-          served_made(c, e, module, function, [{target, callee_text(c, module, "__via") <> "({#0})"} | rest])
+          probe_made(c, e, scope, f, module, function, [{target, callee_text(c, module, "__via") <> "({#0})"} | rest])
         _ -> error(at(e, tx(e, "Name") <> ": no server is started with name: {:via, Registry, {" <> String.replace_prefix(registry, "Elixir.", "") <> ", key}} in this program"))
       end
     else
@@ -3976,7 +3979,7 @@ defmodule AlchemTyping do
         {target, text} = if named do
           {AlchemLower.ex("call", num(first, "Line"), num(first, "Column"), [{"Name", AlchemJson.J.text(served_function(c, module, "__named"))}]), callee_text(c, module, "__named") <> "()"}
         else {first, "#0"} end
-        served_made(c, e, module, function, [{target, text} | rest])
+        probe_made(c, e, scope, f, module, function, [{target, text} | rest])
     end
     end
     end
@@ -3992,6 +3995,57 @@ defmodule AlchemTyping do
   end
   def atom_text(name: string): string do
     if Regex.match?(~r/^[a-z_][A-Za-z0-9_]*[?!]?$/, name) do ":" <> name else ":" <> inspect(name) end
+  end
+  # A call of GenServer's given a probe's server (AlchemGenServer.probe):
+  # what it sends, noted as probe:MODULE:KIND:SHAPE, the shape :tag for an
+  # atom and tag/N for a tuple {:tag, ...} of N values after the tag, with
+  # their types; a message of any other shape noted by its type (=).
+  def probe_made(c: Ctx, e: AlchemJson.J, scope: map[string, string], f: Flow, module: string, function: string, args: list[tuple[AlchemJson.J, string]]): result[option[AlchemJson.J], tuple[string, string]] do
+    kind = probe_kind(function)
+    probed = kind != "" and probing?(c, module)
+    noted = if probed do probe_sent(c, module, kind, probe_message(args), scope, f) else false end
+    served_made(c, e, module, function, args)
+  end
+  def probe_message(args: list[tuple[AlchemJson.J, string]]): AlchemJson.J do
+    case args do
+      [_, {message, _} | _] -> message
+      _ -> nojson()
+    end
+  end
+  def probe_kind(function: string): string do
+    if function == "__call" or function == "__multi_call" do "call" else
+      if function == "__cast" or function == "__abcast" do "cast" else
+        if function == "__send" or function == "__send_after" do "info" else "" end
+      end
+    end
+  end
+  def probe_sent(c: Ctx, module: string, kind: string, message: AlchemJson.J, scope: map[string, string], f: Flow): boolean do
+    case probe_shape(c, message, scope, f) do
+      some({shape, types}) -> note(c, Note.named("probe:" <> module <> ":" <> kind <> ":" <> shape, types))
+      none -> false
+    end
+  end
+  def probing?(c: Ctx, module: string): boolean do Map.has_key?(c.functions, served_function(c, module, "__probe_state")) end
+  def probe_shape(c: Ctx, message: AlchemJson.J, scope: map[string, string], f: Flow): option[tuple[string, list[string]]] do
+    parts = its(message, "Args")
+    tag = if tx(message, "Kind") == "literal" and tx(g(message, "Value"), "Kind") == "atom" do tx(g(message, "Value"), "Text") else "" end
+    first = if tx(message, "Kind") == "tuple" and parts != [] and tx(hd(parts), "Kind") == "literal" and tx(g(hd(parts), "Value"), "Kind") == "atom" do tx(g(hd(parts), "Value"), "Text") else "" end
+    if tag != "" do some({":" <> tag, none_strings()}) else
+      if first != "" do
+        typed = Enum.map(tl(parts), fn part ->
+          case one(c, part, scope, "", f) do
+            ok({t, _}) -> t
+            error(_) -> ""
+          end
+        end)
+        if "" in typed or Enum.any?(typed, fn t -> holed?(t) end) do none else some({first <> "/" <> Integer.to_string(length(typed)), typed}) end
+      else
+        case one(c, message, scope, "", f) do
+          ok({t, _}) -> if holed?(t) do none else some({"=" <> t, [t]}) end
+          error(_) -> none
+        end
+      end
+    end
   end
   def served_made(c: Ctx, e: AlchemJson.J, module: string, function: string, args: list[tuple[AlchemJson.J, string]]): result[option[AlchemJson.J], tuple[string, string]] do
     name = served_function(c, module, function)
@@ -6570,16 +6624,41 @@ defmodule AlchemTyping do
     # is made again knowing them, until it learns no more.
     {first, made} = walked(program, none_named, false)
     learned = learned_names(made, none_named)
-    {again, notes} = if map_size(learned) == 0 and not (elem(first, 0) == "found" and String.contains?(elem(first, 1), "cannot infer")) do {first, made} else
-      walked(program, gathered(program, learned, 24), false)
-    end
+    settled = map_size(learned) == 0 and not (elem(first, 0) == "found" and String.contains?(elem(first, 1), "cannot infer"))
+    known = if settled do learned else gathered(program, learned, 24) end
+    {again, notes} = if settled do {first, made} else walked(program, known, false) end
     {again, Enum.filter(notes, fn n ->
       case n do
         Note.tagged(_, _, _, _, _) -> true
         Note.served(_, _, _, _, _) -> true
         _ -> false
       end
-    end)}
+    end) ++ probe_noted(program, known)}
+  end
+
+  # What the walks learned of a probe (AlchemGenServer.probe), as notes
+  # (-53) the checker's caller writes the types from: MODULE\u{1E}probed;
+  # MODULE\u{1E}FUNCTION\u{1E}TYPES, the types each function of the module
+  # was given; and MODULE\u{1E}probe:KIND:SHAPE\u{1E}TYPES, what was sent to
+  # its server (probe_made). Types are joined by \u{1D}.
+  def probe_noted(program: AlchemJson.J, names: map[string, list[string]]): list[Note] do
+    functions = its(program, "Functions")
+    probes = Enum.filter(functions, fn fun -> String.ends_with?(tx(fun, "Name"), "__probe_state") end)
+    Enum.flat_map(probes, fn probe ->
+      module = tx(probe, "Module")
+      source = tx(probe, "Source")
+      prefix = "probe:" <> module <> ":"
+      own = Enum.flat_map(Enum.filter(functions, fn fun -> tx(fun, "Module") == module end), fn fun ->
+        case Map.get(names, "params:" <> tx(fun, "Name")) do
+          some(types) -> [Note.tagged(source, 0, 0, module <> "\u{1E}" <> List.last(String.split(tx(fun, "Name"), "."), "") <> "\u{1E}" <> Enum.join(types, "\u{1D}"), -53)]
+          none -> []
+        end
+      end)
+      sent = Enum.flat_map(Map.to_list(names), fn {key, types} ->
+        if String.starts_with?(key, prefix) or key == "extras:" do [Note.tagged(source, 0, 0, module <> "\u{1E}probe:" <> String.replace_prefix(key, prefix, "") <> "\u{1E}" <> Enum.join(types, "\u{1D}"), -53)] else [] end
+      end)
+      [Note.tagged(source, 0, 0, module <> "\u{1E}probed\u{1E}", -53) | own ++ sent]
+    end)
   end
 
   def walked(program: AlchemJson.J, names: map[string, list[string]], gathering: boolean): tuple[tuple[string, string], list[Note]] do
