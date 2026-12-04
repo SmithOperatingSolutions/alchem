@@ -5500,6 +5500,7 @@ defmodule AlchemTyping do
           case picked do
             error(s) -> error(s)
             ok(fun) ->
+              generic_noted(c, fun, args0, scope, f)
               params = its(fun, "Params")
               defaults = Enum.drop(params, length(args0))
               filled = take_defaults(defaults, g(e, "Line"), g(e, "Column"))
@@ -5522,6 +5523,23 @@ defmodule AlchemTyping do
           end
           end
         end
+    end
+  end
+  # A call of a function whose parameters were inferred from another call,
+  # given arguments of other types: those parameters are learned to be type
+  # variables (generic:NAME:INDEX), as a function written generic is.
+  def generic_noted(c: Ctx, fun: AlchemJson.J, args: list[AlchemJson.J], scope: map[string, string], f: Flow): boolean do
+    if not Enum.any?(its(fun, "Params"), fn p -> truth(p, "Inferred") end) do false else
+      Enum.each(Enum.with_index(Enum.zip(args, its(fun, "Params"))), fn {{a, p}, i} -> generic_arg(c, fun, a, p, i, scope, f) end)
+      true
+    end
+  end
+  def generic_arg(c: Ctx, fun: AlchemJson.J, a: AlchemJson.J, p: AlchemJson.J, i: integer, scope: map[string, string], f: Flow): boolean do
+    if not truth(p, "Inferred") or tvar?(tx(p, "Type")) do false else
+      case ex(c, a, scope, "", false, f) do
+        ok({t, _}) -> if t != tx(p, "Type") and concrete?(t) do note(c, Note.named("generic:" <> tx(fun, "Name") <> ":" <> Integer.to_string(i), ["a"])) else false end
+        error(_) -> false
+      end
     end
   end
   # A call of a function whose types are not all known yet: the types of its
@@ -6282,7 +6300,7 @@ defmodule AlchemTyping do
           ok({_, after}) ->
             made = if tagged do filled_result(after.infer) else after.infer end
             # (A body of no value ends in the {} lambda_tail gives it.)
-            note(c, Note.named("result:" <> tx(fun, "Name"), [if made == "" or made == "tuple[]" or made == "void" do "void" else made end]))
+            note(c, Note.named(result_key(fun), [if made == "" or made == "tuple[]" or made == "void" do "void" else made end]))
             if c.gathering do ok(0) else error(located(tx(fun, "Source"), at(fun, "cannot infer the result of " <> local_name(fun) <> " yet"))) end
         end
     end
@@ -6306,9 +6324,12 @@ defmodule AlchemTyping do
       n = tx(fun, "Name")
       given = Map.get(names, "params:" <> n, none_strings())
       params = Enum.map(Enum.with_index(its(fun, "Params")), fn {p, i} ->
-        if tx(p, "Type") != "" or Enum.at(given, i, "") == "" do p else with_field(AlchemJson.put(p, "Type", AlchemJson.str(Enum.at(given, i, ""))), "Inferred", AlchemJson.bool(true)) end
+        # Calls that gave it arguments of different types: a type variable.
+        mixed = Map.has_key?(names, "generic:" <> n <> ":" <> Integer.to_string(i))
+        typ = if mixed do "a" <> Integer.to_string(i + 1) else Enum.at(given, i, "") end
+        if tx(p, "Type") != "" or typ == "" do p else with_field(AlchemJson.put(p, "Type", AlchemJson.str(typ)), "Inferred", AlchemJson.bool(true)) end
       end)
-      result = case Map.get(names, "result:" <> n) do
+      result = case Map.get(names, result_key(AlchemJson.put(fun, "Params", AlchemJson.J.list(params)))) do
         some([r]) -> if tx(fun, "Type") == "void" do r else "" end
         _ -> ""
       end
@@ -6318,6 +6339,11 @@ defmodule AlchemTyping do
       if result == "" do with_params else with_field(AlchemJson.put(with_params, "Type", AlchemJson.str(result)), "InferredType", AlchemJson.bool(true)) end
       end
     end
+  end
+  # The name a result is learned under: of the function and its parameters'
+  # types, learned again when they change (a parameter made generic).
+  def result_key(fun: AlchemJson.J): string do
+    "result:" <> tx(fun, "Name") <> "(" <> Enum.join(Enum.map(its(fun, "Params"), fn p -> tx(p, "Type") end), ",") <> ")"
   end
   # An object with a field more, or that field given another value.
   def with_field(o: AlchemJson.J, name: string, v: AlchemJson.J): AlchemJson.J do
