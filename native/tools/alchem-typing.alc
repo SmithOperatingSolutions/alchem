@@ -4400,11 +4400,80 @@ defmodule AlchemTyping do
     end
   end
 
+  # Elixir's Registry.match, count_match and unregister_match given a
+  # match pattern, not a function: 2, {:a, :_} or {:_, :"$1"} with guards
+  # [{:>, :"$1", 1}]. The compiler is given the function that takes a value
+  # the pattern does (-58: the value's type, then where each :_, :"$N" and
+  # name of the pattern is; a name stands for its value, so it is pinned).
+  def match_pattern?(c: Ctx, e: AlchemJson.J, scope: map[string, string], f: Flow): boolean do
+    args = its(e, "Args")
+    if not (tx(e, "Name") in ["Registry.match", "Registry.count_match", "Registry.unregister_match"]) or length(args) < 3 or length(args) > 4 do false else
+      given = Enum.at(args, 2, nojson())
+      if tx(given, "Kind") in ["lambda", "capture", "funcref"] do false else
+        case quietly(c, given, scope, "", f) do
+          some(t) -> elem(split(t), 0) != "fn"
+          none -> true
+        end
+      end
+    end
+  end
+  def pattern_matched(c: Ctx, e: AlchemJson.J, scope: map[string, string], want: string, st: boolean, f: Flow): result[tuple[string, Flow], tuple[string, string]] do
+    args = its(e, "Args")
+    given = Enum.at(args, 2, nojson())
+    guards = Enum.at(args, 3, nojson())
+    held = registry_value(c, hd(args), scope, f)
+    if held == "" do fail(e, tx(e, "Name") <> ": the registry's value type is not known here; register a value under it, or give a function, fn value -> ... end") else
+      if not match_guards?(guards) do fail(guards, tx(e, "Name") <> " takes guards as a list of comparisons, [{:>, :\"$1\", 1}]") else
+        truth = expression("literal", given, [{"Value", AlchemJson.put_all(AlchemParse.literal("boolean"), [{"Boolean", AlchemJson.bool(true)}])}])
+        body = object([{"Kind", AlchemJson.str("call")}, {"Expr", truth}, {"Line", g(given, "Line")}, {"Column", g(given, "Column")}])
+        param = object([{"Name", AlchemJson.str("m__")}, {"Type", AlchemJson.str(held)}, {"Pattern", nojson()}, {"Line", g(given, "Line")}, {"Column", g(given, "Column")}])
+        taking = expression("lambda", given, [{"Params", AlchemJson.J.list([param])}, {"Body", AlchemJson.J.list([body])}])
+        note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), Enum.join([held | pattern_places(given)], "\u{1E}"), -58))
+        plain_call(c, AlchemJson.put(e, "Args", AlchemJson.J.list(Enum.take(args, 2) ++ [taking])), scope, want, st, f)
+      end
+    end
+  end
+  # The type of the values a registry holds: of its type, or what its name
+  # was given (given_name).
+  def registry_value(c: Ctx, r: AlchemJson.J, scope: map[string, string], f: Flow): string do
+    named = Map.get(c.names, "registry:" <> atom_written(r), none_strings())
+    if atom_written(r) != "" do Enum.at(named, 1, "") else
+      case quietly(c, r, scope, "", f) do
+        some(t) -> if elem(split(t), 0) == "registry" do Enum.at(elem(split(t), 1), 1, "") else "" end
+        none -> ""
+      end
+    end
+  end
+  def match_guards?(guards: AlchemJson.J): boolean do
+    if AlchemJson.null?(guards) do true else
+      tx(guards, "Kind") == "list" and Enum.all?(its(guards, "Args"), fn one -> match_guard?(one) end)
+    end
+  end
+  def match_guard?(one: AlchemJson.J): boolean do
+    parts = its(one, "Args")
+    if tx(one, "Kind") != "tuple" or length(parts) != 3 do false else atom_written(hd(parts)) in [">", "<", ">=", "=<", "<=", "==", "=:=", "/=", "=/="] end
+  end
+  # LINE:COLUMN:KIND of each :_ (w), :"$N" (v) and name (p) in a pattern.
+  def pattern_places(j: AlchemJson.J): list[string] do
+    case j do
+      AlchemJson.J.list(items) -> Enum.flat_map(items, fn i -> pattern_places(i) end)
+      AlchemJson.J.object(fields) ->
+        written = if tx(j, "Kind") == "literal" do atom_written(j) else "" end
+        kind = if written == "_" do "w" else
+          if String.starts_with?(written, "$") do "v" else
+            if tx(j, "Kind") == "name" and not AlchemParse.upper_first?(tx(j, "Name")) do "p" else "" end
+          end
+        end
+        if kind != "" do [spot(j) <> ":" <> kind] else Enum.flat_map(fields, fn {_, v} -> pattern_places(v) end) end
+      _ -> []
+    end
+  end
   def plain_call(c: Ctx, e0: AlchemJson.J, scope: map[string, string], want: string, st: boolean, f: Flow): result[tuple[string, Flow], tuple[string, string]] do
     n0 = tx(e0, "Name")
     args0 = its(e0, "Args")
     if n0 == "Kernel.__receive" or n0 == "__receive" do received(c, e0, scope, f) else
     if n0 == "Process.exit" and length(args0) == 2 and Map.has_key?(c.names, "message:EXIT/2") do exit_trapped(c, e0, scope, f) else
+    if match_pattern?(c, e0, scope, f) do pattern_matched(c, e0, scope, want, st, f) else
     if (n0 == "elem" or n0 == "put_elem") and not Map.has_key?(c.functions, n0) and Map.get(scope, n0, "") == "" do tuple_call(c, e0, scope, want, f) else
       key0 = n0 <> "/" <> Integer.to_string(length(args0))
       regex = case key0 do
@@ -4436,6 +4505,7 @@ defmodule AlchemTyping do
             end
         end
       end
+    end
     end
     end
     end

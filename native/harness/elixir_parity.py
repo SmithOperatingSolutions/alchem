@@ -46,14 +46,10 @@ REASONS = {
     'clock': 'the BEAM\'s monotonic clock may start below zero',
     'stat': '`stat` and `write_stat` hold size, type, access, mtime and mode',
     'a list': '`query_decoder` (a list)',
-    'pattern': 'A match pattern or specification is a function',
 }
 
 # Examples that differ from Elixir by design, by name, and why.
 DEPARTURES = {
-    'Registry/Registry.count_match/1': 'pattern',
-    'Registry/Registry.match/1': 'pattern',
-    'Registry/Registry.unregister_match/1': 'pattern',
     'Kernel/raise/1': 'rescue',
     'Enum/Enum.fetch/1': 'option',
     'File/File.cd/1': 'result',
