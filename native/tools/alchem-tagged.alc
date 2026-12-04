@@ -36,11 +36,16 @@ defmodule AlchemTagged do
         stop = param_end(text, at, 0)
         if at < 0 or stop < 0 do [] else [%Edit{start: stop, stop: stop, text: ": " <> compiled_type(typ, module, tables)}] end
       ["result", typ] ->
-        open = name_end(text, at)
+        # (A protocol's function is placed at its def.)
+        open = name_end(text, if AlchemLexer.starts?(text, at, "def ") do at + 4 else at end)
         if at < 0 or AlchemLexer.byte(text, open) != 40 do [] else
           close = bracket_end(text, open + 1, 1)
           [%Edit{start: close, stop: close, text: ": " <> compiled_type(typ, module, tables)}]
         end
+      # A name bound to an fn its later call types (AlchemTyping.called_function).
+      ["bound", typ] ->
+        stop = name_end(text, at)
+        if at < 0 or stop <= at do [] else [%Edit{start: stop, stop: stop, text: ": " <> compiled_type(typ, module, tables)}] end
       ["void", _] ->
         open = name_end(text, at)
         if at < 0 or AlchemLexer.byte(text, open) != 40 do [] else
@@ -220,7 +225,7 @@ defmodule AlchemTagged do
   # tag. A program with neither is given as it is.
   def rewritten(given: list[tuple[string, string]], made_all: list[tuple[string, integer, integer, string, integer]]): list[tuple[string, string]] do
     files = Enum.map(given, fn {path, text} -> {path, if String.contains?(text, "def") do bracketed(text) else text end} end)
-    made = errors_kept(Enum.map(files, fn {_, text} -> text end), made_all)
+    made = protocols_placed(files, errors_kept(Enum.map(files, fn {_, text} -> text end), made_all))
     declaring = Enum.any?(files, fn {_, text} -> String.contains?(text, "@type") or String.contains?(text, "@opaque") or served?(text) or String.contains?(text, "defstruct") or String.contains?(text, "defexception") or errors_named(text) != [] or erlang_text?(text) or String.contains?(text, ", do:") end)
     spelled = Enum.filter(files, fn {_, text} -> elixir_spelled?(text) end) != []
     bare = Enum.any?(made, fn {_, _, _, _, fields} -> fields == -26 end)
@@ -270,6 +275,33 @@ defmodule AlchemTagged do
     end
   end
 
+  # A protocol's function given its implementations' result type
+  # (AlchemTyping.protocol_noted): in the file that declares the protocol.
+  def protocols_placed(files: list[tuple[string, string]], made: list[tuple[string, integer, integer, string, integer]]): list[tuple[string, integer, integer, string, integer]] do
+    Enum.flat_map(made, fn {source, line, column, text, fields} ->
+      case String.split(text, "\u{1F}") do
+        ["protocol", name, function, typ] ->
+          case Enum.find(files, fn {_, body} -> declares_protocol?(body, name) end) do
+            some({path, body}) ->
+              # Its def function( within the protocol's block.
+              lines = String.split(body, "\n")
+              opened = Enum.find_index(lines, fn l -> String.contains?(l, "defprotocol " <> name <> " do") end)
+              start = case opened do
+                some(i) -> i
+                none -> 0
+              end
+              found = Enum.find(Enum.drop(Enum.with_index(lines), start), fn {l, _} -> String.starts_with?(String.trim(l), "def " <> function <> "(") end)
+              case found do
+                some({l, i}) -> [{path, i + 1, byte_size(l) - byte_size(String.trim_leading(l)) + 5, "result\u{1F}" <> typ, fields}]
+                none -> []
+              end
+            none -> []
+          end
+        _ -> [{source, line, column, text, fields}]
+      end
+    end)
+  end
+  def declares_protocol?(text: string, name: string): boolean do String.contains?(text, "defprotocol " <> name <> " do") end
   # Elixir's exceptions (AlchemParse.elixir_errors) a text names.
   def errors_named(text: string): list[string] do
     Enum.flat_map(AlchemParse.elixir_errors(), fn {name, _} -> if String.contains?(text, name) and Regex.match?(Regex.compile!("\\b" <> name <> "\\b"), text) do [name] else [] end end)
