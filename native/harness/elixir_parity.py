@@ -35,7 +35,6 @@ CASES = ROOT / 'harness/elixir-cases.json.xz'
 # Why an example differs from Elixir by design: the text of
 # docs/elixir-parity.md that says so.
 REASONS = {
-    'rescue': '`rescue e ->` binds the message, not an exception',
     'typed': 'A function returns one type',
     'json': '`JSON.decode` gives a `JSON` value',
     'options as text': '`OptionParser.parse` returns every value as text',
@@ -47,7 +46,6 @@ REASONS = {
 
 # Examples that differ from Elixir by design, by name, and why.
 DEPARTURES = {
-    'Kernel/raise/1': 'rescue',
     'File/File.write_stat/1': 'stat',
     'URI/URI.query_decoder/1': 'a list',
     'JSON/JSON.decode!/1': 'json',
