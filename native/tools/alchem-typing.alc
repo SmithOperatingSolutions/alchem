@@ -3262,6 +3262,12 @@ defmodule AlchemTyping do
     end
   end
 
+  def never_returning(c: Ctx, e: AlchemJson.J, body: list[AlchemJson.J], local: map[string, string], params: list[string], inner: Flow, f: Flow): result[tuple[string, Flow], tuple[string, string]] do
+    case block(c, body, local, "?", %Flow{inner | infer: "tuple[]"}) do
+      error(s) -> error(remark(s, f, true))
+      ok({_, after}) -> typed("fn[" <> Enum.join(params ++ ["tuple[]"], ",") <> "]", back(f, after))
+    end
+  end
   def lambda(c: Ctx, e: AlchemJson.J, scope: map[string, string], params: list[string], result: string, f: Flow): result[tuple[string, Flow], tuple[string, string]] do
     {written, body0} = if tx(e, "Kind") == "capture" do
       n = num(g(e, "Value"), "Integer")
@@ -3305,7 +3311,11 @@ defmodule AlchemTyping do
           case walked do
             error(s) -> error(remark(s, f, true))
             ok({returns, after}) ->
+              # A body no way out of which gives a value, a receive no
+              # message is sent for: it never returns, as one that raises.
+              if returns and after.infer == "" and result == "" do never_returning(c, e, body, local, params, inner, f) else
               if not returns or after.infer == "" do fail(e, "every path of this function must produce a value") else typed("fn[" <> Enum.join(params ++ [after.infer], ",") <> "]", back(f, after)) end
+              end
           end
       end
     end
@@ -7091,8 +7101,14 @@ defmodule AlchemTyping do
     {first, made} = walked(program, none_named, false)
     learned = learned_names(made, none_named)
     settled = map_size(learned) == 0 and not (elem(first, 0) == "found" and String.contains?(elem(first, 1), "cannot infer"))
-    known = if settled do learned else gathered(program, learned, 24) end
-    {again, notes} = if settled do {first, made} else walked(program, known, false) end
+    known0 = if settled do learned else gathered(program, learned, 24) end
+    {again0, notes0} = if settled do {first, made} else walked(program, known0, false) end
+    # A program that sends nothing, as one whose process only waits: its
+    # messages are of one shape no send makes, so each arm of a receive
+    # takes none, and the walks are made again knowing it.
+    unsent = elem(again0, 0) == "found" and String.contains?(elem(again0, 1), "cannot infer what receive takes") and not Map.has_key?(known0, "message:__unsent/0")
+    known = if unsent do gathered(program, Map.put(known0, "message:__unsent/0", none_strings()), 24) else known0 end
+    {again, notes} = if unsent do walked(program, known, false) else {again0, notes0} end
     {again, Enum.filter(notes, fn n ->
       case n do
         Note.tagged(_, _, _, _, _) -> true
