@@ -8544,9 +8544,10 @@ Manipulating file paths as text.
 
 ```
 Path.absname(string) -> string
+Path.absname(string, string) -> string
 ```
 
-The path made absolute against the working directory.
+The path made absolute against the working directory, or the directory given: joined to it, its . parts left out and its .. parts kept, as Elixir's.
 
 ```elixir
 alx> Path.absname("a.txt") == Path.join(File.cwd!(), "a.txt")
@@ -8586,6 +8587,7 @@ alx> Path.dirname("src/app/main.alc")
 
 ```
 Path.expand(string) -> string
+Path.expand(string, string) -> string
 ```
 
 An absolute path with . and .. resolved and a leading ~ replaced by the home directory.
@@ -8626,6 +8628,21 @@ alx> Path.join(["a", "b", "c"])
 "a/b/c"
 ```
 
+### Path.relative
+
+```
+Path.relative(string) -> string
+```
+
+The path made relative: without the slashes it starts with, and . for the root.
+
+```elixir
+alx> Path.relative("/usr/local/bin")
+"usr/local/bin"
+alx> Path.relative("lib/a.ex")
+"lib/a.ex"
+```
+
 ### Path.relative_to
 
 ```
@@ -8637,6 +8654,21 @@ The path relative to a base, or unchanged when it is not under the base.
 ```elixir
 alx> Path.relative_to("/usr/local/bin", "/usr")
 "local/bin"
+```
+
+### Path.relative_to_cwd
+
+```
+Path.relative_to_cwd(string) -> string
+```
+
+The path relative to the working directory where it is within it, and as it is elsewhere.
+
+```elixir
+alx> Path.relative_to_cwd(Path.join(File.cwd!(), "lib/a.ex"))
+"lib/a.ex"
+alx> Path.relative_to_cwd("/elsewhere/a.ex")
+"/elsewhere/a.ex"
 ```
 
 ### Path.rootname
@@ -9602,6 +9634,20 @@ alx> Version.compare("1.0.0-alpha.2", "1.0.0-alpha.10")
 :lt
 alx> Version.compare("3.1.4", "3.1.4")
 :eq
+```
+
+### Version.compile_requirement
+
+```
+Version.compile_requirement(Version.Requirement) -> Version.Requirement
+```
+
+Elixir's compile_requirement: the requirement, which is matched as it is.
+
+```elixir
+alx> ok(req) = Version.parse_requirement("~> 2.0")
+alx> Version.match?("2.4.0", Version.compile_requirement(req))
+true
 ```
 
 ### Version.match?
