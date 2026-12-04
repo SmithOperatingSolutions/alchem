@@ -32,12 +32,15 @@ def load(name, path):
 
 
 # Atoms Elixir quotes and the reference wrote bare, with Elixir's answers.
+# A fetch's result, Elixir's {:ok, value} or :error where the reference
+# wrote the option.
+FETCHED = {'2157': '":error"', '4691': '"[:error, :error, :error, :error]"', '4935': '"{:ok, [1000]}"', '6953': '"{:ok, \\"  pad \\"}"', '7161': '":error"'}
 QUOTED = {'956': '":\\"  pad \\""', '4957': '":\\"\\\\e[9m\\""', '6984': '":\\"<b>\\""', '7832': '":\\"\\""'}
 
 
 def as_elixir(wanted):
     """The answers the reference gave, as Elixir writes their values."""
-    return {n: QUOTED.get(n, quoted_elixir(answer) if isinstance(answer, str) else answer) for n, answer in wanted.items()}
+    return {n: (QUOTED | FETCHED).get(n, quoted_elixir(answer) if isinstance(answer, str) else answer) for n, answer in wanted.items()}
 
 
 def quoted_elixir(answer):

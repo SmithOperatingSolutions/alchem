@@ -1620,10 +1620,12 @@ defmodule AlchemTyping do
 
   def ex_typed(c: Ctx, e: AlchemJson.J, scope: map[string, string], want: string, st: boolean, f: Flow): result[tuple[string, Flow], tuple[string, string]] do
     if want == "Supervisor.option" and tx(e, "Kind") == "list" do extra_arguments(c, e, scope, f) else
-    case kind_of(c, e, scope, want, st, f) do
+    case kind_of(c, e, scope, option_spelled(e, want), st, f) do
       error(stop) -> error(carry(stop, f.thrown))
       ok({t, next}) ->
         if t == "void" and not st do fail(e, tx(e, "Name") <> " returns no value") else
+          given = if want != "" and t != want do fetch_given(c, e, t, want) else "" end
+          if given != "" do ok({given, next}) else
           if want != "" and t != want and not fills_hint?(t, want) do
             # A value that may be nil where its value is wanted, as Elixir
             # uses it: the value (present).
@@ -1638,6 +1640,7 @@ defmodule AlchemTyping do
             end
             end
           else ok({t, next}) end
+          end
         end
     end
     end
@@ -2160,7 +2163,7 @@ defmodule AlchemTyping do
           end
       end
     else
-      case ex(c, left, scope, "", false, f) do
+      case ex(c, left, scope, side_want(left, right, tx(e, "Op")), false, f) do
         error(s) -> error(s)
         ok({a1, next}) ->
           # A value that may be nil on the left, as Elixir uses it: x ||
@@ -3920,10 +3923,71 @@ defmodule AlchemTyping do
       if tx(p, "Kind") != "literal" do false else tx(g(p, "Value"), "Kind") == "atom" and tx(g(p, "Value"), "Text") == "error" end
     end
   end
+  # Unmatched and unannotated, Integer.parse and Float.parse give Elixir's
+  # too (declared_plain_call). Alchem's own spelling still reads: matched
+  # with ok(n) or error(reason), or compared with one (side_want), a parse
+  # is the library's result.
   def statement_want(s: AlchemJson.J, kind: string, e: AlchemJson.J, expected: string): string do
     if expected != "" do expected else
-      if kind == "bind" do parsed_want(e, [g(s, "Pattern")]) else
-        if kind == "case" do parsed_want(e, Enum.map(its(s, "Arms"), fn a -> g(a, "Pattern") end)) else "" end
+      pats = if kind == "bind" do [g(s, "Pattern")] else (if kind == "case" do Enum.map(its(s, "Arms"), fn a -> g(a, "Pattern") end) else none_json() end) end
+      if tx(e, "Kind") == "tuple" do tuple_want(e, pats) else
+        if Enum.any?(pats, fn p -> result_spelled?(p) or result_tuple?(p) end) do parse_result(e) else parsed_want(e, pats) end
+      end
+    end
+  end
+  # Whether the function being walked writes Alchem's ok(value) or
+  # error(reason) anywhere: its parses and decodes are then the library's
+  # results, as it was written for them.
+  def result_spelling?(c: Ctx): boolean do
+    case Map.get(c.functions, c.current) do
+      some(fun) -> spelled_within?(fun)
+      none -> false
+    end
+  end
+  def spelled_within?(j: AlchemJson.J): boolean do
+    case j do
+      AlchemJson.J.list(items) -> Enum.any?(items, fn i -> spelled_within?(i) end)
+      AlchemJson.J.object(fields) -> if result_spelled?(j) do true else Enum.any?(fields, fn {_, v} -> spelled_within?(v) end) end
+      _ -> false
+    end
+  end
+  def parse_result(e: AlchemJson.J): string do
+    if tx(e, "Kind") != "call" do "" else
+      n = tx(e, "Name")
+      if n == "Integer.parse" do "result[integer,string]" else
+        if n == "Float.parse" do "result[float,string]" else (if n == "URI.decode" or n == "URI.decode_www_form" do "result[string,string]" else "" end) end
+      end
+    end
+  end
+  # {:ok, n} or {:error, reason} as a pattern: the result's too.
+  def result_tuple?(p: AlchemJson.J): boolean do
+    if tx(p, "Kind") != "tuple" or length(its(p, "Children")) != 2 do false else literal_atom(hd(its(p, "Children"))) in ["ok", "error"] end
+  end
+  def result_spelled?(p: AlchemJson.J): boolean do
+    kind = tx(p, "Kind")
+    name = tx(p, "Name")
+    (kind == "variant" or kind == "call") and (name == "ok" or name == "error")
+  end
+  # case {Integer.parse(a), Integer.parse(b)} do {ok(x), ok(y)} -> ...
+  def tuple_want(e: AlchemJson.J, pats: list[AlchemJson.J]): string do
+    parts = Enum.map(its(e, "Args"), fn a -> parse_result(a) end)
+    spelled = Enum.any?(pats, fn p -> tx(p, "Kind") == "tuple" and Enum.any?(its(p, "Children"), fn k -> result_spelled?(k) end) end)
+    if parts == [] or not spelled or Enum.any?(parts, fn t -> t == "" end) do "" else "tuple[" <> Enum.join(parts, ",") <> "]" end
+  end
+  def side_want(left: AlchemJson.J, right: AlchemJson.J, op: string): string do
+    if (op == "==" or op == "!=") and result_spelled?(right) do parse_result(left) else "" end
+  end
+  # Elixir's URI.decode and URI.decode_www_form give the text, an escape
+  # that is not one left as it is written (-4, Kernel._uri_decoded), where the
+  # library's give a result, which a value matched or annotated as one
+  # still is.
+  def decoded_call(c: Ctx, e: AlchemJson.J, scope: map[string, string], f: Flow): result[tuple[string, Flow], tuple[string, string]] do
+    if length(its(e, "Args")) != 1 do fail(e, tx(e, "Name") <> " requires 1 argument") else
+      case each(c, its(e, "Args"), scope, ["string"], f) do
+        error(s) -> error(s)
+        ok({_, next}) ->
+          note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), if tx(e, "Name") == "URI.decode" do "Kernel._uri_decoded" else "Kernel._uri_decoded_www_form" end, -4))
+          typed("string", next)
       end
     end
   end
@@ -3959,13 +4023,17 @@ defmodule AlchemTyping do
   def declared_plain_call(c: Ctx, e: AlchemJson.J, scope: map[string, string], want: string, st: boolean, f: Flow): result[tuple[string, Flow], tuple[string, string]] do
     n = tx(e, "Name")
     if n == "String.replace" and length(its(e, "Args")) == 4 do replaced_call(c, e, scope, f) else
-    if (n == "Integer.parse" and want == "Binary.integer_parsed") or (n == "Float.parse" and want == "Binary.float_parsed") do parsed_call(c, e, scope, want, f) else
+    union = if n == "Integer.parse" do "Binary.integer_parsed" else (if n == "Float.parse" do "Binary.float_parsed" else "" end) end
+    elixir = (union != "" or n == "URI.decode" or n == "URI.decode_www_form") and not Map.has_key?(c.functions, n) and want == "" and not result_spelling?(c)
+    if union != "" and (want == union or elixir) do parsed_call(c, e, scope, union, f) else
+    if union == "" and (elixir or ((n == "URI.decode" or n == "URI.decode_www_form") and want == "string")) do decoded_call(c, e, scope, f) else
     tuple = (n == "elem" or n == "put_elem") and not Map.has_key?(c.functions, n) and Map.get(scope, n, "") == ""
     if tuple or not Map.has_key?(c.declared, n) do plain_call(c, e, scope, want, st, f) else
       case dispatch(c, e, scope, f) do
         error(s) -> error(s)
         ok({chosen, next}) -> plain_call(c, chosen, scope, want, st, next)
       end
+    end
     end
     end
     end
@@ -4935,11 +5003,74 @@ defmodule AlchemTyping do
   def posix_result(c: Ctx, e: AlchemJson.J, entry: Lib, result: string): string do posix_named(c, e, entry.name, result) end
   def posix_named(c: Ctx, e: AlchemJson.J, name: string, result: string): string do
     {head, parts} = split(result)
+    if head == "option" and fetch?(name) do
+      note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), "_fetched", -59))
+      "Binary.fetched[" <> hd(parts) <> "]"
+    else
     if not String.starts_with?(name, "File.") or head != "result" or Enum.at(parts, 1, "") != "string" do result else
       done = hd(parts) == "tuple[]"
       note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), if done do "_done" else "" end, -59))
       if done do "Binary.file_done" else "result[" <> hd(parts) <> ",atom]" end
     end
+    end
+  end
+  # Alchem's own spelling of a fetch's result still reads. A pattern
+  # written some(p) or none takes the fetch as the library's option
+  # (unfetched); an option given where a fetch's result is expected, or
+  # the other way, is made the other (fetch_given, Kernel._fetched and
+  # Kernel._unfetched); and some(x) or none written where a fetch's result
+  # is expected is the option first (option_spelled).
+  def unfetched(c: Ctx, e: AlchemJson.J, typ: string, pats: list[AlchemJson.J]): string do
+    {head, parts} = split(typ)
+    # (A with's clause too: what it does not match becomes what the with
+    # produces, as an option's does, unmatched.)
+    if head != "Binary.fetched" or not Enum.any?(pats, fn p -> option_pattern?(p) or String.starts_with?(tx(p, "Name"), "with$") end) do typ else
+      plain_fetch(c, e)
+      "option[" <> hd(parts) <> "]"
+    end
+  end
+  def option_pattern?(p: AlchemJson.J): boolean do
+    kind = tx(p, "Kind")
+    name = tx(p, "Name")
+    if kind == "variant" and name == "some" do true else (kind == "name" or kind == "variant") and name == "none" end
+  end
+  def statement_patterns(s: AlchemJson.J, kind: string): list[AlchemJson.J] do
+    if kind == "bind" do [g(s, "Pattern")] else
+      if kind == "case" do [g(s, "Pattern")] ++ Enum.map(its(s, "Arms"), fn arm -> g(arm, "Pattern") end) else none_json() end
+    end
+  end
+  def plain_fetch(c: Ctx, e: AlchemJson.J): boolean do
+    if tx(e, "Kind") == "call" and fetch?(tx(e, "Name")) do
+      line = num(e, "Line")
+      column = num(e, "Column")
+      Agent.update(c.notes, fn held -> Enum.filter(held, fn n -> not fetch_note?(n, line, column) end) end)
+      true
+    else present(c, e, "Kernel._unfetched") end
+  end
+  def fetch_note?(n: Note, line: integer, column: integer): boolean do
+    case n do
+      Note.tagged(_, l, k, made, fields) -> if fields == -59 and made == "_fetched" do l == line and k == column else false end
+      _ -> false
+    end
+  end
+  def fetch_given(c: Ctx, e: AlchemJson.J, t: string, want: string): string do
+    {found, parts} = split(t)
+    {wanted, held} = split(want)
+    if length(parts) != 1 or length(held) != 1 or (hd(parts) != hd(held) and hd(held) != "?") do "" else
+      if found == "option" and wanted == "Binary.fetched" and present(c, e, "Kernel._fetched") do "Binary.fetched[" <> hd(parts) <> "]" else
+        if found == "Binary.fetched" and wanted == "option" and plain_fetch(c, e) do "option[" <> hd(parts) <> "]" else "" end
+      end
+    end
+  end
+  def option_spelled(e: AlchemJson.J, want: string): string do
+    {head, parts} = split(want)
+    if head == "Binary.fetched" and option_pattern?(AlchemJson.put(e, "Kind", AlchemJson.str(if tx(e, "Kind") == "call" do "variant" else tx(e, "Kind") end))) do "option[" <> hd(parts) <> "]" else want end
+  end
+  # Elixir's functions that give {:ok, value} or :error, where the
+  # library's give an option: their result is that union, the compiler
+  # given Kernel._fetched of the call (-59).
+  def fetch?(name: string): boolean do
+    name in ["Map.fetch", "Keyword.fetch", "Enum.fetch", "Base.decode16", "Base.decode32", "Base.decode64", "Base.hex_decode32", "Base.url_decode64", "Path.safe_relative", "System.fetch_env"]
   end
   # Elixir's Registry.start_link(..., listeners: [names]): its listeners
   # are sent {:register, name, key, pid, value} and {:unregister, name, key,
@@ -6469,7 +6600,8 @@ defmodule AlchemTyping do
           # Only the expression a branch ends with adds to the hint.
           case ex(c, e, scope, wanted, kind == "call", %Flow{f | hint_for: if kind == "yield" do spot(e) <> ":" <> tx(e, "Name") else "" end}) do
             error(stop) -> error(stop)
-            ok({typ, entered}) ->
+            ok({typ0, entered}) ->
+              typ = unfetched(c, e, typ0, statement_patterns(s, kind))
               next = %Flow{entered | hint_for: f.hint_for}
               case kind do
                 "bind" ->
