@@ -451,7 +451,7 @@ defmodule AlchemTagged do
      %Declared{module: "DynamicSupervisor", tagged: ["init_result"], aliases: []},
      %Declared{module: "Task", tagged: ["yield_result"], aliases: []},
      %Declared{module: "Registry", tagged: ["registered", "taken", "updated", "found"], aliases: []},
-     %Declared{module: "Binary", tagged: ["integer_parsed", "float_parsed", "file_done"], aliases: []}]
+     %Declared{module: "Binary", tagged: ["integer_parsed", "float_parsed", "file_done", "fetched"], aliases: []}]
   end
 
   # Whether a text may use GenServer, mark a callback with @impl or end a
@@ -1060,14 +1060,22 @@ defmodule AlchemTagged do
   def posix_edits(text: string, starts: map[integer, integer], noted: list[tuple[string, integer, integer, string, integer]]): list[Edit] do
     Enum.flat_map(Enum.uniq(noted), fn {_, line, column, kind, _} ->
       at = offset(text, starts, line, column)
-      open = if at < 0 or not AlchemLexer.starts?(text, at, "File.") do -1 else byte_from(text, at, 40) end
+      open = if at < 0 or not posix_start?(text, at) do -1 else byte_from(text, at, 40) end
       close = if open < 0 do -1 else closing(text, open + 1, 1) end
       if close < 0 do [] else
-        if String.ends_with?(String.trim_trailing(AlchemLexer.part(text, max(at - 80, 0), at)), "|>") do [%Edit{start: close, stop: close, text: " |> Kernel._posix" <> kind <> "()"}] else
-          [%Edit{start: at, stop: at, text: "Kernel._posix" <> kind <> "("}, %Edit{start: close, stop: close, text: ")"}]
+        if String.ends_with?(String.trim_trailing(AlchemLexer.part(text, max(at - 80, 0), at)), "|>") do [%Edit{start: close, stop: close, text: " |> " <> posix_made(kind) <> "()"}] else
+          [%Edit{start: at, stop: at, text: posix_made(kind) <> "("}, %Edit{start: close, stop: close, text: ")"}]
         end
       end
     end)
+  end
+  def posix_start?(text: string, at: integer): boolean do
+    Enum.any?(["File.", "Map.", "Keyword.", "Enum.", "Base.", "Path.", "System."], fn m -> AlchemLexer.starts?(text, at, m) end)
+  end
+  # What the result is given to: Kernel._posix or Kernel._posix_done for
+  # File's, Kernel._fetched for a fetch's {:ok, value} or :error.
+  def posix_made(kind: string): string do
+    if kind == "_fetched" do "Kernel._fetched" else "Kernel._posix" <> kind end
   end
   # A match pattern Registry.match, count_match or unregister_match is
   # given (-58, AlchemTyping.pattern_matched): the compiler is given the

@@ -1009,10 +1009,10 @@ true
 ### Enum.fetch
 
 ```
-Enum.fetch(enum[a], integer) -> option[a]
+Enum.fetch(enum[a], integer) -> {:ok, a} | :error
 ```
 
-Returns the element at an index as an option.
+The element at an index, {:ok, element}, or :error when there is none, as Elixir's.
 
 ```elixir
 alx> Enum.fetch([10, 20], 1)
@@ -2990,10 +2990,10 @@ true
 ### Map.fetch
 
 ```
-Map.fetch(map[k,v], k) -> option[v]
+Map.fetch(map[k,v], k) -> {:ok, v} | :error
 ```
 
-The value for a key as an option.
+The value for a key, {:ok, value}, or :error when the map has none, as Elixir's.
 
 ```elixir
 alx> Map.fetch(%{"a" => 1}, "a")
@@ -3462,10 +3462,10 @@ false
 ### Keyword.fetch
 
 ```
-Keyword.fetch(list[tuple[atom,v]], atom) -> option[v]
+Keyword.fetch(list[tuple[atom,v]], atom) -> {:ok, v} | :error
 ```
 
-The value of the first pair with the key, as an option.
+The value of the first pair with the key, {:ok, value}, or :error, as Elixir's.
 
 ```elixir
 alx> Keyword.fetch([a: 1], :a)
@@ -5186,11 +5186,11 @@ alx> Integer.mod(-7, 3)
 ### Integer.parse
 
 ```
-Integer.parse(string) -> result[integer,string]
-Integer.parse(string, integer) -> result[integer,string]
+Integer.parse(string) -> {integer, string} | :error
+Integer.parse(string, integer) -> {integer, string} | :error
 ```
 
-Parses an integer, optionally in a base, returning ok(value) or error(reason).
+Parses the integer a text starts with, optionally in a base, as Elixir's: {value, rest}, or :error. Matched as ok(value) or error(reason), in a function that writes those, it is the whole text or a reason.
 
 ```elixir
 alx> Integer.parse("42")
@@ -5331,10 +5331,10 @@ true
 ### Float.parse
 
 ```
-Float.parse(string) -> result[float,string]
+Float.parse(string) -> {float, string} | :error
 ```
 
-Parses a float, returning ok(value) or error(reason).
+Parses the float a text starts with, as Elixir's: {value, rest}, or :error. Matched as ok(value) or error(reason), in a function that writes those, it is the whole text or a reason.
 
 ```elixir
 alx> Float.parse("2.5")
@@ -5411,11 +5411,11 @@ Base 16, 32 and 64 encoding.
 ### Base.decode16
 
 ```
-Base.decode16(string) -> option[string]
-Base.decode16(string, list[tuple[atom,atom]]) -> option[string]
+Base.decode16(string) -> {:ok, string} | :error
+Base.decode16(string, list[tuple[atom,atom]]) -> {:ok, string} | :error
 ```
 
-Decodes hexadecimal text, or none when it is invalid: upper-case letters unless case: :lower or :mixed is given, as Elixir's.
+Decodes hexadecimal text, {:ok, text} or :error when it is invalid, as Elixir's: upper-case letters unless case: :lower or :mixed is given, as Elixir's.
 
 ```elixir
 alx> Base.decode16("6869")
@@ -5442,12 +5442,12 @@ alx> Base.decode16!("6869")
 ### Base.decode32
 
 ```
-Base.decode32(string) -> option[string]
-Base.decode32(string, list[tuple[atom,atom]]) -> option[string]
-Base.decode32(string, list[tuple[atom,boolean]]) -> option[string]
+Base.decode32(string) -> {:ok, string} | :error
+Base.decode32(string, list[tuple[atom,atom]]) -> {:ok, string} | :error
+Base.decode32(string, list[tuple[atom,boolean]]) -> {:ok, string} | :error
 ```
 
-Decodes base 32 text, or none when it is invalid.
+Decodes base 32 text: {:ok, text}, or :error when it is invalid, as Elixir's.
 
 ```elixir
 alx> Base.decode32(Base.encode32("hi"))
@@ -5470,12 +5470,12 @@ alx> Base.decode32!(Base.encode32("hi"))
 ### Base.decode64
 
 ```
-Base.decode64(string) -> option[string]
-Base.decode64(string, list[tuple[atom,atom]]) -> option[string]
-Base.decode64(string, list[tuple[atom,boolean]]) -> option[string]
+Base.decode64(string) -> {:ok, string} | :error
+Base.decode64(string, list[tuple[atom,atom]]) -> {:ok, string} | :error
+Base.decode64(string, list[tuple[atom,boolean]]) -> {:ok, string} | :error
 ```
 
-Decodes base 64 text, or none when it is invalid.
+Decodes base 64 text: {:ok, text}, or :error when it is invalid, as Elixir's.
 
 ```elixir
 alx> Base.decode64("aGk=")
@@ -5544,12 +5544,12 @@ alx> Base.encode64("hi")
 ### Base.hex_decode32
 
 ```
-Base.hex_decode32(string) -> option[string]
-Base.hex_decode32(string, list[tuple[atom,atom]]) -> option[string]
-Base.hex_decode32(string, list[tuple[atom,boolean]]) -> option[string]
+Base.hex_decode32(string) -> {:ok, string} | :error
+Base.hex_decode32(string, list[tuple[atom,atom]]) -> {:ok, string} | :error
+Base.hex_decode32(string, list[tuple[atom,boolean]]) -> {:ok, string} | :error
 ```
 
-Decodes base 32 with the extended hexadecimal alphabet; none when the text is not valid.
+Decodes base 32 with the extended hexadecimal alphabet: {:ok, text}, or :error when the text is not valid.
 
 ```elixir
 alx> Base.hex_decode32("CO======")
@@ -5604,12 +5604,12 @@ true
 ### Base.url_decode64
 
 ```
-Base.url_decode64(string) -> option[string]
-Base.url_decode64(string, list[tuple[atom,atom]]) -> option[string]
-Base.url_decode64(string, list[tuple[atom,boolean]]) -> option[string]
+Base.url_decode64(string) -> {:ok, string} | :error
+Base.url_decode64(string, list[tuple[atom,atom]]) -> {:ok, string} | :error
+Base.url_decode64(string, list[tuple[atom,boolean]]) -> {:ok, string} | :error
 ```
 
-Decodes URL-safe base 64 text, or none when it is invalid.
+Decodes URL-safe base 64 text: {:ok, text}, or :error when it is invalid.
 
 ```elixir
 alx> Base.url_decode64(Base.url_encode64("hi?"))
@@ -8658,11 +8658,11 @@ alx> Path.rootname("main.alc", ".go")
 ### Path.safe_relative
 
 ```
-Path.safe_relative(string) -> option[string]
-Path.safe_relative(string, string) -> option[string]
+Path.safe_relative(string) -> {:ok, string} | :error
+Path.safe_relative(string, string) -> {:ok, string} | :error
 ```
 
-A relative path cleaned of . and .., when it stays inside the directory it is relative to; none when it would leave it or is absolute. Given a directory, an absolute path inside it is made relative to it first.
+A relative path cleaned of . and .., when it stays inside the directory it is relative to, {:ok, path}; :error when it would leave it or is absolute. Given a directory, an absolute path inside it is made relative to it first.
 
 ```elixir
 alx> Path.safe_relative("a/../b")
@@ -9023,10 +9023,10 @@ none
 ### System.fetch_env
 
 ```
-System.fetch_env(string) -> option[string]
+System.fetch_env(string) -> {:ok, string} | :error
 ```
 
-The value of an environment variable, or none when it is not set.
+The value of an environment variable, {:ok, value}, or :error when it is not set.
 
 ```elixir
 alx> System.put_env("DOC_FETCH_ENV", "1")
@@ -9393,10 +9393,10 @@ true
 ### URI.decode
 
 ```
-URI.decode(string) -> result[string,string]
+URI.decode(string) -> string
 ```
 
-Decodes percent-encoding, returning an error for a malformed escape.
+Decodes percent-encoding, as Elixir's: an escape that is not one stays as it is written. Matched as ok(text) or error(reason), a malformed escape is an error.
 
 ```elixir
 alx> URI.decode("a%20b")
@@ -9424,7 +9424,7 @@ alx> URI.decode_query("q=a+b&page=2")
 ### URI.decode_www_form
 
 ```
-URI.decode_www_form(string) -> result[string,string]
+URI.decode_www_form(string) -> string
 ```
 
 Decodes a form value, where + is a space.

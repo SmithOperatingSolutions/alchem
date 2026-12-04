@@ -35,9 +35,7 @@ CASES = ROOT / 'harness/elixir-cases.json.xz'
 # Why an example differs from Elixir by design: the text of
 # docs/elixir-parity.md that says so.
 REASONS = {
-    'option': '`option[T]`: `some(value)` or `none`',
     'result': '`result[T,string]`',
-    'ok option': '`{:ok, value}` / `:error` (`Map.fetch`, `Base.decode64`)',
     'rescue': '`rescue e ->` binds the message, not an exception',
     'typed': 'A function returns one type',
     'json': '`JSON.decode` gives a `JSON` value',
@@ -51,23 +49,11 @@ REASONS = {
 # Examples that differ from Elixir by design, by name, and why.
 DEPARTURES = {
     'Kernel/raise/1': 'rescue',
-    'Enum/Enum.fetch/1': 'option',
     'File/File.write_stat/1': 'stat',
-    'System/System.fetch_env/1': 'ok option',
     'URI/URI.query_decoder/1': 'a list',
-    'Map/Map.fetch/1': 'option',
-    'Keyword/Keyword.fetch/1': 'option',
-    'Float/Float.parse/1': 'result',
-    'Base/Base.decode16/1': 'ok option',
-    'Base/Base.decode32/1': 'ok option',
-    'Base/Base.decode64/1': 'ok option',
-    'Base/Base.hex_decode32/1': 'ok option',
-    'Base/Base.url_decode64/1': 'ok option',
     'JSON/JSON.decode!/1': 'json',
     'DateTime/DateTime.from_iso8601/1': 'result',
-    'Path/Path.safe_relative/1': 'ok option',
     'System/System.monotonic_time/1': 'clock',
-    'URI/URI.decode_www_form/1': 'result',
     'OptionParser/OptionParser.parse_head/1': 'options as text',
     'OptionParser/OptionParser.to_argv/1': 'options as text',
     'Process/Process.sleep/1': 'typed',
