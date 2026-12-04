@@ -19,7 +19,7 @@ from elixir_forms import optioned
 
 ROOT = Path(__file__).resolve().parents[1]
 CASES = ROOT / 'harness/binary-cases.json'
-FIXTURE = ROOT.parent / 'tests/fixtures/binary_test.alc'
+FIXTURE = ROOT / 'tests/fixtures/binary_test.alc'
 
 
 # File's results are Elixir's, :ok or {:error, reason} with the POSIX error
