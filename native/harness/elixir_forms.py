@@ -207,6 +207,85 @@ def quoted_closing(text, start):
     return -1
 
 
+def _closing(text, i, slashes):
+    """Where the bracket opened at i closes, strings passed over: a quote
+    delimits one where as many backslashes stand before it as before the
+    list's own (a list within an inspected string); -1 for none."""
+    depth, quoted, k = 0, False, i
+    while k < len(text):
+        c = text[k]
+        if c == '"':
+            n = 0
+            while k - n - 1 >= 0 and text[k - n - 1] == '\\':
+                n += 1
+            if n == slashes:
+                quoted = not quoted
+        elif not quoted:
+            if c in '([{':
+                depth += 1
+            elif c in ')]}':
+                depth -= 1
+                if depth == 0:
+                    return k
+        k += 1
+    return -1
+
+
+def _parts(text, slashes):
+    """text apart at its commas outside brackets and strings."""
+    parts, depth, quoted, start = [], 0, False, 0
+    for k, c in enumerate(text):
+        if c == '"':
+            n = 0
+            while k - n - 1 >= 0 and text[k - n - 1] == '\\':
+                n += 1
+            if n == slashes:
+                quoted = not quoted
+        elif not quoted:
+            if c in '([{':
+                depth += 1
+            elif c in ')]}':
+                depth -= 1
+            elif c == ',' and depth == 0:
+                parts.append(text[start:k]); start = k + 1
+    parts.append(text[start:])
+    return [part.strip() for part in parts]
+
+
+def keyworded(text):
+    """A list of {:ok, x} and {:error, e} alone as Elixir writes it, a
+    keyword list: [ok: 1, error: "bad"]. Lists within it first."""
+    out, i = [], 0
+    while i < len(text):
+        if text[i] == '[':
+            slashes = 0
+            while i - slashes - 1 >= 0 and text[i - slashes - 1] == '\\':
+                slashes += 1
+            # The quotes within are escaped as those around the list are.
+            before = text.rfind('"', 0, i)
+            level = 0
+            while before - level - 1 >= 0 and text[before - level - 1] == '\\':
+                level += 1
+            inside = before >= 0 and text.count('"', 0, i) % 2 == 1
+            marks = 2 * level + 1 if inside else 0
+            close = _closing(text, i, marks)
+            if close > i:
+                inner = keyworded(text[i + 1:close])
+                items = _parts(inner, marks) if inner.strip() else []
+                keys = []
+                for item in items:
+                    m = re.match(r'\{:(ok|error), (.*)\}$', item, re.S)
+                    if not m or _closing(item, 0, marks) != len(item) - 1:
+                        keys = None
+                        break
+                    keys.append(m.group(1) + ': ' + m.group(2))
+                out.append('[' + (', '.join(keys) if keys else inner) + ']')
+                i = close + 1
+                continue
+        out.append(text[i]); i += 1
+    return ''.join(out)
+
+
 def options(text):
     """The reference's options and results as Elixir writes them: some(x) is
     x and none nil, ok(x) is {:ok, x} and error(e) {:error, e}, wherever
@@ -238,7 +317,7 @@ def options(text):
                 i, after = i + 4, True
                 continue
         out.append(text[i]); i += 1; after = False
-    return ''.join(out)
+    return keyworded(''.join(out))
 
 
 def tested(text):
