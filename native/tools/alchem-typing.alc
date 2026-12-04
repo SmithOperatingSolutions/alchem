@@ -6980,6 +6980,46 @@ defmodule AlchemTyping do
     # (One no call types is not called itself: what it names does not count.)
     Enum.any?(Map.values(c.functions), fn other -> typed_params?(other) and names_in?(g(other, "Body"), names) end)
   end
+  # What Elixir refuses even in a function nothing calls: a call of a
+  # function that is not defined, or with a number of arguments none of
+  # its clauses takes. Each call of the body is typed alone, every name of
+  # the body bound, and only that failure is kept.
+  def uncalled_problem(c: Ctx, fun: AlchemJson.J): option[tuple[string, string]] do
+    body = g(fun, "Body")
+    scope = Map.new(Enum.map(names_bound(body), fn n -> {n, "?"} end))
+    within = %Ctx{c | current: tx(fun, "Name")}
+    own = Enum.filter(calls_within(body), fn call -> not String.contains?(tx(call, "Name"), ".") or Map.has_key?(c.functions, tx(call, "Name")) end)
+    Enum.find_value(own, fn call -> undefined_call(within, call, scope) end)
+  end
+  def undefined_call(c: Ctx, call: AlchemJson.J, scope: map[string, string]): option[tuple[string, string]] do
+    nothing: list[Note] = []
+    scratch = held(Agent.start(fn -> nothing end))
+    typed = one(%Ctx{c | notes: scratch}, call, scope, "", clause_flow())
+    Agent.stop(scratch)
+    case typed do
+      ok(_) -> none
+      error({kind, message}) -> if String.contains?(message, "undefined function " <> tx(call, "Name")) or String.contains?(message, "wrong argument count for " <> tx(call, "Name")) or String.contains?(message, tx(call, "Name") <> "/" <> Integer.to_string(length(its(call, "Args"))) <> " is undefined") do some({kind, message}) else none end
+    end
+  end
+  # The calls in a body, and every name it uses.
+  def calls_within(j: AlchemJson.J): list[AlchemJson.J] do
+    case j do
+      AlchemJson.J.list(items) -> Enum.flat_map(items, fn i -> calls_within(i) end)
+      AlchemJson.J.object(fields) ->
+        inner = Enum.flat_map(fields, fn {_, v} -> calls_within(v) end)
+        if tx(j, "Kind") == "call" and tx(j, "Name") != "" and not String.starts_with?(tx(j, "Name"), "__") do [j | inner] else inner end
+      _ -> []
+    end
+  end
+  def names_bound(j: AlchemJson.J): list[string] do
+    case j do
+      AlchemJson.J.list(items) -> Enum.flat_map(items, fn i -> names_bound(i) end)
+      AlchemJson.J.object(fields) ->
+        inner = Enum.flat_map(fields, fn {_, v} -> names_bound(v) end)
+        if tx(j, "Kind") == "name" and tx(j, "Name") != "" do [tx(j, "Name") | inner] else inner end
+      _ -> []
+    end
+  end
   def typed_params?(fun: AlchemJson.J): boolean do Enum.all?(its(fun, "Params"), fn p -> tx(p, "Type") != "" end) end
   def names_in?(j: AlchemJson.J, names: list[string]): boolean do
     case j do
@@ -7009,8 +7049,12 @@ defmodule AlchemTyping do
       if c.gathering or local_name(fun) == "main" or tx(fun, "Test") != "" or named_somewhere?(c, fun) do
         error(located(path, at(p, "cannot infer the type of parameter " <> Integer.to_string(index) <> " of " <> local_name(fun) <> ": no call gives it one; write it, name: type")))
       else
-        note(c, Note.tagged(path, num(fun, "Line"), num(fun, "Column"), local_name(fun) <> "/" <> Integer.to_string(length(its(fun, "Params"))), -57))
-        ok(0)
+        case uncalled_problem(c, fun) do
+          some(stop) -> error(located(path, stop))
+          none ->
+            note(c, Note.tagged(path, num(fun, "Line"), num(fun, "Column"), local_name(fun) <> "/" <> Integer.to_string(length(its(fun, "Params"))), -57))
+            ok(0)
+        end
       end
     else
     if rtype == "void" and inferable?(fun) and not truth(fun, "Settled") do result_inferred(c, fun) else
