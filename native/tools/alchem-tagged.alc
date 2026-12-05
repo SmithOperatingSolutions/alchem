@@ -836,6 +836,7 @@ defmodule AlchemTagged do
       some(t) ->
         calls = Enum.flat_map(noted, fn {_, line, column, how, _} ->
           if how == "options" do optioned_edits(text, starts, t, line, column) else
+          if how == "version" do versioned_edits(text, starts, line, column) else
           case found_named(t, line, column, "IO.inspect") do
             some(call) ->
               at = offset(text, starts, line, column)
@@ -851,9 +852,10 @@ defmodule AlchemTagged do
             none -> []
           end
           end
+          end
         end)
         forms = Enum.uniq(Enum.map(calls, fn {form, _} -> form end))
-        helpers = Enum.join(Enum.map(forms, fn form -> if form == "" or form == "inspect__o" or form == "inspect__w" do optioned_helper(form) else if form == "inspect___" do
+        helpers = Enum.join(Enum.map(forms, fn form -> if form == "" or form == "inspect__o" or form == "inspect__w" or form == "inspect__v" do optioned_helper(form) else if form == "inspect___" do
           "\n  def inspect___(x: a): a do\n    IO.puts(IO.laid_out(inspect(x)))\n    x\n  end\n"
         else
         if form == "inspect__a" do
@@ -945,11 +947,17 @@ defmodule AlchemTagged do
       end
     end
   end
+  def versioned_edits(text: string, starts: map[integer, integer], line: integer, column: integer): list[tuple[string, Edit]] do
+    at = offset(text, starts, line, column)
+    if at < 0 or not AlchemLexer.starts?(text, at, "IO.inspect") do [] else [{"inspect__v", %Edit{start: at, stop: at + 10, text: "inspect__v"}}] end
+  end
   def optioned_helper(form: string): string do
+    if form == "inspect__v" do "\n  def inspect__v(x: a): a do\n    IO.puts(IO.laid_out(Kernel._version_text(inspect(x))))\n    x\n  end\n" else
     if form == "" do "" else
       limited = form == "inspect__o"
       shown = "label <> IO.laid_out(Kernel._inspect_as(inspect(x" <> (if limited do ", o" else "" end) <> "), base, lists, bins), w)"
       "\n  def " <> form <> "(x: a, " <> (if limited do "o: list[tuple[atom, integer]], " else "" end) <> "label: string, w: integer, err: boolean, base: integer, lists: boolean, bins: boolean): a do\n    if err do IO.puts(:stderr, " <> shown <> ") else IO.puts(" <> shown <> ") end\n    x\n  end\n"
+    end
     end
   end
   # The [] written after a value, with its comma, as spaces: from the last

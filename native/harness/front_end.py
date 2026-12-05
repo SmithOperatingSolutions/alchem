@@ -147,7 +147,9 @@ EXPLAINED = 1993
 # RuntimeError now, and are refused for that where it is used as text. Two
 # write a value as a statement, which Elixir takes, and are refused for
 # what follows it.
-PROBED = 407
+# Four name a version's pre-release, which holds a number as an integer, as
+# Elixir's: check says the type it has now.
+PROBED = 403
 
 
 def verify(compiler):
