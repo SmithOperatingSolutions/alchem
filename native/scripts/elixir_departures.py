@@ -34,6 +34,8 @@ GO = {'a': 7, 'b': 8, 'f': 12, 'n': 10, 'r': 13, 't': 9, 'v': 11, '\\': 92, '"':
 # Examples whose answer is Elixir's and not the pinned compiler's, by name.
 ELIXIR = {
     'lib/Enum/Enum.chunk_every/1': b'[[10, 20], [30, 40], ~c"2"]\n[[5, 6, 7], [6, 7, 8], ~c"\\a\\b"]\n',
+    # (to_argv writes a string after its switch whatever it says.)
+    'lib/OptionParser/OptionParser.to_argv/1': b'["--name", "ada", "--debug", "true", "--color", "false"]\n',
 }
 
 

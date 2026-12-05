@@ -368,9 +368,29 @@
 # A switch's value where a value of one type is used: that value, and a
 # failure where the switch holds another; as a string, its text whatever
 # it holds, which is how the library's own parse gives every value.
-#: _switch_string/1 needs _switch_shown/1
+#: _switch_string/1
   def _switch_string(v: Binary.Switch__tagged): string do
-    Kernel._switch_shown(v)
+    held = case v do
+      Binary.Switch__tagged.__string__1(_) -> true
+      _ -> false
+    end
+    if not held do raise("no function clause matching in a function of a string, given a value that is not one") end
+    case v do
+      Binary.Switch__tagged.__string__1(x) -> x
+      _ -> ""
+    end
+  end
+#: _switch_atom/1
+  def _switch_atom(v: Binary.Switch__tagged): atom do
+    held = case v do
+      Binary.Switch__tagged.__atom__1(_) -> true
+      _ -> false
+    end
+    if not held do raise("a switch's value is used as an atom and is not one") end
+    case v do
+      Binary.Switch__tagged.__atom__1(x) -> x
+      _ -> :nil
+    end
   end
 #: _switch_integer/1
   def _switch_integer(v: Binary.Switch__tagged): integer do
@@ -431,6 +451,7 @@
       Binary.Switch__tagged.__integer__1(x) -> "#{x}"
       Binary.Switch__tagged.__float__1(x) -> "#{x}"
       Binary.Switch__tagged.__boolean__1(x) -> "#{x}"
+      Binary.Switch__tagged.__atom__1(x) -> "#{x}"
     end
   end
 # The same of a switch that may not be there (opts[:name]): nothing for nil.
@@ -490,6 +511,7 @@
       Binary.Switch__tagged.__integer__1(x) -> if counted do List.duplicate("--" <> name, x) else ["--" <> name, "#{x}"] end
       Binary.Switch__tagged.__string__1(x) -> ["--" <> name, x]
       Binary.Switch__tagged.__float__1(x) -> ["--" <> name, "#{x}"]
+      Binary.Switch__tagged.__atom__1(x) -> if x == :nil do Enum.take([name], 0) else ["--" <> name, "#{x}"] end
     end
   end
 #: _argv_counted/1 needs _argv_counted/1
@@ -709,6 +731,197 @@
     case x do
       some(v) -> v
       none -> raise("expected a value, got: nil")
+    end
+  end
+# Elixir's tests of a value that may be nil (AlchemTyping.maybe_tested):
+# whether it is nil, whether it is there, and one that holds either way.
+#: _absent/1
+  def _absent(x: option[a]): boolean do
+    case x do
+      some(_) -> false
+      none -> true
+    end
+  end
+#: _given/1
+  def _given(x: option[a]): boolean do
+    case x do
+      some(_) -> true
+      none -> false
+    end
+  end
+#: _always/1
+  def _always(x: option[a]): boolean do
+    true
+  end
+# inspect's text as inspect(value, base: b, charlists: :as_lists,
+# binaries: :as_binaries) gives it (AlchemTagged.optioned_edits): each
+# integer in the base, a charlist as the list of its numbers, a string as
+# its bytes (a base other than ten shows both so, as Elixir's does). The
+# text is gone through once: strings, charlists, numbers, names and what
+# stands in #Name<...> or a sigil are told apart, the rest kept.
+#: _inspect_as/4 needs _as_scan/6 Enum.reverse/1 Enum.join/2
+  def _inspect_as(s: string, base: integer, lists: boolean, bins: boolean): string do
+    if base == 10 and not lists and not bins do s else Enum.join(Enum.reverse(Kernel._as_scan(s, 0, base, lists, bins, Enum.take([s], 0))), "") end
+  end
+#: _as_byte/2
+  def _as_byte(s: string, i: integer): integer do
+    if i < 0 or i >= byte_size(s) do 0 else Sys.byte(Sys.addr(s) + i) end
+  end
+#: _as_word/1
+  def _as_word(b: integer): boolean do
+    (b >= 97 and b <= 122) or (b >= 65 and b <= 90) or (b >= 48 and b <= 57) or b == 95
+  end
+# Past the run of bytes of a kind from i: 0 digits, 1 those of a name, 2
+# to the byte after the one that closes (given as the kind, above 2).
+#: _as_run/3 needs _as_run/3 _as_byte/2 _as_word/1
+  def _as_run(s: string, i: integer, kind: integer): integer do
+    b = Kernel._as_byte(s, i)
+    if i >= byte_size(s) do i else
+      if kind == 0 do (if b >= 48 and b <= 57 do Kernel._as_run(s, i + 1, kind) else i end) else
+        if kind == 1 do (if Kernel._as_word(b) or b == 63 or b == 33 or b == 64 do Kernel._as_run(s, i + 1, kind) else i end) else
+          if b == kind do i + 1 else Kernel._as_run(s, i + 1, kind) end
+        end
+      end
+    end
+  end
+#: _as_scan/6 needs _as_scan/6 _as_byte/2 _as_word/1 _as_run/3 _as_bytes/3 _as_based/2 IO._string_end/2 Kernel.binary_part/3
+  def _as_scan(s: string, i: integer, base: integer, lists: boolean, bins: boolean, acc: list[string]): list[string] do
+    n = byte_size(s)
+    b = Kernel._as_byte(s, i)
+    prev = Kernel._as_byte(s, i - 1)
+    if i >= n do acc else
+      if b == 34 do
+        e = IO._string_end(s, i + 1)
+        named = prev == 58 or (Kernel._as_byte(s, e) == 58 and Kernel._as_byte(s, e + 1) == 32)
+        if named or (not bins and base == 10) or e - i <= 2 do Kernel._as_scan(s, e, base, lists, bins, [binary_part(s, i, e - i) | acc]) else
+          Kernel._as_scan(s, e, base, lists, bins, ["<<" <> Kernel._as_bytes(binary_part(s, i + 1, e - i - 2), false, base) <> ">>" | acc])
+        end
+      else
+        if b == 126 and Kernel._as_byte(s, i + 1) == 99 and Kernel._as_byte(s, i + 2) == 34 do
+          e = IO._string_end(s, i + 3)
+          if not lists and base == 10 do Kernel._as_scan(s, e, base, lists, bins, [binary_part(s, i, e - i) | acc]) else
+            Kernel._as_scan(s, e, base, lists, bins, ["[" <> Kernel._as_bytes(binary_part(s, i + 3, e - i - 4), true, base) <> "]" | acc])
+          end
+        else
+          if b == 126 or b == 35 do
+            word = Kernel._as_run(s, i + 1, 1)
+            opened = Kernel._as_byte(s, word)
+            e = if opened == 91 do Kernel._as_run(s, word, 93) else if opened == 60 and b == 35 do Kernel._as_run(s, word, 62) else i + 1 end end
+            Kernel._as_scan(s, e, base, lists, bins, [binary_part(s, i, e - i) | acc])
+          else
+            if b >= 48 and b <= 57 do
+              e = Kernel._as_run(s, i, 0)
+              next = Kernel._as_byte(s, e + 1)
+              float = Kernel._as_byte(s, e) == 46 and next >= 48 and next <= 57
+              if float do
+                f = Kernel._as_run(s, e + 1, 0)
+                signed = if Kernel._as_byte(s, f + 1) == 45 or Kernel._as_byte(s, f + 1) == 43 do f + 2 else f + 1 end
+                g = if Kernel._as_byte(s, f) == 101 do Kernel._as_run(s, signed, 0) else f end
+                Kernel._as_scan(s, g, base, lists, bins, [binary_part(s, i, g - i) | acc])
+              else
+                Kernel._as_scan(s, e, base, lists, bins, [Kernel._as_based(String.to_integer(binary_part(s, i, e - i)), base) | acc])
+              end
+            else
+              if Kernel._as_word(b) or b == 58 do
+                e = Kernel._as_run(s, i + 1, 1)
+                Kernel._as_scan(s, e, base, lists, bins, [binary_part(s, i, e - i) | acc])
+              else
+                Kernel._as_scan(s, i + 1, base, lists, bins, [binary_part(s, i, 1) | acc])
+              end
+            end
+          end
+        end
+      end
+    end
+  end
+# A number in the base, as Elixir writes it: 0xFF, 0b101, 0o100.
+#: _as_based/2
+  def _as_based(n: integer, base: integer): string do
+    if base == 16 do "0x" <> Integer.to_string(n, 16) else
+      if base == 2 do "0b" <> Integer.to_string(n, 2) else
+        if base == 8 do "0o" <> Integer.to_string(n, 8) else Integer.to_string(n) end
+      end
+    end
+  end
+# The numbers of what stands between a string's quotes, its escapes
+# read: its characters for a charlist, its bytes for a string.
+#: _as_bytes/3 needs _as_plain/3 _as_listed/3 Binary.to_list/1 String.to_charlist/1 Enum.join/2 Enum.reverse/1
+  def _as_bytes(inner: string, characters: boolean, base: integer): string do
+    whole = Enum.join(Enum.reverse(Kernel._as_plain(inner, 0, Enum.take([inner], 0))), "")
+    if characters do Kernel._as_listed(String.to_charlist(whole), base, "") else Kernel._as_listed(Binary.to_list(whole), base, "") end
+  end
+#: _as_listed/3 needs _as_listed/3 _as_based/2
+  def _as_listed(numbers: list[integer], base: integer, done: string): string do
+    case numbers do
+      [] -> done
+      [x | rest] ->
+        next = if done == "" do Kernel._as_based(x, base) else done <> ", " <> Kernel._as_based(x, base) end
+        Kernel._as_listed(rest, base, next)
+    end
+  end
+# The number the hexadecimal digits from i to e write.
+#: _as_hex/4 needs _as_hex/4 _as_byte/2
+  def _as_hex(s: string, i: integer, e: integer, n: integer): integer do
+    b = Kernel._as_byte(s, i)
+    d = if b >= 97 do b - 87 else if b >= 65 do b - 55 else b - 48 end end
+    if i >= e do n else Kernel._as_hex(s, i + 1, e, n * 16 + d) end
+  end
+# A string's text without its escapes: \n, \", \xHH, \x{H...} and the rest.
+#: _as_plain/3 needs _as_plain/3 _as_byte/2 _as_run/3 _as_hex/4 List.to_string/1 Kernel.binary_part/3
+  def _as_plain(s: string, i: integer, acc: list[string]): list[string] do
+    b = Kernel._as_byte(s, i)
+    c = Kernel._as_byte(s, i + 1)
+    if i >= byte_size(s) do acc else
+      if b != 92 do Kernel._as_plain(s, i + 1, [binary_part(s, i, 1) | acc]) else
+        if c == 120 and Kernel._as_byte(s, i + 2) == 123 do
+          e = Kernel._as_run(s, i + 3, 125)
+          Kernel._as_plain(s, e, [List.to_string([Kernel._as_hex(s, i + 3, e - 1, 0)]) | acc])
+        else
+          if c == 120 do Kernel._as_plain(s, i + 4, [List.to_string([Kernel._as_hex(s, i + 2, i + 4, 0)]) | acc]) else
+            code = if c == 110 do 10 else if c == 116 do 9 else if c == 114 do 13 else if c == 101 do 27 else if c == 97 do 7 else if c == 98 do 8 else if c == 100 do 127 else if c == 102 do 12 else if c == 118 do 11 else if c == 48 do 0 else if c == 115 do 32 else c end end end end end end end end end end end
+            Kernel._as_plain(s, i + 2, [List.to_string([code]) | acc])
+          end
+        end
+      end
+    end
+  end
+# The texts of values that may be nil, nothing for nil (Enum.join of them).
+#: _shown_all_string/1 needs _text/1 Enum.map/2
+  def _shown_all_string(l: list[option[string]]): list[string] do
+    Enum.map(l, fn x -> Kernel._text(x) end)
+  end
+#: _shown_all_integer/1 needs _integer_shown/1 Enum.map/2
+  def _shown_all_integer(l: list[option[integer]]): list[string] do
+    Enum.map(l, fn x -> Kernel._integer_shown(x) end)
+  end
+#: _shown_all_float/1 needs _float_shown/1 Enum.map/2
+  def _shown_all_float(l: list[option[float]]): list[string] do
+    Enum.map(l, fn x -> Kernel._float_shown(x) end)
+  end
+#: _shown_all_atom/1 needs _atom_shown/1 Enum.map/2
+  def _shown_all_atom(l: list[option[atom]]): list[string] do
+    Enum.map(l, fn x -> Kernel._atom_shown(x) end)
+  end
+#: _shown_all_boolean/1 needs _boolean_shown/1 Enum.map/2
+  def _shown_all_boolean(l: list[option[boolean]]): list[string] do
+    Enum.map(l, fn x -> Kernel._boolean_shown(x) end)
+  end
+# What a function that ends in IO.puts gives, read: Elixir's :ok.
+#: _ok/1
+  def _ok(done: tuple[]): atom do
+    :ok
+  end
+# record[:name] of a name the record does not have: nil.
+#: _nothing/0
+  def _nothing(): option[atom] do
+    none
+  end
+# value[key] of a map that may be nil: the value, nil for no key or no map.
+#: _maybe_get/2
+  def _maybe_get(m: option[map[k, v]], key: k): option[v] do
+    case m do
+      some(held) -> Map.get(held, key)
+      none -> none
     end
   end
 # x || default: the value, else the default.

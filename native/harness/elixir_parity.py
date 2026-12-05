@@ -37,7 +37,6 @@ CASES = ROOT / 'harness/elixir-cases.json.xz'
 REASONS = {
     'typed': 'A function returns one type',
     'json': '`JSON.decode` gives a `JSON` value',
-    'options as text': '`OptionParser.parse` returns every value as text',
     'ansi': '`IO.ANSI.format` gives a string',
     'clock': 'the BEAM\'s monotonic clock may start below zero',
     'stat': '`stat` and `write_stat` hold size, type, access, mtime and mode',
@@ -50,7 +49,6 @@ DEPARTURES = {
     'URI/URI.query_decoder/1': 'a list',
     'JSON/JSON.decode!/1': 'json',
     'System/System.monotonic_time/1': 'clock',
-    'OptionParser/OptionParser.to_argv/1': 'options as text',
     'Node/Node.disconnect/1': 'typed',
     'IO.ANSI/IO.ANSI.format/1': 'ansi',
 }

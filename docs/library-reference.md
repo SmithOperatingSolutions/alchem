@@ -9871,11 +9871,11 @@ alx> OptionParser.split("a 'b c' \"d e\"")
 OptionParser.to_argv(list[tuple[atom,string]]) -> list[string]
 ```
 
-Writes switches back as arguments: --name value, and --name or --no-name for "true" and "false".
+Writes switches back as arguments: --name value. In the native compiler, as Elixir's, true and false are written --name and --no-name, and with switches: a :count as many times.
 
 ```elixir
-alx> OptionParser.to_argv([name: "ada", debug: "true", color: "false"])
-["--name", "ada", "--debug", "--no-color"]
+alx> OptionParser.to_argv([name: "ada", jobs: "3"])
+["--name", "ada", "--jobs", "3"]
 ```
 
 ## Logger

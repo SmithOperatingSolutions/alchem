@@ -216,17 +216,6 @@ GATE_SKIPPED = {
     '89358ba4d72c650c': 'tls: connectex texts',
     'f228da4432c4b763': 'tls: connectex, File not found. texts',
     'e82096a75dc06a41': 'tls: connectex texts',
-    '6dfbf60f09b21079': "failures 2: a wildcard that does not close, which Windows' glob takes otherwise",
-    'c8a9b1a188c9459f': 'lists 7: Path.join, which resolves .. on Windows',
-    'b32d6730196da4e4': "system 64: a wildcard that does not close, malformed for Windows' glob",
-    '64a2030f008fb0a6': "system 65: a wildcard that does not close, malformed for Windows' glob",
-    '90fd94f46659736d': "system 66: a wildcard that does not close, malformed for Windows' glob",
-    'd7ba263b35264d99': "system 67: a wildcard that does not close, malformed for Windows' glob",
-    '9be79b80de78d7f8': "system 69: a wildcard that does not close, malformed for Windows' glob",
-    'c8196636e6aae9c7': "system 70: a wildcard that does not close, malformed for Windows' glob",
-    '961cb6a99a0b0ba1': "system 71: a wildcard that does not close, malformed for Windows' glob",
-    '517b2c1d6720910a': "system 72: a wildcard that does not close, malformed for Windows' glob",
-    'c9f23f8f91d42206': 'system 68: a wildcard that ends in a backslash, which parts directories on Windows',
     'e685b07ea56d3832': 'system 0: Windows\' file, path and exec texts, Unix programs and places',
     '7fff6bf2872953ce': 'system 1: Windows\' file, path and exec texts, Unix programs and places',
     'e50e781459c7b456': 'system 2: Windows\' file, path and exec texts, Unix programs and places',
@@ -249,7 +238,6 @@ GATE_SKIPPED = {
     '66074ae468056dc5': 'system 34: Windows\' file, path and exec texts, Unix programs and places',
     '8498500e6208ee9f': 'system 35: Windows\' file, path and exec texts, Unix programs and places',
     '9d1490fc421cb8e5': 'system 62: Windows\' file, path and exec texts, Unix programs and places',
-    '41a56090adb4d965': 'system 63: Windows\' file, path and exec texts, Unix programs and places',
     'ed7b66b29b636760': 'system 73: Windows\' file, path and exec texts, Unix programs and places',
     '6b50980b9deac432': 'system 74: Windows\' file, path and exec texts, Unix programs and places',
     '00ce1ee88daf4559': 'time_zones 4: Windows\' file, path and exec texts, Unix programs and places',
@@ -259,6 +247,15 @@ GATE_SKIPPED = {
 # Programs compared with the pinned compiler's on Windows alone (reference):
 # what the Windows layer and the library's view of Windows were found, by
 # reading, to do otherwise than Go there. (name, program, environment).
+# The programs of the gates that Windows prints neither as Linux does nor
+# as the pinned compiler's Windows programs do: where the library follows
+# Elixir and the pinned compiler Go, in a program that also names a place
+# Windows does not have. Each is a line of a program whose other lines are
+# checked on Linux.
+GATE_APART = {
+    '41a56090adb4d965': 'system 63: Path.wildcard is Elixir\'s, the pinned compiler\'s Go\'s; /dev/null is no file on Windows',
+}
+
 REFERENCE_PROGRAMS = [
     # A failing process's trace is written by a copy of the program into a
     # pipe the program reads once the copy has ended: one longer than the pipe.
@@ -386,6 +383,7 @@ def gate_cases():
     import importlib.util
     sys.path.insert(0, str(ROOT / 'harness'))
     alike, otherwise, bundles = [], [], 0
+    apart = set()
     for path in sorted((ROOT / 'harness').glob('*.py')):
         text = path.read_text()
         if ('\nRUNS=' not in text and '\nRUNS =' not in text) or path.stem in NOT_PROGRAMS:
@@ -397,12 +395,15 @@ def gate_cases():
             case = gate_case(path.stem, module, i, run)
             if case is None:
                 bundles += 1
+            elif hashlib.sha1(case['written'].encode()).hexdigest()[:16] in GATE_APART:
+                apart.add(hashlib.sha1(case['written'].encode()).hexdigest()[:16])
             elif hashlib.sha1(case['written'].encode()).hexdigest()[:16] in GATE_SKIPPED:
                 otherwise.append(case)
             else:
                 alike.append(case)
     named = {hashlib.sha1(c['written'].encode()).hexdigest()[:16] for c in otherwise}
     assert named == set(GATE_SKIPPED), f'programs of GATE_SKIPPED are gone: take them out: {sorted(set(GATE_SKIPPED) - named)}'
+    assert apart == set(GATE_APART), f'programs of GATE_APART are gone: take them out: {sorted(set(GATE_APART) - apart)}'
     return alike, otherwise, bundles
 
 
