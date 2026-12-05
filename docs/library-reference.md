@@ -9808,7 +9808,7 @@ OptionParser.parse(enum[string], map[string,string], map[string,string]) -> tupl
 OptionParser.parse(enum[string], list[tuple[atom,list[tuple[atom,atom]]]]) -> tuple[list[tuple[atom,string]],list[string],list[tuple[string,option[string]]]]
 ```
 
-Reads switches from command-line arguments. The second argument maps each switch to its type: boolean, string, integer, float or count; a third maps one-letter aliases to switch names. It returns the values as text by name, the arguments that are not switches, and the switches that are unknown or have a value of the wrong type. --name=value and --name value both work, --no-name sets a boolean to false, dashes in a name become underscores, and -- ends the switches.
+Reads switches from command-line arguments. The second argument maps each switch to its type: boolean, string, integer, float or count; a third maps one-letter aliases to switch names. It returns the values as text by name, the arguments that are not switches, and the switches that are unknown or have a value of the wrong type. Written as Elixir's, with strict: or switches: and aliases:, a program gets each value of the type its switch has, true or false, an integer, a float or a string, in a keyword list; such a value is the string, number or boolean it is used as, and Keyword.get with a default gives a value of the default's type. --name=value and --name value both work, --no-name sets a boolean to false, dashes in a name become underscores, and -- ends the switches.
 
 ```elixir
 alx> {options, files, invalid} = OptionParser.parse(["--verbose", "--jobs=4", "a.txt", "--dry-run", "--color", "red", "b.txt"], %{"verbose" => "boolean", "jobs" => "integer", "dry_run" => "boolean"})
@@ -9823,6 +9823,14 @@ alx> short
 %{"color" => "false", "name" => "x", "verbose" => "2"}
 ```
 
+### OptionParser.parse!
+
+```
+OptionParser.parse!(enum[string], list[tuple[atom,list[tuple[atom,atom]]]]) -> tuple[list[tuple[atom,string]],list[string]]
+```
+
+As OptionParser.parse with strict: or switches:, giving the switches and the other arguments only: a switch that is unknown or has a value of the wrong type fails with an OptionParser.ParseError whose message lists what was wrong and the switches strict: allows, as Elixir's does.
+
 ### OptionParser.parse_head
 
 ```
@@ -9835,6 +9843,14 @@ Like OptionParser.parse with options, stopping at the first argument that is not
 alx> OptionParser.parse_head(["--x", "1", "cmd", "--y"], [strict: [x: :integer]])
 {[x: "1"], ["cmd", "--y"], []}
 ```
+
+### OptionParser.parse_head!
+
+```
+OptionParser.parse_head!(enum[string], list[tuple[atom,list[tuple[atom,atom]]]]) -> tuple[list[tuple[atom,string]],list[string]]
+```
+
+As OptionParser.parse!, stopping at the first argument that is not a switch.
 
 ### OptionParser.split
 
