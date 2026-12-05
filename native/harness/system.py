@@ -797,71 +797,92 @@ RUNS=[('defmodule T do\n'
   'end\n',
   b'',
   1,
-  2,
-  b'["doc_wildcard/a.txt", "doc_wildcard/b.txt", "doc_wildcard/x[1].txt", "doc_wildcard/\xc3\xbc.txt"]\n["doc_wildcard/.hidden", "doc_wildcard/a-b"'
-  b', "doc_wildcard/a.txt", "doc_wildcard/b.txt", "doc_wildcard/c.md", "doc_wildcard/sub", "doc_wildcard/x[1].txt", "doc_wildcard/\xc3\xbc.txt"]\n['
-  b'"doc_wildcard/a.txt", "doc_wildcard/b.txt", "doc_wildcard/\xc3\xbc.txt"]\n["doc_wildcard/a.txt", "doc_wildcard/b.txt"]\n["doc_wildcard/\xc3'
-  b'\xbc.txt"]\n["doc_wildcard/a.txt", "doc_wildcard/b.txt", "doc_wildcard/c.md"]\n["doc_wildcard/sub/d.txt"]\n["doc_wildcard/sub/deep/e.txt"]\n["d'
-  b'oc_wildcard/a.txt"]\n["doc_wildcard/a.txt"]\n[]\n["doc_wildcard/x[1].txt"]\n["doc_wildcard/x[1].txt"]\n["doc_wildcard/a-b", "doc_wildcard/b.txt",'
-  b' "doc_wildcard/sub"]\n["doc_wildcard/a.txt"]\n[]\n["doc_wildcard/a.txt", "doc_wildcard/b.txt", "doc_wildcard/x[1].txt", "doc_wildcard/\xc3\xbc.tx'
-  b't"]\n["doc_wildcard/\xc3\xbc.txt"]\n["doc_wildcard/\xc3\xbc.txt"]\n["doc_wildcard/a-b"]\n["doc_wildcard/sub/"]\n["doc_wildcard/sub/d.txt", "doc_w'
-  b'ildcard/sub/deep"]\n["doc_wildcard/sub"]\n["doc_wildcard"]\n[]\n["/dev/null"]\n["doc_wildcard/.hidden", "doc_wildcard/a-b", "doc_wildcard/a.txt",'
-  b' "doc_wildcard/b.txt", "doc_wildcard/c.md", "doc_wildcard/sub", "doc_wildcard/x[1].txt", "doc_wildcard/\xc3\xbc.txt"]\n[]\n[]\n',
-  b'<stdin>:42:17: malformed wildcard pattern\n  at T.main (<stdin>:42)\n'),
+  0,
+  b'["doc_wildcard/a.txt", "doc_wildcard/b.txt", "doc_wildcard/x[1].txt", "doc_wildcard/\xc3\xbc.txt"]\n'
+  b'["doc_wildcard/a-b", "doc_wildcard/a.txt", "doc_wildcard/b.txt", "doc_wildcard/c.md", "doc_wildcard/sub", "doc_wildcard/x[1].txt", "doc_wildcard/\xc3\xbc.txt"]\n'
+  b'["doc_wildcard/a.txt", "doc_wildcard/b.txt", "doc_wildcard/\xc3\xbc.txt"]\n'
+  b'["doc_wildcard/a.txt", "doc_wildcard/b.txt"]\n'
+  b'["doc_wildcard/a.txt", "doc_wildcard/b.txt"]\n'
+  b'["doc_wildcard/a.txt", "doc_wildcard/b.txt", "doc_wildcard/c.md"]\n'
+  b'["doc_wildcard/sub/d.txt"]\n'
+  b'["doc_wildcard/sub/deep/e.txt"]\n'
+  b'["doc_wildcard/a.txt"]\n'
+  b'["doc_wildcard/a.txt"]\n'
+  b'[]\n'
+  b'["doc_wildcard/x[1].txt"]\n'
+  b'["doc_wildcard/x[1].txt"]\n'
+  b'["doc_wildcard/a-b", "doc_wildcard/b.txt", "doc_wildcard/sub"]\n'
+  b'["doc_wildcard/a.txt"]\n'
+  b'[]\n'
+  b'["doc_wildcard/a.txt", "doc_wildcard/b.txt", "doc_wildcard/x[1].txt", "doc_wildcard/\xc3\xbc.txt"]\n'
+  b'["doc_wildcard/\xc3\xbc.txt"]\n'
+  b'["doc_wildcard/\xc3\xbc.txt"]\n'
+  b'[]\n'
+  b'["doc_wildcard/sub"]\n'
+  b'["doc_wildcard/sub/d.txt", "doc_wildcard/sub/deep"]\n'
+  b'["doc_wildcard/sub"]\n'
+  b'["doc_wildcard"]\n'
+  b'[]\n'
+  b'["/dev/null"]\n'
+  b'["doc_wildcard/a-b", "doc_wildcard/a.txt", "doc_wildcard/b.txt", "doc_wildcard/c.md", "doc_wildcard/sub", "doc_wildcard/sub/d.txt", "doc_wildcard/sub/deep", "doc_wildcard/sub/deep/e.txt", "doc_wildcard/x[1].txt", "doc_wildcard/\xc3\xbc.txt"]\n'
+  b'["doc_wildcard/a-b", "doc_wildcard/a.txt", "doc_wildcard/b.txt", "doc_wildcard/c.md", "doc_wildcard/sub", "doc_wildcard/x[1].txt", "doc_wildcard/\xc3\xbc.txt"]\n'
+  b'[]\n'
+  b'[]\n',
+  b''),
  ('defmodule T do\n  def main() do\nIO.puts(inspect(Path.wildcard("[")))\n  end\nend\n',
   b'',
   1,
-  2,
-  b'',
-  b'<stdin>:3:17: malformed wildcard pattern\n  at T.main (<stdin>:3)\n'),
+  0,
+  b'[]\n',
+  b''),
  ('defmodule T do\n  def main() do\nIO.puts(inspect(Path.wildcard("a[")))\n  end\nend\n',
   b'',
   1,
-  2,
-  b'',
-  b'<stdin>:3:17: malformed wildcard pattern\n  at T.main (<stdin>:3)\n'),
+  0,
+  b'[]\n',
+  b''),
  ('defmodule T do\n  def main() do\nIO.puts(inspect(Path.wildcard("[]")))\n  end\nend\n',
   b'',
   1,
-  2,
-  b'',
-  b'<stdin>:3:17: malformed wildcard pattern\n  at T.main (<stdin>:3)\n'),
+  0,
+  b'[]\n',
+  b''),
  ('defmodule T do\n  def main() do\nIO.puts(inspect(Path.wildcard("[a-]")))\n  end\nend\n',
   b'',
   1,
-  2,
-  b'',
-  b'<stdin>:3:17: malformed wildcard pattern\n  at T.main (<stdin>:3)\n'),
+  0,
+  b'[]\n',
+  b''),
  ('defmodule T do\n  def main() do\nIO.puts(inspect(Path.wildcard("x\\\\")))\n  end\nend\n',
   b'',
   1,
-  2,
-  b'',
-  b'<stdin>:3:17: malformed wildcard pattern\n  at T.main (<stdin>:3)\n'),
+  0,
+  b'[]\n',
+  b''),
  ('defmodule T do\n  def main() do\nFile.write!("ab", "")\nIO.puts(inspect(Path.wildcard("a*[")))\n  end\nend\n',
   b'',
   1,
-  2,
-  b'',
-  b'<stdin>:4:17: malformed wildcard pattern\n  at T.main (<stdin>:4)\n'),
+  0,
+  b'[]\n',
+  b''),
  ('defmodule T do\n  def main() do\nFile.write!("ab", "")\nIO.puts(inspect(Path.wildcard("*b[")))\n  end\nend\n',
   b'',
   1,
-  2,
-  b'',
-  b'<stdin>:4:17: malformed wildcard pattern\n  at T.main (<stdin>:4)\n'),
+  0,
+  b'[]\n',
+  b''),
  ('defmodule T do\n  def main() do\nFile.write!("ab", "")\nIO.puts(inspect(Path.wildcard("[-]")))\n  end\nend\n',
   b'',
   1,
-  2,
-  b'',
-  b'<stdin>:4:17: malformed wildcard pattern\n  at T.main (<stdin>:4)\n'),
+  0,
+  b'[]\n',
+  b''),
  ('defmodule T do\n  def main() do\nFile.write!("ab", "")\nIO.puts(inspect(Path.wildcard("a[\\xff]")))\n  end\nend\n',
   b'',
   1,
-  2,
-  b'',
-  b'<stdin>:4:17: malformed wildcard pattern\n  at T.main (<stdin>:4)\n'),
+  0,
+  b'[]\n',
+  b''),
  ('defmodule T do\n'
   '  def main() do\n'
   'File.mkdir_p("d/e")\n'
