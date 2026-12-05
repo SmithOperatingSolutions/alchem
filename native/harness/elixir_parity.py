@@ -50,7 +50,6 @@ DEPARTURES = {
     'URI/URI.query_decoder/1': 'a list',
     'JSON/JSON.decode!/1': 'json',
     'System/System.monotonic_time/1': 'clock',
-    'OptionParser/OptionParser.parse_head/1': 'options as text',
     'OptionParser/OptionParser.to_argv/1': 'options as text',
     'Node/Node.disconnect/1': 'typed',
     'IO.ANSI/IO.ANSI.format/1': 'ansi',

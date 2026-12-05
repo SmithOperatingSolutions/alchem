@@ -242,6 +242,207 @@
     IO.write(p)
     Kernel._read_line(IO.read(:line))
   end
+# Elixir's OptionParser.parse and parse_head: each switch's value of the
+# type its switch has, true or false for a boolean's, a number for an
+# integer's, a float's or a count's. A switch no type is given for is a
+# boolean where it had no value, and a string where it had one.
+#: _parse_typed/2 needs _switches/2 OptionParser.parse/2
+  def _parse_typed(all: list[string], o: list[tuple[atom, list[tuple[atom, atom]]]]): tuple[list[tuple[atom, Binary.Switch__tagged]], list[string], list[tuple[string, option[string]]]] do
+    r = OptionParser.parse(all, o)
+    {Kernel._switches(elem(r, 0), o), elem(r, 1), elem(r, 2)}
+  end
+#: _parse_head_typed/2 needs _switches/2 OptionParser.parse_head/2
+  def _parse_head_typed(all: list[string], o: list[tuple[atom, list[tuple[atom, atom]]]]): tuple[list[tuple[atom, Binary.Switch__tagged]], list[string], list[tuple[string, option[string]]]] do
+    r = OptionParser.parse_head(all, o)
+    {Kernel._switches(elem(r, 0), o), elem(r, 1), elem(r, 2)}
+  end
+# Elixir's parse! and parse_head!: the switches and the other arguments,
+# and a failure that says what was wrong where a switch was.
+#: _parse_strict/2 needs _parse_typed/2 _parse_wrong/2
+  def _parse_strict(all: list[string], o: list[tuple[atom, list[tuple[atom, atom]]]]): tuple[list[tuple[atom, Binary.Switch__tagged]], list[string]] do
+    r = Kernel._parse_typed(all, o)
+    if elem(r, 2) != [] do raise(Kernel._parse_wrong(elem(r, 2), o)) end
+    {elem(r, 0), elem(r, 1)}
+  end
+#: _parse_head_strict/2 needs _parse_head_typed/2 _parse_wrong/2
+  def _parse_head_strict(all: list[string], o: list[tuple[atom, list[tuple[atom, atom]]]]): tuple[list[tuple[atom, Binary.Switch__tagged]], list[string]] do
+    r = Kernel._parse_head_typed(all, o)
+    if elem(r, 2) != [] do raise(Kernel._parse_wrong(elem(r, 2), o)) end
+    {elem(r, 0), elem(r, 1)}
+  end
+#: _parse_wrong/2 needs _parse_error/2 _parse_listed/2 Enum.map/2 Enum.join/2 Enum.sort/1
+  def _parse_wrong(invalid: list[tuple[string, option[string]]], o: list[tuple[atom, list[tuple[atom, atom]]]]): string do
+    count = length(invalid)
+    head = if count == 1 do "1 error found!" else "#{count} errors found!" end
+    lines = Enum.map(invalid, fn e -> Kernel._parse_error(e, o) end)
+    supported = Enum.sort(Kernel._parse_listed(o, o))
+    listed = if supported == [] do "" else "\n\nSupported options:\n  " <> Enum.join(supported, "\n  ") end
+    head <> "\n" <> Enum.join(lines, "\n") <> listed
+  end
+# A line for each switch strict: gives a type.
+#: _parse_listed/2 needs _parse_listed/2 _parse_supported/2 Enum.map/2
+  def _parse_listed(o: list[tuple[atom, list[tuple[atom, atom]]]], all: list[tuple[atom, list[tuple[atom, atom]]]]): list[string] do
+    if o == [] do Enum.take([""], 0) else
+      if elem(hd(o), 0) == :strict do Enum.map(elem(hd(o), 1), fn t -> Kernel._parse_supported(t, all) end) else Kernel._parse_listed(tl(o), all) end
+    end
+  end
+#: _parse_supported/2 needs _parse_alias/2 String.replace/3
+  def _parse_supported(t: tuple[atom, atom], o: list[tuple[atom, list[tuple[atom, atom]]]]): string do
+    name = "--" <> String.replace("#{elem(t, 0)}", "_", "-")
+    kind = elem(t, 1)
+    shown = if kind == :boolean do name <> ", --no-" <> String.replace("#{elem(t, 0)}", "_", "-") else
+      if kind == :keep do name <> " STRING (may be given more than once)" else name <> " " <> String.upcase("#{kind}") end
+    end
+    shown <> Kernel._parse_alias(o, elem(t, 0))
+  end
+# The alias the options give a switch, as the list of them writes it.
+#: _parse_alias/2 needs _parse_alias/2 _parse_alias_in/2
+  def _parse_alias(o: list[tuple[atom, list[tuple[atom, atom]]]], name: atom): string do
+    if o == [] do "" else
+      if elem(hd(o), 0) == :aliases do Kernel._parse_alias_in(elem(hd(o), 1), name) else Kernel._parse_alias(tl(o), name) end
+    end
+  end
+#: _parse_alias_in/2 needs _parse_alias_in/2
+  def _parse_alias_in(aliases: list[tuple[atom, atom]], name: atom): string do
+    if aliases == [] do "" else
+      if elem(hd(aliases), 1) == name do " (alias: -#{elem(hd(aliases), 0)})" else Kernel._parse_alias_in(tl(aliases), name) end
+    end
+  end
+# The switch an alias written in the arguments stands for, :none for none.
+#: _parse_aliased/2 needs _parse_aliased/2 _switch_in/2
+  def _parse_aliased(o: list[tuple[atom, list[tuple[atom, atom]]]], name: atom): atom do
+    if o == [] do :none else
+      if elem(hd(o), 0) == :aliases do Kernel._switch_in(elem(hd(o), 1), name) else Kernel._parse_aliased(tl(o), name) end
+    end
+  end
+#: _parse_error/2 needs _switch_type/2 _parse_aliased/2 String.replace/3 String.trim_leading/2
+  def _parse_error(e: tuple[string, option[string]], o: list[tuple[atom, list[tuple[atom, atom]]]]): string do
+    written = String.to_atom(String.replace(String.trim_leading(elem(e, 0), "-"), "-", "_"))
+    aliased = Kernel._parse_aliased(o, written)
+    kind = Kernel._switch_type(o, if aliased == :none do written else aliased end)
+    given = case elem(e, 1) do
+      some(v) -> v
+      none -> ""
+    end
+    if elem(e, 1) != none do elem(e, 0) <> " : Expected type #{kind}, got " <> inspect(given) else
+      if kind == :none do elem(e, 0) <> " : Unknown option" else elem(e, 0) <> " : Missing argument of type #{kind}" end
+    end
+  end
+#: _switches/2 needs _switch_of/2 Enum.map/2
+  def _switches(found: list[tuple[atom, string]], o: list[tuple[atom, list[tuple[atom, atom]]]]): list[tuple[atom, Binary.Switch__tagged]] do
+    Enum.map(found, fn e -> Kernel._switch_of(e, o) end)
+  end
+#: _switch_of/2 needs _switch/2 _switch_type/2
+  def _switch_of(e: tuple[atom, string], o: list[tuple[atom, list[tuple[atom, atom]]]]): tuple[atom, Binary.Switch__tagged] do
+    k = elem(e, 0)
+    t = Kernel._switch_type(o, k)
+    v = Kernel._switch(elem(e, 1), t)
+    {k, v}
+  end
+# The type the options give a switch, :none where they give none: of
+# strict: or switches:, not of aliases:.
+#: _switch_type/2 needs _switch_type/2 _switch_in/2
+  def _switch_type(o: list[tuple[atom, list[tuple[atom, atom]]]], name: atom): atom do
+    if o == [] do :none else
+      found = if elem(hd(o), 0) == :aliases do :none else Kernel._switch_in(elem(hd(o), 1), name) end
+      if found == :none do Kernel._switch_type(tl(o), name) else found end
+    end
+  end
+#: _switch_in/2 needs _switch_in/2
+  def _switch_in(types: list[tuple[atom, atom]], name: atom): atom do
+    if types == [] do :none else
+      if elem(hd(types), 0) == name do elem(hd(types), 1) else Kernel._switch_in(tl(types), name) end
+    end
+  end
+#: _switch/2 needs String.contains?/2
+  def _switch(v: string, t: atom): Binary.Switch__tagged do
+    flag = v == "true"
+    if t == :boolean or (t == :none and (flag or v == "false")) do Binary.Switch__tagged.__boolean__1(flag) else
+      if t == :integer or t == :count do Binary.Switch__tagged.__integer__1(String.to_integer(v)) else
+        if t == :float do
+          Binary.Switch__tagged.__float__1(String.to_float(if String.contains?(v, ".") do v else v <> ".0" end))
+        else Binary.Switch__tagged.__string__1(v) end
+      end
+    end
+  end
+# A switch's value where a value of one type is used: that value, and a
+# failure where the switch holds another; as a string, its text whatever
+# it holds, which is how the library's own parse gives every value.
+#: _switch_string/1 needs _switch_shown/1
+  def _switch_string(v: Binary.Switch__tagged): string do
+    Kernel._switch_shown(v)
+  end
+#: _switch_integer/1
+  def _switch_integer(v: Binary.Switch__tagged): integer do
+    held = case v do
+      Binary.Switch__tagged.__integer__1(_) -> true
+      _ -> false
+    end
+    if not held do raise("a switch's value is used as an integer and is not one") end
+    case v do
+      Binary.Switch__tagged.__integer__1(x) -> x
+      _ -> 0
+    end
+  end
+#: _switch_float/1
+  def _switch_float(v: Binary.Switch__tagged): float do
+    held = case v do
+      Binary.Switch__tagged.__float__1(_) -> true
+      _ -> false
+    end
+    if not held do raise("a switch's value is used as a float and is not one") end
+    case v do
+      Binary.Switch__tagged.__float__1(x) -> x
+      _ -> 0.0
+    end
+  end
+#: _switch_boolean/1
+  def _switch_boolean(v: Binary.Switch__tagged): boolean do
+    held = case v do
+      Binary.Switch__tagged.__boolean__1(_) -> true
+      _ -> false
+    end
+    if not held do raise("a switch's value is used as a boolean and is not one") end
+    case v do
+      Binary.Switch__tagged.__boolean__1(x) -> x
+      _ -> false
+    end
+  end
+# A switch's value as a condition: true but for false.
+#: _switch_truthy/1
+  def _switch_truthy(v: Binary.Switch__tagged): boolean do
+    case v do
+      Binary.Switch__tagged.__boolean__1(x) -> x
+      _ -> true
+    end
+  end
+#: _switch_held/1 needs _switch_truthy/1
+  def _switch_held(v: option[Binary.Switch__tagged]): boolean do
+    case v do
+      some(x) -> Kernel._switch_truthy(x)
+      none -> false
+    end
+  end
+# A switch's value as an interpolation or to_argv writes it.
+#: _switch_shown/1
+  def _switch_shown(v: Binary.Switch__tagged): string do
+    case v do
+      Binary.Switch__tagged.__string__1(x) -> x
+      Binary.Switch__tagged.__integer__1(x) -> "#{x}"
+      Binary.Switch__tagged.__float__1(x) -> "#{x}"
+      Binary.Switch__tagged.__boolean__1(x) -> "#{x}"
+    end
+  end
+# The switches as the library's parse gives them, every value text.
+#: _switches_text/1 needs _switch_shown/1 Enum.map/2
+  def _switches_text(found: list[tuple[atom, Binary.Switch__tagged]]): list[tuple[atom, string]] do
+    Enum.map(found, fn e -> {elem(e, 0), Kernel._switch_shown(elem(e, 1))} end)
+  end
+# Elixir's to_argv of switches of any of those types.
+#: _to_argv/1 needs _switches_text/1 OptionParser.to_argv/1
+  def _to_argv(o: list[tuple[atom, Binary.Switch__tagged]]): list[string] do
+    OptionParser.to_argv(Kernel._switches_text(o))
+  end
 # Elixir's URI.decode: the text, an escape that is not one staying as it
 # is written; and decode_www_form, a + being a space.
 #: _uri_decoded/1 needs _uri_part/1
@@ -393,7 +594,7 @@
 # runtime is Elixir's (division by zero an ArithmeticError, a key not found
 # a KeyError), any other a RuntimeError. A rescue arm of one of these
 # exceptions is given the failure's message (AlchemTyping.rescued_in).
-#: _failed/1 needs String.starts_with?/2 String.ends_with?/2
+#: _failed/1 needs String.starts_with?/2 String.ends_with?/2 String.contains?/2
   def _failed(m: string): string do
     if m == "division by zero" do "ArithmeticError" else
       if m == "the list is empty" or String.ends_with?(m, " is not an integer") or String.ends_with?(m, " is not a float") do "ArgumentError" else
@@ -401,7 +602,9 @@
           if m == "pattern match failed" do "MatchError" else
             if String.starts_with?(m, "no case clause matching: ") do "CaseClauseError" else
               if String.starts_with?(m, "out of bounds error") do "Enum.OutOfBoundsError" else
-                if m == "empty error" do "Enum.EmptyError" else "RuntimeError" end
+                if m == "empty error" do "Enum.EmptyError" else
+                  if String.contains?(m, " error found!\n") or String.contains?(m, " errors found!\n") do "OptionParser.ParseError" else "RuntimeError" end
+                end
               end
             end
           end

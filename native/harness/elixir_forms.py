@@ -397,11 +397,16 @@ TASK = re.compile(r'^(\s*)([a-z_]\w*)(?:: task\[[^\n=]*\])? = (Task\.start(?:_li
 HIDDEN = re.compile(r'"(?:[^"\\]|\\.)*"|#[^\n]*|~[a-zA-Z](?:/[^/\n]*/|\([^)\n]*\)|\[[^\]\n]*\]|\{[^}\n]*\}|\|[^|\n]*\||<[^>\n]*>)|&[\w.?!]+/\d+')
 
 
+# OptionParser's parse written as Elixir's, with strict:, switches: or
+# aliases:: each value of its switch's type, where the reference's was text.
+SWITCHES = re.compile(r'\b(?:strict|switches): \[')
+
+
 def started(text):
     """Whether a text calls a function whose result follows Elixir where the
     reference's did not, or divides: / gives a float, as Elixir's, where the
     reference's divided integers to an integer."""
-    return bool(STARTED.search(text)) or '/' in HIDDEN.sub('', text)
+    return bool(STARTED.search(text)) or bool(SWITCHES.search(text)) or '/' in HIDDEN.sub('', text)
 
 
 def bound(text):
