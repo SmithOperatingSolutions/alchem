@@ -1,6 +1,33 @@
 # Path: the functions written in Alchem.
-#: join/2 needs _wjoin/1 _wslash/1
+# Elixir's join: the right path made relative and put after the left, one
+# separator between them and none at the end. "." and ".." stay as written.
+#: join/2 needs _wjoin/1 _wslash/1 _unsep/1 _rel/1
   def join(left: string, right: string): string do
+    if Sys.windows() == 1 do
+      Path._wslash(Path._wjoin([left, right]))
+    else
+      Path._unsep(
+        if right == "/" do Path._unsep(left) else
+          if left == "" do Path._rel(right) else
+            if left == "/" do "/" <> Path._rel(right) else Path._unsep(left) <> "/" <> Path._rel(right) end
+          end
+        end)
+    end
+  end
+#: _unsep/1 needs String.ends_with?/2 Kernel.binary_part/3
+  def _unsep(path: string): string do
+    if path != "/" and String.ends_with?(path, "/") do binary_part(path, 0, byte_size(path) - 1) else path end
+  end
+#: _rel/1 needs String.starts_with?/2 Kernel.binary_part/3
+  def _rel(path: string): string do
+    if path == "/" do "." else
+      if String.starts_with?(path, "/") do binary_part(path, 1, byte_size(path) - 1) else path end
+    end
+  end
+# The joined path with "", "." and ".." resolved: what the library's own
+# functions work on.
+#: _tidy/2 needs _wjoin/1 _wslash/1
+  def _tidy(left: string, right: string): string do
     if Sys.windows() == 1 do
       Path._wslash(Path._wjoin([left, right]))
     else
@@ -31,10 +58,9 @@
   end
 #: join/1 needs join/2 _wjoin/1 _wslash/1
   def join(parts: list[string]): string do
-    kept = Enum.filter(parts, fn part -> part != "" end)
     if parts == [] do raise("cannot join an empty list of paths") end
     if Sys.windows() == 1 do Path._wslash(Path._wjoin(parts)) else
-      if kept == [] do "" else Path.join(Enum.join(kept, "/"), "") end
+      if tl(parts) == [] do hd(parts) else Path.join([Path.join(hd(parts), hd(tl(parts))) | tl(tl(parts))]) end
     end
   end
 #: split/1 needs _wslash/1
@@ -50,23 +76,35 @@
     else
       kept = Enum.filter(String.split(path, "/"), fn part -> part != "" end)
       if path == "" do "" else
-        if kept == [] do "/" else hd(Enum.reverse(kept)) end
+        if kept == [] do "" else hd(Enum.reverse(kept)) end
       end
     end
   end
-#: basename/2 needs basename/1 rootname/2
+#: basename/2 needs basename/1 Kernel.binary_part/3
   def basename(path: string, extension: string): string do
-    Path.rootname(Path.basename(path), extension)
+    base = Path.basename(path)
+    count = byte_size(base) - byte_size(extension)
+    if count < 0 or not String.ends_with?(path, extension) do base else
+      binary_part(path, byte_size(path) - byte_size(base), count)
+    end
   end
-#: dirname/1 needs join/2 _wdir/1 _wslash/1
+#: dirname/1 needs _wdir/1 _wslash/1
   def dirname(path: string): string do
     if Sys.windows() == 1 do
       Path._wslash(Path._wdir(path))
     else
       parts = String.split(path, "/")
-      if length(parts) < 2 do "." else
-        Path.join(Enum.join(Enum.take(parts, length(parts) - 1), "/") <> "/", "")
+      kept = Enum.reverse(dirname_kept(tl(Enum.reverse(parts))))
+      if kept == [] do "." else
+        if hd(kept) == "" do "/" <> Enum.join(tl(kept), "/") else Enum.join(kept, "/") end
       end
+    end
+  end
+  # The parts before the last, the last first, without the empty ones a
+  # run of separators at the end leaves.
+  defp dirname_kept(parts: list[string]): list[string] do
+    if parts == [] or tl(parts) == [] do parts else
+      if hd(parts) == "" do dirname_kept(tl(parts)) else parts end
     end
   end
 #: extname/1 needs _wext/1
@@ -76,7 +114,7 @@
     else
       parts = String.split(path, "/")
       pieces = String.split(hd(Enum.reverse(parts)), ".")
-      if length(pieces) < 2 do "" else "." <> hd(Enum.reverse(pieces)) end
+      if length(pieces) < 2 or Enum.join(Enum.take(pieces, length(pieces) - 1), ".") == "" do "" else "." <> hd(Enum.reverse(pieces)) end
     end
   end
 #: rootname/1 needs _wext/1 _wsub/3
@@ -86,14 +124,15 @@
     else
       parts = String.split(path, "/")
       pieces = String.split(hd(Enum.reverse(parts)), ".")
-      if length(pieces) < 2 do path else
+      if length(pieces) < 2 or (length(parts) > 1 and Enum.join(Enum.take(pieces, length(pieces) - 1), ".") == "") do path else
         Enum.join(Enum.take(parts, length(parts) - 1) ++ [Enum.join(Enum.take(pieces, length(pieces) - 1), ".")], "/")
       end
     end
   end
-#: rootname/2
+#: rootname/2 needs Kernel.binary_part/3
   def rootname(path: string, extension: string): string do
-    if extension == "" or not String.ends_with?(path, extension) do path else
+    before = byte_size(path) - byte_size(extension)
+    if extension == "" or not String.ends_with?(path, extension) or (before > 0 and binary_part(path, before - 1, 1) == "/") do path else
       mark = String.slice(extension, 0, 1)
       parts = String.split(path, mark)
       rootname_cut(path, tl(parts), hd(parts), mark, byte_size(path) - byte_size(extension), String.length(path) - String.length(extension))
@@ -106,7 +145,7 @@
       end
     end
   end
-#: relative_to/2 needs join/2 _wrel/2 _wslash/1
+#: relative_to/2 needs join/1 split/1 _wrel/2 _wslash/1 Enum.reverse/1 String.starts_with?/2
   def relative_to(path: string, from: string): string do
     if Sys.windows() == 1 do
       case Path._wrel(from, path) do
@@ -114,36 +153,97 @@
         {false, _} -> path
       end
     else
-      base = if from == "" do "." else Path.join(from, "") end
-      target = if path == "" do "." else Path.join(path, "") end
-      if target == base do "." else
-        if String.starts_with?(base, "/") != String.starts_with?(target, "/") do path else
-          left = Enum.filter(String.split(base, "/"), fn part -> part != "" and part != "." end)
-          right = Enum.filter(String.split(target, "/"), fn part -> part != "" end)
-          shared = relative_shared(left, right, 0)
-          up = Enum.drop(left, shared)
-          down = Enum.drop(right, shared)
-          rest = Enum.join(down, "/")
-          if up == [] and not String.starts_with?(rest, "..") do rest else path end
+      rooted = String.starts_with?(path, "/")
+      if rooted != String.starts_with?(from, "/") do Path.join(relative_flat(Path.split(path), [], [])) else
+        if rooted do
+          target = relative_whole(Path.split(path))
+          relative_within(target, relative_whole(Path.split(from)), target)
+        else
+          relative_between(relative_flat(Path.split(path), [], []), relative_flat(Path.split(from), [], []))
         end
       end
     end
   end
-  defp relative_shared(left: list[string], right: list[string], count: integer): integer do
-    if left == [] or right == [] do count else
-      if hd(left) == hd(right) do relative_shared(tl(left), tl(right), count + 1) else count end
+  # The parts of a relative path with "." gone and ".." taken against the
+  # part before it: done holds the parts kept, the last first, and up the
+  # ".." that had nothing to take.
+  defp relative_flat(parts: list[string], done: list[string], up: list[string]): list[string] do
+    if parts == [] do
+      if done == [] and up == [] do ["."] else up ++ Enum.reverse(done) end
+    else
+      part = hd(parts)
+      if part == "." do relative_flat(tl(parts), done, up) else
+        if part == ".." do
+          if done == [] do relative_flat(tl(parts), done, [".." | up]) else relative_flat(tl(parts), tl(done), up) end
+        else
+          relative_flat(tl(parts), [part | done], up)
+        end
+      end
     end
   end
-#: safe_relative/1 needs join/2 _wsafe/1
+  # The same of an absolute path, where ".." cannot leave the root.
+  defp relative_whole(parts: list[string]): list[string] do
+    Enum.reverse(relative_rooted(tl(parts), [hd(parts)]))
+  end
+  defp relative_rooted(parts: list[string], done: list[string]): list[string] do
+    if parts == [] do done else
+      part = hd(parts)
+      if part == "." do relative_rooted(tl(parts), done) else
+        if part == ".." do
+          if tl(done) == [] do relative_rooted(tl(parts), done) else relative_rooted(tl(parts), tl(done)) end
+        else
+          relative_rooted(tl(parts), [part | done])
+        end
+      end
+    end
+  end
+  # An absolute path against an absolute one: what is left of it within
+  # the other, and the whole path where it is not within it.
+  defp relative_within(path: list[string], from: list[string], whole: list[string]): string do
+    if path == from do "." else
+      if path == [] do Path.join(whole) else
+        if from == [] do Path.join(path) else
+          if hd(path) == hd(from) do relative_within(tl(path), tl(from), whole) else Path.join(whole) end
+        end
+      end
+    end
+  end
+  # A relative path against a relative one: ".." for each part of the other
+  # the two do not share.
+  defp relative_between(path: list[string], from: list[string]): string do
+    if path == from or path == ["."] do "." else
+      if from == ["."] do Path.join(path) else
+        if path != [] and from != [] and hd(path) == hd(from) do relative_between(tl(path), tl(from)) else
+          Path.join(relative_ups(length(from), path))
+        end
+      end
+    end
+  end
+  defp relative_ups(count: integer, rest: list[string]): list[string] do
+    if count == 0 do rest else relative_ups(count - 1, [".." | rest]) end
+  end
+#: _forced/2 needs relative_to/2 split/1 join/1
+  def _forced(path: string, from: string): string do
+    relative_between(relative_whole(Path.split(path)), relative_whole(Path.split(from)))
+  end
+# Elixir's relative_to/3: with force, an absolute path that is not within
+# the other is still written relative to it, with "..".
+#: relative_to/3 needs relative_to/2 _forced/2 String.starts_with?/2
+  def relative_to(path: string, from: string, options: list[tuple[atom, boolean]]): string do
+    rooted = String.starts_with?(path, "/") and String.starts_with?(from, "/")
+    forced = if {:force, true} in options do rooted else false end
+    if Sys.windows() == 1 or not forced do Path.relative_to(path, from) else Path._forced(path, from) end
+  end
+#: safe_relative/1 needs _tidy/2 _wsafe/1
   def safe_relative(path: string): option[string] do
     if Sys.windows() == 1 do Path._wsafe(path) else
-      clean = if path == "" do "." else Path.join(path, "") end
+      clean = if path == "" do "." else Path._tidy(path, "") end
       if String.starts_with?(path, "/") or clean == ".." or String.starts_with?(clean, "../") do none else
         if clean == "." do some("") else some(clean) end
       end
     end
   end
-#: safe_relative/2 needs join/2 safe_relative/1 _wsafe/1 _wtype/1 _wrel/2
+#: safe_relative/2 needs _tidy/2 safe_relative/1 _wsafe/1 _wtype/1 _wrel/2
   def safe_relative(path: string, from: string): option[string] do
     if Sys.windows() == 1 do
       if Path._wtype(path) != :absolute do Path._wsafe(path) else
@@ -154,8 +254,8 @@
       end
     else
       if String.starts_with?(path, "/") do
-        base = if from == "" do "." else Path.join(from, "") end
-        target = Path.join(path, "")
+        base = if from == "" do "." else Path._tidy(from, "") end
+        target = Path._tidy(path, "")
         if target == base do Path.safe_relative(".") else
           if not String.starts_with?(base, "/") do none else
             left = Enum.filter(String.split(base, "/"), fn part -> part != "" end)
@@ -207,45 +307,202 @@
   def absname(p: string): string do
     if Sys.windows() == 1 do Path.expand(p) else Path.absname(p, File.cwd!()) end
   end
-#: absname/2 needs expand/1 join/2 _dotless/1
+#: absname/2 needs expand/1 _tidy/2 _dotless/1
   def absname(p: string, from: string): string do
-    if Sys.windows() == 1 do Path.expand(Path.join(from, p)) else
+    if Sys.windows() == 1 do Path.expand(Path._tidy(from, p)) else
       Path._dotless(if String.starts_with?(p, "/") do p else from <> "/" <> p end)
     end
   end
 #: _dotless/1
   def _dotless(p: string): string do
-    body = Enum.join(Enum.filter(String.split(p, "/"), fn part -> part != "" and part != "." end), "/")
+    parts = String.split(p, "/")
+    ends = hd(Enum.reverse(parts)) == "."
+    kept = Enum.filter(parts, fn part -> part != "" and part != "." end)
+    body = Enum.join(if ends do kept ++ ["."] else kept end, "/")
     if String.starts_with?(p, "/") do "/" <> body else (if body == "" do "." else body end) end
   end
 # The path expanded against a directory, as Elixir's expand/2.
-#: expand/2 needs expand/1 join/2
+#: expand/2 needs expand/1 _tidy/2
   def expand(p: string, from: string): string do
-    if String.starts_with?(p, "/") or String.starts_with?(p, "~") do Path.expand(p) else Path.expand(Path.join(Path.expand(from), p)) end
+    if String.starts_with?(p, "/") or String.starts_with?(p, "~") do Path.expand(p) else Path.expand(Path._tidy(Path.expand(from), p)) end
   end
 # The path made relative: without the slashes it starts with.
-#: relative/1 needs _unrooted/1
+#: relative/1 needs _rel/1
   def relative(p: string): string do
-    rest = Path._unrooted(p)
-    if rest == "" do "." else rest end
-  end
-#: _unrooted/1 needs _unrooted/1 Kernel.binary_part/3
-  def _unrooted(p: string): string do
-    if String.starts_with?(p, "/") do Path._unrooted(binary_part(p, 1, byte_size(p) - 1)) else p end
+    Path._rel(p)
   end
 # The path relative to the working directory, where it is within it.
 #: relative_to_cwd/1 needs relative_to/2 File.cwd!/0
   def relative_to_cwd(p: string): string do
     Path.relative_to(p, File.cwd!())
   end
-# filepath.Glob, sorted.
-#: wildcard/1 needs Enum.sort/1 glob/2
+# Elixir's wildcard: "?" one character, "*" any run of them in a name, "**"
+# any depth of directories, "[...]" one of a set and "{a,b}" one of several
+# texts. A name that starts with a dot is left out unless match_dot is set.
+#: wildcard/1 needs wildcard/2
   def wildcard(p: string): list[string] do
-    # On Windows a backslash parts the directories of a pattern, as for
-    # filepath.Glob there, and escapes nothing.
-    r = Path.glob(if Sys.windows() == 1 do String.replace(p, "\\", "/") else p end, 0)
-    if "\x00" in r do raise("malformed wildcard pattern") end
-    Enum.sort(r)
+    Path.wildcard(p, Enum.take([{:match_dot, false}], 0))
+  end
+#: wildcard/2 needs Enum.sort/1 glob/2 split/1 _wild_from/3
+  def wildcard(p: string, options: list[tuple[atom, boolean]]): list[string] do
+    if Sys.windows() == 1 do
+      # On Windows a backslash parts the directories of a pattern, as for
+      # filepath.Glob there, and escapes nothing.
+      r = Path.glob(String.replace(p, "\\", "/"), 0)
+      if "\x00" in r do raise("malformed wildcard pattern") end
+      Enum.sort(r)
+    else
+      parts = Path.split(p)
+      dots = if {:match_dot, true} in options do true else false end
+      if parts == [] do Enum.take([p], 0) else
+        if hd(parts) == "/" do Enum.sort(Path._wild_from("/", tl(parts), dots)) else Enum.sort(Path._wild_from("", parts, dots)) end
+      end
+    end
+  end
+#: _wild_join/2 needs String.ends_with?/2
+  def _wild_join(base: string, name: string): string do
+    if base == "" do name else
+      if String.ends_with?(base, "/") do base <> name else base <> "/" <> name end
+    end
+  end
+# The parts of a pattern that are plain names are joined as they are; the
+# rest are matched against what the directories hold.
+#: _wild_from/3 needs _wild_join/2 _wild_from/3 _wild/3 Sys.stat/2 String.contains?/2 String.ends_with?/2
+  def _wild_from(base: string, parts: list[string], dots: boolean): list[string] do
+    if parts == [] do
+      if Sys.stat(base, 0) < 0 do Enum.take([base], 0) else [base] end
+    else
+      # A "." among the plain names is not written in what the pattern matches.
+      if hd(parts) == "." and tl(parts) != [] do Path._wild_from(base, tl(parts), dots) else
+        if wild_plain(hd(parts)) do Path._wild_from(Path._wild_join(base, hd(parts)), tl(parts), dots) else Path._wild(base, parts, dots) end
+      end
+    end
+  end
+  defp wild_plain(part: string): boolean do
+    not (String.contains?(part, "*") or String.contains?(part, "?") or String.contains?(part, "[") or String.contains?(part, "{") or String.contains?(part, "\\"))
+  end
+#: _wild/3 needs _wild_join/2 _wild/3 _wild_deep/4 _wild_names/2 _wild_match/2 Enum.flat_map/2 String.graphemes/1 Sys.stat/2 Sys.kind/0
+  def _wild(base: string, parts: list[string], dots: boolean): list[string] do
+    if parts == [] do [base] else
+      part = hd(parts)
+      if part == "**" do Path._wild_deep(base, tl(parts), dots, true) else
+        if part == ".." do
+          if Sys.stat(if base == "" do "." else base end, 1) < 0 or Sys.kind() != 4 do Enum.take([base], 0) else
+            Path._wild(Path._wild_join(base, ".."), tl(parts), dots)
+          end
+        else
+          pattern = String.graphemes(part)
+          Enum.flat_map(Path._wild_names(base, dots), fn name ->
+            if Path._wild_match(pattern, String.graphemes(name)) do Path._wild(Path._wild_join(base, name), tl(parts), dots) else Enum.take([name], 0) end
+          end)
+        end
+      end
+    end
+  end
+# The names a directory holds, and none where it is not one.
+#: _wild_names/2 needs Enum.filter/2 Sys.stat/2 Sys.kind/0 Sys.list/2 String.starts_with?/2
+  def _wild_names(base: string, dots: boolean): list[string] do
+    dir = if base == "" do "." else base end
+    if Sys.stat(dir, 1) < 0 or Sys.kind() != 4 do Enum.take([dir], 0) else
+      found = Sys.list(dir, -1)
+      if elem(found, 0) < 0 do Enum.take([dir], 0) else
+        Enum.filter(elem(found, 2), fn name -> if dots do true else not String.starts_with?(name, ".") end end)
+      end
+    end
+  end
+# What "**" takes: every path below base that the rest of the pattern
+# matches, at any depth. The directory it starts from is not one of them.
+#: _wild_deep/4 needs _wild_join/2 _wild_deep/4 _wild/3 _wild_names/2 _wild_match/2 Enum.flat_map/2 String.graphemes/1
+  def _wild_deep(base: string, parts: list[string], dots: boolean, top: boolean): list[string] do
+    Enum.flat_map(Path._wild_names(base, dots), fn name ->
+      full = Path._wild_join(base, name)
+      below = Path._wild_deep(full, parts, dots, false)
+      if parts == [] do [full | below] else
+        if Path._wild_match(String.graphemes(hd(parts)), String.graphemes(name)) do Path._wild(full, tl(parts), dots) ++ below else below end
+      end
+    end)
+  end
+# Whether the characters of a name match those of one part of a pattern.
+#: _wild_match/2 needs _wild_match/2 Enum.reverse/1
+  def _wild_match(p: list[string], s: list[string]): boolean do
+    if p == [] do s == [] else
+      c = hd(p)
+      if c == "*" do wild_star(p, s) else
+        if c == "?" do
+          if s == [] do false else Path._wild_match(tl(p), tl(s)) end
+        else
+          if c == "[" do wild_set(p, s) else
+            if c == "{" do wild_alt(p, s) else
+              if c == "\\" and tl(p) != [] do wild_one(tl(p), s) else wild_one(p, s) end
+            end
+          end
+        end
+      end
+    end
+  end
+  defp wild_one(p: list[string], s: list[string]): boolean do
+    if s == [] do false else
+      if hd(p) == hd(s) do Path._wild_match(tl(p), tl(s)) else false end
+    end
+  end
+  defp wild_star(p: list[string], s: list[string]): boolean do
+    if p == ["*"] or p == ["*", "*"] do true else
+      if hd(tl(p)) == "*" do wild_any(tl(tl(p)), s) else wild_any(tl(p), s) end
+    end
+  end
+  defp wild_any(p: list[string], s: list[string]): boolean do
+    if Path._wild_match(p, s) do true else
+      if s == [] do false else wild_any(p, tl(s)) end
+    end
+  end
+  # A set that never closes is the character "[" itself.
+  defp wild_set(p: list[string], s: list[string]): boolean do
+    c = if s == [] do "" else hd(s) end
+    q = tl(p)
+    r = if q != [] and hd(q) == "]" do wild_set_scan(tl(q), c, c == "]") else wild_set_scan(q, c, false) end
+    if elem(r, 0) == 0 do wild_one(p, s) else
+      if s == [] or elem(r, 0) == 1 do false else Path._wild_match(elem(r, 1), tl(s)) end
+    end
+  end
+  # 0 where the set does not close, 1 where c is not in it and 2 where it
+  # is, with the pattern after the set.
+  defp wild_set_scan(q: list[string], c: string, found: boolean): tuple[integer, list[string]] do
+    if q == [] do {0, q} else
+      a = hd(q)
+      if wild_range(q) do wild_set_scan(tl(tl(tl(q))), c, found or (c != "" and a <= c and c <= hd(tl(tl(q))))) else
+        if a == "]" do {(if found do 2 else 1 end), tl(q)} else
+          if a == "\\" and tl(q) != [] do wild_set_scan(tl(tl(q)), c, found or c == hd(tl(q))) else
+            wild_set_scan(tl(q), c, found or c == a)
+          end
+        end
+      end
+    end
+  end
+  defp wild_range(q: list[string]): boolean do
+    if tl(q) == [] or hd(tl(q)) != "-" or tl(tl(q)) == [] do false else hd(q) <= hd(tl(tl(q))) end
+  end
+  # Alternatives that never close are refused.
+  defp wild_alt(p: list[string], s: list[string]): boolean do
+    r = wild_alt_scan(tl(p), Enum.take(p, 0), Enum.take([p], 0))
+    if elem(r, 0) == 0 do raise("malformed wildcard pattern") end
+    wild_alt_any(elem(r, 1), elem(r, 2), s)
+  end
+  defp wild_alt_any(alts: list[list[string]], rest: list[string], s: list[string]): boolean do
+    if alts == [] do false else
+      if Path._wild_match(hd(alts) ++ rest, s) do true else wild_alt_any(tl(alts), rest, s) end
+    end
+  end
+  defp wild_alt_scan(q: list[string], now: list[string], alts: list[list[string]]): tuple[integer, list[list[string]], list[string]] do
+    if q == [] do {0, alts, q} else
+      a = hd(q)
+      if a == "," do wild_alt_scan(tl(q), Enum.take(q, 0), [Enum.reverse(now) | alts]) else
+        if a == "}" do {1, [Enum.reverse(now) | alts], tl(q)} else
+          if a == "\\" and tl(q) != [] do wild_alt_scan(tl(tl(q)), [hd(tl(q)), a | now], alts) else
+            wild_alt_scan(tl(q), [a | now], alts)
+          end
+        end
+      end
+    end
   end
 # The paths that match p; a path of one zero byte says the pattern is
 # malformed. d counts the directories of the pattern that are patterns.
@@ -267,13 +524,13 @@
     String.contains?(p, "*") or String.contains?(p, "?") or String.contains?(p, "[") or String.contains?(p, "\\")
   end
 # The names in the directory d that match the pattern f, each joined to d.
-#: globdir/2 needs join/2 match/4 Sys.kind/0 Sys.list/2 Sys.stat/2
+#: globdir/2 needs _tidy/2 match/4 Sys.kind/0 Sys.list/2 Sys.stat/2
   def globdir(d: string, f: string): list[string] do
     l = if Sys.stat(d, 1) < 0 or Sys.kind() != 4 do {-1, "", [d]} else Sys.list(d, -1) end
     if elem(l, 0) < 0 do Enum.take([d], 0) else
       Enum.filter(Enum.map(elem(l, 2), fn x ->
         m = Path.match(Sys.addr(f), Sys.addr(f) + byte_size(f), Sys.addr(x), Sys.addr(x) + byte_size(x))
-        if m < 0 do "\x00" else if m == 1 do Path.join(d, x) else "" end end
+        if m < 0 do "\x00" else if m == 1 do Path._tidy(d, x) else "" end end
       end), fn x -> x != "" end)
     end
   end

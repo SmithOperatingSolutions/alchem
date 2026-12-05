@@ -8576,7 +8576,7 @@ alx> Path.basename("src/main.alc", ".alc")
 Path.dirname(string) -> string
 ```
 
-Everything before the last component.
+Everything before the last component, as written: its . and .. parts stay.
 
 ```elixir
 alx> Path.dirname("src/app/main.alc")
@@ -8603,7 +8603,7 @@ true
 Path.extname(string) -> string
 ```
 
-The extension of the last component, with its dot.
+The extension of the last component, with its dot; none for a name that only starts with one.
 
 ```elixir
 alx> Path.extname("main.alc")
@@ -8619,13 +8619,15 @@ Path.join(enum[string]) -> string
 Path.join(string, string) -> string
 ```
 
-Joins path components with a separator.
+Joins path components with one separator between them and none at the end; a separator the right one starts with is dropped. The . and .. parts stay as written, as Elixir's: Path.expand resolves them.
 
 ```elixir
 alx> Path.join("src", "main.alc")
 "src/main.alc"
 alx> Path.join(["a", "b", "c"])
 "a/b/c"
+alx> Path.join("a/", "/../b/")
+"a/../b"
 ```
 
 ### Path.relative
@@ -8634,7 +8636,7 @@ alx> Path.join(["a", "b", "c"])
 Path.relative(string) -> string
 ```
 
-The path made relative: without the slashes it starts with, and . for the root.
+The path made relative: without the slash it starts with, and . for the root.
 
 ```elixir
 alx> Path.relative("/usr/local/bin")
@@ -8647,13 +8649,20 @@ alx> Path.relative("lib/a.ex")
 
 ```
 Path.relative_to(string, string) -> string
+Path.relative_to(string, string, list[tuple[atom, boolean]]) -> string
 ```
 
-The path relative to a base, or unchanged when it is not under the base.
+The path relative to a base, its . and .. parts resolved. An absolute path that is not under an absolute base stays as it is, unless force: true asks for the .. that lead to it; a relative path against a relative base is always written with them.
 
 ```elixir
 alx> Path.relative_to("/usr/local/bin", "/usr")
 "local/bin"
+alx> Path.relative_to("/usr/lib", "/etc")
+"/usr/lib"
+alx> Path.relative_to("/usr/lib", "/etc", force: true)
+"../usr/lib"
+alx> Path.relative_to("lib/a.ex", "test")
+"../lib/a.ex"
 ```
 
 ### Path.relative_to_cwd
@@ -8735,9 +8744,10 @@ alx> Path.type("docs")
 
 ```
 Path.wildcard(string) -> list[string]
+Path.wildcard(string, list[tuple[atom, boolean]]) -> list[string]
 ```
 
-The existing paths matching a glob pattern, sorted.
+The existing paths matching a pattern, sorted: ? is one character, * any run of them within a name, ** any depth of directories, [a-c] one of a set and {a,b} one of several texts. A name that starts with a dot is matched only by a part written with it in full, unless match_dot: true is given.
 
 ```elixir
 alx> File.mkdir_p("doc_wildcard")
