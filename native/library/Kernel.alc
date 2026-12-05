@@ -94,6 +94,68 @@
     end)
     ref
   end
+# Elixir's Port.open({:spawn, command}, options) and {:spawn_executable,
+# path}: the port, whose output comes to the caller as {port, {:data,
+# data}} and, with :exit_status, its end as {port, {:exit_status, status}},
+# data and exited making them of the program's messages. A process of its
+# own takes the library's port events and sends them on; cell holds the
+# port once it is open (-1 where it could not be).
+#: _port_open/6 needs _self/0 _spawn/1 _mailbox/1 _port_forward/5 Port._start/4 Process._g/0 Process._take/2 Process._check/1
+  def _port_open(path: string, args: list[string], modes: tuple[integer, integer, integer], exits: boolean, data: fn[port, string, m], exited: fn[port, integer, m]): port do
+    me = Kernel._self()
+    g = Process._g()
+    Process._check(g)
+    cell = Process._take(g, 16)
+    Sys.poke(cell, 0)
+    forwarder = Kernel._spawn(fn -> Kernel._port_forward(cell, me, exits, data, exited) end)
+    Kernel._mailbox(forwarder.at)
+    made = Port._start(path, args, forwarder.at, modes)
+    failed = case made do
+      ok(_) -> ""
+      error(why) -> why
+    end
+    if failed != "" do Sys.poke(cell, -1) end
+    if failed != "" do raise(failed) end
+    case made do
+      ok(p) ->
+        Sys.poke(cell, p.at)
+        p
+      error(_) -> %port{at: 0, k: none}
+    end
+  end
+# {:spawn, command}: the command's words, its program the first.
+#: _port_spawn/5 needs _port_open/6 OptionParser.split/1
+  def _port_spawn(line: string, modes: tuple[integer, integer, integer], exits: boolean, data: fn[port, string, m], exited: fn[port, integer, m]): port do
+    words = OptionParser.split(line)
+    if words == [] do raise("Port.open takes a command") end
+    Kernel._port_open(hd(words), tl(words), modes, exits, data, exited)
+  end
+#: _port_forward/5 needs _port_forward/5 _send/2 Process._g/0 Process._recv/3 Process._nap/1
+  def _port_forward(cell: integer, me: pid[tuple[]], exits: boolean, data: fn[port, string, m], exited: fn[port, integer, m]): integer do
+    g = Process._g()
+    at = Sys.peek(cell)
+    if at == 0 do Process._nap(g) end
+    if at <= 0 do (if at == 0 do Kernel._port_forward(cell, me, exits, data, exited) else 0 end) else
+      got = Process._recv(g, Sys.peek(g), -1)
+      event: PortEvent = Process.__any(Sys.peek(g + 184))
+      p: port = %port{at: at, k: none}
+      live = case event do
+        PortEvent.data(_) -> true
+        PortEvent.exit(_) -> false
+      end
+      text = case event do
+        PortEvent.data(t) -> t
+        PortEvent.exit(_) -> ""
+      end
+      status = case event do
+        PortEvent.data(_) -> 0
+        PortEvent.exit(n) -> n
+      end
+      if live do Kernel._send(me, data(p, text)) end
+      if not live and exits do Kernel._send(me, exited(p, status)) end
+      if live do Kernel._port_forward(cell, me, exits, data, exited) else 0 end
+    end
+  end
 # Process.demonitor(ref), as Elixir's: the monitor's message does not come.
 # The references let go are kept in the state block's word 136.
 #: _demonitor/1 needs Sys.state/0 _refs/1
@@ -199,6 +261,15 @@
 #: _line/1
   def _line(r: Binary.Read__tagged): string do
     if r == Binary.Read__tagged.eof__0 do raise("no function clause matching in a function of a string, given :eof") end
+    case r do
+      Binary.Read__tagged.__string__1(v) -> v
+      Binary.Read__tagged.eof__0 -> ""
+    end
+  end
+# The same, given to the function named: the failure names it.
+#: _line_in/2
+  def _line_in(r: Binary.Read__tagged, name: string): string do
+    if r == Binary.Read__tagged.eof__0 do raise("no function clause matching in " <> name) end
     case r do
       Binary.Read__tagged.__string__1(v) -> v
       Binary.Read__tagged.eof__0 -> ""
@@ -784,8 +855,8 @@
 # text is gone through once: strings, charlists, numbers, names and what
 # stands in #Name<...> or a sigil are told apart, the rest kept.
 #: _inspect_as/4 needs _as_scan/6 Enum.reverse/1 Enum.join/2
-  def _inspect_as(s: string, base: integer, lists: boolean, bins: boolean): string do
-    if base == 10 and not lists and not bins do s else Enum.join(Enum.reverse(Kernel._as_scan(s, 0, base, lists, bins, Enum.take([s], 0))), "") end
+  def _inspect_as(s: string, base: integer, lists: integer, bins: boolean): string do
+    if base == 10 and lists == 0 and not bins do s else Enum.join(Enum.reverse(Kernel._as_scan(s, 0, base, lists, bins, Enum.take([s], 0))), "") end
   end
 #: _as_byte/2
   def _as_byte(s: string, i: integer): integer do
@@ -808,8 +879,8 @@
       end
     end
   end
-#: _as_scan/6 needs _as_scan/6 _as_byte/2 _as_word/1 _as_run/3 _as_bytes/3 _as_based/2 IO._string_end/2 Kernel.binary_part/3
-  def _as_scan(s: string, i: integer, base: integer, lists: boolean, bins: boolean, acc: list[string]): list[string] do
+#: _as_scan/6 needs _as_scan/6 _as_byte/2 _as_word/1 _as_run/3 _as_bytes/3 _as_based/2 _as_numbers/2 _as_chars/4 IO._string_end/2 Kernel.binary_part/3
+  def _as_scan(s: string, i: integer, base: integer, lists: integer, bins: boolean, acc: list[string]): list[string] do
     n = byte_size(s)
     b = Kernel._as_byte(s, i)
     prev = Kernel._as_byte(s, i - 1)
@@ -823,10 +894,14 @@
       else
         if b == 126 and Kernel._as_byte(s, i + 1) == 99 and Kernel._as_byte(s, i + 2) == 34 do
           e = IO._string_end(s, i + 3)
-          if not lists and base == 10 do Kernel._as_scan(s, e, base, lists, bins, [binary_part(s, i, e - i) | acc]) else
+          if lists != 1 and base == 10 do Kernel._as_scan(s, e, base, lists, bins, [binary_part(s, i, e - i) | acc]) else
             Kernel._as_scan(s, e, base, lists, bins, ["[" <> Kernel._as_bytes(binary_part(s, i + 3, e - i - 4), true, base) <> "]" | acc])
           end
         else
+          if b == 91 and lists == 2 and Kernel._as_numbers(s, i + 1) > i + 1 do
+            e = Kernel._as_numbers(s, i + 1)
+            Kernel._as_scan(s, e + 1, base, lists, bins, ["~c\"" <> Kernel._as_chars(s, i + 1, e, "") <> "\"" | acc])
+          else
           if b == 126 or b == 35 do
             word = Kernel._as_run(s, i + 1, 1)
             opened = Kernel._as_byte(s, word)
@@ -854,9 +929,36 @@
               end
             end
           end
+          end
         end
       end
     end
+  end
+# Where a list of numbers alone that starts at i closes (its bracket), i
+# for one that holds anything else or nothing; and its numbers as the
+# characters of a charlist, as Elixir writes one (charlists: :as_charlists).
+#: _as_numbers/2 needs _as_numbers/2 _as_byte/2
+  def _as_numbers(s: string, i: integer): integer do
+    b = Kernel._as_byte(s, i)
+    if (b >= 48 and b <= 57) or b == 44 or b == 32 do Kernel._as_numbers(s, i + 1) else
+      if b == 93 and Kernel._as_byte(s, i - 1) >= 48 and Kernel._as_byte(s, i - 1) <= 57 do i else 0 end
+    end
+  end
+#: _as_chars/4 needs _as_chars/4 _as_run/3 _as_byte/2 _as_char/1 Kernel.binary_part/3
+  def _as_chars(s: string, i: integer, e: integer, done: string): string do
+    b = Kernel._as_byte(s, i)
+    if i >= e do done else
+      if b < 48 or b > 57 do Kernel._as_chars(s, i + 1, e, done) else
+        stop = Kernel._as_run(s, i, 0)
+        Kernel._as_chars(s, stop, e, done <> Kernel._as_char(String.to_integer(binary_part(s, i, stop - i))))
+      end
+    end
+  end
+#: _as_char/1 needs List.to_string/1
+  def _as_char(n: integer): string do
+    if n == 34 do "\\\"" else if n == 92 do "\\\\" else if n == 10 do "\\n" else if n == 9 do "\\t" else if n == 13 do "\\r" else if n == 27 do "\\e" else if n == 7 do "\\a" else if n == 8 do "\\b" else if n == 127 do "\\d" else if n == 12 do "\\f" else if n == 11 do "\\v" else if n == 0 do "\\0" else
+      if n < 32 do "\\x" <> (if n < 16 do "0" else "" end) <> Integer.to_string(n, 16) else List.to_string([n]) end
+    end end end end end end end end end end end end
   end
 # A number in the base, as Elixir writes it: 0xFF, 0b101, 0o100.
 #: _as_based/2
