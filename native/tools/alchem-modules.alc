@@ -180,13 +180,21 @@ defmodule AlchemModules do
         # The calls outside the modules (scripted?), made where main starts:
         # on the line of def main ... do, after it.
         seen = Enum.map(all, fn {n, _, _} -> written_name(n) end)
-        script = if not own or name != main_name do [] else
+        # (Those written after the call of main are made where main ends.)
+        called = case Enum.find_index(lines, fn line -> main_call?(String.trim(line), seen) end) do
+          some(i) -> i
+          none -> length(lines)
+        end
+        outside = if not own or name != main_name do [] else
           Enum.flat_map(Enum.with_index(lines), fn {line, i} ->
             s = String.trim(line)
             inside = Enum.any?(all, fn {_, a, b} -> i + 1 >= a and i + 1 <= b end)
-            if inside or not scripted?(s) or main_call?(s, seen) do [] else [s] end
+            if inside or not scripted?(s) or main_call?(s, seen) do [] else [{s, i}] end
           end)
         end
+        ending = main_end(lines, first, last)
+        script = Enum.flat_map(outside, fn {s, i} -> if i < called or ending < 0 do [s] else [] end end)
+        later = Enum.flat_map(outside, fn {s, i} -> if i < called or ending < 0 do [] else [s] end end)
         starting = if script == [] do -1 else
           case Enum.find(Enum.with_index(lines), fn {line, i} -> starts_main?(line, i + 1, first, last) end) do
             some({_, i}) -> i
@@ -210,7 +218,7 @@ defmodule AlchemModules do
             if i + 1 == first do
               # A wrapped unit's imports go on its defmodule, before its block.
               if wrapped?(name) do (if first > 1 do targeted(line) else opening <> targeted(line) end) <> (if first == last do closing else "" end) else imported(line, Enum.join(imports, "")) end
-            else (if i + 1 == last do line <> closing else (if i == starting do String.replace(line, "def main do", "def main() do") <> started else line end) end) end
+            else (if i + 1 == last do line <> closing else (if i == starting do String.replace(line, "def main do", "def main() do") <> started else (if i == ending and later != [] do ended_with(line, later) else line end) end) end) end
           end
           end
         end)
@@ -218,6 +226,23 @@ defmodule AlchemModules do
     end
   end
 
+  # The line (from 0) of the end that closes def main ... do, the first
+  # after it as far in; -1 where main is not written so.
+  def main_end(lines: list[string], first: integer, last: integer): integer do
+    case Enum.find(Enum.with_index(lines), fn {line, i} -> starts_main?(line, i + 1, first, last) end) do
+      none -> -1
+      some({opened, at}) ->
+        indent = String.slice(opened, 0, String.length(opened) - String.length(String.trim_leading(opened)))
+        case Enum.find(Enum.with_index(lines), fn {line, i} -> i > at and i + 1 < last and line == indent <> "end" end) do
+          some({_, i}) -> i
+          none -> -1
+        end
+    end
+  end
+  # main's end with the calls made before it.
+  def ended_with(line: string, later: list[string]): string do
+    String.slice(line, 0, String.length(line) - 3) <> Enum.join(later, "; ") <> " end"
+  end
   def starts_main?(line: string, n: integer, first: integer, last: integer): boolean do n > first and n < last and main_line?(line) end
   # The line def main ... do that starts main's block.
   def main_line?(line: string): boolean do

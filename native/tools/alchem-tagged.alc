@@ -339,13 +339,13 @@ defmodule AlchemTagged do
     declaring = Enum.any?(files, fn {_, text} -> String.contains?(text, "@type") or String.contains?(text, "@opaque") or served?(text) or String.contains?(text, "defstruct") or String.contains?(text, "defexception") or errors_named(text) != [] or erlang_text?(text) or String.contains?(text, ", do:") end)
     spelled = Enum.filter(files, fn {_, text} -> elixir_spelled?(text) end) != []
     bare = Enum.any?(made, fn {_, _, _, _, fields} -> fields == -26 end)
-    bitty = Enum.any?(files, fn {_, text} -> String.contains?(text, "<<") or String.contains?(text, "match?(") end)
+    bitty = Enum.any?(files, fn {_, text} -> String.contains?(text, "<<") or String.contains?(text, "match?(") or escaped_sigil?(text) end)
     if made == [] and not declaring and not spelled and not bare and not bitty do files else
       # A program that sends messages: where a message is made a variant,
       # and what receives them (receive_edits).
       messaging = Enum.any?(made, fn {_, _, _, _, fields} -> fields == -14 end)
       parsed = Enum.map(files, fn {path, text} ->
-        if declaring or elixir_spelled?(text) or messaging or bare or String.contains?(text, "<<") or Enum.any?(made, fn {_, _, _, _, fields} -> fields == -2 or fields == -17 or fields == -61 or fields == -64 or fields == -66 or fields == -67 or fields == -68 or fields == -65 or fields == -18 or fields == -19 or fields == -29 or fields == -30 or fields == -31 or fields == -35 or fields == -36 or fields == -37 or fields == -38 or fields == -33 or fields == -34 or fields == -39 or fields == -40 or fields == -41 or fields == -42 or fields == -43 or fields == -44 or fields == -46 or fields == -47 or fields == -48 or fields == -51 or fields == -56 or fields == -57 or fields == -58 or fields == -59 end) or String.contains?(text, "match?(") do
+        if declaring or elixir_spelled?(text) or messaging or bare or String.contains?(text, "<<") or Enum.any?(made, fn {_, _, _, _, fields} -> fields == -2 or fields == -17 or fields == -61 or fields == -64 or fields == -66 or (fields <= -67 and fields >= -72) or fields == -65 or fields == -18 or fields == -19 or fields == -29 or fields == -30 or fields == -31 or fields == -35 or fields == -36 or fields == -37 or fields == -38 or fields == -33 or fields == -34 or fields == -39 or fields == -40 or fields == -41 or fields == -42 or fields == -43 or fields == -44 or fields == -46 or fields == -47 or fields == -48 or fields == -51 or fields == -56 or fields == -57 or fields == -58 or fields == -59 end) or String.contains?(text, "match?(") do
           case AlchemParse.parse_expressions(text) do
             ok({tree, spans, exprs}) -> {path, text, some(tree), spans, exprs}
             error(_) -> {path, text, none, [], []}
@@ -906,24 +906,27 @@ defmodule AlchemTagged do
           label = of.("label", "")
           labelled = if label == "" do "\"\"" else if String.starts_with?(label, ":") do "\"" <> binary_part(label, 1, byte_size(label) - 1) <> ": \"" else "(" <> label <> ") <> \": \"" end end
           sep = if piped do "" else ", " end
+          based = of.("base", ":decimal")
+          as = (if based == ":hex" do "16" else if based == ":binary" do "2" else if based == ":octal" do "8" else "10" end end end) <> ", " <> (if of.("charlists", "") == ":as_lists" do "true" else "false" end) <> ", " <> (if of.("binaries", "") == ":as_binaries" do "true" else "false" end)
+          plain = as == "10, false, false"
           if io != none do
             form = if limits == [] do "inspect__w" else "inspect__o" end
             device = Enum.at(args, 0, AlchemJson.J.null)
             err = length(args) == 3 and text(AlchemJson.get(device, "Value"), "Text") == "stderr"
             value = offset(text, starts, number(Enum.at(args, 1, AlchemJson.J.null), "Line"), number(Enum.at(args, 1, AlchemJson.J.null), "Column"))
             dropped = if length(args) == 3 and value > open do [{form, %Edit{start: open + 1, stop: value, text: ""}}] else [] end
-            given = Enum.join((if limits == [] do [] else [limited] end) ++ [labelled, width, if err do "true" else "false" end], ", ")
+            given = Enum.join((if limits == [] do [] else [limited] end) ++ [labelled, width, if err do "true" else "false" end, as], ", ")
             [{form, %Edit{start: at, stop: at + 10, text: form}}, {form, %Edit{start: comma, stop: close - 1, text: sep <> given}}] ++ dropped
           else
             pretty = of.("pretty", "") != "" or of.("width", "") != ""
             laid = "IO.laid(" 
             tail = of.("pretty", "false") <> ", " <> width
             if piped do
-              [{"", %Edit{start: comma, stop: close - 1, text: limited}}] ++ (if pretty do [{"", %Edit{start: close, stop: close, text: " |> IO.laid(" <> tail <> ")"}}] else [] end)
+              [{"", %Edit{start: comma, stop: close - 1, text: limited}}] ++ (if pretty or not plain do [{"", %Edit{start: close, stop: close, text: (if plain do "" else " |> Kernel._inspect_as(" <> as <> ")" end) <> (if pretty do " |> IO.laid(" <> tail <> ")" else "" end)}}] else [] end)
             else
-              if pretty do
-                [{"", %Edit{start: at, stop: at, text: laid}}, {"", %Edit{start: comma, stop: close - 1, text: (if limits == [] do "" else ", " <> limited end) <> "), " <> tail}}]
-              else [{"", %Edit{start: comma, stop: close - 1, text: ", " <> limited}}] end
+              if pretty or not plain do
+                [{"", %Edit{start: at, stop: at, text: (if pretty do laid else "" end) <> (if plain do "" else "Kernel._inspect_as(" end)}}, {"", %Edit{start: comma, stop: close - 1, text: (if limits == [] do "" else ", " <> limited end) <> (if plain do "" else "), " <> as end) <> (if pretty do "), " <> tail else "" end)}}]
+              else [{"", %Edit{start: comma, stop: close - 1, text: if limits == [] do "" else ", " <> limited end}}] end
             end
           end
         end
@@ -945,8 +948,8 @@ defmodule AlchemTagged do
   def optioned_helper(form: string): string do
     if form == "" do "" else
       limited = form == "inspect__o"
-      shown = "label <> IO.laid_out(inspect(x" <> (if limited do ", o" else "" end) <> "), w)"
-      "\n  def " <> form <> "(x: a, " <> (if limited do "o: list[tuple[atom, integer]], " else "" end) <> "label: string, w: integer, err: boolean): a do\n    if err do IO.puts(:stderr, " <> shown <> ") else IO.puts(" <> shown <> ") end\n    x\n  end\n"
+      shown = "label <> IO.laid_out(Kernel._inspect_as(inspect(x" <> (if limited do ", o" else "" end) <> "), base, lists, bins), w)"
+      "\n  def " <> form <> "(x: a, " <> (if limited do "o: list[tuple[atom, integer]], " else "" end) <> "label: string, w: integer, err: boolean, base: integer, lists: boolean, bins: boolean): a do\n    if err do IO.puts(:stderr, " <> shown <> ") else IO.puts(" <> shown <> ") end\n    x\n  end\n"
     end
   end
   # The [] written after a value, with its comma, as spaces: from the last
@@ -1150,16 +1153,37 @@ defmodule AlchemTagged do
   # opts[:key] over a keyword list (-67, AlchemTyping.index):
   # Keyword.get(opts, :key).
   def keyed_edits(text: string, starts: map[integer, integer], exprs: list[tuple[integer, integer, string, integer, integer, integer, integer]], noted: list[tuple[string, integer, integer, string, integer]]): list[Edit] do
-    Enum.flat_map(Enum.uniq(noted), fn {_, line, column, kind, fields} ->
+    made = Enum.map(Enum.uniq(noted), fn {_, line, column, kind, fields} ->
       case extent_of(text, starts, exprs, kind, Integer.to_string(line), Integer.to_string(column)) do
         some({from, to}) ->
           bracket = bracket_before(text, to - 2, 0)
-          if bracket < 0 or AlchemLexer.byte(text, to - 1) != 93 do [] else
-            [%Edit{start: from, stop: to, text: (if fields == -68 do "Map.get(" else "Keyword.get(" end) <> AlchemLexer.part(text, from, bracket) <> ", " <> AlchemLexer.part(text, bracket + 1, to - 1) <> ")"}]
-          end
+          if bracket < 0 or AlchemLexer.byte(text, to - 1) != 93 do [] else keyed_made(text, from, bracket, to, fields) end
         none -> []
       end
     end)
+    # (Of two that start at one place, m[a][b], the inner is listed first:
+    # the outer's function stands before it.)
+    Enum.flat_map(Enum.sort_by(made, fn edits -> wrap_reach(edits) end), fn edits -> edits end)
+  end
+  # [] where nothing says what it would hold (-72, AlchemTyping.empty_default):
+  # a list of one such value, none of it taken.
+  def emptied_edits(text: string, starts: map[integer, integer], here: list[tuple[string, integer, integer, string, integer]]): list[Edit] do
+    Enum.flat_map(Enum.uniq(here), fn {_, line, column, value, fields} ->
+      at = offset(text, starts, line, column)
+      close = if fields != -72 or at < 0 or AlchemLexer.byte(text, at) != 91 do -1 else bracket_end(text, at + 1, 1) end
+      if close < 0 or String.trim(AlchemLexer.part(text, at + 1, close - 1)) != "" do [] else [%Edit{start: at, stop: close, text: "Enum.take([" <> value <> "], 0)"}] end
+    end)
+  end
+  # The function a key is looked up with, around what is written (the
+  # value before the bracket may be made anew itself); a record's field;
+  # nil for a field the record does not have.
+  def keyed_made(text: string, from: integer, bracket: integer, to: integer, fields: integer): list[Edit] do
+    if fields == -71 do [%Edit{start: from, stop: to, text: "Kernel._nothing()"}] else
+      if fields == -70 do [%Edit{start: bracket, stop: to, text: "." <> String.trim_leading(String.trim(AlchemLexer.part(text, bracket + 1, to - 1)), ":")}] else
+        name = if fields == -67 do "Keyword.get(" else if fields == -68 do "Map.get(" else "Kernel._maybe_get(" end end
+        [%Edit{start: from, stop: from, text: name}, %Edit{start: bracket, stop: bracket + 1, text: ", "}, %Edit{start: to - 1, stop: to, text: ")"}]
+      end
+    end
   end
   # name[key] whose span the parser did not note (within an interpolation):
   # from the name before its bracket, at at, to past the bracket's close.
@@ -2022,8 +2046,8 @@ defmodule AlchemTagged do
     end)
     # (opts[:key] is written anew whole, a name and an atom: before the
     # wraps, which stand around it.)
-    keyed = keyed_edits(text, starts, exprs, Enum.filter(Enum.uniq(here), fn {_, _, _, _, fields} -> fields == -67 or fields == -68 end))
-    all = declarations ++ kept ++ calls ++ modules ++ options ++ keyed ++ wraps ++ serving ++ impl_edits(text)
+    keyed = keyed_edits(text, starts, exprs, Enum.filter(Enum.uniq(here), fn {_, _, _, _, fields} -> fields <= -67 and fields >= -71 end))
+    all = declarations ++ kept ++ calls ++ modules ++ options ++ keyed ++ emptied_edits(text, starts, here) ++ wraps ++ serving ++ impl_edits(text) ++ sigil_edits(text, starts)
     outside = Enum.filter(all, fn e -> not Enum.any?(settled, fn s -> e.start >= s.start and e.stop <= s.stop and not (e.start == s.start and e.stop == s.stop) and not closes_before?(e, s) end) end)
     {bits_made, functions} = case tree do
       some(t) -> bits_edits(text, starts, t, exprs, Enum.uniq(here), outside, module, tables)
@@ -2442,6 +2466,42 @@ defmodule AlchemTagged do
   end
 
   # @impl true, which the compiler does not read: spaces in its place.
+  # Elixir's ~c and ~s read the escapes of their text, \n a line break,
+  # where the compiler's sigils keep the backslash: one whose text has a
+  # backslash and holds no value is given as the string of that text,
+  # String.to_charlist of it for ~c.
+  def escaped_sigil?(text: string): boolean do
+    (String.contains?(text, "~c") or String.contains?(text, "~s")) and String.contains?(text, "\\")
+  end
+  def sigil_edits(text: string, starts: map[integer, integer]): list[Edit] do
+    if not escaped_sigil?(text) do [] else
+      case AlchemLexer.scan(text) do
+        error(_) -> []
+        ok({tokens, _}) ->
+          Enum.flat_map(tokens, fn t ->
+            at = if t.kind == "sigil" do offset(text, starts, t.line, t.column) else -1 end
+            letter = AlchemLexer.byte(text, at + 1)
+            opened = AlchemLexer.byte(text, at + 2)
+            close = if opened == 40 do 41 else if opened == 91 do 93 else if opened == 123 do 125 else if opened == 60 do 62 else opened end end end end
+            stop = if at < 0 or (letter != 99 and letter != 115) or AlchemLexer.starts?(text, at + 2, "\"\"\"") do -1 else sigil_close(text, at + 3, close) end
+            body = if stop < 0 do "" else AlchemLexer.part(text, at + 3, stop) end
+            if stop < 0 or not String.contains?(body, "\\") or String.contains?(body, "\u{23}{") do [] else
+              quoted = if close == 34 do body else String.replace(String.replace(body, "\\" <> AlchemLexer.part(text, stop, stop + 1), AlchemLexer.part(text, stop, stop + 1)), "\"", "\\\"") end
+              [%Edit{start: at, stop: stop + 1, text: if letter == 99 do "String.to_charlist(\"" <> quoted <> "\")" else "\"" <> quoted <> "\"" end}]
+            end
+          end)
+      end
+    end
+  end
+  # Where a one-line sigil's text closes, from at: -1 where its line ends first.
+  def sigil_close(text: string, at: integer, close: integer): integer do
+    b = AlchemLexer.byte(text, at)
+    if b < 0 or b == 10 do -1 else
+      if b == 92 do sigil_close(text, at + 2, close) else
+        if b == close do at else sigil_close(text, at + 1, close) end
+      end
+    end
+  end
   def impl_edits(text: string): list[Edit] do
     if not String.contains?(text, "@impl") do [] else impl_from(text, 0, []) end
   end

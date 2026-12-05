@@ -1,18 +1,19 @@
 # Path: the functions written in Alchem.
 # Elixir's join: the right path made relative and put after the left, one
 # separator between them and none at the end. "." and ".." stay as written.
-#: join/2 needs _wjoin/1 _wslash/1 _unsep/1 _rel/1
+# On Windows a backslash separates too, and is written /, as Elixir's.
+#: join/2 needs _wslash/1 _joined/2
   def join(left: string, right: string): string do
-    if Sys.windows() == 1 do
-      Path._wslash(Path._wjoin([left, right]))
-    else
-      Path._unsep(
-        if right == "/" do Path._unsep(left) else
-          if left == "" do Path._rel(right) else
-            if left == "/" do "/" <> Path._rel(right) else Path._unsep(left) <> "/" <> Path._rel(right) end
-          end
-        end)
-    end
+    if Sys.windows() == 1 do Path._joined(Path._wslash(left), Path._wslash(right)) else Path._joined(left, right) end
+  end
+#: _joined/2 needs _unsep/1 _rel/1
+  def _joined(left: string, right: string): string do
+    Path._unsep(
+      if right == "/" do Path._unsep(left) else
+        if left == "" do Path._rel(right) else
+          if left == "/" do "/" <> Path._rel(right) else Path._unsep(left) <> "/" <> Path._rel(right) end
+        end
+      end)
   end
 #: _unsep/1 needs String.ends_with?/2 Kernel.binary_part/3
   def _unsep(path: string): string do
@@ -56,12 +57,10 @@
       end
     end
   end
-#: join/1 needs join/2 _wjoin/1 _wslash/1
+#: join/1 needs join/2 join/1 _wslash/1
   def join(parts: list[string]): string do
     if parts == [] do raise("cannot join an empty list of paths") end
-    if Sys.windows() == 1 do Path._wslash(Path._wjoin(parts)) else
-      if tl(parts) == [] do hd(parts) else Path.join([Path.join(hd(parts), hd(tl(parts))) | tl(tl(parts))]) end
-    end
+    if tl(parts) == [] do (if Sys.windows() == 1 do Path._wslash(hd(parts)) else hd(parts) end) else Path.join([Path.join(hd(parts), hd(tl(parts))) | tl(tl(parts))]) end
   end
 #: split/1 needs _wslash/1
   def split(given: string): list[string] do
@@ -343,20 +342,14 @@
   def wildcard(p: string): list[string] do
     Path.wildcard(p, Enum.take([{:match_dot, false}], 0))
   end
-#: wildcard/2 needs Enum.sort/1 glob/2 split/1 _wild_from/3
+#: wildcard/2 needs Enum.sort/1 split/1 _wild_from/3
   def wildcard(p: string, options: list[tuple[atom, boolean]]): list[string] do
-    if Sys.windows() == 1 do
-      # On Windows a backslash parts the directories of a pattern, as for
-      # filepath.Glob there, and escapes nothing.
-      r = Path.glob(String.replace(p, "\\", "/"), 0)
-      if "\x00" in r do raise("malformed wildcard pattern") end
-      Enum.sort(r)
-    else
-      parts = Path.split(p)
-      dots = if {:match_dot, true} in options do true else false end
-      if parts == [] do Enum.take([p], 0) else
-        if hd(parts) == "/" do Enum.sort(Path._wild_from("/", tl(parts), dots)) else Enum.sort(Path._wild_from("", parts, dots)) end
-      end
+    # (On Windows a backslash parts the directories of a pattern, and
+    # escapes nothing.)
+    parts = Path.split(p)
+    dots = if {:match_dot, true} in options do true else false end
+    if parts == [] do Enum.take([p], 0) else
+      if hd(parts) == "/" do Enum.sort(Path._wild_from("/", tl(parts), dots)) else Enum.sort(Path._wild_from("", parts, dots)) end
     end
   end
 #: _wild_join/2 needs String.ends_with?/2
@@ -392,7 +385,11 @@
           end
         else
           pattern = String.graphemes(part)
-          Enum.flat_map(Path._wild_names(base, dots), fn name ->
+          # (A pattern that is not well formed fails though the directory
+          # holds nothing to match it against.)
+          formed = Path._wild_match(pattern, Enum.take(pattern, 0))
+          names = if formed do Path._wild_names(base, dots) else Path._wild_names(base, dots) end
+          Enum.flat_map(names, fn name ->
             if Path._wild_match(pattern, String.graphemes(name)) do Path._wild(Path._wild_join(base, name), tl(parts), dots) else Enum.take([name], 0) end
           end)
         end
