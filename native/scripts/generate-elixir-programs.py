@@ -26,7 +26,9 @@ PROGRAMS = ROOT / 'tests/elixir'
 def answer(elixir, script):
     with tempfile.TemporaryDirectory(prefix='alchem-elixir-program-') as d:
         shutil.copy(script, Path(d) / script.name)
-        done = subprocess.run([elixir, script.name], cwd=d, capture_output=True, timeout=300)
+        # NAME.stdin, where there is one, is what the program reads.
+        given = script.with_suffix('.stdin')
+        done = subprocess.run([elixir, script.name], cwd=d, capture_output=True, timeout=300, input=given.read_bytes() if given.exists() else b'')
         return done.stdout, done.returncode
 
 

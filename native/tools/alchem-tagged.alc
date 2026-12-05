@@ -476,7 +476,7 @@ defmodule AlchemTagged do
      %Declared{module: "DynamicSupervisor", tagged: ["init_result"], aliases: []},
      %Declared{module: "Task", tagged: ["yield_result"], aliases: []},
      %Declared{module: "Registry", tagged: ["registered", "taken", "updated", "found"], aliases: []},
-     %Declared{module: "Binary", tagged: ["integer_parsed", "float_parsed", "file_done", "fetched", "datetime_parsed"], aliases: []}]
+     %Declared{module: "Binary", tagged: ["integer_parsed", "float_parsed", "file_done", "fetched", "datetime_parsed", "read"], aliases: []}]
   end
 
   # Whether a text may use GenServer, mark a callback with @impl or end a
@@ -775,8 +775,14 @@ defmodule AlchemTagged do
             some(call) ->
               at = offset(text, starts, line, column)
               args = AlchemJson.items_of(AlchemJson.get(call, "Args"))
-              form = if length(args) == 1 do "inspect___" else if length(args) == 2 and labelled?(Enum.at(args, 1, AlchemJson.J.null)) do "inspect__l" else "" end end
-              if at < 0 or form == "" or not AlchemLexer.starts?(text, at, "IO.inspect") do [] else [{form, %Edit{start: at, stop: at + 10, text: form}}] end
+              options = Enum.at(args, 1, AlchemJson.J.null)
+              # (No options written, []: as with none.)
+              bare = length(args) == 2 and unlabelled?(options)
+              form = if length(args) == 1 or bare do "inspect___" else if length(args) == 2 and labelled?(options) do (if atom_labelled?(options) do "inspect__a" else "inspect__l" end) else "" end end
+              ended = if bare do closing(text, AlchemLexer.index_of(text, at, 40) + 1, 1) else -1 end
+              if at < 0 or form == "" or not AlchemLexer.starts?(text, at, "IO.inspect") do [] else
+                [{form, %Edit{start: at, stop: at + 10, text: form}}] ++ Enum.map(if ended < 0 do [] else bare_options(text, ended) end, fn cut -> {form, cut} end)
+              end
             none -> []
           end
         end)
@@ -784,10 +790,34 @@ defmodule AlchemTagged do
         helpers = Enum.join(Enum.map(forms, fn form -> if form == "inspect___" do
           "\n  def inspect___(x: a): a do\n    IO.puts(IO.laid_out(inspect(x)))\n    x\n  end\n"
         else
+        if form == "inspect__a" do
+          "\n  def inspect__a(x: a, o: list[tuple[atom, atom]]): a do\n    IO.puts(inspect__alabel(o) <> IO.laid_out(inspect(x)))\n    x\n  end\n  def inspect__alabel(o: list[tuple[atom, atom]]): string do\n    case o do\n      [] -> \"\"\n      [{k, v} | rest] -> if k == :label do Atom.to_string(v) <> \": \" else inspect__alabel(rest) end\n    end\n  end\n"
+        else
           "\n  def inspect__l(x: a, o: list[tuple[atom, string]]): a do\n    IO.puts(inspect__label(o) <> IO.laid_out(inspect(x)))\n    x\n  end\n  def inspect__label(o: list[tuple[atom, string]]): string do\n    case o do\n      [] -> \"\"\n      [{k, v} | rest] -> if k == :label do v <> \": \" else inspect__label(rest) end\n    end\n  end\n"
+        end
         end end), "")
         Enum.map(calls, fn {_, edit} -> edit end) ++ (if helpers == "" or ending < 0 do [] else [%Edit{start: ending, stop: ending, text: helpers}] end)
     end
+  end
+  # The [] written after a value, with its comma, as spaces: from the last
+  # comma before the call's closing bracket.
+  def bare_options(text: string, close: integer): list[Edit] do
+    bracket = last_before(text, close - 1, 91)
+    comma = if bracket < 0 do -1 else last_before(text, bracket, 44) end
+    if comma < 0 or String.trim(AlchemLexer.part(text, comma + 1, close - 1)) != "[]" do [] else [%Edit{start: comma, stop: close - 1, text: ""}] end
+  end
+  def last_before(text: string, at: integer, wanted: integer): integer do
+    if at < 0 do -1 else
+      if AlchemLexer.byte(text, at) == wanted do at else last_before(text, at - 1, wanted) end
+    end
+  end
+  def unlabelled?(options: AlchemJson.J): boolean do
+    text(options, "Kind") == "list" and AlchemJson.items_of(AlchemJson.get(options, "Args")) == []
+  end
+  def atom_labelled?(options: AlchemJson.J): boolean do
+    first = Enum.at(AlchemJson.items_of(AlchemJson.get(options, "Args")), 0, AlchemJson.J.null)
+    value = Enum.at(AlchemJson.items_of(AlchemJson.get(first, "Args")), 1, AlchemJson.J.null)
+    text(value, "Kind") == "literal" and text(AlchemJson.get(value, "Value"), "Kind") == "atom"
   end
   # Options of which the first is label:.
   def labelled?(options: AlchemJson.J): boolean do
@@ -1095,12 +1125,12 @@ defmodule AlchemTagged do
     end)
   end
   def posix_start?(text: string, at: integer): boolean do
-    Enum.any?(["File.", "Map.", "Keyword.", "Enum.", "Base.", "Path.", "System.", "Date.", "Time.", "NaiveDateTime.", "DateTime.", "Duration."], fn m -> AlchemLexer.starts?(text, at, m) end)
+    Enum.any?(["File.", "IO.", "Map.", "Keyword.", "Enum.", "Base.", "Path.", "System.", "Date.", "Time.", "NaiveDateTime.", "DateTime.", "Duration."], fn m -> AlchemLexer.starts?(text, at, m) end)
   end
   # What the result is given to: Kernel._posix or Kernel._posix_done for
   # File's, Kernel._fetched for a fetch's {:ok, value} or :error.
   def posix_made(kind: string): string do
-    if kind == "_fetched" or kind == "_calendar" do "Kernel." <> kind else "Kernel._posix" <> kind end
+    if kind == "_fetched" or kind == "_calendar" or kind == "_read" or kind == "_read_line" do "Kernel." <> kind else "Kernel._posix" <> kind end
   end
   # A match pattern Registry.match, count_match or unregister_match is
   # given (-58, AlchemTyping.pattern_matched): the compiler is given the
