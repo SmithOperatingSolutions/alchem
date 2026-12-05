@@ -95,7 +95,7 @@ defmodule AlchemTagged do
     end)
     at = if unions == [] or last < 1 do -1 else offset(text, starts, last, 1) end
     added = if at < 0 do [] else [%Edit{start: at, stop: at, text: Enum.join(Enum.map(unions, fn u -> "  " <> u <> "\n" end), "")}] end
-    applied(text, Enum.sort_by(edits ++ added, fn e -> 0 - e.start end))
+    applied(text, Enum.sort_by(edits ++ added, fn e -> edit_order(e) end))
   end
   # A file with a union of shapes the checker learned (-54,
   # AlchemTyping.shapes_noted) written in: @type name :: union on a line of
@@ -140,7 +140,7 @@ defmodule AlchemTagged do
     # A type written whole (=type) needs no @type.
     declared = if String.starts_with?(union, "=") do [] else [%Edit{start: ending, stop: ending, text: "  @type " <> name <> " :: " <> union <> "\n"}] end
     if taken == [] or ending < 0 do text else
-      applied(text, Enum.sort_by(taken ++ declared, fn e -> 0 - e.start end))
+      applied(text, Enum.sort_by(taken ++ declared, fn e -> edit_order(e) end))
     end
   end
   # A rescue arm's name made Elixir's RuntimeError of the failure's
@@ -186,7 +186,7 @@ defmodule AlchemTagged do
   def bracketed_line(line: string): string do
     rest = String.trim_leading(line)
     word = if String.starts_with?(rest, "def ") do "def " else if String.starts_with?(rest, "defp ") do "defp " else "" end end
-    if word == "" do line else
+    if word == "" do for_lined(line, rest) else
       head = byte_size(line) - byte_size(rest) + byte_size(word)
       after_word = String.trim_leading(binary_part(line, head, byte_size(line) - head))
       start = byte_size(line) - byte_size(after_word)
@@ -202,6 +202,18 @@ defmodule AlchemTagged do
         named = if not bare or String.starts_with?(tail, "::") do line else binary_part(line, 0, stop) <> "()" <> tail end
         one_lined(named, stop)
       end
+    end
+  end
+  # for x <- list, do: expression, a statement all on its line: for x <-
+  # list do expression end, as the compiler takes a for that gives nothing.
+  def for_lined(line: string, rest: string): string do
+    # (A script's first statement is on the line of its main.)
+    scripted = case String.split(line, " def main() do for ", [parts: 2]) do
+      [before, _] -> if String.starts_with?(before, "defmodule ") do byte_size(before) + 15 else -1 end
+      _ -> -1
+    end
+    if scripted > 0 do one_lined(line, scripted) else
+      if not String.starts_with?(rest, "for ") do line else one_lined(line, byte_size(line) - byte_size(rest)) end
     end
   end
   # def name(...), do: expression, all on its line: def name(...) do
@@ -333,7 +345,7 @@ defmodule AlchemTagged do
       # and what receives them (receive_edits).
       messaging = Enum.any?(made, fn {_, _, _, _, fields} -> fields == -14 end)
       parsed = Enum.map(files, fn {path, text} ->
-        if declaring or elixir_spelled?(text) or messaging or bare or String.contains?(text, "<<") or Enum.any?(made, fn {_, _, _, _, fields} -> fields == -2 or fields == -17 or fields == -61 or fields == -64 or fields == -66 or fields == -67 or fields == -65 or fields == -18 or fields == -19 or fields == -29 or fields == -30 or fields == -31 or fields == -35 or fields == -36 or fields == -37 or fields == -38 or fields == -33 or fields == -34 or fields == -39 or fields == -40 or fields == -41 or fields == -42 or fields == -43 or fields == -44 or fields == -46 or fields == -47 or fields == -48 or fields == -51 or fields == -56 or fields == -57 or fields == -58 or fields == -59 end) or String.contains?(text, "match?(") do
+        if declaring or elixir_spelled?(text) or messaging or bare or String.contains?(text, "<<") or Enum.any?(made, fn {_, _, _, _, fields} -> fields == -2 or fields == -17 or fields == -61 or fields == -64 or fields == -66 or fields == -67 or fields == -68 or fields == -65 or fields == -18 or fields == -19 or fields == -29 or fields == -30 or fields == -31 or fields == -35 or fields == -36 or fields == -37 or fields == -38 or fields == -33 or fields == -34 or fields == -39 or fields == -40 or fields == -41 or fields == -42 or fields == -43 or fields == -44 or fields == -46 or fields == -47 or fields == -48 or fields == -51 or fields == -56 or fields == -57 or fields == -58 or fields == -59 end) or String.contains?(text, "match?(") do
           case AlchemParse.parse_expressions(text) do
             ok({tree, spans, exprs}) -> {path, text, some(tree), spans, exprs}
             error(_) -> {path, text, none, [], []}
@@ -1095,12 +1107,12 @@ defmodule AlchemTagged do
             some({_, _, _, l1, c1, l2, c2}) ->
               from = offset(text, starts, l1, c1)
               to = if l2 == 0 do byte_size(text) else offset(text, starts, l2, c2) end
-              if from < 0 or to < from do none else some({from, trimmed_end(text, from, to)}) end
+              if from < 0 or to < from do none else some({from, trimmed_end(text, from, before_do(text, from, to))}) end
             none ->
               if side != "left" do none else
                 from = leftmost(text, starts, operand)
                 to = offset(text, starts, line, column)
-                if from < 0 or to < from do none else some({from, trimmed_end(text, from, to)}) end
+                if from < 0 or to < from do none else some({from, trimmed_end(text, from, before_do(text, from, to))}) end
               end
           end
           case extent do
@@ -1133,17 +1145,17 @@ defmodule AlchemTagged do
     # its end, as the gathering function places those of <<...>>.
     ending = trimmed_end(text, 0, byte_size(text)) - 3
     laid = laid_edits(text, starts, some(tree), Enum.filter(here, fn {_, _, _, _, fields} -> fields == -34 end), ending)
-    keyword_if_edits(text, starts, tree, exprs) ++ floated ++ laid ++ capture_edits(text, starts, tree, exprs) ++ thunk_edits(text, starts, Enum.filter(here, fn {_, _, _, _, fields} -> fields == -40 or fields == -41 end), module, tables) ++ option_edits(text, starts, Enum.filter(here, fn {_, _, _, _, fields} -> fields == -43 end)) ++ record_edits(text, starts, Enum.filter(here, fn {_, _, _, _, fields} -> fields == -44 end)) ++ record_call_edits(text, starts, tree, exprs, Enum.filter(here, fn {_, _, _, _, fields} -> fields == -46 end)) ++ char_edits(text, starts) ++ listener_edits(text, starts, exprs, Enum.filter(here, fn {_, _, _, _, fields} -> fields == -47 end), module, tables) ++ with_else_edits(text, starts, tree, exprs, Enum.filter(here, fn {_, _, _, _, fields} -> fields == -48 end), module, tables) ++ or_else_edits(text, starts, exprs, Enum.filter(here, fn {_, _, _, _, fields} -> fields == -51 end)) ++ settled_edits(text, starts, exprs, Enum.filter(here, fn {_, _, _, _, fields} -> fields == -56 end)) ++ pattern_edits(text, starts, Enum.filter(here, fn {_, _, _, _, fields} -> fields == -58 end), module, tables) ++ posix_edits(text, starts, Enum.filter(here, fn {_, _, _, _, fields} -> fields == -59 end))
+    keyword_if_edits(text, starts, tree, exprs) ++ floated ++ laid ++ capture_edits(text, starts, tree, exprs) ++ thunk_edits(text, starts, Enum.filter(here, fn {_, _, _, _, fields} -> fields == -40 or fields == -41 end), module, tables) ++ option_edits(text, starts, Enum.filter(here, fn {_, _, _, _, fields} -> fields == -43 end)) ++ record_edits(text, starts, Enum.filter(here, fn {_, _, _, _, fields} -> fields == -44 end)) ++ record_call_edits(text, starts, tree, exprs, Enum.filter(here, fn {_, _, _, _, fields} -> fields == -46 end)) ++ char_edits(text, starts) ++ listener_edits(text, starts, exprs, Enum.filter(here, fn {_, _, _, _, fields} -> fields == -47 end), module, tables) ++ with_else_edits(text, starts, tree, exprs, Enum.filter(here, fn {_, _, _, _, fields} -> fields == -48 end), module, tables) ++ or_else_edits(text, starts, exprs, here) ++ settled_edits(text, starts, exprs, Enum.filter(here, fn {_, _, _, _, fields} -> fields == -56 end)) ++ pattern_edits(text, starts, Enum.filter(here, fn {_, _, _, _, fields} -> fields == -58 end), module, tables) ++ posix_edits(text, starts, Enum.filter(here, fn {_, _, _, _, fields} -> fields == -59 end))
   end
   # opts[:key] over a keyword list (-67, AlchemTyping.index):
   # Keyword.get(opts, :key).
   def keyed_edits(text: string, starts: map[integer, integer], exprs: list[tuple[integer, integer, string, integer, integer, integer, integer]], noted: list[tuple[string, integer, integer, string, integer]]): list[Edit] do
-    Enum.flat_map(Enum.uniq(noted), fn {_, line, column, kind, _} ->
+    Enum.flat_map(Enum.uniq(noted), fn {_, line, column, kind, fields} ->
       case extent_of(text, starts, exprs, kind, Integer.to_string(line), Integer.to_string(column)) do
         some({from, to}) ->
           bracket = bracket_before(text, to - 2, 0)
           if bracket < 0 or AlchemLexer.byte(text, to - 1) != 93 do [] else
-            [%Edit{start: from, stop: to, text: "Keyword.get(" <> AlchemLexer.part(text, from, bracket) <> ", " <> AlchemLexer.part(text, bracket + 1, to - 1) <> ")"}]
+            [%Edit{start: from, stop: to, text: (if fields == -68 do "Map.get(" else "Keyword.get(" end) <> AlchemLexer.part(text, from, bracket) <> ", " <> AlchemLexer.part(text, bracket + 1, to - 1) <> ")"}]
           end
         none -> []
       end
@@ -1172,15 +1184,23 @@ defmodule AlchemTagged do
   end
   # x || default where x may be nil (-51, AlchemTyping.or_else):
   # Kernel._or_else(x, fn -> default end), on its line.
-  def or_else_edits(text: string, starts: map[integer, integer], exprs: list[tuple[integer, integer, string, integer, integer, integer, integer]], noted: list[tuple[string, integer, integer, string, integer]]): list[Edit] do
-    Enum.flat_map(Enum.uniq(noted), fn {_, line, column, kind, _} ->
+  def or_else_edits(text: string, starts: map[integer, integer], exprs: list[tuple[integer, integer, string, integer, integer, integer, integer]], here: list[tuple[string, integer, integer, string, integer]]): list[Edit] do
+    Enum.flat_map(Enum.uniq(Enum.filter(here, fn {_, _, _, _, fields} -> fields == -51 end)), fn {_, line, column, kind, _} ->
       case extent_of(text, starts, exprs, kind, Integer.to_string(line), Integer.to_string(column)) do
         some({from, to}) ->
           op = top_operator(text, from, to, 0)
-          if op < 0 do [] else [%Edit{start: from, stop: from, text: "Kernel._or_else("}, %Edit{start: op, stop: op + 2, text: ", fn ->"}, %Edit{start: to, stop: to, text: " end)"}] end
+          # (What wraps the whole of it, to_string of it where it is
+          # written out, is written with it: around_or?.)
+          around = Enum.map(Enum.filter(Enum.uniq(here), fn {_, l, c, _, fields} -> fields == -2 and l == line and c == column end), fn {_, _, _, made, _} -> hd(String.split(made, "\u{1E}")) end)
+          opening = Enum.join(Enum.map(Enum.reverse(around), fn name -> name <> "(" end), "")
+          if op < 0 do [] else [%Edit{start: from, stop: from, text: opening <> "Kernel._or_else("}, %Edit{start: op, stop: op + 2, text: ", fn ->"}, %Edit{start: to, stop: to, text: " end)" <> String.duplicate(")", length(around))}] end
         none -> []
       end
     end)
+  end
+  # A wrap of the whole of x || default, which or_else_edits writes.
+  def around_or?(here: list[tuple[string, integer, integer, string, integer]], line: integer, column: integer): boolean do
+    Enum.any?(here, fn {_, l, c, _, fields} -> fields == -51 and l == line and c == column end)
   end
   # A comparison of values of different types (-56,
   # AlchemTyping.differing?): the value it gives, false or true.
@@ -1227,7 +1247,7 @@ defmodule AlchemTagged do
       some({_, _, _, l1, c1, l2, c2}) ->
         from = offset(text, starts, l1, c1)
         to = if l2 == 0 do byte_size(text) else offset(text, starts, l2, c2) end
-        if from < 0 or to < from do none else some({from, trimmed_end(text, from, to)}) end
+        if from < 0 or to < from do none else some({from, trimmed_end(text, from, before_do(text, from, to))}) end
       none -> if kind == "index" do index_extent(text, offset(text, starts, l, k)) else none end
     end
   end
@@ -1613,7 +1633,10 @@ defmodule AlchemTagged do
   def option_edits(text: string, starts: map[integer, integer], noted: list[tuple[string, integer, integer, string, integer]]): list[Edit] do
     Enum.flat_map(Enum.uniq(noted), fn {_, line, column, made, _} ->
       at = offset(text, starts, line, column)
-      stop = if at < 0 do -1 else pattern_end(text, at, false) end
+      whole = if at < 0 do -1 else pattern_end(text, at, false) end
+      # (A value before the do: of a one-line if ends there.)
+      worded = if at < 0 do -1 else keyword_do(text, at, 0) end
+      stop = if worded > at and worded < whole do worded else whole end
       if stop <= at do [] else
         if made == "none" do [%Edit{start: at, stop: stop, text: "none"}] else
           if made == "some" do [%Edit{start: at, stop: at, text: "some("}, %Edit{start: stop, stop: stop, text: ")"}] else
@@ -1937,7 +1960,7 @@ defmodule AlchemTagged do
     # is listed later, so its constructor stands first; of two that reach
     # as far, the one noted later, which is the outer.)
     wrapped = Enum.map(Enum.uniq(here), fn {_, line, column, constructor, fields} ->
-      if fields == -2 do wrap_edits(text, starts, exprs, line, column, constructor) else
+      if fields == -2 do (if around_or?(here, line, column) do [] else wrap_edits(text, starts, exprs, line, column, constructor) end) else
         if fields == -3 do narrowed_edits(text, offset(text, starts, line, column), constructor) else [] end
       end
     end)
@@ -1999,9 +2022,9 @@ defmodule AlchemTagged do
     end)
     # (opts[:key] is written anew whole, a name and an atom: before the
     # wraps, which stand around it.)
-    keyed = keyed_edits(text, starts, exprs, Enum.filter(Enum.uniq(here), fn {_, _, _, _, fields} -> fields == -67 end))
+    keyed = keyed_edits(text, starts, exprs, Enum.filter(Enum.uniq(here), fn {_, _, _, _, fields} -> fields == -67 or fields == -68 end))
     all = declarations ++ kept ++ calls ++ modules ++ options ++ keyed ++ wraps ++ serving ++ impl_edits(text)
-    outside = Enum.filter(all, fn e -> not Enum.any?(settled, fn s -> e.start >= s.start and e.stop <= s.stop and not (e.start == s.start and e.stop == s.stop) end) end)
+    outside = Enum.filter(all, fn e -> not Enum.any?(settled, fn s -> e.start >= s.start and e.stop <= s.stop and not (e.start == s.start and e.stop == s.stop) and not closes_before?(e, s) end) end)
     {bits_made, functions} = case tree do
       some(t) -> bits_edits(text, starts, t, exprs, Enum.uniq(here), outside, module, tables)
       none -> {[], ""}
@@ -2017,7 +2040,7 @@ defmodule AlchemTagged do
       none -> []
     end)
     # What a receive's timeout becomes holds what was made of it.
-    taken = Enum.filter(outside, fn e -> not Enum.any?(receiving, fn r -> r.stop > r.start and e.start >= r.start and e.stop <= r.stop end) end)
+    taken = Enum.filter(outside, fn e -> not Enum.any?(receiving, fn r -> r.stop > r.start and e.start >= r.start and e.stop <= r.stop and not closes_before?(e, r) end) end)
     # A bare call's brackets cover nothing.
     bracketing = case tree do
       some(t) -> bare_edits(text, starts, t, exprs)
@@ -2026,7 +2049,9 @@ defmodule AlchemTagged do
     # An arm written once more (both_edits) holds what was made of it.
     written = taken ++ receiving ++ bracketing
     again = both_edits(text, starts, Enum.filter(Enum.uniq(here), fn {_, _, _, _, fields} -> fields == -65 end), written)
-    applied(text, Enum.sort_by(written ++ again ++ statements, fn e -> -e.start end))
+    # (Of an insertion and a replacement at one place the replacement is
+    # made first, so the insertion stands before what replaces.)
+    applied(text, Enum.sort_by(written ++ again ++ statements, fn e -> edit_order(e) end))
   end
 
   # ---- Values of a type a union holds ----
@@ -2047,7 +2072,7 @@ defmodule AlchemTagged do
       some({_, _, _, l1, c1, l2, c2}) ->
         from = offset(text, starts, l1, c1)
         to = if l2 == 0 do byte_size(text) else offset(text, starts, l2, c2) end
-        if from < 0 or to < from do none else some({from, trimmed_end(text, from, to)}) end
+        if from < 0 or to < from do none else some({from, trimmed_end(text, from, before_do(text, from, to))}) end
       none ->
         at = offset(text, starts, line, column)
         # (An Erlang call, :timer.sleep(5), runs from its colon.)
@@ -2380,6 +2405,13 @@ defmodule AlchemTagged do
     start = spaces_end(text, from)
     {start, trimmed_end(text, start, to)}
   end
+  # The end of a value that a one-line if's or for's do: follows: before
+  # the comma, where the parser noted it past the word.
+  def before_do(text: string, from: integer, to: integer): integer do
+    worded = keyword_do(text, from, 0)
+    own = AlchemLexer.starts?(text, from, "if ") or AlchemLexer.starts?(text, from, "if(") or AlchemLexer.starts?(text, from, "unless ") or AlchemLexer.starts?(text, from, "for ")
+    if worded > from and worded < to and not own do worded else to end
+  end
   def trimmed_end(text: string, start: integer, to: integer): integer do
     b = AlchemLexer.byte(text, to - 1)
     if to > start and (b == 32 or b == 9 or b == 10 or b == 13) do trimmed_end(text, start, to - 1) else to end
@@ -2505,6 +2537,17 @@ defmodule AlchemTagged do
   end
 
   # The edits made last to first, so that each finds its bytes where they were.
+  # The bracket that closes a wrap of what stands before a settled edit,
+  # written where that edit starts: not within it.
+  def closes_before?(e: Edit, s: Edit): boolean do
+    e.start == e.stop and e.start == s.start and s.stop > s.start and e.text == ")"
+  end
+  # Edits are made last first; of an insertion and a replacement at one
+  # place the replacement first, so the insertion stands before what
+  # replaces.
+  def edit_order(e: Edit): integer do
+    (if e.stop == e.start do 1 else 0 end) - 2 * e.start
+  end
   def applied(text: string, edits: list[Edit]): string do
     Enum.reduce(edits, text, fn e, sofar -> AlchemLexer.part(sofar, 0, e.start) <> e.text <> AlchemLexer.part(sofar, e.stop, byte_size(sofar)) end)
   end
@@ -2728,7 +2771,7 @@ defmodule AlchemTagged do
         taken = Enum.find(edits, fn e -> e.start == from and e.stop > to and String.contains?(e.text, "end) -> case ") end)
         written = case taken do
           some(e) -> hd(String.split(e.text, "end) -> case ")) <> "end)"
-          none -> applied(AlchemLexer.part(text, from, to), Enum.sort_by(Enum.uniq(inside), fn e -> -e.start end))
+          none -> applied(AlchemLexer.part(text, from, to), Enum.sort_by(Enum.uniq(inside), fn e -> edit_order(e) end))
         end
         String.replace(String.trim(written), "\n", " ") <> " -> true"
       end)
@@ -2998,7 +3041,7 @@ defmodule AlchemTagged do
   # The text between at and stop with the edits within it.
   def edited(text: string, from: integer, to: integer, edits: list[Edit]): string do
     inside = Enum.flat_map(edits, fn e -> if e.start >= from and e.stop <= to and not (e.start == from and e.stop == to and e.start == e.stop) do [%Edit{start: e.start - from, stop: e.stop - from, text: e.text}] else [] end end)
-    applied(AlchemLexer.part(text, from, to), Enum.sort_by(Enum.uniq(inside), fn e -> -e.start end))
+    applied(AlchemLexer.part(text, from, to), Enum.sort_by(Enum.uniq(inside), fn e -> edit_order(e) end))
   end
   # The parts of text between from and to apart at commas outside brackets
   # and strings (<< and >> brackets too): their bounds.

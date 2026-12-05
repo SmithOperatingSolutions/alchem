@@ -1654,7 +1654,7 @@ defmodule AlchemTyping do
           if want != "" and t != want and not fills_hint?(t, want) do
             # A value that may be nil where its value is wanted, as Elixir
             # uses it: the value (present).
-            if t == "option[" <> want <> "]" and present(c, e, "Kernel._present") do ok({want, next}) else
+            if (t == "option[" <> want <> "]" and present(c, e, "Kernel._present")) or (want == "option[" <> t <> "]" and present(c, e, "some")) do ok({want, next}) else
             # A union that holds a value of the type found is what the
             # value is made, as Elixir takes 5 where a timeout is expected.
             case plain_variant(c, want, t) do
@@ -1687,6 +1687,45 @@ defmodule AlchemTyping do
       some("Binary.switch") -> "Kernel._switch_maybe"
       _ -> ""
     end
+  end
+  # A list, map, set, stream, range or tuple that may be nil, where one is
+  # gone through, counted or matched: the value, which fails for nil as
+  # Elixir's functions do (Kernel._present).
+  def unwrapped_many(c: Ctx, e: AlchemJson.J, t: string): string do
+    case held_type(t) do
+      some(x) ->
+        many = element(x) != none or tuple_elems(x) != none
+        if many and present(c, e, "Kernel._present") do x else t end
+      none -> t
+    end
+  end
+  # (A list or a tuple that may be nil, matched by a list's or a tuple's
+  # pattern: the value, as Elixir's match of it.)
+  def bind_gathered(c: Ctx, s: AlchemJson.J, kind: string, e: AlchemJson.J, t: string): string do
+    shape = tx(g(s, "Pattern"), "Kind")
+    if kind == "bind" and (shape == "list" or shape == "tuple") and not ok_tuple?(g(s, "Pattern")) do unwrapped_many(c, e, t) else t end
+  end
+  def gathered_ex(c: Ctx, e: AlchemJson.J, scope: map[string, string], want: string, f: Flow): result[tuple[string, Flow], tuple[string, string]] do
+    case ex(c, e, scope, want, false, f) do
+      error(s) -> error(s)
+      ok({t, next}) -> ok({unwrapped_many(c, e, t), next})
+    end
+  end
+  # A value that may be nil where a number is negated or a field is
+  # read: the value, which fails for nil as Elixir's does.
+  def present_ex(c: Ctx, e: AlchemJson.J, scope: map[string, string], unwrap: boolean, f: Flow): result[tuple[string, Flow], tuple[string, string]] do
+    case ex(c, e, scope, "", false, f) do
+      error(s) -> error(s)
+      ok({t, next}) ->
+        case held_type(t) do
+          some(x) -> if unwrap and present(c, e, "Kernel._present") do ok({x, next}) else ok({t, next}) end
+          none -> ok({t, next})
+        end
+    end
+  end
+  def countable?(c: Ctx, e: AlchemJson.J, t0: string): boolean do
+    t = unwrapped_many(c, e, t0)
+    list_elem(t) != none or tuple_elems(t) != none or map_parts(t) != none
   end
   # The option a type is of: option[x] gives x.
   def held_type(t: string): option[string] do
@@ -1846,7 +1885,7 @@ defmodule AlchemTyping do
           end
         end)
       "unary" ->
-        case ex(c, g(e, "Left"), scope, "", false, f) do
+        case present_ex(c, g(e, "Left"), scope, tx(e, "Op") == "-", f) do
           error(s) -> error(s)
           ok({t, next}) ->
             w = if tx(e, "Op") == "not" do "boolean" else if t == "float" do "float" else "integer" end end
@@ -1856,7 +1895,7 @@ defmodule AlchemTyping do
       "index" -> index(c, e, scope, f)
       "field" ->
         if tx(e, "Name") == "message" and rescued_name?(g(e, "Left"), scope) and note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), "Kernel._exception(" <> tx(g(e, "Left"), "Name") <> ")", -4)) do typed("string", f) else
-        case ex(c, g(e, "Left"), scope, "", false, f) do
+        case present_ex(c, g(e, "Left"), scope, true, f) do
           error(s) -> error(s)
           ok({target, next}) ->
             map_field = case map_parts(target) do
@@ -2304,6 +2343,15 @@ defmodule AlchemTyping do
     note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), tx(e, "Kind"), -51))
   end
 
+  # map[key] of a map a name holds: the value, or nil for a key it does
+  # not have, as Elixir's; the compiler is given Map.get(map, key) (-68).
+  # Of any other map it is the value, and fails for no key.
+  def keyed_map(c: Ctx, e: AlchemJson.J, v: string, f: Flow): result[tuple[string, Flow], tuple[string, string]] do
+    if tx(g(e, "Left"), "Kind") != "name" or String.starts_with?(v, "option[") or String.starts_with?(v, "fn[") do typed(v, f) else
+      note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), tx(e, "Kind"), -68))
+      typed("option[" <> v <> "]", f)
+    end
+  end
   def index(c: Ctx, e: AlchemJson.J, scope: map[string, string], f: Flow): result[tuple[string, Flow], tuple[string, string]] do
     case ex(c, g(e, "Left"), scope, "", false, f) do
       error(s) -> error(s)
@@ -2330,7 +2378,7 @@ defmodule AlchemTyping do
           error(s) -> error(s)
           ok({_, after}) ->
             case map_parts(collection) do
-              some({_, v}) -> typed(v, after)
+              some({_, v}) -> keyed_map(c, e, v, after)
               none ->
                 case list_elem(collection) do
                   some(x) -> typed(x, after)
@@ -2449,7 +2497,7 @@ defmodule AlchemTyping do
                     ok({_, next}) -> ok({local, next})
                   end
                 else
-                  case ex(c, guard, local, "", false, now) do
+                  case gathered_ex(c, guard, local, "", now) do
                     error(s) -> error(s)
                     ok({source, next}) ->
                       case element(source) do
@@ -5004,7 +5052,7 @@ defmodule AlchemTyping do
           if head == "enum" do
             member_type = Enum.at(inner, 0, "")
             expected = if tx(arg, "Kind") == "list" and its(arg, "Args") == [] and resolved?(member_type, vars, b) do "list[" <> instantiate(member_type, vars, b) <> "]" else "" end
-            case ex(c, arg, scope, expected, false, now) do
+            case gathered_ex(c, arg, scope, expected, now) do
               error(s) -> error(s)
               ok({t, next}) ->
                 case element(t) do
@@ -5747,7 +5795,7 @@ defmodule AlchemTyping do
         if length(args) != 1 do fail(e, "length requires one argument") else
           case ex(c, hd(args), scope, "", false, f) do
             error(s) -> error(s)
-            ok({t, next}) -> if list_elem(t) == none and tuple_elems(t) == none and map_parts(t) == none do fail(e, "length requires a list, tuple or map") else typed("integer", next) end
+            ok({t, next}) -> if not countable?(c, hd(args), t) do fail(e, "length requires a list, tuple or map") else typed("integer", next) end
           end
         end
       else
@@ -6674,6 +6722,7 @@ defmodule AlchemTyping do
         end
         mixed = variants != none and (Enum.any?(elem_or(variants), fn v -> String.starts_with?(v.name, "__") end) or ((n == "is_atom" or n == "is_tuple" or n == "is_nil") and not atoms and not tuples))
         if mixed do fail(e, n <> " of a " <> typ <> " depends on its variant; test it in a case: x when " <> n <> "(x) -> ...") else
+          if head == "option" do maybe_tested(c, e, n, typ, f1) else
           if n == "is_nil" and (typ == "atom" or atoms) do
             note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), "", -11))
             typed("boolean", f1)
@@ -6699,8 +6748,35 @@ defmodule AlchemTyping do
             note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), if answer do "true" else "false" end, -10))
             typed("boolean", f1)
           end
+          end
         end
     end
+  end
+  # A test of a value that may be nil: is_nil whether it is nil, the test
+  # of its own type whether it is there, is_atom of any other whether it is
+  # nil (an atom), any other false: the library's functions (-4).
+  def maybe_tested(c: Ctx, e: AlchemJson.J, n: string, typ: string, f: Flow): result[tuple[string, Flow], tuple[string, string]] do
+    inner = case held_type(typ) do
+      some(x) -> x
+      none -> ""
+    end
+    {head, _} = split(inner)
+    own = case n do
+      "is_integer" -> inner == "integer"
+      "is_float" -> inner == "float"
+      "is_number" -> inner == "integer" or inner == "float"
+      "is_binary" -> inner == "string"
+      "is_bitstring" -> inner == "string"
+      "is_atom" -> inner == "atom" or inner == "boolean"
+      "is_boolean" -> inner == "boolean"
+      "is_list" -> head == "list"
+      "is_map" -> head == "map"
+      "is_tuple" -> head == "tuple"
+      _ -> false
+    end
+    made = if n == "is_nil" do "Kernel._absent" else if n == "is_atom" do (if own do "Kernel._always" else "Kernel._absent" end) else if own do "Kernel._given" else "" end end end
+    if made == "" do note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), "false", -10)) else note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), made, -4)) end
+    typed("boolean", f)
   end
   def elem_or(o: option[list[Variant]]): list[Variant] do
     case o do
@@ -7049,7 +7125,7 @@ defmodule AlchemTyping do
           case ex(c, e, scope, wanted, kind == "call", %Flow{f | hint_for: if kind == "yield" do spot(e) <> ":" <> tx(e, "Name") else "" end}) do
             error(stop) -> error(stop)
             ok({typ0, entered}) ->
-              typ = unfetched(c, e, typ0, statement_patterns(s, kind))
+              typ = bind_gathered(c, s, kind, e, unfetched(c, e, typ0, statement_patterns(s, kind)))
               next = %Flow{entered | hint_for: f.hint_for}
               case kind do
                 "bind" ->
@@ -7061,7 +7137,7 @@ defmodule AlchemTyping do
                       ok({false, bound, next})
                   end
                 "output" -> printed(c, s, typ, scope, next)
-                "assert" -> if typ != "boolean" do error(at(s, "assert requires boolean or comparison")) else ok({false, scope, next}) end
+                "assert" -> if typ != "boolean" and not (typ == "option[boolean]" and present(c, e, "Kernel._present")) do error(at(s, "assert requires boolean or comparison")) else ok({false, scope, next}) end
                 "call" ->
                   final = final_kind(c, e, scope)
                   if last and final == "literal" do left_value(c, e, scope, next) else
