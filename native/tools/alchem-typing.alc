@@ -1675,6 +1675,19 @@ defmodule AlchemTyping do
     note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), f <> "\u{1E}" <> tx(e, "Kind"), -2))
     true
   end
+  # The library's function that gives the text of a value that may be nil,
+  # nothing for nil: "" for a type that is no such value's.
+  def option_shown(t: string): string do
+    case held_type(t) do
+      some("string") -> "Kernel._text"
+      some("integer") -> "Kernel._integer_shown"
+      some("float") -> "Kernel._float_shown"
+      some("atom") -> "Kernel._atom_shown"
+      some("boolean") -> "Kernel._boolean_shown"
+      some("Binary.switch") -> "Kernel._switch_maybe"
+      _ -> ""
+    end
+  end
   # The option a type is of: option[x] gives x.
   def held_type(t: string): option[string] do
     {head, args} = split(t)
@@ -1821,14 +1834,7 @@ defmodule AlchemTyping do
                 ok({t, next}) ->
                   if t in ["string", "integer", "float", "boolean", "atom"] do ok({"string", next}) else
                     # A value that may be nil writes nothing for nil, as Elixir's.
-                    shown = case held_type(t) do
-                      some("string") -> "Kernel._text"
-                      some("integer") -> "Kernel._integer_shown"
-                      some("float") -> "Kernel._float_shown"
-                      some("atom") -> "Kernel._atom_shown"
-                      some("boolean") -> "Kernel._boolean_shown"
-                      _ -> ""
-                    end
+                    shown = option_shown(t)
                     # (What was read: the text, or eof for :eof.)
                     if t == "Binary.read" and present(c, part, "Kernel._read_shown") do ok({"string", next}) else
                     if t == "Binary.switch" and present(c, part, "Kernel._switch_shown") do ok({"string", next}) else
@@ -2873,7 +2879,7 @@ defmodule AlchemTyping do
   def rescued_in(c: Ctx, p: AlchemJson.J, plain: AlchemJson.J): result[tuple[string, AlchemJson.J], tuple[string, string]] do
     kind = tx(p, "Type")
     if String.starts_with?(kind, "[") do rescued_any(c, p, plain, String.split(String.slice(kind, 1, String.length(kind) - 2), ", ")) else
-    if kind in ["ArithmeticError", "ArgumentError", "KeyError", "MatchError", "CaseClauseError", "Enum.OutOfBoundsError", "Enum.EmptyError", "OptionParser.ParseError"] and not Enum.any?(c.functions, fn {_, f} -> names_module?(f, kind) end) do
+    if kind in ["ArithmeticError", "ArgumentError", "KeyError", "MatchError", "CaseClauseError", "Enum.OutOfBoundsError", "Enum.EmptyError", "OptionParser.ParseError", "FunctionClauseError"] and not Enum.any?(c.functions, fn {_, f} -> names_module?(f, kind) end) do
       # Elixir's exception of a failure of the runtime, which the program
       # does not raise itself: the arm takes a failure of that kind, its
       # message bound (-39, Kernel._failed).
@@ -2891,7 +2897,7 @@ defmodule AlchemTyping do
   # the program does not raise itself, the arm given the failure's message
   # (-39 of them all, Kernel._failed).
   def rescued_any(c: Ctx, p: AlchemJson.J, plain: AlchemJson.J, kinds: list[string]): result[tuple[string, AlchemJson.J], tuple[string, string]] do
-    runtime = ["ArithmeticError", "ArgumentError", "KeyError", "MatchError", "CaseClauseError", "Enum.OutOfBoundsError", "Enum.EmptyError", "OptionParser.ParseError", "RuntimeError"]
+    runtime = ["ArithmeticError", "ArgumentError", "KeyError", "MatchError", "CaseClauseError", "Enum.OutOfBoundsError", "Enum.EmptyError", "OptionParser.ParseError", "FunctionClauseError", "RuntimeError"]
     case Enum.find(kinds, fn k -> not (k in runtime) or Enum.any?(c.functions, fn {_, f} -> names_module?(f, k) end) end) do
       some(k) -> error(at(p, "rescue of a list takes the exceptions of the runtime's failures, which the program does not raise itself; " <> k <> " is not one; write an arm of its own for it"))
       none ->
@@ -3305,10 +3311,21 @@ defmodule AlchemTyping do
     unit = expression("return", last, [{"Expr", expression("tuple", last, [{"Args", AlchemJson.J.list(none_json())}])}])
     case tx(last, "Kind") do
       "return" -> body
-      "call" -> if tx(g(last, "Expr"), "Kind") == "call" and (void_form?(c, g(last, "Expr")) or (asked and void_call?(c, tx(g(last, "Expr"), "Name"))) or tx(hd(outputs([last])), "Kind") == "output") do body ++ [unit] else Enum.drop(body, -1) ++ [with_kind(last, "return")] end
+      "call" -> if void_try?(c, g(last, "Expr"), asked) or tx(g(last, "Expr"), "Kind") == "call" and (void_form?(c, g(last, "Expr")) or (asked and void_call?(c, tx(g(last, "Expr"), "Name"))) or tx(hd(outputs([last])), "Kind") == "output") do body ++ [unit] else Enum.drop(body, -1) ++ [with_kind(last, "return")] end
       "if" -> if its(last, "Else") == [] do body ++ [unit] else Enum.drop(body, -1) ++ [AlchemJson.put(AlchemJson.put(last, "Then", AlchemJson.J.list(lambda_tail(c, its(last, "Then"), asked))), "Else", AlchemJson.J.list(lambda_tail(c, its(last, "Else"), asked)))] end
       "case" -> Enum.drop(body, -1) ++ [AlchemJson.put(last, "Arms", AlchemJson.J.list(Enum.map(its(last, "Arms"), fn arm -> AlchemJson.put(arm, "Body", AlchemJson.J.list(lambda_tail(c, its(arm, "Body"), asked))) end)))]
       _ -> body ++ [unit]
+    end
+  end
+
+  # A try a body ends with whose own body, or an arm, ends in a call of no
+  # value (IO.puts): Elixir's :ok there, which nothing reads; the try is a
+  # statement, as an if of such branches is.
+  def void_try?(c: Ctx, e: AlchemJson.J, asked: boolean): boolean do
+    if tx(e, "Kind") != "try" do false else
+      statement = hd(its(e, "Body"))
+      bodies = [its(statement, "Then")] ++ Enum.map(its(statement, "Arms"), fn arm -> its(arm, "Body") end)
+      Enum.any?(bodies, fn body -> body != [] and length(lambda_tail(c, body, asked)) > length(body) end)
     end
   end
 
@@ -3804,7 +3821,8 @@ defmodule AlchemTyping do
       # Code a macro made stands where the macro is called, the statement
       # and its value both: there is no text to give to_string in.
       expanded = num(s, "Line") == num(e, "Line") and num(s, "Column") == num(e, "Column")
-      if typ == "Binary.switch" and not expanded and present(c, e, "Kernel._switch_shown") do ok({false, scope, next}) else
+      # (A value that may be nil writes an empty line for nil, as Elixir's.)
+      if (typ == "Binary.switch" and not expanded and present(c, e, "Kernel._switch_shown")) or (option_shown(typ) != "" and not expanded and present(c, e, option_shown(typ))) do ok({false, scope, next}) else
       if typ in ["integer", "float", "atom", "boolean"] and not expanded do
         note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), "to_string\u{1E}" <> tx(e, "Kind"), -2))
         ok({false, scope, next})
@@ -3959,11 +3977,98 @@ defmodule AlchemTyping do
 
   def call(c: Ctx, e: AlchemJson.J, scope: map[string, string], want: string, st: boolean, f: Flow): result[tuple[string, Flow], tuple[string, string]] do
     # (IO.inspect of a rescue arm's name is written as the exception, rescued_inspect.)
+    if inspect_options(e) != [] do inspect_optioned(c, e, scope, f) else
+    if device_shown?(c, e, scope, f) do call(c, device_shown(c, e), scope, want, st, f) else
+    if maybe_shown(c, e, scope, f) != "" do calendar_call(c, e, scope, maybe_shown(c, e, scope, f), "string", [""], f) else
     if not (length(its(e, "Args")) == 1 and (rescued_name?(hd(its(e, "Args")), scope) or rescued_struct?(hd(its(e, "Args")), scope))) do inspected(c, e, tx(e, "Name")) end
     case served(c, e, scope, f) do
       error(stop) -> error(stop)
       ok(some(rewritten)) -> call(c, rewritten, scope, want, st, f)
       ok(none) -> declared_call(c, e, scope, want, st, f)
+    end
+    end
+    end
+    end
+  end
+  # to_string of a value that may be nil: its text, nothing for nil, as
+  # Elixir's; the library's function that gives it (option_shown, -4).
+  def maybe_shown(c: Ctx, e: AlchemJson.J, scope: map[string, string], f: Flow): string do
+    if tx(e, "Name") != "to_string" or length(its(e, "Args")) != 1 or Map.has_key?(c.functions, "to_string") do "" else
+      case quietly(c, hd(its(e, "Args")), scope, "", f) do
+        some(t) -> option_shown(t)
+        none -> ""
+      end
+    end
+  end
+  # IO.puts and IO.write to :stdio or :stderr of a number, an atom or a
+  # boolean: its text, as Elixir writes it (to_string of it, as IO.puts of
+  # one value has it: printed).
+  def device_shown?(c: Ctx, e: AlchemJson.J, scope: map[string, string], f: Flow): boolean do
+    args = its(e, "Args")
+    if not (tx(e, "Name") in ["IO.puts", "IO.write"]) or length(args) != 2 or not (literal_atom(hd(args)) in ["stdio", "stderr"]) do false else
+      case quietly(c, List.last(args, nojson()), scope, "", f) do
+        some(t) -> t in ["integer", "float", "atom", "boolean"]
+        none -> false
+      end
+    end
+  end
+  def device_shown(c: Ctx, e: AlchemJson.J): AlchemJson.J do
+    args = its(e, "Args")
+    value = List.last(args, nojson())
+    present(c, value, "to_string")
+    AlchemJson.put(e, "Args", AlchemJson.J.list([hd(args), expression("call", value, [{"Name", AlchemJson.str("to_string")}, {"Args", AlchemJson.J.list([value])}])]))
+  end
+  # inspect and IO.inspect with Elixir's options written out, label:,
+  # width:, limit:, printable_limit: and pretty:, several or one (and
+  # IO.inspect to :stdio or :stderr): {name, value} of each, none where
+  # the call is not such a one. IO.inspect with label: alone is written
+  # as it was (inspected).
+  def inspect_options(e: AlchemJson.J): list[tuple[string, AlchemJson.J]] do
+    n = tx(e, "Name")
+    args = its(e, "Args")
+    device = n == "IO.inspect" and length(args) == 3 and literal_atom(hd(args)) in ["stdio", "stderr"]
+    if not ((n == "inspect" or n == "IO.inspect") and length(args) == 2) and not device do [] else
+      options = List.last(args, nojson())
+      pairs = Enum.map(its(options, "Args"), fn pair ->
+        parts = its(pair, "Args")
+        {if length(parts) == 2 do literal_atom(hd(parts)) else "" end, List.last(parts, nojson())}
+      end)
+      known = tx(options, "Kind") == "list" and pairs != [] and Enum.all?(pairs, fn {k, _} -> k in ["label", "width", "limit", "printable_limit", "pretty"] end)
+      own = n == "IO.inspect" and not device and length(pairs) == 1 and Enum.all?(pairs, fn {k, _} -> k == "label" end)
+      if known and not own do pairs else [] end
+    end
+  end
+  # Its type: the text for inspect, the value for IO.inspect; the compiler
+  # is given the call with its options told apart (-34 with "options",
+  # AlchemTagged.laid_edits).
+  def inspect_optioned(c: Ctx, e: AlchemJson.J, scope: map[string, string], f: Flow): result[tuple[string, Flow], tuple[string, string]] do
+    args = its(e, "Args")
+    value = Enum.at(args, length(args) - 2, nojson())
+    case ex(c, value, scope, "", false, f) do
+      error(stop) -> error(stop)
+      ok({t, next}) ->
+        start: result[Flow, tuple[string, string]] = ok(next)
+        walked = Enum.reduce(inspect_options(e), start, fn {k, v}, sofar ->
+          case sofar do
+            error(stop) -> error(stop)
+            ok(now) ->
+              case ex(c, v, scope, "", false, now) do
+                error(stop) -> error(stop)
+                ok({given, after}) ->
+                  wanted = if k == "label" do "string" else if k == "pretty" do "boolean" else "integer" end end
+                  atom = if k == "label" do literal_atom(v) != "" else k != "pretty" and literal_atom(v) == "infinity" end
+                  if given == wanted or atom do ok(after) else
+                    error(at(v, tx(e, "Name") <> "'s " <> k <> ": is " <> (if k == "label" do "a string or an atom" else if k == "pretty" do "true or false" else "an integer or :infinity" end end) <> ", found " <> describe_type(given)))
+                  end
+              end
+          end
+        end)
+        case walked do
+          error(stop) -> error(stop)
+          ok(done) ->
+            note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), "options", -34))
+            typed(if tx(e, "Name") == "inspect" do "string" else t end, done)
+        end
     end
   end
   # Map.get, Map.put, Map.has_key? and Map.keys of a record (record_mapping)
@@ -5206,7 +5311,7 @@ defmodule AlchemTyping do
       if n in ["OptionParser.parse", "OptionParser.parse_head", "OptionParser.parse!", "OptionParser.parse_head!"] and length(args) == 2 do quietly(c, Enum.at(args, 1, nojson()), scope, "list[tuple[atom,list[tuple[atom,atom]]]]", f) == some("list[tuple[atom,list[tuple[atom,atom]]]]") else
         if n == "OptionParser.to_argv" and length(args) == 1 do
           quietly(c, hd(args), scope, "list[tuple[atom,string]]", f) == none and quietly(c, hd(args), scope, "list[tuple[atom,Binary.switch]]", f) != none
-        else false end
+        else n == "OptionParser.to_argv" and length(args) == 2 and quietly(c, hd(args), scope, "list[tuple[atom,Binary.switch]]", f) != none end
       end
     end
   end
@@ -5234,7 +5339,7 @@ defmodule AlchemTyping do
   def switches_call(c: Ctx, e: AlchemJson.J, scope: map[string, string], f: Flow): result[tuple[string, Flow], tuple[string, string]] do
     n = tx(e, "Name")
     listed = n == "OptionParser.to_argv"
-    case each(c, its(e, "Args"), scope, if listed do ["list[tuple[atom,Binary.switch]]"] else ["list[string]", "list[tuple[atom,list[tuple[atom,atom]]]]"] end, f) do
+    case each(c, its(e, "Args"), scope, if listed do Enum.take(["list[tuple[atom,Binary.switch]]", "list[tuple[atom,list[tuple[atom,atom]]]]"], length(its(e, "Args"))) else ["list[string]", "list[tuple[atom,list[tuple[atom,atom]]]]"] end, f) do
       error(s) -> error(s)
       ok({_, next}) ->
         note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), switch_made(n), -4))
@@ -5326,7 +5431,9 @@ defmodule AlchemTyping do
     if count == 1 and n == "NaiveDateTime.from_iso8601" do {"Kernel._naive_iso", "result[NaiveDateTime,atom]", ["string"]} else
     if count == 1 and n == "DateTime.from_iso8601" do {"Kernel._datetime_iso", "Binary.datetime_parsed", ["string"]} else
     if count == 6 and n == "NaiveDateTime.new" do {"Kernel._naive_new", "result[NaiveDateTime,atom]", ["integer", "integer", "integer", "integer", "integer", "integer"]} else
-    if count == 1 and n == "Version.parse" do {"Kernel._version_parsed", "Binary.fetched[Version]", ["string"]} else {"", "", none_strings()} end
+    if count == 1 and n == "Version.parse" do {"Kernel._version_parsed", "Binary.fetched[Version]", ["string"]} else
+    if count == 2 and n == "OptionParser.next" do {"Kernel._next_switch", "Binary.next_switch", ["list[string]", "list[tuple[atom,list[tuple[atom,atom]]]]"]} else {"", "", none_strings()} end
+    end
     end
     end
     end

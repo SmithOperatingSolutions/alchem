@@ -5,7 +5,7 @@
 # invalid, whether to stop at the first argument that is not a switch) and s
 # (the switches read so far in order, the other arguments, and the invalid
 # switches with their values).
-#: scan/4 needs String.trim_leading/2
+#: scan/4 needs String.trim_leading/2 String.graphemes/1 Enum.any?/2
   def scan(all: list[string], i: integer, c: tuple[map[string, string], map[string, string], boolean, boolean], s: tuple[list[tuple[string, string]], list[string], list[tuple[string, option[string]]]]): tuple[list[tuple[string, string]], list[string], list[tuple[string, option[string]]]] do
     a = Enum.at(all, i, "")
     k = String.split(a, "=")
@@ -24,13 +24,18 @@
     x = if has do v else Enum.at(all, i + 1, "") end
     next = if has do i + 1 else i + 2 end
     p = elem(s, 0)
+    elixir = Map.has_key?(elem(c, 1), "-")
     cond do
       i >= length(all) -> {p, Enum.reverse(elem(s, 1)), Enum.reverse(elem(s, 2))}
       a == "--" -> {p, Enum.reverse(elem(s, 1)) ++ Enum.drop(all, i + 1), Enum.reverse(elem(s, 2))}
-      a == "-" or not String.starts_with?(a, "-") -> if elem(c, 3) do {p, Enum.reverse(elem(s, 1)) ++ Enum.drop(all, i), Enum.reverse(elem(s, 2))} else OptionParser.scan(all, i + 1, c, {p, [a | elem(s, 1)], elem(s, 2)}) end
+      a == "-" or not String.starts_with?(a, "-") or (elixir and not has and String.contains?("0123456789", String.slice(a, 1, 1)) and float?(a)) or (elixir and not long and String.length(u) > 1 and letters_end(u, 0) == 0) -> if elem(c, 3) do {p, Enum.reverse(elem(s, 1)) ++ Enum.drop(all, i), Enum.reverse(elem(s, 2))} else OptionParser.scan(all, i + 1, c, {p, [a | elem(s, 1)], elem(s, 2)}) end
+      elixir and not long and String.length(u) > 1 and not String.contains?(u, "_") and not Map.has_key?(elem(c, 1), u) and letters_end(u, 0) > 0 -> OptionParser.scan(Enum.take(all, i) ++ unbundled(u, has, v) ++ Enum.drop(all, i + 1), i, c, s)
       true ->
-# 1 with a value to set, 2 with an invalid value, 3 for a switch without one.
+# 1 with a value to set, 2 with an invalid value, 3 for a switch without one,
+# 4 for one of Elixir's that is passed over: a letter that is no alias, with
+# the argument after it, is invalid where the switches are strict, else nothing.
         o = cond do
+          elixir and not long and not Map.has_key?(elem(c, 1), u) -> {if elem(c, 2) do 3 else 4 end, "", if not has and i + 1 < length(all) and not String.starts_with?(Enum.at(all, i + 1, ""), "-") do i + 2 else i + 1 end}
           (not long and not Map.has_key?(elem(c, 1), u)) or (not known and elem(c, 2)) -> {if has do 2 else 3 end, v, i + 1}
           kind == "boolean" -> if has and v != "true" and v != "false" do {2, v, i + 1} else {1, if has do v else if neg do "false" else "true" end end, i + 1} end
           kind == "count" -> {1, Integer.to_string(Enum.reduce(p, 0, fn e, z -> if elem(e, 0) == name do counted(elem(e, 1)) else z end end) + 1), i + 1}
@@ -39,7 +44,33 @@
           true -> {1, x, next}
         end
         val: option[string] = if elem(o, 0) == 2 do some(elem(o, 1)) else none end
-        OptionParser.scan(all, elem(o, 2), c, if elem(o, 0) == 1 do {Enum.filter(p, fn e -> kind == "keep" or elem(e, 0) != name end) ++ [{name, elem(o, 1)}], elem(s, 1), elem(s, 2)} else {p, elem(s, 1), [{w, val} | elem(s, 2)]} end)
+        OptionParser.scan(all, elem(o, 2), c, if elem(o, 0) == 4 do s else if elem(o, 0) == 1 do {if elixir and kind == "count" do tallied(p, name, elem(o, 1)) else Enum.filter(p, fn e -> kind == "keep" or elem(e, 0) != name end) ++ [{name, elem(o, 1)}] end, elem(s, 1), elem(s, 2)} else {p, elem(s, 1), [{w, val} | elem(s, 2)]} end end)
+    end
+  end
+# Elixir's switches of one letter written together, -abc, each apart: -a
+# -b -c, the last with the digits that follow them (-n5 is -n=5) and the
+# value written after =. Elixir's parse marks its aliases with the name -
+# (run): the pinned runtime's takes no such switch. A negative number is
+# an argument there, not a switch.
+  defp letters_end(u: string, i: integer): integer do
+    if String.contains?("0123456789", String.slice(u, i, 1)) do i else letters_end(u, i + 1) end
+  end
+  defp unbundled(u: string, has: boolean, v: string): list[string] do
+    n = letters_end(u, 0)
+    digits = String.slice(u, n, String.length(u) - n)
+    singles = Enum.map(String.graphemes(String.slice(u, 0, n)), fn g -> "-" <> g end)
+    tail = (if digits != "" do "=" <> digits else "" end) <> (if has do "=" <> v else "" end)
+    Enum.take(singles, length(singles) - 1) ++ [Enum.at(singles, length(singles) - 1, "") <> tail]
+  end
+# Elixir's count of a switch: where the switch is, or before the others
+# where it is new (Keyword.update of the switches read, last first).
+  defp tallied(p: list[tuple[string, string]], name: string, n: string): list[tuple[string, string]] do
+    if Enum.any?(p, fn e -> elem(e, 0) == name end) do retallied(p, name, n) else [{name, n} | p] end
+  end
+  defp retallied(p: list[tuple[string, string]], name: string, n: string): list[tuple[string, string]] do
+    case p do
+      [] -> p
+      [e | rest] -> if elem(e, 0) == name do [{name, n} | rest] else [e | retallied(rest, name, n)] end
     end
   end
 # The integer of a text, 0 when it is not one.
@@ -113,7 +144,7 @@
       end)
       if k == :aliases do {elem(z, 0), m, elem(z, 2), elem(z, 3)} else {m, elem(z, 1), k == :strict, true} end
     end)
-    r = OptionParser.scan(all, 0, {elem(c, 0), elem(c, 1), elem(c, 2), head}, {[], [], []})
+    r = OptionParser.scan(all, 0, {elem(c, 0), Map.put(elem(c, 1), "-", ""), elem(c, 2), head}, {[], [], []})
     {Enum.map(elem(r, 0), fn e -> {String.to_atom(elem(e, 0)), elem(e, 1)} end), elem(r, 1), elem(r, 2)}
   end
 #: parse/2 needs run/2
