@@ -402,11 +402,16 @@ HIDDEN = re.compile(r'"(?:[^"\\]|\\.)*"|#[^\n]*|~[a-zA-Z](?:/[^/\n]*/|\([^)\n]*\
 SWITCHES = re.compile(r'\b(?:strict|switches): \[')
 
 
+# A version's pre-release holds a number as an integer and inspect writes
+# a version as Elixir's does, where the reference's held and wrote text.
+VERSIONS = re.compile(r'\bVersion\.parse|%Version\{')
+
+
 def started(text):
     """Whether a text calls a function whose result follows Elixir where the
     reference's did not, or divides: / gives a float, as Elixir's, where the
     reference's divided integers to an integer."""
-    return bool(STARTED.search(text)) or bool(SWITCHES.search(text)) or '/' in HIDDEN.sub('', text)
+    return bool(STARTED.search(text)) or bool(SWITCHES.search(text)) or bool(VERSIONS.search(text)) or '/' in HIDDEN.sub('', text)
 
 
 def bound(text):

@@ -1891,7 +1891,7 @@ defmodule AlchemTyping do
                     # A value that may be nil writes nothing for nil, as Elixir's.
                     shown = option_shown(t)
                     # (What was read: the text, or eof for :eof.)
-                    if t == "Binary.read" and present(c, part, "Kernel._read_shown") do ok({"string", next}) else
+                    if (t == "Binary.read" and present(c, part, "Kernel._read_shown")) or (t == "Version" and present(c, part, "Version.to_string")) do ok({"string", next}) else
                     if t == "Binary.switch" and present(c, part, "Kernel._switch_shown") do ok({"string", next}) else
                     if shown != "" and present(c, part, shown) do ok({"string", next}) else fail(part, "interpolation requires a string, integer, float, boolean or atom, found " <> t) end
                     end
@@ -4182,6 +4182,7 @@ defmodule AlchemTyping do
     # (IO.inspect of a rescue arm's name is written as the exception, rescued_inspect.)
     if inspect_options(e) != [] do inspect_optioned(c, e, scope, f) else
     if device_shown?(c, e, scope, f) do call(c, device_shown(c, e), scope, want, st, f) else
+    if version_shown?(c, e, scope, f) do version_shown(c, e, scope, want, st, f) else
     if alternate(c, e, scope, f) != "" do alternated(c, e, scope, want, st, f) else
     if maybe_shown(c, e, scope, f) != "" do calendar_call(c, e, scope, maybe_shown(c, e, scope, f), "string", [""], f) else
     if not (length(its(e, "Args")) == 1 and (rescued_name?(hd(its(e, "Args")), scope) or rescued_struct?(hd(its(e, "Args")), scope))) do inspected(c, e, tx(e, "Name")) end
@@ -4193,6 +4194,32 @@ defmodule AlchemTyping do
     end
     end
     end
+    end
+    end
+  end
+  # inspect and IO.inspect of a value that holds a version or a
+  # requirement: Elixir's text of them (Kernel._version_text; -34 with
+  # "version" for IO.inspect, AlchemTagged.laid_edits).
+  def version_shown?(c: Ctx, e: AlchemJson.J, scope: map[string, string], f: Flow): boolean do
+    n = tx(e, "Name")
+    if not (n == "inspect" or n == "IO.inspect") or length(its(e, "Args")) != 1 or Map.has_key?(c.functions, n) do false else
+      case quietly(c, hd(its(e, "Args")), scope, "", f) do
+        some(t) -> String.contains?(t, "Version")
+        none -> false
+      end
+    end
+  end
+  def version_shown(c: Ctx, e: AlchemJson.J, scope: map[string, string], want: string, st: boolean, f: Flow): result[tuple[string, Flow], tuple[string, string]] do
+    case ex(c, hd(its(e, "Args")), scope, "", false, f) do
+      error(s) -> error(s)
+      ok({t, next}) ->
+        if tx(e, "Name") == "inspect" do
+          present(c, e, "Kernel._version_text")
+          typed("string", next)
+        else
+          note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), "version", -34))
+          typed(t, next)
+        end
     end
   end
   # Elixir's get_and_update, whose function gives {what is got, the new
@@ -4225,7 +4252,7 @@ defmodule AlchemTyping do
   def maybe_shown(c: Ctx, e: AlchemJson.J, scope: map[string, string], f: Flow): string do
     if tx(e, "Name") != "to_string" or length(its(e, "Args")) != 1 or Map.has_key?(c.functions, "to_string") do "" else
       case quietly(c, hd(its(e, "Args")), scope, "", f) do
-        some(t) -> option_shown(t)
+        some(t) -> if t == "Version" do "Version.to_string" else option_shown(t) end
         none -> ""
       end
     end
@@ -4447,7 +4474,9 @@ defmodule AlchemTyping do
     {made, _, _} = calendar_made(e)
     n = tx(e, "Name")
     if made == "" do "" else
-      if n == "DateTime.from_iso8601" do "result[tuple[DateTime,integer],string]" else "result[" <> hd(String.split(n, ".")) <> ",string]" end
+      if n == "DateTime.from_iso8601" do "result[tuple[DateTime,integer],string]" else
+        if n == "Version.parse_requirement" do "result[Version.Requirement,string]" else (if n == "OptionParser.next" do "" else "result[" <> hd(String.split(n, ".")) <> ",string]" end) end
+      end
     end
   end
   def result_spelled?(p: AlchemJson.J): boolean do
@@ -5690,7 +5719,9 @@ defmodule AlchemTyping do
     if count == 1 and n == "DateTime.from_iso8601" do {"Kernel._datetime_iso", "Binary.datetime_parsed", ["string"]} else
     if count == 6 and n == "NaiveDateTime.new" do {"Kernel._naive_new", "result[NaiveDateTime,atom]", ["integer", "integer", "integer", "integer", "integer", "integer"]} else
     if count == 1 and n == "Version.parse" do {"Kernel._version_parsed", "Binary.fetched[Version]", ["string"]} else
+    if count == 1 and n == "Version.parse_requirement" do {"Kernel._requirement_parsed", "Binary.fetched[Version.Requirement]", ["string"]} else
     if count == 2 and n == "OptionParser.next" do {"Kernel._next_switch", "Binary.next_switch", ["list[string]", "list[tuple[atom,list[tuple[atom,atom]]]]"]} else {"", "", none_strings()} end
+    end
     end
     end
     end
