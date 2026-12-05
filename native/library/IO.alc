@@ -174,12 +174,24 @@
 # columns in, and its closing bracket on a line after them. A module that
 # calls IO.inspect is given a function of its own that writes this
 # (AlchemTagged.laid_edits).
-#: laid_out/1 needs _lay/6 Enum.reverse/1 Enum.join/2
+#: laid_out/1 needs laid_out/2
   def laid_out(s: string): string do
-    if byte_size(s) <= 80 do s else
-      {_, pieces} = IO._lay(s, 0, byte_size(s), 0, 0, [])
+    IO.laid_out(s, 80)
+  end
+# The same at a width of w columns (IO.inspect's width:), as it is where w
+# is negative (:infinity).
+#: laid_out/2 needs _lay/7 Enum.reverse/1 Enum.join/2
+  def laid_out(s: string, w: integer): string do
+    if w < 0 or byte_size(s) <= w do s else
+      {_, pieces} = IO._lay(s, 0, byte_size(s), 0, 0, [], w)
       Enum.join(Enum.reverse(pieces), "")
     end
+  end
+# inspect's text as inspect(value, pretty: p, width: w) gives it: laid out
+# only where it is pretty.
+#: laid/3 needs laid_out/2
+  def laid(s: string, pretty: boolean, w: integer): string do
+    if pretty do IO.laid_out(s, w) else s end
   end
 # Where the string that starts at i ends, past its closing quote.
 #: _string_end/2 needs _string_end/2
@@ -262,68 +274,68 @@
   end
 # The value from a to e laid out from column k at indent i: the column it
 # ends at, and the pieces written, last first.
-#: _lay/6 needs _opening/2 _items/4 _simple?/3 _lay_item/6 _lay/6 _lay_items/9 Enum.all?/2 Kernel.binary_part/3
-  def _lay(s: string, a: integer, e: integer, k: integer, i: integer, acc: list[string]): tuple[integer, list[string]] do
+#: _lay/7 needs _opening/2 _items/4 _simple?/3 _lay_item/7 _lay/7 _lay_items/10 Enum.all?/2 Kernel.binary_part/3
+  def _lay(s: string, a: integer, e: integer, k: integer, i: integer, acc: list[string], w: integer): tuple[integer, list[string]] do
     {o, call} = IO._opening(s, a)
-    if o == 0 or k + (e - a) <= 80 do {k + (e - a), [binary_part(s, a, e - a) | acc]} else
+    if o == 0 or k + (e - a) <= w do {k + (e - a), [binary_part(s, a, e - a) | acc]} else
       if call do
-        {k1, acc1} = IO._lay(s, a + o, e - 1, k + o, i, [binary_part(s, a, o) | acc])
+        {k1, acc1} = IO._lay(s, a + o, e - 1, k + o, i, [binary_part(s, a, o) | acc], w)
         {k1 + 1, [")" | acc1]}
       else
         items = IO._items(s, a + o, e - 1, [])
         if items == [] do {k + (e - a), [binary_part(s, a, e - a) | acc]} else
           flex = o == 1 and Sys.byte(Sys.addr(s) + a) == 123 or Enum.all?(items, fn {x, y} -> IO._simple?(s, x, y) end)
-          IO._lay_items(s, items, a, o, e, k, i, acc, flex)
+          IO._lay_items(s, items, a, o, e, k, i, acc, flex, w)
         end
       end
     end
   end
-#: _lay_items/9 needs _flexed/8 _strict/7 Kernel.binary_part/3
-  def _lay_items(s: string, items: list[tuple[integer, integer]], a: integer, o: integer, e: integer, k: integer, i: integer, acc: list[string], flex: boolean): tuple[integer, list[string]] do
+#: _lay_items/10 needs _flexed/8 _strict/7 Kernel.binary_part/3
+  def _lay_items(s: string, items: list[tuple[integer, integer]], a: integer, o: integer, e: integer, k: integer, i: integer, acc: list[string], flex: boolean, w: integer): tuple[integer, list[string]] do
     left = binary_part(s, a, o)
     if flex do
-      {k1, acc1} = IO._flexed(s, items, true, k + o, i + 1, e, [left | acc], 0)
+      {k1, acc1} = IO._flexed(s, items, true, k + o, i + 1, e, [left | acc], w)
       {k1 + 1, [binary_part(s, e - 1, 1) | acc1]}
     else
-      {_, acc1} = IO._strict(s, items, true, i + 2, e, [left | acc], 0)
+      {_, acc1} = IO._strict(s, items, true, i + 2, e, [left | acc], w)
       {i + 1, [binary_part(s, e - 1, 1) | ["\n" <> String.duplicate(" ", i) | acc1]]}
     end
   end
 # A container's values filling their lines from column k at indent i, a
 # value going on the next line where it and what follows it to the next
 # break (its comma, or the last's closing bracket) passes the width.
-#: _flexed/8 needs _lay_item/6 _flexed/8
+#: _flexed/8 needs _lay_item/7 _flexed/8
   def _flexed(s: string, items: list[tuple[integer, integer]], first: boolean, k: integer, i: integer, e: integer, acc: list[string], unused: integer): tuple[integer, list[string]] do
     case items do
       [] -> {k, acc}
       [{x, y} | rest] ->
         # what follows it to the next break: its comma, or the closing bracket
-        fits = k + 1 + (y - x) + 1 <= 80
+        fits = k + 1 + (y - x) + 1 <= unused
         {k0, acc0} = if first do {k, acc} else (if fits do {k + 1, [" " | acc]} else {i, ["\n" <> String.duplicate(" ", i) | acc]} end) end
-        {k1, acc1} = IO._lay_item(s, x, y, k0, i, acc0)
+        {k1, acc1} = IO._lay_item(s, x, y, k0, i, acc0, unused)
         if rest == [] do {k1, acc1} else IO._flexed(s, rest, false, k1 + 1, i, e, ["," | acc1], unused) end
     end
   end
 # A container's values each on a line of its own at indent i.
-#: _strict/7 needs _lay_item/6 _strict/7
+#: _strict/7 needs _lay_item/7 _strict/7
   def _strict(s: string, items: list[tuple[integer, integer]], first: boolean, i: integer, e: integer, acc: list[string], unused: integer): tuple[integer, list[string]] do
     case items do
       [] -> {i, acc}
       [{x, y} | rest] ->
-        {k1, acc1} = IO._lay_item(s, x, y, i, i, ["\n" <> String.duplicate(" ", i) | acc])
+        {k1, acc1} = IO._lay_item(s, x, y, i, i, ["\n" <> String.duplicate(" ", i) | acc], unused)
         if rest == [] do {k1, acc1} else IO._strict(s, rest, false, i, e, ["," | acc1], unused) end
     end
   end
 # One value of a container: a key => value pair, a keyword's name: value,
 # or a value.
-#: _lay_item/6 needs _keyed/2 _vend/3 _lay/6 Kernel.binary_part/3
-  def _lay_item(s: string, x: integer, y: integer, k: integer, i: integer, acc: list[string]): tuple[integer, list[string]] do
+#: _lay_item/7 needs _keyed/2 _vend/3 _lay/7 Kernel.binary_part/3
+  def _lay_item(s: string, x: integer, y: integer, k: integer, i: integer, acc: list[string], w: integer): tuple[integer, list[string]] do
     kp = IO._keyed(s, x)
-    if kp > 0 do IO._lay(s, x + kp, y, k + kp, i, [binary_part(s, x, kp) | acc]) else
+    if kp > 0 do IO._lay(s, x + kp, y, k + kp, i, [binary_part(s, x, kp) | acc], w) else
       ke = IO._vend(s, x, 0)
       if ke < y do
-        {k1, acc1} = IO._lay(s, x, ke, k, i, acc)
-        IO._lay(s, ke + 4, y, k1 + 4, i, [" => " | acc1])
-      else IO._lay(s, x, y, k, i, acc) end
+        {k1, acc1} = IO._lay(s, x, ke, k, i, acc, w)
+        IO._lay(s, ke + 4, y, k1 + 4, i, [" => " | acc1], w)
+      else IO._lay(s, x, y, k, i, acc, w) end
     end
   end

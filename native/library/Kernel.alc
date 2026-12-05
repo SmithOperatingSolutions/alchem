@@ -198,7 +198,7 @@
 # have no clause for :eof.
 #: _line/1
   def _line(r: Binary.Read__tagged): string do
-    if r == Binary.Read__tagged.eof__0 do raise("no function clause matching: :eof was read where a string is used") end
+    if r == Binary.Read__tagged.eof__0 do raise("no function clause matching in a function of a string, given :eof") end
     case r do
       Binary.Read__tagged.__string__1(v) -> v
       Binary.Read__tagged.eof__0 -> ""
@@ -214,7 +214,7 @@
   end
 #: _read_line/1
   def _read_line(o: option[string]): string do
-    if o == none do raise("no function clause matching: :eof was read where a string is used") end
+    if o == none do raise("no function clause matching in a function of a string, given :eof") end
     case o do
       some(v) -> v
       none -> ""
@@ -433,15 +433,88 @@
       Binary.Switch__tagged.__boolean__1(x) -> "#{x}"
     end
   end
+# The same of a switch that may not be there (opts[:name]): nothing for nil.
+#: _switch_maybe/1 needs _switch_shown/1
+  def _switch_maybe(v: option[Binary.Switch__tagged]): string do
+    case v do
+      some(x) -> Kernel._switch_shown(x)
+      none -> ""
+    end
+  end
 # The switches as the library's parse gives them, every value text.
 #: _switches_text/1 needs _switch_shown/1 Enum.map/2
   def _switches_text(found: list[tuple[atom, Binary.Switch__tagged]]): list[tuple[atom, string]] do
     Enum.map(found, fn e -> {elem(e, 0), Kernel._switch_shown(elem(e, 1))} end)
   end
-# Elixir's to_argv of switches of any of those types.
-#: _to_argv/1 needs _switches_text/1 OptionParser.to_argv/1
+# Elixir's OptionParser.next: the first switch of the arguments, with the
+# argument after it where that is its value, and the arguments left. A
+# switch the options do not have is undefined (its value true, what is
+# written after = or, for a letter, the argument after it), one whose value is wrong or
+# missing invalid; arguments that start with no switch are an error.
+#: _next_switch/2 needs _parse_head_typed/2 _switch_type/2 _parse_aliased/2 String.replace/3 String.trim_leading/2
+  def _next_switch(all: list[string], o: list[tuple[atom, list[tuple[atom, atom]]]]): Binary.Next_switch__tagged do
+    first = Enum.at(all, 0, "")
+    second = Enum.at(all, 1, "-")
+    parts = String.split(first, "=")
+    w = hd(parts)
+    two = Kernel._parse_head_typed(Enum.take(all, 2), o)
+    pair = length(all) > 1 and not String.starts_with?(second, "-") and elem(two, 1) == []
+    r = if pair do two else Kernel._parse_head_typed(Enum.take(all, 1), o) end
+    rest = Enum.drop(all, if pair do 2 else 1 end)
+    written = String.to_atom(String.replace(String.trim_leading(w, "-"), "-", "_"))
+    aliased = Kernel._parse_aliased(o, written)
+    kind = Kernel._switch_type(o, if aliased == :none do written else aliased end)
+    given: option[Binary.Switch__tagged] = if length(parts) > 1 do some(Binary.Switch__tagged.__string__1(Enum.join(tl(parts), "="))) else if String.starts_with?(first, "--") do some(Binary.Switch__tagged.__boolean__1(true)) else if pair do some(Binary.Switch__tagged.__string__1(second)) else none end end end
+    if first == "--" do Binary.Next_switch__tagged.error__1(all) else
+      if all == [] or elem(r, 1) != [] do Binary.Next_switch__tagged.error__1(all) else
+        case elem(r, 0) do
+          [e | _] -> Binary.Next_switch__tagged.ok__3(elem(e, 0), elem(e, 1), rest)
+          [] ->
+            case elem(r, 2) do
+              [e | _] -> if kind == :none do Binary.Next_switch__tagged.undefined__3(w, given, rest) else Binary.Next_switch__tagged.invalid__3(elem(e, 0), elem(e, 1), rest) end
+              [] -> Binary.Next_switch__tagged.undefined__3(w, given, rest)
+            end
+        end
+      end
+    end
+  end
+# Elixir's to_argv of switches of any of those types: a boolean is --name
+# or --no-name, any other value follows its switch; with switches: a
+# switch that counts is written as many times as its count.
+#: _argv_one/2 needs Enum.member?/2 List.duplicate/2
+  def _argv_one(e: tuple[atom, Binary.Switch__tagged], counts: list[atom]): list[string] do
+    name = String.replace("#{elem(e, 0)}", "_", "-")
+    counted = Enum.member?(counts, elem(e, 0))
+    case elem(e, 1) do
+      Binary.Switch__tagged.__boolean__1(x) -> if x do ["--" <> name] else ["--no-" <> name] end
+      Binary.Switch__tagged.__integer__1(x) -> if counted do List.duplicate("--" <> name, x) else ["--" <> name, "#{x}"] end
+      Binary.Switch__tagged.__string__1(x) -> ["--" <> name, x]
+      Binary.Switch__tagged.__float__1(x) -> ["--" <> name, "#{x}"]
+    end
+  end
+#: _argv_counted/1 needs _argv_counted/1
+  def _argv_counted(pairs: list[tuple[atom, atom]]): list[atom] do
+    case pairs do
+      [] -> Enum.take([:count], 0)
+      [e | rest] -> if elem(e, 1) == :count do [elem(e, 0) | Kernel._argv_counted(rest)] else Kernel._argv_counted(rest) end
+    end
+  end
+#: _argv_counts/1 needs _argv_counts/1 _argv_counted/1
+  def _argv_counts(options: list[tuple[atom, list[tuple[atom, atom]]]]): list[atom] do
+    case options do
+      [] -> Enum.take([:count], 0)
+      [e | rest] -> if elem(e, 0) == :switches do Kernel._argv_counted(elem(e, 1)) ++ Kernel._argv_counts(rest) else Kernel._argv_counts(rest) end
+    end
+  end
+#: _to_argv/1 needs _argv_one/2 Enum.flat_map/2
   def _to_argv(o: list[tuple[atom, Binary.Switch__tagged]]): list[string] do
-    OptionParser.to_argv(Kernel._switches_text(o))
+    counts = Enum.take([:count], 0)
+    Enum.flat_map(o, fn e -> Kernel._argv_one(e, counts) end)
+  end
+#: _to_argv/2 needs _argv_one/2 _argv_counts/1 Enum.flat_map/2
+  def _to_argv(o: list[tuple[atom, Binary.Switch__tagged]], options: list[tuple[atom, list[tuple[atom, atom]]]]): list[string] do
+    counts = Kernel._argv_counts(options)
+    Enum.flat_map(o, fn e -> Kernel._argv_one(e, counts) end)
   end
 # Elixir's URI.decode: the text, an escape that is not one staying as it
 # is written; and decode_www_form, a + being a space.
@@ -603,7 +676,9 @@
             if String.starts_with?(m, "no case clause matching: ") do "CaseClauseError" else
               if String.starts_with?(m, "out of bounds error") do "Enum.OutOfBoundsError" else
                 if m == "empty error" do "Enum.EmptyError" else
-                  if String.contains?(m, " error found!\n") or String.contains?(m, " errors found!\n") do "OptionParser.ParseError" else "RuntimeError" end
+                  if String.contains?(m, " error found!\n") or String.contains?(m, " errors found!\n") do "OptionParser.ParseError" else
+                    if String.starts_with?(m, "no function clause matching") do "FunctionClauseError" else "RuntimeError" end
+                  end
                 end
               end
             end

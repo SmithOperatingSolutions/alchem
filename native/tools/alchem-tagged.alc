@@ -278,6 +278,50 @@ defmodule AlchemTagged do
   # the line and column, the constructor and how many values follow the
   # tag. A program with neither is given as it is.
   def rewritten(given: list[tuple[string, string]], made_all: list[tuple[string, integer, integer, string, integer]]): list[tuple[string, string]] do
+    # A script's statements start on its module's first line, after its
+    # imports (AlchemModules.tailed), which the checker read written as
+    # files, base/Name.alc: spaces as wide stand for them here, so that
+    # what it noted on that line is where it saw it, and the imports are
+    # written again after.
+    held = Map.new(Enum.map(given, fn {path, text} -> {path, elem(unheaded(path, text), 1)} end))
+    Enum.map(rewritten_plain(Enum.map(given, fn {path, text} -> {path, elem(unheaded(path, text), 0)} end), made_all), fn {path, text} ->
+      case Map.get(held, path, {"", 0}) do
+        {"", _} -> {path, text}
+        {imports, width} ->
+          lines = String.split(text, "\n")
+          at = script_header(lines)
+          case String.split(Enum.at(lines, at, ""), " do" <> String.duplicate(" ", width), [parts: 2]) do
+            [before, after] -> {path, Enum.join(List.replace_at(lines, at, before <> " do" <> imports <> after), "\n")}
+            _ -> {path, text}
+          end
+      end
+    end)
+  end
+  # The line a script's module and its main start on, -1 for none.
+  def script_header(lines: list[string]): integer do
+    case Enum.find_index(lines, fn line -> String.starts_with?(line, "defmodule ") and String.contains?(line, " def main() do ") end) do
+      some(i) -> i
+      none -> -1
+    end
+  end
+  def unheaded(path: string, text: string): tuple[string, tuple[string, integer]] do
+    lines = String.split(text, "\n")
+    at = script_header(lines)
+    base = List.last(String.split(path, "/"), path)
+    case String.split(Enum.at(lines, at, ""), " def main() do ", [parts: 2]) do
+      [before, after] ->
+        case String.split(before, " import \"module:") do
+          [head | imports] ->
+            if at < 0 or imports == [] do {text, {"", 0}} else
+              width = Enum.reduce(imports, 0, fn i, n -> n + byte_size(" import \"" <> base <> "/" <> hd(String.split(i, "\"")) <> ".alc\"") end)
+              {Enum.join(List.replace_at(lines, at, head <> String.duplicate(" ", width) <> " def main() do " <> after), "\n"), {Enum.join(Enum.map(imports, fn i -> " import \"module:" <> i end), ""), width}}
+            end
+          _ -> {text, {"", 0}}
+        end
+      _ -> {text, {"", 0}}
+    end
+  end
+  def rewritten_plain(given: list[tuple[string, string]], made_all: list[tuple[string, integer, integer, string, integer]]): list[tuple[string, string]] do
     files = Enum.map(given, fn {path, text} -> {path, if String.contains?(text, "def") do bracketed(text) else text end} end)
     made = protocols_placed(files, errors_kept(Enum.map(files, fn {_, text} -> text end), made_all))
     declaring = Enum.any?(files, fn {_, text} -> String.contains?(text, "@type") or String.contains?(text, "@opaque") or served?(text) or String.contains?(text, "defstruct") or String.contains?(text, "defexception") or errors_named(text) != [] or erlang_text?(text) or String.contains?(text, ", do:") end)
@@ -289,7 +333,7 @@ defmodule AlchemTagged do
       # and what receives them (receive_edits).
       messaging = Enum.any?(made, fn {_, _, _, _, fields} -> fields == -14 end)
       parsed = Enum.map(files, fn {path, text} ->
-        if declaring or elixir_spelled?(text) or messaging or bare or String.contains?(text, "<<") or Enum.any?(made, fn {_, _, _, _, fields} -> fields == -17 or fields == -61 or fields == -64 or fields == -66 or fields == -67 or fields == -65 or fields == -18 or fields == -19 or fields == -29 or fields == -30 or fields == -31 or fields == -35 or fields == -36 or fields == -37 or fields == -38 or fields == -33 or fields == -34 or fields == -39 or fields == -40 or fields == -41 or fields == -42 or fields == -43 or fields == -44 or fields == -46 or fields == -47 or fields == -48 or fields == -51 or fields == -56 or fields == -57 or fields == -58 or fields == -59 end) or String.contains?(text, "match?(") do
+        if declaring or elixir_spelled?(text) or messaging or bare or String.contains?(text, "<<") or Enum.any?(made, fn {_, _, _, _, fields} -> fields == -2 or fields == -17 or fields == -61 or fields == -64 or fields == -66 or fields == -67 or fields == -65 or fields == -18 or fields == -19 or fields == -29 or fields == -30 or fields == -31 or fields == -35 or fields == -36 or fields == -37 or fields == -38 or fields == -33 or fields == -34 or fields == -39 or fields == -40 or fields == -41 or fields == -42 or fields == -43 or fields == -44 or fields == -46 or fields == -47 or fields == -48 or fields == -51 or fields == -56 or fields == -57 or fields == -58 or fields == -59 end) or String.contains?(text, "match?(") do
           case AlchemParse.parse_expressions(text) do
             ok({tree, spans, exprs}) -> {path, text, some(tree), spans, exprs}
             error(_) -> {path, text, none, [], []}
@@ -406,14 +450,22 @@ defmodule AlchemTagged do
   def module_imported(text: string, name: string): string do
     lines = String.split(text, "\n")
     case Enum.find_index(lines, fn line -> String.starts_with?(String.trim_leading(line), "defmodule ") end) do
-      some(i) -> Enum.join(List.update_at(lines, i, fn line -> line <> " import \"module:" <> name <> "\"" end), "\n")
+      some(i) -> Enum.join(List.update_at(lines, i, fn line -> header_imported(line, " import \"module:" <> name <> "\"") end), "\n")
       none -> text
+    end
+  end
+  # A module's first line with one more import: before the main a script's
+  # statements start on that line (AlchemModules.scripted).
+  def header_imported(line: string, added: string): string do
+    case String.split(line, " def main() do ", [parts: 2]) do
+      [before, after] -> if String.starts_with?(before, "defmodule ") do before <> added <> " def main() do " <> after else line <> added end
+      _ -> line <> added
     end
   end
   def messages_imported(text: string): string do
     lines = String.split(text, "\n")
     case Enum.find_index(lines, fn line -> String.starts_with?(String.trim_leading(line), "defmodule ") end) do
-      some(i) -> Enum.join(List.update_at(lines, i, fn line -> line <> " import \"module:AlchemMessages\"" end), "\n")
+      some(i) -> Enum.join(List.update_at(lines, i, fn line -> header_imported(line, " import \"module:AlchemMessages\"") end), "\n")
       none -> text
     end
   end
@@ -476,7 +528,7 @@ defmodule AlchemTagged do
      %Declared{module: "DynamicSupervisor", tagged: ["init_result"], aliases: []},
      %Declared{module: "Task", tagged: ["yield_result"], aliases: []},
      %Declared{module: "Registry", tagged: ["registered", "taken", "updated", "found"], aliases: []},
-     %Declared{module: "Binary", tagged: ["integer_parsed", "float_parsed", "file_done", "fetched", "datetime_parsed", "read", "switch"], aliases: []}]
+     %Declared{module: "Binary", tagged: ["integer_parsed", "float_parsed", "file_done", "fetched", "datetime_parsed", "read", "switch", "next_switch"], aliases: []}]
   end
 
   # Whether a text may use GenServer, mark a callback with @impl or end a
@@ -770,7 +822,8 @@ defmodule AlchemTagged do
     case tree do
       none -> []
       some(t) ->
-        calls = Enum.flat_map(noted, fn {_, line, column, _, _} ->
+        calls = Enum.flat_map(noted, fn {_, line, column, how, _} ->
+          if how == "options" do optioned_edits(text, starts, t, line, column) else
           case found_named(t, line, column, "IO.inspect") do
             some(call) ->
               at = offset(text, starts, line, column)
@@ -785,9 +838,10 @@ defmodule AlchemTagged do
               end
             none -> []
           end
+          end
         end)
         forms = Enum.uniq(Enum.map(calls, fn {form, _} -> form end))
-        helpers = Enum.join(Enum.map(forms, fn form -> if form == "inspect___" do
+        helpers = Enum.join(Enum.map(forms, fn form -> if form == "" or form == "inspect__o" or form == "inspect__w" do optioned_helper(form) else if form == "inspect___" do
           "\n  def inspect___(x: a): a do\n    IO.puts(IO.laid_out(inspect(x)))\n    x\n  end\n"
         else
         if form == "inspect__a" do
@@ -795,8 +849,92 @@ defmodule AlchemTagged do
         else
           "\n  def inspect__l(x: a, o: list[tuple[atom, string]]): a do\n    IO.puts(inspect__label(o) <> IO.laid_out(inspect(x)))\n    x\n  end\n  def inspect__label(o: list[tuple[atom, string]]): string do\n    case o do\n      [] -> \"\"\n      [{k, v} | rest] -> if k == :label do v <> \": \" else inspect__label(rest) end\n    end\n  end\n"
         end
-        end end), "")
+        end end end), "")
         Enum.map(calls, fn {_, edit} -> edit end) ++ (if helpers == "" or ending < 0 do [] else [%Edit{start: ending, stop: ending, text: helpers}] end)
+    end
+  end
+  # inspect and IO.inspect with options told apart (-34 with "options",
+  # AlchemTyping.inspect_optioned). The compiler's inspect takes the
+  # limits, in brackets; the text is laid out at the width (IO.laid_out,
+  # IO.laid for inspect, which lays it out only where it is pretty), and
+  # IO.inspect writes it after its label, by a function the module is
+  # given. A call a value is piped into has no value written: the layout
+  # is piped after it.
+  def optioned_edits(text: string, starts: map[integer, integer], t: AlchemJson.J, line: integer, column: integer): list[tuple[string, Edit]] do
+    io = found_named(t, line, column, "IO.inspect")
+    case (if io != none do io else found_named(t, line, column, "inspect") end) do
+      none -> []
+      some(call) ->
+        at = offset(text, starts, line, column)
+        args = AlchemJson.items_of(AlchemJson.get(call, "Args"))
+        options = List.last(args, AlchemJson.J.null)
+        from = offset(text, starts, number(options, "Line"), number(options, "Column"))
+        open = if at < 0 do -1 else AlchemLexer.index_of(text, at, 40) end
+        close = if open < 0 do -1 else closing(text, open + 1, 1) end
+        if from < 0 or close < 0 or from <= open do [] else
+          piped = String.trim(AlchemLexer.part(text, open + 1, from)) == ""
+          comma = if piped do open + 1 else last_before(text, from - 1, 44) end
+          written = String.trim(AlchemLexer.part(text, if piped do comma else comma + 1 end, close - 1))
+          inner = if String.starts_with?(written, "[") and String.ends_with?(written, "]") do binary_part(written, 1, byte_size(written) - 2) else written end
+          pairs = Enum.map(top_parts(inner, 0, 0, 0, []), fn item ->
+            case String.split(item, ":", [parts: 2]) do
+              [k, v] -> {String.trim(k), String.trim(v)}
+              _ -> {"", ""}
+            end
+          end)
+          of = fn(name: string, otherwise: string): string do
+            case Enum.find(pairs, fn {k, _} -> k == name end) do
+              some({_, v}) -> v
+              none -> otherwise
+            end
+          end
+          limits = Enum.flat_map(pairs, fn {k, v} -> if k == "limit" or k == "printable_limit" do [k <> ": " <> (if v == ":infinity" do "1000000000" else v end)] else [] end end)
+          limited = if limits == [] do "" else "[" <> Enum.join(limits, ", ") <> "]" end
+          width = if of.("width", "80") == ":infinity" do "-1" else of.("width", "80") end
+          label = of.("label", "")
+          labelled = if label == "" do "\"\"" else if String.starts_with?(label, ":") do "\"" <> binary_part(label, 1, byte_size(label) - 1) <> ": \"" else "(" <> label <> ") <> \": \"" end end
+          sep = if piped do "" else ", " end
+          if io != none do
+            form = if limits == [] do "inspect__w" else "inspect__o" end
+            device = Enum.at(args, 0, AlchemJson.J.null)
+            err = length(args) == 3 and text(AlchemJson.get(device, "Value"), "Text") == "stderr"
+            value = offset(text, starts, number(Enum.at(args, 1, AlchemJson.J.null), "Line"), number(Enum.at(args, 1, AlchemJson.J.null), "Column"))
+            dropped = if length(args) == 3 and value > open do [{form, %Edit{start: open + 1, stop: value, text: ""}}] else [] end
+            given = Enum.join((if limits == [] do [] else [limited] end) ++ [labelled, width, if err do "true" else "false" end], ", ")
+            [{form, %Edit{start: at, stop: at + 10, text: form}}, {form, %Edit{start: comma, stop: close - 1, text: sep <> given}}] ++ dropped
+          else
+            pretty = of.("pretty", "") != "" or of.("width", "") != ""
+            laid = "IO.laid(" 
+            tail = of.("pretty", "false") <> ", " <> width
+            if piped do
+              [{"", %Edit{start: comma, stop: close - 1, text: limited}}] ++ (if pretty do [{"", %Edit{start: close, stop: close, text: " |> IO.laid(" <> tail <> ")"}}] else [] end)
+            else
+              if pretty do
+                [{"", %Edit{start: at, stop: at, text: laid}}, {"", %Edit{start: comma, stop: close - 1, text: (if limits == [] do "" else ", " <> limited end) <> "), " <> tail}}]
+              else [{"", %Edit{start: comma, stop: close - 1, text: ", " <> limited}}] end
+            end
+          end
+        end
+    end
+  end
+  # The parts of a text between its commas outside any bracket or string.
+  def top_parts(text: string, at: integer, depth: integer, from: integer, done: list[string]): list[string] do
+    b = AlchemLexer.byte(text, at)
+    if b < 0 do Enum.reverse([AlchemLexer.part(text, from, byte_size(text)) | done]) else
+      if b == 34 do top_parts(text, string_end(text, at), depth, from, done) else
+        if b == 44 and depth == 0 do top_parts(text, at + 1, depth, at + 1, [AlchemLexer.part(text, from, at) | done]) else
+          if b == 40 or b == 91 or b == 123 do top_parts(text, at + 1, depth + 1, from, done) else
+            if b == 41 or b == 93 or b == 125 do top_parts(text, at + 1, depth - 1, from, done) else top_parts(text, at + 1, depth, from, done) end
+          end
+        end
+      end
+    end
+  end
+  def optioned_helper(form: string): string do
+    if form == "" do "" else
+      limited = form == "inspect__o"
+      shown = "label <> IO.laid_out(inspect(x" <> (if limited do ", o" else "" end) <> "), w)"
+      "\n  def " <> form <> "(x: a, " <> (if limited do "o: list[tuple[atom, integer]], " else "" end) <> "label: string, w: integer, err: boolean): a do\n    if err do IO.puts(:stderr, " <> shown <> ") else IO.puts(" <> shown <> ") end\n    x\n  end\n"
     end
   end
   # The [] written after a value, with its comma, as spaces: from the last
@@ -1011,6 +1149,16 @@ defmodule AlchemTagged do
       end
     end)
   end
+  # name[key] whose span the parser did not note (within an interpolation):
+  # from the name before its bracket, at at, to past the bracket's close.
+  def index_extent(text: string, at: integer): option[tuple[integer, integer]] do
+    from = word_start(text, at)
+    if at < 0 or AlchemLexer.byte(text, at) != 91 or from == at do none else some({from, bracket_end(text, at + 1, 1)}) end
+  end
+  def word_start(text: string, at: integer): integer do
+    b = AlchemLexer.byte(text, at - 1)
+    if at > 0 and ((b >= 97 and b <= 122) or (b >= 65 and b <= 90) or (b >= 48 and b <= 57) or b == 95) do word_start(text, at - 1) else at end
+  end
   # The [ that opens what closes after at.
   def bracket_before(text: string, at: integer, depth: integer): integer do
     b = AlchemLexer.byte(text, at)
@@ -1080,7 +1228,7 @@ defmodule AlchemTagged do
         from = offset(text, starts, l1, c1)
         to = if l2 == 0 do byte_size(text) else offset(text, starts, l2, c2) end
         if from < 0 or to < from do none else some({from, trimmed_end(text, from, to)}) end
-      none -> none
+      none -> if kind == "index" do index_extent(text, offset(text, starts, l, k)) else none end
     end
   end
   # A with without else whose values past a clause's pattern are made the
@@ -1903,7 +2051,8 @@ defmodule AlchemTagged do
       none ->
         at = offset(text, starts, line, column)
         # (An Erlang call, :timer.sleep(5), runs from its colon.)
-        if at < 0 do none else some({at, if AlchemLexer.byte(text, at) == 123 or AlchemLexer.byte(text, at) == 91 do bracket_end(text, at + 1, 1) else called_end(text, if AlchemLexer.byte(text, at) == 58 do name_end(text, at + 1) else token_end(text, at) end) end}) end
+        if kind == "index" and index_extent(text, at) != none do index_extent(text, at) else
+        if at < 0 do none else some({at, if AlchemLexer.byte(text, at) == 123 or AlchemLexer.byte(text, at) == 91 do bracket_end(text, at + 1, 1) else called_end(text, if AlchemLexer.byte(text, at) == 58 do name_end(text, at + 1) else token_end(text, at) end) end}) end end
     end
     case extent do
       some({from, to}) ->

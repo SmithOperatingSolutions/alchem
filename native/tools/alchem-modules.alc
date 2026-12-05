@@ -138,7 +138,7 @@ defmodule AlchemModules do
   def primary(text: string): string do
     all = spans(text)
     lines = String.split(text, "\n")
-    defining = Enum.find(all, fn {_, a, b} -> Enum.any?(Enum.slice(lines, a - 1, b - a + 1), fn l -> String.starts_with?(String.trim(l), "def main") end) end)
+    defining = Enum.find(all, fn {_, a, b} -> Enum.any?(Enum.slice(lines, a - 1, b - a + 1), fn l -> String.starts_with?(String.trim(l), "def main") or String.contains?(l, " do def main() do") end) end)
     case defining do
       some({name, _, _}) -> name
       none ->
@@ -159,7 +159,12 @@ defmodule AlchemModules do
         lines = String.split(text, "\n")
         mine = Enum.slice(lines, first - 1, last - first + 1)
         # (A wrapped unit's first line names the protocol and the type.)
-        body = Enum.join(if wrapped?(name) do mine else Enum.drop(mine, 1) end, "\n")
+        # (A script's statements start on their module's first line: tailed.)
+        opened = case String.split(hd(mine), " do def main() do ", [parts: 2]) do
+          [_, after] -> [after]
+          _ -> []
+        end
+        body = Enum.join(if wrapped?(name) do mine else opened ++ Enum.drop(mine, 1) end, "\n")
         main_name = primary(text)
         imports = Enum.flat_map(all, fn {other, _, _} ->
           seen = written_name(other)
@@ -204,7 +209,7 @@ defmodule AlchemModules do
           else
             if i + 1 == first do
               # A wrapped unit's imports go on its defmodule, before its block.
-              if wrapped?(name) do (if first > 1 do targeted(line) else opening <> targeted(line) end) <> (if first == last do closing else "" end) else line <> Enum.join(imports, "") end
+              if wrapped?(name) do (if first > 1 do targeted(line) else opening <> targeted(line) end) <> (if first == last do closing else "" end) else imported(line, Enum.join(imports, "")) end
             else (if i + 1 == last do line <> closing else (if i == starting do String.replace(line, "def main do", "def main() do") <> started else line end) end) end
           end
           end
@@ -274,7 +279,7 @@ defmodule AlchemModules do
   def read(path: string, given: fn[string, result[string, string]]): result[string, string] do
     read_file = fn(p: string): result[string, string] do
       case given.(p) do
-        ok(text) -> ok(expanded(text))
+        ok(text) -> ok(if String.ends_with?(p, ".exs") do tailed(expanded(text)) else expanded(text) end)
         error(why) -> error(why)
       end
     end
@@ -374,6 +379,52 @@ defmodule AlchemModules do
   end
   def scripted(text: string): string do
     "defmodule Main do def main() do " <> text <> "\nend\nend\n"
+  end
+
+  # A script of modules and statements, as Elixir runs one: the statements
+  # outside the modules are what it does, where no module defines main.
+  # They read as the main of one more module, which starts where the last
+  # module ends, so that each statement after it stays on its line; those
+  # before it (seldom more than a call or two) are made first.
+  def tailed?(text: string): boolean do
+    all = spans(text)
+    lines = String.split(text, "\n")
+    outside = Enum.any?(Enum.with_index(lines), fn {line, i} -> code_line?(line) and not required?(String.trim(line)) and not Enum.any?(all, fn {_, a, b} -> i + 1 >= a and i + 1 <= b end) end)
+    all != [] and outside and not String.contains?(text, "def main") and Enum.all?(all, fn {_, _, last} -> String.starts_with?(Enum.at(lines, last - 1, ""), "end") end)
+  end
+  def tailed(text: string): string do
+    if not tailed?(text) do text else
+      all = spans(text)
+      lines = String.split(text, "\n")
+      ended = Enum.reduce(all, 0, fn {_, _, last}, most -> if last > most do last else most end end)
+      name = if Enum.any?(all, fn {n, _, _} -> n == "Main" end) do "Main__script" else "Main" end
+      early = Enum.flat_map(Enum.with_index(lines), fn {line, i} ->
+        inside = Enum.any?(all, fn {_, a, b} -> i + 1 >= a and i + 1 <= b end)
+        if i + 1 > ended or inside or not code_line?(line) or required?(String.trim(line)) do [] else [line] end
+      end)
+      single = Enum.all?(early, fn line -> scripted?(String.trim(line)) end)
+      first = if early == [] do "" else (if single do Enum.join(Enum.map(early, fn line -> String.trim(line) end), "; ") <> "; " else Enum.join(early, "\n") <> "\n" end) end
+      head = "defmodule " <> name <> " do def main() do " <> first
+      kept = Enum.map(Enum.with_index(lines), fn {line, i} ->
+        inside = Enum.any?(all, fn {_, a, b} -> i + 1 >= a and i + 1 <= b end)
+        if i + 1 <= ended do (if inside or required?(String.trim(line)) do line else "" end) else (if required?(String.trim(line)) do "" else line end) end
+      end)
+      before = Enum.take(kept, ended)
+      after = Enum.drop(kept, ended)
+      rest = case after do
+        [next | more] -> if String.trim(next) == "" do [head] ++ more else [head <> next] ++ more end
+        [] -> [head]
+      end
+      Enum.join(before ++ rest, "\n") <> "\nend\nend\n"
+    end
+  end
+  # A module's first line with its imports: before the main a script's
+  # statements are (tailed), which starts on that line.
+  def imported(line: string, imports: string): string do
+    if imports == "" or not String.contains?(line, " do def main() do ") do line <> imports else
+      [before, after] = String.split(line, " do def main() do ", [parts: 2])
+      before <> " do" <> imports <> " def main() do " <> after
+    end
   end
 
   # A bundle whose files are named by the files they are within, as its
