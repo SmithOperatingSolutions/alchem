@@ -304,7 +304,7 @@ defmodule AlchemModules do
   def read(path: string, given: fn[string, result[string, string]]): result[string, string] do
     read_file = fn(p: string): result[string, string] do
       case given.(p) do
-        ok(text) -> ok(if String.ends_with?(p, ".exs") do tailed(expanded(text)) else expanded(text) end)
+        ok(text) -> ok(ported(if String.ends_with?(p, ".exs") do tailed(expanded(text)) else expanded(text) end))
         error(why) -> error(why)
       end
     end
@@ -404,6 +404,23 @@ defmodule AlchemModules do
   end
   def scripted(text: string): string do
     "defmodule Main do def main() do " <> text <> "\nend\nend\n"
+  end
+
+  # Elixir's messages of a port, {port, {:data, data}} and {port,
+  # {:exit_status, status}}: a tuple that starts with no atom is none of
+  # the program's messages, so in a file that uses Port they read as
+  # {:pdata, port, data} and {:pexit_status, port, status}, the data and
+  # the status where they were written.
+  def ported(text: string): string do
+    if not String.contains?(text, "Port.") do text else
+      # (A pinned port, {^port, {:data, data}}: any port's message, taken
+      # where it is that port's.)
+      pinned = Regex.replace(~r/\{\^([a-z_][A-Za-z0-9_]*), \{:(data|exit_status), ([^{}]*)\}\}( when )?/, text, fn(found: list[string]): string do
+        "{port__m, {:" <> Enum.at(found, 2, "") <> ", " <> Enum.at(found, 3, "") <> "}} when Port.os_pid(port__m) == Port.os_pid(" <> Enum.at(found, 1, "") <> ")" <> (if Enum.at(found, 4, "") == "" do "" else " and " end)
+      end)
+      datad = Regex.replace(~r/\{([a-z_][A-Za-z0-9_]*), \{:data, ([^{}]*)\}\}/, pinned, fn(found: list[string]): string do "{:pdata, " <> Enum.at(found, 1, "") <> ", " <> Enum.at(found, 2, "") <> " }" end)
+      Regex.replace(~r/\{([a-z_][A-Za-z0-9_]*), \{:exit_status, ([^{}]*)\}\}/, datad, fn(found: list[string]): string do "{:pexit_status, " <> Enum.at(found, 1, "") <> ", " <> Enum.at(found, 2, "") <> " }" end)
+    end
   end
 
   # A script of modules and statements, as Elixir runs one: the statements

@@ -1830,6 +1830,20 @@ defmodule AlchemTyping do
     end
   end
 
+  # (The arguments of a function by its name: read_named.)
+  def each_named(c: Ctx, name: string, es: list[AlchemJson.J], scope: map[string, string], wants: list[string], f: Flow): result[tuple[list[string], Flow], tuple[string, string]] do
+    start: result[tuple[list[string], Flow], tuple[string, string]] = ok({none_strings(), f})
+    Enum.reduce(Enum.zip(es, wants), start, fn {e, w}, sofar ->
+      case sofar do
+        error(s) -> error(s)
+        ok({ts, now}) ->
+          case read_named(c, e, name, scope, w, now) do
+            error(s) -> error(s)
+            ok({t, next}) -> ok({ts ++ [t], next})
+          end
+      end
+    end)
+  end
   def each(c: Ctx, es: list[AlchemJson.J], scope: map[string, string], wants: list[string], f: Flow): result[tuple[list[string], Flow], tuple[string, string]] do
     start: result[tuple[list[string], Flow], tuple[string, string]] = ok({none_strings(), f})
     Enum.reduce(Enum.zip(es, wants), start, fn {e, w}, sofar ->
@@ -3528,7 +3542,7 @@ defmodule AlchemTyping do
   def present_list(c: Ctx, arg: AlchemJson.J, name: string, scope: map[string, string], f: Flow): string do
     # (Not one written of some(value) and none, Alchem's own spelling.)
     spelled = Enum.any?(its(arg, "Args"), fn a -> tx(a, "Kind") == "variant" or tx(a, "Name") == "none" or tx(a, "Name") == "some" end)
-    if not (name in ["Enum.sum", "Enum.product"]) or tx(arg, "Kind") != "list" or its(arg, "Args") == [] or spelled do "" else
+    if not (name in ["Enum.sum", "Enum.product", "Enum.max", "Enum.min", "Enum.sort"]) or tx(arg, "Kind") != "list" or its(arg, "Args") == [] or spelled do "" else
       case quietly(c, arg, scope, "", f) do
         some(t) ->
           inner = case list_elem(t) do
@@ -3563,6 +3577,27 @@ defmodule AlchemTyping do
       if numbers do "list[integer]" else "list[atom]" end
     else "" end
   end
+  def empty_typed(c: Ctx, arg: AlchemJson.J, t: string): string do
+    value = if t == "integer" do "0" else if t == "string" do "\"\"" else if t == "float" do "0.0" else if t == "boolean" do "false" else if t == "atom" do ":nil" else "" end end end end end
+    if value == "" do "" else
+      note(c, Note.tagged(current_source(c), num(arg, "Line"), num(arg, "Column"), value, -72))
+      "list[" <> t <> "]"
+    end
+  end
+  # What was read, given to a function of a string: the text, and at :eof
+  # a failure that names the function, as Elixir's FunctionClauseError
+  # does (Kernel._line_in, the name after \u{1D}: AlchemTagged.wrap_edits).
+  def read_named(c: Ctx, arg: AlchemJson.J, name: string, scope: map[string, string], expected: string, f: Flow): result[tuple[string, Flow], tuple[string, string]] do
+    held = expected == "string" and tx(arg, "Kind") == "name" and quietly(c, arg, scope, "", f) == some("Binary.read")
+    if not held do ex(c, arg, scope, expected, false, f) else
+      case ex(c, arg, scope, "", false, f) do
+        error(s) -> error(s)
+        ok({_, next}) ->
+          present(c, arg, "Kernel._line_in\u{1D}" <> name)
+          ok({"string", next})
+      end
+    end
+  end
   # Only where nothing else gave it a type: what was made of it stands.
   def empty_retry(c: Ctx, arg: AlchemJson.J, args: list[AlchemJson.J], name: string, scope: map[string, string], expected: string, f: Flow, made: result[tuple[string, Flow], tuple[string, string]]): result[tuple[string, Flow], tuple[string, string]] do
     case made do
@@ -3572,7 +3607,12 @@ defmodule AlchemTyping do
         # holds, or a function given with it does.)
         plain = expected == "" and not f.yielding and not f.hinting and tx(arg, "Kind") == "list" and its(arg, "Args") == [] and not Enum.any?(args, fn a -> tx(a, "Kind") in ["lambda", "capture", "closure", "funcref"] end)
         if not plain do error(stop) else
-          given = empty_default(c, arg, name)
+          # (Enum.member?([], x): a list of what x is.)
+          other = if name == "Enum.member?" and length(args) == 2 do quietly(c, Enum.at(args, 1, nojson()), scope, "", f) else none end
+          given = case other do
+            some(t) -> empty_typed(c, arg, t)
+            none -> empty_default(c, arg, name)
+          end
           if given == "" do error(stop) else ex(c, arg, scope, given, false, f) end
         end
     end
@@ -4182,6 +4222,7 @@ defmodule AlchemTyping do
     # (IO.inspect of a rescue arm's name is written as the exception, rescued_inspect.)
     if inspect_options(e) != [] do inspect_optioned(c, e, scope, f) else
     if device_shown?(c, e, scope, f) do call(c, device_shown(c, e), scope, want, st, f) else
+    if port_opened?(c, e) do port_opened(c, e, scope, f) else
     if version_shown?(c, e, scope, f) do version_shown(c, e, scope, want, st, f) else
     if alternate(c, e, scope, f) != "" do alternated(c, e, scope, want, st, f) else
     if maybe_shown(c, e, scope, f) != "" do calendar_call(c, e, scope, maybe_shown(c, e, scope, f), "string", [""], f) else
@@ -4195,6 +4236,55 @@ defmodule AlchemTyping do
     end
     end
     end
+    end
+    end
+  end
+  # Elixir's Port.open({:spawn, command}, options) and {:spawn_executable,
+  # path}: the port. Its output comes to the caller as {port, {:data,
+  # data}} and, with :exit_status, its end as {port, {:exit_status,
+  # status}}, which the program's messages hold as pdata and pexit_status
+  # (AlchemModules.ported writes them so); the compiler is given
+  # Kernel._port_spawn or _port_open with the functions that make them
+  # (-75). The options are :binary, :exit_status, :stderr_to_stdout,
+  # args: and packet:, and those that change nothing here.
+  def port_opened?(c: Ctx, e: AlchemJson.J): boolean do
+    args = its(e, "Args")
+    spec = Enum.at(args, 0, nojson())
+    tx(e, "Name") == "Port.open" and length(args) == 2 and not Map.has_key?(c.functions, "Port.open") and tx(spec, "Kind") == "tuple" and length(its(spec, "Args")) == 2 and literal_atom(hd(its(spec, "Args"))) in ["spawn", "spawn_executable"]
+  end
+  def port_opened(c: Ctx, e: AlchemJson.J, scope: map[string, string], f: Flow): result[tuple[string, Flow], tuple[string, string]] do
+    args = its(e, "Args")
+    options = Enum.at(args, 1, nojson())
+    case ex(c, Enum.at(its(hd(args), "Args"), 1, nojson()), scope, "string", false, f) do
+      error(s) -> error(s)
+      ok({_, next}) ->
+        if tx(options, "Kind") != "list" do fail(options, "Port.open takes its options written out, [:binary, :exit_status]") else
+          start: result[Flow, tuple[string, string]] = ok(next)
+          walked = Enum.reduce(its(options, "Args"), start, fn item, sofar ->
+            case sofar do
+              error(s) -> error(s)
+              ok(now) ->
+                parts = its(item, "Args")
+                key = if literal_atom(item) != "" do literal_atom(item) else (if length(parts) == 2 do literal_atom(hd(parts)) else "" end) end
+                if literal_atom(item) != "" and key in ["binary", "exit_status", "stderr_to_stdout", "hide", "use_stdio", "stream", "in", "out", "eof"] do ok(now) else
+                  if key == "args" or key == "packet" do
+                    case ex(c, Enum.at(parts, 1, nojson()), scope, if key == "args" do "list[string]" else "integer" end, false, now) do
+                      error(s) -> error(s)
+                      ok({_, after}) -> ok(after)
+                    end
+                  else error(at(item, "Port.open takes :binary, :exit_status, :stderr_to_stdout, args: and packet: here")) end
+                end
+            end
+          end)
+          case walked do
+            error(s) -> error(s)
+            ok(done) ->
+              note(c, Note.named("message:pdata/2", ["port", "string"]))
+              note(c, Note.named("message:pexit_status/2", ["port", "integer"]))
+              note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), "", -75))
+              typed("port", done)
+          end
+        end
     end
   end
   # inspect and IO.inspect of a value that holds a version or a
@@ -4298,7 +4388,7 @@ defmodule AlchemTyping do
   # base:, charlists: and binaries: with the values that are told apart in
   # the text (Kernel._inspect_as).
   def inspect_as?(k: string, v: string): boolean do
-    (k == "base" and v in ["decimal", "hex", "binary", "octal"]) or (k == "charlists" and v in ["as_lists", "infer"]) or (k == "binaries" and v in ["as_binaries", "as_strings", "infer"])
+    (k == "base" and v in ["decimal", "hex", "binary", "octal"]) or (k == "charlists" and v in ["as_lists", "as_charlists", "infer"]) or (k == "binaries" and v in ["as_binaries", "as_strings", "infer"])
   end
   # Its type: the text for inspect, the value for IO.inspect; the compiler
   # is given the call with its options told apart (-34 with "options",
@@ -5289,7 +5379,7 @@ defmodule AlchemTyping do
               # &f/1 of a function whose types are inferred: the parameters
               # known so far (untyped_reference).
               expected = if expected1 == "" and untyped_named?(c, chosen) do instantiate(param, vars, b) else expected1 end
-              empty_retry(c, chosen, args, entry.name, scope, expected, now, ex(c, chosen, scope, expected, false, now))
+              empty_retry(c, chosen, args, entry.name, scope, expected, now, read_named(c, chosen, entry.name <> "/" <> Integer.to_string(length(args)), scope, expected, now))
             end
             case got do
               error(s) -> error(s)
@@ -6046,7 +6136,7 @@ defmodule AlchemTyping do
           case Map.get(c.t.simple, n) do
             some({ps, result}) ->
               if length(args) != length(ps) do fail(e, n <> " requires " <> Integer.to_string(length(ps)) <> " argument" <> (if length(ps) == 1 do "" else "s" end)) else
-                case each(c, args, scope, ps, f) do
+                case each_named(c, n <> "/" <> Integer.to_string(length(args)), args, scope, ps, f) do
                   error(s) -> error(s)
                   ok({_, next}) -> typed(posix_named(c, e, n, result), next)
                 end
@@ -6535,7 +6625,7 @@ defmodule AlchemTyping do
       case (if listed do some({["string", "list[string]"], "list[string]"}) else fixed(n) end) do
         some({ps, result}) ->
           if listed do note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), "String.split_any", -4)) end
-          case each(c, args, scope, ps, f) do
+          case each_named(c, n <> "/" <> Integer.to_string(length(args)), args, scope, ps, f) do
             error(s) -> error(s)
             ok({_, next}) -> typed(posix_named(c, e, n, result), next)
           end
@@ -6950,7 +7040,7 @@ defmodule AlchemTyping do
   # :nil (-11). A union whose variants differ in what they test is tested
   # by the variant, in a case.
   def type_test?(n: string, args: list[AlchemJson.J]): boolean do
-    length(args) == 1 and n in ["is_integer", "is_float", "is_number", "is_binary", "is_bitstring", "is_atom", "is_boolean", "is_list", "is_map", "is_tuple", "is_function", "is_pid", "is_nil"]
+    length(args) == 1 and n in ["is_integer", "is_float", "is_number", "is_binary", "is_bitstring", "is_atom", "is_boolean", "is_list", "is_map", "is_tuple", "is_function", "is_pid", "is_port", "is_nil"]
   end
   def type_test(c: Ctx, e: AlchemJson.J, n: string, arg: AlchemJson.J, scope: map[string, string], f: Flow): result[tuple[string, Flow], tuple[string, string]] do
     case one(c, arg, scope, "", f) do
@@ -6992,6 +7082,7 @@ defmodule AlchemTyping do
               "is_tuple" -> head == "tuple" or tuples
               "is_function" -> head == "fn"
               "is_pid" -> head in ["pid", "task", "agent", "server", "supervisor", "dynamic_supervisor", "registry", "Supervisor.supervisor"]
+              "is_port" -> head == "port"
               _ -> false
             end
             note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), if answer do "true" else "false" end, -10))
