@@ -7604,7 +7604,8 @@ defmodule AlchemTyping do
     case pattern(c, bound_option(c, s, typ), typ, scope, scope) do
       error(_) -> error(skip("a with clause whose pattern is not of the value's type"))
       ok({clause, _}) ->
-        start: tuple[list[list[Pat]], list[AlchemJson.J]] = {[[clause]], none_json()}
+        # (A clause with a guard may refuse any value its pattern takes.)
+        start: tuple[list[list[Pat]], list[AlchemJson.J]] = {if not null?(s, "Else") do Enum.take([[clause]], 0) else [[clause]] end, none_json()}
         {_, kept} = Enum.reduce(its(s, "Arms"), start, fn arm, {rows, out} ->
           if covers?(c, rows, [typ]) do {rows, out} else
             case pattern(c, g(arm, "Pattern"), typ, scope, scope) do
@@ -7660,6 +7661,22 @@ defmodule AlchemTyping do
   def ok_tuple?(p: AlchemJson.J): boolean do
     if tx(p, "Kind") != "tuple" or length(its(p, "Children")) != 2 do false else literal_atom(hd(its(p, "Children"))) == "ok" end
   end
+  # The else arms a with's clause may reach, by where each starts, and the
+  # type of its value (-74, at the with, with the clause's number): the compiler is given each arm
+  # once for each clause whose value it takes (AlchemTagged.with_guarded).
+  def with_arms_noted(c: Ctx, s: AlchemJson.J, written: list[AlchemJson.J], typ: string): boolean do
+    place = String.split(String.slice(tx(g(s, "Expr"), "Name"), 5, 64), "_")
+    numbers = Enum.map(place, fn part ->
+      case Integer.parse(part) do
+        ok(n) -> n
+        error(_) -> 0
+      end
+    end)
+    arms = Enum.map(written, fn arm -> Integer.to_string(num(g(arm, "Pattern"), "Line")) <> ":" <> Integer.to_string(num(g(arm, "Pattern"), "Column")) end)
+    if length(numbers) != 3 do false else
+      note(c, Note.tagged(current_source(c), Enum.at(numbers, 0, 0), Enum.at(numbers, 1, 0), Integer.to_string(Enum.at(numbers, 2, 0)) <> "\u{1F}" <> Enum.join(arms, ",") <> "\u{1F}" <> typ, -74))
+    end
+  end
   def case_statement(c: Ctx, s: AlchemJson.J, typ: string, scope: map[string, string], result: string, f: Flow): result[tuple[boolean, map[string, string], Flow], tuple[string, string]] do
     otherwise = tx(s, "Name") == "with-else"
     # (Arms written as Elixir's over an option: option_arms.)
@@ -7668,6 +7685,7 @@ defmodule AlchemTyping do
     case reached do
       error(stop) -> error(stop)
       ok(written) ->
+        if otherwise do with_arms_noted(c, s, written, typ) end
         arms = Enum.map(written, fn arm -> narrowed(c, arm, typ) end)
         if otherwise and arms == [] do error(mark(at(s, "no else arm of this with handles a " <> typ <> " that does not match its clause"), f)) else
           checked: list[tuple[Pat, boolean]] = []
@@ -7691,7 +7709,7 @@ defmodule AlchemTyping do
                     ok({p, branch0}) ->
                       # A with's clause that does not match: what its pattern
                       # takes whole, for the else it may be given (unmatched).
-                      branch = if String.starts_with?(tx(pj, "Name"), "with$") do Map.put(branch0, tx(pj, "Name") <> "#covers", covered_shape(g(hd(its(s, "Arms")), "Pattern"))) else branch0 end
+                      branch = if String.starts_with?(tx(pj, "Name"), "with$") do Map.put(branch0, tx(pj, "Name") <> "#covers", if null?(hd(its(s, "Arms")), "Guard") do covered_shape(g(hd(its(s, "Arms")), "Pattern")) else "" end) else branch0 end
                       # Not the cases a with or a receive is made into.
                       clauses = String.starts_with?(tx(s, "Name"), "clauses:")
                       # A fn's clauses are arms (AlchemTagged.arm_bits).
