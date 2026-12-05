@@ -980,7 +980,7 @@ RUNS=[('defmodule T do\n'
 REJECTED=['x = File.rename("a")','x = File.stat(1)','x = File.open("a")','x = File.open("a", ["read"])','x = File.close("a")','x = File.cp("a")','x = File.chmod("a", "b")',
           'x = File.write("a", "b", [1])','x = File.stream!(1)','x = File.ls()','x = System.cmd("a")','x = System.cmd("a", "b")','x = System.cmd("a", ["b"], [cd: 1])',
           'x = System.put_env("a")','x = System.find_executable(1)','x = System.monotonic_time("second")','x = System.convert_time_unit(1, :second)','x = System.tmp_dir(1)',
-          'x = Path.wildcard(1)','x = Path.expand()','x = IO.read("line")','x = IO.binread("a")','x = IO.puts(1, "a")','x = IO.read(:stdio, 1)','x = Sys.call(39)','x = 0x','x = 0b2','x = 0o8','x = 0x1_']
+          'x = Path.wildcard(1)','x = Path.expand()','x = IO.read("line")','x = IO.binread("a")','x = IO.puts(1, "a")','x = Sys.call(39)','x = 0x','x = 0b2','x = 0o8','x = 0x1_']
 
 
 def limits():

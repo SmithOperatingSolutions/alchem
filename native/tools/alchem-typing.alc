@@ -1829,7 +1829,10 @@ defmodule AlchemTyping do
                       some("boolean") -> "Kernel._boolean_shown"
                       _ -> ""
                     end
+                    # (What was read: the text, or eof for :eof.)
+                    if t == "Binary.read" and present(c, part, "Kernel._read_shown") do ok({"string", next}) else
                     if shown != "" and present(c, part, shown) do ok({"string", next}) else fail(part, "interpolation requires a string, integer, float, boolean or atom, found " <> t) end
+                    end
                   end
               end
           end
@@ -2200,7 +2203,8 @@ defmodule AlchemTyping do
           held = if op0 == "==" or op0 == "!=" do none else held_type(a1) end
           a = case held do
             some(inner) -> inner
-            none -> a1
+            # (What was read, joined to a string: the text.)
+            none -> if op0 == "<>" and a1 == "Binary.read" and read_given(c, left, "string") == "string" do "string" else a1 end
           end
           # An integer and a float meet as two floats, as Elixir's do.
           numeric = (a == "integer" or a == "float") and tx(e, "Op") in ["+", "-", "*", "/", "**", "==", "!=", "<", ">", "<=", ">="]
@@ -4160,6 +4164,7 @@ defmodule AlchemTyping do
     union = if n == "Integer.parse" do "Binary.integer_parsed" else (if n == "Float.parse" do "Binary.float_parsed" else "" end) end
     if (n == "inspect" or n == "IO.inspect") and length(its(e, "Args")) == 1 and rescued_name?(hd(its(e, "Args")), scope) and not Map.has_key?(c.functions, n) do rescued_inspect(c, e, f) else
     if (n == "inspect" or n == "IO.inspect") and length(its(e, "Args")) == 1 and rescued_struct?(hd(its(e, "Args")), scope) and not Map.has_key?(c.functions, n) do rescued_shown(c, e, scope, f) else
+    if n == "IO.gets" and (length(its(e, "Args")) == 1 or length(its(e, "Args")) == 2) and not Map.has_key?(c.functions, n) and (want == "" or want == "string" or want == "Binary.read") do gets_call(c, e, scope, want, f) else
     {made, given, params} = calendar_made(e)
     if made != "" and (want == "" or want == given) and not Map.has_key?(c.functions, n) and not result_spelling?(c) do calendar_call(c, e, scope, made, given, params, f) else
     elixir = (union != "" or n == "URI.decode" or n == "URI.decode_www_form") and not Map.has_key?(c.functions, n) and want == "" and not result_spelling?(c)
@@ -4171,6 +4176,7 @@ defmodule AlchemTyping do
         error(s) -> error(s)
         ok({chosen, next}) -> plain_call(c, chosen, scope, want, st, next)
       end
+    end
     end
     end
     end
@@ -5148,6 +5154,10 @@ defmodule AlchemTyping do
       note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), "_fetched", -59))
       "Binary.fetched[" <> hd(parts) <> "]"
     else
+    if result == "option[string]" and read?(name) do
+      note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), "_read", -59))
+      "Binary.read"
+    else
     if calendar?(name) and head == "result" and Enum.at(parts, 1, "") == "string" and not result_spelling?(c) do
       note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), "_calendar", -59))
       "result[" <> hd(parts) <> ",atom]"
@@ -5158,6 +5168,46 @@ defmodule AlchemTyping do
       if done do "Binary.file_done" else "result[" <> hd(parts) <> ",atom]" end
     end
     end
+    end
+    end
+  end
+  # Elixir's reads give the text or :eof, where the library's give an
+  # option: their result is that union, the compiler given Kernel._read of
+  # the call (-59). IO.gets is Kernel._gets (-4), which keeps the line
+  # break as Elixir's does. Where a string is expected the call is the
+  # function that gives one (read_given), as is a value read before.
+  def read?(name: string): boolean do
+    name in ["IO.read", "IO.binread", "IO.getn"]
+  end
+  def gets_call(c: Ctx, e: AlchemJson.J, scope: map[string, string], want: string, f: Flow): result[tuple[string, Flow], tuple[string, string]] do
+    case each(c, its(e, "Args"), scope, (if length(its(e, "Args")) == 2 do ["atom", "string"] else ["string"] end), f) do
+      error(s) -> error(s)
+      ok({_, next}) ->
+        note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), if want == "string" do "Kernel._gets_line" else "Kernel._gets" end, -4))
+        typed(if want == "string" do "string" else "Binary.read" end, next)
+    end
+  end
+  def read_note?(n: Note, line: integer, column: integer): boolean do
+    case n do
+      Note.tagged(_, l, k, made, fields) -> if (fields == -59 and made == "_read") or (fields == -4 and made == "Kernel._gets") do l == line and k == column else false end
+      _ -> false
+    end
+  end
+  # A read's result where another type is expected: a string, the text
+  # read; the library's option, the call as the library has it.
+  def read_given(c: Ctx, e: AlchemJson.J, want: string): string do
+    line = num(e, "Line")
+    column = num(e, "Column")
+    name = tx(e, "Name")
+    call = tx(e, "Kind") == "call" and (read?(name) or name == "IO.gets") and Enum.any?(Agent.get(c.notes, fn held -> held end), fn n -> read_note?(n, line, column) end)
+    if want != "string" and want != "option[string]" do "" else
+      if not call do
+        if present(c, e, if want == "string" do "Kernel._line" else "Kernel._unread" end) do want else "" end
+      else
+        Agent.update(c.notes, fn held -> Enum.filter(held, fn n -> not read_note?(n, line, column) end) end)
+        if want == "string" do note(c, Note.tagged(current_source(c), line, column, if name == "IO.gets" do "Kernel._gets_line" else "_read_line" end, if name == "IO.gets" do -4 else -59 end)) end
+        want
+      end
     end
   end
   # Elixir's calendar functions fail with a reason that is an atom,
@@ -5202,11 +5252,14 @@ defmodule AlchemTyping do
   # is expected is the option first (option_spelled).
   def unfetched(c: Ctx, e: AlchemJson.J, typ: string, pats: list[AlchemJson.J]): string do
     {head, parts} = split(typ)
+    spelled = Enum.any?(pats, fn p -> option_pattern?(p) or String.starts_with?(tx(p, "Name"), "with$") end)
+    if typ == "Binary.read" and spelled do read_given(c, e, "option[string]") else
     # (A with's clause too: what it does not match becomes what the with
     # produces, as an option's does, unmatched.)
     if head != "Binary.fetched" or not Enum.any?(pats, fn p -> option_pattern?(p) or String.starts_with?(tx(p, "Name"), "with$") end) do typ else
       plain_fetch(c, e)
       "option[" <> hd(parts) <> "]"
+    end
     end
   end
   def option_pattern?(p: AlchemJson.J): boolean do
@@ -5236,6 +5289,8 @@ defmodule AlchemTyping do
   def fetch_given(c: Ctx, e: AlchemJson.J, t: string, want: string): string do
     {found, parts} = split(t)
     {wanted, held} = split(want)
+    if t == "Binary.read" do read_given(c, e, want) else
+    if t == "option[string]" and want == "Binary.read" do (if present(c, e, "Kernel._read") do want else "" end) else
     # (A calendar result where the library's, of a text reason, is expected.)
     if found == "result" and wanted == "result" and length(parts) == 2 and length(held) == 2 do
       if hd(parts) == hd(held) and Enum.at(parts, 1, "") == "atom" and Enum.at(held, 1, "") == "string" and tx(e, "Kind") == "call" and calendar?(tx(e, "Name")) and plain_fetch(c, e) do want else "" end
@@ -5246,10 +5301,12 @@ defmodule AlchemTyping do
       end
     end
     end
+    end
+    end
   end
   def option_spelled(e: AlchemJson.J, want: string): string do
     {head, parts} = split(want)
-    if head == "Binary.fetched" and option_pattern?(AlchemJson.put(e, "Kind", AlchemJson.str(if tx(e, "Kind") == "call" do "variant" else tx(e, "Kind") end))) do "option[" <> hd(parts) <> "]" else want end
+    if (head == "Binary.fetched" or want == "Binary.read") and option_pattern?(AlchemJson.put(e, "Kind", AlchemJson.str(if tx(e, "Kind") == "call" do "variant" else tx(e, "Kind") end))) do (if want == "Binary.read" do "option[string]" else "option[" <> hd(parts) <> "]" end) else want end
   end
   # Elixir's functions that give {:ok, value} or :error, where the
   # library's give an option: their result is that union, the compiler

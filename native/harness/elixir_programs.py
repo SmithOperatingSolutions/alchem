@@ -3,7 +3,8 @@
 
 Each is written twice, NAME.alc as Alchem writes it and NAME.exs as Elixir
 does, and NAME.stdout (with NAME.status when it is not 0) is what Elixir
-printed, recorded by scripts/generate-elixir-programs.py, which needs
+printed, given NAME.stdin on standard input where there is one, recorded
+by scripts/generate-elixir-programs.py, which needs
 Elixir; this gate does not. alchem run NAME.alc must print the same on
 standard output and end with the same status, and so must alchem NAME.exs,
 the program as Elixir writes it, but for those of WRITTEN, which still need
@@ -46,13 +47,14 @@ def verify(compiler):
             shutil.copy(program, work / program.name)
             if (PROGRAMS / program.stem).is_dir():
                 shutil.copytree(PROGRAMS / program.stem, work / program.stem)
-            done = subprocess.run([str(alchem), 'run', program.name], cwd=work, capture_output=True, timeout=300)
+            given = program.with_suffix('.stdin').read_bytes() if program.with_suffix('.stdin').exists() else b''
+            done = subprocess.run([str(alchem), 'run', program.name], cwd=work, capture_output=True, timeout=300, input=given)
             status = int(program.with_suffix('.status').read_text()) if program.with_suffix('.status').exists() else 0
             expected = program.with_suffix('.stdout').read_bytes()
             assert (done.stdout, done.returncode) == (expected, status), (program.name, done.stdout.decode(errors='replace'), done.returncode, done.stderr.decode(errors='replace')[-2000:], expected.decode(errors='replace'), status)
             script = program.with_suffix('.exs')
             shutil.copy(script, work / script.name)
-            ran = subprocess.run([str(alchem), script.name], cwd=work, capture_output=True, timeout=300)
+            ran = subprocess.run([str(alchem), script.name], cwd=work, capture_output=True, timeout=300, input=given)
             same = (ran.stdout, ran.returncode) == (expected, status)
             if program.stem in WRITTEN:
                 assert not same, f'{script.name} runs as Elixir writes it now: take it out of WRITTEN'
