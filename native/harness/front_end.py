@@ -124,22 +124,30 @@ def quiet(seen, text, pinned=None):
     return (seen[0] == 0 or any(word in seen[1] for word in UNEXPLAINED) or (EXTERN in seen[1] and 'extern ' in text)
             or (pinned is not None and pinned[0] != 0 and bool(MODULE_ATOM.search(pinned[1]))) or started(text)
             or (pinned is not None and pinned[0] != 0 and bool(EMPTY.search(pinned[1])))
-            or (pinned is not None and pinned[0] != 0 and RESCUED in seen[1]))
+            or (pinned is not None and pinned[0] != 0 and RESCUED in seen[1])
+            or (pinned is not None and pinned[0] != 0 and pinned[1].endswith(STATEMENT)))
+# An expression written as a statement, which Elixir takes: taken, or the
+# text refused for what follows.
+STATEMENT = ': expected binding or function call\n'
 # A rescue arm's name that the arm gives on is Elixir's RuntimeError, where
 # the pinned checker's is the message: said of where it is used so.
 RESCUED = 'RuntimeError.RuntimeError'
 # How many of the texts the pinned compiler refuses check explains as it
 # does, at the least: the count may only grow.
 # (Ten fewer since File's results are Elixir's: a text that used one as a
-# result of a text reason is refused for that first.)
-EXPLAINED = 1995
+# result of a text reason is refused for that first. Two fewer since an
+# expression is a statement, as in Elixir: the pinned compiler refused a
+# value written as one, which check takes.)
+EXPLAINED = 1993
 # And of the probes, how many check answers as the pinned command does.
 # Four the pinned command refused compare an integer with a string in a
 # test's assert, which Elixir takes (false), as check now does. Twelve it
 # refused for a [] nothing types, which Elixir takes, are taken, or refused
 # for what follows. Two bind a rescue arm's name the arm gives on, Elixir's
-# RuntimeError now, and are refused for that where it is used as text.
-PROBED = 409
+# RuntimeError now, and are refused for that where it is used as text. Two
+# write a value as a statement, which Elixir takes, and are refused for
+# what follows it.
+PROBED = 407
 
 
 def verify(compiler):
