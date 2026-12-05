@@ -29,8 +29,8 @@ PARITY = ROOT.parent / 'docs/elixir-parity.md'
 
 # (the floor, whether more is better).
 FLOORS = {
-    'programs': (111, True),
-    'as_written': (111, True),
+    'programs': (112, True),
+    'as_written': (112, True),
     'examples': (687, True),
     'departures': (5, False),
     'done': (69, True),

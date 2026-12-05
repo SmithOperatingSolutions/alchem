@@ -96,18 +96,18 @@
   end
 # Elixir's Port.open({:spawn, command}, options) and {:spawn_executable,
 # path}: the port, whose output comes to the caller as {port, {:data,
-# data}} and, with :exit_status, its end as {port, {:exit_status, status}},
-# data and exited making them of the program's messages. A process of its
-# own takes the library's port events and sends them on; cell holds the
-# port once it is open (-1 where it could not be).
-#: _port_open/6 needs _self/0 _spawn/1 _mailbox/1 _port_forward/5 Port._start/4 Process._g/0 Process._take/2 Process._check/1
-  def _port_open(path: string, args: list[string], modes: tuple[integer, integer, integer], exits: boolean, data: fn[port, string, m], exited: fn[port, integer, m]): port do
-    me = Kernel._self()
+# data}} and, with :exit_status, its end as {port, {:exit_status, status}}:
+# data and exited send them to the owner, as the program's messages or as
+# what a server's handle_info takes. A process of its own takes the
+# library's port events and sends them on; cell holds the port once it is
+# open (-1 where it could not be).
+#: _port_open/7 needs _spawn/1 _mailbox/1 _port_forward/5 Port._start/4 Process._g/0 Process._take/2 Process._check/1
+  def _port_open(owner: o, path: string, args: list[string], modes: tuple[integer, integer, integer], exits: boolean, data: fn[o, port, string, boolean], exited: fn[o, port, integer, boolean]): port do
     g = Process._g()
     Process._check(g)
     cell = Process._take(g, 16)
     Sys.poke(cell, 0)
-    forwarder = Kernel._spawn(fn -> Kernel._port_forward(cell, me, exits, data, exited) end)
+    forwarder = Kernel._spawn(fn -> Kernel._port_forward(cell, owner, exits, data, exited) end)
     Kernel._mailbox(forwarder.at)
     made = Port._start(path, args, forwarder.at, modes)
     failed = case made do
@@ -124,18 +124,22 @@
     end
   end
 # {:spawn, command}: the command's words, its program the first.
-#: _port_spawn/5 needs _port_open/6 OptionParser.split/1
-  def _port_spawn(line: string, modes: tuple[integer, integer, integer], exits: boolean, data: fn[port, string, m], exited: fn[port, integer, m]): port do
+#: _port_spawn/6 needs _port_open/7 OptionParser.split/1
+  def _port_spawn(owner: o, line: string, modes: tuple[integer, integer, integer], exits: boolean, data: fn[o, port, string, boolean], exited: fn[o, port, integer, boolean]): port do
     words = OptionParser.split(line)
     if words == [] do raise("Port.open takes a command") end
-    Kernel._port_open(hd(words), tl(words), modes, exits, data, exited)
+    Kernel._port_open(owner, hd(words), tl(words), modes, exits, data, exited)
   end
-#: _port_forward/5 needs _port_forward/5 _send/2 Process._g/0 Process._recv/3 Process._nap/1
-  def _port_forward(cell: integer, me: pid[tuple[]], exits: boolean, data: fn[port, string, m], exited: fn[port, integer, m]): integer do
+#: _port_told/1
+  def _port_told(sent: a): boolean do
+    true
+  end
+#: _port_forward/5 needs _port_forward/5 Process._g/0 Process._recv/3 Process._nap/1
+  def _port_forward(cell: integer, owner: o, exits: boolean, data: fn[o, port, string, boolean], exited: fn[o, port, integer, boolean]): integer do
     g = Process._g()
     at = Sys.peek(cell)
     if at == 0 do Process._nap(g) end
-    if at <= 0 do (if at == 0 do Kernel._port_forward(cell, me, exits, data, exited) else 0 end) else
+    if at <= 0 do (if at == 0 do Kernel._port_forward(cell, owner, exits, data, exited) else 0 end) else
       got = Process._recv(g, Sys.peek(g), -1)
       event: PortEvent = Process.__any(Sys.peek(g + 184))
       p: port = %port{at: at, k: none}
@@ -151,9 +155,9 @@
         PortEvent.data(_) -> 0
         PortEvent.exit(n) -> n
       end
-      if live do Kernel._send(me, data(p, text)) end
-      if not live and exits do Kernel._send(me, exited(p, status)) end
-      if live do Kernel._port_forward(cell, me, exits, data, exited) else 0 end
+      if live do data(owner, p, text) end
+      if not live and exits do exited(owner, p, status) end
+      if live do Kernel._port_forward(cell, owner, exits, data, exited) else 0 end
     end
   end
 # Process.demonitor(ref), as Elixir's: the monitor's message does not come.
