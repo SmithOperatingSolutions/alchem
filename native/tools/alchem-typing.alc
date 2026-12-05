@@ -3588,8 +3588,9 @@ defmodule AlchemTyping do
           case missing do
             some(_) ->
               # Where a result with a side not known yet is inferred
-              # (result_inferred): the side this value leaves open.
-              if d.name == "result" and wh == "result" and holed?(want) and next.inferring and String.starts_with?(next.infer, "result[") do typed(join(d.name, Enum.map(d.params, fn p -> Map.get(b, p, "?") end)), next) else
+              # (result_inferred): the side this value leaves open. So in a
+              # try that ends such a function, whose arms give the sides.
+              if d.name == "result" and wh == "result" and holed?(want) and ((next.inferring and String.starts_with?(next.infer, "result[")) or (next.yielding and holed?(next.yield) and String.starts_with?(next.yield, "result["))) do typed(join(d.name, Enum.map(d.params, fn p -> Map.get(b, p, "?") end)), next) else
               if st do typed(join(d.name, Enum.map(d.params, fn p -> Map.get(b, p, "tuple[]") end)), next) else
                 {_, message} = at(e, "cannot infer the type of " <> display(d, index) <> " here; annotate the binding it is assigned to")
                 # recordHint: what this constructor showed of its type,
@@ -6801,7 +6802,10 @@ defmodule AlchemTyping do
                 "call" ->
                   final = final_kind(c, e, scope)
                   if last and final == "literal" do left_value(c, e, scope, next) else
-                  if not (final in ["call", "invoke", "try", "for", "unmatched"]) and not (last and final == "variant") do error(at(s, "expected binding or function call")) else ok({false, scope, next}) end
+                  # Elixir takes any expression as a statement, 1 / 0 or a
+                  # value nothing reads: the compiler takes it bound to a name (-66).
+                  if not (final in ["call", "invoke", "try", "for", "unmatched"]) and not (last and final == "variant") do note(c, Note.tagged(current_source(c), num(s, "Line"), num(s, "Column"), "_", -66)) end
+                  ok({false, scope, next})
                   end
                 "yield" -> ok({true, scope, %Flow{next | yield: typ}})
                 "return" ->
@@ -7435,13 +7439,23 @@ defmodule AlchemTyping do
     case tx(last, "Kind") do
       "return" ->
         e = g(last, "Expr")
+        if tx(e, "Kind") == "try" do try_tags(hd(its(e, "Body"))) else
         case atom_tagged(e, "Args") do
           some({tag, rest}) -> if (tag == "ok" or tag == "error") and length(rest) == 1 and tx(e, "Kind") == "tuple" do "tagged" else "plain" end
           none -> if tx(e, "Kind") == "call" do "call" else "plain" end
         end
+        end
       "case" -> tails_joined(Enum.map(its(last, "Arms"), fn arm -> tail_tags(its(arm, "Body")) end))
       "if" -> tails_joined([tail_tags(its(last, "Then")), tail_tags(its(last, "Else"))])
       _ -> "plain"
+    end
+  end
+  # A try's tails: its body's and those of its rescue and catch arms. (An
+  # else arm takes the body's value, and after gives none.)
+  def try_tags(statement: AlchemJson.J): string do
+    arms = Enum.filter(its(statement, "Arms"), fn arm -> tx(arm, "Kind") != "after" end)
+    if Enum.any?(arms, fn arm -> tx(arm, "Kind") == "else" end) do "plain" else
+      tails_joined([tail_tags(returns_of(its(statement, "Then"))) | Enum.map(arms, fn arm -> tail_tags(returns_of(its(arm, "Body"))) end)])
     end
   end
   def tails_joined(found: list[string]): string do
