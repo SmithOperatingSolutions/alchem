@@ -225,6 +225,59 @@ static inline void *alchem_resource_of(void *data, const alchem_resource_type *t
     return data && resource->mark == ALCHEM_RESOURCE_MARK && resource->type == type ? data : NULL;
 }
 
+/* A signal: a resource another thread wakes the program with. The library
+   keeps its own queue of what happened (with a lock of its own), and any
+   thread calls alchem_notify after it adds to it; NIF.wait(signal) in the
+   program waits, without holding up the other processes, until a notify
+   has come since it last waited. Several notifies before a wait are one. */
+#define ALCHEM_SIGNAL_MARK 0x7369676e616c2121LL
+typedef struct {
+    int64_t mark;
+    int64_t readable;
+    int64_t writable;
+} alchem_signal;
+
+#if !defined(_WIN32)
+#include <fcntl.h>
+#include <unistd.h>
+
+static void alchem_signal_closed(void *data) {
+    alchem_signal *signal = (alchem_signal *)data;
+    close((int)signal->readable);
+    close((int)signal->writable);
+}
+static const alchem_resource_type alchem_signal_type = {"alchem_signal", alchem_signal_closed};
+
+/* A new signal, returned as a resource (r), NULL where the system gives no
+   pipe for it. */
+static inline alchem_signal *alchem_new_signal(alchem_env *env) {
+    int ends[2];
+    alchem_signal *signal;
+    if (pipe(ends) != 0) return NULL;
+    fcntl(ends[0], F_SETFL, fcntl(ends[0], F_GETFL) | O_NONBLOCK);
+    fcntl(ends[1], F_SETFL, fcntl(ends[1], F_GETFL) | O_NONBLOCK);
+    fcntl(ends[0], F_SETFD, FD_CLOEXEC);
+    fcntl(ends[1], F_SETFD, FD_CLOEXEC);
+    signal = (alchem_signal *)alchem_new_resource(env, &alchem_signal_type, sizeof(alchem_signal));
+    if (!signal) {
+        close(ends[0]);
+        close(ends[1]);
+        return NULL;
+    }
+    signal->mark = ALCHEM_SIGNAL_MARK;
+    signal->readable = ends[0];
+    signal->writable = ends[1];
+    return signal;
+}
+
+/* Wakes the program's NIF.wait of the signal; from any thread. */
+static inline void alchem_notify(alchem_signal *signal) {
+    char one = 1;
+    ssize_t written = write((int)signal->writable, &one, 1);
+    (void)written;
+}
+#endif
+
 /* Where the type whose letters start at types ends. */
 static inline const char *alchem_type_end(const char *types) {
     int depth = 0;

@@ -192,6 +192,39 @@ arguments (`Kernel._nif_call0` to `5`) and reads what it gave. Every line
 stays where it was. `NIF.load` is the library's (`Kernel._nif_load`), and
 `NIF.error` where it is not a stub's body fails with its reason.
 
+## Signals: a library's own threads
+
+A library may run threads of its own (a window system's event loop, a
+system's callbacks, a device). The program is one thread, and a value of
+the program's is never made by another, so such a thread does not send
+messages: it keeps what happened in a queue of the library's own, with a
+lock of its own, and notifies a **signal**; the program waits for the
+signal and asks a native function for what the queue holds, with the types
+its `@spec` writes.
+
+```c
+static alchem_signal *events;   /* alchem_new_signal(env), returned as r */
+/* on the library's thread: */
+pthread_mutex_lock(&lock); queue_push(&queue, event); pthread_mutex_unlock(&lock);
+alchem_notify(events);
+```
+
+```elixir
+def relay(signal, to) do
+  NIF.wait(signal)
+  Enum.each(Native.drain(signal), fn event -> send(to, event) end)
+  relay(signal, to)
+end
+```
+
+A signal is a resource holding a pipe whose ends do not block.
+`alchem_notify` writes a byte to it, from any thread. `NIF.wait(signal)`
+reads it empty and gives `:ok`; while it is empty the process waits for it
+as a socket's reader does (`Process._fdwait`), so the other processes run,
+and the scheduler polls it with the program's other descriptors when none
+can. Notifies that came before a wait are one. `tests/native/ticker.c` is a
+library whose thread does so fifty times while another process runs.
+
 ## Resources
 
 The program holds a resource as a `NIF.Resource` (`library/NIF.alc`): a
@@ -234,6 +267,11 @@ library opens when it is loaded, whose destructor is the type's.
   the same source then serves both.
 - **A native function runs to its end before any process goes on.** A
   program is one thread; there are no dirty schedulers.
+- **A library's thread does not send messages** (`enif_send`): it notifies
+  a signal the program waits for with `NIF.wait`, and the program takes what
+  the library keeps with a native function, so that every value it
+  receives has the type a `@spec` wrote. `NIF.wait` is the program's; an
+  Elixir program has no such function.
 - **A resource is given back after a collection, at the next native call**,
   where the BEAM gives it back when the process that held it collects.
 - Not yet: more than five arguments that are not floats, and macOS and
