@@ -1147,8 +1147,8 @@ defmodule AlchemTagged do
   # it. A right operand's extent is what the parser noted of it; a left
   # one's, where the parser noted none, runs from its leftmost name to the
   # operator.
-  def floated_edits(text: string, starts: map[integer, integer], tree: AlchemJson.J, exprs: list[tuple[integer, integer, string, integer, integer, integer, integer]], noted: list[tuple[string, integer, integer, string, integer]]): list[Edit] do
-    Enum.flat_map(Enum.uniq(noted), fn {_, line, column, side, _} ->
+  def floated_edits(text: string, starts: map[integer, integer], tree: AlchemJson.J, exprs: list[tuple[integer, integer, string, integer, integer, integer, integer]], noted: list[tuple[string, integer, integer, string, integer]]): list[list[Edit]] do
+    Enum.map(Enum.uniq(noted), fn {_, line, column, side, _} ->
       case operation_at(tree, line, column) do
         some(op) ->
           operand = AlchemJson.get(op, if side == "left" do "Left" else "Right" end)
@@ -1193,12 +1193,13 @@ defmodule AlchemTagged do
   # One-line ifs and arithmetic: apart, so the function that gathers the
   # edits stays as long as the compiler takes.
   def later_edits(text: string, starts: map[integer, integer], tree: AlchemJson.J, exprs: list[tuple[integer, integer, string, integer, integer, integer, integer]], here: list[tuple[string, integer, integer, string, integer]], module: string, tables: list[Declared]): list[Edit] do
-    floated = floated_edits(text, starts, tree, exprs, Enum.filter(here, fn {_, _, _, _, fields} -> fields == -33 end))
+    # (An integer made a float where one is wanted, -33, is among the
+    # wraps: of two at one place the one that reaches further stands first.)
     # IO.inspect laid out as Elixir's (-34): the module's functions go before
     # its end, as the gathering function places those of <<...>>.
     ending = trimmed_end(text, 0, byte_size(text)) - 3
     laid = laid_edits(text, starts, some(tree), Enum.filter(here, fn {_, _, _, _, fields} -> fields == -34 end), ending)
-    keyword_if_edits(text, starts, tree, exprs) ++ floated ++ laid ++ capture_edits(text, starts, tree, exprs, Enum.flat_map(here, fn {_, l, k, made, fields} -> if fields == -80 do [{l, k, Enum.map(String.split(made, "\u{1E}"), fn typ -> compiled_type(typ, module, tables) end)}] else [] end end)) ++ thunk_edits(text, starts, Enum.filter(here, fn {_, _, _, _, fields} -> fields == -40 or fields == -41 end), module, tables) ++ option_edits(text, starts, Enum.filter(here, fn {_, _, _, _, fields} -> fields == -43 end)) ++ record_edits(text, starts, Enum.filter(here, fn {_, _, _, _, fields} -> fields == -44 end)) ++ record_call_edits(text, starts, tree, exprs, Enum.filter(here, fn {_, _, _, _, fields} -> fields == -46 end)) ++ char_edits(text, starts) ++ listener_edits(text, starts, exprs, Enum.filter(here, fn {_, _, _, _, fields} -> fields == -47 end), module, tables) ++ with_else_edits(text, starts, tree, exprs, Enum.filter(here, fn {_, _, _, _, fields} -> fields == -48 end), module, tables) ++ or_else_edits(text, starts, exprs, here) ++ settled_edits(text, starts, exprs, Enum.filter(here, fn {_, _, _, _, fields} -> fields == -56 end)) ++ pattern_edits(text, starts, Enum.filter(here, fn {_, _, _, _, fields} -> fields == -58 end), module, tables) ++ posix_edits(text, starts, Enum.filter(here, fn {_, _, _, _, fields} -> fields == -59 end))
+    keyword_if_edits(text, starts, tree, exprs) ++ laid ++ capture_edits(text, starts, tree, exprs, Enum.flat_map(here, fn {_, l, k, made, fields} -> if fields == -80 do [{l, k, Enum.map(String.split(made, "\u{1E}"), fn typ -> compiled_type(typ, module, tables) end)}] else [] end end)) ++ thunk_edits(text, starts, Enum.filter(here, fn {_, _, _, _, fields} -> fields == -40 or fields == -41 end), module, tables) ++ option_edits(text, starts, Enum.filter(here, fn {_, _, _, _, fields} -> fields == -43 end)) ++ record_edits(text, starts, Enum.filter(here, fn {_, _, _, _, fields} -> fields == -44 end)) ++ record_call_edits(text, starts, tree, exprs, Enum.filter(here, fn {_, _, _, _, fields} -> fields == -46 end)) ++ char_edits(text, starts) ++ listener_edits(text, starts, exprs, Enum.filter(here, fn {_, _, _, _, fields} -> fields == -47 end), module, tables) ++ with_else_edits(text, starts, tree, exprs, Enum.filter(here, fn {_, _, _, _, fields} -> fields == -48 end), module, tables) ++ or_else_edits(text, starts, exprs, here) ++ settled_edits(text, starts, exprs, Enum.filter(here, fn {_, _, _, _, fields} -> fields == -56 end)) ++ pattern_edits(text, starts, Enum.filter(here, fn {_, _, _, _, fields} -> fields == -58 end), module, tables) ++ posix_edits(text, starts, Enum.filter(here, fn {_, _, _, _, fields} -> fields == -59 end))
   end
   # opts[:key] over a keyword list (-67, AlchemTyping.index):
   # Keyword.get(opts, :key).
@@ -2125,7 +2126,11 @@ defmodule AlchemTagged do
       some(t) -> branch_ends(text, starts, t, exprs)
       none -> []
     end
-    wraps = Enum.flat_map(Enum.sort_by(Enum.reverse(wrapped), fn edits -> wrap_reach(edits) end), fn edits -> branch_closed(edits, ends) end)
+    floated = case tree do
+      some(t) -> floated_edits(text, starts, t, exprs, Enum.filter(here, fn {_, _, _, _, fields} -> fields == -33 end))
+      none -> []
+    end
+    wraps = Enum.flat_map(Enum.sort_by(Enum.reverse(wrapped) ++ floated, fn edits -> wrap_reach(edits) end), fn edits -> branch_closed(edits, ends) end)
     # A module's name written as a value is its atom (-4), and a child
     # written {Module, arg} or Module where a child spec is expected is
     # Module.child_spec(arg) (-5). Each comes before a wrap that starts
