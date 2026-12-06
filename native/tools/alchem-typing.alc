@@ -8028,7 +8028,40 @@ defmodule AlchemTyping do
         # calls in it are typed, so the functions they call learn their
         # parameters, and what it is is known on a later walk.)
         if found == "" and name != "" do Enum.each(heads_onto(body, name), fn h -> one(c, h, inner, "", f) end) end
-        if found != "" do found else started_type(c, rest, i, ts, f) end
+        # (Or what a receive's arm takes and puts on it, [msg | seen] in
+        # {:notify, msg} -> loop([msg | seen]).)
+        received = if found == "" and name != "" do received_onto(c, body, name, inner) else "" end
+        if found != "" do found else (if received != "" do received else started_type(c, rest, i, ts, f) end) end
+    end
+  end
+  def received_onto(c: Ctx, j: AlchemJson.J, name: string, scope: map[string, string]): string do
+    if not Map.has_key?(c.types, message_type()) do "" else
+      arms = Enum.flat_map(receive_cases(j), fn s -> its(s, "Arms") end)
+      found = Enum.flat_map(arms, fn arm ->
+        heads = heads_onto(AlchemJson.J.list(its(arm, "Body")), name)
+        case heads do
+          [h | _] ->
+            if tx(h, "Kind") != "name" do [] else
+              case pattern(c, g(arm, "Pattern"), message_type(), scope, scope) do
+                ok({_, bound}) ->
+                  t = Map.get(bound, tx(h, "Name"), "")
+                  if concrete?(t) do ["list[" <> t <> "]"] else [] end
+                error(_) -> []
+              end
+            end
+          [] -> []
+        end
+      end)
+      hd(found ++ [""])
+    end
+  end
+  def receive_cases(j: AlchemJson.J): list[AlchemJson.J] do
+    case j do
+      AlchemJson.J.list(items) -> Enum.flat_map(items, fn i -> receive_cases(i) end)
+      AlchemJson.J.object(fields) ->
+        here = if tx(j, "Kind") == "case" and tx(j, "Name") == "receive" do [j] else [] end
+        here ++ Enum.flat_map(fields, fn {_, v} -> receive_cases(v) end)
+      _ -> []
     end
   end
   # The values put onto name in j: x of [x | name], and of name ++ [x].
@@ -8979,7 +9012,17 @@ defmodule AlchemTyping do
         all = if typ != message_type() do [] else tagged_all(c, tag, length(rest), typ) end
         if length(all) < 2 do scope else
           nothing: list[Note] = []
-          fits = Enum.find(all, fn k ->
+          # (Of several that fit, one whose pid the arm sends to where it
+          # sends to a name it takes; else one holding no pid, a reply.)
+          sends_to = Enum.any?(calls_within(AlchemJson.J.list(its(arm, "Body"))), fn call -> tx(call, "Name") in ["send", "Kernel.send"] and tx(hd(its(call, "Args") ++ [nojson()]), "Kind") == "name" end)
+          holds_pid = fn(k: integer): boolean do
+            case field_types(c, typ, k) do
+              some({_, types}) -> Enum.any?(types, fn t -> String.starts_with?(t, "pid") end)
+              none -> false
+            end
+          end
+          ordered = Enum.filter(all, fn k -> holds_pid.(k) == sends_to end) ++ Enum.filter(all, fn k -> holds_pid.(k) != sends_to end)
+          fits = Enum.find(ordered, fn k ->
             scratch = held(Agent.start(fn -> nothing end))
             quiet = %Ctx{c | notes: scratch}
             trial = Map.put(scope, "variant@" <> spot(pj), Integer.to_string(k))
