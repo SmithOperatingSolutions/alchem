@@ -3484,8 +3484,15 @@ defmodule AlchemTagged do
     names = Enum.map(String.split(head, ","), fn n -> String.trim(n) end)
     plain = arrow > 0 and not String.contains?(head, "\n") and length(names) == length(types) - 1 and Enum.all?(names, fn n -> Regex.match?(~r/^[a-z_][A-Za-z0-9_]*$/, n) end)
     if not plain do patterned_lambda_edits(text, at, arrow, types) else
-      written = Enum.join(Enum.map(Enum.zip(names, Enum.take(types, length(names))), fn {n, typ} -> n <> ": " <> typ end), ", ")
-      [%Edit{start: at, stop: arrow + 2, text: "fn(" <> written <> "): " <> List.last(types, "") <> " do"}]
+      # (Each name's type written after it, so a name written anew where
+      # it shadows another, x__4_9, stands.)
+      no_edits: list[Edit] = []
+      {_, typing} = Enum.reduce(Enum.zip(String.split(head, ","), Enum.take(types, length(names))), {at + 2, no_edits}, fn {segment, typ}, {from, sofar} ->
+        lead = byte_size(segment) - byte_size(String.trim_leading(segment))
+        name_stop = from + lead + byte_size(String.trim(segment))
+        {from + byte_size(segment) + 1, sofar ++ [%Edit{start: name_stop, stop: name_stop, text: ": " <> typ}]}
+      end)
+      [%Edit{start: at, stop: at + 2, text: "fn("}] ++ typing ++ [%Edit{start: arrow, stop: arrow + 2, text: "): " <> List.last(types, "") <> " do"}]
     end
   end
 

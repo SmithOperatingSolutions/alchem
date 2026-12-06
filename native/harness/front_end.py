@@ -125,7 +125,11 @@ def quiet(seen, text, pinned=None):
             or (pinned is not None and pinned[0] != 0 and bool(MODULE_ATOM.search(pinned[1]))) or started(text)
             or (pinned is not None and pinned[0] != 0 and bool(EMPTY.search(pinned[1])))
             or (pinned is not None and pinned[0] != 0 and RESCUED in seen[1])
-            or (pinned is not None and pinned[0] != 0 and pinned[1].endswith(STATEMENT)))
+            or (pinned is not None and pinned[0] != 0 and pinned[1].endswith(STATEMENT))
+            or (pinned is not None and pinned[0] != 0 and bool(MIXED.search(pinned[1]))))
+# Arms of an if, case or with that give plain values of several types,
+# which Elixir takes: taken, or the text refused for what follows.
+MIXED = re.compile(r': expected (string|integer|float|boolean|atom), found (string|integer|float|boolean|atom)\n$')
 # An expression written as a statement, which Elixir takes: taken, or the
 # text refused for what follows.
 STATEMENT = ': expected binding or function call\n'
@@ -149,8 +153,10 @@ EXPLAINED = 1992
 # write a value as a statement, which Elixir takes, and are refused for
 # what follows it.
 # Four name a version's pre-release, which holds a number as an integer, as
-# Elixir's: check says the type it has now.
-PROBED = 403
+# Elixir's: check says the type it has now. Three give plain values of
+# several types from the arms of a with, which Elixir takes, and are
+# refused for what follows.
+PROBED = 400
 
 
 def verify(compiler):
