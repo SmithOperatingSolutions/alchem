@@ -7354,7 +7354,7 @@ defmodule AlchemTyping do
               # ([] or %{} given to a parameter not typed: started_type.)
               # (A field not yet known to hold more than nil, where one
               # that may be nil is taken, while the walks learn: as it.)
-              error(s) -> if (c.gathering or now.shaping) and String.starts_with?(wanted, "option[") and quietly(c, a, scope, "", now) == some("atom") do ok({ts ++ [wanted], now}) else started_empty(a, p, ts, now, s) end
+              error(s) -> if (c.gathering or now.shaping) and String.starts_with?(wanted, "option[") and quietly(c, a, scope, "", now) == some("atom") do ok({ts ++ [wanted], now}) else started_empty(c, a, p, ts, now, s) end
               ok({t, next}) -> ok({ts ++ [t], next})
             end
         end
@@ -7402,8 +7402,29 @@ defmodule AlchemTyping do
     if not ("" in made) do note(c, Note.named("params-empty:" <> tx(fun, "Name"), made)) end
     true
   end
-  def started_empty(a: AlchemJson.J, p: AlchemJson.J, ts: list[string], now: Flow, s: tuple[string, string]): result[tuple[list[string], Flow], tuple[string, string]] do
-    if tx(p, "Type") == "" and empty_literal?(a) do ok({ts ++ [""], now}) else error(s) end
+  def started_empty(c: Ctx, a: AlchemJson.J, p: AlchemJson.J, ts: list[string], now: Flow, s: tuple[string, string]): result[tuple[list[string], Flow], tuple[string, string]] do
+    if tx(p, "Type") == "" and (empty_literal?(a) or empty_call(c, a) != none) do ok({ts ++ [""], now}) else error(s) end
+  end
+  # A call of a function that gives an empty list or map and nothing else,
+  # def new, do: %{}: as the empty value itself where it is given to a
+  # function, whose use of it says what it holds; that is the result the
+  # function is then given (result:NAME()).
+  def empty_call(c: Ctx, a: AlchemJson.J): option[AlchemJson.J] do
+    if tx(a, "Kind") != "call" or its(a, "Args") != [] do none else
+      found = case Map.get(c.functions, tx(a, "Name")) do
+        some(fun) -> some(fun)
+        none -> Map.get(c.functions, module_of_current(c) <> "." <> tx(a, "Name"))
+      end
+      case found do
+        some(fun) ->
+          only = case its(fun, "Body") do
+            [st] -> tx(st, "Kind") in ["return", "call"] and empty_literal?(g(st, "Expr"))
+            _ -> false
+          end
+          if only and its(fun, "Params") == [] and tx(fun, "Type") == "void" do some(fun) else none end
+        none -> none
+      end
+    end
   end
   def started_types(c: Ctx, e: AlchemJson.J, fun: AlchemJson.J, typed_args: result[tuple[list[string], Flow], tuple[string, string]]): result[tuple[list[string], Flow], tuple[string, string]] do
     case typed_args do
@@ -7413,6 +7434,12 @@ defmodule AlchemTyping do
           within = %Ctx{c | current: tx(fun, "Name")}
           forms = started_forms(fun)
           filled = Enum.map(Enum.with_index(ts), fn {t, i} -> if t != "" do t else started_type(within, forms, i, ts, next) end end)
+          Enum.each(Enum.zip(its(e, "Args"), filled), fn {a, t} ->
+            case empty_call(c, a) do
+              some(made) -> if t != "" do note(c, Note.named(result_key(made), [t])) else false end
+              none -> false
+            end
+          end)
           if "" in filled and empty_noted(c, e, fun, filled) do error(at(e, "cannot infer the type of the empty value " <> local_name(fun) <> " is given: nothing in " <> local_name(fun) <> " puts a value in it; write its parameter's type, name: type")) else ok({filled, next}) end
         end
     end
@@ -7442,7 +7469,12 @@ defmodule AlchemTyping do
         own = Enum.at(patterns, i, nojson())
         name = if tx(own, "Kind") == "name" do tx(own, "Name") else "" end
         inner = Enum.reduce(Enum.zip(patterns, ts), none_map(), fn {p, t}, scope -> started_bound(c, p, t, scope) end)
-        found = if name == "" do "" else used_type(c, body, name, inner, f) end
+        # (What is put into it may be written with the name itself,
+        # list ++ [%Todo{id: length(list) + 1}]: as a list, or a map, of
+        # anything while that is typed.)
+        found = if name == "" do "" else
+          Enum.reduce([inner, Map.put(inner, name, "list[atom]"), Map.put(inner, name, "map[atom,atom]")], "", fn scope, sofar -> if sofar != "" do sofar else used_type(c, body, name, scope, f) end end)
+        end
         if found != "" do found else started_type(c, rest, i, ts, f) end
     end
   end
