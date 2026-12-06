@@ -53,11 +53,11 @@ BUILT = '''defmodule Small do
   @on_load :load
 
   def load do
-    :erlang.load_nif(~c"./small", 0)
+    NIF.load("./small")
   end
 
   @spec add(integer, integer) :: integer
-  def add(_a, _b), do: :erlang.nif_error(:nif_not_loaded)
+  def add(_a, _b), do: NIF.error(:nif_not_loaded)
 
   def main do
     IO.puts(add(40, 2))

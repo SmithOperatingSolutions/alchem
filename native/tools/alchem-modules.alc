@@ -502,13 +502,14 @@ defmodule AlchemModules do
         end
     end
   end
-  # A module of native functions as Elixir writes one (spec/alchem-native.md):
-  # @on_load names the function that loads the library, :erlang.load_nif
-  # loads it, and each native function is a @spec with a def after it whose
-  # body is :erlang.nif_error. The def is written with the types of its
-  # @spec and the call of the library's function; every line stays where it was.
+  # A module of native functions (spec/alchem-native.md): @on_load names
+  # the function that loads the library with NIF.load, and each native
+  # function is a @spec with a def after it whose body is NIF.error; Erlang's
+  # :erlang.load_nif and :erlang.nif_error are the same (AlchemParse.erlang_alias).
+  # The def is written with the types of its @spec and the call of the
+  # library's function; every line stays where it was.
   def native_text(nv_text: string): string do
-    if not String.contains?(nv_text, ":erlang.load_nif(") do nv_text else
+    if not String.contains?(nv_text, ":erlang.load_nif(") and not String.contains?(nv_text, "NIF.load(") do nv_text else
       Enum.join(native_lines(String.split(nv_text, "\n"), "", ""), "\n")
     end
   end
@@ -527,8 +528,9 @@ defmodule AlchemModules do
         end
         if nv_named != "" do [line] ++ native_lines(nv_rest, nv_named, "") else
         if loading != "" do [""] ++ native_lines(nv_rest, nv_module, loading) else
-        if String.contains?(line, ":erlang.load_nif(") do
-          [String.replace(String.replace(line, ":erlang.load_nif(~c\"", "Kernel._nif_load(\""), ":erlang.load_nif(", "Kernel._nif_load(")] ++ native_lines(nv_rest, nv_module, loader)
+        if String.contains?(line, ":erlang.load_nif(") or String.contains?(line, "NIF.load(") do
+          # (The path as a charlist, as Erlang takes it: the string.)
+          [String.replace(String.replace(line, ":erlang.load_nif(~c\"", ":erlang.load_nif(\""), "NIF.load(~c\"", "NIF.load(\"")] ++ native_lines(nv_rest, nv_module, loader)
         else
           nv_made = if String.starts_with?(nv_trimmed, "@spec ") do native_stub(line, nv_rest, nv_module, loader) else [] end
           if nv_made == [] do [line] ++ native_lines(nv_rest, nv_module, loader) else nv_made ++ native_lines(Enum.drop(nv_rest, length(nv_made) - 1), nv_module, loader) end
@@ -545,8 +547,8 @@ defmodule AlchemModules do
         second = Enum.at(nv_rest, nv_blank + 1, "")
         third = Enum.at(nv_rest, nv_blank + 2, "")
         own = String.starts_with?(String.trim(head), "def " <> name <> "(")
-        short = own and String.contains?(head, ":erlang.nif_error(")
-        long = own and not short and String.contains?(second, ":erlang.nif_error(") and String.trim(third) == "end"
+        short = own and native_body?(head)
+        long = own and not short and native_body?(second) and String.trim(third) == "end"
         types = Enum.map(if String.trim(nv_given) == "" do [] else String.split(nv_given, ",") end, fn t -> native_type(t) end)
         nv_back = native_type(result)
         whole = Enum.filter(types, fn t -> t != "float" end)
@@ -566,6 +568,9 @@ defmodule AlchemModules do
         end
       _ -> []
     end
+  end
+  def native_body?(line: string): boolean do
+    String.contains?(line, "NIF.error(") or String.contains?(line, ":erlang.nif_error(")
   end
   # The arguments that are not floats, as the words a function is given:
   # a boolean as 1 or 0, the k-th string as where its bytes and size stand.

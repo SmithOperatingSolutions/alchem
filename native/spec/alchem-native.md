@@ -19,22 +19,30 @@ defmodule Adder do
   @on_load :load
 
   def load do
-    :erlang.load_nif(~c"./adder", 0)
+    NIF.load("./adder")
   end
 
   @spec add(integer, integer) :: integer
-  def add(_a, _b), do: :erlang.nif_error(:nif_not_loaded)
+  def add(_a, _b), do: NIF.error(:nif_not_loaded)
 end
 ```
 
-- `:erlang.load_nif(path, info)` loads the library at `path` with the
-  system's suffix (`.so`) and gives `:ok`. The path is a string or a
-  `~c` charlist.
+- `NIF.load(path)` loads the library at `path` with the system's suffix
+  (`.so`) and gives `:ok`.
 - A native function is a `@spec` with, after it, a `def` of the same name
-  whose body is `:erlang.nif_error(reason)`, on its line or in a `do` block
-  of one line. The `@spec` is the function's type: there is nothing to infer
-  one from.
+  whose body is `NIF.error(reason)`, on its line or in a `do` block of one
+  line. The `@spec` is the function's type: there is nothing to infer one
+  from.
 - `@on_load` names the function that loads the library.
+
+`NIF` is a module of the library (`library/NIF.alc`). Erlang's functions are
+its: `:erlang.load_nif(path, 0)` is `NIF.load(path, 0)`, whose second
+argument is passed over, and `:erlang.nif_error(reason)` is
+`NIF.error(reason)` (`AlchemParse.erlang_alias`), with the path a string or
+a `~c` charlist. So a module of native functions written for Elixir is
+taken as it is, and `tests/native/conform.exs` is written so, for Elixir to
+run it. An Elixir program that writes `NIF` needs a module of that name
+with the two functions.
 
 The types a `@spec` may write, and what the library's function takes and
 gives for each:
@@ -89,7 +97,7 @@ at most 64 functions.
 
 ## The program
 
-A program that calls `:erlang.load_nif` is a dynamically linked executable:
+A program that calls `NIF.load` is a dynamically linked executable:
 it needs the system's loader and C library where it runs, which a program
 without native functions does not. `alchem` adds one segment to the image
 the compiler made, which stays as it was (`native_linked`,
@@ -139,13 +147,13 @@ from the block, and R11 to R15, which C does not keep there, are kept
 around the call.
 
 The front end writes the module before it is checked
-(`AlchemModules.native_text`): `@on_load` leaves an empty line,
-`:erlang.load_nif(` becomes `Kernel._nif_load(`, and a `@spec` with its stub
-becomes one `def` with the types of the `@spec`, whose body finds the
-function (`Kernel._nif_fn`, which runs the `@on_load` function when the
-module's functions are not loaded yet), gives it its arguments
-(`Kernel._nif_call0` to `5`) and reads what it gave. Every line stays where
-it was.
+(`AlchemModules.native_text`): `@on_load` leaves an empty line, and a
+`@spec` with its stub becomes one `def` with the types of the `@spec`, whose
+body finds the function (`Kernel._nif_fn`, which runs the `@on_load`
+function when the module's functions are not loaded yet), gives it its
+arguments (`Kernel._nif_call0` to `5`) and reads what it gave. Every line
+stays where it was. `NIF.load` is the library's (`Kernel._nif_load`), and
+`NIF.error` where it is not a stub's body fails with its reason.
 
 ## Where it differs from Elixir
 
@@ -153,7 +161,7 @@ it was.
   not when the module is defined. A program sees the difference only where
   the function does something else than load the library.
 - **A library that cannot be loaded fails the program** with the loader's
-  reason where `:erlang.load_nif` stands. Elixir's gives
+  reason where `NIF.load` stands. Elixir's `:erlang.load_nif` gives
   `{:error, {:load_failed, text}}`, and the module is then not loaded.
 - **A library is written against `alchem_nif.h`**, not `erl_nif.h`: a
   function takes C values of the types its `@spec` writes, where a NIF of

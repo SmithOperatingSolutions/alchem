@@ -540,7 +540,7 @@ defmodule AlchemCommand do
 
   def build(file: string, out: string, locked: boolean): string do build_from(file, out, locked, file) end
 
-  # A program that loads a native library (:erlang.load_nif) is a
+  # A program that loads a native library (NIF.load) is a
   # dynamically linked one: the system's loader maps the C library for it
   # before it starts, and leaves it word of what it mapped (DT_DEBUG), from
   # which the program finds dlopen (spec/alchem-native.md). The image the
@@ -551,7 +551,7 @@ defmodule AlchemCommand do
   def native_linked(nv_given: string, image: bytes): bytes do
     size = Enum.count(image)
     machine = Enum.at(image, 18, 0)
-    if not String.contains?(nv_given, "Kernel._nif_load(") or size < 64 or Enum.at(image, 0, 0) != 127 or (machine != 62 and machine != 183) do image else
+    if not native_loads?(nv_given) or size < 64 or Enum.at(image, 0, 0) != 127 or (machine != 62 and machine != 183) do image else
       old = native_number(image, 32, 8)
       held_before = native_number(image, 56, 2)
       loader = if machine == 62 do "/lib64/ld-linux-x86-64.so.2\x00" else "/lib/ld-linux-aarch64.so.1\x00" end
@@ -589,7 +589,10 @@ defmodule AlchemCommand do
   # A program that loads native functions, built for a system where it
   # cannot yet.
   def native_elsewhere(nv_given: string, image: bytes): boolean do
-    String.contains?(nv_given, "Kernel._nif_load(") and (Enum.at(image, 0, 0) != 127 or (Enum.at(image, 18, 0) != 62 and Enum.at(image, 18, 0) != 183))
+    native_loads?(nv_given) and (Enum.at(image, 0, 0) != 127 or (Enum.at(image, 18, 0) != 62 and Enum.at(image, 18, 0) != 183))
+  end
+  def native_loads?(nv_given: string): boolean do
+    String.contains?(nv_given, "NIF.load(") or String.contains?(nv_given, ":erlang.load_nif(")
   end
   def native_all(nv_parts: list[bytes]): bytes do
     case nv_parts do
@@ -692,7 +695,7 @@ defmodule AlchemCommand do
         if Enum.count(image) == 0 do
           refusal(given, rx_as(AlchemCompiler.nc_explain(source)))
         else if native_elsewhere(given, image) do
-          "E_COMPILE: a program that loads native functions (:erlang.load_nif) is built for Linux only so far"
+          "E_COMPILE: a program that loads native functions (NIF.load) is built for Linux only so far"
         else
           # A new file renamed over the output, not the old one written
           # again: macOS keeps an executable's signature check with its
