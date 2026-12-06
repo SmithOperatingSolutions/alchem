@@ -1211,10 +1211,18 @@ defmodule AlchemTagged do
           end
           packet = valued.("packet")
           modes = "{" <> (if packet == "" do "1, 0" else "2, " <> packet end) <> ", " <> (if ":stderr_to_stdout" in items do "0" else "2" end) <> "}"
-          made = ", " <> modes <> ", " <> (if ":exit_status" in items do "true" else "false" end) <> ", fn(p__: port, t__: string): " <> message <> " do " <> message <> "." <> variant_name("pdata", 2) <> "(p__, t__) end, fn(p__: port, s__: integer): " <> message <> " do " <> message <> "." <> variant_name("pexit_status", 2) <> "(p__, s__) end)"
+          # (In a server the owner is the server, and what it is sent is
+          # what its handle_info takes.)
+          serving = String.contains?(text, "use GenServer")
+          owner = if serving do "self()" else "Kernel._self()" end
+          owned = if serving do "server[GenServerMessage, GenServerReply]" else "pid[tuple[]]" end
+          told = fn(tag: string, held: string): string do
+            ", fn(o__: " <> owned <> ", p__: port, v__: " <> held <> "): boolean do Kernel._port_told(" <> (if serving do "__send(o__, Info_message__tagged." else "Kernel._send(o__, " <> message <> "." end) <> variant_name(tag, 2) <> "(p__, v__))) end"
+          end
+          made = ", " <> modes <> ", " <> (if ":exit_status" in items do "true" else "false" end) <> told.("pdata", "string") <> told.("pexit_status", "integer") <> ")"
           args = if valued.("args") == "" do "Enum.take([\"\"], 0)" else valued.("args") end
           if length(inner) != 2 do [] else
-            [%Edit{start: at, stop: close, text: if hd(inner) == ":spawn" do "Kernel._port_spawn(" <> Enum.at(inner, 1, "") <> made else "Kernel._port_open(" <> Enum.at(inner, 1, "") <> ", " <> args <> made end}]
+            [%Edit{start: at, stop: close, text: if hd(inner) == ":spawn" do "Kernel._port_spawn(" <> owner <> ", " <> Enum.at(inner, 1, "") <> made else "Kernel._port_open(" <> owner <> ", " <> Enum.at(inner, 1, "") <> ", " <> args <> made end}]
           end
         _ -> []
       end

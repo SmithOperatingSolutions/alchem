@@ -818,7 +818,9 @@ defmodule AlchemTyping do
         case Map.get(c.types, head) do
           some(d) -> if length(args) != length(d.params) do d.local <> " requires " <> plural(length(d.params), "type argument") else "" end
           none ->
-            if named(t) != none do "unknown type " <> AlchemLexer.go_quote(head) else
+            # (A map written with atoms for keys is known once the walk that
+            # learns names has come to where it is written.)
+            if named(t) != none do (if c.gathering and String.starts_with?(head, "AlchemRecords.") do "" else "unknown type " <> AlchemLexer.go_quote(head) end) else
               if head == "server" and length(args) != 2 do "server takes the types of the requests and the replies, server[q, r]; written alone it is the server of a module that uses GenServer" else
                 if (head == "pid" or head == "supervisor" or head == "server") and not Enum.all?(args, fn a -> sendable?(c, a) end) do "mailbox messages cannot contain functions" else "" end
               end
@@ -4281,6 +4283,10 @@ defmodule AlchemTyping do
             ok(done) ->
               note(c, Note.named("message:pdata/2", ["port", "string"]))
               note(c, Note.named("message:pexit_status/2", ["port", "integer"]))
+              # (A server that opens it takes them in its handle_info.)
+              owner = Enum.join(Enum.drop(String.split(c.current, "."), -1), ".")
+              note(c, Note.named("probe:" <> owner <> ":info:pdata/2", ["port", "string"]))
+              note(c, Note.named("probe:" <> owner <> ":info:pexit_status/2", ["port", "integer"]))
               note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), "", -75))
               typed("port", done)
           end
@@ -6899,11 +6905,14 @@ defmodule AlchemTyping do
   # A parameter calls give arguments of different types: of the union its
   # function's module declares that holds this one ({:circle, 2}, where
   # @type shape lists it), else a type variable.
-  def mixed_noted(c: Ctx, fun: AlchemJson.J, a: AlchemJson.J, i: integer, scope: map[string, string], f: Flow): boolean do
+  def mixed_noted(c: Ctx, fun: AlchemJson.J, a: AlchemJson.J, i: integer, scope: map[string, string], f: Flow, given: list[string]): boolean do
     key = tx(fun, "Name") <> ":" <> Integer.to_string(i)
+    # (A server whose calls reply with a string here and a number there:
+    # its reply is one of those, as a switch's value is, and used so.)
+    replies = String.ends_with?(tx(fun, "Name"), "__probe_reply") and Enum.all?(given, fn t -> t in ["string", "integer", "float", "boolean", "atom", "Binary.switch"] end)
     case held_in(c, tx(fun, "Module"), a, scope, f) do
       some(union) -> note(c, Note.named("union:" <> key, [union]))
-      none -> note(c, Note.named("generic:" <> key, ["a"]))
+      none -> if replies do note(c, Note.named("union:" <> key, ["Binary.switch"])) else note(c, Note.named("generic:" <> key, ["a"])) end
     end
   end
   def held_in(c: Ctx, module: string, a: AlchemJson.J, scope: map[string, string], f: Flow): option[string] do
@@ -6916,7 +6925,7 @@ defmodule AlchemTyping do
   def generic_arg(c: Ctx, fun: AlchemJson.J, a: AlchemJson.J, p: AlchemJson.J, i: integer, scope: map[string, string], f: Flow): boolean do
     if not truth(p, "Inferred") or tvar?(tx(p, "Type")) do false else
       case ex(c, a, scope, "", false, f) do
-        ok({t, _}) -> if t != tx(p, "Type") and concrete?(t) do mixed_noted(c, fun, a, i, scope, f) else false end
+        ok({t, _}) -> if t != tx(p, "Type") and concrete?(t) do mixed_noted(c, fun, a, i, scope, f, [t, tx(p, "Type")]) else false end
         error(_) -> false
       end
     end
@@ -8547,7 +8556,15 @@ defmodule AlchemTyping do
       prefix = "probe:" <> module <> ":"
       own = Enum.flat_map(Enum.filter(functions, fn fun -> tx(fun, "Module") == module end), fn fun ->
         case Map.get(names, "params:" <> tx(fun, "Name")) do
-          some(types) -> [Note.tagged(source, 0, 0, module <> "\u{1E}" <> List.last(String.split(tx(fun, "Name"), "."), "") <> "\u{1E}" <> Enum.join(types, "\u{1D}"), -53)]
+          some(types) ->
+            # (A parameter given several types that a union holds: mixed_noted.)
+            held = Enum.map(Enum.with_index(types), fn {t, i} ->
+              case Map.get(names, "union:" <> tx(fun, "Name") <> ":" <> Integer.to_string(i)) do
+                some([union]) -> union
+                _ -> t
+              end
+            end)
+            [Note.tagged(source, 0, 0, module <> "\u{1E}" <> List.last(String.split(tx(fun, "Name"), "."), "") <> "\u{1E}" <> Enum.join(held, "\u{1D}"), -53)]
           none -> []
         end
       end)
