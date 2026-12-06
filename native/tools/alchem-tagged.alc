@@ -103,7 +103,9 @@ defmodule AlchemTagged do
   # taken, after the parameters of the function at at (result) or after
   # the name bound at at (list, a list of it).
   def shape_typed(text: string, line: integer, column: integer, kind: string, name: string, union: string, last: integer): string do
-    if kind == "value" do value_typed(text, line, column, name, union, last) else shape_bound(text, line, column, kind, name, union, last) end
+    if kind == "value" do value_typed(text, line, column, name, union, last) else
+      if kind == "param" do param_typed(text, name, union, last) else shape_bound(text, line, column, kind, name, union, last) end
+    end
   end
   # A map written where no type is expected (value): given to a function
   # of the module that takes its type, __typed_LINE_COLUMN(%{...}), made
@@ -126,6 +128,12 @@ defmodule AlchemTagged do
       made = declared <> "  defp " <> helper <> "(value: " <> typ <> "): " <> typ <> " do value end\n"
       applied(text, [%Edit{start: ending, stop: ending, text: made}, %Edit{start: closed, stop: closed, text: ")"}, %Edit{start: at, stop: at, text: helper <> "("}])
     end
+  end
+  # The union of the shapes a function's clauses take (param): its @type
+  # alone, which types the parameter where the function is called.
+  def param_typed(text: string, name: string, union: string, last: integer): string do
+    ending = if last < 1 do -1 else offset(text, line_starts(text), last, 1) end
+    if ending < 0 do text else applied(text, [%Edit{start: ending, stop: ending, text: "  @type " <> name <> " :: " <> union <> "\n"}]) end
   end
   def shape_bound(text: string, line: integer, column: integer, kind: string, name: string, union: string, last: integer): string do
     starts = line_starts(text)
@@ -450,7 +458,10 @@ defmodule AlchemTagged do
       earlier = if i == 0 do tl(modules) else Enum.slice(modules, 1, i - 1) end
       own = Enum.at(modules, i, "")
       wanted = Enum.filter(earlier, fn m -> m != "" and m != own and not String.contains?(text, "import \"module:" <> m <> "\"") and String.contains?(text, m <> "." <> m) end)
-      {path, Enum.reduce(wanted, text, fn m, acc -> module_imported(acc, m) end)}
+      # (A module that keeps the unions of another's lists, MainShapes,
+      # imports nothing: any module that names one of them imports it.)
+      shaped = Enum.filter(modules, fn m -> String.ends_with?(m, "Shapes") and m != own and not (m in wanted) and not String.contains?(text, "import \"module:" <> m <> "\"") and String.contains?(text, m <> ".") and String.contains?(text, "__tagged") end)
+      {path, Enum.reduce(wanted ++ shaped, text, fn m, acc -> module_imported(acc, m) end)}
     end)
   end
   def module_named(text: string): string do
