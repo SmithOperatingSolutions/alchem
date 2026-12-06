@@ -8302,7 +8302,11 @@ defmodule AlchemTyping do
           # (Nor while a map of atoms to integers stands for the record a
           # nil clause's map makes, %{v: v, l: nil}, not known yet.)
           pending = Enum.any?(ts, fn t -> t in ["map[atom,integer]", "option[map[atom,integer]]"] end) and pending_record?(fun)
-          if not echoed and not nil_given and not pending do note(c, Note.named("params:" <> tx(fun, "Name"), ts)) end
+          # (An fn that gives only {:error, reason}, or only {:ok, value},
+          # a plain tuple alone but a result beside another call's: a weak
+          # guess, params-weak, which any other call's stands over.)
+          weak = Enum.any?(Enum.zip(args, ts), fn {given_arg, t} -> tx(given_arg, "Kind") == "lambda" and String.contains?(t, ",tuple[atom,") and ok_within?(given_arg) != error_tuple?(given_arg) end)
+          if not echoed and not nil_given and not pending do note(c, Note.named((if weak do "params-weak:" else "params:" end) <> tx(fun, "Name"), ts)) end
           # A call of the function whose result is being inferred, within
           # it, or of one not known yet while a result is inferred (one
           # calls the other): what is expected there, or what the other
@@ -9973,7 +9977,7 @@ defmodule AlchemTyping do
   def inferred(fun: AlchemJson.J, names: map[string, list[string]]): AlchemJson.J do
     if not untyped?(fun) do fun else
       n = tx(fun, "Name")
-      given = Map.get(names, "params:" <> n, Map.get(names, "params-empty:" <> n, none_strings()))
+      given = Map.get(names, "params:" <> n, Map.get(names, "params-empty:" <> n, Map.get(names, "params-weak:" <> n, none_strings())))
       params = Enum.map(Enum.with_index(its(fun, "Params")), fn {p, i} ->
         # Calls that gave it arguments of different types: a type variable.
         mixed = Map.has_key?(names, "generic:" <> n <> ":" <> Integer.to_string(i))
