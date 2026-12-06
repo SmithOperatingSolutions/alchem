@@ -29,9 +29,9 @@ REPOSITORY = ROOT.parent
 WITHOUT = []
 
 # The functions a test file cannot call, each with the gate whose programs
-# call it: one reads the standard input of the test run itself, and
-# System.stop ends it.
-ELSEWHERE = {'IO.gets': 'system', 'IO.read_line': 'io_input', 'IO.read_all': 'io_input', 'IO.stream': 'system',
+# call it: one reads the standard input of the test run itself,
+# System.stop ends it, and NIF.wait needs a library of C with a thread.
+ELSEWHERE = {'NIF.wait': 'native_functions', 'IO.gets': 'system', 'IO.read_line': 'io_input', 'IO.read_all': 'io_input', 'IO.stream': 'system',
              'System.stop': 'processes', 'Process.alive?': 'elixir_programs',
              **{f'Supervisor.{name}': 'elixir_programs' for name in ('child_spec', 'count_children', 'delete_child', 'init', 'restart_child', 'start_child', 'terminate_child', 'which_children')},
              'DynamicSupervisor.init': 'elixir_programs', 'Task.child_spec': 'elixir_programs', 'Agent.child_spec': 'elixir_programs',
@@ -40,11 +40,14 @@ ELSEWHERE = {'IO.gets': 'system', 'IO.read_line': 'io_input', 'IO.read_all': 'io
 
 
 def gate_text(gate):
-    """What a gate's programs are: its harness file, and for elixir_programs
-    the programs of tests/elixir."""
+    """What a gate's programs are: its harness file, for elixir_programs
+    the programs of tests/elixir, and for native_functions the scripts of
+    tests/native."""
     text = (ROOT / 'harness' / f'{gate}.py').read_text()
     if gate == 'elixir_programs':
         text += ''.join(path.read_text() for path in sorted((ROOT / 'tests/elixir').rglob('*.alc')))
+    if gate == 'native_functions':
+        text += ''.join(path.read_text() for path in sorted((ROOT / 'tests/native').glob('*.exs')))
     return text
 
 
