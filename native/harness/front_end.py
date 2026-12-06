@@ -137,8 +137,9 @@ RESCUED = 'RuntimeError.RuntimeError'
 # (Ten fewer since File's results are Elixir's: a text that used one as a
 # result of a text reason is refused for that first. Two fewer since an
 # expression is a statement, as in Elixir: the pinned compiler refused a
-# value written as one, which check takes.)
-EXPLAINED = 1993
+# value written as one, which check takes. One fewer since a call of a
+# name ending in ? or ! on a value parses, x.contains?(y), as in Elixir.)
+EXPLAINED = 1992
 # And of the probes, how many check answers as the pinned command does.
 # Four the pinned command refused compare an integer with a string in a
 # test's assert, which Elixir takes (false), as check now does. Twelve it
