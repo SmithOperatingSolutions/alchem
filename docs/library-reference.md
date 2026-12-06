@@ -12,7 +12,7 @@ Every library function with its signatures, a description and examples; `alchem 
 
 **Dates and times**: [Date](#date), [Time](#time), [NaiveDateTime](#naivedatetime), [DateTime](#datetime), [Calendar](#calendar), [Duration](#duration)
 
-**Files and system**: [File](#file), [Path](#path), [IO](#io), [System](#system), [OptionParser](#optionparser), [Logger](#logger), [:math](#:math), [Port](#port), [DiskStore](#diskstore)
+**Files and system**: [File](#file), [Path](#path), [IO](#io), [System](#system), [OptionParser](#optionparser), [Logger](#logger), [:math](#:math), [Port](#port), [DiskStore](#diskstore), [NIF](#nif)
 
 **Concurrency**: [Process](#process), [Node](#node), [Supervisor](#supervisor), [GenServer](#genserver), [Server](#server), [Task](#task), [Task.Supervisor](#task.supervisor), [Agent](#agent), [Registry](#registry), [DynamicSupervisor](#dynamicsupervisor)
 
@@ -15879,3 +15879,24 @@ alx> {Crypto.verify_password("correct horse", stored), Crypto.verify_password("w
 alx> Crypto.verify_password("correct horse", "not a stored password")
 false
 ```
+
+## NIF
+
+Native functions: a module's functions that a library of C, or of anything with the C calling convention, defines. The module loads the library, and each native function is a @spec with a def after it whose body is NIF.error; the library is written against alchem_nif.h. Erlang's :erlang.load_nif and :erlang.nif_error are NIF.load and NIF.error, so a module written for Elixir is taken as it is.
+
+### NIF.error
+
+```
+NIF.error(atom) -> atom
+```
+
+The body of a native function, in a def that follows the function's @spec: the call of the library's function stands in its place. :erlang.nif_error is the same. Called anywhere else it fails with the reason.
+
+### NIF.load
+
+```
+NIF.load(string) -> atom
+NIF.load(string, integer) -> atom
+```
+
+Loads the library of native functions at a path, written without the system's suffix (.so), and gives :ok. A library that is not there, or was not made for the module, fails the program with the reason. :erlang.load_nif(path, 0) is the same; the second argument is passed over. A program that loads a library needs the system's C library where it runs.
