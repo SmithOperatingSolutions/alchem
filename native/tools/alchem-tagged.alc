@@ -2219,8 +2219,11 @@ defmodule AlchemTagged do
     keyed = keyed_edits(text, starts, exprs, Enum.filter(Enum.uniq(here), fn {_, _, _, _, fields} -> fields <= -67 and fields >= -71 end))
     all = declarations ++ kept ++ calls ++ modules ++ options ++ keyed ++ emptied_edits(text, starts, here) ++ port_edits(text, starts, here) ++ wraps ++ serving ++ impl_edits(text) ++ sigil_edits(text, starts)
     outside = Enum.filter(all, fn e -> not Enum.any?(settled, fn s -> e.start >= s.start and e.stop <= s.stop and not (e.start == s.start and e.stop == s.stop) and not closes_before?(e, s) end) end)
+    # (%Name{...} written as the struct's whole name, which a function a
+    # pattern is made into is given too.)
+    structs = structs_of(text, starts, tree, here, module, tables)
     {bits_made, functions} = case tree do
-      some(t) -> bits_edits(text, starts, t, exprs, Enum.uniq(here), outside, module, tables)
+      some(t) -> bits_edits(text, starts, t, exprs, Enum.uniq(here), outside ++ structs, module, tables)
       none -> {[], ""}
     end
     ending = trimmed_end(text, 0, byte_size(text)) - 3
@@ -2230,7 +2233,7 @@ defmodule AlchemTagged do
     # Of two edits at one place the later stands first: a case's last arm
     # after the end of the case an arm of <<...>> is made into.
     end ++ case_edits(text, starts, Enum.filter(Enum.uniq(here), fn {_, _, _, _, fields} -> fields == -22 end)) ++ bits_made ++ (if functions == "" or ending < 0 do [] else [%Edit{start: ending, stop: ending, text: functions}] end) ++ clause_edits(text, starts, Enum.filter(Enum.uniq(here), fn {_, _, _, _, fields} -> fields == -15 end)) ++ (case tree do
-      some(t) -> struct_edits(text, starts, t, Enum.filter(Enum.uniq(here), fn {_, _, _, _, fields} -> fields == -23 or fields == -24 or fields == -39 end), module, tables) ++ raise_edits(text, starts, t, exprs, Enum.filter(Enum.uniq(here), fn {_, _, _, _, fields} -> fields == -25 or fields == -28 end), module) ++ bare_rescue_edits(text, starts, Enum.filter(Enum.uniq(here), fn {_, _, _, _, fields} -> fields == -29 end), module) ++ caught_edits(text, starts, t, Enum.filter(Enum.uniq(here), fn {_, _, _, _, fields} -> fields == -30 or fields == -31 or fields == -28 end), module) ++ generated_edits(text, starts, t) ++ erlang_edits(text, starts, t) ++ monitor_edits(text, starts, t, exprs, Enum.filter(Enum.uniq(here), fn {_, _, _, _, fields} -> fields == -35 or fields == -36 end)) ++ trap_edits(text, starts, t, exprs, Enum.filter(Enum.uniq(here), fn {_, _, _, _, fields} -> fields == -37 or fields == -38 end)) ++ later_edits(text, starts, t, exprs, Enum.uniq(here), module, tables)
+      some(t) -> structs ++ raise_edits(text, starts, t, exprs, Enum.filter(Enum.uniq(here), fn {_, _, _, _, fields} -> fields == -25 or fields == -28 end), module) ++ bare_rescue_edits(text, starts, Enum.filter(Enum.uniq(here), fn {_, _, _, _, fields} -> fields == -29 end), module) ++ caught_edits(text, starts, t, Enum.filter(Enum.uniq(here), fn {_, _, _, _, fields} -> fields == -30 or fields == -31 or fields == -28 end), module) ++ generated_edits(text, starts, t) ++ erlang_edits(text, starts, t) ++ monitor_edits(text, starts, t, exprs, Enum.filter(Enum.uniq(here), fn {_, _, _, _, fields} -> fields == -35 or fields == -36 end)) ++ trap_edits(text, starts, t, exprs, Enum.filter(Enum.uniq(here), fn {_, _, _, _, fields} -> fields == -37 or fields == -38 end)) ++ later_edits(text, starts, t, exprs, Enum.uniq(here), module, tables)
       none -> []
     end)
     # What a receive's timeout becomes holds what was made of it.
@@ -3084,7 +3087,11 @@ defmodule AlchemTagged do
     (if e.stop == e.start do (if e.text == "Kernel._fetched(" or String.contains?(e.text, "_ -> raise(\"no function clause matches the binary\")") do 1 else (if e.text == ") " do 3 else 2 end) end) else 0 end) - 4 * e.start
   end
   def applied(text: string, edits: list[Edit]): string do
-    Enum.reduce(edits, text, fn e, sofar -> AlchemLexer.part(sofar, 0, e.start) <> e.text <> AlchemLexer.part(sofar, e.stop, byte_size(sofar)) end)
+    # (An edit within the bytes another replaces is of text that goes: none,
+    # rather than one that moves where the other ends.)
+    replacing = Enum.filter(edits, fn o -> o.stop > o.start end)
+    kept_edits = Enum.filter(edits, fn e -> not Enum.any?(replacing, fn o -> e.start > o.start and e.start < o.stop and e.stop <= o.stop end) end)
+    Enum.reduce(kept_edits, text, fn e, sofar -> AlchemLexer.part(sofar, 0, e.start) <> e.text <> AlchemLexer.part(sofar, e.stop, byte_size(sofar)) end)
   end
 
   # The byte each line starts at, by its number from 1.
@@ -3701,6 +3708,12 @@ defmodule AlchemTagged do
   # does so in its guard and body, and a binding binds them from it. Each
   # line stays where it is; the functions go before the module's end. The
   # edits made, and the functions' text.
+  def structs_of(text: string, starts: map[integer, integer], tree: option[AlchemJson.J], here: list[tuple[string, integer, integer, string, integer]], module: string, tables: list[Declared]): list[Edit] do
+    case tree do
+      some(t) -> struct_edits(text, starts, t, Enum.filter(Enum.uniq(here), fn {_, _, _, _, fields} -> fields == -23 or fields == -24 or fields == -39 end), module, tables)
+      none -> []
+    end
+  end
   def bits_edits(text: string, starts: map[integer, integer], tree: AlchemJson.J, exprs: list[tuple[integer, integer, string, integer, integer, integer, integer]], noted: list[tuple[string, integer, integer, string, integer]], edits: list[Edit], module: string, tables: list[Declared]): tuple[list[Edit], string] do
     built = Enum.flat_map(Enum.uniq_by(bits_values(tree), fn e -> {number(e, "Line"), number(e, "Column")} end), fn e -> built_edits(text, starts, e, edits) end)
     taken = Enum.filter(noted, fn {_, _, _, _, fields} -> fields == -17 or fields == -18 or fields == -19 or fields == -61 end)
@@ -4069,7 +4082,14 @@ defmodule AlchemTagged do
         # pattern = name runs past its =, to the end of what follows.
         # (A with's clause runs to its <-.)
         if fields == -61 do {from, trimmed_end(text, from, left_arrow(text, from, 0))} else
-        if text(p, "Kind") == "as" do {from, as_end(text, starts, p)} else {from, pattern_end(text, from, fields == -18)} end
+        # (pattern = name, or name = pattern, of an arm or a clause: past
+        # the =, to the end of the other side, read from the text.)
+        if text(p, "Kind") == "as" and fields != -17 and fields != -18 do {from, as_end(text, starts, p)} else
+          plain_end = pattern_end(text, from, fields == -18)
+          after = spaces_end(text, plain_end)
+          bound = (fields == -17 or fields == -18) and AlchemLexer.byte(text, after) == 61 and AlchemLexer.byte(text, after + 1) != 61 and AlchemLexer.byte(text, after + 1) != 62
+          if bound do {from, pattern_end(text, spaces_end(text, after + 1), fields == -18)} else {from, plain_end} end
+        end
         end
       end)
       # (A parameter's type learned, written after its pattern, goes with
