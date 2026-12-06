@@ -4230,6 +4230,12 @@ defmodule AlchemTyping do
                       if op != "" and op != Integer.to_string(length(its(fun, "Params"))) do fail(e, local_name(fun) <> " takes " <> Integer.to_string(length(its(fun, "Params"))) <> " arguments, not " <> op) else
                         t = fn_type(fun)
                         names = generic(fun)
+                        # (A function of a name another takes with more
+                        # arguments, encode/1 beside encode/3: the compiler
+                        # is given the function that calls it, -78.)
+                        base = hd(String.split(n, "/"))
+                        shared = Enum.any?(Map.keys(c.functions), fn k -> k != n and String.starts_with?(k, base <> "/") end)
+                        if names == [] and shared do note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), Enum.join([base, Enum.join(Enum.map(its(fun, "Params"), fn q -> "=" <> tx(q, "Type") end), ","), tx(fun, "Type")], "\u{1E}"), -78)) end
                         if names == [] do typed(t, f) else
                           case (if want == "" do none else unify(t, want, names, none_map()) end) do
                             none -> fail(e, "reference to generic function " <> tx(fun, "Name") <> " needs an expected function type")
@@ -8458,7 +8464,7 @@ defmodule AlchemTyping do
       shapes = if not replaced do seen else
         Enum.filter(seen, fn sh -> not (String.contains?(sh, "atom") and Enum.any?(seen, fn other -> other != sh and not String.contains?(other, "atom") and hd(String.split(other, ",")) == hd(String.split(sh, ",")) and shape_commas(String.graphemes(other), 0, 0) == shape_commas(String.graphemes(sh), 0, 0) end)) end)
       end
-      if length(shapes) < 2 or not literal_shapes?(shapes) or alike_tuples?(shapes) or tx(fun, "Type") != "void" or local_name(fun) == "main" or tx(fun, "Test") != "" do [] else
+      if length(shapes) < 2 or not literal_shapes?(shapes) or alike_tuples?(shapes) or Enum.all?(shapes, fn sh -> String.starts_with?(sh, ":") end) or tx(fun, "Type") != "void" or local_name(fun) == "main" or tx(fun, "Test") != "" do [] else
         # (An integer here and a float there: a number, the library's
         # union that holds either, which arithmetic takes: number_value.)
         # (Plain values of several types, a string here and an integer
@@ -8752,7 +8758,7 @@ defmodule AlchemTyping do
       some(fun) ->
         [_, line, column] = String.split(named, ":")
         local = if tx(fun, "LocalName") != "" do tx(fun, "LocalName") else List.last(String.split(tx(fun, "Name"), "."), "") end
-        plain = hd(String.split(local, "#"))
+        plain = hd(String.split(hd(String.split(local, "#")), "/"))
         kind = if truth(fun, "Private") do "defp" else "def" end
         arity = length(its(fun, "Params"))
         place = case {Integer.parse(line), Integer.parse(column)} do
@@ -9062,7 +9068,11 @@ defmodule AlchemTyping do
     case walked do
       ok(made) -> ok(made)
       error({kind, message}) ->
-        if not String.contains?(message, "cannot infer the result of " <> local_name(fun) <> " here yet") do error({kind, message}) else
+        # (Its own result, not that of a function of its name and another
+        # number of arguments, def encode(n), do: encode(n, ""): that one's
+        # is learned on a later walk.)
+        own = Enum.any?(calls_within(AlchemJson.J.list(body)), fn call -> List.last(String.split(tx(call, "Name"), "."), "") == local_name(fun) and length(its(call, "Args")) == length(its(fun, "Params")) end)
+        if not own or not String.contains?(message, "cannot infer the result of " <> local_name(fun) <> " here yet") do error({kind, message}) else
           block(%Ctx{c | gathering: false}, body, scope, "?", %Flow{clause_flow() | inferring: true, infer: "tuple[]", shaping: true})
         end
     end
