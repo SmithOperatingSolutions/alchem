@@ -3756,6 +3756,21 @@ defmodule AlchemTyping do
         ok({typ, next})
     end
   end
+  def body_guessed(c: Ctx, e: AlchemJson.J, scope: map[string, string], f: Flow): option[list[string]] do
+    plains = ["integer", "string", "float", "boolean", "atom"]
+    count = length(its(e, "Params"))
+    tries = if count == 1 do Enum.map(plains, fn t -> [t] end) else (if count == 2 do Enum.flat_map(plains, fn t -> Enum.map(plains, fn u -> [t, u] end) end) else [] end) end
+    Enum.find(tries, fn types ->
+      nothing: list[Note] = []
+      scratch = held(Agent.start(fn -> nothing end))
+      made = lambda(%Ctx{c | notes: scratch}, e, scope, types, "", f)
+      Agent.stop(scratch)
+      case made do
+        ok(_) -> true
+        error(_) -> false
+      end
+    end)
+  end
   def written_function(c: Ctx, e: AlchemJson.J, scope: map[string, string], want: string, f: Flow): result[tuple[string, Flow], tuple[string, string]] do
     case fn_parts(want) do
       none ->
@@ -3764,7 +3779,15 @@ defmodule AlchemTyping do
           if guessed != [] and not ("" in guessed) do patterned_function(c, e, scope, guessed, f) else
             case Map.get(scope, "fn@" <> spot(e)) do
               some(hint) -> called_function(c, e, scope, hint, f)
-              none -> fail(e, "cannot infer the parameter types of this function here; write fn(name: type): type do ... end, or pass it where a function type is expected")
+              none ->
+                # (Else the first plain types its body takes, fn y -> y * 2
+                # end of integers, as Elixir's operations take them.)
+                # (Only one given to a function of the program, #guess-fn:
+                # elsewhere nothing says its types to the compiler.)
+                case (if Map.has_key?(scope, "#guess-fn") do body_guessed(c, e, scope, f) else none end) do
+                  some(types) -> lambda(c, e, scope, types, "", f)
+                  none -> fail(e, "cannot infer the parameter types of this function here; write fn(name: type): type do ... end, or pass it where a function type is expected")
+                end
             end
           end
         end
@@ -4050,9 +4073,13 @@ defmodule AlchemTyping do
       end
       errs = atom_written(hd(parts)) == "ok" and length(parts) == 2 and error_tuple?(body)
       fits = fn(candidate: string): boolean do elem(tuple_tried(c, reducer, entry, param, scope, vars, b, candidate, f), 0) end
-      wholes = Enum.flat_map(guesses, fn g -> if "" in g do [] else (if errs do Enum.map(["string", "atom"], fn reason -> "result[" <> Enum.at(g, 1, "") <> "," <> reason <> "]" end) else ["tuple[" <> Enum.join(g, ",") <> "]"] end) end end)
-      if not sized or wholes == [] do "" else
-        if unknown == none and not errs and length(wholes) == 1 do tuple_typed(c, reducer, entry, param, vars, b, hd(wholes)) else
+      # ({:error, reason} it starts from, where the function gives {:ok,
+      # value}: a result of that reason, of the first plain value it types
+      # with.)
+      oks = atom_written(hd(parts)) == "error" and length(parts) == 2 and ok_within?(body)
+      wholes = start_wholes(guesses, errs, oks)
+      if (not sized and not oks) or wholes == [] do "" else
+        if unknown == none and not errs and not oks and length(wholes) == 1 do tuple_typed(c, reducer, entry, param, vars, b, hd(wholes)) else
           case Enum.find(wholes, fits) do
             some(found) ->
               # (The empty value is given the compiler typed, of nothing,
@@ -4209,6 +4236,25 @@ defmodule AlchemTyping do
     end
   end
   # Whether v writes {:error, reason} somewhere.
+  def start_wholes(guesses: list[list[string]], errs: boolean, oks: boolean): list[string] do
+    Enum.flat_map(guesses, fn guess ->
+      reason_type = Enum.at(guess, 1, "")
+      if "" in guess do [] else
+        if errs do ["result[" <> reason_type <> ",string]", "result[" <> reason_type <> ",atom]"] else
+          if oks do Enum.map(["integer", "string", "float", "atom", "boolean"], fn value_type -> "result[" <> value_type <> "," <> reason_type <> "]" end) else ["tuple[" <> Enum.join(guess, ",") <> "]"] end
+        end
+      end
+    end)
+  end
+  def ok_within?(v: AlchemJson.J): boolean do
+    case v do
+      AlchemJson.J.list(items) -> Enum.any?(items, fn i -> ok_within?(i) end)
+      AlchemJson.J.object(fields) ->
+        held_parts = its(v, "Args")
+        if tx(v, "Kind") == "tuple" and length(held_parts) == 2 and atom_written(hd(held_parts)) == "ok" do true else Enum.any?(fields, fn {_, x} -> ok_within?(x) end) end
+      _ -> false
+    end
+  end
   def error_tuple?(v: AlchemJson.J): boolean do
     case v do
       AlchemJson.J.list(items) -> Enum.any?(items, fn i -> error_tuple?(i) end)
@@ -5356,7 +5402,12 @@ defmodule AlchemTyping do
           mixed = length(found_pair) == 2 and hd(found_pair) in plains and List.last(found_pair, "") in plains and hd(found_pair) != List.last(found_pair, "")
           # (At the value an arm ends with, not within it.)
           ending = Enum.any?(arm_tails(s0), fn t -> String.starts_with?(elem(stop, 1), spot(t) <> ":") end)
-          if mixed and ending and not nil_within?(s0) do %Flow{f | infer: "Binary.switch"} else f end
+          # (An arm that ends in nil beside a value: one that may be nil.)
+          nil_end = Enum.any?(arm_tails(s0), fn t -> nil_literal?(t) and String.starts_with?(elem(stop, 1), spot(t) <> ":") end)
+          wanted_type = hd(found_pair)
+          if mixed and ending and not nil_within?(s0) do %Flow{f | infer: "Binary.switch"} else
+            if nil_end and length(found_pair) == 2 and List.last(found_pair, "") == "atom" and concrete?(wanted_type) and wanted_type != "atom" and not String.starts_with?(wanted_type, "option[") do %Flow{f | infer: "option[" <> wanted_type <> "]"} else f end
+          end
       end
     end
   end
@@ -6344,10 +6395,13 @@ defmodule AlchemTyping do
               # that makes it a result of that reason.)
               started = expected01 == "" and String.starts_with?(expected0, "result[") and tx(chosen, "Kind") == "tuple"
               if not started do empty_retry(c, chosen, args, entry.name, scope, expected, now, read_named(c, chosen, entry.name <> "/" <> Integer.to_string(length(args)), scope, expected, now)) else
-                case ex(c, chosen, scope, "tuple[atom," <> hd(elem(split(expected0), 1) ++ [""]) <> "]", false, now) do
+                # ({:error, reason} it starts from: Kernel._error_from_ its
+                # value's type.)
+                from_error = atom_written(hd(its(chosen, "Args") ++ [nojson()])) == "error"
+                case ex(c, chosen, scope, "tuple[atom," <> (if from_error do List.last(elem(split(expected0), 1), "") else hd(elem(split(expected0), 1) ++ [""]) end) <> "]", false, now) do
                   error(s) -> error(s)
                   ok({_, next}) ->
-                    present(c, chosen, "Kernel._ok_from_" <> List.last(elem(split(expected0), 1), ""))
+                    present(c, chosen, if from_error do "Kernel._error_from_" <> hd(elem(split(expected0), 1) ++ [""]) else "Kernel._ok_from_" <> List.last(elem(split(expected0), 1), "") end)
                     ok({expected0, next})
                 end
               end
@@ -8172,7 +8226,10 @@ defmodule AlchemTyping do
     # (Or a value given where an earlier call gave nil, typed atom so far.)
     nil_head = (nil_literal?(a) or tx(p, "Type") == "atom") and Enum.any?(started_forms(fun), fn {patterns, _} -> nil_literal?(Enum.at(patterns, i, nojson())) end)
     if not truth(p, "Inferred") or tvar?(tx(p, "Type")) or nil_head or (literal_shape?(a) and length(head_shapes(fun, i)) >= 2) do false else
-      case ex(c, a, scope, "", false, f) do
+      # (An fn given where an earlier call typed the function it takes:
+      # typed as that one, fn _ -> {:error, :never} end of a result.)
+      given_want = if tx(a, "Kind") == "lambda" and String.starts_with?(tx(p, "Type"), "fn[") do tx(p, "Type") else "" end
+      case ex(c, a, Map.put(scope, "#guess-fn", ""), given_want, false, f) do
         ok({t, _}) ->
           # (A parameter only an empty list typed, params-empty: of what
           # this call gives, not of both.)
@@ -8224,7 +8281,7 @@ defmodule AlchemTyping do
             # the function makes of it is asked again, started_types.)
             guessed_empty = empty_literal?(a) and truth(p, "Inferred") and Map.has_key?(c.names, "params-empty:" <> tx(fun, "Name")) and not Map.has_key?(c.names, "params:" <> tx(fun, "Name"))
             if guessed_empty do ok({ts ++ [""], now}) else
-            case ex(c, a, scope, wanted, false, now) do
+            case ex(c, a, Map.put(scope, "#guess-fn", ""), wanted, false, now) do
               # ([] or %{} given to a parameter not typed: started_type.)
               # (A field not yet known to hold more than nil, where one
               # that may be nil is taken, while the walks learn: as it.)
@@ -8250,7 +8307,11 @@ defmodule AlchemTyping do
           # (Nor an atom given where the clauses take several shapes by a
           # value whose union is not known yet, x = parse(cmd).)
           unknown_shape = Enum.any?(Enum.with_index(Enum.zip(args, ts)), fn {{given_arg, t}, k} -> t == "atom" and not literal_shape?(given_arg) and length(head_shapes(fun, k)) >= 2 and Enum.any?(head_shapes(fun, k), fn {_, count} -> count > 0 end) end)
-          if not echoed and not nil_given and not pending and not unknown_shape do note(c, Note.named("params:" <> tx(fun, "Name"), ts)) end
+          # (An fn that gives only {:error, reason}, or only {:ok, value},
+          # a plain tuple alone but a result beside another call's: a weak
+          # guess, params-weak, which any other call's stands over.)
+          weak = Enum.any?(Enum.zip(args, ts), fn {given_arg, t} -> tx(given_arg, "Kind") == "lambda" and String.contains?(t, ",tuple[atom,") and ok_within?(given_arg) != error_tuple?(given_arg) end)
+          if not echoed and not nil_given and not pending and not unknown_shape do note(c, Note.named((if weak do "params-weak:" else "params:" end) <> tx(fun, "Name"), ts)) end
           # A call of the function whose result is being inferred, within
           # it, or of one not known yet while a result is inferred (one
           # calls the other): what is expected there, or what the other
@@ -9932,7 +9993,7 @@ defmodule AlchemTyping do
     end)
     if not untyped?(fun) and not over_atom do fun else
       n = tx(fun, "Name")
-      given = Map.get(names, "params:" <> n, Map.get(names, "params-empty:" <> n, none_strings()))
+      given = Map.get(names, "params:" <> n, Map.get(names, "params-empty:" <> n, Map.get(names, "params-weak:" <> n, none_strings())))
       params = Enum.map(Enum.with_index(its(fun, "Params")), fn {p, i} ->
         # Calls that gave it arguments of different types: a type variable.
         mixed = Map.has_key?(names, "generic:" <> n <> ":" <> Integer.to_string(i))
