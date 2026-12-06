@@ -1579,11 +1579,11 @@ defmodule AlchemTyping do
     # x y, x a binding: not a call, two expressions side by side.
     if tx(e, "Op") == "bare" and tx(e, "Kind") == "call" and Map.get(scope, tx(e, "Name"), "") != "" and its(e, "Args") != [] do fail(hd(its(e, "Args")), "expected binding or function call") else
     # (Enum.sum of numbers each an integer or a float: Kernel._number_sum.)
-    if tx(e, "Kind") == "call" and tx(e, "Name") == "Enum.sum" and length(its(e, "Args")) == 1 and quietly(c, hd(its(e, "Args")), scope, "", f) == some("list[Binary.switch]") do
+    if tx(e, "Kind") == "call" and tx(e, "Name") in ["Enum.sum", "Enum.max", "Enum.min"] and length(its(e, "Args")) == 1 and quietly(c, hd(its(e, "Args")), scope, "", f) == some("list[Binary.switch]") do
       case ex(c, hd(its(e, "Args")), scope, "", false, f) do
         error(s) -> error(s)
         ok({_, next}) ->
-          note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), "Kernel._number_sum", -4))
+          note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), "Kernel._number_" <> String.slice(tx(e, "Name"), 5, 3), -4))
           typed("Binary.switch", next)
       end
     else
@@ -5713,6 +5713,24 @@ defmodule AlchemTyping do
     end
   end
 
+  # elem(shape, 0) of a union of tuples of tags: the tag, a case over the
+  # union's variants (-82: each constructor, how many values it holds, and
+  # its tag).
+  def tag_of(c: Ctx, e: AlchemJson.J, value: AlchemJson.J, scope: map[string, string], f: Flow): boolean do
+    case quietly(c, value, scope, "", f) do
+      none -> false
+      some(t) ->
+        {head, _} = split(t)
+        case Map.get(c.types, head) do
+          some(d) ->
+            if d.kind != "sum" or not d.tagged or d.variants == [] or Enum.any?(d.variants, fn v -> v.tag == "" end) do false else
+              arms = Enum.map(Enum.with_index(d.variants), fn {v, i} -> Enum.join([written_constructor(c, d, i), Integer.to_string(length(v.fields)), atom_text(v.tag)], "\u{1F}") end)
+              note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), Enum.join(arms, "\u{1D}"), -82))
+            end
+          none -> false
+        end
+    end
+  end
   def tuple_call(c: Ctx, e: AlchemJson.J, scope: map[string, string], want: string, f: Flow): result[tuple[string, Flow], tuple[string, string]] do
     n = tx(e, "Name")
     wanted = if n == "elem" do 2 else 3 end
@@ -5720,7 +5738,14 @@ defmodule AlchemTyping do
     if length(args) != wanted do fail(e, n <> " takes " <> Integer.to_string(wanted) <> " arguments") else
       i = Enum.at(args, 1, nojson())
       if tx(i, "Kind") != "literal" or tx(g(i, "Value"), "Kind") != "integer" do fail(e, n <> " needs an integer literal for the index, since each element of a tuple has its own type") else
+        if n == "elem" and num(g(i, "Value"), "Integer") == 0 and tag_of(c, e, hd(args), scope, f) do
+          case ex(c, hd(args), scope, "", false, f) do
+            error(s) -> error(s)
+            ok({_, next}) -> typed("atom", next)
+          end
+        else
         if n == "elem" do ex(c, expression("index", e, [{"Left", hd(args)}, {"Right", i}]), scope, want, false, f) else rebuilt_tuple(c, e, args, scope, want, f) end
+        end
       end
     end
   end
