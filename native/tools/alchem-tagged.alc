@@ -103,7 +103,9 @@ defmodule AlchemTagged do
   # taken, after the parameters of the function at at (result) or after
   # the name bound at at (list, a list of it).
   def shape_typed(text: string, line: integer, column: integer, kind: string, name: string, union: string, last: integer): string do
-    if kind == "value" do value_typed(text, line, column, name, union, last) else shape_bound(text, line, column, kind, name, union, last) end
+    if kind == "value" do value_typed(text, line, column, name, union, last) else
+      if kind == "param" do param_typed(text, name, union, last) else shape_bound(text, line, column, kind, name, union, last) end
+    end
   end
   # A map written where no type is expected (value): given to a function
   # of the module that takes its type, __typed_LINE_COLUMN(%{...}), made
@@ -126,6 +128,12 @@ defmodule AlchemTagged do
       made = declared <> "  defp " <> helper <> "(value: " <> typ <> "): " <> typ <> " do value end\n"
       applied(text, [%Edit{start: ending, stop: ending, text: made}, %Edit{start: closed, stop: closed, text: ")"}, %Edit{start: at, stop: at, text: helper <> "("}])
     end
+  end
+  # The union of the shapes a function's clauses take (param): its @type
+  # alone, which types the parameter where the function is called.
+  def param_typed(text: string, name: string, union: string, last: integer): string do
+    ending = if last < 1 do -1 else offset(text, line_starts(text), last, 1) end
+    if ending < 0 do text else applied(text, [%Edit{start: ending, stop: ending, text: "  @type " <> name <> " :: " <> union <> "\n"}]) end
   end
   def shape_bound(text: string, line: integer, column: integer, kind: string, name: string, union: string, last: integer): string do
     starts = line_starts(text)
@@ -450,7 +458,10 @@ defmodule AlchemTagged do
       earlier = if i == 0 do tl(modules) else Enum.slice(modules, 1, i - 1) end
       own = Enum.at(modules, i, "")
       wanted = Enum.filter(earlier, fn m -> m != "" and m != own and not String.contains?(text, "import \"module:" <> m <> "\"") and String.contains?(text, m <> "." <> m) end)
-      {path, Enum.reduce(wanted, text, fn m, acc -> module_imported(acc, m) end)}
+      # (A module that keeps the unions of another's lists, MainShapes,
+      # imports nothing: any module that names one of them imports it.)
+      shaped = Enum.filter(modules, fn m -> String.ends_with?(m, "Shapes") and m != own and not (m in wanted) and not String.contains?(text, "import \"module:" <> m <> "\"") and String.contains?(text, m <> ".") and String.contains?(text, "__tagged") end)
+      {path, Enum.reduce(wanted ++ shaped, text, fn m, acc -> module_imported(acc, m) end)}
     end)
   end
   def module_named(text: string): string do
@@ -1728,7 +1739,9 @@ defmodule AlchemTagged do
       worded = if at < 0 do -1 else keyword_do(text, at, 0) end
       stop = if worded > at and worded < whole do worded else whole end
       if stop <= at do [] else
-        if made == "none" do [%Edit{start: at, stop: stop, text: "none"}] else
+        # (The word alone: a parameter's type learned stands after it.)
+        word = if AlchemLexer.starts?(text, at, "nil") and name_end(text, at) == at + 3 do at + 3 else (if AlchemLexer.starts?(text, at, ":error") and name_end(text, at + 1) == at + 6 do at + 6 else stop end) end
+        if made == "none" do [%Edit{start: at, stop: word, text: "none"}] else
           if made == "some" do [%Edit{start: at, stop: at, text: "some("}, %Edit{start: stop, stop: stop, text: ")"}] else
             case String.split(made, ":") do
               ["ok", l, c] ->
@@ -1960,7 +1973,8 @@ defmodule AlchemTagged do
         some({_, v}) -> v
         none -> ""
       end
-      name <> ": " <> compiled_type(typ, module, tables) <> (if keep == "1" and given != "" do " = " <> given else "" end)
+      # (The struct within itself, a tree's branches: by its own name.)
+      name <> ": " <> String.replace(compiled_type(typ, module, tables), "[" <> module <> "." <> local <> "]", "[" <> local <> "]") <> (if keep == "1" and given != "" do " = " <> (if given == "nil" and String.starts_with?(typ, "option[") do "(none)" else (if given == "nil" and typ == "atom" do ":nil" else given end) end) else "" end)
     end)
     lines = String.duplicate("\n", length(String.split(AlchemLexer.part(text, at, stop), "\n")) - 1)
     [%Edit{start: at, stop: stop, text: (if exception do "defexception " else "struct " end) <> local <> " do " <> Enum.join(fields, " ") <> " end" <> lines}]
@@ -2066,6 +2080,7 @@ defmodule AlchemTagged do
           if fields == -5 do child_edits(text, at, constructor) else
             if fields == -7 do keyword_key_edits(text, at) else
               if fields == -8 do update_edits(text, at, String.to_integer(constructor)) else
+                if fields == -76 do present_field_edits(text, at, constructor) else
                 if fields == -9 do field_edits(text, at, constructor) else
                   if fields == -10 or fields == -11 do test_edits(text, at, constructor, fields == -11) else
                     if fields == -12 do typed_call_edits(text, at, compiled_type(constructor, module, tables)) else
@@ -2080,6 +2095,7 @@ defmodule AlchemTagged do
                       end
                     end
                   end
+                end
                 end
               end
             end
@@ -2130,7 +2146,9 @@ defmodule AlchemTagged do
       none -> []
     end)
     # What a receive's timeout becomes holds what was made of it.
-    taken = Enum.filter(outside, fn e -> not Enum.any?(receiving, fn r -> r.stop > r.start and e.start >= r.start and e.stop <= r.stop and not closes_before?(e, r) end) end)
+    # (A type learned for a parameter written nil stands after the none
+    # made of it, not within it.)
+    taken = Enum.filter(outside, fn e -> not Enum.any?(receiving, fn r -> r.stop > r.start and e.start >= r.start and e.stop <= r.stop and not closes_before?(e, r) and not (r.text == "none" and e.start == e.stop and e.start == r.stop) end) end)
     # A bare call's brackets cover nothing.
     bracketing = case tree do
       some(t) -> bare_edits(text, starts, t, exprs)
@@ -2338,6 +2356,13 @@ defmodule AlchemTagged do
     # A capture's &1.field is noted at its field, after the dot.
     dot = if found < 0 and depth == "1" and AlchemLexer.byte(text, at - 1) == 46 do at - 1 else found end
     if dot < 0 or AlchemLexer.part(text, dot + 1, dot + 1 + byte_size(name)) != name do [] else [%Edit{start: dot, stop: dot + 1 + byte_size(name), text: "[:" <> name <> "]"}] end
+  end
+  # t.right.value where t.right may be nil (-76, the depth of t.right):
+  # Kernel._present(t.right).value, which fails for nil as Elixir's does.
+  def present_field_edits(text: string, at: integer, depth: string): list[Edit] do
+    stop = name_end(text, at)
+    dot = nth_dot(text, at, stop, String.to_integer(depth) + 1)
+    if dot < 0 do [] else [%Edit{start: at, stop: at, text: "Kernel._present("}, %Edit{start: dot, stop: dot, text: ")"}] end
   end
   def nth_dot(text: string, at: integer, stop: integer, n: integer): integer do
     if at >= stop do -1 else
@@ -3659,18 +3684,35 @@ defmodule AlchemTagged do
         if text(p, "Kind") == "as" do {from, as_end(text, starts, p)} else {from, pattern_end(text, from, fields == -18)} end
         end
       end)
-      {written_patterns, matches, sizes} = taken_apart(text, starts, patterns, spans, edits)
+      # (A parameter's type learned, written after its pattern, goes with
+      # the name the clause is given it by: not into the pattern.)
+      untyped = Enum.filter(edits, fn e -> not Enum.any?(spans, fn {_, to} -> e.start == e.stop and e.start == to and String.starts_with?(e.text, ": ") end) end)
+      {written_patterns, matches, sizes} = taken_apart(text, starts, patterns, spans, untyped)
       subject = if length(written_patterns) == 1 do hd(written_patterns) else "{" <> Enum.join(written_patterns, ", ") <> "}" end
       result = "option[tuple[" <> Enum.join(Enum.map(pairs, fn {_, t} -> compiled_type(t, module, tables) end), ", ") <> "]]"
       inner = Enum.reduce(Enum.reverse(matches), "some(" <> names <> ")", fn {bin, spec, texts, parts}, body ->
         # pattern = name: the name's value matched by the pattern.
+        # (Of a value that may be nil, where the pattern is a struct's:
+        # what it holds, and no match for nil.)
+        place = Enum.find_index(written_patterns, fn w -> w == bin end)
+        held = case place do
+          some(k) -> if length(written_patterns) == 1 do typ else Enum.at(elem(AlchemTypeNames.split_type(typ), 1), k, "") end
+          none -> ""
+        end
+        maybe = String.starts_with?(String.trim(held), "option[") and String.starts_with?(hd(texts), "%")
+        if spec == [-1] and maybe do "case " <> bin <> "__m do some(" <> bin <> ") -> case " <> bin <> " do " <> hd(texts) <> " -> " <> body <> (if Enum.at(texts, 1, "") == "sure" do "" else " _ -> none" end) <> " end _ -> none end" else
         if spec == [-1] do "case " <> bin <> " do " <> hd(texts) <> " -> " <> body <> (if Enum.at(texts, 1, "") == "sure" do "" else " _ -> none" end) <> " end" else
           "case Binary.parts(" <> bin <> ", " <> numbers(spec) <> ", " <> quoted_texts(texts) <> ", bits__sizes) do some([" <> Enum.join(Enum.map(parts, fn part -> given_part(part, pairs) end), ", ") <> "]) -> " <> body <> " _ -> none end"
+        end
         end
       end)
       # The compiler refuses an arm no value reaches.
       failing = if Enum.all?(patterns, fn p -> sure_bits?(p) end) do "" else "\n      _ -> none" end
-      function = "\n  defp " <> helper <> "(bits__value: " <> compiled_type(typ, module, tables) <> ", bits__sizes: list[integer]): " <> result <> " do\n    case bits__value do\n      " <> subject <> " -> " <> inner <> failing <> "\n    end\n  end\n"
+      # (A name that may be nil is taken apart within: bound as name__m.)
+      maybes = Enum.flat_map(matches, fn {bin, spec, _, _} -> if spec == [-1] and String.contains?(inner, "case " <> bin <> "__m do some(") do [bin] else [] end end)
+      renamed = Enum.map(written_patterns, fn w -> if w in maybes do w <> "__m" else w end end)
+      subject_m = if length(renamed) == 1 do hd(renamed) else "{" <> Enum.join(renamed, ", ") <> "}" end
+      function = "\n  defp " <> helper <> "(bits__value: " <> compiled_type(typ, module, tables) <> ", bits__sizes: list[integer]): " <> result <> " do\n    case bits__value do\n      " <> subject_m <> " -> " <> inner <> failing <> "\n    end\n  end\n"
       given = "[" <> Enum.join(sizes, ", ") <> "]"
       placed = if fields == -61 do with_bits(text, starts, tokens, spans, helper, names, given, places, edits) else if fields == -17 do arm_bits(text, tokens, spans, at, tree, line, column, helper, names, given, edits) else
         if fields == -19 do bind_bits(text, starts, exprs, tree, spans, line, column, helper, names, given) else clause_bits(text, starts, tokens, tree, spans, line, column, helper, names, given, edits, tag, Enum.any?(patterns, fn p -> can_fail?(p) end)) end
@@ -3681,7 +3723,8 @@ defmodule AlchemTagged do
       testing = if fields != -18 do "" else
         guard_text = case clause_guard(tree, line, column) do
           some(g) ->
-            gs = offset(text, starts, number(g, "Line"), number(g, "Column"))
+            # (A comparison is placed at its operator: from its left.)
+            gs = leftmost(text, starts, g)
             edited(text, gs, trimmed_end(text, gs, guard_stop(text, gs)), edits)
           none -> "true"
         end
@@ -4045,7 +4088,7 @@ defmodule AlchemTagged do
                 # (-52), written after its ), stands before the guard.
                 if not failing do [] else [%Edit{start: do_at, stop: do_at, text: "when " <> tested <> " "}] end
               else
-                gs = offset(text, starts, number(guard, "Line"), number(guard, "Column"))
+                gs = leftmost(text, starts, guard)
                 [%Edit{start: gs, stop: trimmed_end(text, gs, do_at), text: tested}]
               end
               body_end = last_token_end(text, tokens, opened, closed)

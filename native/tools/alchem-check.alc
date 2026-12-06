@@ -255,10 +255,18 @@ defmodule AlchemCheck do
   # written in (AlchemTagged.shape_typed), the last in a file first: a
   # union's line moves those after it.
   def shapes_overlay(shapes: list[tuple[string, integer, integer, string, integer]], overlay: map[string, string]): map[string, string] do
-    ordered = Enum.sort_by(Enum.uniq(shapes), fn {_, line, _, _, _} -> 0 - line end)
+    # (The unions of the shapes functions' clauses take first, alone: a
+    # list of those shapes is then a list of one of them.)
+    heads = Enum.filter(Enum.uniq(shapes), fn {_, _, _, note, _} -> String.starts_with?(note, "param\u{1F}") end)
+    ordered = Enum.sort_by(if heads != [] do heads else Enum.uniq(shapes) end, fn {_, line, _, _, _} -> 0 - line end)
     {written, _} = Enum.reduce(ordered, {overlay, none_strings()}, fn {unit_path, line, column, note, _}, {sofar, named} ->
       file = probe_file(unit_path)
-      text = file_text(file, sofar)
+      # (A script's statements are a module's once read, Main: the union
+      # is written into the text read so, which is read as it is again.)
+      raw = file_text(file, sofar)
+      text = if not String.ends_with?(file, ".exs") or AlchemModules.expanded(raw) != raw do raw else
+        if AlchemModules.script?(raw) do AlchemModules.scripted(raw) else AlchemModules.tailed(raw) end
+      end
       case String.split(note, "\u{1F}") do
         [kind, base, union] ->
           spans = AlchemModules.spans(text)
@@ -266,13 +274,48 @@ defmodule AlchemCheck do
             some({_, _, b}) -> b
             none -> 0
           end
-          name = fresh_type(base <> (if kind == "result" do "_result" else (if kind == "value" do "_value" else "_item" end) end), text, named)
-          typed = AlchemTagged.shape_typed(text, line, column, kind, name, union, last)
+          name = fresh_type(base <> (if kind == "result" do "_result" else (if kind == "value" do "_value" else (if kind == "param" do "_arg" else "_item" end) end) end), text, named)
+          # (In a file of several modules the union of a list or a map is
+          # kept in a module of its own, after the others: a module the
+          # list's calls may take it too, which could not name the list's.)
+          owner = case Enum.find(spans, fn {_, a, b} -> line >= a and line <= b end) do
+            some({m, _, _}) -> m
+            none -> ""
+          end
+          apart = kind != "result" and kind != "param" and length(spans) > 1 and owner != "" and not String.starts_with?(union, "=") and AlchemModules.clean?(text)
+          holder = owner <> "Shapes"
+          shifted = column - header_shift(text, unit_path, line, sofar)
+          typed = if not apart do AlchemTagged.shape_typed(text, line, shifted, kind, name, union, last) else
+            whole = if kind != "value" do "=" <> holder <> "." <> name else
+              (if base == "map" do "=map[" <> hd(String.split(union, "\u{1E}")) <> ", " <> holder <> "." <> name <> "]" else "=list[" <> holder <> "." <> name <> "]" end)
+            end
+            placed = AlchemTagged.shape_typed(text, line, shifted, kind, name, whole, last)
+            declared = "  @type " <> name <> " :: " <> List.last(String.split(union, "\u{1E}"), "") <> "\n"
+            if placed == text do text else
+              if String.contains?(placed, "\ndefmodule " <> holder <> " do\n") do String.replace(placed, "\ndefmodule " <> holder <> " do\n", "\ndefmodule " <> holder <> " do\n" <> declared) else
+                (if String.ends_with?(placed, "\n") do placed else placed <> "\n" end) <> "defmodule " <> holder <> " do\n" <> declared <> "end\n"
+              end
+            end
+          end
           if typed == text do {sofar, named} else {Map.put(sofar, file, typed), [name | named]} end
         _ -> {sofar, named}
       end
     end)
     written
+  end
+  # How far right of the text's the checker's columns are on the line a
+  # script's Main starts on: the unit read names the modules it imports
+  # there, before def main() do.
+  def header_shift(text: string, unit_path: string, line: integer, overlay: map[string, string]): integer do
+    here = Enum.at(String.split(text, "\n"), line - 1, "")
+    if not String.starts_with?(here, "defmodule ") or not String.contains?(here, " def main() do ") do 0 else
+      case source(unit_path, overlay) do
+        error(_) -> 0
+        ok(unit) ->
+          seen = Enum.at(String.split(unit, "\n"), line - 1, "")
+          if not String.contains?(seen, " def main() do ") do 0 else byte_size(hd(String.split(seen, " def main() do "))) - byte_size(hd(String.split(here, " def main() do "))) end
+      end
+    end
   end
   # A type name no @type of the text takes, nor one written before.
   def fresh_type(name: string, text: string, named: list[string]): string do
