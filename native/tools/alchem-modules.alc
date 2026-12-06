@@ -502,10 +502,82 @@ defmodule AlchemModules do
   end
   # Elixir's use Agent gives a module a child_spec and nothing its own
   # functions need: the line is left blank.
-  def agent_used(text0: string): string do
+  def agent_used(text00: string): string do
+    text0 = clause_fns(text00)
     text = zipped_lists(text0)
     if not String.contains?(text, "use Agent") do text else
       Enum.join(Enum.map(String.split(text, "\n"), fn line -> if String.trim(line) == "use Agent" do "" else line end end), "\n")
+    end
+  end
+  # fn written as clauses of several parameters, on the lines after fn:
+  #   fn
+  #     {:credit, amt}, acc -> acc + amt
+  #     {:debit, amt}, acc -> acc - amt
+  #   end
+  # given as fn a1__, a2__ -> case {a1__, a2__} do {..., acc} -> ... end end,
+  # each line where it was.
+  def clause_fns(text: string): string do
+    if not String.contains?(text, "fn\n") do text else
+      lines = String.split(text, "\n")
+      Enum.join(clause_fn_lines(lines, 0, []), "\n")
+    end
+  end
+  def clause_fn_lines(lines: list[string], i: integer, done: list[string]): list[string] do
+    if i >= length(lines) do done else
+      line = Enum.at(lines, i, "")
+      next = Enum.at(lines, i + 1, "")
+      arity = if String.ends_with?(line, "fn") and String.contains?(next, "->") do header_arity(head_of(next)) else 1 end
+      if arity < 2 do clause_fn_lines(lines, i + 1, done ++ [line]) else
+        indent = byte_size(next) - byte_size(String.trim_leading(next))
+        outer = String.duplicate(" ", max(indent - 2, 0))
+        names = Enum.map(Enum.to_list(1..arity), fn k -> "a" <> Integer.to_string(k) <> "__" end)
+        opened = line <> " " <> Enum.join(names, ", ") <> " -> case {" <> Enum.join(names, ", ") <> "} do"
+        {body, closing} = clause_fn_body(lines, i + 1, indent, [])
+        if closing < 0 do clause_fn_lines(lines, i + 1, done ++ [line]) else
+          last = Enum.at(lines, closing, "")
+          closed = if String.starts_with?(last, outer <> "end") do outer <> "end end" <> String.slice(last, String.length(outer) + 3, String.length(last)) else last end
+          clause_fn_lines(lines, closing + 1, done ++ [opened] ++ body ++ [closed])
+        end
+      end
+    end
+  end
+  # The arms of such an fn: each header at the indent, P1, P2 -> as
+  # {P1, P2} ->; the line of its end, -1 for none.
+  def clause_fn_body(lines: list[string], i: integer, indent: integer, done: list[string]): tuple[list[string], integer] do
+    if i >= length(lines) do {done, -1} else
+      line = Enum.at(lines, i, "")
+      here = byte_size(line) - byte_size(String.trim_leading(line))
+      trimmed = String.trim(line)
+      if trimmed != "" and here < indent do (if String.starts_with?(trimmed, "end") do {done, i} else {done, -1} end) else
+        made = if here == indent and String.contains?(line, "->") and header_arity(head_of(line)) >= 2 do
+          head = head_of(line)
+          pieces = String.split(head, " when ", [parts: 2])
+          params = hd(pieces)
+          guard = if length(pieces) == 2 do " when " <> List.last(pieces, "") else "" end
+          String.duplicate(" ", indent) <> "{" <> String.trim(params) <> "}" <> guard <> " ->" <> String.slice(line, String.length(head) + 2, String.length(line))
+        else line end
+        clause_fn_body(lines, i + 1, indent, done ++ [made])
+      end
+    end
+  end
+  # What comes before a line's first -> outside brackets.
+  def head_of(line: string): string do
+    case String.split(line, "->", [parts: 2]) do
+      [head, _] -> head
+      _ -> ""
+    end
+  end
+  # How many parameters a header names: its commas outside brackets, and one.
+  def header_arity(head: string): integer do
+    if String.trim(head) == "" do 0 else
+      {_, commas} = Enum.reduce(String.graphemes(head), {0, 0}, fn ch, {depth, n} ->
+        if ch in ["(", "[", "{"] do {depth + 1, n} else
+          if ch in [")", "]", "}"] do {depth - 1, n} else
+            if ch == "," and depth == 0 do {depth, n + 1} else {depth, n} end
+          end
+        end
+      end)
+      commas + 1
     end
   end
   # Enum.zip of a list of lists gives lists here, where Elixir gives

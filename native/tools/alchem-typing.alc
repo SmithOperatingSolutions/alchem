@@ -4021,6 +4021,33 @@ defmodule AlchemTyping do
   def witness_of(t: string): string do
     if t == "integer" do "0" else if t == "string" do "\"\"" else if t == "float" do "0.0" else if t == "boolean" do "false" else if t == "atom" do ":nil" else "" end end end end end
   end
+  # :leaf an accumulator starts from, given whole to a function of the
+  # program whose parameter there is a union that holds it (&insert(&2, &1),
+  # insert taking a tree): of that union.
+  def shape_started(c: Ctx, chosen: AlchemJson.J, args: list[AlchemJson.J], scope: map[string, string], f: Flow): string do
+    reducer = List.last(args, nojson())
+    acc = if tx(reducer, "Kind") == "capture" do "&2" else tx(Enum.at(its(reducer, "Params"), 1, nojson()), "Name") end
+    body = if tx(reducer, "Kind") == "capture" do g(reducer, "Left") else AlchemJson.J.list(its(reducer, "Body")) end
+    if acc == "" do "" else
+      found = Enum.flat_map(calls_within(body), fn call ->
+        case Enum.find_index(its(call, "Args"), fn a -> passed_whole?(a, acc) end) do
+          some(k) ->
+            callee = case Map.get(c.functions, tx(call, "Name")) do
+              some(fun) -> some(fun)
+              none -> Map.get(c.functions, module_of_current(c) <> "." <> tx(call, "Name"))
+            end
+            case callee do
+              some(fun) ->
+                t = tx(Enum.at(its(fun, "Params"), k, nojson()), "Type")
+                if t != "" and holds?(c, chosen, scope, t, f) do [t] else [] end
+              none -> []
+            end
+          none -> []
+        end
+      end)
+      hd(found ++ [""])
+    end
+  end
   # %{} or [] an accumulator starts from, where the function's last line
   # does not say what it holds (its key and value bound in a case): the
   # first map or list of plain types the function is typed with.
@@ -4067,6 +4094,32 @@ defmodule AlchemTyping do
         if Enum.all?(parts ++ [result], fn t -> concrete?(t) end) do note(c, Note.tagged(current_source(c), num(reducer, "Line"), num(reducer, "Column"), Enum.join(parts ++ [result], "\u{1E}"), -13)) end
         acc
       none -> acc
+    end
+  end
+  def tree_result(c: Ctx, fun: AlchemJson.J, body: list[AlchemJson.J]): string do
+    unions = Enum.flat_map(its(fun, "Params"), fn p -> if String.ends_with?(tx(p, "Type"), "_arg") and Map.has_key?(c.types, tx(p, "Type")) do [tx(p, "Type")] else [] end end)
+    case unions do
+      [u | _] ->
+        tags = case Map.get(c.types, u) do
+          some(d) -> Enum.map(d.variants, fn v -> v.tag end)
+          none -> []
+        end
+        tails = tail_exprs(body)
+        if tails != [] and Enum.all?(tails, fn e -> literal_shape?(e) and tail_tag(e) in tags end) do u else "" end
+      [] -> ""
+    end
+  end
+  def tail_tag(e: AlchemJson.J): string do
+    if tx(e, "Kind") == "literal" do atom_written(e) else atom_written(hd(its(e, "Args") ++ [nojson()])) end
+  end
+  # The values a body ends in, through its last case or if.
+  def tail_exprs(body: list[AlchemJson.J]): list[AlchemJson.J] do
+    last = List.last(body, nojson())
+    case tx(last, "Kind") do
+      "return" -> [g(last, "Expr")]
+      "case" -> Enum.flat_map(its(last, "Arms"), fn arm -> tail_exprs(its(arm, "Body")) end)
+      "if" -> tail_exprs(its(last, "Then")) ++ tail_exprs(its(last, "Else"))
+      _ -> []
     end
   end
   # Whether each tail of a body is written {:ok, value}.
@@ -6059,7 +6112,8 @@ defmodule AlchemTyping do
               expected00 = if resolved?(param, vars, b) do instantiate(param, vars, b) else emptied(c, chosen, args, entry, scope, vars, b, now) end
               expected01 = if expected00 == "" and nil_literal?(chosen) do nil_started(c, args, entry, scope, vars, b, now) else expected00 end
               expected02 = if expected01 == "" and tx(chosen, "Kind") == "tuple" and not resolved?(param, vars, b) do tuple_started(c, chosen, args, entry, param, scope, vars, b, now) else expected01 end
-              expected0 = if expected02 == "" and empty_literal?(chosen) and not resolved?(param, vars, b) do empty_tried(c, chosen, args, entry, param, scope, vars, b, now) else expected02 end
+              expected03 = if expected02 == "" and empty_literal?(chosen) and not resolved?(param, vars, b) do empty_tried(c, chosen, args, entry, param, scope, vars, b, now) else expected02 end
+              expected0 = if expected03 == "" and literal_shape?(chosen) and not resolved?(param, vars, b) do shape_started(c, chosen, args, scope, now) else expected03 end
               expected1 = if entry.name == "Enum.into" and expected0 == "" and its(chosen, "Args") == [] and its(chosen, "Keys") == [] do into_target(chosen, Map.get(b, "a", "")) else expected0 end
               # &f/1 of a function whose types are inferred: the parameters
               # known so far (untyped_reference).
@@ -7758,6 +7812,23 @@ defmodule AlchemTyping do
     end
   end
   def heads_noted(program: AlchemJson.J, names: map[string, list[string]]): list[Note] do
+    every = heads_noted_all(program, names)
+    # (Of unions of one module with the same tags, the first: arg_unions
+    # gives each function that one.)
+    start: tuple[list[Note], list[string]] = {[], []}
+    {chosen, _} = Enum.reduce(every, start, fn n, {done, seen_keys} ->
+      case n do
+        Note.tagged(source, _, _, said, _) ->
+          written_union = List.last(String.split(said, "\u{1F}"), "")
+          tag_list = Enum.sort(Enum.map(String.split(written_union, " | "), fn sh -> hd(String.split(sh, ",")) end))
+          union_key = source <> "\u{1E}" <> Enum.join(tag_list, ";")
+          if union_key in seen_keys do {done, seen_keys} else {done ++ [n], seen_keys ++ [union_key]} end
+        _ -> {done ++ [n], seen_keys}
+      end
+    end)
+    chosen
+  end
+  def heads_noted_all(program: AlchemJson.J, names: map[string, list[string]]): list[Note] do
     seen = Enum.flat_map(Enum.sort(Map.keys(names)), fn k -> if String.starts_with?(k, "seenshape:") do [String.slice(k, 10, String.length(k))] else [] end end)
     Enum.flat_map(its(program, "Functions"), fn fun ->
       Enum.flat_map(Enum.with_index(its(fun, "Params")), fn {_, i} ->
@@ -7771,7 +7842,11 @@ defmodule AlchemTyping do
         # the union holds itself, selfed.)
         recursive = Enum.any?(heads, fn {tag, count} -> String.contains?(selfed(fun, i, tag, count, "{" <> atom_text(tag) <> String.duplicate(", integer", count) <> "}"), "@self") end)
         same = length(Enum.uniq(Enum.map(heads, fn {_, count} -> count end))) == 1 and not recursive and alike_tuples?(shown)
-        if given == [] or same or Map.has_key?(names, "union:" <> key) do [] else
+        # (A recursive one, a tree of :leaf and {:node, l, x, r}, is a
+        # union of its clauses' shapes though no call shows them.)
+        # (Nor where the module declares it already: arg_unions.)
+        declared_union = Map.has_key?(arg_unions(program, fun, names), "union:" <> key)
+        if (given == [] and not recursive) or same or declared_union or Map.has_key?(names, "union:" <> key) do [] else
           shapes = Enum.map(head_shapes(fun, i), fn {tag, count} ->
             written = if count == 0 do atom_text(tag) else "{" <> atom_text(tag) <> String.duplicate(", integer", count) <> "}" end
             fits = fn(sh: string): boolean do (sh == atom_text(tag) or String.starts_with?(sh, "{" <> atom_text(tag) <> ",")) and shape_commas(String.graphemes(sh), 0, 0) == count end
@@ -7924,7 +7999,17 @@ defmodule AlchemTyping do
         if not ("" in ts) do ok({ts, next}) else
           within = %Ctx{c | current: tx(fun, "Name")}
           forms = started_forms(fun)
-          filled = Enum.map(Enum.with_index(ts), fn {t, i} -> if t != "" do t else started_type(within, forms, i, ts, next) end end)
+          # (A probe's server started with %{} or []: of a type the probe
+          # cannot write, so its calls are walked and the state is learned
+          # from what they put into it, AlchemGenServer.state_put.)
+          probed = String.ends_with?(tx(fun, "Name"), "__start") or String.ends_with?(tx(fun, "Name"), "__start_via")
+          filled = Enum.map(Enum.with_index(ts), fn {t, i} ->
+            if t != "" do t else
+              found = started_type(within, forms, i, ts, next)
+              empty_arg = Enum.at(its(e, "Args"), i, nojson())
+              if found == "" and probed and empty_literal?(empty_arg) do (if tx(empty_arg, "Kind") == "map" do "map[GenServerProbe,GenServerProbe]" else "list[GenServerProbe]" end) else found end
+            end
+          end)
           Enum.each(Enum.zip(its(e, "Args"), filled), fn {a, t} ->
             case empty_call(c, a) do
               some(made) -> if t != "" do note(c, Note.named(result_key(made), [t])) else false end
@@ -7970,7 +8055,40 @@ defmodule AlchemTyping do
         # calls in it are typed, so the functions they call learn their
         # parameters, and what it is is known on a later walk.)
         if found == "" and name != "" do Enum.each(heads_onto(body, name), fn h -> one(c, h, inner, "", f) end) end
-        if found != "" do found else started_type(c, rest, i, ts, f) end
+        # (Or what a receive's arm takes and puts on it, [msg | seen] in
+        # {:notify, msg} -> loop([msg | seen]).)
+        received = if found == "" and name != "" do received_onto(c, body, name, inner) else "" end
+        if found != "" do found else (if received != "" do received else started_type(c, rest, i, ts, f) end) end
+    end
+  end
+  def received_onto(c: Ctx, j: AlchemJson.J, name: string, scope: map[string, string]): string do
+    if not Map.has_key?(c.types, message_type()) do "" else
+      arms = Enum.flat_map(receive_cases(j), fn s -> its(s, "Arms") end)
+      found = Enum.flat_map(arms, fn arm ->
+        heads = heads_onto(AlchemJson.J.list(its(arm, "Body")), name)
+        case heads do
+          [h | _] ->
+            if tx(h, "Kind") != "name" do [] else
+              case pattern(c, g(arm, "Pattern"), message_type(), scope, scope) do
+                ok({_, bound}) ->
+                  t = Map.get(bound, tx(h, "Name"), "")
+                  if concrete?(t) do ["list[" <> t <> "]"] else [] end
+                error(_) -> []
+              end
+            end
+          [] -> []
+        end
+      end)
+      hd(found ++ [""])
+    end
+  end
+  def receive_cases(j: AlchemJson.J): list[AlchemJson.J] do
+    case j do
+      AlchemJson.J.list(items) -> Enum.flat_map(items, fn i -> receive_cases(i) end)
+      AlchemJson.J.object(fields) ->
+        here = if tx(j, "Kind") == "case" and tx(j, "Name") == "receive" do [j] else [] end
+        here ++ Enum.flat_map(fields, fn {_, v} -> receive_cases(v) end)
+      _ -> []
     end
   end
   # The values put onto name in j: x of [x | name], and of name ++ [x].
@@ -8921,7 +9039,17 @@ defmodule AlchemTyping do
         all = if typ != message_type() do [] else tagged_all(c, tag, length(rest), typ) end
         if length(all) < 2 do scope else
           nothing: list[Note] = []
-          fits = Enum.find(all, fn k ->
+          # (Of several that fit, one whose pid the arm sends to where it
+          # sends to a name it takes; else one holding no pid, a reply.)
+          sends_to = Enum.any?(calls_within(AlchemJson.J.list(its(arm, "Body"))), fn call -> tx(call, "Name") in ["send", "Kernel.send"] and tx(hd(its(call, "Args") ++ [nojson()]), "Kind") == "name" end)
+          holds_pid = fn(k: integer): boolean do
+            case field_types(c, typ, k) do
+              some({_, types}) -> Enum.any?(types, fn t -> String.starts_with?(t, "pid") end)
+              none -> false
+            end
+          end
+          ordered = Enum.filter(all, fn k -> holds_pid.(k) == sends_to end) ++ Enum.filter(all, fn k -> holds_pid.(k) != sends_to end)
+          fits = Enum.find(ordered, fn k ->
             scratch = held(Agent.start(fn -> nothing end))
             quiet = %Ctx{c | notes: scratch}
             trial = Map.put(scope, "variant@" <> spot(pj), Integer.to_string(k))
@@ -9377,9 +9505,12 @@ defmodule AlchemTyping do
         # (Not where every way out is {:ok, value}, a pair that always
         # matches {:ok, x}: no reason is ever given, so it is the pair.)
         tagged = tail_tags(body) == "tagged" and not only_ok?(body)
+        # (Every way out a shape of the union a parameter is, a tree's
+        # insert giving {:node, ...}: of that union.)
+        own_union = tree_result(c, fun, body)
         # Strictly, even in a walk that learns names: a result is learned
         # only where the whole body types.
-        case looping(c, fun, body, scope, block(%Ctx{c | gathering: false}, body, scope, "?", %Flow{clause_flow() | inferring: true, infer: if tagged do "result[?,?]" else "" end, shaping: true})) do
+        case looping(c, fun, body, scope, block(%Ctx{c | gathering: false}, body, scope, "?", %Flow{clause_flow() | inferring: true, infer: if own_union != "" do own_union else (if tagged do "result[?,?]" else "" end) end, shaping: own_union == ""})) do
           error(stop) -> error(located(tx(fun, "Source"), stop))
           ok({_, after}) ->
             made = if tagged do filled_result(after.infer) else after.infer end
@@ -9419,6 +9550,29 @@ defmodule AlchemTyping do
   def untyped?(fun: AlchemJson.J): boolean do
     inferable?(fun) and (Enum.any?(its(fun, "Params"), fn p -> tx(p, "Type") == "" end) or (tx(fun, "Type") == "void" and not truth(fun, "Settled")))
   end
+  # A function whose clauses take tuples of several tags, its module
+  # declaring the union of them (heads_noted, @type name_arg): its first
+  # such parameter is of it, however its calls type it (a reduce's
+  # accumulator, :leaf).
+  def arg_unions(program: AlchemJson.J, fun: AlchemJson.J, names: map[string, list[string]]): map[string, list[string]] do
+    # (Any such union of the module whose tags are the clauses': one tree
+    # type that insert, walk and depth all take.)
+    # (A clause's :leaf gives the parameter atom, as the lowering reads a
+    # literal: still of the union.)
+    case Enum.find(Enum.with_index(its(fun, "Params")), fn {p, k} -> tx(p, "Type") in ["", "atom"] and length(head_shapes(fun, k)) >= 2 end) do
+      none -> names
+      some({_, k}) ->
+        head_tags = Enum.sort(Enum.map(head_shapes(fun, k), fn {tag, count} -> tag <> "/" <> Integer.to_string(count) end))
+        union_found = Enum.find(its(program, "Types"), fn d ->
+          String.starts_with?(tx(d, "Name"), tx(fun, "Module") <> ".") and String.ends_with?(tx(d, "Name"), "_arg") and
+            Enum.sort(Enum.map(its(d, "Variants"), fn v -> (if tx(v, "Tag") == "" do tx(v, "Name") else tx(v, "Tag") end) <> "/" <> Integer.to_string(length(its(v, "Fields"))) end)) == head_tags
+        end)
+        case union_found do
+          some(d) -> Map.put(names, "union:" <> tx(fun, "Name") <> ":" <> Integer.to_string(k), [tx(d, "Name")])
+          none -> names
+        end
+    end
+  end
   def inferred(fun: AlchemJson.J, names: map[string, list[string]]): AlchemJson.J do
     if not untyped?(fun) do fun else
       n = tx(fun, "Name")
@@ -9431,7 +9585,10 @@ defmodule AlchemTyping do
           some([union]) -> union
           _ -> if mixed do "a" <> Integer.to_string(i + 1) else Enum.at(given, i, "") end
         end
-        if tx(p, "Type") != "" or typ == "" do p else with_field(AlchemJson.put(p, "Type", AlchemJson.str(typ)), "Inferred", AlchemJson.bool(true)) end
+        # (A union the module declares of the clauses' shapes stands over
+        # the atom a clause's :leaf gave it.)
+        over = tx(p, "Type") == "atom" and String.ends_with?(typ, "_arg")
+        if (tx(p, "Type") != "" and not over) or typ == "" do p else with_field(AlchemJson.put(p, "Type", AlchemJson.str(typ)), "Inferred", AlchemJson.bool(true)) end
       end)
       result = case Map.get(names, result_key(AlchemJson.put(fun, "Params", AlchemJson.J.list(params)))) do
         some([r]) -> if tx(fun, "Type") == "void" do r else "" end
@@ -9821,7 +9978,7 @@ defmodule AlchemTyping do
   end
 
   def outcome(program: AlchemJson.J, holder: agent[list[Note]], names: map[string, list[string]], gathering: boolean): tuple[string, string] do
-    functions = Enum.map(its(program, "Functions"), fn fun -> inferred(fun, names) end)
+    functions = Enum.map(its(program, "Functions"), fn fun -> inferred(fun, arg_unions(program, fun, names)) end)
     named = reserved_type(program)
     if elem(named, 0) == "found" do named else if not null?(program, "Replaced") or Enum.any?(functions, fn fun -> tx(fun, "Extern") != "" end) do {"skip", "replaced modules, or an extern (AlchemCheck.extern_problem)"} else
       t = tables()
