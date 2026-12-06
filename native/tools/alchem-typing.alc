@@ -2862,7 +2862,15 @@ defmodule AlchemTyping do
                         some(member) ->
                           case pattern(c, g(arm, "Pattern"), member, local, local) do
                             error(s) -> error(s)
-                            ok({_, bound}) -> ok({bound, next})
+                            ok({_, bound}) ->
+                              # (pattern = name <- list: the compiler is given
+                              # {pattern, name} <- each paired with itself, -87.)
+                              pj = g(arm, "Pattern")
+                              if tx(pj, "Kind") == "as" do
+                                note(c, Note.tagged(current_source(c), num(pj, "Line"), num(pj, "Column"), "", -21))
+                                note(c, Note.tagged(current_source(c), num(pj, "Line"), num(pj, "Column"), "", -87))
+                              end
+                              ok({bound, next})
                           end
                       end
                   end
@@ -2935,7 +2943,14 @@ defmodule AlchemTyping do
         else
           {from, from_args} = split(source)
           {to, to_args} = split(want)
-          if source == want or (from == "result" and to == "result" and Enum.at(from_args, 1, "") == Enum.at(to_args, 1, "")) or (from == "option" and to == "option") do typed(want, f1) else
+          name0 = tx(g(e, "Left"), "Name")
+          covers0 = Map.get(scope, name0 <> "#covers", "")
+          # ({:ok, x} <- f() where f gives a pair of an atom and a value, its
+          # every tail {:ok, value}: the clause always matches.)
+          always = covers0 == "ok/1" and from == "tuple" and length(from_args) == 2 and hd(from_args) == "atom"
+          # (The compiler is given the clause as name <- elem(value, 1), -86.)
+          if always do note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), "", -86)) end
+          if always or source == want or (from == "result" and to == "result" and Enum.at(from_args, 1, "") == Enum.at(to_args, 1, "")) or (from == "option" and to == "option") do typed(want, f1) else
             name = tx(g(e, "Left"), "Name")
             covers = case Map.get(scope, name <> "#covers") do
               some(shape) -> shape
@@ -4105,6 +4120,18 @@ defmodule AlchemTyping do
       "case" -> Enum.flat_map(its(last, "Arms"), fn arm -> tail_exprs(its(arm, "Body")) end)
       "if" -> tail_exprs(its(last, "Then")) ++ tail_exprs(its(last, "Else"))
       _ -> []
+    end
+  end
+  # Whether each tail of a body is written {:ok, value}.
+  def only_ok?(body: list[AlchemJson.J]): boolean do
+    last = List.last(body, nojson())
+    case tx(last, "Kind") do
+      "return" ->
+        e = g(last, "Expr")
+        tx(e, "Kind") == "tuple" and length(its(e, "Args")) == 2 and atom_written(hd(its(e, "Args"))) == "ok"
+      "case" -> its(last, "Arms") != [] and Enum.all?(its(last, "Arms"), fn arm -> only_ok?(its(arm, "Body")) end)
+      "if" -> only_ok?(its(last, "Then")) and only_ok?(its(last, "Else"))
+      _ -> false
     end
   end
   # Whether v writes {:error, reason} somewhere.
@@ -9475,7 +9502,9 @@ defmodule AlchemTyping do
         body = lambda_tail(c, outputs(its(fun, "Body")), false)
         # Elixir's {:ok, value} and {:error, reason} where the body ends:
         # a result, of the types its tails give.
-        tagged = tail_tags(body) == "tagged"
+        # (Not where every way out is {:ok, value}, a pair that always
+        # matches {:ok, x}: no reason is ever given, so it is the pair.)
+        tagged = tail_tags(body) == "tagged" and not only_ok?(body)
         # (Every way out a shape of the union a parameter is, a tree's
         # insert giving {:node, ...}: of that union.)
         own_union = tree_result(c, fun, body)
