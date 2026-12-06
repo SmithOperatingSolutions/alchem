@@ -1,6 +1,8 @@
 # Alchem
 
-**An experimental Elixir-inspired language compiled to native executables.**
+**Elixir's syntax and library, compiled to native binaries, with types checked at compile time, inferred where they can be and written where they can't.**
+
+Alchem is experimental. A typical Elixir program compiles as it is written; where a program is only valid because Elixir is dynamic, the compiler says what type to write rather than guessing ([what it takes of Elixir](docs/elixir-parity.md)).
 
 Alchem explores expressive functional syntax, message-passing concurrency and OTP-inspired supervision. Its compiler is written in Alchem and makes executables itself, with no other toolchain ([native/](native/README.md)); the first compiler, written in Go, stays in this repository as the reference the native one is checked against. It is not Elixir or a BEAM implementation.
 
