@@ -5894,7 +5894,7 @@ defmodule AlchemTyping do
         # nothing that needs them.
         # Nor does metadata under a key nothing puts: meta gives :error. A
         # walk that learns names goes on past any name it does not know.
-        b = if (c.gathering or entry.name == "Registry.start_link" or entry.name == "Registry.meta") and given_name(entry, args) != "" do
+        b = if (c.gathering or entry.name == "Registry.start_link" or entry.name == "Registry.meta") and given_name(entry, self_named(c, args)) != "" do
           Enum.reduce(["k", "v", "m", "s"], b1, fn v, sofar -> if Map.has_key?(sofar, v) or not (v in entry.vars) do sofar else Map.put(sofar, v, "integer") end end)
         else b1 end
         problem = library_problem(c, entry, b)
@@ -5918,11 +5918,21 @@ defmodule AlchemTyping do
   # compiler cannot see: it is given the call's result type (-12) and the
   # types of each function written without them (-13).
   def settled_call(c: Ctx, e: AlchemJson.J, entry: Lib, args: list[AlchemJson.J], b: map[string, string], result: string): boolean do
+    # (Agent.update of an agent reached by its name: updated_edits, -81.)
+    if entry.name == "Agent.update" and length(args) == 2 and atom_written(hd(self_named(c, args) ++ [nojson()])) != "" do note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), "", -81)) end
     Enum.each(Enum.with_index(args), fn {arg, i} ->
       if tx(arg, "Kind") == "lambda" do
         {head, parts} = split(instantiate(Enum.at(entry.params, i, ""), entry.vars, b))
         if head == "fn" do note(c, Note.tagged(current_source(c), num(arg, "Line"), num(arg, "Column"), Enum.join(parts, "\u{1E}"), -13)) else false end
-      else false end
+      else
+        # (A capture given a function of an agent reached by its name: its
+        # types, which the compiler cannot learn from the name, -80.)
+        named = String.starts_with?(entry.name, "Agent.") and atom_written(hd(self_named(c, args) ++ [nojson()])) != ""
+        if tx(arg, "Kind") == "capture" and named do
+          {head, parts} = split(instantiate(Enum.at(entry.params, i, ""), entry.vars, b))
+          if head == "fn" do note(c, Note.tagged(current_source(c), num(arg, "Line"), num(arg, "Column"), Enum.join(parts, "\u{1E}"), -80)) else false end
+        else false end
+      end
     end)
     # A result of no variable is given by the function already.
     words = Regex.split(~r/[^A-Za-z0-9_]+/, entry.result)
@@ -6057,6 +6067,17 @@ defmodule AlchemTyping do
 
   # The name a call is given as its first argument, written as an atom or
   # a module's name, as kind:name; "" for none.
+  # The arguments with __MODULE__, as a name or the name: an option gives,
+  # written as the module's own name: the name a call registers or reaches.
+  def self_named(c: Ctx, args: list[AlchemJson.J]): list[AlchemJson.J] do
+    Enum.map(args, fn a ->
+      if tx(a, "Kind") == "name" and tx(a, "Name") == "__MODULE__" do AlchemJson.put(a, "Name", AlchemJson.str(module_of_current(c))) else
+        if tx(a, "Kind") != "list" do a else
+          AlchemJson.put(a, "Args", AlchemJson.J.list(Enum.map(its(a, "Args"), fn pair -> if its(pair, "Args") == [] do pair else AlchemJson.put(pair, "Args", AlchemJson.J.list(self_named(c, its(pair, "Args")))) end end)))
+        end
+      end
+    end)
+  end
   def given_name(entry: Lib, args: list[AlchemJson.J]): string do
     kind = if String.starts_with?(entry.name, "Registry.") do "registry" else if String.starts_with?(entry.name, "Agent.") do "agent" else "" end end
     if entry.name == "Registry.start_link" and length(args) == 1 do
@@ -6092,7 +6113,7 @@ defmodule AlchemTyping do
   end
   # The variables a call given a name takes from what the name stands for.
   def named_types(c: Ctx, entry: Lib, args: list[AlchemJson.J], b: map[string, string]): map[string, string] do
-    name = given_name(entry, args)
+    name = given_name(entry, self_named(c, args))
     metaed = if entry.name == "Registry.meta" and name != "" do Map.get(c.names, meta_name(name, args)) else none end
     case metaed do
       some([m]) -> if Map.has_key?(b, "m") do b else Map.put(b, "m", m) end
@@ -6117,11 +6138,11 @@ defmodule AlchemTyping do
   # Where a name is given its types: Registry.register(Name, key, value),
   # Agent.start or start_link with name: Name.
   def name_noted(c: Ctx, entry: Lib, args: list[AlchemJson.J], b: map[string, string]): boolean do
-    name = given_name(entry, args)
+    name = given_name(entry, self_named(c, args))
     if entry.name == "Registry.put_meta" and name != "" and meta_name(name, args) != "" and Map.has_key?(b, "m") do note(c, Note.named(meta_name(name, args), [Map.get(b, "m", "")])) else
     if entry.name == "Registry.register" and name != "" and Map.has_key?(b, "k") and Map.has_key?(b, "v") do note(c, Note.named(name, [Map.get(b, "k", ""), Map.get(b, "v", "")])) else
       if (entry.name == "Agent.start" or entry.name == "Agent.start_link") and length(args) == 2 and Map.has_key?(b, "s") do
-        written = option_name(Enum.at(args, 1, nojson()))
+        written = option_name(Enum.at(self_named(c, args), 1, nojson()))
         if written != "" do note(c, Note.named("agent:" <> written, [Map.get(b, "s", "")])) else false end
       else false end
     end
@@ -6409,7 +6430,7 @@ defmodule AlchemTyping do
   # types, and the compiler is given Registry.start_listened with the
   # functions that send them (-47, the key's and value's types).
   def listened(c: Ctx, e: AlchemJson.J, entry: Lib, args: list[AlchemJson.J]): boolean do
-    name = given_name(entry, args)
+    name = given_name(entry, self_named(c, args))
     if entry.name != "Registry.start_link" or name == "" or not listeners?(hd(args)) do false else
       note(c, Note.named("listened:" <> name, ["atom"]))
       case Map.get(c.names, name) do
