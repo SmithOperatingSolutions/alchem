@@ -1462,7 +1462,8 @@ DARWIN_IMPORTS = ['_exit', '_mmap', '_write', '_read', '_close', '_munmap', '_mp
                   '_pipe', '___getdirentries64', '_clock_gettime', '_getentropy', '_poll', '_sigaction', '_mkstemp',
                   '_getpid', '_socket', '_connect', '_bind', '_listen', '_accept', '_sendto', '_recvfrom',
                   '_shutdown', '_setsockopt', '_getsockopt', '_getsockname', '_getpeername', '_mkdirat',
-                  '_unlinkat', '_readlinkat', '_fchmodat', '_utimensat', '_faccessat', '_fchownat']
+                  '_unlinkat', '_readlinkat', '_fchmodat', '_utimensat', '_faccessat', '_fchownat',
+                  '_dlopen', '_dlsym', '_dlerror']
 
 
 def darwin_head():
@@ -1527,7 +1528,7 @@ def darwin_syscall():
         text = text.replace(f'#@{post}\n', f'#{index}\n')
     table = ', '.join(str(number | DARWIN_IMPORTS.index(name) << 16 | DARWIN_KINDS.index(kind) << 24)
                       for number, name, kind in DARWIN_CALLS)
-    return (text.replace('@head', str(darwin_head()))
+    return (text.replace('@head', str(darwin_head())).replace('@dlopen', str(8 * DARWIN_IMPORTS.index('_dlopen')))
             .replace('@kinds', '\n'.join(f' b xd_k_{kind}' for kind in DARWIN_KINDS))
             .replace('@posts', '\n'.join(f' b xd_p_{post}' for post in DARWIN_POSTS))
             .replace('@errnos', ', '.join(map(str, DARWIN_ERRNOS)))
@@ -1568,6 +1569,14 @@ DARWIN_ROUTINE = '''x86_syscall:
  mov x4,x8
  mov x5,x9
  mov x19,#0
+ // Native functions (spec/alchem-native.md): 9001 calls one, 9003 gives
+ // where dyld bound dlopen, dlsym or dlerror.
+ mov w6,#9001
+ cmp x17,x6
+ b.eq xd_native
+ mov w6,#9003
+ cmp x17,x6
+ b.eq xd_import
  adr x16,xd_table
 xd_find:
  ldr w6,[x16],#4
@@ -1582,6 +1591,34 @@ xd_find:
  br x7
 xd_nosys:
  mov x0,#-38
+ b xd_back
+// Sys.native(function, block): X0 to X5 and D0 to D7 from the block (the
+// words at 0, the floats at 48), on the stack whose top the block has at
+// 120; the float the function gives is kept at 112. What C does not keep is
+// kept in the frame already; X18 is the system's and C leaves it.
+xd_native:
+ mov x19,x1
+ mov x16,x0
+ mov x21,sp
+ ldr x17,[x19,#120]
+ mov sp,x17
+ ldp x0,x1,[x19]
+ ldp x2,x3,[x19,#16]
+ ldp x4,x5,[x19,#32]
+ ldp d0,d1,[x19,#48]
+ ldp d2,d3,[x19,#64]
+ ldp d4,d5,[x19,#80]
+ ldp d6,d7,[x19,#96]
+ blr x16
+ str d0,[x19,#112]
+ mov sp,x21
+ b xd_back
+xd_import:
+ cmp x0,#2
+ b.hi xd_nosys
+ sub x16,x26,#@head
+ add x16,x16,#@dlopen
+ ldr x0,[x16,x0,lsl #3]
  b xd_back
 xd_kinds:
 @kinds

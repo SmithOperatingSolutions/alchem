@@ -47,7 +47,7 @@ HERE = ROOT / 'build' / sys.platform
 GATES = ['atoms', 'binary', 'boolean_library', 'changed', 'clauses', 'closures', 'commands', 'comprehensions', 'core_modules', 'crypto',
          'described',
          'diskstore', 'front_end', 'equality', 'exceptions', 'facts', 'failures', 'fetch', 'fixtures', 'floats', 'forms', 'gen', 'generics', 'graphemes',
-         'inference', 'inspection', 'json_library', 'library', 'lists', 'literals', 'long_bodies', 'lsp', 'macros', 'maps', 'module_tests',
+         'inference', 'inspection', 'json_library', 'library', 'lists', 'literals', 'long_bodies', 'lsp', 'macros', 'maps', 'module_tests', 'native_functions',
          'nil_forms', 'nodes', 'operators', 'options', 'ordering', 'packages', 'parsing', 'past_limit', 'patterns', 'pipes', 'processes',
          'programs', 'protocols', 'ranges', 'refusals', 'regex', 'replaced', 'sets', 'sigils', 'speed', 'statements', 'streams', 'string_case',
          'templates', 'testing', 'traces', 'type_words', 'wide', 'written']
@@ -66,7 +66,7 @@ SECONDS = {'corpus': 650, 'self_build': 60, 'fixtures': 588, 'changed': 434, 'co
            'sigils': 5, 'operators': 4, 'generics': 4, 'inference': 4, 'protocols': 3, 'exceptions': 3,
            'closures': 3, 'templates': 3, 'patterns': 3, 'pipes': 3, 'lsp': 2, 'parsing': 2, 'equality': 2,
            'literals': 2, 'packages': 2, 'ranges': 1, 'forms': 1, 'atoms': 1, 'statements': 1, 'wide': 0,
-           'inspection': 0, 'facts': 0, 'module_tests': 0, 'traces': 0}
+           'inspection': 0, 'facts': 0, 'module_tests': 0, 'traces': 0, 'native_functions': 30}
 
 
 def shard(names, k, n):

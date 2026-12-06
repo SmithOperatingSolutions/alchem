@@ -162,7 +162,7 @@ def held(alchem, cc, base, loader):
     for name, dynamic, printed in (('built', True, b'42\n'), ('plain', False, b'plain\n')):
         built = subprocess.run([str(alchem), 'build', '-o', name, name + '.alc'], cwd=small, capture_output=True, timeout=300)
         assert built.returncode == 0, (name, built.stderr.decode(errors='replace')[-1000:])
-        assert (loader in (small / name).read_bytes()) == dynamic, name
+        assert loader is None or (loader in (small / name).read_bytes()) == dynamic, name
         ran = subprocess.run([str(small / name)], cwd=small, capture_output=True, timeout=300)
         assert (ran.stdout, ran.returncode) == (printed, 0), (name, ran.stdout, ran.returncode, ran.stderr.decode(errors='replace')[-1000:])
     return expected.count(10), asked
@@ -186,14 +186,18 @@ def c_compiler():
 
 
 def verify(compiler):
+    """With the compiler of Linux x86-64, or on macOS with the compiler built
+    for it (scripts/verify-darwin.py), where every program is one dyld links
+    and none is static."""
     build = builder()
-    assert build.platform_of(compiler) == 'linux/amd64', 'the compiler of this gate makes Linux x86-64 programs'
+    platform = build.platform_of(compiler)
+    assert platform in ('linux/amd64', 'darwin/arm64'), f'the compiler of this gate makes Linux x86-64 or macOS programs, not {platform}'
     with tempfile.TemporaryDirectory(prefix='alchem-native-functions-') as top:
         base = Path(top)
         alchem = base / 'alchem'
-        build.build(compiler, alchem, False)
-        lines, asked = held(alchem, c_compiler(), base, b'/lib64/ld-linux-x86-64.so.2\0')
-    passed('native_functions', '', lines, asked)
+        build.build(compiler, alchem, platform == 'darwin/arm64')
+        lines, asked = held(alchem, c_compiler(), base, None if platform == 'darwin/arm64' else b'/lib64/ld-linux-x86-64.so.2\0')
+    passed('native_functions', 'on macOS ' if platform == 'darwin/arm64' else '', lines, asked)
 
 
 if __name__ == '__main__':
