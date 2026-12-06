@@ -306,7 +306,7 @@ defmodule AlchemModules do
   def read(path: string, given: fn[string, result[string, string]]): result[string, string] do
     read_file = fn(p: string): result[string, string] do
       case given.(p) do
-        ok(text) -> ok(agent_used(operated(ported(if String.ends_with?(p, ".exs") do tailed(expanded(text)) else expanded(text) end))))
+        ok(text) -> ok(agent_used(operated(ported(if String.ends_with?(p, ".exs") do tailed(dotted(nested(expanded(text)))) else dotted(nested(expanded(text))) end))))
         error(why) -> error(why)
       end
     end
@@ -408,6 +408,96 @@ defmodule AlchemModules do
     "defmodule Main do def main() do " <> text <> "\nend\nend\n"
   end
 
+  # Elixir's module names of several parts, Shop.Item: the compiler takes
+  # a module's name as one word, so each is given as one, its dots written
+  # __dot__ (which inspect and the module's atom write as dots again); an
+  # alias of one, alias Shop.Item (as: Name), stands for it after it.
+  def dotted(text: string): string do
+    if not String.contains?(text, "defmodule ") do text else
+      lines = String.split(text, "\n")
+      names = Enum.flat_map(lines, fn line ->
+        case Regex.run(~r/^defmodule ([A-Z][A-Za-z0-9_]*(\.[A-Z][A-Za-z0-9_]*)+) do/, line) do
+          some([_, name | _]) -> [name]
+          _ -> []
+        end
+      end)
+      if names == [] do text else
+        # (alias Shop.Item, as: Item: the short name, the line left blank.)
+        {aliased, shorts} = Enum.reduce(lines, {[], []}, fn line, {done, found} ->
+          case Regex.run(~r/^\s*alias ([A-Z][A-Za-z0-9_.]*)(, as: ([A-Z][A-Za-z0-9_]*))?\s*$/, line) do
+            some([_, full | rest]) ->
+              if full in names do
+                # (An as: not written is given as "".)
+                given = Enum.at(rest, 1, "")
+                short = if given != "" do given else List.last(String.split(full, "."), "") end
+                {done ++ [""], found ++ [{short, full}]}
+              else {done ++ [line], found} end
+            _ -> {done ++ [line], found}
+          end
+        end)
+        joined = Enum.join(aliased, "\n")
+        expanded_names = Enum.reduce(shorts, joined, fn {short, full}, sofar -> module_replaced(sofar, short, full) end)
+        longest = Enum.sort_by(names, fn n -> 0 - String.length(n) end)
+        Enum.reduce(longest, expanded_names, fn name, sofar -> module_replaced(sofar, name, String.replace(name, ".", "__dot__")) end)
+      end
+    end
+  end
+  # Each mention of a module's name, not within a longer name, as another.
+  def module_replaced(text: string, name: string, other: string): string do
+    if name == "" do text else module_replaced_named(text, name, other) end
+  end
+  def module_replaced_named(text: string, name: string, other: string): string do
+    escaped = String.replace(name, ".", "\\.")
+    # (Twice: of two mentions side by side the second's first byte is the
+    # first's last.)
+    case Regex.compile("(?m)(^|[^A-Za-z0-9_.])" <> escaped <> "([^A-Za-z0-9_]|$)") do
+      ok(r) ->
+        once = Regex.replace(r, text, fn(found: list[string]): string do Enum.at(found, 1, "") <> other <> Enum.at(found, 2, "") end)
+        Regex.replace(r, once, fn(found: list[string]): string do Enum.at(found, 1, "") <> other <> Enum.at(found, 2, "") end)
+      error(_) -> text
+    end
+  end
+  # A module defined in another, defmodule Library do ... defmodule Book
+  # do ... end ... end: Elixir's Library.Book, which the outer module names
+  # Book. It is given as a module of its own after the outer one (its lines
+  # left blank where it was), Book in the outer module as Library.Book.
+  def nested(text: string): string do
+    if not String.contains?(text, "  defmodule ") do text else
+      lines = String.split(text, "\n")
+      tops = Enum.filter(spans(text), fn {name, _, _} -> not wrapped?(name) end)
+      Enum.reduce(Enum.reverse(tops), lines, fn {outer, first, last}, sofar -> nested_in(sofar, outer, first, last) end) |> Enum.join("\n")
+    end
+  end
+  def nested_in(lines: list[string], outer: string, first: integer, last: integer): list[string] do
+    inner_at = Enum.find_index(Enum.slice(lines, first, max(last - first - 1, 0)), fn line -> Regex.match?(~r/^(\s+)defmodule [A-Z][A-Za-z0-9_.]* do\s*$/, line) end)
+    case inner_at do
+      none -> lines
+      some(k) ->
+        start = first + k
+        header = Enum.at(lines, start, "")
+        indent = byte_size(header) - byte_size(String.trim_leading(header))
+        pad = String.duplicate(" ", indent)
+        short = String.trim(String.replace(String.replace(String.trim(header), "defmodule ", ""), " do", ""))
+        stop = case Enum.find_index(Enum.drop(lines, start + 1), fn line -> line == pad <> "end" end) do
+          some(j) -> start + 1 + j
+          none -> -1
+        end
+        if stop < 0 or stop >= last - 1 do lines else
+          full = outer <> "." <> short
+          body = Enum.map(Enum.slice(lines, start + 1, stop - start - 1), fn line -> if String.starts_with?(line, pad) do String.slice(line, indent, String.length(line)) else line end end)
+          moved = ["defmodule " <> full <> " do"] ++ body ++ ["end"]
+          kept = Enum.with_index(lines) |> Enum.map(fn {line, i} ->
+            if i >= start and i <= stop do "" else
+              if i > first - 1 and i < last do module_replaced(line, short, full) else line end
+            end
+          end)
+          # (The outer module's last line is last; the moved one after it,
+          # and any other nested in the same module after that.)
+          {before, after} = Enum.split(kept, last)
+          nested_in(before ++ moved ++ after, outer, first, last)
+        end
+    end
+  end
   # Elixir's use Agent gives a module a child_spec and nothing its own
   # functions need: the line is left blank.
   def agent_used(text0: string): string do
