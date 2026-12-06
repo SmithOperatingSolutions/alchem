@@ -2302,6 +2302,10 @@ SYSCALL = '''x86_syscall:
  ldr x4,[sp,#40]
  mov x5,x9
  mov x20,#0
+ // Sys.native: not a call of the system's (x86_native).
+ mov w6,#9001
+ cmp x17,x6
+ b.eq x86_native
  adr x16,x86_sysno
  mov x8,#-1
 1:
@@ -2379,6 +2383,7 @@ x86_call:
  str x16,[x20,#40]
  str x17,[x20,#56]
 5:
+x86_back:
  ldp x1,x2,[sp]
  ldp x3,x4,[sp,#16]
  ldp x5,x8,[sp,#32]
@@ -2387,6 +2392,35 @@ x86_call:
  ldp x20,x21,[sp,#80]
  add sp,sp,#112
  br x30
+// Sys.native(function, block), X0 and X1: the function is called as C calls
+// one, with X0 to X5 and D0 to D7 from the block (the words at 0, the
+// floats at 48) on the stack whose top the block has at 120; the float it
+// gives is kept at 112. C keeps X19 to X29, so R11 to R15 are kept here
+// (RBX and the others are x86_syscall's to give back).
+x86_native:
+ stp x11,x12,[sp,#-48]!
+ stp x13,x14,[sp,#16]
+ str x15,[sp,#32]
+ mov x19,x1
+ mov x16,x0
+ mov x21,sp
+ ldr x17,[x19,#120]
+ mov sp,x17
+ ldp x0,x1,[x19]
+ ldp x2,x3,[x19,#16]
+ ldp x4,x5,[x19,#32]
+ ldp d0,d1,[x19,#48]
+ ldp d2,d3,[x19,#64]
+ ldp d4,d5,[x19,#80]
+ ldp d6,d7,[x19,#96]
+ blr x16
+ str d0,[x19,#112]
+ mov sp,x21
+ ldp x11,x12,[sp]
+ ldp x13,x14,[sp,#16]
+ ldr x15,[sp,#32]
+ add sp,sp,#48
+ b x86_back
 // x86-64's open flags where ARM64's differ: O_DIRECT 0x4000 and
 // O_DIRECTORY 0x10000, O_LARGEFILE 0x8000 and O_NOFOLLOW 0x20000 trade.
 x86_flags:

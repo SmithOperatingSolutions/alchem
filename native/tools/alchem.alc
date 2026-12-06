@@ -544,33 +544,52 @@ defmodule AlchemCommand do
   # dynamically linked one: the system's loader maps the C library for it
   # before it starts, and leaves it word of what it mapped (DT_DEBUG), from
   # which the program finds dlopen (spec/alchem-native.md). The image the
-  # compiler made stays where it was, with a page of tables before it at
-  # 0x3FE000 and the dynamic section at 0x3FF000. Linux x86-64 only so far.
+  # compiler made stays as it was; one more segment after it in the file,
+  # 64 KB apart as a system's pages may be, holds the program headers
+  # written again with the loader's, the loader's path, the libraries'
+  # names, an empty symbol table and the dynamic section. Linux only so far.
   def native_linked(nv_given: string, image: bytes): bytes do
     size = Enum.count(image)
-    if not String.contains?(nv_given, "Kernel._nif_load(") or size < 64 or Enum.at(image, 0, 0) != 127 or Enum.at(image, 18, 0) != 62 do image else
-      nv_first = div(size + 4095, 4096) * 4096
-      nv_tables = 4186112
-      bound = 4190208
+    machine = Enum.at(image, 18, 0)
+    if not String.contains?(nv_given, "Kernel._nif_load(") or size < 64 or Enum.at(image, 0, 0) != 127 or (machine != 62 and machine != 183) do image else
+      old = native_number(image, 32, 8)
+      held_before = native_number(image, 56, 2)
+      loader = if machine == 62 do "/lib64/ld-linux-x86-64.so.2\x00" else "/lib/ld-linux-aarch64.so.1\x00" end
+      # The new segment stands after the program's last, as far from where
+      # the first is loaded as it is from the start of the file: a loader
+      # that takes the headers to be at the first segment's address plus
+      # their place in the file (QEMU's, older kernels') then finds them.
+      last = old + 56 * (held_before - 1)
+      origin = native_number(image, old + 16, 8) - native_number(image, old + 8, 8)
+      above = native_number(image, last + 16, 8) + native_number(image, last + 40, 8) - origin
+      nv_first = div((if above > size do above else size end) + 65535, 65536) * 65536
+      stands = origin + nv_first
+      heads_size = 56 * (held_before + 4)
+      names_at = heads_size + byte_size(loader)
+      symbols_at = div(names_at + 22 + 7, 8) * 8
+      dynamic_at = symbols_at + 40
+      own = native_header(1, 6, nv_first, stands, dynamic_at + 144, dynamic_at + 144, 65536)
+      earlier = native_part(image, old, old + 56 * held_before)
       heads = native_all([
-        native_header(6, 4, nv_first, nv_tables, 336, 336, 8),
-        native_header(3, 4, nv_first + 336, nv_tables + 336, 28, 28, 1),
-        native_header(1, 4, nv_first, nv_tables, 432, 432, 4096),
-        native_header(1, 6, nv_first + 4096, bound, 144, 144, 4096),
-        native_header(1, 5, 0, 4194304, size, size, 4096),
-        native_header(2, 6, nv_first + 4096, bound, 144, 144, 8)])
-      nv_strings = Enum.concat(rx_ab("/lib64/ld-linux-x86-64.so.2\x00"), rx_ab("\x00libc.so.6\x00libdl.so.2\x00"))
-      page = native_all([heads, nv_strings, native_zeros(6 + 24), native_le(1, 4), native_le(1, 4), native_zeros(8)])
-      dynamic = native_words([1, 1, 1, 11, 4, nv_tables + 416, 5, nv_tables + 364, 6, nv_tables + 392, 10, 22, 11, 24, 21, 0, 0, 0])
-      native_all([native_part(image, 0, 32), native_le(nv_first, 8), native_part(image, 40, 56), native_le(6, 2),
+        native_header(6, 4, nv_first, stands, heads_size, heads_size, 8),
+        native_header(3, 4, nv_first + heads_size, stands + heads_size, byte_size(loader), byte_size(loader), 1),
+        earlier, own,
+        native_header(2, 6, nv_first + dynamic_at, stands + dynamic_at, 144, 144, 8)])
+      nv_strings = Enum.concat(rx_ab(loader), rx_ab("\x00libc.so.6\x00libdl.so.2\x00"))
+      dynamic = native_words([1, 1, 1, 11, 4, stands + symbols_at + 24, 5, stands + names_at, 6, stands + symbols_at, 10, 22, 11, 24, 21, 0, 0, 0])
+      native_all([native_part(image, 0, 32), native_le(nv_first, 8), native_part(image, 40, 56), native_le(held_before + 4, 2),
         native_part(image, 58, size), native_zeros(nv_first - size),
-        page, native_zeros(4096 - Enum.count(page)), dynamic])
+        heads, nv_strings, native_zeros(symbols_at - names_at - 22 + 24), native_le(1, 4), native_le(1, 4), native_zeros(8), dynamic])
     end
+  end
+  # The number count bytes hold at a place, the lowest first.
+  def native_number(image: bytes, nv_at: integer, nv_count: integer): integer do
+    if nv_count == 0 do 0 else Enum.at(image, nv_at, 0) + 256 * native_number(image, nv_at + 1, nv_count - 1) end
   end
   # A program that loads native functions, built for a system where it
   # cannot yet.
   def native_elsewhere(nv_given: string, image: bytes): boolean do
-    String.contains?(nv_given, "Kernel._nif_load(") and (Enum.at(image, 0, 0) != 127 or Enum.at(image, 18, 0) != 62)
+    String.contains?(nv_given, "Kernel._nif_load(") and (Enum.at(image, 0, 0) != 127 or (Enum.at(image, 18, 0) != 62 and Enum.at(image, 18, 0) != 183))
   end
   def native_all(nv_parts: list[bytes]): bytes do
     case nv_parts do
@@ -673,7 +692,7 @@ defmodule AlchemCommand do
         if Enum.count(image) == 0 do
           refusal(given, rx_as(AlchemCompiler.nc_explain(source)))
         else if native_elsewhere(given, image) do
-          "E_COMPILE: a program that loads native functions (:erlang.load_nif) is built for Linux x86-64 only so far"
+          "E_COMPILE: a program that loads native functions (:erlang.load_nif) is built for Linux only so far"
         else
           # A new file renamed over the output, not the old one written
           # again: macOS keeps an executable's signature check with its
