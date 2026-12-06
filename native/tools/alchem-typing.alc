@@ -1800,7 +1800,10 @@ defmodule AlchemTyping do
   end
   # The compiler is given the value an option holds, through f (-2).
   def present(c: Ctx, e: AlchemJson.J, f: string): boolean do
-    note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), f <> "\u{1E}" <> tx(e, "Kind"), -2))
+    # (A field read that starts where others do, x.l of x.l.v: how many
+    # reads deep, which AlchemTagged.wrap_edits finds it by.)
+    deep = if tx(e, "Kind") == "field" and field_depth(e) > 1 do "\u{1F}" <> Integer.to_string(field_depth(e)) else "" end
+    note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), f <> "\u{1E}" <> tx(e, "Kind") <> deep, -2))
     true
   end
   # The library's function that gives the text of a value that may be nil,
@@ -2384,6 +2387,9 @@ defmodule AlchemTyping do
         pairs = Enum.sort_by(Enum.zip(named, typed_values), fn {k, _} -> k end)
         record = record_name(Enum.map(pairs, fn {k, _} -> k end))
         note(c, Note.named("record:" <> Enum.join(Enum.map(pairs, fn {k, _} -> k end), ","), Enum.map(pairs, fn {_, t} -> t end)))
+        # (A key given nil here, struct-nil: of what a later map gives it,
+        # a value that may be nil, as a struct's field is, with_records.)
+        Enum.each(Enum.zip(named, its(e, "Args")), fn {k, v} -> if nil_literal?(v) do note(c, Note.named("struct-nil:" <> record <> "." <> k, ["nil"])) end end)
         # Elixir writes the keys in the order of its own: as the map wrote them.
         note(c, Note.named("record-order:" <> Enum.join(Enum.map(pairs, fn {k, _} -> k end), ","), named))
         # (A record learned while a function's result is: that result is
@@ -2405,13 +2411,22 @@ defmodule AlchemTyping do
       held = Map.get(names, k, [])
       order = Map.get(names, "record-order:" <> String.slice(k, 7, String.length(k) - 7), keys)
       typed_keys = Enum.zip(keys, held)
-      fields = Enum.map(order, fn name -> %Field{name: name, type: case Enum.find(typed_keys, fn {n, _} -> n == name end) do
+      name = record_name(keys)
+      fields = Enum.map(order, fn field_name -> %Field{name: field_name, type: record_field(names, name, field_name, case Enum.find(typed_keys, fn {n, _} -> n == field_name end) do
         some({_, typ}) -> typ
         none -> ""
-      end, line: 0, column: 0, default: AlchemJson.J.null} end)
-      name = record_name(keys)
+      end), line: 0, column: 0, default: AlchemJson.J.null} end)
       Map.put(sofar, name, %Decl{kind: "struct", name: name, local: String.slice(name, 14, String.length(name) - 14), params: [], fields: fields, variants: [], exception: false, tagged: false, attribute: ""})
     end)
+  end
+  # A record's field given nil and later another value, a map of its own
+  # shape (struct-nil:, struct:): a value that may be nil.
+  def record_field(names: map[string, list[string]], record: string, field_name: string, typ: string): string do
+    later = case Map.get(names, "struct:" <> record <> "." <> field_name) do
+      some([t]) -> t
+      _ -> ""
+    end
+    if typ == "atom" and Map.has_key?(names, "struct-nil:" <> record <> "." <> field_name) and later != "" and later != "atom" do (if String.starts_with?(later, "option[") do later else "option[" <> later <> "]" end) else typ end
   end
   # The records the compiler is to be given: each its name and fields (-45).
   def records_noted(c: Ctx): boolean do
@@ -4190,6 +4205,24 @@ defmodule AlchemTyping do
   # nil that an accumulator starts from, Enum.reduce(list, nil, fn v, t ->
   # insert(t, v) end): a value that may be nil, of what the function's
   # last line makes of it; "" where it says none.
+  # quietly, keeping what the walk said of parameters (params:).
+  def kept_params(c: Ctx, e: AlchemJson.J, scope: map[string, string], f: Flow): option[string] do
+    nothing: list[Note] = []
+    scratch = held(Agent.start(fn -> nothing end))
+    typed_here = one(%Ctx{c | notes: scratch}, e, scope, "", f)
+    said = Agent.get(scratch, fn all -> all end)
+    Agent.stop(scratch)
+    Enum.each(said, fn n ->
+      case n do
+        Note.named(k, _) -> if String.starts_with?(k, "params:") or String.starts_with?(k, "maybe-head:") do note(c, n) else false end
+        _ -> false
+      end
+    end)
+    case typed_here do
+      ok({t, _}) -> some(t)
+      error(_) -> none
+    end
+  end
   def nil_started(c: Ctx, args: list[AlchemJson.J], entry: Lib, scope: map[string, string], vars: list[string], b: map[string, string], f: Flow): string do
     reducer = List.last(args, nojson())
     if tx(reducer, "Kind") != "lambda" or length(its(reducer, "Params")) != 2 do "" else
@@ -4216,7 +4249,10 @@ defmodule AlchemTyping do
             end
         end
         if wanted == "" do "" else
-          case quietly(c, made, Map.put(inner, tx(acc, "Name"), wanted), "", f) do
+          # (What the function's calls say of the parameters of the
+          # functions it calls is kept: they are walked, and learn their
+          # results, by the next walk.)
+          case kept_params(c, made, Map.put(inner, tx(acc, "Name"), wanted), f) do
             # (The function is written with its types, which say what
             # the none it starts from is: -13.)
             some(t) -> if (t == wanted or "option[" <> t <> "]" == wanted) and note(c, Note.tagged(current_source(c), num(reducer, "Line"), num(reducer, "Column"), Enum.join([element, wanted, wanted], "\u{1E}"), -13)) do wanted else "" end
@@ -4896,7 +4932,7 @@ defmodule AlchemTyping do
                           own_default = num(arg, "Line") == num(fd.default, "Line") and num(arg, "Column") == num(fd.default, "Column")
                           # (A field so far only nil, given a value here, in
                           # an update too: of that value's type from now.)
-                          only_nil = fd.type == "atom" and d.attribute == "defstruct" and Map.has_key?(c.names, "struct-nil:" <> d.name <> "." <> label) and not Map.has_key?(c.names, "struct:" <> d.name <> "." <> label)
+                          only_nil = fd.type == "atom" and (d.attribute == "defstruct" or String.starts_with?(d.name, "AlchemRecords.")) and Map.has_key?(c.names, "struct-nil:" <> d.name <> "." <> label) and not Map.has_key?(c.names, "struct:" <> d.name <> "." <> label)
                           if only_nil and not nil_literal?(arg) do later_field(c, d, label, arg, scope, b, seen, now) else
                           if nil_literal?(arg) and String.starts_with?(expected, "option[") and (own_default or note(c, Note.tagged(current_source(c), num(arg, "Line"), num(arg, "Column"), "none", 0))) do ok({b, seen ++ [label], now}) else
                           case ex(c, arg, scope, expected, false, now) do
@@ -6328,7 +6364,10 @@ defmodule AlchemTyping do
           # An empty accumulator typed by its function (emptied): the
           # compiler is given the function's types too.
           filled = tx(List.last(args, nojson()), "Kind") == "lambda" and Enum.any?(Enum.with_index(args), fn {a, i} -> Enum.at(entry.params, i, "") in vars and ((tx(a, "Kind") == "list" and its(a, "Args") == []) or (tx(a, "Kind") == "map" and its(a, "Keys") == [])) end)
-          if b0 != b00 or b != b1 or filled do settled_call(c, e, entry, args, b, result) end
+          # (A capture given a reduce that starts from nil or empty: its
+          # types too, which the start does not say to the compiler.)
+          bare_start = entry.name in ["Enum.reduce", "Enum.reduce_while"] and tx(List.last(args, nojson()), "Kind") == "capture" and Enum.any?(args, fn a -> nil_literal?(a) or empty_literal?(a) end)
+          if b0 != b00 or b != b1 or filled or bare_start do settled_call(c, e, entry, args, b, result) end
           if result == "void" do typed(result, next) else
             message = well_formed(c, result, c.vars)
             if message != "" do fail(e, message) else
@@ -6353,7 +6392,10 @@ defmodule AlchemTyping do
         # (A capture given a function of an agent reached by its name: its
         # types, which the compiler cannot learn from the name, -80.)
         named = String.starts_with?(entry.name, "Agent.") and atom_written(hd(self_named(c, args) ++ [nojson()])) != ""
-        if tx(arg, "Kind") == "capture" and named do
+        # (Or given a reduce that starts from nil or empty, which says
+        # nothing of the type to the compiler.)
+        started_bare = entry.name in ["Enum.reduce", "Enum.reduce_while"] and Enum.any?(args, fn a -> nil_literal?(a) or empty_literal?(a) end)
+        if tx(arg, "Kind") == "capture" and (named or started_bare) do
           {head, parts} = split(instantiate(Enum.at(entry.params, i, ""), entry.vars, b))
           if head == "fn" do note(c, Note.tagged(current_source(c), num(arg, "Line"), num(arg, "Column"), Enum.join(parts, "\u{1E}"), -80)) else false end
         else false end
@@ -7937,6 +7979,15 @@ defmodule AlchemTyping do
     end
     end
   end
+  # Whether a clause taking a parameter as nil ends in a map one of whose
+  # values is nil, a record that may hold itself.
+  def pending_record?(fun: AlchemJson.J): boolean do
+    Enum.any?(started_forms(fun), fn {patterns, body} ->
+      last = List.last(AlchemJson.items_of(body), nojson())
+      tail = if tx(g(last, "Expr"), "Kind") != "" do g(last, "Expr") else last end
+      Enum.any?(patterns, fn pat -> nil_literal?(pat) end) and tx(tail, "Kind") == "map" and Enum.any?(its(tail, "Args"), fn v -> nil_literal?(v) end)
+    end)
+  end
   # What the clause taking parameter i as nil gives where it ends in a map
   # of atom keys, %{v: v, n: 0}: of the other arguments' types.
   def nil_clause_map(c: Ctx, fun: AlchemJson.J, i: integer, args: list[AlchemJson.J], scope: map[string, string], f: Flow): string do
@@ -7954,9 +8005,22 @@ defmodule AlchemTyping do
               end
             end
           end)
-          case quietly(c, tail, inner, "", f) do
-            some(t) -> t
-            none -> ""
+          # (What it says of the record its map makes is kept: the record
+          # is known to the next walk.)
+          nothing: list[Note] = []
+          scratch = held(Agent.start(fn -> nothing end))
+          typed_tail = one(%Ctx{c | notes: scratch}, tail, inner, "", f)
+          kept_notes = Agent.get(scratch, fn all -> all end)
+          Agent.stop(scratch)
+          Enum.each(kept_notes, fn n ->
+            case n do
+              Note.named(k, _) -> if String.starts_with?(k, "record:") or String.starts_with?(k, "record-order:") or String.starts_with?(k, "struct-nil:") do note(c, n) else false end
+              _ -> false
+            end
+          end)
+          case typed_tail do
+            ok({t, _}) -> t
+            error(_) -> ""
           end
         end
     end
@@ -8094,7 +8158,13 @@ defmodule AlchemTyping do
           if t != tx(p, "Type") and concrete?(t) and guessed do
             note(c, Note.named("params:" <> tx(fun, "Name"), Enum.map(Enum.with_index(its(fun, "Params")), fn {q, k} -> if k == i do t else tx(q, "Type") end end)))
           else
-            if t != tx(p, "Type") and concrete?(t) do mixed_noted(c, fun, a, i, scope, f, [t, tx(p, "Type")]) else false end
+            # (An atom, a value so far only nil, where a clause takes nil:
+            # nothing said of the parameter.)
+            nil_taken = (t == "atom" or String.starts_with?(t, "option[")) and Enum.any?(started_forms(fun), fn {patterns, _} -> nil_literal?(Enum.at(patterns, i, nojson())) end)
+            # (Nor where an earlier walk gave a map of atoms to integers for
+            # a record not known yet, one that may be nil.)
+            placeholder = tx(p, "Type") == "option[map[atom,integer]]"
+            if t != tx(p, "Type") and concrete?(t) and not nil_taken and not placeholder do mixed_noted(c, fun, a, i, scope, f, [t, tx(p, "Type")]) else false end
           end
           end
         error(_) -> false
@@ -8120,7 +8190,8 @@ defmodule AlchemTyping do
             # size(nil) and def size(%Tree{}): one that may be nil.)
             # (Or one typed atom, by nil given it, so far.)
             from_head = maybe_head(c, fun, length(ts), args, scope, now)
-            wanted = if tx(p, "Type") != "" and not (tx(p, "Type") == "atom" and truth(p, "Inferred") and from_head != "") do tx(p, "Type") else from_head end
+            # (Or one an earlier walk typed of a record not known yet.)
+            wanted = if tx(p, "Type") != "" and not (tx(p, "Type") in ["atom", "option[map[atom,integer]]"] and truth(p, "Inferred") and from_head != "") do tx(p, "Type") else from_head end
             # ([] given to a parameter only a guess typed, params-empty: what
             # the function makes of it is asked again, started_types.)
             guessed_empty = empty_literal?(a) and truth(p, "Inferred") and Map.has_key?(c.names, "params-empty:" <> tx(fun, "Name")) and not Map.has_key?(c.names, "params:" <> tx(fun, "Name"))
@@ -8145,7 +8216,10 @@ defmodule AlchemTyping do
           # takes nil, typed atom: another call or walk says what else the
           # parameter holds.)
           nil_given = Enum.any?(Enum.with_index(Enum.zip(args, ts)), fn {{_, t}, k} -> t == "atom" and Enum.any?(started_forms(fun), fn {patterns, _} -> nil_literal?(Enum.at(patterns, k, nojson())) end) end)
-          if not echoed and not nil_given do note(c, Note.named("params:" <> tx(fun, "Name"), ts)) end
+          # (Nor while a map of atoms to integers stands for the record a
+          # nil clause's map makes, %{v: v, l: nil}, not known yet.)
+          pending = Enum.any?(ts, fn t -> t in ["map[atom,integer]", "option[map[atom,integer]]"] end) and pending_record?(fun)
+          if not echoed and not nil_given and not pending do note(c, Note.named("params:" <> tx(fun, "Name"), ts)) end
           # A call of the function whose result is being inferred, within
           # it, or of one not known yet while a result is inferred (one
           # calls the other): what is expected there, or what the other
@@ -9534,6 +9608,12 @@ defmodule AlchemTyping do
     end
   end
 
+  # Whether a body ends in Enum.reduce (or reduce_while) started from nil.
+  def nil_reduced?(body: list[AlchemJson.J]): boolean do
+    last = List.last(body, nojson())
+    e = if tx(g(last, "Expr"), "Kind") != "" do g(last, "Expr") else last end
+    tx(e, "Kind") == "call" and tx(e, "Name") in ["Enum.reduce", "Enum.reduce_while"] and Enum.any?(its(e, "Args"), fn a -> nil_literal?(a) end)
+  end
   def reaches?(c: Ctx, t: string, target: string, visited: list[string]): boolean do
     {head, args} = split(t)
     if head == "tuple" do Enum.any?(args, fn a -> reaches?(c, a, target, visited) end) else
@@ -9747,7 +9827,9 @@ defmodule AlchemTyping do
           ok({_, after}) ->
             made = if tagged do filled_result(after.infer) else after.infer end
             # (A body of no value ends in the {} lambda_tail gives it.)
-            note(c, Note.named(result_key(fun), [if made == "" or made == "tuple[]" or made == "void" do "void" else made end]))
+            # (Not an atom a reduce from nil gives while what its function
+            # gives is not known yet: a later walk learns it.)
+            if not (made == "atom" and nil_reduced?(body)) do note(c, Note.named(result_key(fun), [if made == "" or made == "tuple[]" or made == "void" do "void" else made end])) end
             if c.gathering do ok(0) else error(located(tx(fun, "Source"), at(fun, "cannot infer the result of " <> local_name(fun) <> " yet"))) end
         end
     end
