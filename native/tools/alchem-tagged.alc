@@ -3684,7 +3684,10 @@ defmodule AlchemTagged do
         if text(p, "Kind") == "as" do {from, as_end(text, starts, p)} else {from, pattern_end(text, from, fields == -18)} end
         end
       end)
-      {written_patterns, matches, sizes} = taken_apart(text, starts, patterns, spans, edits)
+      # (A parameter's type learned, written after its pattern, goes with
+      # the name the clause is given it by: not into the pattern.)
+      untyped = Enum.filter(edits, fn e -> not Enum.any?(spans, fn {_, to} -> e.start == e.stop and e.start == to and String.starts_with?(e.text, ": ") end) end)
+      {written_patterns, matches, sizes} = taken_apart(text, starts, patterns, spans, untyped)
       subject = if length(written_patterns) == 1 do hd(written_patterns) else "{" <> Enum.join(written_patterns, ", ") <> "}" end
       result = "option[tuple[" <> Enum.join(Enum.map(pairs, fn {_, t} -> compiled_type(t, module, tables) end), ", ") <> "]]"
       inner = Enum.reduce(Enum.reverse(matches), "some(" <> names <> ")", fn {bin, spec, texts, parts}, body ->
@@ -3720,7 +3723,8 @@ defmodule AlchemTagged do
       testing = if fields != -18 do "" else
         guard_text = case clause_guard(tree, line, column) do
           some(g) ->
-            gs = offset(text, starts, number(g, "Line"), number(g, "Column"))
+            # (A comparison is placed at its operator: from its left.)
+            gs = leftmost(text, starts, g)
             edited(text, gs, trimmed_end(text, gs, guard_stop(text, gs)), edits)
           none -> "true"
         end
@@ -4084,7 +4088,7 @@ defmodule AlchemTagged do
                 # (-52), written after its ), stands before the guard.
                 if not failing do [] else [%Edit{start: do_at, stop: do_at, text: "when " <> tested <> " "}] end
               else
-                gs = offset(text, starts, number(guard, "Line"), number(guard, "Column"))
+                gs = leftmost(text, starts, guard)
                 [%Edit{start: gs, stop: trimmed_end(text, gs, do_at), text: tested}]
               end
               body_end = last_token_end(text, tokens, opened, closed)

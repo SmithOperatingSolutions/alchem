@@ -3672,6 +3672,45 @@ defmodule AlchemTyping do
         end
     end
   end
+  # nil that an accumulator starts from, Enum.reduce(list, nil, fn v, t ->
+  # insert(t, v) end): a value that may be nil, of what the function's
+  # last line makes of it; "" where it says none.
+  def nil_started(c: Ctx, args: list[AlchemJson.J], entry: Lib, scope: map[string, string], vars: list[string], b: map[string, string], f: Flow): string do
+    reducer = List.last(args, nojson())
+    if tx(reducer, "Kind") != "lambda" or length(its(reducer, "Params")) != 2 do "" else
+      element = case fn_parts(List.last(entry.params, "")) do
+        some({[first | _], _}) -> if resolved?(first, vars, b) do instantiate(first, vars, b) else "" end
+        _ -> ""
+      end
+      [x, acc] = its(reducer, "Params")
+      last = List.last(its(reducer, "Body"), nojson())
+      made = if AlchemJson.null?(g(last, "Expr")) do last else g(last, "Expr") end
+      if element == "" or tx(x, "Name") == "" or tx(acc, "Name") == "" or length(its(reducer, "Body")) != 1 do "" else
+        inner = Map.put(scope, tx(x, "Name"), element)
+        nothing: list[Note] = []
+        scratch = held(Agent.start(fn -> nothing end))
+        first = one(%Ctx{c | notes: scratch}, made, Map.put(inner, tx(acc, "Name"), "atom"), "", f)
+        Agent.stop(scratch)
+        # (What takes it says what it may hold: expected option[T].)
+        wanted = case first do
+          ok({t, _}) -> if concrete?(t) and t != "atom" and t != "void" do (if String.starts_with?(t, "option[") do t else "option[" <> t <> "]" end) else "" end
+          error({_, message}) ->
+            case Regex.run(~r/expected (option\[.*\]), found atom$/, message) do
+              some([_, t]) -> t
+              _ -> ""
+            end
+        end
+        if wanted == "" do "" else
+          case quietly(c, made, Map.put(inner, tx(acc, "Name"), wanted), "", f) do
+            # (The function is written with its types, which say what
+            # the none it starts from is: -13.)
+            some(t) -> if (t == wanted or "option[" <> t <> "]" == wanted) and note(c, Note.tagged(current_source(c), num(reducer, "Line"), num(reducer, "Column"), Enum.join([element, wanted, wanted], "\u{1E}"), -13)) do wanted else "" end
+            none -> ""
+          end
+        end
+      end
+    end
+  end
   def emptied(c: Ctx, arg: AlchemJson.J, args: list[AlchemJson.J], entry: Lib, scope: map[string, string], vars: list[string], b: map[string, string], f: Flow): string do
     kind = tx(arg, "Kind")
     empty = (kind == "list" and its(arg, "Args") == []) or (kind == "map" and its(arg, "Keys") == [] and AlchemJson.null?(g(arg, "Left")))
@@ -5471,7 +5510,8 @@ defmodule AlchemTyping do
             kind = tx(arg, "Kind")
             got = if kind == "lambda" or kind == "capture" do lambda_argument(c, arg, scope, param, vars, b, now) else
               chosen = chosen_reference(c, arg, param, vars, b)
-              expected0 = if resolved?(param, vars, b) do instantiate(param, vars, b) else emptied(c, chosen, args, entry, scope, vars, b, now) end
+              expected00 = if resolved?(param, vars, b) do instantiate(param, vars, b) else emptied(c, chosen, args, entry, scope, vars, b, now) end
+              expected0 = if expected00 == "" and nil_literal?(chosen) do nil_started(c, args, entry, scope, vars, b, now) else expected00 end
               expected1 = if entry.name == "Enum.into" and expected0 == "" and its(chosen, "Args") == [] and its(chosen, "Keys") == [] do into_target(chosen, Map.get(b, "a", "")) else expected0 end
               # &f/1 of a function whose types are inferred: the parameters
               # known so far (untyped_reference).
