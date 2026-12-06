@@ -3722,7 +3722,7 @@ defmodule AlchemTyping do
           # (Elixir's {:ok, value} and {:error, reason} where the body
           # ends: a result, as a function's whose result is learned.)
           # (Only where both are there: {:ok, value} alone is a tuple.)
-          tagged = result == "" and tail_tags(body) == "tagged" and both_tails?(c, body, local, f)
+          tagged = result == "" and not Map.has_key?(scope, "#tuple-result") and tail_tags(body) == "tagged" and both_tails?(c, body, local, f)
           inner = %Flow{f | yielding: false, yield: "", inferring: true, infer: if tagged do "result[?,?]" else result end, shaping: false}
           # Where every way out of the function raises it never returns a
           # value, and its result type does not matter.
@@ -4106,7 +4106,11 @@ defmodule AlchemTyping do
           some(i) -> fail(arg, "cannot infer the type of parameter " <> Integer.to_string(i + 1) <> " of this function; write fn(name: type): type do ... end")
           none ->
             expected = if resolved?(result, vars, b) do instantiate(result, vars, b) else "" end
-            lambda(c, arg, scope, Enum.map(parts, fn part -> instantiate(part, vars, b) end), expected, f)
+            # (A function expected to give a tuple, Agent.get_and_update's
+            # {reply, state}: {:ok, x} and {:error, y} are tuples there,
+            # not a result: lambda.)
+            {head, _} = split(result)
+            lambda(c, arg, if head == "tuple" do Map.put(scope, "#tuple-result", "1") else Map.delete(scope, "#tuple-result") end, Enum.map(parts, fn part -> instantiate(part, vars, b) end), expected, f)
         end
     end
   end
@@ -7610,6 +7614,39 @@ defmodule AlchemTyping do
   # The unions of the shapes clauses take (argshapes_noted), as notes
   # (-54) at the function: param, its name and the union; a shape no call
   # gave holds integers.
+  def selfed(fun: AlchemJson.J, i: integer, tag: string, count: integer, shape: string): string do
+    if count == 0 do shape else
+      own = List.last(String.split(tx(fun, "Name"), "."), "")
+      forms = Enum.filter(started_forms(fun), fn {patterns, _} ->
+        p = Enum.at(patterns, i, nojson())
+        tx(p, "Kind") == "tuple" and literal_atom(hd(its(p, "Children") ++ [nojson()])) == tag
+      end)
+      recursive = Enum.flat_map(forms, fn {patterns, body} ->
+        p = Enum.at(patterns, i, nojson())
+        Enum.flat_map(Enum.with_index(tl(its(p, "Children"))), fn {child, j} ->
+          given_back = tx(child, "Kind") == "name" and Enum.any?(calls_within(body), fn call -> List.last(String.split(tx(call, "Name"), "."), "") == own and named_use?(Enum.at(its(call, "Args"), i, nojson()), tx(child, "Name")) end)
+          if given_back do [j] else [] end
+        end)
+      end)
+      if recursive == [] do shape else
+        inner = String.slice(shape, 1, String.length(shape) - 2)
+        parts = shape_parts(String.graphemes(inner), 0, "", [])
+        fields = Enum.map(Enum.with_index(tl(parts)), fn {t, j} -> if j in recursive do "@self" else String.trim(t) end end)
+        "{" <> Enum.join([String.trim(hd(parts)) | fields], ", ") <> "}"
+      end
+    end
+  end
+  # A shape's parts at its commas outside brackets.
+  def shape_parts(chars: list[string], depth: integer, current: string, done: list[string]): list[string] do
+    case chars do
+      [] -> done ++ [current]
+      [ch | rest] ->
+        if ch == "," and depth == 0 do shape_parts(rest, depth, "", done ++ [current]) else
+          d = if ch == "[" or ch == "{" or ch == "(" do depth + 1 else (if ch == "]" or ch == "}" or ch == ")" do depth - 1 else depth end) end
+          shape_parts(rest, d, current <> ch, done)
+        end
+    end
+  end
   def heads_noted(program: AlchemJson.J, names: map[string, list[string]]): list[Note] do
     seen = Enum.flat_map(Enum.sort(Map.keys(names)), fn k -> if String.starts_with?(k, "seenshape:") do [String.slice(k, 10, String.length(k))] else [] end end)
     Enum.flat_map(its(program, "Functions"), fn fun ->
@@ -7617,15 +7654,24 @@ defmodule AlchemTyping do
         key = tx(fun, "Name") <> ":" <> Integer.to_string(i)
         given = Enum.flat_map(Map.to_list(names), fn {k, v} -> if String.starts_with?(k, "argshape:" <> key <> "\u{1F}") do v else [] end end)
         heads = head_shapes(fun, i)
-        same = length(Enum.uniq(Enum.map(heads, fn {_, count} -> count end))) == 1 and alike_tuples?(given)
+        # (Of one shape at least two of the given ones, or a list's, show.)
+        tags = Enum.map(heads, fn {tag, _} -> "{" <> atom_text(tag) <> "," end)
+        shown = Enum.uniq(given ++ Enum.filter(seen, fn sh -> Enum.any?(tags, fn t -> String.starts_with?(sh, t) end) end))
+        # (Not where a value of one shape is given back to the function:
+        # the union holds itself, selfed.)
+        recursive = Enum.any?(heads, fn {tag, count} -> String.contains?(selfed(fun, i, tag, count, "{" <> atom_text(tag) <> String.duplicate(", integer", count) <> "}"), "@self") end)
+        same = length(Enum.uniq(Enum.map(heads, fn {_, count} -> count end))) == 1 and not recursive and alike_tuples?(shown)
         if given == [] or same or Map.has_key?(names, "union:" <> key) do [] else
           shapes = Enum.map(head_shapes(fun, i), fn {tag, count} ->
             written = if count == 0 do atom_text(tag) else "{" <> atom_text(tag) <> String.duplicate(", integer", count) <> "}" end
             fits = fn(sh: string): boolean do (sh == atom_text(tag) or String.starts_with?(sh, "{" <> atom_text(tag) <> ",")) and shape_commas(String.graphemes(sh), 0, 0) == count end
-            case Enum.find(given ++ seen, fits) do
+            found = case Enum.find(given ++ seen, fits) do
               some(sh) -> sh
               none -> written
             end
+            # (A value of the shape given back to the function itself,
+            # def calc({:neg, a}), do: -calc(a): of the union, @self.)
+            selfed(fun, i, tag, count, found)
           end)
           [Note.tagged(tx(fun, "Source"), num(fun, "Line"), num(fun, "Column"), "param\u{1F}" <> List.last(String.split(tx(fun, "Name"), "."), "") <> "\u{1F}" <> Enum.join(shapes, " | "), -54)]
         end
