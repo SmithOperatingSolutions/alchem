@@ -776,8 +776,13 @@ defmodule AlchemGenServer do
   # where each parameter to be written starts, line and column, and its
   # type; and the @type lines of the unions of messages they name.
   def probe_types(tree: AlchemJson.J, noted: list[tuple[string, list[string]]]): tuple[list[tuple[integer, integer, string]], list[string]] do
-    arg = first_known([param(tree, "init", 0), learned(noted, "init", 0), learned(noted, "__start", 0), learned(noted, "__start_via", 0)])
-    state = first_known([state_written(tree), learned(noted, "__probe_state", 0), learned(noted, "__probe_next", 0), learned(noted, "__probe_reply", 1), learned(noted, "__probe_reply_next", 1)])
+    arg0 = first_known([param(tree, "init", 0), learned(noted, "init", 0), learned(noted, "__start", 0), learned(noted, "__start_via", 0)])
+    state0 = first_known([state_written(tree), learned(noted, "__probe_state", 0), learned(noted, "__probe_next", 0), learned(noted, "__probe_reply", 1), learned(noted, "__probe_reply_next", 1)])
+    # (A server started with %{}: the map its callbacks put into, of the
+    # types the messages give the key and the value: state_put.)
+    state = if state0 != "" do state0 else state_put(tree, noted) end
+    # (init(state), do: {:ok, state}: what it is given is the state.)
+    arg = if arg0 != "" or state0 != "" or not init_passes?(tree) do arg0 else state end
     {head, parts} = AlchemTypeNames.split_type(param(tree, "handle_call", 1))
     reply0 = first_known([if head == "fn" and length(parts) == 2 do hd(parts) else "" end, learned(noted, "__probe_reply", 0), learned(noted, "__probe_reply_next", 0)])
     names = Enum.map(its(tree, "Types"), fn d -> tx(d, "Local") end)
@@ -801,12 +806,17 @@ defmodule AlchemGenServer do
     end)
     wanted = [{"init", 0, arg}, {"handle_call", 0, call}, {"handle_call", 1, if reply == "" do "" else "GenServer.from[" <> reply <> "]" end}, {"handle_cast", 0, cast},
       {"handle_info", 0, info}, {"handle_continue", 0, next}, {"terminate", 0, reason_type(tree)}] ++ stated
-    written = Enum.flat_map(wanted, fn {name, i, typ} ->
+    written0 = Enum.flat_map(wanted, fn {name, i, typ} ->
       if typ == "" or clauses_of(tree, name) == [] or param(tree, name, i) != "" do [] else
         p = Enum.at(its(hd(clauses_of(tree, name)), "Params"), i, AlchemJson.J.null)
         [{num(p, "Line"), num(p, "Column"), typ}]
       end
     end)
+    # (What the calls are answered with is written last, when the clauses
+    # are typed and each has said its answer.)
+    answer = "GenServer.from[" <> reply <> "]"
+    others = Enum.filter(written0, fn {_, _, typ} -> typ != answer end)
+    written = if others != [] and reply != "" do others else written0 end
     started = Enum.flat_map(starts, fn {p, typ} -> if typ == "" or tx(p, "Type") != "" do [] else [{num(p, "Line"), num(p, "Column"), typ}] end end)
     # A server of init alone: init's result type says the state.
     alone = state != "" and state_written(tree) == "" and init_state(tree) == "" and clauses_of(tree, "init") != [] and Enum.all?(Enum.drop(callbacks(), 1), fn {name, _} -> clauses_of(tree, name) == [] end)
@@ -815,6 +825,63 @@ defmodule AlchemGenServer do
     used = Enum.filter(unions, fn u -> Enum.any?(written, fn {_, _, typ} -> String.starts_with?(u, "@type " <> typ <> " ::") end) end)
     answered = if reply_union != "" and Enum.any?(written, fn {_, _, typ} -> typ == "GenServer.from[" <> reply <> "]" end) do [reply_union] else [] end
     {written ++ started ++ resulted, used ++ answered}
+  end
+  # Whether init gives the state it is given: one clause, {:ok, name} of
+  # its parameter.
+  def init_passes?(tree: AlchemJson.J): boolean do
+    case clauses_of(tree, "init") do
+      [f] ->
+        name = tx(hd(its(f, "Params")), "Name")
+        last = List.last(its(f, "Body"), AlchemJson.J.null)
+        made = if AlchemJson.null?(g(last, "Expr")) do last else g(last, "Expr") end
+        parts = its(made, "Args")
+        name != "" and tx(made, "Kind") == "tuple" and length(parts) == 2 and atom_of(hd(parts)) == "ok" and tx(List.last(parts, AlchemJson.J.null), "Kind") == "name" and tx(List.last(parts, AlchemJson.J.null), "Name") == name
+      _ -> false
+    end
+  end
+  # The map a callback puts into its state, Map.put(state, k, v), where k
+  # and v are values of the message its clause takes ({:put, k, v}), of the
+  # types the program sends them with, or literals: map[K,V]; "" for none.
+  def state_put(tree: AlchemJson.J, noted: list[tuple[string, list[string]]]): string do
+    kinds = [{"handle_call", "call"}, {"handle_cast", "cast"}, {"handle_info", "info"}]
+    found = Enum.flat_map(kinds, fn {callback, kind} ->
+      Enum.flat_map(clauses_of(tree, callback), fn f ->
+        held = tx(List.last(its(f, "Params"), AlchemJson.J.null), "Name")
+        shape = shape_of_param(hd(its(f, "Params")))
+        fields = Enum.drop(its(g(hd(its(f, "Params")), "Pattern"), "Children"), 1)
+        sent = case Enum.find(noted, fn {k, _} -> k == "probe:" <> kind <> ":" <> shape end) do
+          some({_, types}) -> types
+          none -> []
+        end
+        typed = fn(e: AlchemJson.J): string do
+          if tx(e, "Kind") == "literal" and tx(g(e, "Value"), "Kind") in ["string", "integer", "float", "boolean", "atom"] do tx(g(e, "Value"), "Kind") else
+            case Enum.find_index(fields, fn p -> tx(p, "Kind") == "name" and tx(p, "Name") == tx(e, "Name") and tx(e, "Kind") == "name" end) do
+              some(i) -> usable(Enum.at(sent, i, ""))
+              none -> ""
+            end
+          end
+        end
+        Enum.flat_map(puts_in(g(f, "Body"), held), fn call ->
+          k = typed.(Enum.at(its(call, "Args"), 1, AlchemJson.J.null))
+          v = typed.(Enum.at(its(call, "Args"), 2, AlchemJson.J.null))
+          if held == "" or k == "" or v == "" do [] else ["map[" <> k <> "," <> v <> "]"] end
+        end)
+      end)
+    end)
+    case Enum.uniq(found) do
+      [one] -> one
+      _ -> ""
+    end
+  end
+  def puts_in(v: AlchemJson.J, held: string): list[AlchemJson.J] do
+    case v do
+      AlchemJson.J.list(items) -> Enum.flat_map(items, fn i -> puts_in(i, held) end)
+      AlchemJson.J.object(fields) ->
+        args = its(v, "Args")
+        here = tx(v, "Kind") == "call" and tx(v, "Name") in ["Map.put", "Map.put_new"] and length(args) == 3 and tx(hd(args), "Kind") == "name" and tx(hd(args), "Name") == held
+        if here do [v] else Enum.flat_map(fields, fn {_, x} -> puts_in(x, held) end) end
+      _ -> []
+    end
   end
   # terminate's reason: GenServer's, which inspect shows as Elixir does;
   # an atom where a clause puts it in a string, "#{reason}".
