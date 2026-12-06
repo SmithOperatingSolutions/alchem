@@ -96,24 +96,28 @@ compiler made, which stays where it was (`native_linked`, `tools/alchem.alc`):
 | Address | What |
 | --- | --- |
 | `0x3FE000` | Read only: the program headers (`PT_PHDR`, `PT_INTERP`, the loads, `PT_DYNAMIC`), the loader's path, the names `libc.so.6`, `libdl.so.2`, `dlopen`, `dlsym`, `dlerror`, their symbols, an empty hash table and three relocations |
-| `0x3FF000` | Read-write: the three words the loader binds to `dlopen`, `dlsym` and `dlerror`, the dynamic section at `0x100`, and the library's words from `0x800` |
+| `0x3FF000` | Read-write: the three words the loader binds to `dlopen`, `dlsym` and `dlerror`, and the dynamic section at `0x100` |
 
 The loader maps the C library, binds the three words and starts the program
 at its own entry, as before.
 
-The words from `0x3FF800` (`library/Kernel.alc`, `_nif_`): `0x800` the top
-of the stack native code runs on (8 MB, mapped at the first load), `0x808`
-the table of the functions loaded (the module, the name, the types and the
-address of each), `0x810` how many, `0x818` the room of a call's result,
-`0x900` the eight floats a call is given and `0x940` the one it gives,
-`0x980` the binaries a call is given, `0xA00` the `alchem_env`.
+What a call needs is in a block of memory the library maps at the first
+load and keeps in the word at 144 of its own (`Sys.state`;
+`library/Kernel.alc`, `_nif_`): at 0 the six words a function is given, at
+48 its eight floats, at 112 the float it gives, at 120 the top of the stack
+native code runs on (8 MB), at 128 the table of the functions loaded (the
+module, the name, the types and the address of each), at 136 how many, at
+144 the room of a call's result, at 160 the binaries a call is given and at
+256 the `alchem_env`.
 
-`Sys.native(address, a, b, c, d, e, f)` (`native-system.alc`) is the call:
-the arguments in RDI, RSI, RDX, RCX, R8 and R9, XMM0 to XMM7 loaded from
-`0x3FF900`, the stack pointer changed to the word at `0x3FF800` and kept
-there twice, which leaves it a multiple of 16; after the call it is
-restored and XMM0 stored at `0x3FF940`. A program's processes are
-coroutines with small stacks, which a C function would run off.
+`Sys.native(function, block)` (`native-system.alc`) is the call: RDI, RSI,
+RDX, RCX, R8 and R9 are loaded from the block's first six words and XMM0 to
+XMM7 from its floats, the stack pointer is changed to the word at 120 with
+the old one and the block's address kept there, which leaves it a multiple
+of 16; after the call it is restored and XMM0 stored at 112. A program's
+processes are coroutines with small stacks, which a C function would run
+off. Nothing in it is an address of the program's own, so that a system
+that loads a program where it chooses can have the same.
 
 The front end writes the module before it is checked
 (`AlchemModules.native_text`): `@on_load` leaves an empty line,
