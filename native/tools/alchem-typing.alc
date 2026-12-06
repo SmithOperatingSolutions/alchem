@@ -4034,7 +4034,7 @@ defmodule AlchemTyping do
       {some({ps, r}), some({eps, _})} ->
         fits = tx(arg, "Kind") == "funcref" and length(ps) == length(eps) and "Binary.switch" in ps and Enum.all?(Enum.zip(ps, eps), fn {p, e} -> p == e or (p == "Binary.switch" and e in ["integer", "float"]) end)
         if not fits do none else
-          note(c, Note.tagged(current_source(c), num(arg, "Line"), num(arg, "Column"), Enum.join([tx(arg, "Name"), Enum.join(Enum.map(Enum.zip(ps, eps), fn {p, e} -> if p == e do "=" <> e else e end end), ","), r], "\u{1E}"), -78))
+          note(c, Note.tagged(current_source(c), num(arg, "Line"), num(arg, "Column"), Enum.join([tx(arg, "Name"), Enum.join(Enum.map(Enum.zip(ps, eps), fn {p, e} -> if p == e do "=" <> e else e end end), "\u{1D}"), r], "\u{1E}"), -78))
           some("fn[" <> Enum.join(eps ++ [r], ",") <> "]")
         end
       _ -> none
@@ -4206,13 +4206,36 @@ defmodule AlchemTyping do
       typed("fn[" <> first <> ",boolean]", f)
     end
   end
+  # &String.to_integer/1 given values that may be nil (what Map.get
+  # gives): the compiler is given the function that takes each, which
+  # fails for nil as Elixir's does, and calls it (-78, ?type).
+  def maybe_reference(c: Ctx, e: AlchemJson.J, n: string, made: result[tuple[string, Flow], tuple[string, string]]): result[tuple[string, Flow], tuple[string, string]] do
+    case made do
+      error(s) -> error(s)
+      ok({t, next}) ->
+        case fn_parts(t) do
+          some({ps, r}) ->
+            if Enum.any?(ps, fn p -> held_type(p) != none end) and concrete?(t) do
+              taken = Enum.map(ps, fn p ->
+                case held_type(p) do
+                  some(inner) -> "?" <> inner
+                  none -> "=" <> p
+                end
+              end)
+              note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), Enum.join([n, Enum.join(taken, "\u{1D}"), r], "\u{1E}"), -78))
+            end
+            ok({t, next})
+          none -> ok({t, next})
+        end
+    end
+  end
   def reference(c: Ctx, e: AlchemJson.J, scope: map[string, string], want: string, f: Flow): result[tuple[string, Flow], tuple[string, string]] do
     n = tx(e, "Name")
     case Map.get(c.t.simple, n) do
       some({ps, result}) -> typed("fn[" <> Enum.join(ps ++ [result], ",") <> "]", f)
       none ->
         rewritten = builtin_reference(c, e)
-        if not Map.has_key?(c.functions, n) and tx(rewritten, "Kind") == "capture" do ex(c, rewritten, scope, want, false, f) else
+        if not Map.has_key?(c.functions, n) and tx(rewritten, "Kind") == "capture" do maybe_reference(c, e, n, ex(c, rewritten, scope, want, false, f)) else
           case Map.get(c.functions, n) do
             none -> tested_reference(c, e, n, want, f)
             some(fun0) ->
@@ -4235,7 +4258,7 @@ defmodule AlchemTyping do
                         # is given the function that calls it, -78.)
                         base = hd(String.split(n, "/"))
                         shared = Enum.any?(Map.keys(c.functions), fn k -> k != n and String.starts_with?(k, base <> "/") end)
-                        if names == [] and shared do note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), Enum.join([base, Enum.join(Enum.map(its(fun, "Params"), fn q -> "=" <> tx(q, "Type") end), ","), tx(fun, "Type")], "\u{1E}"), -78)) end
+                        if names == [] and shared do note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), Enum.join([base, Enum.join(Enum.map(its(fun, "Params"), fn q -> "=" <> tx(q, "Type") end), "\u{1D}"), tx(fun, "Type")], "\u{1E}"), -78)) end
                         if names == [] do typed(t, f) else
                           case (if want == "" do none else unify(t, want, names, none_map()) end) do
                             none -> fail(e, "reference to generic function " <> tx(fun, "Name") <> " needs an expected function type")
@@ -5855,7 +5878,10 @@ defmodule AlchemTyping do
             end
           else
             kind = tx(arg, "Kind")
-            got = if kind == "lambda" or kind == "capture" do lambda_argument(c, arg, scope, param, vars, b, now) else
+            written_arg = Enum.at(args, i, nojson())
+            referenced = tx(written_arg, "Kind") == "funcref" and kind == "capture"
+            got = if referenced do maybe_reference(c, written_arg, tx(written_arg, "Name"), lambda_argument(c, arg, scope, param, vars, b, now)) else
+            if kind == "lambda" or kind == "capture" do lambda_argument(c, arg, scope, param, vars, b, now) else
               chosen = chosen_reference(c, arg, param, vars, b)
               expected00 = if resolved?(param, vars, b) do instantiate(param, vars, b) else emptied(c, chosen, args, entry, scope, vars, b, now) end
               expected01 = if expected00 == "" and nil_literal?(chosen) do nil_started(c, args, entry, scope, vars, b, now) else expected00 end
@@ -5877,6 +5903,7 @@ defmodule AlchemTyping do
                     ok({expected0, next})
                 end
               end
+            end
             end
             case got do
               error(s) -> error(s)
