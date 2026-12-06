@@ -2148,6 +2148,7 @@ defmodule AlchemTagged do
           if fields == -5 do child_edits(text, at, constructor) else
             if fields == -7 do keyword_key_edits(text, at) else
               if fields == -8 do update_edits(text, at, String.to_integer(constructor)) else
+                if fields == -86 do always_edits(text, at) else
                 if fields == -84 do twice_edits(text, at, constructor, line, column) else
                 if fields == -82 do tag_edits(text, at, constructor) else
                 if fields == -81 do updated_edits(text, at) else
@@ -2168,6 +2169,7 @@ defmodule AlchemTagged do
                       end
                     end
                   end
+                end
                 end
                 end
                 end
@@ -2238,7 +2240,10 @@ defmodule AlchemTagged do
     # (Of an insertion and a replacement at one place the replacement is
     # made first, so the insertion stands before what replaces.)
     {shut, held, opened} = with_guarded(text, starts, tree, written, Enum.filter(Enum.uniq(here), fn {_, _, _, _, fields} -> fields == -74 end), module, tables)
-    applied(text, Enum.sort_by(shut ++ held ++ again ++ statements ++ opened ++ attribute_edits(text, written), fn e -> edit_order(e) end))
+    # (A for's pattern = name <- list, paired: last, so a struct written
+    # where the pattern starts stands within its bracket.)
+    paired = Enum.flat_map(Enum.uniq(here), fn {_, line, column, _, fields} -> if fields == -87 do paired_generator_edits(text, offset(text, starts, line, column)) else [] end end)
+    applied(text, Enum.sort_by(shut ++ held ++ again ++ statements ++ opened ++ attribute_edits(text, written) ++ paired, fn e -> edit_order(e) end))
   end
 
   # ---- Values of a type a union holds ----
@@ -3222,6 +3227,51 @@ defmodule AlchemTagged do
 
   # A call at at whose result type the compiler is not given otherwise: a
   # function of that result, called at once.
+  # pattern = name <- list in a for (-87): {pattern, name} <- each value
+  # paired with itself, Enum.map(list, fn x__ -> {x__, x__} end).
+  def paired_generator_edits(text: string, at: integer): list[Edit] do
+    stop = line_stop(text, at)
+    arrow = AlchemLexer.find(text, at, "<-")
+    eq = if arrow < 0 do -1 else last_before(text, at, arrow, " = ", -1) end
+    source_end = if arrow < 0 do -1 else clause_value_end(text, arrow + 2, 0, stop) end
+    if arrow < 0 or eq < 0 or arrow > stop or source_end <= arrow do [] else
+      name = String.trim(AlchemLexer.part(text, eq + 3, arrow))
+      if not Regex.match?(~r/^[a-z_][A-Za-z0-9_]*$/, name) do [] else
+        [%Edit{start: at, stop: at, text: "{"}, %Edit{start: eq, stop: eq + 3, text: ", "}, %Edit{start: trimmed_end(text, at, arrow), stop: trimmed_end(text, at, arrow), text: "}"},
+         %Edit{start: spaces_end(text, arrow + 2), stop: spaces_end(text, arrow + 2), text: "Enum.map("}, %Edit{start: source_end, stop: source_end, text: ", fn x__ -> {x__, x__} end)"}]
+      end
+    end
+  end
+  # {:ok, x} <- f(...) where f's every tail is {:ok, value} (-86, at the
+  # value): x <- elem(f(...), 1), a clause that cannot miss.
+  def always_edits(text: string, at: integer): list[Edit] do
+    first = line_start(text, at)
+    arrow = last_before(text, first, at, "<-", -1)
+    open = if arrow < 0 do -1 else last_before(text, first, arrow, "{:ok,", -1) end
+    stop = clause_value_end(text, at, 0, line_stop(text, at))
+    pattern = if open < 0 do "" else String.trim(AlchemLexer.part(text, open, arrow)) end
+    inner = if String.starts_with?(pattern, "{:ok,") and String.ends_with?(pattern, "}") do String.trim(String.slice(pattern, 5, String.length(pattern) - 6)) else "" end
+    if inner == "" or not Regex.match?(~r/^[a-z_][A-Za-z0-9_]*$/, inner) or stop <= at do [] else
+      [%Edit{start: open, stop: trimmed_end(text, open, arrow), text: inner}, %Edit{start: at, stop: at, text: "elem("}, %Edit{start: stop, stop: stop, text: ", 1)"}]
+    end
+  end
+  def last_before(text: string, at: integer, stop: integer, word: string, best: integer): integer do
+    found = AlchemLexer.find(text, at, word)
+    if found < 0 or found >= stop do best else last_before(text, found + 1, stop, word, found) end
+  end
+  # Where a with clause's value ends: its comma or do, outside brackets.
+  def clause_value_end(text: string, at: integer, depth: integer, stop: integer): integer do
+    if at >= stop do trimmed_end(text, 0, stop) else
+      b = AlchemLexer.byte(text, at)
+      if b == 34 do clause_value_end(text, string_end(text, at), depth, stop) else
+        if b == 40 or b == 91 or b == 123 do clause_value_end(text, at + 1, depth + 1, stop) else
+          if b == 41 or b == 93 or b == 125 do clause_value_end(text, at + 1, depth - 1, stop) else
+            if depth == 0 and (b == 44 or AlchemLexer.starts?(text, at, " do")) do trimmed_end(text, 0, at) else clause_value_end(text, at + 1, depth, stop) end
+          end
+        end
+      end
+    end
+  end
   # The same name twice in one pattern (-84, AlchemTyping): the second
   # written as a name of its own, and the clause or arm given a guard that
   # the two are equal, its own guard kept before it.
