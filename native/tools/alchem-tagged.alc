@@ -2986,9 +2986,10 @@ defmodule AlchemTagged do
   # replaces.
   # (And of two insertions at one place, what a fetch's result is given
   # to, Kernel._fetched(, is made first: a variant the result is made of
-  # then stands around it.)
+  # then stands around it; so is the end of a clause made a case, which a
+  # bracket that closes the clause's value then stands before.)
   def edit_order(e: Edit): integer do
-    (if e.stop == e.start do (if e.text == "Kernel._fetched(" do 1 else 2 end) else 0 end) - 4 * e.start
+    (if e.stop == e.start do (if e.text == "Kernel._fetched(" or String.contains?(e.text, "_ -> raise(\"no function clause matches the binary\")") do 1 else 2 end) else 0 end) - 4 * e.start
   end
   def applied(text: string, edits: list[Edit]): string do
     Enum.reduce(edits, text, fn e, sofar -> AlchemLexer.part(sofar, 0, e.start) <> e.text <> AlchemLexer.part(sofar, e.stop, byte_size(sofar)) end)
@@ -4150,7 +4151,11 @@ defmodule AlchemTagged do
               guarding = if guard == AlchemJson.J.null do
                 # Before the do, so a result type learned for the function
                 # (-52), written after its ), stands before the guard.
-                if not failing do [] else [%Edit{start: do_at, stop: do_at, text: "when " <> tested <> " "}] end
+                # (The last clause needs none: what it does not take fails
+                # in its case, and a guarded last clause would leave the
+                # function taking less than every value.)
+                later = Enum.any?(functions, fn other -> text(other, "Name") == text(f, "Name") and length(AlchemJson.items_of(AlchemJson.get(other, "Params"))) == length(AlchemJson.items_of(AlchemJson.get(f, "Params"))) and (number(other, "Line") > number(f, "Line") or (number(other, "Line") == number(f, "Line") and number(other, "Column") > number(f, "Column"))) end)
+                if not failing or not later do [] else [%Edit{start: do_at, stop: do_at, text: "when " <> tested <> " "}] end
               else
                 gs = leftmost(text, starts, guard)
                 [%Edit{start: gs, stop: trimmed_end(text, gs, do_at), text: tested}]

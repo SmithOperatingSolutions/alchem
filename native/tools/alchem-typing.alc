@@ -1115,7 +1115,11 @@ defmodule AlchemTyping do
                             none -> error(at(j, d.local <> " has no field " <> label))
                             some(k) ->
                               if label in seen do error(at(j, "duplicate field " <> label)) else
-                                case pattern(c, Enum.at(children, i, nojson()), Enum.at(types, k, ""), now, outer) do
+                                # (A field not typed yet, taken as []: of
+                                # any list while the walks learn what it holds.)
+                                kid_j = Enum.at(children, i, nojson())
+                                unknown_empty = Enum.at(types, k, "") == "" and tx(kid_j, "Kind") == "list" and its(kid_j, "Children") == []
+                                case pattern(c, kid_j, if unknown_empty do "list[atom]" else Enum.at(types, k, "") end, now, outer) do
                                   error(e) -> error(e)
                                   ok({kid, next}) -> ok({fields ++ [k], kids ++ [kid], seen ++ [label], next})
                                 end
@@ -4364,7 +4368,19 @@ defmodule AlchemTyping do
     # it, struct-nil.)
     if nil_literal?(arg) and note(c, Note.named("struct-nil:" <> d.name <> "." <> label, ["nil"])) do ok({b, seen ++ [label], now}) else
     case ex(c, arg, scope, "", false, now) do
-      error(s) -> error(s)
+      # (A list written onto the field itself, back: [x | b]: of what its
+      # first value is; an empty one, the default, says nothing yet.)
+      error(s) ->
+        appended = if tx(arg, "Kind") == "binary" and tx(arg, "Op") == "++" do Enum.find([g(arg, "Left"), g(arg, "Right")], fn side -> tx(side, "Kind") == "list" and its(side, "Args") != [] end) else none end
+        listed = case appended do
+          some(side) -> side
+          none -> arg
+        end
+        first = if tx(listed, "Kind") == "list" and its(listed, "Args") != [] do quietly(c, hd(its(listed, "Args")), scope, "", now) else none end
+        case first do
+          some(t) -> if concrete?(t) and note(c, Note.named("struct:" <> d.name <> "." <> label, ["list[" <> t <> "]"])) do ok({b, seen ++ [label], now}) else error(s) end
+          none -> if empty_literal?(arg) and (c.gathering or now.shaping) do ok({b, seen ++ [label], now}) else error(s) end
+        end
       ok({t, next}) ->
         note(c, Note.named("struct:" <> d.name <> "." <> label, [t]))
         ok({b, seen ++ [label], next})
