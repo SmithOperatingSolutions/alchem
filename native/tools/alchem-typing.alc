@@ -4071,9 +4071,13 @@ defmodule AlchemTyping do
       end
       errs = atom_written(hd(parts)) == "ok" and length(parts) == 2 and error_tuple?(body)
       fits = fn(candidate: string): boolean do elem(tuple_tried(c, reducer, entry, param, scope, vars, b, candidate, f), 0) end
-      wholes = Enum.flat_map(guesses, fn g -> if "" in g do [] else (if errs do Enum.map(["string", "atom"], fn reason -> "result[" <> Enum.at(g, 1, "") <> "," <> reason <> "]" end) else ["tuple[" <> Enum.join(g, ",") <> "]"] end) end end)
-      if not sized or wholes == [] do "" else
-        if unknown == none and not errs and length(wholes) == 1 do tuple_typed(c, reducer, entry, param, vars, b, hd(wholes)) else
+      # ({:error, reason} it starts from, where the function gives {:ok,
+      # value}: a result of that reason, of the first plain value it types
+      # with.)
+      oks = atom_written(hd(parts)) == "error" and length(parts) == 2 and ok_within?(body)
+      wholes = start_wholes(guesses, errs, oks)
+      if (not sized and not oks) or wholes == [] do "" else
+        if unknown == none and not errs and not oks and length(wholes) == 1 do tuple_typed(c, reducer, entry, param, vars, b, hd(wholes)) else
           case Enum.find(wholes, fits) do
             some(found) ->
               # (The empty value is given the compiler typed, of nothing,
@@ -4230,6 +4234,25 @@ defmodule AlchemTyping do
     end
   end
   # Whether v writes {:error, reason} somewhere.
+  def start_wholes(guesses: list[list[string]], errs: boolean, oks: boolean): list[string] do
+    Enum.flat_map(guesses, fn guess ->
+      reason_type = Enum.at(guess, 1, "")
+      if "" in guess do [] else
+        if errs do ["result[" <> reason_type <> ",string]", "result[" <> reason_type <> ",atom]"] else
+          if oks do Enum.map(["integer", "string", "float", "atom", "boolean"], fn value_type -> "result[" <> value_type <> "," <> reason_type <> "]" end) else ["tuple[" <> Enum.join(guess, ",") <> "]"] end
+        end
+      end
+    end)
+  end
+  def ok_within?(v: AlchemJson.J): boolean do
+    case v do
+      AlchemJson.J.list(items) -> Enum.any?(items, fn i -> ok_within?(i) end)
+      AlchemJson.J.object(fields) ->
+        held_parts = its(v, "Args")
+        if tx(v, "Kind") == "tuple" and length(held_parts) == 2 and atom_written(hd(held_parts)) == "ok" do true else Enum.any?(fields, fn {_, x} -> ok_within?(x) end) end
+      _ -> false
+    end
+  end
   def error_tuple?(v: AlchemJson.J): boolean do
     case v do
       AlchemJson.J.list(items) -> Enum.any?(items, fn i -> error_tuple?(i) end)
@@ -6370,10 +6393,13 @@ defmodule AlchemTyping do
               # that makes it a result of that reason.)
               started = expected01 == "" and String.starts_with?(expected0, "result[") and tx(chosen, "Kind") == "tuple"
               if not started do empty_retry(c, chosen, args, entry.name, scope, expected, now, read_named(c, chosen, entry.name <> "/" <> Integer.to_string(length(args)), scope, expected, now)) else
-                case ex(c, chosen, scope, "tuple[atom," <> hd(elem(split(expected0), 1) ++ [""]) <> "]", false, now) do
+                # ({:error, reason} it starts from: Kernel._error_from_ its
+                # value's type.)
+                from_error = atom_written(hd(its(chosen, "Args") ++ [nojson()])) == "error"
+                case ex(c, chosen, scope, "tuple[atom," <> (if from_error do List.last(elem(split(expected0), 1), "") else hd(elem(split(expected0), 1) ++ [""]) end) <> "]", false, now) do
                   error(s) -> error(s)
                   ok({_, next}) ->
-                    present(c, chosen, "Kernel._ok_from_" <> List.last(elem(split(expected0), 1), ""))
+                    present(c, chosen, if from_error do "Kernel._error_from_" <> hd(elem(split(expected0), 1) ++ [""]) else "Kernel._ok_from_" <> List.last(elem(split(expected0), 1), "") end)
                     ok({expected0, next})
                 end
               end
