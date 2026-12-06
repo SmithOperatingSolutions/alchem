@@ -17,6 +17,9 @@ defmodule TreeMaps do
     u = Tree.insert(Tree.insert(nil, 3), 4)
     IO.inspect(u.r.v)
     IO.inspect(Tree.to_list(Enum.reduce([7, 6], nil, fn v, acc -> Tree.insert(acc, v) end)))
+    m = %{v: 1, l: nil}
+    m = %{m | l: %{v: 2, l: nil}}
+    IO.inspect(m.l.v)
   end
 end
 
