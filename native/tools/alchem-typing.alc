@@ -2864,6 +2864,14 @@ defmodule AlchemTyping do
     end
   end
 
+  def reduce_tried(c: Ctx, e: AlchemJson.J, scope: map[string, string], st: boolean, f: Flow, value: AlchemJson.J): string do
+    plains = ["string", "integer", "atom", "float", "boolean"]
+    candidates = if tx(value, "Kind") == "map" do Enum.flat_map(["string", "atom", "integer"], fn k -> Enum.map(plains, fn v -> "map[" <> k <> "," <> v <> "]" end) end) else Enum.map(plains, fn v -> "list[" <> v <> "]" end) end
+    case Enum.find(candidates, fn candidate -> quietly(c, e, scope, candidate, f) == some(candidate) end) do
+      some(found) -> found
+      none -> ""
+    end
+  end
   def comprehension(c: Ctx, e: AlchemJson.J, scope: map[string, string], want: string, st: boolean, f: Flow): result[tuple[string, Flow], tuple[string, string]] do
     labels = texts(e, "Labels")
     args = its(e, "Args")
@@ -2880,10 +2888,18 @@ defmodule AlchemTyping do
       initial = if length(labels) == 1 do
         value = hd(args)
         empty = (tx(value, "Kind") == "map" or tx(value, "Kind") == "list") and its(value, "Args") == [] and its(value, "Keys") == []
-        if want == "" and empty do error(at(value, "the empty reduce: value needs a type; annotate what the for is bound to, as in counts: map[string, integer] = for ... reduce: %{} do")) else
+        # (The first map or list of plain types the for is typed with, as
+        # an Enum.reduce's empty start is, empty_tried.)
+        tried = if want == "" and empty do reduce_tried(c, e, scope, st, f, value) else "" end
+        if want == "" and empty and tried == "" do error(at(value, "the empty reduce: value needs a type; annotate what the for is bound to, as in counts: map[string, integer] = for ... reduce: %{} do")) else
+          if tried != "" do
+            witnessed(c, value, tried)
+            ex(c, value, scope, tried, false, f)
+          else
           case ex(c, value, scope, want, false, f) do
             error(s) -> error(s)
             ok({t, f1}) -> ok({t, f1})
+          end
           end
         end
       else ok({"", f}) end
