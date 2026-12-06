@@ -39,6 +39,32 @@ defmodule Conform do
   def quiet(_x), do: :erlang.nif_error(:nif_not_loaded)
   @spec checked(integer) :: integer
   def checked(_x), do: :erlang.nif_error(:nif_not_loaded)
+  @spec total([integer]) :: integer
+  def total(_items), do: :erlang.nif_error(:nif_not_loaded)
+  @spec scaled(list(float), float) :: list(float)
+  def scaled(_items, _by), do: :erlang.nif_error(:nif_not_loaded)
+  @spec words(String.t()) :: [String.t()]
+  def words(_text), do: :erlang.nif_error(:nif_not_loaded)
+  @spec swapped({integer, String.t()}) :: {String.t(), integer}
+  def swapped(_pair), do: :erlang.nif_error(:nif_not_loaded)
+  @spec weight(%{String.t() => integer}) :: integer
+  def weight(_counts), do: :erlang.nif_error(:nif_not_loaded)
+  @spec inverted(%{optional(integer) => integer}) :: %{integer => integer}
+  def inverted(_map), do: :erlang.nif_error(:nif_not_loaded)
+  @spec named(atom) :: String.t()
+  def named(_atom), do: :erlang.nif_error(:nif_not_loaded)
+  @spec sized(integer) :: atom
+  def sized(_n), do: :erlang.nif_error(:nif_not_loaded)
+  @spec deep([{atom, [integer]}]) :: integer
+  def deep(_entries), do: :erlang.nif_error(:nif_not_loaded)
+  @spec trues([boolean]) :: non_neg_integer
+  def trues(_flags), do: :erlang.nif_error(:nif_not_loaded)
+  @spec bits(integer) :: [boolean]
+  def bits(_n), do: :erlang.nif_error(:nif_not_loaded)
+  @spec counted(non_neg_integer) :: [integer]
+  def counted(_n), do: :erlang.nif_error(:nif_not_loaded)
+  @spec grouped([integer]) :: {[integer], [integer]}
+  def grouped(_numbers), do: :erlang.nif_error(:nif_not_loaded)
 end
 
 IO.inspect(Conform.add(40, 2))
@@ -81,3 +107,22 @@ receive do
 end
 IO.inspect(Enum.map(["a", "bb", "ccc"], fn s -> Conform.size(s) end))
 IO.inspect(Enum.reduce(1..100_000, 0, fn n, acc -> Conform.add(acc, n) end))
+IO.inspect(Conform.total([1, 2, 3, 4]))
+IO.inspect(Conform.total([]))
+IO.inspect(Conform.scaled([1.0, 2.5, -4.0], 2.0))
+IO.inspect(Conform.words("  the quick  brown fox "))
+IO.inspect(Conform.words(""))
+IO.inspect(Conform.swapped({7, "seven"}))
+IO.inspect(Conform.weight(%{"ab" => 3, "abcd" => 1, "" => 9}))
+IO.inspect(Conform.inverted(%{1 => 10, 2 => 20, 3 => 30}))
+IO.inspect(Conform.inverted(%{}))
+IO.inspect(Conform.named(:hello))
+IO.inspect(Conform.sized(5))
+IO.inspect(Conform.sized(500))
+IO.inspect(Conform.deep([{:ab, [1, 2]}, {:abc, [10]}, {:x, []}]))
+IO.inspect(Conform.trues([true, false, true, true]))
+IO.inspect(Conform.bits(5))
+IO.inspect(length(Conform.counted(100_000)))
+IO.inspect(Enum.sum(Conform.counted(1000)))
+IO.inspect(Conform.grouped([1, 2, 3, 4, 5, 6, 7]))
+IO.inspect(Conform.total(Enum.to_list(1..200_000)))

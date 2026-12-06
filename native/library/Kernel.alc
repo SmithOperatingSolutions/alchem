@@ -1496,8 +1496,9 @@
 # stack it runs on, as Sys.native reads them; at 128 the table of the
 # functions loaded (four words each: the module, the name and the types as
 # C strings, and the address), at 136 how many it holds, at 144 the room a
-# call's result is made in, at 160 the binaries a call is given and at 256
-# the alchem_env, at 304 dlopen, dlsym and dlerror.
+# call's arguments and result are made in, at 256 the alchem_env, at 304
+# dlopen, dlsym and dlerror, and at 336 the blocks a call's arguments took
+# past its room.
 #: _nif_block/0 needs Sys.state/0
   def _nif_block(): integer do
     s = Sys.state()
@@ -1695,7 +1696,7 @@
     g
   end
 # A call starts with the room of the one before given back, and no failure.
-#: _nif_begin/3
+#: _nif_begin/3 needs _nif_unmap/1
   def _nif_begin(k: integer, floats: list[float], i: integer): integer do
     if i == 0 do
       if Sys.peek(k + 288) != 0 do
@@ -1704,6 +1705,8 @@
       end
       Sys.poke(k + 264, Sys.peek(k + 144))
       Sys.poke(k + 280, 0)
+      Kernel._nif_unmap(Sys.peek(k + 336))
+      Sys.poke(k + 336, 0)
     end
     case floats do
       [] -> 0
@@ -1713,13 +1716,110 @@
         Kernel._nif_begin(k, rest, i + 1)
     end
   end
-# The n-th binary a call is given: where its bytes are and how many.
-#: _nif_s/2 needs _nif_block/0
-  def _nif_s(n: integer, text: string): integer do
-    at = Kernel._nif_block() + 160 + 16 * n
-    Sys.poke(at, Sys.addr(text))
-    Sys.poke(at + 8, byte_size(text))
-    at
+# The blocks a call's arguments took past its room, given back.
+#: _nif_unmap/1
+  def _nif_unmap(m: integer): integer do
+    if m == 0 do 0 else
+      next = Sys.peek(m)
+      Sys.call(11, m, Sys.peek(m + 8))
+      Kernel._nif_unmap(next)
+    end
+  end
+# Room for n bytes of what a call is given, after what the call before it
+# made: from the room the alchem_env gives the function, and past it from
+# a block of its own, kept in the chain at 336 until the next call.
+#: _nif_alloc/1 needs _nif_block/0
+  def _nif_alloc(n: integer): integer do
+    k = Kernel._nif_block()
+    size = n + 15 - rem(n + 15, 16)
+    f = Sys.peek(k + 264)
+    if f + size <= Sys.peek(k + 272) do
+      Sys.poke(k + 264, f + size)
+      f
+    else
+      m = Sys.call(9, 0, size + 16, 3, 34, -1, 0)
+      if m < 0 do System.halt(71) end
+      Sys.poke(m, Sys.peek(k + 336))
+      Sys.poke(m + 8, size + 16)
+      Sys.poke(k + 336, m)
+      m + 16
+    end
+  end
+# A string as a function is given it: an alchem_binary, where its bytes
+# are and how many.
+#: _nif_bin/1 needs _nif_alloc/1
+  def _nif_bin(text: string): integer do
+    a = Kernel._nif_alloc(16)
+    Sys.poke(a, Sys.addr(text))
+    Sys.poke(a + 8, byte_size(text))
+    a
+  end
+#: _nif_put/3
+  def _nif_put(at: integer, words: list[integer], i: integer): integer do
+    case words do
+      [] -> i
+      [w | rest] ->
+        Sys.poke(at + 8 * i, w)
+        Kernel._nif_put(at, rest, i + 1)
+    end
+  end
+# A list or a tuple as a function is given it: an alchem_list, how many
+# items and where they are, of the words given.
+#: _nif_list/1 needs _nif_alloc/1 _nif_put/3
+  def _nif_list(words: list[integer]): integer do
+    n = length(words)
+    a = Kernel._nif_alloc(16 + 8 * n)
+    Sys.poke(a, n)
+    Sys.poke(a + 8, a + 16)
+    Kernel._nif_put(a + 16, words, 0)
+    a
+  end
+# A map as a function is given it: an alchem_map, how many entries, where
+# their keys are and where their values are.
+#: _nif_map/1 needs _nif_alloc/1 _nif_put/3 Enum.map/2
+  def _nif_map(pairs: list[tuple[integer, integer]]): integer do
+    n = length(pairs)
+    a = Kernel._nif_alloc(24 + 16 * n)
+    Sys.poke(a, n)
+    Sys.poke(a + 8, a + 24)
+    Sys.poke(a + 16, a + 24 + 8 * n)
+    Kernel._nif_put(a + 24, Enum.map(pairs, fn p -> elem(p, 0) end), 0)
+    Kernel._nif_put(a + 24 + 8 * n, Enum.map(pairs, fn p -> elem(p, 1) end), 0)
+    a
+  end
+#: _nif_bits/1
+  def _nif_bits(x: float): integer do
+    bits: integer = Process.__any(x)
+    bits
+  end
+#: _nif_float/1
+  def _nif_float(w: integer): float do
+    f: float = Process.__any(w)
+    f
+  end
+#: _nif_words/3
+  def _nif_words(at: integer, i: integer, done: list[integer]): list[integer] do
+    if i < 0 do done else Kernel._nif_words(at, i - 1, [Sys.peek(at + 8 * i) | done]) end
+  end
+# The items of a list a function gave.
+#: _nif_items/1 needs _nif_words/3
+  def _nif_items(w: integer): list[integer] do
+    if w == 0 do raise("a native function gave no list") end
+    Kernel._nif_words(Sys.peek(w + 8), Sys.peek(w) - 1, [])
+  end
+# The i-th of the n items of a tuple a function gave.
+#: _nif_item/3
+  def _nif_item(w: integer, i: integer, n: integer): integer do
+    if w == 0 do raise("a native function gave no tuple") end
+    if Sys.peek(w) != n do raise("a native function gave a tuple of " <> Integer.to_string(Sys.peek(w)) <> " items where its @spec has " <> Integer.to_string(n)) end
+    Sys.peek(Sys.peek(w + 8) + 8 * i)
+  end
+# The keys and values of a map a function gave.
+#: _nif_pairs/1 needs _nif_words/3 Enum.zip/2
+  def _nif_pairs(w: integer): list[tuple[integer, integer]] do
+    if w == 0 do raise("a native function gave no map") end
+    n = Sys.peek(w)
+    Enum.zip(Kernel._nif_words(Sys.peek(w + 8), n - 1, []), Kernel._nif_words(Sys.peek(w + 16), n - 1, []))
   end
 # The call of a function with the alchem_env and its arguments that are not
 # floats; what it gave, when it did not fail (alchem_raise).
