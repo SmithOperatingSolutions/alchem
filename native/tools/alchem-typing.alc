@@ -2316,7 +2316,56 @@ defmodule AlchemTyping do
     end
   end
 
+  # value || default where the value is never nil or false, a string or a
+  # number: the value (Kernel._kept); and where it is always nil, a key a
+  # map written with atoms does not have: the default (Kernel._other). The
+  # compiler is given the function of the two, the operator a comma (-77).
+  def or_value(c: Ctx, e: AlchemJson.J, scope: map[string, string], f: Flow): option[result[tuple[string, Flow], tuple[string, string]]] do
+    left = g(e, "Left")
+    right = g(e, "Right")
+    if tx(e, "Op") != "or" do none else
+      nothing: list[Note] = []
+      scratch = held(Agent.start(fn -> nothing end))
+      first = one(%Ctx{c | notes: scratch}, left, scope, "", f)
+      absent = nil_literal?(left) or Enum.any?(Agent.get(scratch, fn made -> made end), fn n ->
+        case n do
+          Note.tagged(_, l, k, _, fields) -> fields == -71 and l == num(left, "Line") and k == num(left, "Column")
+          _ -> false
+        end
+      end)
+      Agent.stop(scratch)
+      a = case first do
+        ok({t, _}) -> t
+        error(_) -> ""
+      end
+      b = case quietly(c, right, scope, "", f) do
+        some(t) -> t
+        none -> ""
+      end
+      plain = fn(t: string): boolean do concrete?(t) and t != "boolean" and t != "void" and not String.starts_with?(t, "option[") and t != "Binary.switch" end
+      made = if absent and a in ["atom", "option[atom]"] and plain.(b) do "Kernel._other" else (if a == b and plain.(a) and a != "atom" do "Kernel._kept" else "" end) end
+      if made == "" do none else
+        case ex(c, left, scope, "", false, f) do
+          error(s) -> some(error(s))
+          ok({_, f1}) ->
+            case ex(c, right, scope, "", false, f1) do
+              error(s) -> some(error(s))
+              ok({_, f2}) ->
+                present(c, e, made)
+                note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), "", -77))
+                some(typed(b, f2))
+            end
+        end
+      end
+    end
+  end
   def binary(c: Ctx, e: AlchemJson.J, scope: map[string, string], f: Flow): result[tuple[string, Flow], tuple[string, string]] do
+    case or_value(c, e, scope, f) do
+      some(done) -> done
+      none -> binary_plain(c, e, scope, f)
+    end
+  end
+  def binary_plain(c: Ctx, e: AlchemJson.J, scope: map[string, string], f: Flow): result[tuple[string, Flow], tuple[string, string]] do
     left = g(e, "Left")
     right = g(e, "Right")
     empty_left = (tx(left, "Kind") == "list" or tx(left, "Kind") == "map") and its(left, "Args") == []
