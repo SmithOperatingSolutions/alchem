@@ -3527,7 +3527,8 @@ defmodule AlchemTyping do
           body = lambda_tail(c, binds ++ body0, result == "tuple[]")
           # (Elixir's {:ok, value} and {:error, reason} where the body
           # ends: a result, as a function's whose result is learned.)
-          tagged = result == "" and tail_tags(body) == "tagged"
+          # (Only where both are there: {:ok, value} alone is a tuple.)
+          tagged = result == "" and tail_tags(body) == "tagged" and both_tails?(c, body, local, f)
           inner = %Flow{f | yielding: false, yield: "", inferring: true, infer: if tagged do "result[?,?]" else result end, shaping: false}
           # Where every way out of the function raises it never returns a
           # value, and its result type does not matter.
@@ -3549,6 +3550,18 @@ defmodule AlchemTyping do
     end
   end
 
+  # Whether a function's body, walked as one of a result, gives both of
+  # its types: an {:ok, value} and an {:error, reason}.
+  def both_tails?(c: Ctx, body: list[AlchemJson.J], local: map[string, string], f: Flow): boolean do
+    nothing: list[Note] = []
+    scratch = held(Agent.start(fn -> nothing end))
+    walked = block(%Ctx{c | notes: scratch}, body, local, "?", %Flow{f | yielding: false, yield: "", inferring: true, infer: "result[?,?]", shaping: false})
+    Agent.stop(scratch)
+    case walked do
+      ok({_, after}) -> not String.contains?(after.infer, "?")
+      error(_) -> false
+    end
+  end
   # An empty %{} or [] that an accumulator starts from, as in
   # Enum.reduce(list, %{}, fn x, acc -> Map.put(acc, k, v) end): of the type
   # what the function's last line makes of it gives, typed with the
