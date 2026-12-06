@@ -1744,7 +1744,9 @@ defmodule AlchemTyping do
       error(s) -> error(s)
       ok({t, next}) ->
         case held_type(t) do
-          some(x) -> if unwrap and present(c, e, "Kernel._present") do ok({x, next}) else ok({t, next}) end
+          # (A field of a field, t.right.value: the first one's value,
+          # which starts where the whole does, by how deep it is, -76.)
+          some(x) -> if unwrap and (if tx(e, "Kind") == "field" do note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), Integer.to_string(field_depth(e)), -76)) else present(c, e, "Kernel._present") end) do ok({x, next}) else ok({t, next}) end
           none -> ok({t, next})
         end
     end
@@ -4165,6 +4167,15 @@ defmodule AlchemTyping do
     note(c, Note.named("struct-nil:" <> d.name <> "." <> fd.name, ["nil"]))
     fail(e, "missing field " <> fd.name <> ": its default, nil, is no " <> fd.type)
   end
+  # As learned_field, for a field so far only nil: a value not typed yet
+  # (a call of the function being learned) is passed over while the walks
+  # learn, and typed on a later one.
+  def later_field(c: Ctx, d: Decl, label: string, arg: AlchemJson.J, scope: map[string, string], b: map[string, string], seen: list[string], now: Flow): result[tuple[map[string, string], list[string], Flow], tuple[string, string]] do
+    case learned_field(c, d, label, arg, scope, b, seen, now) do
+      error(s) -> if c.gathering or now.shaping do ok({b, seen ++ [label], now}) else error(s) end
+      ok(done) -> ok(done)
+    end
+  end
   def struct_fields(types: map[string, Decl], names: map[string, list[string]]): map[string, Decl] do
     Map.new(Enum.map(Map.to_list(types), fn {k, d} ->
       if d.attribute != "defstruct" do {k, d} else
@@ -4227,6 +4238,10 @@ defmodule AlchemTyping do
                           # so where the program writes it; the default is
                           # the struct's.)
                           own_default = num(arg, "Line") == num(fd.default, "Line") and num(arg, "Column") == num(fd.default, "Column")
+                          # (A field so far only nil, given a value here, in
+                          # an update too: of that value's type from now.)
+                          only_nil = fd.type == "atom" and d.attribute == "defstruct" and Map.has_key?(c.names, "struct-nil:" <> d.name <> "." <> label) and not Map.has_key?(c.names, "struct:" <> d.name <> "." <> label)
+                          if only_nil and not nil_literal?(arg) do later_field(c, d, label, arg, scope, b, seen, now) else
                           if nil_literal?(arg) and String.starts_with?(expected, "option[") and (own_default or note(c, Note.tagged(current_source(c), num(arg, "Line"), num(arg, "Column"), "none", 0))) do ok({b, seen ++ [label], now}) else
                           case ex(c, arg, scope, expected, false, now) do
                             error(s) -> error(s)
@@ -4235,6 +4250,7 @@ defmodule AlchemTyping do
                                 some(b1) -> ok({b1, seen ++ [label], next})
                                 none -> error(at(arg, "field " <> label <> ": expected " <> instantiate(fd.type, d.params, b) <> ", found " <> t))
                               end
+                          end
                           end
                           end
                           end
@@ -7084,7 +7100,9 @@ defmodule AlchemTyping do
           # this call gives, not of both.)
           guessed = not Map.has_key?(c.names, "params:" <> tx(fun, "Name")) and Map.has_key?(c.names, "params-empty:" <> tx(fun, "Name"))
           # (A value, or nil, for a parameter that may be nil: its own.)
-          if tx(p, "Type") == "option[" <> t <> "]" or (nil_literal?(a) and String.starts_with?(tx(p, "Type"), "option[")) do false else
+          # (And a field not yet known to hold more than nil, an atom
+          # until the walks learn what else: the last walk checks it.)
+          if tx(p, "Type") == "option[" <> t <> "]" or ((nil_literal?(a) or t == "atom") and String.starts_with?(tx(p, "Type"), "option[")) do false else
           if t != tx(p, "Type") and concrete?(t) and guessed do
             note(c, Note.named("params:" <> tx(fun, "Name"), Enum.map(Enum.with_index(its(fun, "Params")), fn {q, k} -> if k == i do t else tx(q, "Type") end end)))
           else
@@ -7114,7 +7132,9 @@ defmodule AlchemTyping do
             wanted = if tx(p, "Type") != "" do tx(p, "Type") else maybe_head(c, fun, length(ts)) end
             case ex(c, a, scope, wanted, false, now) do
               # ([] or %{} given to a parameter not typed: started_type.)
-              error(s) -> started_empty(a, p, ts, now, s)
+              # (A field not yet known to hold more than nil, where one
+              # that may be nil is taken, while the walks learn: as it.)
+              error(s) -> if (c.gathering or now.shaping) and String.starts_with?(wanted, "option[") and quietly(c, a, scope, "", now) == some("atom") do ok({ts ++ [wanted], now}) else started_empty(a, p, ts, now, s) end
               ok({t, next}) -> ok({ts ++ [t], next})
             end
         end

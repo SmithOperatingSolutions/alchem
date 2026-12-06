@@ -2080,6 +2080,7 @@ defmodule AlchemTagged do
           if fields == -5 do child_edits(text, at, constructor) else
             if fields == -7 do keyword_key_edits(text, at) else
               if fields == -8 do update_edits(text, at, String.to_integer(constructor)) else
+                if fields == -76 do present_field_edits(text, at, constructor) else
                 if fields == -9 do field_edits(text, at, constructor) else
                   if fields == -10 or fields == -11 do test_edits(text, at, constructor, fields == -11) else
                     if fields == -12 do typed_call_edits(text, at, compiled_type(constructor, module, tables)) else
@@ -2094,6 +2095,7 @@ defmodule AlchemTagged do
                       end
                     end
                   end
+                end
                 end
               end
             end
@@ -2354,6 +2356,13 @@ defmodule AlchemTagged do
     # A capture's &1.field is noted at its field, after the dot.
     dot = if found < 0 and depth == "1" and AlchemLexer.byte(text, at - 1) == 46 do at - 1 else found end
     if dot < 0 or AlchemLexer.part(text, dot + 1, dot + 1 + byte_size(name)) != name do [] else [%Edit{start: dot, stop: dot + 1 + byte_size(name), text: "[:" <> name <> "]"}] end
+  end
+  # t.right.value where t.right may be nil (-76, the depth of t.right):
+  # Kernel._present(t.right).value, which fails for nil as Elixir's does.
+  def present_field_edits(text: string, at: integer, depth: string): list[Edit] do
+    stop = name_end(text, at)
+    dot = nth_dot(text, at, stop, String.to_integer(depth) + 1)
+    if dot < 0 do [] else [%Edit{start: at, stop: at, text: "Kernel._present("}, %Edit{start: dot, stop: dot, text: ")"}] end
   end
   def nth_dot(text: string, at: integer, stop: integer, n: integer): integer do
     if at >= stop do -1 else
@@ -3680,13 +3689,27 @@ defmodule AlchemTagged do
       result = "option[tuple[" <> Enum.join(Enum.map(pairs, fn {_, t} -> compiled_type(t, module, tables) end), ", ") <> "]]"
       inner = Enum.reduce(Enum.reverse(matches), "some(" <> names <> ")", fn {bin, spec, texts, parts}, body ->
         # pattern = name: the name's value matched by the pattern.
+        # (Of a value that may be nil, where the pattern is a struct's:
+        # what it holds, and no match for nil.)
+        place = Enum.find_index(written_patterns, fn w -> w == bin end)
+        held = case place do
+          some(k) -> if length(written_patterns) == 1 do typ else Enum.at(elem(AlchemTypeNames.split_type(typ), 1), k, "") end
+          none -> ""
+        end
+        maybe = String.starts_with?(String.trim(held), "option[") and String.starts_with?(hd(texts), "%")
+        if spec == [-1] and maybe do "case " <> bin <> "__m do some(" <> bin <> ") -> case " <> bin <> " do " <> hd(texts) <> " -> " <> body <> (if Enum.at(texts, 1, "") == "sure" do "" else " _ -> none" end) <> " end _ -> none end" else
         if spec == [-1] do "case " <> bin <> " do " <> hd(texts) <> " -> " <> body <> (if Enum.at(texts, 1, "") == "sure" do "" else " _ -> none" end) <> " end" else
           "case Binary.parts(" <> bin <> ", " <> numbers(spec) <> ", " <> quoted_texts(texts) <> ", bits__sizes) do some([" <> Enum.join(Enum.map(parts, fn part -> given_part(part, pairs) end), ", ") <> "]) -> " <> body <> " _ -> none end"
+        end
         end
       end)
       # The compiler refuses an arm no value reaches.
       failing = if Enum.all?(patterns, fn p -> sure_bits?(p) end) do "" else "\n      _ -> none" end
-      function = "\n  defp " <> helper <> "(bits__value: " <> compiled_type(typ, module, tables) <> ", bits__sizes: list[integer]): " <> result <> " do\n    case bits__value do\n      " <> subject <> " -> " <> inner <> failing <> "\n    end\n  end\n"
+      # (A name that may be nil is taken apart within: bound as name__m.)
+      maybes = Enum.flat_map(matches, fn {bin, spec, _, _} -> if spec == [-1] and String.contains?(inner, "case " <> bin <> "__m do some(") do [bin] else [] end end)
+      renamed = Enum.map(written_patterns, fn w -> if w in maybes do w <> "__m" else w end end)
+      subject_m = if length(renamed) == 1 do hd(renamed) else "{" <> Enum.join(renamed, ", ") <> "}" end
+      function = "\n  defp " <> helper <> "(bits__value: " <> compiled_type(typ, module, tables) <> ", bits__sizes: list[integer]): " <> result <> " do\n    case bits__value do\n      " <> subject_m <> " -> " <> inner <> failing <> "\n    end\n  end\n"
       given = "[" <> Enum.join(sizes, ", ") <> "]"
       placed = if fields == -61 do with_bits(text, starts, tokens, spans, helper, names, given, places, edits) else if fields == -17 do arm_bits(text, tokens, spans, at, tree, line, column, helper, names, given, edits) else
         if fields == -19 do bind_bits(text, starts, exprs, tree, spans, line, column, helper, names, given) else clause_bits(text, starts, tokens, tree, spans, line, column, helper, names, given, edits, tag, Enum.any?(patterns, fn p -> can_fail?(p) end)) end
