@@ -1140,7 +1140,10 @@ defmodule AlchemTagged do
               end
           end
           case extent do
-            some({from, to}) -> if to > from do [%Edit{start: from, stop: from, text: "Float.from_integer("}, %Edit{start: to, stop: to, text: ")"}] else [] end
+            # ((a - b) * c is placed at a: it runs from its bracket.)
+            some({from0, to}) ->
+              from = opened_from(text, from0, unopened(text, from0, to, 0, 0))
+              if to > from do [%Edit{start: from, stop: from, text: "Float.from_integer("}, %Edit{start: to, stop: to, text: ")"}] else [] end
             none -> []
           end
         none -> []
@@ -2182,6 +2185,23 @@ defmodule AlchemTagged do
   # kind of the expression. It is given wrapped in the constructor: its
   # extent is what the parser noted of it (AlchemParse.parse_expressions),
   # or, for a literal or a name read as a pattern or an operand, its token.
+  # How many brackets text closes between from and to that it opened
+  # before from, and where the n-th of those before from opens.
+  def unopened(text: string, at: integer, to: integer, depth: integer, least: integer): integer do
+    if at >= to do 0 - least else
+      b = AlchemLexer.byte(text, at)
+      if b == 34 do unopened(text, string_end(text, at), to, depth, least) else
+        now = if b == 40 do depth + 1 else (if b == 41 do depth - 1 else depth end) end
+        unopened(text, at + 1, to, now, if now < least do now else least end)
+      end
+    end
+  end
+  def opened_from(text: string, from: integer, n: integer): integer do
+    if n <= 0 or from <= 0 do from else
+      before = blank_back(text, from - 1)
+      if AlchemLexer.byte(text, before) == 40 do opened_from(text, before, n - 1) else from end
+    end
+  end
   def wrap_edits(text: string, starts: map[integer, integer], exprs: list[tuple[integer, integer, string, integer, integer, integer, integer]], line: integer, column: integer, made: string): list[Edit] do
     [constructor | rest] = String.split(made, "\u{1E}")
     kind = Enum.at(rest, 0, "")
@@ -2189,7 +2209,8 @@ defmodule AlchemTagged do
       some({_, _, _, l1, c1, l2, c2}) ->
         from = offset(text, starts, l1, c1)
         to = if l2 == 0 do byte_size(text) else offset(text, starts, l2, c2) end
-        if from < 0 or to < from do none else some({from, trimmed_end(text, from, before_do(text, from, to))}) end
+        # ((a - b) * c is placed at a: it runs from its bracket.)
+        if from < 0 or to < from do none else some({opened_from(text, from, unopened(text, from, trimmed_end(text, from, before_do(text, from, to)), 0, 0)), trimmed_end(text, from, before_do(text, from, to))}) end
       none ->
         at = offset(text, starts, line, column)
         # (An Erlang call, :timer.sleep(5), runs from its colon.)

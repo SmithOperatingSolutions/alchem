@@ -7318,7 +7318,9 @@ defmodule AlchemTyping do
       Enum.flat_map(Enum.with_index(its(fun, "Params")), fn {_, i} ->
         key = tx(fun, "Name") <> ":" <> Integer.to_string(i)
         given = Enum.flat_map(Map.to_list(names), fn {k, v} -> if String.starts_with?(k, "argshape:" <> key <> "\u{1F}") do v else [] end end)
-        if given == [] or Map.has_key?(names, "union:" <> key) do [] else
+        heads = head_shapes(fun, i)
+        same = length(Enum.uniq(Enum.map(heads, fn {_, count} -> count end))) == 1 and alike_tuples?(given)
+        if given == [] or same or Map.has_key?(names, "union:" <> key) do [] else
           shapes = Enum.map(head_shapes(fun, i), fn {tag, count} ->
             written = if count == 0 do atom_text(tag) else "{" <> atom_text(tag) <> String.duplicate(", integer", count) <> "}" end
             fits = fn(sh: string): boolean do (sh == atom_text(tag) or String.starts_with?(sh, "{" <> atom_text(tag) <> ",")) and shape_commas(String.graphemes(sh), 0, 0) == count end
@@ -8213,6 +8215,13 @@ defmodule AlchemTyping do
     numbers = Enum.sort(shapes) == ["float", "integer"]
     numbers or (tagged != [] and length(results) < length(shapes) and not (length(shapes) == 2 and "nil" in shapes and length(tagged) == 0))
   end
+  # Shapes that are each a tuple of a tag and values of the same types,
+  # {:c, float} and {:f, float}: one type of tuple, which a pattern of any
+  # tag takes ({unit, t}), and no union.
+  def alike_tuples?(shapes: list[string]): boolean do
+    rests = Enum.map(shapes, fn sh -> if String.starts_with?(sh, "{:") and String.contains?(sh, ", ") do String.slice(sh, byte_size(hd(String.split(sh, ", "))), String.length(sh)) else "" end end)
+    not ("" in rests) and length(Enum.uniq(rests)) == 1
+  end
   def tag_shape?(s: string): boolean do String.starts_with?(s, ":") or String.starts_with?(s, "{:") end
   # ({:ok, value} and {:error, reason} alone: {:ok, head, rest} is a tuple.)
   def result_shape?(s: string): boolean do (String.starts_with?(s, "{:ok, ") or String.starts_with?(s, "{:error, ")) and shape_commas(String.graphemes(s), 0, 0) == 1 end
@@ -8238,7 +8247,7 @@ defmodule AlchemTyping do
       shapes = if not replaced do seen else
         Enum.filter(seen, fn sh -> not (String.contains?(sh, "atom") and Enum.any?(seen, fn other -> other != sh and not String.contains?(other, "atom") and hd(String.split(other, ",")) == hd(String.split(sh, ",")) and shape_commas(String.graphemes(other), 0, 0) == shape_commas(String.graphemes(sh), 0, 0) end)) end)
       end
-      if length(shapes) < 2 or not literal_shapes?(shapes) or tx(fun, "Type") != "void" or local_name(fun) == "main" or tx(fun, "Test") != "" do [] else
+      if length(shapes) < 2 or not literal_shapes?(shapes) or alike_tuples?(shapes) or tx(fun, "Type") != "void" or local_name(fun) == "main" or tx(fun, "Test") != "" do [] else
         # (An integer here and a float there: a number, the library's
         # union that holds either, which arithmetic takes: number_value.)
         union = if Enum.sort(shapes) == ["float", "integer"] do "=Binary.switch" else Enum.join(Enum.sort(shapes), " | ") end
