@@ -2148,6 +2148,7 @@ defmodule AlchemTagged do
           if fields == -5 do child_edits(text, at, constructor) else
             if fields == -7 do keyword_key_edits(text, at) else
               if fields == -8 do update_edits(text, at, String.to_integer(constructor)) else
+                if fields == -84 do twice_edits(text, at, constructor, line, column) else
                 if fields == -82 do tag_edits(text, at, constructor) else
                 if fields == -81 do updated_edits(text, at) else
                 if fields == -78 do number_reference_edits(text, at, constructor, module, tables) else
@@ -2167,6 +2168,7 @@ defmodule AlchemTagged do
                       end
                     end
                   end
+                end
                 end
                 end
                 end
@@ -3213,6 +3215,59 @@ defmodule AlchemTagged do
 
   # A call at at whose result type the compiler is not given otherwise: a
   # function of that result, called at once.
+  # The same name twice in one pattern (-84, AlchemTyping): the second
+  # written as a name of its own, and the clause or arm given a guard that
+  # the two are equal, its own guard kept before it.
+  def twice_edits(text: string, at: integer, name: string, line: integer, column: integer): list[Edit] do
+    fresh = name <> "__" <> Integer.to_string(line) <> "_" <> Integer.to_string(column)
+    stop = line_stop(text, at)
+    # (A def's head: its parameters' bracket closes the patterns; else an
+    # arm, from the line's start, whose -> does.)
+    first = line_start(text, at)
+    lead = String.trim_leading(AlchemLexer.part(text, first, stop))
+    headed = String.starts_with?(lead, "def ") or String.starts_with?(lead, "defp ")
+    open = if headed do AlchemLexer.index_of(text, first, 40) else -1 end
+    {kind, place} = if headed do (if open < 0 or open > at do {"", -1} else {"head", closing(text, open + 1, 1)} end) else pattern_close(text, spaces_end(text, first), 0, stop) end
+    test = name <> " == " <> fresh
+    renamed = %Edit{start: at, stop: at + byte_size(name), text: fresh}
+    # (A head that takes a value apart by name = pattern or <<...>> is made
+    # a function of its own, which tests the two: pattern_bits.)
+    apart = headed and place > open and (String.contains?(AlchemLexer.part(text, open, place), " = ") or String.contains?(AlchemLexer.part(text, open, place), "<<"))
+    if apart and AlchemLexer.starts?(text, at, name) do [renamed] else
+    if not AlchemLexer.starts?(text, at, name) or kind == "" do [] else
+      if kind == "arm" do
+        guard = AlchemLexer.find(text, at, " when ")
+        if guard > 0 and guard < place do [renamed, %Edit{start: guard + 6, stop: guard + 6, text: "("}, %Edit{start: trimmed_end(text, guard, place), stop: trimmed_end(text, guard, place), text: ") and " <> test}] else [renamed, %Edit{start: trimmed_end(text, at, place), stop: trimmed_end(text, at, place), text: " when " <> test}] end
+      else
+        after = spaces_end(text, place)
+        if AlchemLexer.starts?(text, after, "when ") do
+          ending = head_do(text, after + 5, stop)
+          if ending < 0 do [] else [renamed, %Edit{start: after + 5, stop: after + 5, text: "("}, %Edit{start: trimmed_end(text, after, ending), stop: trimmed_end(text, after, ending), text: ") and " <> test}] end
+        else [renamed, %Edit{start: place, stop: place, text: " when " <> test}] end
+      end
+    end
+    end
+  end
+  # From inside a pattern: where the parameters' bracket closes (head,
+  # after it) or the arm's -> is, on the line.
+  def pattern_close(text: string, at: integer, depth: integer, stop: integer): tuple[string, integer] do
+    if at >= stop do {"", -1} else
+      b = AlchemLexer.byte(text, at)
+      if b == 34 do pattern_close(text, string_end(text, at), depth, stop) else
+        if b == 40 or b == 91 or b == 123 do pattern_close(text, at + 1, depth + 1, stop) else
+          if b == 41 or b == 93 or b == 125 do (if depth == 0 do {"head", at + 1} else pattern_close(text, at + 1, depth - 1, stop) end) else
+            if depth == 0 and AlchemLexer.starts?(text, at, "->") do {"arm", at} else pattern_close(text, at + 1, depth, stop) end
+          end
+        end
+      end
+    end
+  end
+  # Where a head's guard ends: its , do: or do.
+  def head_do(text: string, at: integer, stop: integer): integer do
+    if at >= stop do -1 else
+      if AlchemLexer.starts?(text, at, ", do:") or AlchemLexer.starts?(text, at, " do") do at else head_do(text, at + 1, stop) end
+    end
+  end
   # elem(shape, 0) of a union of tuples of tags (-82, AlchemTyping.tag_of):
   # (case shape do Ctor(_, _) -> :tag ... end).
   def tag_edits(text: string, at: integer, made: string): list[Edit] do
@@ -3929,7 +3984,15 @@ defmodule AlchemTagged do
       {written_patterns, matches, sizes} = taken_apart(text, starts, patterns, spans, untyped)
       subject = if length(written_patterns) == 1 do hd(written_patterns) else "{" <> Enum.join(written_patterns, ", ") <> "}" end
       result = "option[tuple[" <> Enum.join(Enum.map(pairs, fn {_, t} -> compiled_type(t, module, tables) end), ", ") <> "]]"
-      inner = Enum.reduce(Enum.reverse(matches), "some(" <> names <> ")", fn {bin, spec, texts, parts}, body ->
+      # (A name taken twice, x and x__L_C, twice_edits: what is found only
+      # where the two are equal.)
+      seen_text = Enum.join(written_patterns, " ") <> " " <> Enum.join(Enum.flat_map(matches, fn {_, _, texts, _} -> texts end), " ")
+      twice = Enum.uniq(Enum.flat_map(Regex.scan(~r/([a-z_][A-Za-z0-9_]*)__([0-9]+)_([0-9]+)/, seen_text), fn found ->
+        base = Enum.at(found, 1, "")
+        if base != "" and not String.starts_with?(base, "bits") do [base <> " == " <> Enum.at(found, 0, "")] else [] end
+      end))
+      found_value = if twice == [] do "some(" <> names <> ")" else "if " <> Enum.join(twice, " and ") <> " do some(" <> names <> ") else none end" end
+      inner = Enum.reduce(Enum.reverse(matches), found_value, fn {bin, spec, texts, parts}, body ->
         # pattern = name: the name's value matched by the pattern.
         # (Of a value that may be nil, where the pattern is a struct's:
         # what it holds, and no match for nil.)
@@ -3954,7 +4017,7 @@ defmodule AlchemTagged do
       function = "\n  defp " <> helper <> "(bits__value: " <> compiled_type(typ, module, tables) <> ", bits__sizes: list[integer]): " <> result <> " do\n    case bits__value do\n      " <> subject_m <> " -> " <> inner <> failing <> "\n    end\n  end\n"
       given = "[" <> Enum.join(sizes, ", ") <> "]"
       placed = if fields == -61 do with_bits(text, starts, tokens, spans, helper, names, given, places, edits) else if fields == -17 do arm_bits(text, tokens, spans, at, tree, line, column, helper, names, given, edits) else
-        if fields == -19 do bind_bits(text, starts, exprs, tree, spans, line, column, helper, names, given) else clause_bits(text, starts, tokens, tree, spans, line, column, helper, names, given, edits, tag, Enum.any?(patterns, fn p -> can_fail?(p) end)) end
+        if fields == -19 do bind_bits(text, starts, exprs, tree, spans, line, column, helper, names, given) else clause_bits(text, starts, tokens, tree, spans, line, column, helper, names, given, edits, tag, Enum.any?(patterns, fn p -> can_fail?(p) end) or twice != []) end
       end
       end
       # A clause's guard is a call (the compiler takes no case there): the

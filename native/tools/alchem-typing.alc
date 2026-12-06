@@ -1168,7 +1168,12 @@ defmodule AlchemTyping do
             # Bound again in this pattern: the same name twice. Bound before
             # it: Elixir's rebinding, a variable of its own from here on.
             here = Map.get(scope, p.name <> "#name") != Map.get(outer, p.name <> "#name") or not Map.has_key?(outer, p.name)
-            if Map.has_key?(scope, p.name) and here do error(at(j, "immutable binding " <> AlchemLexer.go_quote(p.name) <> " already defined")) else ok({p, rebound(c, j, scope, p.name, typ)}) end
+            # (The same name twice in one pattern takes the same value
+            # twice, as Elixir's: the compiler is given the second as a
+            # name of its own and a guard that they are equal, -84.)
+            if Map.has_key?(scope, p.name) and here do
+              if Map.get(scope, p.name, "") == typ and typ != "" and note(c, Note.tagged(current_source(c), num(j, "Line"), num(j, "Column"), p.name, -84)) do ok({p, scope}) else error(at(j, "immutable binding " <> AlchemLexer.go_quote(p.name) <> " already defined")) end
+            else ok({p, rebound(c, j, scope, p.name, typ)}) end
           end
         end
       "literal" -> if p.vkind != typ do error(at(j, "pattern type does not match " <> typ)) else ok({p, scope}) end
@@ -7824,6 +7829,20 @@ defmodule AlchemTyping do
     end
   end
   # The values put onto name in j: x of [x | name], and of name ++ [x].
+  # Whether a pattern binds one name twice, {x, x}.
+  def repeated_names?(pj: AlchemJson.J): boolean do
+    found = Enum.filter(pattern_names(pj), fn n -> n != "_" and not String.starts_with?(n, "_") end)
+    length(Enum.uniq(found)) < length(found)
+  end
+  def pattern_names(j: AlchemJson.J): list[string] do
+    case j do
+      AlchemJson.J.list(items) -> Enum.flat_map(items, fn i -> pattern_names(i) end)
+      AlchemJson.J.object(fields) ->
+        here = if tx(j, "Kind") == "name" do [tx(j, "Name")] else [] end
+        here ++ Enum.flat_map(fields, fn {k, v} -> if k == "Guard" do [] else pattern_names(v) end end)
+      _ -> []
+    end
+  end
   def heads_onto(j: AlchemJson.J, name: string): list[AlchemJson.J] do
     case j do
       AlchemJson.J.list(items) -> Enum.flat_map(items, fn i -> heads_onto(i, name) end)
@@ -8827,7 +8846,8 @@ defmodule AlchemTyping do
                       case guarded do
                         error(stop) -> error(stop)
                         ok(f1) ->
-                          rows = done ++ [{p, not AlchemJson.null?(guard)}]
+                          # (A name twice in it is a guard too: twice_edits.)
+                          rows = done ++ [{p, not AlchemJson.null?(guard) or repeated_names?(pj)}]
                           case block(c, its(arm, "Body"), branch, result, f1) do
                             # This arm's value has no type of its own; a
                             # later arm may settle it.
