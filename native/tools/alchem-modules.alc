@@ -553,7 +553,9 @@ defmodule AlchemModules do
         nv_codes = Enum.map(native_split(nv_given, 0, 0, 0), fn t -> native_code(t) end)
         nv_back = if String.trim(result) == ":ok" do "v" else native_code(result) end
         whole = Enum.filter(nv_codes, fn t -> t != "f" end)
-        if (not short and not long) or nv_back == "" or Enum.any?(nv_codes, fn t -> t == "" end) or length(whole) > 5 or length(nv_codes) - length(whole) > 8 do [] else
+        refused = native_refused(name, native_split(nv_given, 0, 0, 0), nv_codes, result, nv_back, length(whole), length(nv_codes) - length(whole))
+        if not short and not long do [] else
+        if refused != "" do [nv_indent <> "@native_refused__ " <> inspect(refused)] else
           names = Enum.map(Enum.with_index(nv_codes), fn {_, i} -> "n" <> Integer.to_string(i + 1) <> "__" end)
           paired = Enum.zip(names, nv_codes)
           nv_params = Enum.join(Enum.map(paired, fn {n, t} -> n <> ": " <> native_alchem(t) end), ", ")
@@ -565,9 +567,19 @@ defmodule AlchemModules do
           gives = native_given(nv_back, nv_call)
           written = nv_indent <> "def " <> name <> "(" <> nv_params <> "): " <> native_alchem(nv_back) <> " do " <> gives <> " end"
           [""] ++ Enum.map(Enum.take(nv_rest, nv_blank), fn _ -> "" end) ++ [written] ++ (if long do ["", ""] else [] end)
-        end
+        end end
       _ -> []
     end
+  end
+  # Why a native function's @spec cannot be taken, "" where it can: the
+  # parser says it where the @spec stands (AlchemParse.constant_decl).
+  def native_refused(name: string, written: list[string], nv_codes: list[string], result: string, nv_back: string, nv_words: integer, floats: integer): string do
+    taken = ": a native function takes and gives integers, floats, booleans, binaries (String.t()), atoms, and lists, tuples and maps of them, and may give :ok"
+    untaken = Enum.filter(Enum.zip(written, nv_codes), fn {_, c} -> c == "" end)
+    if untaken != [] do "the @spec of the native function " <> name <> " writes " <> String.trim(elem(hd(untaken), 0)) <> taken else
+    if nv_back == "" do "the @spec of the native function " <> name <> " writes " <> String.trim(result) <> taken else
+    if nv_words > 5 do "the native function " <> name <> " takes " <> Integer.to_string(nv_words) <> " arguments that are not floats, and a native function takes at most 5" else
+    if floats > 8 do "the native function " <> name <> " takes " <> Integer.to_string(floats) <> " floats, and a native function takes at most 8" else "" end end end end
   end
   def native_body?(line: string): boolean do
     String.contains?(line, "NIF.error(") or String.contains?(line, ":erlang.nif_error(")

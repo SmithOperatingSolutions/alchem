@@ -28,7 +28,11 @@ end
 ```
 
 - `NIF.load(path)` loads the library at `path` with the system's suffix
-  (`.so`) and gives `:ok`.
+  (`.so`) and gives `:ok`, or as Erlang's `{:error, {:load_failed, text}}`
+  where it cannot be loaded and `{:error, {:bad_lib, text}}` where it was
+  not made with `alchem_nif.h` (`Binary.nif_loaded`). A native function of
+  a module whose library did not load fails when it is called, with the
+  text.
 - A native function is a `@spec` with, after it, a `def` of the same name
   whose body is `NIF.error(reason)`, on its line or in a `do` block of one
   line. The `@spec` is the function's type: there is nothing to infer one
@@ -47,17 +51,31 @@ with the two functions.
 The types a `@spec` may write, and what the library's function takes and
 gives for each:
 
-| `@spec` | Letter | C |
+| `@spec` | Letters | C |
 | --- | --- | --- |
 | `integer`, `non_neg_integer`, `pos_integer`, `neg_integer` | `i` | `int64_t` |
 | `float` | `f` | `double` |
 | `boolean` | `b` | `bool` |
 | `binary`, `String.t()` | `s` | `const alchem_binary *`; as the result `alchem_binary *` |
+| `atom`, `module()` | `a` | `const alchem_binary *`, the atom's name |
+| `[t]`, `list(t)` | `[t]` | `const alchem_list *`; as the result `alchem_list *` |
+| `{t, u}` | `{tu}` | `const alchem_list *`, an item for each element |
+| `%{k => v}`, with `optional(k)` or `required(k)` | `%{kv}` | `const alchem_map *`; as the result `alchem_map *` |
 | `:ok`, as the result only | `v` | `void` |
 
-A function takes at most five arguments that are not floats, and eight
-floats. A `@spec` with another type leaves the lines as they were, and the
-program is refused at the `@spec`.
+Inside a list, a tuple or a map each value is an `alchem_item`, one word
+read as its type says (`.i`, `.f`, `.s`, `.l`, `.m`; a boolean is 0 or 1 in
+`.i`), so `[{atom, [integer]}]` is `[{a[i]}]` and its items' `.l` are
+tuples whose second item's `.l` is a list of `.i`. A function takes at most
+five arguments that are not floats (a list, a tuple, a map, a string or an
+atom is one), and eight floats. A `@spec` of a native function that writes
+another type, or more arguments, is refused where it stands, with the type:
+
+```
+adder.exs:8:3: the @spec of the native function add writes pid: a native function takes and gives integers, floats, booleans, binaries (String.t()), atoms, and lists, tuples and maps of them, and may give :ok
+```
+
+A `@spec` that is not a native function's is refused as before.
 
 ## The library
 
@@ -78,8 +96,11 @@ the result) and the function. The types are compared with the `@spec` when
 the function is first called, and a function declared otherwise fails there
 with both, so that a program and a library that disagree do not run.
 
-- `alchem_new_binary(env, size)` and `alchem_make_binary(env, data, size)`
-  make the binary a function returns; `alchem_alloc(env, size)` gives room
+- `alchem_new_binary(env, size)`, `alchem_make_binary(env, data, size)`
+  and `alchem_make_string(env, text)` make a binary or an atom a function
+  returns, `alchem_new_list(env, count)` a list or a tuple and
+  `alchem_new_map(env, count)` a map, whose items it fills (a map's keys
+  each once); `alchem_alloc(env, size)` gives room
   that lasts until the program has taken the result. The first megabyte of a
   call comes from room the program keeps, more from `malloc`, given back
   before the next call.
@@ -91,7 +112,8 @@ with both, so that a program and a library that disagree do not run.
 Built with `ALCHEM_NIF_BEAM` defined (and `erl_nif.h` on the include path),
 the same source is a NIF library of the BEAM that Elixir loads with the
 same module: each function is called through one that reads its arguments
-from the BEAM's terms by the entry's types. A library is then written once
+from the BEAM's terms by the entry's types, lists, tuples and maps item by
+item, and makes the BEAM's term of what it gives. A library is then written once
 for both, and Elixir is what its tests compare with. For Linux and macOS,
 at most 64 functions.
 
@@ -160,15 +182,16 @@ stays where it was. `NIF.load` is the library's (`Kernel._nif_load`), and
 - **The `@on_load` function runs at the first call of a native function**,
   not when the module is defined. A program sees the difference only where
   the function does something else than load the library.
-- **A library that cannot be loaded fails the program** with the loader's
-  reason where `NIF.load` stands. Elixir's `:erlang.load_nif` gives
-  `{:error, {:load_failed, text}}`, and the module is then not loaded.
+- **A module whose library did not load** is loaded all the same: its
+  native functions fail when they are called, with the reason, where
+  Elixir's module is not loaded and its functions are undefined. The text
+  of `{:error, {:load_failed, text}}` is a string, where Erlang's is a
+  charlist.
 - **A library is written against `alchem_nif.h`**, not `erl_nif.h`: a
   function takes C values of the types its `@spec` writes, where a NIF of
   the BEAM takes terms of any type. An existing NIF library is ported, and
   the same source then serves both.
 - **A native function runs to its end before any process goes on.** A
   program is one thread; there are no dirty schedulers.
-- Not yet: lists, tuples, maps and atoms as arguments or results, resources
-  (memory a library owns that the program holds), more than five arguments
-  that are not floats, and macOS and Windows.
+- Not yet: resources (memory a library owns that the program holds), more
+  than five arguments that are not floats, and macOS and Windows.

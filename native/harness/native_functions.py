@@ -76,7 +76,21 @@ FAILING = [
     ('absent', 'integer, integer', 'twice', 'add(40, 2)', 2, b'before\n', 'Failed to load NIF library ./absent: '),
     ('small', 'integer, float', 'twice', 'add(40, 2.0)', 2, b'before\n', 'the native function add of Elixir.Small is declared ii:i by its library, and if:i by its @spec'),
     ('small', 'integer, integer', 'thrice', 'thrice(2)', 2, b'before\n', 'the native function thrice of Elixir.Small is not loaded'),
+    ('small', 'integer, pid', 'twice', 'add(40, 2)', 1, b'', ':8:3: unsupported syntax: the @spec of the native function add writes pid: a native function takes and gives integers'),
 ]
+# What NIF.load gives: Elixir's {:error, {reason, text}} for a library that
+# does not load, and :ok for one that does.
+LOADED = '''defmodule Loaded do
+  def main do
+    IO.inspect(NIF.load("./absent"))
+    case :erlang.load_nif(~c"./absent", 0) do
+      :ok -> IO.puts("loaded")
+      {:error, {reason, _}} -> IO.puts("not loaded: " <> Atom.to_string(reason))
+    end
+    IO.inspect(NIF.load("./small"))
+  end
+end
+'''
 
 
 def compiled(cc, source, output, *more):
@@ -128,6 +142,11 @@ def held(alchem, cc, base, loader):
         script.write_text(HEAD % (library, types, other, other, call))
         ran = subprocess.run([str(alchem), script.name], cwd=small, capture_output=True, timeout=300)
         assert (ran.stdout, ran.returncode) == (printed, status) and said in ran.stderr.decode(errors='replace'), (number, ran.stdout, ran.returncode, ran.stderr.decode(errors='replace')[-1000:])
+    (small / 'loaded.alc').write_text(LOADED)
+    ran = subprocess.run([str(alchem), 'run', 'loaded.alc'], cwd=small, capture_output=True, timeout=300)
+    # (inspect breaks a long value over lines, as Elixir's does.)
+    said = ' '.join(ran.stdout.decode(errors='replace').split()) + '\n'
+    assert ran.returncode == 0 and said.startswith('{:error, {:load_failed, "Failed to load NIF library ./absent: ') and said.endswith(' not loaded: load_failed :ok\n'), (said, ran.stderr.decode(errors='replace')[-1000:])
     # A program built is a dynamically linked one that runs on its own,
     # and one without a native function is static as before.
     (small / 'built.alc').write_text(BUILT)
@@ -142,7 +161,7 @@ def held(alchem, cc, base, loader):
 
 
 def passed(name, where, lines, asked):
-    print(f'PASS {name}: {where}the {lines} lines of tests/native/conform.exs are what Elixir prints with the same library built for the BEAM{"" if asked is None else " (asked here too)" if isinstance(asked, bytes) else " (the Elixir here did not run it: " + asked + ")"}; {len(FAILING) - 1} libraries that are not there or not as declared fail with the reason; a program without one is static')
+    print(f'PASS {name}: {where}the {lines} lines of tests/native/conform.exs are what Elixir prints with the same library built for the BEAM{"" if asked is None else " (asked here too)" if isinstance(asked, bytes) else " (the Elixir here did not run it: " + asked + ")"}; {len(FAILING) - 2} libraries that are not there or not as declared fail with the reason, a type a native function does not take is refused where its @spec is, and NIF.load gives Elixir\'s {{:error, {{:load_failed, text}}}}; a program without one is static')
 
 
 def builder():

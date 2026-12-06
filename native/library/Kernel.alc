@@ -1632,20 +1632,42 @@
     Sys.peek(k + 304 + 8 * which)
   end
 # :erlang.load_nif(path, info): the library at path with the system's
-# suffix, and its functions into the table.
-#: _nif_load/2 needs _nif_c/4 _nif_take/5 _nif_dl/1 Sys.z/1
-  def _nif_load(path: string, info: integer): atom do
+# suffix, and its functions into the table: {:error, {reason, text}} as
+# Erlang's where it cannot be, and the text kept for the call that finds
+# no function (_nif_fn).
+#: _nif_load/2 needs _nif_c/4 _nif_take/5 _nif_dl/1 _nif_failed/2 Sys.z/1
+  def _nif_load(path: string, info: integer): result[tuple[], tuple[atom, string]] do
     h = Kernel._nif_c(Kernel._nif_dl(0), Sys.z(path <> ".so"), 2, 0)
     if h == 0 do
       e = Kernel._nif_c(Kernel._nif_dl(2), 0, 0, 0)
-      raise("Failed to load NIF library " <> path <> ": '" <> Sys.text(e, Sys.len(e)) <> "'")
+      Kernel._nif_failed(:load_failed, "Failed to load NIF library " <> path <> ": '" <> Sys.text(e, Sys.len(e)) <> "'")
+    else
+      init = Kernel._nif_c(Kernel._nif_dl(1), h, Sys.z("alchem_nif_init"), 0)
+      l = if init == 0 do 0 else Kernel._nif_c(init, 0, 0, 0) end
+      if init == 0 do Kernel._nif_failed(:bad_lib, "Library " <> path <> " has no alchem_nif_init: it was not made with alchem_nif.h") else
+        if Sys.peek(l) != 1 do Kernel._nif_failed(:bad_lib, "Library " <> path <> " is of version " <> Integer.to_string(Sys.peek(l)) <> " of alchem_nif.h, and this program of version 1") else
+          k = Kernel._nif_block()
+          Kernel._nif_take(k, Sys.peek(l + 8), Sys.peek(l + 24), 0, Sys.peek(l + 16))
+          Sys.poke(k + 352, 0)
+          ok({})
+        end
+      end
     end
-    init = Kernel._nif_c(Kernel._nif_dl(1), h, Sys.z("alchem_nif_init"), 0)
-    if init == 0 do raise("Failed to load NIF library " <> path <> ": it has no alchem_nif_init") end
-    l = Kernel._nif_c(init, 0, 0, 0)
-    if Sys.peek(l) != 1 do raise("Failed to load NIF library " <> path <> ": it is of version " <> Integer.to_string(Sys.peek(l)) <> " of the interface, and this program of version 1") end
-    Kernel._nif_take(Kernel._nif_block(), Sys.peek(l + 8), Sys.peek(l + 24), 0, Sys.peek(l + 16))
-    :ok
+  end
+# A library that did not load: its text kept at 344 (a page of its own) and
+# 352 (how many bytes) of the block.
+#: _nif_failed/2 needs _nif_block/0
+  def _nif_failed(reason: atom, text: string): result[tuple[], tuple[atom, string]] do
+    k = Kernel._nif_block()
+    if Sys.peek(k + 344) == 0 do
+      m = Sys.call(9, 0, 4096, 3, 34, -1, 0)
+      if m < 0 do System.halt(71) end
+      Sys.poke(k + 344, m)
+    end
+    n = if byte_size(text) > 4096 do 4096 else byte_size(text) end
+    Sys.copy(Sys.peek(k + 344), Sys.addr(text), n)
+    Sys.poke(k + 352, n)
+    error({reason, text})
   end
 #: _nif_take/5
   def _nif_take(k: integer, module: integer, entries: integer, i: integer, n: integer): integer do
@@ -1691,7 +1713,8 @@
       load()
       Kernel._nif_seek(k, module, name, types, 0)
     end
-    if g == 0 do raise("the native function " <> name <> " of " <> module <> " is not loaded") end
+    why = if Sys.peek(k + 352) == 0 do "" else ": " <> Sys.text(Sys.peek(k + 344), Sys.peek(k + 352)) end
+    if g == 0 do raise("the native function " <> name <> " of " <> module <> " is not loaded" <> why) end
     Kernel._nif_begin(k, floats, 0)
     g
   end
