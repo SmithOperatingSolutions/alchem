@@ -95,7 +95,7 @@ No import is needed. By group; `alchem doc --group <group>` describes a group's 
 - **Collections** (`collections`): `Enum`, `Stream`, `List`, `Map`, `Keyword`, `MapSet`, `Range`
 - **Text** (`text`): `String`, `Regex`, `Integer`, `Float`, `Base`, `Binary`, `JSON`, `URI`, `Version`, `Markup`, `Crypto`
 - **Dates and times** (`dates-and-times`): `Date`, `Time`, `NaiveDateTime`, `DateTime`, `Calendar`, `Duration`
-- **Files and system** (`files-and-system`): `File`, `Path`, `IO`, `System`, `OptionParser`, `Logger`, `:math`, `Port`, `DiskStore`
+- **Files and system** (`files-and-system`): `File`, `Path`, `IO`, `System`, `OptionParser`, `Logger`, `:math`, `Port`, `DiskStore`, `NIF`
 - **Concurrency** (`concurrency`): `Process`, `Node`, `Supervisor`, `GenServer`, `Server`, `Task`, `Task.Supervisor`, `Agent`, `Registry`, `DynamicSupervisor`
 - **Testing** (`testing`): `Testing`, `Gen`
 - **Network** (`network`): `TCP`, `UDP`, `HTTP`, `WebSocket`

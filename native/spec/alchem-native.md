@@ -8,8 +8,10 @@ NIF's: the module is written as Elixir writes one, and the library against
 `alchem conform.exs` to what Elixir prints for the same script with the same
 source built for the BEAM.
 
-Linux x86-64 with glibc so far. On the other systems a program that loads a
-library is refused when it is built.
+Linux on x86-64 and ARM64, with glibc, and macOS on ARM64, so far. On
+Windows a program that loads a library is refused when it is built.
+`harness/arm64_native_functions.py` is the same gate on an ARM64 machine,
+and `scripts/verify-darwin.py` runs `native_functions` on macOS.
 
 ## The module
 
@@ -18,22 +20,30 @@ defmodule Adder do
   @on_load :load
 
   def load do
-    :erlang.load_nif(~c"./adder", 0)
+    NIF.load("./adder")
   end
 
   @spec add(integer, integer) :: integer
-  def add(_a, _b), do: :erlang.nif_error(:nif_not_loaded)
+  def add(_a, _b), do: NIF.error(:nif_not_loaded)
 end
 ```
 
-- `:erlang.load_nif(path, info)` loads the library at `path` with the
-  system's suffix (`.so`) and gives `:ok`. The path is a string or a
-  `~c` charlist.
+- `NIF.load(path)` loads the library at `path` with the system's suffix
+  (`.so`) and gives `:ok`.
 - A native function is a `@spec` with, after it, a `def` of the same name
-  whose body is `:erlang.nif_error(reason)`, on its line or in a `do` block
-  of one line. The `@spec` is the function's type: there is nothing to infer
-  one from.
+  whose body is `NIF.error(reason)`, on its line or in a `do` block of one
+  line. The `@spec` is the function's type: there is nothing to infer one
+  from.
 - `@on_load` names the function that loads the library.
+
+`NIF` is a module of the library (`library/NIF.alc`). Erlang's functions are
+its: `:erlang.load_nif(path, 0)` is `NIF.load(path, 0)`, whose second
+argument is passed over, and `:erlang.nif_error(reason)` is
+`NIF.error(reason)` (`AlchemParse.erlang_alias`), with the path a string or
+a `~c` charlist. So a module of native functions written for Elixir is
+taken as it is, and `tests/native/conform.exs` is written so, for Elixir to
+run it. An Elixir program that writes `NIF` needs a module of that name
+with the two functions.
 
 The types a `@spec` may write, and what the library's function takes and
 gives for each:
@@ -88,41 +98,72 @@ at most 64 functions.
 
 ## The program
 
-A program that calls `:erlang.load_nif` is a dynamically linked executable:
+A program that calls `NIF.load` is a dynamically linked executable:
 it needs the system's loader and C library where it runs, which a program
-without native functions does not. `alchem` adds two pages to the image the
-compiler made, which stays where it was (`native_linked`, `tools/alchem.alc`):
+without native functions does not. `alchem` adds one segment to the image
+the compiler made, which stays as it was (`native_linked`,
+`tools/alchem.alc`): the program headers written again with the loader's
+(`PT_PHDR`, `PT_INTERP`, `PT_DYNAMIC`), the loader's path, the names
+`libc.so.6` and `libdl.so.2`, an empty symbol table with its hash table, and
+the dynamic section, which names the two libraries and has a word for the
+loader (`DT_DEBUG`). The segment is read and written, 64 KB after the image
+in the file, as a system's pages may be that large, and as far from where
+the program's first segment is loaded as it is from the start of the file:
+a loader that takes the headers to stand at the first segment's address
+plus their place in the file (QEMU's) finds them there too.
 
-| Address | What |
-| --- | --- |
-| `0x3FE000` | Read only: the program headers (`PT_PHDR`, `PT_INTERP`, the loads, `PT_DYNAMIC`), the loader's path, the names `libc.so.6`, `libdl.so.2`, `dlopen`, `dlsym`, `dlerror`, their symbols, an empty hash table and three relocations |
-| `0x3FF000` | Read-write: the three words the loader binds to `dlopen`, `dlsym` and `dlerror`, the dynamic section at `0x100`, and the library's words from `0x800` |
+The loader maps the C library, writes where its record of what it mapped is
+into the `DT_DEBUG` word and starts the program at its own entry, as before.
+Nothing is bound for the program: it has no relocations. It finds `dlopen`,
+`dlsym` and `dlerror` itself at the first load (`Kernel._nif_system`): the
+auxiliary vector after the environment gives its program headers, those its
+dynamic section where it was loaded, the `DT_DEBUG` word the chain of
+libraries, and each library's `DT_GNU_HASH` table says whether it defines a
+name and where. So nothing depends on where a program is loaded.
 
-The loader maps the C library, binds the three words and starts the program
-at its own entry, as before.
+What a call needs is in a block of memory the library maps at the first
+load and keeps in the word at 144 of its own (`Sys.state`;
+`library/Kernel.alc`, `_nif_`): at 0 the six words a function is given, at
+48 its eight floats, at 112 the float it gives, at 120 the top of the stack
+native code runs on (8 MB), at 128 the table of the functions loaded (the
+module, the name, the types and the address of each), at 136 how many, at
+144 the room of a call's result, at 160 the binaries a call is given and at
+256 the `alchem_env`.
 
-The words from `0x3FF800` (`library/Kernel.alc`, `_nif_`): `0x800` the top
-of the stack native code runs on (8 MB, mapped at the first load), `0x808`
-the table of the functions loaded (the module, the name, the types and the
-address of each), `0x810` how many, `0x818` the room of a call's result,
-`0x900` the eight floats a call is given and `0x940` the one it gives,
-`0x980` the binaries a call is given, `0xA00` the `alchem_env`.
+`Sys.native(function, block)` (`native-system.alc`) is the call: RDI, RSI,
+RDX, RCX, R8 and R9 are loaded from the block's first six words and XMM0 to
+XMM7 from its floats, the stack pointer is changed to the word at 120 with
+the old one and the block's address kept there, which leaves it a multiple
+of 16; after the call it is restored and XMM0 stored at 112. A program's
+processes are coroutines with small stacks, which a C function would run
+off. Nothing in it is an address of the program's own, so that a system
+that loads a program where it chooses can have the same.
 
-`Sys.native(address, a, b, c, d, e, f)` (`native-system.alc`) is the call:
-the arguments in RDI, RSI, RDX, RCX, R8 and R9, XMM0 to XMM7 loaded from
-`0x3FF900`, the stack pointer changed to the word at `0x3FF800` and kept
-there twice, which leaves it a multiple of 16; after the call it is
-restored and XMM0 stored at `0x3FF940`. A program's processes are
-coroutines with small stacks, which a C function would run off.
+On macOS a program is one dyld links already: `_dlopen`, `_dlsym` and
+`_dlerror` are among the functions of libSystem it binds
+(`DARWIN_IMPORTS`, scripts/x86-to-arm64.py), and `Sys.call(9003, which)`
+gives where dyld bound the one asked for (0, 1, 2). On Linux 9003 is no
+call (`-ENOSYS`), and the library looks in what the loader mapped instead
+(`Kernel._nif_found`). A library is still named with `.so`, as Erlang names
+one on macOS.
+
+Where a program's code is not run as x86-64 Linux runs it, the call is the
+system layer's: `Sys.native` is the system call of number 9001 with the
+function and the block, and the routine every system call goes through
+does the same with the registers of that system's convention. On ARM64
+(`x86_native`, scripts/x86-to-arm64.py) X0 to X5 and D0 to D7 are loaded
+from the block, and R11 to R15, which C does not keep there, are kept
+around the call. On macOS (`xd_native`) the routine's frame keeps them
+already, and X18, the system's, is left alone, as C leaves it.
 
 The front end writes the module before it is checked
-(`AlchemModules.native_text`): `@on_load` leaves an empty line,
-`:erlang.load_nif(` becomes `Kernel._nif_load(`, and a `@spec` with its stub
-becomes one `def` with the types of the `@spec`, whose body finds the
-function (`Kernel._nif_fn`, which runs the `@on_load` function when the
-module's functions are not loaded yet), gives it its arguments
-(`Kernel._nif_call0` to `5`) and reads what it gave. Every line stays where
-it was.
+(`AlchemModules.native_text`): `@on_load` leaves an empty line, and a
+`@spec` with its stub becomes one `def` with the types of the `@spec`, whose
+body finds the function (`Kernel._nif_fn`, which runs the `@on_load`
+function when the module's functions are not loaded yet), gives it its
+arguments (`Kernel._nif_call0` to `5`) and reads what it gave. Every line
+stays where it was. `NIF.load` is the library's (`Kernel._nif_load`), and
+`NIF.error` where it is not a stub's body fails with its reason.
 
 ## Where it differs from Elixir
 
@@ -130,7 +171,7 @@ it was.
   not when the module is defined. A program sees the difference only where
   the function does something else than load the library.
 - **A library that cannot be loaded fails the program** with the loader's
-  reason where `:erlang.load_nif` stands. Elixir's gives
+  reason where `NIF.load` stands. Elixir's `:erlang.load_nif` gives
   `{:error, {:load_failed, text}}`, and the module is then not loaded.
 - **A library is written against `alchem_nif.h`**, not `erl_nif.h`: a
   function takes C values of the types its `@spec` writes, where a NIF of
@@ -140,4 +181,4 @@ it was.
   program is one thread; there are no dirty schedulers.
 - Not yet: lists, tuples, maps and atoms as arguments or results, resources
   (memory a library owns that the program holds), more than five arguments
-  that are not floats, and the other systems.
+  that are not floats, and Windows.
