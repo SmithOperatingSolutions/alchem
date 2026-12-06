@@ -3756,6 +3756,21 @@ defmodule AlchemTyping do
         ok({typ, next})
     end
   end
+  def body_guessed(c: Ctx, e: AlchemJson.J, scope: map[string, string], f: Flow): option[list[string]] do
+    plains = ["integer", "string", "float", "boolean", "atom"]
+    count = length(its(e, "Params"))
+    tries = if count == 1 do Enum.map(plains, fn t -> [t] end) else (if count == 2 do Enum.flat_map(plains, fn t -> Enum.map(plains, fn u -> [t, u] end) end) else [] end) end
+    Enum.find(tries, fn types ->
+      nothing: list[Note] = []
+      scratch = held(Agent.start(fn -> nothing end))
+      made = lambda(%Ctx{c | notes: scratch}, e, scope, types, "", f)
+      Agent.stop(scratch)
+      case made do
+        ok(_) -> true
+        error(_) -> false
+      end
+    end)
+  end
   def written_function(c: Ctx, e: AlchemJson.J, scope: map[string, string], want: string, f: Flow): result[tuple[string, Flow], tuple[string, string]] do
     case fn_parts(want) do
       none ->
@@ -3764,7 +3779,13 @@ defmodule AlchemTyping do
           if guessed != [] and not ("" in guessed) do patterned_function(c, e, scope, guessed, f) else
             case Map.get(scope, "fn@" <> spot(e)) do
               some(hint) -> called_function(c, e, scope, hint, f)
-              none -> fail(e, "cannot infer the parameter types of this function here; write fn(name: type): type do ... end, or pass it where a function type is expected")
+              none ->
+                # (Else the first plain types its body takes, fn y -> y * 2
+                # end of integers, as Elixir's operations take them.)
+                case body_guessed(c, e, scope, f) do
+                  some(types) -> lambda(c, e, scope, types, "", f)
+                  none -> fail(e, "cannot infer the parameter types of this function here; write fn(name: type): type do ... end, or pass it where a function type is expected")
+                end
             end
           end
         end
@@ -8172,7 +8193,10 @@ defmodule AlchemTyping do
     # (Or a value given where an earlier call gave nil, typed atom so far.)
     nil_head = (nil_literal?(a) or tx(p, "Type") == "atom") and Enum.any?(started_forms(fun), fn {patterns, _} -> nil_literal?(Enum.at(patterns, i, nojson())) end)
     if not truth(p, "Inferred") or tvar?(tx(p, "Type")) or nil_head or (literal_shape?(a) and length(head_shapes(fun, i)) >= 2) do false else
-      case ex(c, a, scope, "", false, f) do
+      # (An fn given where an earlier call typed the function it takes:
+      # typed as that one, fn _ -> {:error, :never} end of a result.)
+      given_want = if tx(a, "Kind") == "lambda" and String.starts_with?(tx(p, "Type"), "fn[") do tx(p, "Type") else "" end
+      case ex(c, a, scope, given_want, false, f) do
         ok({t, _}) ->
           # (A parameter only an empty list typed, params-empty: of what
           # this call gives, not of both.)
