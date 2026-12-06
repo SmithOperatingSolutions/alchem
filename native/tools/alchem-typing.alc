@@ -7644,12 +7644,17 @@ defmodule AlchemTyping do
             # (A parameter the clauses take as nil and as a struct, def
             # size(nil) and def size(%Tree{}): one that may be nil.)
             wanted = if tx(p, "Type") != "" do tx(p, "Type") else maybe_head(c, fun, length(ts)) end
+            # ([] given to a parameter only a guess typed, params-empty: what
+            # the function makes of it is asked again, started_types.)
+            guessed_empty = empty_literal?(a) and truth(p, "Inferred") and Map.has_key?(c.names, "params-empty:" <> tx(fun, "Name")) and not Map.has_key?(c.names, "params:" <> tx(fun, "Name"))
+            if guessed_empty do ok({ts ++ [""], now}) else
             case ex(c, a, scope, wanted, false, now) do
               # ([] or %{} given to a parameter not typed: started_type.)
               # (A field not yet known to hold more than nil, where one
               # that may be nil is taken, while the walks learn: as it.)
               error(s) -> if (c.gathering or now.shaping) and String.starts_with?(wanted, "option[") and quietly(c, a, scope, "", now) == some("atom") do ok({ts ++ [wanted], now}) else started_empty(c, a, p, ts, now, s) end
               ok({t, next}) -> ok({ts ++ [t], next})
+            end
             end
         end
       end)
@@ -7769,7 +7774,24 @@ defmodule AlchemTyping do
         found = if name == "" do "" else
           Enum.reduce([inner, Map.put(inner, name, "list[atom]"), Map.put(inner, name, "map[atom,atom]")], "", fn scope, sofar -> if sofar != "" do sofar else used_type(c, body, name, scope, f) end end)
         end
+        # (What is put on it not typed yet, [User.new(n, e) | users]: the
+        # calls in it are typed, so the functions they call learn their
+        # parameters, and what it is is known on a later walk.)
+        if found == "" and name != "" do Enum.each(heads_onto(body, name), fn h -> one(c, h, inner, "", f) end) end
         if found != "" do found else started_type(c, rest, i, ts, f) end
+    end
+  end
+  # The values put onto name in j: x of [x | name], and of name ++ [x].
+  def heads_onto(j: AlchemJson.J, name: string): list[AlchemJson.J] do
+    case j do
+      AlchemJson.J.list(items) -> Enum.flat_map(items, fn i -> heads_onto(i, name) end)
+      AlchemJson.J.object(fields) ->
+        args = its(j, "Args")
+        here = if tx(j, "Kind") == "list" and args != [] and named_use?(g(j, "Right"), name) do [hd(args)] else
+          if tx(j, "Kind") == "binary" and tx(j, "Op") == "++" and named_use?(g(j, "Left"), name) and tx(g(j, "Right"), "Kind") == "list" and its(g(j, "Right"), "Args") != [] do [hd(its(g(j, "Right"), "Args"))] else [] end
+        end
+        here ++ Enum.flat_map(fields, fn {_, v} -> heads_onto(v, name) end)
+      _ -> []
     end
   end
   def started_bound(c: Ctx, p: AlchemJson.J, t: string, scope: map[string, string]): map[string, string] do
