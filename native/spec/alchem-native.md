@@ -8,9 +8,10 @@ NIF's: the module is written as Elixir writes one, and the library against
 `alchem conform.exs` to what Elixir prints for the same script with the same
 source built for the BEAM.
 
-Linux on x86-64 and ARM64, with glibc, so far. On the other systems a
-program that loads a library is refused when it is built.
-`harness/arm64_native_functions.py` is the same gate on an ARM64 machine.
+Linux on x86-64 and ARM64, with glibc, and macOS on ARM64, so far. On
+Windows a program that loads a library is refused when it is built.
+`harness/arm64_native_functions.py` is the same gate on an ARM64 machine,
+and `scripts/verify-darwin.py` runs `native_functions` on macOS.
 
 ## The module
 
@@ -138,13 +139,22 @@ processes are coroutines with small stacks, which a C function would run
 off. Nothing in it is an address of the program's own, so that a system
 that loads a program where it chooses can have the same.
 
+On macOS a program is one dyld links already: `_dlopen`, `_dlsym` and
+`_dlerror` are among the functions of libSystem it binds
+(`DARWIN_IMPORTS`, scripts/x86-to-arm64.py), and `Sys.call(9003, which)`
+gives where dyld bound the one asked for (0, 1, 2). On Linux 9003 is no
+call (`-ENOSYS`), and the library looks in what the loader mapped instead
+(`Kernel._nif_found`). A library is still named with `.so`, as Erlang names
+one on macOS.
+
 Where a program's code is not run as x86-64 Linux runs it, the call is the
 system layer's: `Sys.native` is the system call of number 9001 with the
 function and the block, and the routine every system call goes through
 does the same with the registers of that system's convention. On ARM64
 (`x86_native`, scripts/x86-to-arm64.py) X0 to X5 and D0 to D7 are loaded
 from the block, and R11 to R15, which C does not keep there, are kept
-around the call.
+around the call. On macOS (`xd_native`) the routine's frame keeps them
+already, and X18, the system's, is left alone, as C leaves it.
 
 The front end writes the module before it is checked
 (`AlchemModules.native_text`): `@on_load` leaves an empty line, and a
@@ -171,4 +181,4 @@ stays where it was. `NIF.load` is the library's (`Kernel._nif_load`), and
   program is one thread; there are no dirty schedulers.
 - Not yet: lists, tuples, maps and atoms as arguments or results, resources
   (memory a library owns that the program holds), more than five arguments
-  that are not floats, and macOS and Windows.
+  that are not floats, and Windows.
