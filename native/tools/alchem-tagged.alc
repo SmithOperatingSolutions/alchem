@@ -459,7 +459,13 @@ defmodule AlchemTagged do
     Enum.map(Enum.with_index(files), fn {{path, text}, i} ->
       earlier = if i == 0 do tl(modules) else Enum.slice(modules, 1, i - 1) end
       own = Enum.at(modules, i, "")
-      wanted = Enum.filter(earlier, fn m -> m != "" and m != own and not String.contains?(text, "import \"module:" <> m <> "\"") and String.contains?(text, m <> "." <> m) end)
+      # (Or one after it that does not name it, so no import goes round: a
+      # struct a parameter is learned to take, Item.Item in Cart.)
+      later = if i == 0 do [] else Enum.filter(Enum.drop(modules, i + 1), fn m -> case Enum.find(files, fn {_, t} -> module_named(t) == m end) do
+        some({_, other}) -> own != "" and not String.contains?(other, own)
+        none -> false
+      end end) end
+      wanted = Enum.filter(earlier ++ later, fn m -> m != "" and m != own and not String.contains?(text, "import \"module:" <> m <> "\"") and String.contains?(text, m <> "." <> m) end)
       # (A module that keeps the unions of another's lists, MainShapes,
       # imports nothing: any module that names one of them imports it.)
       shaped = Enum.filter(modules, fn m -> String.ends_with?(m, "Shapes") and m != own and not (m in wanted) and not String.contains?(text, "import \"module:" <> m <> "\"") and String.contains?(text, m <> ".") and String.contains?(text, "__tagged") end)
@@ -1147,8 +1153,8 @@ defmodule AlchemTagged do
   # it. A right operand's extent is what the parser noted of it; a left
   # one's, where the parser noted none, runs from its leftmost name to the
   # operator.
-  def floated_edits(text: string, starts: map[integer, integer], tree: AlchemJson.J, exprs: list[tuple[integer, integer, string, integer, integer, integer, integer]], noted: list[tuple[string, integer, integer, string, integer]]): list[Edit] do
-    Enum.flat_map(Enum.uniq(noted), fn {_, line, column, side, _} ->
+  def floated_edits(text: string, starts: map[integer, integer], tree: AlchemJson.J, exprs: list[tuple[integer, integer, string, integer, integer, integer, integer]], noted: list[tuple[string, integer, integer, string, integer]]): list[list[Edit]] do
+    Enum.map(Enum.uniq(noted), fn {_, line, column, side, _} ->
       case operation_at(tree, line, column) do
         some(op) ->
           operand = AlchemJson.get(op, if side == "left" do "Left" else "Right" end)
@@ -1193,12 +1199,13 @@ defmodule AlchemTagged do
   # One-line ifs and arithmetic: apart, so the function that gathers the
   # edits stays as long as the compiler takes.
   def later_edits(text: string, starts: map[integer, integer], tree: AlchemJson.J, exprs: list[tuple[integer, integer, string, integer, integer, integer, integer]], here: list[tuple[string, integer, integer, string, integer]], module: string, tables: list[Declared]): list[Edit] do
-    floated = floated_edits(text, starts, tree, exprs, Enum.filter(here, fn {_, _, _, _, fields} -> fields == -33 end))
+    # (An integer made a float where one is wanted, -33, is among the
+    # wraps: of two at one place the one that reaches further stands first.)
     # IO.inspect laid out as Elixir's (-34): the module's functions go before
     # its end, as the gathering function places those of <<...>>.
     ending = trimmed_end(text, 0, byte_size(text)) - 3
     laid = laid_edits(text, starts, some(tree), Enum.filter(here, fn {_, _, _, _, fields} -> fields == -34 end), ending)
-    keyword_if_edits(text, starts, tree, exprs) ++ floated ++ laid ++ capture_edits(text, starts, tree, exprs, Enum.flat_map(here, fn {_, l, k, made, fields} -> if fields == -80 do [{l, k, Enum.map(String.split(made, "\u{1E}"), fn typ -> compiled_type(typ, module, tables) end)}] else [] end end)) ++ thunk_edits(text, starts, Enum.filter(here, fn {_, _, _, _, fields} -> fields == -40 or fields == -41 end), module, tables) ++ option_edits(text, starts, Enum.filter(here, fn {_, _, _, _, fields} -> fields == -43 end)) ++ record_edits(text, starts, Enum.filter(here, fn {_, _, _, _, fields} -> fields == -44 end)) ++ record_call_edits(text, starts, tree, exprs, Enum.filter(here, fn {_, _, _, _, fields} -> fields == -46 end)) ++ char_edits(text, starts) ++ listener_edits(text, starts, exprs, Enum.filter(here, fn {_, _, _, _, fields} -> fields == -47 end), module, tables) ++ with_else_edits(text, starts, tree, exprs, Enum.filter(here, fn {_, _, _, _, fields} -> fields == -48 end), module, tables) ++ or_else_edits(text, starts, exprs, here) ++ settled_edits(text, starts, exprs, Enum.filter(here, fn {_, _, _, _, fields} -> fields == -56 end)) ++ pattern_edits(text, starts, Enum.filter(here, fn {_, _, _, _, fields} -> fields == -58 end), module, tables) ++ posix_edits(text, starts, Enum.filter(here, fn {_, _, _, _, fields} -> fields == -59 end))
+    keyword_if_edits(text, starts, tree, exprs) ++ laid ++ capture_edits(text, starts, tree, exprs, Enum.flat_map(here, fn {_, l, k, made, fields} -> if fields == -80 do [{l, k, Enum.map(String.split(made, "\u{1E}"), fn typ -> compiled_type(typ, module, tables) end)}] else [] end end)) ++ thunk_edits(text, starts, Enum.filter(here, fn {_, _, _, _, fields} -> fields == -40 or fields == -41 end), module, tables) ++ option_edits(text, starts, Enum.filter(here, fn {_, _, _, _, fields} -> fields == -43 end)) ++ record_edits(text, starts, Enum.filter(here, fn {_, _, _, _, fields} -> fields == -44 end)) ++ record_call_edits(text, starts, tree, exprs, Enum.filter(here, fn {_, _, _, _, fields} -> fields == -46 end)) ++ char_edits(text, starts) ++ listener_edits(text, starts, exprs, Enum.filter(here, fn {_, _, _, _, fields} -> fields == -47 end), module, tables) ++ with_else_edits(text, starts, tree, exprs, Enum.filter(here, fn {_, _, _, _, fields} -> fields == -48 end), module, tables) ++ or_else_edits(text, starts, exprs, here) ++ settled_edits(text, starts, exprs, Enum.filter(here, fn {_, _, _, _, fields} -> fields == -56 end)) ++ pattern_edits(text, starts, Enum.filter(here, fn {_, _, _, _, fields} -> fields == -58 end), module, tables) ++ posix_edits(text, starts, Enum.filter(here, fn {_, _, _, _, fields} -> fields == -59 end))
   end
   # opts[:key] over a keyword list (-67, AlchemTyping.index):
   # Keyword.get(opts, :key).
@@ -2125,7 +2132,11 @@ defmodule AlchemTagged do
       some(t) -> branch_ends(text, starts, t, exprs)
       none -> []
     end
-    wraps = Enum.flat_map(Enum.sort_by(Enum.reverse(wrapped), fn edits -> wrap_reach(edits) end), fn edits -> branch_closed(edits, ends) end)
+    floated = case tree do
+      some(t) -> floated_edits(text, starts, t, exprs, Enum.filter(here, fn {_, _, _, _, fields} -> fields == -33 end))
+      none -> []
+    end
+    wraps = Enum.flat_map(Enum.sort_by(Enum.reverse(wrapped) ++ floated, fn edits -> wrap_reach(edits) end), fn edits -> branch_closed(edits, ends) end)
     # A module's name written as a value is its atom (-4), and a child
     # written {Module, arg} or Module where a child spec is expected is
     # Module.child_spec(arg) (-5). Each comes before a wrap that starts
@@ -2137,6 +2148,7 @@ defmodule AlchemTagged do
           if fields == -5 do child_edits(text, at, constructor) else
             if fields == -7 do keyword_key_edits(text, at) else
               if fields == -8 do update_edits(text, at, String.to_integer(constructor)) else
+                if fields == -82 do tag_edits(text, at, constructor) else
                 if fields == -81 do updated_edits(text, at) else
                 if fields == -78 do number_reference_edits(text, at, constructor, module, tables) else
                 if fields == -77 do or_comma_edits(text, at) else
@@ -2155,6 +2167,7 @@ defmodule AlchemTagged do
                       end
                     end
                   end
+                end
                 end
                 end
                 end
@@ -2219,7 +2232,7 @@ defmodule AlchemTagged do
     end ++ message_edits(text, starts, Enum.filter(Enum.uniq(here), fn {_, _, _, _, fields} -> fields == -27 end)) ++ failed_edits(text, starts, Enum.filter(Enum.uniq(here), fn {_, _, _, _, fields} -> fields == -39 end))
     # An arm written once more (both_edits) holds what was made of it.
     written = taken ++ receiving ++ bracketing
-    again = both_edits(text, starts, Enum.filter(Enum.uniq(here), fn {_, _, _, _, fields} -> fields == -65 end), written)
+    again = both_edits(text, starts, Enum.filter(Enum.uniq(here), fn {_, _, _, _, fields} -> fields == -65 end), written) ++ own_rescue_edits(text, starts, Enum.filter(Enum.uniq(here), fn {_, _, _, _, fields} -> fields == -83 end), written, module)
     # (Of an insertion and a replacement at one place the replacement is
     # made first, so the insertion stands before what replaces.)
     {shut, held, opened} = with_guarded(text, starts, tree, written, Enum.filter(Enum.uniq(here), fn {_, _, _, _, fields} -> fields == -74 end), module, tables)
@@ -3200,6 +3213,24 @@ defmodule AlchemTagged do
 
   # A call at at whose result type the compiler is not given otherwise: a
   # function of that result, called at once.
+  # elem(shape, 0) of a union of tuples of tags (-82, AlchemTyping.tag_of):
+  # (case shape do Ctor(_, _) -> :tag ... end).
+  def tag_edits(text: string, at: integer, made: string): list[Edit] do
+    open = spaces_end(text, name_end(text, at))
+    close = if AlchemLexer.byte(text, open) != 40 do -1 else closing(text, open + 1, 1) end
+    parts = if close < 0 do [] else top_parts(text, open + 1, close - 1) end
+    case parts do
+      [{vs, ve}, _] ->
+        arms = Enum.map(String.split(made, "\u{1D}"), fn arm ->
+          case String.split(arm, "\u{1F}") do
+            [ctor, count, tag] -> ctor <> (if count == "0" do "" else "(" <> Enum.join(List.duplicate("_", String.to_integer(count)), ", ") <> ")" end) <> " -> " <> tag
+            _ -> ""
+          end
+        end)
+        [%Edit{start: at, stop: close, text: "(case " <> String.trim(AlchemLexer.part(text, vs, ve)) <> " do " <> Enum.join(arms, " ") <> " end)"}]
+      _ -> []
+    end
+  end
   # Agent.update of an agent reached by its name, where its :ok is used
   # (-81): the compiler takes the call as a statement, so it is given a
   # function that makes the call and gives :ok.
@@ -3399,7 +3430,7 @@ defmodule AlchemTagged do
           ok(n) -> n
           error(_) -> 0
         end
-        whole = (if module == "" do "" else module <> "." end) <> name <> "/" <> arity
+        whole = String.replace((if module == "" do "" else module <> "." end) <> name <> "/" <> arity, "__dot__", ".")
         failing = "raise(\"no function clause matching in " <> whole <> "\")"
         # (A last clause whose head names what it takes apart, pattern =
         # name or <<...>>, with no guard, is made a case that fails itself
@@ -3575,6 +3606,33 @@ defmodule AlchemTagged do
   # one of the runtime's failures (-65, AlchemTyping.both_rescued): the arm
   # written once more after it, taking a failure of that kind by its
   # message and binding the name to the exception of it.
+  # rescue e -> of a try whose body raises one exception the program
+  # declares (-83, AlchemTyping.own_rescued): e in that exception, its
+  # body as the arm's, written before the arm.
+  def own_rescue_edits(text: string, starts: map[integer, integer], noted: list[tuple[string, integer, integer, string, integer]], edits: list[Edit], module: string): list[Edit] do
+    if noted == [] do [] else
+      tokens = case AlchemLexer.scan(text) do
+        ok({found, _}) -> Enum.map(found, fn k -> {offset(text, starts, k.line, k.column), k} end)
+        error(_) -> []
+      end
+      Enum.flat_map(noted, fn {_, line, column, said, _} ->
+        [name, typ] = String.split(said, "\u{1E}")
+        at = offset(text, starts, line, column)
+        arrow = if at < 0 do -1 else arrow_at(text, at) end
+        ending = if arrow < 0 do -1 else arm_stop(Enum.filter(tokens, fn {o, _} -> o > arrow + 1 end), 0) end
+        named = if String.starts_with?(typ, module <> ".") do String.slice(typ, byte_size(module) + 1, byte_size(typ) - byte_size(module) - 1) else typ end
+        if arrow < 0 or ending < 0 or not AlchemLexer.starts?(text, arrow, "->") do [] else
+          # (What the arm's body makes of the name as a failure's message
+          # is not this arm's: here it is the exception.)
+          body0 = edited(text, arrow + 2, trimmed_end(text, arrow + 2, ending), edits)
+          body1 = String.replace(String.replace(body0, "Kernel._rescued_show(" <> name <> ")", "IO.inspect(" <> name <> ")"), "Kernel._rescued_inspect(" <> name <> ")", "inspect(" <> name <> ")")
+          body = String.replace(body1, "Kernel._exception(" <> name <> ")", "(" <> name <> ").message")
+          indent = String.duplicate(" ", at - line_start(text, at))
+          [%Edit{start: at, stop: at, text: name <> " in " <> named <> " ->" <> body <> "\n" <> indent}]
+        end
+      end)
+    end
+  end
   def both_edits(text: string, starts: map[integer, integer], noted: list[tuple[string, integer, integer, string, integer]], edits: list[Edit]): list[Edit] do
     if noted == [] do [] else
       tokens = case AlchemLexer.scan(text) do
