@@ -111,7 +111,9 @@ def elixir_prints(cc, work):
         return None
     beam = work / 'beam'
     beam.mkdir()
-    compiled(cc, TESTS / 'conform.c', beam / 'conform.so', '-DALCHEM_NIF_BEAM', f'-I{headers[-1].parent}')
+    # (On macOS a library's symbols of the BEAM's are bound when it is loaded.)
+    late = ['-undefined', 'dynamic_lookup'] if sys.platform == 'darwin' else []
+    compiled(cc, TESTS / 'conform.c', beam / 'conform.so', '-DALCHEM_NIF_BEAM', f'-I{headers[-1].parent}', *late)
     shutil.copy(TESTS / 'conform.exs', beam / 'conform.exs')
     ran = subprocess.run([elixir, 'conform.exs'], cwd=beam, capture_output=True, timeout=300)
     # An Elixir that does not run the script (one older than its syntax, or
