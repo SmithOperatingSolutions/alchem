@@ -95,6 +95,8 @@ defmodule AlchemModules do
         "Float" -> "float"
         "BitString" -> "string"
         "Atom" -> "atom"
+        "List" -> "list[a]"
+        "Map" -> "map[k,v]"
         _ -> target <> ".t()"
       end
       before <> "for: " <> written <> rest
@@ -304,7 +306,7 @@ defmodule AlchemModules do
   def read(path: string, given: fn[string, result[string, string]]): result[string, string] do
     read_file = fn(p: string): result[string, string] do
       case given.(p) do
-        ok(text) -> ok(ported(if String.ends_with?(p, ".exs") do tailed(expanded(text)) else expanded(text) end))
+        ok(text) -> ok(operated(ported(if String.ends_with?(p, ".exs") do tailed(expanded(text)) else expanded(text) end)))
         error(why) -> error(why)
       end
     end
@@ -406,6 +408,15 @@ defmodule AlchemModules do
     "defmodule Main do def main() do " <> text <> "\nend\nend\n"
   end
 
+  # An operator as a function, &+/2 or &-/1: the function that applies it.
+  def operated(text: string): string do
+    if not String.contains?(text, "&") do text else
+      # (&match?(pattern, &1): the function that matches its argument.)
+      matched = Regex.replace(~r/&match\?\(([^&\n]*), &1\)/, text, fn(found: list[string]): string do "(fn m__ -> match?(" <> Enum.at(found, 1, "") <> ", m__) end)" end)
+      twos = Regex.replace(~r/&(\+\+|--|<>|>=|<=|==|!=|\+|-|\*|\/|>|<)\/2/, matched, fn(found: list[string]): string do "(fn a__, b__ -> a__ " <> Enum.at(found, 1, "") <> " b__ end)" end)
+      Regex.replace(~r/&(-|\+)\/1/, twos, fn(found: list[string]): string do "(fn a__ -> 0 " <> Enum.at(found, 1, "") <> " a__ end)" end)
+    end
+  end
   # Elixir's messages of a port, {port, {:data, data}} and {port,
   # {:exit_status, status}}: a tuple that starts with no atom is none of
   # the program's messages, so in a file that uses Port they read as

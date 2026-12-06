@@ -1656,7 +1656,7 @@ defmodule AlchemTyping do
           if want != "" and t != want and not fills_hint?(t, want) do
             # A value that may be nil where its value is wanted, as Elixir
             # uses it: the value (present).
-            if (t == "option[" <> want <> "]" and present(c, e, "Kernel._present")) or (want == "option[" <> t <> "]" and present(c, e, "some")) or maybe_switch(c, e, t, want) do ok({want, next}) else
+            if (t == "option[" <> want <> "]" and present(c, e, "Kernel._present")) or (want == "option[" <> t <> "]" and present(c, e, "some")) or maybe_switch(c, e, t, want) or switches_of(c, e, t, want) do ok({want, next}) else
             # A union that holds a value of the type found is what the
             # value is made, as Elixir takes 5 where a timeout is expected.
             case plain_variant(c, want, t) do
@@ -1738,6 +1738,15 @@ defmodule AlchemTyping do
   end
   # A switch's value that may be nil (opts[:name]) where a value of one
   # type is used: the value, then the value of that type.
+  # A keyword list of values of one type where one of several is taken
+  # (Keyword.merge(defaults, port: 8080)): each value as one of those.
+  def switches_of(c: Ctx, e: AlchemJson.J, t: string, want: string): boolean do
+    plain = Enum.find(["string", "integer", "float", "boolean", "atom"], fn p -> t == "list[tuple[atom," <> p <> "]]" end)
+    case plain do
+      some(p) -> want == "list[tuple[atom,Binary.switch]]" and present(c, e, "Kernel._switches_of_" <> p)
+      none -> false
+    end
+  end
   def maybe_switch(c: Ctx, e: AlchemJson.J, t: string, want: string): boolean do
     t == "option[Binary.switch]" and want in ["string", "integer", "float", "boolean", "atom"] and present(c, e, "Kernel._present") and present(c, e, "Kernel._switch_" <> want)
   end
@@ -3414,9 +3423,13 @@ defmodule AlchemTyping do
   end
 
   def void_call?(c: Ctx, name: string): boolean do
+    settled = case Map.get(c.functions, name) do
+      some(fun) -> tx(fun, "Type") == "void" and truth(fun, "Settled")
+      none -> false
+    end
     case Map.get(c.t.simple, name) do
       some({_, "void"}) -> true
-      _ -> Enum.any?(Map.values(c.t.libs), fn lib -> lib.result == "void" and lib.name == name end)
+      _ -> settled or Enum.any?(Map.values(c.t.libs), fn lib -> lib.result == "void" and lib.name == name end)
     end
   end
 
@@ -3512,7 +3525,11 @@ defmodule AlchemTyping do
         error(s) -> error(s)
         ok({local, binds}) ->
           body = lambda_tail(c, binds ++ body0, result == "tuple[]")
-          inner = %Flow{f | yielding: false, yield: "", inferring: true, infer: result, shaping: false}
+          # (Elixir's {:ok, value} and {:error, reason} where the body
+          # ends: a result, as a function's whose result is learned.)
+          # (Only where both are there: {:ok, value} alone is a tuple.)
+          tagged = result == "" and tail_tags(body) == "tagged" and both_tails?(c, body, local, f)
+          inner = %Flow{f | yielding: false, yield: "", inferring: true, infer: if tagged do "result[?,?]" else result end, shaping: false}
           # Where every way out of the function raises it never returns a
           # value, and its result type does not matter.
           walked = case block(c, body, local, "?", inner) do
@@ -3526,13 +3543,25 @@ defmodule AlchemTyping do
               # A body no way out of which gives a value, a receive no
               # message is sent for: it never returns, as one that raises.
               if returns and after.infer == "" and result == "" do never_returning(c, e, body, local, params, inner, f) else
-              if not returns or after.infer == "" do fail(e, "every path of this function must produce a value") else typed("fn[" <> Enum.join(params ++ [after.infer], ",") <> "]", back(f, after)) end
+              if not returns or after.infer == "" do fail(e, "every path of this function must produce a value") else typed("fn[" <> Enum.join(params ++ [if tagged do filled_result(after.infer) else after.infer end], ",") <> "]", back(f, after)) end
               end
           end
       end
     end
   end
 
+  # Whether a function's body, walked as one of a result, gives both of
+  # its types: an {:ok, value} and an {:error, reason}.
+  def both_tails?(c: Ctx, body: list[AlchemJson.J], local: map[string, string], f: Flow): boolean do
+    nothing: list[Note] = []
+    scratch = held(Agent.start(fn -> nothing end))
+    walked = block(%Ctx{c | notes: scratch}, body, local, "?", %Flow{f | yielding: false, yield: "", inferring: true, infer: "result[?,?]", shaping: false})
+    Agent.stop(scratch)
+    case walked do
+      ok({_, after}) -> not String.contains?(after.infer, "?")
+      error(_) -> false
+    end
+  end
   # An empty %{} or [] that an accumulator starts from, as in
   # Enum.reduce(list, %{}, fn x, acc -> Map.put(acc, k, v) end): of the type
   # what the function's last line makes of it gives, typed with the
@@ -4224,6 +4253,7 @@ defmodule AlchemTyping do
     # (IO.inspect of a rescue arm's name is written as the exception, rescued_inspect.)
     if inspect_options(e) != [] do inspect_optioned(c, e, scope, f) else
     if device_shown?(c, e, scope, f) do call(c, device_shown(c, e), scope, want, st, f) else
+    if tx(e, "Name") == "to_charlist" and length(its(e, "Args")) == 1 and not Map.has_key?(c.functions, "to_charlist") and note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), "String.to_charlist", -4)) do call(c, AlchemJson.put(e, "Name", AlchemJson.str("String.to_charlist")), scope, want, st, f) else
     if port_opened?(c, e) do port_opened(c, e, scope, f) else
     if version_shown?(c, e, scope, f) do version_shown(c, e, scope, want, st, f) else
     if alternate(c, e, scope, f) != "" do alternated(c, e, scope, want, st, f) else
@@ -4233,6 +4263,7 @@ defmodule AlchemTyping do
       error(stop) -> error(stop)
       ok(some(rewritten)) -> call(c, rewritten, scope, want, st, f)
       ok(none) -> declared_call(c, e, scope, want, st, f)
+    end
     end
     end
     end
@@ -4300,7 +4331,7 @@ defmodule AlchemTyping do
     n = tx(e, "Name")
     if not (n == "inspect" or n == "IO.inspect") or length(its(e, "Args")) != 1 or Map.has_key?(c.functions, n) do false else
       case quietly(c, hd(its(e, "Args")), scope, "", f) do
-        some(t) -> String.contains?(t, "Version")
+        some(t) -> String.contains?(t, "Version") or String.contains?(t, "map[boolean,")
         none -> false
       end
     end
@@ -5513,6 +5544,10 @@ defmodule AlchemTyping do
             error(stop) -> error(stop)
             ok({typ, f2}) ->
               {key, held} = message_shape(m, typ)
+              # (One tag, sent with values of other types elsewhere: said
+              # here, where it would be a failure to match further on.)
+              known = Map.get(c.names, key, held)
+              if not c.gathering and known != held and Enum.all?(known ++ held, fn t -> concrete?(t) end) and length(known) == length(held) do fail(m, "the message " <> String.slice(key, 8, String.length(key)) <> " is sent here holding " <> Enum.join(held, ", ") <> " and elsewhere holding " <> Enum.join(known, ", ") <> "; the messages of one tag hold values of the same types, so give one of the two another tag") else
               note(c, Note.named(key, held))
               note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), "Kernel._send", -4))
               if Map.has_key?(c.types, message_type()) do
@@ -5524,6 +5559,7 @@ defmodule AlchemTyping do
                 # (The union is there on the next walk, the note made:
                 # what send gives is of it, as a function's result is.)
                 typed(message_type(), f2)
+              end
               end
           end
         end
@@ -6967,7 +7003,8 @@ defmodule AlchemTyping do
             end
           else "" end
           if own != "" do typed(own, next) else
-            if tx(fun, "Type") == "void" do fail(e, "cannot infer the result of " <> local_name(fun) <> " here yet") else typed(tx(fun, "Type"), next) end
+            # (One learned to give nothing, a loop of receive: it has no result.)
+            if tx(fun, "Type") == "void" and not truth(fun, "Settled") do fail(e, "cannot infer the result of " <> local_name(fun) <> " here yet") else typed(tx(fun, "Type"), next) end
           end
       end
     end
@@ -7337,6 +7374,7 @@ defmodule AlchemTyping do
     scope = if tx(s, "Kind") == "bind" and (tx(e, "Kind") == "list" or tx(e, "Kind") == "map") do Map.put(scope0, "bound@" <> spot(e), "") else scope0 end
     listed = tx(e, "Kind") == "list" and its(e, "Args") == [] and null?(e, "Right")
     mapped = tx(e, "Kind") == "map" and its(e, "Keys") == [] and null?(e, "Left")
+    if tx(s, "Kind") == "bind" and tx(e, "Kind") == "call" and tx(e, "Name") in ["Agent.start", "Agent.start_link"] do agent_hinted(c, f, s, rest, scope) else
     if tx(s, "Kind") != "bind" or tx(s, "Declared") != "" or tx(pattern, "Kind") != "name" or not (listed or mapped) do scope else
       # What its first later use makes it: Map.put(name, k, v), [x | name],
       # name ++ list; else a list any type of which its uses take.
@@ -7345,6 +7383,41 @@ defmodule AlchemTyping do
       if fits do Map.put(scope, "empty@" <> spot(e), spot(pattern) <> "\u{1E}" <> used) else
         if listed and agnostic?(AlchemJson.J.list(rest), tx(pattern, "Name")) do Map.put(scope, "empty@" <> spot(e), spot(pattern) <> "\u{1E}list[integer]") else scope end
       end
+    end
+    end
+  end
+  # An agent started with nothing in it, Agent.start_link(fn -> %{} end):
+  # what its first update makes of its state, Agent.update(agent,
+  # &Map.put(&1, k, v)), is the state's type, and the compiler is given the
+  # function with that result (-40, at the function).
+  def agent_hinted(c: Ctx, f: Flow, s: AlchemJson.J, rest: list[AlchemJson.J], scope: map[string, string]): map[string, string] do
+    started = Enum.at(its(g(s, "Expr"), "Args"), 0, nojson())
+    held = g(hd(its(started, "Body") ++ [nojson()]), "Expr")
+    empty = (tx(held, "Kind") == "list" and its(held, "Args") == []) or (tx(held, "Kind") == "map" and its(held, "Keys") == [] and null?(held, "Left"))
+    pattern = g(s, "Pattern")
+    named = if tx(pattern, "Kind") == "name" do tx(pattern, "Name") else tx(List.last(its(pattern, "Children"), nojson()), "Name") end
+    if tx(started, "Kind") != "lambda" or its(started, "Params") != [] or length(its(started, "Body")) != 1 or not empty or named == "" do scope else
+      case agent_use(AlchemJson.J.list(rest), named) do
+        none -> scope
+        some(update) ->
+          given = Enum.at(its(update, "Args"), 1, nojson())
+          used = if tx(given, "Kind") == "capture" do used_type(c, g(given, "Left"), "&1", scope, f) else
+            case its(given, "Params") do
+              [p] -> used_type(c, AlchemJson.J.list(its(given, "Body")), tx(p, "Name"), scope, f)
+              _ -> ""
+            end
+          end
+          if used == "" do scope else Map.put(scope, "empty@" <> spot(held), "thunk:" <> spot(started) <> "\u{1E}" <> used) end
+      end
+    end
+  end
+  def agent_use(j: AlchemJson.J, name: string): option[AlchemJson.J] do
+    case j do
+      AlchemJson.J.list(items) -> Enum.reduce(items, none, fn i, found -> if found != none do found else agent_use(i, name) end end)
+      AlchemJson.J.object(fields) ->
+        here = tx(j, "Kind") == "call" and tx(j, "Name") in ["Agent.update", "Agent.cast", "Agent.get_and_update"] and passed_whole?(hd(its(j, "Args") ++ [nojson()]), name)
+        if here do some(j) else Enum.reduce(fields, none, fn {_, v}, found -> if found != none do found else agent_use(v, name) end end) end
+      _ -> none
     end
   end
   # The type the first use of name in j gives it, "" for none.
@@ -7401,7 +7474,9 @@ defmodule AlchemTyping do
     case Map.get(scope, "empty@" <> spot(e)) do
       none -> none
       some(hint) ->
-        [bound, typ] = String.split(hint, "\u{1E}")
+        [bound0, typ] = String.split(hint, "\u{1E}")
+        thunk = String.starts_with?(bound0, "thunk:")
+        bound = if thunk do String.slice(bound0, 6, String.length(bound0)) else bound0 end
         place = String.split(bound, ":")
         line = case Integer.parse(Enum.at(place, 0, "")) do
           ok(n) -> n
@@ -7411,7 +7486,7 @@ defmodule AlchemTyping do
           ok(n) -> n
           error(_) -> 0
         end
-        note(c, Note.tagged(current_source(c), line, column, "bound\u{1F}" <> typ, -52))
+        if thunk do note(c, Note.tagged(current_source(c), line, column, typ, -40)) else note(c, Note.tagged(current_source(c), line, column, "bound\u{1F}" <> typ, -52)) end
         some(typed(typ, f))
     end
   end
