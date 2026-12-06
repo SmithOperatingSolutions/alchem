@@ -4112,6 +4112,28 @@ defmodule AlchemTagged do
   def pin_parameters(pins: list[string], module: string, tables: list[Declared]): string do
     Enum.join(Enum.map(pins, fn pn -> ", " <> hd(String.split(pn, "\u{1F}")) <> ": " <> compiled_type(List.last(String.split(pn, "\u{1F}"), ""), module, tables) end), "")
   end
+  # The bytes a pattern of an arm, a clause, a with or a binding takes.
+  def pattern_span(text: string, starts: map[integer, integer], p: AlchemJson.J, fields: integer): tuple[integer, integer] do
+    from = offset(text, starts, number(p, "Line"), number(p, "Column"))
+    # pattern = name runs past its =, to the end of what follows.
+    # (A with's clause runs to its <-.)
+    if fields == -61 do {from, trimmed_end(text, from, left_arrow(text, from, 0))} else
+    # (pattern = name, or name = pattern, of an arm or a clause: past
+    # the =, to the end of the other side, read from the text.)
+    if text(p, "Kind") == "as" and fields != -17 and fields != -18 do {from, as_end(text, starts, p)} else
+      plain_end = pattern_end(text, from, fields == -18)
+      after = spaces_end(text, plain_end)
+      bound = (fields == -17 or fields == -18) and AlchemLexer.byte(text, after) == 61 and AlchemLexer.byte(text, after + 1) != 61 and AlchemLexer.byte(text, after + 1) != 62
+      if bound do {from, pattern_end(text, spaces_end(text, after + 1), fields == -18)} else {from, plain_end} end
+    end
+    end
+  end
+  # A parameter's span without its default, n \\ 1: the default stays.
+  def without_default(text: string, span: tuple[integer, integer]): tuple[integer, integer] do
+    {from, to} = span
+    slashes = AlchemLexer.index_of(text, from, 92)
+    if slashes > from and slashes < to and AlchemLexer.byte(text, slashes + 1) == 92 do {from, trimmed_end(text, from, slashes)} else span end
+  end
   def pattern_bits(text: string, starts: map[integer, integer], tree: AlchemJson.J, exprs: list[tuple[integer, integer, string, integer, integer, integer, integer]], tokens: list[tuple[integer, AlchemLexer.Token]], line: integer, column: integer, written: string, fields: integer, edits: list[Edit], module: string, tables: list[Declared], noted_all_pins: list[tuple[string, integer, integer, string, integer]]): tuple[list[Edit], string] do
     halves = String.split(written, "\u{1D}")
     written0 = hd(halves)
@@ -4132,21 +4154,7 @@ defmodule AlchemTagged do
       end
     end
     if at < 0 or patterns == [] do {[], ""} else
-      spans = Enum.map(patterns, fn p ->
-        from = offset(text, starts, number(p, "Line"), number(p, "Column"))
-        # pattern = name runs past its =, to the end of what follows.
-        # (A with's clause runs to its <-.)
-        if fields == -61 do {from, trimmed_end(text, from, left_arrow(text, from, 0))} else
-        # (pattern = name, or name = pattern, of an arm or a clause: past
-        # the =, to the end of the other side, read from the text.)
-        if text(p, "Kind") == "as" and fields != -17 and fields != -18 do {from, as_end(text, starts, p)} else
-          plain_end = pattern_end(text, from, fields == -18)
-          after = spaces_end(text, plain_end)
-          bound = (fields == -17 or fields == -18) and AlchemLexer.byte(text, after) == 61 and AlchemLexer.byte(text, after + 1) != 61 and AlchemLexer.byte(text, after + 1) != 62
-          if bound do {from, pattern_end(text, spaces_end(text, after + 1), fields == -18)} else {from, plain_end} end
-        end
-        end
-      end)
+      spans = Enum.map(patterns, fn p -> without_default(text, pattern_span(text, starts, p, fields)) end)
       # (A parameter's type learned, written after its pattern, goes with
       # the name the clause is given it by: not into the pattern.)
       untyped = Enum.filter(edits, fn e -> not Enum.any?(spans, fn {_, to} -> e.start == e.stop and e.start == to and String.starts_with?(e.text, ": ") end) end)
