@@ -779,8 +779,13 @@ defmodule AlchemGenServer do
     arg = first_known([param(tree, "init", 0), learned(noted, "init", 0), learned(noted, "__start", 0), learned(noted, "__start_via", 0)])
     state = first_known([state_written(tree), learned(noted, "__probe_state", 0), learned(noted, "__probe_next", 0), learned(noted, "__probe_reply", 1), learned(noted, "__probe_reply_next", 1)])
     {head, parts} = AlchemTypeNames.split_type(param(tree, "handle_call", 1))
-    reply = first_known([if head == "fn" and length(parts) == 2 do hd(parts) else "" end, learned(noted, "__probe_reply", 0), learned(noted, "__probe_reply_next", 0)])
+    reply0 = first_known([if head == "fn" and length(parts) == 2 do hd(parts) else "" end, learned(noted, "__probe_reply", 0), learned(noted, "__probe_reply_next", 0)])
     names = Enum.map(its(tree, "Types"), fn d -> tx(d, "Local") end)
+    # (Answers of several types, anyof:a | b: a union of them the module
+    # is given, call_reply.)
+    several = String.starts_with?(reply0, "anyof:")
+    reply = if several do fresh_name("call_reply", names) else reply0 end
+    reply_union = if several do "@type " <> reply <> " :: " <> String.slice(reply0, 6, String.length(reply0)) else "" end
     {call, call_union} = message_type(tree, state, "handle_call", "call", fresh_name("call_request", names), noted)
     {cast, cast_union} = message_type(tree, state, "handle_cast", "cast", fresh_name("cast_request", names), noted)
     {info, info_union} = message_type(tree, state, "handle_info", "info", fresh_name("info_message", names), noted)
@@ -808,7 +813,8 @@ defmodule AlchemGenServer do
     resulted = if alone do init_result_written(hd(clauses_of(tree, "init")), state) else [] end
     unions = Enum.filter([call_union, cast_union, info_union], fn u -> u != "" end)
     used = Enum.filter(unions, fn u -> Enum.any?(written, fn {_, _, typ} -> String.starts_with?(u, "@type " <> typ <> " ::") end) end)
-    {written ++ started ++ resulted, used}
+    answered = if reply_union != "" and Enum.any?(written, fn {_, _, typ} -> typ == "GenServer.from[" <> reply <> "]" end) do [reply_union] else [] end
+    {written ++ started ++ resulted, used ++ answered}
   end
   # terminate's reason: GenServer's, which inspect shows as Elixir does;
   # an atom where a clause puts it in a string, "#{reason}".

@@ -7075,7 +7075,13 @@ defmodule AlchemTyping do
     replies = String.ends_with?(tx(fun, "Name"), "__probe_reply") and Enum.all?(given, fn t -> t in ["string", "integer", "float", "boolean", "atom", "Binary.switch"] end)
     case held_in(c, tx(fun, "Module"), a, scope, f) do
       some(union) -> note(c, Note.named("union:" <> key, [union]))
-      none -> if replies do note(c, Note.named("union:" <> key, ["Binary.switch"])) else note(c, Note.named("generic:" <> key, ["a"])) end
+      none ->
+        # (Replies that are not all plain values, a list here and a tuple
+        # there: of a union of them, written into the module: probe_noted.)
+        answering = String.ends_with?(tx(fun, "Name"), "__probe_reply") and Enum.all?(given, fn t -> concrete?(t) end)
+        if replies do note(c, Note.named("union:" <> key, ["Binary.switch"])) else
+          if answering do Enum.all?(given, fn t -> note(c, Note.named("replytype:" <> key <> "\u{1F}" <> t, [t])) end) else note(c, Note.named("generic:" <> key, ["a"])) end
+        end
     end
   end
   # A parameter the function's clauses take as tuples of several tags,
@@ -8937,17 +8943,23 @@ defmodule AlchemTyping do
       source = tx(probe, "Source")
       prefix = "probe:" <> module <> ":"
       own = Enum.flat_map(Enum.filter(functions, fn fun -> tx(fun, "Module") == module end), fn fun ->
-        case Map.get(names, "params:" <> tx(fun, "Name")) do
-          some(types) ->
+        # (Or what an empty list alone made of them, start_link([]).)
+        case Map.get(names, "params:" <> tx(fun, "Name"), Map.get(names, "params-empty:" <> tx(fun, "Name"), none_strings())) do
+          [] -> []
+          types ->
             # (A parameter given several types that a union holds: mixed_noted.)
             held = Enum.map(Enum.with_index(types), fn {t, i} ->
               case Map.get(names, "union:" <> tx(fun, "Name") <> ":" <> Integer.to_string(i)) do
                 some([union]) -> union
-                _ -> t
+                # (Answers of several types that no one union holds: any
+                # of them, anyof:, which the module is given a union for,
+                # AlchemGenServer.probe_types.)
+                _ ->
+                  several = Enum.sort(Enum.flat_map(Map.to_list(names), fn {k, v} -> if String.starts_with?(k, "replytype:" <> tx(fun, "Name") <> ":" <> Integer.to_string(i) <> "\u{1F}") do v else [] end end))
+                  if length(several) >= 2 do "anyof:" <> Enum.join(several, " | ") else t end
               end
             end)
             [Note.tagged(source, 0, 0, module <> "\u{1E}" <> List.last(String.split(tx(fun, "Name"), "."), "") <> "\u{1E}" <> Enum.join(held, "\u{1D}"), -53)]
-          none -> []
         end
       end)
       sent = Enum.flat_map(Map.to_list(names), fn {key, types} ->
