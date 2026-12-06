@@ -2232,7 +2232,7 @@ defmodule AlchemTagged do
     end ++ message_edits(text, starts, Enum.filter(Enum.uniq(here), fn {_, _, _, _, fields} -> fields == -27 end)) ++ failed_edits(text, starts, Enum.filter(Enum.uniq(here), fn {_, _, _, _, fields} -> fields == -39 end))
     # An arm written once more (both_edits) holds what was made of it.
     written = taken ++ receiving ++ bracketing
-    again = both_edits(text, starts, Enum.filter(Enum.uniq(here), fn {_, _, _, _, fields} -> fields == -65 end), written)
+    again = both_edits(text, starts, Enum.filter(Enum.uniq(here), fn {_, _, _, _, fields} -> fields == -65 end), written) ++ own_rescue_edits(text, starts, Enum.filter(Enum.uniq(here), fn {_, _, _, _, fields} -> fields == -83 end), written, module)
     # (Of an insertion and a replacement at one place the replacement is
     # made first, so the insertion stands before what replaces.)
     {shut, held, opened} = with_guarded(text, starts, tree, written, Enum.filter(Enum.uniq(here), fn {_, _, _, _, fields} -> fields == -74 end), module, tables)
@@ -3606,6 +3606,33 @@ defmodule AlchemTagged do
   # one of the runtime's failures (-65, AlchemTyping.both_rescued): the arm
   # written once more after it, taking a failure of that kind by its
   # message and binding the name to the exception of it.
+  # rescue e -> of a try whose body raises one exception the program
+  # declares (-83, AlchemTyping.own_rescued): e in that exception, its
+  # body as the arm's, written before the arm.
+  def own_rescue_edits(text: string, starts: map[integer, integer], noted: list[tuple[string, integer, integer, string, integer]], edits: list[Edit], module: string): list[Edit] do
+    if noted == [] do [] else
+      tokens = case AlchemLexer.scan(text) do
+        ok({found, _}) -> Enum.map(found, fn k -> {offset(text, starts, k.line, k.column), k} end)
+        error(_) -> []
+      end
+      Enum.flat_map(noted, fn {_, line, column, said, _} ->
+        [name, typ] = String.split(said, "\u{1E}")
+        at = offset(text, starts, line, column)
+        arrow = if at < 0 do -1 else arrow_at(text, at) end
+        ending = if arrow < 0 do -1 else arm_stop(Enum.filter(tokens, fn {o, _} -> o > arrow + 1 end), 0) end
+        named = if String.starts_with?(typ, module <> ".") do String.slice(typ, byte_size(module) + 1, byte_size(typ) - byte_size(module) - 1) else typ end
+        if arrow < 0 or ending < 0 or not AlchemLexer.starts?(text, arrow, "->") do [] else
+          # (What the arm's body makes of the name as a failure's message
+          # is not this arm's: here it is the exception.)
+          body0 = edited(text, arrow + 2, trimmed_end(text, arrow + 2, ending), edits)
+          body1 = String.replace(String.replace(body0, "Kernel._rescued_show(" <> name <> ")", "IO.inspect(" <> name <> ")"), "Kernel._rescued_inspect(" <> name <> ")", "inspect(" <> name <> ")")
+          body = String.replace(body1, "Kernel._exception(" <> name <> ")", "(" <> name <> ").message")
+          indent = String.duplicate(" ", at - line_start(text, at))
+          [%Edit{start: at, stop: at, text: name <> " in " <> named <> " ->" <> body <> "\n" <> indent}]
+        end
+      end)
+    end
+  end
   def both_edits(text: string, starts: map[integer, integer], noted: list[tuple[string, integer, integer, string, integer]], edits: list[Edit]): list[Edit] do
     if noted == [] do [] else
       tokens = case AlchemLexer.scan(text) do
