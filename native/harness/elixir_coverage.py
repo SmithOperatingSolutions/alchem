@@ -33,7 +33,7 @@ FLOORS = {
     'as_written': (163, True),
     'examples': (687, True),
     'departures': (5, False),
-    'done': (69, True),
+    'done': (70, True),
     'partial': (15, False),
 }
 
