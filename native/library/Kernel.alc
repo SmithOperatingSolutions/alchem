@@ -1497,8 +1497,7 @@
 # functions loaded (four words each: the module, the name and the types as
 # C strings, and the address), at 136 how many it holds, at 144 the room a
 # call's result is made in, at 160 the binaries a call is given and at 256
-# the alchem_env. On Linux a program that loads a library is a dynamically
-# linked one, and the words at 0x3FF000 hold dlopen, dlsym and dlerror.
+# the alchem_env, at 304 dlopen, dlsym and dlerror.
 #: _nif_block/0 needs Sys.state/0
   def _nif_block(): integer do
     s = Sys.state()
@@ -1526,16 +1525,121 @@
     Sys.poke(k + 16, c)
     Sys.native(f, k)
   end
+# The four bytes at an address, as a number.
+#: _nif_u32/1
+  def _nif_u32(a: integer): integer do
+    Sys.byte(a) + Sys.byte(a + 1) * 256 + Sys.byte(a + 2) * 65536 + Sys.byte(a + 3) * 16777216
+  end
+# The value of a tag in a table of pairs that ends with tag 0 (the
+# auxiliary vector, a dynamic section): 0 for none.
+#: _nif_tag/2
+  def _nif_tag(at: integer, tag: integer): integer do
+    t = Sys.peek(at)
+    if t == tag do Sys.peek(at + 8) else if t == 0 do 0 else Kernel._nif_tag(at + 16, tag) end end
+  end
+# Where the words after the environment's start: the auxiliary vector.
+#: _nif_aux/1
+  def _nif_aux(at: integer): integer do
+    if Sys.peek(at) == 0 do at + 8 else Kernel._nif_aux(at + 8) end
+  end
+# The dynamic section of this program where it is loaded, 0 when it has
+# none: from the program headers the auxiliary vector names (3 where, 5 how
+# many), the one of the headers themselves (6) says where the image was
+# loaded and the one of the dynamic section (2) where that is.
+#: _nif_dynamic/0 needs _nif_tag/2 _nif_aux/1 _nif_header/4
+  def _nif_dynamic(): integer do
+    s = Sys.stack()
+    aux = Kernel._nif_aux(s + 16 + 8 * Sys.peek(s))
+    at = Kernel._nif_tag(aux, 3)
+    n = Kernel._nif_tag(aux, 5)
+    own = Kernel._nif_header(at, n, 6, 0)
+    section = Kernel._nif_header(at, n, 2, 0)
+    if own == 0 or section == 0 do 0 else at - Sys.peek(own + 16) + Sys.peek(section + 16) end
+  end
+#: _nif_header/4 needs _nif_u32/1
+  def _nif_header(at: integer, n: integer, kind: integer, i: integer): integer do
+    if i >= n do 0 else if Kernel._nif_u32(at + 56 * i) == kind do at + 56 * i else Kernel._nif_header(at, n, kind, i + 1) end end
+  end
+# The address of a function the C library defines: the loader's record of
+# what it mapped (the word of tag 21 in the dynamic section) is a chain of
+# libraries, each with where it stands and its dynamic section, and the
+# first after the program that defines the name gives it.
+#: _nif_system/1 needs _nif_dynamic/0 _nif_tag/2 _nif_among/3 _nif_hash/3
+  def _nif_system(name: string): integer do
+    section = Kernel._nif_dynamic()
+    record = if section == 0 do 0 else Kernel._nif_tag(section, 21) end
+    if record == 0 do raise("this program was not built to load native functions") end
+    first = Sys.peek(record + 8)
+    Kernel._nif_among(Sys.peek(first + 24), name, Kernel._nif_hash(name, 0, 5381))
+  end
+#: _nif_hash/3
+  def _nif_hash(name: string, i: integer, h: integer): integer do
+    if i >= byte_size(name) do h else Kernel._nif_hash(name, i + 1, (h * 33 + Sys.byte(Sys.addr(name) + i)) &&& 4294967295) end
+  end
+#: _nif_among/3 needs _nif_tag/2 _nif_within/6 _nif_placed/2
+  def _nif_among(link: integer, name: string, h: integer): integer do
+    if link == 0 do 0 else
+      base = Sys.peek(link)
+      section = Sys.peek(link + 16)
+      table = Kernel._nif_tag(section, 1879047925)
+      symbols = Kernel._nif_tag(section, 6)
+      strings = Kernel._nif_tag(section, 5)
+      found = if table == 0 or symbols == 0 or strings == 0 do 0 else
+        Kernel._nif_within(base, Kernel._nif_placed(base, table), Kernel._nif_placed(base, symbols), Kernel._nif_placed(base, strings), name, h)
+      end
+      if found != 0 do found else Kernel._nif_among(Sys.peek(link + 24), name, h) end
+    end
+  end
+# A table's address as the loader left it: moved to where the library
+# stands already, or still counted from there.
+#: _nif_placed/2
+  def _nif_placed(base: integer, at: integer): integer do
+    if at < base do base + at else at end
+  end
+# A name in one library's table of hashes (DT_GNU_HASH): its buckets after
+# the filter's words, and from a bucket's first symbol the chain of those
+# with the same hash, the last marked by its lowest bit.
+#: _nif_within/6 needs _nif_u32/1 _nif_chain/8
+  def _nif_within(base: integer, table: integer, symbols: integer, strings: integer, name: string, h: integer): integer do
+    buckets = Kernel._nif_u32(table)
+    start = Kernel._nif_u32(table + 4)
+    words = Kernel._nif_u32(table + 8)
+    if buckets == 0 do 0 else
+      i = Kernel._nif_u32(table + 16 + 8 * words + 4 * rem(h, buckets))
+      if i < start do 0 else Kernel._nif_chain(base, table + 16 + 8 * words + 4 * buckets - 4 * start, symbols, strings, name, h, i, 0) end
+    end
+  end
+#: _nif_chain/8 needs _nif_u32/1 _nif_is/2
+  def _nif_chain(base: integer, chain: integer, symbols: integer, strings: integer, name: string, h: integer, i: integer, steps: integer): integer do
+    c = Kernel._nif_u32(chain + 4 * i)
+    symbol = symbols + 24 * i
+    defined = Sys.byte(symbol + 6) + Sys.byte(symbol + 7) != 0
+    if (c ||| 1) == (h ||| 1) and defined and Kernel._nif_is(strings + Kernel._nif_u32(symbol), name) do base + Sys.peek(symbol + 8) else
+      if (c &&& 1) == 1 or steps > 100000 do 0 else Kernel._nif_chain(base, chain, symbols, strings, name, h, i + 1, steps + 1) end
+    end
+  end
+# dlopen, dlsym and dlerror, found once and kept in the block at 304.
+#: _nif_dl/1 needs _nif_block/0 _nif_system/1
+  def _nif_dl(which: integer): integer do
+    k = Kernel._nif_block()
+    if Sys.peek(k + 304) == 0 do
+      Sys.poke(k + 304, Kernel._nif_system("dlopen"))
+      Sys.poke(k + 312, Kernel._nif_system("dlsym"))
+      Sys.poke(k + 320, Kernel._nif_system("dlerror"))
+      if Sys.peek(k + 304) == 0 or Sys.peek(k + 312) == 0 or Sys.peek(k + 320) == 0 do raise("the system's C library has no dlopen") end
+    end
+    Sys.peek(k + 304 + 8 * which)
+  end
 # :erlang.load_nif(path, info): the library at path with the system's
 # suffix, and its functions into the table.
-#: _nif_load/2 needs _nif_c/4 _nif_take/5 Sys.z/1
+#: _nif_load/2 needs _nif_c/4 _nif_take/5 _nif_dl/1 Sys.z/1
   def _nif_load(path: string, info: integer): atom do
-    h = Kernel._nif_c(Sys.peek(4190208), Sys.z(path <> ".so"), 2, 0)
+    h = Kernel._nif_c(Kernel._nif_dl(0), Sys.z(path <> ".so"), 2, 0)
     if h == 0 do
-      e = Kernel._nif_c(Sys.peek(4190224), 0, 0, 0)
+      e = Kernel._nif_c(Kernel._nif_dl(2), 0, 0, 0)
       raise("Failed to load NIF library " <> path <> ": '" <> Sys.text(e, Sys.len(e)) <> "'")
     end
-    init = Kernel._nif_c(Sys.peek(4190216), h, Sys.z("alchem_nif_init"), 0)
+    init = Kernel._nif_c(Kernel._nif_dl(1), h, Sys.z("alchem_nif_init"), 0)
     if init == 0 do raise("Failed to load NIF library " <> path <> ": it has no alchem_nif_init") end
     l = Kernel._nif_c(init, 0, 0, 0)
     if Sys.peek(l) != 1 do raise("Failed to load NIF library " <> path <> ": it is of version " <> Integer.to_string(Sys.peek(l)) <> " of the interface, and this program of version 1") end

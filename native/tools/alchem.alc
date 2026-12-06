@@ -541,10 +541,11 @@ defmodule AlchemCommand do
   def build(file: string, out: string, locked: boolean): string do build_from(file, out, locked, file) end
 
   # A program that loads a native library (:erlang.load_nif) is a
-  # dynamically linked one: the system's loader binds dlopen, dlsym and
-  # dlerror for it before it starts (spec/alchem-native.md). The image the
-  # compiler made stays where it was, with one page of tables before it at
-  # 0x3FE000 and one the loader writes at 0x3FF000. Linux x86-64 only so far.
+  # dynamically linked one: the system's loader maps the C library for it
+  # before it starts, and leaves it word of what it mapped (DT_DEBUG), from
+  # which the program finds dlopen (spec/alchem-native.md). The image the
+  # compiler made stays where it was, with a page of tables before it at
+  # 0x3FE000 and the dynamic section at 0x3FF000. Linux x86-64 only so far.
   def native_linked(nv_given: string, image: bytes): bytes do
     size = Enum.count(image)
     if not String.contains?(nv_given, "Kernel._nif_load(") or size < 64 or Enum.at(image, 0, 0) != 127 or Enum.at(image, 18, 0) != 62 do image else
@@ -554,19 +555,16 @@ defmodule AlchemCommand do
       heads = native_all([
         native_header(6, 4, nv_first, nv_tables, 336, 336, 8),
         native_header(3, 4, nv_first + 336, nv_tables + 336, 28, 28, 1),
-        native_header(1, 4, nv_first, nv_tables, 608, 608, 4096),
-        native_header(1, 6, nv_first + 4096, bound, 448, 4096, 4096),
+        native_header(1, 4, nv_first, nv_tables, 432, 432, 4096),
+        native_header(1, 6, nv_first + 4096, bound, 144, 144, 4096),
         native_header(1, 5, 0, 4194304, size, size, 4096),
-        native_header(2, 6, nv_first + 4352, bound + 256, 192, 192, 8)])
-      nv_strings = Enum.concat(rx_ab("/lib64/ld-linux-x86-64.so.2\x00"), rx_ab("\x00libc.so.6\x00libdl.so.2\x00dlopen\x00dlsym\x00dlerror\x00\x00"))
-      names = native_all([native_zeros(24), native_symbol(22), native_symbol(29), native_symbol(35)])
-      hashes = native_all([native_le(1, 4), native_le(4, 4), native_zeros(24)])
-      bindings = native_all([native_bound(bound, 1), native_bound(bound + 8, 2), native_bound(bound + 16, 3)])
-      page = native_all([heads, nv_strings, names, hashes, bindings])
-      dynamic = native_words([1, 1, 1, 11, 4, nv_tables + 504, 5, nv_tables + 364, 6, nv_tables + 408, 10, 43, 11, 24, 7, nv_tables + 536, 8, 72, 9, 24, 24, 0, 0, 0])
+        native_header(2, 6, nv_first + 4096, bound, 144, 144, 8)])
+      nv_strings = Enum.concat(rx_ab("/lib64/ld-linux-x86-64.so.2\x00"), rx_ab("\x00libc.so.6\x00libdl.so.2\x00"))
+      page = native_all([heads, nv_strings, native_zeros(6 + 24), native_le(1, 4), native_le(1, 4), native_zeros(8)])
+      dynamic = native_words([1, 1, 1, 11, 4, nv_tables + 416, 5, nv_tables + 364, 6, nv_tables + 392, 10, 22, 11, 24, 21, 0, 0, 0])
       native_all([native_part(image, 0, 32), native_le(nv_first, 8), native_part(image, 40, 56), native_le(6, 2),
         native_part(image, 58, size), native_zeros(nv_first - size),
-        page, native_zeros(4096 - Enum.count(page)), native_zeros(256), dynamic])
+        page, native_zeros(4096 - Enum.count(page)), dynamic])
     end
   end
   # A program that loads native functions, built for a system where it
@@ -585,14 +583,6 @@ defmodule AlchemCommand do
       [] -> b[]
       [word | others] -> Enum.concat(native_le(word, 8), native_words(others))
     end
-  end
-  # A function another library defines, by where its nv_name stands.
-  def native_symbol(nv_name: integer): bytes do
-    Enum.concat(native_le(nv_name, 4), Enum.concat(native_le(18, 4), native_zeros(16)))
-  end
-  # The word nv_at an address holds the address of a nv_symbol.
-  def native_bound(nv_at: integer, nv_symbol: integer): bytes do
-    native_all([native_le(nv_at, 8), native_le(6, 4), native_le(nv_symbol, 4), native_zeros(8)])
   end
   def native_header(nv_kind: integer, nv_flags: integer, nv_offset: integer, address: integer, nv_held: integer, mapped: integer, aligned: integer): bytes do
     native_words_of([nv_kind, nv_flags], 4, native_words([nv_offset, address, address, nv_held, mapped, aligned]))

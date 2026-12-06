@@ -95,11 +95,17 @@ compiler made, which stays where it was (`native_linked`, `tools/alchem.alc`):
 
 | Address | What |
 | --- | --- |
-| `0x3FE000` | Read only: the program headers (`PT_PHDR`, `PT_INTERP`, the loads, `PT_DYNAMIC`), the loader's path, the names `libc.so.6`, `libdl.so.2`, `dlopen`, `dlsym`, `dlerror`, their symbols, an empty hash table and three relocations |
-| `0x3FF000` | Read-write: the three words the loader binds to `dlopen`, `dlsym` and `dlerror`, and the dynamic section at `0x100` |
+| `0x3FE000` | Read only: the program headers (`PT_PHDR`, `PT_INTERP`, the loads, `PT_DYNAMIC`), the loader's path, the names `libc.so.6` and `libdl.so.2`, and an empty symbol table with its hash table |
+| `0x3FF000` | Read-write: the dynamic section, which names the two libraries and has a word for the loader (`DT_DEBUG`) |
 
-The loader maps the C library, binds the three words and starts the program
-at its own entry, as before.
+The loader maps the C library, writes where its record of what it mapped is
+into the `DT_DEBUG` word and starts the program at its own entry, as before.
+Nothing is bound for the program: it has no relocations. It finds `dlopen`,
+`dlsym` and `dlerror` itself at the first load (`Kernel._nif_system`): the
+auxiliary vector after the environment gives its program headers, those its
+dynamic section where it was loaded, the `DT_DEBUG` word the chain of
+libraries, and each library's `DT_GNU_HASH` table says whether it defines a
+name and where. So nothing depends on where a program is loaded.
 
 What a call needs is in a block of memory the library maps at the first
 load and keeps in the word at 144 of its own (`Sys.state`;
