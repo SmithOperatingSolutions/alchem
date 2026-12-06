@@ -3450,6 +3450,7 @@ defmodule AlchemTyping do
                     ok({_, branch0}) ->
                       branch = rescued_branch(c, arm, pj, matched, branch0, st, now)
                       both_rescued(c, arm, arms)
+                      own_rescued(c, arm, tried, branch0, st, now)
                       guard = g(arm, "Guard")
                       guarded: result[tuple[string, Flow], tuple[string, string]] = if AlchemJson.null?(guard) do ok({"boolean", f}) else ex(c, guard, branch, "boolean", false, f) end
                       case guarded do
@@ -4422,6 +4423,36 @@ defmodule AlchemTyping do
   def later_arm?(a: AlchemJson.J, p: AlchemJson.J): boolean do
     q = g(a, "Pattern")
     if num(q, "Line") == num(p, "Line") do num(q, "Column") > num(p, "Column") else num(q, "Line") > num(p, "Line") end
+  end
+  # rescue e -> of a try whose body raises one exception the program
+  # declares, raise ShopError: the arm takes that exception as it is, as
+  # Elixir's does, and any other failure as before. The compiler is given
+  # the arm once more before it, e in ShopError (-83: the name and the
+  # exception's type).
+  def own_rescued(c: Ctx, arm: AlchemJson.J, tried: list[AlchemJson.J], branch: map[string, string], st: boolean, now: Flow): boolean do
+    pj = g(arm, "Pattern")
+    name = tx(pj, "Name")
+    bare = not (tx(arm, "Kind") in ["else", "catch", "after"]) and tx(pj, "Kind") == "name" and name != "" and name != "_" and AlchemJson.null?(g(arm, "Guard"))
+    if not bare or not own_exceptions?(c) do false else
+      raised = Enum.uniq(Enum.flat_map(calls_within(AlchemJson.J.list(tried)), fn call ->
+        first = hd(its(call, "Args") ++ [nojson()])
+        written = if tx(first, "Kind") in ["name", "variant"] do tx(first, "Name") else (if tx(first, "Kind") == "struct" do tx(first, "Name") else "" end) end
+        builtin = Enum.any?(AlchemParse.elixir_errors(), fn {n, _} -> n == written end)
+        if tx(call, "Name") == "raise" and written != "" and not builtin and exception?(c, written) do [exception_name(c, written)] else [] end
+      end))
+      case raised do
+        [typ] ->
+          nothing: list[Note] = []
+          scratch = held(Agent.start(fn -> nothing end))
+          walked = block(%Ctx{c | notes: scratch}, prepared(its(arm, "Body"), st), Map.put(branch, name, typ), "void", now)
+          Agent.stop(scratch)
+          case walked do
+            ok(_) -> note(c, Note.tagged(current_source(c), num(pj, "Line"), num(pj, "Column"), name <> "\u{1E}" <> typ, -83))
+            error(_) -> false
+          end
+        _ -> false
+      end
+    end
   end
   def own_exceptions?(c: Ctx): boolean do
     builtin = Enum.map(AlchemParse.elixir_errors(), fn {n, _} -> n <> "." <> n end)
