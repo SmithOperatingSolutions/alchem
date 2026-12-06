@@ -8,10 +8,12 @@ NIF's: the module is written as Elixir writes one, and the library against
 `alchem conform.exs` to what Elixir prints for the same script with the same
 source built for the BEAM.
 
-Linux on x86-64 and ARM64, with glibc, and macOS on ARM64, so far. On
-Windows a program that loads a library is refused when it is built.
-`harness/arm64_native_functions.py` is the same gate on an ARM64 machine,
-and `scripts/verify-darwin.py` runs `native_functions` on macOS.
+Every system a program is built for: Linux on x86-64 and ARM64 (with
+glibc), macOS on ARM64 and Windows on x64. `harness/arm64_native_functions.py`
+is the same gate on an ARM64 machine, `scripts/verify-darwin.py` runs
+`native_functions` on macOS, and the Windows job of CI builds the
+conformance library as a DLL with the runner's C compiler and holds
+`alchem.exe conform.exs` to the same lines.
 
 ## The module
 
@@ -184,6 +186,12 @@ call (`-ENOSYS`), and the library looks in what the loader mapped instead
 (`Kernel._nif_found`). A library is still named with `.so`, as Erlang names
 one on macOS.
 
+On Windows (spec/windows.md) a library is a DLL, named with `.dll` as
+Erlang names one there, and 9003 gives functions of the layer's
+(`nif_dlopen`, `nif_dlsym`, `nif_dlerror` in `spec/windows-layer.c`) that
+are `LoadLibraryW` (the path in UTF-16, with backslashes), `GetProcAddress`
+and the text `FormatMessageW` gives for what failed.
+
 Where a program's code is not run as x86-64 Linux runs it, the call is the
 system layer's: `Sys.native` is the system call of number 9001 with the
 function and the block, and the routine every system call goes through
@@ -192,6 +200,20 @@ does the same with the registers of that system's convention. On ARM64
 from the block, and R11 to R15, which C does not keep there, are kept
 around the call. On macOS (`xd_native`) the routine's frame keeps them
 already, and X18, the system's, is left alone, as C leaves it.
+
+On Windows a system call is an instruction that faults, and the layer's
+handler makes the call (spec/windows.md). A native function is not run in
+the handler: for 9001 it sets RCX to where the program goes on and RIP to
+`nw_native` (`spec/windows-x86_64.s`), and the program runs on into it.
+`nw_native` switches to the native stack, names it in the TEB for the
+call, and calls with Windows' convention, which places each of the first
+four arguments by its place, a float or not: the library writes the
+arguments in the order of the function's types from 512 of the block, the
+`alchem_env` first and a float as its bits (`Kernel._nif_ordered`), and
+`nw_native` puts each of the first four both in RCX, RDX, R8 or R9 and in
+XMM0 to XMM3, and the others on the stack above 32 bytes of room. It keeps
+every register but RAX, RCX and R11, as a system call does, and goes on
+where RCX says.
 
 The front end writes the module before it is checked
 (`AlchemModules.native_text`): `@on_load` leaves an empty line, and a
@@ -284,4 +306,6 @@ library opens when it is loaded, whose destructor is the type's.
   Elixir program has no such function.
 - **A resource is given back after a collection, at the next native call**,
   where the BEAM gives it back when the process that held it collects.
-- Not yet: more than five arguments that are not floats, and Windows.
+- **Signals are of Linux and macOS** (`alchem_new_signal` makes a pipe);
+  on Windows a library's thread has no way yet to wake the program.
+- Not yet: more than five arguments that are not floats.

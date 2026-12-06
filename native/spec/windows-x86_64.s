@@ -375,6 +375,18 @@ handler:
         mov rax, [r12+0xF8]     # Rip
         cmp word ptr [rax], 0x0B0F
         jne .Lsearch
+        # Sys.native: the call runs outside the handler (nw_native), which
+        # goes on where RCX says, as Linux's system call leaves it.
+        cmp qword ptr [r12+0x78], 9001
+        jne .Lemulate
+        add rax, 2
+        mov [r12+0x80], rax     # Rcx
+        mov eax, [r12+0x44]     # EFlags
+        mov [r12+0xD0], rax     # R11
+        lea rax, [rip+nw_native]
+        mov [r12+0xF8], rax
+        jmp .Lcontinue
+.Lemulate:
         call emulate
         mov [r12+0x78], rax     # Rax
         mov rax, [r12+0xF8]
@@ -406,6 +418,97 @@ handler:
         pop rbp
         pop rbx
         ret
+
+# Sys.native(rdi function, rsi block) (spec/alchem-native.md), where the
+# handler sent the program, with RCX where it goes on and R11 its flags.
+# The function is called with Windows' convention on the stack whose top
+# the block has at 120: the block has the arguments in their order from 512
+# (the alchem_env first, a float as its bits) and how many at 624, and the
+# first four are put both in RCX, RDX, R8, R9 and in XMM0 to XMM3, as a
+# function of any of those types reads them; the float it gives is kept at
+# 112. Every register but RAX, RCX and R11 is as it was after, as Linux
+# leaves them, and the TEB names the stack while the function runs.
+nw_native:
+        mov rax, rsp
+        mov rsp, [rsi+120]
+        push rax                # the program's stack
+        push rcx
+        push r11
+        push rdx
+        push r8
+        push r9
+        push r10
+        push rbp
+        push rsi
+        push rdi
+        mov rax, gs:[0x8]
+        push rax
+        mov rax, gs:[0x10]
+        push rax
+        sub rsp, 96
+        movdqu [rsp], xmm0
+        movdqu [rsp+16], xmm1
+        movdqu [rsp+32], xmm2
+        movdqu [rsp+48], xmm3
+        movdqu [rsp+64], xmm4
+        movdqu [rsp+80], xmm5
+        mov rbp, rsp
+        mov rax, [rsi+120]
+        mov gs:[0x8], rax
+        sub rax, 8388608
+        mov gs:[0x10], rax
+        # Room for what is passed on the stack, above 32 bytes of shadow.
+        mov rcx, [rsi+624]
+        sub rcx, 4
+        jg 1f
+        xor ecx, ecx
+1:
+        lea rax, [rcx*8+47]
+        and rax, -16
+        sub rsp, rax
+        xor eax, eax
+2:
+        cmp rax, rcx
+        jge 3f
+        mov rdx, [rsi+rax*8+544]
+        mov [rsp+rax*8+32], rdx
+        inc rax
+        jmp 2b
+3:
+        mov rcx, [rsi+512]
+        mov rdx, [rsi+520]
+        mov r8, [rsi+528]
+        mov r9, [rsi+536]
+        movq xmm0, rcx
+        movq xmm1, rdx
+        movq xmm2, r8
+        movq xmm3, r9
+        call rdi
+        mov rsp, rbp
+        mov rsi, [rbp+120]      # the block, as pushed
+        movq [rsi+112], xmm0
+        movdqu xmm0, [rsp]
+        movdqu xmm1, [rsp+16]
+        movdqu xmm2, [rsp+32]
+        movdqu xmm3, [rsp+48]
+        movdqu xmm4, [rsp+64]
+        movdqu xmm5, [rsp+80]
+        add rsp, 96
+        pop rcx
+        mov gs:[0x10], rcx
+        pop rcx
+        mov gs:[0x8], rcx
+        pop rdi
+        pop rsi
+        pop rbp
+        pop r10
+        pop r9
+        pop r8
+        pop rdx
+        pop r11
+        pop rcx
+        pop rsp
+        jmp rcx
 
 # The region mmap reserved that holds rcx: its start in rax and its end in
 # rdx, or rax 0.

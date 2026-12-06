@@ -1524,6 +1524,12 @@
     Sys.poke(k, a)
     Sys.poke(k + 8, b)
     Sys.poke(k + 16, c)
+    # (On Windows the arguments in their order from 512, how many at 624:
+    # spec/windows.md, nw_native.)
+    Sys.poke(k + 512, a)
+    Sys.poke(k + 520, b)
+    Sys.poke(k + 528, c)
+    Sys.poke(k + 624, 3)
     Sys.native(f, k)
   end
 # The four bytes at an address, as a number.
@@ -1644,7 +1650,7 @@
 # no function (_nif_fn).
 #: _nif_load/2 needs _nif_c/4 _nif_take/5 _nif_dl/1 _nif_failed/2 Sys.z/1
   def _nif_load(path: string, info: integer): result[tuple[], tuple[atom, string]] do
-    h = Kernel._nif_c(Kernel._nif_dl(0), Sys.z(path <> ".so"), 2, 0)
+    h = Kernel._nif_c(Kernel._nif_dl(0), Sys.z(path <> (if Sys.windows() == 1 do ".dll" else ".so" end)), 2, 0)
     if h == 0 do
       e = Kernel._nif_c(Kernel._nif_dl(2), 0, 0, 0)
       Kernel._nif_failed(:load_failed, "Failed to load NIF library " <> path <> ": '" <> Sys.text(e, Sys.len(e)) <> "'")
@@ -1723,6 +1729,8 @@
     end
     why = if Sys.peek(k + 352) == 0 do "" else ": " <> Sys.text(Sys.peek(k + 344), Sys.peek(k + 352)) end
     if g == 0 do raise("the native function " <> name <> " of " <> module <> " is not loaded" <> why) end
+    Sys.poke(k + 632, Sys.addr(types))
+    Sys.poke(k + 640, byte_size(types))
     Kernel._nif_begin(k, floats, 0)
     g
   end
@@ -1947,7 +1955,7 @@
   end
 # The call of a function with the alchem_env and its arguments that are not
 # floats; what it gave, when it did not fail (alchem_raise).
-#: _nif_call5/6 needs _nif_block/0
+#: _nif_call5/6 needs _nif_block/0 _nif_ordered/6
   def _nif_call5(f: integer, a: integer, b: integer, c: integer, d: integer, e: integer): integer do
     k = Kernel._nif_block()
     Sys.poke(k, k + 256)
@@ -1956,10 +1964,48 @@
     Sys.poke(k + 24, c)
     Sys.poke(k + 32, d)
     Sys.poke(k + 40, e)
+    if Sys.windows() == 1 do Kernel._nif_ordered(k, Sys.peek(k + 632), Sys.peek(k + 640), 0, 1, 0) end
     r = Sys.native(f, k)
     failed = Sys.peek(k + 280)
     if failed != 0 do raise("Erlang error: " <> inspect(Sys.text(failed, Sys.len(failed)))) end
     r
+  end
+# Windows' convention places each argument by its place, a float or not
+# (nw_native): the words from 512 are the alchem_env, then the arguments in
+# the order of the function's types (at, n bytes; one before the colon is a
+# float, from 48, or another, from 8), and their number is at 624.
+#: _nif_ordered/6 needs _nif_term_end/2
+  def _nif_ordered(k: integer, at: integer, n: integer, i: integer, words: integer, floats: integer): integer do
+    if i >= n or Sys.byte(at + i) == 58 do
+      Sys.poke(k + 512, k + 256)
+      Sys.poke(k + 624, words + floats)
+    else
+      e = Kernel._nif_term_end(at, i)
+      if Sys.byte(at + i) == 102 do
+        Sys.poke(k + 512 + 8 * (words + floats), Sys.peek(k + 48 + 8 * floats))
+        Kernel._nif_ordered(k, at, n, e, words, floats + 1)
+      else
+        Sys.poke(k + 512 + 8 * (words + floats), Sys.peek(k + 8 * words))
+        Kernel._nif_ordered(k, at, n, e, words + 1, floats)
+      end
+    end
+  end
+# Where the type whose letters start at i ends.
+#: _nif_term_end/2 needs _nif_closed/3
+  def _nif_term_end(at: integer, i: integer): integer do
+    c = Sys.byte(at + i)
+    if c == 37 do Kernel._nif_term_end(at, i + 1) else
+      if c == 91 or c == 123 do Kernel._nif_closed(at, i + 1, 1) else i + 1 end
+    end
+  end
+#: _nif_closed/3
+  def _nif_closed(at: integer, i: integer, depth: integer): integer do
+    c = Sys.byte(at + i)
+    if c == 0 do i else
+      if c == 91 or c == 123 do Kernel._nif_closed(at, i + 1, depth + 1) else
+        if c == 93 or c == 125 do (if depth == 1 do i + 1 else Kernel._nif_closed(at, i + 1, depth - 1) end) else Kernel._nif_closed(at, i + 1, depth) end
+      end
+    end
   end
 #: _nif_call0/1 needs _nif_call5/6
   def _nif_call0(f: integer): integer do Kernel._nif_call5(f, 0, 0, 0, 0, 0) end
