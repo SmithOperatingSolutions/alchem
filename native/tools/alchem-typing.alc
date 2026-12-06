@@ -695,6 +695,16 @@ defmodule AlchemTyping do
   # integers matches that variant, binding name to the integer: its pattern
   # is the variant's and it has no guard.
   def narrowed(c: Ctx, arm: AlchemJson.J, typ: string): AlchemJson.J do
+    guard0 = g(arm, "Guard")
+    # (x when is_integer(x) and x < 0: narrowed by the test, the rest the
+    # arm's guard.)
+    joined = not null?(arm, "Guard") and tx(guard0, "Kind") == "binary" and tx(guard0, "Op") == "and" and tx(g(guard0, "Left"), "Kind") == "call" and tested_type(tx(g(guard0, "Left"), "Name")) != ""
+    if joined do
+      made = narrowed_plain(c, AlchemJson.put(arm, "Guard", g(guard0, "Left")), typ)
+      if AlchemJson.null?(g(made, "Guard")) do AlchemJson.put(made, "Guard", g(guard0, "Right")) else arm end
+    else narrowed_plain(c, arm, typ) end
+  end
+  def narrowed_plain(c: Ctx, arm: AlchemJson.J, typ: string): AlchemJson.J do
     pj = g(arm, "Pattern")
     guard = g(arm, "Guard")
     if not null?(arm, "Guard") and not AlchemJson.null?(pj) and tx(pj, "Kind") == "tuple" and tx(guard, "Kind") == "call" and length(its(guard, "Args")) == 1 do nested_narrowed(c, arm, typ) else
@@ -2213,12 +2223,18 @@ defmodule AlchemTyping do
   # of values of several types: as a map of such values is (-54 value).
   def mixed_list_noted(c: Ctx, e: AlchemJson.J, scope: map[string, string], f: Flow): boolean do
     given = its(e, "Args")
-    shapes = Enum.uniq(Enum.map(given, fn v -> shape_of(c, v, scope, f) end))
+    shapes0 = Enum.uniq(Enum.map(given, fn v -> shape_of(c, v, scope, f) end))
+    # (Atoms among plain values are of the type atom, as in listed_noted;
+    # values of several plain types, [-3, "hi", :ok], a union of them.)
+    plains = ["integer", "float", "string", "boolean"]
+    plain = Enum.any?(shapes0, fn sh -> sh in plains end)
+    shapes = if not plain do shapes0 else Enum.uniq(Enum.map(shapes0, fn sh -> if String.starts_with?(sh, ":") and not String.contains?(sh, "{") do "atom" else sh end end)) end
+    all_plain = Enum.all?(shapes, fn sh -> sh in ["integer", "float", "string", "boolean", "atom"] end) and Enum.sort(shapes) != ["float", "integer"]
     if length(given) < 2 or not null?(e, "Right") or "" in shapes or length(shapes) < 2 or list_typed?(c, e, scope, f) do false else
       case declared_holding(c, given, scope, f) do
         some(held) -> note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), "value\u{1F}list\u{1F}=list[" <> held <> "]", -54))
         none ->
-          if Enum.filter(shapes, fn shape -> tag_shape?(shape) end) == [] do false else
+          if Enum.filter(shapes, fn shape -> tag_shape?(shape) end) == [] and not all_plain do false else
             note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), "value\u{1F}list\u{1F}\u{1E}" <> Enum.join(shapes, " | "), -54))
           end
       end
@@ -8618,7 +8634,11 @@ defmodule AlchemTyping do
   # x = [...] of values of several shapes: the list's, noted at the
   # binding (-54) when they differ.
   def listed_noted(c: Ctx, s: AlchemJson.J, e: AlchemJson.J, scope: map[string, string], f: Flow): boolean do
-    shapes = Enum.uniq(Enum.map(its(e, "Args"), fn arg -> shape_of(c, arg, scope, f) end))
+    shapes0 = Enum.uniq(Enum.map(its(e, "Args"), fn arg -> shape_of(c, arg, scope, f) end))
+    # (Atoms among plain values, [-3, "hi", :ok]: values of a type, atom,
+    # as the integers and strings are, which is_atom takes.)
+    plain = Enum.any?(shapes0, fn sh -> sh in ["integer", "float", "string", "boolean"] end)
+    shapes = if not plain do shapes0 else Enum.uniq(Enum.map(shapes0, fn sh -> if String.starts_with?(sh, ":") and not String.contains?(sh, "{") do "atom" else sh end end)) end
     pattern = g(s, "Pattern")
     # Only a list the walk cannot type as it is.
     if "" in shapes or length(shapes) < 2 or tx(pattern, "Kind") != "name" or quietly(c, e, scope, "", f) != none do false else
@@ -8921,6 +8941,14 @@ defmodule AlchemTyping do
                 pj = g(arm, "Pattern")
                 here = raw(pj)
                 subsumed = Enum.any?(done, fn {previous, guarded} -> not guarded and subsumes?(previous, here) end)
+                # (An arm after every value of a union the front end made of
+                # a list's values is taken, [_ | _] after integer, string
+                # and atom: Elixir's clause that cannot match, left out, -85.)
+                made_union = String.ends_with?(typ, "_value") or String.ends_with?(typ, "_item")
+                if covered and made_union and tx(s, "Name") == "" do
+                  note(c, Note.tagged(current_source(c), num(pj, "Line"), num(pj, "Column"), "", -85))
+                  ok({done, covered, all, flow, deferred})
+                else
                 if covered or subsumed do error(mark(at(pj, "unreachable case branch"), flow)) else
                   case pattern(c, pj, typ, arm_scope(c, arm, typ, scope, result, flow), scope) do
                     # A receive's arm of a shape the program sends no message
@@ -8958,6 +8986,7 @@ defmodule AlchemTyping do
                           end
                       end
                   end
+                end
                 end
             end
           end)

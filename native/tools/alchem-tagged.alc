@@ -2234,7 +2234,7 @@ defmodule AlchemTagged do
     end ++ message_edits(text, starts, Enum.filter(Enum.uniq(here), fn {_, _, _, _, fields} -> fields == -27 end)) ++ failed_edits(text, starts, Enum.filter(Enum.uniq(here), fn {_, _, _, _, fields} -> fields == -39 end))
     # An arm written once more (both_edits) holds what was made of it.
     written = taken ++ receiving ++ bracketing
-    again = both_edits(text, starts, Enum.filter(Enum.uniq(here), fn {_, _, _, _, fields} -> fields == -65 end), written) ++ own_rescue_edits(text, starts, Enum.filter(Enum.uniq(here), fn {_, _, _, _, fields} -> fields == -83 end), written, module)
+    again = both_edits(text, starts, Enum.filter(Enum.uniq(here), fn {_, _, _, _, fields} -> fields == -65 end), written) ++ dropped_arm_edits(text, starts, Enum.filter(Enum.uniq(here), fn {_, _, _, _, fields} -> fields == -85 end)) ++ own_rescue_edits(text, starts, Enum.filter(Enum.uniq(here), fn {_, _, _, _, fields} -> fields == -83 end), written, module)
     # (Of an insertion and a replacement at one place the replacement is
     # made first, so the insertion stands before what replaces.)
     {shut, held, opened} = with_guarded(text, starts, tree, written, Enum.filter(Enum.uniq(here), fn {_, _, _, _, fields} -> fields == -74 end), module, tables)
@@ -2368,8 +2368,15 @@ defmodule AlchemTagged do
     if at < 0 or guard < 0 do [] else
       open = AlchemLexer.index_of(text, guard, 40)
       close = if open < 0 do -1 else closing(text, open + 1, 1) end
+      # (when is_integer(x) and x < 0: the test and its and go, the rest of
+      # the guard stays.)
+      after = spaces_end(text, close)
+      joined = AlchemLexer.starts?(text, after, "and ")
+      call_at = spaces_end(text, guard + 4)
       if close < 0 do [] else
+        if joined do [%Edit{start: at, stop: stop, text: constructor <> "(" <> AlchemLexer.part(text, at, stop) <> ")"}, %Edit{start: call_at, stop: after + 4, text: ""}] else
         [%Edit{start: at, stop: stop, text: constructor <> "(" <> AlchemLexer.part(text, at, stop) <> ")"}, %Edit{start: guard, stop: close, text: String.duplicate(" ", close - guard)}]
+        end
       end
     end
   end
@@ -3661,6 +3668,26 @@ defmodule AlchemTagged do
   # one of the runtime's failures (-65, AlchemTyping.both_rescued): the arm
   # written once more after it, taking a failure of that kind by its
   # message and binding the name to the exception of it.
+  # A case arm that cannot match (-85, AlchemTyping.case_statement): left
+  # out, its lines blank.
+  def dropped_arm_edits(text: string, starts: map[integer, integer], noted: list[tuple[string, integer, integer, string, integer]]): list[Edit] do
+    if noted == [] do [] else
+      tokens = case AlchemLexer.scan(text) do
+        ok({found, _}) -> Enum.map(found, fn k -> {offset(text, starts, k.line, k.column), k} end)
+        error(_) -> []
+      end
+      Enum.flat_map(noted, fn {_, line, column, _, _} ->
+        at = offset(text, starts, line, column)
+        arrow = if at < 0 do -1 else arrow_at(text, at) end
+        ending = if arrow < 0 do -1 else arm_stop(Enum.filter(tokens, fn {o, _} -> o > arrow + 1 end), 0) end
+        if ending < 0 do [] else
+          stop = trimmed_end(text, at, ending)
+          gone = AlchemLexer.part(text, at, stop)
+          [%Edit{start: at, stop: stop, text: Regex.replace(~r/[^\n]/, gone, " ")}]
+        end
+      end)
+    end
+  end
   # rescue e -> of a try whose body raises one exception the program
   # declares (-83, AlchemTyping.own_rescued): e in that exception, its
   # body as the arm's, written before the arm.
