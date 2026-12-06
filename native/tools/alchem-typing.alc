@@ -5589,6 +5589,11 @@ defmodule AlchemTyping do
     start: result[tuple[AlchemJson.J, string], tuple[string, string]] = ok({AlchemLower.ex("name", line, column, [{"Name", AlchemJson.J.text("none")}]), "none"})
     registered = if length(args) < 3 do start else
       options = Enum.at(args, 2, nojson())
+      # (Options passed on, start_link(opts), GenServer.start_link(M, arg,
+      # opts): the name they give, Keyword.get(opts, :name), when it runs.)
+      if tx(options, "Kind") == "name" and quietly(c, options, scope, "", f) == some("list[tuple[atom,atom]]") do
+        ok({AlchemLower.ex("call", line, column, [{"Name", AlchemJson.J.text("Keyword.get")}, {"Args", AlchemJson.J.list([options, atom_at("name", line, column)])}]), "Keyword.get(" <> tx(options, "Name") <> ", :name)"})
+      else
       if tx(options, "Kind") != "list" do error(at(e, "the options of " <> n <> " are written name: value")) else
         Enum.reduce(its(options, "Args"), start, fn option, sofar ->
           case sofar do
@@ -5596,6 +5601,7 @@ defmodule AlchemTyping do
             ok(given) -> start_option(c, e, scope, f, module, option, given)
           end
         end)
+      end
       end
     end
     case registered do
@@ -7649,7 +7655,9 @@ defmodule AlchemTyping do
           # (A value, or nil, for a parameter that may be nil: its own.)
           # (And a field not yet known to hold more than nil, an atom
           # until the walks learn what else: the last walk checks it.)
-          if tx(p, "Type") == "option[" <> t <> "]" or ((nil_literal?(a) or t == "atom") and String.starts_with?(tx(p, "Type"), "option[")) do false else
+          # (A written atom, :ok, is one: not such a field.)
+          unsettled = t == "atom" and tx(a, "Kind") != "literal"
+          if tx(p, "Type") == "option[" <> t <> "]" or ((nil_literal?(a) or unsettled) and String.starts_with?(tx(p, "Type"), "option[")) do false else
           if t != tx(p, "Type") and concrete?(t) and guessed do
             note(c, Note.named("params:" <> tx(fun, "Name"), Enum.map(Enum.with_index(its(fun, "Params")), fn {q, k} -> if k == i do t else tx(q, "Type") end end)))
           else
@@ -8239,6 +8247,35 @@ defmodule AlchemTyping do
   def use_type(c: Ctx, j: AlchemJson.J, name: string, scope: map[string, string], f: Flow): string do
     args = its(j, "Args")
     kind = tx(j, "Kind")
+    passed = passed_type(c, j, name)
+    if passed != "" do passed else use_type_written(c, j, name, scope, f, args, kind) end
+  end
+  # name given whole to a function of the program whose parameter there
+  # is written with its type (a probe's __start(arg, options)): that type.
+  def passed_type(c: Ctx, j: AlchemJson.J, name: string): string do
+    # (The options of GenServer.start_link or start, name: an atom.)
+    started = tx(j, "Kind") == "call" and tx(j, "Name") in ["GenServer.start_link", "GenServer.start"] and length(its(j, "Args")) == 3 and passed_whole?(Enum.at(its(j, "Args"), 2, nojson()), name)
+    if started do "list[tuple[atom,atom]]" else
+    if tx(j, "Kind") != "call" do "" else
+      case Enum.find_index(its(j, "Args"), fn a -> passed_whole?(a, name) end) do
+        none -> ""
+        some(k) ->
+          callee = case Map.get(c.functions, tx(j, "Name")) do
+            some(fun) -> some(fun)
+            none -> Map.get(c.functions, module_of_current(c) <> "." <> tx(j, "Name"))
+          end
+          case callee do
+            some(fun) ->
+              p = Enum.at(its(fun, "Params"), k, nojson())
+              t = tx(p, "Type")
+              if t != "" and not truth(p, "Inferred") and concrete?(t) do t else "" end
+            none -> ""
+          end
+      end
+    end
+    end
+  end
+  def use_type_written(c: Ctx, j: AlchemJson.J, name: string, scope: map[string, string], f: Flow, args: list[AlchemJson.J], kind: string): string do
     if kind == "call" and tx(j, "Name") in ["Map.put", "Map.put_new", "Map.update", "Map.update!"] and length(args) >= 3 and named_use?(hd(args), name) do
       k = shape_type(c, Enum.at(args, 1, nojson()), scope, f)
       v = if k == "" do "" else map_value_type(c, Enum.at(args, 2, nojson()), name, k, scope, f) end
