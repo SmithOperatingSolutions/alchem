@@ -989,6 +989,16 @@ defmodule AlchemTyping do
 
   # checkPatternIn: the pattern as checked, with the bindings it adds.
   def pattern(c: Ctx, j: AlchemJson.J, typ: string, scope: map[string, string], outer: map[string, string]): result[tuple[Pat, map[string, string]], tuple[string, string]] do
+    # Against a value that may be nil: nil is none, and a struct's pattern
+    # (with = name too) what it holds, some(...).
+    {maybe_head, _} = split(typ)
+    if maybe_head == "option" and nil_literal?(j) and note(c, Note.tagged(current_source(c), num(j, "Line"), num(j, "Column"), "none", 0)) do pattern_of(c, AlchemJson.put_all(j, [{"Kind", AlchemJson.str("name")}, {"Name", AlchemJson.str("none")}]), typ, scope, outer) else
+    if maybe_head == "option" and tx(j, "Kind") in ["struct", "as"] and present(c, j, "some") do pattern_of(c, AlchemJson.put_all(j, [{"Kind", AlchemJson.str("variant")}, {"Name", AlchemJson.str("some")}, {"Children", AlchemJson.J.list([j])}]), typ, scope, outer) else
+    pattern_plain(c, j, typ, scope, outer)
+    end
+    end
+  end
+  def pattern_plain(c: Ctx, j: AlchemJson.J, typ: string, scope: map[string, string], outer: map[string, string]): result[tuple[Pat, map[string, string]], tuple[string, string]] do
     # Against a sum type, :read and {:add, n} match its variants.
     found = case atom_tagged(j, "Children") do
       some({tag, rest}) ->
@@ -1522,6 +1532,8 @@ defmodule AlchemTyping do
     if tx(e, "Op") == "bare" and tx(e, "Kind") == "call" do note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), "", -26)) end
     # x y, x a binding: not a call, two expressions side by side.
     if tx(e, "Op") == "bare" and tx(e, "Kind") == "call" and Map.get(scope, tx(e, "Name"), "") != "" and its(e, "Args") != [] do fail(hd(its(e, "Args")), "expected binding or function call") else
+    # (nil where a value that may be nil is taken: none.)
+    if String.starts_with?(want, "option[") and nil_literal?(e) and note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), "none", 0)) do typed(want, f) else
     if tx(e, "Kind") == "call" and tx(e, "Name") == "Exception.message" and length(its(e, "Args")) == 1 do exception_message(c, e, scope, f) else
     if want == "Supervisor.child_spec" and child_map?(e) do map_child(c, e, scope, f) else
     case child_form(c, e, scope, want) do
@@ -1537,6 +1549,7 @@ defmodule AlchemTyping do
         end) do
           ex_typed(c, e, scope, "list[Supervisor.child_spec]", st, f)
         else ex_typed(c, e, scope, want, st, f) end
+    end
     end
     end
     end
@@ -4128,26 +4141,42 @@ defmodule AlchemTyping do
   # Whether a field's default fits it: nil fits a field of atoms only.
   def given_default?(fd: Field): boolean do
     nil_default = tx(fd.default, "Kind") == "literal" and tx(g(fd.default, "Value"), "Kind") == "atom" and tx(g(fd.default, "Value"), "Text") == "nil"
-    not nil_default or fd.type == "atom" or fd.type == ""
+    not nil_default or fd.type == "atom" or fd.type == "" or String.starts_with?(fd.type, "option[")
   end
+  def nil_literal?(e: AlchemJson.J): boolean do tx(e, "Kind") == "literal" and tx(g(e, "Value"), "Kind") == "atom" and tx(g(e, "Value"), "Text") == "nil" end
   # A field of a defstruct whose type is not yet known: of the value given,
   # learned as a name's type is (struct_fields).
   def learned_field(c: Ctx, d: Decl, label: string, arg: AlchemJson.J, scope: map[string, string], b: map[string, string], seen: list[string], now: Flow): result[tuple[map[string, string], list[string], Flow], tuple[string, string]] do
+    # (Given nil: a field that may be nil, of what another %Struct{} gives
+    # it, struct-nil.)
+    if nil_literal?(arg) and note(c, Note.named("struct-nil:" <> d.name <> "." <> label, ["nil"])) do ok({b, seen ++ [label], now}) else
     case ex(c, arg, scope, "", false, now) do
       error(s) -> error(s)
       ok({t, next}) ->
         note(c, Note.named("struct:" <> d.name <> "." <> label, [t]))
         ok({b, seen ++ [label], next})
     end
+    end
+  end
+  # A %Struct{} that leaves out a field whose default is nil and which
+  # another gives a value: the field may be nil (struct-nil), and the
+  # walks are made again with it so.
+  def nil_field(c: Ctx, e: AlchemJson.J, d: Decl, fd: Field): result[tuple[string, Flow], tuple[string, string]] do
+    note(c, Note.named("struct-nil:" <> d.name <> "." <> fd.name, ["nil"]))
+    fail(e, "missing field " <> fd.name <> ": its default, nil, is no " <> fd.type)
   end
   def struct_fields(types: map[string, Decl], names: map[string, list[string]]): map[string, Decl] do
     Map.new(Enum.map(Map.to_list(types), fn {k, d} ->
       if d.attribute != "defstruct" do {k, d} else
         {k, %Decl{d | fields: Enum.map(d.fields, fn fd ->
           if fd.type != "" do fd else
+            # (One a %Struct{} leaves nil, struct-nil: a value that may
+            # be nil.)
+            maybe = Map.has_key?(names, "struct-nil:" <> d.name <> "." <> fd.name)
             case Map.get(names, "struct:" <> d.name <> "." <> fd.name) do
-              some([t]) -> %Field{fd | type: t}
-              _ -> fd
+              some([t]) -> %Field{fd | type: if maybe and t != "atom" and not String.starts_with?(t, "option[") do "option[" <> t <> "]" else t end}
+              # (Never anything but nil: the atom.)
+              _ -> if maybe do %Field{fd | type: "atom"} else fd end
             end
           end
         end)}}
@@ -4194,6 +4223,11 @@ defmodule AlchemTyping do
                         if label in seen do error(at(e, "duplicate field " <> label)) else
                           if fd.type == "" do learned_field(c, d, label, arg, scope, b, seen, now) else
                           expected = if resolved?(fd.type, d.params, b) do instantiate(fd.type, d.params, b) else "" end
+                          # (nil for a field that may be nil: none, written
+                          # so where the program writes it; the default is
+                          # the struct's.)
+                          own_default = num(arg, "Line") == num(fd.default, "Line") and num(arg, "Column") == num(fd.default, "Column")
+                          if nil_literal?(arg) and String.starts_with?(expected, "option[") and (own_default or note(c, Note.tagged(current_source(c), num(arg, "Line"), num(arg, "Column"), "none", 0))) do ok({b, seen ++ [label], now}) else
                           case ex(c, arg, scope, expected, false, now) do
                             error(s) -> error(s)
                             ok({t, next}) ->
@@ -4201,6 +4235,7 @@ defmodule AlchemTyping do
                                 some(b1) -> ok({b1, seen ++ [label], next})
                                 none -> error(at(arg, "field " <> label <> ": expected " <> instantiate(fd.type, d.params, b) <> ", found " <> t))
                               end
+                          end
                           end
                           end
                         end
@@ -4212,7 +4247,7 @@ defmodule AlchemTyping do
                 ok({b, seen, next}) ->
                   missing = if null?(e, "Left") do Enum.find(d.fields, fn fd -> not (fd.name in seen) end) else none end
                   case missing do
-                    some(fd) -> if d.attribute == "defstruct" and fd.type != "" do fail(e, "missing field " <> fd.name <> ": its default, nil, is no " <> fd.type) else fail(e, "missing field " <> fd.name) end
+                    some(fd) -> if d.attribute == "defstruct" and fd.type != "" do nil_field(c, e, d, fd) else fail(e, "missing field " <> fd.name) end
                     none ->
                       case Enum.find(d.params, fn p -> not Map.has_key?(b, p) end) do
                         some(p) -> fail(e, "cannot infer type parameter " <> p <> " of " <> d.local <> "; annotate the binding it is assigned to")
@@ -6984,6 +7019,21 @@ defmodule AlchemTyping do
     end)
     false
   end
+  def maybe_head(c: Ctx, fun: AlchemJson.J, i: integer): string do
+    heads = Enum.map(started_forms(fun), fn {patterns, _} -> Enum.at(patterns, i, nojson()) end)
+    structs = Enum.uniq(Enum.flat_map(heads, fn p -> head_struct(p) end))
+    if not Enum.any?(heads, fn p -> nil_literal?(p) end) or length(structs) != 1 do "" else
+      case struct_named(c, hd(structs)) do
+        some(d) -> "option[" <> d.name <> "]"
+        none -> ""
+      end
+    end
+  end
+  def head_struct(p: AlchemJson.J): list[string] do
+    if tx(p, "Kind") == "struct" do [tx(p, "Name")] else
+      if tx(p, "Kind") == "as" do Enum.flat_map(its(p, "Children") ++ [g(p, "Left"), g(p, "Right"), g(p, "Pattern")], fn k -> head_struct(k) end) else [] end
+    end
+  end
   # The tags the clauses of a function take its parameter i as, each with
   # how many values follow it.
   def head_shapes(fun: AlchemJson.J, i: integer): list[tuple[string, integer]] do
@@ -7033,10 +7083,13 @@ defmodule AlchemTyping do
           # (A parameter only an empty list typed, params-empty: of what
           # this call gives, not of both.)
           guessed = not Map.has_key?(c.names, "params:" <> tx(fun, "Name")) and Map.has_key?(c.names, "params-empty:" <> tx(fun, "Name"))
+          # (A value, or nil, for a parameter that may be nil: its own.)
+          if tx(p, "Type") == "option[" <> t <> "]" or (nil_literal?(a) and String.starts_with?(tx(p, "Type"), "option[")) do false else
           if t != tx(p, "Type") and concrete?(t) and guessed do
             note(c, Note.named("params:" <> tx(fun, "Name"), Enum.map(Enum.with_index(its(fun, "Params")), fn {q, k} -> if k == i do t else tx(q, "Type") end end)))
           else
             if t != tx(p, "Type") and concrete?(t) do mixed_noted(c, fun, a, i, scope, f, [t, tx(p, "Type")]) else false end
+          end
           end
         error(_) -> false
       end
@@ -7056,7 +7109,10 @@ defmodule AlchemTyping do
         case sofar do
           error(s) -> error(s)
           ok({ts, now}) ->
-            case ex(c, a, scope, tx(p, "Type"), false, now) do
+            # (A parameter the clauses take as nil and as a struct, def
+            # size(nil) and def size(%Tree{}): one that may be nil.)
+            wanted = if tx(p, "Type") != "" do tx(p, "Type") else maybe_head(c, fun, length(ts)) end
+            case ex(c, a, scope, wanted, false, now) do
               # ([] or %{} given to a parameter not typed: started_type.)
               error(s) -> started_empty(a, p, ts, now, s)
               ok({t, next}) -> ok({ts ++ [t], next})

@@ -1739,7 +1739,9 @@ defmodule AlchemTagged do
       worded = if at < 0 do -1 else keyword_do(text, at, 0) end
       stop = if worded > at and worded < whole do worded else whole end
       if stop <= at do [] else
-        if made == "none" do [%Edit{start: at, stop: stop, text: "none"}] else
+        # (The word alone: a parameter's type learned stands after it.)
+        word = if AlchemLexer.starts?(text, at, "nil") and name_end(text, at) == at + 3 do at + 3 else (if AlchemLexer.starts?(text, at, ":error") and name_end(text, at + 1) == at + 6 do at + 6 else stop end) end
+        if made == "none" do [%Edit{start: at, stop: word, text: "none"}] else
           if made == "some" do [%Edit{start: at, stop: at, text: "some("}, %Edit{start: stop, stop: stop, text: ")"}] else
             case String.split(made, ":") do
               ["ok", l, c] ->
@@ -1971,7 +1973,8 @@ defmodule AlchemTagged do
         some({_, v}) -> v
         none -> ""
       end
-      name <> ": " <> compiled_type(typ, module, tables) <> (if keep == "1" and given != "" do " = " <> given else "" end)
+      # (The struct within itself, a tree's branches: by its own name.)
+      name <> ": " <> String.replace(compiled_type(typ, module, tables), "[" <> module <> "." <> local <> "]", "[" <> local <> "]") <> (if keep == "1" and given != "" do " = " <> (if given == "nil" and String.starts_with?(typ, "option[") do "(none)" else (if given == "nil" and typ == "atom" do ":nil" else given end) end) else "" end)
     end)
     lines = String.duplicate("\n", length(String.split(AlchemLexer.part(text, at, stop), "\n")) - 1)
     [%Edit{start: at, stop: stop, text: (if exception do "defexception " else "struct " end) <> local <> " do " <> Enum.join(fields, " ") <> " end" <> lines}]
@@ -2141,7 +2144,9 @@ defmodule AlchemTagged do
       none -> []
     end)
     # What a receive's timeout becomes holds what was made of it.
-    taken = Enum.filter(outside, fn e -> not Enum.any?(receiving, fn r -> r.stop > r.start and e.start >= r.start and e.stop <= r.stop and not closes_before?(e, r) end) end)
+    # (A type learned for a parameter written nil stands after the none
+    # made of it, not within it.)
+    taken = Enum.filter(outside, fn e -> not Enum.any?(receiving, fn r -> r.stop > r.start and e.start >= r.start and e.stop <= r.stop and not closes_before?(e, r) and not (r.text == "none" and e.start == e.stop and e.start == r.stop) end) end)
     # A bare call's brackets cover nothing.
     bracketing = case tree do
       some(t) -> bare_edits(text, starts, t, exprs)
