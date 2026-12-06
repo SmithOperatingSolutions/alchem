@@ -210,8 +210,8 @@ and number, which a value made there since would not. A handle that is gone
 is taken out of the table and its resource's function runs, which runs the
 type's destructor once no handle is left. So a resource the program drops
 is given back after the next collection, at the next native call; one
-dropped by a program that calls no native function again is given back
-when the program ends. The collector takes any word that could be an
+dropped by a program that calls no native function again keeps its memory
+until the program ends, and its destructor does not run. The collector takes any word that could be an
 address for one, so a handle may be held a collection longer than a
 program needs it, never shorter.
 
