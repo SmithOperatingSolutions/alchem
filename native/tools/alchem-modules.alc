@@ -574,7 +574,7 @@ defmodule AlchemModules do
   # Why a native function's @spec cannot be taken, "" where it can: the
   # parser says it where the @spec stands (AlchemParse.constant_decl).
   def native_refused(name: string, written: list[string], nv_codes: list[string], result: string, nv_back: string, nv_words: integer, floats: integer): string do
-    taken = ": a native function takes and gives integers, floats, booleans, binaries (String.t()), atoms, and lists, tuples and maps of them, and may give :ok"
+    taken = ": a native function takes and gives integers, floats, booleans, binaries (String.t()), atoms, resources (reference()), and lists, tuples and maps of them, and may give :ok"
     untaken = Enum.filter(Enum.zip(written, nv_codes), fn {_, c} -> c == "" end)
     if untaken != [] do "the @spec of the native function " <> name <> " writes " <> String.trim(elem(hd(untaken), 0)) <> taken else
     if nv_back == "" do "the @spec of the native function " <> name <> " writes " <> String.trim(result) <> taken else
@@ -586,7 +586,8 @@ defmodule AlchemModules do
   end
   # The types of a native function as letters, as its library declares
   # them (spec/alchem-native.md): i integer, f float, b boolean, s a string,
-  # a an atom, v :ok (a result), [t] a list, {t...} a tuple, %{kv} a map.
+  # a an atom, r a resource, v :ok (a result), [t] a list, {t...} a tuple,
+  # %{kv} a map.
   # "" for a type not taken.
   def native_code(written: string): string do
     nv_bare = String.trim(written)
@@ -596,13 +597,14 @@ defmodule AlchemModules do
     if nv_plain == "boolean" do "b" else
     if nv_plain in ["binary", "String.t"] do "s" else
     if nv_plain in ["atom", "module"] do "a" else
+    if nv_plain == "reference" do "r" else
     if String.starts_with?(nv_plain, "[") and String.ends_with?(nv_plain, "]") do native_wrapped("[", native_code(native_inside(nv_plain, 1)), "]") else
     if String.starts_with?(nv_plain, "list(") and String.ends_with?(nv_plain, ")") do native_wrapped("[", native_code(native_inside(nv_plain, 5)), "]") else
     if String.starts_with?(nv_plain, "%{") and String.ends_with?(nv_plain, "}") do native_mapped(native_inside(nv_plain, 2)) else
     if String.starts_with?(nv_plain, "{") and String.ends_with?(nv_plain, "}") do
       nv_codes = Enum.map(native_split(native_inside(nv_plain, 1), 0, 0, 0), fn t -> native_code(t) end)
       if Enum.any?(nv_codes, fn t -> t == "" end) do "" else "{" <> Enum.join(nv_codes, "") <> "}" end
-    else "" end end end end end end end end end
+    else "" end end end end end end end end end end
   end
   # The text between a type's opening of count bytes and its last byte.
   def native_inside(nv_text: string, nv_count: integer): string do
@@ -669,12 +671,12 @@ defmodule AlchemModules do
   # The program's type of a type's letters.
   def native_alchem(letters: string): string do
     c = AlchemLexer.byte(letters, 0)
-    if c == 105 do "integer" else if c == 102 do "float" else if c == 98 do "boolean" else if c == 115 do "string" else if c == 97 or c == 118 do "atom" else
+    if c == 105 do "integer" else if c == 102 do "float" else if c == 98 do "boolean" else if c == 115 do "string" else if c == 97 or c == 118 do "atom" else if c == 114 do "NIF.Resource" else
     if c == 91 do "list[" <> native_alchem(native_inside(letters, 1)) <> "]" else
     if c == 123 do "tuple[" <> Enum.join(Enum.map(native_terms(native_inside(letters, 1), 0), fn t -> native_alchem(t) end), ", ") <> "]" else
       kv = native_terms(native_inside(letters, 2), 0)
       "map[" <> native_alchem(Enum.at(kv, 0, "i")) <> ", " <> native_alchem(Enum.at(kv, 1, "i")) <> "]"
-    end end end end end end end
+    end end end end end end end end
   end
   # A nv_value of a type as the word a native function is given for it
   # (library/Kernel.alc, _nif_). Depth keeps the names of nested functions apart.
@@ -686,6 +688,7 @@ defmodule AlchemModules do
     if c == 98 do "(if " <> nv_value <> " do 1 else 0 end)" else
     if c == 115 do "Kernel._nif_bin(" <> nv_value <> ")" else
     if c == 97 do "Kernel._nif_bin(Atom.to_string(" <> nv_value <> "))" else
+    if c == 114 do "Kernel._nif_res(" <> nv_value <> ")" else
     if c == 91 do "Kernel._nif_list(Enum.map(" <> nv_value <> ", fn e" <> d <> "__ -> " <> native_enc(native_inside(letters, 1), "e" <> d <> "__", nv_depth + 1) <> " end))" else
     if c == 123 do
       "Kernel._nif_list([" <> Enum.join(Enum.map(Enum.with_index(native_terms(native_inside(letters, 1), 0)), fn {t, i} -> native_enc(t, "elem(" <> nv_value <> ", " <> Integer.to_string(i) <> ")", nv_depth) end), ", ") <> "])"
@@ -693,7 +696,7 @@ defmodule AlchemModules do
       kv = native_terms(native_inside(letters, 2), 0)
       p = "p" <> d <> "__"
       "Kernel._nif_map(Enum.map(Map.to_list(" <> nv_value <> "), fn " <> p <> " -> {" <> native_enc(Enum.at(kv, 0, "i"), "elem(" <> p <> ", 0)", nv_depth + 1) <> ", " <> native_enc(Enum.at(kv, 1, "i"), "elem(" <> p <> ", 1)", nv_depth + 1) <> "} end))"
-    end end end end end end end
+    end end end end end end end end
   end
   # The nv_value of a type a native function gave as a word, inside a list,
   # a tuple or a map.
@@ -705,6 +708,7 @@ defmodule AlchemModules do
     if c == 98 do "(" <> word <> " != 0)" else
     if c == 115 do "Kernel._nif_text(" <> word <> ")" else
     if c == 97 do "String.to_atom(Kernel._nif_text(" <> word <> "))" else
+    if c == 114 do "Kernel._nif_resource(" <> word <> ")" else
     if c == 91 do "Enum.map(Kernel._nif_items(" <> word <> "), fn d" <> d <> "__ -> " <> native_dec(native_inside(letters, 1), "d" <> d <> "__", nv_depth + 1) <> " end)" else
     if c == 123 do
       nv_parts = native_terms(native_inside(letters, 1), 0)
@@ -714,7 +718,7 @@ defmodule AlchemModules do
       kv = native_terms(native_inside(letters, 2), 0)
       p = "q" <> d <> "__"
       "Map.new(Enum.map(Kernel._nif_pairs(" <> word <> "), fn " <> p <> " -> {" <> native_dec(Enum.at(kv, 0, "i"), "elem(" <> p <> ", 0)", nv_depth + 1) <> ", " <> native_dec(Enum.at(kv, 1, "i"), "elem(" <> p <> ", 1)", nv_depth + 1) <> "} end))"
-    end end end end end end end
+    end end end end end end end end
   end
   # What a call gives, of the type of the function's result: a float in
   # its register, a boolean in the word's lowest byte, :ok of nothing, and

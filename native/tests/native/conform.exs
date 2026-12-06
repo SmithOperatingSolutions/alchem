@@ -65,6 +65,16 @@ defmodule Conform do
   def counted(_n), do: :erlang.nif_error(:nif_not_loaded)
   @spec grouped([integer]) :: {[integer], [integer]}
   def grouped(_numbers), do: :erlang.nif_error(:nif_not_loaded)
+  @spec counter(integer) :: reference()
+  def counter(_start), do: :erlang.nif_error(:nif_not_loaded)
+  @spec bump(reference(), integer) :: integer
+  def bump(_counter, _by), do: :erlang.nif_error(:nif_not_loaded)
+  @spec counters(non_neg_integer) :: [reference()]
+  def counters(_n), do: :erlang.nif_error(:nif_not_loaded)
+  @spec same(reference()) :: reference()
+  def same(_counter), do: :erlang.nif_error(:nif_not_loaded)
+  @spec destroyed() :: integer
+  def destroyed(), do: :erlang.nif_error(:nif_not_loaded)
 end
 
 IO.inspect(Conform.add(40, 2))
@@ -126,3 +136,14 @@ IO.inspect(length(Conform.counted(100_000)))
 IO.inspect(Enum.sum(Conform.counted(1000)))
 IO.inspect(Conform.grouped([1, 2, 3, 4, 5, 6, 7]))
 IO.inspect(Conform.total(Enum.to_list(1..200_000)))
+c = Conform.counter(10)
+IO.inspect(Conform.bump(c, 5))
+IO.inspect(Conform.bump(c, 5))
+d = Conform.same(c)
+IO.inspect(Conform.bump(d, 1))
+IO.inspect(Conform.bump(c, 0))
+IO.inspect(Enum.map(Conform.counters(3), fn k -> Conform.bump(k, 1000) end))
+Enum.each(1..2000, fn i -> Conform.bump(Conform.counter(i), 1) end)
+:erlang.garbage_collect()
+IO.inspect(Conform.destroyed() >= 1900)
+IO.inspect(Conform.bump(c, 0))

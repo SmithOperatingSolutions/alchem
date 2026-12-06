@@ -128,6 +128,27 @@ static alchem_list *grouped(alchem_env *env, const alchem_list *numbers) {
     return out;
 }
 
+static int64_t destroyed_count = 0;
+static void counter_gone(void *data) { (void)data; destroyed_count++; }
+static const alchem_resource_type counter_type = {"counter", counter_gone};
+static void *counter(alchem_env *env, int64_t start) {
+    int64_t *value = (int64_t *)alchem_new_resource(env, &counter_type, sizeof(int64_t));
+    *value = start;
+    return value;
+}
+static int64_t bump(alchem_env *env, void *data, int64_t by) {
+    int64_t *value = (int64_t *)alchem_resource_of(data, &counter_type);
+    if (!value) { alchem_raise(env, "not a counter"); return 0; }
+    return *value += by;
+}
+static alchem_list *counters(alchem_env *env, int64_t n) {
+    alchem_list *out = alchem_new_list(env, (size_t)n);
+    for (int64_t i = 0; i < n; i++) out->items[i].r = counter(env, i);
+    return out;
+}
+static void *same(alchem_env *env, void *data) { return data; }
+static int64_t destroyed(alchem_env *env) { return destroyed_count; }
+
 static const alchem_nif_entry entries[] = {
     {"add", "ii:i", add}, {"five", "iiiii:i", five}, {"answer", ":i", answer},
     {"half", "f:f", half}, {"mix", "ifif:f", mix}, {"eight", "ffffffff:f", eight},
@@ -139,5 +160,6 @@ static const alchem_nif_entry entries[] = {
     {"swapped", "{is}:{si}", swapped}, {"weight", "%{si}:i", weight}, {"inverted", "%{ii}:%{ii}", inverted},
     {"named", "a:s", named}, {"sized", "i:a", sized}, {"deep", "[{a[i]}]:i", deep},
     {"trues", "[b]:i", trues}, {"bits", "i:[b]", bits}, {"counted", "i:[i]", counted}, {"grouped", "[i]:{[i][i]}", grouped},
+    {"counter", "i:r", counter}, {"bump", "ri:i", bump}, {"counters", "i:[r]", counters}, {"same", "r:r", same}, {"destroyed", ":i", destroyed},
 };
 ALCHEM_NIF_INIT(Elixir.Conform, entries)

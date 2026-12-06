@@ -1705,9 +1705,10 @@
 # A native function's address, with the call's floats where the function
 # reads them: the module's on_load function runs when the function is not
 # there yet.
-#: _nif_fn/5 needs _nif_block/0 _nif_seek/5 _nif_begin/3
+#: _nif_fn/5 needs _nif_block/0 _nif_seek/5 _nif_begin/3 _nif_sweep/1
   def _nif_fn(module: string, name: string, types: string, floats: list[float], load: fn[r]): integer do
     k = Kernel._nif_block()
+    Kernel._nif_sweep(k)
     f = Kernel._nif_seek(k, module, name, types, 0)
     g = if f != 0 do f else
       load()
@@ -1843,6 +1844,99 @@
     if w == 0 do raise("a native function gave no map") end
     n = Sys.peek(w)
     Enum.zip(Kernel._nif_words(Sys.peek(w + 8), n - 1, []), Kernel._nif_words(Sys.peek(w + 16), n - 1, []))
+  end
+# Resources (alchem_new_resource). Each is a block of the library's own,
+# 32 bytes before what the function is given: a mark, its type, the
+# function that gives it back and how many handles the program holds. The
+# block's words from 360: the table of the handles (three words each: the
+# complement of where the handle's bytes are, so that the collector, which
+# takes the library's mapped blocks for roots, does not hold the handle
+# for it, its number and the resource), at 368 how many, at 376 how many
+# it has room for, at 384 the last number, at 392 three words a handle is
+# made of, and at 416 the collections counted at the last sweep.
+#: _nif_resource/1 needs _nif_block/0 _nif_hold/4
+  def _nif_resource(data: integer): NIF.Resource do
+    if data == 0 do raise("a native function gave no resource") end
+    r = data - 32
+    if Sys.peek(r) != 5638434843235364181 do raise("a native function gave a resource it did not make with alchem_new_resource") end
+    k = Kernel._nif_block()
+    id = Sys.peek(k + 384) + 1
+    Sys.poke(k + 384, id)
+    Sys.poke(k + 392, 6074027066390939477)
+    Sys.poke(k + 400, id)
+    Sys.poke(k + 408, r)
+    cell = Sys.text(k + 392, 24)
+    Kernel._nif_hold(k, Sys.addr(cell), id, r)
+    Sys.poke(r + 24, Sys.peek(r + 24) + 1)
+    %NIF.Resource{cell: cell}
+  end
+#: _nif_hold/4
+  def _nif_hold(k: integer, at: integer, id: integer, r: integer): integer do
+    n = Sys.peek(k + 368)
+    if n >= Sys.peek(k + 376) do
+      room = if n == 0 do 1024 else 2 * n end
+      m = Sys.call(9, 0, 24 * room, 3, 34, -1, 0)
+      if m < 0 do System.halt(71) end
+      if n > 0 do
+        Sys.copy(m, Sys.peek(k + 360), 24 * n)
+        Sys.call(11, Sys.peek(k + 360), 24 * n)
+      end
+      Sys.poke(k + 360, m)
+      Sys.poke(k + 376, room)
+    end
+    e = Sys.peek(k + 360) + 24 * n
+    Sys.poke(e, -1 - at)
+    Sys.poke(e + 8, id)
+    Sys.poke(e + 16, r)
+    Sys.poke(k + 368, n + 1)
+  end
+# What a function is given of a resource the program holds.
+#: _nif_res/1
+  def _nif_res(handle: NIF.Resource): integer do
+    at = Sys.addr(handle.cell)
+    if Sys.peek(at) != 6074027066390939477 do raise("not a resource of a native function") end
+    Sys.peek(at + 16) + 32
+  end
+# The bit of a value's address in a map of the collector's (S, F).
+#: _nif_bit/3
+  def _nif_bit(g: integer, which: integer, a: integer): integer do
+    i = (a - Sys.peek(g + 16)) >>> 3
+    (Sys.byte(Sys.peek(g + which) + (i >>> 3)) >>> (i &&& 7)) &&& 1
+  end
+# Whether the program still holds the handle whose bytes are at at: its
+# value starts where the collector marks one (S), is not a free range (F),
+# and holds what it was made with, not a value made there since.
+#: _nif_alive/3 needs _nif_bit/3
+  def _nif_alive(g: integer, at: integer, id: integer): boolean do
+    Kernel._nif_bit(g, 80, at - 8) == 1 and Kernel._nif_bit(g, 96, at - 8) == 0 and Sys.peek(at) == 6074027066390939477 and Sys.peek(at + 8) == id
+  end
+# After a collection, each resource whose handle the program no longer
+# holds is given back (the function its block names runs its type's
+# destructor once no handle is left).
+#: _nif_sweep/1 needs _nif_sweep_from/3
+  def _nif_sweep(k: integer): integer do
+    g = Sys.stack() - 1536
+    if Sys.peek(g + 176) != 1 or Sys.peek(g + 168) == Sys.peek(k + 416) or Sys.peek(k + 368) == 0 do 0 else
+      Sys.poke(k + 416, Sys.peek(g + 168))
+      Kernel._nif_sweep_from(k, g, 0)
+    end
+  end
+#: _nif_sweep_from/3 needs _nif_alive/3 _nif_c/4
+  def _nif_sweep_from(k: integer, g: integer, i: integer): integer do
+    n = Sys.peek(k + 368)
+    if i >= n do 0 else
+      e = Sys.peek(k + 360) + 24 * i
+      if Kernel._nif_alive(g, -1 - Sys.peek(e), Sys.peek(e + 8)) do Kernel._nif_sweep_from(k, g, i + 1) else
+        r = Sys.peek(e + 16)
+        last = Sys.peek(k + 360) + 24 * (n - 1)
+        Sys.poke(e, Sys.peek(last))
+        Sys.poke(e + 8, Sys.peek(last + 8))
+        Sys.poke(e + 16, Sys.peek(last + 16))
+        Sys.poke(k + 368, n - 1)
+        Kernel._nif_c(Sys.peek(r + 16), r, 0, 0)
+        Kernel._nif_sweep_from(k, g, i)
+      end
+    end
   end
 # The call of a function with the alchem_env and its arguments that are not
 # floats; what it gave, when it did not fail (alchem_raise).

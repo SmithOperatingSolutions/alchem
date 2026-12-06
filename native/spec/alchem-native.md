@@ -61,6 +61,7 @@ gives for each:
 | `[t]`, `list(t)` | `[t]` | `const alchem_list *`; as the result `alchem_list *` |
 | `{t, u}` | `{tu}` | `const alchem_list *`, an item for each element |
 | `%{k => v}`, with `optional(k)` or `required(k)` | `%{kv}` | `const alchem_map *`; as the result `alchem_map *` |
+| `reference()` | `r` | `void *`, a resource's data |
 | `:ok`, as the result only | `v` | `void` |
 
 Inside a list, a tuple or a map each value is an `alchem_item`, one word
@@ -72,7 +73,7 @@ atom is one), and eight floats. A `@spec` of a native function that writes
 another type, or more arguments, is refused where it stands, with the type:
 
 ```
-adder.exs:8:3: the @spec of the native function add writes pid: a native function takes and gives integers, floats, booleans, binaries (String.t()), atoms, and lists, tuples and maps of them, and may give :ok
+adder.exs:8:3: the @spec of the native function add writes pid: a native function takes and gives integers, floats, booleans, binaries (String.t()), atoms, resources (reference()), and lists, tuples and maps of them, and may give :ok
 ```
 
 A `@spec` that is not a native function's is refused as before.
@@ -106,6 +107,20 @@ with both, so that a program and a library that disagree do not run.
   before the next call.
 - An argument's bytes are the program's: a function must not write them or
   keep their address.
+- A **resource** is memory a library owns that the program holds, Elixir's
+  `reference()`: `alchem_new_resource(env, &type, size)` gives its data, zero,
+  which the function fills and returns; `alchem_resource_of(data, &type)`
+  gives it back where an argument is a resource of that type, NULL where it
+  is not. A type is a name and a destructor:
+
+  ```c
+  static void closed(void *data) { fclose(*(FILE **)data); }
+  static const alchem_resource_type file_type = {"file", closed};
+  ```
+
+  Once the program holds no value of the resource's, the destructor runs and
+  the memory is given back. A resource made is returned, or it is never
+  given back.
 - `alchem_raise(env, message)` makes the call fail in the program, as
   `enif_raise_exception` does: `Erlang error: "message"`.
 
@@ -177,6 +192,32 @@ arguments (`Kernel._nif_call0` to `5`) and reads what it gave. Every line
 stays where it was. `NIF.load` is the library's (`Kernel._nif_load`), and
 `NIF.error` where it is not a stub's body fails with its reason.
 
+## Resources
+
+The program holds a resource as a `NIF.Resource` (`library/NIF.alc`): a
+string of three words made for the handle alone, a mark, a number and where
+the resource is (`Kernel._nif_resource`). The library keeps a table of the
+handles in the block, each by the complement of its address, so that the
+collector, which takes the library's mapped blocks for roots, does not hold
+them. A resource's own 32 bytes before its data are a mark, its type, the
+library's function that gives it back and how many handles hold it.
+
+Before a native call after a collection (`Kernel._nif_sweep`, the
+collections the collector counts), each handle is looked at where the
+collector keeps its bits (`spec/alchem-memory.md`): it is held while its
+value still starts there (S), is not a free range (F), and holds its mark
+and number, which a value made there since would not. A handle that is gone
+is taken out of the table and its resource's function runs, which runs the
+type's destructor once no handle is left. So a resource the program drops
+is given back after the next collection, at the next native call; one
+dropped by a program that calls no native function again is given back
+when the program ends. The collector takes any word that could be an
+address for one, so a handle may be held a collection longer than a
+program needs it, never shorter.
+
+With `ALCHEM_NIF_BEAM` a resource is one of the BEAM's, of a type the
+library opens when it is loaded, whose destructor is the type's.
+
 ## Where it differs from Elixir
 
 - **The `@on_load` function runs at the first call of a native function**,
@@ -193,5 +234,7 @@ stays where it was. `NIF.load` is the library's (`Kernel._nif_load`), and
   the same source then serves both.
 - **A native function runs to its end before any process goes on.** A
   program is one thread; there are no dirty schedulers.
-- Not yet: resources (memory a library owns that the program holds), more
-  than five arguments that are not floats, and macOS and Windows.
+- **A resource is given back after a collection, at the next native call**,
+  where the BEAM gives it back when the process that held it collects.
+- Not yet: more than five arguments that are not floats, and macOS and
+  Windows.

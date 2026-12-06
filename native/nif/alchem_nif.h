@@ -19,6 +19,11 @@
 
 #define ALCHEM_NIF_VERSION 1
 
+#ifdef ALCHEM_NIF_BEAM
+#include <erl_nif.h>
+static ErlNifResourceType *alchem_beam_resources;
+#endif
+
 /* What a call may use: room for its result that lasts until the program
    has taken it, and a failure to end with. Its fields are the interface's. */
 typedef struct alchem_env {
@@ -47,7 +52,24 @@ typedef union {
     const alchem_binary *s;
     struct alchem_list *l;
     struct alchem_map *m;
+    void *r;
 } alchem_item;
+
+/* A kind of resource: its name, and what is done with one the program no
+   longer holds, before its memory is given back (NULL: nothing). */
+typedef struct {
+    const char *name;
+    void (*destroy)(void *data);
+} alchem_resource_type;
+
+/* What stands before a resource's data. */
+#define ALCHEM_RESOURCE_MARK 0x4e3fbe9dc03aad55LL
+typedef struct alchem_resource {
+    int64_t mark;
+    const alchem_resource_type *type;
+    void (*release)(struct alchem_resource *);
+    int64_t held;
+} alchem_resource;
 
 /* A list or a tuple: how many items, and the items. */
 typedef struct alchem_list {
@@ -74,6 +96,7 @@ typedef struct alchem_map {
        [t]    list(t), [t]       const alchem_list * (the result: alchem_list *)
        {tu}   {t, u}             const alchem_list *, an item for each element
        %{kv}  %{k => v}          const alchem_map * (the result: alchem_map *)
+       r      reference()        void *, a resource's data (alchem_new_resource)
        v      :ok (result only)  void
 
    so that {"lookup", "%{si}s:{ai}", lookup} takes a map of strings to
@@ -165,6 +188,43 @@ static inline alchem_binary *alchem_make_string(alchem_env *env, const char *tex
     return alchem_make_binary(env, text, strlen(text));
 }
 
+/* A resource's handle has gone: the destructor once no handle is left. */
+static void alchem_resource_release(alchem_resource *resource) {
+    if (--resource->held > 0) return;
+    if (resource->type->destroy) resource->type->destroy(resource + 1);
+    resource->mark = 0;
+#ifndef ALCHEM_NIF_BEAM
+    free(resource);
+#endif
+}
+
+/* A resource of size bytes of a type, zero, to fill and return: the
+   program holds it until no value of its has it, then the type's destroy
+   runs and the memory is given back. NULL when there is no room. A
+   resource made is returned, or it is never given back. */
+static inline void *alchem_new_resource(alchem_env *env, const alchem_resource_type *type, size_t size) {
+    alchem_resource *resource;
+    (void)env;
+    if (size > SIZE_MAX - sizeof(alchem_resource)) return NULL;
+#ifdef ALCHEM_NIF_BEAM
+    resource = (alchem_resource *)enif_alloc_resource(alchem_beam_resources, sizeof(alchem_resource) + size);
+    if (resource) memset(resource, 0, sizeof(alchem_resource) + size);
+#else
+    resource = (alchem_resource *)calloc(1, sizeof(alchem_resource) + size);
+#endif
+    if (!resource) return NULL;
+    resource->mark = ALCHEM_RESOURCE_MARK;
+    resource->type = type;
+    resource->release = alchem_resource_release;
+    return resource + 1;
+}
+
+/* A resource's data where it is of the type, NULL where it is not. */
+static inline void *alchem_resource_of(void *data, const alchem_resource_type *type) {
+    alchem_resource *resource = (alchem_resource *)data - 1;
+    return data && resource->mark == ALCHEM_RESOURCE_MARK && resource->type == type ? data : NULL;
+}
+
 /* Where the type whose letters start at types ends. */
 static inline const char *alchem_type_end(const char *types) {
     int depth = 0;
@@ -195,9 +255,21 @@ static inline void alchem_raise(alchem_env *env, const char *message) {
    For the systems whose calling convention passes integers and floats in
    registers of their own (Linux and macOS on x86-64 and ARM64); at most 64
    functions. */
-#include <erl_nif.h>
-
 static const alchem_nif_entry *alchem_beam_entries;
+
+static void alchem_beam_destroy(ErlNifEnv *beam, void *object) {
+    alchem_resource *resource = (alchem_resource *)object;
+    (void)beam;
+    if (resource->mark == ALCHEM_RESOURCE_MARK && resource->type->destroy) resource->type->destroy(resource + 1);
+}
+
+/* The one kind of resource of the BEAM's that the library's are. */
+static int alchem_beam_load(ErlNifEnv *beam, void **data, ERL_NIF_TERM info) {
+    (void)data;
+    (void)info;
+    alchem_beam_resources = enif_open_resource_type(beam, NULL, "alchem_resource", alchem_beam_destroy, ERL_NIF_RT_CREATE, NULL);
+    return alchem_beam_resources == NULL;
+}
 
 typedef int64_t alchem_word;
 #define ALCHEM_BEAM_TYPES alchem_env *, alchem_word, alchem_word, alchem_word, alchem_word, alchem_word, \
@@ -241,6 +313,12 @@ static int alchem_beam_in(ErlNifEnv *beam, alchem_env *env, ERL_NIF_TERM term, c
         if (!name || !enif_get_atom(beam, term, name, size + 1, ERL_NIF_UTF8)) return 0;
         out->s = alchem_make_binary(env, name, size);
         return out->s != NULL;
+    }
+    case 'r': {
+        void *object;
+        if (!enif_get_resource(beam, term, alchem_beam_resources, &object)) return 0;
+        out->r = (alchem_resource *)object + 1;
+        return 1;
     }
     case '[': {
         unsigned count, i;
@@ -309,6 +387,17 @@ static int alchem_beam_out(ErlNifEnv *beam, const char *t, alchem_item item, ERL
         return 1;
     case 'a':
         return item.s && enif_make_new_atom_len(beam, item.s->data, (size_t)item.s->size, out, ERL_NIF_UTF8);
+    case 'r': {
+        alchem_resource *resource = (alchem_resource *)item.r - 1;
+        if (!item.r || resource->mark != ALCHEM_RESOURCE_MARK) return 0;
+        *out = enif_make_resource(beam, resource);
+        /* The reference it was made with goes once a term holds it. */
+        if (!resource->held) {
+            resource->held = 1;
+            enif_release_resource(resource);
+        }
+        return 1;
+    }
     case '[': {
         ERL_NIF_TERM list = enif_make_list(beam, 0), element;
         int64_t i;
@@ -425,7 +514,7 @@ static const alchem_beam_function alchem_beam_table[64] = {alchem_beam_0, alchem
     ERL_NIF_INIT_DECL(MODULE) { \
         static ErlNifFunc functions[64]; \
         static ErlNifEntry entry = { \
-            ERL_NIF_MAJOR_VERSION, ERL_NIF_MINOR_VERSION, #MODULE, 0, functions, NULL, NULL, NULL, NULL, \
+            ERL_NIF_MAJOR_VERSION, ERL_NIF_MINOR_VERSION, #MODULE, 0, functions, alchem_beam_load, NULL, NULL, NULL, \
             ERL_NIF_VM_VARIANT, 1, sizeof(ErlNifResourceTypeInit), ERL_NIF_MIN_ERTS_VERSION}; \
         int count = (int)(sizeof(ENTRIES) / sizeof((ENTRIES)[0])), i; \
         ERL_NIF_INIT_BODY; \
