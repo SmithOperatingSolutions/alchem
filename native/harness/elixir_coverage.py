@@ -34,7 +34,7 @@ FLOORS = {
     'examples': (687, True),
     'departures': (5, False),
     'done': (71, True),
-    'partial': (15, False),
+    'partial': (16, False),
 }
 
 

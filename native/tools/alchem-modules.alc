@@ -306,7 +306,9 @@ defmodule AlchemModules do
   def read(path: string, given: fn[string, result[string, string]]): result[string, string] do
     read_file = fn(p: string): result[string, string] do
       case given.(p) do
-        ok(text) -> ok(agent_used(operated(ported(if String.ends_with?(p, ".exs") do tailed(dotted(nested(expanded(text)))) else dotted(nested(expanded(text))) end))))
+        ok(text0) ->
+          text = native_text(text0)
+          ok(agent_used(operated(ported(if String.ends_with?(p, ".exs") do tailed(dotted(nested(expanded(text)))) else dotted(nested(expanded(text))) end))))
         error(why) -> error(why)
       end
     end
@@ -499,6 +501,95 @@ defmodule AlchemModules do
           nested_in(before ++ moved ++ after, outer, first, last, moved_count + length(moved))
         end
     end
+  end
+  # A module of native functions as Elixir writes one (spec/alchem-native.md):
+  # @on_load names the function that loads the library, :erlang.load_nif
+  # loads it, and each native function is a @spec with a def after it whose
+  # body is :erlang.nif_error. The def is written with the types of its
+  # @spec and the call of the library's function; every line stays where it was.
+  def native_text(nv_text: string): string do
+    if not String.contains?(nv_text, ":erlang.load_nif(") do nv_text else
+      Enum.join(native_lines(String.split(nv_text, "\n"), "", ""), "\n")
+    end
+  end
+  def native_lines(lines: list[string], nv_module: string, loader: string): list[string] do
+    case lines do
+      [] -> []
+      [line | nv_rest] ->
+        nv_trimmed = String.trim(line)
+        nv_named = case Regex.run(~r/^\s*defmodule ([A-Z][A-Za-z0-9_.]*) do/, line) do
+          some([_, name]) -> name
+          _ -> ""
+        end
+        loading = case Regex.run(~r/^@on_load \{?:([a-z_][A-Za-z0-9_]*[?!]?)/, nv_trimmed) do
+          some([_, name]) -> name
+          _ -> ""
+        end
+        if nv_named != "" do [line] ++ native_lines(nv_rest, nv_named, "") else
+        if loading != "" do [""] ++ native_lines(nv_rest, nv_module, loading) else
+        if String.contains?(line, ":erlang.load_nif(") do
+          [String.replace(String.replace(line, ":erlang.load_nif(~c\"", "Kernel._nif_load(\""), ":erlang.load_nif(", "Kernel._nif_load(")] ++ native_lines(nv_rest, nv_module, loader)
+        else
+          nv_made = if String.starts_with?(nv_trimmed, "@spec ") do native_stub(line, nv_rest, nv_module, loader) else [] end
+          if nv_made == [] do [line] ++ native_lines(nv_rest, nv_module, loader) else nv_made ++ native_lines(Enum.drop(nv_rest, length(nv_made) - 1), nv_module, loader) end
+        end end end
+    end
+  end
+  # The lines that stand for a @spec and the stub after it, [] where the
+  # lines are not those of a native function.
+  def native_stub(spec: string, nv_rest: list[string], nv_module: string, loader: string): list[string] do
+    case Regex.run(~r/^(\s*)@spec\s+([a-z_][A-Za-z0-9_]*[?!]?)\((.*)\)\s*::\s*(.*)$/, spec) do
+      some([_, nv_indent, name, nv_given, result]) ->
+        nv_blank = length(Enum.take_while(nv_rest, fn l -> String.trim(l) == "" end))
+        head = Enum.at(nv_rest, nv_blank, "")
+        second = Enum.at(nv_rest, nv_blank + 1, "")
+        third = Enum.at(nv_rest, nv_blank + 2, "")
+        own = String.starts_with?(String.trim(head), "def " <> name <> "(")
+        short = own and String.contains?(head, ":erlang.nif_error(")
+        long = own and not short and String.contains?(second, ":erlang.nif_error(") and String.trim(third) == "end"
+        types = Enum.map(if String.trim(nv_given) == "" do [] else String.split(nv_given, ",") end, fn t -> native_type(t) end)
+        nv_back = native_type(result)
+        whole = Enum.filter(types, fn t -> t != "float" end)
+        if (not short and not long) or nv_back == "" or Enum.any?(types, fn t -> t == "" or t == "atom" end) or length(whole) > 5 or length(types) - length(whole) > 8 do [] else
+          names = Enum.map(Enum.with_index(types), fn {_, i} -> "n" <> Integer.to_string(i + 1) <> "__" end)
+          nv_params = Enum.join(Enum.map(Enum.zip(names, types), fn {n, t} -> n <> ": " <> t end), ", ")
+          codes = Enum.join(Enum.map(types, fn t -> native_code(t) end), "") <> ":" <> native_code(nv_back)
+          nv_load = if loader == "" do ":ok" else loader <> "()" end
+          paired = Enum.zip(names, types)
+          floats = Enum.join(Enum.map(Enum.filter(paired, fn {_, t} -> t == "float" end), fn {n, _} -> n end), ", ")
+          nv_found = "Kernel._nif_fn(\"Elixir." <> nv_module <> "\", \"" <> name <> "\", \"" <> codes <> "\", [" <> floats <> "], fn -> " <> nv_load <> " end)"
+          passed = native_passed(Enum.filter(paired, fn {_, t} -> t != "float" end), 0)
+          nv_call = "Kernel._nif_call" <> Integer.to_string(length(whole)) <> "(" <> Enum.join([nv_found] ++ passed, ", ") <> ")"
+          gives = if nv_back == "integer" do nv_call else if nv_back == "boolean" do "rem(" <> nv_call <> ", 256) != 0" else if nv_back == "float" do "Kernel._nif_real(" <> nv_call <> ")" else if nv_back == "string" do "Kernel._nif_text(" <> nv_call <> ")" else "Kernel._nif_ok(" <> nv_call <> ")" end end end end
+          written = nv_indent <> "def " <> name <> "(" <> nv_params <> "): " <> nv_back <> " do " <> gives <> " end"
+          [""] ++ Enum.map(Enum.take(nv_rest, nv_blank), fn _ -> "" end) ++ [written] ++ (if long do ["", ""] else [] end)
+        end
+      _ -> []
+    end
+  end
+  # The arguments that are not floats, as the words a function is given:
+  # a boolean as 1 or 0, the k-th string as where its bytes and size stand.
+  def native_passed(paired: list[tuple[string, string]], strings_before: integer): list[string] do
+    case paired do
+      [] -> []
+      [{n, t} | others] ->
+        if t == "string" do ["Kernel._nif_s(" <> Integer.to_string(strings_before) <> ", " <> n <> ")"] ++ native_passed(others, strings_before + 1) else
+          [if t == "boolean" do "(if " <> n <> " do 1 else 0 end)" else n end] ++ native_passed(others, strings_before)
+        end
+    end
+  end
+  # The type a @spec writes, as the program's: "" for one not taken.
+  def native_type(written: string): string do
+    nv_bare = String.trim(Enum.at(Enum.reverse(String.split(written, "::")), 0, ""))
+    nv_plain = if String.ends_with?(nv_bare, "()") do binary_part(nv_bare, 0, byte_size(nv_bare) - 2) else nv_bare end
+    if nv_plain in ["integer", "non_neg_integer", "pos_integer", "neg_integer"] do "integer" else
+      if nv_plain == "float" do "float" else if nv_plain == "boolean" do "boolean" else
+        if nv_plain in ["binary", "String.t"] do "string" else if nv_plain == ":ok" do "atom" else "" end end
+      end end
+    end
+  end
+  def native_code(taken: string): string do
+    if taken == "integer" do "i" else if taken == "float" do "f" else if taken == "boolean" do "b" else if taken == "string" do "s" else "v" end end end end
   end
   # Elixir's use Agent gives a module a child_spec and nothing its own
   # functions need: the line is left blank.
