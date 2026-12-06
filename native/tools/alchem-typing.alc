@@ -3920,6 +3920,31 @@ defmodule AlchemTyping do
   def witness_of(t: string): string do
     if t == "integer" do "0" else if t == "string" do "\"\"" else if t == "float" do "0.0" else if t == "boolean" do "false" else if t == "atom" do ":nil" else "" end end end end end
   end
+  # %{} or [] an accumulator starts from, where the function's last line
+  # does not say what it holds (its key and value bound in a case): the
+  # first map or list of plain types the function is typed with.
+  def empty_tried(c: Ctx, chosen: AlchemJson.J, args: list[AlchemJson.J], entry: Lib, param: string, scope: map[string, string], vars: list[string], b: map[string, string], f: Flow): string do
+    reducer = List.last(args, nojson())
+    plains = ["string", "integer", "atom", "float", "boolean"]
+    candidates = if tx(chosen, "Kind") == "map" do Enum.flat_map(["string", "atom", "integer"], fn k -> Enum.map(plains, fn v -> "map[" <> k <> "," <> v <> "]" end) end) else Enum.map(plains, fn v -> "list[" <> v <> "]" end) end
+    if tx(reducer, "Kind") != "lambda" or length(its(reducer, "Params")) != 2 or fn_parts(List.last(entry.params, "")) == none do "" else
+      case Enum.find(candidates, fn candidate -> elem(tuple_tried(c, reducer, entry, param, scope, vars, b, candidate, f), 0) end) do
+        some(found) ->
+          witnessed(c, chosen, found)
+          tuple_typed(c, reducer, entry, param, vars, b, found)
+        none ->
+          {_, noted1} = tuple_tried(c, reducer, entry, param, scope, vars, b, hd(candidates), f)
+          {_, noted2} = tuple_tried(c, reducer, entry, param, scope, vars, b, List.last(candidates, ""), f)
+          Enum.each(noted1, fn n ->
+            case n do
+              Note.named(key, types) -> if String.starts_with?(key, "params:") and Enum.any?(noted2, fn m -> m == n end) do note(c, Note.named(key, types)) else false end
+              _ -> false
+            end
+          end)
+          ""
+      end
+    end
+  end
   # Whether the function types with the accumulator of the candidate type,
   # and what that walk noted.
   def tuple_tried(c: Ctx, reducer: AlchemJson.J, entry: Lib, param: string, scope: map[string, string], vars: list[string], b: map[string, string], candidate: string, f: Flow): tuple[boolean, list[Note]] do
@@ -5820,7 +5845,8 @@ defmodule AlchemTyping do
               chosen = chosen_reference(c, arg, param, vars, b)
               expected00 = if resolved?(param, vars, b) do instantiate(param, vars, b) else emptied(c, chosen, args, entry, scope, vars, b, now) end
               expected01 = if expected00 == "" and nil_literal?(chosen) do nil_started(c, args, entry, scope, vars, b, now) else expected00 end
-              expected0 = if expected01 == "" and tx(chosen, "Kind") == "tuple" and not resolved?(param, vars, b) do tuple_started(c, chosen, args, entry, param, scope, vars, b, now) else expected01 end
+              expected02 = if expected01 == "" and tx(chosen, "Kind") == "tuple" and not resolved?(param, vars, b) do tuple_started(c, chosen, args, entry, param, scope, vars, b, now) else expected01 end
+              expected0 = if expected02 == "" and empty_literal?(chosen) and not resolved?(param, vars, b) do empty_tried(c, chosen, args, entry, param, scope, vars, b, now) else expected02 end
               expected1 = if entry.name == "Enum.into" and expected0 == "" and its(chosen, "Args") == [] and its(chosen, "Keys") == [] do into_target(chosen, Map.get(b, "a", "")) else expected0 end
               # &f/1 of a function whose types are inferred: the parameters
               # known so far (untyped_reference).
