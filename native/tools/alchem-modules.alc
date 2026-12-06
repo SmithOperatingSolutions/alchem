@@ -503,7 +503,7 @@ defmodule AlchemModules do
   # Elixir's use Agent gives a module a child_spec and nothing its own
   # functions need: the line is left blank.
   def agent_used(text00: string): string do
-    text0 = clause_fns(text00)
+    text0 = line_fns(clause_fns(text00))
     text = zipped_lists(text0)
     if not String.contains?(text, "use Agent") do text else
       Enum.join(Enum.map(String.split(text, "\n"), fn line -> if String.trim(line) == "use Agent" do "" else line end end), "\n")
@@ -579,6 +579,74 @@ defmodule AlchemModules do
       end)
       commas + 1
     end
+  end
+  # fn written as clauses on its own line, fn 0 -> :zero; n -> n end: given
+  # as fn a1__ -> case a1__ do 0 -> :zero; n -> n end end (of several
+  # parameters, a case over the tuple of them), on the same line.
+  def line_fns(text: string): string do
+    if not String.contains?(text, "fn ") or not String.contains?(text, "; ") do text else
+      Enum.join(Enum.map(String.split(text, "\n"), fn line -> line_fn(line, 0) end), "\n")
+    end
+  end
+  def line_fn(line: string, from: integer): string do
+    at = find_from(line, "fn ", from)
+    if at < 0 do line else
+      stop = fn_close(line, at + 3, 1)
+      inner = if stop < 0 do "" else String.slice(line, at + 3, stop - at - 3) end
+      clauses = top_split(inner, ";")
+      several = stop > 0 and length(clauses) >= 2 and Enum.all?(clauses, fn cl -> String.contains?(cl, "->") end)
+      if not several do line_fn(line, at + 3) else
+        arity = header_arity(head_of(hd(clauses)))
+        names = Enum.map(Enum.to_list(1..max(arity, 1)), fn k -> "a" <> Integer.to_string(k) <> "__" end)
+        subject = if arity <= 1 do hd(names) else "{" <> Enum.join(names, ", ") <> "}" end
+        arms = Enum.map(clauses, fn cl ->
+          head = head_of(cl)
+          pieces = String.split(head, " when ", [parts: 2])
+          params = String.trim(hd(pieces))
+          guard = if length(pieces) == 2 do " when " <> String.trim(List.last(pieces, "")) else "" end
+          (if arity <= 1 do params else "{" <> params <> "}" end) <> guard <> " ->" <> String.slice(cl, String.length(head) + 2, String.length(cl))
+        end)
+        made = "fn " <> Enum.join(names, ", ") <> " -> case " <> subject <> " do " <> Enum.join(Enum.map(arms, fn a -> String.trim(a) end), "; ") <> " end end"
+        String.slice(line, 0, at) <> made <> String.slice(line, stop + 3, String.length(line))
+      end
+    end
+  end
+  def find_from(s: string, word: string, from: integer): integer do
+    rest = String.slice(s, from, String.length(s))
+    case String.split(rest, word, [parts: 2]) do
+      [before, _] -> from + String.length(before)
+      _ -> -1
+    end
+  end
+  # Where the end of the fn opened before at is, on the line: fn and do
+  # open, end closes.
+  def fn_close(line: string, at: integer, depth: integer): integer do
+    if at >= String.length(line) do -1 else
+      rest = String.slice(line, at, String.length(line))
+      before = if at == 0 do " " else String.slice(line, at - 1, 1) end
+      word = fn(w: string): boolean do
+        after = String.slice(rest, String.length(w), 1)
+        String.starts_with?(rest, w) and not (before >= "a" and before <= "z") and not (after >= "a" and after <= "z") and after != "_" and before != "_" and before != ":"
+      end
+      if word.("end") do (if depth == 1 do at else fn_close(line, at + 3, depth - 1) end) else
+        if word.("fn") or word.("do") do fn_close(line, at + 2, depth + 1) else fn_close(line, at + 1, depth) end
+      end
+    end
+  end
+  # A text's parts at sep outside brackets and strings.
+  def top_split(s: string, sep: string): list[string] do
+    {parts, current, _, _} = Enum.reduce(String.graphemes(s), {[], "", 0, false}, fn ch, {done, cur, depth, quoted} ->
+      if quoted do {done, cur <> ch, depth, ch != "\""} else
+        if ch == "\"" do {done, cur <> ch, depth, true} else
+          if ch in ["(", "[", "{"] do {done, cur <> ch, depth + 1, false} else
+            if ch in [")", "]", "}"] do {done, cur <> ch, depth - 1, false} else
+              if ch == sep and depth == 0 do {done ++ [cur], "", depth, false} else {done, cur <> ch, depth, false} end
+            end
+          end
+        end
+      end
+    end)
+    parts ++ [current]
   end
   # Enum.zip of a list of lists gives lists here, where Elixir gives
   # tuples: |> Enum.map(&Tuple.to_list/1) after it has nothing to do.
