@@ -1574,6 +1574,15 @@ defmodule AlchemTyping do
     if tx(e, "Op") == "bare" and tx(e, "Kind") == "call" do note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), "", -26)) end
     # x y, x a binding: not a call, two expressions side by side.
     if tx(e, "Op") == "bare" and tx(e, "Kind") == "call" and Map.get(scope, tx(e, "Name"), "") != "" and its(e, "Args") != [] do fail(hd(its(e, "Args")), "expected binding or function call") else
+    # (Enum.sum of numbers each an integer or a float: Kernel._number_sum.)
+    if tx(e, "Kind") == "call" and tx(e, "Name") == "Enum.sum" and length(its(e, "Args")) == 1 and quietly(c, hd(its(e, "Args")), scope, "", f) == some("list[Binary.switch]") do
+      case ex(c, hd(its(e, "Args")), scope, "", false, f) do
+        error(s) -> error(s)
+        ok({_, next}) ->
+          note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), "Kernel._number_sum", -4))
+          typed("Binary.switch", next)
+      end
+    else
     # (A tuple of a tag bound to a name a function of a union takes:
     # shape_hinted.)
     if want == "" and tx(e, "Kind") == "tuple" and Map.has_key?(scope, "want@" <> spot(e)) do ex(c, e, Map.delete(scope, "want@" <> spot(e)), Map.get(scope, "want@" <> spot(e), ""), st, f) else
@@ -1594,6 +1603,7 @@ defmodule AlchemTyping do
         end) do
           ex_typed(c, e, scope, "list[Supervisor.child_spec]", st, f)
         else ex_typed(c, e, scope, want, st, f) end
+    end
     end
     end
     end
@@ -2401,10 +2411,43 @@ defmodule AlchemTyping do
       end
     end
   end
+  # Arithmetic and comparison where a side is a number that is an integer
+  # or a float (what a function gives whose clauses give one here and the
+  # other there): the library's function of the two, each a number of that
+  # kind (Kernel._number_add and the others; the operator a comma, -77).
+  def number_value(c: Ctx, e: AlchemJson.J, scope: map[string, string], f: Flow): option[result[tuple[string, Flow], tuple[string, string]]] do
+    names = [{"+", "add"}, {"-", "sub"}, {"*", "mul"}, {"/", "div"}, {"<", "lt"}, {">", "gt"}, {"<=", "le"}, {">=", "ge"}, {"==", "eq"}, {"!=", "ne"}]
+    case Enum.find(names, fn {op, _} -> op == tx(e, "Op") end) do
+      none -> none
+      some({op, named}) ->
+        left = g(e, "Left")
+        right = g(e, "Right")
+        a = quietly(c, left, scope, "", f)
+        b = quietly(c, right, scope, "", f)
+        numbers = [some("Binary.switch"), some("integer"), some("float")]
+        if not (a == some("Binary.switch") or b == some("Binary.switch")) or not (a in numbers and b in numbers) do none else
+          case ex(c, left, scope, "Binary.switch", false, f) do
+            error(s) -> some(error(s))
+            ok({_, f1}) ->
+              case ex(c, right, scope, "Binary.switch", false, f1) do
+                error(s) -> some(error(s))
+                ok({_, f2}) ->
+                  present(c, e, "Kernel._number_" <> named)
+                  note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), op, -77))
+                  some(typed(if op in ["+", "-", "*"] do "Binary.switch" else (if op == "/" do "float" else "boolean" end) end, f2))
+              end
+          end
+        end
+    end
+  end
   def binary(c: Ctx, e: AlchemJson.J, scope: map[string, string], f: Flow): result[tuple[string, Flow], tuple[string, string]] do
     case or_value(c, e, scope, f) do
       some(done) -> done
-      none -> binary_plain(c, e, scope, f)
+      none ->
+        case number_value(c, e, scope, f) do
+          some(done) -> done
+          none -> binary_plain(c, e, scope, f)
+        end
     end
   end
   def binary_plain(c: Ctx, e: AlchemJson.J, scope: map[string, string], f: Flow): result[tuple[string, Flow], tuple[string, string]] do
@@ -8137,7 +8180,10 @@ defmodule AlchemTyping do
         Enum.filter(seen, fn sh -> not (String.contains?(sh, "atom") and Enum.any?(seen, fn other -> other != sh and not String.contains?(other, "atom") and hd(String.split(other, ",")) == hd(String.split(sh, ",")) and shape_commas(String.graphemes(other), 0, 0) == shape_commas(String.graphemes(sh), 0, 0) end)) end)
       end
       if length(shapes) < 2 or not literal_shapes?(shapes) or tx(fun, "Type") != "void" or local_name(fun) == "main" or tx(fun, "Test") != "" do [] else
-        [Note.tagged(tx(fun, "Source"), num(fun, "Line"), num(fun, "Column"), "result\u{1F}" <> List.last(String.split(tx(fun, "Name"), "."), "") <> "\u{1F}" <> Enum.join(Enum.sort(shapes), " | "), -54)]
+        # (An integer here and a float there: a number, the library's
+        # union that holds either, which arithmetic takes: number_value.)
+        union = if Enum.sort(shapes) == ["float", "integer"] do "=Binary.switch" else Enum.join(Enum.sort(shapes), " | ") end
+        [Note.tagged(tx(fun, "Source"), num(fun, "Line"), num(fun, "Column"), "result\u{1F}" <> List.last(String.split(tx(fun, "Name"), "."), "") <> "\u{1F}" <> union, -54)]
       end
     end)
   end
