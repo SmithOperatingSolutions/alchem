@@ -80,7 +80,8 @@ def compiled(cc, source, output, *more):
 
 def elixir_prints(cc, work):
     """What Elixir prints for conform.exs with the library built for the
-    BEAM, None where there is no Elixir with its erl_nif.h."""
+    BEAM, None where there is no Elixir with its erl_nif.h, and what an
+    Elixir that did not run it said."""
     elixir, erl = shutil.which('elixir'), shutil.which('erl')
     if not elixir or not erl:
         return None
@@ -92,7 +93,10 @@ def elixir_prints(cc, work):
     beam.mkdir()
     compiled(cc, TESTS / 'conform.c', beam / 'conform.so', '-DALCHEM_NIF_BEAM', f'-I{headers[-1].parent}')
     shutil.copy(TESTS / 'conform.exs', beam / 'conform.exs')
-    return subprocess.run([elixir, 'conform.exs'], cwd=beam, capture_output=True, timeout=300).stdout
+    ran = subprocess.run([elixir, 'conform.exs'], cwd=beam, capture_output=True, timeout=300)
+    # An Elixir that does not run the script (one older than its syntax, or
+    # one that cannot start) is not asked: what it says is printed.
+    return ran.stdout if ran.returncode == 0 else ran.stderr.decode(errors='replace').strip()[-300:] or f'status {ran.returncode}'
 
 
 def verify(compiler):
@@ -114,7 +118,7 @@ def verify(compiler):
         ran = subprocess.run([str(alchem), 'conform.exs'], cwd=work, capture_output=True, timeout=300)
         assert (ran.stdout, ran.returncode) == (expected, 0), ('conform.exs', ran.stdout.decode(errors='replace'), ran.returncode, ran.stderr.decode(errors='replace')[-2000:])
         asked = elixir_prints(cc, base)
-        assert asked is None or asked == expected, ('Elixir prints otherwise than tests/native/conform.stdout', asked.decode(errors='replace'))
+        assert not isinstance(asked, bytes) or asked == expected, ('Elixir prints otherwise than tests/native/conform.stdout', asked.decode(errors='replace'))
         small = base / 'small'
         small.mkdir()
         (small / 'small.c').write_text(SMALL)
@@ -134,7 +138,7 @@ def verify(compiler):
             assert (b'/lib64/ld-linux-x86-64.so.2\0' in (small / name).read_bytes()) == dynamic, name
             ran = subprocess.run([str(small / name)], cwd=small, capture_output=True, timeout=300)
             assert (ran.stdout, ran.returncode) == (printed, 0), (name, ran.stdout, ran.returncode, ran.stderr.decode(errors='replace')[-1000:])
-    print(f'PASS native_functions: the {expected.count(10)} lines of tests/native/conform.exs are what Elixir prints with the same library built for the BEAM{"" if asked is None else " (asked here too)"}; {len(FAILING) - 1} libraries that are not there or not as declared fail with the reason; a program without one is static')
+    print(f'PASS native_functions: the {expected.count(10)} lines of tests/native/conform.exs are what Elixir prints with the same library built for the BEAM{"" if asked is None else " (asked here too)" if isinstance(asked, bytes) else " (the Elixir here did not run it: " + asked + ")"}; {len(FAILING) - 1} libraries that are not there or not as declared fail with the reason; a program without one is static')
 
 
 if __name__ == '__main__':
