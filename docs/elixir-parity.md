@@ -1,5 +1,13 @@
 # Elixir standard library parity
 
+Alchem is Elixir's syntax and library, compiled to native binaries, with types checked at compile time, inferred where they can be and written where they can't.
+
+So each place it parts from Elixir is one of three kinds:
+
+- **should be inferred**: the program has one plain type the checker does not find yet. That is a fault, to be fixed.
+- **write a type**: the program is valid only because Elixir is dynamic, a value of one type here and another there with nothing to say which. The compiler refuses it and says what to annotate.
+- **a documented difference**: what depends on Elixir's virtual machine, such as the order `inspect` writes a map's atom keys in.
+
 What Alchem has of Elixir's standard library, what differs because Alchem is statically typed and its macros are templates, and what is still to do. Exact signatures are in the generated [library reference](library-reference.md); behaviour is in [standard library](stdlib.md).
 
 Status: **done** (implemented and covered by a fixture), **partial**, **todo**, or **n/a** (cannot exist in this language as designed).
