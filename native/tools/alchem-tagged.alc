@@ -2287,7 +2287,7 @@ defmodule AlchemTagged do
   def wrap_edits(text: string, starts: map[integer, integer], exprs: list[tuple[integer, integer, string, integer, integer, integer, integer]], line: integer, column: integer, made: string): list[Edit] do
     [constructor | rest] = String.split(made, "\u{1E}")
     kind = Enum.at(rest, 0, "")
-    extent = case Enum.find(exprs, fn {l, c, k, _, _, _, _} -> l == line and c == column and k == kind end) do
+    extent0 = case Enum.find(exprs, fn {l, c, k, _, _, _, _} -> l == line and c == column and k == kind end) do
       some({_, _, _, l1, c1, l2, c2}) ->
         from = offset(text, starts, l1, c1)
         to = if l2 == 0 do byte_size(text) else offset(text, starts, l2, c2) end
@@ -2297,7 +2297,14 @@ defmodule AlchemTagged do
         at = offset(text, starts, line, column)
         # (An Erlang call, :timer.sleep(5), runs from its colon.)
         if kind == "index" and index_extent(text, at) != none do index_extent(text, at) else
-        if at < 0 do none else some({at, if AlchemLexer.byte(text, at) == 123 or AlchemLexer.byte(text, at) == 91 do bracket_end(text, at + 1, 1) else called_end(text, if AlchemLexer.byte(text, at) == 58 do name_end(text, at + 1) else token_end(text, at) end) end}) end end
+        # (A name, a.total's a, is the name alone.)
+        if at < 0 do none else some({at, if kind == "name" and AlchemLexer.byte(text, at) != 58 do token_end(text, at) else if AlchemLexer.byte(text, at) == 123 or AlchemLexer.byte(text, at) == 91 do bracket_end(text, at + 1, 1) else called_end(text, if AlchemLexer.byte(text, at) == 58 do name_end(text, at + 1) else token_end(text, at) end) end end}) end end
+    end
+    extent = case extent0 do
+      some({from, to}) ->
+        lower = AlchemLexer.byte(text, from) == 95 or (AlchemLexer.byte(text, from) >= 97 and AlchemLexer.byte(text, from) <= 122)
+        if kind == "name" and lower and variable_end(text, from) < to and AlchemLexer.byte(text, variable_end(text, from)) == 46 do some({from, variable_end(text, from)}) else some({from, to}) end
+      none -> none
     end
     case extent do
       some({from, to}) ->
@@ -2364,6 +2371,11 @@ defmodule AlchemTagged do
   # A name's end, or the end of the call it names: Logger.level().
   def called_end(text: string, at: integer): integer do
     if AlchemLexer.byte(text, at) == 40 do bracket_end(text, at + 1, 1) else at end
+  end
+  # The end of a variable's name: letters, digits, _, ? and !, no dots.
+  def variable_end(text: string, at: integer): integer do
+    b = AlchemLexer.byte(text, at)
+    if b == 95 or b == 63 or b == 33 or (b >= 97 and b <= 122) or (b >= 65 and b <= 90) or (b >= 48 and b <= 57) do variable_end(text, at + 1) else at end
   end
   def token_end(text: string, at: integer): integer do
     b = AlchemLexer.byte(text, at)
@@ -3341,7 +3353,7 @@ defmodule AlchemTagged do
   def untagged_edits(text: string, at: integer, ctor: string): list[Edit] do
     named = name_end(text, at)
     open = spaces_end(text, named)
-    stop = if AlchemLexer.byte(text, open) == 40 do closing(text, open + 1, 1) + 1 else named end
+    stop = if AlchemLexer.byte(text, open) == 40 do closing(text, open + 1, 1) else named end
     if stop <= at do [] else [%Edit{start: at, stop: at, text: "(case "}, %Edit{start: stop, stop: stop, text: " do " <> ctor <> "(untagged__) -> untagged__ _ -> raise(\"argument error\") end)"}] end
   end
   # elem(shape, 0) of a union of tuples of tags (-82, AlchemTyping.tag_of):
