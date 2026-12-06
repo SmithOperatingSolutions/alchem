@@ -2084,6 +2084,7 @@ defmodule AlchemTagged do
           if fields == -5 do child_edits(text, at, constructor) else
             if fields == -7 do keyword_key_edits(text, at) else
               if fields == -8 do update_edits(text, at, String.to_integer(constructor)) else
+                if fields == -78 do number_reference_edits(text, at, constructor, module, tables) else
                 if fields == -77 do or_comma_edits(text, at) else
                 if fields == -76 do present_field_edits(text, at, constructor) else
                 if fields == -9 do field_edits(text, at, constructor) else
@@ -2100,6 +2101,7 @@ defmodule AlchemTagged do
                       end
                     end
                   end
+                end
                 end
                 end
                 end
@@ -2362,6 +2364,26 @@ defmodule AlchemTagged do
     # A capture's &1.field is noted at its field, after the dot.
     dot = if found < 0 and depth == "1" and AlchemLexer.byte(text, at - 1) == 46 do at - 1 else found end
     if dot < 0 or AlchemLexer.part(text, dot + 1, dot + 1 + byte_size(name)) != name do [] else [%Edit{start: dot, stop: dot + 1 + byte_size(name), text: "[:" <> name <> "]"}] end
+  end
+  # &f/1 of a function of a number given integers or floats (-78,
+  # AlchemTyping.number_reference): fn(a1__: integer): R do f(number of
+  # a1__) end.
+  def number_reference_edits(text: string, at: integer, made: string, module: string, tables: list[Declared]): list[Edit] do
+    case String.split(made, "\u{1E}") do
+      [name, taken, result] ->
+        slash = AlchemLexer.index_of(text, at, 47)
+        stop = if slash < 0 do -1 else name_end(text, slash + 1) end
+        types = String.split(taken, ",")
+        params = Enum.map(Enum.with_index(types), fn {t, i} -> "a" <> Integer.to_string(i + 1) <> "__: " <> String.replace_prefix(t, "=", "") end)
+        given = Enum.map(Enum.with_index(types), fn {t, i} ->
+          n = "a" <> Integer.to_string(i + 1) <> "__"
+          if String.starts_with?(t, "=") do n else "Binary.Switch__tagged.__" <> t <> "__1(" <> n <> ")" end
+        end)
+        if AlchemLexer.byte(text, at) != 38 or stop < 0 do [] else
+          [%Edit{start: at, stop: stop, text: "fn(" <> Enum.join(params, ", ") <> "): " <> compiled_type(result, module, tables) <> " do " <> name <> "(" <> Enum.join(given, ", ") <> ") end"}]
+        end
+      _ -> []
+    end
   end
   # value || default given as a function of the two (-77,
   # AlchemTyping.or_value): the operator, || or or, a comma.

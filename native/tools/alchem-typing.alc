@@ -3868,6 +3868,21 @@ defmodule AlchemTyping do
       end
     end
   end
+  # &f/1 where f takes a number that is an integer or a float and what
+  # it is given to gives it integers (or floats): the type it has there,
+  # and the compiler is given the function that makes each a number and
+  # calls f (-78: the name, the types it takes there, its result).
+  def number_reference(c: Ctx, arg: AlchemJson.J, found: string, expected: string): option[string] do
+    case {fn_parts(found), fn_parts(expected)} do
+      {some({ps, r}), some({eps, _})} ->
+        fits = tx(arg, "Kind") == "funcref" and length(ps) == length(eps) and "Binary.switch" in ps and Enum.all?(Enum.zip(ps, eps), fn {p, e} -> p == e or (p == "Binary.switch" and e in ["integer", "float"]) end)
+        if not fits do none else
+          note(c, Note.tagged(current_source(c), num(arg, "Line"), num(arg, "Column"), Enum.join([tx(arg, "Name"), Enum.join(Enum.map(Enum.zip(ps, eps), fn {p, e} -> if p == e do "=" <> e else e end end), ","), r], "\u{1E}"), -78))
+          some("fn[" <> Enum.join(eps ++ [r], ",") <> "]")
+        end
+      _ -> none
+    end
+  end
   def emptied(c: Ctx, arg: AlchemJson.J, args: list[AlchemJson.J], entry: Lib, scope: map[string, string], vars: list[string], b: map[string, string], f: Flow): string do
     kind = tx(arg, "Kind")
     empty = (kind == "list" and its(arg, "Args") == []) or (kind == "map" and its(arg, "Keys") == [] and AlchemJson.null?(g(arg, "Left")))
@@ -5680,7 +5695,17 @@ defmodule AlchemTyping do
               ok({t, next}) ->
                 case unify(param, t, vars, b) do
                   some(b1) -> ok({b1, next})
-                  none -> error(at(arg, "argument type mismatch for " <> entry.name <> ": expected " <> instantiate(param, vars, b) <> ", found " <> t))
+                  none ->
+                    # (&f/1 of a function of a number, given integers or
+                    # floats: the function of them, number_reference.)
+                    case number_reference(c, arg, t, instantiate(param, vars, b)) do
+                      some(adapted) ->
+                        case unify(param, adapted, vars, b) do
+                          some(b1) -> ok({b1, next})
+                          none -> error(at(arg, "argument type mismatch for " <> entry.name <> ": expected " <> instantiate(param, vars, b) <> ", found " <> t))
+                        end
+                      none -> error(at(arg, "argument type mismatch for " <> entry.name <> ": expected " <> instantiate(param, vars, b) <> ", found " <> t))
+                    end
                 end
             end
           end
@@ -7230,7 +7255,9 @@ defmodule AlchemTyping do
         # (Replies that are not all plain values, a list here and a tuple
         # there: of a union of them, written into the module: probe_noted.)
         answering = String.ends_with?(tx(fun, "Name"), "__probe_reply") and Enum.all?(given, fn t -> concrete?(t) end)
-        if replies do note(c, Note.named("union:" <> key, ["Binary.switch"])) else
+        # (An integer here and a float there: a number, number_value.)
+        numbers = Enum.all?(given, fn t -> t in ["integer", "float", "Binary.switch"] end)
+        if replies or numbers do note(c, Note.named("union:" <> key, ["Binary.switch"])) else
           if answering do Enum.all?(given, fn t -> note(c, Note.named("replytype:" <> key <> "\u{1F}" <> t, [t])) end) else note(c, Note.named("generic:" <> key, ["a"])) end
         end
     end
