@@ -8302,11 +8302,14 @@ defmodule AlchemTyping do
           # (Nor while a map of atoms to integers stands for the record a
           # nil clause's map makes, %{v: v, l: nil}, not known yet.)
           pending = Enum.any?(ts, fn t -> t in ["map[atom,integer]", "option[map[atom,integer]]"] end) and pending_record?(fun)
+          # (Nor an atom given where the clauses take several shapes by a
+          # value whose union is not known yet, x = parse(cmd).)
+          unknown_shape = Enum.any?(Enum.with_index(Enum.zip(args, ts)), fn {{given_arg, t}, k} -> t == "atom" and not literal_shape?(given_arg) and length(head_shapes(fun, k)) >= 2 and Enum.any?(head_shapes(fun, k), fn {_, count} -> count > 0 end) end)
           # (An fn that gives only {:error, reason}, or only {:ok, value},
           # a plain tuple alone but a result beside another call's: a weak
           # guess, params-weak, which any other call's stands over.)
           weak = Enum.any?(Enum.zip(args, ts), fn {given_arg, t} -> tx(given_arg, "Kind") == "lambda" and String.contains?(t, ",tuple[atom,") and ok_within?(given_arg) != error_tuple?(given_arg) end)
-          if not echoed and not nil_given and not pending do note(c, Note.named((if weak do "params-weak:" else "params:" end) <> tx(fun, "Name"), ts)) end
+          if not echoed and not nil_given and not pending and not unknown_shape do note(c, Note.named((if weak do "params-weak:" else "params:" end) <> tx(fun, "Name"), ts)) end
           # A call of the function whose result is being inferred, within
           # it, or of one not known yet while a result is inferred (one
           # calls the other): what is expected there, or what the other
@@ -9965,7 +9968,10 @@ defmodule AlchemTyping do
       some({_, k}) ->
         head_tags = Enum.sort(Enum.map(head_shapes(fun, k), fn {tag, count} -> tag <> "/" <> Integer.to_string(count) end))
         union_found = Enum.find(its(program, "Types"), fn d ->
-          String.starts_with?(tx(d, "Name"), tx(fun, "Module") <> ".") and String.ends_with?(tx(d, "Name"), "_arg") and
+          # (Or the union a function's result is, run(parse(cmd)).)
+          # (Not a server's callback, whose messages are the server's own.)
+          callback = local_name(fun) in ["handle_call", "handle_cast", "handle_info", "handle_continue", "init", "terminate", "code_change"]
+          String.starts_with?(tx(d, "Name"), tx(fun, "Module") <> ".") and (String.ends_with?(tx(d, "Name"), "_arg") or (String.ends_with?(tx(d, "Name"), "_result") and not callback)) and
             Enum.sort(Enum.map(its(d, "Variants"), fn v -> (if tx(v, "Tag") == "" do tx(v, "Name") else tx(v, "Tag") end) <> "/" <> Integer.to_string(length(its(v, "Fields"))) end)) == head_tags
         end)
         case union_found do
@@ -9975,7 +9981,15 @@ defmodule AlchemTyping do
     end
   end
   def inferred(fun: AlchemJson.J, names: map[string, list[string]]): AlchemJson.J do
-    if not untyped?(fun) do fun else
+    # (Or one whose parameter only a clause's :quit typed, an atom, where
+    # the module's union of the clauses' shapes stands over it.)
+    over_atom = inferable?(fun) and Enum.any?(Enum.with_index(its(fun, "Params")), fn {p, k} ->
+      tx(p, "Type") == "atom" and case Map.get(names, "union:" <> tx(fun, "Name") <> ":" <> Integer.to_string(k)) do
+        some([u]) -> String.ends_with?(u, "_result") or String.ends_with?(u, "_arg")
+        _ -> false
+      end
+    end)
+    if not untyped?(fun) and not over_atom do fun else
       n = tx(fun, "Name")
       given = Map.get(names, "params:" <> n, Map.get(names, "params-empty:" <> n, Map.get(names, "params-weak:" <> n, none_strings())))
       params = Enum.map(Enum.with_index(its(fun, "Params")), fn {p, i} ->
@@ -9988,7 +10002,7 @@ defmodule AlchemTyping do
         end
         # (A union the module declares of the clauses' shapes stands over
         # the atom a clause's :leaf gave it.)
-        over = tx(p, "Type") == "atom" and String.ends_with?(typ, "_arg")
+        over = tx(p, "Type") == "atom" and (String.ends_with?(typ, "_arg") or String.ends_with?(typ, "_result"))
         if (tx(p, "Type") != "" and not over) or typ == "" do p else with_field(AlchemJson.put(p, "Type", AlchemJson.str(typ)), "Inferred", AlchemJson.bool(true)) end
       end)
       result = case Map.get(names, result_key(AlchemJson.put(fun, "Params", AlchemJson.J.list(params)))) do

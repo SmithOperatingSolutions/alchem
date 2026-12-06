@@ -129,8 +129,8 @@ def verify(compiler):
             # A block that ends in a value nothing takes, as Elixir's may:
             # taken, or refused for what follows.
             departed += 1
-        elif held[key] and re.search(r': empty (list|map) requires an expected (list|map) type$', held[key]) and (seen[key] == '' or re.match(r'm\.alc:\d+:\d+: ', seen[key])):
-            # [] or %{} nothing types, which Elixir takes: taken, or refused
+        elif held[key] and (re.search(r': empty (list|map) requires an expected (list|map) type$', held[key]) or ': the empty reduce: value needs a type' in held[key]) and (seen[key] == '' or re.match(r'm\.alc:\d+:\d+: ', seen[key])):
+            # [] or %{} nothing types (a for's reduce: too), which Elixir takes: taken, or refused
             # for what follows.
             departed += 1
         elif held[key] and started(text):
