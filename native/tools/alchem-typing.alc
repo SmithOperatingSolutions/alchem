@@ -1532,6 +1532,9 @@ defmodule AlchemTyping do
     if tx(e, "Op") == "bare" and tx(e, "Kind") == "call" do note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), "", -26)) end
     # x y, x a binding: not a call, two expressions side by side.
     if tx(e, "Op") == "bare" and tx(e, "Kind") == "call" and Map.get(scope, tx(e, "Name"), "") != "" and its(e, "Args") != [] do fail(hd(its(e, "Args")), "expected binding or function call") else
+    # (A tuple of a tag bound to a name a function of a union takes:
+    # shape_hinted.)
+    if want == "" and tx(e, "Kind") == "tuple" and Map.has_key?(scope, "want@" <> spot(e)) do ex(c, e, Map.delete(scope, "want@" <> spot(e)), Map.get(scope, "want@" <> spot(e), ""), st, f) else
     # (nil where a value that may be nil is taken: none.)
     if String.starts_with?(want, "option[") and nil_literal?(e) and note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), "none", 0)) do typed(want, f) else
     if tx(e, "Kind") == "call" and tx(e, "Name") == "Exception.message" and length(its(e, "Args")) == 1 do exception_message(c, e, scope, f) else
@@ -1549,6 +1552,7 @@ defmodule AlchemTyping do
         end) do
           ex_typed(c, e, scope, "list[Supervisor.child_spec]", st, f)
         else ex_typed(c, e, scope, want, st, f) end
+    end
     end
     end
     end
@@ -2686,8 +2690,16 @@ defmodule AlchemTyping do
         end
       end
     end
-    if left == [] or holed?(want) do false else
-      Enum.all?([want | left], fn shape -> note(c, Note.named("shapes:" <> c.current <> "\u{1F}" <> shape, [shape])) end)
+    # (Of a union, each shape past the one the clause takes.)
+    passed = if left != [] or from in ["result", "option"] do left else
+      Enum.flat_map(past_shapes(c, source, covers), fn {kind, tag, _, types} ->
+        if kind != "sum" do [] else
+          if tag == "" do types else [if types == [] do atom_text(tag) else "{" <> Enum.join([atom_text(tag) | types], ", ") <> "}" end] end
+        end
+      end)
+    end
+    if passed == [] or holed?(want) do false else
+      Enum.all?([want | passed], fn shape -> note(c, Note.named("shapes:" <> c.current <> "\u{1F}" <> shape, [shape])) end)
     end
   end
   # A with clause that does not match, which becomes what the with produces.
@@ -2734,6 +2746,17 @@ defmodule AlchemTyping do
     case atom_tagged(pj, "Children") do
       some({tag, rest}) -> if Enum.all?(rest, fn r -> tx(r, "Kind") in ["name", "wildcard"] end) do tag <> "/" <> Integer.to_string(length(rest)) else "" end
       none -> ""
+    end
+  end
+  # As covered_shape, with a tuple of names and _ against a union that
+  # holds a tuple (what Integer.parse gives): that variant, /1.
+  def covered_in(c: Ctx, pj: AlchemJson.J, typ: string): string do
+    plain = covered_shape(pj)
+    {head, _} = split(typ)
+    whole = tx(pj, "Kind") == "tuple" and atom_tagged(pj, "Children") == none and Enum.all?(its(pj, "Children"), fn r -> tx(r, "Kind") in ["name", "wildcard"] end)
+    case Map.get(c.types, head) do
+      some(d) -> if plain == "" and whole and d.kind == "sum" and d.tagged do "/1" else plain end
+      none -> plain
     end
   end
   # Elixir's with without else gives a value that does not match a clause
@@ -7528,7 +7551,7 @@ defmodule AlchemTyping do
         ok({returned, now, flow}) ->
           # (After a receive whose arms were left out, taking no message
           # the program is known to send yet: what follows is walked.)
-          step = if returned and not after_receive?(body, i) do error(at(s, "unreachable statement after return")) else statement(c, s, i == count - 1, empty_hinted(c, flow, s, Enum.drop(body, i + 1), fn_hinted(c, s, Enum.drop(body, i + 1), now, flow)), result, flow) end
+          step = if returned and not after_receive?(body, i) do error(at(s, "unreachable statement after return")) else statement(c, s, i == count - 1, shape_hinted(c, flow, s, Enum.drop(body, i + 1), empty_hinted(c, flow, s, Enum.drop(body, i + 1), fn_hinted(c, s, Enum.drop(body, i + 1), now, flow))), result, flow) end
           case step do
             # A walk that only learns names goes on past what it cannot
             # type yet.
@@ -7562,6 +7585,47 @@ defmodule AlchemTyping do
   # name = [] whose later uses take a list of any type (IO.inspect,
   # length): a list of integers, under empty@LINE:COLUMN of the list with
   # where the name is bound (list).
+  # shape = {:circle, 1.0} bound to a name a later call gives a function
+  # whose clauses take tuples of several tags, Shape.area(shape): the
+  # tuple is of the union of those shapes where it is written (want@, which
+  # ex reads), and its shape one of those the union is made of
+  # (argshapes_noted).
+  def shape_hinted(c: Ctx, f: Flow, s: AlchemJson.J, rest: list[AlchemJson.J], scope: map[string, string]): map[string, string] do
+    e = g(s, "Expr")
+    pattern = g(s, "Pattern")
+    if tx(s, "Kind") != "bind" or tx(s, "Declared") != "" or tx(pattern, "Kind") != "name" or not literal_shape?(e) do scope else
+      name = tx(pattern, "Name")
+      taking = Enum.flat_map(calls_within(AlchemJson.J.list(rest)), fn call ->
+        fun = case Map.get(c.functions, tx(call, "Name")) do
+          some(found) -> some(found)
+          none -> Map.get(c.functions, module_of_current(c) <> "." <> tx(call, "Name"))
+        end
+        case {fun, Enum.find_index(its(call, "Args"), fn a -> passed_whole?(a, name) end)} do
+          {some(found), some(i)} -> if length(its(found, "Params")) == length(its(call, "Args")) and length(head_shapes(found, i)) >= 2 do [{found, i}] else [] end
+          _ -> []
+        end
+      end)
+      case taking do
+        [] -> scope
+        [{fun, i} | _] ->
+          shape = shape_of(c, e, scope, f)
+          key = tx(fun, "Name") <> ":" <> Integer.to_string(i)
+          known = tx(Enum.at(its(fun, "Params"), i, nojson()), "Type")
+          if not tag_shape?(shape) do scope else
+            case held_in(c, tx(fun, "Module"), e, scope, f) do
+              some(union) ->
+                note(c, Note.named("union:" <> key, [union]))
+                Map.put(scope, "want@" <> spot(e), union)
+              none ->
+                if known != "" and holds?(c, e, scope, known, f) do Map.put(scope, "want@" <> spot(e), known) else
+                  note(c, Note.named("argshape:" <> key <> "\u{1F}" <> shape, [shape]))
+                  scope
+                end
+            end
+          end
+      end
+    end
+  end
   def empty_hinted(c: Ctx, f: Flow, s: AlchemJson.J, rest: list[AlchemJson.J], scope0: map[string, string]): map[string, string] do
     e = g(s, "Expr")
     pattern = g(s, "Pattern")
@@ -8112,7 +8176,7 @@ defmodule AlchemTyping do
                     ok({p, branch0}) ->
                       # A with's clause that does not match: what its pattern
                       # takes whole, for the else it may be given (unmatched).
-                      branch = if String.starts_with?(tx(pj, "Name"), "with$") do Map.put(branch0, tx(pj, "Name") <> "#covers", if null?(hd(its(s, "Arms")), "Guard") do covered_shape(g(hd(its(s, "Arms")), "Pattern")) else "" end) else branch0 end
+                      branch = if String.starts_with?(tx(pj, "Name"), "with$") do Map.put(branch0, tx(pj, "Name") <> "#covers", if null?(hd(its(s, "Arms")), "Guard") do covered_in(c, g(hd(its(s, "Arms")), "Pattern"), typ) else "" end) else branch0 end
                       # Not the cases a with or a receive is made into.
                       clauses = String.starts_with?(tx(s, "Name"), "clauses:")
                       # A fn's clauses are arms (AlchemTagged.arm_bits).

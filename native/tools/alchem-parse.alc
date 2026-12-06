@@ -3450,9 +3450,16 @@ end
     t = peek(p)
     if t.kind == "}" do ok({done, p}) else
       if t.kind != "identifier" or ahead(p, 1).kind != ":" do error(problem(t.line, t.column, "a struct's type lists name: type")) else
-        case type_name(adv_n(p, 2)) do
+        # (type | nil, or nil | type, as Elixir writes a field that may be
+        # nil: a value that may be.)
+        first = adv_n(p, 2)
+        led = peek(first).kind == "identifier" and peek(first).text == "nil" and ahead(first, 1).kind == "|"
+        case type_name(if led do adv_n(first, 2) else first end) do
           error(why) -> error(why)
-          ok({typ, p1}) ->
+          ok({typ0, p0}) ->
+            trailed = peek(p0).kind == "|" and ahead(p0, 1).kind == "identifier" and ahead(p0, 1).text == "nil"
+            p1 = if trailed do adv_n(p0, 2) else p0 end
+            typ = if led or trailed do "option[" <> typ0 <> "]" else typ0 end
             field = set(parameter(t.line, t.column), [{"Name", s(t.text)}, {"Type", s(typ)}])
             if peek(p1).kind == "," do spec_fields(adv(p1), done ++ [field]) else ok({done ++ [field], p1}) end
         end
