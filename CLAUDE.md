@@ -1,5 +1,17 @@
 # Guidance for Claude
 
+## What Alchem is
+
+Elixir's syntax and library, compiled to native binaries, with types checked at compile time, inferred where they can be and written where they can't.
+
+Sort every place it parts from Elixir into one of three, and say which:
+
+- **Should be inferred.** The program has one plain type the checker does not find. Fix the checker.
+- **Write a type.** The program is valid only because Elixir is dynamic. Give an error that says what to annotate; do not add an inference rule for it.
+- **A documented difference.** It depends on Elixir's virtual machine. Record it in `docs/elixir-parity.md`.
+
+Real programs drive the work. Do not invent batches of programs to hunt for gaps, and when a gap resists a few attempts, propose moving it to "write a type".
+
 ## Zero attribution
 
 Nothing produced in this repository may identify an AI assistant as its author or source.
