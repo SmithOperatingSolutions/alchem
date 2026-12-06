@@ -1729,7 +1729,7 @@ defmodule AlchemTyping do
           if want != "" and t != want and not fills_hint?(t, want) do
             # A value that may be nil where its value is wanted, as Elixir
             # uses it: the value (present).
-            if (t == "option[" <> want <> "]" and present(c, e, "Kernel._present")) or (want == "option[" <> t <> "]" and present(c, e, "some")) or maybe_switch(c, e, t, want) or switches_of(c, e, t, want) do ok({want, next}) else
+            if (t == "option[" <> want <> "]" and present(c, e, "Kernel._present")) or (want == "option[" <> t <> "]" and present(c, e, "some")) or maybe_switch(c, e, t, want) or switches_of(c, e, t, want) or present_switch(c, e, t, want) do ok({want, next}) else
             # A union that holds a value of the type found is what the
             # value is made, as Elixir takes 5 where a timeout is expected.
             case plain_variant(c, want, t) do
@@ -1813,6 +1813,14 @@ defmodule AlchemTyping do
   end
   # A switch's value that may be nil (opts[:name]) where a value of one
   # type is used: the value, then the value of that type.
+  # A plain value that may be nil (Enum.at(list, i)) where one of several
+  # plain types is taken: the value, which fails for nil, as one of them.
+  def present_switch(c: Ctx, e: AlchemJson.J, t: string, want: string): boolean do
+    case held_type(t) do
+      some(p) -> want == "Binary.switch" and p in ["string", "integer", "float", "boolean", "atom"] and present(c, e, "Kernel._present") and present(c, e, "Binary.Switch__tagged.__" <> p <> "__1")
+      none -> false
+    end
+  end
   # A keyword list of values of one type where one of several is taken
   # (Keyword.merge(defaults, port: 8080)): each value as one of those.
   def switches_of(c: Ctx, e: AlchemJson.J, t: string, want: string): boolean do
@@ -8313,8 +8321,10 @@ defmodule AlchemTyping do
       here = shape_type(c, e, scope, f)
       # (A number where the tails before gave the other kind of number,
       # an integer area and a float one: one of the two.)
-      numbers = here in ["integer", "float"] and f.infer in ["integer", "float"]
-      if not literal_shape?(e) and not numbers do false else here != f.infer end
+      numbers = plain_shape?(here) and plain_shape?(f.infer)
+      # (A value where the tails before gave only nil: one that may be.)
+      after_nil = f.infer == "atom" and here != "" and here != "atom" and Map.has_key?(c.names, "shapes:" <> c.current <> "\u{1F}nil") and not Enum.any?(Map.keys(c.names), fn k -> String.starts_with?(k, "shapes:" <> c.current <> "\u{1F}:") end)
+      if not literal_shape?(e) and not numbers and not after_nil do false else here != f.infer end
     end
   end
   # An atom or a tuple of a tag, written so.
@@ -8407,8 +8417,9 @@ defmodule AlchemTyping do
   def literal_shapes?(shapes: list[string]): boolean do
     tagged = Enum.filter(shapes, fn s -> tag_shape?(s) end)
     results = Enum.filter(shapes, fn s -> result_shape?(s) end)
-    numbers = Enum.sort(shapes) == ["float", "integer"]
-    numbers or (tagged != [] and length(results) < length(shapes) and not (length(shapes) == 2 and "nil" in shapes and length(tagged) == 0))
+    numbers = length(shapes) >= 2 and Enum.all?(shapes, fn sh -> plain_shape?(sh) end)
+    maybe = length(shapes) == 2 and "nil" in shapes and length(tagged) == 0
+    numbers or maybe or (tagged != [] and length(results) < length(shapes))
   end
   # Shapes that are each a tuple of a tag and values of the same types,
   # {:c, float} and {:f, float}: one type of tuple, which a pattern of any
@@ -8416,6 +8427,10 @@ defmodule AlchemTyping do
   def alike_tuples?(shapes: list[string]): boolean do
     rests = Enum.map(shapes, fn sh -> if String.starts_with?(sh, "{:") and String.contains?(sh, ", ") do String.slice(sh, byte_size(hd(String.split(sh, ", "))), String.length(sh)) else "" end end)
     not ("" in rests) and length(Enum.uniq(rests)) == 1
+  end
+  # A plain value's type, or one's that may be nil (what Enum.at gives).
+  def plain_shape?(sh: string): boolean do
+    sh in ["string", "integer", "float", "boolean", "option[string]", "option[integer]", "option[float]", "option[boolean]"]
   end
   def tag_shape?(s: string): boolean do String.starts_with?(s, ":") or String.starts_with?(s, "{:") end
   # ({:ok, value} and {:error, reason} alone: {:ok, head, rest} is a tuple.)
@@ -8445,7 +8460,13 @@ defmodule AlchemTyping do
       if length(shapes) < 2 or not literal_shapes?(shapes) or alike_tuples?(shapes) or tx(fun, "Type") != "void" or local_name(fun) == "main" or tx(fun, "Test") != "" do [] else
         # (An integer here and a float there: a number, the library's
         # union that holds either, which arithmetic takes: number_value.)
-        union = if Enum.sort(shapes) == ["float", "integer"] do "=Binary.switch" else Enum.join(Enum.sort(shapes), " | ") end
+        # (Plain values of several types, a string here and an integer
+        # there, are of that union too; nil and one other type, a value
+        # that may be nil.)
+        plain = Enum.all?(shapes, fn sh -> plain_shape?(sh) end)
+        others = Enum.filter(shapes, fn sh -> sh != "nil" end)
+        maybe = "nil" in shapes and length(others) == 1 and not tag_shape?(hd(others)) and not String.starts_with?(hd(others), "option[")
+        union = if plain do "=Binary.switch" else (if maybe do "=option[" <> hd(others) <> "]" else Enum.join(Enum.sort(shapes), " | ") end) end
         [Note.tagged(tx(fun, "Source"), num(fun, "Line"), num(fun, "Column"), "result\u{1F}" <> List.last(String.split(tx(fun, "Name"), "."), "") <> "\u{1F}" <> union, -54)]
       end
     end)
