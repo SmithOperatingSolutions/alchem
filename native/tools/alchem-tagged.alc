@@ -3709,7 +3709,7 @@ defmodule AlchemTagged do
           some({_, _, _, places, _}) -> places
           none -> ""
         end
-        pattern_bits(text, starts, tree, exprs, tokens, line, column, written <> "\u{1D}" <> arms, kind, edits, module, tables)
+        pattern_bits(text, starts, tree, exprs, tokens, line, column, written <> "\u{1D}" <> arms, kind, edits, module, tables, Enum.filter(noted, fn {_, _, _, _, code} -> code == -88 end))
       end)
       {built ++ Enum.flat_map(made, fn {e, _} -> e end), Enum.join(Enum.map(made, fn {_, f} -> f end), "")}
     end
@@ -4027,7 +4027,16 @@ defmodule AlchemTagged do
   # the function, bits__LINE_COLUMN, that takes the value it matches and
   # the sizes it reads from names bound before it, and gives the names it
   # binds or none.
-  def pattern_bits(text: string, starts: map[integer, integer], tree: AlchemJson.J, exprs: list[tuple[integer, integer, string, integer, integer, integer, integer]], tokens: list[tuple[integer, AlchemLexer.Token]], line: integer, column: integer, written: string, fields: integer, edits: list[Edit], module: string, tables: list[Declared]): tuple[list[Edit], string] do
+  def pinned_in(text: string, starts: map[integer, integer], spans: list[tuple[integer, integer]], noted: list[tuple[string, integer, integer, string, integer]]): list[string] do
+    Enum.uniq(Enum.flat_map(noted, fn {_, l, k, said, _} ->
+      at_pin = offset(text, starts, l, k)
+      if Enum.any?(spans, fn {from, to} -> at_pin >= from and at_pin < to end) do [said] else [] end
+    end))
+  end
+  def pin_parameters(pins: list[string], module: string, tables: list[Declared]): string do
+    Enum.join(Enum.map(pins, fn pn -> ", " <> hd(String.split(pn, "\u{1F}")) <> ": " <> compiled_type(List.last(String.split(pn, "\u{1F}"), ""), module, tables) end), "")
+  end
+  def pattern_bits(text: string, starts: map[integer, integer], tree: AlchemJson.J, exprs: list[tuple[integer, integer, string, integer, integer, integer, integer]], tokens: list[tuple[integer, AlchemLexer.Token]], line: integer, column: integer, written: string, fields: integer, edits: list[Edit], module: string, tables: list[Declared], noted_all_pins: list[tuple[string, integer, integer, string, integer]]): tuple[list[Edit], string] do
     halves = String.split(written, "\u{1D}")
     written0 = hd(halves)
     places = Enum.at(halves, 1, "")
@@ -4091,8 +4100,12 @@ defmodule AlchemTagged do
       maybes = Enum.flat_map(matches, fn {bin, spec, _, _} -> if spec == [-1] and String.contains?(inner, "case " <> bin <> "__m do some(") do [bin] else [] end end)
       renamed = Enum.map(written_patterns, fn w -> if w in maybes do w <> "__m" else w end end)
       subject_m = if length(renamed) == 1 do hd(renamed) else "{" <> Enum.join(renamed, ", ") <> "}" end
-      function = "\n  defp " <> helper <> "(bits__value: " <> compiled_type(typ, module, tables) <> ", bits__sizes: list[integer]): " <> result <> " do\n    case bits__value do\n      " <> subject_m <> " -> " <> inner <> failing <> "\n    end\n  end\n"
-      given = "[" <> Enum.join(sizes, ", ") <> "]"
+      # (A name pinned in the pattern, ^from: the function is given it.)
+      pins = pinned_in(text, starts, spans, noted_all_pins)
+      pin_params = pin_parameters(pins, module, tables)
+      pin_args = Enum.join(Enum.map(pins, fn pn -> ", " <> hd(String.split(pn, "\u{1F}")) end), "")
+      function = "\n  defp " <> helper <> "(bits__value: " <> compiled_type(typ, module, tables) <> ", bits__sizes: list[integer]" <> pin_params <> "): " <> result <> " do\n    case bits__value do\n      " <> subject_m <> " -> " <> inner <> failing <> "\n    end\n  end\n"
+      given = "[" <> Enum.join(sizes, ", ") <> "]" <> pin_args
       placed = if fields == -61 do with_bits(text, starts, tokens, spans, helper, names, given, places, edits) else if fields == -17 do arm_bits(text, tokens, spans, at, tree, line, column, helper, names, given, edits) else
         if fields == -19 do bind_bits(text, starts, exprs, tree, spans, line, column, helper, names, given) else clause_bits(text, starts, tokens, tree, spans, line, column, helper, names, given, edits, tag, Enum.any?(patterns, fn p -> can_fail?(p) end) or twice != []) end
       end
@@ -4107,9 +4120,9 @@ defmodule AlchemTagged do
             edited(text, gs, trimmed_end(text, gs, guard_stop(text, gs)), edits)
           none -> "true"
         end
-        "\n  defp " <> helper <> "_when(bits__value: " <> compiled_type(typ, module, tables) <> ", bits__sizes: list[integer]): boolean do\n    case " <> helper <> "(bits__value, bits__sizes) do\n      some(" <> names <> ") -> " <> guard_text <> "\n      _ -> false\n    end\n  end\n"
+        "\n  defp " <> helper <> "_when(bits__value: " <> compiled_type(typ, module, tables) <> ", bits__sizes: list[integer]" <> pin_params <> "): boolean do\n    case " <> helper <> "(bits__value, bits__sizes" <> pin_args <> ") do\n      some(" <> names <> ") -> " <> guard_text <> "\n      _ -> false\n    end\n  end\n"
       end
-      taking = if fields != -61 do "" else with_taker(helper, compiled_type(typ, module, tables), Enum.map(pairs, fn {_, t} -> compiled_type(t, module, tables) end)) end
+      taking = if fields != -61 or pins != [] do "" else with_taker(helper, compiled_type(typ, module, tables), Enum.map(pairs, fn {_, t} -> compiled_type(t, module, tables) end)) end
       if placed == [] do {[], ""} else {placed, function <> testing <> taking} end
     end
   end
