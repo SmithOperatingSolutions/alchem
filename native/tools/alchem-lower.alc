@@ -573,8 +573,9 @@ defmodule AlchemLower do
         end
         fields = Enum.map(its(made, "Fields"), fn f ->
           given = Enum.find(spec_fields, fn s -> tx(s, "Name") == tx(f, "Name") end)
+          # (The struct within itself by its module's name, Tree.t(): t.)
           typ = case given do
-            some(s) -> tx(s, "Type")
+            some(s) -> String.replace(String.replace(tx(s, "Type"), local <> ".t()", "t"), local <> ".t", "t")
             none -> literal_type(g(f, "Default"))
           end
           AlchemJson.put(f, "Type", AlchemJson.J.text(typ))
@@ -617,7 +618,10 @@ defmodule AlchemLower do
         # does not match. The case of the else arms says so by an Else that
         # is there and empty: AlchemTyping.reachable.)
         going = AlchemJson.put_all(AlchemParse.arm(), [{"Pattern", g(arm, "Pattern")}, {"Guard", g(arm, "Class")}, {"Body", slice_of(with_cases(s, rest, k + 1))}])
-        missed = if irrefutable?(g(arm, "Pattern")) and AlchemJson.null?(g(arm, "Class")) do [] else
+        # ({n, rest} <- Integer.parse(text): what is parsed may be :error,
+        # which no tuple takes.)
+        parsed = tx(guard, "Kind") == "call" and tx(guard, "Name") in ["Integer.parse", "Float.parse"]
+        missed = if irrefutable?(g(arm, "Pattern")) and AlchemJson.null?(g(arm, "Class")) and not parsed do [] else
           name = "with$" <> Integer.to_string(at_line(s)) <> "_" <> Integer.to_string(at_column(s)) <> "_" <> Integer.to_string(k)
           value = name_at(name, at_line(guard), at_column(guard))
           miss = if its(s, "Else") != [] do
