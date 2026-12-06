@@ -3833,6 +3833,126 @@ defmodule AlchemTyping do
         end
     end
   end
+  # A tuple that an accumulator starts from with an empty map or list in
+  # it, {0, %{}} or {:ok, %{}}: the empty value of the type the function's
+  # use of its name gives ({n, acc} -> Map.put(acc, k, n)); and {:ok,
+  # value} where the function also gives {:error, reason}: a result, its
+  # reason a string or an atom, whichever the function is typed with.
+  def tuple_started(c: Ctx, chosen: AlchemJson.J, args: list[AlchemJson.J], entry: Lib, param: string, scope: map[string, string], vars: list[string], b: map[string, string], f: Flow): string do
+    reducer = List.last(args, nojson())
+    parts = its(chosen, "Args")
+    if tx(reducer, "Kind") != "lambda" or length(its(reducer, "Params")) != 2 or parts == [] do "" else
+      element = case fn_parts(List.last(entry.params, "")) do
+        some({[first | _], _}) -> if resolved?(first, vars, b) do instantiate(first, vars, b) else "" end
+        _ -> ""
+      end
+      [x, acc] = its(reducer, "Params")
+      places = its(g(acc, "Pattern"), "Children")
+      inner0 = if tx(x, "Name") != "" and element != "" do Map.put(scope, tx(x, "Name"), element) else scope end
+      plain = Enum.map(parts, fn part -> if empty_literal?(part) do "" else shape_type(c, part, scope, f) end end)
+      inner = Enum.reduce(Enum.zip(places, plain), inner0, fn {place, t}, sofar -> if t != "" and tx(place, "Kind") == "name" do Map.put(sofar, tx(place, "Name"), t) else sofar end end)
+      body = AlchemJson.J.list(its(reducer, "Body"))
+      typed = Enum.map(Enum.with_index(plain), fn {t, i} ->
+        place = Enum.at(places, i, nojson())
+        if t != "" do t else (if tx(place, "Kind") == "name" do used_type(c, body, tx(place, "Name"), inner, f) else "" end) end
+      end)
+      # (What the function's use of a name does not say, its key and value
+      # bound further in: the first of the plain types the function is
+      # typed with.)
+      plains = ["string", "integer", "atom", "float", "boolean"]
+      unknown = Enum.find_index(typed, fn t -> t == "" end)
+      guesses = case unknown do
+        none -> [typed]
+        some(j) ->
+          empty = Enum.at(parts, j, nojson())
+          held = if tx(empty, "Kind") == "map" do Enum.flat_map(["string", "atom", "integer"], fn k -> Enum.map(plains, fn v -> "map[" <> k <> "," <> v <> "]" end) end) else Enum.map(plains, fn v -> "list[" <> v <> "]" end) end
+          Enum.map(held, fn t -> List.replace_at(typed, j, t) end)
+      end
+      tuple_chosen(c, reducer, entry, param, scope, vars, b, f, parts, typed, guesses, length(places) == length(parts), body)
+    end
+  end
+  def tuple_chosen(c: Ctx, reducer: AlchemJson.J, entry: Lib, param: string, scope: map[string, string], vars: list[string], b: map[string, string], f: Flow, parts: list[AlchemJson.J], typed: list[string], guesses: list[list[string]], sized: boolean, body: AlchemJson.J): string do
+      unknown = Enum.find_index(typed, fn t -> t == "" end)
+      empty_at = case unknown do
+        some(j) -> j
+        none -> -1
+      end
+      errs = atom_written(hd(parts)) == "ok" and length(parts) == 2 and error_tuple?(body)
+      fits = fn(candidate: string): boolean do elem(tuple_tried(c, reducer, entry, param, scope, vars, b, candidate, f), 0) end
+      wholes = Enum.flat_map(guesses, fn g -> if "" in g do [] else (if errs do Enum.map(["string", "atom"], fn reason -> "result[" <> Enum.at(g, 1, "") <> "," <> reason <> "]" end) else ["tuple[" <> Enum.join(g, ",") <> "]"] end) end end)
+      if not sized or wholes == [] do "" else
+        if unknown == none and not errs do tuple_typed(c, reducer, entry, param, vars, b, hd(wholes)) else
+          case Enum.find(wholes, fits) do
+            some(found) ->
+              # (The empty value is given the compiler typed, of nothing,
+              # -72: the plain types have a value to say them with.)
+              {_, held_types} = split(found)
+              if empty_at >= 0 do witnessed(c, Enum.at(parts, empty_at, nojson()), if errs do hd(held_types ++ [""]) else Enum.at(held_types, empty_at, "") end) end
+              tuple_typed(c, reducer, entry, param, vars, b, found)
+            none ->
+              # (None yet: what the function's calls say of the functions
+              # it calls, whichever type is tried, is kept, so the walks
+              # learn them and one fits later.)
+              {_, first} = tuple_tried(c, reducer, entry, param, scope, vars, b, hd(wholes), f)
+              {_, other} = tuple_tried(c, reducer, entry, param, scope, vars, b, List.last(wholes, ""), f)
+              Enum.each(first, fn n ->
+                case n do
+                  Note.named(key, types) -> if String.starts_with?(key, "params:") and Enum.any?(other, fn m -> m == n end) do note(c, Note.named(key, types)) else false end
+                  _ -> false
+                end
+              end)
+              if unknown == none do "tuple[" <> Enum.join(typed, ",") <> "]" else "" end
+          end
+        end
+      end
+  end
+  # An empty list or map of plain types as the compiler is given it typed:
+  # Enum.take([value], 0), Map.new of that of a pair (-72).
+  def witnessed(c: Ctx, e: AlchemJson.J, typ: string): boolean do
+    {head, args} = split(typ)
+    w1 = witness_of(Enum.at(args, 0, ""))
+    w2 = witness_of(Enum.at(args, 1, ""))
+    witness_text = if head == "list" and length(args) == 1 do w1 else
+      if head == "map" and length(args) == 2 and w1 != "" and w2 != "" do "{" <> w1 <> ", " <> w2 <> "}" else "" end
+    end
+    if witness_text == "" do false else note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), witness_text, -72)) end
+  end
+  def witness_of(t: string): string do
+    if t == "integer" do "0" else if t == "string" do "\"\"" else if t == "float" do "0.0" else if t == "boolean" do "false" else if t == "atom" do ":nil" else "" end end end end end
+  end
+  # Whether the function types with the accumulator of the candidate type,
+  # and what that walk noted.
+  def tuple_tried(c: Ctx, reducer: AlchemJson.J, entry: Lib, param: string, scope: map[string, string], vars: list[string], b: map[string, string], candidate: string, f: Flow): tuple[boolean, list[Note]] do
+    nothing: list[Note] = []
+    scratch = held(Agent.start(fn -> nothing end))
+    made = lambda_argument(%Ctx{c | notes: scratch}, reducer, scope, List.last(entry.params, ""), vars, Map.put(b, param, candidate), f)
+    noted = Agent.get(scratch, fn all -> all end)
+    Agent.stop(scratch)
+    case made do
+      ok(_) -> {true, noted}
+      error(_) -> {false, noted}
+    end
+  end
+  # The function is written with its types (-13), which say what the
+  # empty value the accumulator starts with holds.
+  def tuple_typed(c: Ctx, reducer: AlchemJson.J, entry: Lib, param: string, vars: list[string], b: map[string, string], acc: string): string do
+    case fn_parts(instantiate(List.last(entry.params, ""), vars, Map.put(b, param, acc))) do
+      some({parts, result}) ->
+        if Enum.all?(parts ++ [result], fn t -> concrete?(t) end) do note(c, Note.tagged(current_source(c), num(reducer, "Line"), num(reducer, "Column"), Enum.join(parts ++ [result], "\u{1E}"), -13)) end
+        acc
+      none -> acc
+    end
+  end
+  # Whether v writes {:error, reason} somewhere.
+  def error_tuple?(v: AlchemJson.J): boolean do
+    case v do
+      AlchemJson.J.list(items) -> Enum.any?(items, fn i -> error_tuple?(i) end)
+      AlchemJson.J.object(fields) ->
+        parts = its(v, "Args")
+        if tx(v, "Kind") == "tuple" and length(parts) == 2 and atom_written(hd(parts)) == "error" do true else Enum.any?(fields, fn {_, x} -> error_tuple?(x) end) end
+      _ -> false
+    end
+  end
   # nil that an accumulator starts from, Enum.reduce(list, nil, fn v, t ->
   # insert(t, v) end): a value that may be nil, of what the function's
   # last line makes of it; "" where it says none.
@@ -5699,12 +5819,24 @@ defmodule AlchemTyping do
             got = if kind == "lambda" or kind == "capture" do lambda_argument(c, arg, scope, param, vars, b, now) else
               chosen = chosen_reference(c, arg, param, vars, b)
               expected00 = if resolved?(param, vars, b) do instantiate(param, vars, b) else emptied(c, chosen, args, entry, scope, vars, b, now) end
-              expected0 = if expected00 == "" and nil_literal?(chosen) do nil_started(c, args, entry, scope, vars, b, now) else expected00 end
+              expected01 = if expected00 == "" and nil_literal?(chosen) do nil_started(c, args, entry, scope, vars, b, now) else expected00 end
+              expected0 = if expected01 == "" and tx(chosen, "Kind") == "tuple" and not resolved?(param, vars, b) do tuple_started(c, chosen, args, entry, param, scope, vars, b, now) else expected01 end
               expected1 = if entry.name == "Enum.into" and expected0 == "" and its(chosen, "Args") == [] and its(chosen, "Keys") == [] do into_target(chosen, Map.get(b, "a", "")) else expected0 end
               # &f/1 of a function whose types are inferred: the parameters
               # known so far (untyped_reference).
               expected = if expected1 == "" and untyped_named?(c, chosen) do instantiate(param, vars, b) else expected1 end
-              empty_retry(c, chosen, args, entry.name, scope, expected, now, read_named(c, chosen, entry.name <> "/" <> Integer.to_string(length(args)), scope, expected, now))
+              # ({:ok, value} an accumulator starts from, of a result
+              # (tuple_started): the tuple, given to the library's function
+              # that makes it a result of that reason.)
+              started = expected01 == "" and String.starts_with?(expected0, "result[") and tx(chosen, "Kind") == "tuple"
+              if not started do empty_retry(c, chosen, args, entry.name, scope, expected, now, read_named(c, chosen, entry.name <> "/" <> Integer.to_string(length(args)), scope, expected, now)) else
+                case ex(c, chosen, scope, "tuple[atom," <> hd(elem(split(expected0), 1) ++ [""]) <> "]", false, now) do
+                  error(s) -> error(s)
+                  ok({_, next}) ->
+                    present(c, chosen, "Kernel._ok_from_" <> List.last(elem(split(expected0), 1), ""))
+                    ok({expected0, next})
+                end
+              end
             end
             case got do
               error(s) -> error(s)
