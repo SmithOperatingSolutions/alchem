@@ -11,7 +11,8 @@ function whose result follows Elixir where the pinned one's did not
 (elixir_forms.started), which the pinned reason may no longer fit; one the
 pinned command refused for an integer met by a float is taken, as Elixir's
 arithmetic takes it, and so is one that compares values of different types
-with == or !=, as Elixir does. Nothing
+with == or !=, as Elixir does, and one whose arms give plain values of
+several types. Nothing
 is refused with the one message alone.
 
     refusals.py --record PINNED   write refusals.json.xz from the pinned command line
@@ -119,6 +120,10 @@ def verify(compiler):
         elif held[key] and seen[key] == '' and re.search(r': expected [a-z_\[\], ]+, found [a-z_\[\], ]+$', held[key]) and re.search(r'[=!]= ', text):
             # == or != of values of different types, which Elixir takes:
             # false, or true.
+            departed += 1
+        elif held[key] and seen[key] == '' and re.search(r': expected (string|integer|float|boolean|atom), found (string|integer|float|boolean|atom)$', held[key]):
+            # An if, case or with whose arms give plain values of several
+            # types, which Elixir takes: one of them.
             departed += 1
         elif held[key] and held[key].endswith(': expected binding or function call') and (seen[key] == '' or re.match(r'm\.alc:\d+:\d+: ', seen[key])):
             # A block that ends in a value nothing takes, as Elixir's may:
