@@ -8,8 +8,9 @@ NIF's: the module is written as Elixir writes one, and the library against
 `alchem conform.exs` to what Elixir prints for the same script with the same
 source built for the BEAM.
 
-Linux x86-64 with glibc so far. On the other systems a program that loads a
-library is refused when it is built.
+Linux on x86-64 and ARM64, with glibc, so far. On the other systems a
+program that loads a library is refused when it is built.
+`harness/arm64_native_functions.py` is the same gate on an ARM64 machine.
 
 ## The module
 
@@ -90,13 +91,17 @@ at most 64 functions.
 
 A program that calls `:erlang.load_nif` is a dynamically linked executable:
 it needs the system's loader and C library where it runs, which a program
-without native functions does not. `alchem` adds two pages to the image the
-compiler made, which stays where it was (`native_linked`, `tools/alchem.alc`):
-
-| Address | What |
-| --- | --- |
-| `0x3FE000` | Read only: the program headers (`PT_PHDR`, `PT_INTERP`, the loads, `PT_DYNAMIC`), the loader's path, the names `libc.so.6` and `libdl.so.2`, and an empty symbol table with its hash table |
-| `0x3FF000` | Read-write: the dynamic section, which names the two libraries and has a word for the loader (`DT_DEBUG`) |
+without native functions does not. `alchem` adds one segment to the image
+the compiler made, which stays as it was (`native_linked`,
+`tools/alchem.alc`): the program headers written again with the loader's
+(`PT_PHDR`, `PT_INTERP`, `PT_DYNAMIC`), the loader's path, the names
+`libc.so.6` and `libdl.so.2`, an empty symbol table with its hash table, and
+the dynamic section, which names the two libraries and has a word for the
+loader (`DT_DEBUG`). The segment is read and written, 64 KB after the image
+in the file, as a system's pages may be that large, and as far from where
+the program's first segment is loaded as it is from the start of the file:
+a loader that takes the headers to stand at the first segment's address
+plus their place in the file (QEMU's) finds them there too.
 
 The loader maps the C library, writes where its record of what it mapped is
 into the `DT_DEBUG` word and starts the program at its own entry, as before.
@@ -125,6 +130,14 @@ processes are coroutines with small stacks, which a C function would run
 off. Nothing in it is an address of the program's own, so that a system
 that loads a program where it chooses can have the same.
 
+Where a program's code is not run as x86-64 Linux runs it, the call is the
+system layer's: `Sys.native` is the system call of number 9001 with the
+function and the block, and the routine every system call goes through
+does the same with the registers of that system's convention. On ARM64
+(`x86_native`, scripts/x86-to-arm64.py) X0 to X5 and D0 to D7 are loaded
+from the block, and R11 to R15, which C does not keep there, are kept
+around the call.
+
 The front end writes the module before it is checked
 (`AlchemModules.native_text`): `@on_load` leaves an empty line,
 `:erlang.load_nif(` becomes `Kernel._nif_load(`, and a `@spec` with its stub
@@ -150,4 +163,4 @@ it was.
   program is one thread; there are no dirty schedulers.
 - Not yet: lists, tuples, maps and atoms as arguments or results, resources
   (memory a library owns that the program holds), more than five arguments
-  that are not floats, and the other systems.
+  that are not floats, and macOS and Windows.

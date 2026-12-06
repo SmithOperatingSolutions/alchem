@@ -39,4 +39,4 @@ It could only mean something while a program was compiled to Go. The native `alc
 
 The [library reference](library-reference.md) has the rest: files, the environment, time, JSON, HTTP, TCP and TLS, cryptography, processes. A program that needs another program's work runs it with `System.cmd` or `Port`. What the library does not have is written in Alchem, in the program or in a [package](modules.md).
 
-A program calls code in another language as an Elixir program does, through a module of native functions loaded with `:erlang.load_nif`: the library is C, or anything with the C calling convention, written against `alchem_nif.h` ([native/spec/alchem-native.md](../native/spec/alchem-native.md)). On Linux x86-64 so far.
+A program calls code in another language as an Elixir program does, through a module of native functions loaded with `:erlang.load_nif`: the library is C, or anything with the C calling convention, written against `alchem_nif.h` ([native/spec/alchem-native.md](../native/spec/alchem-native.md)). On Linux so far.

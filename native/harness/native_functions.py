@@ -64,6 +64,12 @@ BUILT = '''defmodule Small do
   end
 end
 '''
+PLAIN = '''defmodule Plain do
+  def main do
+    IO.puts("plain")
+  end
+end
+'''
 # (library, the types of add, the other function, the call, status, standard output, what standard error holds)
 FAILING = [
     ('small', 'integer, integer', 'twice', 'add(40, 2)', 0, b'before\n42\n', ''),
@@ -99,46 +105,68 @@ def elixir_prints(cc, work):
     return ran.stdout if ran.returncode == 0 else ran.stderr.decode(errors='replace').strip()[-300:] or f'status {ran.returncode}'
 
 
-def verify(compiler):
+def held(alchem, cc, base, loader):
+    """alchem, a program of this machine, with the libraries cc builds: what
+    conform.exs prints is Elixir's, the libraries that are not there or not
+    as declared fail, and a built program asks for the loader only when it
+    loads a library. Whether Elixir was asked here: None, or what it said."""
+    expected = (TESTS / 'conform.stdout').read_bytes()
+    work = base / 'conform'
+    work.mkdir()
+    compiled(cc, TESTS / 'conform.c', work / 'conform.so')
+    shutil.copy(TESTS / 'conform.exs', work / 'conform.exs')
+    ran = subprocess.run([str(alchem), 'conform.exs'], cwd=work, capture_output=True, timeout=300)
+    assert (ran.stdout, ran.returncode) == (expected, 0), ('conform.exs', ran.stdout.decode(errors='replace'), ran.returncode, ran.stderr.decode(errors='replace')[-2000:])
+    asked = elixir_prints(cc, base)
+    assert not isinstance(asked, bytes) or asked == expected, ('Elixir prints otherwise than tests/native/conform.stdout', asked.decode(errors='replace'))
+    small = base / 'small'
+    small.mkdir()
+    (small / 'small.c').write_text(SMALL)
+    compiled(cc, small / 'small.c', small / 'small.so')
+    for number, (library, types, other, call, status, printed, said) in enumerate(FAILING):
+        script = small / f'case{number}.exs'
+        script.write_text(HEAD % (library, types, other, other, call))
+        ran = subprocess.run([str(alchem), script.name], cwd=small, capture_output=True, timeout=300)
+        assert (ran.stdout, ran.returncode) == (printed, status) and said in ran.stderr.decode(errors='replace'), (number, ran.stdout, ran.returncode, ran.stderr.decode(errors='replace')[-1000:])
+    # A program built is a dynamically linked one that runs on its own,
+    # and one without a native function is static as before.
+    (small / 'built.alc').write_text(BUILT)
+    (small / 'plain.alc').write_text(PLAIN)
+    for name, dynamic, printed in (('built', True, b'42\n'), ('plain', False, b'plain\n')):
+        built = subprocess.run([str(alchem), 'build', '-o', name, name + '.alc'], cwd=small, capture_output=True, timeout=300)
+        assert built.returncode == 0, (name, built.stderr.decode(errors='replace')[-1000:])
+        assert (loader in (small / name).read_bytes()) == dynamic, name
+        ran = subprocess.run([str(small / name)], cwd=small, capture_output=True, timeout=300)
+        assert (ran.stdout, ran.returncode) == (printed, 0), (name, ran.stdout, ran.returncode, ran.stderr.decode(errors='replace')[-1000:])
+    return expected.count(10), asked
+
+
+def passed(name, where, lines, asked):
+    print(f'PASS {name}: {where}the {lines} lines of tests/native/conform.exs are what Elixir prints with the same library built for the BEAM{"" if asked is None else " (asked here too)" if isinstance(asked, bytes) else " (the Elixir here did not run it: " + asked + ")"}; {len(FAILING) - 1} libraries that are not there or not as declared fail with the reason; a program without one is static')
+
+
+def builder():
     spec = spec_from_file_location('build_alchem', ROOT / 'scripts/build-alchem.py')
-    builder = module_from_spec(spec)
-    spec.loader.exec_module(builder)
-    assert builder.platform_of(compiler) == 'linux/amd64', 'native functions are of Linux x86-64 only so far'
+    module = module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def c_compiler():
     cc = shutil.which('cc') or shutil.which('gcc') or shutil.which('clang')
     assert cc, 'no C compiler (cc, gcc or clang) to build the library of native functions with'
-    expected = (TESTS / 'conform.stdout').read_bytes()
+    return cc
+
+
+def verify(compiler):
+    build = builder()
+    assert build.platform_of(compiler) == 'linux/amd64', 'the compiler of this gate makes Linux x86-64 programs'
     with tempfile.TemporaryDirectory(prefix='alchem-native-functions-') as top:
         base = Path(top)
         alchem = base / 'alchem'
-        builder.build(compiler, alchem, False)
-        work = base / 'conform'
-        work.mkdir()
-        compiled(cc, TESTS / 'conform.c', work / 'conform.so')
-        shutil.copy(TESTS / 'conform.exs', work / 'conform.exs')
-        ran = subprocess.run([str(alchem), 'conform.exs'], cwd=work, capture_output=True, timeout=300)
-        assert (ran.stdout, ran.returncode) == (expected, 0), ('conform.exs', ran.stdout.decode(errors='replace'), ran.returncode, ran.stderr.decode(errors='replace')[-2000:])
-        asked = elixir_prints(cc, base)
-        assert not isinstance(asked, bytes) or asked == expected, ('Elixir prints otherwise than tests/native/conform.stdout', asked.decode(errors='replace'))
-        small = base / 'small'
-        small.mkdir()
-        (small / 'small.c').write_text(SMALL)
-        compiled(cc, small / 'small.c', small / 'small.so')
-        for number, (library, types, other, call, status, printed, said) in enumerate(FAILING):
-            script = small / f'case{number}.exs'
-            script.write_text(HEAD % (library, types, other, other, call))
-            ran = subprocess.run([str(alchem), script.name], cwd=small, capture_output=True, timeout=300)
-            assert (ran.stdout, ran.returncode) == (printed, status) and said in ran.stderr.decode(errors='replace'), (number, ran.stdout, ran.returncode, ran.stderr.decode(errors='replace')[-1000:])
-        # A program built is a dynamically linked one that runs on its own,
-        # and one without a native function is static as before.
-        (small / 'built.alc').write_text(BUILT)
-        (small / 'plain.alc').write_text('defmodule Plain do\n  def main do\n    IO.puts("plain")\n  end\nend\n')
-        for name, dynamic, printed in (('built', True, b'42\n'), ('plain', False, b'plain\n')):
-            built = subprocess.run([str(alchem), 'build', '-o', name, name + '.alc'], cwd=small, capture_output=True, timeout=300)
-            assert built.returncode == 0, (name, built.stderr.decode(errors='replace')[-1000:])
-            assert (b'/lib64/ld-linux-x86-64.so.2\0' in (small / name).read_bytes()) == dynamic, name
-            ran = subprocess.run([str(small / name)], cwd=small, capture_output=True, timeout=300)
-            assert (ran.stdout, ran.returncode) == (printed, 0), (name, ran.stdout, ran.returncode, ran.stderr.decode(errors='replace')[-1000:])
-    print(f'PASS native_functions: the {expected.count(10)} lines of tests/native/conform.exs are what Elixir prints with the same library built for the BEAM{"" if asked is None else " (asked here too)" if isinstance(asked, bytes) else " (the Elixir here did not run it: " + asked + ")"}; {len(FAILING) - 1} libraries that are not there or not as declared fail with the reason; a program without one is static')
+        build.build(compiler, alchem, False)
+        lines, asked = held(alchem, c_compiler(), base, b'/lib64/ld-linux-x86-64.so.2\0')
+    passed('native_functions', '', lines, asked)
 
 
 if __name__ == '__main__':
