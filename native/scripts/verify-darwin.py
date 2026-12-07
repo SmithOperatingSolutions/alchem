@@ -14,15 +14,14 @@ self-build and the corpus, and the gates are shared out by their time
 (SECONDS).
 
 - the compiler compiles its own source to itself, byte for byte;
-- every example of scripts/upstream-examples.py prints what the pinned
-  compiler, built here, prints;
+- every example of the pinned compiler's references prints what that
+  compiler printed, recorded in harness/corpus-cases.json.xz;
 - the gates of harness/ in GATES (or those named) pass.
 """
 from concurrent.futures import ThreadPoolExecutor
 import hashlib
 from importlib.util import module_from_spec, spec_from_file_location
 import inspect
-import errno
 import os
 from pathlib import Path
 import subprocess
@@ -102,62 +101,30 @@ def self_build(compiler):
 
 
 def corpus(compiler, k=1, n=1):
+    """The examples of the pinned compiler's references, each built by the
+    native compiler, print what the pinned compiler printed for them,
+    recorded in harness/corpus-cases.json.xz by
+    scripts/generate-corpus-cases.py (no Go is needed here)."""
     examples = load(ROOT / 'scripts/upstream-examples.py', 'upstream_examples')
     departures = load(ROOT / 'scripts/elixir_departures.py', 'elixir_departures')
-    pinned = examples.reference.command(HERE / 'alchem-upstream')
-
-    def run(command, source, stdin):
-        with tempfile.TemporaryDirectory(dir=HERE) as d:
-            # A directory for temporary files of its own (scripts/upstream-examples.py).
-            tmp = examples.scratch(d)
-            program = Path(d) / 'p'
-            if stdin:
-                made = subprocess.run(command, input=source.encode(), capture_output=True, timeout=120)
-                if made.returncode:
-                    return ['reject', made.returncode, '', made.stderr.decode('utf8', 'replace')]
-                program.write_bytes(made.stdout)
-                program.chmod(0o700)
-                command = [str(program)]
-            else:
-                (Path(d) / 'p.alc').write_text(source)
-                command = command + [d + '/p.alc']
-            for attempt in range(50):
-                try:
-                    r = subprocess.run(command, capture_output=True, timeout=120, stdin=subprocess.DEVNULL, cwd=d, env=dict(examples.env, TMPDIR=tmp))
-                    break
-                except subprocess.TimeoutExpired:
-                    return ['timeout', 0, '', '']
-                except OSError as error:
-                    # Another thread's fork may still hold the file open for
-                    # writing (scripts/upstream-examples.py).
-                    if error.errno != errno.ETXTBSY or attempt == 49:
-                        raise
-                    time.sleep(0.01)
-            return ['ran', r.returncode, r.stdout.decode('utf8', 'replace').replace(tmp, '/tmp'), r.stderr.decode('utf8', 'replace').replace(tmp, '/tmp')]
-
+    recorder = load(ROOT / 'scripts/generate-corpus-cases.py', 'generate_corpus_cases')
+    held = recorder.recorded()
     # The k-th of n parts runs every n-th example from the k-th.
     # An example that calls a function whose result follows Elixir where the
     # pinned compiler's does not ({:ok, agent} = Agent.start(...)) is built
     # through alchem and compared with Elixir by harness/elixir_parity.py.
-    cases = [c for c in examples.cases() if '/'.join(c[0].split('/')[:2]) not in examples.DROPPED and not departures.started(c[1])][k - 1::n]
-    with ThreadPoolExecutor(8) as pool:
-        wanted = list(pool.map(lambda c: run([str(pinned), 'run'], c[1], False), cases))
-        got = list(pool.map(lambda c: run([str(compiler)], c[1], True), cases))
-    counted = failed = refused = 0
-    for (name, _), u, r in zip(cases, wanted, got):
-        if u[1] != 0:
-            refused += 1  # the pinned compiler refuses it standalone
-            continue
-        counted += 1
-        # Where Alchem follows Elixir, the pinned compiler's output differs.
-        if r[1] != 0 or not departures.agrees(u[2].encode(), r[2].encode(), name):
-            failed += 1
-            print(f'FAIL {name}: {r[0]} {r[1]} wanted {u[2][:80]!r} got {r[2][:80]!r} {r[3][:120]!r}')
-    assert failed == 0, f'{failed} of {counted} examples differ'
-    # An example the pinned compiler refuses is not compared: with nothing
-    # compared the pinned compiler is at fault.
-    assert counted > 800 // n, f'only {counted} examples run; the pinned compiler says of the first: {wanted[0]}'
-    print(f'PASS corpus: {counted} examples print what the pinned compiler ({examples.reference.version()}) prints (or, where Alchem follows Elixir, Elixir does: scripts/elixir_departures.py), {refused} it refuses standalone')
+    cases = recorder.chosen(held['cases'], examples, departures)[k - 1::n]
+    # The programs are built and run in directories of their own under HERE,
+    # which nothing before this makes now that no pinned compiler is built.
+    HERE.mkdir(parents=True, exist_ok=True)
+    counted, refused, failures = recorder.compared(cases, compiler, HERE, examples.env, departures)
+    for line in failures:
+        print('FAIL ' + line)
+    assert not failures, f'{len(failures)} of {counted} examples differ'
+    # An example the pinned compiler refused is not compared: with nothing
+    # compared the record is at fault.
+    assert counted > 800 // n, f'only {counted} examples run'
+    print(f'PASS corpus: {counted} examples print what the pinned compiler ({held["version"]}) printed (or, where Alchem follows Elixir, Elixir does: scripts/elixir_departures.py), {refused} it refused standalone')
 
 
 def gate(compiler, name):

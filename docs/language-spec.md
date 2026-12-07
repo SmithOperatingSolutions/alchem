@@ -318,7 +318,7 @@ The current backend sorts an O(n) key slice, so traversal is O(n log n) with O(n
 
 ## Modules, process types and tooling
 
-`import "relative.alc"` precedes function declarations and introduces the imported module's qualified calls/references. Build/check operate on an entry file or `main.alc` directory; [modules](modules.md) specifies resolution and error behavior.
+`import "relative.alc"` precedes function declarations and introduces the qualified calls/references of the modules the file defines: all of them in the native compiler, as Elixir's modules of one file are all there, those of several parts (`Tui.Canvas`) and those defined in another (`Shop.Item`) among them. Build/check operate on an entry file or `main.alc` directory; [modules](modules.md) specifies resolution and error behavior.
 
 `pid[T]` and `supervisor[T]` are local runtime capabilities with sendable message type `T`. Message data is immutable and is shared with the receiver rather than copied, which no program can observe; capabilities are explicitly shared, and function-containing messages are rejected. Only a PID's owning process may receive. In the native compiler a process (`pid`, `server`, `supervisor`, `agent`, `task`, `registry`, `dynamic_supervisor`) compares with `==` by identity, as Elixir compares pids, and `inspect` writes it as Elixir does, `#PID<0.N.0>`; the Go compiler compares them only through `Process.id` and writes `#PID<>`. [Runtime](runtime.md) specifies all process APIs, monitors/links, restart policies/strategies, intensity and shutdown behavior.
 

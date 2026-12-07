@@ -4,6 +4,7 @@ defmodule AlchemCommand do
   import "alchem-compiler.alc"
   import "alchem-guide.alc"
   import "alchem-sources.alc"
+  import "alchem-library-places.alc"
   import "alchem-alx.alc"
   import "alchem-format.alc"
   import "alchem-check.alc"
@@ -492,34 +493,65 @@ defmodule AlchemCommand do
     function = String.replace(made, "Alch\x7fm", "Alchem")
     plain = "E_COMPILE: invalid or unsupported Alchem function program"
     if function == "" do plain else
-      named = "E_COMPILE: the native compiler does not take something in " <> function
-      halves = String.split(hd(String.split(function, "/")), ".")
-      module = Enum.join(Enum.drop(Enum.reverse(halves), 1) |> Enum.reverse(), ".")
-      name = Enum.at(Enum.reverse(halves), 0, "")
-      found = Enum.flat_map(bundled_files(bundle), fn path ->
-        case File.read(path) do
-          error(_) -> []
-          ok(text) ->
-            declared = case AlchemSources.module(text) do
-              some(m) -> m.name == module
-              none -> false
-            end
-            if not declared do [] else
-              lines = String.split(text, "\n")
-              Enum.flat_map(Enum.zip(lines, Enum.to_list(1..length(lines))), fn {line, number} ->
-                case Regex.run(~r/^(\s*)defp?\s+([a-z_][A-Za-z0-9_]*[?!]?)\s*[(\s]/, line) do
-                  some([_, indent, found_name]) -> if found_name == name do [AlchemGuide.shown(path) <> ":#{number}:#{byte_size(indent) + 1}: "] else [] end
-                  _ -> []
-                end
-              end)
-            end
+      if String.starts_with?(made, "Alch\x7fm") do library_refusal(binary_part(made, 6, byte_size(made) - 6)) else
+        named = "E_COMPILE: the native compiler does not take something in " <> function
+        halves = String.split(hd(String.split(function, "/")), ".")
+        module = Enum.join(Enum.drop(Enum.reverse(halves), 1) |> Enum.reverse(), ".")
+        name = Enum.at(Enum.reverse(halves), 0, "")
+        found = Enum.flat_map(bundled_files(bundle), fn path -> refused_at(path, module, name) end)
+        case found do
+          [place | _] -> place <> named
+          [] -> named <> ", a function of the library"
         end
-      end)
-      case found do
-        [place | _] -> place <> named
-        [] -> named <> ", a function of the library"
       end
     end
+  end
+  # Where function name of module starts in the file at path: after the
+  # defmodule of the module, which need not be the file's first (Shop.Item,
+  # given the compiler as Shop__dot__Item, or Item within Shop).
+  def refused_at(path: string, module: string, name: string): list[string] do
+    case File.read(path) do
+      error(_) -> []
+      ok(text) ->
+        lines = String.split(text, "\n")
+        written = String.replace(module, "__dot__", ".")
+        last = List.last(String.split(written, "."), written)
+        opened = Enum.find_index(lines, fn line -> opens?(line, written, last) end)
+        case opened do
+          none -> []
+          some(from) ->
+            numbered = Enum.drop(Enum.zip(lines, Enum.to_list(1..length(lines))), from)
+            Enum.flat_map(numbered, fn {line, number} -> defined_at(path, line, number, name) end)
+        end
+    end
+  end
+  def opens?(line: string, written: string, last: string): boolean do
+    case Regex.run(~r/^\s*defmodule\s+([A-Z][A-Za-z0-9_.]*)\s+do/, line) do
+      some([_, found]) -> if found == written do true else found == last end
+      _ -> false
+    end
+  end
+  def defined_at(path: string, line: string, number: integer, name: string): list[string] do
+    case Regex.run(~r/^(\s*)defp?\s+([a-z_][A-Za-z0-9_]*[?!]?)\s*[(\s,]/, line) do
+      some([_, indent, found_name]) -> if found_name == name do [AlchemGuide.shown(path) <> ":#{number}:#{byte_size(indent) + 1}: "] else [] end
+      _ -> []
+    end
+  end
+  # A library function the compiler does not take, by the name of the
+  # module it is given in without its Alchem (Base1.to16/1): its file and
+  # line in library/, from AlchemLibraryPlaces (scripts/generate-prelude.py).
+  def library_refusal(key: string): string do
+    found = Enum.find(String.split(AlchemLibraryPlaces.all(), "\n"), fn line -> String.starts_with?(line, key <> " ") end)
+    case found do
+      some(line) -> library_placed(key, String.split(line, " "))
+      none -> "E_COMPILE: the native compiler does not take something in Alchem" <> key <> ", a function of the library"
+    end
+  end
+  def library_placed(key: string, fields: list[string]): string do
+    module = Enum.at(fields, 1, "")
+    number = Enum.at(fields, 2, "")
+    shown = module <> "." <> List.last(String.split(key, "."), key)
+    "library/" <> module <> ".alc:" <> number <> ":3: E_COMPILE: the native compiler does not take something in " <> shown <> ", a function of the library"
   end
 
   # The files a bundle holds, from its head: #alchem-bundle N, then one
