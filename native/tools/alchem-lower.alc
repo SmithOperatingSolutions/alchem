@@ -391,7 +391,8 @@ defmodule AlchemLower do
       if before or Map.get(found, kind, false) do {rewrite_bodies(sofar, visit), true} else {sofar, false} end
     end)
     bitwise = if ran or Map.get(found, "bitwise", false) do desugar_bitwise(desugared) else desugared end
-    qualify(if Map.get(found, "bits", false) do desugar_bits(bitwise) else bitwise end)
+    zipped = if Map.get(found, "zip", false) do desugar_zips(bitwise) else bitwise end
+    qualify(if Map.get(found, "bits", false) do desugar_bits(zipped) else zipped end)
   end
 
   # What of the kinds the rewrites of lowered look for a module has: the
@@ -410,7 +411,8 @@ defmodule AlchemLower do
   def kinds_expr(e: AlchemJson.J, sofar: map[string, boolean]): map[string, boolean] do
     if AlchemJson.null?(e) do sofar else
       operator = if tx(e, "Op") in ["&&&", "|||", "^^^", "<<<", ">>>", "~~~"] do Map.put(sofar, "bitwise", true) else sofar end
-      noted = if tx(e, "Kind") == "bits" do Map.put(operator, "bits", true) else operator end
+      bits = if tx(e, "Kind") == "bits" do Map.put(operator, "bits", true) else operator end
+      noted = if zip_name(e) != "" do Map.put(bits, "zip", true) else bits end
       sides = kinds_expr(g(e, "Right"), kinds_expr(g(e, "Left"), noted))
       args = Enum.reduce(its(e, "Args"), sides, fn a, more -> kinds_expr(a, more) end)
       keys = Enum.reduce(its(e, "Keys"), args, fn k, more -> kinds_expr(k, more) end)
@@ -875,6 +877,30 @@ defmodule AlchemLower do
         args = if kind == "binary" do [g(e, "Left"), g(e, "Right")] else [g(e, "Left")] end
         ex("call", at_line(e), at_column(e), [{"Name", AlchemJson.J.text(elem(hd(found), 1))}, {"Args", list_of(args)}])
       end
+    end
+    AlchemJson.put(tree, "Functions", q_map(g(tree, "Functions"), fn f -> each_function(f, rewrite) end))
+  end
+
+  # Enum.zip, List.zip and Stream.zip of a literal list of two to four
+  # lists, as Elixir's, give tuples: the call of two arguments, or
+  # Kernel._zip3 and _zip4 (Stream.zip only of two). zip_name: what the
+  # call becomes, "" for any other.
+  def zip_name(e: AlchemJson.J): string do
+    name = tx(e, "Kind") == "call" and tx(e, "Name") in ["Enum.zip", "List.zip", "Stream.zip"]
+    args = its(e, "Args")
+    arg = hd(args ++ [AlchemJson.J.null])
+    literal = name and length(args) == 1 and tx(arg, "Kind") == "list" and AlchemJson.null?(g(arg, "Right"))
+    count = if literal do length(its(arg, "Args")) else 0 end
+    if count == 2 do (if tx(e, "Name") == "Stream.zip" do "Stream.zip" else "Enum.zip" end) else
+      if tx(e, "Name") == "Stream.zip" do "" else
+        if count == 3 do "Kernel._zip3" else if count == 4 do "Kernel._zip4" else "" end end
+      end
+    end
+  end
+  def desugar_zips(tree: AlchemJson.J): AlchemJson.J do
+    rewrite = fn(e: AlchemJson.J): AlchemJson.J do
+      made = zip_name(e)
+      if made == "" do e else AlchemJson.put_all(e, [{"Name", AlchemJson.J.text(made)}, {"Args", list_of(its(hd(its(e, "Args")), "Args"))}]) end
     end
     AlchemJson.put(tree, "Functions", q_map(g(tree, "Functions"), fn f -> each_function(f, rewrite) end))
   end

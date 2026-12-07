@@ -17,7 +17,10 @@ refuses is kept, with its message: the native one must refuse it with the
 same message at the same line and column. A program that calls a function
 whose result follows Elixir where the pinned compiler's did not
 (elixir_forms.started) is left out: what it was written for no longer holds
-(native/tests/fixtures has its tests as they are now).
+(native/tests/fixtures has its tests as they are now). So is one that
+zips a list written out (Enum.zip([[1, 2], [3, 4]]) gives tuples, as
+Elixir's) or changes the case of a rune of Unicode's special casing ("ß"
+upper-cased is "SS"): elixir_cased.
 
 The changes themselves are checked first, on lines written here: what each
 makes of a line, and the lines it leaves alone.
@@ -127,6 +130,17 @@ def alike(given, case):
     return n > 0 and seen[-n:] == held[-n:]
 
 
+ZIPPED = re.compile(r'\b(?:Enum|List|Stream)\.zip\(\s*\[')
+SPECIAL = {chr(rune) for kind, entries in json.loads((ROOT / 'spec/case-special.json').read_text()).items() if kind != 'unicode' for rune, _ in entries}
+
+
+def elixir_cased(text):
+    """Whether a text zips a list written out or changes the case of a rune
+    of the special casing: what alchem gives follows Elixir there."""
+    cased = re.search(r'\b(?:upcase|downcase|capitalize)\b', text) and any(c in text for c in SPECIAL)
+    return bool(ZIPPED.search(text) or cased)
+
+
 def verify(compiler):
     made = load('changed_cases', ROOT / 'scripts/generate-changed-cases.py')
     for kind, line, wanted in CHANGES:
@@ -145,7 +159,7 @@ def verify(compiler):
         builder.build(compiler, alchem, builder.platform_of(compiler).startswith('darwin/'))
         with ThreadPoolExecutor(4) as pool:
             found = list(pool.map(lambda case: made.ran(alchem, case[0]), held['cases']))
-    departed = {number for number, case in enumerate(held['cases']) if started(case[0])}
+    departed = {number for number, case in enumerate(held['cases']) if started(case[0]) or elixir_cased(case[0])}
     # Elixir's rebinding (x = x + 1, a parameter or an arm that names a
     # variable bound outside) and variables named as alchem's builtins: what
     # the pinned compiler refused for them runs, or is refused with a place.

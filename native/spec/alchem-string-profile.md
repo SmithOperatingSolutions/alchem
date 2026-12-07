@@ -46,17 +46,20 @@ String.trim_leading(s)/trim_trailing(s) (TrimLeftFunc/TrimRightFunc) and the bar
 contains/starts_with/ends_with names alongside their ? forms. Results are fresh
 records; split/replace size their output before writing. harness/string_ops.py
 checks290 cases whose Python oracle equals the pinned upstream output.
-String.upcase(s)/downcase(s) follow Go strings.ToUpper/ToLower: every rune goes
-through the simple unicode.ToUpper/ToLower mapping (spec/case-ranges.json from
-Go 1.27.4, Unicode 17.0.0; no multi-character special casing, so "ß" is
-unchanged) and each invalid byte becomes U+FFFD. Their runtime
+String.upcase(s)/downcase(s) follow Elixir's: a rune of Unicode's special
+casing (the unconditional mappings of SpecialCasing.txt, spec/case-special.json)
+becomes the runes there, so "ß" upper-cased is "SS" and "İ" lower-cased is
+"i̇"; every other rune goes through the simple unicode.ToUpper/ToLower mapping
+(spec/case-ranges.json from Go 1.27.4, Unicode 17.0.0), and each invalid byte
+becomes U+FFFD. Their runtime
 (spec/case-map-x86_64.s, about4.5KB) is the third shared runtime.
 String.to_integer(s) / to_integer(s,base) parse like Integer.parse and return the
 integer; where the pinned runtime fails the process (not an integer, or a base
 outside2..36) the native program exits73. It shares the Integer.parse runtime.
 harness/string_case.py checks every mapped rune and range neighbour.
-String.reverse(s) reverses grapheme clusters. String.capitalize(s) applies
-unicode.ToTitle to the first grapheme and ToLower to the rest.
+String.reverse(s) reverses grapheme clusters. String.capitalize(s) title-cases
+the first grapheme (special casing first: "ß" becomes "Ss") and lower-cases the
+rest.
 String.pad_leading/pad_trailing(s,width[,fill]) measure s in graphemes and add
 the first width-count runes of the fill repeated (default one space; each invalid
 fill byte is one rune written as U+FFFD; an empty fill or a width not above the
