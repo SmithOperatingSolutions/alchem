@@ -14,9 +14,15 @@ so that conform.stdout stays what Elixir prints.
 A library that is not there, one whose function has other types than its
 @spec, and one without the function fail in the program with the reason.
 A program that loads no library is the static executable it was.
+
+The callback example of spec/alchem-native.md runs as written, with
+NIF.callback in a module of another file; alchem fmt formats modules of
+native functions and keeps their @specs; and a native function of no
+arguments stands in a file of two modules.
 """
 from importlib.util import module_from_spec, spec_from_file_location
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -171,6 +177,26 @@ def held(alchem, cc, base, loader):
         shutil.copy(TESTS / 'callbacks.exs', calls / 'callbacks.exs')
         ran = subprocess.run([str(alchem), 'callbacks.exs'], cwd=calls, capture_output=True, timeout=300)
         assert (ran.stdout, ran.returncode) == ((TESTS / 'callbacks.stdout').read_bytes(), 0), ('callbacks.exs', ran.stdout.decode(errors='replace'), ran.returncode, ran.stderr.decode(errors='replace')[-1000:])
+        # The callback example of spec/alchem-native.md as it is written:
+        # NIF.callback from a module of another file (#367), and alchem fmt
+        # keeps the @spec of each native function (#366).
+        spec = base / 'spec'
+        spec.mkdir()
+        for name, text in spec_programs().items():
+            (spec / name).write_text(text)
+        ran = subprocess.run([str(alchem), 'run', 'main.alc'], cwd=spec, capture_output=True, timeout=300)
+        assert (ran.stdout, ran.returncode) == (b'<<1, 0, 0, 0, 2, 0, 0, 0, 3, 0, 0, 0>>\n', 0), ('the spec\'s callback example', ran.stdout, ran.returncode, ran.stderr.decode(errors='replace')[-1000:])
+        (spec / 'adder.alc').write_text(ADDER)
+        made = subprocess.run([str(alchem), 'fmt', 'libc.alc', 'adder.alc'], cwd=spec, capture_output=True, timeout=300)
+        assert made.returncode == 0 and (spec / 'libc.alc').read_text() == FORMATTED_LIBC and (spec / 'adder.alc').read_text() == FORMATTED_ADDER, (made.stdout, made.stderr, (spec / 'libc.alc').read_text(), (spec / 'adder.alc').read_text())
+        again = subprocess.run([str(alchem), 'fmt', '--check', '.'], cwd=spec, capture_output=True, timeout=300)
+        ran = subprocess.run([str(alchem), 'run', 'main.alc'], cwd=spec, capture_output=True, timeout=300)
+        assert again.returncode == 0 and (ran.stdout, ran.returncode) == (b'<<1, 0, 0, 0, 2, 0, 0, 0, 3, 0, 0, 0>>\n', 0), (again.stdout, again.stderr, ran.stdout, ran.stderr.decode(errors='replace')[-1000:])
+        # A native function of no arguments, written def name, do:, in a
+        # file of two modules, named as main's entry starts (#365).
+        (spec / 'two.alc').write_text(TWO_MODULES)
+        ran = subprocess.run([str(alchem), 'run', 'two.alc'], cwd=spec, capture_output=True, timeout=300)
+        assert (ran.stdout, ran.returncode) == (b'true\n', 0), ('two.alc', ran.stdout, ran.returncode, ran.stderr.decode(errors='replace')[-1000:])
     small = base / 'small'
     small.mkdir()
     (small / 'small.c').write_text(SMALL)
@@ -199,6 +225,77 @@ def held(alchem, cc, base, loader):
         ran = subprocess.run([str(small / name)], cwd=small, capture_output=True, timeout=300)
         assert (ran.stdout, ran.returncode) == (printed, 0), (name, ran.stdout, ran.returncode, ran.stderr.decode(errors='replace')[-1000:])
     return expected.count(10), asked
+
+
+def spec_programs():
+    """The files of spec/alchem-native.md's callback example: each block
+    that starts with a comment naming its file."""
+    text = (ROOT / 'spec/alchem-native.md').read_text()
+    found = dict(re.findall(r'```elixir\n# ([a-z_]+\.alc)\n(.*?)```', text, re.S))
+    assert set(found) == {'libc.alc', 'main.alc'}, sorted(found)
+    return found
+
+
+ADDER = """defmodule Adder do
+  @on_load :load
+
+  def load do
+    NIF.load("./adder")
+  end
+
+  @spec add(integer, integer) :: integer
+  def add(_a, _b), do: NIF.error(:nif_not_loaded)
+end
+"""
+
+FORMATTED_ADDER = """defmodule Adder do
+  @on_load :load
+
+  def load() do
+    NIF.load("./adder")
+  end
+
+  @spec add(integer, integer) :: integer
+  def add(_a, _b) do
+    NIF.error(:nif_not_loaded)
+  end
+end
+"""
+
+FORMATTED_LIBC = """defmodule LibC do
+  use NIF, linux: "libc.so.6", macos: "/usr/lib/libSystem.B.dylib", windows: "msvcrt.dll"
+  @spec qsort(NIF.buffer(), NIF.u64(), NIF.u64(), NIF.pointer()) :: :ok
+  def qsort(_base, _count, _size, _compare) do
+    NIF.error(:nif_not_loaded)
+  end
+
+  @spec compare(NIF.pointer(), NIF.pointer()) :: NIF.i32()
+  def compare(a, b) do
+    <<x::little-signed-32>> = NIF.bytes(a, 4)
+    <<y::little-signed-32>> = NIF.bytes(b, 4)
+    cond do
+      x < y -> -1
+      x > y -> 1
+      true -> 0
+    end
+  end
+end
+"""
+
+TWO_MODULES = """defmodule Probe do
+  use NIF, linux: "libc.so.6", macos: "/usr/lib/libSystem.B.dylib", windows: "msvcrt.dll"
+
+  @native "getpid"
+  @spec main_pid() :: NIF.i32()
+  def main_pid, do: NIF.error(:nif_not_loaded)
+end
+
+defmodule Main do
+  def main() do
+    IO.inspect(Probe.main_pid() > 0)
+  end
+end
+"""
 
 
 def callbacks_here():
