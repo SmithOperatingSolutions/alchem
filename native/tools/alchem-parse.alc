@@ -3306,14 +3306,14 @@ end
               with ok({f, p1}) <- function_decl(p) do
                 # Kept by the function's place among the module's, which
                 # formatting does not change.
-                p2 = Enum.reduce(Enum.with_index(m.impl), p1, fn {{_, value, above}, i}, sofar -> note_as(sofar, "impl:" <> Integer.to_string(m.made) <> ":" <> Integer.to_string(i), above ++ ["@impl " <> value]) end)
+                p2 = Enum.reduce(Enum.with_index(m.impl), p1, fn {{_, value, above}, i}, sofar -> note_as(sofar, "impl:" <> Integer.to_string(m.made) <> ":" <> Integer.to_string(i), above ++ [value]) end)
                 declarations(p2, %M{m | functions: [f | m.functions], made: m.made + 1, impl: []}, false)
               else
                 error(why) -> error(why)
               end
             else
               case m.impl do
-                [{at, value, _} | _] -> error(problem(at.line, at.column, "@impl " <> value <> " is not followed by a function"))
+                [{at, value, _} | _] -> error(problem(at.line, at.column, value <> " is not followed by a function"))
                 [] -> ok({m, p})
               end
             end
@@ -3345,17 +3345,13 @@ end
     # callbacks by their types, and alchem fmt keeps the mark above the
     # function.
     if kind.text == "impl" and ahead(p, 2).kind == "identifier" and ahead(p, 2).line == kind.line do
-      # The comments above it stay above it, and those below it stay
-      # between it and the function, as after a @doc.
-      key = "documented:" <> Integer.to_string(keyword.line)
-      {above, p1, m1} = if doc != [] do {doc, p, %M{m | docs: Enum.drop(m.docs, 1)}} else
-        case Enum.find(p.noted, fn {k, _} -> k == key end) do
-          some({_, lines}) -> {lines, %P{p | noted: Enum.filter(p.noted, fn {k, _} -> k != key end)}, m}
-          none -> {[], p, m}
-        end
-      end
-      declarations(adv_n(p1, 3), %M{m1 | impl: m1.impl ++ [{keyword, ahead(p1, 2).text, above}]}, true)
+      {above, p1, m1} = above_mark(p, m, doc, keyword)
+      declarations(adv_n(p1, 3), %M{m1 | impl: m1.impl ++ [{keyword, "@impl " <> ahead(p1, 2).text, above}]}, true)
     else
+    # A @spec, as Elixir writes it, is kept as written above the function
+    # when formatting (the compiler reads the @spec of a native function
+    # through AlchemModules.native_text, and refuses any other).
+    if p.keep and kind.text == "spec" do spec_mark(p, m, doc, keyword) else
     if kind.text in ["type", "typep", "opaque"] and ahead(p, 2).kind == "identifier" do
       with ok({decl, p1}) <- type_attribute(p) do declarations(p1, %M{m | types: m.types ++ [decl]}, false) else
         error(why) -> error(why)
@@ -3396,6 +3392,38 @@ end
     end
     end
     end
+    end
+  end
+  # The comments above a mark (@impl, @spec) stay above it, and those below
+  # it stay between it and the function, as after a @doc.
+  def above_mark(p: P, m: M, doc: list[string], keyword: AlchemLexer.Token): tuple[list[string], P, M] do
+    key = "documented:" <> Integer.to_string(keyword.line)
+    if doc != [] do {doc, p, %M{m | docs: Enum.drop(m.docs, 1)}} else
+      case Enum.find(p.noted, fn {k, _} -> k == key end) do
+        some({_, lines}) -> {lines, %P{p | noted: Enum.filter(p.noted, fn {k, _} -> k != key end)}, m}
+        none -> {[], p, m}
+      end
+    end
+  end
+  def spec_mark(p: P, m: M, doc: list[string], keyword: AlchemLexer.Token): result[tuple[M, P], string] do
+    {above, p1, m1} = above_mark(p, m, doc, keyword)
+    p2 = spec_end(adv_n(p1, 2), 0, keyword.line)
+    declarations(p2, %M{m1 | impl: m1.impl ++ [{keyword, spec_text(p1.source, keyword.line, p2.last.line), above}]}, true)
+  end
+  # Past a @spec's type: the tokens of its line, and of the lines after it
+  # while a bracket is open.
+  def spec_end(p: P, depth: integer, line: integer): P do
+    t = peek(p)
+    if t.kind == "EOF" or (depth == 0 and t.line > line) do p else
+      opened = if t.text in ["(", "[", "{", "<<"] do 1 else if t.text in [")", "]", "}", ">>"] do -1 else 0 end end
+      spec_end(adv(p), depth + opened, t.line)
+    end
+  end
+  # The lines of the source from first to last, the first without its
+  # indentation.
+  def spec_text(source: string, first: integer, last: integer): string do
+    lines = Enum.slice(String.split(source, "\n"), first - 1, last - first + 1)
+    String.trim_leading(Enum.join(lines, "\n"))
   end
 
   # @type name :: alternatives (typeAttribute), with p at the @. A union of

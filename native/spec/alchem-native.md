@@ -294,9 +294,11 @@ C and UTF-16 strings, a struct read and one filled.
 A library calls the program back through a function pointer: a window
 procedure, a comparator, a hook, a timer. In a module that uses `NIF`, a
 `@spec` of C's types followed by a `def` whose body is the program's is
-such a function, and `NIF.callback(&name/arity)` is the pointer C takes:
+such a function, and `NIF.callback(&Module.name/arity)` is the pointer C
+takes, from that module or any other:
 
 ```elixir
+# libc.alc
 defmodule LibC do
   use NIF, linux: "libc.so.6", macos: "/usr/lib/libSystem.B.dylib", windows: "msvcrt.dll"
 
@@ -314,9 +316,26 @@ defmodule LibC do
     end
   end
 end
-
-LibC.qsort(numbers, 5, 4, NIF.callback(&LibC.compare/2))
 ```
+
+```elixir
+# main.alc
+defmodule Main do
+  import "libc.alc"
+
+  def main() do
+    numbers = NIF.buffer_from(<<3::little-32, 1::little-32, 2::little-32>>)
+    LibC.qsort(numbers, 3, 4, NIF.callback(&LibC.compare/2))
+    IO.inspect(NIF.read(numbers))
+  end
+end
+```
+
+`alchem run main.alc` prints the numbers sorted, `<<1, 0, 0, 0, 2, 0, 0, 0,
+3, 0, 0, 0>>`. Within its own module's file `NIF.callback` makes the pointer
+where it is written; elsewhere it calls a function the callback's module
+has for it (`compare__callback2`, its name and arity), so that a module
+need not know the C types of another's callback.
 
 A callback takes and gives the types a function of a system's library
 does, but `binary` and `NIF.buffer()`, and gives no string; at most six

@@ -15933,6 +15933,14 @@ NIF.bytes(integer, integer) -> string
 
 The bytes at an address a function of a system's library gave (a NIF.pointer()), as many as asked for. An address that is not the function's to give is a crash.
 
+### NIF.callback
+
+```
+NIF.callback(fn) -> integer
+```
+
+The pointer C takes for a callback: NIF.callback(&Module.name/arity), from any module, of a function of a module that uses NIF whose @spec writes C's types and whose body is the program's. C may call it on the program's thread during a native call (qsort's comparator, a window procedure) or from a thread of its own, when the program runs it next. A program makes at most 2016.
+
 ### NIF.string
 
 ```
