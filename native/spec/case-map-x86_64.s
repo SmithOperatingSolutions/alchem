@@ -4,7 +4,9 @@
 # 2 for capitalize with RDX the byte length of the first grapheme; RAX returns a
 # fresh string. Go strings.ToUpper/ToLower/ToTitle: every rune goes through the
 # simple unicode mapping and each invalid byte becomes U+FFFD. Capitalize is
-# ToTitle of the first grapheme followed by ToLower of the rest.
+# ToTitle of the first grapheme followed by ToLower of the rest. A rune of
+# Unicode's special casing (spec/case-special.json) becomes the runes there
+# first, as Elixir's: ß upper-cased is SS.
 .intel_syntax noprefix
 .text
 # The hooks of the collector (alchem-memory.md, spec/memory-x86_64.s).
@@ -39,8 +41,11 @@
 # UTF8_WIDTH
 # Frame: [rsp] string, [rsp+8] table, [rsp+16] range count, [rsp+24] write flag,
 # [rsp+32] result, [rsp+40] ASCII mode (0 upper, 1 lower), [rsp+48] requested
-# mode, [rsp+56] capitalize split pointer. Counted (flag 0), then written (flag 1).
- sub rsp,64
+# mode, [rsp+56] capitalize split pointer, [rsp+64] the special table,
+# [rsp+72] the next of a special rune's runes, 0 for none. Counted (flag 0),
+# then written (flag 1).
+ sub rsp,80
+ mov qword ptr [rsp+72],0
  mov [rsp],rdi
  mov [rsp+48],rsi
  lea rax,[rdi+rdx+8]
@@ -51,17 +56,21 @@ cm_pass:
  lea rax,[rip+cm_upper]
  mov ecx,UPPER_COUNT
  xor r8d,r8d
+ lea r9,[rip+cm_sp_upper]
  cmp qword ptr [rsp+48],1
  jb cm_table
  je cm_lower_table
  lea rax,[rip+cm_title]
  mov ecx,TITLE_COUNT
+ lea r9,[rip+cm_sp_title]
  jmp cm_table
 cm_lower_table:
  lea rax,[rip+cm_lower]
  mov ecx,LOWER_COUNT
  mov r8d,1
+ lea r9,[rip+cm_sp_lower]
 cm_table:
+ mov [rsp+64],r9
  mov [rsp+8],rax
  mov [rsp+16],rcx
  mov [rsp+40],r8
@@ -81,6 +90,8 @@ cm_loop:
  mov [rsp+8],rax
  mov qword ptr [rsp+16],LOWER_COUNT
  mov qword ptr [rsp+40],1
+ lea rax,[rip+cm_sp_lower]
+ mov [rsp+64],rax
 cm_rune:
  movzx eax,byte ptr [rsi]
  cmp eax,128
@@ -133,6 +144,23 @@ cm_four:
  or eax,r10d
 cm_decoded:
  add rsi,rcx
+# A rune of the special table: twenty-byte entries, the rune then the runes
+# it becomes, ended by 0; the table ends with 0.
+ mov r9,[rsp+64]
+cm_sp_find:
+ mov r8d,[r9]
+ test r8d,r8d
+ jz cm_sp_none
+ cmp eax,r8d
+ je cm_sp_found
+ add r9,20
+ jmp cm_sp_find
+cm_sp_found:
+ mov eax,[r9+4]
+ add r9,8
+ mov [rsp+72],r9
+ jmp cm_encode
+cm_sp_none:
  call cm_map
  jmp cm_encode
 cm_invalid:
@@ -148,7 +176,7 @@ cm_encode:
  mov [r11],al
 cm_one_counted:
  inc r11
- jmp cm_loop
+ jmp cm_next
 cm_encode_two:
  cmp eax,2048
  jae cm_encode_three
@@ -164,7 +192,7 @@ cm_encode_two:
  mov [r11+1],r8b
 cm_two_counted:
  add r11,2
- jmp cm_loop
+ jmp cm_next
 cm_encode_three:
  cmp eax,65536
  jae cm_encode_four
@@ -185,7 +213,7 @@ cm_encode_three:
  mov [r11+2],r8b
 cm_three_counted:
  add r11,3
- jmp cm_loop
+ jmp cm_next
 cm_encode_four:
  test rcx,rcx
  jz cm_four_counted
@@ -209,6 +237,19 @@ cm_encode_four:
  mov [r11+3],r8b
 cm_four_counted:
  add r11,4
+# The rest of a special rune's runes, then the next rune.
+cm_next:
+ mov r9,[rsp+72]
+ test r9,r9
+ jz cm_loop
+ mov eax,[r9]
+ test eax,eax
+ jz cm_sp_done
+ add r9,4
+ mov [rsp+72],r9
+ jmp cm_encode
+cm_sp_done:
+ mov qword ptr [rsp+72],0
  jmp cm_loop
 cm_pass_done:
  cmp qword ptr [rsp+24],0
@@ -226,7 +267,7 @@ cm_pass_done:
  jmp cm_pass
 cm_written:
  mov rax,[rsp+32]
- add rsp,64
+ add rsp,80
  ret
 cm_arena:
  mov edi,71
@@ -277,3 +318,10 @@ cm_lower:
 # LOWER_DATA
 cm_title:
 # TITLE_DATA
+ .p2align 2
+cm_sp_upper:
+# SPECIAL_UPPER
+cm_sp_lower:
+# SPECIAL_LOWER
+cm_sp_title:
+# SPECIAL_TITLE

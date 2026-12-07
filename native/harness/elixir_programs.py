@@ -27,6 +27,9 @@ PROGRAMS = ROOT / 'tests/elixir'
 # The programs whose .exs, as Elixir writes it, alchem does not run yet, and
 # what each needs.
 WRITTEN = {
+    'assertions_in_programs': 'import ExUnit.Assertions and ExUnit.CaptureIO in a module; assert_raise with an exception module; assert_receive and refute_receive on the mailbox of self()',
+    'strings_more': 'Map.get_and_update with a function that gives :pop; an untyped empty map with string keys',
+    'strings_time': 'import ExUnit.Assertions in a module',
 }
 
 
