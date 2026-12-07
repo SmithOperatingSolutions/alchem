@@ -351,8 +351,8 @@ defmodule AlchemTagged do
     end
   end
   def rewritten_plain(given: list[tuple[string, string]], made_all: list[tuple[string, integer, integer, string, integer]]): list[tuple[string, string]] do
-    files = Enum.map(given, fn {path, text} -> {path, if String.contains?(text, "def") do bracketed(text) else text end} end)
-    made = protocols_placed(files, errors_kept(Enum.map(files, fn {_, text} -> text end), made_all))
+    {files, made_moved} = sigils_first(Enum.map(given, fn {path, text} -> {path, if String.contains?(text, "def") do bracketed(text) else text end} end), made_all)
+    made = protocols_placed(files, errors_kept(Enum.map(files, fn {_, text} -> text end), made_moved))
     declaring = Enum.any?(files, fn {_, text} -> String.contains?(text, "@type") or String.contains?(text, "@opaque") or served?(text) or String.contains?(text, "defstruct") or String.contains?(text, "defexception") or errors_named(text) != [] or erlang_text?(text) or String.contains?(text, ", do:") end)
     spelled = Enum.filter(files, fn {_, text} -> elixir_spelled?(text) end) != []
     bare = Enum.any?(made, fn {_, _, _, _, fields} -> fields == -26 end)
@@ -362,7 +362,7 @@ defmodule AlchemTagged do
       # and what receives them (receive_edits).
       messaging = Enum.any?(made, fn {_, _, _, _, fields} -> fields == -14 end)
       parsed = Enum.map(files, fn {path, text} ->
-        if declaring or elixir_spelled?(text) or messaging or bare or String.contains?(text, "<<") or guarded_with?(text) or Enum.any?(made, fn {_, _, _, _, fields} -> fields == -2 or fields == -17 or fields == -61 or fields == -64 or fields == -66 or (fields <= -67 and fields >= -75) or fields == -65 or fields == -18 or fields == -19 or fields == -29 or fields == -30 or fields == -31 or fields == -35 or fields == -36 or fields == -37 or fields == -38 or fields == -33 or fields == -34 or fields == -39 or fields == -40 or fields == -41 or fields == -42 or fields == -43 or fields == -44 or fields == -46 or fields == -47 or fields == -48 or fields == -51 or fields == -56 or fields == -57 or fields == -58 or fields == -59 end) or String.contains?(text, "match?(") do
+        if declaring or elixir_spelled?(text) or messaging or bare or String.contains?(text, "<<") or escaped_sigil?(text) or guarded_with?(text) or Enum.any?(made, fn {_, _, _, _, fields} -> fields == -2 or fields == -17 or fields == -61 or fields == -64 or fields == -66 or (fields <= -67 and fields >= -75) or fields == -65 or fields == -18 or fields == -19 or fields == -29 or fields == -30 or fields == -31 or fields == -35 or fields == -36 or fields == -37 or fields == -38 or fields == -33 or fields == -34 or fields == -39 or fields == -40 or fields == -41 or fields == -42 or fields == -43 or fields == -44 or fields == -46 or fields == -47 or fields == -48 or fields == -51 or fields == -56 or fields == -57 or fields == -58 or fields == -59 end) or String.contains?(text, "match?(") do
           case AlchemParse.parse_expressions(text) do
             ok({tree, spans, exprs}) -> {path, text, some(tree), spans, exprs}
             error(_) -> {path, text, none, [], []}
@@ -2265,7 +2265,7 @@ defmodule AlchemTagged do
     # (opts[:key] is written anew whole, a name and an atom: before the
     # wraps, which stand around it.)
     keyed = keyed_edits(text, starts, exprs, Enum.filter(Enum.uniq(here), fn {_, _, _, _, fields} -> fields <= -67 and fields >= -71 end))
-    all = declarations ++ kept ++ calls ++ modules ++ options ++ keyed ++ emptied_edits(text, starts, here) ++ port_edits(text, starts, here) ++ wraps ++ serving ++ impl_edits(text) ++ sigil_edits(text, starts)
+    all = declarations ++ kept ++ calls ++ modules ++ options ++ keyed ++ emptied_edits(text, starts, here) ++ port_edits(text, starts, here) ++ wraps ++ serving ++ impl_edits(text)
     outside = Enum.filter(all, fn e -> not Enum.any?(settled, fn s -> e.start >= s.start and e.stop <= s.stop and not (e.start == s.start and e.stop == s.stop) and not closes_before?(e, s) end) end)
     # (%Name{...} written as the struct's whole name, which a function a
     # pattern is made into is given too.)
@@ -2805,41 +2805,185 @@ defmodule AlchemTagged do
   end
 
   # @impl true, which the compiler does not read: spaces in its place.
-  # Elixir's ~c and ~s read the escapes of their text, \n a line break,
-  # where the compiler's sigils keep the backslash: one whose text has a
-  # backslash and holds no value is given as the string of that text,
-  # String.to_charlist of it for ~c.
+  # Elixir's ~s, ~c and ~w read the escapes of their text as a string's
+  # (\n a line break, \d DEL, \0 a zero byte, \xHH, \uHHHH and \u{H...},
+  # and any other character after a backslash as itself), outside the
+  # #{...} that interpolate; \#{ is no interpolation. The compiler's
+  # sigils keep the text as written, so one that holds a backslash is
+  # given as what it stands for: a string; for ~c its code points, or
+  # String.to_charlist of the string where it interpolates; for ~w its
+  # words (atoms with a, charlists with c), or String.split of the string.
+  # ~c that interpolates and ~w with a modifier are given so too.
   def escaped_sigil?(text: string): boolean do
-    (String.contains?(text, "~c") or String.contains?(text, "~s")) and String.contains?(text, "\\")
+    (String.contains?(text, "~s") and String.contains?(text, "\\")) or String.contains?(text, "~c") or String.contains?(text, "~w") or String.contains?(text, "~W")
+  end
+  # The sigils written anew before anything else is (sigil_edits), and
+  # where the checker saw something after one on its line, moved as far.
+  def sigils_first(files: list[tuple[string, string]], made_all: list[tuple[string, integer, integer, string, integer]]): tuple[list[tuple[string, string]], list[tuple[string, integer, integer, string, integer]]] do
+    done = Enum.map(files, fn {path, text} -> {path, text, if escaped_sigil?(text) do Enum.sort_by(sigil_edits(text, line_starts(text)), fn e -> 0 - e.start end) else [] end} end)
+    texts = Enum.map(done, fn {path, text, es} -> {path, if es == [] do text else applied(text, es) end} end)
+    moves = Enum.flat_map(done, fn {path, text, es} -> Enum.map(es, fn e -> sigil_move(path, text, e) end) end)
+    {texts, Enum.map(made_all, fn {path, line, column, said, fields} -> {path, line, column + sigil_shift(moves, path, line, column), said, fields} end)}
+  end
+  def sigil_move(path: string, text: string, e: Edit): tuple[string, integer, integer, integer] do
+    lines = String.split(AlchemLexer.part(text, 0, e.start), "\n")
+    {path, length(lines), String.length(List.last(lines, "")) + 1, String.length(e.text) - String.length(AlchemLexer.part(text, e.start, e.stop))}
+  end
+  def sigil_shift(moves: list[tuple[string, integer, integer, integer]], path: string, line: integer, column: integer): integer do
+    Enum.sum(Enum.map(moves, fn {p, l, c, d} -> if p == path and l == line and column > c do d else 0 end end))
   end
   def sigil_edits(text: string, starts: map[integer, integer]): list[Edit] do
     if not escaped_sigil?(text) do [] else
       case AlchemLexer.scan(text) do
         error(_) -> []
-        ok({tokens, _}) ->
-          Enum.flat_map(tokens, fn t ->
-            at = if t.kind == "sigil" do offset(text, starts, t.line, t.column) else -1 end
-            letter = AlchemLexer.byte(text, at + 1)
-            opened = AlchemLexer.byte(text, at + 2)
-            close = if opened == 40 do 41 else if opened == 91 do 93 else if opened == 123 do 125 else if opened == 60 do 62 else opened end end end end
-            stop = if at < 0 or (letter != 99 and letter != 115) or AlchemLexer.starts?(text, at + 2, "\"\"\"") do -1 else sigil_close(text, at + 3, close) end
-            body = if stop < 0 do "" else AlchemLexer.part(text, at + 3, stop) end
-            if stop < 0 or not String.contains?(body, "\\") or String.contains?(body, "\u{23}{") do [] else
-              quoted = if close == 34 do body else String.replace(String.replace(body, "\\" <> AlchemLexer.part(text, stop, stop + 1), AlchemLexer.part(text, stop, stop + 1)), "\"", "\\\"") end
-              [%Edit{start: at, stop: stop + 1, text: if letter == 99 do "String.to_charlist(\"" <> quoted <> "\")" else "\"" <> quoted <> "\"" end}]
-            end
-          end)
+        ok({tokens, _}) -> Enum.flat_map(tokens, fn t -> if t.kind == "sigil" do sigil_edit(text, offset(text, starts, t.line, t.column)) else [] end end)
       end
     end
   end
-  # Where a one-line sigil's text closes, from at: -1 where its line ends first.
+  def sigil_edit(text: string, at: integer): list[Edit] do
+    letter = AlchemLexer.byte(text, at + 1)
+    close = sigil_closer(AlchemLexer.byte(text, at + 2))
+    stop = if at < 0 or not (letter in [87, 99, 115, 119]) or close == 0 or AlchemLexer.starts?(text, at + 2, "\"\"\"") do -1 else sigil_close(text, at + 3, close) end
+    if stop < 0 do [] else
+      mods = sigil_mods(text, stop + 1)
+      body = AlchemLexer.part(text, at + 3, stop)
+      parts = if letter == 87 do [] else sigil_parts(body, 0, 0, []) end
+      raw = String.replace(body, "\\" <> AlchemLexer.part(text, stop, stop + 1), AlchemLexer.part(text, stop, stop + 1))
+      made = if letter == 87 do sigil_words(true, false, mods, raw, "") else if parts == [] do "" else sigil_made(letter, parts, mods) end end
+      if made == "" do [] else [%Edit{start: at, stop: stop + 1 + byte_size(mods), text: made}] end
+    end
+  end
+  def sigil_closer(opened: integer): integer do
+    if opened == 40 do 41 else if opened == 91 do 93 else if opened == 123 do 125 else if opened == 60 do 62 else
+      if opened in [47, 124, 34, 39] do opened else 0 end
+    end end end end
+  end
+  # The modifier letters at at.
+  def sigil_mods(text: string, at: integer): string do
+    b = AlchemLexer.byte(text, at)
+    if b >= 97 and b <= 122 do AlchemLexer.part(text, at, at + 1) <> sigil_mods(text, at + 1) else "" end
+  end
+  # Where a one-line sigil's text closes, from at: -1 where its line ends
+  # first. A #{...} is passed over whole.
   def sigil_close(text: string, at: integer, close: integer): integer do
     b = AlchemLexer.byte(text, at)
     if b < 0 or b == 10 do -1 else
       if b == 92 do sigil_close(text, at + 2, close) else
-        if b == close do at else sigil_close(text, at + 1, close) end
+        if b == 35 and AlchemLexer.byte(text, at + 1) == 123 do
+          {last, wrong} = AlchemLexer.interpolation_end(text, at)
+          if wrong != "" do -1 else sigil_close(text, last + 1, close) end
+        else
+          if b == close do at else sigil_close(text, at + 1, close) end
+        end
       end
     end
+  end
+  # The text as its pieces, in order: {:text, what it says, its escapes
+  # read} and {:hole, the #{...} as written}. [] where an escape is not one.
+  def sigil_parts(body: string, i: integer, from: integer, done: list[tuple[atom, string]]): list[tuple[atom, string]] do
+    b = AlchemLexer.byte(body, i)
+    if b < 0 do Enum.reverse(sigil_piece(body, from, i, done)) else
+      if b == 92 do sigil_parts(body, i + 2, from, done) else
+        if b == 35 and AlchemLexer.byte(body, i + 1) == 123 do
+          {last, _} = AlchemLexer.interpolation_end(body, i)
+          sigil_parts(body, last + 1, last + 1, [{:hole, AlchemLexer.part(body, i, last + 1)} | sigil_piece(body, from, i, done)])
+        else sigil_parts(body, i + 1, from, done) end
+      end
+    end
+  end
+  def sigil_piece(body: string, from: integer, i: integer, done: list[tuple[atom, string]]): list[tuple[atom, string]] do
+    if i <= from do done else [{:text, AlchemLexer.part(body, from, i)} | done] end
+  end
+  def sigil_made(letter: integer, parts: list[tuple[atom, string]], mods: string): string do
+    read = Enum.map(parts, fn {k, s} -> if k == :text do {k, sigil_read(s, 0, "")} else {k, s} end end)
+    bad = Enum.any?(read, fn {k, s} -> k == :text and s == "\u{0}bad" end)
+    holes = Enum.any?(parts, fn {k, _} -> k == :hole end)
+    slashed = Enum.any?(parts, fn {k, s} -> k == :text and String.contains?(s, "\\") end)
+    whole = Enum.join(Enum.map(read, fn {k, s} -> if k == :text do s else "" end end), "")
+    quoted = "\"" <> Enum.join(Enum.map(read, fn {k, s} -> if k == :text do sigil_quoted(s) else s end end), "") <> "\""
+    if bad do "" else
+      if letter == 115 do (if slashed and mods == "" do quoted else "" end) else
+        if letter == 99 do sigil_chars(slashed, holes, mods, whole, quoted) else sigil_words(slashed, holes, mods, whole, quoted) end
+      end
+    end
+  end
+  def sigil_chars(slashed: boolean, holes: boolean, mods: string, whole: string, quoted: string): string do
+    if mods != "" or not (slashed or holes) do "" else
+      if holes do "String.to_charlist(" <> quoted <> ")" else
+        if whole == "" or not String.valid?(whole) do "" else "[" <> Enum.join(Enum.map(String.to_charlist(whole), fn n -> Integer.to_string(n) end), ", ") <> "]" end
+      end
+    end
+  end
+  def sigil_words(slashed: boolean, holes: boolean, mods: string, whole: string, quoted: string): string do
+    kind = if mods == "a" do 1 else if mods == "c" do 2 else if mods == "s" or mods == "" do 0 else -1 end end end
+    if kind < 0 or not (slashed or mods != "") do "" else
+      if holes do
+        split = "String.split(" <> quoted <> ")"
+        if kind == 1 do "Enum.map(" <> split <> ", &String.to_atom/1)" else if kind == 2 do "Enum.map(" <> split <> ", &String.to_charlist/1)" else split end end
+      else
+        words = String.split(whole)
+        if words == [] do "" else "[" <> Enum.join(Enum.map(words, fn w -> sigil_word(w, kind) end), ", ") <> "]" end
+      end
+    end
+  end
+  def sigil_word(w: string, kind: integer): string do
+    if kind == 1 do (if Regex.match?(~r/^[a-z_][a-zA-Z0-9_@]*[?!]?$/, w) do ":" <> w else ":" <> "\"" <> sigil_quoted(w) <> "\"" end) else
+      if kind == 2 do "[" <> Enum.join(Enum.map(String.to_charlist(w), fn n -> Integer.to_string(n) end), ", ") <> "]" else "\"" <> sigil_quoted(w) <> "\"" end
+    end
+  end
+  # A text's escapes read as Elixir reads them; "\u{0}bad" where one is
+  # not an escape (\x without two hexadecimal digits, \u without a code
+  # point).
+  def sigil_read(s: string, i: integer, done: string): string do
+    b = AlchemLexer.byte(s, i)
+    if b < 0 do done else
+      if b != 92 do sigil_read(s, i + 1, done <> AlchemLexer.part(s, i, i + 1)) else
+        {got, next} = sigil_escape(s, i + 1)
+        if got == "\u{0}bad" do got else sigil_read(s, next, done <> got) end
+      end
+    end
+  end
+  def sigil_escape(s: string, i: integer): tuple[string, integer] do
+    b = AlchemLexer.byte(s, i)
+    plain = Enum.find_index([48, 97, 98, 100, 101, 102, 110, 114, 115, 116, 118], fn x -> x == b end)
+    case plain do
+      some(k) -> {<<Enum.at([0, 7, 8, 127, 27, 12, 10, 13, 32, 9, 11], k, 0)>>, i + 1}
+      none ->
+        if b == 120 do sigil_hex(s, i + 1) else
+          if b == 117 do sigil_point(s, i + 1) else
+            if b == 10 do {"", i + 1} else if b < 0 do {"\\", i} else {AlchemLexer.part(s, i, i + 1), i + 1} end end
+          end
+        end
+    end
+  end
+  def sigil_hex(s: string, i: integer): tuple[string, integer] do
+    case Integer.parse(AlchemLexer.part(s, i, i + 2), 16) do
+      ok(n) -> if byte_size(AlchemLexer.part(s, i, i + 2)) == 2 and Regex.match?(~r/^[0-9a-fA-F]{2}$/, AlchemLexer.part(s, i, i + 2)) do {<<n>>, i + 2} else {"\u{0}bad", i} end
+      error(_) -> {"\u{0}bad", i}
+    end
+  end
+  def sigil_point(s: string, i: integer): tuple[string, integer] do
+    braced = AlchemLexer.byte(s, i) == 123
+    last = if braced do AlchemLexer.find(s, i, "}") else i + 4 end
+    digits = if braced do AlchemLexer.part(s, i + 1, if last < 0 do i + 1 else last end) else AlchemLexer.part(s, i, i + 4) end
+    size = byte_size(digits)
+    good = size >= 1 and size <= 6 and (braced or size == 4) and Enum.all?(String.to_charlist(digits), fn c -> AlchemLexer.hex?(c) end)
+    code = if good do AlchemLexer.hex_value(digits) else -1 end
+    if code < 0 or code > 1114111 do {"\u{0}bad", i} else {List.to_string([code]), if braced do last + 1 else i + 4 end} end
+  end
+  # A text as it is written between a string's quotes.
+  def sigil_quoted(s: string): string do
+    Enum.join(Enum.reverse(sigil_chars_of(s, 0, String.valid?(s), [])), "")
+  end
+  def sigil_chars_of(s: string, k: integer, valid: boolean, done: list[string]): list[string] do
+    if k >= byte_size(s) do done else sigil_chars_of(s, k + 1, valid, [sigil_char(s, AlchemLexer.byte(s, k), k, valid) | done]) end
+  end
+  def sigil_char(s: string, b: integer, k: integer, valid: boolean): string do
+    if b == 34 do "\\\"" else if b == 92 do "\\\\" else if b == 10 do "\\n" else if b == 9 do "\\t" else if b == 13 do "\\r" else
+      if b == 35 and AlchemLexer.byte(s, k + 1) == 123 do "\\#" else
+        if b < 32 or b == 127 or (b >= 128 and not valid) do "\\x" <> String.pad_leading(Integer.to_string(b, 16), 2, "0") else <<b>> end
+      end
+    end end end end end
   end
   def impl_edits(text: string): list[Edit] do
     if not String.contains?(text, "@impl") do [] else impl_from(text, 0, []) end
@@ -3787,7 +3931,7 @@ defmodule AlchemTagged do
   # A bundle (tools/alchem-bundle.alc: "#alchem-bundle N", a line
   # "# length path" for each file, then the files) with its files rewritten.
   def bundle_rewritten(bundle: string, made: list[tuple[string, integer, integer, string, integer]]): string do
-    if errors_kept([bundle], made) == [] and errors_named(bundle) == [] and not erlang_text?(bundle) and not String.contains?(bundle, ", do:") and not String.contains?(bundle, "@type") and not String.contains?(bundle, "@opaque") and not elixir_spelled?(bundle) and not served?(bundle) and not String.contains?(bundle, "<<") and not String.contains?(bundle, "match?(") and bracketed(bundle) == bundle do bundle else
+    if errors_kept([bundle], made) == [] and errors_named(bundle) == [] and not erlang_text?(bundle) and not String.contains?(bundle, ", do:") and not String.contains?(bundle, "@type") and not String.contains?(bundle, "@opaque") and not elixir_spelled?(bundle) and not served?(bundle) and not String.contains?(bundle, "<<") and not String.contains?(bundle, "match?(") and not escaped_sigil?(bundle) and bracketed(bundle) == bundle do bundle else
       case bundle_files(bundle) do
         none -> bundle
         some(files) ->

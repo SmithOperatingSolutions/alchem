@@ -18,7 +18,10 @@ otherwise asks the servers of /etc/resolv.conf.
 
 Each native program runs under scripts/limited in a session of its own,
 which is killed whole when the program is done or out of time: a server
-that never stops is exactly what hangs."""
+that never stops is exactly what hangs.
+
+A program that fails ends with status 1, as Elixir's scripts do, where the
+reference's ended with 2 (elixir_forms.ended)."""
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import importlib.util
@@ -29,7 +32,7 @@ import subprocess
 from placing import placed
 import sys
 import tempfile
-from elixir_forms import options
+from elixir_forms import options, ended
 
 ROOT=Path(__file__).resolve().parents[1]
 
@@ -2910,7 +2913,7 @@ def verify(compiler):
         with ThreadPoolExecutor(6) as pool:
             got=list(pool.map(lambda item:run(compiler,item[1][0],base,item[0]),enumerate(todo)))
         for (source,status,stdout,stderr),result in zip(todo,got):
-            assert result==(status,options(stdout),options(stderr)),(source,result,(status,stdout,stderr))
+            assert result==(ended(status),options(stdout),options(stderr)),(source,result,(status,stdout,stderr))
         for source in REJECTS:
             result=subprocess.run([str(compiler)],input=source.encode(),capture_output=True,env={'PATH':''},timeout=120)
             assert (result.returncode,result.stdout)==(65,b''),(source,result.returncode)

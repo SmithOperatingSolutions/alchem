@@ -23,7 +23,6 @@ PATHS=(
   .github/scripts
   mise.toml
   examples
-  tests/fixtures
   benchmarks/alchem/suite/processes.alc
   docs/library-reference.md
   docs/elixir-parity.md

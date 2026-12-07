@@ -92,7 +92,7 @@ def verify(compiler):
         for data,base in failures:
             run=subprocess.run([str(build('defmodule M do def main() do System.halt(String.to_integer('+literal(data)+('' if base is None else f',{base}')+')) end end'))],capture_output=True,env={'PATH':''},timeout=120)
             reason=b'base must be between 2 and 36' if base is not None and not 2<=base<=36 else parse(data,base).split(b' is not an integer')[0]+b' is not an integer'
-            assert (run.returncode,run.stdout,run.stderr)==(2,b'',b'<stdin>:1:42: '+reason+b'\n  at M.main (<stdin>:1)\n'),(data,base,run)
+            assert (run.returncode,run.stdout,run.stderr)==(1,b'',b'<stdin>:1:42: '+reason+b'\n  at M.main (<stdin>:1)\n'),(data,base,run)
         # Shared runtimes sit beyond the user functions: the full 65535 may use
         # them (one program calls both, since a compile that large is slow).
         helpers=lambda count:''.join(f'def f{i}(n: integer): integer do n+1 end ' for i in range(count))

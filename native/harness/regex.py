@@ -5,12 +5,15 @@ runs it: programs written out, and 468 generated patterns each tried on a
 subject through match?, run, scan, split, replace (a template, a function of
 the match and one of its groups) and named_captures, a ~r compiled with the
 program where it can be written as one and Regex.compile otherwise. Programs
-that end with a failure are among them, with its trace."""
+that end with a failure are among them, with its trace.
+
+A program that fails ends with status 1, as Elixir's scripts do, where the
+reference's ended with 2 (elixir_forms.ended)."""
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
-from elixir_forms import options
+from elixir_forms import options, ended
 
 # (program, status, standard output, standard error) as the pinned compiler runs it
 RUNS=[('defmodule Main do\n'
@@ -2139,7 +2142,8 @@ RUNS=[('defmodule Main do\n'
   b'A1\x1eN:\x1f\nM:false\x1eR:NONE\x1eS:\x1eP:Bb-22bb\x1eQ:Bb-22bb\x1eX:Bb-22bb\x1eF:Bb-22bb\x1eG:Bb-22bb\x1eN:NONE\x1f\nE:error parsing regexp: i'
   b'nvalid nested repetition operator: `?*`\x1f\nM:false\x1eR:NONE\x1eS:\x1eP:-B B\x1eQ:-B B\x1eX:-B B\x1eF:-B B\x1eG:-B B\x1eN:NONE\x1f\n',
   b'')]
-# (program, standard output, message) of programs that end with status 2
+# (program, standard output, message) of programs that fail: status 1 (the
+# reference's 2)
 FAILS=[]
 # programs the pinned compiler rejects
 REJECTS=['defmodule Main do\n  def main() do\n    IO.puts(inspect(~r/a/ == ~r/a/))\n  end\nend\n',
@@ -2252,13 +2256,13 @@ def verify(compiler):
             assert (result.returncode,result.stderr)==(0,b''),(source,result.returncode,result.stderr)
             out.unlink(missing_ok=True);out.write_bytes(result.stdout);out.chmod(0o700)
             run=subprocess.run([str(out)],capture_output=True,env={'PATH':''},timeout=60)
-            assert (run.returncode,run.stdout,run.stderr)==(status,options(stdout),options(stderr)),(source,run)
+            assert (run.returncode,run.stdout,run.stderr)==(ended(status),options(stdout),options(stderr)),(source,run)
         for source,stdout,message in FAILS:
             result=subprocess.run([str(compiler)],input=source.encode(),capture_output=True,env={'PATH':''},timeout=120)
             assert (result.returncode,result.stderr)==(0,b''),(source,result.returncode,result.stderr)
             out.unlink(missing_ok=True);out.write_bytes(result.stdout);out.chmod(0o700)
             run=subprocess.run([str(out)],capture_output=True,env={'PATH':''},timeout=60)
-            assert (run.returncode,run.stdout)==(2,stdout) and run.stderr.split(b'\n')[0].split(b': ',1)[1]==message,(source,run)
+            assert (run.returncode,run.stdout)==(1,stdout) and run.stderr.split(b'\n')[0].split(b': ',1)[1]==message,(source,run)
         for source in REJECTS:
             result=subprocess.run([str(compiler)],input=source.encode(),capture_output=True,env={'PATH':''},timeout=120)
             assert (result.returncode,result.stdout)==(65,b''),(source,result.returncode)

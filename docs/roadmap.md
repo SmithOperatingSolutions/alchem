@@ -129,7 +129,7 @@ go vet ./... && gofmt -l .                 # both must be clean
 go test -race -count=20 ./compiler/actor   # after any runtime concurrency change
 go test -run '^$' -bench . -benchmem ./compiler/actor
 go run ./benchmarks/harness -runs 7        # Alchem, Go and, when installed, Elixir
-go run ./cmd/alchem test tests/fixtures    # every fixture through the CLI
+go run ./cmd/alchem test tests/testdata    # the Go CLI's contract program
 ```
 
 Run the harness before and after a performance change on the same machine and record both; figures from different machines are not comparable. The **Benchmarks** workflow remains the reference for the published table.

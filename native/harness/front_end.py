@@ -130,7 +130,11 @@ def quiet(seen, text, pinned=None):
             or (pinned is not None and pinned[0] != 0 and RESCUED in seen[1])
             or (pinned is not None and pinned[0] != 0 and pinned[1].endswith(STATEMENT))
             or (pinned is not None and pinned[0] != 0 and bool(MIXED.search(pinned[1])))
-            or (pinned is not None and pinned[0] != 0 and bool(VOIDED.search(pinned[1]))))
+            or (pinned is not None and pinned[0] != 0 and bool(VOIDED.search(pinned[1])))
+            or (pinned is not None and pinned[0] != 0 and bool(SIGILED.search(pinned[1]))))
+# A ~c that interpolates and ~W, which Elixir takes: taken, or the text
+# refused for what follows.
+SIGILED = re.compile(r': (~c does not interpolate|unknown sigil ~W: [^\n]*)\n$')
 # A call of no value whose value is read, IO.puts(text) among them, which is
 # Elixir's :ok: taken, or the text refused for what follows.
 VOIDED = re.compile(r'(: \S+ returns no value|: IO\.puts/1 is undefined; IO\.puts takes 2 arguments)\n$')
@@ -166,7 +170,8 @@ EXPLAINED = 1991
 # refused for what follows. Six give an integer from a try's body and a
 # string from its rescue or catch, which Elixir takes (#351): taken, or
 # refused for what follows.
-PROBED = 394
+# Two write a ~c that interpolates or a ~W, which Elixir takes.
+PROBED = 392
 
 
 def verify(compiler):

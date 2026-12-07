@@ -82,8 +82,9 @@ Where a function's result now follows Elixir's and the reference's did not
 `nil` from `Task.yield`: `elixir_forms.STARTED`), the tests that call it
 are this compiler's alone: `tests/fixtures` (the test files) and
 `tests/programs` (programs with the output they give beside them, run by
-`alchem test` as a directory of programs), which the gate `fixtures` runs
-with the shared `../tests/fixtures`. A text of a gate that holds the
+`alchem test` as a directory of programs), which the gate `fixtures` runs;
+the Go compiler's shared `../tests/fixtures` has moved into them and into
+`tests/elixir`. A text of a gate that holds the
 reference's word for such a call departs from it (`started`), and a program
 written for the reference binds the start to what it gives beside `:ok`
 (`bound`, `matched`).
@@ -172,8 +173,8 @@ measure where Go's coverage gate held the Go compiler's. It builds `alchem`
 from a copy of the library in which every function but Sys's starts by
 writing its number, once per program, to the file `ALCHEM_LIBRARY_COVER`
 names; runs the programs of `tests/elixir` (as Alchem and as Elixir writes
-them), `tests/programs`, the test files of `tests/fixtures` and
-`../tests/fixtures`, and the tests of `examples/kv` with it; and counts the
+them), `tests/programs`, the test files of `tests/fixtures`, and the tests of
+`examples/kv` with it; and counts the
 functions that ran. A function is the library's unit here, one `#:` entry:
 a function counts once one of its clauses has run. Its `FLOOR` (in tenths
 of a percent) only moves up: below it the gate fails, and five tenths or

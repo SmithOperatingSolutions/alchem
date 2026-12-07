@@ -1,9 +1,13 @@
 #!/usr/bin/env python3
-"""Anonymous functions, captured bindings and calls through function values."""
+"""Anonymous functions, captured bindings and calls through function values.
+
+A program that fails ends with status 1, as Elixir's scripts do, where the
+reference's ended with 2 (elixir_forms.ended)."""
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
+from elixir_forms import ended
 
 # (helpers, main body, stdout, status): outcomes equal the pinned upstream `alchem run`.
 CASES=[
@@ -134,7 +138,7 @@ def verify(compiler):
             assert compiled(helpers,body).stdout==result.stdout,'closure determinism'
             out=root/'out';out.unlink(missing_ok=True);out.write_bytes(result.stdout);out.chmod(0o700)
             run=subprocess.run([str(out)],capture_output=True,env={'PATH':''},timeout=120)
-            assert (run.returncode,run.stdout,run.stderr)==(status,stdout,b''),(body[:120],run)
+            assert (run.returncode,run.stdout,run.stderr)==(ended(status),stdout,b''),(body[:120],run)
         # Closure records come from the arena; unbounded recursion through a value stops at the call depth limit
         # (0 + spin: a call that is the function's whole value would loop instead).
         for helpers,body,status in [
@@ -144,7 +148,7 @@ def verify(compiler):
             assert (result.returncode,result.stderr)==(0,b''),(body,result.returncode)
             out=root/'out';out.unlink(missing_ok=True);out.write_bytes(result.stdout);out.chmod(0o700)
             run=subprocess.run([str(out)],capture_output=True,env={'PATH':''},timeout=120)
-            assert (run.returncode,run.stdout)==(status,b''),(body,run.returncode)
+            assert (run.returncode,run.stdout)==(ended(status),b''),(body,run.returncode)
             assert run.stderr==b'' if status!=2 else run.stderr.split(b'\n')[:2]==[b'<stdin>:1:138: call depth exceeded',b'  at M.spin (<stdin>:1)'],(body,run.stderr[:120])
         for helpers,body,label in REJECTIONS:
             result=compiled(helpers,body)

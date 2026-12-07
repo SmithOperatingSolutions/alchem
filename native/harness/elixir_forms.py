@@ -286,6 +286,14 @@ def keyworded(text):
     return ''.join(out)
 
 
+def ended(status):
+    """The status of a run the reference ended with status: a program that
+    fails (an uncaught raise, throw or exit, a failed assert, a value that
+    does not match) ends with 1, as Elixir's scripts end, where the
+    reference ended it with 2. No recorded program ends with 2 otherwise."""
+    return 1 if status == 2 else status
+
+
 def options(text):
     """The reference's options and results as Elixir writes them: some(x) is
     x and none nil, ok(x) is {:ok, x} and error(e) {:error, e}, wherever

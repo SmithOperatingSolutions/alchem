@@ -1,7 +1,9 @@
 # Failure traces
 
-A program that cannot go on ends as the pinned runtime ends it: status 2 and,
-on standard error, the place and the reason, then one line per active call.
+A program that cannot go on ends as the pinned runtime ends it, but for its
+status: 1, as an Elixir script that fails ends (the pinned runtime's was 2),
+and, on standard error, the place and the reason, then one line per active
+call.
 
 ```
 /work/lib/util.alc:3:5: pattern match failed

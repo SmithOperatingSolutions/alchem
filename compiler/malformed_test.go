@@ -20,7 +20,7 @@ func TestMalformedProgramsAreReported(t *testing.T) {
 		t.Skip("checks thousands of programs")
 	}
 	var sources []string
-	for _, pattern := range []string{"../tests/fixtures/*.alc", "testdata/*/*.alc", "../examples/*.alc", "../examples/kv/lib/*.alc"} {
+	for _, pattern := range []string{"testdata/*/*.alc", "../examples/*.alc", "../examples/kv/lib/*.alc"} {
 		found, err := filepath.Glob(filepath.FromSlash(pattern))
 		if err != nil {
 			t.Fatal(err)

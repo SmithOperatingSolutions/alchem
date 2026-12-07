@@ -1,8 +1,12 @@
-"""Shared source rendering and independent native component verification."""
+"""Shared source rendering and independent native component verification.
+
+A program that fails ends with status 1, as Elixir's scripts do, where the
+reference's ended with 2 (elixir_forms.ended)."""
 import os
 from pathlib import Path
 import subprocess
 import tempfile
+from elixir_forms import ended
 
 
 def product(values):
@@ -29,13 +33,15 @@ def verify_program(source,compiler,root,label,status=0):
     # Status 71 is an exhausted arena: the run is held to the arena's 4 MiB floor
     # (an unlimited run reserves 16 GiB lazily and would take that much first).
     from native_memory import floor_arena
-    # Status 2 is a program stopped by the runtime: calls nested too deep, or
-    # the reason given with the status as (2, reason).
+    # Status 2, as the reference gave it, is a program stopped by the runtime:
+    # calls nested too deep, or the reason given with the status as (2,
+    # reason). Such a program ends with 1, as Elixir's scripts do
+    # (elixir_forms.ended).
     reason=b'call depth exceeded'
     if isinstance(status,tuple):status,reason=status
     run=subprocess.run([str(output)],capture_output=True,env={'PATH':''},timeout=120,preexec_fn=floor_arena(output) if status==71 else None)
     stopped=run.stderr.split(b'\n')[0].endswith(b': '+reason) if status==2 else run.stderr==b''
-    assert (run.returncode,run.stdout)==(status,b'') and stopped,(label,'self-host execution',run.returncode,run.stderr[:200])
+    assert (run.returncode,run.stdout)==(ended(status),b'') and stopped,(label,'self-host execution',run.returncode,run.stderr[:200])
 
 
 def _one(item):
