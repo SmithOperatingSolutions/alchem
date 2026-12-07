@@ -17,6 +17,15 @@ EXPORT int64_t recorded_total(void) { return recorded_sum; }
 typedef int64_t (*one)(int64_t);
 typedef double (*mix)(int32_t, double, int64_t, float);
 typedef void (*tick)(int64_t);
+typedef int64_t (*named)(const char *);
+typedef _Bool (*test)(double);
+
+EXPORT int64_t name_length(named f) { return f("callback") * 100 + f(""); }
+EXPORT int64_t count_true(test f, int64_t n) {
+    int64_t yes = 0;
+    for (int64_t i = 0; i < n; i++) yes += f(i * 0.5) ? 1 : 0;
+    return yes;
+}
 
 EXPORT int64_t apply(one f, int64_t x) { return f(x) + 1; }
 EXPORT int64_t apply_each(one f, int64_t n) {

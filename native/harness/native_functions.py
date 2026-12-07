@@ -78,6 +78,17 @@ FAILING = [
     ('small', 'integer, integer', 'thrice', 'thrice(2)', 2, b'before\n', 'the native function thrice of Elixir.Small is not loaded'),
     ('small', 'integer, pid', 'twice', 'add(40, 2)', 1, b'', ':8:3: unsupported syntax: the @spec of the native function add writes pid: a native function takes and gives integers'),
 ]
+# NIF.callback of a function that is no callback is refused where it stands.
+NO_CALLBACK = '''defmodule Calls do
+  use NIF, linux: "./none.so", macos: "./none.so", windows: "./none.dll"
+
+  def plain(x), do: x
+
+  def main do
+    IO.inspect(NIF.callback(&plain/1))
+  end
+end
+'''
 # What NIF.load gives: Elixir's {:error, {reason, text}} for a library that
 # does not load, and :ok for one that does.
 LOADED = '''defmodule Loaded do
@@ -174,6 +185,9 @@ def held(alchem, cc, base, loader):
     # (inspect breaks a long value over lines, as Elixir's does.)
     said = ' '.join(ran.stdout.decode(errors='replace').split()) + '\n'
     assert ran.returncode == 0 and said.startswith('{:error, {:load_failed, "Failed to load NIF library ./absent: ') and said.endswith(' not loaded: load_failed :ok\n'), (said, ran.stderr.decode(errors='replace')[-1000:])
+    (small / 'nocallback.alc').write_text(NO_CALLBACK)
+    ran = subprocess.run([str(alchem), 'run', 'nocallback.alc'], cwd=small, capture_output=True, timeout=300)
+    assert ran.returncode == 1 and 'nocallback.alc:7:16: unsupported syntax: NIF.callback(&Calls.plain/1): Calls.plain/1 is no callback' in ran.stderr.decode(errors='replace'), (ran.returncode, ran.stderr.decode(errors='replace')[-1000:])
     # A program built is a dynamically linked one that runs on its own,
     # and one without a native function is static as before.
     (small / 'built.alc').write_text(BUILT)

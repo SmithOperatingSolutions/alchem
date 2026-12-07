@@ -7,6 +7,21 @@ defmodule Calls do
   def apply_each(_f, _n), do: NIF.error(:nif_not_loaded)
   @spec mixed(NIF.pointer()) :: float
   def mixed(_f), do: NIF.error(:nif_not_loaded)
+  @spec name_length(NIF.pointer()) :: integer
+  def name_length(_f), do: NIF.error(:nif_not_loaded)
+  @spec count_true(NIF.pointer(), integer) :: integer
+  def count_true(_f, _n), do: NIF.error(:nif_not_loaded)
+
+  @spec measure(NIF.cstring()) :: integer
+  def measure(text) do
+    String.length(text)
+  end
+
+  @spec big?(float) :: boolean
+  def big?(x) do
+    x >= 2.0
+  end
+
   @spec start(NIF.pointer(), integer) :: :ok
   def start(_f, _n), do: NIF.error(:nif_not_loaded)
 
@@ -80,6 +95,8 @@ defmodule Main do
     LibC.qsort(numbers, 5, 4, NIF.callback(&LibC.compare/2))
     <<a::little-signed-32, b::little-signed-32, c::little-signed-32, d::little-signed-32, f::little-signed-32>> = NIF.read(numbers)
     IO.inspect([a, b, c, d, f])
+    IO.inspect(Calls.name_length(NIF.callback(&Calls.measure/1)))
+    IO.inspect(Calls.count_true(NIF.callback(&Calls.big?/1), 10))
     IO.inspect(Calls.apply_each(NIF.callback(&Calls.refuse/1), 2))
     result =
       try do
