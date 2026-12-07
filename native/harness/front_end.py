@@ -120,15 +120,20 @@ MODULE_ATOM = re.compile(r':\d+:\d+: undefined binding [A-Z]\w*(?:\.[A-Z]\w*)*\n
 def quiet(seen, text, pinned=None):
     """What check may say that is not the pinned compiler's word: nothing,
     its own message, that an extern the text has is gone, what follows a
-    module's name the pinned checker did not take, or anything of a text
+    module's name the pinned checker did not take, anything of a text
     that calls a function whose result follows Elixir where the pinned
-    one's did not (elixir_forms.started)."""
+    one's did not (elixir_forms.started), or of one whose refusal was a
+    value read from a call that gives nothing, Elixir's :ok (VOIDED)."""
     return (seen[0] == 0 or any(word in seen[1] for word in UNEXPLAINED) or (EXTERN in seen[1] and 'extern ' in text)
             or (pinned is not None and pinned[0] != 0 and bool(MODULE_ATOM.search(pinned[1]))) or started(text)
             or (pinned is not None and pinned[0] != 0 and bool(EMPTY.search(pinned[1])))
             or (pinned is not None and pinned[0] != 0 and RESCUED in seen[1])
             or (pinned is not None and pinned[0] != 0 and pinned[1].endswith(STATEMENT))
-            or (pinned is not None and pinned[0] != 0 and bool(MIXED.search(pinned[1]))))
+            or (pinned is not None and pinned[0] != 0 and bool(MIXED.search(pinned[1])))
+            or (pinned is not None and pinned[0] != 0 and bool(VOIDED.search(pinned[1]))))
+# A call of no value whose value is read, IO.puts(text) among them, which is
+# Elixir's :ok: taken, or the text refused for what follows.
+VOIDED = re.compile(r'(: \S+ returns no value|: IO\.puts/1 is undefined; IO\.puts takes 2 arguments)\n$')
 # Arms of an if, case or with that give plain values of several types,
 # which Elixir takes: taken, or the text refused for what follows.
 MIXED = re.compile(r': expected (string|integer|float|boolean|atom), found (string|integer|float|boolean|atom)\n$')
@@ -144,8 +149,9 @@ RESCUED = 'RuntimeError.RuntimeError'
 # result of a text reason is refused for that first. Two fewer since an
 # expression is a statement, as in Elixir: the pinned compiler refused a
 # value written as one, which check takes. One fewer since a call of a
-# name ending in ? or ! on a value parses, x.contains?(y), as in Elixir.)
-EXPLAINED = 1992
+# name ending in ? or ! on a value parses, x.contains?(y), as in Elixir.
+# One fewer since IO.puts(text) where its value is read is Elixir's :ok.)
+EXPLAINED = 1991
 # And of the probes, how many check answers as the pinned command does.
 # Four the pinned command refused compare an integer with a string in a
 # test's assert, which Elixir takes (false), as check now does. Twelve it
