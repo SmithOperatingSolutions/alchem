@@ -13,8 +13,8 @@ import (
 // The same fixture will eventually be exercised by both Go and Alchem runners.
 // Today this is the Go-side contract; native Alchem assertions are not supported.
 func TestHelloContract(t *testing.T) {
-	source := filepath.Join("fixtures", "hello.alc")
-	expected, err := os.ReadFile(filepath.Join("fixtures", "hello.stdout"))
+	source := filepath.Join("testdata", "hello.alc")
+	expected, err := os.ReadFile(filepath.Join("testdata", "hello.stdout"))
 	if err != nil {
 		t.Fatal(err)
 	}
