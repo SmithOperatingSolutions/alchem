@@ -20,5 +20,5 @@ In scope:
 
 Not vulnerabilities:
 
-- The private keys in `tests/fixtures` (`http_more.alc`, `websocket_test.alc`). They belong to a self-signed certificate used only by the HTTPS and secure WebSocket tests and protect nothing.
+- The private keys in `native/tests/programs/http_more.alc` and `tests/fixtures/websocket_test.alc`. They belong to a self-signed certificate used only by the HTTPS and secure WebSocket tests and protect nothing.
 - Programs that run untrusted Alchem source. Compiling and running a program executes it with your permissions; neither `alchem test` nor `alchem alx` is a sandbox.

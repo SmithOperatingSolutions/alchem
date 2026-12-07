@@ -133,7 +133,7 @@ func TestSharedListPrependsAreRaceFree(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		binary += ".exe"
 	}
-	source := filepath.Join("..", "tests", "fixtures", "list_sharing.alc")
+	source := filepath.Join("testdata", "shared", "list_sharing.alc")
 	err := BuildWithOptions(source, BuildOptions{Output: binary, Race: true})
 	if err != nil && strings.Contains(err.Error(), "-race is not supported") {
 		err = BuildWithOptions(source, BuildOptions{Output: binary})
