@@ -116,9 +116,11 @@ def verify(frontend,backends,saved_compilers=None):
                 run=subprocess.run([str(target)],capture_output=True,env={'PATH':''},timeout=120)
                 # A status outside 0..255 and calls nested past the depth limit stop
                 # (0+f(x+1): a call that is the function's whole value would loop, harness/tail_calls.py)
-                # the program with status 2 and a trace, as in the pinned runtime.
+                # the program with a trace, as in the pinned runtime, and status 1, as
+                # Elixir's scripts end where the pinned runtime ended with 2
+                # (elixir_forms.ended).
                 want=b'<stdin>:1:20: call depth exceeded\n  at M.f (<stdin>:1)\n' if 'f(x+1)' in source else b'<stdin>:1:30: exit status must be between 0 and 255\n  at M.main (<stdin>:1)\n'
-                assert (run.returncode,run.stdout)==(2,b'') and run.stderr.startswith(want),run
+                assert (run.returncode,run.stdout)==(1,b'') and run.stderr.startswith(want),run
         assert images[0]==images[1],'bootstrap backend mismatch'
     print(f'PASS Alchem-written source compiler: {len(valid)} programs, {len(invalid)} rejections, {len(errors)} runtime limits per backend; real helpers/parameters/locals, deterministic native ELF, empty PATH')
 
