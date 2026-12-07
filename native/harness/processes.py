@@ -1934,6 +1934,89 @@ ONE_STEP=('defmodule Example do\n'
  'end\n')
 
 
+# A process reading standard input does not keep the program from ending
+# when main returns (#231): in a terminal, behind a pipe whose writer stays
+# open, and at the end of input. Each byte comes once.
+READER=('defmodule Main do\n'
+        '  def pump(parent: pid[string]): integer do\n'
+        '    case IO.binread(1) do\n'
+        '      some(b) ->\n'
+        '        Process.send(parent, b, -1)\n'
+        '        pump(parent)\n'
+        '      none -> 0\n'
+        '    end\n'
+        '  end\n'
+        '  def take(me: pid[string], n: integer): integer do\n'
+        '    if n == 0 do 0 else\n'
+        '      {ok, b} = Process.receive(me, 3000)\n'
+        '      IO.puts("got " <> inspect(ok) <> " " <> inspect(b))\n'
+        '      take(me, n - 1)\n'
+        '    end\n'
+        '  end\n'
+        '  def main() do\n'
+        '    me: pid[string] = Process.self(64)\n'
+        '    Process.spawn(fn(self: pid[integer]): integer do pump(me) end, 4)\n'
+        '    take(me, 3)\n'
+        '    IO.puts("done")\n'
+        '  end\n'
+        'end\n')
+
+
+def in_terminal(program, keys, seconds=10):
+    """program run in a raw pseudo-terminal given keys: what it wrote, its
+    status, and the seconds it took; None for a status it never reached."""
+    import pty, select, time, tty
+    pid, fd = pty.fork()
+    if pid == 0:
+        os.execv(program, [program])
+    tty.setraw(fd)
+    started = time.monotonic()
+    os.write(fd, keys)
+    out = b''
+    status = None
+    while time.monotonic() - started < seconds:
+        if select.select([fd], [], [], 0.05)[0]:
+            try: out += os.read(fd, 4096)
+            except OSError: pass
+        done, how = os.waitpid(pid, os.WNOHANG)
+        if done:
+            status = os.waitstatus_to_exitcode(how)
+            break
+    took = time.monotonic() - started
+    if status is None:
+        os.kill(pid, 9)
+        os.waitpid(pid, 0)
+    try:
+        while select.select([fd], [], [], 0)[0]: out += os.read(fd, 4096)
+    except OSError: pass
+    os.close(fd)
+    return out, status, took
+
+
+def readers(compiler, d):
+    import time
+    result=subprocess.run([str(compiler)],input=READER.encode(),capture_output=True,env={'PATH':''},timeout=120)
+    assert (result.returncode,result.stderr)==(0,b''),(result.returncode,result.stderr)
+    program=Path(d)/'reader';program.write_bytes(result.stdout);program.chmod(0o700)
+    out,status,took=in_terminal(str(program),b'ab\x1b')
+    assert (out.replace(b'\r\n',b'\n'),status)==(b'got true "a"\ngot true "b"\ngot true "\\e"\ndone\n',0) and took<3,('terminal',out,status,took)
+    # Behind a pipe whose writer stays open: the program ends all the same.
+    run=subprocess.Popen([str(program)],stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.PIPE)
+    run.stdin.write(b'xyz');run.stdin.flush()
+    started=time.monotonic()
+    try:
+        run.wait(timeout=10)
+    except subprocess.TimeoutExpired:
+        run.kill();run.wait()
+    took=time.monotonic()-started
+    out,err=run.stdout.read(),run.stderr.read()
+    run.stdin.close();run.stdout.close();run.stderr.close()
+    assert (run.returncode,out,err)==(0,b'got true "x"\ngot true "y"\ngot true "z"\ndone\n',b'') and took<3,('pipe',run.returncode,out,err,took)
+    # At the end of input every read gives none at once.
+    run=subprocess.run([str(program)],stdin=subprocess.DEVNULL,capture_output=True,timeout=10)
+    assert (run.returncode,run.stdout,run.stderr)==(0,b'got false ""\ngot false ""\ngot false ""\ndone\n',b''),('end of input',run)
+
+
 def verify(compiler):
     limited=[str(ROOT/'scripts/limited')]
     bounds=dict(PATH=os.environ.get('PATH','/usr/bin:/bin'),ALCHEM_SECONDS='30',ALCHEM_MEMORY='2G')
@@ -1962,7 +2045,8 @@ def verify(compiler):
         out.unlink(missing_ok=True);out.write_bytes(result.stdout);out.chmod(0o700)
         run=subprocess.run(limited+[str(out)],capture_output=True,env=bounds,cwd=d,timeout=120)
         assert (run.returncode,run.stdout,run.stderr)==(0,b'false\nfalse\n',b''),run
-    print(f'PASS processes: {len(RUNS)} programs run as the pinned compiler runs them, {len(REJECTS)} rejected; a failure and its trace in one step; spawn, send, receive, links, monitors, exits and their traces, timers, names, tasks, agents, servers, supervisors, registries, ports, receive assertions')
+        readers(compiler,d)
+    print(f'PASS processes: {len(RUNS)} programs run as the pinned compiler runs them, {len(REJECTS)} rejected; a failure and its trace in one step; spawn, send, receive, links, monitors, exits and their traces, timers, names, tasks, agents, servers, supervisors, registries, ports, receive assertions; a reader of standard input does not keep the program from ending')
 
 
 if __name__=='__main__':verify(Path(sys.argv[1]).resolve())

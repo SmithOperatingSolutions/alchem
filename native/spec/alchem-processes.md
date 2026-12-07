@@ -219,7 +219,10 @@ there; native programs always give the first outcome named.
 - **One thread.** A system call that blocks holds every process up:
   `IO.read_line` and `IO.read_all` waiting for input (`IO.read`, `IO.gets`
   and the library's other reads of standard input give way to the other
-  processes until there is something to read: `alchem-nodes.md`), `System.cmd`, a
+  processes until there is something to read: `alchem-nodes.md`; a process
+  waiting so is stopped like any other when the program ends, so a reader
+  of a terminal does not keep the program from ending once `main` returns,
+  as in Elixir), `System.cmd`, a
   `Port.command` to a program that does not read (once the pipe holds 64
   KiB), a file on a slow device. A process that computes without waiting
   holds the others up for as long, timers included, and the two seconds the

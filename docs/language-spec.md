@@ -221,7 +221,7 @@ These operations never mutate their arguments and compose with pipes. `List` joi
 
 Everything read becomes an ordinary string, so input is bounded and must be valid UTF-8. A line longer than 1 MiB fails with `input line exceeds 1048576 bytes`, standard input beyond 16 MiB read at once fails with `input exceeds 16777216 bytes`, and bytes that are not UTF-8 fail with `input is not valid UTF-8`; each carries the call's source location. `File.read` reports the same conditions as an `error` value instead of failing, because a missing or unsuitable file is an expected outcome: the reason is the operating system's message for a file that is missing, unreadable or a directory, `file exceeds 16777216 bytes` for one that is too large and `file is not valid UTF-8` for one that is not text. Arguments that are not valid UTF-8 have the invalid bytes replaced with U+FFFD.
 
-Standard input is shared by all processes, and reads are serialized. A read blocks its process until the operating system returns and cannot be cancelled while it waits. `File`, `IO` and `System` are reserved module names. File writing and the other `File`, `System` and `IO` functions are listed in the [standard library](stdlib.md).
+Standard input is shared by all processes, and reads are serialized. A read waits in its process until there is input; the other processes run meanwhile, and the program still ends when `main` returns. `IO.read_line` and `IO.read_all` called directly block every process until the operating system returns. `File`, `IO` and `System` are reserved module names. File writing and the other `File`, `System` and `IO` functions are listed in the [standard library](stdlib.md).
 
 ## Typed maps
 
