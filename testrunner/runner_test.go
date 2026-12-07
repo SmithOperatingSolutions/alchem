@@ -17,7 +17,7 @@ func fixture(t *testing.T, name, source string) string {
 }
 
 func TestRunHelloFixture(t *testing.T) {
-	if err := Run(filepath.Join("..", "tests", "fixtures")); err != nil {
+	if err := Run(filepath.Join("..", "tests", "testdata")); err != nil {
 		t.Fatal(err)
 	}
 }

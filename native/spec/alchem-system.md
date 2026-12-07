@@ -112,8 +112,9 @@ text) end` gives the result of the write, as a `fn` that declares that
 result does. Two places run them for their effect alone and give `{}`: the
 end of a `for` body, and the end of a `fn` that is asked for the empty
 tuple, `fn[file, tuple[]]`. `IO.puts(text)`, `IO.write(text)` and
-`IO.puts(:stderr, text)` have no value, and a `fn` that ends in one gives
-`{}`.
+`IO.puts(:stderr, text)` have no value of their own: where what they give
+is read, as a binding, an argument, the end of a `fn` or of a `for` body,
+it is `:ok`, as Elixir's, but where the empty tuple is asked for.
 
 ## Also changed in the compiler
 
@@ -174,8 +175,11 @@ tuple, `fn[file, tuple[]]`. `IO.puts(text)`, `IO.write(text)` and
   with status 73 (their existing behaviour) where upstream fails with
   `input is not valid UTF-8`.
 - The library's functions that upstream types as having no value
-  (`File.write!`, `System.put_env`, `IO.puts(:stderr, text)`) give `{}`,
-  so a binding of one is accepted where upstream rejects it.
+  (`File.write!`, `System.put_env`, `IO.puts(:stderr, text)`) give `:ok`
+  where what they give is read, as Elixir's do (`Kernel._done`), so a
+  binding of one is accepted where upstream rejects it. Those Elixir gives
+  something else for (an assertion, `System.collect_garbage`, `exit`,
+  `System.halt`) are still refused there.
 - Recursion in the library is bounded by the 100000 calls a program may
   nest, since the compiler does not turn calls in tail position into
   loops: a directory tree or a pattern nested that deep, or a line of

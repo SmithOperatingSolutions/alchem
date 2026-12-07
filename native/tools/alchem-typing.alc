@@ -1788,7 +1788,62 @@ defmodule AlchemTyping do
     end
   end
   def voided(c: Ctx, e: AlchemJson.J, f: Flow): result[tuple[string, Flow], tuple[string, string]] do
-    if done_call?(c, e) do ok({"atom", f}) else fail(e, tx(e, "Name") <> " returns no value") end
+    if done_call?(c, e) or ok_void?(c, e) do ok({"atom", f}) else fail(e, tx(e, "Name") <> " returns no value") end
+  end
+  # A call that gives nothing, used where its value is read: Elixir's :ok,
+  # Kernel._ok of what a function of the library gives, or Kernel._puts and
+  # the rest for the compiler's own IO.puts, write and warn of one string,
+  # which are only statements. Not those Elixir gives something else for:
+  # an assertion's value, true from the collector, or none, as for exit.
+  def ok_void?(c: Ctx, e: AlchemJson.J): boolean do
+    helper = said_helper(tx(e, "Name"), length(its(e, "Args")))
+    if tx(e, "Kind") != "call" do false else
+      if helper != "" do said_ok(c, e, helper) else
+        if not_ok?(tx(e, "Name")) do false else
+          if void_form?(c, e) do present(c, e, "Kernel._done") else false end
+        end
+      end
+    end
+  end
+  def said_helper(name: string, n: integer): string do
+    if n != 1 do "" else
+      case name do
+        "IO.puts" -> "Kernel._puts"
+        "IO.write" -> "Kernel._write"
+        "IO.warn" -> "Kernel._warn"
+        _ -> ""
+      end
+    end
+  end
+  def said_ok(c: Ctx, e: AlchemJson.J, helper: string): boolean do
+    note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), helper, -4))
+    true
+  end
+  def not_ok?(name: string): boolean do
+    name in ["assert_in_delta", "assert_raise", "refute", "refute_receive", "flunk", "exit", "System.halt", "System.collect_garbage", "Gen.check"]
+  end
+  # The statement a body ends with made to give :ok (ok_void?): IO.puts as
+  # a statement or a call of no value.
+  def made_ok?(c: Ctx, s: AlchemJson.J): boolean do
+    e = g(s, "Expr")
+    if tx(s, "Kind") == "output" do said_ok(c, s, "Kernel._puts") else
+      if tx(s, "Kind") == "call" and tx(e, "Kind") == "call" do ok_void?(c, e) else false end
+    end
+  end
+  # :ok as the statement of kind (return, yield) that follows s.
+  def ok_said(s: AlchemJson.J, kind: string): AlchemJson.J do
+    expression(kind, s, [{"Expr", expression("literal", s, [{"Value", AlchemJson.put_all(AlchemParse.literal("atom"), [{"Text", AlchemJson.str("ok")}])}])}])
+  end
+  # okTail: a lambda whose body ends in what gives nothing gives Elixir's
+  # :ok (made_ok?), in each branch of an if or case it ends with too; any
+  # other body as lambda_tail has it.
+  def ok_tail(c: Ctx, body: list[AlchemJson.J]): list[AlchemJson.J] do
+    last = List.last(body, nojson())
+    case tx(last, "Kind") do
+      "if" -> if its(last, "Else") == [] do lambda_tail(c, body, false) else Enum.drop(body, -1) ++ [AlchemJson.put(AlchemJson.put(last, "Then", AlchemJson.J.list(ok_tail(c, its(last, "Then")))), "Else", AlchemJson.J.list(ok_tail(c, its(last, "Else"))))] end
+      "case" -> Enum.drop(body, -1) ++ [AlchemJson.put(last, "Arms", AlchemJson.J.list(Enum.map(its(last, "Arms"), fn arm -> AlchemJson.put(arm, "Body", AlchemJson.J.list(ok_tail(c, its(arm, "Body")))) end)))]
+      _ -> if made_ok?(c, last) do body ++ [ok_said(last, "return")] else lambda_tail(c, body, false) end
+    end
   end
   # A call of a function of the program that ends in IO.puts, its result
   # read: Elixir's :ok (Kernel._ok of the nothing it gives, -2).
@@ -2853,6 +2908,15 @@ defmodule AlchemTyping do
     end
   end
 
+  # A for's body and whether it is run for its effect: one that ends in
+  # what gives nothing, where the list is read, gives Elixir's :ok for each
+  # (made_ok?), but where a list of empty tuples is asked for.
+  def for_body(c: Ctx, then: list[AlchemJson.J], st: boolean, produced: string): tuple[boolean, list[AlchemJson.J]] do
+    last = List.last(then, nojson())
+    if not st and produced != "tuple[]" and ends_in_effect?(c, then) and made_ok?(c, last) do {false, then ++ [ok_said(last, "yield")]} else
+      if st or ends_in_effect?(c, then) do {true, unit_tail(then)} else {false, yields(then)} end
+    end
+  end
   def ends_in_effect?(c: Ctx, body: list[AlchemJson.J]): boolean do
     case body do
       [] -> false
@@ -2959,8 +3023,7 @@ defmodule AlchemTyping do
                     if not complete or after.yield != reduced do fail(e, "every arm of a for with reduce: must end in the next accumulator, of type " <> reduced) else typed(reduced, back(f1, after)) end
                 end
               else
-                effect = st or ends_in_effect?(c, its(statement, "Then"))
-                body = if effect do unit_tail(its(statement, "Then")) else yields(its(statement, "Then")) end
+                {effect, body} = for_body(c, its(statement, "Then"), st, produced)
                 case block(c, body, local, "void", %Flow{f1 | yielding: true, yield: if effect do "" else produced end, inferring: false, infer: ""}) do
                   error(s) -> error(remark(s, f1, true))
                   ok({complete, after}) ->
@@ -3906,7 +3969,7 @@ defmodule AlchemTyping do
       case bound do
         error(s) -> error(s)
         ok({local, binds}) ->
-          body = lambda_tail(c, binds ++ body0, result == "tuple[]")
+          body = if result == "tuple[]" do lambda_tail(c, binds ++ body0, true) else ok_tail(c, binds ++ body0) end
           # (Elixir's {:ok, value} and {:error, reason} where the body
           # ends: a result, as a function's whose result is learned.)
           # (Only where both are there: {:ok, value} alone is a tuple.)
@@ -7977,7 +8040,7 @@ defmodule AlchemTyping do
           else
             if n == "__receive" and length(args0) == 1 do received(c, e, scope, f) else
             if n == "send" and length(args0) == 2 do elixir_send(c, e, hd(args0), Enum.at(args0, 1, nojson()), scope, f) else
-              if (n == "spawn" or n == "spawn_link") and length(args0) == 1 do elixir_spawn(c, e, n, hd(args0), scope, f) else undefined(c, e, n, length(args0)) end
+              if (n == "spawn" or n == "spawn_link") and length(args0) == 1 do elixir_spawn(c, e, n, hd(args0), scope, f) else unknown_call(c, e, n, args0, scope, f) end
             end
             end
           end
@@ -8677,6 +8740,20 @@ defmodule AlchemTyping do
     end
   end
 
+  # IO.puts of one value where what it gives is read: Elixir's :ok, by
+  # Kernel._puts, or Kernel._puts_integer and the rest for a value of
+  # another type the statement writes as to_string does.
+  def unknown_call(c: Ctx, e: AlchemJson.J, n: string, args: list[AlchemJson.J], scope: map[string, string], f: Flow): result[tuple[string, Flow], tuple[string, string]] do
+    if n != "IO.puts" or length(args) != 1 do undefined(c, e, n, length(args)) else
+      case kind_of(c, hd(args), scope, "", false, f) do
+        error(stop) -> error(stop)
+        ok({t, next}) ->
+          if t == "string" do said_ok(c, e, "Kernel._puts") end
+          if t in ["integer", "float", "atom", "boolean"] do said_ok(c, e, "Kernel._puts_" <> t) end
+          if t in ["string", "integer", "float", "atom", "boolean"] do typed("atom", next) else fail(e, "IO.puts requires a string") end
+      end
+    end
+  end
   def undefined(c: Ctx, e: AlchemJson.J, n: string, arity: integer): result[tuple[string, Flow], tuple[string, string]] do
     case Map.get(c.t.arities, n) do
       some(arities) -> fail(e, n <> "/" <> Integer.to_string(arity) <> " is undefined; " <> n <> " takes " <> Enum.join(Enum.sort(arities), " or ") <> " arguments")

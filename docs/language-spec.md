@@ -518,7 +518,7 @@ Each call chooses the types from its arguments, and from the expected result typ
 
 ## Anonymous functions with inferred types
 
-`fn x, y -> body end` is a function whose parameter and result types come from where it is used: an argument position, an annotated binding, or a return. `fn -> body end` takes no parameters. A parameter may be a pattern, `fn {key, value} -> ... end`, which fails with `pattern match failed` if it does not match; in the native compiler that includes a variant of a sum type or a union, `fn {:ok, v} -> v end`. The body's last expression is the result; a body that ends in a statement without a value, such as `IO.puts`, returns the empty tuple `{}`. Parameters may not shadow existing bindings.
+`fn x, y -> body end` is a function whose parameter and result types come from where it is used: an argument position, an annotated binding, or a return. `fn -> body end` takes no parameters. A parameter may be a pattern, `fn {key, value} -> ... end`, which fails with `pattern match failed` if it does not match; in the native compiler that includes a variant of a sum type or a union, `fn {:ok, v} -> v end`. The body's last expression is the result; a body that ends in a statement without a value, such as `IO.puts`, gives `:ok`, as Elixir's does, but where the function is asked for the empty tuple (`fn[..., tuple[]]`), which it then gives. Parameters may not shadow existing bindings.
 
 A capture is the short form: `&(&1 + &2)`, `& &1.name` and `&String.length(&1)` are functions of as many parameters as the highest `&N` they mention. A capture extends to the end of the expression it starts, and captures cannot be nested. `&name` without arguments remains a reference to a named function.
 

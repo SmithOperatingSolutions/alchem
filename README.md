@@ -53,7 +53,7 @@ defmodule Hello do
 end
 ```
 
-Run `alchem build examples/hello.alc` (from a checkout, `go run ./cmd/alchem build examples/hello.alc`), then execute `./hello` (Windows: `hello.exe`). Run fixtures with `go run ./cmd/alchem test tests/fixtures`.
+Run `alchem build examples/hello.alc` (from a checkout, `go run ./cmd/alchem build examples/hello.alc`), then execute `./hello` (Windows: `hello.exe`). Run the test files of a directory with `alchem test DIR` (`native/build/dev/alchem test native/tests/fixtures` runs the compiler's own).
 
 ## Expressions and functions
 

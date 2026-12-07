@@ -35,6 +35,7 @@ WRITTEN = {
     'collections': 'tuple_size; an untyped function that returns {}',
     'control_flow': 'import in a module; a guard in a for generator; raise as the end of an untyped function; a guard in a with clause',
     'core_library': 'MapSet.new() bound without a type, its element type learned from a later put',
+    'function_values': 'an anonymous function applied where it is written, its types inferred ((fn x -> x * 2 end).(21))',
     'json_values': '@derive JSON.Encoder',
     'list_sharing': 'import in a module; an untyped function given only as a capture (&push/2)',
     'map_sharing': 'import in a module; an untyped function given only as a capture (&record/2)',

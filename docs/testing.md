@@ -7,7 +7,7 @@ Every change to the compiler, runtime or tooling meets these before it merges:
 1. **A failing test first.** A defect fix adds a test that fails on the old code and names the behaviour it protects. A feature adds tests for its acceptance criteria.
 2. **Positive and negative coverage.** New syntax or operations get type-check tests for accepted and rejected programs, with the expected diagnostic text.
 3. **Exact runtime diagnostics.** Anything that can fail at runtime has a case in `TestRuntimeSourceDiagnostics` asserting the file, line, column and message.
-4. **An executable fixture.** User-visible language behaviour is exercised end to end by a program with exact expected output: in `native/tests/elixir`, written twice (`NAME.alc` and `NAME.exs`) with the output Elixir gives, or in `native/tests/programs` where Elixir has no form for it. `tests/fixtures` is the frozen Go compiler's and only shrinks, as its programs move there. Fixtures are also the formatter's round-trip corpus, so every new form is automatically checked for idempotent, program-preserving formatting.
+4. **An executable fixture.** User-visible language behaviour is exercised end to end by a program with exact expected output: in `native/tests/elixir`, written twice (`NAME.alc` and `NAME.exs`) with the output Elixir gives, or in `native/tests/programs` where Elixir has no form for it. The Go compiler's shared `tests/fixtures` has moved there in full. Fixtures are also the formatter's round-trip corpus, so every new form is automatically checked for idempotent, program-preserving formatting.
 5. **Bounds are tested at the bound.** Each limit (source size, nesting, chains, modules, call depth, range size, memory budget) has a test that crosses it and asserts the diagnostic or failure.
 6. **The whole suite, not the touched package.** `go test -race ./...`, `go vet ./...` and `gofmt -l .` are clean locally, and the required CI gate is green on Linux, Windows and macOS before merge.
 7. **No weakened tests.** A test is never skipped, loosened or deleted to make a change pass; if behaviour changes on purpose, the test and the specification change together in the same commit.
@@ -15,7 +15,7 @@ Every change to the compiler, runtime or tooling meets these before it merges:
 
 ## Current executable tests
 
-Go's test runner validates compiler behavior and builds/runs Alchem fixture programs. Run `go test ./...`, `go test -race ./...`, and `go vet ./...`. The shared `tests/fixtures/hello.alc` and `hello.stdout` form the initial behavioral contract.
+Go's test runner validates compiler behavior and builds/runs Alchem fixture programs. Run `go test ./...`, `go test -race ./...`, and `go vet ./...`. `tests/testdata/hello.alc` and `hello.stdout` form the Go compiler's behavioral contract.
 
 ## Executable fixture contract
 

@@ -11,7 +11,7 @@ alchem build -o system examples/system
 alchem build --target windows/arm64 -o system.exe examples/system
 alchem build --timeout 60s --shutdown-timeout 5s --trace=false examples/system
 alchem build --race -o system-race examples/system
-alchem test --timeout 10s tests/fixtures
+alchem test --timeout 10s native/tests/fixtures
 ```
 
 `alchem check` reports compile errors without building, so its entry may also be a library: a module without `main` that other files import. `alchem build` and `alchem run` need a `main`. `alchem run` passes an interrupt or a request to terminate on to the program it started and waits for it, so ending `alchem run` ends the program; one that has not gone five seconds later is killed.

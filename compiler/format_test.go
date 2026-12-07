@@ -11,7 +11,7 @@ import (
 )
 
 func TestFormatCompleteGrammar(t *testing.T) {
-	paths, err := filepath.Glob("../tests/fixtures/*.alc")
+	paths, err := filepath.Glob("../examples/*.alc")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -95,7 +95,7 @@ end
 // syntax tree of every fixture is the same before and after, ignoring
 // positions.
 func TestFormatKeepsMeaning(t *testing.T) {
-	paths, err := filepath.Glob("../tests/fixtures/*.alc")
+	paths, err := filepath.Glob("../examples/*.alc")
 	if err != nil {
 		t.Fatal(err)
 	}

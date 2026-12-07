@@ -1,11 +1,10 @@
 #!/usr/bin/env python3
-"""The repository's own programs: alchem takes each the Go compiler takes.
-
-tests/fixtures, the suite the Go compiler's CI runs, passes under `alchem
-test`, with the test files of tests/fixtures here (native/tests/fixtures),
-which only this compiler runs: those whose results follow Elixir where the
-frozen Go compiler's do not. The programs of native/tests/programs give what
-the files beside them say, and examples/kv is checked and its tests pass.
+"""The repository's own programs: the test files of tests/fixtures pass
+under `alchem test` (the shared ones of the Go compiler's tests/fixtures
+among them, which moved here: those that follow Elixir where the frozen
+Go compiler does not assert Elixir's answers), the programs of
+native/tests/programs give what the files beside them say, and
+examples/kv is checked and its tests pass.
 Every program of these and examples that imports
 nothing is accepted by `alchem check`, but those the fixtures hold to be
 refused. And a
@@ -69,7 +68,7 @@ def verify(compiler):
         def check(path):
             done = subprocess.run([str(alchem), 'check', str(path)], capture_output=True, text=True, env=env, timeout=600)
             return path, done.returncode, done.stdout + done.stderr
-        alone = [path for folder in ('tests/fixtures', 'examples', 'native/tests/fixtures', 'native/tests/programs') for path in sorted((REPOSITORY / folder).rglob('*.alc')) if 'import "' not in path.read_text()]
+        alone = [path for folder in ('examples', 'native/tests/fixtures', 'native/tests/programs') for path in sorted((REPOSITORY / folder).rglob('*.alc')) if 'import "' not in path.read_text()]
         assert len(alone) > 80, len(alone)
         with ThreadPoolExecutor(4) as pool:
             for path, status, said in pool.map(check, alone):
@@ -92,10 +91,7 @@ def verify(compiler):
         (work / 'm.alc').write_text(REGEXES)
         done = subprocess.run([str(alchem), 'run', 'm.alc'], capture_output=True, text=True, cwd=work, env=env, timeout=600)
         assert (done.returncode, done.stdout, done.stderr) == (0, 'true\n"x+"\ntrue\n"y"\n"z"\n["a", "b"]\n', ''), done
-        shutil.copytree(REPOSITORY / 'tests/fixtures', base / 'fixtures')
-        for path in sorted((ROOT / 'tests/fixtures').glob('*')):
-            assert not (base / 'fixtures' / path.name).exists(), path.name
-            shutil.copy(path, base / 'fixtures' / path.name)
+        shutil.copytree(ROOT / 'tests/fixtures', base / 'fixtures')
         tests = subprocess.run([str(alchem), 'test', 'fixtures'], capture_output=True, text=True, cwd=base, env=env, timeout=1800)
         counted = re.search(r'^(\d+) tests, 0 failures$', tests.stdout, re.M)
         assert tests.returncode == 0 and counted and int(counted.group(1)) >= TESTS, (tests.returncode, tests.stdout[-3000:], tests.stderr[-1000:])

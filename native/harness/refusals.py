@@ -12,7 +12,8 @@ function whose result follows Elixir where the pinned one's did not
 pinned command refused for an integer met by a float is taken, as Elixir's
 arithmetic takes it, and so is one that compares values of different types
 with == or !=, as Elixir does, and one whose arms give plain values of
-several types, and one with a ~c that interpolates or a ~W. Nothing
+several types, one with a ~c that interpolates or a ~W, and one that
+reads the value of a call that gives nothing, which is Elixir's :ok. Nothing
 is refused with the one message alone.
 
     refusals.py --record PINNED   write refusals.json.xz from the pinned command line
@@ -97,7 +98,11 @@ def verify(compiler):
     unsaid = departed = 0
     loose = {hashlib.sha256(text.encode()).hexdigest() for text in LOOSE}
     for key, text in texts.items():
-        if key in loose:
+        if held[key] and re.search(r': \S+ returns no value$', held[key]) and (seen[key] == '' or re.match(r'm\.alc:\d+:\d+: ', seen[key])):
+            # A call of no value whose value is read, Elixir's :ok: taken,
+            # or refused for what follows.
+            departed += 1
+        elif key in loose:
             # Some of these are programs.
             assert seen[key] == held[key], (text, seen[key], held[key])
         elif held[key] and seen[key] == '' and re.search(r': expected (integer, found float|float, found integer)$', held[key]):

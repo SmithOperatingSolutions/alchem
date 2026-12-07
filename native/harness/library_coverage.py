@@ -11,8 +11,8 @@ is built from that copy with the compiler given, and runs:
 
 - the programs of tests/elixir, as Alchem and as Elixir writes them
   (elixir_programs);
-- the programs of tests/programs and the test files of tests/fixtures and
-  ../tests/fixtures (fixtures);
+- the programs of tests/programs and the test files of tests/fixtures
+  (fixtures);
 - the tests of examples/kv.
 
 A function the copy calls only while Sys._lc itself writes (what it needs
@@ -179,9 +179,7 @@ def runs(alchem, base, hits):
         return None if done.returncode == 0 else (folder, done.returncode, done.stdout[-1500:])
 
     fixtures = base / 'fixtures'
-    shutil.copytree(REPOSITORY / 'tests/fixtures', fixtures / 'fixtures')
-    for path in sorted((ROOT / 'tests/fixtures').glob('*')):
-        shutil.copy(path, fixtures / 'fixtures' / path.name)
+    shutil.copytree(ROOT / 'tests/fixtures', fixtures / 'fixtures')
     shutil.copytree(ROOT / 'tests/programs', fixtures / 'programs')
     shutil.copytree(REPOSITORY / 'examples/kv', base / 'kv')
     programs = sorted(elixir.glob('*.alc')) + sorted(elixir.glob('*.exs'))
