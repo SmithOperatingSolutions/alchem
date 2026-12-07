@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
 """String.reverse/capitalize/pad_leading/pad_trailing against the pinned grapheme
-runtime's cluster boundaries and Go's case and rune rules."""
+runtime's cluster boundaries and Go's case and rune rules.
+
+A program that fails ends with status 1, as Elixir's scripts do, where the
+reference's ended with 2 (elixir_forms.ended)."""
 import json
 from pathlib import Path
 import random
@@ -9,6 +12,7 @@ import sys
 import tempfile
 from native_memory import floor_arena
 from run import FUNCTION_LIMIT,at_limit
+from elixir_forms import ended
 
 from graphemes import bounds_of
 from integer_parse import decode
@@ -97,7 +101,7 @@ def verify(compiler):
                                    (many+'System.halt(0)',0,b''.join(b'.%sX\n'%str(i)[::-1].encode() if i>9 else b'..%dX\n'%i for i in range(14)))]:
             built=build('defmodule M do def main() do '+body+' end end')
             run=subprocess.run([str(built)],capture_output=True,env={'PATH':''},timeout=120,preexec_fn=floor_arena(built))
-            assert (run.returncode,run.stdout,run.stderr)==(status,stdout,b'<runtime>: panic: runtime error: makeslice: len out of range\n' if status==2 else b''),(body[:80],run.returncode,run.stdout[:200])
+            assert (run.returncode,run.stdout,run.stderr)==(ended(status),stdout,b'<runtime>: panic: runtime error: makeslice: len out of range\n' if status==2 else b''),(body[:80],run.returncode,run.stdout[:200])
         # Shared runtimes sit beyond the user functions: the full 65535 may use them.
         helpers=lambda count:''.join(f'def f{i}(n: integer): integer do n+1 end ' for i in range(count))
         full=at_limit([str(compiler)],input=('defmodule M do '+helpers(FUNCTION_LIMIT-1)+f'def main() do System.halt(f{FUNCTION_LIMIT-2}(String.length("e\\xcc\\x81"))+40) end end').encode(),capture_output=True,env={'PATH':''},timeout=600)

@@ -81,7 +81,7 @@ def deep(compiler,root,total):
     assert (built.returncode,built.stderr)==(0,b''),('deep line count compile',total,built.returncode,built.stderr)
     out=root/f'deep-{total}';out.unlink(missing_ok=True);out.write_bytes(built.stdout);out.chmod(0o700)
     run=started(out)
-    assert (run.returncode,run.stdout,run.stderr.decode())==(2,b'',DEEP_TRACE),('deep line count',total,run.returncode,run.stderr)
+    assert (run.returncode,run.stdout,run.stderr.decode())==(1,b'',DEEP_TRACE),('deep line count',total,run.returncode,run.stderr)
 
 
 def started(out):
@@ -100,7 +100,7 @@ def traced(compiler,root,total):
     assert (built.returncode,built.stderr)==(0,b''),('late trace compile',total,built.returncode,built.stderr)
     out=root/f'late-{total}';out.unlink(missing_ok=True);out.write_bytes(built.stdout);out.chmod(0o700)
     run=started(out)
-    assert (run.returncode,run.stdout,run.stderr.decode())==(2,b'start\n',trace),('late trace',total,run.returncode,run.stdout,run.stderr,trace)
+    assert (run.returncode,run.stdout,run.stderr.decode())==(1,b'start\n',trace),('late trace',total,run.returncode,run.stdout,run.stderr,trace)
     return trace
 
 
@@ -188,11 +188,11 @@ def long_words(compiler,root):
     name='f'*200000
     source='defmodule A'+name+' do\n  def '+name+'(n: integer): integer do\n    div(n, n - n)\n  end\n  def main() do\n    System.halt('+name+'(1))\n  end\nend\n'
     status,out,err=ran(compiler,root,'names',source)
-    assert (status,out)==(2,b'') and err==('<stdin>:3:5: division by zero\n  at A%s.%s (<stdin>:3)\n  at A%s.main (<stdin>:6)\n'%(name,name,name)).encode(),('long names',status,err[:80],err[-80:])
+    assert (status,out)==(1,b'') and err==('<stdin>:3:5: division by zero\n  at A%s.%s (<stdin>:3)\n  at A%s.main (<stdin>:6)\n'%(name,name,name)).encode(),('long names',status,err[:80],err[-80:])
     # A name of 254 bytes has its length in a byte of the trace's table, a longer one in four.
     for size in [253,254,255,256]:
         name='g'*(size-2);source='defmodule A do\n  def '+name+'(n: integer): integer do\n    div(n, n - n)\n  end\n  def main() do\n    System.halt('+name+'(1))\n  end\nend\n'
-        assert ran(compiler,root,'named',source)==(2,b'',('<stdin>:3:5: division by zero\n  at A.%s (<stdin>:3)\n  at A.main (<stdin>:6)\n'%name).encode()),('a name of',size)
+        assert ran(compiler,root,'named',source)==(1,b'',('<stdin>:3:5: division by zero\n  at A.%s (<stdin>:3)\n  at A.main (<stdin>:6)\n'%name).encode()),('a name of',size)
     for size,status in [(16777215,0),(16777216,65)]:
         source='defmodule M do\n  def main() do\n    '+'v'*size+' = 42\n    System.halt(0)\n  end\nend\n'
         built=subprocess.run([str(compiler)],input=source.encode(),capture_output=True,env={'PATH':''},timeout=300)
@@ -269,7 +269,7 @@ def verify(compiler):
             jobs+=[pool.submit(rewritten,compiler,root,'tests',[TESTS],front,0) for front in [2500,far]]
             jobs+=[pool.submit(long_comment,compiler,root,size) for size in [4194321,16777217]]
             moved=[job.result() for job in jobs]
-        assert moved[0][0]==2 and moved[0][1].startswith(REWRITTEN_OUT) and b'division by zero' in moved[0][2] and b'M.fail' in moved[0][2],moved[0]
+        assert moved[0][0]==1 and moved[0][1].startswith(REWRITTEN_OUT) and b'division by zero' in moved[0][2] and b'M.fail' in moved[0][2],moved[0]
         assert moved[3][0]==1 and moved[3][1].startswith(b'.F\n\n  1) test sums fails (T)\n     <stdin>:6\n     <stdin>:7:7: assertion failed\n'),moved[3]
         long_words(compiler,root)
         # Every value of the low byte of a library type's place, and of the next.

@@ -13,8 +13,11 @@ the list functions kept without a module, put_elem, String.normalize, the
 words that may name a binding, programs at and past each fixed limit the
 native compiler had and at sizes of a few thousand (spec/source-capacity.md),
 generic functions that need equality for a type variable (spec/alchem-generics.md)
-and arguments of the library's enum parameters."""
-from elixir_forms import charlists, options
+and arguments of the library's enum parameters.
+
+A program that fails ends with status 1, as Elixir's scripts do, where the
+reference's ended with 2 (elixir_forms.ended)."""
+from elixir_forms import charlists, options, ended
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import json
@@ -55,7 +58,7 @@ def verify(compiler):
                     # Another thread's fork may still hold the file open for writing.
                     if error.errno!=26 or attempt==49:raise
             out.unlink()
-            assert (run.returncode,run.stdout.decode('utf8','replace'),run.stderr.decode('utf8','replace'))==(status,charlists(options(stdout)),charlists(options(stderr))),(source,run,status,stdout,stderr)
+            assert (run.returncode,run.stdout.decode('utf8','replace'),run.stderr.decode('utf8','replace'))==(ended(status),charlists(options(stdout)),charlists(options(stderr))),(source,run,status,stdout,stderr)
             return 1
         with ThreadPoolExecutor(8) as pool:ran=sum(pool.map(one,enumerate(held)))
         sizes=[]
@@ -69,7 +72,7 @@ def verify(compiler):
         assert built.returncode==0 and len(built.stdout)>sizes[0],('an interpolated call appended nothing',built.returncode,len(built.stdout),sizes)
         out=Path(d)/'called';out.unlink(missing_ok=True);out.write_bytes(built.stdout);out.chmod(0o700)
         run=subprocess.run([str(out)],capture_output=True,env={'PATH':''},timeout=120)
-        assert (run.returncode,run.stdout)==(status,stdout),run
+        assert (run.returncode,run.stdout)==(ended(status),stdout),run
     print(f'PASS gaps: {ran} programs run as the pinned compiler runs them, {len(held)-ran} rejected; lambdas wherever a type is expected, bodies held to the result expected, calls of any function value, function values through generic functions, bitwise operators, the functions kept without a module, put_elem, String.normalize, binding names, fixed limits, and library names in comments and strings')
 
 

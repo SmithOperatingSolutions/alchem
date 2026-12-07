@@ -11,8 +11,11 @@ lists, sent between processes, inside for and reduce, across the lengths at
 which a block is full, and onto what drop, take, slice, reverse, ++, --, sort,
 map, filter, a range, String.split, Map.keys and the other makers of lists
 give. harness/list-cases.json.xz holds random programs of the same kind
-with the pinned compiler's output (scripts/generate-list-cases.py)."""
-from elixir_forms import charlists, options
+with the pinned compiler's output (scripts/generate-list-cases.py).
+
+A program that fails ends with status 1, as Elixir's scripts do, where the
+reference's ended with 2 (elixir_forms.ended)."""
+from elixir_forms import charlists, options, ended
 # Windows' run of these programs (scripts/windows-examples.py) takes their
 # output as Elixir writes it, as this gate does.
 AS_ELIXIR = charlists
@@ -773,7 +776,7 @@ def verify(compiler):
             assert (result.returncode,result.stderr)==(0,b''),(source,result.returncode,result.stderr)
             out.unlink(missing_ok=True);out.write_bytes(result.stdout);out.chmod(0o700)
             run=started(out)
-            assert (run.returncode,run.stdout,run.stderr)==(status,charlists(options(stdout)),charlists(options(stderr))),(source,run,status,stdout,stderr)
+            assert (run.returncode,run.stdout,run.stderr)==(ended(status),charlists(options(stdout)),charlists(options(stderr))),(source,run,status,stdout,stderr)
             out.unlink()
         with ThreadPoolExecutor(4) as pool:list(pool.map(one,enumerate(runs)))
         for source in REJECTS:

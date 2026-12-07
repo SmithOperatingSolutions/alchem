@@ -147,7 +147,7 @@ function table. R12/R13 are arena bump/end; R15 active calls. No external System
 ABI, external calls or unwinding is supported.
 
 Ordinary main status >255 or a call past the stack limit exits 70 without diagnostics;
-a call past the depth limit ends the program with status 2 and a trace. Byte value,
+a call past the depth limit ends the program with status 1 and a trace. Byte value,
 slice count and allocation errors use private statuses 72/73/71. Compiler entry IO
 errors are the messages above; seed compiler execution retains bootstrap IR
 runtime diagnostics. Arithmetic mode and raw IR versions retain their contracts.
@@ -195,7 +195,7 @@ statements compile in about a second.
   takes 4096 elements (it was 128); each element is still copied into the
   list of elements as it is read, which sets that bound.
 - `System.halt` with a status outside 0..255 ends the program with
-  `exit status must be between 0 and 255` and the active calls, status 2.
+  `exit status must be between 0 and 255` and the active calls, status 1.
 
 - Expressions and blocks nest 200 deep and a chain of one operator takes 4096
   operands (both were 16).

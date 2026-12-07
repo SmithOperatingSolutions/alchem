@@ -40,7 +40,7 @@ def verify(compiler):
             assert (run.returncode,run.stdout,run.stderr)==(0,f'{total}\n'.encode(),b''),(count,run.returncode,run.stderr[:200])
         for source in [depth%100000,'defmodule M do\n  def sum(n: integer): integer do 1 + sum(n + 1) end\n  def main() do\n    System.halt(sum(0))\n  end\nend\n']:
             run=built(source)
-            assert (run.returncode,run.stdout,run.stderr)==(2,b'',b'<stdin>:2:7: call depth exceeded\n'+b'  at M.sum (<stdin>:2)\n'*61),(run.returncode,run.stderr[:200])
+            assert (run.returncode,run.stdout,run.stderr)==(1,b'',b'<stdin>:2:7: call depth exceeded\n'+b'  at M.sum (<stdin>:2)\n'*61),(run.returncode,run.stderr[:200])
         # A function of 600 bindings reaches the limit in a process too, as
         # in the pinned runtime, whose stacks grow to 1 GiB: a process's
         # stack was 256 MiB, and this ended it with status 70.

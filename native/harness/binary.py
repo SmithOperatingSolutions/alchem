@@ -6,6 +6,9 @@ by `alchem test`, and each program here gives the status, the output and the
 message the pinned command gives (harness/binary-cases.json).
 
     binary.py --record PINNED   write binary-cases.json from the pinned command line
+
+A program that fails ends with status 1, as Elixir's scripts do, where the
+reference's ended with 2 (elixir_forms.ended).
 """
 from importlib.util import module_from_spec, spec_from_file_location
 import json
@@ -15,7 +18,7 @@ import subprocess
 import sys
 import tempfile
 import time
-from elixir_forms import optioned
+from elixir_forms import ended, optioned
 
 ROOT = Path(__file__).resolve().parents[1]
 CASES = ROOT / 'harness/binary-cases.json'
@@ -97,7 +100,7 @@ def verify(compiler):
         builder.build(compiler, alchem, builder.platform_of(compiler).startswith('darwin/'))
         for text, expected in zip(PROGRAMS, held):
             seen = run(alchem, text)
-            assert seen == FILED.get(text, optioned(expected)), (text, seen, expected)
+            assert seen == FILED.get(text, optioned([ended(expected[0])] + expected[1:])), (text, seen, expected)
         (Path(top) / 'binary_test.alc').write_bytes(FIXTURE.read_bytes())
         tests = subprocess.run([str(alchem), 'test', 'binary_test.alc'], capture_output=True, text=True, cwd=top, env={'PATH': '/usr/bin:/bin', 'HOME': top}, timeout=600)
         assert tests.returncode == 0 and '\n5 tests, 0 failures\n' in tests.stdout, tests

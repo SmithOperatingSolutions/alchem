@@ -48,6 +48,13 @@ import elixir_departures as departures  # noqa: E402
 ROOT = Path(__file__).resolve().parents[1]
 
 
+def ended(status):
+    """The status a program ends with where the pinned runtime's ended with
+    status: one that fails ends with 1, as Elixir's scripts do, where the
+    pinned runtime ended it with 2 (harness/elixir_forms.py, ended)."""
+    return 1 if status == 2 else status
+
+
 # What the runs of check cost, on Windows: the time and the peak committed
 # memory (PeakPagefileUsage) of each compile and each run, and the least
 # commit the system had free while they ran, so that a run that fails for
@@ -544,7 +551,7 @@ def reference(directory, pinned_compiler, compiler, runner, only='', repeat=1):
                         shutil.rmtree(d / (f'run-{k}-' + program))
                     except OSError:
                         held.append(f'{name} ({program})')
-                if got[0][0] != got[1][0] or got[0][2] != got[1][2] or not departures.agrees(got[0][1], got[1][1]):
+                if ended(got[0][0]) != got[1][0] or got[0][2] != got[1][2] or not departures.agrees(got[0][1], got[1][1]):
                     import difflib
                     diff = ''
                     for part, said in ((1, 'output'), (2, 'errors')):
@@ -655,8 +662,8 @@ def check_in(d, compiler, directory, case, runner):
     except subprocess.TimeoutExpired:
         return 'timed out'
     # An upstream example's errors are not frozen (it ends 0); a gate's are.
-    if got.returncode != case['status'] or got.stdout != case['out'] or got.stderr != case.get('err', got.stderr):
-        return (f'exit {got.returncode}, want {case["status"]}\n  want {case["out"][:300]!r}\n  got  {got.stdout[:300]!r}\n'
+    if got.returncode != ended(case['status']) or got.stdout != case['out'] or got.stderr != case.get('err', got.stderr):
+        return (f'exit {got.returncode}, want {ended(case["status"])}\n  want {case["out"][:300]!r}\n  got  {got.stdout[:300]!r}\n'
                 f'  want errors {case.get("err", b"")[:400]!r}\n  got errors  {got.stderr[:400]!r}')
     return None
 

@@ -26,7 +26,10 @@ pinned server. FILES: what HTTP.serve_tls says of certificate and key files
 it cannot use.
 
 Each program runs under scripts/limited in a session of its own, which is
-killed whole when the program is done or out of time."""
+killed whole when the program is done or out of time.
+
+A program that fails ends with status 1, as Elixir's scripts do, where the
+reference's ended with 2 (elixir_forms.ended)."""
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import base64
@@ -49,7 +52,7 @@ import warnings
 
 sys.path.insert(0,str(Path(__file__).resolve().parent))
 import tls_data as DATA
-from elixir_forms import options
+from elixir_forms import options, ended
 
 ROOT=Path(__file__).resolve().parents[1]
 
@@ -959,7 +962,7 @@ def verify(compiler):
         for source,status,stdout,stderr in RUNS:
             program=build(compiler,source,Path(base)/'run')
             done=subprocess.run([str(ROOT/'scripts/limited'),str(program)],capture_output=True,env=bounds(directory,40),cwd=directory,stdin=subprocess.DEVNULL,timeout=120)
-            assert (done.returncode,done.stdout,done.stderr)==(status,options(stdout),options(stderr)),(source,done.returncode,done.stdout,done.stderr)
+            assert (done.returncode,done.stdout,done.stderr)==(ended(status),options(stdout),options(stderr)),(source,done.returncode,done.stdout,done.stderr)
         for source in REJECTS:
             result=subprocess.run([str(compiler)],input=source.encode(),capture_output=True,env={'PATH':''},timeout=120)
             assert (result.returncode,result.stdout)==(65,b''),(source,result.returncode)
