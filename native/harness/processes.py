@@ -1974,10 +1974,16 @@ def in_terminal(program, keys, seconds=10):
     os.write(fd, keys)
     out = b''
     status = None
+    # At its end a terminal's master reads EIO on Linux and nothing on macOS.
+    open_ = True
     while time.monotonic() - started < seconds:
-        if select.select([fd], [], [], 0.05)[0]:
-            try: out += os.read(fd, 4096)
-            except OSError: pass
+        if open_ and select.select([fd], [], [], 0.05)[0]:
+            try: got = os.read(fd, 4096)
+            except OSError: got = b''
+            out += got
+            open_ = got != b''
+        elif not open_:
+            time.sleep(0.05)
         done, how = os.waitpid(pid, os.WNOHANG)
         if done:
             status = os.waitstatus_to_exitcode(how)
@@ -1986,9 +1992,11 @@ def in_terminal(program, keys, seconds=10):
     if status is None:
         os.kill(pid, 9)
         os.waitpid(pid, 0)
-    try:
-        while select.select([fd], [], [], 0)[0]: out += os.read(fd, 4096)
-    except OSError: pass
+    while open_ and select.select([fd], [], [], 0)[0]:
+        try: got = os.read(fd, 4096)
+        except OSError: got = b''
+        out += got
+        open_ = got != b''
     os.close(fd)
     return out, status, took
 
