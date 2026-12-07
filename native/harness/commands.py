@@ -154,7 +154,7 @@ def tree():
     scene is then as the cases hold it. ALCHEM_REPOSITORY names the
     repository where it is not the directory above this one's."""
     top=Path(os.environ.get('ALCHEM_REPOSITORY',ROOT.parent))
-    paths=sorted((top/'examples/kv').rglob('*.alc'))+[top/'tests/fixtures'/name for name in ('protocols.alc','storage_test.alc','closures.alc')]+[top/'benchmarks/alchem/suite/processes.alc']
+    paths=sorted((top/'examples/kv').rglob('*.alc'))+[top/'tests/fixtures/storage_test.alc']+[top/'native/tests/elixir'/name for name in ('protocols.alc','closures.alc')]+[top/'benchmarks/alchem/suite/processes.alc']
     return {path.relative_to(top).as_posix():path.read_text() for path in paths if path.exists()}
 
 
