@@ -8,10 +8,12 @@ NIF's: the module is written as Elixir writes one, and the library against
 `alchem conform.exs` to what Elixir prints for the same script with the same
 source built for the BEAM.
 
-Linux on x86-64 and ARM64, with glibc, and macOS on ARM64, so far. On
-Windows a program that loads a library is refused when it is built.
-`harness/arm64_native_functions.py` is the same gate on an ARM64 machine,
-and `scripts/verify-darwin.py` runs `native_functions` on macOS.
+Every system a program is built for: Linux on x86-64 and ARM64 (with
+glibc), macOS on ARM64 and Windows on x64. `harness/arm64_native_functions.py`
+is the same gate on an ARM64 machine, `scripts/verify-darwin.py` runs
+`native_functions` on macOS, and the Windows job of CI builds the
+conformance library as a DLL with the runner's C compiler and holds
+`alchem.exe conform.exs` to the same lines.
 
 ## The module
 
@@ -29,7 +31,11 @@ end
 ```
 
 - `NIF.load(path)` loads the library at `path` with the system's suffix
-  (`.so`) and gives `:ok`.
+  (`.so`) and gives `:ok`, or as Erlang's `{:error, {:load_failed, text}}`
+  where it cannot be loaded and `{:error, {:bad_lib, text}}` where it was
+  not made with `alchem_nif.h` (`Binary.nif_loaded`). A native function of
+  a module whose library did not load fails when it is called, with the
+  text.
 - A native function is a `@spec` with, after it, a `def` of the same name
   whose body is `NIF.error(reason)`, on its line or in a `do` block of one
   line. The `@spec` is the function's type: there is nothing to infer one
@@ -48,17 +54,32 @@ with the two functions.
 The types a `@spec` may write, and what the library's function takes and
 gives for each:
 
-| `@spec` | Letter | C |
+| `@spec` | Letters | C |
 | --- | --- | --- |
 | `integer`, `non_neg_integer`, `pos_integer`, `neg_integer` | `i` | `int64_t` |
 | `float` | `f` | `double` |
 | `boolean` | `b` | `bool` |
 | `binary`, `String.t()` | `s` | `const alchem_binary *`; as the result `alchem_binary *` |
+| `atom`, `module()` | `a` | `const alchem_binary *`, the atom's name |
+| `[t]`, `list(t)` | `[t]` | `const alchem_list *`; as the result `alchem_list *` |
+| `{t, u}` | `{tu}` | `const alchem_list *`, an item for each element |
+| `%{k => v}`, with `optional(k)` or `required(k)` | `%{kv}` | `const alchem_map *`; as the result `alchem_map *` |
+| `reference()` | `r` | `void *`, a resource's data |
 | `:ok`, as the result only | `v` | `void` |
 
-A function takes at most five arguments that are not floats, and eight
-floats. A `@spec` with another type leaves the lines as they were, and the
-program is refused at the `@spec`.
+Inside a list, a tuple or a map each value is an `alchem_item`, one word
+read as its type says (`.i`, `.f`, `.s`, `.l`, `.m`; a boolean is 0 or 1 in
+`.i`), so `[{atom, [integer]}]` is `[{a[i]}]` and its items' `.l` are
+tuples whose second item's `.l` is a list of `.i`. A function takes at most
+five arguments that are not floats (a list, a tuple, a map, a string or an
+atom is one), and eight floats. A `@spec` of a native function that writes
+another type, or more arguments, is refused where it stands, with the type:
+
+```
+adder.exs:8:3: the @spec of the native function add writes pid: a native function takes and gives integers, floats, booleans, binaries (String.t()), atoms, resources (reference()), and lists, tuples and maps of them, and may give :ok
+```
+
+A `@spec` that is not a native function's is refused as before.
 
 ## The library
 
@@ -79,20 +100,38 @@ the result) and the function. The types are compared with the `@spec` when
 the function is first called, and a function declared otherwise fails there
 with both, so that a program and a library that disagree do not run.
 
-- `alchem_new_binary(env, size)` and `alchem_make_binary(env, data, size)`
-  make the binary a function returns; `alchem_alloc(env, size)` gives room
+- `alchem_new_binary(env, size)`, `alchem_make_binary(env, data, size)`
+  and `alchem_make_string(env, text)` make a binary or an atom a function
+  returns, `alchem_new_list(env, count)` a list or a tuple and
+  `alchem_new_map(env, count)` a map, whose items it fills (a map's keys
+  each once); `alchem_alloc(env, size)` gives room
   that lasts until the program has taken the result. The first megabyte of a
   call comes from room the program keeps, more from `malloc`, given back
   before the next call.
 - An argument's bytes are the program's: a function must not write them or
   keep their address.
+- A **resource** is memory a library owns that the program holds, Elixir's
+  `reference()`: `alchem_new_resource(env, &type, size)` gives its data, zero,
+  which the function fills and returns; `alchem_resource_of(data, &type)`
+  gives it back where an argument is a resource of that type, NULL where it
+  is not. A type is a name and a destructor:
+
+  ```c
+  static void closed(void *data) { fclose(*(FILE **)data); }
+  static const alchem_resource_type file_type = {"file", closed};
+  ```
+
+  Once the program holds no value of the resource's, the destructor runs and
+  the memory is given back. A resource made is returned, or it is never
+  given back.
 - `alchem_raise(env, message)` makes the call fail in the program, as
   `enif_raise_exception` does: `Erlang error: "message"`.
 
 Built with `ALCHEM_NIF_BEAM` defined (and `erl_nif.h` on the include path),
 the same source is a NIF library of the BEAM that Elixir loads with the
 same module: each function is called through one that reads its arguments
-from the BEAM's terms by the entry's types. A library is then written once
+from the BEAM's terms by the entry's types, lists, tuples and maps item by
+item, and makes the BEAM's term of what it gives. A library is then written once
 for both, and Elixir is what its tests compare with. For Linux and macOS,
 at most 64 functions.
 
@@ -147,6 +186,12 @@ call (`-ENOSYS`), and the library looks in what the loader mapped instead
 (`Kernel._nif_found`). A library is still named with `.so`, as Erlang names
 one on macOS.
 
+On Windows (spec/windows.md) a library is a DLL, named with `.dll` as
+Erlang names one there, and 9003 gives functions of the layer's
+(`nif_dlopen`, `nif_dlsym`, `nif_dlerror` in `spec/windows-layer.c`) that
+are `LoadLibraryW` (the path in UTF-16, with backslashes), `GetProcAddress`
+and the text `FormatMessageW` gives for what failed.
+
 Where a program's code is not run as x86-64 Linux runs it, the call is the
 system layer's: `Sys.native` is the system call of number 9001 with the
 function and the block, and the routine every system call goes through
@@ -155,6 +200,20 @@ does the same with the registers of that system's convention. On ARM64
 from the block, and R11 to R15, which C does not keep there, are kept
 around the call. On macOS (`xd_native`) the routine's frame keeps them
 already, and X18, the system's, is left alone, as C leaves it.
+
+On Windows a system call is an instruction that faults, and the layer's
+handler makes the call (spec/windows.md). A native function is not run in
+the handler: for 9001 it sets RCX to where the program goes on and RIP to
+`nw_native` (`spec/windows-x86_64.s`), and the program runs on into it.
+`nw_native` switches to the native stack, names it in the TEB for the
+call, and calls with Windows' convention, which places each of the first
+four arguments by its place, a float or not: the library writes the
+arguments in the order of the function's types from 512 of the block, the
+`alchem_env` first and a float as its bits (`Kernel._nif_ordered`), and
+`nw_native` puts each of the first four both in RCX, RDX, R8 or R9 and in
+XMM0 to XMM3, and the others on the stack above 32 bytes of room. It keeps
+every register but RAX, RCX and R11, as a system call does, and goes on
+where RCX says.
 
 The front end writes the module before it is checked
 (`AlchemModules.native_text`): `@on_load` leaves an empty line, and a
@@ -165,20 +224,88 @@ arguments (`Kernel._nif_call0` to `5`) and reads what it gave. Every line
 stays where it was. `NIF.load` is the library's (`Kernel._nif_load`), and
 `NIF.error` where it is not a stub's body fails with its reason.
 
+## Signals: a library's own threads
+
+A library may run threads of its own (a window system's event loop, a
+system's callbacks, a device). The program is one thread, and a value of
+the program's is never made by another, so such a thread does not send
+messages: it keeps what happened in a queue of the library's own, with a
+lock of its own, and notifies a **signal**; the program waits for the
+signal and asks a native function for what the queue holds, with the types
+its `@spec` writes.
+
+```c
+static alchem_signal *events;   /* alchem_new_signal(env), returned as r */
+/* on the library's thread: */
+pthread_mutex_lock(&lock); queue_push(&queue, event); pthread_mutex_unlock(&lock);
+alchem_notify(events);
+```
+
+```elixir
+def relay(signal, to) do
+  NIF.wait(signal)
+  Enum.each(Native.drain(signal), fn event -> send(to, event) end)
+  relay(signal, to)
+end
+```
+
+A signal is a resource holding a pipe whose ends do not block.
+`alchem_notify` writes a byte to it, from any thread. `NIF.wait(signal)`
+reads it empty and gives `:ok`; while it is empty the process waits for it
+as a socket's reader does (`Process._fdwait`), so the other processes run,
+and the scheduler polls it with the program's other descriptors when none
+can. Notifies that came before a wait are one. `tests/native/ticker.c` is a
+library whose thread does so fifty times while another process runs.
+
+## Resources
+
+The program holds a resource as a `NIF.Resource` (`library/NIF.alc`): a
+string of three words made for the handle alone, a mark, a number and where
+the resource is (`Kernel._nif_resource`). The library keeps a table of the
+handles in the block, each by the complement of its address, so that the
+collector, which takes the library's mapped blocks for roots, does not hold
+them. A resource's own 32 bytes before its data are a mark, its type, the
+library's function that gives it back and how many handles hold it.
+
+Before a native call after a collection (`Kernel._nif_sweep`, the
+collections the collector counts), each handle is looked at where the
+collector keeps its bits (`spec/alchem-memory.md`): it is held while its
+value still starts there (S), is not a free range (F), and holds its mark
+and number, which a value made there since would not. A handle that is gone
+is taken out of the table and its resource's function runs, which runs the
+type's destructor once no handle is left. So a resource the program drops
+is given back after the next collection, at the next native call; one
+dropped by a program that calls no native function again keeps its memory
+until the program ends, and its destructor does not run. The collector takes any word that could be an
+address for one, so a handle may be held a collection longer than a
+program needs it, never shorter.
+
+With `ALCHEM_NIF_BEAM` a resource is one of the BEAM's, of a type the
+library opens when it is loaded, whose destructor is the type's.
+
 ## Where it differs from Elixir
 
 - **The `@on_load` function runs at the first call of a native function**,
   not when the module is defined. A program sees the difference only where
   the function does something else than load the library.
-- **A library that cannot be loaded fails the program** with the loader's
-  reason where `NIF.load` stands. Elixir's `:erlang.load_nif` gives
-  `{:error, {:load_failed, text}}`, and the module is then not loaded.
+- **A module whose library did not load** is loaded all the same: its
+  native functions fail when they are called, with the reason, where
+  Elixir's module is not loaded and its functions are undefined. The text
+  of `{:error, {:load_failed, text}}` is a string, where Erlang's is a
+  charlist.
 - **A library is written against `alchem_nif.h`**, not `erl_nif.h`: a
   function takes C values of the types its `@spec` writes, where a NIF of
   the BEAM takes terms of any type. An existing NIF library is ported, and
   the same source then serves both.
 - **A native function runs to its end before any process goes on.** A
   program is one thread; there are no dirty schedulers.
-- Not yet: lists, tuples, maps and atoms as arguments or results, resources
-  (memory a library owns that the program holds), more than five arguments
-  that are not floats, and Windows.
+- **A library's thread does not send messages** (`enif_send`): it notifies
+  a signal the program waits for with `NIF.wait`, and the program takes what
+  the library keeps with a native function, so that every value it
+  receives has the type a `@spec` wrote. `NIF.wait` is the program's; an
+  Elixir program has no such function.
+- **A resource is given back after a collection, at the next native call**,
+  where the BEAM gives it back when the process that held it collects.
+- **Signals are of Linux and macOS** (`alchem_new_signal` makes a pipe);
+  on Windows a library's thread has no way yet to wake the program.
+- Not yet: more than five arguments that are not floats.

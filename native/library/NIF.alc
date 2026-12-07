@@ -1,12 +1,25 @@
 # NIF: the functions of a library of native code (spec/alchem-native.md).
-# Erlang's :erlang.load_nif and :erlang.nif_error are these.
-#: load/1 needs Kernel._nif_load/2
-  def load(path: string): atom do
-    Kernel._nif_load(path, 0)
+# Erlang's :erlang.load_nif and :erlang.nif_error are these. A library that
+# does not load gives {:error, {:load_failed, text}}, or {:error, {:bad_lib,
+# text}} for one not made with alchem_nif.h.
+# A resource a native function made (alchem_new_resource) that the program
+# holds: a string of three words, a mark, its number and where the
+# resource is, made for the handle alone so that the collector says when
+# the program no longer holds it (Kernel._nif_sweep). Elixir's reference().
+#: struct NIF.Resource
+  struct NIF.Resource do
+    cell: string
+  end
+#: load/1 needs load/2
+  def load(path: string): Binary.Nif_loaded__tagged do
+    NIF.load(path, 0)
   end
 #: load/2 needs Kernel._nif_load/2
-  def load(path: string, info: integer): atom do
-    Kernel._nif_load(path, info)
+  def load(path: string, info: integer): Binary.Nif_loaded__tagged do
+    case Kernel._nif_load(path, info) do
+      ok(_) -> Binary.Nif_loaded__tagged.ok__0
+      error(why) -> Binary.Nif_loaded__tagged.error__1(why)
+    end
   end
 # The body of a native function before its library is loaded: the front end
 # writes the call of the library's function in its place
@@ -15,3 +28,27 @@
   def error(reason: atom): atom do
     raise("Erlang error: " <> inspect(reason))
   end
+# Waits, letting the other processes run, until the signal was notified
+# since the last wait (alchem_notify, from any thread of the library's):
+# its pipe is read empty, and while it is empty the process waits for it
+# as for a socket (Process._fdwait).
+#: wait/1 needs Kernel._nif_res/1 Kernel._nif_block/0 _waited/3 Process._g/0
+  def wait(signal: NIF.Resource): atom do
+    d = Kernel._nif_res(signal)
+    if Sys.peek(d) != 8316291910694871329 do raise("NIF.wait takes a signal, a resource made with alchem_new_signal") end
+    NIF._waited(Sys.peek(d + 8), Kernel._nif_block() + 432, 0)
+  end
+#: _waited/3 needs Process._fdwait/4 Process._g/0
+  def _waited(fd: integer, buffer: integer, got: integer): atom do
+    r = Sys.call(0, fd, buffer, 64)
+    if r > 0 do NIF._waited(fd, buffer, got + r) else
+      if r == -4 do NIF._waited(fd, buffer, got) else
+        if got > 0 or r == 0 do :ok else
+          if r != -11 do raise("NIF.wait: the signal's pipe cannot be read (" <> Integer.to_string(r) <> ")") end
+          Process._fdwait(Process._g(), fd, 1, 0)
+          NIF._waited(fd, buffer, 0)
+        end
+      end
+    end
+  end
+

@@ -85,6 +85,8 @@ extern W i32 (*imp_SetFilePointerEx)(u64, i64, i64 *, u32);
 extern W i32 (*imp_SetEndOfFile)(u64);
 extern W i32 (*imp_FlushFileBuffers)(u64);
 extern W u32 (*imp_GetLastError)(void);
+extern W u64 (*imp_LoadLibraryW)(const u16 *);
+extern W void *(*imp_GetProcAddress)(u64, const char *);
 extern W void *(*imp_VirtualAlloc)(void *, u64, u32, u32);
 extern W i32 (*imp_VirtualFree)(void *, u64, u32);
 extern W i32 (*imp_GetFileInformationByHandleEx)(u64, i32, void *, u32);
@@ -2032,6 +2034,49 @@ static i64 open_directory(i64 path, i64 flags) {
 
 /* The system call in the CONTEXT at c (its number in RAX): its result, or
    NOT_MINE for the assembly to make. */
+/* Native functions (spec/alchem-native.md): dlopen, dlsym and dlerror as
+   the library calls them, through Sys.native (nw_native), so with Windows'
+   calling convention and outside the handler. */
+static u32 nif_failed;
+static char nif_text[1024];
+static u16 nif_path[32768];
+
+static W i64 nif_dlopen(i64 path, i64 flags) {
+  (void)flags;
+  if (!wide((const char *)path, nif_path)) { nif_failed = 123; return 0; }
+  /* LoadLibraryW takes a path with backslashes alone. */
+  for (i32 i = 0; nif_path[i]; i++) if (nif_path[i] == '/') nif_path[i] = '\\';
+  u64 h = imp_LoadLibraryW(nif_path);
+  if (!h) nif_failed = imp_GetLastError();
+  return (i64)h;
+}
+
+static W i64 nif_dlsym(i64 h, i64 name) {
+  void *f = imp_GetProcAddress((u64)h, (const char *)name);
+  if (!f) nif_failed = imp_GetLastError();
+  return (i64)f;
+}
+
+/* The text of the last failure of the two, as Windows says it. */
+static W i64 nif_dlerror(void) {
+  u32 flags = 0x1000 | 0x2000 | 0x200;
+  u32 m = imp_FormatMessageW(flags, 0, nif_failed, 0x0409, nif_path, 1000, 0);
+  if (!m) m = imp_FormatMessageW(flags, 0, nif_failed, 0, nif_path, 1000, 0);
+  while (m && (nif_path[m - 1] == '\n' || nif_path[m - 1] == '\r' || nif_path[m - 1] == ' ' || nif_path[m - 1] == '.')) m--;
+  if (!m || utf8(nif_path, (i32)m, nif_text, sizeof nif_text - 1) < 0) {
+    const char *head = "winapi error #";
+    u32 e = nif_failed;
+    i32 k = 0;
+    for (; head[k]; k++) nif_text[k] = head[k];
+    char digits[12];
+    i32 d = 0;
+    do { digits[d++] = (char)('0' + e % 10); e /= 10; } while (e);
+    while (d) nif_text[k++] = digits[--d];
+    nif_text[k] = 0;
+  }
+  return (i64)nif_text;
+}
+
 i64 layer_call(unsigned char *c) {
   i64 nr = *(i64 *)(c + 0x78);
   last_error = 0;
@@ -2051,6 +2096,7 @@ i64 layer_call(unsigned char *c) {
     }
     if (nr == 3) return is_socket(ARG(c, 0)) ? socket_call(nr, c) : NOT_MINE;
     return NOT_MINE;
+  case 9003: return ARG(c, 0) == 0 ? (i64)nif_dlopen : ARG(c, 0) == 1 ? (i64)nif_dlsym : ARG(c, 0) == 2 ? (i64)nif_dlerror : -ENOSYS;
   case 1000101: return error_text(ARG(c, 0));
   case 1000102: return full_path(ARG(c, 0));
   case 1000103: return temp_dir();

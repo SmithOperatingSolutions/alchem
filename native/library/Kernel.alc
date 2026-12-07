@@ -1496,8 +1496,9 @@
 # stack it runs on, as Sys.native reads them; at 128 the table of the
 # functions loaded (four words each: the module, the name and the types as
 # C strings, and the address), at 136 how many it holds, at 144 the room a
-# call's result is made in, at 160 the binaries a call is given and at 256
-# the alchem_env, at 304 dlopen, dlsym and dlerror.
+# call's arguments and result are made in, at 256 the alchem_env, at 304
+# dlopen, dlsym and dlerror, and at 336 the blocks a call's arguments took
+# past its room.
 #: _nif_block/0 needs Sys.state/0
   def _nif_block(): integer do
     s = Sys.state()
@@ -1523,6 +1524,12 @@
     Sys.poke(k, a)
     Sys.poke(k + 8, b)
     Sys.poke(k + 16, c)
+    # (On Windows the arguments in their order from 512, how many at 624:
+    # spec/windows.md, nw_native.)
+    Sys.poke(k + 512, a)
+    Sys.poke(k + 520, b)
+    Sys.poke(k + 528, c)
+    Sys.poke(k + 624, 3)
     Sys.native(f, k)
   end
 # The four bytes at an address, as a number.
@@ -1638,20 +1645,42 @@
     if bound > 0 do bound else Kernel._nif_system(if which == 0 do "dlopen" else if which == 1 do "dlsym" else "dlerror" end end) end
   end
 # :erlang.load_nif(path, info): the library at path with the system's
-# suffix, and its functions into the table.
-#: _nif_load/2 needs _nif_c/4 _nif_take/5 _nif_dl/1 Sys.z/1
-  def _nif_load(path: string, info: integer): atom do
-    h = Kernel._nif_c(Kernel._nif_dl(0), Sys.z(path <> ".so"), 2, 0)
+# suffix, and its functions into the table: {:error, {reason, text}} as
+# Erlang's where it cannot be, and the text kept for the call that finds
+# no function (_nif_fn).
+#: _nif_load/2 needs _nif_c/4 _nif_take/5 _nif_dl/1 _nif_failed/2 Sys.z/1
+  def _nif_load(path: string, info: integer): result[tuple[], tuple[atom, string]] do
+    h = Kernel._nif_c(Kernel._nif_dl(0), Sys.z(path <> (if Sys.windows() == 1 do ".dll" else ".so" end)), 2, 0)
     if h == 0 do
       e = Kernel._nif_c(Kernel._nif_dl(2), 0, 0, 0)
-      raise("Failed to load NIF library " <> path <> ": '" <> Sys.text(e, Sys.len(e)) <> "'")
+      Kernel._nif_failed(:load_failed, "Failed to load NIF library " <> path <> ": '" <> Sys.text(e, Sys.len(e)) <> "'")
+    else
+      init = Kernel._nif_c(Kernel._nif_dl(1), h, Sys.z("alchem_nif_init"), 0)
+      l = if init == 0 do 0 else Kernel._nif_c(init, 0, 0, 0) end
+      if init == 0 do Kernel._nif_failed(:bad_lib, "Library " <> path <> " has no alchem_nif_init: it was not made with alchem_nif.h") else
+        if Sys.peek(l) != 1 do Kernel._nif_failed(:bad_lib, "Library " <> path <> " is of version " <> Integer.to_string(Sys.peek(l)) <> " of alchem_nif.h, and this program of version 1") else
+          k = Kernel._nif_block()
+          Kernel._nif_take(k, Sys.peek(l + 8), Sys.peek(l + 24), 0, Sys.peek(l + 16))
+          Sys.poke(k + 352, 0)
+          ok({})
+        end
+      end
     end
-    init = Kernel._nif_c(Kernel._nif_dl(1), h, Sys.z("alchem_nif_init"), 0)
-    if init == 0 do raise("Failed to load NIF library " <> path <> ": it has no alchem_nif_init") end
-    l = Kernel._nif_c(init, 0, 0, 0)
-    if Sys.peek(l) != 1 do raise("Failed to load NIF library " <> path <> ": it is of version " <> Integer.to_string(Sys.peek(l)) <> " of the interface, and this program of version 1") end
-    Kernel._nif_take(Kernel._nif_block(), Sys.peek(l + 8), Sys.peek(l + 24), 0, Sys.peek(l + 16))
-    :ok
+  end
+# A library that did not load: its text kept at 344 (a page of its own) and
+# 352 (how many bytes) of the block.
+#: _nif_failed/2 needs _nif_block/0
+  def _nif_failed(reason: atom, text: string): result[tuple[], tuple[atom, string]] do
+    k = Kernel._nif_block()
+    if Sys.peek(k + 344) == 0 do
+      m = Sys.call(9, 0, 4096, 3, 34, -1, 0)
+      if m < 0 do System.halt(71) end
+      Sys.poke(k + 344, m)
+    end
+    n = if byte_size(text) > 4096 do 4096 else byte_size(text) end
+    Sys.copy(Sys.peek(k + 344), Sys.addr(text), n)
+    Sys.poke(k + 352, n)
+    error({reason, text})
   end
 #: _nif_take/5
   def _nif_take(k: integer, module: integer, entries: integer, i: integer, n: integer): integer do
@@ -1689,20 +1718,24 @@
 # A native function's address, with the call's floats where the function
 # reads them: the module's on_load function runs when the function is not
 # there yet.
-#: _nif_fn/5 needs _nif_block/0 _nif_seek/5 _nif_begin/3
+#: _nif_fn/5 needs _nif_block/0 _nif_seek/5 _nif_begin/3 _nif_sweep/1
   def _nif_fn(module: string, name: string, types: string, floats: list[float], load: fn[r]): integer do
     k = Kernel._nif_block()
+    Kernel._nif_sweep(k)
     f = Kernel._nif_seek(k, module, name, types, 0)
     g = if f != 0 do f else
       load()
       Kernel._nif_seek(k, module, name, types, 0)
     end
-    if g == 0 do raise("the native function " <> name <> " of " <> module <> " is not loaded") end
+    why = if Sys.peek(k + 352) == 0 do "" else ": " <> Sys.text(Sys.peek(k + 344), Sys.peek(k + 352)) end
+    if g == 0 do raise("the native function " <> name <> " of " <> module <> " is not loaded" <> why) end
+    Sys.poke(k + 632, Sys.addr(types))
+    Sys.poke(k + 640, byte_size(types))
     Kernel._nif_begin(k, floats, 0)
     g
   end
 # A call starts with the room of the one before given back, and no failure.
-#: _nif_begin/3
+#: _nif_begin/3 needs _nif_unmap/1
   def _nif_begin(k: integer, floats: list[float], i: integer): integer do
     if i == 0 do
       if Sys.peek(k + 288) != 0 do
@@ -1711,6 +1744,8 @@
       end
       Sys.poke(k + 264, Sys.peek(k + 144))
       Sys.poke(k + 280, 0)
+      Kernel._nif_unmap(Sys.peek(k + 336))
+      Sys.poke(k + 336, 0)
     end
     case floats do
       [] -> 0
@@ -1720,17 +1755,207 @@
         Kernel._nif_begin(k, rest, i + 1)
     end
   end
-# The n-th binary a call is given: where its bytes are and how many.
-#: _nif_s/2 needs _nif_block/0
-  def _nif_s(n: integer, text: string): integer do
-    at = Kernel._nif_block() + 160 + 16 * n
-    Sys.poke(at, Sys.addr(text))
-    Sys.poke(at + 8, byte_size(text))
-    at
+# The blocks a call's arguments took past its room, given back.
+#: _nif_unmap/1
+  def _nif_unmap(m: integer): integer do
+    if m == 0 do 0 else
+      next = Sys.peek(m)
+      Sys.call(11, m, Sys.peek(m + 8))
+      Kernel._nif_unmap(next)
+    end
+  end
+# Room for n bytes of what a call is given, after what the call before it
+# made: from the room the alchem_env gives the function, and past it from
+# a block of its own, kept in the chain at 336 until the next call.
+#: _nif_alloc/1 needs _nif_block/0
+  def _nif_alloc(n: integer): integer do
+    k = Kernel._nif_block()
+    size = n + 15 - rem(n + 15, 16)
+    f = Sys.peek(k + 264)
+    if f + size <= Sys.peek(k + 272) do
+      Sys.poke(k + 264, f + size)
+      f
+    else
+      m = Sys.call(9, 0, size + 16, 3, 34, -1, 0)
+      if m < 0 do System.halt(71) end
+      Sys.poke(m, Sys.peek(k + 336))
+      Sys.poke(m + 8, size + 16)
+      Sys.poke(k + 336, m)
+      m + 16
+    end
+  end
+# A string as a function is given it: an alchem_binary, where its bytes
+# are and how many.
+#: _nif_bin/1 needs _nif_alloc/1
+  def _nif_bin(text: string): integer do
+    a = Kernel._nif_alloc(16)
+    Sys.poke(a, Sys.addr(text))
+    Sys.poke(a + 8, byte_size(text))
+    a
+  end
+#: _nif_put/3
+  def _nif_put(at: integer, words: list[integer], i: integer): integer do
+    case words do
+      [] -> i
+      [w | rest] ->
+        Sys.poke(at + 8 * i, w)
+        Kernel._nif_put(at, rest, i + 1)
+    end
+  end
+# A list or a tuple as a function is given it: an alchem_list, how many
+# items and where they are, of the words given.
+#: _nif_list/1 needs _nif_alloc/1 _nif_put/3
+  def _nif_list(words: list[integer]): integer do
+    n = length(words)
+    a = Kernel._nif_alloc(16 + 8 * n)
+    Sys.poke(a, n)
+    Sys.poke(a + 8, a + 16)
+    Kernel._nif_put(a + 16, words, 0)
+    a
+  end
+# A map as a function is given it: an alchem_map, how many entries, where
+# their keys are and where their values are.
+#: _nif_map/1 needs _nif_alloc/1 _nif_put/3 Enum.map/2
+  def _nif_map(pairs: list[tuple[integer, integer]]): integer do
+    n = length(pairs)
+    a = Kernel._nif_alloc(24 + 16 * n)
+    Sys.poke(a, n)
+    Sys.poke(a + 8, a + 24)
+    Sys.poke(a + 16, a + 24 + 8 * n)
+    Kernel._nif_put(a + 24, Enum.map(pairs, fn p -> elem(p, 0) end), 0)
+    Kernel._nif_put(a + 24 + 8 * n, Enum.map(pairs, fn p -> elem(p, 1) end), 0)
+    a
+  end
+#: _nif_bits/1
+  def _nif_bits(x: float): integer do
+    bits: integer = Process.__any(x)
+    bits
+  end
+#: _nif_float/1
+  def _nif_float(w: integer): float do
+    f: float = Process.__any(w)
+    f
+  end
+#: _nif_words/3
+  def _nif_words(at: integer, i: integer, done: list[integer]): list[integer] do
+    if i < 0 do done else Kernel._nif_words(at, i - 1, [Sys.peek(at + 8 * i) | done]) end
+  end
+# The items of a list a function gave.
+#: _nif_items/1 needs _nif_words/3
+  def _nif_items(w: integer): list[integer] do
+    if w == 0 do raise("a native function gave no list") end
+    Kernel._nif_words(Sys.peek(w + 8), Sys.peek(w) - 1, [])
+  end
+# The i-th of the n items of a tuple a function gave.
+#: _nif_item/3
+  def _nif_item(w: integer, i: integer, n: integer): integer do
+    if w == 0 do raise("a native function gave no tuple") end
+    if Sys.peek(w) != n do raise("a native function gave a tuple of " <> Integer.to_string(Sys.peek(w)) <> " items where its @spec has " <> Integer.to_string(n)) end
+    Sys.peek(Sys.peek(w + 8) + 8 * i)
+  end
+# The keys and values of a map a function gave.
+#: _nif_pairs/1 needs _nif_words/3 Enum.zip/2
+  def _nif_pairs(w: integer): list[tuple[integer, integer]] do
+    if w == 0 do raise("a native function gave no map") end
+    n = Sys.peek(w)
+    Enum.zip(Kernel._nif_words(Sys.peek(w + 8), n - 1, []), Kernel._nif_words(Sys.peek(w + 16), n - 1, []))
+  end
+# Resources (alchem_new_resource). Each is a block of the library's own,
+# 32 bytes before what the function is given: a mark, its type, the
+# function that gives it back and how many handles the program holds. The
+# block's words from 360: the table of the handles (three words each: the
+# complement of where the handle's bytes are, so that the collector, which
+# takes the library's mapped blocks for roots, does not hold the handle
+# for it, its number and the resource), at 368 how many, at 376 how many
+# it has room for, at 384 the last number, at 392 three words a handle is
+# made of, and at 416 the collections counted at the last sweep.
+#: _nif_resource/1 needs _nif_block/0 _nif_hold/4
+  def _nif_resource(data: integer): NIF.Resource do
+    if data == 0 do raise("a native function gave no resource") end
+    r = data - 32
+    if Sys.peek(r) != 5638434843235364181 do raise("a native function gave a resource it did not make with alchem_new_resource") end
+    k = Kernel._nif_block()
+    id = Sys.peek(k + 384) + 1
+    Sys.poke(k + 384, id)
+    Sys.poke(k + 392, 6074027066390939477)
+    Sys.poke(k + 400, id)
+    Sys.poke(k + 408, r)
+    cell = Sys.text(k + 392, 24)
+    Kernel._nif_hold(k, Sys.addr(cell), id, r)
+    Sys.poke(r + 24, Sys.peek(r + 24) + 1)
+    %NIF.Resource{cell: cell}
+  end
+#: _nif_hold/4
+  def _nif_hold(k: integer, at: integer, id: integer, r: integer): integer do
+    n = Sys.peek(k + 368)
+    if n >= Sys.peek(k + 376) do
+      room = if n == 0 do 1024 else 2 * n end
+      m = Sys.call(9, 0, 24 * room, 3, 34, -1, 0)
+      if m < 0 do System.halt(71) end
+      if n > 0 do
+        Sys.copy(m, Sys.peek(k + 360), 24 * n)
+        Sys.call(11, Sys.peek(k + 360), 24 * n)
+      end
+      Sys.poke(k + 360, m)
+      Sys.poke(k + 376, room)
+    end
+    e = Sys.peek(k + 360) + 24 * n
+    Sys.poke(e, -1 - at)
+    Sys.poke(e + 8, id)
+    Sys.poke(e + 16, r)
+    Sys.poke(k + 368, n + 1)
+  end
+# What a function is given of a resource the program holds.
+#: _nif_res/1
+  def _nif_res(handle: NIF.Resource): integer do
+    at = Sys.addr(handle.cell)
+    if Sys.peek(at) != 6074027066390939477 do raise("not a resource of a native function") end
+    Sys.peek(at + 16) + 32
+  end
+# The bit of a value's address in a map of the collector's (S, F).
+#: _nif_bit/3
+  def _nif_bit(g: integer, which: integer, a: integer): integer do
+    i = (a - Sys.peek(g + 16)) >>> 3
+    (Sys.byte(Sys.peek(g + which) + (i >>> 3)) >>> (i &&& 7)) &&& 1
+  end
+# Whether the program still holds the handle whose bytes are at at: its
+# value starts where the collector marks one (S), is not a free range (F),
+# and holds what it was made with, not a value made there since.
+#: _nif_alive/3 needs _nif_bit/3
+  def _nif_alive(g: integer, at: integer, id: integer): boolean do
+    Kernel._nif_bit(g, 80, at - 8) == 1 and Kernel._nif_bit(g, 96, at - 8) == 0 and Sys.peek(at) == 6074027066390939477 and Sys.peek(at + 8) == id
+  end
+# After a collection, each resource whose handle the program no longer
+# holds is given back (the function its block names runs its type's
+# destructor once no handle is left).
+#: _nif_sweep/1 needs _nif_sweep_from/3
+  def _nif_sweep(k: integer): integer do
+    g = Sys.stack() - 1536
+    if Sys.peek(g + 176) != 1 or Sys.peek(g + 168) == Sys.peek(k + 416) or Sys.peek(k + 368) == 0 do 0 else
+      Sys.poke(k + 416, Sys.peek(g + 168))
+      Kernel._nif_sweep_from(k, g, 0)
+    end
+  end
+#: _nif_sweep_from/3 needs _nif_alive/3 _nif_c/4
+  def _nif_sweep_from(k: integer, g: integer, i: integer): integer do
+    n = Sys.peek(k + 368)
+    if i >= n do 0 else
+      e = Sys.peek(k + 360) + 24 * i
+      if Kernel._nif_alive(g, -1 - Sys.peek(e), Sys.peek(e + 8)) do Kernel._nif_sweep_from(k, g, i + 1) else
+        r = Sys.peek(e + 16)
+        last = Sys.peek(k + 360) + 24 * (n - 1)
+        Sys.poke(e, Sys.peek(last))
+        Sys.poke(e + 8, Sys.peek(last + 8))
+        Sys.poke(e + 16, Sys.peek(last + 16))
+        Sys.poke(k + 368, n - 1)
+        Kernel._nif_c(Sys.peek(r + 16), r, 0, 0)
+        Kernel._nif_sweep_from(k, g, i)
+      end
+    end
   end
 # The call of a function with the alchem_env and its arguments that are not
 # floats; what it gave, when it did not fail (alchem_raise).
-#: _nif_call5/6 needs _nif_block/0
+#: _nif_call5/6 needs _nif_block/0 _nif_ordered/6
   def _nif_call5(f: integer, a: integer, b: integer, c: integer, d: integer, e: integer): integer do
     k = Kernel._nif_block()
     Sys.poke(k, k + 256)
@@ -1739,10 +1964,48 @@
     Sys.poke(k + 24, c)
     Sys.poke(k + 32, d)
     Sys.poke(k + 40, e)
+    if Sys.windows() == 1 do Kernel._nif_ordered(k, Sys.peek(k + 632), Sys.peek(k + 640), 0, 1, 0) end
     r = Sys.native(f, k)
     failed = Sys.peek(k + 280)
     if failed != 0 do raise("Erlang error: " <> inspect(Sys.text(failed, Sys.len(failed)))) end
     r
+  end
+# Windows' convention places each argument by its place, a float or not
+# (nw_native): the words from 512 are the alchem_env, then the arguments in
+# the order of the function's types (at, n bytes; one before the colon is a
+# float, from 48, or another, from 8), and their number is at 624.
+#: _nif_ordered/6 needs _nif_term_end/2
+  def _nif_ordered(k: integer, at: integer, n: integer, i: integer, words: integer, floats: integer): integer do
+    if i >= n or Sys.byte(at + i) == 58 do
+      Sys.poke(k + 512, k + 256)
+      Sys.poke(k + 624, words + floats)
+    else
+      e = Kernel._nif_term_end(at, i)
+      if Sys.byte(at + i) == 102 do
+        Sys.poke(k + 512 + 8 * (words + floats), Sys.peek(k + 48 + 8 * floats))
+        Kernel._nif_ordered(k, at, n, e, words, floats + 1)
+      else
+        Sys.poke(k + 512 + 8 * (words + floats), Sys.peek(k + 8 * words))
+        Kernel._nif_ordered(k, at, n, e, words + 1, floats)
+      end
+    end
+  end
+# Where the type whose letters start at i ends.
+#: _nif_term_end/2 needs _nif_closed/3
+  def _nif_term_end(at: integer, i: integer): integer do
+    c = Sys.byte(at + i)
+    if c == 37 do Kernel._nif_term_end(at, i + 1) else
+      if c == 91 or c == 123 do Kernel._nif_closed(at, i + 1, 1) else i + 1 end
+    end
+  end
+#: _nif_closed/3
+  def _nif_closed(at: integer, i: integer, depth: integer): integer do
+    c = Sys.byte(at + i)
+    if c == 0 do i else
+      if c == 91 or c == 123 do Kernel._nif_closed(at, i + 1, depth + 1) else
+        if c == 93 or c == 125 do (if depth == 1 do i + 1 else Kernel._nif_closed(at, i + 1, depth - 1) end) else Kernel._nif_closed(at, i + 1, depth) end
+      end
+    end
   end
 #: _nif_call0/1 needs _nif_call5/6
   def _nif_call0(f: integer): integer do Kernel._nif_call5(f, 0, 0, 0, 0, 0) end
