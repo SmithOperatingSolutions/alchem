@@ -1463,7 +1463,7 @@ DARWIN_IMPORTS = ['_exit', '_mmap', '_write', '_read', '_close', '_munmap', '_mp
                   '_getpid', '_socket', '_connect', '_bind', '_listen', '_accept', '_sendto', '_recvfrom',
                   '_shutdown', '_setsockopt', '_getsockopt', '_getsockname', '_getpeername', '_mkdirat',
                   '_unlinkat', '_readlinkat', '_fchmodat', '_utimensat', '_faccessat', '_fchownat',
-                  '_dlopen', '_dlsym', '_dlerror']
+                  '_dlopen', '_dlsym', '_dlerror', '_pthread_jit_write_protect_np', '_sys_icache_invalidate']
 
 
 def darwin_head():
@@ -1528,7 +1528,7 @@ def darwin_syscall():
         text = text.replace(f'#@{post}\n', f'#{index}\n')
     table = ', '.join(str(number | DARWIN_IMPORTS.index(name) << 16 | DARWIN_KINDS.index(kind) << 24)
                       for number, name, kind in DARWIN_CALLS)
-    return (text.replace('@head', str(darwin_head())).replace('@dlopen', str(8 * DARWIN_IMPORTS.index('_dlopen')))
+    return (text.replace('@head', str(darwin_head())).replace('@dlopen', str(8 * DARWIN_IMPORTS.index('_dlopen'))).replace('@write', str(8 * DARWIN_IMPORTS.index('_write')))
             .replace('@kinds', '\n'.join(f' b xd_k_{kind}' for kind in DARWIN_KINDS))
             .replace('@posts', '\n'.join(f' b xd_p_{post}' for post in DARWIN_POSTS))
             .replace('@errnos', ', '.join(map(str, DARWIN_ERRNOS)))
@@ -1577,6 +1577,12 @@ DARWIN_ROUTINE = '''x86_syscall:
  mov w6,#9003
  cmp x17,x6
  b.eq xd_import
+ mov w6,#9004
+ cmp x17,x6
+ b.eq xd_code
+ mov w6,#9005
+ cmp x17,x6
+ b.eq xd_jit
  adr x16,xd_table
 xd_find:
  ldr w6,[x16],#4
@@ -1600,9 +1606,44 @@ xd_nosys:
 xd_native:
  mov x19,x1
  mov x16,x0
- mov x21,sp
- ldr x17,[x19,#120]
- mov sp,x17
+ // The record of this call, as on Linux (x86_native): SP, X22 to X29, C's
+ // SP at 72, where the program goes on at 144. What else C does not keep
+ // is in the routine's frame, which xd_back gives back.
+ mrs x17,tpidrro_el0
+ str x17,[x19,#1032]
+ ldr x17,[x19,#1024]
+ cbnz x16,xd_level
+ sub x17,x17,#1
+xd_level:
+ mov x6,#192
+ madd x7,x17,x6,x19
+ add x7,x7,#1088
+ mov x6,sp
+ str x6,[x7]
+ stp x22,x23,[x7,#8]
+ stp x24,x25,[x7,#24]
+ stp x26,x27,[x7,#40]
+ stp x28,x29,[x7,#56]
+ adr x6,xd_after
+ str x6,[x7,#144]
+ cbz x16,xd_resume
+ ldr x17,[x19,#1024]
+ cbnz x17,xd_deeper
+ ldr x6,[x19,#120]
+ b xd_stack
+xd_deeper:
+ sub x17,x17,#1
+ mov x6,#192
+ madd x7,x17,x6,x19
+ add x7,x7,#1088
+ ldr x6,[x7,#72]
+ sub x6,x6,#256
+ and x6,x6,#-16
+xd_stack:
+ mov sp,x6
+ ldr x17,[x19,#1024]
+ add x17,x17,#1
+ str x17,[x19,#1024]
  // What goes on the stack: the words from 704, how many at 696.
  ldr x17,[x19,#696]
  add x6,x17,#1
@@ -1629,15 +1670,88 @@ xd_copied:
  ldp d4,d5,[x19,#80]
  ldp d6,d7,[x19,#96]
  blr x16
+ ldr x17,[x19,#1024]
+ sub x17,x17,#1
+ str x17,[x19,#1024]
+ str xzr,[x19,#2688]
+xd_after:
  str d0,[x19,#112]
- mov sp,x21
+ mov x6,#192
+ madd x7,x17,x6,x19
+ add x7,x7,#1088
+ ldr x6,[x7]
+ mov sp,x6
+ ldp x22,x23,[x7,#8]
+ ldp x24,x25,[x7,#24]
+ ldp x26,x27,[x7,#40]
+ ldp x28,x29,[x7,#56]
  b xd_back
+xd_resume:
+ ldr x17,[x19,#1024]
+ sub x17,x17,#1
+ mov x6,#192
+ madd x7,x17,x6,x19
+ add x7,x7,#1088
+ ldr x6,[x7,#72]
+ mov sp,x6
+ ldr x0,[x19,#2808]
+ fmov d0,x0
+ ldp x19,x20,[sp,#16]
+ ldp x21,x22,[sp,#32]
+ ldp x23,x24,[sp,#48]
+ ldp x25,x26,[sp,#64]
+ ldp x27,x28,[sp,#80]
+ ldp d8,d9,[sp,#96]
+ ldp d10,d11,[sp,#112]
+ ldp d12,d13,[sp,#128]
+ ldp d14,d15,[sp,#144]
+ ldp x29,x30,[sp]
+ add sp,sp,#288
+ ret
 xd_import:
+ cmp x0,#3
+ b.eq xd_import_write
  cmp x0,#2
  b.hi xd_nosys
  sub x16,x26,#@head
  add x16,x16,#@dlopen
  ldr x0,[x16,x0,lsl #3]
+ b xd_back
+xd_import_write:
+ sub x16,x26,#@head
+ ldr x0,[x16,#@write]
+ b xd_back
+// 9005: memory of x0 bytes for code made at run time (MAP_JIT), which this
+// thread may write until 9004 makes it code.
+xd_jit:
+ mov x1,x0
+ mov x0,#0
+ mov x2,#7
+ mov x3,#0x1802
+ mov x4,#-1
+ mov x5,#0
+@call _mmap
+ cmn x0,#1
+ b.eq xd_jit_failed
+ mov x22,x0
+ mov x0,#0
+@call _pthread_jit_write_protect_np
+ mov x0,x22
+ b xd_back
+xd_jit_failed:
+ mov x0,#-12
+ b xd_back
+// 9004: what was written from x0 for x1 bytes is code: this thread writes
+// it no more, and the instruction cache is told.
+xd_code:
+ mov x21,x0
+ mov x22,x1
+ mov x0,#1
+@call _pthread_jit_write_protect_np
+ mov x0,x21
+ mov x1,x22
+@call _sys_icache_invalidate
+ mov x0,#0
  b xd_back
 xd_kinds:
 @kinds
@@ -2358,10 +2472,14 @@ SYSCALL = '''x86_syscall:
  ldr x4,[sp,#40]
  mov x5,x9
  mov x20,#0
- // Sys.native: not a call of the system's (x86_native).
+ // Sys.native: not a call of the system's (x86_native); 9004 makes what
+ // was written from x0 for x1 bytes code the processor runs (x86_code).
  mov w6,#9001
  cmp x17,x6
  b.eq x86_native
+ mov w6,#9004
+ cmp x17,x6
+ b.eq x86_code
  adr x16,x86_sysno
  mov x8,#-1
 1:
@@ -2460,9 +2578,51 @@ x86_native:
  str x15,[sp,#32]
  mov x19,x1
  mov x16,x0
- mov x21,sp
- ldr x17,[x19,#120]
- mov sp,x17
+ // The record of this call (spec/alchem-native.md, "Callbacks"): 192 bytes
+ // a call deep from 1088, the record of the call a callback came from for
+ // Sys.native(0, block). SP, X22 to X29, C's SP at 72, D8 to D15 at 80,
+ // where the program goes on at 144.
+ mrs x17,tpidr_el0
+ str x17,[x19,#1032]
+ ldr x17,[x19,#1024]
+ cbnz x16,xn_level
+ sub x17,x17,#1
+xn_level:
+ mov x6,#192
+ madd x7,x17,x6,x19
+ add x7,x7,#1088
+ mov x6,sp
+ str x6,[x7]
+ stp x22,x23,[x7,#8]
+ stp x24,x25,[x7,#24]
+ stp x26,x27,[x7,#40]
+ stp x28,x29,[x7,#56]
+ stp d8,d9,[x7,#80]
+ stp d10,d11,[x7,#96]
+ stp d12,d13,[x7,#112]
+ stp d14,d15,[x7,#128]
+ adr x6,xn_after
+ str x6,[x7,#144]
+ cbz x16,xn_resume
+ // The native stack: its top, or below C's frames of the call a callback
+ // that makes this one came from.
+ ldr x17,[x19,#1024]
+ cbnz x17,xn_deeper
+ ldr x6,[x19,#120]
+ b xn_stack
+xn_deeper:
+ sub x17,x17,#1
+ mov x6,#192
+ madd x7,x17,x6,x19
+ add x7,x7,#1088
+ ldr x6,[x7,#72]
+ sub x6,x6,#256
+ and x6,x6,#-16
+xn_stack:
+ mov sp,x6
+ ldr x17,[x19,#1024]
+ add x17,x17,#1
+ str x17,[x19,#1024]
  // What goes on the stack: the words from 704, how many at 696.
  ldr x17,[x19,#696]
  add x6,x17,#1
@@ -2489,12 +2649,84 @@ xn_copied:
  ldp d4,d5,[x19,#80]
  ldp d6,d7,[x19,#96]
  blr x16
+ ldr x17,[x19,#1024]
+ sub x17,x17,#1
+ str x17,[x19,#1024]
+ str xzr,[x19,#2688]
+// X19 the block, X17 the record's depth, X0 what the call gives: the
+// program goes on where the record says, its registers as they were there.
+xn_after:
  str d0,[x19,#112]
- mov sp,x21
+ mov x6,#192
+ madd x7,x17,x6,x19
+ add x7,x7,#1088
+ ldr x6,[x7]
+ mov sp,x6
+ ldp x22,x23,[x7,#8]
+ ldp x24,x25,[x7,#24]
+ ldp x26,x27,[x7,#40]
+ ldp x28,x29,[x7,#56]
+ ldp d8,d9,[x7,#80]
+ ldp d10,d11,[x7,#96]
+ ldp d12,d13,[x7,#112]
+ ldp d14,d15,[x7,#128]
  ldp x11,x12,[sp]
  ldp x13,x14,[sp,#16]
  ldr x15,[sp,#32]
  add sp,sp,#48
+ b x86_back
+// Sys.native(0, block): back to the C that called a callback, on its stack
+// as the callback's code left it, with what the program gave (2808).
+xn_resume:
+ ldr x17,[x19,#1024]
+ sub x17,x17,#1
+ mov x6,#192
+ madd x7,x17,x6,x19
+ add x7,x7,#1088
+ ldr x6,[x7,#72]
+ mov sp,x6
+ ldr x0,[x19,#2808]
+ fmov d0,x0
+ ldp x19,x20,[sp,#16]
+ ldp x21,x22,[sp,#32]
+ ldp x23,x24,[sp,#48]
+ ldp x25,x26,[sp,#64]
+ ldp x27,x28,[sp,#80]
+ ldp d8,d9,[sp,#96]
+ ldp d10,d11,[sp,#112]
+ ldp d12,d13,[sp,#128]
+ ldp d14,d15,[sp,#144]
+ ldp x29,x30,[sp]
+ add sp,sp,#288
+ ret
+// Code written from x0 for x1 bytes: its data cleaned to the point of
+// unification and its instructions invalidated, line by line.
+x86_code:
+ mrs x6,ctr_el0
+ ubfx x7,x6,#16,#4
+ mov x8,#4
+ lsl x7,x8,x7
+ add x16,x0,x1
+ sub x9,x7,#1
+ bic x17,x0,x9
+xc_data:
+ dc cvau,x17
+ add x17,x17,x7
+ cmp x17,x16
+ b.lo xc_data
+ dsb ish
+ and x7,x6,#15
+ lsl x7,x8,x7
+ sub x9,x7,#1
+ bic x17,x0,x9
+xc_code:
+ ic ivau,x17
+ add x17,x17,x7
+ cmp x17,x16
+ b.lo xc_code
+ dsb ish
+ isb
+ mov x0,#0
  b x86_back
 // x86-64's open flags where ARM64's differ: O_DIRECT 0x4000 and
 // O_DIRECTORY 0x10000, O_LARGEFILE 0x8000 and O_NOFOLLOW 0x20000 trade.

@@ -152,7 +152,7 @@ def held(alchem, cc, base, loader):
     ran = subprocess.run([str(alchem), 'direct.exs'], cwd=direct, capture_output=True, timeout=300)
     assert (ran.stdout, ran.returncode) == ((TESTS / 'direct.stdout').read_bytes(), 0), ('direct.exs', ran.stdout.decode(errors='replace'), ran.returncode, ran.stderr.decode(errors='replace')[-1000:])
     # C that calls the program back, on its thread and another's
-    # (tests/native/callbacks.c; Linux on x86-64 so far).
+    # (tests/native/callbacks.c).
     if callbacks_here():
         calls = base / 'callbacks'
         calls.mkdir()
@@ -188,9 +188,9 @@ def held(alchem, cc, base, loader):
 
 
 def callbacks_here():
-    """Whether callbacks are made on this machine's system yet."""
-    import platform
-    return sys.platform.startswith('linux') and platform.machine() in ('x86_64', 'AMD64')
+    """Whether callbacks are made on this machine's system yet: Linux and
+    macOS (Windows' job of CI runs them itself)."""
+    return sys.platform.startswith('linux') or sys.platform == 'darwin'
 
 
 def passed(name, where, lines, asked):

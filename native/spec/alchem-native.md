@@ -359,13 +359,26 @@ error. The process leaves when it is asked to stop, as every process is
 when `main` ends.
 
 **The callbacks' code** is made at the first callback (`Kernel._nif_pool`):
-64 KB the library writes and then makes code (`mprotect`): the common entry
-at 0, the queue's `take` at 512, and from 1024 an entry of 32 bytes for
-each callback, `movabs r10, block; mov eax, n; jmp common`. The common entry
-tells the program's thread from another by the thread pointer the system
-keeps (`fs:[0]`), which each native call notes (1032).
+64 KB the library writes and then makes code, with the common entry at 0,
+the queue's `take` at 512, and from 1024 an entry of 32 bytes for each
+callback that gives the common one the block and the callback's number:
 
-Linux on x86-64 so far. `tests/native/callbacks.c` calls back once, for
+| System | An entry | Made code by | The thread |
+| --- | --- | --- | --- |
+| Linux x86-64 | `movabs r10, block; mov eax, n; jmp common` | `mprotect` | `fs:[0]` |
+| Linux ARM64 | `ldr x16, block; movz w17, n; b common` | `mprotect`, then the caches made to agree (9004: `dc cvau`, `ic ivau`) | `tpidr_el0` |
+| macOS ARM64 | the same | memory for code made at run time (9005: `MAP_JIT`, writable on this thread), then 9004: `pthread_jit_write_protect_np` and `sys_icache_invalidate` | `tpidrro_el0` |
+
+The common entry tells the program's thread from another by the thread
+register, which each native call notes (1032). The entries' machine code
+is in `library/Kernel.alc` as strings of bytes (`_nif_entry_code`,
+`_nif_take_code`), assembled from the sources below. On ARM64 a native
+call's record is 192 bytes (SP, X22 to X29, D8 to D15), so calls made from
+callbacks nest 8 deep; the routine of each system (`x86_native` of Linux,
+`xd_native` of macOS) keeps and restores it. On macOS the asynchronous
+entry writes to the pipe with libSystem's `write`, which 9003 gives (3).
+
+Linux and macOS so far. `tests/native/callbacks.c` calls back once, for
 each of a list, from inside another callback, with mixed arguments, through
 libc's own `qsort`, with a failure, and from a thread of its own.
 
