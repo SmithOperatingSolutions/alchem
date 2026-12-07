@@ -121,9 +121,10 @@ def verify(compiler):
             # == or != of values of different types, which Elixir takes:
             # false, or true.
             departed += 1
-        elif held[key] and seen[key] == '' and re.search(r': expected (string|integer|float|boolean|atom), found (string|integer|float|boolean|atom)$', held[key]):
-            # An if, case or with whose arms give plain values of several
-            # types, which Elixir takes: one of them.
+        elif held[key] and (seen[key] == '' or re.match(r'm\.alc:\d+:\d+: ', seen[key])) and re.search(r': expected (string|integer|float|boolean|atom), found (string|integer|float|boolean|atom)$', held[key]):
+            # An if, case, with or try whose arms give plain values of
+            # several types, which Elixir takes: one of them, or the text
+            # refused for what follows.
             departed += 1
         elif held[key] and held[key].endswith(': expected binding or function call') and (seen[key] == '' or re.match(r'm\.alc:\d+:\d+: ', seen[key])):
             # A block that ends in a value nothing takes, as Elixir's may:

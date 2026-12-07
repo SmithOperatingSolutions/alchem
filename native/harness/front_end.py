@@ -155,8 +155,10 @@ EXPLAINED = 1992
 # Four name a version's pre-release, which holds a number as an integer, as
 # Elixir's: check says the type it has now. Three give plain values of
 # several types from the arms of a with, which Elixir takes, and are
+# refused for what follows. Six give an integer from a try's body and a
+# string from its rescue or catch, which Elixir takes (#351): taken, or
 # refused for what follows.
-PROBED = 400
+PROBED = 394
 
 
 def verify(compiler):
