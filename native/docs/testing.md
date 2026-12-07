@@ -166,6 +166,24 @@ none of whose lines ran (`spec/alchem-testing-gen.md`). The aim is to
 reach every function with a test, so that the native compiler needs no
 other implementation to be trusted.
 
+How much of the library the suites run is a gate of its own,
+`harness/library_coverage.py` (`library_coverage`), which holds the
+measure where Go's coverage gate held the Go compiler's. It builds `alchem`
+from a copy of the library in which every function but Sys's starts by
+writing its number, once per program, to the file `ALCHEM_LIBRARY_COVER`
+names; runs the programs of `tests/elixir` (as Alchem and as Elixir writes
+them), `tests/programs`, the test files of `tests/fixtures` and
+`../tests/fixtures`, and the tests of `examples/kv` with it; and counts the
+functions that ran. A function is the library's unit here, one `#:` entry:
+a function counts once one of its clauses has run. Its `FLOOR` (in tenths
+of a percent) only moves up: below it the gate fails, and five tenths or
+more above it too, until the floor is moved. `--table` prints the share of
+each module and `--missed` the functions of each that did not run:
+
+```sh
+python3 harness/library_coverage.py build/dev/A2 --missed
+```
+
 The compiler itself is one module of more than 1 MiB, which `alchem test`
 does not take; `scripts/compiler-reach.py` builds the test that compiles
 programs with it and prints the same report, file by file of
