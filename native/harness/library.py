@@ -775,6 +775,13 @@ def generated():
     module=importlib.util.module_from_spec(spec);spec.loader.exec_module(module)
     text,count=module.generate()
     assert text==(root/'implementations/alchem/native-prelude-data.alc').read_text(),'run scripts/generate-prelude.py'
+    assert module.places()==(root/'tools/alchem-library-places.alc').read_text(),'run scripts/generate-prelude.py'
+    # A function that calls a library-written function its #: line does not
+    # name is refused when the prelude is made, both named (issue #241).
+    found=module.entries()
+    caller=next(e for e in found if (e['module'],e['name'],e['arity'])==('Base','to16',1))
+    wrong=module.unnamed([dict(caller,text=caller['text'].replace('Enum.map(','Enum.flat_map('))]+[e for e in found if e is not caller])
+    assert wrong==['library/Base.alc: to16/1 calls Enum.flat_map/2, which its #: line does not name'],wrong
     return count
 
 

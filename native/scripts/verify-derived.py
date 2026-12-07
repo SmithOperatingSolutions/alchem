@@ -63,7 +63,7 @@ GENERATORS = {
     'memory-runtime': (python('memory-runtime'), ['implementations/alchem/native-memory-data.alc', 'implementations/alchem/native-memory-data-arm64.alc']),
     'memory-runtime-darwin': (python('memory-runtime', '--darwin'), ['implementations/alchem/native-memory-data-darwin.alc']),
     'parse-runtime': (python('parse-runtime'), ['implementations/alchem/native-parse-data.alc']),
-    'prelude': (python('prelude'), ['implementations/alchem/native-prelude-data.alc']),
+    'prelude': (python('prelude'), ['implementations/alchem/native-prelude-data.alc', 'tools/alchem-library-places.alc']),
     'process-runtime': (python('process-runtime'), []),
     'regex-data': (python('regex-data'), ['implementations/alchem/native-regex-data.alc']),
     'sort-runtime': (python('sort-runtime'), ['implementations/alchem/native-sort-data.alc']),
