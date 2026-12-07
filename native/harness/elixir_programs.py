@@ -27,6 +27,7 @@ PROGRAMS = ROOT / 'tests/elixir'
 # The programs whose .exs, as Elixir writes it, alchem does not run yet, and
 # what each needs.
 WRITTEN = {
+    'assertions_in_programs': 'import ExUnit.Assertions and ExUnit.CaptureIO in a module; assert_raise with an exception module; assert_receive and refute_receive on the mailbox of self()',
     'bindings': 'import ExUnit.Assertions in a module',
     'clauses': 'import ExUnit.Assertions in a module',
     'closures': 'a closure returned by an untyped function; a guard on an anonymous function clause',
@@ -42,6 +43,8 @@ WRITTEN = {
     'protocols': 'a protocol function of arity 2',
     'ranges_keys': 'File.stream!(path, [:append]) as what Stream.into writes into',
     'stream': 'Stream.transform and Stream.resource functions that give {:halt, acc} or {[x], acc}',
+    'strings_more': 'Map.get_and_update with a function that gives :pop; an untyped empty map with string keys',
+    'strings_time': 'import ExUnit.Assertions in a module',
     'system_more': 'IO.ANSI.format\'s chardata form ([:red, "hi"])',
     'tagged_unions': '@spec; an untyped function whose clauses take tuples of different sizes',
     'values': 'an untyped function whose case takes lists of several element types',

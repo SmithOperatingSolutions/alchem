@@ -23,7 +23,9 @@ what alchem gives: the formatter keeps a blank line between two statements
 of a body, as Elixir's does, the lowering names a function's clauses
 (clauses:LINE:COLUMN, where an argument no clause takes fails the call),
 def name do parses, and so does a call written without brackets,
-f a, b."""
+f a, b, and Enum.zip, List.zip and Stream.zip of a list written out with
+two to four lists are lowered to the calls that give tuples
+(AlchemLower.desugar_zips)."""
 from pathlib import Path
 import hashlib
 import json

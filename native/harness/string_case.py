@@ -24,14 +24,18 @@ def mapping(name):
 
 
 MAPS={'upper':mapping('upper'),'lower':mapping('lower'),'title':mapping('title')}
+# Unicode's special casing, which Elixir's String.upcase, downcase and
+# capitalize follow first: a rune there becomes several (ß upper-cased, SS).
+SPECIAL={name:{rune:''.join(map(chr,made)) for rune,made in entries} for name,entries in json.loads((ROOT/'spec/case-special.json').read_text()).items() if name!='unicode'}
 
 
 def convert(data,name):
-    """strings.ToUpper/ToLower: map each rune; each invalid byte becomes U+FFFD."""
+    """Elixir's case of each rune: the special casing, else the simple
+    mapping; each invalid byte becomes U+FFFD."""
     out=bytearray();i=0
     while i<len(data):
         rune,width=decode(data,i)
-        out+='�'.encode() if rune is None else chr(MAPS[name].get(rune,rune)).encode()
+        out+='�'.encode() if rune is None else SPECIAL[name].get(rune,chr(MAPS[name].get(rune,rune))).encode()
         i+=width
     return bytes(out)
 

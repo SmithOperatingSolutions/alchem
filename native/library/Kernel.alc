@@ -809,13 +809,33 @@
   def _traps(p: pid[tuple[]]): boolean do
     Sys.peek(p.at + 312) == 1 and Sys.peek(p.at + 376) == 0
   end
+# Enum.zip, List.zip and Stream.zip of a literal list of three or four
+# lists, as Elixir's: a list of tuples, as long as the shortest
+# (AlchemLower.desugar_zips).
+#: _zip3/3 needs _zip3_on/4
+  def _zip3(l: list[a], m: list[b], n: list[c]): list[tuple[a, b, c]] do
+    Kernel._zip3_on(l, m, n, [])
+  end
+#: _zip3_on/4 needs Enum.reverse/1
+  def _zip3_on(l: list[a], m: list[b], n: list[c], acc: list[tuple[a, b, c]]): list[tuple[a, b, c]] do
+    if l == [] or m == [] or n == [] do Enum.reverse(acc) else Kernel._zip3_on(tl(l), tl(m), tl(n), [{hd(l), hd(m), hd(n)} | acc]) end
+  end
+#: _zip4/4 needs _zip4_on/5
+  def _zip4(l: list[a], m: list[b], n: list[c], o: list[d]): list[tuple[a, b, c, d]] do
+    Kernel._zip4_on(l, m, n, o, [])
+  end
+#: _zip4_on/5 needs Enum.reverse/1
+  def _zip4_on(l: list[a], m: list[b], n: list[c], o: list[d], acc: list[tuple[a, b, c, d]]): list[tuple[a, b, c, d]] do
+    if l == [] or m == [] or n == [] or o == [] do Enum.reverse(acc) else Kernel._zip4_on(tl(l), tl(m), tl(n), tl(o), [{hd(l), hd(m), hd(n), hd(o)} | acc]) end
+  end
 # The Elixir exception a failure is of, by its message: a failure of the
-# runtime is Elixir's (division by zero an ArithmeticError, a key not found
-# a KeyError), any other a RuntimeError. A rescue arm of one of these
-# exceptions is given the failure's message (AlchemTyping.rescued_in).
+# runtime is Elixir's (division by zero and a negative integer exponent an
+# ArithmeticError, a key not found a KeyError), any other a RuntimeError.
+# A rescue arm of one of these exceptions is given the failure's message
+# (AlchemTyping.rescued_in).
 #: _failed/1 needs String.starts_with?/2 String.ends_with?/2 String.contains?/2
   def _failed(m: string): string do
-    if m == "division by zero" do "ArithmeticError" else
+    if m == "division by zero" or m == "integer power needs a nonnegative exponent" do "ArithmeticError" else
       if m == "the list is empty" or String.ends_with?(m, " is not an integer") or String.ends_with?(m, " is not a float") do "ArgumentError" else
         if m == "map key not found" or (String.starts_with?(m, "key ") and String.ends_with?(m, " not found")) do "KeyError" else
           if m == "pattern match failed" do "MatchError" else
@@ -838,7 +858,7 @@
 #: _exception/1 needs Kernel.binary_part/3 String.starts_with?/2 String.ends_with?/2
   def _exception(m: string): string do
     given = "errors were found at the given arguments:\n\n  * 1st argument: "
-    if m == "division by zero" do "bad argument in arithmetic expression" else
+    if m == "division by zero" or m == "integer power needs a nonnegative exponent" do "bad argument in arithmetic expression" else
       if String.ends_with?(m, " is not an integer") do given <> "not a textual representation of an integer\n" else
         if String.ends_with?(m, " is not a float") do given <> "not a textual representation of a float\n" else
           if m == "the list is empty" do given <> "not a nonempty list\n" else
@@ -1453,14 +1473,15 @@
   end
 # The function runs in a process of its own, as the pinned runtime runs
 # it: whatever ends that process (a failure, an uncaught throw) is the
-# reason. A failure with an empty message counts as none, as there.
-#: assert_raise/2 needs String.contains?/2 Testing._spawn/1 Testing._ran/1 Task._yield/2 Process._reason/1 Sys.q/1
+# reason. A failure with an empty message counts as none, as there. The
+# text may be in the reason or in Elixir's message for it (_exception).
+#: assert_raise/2 needs String.contains?/2 Testing._spawn/1 Testing._ran/1 Task._yield/2 Process._reason/1 Sys.q/1 _exception/1
   def assert_raise(e: string, f: fn[a]): tuple[] do
     w: fn[integer] = fn(): integer do Testing._ran(f) end
     t = Testing._spawn(w)
     r = if Task._yield(t, -1) == 1 do "" else Process._reason(t) end
     if r == "" do raise("expected a failure containing " <> Sys.q(e) <> ", but the function returned") end
-    if not String.contains?(r, e) do raise("expected a failure containing " <> Sys.q(e) <> ", got " <> Sys.q(r)) end
+    if not (String.contains?(r, e) or String.contains?(Kernel._exception(r), e)) do raise("expected a failure containing " <> Sys.q(e) <> ", got " <> Sys.q(r)) end
     {}
   end
 # What the function writes to standard output goes to a file in memory

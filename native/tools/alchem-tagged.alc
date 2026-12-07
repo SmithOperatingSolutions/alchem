@@ -4,6 +4,7 @@ defmodule AlchemTagged do
   import "alchem-parse.alc"
   import "alchem-types.alc"
   import "alchem-genserver.alc"
+  import "alchem-lower.alc"
 
   # A union of atoms and tagged tuples declared with @type, and the atoms
   # and tuples the checker made its values (AlchemTyping, Note.tagged), are
@@ -1217,7 +1218,30 @@ defmodule AlchemTagged do
     # its end, as the gathering function places those of <<...>>.
     ending = trimmed_end(text, 0, byte_size(text)) - 3
     laid = laid_edits(text, starts, some(tree), Enum.filter(here, fn {_, _, _, _, fields} -> fields == -34 end), ending)
-    keyword_if_edits(text, starts, tree, exprs) ++ laid ++ capture_edits(text, starts, tree, exprs, Enum.flat_map(here, fn {_, l, k, made, fields} -> if fields == -80 do [{l, k, Enum.map(String.split(made, "\u{1E}"), fn typ -> compiled_type(typ, module, tables) end)}] else [] end end)) ++ thunk_edits(text, starts, Enum.filter(here, fn {_, _, _, _, fields} -> fields == -40 or fields == -41 end), module, tables) ++ option_edits(text, starts, Enum.filter(here, fn {_, _, _, _, fields} -> fields == -43 end)) ++ record_edits(text, starts, Enum.filter(here, fn {_, _, _, _, fields} -> fields == -44 end)) ++ record_call_edits(text, starts, tree, exprs, Enum.filter(here, fn {_, _, _, _, fields} -> fields == -46 end)) ++ char_edits(text, starts) ++ listener_edits(text, starts, exprs, Enum.filter(here, fn {_, _, _, _, fields} -> fields == -47 end), module, tables) ++ with_else_edits(text, starts, tree, exprs, Enum.filter(here, fn {_, _, _, _, fields} -> fields == -48 end), module, tables) ++ or_else_edits(text, starts, exprs, here) ++ settled_edits(text, starts, exprs, Enum.filter(here, fn {_, _, _, _, fields} -> fields == -56 end)) ++ pattern_edits(text, starts, Enum.filter(here, fn {_, _, _, _, fields} -> fields == -58 end), module, tables) ++ posix_edits(text, starts, Enum.filter(here, fn {_, _, _, _, fields} -> fields == -59 end))
+    keyword_if_edits(text, starts, tree, exprs) ++ laid ++ capture_edits(text, starts, tree, exprs, Enum.flat_map(here, fn {_, l, k, made, fields} -> if fields == -80 do [{l, k, Enum.map(String.split(made, "\u{1E}"), fn typ -> compiled_type(typ, module, tables) end)}] else [] end end)) ++ thunk_edits(text, starts, Enum.filter(here, fn {_, _, _, _, fields} -> fields == -40 or fields == -41 end), module, tables) ++ option_edits(text, starts, Enum.filter(here, fn {_, _, _, _, fields} -> fields == -43 end)) ++ record_edits(text, starts, Enum.filter(here, fn {_, _, _, _, fields} -> fields == -44 end)) ++ record_call_edits(text, starts, tree, exprs, Enum.filter(here, fn {_, _, _, _, fields} -> fields == -46 end)) ++ char_edits(text, starts) ++ listener_edits(text, starts, exprs, Enum.filter(here, fn {_, _, _, _, fields} -> fields == -47 end), module, tables) ++ with_else_edits(text, starts, tree, exprs, Enum.filter(here, fn {_, _, _, _, fields} -> fields == -48 end), module, tables) ++ or_else_edits(text, starts, exprs, here) ++ settled_edits(text, starts, exprs, Enum.filter(here, fn {_, _, _, _, fields} -> fields == -56 end)) ++ pattern_edits(text, starts, Enum.filter(here, fn {_, _, _, _, fields} -> fields == -58 end), module, tables) ++ posix_edits(text, starts, Enum.filter(here, fn {_, _, _, _, fields} -> fields == -59 end)) ++ zip_edits(text, starts, tree)
+  end
+  # Enum.zip([a, b]) and the like, as AlchemLower.desugar_zips makes them:
+  # the call's name, and the list's brackets left out.
+  def zip_edits(text: string, starts: map[integer, integer], tree: AlchemJson.J): list[Edit] do
+    Enum.flat_map(Enum.uniq_by(zip_calls(tree), fn e -> {number(e, "Line"), number(e, "Column")} end), fn e ->
+      made = AlchemLower.zip_name(e)
+      name = text(e, "Name")
+      at = offset(text, starts, number(e, "Line"), number(e, "Column"))
+      arg = hd(AlchemJson.items_of(AlchemJson.get(e, "Args")))
+      open = offset(text, starts, number(arg, "Line"), number(arg, "Column"))
+      close = if open < 0 do -1 else bracket_end(text, open + 1, 1) end
+      fits = at >= 0 and AlchemLexer.part(text, at, at + byte_size(name)) == name and open > at and AlchemLexer.byte(text, open) == 91 and close > open
+      if not fits do [] else [%Edit{start: at, stop: at + byte_size(name), text: made}, %Edit{start: open, stop: open + 1, text: ""}, %Edit{start: close - 1, stop: close, text: ""}] end
+    end)
+  end
+  def zip_calls(j: AlchemJson.J): list[AlchemJson.J] do
+    case j do
+      AlchemJson.J.list(items) -> Enum.flat_map(items, fn i -> zip_calls(i) end)
+      AlchemJson.J.object(fields) ->
+        here = if AlchemLower.zip_name(j) != "" do [j] else [] end
+        here ++ Enum.flat_map(fields, fn {_, v} -> zip_calls(v) end)
+      _ -> []
+    end
   end
   # opts[:key] over a keyword list (-67, AlchemTyping.index):
   # Keyword.get(opts, :key).
@@ -3600,6 +3624,9 @@ defmodule AlchemTagged do
         end
         String.replace(String.trim(written), "\n", " ") <> " -> true"
       end)
+      # An arm that takes any message (a name or _ with no guard) leaves no
+      # other arm to reach.
+      any = Enum.any?(arms, fn arm -> (text(AlchemJson.get(arm, "Pattern"), "Kind") == "name" or text(AlchemJson.get(arm, "Pattern"), "Kind") == "wildcard") and AlchemJson.null?(AlchemJson.get(arm, "Guard")) end)
       timeout = AlchemJson.get(r, "Expr")
       waited = if AlchemJson.null?(timeout) do {"-1", []} else
         from = offset(text, starts, number(timeout, "Line"), number(timeout, "Column"))
@@ -3609,14 +3636,32 @@ defmodule AlchemTagged do
           some({o, _}) -> [%Edit{start: o, stop: o + 5, text: "     "}]
           none -> []
         end
-        {String.replace(AlchemLexer.part(text, from, to), "\n", " "), blanked ++ [%Edit{start: from, stop: to, text: timed}]}
+        # (After an arm that takes any message but this one, untimed, the
+        # after's arm is _.)
+        {String.replace(AlchemLexer.part(text, from, to), "\n", " "), blanked ++ [%Edit{start: from, stop: to, text: if any do "_" else timed end}]}
       end
       {limit, rest} = waited
-      # An arm that takes any message (a name or _ with no guard) leaves no
-      # other arm to reach.
-      any = Enum.any?(arms, fn arm -> (text(AlchemJson.get(arm, "Pattern"), "Kind") == "name" or text(AlchemJson.get(arm, "Pattern"), "Kind") == "wildcard") and AlchemJson.null?(AlchemJson.get(arm, "Guard")) end)
       header = "case Kernel._receive(fn(m__: " <> message <> "): boolean do case m__ do " <> Enum.join(tests, " ") <> (if any do "" else " _ -> false" end) <> " end end, " <> limit <> ", " <> timed <> ") do"
-      [%Edit{start: at, stop: opened, text: header} | rest] ++ [%Edit{start: closed, stop: closed + 3, text: if any do "end" else "_ -> raise(\"receive: no arm took the message\") end" end}]
+      [%Edit{start: at, stop: opened, text: header} | rest] ++ untimed(text, starts, arms, limit, timed) ++ [%Edit{start: closed, stop: closed + 3, text: if any do "end" else "_ -> raise(\"receive: no arm took the message\") end" end}]
+    end
+  end
+  # With an after, the arms of a receive that take any message (a name or _
+  # with no guard) stand before the one the time running out gives: each is
+  # given a guard that leaves that one to it.
+  def untimed(text: string, starts: map[integer, integer], arms: list[AlchemJson.J], limit: string, timed: string): list[Edit] do
+    if limit == "-1" do [] else
+      Enum.flat_map(arms, fn arm ->
+        pat = AlchemJson.get(arm, "Pattern")
+        kind = text(pat, "Kind")
+        if (kind == "name" or kind == "wildcard") and AlchemJson.null?(AlchemJson.get(arm, "Guard")) do
+          from = offset(text, starts, number(pat, "Line"), number(pat, "Column"))
+          written = String.trim(AlchemLexer.part(text, from, arrow_at(text, from)))
+          name = if kind == "wildcard" do "any__" else written end
+          if from < 0 do [] else [%Edit{start: from, stop: from + byte_size(written), text: name <> " when " <> name <> " != " <> timed}] end
+        else
+          []
+        end
+      end)
     end
   end
   # A function whose clauses do not take every value (AlchemTyping.uncovered):

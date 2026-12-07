@@ -83,7 +83,7 @@ Status: **done** (implemented and covered by a fixture), **partial**, **todo**, 
 
 | Module | Status | Have | Missing |
 | --- | --- | --- | --- |
-| Enum | done | 70 functions in 87 arities, on lists, maps, sets, ranges and streams, `into/3`, `slide`, `zip/1`, `zip_with/2`, `chunk_every/4`, `sort` and `sort_by` with `:asc`/`:desc`, `min`/`max`/`min_by`/`max_by` with a sorter, `with_index` with a function, `slice/2` with a range; `Enum.zip/1` of lists gives lists, so `|> Enum.map(&Tuple.to_list/1)` after it is passed over | |
+| Enum | done | 70 functions in 87 arities, on lists, maps, sets, ranges and streams, `into/3`, `slide`, `zip/1`, `zip_with/2`, `chunk_every/4`, `sort` and `sort_by` with `:asc`/`:desc`, `min`/`max`/`min_by`/`max_by` with a sorter, `with_index` with a function, `slice/2` with a range; `Enum.zip/1` of a list written out with two to four lists gives tuples, as Elixir's; of any other list of lists it gives lists, so `|> Enum.map(&Tuple.to_list/1)` after it is passed over | |
 | Stream | done | all lazy functions, including `chunk_every`, `chunk_by`, `resource`, `transform`, `unfold`, `iterate`, `cycle`, `interval`, `timer`, `zip/1`, `into` a file opened with `File.open` | |
 | File (lazy) | done | `File.stream!(path)` by line and `File.stream!(path, bytes)` by chunk; `IO.stream()` for standard input | modes and encodings |
 | Range | done | as syntax, `Range` structs with `first`, `last` and `step`, `Range.new`, `size`, `disjoint?`, `shift`, `split`, `to_list`, and slicing with `Enum.slice` and `String.slice` | |

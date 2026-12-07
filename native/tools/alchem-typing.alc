@@ -5447,6 +5447,14 @@ defmodule AlchemTyping do
     ending = Enum.any?(tails, fn t -> not nil_literal?(t) and String.starts_with?(said, spot(t) <> ":") end)
     if first and ending and concrete?(value) and value != "atom" and not String.starts_with?(value, "option[") do %Flow{f | infer: "option[" <> value <> "]"} else f end
   end
+  # nil where a union of shapes is wanted (a receive's message, an arm of
+  # its after giving nil): said as nil where any type is wanted.
+  def nil_said(said: string): string do
+    case String.split(said, ", found :nil, which is not one of its shapes") do
+      [head, _] -> head <> ", found atom"
+      _ -> said
+    end
+  end
   def nil_wanted(c: Ctx, kind: string, e: AlchemJson.J, want: string, scope: map[string, string], f: Flow): string do
     # (Or of which an arm gives an atom and another an integer, plain
     # values of several types: Binary.switch, one of them, as a function's
@@ -5459,7 +5467,7 @@ defmodule AlchemTyping do
       case tried do
         ok(_) -> want
         error(stop) ->
-          said = elem(stop, 1)
+          said = nil_said(elem(stop, 1))
           wanted_at = String.split(said, "expected ")
           plains = ["string", "integer", "float", "boolean", "atom"]
           found_pair = String.split(List.last(wanted_at, ""), ", found ")
@@ -8515,6 +8523,11 @@ defmodule AlchemTyping do
       hd(found ++ [""])
     end
   end
+  # The arm of a receive's after, :__after: an arm that takes any message
+  # does not take it (AlchemTagged.untimed), so it is reached.
+  def timed_arm?(s: AlchemJson.J, pj: AlchemJson.J): boolean do
+    if tx(s, "Name") != "receive" or tx(pj, "Kind") != "literal" do false else tx(g(pj, "Value"), "Text") == "__after" end
+  end
   def receive_cases(j: AlchemJson.J): list[AlchemJson.J] do
     case j do
       AlchemJson.J.list(items) -> Enum.flat_map(items, fn i -> receive_cases(i) end)
@@ -9552,7 +9565,7 @@ defmodule AlchemTyping do
                   note(c, Note.tagged(current_source(c), num(pj, "Line"), num(pj, "Column"), "", -85))
                   ok({done, covered, all, flow, deferred})
                 else
-                if covered or subsumed do error(mark(at(pj, "unreachable case branch"), flow)) else
+                if (covered or subsumed) and not timed_arm?(s, pj) do error(mark(at(pj, "unreachable case branch"), flow)) else
                   # (A name after an arm of nil, over a value that may be
                   # nil: the value there is, as Elixir's, some(name).)
                   arm_in = nil_scope(nil_passed(done, pj), arm_scope(c, arm, typ, scope, result, flow))
