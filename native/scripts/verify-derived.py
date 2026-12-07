@@ -82,6 +82,7 @@ RECORDED = {
     'changed-cases': 'harness/changed.py (programs of tests/fixtures and examples, changed at random)',
     'case-special': 'spec/case-special.json (Unicode\'s special casing, as the Python that runs it has it; Elixir\'s agrees, harness/string_case.py)',
     'command-cases': 'harness/commands.py',
+    'corpus-cases': 'harness/corpus.py and scripts/verify-darwin.py (what the pinned compiler printed for the examples of its references)',
     'front-end-cases': 'harness/front_end.py',
     'front-end-probes': 'harness/front_end.py',
     'gaps-cases': 'harness/gaps.py (chosen from random programs)',

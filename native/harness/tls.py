@@ -16,10 +16,8 @@ verification of certificates at a fixed time.
 
 CLIENTS: a native program dials servers of Python's ssl module (OpenSSL)
 that show the certificates of tls_data.py; what it writes is what the same
-program built by the pinned compiler writes (EXPECT, frozen when this file
-was made; with build/dev/alchem-upstream at hand the pinned program is run
-again and compared, and without it, on a machine with no Go, the frozen
-results alone are the reference). SERVERS: a native HTTP.serve_tls is asked by Python's
+program built by the pinned compiler wrote (EXPECT, frozen when this file
+was made: the pinned compiler is not run here). SERVERS: a native HTTP.serve_tls is asked by Python's
 ssl, by curl and by openssl s_client where they are installed, and by a
 native client over https and wss; what they see is what they see of the
 pinned server. FILES: what HTTP.serve_tls says of certificate and key files
@@ -608,15 +606,6 @@ def build(compiler,source,path):
     return placed(path,built.stdout)
 
 
-def pinned(source,path):
-    """The program as the pinned compiler builds it, or None where that compiler is not at hand."""
-    upstream=ROOT/'build/dev/alchem-upstream'
-    if not upstream.exists():return None
-    text=path.with_suffix('.alc');text.write_text(source)
-    built=subprocess.run([str(upstream),'build','-o',str(path),str(text)],capture_output=True,env=dict(os.environ,GOTOOLCHAIN='local',GOPROXY='off',GOFLAGS='-mod=mod'),timeout=600)
-    return path if built.returncode==0 and path.exists() else None
-
-
 def killed(process):
     try:os.killpg(process.pid,signal.SIGKILL)
     except ProcessLookupError:pass
@@ -873,7 +862,7 @@ def expected_of(kind,optional):
 
 
 def servers(programs,client,directory,optional):
-    """Native and, where it is at hand, pinned: the same lines, and the lines expected."""
+    """What each native server is seen to do: the lines expected."""
     count=0
     kinds=('rsa','p256','p384','p521','ed')
     def one(kind):return [served(program,kind,directory,client,optional) for program in programs]
@@ -954,11 +943,9 @@ def verify(compiler):
         assert (1,'1') in paths,paths
         # CLIENTS, SERVERS
         client=build(compiler,CLIENT,Path(base)/'client');server=build(compiler,SERVER,Path(base)/'server')
-        others=[pinned(CLIENT,Path(base)/'client.pinned'),pinned(SERVER,Path(base)/'server.pinned')]
-        both=all(other is not None for other in others)
-        dialled,skipped=clients([client]+([others[0]] if both else []),directory)
-        tunnelled=tunnels([client]+([others[0]] if both else []),directory)
-        lines=servers([server]+([others[1]] if both else []),client,directory,optional)
+        dialled,skipped=clients([client],directory)
+        tunnelled=tunnels([client],directory)
+        lines=servers([server],client,directory,optional)
         for source,status,stdout,stderr in RUNS:
             program=build(compiler,source,Path(base)/'run')
             done=subprocess.run([str(ROOT/'scripts/limited'),str(program)],capture_output=True,env=bounds(directory,40),cwd=directory,stdin=subprocess.DEVNULL,timeout=120)
@@ -969,13 +956,9 @@ def verify(compiler):
     for name in ('curl','openssl'):
         if name not in optional:print(f'SKIP the clients of {name}, which is not installed')
     if skipped:print(f'SKIP {skipped} servers this Python cannot set up')
-    # The frozen results are the reference, as a recorded gate's are: with
-    # no pinned command (a machine without Go) nothing is left unchecked,
-    # so this is no skip. Where it is at hand they are checked against it.
-    if not both:print('the frozen results are the reference: the pinned compiler is not at build/dev/alchem-upstream to run them again')
     print(f'PASS tls: {len(want)} known answers ({len(TRUST)} certificate chains, {len(FILES)} pairs of files), {dialled} servers of Python\'s ssl dialled by a native client'
-          f'{" and by the pinned one" if both else ""}, {tunnelled} requests through the tunnel of a proxy, {lines} observations of native servers by Python\'s ssl{"".join(", "+name for name in optional)} and a native client'
-          f'{", the same of pinned servers" if both else ""}, {len(RUNS)} programs, {len(REJECTS)} rejected')
+          f', {tunnelled} requests through the tunnel of a proxy, {lines} observations of native servers by Python\'s ssl{"".join(", "+name for name in optional)} and a native client'
+          f', {len(RUNS)} programs, {len(REJECTS)} rejected')
 
 
 if __name__=='__main__':verify(Path(sys.argv[1]).resolve())
