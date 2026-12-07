@@ -96,7 +96,9 @@ def entries():
     found=[]
     for path in sorted((ROOT/'library').glob('*.alc')):
         module=path.stem;current=None
-        for line in path.read_text().split('\n'):
+        for number,line in enumerate(path.read_text().split('\n'),1):
+            # Where the function starts, for a refusal of it (places()).
+            if current is not None and 'line' not in current and re.match(r'  defp? ',line):current['line']=number
             head=re.fullmatch(r'#: (\S+)/(\d+)(?: form (\d+))?( exact)?(?: needs (.*))?',line)
             kind=re.fullmatch(r'#: struct ([\w.]+)(?: also (.*))?',line)
             if kind:
@@ -207,8 +209,53 @@ def triggers(e):
     return [('call',e['module'],e['name'],e['arity'] if e.get('exact') else None)]
 
 
+# Functions the compiler gives itself for some types, which the library also
+# writes for others (Enum.at/3 of a map): a library function may call them
+# without naming them in its `needs`.
+BUILTIN_FORMS={'Enum.at/2','Enum.at/3','Enum.concat/2','Enum.count/1','Enum.drop/2','Enum.each/2','Enum.filter/2','Enum.join/1',
+               'Enum.join/2','Enum.map/2','Enum.reduce/3','Enum.reverse/1','Enum.slice/3','Enum.sum/1','Enum.take/2','Map.new/1',
+               'Map.to_list/1','String.contains?/2','String.ends_with?/2','String.replace/3','String.split/2','String.split/3',
+               'String.starts_with?/2','List.last/2','Atom.to_string/1'}
+
+
+def arity_at(code,i):
+    """The number of arguments of the call whose ( is at i."""
+    depth=count=0;empty=True
+    for c in code[i:]:
+        if c in '([{':depth+=1
+        elif c in ')]}':
+            depth-=1
+            if depth==0:return 0 if empty else count+1
+        elif c==',' and depth==1:count+=1
+        elif not c.isspace() and depth>=1:empty=False
+    return -1
+
+
+def unnamed(found):
+    """The calls of a library-written function a function's `needs` do not
+    name: without it the function is not taken where nothing else brings it,
+    and every program of its module fails with no place (issue #241)."""
+    written={}
+    for e in found:
+        if not e.get('struct'):written.setdefault((e['module'],e['name']),set()).add(e['arity'])
+    wrong=[]
+    for e in found:
+        if e.get('struct'):continue
+        code=re.sub(r'#[^\n]*','',re.sub(r'"(?:\\.|[^"\\])*"','""',e['text']))
+        named={(module,name) for module,name,_ in e['needs']}
+        for call in re.finditer(r'(?<![\w.])([A-Z]\w*)\.([a-z_]\w*[?!]?)\(',code):
+            module,name=call[1],call[2]
+            arity=arity_at(code,call.end()-1)+(1 if re.search(r'\|>\s*$',code[:call.start()]) else 0)
+            if (module,name) in named or (module,name)==(e['module'],e['name']) or f'{module}.{name}/{arity}' in BUILTIN_FORMS:continue
+            if arity in written.get((module,name),set()):
+                wrong.append(f"library/{e['module']}.alc: {e['name']}/{e['arity']} calls {module}.{name}/{arity}, which its #: line does not name")
+    return sorted(set(wrong))
+
+
 def generate():
     found=assemble(entries());key=lambda e:(e['module'],e['name'],str(e['arity']),e['form'])
+    wrong=unnamed(found)
+    if wrong:raise SystemExit('\n'.join(wrong))
     by_call={}
     for e in found:by_call.setdefault(key(e)[:3],[]).append(e)
     def closure(e,seen):
@@ -326,7 +373,34 @@ def generate():
     return text,len(found)
 
 
+def places():
+    """tools/alchem-library-places.alc: where in library/ each function the
+    compiler is given as its own module starts, by the name a refusal gives
+    it (Base1.to16/1, of the module AlchemBase1): alchem names the file and
+    the line of a library function the compiler does not take (issue #241)."""
+    lines=[]
+    for e in entries():
+        if e.get('struct') or 'line' not in e:continue
+        lines.append(f"{e['module']}{e['arity']}{'' if e['form']==1 else 'v'+str(e['form'])}.{e['name']}/{e['arity']} {e['module']} {e['line']}")
+    text='\n'+'\n'.join(sorted(lines))+'\n'
+    assert '"' not in text and '\\' not in text and '#' not in text
+    chunks=[];at=0
+    while at<len(text):
+        end=text.find('\n',min(at+3000,len(text)-1))+1
+        chunks.append(text[at:end]);at=end
+    out=['defmodule AlchemLibraryPlaces do\n',
+         '  # Generated from library/*.alc by scripts/generate-prelude.py: for each\n',
+         '  # library function, by the name of the module the compiler is given it\n',
+         '  # in without its Alchem, the library module and the line it starts on.\n']
+    for i,chunk in enumerate(chunks):
+        out.append(f'  def part{i}(): string do "' + chunk.replace('\n', '\\n') + '" end\n')
+    out.append('  def all(): string do ' + ' <> '.join(f'part{i}()' for i in range(len(chunks))) + ' end\n')
+    out.append('end\n')
+    return ''.join(out)
+
+
 if __name__=='__main__':
     text,count=generate()
     (ROOT/'implementations/alchem/native-prelude-data.alc').write_text(text)
+    (ROOT/'tools/alchem-library-places.alc').write_text(places())
     print(f'Library functions written in Alchem: {count}')
