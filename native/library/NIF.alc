@@ -45,14 +45,22 @@
     if Sys.peek(d) != 8316291910694871329 do raise("NIF.wait takes a signal, a resource made with alchem_new_signal") end
     NIF._waited(Sys.peek(d + 8), Kernel._nif_block() + 432, 0)
   end
-#: _waited/3 needs Process._fdwait/4 Process._g/0
+#: _waited/3 needs Process._fdwait/4 Process._g/0 Process._check/1
   def _waited(fd: integer, buffer: integer, got: integer): atom do
-    r = Sys.call(0, fd, buffer, 64)
+    # (On Windows a pipe's read waits while it is empty: its descriptor is
+    # waited for first, and read once.)
+    if Sys.windows() == 1 and got == 0 do
+      Process._fdwait(Process._g(), fd, 1, 0)
+      Process._check(Process._g())
+    end
+    r = if Sys.windows() == 1 and got > 0 do -11 else Sys.call(0, fd, buffer, 64) end
     if r > 0 do NIF._waited(fd, buffer, got + r) else
       if r == -4 do NIF._waited(fd, buffer, got) else
         if got > 0 or r == 0 do :ok else
           if r != -11 do raise("NIF.wait: the signal's pipe cannot be read (" <> Integer.to_string(r) <> ")") end
           Process._fdwait(Process._g(), fd, 1, 0)
+          # (A process asked to stop, as every one is when main ends, leaves.)
+          Process._check(Process._g())
           NIF._waited(fd, buffer, 0)
         end
       end
@@ -63,6 +71,12 @@
   def buffer(size: integer): NIF.Buffer do
     if size < 0 do raise("NIF.buffer takes a size of 0 or more") end
     %NIF.Buffer{bytes: String.duplicate("\x00", size)}
+  end
+# A buffer that holds a copy of a binary's bytes, for a function to read
+# and write in place (an array qsort sorts).
+#: buffer_from/1
+  def buffer_from(data: string): NIF.Buffer do
+    %NIF.Buffer{bytes: Sys.text(Sys.addr(data), byte_size(data))}
   end
 # What a buffer holds now.
 #: read/1

@@ -78,6 +78,17 @@ FAILING = [
     ('small', 'integer, integer', 'thrice', 'thrice(2)', 2, b'before\n', 'the native function thrice of Elixir.Small is not loaded'),
     ('small', 'integer, pid', 'twice', 'add(40, 2)', 1, b'', ':8:3: unsupported syntax: the @spec of the native function add writes pid: a native function takes and gives integers'),
 ]
+# NIF.callback of a function that is no callback is refused where it stands.
+NO_CALLBACK = '''defmodule Calls do
+  use NIF, linux: "./none.so", macos: "./none.so", windows: "./none.dll"
+
+  def plain(x), do: x
+
+  def main do
+    IO.inspect(NIF.callback(&plain/1))
+  end
+end
+'''
 # What NIF.load gives: Elixir's {:error, {reason, text}} for a library that
 # does not load, and :ok for one that does.
 LOADED = '''defmodule Loaded do
@@ -151,6 +162,15 @@ def held(alchem, cc, base, loader):
     shutil.copy(TESTS / 'direct.exs', direct / 'direct.exs')
     ran = subprocess.run([str(alchem), 'direct.exs'], cwd=direct, capture_output=True, timeout=300)
     assert (ran.stdout, ran.returncode) == ((TESTS / 'direct.stdout').read_bytes(), 0), ('direct.exs', ran.stdout.decode(errors='replace'), ran.returncode, ran.stderr.decode(errors='replace')[-1000:])
+    # C that calls the program back, on its thread and another's
+    # (tests/native/callbacks.c).
+    if callbacks_here():
+        calls = base / 'callbacks'
+        calls.mkdir()
+        compiled(cc, TESTS / 'callbacks.c', calls / 'callbacks.so', '-pthread')
+        shutil.copy(TESTS / 'callbacks.exs', calls / 'callbacks.exs')
+        ran = subprocess.run([str(alchem), 'callbacks.exs'], cwd=calls, capture_output=True, timeout=300)
+        assert (ran.stdout, ran.returncode) == ((TESTS / 'callbacks.stdout').read_bytes(), 0), ('callbacks.exs', ran.stdout.decode(errors='replace'), ran.returncode, ran.stderr.decode(errors='replace')[-1000:])
     small = base / 'small'
     small.mkdir()
     (small / 'small.c').write_text(SMALL)
@@ -165,6 +185,9 @@ def held(alchem, cc, base, loader):
     # (inspect breaks a long value over lines, as Elixir's does.)
     said = ' '.join(ran.stdout.decode(errors='replace').split()) + '\n'
     assert ran.returncode == 0 and said.startswith('{:error, {:load_failed, "Failed to load NIF library ./absent: ') and said.endswith(' not loaded: load_failed :ok\n'), (said, ran.stderr.decode(errors='replace')[-1000:])
+    (small / 'nocallback.alc').write_text(NO_CALLBACK)
+    ran = subprocess.run([str(alchem), 'run', 'nocallback.alc'], cwd=small, capture_output=True, timeout=300)
+    assert ran.returncode == 1 and 'nocallback.alc:7:16: unsupported syntax: NIF.callback(&Calls.plain/1): Calls.plain/1 is no callback' in ran.stderr.decode(errors='replace'), (ran.returncode, ran.stderr.decode(errors='replace')[-1000:])
     # A program built is a dynamically linked one that runs on its own,
     # and one without a native function is static as before.
     (small / 'built.alc').write_text(BUILT)
@@ -178,8 +201,14 @@ def held(alchem, cc, base, loader):
     return expected.count(10), asked
 
 
+def callbacks_here():
+    """Whether callbacks are made on this machine's system yet: Linux and
+    macOS (Windows' job of CI runs them itself)."""
+    return sys.platform.startswith('linux') or sys.platform == 'darwin'
+
+
 def passed(name, where, lines, asked):
-    print(f'PASS {name}: {where}the {lines} lines of tests/native/conform.exs are what Elixir prints with the same library built for the BEAM{"" if asked is None else " (asked here too)" if isinstance(asked, bytes) else " (the Elixir here did not run it: " + asked + ")"}; {len(FAILING) - 2} libraries that are not there or not as declared fail with the reason, a type a native function does not take is refused where its @spec is, a library\'s own thread wakes the program through a signal, plain C is called as a system\'s library, and NIF.load gives Elixir\'s {{:error, {{:load_failed, text}}}}; a program without one is static')
+    print(f'PASS {name}: {where}the {lines} lines of tests/native/conform.exs are what Elixir prints with the same library built for the BEAM{"" if asked is None else " (asked here too)" if isinstance(asked, bytes) else " (the Elixir here did not run it: " + asked + ")"}; {len(FAILING) - 2} libraries that are not there or not as declared fail with the reason, a type a native function does not take is refused where its @spec is, a library\'s own thread wakes the program through a signal, plain C is called as a system\'s library{" and calls the program back" if callbacks_here() else ""}, and NIF.load gives Elixir\'s {{:error, {{:load_failed, text}}}}; a program without one is static')
 
 
 def builder():

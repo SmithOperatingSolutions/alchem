@@ -510,13 +510,14 @@ defmodule AlchemModules do
   # library's function; every line stays where it was.
   def native_text(nv_text: string): string do
     if not String.contains?(nv_text, ":erlang.load_nif(") and not String.contains?(nv_text, "NIF.load(") and not String.contains?(nv_text, "use NIF") do nv_text else
-      Enum.join(native_lines(String.split(nv_text, "\n"), "", "", "", ""), "\n")
+      nv_lines = String.split(nv_text, "\n")
+      Enum.join(native_lines(nv_lines, "", "", "", "", native_callbacks(nv_lines, "", false, %{})), "\n")
     end
   end
   # libs: the libraries a module's use NIF names, for Linux, macOS and
   # Windows apart by U+001F ("" for a module without it); symbol: the C
   # function a @native line named for the @spec that follows.
-  def native_lines(lines: list[string], nv_module: string, loader: string, libs: string, symbol: string): list[string] do
+  def native_lines(lines: list[string], nv_module: string, loader: string, libs: string, symbol: string, known: map[string, string]): list[string] do
     case lines do
       [] -> []
       [line | nv_rest] ->
@@ -533,16 +534,16 @@ defmodule AlchemModules do
           some([_, name]) -> name
           _ -> ""
         end
-        if nv_named != "" do [line] ++ native_lines(nv_rest, nv_named, "", "", "") else
-        if loading != "" do [""] ++ native_lines(nv_rest, nv_module, loading, libs, symbol) else
-        if nv_trimmed == "use NIF" or String.starts_with?(nv_trimmed, "use NIF,") do [""] ++ native_lines(nv_rest, nv_module, loader, native_libraries(nv_trimmed), "") else
-        if nv_native != "" do [""] ++ native_lines(nv_rest, nv_module, loader, libs, nv_native) else
+        if nv_named != "" do [line] ++ native_lines(nv_rest, nv_named, "", "", "", known) else
+        if loading != "" do [""] ++ native_lines(nv_rest, nv_module, loading, libs, symbol, known) else
+        if nv_trimmed == "use NIF" or String.starts_with?(nv_trimmed, "use NIF,") do [""] ++ native_lines(nv_rest, nv_module, loader, native_libraries(nv_trimmed), "", known) else
+        if nv_native != "" do [""] ++ native_lines(nv_rest, nv_module, loader, libs, nv_native, known) else
         if String.contains?(line, ":erlang.load_nif(") or String.contains?(line, "NIF.load(") do
           # (The path as a charlist, as Erlang takes it: the string.)
-          [String.replace(String.replace(line, ":erlang.load_nif(~c\"", ":erlang.load_nif(\""), "NIF.load(~c\"", "NIF.load(\"")] ++ native_lines(nv_rest, nv_module, loader, libs, symbol)
+          [String.replace(String.replace(line, ":erlang.load_nif(~c\"", ":erlang.load_nif(\""), "NIF.load(~c\"", "NIF.load(\"")] ++ native_lines(nv_rest, nv_module, loader, libs, symbol, known)
         else
           nv_made = if String.starts_with?(nv_trimmed, "@spec ") do native_stub(line, nv_rest, nv_module, loader, libs, symbol) else [] end
-          if nv_made == [] do [line] ++ native_lines(nv_rest, nv_module, loader, libs, symbol) else nv_made ++ native_lines(Enum.drop(nv_rest, length(nv_made) - 1), nv_module, loader, libs, "") end
+          if nv_made == [] do [native_callback_uses(line, nv_module, known)] ++ native_lines(nv_rest, nv_module, loader, libs, symbol, known) else nv_made ++ native_lines(Enum.drop(nv_rest, length(nv_made) - 1), nv_module, loader, libs, "", known) end
         end end end end end
     end
   end
@@ -575,7 +576,7 @@ defmodule AlchemModules do
         own = String.starts_with?(String.trim(head), "def " <> name <> "(")
         short = own and native_body?(head)
         long = own and not short and native_body?(second) and String.trim(third) == "end"
-        if libs != "" do (if short or long do native_direct(nv_indent, name, nv_given, result, nv_rest, nv_blank, long, nv_module, libs, if symbol == "" do name else symbol end) else [] end) else
+        if libs != "" do (if short or long do native_direct(nv_indent, name, nv_given, result, nv_rest, nv_blank, long, nv_module, libs, if symbol == "" do name else symbol end) else (if own do native_callback_def(nv_indent, name, nv_given, result, nv_rest, nv_blank, head) else [] end) end) else
         # The types as their letters (native_code): "" for one not taken.
         nv_codes = Enum.map(native_split(nv_given, 0, 0, 0), fn t -> native_code(t) end)
         nv_back = if String.trim(result) == ":ok" do "v" else native_code(result) end
@@ -622,6 +623,94 @@ defmodule AlchemModules do
       nv_written = nv_indent <> "def " <> name <> "(" <> nv_params <> "): " <> native_c_alchem(nv_back) <> " do " <> native_c_dec(nv_back, nv_call) <> " end"
       [""] ++ Enum.map(Enum.take(nv_rest, nv_blank), fn _ -> "" end) ++ [nv_written] ++ (if long do ["", ""] else [] end)
     end
+  end
+  # Callbacks (spec/alchem-native.md, "Callbacks"): in a module that uses
+  # NIF, a @spec of C's types with a def after it whose body is the
+  # program's is a function C may call. Its head is written with the
+  # program's types, and NIF.callback(&name/arity) with the function that
+  # takes C's words and gives one back (Kernel._nif_callback).
+  def native_callback_def(nv_indent: string, name: string, nv_given: string, result: string, nv_rest: list[string], nv_blank: integer, head: string): list[string] do
+    nv_codes = Enum.map(native_split(nv_given, 0, 0, 0), fn t -> native_c(t) end)
+    nv_back = if String.trim(result) == ":ok" do "v" else native_c(result) end
+    nv_bad = Enum.any?(nv_codes, fn c -> c == "" or c == "bin" or c == "buf" end) or nv_back in ["", "bin", "buf", "cs", "ws"]
+    nv_hit = Regex.run(~r/^(\s*)def\s+([a-z_][A-Za-z0-9_]*[?!]?)\((.*)\)(\s*(do\b.*|,\s*do:.*))$/, head)
+    case nv_hit do
+      some([_, ind, _, given_names, tail, _]) ->
+        nv_params = Enum.map(native_split(given_names, 0, 0, 0), fn p -> String.trim(p) end)
+        nv_simple = Enum.all?(nv_params, fn p -> Regex.match?(~r/^[a-z_][A-Za-z0-9_]*$/, p) end)
+        if nv_bad or not nv_simple or length(nv_params) != length(nv_codes) do [nv_indent <> "@native_refused__ " <> inspect("the callback " <> name <> " takes and gives what its @spec writes of C's types (not binary, NIF.buffer(), or a string given back), with a name for each argument")] else
+          nv_typed = Enum.join(Enum.map(Enum.zip(nv_params, nv_codes), fn {p, c} -> p <> ": " <> native_c_alchem(c) end), ", ")
+          [""] ++ Enum.map(Enum.take(nv_rest, nv_blank), fn _ -> "" end) ++ [ind <> "def " <> name <> "(" <> nv_typed <> "): " <> native_c_alchem(nv_back) <> tail]
+        end
+      _ -> []
+    end
+  end
+  # The callbacks of every module of a text: Module.name/arity to its
+  # letters and its result's, apart by U+001F.
+  def native_callbacks(lines: list[string], nv_module: string, using: boolean, made: map[string, string]): map[string, string] do
+    case lines do
+      [] -> made
+      [line | nv_rest] ->
+        nv_trimmed = String.trim(line)
+        nv_named = case Regex.run(~r/^\s*defmodule ([A-Z][A-Za-z0-9_.]*) do/, line) do
+          some([_, name]) -> name
+          _ -> ""
+        end
+        if nv_named != "" do native_callbacks(nv_rest, nv_named, false, made) else
+        if nv_trimmed == "use NIF" or String.starts_with?(nv_trimmed, "use NIF,") do native_callbacks(nv_rest, nv_module, true, made) else
+          spec = if using do Regex.run(~r/^@spec\s+([a-z_][A-Za-z0-9_]*[?!]?)\((.*)\)\s*::\s*(.*)$/, nv_trimmed) else none end
+          case spec do
+            some([_, name, nv_given, result]) ->
+              after_it = Enum.drop_while(nv_rest, fn l -> String.trim(l) == "" or String.starts_with?(String.trim(l), "@native ") end)
+              head = Enum.at(after_it, 0, "")
+              next = Enum.at(after_it, 1, "")
+              stub = native_body?(head) or native_body?(next)
+              if stub or not String.starts_with?(String.trim(head), "def " <> name <> "(") do native_callbacks(nv_rest, nv_module, using, made) else
+                nv_codes = Enum.map(native_split(nv_given, 0, 0, 0), fn t -> native_c(t) end)
+                nv_back = if String.trim(result) == ":ok" do "v" else native_c(result) end
+                key = nv_module <> "." <> name <> "/" <> Integer.to_string(length(nv_codes))
+                native_callbacks(nv_rest, nv_module, using, Map.put(made, key, Enum.join(nv_codes, ",") <> "\u{1F}" <> nv_back))
+              end
+            _ -> native_callbacks(nv_rest, nv_module, using, made)
+          end
+        end end
+    end
+  end
+  # NIF.callback(&name/arity) or (&Module.name/arity) of a callback the text
+  # declares: the function C may call.
+  def native_callback_uses(line: string, nv_module: string, known: map[string, string]): string do
+    if not String.contains?(line, "NIF.callback(&") do line else
+      Regex.replace(~r/NIF\.callback\(&((?:[A-Z][A-Za-z0-9_]*\.)*)([a-z_][A-Za-z0-9_]*[?!]?)\/([0-9]+)\)/, line, fn(nv_hit: list[string]): string do
+        prefix = Enum.at(nv_hit, 1, "")
+        owner = if prefix == "" do nv_module else binary_part(prefix, 0, byte_size(prefix) - 1) end
+        name = Enum.at(nv_hit, 2, "")
+        key = owner <> "." <> name <> "/" <> Enum.at(nv_hit, 3, "")
+        case Map.get(known, key) do
+          some(letters) -> native_callback_made(owner, name, letters)
+          none -> "@native_refused__ " <> inspect("NIF.callback(&" <> key <> "): " <> key <> " is no callback; a callback is a function of a module that uses NIF, with a @spec of C's types before it and a body of the program's")
+        end
+      end)
+    end
+  end
+  def native_callback_made(owner: string, name: string, letters: string): string do
+    [given_letters, nv_back] = String.split(letters, "\u{1F}")
+    nv_codes = if given_letters == "" do [] else String.split(given_letters, ",") end
+    nv_order = Enum.join(Enum.map(nv_codes, fn t -> if t == "f32" or t == "f64" do "f" else "i" end end), "")
+    nv_args = Enum.join(Enum.map(Enum.with_index(nv_codes), fn {c, i} -> native_c_from_word(c, "Enum.at(w__, " <> Integer.to_string(i) <> ", 0)") end), ", ")
+    nv_call = owner <> "." <> name <> "(" <> nv_args <> ")"
+    gives = if nv_back == "v" do "Kernel._nif_none(" <> nv_call <> ")" else native_c_enc(nv_back, nv_call) end
+    "Kernel._nif_callback(fn w__ -> " <> gives <> " end, \"" <> nv_order <> "\")"
+  end
+  # A word C gave a callback as the program's value of its C type.
+  def native_c_from_word(nv_code: string, word: string): string do
+    nv_bits = if String.length(nv_code) >= 2 do String.slice(nv_code, 1, 2) else "" end
+    if nv_code in ["i64", "u64", "p"] do word else
+    if String.starts_with?(nv_code, "i") do "Kernel._nif_signed(" <> word <> ", " <> nv_bits <> ")" else
+    if String.starts_with?(nv_code, "u") do "Kernel._nif_unsigned(" <> word <> ", " <> nv_bits <> ")" else
+    if nv_code == "f64" do "Kernel._nif_float(" <> word <> ")" else
+    if nv_code == "f32" do "Kernel._nif_single_float(" <> word <> ")" else
+    if nv_code == "bool" do "(Kernel._nif_unsigned(" <> word <> ", 8) != 0)" else
+    if nv_code == "cs" do "Kernel._nif_cstring_at(" <> word <> ")" else "Kernel._nif_wide_at(" <> word <> ")" end end end end end end end
   end
   # A C type as a @spec writes it: i8 to i64 and u8 to u64, f32, f64, bool,
   # p (a pointer), cs (a C string), ws (UTF-16), bin (a binary's bytes),
