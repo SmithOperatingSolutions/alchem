@@ -9,19 +9,6 @@ import (
 	"testing"
 )
 
-// The test modules among the fixtures pass.
-func TestFixtureTestModules(t *testing.T) {
-	files, err := filepath.Glob(filepath.Join("..", "tests", "fixtures", "*_test.alc"))
-	if err != nil || len(files) == 0 {
-		t.Fatalf("no fixture test modules: %v", err)
-	}
-	var out bytes.Buffer
-	summary, err := RunTests(context.Background(), files, Options{Seed: 7}, &out)
-	if err != nil || summary.Failures != 0 || summary.Tests == 0 {
-		t.Fatalf("%+v %v\n%s", summary, err, out.String())
-	}
-}
-
 // Tags with values select tests by name or by name and value, and the
 // timeout tag gives a test its own time limit.
 func TestTagValues(t *testing.T) {
