@@ -19,8 +19,10 @@ whose result follows Elixir where the pinned compiler's did not
 (elixir_forms.started) is left out: what it was written for no longer holds
 (native/tests/fixtures has its tests as they are now). So is one that
 zips a list written out (Enum.zip([[1, 2], [3, 4]]) gives tuples, as
-Elixir's) or changes the case of a rune of Unicode's special casing ("ß"
-upper-cased is "SS"): elixir_cased.
+Elixir's), changes the case of a rune of Unicode's special casing ("ß"
+upper-cased is "SS"), or writes a ~s, ~c or ~w whose text has an escape
+(~s(a\\db) holds DEL, as Elixir's), a ~c that interpolates or a ~w with
+a modifier: elixir_cased.
 
 The changes themselves are checked first, on lines written here: what each
 makes of a line, and the lines it leaves alone.
@@ -30,7 +32,7 @@ from importlib.util import module_from_spec, spec_from_file_location
 import json
 import lzma
 from pathlib import Path
-from elixir_forms import elixir, started, unlaid, differ, elixir_tested
+from elixir_forms import elixir, ended, started, unlaid, differ, elixir_tested
 import re
 OPTION = re.compile(r'(?<![\w.])(some|ok|error)\(|(?<![\w.])none(?=[,\]})])|^none$')
 REBOUND = re.compile(r'immutable binding "[^"]*" already defined|is reserved for a builtin and cannot name a (binding|parameter)|shadows an existing binding|needs a (return )?type in one clause|returns void, which is not a valid type|empty (list|map) requires an expected (list|map) type')
@@ -119,11 +121,12 @@ def alike(given, case):
     """Whether a run gives what the pinned compiler's gave, as Elixir writes
     it. A refusal is held as its last 600 characters, which begin elsewhere
     once the text is written otherwise: its whole lines are compared from
-    the end."""
-    wanted = elixir_tested(case[2])
-    if list(given) == [case[1], wanted] or [given[0], unlaid(given[1])] == [case[1], wanted]:
+    the end. A program that fails ends with status 1, as Elixir's scripts
+    do, where the pinned runtime's ended with 2 (elixir_forms.ended)."""
+    wanted, status = elixir_tested(case[2]), ended(case[1])
+    if list(given) == [status, wanted] or [given[0], unlaid(given[1])] == [status, wanted]:
         return True
-    if given[0] != case[1] or case[1] == 0:
+    if given[0] != status or status == 0:
         return False
     seen, held = given[1].split('\n')[1:], wanted.split('\n')[1:]
     n = min(len(seen), len(held))
@@ -134,11 +137,17 @@ ZIPPED = re.compile(r'\b(?:Enum|List|Stream)\.zip\(\s*\[')
 SPECIAL = {chr(rune) for kind, entries in json.loads((ROOT / 'spec/case-special.json').read_text()).items() if kind != 'unicode' for rune, _ in entries}
 
 
+# A ~s, ~c or ~w whose text reads an escape, a ~c that interpolates and a
+# ~w with a modifier (AlchemTagged.sigil_edits).
+SIGILED = re.compile(r"""~[scw][/|"'(\[{<][^\n]*\\|~c[/|"'(\[{<][^\n]*#\{|~w(?:\([^)\n]*\)|\[[^\]\n]*\]|\{[^}\n]*\}|<[^>\n]*>|/[^/\n]*/|\|[^|\n]*\||"[^"\n]*"|'[^'\n]*')[acs]""")
+
+
 def elixir_cased(text):
-    """Whether a text zips a list written out or changes the case of a rune
-    of the special casing: what alchem gives follows Elixir there."""
+    """Whether a text zips a list written out, changes the case of a rune
+    of the special casing or writes a sigil that reads escapes: what alchem
+    gives follows Elixir there."""
     cased = re.search(r'\b(?:upcase|downcase|capitalize)\b', text) and any(c in text for c in SPECIAL)
-    return bool(ZIPPED.search(text) or cased)
+    return bool(ZIPPED.search(text) or cased or SIGILED.search(text))
 
 
 def verify(compiler):

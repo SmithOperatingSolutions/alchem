@@ -1,9 +1,13 @@
 #!/usr/bin/env python3
-"""try, rescue, catch, else and after, raise of exceptions and throw: every program runs as the pinned compiler runs it."""
+"""try, rescue, catch, else and after, raise of exceptions and throw: every program runs as the pinned compiler runs it.
+
+A program that fails ends with status 1, as Elixir's scripts do, where the
+reference's ended with 2 (elixir_forms.ended)."""
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
+from elixir_forms import ended
 
 # (program, status, standard output, standard error) as the pinned compiler runs it
 RUNS=[('defmodule T do\n'
@@ -3373,7 +3377,7 @@ def verify(compiler):
             assert (result.returncode,result.stderr)==(0,b''),(source,result.returncode,result.stderr)
             out.unlink(missing_ok=True);out.write_bytes(result.stdout);out.chmod(0o700)
             run=subprocess.run([str(out)],capture_output=True,env={'PATH':''},timeout=120)
-            assert (run.returncode,run.stdout,run.stderr)==(status,stdout,stderr),(source,run)
+            assert (run.returncode,run.stdout,run.stderr)==(ended(status),stdout,stderr),(source,run)
         for source in REJECTS:
             result=subprocess.run([str(compiler)],input=source.encode(),capture_output=True,env={'PATH':''},timeout=120)
             assert (result.returncode,result.stdout)==(65,b''),(source,result.returncode)

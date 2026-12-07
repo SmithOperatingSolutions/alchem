@@ -29,6 +29,7 @@ PROGRAMS = ROOT / 'tests/elixir'
 WRITTEN = {
     'assertions_in_programs': 'import ExUnit.Assertions and ExUnit.CaptureIO in a module; assert_raise with an exception module; assert_receive and refute_receive on the mailbox of self()',
     'bindings': 'import ExUnit.Assertions in a module',
+    'bindings_stop': 'import ExUnit.Assertions in a module',
     'clauses': 'import ExUnit.Assertions in a module',
     'closures': 'a closure returned by an untyped function; a guard on an anonymous function clause',
     'collections': 'tuple_size; an untyped function that returns {}',
@@ -40,6 +41,7 @@ WRITTEN = {
     'map_traversal': "an untyped empty map with string keys; Enum.at's result used as a tuple or a function",
     'operations': 'an untyped function given only as a capture (&explode/1, &collect/2)',
     'parity_more': 'a custom sigil\'s modifiers as a charlist (~c"r")',
+    'parity_next': 'a function head with defaults and no body (def total(list, start \\\\ 0))',
     'protocols': 'a protocol function of arity 2',
     'ranges_keys': 'File.stream!(path, [:append]) as what Stream.into writes into',
     'stream': 'Stream.transform and Stream.resource functions that give {:halt, acc} or {[x], acc}',

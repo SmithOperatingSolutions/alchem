@@ -1,5 +1,8 @@
 #!/usr/bin/env python3
-"""Integer.parse results/errors against independent Go ParseInt/Quote oracles."""
+"""Integer.parse results/errors against independent Go ParseInt/Quote oracles.
+
+A program that fails ends with status 1, as Elixir's scripts do, where the
+reference's ended with 2 (elixir_forms.ended)."""
 from bisect import bisect_right
 import json
 from pathlib import Path
@@ -9,6 +12,7 @@ import sys
 import tempfile
 from native_memory import floor_arena
 from run import FUNCTION_LIMIT,at_limit
+from elixir_forms import ended
 
 ROOT=Path(__file__).resolve().parents[1]
 PRINT=json.loads((ROOT/'spec/print-ranges.json').read_text())['ranges']
@@ -149,7 +153,7 @@ def verify(compiler):
             built=compile_program(compiler,source,root)
             run=subprocess.run([str(built)],capture_output=True,env={'PATH':''},timeout=120,preexec_fn=floor_arena(built))
             # A base outside 2..36 fails at the call, as in the pinned runtime.
-            assert (run.returncode,run.stdout)==(status,b'') and (run.stderr==b'' if status!=2 else run.stderr.split(b': ',1)[1]==b'base must be between 2 and 36\n  at M.main (<stdin>:1)\n'),(body,run)
+            assert (run.returncode,run.stdout)==(ended(status),b'') and (run.stderr==b'' if status!=2 else run.stderr.split(b': ',1)[1]==b'base must be between 2 and 36\n  at M.main (<stdin>:1)\n'),(body,run)
         # Shared runtimes use table slots beyond the user functions, so a program
         # with the full 65535 functions can still call them.
         full=''.join(f'def f{i}(n: integer): integer do n+1 end ' for i in range(FUNCTION_LIMIT-1))

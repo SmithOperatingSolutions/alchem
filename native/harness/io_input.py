@@ -69,7 +69,7 @@ def verify(compiler):
                 r=subprocess.run([str(binary)],input=data,capture_output=True,env={'PATH':''},timeout=120)
                 # A read that fails ends the program at the call with the pinned runtime's message.
                 if status==0:assert (r.returncode,r.stdout,r.stderr)==(0,want,b''),(data[:80],reads,r.returncode,r.stdout[:200],want[:200])
-                else:assert (r.returncode,r.stdout)==(2,want) and re.fullmatch(rb'<stdin>:\d+:\d+: '+status+rb'\n  at M\.main \(<stdin>:\d+\)\n',r.stderr),(data[:80],reads,r.returncode,r.stdout[:200],r.stderr)
+                else:assert (r.returncode,r.stdout)==(1,want) and re.fullmatch(rb'<stdin>:\d+:\d+: '+status+rb'\n  at M\.main \(<stdin>:\d+\)\n',r.stderr),(data[:80],reads,r.returncode,r.stdout[:200],r.stderr)
                 checked+=1
         line_then_rest=build(compiler,'defmodule M do '+SHOW+'def main() do IO.puts(show(IO.read_line()))\nSystem.halt(0) end end',root,'one')
         # A line read must not consume input after its newline.
@@ -90,7 +90,7 @@ def verify(compiler):
             assert (r.returncode,r.stdout,r.stderr)==(status,b'',b''),('arena',r.returncode)
         # The pinned runtime reads at most 16,777,216 bytes of standard input.
         sized=build(compiler,'defmodule M do\n  def main() do\n    IO.puts(Integer.to_string(byte_size(IO.read_all())))\n  end\nend\n',root,'sized')
-        for size,want in [(16777216,(0,b'16777216\n',b'')),(16777217,(2,b'',b'<stdin>:3:41: input exceeds 16777216 bytes\n  at M.main (<stdin>:3)\n'))]:
+        for size,want in [(16777216,(0,b'16777216\n',b'')),(16777217,(1,b'',b'<stdin>:3:41: input exceeds 16777216 bytes\n  at M.main (<stdin>:3)\n'))]:
             r=subprocess.run([str(sized)],input=b'z'*size,capture_output=True,env={'PATH':''},timeout=120)
             assert (r.returncode,r.stdout,r.stderr)==want,('input limit',size,r.returncode,r.stdout[:80],r.stderr[:200])
         # A closed standard input reads as an empty one, and a read that fails
@@ -101,13 +101,13 @@ def verify(compiler):
         directory=os.open('/',os.O_RDONLY)
         if True:
             r=subprocess.run([str(binaries[1])],stdin=directory,capture_output=True,timeout=120)
-            assert (r.returncode,r.stdout,r.stderr)==(2,b'',b'<stdin>:2:10: cannot read standard input\n  at M.main (<stdin>:2)\n'),('directory',r)
+            assert (r.returncode,r.stdout,r.stderr)==(1,b'',b'<stdin>:2:10: cannot read standard input\n  at M.main (<stdin>:2)\n'),('directory',r)
             r=subprocess.run([str(binaries[2])],stdin=directory,capture_output=True,timeout=120)
             assert (r.returncode,r.stdout,r.stderr)==(0,b'<none>\n'*5,b''),('directory lines',r)
         os.close(directory)
         injected=0;tracer=shutil.which('strace')
         if tracer:
-            for binary,rule,want in [(binaries[1],'error=EINTR:when=1',(0,b'ab\ncd<none>\n')),(binaries[2],'error=EINTR:when=2',(0,b'ab\ncd\n<none>\n<none>\n<none>\n')),(binaries[1],'error=EIO:when=2',(2,b'',b'<stdin>:2:10: cannot read standard input\n  at M.main (<stdin>:2)\n'))]:
+            for binary,rule,want in [(binaries[1],'error=EINTR:when=1',(0,b'ab\ncd<none>\n')),(binaries[2],'error=EINTR:when=2',(0,b'ab\ncd\n<none>\n<none>\n<none>\n')),(binaries[1],'error=EIO:when=2',(1,b'',b'<stdin>:2:10: cannot read standard input\n  at M.main (<stdin>:2)\n'))]:
                 r=subprocess.run([tracer,'-qq','-o',str(root/'trace'),'-e','inject=read:'+rule,str(binary)],input=b'ab\ncd',capture_output=True,timeout=120)
                 if b'ptrace' in r.stderr and b'Operation not permitted' in r.stderr:print('SKIP IO input injection: ptrace unavailable');continue
                 assert (r.returncode,r.stdout,r.stderr)==(*want,b'')[:3],(rule,r)

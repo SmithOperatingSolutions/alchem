@@ -1,6 +1,6 @@
 # Reference used only to generate checked Alchem byte literals, never at build/runtime.
 # A program that cannot go on ends as the pinned runtime ends it: the place and
-# the reason, then one line per active call, on standard error, with status 2.
+# the reason, then one line per active call, on standard error, with status 1, as Elixir's scripts end.
 #
 # Emitted once per program as an extra function-table entry and entered by a
 # call that does not return: EDI is the source position the message names and
@@ -287,7 +287,7 @@ tr_line:
  test r15,r15
  jnz tr_frame
 tr_exit:
- mov edi,2
+ mov edi,1
  mov eax,60
  syscall
 # The name of the function whose code holds RBX: the last slot that starts at

@@ -1,5 +1,8 @@
 #!/usr/bin/env python3
-"""Native library outputs checked against independent numeric/byte oracles."""
+"""Native library outputs checked against independent numeric/byte oracles.
+
+A program that fails ends with status 1, as Elixir's scripts do, where the
+reference's ended with 2 (elixir_forms.ended)."""
 from pathlib import Path
 import os
 import random
@@ -8,6 +11,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from elixir_forms import ended
 
 
 def base_string(value,base):
@@ -62,7 +66,7 @@ def verify(compiler):
             output=root/'out';output.unlink(missing_ok=True);output.write_bytes(r.stdout);output.chmod(0o700);return output
         for helpers,body,expected,status in cases:
             out=build(helpers,body);r=subprocess.run([str(out)],capture_output=True,env={'PATH':''},timeout=120)
-            if status==2:assert (r.returncode,r.stdout,r.stderr)==(2,b'',expected),(body,r.returncode,r.stdout,r.stderr,status,expected);continue
+            if status==2:assert (r.returncode,r.stdout,r.stderr)==(ended(status),b'',expected),(body,r.returncode,r.stdout,r.stderr,status,expected);continue
             if status:expected=b''
             assert (r.returncode,r.stdout,r.stderr)==(status,expected,b''),(body,r.returncode,r.stdout,r.stderr,status,expected)
         for api in ['system_time','os_time']:

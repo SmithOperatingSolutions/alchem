@@ -58,7 +58,7 @@ def verify(compiler):
         plain, traced = made(entry % '', 'plain'), made(entry % '  def native_traced(): integer do 1 end\n', 'traced')
         assert given(plain, b'ab') == (0, b'\xff', b'') == given(traced, b'ab')
         assert given(plain, b'abc') == (72, b'', b'')
-        assert given(traced, b'abc') == (2, b'', b'<stdin>:3:7: byte must be between 0 and 255\n  at C.native_compile (<stdin>:3)\n'), given(traced, b'abc')
+        assert given(traced, b'abc') == (1, b'', b'<stdin>:3:7: byte must be between 0 and 255\n  at C.native_compile (<stdin>:3)\n'), given(traced, b'abc')
         spec = importlib.util.spec_from_file_location('compiler_reach', ROOT / 'scripts/compiler-reach.py')
         reach = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(reach)
