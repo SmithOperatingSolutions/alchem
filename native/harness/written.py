@@ -5,6 +5,9 @@ harness/written.json holds programs the native compiler once refused or got
 wrong, found by random search and reduced, with the status and the output of
 the pinned compiler's program (scripts/generate-written-cases.py). Each must be
 the same here.
+
+A program that fails ends with status 1, as Elixir's scripts do, where the
+reference's ended with 2 (elixir_forms.ended).
 """
 from concurrent.futures import ThreadPoolExecutor
 from importlib.util import module_from_spec, spec_from_file_location
@@ -12,7 +15,7 @@ import json
 from pathlib import Path
 import sys
 import tempfile
-from elixir_forms import optioned
+from elixir_forms import ended, optioned
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -34,7 +37,7 @@ def verify(compiler):
         builder.build(compiler, alchem, builder.platform_of(compiler).startswith('darwin/'))
         with ThreadPoolExecutor(4) as pool:
             found = list(pool.map(lambda case: made.result(alchem, case['source']), cases))
-    wrong = [(case, given) for case, given in zip(cases, found) if given != optioned(case['result'])]
+    wrong = [(case, given) for case, given in zip(cases, found) if given != optioned([ended(case['result'][0])] + case['result'][1:])]
     assert not wrong, (len(wrong), wrong[:3])
     print(f'written: {len(cases)} programs give what the pinned compiler gives')
 

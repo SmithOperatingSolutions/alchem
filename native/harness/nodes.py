@@ -17,7 +17,10 @@ Everything stays on this machine: 127.0.0.1 on ports the system chooses, and
 port 1 where a refused connection is the point. Nothing expected holds a
 port, a process number of the system, a node's key or a time. Each program
 runs under scripts/limited in a session of its own, which is killed whole
-when the program is done or out of time."""
+when the program is done or out of time.
+
+A program that fails ends with status 1, as Elixir's scripts do, where the
+reference's ended with 2 (elixir_forms.ended)."""
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import importlib.util
@@ -25,7 +28,7 @@ import os
 import signal
 import subprocess
 from placing import placed
-from elixir_forms import bound, options, optioned, differ
+from elixir_forms import bound, options, optioned, differ, ended
 
 # How a program of RUNS is given to the compiler (scripts/windows-examples.py
 # too): with a start bound to what it gives beside :ok.
@@ -1812,7 +1815,7 @@ def verify(compiler):
             for item,future in zip(GROUPS,groups):
                 assert future.result()==optioned(item[7:]),(item[0],differ(future.result(),optioned(item[7:])))
         for (source,status,stdout,stderr),result in zip(RUNS,got):
-            assert result==(status,options(stdout),options(stderr)),(source,result,(status,stdout,stderr))
+            assert result==(ended(status),options(stdout),options(stderr)),(source,result,(status,stdout,stderr))
         for source in REJECTS:
             result=subprocess.run([str(compiler)],input=source.encode(),capture_output=True,env={'PATH':''},timeout=120)
             assert (result.returncode,result.stdout)==(65,b''),(source,result.returncode)

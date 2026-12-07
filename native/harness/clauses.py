@@ -2,13 +2,16 @@
 """Function definitions: several arities of one name, default arguments, clauses
 with patterns and guards, forms for arguments of different types, return and
 raise. Every program runs as the pinned compiler runs it, or is rejected where
-the pinned compiler rejects it."""
+the pinned compiler rejects it.
+
+A program that fails ends with status 1, as Elixir's scripts do, where the
+reference's ended with 2 (elixir_forms.ended)."""
 import importlib.util
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
-from elixir_forms import options
+from elixir_forms import options, ended
 
 ROOT=Path(__file__).resolve().parents[1]
 spec=importlib.util.spec_from_file_location('alchem_bundle',ROOT/'scripts/bundle-alchem.py')
@@ -2610,7 +2613,7 @@ def verify(compiler):
             return subprocess.run([str(out)],capture_output=True,env={'PATH':''},timeout=120)
         for source,status,stdout,stderr in RUNS:
             done=run(source.encode(),source)
-            assert (done.returncode,done.stdout,done.stderr)==(status,options(stdout),options(stderr)),(source,done)
+            assert (done.returncode,done.stdout,done.stderr)==(ended(status),options(stdout),options(stderr)),(source,done)
         for source,reason in REJECTS:
             result=compiled(source.encode())
             assert (result.returncode,result.stdout)==(65,b''),(source,reason,result.returncode)
@@ -2621,7 +2624,7 @@ def verify(compiler):
         for index,(text,status,stdout,stderr) in enumerate(PROJECTS):
             root,bundle=project(index,text)
             done=run(bundle,('project',index))
-            assert (done.returncode,done.stdout,done.stderr)==(status,stdout,stderr.replace('{base}',str(root)).encode()),('project',index,done)
+            assert (done.returncode,done.stdout,done.stderr)==(ended(status),stdout,stderr.replace('{base}',str(root)).encode()),('project',index,done)
         for index,(text,reason) in enumerate(PROJECT_REJECTS):
             result=compiled(project(len(PROJECTS)+index,text)[1])
             assert (result.returncode,result.stdout)==(65,b''),(reason,result.returncode)

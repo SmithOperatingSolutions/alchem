@@ -29,11 +29,11 @@ Operators, from highest to lowest precedence:
 
 Arithmetic operators associate left to right. Comparisons cannot be chained; use boolean operators between comparisons. Parentheses group any expression. Unary minus is separate from subtraction, so `n-1` is valid. Leading-zero integer literals are decimal. Positive literals cannot exceed 9223372036854775807; `-9223372036854775808` is valid.
 
-All integer arithmetic detects overflow and fails with `integer overflow`. Division truncates toward zero; remainder has the dividend's sign. Zero divisors fail with `division by zero`. Minimum integer divided by -1 overflows; its remainder modulo -1 is zero. Only booleans may be conditions or boolean operands; there is no implicit truthiness or numeric conversion. Untaken branches and short-circuited operands are not evaluated, but are still type-checked. Language-defined runtime failures exit with status 2 and source diagnostics.
+All integer arithmetic detects overflow and fails with `integer overflow`. Division truncates toward zero; remainder has the dividend's sign. Zero divisors fail with `division by zero`. Minimum integer divided by -1 overflows; its remainder modulo -1 is zero. Only booleans may be conditions or boolean operands; there is no implicit truthiness or numeric conversion. Untaken branches and short-circuited operands are not evaluated, but are still type-checked. Language-defined runtime failures exit with status 1, as an Elixir script that fails does, and source diagnostics.
 
 ## Statements and conditionals
 
-Function bodies contain one or more bindings, `IO.puts(stringExpression)`, `assert(booleanExpression)`, function calls, returns, conditionals, or `case` statements. Statements run in source order and are separated by whitespace, including newlines. Binary expressions may continue across whitespace, but a line that starts with `(`, `[` or `-` begins a new statement instead of continuing the expression above it; end the previous line with the operator to continue. `IO.puts` writes a string plus newline to stdout. A false assertion reports `assertion failed` on stderr and stops execution with status 2.
+Function bodies contain one or more bindings, `IO.puts(stringExpression)`, `assert(booleanExpression)`, function calls, returns, conditionals, or `case` statements. Statements run in source order and are separated by whitespace, including newlines. Binary expressions may continue across whitespace, but a line that starts with `(`, `[` or `-` begins a new statement instead of continuing the expression above it; end the previous line with the operator to continue. `IO.puts` writes a string plus newline to stdout. A false assertion reports `assertion failed` on stderr and stops execution with status 1.
 
 ```elixir
 if ready do
@@ -147,7 +147,7 @@ Assertions, checked arithmetic, list bounds and failed destructuring emit one di
 program.alc:12:8: division by zero
 ```
 
-The path is the source path passed to the build API, embedded safely in generated code. Lines and columns are one-based; columns count decoded Unicode characters. Arithmetic locations identify the operator, indexing identifies `[`, and assertion/match locations identify the statement start. Called functions report the failing operation's own source location. Missing map keys use the same location format. Known failures exit with status 2 and omit generated Go temporary paths and tracebacks. These are error locations, not an Alchem call-stack implementation; Go fatal failures such as stack exhaustion remain outside this mapping.
+The path is the source path passed to the build API, embedded safely in generated code. Lines and columns are one-based; columns count decoded Unicode characters. Arithmetic locations identify the operator, indexing identifies `[`, and assertion/match locations identify the statement start. Called functions report the failing operation's own source location. Missing map keys use the same location format. Known failures exit with status 1 and omit generated Go temporary paths and tracebacks. These are error locations, not an Alchem call-stack implementation; Go fatal failures such as stack exhaustion remain outside this mapping.
 
 ## Function values and list operations
 
@@ -237,7 +237,7 @@ assert(get(data,"absent",7) == 7)
 
 | Operation | Contract |
 | --- | --- |
-| `m[key]` | Return the value; a missing key reports `map key not found` at the indexing location and exits 2 |
+| `m[key]` | Return the value; a missing key reports `map key not found` at the indexing location and exits 1 |
 | `has_key(m,key)` | Return whether the key exists, independently of its value |
 | `get(m,key,fallback)` | Return the value if present, otherwise the fallback; the fallback is eagerly evaluated even when the key exists |
 | `put(m,key,value)` | Insert or replace a key in a new map; the original is unchanged |

@@ -1,12 +1,16 @@
 #!/usr/bin/env python3
 """String ==/!=/ordering, split, replace, count, valid?, trims and bare predicate
-names against independent Go strings/unicode oracles."""
+names against independent Go strings/unicode oracles.
+
+A program that fails ends with status 1, as Elixir's scripts do, where the
+reference's ended with 2 (elixir_forms.ended)."""
 from pathlib import Path
 import random
 import subprocess
 import sys
 import tempfile
 from native_memory import floor_arena
+from elixir_forms import ended
 
 from integer_parse import decode
 
@@ -125,7 +129,7 @@ def verify(compiler):
             built=build('defmodule M do def main() do '+body+' end end')
             run=subprocess.run([str(built)],capture_output=True,env={'PATH':''},timeout=120,preexec_fn=floor_arena(built))
             # An empty separator fails at the call, as in the pinned runtime.
-            assert (run.returncode,run.stdout,run.stderr)==(status,b'',b'<stdin>:1:48: separator must not be empty\n  at M.main (<stdin>:1)\n' if status==2 else b''),(body,run)
+            assert (run.returncode,run.stdout,run.stderr)==(ended(status),b'',b'<stdin>:1:48: separator must not be empty\n  at M.main (<stdin>:1)\n' if status==2 else b''),(body,run)
         # Without that limit the arena is 16 GiB reserved lazily: the same 5.6 MB of strings fit.
         built=build('defmodule M do def main() do a = String.duplicate("a",700000)\nb = a <> a\nc = b <> b\nSystem.halt(rem(byte_size(c),251)) end end')
         run=subprocess.run([str(built)],capture_output=True,env={'PATH':''},timeout=120)

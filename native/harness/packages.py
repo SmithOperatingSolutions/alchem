@@ -84,7 +84,7 @@ def verify(compiler):
             out=base/'out';out.unlink(missing_ok=True);out.write_bytes(image.stdout);out.chmod(0o700)
             run=subprocess.run([str(out)],capture_output=True,env={'PATH':''},timeout=120)
             trace=f'{math}:13:5: pattern match failed\n  at MathKit.first ({math}:13)\n  at App.main ({project}/app.alc:7)\n'.encode()
-            assert (run.returncode,run.stdout,run.stderr)==(2,b'43\n',trace),run
+            assert (run.returncode,run.stdout,run.stderr)==(1,b'43\n',trace),run
             # --locked changes nothing; without an entry it fails; Go module lines of a lock are kept.
             both(project,['--locked','app.alc'])
             (project/'alchem.lock').write_text(lock+'module example.com/x v1.0.0 h1:abc=\n');both(project,['app.alc'])

@@ -29,6 +29,7 @@ PROGRAMS = ROOT / 'tests/elixir'
 WRITTEN = {
     'assertions_in_programs': 'import ExUnit.Assertions and ExUnit.CaptureIO in a module; assert_raise with an exception module; assert_receive and refute_receive on the mailbox of self()',
     'bindings': 'import ExUnit.Assertions in a module',
+    'bindings_stop': 'import ExUnit.Assertions in a module',
     'clauses': 'import ExUnit.Assertions in a module',
     'closures': 'a closure returned by an untyped function; a guard on an anonymous function clause',
     'collections': 'tuple_size; an untyped function that returns {}',

@@ -30,7 +30,7 @@ from importlib.util import module_from_spec, spec_from_file_location
 import json
 import lzma
 from pathlib import Path
-from elixir_forms import elixir, started, unlaid, differ, elixir_tested
+from elixir_forms import elixir, ended, started, unlaid, differ, elixir_tested
 import re
 OPTION = re.compile(r'(?<![\w.])(some|ok|error)\(|(?<![\w.])none(?=[,\]})])|^none$')
 REBOUND = re.compile(r'immutable binding "[^"]*" already defined|is reserved for a builtin and cannot name a (binding|parameter)|shadows an existing binding|needs a (return )?type in one clause|returns void, which is not a valid type|empty (list|map) requires an expected (list|map) type')
@@ -119,11 +119,12 @@ def alike(given, case):
     """Whether a run gives what the pinned compiler's gave, as Elixir writes
     it. A refusal is held as its last 600 characters, which begin elsewhere
     once the text is written otherwise: its whole lines are compared from
-    the end."""
-    wanted = elixir_tested(case[2])
-    if list(given) == [case[1], wanted] or [given[0], unlaid(given[1])] == [case[1], wanted]:
+    the end. A program that fails ends with status 1, as Elixir's scripts
+    do, where the pinned runtime's ended with 2 (elixir_forms.ended)."""
+    wanted, status = elixir_tested(case[2]), ended(case[1])
+    if list(given) == [status, wanted] or [given[0], unlaid(given[1])] == [status, wanted]:
         return True
-    if given[0] != case[1] or case[1] == 0:
+    if given[0] != status or status == 0:
         return False
     seen, held = given[1].split('\n')[1:], wanted.split('\n')[1:]
     n = min(len(seen), len(held))

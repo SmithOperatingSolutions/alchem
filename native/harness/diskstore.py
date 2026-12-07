@@ -6,7 +6,10 @@ of its own, which is also its TMPDIR: the examples of the library reference
 keep their file in System.tmp_dir!() under a random name, which is here a
 fixed one (Crypto.strong_rand_bytes is not this gate's to depend on). The
 programs print what the files hold, byte for byte: the log's records, their
-checksums and what a compaction leaves."""
+checksums and what a compaction leaves.
+
+A program that fails ends with status 1, as Elixir's scripts do, where the
+reference's ended with 2 (elixir_forms.ended)."""
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import os
@@ -16,7 +19,7 @@ import subprocess
 from placing import placed
 import sys
 import tempfile
-from elixir_forms import options
+from elixir_forms import options, ended
 
 ROOT=Path(__file__).resolve().parents[1]
 # (program, status, standard output, standard error) as the pinned compiler runs it
@@ -442,7 +445,7 @@ def verify(compiler):
         with ThreadPoolExecutor(6) as pool:
             got=list(pool.map(lambda item:run(compiler,item[1][0],base,item[0]),enumerate(todo)))
         for (source,status,stdout,stderr),result in zip(todo,got):
-            assert result==(status,options(stdout),options(stderr)),(source,result,(status,stdout,stderr))
+            assert result==(ended(status),options(stdout),options(stderr)),(source,result,(status,stdout,stderr))
         for source in REJECTS:
             result=subprocess.run([str(compiler)],input=source.encode(),capture_output=True,env={'PATH':''},timeout=120)
             assert (result.returncode,result.stdout)==(65,b''),(source,result.returncode)

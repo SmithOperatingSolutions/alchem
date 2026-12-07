@@ -67,7 +67,7 @@ holds none of this.
   is asked to stop and awaited (their `after` blocks run) before the status
   or the failure is given. A main process stopped by a linked failure
   writes that failure, the trace of the process that failed included, and
-  ends with status 2. `System.stop(status)` stops the main process in that
+  ends with status 1, as Elixir's script does. `System.stop(status)` stops the main process in that
   way; `System.halt` leaves at once.
 
 ## How it runs

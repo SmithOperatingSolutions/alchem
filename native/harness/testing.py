@@ -1,12 +1,15 @@
 #!/usr/bin/env python3
-"""Test files: every run prints what the pinned compiler's runner prints (spec/alchem-testing-gen.md)."""
+"""Test files: every run prints what the pinned compiler's runner prints (spec/alchem-testing-gen.md).
+
+A program that fails ends with status 1, as Elixir's scripts do, where the
+reference's ended with 2 (elixir_forms.ended)."""
 import importlib.util
 from pathlib import Path
 import re
 import subprocess
 import sys
 import tempfile
-from elixir_forms import optioned
+from elixir_forms import ended, optioned
 
 ROOT=Path(__file__).resolve().parents[1]
 spec=importlib.util.spec_from_file_location('alchem_bundle',ROOT/'scripts/bundle-alchem.py')
@@ -2255,7 +2258,7 @@ def verify(compiler):
             out=d/'out';out.unlink(missing_ok=True);out.write_bytes(built.stdout);out.chmod(0o700)
             run=subprocess.run([str(out)],capture_output=True,env={'PATH':'',**env},cwd=d,timeout=120)
             seen=(run.returncode,re.sub(rb'\(\d+\.\dms\)',b'(Xms)',run.stdout),run.stderr,(d/'result.txt').read_bytes() if 'ALCHEM_TEST_RESULT' in env else b'')
-            assert seen==optioned((status,stdout,stderr,result)),(entry,env,mode,seen)
+            assert seen==optioned((ended(status),stdout,stderr,result)),(entry,env,mode,seen)
         for source in REJECTS:
             built=subprocess.run([str(compiler)],input=source.encode(),capture_output=True,env={'PATH':''},timeout=120)
             assert (built.returncode,built.stdout)==(65,b''),(source,built.returncode)

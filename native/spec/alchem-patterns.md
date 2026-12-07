@@ -27,7 +27,7 @@ The self-hosted compiler matches patterns as the pinned language does: in
   shape is covered, for example `{true, n}` and `{false, n}`. An arm that no
   value can reach is rejected, as is a case whose only cover is guarded.
 - `pattern = value` binds the names of a pattern that need not match every
-  value; a value that does not match stops the program with status 2 and, on
+  value; a value that does not match stops the program with status 1 and, on
   standard error, `file:line:column: pattern match failed` and the active
   calls (`spec/alchem-traces.md`).
 - A parameter of a named function may be a pattern, `def f({a, b}: tuple[integer, integer])`.

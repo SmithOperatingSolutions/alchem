@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """A program that cannot go on ends as the pinned runtime ends it: the file,
-line and column, the reason, and one line per active call, with status 2."""
+line and column, the reason, and one line per active call, with status 1,
+as an Elixir script that fails ends (the pinned runtime's was 2)."""
 import importlib.util
 from pathlib import Path
 import subprocess
@@ -108,7 +109,7 @@ def verify(compiler):
         for mode,(stdout,stderr) in EXPECTED.items():
             run=subprocess.run([str(out),mode],capture_output=True,env={'PATH':''},timeout=120)
             want=stderr.format(a=entry,u=root/'lib/util.alc').encode()
-            assert (run.returncode,run.stdout,run.stderr)==(2 if stderr else 0,stdout,want),(mode,run.returncode,run.stdout,run.stderr[:300])
+            assert (run.returncode,run.stdout,run.stderr)==(1 if stderr else 0,stdout,want),(mode,run.returncode,run.stdout,run.stderr[:300])
         # Source given to the compiler directly has no file name.
         plain=subprocess.run([str(compiler)],input=b'defmodule M do\n  def main() do\n    IO.puts(System.cwd!())\n    [a] = [1, 2]\n  end\nend\n',capture_output=True,env={'PATH':''},timeout=120)
         assert (plain.returncode,plain.stderr)==(0,b''),plain.stderr
@@ -116,7 +117,7 @@ def verify(compiler):
         # by a process of theirs that has not quite ended (ETXTBSY).
         second=root/'plain';second.write_bytes(plain.stdout);second.chmod(0o700)
         run=subprocess.run([str(second)],capture_output=True,cwd=root,env={'PATH':''},timeout=120)
-        assert (run.returncode,run.stdout,run.stderr)==(2,str(root).encode()+b'\n',b'<stdin>:4:5: pattern match failed\n  at M.main (<stdin>:4)\n'),run
+        assert (run.returncode,run.stdout,run.stderr)==(1,str(root).encode()+b'\n',b'<stdin>:4:5: pattern match failed\n  at M.main (<stdin>:4)\n'),run
     print(f'PASS traces: {len(EXPECTED)} runs across two bundled files with the file, line, column and calls of each failure; closures, the 63-call limit of a trace, the call depth limit, System.cwd!')
 
 

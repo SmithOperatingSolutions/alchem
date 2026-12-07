@@ -1,12 +1,15 @@
 #!/usr/bin/env python3
-"""Failures of the library's machine code, zero values, assertion texts and coverage, as the pinned compiler has them (spec/alchem-failures.md)."""
+"""Failures of the library's machine code, zero values, assertion texts and coverage, as the pinned compiler has them (spec/alchem-failures.md).
+
+A program that fails ends with status 1, as Elixir's scripts do, where the
+reference's ended with 2 (elixir_forms.ended)."""
 import importlib.util
 from pathlib import Path
 import os
 import subprocess
 import sys
 import tempfile
-from elixir_forms import elixir, elixir_tested, differ
+from elixir_forms import elixir, elixir_tested, differ, ended
 
 # What the pinned compiler printed, as Elixir writes it (scripts/windows-examples.py).
 AS_ELIXIR = elixir
@@ -7080,7 +7083,7 @@ def verify(compiler):
         for source,status,stdout,stderr in RUNS+OWN:
             build(compiler,source.encode(),out)
             run=subprocess.run([str(out)],capture_output=True,stdin=subprocess.DEVNULL,env={'PATH':''},timeout=120)
-            assert (run.returncode,run.stdout,run.stderr)==(status,elixir(stdout),elixir(stderr)),(source,run)
+            assert (run.returncode,run.stdout,run.stderr)==(ended(status),elixir(stdout),elixir(stderr)),(source,run)
         for index,(files,entry,status,stdout,stderr) in enumerate(TESTS):
             d=Path(top)/f't{index}';d.mkdir()
             for path,text in files.items():
@@ -7088,7 +7091,7 @@ def verify(compiler):
             build(compiler,bundler.bundle(d/entry),d/'out')
             run=subprocess.run([str(d/'out')],capture_output=True,env={'PATH':'','ALCHEM_SEED':'7'},cwd=d,timeout=120)
             seen=(run.returncode,run.stdout.replace(str(d).encode()+b'/',b''),run.stderr.replace(str(d).encode()+b'/',b''))
-            assert seen==(status,elixir_tested(stdout),elixir_tested(stderr)),(entry,differ(seen,(status,elixir_tested(stdout),elixir_tested(stderr))))
+            assert seen==(ended(status),elixir_tested(stdout),elixir_tested(stderr)),(entry,differ(seen,(status,elixir_tested(stdout),elixir_tested(stderr))))
         for index,(files,entry,wanted) in enumerate(COVER):
             d=Path(top)/f'c{index}';d.mkdir()
             for path,text in files.items():
