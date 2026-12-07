@@ -1742,7 +1742,9 @@
 # A call starts with the room of the one before given back, and no failure.
 #: _nif_begin/3 needs _nif_unmap/1
   def _nif_begin(k: integer, floats: list[float], i: integer): integer do
-    if i == 0 do
+    # (A call a callback makes, inside another, keeps the room: the outer
+    # C has its arguments there still.)
+    if i == 0 and Sys.peek(k + 1024) == 0 do
       if Sys.peek(k + 288) != 0 do
         Sys.poke(k, k + 256)
         Sys.native(Sys.peek(k + 296), k)
@@ -1961,7 +1963,7 @@
   end
 # The call of a function with the alchem_env and its arguments that are not
 # floats; what it gave, when it did not fail (alchem_raise).
-#: _nif_call5/6 needs _nif_block/0 _nif_ordered/6
+#: _nif_call5/6 needs _nif_block/0 _nif_ordered/6 _nif_serve/2
   def _nif_call5(f: integer, a: integer, b: integer, c: integer, d: integer, e: integer): integer do
     k = Kernel._nif_block()
     Sys.poke(k, k + 256)
@@ -1971,7 +1973,7 @@
     Sys.poke(k + 32, d)
     Sys.poke(k + 40, e)
     if Sys.windows() == 1 do Kernel._nif_ordered(k, Sys.peek(k + 632), Sys.peek(k + 640), 0, 1, 0) end
-    r = Sys.native(f, k)
+    r = Kernel._nif_serve(k, Sys.native(f, k))
     failed = Sys.peek(k + 280)
     if failed != 0 do raise("Erlang error: " <> inspect(Sys.text(failed, Sys.len(failed)))) end
     r
@@ -2034,13 +2036,13 @@
 # registers (six on x86-64, eight on ARM64: 0 to 40 and 680, 688), the
 # floats in eight (48 to 104), and what is left on the stack from 704, in
 # order, how many at 696.
-#: _nif_invoke/3 needs _nif_block/0 _nif_place/8 _nif_windows_place/4
+#: _nif_invoke/3 needs _nif_block/0 _nif_place/8 _nif_windows_place/4 _nif_serve/2
   def _nif_invoke(f: integer, words: list[integer], order: string): integer do
     k = Kernel._nif_block()
     if Sys.windows() == 1 do Kernel._nif_windows_place(k, words, 0, length(words)) else
       Kernel._nif_place(k, words, Sys.addr(order), 0, 0, 0, 0, if Sys.arm() == 0 do 6 else 8 end)
     end
-    r = Sys.native(f, k)
+    r = Kernel._nif_serve(k, Sys.native(f, k))
     Sys.poke(k + 696, 0)
     r
   end
@@ -2095,6 +2097,12 @@
     f: float = Process.__any(Sys.peek(Kernel._nif_block() + 112))
     f
   end
+# 0 for C, of a callback that gives it nothing (:ok).
+#: _nif_none/1
+  def _nif_none(x: a): integer do 0 end
+# A float of 32 bits a callback was given (the low 32 bits of the word).
+#: _nif_single_float/1 needs Binary._float/2
+  def _nif_single_float(w: integer): float do Binary._float(w &&& 4294967295, 32) end
 # A string as a C string, with a zero byte after it, in the call's room.
 #: _nif_cstr/1 needs _nif_alloc/1
   def _nif_cstr(text: string): integer do
@@ -2172,6 +2180,171 @@
       else
         Kernel._nif_points(p, i + 1, [u | made])
       end
+    end
+  end
+# Callbacks (spec/alchem-native.md, "Callbacks"): a function of the program
+# C calls. The block's words from 1024: how many native calls are going on
+# (one inside a callback of another is deeper), at 1032 the program's thread
+# (its pointer as the system keeps it), from 1088 a record of 96 bytes for
+# each call going on (the program's stack and registers where it was made,
+# where it goes on, and the C's stack where it called a callback), at 2688
+# the callback the program is to run (its number and 1), from 2696 the six
+# words and eight floats it was given, at 2808 what it gives back. A
+# callback on another thread is kept in a queue (3000 its lock, 3008 the
+# pipe that wakes the program, 3016 the queue of 4096 records of 128 bytes,
+# 3024 how many, 3032 where the next goes, 3040 where the first is, 3048 a
+# byte 1, 3056 the pipe's other end, 3064 1 once the process that runs them
+# is started). 3072 is the code C calls (_nif_pool), 3080 how many
+# callbacks there are and 3088 their table (the function, its letters and
+# how many), 3096 room the queue is taken to, 3104 and 3112 the failure of a
+# callback to raise once its native call is over.
+#
+# After a native call: each callback C called on the program's thread is run
+# here, and C given back what it gives, until the call is over.
+#: _nif_serve/2 needs _nif_dispatch/3 _nif_failure/2
+  def _nif_serve(k: integer, r: integer): integer do
+    p = Sys.peek(k + 2688)
+    if p == 0 do
+      if Sys.peek(k + 1024) == 0 and Sys.peek(k + 3104) != 0 do
+        m = Sys.text(Sys.peek(k + 3104), Sys.peek(k + 3112))
+        Sys.poke(k + 3104, 0)
+        raise(m)
+      end
+      r
+    else
+      Sys.poke(k + 2688, 0)
+      given = try do
+        Kernel._nif_dispatch(k, p - 1, k + 2696)
+      rescue
+        m -> Kernel._nif_failure(k, m)
+      end
+      Sys.poke(k + 2808, given)
+      Kernel._nif_serve(k, Sys.native(0, k))
+    end
+  end
+# A callback failed: 0 to C, and the first failure raised once the native
+# call is over, so that C's own frames are never left half done.
+#: _nif_failure/2 needs _nif_keep/2
+  def _nif_failure(k: integer, m: string): integer do
+    if Sys.peek(k + 3104) == 0 do
+      Sys.poke(k + 3104, Kernel._nif_keep(k, m))
+      Sys.poke(k + 3112, byte_size(m))
+    end
+    0
+  end
+# The callback i with the words it was given at (six, then eight floats),
+# in the order of its letters: what it gives, as a word.
+#: _nif_dispatch/3 needs _nif_args/7
+  def _nif_dispatch(k: integer, i: integer, at: integer): integer do
+    t = Sys.peek(k + 3088) + 24 * i
+    f: fn[list[integer], integer] = Process.__any(Sys.peek(t))
+    f(Enum.reverse(Kernel._nif_args(at, Sys.peek(t + 8), Sys.peek(t + 16), 0, 0, 0, [])))
+  end
+#: _nif_args/7
+  def _nif_args(at: integer, order: integer, n: integer, i: integer, ints: integer, floats: integer, made: list[integer]): list[integer] do
+    if i >= n do made else
+      if Sys.byte(order + i) == 102 do Kernel._nif_args(at, order, n, i + 1, ints, floats + 1, [Sys.peek(at + 48 + 8 * floats) | made]) else
+        Kernel._nif_args(at, order, n, i + 1, ints + 1, floats, [Sys.peek(at + 8 * ints) | made])
+      end
+    end
+  end
+# A function C may call: where it is. f takes the words C gave, in order,
+# and gives the word C gets back.
+#: _nif_callback/2 needs _nif_block/0 _nif_pool/1 _nif_keep/2 _nif_queued/1 Process._spawn/4 Process._g/0
+  def _nif_callback(f: fn[list[integer], integer], order: string): integer do
+    k = Kernel._nif_block()
+    m = Kernel._nif_pool(k)
+    i = Sys.peek(k + 3080)
+    if i >= 2016 do raise("a program makes at most 2016 callbacks") end
+    t = Sys.peek(k + 3088) + 24 * i
+    Sys.poke(t, Process.__word(f))
+    Sys.poke(t + 8, Kernel._nif_keep(k, order))
+    Sys.poke(t + 16, byte_size(order))
+    Sys.poke(k + 3080, i + 1)
+    if Sys.peek(k + 3064) == 0 do
+      Sys.poke(k + 3064, 1)
+      body: fn[pid[integer], integer] = fn(me: pid[integer]): integer do Kernel._nif_queued(k) end
+      Process._spawn(Process._g(), Process.__word(body), 1, 0)
+    end
+    m + 1024 + 32 * i
+  end
+# The code C calls, made once: the callbacks' common entry at 0, the queue's
+# take at 512, and from 1024 an entry of 32 bytes for each callback, which
+# gives the common one the block and its number. Written, then made code.
+#: _nif_pool/1 needs _nif_bytes_at/3 _nif_le/3 _nif_stubs/3
+  def _nif_pool(k: integer): integer do
+    if Sys.peek(k + 3072) != 0 do Sys.peek(k + 3072) else
+      if Sys.windows() == 1 or Sys.arm() != 0 do raise("callbacks are of Linux on x86-64 so far") end
+      m = Sys.call(9, 0, 65536, 3, 34, -1, 0)
+      q = Sys.call(9, 0, 4096 * 128 + 64 * 128 + 2016 * 24, 3, 34, -1, 0)
+      if m < 0 or q < 0 do System.halt(71) end
+      Kernel._nif_bytes_at(m, [83,85,65,84,65,85,65,86,65,87,72,131,236,120,72,137,60,36,72,137,116,36,8,72,137,84,36,16,72,137,76,36,24,76,137,68,36,32,76,137,76,36,40,242,15,17,68,36,48,242,15,17,76,36,56,242,15,17,84,36,64,242,15,17,92,36,72,242,15,17,100,36,80,242,15,17,108,36,88,242,15,17,116,36,96,242,15,17,124,36,104,76,137,211,100,72,139,12,37,0,0,0,0,72,59,139,8,4,0,0,117,71,72,139,139,0,4,0,0,72,133,201,116,59,49,210,76,139,4,212,76,137,132,211,136,10,0,0,72,255,194,72,131,250,14,114,235,255,192,72,137,131,128,10,0,0,72,255,201,72,107,209,96,72,137,164,19,128,4,0,0,72,139,148,19,120,4,0,0,49,192,255,226,186,1,0,0,0,72,135,147,184,11,0,0,72,133,210,116,9,243,144,186,1,0,0,0,235,235,72,139,147,208,11,0,0,72,129,250,0,16,0,0,115,72,72,139,139,216,11,0,0,72,193,225,7,72,3,139,200,11,0,0,72,137,1,49,210,76,139,4,212,76,137,68,209,8,72,255,194,72,131,250,14,114,238,72,255,131,208,11,0,0,72,139,139,216,11,0,0,72,255,193,72,129,225,255,15,0,0,72,137,139,216,11,0,0,72,199,131,184,11,0,0,0,0,0,0,72,139,187,192,11,0,0,72,141,179,232,11,0,0,186,1,0,0,0,184,1,0,0,0,15,5,49,192,72,131,196,120,65,95,65,94,65,93,65,92,93,91,195], 0)
+      Kernel._nif_bytes_at(m + 512, [73,137,248,184,1,0,0,0,73,135,128,184,11,0,0,72,133,192,116,4,243,144,235,235,49,201,72,57,209,115,94,73,131,184,208,11,0,0,0,116,84,77,139,136,224,11,0,0,73,193,225,7,77,3,136,200,11,0,0,73,137,202,73,193,226,7,73,1,242,69,49,219,75,139,4,217,75,137,4,218,73,255,195,73,131,251,16,114,239,73,255,136,208,11,0,0,77,139,136,224,11,0,0,73,255,193,73,129,225,255,15,0,0,77,137,136,224,11,0,0,72,255,193,235,157,73,199,128,184,11,0,0,0,0,0,0,72,137,200,195], 0)
+      Kernel._nif_stubs(k, m, 0)
+      if Sys.call(10, m, 65536, 5) != 0 do raise("callbacks: the system does not let their code run") end
+      Sys.poke(k + 3016, q)
+      Sys.poke(k + 3096, q + 4096 * 128)
+      Sys.poke(k + 3088, q + 4096 * 128 + 64 * 128)
+      if Sys.call(293, k + 3120, 526336) != 0 do raise("callbacks: no pipe") end
+      Sys.poke(k + 3056, Sys.peek(k + 3120) &&& 4294967295)
+      Sys.poke(k + 3008, Sys.peek(k + 3120) >>> 32)
+      Sys.poke(k + 3048, 1)
+      Sys.poke(k + 3072, m)
+      m
+    end
+  end
+#: _nif_stubs/3 needs _nif_bytes_at/3 _nif_le/3
+  def _nif_stubs(k: integer, m: integer, i: integer): integer do
+    if i >= 2016 do 0 else
+      at = m + 1024 + 32 * i
+      Kernel._nif_bytes_at(at, [73, 186], 0)
+      Kernel._nif_le(at + 2, k, 8)
+      Kernel._nif_bytes_at(at + 10, [184], 0)
+      Kernel._nif_le(at + 11, i, 4)
+      Kernel._nif_bytes_at(at + 15, [233], 0)
+      Kernel._nif_le(at + 16, (m - (at + 20)) &&& 4294967295, 4)
+      Kernel._nif_stubs(k, m, i + 1)
+    end
+  end
+# Bytes written one after another (each word written leaves zeros after its
+# byte, which the next one writes over).
+#: _nif_bytes_at/3
+  def _nif_bytes_at(at: integer, bytes: list[integer], i: integer): integer do
+    case bytes do
+      [] -> i
+      [x | rest] ->
+        Sys.poke(at + i, x)
+        Kernel._nif_bytes_at(at, rest, i + 1)
+    end
+  end
+#: _nif_le/3
+  def _nif_le(at: integer, v: integer, n: integer): integer do
+    if n == 0 do 0 else
+      Sys.poke(at, v &&& 255)
+      Kernel._nif_le(at + 1, v >>> 8, n - 1)
+    end
+  end
+# The process that runs the callbacks other threads made: it waits for the
+# pipe, takes what the queue holds (its take, under its lock) and runs each.
+#: _nif_queued/1 needs NIF._waited/3 _nif_c/4 _nif_ran/3
+  def _nif_queued(k: integer): integer do
+    NIF._waited(Sys.peek(k + 3056), k + 3136, 0)
+    n = Kernel._nif_c(Sys.peek(k + 3072) + 512, k, Sys.peek(k + 3096), 64)
+    Kernel._nif_ran(k, 0, n)
+    Kernel._nif_queued(k)
+  end
+#: _nif_ran/3 needs _nif_dispatch/3 Sys.put/3
+  def _nif_ran(k: integer, i: integer, n: integer): integer do
+    if i >= n do 0 else
+      at = Sys.peek(k + 3096) + 128 * i
+      cbfail = try do
+        Kernel._nif_dispatch(k, Sys.peek(at), at + 8)
+        ""
+      rescue
+        m -> "a callback a library's thread called failed: " <> m <> "\n"
+      end
+      if cbfail != "" do Sys.put(2, Sys.addr(cbfail), byte_size(cbfail)) end
+      Kernel._nif_ran(k, i + 1, n)
     end
   end
 # Windows' convention places each argument by its place, a float or not
