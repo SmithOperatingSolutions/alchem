@@ -263,7 +263,10 @@ end
 
 A struct is a binary the program writes with Elixir's bit syntax and
 passes as `binary`; one the function fills is a `NIF.buffer(size)`, read
-afterwards with `NIF.read(buffer)`. `NIF.bytes(address, count)` and
+afterwards with `NIF.read(buffer)`; a struct that points to memory the
+program holds, such as a string, takes `NIF.address(buffer)` of a buffer
+(`NIF.wide_buffer(text)` for a UTF-16 string), good while the program holds
+the buffer. `NIF.bytes(address, count)` and
 `NIF.string(address)` read memory a function gave the address of.
 Structs passed by value, variadic functions (`printf`) and unions are not
 taken. Nothing checks a declaration against the library: a wrong `@spec`
@@ -393,6 +396,17 @@ passes them (RCX, RDX, R8, R9, then XMM0 to XMM3, then six from C's stack,
 layer's `nif_notify` (9003, 4), `WriteFile` to the pipe, and the queue's
 process waits for the pipe before it reads it, since a read of an empty
 pipe there waits.
+
+`tests/native/window.exs` is a window of Windows' own whose window
+procedure is the program's: Windows calls it while the program is in
+`CreateWindowExW` (`WM_CREATE`, and the messages before it, which it gives
+`DefWindowProcW`), in `DispatchMessageW` (`WM_CLOSE`), and in
+`DestroyWindow`, which the procedure itself calls (`WM_DESTROY`, which
+posts the quit message that ends the loop). The class is a struct written
+with Elixir's bit syntax, its name a `NIF.wide_buffer` whose address
+(`NIF.address`) it holds. The native stack's top is 4 KB below the end of
+its mapping, since a function may read a little above its own frame
+(Wine's `PostMessageW` does).
 
 Every system: `tests/native/callbacks.c` passes on Linux x86-64, on ARM64
 (under QEMU here, and on CI's ARM64 runner) and on Windows (under Wine

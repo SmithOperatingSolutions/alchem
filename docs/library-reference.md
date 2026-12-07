@@ -15948,3 +15948,19 @@ NIF.buffer_from(string) -> NIF.Buffer
 ```
 
 A buffer that holds a copy of a binary's bytes, for a function of a system's library to read and write in place, such as an array qsort sorts; NIF.read gives what it holds after.
+
+### NIF.address
+
+```
+NIF.address(NIF.Buffer) -> integer
+```
+
+Where a buffer's bytes are, for a struct that points to them, such as a Windows window class's name; good for as long as the program holds the buffer.
+
+### NIF.wide_buffer
+
+```
+NIF.wide_buffer(string) -> NIF.Buffer
+```
+
+A buffer of a string in UTF-16 with zero units after it, as Windows' functions and structs take one.

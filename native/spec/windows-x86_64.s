@@ -499,7 +499,7 @@ nw_native:
         mov rsp, rax
         mov rax, [rbx+120]
         mov gs:[0x8], rax
-        sub rax, 8388608
+        sub rax, 8384512
         mov gs:[0x10], rax
         inc qword ptr [rbx+1024]
         mov r11, rdi
@@ -584,7 +584,7 @@ nw_resume:
         mov rsp, [rbx+rcx+4232]
         mov rax, [rbx+120]
         mov gs:[0x8], rax
-        sub rax, 8388608
+        sub rax, 8384512
         mov gs:[0x10], rax
         mov rax, [rbx+2808]
         movq xmm0, rax
