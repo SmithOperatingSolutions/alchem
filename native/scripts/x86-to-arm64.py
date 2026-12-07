@@ -1593,8 +1593,9 @@ xd_nosys:
  mov x0,#-38
  b xd_back
 // Sys.native(function, block): X0 to X5 and D0 to D7 from the block (the
-// words at 0, the floats at 48), on the stack whose top the block has at
-// 120; the float the function gives is kept at 112. What C does not keep is
+// words at 0, the floats at 48), X6 and X7 from 680, on the stack whose top
+// the block has at 120 with the words from 704 on it (how many at 696); the
+// float the function gives is kept at 112. What C does not keep is
 // kept in the frame already; X18 is the system's and C leaves it.
 xd_native:
  mov x19,x1
@@ -1602,6 +1603,24 @@ xd_native:
  mov x21,sp
  ldr x17,[x19,#120]
  mov sp,x17
+ // What goes on the stack: the words from 704, how many at 696.
+ ldr x17,[x19,#696]
+ add x6,x17,#1
+ lsr x6,x6,#1
+ lsl x6,x6,#4
+ sub sp,sp,x6
+ mov x7,#0
+xd_copy:
+ cmp x7,x17
+ b.ge xd_copied
+ add x6,x19,x7,lsl #3
+ ldr x6,[x6,#704]
+ str x6,[sp,x7,lsl #3]
+ add x7,x7,#1
+ b xd_copy
+xd_copied:
+ add x6,x19,#680
+ ldp x6,x7,[x6]
  ldp x0,x1,[x19]
  ldp x2,x3,[x19,#16]
  ldp x4,x5,[x19,#32]
@@ -2431,8 +2450,9 @@ x86_back:
  br x30
 // Sys.native(function, block), X0 and X1: the function is called as C calls
 // one, with X0 to X5 and D0 to D7 from the block (the words at 0, the
-// floats at 48) on the stack whose top the block has at 120; the float it
-// gives is kept at 112. C keeps X19 to X29, so R11 to R15 are kept here
+// floats at 48), X6 and X7 from 680, on the stack whose top the block has at
+// 120 with the words from 704 on it (how many at 696); the float it gives
+// is kept at 112. C keeps X19 to X29, so R11 to R15 are kept here
 // (RBX and the others are x86_syscall's to give back).
 x86_native:
  stp x11,x12,[sp,#-48]!
@@ -2443,6 +2463,24 @@ x86_native:
  mov x21,sp
  ldr x17,[x19,#120]
  mov sp,x17
+ // What goes on the stack: the words from 704, how many at 696.
+ ldr x17,[x19,#696]
+ add x6,x17,#1
+ lsr x6,x6,#1
+ lsl x6,x6,#4
+ sub sp,sp,x6
+ mov x7,#0
+xn_copy:
+ cmp x7,x17
+ b.ge xn_copied
+ add x6,x19,x7,lsl #3
+ ldr x6,[x6,#704]
+ str x6,[sp,x7,lsl #3]
+ add x7,x7,#1
+ b xn_copy
+xn_copied:
+ add x6,x19,#680
+ ldp x6,x7,[x6]
  ldp x0,x1,[x19]
  ldp x2,x3,[x19,#16]
  ldp x4,x5,[x19,#32]

@@ -15908,3 +15908,35 @@ NIF.wait(NIF.Resource) -> atom
 ```
 
 Waits until a signal a library made (alchem_new_signal) is notified, from any thread of the library's, and gives :ok; the other processes run meanwhile. Notifies that came since the last wait are one. The library keeps what happened, which a native function gives the program after the wait.
+
+### NIF.buffer
+
+```
+NIF.buffer(integer) -> NIF.Buffer
+```
+
+Memory of a number of zero bytes for a function of a system's library to write, such as a struct it fills: passed where the function's @spec writes NIF.buffer(), and read with NIF.read.
+
+### NIF.read
+
+```
+NIF.read(NIF.Buffer) -> string
+```
+
+The bytes a buffer holds now, as a binary, which Elixir's bit syntax takes apart.
+
+### NIF.bytes
+
+```
+NIF.bytes(integer, integer) -> string
+```
+
+The bytes at an address a function of a system's library gave (a NIF.pointer()), as many as asked for. An address that is not the function's to give is a crash.
+
+### NIF.string
+
+```
+NIF.string(integer) -> string
+```
+
+The C string at an address a function of a system's library gave: its bytes up to the first zero byte. "" for the address 0.

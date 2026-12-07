@@ -224,6 +224,68 @@ arguments (`Kernel._nif_call0` to `5`) and reads what it gave. Every line
 stays where it was. `NIF.load` is the library's (`Kernel._nif_load`), and
 `NIF.error` where it is not a stub's body fails with its reason.
 
+## A system's libraries
+
+A library that was not written for Alchem (`user32.dll`, libSystem, libc,
+any C library) is called with no wrapper: the module names it for each
+system with `use NIF`, and each function's `@spec` writes the C types.
+
+```elixir
+defmodule User32 do
+  use NIF, windows: "user32.dll", macos: "/usr/lib/libSystem.B.dylib", linux: "libc.so.6"
+
+  @native "MessageBoxW"
+  @spec message_box(NIF.pointer(), NIF.wide(), NIF.wide(), NIF.u32()) :: NIF.i32()
+  def message_box(_owner, _text, _caption, _flags), do: NIF.error(:nif_not_loaded)
+end
+```
+
+- `use NIF` takes `linux:`, `macos:` and `windows:`, each a name the
+  system's loader takes as it is (`dlopen`, `LoadLibraryW`): no suffix is
+  added. A system it does not name fails at the first call.
+- `@native "Symbol"` names the C function for the `@spec` that follows;
+  without it the function's own name is.
+- In a module that uses `NIF` every stub is such a function, and there is
+  no `@on_load`: the library is loaded and the function found at its first
+  call (`Kernel._nif_direct`), and kept.
+
+| `@spec` | C | In the program |
+| --- | --- | --- |
+| `NIF.i8()` to `NIF.i64()`, `NIF.u8()` to `NIF.u64()`, `integer` | the integer of that width | `integer`; a result of fewer bits is its low bits, with or without the sign |
+| `NIF.f32()`, `NIF.f64()`, `float` | `float`, `double` | `float` |
+| `boolean` | C's `bool` (for Win32's `BOOL` write `NIF.i32()`) | `boolean` |
+| `NIF.pointer()` | any pointer | `integer`, 0 for `NULL` |
+| `NIF.cstring()` | `const char *`, UTF-8 with a zero byte | `String.t()`; a result is read up to its zero byte, `""` for `NULL` |
+| `NIF.wide()` | `const wchar_t *` of Windows, UTF-16 | `String.t()`, both ways |
+| `binary` | `const void *` to a copy of its bytes | an argument only: a struct the function reads |
+| `NIF.buffer()` | `void *` to memory the function writes | a `NIF.Buffer`, an argument only |
+| `:ok` | `void` | a result only |
+
+A struct is a binary the program writes with Elixir's bit syntax and
+passes as `binary`; one the function fills is a `NIF.buffer(size)`, read
+afterwards with `NIF.read(buffer)`. `NIF.bytes(address, count)` and
+`NIF.string(address)` read memory a function gave the address of.
+Structs passed by value, variadic functions (`printf`) and unions are not
+taken. Nothing checks a declaration against the library: a wrong `@spec`
+is a crash, as a wrong C prototype is.
+
+The arguments are words in their order, a float as its bits (an `f32` as
+its 32), with a letter for each saying whether it is a float
+(`Kernel._nif_invoke`). The library places them as the system's
+convention does: on Windows each by its place (`nw_native`), elsewhere the
+others in the integer registers (six on x86-64, eight on ARM64, the last
+two in X6 and X7 from 680 of the block), the floats in eight, and what is
+left on the stack, in order (from 704, how many at 696), which each
+system's `Sys.native` copies there. So `CreateWindowExW`'s twelve
+arguments, and a function of nine floats, are taken on every system. On
+macOS an argument on the stack takes eight bytes, where Apple's convention
+packs one of fewer bits closer.
+
+`tests/native/direct.c` is plain C with no `alchem_nif.h`, and
+`direct.exs` calls each of its functions: twelve integers, fifteen
+arguments of mixed types, results of 8, 16 and 32 bits, floats of 32 bits,
+C and UTF-16 strings, a struct read and one filled.
+
 ## Signals: a library's own threads
 
 A library may run threads of its own (a window system's event loop, a
