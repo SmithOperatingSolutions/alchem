@@ -566,7 +566,7 @@ defmodule AlchemTagged do
      %Declared{module: "DynamicSupervisor", tagged: ["init_result"], aliases: []},
      %Declared{module: "Task", tagged: ["yield_result"], aliases: []},
      %Declared{module: "Registry", tagged: ["registered", "taken", "updated", "found"], aliases: []},
-     %Declared{module: "Binary", tagged: ["integer_parsed", "float_parsed", "file_done", "nif_loaded", "fetched", "datetime_parsed", "read", "switch", "next_switch"], aliases: []}]
+     %Declared{module: "Binary", tagged: ["integer_parsed", "float_parsed", "file_done", "file_tree", "nif_loaded", "fetched", "datetime_parsed", "read", "switch", "next_switch"], aliases: []}]
   end
 
   # Whether a text may use GenServer, mark a callback with @impl or end a
@@ -599,8 +599,14 @@ defmodule AlchemTagged do
         end
         at = offset(text, starts, t.line, t.column)
         written = t.kind == "identifier" and t.text == "nil" and after != ":" and not (before in ["def", "defp", "."]) and at >= 0
-        nil_tokens(text, starts, t.text, rest, if written do [%Edit{start: at, stop: at + 3, text: ":nil"} | done] else done end)
+        nil_tokens(text, starts, t.text, rest, if written do [%Edit{start: at, stop: at + 3, text: nil_written(text, at, before)} | done] else done end)
     end
+  end
+  # (The default of a struct's field that may be nil, name: option[t] = nil
+  # on a line of its own, is none.)
+  def nil_written(text: string, at: integer, before: string): string do
+    line = if before == "=" do List.last(String.split(AlchemLexer.part(text, 0, at), "\n"), "") else "" end
+    if Regex.match?(~r/^\s*[a-z_][A-Za-z0-9_]*: option\[.*\]\s*=\s*$/, line) do "none" else ":nil" end
   end
 
   def text(j: AlchemJson.J, name: string): string do AlchemJson.text_of(AlchemJson.get(j, name)) end
@@ -1472,8 +1478,12 @@ defmodule AlchemTagged do
       open = if at < 0 or not posix_start?(text, at) do -1 else byte_from(text, at, 40) end
       close = if open < 0 do -1 else closing(text, open + 1, 1) end
       if close < 0 do [] else
+        # (rm_rf and cp_r: Kernel's function of the same arguments in
+        # place of File's, which knows the path a failure is of.)
+        if kind in ["_rm_rf", "_cp_r"] do [%Edit{start: at, stop: open, text: "Kernel._posix" <> kind}] else
         if String.ends_with?(String.trim_trailing(AlchemLexer.part(text, max(at - 80, 0), at)), "|>") do [%Edit{start: close, stop: close, text: " |> " <> posix_made(kind) <> "()"}] else
           [%Edit{start: at, stop: at, text: posix_made(kind) <> "("}, %Edit{start: close, stop: close, text: ")"}]
+        end
         end
       end
     end)

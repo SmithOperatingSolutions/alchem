@@ -629,13 +629,14 @@
   def enc(s: integer, w: integer, k: integer): integer do
     t = Sys.byte(k + 2)
     p = if Sys.byte(k) + Sys.byte(k + 1) == 0 do k + 7 else k + 3 end
-    if t == 20 do JSON.enc(s, w, Sys.peek(s + 136) + JSON.back(k)) else if t == 35 do JSON.encv(s, w, Sys.peek(k + 8)) else if t == 0 do JSON.dec(s, w) else if t == 2 or t == 22 do JSON.quote(s, w + 8, Sys.peek(w)) else
+    # 37, the library's Duration, holds its struct's node.
+    if t == 20 do JSON.enc(s, w, Sys.peek(s + 136) + JSON.back(k)) else if t == 37 do JSON.enc(s, w, p) else if t == 35 do JSON.encv(s, w, Sys.peek(k + 8)) else if t == 0 do JSON.dec(s, w) else if t == 2 or t == 22 do JSON.quote(s, w + 8, Sys.peek(w)) else
       if t == 3 do if w != 0 do JSON.putw(s, 1702195828, 4) else JSON.putw(s, 435728179558, 5) end else if t == 24 do JSON.fnum(s, w, 1) else if t == 4 or t == 34 do if w == 0 or w == 4194304 do JSON.putw(s, 1819047278, 4) else JSON.enc(s, Sys.peek(w + 8), p) end else
         if t == 7 or t == 25 do JSON.items(s, if t == 25 do Sys.flat(w) else w end, p, 16) else if t == 5 do JSON.tuple(s, w, k) else if t == 8 do JSON.pairs(s, Sys.flat(w), p) else
           if t == 13 do JSON.record(s, w, p) else if t == 14 do if Sys.peek(w + 8) == -1 do JSON.putw(s, 1819047278, 4) else JSON.variant(s, w, p) end else if t == 6 do if Sys.peek(w) == -1 do JSON.putw(s, 1819047278, 4) else JSON.outcome(s, w, p) end else JSON.encs(s, w, t) end end end
         end end end
       end end end
-    end end end end
+    end end end end end
   end
 # Node 35 holds where another description starts: the type a type variable
 # stands for (native-described.alc). A node 20 inside it counts from there.
@@ -772,7 +773,7 @@
     end
   end
 # A map is an object. A key that is no string or atom is written as inspect
-# writes it.
+# writes it, but a tuple, which Elixir does not write.
 #: pairs/3 needs into/2 out/3 pair/5
   def pairs(s: integer, w: integer, k: integer): integer do
     n = Sys.peek(w)
@@ -781,16 +782,19 @@
     JSON.out(s, 125, n)
     e
   end
-#: pair/5 needs colon/1 enc/3 nx/1 pair/5 quote/3 sep/2
+#: pair/5 needs colon/1 enc/3 err/1 nx/1 pair/5 quote/3 sep/2
   def pair(s: integer, p: integer, k: integer, lo: integer, hi: integer): integer do
     m = lo + div(hi - lo, 2)
     if hi <= lo do 0 else if hi - lo == 1 do
       x = Sys.peek(p + lo * 16)
       t = if Sys.byte(k + 2) == 2 or Sys.byte(k + 2) == 22 do "" else JSON.__show(x, k) end
-      JSON.sep(s, if lo == 0 do 1 else 0 end)
-      if Sys.byte(k + 2) == 2 or Sys.byte(k + 2) == 22 do JSON.quote(s, x + 8, Sys.peek(x)) else JSON.quote(s, Sys.addr(t), byte_size(t)) end
-      JSON.colon(s)
-      JSON.enc(s, Sys.peek(p + lo * 16 + 8), JSON.nx(k))
+      # A tuple has no text of its own to be a key, as in Elixir.
+      if Sys.byte(k + 2) == 5 do JSON.err("protocol String.Chars not implemented for Tuple\n\nGot value:\n\n    " <> t <> "\n") else
+        JSON.sep(s, if lo == 0 do 1 else 0 end)
+        if Sys.byte(k + 2) == 2 or Sys.byte(k + 2) == 22 do JSON.quote(s, x + 8, Sys.peek(x)) else JSON.quote(s, Sys.addr(t), byte_size(t)) end
+        JSON.colon(s)
+        JSON.enc(s, Sys.peek(p + lo * 16 + 8), JSON.nx(k))
+      end
     else
       e = JSON.pair(s, p, k, lo, m)
       if e != 0 do e else JSON.pair(s, p, k, m, hi) end
@@ -1100,11 +1104,11 @@
 #: fit/3 needs at/1 back/1 fit/3 fitv/3 fixed/3 listed/4 mapped/3 maybe/3 scalar/3 shaped/3 variantof/4
   def fit(e: integer, v: JSON, k: integer): integer do
     t = Sys.byte(k + 2)
-    if t == 20 do JSON.fit(e, v, Sys.peek(e + 16) + JSON.back(k)) else if t == 35 do JSON.fitv(e, v, Sys.peek(k + 8)) else if t == 0 or t == 24 or t == 3 or t == 2 or t == 22 do JSON.scalar(e, v, t) else
+    if t == 20 do JSON.fit(e, v, Sys.peek(e + 16) + JSON.back(k)) else if t == 37 do JSON.fit(e, v, JSON.at(k)) else if t == 35 do JSON.fitv(e, v, Sys.peek(k + 8)) else if t == 0 or t == 24 or t == 3 or t == 2 or t == 22 do JSON.scalar(e, v, t) else
       if t == 4 or t == 34 do JSON.maybe(e, v, JSON.at(k)) else if t == 7 or t == 25 or t == 5 do JSON.listed(e, v, k, t) else if t == 8 do JSON.mapped(e, v, JSON.at(k)) else
         if t == 13 do JSON.shaped(e, v, JSON.at(k)) else if t == 14 or t == 6 do JSON.variantof(e, v, k, t) else JSON.fixed(e, v, t) end end
       end end end
-    end end end
+    end end end end
   end
 #: fitv/3 needs fit/3
   def fitv(e: integer, v: JSON, k: integer): integer do

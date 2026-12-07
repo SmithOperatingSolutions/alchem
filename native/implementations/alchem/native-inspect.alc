@@ -90,7 +90,13 @@ defmodule NativeInspect do
     rest = if Enum.count(node) == 0 do b[] else ni_items(source,table,cells,Enum.concat(nc_u24(nt_after(cells,offset)),nc_u24(nc_cursor(place,3)+Enum.count(node))),seen) end
     if offset >= Enum.count(cells) do b[1] else if Enum.count(rest) == 0 do b[] else nc_join(b[1],node,nc_slice(rest,1,Enum.count(rest))) end end
   end
+  # The library's Duration is node 37 around its struct's node, which the
+  # runtime of inspect passes over (it writes only the amounts that are not
+  # zero) and JSON reads.
   def ni_named(source: bytes, table: bytes, kind: bytes, base: integer, seen: bytes): bytes do
+    if ni_duration(source,table,nd_id(table,kind)) == 0 do ni_struct(source,table,kind,base,seen) else ni_wrap(37,ni_struct(source,table,kind,base+3,seen),b[1]) end
+  end
+  def ni_struct(source: bytes, table: bytes, kind: bytes, base: integer, seen: bytes): bytes do
     id = nd_id(table,kind)
     back = ni_seen(seen,kind,0)
     # The variants of step are written without the type's name.
@@ -115,6 +121,12 @@ defmodule NativeInspect do
         ni_wrap(14,Enum.concat(name,count),ni_variants(source,table,kind,nc_join(nc_u24(0),nc_u24(start),nc_u32(nc_meta(table,id,9))),inner))
       end
     end end end end end end end end
+  end
+  # 1 when the struct of record id is the library's Duration; else 0.
+  def ni_duration(source: bytes, table: bytes, id: integer): integer do
+    if id < 0 do 0 else if Enum.at(table,id*40+21,0) != 64 do 0 else if nc_owner(table,id) != sg_types(source,table) do 0 else
+      if nt_same(nc_slice(source,nc_meta(table,id,0),nc_meta(table,id,3)),b[68,117,114,97,116,105,111,110]) == 0 do 0 else if ni_field_count(source,table,id,0) == 8 do 1 else 0 end end
+    end end end
   end
   def ni_field_count(source: bytes, table: bytes, id: integer, index: integer): integer do
     ni_shown_from(source,table,id,nc_meta(table,id,9),0)
@@ -269,7 +281,8 @@ defmodule NativeInspect do
       nw_library(nc_value(nc_pos(args),nc_join(nc_arg_code(args),Enum.concat(take,code),Enum.concat(ns_output_emit(2),b[88])),nc_arg_kind(args,0)),args,2)
     end end end
   end
-  # Whether the source mentions inspect, which needs the routine.
+  # Whether the source mentions inspect, which needs the routine, or
+  # __show, by which the library has it write a value (JSON's keys).
   def ni_mentions(source: bytes, first: integer, stop: integer): integer do
     if stop-first > 64 do
       middle = first+nc_half(stop-first)
@@ -278,8 +291,8 @@ defmodule NativeInspect do
   end
   def ni_scan(source: bytes, pos: integer, stop: integer): integer do
     if pos >= stop do 0 else
-      if byte_at(source,pos) != 105 do ni_scan(source,pos+1,stop) else
-        if nc_word(source,pos,b[105,110,115,112,101,99,116]) == 1 do 1 else ni_scan(source,pos+1,stop) end
+      if (byte_at(source,pos)-105)*(byte_at(source,pos)-95) != 0 do ni_scan(source,pos+1,stop) else
+        if nc_word(source,pos,b[105,110,115,112,101,99,116])+nc_word(source,pos,b[95,95,115,104,111,119]) > 0 do 1 else ni_scan(source,pos+1,stop) end
       end
     end
   end

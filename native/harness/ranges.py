@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
-"""Ranges: every program runs as the pinned compiler runs it."""
+"""Ranges: every program runs as the pinned compiler runs it, but that a range
+is written as Elixir writes it: with its step unless that is 1 on a range
+that is not empty (3..1//-1, 1..0//1)."""
 from pathlib import Path
 import subprocess
 import sys
@@ -14,7 +16,7 @@ RUNS=[('defmodule M do\n'
   '  end\n'
   'end\n',
   0,
-  b'{1..4, 3..1, 0..10//5, 5..1//-2, 1..0, 1..1}\n{[1, 2, 3, 4], [3, 2, 1], [0, 5, 10], []}\n',
+  b'{1..4, 3..1//-1, 0..10//5, 5..1//-2, 1..0//1, 1..1}\n{[1, 2, 3, 4], [3, 2, 1], [0, 5, 10], []}\n',
   b''),
  ('defmodule M do\n'
   '  def main() do\n'

@@ -116,6 +116,7 @@ GATES={
     'native_functions':'verify(compiler)',
     'arm64_native_functions':'verify(compiler)',
     'elixir_coverage':'verify(compiler)',
+    'library_coverage':'verify(compiler)',
     'front_end':'verify(compiler)',
     'testing':'verify(compiler)',
     'clauses':'verify(compiler)',

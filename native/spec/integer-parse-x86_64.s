@@ -201,6 +201,7 @@ ip_arena_error:
 #      type variable stands for;
 #   29 a regular expression: nothing;
 #   30 Date, 31 Time, 32 NaiveDateTime, 33 DateTime of the library: nothing.
+#   37 Duration of the library: nothing.
 # The text is written at the arena's cursor, R12, behind a length filled in
 # at the end; RBX holds the first node. R8 is 0, or the options, a keyword
 # list whose values R9 says: 0 integers, 1 atoms, 2 strings (ins_options).
@@ -308,6 +309,8 @@ ins_plain:
  je ins_struct
  cmp eax,36
  je ins_process
+ cmp eax,37
+ je ins_duration
  cmp eax,14
  je ins_sum
  cmp eax,22
@@ -648,8 +651,7 @@ ins_step:
  add rsp,40
 9:
  ret
-# A range: its list, then first, last and step. The step is written unless
-# it is 1, or -1 on a range that counts down.
+# A range: its list, then first, last and step.
 ins_range:
  mov rcx,[rdi]
  shl rcx,4
@@ -664,14 +666,14 @@ ins_range:
  mov rdi,[rdx+8]
  call ins_int
  pop rdx
+# The step is written unless it is 1 on a range that is not empty, as
+# Elixir writes it: 1..0//1 and 10..1//-1, but 1..3.
  mov rax,[rdx+16]
  cmp rax,1
- je 9f
- cmp rax,-1
  jne 1f
  mov rcx,[rdx]
  cmp rcx,[rdx+8]
- jg 9f
+ jle 9f
 1:
  push rdx
  lea rsi,[rip+ins_slashes]
@@ -1859,6 +1861,59 @@ ins_struct:
 9:
  mov al,125
  jmp ins_char
+# The library's Duration (37) as Elixir writes it: %Duration{hour: 2}, of
+# its eight amounts after the struct's count only those that are not zero.
+ins_duration:
+ add rdi,8
+ push rdi
+ lea rsi,[rip+ins_duration_name]
+ mov ecx,10
+ call ins_text
+ lea rax,[rip+ins_duration_names]
+ push rax
+ xor eax,eax
+ push rax
+ mov eax,8
+ push rax
+1:
+ mov rsi,[rsp+16]
+ movzx ecx,byte ptr [rsi]
+ inc rsi
+ mov rdi,[rsp+24]
+ mov rdi,[rdi]
+ test rdi,rdi
+ jnz 2f
+ add rsi,rcx
+ mov [rsp+16],rsi
+ jmp 4f
+2:
+ cmp qword ptr [rsp+8],0
+ je 3f
+ push rsi
+ push rcx
+ lea rsi,[rip+ins_comma]
+ mov ecx,2
+ call ins_text
+ pop rcx
+ pop rsi
+3:
+ mov eax,1
+ mov [rsp+8],rax
+ call ins_text
+ mov [rsp+16],rsi
+ lea rsi,[rip+ins_colon]
+ mov ecx,2
+ call ins_text
+ mov rdi,[rsp+24]
+ mov rdi,[rdi]
+ call ins_int
+4:
+ add qword ptr [rsp+24],8
+ dec qword ptr [rsp]
+ jnz 1b
+ add rsp,32
+ mov al,125
+ jmp ins_char
 ins_sum:
 # A sum value whose variant is -1 is the one a receive that ran out of time
 # leaves (the pinned runtime's nil; zf_zero).
@@ -2153,6 +2208,23 @@ ins_limit_name: .ascii "limit"
 ins_printable_name: .ascii "printable_limit"
 ins_label_name: .ascii "label"
 ins_slashes: .ascii "//"
+ins_duration_name: .ascii "%Duration{"
+ins_duration_names: .byte 4
+ .ascii "year"
+ .byte 5
+ .ascii "month"
+ .byte 4
+ .ascii "week"
+ .byte 3
+ .ascii "day"
+ .byte 4
+ .ascii "hour"
+ .byte 6
+ .ascii "minute"
+ .byte 6
+ .ascii "second"
+ .byte 11
+ .ascii "microsecond"
 # RSI bytes, RCX count; RDI write flag, R11 output cursor.
 ip_copy:
  movzx edx,byte ptr [rsi]

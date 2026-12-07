@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Failures of the library's machine code, zero values, assertion texts and coverage, as the pinned compiler has them (spec/alchem-failures.md).
+"""Failures of the library's machine code, zero values, assertion texts and coverage, as the pinned compiler has them (spec/alchem-failures.md), but ranges written as Elixir writes them and Range.new and Range.split of Elixir's.
 
 A program that fails ends with status 1, as Elixir's scripts do, where the
 reference's ended with 2 (elixir_forms.ended)."""
@@ -4385,8 +4385,8 @@ RUNS=[('defmodule P do\n'
   '  end\n'
   'end\n',
   0,
-  b'0\n4\ntrue\nfalse\ntrue\ntrue\nfalse\nfalse\ntrue\ntrue\ntrue\nfalse\nfalse\n{1..3, 4..5}\n{1..5, 6..5}\n{1..0, 1..5}\n{5..4, 3..1}\n{1..4//3, 7.'
-  b".10//3}\n{5..4, 5..1}\na range's step cannot be 0\n1..2\n2..1\n5..1//-2\n[1, 3, 5]\n[5, 4, 3, 2, 1]\n3..7\n2..-9223372036854775808\n[]\n[1, 3]\n"
+  b'0\n4\ntrue\nfalse\ntrue\ntrue\nfalse\nfalse\ntrue\ntrue\ntrue\nfalse\nfalse\n{1..3, 4..5}\n{1..5, 6..5//1}\n{1..0//1, 1..5}\n{5..4//-1, 3..1//-1}\n{1..4//3, 7.'
+  b".10//3}\n{5..4//1, 2..1//1}\na range's step cannot be 0\n1..2\n2..1//-1\n5..1//-2\n[1, 3, 5]\n[5, 4, 3, 2, 1]\n3..7\n2..-9223372036854775808//1\n[]\n[1, 3]\n"
   b'[1, 2, 3, 4]\n',
   b''),
  ('defmodule P do\n'
@@ -4697,7 +4697,7 @@ RUNS=[('defmodule P do\n'
   '  end\n'
   'end\n',
   0,
-  b'[1, 0]\n[]\n0\n5000000050000000\n100000000\n6\n[1, 2, 3]\n[3, 2, 1]\n[]\n"1..3"\n"3..1"\n1\n-1\ntrue\n[1, 2, 3]\n[3, 1, 2]\npanic: runtime error'
+  b'[1, 0]\n[]\n0\n5000000050000000\n100000000\n6\n[1, 2, 3]\n[3, 2, 1]\n[]\n"1..3"\n"3..1//-1"\n1\n-1\ntrue\n[1, 2, 3]\n[3, 1, 2]\npanic: runtime error'
   b': makeslice: len out of range\npanic: strings: negative Repeat count\npanic: runtime error: makeslice: len out of range\npanic: strings: negati'
   b've Repeat count\npanic: runtime error: makeslice: len out of range\npanic: strings: negative Repeat count\npanic: runtime error: makeslice: len'
   b' out of range\npanic: strings: negative Repeat count\npanic: runtime error: slice bounds out of range [:-9223372036854775806]\npanic: runtime e'
