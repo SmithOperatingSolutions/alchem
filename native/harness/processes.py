@@ -10,13 +10,16 @@ scripts/limited with a few seconds to live, since a scheduler that goes
 wrong is exactly what never ends. Where a result now follows Elixir (an
 agent's start gives {:ok, agent}, Task.yield {:exit, reason} or nil,
 Agent.stop and cast :ok), a program binds it so (elixir_forms.bound) and
-what it prints is Elixir's form."""
+what it prints is Elixir's form.
+
+A program that fails ends with status 1, as Elixir's scripts do, where the
+reference's ended with 2 (elixir_forms.ended)."""
 from pathlib import Path
 import os
 import subprocess
 import sys
 import tempfile
-from elixir_forms import bound, options
+from elixir_forms import bound, options, ended
 
 # How a program of RUNS is given to the compiler (scripts/windows-examples.py
 # too): with a start bound to what it gives beside :ok.
@@ -1944,7 +1947,7 @@ def verify(compiler):
             assert (result.returncode,result.stderr)==(0,b''),(source,result.returncode,result.stderr)
             out.unlink(missing_ok=True);out.write_bytes(result.stdout);out.chmod(0o700)
             run=subprocess.run(limited+[str(out)],capture_output=True,env=bounds,cwd=d,timeout=120)
-            assert (run.returncode,run.stdout,run.stderr)==(status,options(stdout),options(stderr)),(source,run)
+            assert (run.returncode,run.stdout,run.stderr)==(ended(status),options(stdout),options(stderr)),(source,run)
         for source in REJECTS:
             result=subprocess.run([str(compiler)],input=bound(source).encode(),capture_output=True,env={'PATH':''},timeout=120)
             assert (result.returncode,result.stdout)==(65,b''),(source,result.returncode)

@@ -13,12 +13,16 @@ the depth a loop is counted as; and the library written in Alchem, whose
 functions are no calls of the program (a search of the regex matcher, a
 program that recurses through Enum functions exactly as deep as the pinned
 runtime lets it). The programs spec/alchem-tail-calls.md describes.
+
+A program that fails ends with status 1, as Elixir's scripts do, where the
+reference's ended with 2 (elixir_forms.ended).
 """
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
 from native_memory import floor_arena
+from elixir_forms import ended
 
 # (program, status, standard output, standard error) as the pinned compiler runs it
 RUNS=[# case
@@ -1528,12 +1532,12 @@ def verify(compiler):
             assert (result.returncode,result.stderr)==(0,b''),(source,result.returncode,result.stderr)
             out.unlink(missing_ok=True);out.write_bytes(result.stdout);out.chmod(0o700)
             run=subprocess.run([str(out)],capture_output=True,env={'PATH':''},timeout=120)
-            assert (run.returncode,run.stdout,run.stderr)==(status,stdout,stderr),(source,run.returncode,run.stdout[:300],run.stderr[:300])
+            assert (run.returncode,run.stdout,run.stderr)==(ended(status),stdout,stderr),(source,run.returncode,run.stdout[:300],run.stderr[:300])
             # Ten million turns take no stack and no memory: the same run in the
             # least a program is granted (a 4 MiB arena and a 2 MiB stack).
             if 'loop(10000000, 0)' in source:
                 run=subprocess.run([str(out)],capture_output=True,env={'PATH':''},timeout=120,preexec_fn=floor_arena(out))
-                assert (run.returncode,run.stdout,run.stderr)==(status,stdout,stderr),('ten million turns in the least memory',run)
+                assert (run.returncode,run.stdout,run.stderr)==(ended(status),stdout,stderr),('ten million turns in the least memory',run)
         for source in REJECTS:
             result=subprocess.run([str(compiler)],input=source.encode(),capture_output=True,env={'PATH':''},timeout=120)
             assert (result.returncode,result.stdout)==(65,b''),(source,result.returncode)

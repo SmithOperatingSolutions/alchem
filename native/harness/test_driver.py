@@ -12,7 +12,11 @@ for the time a run took, the times of a trace, and the message after "did
 not compile:", which is the pinned compiler's diagnostic there and the
 compiler's one message here. The cover file of each test program, run with
 ALCHEM_COVER_FILE, is the pinned one line for line (the program is bundled
-by tools/alchem-bundle.alc and compiled by the compiler under test)."""
+by tools/alchem-bundle.alc and compiled by the compiler under test).
+
+One departure from what was recorded: the fixtures project's d.test.alc,
+whose assert fails, ends with status 1, as an Elixir script that fails
+does, so its d.test.exitcode says 1 where the pinned runtime's 2 stood."""
 from pathlib import Path
 import json
 import lzma

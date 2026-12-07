@@ -73,9 +73,9 @@ end
 # (library, the types of add, the other function, the call, status, standard output, what standard error holds)
 FAILING = [
     ('small', 'integer, integer', 'twice', 'add(40, 2)', 0, b'before\n42\n', ''),
-    ('absent', 'integer, integer', 'twice', 'add(40, 2)', 2, b'before\n', 'Failed to load NIF library ./absent: '),
-    ('small', 'integer, float', 'twice', 'add(40, 2.0)', 2, b'before\n', 'the native function add of Elixir.Small is declared ii:i by its library, and if:i by its @spec'),
-    ('small', 'integer, integer', 'thrice', 'thrice(2)', 2, b'before\n', 'the native function thrice of Elixir.Small is not loaded'),
+    ('absent', 'integer, integer', 'twice', 'add(40, 2)', 1, b'before\n', 'Failed to load NIF library ./absent: '),
+    ('small', 'integer, float', 'twice', 'add(40, 2.0)', 1, b'before\n', 'the native function add of Elixir.Small is declared ii:i by its library, and if:i by its @spec'),
+    ('small', 'integer, integer', 'thrice', 'thrice(2)', 1, b'before\n', 'the native function thrice of Elixir.Small is not loaded'),
     ('small', 'integer, pid', 'twice', 'add(40, 2)', 1, b'', ':8:3: unsupported syntax: the @spec of the native function add writes pid: a native function takes and gives integers'),
 ]
 # NIF.callback of a function that is no callback is refused where it stands.

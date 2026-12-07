@@ -14,7 +14,10 @@ value on, tasks and agents. And they hold the forms the pinned compiler
 rejects that the native compiler took: Kernel. before what is no function
 of its own, elem, put_elem and a variant of a sum type as a statement, a
 pipeline that ends in one, Process.self as a statement, and a call of a
-function that gives no value where a value is used."""
+function that gives no value where a value is used.
+
+A program that fails ends with status 1, as Elixir's scripts do, where the
+reference's ended with 2 (elixir_forms.ended)."""
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import json
@@ -22,7 +25,7 @@ import lzma
 import subprocess
 import sys
 import tempfile
-from elixir_forms import bound, elixir
+from elixir_forms import bound, elixir, ended
 
 # What the pinned compiler printed, as Elixir writes it (scripts/windows-examples.py).
 AS_ELIXIR = elixir
@@ -51,7 +54,7 @@ def verify(compiler):
                     # Another thread's fork may still hold the file open for writing.
                     if error.errno!=26 or attempt==49:raise
             out.unlink()
-            assert (run.returncode,run.stdout.decode('utf8','replace'),run.stderr.decode('utf8','replace'))==(status,elixir(stdout),elixir(stderr)),(source,run,status,stdout,stderr)
+            assert (run.returncode,run.stdout.decode('utf8','replace'),run.stderr.decode('utf8','replace'))==(ended(status),elixir(stdout),elixir(stderr)),(source,run,status,stdout,stderr)
             return 1
         with ThreadPoolExecutor(8) as pool:ran=sum(pool.map(one,enumerate(held)))
     print(f'PASS nil_forms: {ran} programs run as the pinned compiler runs them, {len(held)-ran} rejected; the nil of options, results and sum types read every way, calls that are no statements and calls that give no value')

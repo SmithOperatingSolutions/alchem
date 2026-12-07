@@ -339,7 +339,7 @@ def ran(tool, text, timeout=300):
 def refused(status, out):
     """True when the command refused the text: status 1, and for a test file
     that it did not compile, for a program the place of what it refuses with
-    no trace of a run after it (a failure of a run ends with status 2)."""
+    no trace of a run after it (a run that fails has its trace)."""
     if status != 1:
         return False
     return 'did not compile' in out or re.match(r'm\.alc:\d+:\d+: ', out) is not None and '\n  at ' not in out

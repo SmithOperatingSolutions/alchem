@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
-"""Macros: defmacro, quote and unquote, blocks, use and __using__: every program runs as the pinned compiler runs it."""
-from elixir_forms import charlists
+"""Macros: defmacro, quote and unquote, blocks, use and __using__: every program runs as the pinned compiler runs it.
+
+A program that fails ends with status 1, as Elixir's scripts do, where the
+reference's ended with 2 (elixir_forms.ended)."""
+from elixir_forms import charlists, ended
 # Windows' run of these programs (scripts/windows-examples.py) takes their
 # output as Elixir writes it, as this gate does.
 AS_ELIXIR = charlists
@@ -9921,7 +9924,7 @@ def verify(compiler):
                 assert (result.returncode,result.stderr)==(0,b''),(files['main.alc'],result.returncode,result.stderr)
                 out.unlink(missing_ok=True);out.write_bytes(result.stdout);out.chmod(0o700)
                 run=subprocess.run([str(out)],capture_output=True,env={'PATH':''},timeout=120)
-                assert (run.returncode,run.stdout,run.stderr)==(status,charlists(stdout),charlists(expected)),(files['main.alc'],run,expected)
+                assert (run.returncode,run.stdout,run.stderr)==(ended(status),charlists(stdout),charlists(expected)),(files['main.alc'],run,expected)
         for index,files in enumerate(REJECTS):
             directory=d/f'reject{index}';directory.mkdir()
             sources=[bundled(files,directory)]+([files['main.alc'].encode()] if len(files)==1 else [])

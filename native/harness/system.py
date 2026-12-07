@@ -1,7 +1,10 @@
 #!/usr/bin/env python3
 """Files, directories, the environment and external programs (File, System,
 Path, IO): every program runs as the pinned compiler runs it, in an empty
-directory of its own with a fixed environment and umask."""
+directory of its own with a fixed environment and umask.
+
+A program that fails ends with status 1, as Elixir's scripts do, where the
+reference's ended with 2 (elixir_forms.ended)."""
 import os
 from pathlib import Path
 import resource
@@ -10,7 +13,7 @@ import signal
 import subprocess
 import sys
 import tempfile
-from elixir_forms import options
+from elixir_forms import options, ended
 
 # (program, standard input, 1 when root may run it too, status, standard output,
 # standard error) as the pinned compiler runs it with HOME=/home/gate and no
@@ -1012,7 +1015,7 @@ def verify(compiler):
             try:got=run(str(program),stdin,str(directory))
             finally:
                 subprocess.run(['chmod','-R','u+rwx',str(directory)],check=False);shutil.rmtree(directory,ignore_errors=True)
-            assert got==(status,options(out),options(err)),(source,got,(status,out,err))
+            assert got==(ended(status),options(out),options(err)),(source,got,(status,out,err))
             checked+=1
         for statement in REJECTED:
             source='defmodule M do def main() do '+statement+'\nSystem.halt(0) end end'

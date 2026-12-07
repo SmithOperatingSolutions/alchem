@@ -1,10 +1,13 @@
 #!/usr/bin/env python3
-"""Streams and lazy ranges (spec/alchem-sets-streams.md): every program runs as the pinned compiler runs it."""
+"""Streams and lazy ranges (spec/alchem-sets-streams.md): every program runs as the pinned compiler runs it.
+
+A program that fails ends with status 1, as Elixir's scripts do, where the
+reference's ended with 2 (elixir_forms.ended)."""
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
-from elixir_forms import options
+from elixir_forms import options, ended
 
 # (program, status, standard output, standard error) as the pinned compiler runs it
 RUNS=[('defmodule Main do\n\n  def main() do\nst = Stream.map([1, 2, 3], fn x -> x * 2 end)\nIO.inspect(st)\nIO.inspect(Enum.to_list(st))\n  end\nend\n',
@@ -1201,7 +1204,7 @@ def verify(compiler):
             assert (result.returncode,result.stderr)==(0,b''),(source,result.returncode,result.stderr)
             out.unlink(missing_ok=True);out.write_bytes(result.stdout);out.chmod(0o700)
             run=subprocess.run([str(out)],capture_output=True,env={'PATH':''},timeout=60)
-            assert (run.returncode,run.stdout,run.stderr)==(status,options(stdout),options(stderr)),(source,run)
+            assert (run.returncode,run.stdout,run.stderr)==(ended(status),options(stdout),options(stderr)),(source,run)
         for source in REJECTS:
             result=subprocess.run([str(compiler)],input=source.encode(),capture_output=True,env={'PATH':''},timeout=60)
             assert (result.returncode,result.stdout)==(65,b''),(source,result.returncode)

@@ -1,11 +1,15 @@
 #!/usr/bin/env python3
 """String and collection literals as the pinned compiler takes them: #{...}
 in strings, heredocs, strings and list or map literals past the former 128,
-and an exit status outside 0..255."""
+and an exit status outside 0..255.
+
+A program that fails ends with status 1, as Elixir's scripts do, where the
+reference's ended with 2 (elixir_forms.ended)."""
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
+from elixir_forms import ended
 
 F='  def f(n: integer): integer do n * 2 end\n'
 LONG='yz'*2500
@@ -40,7 +44,7 @@ def verify(compiler):
             assert (result.returncode,result.stderr)==(0,b''),(body[:100],result.returncode,result.stderr)
             out=root/'out';out.unlink(missing_ok=True);out.write_bytes(result.stdout);out.chmod(0o700)
             run=subprocess.run([str(out)],capture_output=True,env={'PATH':''},timeout=120)
-            assert (run.returncode,run.stdout,run.stderr)==(status,stdout,stderr),(body[:100],run.returncode,run.stdout[:200],run.stderr)
+            assert (run.returncode,run.stdout,run.stderr)==(ended(status),stdout,stderr),(body[:100],run.returncode,run.stdout[:200],run.stderr)
         for body,label in REJECTED:
             result=compiled(body)
             assert (result.returncode,result.stdout)==(65,b''),(label,result.returncode)

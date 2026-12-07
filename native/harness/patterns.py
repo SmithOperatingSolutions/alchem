@@ -1,10 +1,14 @@
 #!/usr/bin/env python3
 """Patterns: case over any type with nested patterns, literals, pins and guards;
-pattern bindings; pattern parameters; exhaustiveness and unreachable arms."""
+pattern bindings; pattern parameters; exhaustiveness and unreachable arms.
+
+A program that fails ends with status 1, as Elixir's scripts do, where the
+reference's ended with 2 (elixir_forms.ended)."""
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
+from elixir_forms import ended
 
 DECLARATIONS=('struct Account do owner: string\n balance: integer = 0\n end '
               'type Shape do circle(radius: integer)\n rect(width: integer, height: integer)\n empty\n end '
@@ -52,7 +56,8 @@ CASES=[
      'IO.puts(Integer.to_string(Enum.sum(Enum.map([some(1)], fn some(v) -> v end)) + pick(some(4))))\n'
      't: fn [integer, integer] = fn u -> u + 2 end\nIO.puts(Integer.to_string(Enum.sum(Enum.map([[1, 2], [5]], fn [g | r] -> g + Enum.count(r) end)) + t(1)))',
      b'3\nz441\n47\n5\n10\n',b'',0),
-    # A value that does not match stops the program with status 2.
+    # A value that does not match stops the program with status 1 (the
+    # reference's 2, elixir_forms.ended).
     ('IO.puts("before")\nIO.puts(Integer.to_string(pick(none)))',b'before\n',b'<stdin>:7:2: pattern match failed\n  at M.pick (<stdin>:7)\n  at M.main (<stdin>:19)\n',2),
     ('{1, y} = {2, 5}\nIO.puts(Integer.to_string(y))',b'',b'<stdin>:18:24: pattern match failed\n  at M.main (<stdin>:18)\n',2),
     ('IO.puts(Integer.to_string(Enum.sum(Enum.map([some(1), none], fn some(v) -> v end))))',b'',b'<stdin>:18:88: pattern match failed\n  at M.main <closure> (<stdin>:18)\n  at M.main (<stdin>:18)\n',2),
@@ -92,7 +97,7 @@ def verify(compiler):
             assert compiled(body).stdout==result.stdout,'pattern determinism'
             out=root/'out';out.unlink(missing_ok=True);out.write_bytes(result.stdout);out.chmod(0o700)
             run=subprocess.run([str(out)],capture_output=True,env={'PATH':''},timeout=120)
-            assert (run.returncode,run.stdout,run.stderr)==(status,stdout,stderr),(body[:100],run)
+            assert (run.returncode,run.stdout,run.stderr)==(ended(status),stdout,stderr),(body[:100],run)
         for body,label in REJECTIONS:
             result=compiled(body)
             assert (result.returncode,result.stdout)==(65,b''),(label,result.returncode)

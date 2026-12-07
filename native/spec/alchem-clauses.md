@@ -44,7 +44,7 @@ programs and the pinned compiler's outcome for each.
   `case` that returns on every path, and it may not stand in an `if`, `case`
   or `cond` whose value is used. `main` has none. A `fn` whose result type
   comes from its body holds every `return` to that type.
-- **`raise(message)`** ends the program with status 2, the message and the
+- **`raise(message)`** ends the program with status 1, the message and the
   active calls. It stands for a value of whatever type its place needs.
   There is no `try` yet, so nothing catches it.
 
