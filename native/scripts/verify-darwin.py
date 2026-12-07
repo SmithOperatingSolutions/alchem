@@ -114,6 +114,9 @@ def corpus(compiler, k=1, n=1):
     # pinned compiler's does not ({:ok, agent} = Agent.start(...)) is built
     # through alchem and compared with Elixir by harness/elixir_parity.py.
     cases = recorder.chosen(held['cases'], examples, departures)[k - 1::n]
+    # The programs are built and run in directories of their own under HERE,
+    # which nothing before this makes now that no pinned compiler is built.
+    HERE.mkdir(parents=True, exist_ok=True)
     counted, refused, failures = recorder.compared(cases, compiler, HERE, examples.env, departures)
     for line in failures:
         print('FAIL ' + line)
