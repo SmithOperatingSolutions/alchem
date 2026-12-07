@@ -137,10 +137,15 @@ defmodule AlchemModules do
 
   # The module the file's own path reads as: the one that defines main,
   # else the first.
+  # A line that starts the definition of main: def main(, def main do or
+  # def main, do:, not def main_loop.
+  def entry_line?(trimmed: string): boolean do
+    Regex.match?(~r/^def main(\(|\s|,|$)/, trimmed)
+  end
   def primary(text: string): string do
     all = spans(text)
     lines = String.split(text, "\n")
-    defining = Enum.find(all, fn {_, a, b} -> Enum.any?(Enum.slice(lines, a - 1, b - a + 1), fn l -> String.starts_with?(String.trim(l), "def main") or String.contains?(l, " do def main() do") end) end)
+    defining = Enum.find(all, fn {_, a, b} -> Enum.any?(Enum.slice(lines, a - 1, b - a + 1), fn l -> entry_line?(String.trim(l)) or String.contains?(l, " do def main() do") end) end)
     case defining do
       some({name, _, _}) -> name
       none ->
@@ -249,7 +254,7 @@ defmodule AlchemModules do
   # The line def main ... do that starts main's block.
   def main_line?(line: string): boolean do
     s = String.trim(line)
-    String.starts_with?(s, "def main") and (String.ends_with?(s, " do") or s == "def main do")
+    entry_line?(s) and (String.ends_with?(s, " do") or s == "def main do")
   end
   # A line outside the modules passed over: blank, a comment, or a call of
   # a module's main.
@@ -509,7 +514,7 @@ defmodule AlchemModules do
   # The def is written with the types of its @spec and the call of the
   # library's function; every line stays where it was.
   def native_text(nv_text: string): string do
-    if not String.contains?(nv_text, ":erlang.load_nif(") and not String.contains?(nv_text, "NIF.load(") and not String.contains?(nv_text, "use NIF") do nv_text else
+    if not String.contains?(nv_text, ":erlang.load_nif(") and not String.contains?(nv_text, "NIF.load(") and not String.contains?(nv_text, "use NIF") and not String.contains?(nv_text, "NIF.callback(&") do nv_text else
       nv_lines = String.split(nv_text, "\n")
       Enum.join(native_lines(nv_lines, "", "", "", "", native_callbacks(nv_lines, "", false, %{})), "\n")
     end
@@ -564,6 +569,13 @@ defmodule AlchemModules do
     end
     linux <> "\u{1F}" <> macos <> "\u{1F}" <> windows
   end
+  # The def of the function a @spec names: def name(, and for one of no
+  # arguments also def name, do: and def name do, as Elixir writes them.
+  def native_head?(trimmed: string, name: string, none_given: boolean): boolean do
+    if String.starts_with?(trimmed, "def " <> name <> "(") do true else
+      none_given and (String.starts_with?(trimmed, "def " <> name <> ",") or trimmed == "def " <> name <> " do")
+    end
+  end
   # The lines that stand for a @spec and the stub after it, [] where the
   # lines are not those of a native function.
   def native_stub(spec: string, nv_rest: list[string], nv_module: string, loader: string, libs: string, symbol: string): list[string] do
@@ -573,10 +585,10 @@ defmodule AlchemModules do
         head = Enum.at(nv_rest, nv_blank, "")
         second = Enum.at(nv_rest, nv_blank + 1, "")
         third = Enum.at(nv_rest, nv_blank + 2, "")
-        own = String.starts_with?(String.trim(head), "def " <> name <> "(")
+        own = native_head?(String.trim(head), name, String.trim(nv_given) == "")
         short = own and native_body?(head)
         long = own and not short and native_body?(second) and String.trim(third) == "end"
-        if libs != "" do (if short or long do native_direct(nv_indent, name, nv_given, result, nv_rest, nv_blank, long, nv_module, libs, if symbol == "" do name else symbol end) else (if own do native_callback_def(nv_indent, name, nv_given, result, nv_rest, nv_blank, head) else [] end) end) else
+        if libs != "" do (if short or long do native_direct(nv_indent, name, nv_given, result, nv_rest, nv_blank, long, nv_module, libs, if symbol == "" do name else symbol end) else (if own do native_callback_def(nv_indent, name, nv_given, result, nv_rest, nv_blank, head, nv_module) else [] end) end) else
         # The types as their letters (native_code): "" for one not taken.
         nv_codes = Enum.map(native_split(nv_given, 0, 0, 0), fn t -> native_code(t) end)
         nv_back = if String.trim(result) == ":ok" do "v" else native_code(result) end
@@ -629,7 +641,12 @@ defmodule AlchemModules do
   # program's is a function C may call. Its head is written with the
   # program's types, and NIF.callback(&name/arity) with the function that
   # takes C's words and gives one back (Kernel._nif_callback).
-  def native_callback_def(nv_indent: string, name: string, nv_given: string, result: string, nv_rest: list[string], nv_blank: integer, head: string): list[string] do
+  # The function of a callback's module that gives the callback, for
+  # NIF.callback(&Module.name/arity) in another file's module.
+  def native_callback_name(name: string, arity: string): string do
+    String.replace(String.replace(name, "?", "_q"), "!", "_b") <> "__callback" <> arity
+  end
+  def native_callback_def(nv_indent: string, name: string, nv_given: string, result: string, nv_rest: list[string], nv_blank: integer, head: string, nv_module: string): list[string] do
     nv_codes = Enum.map(native_split(nv_given, 0, 0, 0), fn t -> native_c(t) end)
     nv_back = if String.trim(result) == ":ok" do "v" else native_c(result) end
     nv_bad = Enum.any?(nv_codes, fn c -> c == "" or c == "bin" or c == "buf" end) or nv_back in ["", "bin", "buf", "cs", "ws"]
@@ -640,7 +657,9 @@ defmodule AlchemModules do
         nv_simple = Enum.all?(nv_params, fn p -> Regex.match?(~r/^[a-z_][A-Za-z0-9_]*$/, p) end)
         if nv_bad or not nv_simple or length(nv_params) != length(nv_codes) do [nv_indent <> "@native_refused__ " <> inspect("the callback " <> name <> " takes and gives what its @spec writes of C's types (not binary, NIF.buffer(), or a string given back), with a name for each argument")] else
           nv_typed = Enum.join(Enum.map(Enum.zip(nv_params, nv_codes), fn {p, c} -> p <> ": " <> native_c_alchem(c) end), ", ")
-          [""] ++ Enum.map(Enum.take(nv_rest, nv_blank), fn _ -> "" end) ++ [ind <> "def " <> name <> "(" <> nv_typed <> "): " <> native_c_alchem(nv_back) <> tail]
+          letters = Enum.join(nv_codes, ",") <> "\u{1F}" <> nv_back
+          giving = nv_indent <> "def " <> native_callback_name(name, Integer.to_string(length(nv_codes))) <> "(): integer do " <> native_callback_made(nv_module, name, letters) <> " end"
+          [giving] ++ Enum.map(Enum.take(nv_rest, nv_blank), fn _ -> "" end) ++ [ind <> "def " <> name <> "(" <> nv_typed <> "): " <> native_c_alchem(nv_back) <> tail]
         end
       _ -> []
     end
@@ -657,7 +676,7 @@ defmodule AlchemModules do
           _ -> ""
         end
         if nv_named != "" do native_callbacks(nv_rest, nv_named, false, made) else
-        if nv_trimmed == "use NIF" or String.starts_with?(nv_trimmed, "use NIF,") do native_callbacks(nv_rest, nv_module, true, made) else
+        if nv_trimmed == "use NIF" or String.starts_with?(nv_trimmed, "use NIF,") do native_callbacks(nv_rest, nv_module, true, Map.put(made, "\u{1F}" <> nv_module, "")) else
           spec = if using do Regex.run(~r/^@spec\s+([a-z_][A-Za-z0-9_]*[?!]?)\((.*)\)\s*::\s*(.*)$/, nv_trimmed) else none end
           case spec do
             some([_, name, nv_given, result]) ->
@@ -687,7 +706,7 @@ defmodule AlchemModules do
         key = owner <> "." <> name <> "/" <> Enum.at(nv_hit, 3, "")
         case Map.get(known, key) do
           some(letters) -> native_callback_made(owner, name, letters)
-          none -> "@native_refused__ " <> inspect("NIF.callback(&" <> key <> "): " <> key <> " is no callback; a callback is a function of a module that uses NIF, with a @spec of C's types before it and a body of the program's")
+          none -> if Map.has_key?(known, "\u{1F}" <> owner) do "@native_refused__ " <> inspect("NIF.callback(&" <> key <> "): " <> key <> " is no callback; a callback is a function of a module that uses NIF, with a @spec of C's types before it and a body of the program's") else owner <> "." <> native_callback_name(name, Enum.at(nv_hit, 3, "")) <> "()" end
         end
       end)
     end
@@ -1127,7 +1146,7 @@ defmodule AlchemModules do
     all = spans(text)
     lines = String.split(text, "\n")
     outside = Enum.any?(Enum.with_index(lines), fn {line, i} -> code_line?(line) and not required?(String.trim(line)) and not Enum.any?(all, fn {_, a, b} -> i + 1 >= a and i + 1 <= b end) end)
-    all != [] and outside and not String.contains?(text, "def main") and Enum.all?(all, fn {_, _, last} -> String.starts_with?(Enum.at(lines, last - 1, ""), "end") end)
+    all != [] and outside and not Enum.any?(lines, fn l -> entry_line?(String.trim(l)) end) and Enum.all?(all, fn {_, _, last} -> String.starts_with?(Enum.at(lines, last - 1, ""), "end") end)
   end
   def tailed(text: string): string do
     if not tailed?(text) do text else
