@@ -171,11 +171,14 @@ def verify(frontend,backends,saved_compilers=None):
                 assert result.returncode==0,result
                 target=root/'bad';target.unlink(missing_ok=True);target.write_bytes(result.stdout);target.chmod(0o700)
                 run=subprocess.run([str(target)],capture_output=True,env={'PATH':''},timeout=120,preexec_fn=floor_arena(target) if 'fill(' in source or 'grow(' in source else None)
-                # Status 2: the runtime stopped a call nested past the depth limit.
+                # Status 2 here: the runtime stopped the program (a call nested past
+                # the depth limit, or the reason given), which ends with status 1,
+                # as Elixir's scripts end, where the pinned runtime ended with 2
+                # (elixir_forms.ended).
                 reason=b'call depth exceeded'
                 if isinstance(status,tuple):status,reason=status
                 stopped=run.stderr.split(b'\n')[0].endswith(b': '+reason) if status==2 else run.stderr==b''
-                assert (run.returncode,run.stdout)==(status,b'') and stopped,(source,run.returncode,run.stderr[:200])
+                assert (run.returncode,run.stdout)==(1 if status==2 else status,b'') and stopped,(source,run.returncode,run.stderr[:200])
             source=module(factory+inspect,'System.halt(inspect(make(42)))')
             result=subprocess.run([str(compiler)],input=native_bytes(source.encode()),capture_output=True,env={'PATH':''},timeout=120)
             assert result.returncode==0,result
