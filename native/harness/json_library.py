@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""JSON: every program runs as the pinned compiler runs it."""
+"""JSON: every program runs as the pinned compiler runs it, but that a map
+whose keys are tuples is not written, as in Elixir (the first run)."""
 from pathlib import Path
 import subprocess
 import sys
@@ -14,6 +15,16 @@ def AS_ELIXIR(out):
 
 # (program, status, standard output, standard error, environment, standard input) as the pinned compiler runs it
 RUNS=[('defmodule Main do\n'
+  '  def main() do\n'
+  '    IO.puts(JSON.encode!(%{{1, "a"} => "a", {0, "b"} => "b"}))\n'
+  '  end\n'
+  'end\n',
+  2,
+  b'',
+  b'<stdin>:3:13: protocol String.Chars not implemented for Tuple\n\nGot value:\n\n    {0, "b"}\n\n  at Main.main (<stdin>:3)\n',
+  {},
+  b''),
+ ('defmodule Main do\n'
   '  struct P do\n'
   '    x: integer\n'
   '    name: string\n'
@@ -43,7 +54,6 @@ RUNS=[('defmodule Main do\n'
   '    IO.puts(JSON.encode!(Map.keys(%{1.5 => "a"})))\n'
   '    IO.puts(JSON.encode!(%{1.5 => "a", 2.0 => "b", 1.0e20 => "c"}))\n'
   '    IO.puts(JSON.encode!(%{true => "a", false => "b"}))\n'
-  '    IO.puts(JSON.encode!(%{{1, "a"} => "a", {0, "b"} => "b"}))\n'
   '    IO.puts(JSON.encode!(%{:b => 1, :a => 2}))\n'
   '    IO.puts(JSON.encode!([1.0, 1.5, 100000.0, 1000000.0, 1.0e20, 1.0e21, 1.0e22, 0.0001, 0.00001, 123456789.0, 1.0e-7, -0.0, 12345678.9, '
   '5.0e-324, 1.7976931348623157e308, 0.1, 1.0e6, 123456.7]))\n'
@@ -69,12 +79,12 @@ RUNS=[('defmodule Main do\n'
   b'":[500000,1]}\n{"year":2024,"month":1,"day":2,"hour":10,"minute":11,"second":12,"microsecond":[0,0]}\n{"year":2024,"month":1,"day":2,"hour":10'
   b',"minute":11,"second":12,"microsecond":[0,0],"time_zone":"Etc/UTC","utc_offset":0}\n[1,2,3]\n{"x":1,"name":"a\\u003cb\\u003e\\u0026\\u2028\\u0001\\n'
   b'\\t\\b\\f\\r\\"\\\\/\xc3\xa9\x7f","tags":["a","b"],"opt":null}\n["dot",{"circle":[1.5]},{"rect":[1,2]}]\n[1,2]\n{"ok":[1]}\n{"1":"a","2":"b","10":"c"}\n[1.5]\n{"1'
-  b'.5":"a","2.0":"b","1.0e20":"c"}\n{"false":"b","true":"a"}\n{"{0, \\"b\\"}":"b","{1, \\"a\\"}":"a"}\n{"a":2,"b":1}\n[1,1.5,100000,1e+06,1e+20,1e+21,1'
+  b'.5":"a","2.0":"b","1.0e20":"c"}\n{"false":"b","true":"a"}\n{"a":2,"b":1}\n[1,1.5,100000,1e+06,1e+20,1e+21,1'
   b'e+22,0.0001,1e-05,1.23456789e+08,1e-07,-0,1.23456789e+07,5e-324,1.7976931348623157e+308,0.1,1e+06,123456.7]\n{\n  "a": [],\n  "k": [\n    1,\n   '
   b' 2\n  ]\n}\n[\n  [],\n  {\n    "a": {}\n  },\n  [\n    []\n  ],\n  "s",\n  {}\n]\n5\nerror("#Function<> cannot be written as JSON")\nerror("#Function<> cann'
   b'ot be written as JSON")\nerror("#Regexp<> cannot be written as JSON")\nok("\\"x\\"")\n[null,2,"\xc3\xa9",{"a":false,"b":1}]\n[null,[1]]\n"\xef\xbf\xbd\xef\xbf\xbd ok \xef\xbf\xbd\xef\xbf'
   b'\xbd"\n',
-  b'<stdin>:46:13: #Function<> cannot be written as JSON\n  at Main.main (<stdin>:46)\n',
+  b'<stdin>:45:13: #Function<> cannot be written as JSON\n  at Main.main (<stdin>:45)\n',
   {},
   b''),
  ('defmodule Main do\n'
@@ -508,7 +518,6 @@ RUNS=[('defmodule Main do\n'
   '    IO.puts(JSON.encode!(%{1 => "a", 2 => "b", 10 => "c"}))\n'
   '    IO.puts(JSON.encode!(%{1.5 => "a", 2.0 => "b", 1.0e20 => "c"}))\n'
   '    IO.puts(JSON.encode!(%{true => "a", false => "b"}))\n'
-  '    IO.puts(JSON.encode!(%{{1, "a"} => "a", {0, "b"} => "b"}))\n'
   '    IO.puts(JSON.encode!(%{:b => 1, :a => 2}))\n'
   '    IO.puts(JSON.encode!([1.0, 1.5, 100000.0, 1000000.0, 1.0e20, 1.0e21, 1.0e22, 0.0001, 0.00001, 123456789.0, 1.0e-7, -0.0, 12345678.9, '
   '5.0e-324, 1.7976931348623157e308, 0.1, 1.0e6, 123456.7, 1234567.0, 0.001234, 100.5, -2.5e-10, 3.0e100]))\n'
@@ -543,7 +552,7 @@ RUNS=[('defmodule Main do\n'
   b'":[500000,1]}\n{"year":2024,"month":1,"day":2,"hour":10,"minute":11,"second":12,"microsecond":[0,0]}\n{"year":2024,"month":1,"day":2,"hour":10'
   b',"minute":11,"second":12,"microsecond":[0,0],"time_zone":"Etc/UTC","utc_offset":0}\n[1,2,3]\n{"x":1,"name":"a\\u003cb\\u003e\\u0026\\u2028\\u0001\\n'
   b'\\t\\b\\f\\r\\"\\\\/\xc3\xa9\x7f","tags":["a","b"],"opt":null}\n["dot",{"circle":[1.5]},{"rect":[1,2]}]\n[1,2]\n{"ok":[1]}\n[{"error":["bad"]}]\n{"1":"a","2":"b"'
-  b',"10":"c"}\n{"1.5":"a","2.0":"b","1.0e20":"c"}\n{"false":"b","true":"a"}\n{"{0, \\"b\\"}":"b","{1, \\"a\\"}":"a"}\n{"a":2,"b":1}\n[1,1.5,100000,1e+06'
+  b',"10":"c"}\n{"1.5":"a","2.0":"b","1.0e20":"c"}\n{"false":"b","true":"a"}\n{"a":2,"b":1}\n[1,1.5,100000,1e+06'
   b',1e+20,1e+21,1e+22,0.0001,1e-05,1.23456789e+08,1e-07,-0,1.23456789e+07,5e-324,1.7976931348623157e+308,0.1,1e+06,123456.7,1.234567e+06,0.0012'
   b'34,100.5,-2.5e-10,3e+100]\n{\n  "a": [],\n  "k": [\n    1,\n    2\n  ]\n}\n[\n  [],\n  {\n    "a": {}\n  },\n  [\n    []\n  ],\n  "s",\n  {}\n]\n[\n  "dot",\n  {'
   b'\n    "circle": [\n      1.5\n    ]\n  },\n  {\n    "rect": [\n      1,\n      2\n    ]\n  }\n]\n{\n  "x": 1,\n  "name": "n",\n  "tags": [\n    "a"\n  ],\n  "'
@@ -551,7 +560,7 @@ RUNS=[('defmodule Main do\n'
   b'our": 10,\n  "minute": 11,\n  "second": 12,\n  "microsecond": [\n    0,\n    0\n  ],\n  "time_zone": "Etc/UTC",\n  "utc_offset": 0\n}\n5\nerror("#Funct'
   b'ion<> cannot be written as JSON")\nerror("#Function<> cannot be written as JSON")\nerror("#Regexp<> cannot be written as JSON")\nok("\\"x\\"")\n[n'
   b'ull,2,"\xc3\xa9",{"a":false,"b":1}]\n[null,[1]]\n"\xef\xbf\xbd\xef\xbf\xbd ok \xef\xbf\xbd\xef\xbf\xbd"\n{"node":[{"node":["leaf",1,"leaf"]},2,"leaf"]}\ntrue\ntrue\ntruefalse"atom"-5null\n',
-  b'<stdin>:59:13: JSON.encode! takes pretty:\n  at Main.main (<stdin>:59)\n',
+  b'<stdin>:58:13: JSON.encode! takes pretty:\n  at Main.main (<stdin>:58)\n',
   {},
   b''),
  ('defmodule Main do\n'

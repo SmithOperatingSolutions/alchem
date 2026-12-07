@@ -5433,10 +5433,19 @@ defmodule AlchemTyping do
           nil_end = Enum.any?(arm_tails(s0), fn t -> nil_literal?(t) and String.starts_with?(elem(stop, 1), spot(t) <> ":") end)
           wanted_type = hd(found_pair)
           if mixed and ending and not nil_within?(s0) do %Flow{f | infer: "Binary.switch"} else
-            if nil_end and length(found_pair) == 2 and List.last(found_pair, "") == "atom" and concrete?(wanted_type) and wanted_type != "atom" and not String.starts_with?(wanted_type, "option[") do %Flow{f | infer: "option[" <> wanted_type <> "]"} else f end
+            if nil_end and length(found_pair) == 2 and List.last(found_pair, "") == "atom" and concrete?(wanted_type) and wanted_type != "atom" and not String.starts_with?(wanted_type, "option[") do %Flow{f | infer: "option[" <> wanted_type <> "]"} else nil_first(s0, elem(stop, 1), found_pair, f) end
           end
       end
     end
+  end
+  # The same where the arm that gives nil comes first: the value an arm
+  # after it ends with was found where an atom was expected.
+  def nil_first(s0: AlchemJson.J, said: string, found_pair: list[string], f: Flow): Flow do
+    tails = arm_tails(s0)
+    value = List.last(found_pair, "")
+    first = length(found_pair) == 2 and hd(found_pair) == "atom" and Enum.any?(tails, fn t -> nil_literal?(t) end)
+    ending = Enum.any?(tails, fn t -> not nil_literal?(t) and String.starts_with?(said, spot(t) <> ":") end)
+    if first and ending and concrete?(value) and value != "atom" and not String.starts_with?(value, "option[") do %Flow{f | infer: "option[" <> value <> "]"} else f end
   end
   # nil where a union of shapes is wanted (a receive's message, an arm of
   # its after giving nil): said as nil where any type is wanted.
@@ -6766,9 +6775,16 @@ defmodule AlchemTyping do
       "result[" <> hd(parts) <> ",atom]"
     else
     if not String.starts_with?(name, "File.") or head != "result" or Enum.at(parts, 1, "") != "string" do result else
+    # (rm_rf and cp_r fail with the file as well, {:error, reason, file},
+    # where the function does not write Alchem's ok(...) and error(...).)
+    if name in ["File.rm_rf", "File.cp_r"] and not result_spelling?(c) do
+      note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), "_" <> String.replace_prefix(name, "File.", ""), -59))
+      "Binary.file_tree"
+    else
       done = hd(parts) == "tuple[]"
       note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), if done do "_done" else "" end, -59))
       if done do "Binary.file_done" else "result[" <> hd(parts) <> ",atom]" end
+    end
     end
     end
     end

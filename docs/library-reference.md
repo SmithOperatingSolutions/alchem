@@ -7374,7 +7374,7 @@ Parses an ISO 8601 duration such as P1Y2M3DT4H5M6S. The reason is an atom, as El
 
 ```elixir
 alx> Duration.from_iso8601("P2Y1M4DT3H7M1.5S")
-ok(%Duration{year: 2, month: 1, week: 0, day: 4, hour: 3, minute: 7, second: 1, microsecond: 500000})
+ok(%Duration{year: 2, month: 1, day: 4, hour: 3, minute: 7, second: 1, microsecond: 500000})
 alx> case Duration.from_iso8601("soon") do
 ...>   ok(_) -> "valid"
 ...>   error(_) -> "invalid"
@@ -14509,7 +14509,7 @@ Range.new(integer, integer) -> Range
 Range.new(integer, integer, integer) -> Range
 ```
 
-The range from first to last, a step of 1 apart, or of a given step.
+The range from first to last, a step of 1 apart (down, as Elixir's, where last is below first), or of a given step.
 
 ```elixir
 alx> Range.new(1, 3)
