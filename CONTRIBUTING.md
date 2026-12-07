@@ -37,7 +37,7 @@ CI also runs the suite under the race detector on Linux, macOS and Windows, cros
 
 ## Pull requests
 
-- Each change comes with tests: a Go test, or an Alchem fixture in `tests/fixtures` for language and library behaviour.
+- Each change comes with tests. Language and library behaviour goes in `native/tests/elixir`: the program as Alchem writes it (`NAME.alc`), as Elixir writes it (`NAME.exs`), and what Elixir prints (`NAME.stdout`, recorded by `native/scripts/generate-elixir-programs.py`). What Elixir has no form for goes in `native/tests/programs` or `native/tests/fixtures`. `tests/fixtures` belongs to the frozen Go compiler and takes no new files.
 - Library functions carry a description and examples (`alx>` lines), and the tests run the examples. Their documentation is in `native/spec/guide.json` and their signatures in `native/spec/check-data.tsv`; after changing them, run `python3 native/scripts/generate-guide-data.py` and `python3 native/scripts/generate-check-data.py`, rebuild `native/build/dev/alchem`, and run `native/build/dev/alchem docs` to regenerate the reference pages.
 - Write documentation and examples in your own words. `go run ./tools/provenance -elixir <checkout>` checks that nothing is copied from Elixir's documentation; see [docs/provenance.md](docs/provenance.md).
 - Keep one topic per pull request, and describe what changed and why.

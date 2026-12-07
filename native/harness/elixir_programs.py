@@ -27,6 +27,20 @@ PROGRAMS = ROOT / 'tests/elixir'
 # The programs whose .exs, as Elixir writes it, alchem does not run yet, and
 # what each needs.
 WRITTEN = {
+    'bindings': 'import ExUnit.Assertions in a module',
+    'clauses': 'import ExUnit.Assertions in a module',
+    'closures': 'a closure returned by an untyped function; a guard on an anonymous function clause',
+    'collections': 'tuple_size; an untyped function that returns {}',
+    'control_flow': 'import in a module; a guard in a for generator; raise as the end of an untyped function; a guard in a with clause',
+    'files_more': "File.cp_r's error as {:error, reason, file}",
+    'list_sharing': 'import in a module; an untyped function given only as a capture (&push/2)',
+    'map_sharing': 'import in a module; an untyped function given only as a capture (&record/2)',
+    'map_traversal': "an untyped empty map with string keys; Enum.at's result used as a tuple or a function",
+    'operations': 'an untyped function given only as a capture (&explode/1, &collect/2)',
+    'protocols': 'a protocol function of arity 2',
+    'system_more': 'IO.ANSI.format\'s chardata form ([:red, "hi"])',
+    'tagged_unions': '@spec; an untyped function whose clauses take tuples of different sizes',
+    'values': 'an untyped function whose case takes lists of several element types',
 }
 
 
