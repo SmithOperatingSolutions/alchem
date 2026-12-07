@@ -234,7 +234,7 @@ defmodule AlchemCheck do
       file = probe_file(unit_path)
       # (As the checker read it: modules nested in others moved out,
       # names of several parts one word, AlchemModules.nested and dotted.)
-      text = AlchemModules.dotted(AlchemModules.nested(file_text(file, sofar)))
+      text = AlchemModules.dotted_with(AlchemModules.nested(file_text(file, sofar)), imported_dotted(file, sofar))
       noted = Enum.flat_map(probes, fn {s, _, _, note, _} ->
         case String.split(note, "\u{1E}") do
           [m, key, types] -> if s == unit_path and m == module and key != "probed" do [{key, if types == "" do none_strings() else String.split(types, "\u{1D}") end}] else [] end
@@ -267,7 +267,7 @@ defmodule AlchemCheck do
       file = probe_file(unit_path)
       # (A script's statements are a module's once read, Main: the union
       # is written into the text read so, which is read as it is again.)
-      raw = AlchemModules.dotted(AlchemModules.nested(file_text(file, sofar)))
+      raw = AlchemModules.dotted_with(AlchemModules.nested(file_text(file, sofar)), imported_dotted(file, sofar))
       text = if not String.ends_with?(file, ".exs") or AlchemModules.expanded(raw) != raw do raw else
         if AlchemModules.script?(raw) do AlchemModules.scripted(raw) else AlchemModules.tailed(raw) end
       end
@@ -341,6 +341,14 @@ defmodule AlchemCheck do
   def probe_file(source: string): string do
     {file, _} = AlchemModules.within(kept(source))
     if file == "" do kept(source) else file end
+  end
+  # The modules of several parts the files file imports define, as
+  # AlchemModules.read named them when the checker read it.
+  def imported_dotted(file: string, overlay: map[string, string]): list[string] do
+    AlchemModules.imported_dotted(file_text(file, overlay), file, fn(q: string): result[string, string] do
+      t = file_text(q, overlay)
+      if t == "" do error("") else ok(t) end
+    end)
   end
   def file_text(file: string, overlay: map[string, string]): string do
     case Map.get(overlay, file) do
@@ -833,10 +841,17 @@ defmodule AlchemCheck do
     Enum.filter(Enum.reverse(walked), fn e -> tx(e, "Kind") == "call" or tx(e, "Kind") == "funcref" end)
   end
 
+  # Whether a unit's path is the file target or one of the modules it holds
+  # beside its first (file.alc/Name.alc, AlchemModules.within): importing a
+  # file gives all its modules, as Elixir's file of several modules does.
+  def of_file?(path: string, target: string): boolean do
+    if path == target do true else elem(AlchemModules.within(path), 0) == target end
+  end
+
   def unit_problem(u: Unit, functions: list[AlchemJson.J], entry: string, protocols: list[string], private: map[string, boolean], module_of: list[tuple[string, string]]): string do
     module = tx(u.tree, "Module")
     types = Enum.map(its(u.tree, "Types"), fn d -> tx(d, "Local") end)
-    imported_modules = Enum.flat_map(u.targets, fn {_, target} -> Enum.flat_map(module_of, fn {p, m} -> if p == target do [m] else [] end end) end)
+    imported_modules = Enum.flat_map(u.targets, fn {_, target} -> Enum.flat_map(module_of, fn {p, m} -> if of_file?(p, target) do [m] else [] end end) end)
     allowed = [module | imported_modules]
     # The module's functions and the private ones of the program by name, maps:
     # as lists they were read for every call.

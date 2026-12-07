@@ -313,7 +313,8 @@ defmodule AlchemModules do
       case given.(p) do
         ok(text0) ->
           text = native_text(text0)
-          ok(agent_used(operated(ported(if String.ends_with?(p, ".exs") do tailed(dotted(nested(expanded(text)))) else dotted(nested(expanded(text))) end))))
+          extra = imported_dotted(text, p, given)
+          ok(agent_used(operated(ported(siblings_imported(if String.ends_with?(p, ".exs") do tailed(dotted_with(nested(expanded(text)), extra)) else dotted_with(nested(expanded(text)), extra) end, Path.dirname(p), given)))))
         error(why) -> error(why)
       end
     end
@@ -420,14 +421,15 @@ defmodule AlchemModules do
   # __dot__ (which inspect and the module's atom write as dots again); an
   # alias of one, alias Shop.Item (as: Name), stands for it after it.
   def dotted(text: string): string do
+    dotted_with(text, [])
+  end
+  # The same with the names of several parts that the files this one
+  # imports define (imported_dotted): Tui.Canvas, defined in canvas.alc, is
+  # one word where main.alc calls it too.
+  def dotted_with(text: string, extra: list[string]): string do
     if not String.contains?(text, "defmodule ") do text else
       lines = String.split(text, "\n")
-      names = Enum.flat_map(lines, fn line ->
-        case Regex.run(~r/^defmodule ([A-Z][A-Za-z0-9_]*(\.[A-Z][A-Za-z0-9_]*)+) do/, line) do
-          some([_, name | _]) -> [name]
-          _ -> []
-        end
-      end)
+      names = Enum.uniq(defined_dotted(lines) ++ extra)
       if names == [] do text else
         # (alias Shop.Item, as: Item: the short name, the line left blank.)
         {aliased, shorts} = Enum.reduce(lines, {[], []}, fn line, {done, found} ->
@@ -446,6 +448,85 @@ defmodule AlchemModules do
         expanded_names = Enum.reduce(shorts, joined, fn {short, full}, sofar -> module_replaced(sofar, short, full) end)
         longest = Enum.sort_by(names, fn n -> 0 - String.length(n) end)
         Enum.reduce(longest, expanded_names, fn name, sofar -> module_replaced(sofar, name, String.replace(name, ".", "__dot__")) end)
+      end
+    end
+  end
+  # The modules of several parts a file's lines define.
+  def defined_dotted(lines: list[string]): list[string] do
+    Enum.flat_map(lines, fn line ->
+      case Regex.run(~r/^defmodule ([A-Z][A-Za-z0-9_]*(\.[A-Z][A-Za-z0-9_]*)+) do/, line) do
+        some([_, name | _]) -> [name]
+        _ -> []
+      end
+    end)
+  end
+  # The modules of several parts that the files a file imports define, as
+  # read: import "canvas.alc" beside path, read with read.
+  def imported_dotted(text: string, path: string, read: fn[string, result[string, string]]): list[string] do
+    if not String.contains?(text, "import \"") do [] else
+      dir = Path.dirname(path)
+      Enum.uniq(Enum.flat_map(String.split(text, "\n"), fn line -> import_dotted(line, dir, read) end))
+    end
+  end
+  def import_dotted(line: string, dir: string, read: fn[string, result[string, string]]): list[string] do
+    case Regex.run(~r/^\s*import "([^"]+\.(alc|exs))"/, line) do
+      some([_, target | _]) ->
+        case read.(if String.starts_with?(target, "/") do target else Path.join(dir, target) end) do
+          ok(other) -> defined_dotted(String.split(nested(expanded(other)), "\n"))
+          error(_) -> []
+        end
+      _ -> []
+    end
+  end
+  # Each import of a file of several modules also imports those of its
+  # modules beside its first that text mentions (file.alc/Name.alc, as a
+  # file's first module imports the others it mentions, unit): importing a
+  # file gives all its modules, as in Elixir. On the line of the defmodule
+  # the import is in, where unit puts its imports, so that no line moves.
+  def siblings_imported(text: string, dir: string, read: fn[string, result[string, string]]): string do
+    if not String.contains?(text, "import \"") do text else
+      lines = String.split(text, "\n")
+      {added, _} = Enum.reduce(Enum.with_index(lines), {%{}, -1}, fn {line, i}, {sofar, opened} -> sibling_step(line, i, sofar, opened, text, dir, read) end)
+      if added == %{} do text else
+        Enum.join(Enum.map(Enum.with_index(lines), fn {line, i} -> line <> Map.get(added, i, "") end), "\n")
+      end
+    end
+  end
+  # The imports added so far by line, and the line of the defmodule open.
+  def sibling_step(line: string, i: integer, sofar: map[integer, string], opened: integer, text: string, dir: string, read: fn[string, result[string, string]]): tuple[map[integer, string], integer] do
+    if String.starts_with?(line, "defmodule ") do {sofar, i} else
+      more = siblings_of(line, text, dir, read)
+      if more == "" do {sofar, opened} else
+        if opened < 0 do {sofar, opened} else {Map.put(sofar, opened, Map.get(sofar, opened, "") <> more), opened} end
+      end
+    end
+  end
+  def siblings_of(line: string, text: string, dir: string, read: fn[string, result[string, string]]): string do
+    case Regex.run(~r/^\s*import "([^"]+\.alc)"\s*$/, line) do
+      some([_, target | _]) -> siblings_read(target, beside(dir, target), text, read)
+      _ -> ""
+    end
+  end
+  def beside(dir: string, target: string): string do
+    if String.starts_with?(target, "/") do target else Path.join(dir, target) end
+  end
+  def siblings_read(target: string, path: string, text: string, read: fn[string, result[string, string]]): string do
+    case read.(path) do
+      ok(other) -> sibling_lines(dotted(nested(expanded(native_text(other)))), target, text)
+      error(_) -> ""
+    end
+  end
+  def sibling_lines(made: string, target: string, text: string): string do
+    if not several?(made) do "" else
+      first = primary(made)
+      Enum.join(Enum.map(spans(made), fn {n, _, _} -> sibling_line(n, first, target, text) end), "")
+    end
+  end
+  def sibling_line(n: string, first: string, target: string, text: string): string do
+    seen = written_name(n)
+    if n == first do "" else
+      if seen == "" do "" else
+        if mentions?(text, seen) do " import \"" <> target <> "/" <> n <> ".alc\"" else "" end
       end
     end
   end

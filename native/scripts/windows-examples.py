@@ -6,7 +6,7 @@
     windows-examples.py pinned OUT.exe
     windows-examples.py reference DIR PINNED.exe COMPILER.exe [--wine] [--only PREFIX --repeat N]
 
-prepare (on Linux) writes each example of scripts/upstream-examples.py that
+prepare (on Linux) writes each example of harness/corpus-cases.json.xz that
 the native Linux compiler builds and runs to exit 0 into DIR as NNNN.alc,
 with what it printed as NNNN.out and its name in names.txt; the examples
 whose output is not the same on Windows (SKIPPED) are left out. The
@@ -585,6 +585,17 @@ def load_examples():
     return module
 
 
+def recorded_examples():
+    """(name, source) of each example of the pinned compiler's references, as
+    harness/corpus-cases.json.xz holds them (scripts/generate-corpus-cases.py):
+    no module cache is needed."""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location('generate_corpus_cases', ROOT / 'scripts/generate-corpus-cases.py')
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return [(name, source) for name, source, _, _ in module.recorded()['cases']]
+
+
 # The fewest upstream examples prepare may write: fewer means the Linux
 # compiler no longer builds or runs some, which would pass unseen here.
 EXAMPLES_AT_LEAST = 850
@@ -596,7 +607,8 @@ def prepare(out, compiler):
     if out.exists():
         shutil.rmtree(out)
     out.mkdir(parents=True)
-    cases = [(n, s) for n, s in examples.cases() if '/'.join(n.split('/')[:2]) not in examples.DROPPED and n not in SKIPPED]
+    recorded = recorded_examples()
+    cases = [(n, s) for n, s in recorded if '/'.join(n.split('/')[:2]) not in examples.DROPPED and n not in SKIPPED]
     with ThreadPoolExecutor(os.cpu_count() or 4) as pool:
         results = list(pool.map(lambda c: examples.native(c[1], str(compiler)), cases))
     alike, otherwise, bundles = gate_cases()
@@ -618,7 +630,7 @@ def prepare(out, compiler):
         write_case(out, f'{i:04}', case)
     (out / 'names.txt').write_text(''.join(c['name'] + '\n' for c in programs))
     # What Windows prints otherwise, for reference: no result is frozen.
-    others = [{'name': n, 'source': s} for n, s in examples.cases() if n in SKIPPED]
+    others = [{'name': n, 'source': s} for n, s in recorded if n in SKIPPED]
     others += [{k: v for k, v in c.items() if k not in ('out', 'err', 'status')} for c in otherwise]
     others += [{'name': name, 'source': source, 'env': env} for name, source, env in REFERENCE_PROGRAMS]
     against = out / 'reference'
