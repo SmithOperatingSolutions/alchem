@@ -4,7 +4,8 @@
 harness/written.json holds programs the native compiler once refused or got
 wrong, found by random search and reduced, with the status and the output of
 the pinned compiler's program (scripts/generate-written-cases.py). Each must be
-the same here.
+the same here. Where Elixir's answer is not the pinned compiler's, the case
+holds Elixir's (Range.new(100, 5), which counts down).
 """
 from concurrent.futures import ThreadPoolExecutor
 from importlib.util import module_from_spec, spec_from_file_location

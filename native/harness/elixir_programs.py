@@ -27,6 +27,11 @@ PROGRAMS = ROOT / 'tests/elixir'
 # The programs whose .exs, as Elixir writes it, alchem does not run yet, and
 # what each needs.
 WRITTEN = {
+    'core_library': 'MapSet.new() bound without a type, its element type learned from a later put',
+    'json_values': '@derive JSON.Encoder',
+    'parity_more': 'a custom sigil\'s modifiers as a charlist (~c"r")',
+    'ranges_keys': 'File.stream!(path, [:append]) as what Stream.into writes into',
+    'stream': 'Stream.transform and Stream.resource functions that give {:halt, acc} or {[x], acc}',
 }
 
 
