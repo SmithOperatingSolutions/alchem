@@ -286,6 +286,89 @@ packs one of fewer bits closer.
 arguments of mixed types, results of 8, 16 and 32 bits, floats of 32 bits,
 C and UTF-16 strings, a struct read and one filled.
 
+## Callbacks
+
+A library calls the program back through a function pointer: a window
+procedure, a comparator, a hook, a timer. In a module that uses `NIF`, a
+`@spec` of C's types followed by a `def` whose body is the program's is
+such a function, and `NIF.callback(&name/arity)` is the pointer C takes:
+
+```elixir
+defmodule LibC do
+  use NIF, linux: "libc.so.6", macos: "/usr/lib/libSystem.B.dylib", windows: "msvcrt.dll"
+
+  @spec qsort(NIF.buffer(), NIF.u64(), NIF.u64(), NIF.pointer()) :: :ok
+  def qsort(_base, _count, _size, _compare), do: NIF.error(:nif_not_loaded)
+
+  @spec compare(NIF.pointer(), NIF.pointer()) :: NIF.i32()
+  def compare(a, b) do
+    <<x::little-signed-32>> = NIF.bytes(a, 4)
+    <<y::little-signed-32>> = NIF.bytes(b, 4)
+    cond do
+      x < y -> -1
+      x > y -> 1
+      true -> 0
+    end
+  end
+end
+
+LibC.qsort(numbers, 5, 4, NIF.callback(&LibC.compare/2))
+```
+
+A callback takes and gives the types a function of a system's library
+does, but `binary` and `NIF.buffer()`, and gives no string; at most six
+arguments that are not floats and eight floats. It is made at most 2016
+times in a program.
+
+**Synchronous**: C calls it on the program's thread while a native call is
+going on (`qsort`, `DispatchMessageW` calling a window procedure). The
+program runs it then, and C gets what it gives:
+
+1. Each native call keeps a record in the block (from 1088, 96 bytes a
+   call deep): the program's stack pointer and the registers it keeps
+   (RBX, RBP, R12 to R15), where its code goes on, and C's stack where C
+   called back.
+2. The callback's code (below) keeps C's registers on C's stack, puts the
+   arguments in the block (2696) with the callback's number (2688), and
+   goes on in the program where the native call would have returned, with
+   the call's record: to the program, the call came back.
+3. The library sees the callback waiting (`Kernel._nif_serve`), runs the
+   program's function as any other code of the program, on the process's
+   own stack, and calls `Sys.native(0, block)` with what it gave (2808).
+   That keeps where the program is now in the call's record and goes back
+   to C's stack, gives C back its registers, and returns to C.
+4. When the native call returns at last, the program goes on from the
+   record: where it last gave C back a callback's result.
+
+A callback that makes a native call (a window procedure calling
+`DefWindowProcW`, which calls it again) makes it a record deeper, on the
+native stack below C's frames, so callbacks nest to any depth. The room of
+a call's arguments is kept while one is going on, since the outer C still
+reads it. A callback that raises gives C 0, and the failure is raised when
+the native call is over: C's frames are never left unfinished. A callback
+must not wait (`receive`, `Process.sleep`): another process's native call
+would then be made on top of C's frames that are waiting.
+
+**Asynchronous**: C calls it on a thread of its own. The callback's code
+puts the call in a queue (4096 calls; its lock taken with `xchg`), writes
+a byte down a pipe and gives C 0 at once. A process of the library's,
+started with the first callback, waits for the pipe as a socket's reader
+does, takes what the queue holds (the queue's own `take`, under its lock)
+and runs each function. One that fails writes its failure to standard
+error. The process leaves when it is asked to stop, as every process is
+when `main` ends.
+
+**The callbacks' code** is made at the first callback (`Kernel._nif_pool`):
+64 KB the library writes and then makes code (`mprotect`): the common entry
+at 0, the queue's `take` at 512, and from 1024 an entry of 32 bytes for
+each callback, `movabs r10, block; mov eax, n; jmp common`. The common entry
+tells the program's thread from another by the thread pointer the system
+keeps (`fs:[0]`), which each native call notes (1032).
+
+Linux on x86-64 so far. `tests/native/callbacks.c` calls back once, for
+each of a list, from inside another callback, with mixed arguments, through
+libc's own `qsort`, with a failure, and from a thread of its own.
+
 ## Signals: a library's own threads
 
 A library may run threads of its own (a window system's event loop, a
