@@ -452,9 +452,9 @@ is taken out of the table and its resource's function runs, which runs the
 type's destructor once no handle is left. So a resource the program drops
 is given back after the next collection, at the next native call; one
 dropped by a program that calls no native function again keeps its memory
-until the program ends, and its destructor does not run. The collector takes any word that could be an
-address for one, so a handle may be held a collection longer than a
-program needs it, never shorter.
+until the program ends, and its destructor does not run. The collector
+takes any word that could be an address for one, so a handle may be held a
+collection longer than a program needs it, never shorter.
 
 With `ALCHEM_NIF_BEAM` a resource is one of the BEAM's, of a type the
 library opens when it is loaded, whose destructor is the type's.
@@ -475,13 +475,19 @@ library opens when it is loaded, whose destructor is the type's.
   the same source then serves both.
 - **A native function runs to its end before any process goes on.** A
   program is one thread; there are no dirty schedulers.
-- **A library's thread does not send messages** (`enif_send`): it notifies
-  a signal the program waits for with `NIF.wait`, and the program takes what
-  the library keeps with a native function, so that every value it
-  receives has the type a `@spec` wrote. `NIF.wait` is the program's; an
-  Elixir program has no such function.
+- **A library's thread does not send messages** (`enif_send`): it calls a
+  callback, which runs in the library's process with the types its `@spec`
+  writes, or notifies a signal the program waits for with `NIF.wait` and
+  then takes what the library keeps with a native function. Either way every
+  value the program receives has a type that was written. Neither has an
+  Elixir counterpart.
 - **A resource is given back after a collection, at the next native call**,
   where the BEAM gives it back when the process that held it collects.
 - **Signals are of Linux and macOS** (`alchem_new_signal` makes a pipe);
-  on Windows a library's thread has no way yet to wake the program.
-- Not yet: more than five arguments that are not floats.
+  on Windows a library's thread calls an asynchronous callback instead.
+- **A system's libraries and callbacks** (`use NIF`, `@native`,
+  `NIF.callback`) are the program's own: Elixir reaches C only through a
+  NIF library. They are Alchem's answer to what Rust's `extern` or Zig's
+  C imports do.
+- Not yet: a function of `alchem_nif.h` with more than five arguments that
+  are not floats (a function of a system's library takes up to 32).
