@@ -6,11 +6,10 @@
 #
 #   scripts/check.sh [GATE...]     the gates named, or all of them
 #
-# 1. The pinned Go command, the reference the gates compare against.
-# 2. The fixpoint (A1 = A2) from the pinned release and the gates, four at a
+# 1. The fixpoint (A1 = A2) from the pinned release and the gates, four at a
 #    time with 14 GiB each, as CI runs them.
-# 3. The seed makes the compiler the pinned release makes, byte for byte.
-# 4. Every derived file is what its generator makes.
+# 2. The seed makes the compiler the pinned release makes, byte for byte.
+# 3. Every derived file is what its generator makes.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 if [[ "$(uname -s)-$(uname -m)" != Linux-x86_64 ]]; then
@@ -36,10 +35,6 @@ mise run fetch
 mise run fetch:seed
 # QEMU and an ARM64 assembler, for the ARM64 gates (build/arm64-tools).
 bash scripts/fetch-arm64-tools.sh
-
-step 'the pinned Go command'
-python3 -c "import importlib.util as u; s = u.spec_from_file_location('upstream', 'scripts/upstream-examples.py'); m = u.module_from_spec(s); s.loader.exec_module(m); m.build_upstream()"
-test -x build/dev/alchem-upstream.bin
 
 step 'fixpoint and gates'
 ALCHEM_VERIFY_MEMORY=14G python3 scripts/verify-quick.py --jobs 4 "$@"

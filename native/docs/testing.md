@@ -30,13 +30,13 @@ the change's (`ALCHEM_CHECK_EMULATED=1` runs it anyway).
 `scripts/check.sh` runs what the pull request jobs *x86-64* and *Derived
 files* of `.github/workflows/native.yml` run, with their settings:
 
-1. the pinned Go command (`build/dev/alchem-upstream`), the reference every
-   gate compares against;
-2. the fixpoint from the pinned release (A1 = A2) and the gates
-   (`verify-quick.py --jobs 4`, 14 GiB a gate);
-3. the seed (Go frontend, Rust backend) makes the compiler the pinned
+1. the fixpoint from the pinned release (A1 = A2) and the gates
+   (`verify-quick.py --jobs 4`, 14 GiB a gate), which compare with what the
+   pinned Go command printed, recorded in `harness/` (the corpus of its
+   references in `harness/corpus-cases.json.xz`): none runs it;
+2. the seed (Go frontend, Rust backend) makes the compiler the pinned
    release makes, byte for byte;
-4. every derived file is what its generator makes (`verify-derived.py`).
+3. every derived file is what its generator makes (`verify-derived.py`).
 
 On a Linux x86-64 machine `bash scripts/check.sh` runs the same without the
 container. A change to `check.sh` or to those jobs is made to both.

@@ -116,8 +116,9 @@ registers the context points to at 48.
 ## State
 
 Every program of examples/ runs on macOS as its Linux ARM64 build does, the
-corpus of scripts/upstream-examples.py (878 examples) passes on macOS with
-the compiler built for macOS, and that compiler compiles its own source on
+corpus of the pinned compiler's references (the examples and what that
+compiler printed, recorded in harness/corpus-cases.json.xz) passes on macOS
+with the compiler built for macOS, and that compiler compiles its own source on
 macOS to itself, byte for byte. scripts/verify-darwin.py checks that on
 macOS, with the gates of harness/ that run there; the native workflow's
 macOS job runs it in four parts side by side (`--shard`), with the compiler the x86-64 job makes
