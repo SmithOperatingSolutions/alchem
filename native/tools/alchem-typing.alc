@@ -1634,7 +1634,7 @@ defmodule AlchemTyping do
     if want == "" and tx(e, "Kind") == "tuple" and Map.has_key?(scope, "want@" <> spot(e)) do ex(c, e, Map.delete(scope, "want@" <> spot(e)), Map.get(scope, "want@" <> spot(e), ""), st, f) else
     # (nil where a value that may be nil is taken: none.)
     if String.starts_with?(want, "option[") and nil_literal?(e) and note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), "none", 0)) do typed(want, f) else
-    if tx(e, "Kind") == "call" and tx(e, "Name") == "Exception.message" and length(its(e, "Args")) == 1 do exception_message(c, e, scope, f) else
+    if tx(e, "Kind") == "call" and tx(e, "Name") == "Exception.message" and length(its(e, "Args")) == 1 do message_wanted(c, e, scope, want, f) else
     if want == "Supervisor.child_spec" and child_map?(e) do map_child(c, e, scope, f) else
     case child_form(c, e, scope, want) do
       some({module, call}) -> child_called(c, e, module, call, scope, f)
@@ -4700,7 +4700,13 @@ defmodule AlchemTyping do
       case walked do
         error(_) -> marked
         ok(_) ->
-          note(c, Note.tagged(current_source(c), num(pj, "Line"), num(pj, "Column"), name, -64))
+          # (With the arm's own name for it where it shadows one bound before,
+          # #355.)
+          own = case Map.get(branch, name <> "#name") do
+            some(fresh) -> name <> "\u{1E}" <> fresh
+            none -> name
+          end
+          note(c, Note.tagged(current_source(c), num(pj, "Line"), num(pj, "Column"), own, -64))
           trial
       end
     end
@@ -4788,6 +4794,18 @@ defmodule AlchemTyping do
   end
   # Exception.message(e): the message of a failure rescued as e (a string)
   # or of an exception; the compiler is given e or e.message (-27).
+  # Exception.message as what is expected of it: a string, or one of the
+  # plain values a Binary.switch holds (an arm of a try whose body gives
+  # another, #351).
+  def message_wanted(c: Ctx, e: AlchemJson.J, scope: map[string, string], want: string, f: Flow): result[tuple[string, Flow], tuple[string, string]] do
+    case exception_message(c, e, scope, f) do
+      error(stop) -> error(stop)
+      ok({t, next}) ->
+        if want == "" or want == t do ok({t, next}) else
+          if plain_switch(c, e, t, want) do ok({want, next}) else fail(e, mismatch(c, e, want, t)) end
+        end
+    end
+  end
   def exception_message(c: Ctx, e: AlchemJson.J, scope: map[string, string], f: Flow): result[tuple[string, Flow], tuple[string, string]] do
     case one(c, hd(its(e, "Args")), scope, "", f) do
       error(stop) -> error(stop)
@@ -5385,11 +5403,17 @@ defmodule AlchemTyping do
   # The values an if's or a case's arms end with, an if or case ending an
   # arm by its own.
   def arm_tails(s: AlchemJson.J): list[AlchemJson.J] do
-    bodies = if tx(s, "Kind") == "if" do [its(s, "Then"), its(s, "Else")] else Enum.map(its(s, "Arms"), fn arm -> its(arm, "Body") end) end
+    bodies = if tx(s, "Kind") == "if" do [its(s, "Then"), its(s, "Else")] else
+      # (A try: its body and each of its arms, rescue, catch and else.)
+      if tx(s, "Kind") == "try" do try_bodies(hd(its(s, "Body"))) else Enum.map(its(s, "Arms"), fn arm -> its(arm, "Body") end) end
+    end
     Enum.flat_map(bodies, fn body ->
       last = List.last(body, nojson())
       if tx(last, "Kind") in ["if", "case"] do arm_tails(last) else (if tx(g(last, "Expr"), "Kind") != "" do [g(last, "Expr")] else [] end) end
     end)
+  end
+  def try_bodies(statement: AlchemJson.J): list[list[AlchemJson.J]] do
+    [its(statement, "Then")] ++ Enum.map(its(statement, "Arms"), fn arm -> its(arm, "Body") end)
   end
   def switch_inferred(c: Ctx, s0: AlchemJson.J, last: boolean, scope: map[string, string], result: string, f: Flow): Flow do
     if not (tx(s0, "Kind") in ["if", "case"]) or result != "?" or f.infer != "" or Map.has_key?(scope, "#switch-tried") do f else
@@ -5418,7 +5442,7 @@ defmodule AlchemTyping do
     # (Or of which an arm gives an atom and another an integer, plain
     # values of several types: Binary.switch, one of them, as a function's
     # result of such values is, shapes_noted. A lambda's value too.)
-    if not (kind in ["bind", "return"]) or want != "" or not (tx(e, "Kind") in ["case", "if", "cond", "value"]) do want else
+    if not (kind in ["bind", "return"]) or want != "" or not (tx(e, "Kind") in ["case", "if", "cond", "value", "try"]) do want else
       nothing: list[Note] = []
       scratch = held(Agent.start(fn -> nothing end))
       tried = one(%Ctx{c | notes: scratch}, e, scope, "", f)

@@ -156,7 +156,13 @@ defmodule AlchemTagged do
   # A rescue arm's name made Elixir's RuntimeError of the failure's
   # message (-64, AlchemTyping.rescued_branch): the arm takes the message
   # as name__r and binds the name where its body starts.
-  def rescued_edits(text: string, at: integer, name: string): list[Edit] do
+  def rescued_edits(text: string, at: integer, noted_name: string): list[Edit] do
+    # (The name as written, and the one the arm gives it where it shadows
+    # one bound before: AlchemTyping.rebound.)
+    {name, own} = case String.split(noted_name, "\u{1E}") do
+      [written, fresh] -> {written, fresh}
+      _ -> {noted_name, noted_name}
+    end
     stop = at + byte_size(name)
     arrow = arrow_at(text, stop)
     after = arrow + 2
@@ -166,9 +172,9 @@ defmodule AlchemTagged do
       # (Bound on the line the body starts on, which keeps the lines a
       # test's coverage counts.)
       first = if alone do skip_blank(text, line_end + 1) else skip_blank(text, after) end
-      made = name <> " = %RuntimeError.RuntimeError{message: Kernel._exception(" <> name <> "__r)}"
+      made = own <> " = %RuntimeError.RuntimeError{message: Kernel._exception(" <> own <> "__r)}"
       # (A comment before the body: bound where the arrow is.)
-      [%Edit{start: at, stop: stop, text: name <> "__r"},
+      [%Edit{start: at, stop: stop, text: own <> "__r"},
        if AlchemLexer.byte(text, first) == 35 do %Edit{start: after, stop: after, text: " " <> made} else %Edit{start: first, stop: first, text: made <> "; "} end]
     end
   end
@@ -2125,7 +2131,11 @@ defmodule AlchemTagged do
       some(t) -> Enum.map(AlchemJson.items_of(AlchemJson.get(t, "Uses")), fn u -> {number(u, "Line"), number(u, "Column")} end)
       none -> []
     end
-    here = Enum.filter(noted, fn {_, line, column, _, _} -> not ({line, column} in used) end)
+    here0 = Enum.filter(noted, fn {_, line, column, _, _} -> not ({line, column} in used) end)
+    # (A rescued name the arm binds again under its own name (-64 with the
+    # arm's name for it) is renamed by that edit alone, not also by -49.)
+    rescued_at = Enum.flat_map(here0, fn {_, line, column, _, fields} -> if fields == -64 do [{line, column}] else [] end end)
+    here = Enum.filter(here0, fn {_, line, column, _, fields} -> fields != -49 or not ({line, column} in rescued_at) end)
     values = Enum.flat_map(Enum.uniq(here), fn {_, line, column, constructor, fields} -> if fields < 0 do [] else value_edits(text, offset(text, starts, line, column), constructor, fields) end end)
     calls = Enum.flat_map(Enum.uniq(here), fn {_, line, column, constructor, fields} -> if fields == -1 do served_edits(text, starts, exprs, offset(text, starts, line, column), constructor) else [] end end)
     # (Of two wraps that start at one place the one that reaches further
@@ -3123,7 +3133,9 @@ defmodule AlchemTagged do
   # bracket that closes the clause's value then stands before.)
   def edit_order(e: Edit): integer do
     # (A capture's end, written after a wrap of its body, some(...)  end.)
-    (if e.stop == e.start do (if e.text == "Kernel._fetched(" or e.text == "  end" or String.contains?(e.text, "_ -> raise(\"no function clause matches the binary\")") do 1 else (if e.text == ") " do 3 else 2 end) end) else 0 end) - 4 * e.start
+    # (A rescued name bound where its arm starts, before any wrap of the
+    # arm's value written there too: rescued_edits.)
+    (if e.stop == e.start do (if e.text == "Kernel._fetched(" or e.text == "  end" or String.contains?(e.text, "_ -> raise(\"no function clause matches the binary\")") do 1 else (if e.text == ") " do 3 else (if String.contains?(e.text, " = %RuntimeError.RuntimeError{message: Kernel._exception(") do 4 else 2 end) end) end) else 0 end) - 4 * e.start
   end
   def applied(text: string, edits: list[Edit]): string do
     # (An edit within the bytes another replaces is of text that goes: none,
