@@ -2,29 +2,29 @@
 #include <stdint.h>
 #if defined(_WIN32)
 #include <windows.h>
-#define OUT __declspec(dllexport)
+#define EXPORT __declspec(dllexport)
 #else
 #include <pthread.h>
 #include <time.h>
-#define OUT __attribute__((visibility("default")))
+#define EXPORT __attribute__((visibility("default")))
 #endif
 
 static int64_t recorded_sum, recorded_count;
-OUT void record(int64_t x) { recorded_sum += x; recorded_count++; }
-OUT int64_t recorded(void) { return recorded_count; }
-OUT int64_t recorded_total(void) { return recorded_sum; }
+EXPORT void record(int64_t x) { recorded_sum += x; recorded_count++; }
+EXPORT int64_t recorded(void) { return recorded_count; }
+EXPORT int64_t recorded_total(void) { return recorded_sum; }
 
 typedef int64_t (*one)(int64_t);
 typedef double (*mix)(int32_t, double, int64_t, float);
 typedef void (*tick)(int64_t);
 
-OUT int64_t apply(one f, int64_t x) { return f(x) + 1; }
-OUT int64_t apply_each(one f, int64_t n) {
+EXPORT int64_t apply(one f, int64_t x) { return f(x) + 1; }
+EXPORT int64_t apply_each(one f, int64_t n) {
     int64_t sum = 0;
     for (int64_t i = 0; i < n; i++) sum += f(i);
     return sum;
 }
-OUT double mixed(mix f) { return f(2, 0.5, 3, 1.5f) + f(-1, 2.0, 10, 0.25f); }
+EXPORT double mixed(mix f) { return f(2, 0.5, 3, 1.5f) + f(-1, 2.0, 10, 0.25f); }
 
 static tick ticker;
 static int64_t ticks;
@@ -34,7 +34,7 @@ static DWORD WINAPI ticking(LPVOID unused) {
     for (int64_t i = 1; i <= ticks; i++) { Sleep(2); ticker(i); }
     return 0;
 }
-OUT void start(tick f, int64_t n) {
+EXPORT void start(tick f, int64_t n) {
     ticker = f;
     ticks = n;
     CloseHandle(CreateThread(NULL, 0, ticking, NULL, 0, NULL));
@@ -49,7 +49,7 @@ static void *ticking(void *unused) {
     }
     return NULL;
 }
-OUT void start(tick f, int64_t n) {
+EXPORT void start(tick f, int64_t n) {
     pthread_t thread;
     ticker = f;
     ticks = n;

@@ -1,3 +1,5 @@
+// The queue's take on ARM64 (spec/alchem-native.md, "Callbacks");
+// generate-nif-code.py writes it into Kernel._nif_take_code.
 // take(block, to, most): the callbacks other threads kept, at most most,
 // copied to `to` 128 bytes each, under the queue's lock; how many.
  add x9,x0,#3000

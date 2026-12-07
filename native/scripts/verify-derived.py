@@ -71,6 +71,7 @@ GENERATORS = {
     'trace-runtime': (python('trace-runtime'), ['implementations/alchem/native-trace-data.alc']),
     'windows-runtime': (python('windows-runtime'), ['implementations/alchem/native-windows-data.alc']),
     'arm64-runtimes': (python('arm64-runtimes'), ['implementations/alchem/native-runtimes-arm64.alc']),
+    'nif-code': (python('nif-code'), ['implementations/alchem/native-system.alc', 'library/Kernel.alc']),
     'guide-data': (python('guide-data'), ['tools/alchem-guide-data.alc']),
 }
 # What a pinned program said once, held as a gate's expectations: made again

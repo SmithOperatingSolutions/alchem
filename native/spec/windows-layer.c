@@ -87,6 +87,7 @@ extern W i32 (*imp_FlushFileBuffers)(u64);
 extern W u32 (*imp_GetLastError)(void);
 extern W u64 (*imp_LoadLibraryW)(const u16 *);
 extern W void *(*imp_GetProcAddress)(u64, const char *);
+extern W i32 (*imp_VirtualProtect)(void *, u64, u32, u32 *);
 extern W void *(*imp_VirtualAlloc)(void *, u64, u32, u32);
 extern W i32 (*imp_VirtualFree)(void *, u64, u32);
 extern W i32 (*imp_GetFileInformationByHandleEx)(u64, i32, void *, u32);
@@ -2057,6 +2058,24 @@ static W i64 nif_dlsym(i64 h, i64 name) {
   return (i64)f;
 }
 
+/* A byte down the pipe at descriptor fd: a callback a thread of a
+   library's called wakes the program (spec/alchem-native.md, "Callbacks").
+   Called from that thread, with Windows' convention. */
+static W i64 nif_notify(i64 fd) {
+  u8 one = 1;
+  u32 written = 0;
+  if (fd < 0 || fd >= FDS || !handles[fd]) return -EBADF;
+  return imp_WriteFile(handles[fd], &one, 1, &written, 0) ? 0 : -EIO;
+}
+
+/* mprotect(address, length, prot): the pages read, written or run as prot
+   says (the callbacks' code is written, then run). */
+static i64 sys_mprotect(i64 address, i64 length, i64 prot) {
+  u32 old = 0;
+  u32 page = (prot & 4) ? ((prot & 2) ? 0x40 : 0x20) : ((prot & 2) ? 0x04 : (prot & 1) ? 0x02 : 0x01);
+  return imp_VirtualProtect((void *)address, (u64)length, page, &old) ? 0 : fail();
+}
+
 /* The text of the last failure of the two, as Windows says it. */
 static W i64 nif_dlerror(void) {
   u32 flags = 0x1000 | 0x2000 | 0x200;
@@ -2096,7 +2115,8 @@ i64 layer_call(unsigned char *c) {
     }
     if (nr == 3) return is_socket(ARG(c, 0)) ? socket_call(nr, c) : NOT_MINE;
     return NOT_MINE;
-  case 9003: return ARG(c, 0) == 0 ? (i64)nif_dlopen : ARG(c, 0) == 1 ? (i64)nif_dlsym : ARG(c, 0) == 2 ? (i64)nif_dlerror : -ENOSYS;
+  case 9003: return ARG(c, 0) == 0 ? (i64)nif_dlopen : ARG(c, 0) == 1 ? (i64)nif_dlsym : ARG(c, 0) == 2 ? (i64)nif_dlerror : ARG(c, 0) == 4 ? (i64)nif_notify : -ENOSYS;
+  case 10: return sys_mprotect(ARG(c, 0), ARG(c, 1), ARG(c, 2));
   case 1000101: return error_text(ARG(c, 0));
   case 1000102: return full_path(ARG(c, 0));
   case 1000103: return temp_dir();

@@ -1,3 +1,6 @@
+# Sys.native on Linux x86-64: the call, and the return to C of a callback
+# (spec/alchem-native.md, "Callbacks"); generate-nif-code.py writes it into
+# nh_native (implementations/alchem/native-system.alc).
         .intel_syntax noprefix
         # Sys.native(function, block); Sys.native(0, block) resumes the C
         # that called a callback (spec/alchem-native.md, "Callbacks").

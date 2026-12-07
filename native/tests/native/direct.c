@@ -5,38 +5,38 @@
 #include <string.h>
 
 #if defined(_WIN32)
-#define OUT __declspec(dllexport)
+#define EXPORT __declspec(dllexport)
 #else
-#define OUT __attribute__((visibility("default")))
+#define EXPORT __attribute__((visibility("default")))
 #endif
 
-OUT int64_t sum12(int64_t a, int64_t b, int64_t c, int64_t d, int64_t e, int64_t f, int64_t g, int64_t h, int64_t i, int64_t j, int64_t k, int64_t l) {
+EXPORT int64_t sum12(int64_t a, int64_t b, int64_t c, int64_t d, int64_t e, int64_t f, int64_t g, int64_t h, int64_t i, int64_t j, int64_t k, int64_t l) {
     return a + 2 * b + 3 * c + 4 * d + 5 * e + 6 * f + 7 * g + 8 * h + 9 * i + 10 * j + 11 * k + 12 * l;
 }
-OUT double mixed(int32_t a, double b, int64_t c, float d, uint8_t e, double f, int16_t g, double h, int64_t i, double j, int64_t k, double l, double m, double n, double o) {
+EXPORT double mixed(int32_t a, double b, int64_t c, float d, uint8_t e, double f, int16_t g, double h, int64_t i, double j, int64_t k, double l, double m, double n, double o) {
     return a + b * 2 + c * 3 + d * 4 + e * 5 + f * 6 + g * 7 + h * 8 + i * 9 + j * 10 + k * 11 + l * 12 + m * 13 + n * 14 + o * 15;
 }
-OUT int8_t minus_one(void) { return -1; }
-OUT uint8_t two_hundred(void) { return 200; }
-OUT int16_t small_negative(int16_t x) { return (int16_t)(x - 1000); }
-OUT uint32_t big_unsigned(void) { return 4000000000u; }
-OUT int32_t negate32(int32_t x) { return -x; }
-OUT float half32(float x) { return x / 2; }
-OUT double half64(double x) { return x / 2; }
-OUT _Bool is_even(int64_t x) { return x % 2 == 0; }
-OUT size_t c_length(const char *s) { return strlen(s); }
-OUT const char *greeting(void) { return "hello from C"; }
-OUT const char *nothing(void) { return 0; }
-OUT int64_t units(const uint16_t *s) { int64_t n = 0; while (s[n]) n++; return n; }
-OUT const uint16_t *wide_word(void) {
+EXPORT int8_t minus_one(void) { return -1; }
+EXPORT uint8_t two_hundred(void) { return 200; }
+EXPORT int16_t small_negative(int16_t x) { return (int16_t)(x - 1000); }
+EXPORT uint32_t big_unsigned(void) { return 4000000000u; }
+EXPORT int32_t negate32(int32_t x) { return -x; }
+EXPORT float half32(float x) { return x / 2; }
+EXPORT double half64(double x) { return x / 2; }
+EXPORT _Bool is_even(int64_t x) { return x % 2 == 0; }
+EXPORT size_t c_length(const char *s) { return strlen(s); }
+EXPORT const char *greeting(void) { return "hello from C"; }
+EXPORT const char *nothing(void) { return 0; }
+EXPORT int64_t units(const uint16_t *s) { int64_t n = 0; while (s[n]) n++; return n; }
+EXPORT const uint16_t *wide_word(void) {
     static const uint16_t word[] = {0x0068, 0x00e9, 0x006c, 0x006c, 0xd83d, 0xde00, 0};
     return word;
 }
-OUT const void *echo(const void *p) { return p; }
-OUT int64_t first_word(const void *bytes) { int64_t v; memcpy(&v, bytes, 8); return v; }
+EXPORT const void *echo(const void *p) { return p; }
+EXPORT int64_t first_word(const void *bytes) { int64_t v; memcpy(&v, bytes, 8); return v; }
 struct point { int32_t x, y; double weight; };
-OUT void fill_point(struct point *p, int32_t x, int32_t y) { p->x = x; p->y = y; p->weight = x * 0.5 + y; }
-OUT int32_t point_sum(const struct point *p) { return p->x + p->y; }
+EXPORT void fill_point(struct point *p, int32_t x, int32_t y) { p->x = x; p->y = y; p->weight = x * 0.5 + y; }
+EXPORT int32_t point_sum(const struct point *p) { return p->x + p->y; }
 static int64_t counted;
-OUT void count_up(int64_t by) { counted += by; }
-OUT int64_t count(void) { return counted; }
+EXPORT void count_up(int64_t by) { counted += by; }
+EXPORT int64_t count(void) { return counted; }

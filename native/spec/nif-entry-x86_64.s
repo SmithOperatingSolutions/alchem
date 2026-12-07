@@ -1,3 +1,5 @@
+# A callback's common entry on Linux x86-64 (spec/alchem-native.md,
+# "Callbacks"); generate-nif-code.py writes it into Kernel._nif_entry_code.
         .intel_syntax noprefix
         # A callback's entry, common to all: R10 the block, EAX the callback's
         # number (spec/alchem-native.md, "Callbacks"). Linux x86-64.

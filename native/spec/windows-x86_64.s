@@ -420,95 +420,195 @@ handler:
         ret
 
 # Sys.native(rdi function, rsi block) (spec/alchem-native.md), where the
-# handler sent the program, with RCX where it goes on and R11 its flags.
-# The function is called with Windows' convention on the stack whose top
-# the block has at 120: the block has the arguments in their order from 704
-# (the alchem_env first, a float as its bits) and how many at 696, and the
-# first four are put both in RCX, RDX, R8, R9 and in XMM0 to XMM3, as a
-# function of any of those types reads them; the float it gives is kept at
-# 112. Every register but RAX, RCX and R11 is as it was after, as Linux
-# leaves them, and the TEB names the stack while the function runs.
+# handler sent the program, with RCX where it goes on and R11 its flags; a
+# function of 0 gives back to the C that called a callback ("Callbacks").
+# The function is called with Windows' convention on the native stack, the
+# arguments in their order from 704 (how many at 696), each of the first
+# four both in RCX, RDX, R8, R9 and in XMM0 to XMM3, the others above 32
+# bytes of room; the float it gives is kept at 112, and the TEB names the
+# native stack while C runs. The program's registers, all but RAX, RCX and
+# R11 as Linux's system call keeps them, are kept in a record of 512 bytes
+# a call deep from 4096 of the block: RSP, RBX, RBP, RDI, RSI, RDX, R8, R9,
+# R10, R12 to R15, where it goes on (104), its flags (112), its stack in the
+# TEB (120, 128), C's stack where C called a callback (136), XMM0 to XMM15
+# (144) and where the program is given back its registers (408).
 nw_native:
-        mov rax, rsp
-        mov rsp, [rsi+120]
-        push rax                # the program's stack
-        push rcx
-        push r11
-        push rdx
-        push r8
-        push r9
-        push r10
-        push rbp
-        push rsi
-        push rdi
-        mov rax, gs:[0x8]
-        push rax
-        mov rax, gs:[0x10]
-        push rax
-        sub rsp, 96
-        movdqu [rsp], xmm0
-        movdqu [rsp+16], xmm1
-        movdqu [rsp+32], xmm2
-        movdqu [rsp+48], xmm3
-        movdqu [rsp+64], xmm4
-        movdqu [rsp+80], xmm5
-        mov rbp, rsp
-        mov rax, [rsi+120]
+        mov rax, gs:[0x30]
+        mov [rsi+1032], rax
+        mov rax, [rsi+1024]
+        test rdi, rdi
+        jnz 1f
+        dec rax
+1:
+        shl rax, 9
+        lea rax, [rsi+rax+4096]
+        mov [rax], rsp
+        mov [rax+8], rbx
+        mov [rax+16], rbp
+        mov [rax+24], rdi
+        mov [rax+32], rsi
+        mov [rax+40], rdx
+        mov [rax+48], r8
+        mov [rax+56], r9
+        mov [rax+64], r10
+        mov [rax+72], r12
+        mov [rax+80], r13
+        mov [rax+88], r14
+        mov [rax+96], r15
+        mov [rax+104], rcx
+        mov [rax+112], r11
+        mov rbx, gs:[0x8]
+        mov [rax+120], rbx
+        mov rbx, gs:[0x10]
+        mov [rax+128], rbx
+        movdqu [rax+144], xmm0
+        movdqu [rax+160], xmm1
+        movdqu [rax+176], xmm2
+        movdqu [rax+192], xmm3
+        movdqu [rax+208], xmm4
+        movdqu [rax+224], xmm5
+        movdqu [rax+240], xmm6
+        movdqu [rax+256], xmm7
+        movdqu [rax+272], xmm8
+        movdqu [rax+288], xmm9
+        movdqu [rax+304], xmm10
+        movdqu [rax+320], xmm11
+        movdqu [rax+336], xmm12
+        movdqu [rax+352], xmm13
+        movdqu [rax+368], xmm14
+        movdqu [rax+384], xmm15
+        lea rbx, [rip+nw_after]
+        mov [rax+408], rbx
+        mov rbx, rsi
+        test rdi, rdi
+        jz nw_resume
+        # The native stack: its top, or below C's frames of the call a
+        # callback that makes this one came from.
+        mov rcx, [rbx+1024]
+        test rcx, rcx
+        jnz 2f
+        mov rax, [rbx+120]
+        jmp 3f
+2:
+        dec rcx
+        shl rcx, 9
+        mov rax, [rbx+rcx+4232]
+        sub rax, 256
+        and rax, -16
+3:
+        mov rsp, rax
+        mov rax, [rbx+120]
         mov gs:[0x8], rax
         sub rax, 8388608
         mov gs:[0x10], rax
+        inc qword ptr [rbx+1024]
+        mov r11, rdi
         # Room for what is passed on the stack, above 32 bytes of shadow.
-        mov rcx, [rsi+696]
+        mov rcx, [rbx+696]
         sub rcx, 4
-        jg 1f
+        jg 4f
         xor ecx, ecx
-1:
+4:
         lea rax, [rcx*8+47]
         and rax, -16
         sub rsp, rax
         xor eax, eax
-2:
+5:
         cmp rax, rcx
-        jge 3f
-        mov rdx, [rsi+rax*8+736]
+        jge 6f
+        mov rdx, [rbx+rax*8+736]
         mov [rsp+rax*8+32], rdx
         inc rax
-        jmp 2b
-3:
-        mov rcx, [rsi+704]
-        mov rdx, [rsi+712]
-        mov r8, [rsi+720]
-        mov r9, [rsi+728]
+        jmp 5b
+6:
+        mov rcx, [rbx+704]
+        mov rdx, [rbx+712]
+        mov r8, [rbx+720]
+        mov r9, [rbx+728]
         movq xmm0, rcx
         movq xmm1, rdx
         movq xmm2, r8
         movq xmm3, r9
-        call rdi
-        mov rsp, rbp
-        mov rsi, [rbp+120]      # the block, as pushed
-        movq [rsi+112], xmm0
-        movdqu xmm0, [rsp]
-        movdqu xmm1, [rsp+16]
-        movdqu xmm2, [rsp+32]
-        movdqu xmm3, [rsp+48]
-        movdqu xmm4, [rsp+64]
-        movdqu xmm5, [rsp+80]
-        add rsp, 96
-        pop rcx
-        mov gs:[0x10], rcx
-        pop rcx
-        mov gs:[0x8], rcx
-        pop rdi
-        pop rsi
-        pop rbp
-        pop r10
-        pop r9
-        pop r8
-        pop rdx
-        pop r11
-        pop rcx
-        pop rsp
+        call r11
+        dec qword ptr [rbx+1024]
+        mov qword ptr [rbx+2688], 0
+        mov rcx, [rbx+1024]
+# RBX the block, RCX the record's depth, RAX what the call gives: the
+# program goes on where the record says, its registers as they were there.
+nw_after:
+        movq [rbx+112], xmm0
+        shl rcx, 9
+        lea r11, [rbx+rcx+4096]
+        mov rdx, [r11+120]
+        mov gs:[0x8], rdx
+        mov rdx, [r11+128]
+        mov gs:[0x10], rdx
+        movdqu xmm0, [r11+144]
+        movdqu xmm1, [r11+160]
+        movdqu xmm2, [r11+176]
+        movdqu xmm3, [r11+192]
+        movdqu xmm4, [r11+208]
+        movdqu xmm5, [r11+224]
+        movdqu xmm6, [r11+240]
+        movdqu xmm7, [r11+256]
+        movdqu xmm8, [r11+272]
+        movdqu xmm9, [r11+288]
+        movdqu xmm10, [r11+304]
+        movdqu xmm11, [r11+320]
+        movdqu xmm12, [r11+336]
+        movdqu xmm13, [r11+352]
+        movdqu xmm14, [r11+368]
+        movdqu xmm15, [r11+384]
+        mov rsp, [r11]
+        mov rbp, [r11+16]
+        mov rdi, [r11+24]
+        mov rsi, [r11+32]
+        mov rdx, [r11+40]
+        mov r8, [r11+48]
+        mov r9, [r11+56]
+        mov r10, [r11+64]
+        mov r12, [r11+72]
+        mov r13, [r11+80]
+        mov r14, [r11+88]
+        mov r15, [r11+96]
+        mov rcx, [r11+104]
+        mov rbx, [r11+8]
+        mov r11, [r11+112]
         jmp rcx
+# Sys.native(0, block): back to the C that called a callback, on its stack
+# as the callback's entry left it, with what the program gave (2808).
+nw_resume:
+        mov rcx, [rbx+1024]
+        dec rcx
+        shl rcx, 9
+        mov rsp, [rbx+rcx+4232]
+        mov rax, [rbx+120]
+        mov gs:[0x8], rax
+        sub rax, 8388608
+        mov gs:[0x10], rax
+        mov rax, [rbx+2808]
+        movq xmm0, rax
+        add rsp, 112
+        movdqu xmm6, [rsp]
+        movdqu xmm7, [rsp+16]
+        movdqu xmm8, [rsp+32]
+        movdqu xmm9, [rsp+48]
+        movdqu xmm10, [rsp+64]
+        movdqu xmm11, [rsp+80]
+        movdqu xmm12, [rsp+96]
+        movdqu xmm13, [rsp+112]
+        movdqu xmm14, [rsp+128]
+        movdqu xmm15, [rsp+144]
+        add rsp, 168
+        pop r15
+        pop r14
+        pop r13
+        pop r12
+        pop rsi
+        pop rdi
+        pop rbp
+        pop rbx
+        ret
 
 # The region mmap reserved that holds rcx: its start in rax and its end in
 # rdx, or rax 0.

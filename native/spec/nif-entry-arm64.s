@@ -1,3 +1,6 @@
+// A callback's common entry on ARM64, of Linux and, with DARWIN, of macOS
+// (spec/alchem-native.md, "Callbacks"); generate-nif-code.py writes it
+// into Kernel._nif_entry_code.
 // A callback's entry, common to all: X16 the block, W17 the callback's
 // number (spec/alchem-native.md, "Callbacks").
  sub sp,sp,#288
@@ -21,7 +24,11 @@
  stp d6,d7,[sp,#272]
  mov x19,x16
  mov w20,w17
+.ifdef DARWIN
+ mrs x9,tpidrro_el0
+.else
  mrs x9,tpidr_el0
+.endif
  ldr x10,[x19,#1032]
  cmp x9,x10
  b.ne 5f
@@ -100,11 +107,20 @@
  str x12,[x19,#3032]
 8:
  stlr xzr,[x9]
+.ifdef DARWIN
+ // (macOS has no system calls of its own to make: libSystem's write, 3208.)
+ ldr x0,[x19,#3008]
+ add x1,x19,#3048
+ mov x2,#1
+ ldr x16,[x19,#3208]
+ blr x16
+.else
  ldr x0,[x19,#3008]
  add x1,x19,#3048
  mov x2,#1
  mov x8,#64
  svc #0
+.endif
  mov x0,#0
  ldp x19,x20,[sp,#16]
  ldp x21,x22,[sp,#32]
