@@ -712,11 +712,11 @@ end
 | `~N[2026-01-05 13:04:05]` | a `NaiveDateTime` |
 | `~U[2026-01-05T13:04:05Z]` | a `DateTime` |
 
-The delimiters may be `/ /`, `| |`, `" "`, `' '`, `( )`, `[ ]`, `{ }` or `< >`; a backslash escapes the closing one. `~s`, `~w`, `~r` and `~h` interpolate `#{expression}`, and `~S` and `~H` never do; an interpolation is an expression like any other, so strings in it may hold the delimiter, as in `~h"<a href=#{path("x")}>"`; a `~r` that interpolates is compiled when it runs instead of being checked when the program is compiled. A one-line sigil cannot span lines; a sigil heredoc (`~h"""`) can. Calendar sigils are checked when the program is compiled.
+The delimiters may be `/ /`, `| |`, `" "`, `' '`, `( )`, `[ ]`, `{ }` or `< >`; a backslash escapes the closing one. `~s`, `~c`, `~w`, `~r` and `~h` interpolate `#{expression}`, and `~S`, `~C`, `~W` and `~H` never do; `~s`, `~c` and `~w` read the escapes of a string, and a backslash before any other character gives that character, so `\#{` is no interpolation; an interpolation is an expression like any other, so strings in it may hold the delimiter, as in `~h"<a href=#{path("x")}>"`; a `~r` that interpolates is compiled when it runs instead of being checked when the program is compiled. A one-line sigil cannot span lines; a sigil heredoc (`~h"""`) can. Calendar sigils are checked when the program is compiled.
 
 `~h` is an HTML template. Its own text is markup as written, and each interpolated value is converted by its type: a `string` is escaped (`&`, `<`, `>`, `"` and `'` become character references), `Markup` goes in unchanged, so templates nest, an `integer`, `float` or `atom` is written as text, and a `list[Markup]` is joined. Any other type is a compile error. The result is a `Markup` value, a struct whose `html` field holds the text; `Markup.to_string` returns it. Escaping makes a value safe inside an element or a quoted attribute value, so attribute values belong in quotes.
 
-`~c(text)` is the code points of its text as a `list[integer]`; there are no charlists.
+`~c(text)` is the code points of its text as a `list[integer]`; there are no charlists. `~w(text)` is the words of its text, atoms with the modifier `a` and charlists with `c`; `~W` is `~w` without escapes or interpolation.
 
 Any other sigil letter belongs to the program. `~x(text)mods` is the call `sigil_x("text", "mods")`: a function of two strings, the text and the modifier letters, defined in the module that uses the sigil or in one it imports. Its result may be of any type. `~x` interpolates, and `~X`, which calls `sigil_X`, does not.
 

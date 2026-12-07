@@ -10,8 +10,15 @@ A sigil is `~`, a letter, text between delimiters and modifier letters
 (lower-case letters and `U`). The delimiters are `/ /`, `| |`, `" "`, `' '`,
 `( )`, `[ ]`, `{ }` and `< >`. The whole sigil is one token.
 
-- The text has no escapes: `~s(a\nb)` holds a backslash and an `n`. A
-  backslash before the closing delimiter gives that delimiter, `~s(a\)b)`.
+- The text of `~s`, `~c` and `~w` reads escapes as Elixir's do: those of a
+  string (`\n`, `\t`, `\d`, `\0`, `\xHH`, `\uHHHH`, `\u{H...}`), and a
+  backslash before any other character gives that character, so `\#{` is
+  no interpolation. The front end gives such a sigil as what it stands for
+  (`AlchemTagged.sigil_edits`): a string, a list of code points or of words,
+  or `String.to_charlist` or `String.split` of the string it makes. The
+  text of any other sigil has no escapes: `~S(a\nb)` holds a backslash and
+  an `n`. A backslash before the closing delimiter gives that delimiter,
+  `~s(a\)b)`.
 - A sigil of a lower-case letter holds the value of each `#{expression}`,
   as a string does: a string, an integer, a boolean or an atom. The
   expression may hold the closing delimiter, in a string or between braces.
@@ -24,8 +31,8 @@ A sigil is `~`, a letter, text between delimiters and modifier letters
 | Sigil | Value |
 | --- | --- |
 | `~s(text)`, `~S(text)` | a string; modifiers are ignored |
-| `~w(one two)` | the words of the text as `list[string]`, split at white space (what Go's `unicode.IsSpace` names); with a value in it, `String.split` of the string it makes |
-| `~c(text)`, `~C(text)` | the code points of the text as `list[integer]`; a byte that starts no character is 65533; `~c` with a value in it is rejected |
+| `~w(one two)`, `~W(one two)` | the words of the text as `list[string]` (`list[atom]` with the modifier `a`, charlists with `c`), split at white space (what Go's `unicode.IsSpace` names); with a value in it, `String.split` of the string it makes |
+| `~c(text)`, `~C(text)` | the code points of the text as `list[integer]`; a byte that starts no character is 65533; with a value in it, `String.to_charlist` of the string it makes |
 | `~D[2024-01-02]` | a `Date` |
 | `~T[12:30:00]` | a `Time` |
 | `~N[2024-01-02 12:30:00]` | a `NaiveDateTime` |
