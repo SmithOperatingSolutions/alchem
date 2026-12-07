@@ -30,8 +30,9 @@ WITHOUT = []
 
 # The functions a test file cannot call, each with the gate whose programs
 # call it: one reads the standard input of the test run itself,
-# System.stop ends it, and NIF.wait needs a library of C with a thread.
-ELSEWHERE = {'NIF.wait': 'native_functions', 'IO.gets': 'system', 'IO.read_line': 'io_input', 'IO.read_all': 'io_input', 'IO.stream': 'system',
+# System.stop ends it, NIF.wait needs a library of C with a thread, and
+# NIF.bytes an address a library gave.
+ELSEWHERE = {'NIF.wait': 'native_functions', 'NIF.bytes': 'native_functions', 'IO.gets': 'system', 'IO.read_line': 'io_input', 'IO.read_all': 'io_input', 'IO.stream': 'system',
              'System.stop': 'processes', 'Process.alive?': 'elixir_programs',
              **{f'Supervisor.{name}': 'elixir_programs' for name in ('child_spec', 'count_children', 'delete_child', 'init', 'restart_child', 'start_child', 'terminate_child', 'which_children')},
              'DynamicSupervisor.init': 'elixir_programs', 'Task.child_spec': 'elixir_programs', 'Agent.child_spec': 'elixir_programs',

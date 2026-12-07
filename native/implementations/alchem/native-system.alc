@@ -18,8 +18,10 @@ defmodule NativeSystem do
   # 19 windows (1 in a program for Windows, else 0: a constant, spec/windows.md).
   # 20 native (a function of the C calling convention at an address, with the
   # arguments a block of memory holds: nh_native, spec/alchem-native.md).
+  # 21 arm (0 in a program for x86-64, 1 for Linux on ARM64, 3 for macOS: a
+  # constant, nc_arm()).
   def nh_op(source: bytes, dot: integer): integer do
-    if nc_word(source,dot,b[110,97,116,105,118,101]) == 1 do 20 else if nc_word(source,dot,b[99,111,118,101,114]) == 1 do 17 else if nc_word(source,dot,b[112,97,110,105,99]) == 1 do 18 else if nc_word(source,dot,b[119,105,110,100,111,119,115]) == 1 do 19 else nh_op_known(source,dot) end end end end
+    if nc_word(source,dot,b[97,114,109]) == 1 do 21 else if nc_word(source,dot,b[110,97,116,105,118,101]) == 1 do 20 else if nc_word(source,dot,b[99,111,118,101,114]) == 1 do 17 else if nc_word(source,dot,b[112,97,110,105,99]) == 1 do 18 else if nc_word(source,dot,b[119,105,110,100,111,119,115]) == 1 do 19 else nh_op_known(source,dot) end end end end end
   end
   def nh_op_known(source: bytes, dot: integer): integer do
     if nc_word(source,dot,b[99,97,108,108]) == 1 do 1 else if nc_word(source,dot,b[97,100,100,114]) == 1 do 2 else
@@ -50,22 +52,27 @@ defmodule NativeSystem do
     # Sys.errno(number): Go's text for it, from the file runtime in slot functions+1.
     # Sys.hash(block): the crypto runtime in slot functions+6 (spec/crypto-x86_64.s).
     # Sys.tls(block): the TLS runtime in slot functions+7 (spec/tls-x86_64.s).
-    if op == 18 do zf_panic_call(table,args) else if op == 19 do (if nc_pos(args) < 0 do b[] else if nc_arg_count(args) != 0 do b[] else nc_value(nc_pos(args),b[184,nc_win(),0,0,0],b[0]) end end) else if valid == 0 do b[] else if op == 17 do nc_value(nc_pos(args),zf_cover_at(table),b[0]) else if op == 20 do nc_value(nc_pos(args),Enum.concat(nc_arg_code(args),nh_native()),b[0]) else if op > 14 do nc_value(nc_pos(args),nc_join(nc_arg_code(args),b[95],nc_call(functions+op-9)),b[0]) else if op == 11 do if functions+1 >= nc_slot_limit() do b[] else nc_value(nc_pos(args),nc_join(nc_arg_code(args),b[95,190,4,0,0,0],nc_call(functions+1)),b[2]) end else
+    if op == 18 do zf_panic_call(table,args) else if op == 19 or op == 21 do (if nc_pos(args) < 0 do b[] else if nc_arg_count(args) != 0 do b[] else nc_value(nc_pos(args),Enum.concat(b[184],nh_constant(op)),b[0]) end end) else if valid == 0 do b[] else if op == 17 do nc_value(nc_pos(args),zf_cover_at(table),b[0]) else if op == 20 do nc_value(nc_pos(args),Enum.concat(nc_arg_code(args),nh_native()),b[0]) else if op > 14 do nc_value(nc_pos(args),nc_join(nc_arg_code(args),b[95],nc_call(functions+op-9)),b[0]) else if op == 11 do if functions+1 >= nc_slot_limit() do b[] else nc_value(nc_pos(args),nc_join(nc_arg_code(args),b[95,190,4,0,0,0],nc_call(functions+1)),b[2]) end else
       nc_value(nc_pos(args),Enum.concat(nc_arg_code(args),nh_emit(op,count)),if op == 6 do b[2] else b[0] end)
     end end end end end end end
   end
   # Sys.native(function, block): the function is called as C calls one, with
   # what the block holds: at 0 the six words of RDI RSI RDX RCX R8 R9, at 48
   # the eight floats of XMM0 to XMM7, at 120 the top of the stack it runs
-  # on; the float it gives is kept at 112, and the word it gives is the
-  # result. The stack pointer and the block are kept on the other stack,
-  # which leaves it a multiple of 16 at the call.
+  # on, at 696 how many words go on that stack and from 704 the words; the
+  # float it gives is kept at 112, and the word it gives is the result. RBX
+  # keeps the block, and it and the stack pointer are kept on the other
+  # stack (spec/alchem-native.md).
   def nh_native(): bytes do
     # Where a program's code is not run as x86-64 Linux runs it (ARM64, Windows),
     # the call is the system layer's, as a system call of number 9001.
     if nc_a64()+nc_win() > 0 do Enum.concat(b[94,95,184,41,35,0,0],gm_syscall()) else
-      b[65,90,88,73,139,58,73,139,114,8,73,139,82,16,73,139,74,24,77,139,66,32,77,139,74,40,242,65,15,16,66,48,242,65,15,16,74,56,242,65,15,16,82,64,242,65,15,16,90,72,242,65,15,16,98,80,242,65,15,16,106,88,242,65,15,16,114,96,242,65,15,16,122,104,73,137,227,73,139,98,120,65,83,65,82,255,208,65,90,92,242,65,15,17,66,112]
+      Enum.concat(b[65,90,88,73,137,227,73,139,98,120,65,83,83,76,137,211,73,137,195,72,139,139,184,2,0,0,246,193,1,116,4,72,131,236,8,72,133,201,116,12,255,180,203,184,2,0,0,72,255,201,235,239,72,139,59,72,139,115,8,72,139,83,16,72,139,75,24,76,139],b[67,32,76,139,75,40,242,15,16,67,48,242,15,16,75,56,242,15,16,83,64,242,15,16,91,72,242,15,16,99,80,242,15,16,107,88,242,15,16,115,96,242,15,16,123,104,184,8,0,0,0,65,255,211,242,15,17,67,112,72,139,99,120,72,131,236,16,91,92])
     end
+  end
+  # The four bytes of Sys.windows() (19) or Sys.arm() (21).
+  def nh_constant(op: integer): bytes do
+    if op == 19 do b[nc_win(),0,0,0] else b[nc_arm(),0,0,0] end
   end
   # The arguments are on the stack, the last on top; the result is in RAX.
   def nh_emit(op: integer, count: integer): bytes do

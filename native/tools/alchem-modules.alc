@@ -509,11 +509,14 @@ defmodule AlchemModules do
   # The def is written with the types of its @spec and the call of the
   # library's function; every line stays where it was.
   def native_text(nv_text: string): string do
-    if not String.contains?(nv_text, ":erlang.load_nif(") and not String.contains?(nv_text, "NIF.load(") do nv_text else
-      Enum.join(native_lines(String.split(nv_text, "\n"), "", ""), "\n")
+    if not String.contains?(nv_text, ":erlang.load_nif(") and not String.contains?(nv_text, "NIF.load(") and not String.contains?(nv_text, "use NIF") do nv_text else
+      Enum.join(native_lines(String.split(nv_text, "\n"), "", "", "", ""), "\n")
     end
   end
-  def native_lines(lines: list[string], nv_module: string, loader: string): list[string] do
+  # libs: the libraries a module's use NIF names, for Linux, macOS and
+  # Windows apart by U+001F ("" for a module without it); symbol: the C
+  # function a @native line named for the @spec that follows.
+  def native_lines(lines: list[string], nv_module: string, loader: string, libs: string, symbol: string): list[string] do
     case lines do
       [] -> []
       [line | nv_rest] ->
@@ -526,20 +529,43 @@ defmodule AlchemModules do
           some([_, name]) -> name
           _ -> ""
         end
-        if nv_named != "" do [line] ++ native_lines(nv_rest, nv_named, "") else
-        if loading != "" do [""] ++ native_lines(nv_rest, nv_module, loading) else
+        nv_native = case Regex.run(~r/^@native\s+"([^"]+)"\s*$/, nv_trimmed) do
+          some([_, name]) -> name
+          _ -> ""
+        end
+        if nv_named != "" do [line] ++ native_lines(nv_rest, nv_named, "", "", "") else
+        if loading != "" do [""] ++ native_lines(nv_rest, nv_module, loading, libs, symbol) else
+        if nv_trimmed == "use NIF" or String.starts_with?(nv_trimmed, "use NIF,") do [""] ++ native_lines(nv_rest, nv_module, loader, native_libraries(nv_trimmed), "") else
+        if nv_native != "" do [""] ++ native_lines(nv_rest, nv_module, loader, libs, nv_native) else
         if String.contains?(line, ":erlang.load_nif(") or String.contains?(line, "NIF.load(") do
           # (The path as a charlist, as Erlang takes it: the string.)
-          [String.replace(String.replace(line, ":erlang.load_nif(~c\"", ":erlang.load_nif(\""), "NIF.load(~c\"", "NIF.load(\"")] ++ native_lines(nv_rest, nv_module, loader)
+          [String.replace(String.replace(line, ":erlang.load_nif(~c\"", ":erlang.load_nif(\""), "NIF.load(~c\"", "NIF.load(\"")] ++ native_lines(nv_rest, nv_module, loader, libs, symbol)
         else
-          nv_made = if String.starts_with?(nv_trimmed, "@spec ") do native_stub(line, nv_rest, nv_module, loader) else [] end
-          if nv_made == [] do [line] ++ native_lines(nv_rest, nv_module, loader) else nv_made ++ native_lines(Enum.drop(nv_rest, length(nv_made) - 1), nv_module, loader) end
-        end end end
+          nv_made = if String.starts_with?(nv_trimmed, "@spec ") do native_stub(line, nv_rest, nv_module, loader, libs, symbol) else [] end
+          if nv_made == [] do [line] ++ native_lines(nv_rest, nv_module, loader, libs, symbol) else nv_made ++ native_lines(Enum.drop(nv_rest, length(nv_made) - 1), nv_module, loader, libs, "") end
+        end end end end end
     end
+  end
+  # use NIF, linux: "libc.so.6", macos: "...", windows: "user32": the three
+  # names, apart by U+001F, each "" where it is not given.
+  def native_libraries(nv_trimmed: string): string do
+    linux = case Regex.run(~r/linux:\s*"([^"]*)"/, nv_trimmed) do
+      some([_, name]) -> name
+      _ -> ""
+    end
+    macos = case Regex.run(~r/macos:\s*"([^"]*)"/, nv_trimmed) do
+      some([_, name]) -> name
+      _ -> ""
+    end
+    windows = case Regex.run(~r/windows:\s*"([^"]*)"/, nv_trimmed) do
+      some([_, name]) -> name
+      _ -> ""
+    end
+    linux <> "\u{1F}" <> macos <> "\u{1F}" <> windows
   end
   # The lines that stand for a @spec and the stub after it, [] where the
   # lines are not those of a native function.
-  def native_stub(spec: string, nv_rest: list[string], nv_module: string, loader: string): list[string] do
+  def native_stub(spec: string, nv_rest: list[string], nv_module: string, loader: string, libs: string, symbol: string): list[string] do
     case Regex.run(~r/^(\s*)@spec\s+([a-z_][A-Za-z0-9_]*[?!]?)\((.*)\)\s*::\s*(.*)$/, spec) do
       some([_, nv_indent, name, nv_given, result]) ->
         nv_blank = length(Enum.take_while(nv_rest, fn l -> String.trim(l) == "" end))
@@ -549,6 +575,7 @@ defmodule AlchemModules do
         own = String.starts_with?(String.trim(head), "def " <> name <> "(")
         short = own and native_body?(head)
         long = own and not short and native_body?(second) and String.trim(third) == "end"
+        if libs != "" do (if short or long do native_direct(nv_indent, name, nv_given, result, nv_rest, nv_blank, long, nv_module, libs, if symbol == "" do name else symbol end) else [] end) else
         # The types as their letters (native_code): "" for one not taken.
         nv_codes = Enum.map(native_split(nv_given, 0, 0, 0), fn t -> native_code(t) end)
         nv_back = if String.trim(result) == ":ok" do "v" else native_code(result) end
@@ -567,9 +594,79 @@ defmodule AlchemModules do
           gives = native_given(nv_back, nv_call)
           written = nv_indent <> "def " <> name <> "(" <> nv_params <> "): " <> native_alchem(nv_back) <> " do " <> gives <> " end"
           [""] ++ Enum.map(Enum.take(nv_rest, nv_blank), fn _ -> "" end) ++ [written] ++ (if long do ["", ""] else [] end)
-        end end
+        end end end
       _ -> []
     end
+  end
+  # A function of a system's library (use NIF, @native): its @spec says the
+  # C types (native_c), the def written for it finds the function
+  # (Kernel._nif_direct) and calls it with its arguments as words in their
+  # order (Kernel._nif_invoke).
+  def native_direct(nv_indent: string, name: string, nv_given: string, result: string, nv_rest: list[string], nv_blank: integer, long: boolean, nv_module: string, libs: string, symbol: string): list[string] do
+    written_types = native_split(nv_given, 0, 0, 0)
+    nv_codes = Enum.map(written_types, fn t -> native_c(t) end)
+    nv_back = if String.trim(result) == ":ok" do "v" else native_c(result) end
+    untaken = Enum.filter(Enum.zip(written_types, nv_codes), fn {_, c} -> c == "" end)
+    taken = ": a function of a system's library takes NIF.i8() to NIF.i64(), NIF.u8() to NIF.u64(), integer, NIF.f32(), NIF.f64(), float, boolean, NIF.pointer(), NIF.cstring(), NIF.wide(), binary and NIF.buffer(), and gives those but binary and NIF.buffer(), or :ok"
+    refused = if untaken != [] do "the @spec of " <> name <> " writes " <> String.trim(elem(hd(untaken), 0)) <> taken else
+      if nv_back == "" or nv_back == "bin" or nv_back == "buf" do "the @spec of " <> name <> " gives " <> String.trim(result) <> taken else "" end
+    end
+    if refused != "" do [nv_indent <> "@native_refused__ " <> inspect(refused)] else
+      names = Enum.map(Enum.with_index(nv_codes), fn {_, i} -> "n" <> Integer.to_string(i + 1) <> "__" end)
+      paired = Enum.zip(names, nv_codes)
+      nv_params = Enum.join(Enum.map(paired, fn {n, t} -> n <> ": " <> native_c_alchem(t) end), ", ")
+      [linux, macos, windows] = String.split(libs, "\u{1F}")
+      nv_found = "Kernel._nif_direct(\"Elixir." <> nv_module <> "\", \"" <> name <> "\", " <> inspect(linux) <> ", " <> inspect(macos) <> ", " <> inspect(windows) <> ", " <> inspect(symbol) <> ")"
+      nv_order = Enum.join(Enum.map(nv_codes, fn t -> if t == "f32" or t == "f64" do "f" else "i" end end), "")
+      nv_call = "Kernel._nif_invoke(" <> nv_found <> ", [" <> Enum.join(Enum.map(paired, fn {n, t} -> native_c_enc(t, n) end), ", ") <> "], \"" <> nv_order <> "\")"
+      nv_written = nv_indent <> "def " <> name <> "(" <> nv_params <> "): " <> native_c_alchem(nv_back) <> " do " <> native_c_dec(nv_back, nv_call) <> " end"
+      [""] ++ Enum.map(Enum.take(nv_rest, nv_blank), fn _ -> "" end) ++ [nv_written] ++ (if long do ["", ""] else [] end)
+    end
+  end
+  # A C type as a @spec writes it: i8 to i64 and u8 to u64, f32, f64, bool,
+  # p (a pointer), cs (a C string), ws (UTF-16), bin (a binary's bytes),
+  # buf (a NIF.Buffer); "" for one not taken.
+  def native_c(written: string): string do
+    nv_bare = String.trim(written)
+    nv_plain = if String.ends_with?(nv_bare, "()") do binary_part(nv_bare, 0, byte_size(nv_bare) - 2) else nv_bare end
+    widths = ["NIF.i8", "NIF.i16", "NIF.i32", "NIF.i64", "NIF.u8", "NIF.u16", "NIF.u32", "NIF.u64"]
+    if nv_plain in widths do String.slice(nv_plain, 4, 3) else
+    if nv_plain in ["integer", "non_neg_integer", "pos_integer", "neg_integer"] do "i64" else
+    if nv_plain == "NIF.f32" do "f32" else
+    if nv_plain == "NIF.f64" or nv_plain == "float" do "f64" else
+    if nv_plain == "boolean" do "bool" else
+    if nv_plain == "NIF.pointer" do "p" else
+    if nv_plain == "NIF.cstring" do "cs" else
+    if nv_plain == "NIF.wide" do "ws" else
+    if nv_plain in ["binary", "String.t"] do "bin" else
+    if nv_plain == "NIF.buffer" do "buf" else "" end end end end end end end end end end
+  end
+  def native_c_alchem(nv_code: string): string do
+    if nv_code in ["f32", "f64"] do "float" else
+    if nv_code == "bool" do "boolean" else
+    if nv_code in ["cs", "ws", "bin"] do "string" else
+    if nv_code == "buf" do "NIF.Buffer" else
+    if nv_code == "v" do "atom" else "integer" end end end end end
+  end
+  def native_c_enc(nv_code: string, nv_value: string): string do
+    if nv_code == "f64" do "Kernel._nif_bits(" <> nv_value <> ")" else
+    if nv_code == "f32" do "Kernel._nif_single(" <> nv_value <> ")" else
+    if nv_code == "bool" do "(if " <> nv_value <> " do 1 else 0 end)" else
+    if nv_code == "cs" do "Kernel._nif_cstr(" <> nv_value <> ")" else
+    if nv_code == "ws" do "Kernel._nif_wide(" <> nv_value <> ")" else
+    if nv_code == "bin" do "Kernel._nif_bytes(" <> nv_value <> ")" else
+    if nv_code == "buf" do "Kernel._nif_buffer_at(" <> nv_value <> ")" else nv_value end end end end end end end
+  end
+  def native_c_dec(nv_code: string, nv_call: string): string do
+    nv_bits = if String.length(nv_code) >= 2 do String.slice(nv_code, 1, 2) else "" end
+    if nv_code in ["i64", "u64", "p"] do nv_call else
+    if String.starts_with?(nv_code, "i") do "Kernel._nif_signed(" <> nv_call <> ", " <> nv_bits <> ")" else
+    if String.starts_with?(nv_code, "u") do "Kernel._nif_unsigned(" <> nv_call <> ", " <> nv_bits <> ")" else
+    if nv_code == "f64" do "Kernel._nif_double_result(" <> nv_call <> ")" else
+    if nv_code == "f32" do "Kernel._nif_single_result(" <> nv_call <> ")" else
+    if nv_code == "bool" do "(Kernel._nif_unsigned(" <> nv_call <> ", 8) != 0)" else
+    if nv_code == "cs" do "Kernel._nif_cstring_at(" <> nv_call <> ")" else
+    if nv_code == "ws" do "Kernel._nif_wide_at(" <> nv_call <> ")" else "Kernel._nif_ok(" <> nv_call <> ")" end end end end end end end end
   end
   # Why a native function's @spec cannot be taken, "" where it can: the
   # parser says it where the @spec stands (AlchemParse.constant_decl).

@@ -1524,12 +1524,16 @@
     Sys.poke(k, a)
     Sys.poke(k + 8, b)
     Sys.poke(k + 16, c)
-    # (On Windows the arguments in their order from 512, how many at 624:
-    # spec/windows.md, nw_native.)
-    Sys.poke(k + 512, a)
-    Sys.poke(k + 520, b)
-    Sys.poke(k + 528, c)
-    Sys.poke(k + 624, 3)
+    # (On Windows the arguments in their order from 704, how many at 696:
+    # spec/windows.md, nw_native; elsewhere none on the stack.)
+    if Sys.windows() == 1 do
+      Sys.poke(k + 704, a)
+      Sys.poke(k + 712, b)
+      Sys.poke(k + 720, c)
+      Sys.poke(k + 696, 3)
+    else
+      Sys.poke(k + 696, 0)
+    end
     Sys.native(f, k)
   end
 # The four bytes at an address, as a number.
@@ -1699,7 +1703,8 @@
 # 1 when the C string at address is the text.
 #: _nif_is/2
   def _nif_is(address: integer, text: string): boolean do
-    Sys.len(address) == byte_size(text) and Sys.same(address, Sys.addr(text), byte_size(text)) == 1
+    # (Sys.same of no bytes compares nothing, and says nothing either.)
+    Sys.len(address) == byte_size(text) and (byte_size(text) == 0 or Sys.same(address, Sys.addr(text), byte_size(text)) == 1)
   end
 # The address of a module's function in the table, 0 for none; a function
 # the library declares with other types than the program's @spec fails.
@@ -1744,6 +1749,7 @@
       end
       Sys.poke(k + 264, Sys.peek(k + 144))
       Sys.poke(k + 280, 0)
+      Sys.poke(k + 696, 0)
       Kernel._nif_unmap(Sys.peek(k + 336))
       Sys.poke(k + 336, 0)
     end
@@ -1970,22 +1976,220 @@
     if failed != 0 do raise("Erlang error: " <> inspect(Sys.text(failed, Sys.len(failed)))) end
     r
   end
+# Functions of a library of the system's, declared with use NIF and
+# @native (spec/alchem-native.md, "A system's libraries"): the function a
+# module's name stands for, found once and kept in the table with no types.
+#: _nif_direct/6 needs _nif_block/0 _nif_sweep/1 _nif_seek/5 _nif_begin/3 _nif_dl/1 _nif_c/4 _nif_keep/2 _nif_keep_entry/5 Sys.z/1
+  def _nif_direct(module: string, name: string, linux: string, macos: string, windows: string, symbol: string): integer do
+    k = Kernel._nif_block()
+    Kernel._nif_sweep(k)
+    found = Kernel._nif_seek(k, module, name, "", 0)
+    f = if found != 0 do found else
+      path = if Sys.windows() == 1 do windows else if Sys.arm() == 3 do macos else linux end end
+      if path == "" do raise("the module " <> module <> " names no library for this system (use NIF)") end
+      h = Kernel._nif_c(Kernel._nif_dl(0), Sys.z(path), 2, 0)
+      if h == 0 do
+        e = Kernel._nif_c(Kernel._nif_dl(2), 0, 0, 0)
+        raise("the library " <> path <> " of " <> module <> " cannot be loaded: " <> Sys.text(e, Sys.len(e)))
+      end
+      g = Kernel._nif_c(Kernel._nif_dl(1), h, Sys.z(symbol), 0)
+      if g == 0 do raise("the library " <> path <> " has no function " <> symbol <> " (" <> name <> " of " <> module <> ")") end
+      Kernel._nif_keep_entry(k, Kernel._nif_keep(k, module), Kernel._nif_keep(k, name), Kernel._nif_keep(k, ""), g)
+      g
+    end
+    Kernel._nif_begin(k, [], 0)
+    f
+  end
+# A text kept for as long as the program runs, zero after it, in pages of the
+# library's own (the word at 648 of the block, and how much is used at 656).
+#: _nif_keep/2
+  def _nif_keep(k: integer, text: string): integer do
+    n = byte_size(text) + 8 - rem(byte_size(text), 8)
+    if Sys.peek(k + 648) == 0 or Sys.peek(k + 656) + n > 65536 do
+      m = Sys.call(9, 0, 65536 + n, 3, 34, -1, 0)
+      if m < 0 do System.halt(71) end
+      Sys.poke(k + 648, m)
+      Sys.poke(k + 656, 0)
+    end
+    at = Sys.peek(k + 648) + Sys.peek(k + 656)
+    Sys.copy(at, Sys.addr(text), byte_size(text))
+    Sys.poke(k + 656, Sys.peek(k + 656) + n)
+    at
+  end
+#: _nif_keep_entry/5
+  def _nif_keep_entry(k: integer, module: integer, name: integer, types: integer, f: integer): integer do
+    held = Sys.peek(k + 136)
+    if held >= 32768 do raise("too many native functions") end
+    at = Sys.peek(k + 128) + held * 32
+    Sys.poke(at, module)
+    Sys.poke(at + 8, name)
+    Sys.poke(at + 16, types)
+    Sys.poke(at + 24, f)
+    Sys.poke(k + 136, held + 1)
+  end
+# The call of such a function with its arguments as words in their order
+# (a float as its bits) and order, a letter for each: f for a float, i for
+# any other. Each is placed as the system's convention places it: on
+# Windows by its place, from 704 (nw_native); elsewhere the others in the integer
+# registers (six on x86-64, eight on ARM64: 0 to 40 and 680, 688), the
+# floats in eight (48 to 104), and what is left on the stack from 704, in
+# order, how many at 696.
+#: _nif_invoke/3 needs _nif_block/0 _nif_place/8 _nif_windows_place/4
+  def _nif_invoke(f: integer, words: list[integer], order: string): integer do
+    k = Kernel._nif_block()
+    if Sys.windows() == 1 do Kernel._nif_windows_place(k, words, 0, length(words)) else
+      Kernel._nif_place(k, words, Sys.addr(order), 0, 0, 0, 0, if Sys.arm() == 0 do 6 else 8 end)
+    end
+    r = Sys.native(f, k)
+    Sys.poke(k + 696, 0)
+    r
+  end
+#: _nif_windows_place/4
+  def _nif_windows_place(k: integer, words: list[integer], i: integer, n: integer): integer do
+    if n > 32 do raise("a function of a system's library takes at most 32 arguments on Windows") end
+    case words do
+      [] -> Sys.poke(k + 696, n)
+      [w | rest] ->
+        Sys.poke(k + 704 + 8 * i, w)
+        Kernel._nif_windows_place(k, rest, i + 1, n)
+    end
+  end
+#: _nif_place/8
+  def _nif_place(k: integer, words: list[integer], order: integer, i: integer, ints: integer, floats: integer, stacked: integer, registers: integer): integer do
+    case words do
+      [] -> Sys.poke(k + 696, stacked)
+      [w | rest] ->
+        if stacked >= 32 do raise("a function of a system's library takes at most 32 arguments past its registers") end
+        if Sys.byte(order + i) == 102 do
+          if floats < 8 do Sys.poke(k + 48 + 8 * floats, w) else Sys.poke(k + 704 + 8 * stacked, w) end
+          Kernel._nif_place(k, rest, order, i + 1, ints, floats + 1, if floats < 8 do stacked else stacked + 1 end, registers)
+        else
+          if ints < registers do Sys.poke(if ints < 6 do k + 8 * ints else k + 680 + 8 * (ints - 6) end, w) else Sys.poke(k + 704 + 8 * stacked, w) end
+          Kernel._nif_place(k, rest, order, i + 1, ints + 1, floats, if ints < registers do stacked else stacked + 1 end, registers)
+        end
+    end
+  end
+# C's integers of fewer bits than 64, as a function gives them: the low
+# bits, with or without their sign.
+#: _nif_signed/2
+  def _nif_signed(r: integer, bits: integer): integer do
+    if bits >= 64 do r else
+      v = r &&& ((1 <<< bits) - 1)
+      if v >= (1 <<< (bits - 1)) do v - (1 <<< bits) else v end
+    end
+  end
+#: _nif_unsigned/2
+  def _nif_unsigned(r: integer, bits: integer): integer do
+    if bits >= 64 do r else r &&& ((1 <<< bits) - 1) end
+  end
+# A float of 32 bits, as given (its bits, low in the word) and as given back
+# (the low 32 bits of the float register, kept at 112).
+#: _nif_single/1 needs Binary._narrow/1
+  def _nif_single(x: float): integer do Binary._narrow(x) end
+#: _nif_single_result/1 needs _nif_block/0 Binary._float/2
+  def _nif_single_result(r: integer): float do
+    Binary._float(Sys.peek(Kernel._nif_block() + 112) &&& 4294967295, 32)
+  end
+#: _nif_double_result/1 needs _nif_block/0
+  def _nif_double_result(r: integer): float do
+    f: float = Process.__any(Sys.peek(Kernel._nif_block() + 112))
+    f
+  end
+# A string as a C string, with a zero byte after it, in the call's room.
+#: _nif_cstr/1 needs _nif_alloc/1
+  def _nif_cstr(text: string): integer do
+    n = byte_size(text)
+    a = Kernel._nif_alloc(n + 8)
+    Sys.copy(a, Sys.addr(text), n)
+    Sys.poke(a + n, 0)
+    a
+  end
+# A binary's bytes in the call's room, for a function that reads a struct.
+#: _nif_bytes/1 needs _nif_alloc/1
+  def _nif_bytes(data: string): integer do
+    a = Kernel._nif_alloc(byte_size(data) + 8)
+    Sys.copy(a, Sys.addr(data), byte_size(data))
+    a
+  end
+# A string in UTF-16 with a zero unit after it (Windows' wide strings), in
+# the call's room: each code point of its UTF-8 one unit, or two above
+# U+FFFF.
+#: _nif_wide/1 needs _nif_alloc/1 _nif_units/5
+  def _nif_wide(text: string): integer do
+    n = byte_size(text)
+    a = Kernel._nif_alloc(4 * n + 16)
+    Kernel._nif_units(Sys.addr(text), 0, n, a, 0)
+  end
+#: _nif_units/5 needs _nif_unit/2
+  def _nif_units(from: integer, i: integer, n: integer, a: integer, j: integer): integer do
+    if i >= n do
+      Sys.poke(a + 2 * j, 0)
+      a
+    else
+      c = Sys.byte(from + i)
+      {point, size} = if c < 128 do {c, 1} else
+        if c < 224 do {((c &&& 31) <<< 6) ||| (Sys.byte(from + i + 1) &&& 63), 2} else
+          if c < 240 do {((c &&& 15) <<< 12) ||| ((Sys.byte(from + i + 1) &&& 63) <<< 6) ||| (Sys.byte(from + i + 2) &&& 63), 3} else
+            {((c &&& 7) <<< 18) ||| ((Sys.byte(from + i + 1) &&& 63) <<< 12) ||| ((Sys.byte(from + i + 2) &&& 63) <<< 6) ||| (Sys.byte(from + i + 3) &&& 63), 4}
+          end
+        end
+      end
+      if point >= 65536 do
+        v = point - 65536
+        Kernel._nif_unit(a + 2 * j, 55296 + (v >>> 10))
+        Kernel._nif_unit(a + 2 * j + 2, 56320 + (v &&& 1023))
+        Kernel._nif_units(from, i + size, n, a, j + 2)
+      else
+        Kernel._nif_unit(a + 2 * j, point)
+        Kernel._nif_units(from, i + size, n, a, j + 1)
+      end
+    end
+  end
+# Two bytes at an address, the low first (the word after them is left zero:
+# units are written in order, each over the zeros of the one before).
+#: _nif_unit/2
+  def _nif_unit(at: integer, u: integer): integer do Sys.poke(at, u) end
+# Where a buffer's bytes are, for a function to write.
+#: _nif_buffer_at/1
+  def _nif_buffer_at(b: NIF.Buffer): integer do Sys.addr(b.bytes) end
+# A C string a function gave, "" for none.
+#: _nif_cstring_at/1
+  def _nif_cstring_at(p: integer): string do
+    if p == 0 do "" else Sys.text(p, Sys.len(p)) end
+  end
+# A string in UTF-16 a function gave, up to its zero unit, in UTF-8.
+#: _nif_wide_at/1 needs _nif_points/3 List.to_string/1 Enum.reverse/1
+  def _nif_wide_at(p: integer): string do
+    if p == 0 do "" else List.to_string(Enum.reverse(Kernel._nif_points(p, 0, []))) end
+  end
+#: _nif_points/3
+  def _nif_points(p: integer, i: integer, made: list[integer]): list[integer] do
+    u = Sys.byte(p + 2 * i) + 256 * Sys.byte(p + 2 * i + 1)
+    if u == 0 do made else
+      if u >= 55296 and u < 56320 do
+        w = Sys.byte(p + 2 * i + 2) + 256 * Sys.byte(p + 2 * i + 3)
+        Kernel._nif_points(p, i + 2, [65536 + ((u - 55296) <<< 10) + (w - 56320) | made])
+      else
+        Kernel._nif_points(p, i + 1, [u | made])
+      end
+    end
+  end
 # Windows' convention places each argument by its place, a float or not
-# (nw_native): the words from 512 are the alchem_env, then the arguments in
+# (nw_native): the words from 704 are the alchem_env, then the arguments in
 # the order of the function's types (at, n bytes; one before the colon is a
-# float, from 48, or another, from 8), and their number is at 624.
+# float, from 48, or another, from 8), and their number is at 696.
 #: _nif_ordered/6 needs _nif_term_end/2
   def _nif_ordered(k: integer, at: integer, n: integer, i: integer, words: integer, floats: integer): integer do
     if i >= n or Sys.byte(at + i) == 58 do
-      Sys.poke(k + 512, k + 256)
-      Sys.poke(k + 624, words + floats)
+      Sys.poke(k + 704, k + 256)
+      Sys.poke(k + 696, words + floats)
     else
       e = Kernel._nif_term_end(at, i)
       if Sys.byte(at + i) == 102 do
-        Sys.poke(k + 512 + 8 * (words + floats), Sys.peek(k + 48 + 8 * floats))
+        Sys.poke(k + 704 + 8 * (words + floats), Sys.peek(k + 48 + 8 * floats))
         Kernel._nif_ordered(k, at, n, e, words, floats + 1)
       else
-        Sys.poke(k + 512 + 8 * (words + floats), Sys.peek(k + 8 * words))
+        Sys.poke(k + 704 + 8 * (words + floats), Sys.peek(k + 8 * words))
         Kernel._nif_ordered(k, at, n, e, words + 1, floats)
       end
     end

@@ -422,8 +422,8 @@ handler:
 # Sys.native(rdi function, rsi block) (spec/alchem-native.md), where the
 # handler sent the program, with RCX where it goes on and R11 its flags.
 # The function is called with Windows' convention on the stack whose top
-# the block has at 120: the block has the arguments in their order from 512
-# (the alchem_env first, a float as its bits) and how many at 624, and the
+# the block has at 120: the block has the arguments in their order from 704
+# (the alchem_env first, a float as its bits) and how many at 696, and the
 # first four are put both in RCX, RDX, R8, R9 and in XMM0 to XMM3, as a
 # function of any of those types reads them; the float it gives is kept at
 # 112. Every register but RAX, RCX and R11 is as it was after, as Linux
@@ -458,7 +458,7 @@ nw_native:
         sub rax, 8388608
         mov gs:[0x10], rax
         # Room for what is passed on the stack, above 32 bytes of shadow.
-        mov rcx, [rsi+624]
+        mov rcx, [rsi+696]
         sub rcx, 4
         jg 1f
         xor ecx, ecx
@@ -470,15 +470,15 @@ nw_native:
 2:
         cmp rax, rcx
         jge 3f
-        mov rdx, [rsi+rax*8+544]
+        mov rdx, [rsi+rax*8+736]
         mov [rsp+rax*8+32], rdx
         inc rax
         jmp 2b
 3:
-        mov rcx, [rsi+512]
-        mov rdx, [rsi+520]
-        mov r8, [rsi+528]
-        mov r9, [rsi+536]
+        mov rcx, [rsi+704]
+        mov rdx, [rsi+712]
+        mov r8, [rsi+720]
+        mov r9, [rsi+728]
         movq xmm0, rcx
         movq xmm1, rdx
         movq xmm2, r8

@@ -143,6 +143,14 @@ def held(alchem, cc, base, loader):
     shutil.copy(TESTS / 'ticker.exs', ticks / 'ticker.exs')
     ran = subprocess.run([str(alchem), 'ticker.exs'], cwd=ticks, capture_output=True, timeout=300)
     assert (ran.stdout, ran.returncode) == (b'another process ran meanwhile\n{42925, 50}\n', 0), ('ticker.exs', ran.stdout, ran.returncode, ran.stderr.decode(errors='replace')[-1000:])
+    # Plain C, called as a system's library is (use NIF, @native):
+    # tests/native/direct.c, every C type, arguments past the registers.
+    direct = base / 'direct'
+    direct.mkdir()
+    compiled(cc, TESTS / 'direct.c', direct / 'direct.so')
+    shutil.copy(TESTS / 'direct.exs', direct / 'direct.exs')
+    ran = subprocess.run([str(alchem), 'direct.exs'], cwd=direct, capture_output=True, timeout=300)
+    assert (ran.stdout, ran.returncode) == ((TESTS / 'direct.stdout').read_bytes(), 0), ('direct.exs', ran.stdout.decode(errors='replace'), ran.returncode, ran.stderr.decode(errors='replace')[-1000:])
     small = base / 'small'
     small.mkdir()
     (small / 'small.c').write_text(SMALL)
@@ -171,7 +179,7 @@ def held(alchem, cc, base, loader):
 
 
 def passed(name, where, lines, asked):
-    print(f'PASS {name}: {where}the {lines} lines of tests/native/conform.exs are what Elixir prints with the same library built for the BEAM{"" if asked is None else " (asked here too)" if isinstance(asked, bytes) else " (the Elixir here did not run it: " + asked + ")"}; {len(FAILING) - 2} libraries that are not there or not as declared fail with the reason, a type a native function does not take is refused where its @spec is, a library\'s own thread wakes the program through a signal, and NIF.load gives Elixir\'s {{:error, {{:load_failed, text}}}}; a program without one is static')
+    print(f'PASS {name}: {where}the {lines} lines of tests/native/conform.exs are what Elixir prints with the same library built for the BEAM{"" if asked is None else " (asked here too)" if isinstance(asked, bytes) else " (the Elixir here did not run it: " + asked + ")"}; {len(FAILING) - 2} libraries that are not there or not as declared fail with the reason, a type a native function does not take is refused where its @spec is, a library\'s own thread wakes the program through a signal, plain C is called as a system\'s library, and NIF.load gives Elixir\'s {{:error, {{:load_failed, text}}}}; a program without one is static')
 
 
 def builder():
