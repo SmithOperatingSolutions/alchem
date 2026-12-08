@@ -11,7 +11,9 @@
   spec/nif-take-x86_64.s, spec/nif-take-windows.s and spec/nif-take-arm64.s,
   the queue's take, into Kernel._nif_take_code, and spec/nif-dirty-x86_64.s,
   spec/nif-dirty-windows.s and spec/nif-dirty-arm64.s (for Linux, and with
-  DARWIN for macOS), a dirty call's thread, into Kernel._nif_dirty_code, as
+  DARWIN for macOS), a dirty call's thread, into Kernel._nif_dirty_code, and
+  spec/nif-worker-x86_64.s and spec/nif-worker-arm64.s, Linux's pooled thread
+  for dirty calls, into Kernel._nif_worker_code, as
   strings of bytes.
 
 On ARM64 the native call is the system layer's (scripts/x86-to-arm64.py),
@@ -91,6 +93,11 @@ def main():
     assert all(len(code) <= 256 for code in takes.values()), 'a take runs into the dirty calls\' code at 768'
     assert all(len(code) <= 256 for code in dirties.values()), 'a dirty call\'s code runs into the callbacks\' entries at 1024'
     kernel.write_text(re.sub(r'(  def _nif_dirty_code\(a: integer\): string do\n).*?(\n  end\n)', lambda m: m.group(1) + chosen(dirties, True) + m.group(2), kernel.read_text(), count=1, flags=re.S))
+    # A pooled thread for dirty calls, on Linux only: macOS runs them on
+    # libdispatch's threads and Windows on its own pool.
+    workers = {'x86': x86('nif-worker-x86_64.s'), 'windows': b'', 'arm': arm64('nif-worker-arm64.s'), 'darwin': b''}
+    assert all(len(code) <= 256 for code in workers.values()), 'a pooled thread runs past the callbacks\' code at 65536'
+    kernel.write_text(re.sub(r'(  def _nif_worker_code\(a: integer\): string do\n).*?(\n  end\n)', lambda m: m.group(1) + chosen(workers, True) + m.group(2), kernel.read_text(), count=1, flags=re.S))
     print('wrote the native calls\' and callbacks\' machine code')
 
 

@@ -5,6 +5,11 @@ defmodule Dirty do
   @spec note() :: integer
   def note(), do: NIF.error(:nif_not_loaded)
 
+  @native "dirty_thread"
+  @dirty true
+  @spec thread() :: NIF.u64()
+  def thread(), do: NIF.error(:nif_not_loaded)
+
   @native "dirty_elsewhere"
   @dirty true
   @spec elsewhere() :: integer
@@ -137,6 +142,15 @@ defmodule Main do
     IO.inspect(Dirty.even(10))
     IO.inspect(Dirty.word(1))
     IO.inspect(Dirty.nothing(10))
+
+    # One after another, the calls share the threads they run on.
+    ids = for _ <- 1..20, do: Dirty.thread()
+    n = length(Enum.uniq(ids))
+    IO.puts(if n <= 4, do: "threads are reused", else: "a thread each: #{n}")
+
+    # Thirty at once all give their answer.
+    for i <- 1..30, do: spawn(fn -> send(me, {:many, Dirty.slow(50, i)}) end)
+    IO.inspect(Enum.sum(for _ <- 1..30, do: (receive do {:many, v} -> v end)))
 
     try do
       Dirty.absent()

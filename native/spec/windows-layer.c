@@ -107,6 +107,8 @@ extern W u32 (*imp_FormatMessageW)(u32, const void *, u32, u32, u16 *, u32, void
 extern W u32 (*imp_GetFullPathNameW)(const u16 *, u32, u16 *, u16 **);
 extern W u32 (*imp_GetFileType)(u64);
 extern W i32 (*imp_PeekNamedPipe)(u64, void *, u32, u32 *, u32 *, u32 *);
+extern W i32 (*imp_GetConsoleMode)(u64, u32 *);
+extern W i32 (*imp_PeekConsoleInputW)(u64, void *, u32, u32 *);
 extern W u64 (*imp_CreateThread)(void *, u64, void *, void *, u32, u32 *);
 extern W i32 (*imp_SetNamedPipeHandleState)(u64, u32 *, u32 *, u32 *);
 extern W i32 (*imp_DeleteFileW)(const u16 *);
@@ -489,13 +491,36 @@ struct linux_pollfd { i32 fd; i16 events, revents; };
 struct windows_pollfd { SOCKET fd; i16 events, revents; };
 static struct windows_pollfd polled[FDS];
 
+/* Whether a console's read would give something now: in line mode (as a
+   terminal's canonical mode) once a line has been ended with Enter, else
+   once a key that gives a character is down. Each of its input records is
+   20 bytes: its kind (1 for a key) at 0, then whether the key is down at 4
+   and the character at 14. */
+static int console_ready(u64 h, u32 mode) {
+  static u8 records[20 * 128];
+  u32 n = 0;
+  if (!imp_PeekConsoleInputW(h, records, 128, &n)) return 1;   /* the read says why */
+  for (u32 i = 0; i < n; i++) {
+    u8 *r = records + 20 * i;
+    if (*(u16 *)r != 1 || !*(i32 *)(r + 4)) continue;
+    u16 c = *(u16 *)(r + 14);
+    if ((mode & 2) ? c == 13 : c != 0) return 1;           /* ENABLE_LINE_INPUT */
+  }
+  return 0;
+}
+
 /* What a descriptor that is not a socket is ready for: a pipe is ready to
-   read when it holds bytes or its writer has gone (PeekNamedPipe); any
-   other, and a pipe to write to, is ready for what it waits for. */
+   read when it holds bytes or its writer has gone (PeekNamedPipe), a
+   console when its read would give something (console_ready); any other,
+   and a pipe or console to write to, is ready for what it waits for. */
 static i16 other_ready(i32 fd, i16 events) {
   u64 h = handle_of((u64)fd);
   if (!h) return 0x20;                         /* POLLNVAL */
-  if (!(events & 1) || imp_GetFileType(h) != 3) return events & 5;   /* FILE_TYPE_PIPE */
+  u32 kind = (events & 1) ? imp_GetFileType(h) : 0;
+  u32 mode = 0;
+  if (kind == 2 && imp_GetConsoleMode(h, &mode))             /* FILE_TYPE_CHAR, a console */
+    return console_ready(h, mode) ? (i16)(events & 5) : (i16)(events & 4);
+  if (!(events & 1) || kind != 3) return events & 5;   /* FILE_TYPE_PIPE */
   u32 avail = 0;
   if (imp_PeekNamedPipe(h, 0, 0, 0, &avail, 0)) return avail ? (i16)((events & 5)) : (i16)(events & 4);
   return (imp_GetLastError() == 109) ? (i16)(1 | 0x10) : (i16)8;     /* broken: the end; else POLLERR */

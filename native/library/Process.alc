@@ -955,10 +955,41 @@
       throw(%Process.Exit{r: 0})
     else 0 end
   end
-#: _abnormal/1
+# Whether a process ended badly: not with normal, shutdown or {:shutdown,
+# reason} (but {:shutdown, n} with n below 0, which Elixir's halt refuses).
+#: _abnormal/1 needs _shut/1
   def _abnormal(r: integer): integer do
     s: string = Process.__any(r)
-    if s == "normal" or s == "shutdown" do 0 else 1 end
+    if s == "normal" or s == "shutdown" do 0 else Process._shut(s) end
+  end
+#: _shut/1 needs String.starts_with?/2
+  def _shut(s: string): integer do
+    if String.starts_with?(s, "{:shutdown, ") do
+      if Sys.byte(Sys.addr(s) + 12) == 45 do 1 else 0 end
+    else 1 end
+  end
+# The status a program ends with when main ends with {:shutdown, n}, n an
+# integer: its low byte, as Elixir's halt gives it; -1 for any other reason.
+#: _shutdown_code/1 needs _shutdown_digits/3 String.starts_with?/2 String.ends_with?/2
+  def _shutdown_code(s: string): integer do
+    if String.starts_with?(s, "{:shutdown, ") do
+      if String.ends_with?(s, "}") do Process._shutdown_digits(s, 12, 0) else -1 end
+    else -1 end
+  end
+# The digits of s from i to its last byte, as a number's low byte; -1 when
+# there are none, when one is not a digit, or past eighteen of them.
+#: _shutdown_digits/3
+  def _shutdown_digits(s: string, i: integer, n: integer): integer do
+    if i >= byte_size(s) - 1 do
+      if i == 12 do -1 else n &&& 255 end
+    else
+      if i > 29 do -1 else
+        c = Sys.byte(Sys.addr(s) + i)
+        if c < 48 do -1 else
+          if c > 57 do -1 else Process._shutdown_digits(s, i + 1, n * 10 + c - 48) end
+        end
+      end
+    end
   end
 # What a failing process would have written had it been the program: its
 # place, its reason and its calls. A copy of the program writes them into
@@ -1065,7 +1096,7 @@
 # asked to stop and awaited. f is 1 when the main process failed: a failure
 # of its own passes on from here, and one it was stopped for is written.
 # The status the program ends with.
-#: _close/1 needs Sys.put/3 Sys.state/0 _abnormal/1 _last/2 _exits/2
+#: _close/1 needs Sys.put/3 Sys.state/0 _abnormal/1 _shutdown_code/1 _last/2 _exits/2
   def _close(f: integer): integer do
     g = Sys.peek(Sys.state() + 96)
     # System.at_exit's functions, unless System.stop ends the program.
@@ -1081,7 +1112,10 @@
         if Sys.peek(r + 360) == 0 do 0 else
           w = Sys.peek(r + 176)
           t = Sys.peek(r + 184)
-          if Process._abnormal(w) == 0 do Sys.call(60, if e < 0 do 0 else e end) else
+          if Process._abnormal(w) == 0 do
+            c = Process._shutdown_code(Process.__any(w))
+            Sys.call(60, if c >= 0 do c else if e < 0 do 0 else e end end)
+          else
             s: string = Process.__any(w)
             m: string = if t != 0 do Process.__any(t) else "<runtime>: " <> s <> "\n" end
             Sys.put(2, Sys.addr(m), byte_size(m))
