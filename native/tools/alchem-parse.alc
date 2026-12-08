@@ -31,6 +31,13 @@ defmodule AlchemParse do
   def obj(fields: list[tuple[string, AlchemJson.J]]): AlchemJson.J do AlchemJson.J.object(fields) end
   def set(o: AlchemJson.J, changes: list[tuple[string, AlchemJson.J]]): AlchemJson.J do AlchemJson.put_all(o, changes) end
   def get(o: AlchemJson.J, name: string): AlchemJson.J do AlchemJson.get(o, name) end
+  # set, adding the fields the object does not have yet.
+  def added(o: AlchemJson.J, changes: list[tuple[string, AlchemJson.J]]): AlchemJson.J do
+    case AlchemJson.put_all(o, changes) do
+      AlchemJson.J.object(fields) -> AlchemJson.J.object(fields ++ Enum.filter(changes, fn {k, _} -> not Enum.any?(fields, fn {f, _} -> f == k end) end))
+      other -> other
+    end
+  end
   def text(o: AlchemJson.J, name: string): string do AlchemJson.text_of(AlchemJson.get(o, name)) end
   def items(o: AlchemJson.J, name: string): list[AlchemJson.J] do AlchemJson.items_of(AlchemJson.get(o, name)) end
   def null?(v: AlchemJson.J): boolean do AlchemJson.null?(v) end
@@ -584,11 +591,11 @@ defmodule AlchemParse do
 
   def map_patterns(p: P, keys: list[AlchemJson.J], children: list[AlchemJson.J], keyed: list[string]): result[tuple[tuple[list[AlchemJson.J], list[AlchemJson.J], list[string]], P], string] do
     # key: pattern matches the atom key :key; the keys written so are kept.
-    if peek(p).kind == "identifier" and ahead(p, 1).kind == ":" do
-      name = peek(p)
+    if keyword_next?(p) do
+      text = key_text(peek(p))
       with ok({value, p3}) <- pattern_of(adv_n(p, 2)) do
-        key = set(literal("atom"), [{"Text", s(name.text)}])
-        if peek(p3).kind != "," do ok({{Enum.reverse([key | keys]), Enum.reverse([value | children]), Enum.reverse([name.text | keyed])}, p3}) else map_patterns(adv(p3), [key | keys], [value | children], [name.text | keyed]) end
+        key = set(literal("atom"), [{"Text", s(text)}])
+        if peek(p3).kind != "," do ok({{Enum.reverse([key | keys]), Enum.reverse([value | children]), Enum.reverse([text | keyed])}, p3}) else map_patterns(adv(p3), [key | keys], [value | children], [text | keyed]) end
       else
         error(why) -> error(why)
       end
@@ -931,9 +938,21 @@ end
       end
     end
   end
-  # An argument written name: value.
+  # An argument written name: value, or "name": value as Elixir writes an
+  # atom key that is not a plain name.
   def keyword_next?(p: P): boolean do
-    peek(p).kind == "identifier" and ahead(p, 1).kind == ":"
+    t = peek(p)
+    if ahead(p, 1).kind != ":" do false else
+      if t.kind == "identifier" do true else
+        if t.kind != "string" do false else
+          if ahead(p, 2).kind == ":" do false else not String.contains?(t.text, "\#{") end
+        end
+      end
+    end
+  end
+  # The atom a key written name: or "name": stands for.
+  def key_text(t: AlchemLexer.Token): string do
+    if t.kind == "string" do unquote(t.text) else t.text end
   end
   # The arguments f(x, name: value, ...) ends with, as Elixir writes them:
   # one keyword list, the last argument, kept apart from a list written
@@ -942,7 +961,7 @@ end
     key = peek(p)
     if not keyword_next?(p) do error(problem(key.line, key.column, "arguments written name: value come after the others")) else
       with ok({value, p1}) <- expr_at(adv_n(p, 2), 0) do
-        name = expr_of("literal", key.line, key.column, [{"Value", set(literal("atom"), [{"Text", s(key.text)}])}])
+        name = expr_of("literal", key.line, key.column, [{"Value", set(literal("atom"), [{"Text", s(key_text(key))}])}])
         pair = expr_of("tuple", key.line, key.column, [{"Op", s("keyword")}, {"Args", AlchemJson.J.list([name, value])}])
         if peek(p1).kind != "," do ok({set(list, [{"Args", made(Enum.reverse([pair | pairs]))}]), p1}) else trailing_keywords(adv(p1), list, [pair | pairs]) end
       else
@@ -1192,7 +1211,7 @@ end
         p1 = adv(p)
         # %{map | key => value, key: value}: the map with those keys'
         # values replaced, as Elixir writes an update.
-        based = if peek(p1).kind == "}" or (peek(p1).kind == "identifier" and ahead(p1, 1).kind == ":") do ok({none, p1}) else
+        based = if peek(p1).kind == "}" or keyword_next?(p1) do ok({none, p1}) else
           with ok({first, q}) <- expr_at(p1, 0) do
             if peek(q).kind == "|" do ok({some(first), adv(q)}) else ok({none, p1}) end
           else
@@ -1322,9 +1341,9 @@ end
 
   def map_entries(p: P, keys: list[AlchemJson.J], values: list[AlchemJson.J]): result[tuple[tuple[list[AlchemJson.J], list[AlchemJson.J]], P], string] do
     # key: value is the atom key :key, as in a keyword list.
-    keyed = if peek(p).kind == "identifier" and ahead(p, 1).kind == ":" do
+    keyed = if keyword_next?(p) do
       name = peek(p)
-      ok({expr_of("literal", name.line, name.column, [{"Value", set(literal("atom"), [{"Text", s(name.text)}])}, {"Op", s("keyword")}]), adv_n(p, 2)})
+      ok({expr_of("literal", name.line, name.column, [{"Value", set(literal("atom"), [{"Text", s(key_text(name))}])}, {"Op", s("keyword")}]), adv_n(p, 2)})
     else
       with ok({key, p1}) <- expr_at(p, 0),
            ok({_, p2}) <- expect(p1, "=>", "") do
@@ -1367,9 +1386,9 @@ end
         error(why) -> error(why)
       end
     else
-    if listed and key.kind == "identifier" and ahead(p0, 1).kind == ":" do
+    if listed and keyword_next?(p0) do
       with ok({value, p1}) <- expr_at(adv_n(p0, 2), 0) do
-        name = expr_of("literal", key.line, key.column, [{"Value", set(literal("atom"), [{"Text", s(key.text)}])}])
+        name = expr_of("literal", key.line, key.column, [{"Value", set(literal("atom"), [{"Text", s(key_text(key))}])}])
         pair = expr_of("tuple", key.line, key.column, [{"Op", s("keyword")}, {"Args", AlchemJson.J.list([name, value])}, {"Comments", made_strs(above)}])
         if peek(p1).kind != "," do ok({{Enum.reverse([pair | done]), nul()}, p1}) else elements(adv(p1), listed, [pair | done]) end
       else
@@ -2571,6 +2590,11 @@ end
     end
   end
   def function_body(f: AlchemJson.J, guard: AlchemJson.J, p6: P): result[tuple[AlchemJson.J, P], string] do
+    # def name(a, b \\ 0) with no body, as Elixir writes the head of a
+    # function of clauses to give their defaults (headed).
+    if peek(p6).text != "do" and AlchemJson.null?(guard) and peek(p6).line > line_of(f) and Enum.any?(items(f, "Params"), fn q -> not null?(get(q, "Default")) end) do ok({added(f, [{"Head", b(true)}]), p6}) else function_block(f, guard, p6) end
+  end
+  def function_block(f: AlchemJson.J, guard: AlchemJson.J, p6: P): result[tuple[AlchemJson.J, P], string] do
     with ok({_, p7}) <- expect(p6, "identifier", "do"),
          ok({body, p8}) <- block(p7, false),
          ok({_, p9}) <- expect(p8, "identifier", "end") do
@@ -2579,6 +2603,50 @@ end
       error(why) -> error(why)
     end
   end
+  # The text of a default value, from its tokens up to the token after it
+  # (a space after a comma and a colon, as a constant is written).
+  def default_text(p: P, after: AlchemLexer.Token, done: string): string do
+    t = peek(p)
+    if t.kind == "EOF" or (t.line == after.line and t.column == after.column) do done else
+      written = if t.kind == "atom" and not String.starts_with?(t.text, ":") do ":" <> t.text else t.text end
+      default_text(adv(p), after, done <> written <> (if t.kind in [",", ":"] do " " else "" end))
+    end
+  end
+  # The heads of functions of clauses: their defaults given the first
+  # clause after each of the same name and arity, and the heads left out.
+  def headed(functions: list[AlchemJson.J]): list[AlchemJson.J] do
+    if not Enum.any?(functions, fn f -> truth_of(f, "Head") end) do functions else heads_given(functions, AlchemJson.J.null, []) end
+  end
+  def heads_given(rest: list[AlchemJson.J], head: AlchemJson.J, done: list[AlchemJson.J]): list[AlchemJson.J] do
+    case rest do
+      [] -> done
+      [f | more] ->
+        if truth_of(f, "Head") do heads_given(more, f, done) else
+          if not null?(head) and text(head, "Name") == text(f, "Name") and length(items(head, "Params")) == length(items(f, "Params")) do heads_given(more, AlchemJson.J.null, done ++ [defaults_given(f, head)]) else heads_given(more, head, done ++ [f]) end
+        end
+    end
+  end
+  # (The compiler is given the default where the first clause names its
+  # parameter, AlchemTyping.inferred_noted: HeadDefault.)
+  # A function without the texts its defaults were written with, which
+  # only a head's need (defaults_given).
+  def texts_dropped(f: AlchemJson.J): AlchemJson.J do
+    params = items(f, "Params")
+    if not Enum.any?(params, fn q -> not null?(get(q, "DefaultText")) end) do f else
+      set(f, [{"Params", AlchemJson.J.list(Enum.map(params, fn q -> without_key(q, "DefaultText") end))}])
+    end
+  end
+  def without_key(o: AlchemJson.J, key: string): AlchemJson.J do
+    case o do
+      AlchemJson.J.object(fields) -> AlchemJson.J.object(Enum.filter(fields, fn {k, _} -> k != key end))
+      other -> other
+    end
+  end
+  def defaults_given(f: AlchemJson.J, h: AlchemJson.J): AlchemJson.J do
+    params = Enum.map(Enum.zip(items(f, "Params"), items(h, "Params")), fn {q, hq} -> if null?(get(hq, "Default")) do q else added(q, [{"Default", get(hq, "Default")}, {"HeadDefault", get(hq, "DefaultText")}]) end end)
+    set(f, [{"Params", AlchemJson.J.list(params)}])
+  end
+  def truth_of(o: AlchemJson.J, name: string): boolean do AlchemJson.truth_of(get(o, name)) end
   def function_params(p: P, is_extern: boolean, done: list[AlchemJson.J]): result[tuple[list[AlchemJson.J], P], string] do
     with ok({pat, p1}) <- bound_pattern(p) do
       base = pattern_parameter(pat)
@@ -2597,7 +2665,7 @@ end
                 error(why) -> error(why)
                 ok({value, p3}) ->
                   if not constant_default?(value) do error(problem(mark.line, mark.column, "a default value is a constant: literals, lists, tuples and maps of them, none, some(...), ok(...) or error(...)")) else
-                    ok({set(param, [{"Default", value}]), p3})
+                    ok({added(param, [{"Default", value}, {"DefaultText", s(default_text(adv(p2), peek(p3), ""))}]), p3})
                   end
               end
             end
@@ -2795,6 +2863,12 @@ end
     requires: list[AlchemJson.J]
     imports: list[string]
     import_positions: list[AlchemJson.J]
+    # import ExUnit... and require Module, as Elixir writes them: no code,
+    # kept for the formatter.
+    directives: list[AlchemJson.J]
+    # The @specs of the module, as Elixir writes them: the types they give
+    # the functions they name where those are untyped.
+    specs: list[AlchemJson.J]
     # While the declarations are read the functions, the notes above them
     # and their @doc texts are each a list with the last one first, and
     # made is how many functions there are: a list added to at its end, and
@@ -3261,7 +3335,12 @@ end
     else
       # (require Logger, as Elixir writes it to use a module's macros: the
       # library's are there without it.)
-      if keyword.text == "require" and next.kind == "identifier" and upper_first?(next.text) do declarations(module_path_past(adv_n(p1, 2)), m0, false) else
+      if keyword.text == "require" and next.kind == "identifier" and upper_first?(next.text) do declarations(module_path_past(adv_n(p1, 2)), %M{m0 | directives: m0.directives ++ [directive_j("require", next, AlchemJson.J.null)]}, false) else
+      if keyword.text == "import" and next.kind == "identifier" and upper_first?(next.text) do
+        with ok({p2, options}) <- module_import(p1, keyword, next) do declarations(p2, %M{m0 | directives: m0.directives ++ [directive_j("import", next, options)]}, false) else
+          error(why) -> error(why)
+        end
+      else
       if keyword.text == "require" do
         with ok({req, p2}) <- require_decl(adv(p1), keyword) do
           {p3, m1} = attach(p2, m0, doc, "require:" <> text(req, "Path"))
@@ -3299,7 +3378,26 @@ end
         end
       end
       end
+      end
     end
+  end
+  # import of a module, as Elixir writes it in a module: ExUnit's, whose
+  # functions (assert, assert_raise, refute, capture_io) are there without
+  # it, with what follows it (only: [...], except: [...]). Another module's
+  # functions are called by its name.
+  def module_import(p: P, keyword: AlchemLexer.Token, first: AlchemLexer.Token): result[tuple[P, AlchemJson.J], string] do
+    past = module_path_past(adv_n(p, 2))
+    if hd(String.split(first.text, ".")) != "ExUnit" do error(problem(keyword.line, keyword.column, "import of a module is taken for ExUnit's modules only; call " <> first.text <> "'s functions by its name")) else
+      if peek(past).kind != "," do ok({past, AlchemJson.J.null}) else
+        at = peek(adv(past))
+        with ok({options, p1}) <- trailing_keywords(adv(past), expr_of("list", at.line, at.column, [{"Op", s("keywords")}]), []) do ok({p1, options}) else
+          error(why) -> error(why)
+        end
+      end
+    end
+  end
+  def directive_j(word: string, name: AlchemLexer.Token, options: AlchemJson.J): AlchemJson.J do
+    obj([{"Word", s(word)}, {"Module", s(name.text)}, {"Options", options}, {"Line", n(name.line)}])
   end
   # Past the rest of a module's name, .Part after .Part.
   def module_path_past(p: P): P do
@@ -3396,8 +3494,11 @@ end
     else
     # A @spec, as Elixir writes it, is kept as written above the function
     # when formatting (the compiler reads the @spec of a native function
-    # through AlchemModules.native_text, and refuses any other).
-    if p.keep and kind.text == "spec" do spec_mark(p, m, doc, keyword) else
+    # through AlchemModules.native_text), and so are the @native and @dirty
+    # above a native function's @spec. Otherwise a @spec gives the function
+    # it names its types (specced).
+    if p.keep and kind.text in ["spec", "native", "dirty"] do spec_mark(p, m, doc, keyword) else
+    if kind.text == "spec" do declarations(spec_through(adv_n(p, 2), 0, keyword.line, ""), %M{m | specs: m.specs ++ [spec_read(adv_n(p, 2))]}, false) else
     if kind.text in ["type", "typep", "opaque"] and ahead(p, 2).kind == "identifier" do
       with ok({decl, p1}) <- type_attribute(p) do declarations(p1, %M{m | types: m.types ++ [decl]}, false) else
         error(why) -> error(why)
@@ -3439,6 +3540,7 @@ end
     end
     end
     end
+    end
   end
   # The comments above a mark (@impl, @spec) stay above it, and those below
   # it stay between it and the function, as after a @doc.
@@ -3451,19 +3553,70 @@ end
       end
     end
   end
+  # Past a @spec: its line, the lines after while a bracket is open, and
+  # the line after a :: that ends one (the result written below).
+  def spec_through(p: P, depth: integer, line: integer, before: string): P do
+    t = peek(p)
+    if t.kind == "EOF" or (depth == 0 and t.line > line and before != "::") do p else
+      opened = if t.text in ["(", "[", "{", "<<"] do 1 else if t.text in [")", "]", "}", ">>"] do -1 else 0 end end
+      spec_through(adv(p), depth + opened, t.line, if t.kind == ":" and before == ":" do "::" else t.kind end)
+    end
+  end
+  # A @spec's name and types, p at its name: the types of its parameters
+  # and its result that are one type each ("" where not: a union, or a
+  # parameter written name :: type).
+  def spec_read(p: P): AlchemJson.J do
+    name = peek(p)
+    params = if ahead(p, 1).kind == "(" do spec_params(adv_n(p, 2), []) else {[], p} end
+    {types, after} = params
+    result = if peek(after).kind == ":" and ahead(after, 1).kind == ":" do spec_one(adv_n(after, 2), ["EOF"]) else "" end
+    obj([{"Name", s(name.text)}, {"Params", made_strs(types)}, {"Result", s(result)}, {"Line", n(name.line)}])
+  end
+  def spec_params(p: P, done: list[string]): tuple[list[string], P] do
+    if peek(p).kind == ")" do {done, adv(p)} else
+      typ = spec_one(p, [",", ")"])
+      past = spec_skip(p, 0)
+      if peek(past).kind == "," do spec_params(adv(past), done ++ [typ]) else {done ++ [typ], if peek(past).kind == ")" do adv(past) else past end} end
+    end
+  end
+  # One type where a following token is one of ends, "" otherwise.
+  def spec_one(p: P, ends: list[string]): string do
+    case type_name(p) do
+      ok({typ, p1}) -> if peek(p1).kind in ends or (ends == ["EOF"] and (peek(p1).line > peek(p).line or peek(p1).kind == "EOF")) do typ else "" end
+      error(_) -> ""
+    end
+  end
+  # Past one parameter's type: at the , or ) that ends it.
+  def spec_skip(p: P, depth: integer): P do
+    t = peek(p)
+    if t.kind == "EOF" or (depth == 0 and t.kind in [",", ")"]) do p else
+      opened = if t.text in ["(", "[", "{", "<<"] do 1 else if t.text in [")", "]", "}", ">>"] do -1 else 0 end end
+      spec_skip(adv(p), depth + opened)
+    end
+  end
+  # The functions given the types of their @specs where they are untyped, as
+  # if inferred (the compiler is given them so, AlchemTyping.inferred_noted).
+  def specced(functions: list[AlchemJson.J], specs: list[AlchemJson.J]): list[AlchemJson.J] do
+    if specs == [] do functions else
+      Enum.map(functions, fn f ->
+        case Enum.find(specs, fn sp -> text(sp, "Name") == text(f, "Name") and length(items(sp, "Params")) == length(items(f, "Params")) end) do
+          none -> f
+          some(sp) -> spec_applied(f, sp)
+        end
+      end)
+    end
+  end
+  def spec_applied(f: AlchemJson.J, sp: AlchemJson.J): AlchemJson.J do
+    types = Enum.map(items(sp, "Params"), fn j -> AlchemJson.text_of(j) end)
+    params = Enum.map(Enum.zip(items(f, "Params"), types), fn {q, typ} -> if text(q, "Type") == "" and typ != "" do added(q, [{"Type", s(typ)}, {"Inferred", b(true)}]) else q end end)
+    result = text(sp, "Result")
+    typed = if result != "" and text(f, "Type") in ["", "void"] do [{"Type", s(result)}, {"InferredType", b(true)}] else [] end
+    added(f, [{"Params", AlchemJson.J.list(params)}] ++ typed)
+  end
   def spec_mark(p: P, m: M, doc: list[string], keyword: AlchemLexer.Token): result[tuple[M, P], string] do
     {above, p1, m1} = above_mark(p, m, doc, keyword)
-    p2 = spec_end(adv_n(p1, 2), 0, keyword.line)
+    p2 = spec_through(adv_n(p1, 2), 0, keyword.line, "")
     declarations(p2, %M{m1 | impl: m1.impl ++ [{keyword, spec_text(p1.source, keyword.line, p2.last.line), above}]}, true)
-  end
-  # Past a @spec's type: the tokens of its line, and of the lines after it
-  # while a bracket is open.
-  def spec_end(p: P, depth: integer, line: integer): P do
-    t = peek(p)
-    if t.kind == "EOF" or (depth == 0 and t.line > line) do p else
-      opened = if t.text in ["(", "[", "{", "<<"] do 1 else if t.text in [")", "]", "}", ">>"] do -1 else 0 end end
-      spec_end(adv(p), depth + opened, t.line)
-    end
   end
   # The lines of the source from first to last, the first without its
   # indentation.
@@ -3742,7 +3895,7 @@ end
                ok({module, p2}) <- expect(p1, "identifier", "") do
             if module.text == "" or not upper_first?(module.text) do error(problem(module.line, module.column, "module must begin with uppercase letter")) else
               with ok({_, p3}) <- expect(p2, "identifier", "do") do
-                m = %M{name: module.text, line: module.line, column: module.column, leading: leading, trailing: [], doctests: [], module_doc: "", protocols: [], macros: [], uses: [], group_tags: [], constants: [], types: [], requires: [], imports: [], import_positions: [], functions: [], made: 0, docs: [], docstrings: []}
+                m = %M{name: module.text, line: module.line, column: module.column, leading: leading, trailing: [], doctests: [], module_doc: "", protocols: [], macros: [], uses: [], group_tags: [], constants: [], types: [], requires: [], imports: [], import_positions: [], directives: [], specs: [], functions: [], made: 0, docs: [], docstrings: []}
                 with ok({m1, p4}) <- declarations(p3, m, false),
                      ok(m2) <- documented(m1) do
                   {trail, p5} = before(p4, peek(p4))
@@ -3794,9 +3947,9 @@ end
       {"Library", b(false)}, {"Protocols", made(m.protocols)}, {"Macros", made(m.macros)}, {"Uses", made(m.uses)}, {"GroupTags", map_of(m.group_tags)},
       {"Constants", made(m.constants)}, {"Remotes", nul()}, {"Fetched", b(false)}, {"Replaced", nul()}, {"Types", made(record_decls(p.records) ++ m.types)},
       {"Requires", made(m.requires)}, {"Imports", made_strs(m.imports)}, {"ImportPositions", made(m.import_positions)},
-      {"ModuleLine", n(m.line)}, {"ModuleColumn", n(m.column)}, {"Source", s("")}, {"Functions", made(functions)},
+      {"ModuleLine", n(m.line)}, {"ModuleColumn", n(m.column)}, {"Source", s("")}, {"Functions", made(Enum.map(if p.keep do functions else specced(headed(functions), m.specs) end, fn f -> texts_dropped(f) end))},
       {"Statements", if null?(statements) do nul() else AlchemJson.J.list(shown_output) end}, {"Module", s(m.name)}, {"Output", s(output)},
-      {"Comparison", comparison}, {"Assertion", assertion}, {"Notes", map_of(p.noted)}])
+      {"Comparison", comparison}, {"Assertion", assertion}, {"Notes", map_of(p.noted)}] ++ (if m.directives == [] do [] else [{"Directives", made(m.directives)}] end))
   end
   # The structs of the records the module's types name (P.records).
   def record_decls(records: list[tuple[string, list[tuple[string, string]]]]): list[AlchemJson.J] do

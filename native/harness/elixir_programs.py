@@ -20,6 +20,8 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threads
+from concurrent.futures import ThreadPoolExecutor
 
 ROOT = Path(__file__).resolve().parents[1]
 PROGRAMS = ROOT / 'tests/elixir'
@@ -27,29 +29,22 @@ PROGRAMS = ROOT / 'tests/elixir'
 # The programs whose .exs, as Elixir writes it, alchem does not run yet, and
 # what each needs.
 WRITTEN = {
-    'assertions_in_programs': 'import ExUnit.Assertions and ExUnit.CaptureIO in a module; assert_raise with an exception module; assert_receive and refute_receive on the mailbox of self()',
-    'bindings': 'import ExUnit.Assertions in a module',
-    'bindings_stop': 'import ExUnit.Assertions in a module',
-    'clauses': 'import ExUnit.Assertions in a module',
+    'assertions_in_programs': 'assert_raise with an exception module; assert_receive and refute_receive on the mailbox of self()',
     'closures': 'a closure returned by an untyped function; a guard on an anonymous function clause',
-    'collections': 'tuple_size; an untyped function that returns {}',
-    'control_flow': 'import in a module; a guard in a for generator; raise as the end of an untyped function; a guard in a with clause',
+    'control_flow': 'a guard in a for generator; raise as the end of an untyped function; a guard in a with clause',
     'core_library': 'MapSet.new() bound without a type, its element type learned from a later put',
     'function_values': 'an anonymous function applied where it is written, its types inferred ((fn x -> x * 2 end).(21))',
     'json_values': '@derive JSON.Encoder',
-    'list_sharing': 'import in a module; an untyped function given only as a capture (&push/2)',
-    'map_sharing': 'import in a module; an untyped function given only as a capture (&record/2)',
+    'list_sharing': 'an untyped function given only as a capture to Enum.reduce from [] (&push/2)',
+    'map_sharing': 'an untyped function given only as a capture to Enum.reduce from %{} (&record/2)',
     'map_traversal': "an untyped empty map with string keys; Enum.at's result used as a tuple or a function",
     'operations': 'an untyped function given only as a capture (&explode/1, &collect/2)',
     'parity_more': 'require Logger in a module (a require stops the checker, #380)',
-    'parity_next': 'a function head with defaults and no body (def total(list, start \\\\ 0))',
-    'protocols': 'a protocol function of arity 2',
     'ranges_keys': 'File.stream!(path, [:append]) as what Stream.into writes into',
     'stream': 'Stream.transform and Stream.resource functions that give {:halt, acc} or {[x], acc}',
     'strings_more': 'Map.get_and_update with a function that gives :pop; an untyped empty map with string keys',
-    'strings_time': 'import ExUnit.Assertions in a module',
     'system_more': 'IO.ANSI.format\'s chardata form ([:red, "hi"])',
-    'tagged_unions': '@spec; an untyped function whose clauses take tuples of different sizes',
+    'tagged_unions': 'a map whose values are shapes of a union @type declares (%{"a" => :read, "b" => {:add, 4}})',
     'values': 'an untyped function whose case takes lists of several element types',
 }
 
@@ -64,7 +59,9 @@ def verify(compiler):
         base = Path(top)
         alchem = base / 'alchem'
         builder.build(compiler, alchem, builder.platform_of(compiler).startswith('darwin/'))
-        for program in programs:
+        # Each program in a directory of its own, side by side
+        # (harness/threads.py), checked in the order of their names.
+        def one(program):
             assert program.with_suffix('.exs').exists() and program.with_suffix('.stdout').exists(), f'{program.name}: no {program.stem}.exs or {program.stem}.stdout; run scripts/generate-elixir-programs.py'
             work = base / program.stem
             work.mkdir()
@@ -84,6 +81,8 @@ def verify(compiler):
                 assert not same, f'{script.name} runs as Elixir writes it now: take it out of WRITTEN'
             else:
                 assert same, (script.name, ran.stdout.decode(errors='replace'), ran.returncode, ran.stderr.decode(errors='replace')[-2000:], expected.decode(errors='replace'), status)
+        with ThreadPoolExecutor(threads.count()) as pool:
+            threads.ordered(pool, [(lambda program=program: one(program)) for program in programs])
     assert set(WRITTEN) <= {p.stem for p in programs}, sorted(set(WRITTEN) - {p.stem for p in programs})
     print(f'PASS elixir_programs: {len(programs)} programs of tests/elixir print what Elixir prints for them, and end as it does; {len(programs) - len(WRITTEN)} as Elixir writes them')
 

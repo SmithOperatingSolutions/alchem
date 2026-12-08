@@ -142,6 +142,41 @@ ALCHEM_MEMORY=4G ALCHEM_SECONDS=300 scripts/limited build/dev/A2 < program.alc >
 In the container `ALCHEM_CONTAINER_MEMORY` caps everything at once
 (`verify-arm64.sh` sets 12g).
 
+## What a local run does not do twice
+
+A local run skips work whose inputs have not changed since it was last
+done here. What it remembers is kept in untracked files under `build/`, so
+a fresh checkout, CI's among them, does everything:
+
+- **The compiler.** `verify-quick.py` keeps A1 and A2 when A0 and the
+  compiler's source are those of the last build where A1 = A2
+  (`build/dev/A2.key`); `--fresh` builds them all the same.
+  `build-alchem.py` already keeps each alchem by the bytes of its compiler
+  and source (`build/alchem`).
+- **Derived files.** `verify-derived.py` skips a generator of Python whose
+  inputs (the copied tree but its own files, the linked toolchains by name,
+  size and time, the Python) and outputs are those it last made
+  (`build/derived.json`). Generators of Go always run.
+- **Elixir's answers.** `generate-elixir-programs.py` runs its programs side
+  by side and, without `--check`, only those whose `.exs`, `.stdin`,
+  recorded answer or Elixir changed (`build/elixir-programs.json`);
+  `generate-elixir-cases.py` takes an example recorded by the same Elixir
+  from the recording, which is keyed by the example's text. `--all` runs
+  everything; `--check`, which CI runs, always does.
+
+Inside a gate, cases that are programs of their own are built and run side
+by side, in a pool of `harness/threads.py`'s size, and checked in the
+order the gate writes them, so a failure reads as it did when they ran one
+after another. `verify-quick.py` sets `ALCHEM_GATE_THREADS` to twice the
+gate's share of the processors; a gate run alone takes every processor.
+
+`verify-quick.py --affected` runs only the gates a change since
+`origin/main` can reach, as a shortcut while working: a module of
+`harness/` reaches the gates that import it, at any depth, and a file of
+`harness/` or a folder of `tests/` the gates that name it. A change to the
+compiler, the library, the tools or anything else reaches every gate, and
+then all are run. A pull request runs them all.
+
 ## Emulation
 
 On Apple silicon the x86-64 container runs under Rosetta. The compiler

@@ -235,6 +235,10 @@ typedef struct {
     int64_t mark;
     int64_t readable;
     int64_t writable;
+    /* On Windows the program's own descriptor of the reading end, once the
+       program has waited (-1 before), and how the program closes it. */
+    int64_t adopted;
+    int64_t (*close)(int64_t);
 } alchem_signal;
 
 #if !defined(_WIN32)
@@ -267,6 +271,8 @@ static inline alchem_signal *alchem_new_signal(alchem_env *env) {
     signal->mark = ALCHEM_SIGNAL_MARK;
     signal->readable = ends[0];
     signal->writable = ends[1];
+    signal->adopted = -1;
+    signal->close = NULL;
     return signal;
 }
 
@@ -275,6 +281,46 @@ static inline void alchem_notify(alchem_signal *signal) {
     char one = 1;
     ssize_t written = write((int)signal->writable, &one, 1);
     (void)written;
+}
+#else
+#include <windows.h>
+
+/* On Windows the pipe is one of Windows' own. The program takes its
+   reading end as a descriptor of its own the first time it waits
+   (NIF.wait), and closes it, the handle with it, when the signal goes. */
+static void alchem_signal_closed(void *data) {
+    alchem_signal *signal = (alchem_signal *)data;
+    if (signal->adopted >= 0 && signal->close) signal->close(signal->adopted);
+    else CloseHandle((HANDLE)(intptr_t)signal->readable);
+    CloseHandle((HANDLE)(intptr_t)signal->writable);
+}
+static const alchem_resource_type alchem_signal_type = {"alchem_signal", alchem_signal_closed};
+
+/* A new signal, returned as a resource (r), NULL where the system gives no
+   pipe for it. */
+static inline alchem_signal *alchem_new_signal(alchem_env *env) {
+    HANDLE readable, writable;
+    alchem_signal *signal;
+    if (!CreatePipe(&readable, &writable, NULL, 1 << 16)) return NULL;
+    signal = (alchem_signal *)alchem_new_resource(env, &alchem_signal_type, sizeof(alchem_signal));
+    if (!signal) {
+        CloseHandle(readable);
+        CloseHandle(writable);
+        return NULL;
+    }
+    signal->mark = ALCHEM_SIGNAL_MARK;
+    signal->readable = (int64_t)(intptr_t)readable;
+    signal->writable = (int64_t)(intptr_t)writable;
+    signal->adopted = -1;
+    signal->close = NULL;
+    return signal;
+}
+
+/* Wakes the program's NIF.wait of the signal; from any thread. */
+static inline void alchem_notify(alchem_signal *signal) {
+    char one = 1;
+    DWORD written = 0;
+    WriteFile((HANDLE)(intptr_t)signal->writable, &one, 1, &written, NULL);
 }
 #endif
 
@@ -325,9 +371,15 @@ static int alchem_beam_load(ErlNifEnv *beam, void **data, ERL_NIF_TERM info) {
 }
 
 typedef int64_t alchem_word;
-#define ALCHEM_BEAM_TYPES alchem_env *, alchem_word, alchem_word, alchem_word, alchem_word, alchem_word, \
+/* Every function is called as one of 31 words and 8 floats: the words past
+   the registers go on the stack in their order, as a function of fewer
+   takes them, and the floats stay in their registers, so each function
+   gets its own arguments (eight floats at most). */
+#define ALCHEM_BEAM_WORDS 31
+#define ALCHEM_BEAM_TYPES alchem_env *, alchem_word, alchem_word, alchem_word, alchem_word, alchem_word, alchem_word, alchem_word, alchem_word, alchem_word, alchem_word, alchem_word, alchem_word, alchem_word, alchem_word, alchem_word, alchem_word, alchem_word, alchem_word, alchem_word, alchem_word, alchem_word, alchem_word, alchem_word, alchem_word, alchem_word, alchem_word, alchem_word, alchem_word, alchem_word, alchem_word, alchem_word, \
     double, double, double, double, double, double, double, double
-#define ALCHEM_BEAM_GIVEN &env, w[0], w[1], w[2], w[3], w[4], d[0], d[1], d[2], d[3], d[4], d[5], d[6], d[7]
+#define ALCHEM_BEAM_GIVEN &env, w[0], w[1], w[2], w[3], w[4], w[5], w[6], w[7], w[8], w[9], w[10], w[11], w[12], w[13], w[14], w[15], w[16], w[17], w[18], w[19], w[20], w[21], w[22], w[23], w[24], w[25], w[26], w[27], w[28], w[29], w[30], \
+    d[0], d[1], d[2], d[3], d[4], d[5], d[6], d[7]
 
 /* A term as an item of the type at *types, which is passed over. */
 static int alchem_beam_in(ErlNifEnv *beam, alchem_env *env, ERL_NIF_TERM term, const char **types, alchem_item *out) {
@@ -494,7 +546,7 @@ static int alchem_beam_out(ErlNifEnv *beam, const char *t, alchem_item item, ERL
 static ERL_NIF_TERM alchem_beam_call(ErlNifEnv *beam, int argc, const ERL_NIF_TERM argv[], int k) {
     const alchem_nif_entry *entry = &alchem_beam_entries[k];
     alchem_env env = {ALCHEM_NIF_VERSION, NULL, NULL, NULL, NULL, NULL};
-    alchem_word w[5] = {0, 0, 0, 0, 0};
+    alchem_word w[ALCHEM_BEAM_WORDS] = {0};
     double d[8] = {0, 0, 0, 0, 0, 0, 0, 0};
     int words = 0, floats = 0, i = 0;
     const char *types = entry->types;
@@ -506,7 +558,7 @@ static ERL_NIF_TERM alchem_beam_call(ErlNifEnv *beam, int argc, const ERL_NIF_TE
             if (floats == 8 || !alchem_beam_in(beam, &env, argv[i], &types, &item)) goto badarg;
             d[floats++] = item.f;
         } else {
-            if (words == 5 || !alchem_beam_in(beam, &env, argv[i], &types, &item)) goto badarg;
+            if (words == ALCHEM_BEAM_WORDS || !alchem_beam_in(beam, &env, argv[i], &types, &item)) goto badarg;
             w[words++] = item.i;
         }
     }
