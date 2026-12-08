@@ -33,7 +33,25 @@ The formatter also writes a body as mix format does: a blank line before
 and after a statement of several lines, and x = case ... (or cond, if,
 unless, with, try, receive, for) with the block on the line after the =;
 it keeps def name do without brackets, f.(x)'s dot and :erlang.nif_error
-as written, and takes alias and an fn of clauses of several parameters."""
+as written, and takes alias and an fn of clauses of several parameters.
+It fits lines in 98 columns as mix format does, and keeps the source's
+line breaks where mix format keeps them: a list, tuple, map, struct or
+bitstring one element to a line where a new line follows its opening; a
+call of two or more arguments one to a line where one follows its ( or
+stands between them; an fn's body below its head, an operator's right side
+below it and a pipeline one stage to a line where written so; the arms of a
+case, cond, receive or fn all below their heads, a blank line between
+them, where one was written so or one does not fit beside its head. A line
+too long breaks a pipeline one stage to a line, a call's last fn or data
+after its head, its keywords below it or its arguments one to a line, a
+chain of one operator filled (a <> b <> c after its first operand), a
+tuple packed and a binding's value onto the line after its =. A one-line
+fn stays on one line where it fits (not only within 72 columns), and
+a short pipeline on one line; f.(x)'s dot is kept on any callee, for and
+if keep their brackets as written, a call's ending keyword list loses its
+brackets and a capture of a call or a literal is written &f(&1) (& &1
+before a name). Each format digest moved so was of what main's formatter
+gave, which the pinned compiler's formatter gave too."""
 from pathlib import Path
 import hashlib
 import json

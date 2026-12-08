@@ -253,6 +253,258 @@ end
 '''
 
 
+# What mix format keeps (Code.format_string! of Elixir 1.20.5 gives it back
+# unchanged): lists, maps, tuples, bitstrings and calls kept one element to a
+# line where the source broke them, lines fitted in 98 columns (pipelines,
+# calls, the last fn or data, keywords below, operators filled, a <> b <> c
+# broken after its first operand), arms below their heads where one was
+# written so, f.(x) on any callee, for and if bracketed as written, &f(&1).
+KEPT_FITTING = r'''defmodule Fit1 do
+  def main() do
+    m = %{
+      a: 1,
+      b: 2
+    }
+
+    l = [
+      1,
+      2,
+      3
+    ]
+
+    t = {1, 2}
+    kw = [a: 1, b: 2]
+
+    call(
+      1,
+      2
+    )
+
+    call2(
+      1,
+      2
+    )
+
+    s = %S{a: 1, b: 2}
+
+    x =
+      Enum.map([1, 2, 3], fn x -> x * 2 end)
+      |> Enum.filter(fn x -> rem(x, 2) == 0 end)
+      |> Enum.sum()
+
+    y =
+      some_function_with_a_long_name(
+        argument_number_one,
+        argument_number_two,
+        argument_number_three,
+        four
+      )
+
+    z =
+      Enum.map(list_of_things, fn thing ->
+        do_something_with(thing) |> and_then_another_thing()
+      end)
+
+    w =
+      outer(
+        Enum.map(list, fn x ->
+          x + 1
+        end)
+      )
+
+    v = get_fun().(1)
+    u = map.key.(2)
+    r = for x <- [1, 2], do: x
+    q = f(a, b: 1)
+
+    IO.puts(
+      "a very long string literal that goes past the line width for sure #{x} and more text here"
+    )
+  end
+end
+
+defmodule Fit2 do
+  def main() do
+    x =
+      Enum.map(list, fn x ->
+        x + 1
+      end)
+
+    y = Enum.map(list, fn x -> x + 1 end)
+
+    z =
+      f(1, %{
+        a: 1
+      })
+
+    IO.inspect(
+      Enum.map(list, fn x ->
+        x + 1
+      end)
+    )
+
+    t = [1, 2] |> Enum.map(fn x -> x end)
+
+    u =
+      a_long_function_name_number_one(argument_one) <>
+        a_long_function_name_two(argument_two) <> "tail"
+
+    v =
+      some_call(argument_one, argument_two, keyword_one: value_one, keyword_two: value_two, k3: 3)
+
+    Enum.each(list, fn x ->
+      IO.puts("this is a long line that will not fit with everything here #{x}")
+    end)
+
+    w = %{alpha: "a long string value one", beta: "a long string value two", gamma: "three!"}
+  end
+end
+
+defmodule Fit3 do
+  def main() do
+    t = [1, 2] |> Enum.map(fn x -> x end) |> Enum.sum()
+
+    u =
+      [1, 2]
+      |> Enum.sum()
+
+    v =
+      [1, 2]
+      |> Enum.map(fn x -> x end)
+      |> Enum.sum()
+
+    [1, 2] |> Enum.map(fn x -> x end) |> Enum.sum() |> IO.inspect()
+
+    w =
+      1 +
+        2
+
+    x =
+      foo(
+        bar(
+          1,
+          2
+        )
+      )
+
+    y =
+      """
+      text
+      """
+      |> String.trim()
+  end
+end
+
+defmodule Fit4 do
+  def main() do
+    case x do
+      {:ok, d} ->
+        check(d)
+
+      _ ->
+        false
+    end
+
+    case y do
+      1 -> :one
+      _ -> :other
+    end
+
+    case z do
+      1 ->
+        :one
+
+      _ ->
+        :other
+    end
+
+    f = fn
+      1 ->
+        :a
+
+      _ ->
+        :b
+    end
+
+    cond do
+      a ->
+        1
+
+      true ->
+        2
+    end
+  end
+end
+
+defmodule Fit5 do
+  def main() do
+    a = 1
+    # comment
+    IO.puts("x")
+    b = 2
+    # c2
+    c = [
+      1
+    ]
+
+    # c3
+    d = 4
+  end
+end
+
+defmodule Fit6 do
+  def main() do
+    f(1)
+    f(x)
+
+    f(
+      1,
+      2
+    )
+
+    f(
+      1,
+      2
+    )
+
+    g([1])
+
+    h(
+      "s",
+      1
+    )
+  end
+end
+
+defmodule Fit7 do
+  def main() do
+    f = fn <<c, _::binary>> -> c end
+    g = &"item#{&1}"
+    h = & &1
+    k = &String.length(&1)
+
+    IO.inspect(
+      {Task.child_spec(fn -> 1 end).restart,
+       Supervisor.child_spec(Agent.child_spec(fn -> 1 end), id: :other).id}
+    )
+
+    IO.inspect(for n <- [1, 2], do: n)
+    z = for(n <- [1, 2], do: n)
+
+    if(1 > 0) do
+      :ok
+    end
+
+    Supervisor.start_link([{Agent, fn -> 5 end}, {Task, fn -> Process.sleep(100) end}],
+      strategy: :one_for_one
+    )
+
+    {f, g, h, k, z}
+  end
+end
+'''
+
+
 # A package's file that matches the library's tagged results (#402).
 PACKAGED = '''defmodule Tagged do
   def parsed(text: string): integer do
@@ -273,6 +525,7 @@ PACKAGED = '''defmodule Tagged do
   end
 end
 '''
+
 
 def verify(compiler):
     spec = spec_from_file_location('build_alchem', ROOT / 'scripts/build-alchem.py')
@@ -321,6 +574,10 @@ def verify(compiler):
         def kept_guards():
             work, done = program('kept_guards', KEPT_GUARDS, ['fmt'], None)
             assert done.returncode == 0 and (work / 'm.alc').read_text() == KEPT_GUARDS, (done, (work / 'm.alc').read_text())
+
+        def kept_fitting():
+            work, done = program('kept_fitting', KEPT_FITTING, ['fmt'], None)
+            assert done.returncode == 0 and (work / 'm.alc').read_text() == KEPT_FITTING, (done, (work / 'm.alc').read_text())
 
         def kept_functions():
             work, done = program('kept_functions', KEPT_FUNCTIONS, ['fmt'], None)
@@ -409,7 +666,7 @@ def verify(compiler):
 
         jobs = [(lambda i=i: tests(i)) for i in range(len(parts))] + [kv, programs]
         jobs += [(lambda path=path: check(path)) for path in alone]
-        jobs += [(lambda c=c: reference(*c)) for c in REFERENCES] + [held, kept, kept_guards, kept_functions, kept_forms, together, regexes, fetched]
+        jobs += [(lambda c=c: reference(*c)) for c in REFERENCES] + [held, kept, kept_guards, kept_fitting, kept_functions, kept_forms, together, regexes, fetched]
         # Checked in the order of the text before: the programs checked, the
         # references and the programs formatted and run, the tests, kv and programs.
         first = len(parts) + 2
