@@ -41,7 +41,7 @@ WRITTEN = {
     'map_sharing': 'import in a module; an untyped function given only as a capture (&record/2)',
     'map_traversal': "an untyped empty map with string keys; Enum.at's result used as a tuple or a function",
     'operations': 'an untyped function given only as a capture (&explode/1, &collect/2)',
-    'parity_more': 'a custom sigil\'s modifiers as a charlist (~c"r")',
+    'parity_more': 'require Logger in a module (a require stops the checker, #380)',
     'parity_next': 'a function head with defaults and no body (def total(list, start \\\\ 0))',
     'protocols': 'a protocol function of arity 2',
     'ranges_keys': 'File.stream!(path, [:append]) as what Stream.into writes into',

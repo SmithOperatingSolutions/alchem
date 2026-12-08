@@ -3189,6 +3189,20 @@ defmodule AlchemTyping do
     end
   end
 
+  # A sigil's modifiers as the handler takes them: a string where its
+  # second parameter is written so (Alchem's sigils before they followed
+  # Elixir), else a charlist, as Elixir gives them.
+  def sigil_modifiers(c: Ctx, handler: string, e: AlchemJson.J, op: string): AlchemJson.J do
+    declared = case Map.get(c.functions, handler) do
+      some(fun) -> tx(Enum.at(its(fun, "Params"), 1, AlchemJson.J.null), "Type")
+      none -> ""
+    end
+    if declared == "string" do text_literal(e, op) else charlist_literal(e, op) end
+  end
+  # A sigil's modifiers as Elixir gives them to sigil_x: a charlist.
+  def charlist_literal(e: AlchemJson.J, text: string): AlchemJson.J do
+    expression("call", e, [{"Name", AlchemJson.str("String.to_charlist")}, {"Args", AlchemJson.J.list([text_literal(e, text)])}])
+  end
   def text_literal(e: AlchemJson.J, text: string): AlchemJson.J do
     expression("literal", e, [{"Value", object([{"Kind", AlchemJson.str("string")}, {"Text", AlchemJson.str(text)}])}])
   end
@@ -3231,7 +3245,7 @@ defmodule AlchemTyping do
           end
         _ ->
           handler = sigil_handler(c, n)
-          if handler == "" do fail(e, unknown) else ex(c, expression("call", e, [{"Name", AlchemJson.str(handler)}, {"Args", AlchemJson.J.list([template, text_literal(e, op)])}]), scope, want, false, f) end
+          if handler == "" do fail(e, unknown) else ex(c, expression("call", e, [{"Name", AlchemJson.str(handler)}, {"Args", AlchemJson.J.list([template, sigil_modifiers(c, handler, e, op)])}]), scope, want, false, f) end
       end
     else
       case n do
@@ -3252,7 +3266,7 @@ defmodule AlchemTyping do
         "C" -> code_points(c, e, text, scope, want, f)
         _ ->
           handler = sigil_handler(c, n)
-          if handler == "" do fail(e, unknown) else ex(c, expression("call", e, [{"Name", AlchemJson.str(handler)}, {"Args", AlchemJson.J.list([text_literal(e, text), text_literal(e, op)])}]), scope, want, false, f) end
+          if handler == "" do fail(e, unknown) else ex(c, expression("call", e, [{"Name", AlchemJson.str(handler)}, {"Args", AlchemJson.J.list([text_literal(e, text), sigil_modifiers(c, handler, e, op)])}]), scope, want, false, f) end
       end
     end
   end
@@ -3454,7 +3468,7 @@ defmodule AlchemTyping do
   def rescued_in(c: Ctx, p: AlchemJson.J, plain: AlchemJson.J): result[tuple[string, AlchemJson.J], tuple[string, string]] do
     kind = tx(p, "Type")
     if String.starts_with?(kind, "[") do rescued_any(c, p, plain, String.split(String.slice(kind, 1, String.length(kind) - 2), ", ")) else
-    if kind in ["ArithmeticError", "ArgumentError", "KeyError", "MatchError", "CaseClauseError", "Enum.OutOfBoundsError", "Enum.EmptyError", "OptionParser.ParseError", "FunctionClauseError"] and not Enum.any?(c.functions, fn {_, f} -> names_module?(f, kind) end) do
+    if kind in ["ArithmeticError", "ArgumentError", "KeyError", "MatchError", "CaseClauseError", "Enum.OutOfBoundsError", "Enum.EmptyError", "OptionParser.ParseError", "FunctionClauseError", "Protocol.UndefinedError"] and not Enum.any?(c.functions, fn {_, f} -> names_module?(f, kind) end) do
       # Elixir's exception of a failure of the runtime, which the program
       # does not raise itself: the arm takes a failure of that kind, its
       # message bound (-39, Kernel._failed).
@@ -3472,7 +3486,7 @@ defmodule AlchemTyping do
   # the program does not raise itself, the arm given the failure's message
   # (-39 of them all, Kernel._failed).
   def rescued_any(c: Ctx, p: AlchemJson.J, plain: AlchemJson.J, kinds: list[string]): result[tuple[string, AlchemJson.J], tuple[string, string]] do
-    runtime = ["ArithmeticError", "ArgumentError", "KeyError", "MatchError", "CaseClauseError", "Enum.OutOfBoundsError", "Enum.EmptyError", "OptionParser.ParseError", "FunctionClauseError", "RuntimeError"]
+    runtime = ["ArithmeticError", "ArgumentError", "KeyError", "MatchError", "CaseClauseError", "Enum.OutOfBoundsError", "Enum.EmptyError", "OptionParser.ParseError", "FunctionClauseError", "Protocol.UndefinedError", "RuntimeError"]
     case Enum.find(kinds, fn k -> not (k in runtime) or Enum.any?(c.functions, fn {_, f} -> names_module?(f, k) end) end) do
       some(k) -> error(at(p, "rescue of a list takes the exceptions of the runtime's failures, which the program does not raise itself; " <> k <> " is not one; write an arm of its own for it"))
       none ->

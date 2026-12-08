@@ -101,7 +101,12 @@ defmodule NativeSigils do
     else sg_hole_run(source,first,stop) end
   end
   def sg_hole_run(source: bytes, pos: integer, stop: integer): integer do
-    if pos >= stop do stop else if byte_at(source,pos)*256+byte_at(source,pos+1) == 9083 do pos else sg_hole_run(source,pos+1,stop) end end
+    if pos >= stop do stop else if byte_at(source,pos)*256+byte_at(source,pos+1) == 9083 do (if sg_escaped(source,pos-1,0) == 0 do pos else sg_hole_run(source,pos+1,stop) end) else sg_hole_run(source,pos+1,stop) end end
+  end
+  # 1 when the byte after pos is escaped: an odd count of backslashes ends
+  # at pos (\#{ is no interpolation, as in Elixir).
+  def sg_escaped(source: bytes, pos: integer, count: integer): integer do
+    if pos < 0 do count-nc_half(count)*2 else if byte_at(source,pos) == 92 do sg_escaped(source,pos-1,count+1) else count-nc_half(count)*2 end end
   end
   # Where the run of blanks that holds pos starts, looking back at most
   # left bytes.
@@ -501,15 +506,24 @@ defmodule NativeSigils do
     end end
   end
   # sigil_x(text, modifiers) for a sigil of the program at start: value is
-  # the text, a string. spec: the nesting, the letter, where the sigil ends
-  # and where its modifiers start (4 bytes each).
+  # the text, a string; the modifiers are a charlist, as Elixir gives them,
+  # or a string to a handler that takes them so.
+  # spec: the nesting, the letter, where the sigil ends and where its
+  # modifiers start (4 bytes each).
   def sg_defined(source: bytes, start: integer, env: bytes, table: bytes, spec: bytes, value: bytes): bytes do
     stop = nc_long(spec,2)
     target = sg_handler(source,table,Enum.at(spec,1,0))
-    pushed = nc_join(Enum.concat(nc_code(value),b[80]),nc_text_emit(nc_slice(source,nc_long(spec,6),stop)),b[80])
-    if target < 0 do b[] else if nc_tag(value) != 2 do b[] else
-      sg_call(source,start,env,table,nc_join(b[Enum.at(spec,0,0)],nc_u24(target),sg_packet(stop,2,b[1,2,1,2],pushed)))
+    letters = nc_slice(source,nc_long(spec,6),stop)
+    mods = sg_listed(stop,sg_points(letters,0,Enum.count(letters)),b[0])
+    pushed = nc_join(Enum.concat(nc_code(value),b[80]),nc_code(mods),b[80])
+    listed = if target < 0 do b[] else if nc_tag(value) != 2 do b[] else
+      sg_call(source,start,env,table,nc_join(b[Enum.at(spec,0,0)],nc_u24(target),sg_packet(stop,2,Enum.concat(b[1,2],nt_cell(nt_unary(7,b[0]))),pushed)))
     end end
+    # A handler whose modifiers are written a string is given them so.
+    texted = nc_join(Enum.concat(nc_code(value),b[80]),nc_text_emit(letters),b[80])
+    if Enum.count(listed) > 0 do listed else if target < 0 do b[] else if nc_tag(value) != 2 do b[] else
+      sg_call(source,start,env,table,nc_join(b[Enum.at(spec,0,0)],nc_u24(target),sg_packet(stop,2,b[1,2,1,2],texted)))
+    end end end
   end
   # A sigil whose text holds no value. spec as for sg_defined, then the text.
   def sg_plain(source: bytes, start: integer, env: bytes, table: bytes, spec: bytes): bytes do

@@ -39,7 +39,7 @@ A sigil is `~`, a letter, text between delimiters and modifier letters
 | `~U[2024-01-02T12:30:00Z]` | a `DateTime` |
 | `~r/pattern/flags` | a regular expression (`alchem-regex.md`) |
 | `~h"text"`, `~H"text"` | a `Markup`: an HTML template (`alchem-templates.md`) |
-| any other letter | `sigil_x(text, modifiers)`, a function of the program taking two strings: the one module that defines it, `def` or `defp`; two modules that define it leave the sigil unknown |
+| any other letter | `sigil_x(text, modifiers)`, a function of the program taking the text, a string, and the modifiers, a charlist, as Elixir gives them; `\#{` in the text is no interpolation. The one module that defines it, `def` or `defp`; two modules that define it leave the sigil unknown |
 
 ### Dates and times
 
