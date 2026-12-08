@@ -2235,7 +2235,7 @@ defmodule AlchemTyping do
           ok({t, next}) ->
             w = if tx(e, "Op") == "not" do "boolean" else if t == "float" do "float" else "integer" end end
             # (!x of any value, as Elixir's: false unless x is nil or false.)
-            if t != w do (if w == "boolean" and truthy_made(c, g(e, "Left"), t) do typed(w, next) else fail(e, "unary " <> tx(e, "Op") <> " requires " <> w) end) else typed(w, next) end
+            if t != w do (if w == "boolean" and truthy_op?(e) and truthy_made(c, g(e, "Left"), t) do typed(w, next) else fail(e, "unary " <> tx(e, "Op") <> " requires " <> w) end) else typed(w, next) end
         end
       "binary" -> binary(c, e, scope, f)
       "index" -> index(c, e, scope, f)
@@ -2675,8 +2675,12 @@ defmodule AlchemTyping do
   def or_value(c: Ctx, e: AlchemJson.J, scope: map[string, string], f: Flow): option[result[tuple[string, Flow], tuple[string, string]]] do
     left = g(e, "Left")
     right = g(e, "Right")
+    if not truthy_op?(e) do (if tx(e, "Op") in ["and", "or"] do strict_logic(c, e, scope, f) else none end) else
     if tx(e, "Op") == "and" do and_value(c, e, scope, f) else
     if tx(e, "Op") != "or" do none else
+    # (A boolean on the left and a plain value of another type: true or
+    # the value.)
+    if quietly(c, left, scope, "", f) == some("boolean") do logic_switch(c, e, scope, f) else
       nothing: list[Note] = []
       scratch = held(Agent.start(fn -> nothing end))
       first = one(%Ctx{c | notes: scratch}, left, scope, "", f)
@@ -2707,6 +2711,48 @@ defmodule AlchemTyping do
         end
       end
     end
+    end
+    end
+    end
+  end
+  # a or b and a and b: a boolean on the left, as Elixir's take (Elixir
+  # raises BadBooleanError for any other, and warns where it always
+  # will); one that may be nil raises it for nil (Kernel._boolean_or).
+  def strict_logic(c: Ctx, e: AlchemJson.J, scope: map[string, string], f: Flow): option[result[tuple[string, Flow], tuple[string, string]]] do
+    case quietly(c, g(e, "Left"), scope, "", f) do
+      none -> none
+      some(a) ->
+        if a == "boolean" do logic_switch(c, e, scope, f) else
+          if a == "option[boolean]" do none else some(fail(e, "expected a boolean on left-side of \"" <> tx(e, "Op") <> "\", found " <> a)) end
+        end
+    end
+  end
+  # || and && as written: Elixir's truthy operators. The words or and and
+  # (and not) take a boolean on the left, as Elixir's do.
+  def truthy_op?(e: AlchemJson.J): boolean do tx(e, "Spelled") in ["||", "&&", "!"] end
+  # A boolean on the left and a plain value of another type on the right,
+  # of a || b, a && b, a or b and a and b: true or false, or the value, as
+  # Elixir gives them (Binary.switch, Kernel._and_switch_string and the
+  # others, b run only where it is the value).
+  def logic_switch(c: Ctx, e: AlchemJson.J, scope: map[string, string], f: Flow): option[result[tuple[string, Flow], tuple[string, string]]] do
+    left = g(e, "Left")
+    right = g(e, "Right")
+    a = quietly(c, left, scope, "", f)
+    b = case quietly(c, right, scope, "", f) do
+      some(t) -> t
+      none -> ""
+    end
+    if a != some("boolean") or not (b in ["string", "integer", "float", "atom"]) do none else
+      case ex(c, left, scope, "", false, f) do
+        error(s) -> some(error(s))
+        ok({_, f1}) ->
+          case ex(c, right, scope, "", false, f1) do
+            error(s) -> some(error(s))
+            ok({_, f2}) ->
+              word = if tx(e, "Op") == "and" do "and" else "or" end
+              if lazy(c, e, "Kernel._" <> word <> "_switch_" <> b, if word == "and" do "&&" else "||" end, "") do some(typed("Binary.switch", f2)) else none end
+          end
+      end
     end
   end
   # A value that is never nil or false, nor a boolean: a number, a
@@ -2761,8 +2807,13 @@ defmodule AlchemTyping do
       if false_literal?(left) and quietly(c, g(e, "Right"), scope, "", f) != some("boolean") do and_kept(c, e, scope, "boolean", f) else
         if nil_literal?(left) do and_kept(c, e, scope, "atom", f) else
           if held_type(a) != none do and_held(c, e, a, scope, f) else
-            if a == "atom" do and_atom(c, e, scope, f) else
+            if a == "boolean" do logic_switch(c, e, scope, f) else
+            if a == "atom" do (case and_atom(c, e, scope, f) do
+              some(done) -> some(done)
+              none -> and_nil(c, e, scope, f)
+            end) else
               if plain_or?(a) do and_then(c, e, scope, f) else none end
+            end
             end
           end
         end
@@ -2827,6 +2878,24 @@ defmodule AlchemTyping do
             ok({_, f2}) -> if lazy(c, e, "Kernel._and_atom", "&&", "") do some(typed("atom", f2)) else none end
           end
       end
+    end
+  end
+  # a && b where a is an atom that may be nil and b a value of another
+  # type: nil, or b (Kernel._and_nil).
+  def and_nil(c: Ctx, e: AlchemJson.J, scope: map[string, string], f: Flow): option[result[tuple[string, Flow], tuple[string, string]]] do
+    case quietly(c, g(e, "Right"), scope, "", f) do
+      none -> none
+      some(b) ->
+        if not concrete?(b) or b == "void" or b == "atom" or held_type(b) != none do none else
+          case ex(c, g(e, "Left"), scope, "", false, f) do
+            error(s) -> some(error(s))
+            ok({_, f1}) ->
+              case ex(c, g(e, "Right"), scope, "", false, f1) do
+                error(s) -> some(error(s))
+                ok({u, f2}) -> if lazy(c, e, "Kernel._and_nil", "&&", "") do some(typed("option[" <> u <> "]", f2)) else none end
+              end
+          end
+        end
     end
   end
   # a && b where a is never nil or false: b.
@@ -2950,10 +3019,12 @@ defmodule AlchemTyping do
               end
             ok({b, after}) ->
               if held != none do
-                if op0 == "or" do or_else(c, e, left, right) else present_plain(c, left, a1) end
+                if op0 == "or" and truthy_op?(e) do or_else(c, e, left, right) else
+                  if (op0 == "or" or op0 == "and") and a1 == "option[boolean]" do present(c, left, "Kernel._boolean_" <> op0) else present_plain(c, left, a1) end
+                end
               end
               # (x || default over two values that may be nil is the first's.)
-              ok({if held != none and op0 == "or" do "?or" <> a else a end, b, after})
+              ok({if held != none and op0 == "or" and truthy_op?(e) do "?or" <> a else a end, b, after})
           end
       end
     end
@@ -2970,6 +3041,9 @@ defmodule AlchemTyping do
         end
         a0 = a00
         {a, b} = floated(c, e, a0, b0)
+        # (or and and take a boolean on the left, as Elixir's do: Elixir
+        # raises BadBooleanError for any other.)
+        if (op == "and" or op == "or") and a != "boolean" do fail(e, "expected a boolean on left-side of \"" <> op <> "\", found " <> a) else
         if a != b do fail(e, "operands must have the same type") else
           if op == "and" or op == "or" do (if a != "boolean" do fail(e, "boolean operator requires booleans") else typed("boolean", next) end) else
             if op in ["+", "-", "*", "/"] do (if a != "integer" and a != "float" do fail(e, "arithmetic requires integers or floats") else typed(a, next) end) else
@@ -2991,6 +3065,7 @@ defmodule AlchemTyping do
               end
             end
           end
+        end
         end
         end
         end
@@ -3770,7 +3845,7 @@ defmodule AlchemTyping do
   def rescued_in(c: Ctx, p: AlchemJson.J, plain: AlchemJson.J): result[tuple[string, AlchemJson.J], tuple[string, string]] do
     kind = tx(p, "Type")
     if String.starts_with?(kind, "[") do rescued_any(c, p, plain, String.split(String.slice(kind, 1, String.length(kind) - 2), ", ")) else
-    if kind in ["ArithmeticError", "ArgumentError", "KeyError", "MatchError", "CaseClauseError", "Enum.OutOfBoundsError", "Enum.EmptyError", "OptionParser.ParseError", "FunctionClauseError", "Protocol.UndefinedError"] and not Enum.any?(c.functions, fn {_, f} -> names_module?(f, kind) end) do
+    if kind in ["ArithmeticError", "ArgumentError", "BadBooleanError", "KeyError", "MatchError", "CaseClauseError", "Enum.OutOfBoundsError", "Enum.EmptyError", "OptionParser.ParseError", "FunctionClauseError", "Protocol.UndefinedError"] and not Enum.any?(c.functions, fn {_, f} -> names_module?(f, kind) end) do
       # Elixir's exception of a failure of the runtime, which the program
       # does not raise itself: the arm takes a failure of that kind, its
       # message bound (-39, Kernel._failed).
@@ -3788,7 +3863,7 @@ defmodule AlchemTyping do
   # the program does not raise itself, the arm given the failure's message
   # (-39 of them all, Kernel._failed).
   def rescued_any(c: Ctx, p: AlchemJson.J, plain: AlchemJson.J, kinds: list[string]): result[tuple[string, AlchemJson.J], tuple[string, string]] do
-    runtime = ["ArithmeticError", "ArgumentError", "KeyError", "MatchError", "CaseClauseError", "Enum.OutOfBoundsError", "Enum.EmptyError", "OptionParser.ParseError", "FunctionClauseError", "Protocol.UndefinedError", "RuntimeError"]
+    runtime = ["ArithmeticError", "ArgumentError", "BadBooleanError", "KeyError", "MatchError", "CaseClauseError", "Enum.OutOfBoundsError", "Enum.EmptyError", "OptionParser.ParseError", "FunctionClauseError", "Protocol.UndefinedError", "RuntimeError"]
     case Enum.find(kinds, fn k -> not (k in runtime) or Enum.any?(c.functions, fn {_, f} -> names_module?(f, k) end) end) do
       some(k) -> error(at(p, "rescue of a list takes the exceptions of the runtime's failures, which the program does not raise itself; " <> k <> " is not one; write an arm of its own for it"))
       none ->

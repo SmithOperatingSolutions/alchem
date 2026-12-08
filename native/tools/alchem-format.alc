@@ -554,9 +554,15 @@ defmodule AlchemFormat do
         shown = expr(valued, n)
         # (A value of a do block keeps its brackets: without them the block
         # would be the for's.)
-        kept = if tx(valued, "Kind") == "value" or many_lines?(shown) do "(" <> shown <> ")" else shown end
+        kept = if tx(valued, "Kind") == "value" or many_lines?(shown) do "(" <> shown <> ")" else keyword_value(shown) end
         inner = join(parts, ", ") <> ", do: " <> kept
-        if truth(e, "Parens") do "for(" <> inner <> ")" else "for " <> inner end
+        # (A value of many lines: do: below the generators, and the value
+        # below it in its brackets, as mix format writes it.)
+        if not truth(e, "Parens") and many_lines?(shown) and shiftable?(expr(valued, 0)) do
+          "for " <> join(parts, ",\n" <> indent(n) <> "    ") <> ",\n" <> indent(n) <> "    do:\n" <> bracketed_below(expr(valued, 0), indent(n) <> "      ")
+        else
+          if truth(e, "Parens") do "for(" <> inner <> ")" else "for " <> inner end
+        end
       else
         "for " <> join(parts, ", ") <> " do\n" <> block(its(s, "Then"), n + 1) <> indent(n) <> "end"
       end
@@ -903,6 +909,26 @@ defmodule AlchemFormat do
             (if needed do ["\n"] else [] end) ++ held ++ [text] ++ separated(rest, true, many, false, [])
           end
         end
+    end
+  end
+  # A value of many lines below a do: of its own, as mix format writes it:
+  # in brackets at pad, its lines after the first one column inside them.
+  def bracketed_below(text: string, pad: string): string do
+    lines = String.split(text, "\n")
+    pad <> "(" <> hd(lines) <> Enum.join(Enum.map(tl(lines), fn l -> "\n" <> (if l == "" do "" else pad <> " " <> l end) end), "") <> ")"
+  end
+  # A value whose lines may be moved: no string of many lines in it, whose
+  # text would move with them.
+  def shiftable?(text: string): boolean do
+    not String.contains?(text, "\"\"\"") and not String.contains?(text, "'''")
+  end
+  # An if or unless of one line as a keyword's value: in brackets, which
+  # Elixir needs there to tell its keywords from the keyword's.
+  def keyword_value(text: string): string do
+    if String.contains?(text, "\n") or not String.contains?(text, ", do: ") do text else
+      if String.starts_with?(text, "if ") do "if(" <> String.slice(text, 3, String.length(text) - 3) <> ")" else
+        if String.starts_with?(text, "unless ") do "unless(" <> String.slice(text, 7, String.length(text) - 7) <> ")" else text end
+      end
     end
   end
   def many_lines?(text: string): boolean do
@@ -1601,14 +1627,18 @@ defmodule AlchemFormat do
       # The head of a function of clauses, giving their defaults: no body.
       if truth(f, "Head") do head <> "\n" else
         guard = if present?(g(f, "Guard")) do " when " <> expr(g(f, "Guard"), at) else "" end
-        valued = trim_space(block(its(f, "Body"), 0))
+        valued = keyword_value(trim_space(block(its(f, "Body"), 0)))
         if truth(f, "OneLine") and length(its(f, "Body")) == 1 and valued != "" and not String.contains?(valued, "\n") do
           # (Past the line's 98 columns, do: goes on the next line, as
           # Elixir's formatter puts it.)
           kept = head <> guard <> ", do: " <> valued
           if String.length(kept) <= 98 do kept <> "\n" else head <> guard <> ",\n" <> indent(at + 1) <> "do: " <> valued <> "\n" end
         else
-          head <> guard <> " do\n" <> block(its(f, "Body"), at + 1) <> indent(at) <> "end\n"
+          if truth(f, "OneLine") and length(its(f, "Body")) == 1 and valued != "" and shiftable?(valued) do
+            head <> guard <> ",\n" <> indent(at + 1) <> "do:\n" <> bracketed_below(valued, indent(at + 2)) <> "\n"
+          else
+            head <> guard <> " do\n" <> block(its(f, "Body"), at + 1) <> indent(at) <> "end\n"
+          end
         end
       end
       end
