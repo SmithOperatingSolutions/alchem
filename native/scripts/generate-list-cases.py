@@ -225,7 +225,7 @@ def native(source):
         made=subprocess.run([str(ROOT/'build/dev/A2')],input=source.encode(),capture_output=True,timeout=300)
         if made.returncode!=0:return made.returncode,'',made.stderr.decode()
         threads.executable(out,made.stdout)
-        run=subprocess.run([str(ROOT/'scripts/limited'),str(out)],capture_output=True,timeout=300)
+        run=threads.run([str(ROOT/'scripts/limited'),str(out)],capture_output=True,timeout=300)
         return run.returncode,run.stdout.decode(),run.stderr.decode()
 
 
