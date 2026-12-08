@@ -17,6 +17,10 @@ defmodule Conform do
   def mix(_a, _x, _b, _y), do: :erlang.nif_error(:nif_not_loaded)
   @spec eight(float, float, float, float, float, float, float, float) :: float
   def eight(_a, _b, _c, _d, _e, _f, _g, _h), do: :erlang.nif_error(:nif_not_loaded)
+  @spec spread(integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer) :: integer
+  def spread(_a, _b, _c, _d, _e, _f, _g, _h, _i, _j, _k, _l), do: :erlang.nif_error(:nif_not_loaded)
+  @spec many(integer, float, String.t(), integer, boolean, float, integer, integer, integer, integer, String.t(), integer) :: float
+  def many(_a, _x, _s, _b, _f, _y, _c, _d, _e, _g, _t, _h), do: :erlang.nif_error(:nif_not_loaded)
   @spec root(float) :: float
   def root(_x), do: :erlang.nif_error(:nif_not_loaded)
   @spec rounded(float) :: integer
@@ -85,6 +89,8 @@ IO.inspect(Conform.answer())
 IO.inspect(Conform.half(5.0))
 IO.inspect(Conform.mix(2, 1.5, 3, 0.25))
 IO.inspect(Conform.eight(1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0))
+IO.inspect(Conform.spread(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12))
+IO.inspect(Conform.many(1, 1.5, "abc", 2, true, 2.0, 3, 4, 5, 6, "hello", 7))
 IO.inspect(Conform.root(2.0))
 IO.inspect(Conform.rounded(-2.5))
 IO.inspect(Conform.negate(true))

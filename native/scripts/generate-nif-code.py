@@ -9,7 +9,10 @@
   (once as it is, for Linux, and once with DARWIN, for macOS), a callback's
   common entry, into Kernel._nif_entry_code of library/Kernel.alc, and
   spec/nif-take-x86_64.s, spec/nif-take-windows.s and spec/nif-take-arm64.s,
-  the queue's take, into Kernel._nif_take_code, as strings of bytes.
+  the queue's take, into Kernel._nif_take_code, and spec/nif-dirty-x86_64.s,
+  spec/nif-dirty-windows.s and spec/nif-dirty-arm64.s (for Linux, and with
+  DARWIN for macOS), a dirty call's thread, into Kernel._nif_dirty_code, as
+  strings of bytes.
 
 On ARM64 the native call is the system layer's (scripts/x86-to-arm64.py),
 made with that layer's runtime. Needs GNU as for x86-64 and for ARM64
@@ -84,6 +87,10 @@ def main():
     assert all(len(code) <= 512 for code in entries.values()), 'an entry runs into the take at 512'
     kernel.write_text(re.sub(r'(  def _nif_entry_code\(a: integer\): string do\n).*?(\n  end\n)', lambda m: m.group(1) + chosen(entries, True) + m.group(2), kernel.read_text(), count=1, flags=re.S))
     kernel.write_text(re.sub(r'(  def _nif_take_code\(a: integer\): string do\n).*?(\n  end\n)', lambda m: m.group(1) + chosen(takes, False) + m.group(2), kernel.read_text(), count=1, flags=re.S))
+    dirties = {'x86': x86('nif-dirty-x86_64.s'), 'windows': x86('nif-dirty-windows.s'), 'arm': arm64('nif-dirty-arm64.s'), 'darwin': arm64('nif-dirty-arm64.s', True)}
+    assert all(len(code) <= 256 for code in takes.values()), 'a take runs into the dirty calls\' code at 768'
+    assert all(len(code) <= 256 for code in dirties.values()), 'a dirty call\'s code runs into the callbacks\' entries at 1024'
+    kernel.write_text(re.sub(r'(  def _nif_dirty_code\(a: integer\): string do\n).*?(\n  end\n)', lambda m: m.group(1) + chosen(dirties, True) + m.group(2), kernel.read_text(), count=1, flags=re.S))
     print('wrote the native calls\' and callbacks\' machine code')
 
 

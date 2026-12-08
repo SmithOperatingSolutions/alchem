@@ -2069,6 +2069,24 @@
     if failed != 0 do raise("Erlang error: " <> inspect(Sys.text(failed, Sys.len(failed)))) end
     r
   end
+# The call of a function of alchem_nif.h with more than five arguments that
+# are not floats: the alchem_env and every argument as a word in its order,
+# order a letter for each (f a float, i any other), placed as a system's
+# function's are (_nif_invoke); what it gave, when it did not fail.
+#: _nif_callv/3 needs _nif_block/0 _nif_place/8 _nif_windows_place/4 _nif_serve/2
+  def _nif_callv(f: integer, words: list[integer], order: string): integer do
+    k = Kernel._nif_block()
+    all = [k + 256 | words]
+    if Sys.windows() == 1 do Kernel._nif_windows_place(k, all, 0, length(all)) else
+      Kernel._nif_place(k, all, Sys.addr(order), 0, 0, 0, 0, if Sys.arm() == 0 do 6 else 8 end)
+    end
+    if Sys.peek(k + 1024) >= 8 do raise("native calls made from callbacks nest at most 8 deep") end
+    r = Kernel._nif_serve(k, Sys.native(f, k))
+    Sys.poke(k + 696, 0)
+    failed = Sys.peek(k + 280)
+    if failed != 0 do raise("Erlang error: " <> inspect(Sys.text(failed, Sys.len(failed)))) end
+    r
+  end
 # Functions of a library of the system's, declared with use NIF and
 # @native (spec/alchem-native.md, "A system's libraries"): the function a
 # module's name stands for, found once and kept in the table with no types.
@@ -2137,6 +2155,101 @@
     r = Kernel._nif_serve(k, Sys.native(f, k))
     Sys.poke(k + 696, 0)
     r
+  end
+# A dirty call (spec/alchem-native.md, "Dirty calls"): a function of a
+# system's library run on a thread of its own while the program's other
+# processes go on. Its arguments are placed in a job of its own, as
+# _nif_invoke places them in the block; what the call's room holds for it
+# (its strings) is moved into the job, and the blocks past the room are the
+# job's until it is over, since the next native call takes the room. The
+# thread (Kernel._nif_dirty_code, at 768 of the callbacks' code) writes a
+# byte down the job's pipe when the function has given its result; the
+# process waits for the pipe as a signal's does (NIF._waited), then for the
+# thread to have let go of the job.
+#: _nif_dirty/3 needs _nif_block/0 _nif_pool/1 _nif_threads/1 _nif_moved/4 _nif_place/8 _nif_windows_place/4 _nif_started/3 _nif_settled/1 _nif_unmap/1 NIF._waited/3
+  def _nif_dirty(f: integer, words: list[integer], order: string): integer do
+    k = Kernel._nif_block()
+    m = Kernel._nif_pool(k)
+    Kernel._nif_threads(k)
+    base = Sys.peek(k + 144)
+    used = Sys.peek(k + 264) - base
+    size = 2048 + used + 4095 - rem(2048 + used + 4095, 4096)
+    job = Sys.call(9, 0, size, 3, 34, -1, 0)
+    if job < 0 do raise("a dirty call: no memory for it") end
+    Sys.copy(job + 2048, base, used)
+    moved = Kernel._nif_moved(words, base, used, job + 2048)
+    chain = Sys.peek(k + 336)
+    Sys.poke(k + 336, 0)
+    if Sys.windows() == 1 do Kernel._nif_windows_place(job, moved, 0, length(moved)) else
+      Kernel._nif_place(job, moved, Sys.addr(order), 0, 0, 0, 0, if Sys.arm() == 0 do 6 else 8 end)
+    end
+    Sys.poke(job + 1024, f)
+    if Sys.call(293, job + 1040, 526336) != 0 do raise("a dirty call: no pipe") end
+    r = Sys.peek(job + 1040) &&& 4294967295
+    w = Sys.peek(job + 1040) >>> 32
+    Sys.poke(job + 1008, w)
+    Sys.poke(job + 1016, Sys.peek(k + 3208))
+    Kernel._nif_started(k, m + 768, job)
+    NIF._waited(r, job + 1056, 0)
+    Kernel._nif_settled(job)
+    Sys.poke(k + 112, Sys.peek(job + 112))
+    given = Sys.peek(job + 120)
+    Sys.call(3, r)
+    Sys.call(3, w)
+    Kernel._nif_unmap(chain)
+    Sys.call(11, job, size)
+    given
+  end
+# The words of a dirty call, each that points into the call's room moved
+# to where the job holds the room's bytes.
+#: _nif_moved/4
+  def _nif_moved(words: list[integer], base: integer, used: integer, to: integer): list[integer] do
+    case words do
+      [] -> []
+      [w | rest] ->
+        v = if w >= base and w < base + used do w - base + to else w end
+        [v | Kernel._nif_moved(rest, base, used, to)]
+    end
+  end
+# The functions that make a thread and let it go, found once (3216, 3224):
+# pthread_create and pthread_detach of the system's C library, or
+# CreateThread and CloseHandle of kernel32 on Windows.
+#: _nif_threads/1 needs _nif_c/4 _nif_dl/1 Sys.z/1
+  def _nif_threads(k: integer): integer do
+    if Sys.peek(k + 3216) != 0 do 0 else
+      h = if Sys.windows() == 1 do Kernel._nif_c(Kernel._nif_dl(0), Sys.z("kernel32.dll"), 2, 0) else
+        if Sys.arm() == 3 do -2 else 0 end
+      end
+      c = Kernel._nif_c(Kernel._nif_dl(1), h, Sys.z(if Sys.windows() == 1 do "CreateThread" else "pthread_create" end), 0)
+      d = Kernel._nif_c(Kernel._nif_dl(1), h, Sys.z(if Sys.windows() == 1 do "CloseHandle" else "pthread_detach" end), 0)
+      # (A C library of before 2.34 keeps them in libpthread.)
+      p = if c != 0 or Sys.windows() == 1 do 0 else Kernel._nif_c(Kernel._nif_dl(0), Sys.z("libpthread.so.0"), 2, 0) end
+      made = if p == 0 do c else Kernel._nif_c(Kernel._nif_dl(1), p, Sys.z("pthread_create"), 0) end
+      gone = if p == 0 do d else Kernel._nif_c(Kernel._nif_dl(1), p, Sys.z("pthread_detach"), 0) end
+      if made == 0 or gone == 0 do raise("dirty calls: the system's C library makes no threads") end
+      Sys.poke(k + 3216, made)
+      Sys.poke(k + 3224, gone)
+    end
+  end
+# A thread that runs the job from start, let go of at once: it ends by
+# itself when the call is over.
+#: _nif_started/3 needs _nif_invoke/3
+  def _nif_started(k: integer, start: integer, job: integer): integer do
+    if Sys.windows() == 1 do
+      h = Kernel._nif_invoke(Sys.peek(k + 3216), [0, 0, start, job, 0, 0], "iiiiii")
+      if h == 0 do raise("a dirty call: no thread to run it on") end
+      Kernel._nif_invoke(Sys.peek(k + 3224), [h], "i")
+    else
+      e = Kernel._nif_invoke(Sys.peek(k + 3216), [job + 1048, 0, start, job], "iiii") &&& 4294967295
+      if e != 0 do raise("a dirty call: no thread to run it on (" <> Integer.to_string(e) <> ")") end
+      Kernel._nif_invoke(Sys.peek(k + 3224), [Sys.peek(job + 1048)], "i")
+    end
+  end
+# The thread marks the job done after its byte, as the last it does with
+# it: until then the job is not given back.
+#: _nif_settled/1
+  def _nif_settled(job: integer): integer do
+    if Sys.peek(job + 1000) == 1 do 0 else Kernel._nif_settled(job) end
   end
 #: _nif_windows_place/4
   def _nif_windows_place(k: integer, words: list[integer], i: integer, n: integer): integer do
@@ -2380,7 +2493,7 @@
 # gives the common one the block and its number. Written, then made code:
 # on Linux by mprotect (and on ARM64 the caches made to agree, 9004), on
 # macOS in memory for code made at run time (MAP_JIT, 9005 and 9004).
-#: _nif_pool/1 needs _nif_le/3 _nif_stubs/4 _nif_entry_code/1 _nif_take_code/1
+#: _nif_pool/1 needs _nif_le/3 _nif_stubs/4 _nif_entry_code/1 _nif_take_code/1 _nif_dirty_code/1
   def _nif_pool(k: integer): integer do
     if Sys.peek(k + 3072) != 0 do Sys.peek(k + 3072) else
       a = if Sys.windows() == 1 do -1 else Sys.arm() end
@@ -2391,6 +2504,8 @@
       take = Kernel._nif_take_code(a)
       Sys.copy(m, Sys.addr(entry), byte_size(entry))
       Sys.copy(m + 512, Sys.addr(take), byte_size(take))
+      dirty = Kernel._nif_dirty_code(a)
+      Sys.copy(m + 768, Sys.addr(dirty), byte_size(dirty))
       Kernel._nif_stubs(k, m, 0, a)
       made = if a == 3 do Sys.call(9004, m, 65536) else Sys.call(10, m, 65536, 5) end
       if made != 0 do raise("callbacks: the system does not let their code run") end
@@ -2426,6 +2541,16 @@
     if a == 0 do "\x49\x89\xF8\xB8\x01\x00\x00\x00\x49\x87\x80\xB8\x0B\x00\x00\x48\x85\xC0\x74\x04\xF3\x90\xEB\xEB\x31\xC9\x48\x39\xD1\x73\x5E\x49\x83\xB8\xD0\x0B\x00\x00\x00\x74\x54\x4D\x8B\x88\xE0\x0B\x00\x00\x49\xC1\xE1\x07\x4D\x03\x88\xC8\x0B\x00\x00\x49\x89\xCA\x49\xC1\xE2\x07\x49\x01\xF2\x45\x31\xDB\x4B\x8B\x04\xD9\x4B\x89\x04\xDA\x49\xFF\xC3\x49\x83\xFB\x10\x72\xEF\x49\xFF\x88\xD0\x0B\x00\x00\x4D\x8B\x88\xE0\x0B\x00\x00\x49\xFF\xC1\x49\x81\xE1\xFF\x0F\x00\x00\x4D\x89\x88\xE0\x0B\x00\x00\x48\xFF\xC1\xEB\x9D\x49\xC7\x80\xB8\x0B\x00\x00\x00\x00\x00\x00\x48\x89\xC8\xC3" else
       if a == -1 do "\x57\x56\x48\x89\xCF\x48\x89\xD6\x4C\x89\xC2\x49\x89\xF8\xB8\x01\x00\x00\x00\x49\x87\x80\xB8\x0B\x00\x00\x48\x85\xC0\x74\x04\xF3\x90\xEB\xEB\x31\xC9\x48\x39\xD1\x73\x5E\x49\x83\xB8\xD0\x0B\x00\x00\x00\x74\x54\x4D\x8B\x88\xE0\x0B\x00\x00\x49\xC1\xE1\x07\x4D\x03\x88\xC8\x0B\x00\x00\x49\x89\xCA\x49\xC1\xE2\x07\x49\x01\xF2\x45\x31\xDB\x4B\x8B\x04\xD9\x4B\x89\x04\xDA\x49\xFF\xC3\x49\x83\xFB\x10\x72\xEF\x49\xFF\x88\xD0\x0B\x00\x00\x4D\x8B\x88\xE0\x0B\x00\x00\x49\xFF\xC1\x49\x81\xE1\xFF\x0F\x00\x00\x4D\x89\x88\xE0\x0B\x00\x00\x48\xFF\xC1\xEB\x9D\x49\xC7\x80\xB8\x0B\x00\x00\x00\x00\x00\x00\x48\x89\xC8\x5E\x5F\xC3" else
         if a == 3 do "\x09\xE0\x2E\x91\x2A\xFD\x5F\xC8\xEA\xFF\xFF\xB5\x2A\x00\x80\xD2\x2A\x7D\x0B\xC8\x8B\xFF\xFF\x35\x03\x00\x80\xD2\x7F\x00\x02\xEB\xA2\x02\x00\x54\x04\xE8\x45\xF9\x64\x02\x00\xB4\x05\xF0\x45\xF9\x06\xE4\x45\xF9\xC5\x1C\x05\x8B\x26\x1C\x03\x8B\x07\x00\x80\xD2\xA8\x78\x67\xF8\xC8\x78\x27\xF8\xE7\x04\x00\x91\xFF\x40\x00\xF1\x83\xFF\xFF\x54\x84\x04\x00\xD1\x04\xE8\x05\xF9\x05\xF0\x45\xF9\xA5\x04\x00\x91\xA5\x2C\x40\x92\x05\xF0\x05\xF9\x63\x04\x00\x91\xEB\xFF\xFF\x17\x3F\xFD\x9F\xC8\xE0\x03\x03\xAA\xC0\x03\x5F\xD6" else "\x09\xE0\x2E\x91\x2A\xFD\x5F\xC8\xEA\xFF\xFF\xB5\x2A\x00\x80\xD2\x2A\x7D\x0B\xC8\x8B\xFF\xFF\x35\x03\x00\x80\xD2\x7F\x00\x02\xEB\xA2\x02\x00\x54\x04\xE8\x45\xF9\x64\x02\x00\xB4\x05\xF0\x45\xF9\x06\xE4\x45\xF9\xC5\x1C\x05\x8B\x26\x1C\x03\x8B\x07\x00\x80\xD2\xA8\x78\x67\xF8\xC8\x78\x27\xF8\xE7\x04\x00\x91\xFF\x40\x00\xF1\x83\xFF\xFF\x54\x84\x04\x00\xD1\x04\xE8\x05\xF9\x05\xF0\x45\xF9\xA5\x04\x00\x91\xA5\x2C\x40\x92\x05\xF0\x05\xF9\x63\x04\x00\x91\xEB\xFF\xFF\x17\x3F\xFD\x9F\xC8\xE0\x03\x03\xAA\xC0\x03\x5F\xD6" end
+      end
+    end
+  end
+# A dirty call's thread, as machine code of the system: generated by
+# scripts/generate-nif-code.py from spec/nif-dirty-*.s.
+#: _nif_dirty_code/1
+  def _nif_dirty_code(a: integer): string do
+    if a == 0 do "\x53\x55\x41\x54\x48\x89\xFB\x48\x89\xE5\x48\x83\xE4\xF0\x48\x83\xEC\x10\x48\xC7\x04\x24\xFF\xFF\xFF\xFF\x31\xFF\x48\x89\xE6\x31\xD2\x41\xBA\x08\x00\x00\x00\xB8\x0E\x00\x00\x00\x0F\x05\x48\x8B\x8B\xB8\x02\x00\x00\xF6\xC1\x01\x74\x04\x48\x83\xEC\x08\x48\x85\xC9\x74\x0C\xFF\xB4\xCB\xB8\x02\x00\x00\x48\xFF\xC9\xEB\xEF\x48\x8B\x3B\x48\x8B\x73\x08\x48\x8B\x53\x10\x48\x8B\x4B\x18\x4C\x8B\x43\x20\x4C\x8B\x4B\x28\xF2\x0F\x10\x43\x30\xF2\x0F\x10\x4B\x38\xF2\x0F\x10\x53\x40\xF2\x0F\x10\x5B\x48\xF2\x0F\x10\x63\x50\xF2\x0F\x10\x6B\x58\xF2\x0F\x10\x73\x60\xF2\x0F\x10\x7B\x68\xB8\x08\x00\x00\x00\xFF\x93\x00\x04\x00\x00\x48\x89\x43\x78\xF2\x0F\x11\x43\x70\x48\x89\xEC\x6A\x01\x8B\xBB\xF0\x03\x00\x00\x48\x89\xE6\xBA\x01\x00\x00\x00\xB8\x01\x00\x00\x00\x0F\x05\x58\x48\xC7\x83\xE8\x03\x00\x00\x01\x00\x00\x00\x31\xC0\x41\x5C\x5D\x5B\xC3" else
+      if a == -1 do "\x53\x55\x56\x57\x48\x89\xCB\x48\x89\xE5\x48\x8B\x8B\xB8\x02\x00\x00\x48\x89\xCA\x48\x83\xEA\x04\x73\x02\x31\xD2\x48\x8D\x04\xD5\x2F\x00\x00\x00\x48\x83\xE0\xF0\x48\x29\xC4\x48\x83\xE4\xF0\xB8\x04\x00\x00\x00\x48\x39\xC8\x73\x11\x4C\x8B\x84\xC3\xC0\x02\x00\x00\x4C\x89\x04\xC4\x48\xFF\xC0\xEB\xEA\x48\x8B\x8B\xC0\x02\x00\x00\x48\x8B\x93\xC8\x02\x00\x00\x4C\x8B\x83\xD0\x02\x00\x00\x4C\x8B\x8B\xD8\x02\x00\x00\x66\x48\x0F\x6E\xC1\x66\x48\x0F\x6E\xCA\x66\x49\x0F\x6E\xD0\x66\x49\x0F\x6E\xD9\xFF\x93\x00\x04\x00\x00\x48\x89\x43\x78\xF2\x0F\x11\x43\x70\x48\x89\xEC\x48\x83\xEC\x28\x48\x8B\x8B\xF0\x03\x00\x00\xFF\x93\xF8\x03\x00\x00\x48\x83\xC4\x28\x48\xC7\x83\xE8\x03\x00\x00\x01\x00\x00\x00\x31\xC0\x5F\x5E\x5D\x5B\xC3" else
+        if a == 3 do "\xFD\x7B\xBD\xA9\xF3\x53\x01\xA9\xFD\x03\x00\x91\xF3\x03\x00\xAA\x69\x5E\x41\xF9\x2A\x05\x00\x91\x4A\xF9\x7F\x92\x4A\xF1\x7D\xD3\xFF\x63\x2A\xCB\x0B\x00\x80\xD2\x7F\x01\x09\xEB\xCA\x00\x00\x54\x6C\x0E\x0B\x8B\x8D\x61\x41\xF9\xED\x7B\x2B\xF8\x6B\x05\x00\x91\xFA\xFF\xFF\x17\x60\x06\x40\xA9\x62\x0E\x41\xA9\x64\x16\x42\xA9\x69\xA2\x0A\x91\x26\x1D\x40\xA9\x60\x06\x43\x6D\x62\x0E\x44\x6D\x64\x16\x45\x6D\x66\x1E\x46\x6D\x70\x02\x42\xF9\x00\x02\x3F\xD6\x60\x3E\x00\xF9\x60\x3A\x00\xFD\xBF\x03\x00\x91\x29\x00\x80\xD2\xA9\xA3\x00\x39\x60\xFA\x41\xF9\xA1\xA3\x00\x91\x22\x00\x80\xD2\x70\xFE\x41\xF9\x00\x02\x3F\xD6\x29\x00\x80\xD2\x6A\xA2\x0F\x91\x49\xFD\x9F\xC8\x00\x00\x80\xD2\xF3\x53\x41\xA9\xFD\x7B\xC3\xA8\xC0\x03\x5F\xD6" else "\xFD\x7B\xBD\xA9\xF3\x53\x01\xA9\xFD\x03\x00\x91\xF3\x03\x00\xAA\x09\x00\x80\x92\xA9\x13\x00\xF9\x00\x00\x80\xD2\xA1\x83\x00\x91\x02\x00\x80\xD2\x03\x01\x80\xD2\xE8\x10\x80\xD2\x01\x00\x00\xD4\x69\x5E\x41\xF9\x2A\x05\x00\x91\x4A\xF9\x7F\x92\x4A\xF1\x7D\xD3\xFF\x63\x2A\xCB\x0B\x00\x80\xD2\x7F\x01\x09\xEB\xCA\x00\x00\x54\x6C\x0E\x0B\x8B\x8D\x61\x41\xF9\xED\x7B\x2B\xF8\x6B\x05\x00\x91\xFA\xFF\xFF\x17\x60\x06\x40\xA9\x62\x0E\x41\xA9\x64\x16\x42\xA9\x69\xA2\x0A\x91\x26\x1D\x40\xA9\x60\x06\x43\x6D\x62\x0E\x44\x6D\x64\x16\x45\x6D\x66\x1E\x46\x6D\x70\x02\x42\xF9\x00\x02\x3F\xD6\x60\x3E\x00\xF9\x60\x3A\x00\xFD\xBF\x03\x00\x91\x29\x00\x80\xD2\xA9\xA3\x00\x39\x60\xFA\x41\xF9\xA1\xA3\x00\x91\x22\x00\x80\xD2\x08\x08\x80\xD2\x01\x00\x00\xD4\x29\x00\x80\xD2\x6A\xA2\x0F\x91\x49\xFD\x9F\xC8\x00\x00\x80\xD2\xF3\x53\x41\xA9\xFD\x7B\xC3\xA8\xC0\x03\x5F\xD6" end
       end
     end
   end
