@@ -256,18 +256,15 @@ FORMATTED_ADDER = """defmodule Adder do
   end
 
   @spec add(integer, integer) :: integer
-  def add(_a, _b) do
-    NIF.error(:nif_not_loaded)
-  end
+  def add(_a, _b), do: NIF.error(:nif_not_loaded)
 end
 """
 
 FORMATTED_LIBC = """defmodule LibC do
   use NIF, linux: "libc.so.6", macos: "/usr/lib/libSystem.B.dylib", windows: "msvcrt.dll"
+
   @spec qsort(NIF.buffer(), NIF.u64(), NIF.u64(), NIF.pointer()) :: :ok
-  def qsort(_base, _count, _size, _compare) do
-    NIF.error(:nif_not_loaded)
-  end
+  def qsort(_base, _count, _size, _compare), do: NIF.error(:nif_not_loaded)
 
   @spec compare(NIF.pointer(), NIF.pointer()) :: NIF.i32()
   def compare(a, b) do
