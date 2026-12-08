@@ -534,7 +534,7 @@ defmodule NativeSigils do
       if letter == 119 do sg_listed(stop,sg_words(text,0,Enum.count(text)),b[2]) else
         if (letter-99)*(letter-67) == 0 do sg_listed(stop,sg_points(text,0,Enum.count(text)),b[0]) else
           if (letter-68)*(letter-84)*(letter-78)*(letter-85) == 0 do nf_postfix(source,sg_calendar_value(source,table,letter,stop,text),env,table,Enum.at(spec,0,0)) else
-            if letter == 114 do sg_regex(stop,nc_slice(source,nc_long(spec,6),stop),text) else if (letter-104)*(letter-72) == 0 do b[] else sg_defined(source,start,env,table,nc_slice(spec,0,10),nc_value(stop,nc_literal_emit(text),b[2])) end end
+            if letter == 114 do sg_regex(stop,nc_slice(source,nc_long(spec,6),stop),text,byte_at(source,nc_long(spec,6)-1)) else if (letter-104)*(letter-72) == 0 do b[] else sg_defined(source,start,env,table,nc_slice(spec,0,10),nc_value(stop,nc_literal_emit(text),b[2])) end end
           end
         end
       end
@@ -887,7 +887,7 @@ defmodule NativeSigils do
     c = Enum.at(mods,i,0)
     rest = if i >= Enum.count(mods) do b[] else sg_mods(mods,i+1) end
     if i >= Enum.count(mods) do b[] else if Enum.at(rest,0,1) == 0 do rest else
-      if c == 117 do rest else if (c-105)*(c-109)*(c-115)*(c-85)*(c-120) == 0 do Enum.concat(b[c],rest) else b[0] end end
+      if (c-117)*(c-102) == 0 do rest else if (c-105)*(c-109)*(c-115)*(c-85)*(c-120) == 0 do Enum.concat(b[c],rest) else b[0] end end
     end end
   end
   def sg_drop(flags: bytes, i: integer): bytes do
@@ -915,27 +915,48 @@ defmodule NativeSigils do
     if Enum.count(kept) == 0 do body else nc_join(b[40,63],kept,Enum.concat(b[41],body)) end
   end
   # A ~r without values: its pattern, compiled; one Go's parser refuses
-  # is rejected.
-  def sg_regex(stop: integer, mods: bytes, text: bytes): bytes do
+  # is rejected. After the program stand the source as written (the text,
+  # without the backslash before its closing delimiter, close) and the
+  # modifiers last first, as Elixir's opts list has them, then the source's
+  # length in three bytes and the modifiers' count (Regex.source, opts and
+  # inspect read them: library/Regex.alc, rx_with).
+  def sg_regex(stop: integer, mods: bytes, text: bytes, close: integer): bytes do
     flags = sg_mods(mods,0)
     made = if Enum.at(flags,0,1) == 0 do b[] else rx_compile(sg_pattern(flags,text)) end
+    written = sg_unclosed(text,close,0)
+    kept = nc_join(nc_slice(made,1,Enum.count(made)),written,Enum.concat(sg_reversed(mods,0),Enum.concat(nc_u24(Enum.count(written)),b[Enum.count(mods)])))
     # A jump of the program holds 23 bits: a larger one is not compiled.
-    if Enum.at(made,0,0) == 0 do b[] else if Enum.count(made) > 8000000 do b[] else nc_value(stop,sg_static(nc_slice(made,1,Enum.count(made))),b[29]) end end
+    if Enum.at(made,0,0) == 0 do b[] else if Enum.count(made) > 8000000 do b[] else nc_value(stop,sg_static(kept),b[29]) end end
+  end
+  # The text of a sigil without the backslash of each escaped closing
+  # delimiter, as Elixir keeps a ~r's source.
+  def sg_unclosed(text: bytes, close: integer, i: integer): bytes do
+    c = Enum.at(text,i,0)
+    if i >= Enum.count(text) do b[] else
+      if c == 92 do
+        if i+1 >= Enum.count(text) do b[92] else if Enum.at(text,i+1,0) == close do Enum.concat(b[close],sg_unclosed(text,close,i+2)) else Enum.concat(b[92,Enum.at(text,i+1,0)],sg_unclosed(text,close,i+2)) end end
+      else Enum.concat(b[c],sg_unclosed(text,close,i+1)) end
+    end
+  end
+  def sg_reversed(mods: bytes, i: integer): bytes do
+    if i >= Enum.count(mods) do b[] else Enum.concat(sg_reversed(mods,i+1),b[Enum.at(mods,i,0)]) end
   end
   # The library function name of module home, -1 for none.
   def sg_library(source: bytes, table: bytes, home: bytes, name: bytes): integer do
     at = ny_module(source,table,home,sg_all(table))
     if at < 0 do -1 else sg_find(source,table,name,sg_all(table),at,0) end
   end
-  # A ~r with values: Regex.compile! of its flags and the string it makes.
+  # A ~r with values: Regex.rx_sigil of the string it makes and its
+  # modifiers, which compiles it as Regex.compile! with them does. (The
+  # library's modules are named by arity: Regex2 holds rx_sigil/2.)
   def sg_regex_filled(source: bytes, start: integer, env: bytes, table: bytes, spec: bytes, value: bytes): bytes do
     stop = nc_long(spec,2)
-    flags = sg_mods(nc_slice(source,nc_long(spec,6),stop),0)
-    kept = sg_drop(flags,0)
-    code = if Enum.count(kept) == 0 do nc_code(value) else nc_join(nc_join(nc_text_emit(nc_join(b[40,63],kept,b[41])),b[80],nc_code(value)),b[80],ns_concat_emit()) end
-    target = sg_library(source,table,b[65,108,99,104,127,109,82,101,103,101,120,49],b[99,111,109,112,105,108,101,33])
+    letters = nc_slice(source,nc_long(spec,6),stop)
+    flags = sg_mods(letters,0)
+    code = nc_join(Enum.concat(nc_code(value),b[80]),nc_text_emit(letters),b[80])
+    target = sg_library(source,table,b[65,108,99,104,127,109,82,101,103,101,120,50],b[114,120,95,115,105,103,105,108])
     if Enum.at(flags,0,1) == 0 do b[] else if target < 0 do b[] else if nc_tag(value) != 2 do b[] else
-      nh_placed(table,sg_call(source,start,env,table,nc_join(b[Enum.at(spec,0,0)],nc_u24(target),sg_packet(stop,1,b[1,2],Enum.concat(code,b[80])))),start)
+      nh_placed(table,sg_call(source,start,env,table,nc_join(b[Enum.at(spec,0,0)],nc_u24(target),sg_packet(stop,2,b[1,2,1,2],code))),start)
     end end end
   end
   # text =~ regex is String.match?(text, regex).
@@ -982,9 +1003,9 @@ defmodule NativeSigils do
     zoned = if sg_hint(source,0,size,85) == 1 do b[32,68,97,116,101,84,105,109,101] else b[] end
     words = if sg_hint(source,0,size,119) == 1 do b[32,83,116,114,105,110,103,46,115,112,108,105,116] else b[] end
     # A program that has a ~r or names the type holds regular expressions,
-    # a ~r with values is Regex.compile!, and =~ is String.match?.
+    # a ~r with values is Regex.rx_sigil, and =~ is String.match?.
     held = if sg_hint(source,0,size,114)+ny_has(source,0,size,b[114,101,103,101,120]) > 0 do b[32,82,101,103,101,120] else b[] end
-    made = if sg_filled_r(source,0,size) == 1 do b[32,82,101,103,101,120,46,99,111,109,112,105,108,101,33] else b[] end
+    made = if sg_filled_r(source,0,size) == 1 do b[32,82,101,103,101,120,46,114,120,95,115,105,103,105,108] else b[] end
     match = if ny_has(source,0,size,b[61,126]) == 1 do b[32,83,116,114,105,110,103,46,109,97,116,99,104,63] else b[] end
     nc_join(nc_join(dates,times,naive),nc_join(zoned,words,held),Enum.concat(made,match))
   end
