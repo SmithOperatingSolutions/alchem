@@ -5149,6 +5149,13 @@ defmodule AlchemTyping do
 
   # dispatch: a call through a protocol as a call of the function that
   # implements it for the type of the first argument.
+  # Whether an implementation is the one for a value of type t: its first
+  # parameter's type, which defimpl ..., for: Name gives as the name written
+  # where the others are untyped (t holds the module's name before it).
+  def implements?(fun: AlchemJson.J, t: string): boolean do
+    first = tx(hd(its(fun, "Params")), "Type")
+    first == t or String.ends_with?(t, "." <> first) or unifies?(first, t, generic(fun), none_map())
+  end
   def dispatch(c: Ctx, e: AlchemJson.J, scope: map[string, string], f: Flow): result[tuple[AlchemJson.J, Flow], tuple[string, string]] do
     n = tx(e, "Name")
     args = its(e, "Args")
@@ -5156,7 +5163,7 @@ defmodule AlchemTyping do
       case ex(c, hd(args), scope, "", false, f) do
         error(s) -> error(s)
         ok({t, next}) ->
-          case Enum.find(Map.get(c.implementations, n, none_json()), fn fun -> tx(hd(its(fun, "Params")), "Type") == t or unifies?(tx(hd(its(fun, "Params")), "Type"), t, generic(fun), none_map()) end) do
+          case Enum.find(Map.get(c.implementations, n, none_json()), fn fun -> implements?(fun, t) end) do
             some(fun) -> ok({AlchemJson.put(e, "Name", g(fun, "Name")), next})
             none ->
               if tvar?(t) do error(at(e, n <> " cannot be called on a value of the type variable " <> t <> ": the implementation is chosen when the program is compiled, so the type must be known here")) else
@@ -7339,10 +7346,26 @@ defmodule AlchemTyping do
     if n == "IO.inspect" do note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), "", -34)) end
     true
   end
+  # tuple_size(t), Elixir's size of a tuple: the compiler is given length
+  # (-4), which takes the tuple the checker has made sure of.
+  def tuple_size(c: Ctx, e: AlchemJson.J, scope: map[string, string], f: Flow): result[tuple[string, Flow], tuple[string, string]] do
+    args = its(e, "Args")
+    if length(args) != 1 do fail(e, "tuple_size requires one argument") else
+      case ex(c, hd(args), scope, "", false, f) do
+        error(s) -> error(s)
+        ok({t, next}) ->
+          if not String.starts_with?(t, "tuple[") do fail(e, "tuple_size requires a tuple, found " <> t) else
+            note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), "length", -4))
+            typed("integer", next)
+          end
+      end
+    end
+  end
   def other_call(c: Ctx, e: AlchemJson.J, scope: map[string, string], want: string, st: boolean, f: Flow): result[tuple[string, Flow], tuple[string, string]] do
     n = tx(e, "Name")
     args = its(e, "Args")
     if n == "raise" or (n == "throw" and length(args) == 1) or n == "reraise" do raised_again(c, e, scope, want, st, f) else
+      if n == "tuple_size" and not Map.has_key?(c.functions, n) and Map.get(scope, n, "") == "" do tuple_size(c, e, scope, f) else
       if n == "length" do
         if length(args) != 1 do fail(e, "length requires one argument") else
           case empty_retry(c, hd(args), args, n, scope, "", f, ex(c, hd(args), scope, "", false, f)) do
@@ -7382,6 +7405,7 @@ defmodule AlchemTyping do
         end
         end
       end
+    end
     end
   end
   # Process.exit(pid, reason) in a program that traps exits: a process
@@ -10065,6 +10089,12 @@ defmodule AlchemTyping do
   end
   # A function whose result is not written: its body's type, learned as
   # result:NAME; the next walk takes it as written.
+  # Whether a body ends in the empty tuple {} as it is written.
+  def unit_tail?(body: list[AlchemJson.J]): boolean do
+    last = List.last(body, nojson())
+    e = if AlchemJson.null?(g(last, "Expr")) do last else g(last, "Expr") end
+    tx(e, "Kind") == "tuple" and its(e, "Args") == [] and tx(e, "Op") == ""
+  end
   def result_inferred(c: Ctx, fun: AlchemJson.J): result[integer, tuple[string, string]] do
     start: result[map[string, string], tuple[string, string]] = ok(none_map())
     params = Enum.reduce(its(fun, "Params"), start, fn p, sofar ->
@@ -10094,7 +10124,10 @@ defmodule AlchemTyping do
             # (A body of no value ends in the {} lambda_tail gives it.)
             # (Not an atom a reduce from nil gives while what its function
             # gives is not known yet: a later walk learns it.)
-            if not (made == "atom" and nil_reduced?(body)) do note(c, Note.named(result_key(fun), [if made == "" or made == "tuple[]" or made == "void" do "void" else made end])) end
+            # (Of a body that ends in {} as written, Elixir's def unit, do: {}:
+            # that tuple, a value as any other.)
+            kept = made == "tuple[]" and unit_tail?(its(fun, "Body"))
+            if not (made == "atom" and nil_reduced?(body)) do note(c, Note.named(result_key(fun), [if not kept and (made == "" or made == "tuple[]" or made == "void") do "void" else made end])) end
             if c.gathering do ok(0) else error(located(tx(fun, "Source"), at(fun, "cannot infer the result of " <> local_name(fun) <> " yet"))) end
         end
     end
@@ -10207,7 +10240,11 @@ defmodule AlchemTyping do
   # filled parameter's type after it, and the result after its head (-52).
   def inferred_noted(c: Ctx, fun: AlchemJson.J): boolean do
     Enum.each(its(fun, "Params"), fn p ->
-      if truth(p, "Inferred") do note(c, Note.tagged(tx(fun, "Source"), num(p, "Line"), num(p, "Column"), "param\u{1F}" <> tx(p, "Type"), -52)) end
+      # (With the default a head of the clauses gives, written after it.)
+      d = if tx(p, "HeadDefault") == "" do "" else "\u{1F}" <> tx(p, "HeadDefault") end
+      if truth(p, "Inferred") do note(c, Note.tagged(tx(fun, "Source"), num(p, "Line"), num(p, "Column"), "param\u{1F}" <> tx(p, "Type") <> d, -52)) else
+        if d != "" do note(c, Note.tagged(tx(fun, "Source"), num(p, "Line"), num(p, "Column"), "default" <> d, -52)) end
+      end
     end)
     if truth(fun, "InferredType") do note(c, Note.tagged(tx(fun, "Source"), num(fun, "Line"), num(fun, "Column"), "result\u{1F}" <> tx(fun, "Type"), -52)) end
     # One of no value: the compiler is given it as giving {}.
@@ -10235,7 +10272,7 @@ defmodule AlchemTyping do
               none -> error(located(tx(fun, "Source"), at(fun, protocol <> " has no function " <> tx(fun, "ProtocolFunction"))))
               some(wanted) ->
                 if length(params) != length(its(wanted, "Params")) do error(located(tx(fun, "Source"), at(fun, key <> " takes " <> Integer.to_string(length(its(wanted, "Params"))) <> " arguments, not " <> Integer.to_string(length(params))))) else
-                  if tx(wanted, "Type") != tx(fun, "Type") and tx(wanted, "Type") != "void" do error(located(tx(fun, "Source"), at(fun, key <> " returns " <> describe_type(tx(wanted, "Type")) <> ", not " <> describe_type(tx(fun, "Type"))))) else
+                  if tx(wanted, "Type") != tx(fun, "Type") and tx(wanted, "Type") != "void" and not untyped?(fun) do error(located(tx(fun, "Source"), at(fun, key <> " returns " <> describe_type(tx(wanted, "Type")) <> ", not " <> describe_type(tx(fun, "Type"))))) else
                     if params == [] do error(skip("a protocol function of no parameters")) else
                       target = tx(hd(params), "Type")
                       others = Map.get(made, key, none_json())
