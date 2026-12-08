@@ -19,6 +19,7 @@ import shutil
 import subprocess
 import tempfile
 from elixir_forms import optioned
+import threads
 
 ROOT = Path(__file__).resolve().parents[1]
 REPOSITORY = ROOT.parent
@@ -100,50 +101,92 @@ def verify(compiler):
 
         def check(path):
             done = subprocess.run([str(alchem), 'check', str(path)], capture_output=True, text=True, env=env, timeout=600)
-            return path, done.returncode, done.stdout + done.stderr
+            assert done.returncode == 0, (str(path), done.stdout + done.stderr)
         alone = [path for folder in ('examples', 'native/tests/fixtures', 'native/tests/programs') for path in sorted((REPOSITORY / folder).rglob('*.alc')) if 'import "' not in path.read_text()]
         assert len(alone) > 80, len(alone)
-        with ThreadPoolExecutor(4) as pool:
-            for path, status, said in pool.map(check, alone):
-                assert status == 0, (str(path), said)
-        work = base / 'references'
-        work.mkdir()
-        for name, arguments, shown in REFERENCES:
+
+        # Every case below is a program of its own in a directory of its own:
+        # they run side by side (harness/threads.py) and are checked in the
+        # order they are written here.
+        def program(name, source, command, expected):
+            work = base / 'work' / name
+            work.mkdir(parents=True)
+            (work / 'm.alc').write_text(source)
+            done = subprocess.run([str(alchem), *command, 'm.alc'], capture_output=True, text=True, cwd=work, env=env, timeout=600)
+            return work, done
+
+        def reference(name, arguments, shown):
             body = [f'f = &{name}', f'IO.inspect(f({arguments}))', f'g = &{name}/{1 + arguments.count(", ")}', f'IO.inspect(g({arguments}))']
-            (work / 'm.alc').write_text('defmodule M do\n  def main() do\n' + ''.join(f'    {line}\n' for line in body) + '  end\nend\n')
-            done = subprocess.run([str(alchem), 'run', 'm.alc'], capture_output=True, text=True, cwd=work, env=env, timeout=600)
+            _, done = program(f'reference-{name}', 'defmodule M do\n  def main() do\n' + ''.join(f'    {line}\n' for line in body) + '  end\nend\n', ['run'], None)
             assert (done.returncode, done.stdout, done.stderr) == (0, optioned(f'{shown}\n{shown}\n'), ''), (name, done)
-        # A branch with a list that starts with none takes its type from the
-        # other branch.
-        held = ['a = if true do [none, some(1)] else [some(2)] end', 'b = case 1 do\n      1 -> [none]\n      _ -> [some(2)]\n    end',
-                'c = cond do\n      true -> [none, some(1.5)]\n      true -> [some(1.0)]\n    end', 'd = try do\n      [none]\n    rescue\n      _ -> [some("x")]\n    end',
-                'e = if false do [some(:a)] else [none] end', 'IO.inspect({a, b, c, d, e})']
-        (work / 'm.alc').write_text('defmodule M do\n  def main() do\n' + ''.join(f'    {line}\n' for line in held) + '  end\nend\n')
-        done = subprocess.run([str(alchem), 'run', 'm.alc'], capture_output=True, text=True, cwd=work, env=env, timeout=600)
-        assert (done.returncode, done.stdout, done.stderr) == (0, '{[nil, 1], [nil], [nil, 1.5], [nil], [nil]}\n', ''), done
-        (work / 'kept.alc').write_text(KEPT)
-        done = subprocess.run([str(alchem), 'fmt', 'kept.alc'], capture_output=True, text=True, cwd=work, env=env, timeout=600)
-        assert done.returncode == 0 and (work / 'kept.alc').read_text() == KEPT, (done, (work / 'kept.alc').read_text())
-        (work / 'm.alc').write_text(REGEXES)
-        done = subprocess.run([str(alchem), 'run', 'm.alc'], capture_output=True, text=True, cwd=work, env=env, timeout=600)
-        assert (done.returncode, done.stdout, done.stderr) == (0, 'true\n"x+"\ntrue\n"y"\n"z"\n["a", "b"]\n', ''), done
-        shutil.copytree(ROOT / 'tests/fixtures', base / 'fixtures')
-        tests = subprocess.run([str(alchem), 'test', 'fixtures'], capture_output=True, text=True, cwd=base, env=env, timeout=1800)
-        counted = re.search(r'^(\d+) tests, 0 failures$', tests.stdout, re.M)
-        assert tests.returncode == 0 and counted and int(counted.group(1)) >= TESTS, (tests.returncode, tests.stdout[-3000:], tests.stderr[-1000:])
-        # The key-value server example, which imports its modules: its
-        # programs are accepted and its tests pass.
-        shutil.copytree(REPOSITORY / 'examples/kv', base / 'kv')
-        for program in ('main.alc', 'client.alc'):
-            done = subprocess.run([str(alchem), 'check', program], capture_output=True, text=True, cwd=base / 'kv', env=env, timeout=600)
-            assert done.returncode == 0, (program, done.stdout + done.stderr)
-        kv = subprocess.run([str(alchem), 'test', 'test'], capture_output=True, text=True, cwd=base / 'kv', env=env, timeout=1800)
-        assert kv.returncode == 0 and re.search(r'^\d+ tests, 0 failures$', kv.stdout, re.M), (kv.returncode, kv.stdout[-3000:], kv.stderr[-1000:])
-        shutil.copytree(ROOT / 'tests/programs', base / 'programs')
-        programs = subprocess.run([str(alchem), 'test', 'programs'], capture_output=True, text=True, cwd=base, env=env, timeout=1800)
-        passed = programs.stdout.count('PASS ')
-        assert programs.returncode == 0 and passed == len(list((ROOT / 'tests/programs').glob('*.alc'))), (programs.returncode, programs.stdout[-3000:], programs.stderr[-1000:])
-    print(f'fixtures: {counted.group(1)} tests pass, {passed} programs give what they should, {len(alone)} programs are accepted, {len(REFERENCES)} builtins are referred to')
+
+        def held():
+            # A branch with a list that starts with none takes its type from the
+            # other branch.
+            lines = ['a = if true do [none, some(1)] else [some(2)] end', 'b = case 1 do\n      1 -> [none]\n      _ -> [some(2)]\n    end',
+                     'c = cond do\n      true -> [none, some(1.5)]\n      true -> [some(1.0)]\n    end', 'd = try do\n      [none]\n    rescue\n      _ -> [some("x")]\n    end',
+                     'e = if false do [some(:a)] else [none] end', 'IO.inspect({a, b, c, d, e})']
+            _, done = program('held', 'defmodule M do\n  def main() do\n' + ''.join(f'    {line}\n' for line in lines) + '  end\nend\n', ['run'], None)
+            assert (done.returncode, done.stdout, done.stderr) == (0, '{[nil, 1], [nil], [nil, 1.5], [nil], [nil]}\n', ''), done
+
+        def kept():
+            work, done = program('kept', KEPT, ['fmt'], None)
+            assert done.returncode == 0 and (work / 'm.alc').read_text() == KEPT, (done, (work / 'm.alc').read_text())
+
+        def regexes():
+            _, done = program('regexes', REGEXES, ['run'], None)
+            assert (done.returncode, done.stdout, done.stderr) == (0, 'true\n"x+"\ntrue\n"y"\n"z"\n["a", "b"]\n', ''), done
+
+        # The test files, in parts of about the same size, each part one
+        # `alchem test` (which runs its files one after another).
+        files = sorted((ROOT / 'tests/fixtures').glob('*'), key=lambda f: -f.stat().st_size)
+        parts = [[] for _ in range(max(1, min(8, threads.count())))]
+        sizes = [0] * len(parts)
+        for path in files:
+            i = sizes.index(min(sizes))
+            parts[i].append(path)
+            sizes[i] += path.stat().st_size
+
+        def tests(i):
+            where = base / 'fixtures' / f'part{i}'
+            where.mkdir(parents=True)
+            for path in parts[i]:
+                shutil.copy(path, where / path.name)
+            done = subprocess.run([str(alchem), 'test', f'fixtures/part{i}'], capture_output=True, text=True, cwd=base, env=env, timeout=1800)
+            counted = re.search(r'^(\d+) tests, 0 failures$', done.stdout, re.M)
+            assert done.returncode == 0 and counted, (done.returncode, done.stdout[-3000:], done.stderr[-1000:])
+            return int(counted.group(1))
+
+        def kv():
+            # The key-value server example, which imports its modules: its
+            # programs are accepted and its tests pass.
+            shutil.copytree(REPOSITORY / 'examples/kv', base / 'kv')
+            for name in ('main.alc', 'client.alc'):
+                done = subprocess.run([str(alchem), 'check', name], capture_output=True, text=True, cwd=base / 'kv', env=env, timeout=600)
+                assert done.returncode == 0, (name, done.stdout + done.stderr)
+            done = subprocess.run([str(alchem), 'test', 'test'], capture_output=True, text=True, cwd=base / 'kv', env=env, timeout=1800)
+            assert done.returncode == 0 and re.search(r'^\d+ tests, 0 failures$', done.stdout, re.M), (done.returncode, done.stdout[-3000:], done.stderr[-1000:])
+
+        def programs():
+            shutil.copytree(ROOT / 'tests/programs', base / 'programs')
+            done = subprocess.run([str(alchem), 'test', 'programs'], capture_output=True, text=True, cwd=base, env=env, timeout=1800)
+            passed = done.stdout.count('PASS ')
+            assert done.returncode == 0 and passed == len(list((ROOT / 'tests/programs').glob('*.alc'))), (done.returncode, done.stdout[-3000:], done.stderr[-1000:])
+            return passed
+
+        jobs = [(lambda i=i: tests(i)) for i in range(len(parts))] + [kv, programs]
+        jobs += [(lambda path=path: check(path)) for path in alone]
+        jobs += [(lambda c=c: reference(*c)) for c in REFERENCES] + [held, kept, regexes]
+        # Checked in the order of the text before: the programs checked, the
+        # references and the three programs, the tests, kv and programs.
+        first = len(parts) + 2
+        order = list(range(first, len(jobs))) + list(range(first))
+        with ThreadPoolExecutor(threads.count()) as pool:
+            results = threads.ordered(pool, jobs, order)
+        counted = sum(results[:len(parts)])
+        passed = results[len(parts) + 1]
+        assert counted >= TESTS, (counted, TESTS)
+    print(f'fixtures: {counted} tests pass, {passed} programs give what they should, {len(alone)} programs are accepted, {len(REFERENCES)} builtins are referred to')
 
 
 if __name__ == '__main__':
