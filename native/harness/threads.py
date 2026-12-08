@@ -48,13 +48,23 @@ def executable(path, data):
 
 def run(*args, **kwargs):
     """subprocess.run, started again where the program it runs was still
-    held open for writing by another thread's child (ETXTBSY)."""
+    held open for writing by another thread's child (ETXTBSY): met by this
+    process's own exec, or by a program between that starts it in turn
+    (scripts/limited's timeout or systemd-run, which ends with status 126
+    and says so on its standard error, where that is captured)."""
     import subprocess
     import time
     for attempt in range(200):
         try:
-            return subprocess.run(*args, **kwargs)
+            done = subprocess.run(*args, **kwargs)
         except OSError as error:
             if error.errno != ETXTBSY or attempt == 199:
                 raise
             time.sleep(0.01)
+            continue
+        said = done.stderr if isinstance(done.stderr, (bytes, str)) else b''
+        busy = 'Text file busy' if isinstance(said, str) else b'Text file busy'
+        if done.returncode == 126 and busy in said and attempt < 199:
+            time.sleep(0.01)
+            continue
+        return done
