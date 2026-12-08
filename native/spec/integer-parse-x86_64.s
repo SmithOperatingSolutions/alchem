@@ -321,12 +321,10 @@ ins_plain:
  je ins_float
  cmp eax,25
  je ins_set
+ cmp eax,29
+ je ins_regex
  lea rsi,[rip+ins_function]
  mov ecx,11
- cmp eax,29
- jne ins_text
- lea rsi,[rip+ins_regexp]
- mov ecx,9
 # Append ECX bytes from RSI, which is left after them.
 ins_text:
  test ecx,ecx
@@ -385,6 +383,185 @@ ins_int:
  sub rcx,rsi
  call ins_text
  add rsp,32
+ ret
+# inspect of a regex as Elixir writes it (Inspect for Regex): ~r/, the
+# source as written with / and #{ escaped (a \/ and a \#{ of the source
+# as they stand, \\ kept), the control characters that have a letter, NUL
+# as \0, the others and bytes that are not UTF-8 as \xHH, the invisible
+# characters as \uXXXX, then / and the options: the letters of Elixir's
+# opts list, last first. The source, the options, the source's length in
+# three bytes and the options' count are the regex's last bytes
+# (library/Regex.alc, rx_with; native-sigils.alc, sg_regex).
+ins_regex:
+ push rdi
+ xor edi,edi
+ xor r11d,r11d
+ mov rsi,[rsp]
+ call ins_regex_body
+ lea rax,[r12+r11+8]
+ cmp rax,r13
+ jbe 1f
+ call ins_more
+1:
+ mov rsi,[rsp]
+ mov edi,1
+ mov r11,r12
+ call ins_regex_body
+ mov r12,r11
+ pop rsi
+ xor eax,eax
+ ret
+# RSI the regex, RDI write flag, R11 output cursor.
+ins_regex_body:
+ mov rcx,[rsi]
+ lea rdx,[rsi+8]
+ add rdx,rcx
+ movzx r8d,byte ptr [rdx-1]
+ movzx eax,byte ptr [rdx-2]
+ shl eax,8
+ movzx r9d,byte ptr [rdx-3]
+ or eax,r9d
+ shl eax,8
+ movzx r9d,byte ptr [rdx-4]
+ or eax,r9d
+ lea r10,[rdx-4]
+ sub r10,r8
+ push r10
+ push r8
+ mov rsi,r10
+ sub rsi,rax
+ mov ecx,eax
+ put 126
+ put 114
+ put 47
+ins_regex_loop:
+ test rcx,rcx
+ jz ins_regex_opts
+ mov r8d,1
+ movzx eax,byte ptr [rsi]
+ cmp eax,92
+ je ins_regex_backslash
+ cmp eax,47
+ je ins_regex_slash
+ cmp eax,35
+ je ins_regex_hash
+ cmp eax,32
+ jb ins_regex_control
+ cmp eax,127
+ jb ins_regex_plain
+ je ins_regex_xhh
+ call ip_decode
+ cmp eax,65533
+ jne 2f
+ cmp r8d,1
+ je ins_regex_xhh
+2:
+ call ins_invisible
+ test edx,edx
+ jnz ins_regex_unicode
+ xor r9d,r9d
+3:
+ movzx edx,byte ptr [rsi+r9]
+ put dl
+ inc r9d
+ cmp r9d,r8d
+ jb 3b
+ jmp ins_regex_next
+ins_regex_plain:
+ put al
+ jmp ins_regex_next
+ins_regex_slash:
+ put 92
+ put 47
+ jmp ins_regex_next
+ins_regex_hash:
+ cmp rcx,2
+ jb ins_regex_hash_plain
+ movzx edx,byte ptr [rsi+1]
+ cmp edx,123
+ jne ins_regex_hash_plain
+ put 92
+ put 35
+ put 123
+ mov r8d,2
+ jmp ins_regex_next
+ins_regex_hash_plain:
+ put 35
+ jmp ins_regex_next
+ins_regex_backslash:
+ put 92
+ cmp rcx,2
+ jb ins_regex_next
+ movzx edx,byte ptr [rsi+1]
+ cmp edx,92
+ je 4f
+ cmp edx,47
+ je 4f
+ cmp edx,35
+ jne ins_regex_next
+ cmp rcx,3
+ jb ins_regex_next
+ movzx edx,byte ptr [rsi+2]
+ cmp edx,123
+ jne ins_regex_next
+ put 35
+ put 123
+ mov r8d,3
+ jmp ins_regex_next
+4:
+ put dl
+ mov r8d,2
+ jmp ins_regex_next
+ins_regex_control:
+ test eax,eax
+ jz ins_regex_zero
+ cmp eax,7
+ jb ins_regex_xhh
+ cmp eax,13
+ ja ins_regex_xhh
+ cmp eax,8
+ je ins_regex_xhh
+ lea r9,[rip+ip_escapes]
+ movzx edx,byte ptr [r9+rax-7]
+ put 92
+ put dl
+ jmp ins_regex_next
+ins_regex_zero:
+ put 92
+ put 48
+ jmp ins_regex_next
+ins_regex_xhh:
+ movzx r10d,byte ptr [rsi]
+ shl r10d,24
+ put 92
+ put 120
+ mov r9d,2
+ call ins_hex
+ mov r8d,1
+ jmp ins_regex_next
+ins_regex_unicode:
+ mov r10d,eax
+ put 92
+ put 117
+ shl r10d,16
+ mov r9d,4
+ call ins_hex
+ins_regex_next:
+ add rsi,r8
+ sub rcx,r8
+ jmp ins_regex_loop
+ins_regex_opts:
+ put 47
+ pop rcx
+ pop rsi
+5:
+ test rcx,rcx
+ jz 6f
+ movzx edx,byte ptr [rsi+rcx-1]
+ put dl
+ dec rcx
+ jmp 5b
+6:
  ret
 ins_string:
  push rdi
@@ -2163,7 +2340,6 @@ ins_pid: .ascii "#PID<0."
 ins_pid_end: .ascii ".0>"
 ins_function: .ascii "#Function<>"
 ins_mapset: .ascii "MapSet.new(["
-ins_regexp: .ascii "#Regexp<>"
 ins_true: .ascii "true"
 ins_false: .ascii "false"
 ins_nil: .ascii "nil"

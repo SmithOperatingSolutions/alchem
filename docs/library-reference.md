@@ -4916,14 +4916,16 @@ Regular expressions in RE2 syntax: no backreferences or lookaround. Written ~r/p
 
 ```
 Regex.compile(string) -> result[regex,string]
+Regex.compile(string, string) -> result[regex,string]
+Regex.compile(string, list[atom]) -> result[regex,string]
 ```
 
-Compiles a pattern from text, returning an error for an invalid one. A ~r/.../ literal is checked at compile time instead.
+Compiles a pattern from text, returning an error for an invalid one, with options given as letters ("i", "m", "s", "x", "U", "u", "f") or as atoms ([:caseless, :multiline]). A ~r/.../ literal is checked at compile time instead.
 
 ```elixir
-alx> case Regex.compile("a+") do
-...>   ok(pattern) -> Regex.match?(pattern, "caat")
-...>   error(_) -> false
+alx> case Regex.compile("a+", "i") do
+...>   {:ok, pattern} -> Regex.match?(pattern, "cAAt")
+...>   {:error, _} -> false
 ...> end
 true
 ```
@@ -4932,13 +4934,15 @@ true
 
 ```
 Regex.compile!(string) -> regex
+Regex.compile!(string, string) -> regex
+Regex.compile!(string, list[atom]) -> regex
 ```
 
-Compiles a pattern from text; fails on an invalid one.
+Compiles a pattern from text, with options as Regex.compile takes them; fails on an invalid one.
 
 ```elixir
-alx> Regex.match?(Regex.compile!("^a"), "abc")
-true
+alx> Regex.compile!("ab", [:caseless])
+~r/ab/i
 ```
 
 ### Regex.escape
@@ -4993,6 +4997,19 @@ The names of a pattern's named groups, sorted.
 ```elixir
 alx> Regex.names(~r/(?<y>a)(?<x>b)/)
 ["x", "y"]
+```
+
+### Regex.opts
+
+```
+Regex.opts(regex) -> list[atom]
+```
+
+The options a regex was compiled with, as Elixir lists them. The s option is :dotall here; Elixir also lists {:newline, :anycrlf} after it.
+
+```elixir
+alx> Regex.opts(~r/a/im)
+[:multiline, :caseless]
 ```
 
 ### Regex.replace
@@ -5050,10 +5067,10 @@ alx> Regex.scan(~r/(\w)(\d)/, "a1 b2")
 Regex.source(regex) -> string
 ```
 
-The pattern text.
+The pattern text as written, without its options.
 
 ```elixir
-alx> Regex.source(~r/a+b/)
+alx> Regex.source(~r/a+b/i)
 "a+b"
 ```
 

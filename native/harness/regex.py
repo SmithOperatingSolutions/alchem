@@ -8,7 +8,10 @@ program where it can be written as one and Regex.compile otherwise. Programs
 that end with a failure are among them, with its trace.
 
 A program that fails ends with status 1, as Elixir's scripts do, where the
-reference's ended with 2 (elixir_forms.ended)."""
+reference's ended with 2 (elixir_forms.ended). A regex inspects as Elixir
+writes it (~r/a/i), where the reference wrote #Regexp<>, and Regex.source is
+the pattern as written, without its modifiers, as Elixir's is: the programs
+that print them hold Elixir's text."""
 from pathlib import Path
 import subprocess
 import sys
@@ -24,7 +27,7 @@ RUNS=[('defmodule Main do\n'
   '  end\n'
   'end\n',
   0,
-  b'#Regexp<>\n{#Regexp<>, [#Regexp<>]}\nsome(#Regexp<>)\n',
+  b'~r/a/\n{~r/a/, [~r/b/]}\nsome(~r/a/)\n',
   b''),
  ('defmodule Main do\n'
   '  def main() do\n'
@@ -48,7 +51,7 @@ RUNS=[('defmodule Main do\n'
   '  end\n'
   'end\n',
   0,
-  b'true\n(?i)^ada$\n^ada$\nada b\n',
+  b'true\n^ada$\n^ada$\nada b\n',
   b''),
  ('defmodule Main do\n'
   '  def main() do\n'
@@ -70,7 +73,7 @@ RUNS=[('defmodule Main do\n'
   '  end\n'
   'end\n',
   0,
-  b'ab\n(?i)a[ #]\\ b\nab\n(?imsU)ab\n(?ii)ab\n',
+  b'a b # c\na [ #] \\  b\nab\nab\nab\n',
   b''),
  ('defmodule Main do\n'
   '  def main() do\n'
@@ -81,7 +84,7 @@ RUNS=[('defmodule Main do\n'
   '  end\n'
   'end\n',
   0,
-  b'error("error parsing regexp: missing closing ): `a(`")\nok(#Regexp<>)\nsome(["aa"])\n',
+  b'error("error parsing regexp: missing closing ): `a(`")\nok(~r/a+/)\nsome(["aa"])\n',
   b''),
  ('defmodule Main do\n  def main() do\n    IO.puts("x")\n    r = Regex.compile!("a**")\n    IO.puts(inspect(r))\n  end\nend\n',
   2,
@@ -184,7 +187,7 @@ RUNS=[('defmodule Main do\n'
   '  end\n'
   'end',
   0,
-  b'["a", "c"]\n[#Regexp<>, #Regexp<>]\ntrue\n[true, false]\n["a", "ab"]\n',
+  b'["a", "c"]\n[~r/b/, ~r/b/]\ntrue\n[true, false]\n["a", "ab"]\n',
   b''),
  ('defmodule Main do\n'
   '  def main() do\n'
