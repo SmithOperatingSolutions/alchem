@@ -3,7 +3,7 @@
 for harness/elixir_parity.py: harness/elixir-cases.json.xz. Not used by
 normal builds; needs Elixir (mise install elixir, or erlef/setup-beam).
 
-    generate-elixir-cases.py [--check] [ELIXIR]
+    generate-elixir-cases.py [--check] [--all] [ELIXIR]
 
 Each example is a script of its lines, a shown value printed with inspect,
 run by elixir in an empty directory of its own. It
@@ -12,6 +12,10 @@ an order Elixir does not keep) is recorded as one Elixir does not run, so
 nothing compared depends on the moment. With --check nothing is written:
 it ends 1 when the recording is not what this Elixir prints for the
 reference as it stands.
+
+Without --check, an example recorded by the same Elixir is taken from the
+recording, since the recording is keyed by the example's text: only new
+examples are run. --all runs every example; --check always does.
 """
 from concurrent.futures import ThreadPoolExecutor
 import json
@@ -37,7 +41,7 @@ def answer(elixir, path, entries):
 
 
 def main():
-    args = [a for a in sys.argv[1:] if a != '--check']
+    args = [a for a in sys.argv[1:] if a not in ('--check', '--all')]
     elixir = args[0] if args else shutil.which('elixir')
     assert elixir, 'no elixir: mise install elixir, or pass its path'
     elixir = str(Path(elixir).resolve())
@@ -46,11 +50,23 @@ def main():
     path = os.pathsep.join([str(Path(elixir).parent)] + ([str(Path(erl).resolve().parent)] if erl else []) + ['/usr/bin', '/bin'])
     version = subprocess.run([elixir, '--short-version'], capture_output=True, text=True, env=dict(os.environ, PATH=path)).stdout.strip()
     cases = elixir_parity.examples()
+    held_before = {}
+    if '--check' not in sys.argv and '--all' not in sys.argv:
+        try:
+            before = elixir_parity.recorded()
+            if before.get('elixir') == version:
+                held_before = dict(before['cases'])
+        except (OSError, ValueError, KeyError, lzma.LZMAError):
+            held_before = {}
+    todo = [c for c in cases if elixir_parity.key(c[1]) not in held_before]
     with ThreadPoolExecutor(os.cpu_count()) as pool:
-        first = list(pool.map(lambda c: answer(elixir, path, c[1]), cases))
-        again = list(pool.map(lambda c: answer(elixir, path, c[1]), cases))
+        first = list(pool.map(lambda c: answer(elixir, path, c[1]), todo))
+        again = list(pool.map(lambda c: answer(elixir, path, c[1]), todo))
     made = {}
-    for (name, entries), a, b in zip(cases, first, again):
+    for name, entries in cases:
+        if elixir_parity.key(entries) in held_before:
+            made[elixir_parity.key(entries)] = held_before[elixir_parity.key(entries)]
+    for (name, entries), a, b in zip(todo, first, again):
         made[elixir_parity.key(entries)] = a if a == b else ['unsteady', '']
     held = {'elixir': version, 'cases': dict(sorted(made.items()))}
     data = lzma.compress(json.dumps(held, sort_keys=True, indent=0).encode(), preset=9)

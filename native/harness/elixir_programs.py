@@ -20,6 +20,8 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threads
+from concurrent.futures import ThreadPoolExecutor
 
 ROOT = Path(__file__).resolve().parents[1]
 PROGRAMS = ROOT / 'tests/elixir'
@@ -57,7 +59,9 @@ def verify(compiler):
         base = Path(top)
         alchem = base / 'alchem'
         builder.build(compiler, alchem, builder.platform_of(compiler).startswith('darwin/'))
-        for program in programs:
+        # Each program in a directory of its own, side by side
+        # (harness/threads.py), checked in the order of their names.
+        def one(program):
             assert program.with_suffix('.exs').exists() and program.with_suffix('.stdout').exists(), f'{program.name}: no {program.stem}.exs or {program.stem}.stdout; run scripts/generate-elixir-programs.py'
             work = base / program.stem
             work.mkdir()
@@ -77,6 +81,8 @@ def verify(compiler):
                 assert not same, f'{script.name} runs as Elixir writes it now: take it out of WRITTEN'
             else:
                 assert same, (script.name, ran.stdout.decode(errors='replace'), ran.returncode, ran.stderr.decode(errors='replace')[-2000:], expected.decode(errors='replace'), status)
+        with ThreadPoolExecutor(threads.count()) as pool:
+            threads.ordered(pool, [(lambda program=program: one(program)) for program in programs])
     assert set(WRITTEN) <= {p.stem for p in programs}, sorted(set(WRITTEN) - {p.stem for p in programs})
     print(f'PASS elixir_programs: {len(programs)} programs of tests/elixir print what Elixir prints for them, and end as it does; {len(programs) - len(WRITTEN)} as Elixir writes them')
 

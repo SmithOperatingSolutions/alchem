@@ -616,14 +616,11 @@ defmodule AlchemModules do
           some([_, name]) -> name
           _ -> ""
         end
-        nv_native = case Regex.run(~r/^@native\s+"([^"]+)"\s*$/, nv_trimmed) do
-          some([_, name]) -> name
-          _ -> ""
-        end
+        nv_native = native_attribute(nv_trimmed, symbol)
         if nv_named != "" do [line] ++ native_lines(nv_rest, nv_named, "", "", "", known) else
         if loading != "" do [""] ++ native_lines(nv_rest, nv_module, loading, libs, symbol, known) else
         if nv_trimmed == "use NIF" or String.starts_with?(nv_trimmed, "use NIF,") do [""] ++ native_lines(nv_rest, nv_module, loader, native_libraries(nv_trimmed), "", known) else
-        if nv_native != "" do [""] ++ native_lines(nv_rest, nv_module, loader, libs, nv_native, known) else
+        if nv_native != "" do [""] ++ native_lines(nv_rest, nv_module, loader, libs, String.slice(nv_native, 1, byte_size(nv_native)), known) else
         if String.contains?(line, ":erlang.load_nif(") or String.contains?(line, "NIF.load(") do
           # (The path as a charlist, as Erlang takes it: the string.)
           [String.replace(String.replace(line, ":erlang.load_nif(~c\"", ":erlang.load_nif(\""), "NIF.load(~c\"", "NIF.load(\"")] ++ native_lines(nv_rest, nv_module, loader, libs, symbol, known)
@@ -631,6 +628,25 @@ defmodule AlchemModules do
           nv_made = if String.starts_with?(nv_trimmed, "@spec ") do native_stub(line, nv_rest, nv_module, loader, libs, symbol) else [] end
           if nv_made == [] do [native_callback_uses(line, nv_module, known)] ++ native_lines(nv_rest, nv_module, loader, libs, symbol, known) else nv_made ++ native_lines(Enum.drop(nv_rest, length(nv_made) - 1), nv_module, loader, libs, "", known) end
         end end end end end
+    end
+  end
+  # @native "Symbol" names the C function of the @spec that follows, and
+  # @dirty true (or :io_bound, :cpu_bound, as Elixir names its dirty
+  # schedulers) marks it dirty, with U+001E and "dirty" after the symbol
+  # (spec/alchem-native.md, "Dirty calls"); either keeps what the other
+  # said. "=" and the symbol so marked, or "" for a line that is neither.
+  def native_attribute(nv_trimmed: string, symbol: string): string do
+    nv_sym = case Regex.run(~r/^@native\s+"([^"]+)"\s*$/, nv_trimmed) do
+      some([_, name]) -> name
+      _ -> ""
+    end
+    nv_dirty = case Regex.run(~r/^@dirty\s+(true|false|:io_bound|:cpu_bound)\s*$/, nv_trimmed) do
+      some([_, v]) -> v
+      _ -> ""
+    end
+    was = String.split(symbol, "\u{1E}")
+    if nv_sym != "" do "=" <> nv_sym <> (if length(was) > 1 do "\u{1E}dirty" else "" end) else
+      if nv_dirty == "" do "" else "=" <> hd(was) <> (if nv_dirty == "false" do "" else "\u{1E}dirty" end) end
     end
   end
   # use NIF, linux: "libc.so.6", macos: "...", windows: "user32": the three
@@ -660,6 +676,18 @@ defmodule AlchemModules do
   # The lines that stand for a @spec and the stub after it, [] where the
   # lines are not those of a native function.
   def native_stub(spec: string, nv_rest: list[string], nv_module: string, loader: string, libs: string, symbol: string): list[string] do
+    if libs == "" and String.ends_with?(symbol, "\u{1E}dirty") and String.starts_with?(String.trim(spec), "@spec ") do
+      [hd(String.split(spec, "@spec")) <> "@native_refused__ " <> inspect(native_dirty_refused())]
+    else native_stub_made(spec, nv_rest, nv_module, loader, libs, symbol) end
+  end
+  # @dirty in a module without use NIF, or on a callback.
+  def native_dirty_refused(): string do
+    "@dirty is for a function of a system's library (use NIF), not a callback or a function of a library written against alchem_nif.h, which runs what is slow on a thread of its own (spec/alchem-native.md, \"Dirty calls\")"
+  end
+  def native_callback_or_dirty(symbol: string, nv_indent: string, name: string, nv_given: string, result: string, nv_rest: list[string], nv_blank: integer, head: string, nv_module: string): list[string] do
+    if String.ends_with?(symbol, "\u{1E}dirty") do [nv_indent <> "@native_refused__ " <> inspect(native_dirty_refused())] else native_callback_def(nv_indent, name, nv_given, result, nv_rest, nv_blank, head, nv_module) end
+  end
+  def native_stub_made(spec: string, nv_rest: list[string], nv_module: string, loader: string, libs: string, symbol: string): list[string] do
     case Regex.run(~r/^(\s*)@spec\s+([a-z_][A-Za-z0-9_]*[?!]?)\((.*)\)\s*::\s*(.*)$/, spec) do
       some([_, nv_indent, name, nv_given, result]) ->
         nv_blank = length(Enum.take_while(nv_rest, fn l -> String.trim(l) == "" end))
@@ -669,7 +697,7 @@ defmodule AlchemModules do
         own = native_head?(String.trim(head), name, String.trim(nv_given) == "")
         short = own and native_body?(head)
         long = own and not short and native_body?(second) and String.trim(third) == "end"
-        if libs != "" do (if short or long do native_direct(nv_indent, name, nv_given, result, nv_rest, nv_blank, long, nv_module, libs, if symbol == "" do name else symbol end) else (if own do native_callback_def(nv_indent, name, nv_given, result, nv_rest, nv_blank, head, nv_module) else [] end) end) else
+        if libs != "" do (if short or long do native_direct(nv_indent, name, nv_given, result, nv_rest, nv_blank, long, nv_module, libs, if symbol == "" do name else symbol end) else (if own do native_callback_or_dirty(symbol, nv_indent, name, nv_given, result, nv_rest, nv_blank, head, nv_module) else [] end) end) else
         # The types as their letters (native_code): "" for one not taken.
         nv_codes = Enum.map(native_split(nv_given, 0, 0, 0), fn t -> native_code(t) end)
         nv_back = if String.trim(result) == ":ok" do "v" else native_code(result) end
@@ -723,12 +751,22 @@ defmodule AlchemModules do
       paired = Enum.zip(names, nv_codes)
       nv_params = Enum.join(Enum.map(paired, fn {n, t} -> n <> ": " <> native_c_alchem(t) end), ", ")
       [linux, macos, windows] = String.split(libs, "\u{1F}")
-      nv_found = "Kernel._nif_direct(\"Elixir." <> nv_module <> "\", \"" <> name <> "\", " <> inspect(linux) <> ", " <> inspect(macos) <> ", " <> inspect(windows) <> ", " <> inspect(symbol) <> ")"
+      nv_found = "Kernel._nif_direct(\"Elixir." <> nv_module <> "\", \"" <> name <> "\", " <> inspect(linux) <> ", " <> inspect(macos) <> ", " <> inspect(windows) <> ", " <> inspect(native_symbol(symbol, name)) <> ")"
       nv_order = Enum.join(Enum.map(nv_codes, fn t -> if t == "f32" or t == "f64" do "f" else "i" end end), "")
-      nv_call = "Kernel._nif_invoke(" <> nv_found <> ", [" <> Enum.join(Enum.map(paired, fn {n, t} -> native_c_enc(t, n) end), ", ") <> "], \"" <> nv_order <> "\")"
+      nv_call = native_direct_call(symbol) <> "(" <> nv_found <> ", [" <> Enum.join(Enum.map(paired, fn {n, t} -> native_c_enc(t, n) end), ", ") <> "], \"" <> nv_order <> "\")"
       nv_written = nv_indent <> "def " <> name <> "(" <> nv_params <> "): " <> native_c_alchem(nv_back) <> " do " <> native_c_dec(nv_back, nv_call) <> " end"
       [""] ++ Enum.map(Enum.take(nv_rest, nv_blank), fn _ -> "" end) ++ [nv_written] ++ (if long do ["", ""] else [] end)
     end
+  end
+  # The C function a @native line names (the function's own name where it
+  # names none), and the call that runs it: Kernel._nif_dirty on a thread of
+  # its own for one marked dirty (spec/alchem-native.md, "Dirty calls").
+  def native_symbol(symbol: string, name: string): string do
+    nv_sym = hd(String.split(symbol, "\u{1E}"))
+    if nv_sym == "" do name else nv_sym end
+  end
+  def native_direct_call(symbol: string): string do
+    if String.ends_with?(symbol, "\u{1E}dirty") do "Kernel._nif_dirty" else "Kernel._nif_invoke" end
   end
   # Callbacks (spec/alchem-native.md, "Callbacks"): in a module that uses
   # NIF, a @spec of C's types with a def after it whose body is the
