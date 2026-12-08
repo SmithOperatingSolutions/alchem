@@ -2160,22 +2160,31 @@ defmodule AlchemTyping do
       none -> kind_of_written(c, e, scope, want, st, f)
     end
   end
+  # A function written in a list, a map or a tuple bound to a name
+  # (held_fns_hinted), which no call types, takes the first plain types its
+  # body takes (body_guessed), as one given to a function of the program
+  # does: the binding is given that type (held_noted), which tells the
+  # compiler. Anywhere else nothing would.
+  def guessing(scope: map[string, string], e: AlchemJson.J): map[string, string] do
+    if Map.has_key?(scope, "heldfn@" <> spot(e)) do Map.put(scope, "#guess-fn", "") else scope end
+  end
   def kind_of_written(c: Ctx, e: AlchemJson.J, scope: map[string, string], want: string, st: boolean, f: Flow): result[tuple[string, Flow], tuple[string, string]] do
     case tx(e, "Kind") do
       "literal" -> typed(tx(g(e, "Value"), "Kind"), f)
       "name" -> name(c, e, scope, want, st, f)
-      "list" -> list(c, e, scope, mixed_numbers(c, e, scope, mixed_keywords(c, e, scope, want, f), f), f)
-      "map" -> mapping(c, e, scope, want, f)
+      "list" -> held_noted(c, e, scope, list(c, e, guessing(scope, e), mixed_numbers(c, e, scope, mixed_keywords(c, e, scope, want, f), f), f))
+      "map" -> held_noted(c, e, scope, mapping(c, e, guessing(scope, e), want, f))
       "tuple" ->
         wanted = case tuple_elems(want) do
           some(ps) -> ps
           none -> none_strings()
         end
         args = its(e, "Args")
-        case each(c, args, scope, Enum.map(Enum.with_index(args), fn {_, i} -> Enum.at(wanted, i, "") end), f) do
+        made = case each(c, args, guessing(scope, e), Enum.map(Enum.with_index(args), fn {_, i} -> Enum.at(wanted, i, "") end), f) do
           error(s) -> error(s)
           ok({ts, next}) -> typed("tuple[" <> Enum.join(ts, ",") <> "]", next)
         end
+        held_noted(c, e, scope, made)
       "template" ->
         start: result[tuple[string, Flow], tuple[string, string]] = ok({"string", f})
         Enum.reduce(its(e, "Args"), start, fn part, sofar ->
@@ -9064,6 +9073,40 @@ defmodule AlchemTyping do
   # (written_function), in the scope under fn@LINE:COLUMN of the fn, with
   # where the name is bound.
   def fn_hinted(c: Ctx, s: AlchemJson.J, rest: list[AlchemJson.J], scope: map[string, string], f: Flow): map[string, string] do
+    fn_hinted_one(c, s, rest, held_fns_hinted(s, scope), f)
+  end
+  # name = [fn ... end, ...] or %{k => fn ... end} with functions of no
+  # written types: under heldfn@LINE:COLUMN of the literal, where the name
+  # is bound, so that the type the literal takes (its functions' guessed,
+  # body_guessed) is given to the compiler, name: type = ... (-52).
+  def held_fns_hinted(s: AlchemJson.J, scope: map[string, string]): map[string, string] do
+    e = g(s, "Expr")
+    pattern = g(s, "Pattern")
+    if tx(s, "Kind") != "bind" or tx(s, "Declared") != "" or tx(pattern, "Kind") != "name" or not (tx(e, "Kind") in ["list", "map", "tuple"]) do scope else
+      if Enum.any?(its(e, "Args"), fn a -> untyped_lambda?(a) end) do Map.put(scope, "heldfn@" <> spot(e), spot(pattern)) else scope end
+    end
+  end
+  def untyped_lambda?(a: AlchemJson.J): boolean do
+    if tx(a, "Kind") != "lambda" or its(a, "Params") == [] do false else Enum.all?(its(a, "Params"), fn p -> tx(p, "Type") == "" end) end
+  end
+  def held_noted(c: Ctx, e: AlchemJson.J, scope: map[string, string], outcome: result[tuple[string, Flow], tuple[string, string]]): result[tuple[string, Flow], tuple[string, string]] do
+    case {Map.get(scope, "heldfn@" <> spot(e)), outcome} do
+      {some(bound), ok({typ, _})} ->
+        place = String.split(bound, ":")
+        line = case Integer.parse(Enum.at(place, 0, "")) do
+          ok(n) -> n
+          error(_) -> 0
+        end
+        column = case Integer.parse(Enum.at(place, 1, "")) do
+          ok(n) -> n
+          error(_) -> 0
+        end
+        note(c, Note.tagged(current_source(c), line, column, "bound\u{1F}" <> typ, -52))
+        outcome
+      _ -> outcome
+    end
+  end
+  def fn_hinted_one(c: Ctx, s: AlchemJson.J, rest: list[AlchemJson.J], scope: map[string, string], f: Flow): map[string, string] do
     e = g(s, "Expr")
     pattern = g(s, "Pattern")
     if tx(s, "Kind") != "bind" or tx(s, "Declared") != "" or tx(e, "Kind") != "lambda" or tx(pattern, "Kind") != "name" or its(e, "Params") == [] or Enum.any?(its(e, "Params"), fn p -> tx(p, "Type") != "" end) do scope else
