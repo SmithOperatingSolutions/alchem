@@ -49,7 +49,7 @@
     g = Sys.peek(Sys.state() + 96)
     if g != 0 do g else Process._boot() end
   end
-#: _boot/0 needs Sys.state/0 _close/1 _fdwait/4 _fire1/1 _g/0 _fire2/1 _halted/1 _loop1/1 _new/2 _pick/1 _shut1/1 _stopped/0
+#: _boot/0 needs Sys.state/0 _close/1 _fdin/2 _fire1/1 _g/0 _fire2/1 _halted/1 _loop1/1 _new/2 _pick/1 _shut1/1 _stopped/0
   def _boot(): integer do
     g = Sys.call(9, 0, 65536, 3, 34, -1, 0)
     # Never so: a program with processes holds Process._close, which its
@@ -76,7 +76,7 @@
     Sys.poke(g + 192, Process.__word(d))
     e: fn[integer, integer] = fn(x: integer): integer do Process._fire2(x) end
     Sys.poke(g + 272, Process.__word(e))
-    h: fn[integer, integer] = fn(x: integer): integer do Process._fdwait(Process._g(), x, 1, 0) end
+    h: fn[integer, integer] = fn(x: integer): integer do Process._fdin(Process._g(), x) end
     Sys.poke(g + 1032, Process.__word(h))
     g
   end
@@ -1589,6 +1589,41 @@
 # The running process waits until descriptor fd can be read (e 1) or
 # written (e 4), another process makes it ready, or the time d comes (0:
 # none): what poll found, 0 when the wait ended otherwise.
+# A read of descriptor fd (Sys.ready, through g + 1032) waits until fd can
+# be read: a process asked to stop meanwhile (the program ending when main
+# returns, an exit) stops here rather than going on to a read that would
+# hold the one thread, and one woken otherwise waits again (#231).
+# macOS's poll does not wait for a terminal (it answers POLLNVAL, 32): such
+# a descriptor is asked with select each millisecond meanwhile.
+#: _fdin/2 needs _check/1 _fdsel/2 _fdwait/4
+  def _fdin(g: integer, fd: integer): integer do
+    r = Process._fdwait(g, fd, 1, 0)
+    Process._check(g)
+    if r == 0 do Process._fdin(g, fd) else
+      if rem(div(r, 32), 2) == 1 do Process._fdsel(g, fd) else r end
+    end
+  end
+#: _fdsel/2 needs _check/1 _due/2 _selin/1 _wait/2
+  def _fdsel(g: integer, fd: integer): integer do
+    if Process._selin(fd) == 1 do 1 else
+      Process._wait(g, Process._due(g, 1))
+      Process._check(g)
+      Process._fdsel(g, fd)
+    end
+  end
+# 1 when select finds fd can be read now (or fails: the read says why).
+# The set's 1024 bits, then a time of none.
+#: _selin/1 needs _bit/2
+  def _selin(fd: integer): integer do
+    s = Sys.addr(String.duplicate("\x00", 144))
+    Sys.poke(s + 8 * div(fd, 64), Process._bit(1, rem(fd, 64)))
+    r = Sys.call(23, fd + 1, s, 0, 0, s + 128)
+    if r == -4 do Process._selin(fd) else if r == 0 do 0 else 1 end end
+  end
+#: _bit/2
+  def _bit(v: integer, k: integer): integer do
+    if k == 0 do v else Process._bit(v * 2, k - 1) end
+  end
 #: _fdwait/4 needs _drop/3 _push/5 _wait/2
   def _fdwait(g: integer, fd: integer, e: integer, d: integer): integer do
     c = Sys.peek(g)
