@@ -1463,7 +1463,7 @@ DARWIN_IMPORTS = ['_exit', '_mmap', '_write', '_read', '_close', '_munmap', '_mp
                   '_getpid', '_socket', '_connect', '_bind', '_listen', '_accept', '_sendto', '_recvfrom',
                   '_shutdown', '_setsockopt', '_getsockopt', '_getsockname', '_getpeername', '_mkdirat',
                   '_unlinkat', '_readlinkat', '_fchmodat', '_utimensat', '_faccessat', '_fchownat',
-                  '_dlopen', '_dlsym', '_dlerror', '_pthread_jit_write_protect_np', '_sys_icache_invalidate']
+                  '_dlopen', '_dlsym', '_dlerror', '_pthread_jit_write_protect_np', '_sys_icache_invalidate', '_select']
 
 
 def darwin_head():
@@ -1479,7 +1479,7 @@ DARWIN_CALLS = [
     (4, '_fstatat', 'stat'), (5, '_fstat', 'fstat'), (6, '_fstatat', 'lstat'), (7, '_poll', 'plain'),
     (8, '_lseek', 'plain'), (9, '_mmap', 'mmap'), (10, '_mprotect', 'plain'), (11, '_munmap', 'plain'),
     (13, '_sigaction', 'sigaction'), (17, '_pread', 'plain'), (18, '_pwrite', 'plain'), (21, '_access', 'plain'),
-    (22, '_pipe', 'plain'), (25, '_mmap', 'mremap'), (28, '_mmap', 'madvise'), (32, '_dup', 'plain'), (33, '_dup2', 'plain'),
+    (22, '_pipe', 'plain'), (23, '_select', 'plain'), (25, '_mmap', 'mremap'), (28, '_mmap', 'madvise'), (32, '_dup', 'plain'), (33, '_dup2', 'plain'),
     (35, '_nanosleep', 'plain'), (39, '_getpid', 'plain'), (41, '_socket', 'socket'), (42, '_connect', 'sain'),
     (43, '_accept', 'accept'), (44, '_sendto', 'sendto'), (45, '_recvfrom', 'recvfrom'), (48, '_shutdown', 'plain'),
     (49, '_bind', 'sain'), (50, '_listen', 'plain'), (51, '_getsockname', 'saout'), (52, '_getpeername', 'saout'),
