@@ -19,6 +19,7 @@ import importlib.util
 import json
 import os
 import re
+import signal
 from pathlib import Path
 import subprocess
 import sys
@@ -218,9 +219,25 @@ def run_gate(name,frontend,backend,compiler):
           f'frontend,backend,compiler=Path({str(frontend)!r}),Path({str(backend)!r}),Path({str(compiler)!r});'
           f'import ahead;passed=ahead.install(compiler,{name!r},m) if {name!r} not in {sorted(TIMED)!r} else None;m.{GATES[name]};passed and passed()')
     started=time.monotonic()
-    result=subprocess.run([sys.executable,'-c',code],capture_output=True,cwd=ROOT/'harness')
-    output=result.stdout.decode(errors='replace')+result.stderr.decode(errors='replace')
-    return name,result.returncode,time.monotonic()-started,output
+    # A gate that hangs fails alone, named, with what it was still running,
+    # instead of holding the whole run until scripts/limited ends it: its
+    # limit is five times its time in scripts/gate-seconds.json, at least
+    # ten minutes (ALCHEM_GATE_SECONDS sets one for every gate).
+    seconds=json.loads((ROOT/'scripts/gate-seconds.json').read_text())
+    limit=float(os.environ.get('ALCHEM_GATE_SECONDS') or max(600,5*seconds.get(name,60)))
+    gate=subprocess.Popen([sys.executable,'-c',code],stdout=subprocess.PIPE,stderr=subprocess.PIPE,cwd=ROOT/'harness',start_new_session=True)
+    try:
+        out,err=gate.communicate(timeout=limit)
+        code_=gate.returncode
+    except subprocess.TimeoutExpired:
+        still=subprocess.run(['ps','-o','pid,etimes,args','--sid',str(gate.pid)],capture_output=True,text=True).stdout
+        try:os.killpg(gate.pid,signal.SIGKILL)
+        except OSError:pass
+        out,err=gate.communicate()
+        code_=-9
+        err+=(f'\n{name} did not end within {limit:.0f}s and was stopped; still running:\n{still}').encode()
+    output=out.decode(errors='replace')+err.decode(errors='replace')
+    return name,code_,time.monotonic()-started,output
 
 
 def shard(names,k,n):
@@ -282,13 +299,23 @@ def affected(names):
         else:return None
     return [g for g in names if g in chosen]
 
+def default_jobs():
+    """Gates at once: every processor, but no more than the memory this run
+    may take (harness/threads.py: its ceiling, the scope scripts/limited
+    gives it) gives 2 GB each, a gate and its pool."""
+    spec=importlib.util.spec_from_file_location('threads',ROOT/'harness/threads.py')
+    threads=importlib.util.module_from_spec(spec);spec.loader.exec_module(threads)
+    room=threads.ceiling();cpus=os.cpu_count() or 4
+    return cpus if room is None else max(1,min(cpus,room//(2<<30)))
+
+
 def main():
     limited()
     parser=argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument('gates',nargs='*',help='substring filters on gate names (default: all)')
     parser.add_argument('--list',action='store_true',help='list gate names and exit')
     parser.add_argument('--affected',action='store_true',help='only the gates a change since origin/main can reach (a local shortcut: all of them when it is not clear)')
-    parser.add_argument('--jobs',type=int,default=os.cpu_count(),help='parallel gates (default: CPU count)')
+    parser.add_argument('--jobs',type=int,default=default_jobs(),help='parallel gates (default: the CPU count, but no more than the free memory gives 2 GB each)')
     parser.add_argument('--build-only',action='store_true',help='stop after the A1==A2 fixpoint')
     parser.add_argument('--fresh',action='store_true',help='build A1 and A2 even when A0 and the source are those of the last build')
     parser.add_argument('--converge',action='store_true',help='with --build-only: A2==A3 instead, for the release that moves the pin past a change of what the compiler makes of its own code')
@@ -330,6 +357,8 @@ def main():
     # other gates running beside it: twice its share of the processors, so
     # that the last long gates, alone at the end, still use most of them.
     os.environ.setdefault('ALCHEM_GATE_THREADS',str(max(2,2*(os.cpu_count() or 4)//max(1,args.jobs))))
+    # And its share of the memory (harness/threads.py): the gates at once.
+    os.environ.setdefault('ALCHEM_GATE_JOBS',str(max(1,args.jobs)))
     with ThreadPoolExecutor(max_workers=max(1,args.jobs)) as pool:
         futures=[pool.submit(run_gate,name,frontend,backend,compiler) for name in selected]
         for future in as_completed(futures):
