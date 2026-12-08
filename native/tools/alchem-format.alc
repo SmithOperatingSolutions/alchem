@@ -295,7 +295,7 @@ defmodule AlchemFormat do
       "invoke" ->
         callee = within(g(e, "Left"), n, 100)
         shown = if tx(g(e, "Left"), "Kind") == "lambda" and not String.starts_with?(callee, "(") do "(" <> callee <> ")" else callee end
-        shown <> "(" <> join(args_of(e, n), ", ") <> ")"
+        shown <> (if truth(g(e, "Left"), "Dotted") do "." else "" end) <> "(" <> join(args_of(e, n), ", ") <> ")"
       "index" -> within(g(e, "Left"), n, 100) <> "[" <> expr(g(e, "Right"), n) <> "]"
       "unary" -> unary(e, n)
       "binary" -> binary(e, n)
@@ -364,7 +364,7 @@ defmodule AlchemFormat do
         within(first(args), n, precedence("|>")) <> " |> " <> tx(e, "Name") <> "(" <> join(rest, ", ") <> ")"
       end
     else
-      shown = tx(e, "Name") <> "(" <> join(args_of(e, n), ", ") <> ")"
+      shown = tx(e, "Name") <> (if truth(e, "Dotted") do "." else "" end) <> "(" <> join(args_of(e, n), ", ") <> ")"
       if tx(e, "Op") == "do" do shown <> " do\n" <> block(its(e, "Body"), n + 1) <> indent(n) <> "end" else shown end
     end
   end
@@ -540,7 +540,7 @@ defmodule AlchemFormat do
               if tx(key, "Kind") == "atom" and tx(key, "Text") in written do atom_written(tx(key, "Text")) <> ": " <> part else literal(key) <> " => " <> part end
             end)
             "%{" <> join(keyed, ", ") <> "}"
-          "tuple" -> "{" <> join(parts, ", ") <> "}"
+          "tuple" -> if truth(p, "Spread") do join(parts, ", ") else "{" <> join(parts, ", ") <> "}" end
           "as" -> join(parts, " = ")
           "bits" ->
             labels = lines_of(p, "Labels")
@@ -579,7 +579,38 @@ defmodule AlchemFormat do
   end
 
   def block(body: list[AlchemJson.J], n: integer): string do
-    join(Enum.map(body, fn s -> statement(s, n) end), "")
+    join(separated(Enum.map(body, fn s -> {tx(s, "Kind"), statement(s, n)} end), false, false, false, []), "")
+  end
+  # The blank lines mix format gives a body: one before and one after a
+  # statement of several lines, where none is written, above the comments
+  # over it. started: a statement came before; after_many: the one before
+  # is of several lines; gap: a blank line is already there.
+  def separated(texts: list[tuple[string, string]], started: boolean, after_many: boolean, gap: boolean, held: list[string]): list[string] do
+    case texts do
+      [] -> held
+      [{kind, text} | rest] ->
+        if kind == "comment" do separated(rest, started, after_many, gap, held ++ [text]) else
+          if kind == "blank" do held ++ [text] ++ separated(rest, started, false, true, []) else
+            many = many_lines?(text)
+            needed = started and not gap and (many or after_many)
+            (if needed do ["\n"] else [] end) ++ held ++ [text] ++ separated(rest, true, many, false, [])
+          end
+        end
+    end
+  end
+  def many_lines?(text: string): boolean do
+    String.contains?(String.trim_trailing(text, "\n"), "\n")
+  end
+  # x = case ... end: the block on the line after the =, a level in, as mix
+  # format writes a binding whose value is a case, cond, if, unless, with,
+  # try, receive or for of several lines.
+  def bound_text(left: string, e: string, n: integer): string do
+    lines = String.split(e, "\n")
+    opened = hd(String.split(hd(lines), " "))
+    if many_lines?(e) and String.ends_with?(hd(lines), " do") and opened in ["case", "cond", "if", "unless", "with", "try", "receive", "for"] do
+      moved = Enum.map(tl(lines), fn line -> if line == "" do line else "  " <> line end end)
+      left <> " =\n" <> indent(n + 1) <> Enum.join([hd(lines) | moved], "\n") <> "\n"
+    else left <> " = " <> e <> "\n" end
   end
 
   def statement(s: AlchemJson.J, n: integer): string do
@@ -591,7 +622,7 @@ defmodule AlchemFormat do
       "blank" -> "\n"
       "bind" ->
         annotation = if tx(s, "Declared") != "" do ": " <> spaced(tx(s, "Declared")) else "" end
-        pad <> pattern(g(s, "Pattern")) <> annotation <> " = " <> e <> "\n"
+        bound_text(pad <> pattern(g(s, "Pattern")) <> annotation, e, n)
       "receive" ->
         args = its(g(s, "Expr"), "Args")
         guarded = if its(s, "Arms") != [] do " when " <> expr(g(first(its(s, "Arms")), "Guard"), n) else "" end
@@ -1034,7 +1065,8 @@ defmodule AlchemFormat do
       name = if protocol do tx(f, "ProtocolFunction") else tx(f, "Name") end
       at = if protocol do 2 else 1 end
       typed = if tx(f, "Type") != "void" do ": " <> spaced(tx(f, "Type")) else "" end
-      head = indent(at) <> keyword <> " " <> name <> "(" <> params(its(f, "Params")) <> ")" <> typed
+      bracketed = if truth(f, "Bare") and its(f, "Params") == [] do "" else "(" <> params(its(f, "Params")) <> ")" end
+      head = indent(at) <> keyword <> " " <> name <> bracketed <> typed
       if tx(f, "Extern") != "" do head <> " = " <> quote_text(tx(f, "Extern")) <> "\n" else
       # The head of a function of clauses, giving their defaults: no body.
       if truth(f, "Head") do head <> "\n" else

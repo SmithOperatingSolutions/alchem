@@ -66,7 +66,10 @@ import re
 import subprocess
 import tempfile
 
+import sys
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / 'harness'))
+import threads  # executable and run: a program written and run among threads (ETXTBSY)
 REPOSITORY = ROOT.parent
 CASES = ROOT / 'harness/changed-cases.json.xz'
 KINDS = ['parens', 'condition', 'unannotated', 'annotated', 'piped', 'called', 'bound', 'hoisted', 'padded']
@@ -407,8 +410,7 @@ def built(compiler, top, driver):
     if made.returncode:
         return made.returncode, (made.stdout + made.stderr).decode(errors='replace')[-600:]
     program = Path(top) / driver
-    program.write_bytes(made.stdout)
-    program.chmod(0o755)
+    threads.executable(program, made.stdout)
     return 0, program
 
 
@@ -416,7 +418,7 @@ def shown(program, inputs):
     """(status, a hash of what it printed) of the driver given inputs."""
     with tempfile.TemporaryDirectory(prefix='alchem-changed-') as top:
         try:
-            run = subprocess.run([str(program), *map(str, inputs)], capture_output=True, timeout=300, cwd=top, stdin=subprocess.DEVNULL, env=dict(os.environ, TMPDIR=top))
+            run = threads.run([str(program), *map(str, inputs)], capture_output=True, timeout=300, cwd=top, stdin=subprocess.DEVNULL, env=dict(os.environ, TMPDIR=top))
         except subprocess.TimeoutExpired:
             return 124, 'timed out'
         return run.returncode, hashlib.sha256(run.stdout).hexdigest()

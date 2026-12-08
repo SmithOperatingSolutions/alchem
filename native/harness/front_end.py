@@ -28,7 +28,12 @@ f a, b, and Enum.zip, List.zip and Stream.zip of a list written out with
 two to four lists are lowered to the calls that give tuples
 (AlchemLower.desugar_zips); and a string, a sigil or an interpolation goes
 on past a line break, as Elixir's do, and a string takes Elixir's escapes
-(no \\U, and an escape Elixir does not have stands for its character)."""
+(no \\U, and an escape Elixir does not have stands for its character).
+The formatter also writes a body as mix format does: a blank line before
+and after a statement of several lines, and x = case ... (or cond, if,
+unless, with, try, receive, for) with the block on the line after the =;
+it keeps def name do without brackets, f.(x)'s dot and :erlang.nif_error
+as written, and takes alias and an fn of clauses of several parameters."""
 from pathlib import Path
 import hashlib
 import json
