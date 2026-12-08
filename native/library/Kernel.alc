@@ -668,9 +668,13 @@
     if String.starts_with?(reason, "unknown time zone") do :time_zone_not_found else
       if String.starts_with?(reason, "the Unix time") do :invalid_unix_time else
         if String.starts_with?(reason, "invalid duration") do :invalid_duration else
+        if reason == "invalid date component" do :invalid_date_component else
+        if reason == "invalid time component" do :invalid_time_component else
           if String.starts_with?(reason, "invalid time") do :invalid_time else
             if String.starts_with?(reason, "invalid date") do :invalid_date else :invalid_format end
           end
+        end
+        end
         end
       end
     end
@@ -830,20 +834,23 @@
   end
 # The Elixir exception a failure is of, by its message: a failure of the
 # runtime is Elixir's (division by zero and a negative integer exponent an
-# ArithmeticError, a key not found a KeyError), any other a RuntimeError.
+# ArithmeticError, a key not found a KeyError, a value a protocol does not
+# take a Protocol.UndefinedError), any other a RuntimeError.
 # A rescue arm of one of these exceptions is given the failure's message
 # (AlchemTyping.rescued_in).
-#: _failed/1 needs String.starts_with?/2 String.ends_with?/2 String.contains?/2
+#: _failed/1 needs String.starts_with?/2 String.ends_with?/2 String.contains?/2 _argument?/1
   def _failed(m: string): string do
     if m == "division by zero" or m == "integer power needs a nonnegative exponent" do "ArithmeticError" else
-      if m == "the list is empty" or String.ends_with?(m, " is not an integer") or String.ends_with?(m, " is not a float") do "ArgumentError" else
+      if m == "the list is empty" or String.ends_with?(m, " is not an integer") or String.ends_with?(m, " is not a float") or Kernel._argument?(m) do "ArgumentError" else
         if m == "map key not found" or (String.starts_with?(m, "key ") and String.ends_with?(m, " not found")) do "KeyError" else
           if m == "pattern match failed" do "MatchError" else
             if String.starts_with?(m, "no case clause matching: ") do "CaseClauseError" else
               if String.starts_with?(m, "out of bounds error") do "Enum.OutOfBoundsError" else
                 if m == "empty error" do "Enum.EmptyError" else
                   if String.contains?(m, " error found!\n") or String.contains?(m, " errors found!\n") do "OptionParser.ParseError" else
-                    if String.starts_with?(m, "no function clause matching") do "FunctionClauseError" else "RuntimeError" end
+                    if String.starts_with?(m, "no function clause matching") do "FunctionClauseError" else
+                      if String.starts_with?(m, "protocol ") and String.contains?(m, " not implemented for ") do "Protocol.UndefinedError" else "RuntimeError" end
+                    end
                   end
                 end
               end
@@ -852,6 +859,12 @@
         end
       end
     end
+  end
+# The library's failures Elixir raises as ArgumentError: of Duration's
+# units and text, and a date or time shifted by units it does not take.
+#: _argument?/1 needs String.starts_with?/2 String.contains?/2
+  def _argument?(m: string): boolean do
+    (String.starts_with?(m, "unsupported value ") and String.contains?(m, " for :")) or String.starts_with?(m, "unknown unit :") or String.starts_with?(m, "unsupported unit :") or String.starts_with?(m, "failed to parse duration ") or String.starts_with?(m, "cannot shift ")
   end
 # Exception.message of a failure's message, as Elixir writes the message of
 # the runtime's failures; any other as it is.
@@ -1331,6 +1344,77 @@
       none -> f()
     end
   end
+# a && b where a may be nil: nil, or b given a's value (Elixir's truthy
+# operators; AlchemTyping.and_held).
+#: _and_else/2
+  def _and_else(x: option[a], f: fn[a, b]): option[b] do
+    case x do
+      some(v) -> some(f(v))
+      none -> none
+    end
+  end
+# The same where b may be nil itself: nil, or b.
+#: _and_flat/2
+  def _and_flat(x: option[a], f: fn[a, option[b]]): option[b] do
+    case x do
+      some(v) -> f(v)
+      none -> none
+    end
+  end
+# a || b where both may be nil: a when it holds a value, else b.
+#: _or_flat/2
+  def _or_flat(x: option[a], f: fn[option[a]]): option[a] do
+    case x do
+      some(_) -> x
+      none -> f()
+    end
+  end
+# a || b and a && b where a decides: a, and b is never run.
+#: _kept_else/2
+  def _kept_else(x: a, f: fn[b]): a do
+    x
+  end
+# a && b where a is never nil or false: b, run after a.
+#: _then/2
+  def _then(x: a, f: fn[b]): b do
+    f()
+  end
+# a && b and a || b of atoms: by whether a is nil, b run only if needed.
+#: _and_atom/2
+  def _and_atom(x: atom, f: fn[atom]): atom do
+    case x do
+      :nil -> x
+      _ -> f()
+    end
+  end
+#: _or_atom/2
+  def _or_atom(x: atom, f: fn[atom]): atom do
+    case x do
+      :nil -> f()
+      _ -> x
+    end
+  end
+# if x and !x of an atom, which is false only for nil (an atom is never
+# the boolean false), and of a value that is never nil or false.
+#: _atom_truthy/1
+  def _atom_truthy(x: atom): boolean do
+    case x do
+      :nil -> false
+      _ -> true
+    end
+  end
+#: _valued/1
+  def _valued(x: a): boolean do
+    true
+  end
+# if x and !x of a boolean that may be nil: false for nil and false.
+#: _truthy_boolean/1
+  def _truthy_boolean(x: option[boolean]): boolean do
+    case x do
+      some(v) -> v
+      none -> false
+    end
+  end
 # A value a block ends with where nothing takes it, :ok in an arm of a
 # case that is a statement: made, and left.
 #: _left/1
@@ -1527,6 +1611,33 @@
     if r == "" do raise("expected a failure containing " <> Sys.q(e) <> ", but the function returned") end
     if not (String.contains?(r, e) or String.contains?(Kernel._exception(r), e)) do raise("expected a failure containing " <> Sys.q(e) <> ", got " <> Sys.q(r)) end
     {}
+  end
+# Elixir's assert_raise(Module, fn) and assert_raise(Module, message, fn):
+# the function fails with an exception of that module (_failed names it by
+# the failure's message), whose message is the one given.
+#: assert_raise/2 form 2 needs _raised_of/1 _failed/1 Atom.to_string/1 String.replace_prefix/3 Sys.q/1
+  def assert_raise(m: atom, f: fn[a]): tuple[] do
+    r = Kernel._raised_of(f)
+    want = String.replace_prefix(Atom.to_string(m), "Elixir.", "")
+    if r == "" do raise("Expected exception " <> want <> " but nothing was raised") end
+    if Kernel._failed(r) != want do raise("Expected exception " <> want <> " but got " <> Kernel._failed(r) <> " (" <> r <> ")") end
+    {}
+  end
+#: assert_raise/3 needs _raised_of/1 _failed/1 _exception/1 Atom.to_string/1 String.replace_prefix/3 Sys.q/1
+  def assert_raise(m: atom, e: string, f: fn[a]): tuple[] do
+    r = Kernel._raised_of(f)
+    want = String.replace_prefix(Atom.to_string(m), "Elixir.", "")
+    if r == "" do raise("Expected exception " <> want <> " but nothing was raised") end
+    if Kernel._failed(r) != want do raise("Expected exception " <> want <> " but got " <> Kernel._failed(r) <> " (" <> r <> ")") end
+    if Kernel._exception(r) != e do raise("Wrong message for " <> want <> "\nexpected:\n  " <> Sys.q(e) <> "\nactual:\n  " <> Sys.q(Kernel._exception(r))) end
+    {}
+  end
+# The failure a function ends its process with, "" where it returns.
+#: _raised_of/1 needs Testing._spawn/1 Testing._ran/1 Task._yield/2 Process._reason/1
+  def _raised_of(f: fn[a]): string do
+    w: fn[integer] = fn(): integer do Testing._ran(f) end
+    t = Testing._spawn(w)
+    if Task._yield(t, -1) == 1 do "" else Process._reason(t) end
   end
 # What the function writes to standard output goes to a file in memory
 # (memfd_create) that descriptor 1 names meanwhile. The record c: 1 once

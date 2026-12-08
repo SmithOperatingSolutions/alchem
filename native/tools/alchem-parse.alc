@@ -543,6 +543,7 @@ defmodule AlchemParse do
         "{" -> sequence_pattern(adv(p), pat, "tuple", "}")
         "[" -> sequence_pattern(adv(p), pat, "list", "]")
         "identifier" -> name_pattern(adv(p), t, pat)
+        "sigil" -> sigil_or_calendar(adv(p), t, pat)
         _ ->
           if t.kind == "operator" and t.text == "<<" do bits_pattern(adv(p), pat, [], []) else
           if t.kind in ["integer", "float", "string", "atom", "operator"] do
@@ -614,6 +615,124 @@ defmodule AlchemParse do
     end
   end
 
+  # A sigil as a pattern, as Elixir takes it: ~s and ~S a string, ~c and
+  # ~C a list of code points, ~w and ~W a list of words (atoms with the
+  # modifier a, charlists with c), each without interpolation.
+  def sigil_or_calendar(p: P, t: AlchemLexer.Token, pat: AlchemJson.J): result[tuple[AlchemJson.J, P], string] do
+    pieces = String.split(t.text, "\u{0}")
+    letter = Enum.at(pieces, 0, "")
+    if letter in ["D", "T", "N", "U"] and Enum.at(pieces, 2, "") == "" do calendar_sigil(p, t, pat, letter, Enum.at(pieces, 1, "")) else sigil_pattern(p, t, pat) end
+  end
+  def calendar_sigil(p: P, t: AlchemLexer.Token, pat: AlchemJson.J, letter: string, body: string): result[tuple[AlchemJson.J, P], string] do
+    fields = calendar_fields(letter, body)
+    # (The sigil kept, Sigil and SigilText, so that alchem fmt writes it as
+    # it was written.)
+    if length(fields) == 0 do error(problem(t.line, t.column, "~" <> letter <> " needs a valid ISO 8601 text")) else ok({added(calendar_pattern(pat, letter, fields), [{"Sigil", s(letter)}, {"SigilText", s(body)}]), p}) end
+  end
+  def sigil_pattern(p: P, t: AlchemLexer.Token, pat: AlchemJson.J): result[tuple[AlchemJson.J, P], string] do
+    pieces = String.split(t.text, "\u{0}")
+    letter = Enum.at(pieces, 0, "")
+    body = Enum.at(pieces, 1, "")
+    mods = Enum.at(pieces, 2, "")
+    raw = letter in ["S", "C", "W"]
+    holed = not raw and String.contains?(body, "\#{")
+    text = if raw do body else sigil_pattern_text(body) end
+    if holed or not (letter in ["s", "S", "c", "C", "w", "W"]) or (mods != "" and not (letter in ["w", "W"] and mods in ["a", "c", "s"])) do error(problem(t.line, t.column, "a sigil in a pattern is ~s, ~S, ~c, ~C, ~w or ~W, without interpolation")) else
+      string_pat = fn(v: string): AlchemJson.J do set(pat, [{"Kind", s("literal")}, {"Value", set(literal("string"), [{"Text", s(v)}])}]) end
+      chars_pat = fn(v: string): AlchemJson.J do set(pat, [{"Kind", s("list")}, {"Children", made(Enum.map(String.to_charlist(v), fn code -> set(pat, [{"Kind", s("literal")}, {"Value", set(literal("integer"), [{"Integer", n(code)}])}]) end))}, {"Tail", nul()}]) end
+      made_pat = if letter in ["s", "S"] do string_pat.(text) else
+        if letter in ["c", "C"] do chars_pat.(text) else
+          set(pat, [{"Kind", s("list")}, {"Children", made(Enum.map(String.split(text), fn w ->
+            if mods == "a" do set(pat, [{"Kind", s("literal")}, {"Value", set(literal("atom"), [{"Text", s(w)}])}]) else if mods == "c" do chars_pat.(w) else string_pat.(w) end end
+          end))}, {"Tail", nul()}])
+        end
+      end
+      ok({made_pat, p})
+    end
+  end
+  # ~D, ~T, ~N and ~U as patterns, as Elixir takes them: the struct each
+  # stands for, with the fields its text writes ({label, text}; [] for text
+  # that is not of its form). A microsecond is "value.digits".
+  def calendar_fields(letter: string, body: string): list[tuple[string, string]] do
+    if letter == "D" do calendar_date(body) else
+      if letter == "T" do calendar_time(body) else calendar_moment(body, letter == "U") end
+    end
+  end
+  # ~N and ~U: a date and a time apart by a space or T, ~U's ending in Z.
+  def calendar_moment(body: string, zoned: boolean): list[tuple[string, string]] do
+    marked = String.ends_with?(body, "Z")
+    text = if marked do String.slice(body, 0, String.length(body) - 1) else body end
+    halves = String.split(String.replace(text, "T", " "), " ")
+    if length(halves) != 2 or zoned != marked do [] else calendar_joined(calendar_date(Enum.at(halves, 0, "")), calendar_time(Enum.at(halves, 1, "")), zoned) end
+  end
+  def calendar_joined(date: list[tuple[string, string]], time: list[tuple[string, string]], zoned: boolean): list[tuple[string, string]] do
+    if length(date) == 0 or length(time) == 0 do [] else
+      if zoned do date ++ time ++ [{"time_zone", "Etc/UTC"}, {"utc_offset", "0"}] else date ++ time end
+    end
+  end
+  def calendar_date(text: string): list[tuple[string, string]] do
+    below = String.starts_with?(text, "-")
+    rest = if below do String.slice(text, 1, String.length(text)) else text end
+    case String.split(rest, "-") do
+      [y, m, d] -> if calendar_digits?([y, m, d]) do [{"year", (if below do "-" else "" end) <> y}, {"month", m}, {"day", d}] else [] end
+      _ -> []
+    end
+  end
+  def calendar_time(text: string): list[tuple[string, string]] do
+    case String.split(text, ":") do
+      [h, mi, sec] ->
+        case String.split(sec, ".") do
+          [whole] -> if calendar_digits?([h, mi, whole]) do [{"hour", h}, {"minute", mi}, {"second", whole}, {"microsecond", "0.0"}] else [] end
+          [whole, frac] -> if calendar_digits?([h, mi, whole, frac]) and String.length(frac) <= 6 do [{"hour", h}, {"minute", mi}, {"second", whole}, {"microsecond", String.slice(frac <> "000000", 0, 6) <> "." <> Integer.to_string(String.length(frac))}] else [] end
+          _ -> []
+        end
+      _ -> []
+    end
+  end
+  def calendar_digits?(parts: list[string]): boolean do
+    Enum.all?(parts, fn part -> calendar_number?(part) end)
+  end
+  def calendar_number?(part: string): boolean do
+    if part == "" do false else String.match?(part, ~r/^[0-9]+$/) end
+  end
+  def calendar_pattern(pat: AlchemJson.J, letter: string, fields: list[tuple[string, string]]): AlchemJson.J do
+    name = case letter do
+      "D" -> "Date"
+      "T" -> "Time"
+      "N" -> "NaiveDateTime"
+      _ -> "DateTime"
+    end
+    children = Enum.map(fields, fn {label, text} -> calendar_field(pat, label, text) end)
+    set(pat, [{"Kind", s("struct")}, {"Name", s(name)}, {"Children", made(children)}, {"Labels", made_strs(Enum.map(fields, fn {label, _} -> label end))}])
+  end
+  def calendar_field(pat: AlchemJson.J, label: string, text: string): AlchemJson.J do
+    if label == "time_zone" do set(pat, [{"Kind", s("literal")}, {"Value", set(literal("string"), [{"Text", s(text)}])}]) else
+      if label == "microsecond" do
+        halves = String.split(text, ".")
+        set(pat, [{"Kind", s("tuple")}, {"Children", made([calendar_int(pat, Enum.at(halves, 0, "0")), calendar_int(pat, Enum.at(halves, 1, "0"))])}, {"Tail", nul()}])
+      else calendar_int(pat, text) end
+    end
+  end
+  def calendar_int(pat: AlchemJson.J, text: string): AlchemJson.J do
+    value = case Integer.parse(text) do
+      ok(v) -> v
+      error(_) -> 0
+    end
+    set(pat, [{"Kind", s("literal")}, {"Value", set(literal("integer"), [{"Integer", n(value)}])}])
+  end
+  # The text of a sigil that takes escapes, read as a string is.
+  def sigil_pattern_text(body: string): string do
+    unquote(AlchemLexer.unescape("\"" <> Enum.join(Enum.reverse(sigil_quote_from(body, 0, [])), "") <> "\""))
+  end
+  def sigil_quote_from(body: string, i: integer, done: list[string]): list[string] do
+    if i >= byte_size(body) do done else
+      c = AlchemLexer.byte(body, i)
+      if c == 92 do sigil_quote_from(body, i + 2, [AlchemLexer.part(body, i, i + 2) | done]) else
+        if c == 34 do sigil_quote_from(body, i + 1, ["\\\"" | done]) else sigil_quote_from(body, i + 1, [AlchemLexer.part(body, i, i + 1) | done]) end
+      end
+    end
+  end
+
   def sequence_pattern(p: P, pat: AlchemJson.J, kind: string, close: string): result[tuple[AlchemJson.J, P], string] do
     with ok({{children, tail}, p1}) <- (if peek(p).kind != close do pattern_items(p, kind, []) else ok({{[], nul()}, p}) end),
          ok({_, p2}) <- expect(p1, close, "") do
@@ -623,7 +742,7 @@ defmodule AlchemParse do
     end
   end
   def pattern_items(p: P, kind: string, done: list[AlchemJson.J]): result[tuple[tuple[list[AlchemJson.J], AlchemJson.J], P], string] do
-    with ok({child, p1}) <- pattern_of(p) do
+    with ok({child, p1}) <- item_pattern(p, kind) do
       if kind == "list" and peek(p1).kind == "|" do
         with ok({tail, p2}) <- pattern_of(adv(p1)) do ok({{Enum.reverse([child | done]), tail}, p2}) else
   error(why) -> error(why)
@@ -631,6 +750,25 @@ end
       else
         if peek(p1).kind != "," do ok({{Enum.reverse([child | done]), nul()}, p1}) else pattern_items(adv(p1), kind, [child | done]) end
       end
+    else
+      error(why) -> error(why)
+    end
+  end
+
+  # A list's item may be written key: pattern (keyword_pattern).
+  def item_pattern(p: P, kind: string): result[tuple[AlchemJson.J, P], string] do
+    if kind == "list" and keyword_next?(p) do keyword_pattern(p) else pattern_of(p) end
+  end
+  # key: pattern in a list pattern, as Elixir writes a keyword list: the
+  # tuple {:key, pattern}, with the key kept (Key) so that alchem fmt writes
+  # it as it was written.
+  def keyword_pattern(p: P): result[tuple[AlchemJson.J, P], string] do
+    t = peek(p)
+    key_name = key_text(t)
+    with ok({value, p1}) <- pattern_of(adv_n(p, 2)) do
+      pat = pattern(t.line, t.column)
+      key = set(pat, [{"Kind", s("literal")}, {"Value", set(literal("atom"), [{"Text", s(key_name)}])}])
+      ok({added(set(pat, [{"Kind", s("tuple")}, {"Children", made([key, value])}, {"Tail", nul()}]), [{"Key", s(key_name)}]), p1})
     else
       error(why) -> error(why)
     end
@@ -703,7 +841,10 @@ end
                 error(_) -> false
                 ok({_, p2}) -> peek(p2).kind == "->" or peek(p2).text == "when"
               end
-            else peek(p1).kind == "->" or peek(p1).text == "when" end
+            else
+              # (P1, P2 -> of an fn of clauses of several parameters.)
+              peek(p1).kind == "->" or peek(p1).text == "when" or (peek(p1).kind == "," and arm_start?(adv(p1)))
+            end
         end
       end
     end
@@ -804,7 +945,7 @@ end
                       links(p2, min, piped, compared, count + 1)
                     end
                   else
-                    links(p2, min, expr_of("binary", line, col, [{"Op", s(t.text)}, {"Left", left}, {"Right", right}]), compared or prec == 3, count + 1)
+                    links(p2, min, binary_of(p, t, left, right), compared or prec == 3, count + 1)
                   end
                 end
                 end
@@ -828,13 +969,26 @@ end
     end
   end
 
+  # expr.(args): the call of what an expression gives, marked when
+  # formatting so that it is written back with its dot.
+  def dot_paren(p: P, e: AlchemJson.J, count: integer): result[tuple[AlchemJson.J, P], string] do
+    if text(e, "Kind") == "name" and not String.contains?(text(e, "Name"), ".") do suffixes(p, e, count + 1) else
+      t = peek(p)
+      with ok({args, p1}) <- call_arguments(adv(p)) do
+        made = expr_of("invoke", t.line, t.column, [{"Left", e}, {"Args", AlchemJson.J.list(args)}])
+        suffixes(p1, if p.source != "" do added(made, [{"Dotted", b(true)}]) else made end, count + 1)
+      else
+        error(why) -> error(why)
+      end
+    end
+  end
   def suffixes(p: P, e: AlchemJson.J, count: integer): result[tuple[AlchemJson.J, P], string] do
     k = peek(p).kind
     if not (k == "." or ((k == "[" or k == "(") and not new_line?(p))) do ok({e, p}) else
       if count >= 1024 do error(chain_limit(peek(p))) else
         if k == "." do
           p1 = adv(p)
-          if peek(p1).kind == "(" do suffixes(p1, e, count + 1) else
+          if peek(p1).kind == "(" do dot_paren(p1, e, count) else
             with ok({name, p2}) <- expect(p1, "identifier", ""),
                  ok(chained) <- field_chain(e, name, String.split(name.text, ".")) do
               suffixes(p2, chained, count + 1)
@@ -847,7 +1001,8 @@ end
             t = peek(p)
             with ok({args, p1}) <- call_arguments(adv(p)) do
               if text(e, "Kind") == "name" and not String.contains?(text(e, "Name"), ".") do
-                suffixes(p1, expr_of("call", AlchemJson.int_of(get(e, "Line")), AlchemJson.int_of(get(e, "Column")), [{"Name", get(e, "Name")}, {"Args", AlchemJson.J.list(args)}]), count + 1)
+                called = expr_of("call", AlchemJson.int_of(get(e, "Line")), AlchemJson.int_of(get(e, "Column")), [{"Name", get(e, "Name")}, {"Args", AlchemJson.J.list(args)}])
+                suffixes(p1, if truth_of(e, "Dotted") do added(called, [{"Dotted", b(true)}]) else called end, count + 1)
               else
                 suffixes(p1, expr_of("invoke", t.line, t.column, [{"Left", e}, {"Args", AlchemJson.J.list(args)}]), count + 1)
               end
@@ -1157,7 +1312,9 @@ end
         end end
       else
         with ok({v, p1}) <- primary(p) do
-          ok({set(e, [{"Kind", s("unary")}, {"Op", s(t.text)}, {"Left", v}]), p1})
+          made = set(e, [{"Kind", s("unary")}, {"Op", s(t.text)}, {"Left", v}])
+          spelled = op_spelling(p, t)
+          ok({if spelled == "" do made else added(made, [{"Spelled", s(spelled)}]) end, p1})
         else
           error(why) -> error(why)
         end
@@ -1200,7 +1357,7 @@ end
             spelled = String.starts_with?(t.text, "?") or String.contains?(t.text, "_") or String.contains?(t.text, "x") or String.contains?(t.text, "o") or String.contains?(t.text, "b")
             ok({set(e, [{"Kind", s("literal")}, {"Value", set(literal("integer"), [{"Integer", n(v)}, {"Text", s(if spelled do t.text else "" end)}])}]), adv(p)})
         end
-      "float" -> if not float_held?(t.text) do error(problem(t.line, t.column, "float outside 64-bit range")) else ok({set(e, [{"Kind", s("literal")}, {"Value", set(literal("float"), [{"Float", AlchemJson.J.number(float_json(t.text, false))}])}]), adv(p)}) end
+      "float" -> if not float_held?(t.text) do error(problem(t.line, t.column, "float outside 64-bit range")) else ok({set(e, [{"Kind", s("literal")}, {"Value", spelled_float(p, set(literal("float"), [{"Float", AlchemJson.J.number(float_json(t.text, false))}]), t.text)}]), adv(p)}) end
       "template" ->
         with ok({template, p1}) <- template(adv(p), t) do ok({set(template, [{"Heredoc", s(heredoc_of(p, t))}]), p1}) else
   error(why) -> error(why)
@@ -1391,7 +1548,9 @@ end
   def erlang_call(p: P, t: AlchemLexer.Token, e: AlchemJson.J): result[tuple[AlchemJson.J, P], string] do
     f = ahead(p, 2)
     p1 = adv_n(p, 3)
-    alias = erlang_alias(t.text, f.text)
+    # (When formatting, the call as it is written: mix format keeps
+    # :erlang.nif_error, which the compiler is given as NIF.error.)
+    alias = if p.source != "" do "" else erlang_alias(t.text, f.text) end
     named = set(e, [{"Kind", s("call")}, {"Name", s(if alias == "" do ":" <> t.text <> "." <> f.text else alias end)}])
     if peek(p1).kind == "(" and not new_line?(p1) do
       with ok({given, p2}) <- call_arguments(adv(p1)) do
@@ -1410,8 +1569,11 @@ end
       named = set(e, [{"Kind", s("name")}, {"Name", s(t.text)}])
       if String.ends_with?(t.text, ".") and peek(p).kind == "(" and not new_line?(p) and not upper_first?(t.text) do
         segments = String.split(String.trim_trailing(t.text, "."), ".")
-        case field_chain(set(named, [{"Name", s(hd(segments))}]), t, tl(segments)) do
-          ok(v) -> ok({v, p})
+        # (f.(x) when formatting: written back with its dot, as Elixir
+        # calls an anonymous function.)
+        marked = if p.source != "" do added(named, [{"Dotted", b(true)}]) else named end
+        case field_chain(set(marked, [{"Name", s(hd(segments))}]), t, tl(segments)) do
+          ok(v) -> ok({if p.source != "" and length(segments) > 1 do added(v, [{"Dotted", b(true)}]) else v end, p})
           error(why) -> error(why)
         end
       else
@@ -1488,7 +1650,7 @@ end
     inner = fn(q: P): P do %P{q | in_arm: false, cond_arms: false, capture: -1} end
     back = fn(q: P): P do %P{q | in_arm: p.in_arm, cond_arms: p.cond_arms, capture: p.capture} end
     if first.line > t.line and first.kind != "->" do
-      with ok({arms, p2}) <- arms_of(inner.(p1)),
+      with ok({arms, p2}) <- arms_many(inner.(p1), true),
            ok({_, p3}) <- expect(p2, "identifier", "end") do
         name = "fn$#{t.line}_#{t.column}"
         clauses = set(statement(t.line, t.column), [{"Kind", s("clauses")}, {"Name", s(name)}, {"Arms", made(arms)}])
@@ -1565,7 +1727,12 @@ end
         end
         if simple != "" do unquoted(t, i + 2, [simple | done]) else
           if e == 120 do unquoted(t, i + 4, [byte_text(AlchemLexer.hex_value(binary_part(t, i + 2, 2))) | done]) else
-            if e == 117 do unquoted(t, i + 6, [code_text(AlchemLexer.hex_value(binary_part(t, i + 2, 4))) | done]) else
+            if e == 117 do
+              case AlchemLexer.braced(t, i) do
+                some({code, size}) -> unquoted(t, i + size, [code_text(code) | done])
+                none -> unquoted(t, i + 6, [code_text(AlchemLexer.hex_value(binary_part(t, i + 2, 4))) | done])
+              end
+            else
               if e == 85 do unquoted(t, i + 10, [code_text(AlchemLexer.hex_value(binary_part(t, i + 2, 8))) | done]) else
                 value = (e - 48) * 64 + (AlchemLexer.byte(t, i + 2) - 48) * 8 + (AlchemLexer.byte(t, i + 3) - 48)
                 unquoted(t, i + 4, [byte_text(value) | done])
@@ -1671,6 +1838,32 @@ end
     end
   end
 
+  # A binary operation, and when formatting, how its operator was spelled
+  # where the lexer reads two spellings as one: || and && (or, and), and !
+  # (not) for a unary one, so that the formatter writes them back as
+  # written; Elixir's not of a value that is not a boolean raises, its !
+  # does not.
+  def binary_of(p: P, t: AlchemLexer.Token, left: AlchemJson.J, right: AlchemJson.J): AlchemJson.J do
+    made = expr_of("binary", t.line, t.column, [{"Op", s(t.text)}, {"Left", left}, {"Right", right}])
+    spelled = op_spelling(p, t)
+    if spelled == "" do made else added(made, [{"Spelled", s(spelled)}]) end
+  end
+  def op_spelling(p: P, t: AlchemLexer.Token): string do
+    if not (t.text in ["or", "and", "not"]) do "" else
+      case offset(p, t) do
+        none -> ""
+        some(at) -> spelled_at(p.source, at)
+      end
+    end
+  end
+  def spelled_at(source: string, at: integer): string do
+    if AlchemLexer.starts?(source, at, "||") do "||" else
+      if AlchemLexer.starts?(source, at, "&&") do "&&" else
+        if AlchemLexer.starts?(source, at, "!") do "!" else "" end
+      end
+    end
+  end
+
   # --- where a token is in the source ---------------------------------------------
 
   # The byte offset of a token, from the offsets at which its lines start.
@@ -1742,6 +1935,13 @@ end
   def line_of(v: AlchemJson.J): integer do AlchemJson.int_of(get(v, "Line")) end
   def column_of(v: AlchemJson.J): integer do AlchemJson.int_of(get(v, "Column")) end
 
+  # A float's text where the formatter must keep it (1.0e3, 1_000.5), as
+  # Spelling, which only the formatter reads (so only when the source is
+  # kept); none for one written as its digits are printed.
+  def spelled_float(p: P, v: AlchemJson.J, written: string): AlchemJson.J do
+    if p.source != "" and (String.contains?(written, "e") or String.contains?(written, "E") or String.contains?(written, "_")) do added(v, [{"Spelling", s(written)}]) else v end
+  end
+
   # A statement made of an expression: a call, or the output or assertion
   # of its one argument.
   def call_statement(st: AlchemJson.J, e: AlchemJson.J): result[AlchemJson.J, string] do
@@ -1801,10 +2001,31 @@ end
     end
   end
 
+  # A block statement an operator goes on from, as Elixir reads one:
+  # if c do [a] else [] end ++ rest, or case ... end <> text, is that
+  # expression, the block its first operand ((if ... end) ++ rest). Not a
+  # - on a new line, which starts the next statement.
+  def compound_continued(p: P, st: AlchemJson.J, t: AlchemLexer.Token): result[tuple[AlchemJson.J, P], string] do
+    case compound(p, st) do
+      ok({made, p1}) ->
+        next = peek(p1)
+        if next.kind == "operator" and precedence(next) >= 0 and not (next.text == "-" and new_line?(p1)) do
+          block_value = expr_of("value", t.line, t.column, [{"Body", AlchemJson.J.list([made])}])
+          with ok({whole, p2}) <- links(p1, 0, block_value, false, 0),
+               ok(called) <- call_statement(statement(t.line, t.column), whole) do
+            ok({called, p2})
+          else
+            error(why) -> error(why)
+          end
+        else ok({made, p1}) end
+      error(why) -> error(why)
+    end
+  end
+
   def one_statement(p: P, t: AlchemLexer.Token): result[tuple[AlchemJson.J, P], string] do
     st = statement(t.line, t.column)
     next = ahead(p, 1)
-    if t.kind == "identifier" and t.text in ["if", "unless", "case", "cond", "with", "receive"] and (t.text != "receive" or ahead(p, 1).text == "do") do compound(p, st) else
+    if t.kind == "identifier" and t.text in ["if", "unless", "case", "cond", "with", "receive"] and (t.text != "receive" or ahead(p, 1).text == "do") do compound_continued(p, st, t) else
       if t.kind == "identifier" and t.text == "check" and next.text == "all" and next.kind == "identifier" do check_all(p, st) else
         if t.text == "return" do
           with ok({e, p1}) <- expr_at(adv(p), 0) do ok({set(st, [{"Kind", s("return")}, {"Expr", e}]), p1}) else
@@ -1850,6 +2071,7 @@ end
   # assert_receive(pid, pattern when guard, timeout, message): the second
   # argument is a pattern.
   def receive(p: P, t: AlchemLexer.Token, st: AlchemJson.J): result[tuple[AlchemJson.J, P], string] do
+    if elixir_receive?(p) do own_receive(p, t, st) else
     with ok({pid, p1}) <- expr_at(p, 0) do
       case expect(p1, ",", "") do
         error(_) -> error(problem(t.line, t.column, t.text <> " takes a process and a pattern: " <> t.text <> "(self, pattern)"))
@@ -1875,6 +2097,58 @@ end
       end
     else
       error(why) -> error(why)
+    end
+    end
+  end
+  # Elixir's assert_receive(pattern, timeout), on the program's own mailbox:
+  # a first argument that starts as a literal pattern does (a string, a
+  # number, an atom, a tuple, a list, a map or a pin), never a process. It
+  # stands as Elixir's receive, receive do pattern -> IO.write("") after
+  # timeout -> raise(...) end, refute_receive the other way about, assert_received and
+  # refute_received waiting for nothing (0); Declared keeps the name and Then
+  # the arguments after the pattern as written, for fmt. The compiler is
+  # given the receive written so (AlchemTagged.receive_edits).
+  def elixir_receive?(p: P): boolean do
+    k = peek(p)
+    k.kind in ["string", "template", "integer", "float", "atom", "char"] or k.text in ["{", "[", "%", "^", "%{"]
+  end
+  def own_receive(p: P, t: AlchemLexer.Token, st: AlchemJson.J): result[tuple[AlchemJson.J, P], string] do
+    with ok({pat, p3}) <- pattern_of(p) do
+      guarded: result[tuple[option[AlchemJson.J], P], string] = if peek(p3).text == "when" do
+        case expr_at(adv(p3), 0) do
+          ok({guard, p4}) -> ok({some(guard), p4})
+          error(why) -> error(why)
+        end
+      else ok({none, p3}) end
+      with ok({guard, p4}) <- guarded,
+           ok({extras, p5}) <- receive_extras(p4, receive_arguments(t.text), []),
+           ok({_, p6}) <- expect(p5, ")", "") do
+        ok({own_receive_block(t, st, pat, guard, extras), p6})
+      else
+        error(why) -> error(why)
+      end
+    else
+      error(why) -> error(why)
+    end
+  end
+  def own_receive_block(t: AlchemLexer.Token, st: AlchemJson.J, pat: AlchemJson.J, guard: option[AlchemJson.J], extras: list[AlchemJson.J]): AlchemJson.J do
+    waits = if String.ends_with?(t.text, "received") do 0 else 100 end
+    timeout = hd(extras ++ [expr_of("literal", t.line, t.column, [{"Value", set(literal("integer"), [{"Integer", n(waits)}])}])])
+    asserting = String.starts_with?(t.text, "assert")
+    failure = if asserting do "Assertion failed, no matching message after " <> Integer.to_string(waits) <> "ms" else "Unexpectedly received message" end
+    failed = own_statement(t, expr_of("call", t.line, t.column, [{"Name", s("raise")}, {"Args", AlchemJson.J.list([expr_of("literal", t.line, t.column, [{"Value", set(literal("string"), [{"Text", s(failure)}])}])])}]))
+    fine = own_statement(t, expr_of("call", t.line, t.column, [{"Name", s("IO.write")}, {"Args", AlchemJson.J.list([expr_of("literal", t.line, t.column, [{"Value", set(literal("string"), [{"Text", s("")}])}])])}]))
+    arm0 = set(arm(), [{"Pattern", pat}, {"Body", made([if asserting do fine else failed end])}])
+    one = case guard do
+      some(g) -> set(arm0, [{"Guard", g}])
+      none -> arm0
+    end
+    set(st, [{"Kind", s("receive_block")}, {"Declared", s(t.text)}, {"Then", AlchemJson.J.list(extras)}, {"Arms", made([one])}, {"Expr", timeout}, {"Else", made([if asserting do failed else fine end])}])
+  end
+  def own_statement(t: AlchemLexer.Token, e: AlchemJson.J): AlchemJson.J do
+    case call_statement(statement(t.line, t.column), e) do
+      ok(made_st) -> made_st
+      error(_) -> statement(t.line, t.column)
     end
   end
   def receive_extras(p: P, limit: integer, args: list[AlchemJson.J]): result[tuple[list[AlchemJson.J], P], string] do
@@ -2105,13 +2379,39 @@ end
   end
   # pattern when guard -> body
   def one_arm(p: P): result[tuple[AlchemJson.J, P], string] do
+    one_arm_of(p, false)
+  end
+  # many: the arm of an fn written as clauses, whose patterns may be
+  # several, one per parameter (fn a, b -> ...): held as a tuple marked
+  # Spread, which the formatter writes without its braces.
+  def one_arm_of(p: P, many: boolean): result[tuple[AlchemJson.J, P], string] do
     {above, p0} = notes(p, peek(p))
     column = peek(p0).column
-    with ok({pat, p1}) <- bound_pattern(p0),
+    with ok({pat, p1}) <- arm_patterns(p0, many),
          ok({guard, p2}) <- guard_of(p1),
          ok({_, p3}) <- expect(p2, "->", ""),
          ok({body, p4}) <- block(%P{p3 | arm_column: column}, true) do
       ok({set(arm(), [{"Pattern", pat}, {"Guard", guard}, {"Body", made(body)}, {"Comments", made_strs(above)}]), p4})
+    else
+      error(why) -> error(why)
+    end
+  end
+  def arm_patterns(p: P, many: boolean): result[tuple[AlchemJson.J, P], string] do
+    with ok({pat, p1}) <- bound_pattern(p) do
+      if not many or peek(p1).kind != "," do ok({pat, p1}) else
+        with ok({rest, p2}) <- more_patterns(adv(p1), []) do
+          ok({added(pattern(AlchemJson.int_of(get(pat, "Line")), AlchemJson.int_of(get(pat, "Column"))), [{"Kind", s("tuple")}, {"Children", made([pat | rest])}, {"Tail", nul()}, {"Spread", b(true)}]), p2})
+        else
+          error(why) -> error(why)
+        end
+      end
+    else
+      error(why) -> error(why)
+    end
+  end
+  def more_patterns(p: P, done: list[AlchemJson.J]): result[tuple[list[AlchemJson.J], P], string] do
+    with ok({pat, p1}) <- bound_pattern(p) do
+      if peek(p1).kind == "," do more_patterns(adv(p1), done ++ [pat]) else ok({done ++ [pat], p1}) end
     else
       error(why) -> error(why)
     end
@@ -2136,7 +2436,10 @@ end
 
   # Arms up to what ends the block they are in.
   def arms_of(p: P): result[tuple[list[AlchemJson.J], P], string] do
-    with ok({arms, p1}) <- arm_list(%P{p | cond_arms: false}, []) do
+    arms_many(p, false)
+  end
+  def arms_many(p: P, many: boolean): result[tuple[list[AlchemJson.J], P], string] do
+    with ok({arms, p1}) <- arm_list(%P{p | cond_arms: false}, [], many) do
       {closed, p2} = closing(p1, arms)
       if closed == [] do
         t = peek(p2)
@@ -2146,9 +2449,9 @@ end
       error(why) -> error(why)
     end
   end
-  def arm_list(p: P, done: list[AlchemJson.J]): result[tuple[list[AlchemJson.J], P], string] do
+  def arm_list(p: P, done: list[AlchemJson.J], many: boolean): result[tuple[list[AlchemJson.J], P], string] do
     if ends?(p) do ok({done, p}) else
-      with ok({one, p1}) <- one_arm(p) do arm_list(p1, done ++ [one]) else
+      with ok({one, p1}) <- one_arm_of(p, many) do arm_list(p1, done ++ [one], many) else
   error(why) -> error(why)
 end
     end
@@ -2335,12 +2638,37 @@ end
   def plain_generator(p0: P, above: list[string], noted: boolean): result[tuple[AlchemJson.J, P], string] do
     # (pattern = name <- list too, %{age: a} = u <- users.)
     probe = bound_pattern(%P{p0 | probing: true})
-    {pat, p1} = case probe do
-      ok({found, after_it}) -> if peek(after_it).kind == "operator" and peek(after_it).text == "<-" do {found, %P{adv(after_it) | probing: p0.probing}} else {nul(), p0} end
-      error(_) -> {nul(), p0}
+    # (pattern when guard <- list: the guard is When, and for_clauses puts
+    # it after the generator as a filter of its own.)
+    if when_next?(probe) do guarded_from(probe, p0, above, noted) else
+      {pat, p1} = case probe do
+        ok({found, after_it}) -> if peek(after_it).kind == "operator" and peek(after_it).text == "<-" do {found, %P{adv(after_it) | probing: p0.probing}} else {nul(), p0} end
+        error(_) -> {nul(), p0}
+      end
+      with ok({value, p2}) <- expr_at(p1, 0) do
+        ok({set(arm(), [{"Pattern", pat}, {"Guard", value}] ++ if noted do [{"Comments", made_strs(above)}] else [] end), p2})
+      else
+        error(why) -> error(why)
+      end
     end
-    with ok({value, p2}) <- expr_at(p1, 0) do
-      ok({set(arm(), [{"Pattern", pat}, {"Guard", value}] ++ if noted do [{"Comments", made_strs(above)}] else [] end), p2})
+  end
+  def when_next?(probe: result[tuple[AlchemJson.J, P], string]): boolean do
+    case probe do
+      ok({_, after_it}) -> peek(after_it).text == "when"
+      error(_) -> false
+    end
+  end
+  def guarded_from(probe: result[tuple[AlchemJson.J, P], string], p0: P, above: list[string], noted: boolean): result[tuple[AlchemJson.J, P], string] do
+    case probe do
+      ok({found, after_it}) -> guarded_generator(found, %P{after_it | probing: p0.probing}, above, noted)
+      error(why) -> error(why)
+    end
+  end
+  def guarded_generator(pat: AlchemJson.J, at_when: P, above: list[string], noted: boolean): result[tuple[AlchemJson.J, P], string] do
+    with ok({when_e, p1}) <- expr_at(adv(at_when), 0),
+         ok({_, p2}) <- expect(p1, "operator", "<-"),
+         ok({value, p3}) <- expr_at(p2, 0) do
+      ok({added(set(arm(), [{"Pattern", pat}, {"Guard", value}] ++ if noted do [{"Comments", made_strs(above)}] else [] end), [{"When", when_e}]), p3})
     else
       error(why) -> error(why)
     end
@@ -2419,7 +2747,8 @@ end
         end
       else
         with ok({one, p1}) <- generators(p, arms, false) do
-          if peek(p1).kind != "," do ok({{labels, args, arms ++ [one]}, p1}) else for_clauses(adv(p1), labels, args, arms ++ [one]) end
+          given = arms ++ [one] ++ when_filter(one)
+          if peek(p1).kind != "," do ok({{labels, args, given}, p1}) else for_clauses(adv(p1), labels, args, given) end
         else
           error(why) -> error(why)
         end
@@ -2427,6 +2756,12 @@ end
     end
   end
 
+  # A generator's guard (pattern when guard <- list) as the filter after it,
+  # marked as made from When, which the formatter writes back in its place.
+  def when_filter(one: AlchemJson.J): list[AlchemJson.J] do
+    when_e = get(one, "When")
+    if null?(when_e) do [] else [added(set(arm(), [{"Pattern", nul()}, {"Guard", when_e}]), [{"FromWhen", b(true)}])] end
+  end
   def check_all(p: P, st: AlchemJson.J): result[tuple[AlchemJson.J, P], string] do
     t = peek(p)
     with ok({{runs, arms}, p1}) <- check_clauses(adv_n(p, 2), nul(), []) do
@@ -2502,7 +2837,10 @@ end
          ok({_, p4}) <- (if bare and not is_extern do ok({peek(p3), p3}) else expect(p3, ")", "") end) do
       typed = if peek(p4).kind == ":" do type_name(adv(p4)) else ok({"void", p4}) end
       with ok({type, p5}) <- typed do
-        f = set(function(name.line, name.column), [{"Name", s(name.text)}, {"Type", s(type)}, {"Private", b(private)}, {"Params", made(params)}])
+        f0 = set(function(name.line, name.column), [{"Name", s(name.text)}, {"Type", s(type)}, {"Private", b(private)}, {"Params", made(params)}])
+        # (Written without brackets, def load do: so when formatting, which
+        # writes it back so, as mix format does.)
+        f = if bare and not is_extern and p.source != "" do added(f0, [{"Bare", b(true)}]) else f0 end
         if is_extern do
           with ok({_, p6}) <- expect(p5, "=", ""),
                ok({target, p7}) <- expect(p6, "string", "") do
@@ -3362,6 +3700,54 @@ end
   end
 
   def rest_of(p: P, m: M, doc: list[string], keyword: AlchemLexer.Token, next: AlchemLexer.Token): result[tuple[M, P], string] do
+    if keyword.text == "alias" and next.kind == "identifier" and upper_first?(next.text) do alias_declared(p, m, next) else rest_of_more(p, m, doc, keyword, next) end
+  end
+  # alias A.B, alias A.B, as: C and alias A.{B, C}, as Elixir writes them
+  # in a module: a directive, written back as it stands (the compiler is
+  # given the names they stand for, AlchemModules.dotted).
+  def alias_declared(p: P, m: M, name: AlchemLexer.Token): result[tuple[M, P], string] do
+    past = module_path_past(adv_n(p, 2))
+    with ok({written, p1}) <- alias_parts(past, name.text) do
+      if peek(p1).kind != "," do declarations(p1, %M{m | directives: m.directives ++ [alias_j(written, name.line, AlchemJson.J.null)]}, false) else
+        at = peek(adv(p1))
+        with ok({options, p2}) <- trailing_keywords(adv(p1), expr_of("list", at.line, at.column, [{"Op", s("keywords")}]), []) do
+          declarations(p2, %M{m | directives: m.directives ++ [alias_j(written, name.line, options)]}, false)
+        else
+          error(why) -> error(why)
+        end
+      end
+    else
+      error(why) -> error(why)
+    end
+  end
+  def alias_j(written: string, line: integer, options: AlchemJson.J): AlchemJson.J do
+    obj([{"Word", s("alias")}, {"Module", s(written)}, {"Options", options}, {"Line", n(line)}])
+  end
+  # The A.{B, C} of a multi-alias: "Name.{B, C}" and what follows its }.
+  def alias_parts(p: P, name: string): result[tuple[string, P], string] do
+    # (A name's dots are its own: Tui.{ is the name Tui. and then {.)
+    dotted = String.ends_with?(name, ".") and peek(p).kind == "{"
+    if not dotted and (peek(p).text != "." or ahead(p, 1).kind != "{") do ok({name, p}) else
+      base = if dotted do String.slice(name, 0, String.length(name) - 1) else name end
+      with ok({parts, p1}) <- alias_names(adv_n(p, if dotted do 1 else 2 end), []) do ok({base <> ".{" <> Enum.join(parts, ", ") <> "}", p1}) else
+        error(why) -> error(why)
+      end
+    end
+  end
+  # The names inside the {} of A.{B, C}, and what follows the }.
+  def alias_names(p: P, done: list[string]): result[tuple[list[string], P], string] do
+    case expect(p, "identifier", "") do
+      error(why) -> error(why)
+      ok({name, p1}) ->
+        if peek(p1).kind == "," do alias_names(adv(p1), done ++ [name.text]) else
+          case expect(p1, "}", "") do
+            error(why) -> error(why)
+            ok({_, p2}) -> ok({done ++ [name.text], p2})
+          end
+        end
+    end
+  end
+  def rest_of_more(p: P, m: M, doc: list[string], keyword: AlchemLexer.Token, next: AlchemLexer.Token): result[tuple[M, P], string] do
     if keyword.text == "use" and next.kind == "identifier" and upper_first?(next.text) do
       with ok({used, p1}) <- use_decl(p) do
         {p2, m1} = attach(p1, m, doc, "use:" <> text(used, "Module"))
@@ -3480,6 +3866,9 @@ end
         error(why) -> error(why)
       end
     else
+      # (@derive JSON.Encoder, as Elixir writes it: the protocols of
+      # inspect and JSON take every struct without it.)
+      if derive?(p, kind) do derived(p, m, kind) else
       if kind.kind == "identifier" and not (kind.text in ["moduledoc", "doc", "typedoc", "tag", "moduletag", "describetag"]) do
         with ok({constant, p1}) <- constant_decl(p, m.constants) do
           {with_doc, m1} = if doc != [] do {set(constant, [{"Comments", strs(doc)}]), %M{m | docs: Enum.drop(m.docs, 1)}} else {constant, m} end
@@ -3493,11 +3882,43 @@ end
   error(why) -> error(why)
 end
       end
+      end
     end
     end
     end
     end
     end
+  end
+  def derive?(p: P, kind: AlchemLexer.Token): boolean do
+    kind.kind == "identifier" and kind.text == "derive" and peek(adv_n(p, 2)).line == kind.line
+  end
+  def derived(p: P, m: M, kind: AlchemLexer.Token): result[tuple[M, P], string] do
+    with ok({written, p1}) <- derive_decl(adv_n(p, 2), kind) do declarations(p1, %M{m | directives: m.directives ++ [obj([{"Word", s("@derive")}, {"Module", s(written)}, {"Options", AlchemJson.J.null}, {"Line", n(kind.line)}])]}, false) else
+      error(why) -> error(why)
+    end
+  end
+  # @derive JSON.Encoder, or [JSON.Encoder, Inspect]: the protocols as
+  # written. With options, {JSON.Encoder, only: [...]}, it would change
+  # what is shown: refused.
+  def derive_decl(p: P, kind: AlchemLexer.Token): result[tuple[string, P], string] do
+    if peek(p).kind == "[" do derive_list(adv(p), kind, []) else
+      if peek(p).kind == "identifier" and upper_first?(peek(p).text) do
+        {name, p1} = dotted_name(p, "")
+        ok({name, p1})
+      else error(problem(kind.line, kind.column, "@derive takes protocols, JSON.Encoder or [JSON.Encoder, Inspect]; one with options changes what is shown, and is not taken")) end
+    end
+  end
+  def derive_list(p: P, kind: AlchemLexer.Token, names: list[string]): result[tuple[string, P], string] do
+    if peek(p).kind == "]" do ok({"[" <> Enum.join(names, ", ") <> "]", adv(p)}) else
+      if peek(p).kind == "identifier" and upper_first?(peek(p).text) do
+        {name, p1} = dotted_name(p, "")
+        derive_list(if peek(p1).kind == "," do adv(p1) else p1 end, kind, names ++ [name])
+      else error(problem(kind.line, kind.column, "@derive takes protocols, JSON.Encoder or [JSON.Encoder, Inspect]; one with options changes what is shown, and is not taken")) end
+    end
+  end
+  def dotted_name(p: P, sofar: string): tuple[string, P] do
+    here = sofar <> peek(p).text
+    if ahead(p, 1).text == "." and ahead(p, 2).kind == "identifier" do dotted_name(adv_n(p, 2), here <> ".") else {here, adv(p)} end
   end
   # The comments above a mark (@impl, @spec) stay above it, and those below
   # it stay between it and the function, as after a @doc.
@@ -3601,9 +4022,20 @@ end
         first = peek(p1)
         if first.kind != ":" or ahead(p1, 1).kind != ":" do error(problem(first.line, first.column, "expected :: after @" <> attribute <> " " <> name.text)) else
           none_yet: list[AlchemJson.J] = []
-          type_alternatives(adv_n(p1, 2), decl, attribute, name.text, none_yet)
+          case type_alternatives(adv_n(p1, 2), decl, attribute, name.text, none_yet) do
+            ok({made, pe}) -> ok({type_written(p, made, at.line, pe), pe})
+            error(why) -> error(why)
+          end
         end
       end
+    end
+  end
+  # When formatting, the lines an @type was written on, as written, for the
+  # formatter to keep (as @spec is kept).
+  def type_written(p: P, decl: AlchemJson.J, first: integer, pe: P): AlchemJson.J do
+    if p.source == "" do decl else
+      lines = Enum.slice(String.split(p.source, "\n"), first - 1, pe.last.line - first + 1)
+      added(decl, [{"Written", s(Enum.join(lines, "\n"))}])
     end
   end
   def type_alternatives(p: P, decl: AlchemJson.J, attribute: string, name: string, done: list[AlchemJson.J]): result[tuple[AlchemJson.J, P], string] do

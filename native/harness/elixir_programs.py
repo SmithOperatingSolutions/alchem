@@ -29,21 +29,13 @@ PROGRAMS = ROOT / 'tests/elixir'
 # The programs whose .exs, as Elixir writes it, alchem does not run yet, and
 # what each needs.
 WRITTEN = {
-    'assertions_in_programs': 'assert_raise with an exception module; assert_receive and refute_receive on the mailbox of self()',
-    'closures': 'a closure returned by an untyped function; a guard on an anonymous function clause',
-    'control_flow': 'a guard in a for generator; raise as the end of an untyped function; a guard in a with clause',
+    'closures': 'a closure returned by an untyped function, whose parameter types no call says (fn value -> value end); a guard on an anonymous function clause',
     'core_library': 'MapSet.new() bound without a type, its element type learned from a later put',
-    'function_values': 'an anonymous function applied where it is written, its types inferred ((fn x -> x * 2 end).(21))',
-    'json_values': '@derive JSON.Encoder',
-    'list_sharing': 'an untyped function given only as a capture to Enum.reduce from [] (&push/2)',
-    'map_sharing': 'an untyped function given only as a capture to Enum.reduce from %{} (&record/2)',
-    'map_traversal': "an untyped empty map with string keys; Enum.at's result used as a tuple or a function",
-    'operations': 'an untyped function given only as a capture (&explode/1, &collect/2)',
-    'parity_more': 'a custom sigil\'s modifiers as a charlist (~c"r")',
+    'list_sharing': 'a receive of a catch-all arm whose value is then used as a list (hd(a)), the program\'s messages being of several shapes',
+    'map_sharing': 'a receive of a catch-all arm whose value is then used as a map (map_size), the program\'s messages being of several shapes',
     'ranges_keys': 'File.stream!(path, [:append]) as what Stream.into writes into',
     'stream': 'Stream.transform and Stream.resource functions that give {:halt, acc} or {[x], acc}',
-    'strings_more': 'Map.get_and_update with a function that gives :pop; an untyped empty map with string keys',
-    'system_more': 'IO.ANSI.format\'s chardata form ([:red, "hi"])',
+    'strings_more': 'Map.get_and_update with a function that gives :pop',
     'tagged_unions': 'a map whose values are shapes of a union @type declares (%{"a" => :read, "b" => {:add, 4}})',
     'values': 'an untyped function whose case takes lists of several element types',
 }

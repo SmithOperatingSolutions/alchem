@@ -63,6 +63,9 @@ defmodule AlchemCommand do
     tag: string
     timeout_ms: integer
     trace: boolean
+    # (-child DIR: one file, run for alchem test by the alchem that runs
+    # its files at once, its counts written to DIR: in_parallel.)
+    child: string
     problem: string
     rest: list[string]
   end
@@ -83,7 +86,7 @@ defmodule AlchemCommand do
   end
 
   def defaults(): Settings do
-    %Settings{cover: false, cover_functions: false, cover_min: 0.0, exclude: "", jobs: 0, max_failures: 0, only: "", receive_ms: 100, seed: "0", tag: "", timeout_ms: 30000, trace: false, problem: "", rest: []}
+    %Settings{cover: false, cover_functions: false, cover_min: 0.0, exclude: "", jobs: 0, max_failures: 0, only: "", receive_ms: 100, seed: "0", tag: "", timeout_ms: 30000, trace: false, child: "", problem: "", rest: []}
   end
 
   def digits?(text: string): boolean do
@@ -205,6 +208,7 @@ defmodule AlchemCommand do
         end
       "seed" -> if unsigned(value) == "" do bad(s, name, value, "parse error") else if unsigned(value) == "!" do bad(s, name, value, "value out of range") else %Settings{s | seed: unsigned(value)} end end
       "tag" -> %Settings{s | tag: value}
+      "child" -> %Settings{s | child: value}
       "timeout" ->
         case duration(value) do
           ok(n) -> %Settings{s | timeout_ms: n}
@@ -241,7 +245,7 @@ defmodule AlchemCommand do
                   end
                 end
               else
-                if not (name in ["cover-min", "exclude", "jobs", "max-failures", "only", "receive-timeout", "seed", "tag", "timeout"]) do
+                if not (name in ["cover-min", "exclude", "jobs", "max-failures", "only", "receive-timeout", "seed", "tag", "timeout", "child"]) do
                   if name == "help" or name == "h" do failed(s, "help") else failed(s, "flag provided but not defined: -" <> name) end
                 else
                   if not valued and rest == [] do failed(s, "flag needs an argument: -" <> name) else
@@ -964,6 +968,135 @@ defmodule AlchemCommand do
     end
   end
 
+  def in_turn(order: list[string], s: Settings, seed: string, work: string): tuple[list[integer], map[string, map[integer, integer]], integer] do
+    none: map[string, map[integer, integer]] = %{}
+    Enum.reduce(order, {[0, 0, 0, 0, 0], none, 0}, fn file, {sums, sofar, i} ->
+      binary = work <> "/test#{i}" <> exe()
+      got = one(file, binary, s, seed)
+      broken = Enum.at(got, 4, 0) == 1
+      {Enum.map(Enum.zip(sums, got), fn {a, b} -> a + b end), if s.cover and not broken do read_cover(binary <> ".cover", sofar) else sofar end, i + 1}
+    end)
+  end
+  # -jobs files at once (0: one per processor), each compiled and run by an
+  # alchem of its own (-child: its counts in a directory of its own), and
+  # what each says written in the order the seed gives, each file's as it
+  # comes to its turn; the counts and cover as one after another gives them.
+  def in_parallel(order: list[string], s: Settings, seed: string, work: string): tuple[list[integer], map[string, map[integer, integer]], integer] do
+    me: pid[tuple[integer, string]] = Process.self(length(order) + 1)
+    numbered = Enum.with_index(order)
+    started = Enum.take(numbered, jobs_of(s))
+    Enum.each(started, fn {file, i} -> child_started(file, i, s, seed, work, me) end)
+    flowed(me, Enum.drop(numbered, length(started)), s, seed, work, %{}, 0, length(order))
+    none: map[string, map[integer, integer]] = %{}
+    Enum.reduce(numbered, {[0, 0, 0, 0, 0], none, 0}, fn {_, i}, {sums, sofar, _} ->
+      dir = work <> "/child#{i}"
+      got = child_counts(dir)
+      broken = Enum.at(got, 4, 0) == 1
+      {Enum.map(Enum.zip(sums, got), fn {a, b} -> a + b end), if s.cover and not broken do read_cover(dir <> "/test" <> exe() <> ".cover", sofar) else sofar end, i + 1}
+    end)
+  end
+  # The outputs as they come: one more file started for each that ends, and
+  # each written once those before it are.
+  def flowed(me: pid[tuple[integer, string]], waiting: list[tuple[string, integer]], s: Settings, seed: string, work: string, said: map[integer, string], next: integer, total: integer): integer do
+    if next >= total do 0 else
+      {got, message} = Process.receive(me, 60000)
+      if not got do flowed(me, waiting, s, seed, work, said, next, total) else
+        {i, text} = message
+        rest = case waiting do
+          [] -> []
+          [{file, k} | others] ->
+            child_started(file, k, s, seed, work, me)
+            others
+        end
+        flowed(me, rest, s, seed, work, Map.put(said, i, text), written_up_to(Map.put(said, i, text), next), total)
+      end
+    end
+  end
+  def written_up_to(said: map[integer, string], next: integer): integer do
+    case Map.get(said, next) do
+      some(text) ->
+        IO.write(text)
+        written_up_to(said, next + 1)
+      none -> next
+    end
+  end
+  # A process that runs one file by an alchem of its own and gives what it
+  # said.
+  def child_started(file: string, i: integer, s: Settings, seed: string, work: string, parent: pid[tuple[integer, string]]): integer do
+    dir = work <> "/child#{i}"
+    made = File.mkdir(dir)
+    args = ["test", "-child", dir, "-seed", seed, "-only", s.only, "-tag", s.tag, "-exclude", s.exclude, "-timeout", "#{s.timeout_ms}ms", "-receive-timeout", "#{s.receive_ms}ms"] ++ (if s.cover do ["-cover"] else [] end) ++ [file]
+    path = own_path()
+    Process.spawn(fn(me: pid[PortEvent]): integer do
+      text = case Port.open(path, args, me, [mode: :binary, stderr: :merge]) do
+        ok(_) -> collected(me, "")
+        error(why) -> "\n" <> file <> " did not start: " <> why <> "\n"
+      end
+      Process.send(parent, {i, text}, -1)
+      0
+    end, 256)
+    i
+  end
+  def collected(me: pid[PortEvent], sofar: string): string do
+    {got, event} = Process.receive(me, 60000)
+    if not got do collected(me, sofar) else
+      case event do
+        PortEvent.data(text) -> collected(me, sofar <> text)
+        PortEvent.exit(_) -> sofar
+      end
+    end
+  end
+  # What a child counted: {passed, failed, excluded, skipped, broken}, the
+  # file not run where it wrote none.
+  def child_counts(dir: string): list[integer] do
+    case File.read(dir <> "/counts") do
+      ok(text) ->
+        numbers = Enum.map(String.split(String.trim(text), " "), fn word ->
+          case Integer.parse(word) do
+            ok(n) -> n
+            error(_) -> -1
+          end
+        end)
+        if length(numbers) == 5 and not Enum.any?(numbers, fn n -> n < 0 end) do numbers else [0, 0, 0, 0, 1] end
+      error(_) -> [0, 0, 0, 0, 1]
+    end
+  end
+  # -child DIR FILE: the one file, as one after another runs it, its counts
+  # written to DIR for the alchem that started this one.
+  def child_run(s: Settings): integer do
+    got = one(hd(s.rest), s.child <> "/test" <> exe(), s, s.seed)
+    written = File.write(s.child <> "/counts", Enum.join(Enum.map(got, fn n -> Integer.to_string(n) end), " "))
+    0
+  end
+  def jobs_of(s: Settings): integer do
+    if s.jobs > 0 do s.jobs else processors() end
+  end
+  # The processors the program may run on (sched_getaffinity), 4 where the
+  # system does not say.
+  def processors(): integer do
+    buffer = String.duplicate("\x00", 128)
+    got = Sys.call(204, 0, 128, Sys.addr(buffer))
+    if got <= 0 do 4 else
+      counted = Enum.sum(Enum.map(Enum.to_list(0..(got - 1)), fn k -> bits_set(Sys.byte(Sys.addr(buffer) + k)) end))
+      if counted < 1 do 4 else counted end
+    end
+  end
+  def bits_set(b: integer): integer do
+    if b == 0 do 0 else rem(b, 2) + bits_set(div(b, 2)) end
+  end
+  # The alchem that runs: its argv[0], found on the path where it names no
+  # directory.
+  def own_path(): string do
+    at = Sys.peek(Sys.stack() + 8)
+    given = if at == 0 do "" else Sys.text(at, Sys.len(at)) end
+    if String.contains?(given, "/") or String.contains?(given, "\\") do Path.expand(given) else
+      case System.find_executable(given) do
+        some(found) -> found
+        none -> given
+      end
+    end
+  end
+
   # A directory of its own, as os.MkdirTemp makes one: a name with random
   # bytes in it, made only where none was, so that two runs at once never
   # share one.
@@ -989,12 +1122,11 @@ defmodule AlchemCommand do
     work = fresh("alchem-tests-")
     started = System.monotonic_time(:nanosecond)
     none: map[string, map[integer, integer]] = %{}
-    {totals, hits, last} = Enum.reduce(order, {[0, 0, 0, 0, 0], none, 0}, fn file, {sums, sofar, i} ->
-      binary = work <> "/test#{i}" <> exe()
-      got = one(file, binary, s, seed)
-      broken = Enum.at(got, 4, 0) == 1
-      {Enum.map(Enum.zip(sums, got), fn {a, b} -> a + b end), if s.cover and not broken do read_cover(binary <> ".cover", sofar) else sofar end, i + 1}
-    end)
+    # (Several files at once, as the pinned runner's -jobs runs them, each
+    # by an alchem of its own; with -trace or -max-failures, whose output
+    # and stop follow the order, one after another here.)
+    together = length(order) > 1 and not s.trace and s.max_failures == 0 and jobs_of(s) > 1 and File.exists?(own_path())
+    {totals, hits, last} = if together do in_parallel(order, s, seed, work) else in_turn(order, s, seed, work) end
     File.rm_rf(work)
     [passed, failures, excluded, skipped, broken] = totals
     seconds = Float.from_integer(System.monotonic_time(:nanosecond) - started) / 1000000000.0
@@ -1114,6 +1246,7 @@ defmodule AlchemCommand do
         IO.puts(:stderr, s.problem <> "\n" <> String.trim_trailing(usage(), "\n"))
         2
       else
+        if s.child != "" and s.rest != [] do child_run(s) else
         if s.rest == [] do complain("provide one entry path (fmt and test accept multiple paths)", 2) else
           files = test_files(s.rest)
           if files != [] and String.starts_with?(hd(files), "!") do complain(binary_part(hd(files), 1, byte_size(hd(files)) - 1), 1) else
@@ -1128,6 +1261,7 @@ defmodule AlchemCommand do
               end
             end
           end
+        end
         end
       end
     end
@@ -1387,7 +1521,11 @@ defmodule AlchemCommand do
       # An import is joined to the importing file's directory, so the
       # module is named from the work directory up to the root.
       up = String.duplicate("../", length(Enum.filter(String.split(work, "/"), fn part -> part != "" end)))
-      File.write(work <> "/checking.alc", "defmodule AlchemChecking do\n  import " <> inspect(up <> String.trim_leading(Path.expand(entry), "/")) <> "\n  def main() do\n    IO.write(\"\")\n  end\nend\n")
+      # A Windows path, which starts with its drive, is imported as it is:
+      # no path up from the work directory reaches another drive.
+      whole_path = Path.expand(entry)
+      target = if Bundler.drive(whole_path) != "" do whole_path else up <> String.trim_leading(whole_path, "/") end
+      File.write(work <> "/checking.alc", "defmodule AlchemChecking do\n  import " <> inspect(target) <> "\n  def main() do\n    IO.write(\"\")\n  end\nend\n")
       work <> "/checking.alc"
     end
     built = build_from(used, "", locked, entry)

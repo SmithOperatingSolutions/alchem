@@ -35,6 +35,8 @@ import sys
 import tempfile
 
 ROOT=Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / 'harness'))
+import threads  # executable and run: a program written and run among threads (ETXTBSY)
 UPSTREAM=ROOT/'build/dev/alchem-upstream'
 NATIVE=ROOT/'build/dev/A2'
 ENV=dict(os.environ,GOTOOLCHAIN='local',GOPROXY='off',GOFLAGS='-mod=mod',GOMODCACHE=str(ROOT/'.cache/gomod'))
@@ -423,13 +425,9 @@ def native(source):
         built=subprocess.run([str(ROOT/'scripts/limited'),str(NATIVE)],input=source.encode(),capture_output=True,env=dict(os.environ,ALCHEM_MEMORY='1G',ALCHEM_SECONDS='60'))
         if built.returncode==65 and not built.stdout:return [None,'','']
         if built.returncode:return ['compiler %d'%built.returncode,'','']
-        out=Path(d)/'p';out.write_bytes(built.stdout);out.chmod(0o700)
-        for attempt in range(50):
-            # Another thread's fork may still hold the file open for writing.
-            try:run=subprocess.run([str(out)],capture_output=True,env={'PATH':''},cwd=d,stdin=subprocess.DEVNULL,timeout=60);break
-            except subprocess.TimeoutExpired:return ['timeout','','']
-            except OSError as error:
-                if error.errno!=26 or attempt==49:raise
+        out=Path(d)/'p';threads.executable(out,built.stdout)
+        try:run=threads.run([str(out)],capture_output=True,env={'PATH':''},cwd=d,stdin=subprocess.DEVNULL,timeout=60)
+        except subprocess.TimeoutExpired:return ['timeout','','']
         return [run.returncode,run.stdout.decode('utf8','replace'),run.stderr.decode('utf8','replace')]
 
 

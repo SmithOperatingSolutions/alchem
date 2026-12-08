@@ -23,6 +23,7 @@ from pathlib import Path
 import json
 import lzma
 import subprocess
+import threads
 import sys
 import tempfile
 
@@ -46,14 +47,14 @@ def verify(compiler):
     with tempfile.TemporaryDirectory(prefix='alchem-gaps-') as d:
         def one(item):
             number,(source,status,stdout,stderr)=item
-            built=subprocess.run([str(compiler)],input=source.encode(),capture_output=True,env={'PATH':''},timeout=120)
+            built=threads.run([str(compiler)],input=source.encode(),capture_output=True,env={'PATH':''},timeout=120)
             if status is None:
                 assert (built.returncode,built.stdout)==(65,b''),(source,built.returncode)
                 return 0
             assert (built.returncode,built.stderr)==(0,b''),(source,built.returncode,built.stderr)
-            out=Path(d)/f'p{number}';out.unlink(missing_ok=True);out.write_bytes(built.stdout);out.chmod(0o700)
+            out=Path(d)/f'p{number}';threads.executable(out,built.stdout)
             for attempt in range(50):
-                try:run=subprocess.run([str(out)],capture_output=True,env={'PATH':''},cwd=d,stdin=subprocess.DEVNULL,timeout=120);break
+                try:run=threads.run([str(out)],capture_output=True,env={'PATH':''},cwd=d,stdin=subprocess.DEVNULL,timeout=120);break
                 except OSError as error:
                     # Another thread's fork may still hold the file open for writing.
                     if error.errno!=26 or attempt==49:raise
@@ -63,15 +64,15 @@ def verify(compiler):
         with ThreadPoolExecutor(8) as pool:ran=sum(pool.map(one,enumerate(held)))
         sizes=[]
         for source in (QUIET,NAMED):
-            built=subprocess.run([str(compiler)],input=source.encode(),capture_output=True,env={'PATH':''},timeout=120)
+            built=threads.run([str(compiler)],input=source.encode(),capture_output=True,env={'PATH':''},timeout=120)
             assert (built.returncode,built.stderr)==(0,b''),(source,built.returncode)
             sizes.append(len(built.stdout))
         assert sizes[0]==sizes[1],('library names in a comment and a string appended something',sizes)
         source,status,stdout=CALLED
-        built=subprocess.run([str(compiler)],input=source.encode(),capture_output=True,env={'PATH':''},timeout=120)
+        built=threads.run([str(compiler)],input=source.encode(),capture_output=True,env={'PATH':''},timeout=120)
         assert built.returncode==0 and len(built.stdout)>sizes[0],('an interpolated call appended nothing',built.returncode,len(built.stdout),sizes)
-        out=Path(d)/'called';out.unlink(missing_ok=True);out.write_bytes(built.stdout);out.chmod(0o700)
-        run=subprocess.run([str(out)],capture_output=True,env={'PATH':''},timeout=120)
+        out=Path(d)/'called';threads.executable(out,built.stdout)
+        run=threads.run([str(out)],capture_output=True,env={'PATH':''},timeout=120)
         assert (run.returncode,run.stdout)==(ended(status),stdout),run
     print(f'PASS gaps: {ran} programs run as the pinned compiler runs them, {len(held)-ran} rejected; lambdas wherever a type is expected, bodies held to the result expected, calls of any function value, function values through generic functions, bitwise operators, the functions kept without a module, put_elem, String.normalize, binding names, fixed limits, and library names in comments and strings')
 

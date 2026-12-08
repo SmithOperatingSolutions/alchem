@@ -330,14 +330,14 @@ def verify(compiler,runner=(),cases=programs):
     and checked in their order."""
     with tempfile.TemporaryDirectory(prefix='alchem-long-types-') as d:
         def made(index,what,text_,stdout):
-            result=subprocess.run([str(compiler)],input=text_.encode(),capture_output=True,env={'PATH':''},timeout=600)
+            result=threads.run([str(compiler)],input=text_.encode(),capture_output=True,env={'PATH':''},timeout=600)
             assert (result.returncode,result.stderr)==(0,b''),(what,result.returncode,result.stderr[:300])
-            out=Path(d)/f'out{index}';out.unlink(missing_ok=True);out.write_bytes(result.stdout);out.chmod(0o700)
-            run=subprocess.run([*runner,str(out)],capture_output=True,timeout=600)
+            out=Path(d)/f'out{index}';threads.executable(out,result.stdout)
+            run=threads.run([*runner,str(out)],capture_output=True,timeout=600)
             assert (run.returncode,run.stderr)==(0,b''),(what,run.returncode,run.stderr[:300])
             assert run.stdout==optioned(stdout),(what,[(a[:200],b[:200]) for a,b in zip(run.stdout.split(b'\n'),stdout.split(b'\n')) if a!=b][:2])
         def refusal(what,text_):
-            result=subprocess.run([str(compiler)],input=text_.encode(),capture_output=True,env={'PATH':''},timeout=600)
+            result=threads.run([str(compiler)],input=text_.encode(),capture_output=True,env={'PATH':''},timeout=600)
             assert (result.returncode,result.stdout)==(65,b''),(what,result.returncode,result.stderr[:300])
         jobs=[(lambda i=i,c=c:made(i,*c)) for i,c in enumerate(cases())]
         jobs+=[(lambda c=c:refusal(*c)) for c in (refused() if cases is programs else ())]
@@ -351,7 +351,7 @@ def reference(command):
     with tempfile.TemporaryDirectory(prefix='alchem-long-types-') as d:
         for what,text_,stdout in [*programs(),*message_programs()]:
             path=Path(d)/'main.alc';path.write_text(text_);start=time.time()
-            run=subprocess.run([*command,str(path)],capture_output=True,timeout=1800)
+            run=threads.run([*command,str(path)],capture_output=True,timeout=1800)
             same=(run.returncode,run.stdout)==(0,stdout)
             print('same' if same else 'DIFFERENT',what,f'{time.time()-start:.0f}s',b'' if same else (run.returncode,run.stderr[:300],[(a[:200],b[:200]) for a,b in zip(run.stdout.split(b'\n'),stdout.split(b'\n')) if a!=b][:2]),flush=True)
 

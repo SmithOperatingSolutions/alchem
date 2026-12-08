@@ -4,8 +4,12 @@ Path, IO): every program runs as the pinned compiler runs it, in an empty
 directory of its own with a fixed environment and umask.
 
 A program that fails ends with status 1, as Elixir's scripts do, where the
-reference's ended with 2 (elixir_forms.ended)."""
+reference's ended with 2 (elixir_forms.ended); the paths File.rm_rf and
+File.cp_r give are in Elixir's order, compared by name (paths_sorted), and
+File.cp_r of a directory onto a file fails on the first file it would write
+in it, as Elixir's does."""
 import os
+import re
 from pathlib import Path
 import resource
 import shutil
@@ -194,7 +198,7 @@ RUNS=[('defmodule T do\n'
   1,
   0,
   b'error("enoent")\nok({})\nok({})\nok(["c", "c/e", "c/e/f", "c/e/x", "c/l", "c/y"])\nok(["c", "c/e", "c/e/f", "c/e/x", "c/l", "c/y"])\nok("1")\n'
-  b':symlink\nok(["c/z"])\nerror("open c/y/k: not a directory")\nok(["d/y"])\nok("22")\nerror("mkdir d/e/x: not a directory")\n',
+  b':symlink\nok(["c/z"])\nerror("open c/y/k: not a directory")\nok(["d/y"])\nok("22")\nerror("mkdir d/e/x/e: not a directory")\n',
   b''),
  ('defmodule T do\n'
   '  def main() do\n'
@@ -1003,6 +1007,19 @@ def run(program,stdin,directory):
     return process.returncode,out,err
 
 
+def paths_sorted(out):
+    """The paths of each {:ok, [...]} line in their order by name: File.rm_rf
+    and File.cp_r give theirs in the order Elixir's do (the last written
+    first, a directory before what it held), where the reference gave them
+    in filepath.WalkDir's."""
+    def line(l):
+        m = re.fullmatch(rb'\{:ok, \[(.*)\]\}', l)
+        if not m or not m.group(1):
+            return l
+        return b'{:ok, [' + b', '.join(sorted(m.group(1).split(b', '))) + b']}'
+    return b'\n'.join(line(l) for l in out.split(b'\n'))
+
+
 def verify(compiler):
     checked=skipped=0
     with tempfile.TemporaryDirectory(prefix='alchem-system-') as base:
@@ -1015,7 +1032,8 @@ def verify(compiler):
             try:got=run(str(program),stdin,str(directory))
             finally:
                 subprocess.run(['chmod','-R','u+rwx',str(directory)],check=False);shutil.rmtree(directory,ignore_errors=True)
-            assert got==(ended(status),options(out),options(err)),(source,got,(status,out,err))
+            listed=lambda s:paths_sorted(s) if ('File.rm_rf' in source or 'File.cp_r' in source) else s
+            assert (got[0],listed(got[1]),got[2])==(ended(status),listed(options(out)),options(err)),(source,got,(status,out,err))
             checked+=1
         for statement in REJECTED:
             source='defmodule M do def main() do '+statement+'\nSystem.halt(0) end end'

@@ -433,6 +433,8 @@ defmodule AlchemModules do
       if names == [] do text else
         # (alias Shop.Item, as: Item: the short name, the line left blank.)
         {aliased, shorts} = Enum.reduce(lines, {[], []}, fn line, {done, found} ->
+          braced = braced_aliases(line, names)
+          if braced != [] do {done ++ [""], found ++ braced} else
           case Regex.run(~r/^\s*alias ([A-Z][A-Za-z0-9_.]*)(, as: ([A-Z][A-Za-z0-9_]*))?\s*$/, line) do
             some([_, full | rest]) ->
               if full in names do
@@ -443,12 +445,25 @@ defmodule AlchemModules do
               else {done ++ [line], found} end
             _ -> {done ++ [line], found}
           end
+          end
         end)
         joined = Enum.join(aliased, "\n")
         expanded_names = Enum.reduce(shorts, joined, fn {short, full}, sofar -> module_replaced(sofar, short, full) end)
         longest = Enum.sort_by(names, fn n -> 0 - String.length(n) end)
         Enum.reduce(longest, expanded_names, fn name, sofar -> module_replaced(sofar, name, String.replace(name, ".", "__dot__")) end)
       end
+    end
+  end
+  # alias Shop.{Item, Cart}: each of the modules it names that the file
+  # defines, by its last part; [] where the line is not such an alias or
+  # names a module the file does not define.
+  def braced_aliases(line: string, names: list[string]): list[tuple[string, string]] do
+    case Regex.run(~r/^\s*alias ([A-Z][A-Za-z0-9_.]*)\.\{([A-Za-z0-9_., ]*)\}\s*$/, line) do
+      some([_, base, inner]) ->
+        parts = Enum.map(String.split(inner, ","), fn part -> String.trim(part) end)
+        fulls = Enum.map(parts, fn part -> {List.last(String.split(part, "."), ""), base <> "." <> part} end)
+        if fulls != [] and Enum.all?(fulls, fn {_, full} -> full in names end) do fulls else [] end
+      _ -> []
     end
   end
   # The modules of several parts a file's lines define.
@@ -471,7 +486,7 @@ defmodule AlchemModules do
   def import_dotted(line: string, dir: string, read: fn[string, result[string, string]]): list[string] do
     case Regex.run(~r/^\s*import "([^"]+\.(alc|exs))"/, line) do
       some([_, target | _]) ->
-        case read.(if String.starts_with?(target, "/") do target else Path.join(dir, target) end) do
+        case read.(if rooted_import?(target) do target else Path.join(dir, target) end) do
           ok(other) -> defined_dotted(String.split(nested(expanded(other)), "\n"))
           error(_) -> []
         end
@@ -507,8 +522,12 @@ defmodule AlchemModules do
       _ -> ""
     end
   end
+  # An import written from the root: / or a Windows drive (C:/).
+  def rooted_import?(target: string): boolean do
+    String.starts_with?(target, "/") or Regex.match?(~r/^[A-Za-z]:[\/\\]/, target)
+  end
   def beside(dir: string, target: string): string do
-    if String.starts_with?(target, "/") do target else Path.join(dir, target) end
+    if rooted_import?(target) do target else Path.join(dir, target) end
   end
   def siblings_read(target: string, path: string, text: string, read: fn[string, result[string, string]]): string do
     case read.(path) do

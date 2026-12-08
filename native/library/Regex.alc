@@ -4,23 +4,204 @@
 # uses for a ~r; rx_ab, rx_as, rx_ar and rx_tb are the compiler's (sg_rx).
 #: rx_compile/1 needs rx_tt/0
 #include native-regex.alc
-#: compile/1 needs rx_compile/1
+# A ~r that holds values: its text as it ran, and its modifiers.
+#: rx_sigil/2 needs rx_with/3 rx_rev/2
+  def rx_sigil(source: string, letters: string): regex do
+    l = rx_ab(letters)
+    codes = Regex.rx_rev(l, 0)
+    made = Regex.rx_with(source, letters, codes)
+    case made do
+      ok(r) -> r
+      error(why) -> raise(why)
+    end
+  end
+#: compile/1 needs rx_with/3
   def compile(source: string): result[regex, string] do
-    r = rx_compile(rx_ab(source))
-    if Enum.at(r, 0, 0) == 1 do ok(rx_ar(Enum.slice(r, 1, Enum.count(r) - 1))) else error(rx_as(Enum.slice(r, 1, Enum.count(r) - 1))) end
+    Regex.rx_with(source, "", b[])
   end
-#: compile!/1 needs rx_compile/1
+# Options as Elixir writes them, letters (i caseless, m multiline, s dotall,
+# x extended, U ungreedy, u unicode, f firstline) or atoms. A regex keeps
+# its options in the order of Elixir's opts list: letters given as a string
+# stand there last first, atoms in their order.
+#: compile/2 needs rx_with/3 rx_rev/2
+  def compile(source: string, options: string): result[regex, string] do
+    Regex.rx_with(source, options, Regex.rx_rev(rx_ab(options), 0))
+  end
+#: compile/2 form 2 needs rx_with/3 rx_letters/2 rx_rev/2 rx_bad/1
+  def compile(source: string, options: list[atom]): result[regex, string] do
+    letters = Regex.rx_letters(options, b[])
+    if Regex.rx_bad(options) == 1 do error("invalid option: an option Regex.compile does not take") else
+      Regex.rx_with(source, rx_as(Regex.rx_rev(letters, 0)), letters)
+    end
+  end
+# 1 when an option is not one Elixir's letters write (:ucp goes with :unicode).
+#: rx_bad/1
+  def rx_bad(options: list[atom]): integer do
+    case options do
+      [] -> 0
+      [o | rest] -> if o in [:caseless, :multiline, :dotall, :extended, :ungreedy, :unicode, :firstline, :ucp] do Regex.rx_bad(rest) else 1 end
+    end
+  end
+#: compile!/1 needs rx_with/3
   def compile!(source: string): regex do
-    r = rx_compile(rx_ab(source))
-    if Enum.at(r, 0, 0) != 1 do raise(rx_as(Enum.slice(r, 1, Enum.count(r) - 1))) end
-    rx_ar(Enum.slice(r, 1, Enum.count(r) - 1))
+    case Regex.rx_with(source, "", b[]) do
+      ok(r) -> r
+      error(why) -> raise(why)
+    end
   end
+#: compile!/2 needs compile/2
+  def compile!(source: string, options: string): regex do
+    case Regex.compile(source, options) do
+      ok(r) -> r
+      error(why) -> raise(why)
+    end
+  end
+#: compile!/2 form 2 needs compile/2
+  def compile!(source: string, options: list[atom]): regex do
+    case Regex.compile(source, options) do
+      ok(r) -> r
+      error(why) -> raise(why)
+    end
+  end
+# A regex compiled from source with the option letters, which stand in the
+# pattern as (?ims...) where Go's syntax has them (i, m, s and U), strip it
+# as x does, and are otherwise kept: after the program, the source as
+# written, the options in the order of Elixir's opts list (codes), the
+# source's length in three bytes and the count of the options.
+#: rx_with/3 needs rx_compile/1 rx_refused/1 rx_known/2 rx_flags/2 rx_has/2 rx_body/2 rx_flagged/2 rx_kept/3
+  def rx_with(source: string, letters: string, codes: bytes): result[regex, string] do
+    l = rx_ab(letters)
+    kn = Regex.rx_known(l, 0)
+    if kn == 0 do Regex.rx_refused(letters) else
+      fl = Regex.rx_flags(l, 0)
+      xx = Regex.rx_has(l, 0)
+      bo = Regex.rx_body(source, xx)
+      pa = Regex.rx_flagged(fl, bo)
+      ma = Regex.rx_compile(pa)
+      Regex.rx_kept(ma, source, codes)
+    end
+  end
+# Options Regex.compile does not take.
+#: rx_refused/1
+  def rx_refused(letters: string): result[regex, string] do
+    error("invalid option: " <> letters)
+  end
+# The pattern's text: as written, or as x leaves it.
+#: rx_body/2 needs rx_x/6
+  def rx_body(source: string, x: integer): bytes do
+    if x == 1 do
+      a = Sys.addr(source)
+      n = byte_size(source)
+      s = Regex.rx_x(a, 0, n, 0, 0, "")
+      rx_ab(s)
+    else rx_ab(source) end
+  end
+# The flags Go's syntax takes, as (?flags) before the pattern.
+#: rx_flagged/2
+  def rx_flagged(flags: bytes, body: bytes): bytes do
+    if Enum.count(flags) == 0 do body else
+      head = Enum.concat(b[40, 63], flags)
+      Enum.concat(head, Enum.concat(b[41], body))
+    end
+  end
+# What rx_compile made of a pattern, with the source and the options after
+# its program; an error as it says.
+#: rx_kept/3 needs rx_tail/2
+  def rx_kept(r: bytes, source: string, codes: bytes): result[regex, string] do
+    z = Enum.count(r)
+    rest = Enum.slice(r, 1, z - 1)
+    if Enum.at(r, 0, 0) != 1 do error(rx_as(rest)) else
+      src = rx_ab(source)
+      n = byte_size(source)
+      k = Enum.count(codes)
+      tail = Regex.rx_tail(n, k)
+      ok(rx_ar(Enum.concat(rest, Enum.concat(src, Enum.concat(codes, tail)))))
+    end
+  end
+# The source's length in three bytes, then the options' count.
+#: rx_tail/2
+  def rx_tail(n: integer, k: integer): bytes do
+    lo = rem(n, 256)
+    mid = rem(div(n, 256), 256)
+    hi = div(n, 65536)
+    b[lo, mid, hi, k]
+  end
+# 1 when each letter is an option Elixir's ~r takes.
+#: rx_known/2
+  def rx_known(l: bytes, i: integer): integer do
+    c = Enum.at(l, i, 0)
+    if i >= Enum.count(l) do 1 else if (c - 105) * (c - 109) * (c - 115) * (c - 120) * (c - 85) * (c - 117) * (c - 102) != 0 do 0 else Regex.rx_known(l, i + 1) end end
+  end
+# The letters Go's syntax takes as (?flags): i, m, s and U.
+#: rx_flags/2
+  def rx_flags(l: bytes, i: integer): bytes do
+    c = Enum.at(l, i, 0)
+    if i >= Enum.count(l) do b[] else Enum.concat(if (c - 105) * (c - 109) * (c - 115) * (c - 85) == 0 do b[c] else b[] end, Regex.rx_flags(l, i + 1)) end
+  end
+# 1 when the letters hold x.
+#: rx_has/2
+  def rx_has(l: bytes, i: integer): integer do
+    if i >= Enum.count(l) do 0 else if Enum.at(l, i, 0) == 120 do 1 else Regex.rx_has(l, i + 1) end end
+  end
+#: rx_rev/2
+  def rx_rev(l: bytes, i: integer): bytes do
+    if i >= Enum.count(l) do b[] else Enum.concat(Regex.rx_rev(l, i + 1), b[Enum.at(l, i, 0)]) end
+  end
+# The letters of options given as atoms, in their order; one Elixir's
+# letters do not write is left out (the count then tells).
+#: rx_letters/2
+  def rx_letters(options: list[atom], done: bytes): bytes do
+    case options do
+      [] -> done
+      [o | rest] ->
+        c = if o == :caseless do 105 else if o == :multiline do 109 else if o == :dotall do 115 else if o == :extended do 120 else if o == :ungreedy do 85 else if o == :unicode do 117 else if o == :firstline do 102 else 0 end end end end end end end
+        Regex.rx_letters(rest, if c == 0 do done else Enum.concat(done, b[c]) end)
+    end
+  end
+# The pattern as the x modifier leaves it: without white space and
+# comments from # to the end of a line, outside classes and escapes. cls 1
+# inside a class, com 1 inside a comment.
+#: rx_x/6
+  def rx_x(a: integer, i: integer, n: integer, cls: integer, com: integer, done: string): string do
+    if i >= n do done else
+      c = Sys.byte(a + i)
+      if com == 1 do Regex.rx_x(a, i + 1, n, 0, if c == 10 do 0 else 1 end, done) else
+        if c == 92 and i + 1 < n do Regex.rx_x(a, i + 2, n, cls, 0, done <> Sys.text(a + i, 2)) else
+          if cls == 1 do Regex.rx_x(a, i + 1, n, if c == 93 do 0 else 1 end, 0, done <> Sys.text(a + i, 1)) else
+            if c == 91 do Regex.rx_x(a, i + 1, n, 1, 0, done <> "[") else
+              if c == 35 do Regex.rx_x(a, i + 1, n, 0, 1, done) else
+                if c in [32, 9, 10, 13] do Regex.rx_x(a, i + 1, n, 0, 0, done) else Regex.rx_x(a, i + 1, n, 0, 0, done <> Sys.text(a + i, 1)) end
+              end
+            end
+          end
+        end
+      end
+    end
+  end
+# The source as written: the regex's last bytes say where it is.
 #: source/1
   def source(pattern: regex): string do
     o = rx_ab(pattern)
-    a = Enum.at(o, 6, 0) + Enum.at(o, 7, 0) * 256 + Enum.at(o, 8, 0) * 65536
-    z = Enum.at(o, 3, 0) + Enum.at(o, 4, 0) * 256 + Enum.at(o, 5, 0) * 65536
-    rx_as(Enum.slice(o, a, z - a))
+    z = Enum.count(o)
+    k = Enum.at(o, z - 1, 0)
+    n = Enum.at(o, z - 4, 0) + Enum.at(o, z - 3, 0) * 256 + Enum.at(o, z - 2, 0) * 65536
+    rx_as(Enum.slice(o, z - 4 - k - n, n))
+  end
+# The options as Elixir's opts list has them. (s is :dotall alone: Elixir's
+# list also holds {:newline, :anycrlf} after it, which a list of atoms cannot.)
+#: opts/1
+  def opts(pattern: regex): list[atom] do
+    o = rx_ab(pattern)
+    z = Enum.count(o) - 4
+    at = z - Enum.at(o, z + 3, 0)
+    rx_opts(o, at, z)
+  end
+  defp rx_opts(o: bytes, i: integer, z: integer): list[atom] do
+    if i >= z do Enum.take([:caseless], 0) else
+      c = Enum.at(o, i, 0)
+      now = if c == 105 do [:caseless] else if c == 120 do [:extended] else if c == 115 do [:dotall] else if c == 117 do [:unicode, :ucp] else if c == 102 do [:firstline] else if c == 85 do [:ungreedy] else [:multiline] end end end end end end
+      now ++ rx_opts(o, i + 1, z)
+    end
   end
 # The matcher. A program is run by going down into it, one call per
 # instruction, and a failed call is a path given up, so the first match
@@ -343,12 +524,12 @@
     found = every(o, elem(t, 0), elem(t, 1), upto(o, elem(t, 0), elem(t, 1), 0, -1, 1), 1)
     for m <- found, rem(m, 2) == 1 do m / 8589934592 * 4294967296 + rem(m, 8589934592) / 4 * 2 + 1 end
   end
-#: rx_sp/2 needs rx_all/2
 # The groups of the match that starts at a position of a text (with it,
 # times 4294967296, where the match stops plus one, when that is known,
 # which saves running the program for the whole match): per
 # group, the whole match first, its start plus one times 4294967296
 # plus its end plus one; 0 for a group that took no part.
+#: rx_sp/2 needs rx_all/2
   def rx_sp(o: bytes, t: tuple[bytes, integer]): list[integer] do
     s = rem(elem(t, 1), 4294967296)
     e = elem(t, 1) / 4294967296
@@ -357,8 +538,8 @@
       if i == 0 do (s + 1) * 4294967296 + rem(r, 4294967296) else (if r / 4294967296 == 0 do 0 else r end) end
     end
   end
-#: rx_gs/2 needs rx_sp/2
 # The same as strings, the empty string for a group that took no part.
+#: rx_gs/2 needs rx_sp/2
   def rx_gs(o: bytes, t: tuple[bytes, integer]): list[string] do
     Enum.map(rx_sp(o, t), fn r -> if r == 0 do "" else rx_as(Enum.slice(elem(t, 0), r / 4294967296 - 1, rem(r, 4294967296) - r / 4294967296)) end end)
   end
@@ -379,14 +560,14 @@
     t = rx_ab(text)
     Enum.map(rx_all(o, {t, 0}), fn m -> rx_gs(o, {t, m / 4294967296 + (rem(m, 4294967296) / 2 + 1) * 4294967296}) end)
   end
-#: rx_sl/2
 # The bytes from a position of a text up to another, as a string.
+#: rx_sl/2
   def rx_sl(t: bytes, m: integer): string do
     rx_as(Enum.slice(t, m / 4294967296, rem(m, 4294967296) - m / 4294967296))
   end
-#: rx_split/2 needs rx_all/2 rx_sl/2
 # Go's Split: the text between the matches; with a limit above 0, at most
 # that many pieces.
+#: rx_split/2 needs rx_all/2 rx_sl/2
   def rx_split(o: bytes, tl: tuple[bytes, integer]): list[string] do
     t = elem(tl, 0)
     limit = elem(tl, 1)
@@ -427,10 +608,10 @@
   def rx_tt(): bytes do
     rx_tb()
   end
-#: rx_ld/2 needs rx_all/2 rx_tt/0
 # The width of the character at a position when it may stand in a name
 # of a replacement: a letter, a digit (Go's unicode.IsLetter and IsDigit)
 # or an underscore. 0 when it may not.
+#: rx_ld/2 needs rx_all/2 rx_tt/0
   def rx_ld(r: bytes, i: integer): integer do
     b = Enum.at(r, i, -1)
     if b < 128 do
@@ -460,9 +641,9 @@
   defp skip(g: bytes, p: integer): integer do
     if Enum.at(g, p, 0) < 128 do p + 1 else skip(g, p + 1) end
   end
-#: rx_join/2 needs rx_sl/2
 # A text with each of its matches replaced: the text between them and
 # what stands for each.
+#: rx_join/2 needs rx_sl/2
   def rx_join(t: bytes, m: tuple[list[integer], list[string]]): string do
     ms = elem(m, 0)
     n = length(ms)

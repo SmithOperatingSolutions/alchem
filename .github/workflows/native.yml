@@ -348,6 +348,7 @@ jobs:
           python3 scripts/windows-examples.py pinned build/windows/alchem-upstream.exe
           python3 scripts/build-alchem.py --windows --compiler build/dev/alchem-compiler-windows-cross --output build/windows/alchem.exe
           cp -r ../examples/testing build/windows/testing
+          cp tests/programs/file_errors.alc tests/programs/file_errors.stdout tests/programs/checked_lib/tagged_results.alc build/windows/
           mkdir -p build/windows/native-functions
           cp nif/alchem_nif.h tests/native/conform.c tests/native/conform.exs tests/native/conform.stdout tests/native/direct.c tests/native/direct.exs tests/native/direct.stdout tests/native/callbacks.c tests/native/callbacks.exs tests/native/callbacks.stdout tests/native/dirty.c tests/native/dirty.exs tests/native/dirty.stdout tests/native/window.exs tests/native/window.stdout tests/native/ticker.c tests/native/ticker.exs tests/native/ticker.stdout build/windows/native-functions/
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -518,31 +519,71 @@ jobs:
         working-directory: windows/native-functions
         run: |
           cc="$(command -v gcc || command -v clang)"
+          # Each program between markers and under a time limit of its own,
+          # so that one that hangs fails in minutes and is named, with what
+          # it printed before it stopped.
+          one() {
+            echo "--- $1: start"
+            s=0
+            timeout 120 ../alchem.exe "$1.exs" > "$1.txt" || s=$?
+            echo "--- $1: ended with status $s"
+            if [ "$s" -ne 0 ]; then tail -n 20 "$1.txt"; return 1; fi
+            diff "$1.txt" "$1.stdout"
+          }
           "$cc" -shared -O1 -I. -o conform.dll conform.c
-          ../alchem.exe conform.exs > got.txt
-          diff got.txt conform.stdout
+          one conform
           "$cc" -shared -O1 -o direct.dll direct.c
-          ../alchem.exe direct.exs > direct.txt
-          diff direct.txt direct.stdout
+          one direct
           "$cc" -shared -O1 -o callbacks.dll callbacks.c
-          ../alchem.exe callbacks.exs > callbacks.txt
-          diff callbacks.txt callbacks.stdout
+          one callbacks
           "$cc" -shared -O1 -o dirty.dll dirty.c
-          ../alchem.exe dirty.exs > dirty.txt
-          diff dirty.txt dirty.stdout
-          ../alchem.exe window.exs > window.txt
-          diff window.txt window.stdout
+          one dirty
+          one window
           "$cc" -shared -O1 -I. -o ticker.dll ticker.c
-          ../alchem.exe ticker.exs > ticker.txt
-          diff ticker.txt ticker.stdout
+          one ticker
       - name: alchem.exe
         if: ${{ !cancelled() }}
         # The test, run and build commands on Windows (build-alchem.py --windows).
         run: |
           ./alchem.exe test -seed 7 testing/test/cart_test.alc | tee test.txt
           grep -q '^8 tests, 0 failures$' test.txt
+          # Two test files that each leave a mark and wait for the other's pass
+          # only when alchem test runs them at once (-jobs), as the fixtures
+          # gate checks on Linux and macOS: alchem.exe finds itself to run
+          # each file by an alchem of its own.
+          mkdir -p meet
+          here="$(pwd -W)"
+          cat > meet.tmpl <<'MEET'
+            defmodule MeetNAMETest do
+              test "meets OTHER" do
+                File.write!("DIR/ME.mark", "ME")
+                assert(waited("DIR/OTHER.mark", 400))
+              end
+
+              def waited(path: string, left: integer): boolean do
+                if File.exists?(path) do true else
+                  if left == 0 do false else
+                    Process.sleep(50)
+                    waited(path, left - 1)
+                  end
+                end
+              end
+            end
+          MEET
+          for pair in "a b" "b a"; do
+            set -- $pair
+            sed -e "s|NAME|${1^^}|; s|OTHER|$2|g; s|ME|$1|g; s|DIR|$here|g" meet.tmpl > "meet/meet_$1_test.alc"
+          done
+          ./alchem.exe test -seed 1 -jobs 2 meet | tee meet.txt
+          grep -q '^2 tests, 0 failures$' meet.txt
           ./alchem.exe build -o built.exe hello.alc
           test "$(./built.exe)" = 'Hello from native Alchem!'
+          # A file of modules with no main, as a package is, that uses the
+          # library's tagged results (#387), and the reasons the file
+          # functions give, as on Linux and macOS (#388).
+          ./alchem.exe check tagged_results.alc
+          ./alchem.exe run file_errors.alc | tr -d '\r' > file_errors.txt
+          diff file_errors.txt file_errors.stdout
           set +e
           printf 'defmodule T do\n  def main() do\n    IO.puts(inspect(System.argv()))\n    System.halt(3)\n  end\nend\n' > argv.alc
           out="$(./alchem.exe run argv.alc a 'b c')"

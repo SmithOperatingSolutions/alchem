@@ -89,11 +89,105 @@ end
 '''
 
 
+# A generator's guard (n when n != nil <- xs) and @derive, kept as written.
+KEPT_GUARDS = '''defmodule KeptGuards do
+  @moduledoc "One line, kept as written."
+  @derive JSON.Encoder
+
+  @typedoc "What a code is."
+  @type code :: integer
+
+  def main() do
+    IO.inspect(for(n when n != nil <- [1, nil], do: n))
+
+    for {k, v} when v > 1 <- [a: 1, b: 2] do
+      IO.inspect(k)
+    end
+  end
+end
+'''
+
 # Functions as Elixir's formatter keeps them (mix format gives this file
 # back unchanged): def f(x), do: value as written, past 98 columns with do:
 # on the next line; functions written one after another without a blank
 # line stay so where each is one line, and one of several lines has a
 # blank line on each side; nothing added under @moduledoc or use.
+# What mix format gives back as it is: aliases (one, several, as:), a def
+# without brackets, blank lines around a body's statements of several lines,
+# an fn of clauses of two parameters, f.(x), x = case on the line after,
+# and :erlang.nif_error as written.
+KEPT_FORMS = '''defmodule Shop.Item do
+  alias Shop.Item
+  alias Tui.{Canvas, Widgets}
+  alias Tui.Widgets.Label, as: L
+
+  def load do
+    :ok
+  end
+
+  def pick(x) do
+    y = x + 1
+
+    cond do
+      y > 2 -> :big
+      true -> :small
+    end
+  end
+
+  def run() do
+    f = fn
+      {:a, n}, acc -> acc + n
+      {:b, n}, acc when acc > 0 -> acc - n
+      _, acc -> acc
+    end
+
+    g = fn a -> a end
+    f.(g.({:a, 1}), 2)
+  end
+
+  def bound(x) do
+    w =
+      case x do
+        1 -> :one
+        _ -> :other
+      end
+
+    {w, :erlang.nif_error(:nif_not_loaded)}
+  end
+end
+
+defmodule Shop.Order do
+  defstruct name: nil, tags: [], age: nil
+end
+
+defmodule Shop.Line do
+  defstruct [:sku, count: 1]
+end
+
+defmodule Shop.Note do
+  defstruct [:text, :at]
+end
+'''
+
+# Two test files that each leave a mark and wait for the other's: they pass
+# only when alchem test runs them at once (-jobs).
+MEET = '''defmodule MeetNAMETest do
+  test "meets OTHER" do
+    File.write!("DIR/ME.mark", "ME")
+    assert(waited("DIR/OTHER.mark", 400))
+  end
+
+  def waited(path: string, left: integer): boolean do
+    if File.exists?(path) do true else
+      if left == 0 do false else
+        Process.sleep(50)
+        waited(path, left - 1)
+      end
+    end
+  end
+end
+'''
+
 KEPT_FUNCTIONS = '''defmodule LibC do
   use NIF, linux: "libc.so.6", macos: "/usr/lib/libSystem.B.dylib"
 
@@ -159,6 +253,329 @@ end
 '''
 
 
+# What mix format keeps (Code.format_string! of Elixir 1.20.5 gives it back
+# unchanged): lists, maps, tuples, bitstrings and calls kept one element to a
+# line where the source broke them, lines fitted in 98 columns (pipelines,
+# calls, the last fn or data, keywords below, operators filled, a <> b <> c
+# broken after its first operand), arms below their heads where one was
+# written so, f.(x) on any callee, for and if bracketed as written, &f(&1).
+# A file mix format gives back unchanged, as alchem fmt must too: what the
+# parser rewrites as it reads (|| and && and !, a float's spelling, raise and
+# assert without brackets, operator atoms, an @type as written, @impl under
+# the function before) and a do ... end block an operator goes on from,
+# which the parser takes at a statement's place as Elixir does.
+KEPT_SPELLED = '''defmodule Spelled do
+  use GenServer
+
+  @type pair :: {atom, String.t()}
+
+  @impl true
+  def init(x), do: {:ok, x}
+  @impl true
+  def handle_call(:get, _from, s), do: {:reply, s, s}
+
+  def f(a, b) do
+    raise "x"
+    n = 1_000 + 0x1F + 1.0e3
+    ops = [:>=, :+, :==, :||, :"a b", :<>]
+    assert n > 0
+    {ops, a || (b && a), !b, !!a}
+  end
+
+  def g(c, xs) do
+    case xs do
+      _ ->
+        if c do
+          [1]
+        else
+          []
+        end ++ [2]
+    end
+  end
+
+  def h(c) do
+    s = if(c, do: "a", else: "b") <> "x"
+
+    b =
+      case c do
+        true -> [1]
+        _ -> []
+      end ++ [3]
+
+    {s, b}
+  end
+end
+'''
+
+
+KEPT_FITTING = r'''defmodule Fit1 do
+  def main() do
+    m = %{
+      a: 1,
+      b: 2
+    }
+
+    l = [
+      1,
+      2,
+      3
+    ]
+
+    t = {1, 2}
+    kw = [a: 1, b: 2]
+
+    call(
+      1,
+      2
+    )
+
+    call2(
+      1,
+      2
+    )
+
+    s = %S{a: 1, b: 2}
+
+    x =
+      Enum.map([1, 2, 3], fn x -> x * 2 end)
+      |> Enum.filter(fn x -> rem(x, 2) == 0 end)
+      |> Enum.sum()
+
+    y =
+      some_function_with_a_long_name(
+        argument_number_one,
+        argument_number_two,
+        argument_number_three,
+        four
+      )
+
+    z =
+      Enum.map(list_of_things, fn thing ->
+        do_something_with(thing) |> and_then_another_thing()
+      end)
+
+    w =
+      outer(
+        Enum.map(list, fn x ->
+          x + 1
+        end)
+      )
+
+    v = get_fun().(1)
+    u = map.key.(2)
+    r = for x <- [1, 2], do: x
+    q = f(a, b: 1)
+
+    IO.puts(
+      "a very long string literal that goes past the line width for sure #{x} and more text here"
+    )
+  end
+end
+
+defmodule Fit2 do
+  def main() do
+    x =
+      Enum.map(list, fn x ->
+        x + 1
+      end)
+
+    y = Enum.map(list, fn x -> x + 1 end)
+
+    z =
+      f(1, %{
+        a: 1
+      })
+
+    IO.inspect(
+      Enum.map(list, fn x ->
+        x + 1
+      end)
+    )
+
+    t = [1, 2] |> Enum.map(fn x -> x end)
+
+    u =
+      a_long_function_name_number_one(argument_one) <>
+        a_long_function_name_two(argument_two) <> "tail"
+
+    v =
+      some_call(argument_one, argument_two, keyword_one: value_one, keyword_two: value_two, k3: 3)
+
+    Enum.each(list, fn x ->
+      IO.puts("this is a long line that will not fit with everything here #{x}")
+    end)
+
+    w = %{alpha: "a long string value one", beta: "a long string value two", gamma: "three!"}
+  end
+end
+
+defmodule Fit3 do
+  def main() do
+    t = [1, 2] |> Enum.map(fn x -> x end) |> Enum.sum()
+
+    u =
+      [1, 2]
+      |> Enum.sum()
+
+    v =
+      [1, 2]
+      |> Enum.map(fn x -> x end)
+      |> Enum.sum()
+
+    [1, 2] |> Enum.map(fn x -> x end) |> Enum.sum() |> IO.inspect()
+
+    w =
+      1 +
+        2
+
+    x =
+      foo(
+        bar(
+          1,
+          2
+        )
+      )
+
+    y =
+      """
+      text
+      """
+      |> String.trim()
+  end
+end
+
+defmodule Fit4 do
+  def main() do
+    case x do
+      {:ok, d} ->
+        check(d)
+
+      _ ->
+        false
+    end
+
+    case y do
+      1 -> :one
+      _ -> :other
+    end
+
+    case z do
+      1 ->
+        :one
+
+      _ ->
+        :other
+    end
+
+    f = fn
+      1 ->
+        :a
+
+      _ ->
+        :b
+    end
+
+    cond do
+      a ->
+        1
+
+      true ->
+        2
+    end
+  end
+end
+
+defmodule Fit5 do
+  def main() do
+    a = 1
+    # comment
+    IO.puts("x")
+    b = 2
+    # c2
+    c = [
+      1
+    ]
+
+    # c3
+    d = 4
+  end
+end
+
+defmodule Fit6 do
+  def main() do
+    f(1)
+    f(x)
+
+    f(
+      1,
+      2
+    )
+
+    f(
+      1,
+      2
+    )
+
+    g([1])
+
+    h(
+      "s",
+      1
+    )
+  end
+end
+
+defmodule Fit7 do
+  def main() do
+    f = fn <<c, _::binary>> -> c end
+    g = &"item#{&1}"
+    h = & &1
+    k = &String.length(&1)
+
+    IO.inspect(
+      {Task.child_spec(fn -> 1 end).restart,
+       Supervisor.child_spec(Agent.child_spec(fn -> 1 end), id: :other).id}
+    )
+
+    IO.inspect(for n <- [1, 2], do: n)
+    z = for(n <- [1, 2], do: n)
+
+    if(1 > 0) do
+      :ok
+    end
+
+    Supervisor.start_link([{Agent, fn -> 5 end}, {Task, fn -> Process.sleep(100) end}],
+      strategy: :one_for_one
+    )
+
+    {f, g, h, k, z}
+  end
+end
+'''
+
+
+# A package's file that matches the library's tagged results (#402).
+PACKAGED = '''defmodule Tagged do
+  def parsed(text: string): integer do
+    case Base.decode64(text) do
+      {:ok, raw} -> byte_size(raw)
+      :error -> -1
+    end
+  end
+
+  def held(): integer do
+    {:ok, agent} = Agent.start(fn -> 7 end)
+    Agent.get(agent, fn n -> n end)
+  end
+
+  def both(count: string, coded: string): tuple[integer, integer] do
+    {{n, ""}, {:ok, raw}} = {Integer.parse(count), Base.decode64(coded)}
+    {n, byte_size(raw)}
+  end
+end
+'''
+
+
 def verify(compiler):
     spec = spec_from_file_location('build_alchem', ROOT / 'scripts/build-alchem.py')
     builder = module_from_spec(spec)
@@ -203,9 +620,61 @@ def verify(compiler):
             work, done = program('kept', KEPT, ['fmt'], None)
             assert done.returncode == 0 and (work / 'm.alc').read_text() == KEPT, (done, (work / 'm.alc').read_text())
 
+        def kept_guards():
+            work, done = program('kept_guards', KEPT_GUARDS, ['fmt'], None)
+            assert done.returncode == 0 and (work / 'm.alc').read_text() == KEPT_GUARDS, (done, (work / 'm.alc').read_text())
+
+        def kept_fitting():
+            work, done = program('kept_fitting', KEPT_FITTING, ['fmt'], None)
+            assert done.returncode == 0 and (work / 'm.alc').read_text() == KEPT_FITTING, (done, (work / 'm.alc').read_text())
+
         def kept_functions():
             work, done = program('kept_functions', KEPT_FUNCTIONS, ['fmt'], None)
             assert done.returncode == 0 and (work / 'm.alc').read_text() == KEPT_FUNCTIONS, (done, (work / 'm.alc').read_text())
+
+        def kept_forms():
+            work, done = program('kept_forms', KEPT_FORMS, ['fmt'], None)
+            assert done.returncode == 0 and (work / 'm.alc').read_text() == KEPT_FORMS, (done, (work / 'm.alc').read_text())
+
+        def kept_spelled():
+            work, done = program('kept_spelled', KEPT_SPELLED, ['fmt'], None)
+            assert done.returncode == 0 and (work / 'm.alc').read_text() == KEPT_SPELLED, (done, (work / 'm.alc').read_text())
+
+        def together():
+            # alchem test runs a directory's files at once: two that each
+            # wait for the other's mark pass only so; and what a directory's
+            # tests print is what one after another gives (-jobs 1).
+            work = base / 'work' / 'together'
+            (work / 'meet').mkdir(parents=True)
+            for me, other in (('a', 'b'), ('b', 'a')):
+                (work / 'meet' / f'meet_{me}_test.alc').write_text(MEET.replace('NAME', me.upper()).replace('OTHER', other).replace('ME', me).replace('DIR', str(work)))
+            done = subprocess.run([str(alchem), 'test', '-seed', '1', '-jobs', '2', 'meet'], capture_output=True, text=True, cwd=work, env=env, timeout=600)
+            assert done.returncode == 0 and re.search(r'^2 tests, 0 failures$', done.stdout, re.M), ('meet', done.stdout[-2000:], done.stderr[-1000:])
+            shutil.copytree(REPOSITORY / 'examples/kv', work / 'kv')
+            runs = [subprocess.run([str(alchem), 'test', '-seed', '5', '-jobs', jobs, 'test'], capture_output=True, text=True, cwd=work / 'kv', env=env, timeout=1200) for jobs in ('1', '4')]
+            shown = [[line for line in r.stdout.split('\n') if not line.startswith('Finished in')] for r in runs]
+            assert [r.returncode for r in runs] == [0, 0] and shown[0] == shown[1], ('kv at once', runs[0].stdout[-1500:], runs[1].stdout[-1500:])
+
+        def fetched():
+            # A package's file, read from the package cache, is checked as a
+            # file beside the program is (#402): its tagged results build, and
+            # a refusal in it names the file and its line.
+            cache = base / 'package-cache'
+            files = cache / 'packages' / 'example.com' / 'acme' / 'tagged@v1.0.0' / 'files'
+            files.mkdir(parents=True)
+            (files.parent / 'h1').write_text('h1:Tagged=\n')
+            (files / 'tagged.alc').write_text(PACKAGED)
+            (files / 'broken.alc').write_text('defmodule Broken do\n  def bad(): integer do\n    "x"\n  end\nend\n')
+            work = base / 'work' / 'fetched'
+            work.mkdir(parents=True)
+            (work / 'm.alc').write_text('defmodule M do\n  import "example.com/acme/tagged@v1.0.0/tagged.alc"\n\n  def main() do\n'
+                                        '    IO.inspect({Tagged.parsed("YWJj"), Tagged.parsed("%"), Tagged.held(), Tagged.both("12", "YWI=")})\n  end\nend\n')
+            (work / 'b.alc').write_text('defmodule B do\n  import "example.com/acme/tagged@v1.0.0/broken.alc"\n\n  def main() do\n    IO.inspect(Broken.bad())\n  end\nend\n')
+            fenv = dict(env, ALCHEM_CACHE=str(cache))
+            done = subprocess.run([str(alchem), 'run', 'm.alc'], capture_output=True, text=True, cwd=work, env=fenv, timeout=600)
+            assert (done.returncode, done.stdout, done.stderr) == (0, '{3, -1, 7, {12, 2}}\n', ''), done
+            done = subprocess.run([str(alchem), 'check', 'b.alc'], capture_output=True, text=True, cwd=work, env=fenv, timeout=600)
+            assert done.returncode != 0 and f'{files}/broken.alc:3:' in done.stdout + done.stderr and 'E_COMPILE' not in done.stdout + done.stderr, done
 
         def regexes():
             _, done = program('regexes', REGEXES, ['run'], None)
@@ -250,9 +719,9 @@ def verify(compiler):
 
         jobs = [(lambda i=i: tests(i)) for i in range(len(parts))] + [kv, programs]
         jobs += [(lambda path=path: check(path)) for path in alone]
-        jobs += [(lambda c=c: reference(*c)) for c in REFERENCES] + [held, kept, kept_functions, regexes]
+        jobs += [(lambda c=c: reference(*c)) for c in REFERENCES] + [held, kept, kept_guards, kept_fitting, kept_functions, kept_forms, kept_spelled, together, regexes, fetched]
         # Checked in the order of the text before: the programs checked, the
-        # references and the three programs, the tests, kv and programs.
+        # references and the programs formatted and run, the tests, kv and programs.
         first = len(parts) + 2
         order = list(range(first, len(jobs))) + list(range(first))
         with ThreadPoolExecutor(threads.count()) as pool:

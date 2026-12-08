@@ -76,6 +76,22 @@ put into a string; `inspect` writes `#Regexp<>`.
   with values. A failure inside the library is traced at the program's
   call, a `~r` with values and `=~` included (`nh_placed`).
 
+## Source and options
+
+A regex keeps, after its program, the source as written (a `~r`'s text
+without the backslash before an escaped closing delimiter, or the string
+given to `compile`), its options as the letters of Elixir's `opts` list in
+that list's order (a `~r`'s modifiers last first, atoms in their order),
+the source's length in three bytes and the options' count. `Regex.source`
+and `Regex.opts` read them, and so does `inspect` (`ins_regex` of
+`spec/integer-parse-x86_64.s`), which writes `~r/`, the source with `/`
+and `#{` escaped as `Code.Identifier.escape` does, `/` and the letters.
+Of the letters, `i`, `m`, `s` and `U` stand in the compiled pattern as
+`(?imsU)`, `x` strips it as Elixir's extended mode does, and `u` and `f`
+are kept without changing what matches (Go's syntax is UTF-8 already and
+has no `firstline`). A `~r` with values calls `Regex.rx_sigil` with its
+text and its modifiers.
+
 ## Differences from the pinned compiler that remain
 
 - **Time.** A backtracking search takes time exponential in the text for

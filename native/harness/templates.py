@@ -2,7 +2,8 @@
 """HTML templates: ~h, ~H and Markup: every program runs as the pinned compiler runs it.
 
 A program that fails ends with status 1, as Elixir's scripts do, where the
-reference's ended with 2 (elixir_forms.ended)."""
+reference's ended with 2 (elixir_forms.ended); and \\#{ in a sigil is no
+interpolation, as in Elixir, where the reference's was one."""
 import importlib.util
 from pathlib import Path
 import subprocess
@@ -102,8 +103,9 @@ RUNS=[({'main.alc': 'defmodule T do\n'
                '  end\n'
                'end\n'},
   0,
-  b'"a\\\\2"\n%Markup.Parts{template: "f984f7835bef8ef0", fixed: ["a\\\\", ""], values: [Markup.Value.text("2'
-  b'")]}\n',
+  # \#{ is no interpolation, as in Elixir; the compiler keeps the backslash
+  # (a ~s through alchem is written anew as the string it stands for).
+  b'"a\\\\\\#{1+1}"\n%Markup.Parts{template: "0e9734a28dffe71c", fixed: ["a\\\\\\#{1+1}"], values: []}\n',
   b''),
  ({'main.alc': 'defmodule T do\n'
                '  def item(name: string): Markup do\n'

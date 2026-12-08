@@ -37,11 +37,14 @@ def load(name, path):
 # ".." where the reference left the path as it was.
 FETCHED = {'2129': '"{:error, :invalid_format}"', '2899': '"{:error, :invalid_format}"', '2157': '":error"', '4691': '"[:error, :error, :error, :error]"', '4935': '"{:ok, [1000]}"', '6953': '"{:ok, \\"  pad \\"}"', '7161': '":error"', '7009': '"\\"../x\\\\ty\\\\n\\""'}
 QUOTED = {'956': '":\\"  pad \\""', '4957': '":\\"\\\\e[9m\\""', '6984': '":\\"<b>\\""', '7832': '":\\"\\""'}
+# A date shifted by a unit of time fails with Elixir's message, where the
+# reference wrote its own.
+SHIFTED = {'150': '"failed: cannot shift date by time scale unit. Expected :year, :month, :week, :day"', '1276': '"failed: cannot shift date by time scale unit. Expected :year, :month, :week, :day"', '1321': '"failed: cannot shift date by time scale unit. Expected :year, :month, :week, :day"', '6478': '"failed: cannot shift date by time scale unit. Expected :year, :month, :week, :day"'}
 
 
 def as_elixir(wanted):
     """The answers the reference gave, as Elixir writes their values."""
-    return {n: (QUOTED | FETCHED).get(n, quoted_elixir(answer) if isinstance(answer, str) else answer) for n, answer in wanted.items()}
+    return {n: (QUOTED | FETCHED | SHIFTED).get(n, quoted_elixir(answer) if isinstance(answer, str) else answer) for n, answer in wanted.items()}
 
 
 def quoted_elixir(answer):

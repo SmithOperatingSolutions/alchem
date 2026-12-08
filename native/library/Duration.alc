@@ -10,65 +10,97 @@
     hour: integer
     minute: integer
     second: integer
-    microsecond: integer
+    microsecond: tuple[integer, integer]
   end
 #: cf/1
-# cf: the eight amounts. ca: the duration of eight amounts.
+# cf: the eight amounts, the microseconds' value last. ca: the duration of
+# eight amounts, the microseconds of precision p, as Elixir's {value,
+# precision}.
   def cf(d: Duration): list[integer] do
-    [d.year, d.month, d.week, d.day, d.hour, d.minute, d.second, d.microsecond]
+    [d.year, d.month, d.week, d.day, d.hour, d.minute, d.second, elem(d.microsecond, 0)]
   end
-#: ca/1
-  def ca(f: list[integer]): Duration do
+#: ua/2
+  def ua(f: list[integer], p: integer): Duration do
     [y, m, w, d, h, i, s, u] = f
-    %Duration{year: y, month: m, week: w, day: d, hour: h, minute: i, second: s, microsecond: u}
+    %Duration{year: y, month: m, week: w, day: d, hour: h, minute: i, second: s, microsecond: {u, p}}
   end
-#: years/1 needs ca/1
+#: years/1 needs ua/2
   def years(n: integer): Duration do
-    ca([n, 0, 0, 0, 0, 0, 0, 0])
+    Duration.ua([n, 0, 0, 0, 0, 0, 0, 0], 0)
   end
-#: months/1 needs ca/1
+#: months/1 needs ua/2
   def months(n: integer): Duration do
-    ca([0, n, 0, 0, 0, 0, 0, 0])
+    Duration.ua([0, n, 0, 0, 0, 0, 0, 0], 0)
   end
-#: weeks/1 needs ca/1
+#: weeks/1 needs ua/2
   def weeks(n: integer): Duration do
-    ca([0, 0, n, 0, 0, 0, 0, 0])
+    Duration.ua([0, 0, n, 0, 0, 0, 0, 0], 0)
   end
-#: days/1 needs ca/1
+#: days/1 needs ua/2
   def days(n: integer): Duration do
-    ca([0, 0, 0, n, 0, 0, 0, 0])
+    Duration.ua([0, 0, 0, n, 0, 0, 0, 0], 0)
   end
-#: hours/1 needs ca/1
+#: hours/1 needs ua/2
   def hours(n: integer): Duration do
-    ca([0, 0, 0, 0, n, 0, 0, 0])
+    Duration.ua([0, 0, 0, 0, n, 0, 0, 0], 0)
   end
-#: minutes/1 needs ca/1
+#: minutes/1 needs ua/2
   def minutes(n: integer): Duration do
-    ca([0, 0, 0, 0, 0, n, 0, 0])
+    Duration.ua([0, 0, 0, 0, 0, n, 0, 0], 0)
   end
-#: seconds/1 needs ca/1
+#: seconds/1 needs ua/2
   def seconds(n: integer): Duration do
-    ca([0, 0, 0, 0, 0, 0, n, 0])
+    Duration.ua([0, 0, 0, 0, 0, 0, n, 0], 0)
   end
-#: microseconds/1 needs ca/1
+#: microseconds/1 needs ua/2
   def microseconds(n: integer): Duration do
-    ca([0, 0, 0, 0, 0, 0, 0, n])
+    Duration.ua([0, 0, 0, 0, 0, 0, 0, n], 6)
   end
-#: new!/1 needs ca/1
+#: new!/1 needs ua/2 uk/2 Atom.to_string/1
+# As Elixir's Duration.new!: the units by name, a unit given twice its last
+# value; the microseconds only as {value, precision} (new!/1 form 2, which
+# a keyword list with such a pair is written as: AlchemTagged).
   def new!(l: list[tuple[atom, integer]]): Duration do
     n = [:year, :month, :week, :day, :hour, :minute, :second, :microsecond]
-    if length(Enum.filter(l, fn p -> elem(p, 0) in n end)) != length(l) do raise("Duration.new! takes year:, month:, week:, day:, hour:, minute:, second: and microsecond:") end
-    ca(Enum.map(n, fn a -> Enum.sum(Enum.map(Enum.filter(l, fn p -> elem(p, 0) == a end), fn p -> elem(p, 1) end)) end))
+    w = Enum.filter(l, fn p -> not (elem(p, 0) in n) end)
+    if w != [] do raise("unknown unit :" <> Atom.to_string(elem(hd(w), 0)) <> ". Expected :year, :month, :week, :day, :hour, :minute, :second, :microsecond") end
+    m = Enum.filter(l, fn p -> elem(p, 0) == :microsecond end)
+    if m != [] do raise("unsupported value " <> Integer.to_string(elem(hd(m), 1)) <> " for :microsecond. Expected a tuple {ms, precision} where precision is an integer from 0 to 6") end
+    Duration.ua(Duration.uk(l, 0) ++ [0], 0)
+  end
+#: new!/1 form 2 needs ua/2 uk/2 Atom.to_string/1
+  def new!(l: list[tuple[atom, tuple[integer, integer]]]): Duration do
+    n = [:year, :month, :week, :day, :hour, :minute, :second, :microsecond]
+    w = Enum.filter(l, fn p -> not (elem(p, 0) in n) end)
+    if w != [] do raise("unknown unit :" <> Atom.to_string(elem(hd(w), 0)) <> ". Expected :year, :month, :week, :day, :hour, :minute, :second, :microsecond") end
+    m = Enum.filter(l, fn p -> elem(p, 0) == :microsecond end)
+    u = if m == [] do 0 else elem(elem(List.last(m, hd(m)), 1), 0) end
+    q = if m == [] do 0 else elem(elem(List.last(m, hd(m)), 1), 1) end
+    if q < 0 or q > 6 do raise("unsupported value {" <> Integer.to_string(u) <> ", " <> Integer.to_string(q) <> "} for :microsecond. Expected a tuple {ms, precision} where precision is an integer from 0 to 6") end
+    Duration.ua(Duration.uk(Enum.map(Enum.filter(l, fn p -> elem(p, 0) != :microsecond end), fn p -> {elem(p, 0), elem(elem(p, 1), 0)} end), 0) ++ [u], q)
+  end
+#: uk/2
+# ck: the seven amounts from year to second, the last value given for each.
+  def uk(l: list[tuple[atom, integer]], i: integer): list[integer] do
+    if i == 7 do [] else
+      a = Enum.at([:year, :month, :week, :day, :hour, :minute, :second], i, :year)
+      f = Enum.filter(l, fn p -> elem(p, 0) == a end)
+      v = if f == [] do 0 else elem(List.last(f, hd(f)), 1) end
+      [v] ++ Duration.uk(l, i + 1)
+    end
   end
 #: add/2 needs Range._plus/2
-# The sums wrap around in 64 bits, as the pinned runtime's do.
+# The sums wrap around in 64 bits; the microseconds' precision is the
+# larger of the two, as Elixir's.
   def add(a: Duration, b: Duration): Duration do
-    %Duration{year: Range._plus(a.year, b.year), month: Range._plus(a.month, b.month), week: Range._plus(a.week, b.week), day: Range._plus(a.day, b.day), hour: Range._plus(a.hour, b.hour), minute: Range._plus(a.minute, b.minute), second: Range._plus(a.second, b.second), microsecond: Range._plus(a.microsecond, b.microsecond)}
+    {m, p} = a.microsecond
+    {n, q} = b.microsecond
+    %Duration{year: Range._plus(a.year, b.year), month: Range._plus(a.month, b.month), week: Range._plus(a.week, b.week), day: Range._plus(a.day, b.day), hour: Range._plus(a.hour, b.hour), minute: Range._plus(a.minute, b.minute), second: Range._plus(a.second, b.second), microsecond: {Range._plus(m, n), max(p, q)}}
   end
-#: multiply/2 needs cf/1 ca/1 Range._times/2
-# The products wrap around in 64 bits, as the pinned runtime's do.
+#: multiply/2 needs cf/1 ua/2 Range._times/2
+# The products wrap around in 64 bits; the precision is kept.
   def multiply(d: Duration, n: integer): Duration do
-    Duration.ca(Enum.map(Duration.cf(d), fn a -> Range._times(a, n) end))
+    Duration.ua(Enum.map(Duration.cf(d), fn a -> Range._times(a, n) end), elem(d.microsecond, 1))
   end
 #: negate/1 needs multiply/2
   def negate(d: Duration): Duration do
@@ -76,169 +108,152 @@
   end
 #: subtract/2 needs add/2 multiply/2
   def subtract(a: Duration, b: Duration): Duration do
-    add(a, multiply(b, -1))
+    Duration.add(a, Duration.multiply(b, -1))
   end
-#: to_iso8601/1
-# Seconds and microseconds are written as one number, n of them. The least
-# int64 is written as Go writes it, which cannot negate it. zp: an amount
-# and its unit. zr: the digits of a fraction after their point.
+#: to_iso8601/1 needs cf/1 uv/3
   def to_iso8601(d: Duration): string do
-    n = d.second*1000000+d.microsecond
-    t = abs(max(n, -9223372036854775807))
-    c = zp(d.hour, "H")<>zp(d.minute, "M")<>(if d.second == 0 and d.microsecond == 0 do "" else
-      (if n< -9223372036854775807 do "--9223372036854.-775808" else (if n<0 do "-" else "" end)<>Integer.to_string(t/1000000)<>zr(t%1000000, 6) end)<>"S"
-    end)
-    s = zp(d.year, "Y")<>zp(d.month, "M")<>zp(d.week, "W")<>zp(d.day, "D")<>(if c == "" do "" else "T"<>c end)
-    if s == "" do "PT0S" else "P"<>s end
+    Duration.uv(Duration.cf(d), elem(d.microsecond, 0), elem(d.microsecond, 1))
   end
-  defp zp(n: integer, u: string): string do
-    if n == 0 do "" else Integer.to_string(n)<>u end
+#: uv/3 needs uq/4 ux/2
+# As Elixir writes a duration in ISO 8601: the units that are not zero,
+# those of the clock after a T, PT0S for none; f the eight amounts (JSON
+# gives them from a Duration's words: JSON.dur).
+  def uv(f: list[integer], u: integer, p: integer): string do
+    [y, m, w, d, h, i, s, _] = f
+    c = if h == 0 and i == 0 and s == 0 and u == 0 do "" else "T" <> Duration.ux(h, "H") <> Duration.ux(i, "M") <> Duration.uq(s, u, p, "S") end
+    t = Duration.ux(y, "Y") <> Duration.ux(m, "M") <> Duration.ux(w, "W") <> Duration.ux(d, "D") <> c
+    if t == "" do "PT0S" else "P" <> t end
   end
-  defp zr(u: integer, p: integer): string do
-    if u == 0 do "" else if u%10 == 0 do zr(u/10, p-1) else "."<>String.pad_leading(Integer.to_string(u), p, "0") end end
+#: ux/2
+# zp: an amount and its unit, nothing for 0.
+  def ux(n: integer, u: string): string do
+    if n == 0 do "" else Integer.to_string(n) <> u end
   end
-#: to_string/1 needs to_iso8601/1 Enum.join/2
-# As Elixir's Duration.to_string writes it: each unit that is not zero with
-# its short name, apart by spaces, the microseconds as the seconds'
-# fraction; 0s for none. The seconds are written as to_iso8601 writes them.
-  def to_string(d: Duration): string do
-    n = d.second*1000000+d.microsecond
-    t = abs(max(n, -9223372036854775807))
-    no_seconds: list[string] = []
-    secs = if d.second == 0 and d.microsecond == 0 do no_seconds else [(if n< -9223372036854775807 do "--9223372036854.-775808" else (if n<0 do "-" else "" end)<>Integer.to_string(t/1000000)<>zr(t%1000000, 6) end)<>"s"] end
-    parts = Enum.filter([zs(d.year, "a"), zs(d.month, "mo"), zs(d.week, "wk"), zs(d.day, "d"), zs(d.hour, "h"), zs(d.minute, "min")], fn x -> x != "" end) ++ secs
-    if length(parts) == 0 do "0s" else Enum.join(parts, " ") end
-  end
-  defp zs(n: integer, u: string): string do
-    if n == 0 do "" else Integer.to_string(n)<>u end
-  end
-#: from_iso8601!/1 needs from_iso8601/1
-  def from_iso8601!(s: string): Duration do
-    case Duration.from_iso8601(s) do
-      ok(d) -> d
-      error(e) -> raise(e)
-    end
-  end
-#: from_iso8601/1 needs ca/1 Sys.q/1
-# P, then amounts with a unit each, those of the clock after a T. An amount
-# is the characters "-", "." and digits before its unit.
-  def from_iso8601(s: string): result[Duration, string] do
-    f = if byte_size(s)<3 or zc(s, "P") == s do [] else zs(zc(s, "P"), 0, [0, 0, 0, 0, 0, 0, 0, 0, 0], String.split("Y,M,W,D,H,M,S,-,.,0,1,2,3,4,5,6,7,8,9", ",")) end
-    if Enum.at(f, 8, 0) == 0 do error("invalid duration "<>Sys.q(s)) else ok(ca(Enum.take(f, 8))) end
-  end
-# zc: text without the start c, if it has it.
-  defp zc(p: string, c: string): string do
-    if c == "" or String.starts_with?(p, c) == false do p else Enum.join(tl(String.split(p, c)), c) end
-  end
-# zl: the first of the texts from i on that p starts with, "" if none.
-  defp zl(p: string, l: list[string], i: integer): string do
-    if i<length(l) and String.starts_with?(p, Enum.at(l, i, "")) == false do zl(p, l, i+1) else Enum.at(l, i, "") end
-  end
-# za: the amount p starts with.
-  defp za(p: string, l: list[string]): string do
-    c = zl(p, l, 7)
-    if c == "" do "" else c<>za(zc(p, c), l) end
-  end
-# zs: the eight amounts of text r and whether there was one, [] for text
-# that is not a duration; c is 4 after the T, and l the units and the
-# characters of an amount, cut from one text because a list written out
-# takes memory by the square of its length.
-  defp zs(r: string, c: integer, f: list[integer], l: list[string]): list[integer] do
-    n = za(r, l)
-    u = zl(zc(r, n), Enum.slice(l, c, 4-c/4), 0)
-    k = c+(if u == "M" do 1 else if u == "W" do 2 else if u == "D" do 3 else 0 end end end)
-    cond do
-      r == "" -> f
-      String.starts_with?(r, "T") -> if c == 0 do zs(zc(r, "T"), 4, f, l) else [] end
-      n == "" or u == "" -> []
-      u == "S" ->
-        case zm(n) do
-          [m] -> zs(zc(zc(r, n), u), c, Enum.take(f, 6) ++ [m/1000000, m%1000000, 1], l)
-          _ -> []
-        end
-      true ->
-        case Integer.parse(n) do
-          ok(a) -> zs(zc(zc(r, n), u), c, Enum.take(f, k) ++ [a] ++ Enum.take(Enum.drop(f, k+1), 7-k) ++ [1], l)
-          error(_) -> []
-        end
-    end
-  end
-# zz: digits without the zeros they start with.
-  defp zz(d: string): string do
-    if String.starts_with?(d, "0") do zz(zc(d, "0")) else d end
-  end
-# zm: the microseconds of a number of seconds as the pinned runtime takes
-# them, [] for text that is not a number: strconv.ParseFloat, times a
-# million in a float64, rounded half away from zero. A whole part of 309
-# digits is compared with the largest float64 by its first 40. Here b is
-# the number without its sign, w its whole part, d its digits, k how many
-# of the first eighteen are after the point, and v the microseconds, -1 for
-# more than an int64 holds, which Go makes the least int64.
-  defp zm(n: string): list[integer] do
-    b = zc(n, "-")
-    p = String.split(b, ".")
-    w = zz(hd(p))
-    d = zz(Enum.join(p, ""))
-    k = byte_size(b)-byte_size(hd(p))-length(p)+1-max(byte_size(d)-18, 0)
-    v = if k<0 do -1 else if k>26 do 0 else zf(zd(d, ""), 5**k, k) end end
-    cond do
-      length(p)>2 or Enum.join(p, "") == "" or length(String.split(b, "-"))>1 -> []
-      byte_size(w)>309 or (byte_size(w) == 309 and String.slice(w, 0, 40)>="1797693134862315807937289714053034150799") -> []
-      v<0 -> [-9223372036854775807-1]
-      b == n -> [v]
-      true -> [-v]
-    end
-  end
-# zd: digits as numbers of 18 digits each; those after the first are
-# filled with zeros.
-  defp zd(d: string, f: string): list[integer] do
-    m = case Integer.parse(String.slice(d<>f, 0, 18)) do
-      ok(a) -> a
-      error(_) -> 0
-    end
-    if byte_size(d)<19 do [m] else [m] ++ zd(String.slice(d, 18, byte_size(d)), "00000000000000000") end
-  end
-# zt: a fraction in such numbers doubled, after what it carries. zx: the
-# largest of some numbers.
-  defp zt(l: list[integer]): list[integer] do
-    if l == [] do [0] else
-      [c | t] = zt(tl(l))
-      [(hd(l)*2+c)/1000000000000000000, (hd(l)*2+c)%1000000000000000000] ++ t
-    end
-  end
-  defp zx(l: list[integer]): integer do
-    if l == [] do 0 else max(hd(l), zx(tl(l))) end
-  end
-# zf: the first of the numbers and the rest as its fraction, over 10**k, in
-# seconds, as microseconds; t is 5**k. The 53 bits q of the float64 times
-# 15625 are a * 2**27 + b, of which 53 bits g are kept, rounded to nearest
-# and ties to even; x is the power of two they are multiplied by.
-  defp zf(l: list[integer], t: integer, k: integer): integer do
-    if zx(l) == 0 do 0 else
-      [q, e] = zb(hd(l)/t, hd(l)%t, t, 0-k, [0] ++ tl(l))
-      a = q/134217728*15625+q%134217728*15625/134217728
-      b = q%134217728*15625%134217728
-      s = if a<549755813888 do 13 else 14 end
-      c = a*(2**(27-s))+b/(2**s)
-      g = if b%(2**s)*2+c%2>2**s do c+1 else c end
-      x = e+s+6
-      y = 2**min(abs(x), 62)
-      cond do
-        x>10 or (x == 10 and g>=9007199254740992) -> -1
-        x>=0 -> g*y
-        x< -62 -> 0
-        true -> g/y+(if g%y*2>=y do 1 else 0 end)
+#: uq/4
+# zq: the seconds with their unit, nothing for no seconds and no
+# microseconds: the whole seconds alone for a precision of 0, else seconds
+# and microseconds as one number, the fraction in precision digits.
+  def uq(s: integer, u: integer, p: integer, unit: string): string do
+    if s == 0 and u == 0 do "" else
+      if p == 0 do Integer.to_string(s) <> unit else
+        t = s * 1000000 + u
+        a = abs(t)
+        f = String.pad_leading(Integer.to_string(a % 1000000 / (10 ** (6 - min(p, 6)))), min(p, 6), "0")
+        (if t < 0 do "-" else "" end) <> Integer.to_string(a / 1000000) <> "." <> f <> unit
       end
     end
   end
-# zb: the 53 bits of q + (r + fraction) / t rounded to nearest, ties to
-# even, and the power of two they are multiplied by. The fraction is the
-# numbers after the first, which counts what was lost on the way.
-  defp zb(q: integer, r: integer, t: integer, e: integer, l: list[integer]): list[integer] do
-    [c | d] = zt(tl(l))
-    cond do
-      q>=18014398509481984 -> zb(q/2, r, t, e+1, [hd(l)+q%2] ++ tl(l))
-      q<9007199254740992 -> zb(q*2+(if r*2+c>=t do 1 else 0 end), (if r*2+c>=t do r*2+c-t else r*2+c end), t, e-1, [hd(l)] ++ d)
-      true -> [q/2+(if q%2 == 1 and (r+zx(l)>0 or q/2%2 == 1) do 1 else 0 end), e+1]
+#: to_string/1 needs uq/4 Enum.join/2
+# As Elixir's Duration.to_string writes it: each unit that is not zero with
+# its short name, apart by spaces, the seconds as to_iso8601 writes them;
+# 0s for none.
+  def to_string(d: Duration): string do
+    {u, p} = d.microsecond
+    parts = Enum.filter([uy(d.year, "a"), uy(d.month, "mo"), uy(d.week, "wk"), uy(d.day, "d"), uy(d.hour, "h"), uy(d.minute, "min"), Duration.uq(d.second, u, p, "s")], fn x -> x != "" end)
+    if length(parts) == 0 do "0s" else Enum.join(parts, " ") end
+  end
+  defp uy(n: integer, u: string): string do
+    if n == 0 do "" else Integer.to_string(n) <> u end
+  end
+#: from_iso8601!/1 needs from_iso8601/1 Kernel._calendar_reason/1 Sys.q/1 Atom.to_string/1
+# Elixir's failure: the text and the reason as an atom.
+  def from_iso8601!(s: string): Duration do
+    case Duration.from_iso8601(s) do
+      ok(d) -> d
+      error(e) -> raise("failed to parse duration " <> Sys.q(s) <> ". reason: :" <> Atom.to_string(Kernel._calendar_reason(e)))
+    end
+  end
+#: from_iso8601/1 needs ua/2 ud/3 Kernel.binary_part/3
+# As Elixir's Calendar.ISO.parse_duration reads it: P (or +P, or -P for
+# the negative of every amount), then amounts with a unit each, those of
+# the clock after a T, in their order; a fraction only of the seconds, its
+# digits (six at most) the precision. The reason is the library's text of
+# Elixir's (Kernel._calendar_reason): invalid duration, or an invalid date
+# or time component.
+  def from_iso8601(s: string): result[Duration, string] do
+    g = if String.starts_with?(s, "-P") do -1 else 1 end
+    r = if String.starts_with?(s, "P") do binary_part(s, 1, byte_size(s) - 1) else
+      if String.starts_with?(s, "+P") or String.starts_with?(s, "-P") do binary_part(s, 2, byte_size(s) - 2) else "" end
+    end
+    if r == "" or byte_size(r) > 191 - (byte_size(s) - byte_size(r) - 1) do error("invalid duration") else
+      case Duration.ud(r, g, [0, 0, 0, 0, 0, 0, 0, 0, 0, 0]) do
+        [y, m, w, d, h, i, z, u, p, _] -> ok(Duration.ua([y, m, w, d, h, i, z, u], p))
+        [k] -> error(if k == 1 do "invalid date component" else "invalid time component" end)
+        _ -> error("invalid duration")
+      end
+    end
+  end
+#: ud/3 needs ut/4 ui/1 uu/2 Kernel.binary_part/3 List.replace_at/3
+# zd: the amounts of the date part r, each times g, then those of the clock
+# (zt); f is the eight amounts, the precision, and the earliest unit still
+# taken. [1] for a date that is not read, [2] for a clock.
+  def ud(r: string, g: integer, f: list[integer]): list[integer] do
+    if r == "" do f else
+      if String.starts_with?(r, "T") and byte_size(r) > 1 do Duration.ut(binary_part(r, 1, byte_size(r) - 1), g, List.replace_at(f, 9, 0), 0) else
+        {taken, n, rest} = Duration.ui(r)
+        k = if taken and rest != "" do Duration.uu(binary_part(rest, 0, 1), "YMWD") else -1 end
+        if k < 0 or k < Enum.at(f, 9, 0) do [1] else
+          Duration.ud(binary_part(rest, 1, byte_size(rest) - 1), g, List.replace_at(List.replace_at(f, k, n * g), 9, k + 1))
+        end
+      end
+    end
+  end
+#: ut/4 needs ut/4 ui/1 uu/2 uf/1 Kernel.binary_part/3 List.replace_at/3
+# zt: the amounts of the clock, from the unit at k on; the seconds may have
+# a fraction, which ends the text.
+  def ut(r: string, g: integer, f: list[integer], k: integer): list[integer] do
+    if r == "" do f else
+      {taken, n, rest} = Duration.ui(r)
+      if not taken do [2] else
+        if String.starts_with?(rest, ".") or String.starts_with?(rest, ",") do
+          case Duration.uf(binary_part(rest, 1, byte_size(rest) - 1)) do
+            [v, p] -> if k > 2 do [2] else List.replace_at(List.replace_at(List.replace_at(f, 6, n * g), 7, (if String.starts_with?(r, "-") do 0 - v else v end) * g), 8, p) end
+            _ -> [2]
+          end
+        else
+          j = if rest == "" do -1 else Duration.uu(binary_part(rest, 0, 1), "HMS") end
+          if j < 0 or j < k do [2] else Duration.ut(binary_part(rest, 1, byte_size(rest) - 1), g, List.replace_at(f, 4 + j, n * g), j + 1) end
+        end
+      end
+    end
+  end
+#: uu/2 needs Kernel.binary_part/3
+# zu: where the unit c stands among units, -1 for none.
+  def uu(c: string, units: string): integer do
+    case String.split(units, c) do
+      [before, _] -> byte_size(before)
+      _ -> -1
+    end
+  end
+#: ui/1 needs ug/2 Kernel.binary_part/3
+# zn: whether the text starts with an integer as Integer.parse reads it (a
+# sign, then digits), the integer and the text after it.
+  def ui(s: string): tuple[boolean, integer, string] do
+    signed = String.starts_with?(s, "-") or String.starts_with?(s, "+")
+    b = if signed do binary_part(s, 1, byte_size(s) - 1) else s end
+    d = Duration.ug(b, 0)
+    if d == 0 do {false, 0, s} else
+      case Integer.parse(binary_part(b, 0, d)) do
+        ok(v) -> {true, if String.starts_with?(s, "-") do 0 - v else v end, binary_part(b, d, byte_size(b) - d)}
+        error(_) -> {false, 0, s}
+      end
+    end
+  end
+#: ug/2 needs Kernel.binary_part/3
+# zg: how many digits the text has from i on.
+  def ug(s: string, i: integer): integer do
+    if i < byte_size(s) and binary_part(s, i, 1) >= "0" and binary_part(s, i, 1) <= "9" do Duration.ug(s, i + 1) else i end
+  end
+#: uf/1 needs ug/2 Kernel.binary_part/3
+# zm: the fraction after the point, which only S may follow: [microseconds,
+# precision], the digits past the sixth read and left out; [] for none.
+  def uf(r: string): list[integer] do
+    d = Duration.ug(r, 0)
+    p = min(d, 6)
+    if d == 0 or binary_part(r, d, byte_size(r) - d) != "S" do [] else
+      case Integer.parse(binary_part(r, 0, p)) do
+        ok(v) -> [v * (10 ** (6 - p)), p]
+        error(_) -> []
+      end
     end
   end

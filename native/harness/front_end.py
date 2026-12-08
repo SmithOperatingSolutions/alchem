@@ -26,7 +26,46 @@ between an import and the first function, the lowering names a function's clause
 def name do parses, and so does a call written without brackets,
 f a, b, and Enum.zip, List.zip and Stream.zip of a list written out with
 two to four lists are lowered to the calls that give tuples
-(AlchemLower.desugar_zips)."""
+(AlchemLower.desugar_zips); and a string, a sigil or an interpolation goes
+on past a line break, as Elixir's do, and a string takes Elixir's escapes
+(no \\U, and an escape Elixir does not have stands for its character).
+The formatter also writes a body as mix format does: a blank line before
+and after a statement of several lines, and x = case ... (or cond, if,
+unless, with, try, receive, for) with the block on the line after the =;
+it keeps def name do without brackets, f.(x)'s dot and :erlang.nif_error
+as written, and takes alias and an fn of clauses of several parameters.
+It fits lines in 98 columns as mix format does, and keeps the source's
+line breaks where mix format keeps them: a list, tuple, map, struct or
+bitstring one element to a line where a new line follows its opening; a
+call of two or more arguments one to a line where one follows its ( or
+stands between them; an fn's body below its head, an operator's right side
+below it and a pipeline one stage to a line where written so; the arms of a
+case, cond, receive or fn all below their heads, a blank line between
+them, where one was written so or one does not fit beside its head. A line
+too long breaks a pipeline one stage to a line, a call's last fn or data
+after its head, its keywords below it or its arguments one to a line, a
+chain of one operator filled (a <> b <> c after its first operand), a
+tuple packed and a binding's value onto the line after its =. A one-line
+fn stays on one line where it fits (not only within 72 columns), and
+a short pipeline on one line; f.(x)'s dot is kept on any callee, for and
+if keep their brackets as written, a call's ending keyword list loses its
+brackets and a capture of a call or a literal is written &f(&1) (& &1
+before a name). Each format digest moved so was of what main's formatter
+gave, which the pinned compiler's formatter gave too.
+The formatter keeps every program: each text it formats parses, formatted,
+to the same program (positions, comments, a call's bare brackets and a
+bracketed block that is a whole statement aside: canonical), and
+formatting that again changes nothing. To keep that, 88 format digests
+moved from what the pinned formatter gave, each to mix format's text:
+- a doc's lines keep their trailing spaces, which are the doc's text;
+- a do ... end block before an operator is written as mix format writes
+  it, if c do ... end ++ rest (the parser reads it so, as Elixir does), and
+  an if of do: as if(c, do: a) <> rest; where the pinned one dropped the
+  brackets of (if ...) ++ rest, its text did not parse;
+- a float keeps its spelling (1.0e3, 1_000.5), as do || and && and ! (of
+  which Elixir's not raises for what is not a boolean), an @type
+  as written, raise, reraise, refute and assert written without brackets,
+  operator atoms (:>=, :+), and @impl written under the function before."""
 from pathlib import Path
 import hashlib
 import json
@@ -125,7 +164,9 @@ def quiet(seen, text, pinned=None):
     module's name the pinned checker did not take, anything of a text
     that calls a function whose result follows Elixir where the pinned
     one's did not (elixir_forms.started), or of one whose refusal was a
-    value read from a call that gives nothing, Elixir's :ok (VOIDED)."""
+    value read from a call that gives nothing, Elixir's :ok (VOIDED), or a
+    string or sigil Elixir reads otherwise (STRUNG), or a condition, !, &&
+    or || of a value that is not a boolean (TRUTHY)."""
     return (seen[0] == 0 or any(word in seen[1] for word in UNEXPLAINED) or (EXTERN in seen[1] and 'extern ' in text)
             or (pinned is not None and pinned[0] != 0 and bool(MODULE_ATOM.search(pinned[1]))) or started(text)
             or (pinned is not None and pinned[0] != 0 and bool(EMPTY.search(pinned[1])))
@@ -133,9 +174,19 @@ def quiet(seen, text, pinned=None):
             or (pinned is not None and pinned[0] != 0 and pinned[1].endswith(STATEMENT))
             or (pinned is not None and pinned[0] != 0 and bool(MIXED.search(pinned[1])))
             or (pinned is not None and pinned[0] != 0 and bool(VOIDED.search(pinned[1])))
-            or (pinned is not None and pinned[0] != 0 and bool(SIGILED.search(pinned[1]))))
+            or (pinned is not None and pinned[0] != 0 and bool(SIGILED.search(pinned[1])))
+            or (pinned is not None and pinned[0] != 0 and bool(STRUNG.search(pinned[1])))
+            or (pinned is not None and pinned[0] != 0 and bool(TRUTHY.search(pinned[1]))))
+# A condition, !, && or || of a value that is not a boolean, which Elixir
+# takes as true unless nil or false: taken, or the text refused for what
+# follows.
+TRUTHY = re.compile(r': (if requires boolean condition|unary not requires boolean|boolean operator requires booleans)\n$')
 # A ~c that interpolates and ~W, which Elixir takes: taken, or the text
 # refused for what follows.
+# A string or a sigil with a line break, or an escape Elixir reads as its
+# character, which Elixir takes: taken, or the text refused for what
+# follows (an unterminated string is said where it starts).
+STRUNG = re.compile(r': (unsupported syntax: )?(newline in (string|sigil)|invalid string: invalid syntax|invalid escape [^\n]*)\n$')
 SIGILED = re.compile(r': (~c does not interpolate|unknown sigil ~W: [^\n]*)\n$')
 # A call of no value whose value is read, IO.puts(text) among them, which is
 # Elixir's :ok: taken, or the text refused for what follows.
@@ -156,8 +207,13 @@ RESCUED = 'RuntimeError.RuntimeError'
 # expression is a statement, as in Elixir: the pinned compiler refused a
 # value written as one, which check takes. One fewer since a call of a
 # name ending in ? or ! on a value parses, x.contains?(y), as in Elixir.
-# One fewer since IO.puts(text) where its value is read is Elixir's :ok.)
-EXPLAINED = 1991
+# One fewer since IO.puts(text) where its value is read is Elixir's :ok.
+# Thirty-six fewer since a string or sigil goes on past a line break and
+# takes Elixir's escapes: the pinned compiler's newline in string, and
+# its invalid escapes, are taken or said otherwise (STRUNG). One fewer since
+# !, if, && and || take any value as Elixir's do: a broken text's ! of an
+# integer is taken, and the text refused for what follows (TRUTHY).)
+EXPLAINED = 1954
 # And of the probes, how many check answers as the pinned command does.
 # Four the pinned command refused compare an integer with a string in a
 # test's assert, which Elixir takes (false), as check now does. Twelve it
@@ -174,6 +230,55 @@ EXPLAINED = 1991
 # refused for what follows.
 # Two write a ~c that interpolates or a ~W, which Elixir takes.
 PROBED = 392
+
+
+# A parse tree as its program, for the formatter's checks: positions and
+# comments left out, a call written without brackets as one with them
+# (Op "bare", which mix format also brackets), and a statement that only
+# holds a bracketed block, (if ... end) as an else branch, as that block
+# (Elixir's tree has no brackets either). Nothing else is forgiven.
+CANON_BLOCKS = ('if', 'case', 'cond', 'with', 'try', 'receive', 'for')
+
+
+def canonical(o):
+    if isinstance(o, dict):
+        expr = o.get('Expr')
+        if o.get('Kind') == 'call' and isinstance(expr, dict) and expr.get('Kind') == 'value' and len(expr.get('Body') or []) == 1 and not o.get('Pattern') and not o.get('Name'):
+            inner = expr['Body'][0]
+            if isinstance(inner, dict) and inner.get('Kind') in CANON_BLOCKS:
+                return canonical(inner)
+        out = {}
+        for k, v in o.items():
+            if k in ('Comments', 'Closing', 'Notes') or k.endswith('Line') or k.endswith('Column'):
+                continue
+            out[k] = canonical('' if k == 'Op' and v in ('keywords', 'bare') else v)
+        return out
+    if isinstance(o, list):
+        return [canonical(v) for v in o]
+    if isinstance(o, str):
+        return re.sub(r'\$\d+_\d+', '$P', o)
+    return o
+
+
+def program(line):
+    """The canonical program of a parser-dump line, None for a refusal."""
+    if not line:
+        return None
+    j = json.loads(line.decode('utf8', 'surrogateescape'))
+    return None if len(j) < 2 or j[1] == 'error' else json.dumps(canonical(j[1:]), sort_keys=True)
+
+
+def formatted_text(line):
+    """The text of a format-dump line, None for a refusal."""
+    if not line:
+        return None
+    j = json.loads(line.decode('utf8', 'surrogateescape'))
+    return j[1] if len(j) == 2 and isinstance(j[1], str) else None
+
+
+# Texts whose formatting may still change their program or not settle on
+# a second pass, with why. Only ever shrinks.
+UNKEPT = {}
 
 
 def verify(compiler):
@@ -209,6 +314,30 @@ def verify(compiler):
             assert digest(formats.get(str(path), b''), path) == case['format'], ('format', case['name'])
             assert digest(modules.get(str(path), b''), path) == case['module'], ('module', case['name'])
             refused += case['refused']
+        # The formatter keeps every program: what it writes parses to the
+        # same program (canonical), and formatting that again changes nothing.
+        again = []
+        for path in paths:
+            text = formatted_text(formats.get(str(path)))
+            if text is not None:
+                once = base / 'formatted' / path.name
+                once.parent.mkdir(exist_ok=True)
+                once.write_text(text, encoding='utf8', errors='surrogateescape')
+                again.append((path, once))
+        twice = [once for _, once in again]
+        with ThreadPoolExecutor(threads.count()) as pool:
+            runs = {name: [pool.submit(lines, base / name, twice[i::shares]) for i in range(shares)] for name in ('parser-dump', 'format-dump')}
+            trees2, formats2 = ({k: v for run in runs[name] for k, v in run.result().items()} for name in ('parser-dump', 'format-dump'))
+        unkept = []
+        for path, once in again:
+            if path.name in UNKEPT:
+                continue
+            if program(trees.get(str(path))) != program(trees2.get(str(once))):
+                unkept.append(('program', path.name))
+            elif formatted_text(formats2.get(str(once))) != once.read_text(encoding='utf8', errors='surrogateescape'):
+                unkept.append(('second format', path.name))
+        assert not unkept, ('formatting changes these programs or does not settle', unkept[:20], len(unkept))
+        kept = len(again)
         # The program the loader gives the checker, for every text the
         # loader is followed to its end for here: the pinned one, byte for
         # byte.
@@ -251,7 +380,7 @@ def verify(compiler):
             else:
                 assert quiet(seen, probe['text'], probe['check']), ('check of a probe', probe['text'], seen, probe['check'])
         assert answered >= PROBED, f'check answers {answered} of the {len(probes)} probes as the pinned command does, fewer than {PROBED}'
-    print(f'PASS front_end: {len(held)} texts lexed, parsed, formatted and lowered as the pinned compiler lexes, parses, formats and lowers them, byte for byte; {refused} of them refused with its message; {followed} loaded as its loader loads them; check gives the pinned message and --json diagnostic for {explained} of the {len(refusing)} texts the pinned compiler refuses, and no other message, and refuses none of the {len(accepting)} it accepts; {answered} of {len(probes)} probes of the walk over function bodies answered as the pinned command answers them')
+    print(f'PASS front_end: {len(held)} texts lexed, parsed, formatted and lowered as the pinned compiler lexes, parses, formats and lowers them, byte for byte; the {kept} it formats keep their program when formatted and do not change when formatted again; {refused} of them refused with its message; {followed} loaded as its loader loads them; check gives the pinned message and --json diagnostic for {explained} of the {len(refusing)} texts the pinned compiler refuses, and no other message, and refuses none of the {len(accepting)} it accepts; {answered} of {len(probes)} probes of the walk over function bodies answered as the pinned command answers them')
 
 
 if __name__ == '__main__':

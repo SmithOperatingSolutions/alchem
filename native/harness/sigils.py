@@ -4,7 +4,8 @@ functions written in Alchem and lambdas typed by an earlier lambda's result:
 every program runs as the pinned compiler runs it.
 
 A program that fails ends with status 1, as Elixir's scripts do, where the
-reference's ended with 2 (elixir_forms.ended)."""
+reference's ended with 2 (elixir_forms.ended); and \\#{ in a sigil is no
+interpolation, as in Elixir, where the reference's was one."""
 from pathlib import Path
 import subprocess
 import sys
@@ -58,7 +59,7 @@ RUNS=[('defmodule M do\n'
   0,
   b'["red", "green", "blue"]\n[]\n["a", "b"]\n["a", "b"]\n["a", "b"]\n["x", "y"]\n["x", "y"]\n["x", "y"]\n["x", "y"]'
   b'\n["x", "y"]\nsay "hi"\na\\nb\na)b\na\\\\b\nraw #{name} \\n\na]b\na\nhello ada\nhello ada and 3 true at!\n["ada", "'
-  b'lovelace"]\n["adaada", "x"]\n~c"hi!"\n~c"hi \\#{x}"\n[233, 8364, 128512]\n[]\nADA]\na\\ada\na)b (x)\n100% ##{#}'
+  b'lovelace"]\n["adaada", "x"]\n~c"hi!"\n~c"hi \\#{x}"\n[233, 8364, 128512]\n[]\nADA]\na\\#{name}\na)b (x)\n100% ##{#}'
   b'\n3\n["a", "b", "c"]\ntrue\n[1, 2]\ntab\tin\xc3\xa9"\'\n"q\\"q"\n["a\\\\", "b", "c)d"]\n["a", "b", "c"]\nADAv}\n',
   b''),
  ('defmodule M do\n'

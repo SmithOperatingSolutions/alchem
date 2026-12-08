@@ -4,7 +4,9 @@ in strings, heredocs, strings and list or map literals past the former 128,
 and an exit status outside 0..255.
 
 A program that fails ends with status 1, as Elixir's scripts do, where the
-reference's ended with 2 (elixir_forms.ended)."""
+reference's ended with 2 (elixir_forms.ended); and an escape Elixir does not
+have stands for its character, as Elixir's does, where the reference refused
+it."""
 from pathlib import Path
 import subprocess
 import sys
@@ -31,7 +33,7 @@ ACCEPTED=[
      'IO.puts("#{x}")\nIO.puts(Integer.to_string('+'f('*25+'1'+')'*25+'))',b'61\n'+''.join(f'p{i}' for i in range(40)).encode()+b'\ntrue\n33554432\n',b'',0),
 ]
 REJECTED=[('IO.puts("#{[1, 2]}")','a list in a string'),('IO.puts("#{some(1)}")','an option in a string'),('IO.puts("#{}")','an empty expression in a string'),('IO.puts("#{1")','an unclosed expression'),
-          ('IO.puts(""" a\n    """)','a heredoc that does not end its opening line'),('IO.puts("""\n    #{[1]}\n    """)','a list in a heredoc'),('IO.puts("bad\\q")','an unknown escape')]
+          ('IO.puts(""" a\n    """)','a heredoc that does not end its opening line'),('IO.puts("""\n    #{[1]}\n    """)','a list in a heredoc')]
 
 
 def verify(compiler):

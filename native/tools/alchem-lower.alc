@@ -887,24 +887,30 @@ defmodule AlchemLower do
 
   # Enum.zip, List.zip and Stream.zip of a literal list of two to four
   # lists, as Elixir's, give tuples: the call of two arguments, or
-  # Kernel._zip3 and _zip4 (Stream.zip only of two). zip_name: what the
-  # call becomes, "" for any other.
+  # Kernel._zip3 and _zip4 (Stream.zip only of two); of an empty one, [].
+  # zip_name: what the call becomes, "" for any other.
   def zip_name(e: AlchemJson.J): string do
     name = tx(e, "Kind") == "call" and tx(e, "Name") in ["Enum.zip", "List.zip", "Stream.zip"]
     args = its(e, "Args")
     arg = hd(args ++ [AlchemJson.J.null])
     literal = name and length(args) == 1 and tx(arg, "Kind") == "list" and AlchemJson.null?(g(arg, "Right"))
     count = if literal do length(its(arg, "Args")) else 0 end
-    if count == 2 do (if tx(e, "Name") == "Stream.zip" do "Stream.zip" else "Enum.zip" end) else
-      if tx(e, "Name") == "Stream.zip" do "" else
-        if count == 3 do "Kernel._zip3" else if count == 4 do "Kernel._zip4" else "" end end
+    empty = literal and count == 0 and tx(e, "Name") != "Stream.zip"
+    if empty do "[]" else
+      if count == 2 do (if tx(e, "Name") == "Stream.zip" do "Stream.zip" else "Enum.zip" end) else
+        if tx(e, "Name") == "Stream.zip" do "" else
+          if count == 3 do "Kernel._zip3" else if count == 4 do "Kernel._zip4" else "" end end
+        end
       end
     end
   end
   def desugar_zips(tree: AlchemJson.J): AlchemJson.J do
     rewrite = fn(e: AlchemJson.J): AlchemJson.J do
       made = zip_name(e)
-      if made == "" do e else AlchemJson.put_all(e, [{"Name", AlchemJson.J.text(made)}, {"Args", list_of(its(hd(its(e, "Args")), "Args"))}]) end
+      if made == "" do e else
+        # Enum.zip([]) is [], the empty list it was given.
+        if made == "[]" do hd(its(e, "Args")) else AlchemJson.put_all(e, [{"Name", AlchemJson.J.text(made)}, {"Args", list_of(its(hd(its(e, "Args")), "Args"))}]) end
+      end
     end
     AlchemJson.put(tree, "Functions", q_map(g(tree, "Functions"), fn f -> each_function(f, rewrite) end))
   end

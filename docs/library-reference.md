@@ -4920,14 +4920,16 @@ Regular expressions in RE2 syntax: no backreferences or lookaround. Written ~r/p
 
 ```
 Regex.compile(string) -> result[regex,string]
+Regex.compile(string, string) -> result[regex,string]
+Regex.compile(string, list[atom]) -> result[regex,string]
 ```
 
-Compiles a pattern from text, returning an error for an invalid one. A ~r/.../ literal is checked at compile time instead.
+Compiles a pattern from text, returning an error for an invalid one, with options given as letters ("i", "m", "s", "x", "U", "u", "f") or as atoms ([:caseless, :multiline]). A ~r/.../ literal is checked at compile time instead.
 
 ```elixir
-alx> case Regex.compile("a+") do
-...>   ok(pattern) -> Regex.match?(pattern, "caat")
-...>   error(_) -> false
+alx> case Regex.compile("a+", "i") do
+...>   {:ok, pattern} -> Regex.match?(pattern, "cAAt")
+...>   {:error, _} -> false
 ...> end
 true
 ```
@@ -4936,13 +4938,15 @@ true
 
 ```
 Regex.compile!(string) -> regex
+Regex.compile!(string, string) -> regex
+Regex.compile!(string, list[atom]) -> regex
 ```
 
-Compiles a pattern from text; fails on an invalid one.
+Compiles a pattern from text, with options as Regex.compile takes them; fails on an invalid one.
 
 ```elixir
-alx> Regex.match?(Regex.compile!("^a"), "abc")
-true
+alx> Regex.compile!("ab", [:caseless])
+~r/ab/i
 ```
 
 ### Regex.escape
@@ -4997,6 +5001,19 @@ The names of a pattern's named groups, sorted.
 ```elixir
 alx> Regex.names(~r/(?<y>a)(?<x>b)/)
 ["x", "y"]
+```
+
+### Regex.opts
+
+```
+Regex.opts(regex) -> list[atom]
+```
+
+The options a regex was compiled with, as Elixir lists them. The s option is :dotall here; Elixir also lists {:newline, :anycrlf} after it.
+
+```elixir
+alx> Regex.opts(~r/a/im)
+[:multiline, :caseless]
 ```
 
 ### Regex.replace
@@ -5054,10 +5071,10 @@ alx> Regex.scan(~r/(\w)(\d)/, "a1 b2")
 Regex.source(regex) -> string
 ```
 
-The pattern text.
+The pattern text as written, without its options.
 
 ```elixir
-alx> Regex.source(~r/a+b/)
+alx> Regex.source(~r/a+b/i)
 "a+b"
 ```
 
@@ -7378,7 +7395,7 @@ Parses an ISO 8601 duration such as P1Y2M3DT4H5M6S. The reason is an atom, as El
 
 ```elixir
 alx> Duration.from_iso8601("P2Y1M4DT3H7M1.5S")
-ok(%Duration{year: 2, month: 1, day: 4, hour: 3, minute: 7, second: 1, microsecond: 500000})
+ok(%Duration{year: 2, month: 1, day: 4, hour: 3, minute: 7, second: 1, microsecond: {500000, 1}})
 alx> case Duration.from_iso8601("soon") do
 ...>   ok(_) -> "valid"
 ...>   error(_) -> "invalid"
@@ -7422,7 +7439,7 @@ A duration of that many microseconds; the other units are zero.
 
 ```elixir
 alx> Duration.microseconds(3).microsecond
-3
+{3, 6}
 ```
 
 ### Duration.minutes
@@ -7488,6 +7505,8 @@ A duration from a keyword list of year:, month:, week:, day:, hour:, minute:, se
 ```elixir
 alx> Duration.new!([hour: 2, minute: 30]).minute
 30
+alx> Duration.new!(second: 1, microsecond: {500000, 1}) |> Duration.to_iso8601()
+"PT1.5S"
 ```
 
 ### Duration.seconds

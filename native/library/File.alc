@@ -254,8 +254,9 @@
       if r == 0 do "" else cp_slow(s, d, a, b) end
     end end end
   end
-# The paths rm_rf removes, as Elixir gives them: the path, then what is
-# under it in filepath.WalkDir's order, joined to it with / on every system;
+# The paths rm_rf removes, as Elixir gives them: a directory before what
+# is in it, which comes last name first (Elixir's do_rm_rf puts each path
+# before those removed before it), joined to it with / on every system;
 # none when nothing is there.
 #: rm_rf/1 needs _listed/1 _rm_rf/1
   def rm_rf(p: string): result[list[string], string] do
@@ -265,14 +266,14 @@
       error(e) -> error(e)
     end
   end
-#: _listed/1 needs ls/1 Enum.flat_map/2 String.ends_with?/2 Sys.kind/0 Sys.stat/2
+#: _listed/1 needs ls/1 Enum.flat_map/2 Enum.reverse/1 String.ends_with?/2 Sys.kind/0 Sys.stat/2
   def _listed(p: string): list[string] do
     if Sys.stat(p, 0) != 0 do [] else if Sys.kind() != 4 do [p] else
       names = case File.ls(p) do
         ok(n) -> n
         error(_) -> []
       end
-      [p] ++ Enum.flat_map(names, fn n -> File._listed(if String.ends_with?(p, "/") do p <> n else p <> "/" <> n end) end)
+      [p] ++ Enum.flat_map(Enum.reverse(names), fn n -> File._listed(if String.ends_with?(p, "/") do p <> n else p <> "/" <> n end) end)
     end end
   end
 # os.RemoveAll.
@@ -294,15 +295,30 @@
       end end
     end
   end
-# filepath.WalkDir from a to b, as upstream copies: the paths written.
-#: cp_r/2 needs Path._tidy/2 Sys.got/0 Sys.pad/0 Sys.walk/2 Sys.why/3
+# filepath.WalkDir from a to b: the paths written, last first, as Elixir's
+# do_cp_r puts each before those written before it. Where b is a file and a
+# a directory, Elixir makes b's directory, which is there, and fails on the
+# first file it would write in it: so does this.
+#: cp_r/2 needs Path._tidy/2 Sys.got/0 Sys.pad/0 Sys.walk/2 Sys.why/3 dir?/1 regular?/1 ls/1 Enum.reverse/1
   def cp_r(a: string, b: string): result[list[string], string] do
     Sys.pad()
-    r = Sys.walk(a, Path._tidy(b, "."))
+    d = Path._tidy(b, ".")
+    r = Sys.walk(a, d)
     l = String.split(Sys.got(), "\x00")
     # filepath.WalkDir names what it finds with the system's separator.
-    w = Enum.take(l, length(l) - 1)
-    if elem(r, 0) < 0 do error(Sys.why(elem(r, 1), elem(r, 2), elem(r, 0))) else ok(if Sys.windows() == 1 do Enum.map(w, fn x -> String.replace(x, "/", "\\") end) else w end) end
+    w = Enum.reverse(Enum.take(l, length(l) - 1))
+    if elem(r, 0) < 0 do
+      inside = if File.regular?(d) and File.dir?(a) do
+        case File.ls(a) do
+          ok([first | _]) -> some(d <> "/" <> first)
+          _ -> none
+        end
+      else none end
+      case inside do
+        some(f) -> error(Sys.why("mkdir", f, -20))
+        none -> error(Sys.why(elem(r, 1), elem(r, 2), elem(r, 0)))
+      end
+    else ok(if Sys.windows() == 1 do Enum.map(w, fn x -> String.replace(x, "/", "\\") end) else w end) end
   end
 #: write/3 exact needs Enum.all?/2 Sys.open/3 Sys.put/3 Sys.why/3
   def write(p: string, t: string, m: list[atom]): result[tuple[], string] do
@@ -621,13 +637,30 @@
 # Elixir's reason for a failed file operation, the POSIX error as an atom
 # (:enoent, :eacces): of the text the functions here give, a name already
 # or what the system says after the last colon.
-#: _posix/1 needs Enum.at/3 String.split/2 _posix_at/2 _posix_name/1
+#: _posix/1 needs Enum.at/3 String.split/2 _posix_at/2 _posix_name/1 _posix_part/2
   def _posix(reason: string): atom do
     parts = String.split(reason, ": ")
     said = Enum.at(parts, length(parts) - 1, reason)
     if said == "closed" do :terminated else
       if String.starts_with?(said, "file exceeds") do :efbig else
-      if String.ends_with?(said, "not valid UTF-8") do :einval else File._posix_at(said, 1) end
+      if String.ends_with?(said, "not valid UTF-8") do :einval else File._posix_part(File._posix_at(said, 1), reason) end
+      end
+    end
+  end
+# Elixir's reason on Windows, where it differs from what the system's text
+# names (the text stays Go's, as the reference has it). ERROR_PATH_NOT_FOUND
+# comes as ENOTDIR, for a path with a directory missing or one under a
+# file, which the BEAM there gives as :enoent. Listing a file is refused as
+# an invalid name and reading a directory as an incorrect function, which
+# Elixir gives as :enotdir and :eisdir, as on Linux and macOS. The path is
+# what the reason names, "op path: text".
+#: _posix_part/2 needs dir?/1 regular?/1 Enum.at/3 Enum.drop/2 Enum.join/2 Enum.reverse/1 String.split/2
+  def _posix_part(why: atom, reason: string): atom do
+    if Sys.windows() != 1 or why == :enotdir do (if Sys.windows() != 1 do why else :enoent end) else
+      words = String.split(Enum.join(Enum.reverse(Enum.drop(Enum.reverse(String.split(reason, ": ")), 1)), ": "), " ")
+      path = Enum.join(Enum.drop(words, 1), " ")
+      if why == :einval and File.regular?(path) do :enotdir else
+        if Enum.at(words, 0, "") == "read" and File.dir?(path) do :eisdir else why end
       end
     end
   end
