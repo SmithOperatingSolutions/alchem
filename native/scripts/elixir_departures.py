@@ -36,9 +36,11 @@ ELIXIR = {
     'lib/Enum/Enum.chunk_every/1': b'[[10, 20], [30, 40], ~c"2"]\n[[5, 6, 7], [6, 7, 8], ~c"\\a\\b"]\n',
     # (to_argv writes a string after its switch whatever it says.)
     'lib/OptionParser/OptionParser.to_argv/1': b'["--name", "ada", "--debug", "true", "--color", "false"]\n',
-    # (A Duration shows only its non-zero amounts, as Elixir's does; its
-    # microsecond is still the count alone, where Elixir's is {count, digits}.)
-    'lib/Duration/Duration.from_iso8601/1': b'{:ok, %Duration{year: 2, month: 1, day: 4, hour: 3, minute: 7, second: 1, microsecond: 500000}}\n"invalid"\n',
+    # (A Duration shows only its non-zero amounts, and its microseconds as
+    # {count, digits}, as Elixir's does.)
+    # (Alchem's Duration.microseconds gives Elixir's {count, digits}, 6 digits.)
+    'lib/Duration/Duration.microseconds/1': b'{3, 6}\n',
+    'lib/Duration/Duration.from_iso8601/1': b'{:ok, %Duration{year: 2, month: 1, day: 4, hour: 3, minute: 7, second: 1, microsecond: {500000, 1}}}\n"invalid"\n',
 }
 
 

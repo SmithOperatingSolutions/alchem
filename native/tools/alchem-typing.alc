@@ -1616,6 +1616,28 @@ defmodule AlchemTyping do
     shown = if atom_text do expression("literal", a, [{"Value", object([{"Kind", AlchemJson.str("string")}, {"Text", AlchemJson.str("")}])}]) else a end
     expression("tuple", a, [{"Args", AlchemJson.J.list([name, shown])}])
   end
+  # Duration.new!(hour: 1, microsecond: {5, 3}) (and the shifts that take
+  # such units), Elixir's units of which the microseconds are a pair: typed
+  # as the form that takes pairs, each other value {value, 0}, as the compiler is given them
+  # (AlchemTagged.duration_edits).
+  def duration_pairs(name: string, i: integer, arg: AlchemJson.J): AlchemJson.J do
+    taken = (name == "Duration.new!" and i == 0) or (name in ["Date.shift", "Time.shift", "NaiveDateTime.shift", "DateTime.shift"] and i == 1)
+    if not taken or tx(arg, "Kind") != "list" or not Enum.any?(its(arg, "Args"), fn a -> micro_pair?(a) end) do arg else
+      AlchemJson.put(arg, "Args", AlchemJson.J.list(Enum.map(its(arg, "Args"), fn a -> duration_pair(a) end)))
+    end
+  end
+  def micro_pair?(a: AlchemJson.J): boolean do
+    parts = its(a, "Args")
+    tx(a, "Kind") == "tuple" and length(parts) == 2 and tx(g(Enum.at(parts, 0, nojson()), "Value"), "Text") == "microsecond" and tx(Enum.at(parts, 1, nojson()), "Kind") == "tuple"
+  end
+  def duration_pair(a: AlchemJson.J): AlchemJson.J do
+    parts = its(a, "Args")
+    if micro_pair?(a) or tx(a, "Kind") != "tuple" or length(parts) != 2 do a else
+      value = Enum.at(parts, 1, nojson())
+      zero = expression("literal", value, [{"Value", object([{"Kind", AlchemJson.str("integer")}, {"Integer", AlchemJson.int(0)}])}])
+      AlchemJson.put(a, "Args", AlchemJson.J.list([Enum.at(parts, 0, nojson()), expression("tuple", value, [{"Args", AlchemJson.J.list([value, zero])}])]))
+    end
+  end
   # (fn x -> x * 2 end).(21): a function written where it is called takes
   # the types of what it is given, and the compiler is given them (-13).
   def lambda_invoked(c: Ctx, e: AlchemJson.J, scope: map[string, string], f: Flow): result[tuple[string, Flow], tuple[string, string]] do
@@ -6654,7 +6676,7 @@ defmodule AlchemTyping do
               ok({false, b, known}) -> ok({false, b, known})
               ok({true, b, known}) ->
                 param = Enum.at(entry.params, i, "")
-                arg = Enum.at(args, i, nojson())
+                arg = duration_pairs(entry.name, i, Enum.at(args, i, nojson()))
                 case function_arity(arg) do
                   some(arity) ->
                     {head, parts} = split(param)
@@ -6773,7 +6795,7 @@ defmodule AlchemTyping do
       case sofar do
         error(s) -> error(s)
         ok({b, now}) ->
-          arg = ansi_pairs(entry.name, i, builtin_reference(c, Enum.at(args, i, nojson())))
+          arg = duration_pairs(entry.name, i, ansi_pairs(entry.name, i, builtin_reference(c, Enum.at(args, i, nojson()))))
           param = Enum.at(entry.params, i, "")
           {head, inner} = split(param)
           if head == "enum" do

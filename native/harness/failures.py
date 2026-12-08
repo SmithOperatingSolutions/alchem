@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Failures of the library's machine code, zero values, assertion texts and coverage, as the pinned compiler has them (spec/alchem-failures.md), but ranges written as Elixir writes them and Range.new and Range.split of Elixir's.
+"""Failures of the library's machine code, zero values, assertion texts and coverage, as the pinned compiler has them (spec/alchem-failures.md), but ranges written as Elixir writes them, Range.new and Range.split of Elixir's, and the failures of Duration.new! for a unit that is none and of a shift by units a date or a time does not take as Elixir's.
 
 A program that fails ends with status 1, as Elixir's scripts do, where the
 reference's ended with 2 (elixir_forms.ended)."""
@@ -1275,8 +1275,8 @@ RUNS=[('defmodule P do\n'
   b'r\nthe unit is :day, :hour, :minute, :second, :millisecond or :microsecond, not :other\nthe unit is :day, :hour, :minute, :second, :millisecon'
   b'd or :microsecond, not :other\ntruncate takes :second, :millisecond or :microsecond\ntruncate takes :second, :millisecond or :microsecond\nDate'
   b'.range needs a step other than 0\na week starts on :monday, :tuesday, :wednesday, :thursday, :friday, :saturday or :sunday\na week starts on :'
-  b'monday, :tuesday, :wednesday, :thursday, :friday, :saturday or :sunday\nDuration.new! takes year:, month:, week:, day:, hour:, minute:, second: a'
-  b'nd microsecond:\ninvalid date\ninvalid time\ninvalid date or time\ninvalid date: "x"\ninvalid time: "x"\ninvalid date and time: "x"\nthe Unix t'
+  b'monday, :tuesday, :wednesday, :thursday, :friday, :saturday or :sunday\nunknown unit :other. Expected :year, :month, :week, :day, :hour, :minute, :second, :microsecond'
+  b'\ninvalid date\ninvalid time\ninvalid date or time\ninvalid date: "x"\ninvalid time: "x"\ninvalid date and time: "x"\nthe Unix t'
   b'ime is outside years -9999 to 9999\nunknown time zone "Mars/Olympus"\nstrftime format ends in the middle of a directive\nstrftime: %H needs a v'
   b'alue with a time\nstrftime: %Y needs a value with a date\n',
   b''),
@@ -1585,8 +1585,8 @@ RUNS=[('defmodule P do\n'
   '  end\n'
   'end\n',
   0,
-  b'strftime: unknown directive %Q\na date is shifted by years, months, weeks and days only\na time is shifted by hours, minutes, seconds and micr'
-  b'oseconds only\nthe duration is out of range\nno failure\nno failure\ninvalid version "x"\ninvalid requirement "x"\ninvalid requirement "~> x"\n'
+  b'strftime: unknown directive %Q\ncannot shift date by time scale unit. Expected :year, :month, :week, :day\ncannot shift time by date scale unit. Expected :hour, :minute, :second, :microsecond'
+  b'\nthe duration is out of range\nno failure\nno failure\ninvalid version "x"\ninvalid requirement "x"\ninvalid requirement "~> x"\n'
   b'invalid requirement ">= 1.0.0 and"\ninvalid requirement "== 1.x"\ninvalid version "x"\nVersion.match? takes allow_pre:\ninvalid version "x"\ninva'
   b'lid version "y"\nURI.append_path needs a path that starts with /\nno failure\nOptionParser.parse takes strict: or switches:, not both\nthe type '
   b'of :a is :boolean, :string, :integer, :float, :count or :keep\nOptionParser.parse takes strict:, switches: and aliases:\nkey :b not found\nunkn'

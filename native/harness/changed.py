@@ -22,7 +22,8 @@ zips a list written out (Enum.zip([[1, 2], [3, 4]]) gives tuples, as
 Elixir's), changes the case of a rune of Unicode's special casing ("ß"
 upper-cased is "SS"), or writes a ~s, ~c or ~w whose text has an escape
 (~s(a\\db) holds DEL, as Elixir's), a ~c that interpolates or a ~w with
-a modifier: elixir_cased.
+a modifier, or makes, writes or reads a Duration or shifts by one (its
+microseconds are {count, digits}, its failures Elixir's): elixir_cased.
 
 The changes themselves are checked first, on lines written here: what each
 makes of a line, and the lines it leaves alone.
@@ -142,12 +143,17 @@ SPECIAL = {chr(rune) for kind, entries in json.loads((ROOT / 'spec/case-special.
 SIGILED = re.compile(r"""~[scw][/|"'(\[{<][^\n]*\\|~c[/|"'(\[{<][^\n]*#\{|~w(?:\([^)\n]*\)|\[[^\]\n]*\]|\{[^}\n]*\}|<[^>\n]*>|/[^/\n]*/|\|[^|\n]*\||"[^"\n]*"|'[^'\n]*')[acs]""")
 
 
+# A Duration's microseconds, which are Elixir's {count, digits}, its ISO 8601
+# text and failures, and a shift's failure, Elixir's message.
+DURATIONED = re.compile(r'\bDuration\.(?:new!|microseconds|from_iso8601!?|to_iso8601|to_string)(?!\w)|\.shift\(')
+
+
 def elixir_cased(text):
     """Whether a text zips a list written out, changes the case of a rune
     of the special casing or writes a sigil that reads escapes: what alchem
     gives follows Elixir there."""
     cased = re.search(r'\b(?:upcase|downcase|capitalize)\b', text) and any(c in text for c in SPECIAL)
-    return bool(ZIPPED.search(text) or cased or SIGILED.search(text))
+    return bool(ZIPPED.search(text) or cased or SIGILED.search(text) or DURATIONED.search(text))
 
 
 def verify(compiler):
