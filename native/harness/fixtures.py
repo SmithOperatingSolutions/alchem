@@ -260,7 +260,7 @@ end
 # broken after its first operand), arms below their heads where one was
 # written so, f.(x) on any callee, for and if bracketed as written, &f(&1).
 # A file mix format gives back unchanged, as alchem fmt must too: what the
-# parser rewrites as it reads (|| and &&, a float's spelling, raise and
+# parser rewrites as it reads (|| and && and !, a float's spelling, raise and
 # assert without brackets, operator atoms, an @type as written, @impl under
 # the function before) and a do ... end block an operator goes on from,
 # which the parser takes at a statement's place as Elixir does.
@@ -279,7 +279,7 @@ KEPT_SPELLED = '''defmodule Spelled do
     n = 1_000 + 0x1F + 1.0e3
     ops = [:>=, :+, :==, :||, :"a b", :<>]
     assert n > 0
-    {ops, a || (b && a)}
+    {ops, a || (b && a), !b, !!a}
   end
 
   def g(c, xs) do

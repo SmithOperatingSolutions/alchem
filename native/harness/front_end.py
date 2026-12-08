@@ -55,14 +55,15 @@ gave, which the pinned compiler's formatter gave too.
 The formatter keeps every program: each text it formats parses, formatted,
 to the same program (positions, comments, a call's bare brackets and a
 bracketed block that is a whole statement aside: canonical), and
-formatting that again changes nothing. To keep that, 85 format digests
+formatting that again changes nothing. To keep that, 88 format digests
 moved from what the pinned formatter gave, each to mix format's text:
 - a doc's lines keep their trailing spaces, which are the doc's text;
 - a do ... end block before an operator is written as mix format writes
   it, if c do ... end ++ rest (the parser reads it so, as Elixir does), and
   an if of do: as if(c, do: a) <> rest; where the pinned one dropped the
   brackets of (if ...) ++ rest, its text did not parse;
-- a float keeps its spelling (1.0e3, 1_000.5), as do || and &&, an @type
+- a float keeps its spelling (1.0e3, 1_000.5), as do || and && and ! (of
+  which Elixir's not raises for what is not a boolean), an @type
   as written, raise, reraise, refute and assert written without brackets,
   operator atoms (:>=, :+), and @impl written under the function before."""
 from pathlib import Path
