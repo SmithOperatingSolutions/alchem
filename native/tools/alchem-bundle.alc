@@ -44,7 +44,28 @@ defmodule Bundler do
     end end
   end
 
+  # A Windows path that starts with its drive (C:/ or C:\): its drive,
+  # else "". Such a path is as rooted as one that starts with /.
+  def drive(path: string): string do
+    if byte_size(path) < 3 do "" else
+      first = binary_part(path, 0, 1)
+      third = binary_part(path, 2, 1)
+      if binary_part(path, 1, 1) != ":" do "" else
+        if third != "/" and third != "\\" do "" else
+          if String.upcase(first) == String.downcase(first) do "" else first <> ":" end
+        end
+      end
+    end
+  end
+  def rooted?(path: string): boolean do
+    if String.starts_with?(path, "/") do true else drive(path) != "" end
+  end
+
   def clean(path: string): string do
+    lettered = drive(path)
+    if lettered != "" do lettered <> clean_rooted(String.replace(binary_part(path, 2, byte_size(path) - 2), "\\", "/")) else clean_rooted(path) end
+  end
+  def clean_rooted(path: string): string do
     absolute = String.starts_with?(path, "/")
     empty: list[string] = []
     joined = path |> String.split("/") |> Enum.reduce(empty, fn part, kept -> clean_step(part, kept, absolute) end) |> Enum.join("/")
@@ -270,6 +291,12 @@ defmodule Bundler do
     end
   end
 
+  # Where the file real's import of target is: target itself where it is
+  # rooted (/ or a Windows drive), else beside real.
+  def imported(real: string, target: string): string do
+    if rooted?(target) do clean(target) else clean(directory(real) <> target) end
+  end
+
   # Load an imported file and note its module's name.
   def follow(path: string, root: string, stack: string, state: tuple[list[string], map[string, string], map[string, string], map[string, string], map[string, string], map[string, string]], names: list[string], read: fn[string, result[string, string]]): result[tuple[tuple[list[string], map[string, string], map[string, string], map[string, string], map[string, string], map[string, string]], list[string]], string] do
     case load(path, root, stack, state, read) do
@@ -284,7 +311,7 @@ defmodule Bundler do
     case acc do
       error(reason) -> error(reason)
       ok(pair) ->
-        path = clean(directory(real) <> target)
+        path = imported(real, target)
         if String.starts_with?(target, "module:") do error(real <> ": import \"" <> target <> "\": only file and package imports are supported") else
           if String.contains?(target, "@") do
             case package(real, target, elem(pair, 0)) do
@@ -425,7 +452,7 @@ defmodule Bundler do
 
   # The path a failure shows: absolute, cleaned without following links.
   def shown(path: string): string do
-    if String.starts_with?(path, "/") do clean(path) else clean(System.cwd!() <> "/" <> path) end
+    if rooted?(path) do clean(path) else clean(System.cwd!() <> "/" <> path) end
   end
 
   # One manifest line per module, then the modules.

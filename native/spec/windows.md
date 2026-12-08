@@ -259,7 +259,13 @@ branch never taken.
   and `ENOTDIR`, which Go's syscall names for `ERROR_FILE_NOT_FOUND` and
   `ERROR_PATH_NOT_FOUND`. The file runtime of the Windows compiler is
   assembled with `WINDOWS` defined to ask for it
-  (scripts/generate-file-read-runtime.py). A socket error names the call
+  (scripts/generate-file-read-runtime.py). The reasons the file functions
+  give are Linux's (`File._posix_part`, `Sys.why`): Windows has
+  `ERROR_PATH_NOT_FOUND` both for a path with a directory missing and for
+  one under a file, so the library looks at the path: `:enotdir` where a
+  part of it is a file, else `:enoent`. A file listed is `:enotdir` and a
+  directory copied `:eisdir`, as on Linux (`File._ls_failed`,
+  `File._cp_failed`). A socket error names the call
   Go's net makes on Windows (`connectex`, `wsarecv`, `wsasend`,
   `acceptex`, `wsasendto`: `TCP._sysop`).
 

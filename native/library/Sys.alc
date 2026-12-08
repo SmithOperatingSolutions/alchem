@@ -193,15 +193,27 @@
   def fail(op: string, p: string, r: integer): string do
     op <> " " <> p <> ": " <> Sys.errno(0 - r)
   end
+# Whether a part of the path p, before its last, is a file.
+#: below_file/1 needs below_file/1 stat/2 kind/0 Enum.drop/2 Enum.join/2 Enum.reverse/1 String.replace/3 String.split/2
+  def below_file(p: string): boolean do
+    parts = String.split(String.replace(p, "\\", "/"), "/")
+    if length(parts) < 3 do false else
+      q = Enum.join(Enum.reverse(Enum.drop(Enum.reverse(parts), 1)), "/")
+      if Sys.stat(q, 1) == 0 do Sys.kind() == 8 else Sys.below_file(q) end
+    end
+  end
 #: done/3 needs fail/3
   def done(r: integer, op: string, p: string): result[tuple[], string] do
     if r < 0 do error(Sys.fail(op, p, r)) else ok({}) end
   end
 # The reason Elixir gives a failed file operation, else Go's text.
-#: why/3 needs fail/3
+#: why/3 needs fail/3 below_file/1
   def why(op: string, p: string, r: integer): string do
-    # On Windows Go's ENOTDIR is the path that was not found: no such file.
-    if r == -2 or (r == -20 and Sys.windows() == 1) do "enoent" else if r == -13 or r == -1 do "eacces" else if r == -17 or r == -39 do "eexist" else Sys.fail(op, p, r) end end end
+    # On Windows a path not found (ENOENT, or Go's ENOTDIR for a part of it
+    # missing) is "enotdir" where a part of it is a file, as Linux and macOS
+    # say, else "enoent".
+    if Sys.windows() == 1 and (r == -2 or r == -20) do (if Sys.below_file(p) do "enotdir" else "enoent" end) else
+    if r == -2 do "enoent" else if r == -13 or r == -1 do "eacces" else if r == -17 or r == -39 do "eexist" else Sys.fail(op, p, r) end end end end
   end
 # stat (f 1) or lstat of p into the stat record; 0 or the error.
 #: stat/2 needs at/5 state/0
