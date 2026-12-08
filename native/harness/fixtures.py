@@ -733,7 +733,9 @@ def verify(compiler):
             where.mkdir(parents=True)
             for path in parts[i]:
                 shutil.copy(path, where / path.name)
-            done = subprocess.run([str(alchem), 'test', f'fixtures/part{i}'], capture_output=True, text=True, cwd=base, env=env, timeout=1800)
+            # Each part's alchem test takes its share of the threads, as
+            # alchem test would otherwise run a file per processor in each.
+            done = subprocess.run([str(alchem), 'test', '-jobs', str(max(1, threads.count() // len(parts))), f'fixtures/part{i}'], capture_output=True, text=True, cwd=base, env=env, timeout=1800)
             counted = re.search(r'^(\d+) tests, 0 failures$', done.stdout, re.M)
             assert done.returncode == 0 and counted, (done.returncode, done.stdout[-3000:], done.stderr[-1000:])
             return int(counted.group(1))
@@ -745,12 +747,12 @@ def verify(compiler):
             for name in ('main.alc', 'client.alc'):
                 done = subprocess.run([str(alchem), 'check', name], capture_output=True, text=True, cwd=base / 'kv', env=env, timeout=600)
                 assert done.returncode == 0, (name, done.stdout + done.stderr)
-            done = subprocess.run([str(alchem), 'test', 'test'], capture_output=True, text=True, cwd=base / 'kv', env=env, timeout=1800)
+            done = subprocess.run([str(alchem), 'test', '-jobs', str(threads.count()), 'test'], capture_output=True, text=True, cwd=base / 'kv', env=env, timeout=1800)
             assert done.returncode == 0 and re.search(r'^\d+ tests, 0 failures$', done.stdout, re.M), (done.returncode, done.stdout[-3000:], done.stderr[-1000:])
 
         def programs():
             shutil.copytree(ROOT / 'tests/programs', base / 'programs')
-            done = subprocess.run([str(alchem), 'test', 'programs'], capture_output=True, text=True, cwd=base, env=env, timeout=1800)
+            done = subprocess.run([str(alchem), 'test', '-jobs', str(threads.count()), 'programs'], capture_output=True, text=True, cwd=base, env=env, timeout=1800)
             passed = done.stdout.count('PASS ')
             assert done.returncode == 0 and passed == len(list((ROOT / 'tests/programs').glob('*.alc'))), (done.returncode, done.stdout[-3000:], done.stderr[-1000:])
             return passed

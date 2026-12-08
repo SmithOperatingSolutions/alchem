@@ -100,6 +100,7 @@ extern W i32 (*imp_GetFileAttributesExW)(const u16 *, u32, void *);
 extern W i32 (*imp_SetFileAttributesW)(const u16 *, u32);
 extern W u32 (*imp_GetTempPathW)(u32, u16 *);
 extern W u32 (*imp_GetCurrentProcessId)(void);
+extern W void (*imp_GetSystemInfo)(void *);
 extern W i32 (*imp_DuplicateHandle)(u64, u64, u64, u64 *, u32, i32, u32);
 extern W u64 (*imp_GetCurrentProcess)(void);
 extern W i32 (*imp_CloseHandle)(u64);
@@ -1290,6 +1291,15 @@ static i64 full_path(i64 p) {
   return utf8(wpath2, (i32)n, joined, JOINED) < 0 ? -EINVAL : (i64)joined;
 }
 
+/* The processors the program may run on: SYSTEM_INFO's
+   dwNumberOfProcessors (a u32 at 32), as alchem test counts its jobs. */
+static i64 processor_count(void) {
+  u8 info[64] = {0};
+  imp_GetSystemInfo(info);
+  u32 n = *(u32 *)(info + 32);
+  return n > 0 ? (i64)n : -ENOSYS;
+}
+
 /* os.TempDir: GetTempPathW, its last \ taken off unless it is C:\. */
 static i64 temp_dir(void) {
   u32 n = imp_GetTempPathW(32768, wpath2);
@@ -2205,6 +2215,7 @@ i64 layer_call(unsigned char *c) {
   case 1000101: return error_text(ARG(c, 0));
   case 1000102: return full_path(ARG(c, 0));
   case 1000103: return temp_dir();
+  case 1000108: return processor_count();
   case 1000105: return local_lookup(ARG(c, 0), ARG(c, 1));
   case 1000107: return sys_resolve(ARG(c, 0), ARG(c, 1), ARG(c, 2));
   case 1000104: return sys_spawn(ARG(c, 0), ARG(c, 1), ARG(c, 2), ARG(c, 3), ARG(c, 4), ARG(c, 5));
