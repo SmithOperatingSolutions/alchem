@@ -581,11 +581,11 @@ defmodule AlchemParse do
 
   def map_patterns(p: P, keys: list[AlchemJson.J], children: list[AlchemJson.J], keyed: list[string]): result[tuple[tuple[list[AlchemJson.J], list[AlchemJson.J], list[string]], P], string] do
     # key: pattern matches the atom key :key; the keys written so are kept.
-    if peek(p).kind == "identifier" and ahead(p, 1).kind == ":" do
-      name = peek(p)
+    if keyword_next?(p) do
+      text = key_text(peek(p))
       with ok({value, p3}) <- pattern_of(adv_n(p, 2)) do
-        key = set(literal("atom"), [{"Text", s(name.text)}])
-        if peek(p3).kind != "," do ok({{Enum.reverse([key | keys]), Enum.reverse([value | children]), Enum.reverse([name.text | keyed])}, p3}) else map_patterns(adv(p3), [key | keys], [value | children], [name.text | keyed]) end
+        key = set(literal("atom"), [{"Text", s(text)}])
+        if peek(p3).kind != "," do ok({{Enum.reverse([key | keys]), Enum.reverse([value | children]), Enum.reverse([text | keyed])}, p3}) else map_patterns(adv(p3), [key | keys], [value | children], [text | keyed]) end
       else
         error(why) -> error(why)
       end
@@ -891,9 +891,21 @@ end
       end
     end
   end
-  # An argument written name: value.
+  # An argument written name: value, or "name": value as Elixir writes an
+  # atom key that is not a plain name.
   def keyword_next?(p: P): boolean do
-    peek(p).kind == "identifier" and ahead(p, 1).kind == ":"
+    t = peek(p)
+    if ahead(p, 1).kind != ":" do false else
+      if t.kind == "identifier" do true else
+        if t.kind != "string" do false else
+          if ahead(p, 2).kind == ":" do false else not String.contains?(t.text, "\#{") end
+        end
+      end
+    end
+  end
+  # The atom a key written name: or "name": stands for.
+  def key_text(t: AlchemLexer.Token): string do
+    if t.kind == "string" do unquote(t.text) else t.text end
   end
   # The arguments f(x, name: value, ...) ends with, as Elixir writes them:
   # one keyword list, the last argument, kept apart from a list written
@@ -902,7 +914,7 @@ end
     key = peek(p)
     if not keyword_next?(p) do error(problem(key.line, key.column, "arguments written name: value come after the others")) else
       with ok({value, p1}) <- expr_at(adv_n(p, 2), 0) do
-        name = expr_of("literal", key.line, key.column, [{"Value", set(literal("atom"), [{"Text", s(key.text)}])}])
+        name = expr_of("literal", key.line, key.column, [{"Value", set(literal("atom"), [{"Text", s(key_text(key))}])}])
         pair = expr_of("tuple", key.line, key.column, [{"Op", s("keyword")}, {"Args", AlchemJson.J.list([name, value])}])
         if peek(p1).kind != "," do ok({set(list, [{"Args", made(Enum.reverse([pair | pairs]))}]), p1}) else trailing_keywords(adv(p1), list, [pair | pairs]) end
       else
@@ -1151,7 +1163,7 @@ end
         p1 = adv(p)
         # %{map | key => value, key: value}: the map with those keys'
         # values replaced, as Elixir writes an update.
-        based = if peek(p1).kind == "}" or (peek(p1).kind == "identifier" and ahead(p1, 1).kind == ":") do ok({none, p1}) else
+        based = if peek(p1).kind == "}" or keyword_next?(p1) do ok({none, p1}) else
           with ok({first, q}) <- expr_at(p1, 0) do
             if peek(q).kind == "|" do ok({some(first), adv(q)}) else ok({none, p1}) end
           else
@@ -1281,9 +1293,9 @@ end
 
   def map_entries(p: P, keys: list[AlchemJson.J], values: list[AlchemJson.J]): result[tuple[tuple[list[AlchemJson.J], list[AlchemJson.J]], P], string] do
     # key: value is the atom key :key, as in a keyword list.
-    keyed = if peek(p).kind == "identifier" and ahead(p, 1).kind == ":" do
+    keyed = if keyword_next?(p) do
       name = peek(p)
-      ok({expr_of("literal", name.line, name.column, [{"Value", set(literal("atom"), [{"Text", s(name.text)}])}, {"Op", s("keyword")}]), adv_n(p, 2)})
+      ok({expr_of("literal", name.line, name.column, [{"Value", set(literal("atom"), [{"Text", s(key_text(name))}])}, {"Op", s("keyword")}]), adv_n(p, 2)})
     else
       with ok({key, p1}) <- expr_at(p, 0),
            ok({_, p2}) <- expect(p1, "=>", "") do
@@ -1326,9 +1338,9 @@ end
         error(why) -> error(why)
       end
     else
-    if listed and key.kind == "identifier" and ahead(p0, 1).kind == ":" do
+    if listed and keyword_next?(p0) do
       with ok({value, p1}) <- expr_at(adv_n(p0, 2), 0) do
-        name = expr_of("literal", key.line, key.column, [{"Value", set(literal("atom"), [{"Text", s(key.text)}])}])
+        name = expr_of("literal", key.line, key.column, [{"Value", set(literal("atom"), [{"Text", s(key_text(key))}])}])
         pair = expr_of("tuple", key.line, key.column, [{"Op", s("keyword")}, {"Args", AlchemJson.J.list([name, value])}, {"Comments", made_strs(above)}])
         if peek(p1).kind != "," do ok({{Enum.reverse([pair | done]), nul()}, p1}) else elements(adv(p1), listed, [pair | done]) end
       else
