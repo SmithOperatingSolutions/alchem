@@ -9425,9 +9425,9 @@ URI.char_reserved?(integer) -> boolean
 Reports whether a character (its code) is one RFC 3986 reserves: :/?#[]@!$&'()*+,;=
 
 ```elixir
-alx> URI.char_reserved?(58)
+alx> URI.char_reserved?(?:)
 true
-alx> URI.char_reserved?(97)
+alx> URI.char_reserved?(?a)
 false
 ```
 
@@ -9440,9 +9440,9 @@ URI.char_unescaped?(integer) -> boolean
 Reports whether URI.encode leaves a character as it is: a reserved or unreserved one.
 
 ```elixir
-alx> URI.char_unescaped?(47)
+alx> URI.char_unescaped?(?/)
 true
-alx> URI.char_unescaped?(32)
+alx> URI.char_unescaped?(?\s)
 false
 ```
 
@@ -9455,7 +9455,7 @@ URI.char_unreserved?(integer) -> boolean
 Reports whether a character (its code) is one RFC 3986 leaves unreserved: a letter, a digit or -._~
 
 ```elixir
-alx> URI.char_unreserved?(126)
+alx> URI.char_unreserved?(?~)
 true
 ```
 

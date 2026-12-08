@@ -55,6 +55,39 @@ end
 '''
 
 
+# Written as alchem fmt writes it: a one-line @moduledoc, @typedoc and @doc
+# stay strings and a heredoc stays a heredoc, as Elixir's formatter keeps
+# them (#249), and ?a, ?\n, ?\s and -?\s keep their spelling (#240).
+KEPT = '''defmodule Kept do
+  @moduledoc "One line, kept as written."
+
+  @typedoc "What a code is."
+  @type code :: integer
+
+  @doc "A line with \\"quotes\\", a \\\\ and \\#{braces}."
+  def kind(?a) do
+    "a"
+  end
+
+  def kind(c) when c == ?\\n do
+    "newline"
+  end
+
+  def kind(_) do
+    "other"
+  end
+
+  @doc """
+  Two
+  lines.
+  """
+  def main() do
+    IO.inspect([?a, ?\\s, ?é, ??, ?\\\\, ?\\d, -?\\s])
+  end
+end
+'''
+
+
 def verify(compiler):
     spec = spec_from_file_location('build_alchem', ROOT / 'scripts/build-alchem.py')
     builder = module_from_spec(spec)
@@ -88,6 +121,9 @@ def verify(compiler):
         (work / 'm.alc').write_text('defmodule M do\n  def main() do\n' + ''.join(f'    {line}\n' for line in held) + '  end\nend\n')
         done = subprocess.run([str(alchem), 'run', 'm.alc'], capture_output=True, text=True, cwd=work, env=env, timeout=600)
         assert (done.returncode, done.stdout, done.stderr) == (0, '{[nil, 1], [nil], [nil, 1.5], [nil], [nil]}\n', ''), done
+        (work / 'kept.alc').write_text(KEPT)
+        done = subprocess.run([str(alchem), 'fmt', 'kept.alc'], capture_output=True, text=True, cwd=work, env=env, timeout=600)
+        assert done.returncode == 0 and (work / 'kept.alc').read_text() == KEPT, (done, (work / 'kept.alc').read_text())
         (work / 'm.alc').write_text(REGEXES)
         done = subprocess.run([str(alchem), 'run', 'm.alc'], capture_output=True, text=True, cwd=work, env=env, timeout=600)
         assert (done.returncode, done.stdout, done.stderr) == (0, 'true\n"x+"\ntrue\n"y"\n"z"\n["a", "b"]\n', ''), done
