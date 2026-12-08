@@ -753,6 +753,13 @@ defmodule AlchemFormat do
 
   def line_key(prefix: string, v: AlchemJson.J): string do prefix <> number_text(g(v, "Line")) end
 
+  # The options of import ExUnit.Assertions, only: [...]: ", only: [...]".
+  def directive_options(options: AlchemJson.J): string do
+    case options do
+      AlchemJson.J.null -> ""
+      _ -> ", " <> expr(options, 1)
+    end
+  end
   def module_text(p: AlchemJson.J): string do
     head = remarks(lines_of(p, "Leading"), 0) <> "defmodule " <> tx(p, "Module") <> " do\n" <> remarks(note(p, "moduledoc"), 1) <> docstring("moduledoc", tx(p, "ModuleDoc"), 1)
     imports = Enum.map(lines_of(p, "Imports"), fn path -> remarks(note(p, "import:" <> path), 1) <> "  import " <> quote_text(path) <> "\n" end)
@@ -762,26 +769,27 @@ defmodule AlchemFormat do
     end)
     doctests = Enum.map(lines_of(p, "Doctests"), fn name -> remarks(note(p, "doctest:" <> name), 1) <> "  doctest " <> name <> "\n" end)
     moduletags = remarks(note(p, "moduletag"), 1) <> join(Enum.map(tags_of(p, ""), fn tag -> "  @moduletag " <> format_tag(tag) <> "\n" end), "")
+    directives = Enum.map(its(p, "Directives"), fn d -> "  " <> tx(d, "Word") <> " " <> tx(d, "Module") <> directive_options(g(d, "Options")) <> "\n" end)
     requires = Enum.map(its(p, "Requires"), fn r -> remarks(note(p, "require:" <> tx(r, "Path")), 1) <> "  require " <> quote_text(tx(r, "Path")) <> " " <> quote_text(tx(r, "Version")) <> "\n" end)
-    constants_before = count(p, ["Imports", "Requires", "Uses", "Doctests", "Tags", "ModuleDoc"]) > 0
+    constants_before = count(p, ["Imports", "Directives", "Requires", "Uses", "Doctests", "Tags", "ModuleDoc"]) > 0
     constants = Enum.map(Enum.with_index(its(p, "Constants")), fn {c, i} ->
       (if i == 0 and constants_before do "\n" else "" end) <> remarks(lines_of(c, "Comments"), 1) <> "  @" <> tx(c, "Name") <> " " <> expr(g(c, "Value"), 1) <> "\n"
     end)
-    types_before = count(p, ["Imports", "Requires", "Uses", "Doctests", "Tags", "Constants", "ModuleDoc"]) > 0
+    types_before = count(p, ["Imports", "Directives", "Requires", "Uses", "Doctests", "Tags", "Constants", "ModuleDoc"]) > 0
     declared = its(p, "Types")
     # Types declared with @type one after another stay together.
     types = Enum.map(Enum.with_index(declared), fn {decl, i} ->
       together = i > 0 and attribute_type?(decl) and attribute_type?(Enum.at(declared, i - 1, decl)) and tx(decl, "Doc") == ""
       (if not together and (i > 0 or types_before) do "\n" else "" end) <> type_text(p, decl)
     end)
-    protocols_before = count(p, ["Imports", "Requires", "Types", "Doctests", "Tags", "Constants", "ModuleDoc"]) > 0
+    protocols_before = count(p, ["Imports", "Directives", "Requires", "Types", "Doctests", "Tags", "Constants", "ModuleDoc"]) > 0
     protocols = Enum.map(Enum.with_index(its(p, "Protocols")), fn {protocol, i} -> (if i > 0 or protocols_before do "\n" else "" end) <> protocol_text(p, protocol) end)
-    macros_before = count(p, ["Imports", "Requires", "Types", "Protocols", "Doctests", "Tags", "Constants", "ModuleDoc"]) > 0
+    macros_before = count(p, ["Imports", "Directives", "Requires", "Types", "Protocols", "Doctests", "Tags", "Constants", "ModuleDoc"]) > 0
     macros = Enum.map(Enum.with_index(its(p, "Macros")), fn {macro, i} -> (if i > 0 or macros_before do "\n" else "" end) <> macro_text(p, macro) end)
-    functions_before = count(p, ["Imports", "Requires", "Types", "Protocols", "Macros", "Doctests", "Tags", "Constants", "ModuleDoc"]) > 0
+    functions_before = count(p, ["Imports", "Directives", "Requires", "Types", "Protocols", "Macros", "Doctests", "Tags", "Constants", "ModuleDoc"]) > 0
     empty: list[string] = []
     functions = functions_text(p, its(p, "Functions"), 0, functions_before, empty, "", empty)
-    head <> join(imports, "") <> join(uses, "") <> join(doctests, "") <> moduletags <> join(requires, "") <> join(constants, "") <> join(types, "") <> join(protocols, "") <> join(macros, "") <> functions <> remarks(lines_of(p, "Trailing"), 1) <> "end\n"
+    head <> join(imports, "") <> join(directives, "") <> join(uses, "") <> join(doctests, "") <> moduletags <> join(requires, "") <> join(constants, "") <> join(types, "") <> join(protocols, "") <> join(macros, "") <> functions <> remarks(lines_of(p, "Trailing"), 1) <> "end\n"
   end
 
   def type_text(p: AlchemJson.J, decl: AlchemJson.J): string do
@@ -954,8 +962,11 @@ defmodule AlchemFormat do
       typed = if tx(f, "Type") != "void" do ": " <> spaced(tx(f, "Type")) else "" end
       head = indent(at) <> keyword <> " " <> name <> "(" <> params(its(f, "Params")) <> ")" <> typed
       if tx(f, "Extern") != "" do head <> " = " <> quote_text(tx(f, "Extern")) <> "\n" else
+      # The head of a function of clauses, giving their defaults: no body.
+      if truth(f, "Head") do head <> "\n" else
         guard = if present?(g(f, "Guard")) do " when " <> expr(g(f, "Guard"), at) else "" end
         head <> guard <> " do\n" <> block(its(f, "Body"), at + 1) <> indent(at) <> "end\n"
+      end
       end
     end
   end

@@ -36,6 +36,13 @@ defmodule AlchemTagged do
       ["param", typ] ->
         stop = param_end(text, at, 0)
         if at < 0 or stop < 0 do [] else [%Edit{start: stop, stop: stop, text: ": " <> compiled_type(typ, module, tables)}] end
+      # (And the default a head of the function's clauses gives.)
+      ["param", typ, given] ->
+        stop = param_end(text, at, 0)
+        if at < 0 or stop < 0 do [] else [%Edit{start: stop, stop: stop, text: ": " <> compiled_type(typ, module, tables) <> " \\\\ " <> given}] end
+      ["default", given] ->
+        stop = param_end(text, at, 0)
+        if at < 0 or stop < 0 do [] else [%Edit{start: stop, stop: stop, text: " \\\\ " <> given}] end
       ["result", typ] ->
         # (A protocol's function is placed at its def.)
         open = name_end(text, if AlchemLexer.starts?(text, at, "def ") do at + 4 else at end)
@@ -351,7 +358,7 @@ defmodule AlchemTagged do
     end
   end
   def rewritten_plain(given: list[tuple[string, string]], made_all: list[tuple[string, integer, integer, string, integer]]): list[tuple[string, string]] do
-    {files, made_moved} = sigils_first(Enum.map(given, fn {path, text} -> {path, if String.contains?(text, "def") do bracketed(text) else text end} end), made_all)
+    {files, made_moved} = sigils_first(Enum.map(given, fn {path, text} -> {path, directives_blanked(if String.contains?(text, "def") do bracketed(text) else text end)} end), made_all)
     made = protocols_placed(files, errors_kept(Enum.map(files, fn {_, text} -> text end), made_moved))
     declaring = Enum.any?(files, fn {_, text} -> String.contains?(text, "@type") or String.contains?(text, "@opaque") or served?(text) or String.contains?(text, "defstruct") or String.contains?(text, "defexception") or errors_named(text) != [] or erlang_text?(text) or String.contains?(text, ", do:") end)
     spelled = Enum.filter(files, fn {_, text} -> elixir_spelled?(text) end) != []
@@ -2827,6 +2834,34 @@ defmodule AlchemTagged do
   end
   # The sigils written anew before anything else is (sigil_edits), and
   # where the checker saw something after one on its line, moved as far.
+  # import ExUnit.Assertions, require Logger and @spec in a module, as
+  # Elixir writes them: the checker takes them, and they make no code, so
+  # the compiler is given spaces where they stand (the places of what
+  # follows are kept). A @spec goes on while a bracket it opens is open.
+  def directives_blanked(text: string): string do
+    if not String.contains?(text, "import ExUnit") and not String.contains?(text, "require ") and not String.contains?(text, "@spec ") and not String.contains?(text, "\\\\") do text else
+      {lines, _, _} = Enum.reduce(String.split(text, "\n"), {[], 0, false}, fn line, {done, open, after} -> directive_blank(line, done, open, after) end)
+      Enum.join(Enum.reverse(lines), "\n")
+    end
+  end
+  # open: the brackets a @spec has open; after: its line ended in ::, the
+  # result on the next.
+  def directive_blank(line: string, done: list[string], open: integer, after: boolean): tuple[list[string], integer, boolean] do
+    blank = String.duplicate(" ", byte_size(line))
+    colons = String.ends_with?(String.trim(line), "::")
+    if open > 0 or after do {[blank | done], max(open + bracket_count(line), 0), colons} else
+      if String.starts_with?(String.trim_leading(line), "@spec ") do {[blank | done], max(bracket_count(line), 0), colons} else
+        # (And the head of a function of clauses, def f(a, b \\\\ 0) with no
+        # body: the checker gives its defaults to the clauses.)
+        if Regex.match?(~r/^\s*(import ExUnit(\.[A-Z][A-Za-z0-9_]*)*(,.*)?|require [A-Z][A-Za-z0-9_.]*|defp? [a-z_][A-Za-z0-9_]*[?!]?\(.*\\\\.*\))\s*$/, line) do {[blank | done], 0, false} else {[line | done], 0, false} end
+      end
+    end
+  end
+  def bracket_count(line: string): integer do
+    opened = length(String.split(line, "(")) + length(String.split(line, "[")) + length(String.split(line, "{"))
+    closed = length(String.split(line, ")")) + length(String.split(line, "]")) + length(String.split(line, "}"))
+    opened - closed
+  end
   def sigils_first(files: list[tuple[string, string]], made_all: list[tuple[string, integer, integer, string, integer]]): tuple[list[tuple[string, string]], list[tuple[string, integer, integer, string, integer]]] do
     done = Enum.map(files, fn {path, text} -> {path, text, if escaped_sigil?(text) do Enum.sort_by(sigil_edits(text, line_starts(text)), fn e -> 0 - e.start end) else [] end} end)
     texts = Enum.map(done, fn {path, text, es} -> {path, if es == [] do text else applied(text, es) end} end)
@@ -3939,7 +3974,7 @@ defmodule AlchemTagged do
   # A bundle (tools/alchem-bundle.alc: "#alchem-bundle N", a line
   # "# length path" for each file, then the files) with its files rewritten.
   def bundle_rewritten(bundle: string, made: list[tuple[string, integer, integer, string, integer]]): string do
-    if errors_kept([bundle], made) == [] and errors_named(bundle) == [] and not erlang_text?(bundle) and not String.contains?(bundle, ", do:") and not String.contains?(bundle, "@type") and not String.contains?(bundle, "@opaque") and not elixir_spelled?(bundle) and not served?(bundle) and not String.contains?(bundle, "<<") and not String.contains?(bundle, "match?(") and not escaped_sigil?(bundle) and bracketed(bundle) == bundle do bundle else
+    if errors_kept([bundle], made) == [] and errors_named(bundle) == [] and not erlang_text?(bundle) and not String.contains?(bundle, ", do:") and not String.contains?(bundle, "@type") and not String.contains?(bundle, "@opaque") and not elixir_spelled?(bundle) and not served?(bundle) and not String.contains?(bundle, "<<") and not String.contains?(bundle, "match?(") and not escaped_sigil?(bundle) and bracketed(bundle) == bundle and directives_blanked(bundle) == bundle do bundle else
       case bundle_files(bundle) do
         none -> bundle
         some(files) ->
