@@ -254,7 +254,7 @@ defmodule AlchemFormat do
   def keyword?(item: AlchemJson.J): boolean do tx(item, "Kind") == "tuple" and tx(item, "Op") == "keyword" end
   def keyword_text(item: AlchemJson.J, n: integer): string do
     args = its(item, "Args")
-    tx(g(first(args), "Value"), "Text") <> ": " <> expr(Enum.at(args, 1, AlchemJson.J.null), n)
+    atom_written(tx(g(first(args), "Value"), "Text")) <> ": " <> expr(Enum.at(args, 1, AlchemJson.J.null), n)
   end
 
   def expr(e: AlchemJson.J, n: integer): string do
@@ -287,7 +287,7 @@ defmodule AlchemFormat do
         keys = its(e, "Keys")
         args = Enum.map(Enum.with_index(args_of(e, n)), fn {a, k} ->
           key = Enum.at(keys, k, AlchemJson.J.null)
-          if tx(key, "Op") == "keyword" do tx(g(key, "Value"), "Text") <> ": " <> a else expr(key, n) <> " => " <> a end
+          if tx(key, "Op") == "keyword" do atom_written(tx(g(key, "Value"), "Text")) <> ": " <> a else expr(key, n) <> " => " <> a end
         end)
         base = if present?(g(e, "Left")) do expr(g(e, "Left"), n) <> " | " else "" end
         "%{" <> base <> join(args, ", ") <> "}"
@@ -537,7 +537,7 @@ defmodule AlchemFormat do
             written = lines_of(p, "Labels")
             keyed = Enum.map(Enum.with_index(parts), fn {part, k} ->
               key = Enum.at(keys, k, AlchemJson.J.null)
-              if tx(key, "Kind") == "atom" and tx(key, "Text") in written do tx(key, "Text") <> ": " <> part else literal(key) <> " => " <> part end
+              if tx(key, "Kind") == "atom" and tx(key, "Text") in written do atom_written(tx(key, "Text")) <> ": " <> part else literal(key) <> " => " <> part end
             end)
             "%{" <> join(keyed, ", ") <> "}"
           "tuple" -> "{" <> join(parts, ", ") <> "}"
@@ -677,9 +677,65 @@ defmodule AlchemFormat do
 
   def format(source: string): result[string, string] do
     case AlchemParse.parse(source) do
-      ok(tree) -> ok(shebang_kept(source, module_text(spaced(tree, blank_lines(source)))))
+      ok(tree) ->
+        blanks = blank_lines(source)
+        ok(shebang_kept(source, module_text(kept_forms(spaced(tree, blanks), String.split(source, "\n"), blanks))))
       error(why) -> error(why)
     end
+  end
+
+  # Elixir's formatter keeps a function written def f(x), do: value as it
+  # is written, and functions written one after another with no blank line
+  # between them so: what the source says of each function (OneLine,
+  # Joined), which the parser's tree does not hold.
+  def kept_forms(j: AlchemJson.J, lines: list[string], blanks: map[integer, boolean]): AlchemJson.J do
+    case j do
+      AlchemJson.J.list(items) -> AlchemJson.J.list(Enum.map(items, fn i -> kept_forms(i, lines, blanks) end))
+      AlchemJson.J.object(fields) ->
+        AlchemJson.J.object(Enum.map(fields, fn {k, v} ->
+          if k == "Functions" do {k, AlchemJson.J.list(forms_marked(AlchemJson.items_of(v), lines, blanks, ""))} else {k, kept_forms(v, lines, blanks)} end
+        end))
+      _ -> j
+    end
+  end
+  def forms_marked(functions: list[AlchemJson.J], lines: list[string], blanks: map[integer, boolean], last: string): list[AlchemJson.J] do
+    case functions do
+      [] -> []
+      [f | rest] ->
+        line = AlchemJson.int_of(AlchemJson.get(f, "Line"))
+        key = "group:" <> tx(f, "Group") <> "/" <> tx(f, "Protocol") <> "/" <> tx(f, "For")
+        one = tx(f, "Test") == "" and one_line_def?(lines, line)
+        # (Not one with a doc, a comment or an attribute above it, @spec:
+        # the blank line, where there is one, is above them.)
+        above = String.trim(Enum.at(lines, line - 2, ""))
+        plain = tx(f, "Doc") == "" and lines_of(f, "Comments") == []
+        # (The first function: none above it where none stands above its
+        # attributes in the source, as after @moduledoc or use.)
+        top = lead_top(lines, line)
+        # (Not the first of a defimpl, a describe or a test, whose blank line
+        # is above their block, nor one below a block's end, which Elixir's
+        # formatter gives a blank line after.)
+        lone = tx(f, "Protocol") == "" and tx(f, "Group") == "" and tx(f, "Test") == "" and String.trim(Enum.at(lines, top - 2, "")) != "end"
+        joined = if last == "" do plain and lone and top > 1 and not blank_above?(blanks, top) else last == key and line > 1 and not blank_above?(blanks, line) and plain and not String.starts_with?(above, "@") and above != "" and above != "end" end
+        marked = case f do
+          AlchemJson.J.object(fs) -> AlchemJson.J.object(fs ++ [{"OneLine", AlchemJson.bool(one)}, {"Joined", AlchemJson.bool(joined)}])
+          other -> other
+        end
+        [marked | forms_marked(rest, lines, blanks, key)]
+    end
+  end
+  # The first line of what is written for a function: its line, or the
+  # first of the attributes of one line right above it (@spec, @native),
+  # @moduledoc and @doc aside.
+  def lead_top(lines: list[string], line: integer): integer do
+    above = String.trim(Enum.at(lines, line - 2, ""))
+    if line > 1 and String.starts_with?(above, "@") and not String.starts_with?(above, "@moduledoc") and not String.starts_with?(above, "@doc") do lead_top(lines, line - 1) else line end
+  end
+  # def f(x), do: value on the line of its name, or with do: on the next.
+  def one_line_def?(lines: list[string], line: integer): boolean do
+    text = Enum.at(lines, line - 1, "")
+    next = String.trim(Enum.at(lines, line, ""))
+    Regex.match?(~r/^\s*defp?\s.*,\s*do:/, text) or (Regex.match?(~r/^\s*defp?\s.*,\s*$/, text) and String.starts_with?(next, "do:"))
   end
 
   # A blank line between two statements of a body stays, one for several,
@@ -755,6 +811,13 @@ defmodule AlchemFormat do
 
   def line_key(prefix: string, v: AlchemJson.J): string do prefix <> number_text(g(v, "Line")) end
 
+  # The options of import ExUnit.Assertions, only: [...]: ", only: [...]".
+  def directive_options(options: AlchemJson.J): string do
+    case options do
+      AlchemJson.J.null -> ""
+      _ -> ", " <> expr(options, 1)
+    end
+  end
   def module_text(p: AlchemJson.J): string do
     head = remarks(lines_of(p, "Leading"), 0) <> "defmodule " <> tx(p, "Module") <> " do\n" <> remarks(note(p, "moduledoc"), 1) <> docstring("moduledoc", tx(p, "ModuleDoc"), 1)
     imports = Enum.map(lines_of(p, "Imports"), fn path -> remarks(note(p, "import:" <> path), 1) <> "  import " <> quote_text(path) <> "\n" end)
@@ -764,26 +827,27 @@ defmodule AlchemFormat do
     end)
     doctests = Enum.map(lines_of(p, "Doctests"), fn name -> remarks(note(p, "doctest:" <> name), 1) <> "  doctest " <> name <> "\n" end)
     moduletags = remarks(note(p, "moduletag"), 1) <> join(Enum.map(tags_of(p, ""), fn tag -> "  @moduletag " <> format_tag(tag) <> "\n" end), "")
+    directives = Enum.map(its(p, "Directives"), fn d -> "  " <> tx(d, "Word") <> " " <> tx(d, "Module") <> directive_options(g(d, "Options")) <> "\n" end)
     requires = Enum.map(its(p, "Requires"), fn r -> remarks(note(p, "require:" <> tx(r, "Path")), 1) <> "  require " <> quote_text(tx(r, "Path")) <> " " <> quote_text(tx(r, "Version")) <> "\n" end)
-    constants_before = count(p, ["Imports", "Requires", "Uses", "Doctests", "Tags", "ModuleDoc"]) > 0
+    constants_before = count(p, ["Imports", "Directives", "Requires", "Uses", "Doctests", "Tags", "ModuleDoc"]) > 0
     constants = Enum.map(Enum.with_index(its(p, "Constants")), fn {c, i} ->
       (if i == 0 and constants_before do "\n" else "" end) <> remarks(lines_of(c, "Comments"), 1) <> "  @" <> tx(c, "Name") <> " " <> expr(g(c, "Value"), 1) <> "\n"
     end)
-    types_before = count(p, ["Imports", "Requires", "Uses", "Doctests", "Tags", "Constants", "ModuleDoc"]) > 0
+    types_before = count(p, ["Imports", "Directives", "Requires", "Uses", "Doctests", "Tags", "Constants", "ModuleDoc"]) > 0
     declared = its(p, "Types")
     # Types declared with @type one after another stay together.
     types = Enum.map(Enum.with_index(declared), fn {decl, i} ->
       together = i > 0 and attribute_type?(decl) and attribute_type?(Enum.at(declared, i - 1, decl)) and tx(decl, "Doc") == ""
       (if not together and (i > 0 or types_before) do "\n" else "" end) <> type_text(p, decl)
     end)
-    protocols_before = count(p, ["Imports", "Requires", "Types", "Doctests", "Tags", "Constants", "ModuleDoc"]) > 0
+    protocols_before = count(p, ["Imports", "Directives", "Requires", "Types", "Doctests", "Tags", "Constants", "ModuleDoc"]) > 0
     protocols = Enum.map(Enum.with_index(its(p, "Protocols")), fn {protocol, i} -> (if i > 0 or protocols_before do "\n" else "" end) <> protocol_text(p, protocol) end)
-    macros_before = count(p, ["Imports", "Requires", "Types", "Protocols", "Doctests", "Tags", "Constants", "ModuleDoc"]) > 0
+    macros_before = count(p, ["Imports", "Directives", "Requires", "Types", "Protocols", "Doctests", "Tags", "Constants", "ModuleDoc"]) > 0
     macros = Enum.map(Enum.with_index(its(p, "Macros")), fn {macro, i} -> (if i > 0 or macros_before do "\n" else "" end) <> macro_text(p, macro) end)
-    functions_before = count(p, ["Imports", "Requires", "Types", "Protocols", "Macros", "Doctests", "Tags", "Constants", "ModuleDoc"]) > 0
+    functions_before = count(p, ["Imports", "Directives", "Requires", "Uses", "Types", "Protocols", "Macros", "Doctests", "Tags", "Constants", "ModuleDoc"]) > 0
     empty: list[string] = []
     functions = functions_text(p, its(p, "Functions"), 0, functions_before, empty, "", empty)
-    head <> join(imports, "") <> join(uses, "") <> join(doctests, "") <> moduletags <> join(requires, "") <> join(constants, "") <> join(types, "") <> join(protocols, "") <> join(macros, "") <> functions <> remarks(lines_of(p, "Trailing"), 1) <> "end\n"
+    head <> join(imports, "") <> join(directives, "") <> join(uses, "") <> join(doctests, "") <> moduletags <> join(requires, "") <> join(constants, "") <> join(types, "") <> join(protocols, "") <> join(macros, "") <> functions <> remarks(lines_of(p, "Trailing"), 1) <> "end\n"
   end
 
   def type_text(p: AlchemJson.J, decl: AlchemJson.J): string do
@@ -921,7 +985,12 @@ defmodule AlchemFormat do
         {closed, open1} = close_to(p, open, shared, [])
         block_name = impl_block(f)
         ended = if block_name != implementing and implementing != "" do remarks(note(p, "ends:impl:" <> implementing), 2) <> "  end\n" else "" end
-        gap = if i > 0 or before do "\n" else "" end
+        # (Functions written one after another stay so where each is a
+        # line of its own; one of several lines has a blank line on each
+        # side, as Elixir's formatter gives it.)
+        own = function_text(f, length(open1) + 1)
+        joined = if i == 0 do truth(f, "Joined") else truth(f, "Joined") and done != [] and one_line?(own) and ends_one_line?(hd(done)) end
+        gap = if (i > 0 or before) and not joined do "\n" else "" end
         started = if block_name != implementing and block_name != "" do remarks(note(p, "impl:" <> block_name), 1) <> "  defimpl " <> tx(f, "Protocol") <> ", for: " <> tx(f, "For") <> " do\n" else "" end
         inner = if block_name != "" do 1 else 0 end
         {described, open2} = open_describes(p, open1, Enum.drop(path, shared), [])
@@ -930,6 +999,17 @@ defmodule AlchemFormat do
         text = closed <> ended <> gap <> started <> described <> lead <> function_text(f, length(open2) + 1)
         functions_text(p, rest, i + 1, before, open2, block_name, [text | done])
     end
+  end
+
+  # A text of one line, the newlines before and after it aside.
+  def one_line?(text: string): boolean do
+    not String.contains?(String.trim(text), "\n")
+  end
+  # A function's text whose last line is the whole function, def ... do: ...
+  # (what is above it, a doc or @spec, aside).
+  def ends_one_line?(text: string): boolean do
+    last = String.trim(List.last(String.split(String.trim(text), "\n"), ""))
+    String.starts_with?(last, "def ") or String.starts_with?(last, "defp ")
   end
 
   # Each @impl above the i-th function, with the comments above it; the
@@ -956,8 +1036,19 @@ defmodule AlchemFormat do
       typed = if tx(f, "Type") != "void" do ": " <> spaced(tx(f, "Type")) else "" end
       head = indent(at) <> keyword <> " " <> name <> "(" <> params(its(f, "Params")) <> ")" <> typed
       if tx(f, "Extern") != "" do head <> " = " <> quote_text(tx(f, "Extern")) <> "\n" else
+      # The head of a function of clauses, giving their defaults: no body.
+      if truth(f, "Head") do head <> "\n" else
         guard = if present?(g(f, "Guard")) do " when " <> expr(g(f, "Guard"), at) else "" end
-        head <> guard <> " do\n" <> block(its(f, "Body"), at + 1) <> indent(at) <> "end\n"
+        valued = trim_space(block(its(f, "Body"), 0))
+        if truth(f, "OneLine") and length(its(f, "Body")) == 1 and valued != "" and not String.contains?(valued, "\n") do
+          # (Past the line's 98 columns, do: goes on the next line, as
+          # Elixir's formatter puts it.)
+          kept = head <> guard <> ", do: " <> valued
+          if String.length(kept) <= 98 do kept <> "\n" else head <> guard <> ",\n" <> indent(at + 1) <> "do: " <> valued <> "\n" end
+        else
+          head <> guard <> " do\n" <> block(its(f, "Body"), at + 1) <> indent(at) <> "end\n"
+        end
+      end
       end
     end
   end

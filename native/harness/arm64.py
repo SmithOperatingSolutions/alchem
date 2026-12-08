@@ -9,6 +9,8 @@ import re
 import subprocess
 import sys
 import tempfile
+import threads
+from concurrent.futures import ThreadPoolExecutor
 from run import ARM64_RUN, ROOT
 import long_types
 
@@ -123,8 +125,11 @@ def self_hosted(root,compiler,arm):
     made=subprocess.run([str(arm)],input=source,capture_output=True,env={'PATH':''},timeout=600)
     assert made.returncode==0 and made.stdout[18:20]==b'\xb7\x00',('the compiler built for ARM64',made.returncode,made.stderr[:200])
     hosted=root/'compiler-arm64-hosted';hosted.unlink(missing_ok=True);hosted.write_bytes(made.stdout);hosted.chmod(0o700)
-    again=subprocess.run([*ARM64_RUN,str(hosted)],input=source,capture_output=True,timeout=1200)
-    reference=subprocess.run([str(compiler)],input=source,capture_output=True,env={'PATH':''},timeout=600)
+    # The x86-64 compiler's answer is made while QEMU runs the hosted one.
+    with ThreadPoolExecutor(1) as aside:
+        answered=aside.submit(subprocess.run,[str(compiler)],input=source,capture_output=True,env={'PATH':''},timeout=600)
+        again=subprocess.run([*ARM64_RUN,str(hosted)],input=source,capture_output=True,timeout=1200)
+        reference=answered.result()
     assert (again.returncode,again.stderr)==(0,b'') and again.stdout==reference.stdout,('the compiler under QEMU',again.returncode,again.stderr[:200],len(again.stdout),len(reference.stdout))
     return len(source)
 
@@ -134,23 +139,31 @@ def verify(compiler):
     spec=spec_from_file_location('build_arm64',ROOT/'scripts/build-arm64.py');build=module_from_spec(spec);spec.loader.exec_module(build)
     with tempfile.TemporaryDirectory(prefix='alchem-arm64-') as d:
         root=Path(d)
-        words=encoders(root,compiler)
-        arm=root/'alchem-compiler-arm64';build.build(compiler,arm)
-        ran=0
-        for source in RUNS:
+        arm=root/'alchem-compiler-arm64'
+        def run(index,source):
             native=subprocess.run([str(compiler)],input=source.encode(),capture_output=True,env={'PATH':''},timeout=120)
-            reference=root/'reference';reference.unlink(missing_ok=True);reference.write_bytes(native.stdout);reference.chmod(0o700)
+            reference=root/f'reference{index}';reference.unlink(missing_ok=True);reference.write_bytes(native.stdout);reference.chmod(0o700)
             done=subprocess.run([str(reference)],capture_output=True,env={'PATH':''},timeout=120)
             expected=(done.returncode,done.stdout,done.stderr)
             made=subprocess.run([str(arm)],input=source.encode(),capture_output=True,env={'PATH':''},timeout=120)
             assert made.returncode==0 and made.stdout[:4]==b'\x7fELF' and made.stdout[18:20]==b'\xb7\x00',('ARM64 compiler output',source,made.returncode,made.stdout[:20])
-            program=root/'program';program.unlink(missing_ok=True);program.write_bytes(made.stdout);program.chmod(0o700)
-            run=subprocess.run([*ARM64_RUN,str(program)],capture_output=True,env={'PATH':''},timeout=120)
-            assert (run.returncode,run.stdout,run.stderr)==expected,('ARM64 run',source,run.returncode,run.stdout,run.stderr[:300])
-            ran+=1
-        long=long_types.verify(arm,ARM64_RUN,long_types.chosen)
-        entries=compiler_entry(root,compiler,arm)
-        size=self_hosted(root,compiler,arm)
+            program=root/f'program{index}';program.unlink(missing_ok=True);program.write_bytes(made.stdout);program.chmod(0o700)
+            ran=subprocess.run([*ARM64_RUN,str(program)],capture_output=True,env={'PATH':''},timeout=120)
+            assert (ran.returncode,ran.stdout,ran.stderr)==expected,('ARM64 run',source,ran.returncode,ran.stdout,ran.stderr[:300])
+        # The encoders need no ARM64 compiler: they are checked while it is
+        # built. Then what it compiles is run side by side (harness/threads.py)
+        # and checked in the order written here, the longest started first.
+        with ThreadPoolExecutor(threads.count()) as pool:
+            encoded=pool.submit(encoders,root,compiler)
+            build.build(compiler,arm)
+            jobs=[lambda:self_hosted(root,compiler,arm),lambda:long_types.verify(arm,ARM64_RUN,long_types.chosen),lambda:compiler_entry(root,compiler,arm)]
+            jobs+=[(lambda i=i,s=s:run(i,s)) for i,s in enumerate(RUNS)]
+            futures=[pool.submit(job) for job in jobs]
+            words=encoded.result()
+            for i in [3+i for i in range(len(RUNS))]+[1,2,0]:
+                futures[i].result()
+        size,long,entries=(f.result() for f in futures[:3])
+        ran=len(RUNS)
     print(f'PASS arm64: {words} encoded instructions as GNU as encodes them; {ran} programs compiled for ARM64 run under QEMU, and {long} of types of many parts and long descriptions (long_types.py);'
           f' a compiler entry answers {entries} inputs as its x86-64 build; the compiler built for ARM64 compiles its {size:,} bytes of source under QEMU to the x86-64 compiler, byte for byte')
 

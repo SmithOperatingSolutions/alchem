@@ -9,6 +9,8 @@ import re
 import subprocess
 import sys
 import tempfile
+import threads
+from concurrent.futures import ThreadPoolExecutor
 
 import long_types
 from elixir_forms import options, tested, differ, ended
@@ -1990,25 +1992,31 @@ TESTS=[({'g0_test.alc': 'defmodule Main do\n'
 
 def verify(compiler):
     with tempfile.TemporaryDirectory(prefix='alchem-described-') as d:
-        out=Path(d)/'out'
-        for source,status,stdout,stderr in RUNS:
+        # Every case is a program of its own: built and run side by side
+        # (harness/threads.py), checked in the order written here.
+        def ran(index,source,status,stdout,stderr):
             result=subprocess.run([str(compiler)],input=source.encode(),capture_output=True,env={'PATH':''},timeout=120)
             assert (result.returncode,result.stderr)==(0,b''),(source,result.returncode,result.stderr)
-            out.unlink(missing_ok=True);out.write_bytes(result.stdout);out.chmod(0o700)
+            out=Path(d)/f'run{index}';out.unlink(missing_ok=True);out.write_bytes(result.stdout);out.chmod(0o700)
             run=subprocess.run([str(out)],capture_output=True,env={'PATH':''},timeout=120)
             assert (run.returncode,run.stdout,run.stderr)==(ended(status),options(stdout),options(stderr)),(source,run)
-        for source,_ in REJECTS:
+        def rejected(source):
             result=subprocess.run([str(compiler)],input=source.encode(),capture_output=True,env={'PATH':''},timeout=120)
             assert (result.returncode,result.stdout)==(65,b''),(source,result.returncode)
-        for index,(files,entry,status,stdout,stderr) in enumerate(TESTS):
+        def tested_file(index,files,entry,status,stdout,stderr):
             home=Path(d)/str(index);home.mkdir()
             for path,text in files.items():
                 (home/path).parent.mkdir(parents=True,exist_ok=True);(home/path).write_text(text)
             result=subprocess.run([str(compiler)],input=bundler.bundle(home/entry),capture_output=True,env={'PATH':''},timeout=120)
             assert (result.returncode,result.stderr)==(0,b''),(entry,result.returncode,result.stderr)
-            out.unlink(missing_ok=True);out.write_bytes(result.stdout);out.chmod(0o700)
+            out=Path(d)/f'test{index}';out.unlink(missing_ok=True);out.write_bytes(result.stdout);out.chmod(0o700)
             run=subprocess.run([str(out)],capture_output=True,env={'PATH':''},cwd=home,timeout=120)
             assert (run.returncode,re.sub(rb'\(\d+\.\dms\)',b'(Xms)',run.stdout),run.stderr)==(ended(status),tested(stdout),tested(stderr)),(entry,differ((run.returncode,run.stdout,run.stderr),(status,tested(stdout),tested(stderr))))
+        jobs=[(lambda i=i,c=c:ran(i,*c)) for i,c in enumerate(RUNS)]
+        jobs+=[(lambda s=s:rejected(s)) for s,_ in REJECTS]
+        jobs+=[(lambda i=i,c=c:tested_file(i,*c)) for i,c in enumerate(TESTS)]
+        with ThreadPoolExecutor(threads.count()) as pool:
+            threads.ordered(pool,jobs)
     long=long_types.verify(compiler)
     print(f'PASS described: {len(RUNS)} programs and {len(TESTS)} test files run as the pinned compiler runs them, {len(REJECTS)} rejected; inspect, JSON.encode and JSON.decode_as through type variables, generic structs, generic callers, fns, references, the types a read variable may not take, assertions in functions; {long} programs of types of 254 to 5,000 parts, with descriptions on both sides of 64 KiB (long_types.py)')
 
