@@ -169,6 +169,26 @@ def held(alchem, cc, base, loader):
     ran = subprocess.run([str(alchem), 'direct.exs'], cwd=direct, capture_output=True, timeout=300)
     assert (ran.stdout, ran.returncode) == ((TESTS / 'direct.stdout').read_bytes(), 0), ('direct.exs', ran.stdout.decode(errors='replace'), ran.returncode, ran.stderr.decode(errors='replace')[-1000:])
     # C that calls the program back, on its thread and another's
+    # Dirty calls (tests/native/dirty.c): each on a thread of its own while
+    # the program's other processes go on.
+    if callbacks_here():
+        dirty = base / 'dirty'
+        dirty.mkdir()
+        compiled(cc, TESTS / 'dirty.c', dirty / 'dirty.so', '-pthread')
+        shutil.copy(TESTS / 'dirty.exs', dirty / 'dirty.exs')
+        ran = subprocess.run([str(alchem), 'dirty.exs'], cwd=dirty, capture_output=True, timeout=300)
+        assert (ran.stdout, ran.returncode) == ((TESTS / 'dirty.stdout').read_bytes(), 0), ('dirty.exs', ran.stdout.decode(errors='replace'), ran.returncode, ran.stderr.decode(errors='replace')[-1000:])
+        # alchem fmt keeps each @native and @dirty above its @spec, and the
+        # program formatted gives the same; @dirty is refused where it
+        # cannot be: on a function of an alchem_nif.h library, a callback.
+        shutil.copy(TESTS / 'dirty.exs', dirty / 'dirty.alc')
+        made = subprocess.run([str(alchem), 'fmt', 'dirty.alc'], cwd=dirty, capture_output=True, timeout=300)
+        ran = subprocess.run([str(alchem), 'run', 'dirty.alc'], cwd=dirty, capture_output=True, timeout=300)
+        assert made.returncode == 0 and (ran.stdout, ran.returncode) == ((TESTS / 'dirty.stdout').read_bytes(), 0), ('dirty.alc formatted', made.stderr, ran.stdout, ran.stderr.decode(errors='replace')[-1000:])
+        for name, text, place in (('nifdirty.alc', ADDER.replace('  @spec add(', '  @dirty true\n  @spec add(', 1), 'nifdirty.alc:9:3: '), ('calldirty.alc', CALLBACK_DIRTY, 'calldirty.alc:5:3: ')):
+            (dirty / name).write_text(text)
+            ran = subprocess.run([str(alchem), 'check', name], cwd=dirty, capture_output=True, timeout=300)
+            assert ran.returncode != 0 and place + 'unsupported syntax: @dirty is for a function of a system\'s library' in ran.stdout.decode(errors='replace') + ran.stderr.decode(errors='replace'), (name, ran.returncode, ran.stdout, ran.stderr)
     # (tests/native/callbacks.c).
     if callbacks_here():
         calls = base / 'callbacks'
@@ -225,6 +245,26 @@ def held(alchem, cc, base, loader):
         ran = subprocess.run([str(small / name)], cwd=small, capture_output=True, timeout=300)
         assert (ran.stdout, ran.returncode) == (printed, 0), (name, ran.stdout, ran.returncode, ran.stderr.decode(errors='replace')[-1000:])
     return expected.count(10), asked
+
+
+# A callback marked dirty, which is refused (spec/alchem-native.md, "Dirty
+# calls").
+CALLBACK_DIRTY = '''defmodule LibC do
+  use NIF, linux: "libc.so.6", macos: "/usr/lib/libSystem.B.dylib", windows: "msvcrt.dll"
+
+  @dirty true
+  @spec compare(NIF.pointer(), NIF.pointer()) :: NIF.i32()
+  def compare(a, b) do
+    a - b
+  end
+end
+
+defmodule Main do
+  def main() do
+    IO.inspect(NIF.callback(&LibC.compare/2))
+  end
+end
+'''
 
 
 def spec_programs():
@@ -305,7 +345,7 @@ def callbacks_here():
 
 
 def passed(name, where, lines, asked):
-    print(f'PASS {name}: {where}the {lines} lines of tests/native/conform.exs are what Elixir prints with the same library built for the BEAM{"" if asked is None else " (asked here too)" if isinstance(asked, bytes) else " (the Elixir here did not run it: " + asked + ")"}; {len(FAILING) - 2} libraries that are not there or not as declared fail with the reason, a type a native function does not take is refused where its @spec is, a library\'s own thread wakes the program through a signal, plain C is called as a system\'s library{" and calls the program back" if callbacks_here() else ""}, and NIF.load gives Elixir\'s {{:error, {{:load_failed, text}}}}; a program without one is static')
+    print(f'PASS {name}: {where}the {lines} lines of tests/native/conform.exs are what Elixir prints with the same library built for the BEAM{"" if asked is None else " (asked here too)" if isinstance(asked, bytes) else " (the Elixir here did not run it: " + asked + ")"}; {len(FAILING) - 2} libraries that are not there or not as declared fail with the reason, a type a native function does not take is refused where its @spec is, a library\'s own thread wakes the program through a signal, plain C is called as a system\'s library{", dirty on threads of its own, and calls the program back" if callbacks_here() else ""}, and NIF.load gives Elixir\'s {{:error, {{:load_failed, text}}}}; a program without one is static')
 
 
 def builder():

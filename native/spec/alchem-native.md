@@ -466,6 +466,81 @@ and the scheduler polls it with the program's other descriptors when none
 can. Notifies that came before a wait are one. `tests/native/ticker.c` is a
 library whose thread does so fifty times while another process runs.
 
+## Dirty calls
+
+A native function holds every process until it returns: the program is one
+thread. A function of a system's library that takes long (a read from a
+device, a compression, a query, a sleep) is marked `@dirty`, as Elixir marks
+a NIF that runs on a dirty scheduler, and runs on a thread of its own while
+the program's other processes go on:
+
+```elixir
+defmodule Archive do
+  use NIF, linux: "libz.so.1", macos: "/usr/lib/libz.dylib", windows: "zlib1.dll"
+
+  @native "compress2"
+  @dirty :cpu_bound
+  @spec compress(NIF.buffer(), NIF.buffer(), binary, NIF.u64(), NIF.i32()) :: NIF.i32()
+  def compress(_out, _size, _data, _length, _level), do: NIF.error(:nif_not_loaded)
+end
+```
+
+- `@dirty true`, `@dirty :io_bound` and `@dirty :cpu_bound` mark the
+  `@spec` that follows, before or after its `@native`; the three are the
+  same here, since every dirty call has a thread of its own. `@dirty false`
+  takes the mark back. Both are attributes as Elixir writes them, one value
+  each, and `alchem fmt` keeps them above their `@spec`.
+- The process that makes the call waits for it as a receive waits: the
+  other processes run, and the scheduler waits for the call's end with the
+  program's other descriptors when none can.
+- The arguments and the result are those of any function of a system's
+  library. What the call's room holds for it (C strings, the bytes of a
+  `binary`, UTF-16 strings) is moved into the call's own memory, since the
+  next native call takes the room; a `NIF.buffer()` is the program's, held
+  by the waiting process, and the collector never moves a value, so the
+  function writes it in place.
+- A function that calls the program back from a dirty call does so from
+  another thread: the callback is asynchronous (C gets 0 at once, and the
+  library's process runs it).
+- **What a window system wants on its main thread** (AppKit, a Win32
+  window's messages, which go to the thread that made the window) is never
+  dirty: every other native call is made on the program's own thread, which
+  is the process's main thread.
+- `@dirty` is refused on a callback, and on a function of a library written
+  against `alchem_nif.h`, whose functions build what they give with the
+  `alchem_env`, which is the program's thread's: such a library runs what is
+  slow on a thread of its own and notifies a signal (below).
+
+How it is made (`Kernel._nif_dirty`):
+
+1. The call is placed in a job of its own (a page or more), laid out as the
+   block is for a native call: the integers from 0 (X6 and X7 at 680), the
+   floats from 48, how many words go on the stack at 696 and they from 704
+   (on Windows each argument by its place from 704), the function at 1024.
+   The room's bytes are copied after 2048, and the words that pointed into
+   the room point there; the blocks past the room are the job's until it is
+   over.
+2. A pipe of the job's own (its write end at 1008), and a thread
+   (`pthread_create` and `pthread_detach` of the system's C library, found
+   with `dlsym`, or `CreateThread` and `CloseHandle` of kernel32 on
+   Windows; kept at 3216 and 3224 of the block) that starts at 768 of the
+   callbacks' code (`Kernel._nif_dirty_code`, from `spec/nif-dirty-*.s`).
+3. The thread takes none of the program's signals (Linux), places the
+   arguments, calls the function, keeps what it gave (120, and the float
+   register at 112), writes a byte down the pipe (a system call on Linux,
+   libSystem's `write` on macOS, the layer's `nif_notify` on Windows, at
+   1016) and, last of all it does with the job, marks it done (1000).
+4. The process waits for the pipe (`NIF._waited`), then for the mark, and
+   only then closes the pipe and gives back the job: the thread touches
+   nothing of it after the mark.
+
+A thread has the system's stack for a thread: 8 MB on Linux, 512 KB on
+macOS, 1 MB on Windows. `tests/native/dirty.c` and `dirty.exs` sleep in a
+dirty call while another process runs, make four at once, make a call that
+is not dirty for contrast (it holds the others), keep a string given while
+other native calls are made, fill a buffer, read a struct, and give back
+every type, on every system.
+
 ## Resources
 
 The program holds a resource as a `NIF.Resource` (`library/NIF.alc`): a
@@ -506,8 +581,11 @@ library opens when it is loaded, whose destructor is the type's.
   function takes C values of the types its `@spec` writes, where a NIF of
   the BEAM takes terms of any type. An existing NIF library is ported, and
   the same source then serves both.
-- **A native function runs to its end before any process goes on.** A
-  program is one thread; there are no dirty schedulers.
+- **A native function runs to its end before any process goes on**, but
+  one marked `@dirty`, which runs on a thread of its own ("Dirty calls").
+  A program is one thread; Elixir marks a dirty NIF in its C function
+  table, where Alchem marks the function in the program, and only a
+  function of a system's library.
 - **A library's thread does not send messages** (`enif_send`): it calls a
   callback, which runs in the library's process with the types its `@spec`
   writes, or notifies a signal the program waits for with `NIF.wait` and
