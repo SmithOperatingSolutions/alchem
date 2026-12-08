@@ -43,7 +43,16 @@
   def wait(signal: NIF.Resource): atom do
     d = Kernel._nif_res(signal)
     if Sys.peek(d) != 8316291910694871329 do raise("NIF.wait takes a signal, a resource made with alchem_new_signal") end
-    NIF._waited(Sys.peek(d + 8), Kernel._nif_block() + 432, 0)
+    # (On Windows the pipe's reading end is a handle of Windows' own, taken
+    # as a descriptor of the program's the first time, with how the library
+    # closes it when the signal goes.)
+    if Sys.windows() == 1 and Sys.peek(d + 24) < 0 do
+      fd = Sys.call(9006, Sys.peek(d + 8))
+      if fd < 0 do raise("NIF.wait: the signal's pipe cannot be taken (" <> Integer.to_string(fd) <> ")") end
+      Sys.poke(d + 32, Sys.call(9003, 5))
+      Sys.poke(d + 24, fd)
+    end
+    NIF._waited(if Sys.windows() == 1 do Sys.peek(d + 24) else Sys.peek(d + 8) end, Kernel._nif_block() + 432, 0)
   end
 #: _waited/3 needs Process._fdwait/4 Process._g/0 Process._check/1
   def _waited(fd: integer, buffer: integer, got: integer): atom do

@@ -2068,6 +2068,16 @@ static W i64 nif_notify(i64 fd) {
   return imp_WriteFile(handles[fd], &one, 1, &written, 0) ? 0 : -EIO;
 }
 
+/* The descriptor fd closed, and its handle: a library's signal gives back
+   the reading end the program took (alchem_nif.h, alchem_signal_closed).
+   Called from the library's code, with Windows' convention. */
+static W i64 nif_close(i64 fd) {
+  if (fd < 0 || fd >= FDS || !handles[fd]) return -EBADF;
+  imp_CloseHandle(handles[fd]);
+  handles[fd] = 0;
+  return 0;
+}
+
 /* mprotect(address, length, prot): the pages read, written or run as prot
    says (the callbacks' code is written, then run). */
 static i64 sys_mprotect(i64 address, i64 length, i64 prot) {
@@ -2115,7 +2125,8 @@ i64 layer_call(unsigned char *c) {
     }
     if (nr == 3) return is_socket(ARG(c, 0)) ? socket_call(nr, c) : NOT_MINE;
     return NOT_MINE;
-  case 9003: return ARG(c, 0) == 0 ? (i64)nif_dlopen : ARG(c, 0) == 1 ? (i64)nif_dlsym : ARG(c, 0) == 2 ? (i64)nif_dlerror : ARG(c, 0) == 4 ? (i64)nif_notify : -ENOSYS;
+  case 9003: return ARG(c, 0) == 0 ? (i64)nif_dlopen : ARG(c, 0) == 1 ? (i64)nif_dlsym : ARG(c, 0) == 2 ? (i64)nif_dlerror : ARG(c, 0) == 4 ? (i64)nif_notify : ARG(c, 0) == 5 ? (i64)nif_close : -ENOSYS;
+  case 9006: return new_fd((u64)ARG(c, 0));                        /* a handle of a library's, as a descriptor */
   case 10: return sys_mprotect(ARG(c, 0), ARG(c, 1), ARG(c, 2));
   case 1000101: return error_text(ARG(c, 0));
   case 1000102: return full_path(ARG(c, 0));

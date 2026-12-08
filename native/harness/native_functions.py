@@ -83,6 +83,10 @@ FAILING = [
     ('small', 'integer, float', 'twice', 'add(40, 2.0)', 1, b'before\n', 'the native function add of Elixir.Small is declared ii:i by its library, and if:i by its @spec'),
     ('small', 'integer, integer', 'thrice', 'thrice(2)', 1, b'before\n', 'the native function thrice of Elixir.Small is not loaded'),
     ('small', 'integer, pid', 'twice', 'add(40, 2)', 1, b'', ':8:3: unsupported syntax: the @spec of the native function add writes pid: a native function takes and gives integers'),
+    # Past 31 arguments, or 8 floats, the registers and the room of the
+    # stack it is given (alchem_nif.h's 32 words, its alchem_env one).
+    ('small', ', '.join(['integer'] * 32), 'twice', 'add(40, 2)', 1, b'', ':8:3: unsupported syntax: the native function add takes 32 arguments, and a native function takes at most 31'),
+    ('small', ', '.join(['float'] * 9), 'twice', 'add(40, 2)', 1, b'', ':8:3: unsupported syntax: the native function add takes 9 floats, and a native function takes at most 8'),
 ]
 # NIF.callback of a function that is no callback is refused where it stands.
 NO_CALLBACK = '''defmodule Calls do

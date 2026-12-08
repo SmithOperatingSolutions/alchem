@@ -71,9 +71,17 @@ Inside a list, a tuple or a map each value is an `alchem_item`, one word
 read as its type says (`.i`, `.f`, `.s`, `.l`, `.m`; a boolean is 0 or 1 in
 `.i`), so `[{atom, [integer]}]` is `[{a[i]}]` and its items' `.l` are
 tuples whose second item's `.l` is a list of `.i`. A function takes at most
-five arguments that are not floats (a list, a tuple, a map, a string or an
-atom is one), and eight floats. A `@spec` of a native function that writes
-another type, or more arguments, is refused where it stands, with the type:
+31 arguments, its `alchem_env` being the 32nd, eight of them floats at
+most. With five that are not floats or fewer (a list, a tuple, a map, a
+string or an atom is one), those go in the registers after the
+`alchem_env` and the floats in theirs (`Kernel._nif_call0` to
+`_nif_call5`); with more, every argument is a word in its order, placed as
+a system's function's are (`Kernel._nif_callv`, "A system's libraries"),
+so the ones past the registers go on the stack. On macOS such an argument
+takes eight bytes, as there. `conform.c`'s `spread` takes twelve integers
+and `many` twelve arguments of every kind. A `@spec` of a native function
+that writes another type, or more arguments, is refused where it stands,
+with the type:
 
 ```
 adder.exs:8:3: the @spec of the native function add writes pid: a native function takes and gives integers, floats, booleans, binaries (String.t()), atoms, resources (reference()), and lists, tuples and maps of them, and may give :ok
@@ -459,7 +467,12 @@ end
 ```
 
 A signal is a resource holding a pipe whose ends do not block.
-`alchem_notify` writes a byte to it, from any thread. `NIF.wait(signal)`
+`alchem_notify` writes a byte to it, from any thread. On Windows the pipe is
+one of Windows' own (`CreatePipe`, `WriteFile`): the first `NIF.wait` takes
+its reading end as a descriptor of the program's (system call 9006 of the
+layer, which gives the handle a descriptor) and keeps, in the signal, the
+descriptor and how to close it (`nif_close`, 9003 with 5), which the
+signal's destructor calls when the signal goes. `NIF.wait(signal)`
 reads it empty and gives `:ok`; while it is empty the process waits for it
 as a socket's reader does (`Process._fdwait`), so the other processes run,
 and the scheduler polls it with the program's other descriptors when none
@@ -594,11 +607,9 @@ library opens when it is loaded, whose destructor is the type's.
   Elixir counterpart.
 - **A resource is given back after a collection, at the next native call**,
   where the BEAM gives it back when the process that held it collects.
-- **Signals are of Linux and macOS** (`alchem_new_signal` makes a pipe);
-  on Windows a library's thread calls an asynchronous callback instead.
 - **A system's libraries and callbacks** (`use NIF`, `@native`,
   `NIF.callback`) are the program's own: Elixir reaches C only through a
   NIF library. They are Alchem's answer to what Rust's `extern` or Zig's
   C imports do.
-- Not yet: a function of `alchem_nif.h` with more than five arguments that
-  are not floats (a function of a system's library takes up to 32).
+- **A function of `alchem_nif.h` takes 31 arguments at most**, eight of
+  them floats, where a NIF of the BEAM takes any number (its argv).
