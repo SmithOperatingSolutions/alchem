@@ -89,6 +89,76 @@ end
 '''
 
 
+# Functions as Elixir's formatter keeps them (mix format gives this file
+# back unchanged): def f(x), do: value as written, past 98 columns with do:
+# on the next line; functions written one after another without a blank
+# line stay so where each is one line, and one of several lines has a
+# blank line on each side; nothing added under @moduledoc or use.
+KEPT_FUNCTIONS = '''defmodule LibC do
+  use NIF, linux: "libc.so.6", macos: "/usr/lib/libSystem.B.dylib"
+
+  @spec abs(NIF.i64()) :: NIF.i64()
+  def abs(_n), do: NIF.error(:nif_not_loaded)
+end
+
+defmodule Doc do
+  @moduledoc "One line."
+  def a(), do: 1
+end
+
+defmodule Doc2 do
+  @moduledoc """
+  Two.
+  """
+  def b(), do: 2
+
+  def c(x) do
+    x
+  end
+end
+
+defmodule Long do
+  def a_function_with_a_long_name(first_argument, second_argument),
+    do: first_argument + second_argument + 1
+
+  def short(x), do: x
+  def guarded(x) when x > 0, do: :pos
+  def guarded(_), do: :other
+end
+
+defmodule Blocks do
+  def a(x) do
+    x
+  end
+
+  def b(), do: 1
+  def c(), do: 2
+
+  def d(y) do
+    y
+  end
+end
+
+defmodule A do
+  @moduledoc "x"
+  def c(x) do
+    x
+  end
+end
+
+defmodule B do
+  use NIF, linux: "libc.so.6"
+  def d(), do: 1
+end
+
+defmodule C do
+  @moduledoc "y"
+  @spec e() :: integer
+  def e(), do: 1
+end
+'''
+
+
 def verify(compiler):
     spec = spec_from_file_location('build_alchem', ROOT / 'scripts/build-alchem.py')
     builder = module_from_spec(spec)
@@ -133,6 +203,10 @@ def verify(compiler):
             work, done = program('kept', KEPT, ['fmt'], None)
             assert done.returncode == 0 and (work / 'm.alc').read_text() == KEPT, (done, (work / 'm.alc').read_text())
 
+        def kept_functions():
+            work, done = program('kept_functions', KEPT_FUNCTIONS, ['fmt'], None)
+            assert done.returncode == 0 and (work / 'm.alc').read_text() == KEPT_FUNCTIONS, (done, (work / 'm.alc').read_text())
+
         def regexes():
             _, done = program('regexes', REGEXES, ['run'], None)
             assert (done.returncode, done.stdout, done.stderr) == (0, 'true\n"x+"\ntrue\n"y"\n"z"\n["a", "b"]\n', ''), done
@@ -176,7 +250,7 @@ def verify(compiler):
 
         jobs = [(lambda i=i: tests(i)) for i in range(len(parts))] + [kv, programs]
         jobs += [(lambda path=path: check(path)) for path in alone]
-        jobs += [(lambda c=c: reference(*c)) for c in REFERENCES] + [held, kept, regexes]
+        jobs += [(lambda c=c: reference(*c)) for c in REFERENCES] + [held, kept, kept_functions, regexes]
         # Checked in the order of the text before: the programs checked, the
         # references and the three programs, the tests, kv and programs.
         first = len(parts) + 2

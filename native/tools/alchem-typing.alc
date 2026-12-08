@@ -4946,6 +4946,21 @@ defmodule AlchemTyping do
       struct_literal(c, AlchemJson.put_all(e, [{"Kind", AlchemJson.str("struct")}, {"Name", AlchemJson.str(typ)}, {"Labels", AlchemJson.J.list(Enum.map(labels, fn l -> AlchemJson.str(l) end))}]), scope, want, f)
     end
   end
+  # What IO.puts writes of a value that is not a string or a value
+  # String.Chars writes, given to the compiler through a function that makes
+  # its text (-2): of a value that may be nil, an empty line for nil; and
+  # Elixir's chardata, a list of strings or of characters, joined.
+  def shown_given(c: Ctx, e: AlchemJson.J, typ: string): boolean do
+    if typ == "Binary.switch" do present(c, e, "Kernel._switch_shown") else
+      if option_shown(typ) != "" do present(c, e, option_shown(typ)) else
+        if numbers_union?(c, typ) do present(c, e, "inspect") else
+          if typ == "list[string]" do present(c, e, "IO.chardata_to_string") else
+            if typ == "list[integer]" do present(c, e, "List.to_string") else false end
+          end
+        end
+      end
+    end
+  end
   # IO.puts of a string, or as Elixir's of a value String.Chars writes
   # (an integer, a float, an atom or a boolean): given to the compiler as
   # to_string of it (-2).
@@ -4957,7 +4972,7 @@ defmodule AlchemTyping do
       # and its value both: there is no text to give to_string in.
       expanded = num(s, "Line") == num(e, "Line") and num(s, "Column") == num(e, "Column")
       # (A value that may be nil writes an empty line for nil, as Elixir's.)
-      if (typ == "Binary.switch" and not expanded and present(c, e, "Kernel._switch_shown")) or (option_shown(typ) != "" and not expanded and present(c, e, option_shown(typ))) or (numbers_union?(c, typ) and not expanded and present(c, e, "inspect")) do ok({false, scope, next}) else
+      if not expanded and shown_given(c, e, typ) do ok({false, scope, next}) else
       if typ in ["integer", "float", "atom", "boolean"] and not expanded do
         note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), "to_string\u{1E}" <> tx(e, "Kind"), -2))
         ok({false, scope, next})
@@ -8788,7 +8803,15 @@ defmodule AlchemTyping do
         ok({t, next}) ->
           if t == "string" do said_ok(c, e, "Kernel._puts") end
           if t in ["integer", "float", "atom", "boolean"] do said_ok(c, e, "Kernel._puts_" <> t) end
-          if t in ["string", "integer", "float", "atom", "boolean"] do typed("atom", next) else fail(e, "IO.puts requires a string") end
+          if t in ["string", "integer", "float", "atom", "boolean"] do typed("atom", next) else
+            # (Any other value IO.puts writes: its text, then Kernel._puts.)
+            arg = hd(args)
+            expanded = num(arg, "Line") == num(e, "Line") and num(arg, "Column") == num(e, "Column")
+            if not expanded and shown_given(c, arg, t) do
+              said_ok(c, e, "Kernel._puts")
+              typed("atom", next)
+            else fail(e, "IO.puts requires a string") end
+          end
       end
     end
   end
@@ -9480,7 +9503,10 @@ defmodule AlchemTyping do
       shapes = if not replaced do seen else
         Enum.filter(seen, fn sh -> not (String.contains?(sh, "atom") and Enum.any?(seen, fn other -> other != sh and not String.contains?(other, "atom") and hd(String.split(other, ",")) == hd(String.split(sh, ",")) and shape_commas(String.graphemes(other), 0, 0) == shape_commas(String.graphemes(sh), 0, 0) end)) end)
       end
-      if length(shapes) < 2 or not literal_shapes?(shapes) or alike_tuples?(shapes) or Enum.all?(shapes, fn sh -> String.starts_with?(sh, ":") or sh == "atom" end) or tx(fun, "Type") != "void" or local_name(fun) == "main" or tx(fun, "Test") != "" do [] else
+      # (Not where a tail is the program's messages, a receive's that gives
+      # what it takes: the others are shapes of it, after_atoms_noted; but
+      # nil, which makes it a value that may be nil.)
+      if length(shapes) < 2 or (message_type() in shapes and not ("nil" in shapes)) or not literal_shapes?(shapes) or alike_tuples?(shapes) or Enum.all?(shapes, fn sh -> String.starts_with?(sh, ":") or sh == "atom" end) or tx(fun, "Type") != "void" or local_name(fun) == "main" or tx(fun, "Test") != "" do [] else
         # (An integer here and a float there: a number, the library's
         # union that holds either, which arithmetic takes: number_value.)
         # (Plain values of several types, a string here and an integer
@@ -9658,8 +9684,29 @@ defmodule AlchemTyping do
         end
     end
   end
+  # A receive with an arm that takes any message whose after gives an atom
+  # other than nil (after 10 -> :timeout): the atom is one of the shapes
+  # its value may have, as Elixir's, so it is learned as a message of no
+  # values (message_shape), which the union then holds.
+  def after_atoms_noted(c: Ctx, s: AlchemJson.J): boolean do
+    arms = its(s, "Arms")
+    if not Enum.any?(arms, fn a -> tx(g(a, "Pattern"), "Kind") == "name" end) do false else
+      Enum.each(arms, fn a ->
+        if timed_arm?(s, g(a, "Pattern")) do
+          given = after_atom(List.last(its(a, "Body"), nojson()))
+          if given != "" and given != "nil" do note(c, Note.named("message:" <> given <> "/0", [])) end
+        end
+      end)
+      true
+    end
+  end
+  def after_atom(last: AlchemJson.J): string do
+    e = if tx(last, "Kind") == "literal" do last else g(last, "Expr") end
+    if tx(e, "Kind") == "literal" do atom_written(e) else "" end
+  end
   def case_statement(c: Ctx, s: AlchemJson.J, typ: string, scope: map[string, string], result: string, f: Flow): result[tuple[boolean, map[string, string], Flow], tuple[string, string]] do
     otherwise = tx(s, "Name") == "with-else"
+    if tx(s, "Name") == "receive" and typ == message_type() do after_atoms_noted(c, s) end
     # (Arms written as Elixir's over an option: option_arms.)
     s_opt = AlchemJson.put(s, "Arms", AlchemJson.J.list(option_arms(c, s, its(s, "Arms"), typ)))
     reached: result[list[AlchemJson.J], tuple[string, string]] = if otherwise do reachable(c, s_opt, typ, scope) else ok(its(s_opt, "Arms")) end
@@ -10124,13 +10171,22 @@ defmodule AlchemTyping do
             # (A body of no value ends in the {} lambda_tail gives it.)
             # (Not an atom a reduce from nil gives while what its function
             # gives is not known yet: a later walk learns it.)
-            # (Of a body that ends in {} as written, Elixir's def unit, do: {}:
-            # that tuple, a value as any other.)
+            # (Nor nothing from a receive none of whose arms takes a message
+            # sent yet, a shape a later walk learns from a send in a function
+            # whose types are not known yet: receive_tail?. And of a body that
+            # ends in {} as written, Elixir's def unit, do: {}: that tuple, a
+            # value as any other.)
             kept = made == "tuple[]" and unit_tail?(its(fun, "Body"))
-            if not (made == "atom" and nil_reduced?(body)) do note(c, Note.named(result_key(fun), [if not kept and (made == "" or made == "tuple[]" or made == "void") do "void" else made end])) end
+            if not (made == "atom" and nil_reduced?(body)) and not (made == "" and receive_tail?(its(fun, "Body"))) do note(c, Note.named(result_key(fun), [if not kept and (made == "" or made == "tuple[]" or made == "void") do "void" else made end])) end
             if c.gathering do ok(0) else error(located(tx(fun, "Source"), at(fun, "cannot infer the result of " <> local_name(fun) <> " yet"))) end
         end
     end
+  end
+
+  # A body that ends in a receive.
+  def receive_tail?(body: list[AlchemJson.J]): boolean do
+    last = List.last(body, nojson())
+    tx(last, "Kind") == "case" and tx(last, "Name") == "receive"
   end
 
   # A function that ends only by calling itself, a loop of receive that

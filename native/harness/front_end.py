@@ -20,7 +20,8 @@ compiler under test builds, must give the same bytes for every text.
 
 Where alchem follows Elixir and the pinned compiler did not, a digest is of
 what alchem gives: the formatter keeps a blank line between two statements
-of a body, as Elixir's does, the lowering names a function's clauses
+of a body, as Elixir's does, and keeps no blank line where none was written
+between an import and the first function, the lowering names a function's clauses
 (clauses:LINE:COLUMN, where an argument no clause takes fails the call),
 def name do parses, and so does a call written without brackets,
 f a, b, and Enum.zip, List.zip and Stream.zip of a list written out with

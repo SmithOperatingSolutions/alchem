@@ -696,14 +696,17 @@ defmodule AlchemModules do
         third = Enum.at(nv_rest, nv_blank + 2, "")
         own = native_head?(String.trim(head), name, String.trim(nv_given) == "")
         short = own and native_body?(head)
-        long = own and not short and native_body?(second) and String.trim(third) == "end"
-        if libs != "" do (if short or long do native_direct(nv_indent, name, nv_given, result, nv_rest, nv_blank, long, nv_module, libs, if symbol == "" do name else symbol end) else (if own do native_callback_or_dirty(symbol, nv_indent, name, nv_given, result, nv_rest, nv_blank, head, nv_module) else [] end) end) else
+        # Past the line's width, mix format puts do: on a line of its own.
+        wrapped = own and not short and String.ends_with?(String.trim(head), ",") and String.starts_with?(String.trim(second), "do:") and native_body?(second)
+        long = own and not short and not wrapped and native_body?(second) and String.trim(third) == "end"
+        extra = if long do 2 else if wrapped do 1 else 0 end end
+        if libs != "" do (if short or long or wrapped do native_direct(nv_indent, name, nv_given, result, nv_rest, nv_blank, extra, nv_module, libs, if symbol == "" do name else symbol end) else (if own do native_callback_or_dirty(symbol, nv_indent, name, nv_given, result, nv_rest, nv_blank, head, nv_module) else [] end) end) else
         # The types as their letters (native_code): "" for one not taken.
         nv_codes = Enum.map(native_split(nv_given, 0, 0, 0), fn t -> native_code(t) end)
         nv_back = if String.trim(result) == ":ok" do "v" else native_code(result) end
         whole = Enum.filter(nv_codes, fn t -> t != "f" end)
         refused = native_refused(name, native_split(nv_given, 0, 0, 0), nv_codes, result, nv_back, length(whole), length(nv_codes) - length(whole))
-        if not short and not long do [] else
+        if not short and not long and not wrapped do [] else
         if refused != "" do [nv_indent <> "@native_refused__ " <> inspect(refused)] else
           names = Enum.map(Enum.with_index(nv_codes), fn {_, i} -> "n" <> Integer.to_string(i + 1) <> "__" end)
           paired = Enum.zip(names, nv_codes)
@@ -712,7 +715,7 @@ defmodule AlchemModules do
           nv_call = native_stub_call(nv_module, name, nv_codes, nv_back, paired, nv_load, length(whole))
           gives = native_given(nv_back, nv_call)
           written = nv_indent <> "def " <> name <> "(" <> nv_params <> "): " <> native_alchem(nv_back) <> " do " <> gives <> " end"
-          [""] ++ Enum.map(Enum.take(nv_rest, nv_blank), fn _ -> "" end) ++ [written] ++ (if long do ["", ""] else [] end)
+          [""] ++ Enum.map(Enum.take(nv_rest, nv_blank), fn _ -> "" end) ++ [written] ++ List.duplicate("", extra)
         end end end
       _ -> []
     end
@@ -737,7 +740,7 @@ defmodule AlchemModules do
   # C types (native_c), the def written for it finds the function
   # (Kernel._nif_direct) and calls it with its arguments as words in their
   # order (Kernel._nif_invoke).
-  def native_direct(nv_indent: string, name: string, nv_given: string, result: string, nv_rest: list[string], nv_blank: integer, long: boolean, nv_module: string, libs: string, symbol: string): list[string] do
+  def native_direct(nv_indent: string, name: string, nv_given: string, result: string, nv_rest: list[string], nv_blank: integer, extra: integer, nv_module: string, libs: string, symbol: string): list[string] do
     written_types = native_split(nv_given, 0, 0, 0)
     nv_codes = Enum.map(written_types, fn t -> native_c(t) end)
     nv_back = if String.trim(result) == ":ok" do "v" else native_c(result) end
@@ -755,7 +758,7 @@ defmodule AlchemModules do
       nv_order = Enum.join(Enum.map(nv_codes, fn t -> if t == "f32" or t == "f64" do "f" else "i" end end), "")
       nv_call = native_direct_call(symbol) <> "(" <> nv_found <> ", [" <> Enum.join(Enum.map(paired, fn {n, t} -> native_c_enc(t, n) end), ", ") <> "], \"" <> nv_order <> "\")"
       nv_written = nv_indent <> "def " <> name <> "(" <> nv_params <> "): " <> native_c_alchem(nv_back) <> " do " <> native_c_dec(nv_back, nv_call) <> " end"
-      [""] ++ Enum.map(Enum.take(nv_rest, nv_blank), fn _ -> "" end) ++ [nv_written] ++ (if long do ["", ""] else [] end)
+      [""] ++ Enum.map(Enum.take(nv_rest, nv_blank), fn _ -> "" end) ++ [nv_written] ++ List.duplicate("", extra)
     end
   end
   # The C function a @native line names (the function's own name where it
