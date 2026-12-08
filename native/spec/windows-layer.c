@@ -128,6 +128,8 @@ extern W i32 (*imp_CreatePipe)(u64 *, u64 *, void *, u32);
 extern W i32 (*imp_SetHandleInformation)(u64, u32, u32);
 extern W i32 (*imp_CreateProcessW)(const u16 *, u16 *, void *, void *, i32, u32, void *, const u16 *, void *, void *);
 extern W u32 (*imp_WaitForSingleObject)(u64, u32);
+extern W u64 (*imp_CreateSemaphoreW)(void *, i32, i32, const u16 *);
+extern W i32 (*imp_ReleaseSemaphore)(u64, i32, i32 *);
 extern W i32 (*imp_GetExitCodeProcess)(u64, u32 *);
 extern W i32 (*imp_TerminateProcess)(u64, u32);
 extern W void (*imp_ExitProcess)(u32);
@@ -2083,6 +2085,53 @@ static W i64 nif_dlsym(i64 h, i64 name) {
   return (i64)f;
 }
 
+/* Dirty calls' pool (spec/alchem-native.md, "Dirty calls"): threads made
+   with CreateThread, each of which waits up to 100 ms for a job, runs it
+   with the dirty code (Windows' convention, the job in RCX), and ends when
+   none comes, so that none is left at the program's end (which is
+   ExitProcess's in any case). A job goes into a ring under a lock and the
+   semaphore is released for it before the count of waiting threads is read;
+   a thread counts itself out before its last look at the semaphore, so a job
+   is never left with no thread to take it. (Windows' own pool,
+   QueueUserWorkItem, took a job and never ran it in such a program.) */
+static u64 pool_sem;
+static void *pool_code;
+static void *pool_jobs[4096];
+static i64 pool_head, pool_tail, pool_idle, pool_lock;
+
+static void pool_take(void) { while (__atomic_exchange_n(&pool_lock, 1, __ATOMIC_ACQUIRE)) {} }
+static void pool_give(void) { __atomic_store_n(&pool_lock, 0, __ATOMIC_RELEASE); }
+
+static W u32 pool_worker(void *unused) {
+  (void)unused;
+  for (;;) {
+    __atomic_add_fetch(&pool_idle, 1, __ATOMIC_SEQ_CST);
+    u32 r = imp_WaitForSingleObject(pool_sem, 100);
+    __atomic_sub_fetch(&pool_idle, 1, __ATOMIC_SEQ_CST);
+    if (r != 0 && imp_WaitForSingleObject(pool_sem, 0) != 0) return 0;
+    pool_take();
+    void *job = pool_jobs[pool_head++ & 4095];
+    pool_give();
+    ((u32 (W *)(void *))pool_code)(job);
+  }
+}
+
+/* A dirty call's job run by the pool with the dirty code: 0, or what failed. */
+static W i64 nif_post(i64 code, i64 job) {
+  if (!pool_sem && !(pool_sem = imp_CreateSemaphoreW(0, 0, 0x7FFFFFFF, 0))) return fail();
+  pool_code = (void *)code;
+  pool_take();
+  pool_jobs[pool_tail++ & 4095] = (void *)job;
+  pool_give();
+  imp_ReleaseSemaphore(pool_sem, 1, 0);
+  if (__atomic_load_n(&pool_idle, __ATOMIC_SEQ_CST) == 0) {
+    u64 h = imp_CreateThread(0, 0, (void *)pool_worker, 0, 0, 0);
+    if (!h) return fail();
+    imp_CloseHandle(h);
+  }
+  return 0;
+}
+
 /* A byte down the pipe at descriptor fd: a callback a thread of a
    library's called wakes the program (spec/alchem-native.md, "Callbacks").
    Called from that thread, with Windows' convention. */
@@ -2150,7 +2199,7 @@ i64 layer_call(unsigned char *c) {
     }
     if (nr == 3) return is_socket(ARG(c, 0)) ? socket_call(nr, c) : NOT_MINE;
     return NOT_MINE;
-  case 9003: return ARG(c, 0) == 0 ? (i64)nif_dlopen : ARG(c, 0) == 1 ? (i64)nif_dlsym : ARG(c, 0) == 2 ? (i64)nif_dlerror : ARG(c, 0) == 4 ? (i64)nif_notify : ARG(c, 0) == 5 ? (i64)nif_close : -ENOSYS;
+  case 9003: return ARG(c, 0) == 0 ? (i64)nif_dlopen : ARG(c, 0) == 1 ? (i64)nif_dlsym : ARG(c, 0) == 2 ? (i64)nif_dlerror : ARG(c, 0) == 4 ? (i64)nif_notify : ARG(c, 0) == 5 ? (i64)nif_close : ARG(c, 0) == 7 ? (i64)nif_post : -ENOSYS;
   case 9006: return new_fd((u64)ARG(c, 0));                        /* a handle of a library's, as a descriptor */
   case 10: return sys_mprotect(ARG(c, 0), ARG(c, 1), ARG(c, 2));
   case 1000101: return error_text(ARG(c, 0));

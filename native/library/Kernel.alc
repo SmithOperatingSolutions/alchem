@@ -2350,15 +2350,12 @@
 # pthread_create and pthread_detach of the system's C library, which start
 # the pool's threads (Kernel._nif_started); on macOS libdispatch's
 # dispatch_async_f and the queue of dispatch_get_global_queue; on Windows
-# kernel32's QueueUserWorkItem.
+# the Windows layer's own pool (nif_post, 9003 with 7).
 #: _nif_threads/1 needs _nif_c/4 _nif_dl/1 _nif_invoke/3 Sys.z/1
   def _nif_threads(k: integer): integer do
     if Sys.peek(k + 3216) != 0 do 0 else
       if Sys.windows() == 1 do
-        h = Kernel._nif_c(Kernel._nif_dl(0), Sys.z("kernel32.dll"), 2, 0)
-        q = Kernel._nif_c(Kernel._nif_dl(1), h, Sys.z("QueueUserWorkItem"), 0)
-        if q == 0 do raise("dirty calls: Windows has no QueueUserWorkItem") end
-        Sys.poke(k + 3216, q)
+        Sys.poke(k + 3216, Sys.call(9003, 7))
       else
         if Sys.arm() == 3 do
           d = Kernel._nif_c(Kernel._nif_dl(1), -2, Sys.z("dispatch_async_f"), 0)
@@ -2380,7 +2377,7 @@
       end
     end
   end
-# A job run: on Windows by its pool (QueueUserWorkItem, long-running), on
+# A job run: on Windows by the layer's pool (nif_post), on
 # macOS by libdispatch's (dispatch_async_f on the global queue), each
 # calling the dirty code with the job. On Linux by the program's own pool
 # (from 3232 of the block: the pipe's read end, not blocking, at 0, how many
@@ -2394,7 +2391,7 @@
 #: _nif_started/3 needs _nif_invoke/3
   def _nif_started(k: integer, start: integer, job: integer): integer do
     if Sys.windows() == 1 do
-      if Kernel._nif_invoke(Sys.peek(k + 3216), [start, job, 16], "iii") == 0 do raise("a dirty call: no thread to run it on") end
+      if Kernel._nif_invoke(Sys.peek(k + 3216), [start, job], "ii") != 0 do raise("a dirty call: no thread to run it on") end
       0
     else
       if Sys.arm() == 3 do Kernel._nif_invoke(Sys.peek(k + 3216), [Sys.peek(k + 3224), job, start], "iii") else

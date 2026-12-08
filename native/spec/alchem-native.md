@@ -547,8 +547,11 @@ How it is made (`Kernel._nif_dirty`):
    (`Kernel._nif_dirty_code`, from `spec/nif-dirty-*.s`) with the job
    (`Kernel._nif_started`; what runs it is found with `dlsym` once and kept
    at 3216 and 3224 of the block):
-   - on Windows, the system's own pool (`QueueUserWorkItem`, as a long
-     job);
+   - on Windows, the layer's own (`nif_post`, 9003 with 7, in
+     `spec/windows-layer.c`): threads made with `CreateThread` that wait
+     on a semaphore for jobs from a ring, as Linux's below do on a pipe
+     (Windows' own pool, `QueueUserWorkItem`, took a job and never ran it
+     in such a program);
    - on macOS, libdispatch's (`dispatch_async_f` on the global queue);
    - on Linux, the program's own (from 3232 of the block): the job's address
      goes down a pipe, whose read end does not block, and a thread is
