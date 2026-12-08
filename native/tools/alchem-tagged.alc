@@ -204,8 +204,65 @@ defmodule AlchemTagged do
   # writes a function of no parameters: the compiler is given def name().
   def bracketed(text: string): string do
     lines = String.split(text, "\n")
-    made = Enum.map(lines, fn line -> bracketed_line(line) end)
+    made = keyword_blocks(Enum.map(lines, fn line -> bracketed_line(line) end), [])
     if made == lines do text else Enum.join(made, "\n") end
+  end
+  # def name(...), do: (block of many lines), and as mix format writes it,
+  # def name(...),\n do:\n (block): def name(...) do (block) end, each
+  # line and column kept (", do:" a " do  ", "," and "do:" a space and
+  # "do "), and " end" after the line that closes the block.
+  def keyword_blocks(lines: list[string], done: list[string]): list[string] do
+    case lines do
+      [] -> Enum.reverse(done)
+      [line | rest] ->
+        rest_trimmed = String.trim_leading(line)
+        headed = String.starts_with?(rest_trimmed, "def ") or String.starts_with?(rest_trimmed, "defp ") or String.starts_with?(rest_trimmed, "for ")
+        at = if headed do keyword_do(line, 0, 0) else -1 end
+        if at >= 0 do keyword_same(line, at, rest, done) else
+          if headed and String.ends_with?(String.trim_trailing(line), ",") and rest != [] and String.trim(hd(rest)) == "do:" do keyword_below(line, rest, done) else
+            keyword_blocks(rest, [line | done])
+          end
+        end
+    end
+  end
+  def keyword_same(line: string, at: integer, rest: list[string], done: list[string]): list[string] do
+    value = binary_part(line, at + 5, byte_size(line) - at - 5)
+    depth = bracket_depth(value, 0, 0)
+    if depth <= 0 or not String.starts_with?(String.trim_leading(value), "(") do keyword_blocks(rest, [line | done]) else
+      case closing_line(rest, depth, 0) do
+        none -> keyword_blocks(rest, [line | done])
+        some(k) ->
+          opened = binary_part(line, 0, at) <> " do  " <> value
+          ended = Enum.with_index(rest) |> Enum.map(fn {l, i} -> if i == k do l <> " end" else l end end)
+          keyword_blocks(ended, [opened | done])
+      end
+    end
+  end
+  def keyword_below(line: string, rest: list[string], done: list[string]): list[string] do
+    trimmed = String.trim_trailing(line)
+    head = binary_part(trimmed, 0, byte_size(trimmed) - 1) <> " " <> binary_part(line, byte_size(trimmed), byte_size(line) - byte_size(trimmed))
+    do_line = hd(rest)
+    below = tl(rest)
+    if below == [] or not String.starts_with?(String.trim_leading(hd(below)), "(") do keyword_blocks(rest, [line | done]) else
+      case closing_line(below, 0, 0) do
+        none -> keyword_blocks(rest, [line | done])
+        some(k) ->
+          lead = byte_size(do_line) - byte_size(String.trim_leading(do_line))
+          made_do = binary_part(do_line, 0, lead) <> "do " <> binary_part(do_line, lead + 3, byte_size(do_line) - lead - 3)
+          ended = Enum.with_index(below) |> Enum.map(fn {l, i} -> if i == k do l <> " end" else l end end)
+          keyword_blocks(ended, [made_do, head | done])
+      end
+    end
+  end
+  # The index of the line at which the bracket depth, from depth, comes
+  # back to 0 (after rising, when it starts at 0); none where it does not.
+  def closing_line(lines: list[string], depth: integer, i: integer): option[integer] do
+    case lines do
+      [] -> none
+      [l | more] ->
+        d = bracket_depth(l, 0, depth)
+        if d <= 0 and (depth > 0 or bracket_depth(l, 0, 0) == 0 and String.contains?(l, "(")) do some(i) else closing_line(more, d, i + 1) end
+    end
   end
   def bracketed_line(line: string): string do
     rest = String.trim_leading(line)
@@ -2505,6 +2562,9 @@ defmodule AlchemTagged do
     end
     case extent do
       some({from, to}) ->
+        # (A constructor that starts with U+001C is text the expression is
+        # written as, U+001D standing for it in brackets: %{x: (p).x}.)
+        if String.starts_with?(constructor, "\u{1C}") do [%Edit{start: from, stop: to, text: String.replace(String.trim_leading(constructor, "\u{1C}"), "\u{1D}", "(" <> AlchemLexer.part(text, from, to) <> ")")}] else
         if constructor == "Supervisor.sup_extra" do extra_edits(text, from, to) else
           # (A call of the library's that gives nothing, where its value is
           # read, is run in a function of its own: Kernel._done gives :ok.)
@@ -2526,6 +2586,7 @@ defmodule AlchemTagged do
           end
           end
           end
+        end
         end
       none -> []
     end

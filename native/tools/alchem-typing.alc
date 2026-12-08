@@ -2235,7 +2235,7 @@ defmodule AlchemTyping do
           ok({t, next}) ->
             w = if tx(e, "Op") == "not" do "boolean" else if t == "float" do "float" else "integer" end end
             # (!x of any value, as Elixir's: false unless x is nil or false.)
-            if t != w do (if w == "boolean" and truthy_made(c, g(e, "Left"), t) do typed(w, next) else fail(e, "unary " <> tx(e, "Op") <> " requires " <> w) end) else typed(w, next) end
+            if t != w do (if w == "boolean" and truthy_op?(e) and truthy_made(c, g(e, "Left"), t) do typed(w, next) else fail(e, "unary " <> tx(e, "Op") <> " requires " <> w) end) else typed(w, next) end
         end
       "binary" -> binary(c, e, scope, f)
       "index" -> index(c, e, scope, f)
@@ -2260,7 +2260,7 @@ defmodule AlchemTyping do
                 if d.kind != "struct" do fail(e, "field access requires a struct, found " <> target) else
                   case Enum.find_index(d.fields, fn fd -> fd.name == tx(e, "Name") end) do
                     some(i) -> typed(Enum.at(types, i, ""), next)
-                    none -> fail(e, d.local <> " has no field " <> tx(e, "Name"))
+                    none -> if tx(e, "Name") == "__struct__" do struct_named(c, e, d, next) else fail(e, d.local <> " has no field " <> tx(e, "Name")) end
                   end
                 end
               none -> fail(e, "field access requires a struct, found " <> target)
@@ -2673,8 +2673,12 @@ defmodule AlchemTyping do
   def or_value(c: Ctx, e: AlchemJson.J, scope: map[string, string], f: Flow): option[result[tuple[string, Flow], tuple[string, string]]] do
     left = g(e, "Left")
     right = g(e, "Right")
+    if not truthy_op?(e) do (if tx(e, "Op") in ["and", "or"] do strict_logic(c, e, scope, f) else none end) else
     if tx(e, "Op") == "and" do and_value(c, e, scope, f) else
     if tx(e, "Op") != "or" do none else
+    # (A boolean on the left and a plain value of another type: true or
+    # the value.)
+    if quietly(c, left, scope, "", f) == some("boolean") do logic_switch(c, e, scope, f) else
       nothing: list[Note] = []
       scratch = held(Agent.start(fn -> nothing end))
       first = one(%Ctx{c | notes: scratch}, left, scope, "", f)
@@ -2705,6 +2709,48 @@ defmodule AlchemTyping do
         end
       end
     end
+    end
+    end
+    end
+  end
+  # a or b and a and b: a boolean on the left, as Elixir's take (Elixir
+  # raises BadBooleanError for any other, and warns where it always
+  # will); one that may be nil raises it for nil (Kernel._boolean_or).
+  def strict_logic(c: Ctx, e: AlchemJson.J, scope: map[string, string], f: Flow): option[result[tuple[string, Flow], tuple[string, string]]] do
+    case quietly(c, g(e, "Left"), scope, "", f) do
+      none -> none
+      some(a) ->
+        if a == "boolean" do logic_switch(c, e, scope, f) else
+          if a == "option[boolean]" do none else some(fail(e, "expected a boolean on left-side of \"" <> tx(e, "Op") <> "\", found " <> a)) end
+        end
+    end
+  end
+  # || and && as written: Elixir's truthy operators. The words or and and
+  # (and not) take a boolean on the left, as Elixir's do.
+  def truthy_op?(e: AlchemJson.J): boolean do tx(e, "Spelled") in ["||", "&&", "!"] end
+  # A boolean on the left and a plain value of another type on the right,
+  # of a || b, a && b, a or b and a and b: true or false, or the value, as
+  # Elixir gives them (Binary.switch, Kernel._and_switch_string and the
+  # others, b run only where it is the value).
+  def logic_switch(c: Ctx, e: AlchemJson.J, scope: map[string, string], f: Flow): option[result[tuple[string, Flow], tuple[string, string]]] do
+    left = g(e, "Left")
+    right = g(e, "Right")
+    a = quietly(c, left, scope, "", f)
+    b = case quietly(c, right, scope, "", f) do
+      some(t) -> t
+      none -> ""
+    end
+    if a != some("boolean") or not (b in ["string", "integer", "float", "atom"]) do none else
+      case ex(c, left, scope, "", false, f) do
+        error(s) -> some(error(s))
+        ok({_, f1}) ->
+          case ex(c, right, scope, "", false, f1) do
+            error(s) -> some(error(s))
+            ok({_, f2}) ->
+              word = if tx(e, "Op") == "and" do "and" else "or" end
+              if lazy(c, e, "Kernel._" <> word <> "_switch_" <> b, if word == "and" do "&&" else "||" end, "") do some(typed("Binary.switch", f2)) else none end
+          end
+      end
     end
   end
   # A value that is never nil or false, nor a boolean: a number, a
@@ -2759,8 +2805,13 @@ defmodule AlchemTyping do
       if false_literal?(left) and quietly(c, g(e, "Right"), scope, "", f) != some("boolean") do and_kept(c, e, scope, "boolean", f) else
         if nil_literal?(left) do and_kept(c, e, scope, "atom", f) else
           if held_type(a) != none do and_held(c, e, a, scope, f) else
-            if a == "atom" do and_atom(c, e, scope, f) else
+            if a == "boolean" do logic_switch(c, e, scope, f) else
+            if a == "atom" do (case and_atom(c, e, scope, f) do
+              some(done) -> some(done)
+              none -> and_nil(c, e, scope, f)
+            end) else
               if plain_or?(a) do and_then(c, e, scope, f) else none end
+            end
             end
           end
         end
@@ -2825,6 +2876,24 @@ defmodule AlchemTyping do
             ok({_, f2}) -> if lazy(c, e, "Kernel._and_atom", "&&", "") do some(typed("atom", f2)) else none end
           end
       end
+    end
+  end
+  # a && b where a is an atom that may be nil and b a value of another
+  # type: nil, or b (Kernel._and_nil).
+  def and_nil(c: Ctx, e: AlchemJson.J, scope: map[string, string], f: Flow): option[result[tuple[string, Flow], tuple[string, string]]] do
+    case quietly(c, g(e, "Right"), scope, "", f) do
+      none -> none
+      some(b) ->
+        if not concrete?(b) or b == "void" or b == "atom" or held_type(b) != none do none else
+          case ex(c, g(e, "Left"), scope, "", false, f) do
+            error(s) -> some(error(s))
+            ok({_, f1}) ->
+              case ex(c, g(e, "Right"), scope, "", false, f1) do
+                error(s) -> some(error(s))
+                ok({u, f2}) -> if lazy(c, e, "Kernel._and_nil", "&&", "") do some(typed("option[" <> u <> "]", f2)) else none end
+              end
+          end
+        end
     end
   end
   # a && b where a is never nil or false: b.
@@ -2948,10 +3017,12 @@ defmodule AlchemTyping do
               end
             ok({b, after}) ->
               if held != none do
-                if op0 == "or" do or_else(c, e, left, right) else present_plain(c, left, a1) end
+                if op0 == "or" and truthy_op?(e) do or_else(c, e, left, right) else
+                  if (op0 == "or" or op0 == "and") and a1 == "option[boolean]" do present(c, left, "Kernel._boolean_" <> op0) else present_plain(c, left, a1) end
+                end
               end
               # (x || default over two values that may be nil is the first's.)
-              ok({if held != none and op0 == "or" do "?or" <> a else a end, b, after})
+              ok({if held != none and op0 == "or" and truthy_op?(e) do "?or" <> a else a end, b, after})
           end
       end
     end
@@ -2968,6 +3039,9 @@ defmodule AlchemTyping do
         end
         a0 = a00
         {a, b} = floated(c, e, a0, b0)
+        # (or and and take a boolean on the left, as Elixir's do: Elixir
+        # raises BadBooleanError for any other.)
+        if (op == "and" or op == "or") and a != "boolean" do fail(e, "expected a boolean on left-side of \"" <> op <> "\", found " <> a) else
         if a != b do fail(e, "operands must have the same type") else
           if op == "and" or op == "or" do (if a != "boolean" do fail(e, "boolean operator requires booleans") else typed("boolean", next) end) else
             if op in ["+", "-", "*", "/"] do (if a != "integer" and a != "float" do fail(e, "arithmetic requires integers or floats") else typed(a, next) end) else
@@ -2989,6 +3063,7 @@ defmodule AlchemTyping do
               end
             end
           end
+        end
         end
         end
         end
@@ -3768,7 +3843,7 @@ defmodule AlchemTyping do
   def rescued_in(c: Ctx, p: AlchemJson.J, plain: AlchemJson.J): result[tuple[string, AlchemJson.J], tuple[string, string]] do
     kind = tx(p, "Type")
     if String.starts_with?(kind, "[") do rescued_any(c, p, plain, String.split(String.slice(kind, 1, String.length(kind) - 2), ", ")) else
-    if kind in ["ArithmeticError", "ArgumentError", "KeyError", "MatchError", "CaseClauseError", "Enum.OutOfBoundsError", "Enum.EmptyError", "OptionParser.ParseError", "FunctionClauseError", "Protocol.UndefinedError"] and not Enum.any?(c.functions, fn {_, f} -> names_module?(f, kind) end) do
+    if kind in ["ArithmeticError", "ArgumentError", "BadBooleanError", "KeyError", "MatchError", "CaseClauseError", "Enum.OutOfBoundsError", "Enum.EmptyError", "OptionParser.ParseError", "FunctionClauseError", "Protocol.UndefinedError"] and not Enum.any?(c.functions, fn {_, f} -> names_module?(f, kind) end) do
       # Elixir's exception of a failure of the runtime, which the program
       # does not raise itself: the arm takes a failure of that kind, its
       # message bound (-39, Kernel._failed).
@@ -3786,7 +3861,7 @@ defmodule AlchemTyping do
   # the program does not raise itself, the arm given the failure's message
   # (-39 of them all, Kernel._failed).
   def rescued_any(c: Ctx, p: AlchemJson.J, plain: AlchemJson.J, kinds: list[string]): result[tuple[string, AlchemJson.J], tuple[string, string]] do
-    runtime = ["ArithmeticError", "ArgumentError", "KeyError", "MatchError", "CaseClauseError", "Enum.OutOfBoundsError", "Enum.EmptyError", "OptionParser.ParseError", "FunctionClauseError", "Protocol.UndefinedError", "RuntimeError"]
+    runtime = ["ArithmeticError", "ArgumentError", "BadBooleanError", "KeyError", "MatchError", "CaseClauseError", "Enum.OutOfBoundsError", "Enum.EmptyError", "OptionParser.ParseError", "FunctionClauseError", "Protocol.UndefinedError", "RuntimeError"]
     case Enum.find(kinds, fn k -> not (k in runtime) or Enum.any?(c.functions, fn {_, f} -> names_module?(f, k) end) end) do
       some(k) -> error(at(p, "rescue of a list takes the exceptions of the runtime's failures, which the program does not raise itself; " <> k <> " is not one; write an arm of its own for it"))
       none ->
@@ -6883,6 +6958,101 @@ defmodule AlchemTyping do
   # (A list of numbers that may be nil, Enum.sum of what Enum.at gave:
   # its values, Kernel._presents.)
   def library_call(c: Ctx, e: AlchemJson.J, entry: Lib, scope: map[string, string], want: string, f: Flow): result[tuple[string, Flow], tuple[string, string]] do
+    case struct_mapped(c, e, entry, scope, f) do
+      some(done) -> done
+      none -> library_called(c, e, entry, scope, want, f)
+    end
+  end
+  # Map.get, fetch, fetch!, has_key? and keys of a struct with a written
+  # atom key, as Elixir's: a struct is a map of its fields and :__struct__.
+  # The compiler is given the struct as a map of the one field asked for,
+  # %{x: (p).x} (or %{__struct__: Point} for a key it has not), written in
+  # its place (-2 with U+001C, AlchemTagged.wrap_edits), so that the map's
+  # function gives what it gives; Map.keys is given its list (-56).
+  def struct_mapped(c: Ctx, e: AlchemJson.J, entry: Lib, scope: map[string, string], f: Flow): option[result[tuple[string, Flow], tuple[string, string]]] do
+    given = its(e, "Args")
+    asked = entry.name in ["Map.get", "Map.fetch", "Map.fetch!", "Map.has_key?", "Map.keys"]
+    if not asked or given == [] do none else
+      case quietly(c, hd(given), scope, "", f) do
+        some(t) ->
+          case field_types(c, t, 0) do
+            some({d, types}) -> if d.kind == "struct" do some(struct_map_call(c, e, entry.name, d, types, given, scope, f)) else none end
+            none -> none
+          end
+        none -> none
+      end
+    end
+  end
+  # x.__struct__ of a struct or an exception: its module, as Elixir's
+  # (the compiler is given the module's name, written in its place: -2 with
+  # U+001C, AlchemTagged.wrap_edits).
+  def struct_named(c: Ctx, e: AlchemJson.J, d: Decl, f: Flow): result[tuple[string, Flow], tuple[string, string]] do
+    # (Read from a name, p.__struct__, the place it stands is the name's.)
+    if tx(g(e, "Left"), "Kind") != "name" do fail(e, "__struct__ is read here from a name: bind the struct to one first") else
+      present(c, e, "\u{1C}:\"Elixir." <> String.replace(d.local, "__dot__", ".") <> "\"")
+      typed("atom", f)
+    end
+  end
+  # Map.keys of a struct: its fields and :__struct__, as Elixir's (the
+  # compiler is given the list, -56).
+  def struct_keys(c: Ctx, e: AlchemJson.J, mt: string, f: Flow): result[tuple[string, Flow], tuple[string, string]] do
+    case field_types(c, mt, 0) do
+      some({d, _}) ->
+        if d.kind != "struct" do fail(e, "Map.keys requires a map") else
+          listed = "[" <> Enum.join(Enum.map(d.fields, fn fd -> ":" <> fd.name end) ++ [":__struct__"], ", ") <> "]"
+          note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), tx(e, "Kind") <> "\u{1F}" <> listed, -56))
+          typed("list[atom]", f)
+        end
+      none -> fail(e, "Map.keys requires a map")
+    end
+  end
+  # The atom a written key names, "" for another key.
+  def written_key(k: AlchemJson.J): string do
+    if tx(k, "Kind") == "literal" and tx(g(k, "Value"), "Kind") == "atom" do String.trim_leading(tx(g(k, "Value"), "Text"), ":") else "" end
+  end
+  def struct_map_call(c: Ctx, e: AlchemJson.J, name: string, d: Decl, types: list[string], given: list[AlchemJson.J], scope: map[string, string], f: Flow): result[tuple[string, Flow], tuple[string, string]] do
+    first = hd(given)
+    module = ":\"Elixir." <> String.replace(d.local, "__dot__", ".") <> "\""
+    key = written_key(Enum.at(given, 1, nojson()))
+    if name == "Map.keys" do
+      listed = "[" <> Enum.join(Enum.map(d.fields, fn fd -> ":" <> fd.name end) ++ [":__struct__"], ", ") <> "]"
+      note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), tx(e, "Kind") <> "\u{1F}" <> listed, -56))
+      typed("list[atom]", f)
+    else
+      if key == "" do error(at(e, name <> " of a struct takes a written atom key")) else
+        held = case Enum.find_index(d.fields, fn fd -> fd.name == key end) do
+          some(i) -> Enum.at(types, i, "")
+          none -> if key == "__struct__" do "atom" else "" end
+        end
+        struct_map_typed(c, e, name, module, key, held, first, given, scope, f)
+      end
+    end
+  end
+  def struct_map_typed(c: Ctx, e: AlchemJson.J, name: string, module: string, key: string, held: string, first: AlchemJson.J, given: list[AlchemJson.J], scope: map[string, string], f: Flow): result[tuple[string, Flow], tuple[string, string]] do
+    value = if held == "" or key == "__struct__" do "atom" else held end
+    # (Written as the compiler reads a map, keys with =>: the text is put in
+    # after AlchemTagged.keyed_edits.)
+    as_map = if held == "" or key == "__struct__" do "%{:__struct__ => " <> module <> "}" else "%{:" <> key <> " => \u{1D}." <> key <> "}" end
+    defaulted = name == "Map.get" and length(given) == 3
+    case ex(c, first, scope, "", false, f) do
+      error(s) -> error(s)
+      ok({_, next}) ->
+        present(c, first, "\u{1C}" <> as_map)
+        if name == "Map.has_key?" do typed("boolean", next) else
+          if name == "Map.fetch" do typed(posix_named(c, e, "Map.fetch", "option[" <> value <> "]"), next) else
+            if name == "Map.fetch!" do typed(value, next) else
+              if not defaulted do typed("option[" <> value <> "]", next) else
+                case ex(c, Enum.at(given, 2, nojson()), scope, value, false, next) do
+                  error(s) -> error(s)
+                  ok({dt, later}) -> if dt == value do typed(value, later) else error(at(Enum.at(given, 2, nojson()), "the default of Map.get of a struct is a " <> dt <> ", where the value at :" <> key <> " is a " <> value)) end
+                end
+              end
+            end
+          end
+        end
+    end
+  end
+  def library_called(c: Ctx, e: AlchemJson.J, entry: Lib, scope: map[string, string], want: string, f: Flow): result[tuple[string, Flow], tuple[string, string]] do
     given = its(e, "Args")
     maybe_numbers = entry.name in ["Enum.sum", "Enum.max", "Enum.min", "Enum.product"] and length(given) == 1 and quietly(c, hd(given), scope, "", f) in [some("list[option[integer]]"), some("list[option[float]]")]
     # (to_string of Elixir's value of one of several plain types: its text,
@@ -8388,7 +8558,7 @@ defmodule AlchemTyping do
                 error(s) -> error(s)
                 ok({mt, f1}) ->
                   case map_parts(mt) do
-                    none -> fail(e, n <> " requires a map")
+                    none -> if n == "Map.keys" do struct_keys(c, e, mt, f1) else fail(e, n <> " requires a map") end
                     some({k, v}) ->
                       if n == "Map.keys" do typed("list[" <> k <> "]", f1) else
                         if n == "Map.values" do typed("list[" <> v <> "]", f1) else
