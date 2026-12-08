@@ -29,14 +29,12 @@ PROGRAMS = ROOT / 'tests/elixir'
 # The programs whose .exs, as Elixir writes it, alchem does not run yet, and
 # what each needs.
 WRITTEN = {
-    'closures': 'a closure returned by an untyped function, whose parameter types no call says (fn value -> value end); a guard on an anonymous function clause',
+    'closures': 'a function bound to a name whose only call passes a value bound later by a case pattern (flag_of = fn flag -> flag end, called flag_of.(flag) inside case {3, true} do {captured, flag} -> ...), so nothing gives its parameter a type where it is bound',
     'core_library': 'MapSet.new() bound without a type, its element type learned from a later put',
     'list_sharing': 'a receive of a catch-all arm whose value is then used as a list (hd(a)), the program\'s messages being of several shapes',
     'map_sharing': 'a receive of a catch-all arm whose value is then used as a map (map_size), the program\'s messages being of several shapes',
     'ranges_keys': 'File.stream!(path, [:append]) as what Stream.into writes into',
     'stream': 'Stream.transform and Stream.resource functions that give {:halt, acc} or {[x], acc}',
-    'strings_more': 'Map.get_and_update with a function that gives :pop',
-    'tagged_unions': 'a map whose values are shapes of a union @type declares (%{"a" => :read, "b" => {:add, 4}})',
     'values': 'an untyped function whose case takes lists of several element types',
 }
 

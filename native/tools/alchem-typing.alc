@@ -2625,7 +2625,9 @@ defmodule AlchemTyping do
     case hinted do
       some(made) -> made
       none ->
-        case not Map.has_key?(scope, "bound@" <> spot(e)) and want == "" and mixed_map_noted(c, e, scope, f) do
+        # (A map bound to a name too, by_name = %{"a" => :read, ...}: no
+        # binding note stands for a map as listed_noted's does for a list.)
+        case want == "" and mixed_map_noted(c, e, scope, f) do
           _ -> plain_map_literal(c, e, scope, want, f)
         end
     end
@@ -4245,7 +4247,7 @@ defmodule AlchemTyping do
                 # end of integers, as Elixir's operations take them.)
                 # (Only one given to a function of the program, #guess-fn:
                 # elsewhere nothing says its types to the compiler.)
-                case (if Map.has_key?(scope, "#guess-fn") do body_guessed(c, e, scope, f) else none end) do
+                case (if Map.has_key?(scope, "#guess-fn") or Map.has_key?(scope, "#tail-fn") do body_guessed(c, e, scope, f) else none end) do
                   some(types) -> lambda(c, e, scope, types, "", f)
                   none -> fail(e, "cannot infer the parameter types of this function here; write fn(name: type): type do ... end, or pass it where a function type is expected")
                 end
@@ -6765,7 +6767,7 @@ defmodule AlchemTyping do
               chosen = if Map.get(c.t.overloads, first.key, none_strings()) != [] do overload(c, e, first, scope, f) else ok(first) end
               case chosen do
                 error(s) -> error(s)
-                ok(entry) -> library_call(c, e, entry, scope, want, f)
+                ok(entry) -> if popped_call(c, e, entry) do library_call(c, e, entry, scope, want, f) else library_call(c, e, entry, scope, want, f) end
               end
             else
               other_call(c, e, scope, want, st, f)
@@ -6898,7 +6900,7 @@ defmodule AlchemTyping do
                 case function_arity(arg) do
                   some(arity) ->
                     {head, parts} = split(param)
-                    ok({head == "fn" and length(parts) - 1 == arity, b, known})
+                    ok({head == "fn" and length(parts) - 1 == arity and atom_result_fits?(arg, List.last(parts, ""), entry.name), b, known})
                   none ->
                     if not String.contains?(param, "enum[") and tvars(param, none_strings()) == [] do
                       case ex(c, arg, scope, param, false, f) do
@@ -6955,6 +6957,35 @@ defmodule AlchemTyping do
     end
   end
 
+  # Map.get_and_update's form whose function gives :pop is the library's
+  # Kernel._get_pop (Kernel._get_pop_strict for get_and_update!), which the
+  # compiler is given by name (-4): it would take the first form.
+  def popped_call(c: Ctx, e: AlchemJson.J, entry: Lib): boolean do
+    helper = case entry.key do
+      "Map.get_and_update/3#1" -> "Kernel._get_pop"
+      "Map.get_and_update!/3#1" -> "Kernel._get_pop_strict"
+      _ -> ""
+    end
+    if helper == "" do false else
+      note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), helper, -4))
+      true
+    end
+  end
+  # A function written in place whose every way out is an atom written
+  # (fn _ -> :pop end) takes a form whose function gives an atom, and only
+  # it: Map.get_and_update's :pop.
+  def atom_result_fits?(arg: AlchemJson.J, result: string, name: string): boolean do
+    if tx(arg, "Kind") != "lambda" or not (name in ["Map.get_and_update", "Map.get_and_update!"]) do true else
+      gives_atom = atom_tail?(List.last(its(arg, "Body"), nojson()))
+      if result == "atom" do gives_atom else not gives_atom end
+    end
+  end
+  def atom_tail?(st: AlchemJson.J): boolean do
+    if tx(st, "Kind") != "call" do false else
+      x = g(st, "Expr")
+      if tx(x, "Kind") != "literal" do false else tx(g(x, "Value"), "Kind") == "atom" end
+    end
+  end
   def function_arity(e: AlchemJson.J): option[integer] do
     case tx(e, "Kind") do
       "lambda" -> some(length(its(e, "Params")))
@@ -9859,6 +9890,25 @@ defmodule AlchemTyping do
     held = hd(inner ++ [""])
     if head == "option" and fn_parts(held) != none and present(c, left, "Kernel._present") do held else callee end
   end
+  # An empty map given to a read that says its key and a value it may give
+  # (Map.pop_lazy(empty, "x", fn -> 7 end), Map.get(empty, "x", 0)): a map
+  # of those types.
+  def defaulted_map_type(c: Ctx, j: AlchemJson.J, name: string, scope: map[string, string], f: Flow, args: list[AlchemJson.J]): string do
+    lazy = tx(j, "Name") in ["Map.pop_lazy", "Map.get_lazy"]
+    plain = tx(j, "Name") in ["Map.get", "Map.pop"]
+    if not (lazy or plain) or length(args) < 3 or not named_use?(hd(args), name) do compared_type(c, j, name, scope, f) else
+      k = shape_type(c, Enum.at(args, 1, nojson()), scope, f)
+      given = Enum.at(args, 2, nojson())
+      v = if lazy do lazy_given_type(c, given, scope, f) else shape_type(c, given, scope, f) end
+      if k == "" or v == "" do "" else "map[" <> k <> "," <> v <> "]" end
+    end
+  end
+  def lazy_given_type(c: Ctx, given: AlchemJson.J, scope: map[string, string], f: Flow): string do
+    if tx(given, "Kind") != "lambda" or its(given, "Params") != [] do "" else
+      last = List.last(its(given, "Body"), nojson())
+      if tx(last, "Kind") != "call" do "" else shape_type(c, g(last, "Expr"), scope, f) end
+    end
+  end
   def compared_type(c: Ctx, j: AlchemJson.J, name: string, scope: map[string, string], f: Flow): string do
     left = g(j, "Left")
     right = g(j, "Right")
@@ -9881,7 +9931,9 @@ defmodule AlchemTyping do
         if head == "" do "" else "list[" <> head <> "]" end
       else
         if kind == "binary" and tx(j, "Op") == "++" and named_use?(g(j, "Left"), name) do shape_type(c, g(j, "Right"), scope, f) else
-          if kind == "binary" and tx(j, "Op") == "++" and named_use?(g(j, "Right"), name) do shape_type(c, g(j, "Left"), scope, f) else compared_type(c, j, name, scope, f) end
+          if kind == "binary" and tx(j, "Op") == "++" and named_use?(g(j, "Right"), name) do shape_type(c, g(j, "Left"), scope, f) else
+            if kind == "call" do defaulted_map_type(c, j, name, scope, f, args) else compared_type(c, j, name, scope, f) end
+          end
         end
       end
     end
@@ -9973,6 +10025,13 @@ defmodule AlchemTyping do
       end
     end
   end
+  # A function written where a function gives it back (def adder(n) do
+  # fn x -> n + x end end), with no type said for its parameters: the
+  # first plain types its body takes (body_guessed), as Elixir's
+  # operations take them.
+  def tail_scope(kind: string, e: AlchemJson.J, scope: map[string, string]): map[string, string] do
+    if kind == "return" and tx(e, "Kind") == "lambda" do Map.put(scope, "#tail-fn", "") else scope end
+  end
   def statement(c: Ctx, s0: AlchemJson.J, last: boolean, scope: map[string, string], result: string, f0: Flow): result[tuple[boolean, map[string, string], Flow], tuple[string, string]] do
     f = switch_inferred(c, s0, last, scope, result, f0)
     s = hd(outputs([s0]))
@@ -9996,7 +10055,7 @@ defmodule AlchemTyping do
           # Integer.parse matched as Elixir's result, {n, rest} or :error.
           wanted = nil_wanted(c, kind, e, statement_want(s, kind, e, expected), scope, f)
           # Only the expression a branch ends with adds to the hint.
-          case ex(c, e, scope, wanted, kind == "call", %Flow{f | hint_for: if kind == "yield" do spot(e) <> ":" <> tx(e, "Name") else "" end}) do
+          case ex(c, e, tail_scope(kind, e, scope), wanted, kind == "call", %Flow{f | hint_for: if kind == "yield" do spot(e) <> ":" <> tx(e, "Name") else "" end}) do
             error(stop) -> error(stop)
             ok({typ0, entered}) ->
               typ = bind_gathered(c, s, kind, e, unfetched(c, e, typ0, statement_patterns(s, kind)))

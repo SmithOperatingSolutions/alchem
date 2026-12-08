@@ -1106,7 +1106,7 @@ end
           ok({v, after_it}) -> ok({v, %P{after_it | in_arm: p.in_arm, cond_arms: p.cond_arms, trying: p.trying}})
         end
       else
-        if t.kind == "sigil" do sigil(p, t, e) else
+        if t.kind == "sigil" or own_receive_here?(p, t) do sigil_or_receive(p, t, e) else
           if t.kind == "identifier" and t.text in ["if", "unless", "case", "cond", "with", "receive"] and (t.text != "receive" or ahead(p, 1).text == "do") do
             with ok({st, p1}) <- compound(plain(p), statement(t.line, t.column)) do
               ok({set(e, [{"Kind", s("value")}, {"Body", AlchemJson.J.list([st])}]), restore(p1, p)})
@@ -2072,7 +2072,7 @@ end
   # assert_receive(pid, pattern when guard, timeout, message): the second
   # argument is a pattern.
   def receive(p: P, t: AlchemLexer.Token, st: AlchemJson.J): result[tuple[AlchemJson.J, P], string] do
-    if elixir_receive?(p) do own_receive(p, t, st) else
+    if elixir_receive?(p) do own_receive(p, t, st, false) else
     with ok({pid, p1}) <- expr_at(p, 0) do
       case expect(p1, ",", "") do
         error(_) -> error(problem(t.line, t.column, t.text <> " takes a process and a pattern: " <> t.text <> "(self, pattern)"))
@@ -2113,7 +2113,25 @@ end
     k = peek(p)
     k.kind in ["string", "template", "integer", "float", "atom", "char"] or k.text in ["{", "[", "%", "^", "%{"]
   end
-  def own_receive(p: P, t: AlchemLexer.Token, st: AlchemJson.J): result[tuple[AlchemJson.J, P], string] do
+  def own_receive_here?(p: P, t: AlchemLexer.Token): boolean do
+    if t.kind != "identifier" do false else
+      if not receive_form?(t.text) do false else
+        if ahead(p, 1).kind != "(" do false else elixir_receive?(adv_n(p, 2)) end
+      end
+    end
+  end
+  def sigil_or_receive(p: P, t: AlchemLexer.Token, e: AlchemJson.J): result[tuple[AlchemJson.J, P], string] do
+    if t.kind == "sigil" do sigil(p, t, e) else own_receive_value(p, t, e) end
+  end
+  # The same where a value is wanted (r = assert_receive(...),
+  # IO.inspect(refute_receive(...))): the receive as a value.
+  def own_receive_value(p: P, t: AlchemLexer.Token, e: AlchemJson.J): result[tuple[AlchemJson.J, P], string] do
+    case own_receive(adv_n(p, 2), t, statement(t.line, t.column), true) do
+      ok({st, p1}) -> ok({set(e, [{"Kind", s("value")}, {"Body", AlchemJson.J.list([st])}]), p1})
+      error(why) -> error(why)
+    end
+  end
+  def own_receive(p: P, t: AlchemLexer.Token, st: AlchemJson.J, valued: boolean): result[tuple[AlchemJson.J, P], string] do
     with ok({pat, p3}) <- pattern_of(p) do
       guarded: result[tuple[option[AlchemJson.J], P], string] = if peek(p3).text == "when" do
         case guard_at(adv(p3)) do
@@ -2124,7 +2142,7 @@ end
       with ok({guard, p4}) <- guarded,
            ok({extras, p5}) <- receive_extras(p4, receive_arguments(t.text), []),
            ok({_, p6}) <- expect(p5, ")", "") do
-        ok({own_receive_block(t, st, pat, guard, extras), p6})
+        ok({own_receive_block(t, st, pat, guard, extras, {peek(p3), peek(p4)}, valued), p6})
       else
         error(why) -> error(why)
       end
@@ -2132,19 +2150,46 @@ end
       error(why) -> error(why)
     end
   end
-  def own_receive_block(t: AlchemLexer.Token, st: AlchemJson.J, pat: AlchemJson.J, guard: option[AlchemJson.J], extras: list[AlchemJson.J]): AlchemJson.J do
+  def own_receive_block(t: AlchemLexer.Token, st: AlchemJson.J, pat: AlchemJson.J, guard: option[AlchemJson.J], extras: list[AlchemJson.J], around: tuple[AlchemLexer.Token, AlchemLexer.Token], valued: boolean): AlchemJson.J do
+    {next, closing} = around
     waits = if String.ends_with?(t.text, "received") do 0 else 100 end
     timeout = hd(extras ++ [expr_of("literal", t.line, t.column, [{"Value", set(literal("integer"), [{"Integer", n(waits)}])}])])
     asserting = String.starts_with?(t.text, "assert")
     failure = if asserting do "Assertion failed, no matching message after " <> Integer.to_string(waits) <> "ms" else "Unexpectedly received message" end
     failed = own_statement(t, expr_of("call", t.line, t.column, [{"Name", s("raise")}, {"Args", AlchemJson.J.list([expr_of("literal", t.line, t.column, [{"Value", set(literal("string"), [{"Text", s(failure)}])}])])}]))
-    fine = own_statement(t, expr_of("call", t.line, t.column, [{"Name", s("IO.write")}, {"Args", AlchemJson.J.list([expr_of("literal", t.line, t.column, [{"Value", set(literal("string"), [{"Text", s("")}])}])])}]))
-    arm0 = set(arm(), [{"Pattern", pat}, {"Body", made([if asserting do fine else failed end])}])
+    # (As Elixir's: assert_receive gives the message it took, bound to a name
+    # of its place, as AlchemTagged.own_receive_edit writes it for the
+    # compiler; refute_receive gives false.)
+    held = "received_" <> Integer.to_string(t.line) <> "_" <> Integer.to_string(t.column)
+    # (Each where the compiler's text has it: the binding where the pattern
+    # starts, the name after " = " where the pattern ends (before its
+    # guard), the arm's value after " -> ".)
+    name_at = if next.text == "when" do next.column + 2 else next.column + 3 end
+    took_at = if next.text == "when" do closing.column + 4 else name_at + byte_size(held) + 4 end
+    took = placed_statement(next.line, took_at, expr_of("name", next.line, took_at, [{"Name", s(held)}]))
+    fine = if valued do own_statement(t, expr_of("literal", t.line, t.column, [{"Value", set(literal("boolean"), [{"Boolean", b(false)}])}])) else written_nothing(t) end
+    named = set(pattern(next.line, name_at), [{"Kind", s("name")}, {"Name", s(held)}])
+    bound = if asserting and valued do set(pattern(line_of_pattern(pat), column_of_pattern(pat)), [{"Kind", s("as")}, {"Children", made([pat, named])}, {"Name", s("")}]) else pat end
+    passed = if valued do took else written_nothing(t) end
+    arm0 = set(arm(), [{"Pattern", bound}, {"Body", made([if asserting do passed else failed end])}])
     one = case guard do
       some(g) -> set(arm0, [{"Guard", g}])
       none -> arm0
     end
     set(st, [{"Kind", s("receive_block")}, {"Declared", s(t.text)}, {"Then", AlchemJson.J.list(extras)}, {"Arms", made([one])}, {"Expr", timeout}, {"Else", made([if asserting do failed else fine end])}])
+  end
+  def line_of_pattern(pat: AlchemJson.J): integer do AlchemJson.int_of(get(pat, "Line")) end
+  def column_of_pattern(pat: AlchemJson.J): integer do AlchemJson.int_of(get(pat, "Column")) end
+  def placed_statement(line: integer, column: integer, e: AlchemJson.J): AlchemJson.J do
+    case call_statement(statement(line, column), e) do
+      ok(made_st) -> made_st
+      error(_) -> statement(line, column)
+    end
+  end
+  # What an assert_receive written as a statement does when it passes:
+  # nothing (IO.write("")).
+  def written_nothing(t: AlchemLexer.Token): AlchemJson.J do
+    own_statement(t, expr_of("call", t.line, t.column, [{"Name", s("IO.write")}, {"Args", AlchemJson.J.list([expr_of("literal", t.line, t.column, [{"Value", set(literal("string"), [{"Text", s("")}])}])])}]))
   end
   def own_statement(t: AlchemLexer.Token, e: AlchemJson.J): AlchemJson.J do
     case call_statement(statement(t.line, t.column), e) do

@@ -3132,8 +3132,9 @@ defmodule AlchemTagged do
       ok({tokens, _}) ->
         items = Enum.map(tokens, fn t -> {t.kind, t.text, offset(text, starts, t.line, t.column)} end)
         m = Map.new(Enum.map(Enum.with_index(items), fn {it, i} -> {i, it} end))
+        places = Map.new(Enum.map(Enum.with_index(tokens), fn {k, i} -> {i, received_name(k.line, k.column)} end))
         calls = Enum.filter(Enum.to_list(0..(length(items) - 1)), fn i -> own_receive_at?(m, i) end)
-        Enum.flat_map(calls, fn i -> own_receive_edit(text, m, i) end)
+        Enum.flat_map(calls, fn i -> own_receive_edit(text, m, i, Map.get(places, i, "received_")) end)
     end
   end
   def own_receive_at?(m: map[integer, tuple[string, string, integer]], i: integer): boolean do
@@ -3141,7 +3142,7 @@ defmodule AlchemTagged do
     {next, _, _} = item(m, i + 2)
     kind == "identifier" and word in ["assert_receive", "refute_receive", "assert_received", "refute_received"] and elem(item(m, i + 1), 0) == "(" and (next in ["string", "template", "integer", "float", "atom", "char", "{", "[", "%", "^", "%{"])
   end
-  def own_receive_edit(text: string, m: map[integer, tuple[string, string, integer]], i: integer): list[Edit] do
+  def own_receive_edit(text: string, m: map[integer, tuple[string, string, integer]], i: integer, held: string): list[Edit] do
     {_, word, at} = item(m, i)
     {_, _, open} = item(m, i + 1)
     case receive_commas(m, i + 2, 0, []) do
@@ -3159,12 +3160,48 @@ defmodule AlchemTagged do
         {_, _, from} = item(m, i + 2)
         pattern_end = hd(Enum.drop(bounds, 1))
         head = "receive do" <> String.duplicate(" ", from - at - 10)
-        # (The arm that passes writes nothing, a call of no value: a value
-        # there would need a note of the checker's, whose place is not
-        # written.)
-        tail = if asserting do " -> IO.write(\"\") after " <> waits <> " -> raise(" <> failure <> ") end" else " -> raise(" <> failure <> ") after " <> waits <> " -> IO.write(\"\") end" end
-        if from - at < 11 or String.trim(pat) == "" do [] else [%Edit{start: at, stop: from, text: head}, %Edit{start: pattern_end, stop: close + 1, text: tail}] end
+        # (As Elixir's: assert_receive gives the message it took, bound to a
+        # name of its place, AlchemParse.own_receive_block; refute_receive
+        # gives false. A guard stays after the binding: pattern = name when
+        # guard.)
+        guarded = String.split(binary_part(text, from, pattern_end - from), " when ")
+        at_when = from + byte_size(hd(guarded))
+        apart = length(guarded) > 1
+        # (A value only where one is used: a call that starts its line is a
+        # statement, and gives nothing, as AlchemParse.receive has it.)
+        valued = receive_valued?(text, at)
+        tail = if valued do receive_tail(asserting, apart, held, waits, failure) else receive_tail_plain(asserting, waits, failure) end
+        binding = if valued do receive_binding(asserting, apart, held, at_when) else [] end
+        if from - at < 11 or String.trim(pat) == "" do [] else [%Edit{start: at, stop: from, text: head}] ++ binding ++ [%Edit{start: pattern_end, stop: close + 1, text: tail}] end
     end
+  end
+  # After an assert_receive's pattern: its name for the message (unless a
+  # guard follows the pattern, receive_binding), the arm giving it, and the
+  # after that fails; for refute_receive, the arm that fails and the after
+  # giving false.
+  def receive_tail(asserting: boolean, apart: boolean, held: string, waits: string, failure: string): string do
+    if asserting do
+      named = if apart do "" else " = " <> held end
+      named <> " -> " <> held <> " after " <> waits <> " -> raise(" <> failure <> ") end"
+    else
+      " -> raise(" <> failure <> ") after " <> waits <> " -> false end"
+    end
+  end
+  # The name of an assert_receive's message before a guard: pattern = name
+  # when guard.
+  def receive_binding(asserting: boolean, apart: boolean, held: string, at_when: integer): list[Edit] do
+    if asserting and apart do [%Edit{start: at_when, stop: at_when, text: " = " <> held}] else [] end
+  end
+  def receive_valued?(text: string, at: integer): boolean do
+    before = binary_part(text, 0, at)
+    line = List.last(String.split(before, "\n"), "")
+    String.trim(line) != ""
+  end
+  def receive_tail_plain(asserting: boolean, waits: string, failure: string): string do
+    if asserting do " -> IO.write(\"\") after " <> waits <> " -> raise(" <> failure <> ") end" else " -> raise(" <> failure <> ") after " <> waits <> " -> IO.write(\"\") end" end
+  end
+  def received_name(line: integer, column: integer): string do
+    "received_" <> Integer.to_string(line) <> "_" <> Integer.to_string(column)
   end
   # The closing bracket of the call and the commas between its arguments.
   def receive_commas(m: map[integer, tuple[string, string, integer]], j: integer, depth: integer, commas: list[integer]): option[tuple[integer, list[integer]]] do
