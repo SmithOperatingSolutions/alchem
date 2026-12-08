@@ -107,6 +107,8 @@ extern W u32 (*imp_FormatMessageW)(u32, const void *, u32, u32, u16 *, u32, void
 extern W u32 (*imp_GetFullPathNameW)(const u16 *, u32, u16 *, u16 **);
 extern W u32 (*imp_GetFileType)(u64);
 extern W i32 (*imp_PeekNamedPipe)(u64, void *, u32, u32 *, u32 *, u32 *);
+extern W i32 (*imp_GetConsoleMode)(u64, u32 *);
+extern W i32 (*imp_PeekConsoleInputW)(u64, void *, u32, u32 *);
 extern W u64 (*imp_CreateThread)(void *, u64, void *, void *, u32, u32 *);
 extern W i32 (*imp_SetNamedPipeHandleState)(u64, u32 *, u32 *, u32 *);
 extern W i32 (*imp_DeleteFileW)(const u16 *);
@@ -126,6 +128,8 @@ extern W i32 (*imp_CreatePipe)(u64 *, u64 *, void *, u32);
 extern W i32 (*imp_SetHandleInformation)(u64, u32, u32);
 extern W i32 (*imp_CreateProcessW)(const u16 *, u16 *, void *, void *, i32, u32, void *, const u16 *, void *, void *);
 extern W u32 (*imp_WaitForSingleObject)(u64, u32);
+extern W u64 (*imp_CreateSemaphoreW)(void *, i32, i32, const u16 *);
+extern W i32 (*imp_ReleaseSemaphore)(u64, i32, i32 *);
 extern W i32 (*imp_GetExitCodeProcess)(u64, u32 *);
 extern W i32 (*imp_TerminateProcess)(u64, u32);
 extern W void (*imp_ExitProcess)(u32);
@@ -489,13 +493,36 @@ struct linux_pollfd { i32 fd; i16 events, revents; };
 struct windows_pollfd { SOCKET fd; i16 events, revents; };
 static struct windows_pollfd polled[FDS];
 
+/* Whether a console's read would give something now: in line mode (as a
+   terminal's canonical mode) once a line has been ended with Enter, else
+   once a key that gives a character is down. Each of its input records is
+   20 bytes: its kind (1 for a key) at 0, then whether the key is down at 4
+   and the character at 14. */
+static int console_ready(u64 h, u32 mode) {
+  static u8 records[20 * 128];
+  u32 n = 0;
+  if (!imp_PeekConsoleInputW(h, records, 128, &n)) return 1;   /* the read says why */
+  for (u32 i = 0; i < n; i++) {
+    u8 *r = records + 20 * i;
+    if (*(u16 *)r != 1 || !*(i32 *)(r + 4)) continue;
+    u16 c = *(u16 *)(r + 14);
+    if ((mode & 2) ? c == 13 : c != 0) return 1;           /* ENABLE_LINE_INPUT */
+  }
+  return 0;
+}
+
 /* What a descriptor that is not a socket is ready for: a pipe is ready to
-   read when it holds bytes or its writer has gone (PeekNamedPipe); any
-   other, and a pipe to write to, is ready for what it waits for. */
+   read when it holds bytes or its writer has gone (PeekNamedPipe), a
+   console when its read would give something (console_ready); any other,
+   and a pipe or console to write to, is ready for what it waits for. */
 static i16 other_ready(i32 fd, i16 events) {
   u64 h = handle_of((u64)fd);
   if (!h) return 0x20;                         /* POLLNVAL */
-  if (!(events & 1) || imp_GetFileType(h) != 3) return events & 5;   /* FILE_TYPE_PIPE */
+  u32 kind = (events & 1) ? imp_GetFileType(h) : 0;
+  u32 mode = 0;
+  if (kind == 2 && imp_GetConsoleMode(h, &mode))             /* FILE_TYPE_CHAR, a console */
+    return console_ready(h, mode) ? (i16)(events & 5) : (i16)(events & 4);
+  if (!(events & 1) || kind != 3) return events & 5;   /* FILE_TYPE_PIPE */
   u32 avail = 0;
   if (imp_PeekNamedPipe(h, 0, 0, 0, &avail, 0)) return avail ? (i16)((events & 5)) : (i16)(events & 4);
   return (imp_GetLastError() == 109) ? (i16)(1 | 0x10) : (i16)8;     /* broken: the end; else POLLERR */
@@ -2058,6 +2085,53 @@ static W i64 nif_dlsym(i64 h, i64 name) {
   return (i64)f;
 }
 
+/* Dirty calls' pool (spec/alchem-native.md, "Dirty calls"): threads made
+   with CreateThread, each of which waits up to 100 ms for a job, runs it
+   with the dirty code (Windows' convention, the job in RCX), and ends when
+   none comes, so that none is left at the program's end (which is
+   ExitProcess's in any case). A job goes into a ring under a lock and the
+   semaphore is released for it before the count of waiting threads is read;
+   a thread counts itself out before its last look at the semaphore, so a job
+   is never left with no thread to take it. (Windows' own pool,
+   QueueUserWorkItem, took a job and never ran it in such a program.) */
+static u64 pool_sem;
+static void *pool_code;
+static void *pool_jobs[4096];
+static i64 pool_head, pool_tail, pool_idle, pool_lock;
+
+static void pool_take(void) { while (__atomic_exchange_n(&pool_lock, 1, __ATOMIC_ACQUIRE)) {} }
+static void pool_give(void) { __atomic_store_n(&pool_lock, 0, __ATOMIC_RELEASE); }
+
+static W u32 pool_worker(void *unused) {
+  (void)unused;
+  for (;;) {
+    __atomic_add_fetch(&pool_idle, 1, __ATOMIC_SEQ_CST);
+    u32 r = imp_WaitForSingleObject(pool_sem, 100);
+    __atomic_sub_fetch(&pool_idle, 1, __ATOMIC_SEQ_CST);
+    if (r != 0 && imp_WaitForSingleObject(pool_sem, 0) != 0) return 0;
+    pool_take();
+    void *job = pool_jobs[pool_head++ & 4095];
+    pool_give();
+    ((u32 (W *)(void *))pool_code)(job);
+  }
+}
+
+/* A dirty call's job run by the pool with the dirty code: 0, or what failed. */
+static W i64 nif_post(i64 code, i64 job) {
+  if (!pool_sem && !(pool_sem = imp_CreateSemaphoreW(0, 0, 0x7FFFFFFF, 0))) return fail();
+  pool_code = (void *)code;
+  pool_take();
+  pool_jobs[pool_tail++ & 4095] = (void *)job;
+  pool_give();
+  imp_ReleaseSemaphore(pool_sem, 1, 0);
+  if (__atomic_load_n(&pool_idle, __ATOMIC_SEQ_CST) == 0) {
+    u64 h = imp_CreateThread(0, 0, (void *)pool_worker, 0, 0, 0);
+    if (!h) return fail();
+    imp_CloseHandle(h);
+  }
+  return 0;
+}
+
 /* A byte down the pipe at descriptor fd: a callback a thread of a
    library's called wakes the program (spec/alchem-native.md, "Callbacks").
    Called from that thread, with Windows' convention. */
@@ -2125,7 +2199,7 @@ i64 layer_call(unsigned char *c) {
     }
     if (nr == 3) return is_socket(ARG(c, 0)) ? socket_call(nr, c) : NOT_MINE;
     return NOT_MINE;
-  case 9003: return ARG(c, 0) == 0 ? (i64)nif_dlopen : ARG(c, 0) == 1 ? (i64)nif_dlsym : ARG(c, 0) == 2 ? (i64)nif_dlerror : ARG(c, 0) == 4 ? (i64)nif_notify : ARG(c, 0) == 5 ? (i64)nif_close : -ENOSYS;
+  case 9003: return ARG(c, 0) == 0 ? (i64)nif_dlopen : ARG(c, 0) == 1 ? (i64)nif_dlsym : ARG(c, 0) == 2 ? (i64)nif_dlerror : ARG(c, 0) == 4 ? (i64)nif_notify : ARG(c, 0) == 5 ? (i64)nif_close : ARG(c, 0) == 7 ? (i64)nif_post : -ENOSYS;
   case 9006: return new_fd((u64)ARG(c, 0));                        /* a handle of a library's, as a descriptor */
   case 10: return sys_mprotect(ARG(c, 0), ARG(c, 1), ARG(c, 2));
   case 1000101: return error_text(ARG(c, 0));

@@ -60,9 +60,13 @@ alx> binary_part("hello", 5, -2)
 
 ```
 exit(atom)
+exit(tuple[atom,integer])
+exit(tuple[atom,atom])
+exit(integer)
+exit(string)
 ```
 
-Ends the running process with the reason, as Elixir's exit/1: :normal as its function returning would, and the program when it is main; another reason as a failure that nothing rescues or catches, which its links and monitors see.
+Ends the running process with the reason, as Elixir's exit/1: :normal and :shutdown as its function returning would, and the program when it is main; {:shutdown, n} as :shutdown, ending the program with status n when it is main, as Elixir's halt; {:shutdown, reason} as :shutdown; another reason as a failure that nothing rescues or catches, which its links and monitors see, ending the program with status 1.
 
 ```elixir
 alx> spawn(fn -> exit(:normal) end)
@@ -15958,7 +15962,7 @@ The bytes at an address a function of a system's library gave (a NIF.pointer()),
 NIF.callback(fn) -> integer
 ```
 
-The pointer C takes for a callback: NIF.callback(&Module.name/arity), from any module, of a function of a module that uses NIF whose @spec writes C's types and whose body is the program's. C may call it on the program's thread during a native call (qsort's comparator, a window procedure) or from a thread of its own, when the program runs it next. A program makes at most 2016.
+The pointer C takes for a callback: NIF.callback(&Module.name/arity), from any module, of a function of a module that uses NIF whose @spec writes C's types and whose body is the program's. C may call it on the program's thread during a native call (qsort's comparator, a window procedure) or from a thread of its own, when the program runs it next. A program makes at most 2008.
 
 ### NIF.string
 

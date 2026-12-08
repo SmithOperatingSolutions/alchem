@@ -17,7 +17,12 @@ pipeline that ends in one, Process.self as a statement, and a call of a
 function that gives no value where a value is used.
 
 A program that fails ends with status 1, as Elixir's scripts do, where the
-reference's ended with 2 (elixir_forms.ended)."""
+reference's ended with 2 (elixir_forms.ended). exit takes an integer, as
+Elixir's does, where the pinned compiler refused one: a program of
+EXITED is built, and ends with status 1 having printed nothing."""
+
+# The rejected programs that exit an integer, which Elixir takes (exit/1).
+EXITED = ('Kernel.exit(1)',)
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import json
@@ -44,6 +49,13 @@ def verify(compiler):
             # An agent's start gives {:ok, agent} as in Elixir (elixir_forms.bound).
             source=bound(source)
             built=threads.run([str(compiler)],input=source.encode(),capture_output=True,env={'PATH':''},timeout=120)
+            if status is None and any(e in source for e in EXITED):
+                assert (built.returncode,built.stderr)==(0,b''),(source,built.returncode,built.stderr)
+                out=Path(d)/f'p{number}';out.write_bytes(built.stdout);out.chmod(0o700)
+                run=threads.run([str(out)],capture_output=True,env={'PATH':''},cwd=d,stdin=subprocess.DEVNULL,timeout=120)
+                out.unlink()
+                assert (run.returncode,run.stdout)==(1,b''),(source,run)
+                return 0
             if status is None:
                 assert (built.returncode,built.stdout)==(65,b''),(source,built.returncode)
                 return 0

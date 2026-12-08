@@ -11,6 +11,10 @@ static uint64_t thread_id(void) { return (uint64_t)GetCurrentThreadId(); }
 #else
 #include <pthread.h>
 #include <time.h>
+#ifndef __APPLE__
+#include <sys/syscall.h>
+#include <unistd.h>
+#endif
 #define EXPORT
 static void nap(int64_t ms) {
   struct timespec t = {ms / 1000, (ms % 1000) * 1000000};
@@ -29,6 +33,20 @@ EXPORT int64_t dirty_note(void) {
 
 /* Called dirty: whether it runs on another thread than the program's. */
 EXPORT int64_t dirty_elsewhere(void) { return thread_id() != program_thread; }
+
+/* Called dirty: the system's number for the thread it runs on, which a
+   new thread does not share with one that has ended. */
+EXPORT uint64_t dirty_thread(void) {
+#if defined(_WIN32)
+  return (uint64_t)GetCurrentThreadId();
+#elif defined(__APPLE__)
+  uint64_t id = 0;
+  pthread_threadid_np(NULL, &id);
+  return id;
+#else
+  return (uint64_t)syscall(SYS_gettid);
+#endif
+}
 
 /* Sleeps ms, then gives v doubled. */
 EXPORT int64_t dirty_slow(int64_t ms, int64_t v) {

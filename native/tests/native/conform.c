@@ -20,6 +20,13 @@ static double many(alchem_env *env, int64_t a, double x, const alchem_binary *s,
     return a + 10 * b + 100 * c + 1000 * d + 10000 * e + 100000 * g + 1000000 * h
         + s->size * 0.5 + t->size * 0.25 + x * y + (f ? 7 : 0);
 }
+/* Seven integers fill the registers after the alchem_env on ARM64; the
+   booleans and the integer after them are on the stack, which Apple's
+   convention packs. */
+static int64_t packed(alchem_env *env, int64_t a, int64_t b, int64_t c, int64_t d, int64_t e, int64_t f, int64_t g,
+                      bool p, int64_t h, bool q, bool r) {
+    return (a + b + c + d + e + f + g) * 10000 + h * 10 + (p ? 1 : 0) + (q ? 2 : 0) + (r ? 4 : 0);
+}
 static int64_t rounded(alchem_env *env, double x) { return (int64_t)llround(x); }
 static bool negate(alchem_env *env, bool x) { return !x; }
 static bool positive(alchem_env *env, int64_t x) { return x > 0; }
@@ -163,7 +170,7 @@ static int64_t destroyed(alchem_env *env) { return destroyed_count; }
 static const alchem_nif_entry entries[] = {
     {"add", "ii:i", add}, {"five", "iiiii:i", five}, {"answer", ":i", answer},
     {"half", "f:f", half}, {"mix", "ifif:f", mix}, {"eight", "ffffffff:f", eight},
-    {"spread", "iiiiiiiiiiii:i", spread}, {"many", "ifsibfiiiisi:f", many},
+    {"spread", "iiiiiiiiiiii:i", spread}, {"many", "ifsibfiiiisi:f", many}, {"packed", "iiiiiiibibb:i", packed},
     {"root", "f:f", root}, {"rounded", "f:i", rounded},
     {"negate", "b:b", negate}, {"positive?", "i:b", positive},
     {"size", "s:i", size}, {"reversed", "s:s", reversed}, {"joined", "ssi:s", joined},

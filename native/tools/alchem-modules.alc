@@ -748,7 +748,7 @@ defmodule AlchemModules do
     floats = if wide do "" else Enum.join(Enum.map(Enum.filter(paired, fn {_, t} -> t == "f" end), fn {n, _} -> n end), ", ") end
     nv_found = "Kernel._nif_fn(\"Elixir." <> nv_module <> "\", \"" <> name <> "\", \"" <> Enum.join(nv_codes, "") <> ":" <> nv_back <> "\", [" <> floats <> "], fn -> " <> nv_load <> " end)"
     if wide do
-      nv_order = "i" <> Enum.join(Enum.map(nv_codes, fn t -> if t == "f" do "f" else "i" end end), "")
+      nv_order = "i" <> Enum.join(Enum.map(nv_codes, fn t -> if t == "f" do "f" else if t == "b" do "1" else "i" end end end), "")
       "Kernel._nif_callv(" <> nv_found <> ", [" <> Enum.join(Enum.map(paired, fn {n, t} -> native_enc(t, n, 1) end), ", ") <> "], \"" <> nv_order <> "\")"
     else
       passed = Enum.map(Enum.filter(paired, fn {_, t} -> t != "f" end), fn {n, t} -> native_enc(t, n, 1) end)
@@ -774,7 +774,7 @@ defmodule AlchemModules do
       nv_params = Enum.join(Enum.map(paired, fn {n, t} -> n <> ": " <> native_c_alchem(t) end), ", ")
       [linux, macos, windows] = String.split(libs, "\u{1F}")
       nv_found = "Kernel._nif_direct(\"Elixir." <> nv_module <> "\", \"" <> name <> "\", " <> inspect(linux) <> ", " <> inspect(macos) <> ", " <> inspect(windows) <> ", " <> inspect(native_symbol(symbol, name)) <> ")"
-      nv_order = Enum.join(Enum.map(nv_codes, fn t -> if t == "f32" or t == "f64" do "f" else "i" end end), "")
+      nv_order = Enum.join(Enum.map(nv_codes, fn t -> native_c_letter(t) end), "")
       nv_call = native_direct_call(symbol) <> "(" <> nv_found <> ", [" <> Enum.join(Enum.map(paired, fn {n, t} -> native_c_enc(t, n) end), ", ") <> "], \"" <> nv_order <> "\")"
       nv_written = nv_indent <> "def " <> name <> "(" <> nv_params <> "): " <> native_c_alchem(nv_back) <> " do " <> native_c_dec(nv_back, nv_call) <> " end"
       [""] ++ Enum.map(Enum.take(nv_rest, nv_blank), fn _ -> "" end) ++ [nv_written] ++ List.duplicate("", extra)
@@ -902,6 +902,16 @@ defmodule AlchemModules do
     if nv_plain == "NIF.wide" do "ws" else
     if nv_plain in ["binary", "String.t"] do "bin" else
     if nv_plain == "NIF.buffer" do "buf" else "" end end end end end end end end end end
+  end
+  # The letter of an argument in a call's order (Kernel._nif_place): f a
+  # float of 64 bits, g one of 32, 1, 2 and 4 an integer or boolean of that
+  # many bytes (packed so on macOS's stack), i any other word.
+  def native_c_letter(nv_code: string): string do
+    if nv_code == "f64" do "f" else
+    if nv_code == "f32" do "g" else
+    if nv_code in ["bool", "i8", "u8"] do "1" else
+    if nv_code in ["i16", "u16"] do "2" else
+    if nv_code in ["i32", "u32"] do "4" else "i" end end end end end
   end
   def native_c_alchem(nv_code: string): string do
     if nv_code in ["f32", "f64"] do "float" else

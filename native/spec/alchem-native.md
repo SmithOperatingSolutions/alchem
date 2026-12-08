@@ -288,9 +288,16 @@ others in the integer registers (six on x86-64, eight on ARM64, the last
 two in X6 and X7 from 680 of the block), the floats in eight, and what is
 left on the stack, in order (from 704, how many at 696), which each
 system's `Sys.native` copies there. So `CreateWindowExW`'s twelve
-arguments, and a function of nine floats, are taken on every system. On
-macOS an argument on the stack takes eight bytes, where Apple's convention
-packs one of fewer bits closer.
+arguments, and a function of nine floats, are taken on every system. An
+argument on the stack takes a word of its own on x86-64, Windows and
+Linux's ARM64; on macOS each takes its size at a place of that size, as
+Apple's convention packs them (a `bool`, `i8` or `u8` one byte, an `i16`
+or `u16` two, an `i32`, `u32` or `f32` four, any other eight;
+`Kernel._nif_stacked`), so the letter of each argument says its size: `f`
+a float of 64 bits, `g` one of 32, `1`, `2` and `4` an integer or boolean of
+that many bytes, `i` any other word. A function of `alchem_nif.h` with
+more than five arguments that are not floats is placed the same way, a
+`boolean` as one byte.
 
 `tests/native/direct.c` is plain C with no `alchem_nif.h`, and
 `direct.exs` calls each of its functions: twelve integers, fifteen
@@ -349,7 +356,7 @@ need not know the C types of another's callback.
 A callback takes and gives the types a function of a system's library
 does, but `binary` and `NIF.buffer()`, and gives no string; at most six
 arguments that are not floats and eight floats (on Windows ten arguments
-in all). It is made at most 2016
+in all). It is made at most 2008
 times in a program.
 
 **Synchronous**: C calls it on the program's thread while a native call is
@@ -501,7 +508,8 @@ end
 
 - `@dirty true`, `@dirty :io_bound` and `@dirty :cpu_bound` mark the
   `@spec` that follows, before or after its `@native`; the three are the
-  same here, since every dirty call has a thread of its own. `@dirty false`
+  same here, since every dirty call runs on a thread of a pool that grows
+  as calls need it. `@dirty false`
   takes the mark back. Both are attributes as Elixir writes them, one value
   each, and `alchem fmt` keeps them above their `@spec`.
 - The process that makes the call waits for it as a receive waits: the
@@ -534,11 +542,27 @@ How it is made (`Kernel._nif_dirty`):
    The room's bytes are copied after 2048, and the words that pointed into
    the room point there; the blocks past the room are the job's until it is
    over.
-2. A pipe of the job's own (its write end at 1008), and a thread
-   (`pthread_create` and `pthread_detach` of the system's C library, found
-   with `dlsym`, or `CreateThread` and `CloseHandle` of kernel32 on
-   Windows; kept at 3216 and 3224 of the block) that starts at 768 of the
-   callbacks' code (`Kernel._nif_dirty_code`, from `spec/nif-dirty-*.s`).
+2. A pipe of the job's own (its write end at 1008), and a thread of a pool
+   that runs the code at 768 of the callbacks' code
+   (`Kernel._nif_dirty_code`, from `spec/nif-dirty-*.s`) with the job
+   (`Kernel._nif_started`; what runs it is found with `dlsym` once and kept
+   at 3216 and 3224 of the block):
+   - on Windows, the layer's own (`nif_post`, 9003 with 7, in
+     `spec/windows-layer.c`): threads made with `CreateThread` that wait
+     on a semaphore for jobs from a ring, as Linux's below do on a pipe
+     (Windows' own pool, `QueueUserWorkItem`, took a job and never ran it
+     in such a program);
+   - on macOS, libdispatch's (`dispatch_async_f` on the global queue);
+   - on Linux, the program's own (from 3232 of the block): the job's address
+     goes down a pipe, whose read end does not block, and a thread is
+     started (`pthread_create` and `pthread_detach`) when none is waiting.
+     Each runs `Kernel._nif_worker_code` (from `spec/nif-worker-*.s`, at
+     65280 of the callbacks' code): it waits up to 100 ms for a job, runs
+     it, and waits again; a thread that waits that long with none ends, so
+     that none is left to keep the program from ending. A waiting thread
+     counts itself out before its last look at the pipe, and the program
+     writes the job before it reads the count, so a job is never left with
+     no thread to take it.
 3. The thread takes none of the program's signals (Linux), places the
    arguments, calls the function, keeps what it gave (120, and the float
    register at 112), writes a byte down the pipe (a system call on Linux,
@@ -549,11 +573,14 @@ How it is made (`Kernel._nif_dirty`):
    nothing of it after the mark.
 
 A thread has the system's stack for a thread: 8 MB on Linux, 512 KB on
-macOS, 1 MB on Windows. `tests/native/dirty.c` and `dirty.exs` sleep in a
-dirty call while another process runs, make four at once, make a call that
-is not dirty for contrast (it holds the others), keep a string given while
-other native calls are made, fill a buffer, read a struct, and give back
-every type, on every system.
+macOS, 1 MB on Windows. A program whose last dirty call ended less than
+100 ms before it ends waits that long on Linux, for the pool's threads to
+end. `tests/native/dirty.c` and `dirty.exs` sleep in a dirty call while
+another process runs, make four at once, make a call that is not dirty for
+contrast (it holds the others), keep a string given while other native
+calls are made, fill a buffer, read a struct, give back every type, make
+twenty one after another on the threads they share, and thirty at once, on
+every system.
 
 ## Resources
 

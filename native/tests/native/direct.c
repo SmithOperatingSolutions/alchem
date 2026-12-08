@@ -1,6 +1,7 @@
 /* Plain C with no alchem_nif.h: a program calls these as functions of a
    system's library, declared with use NIF and @native
    (spec/alchem-native.md). */
+#include <stdbool.h>
 #include <stdint.h>
 #include <string.h>
 
@@ -40,3 +41,19 @@ EXPORT int32_t point_sum(const struct point *p) { return p->x + p->y; }
 static int64_t counted;
 EXPORT void count_up(int64_t by) { counted += by; }
 EXPORT int64_t count(void) { return counted; }
+/* Past the registers: eight integers fill ARM64's (and more than fill
+   x86-64's), so what follows is on the stack, where Apple's convention packs
+   an argument of fewer bytes than eight at a place of its size. Each writes
+   what it was given into out, as the program reads it back. */
+EXPORT void packed(int64_t a1, int64_t a2, int64_t a3, int64_t a4, int64_t a5, int64_t a6, int64_t a7, int64_t a8,
+                   bool b, int8_t c, int16_t d, int32_t e, uint8_t f, int64_t g, uint16_t h, int32_t i, int64_t *out) {
+    int64_t got[] = {a1 + a2 + a3 + a4 + a5 + a6 + a7 + a8, b, c, d, e, f, g, h, i};
+    memcpy(out, got, sizeof got);
+}
+/* Eight doubles fill the float registers; two floats of 32 bits and a
+   double follow on the stack. */
+EXPORT void packedf(double x1, double x2, double x3, double x4, double x5, double x6, double x7, double x8,
+                    float y, float w, double z, int8_t k, double *out) {
+    double got[] = {x1 + x2 + x3 + x4 + x5 + x6 + x7 + x8, y, w, z, k};
+    memcpy(out, got, sizeof got);
+}

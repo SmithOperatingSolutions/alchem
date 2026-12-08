@@ -1,3 +1,10 @@
+defmodule Words do
+  def ints(<<v::little-signed-64, rest::binary>>), do: [v | ints(rest)]
+  def ints(<<>>), do: []
+  def floats(<<v::little-float-64, rest::binary>>), do: [v | floats(rest)]
+  def floats(<<>>), do: []
+end
+
 defmodule Direct do
   use NIF, linux: "./direct.so", macos: "./direct.so", windows: "./direct.dll"
 
@@ -7,6 +14,10 @@ defmodule Direct do
   @spec mixed(NIF.i32(), float, integer, NIF.f32(), NIF.u8(), float, NIF.i16(), float, integer, float, integer, float, float, float, float) :: float
   def mixed(_a, _b, _c, _d, _e, _f, _g, _h, _i, _j, _k, _l, _m, _n, _o), do: NIF.error(:nif_not_loaded)
 
+  @spec packed(integer, integer, integer, integer, integer, integer, integer, integer, boolean, NIF.i8(), NIF.i16(), NIF.i32(), NIF.u8(), integer, NIF.u16(), NIF.i32(), NIF.buffer()) :: :ok
+  def packed(_a1, _a2, _a3, _a4, _a5, _a6, _a7, _a8, _b, _c, _d, _e, _f, _g, _h, _i, _out), do: NIF.error(:nif_not_loaded)
+  @spec packedf(float, float, float, float, float, float, float, float, NIF.f32(), NIF.f32(), float, NIF.i8(), NIF.buffer()) :: :ok
+  def packedf(_x1, _x2, _x3, _x4, _x5, _x6, _x7, _x8, _y, _w, _z, _k, _out), do: NIF.error(:nif_not_loaded)
   @spec minus_one() :: NIF.i8()
   def minus_one(), do: NIF.error(:nif_not_loaded)
   @spec two_hundred() :: NIF.u8()
@@ -76,3 +87,9 @@ IO.inspect(NIF.bytes(Direct.address_of("abcdef"), 3))
 Direct.count_up(5)
 Direct.count_up(37)
 IO.inspect(Direct.count())
+out = NIF.buffer(72)
+Direct.packed(1, 2, 3, 4, 5, 6, 7, 8, true, -5, -300, -70000, 200, 123456789, 60000, -2, out)
+IO.inspect(Words.ints(NIF.read(out)))
+outf = NIF.buffer(40)
+Direct.packedf(1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 1.5, -2.25, 3.125, -7, outf)
+IO.inspect(Words.floats(NIF.read(outf)))
