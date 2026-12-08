@@ -2963,7 +2963,39 @@ defmodule AlchemTagged do
     sigils = if sigiled?(text) do sigil_edits(text, line_starts(text)) else [] end
     keyed = if keyed_first?(text) do sigils ++ keyed_edits(text, line_starts(text)) else sigils end
     guarded = if String.contains?(text, " when ") and String.contains?(text, "for") do keyed ++ for_when_edits(text, line_starts(text)) else keyed end
-    if String.contains?(text, "IO.ANSI.format(") do guarded ++ ansi_edits(text, line_starts(text)) else guarded end
+    ansi = if String.contains?(text, "IO.ANSI.format(") do guarded ++ ansi_edits(text, line_starts(text)) else guarded end
+    if String.contains?(text, "Duration.new!(") or String.contains?(text, ".shift(") do ansi ++ duration_edits(text, line_starts(text)) else ansi end
+  end
+  # Duration.new!(hour: 1, microsecond: {5, 3}), Elixir's units of which the
+  # microseconds are a pair: each other value written {value, 0}, the form
+  # of Duration.new! that takes pairs (AlchemTyping.duration_pairs).
+  def duration_edits(text: string, starts: map[integer, integer]): list[Edit] do
+    case AlchemLexer.scan(text) do
+      error(_) -> []
+      ok({tokens, _}) ->
+        items = Enum.map(tokens, fn t -> {t.kind, t.text, offset(text, starts, t.line, t.column)} end)
+        m = Map.new(Enum.map(Enum.with_index(items), fn {it, i} -> {i, it} end))
+        calls = Enum.filter(Enum.to_list(0..(length(items) - 1)), fn i -> duration_new_at?(m, i) end)
+        Enum.flat_map(calls, fn i -> duration_call_edits(text, m, if elem(item(m, i + 2), 0) == "[" do i + 2 else i + 1 end) end)
+    end
+  end
+  def duration_new_at?(m: map[integer, tuple[string, string, integer]], i: integer): boolean do
+    {kind, word, _} = item(m, i)
+    kind == "identifier" and word in ["Duration.new!", "Date.shift", "Time.shift", "NaiveDateTime.shift", "DateTime.shift"] and elem(item(m, i + 1), 0) == "("
+  end
+  # The entries of the brackets at o: when one is microsecond: {...}, each
+  # other's value as a pair.
+  def duration_call_edits(text: string, m: map[integer, tuple[string, string, integer]], o: integer): list[Edit] do
+    es = Enum.reverse(entries(m, o + 1, 0, o + 1, []))
+    paired = Enum.any?(es, fn {k, _} -> elem(item(m, k), 1) == "microsecond" and elem(item(m, k + 2), 0) == "{" end)
+    if not paired do [] else
+      Enum.flat_map(es, fn {k, e} ->
+        if elem(item(m, k), 1) == "microsecond" do [] else
+          {_, _, from} = item(m, k + 2)
+          [%Edit{start: from, stop: e, text: "{" <> String.trim(AlchemLexer.part(text, from, e)) <> ", 0}"}]
+        end
+      end)
+    end
   end
   # IO.ANSI.format([:red, "hi"], true), Elixir's list of names and text:
   # the pairs the library's format takes, [red: "", text: "hi"].
