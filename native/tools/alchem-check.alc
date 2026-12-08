@@ -7,6 +7,7 @@ defmodule AlchemCheck do
   import "alchem-typing.alc"
   import "alchem-macros.alc"
   import "alchem-genserver.alc"
+  import "alchem-fetch.alc"
   import "alchem-modules.alc"
   import "alchem-tagged.alc"
   # What the pinned compiler says of a program it refuses, as far as this
@@ -676,7 +677,7 @@ defmodule AlchemCheck do
           case imported(path, Enum.sort(imports), placed, started) do
             error(problem) -> error(problem)
             ok(after_it) ->
-              targets = Enum.map(imports, fn imp -> {imp, clean(directory_of(path) <> "/" <> kept(imp))} end)
+              targets = Enum.map(imports, fn imp -> {imp, import_target(path, imp)} end)
               ok(%Loaded{after_it | active: Enum.filter(after_it.active, fn p -> p != path end), done: [path | after_it.done], order: after_it.order ++ [%Unit{path: path, tree: tree, targets: targets}]})
           end
         end
@@ -694,8 +695,11 @@ defmodule AlchemCheck do
         if imp == "" or String.contains?(imp, "\u{0}") or String.contains?(imp, "\r") or String.contains?(imp, "\n") or absolute?(imp) do
           error(diagnostic(path, line, column, "imports must be nonempty relative .alc paths"))
         else
-          if String.contains?(imp, "@") do ok(%Loaded{given | remote: true}) else
-            target = clean(directory_of(path) <> "/" <> kept(imp))
+          # A package's file is read where the bundler fetched it, so that
+          # it is checked as a file beside the program is; only one not in
+          # the package cache yet is not followed here.
+          target = import_target(path, imp)
+          if target == "" do ok(%Loaded{given | remote: true}) else
             case visit(target, given) do
               # A module of the same file (AlchemModules) was not imported
               # by its text: its problem is said as it is.
@@ -709,6 +713,30 @@ defmodule AlchemCheck do
             end
           end
         end
+    end
+  end
+
+  # The file an import of the file at path names: beside it, or for a
+  # package's file ("package@version/file.alc") where it is in the package
+  # cache, "" where it is not there yet.
+  def import_target(path: string, imp: string): string do
+    if String.contains?(imp, "@") do fetched_file(imp) else clean(directory_of(path) <> "/" <> kept(imp)) end
+  end
+
+  # The file of the package an import "package@version/file.alc" names, in
+  # the package cache (AlchemFetch.cached, as the bundler finds it), or ""
+  # where the package is not there. The bundler has read the import by the
+  # time the checker does, so its form is not checked again here.
+  def fetched_file(imp: string): string do
+    halves = String.split(imp, "@")
+    rest = String.split(Enum.at(halves, 1, ""), "/")
+    file = Enum.join(Enum.drop(rest, 1), "/")
+    if length(halves) != 2 or file == "" do "" else fetched_in(AlchemFetch.cached(hd(halves), hd(rest)), file) end
+  end
+  def fetched_in(found: option[tuple[string, string]], file: string): string do
+    case found do
+      some(pair) -> clean(elem(pair, 0) <> "/" <> file)
+      none -> ""
     end
   end
 
