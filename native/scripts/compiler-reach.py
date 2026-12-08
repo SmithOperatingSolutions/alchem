@@ -371,7 +371,7 @@ def main():
                 for name in part:
                     os.link(name, place / name.name)
                 cover = work / f'cover{k}'
-                done = subprocess.run(limited + [str(test)], cwd=work, capture_output=True,
+                done = threads.run(limited + [str(test)], cwd=work, capture_output=True,
                                       # One test compiles every program of the part: no deadline of its own.
                                       env=dict(env, REACH_PROGRAMS=str(place), ALCHEM_COVER_FILE=str(cover), ALCHEM_TEST_TIMEOUT='86400000'))
                 text = cover.read_text() if cover.exists() else ''
