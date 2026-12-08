@@ -251,7 +251,9 @@ defmodule AlchemParse do
   # 0x, 0o or 0b and digits in that base; none outside 64 signed bits.
   def parse_integer(given: string): option[integer] do
     negative = String.starts_with?(given, "-")
-    body = if negative do binary_part(given, 1, byte_size(given) - 1) else given end
+    written = if negative do binary_part(given, 1, byte_size(given) - 1) else given end
+    # ?a, Elixir's character code, as its digits.
+    body = AlchemLexer.int_text(written)
     prefix = if byte_size(body) > 2 and String.starts_with?(body, "0") do binary_part(body, 1, 1) else "" end
     base = case prefix do
       "x" -> 16
@@ -1036,7 +1038,7 @@ end
     t = peek(p)
     if t.kind == "operator" and t.text == "-" and (ahead(p, 1).kind == "identifier" or ahead(p, 1).kind == "integer") do
       word = ahead(p, 1)
-      if word.kind == "integer" do more(adv_n(p, 2), items ++ [word.text], sized, first, in_pattern) else
+      if word.kind == "integer" do more(adv_n(p, 2), items ++ [AlchemLexer.int_text(word.text)], sized, first, in_pattern) else
         case modifier_argument(adv_n(p, 2), word.text, sized, first, in_pattern) do
           error(why) -> error(why)
           ok({item, now, p1}) -> more(p1, items ++ [item], now, first, in_pattern)
@@ -1131,7 +1133,8 @@ end
     if t.text == "-" and next.kind == "integer" do
       case parse_integer("-" <> next.text) do
         none -> error(problem(t.line, t.column, "integer outside signed 64-bit range"))
-        some(v) -> ok({set(e, [{"Kind", s("literal")}, {"Value", set(literal("integer"), [{"Integer", n(v)}])}]), adv(p)})
+        # -?a keeps its spelling, as the literal does.
+        some(v) -> ok({set(e, [{"Kind", s("literal")}, {"Value", set(literal("integer"), [{"Integer", n(v)}, {"Text", s(if String.starts_with?(next.text, "?") do "-" <> next.text else "" end)}])}]), adv(p)})
       end
     else
       if t.text == "-" and next.kind == "float" do
@@ -1182,7 +1185,7 @@ end
         case parse_integer(t.text) do
           none -> error(problem(t.line, t.column, "integer outside signed 64-bit range"))
           some(v) ->
-            spelled = String.contains?(t.text, "_") or String.contains?(t.text, "x") or String.contains?(t.text, "o") or String.contains?(t.text, "b")
+            spelled = String.starts_with?(t.text, "?") or String.contains?(t.text, "_") or String.contains?(t.text, "x") or String.contains?(t.text, "o") or String.contains?(t.text, "b")
             ok({set(e, [{"Kind", s("literal")}, {"Value", set(literal("integer"), [{"Integer", n(v)}, {"Text", s(if spelled do t.text else "" end)}])}]), adv(p)})
         end
       "float" -> if not float_held?(t.text) do error(problem(t.line, t.column, "float outside 64-bit range")) else ok({set(e, [{"Kind", s("literal")}, {"Value", set(literal("float"), [{"Float", AlchemJson.J.number(float_json(t.text, false))}])}]), adv(p)}) end
@@ -1237,7 +1240,7 @@ end
   def capture(p: P, t: AlchemLexer.Token, e: AlchemJson.J): result[tuple[AlchemJson.J, P], string] do
     next = peek(p)
     if next.kind == "integer" and p.capture >= 0 do
-      index = case Integer.parse(next.text) do
+      index = case Integer.parse(AlchemLexer.int_text(next.text)) do
         ok(v) -> v
         error(_) -> 0
       end
@@ -2947,7 +2950,7 @@ end
           read = case value.kind do
             "string" -> ok(unquote(value.text))
             "atom" -> ok(value.text)
-            "integer" -> ok(value.text)
+            "integer" -> ok(AlchemLexer.int_text(value.text))
             "identifier" -> if value.text == "true" or value.text == "false" do ok(value.text) else error(problem(value.line, value.column, "a tag's value is a string, atom, integer or boolean")) end
             _ -> error(problem(value.line, value.column, "a tag's value is a string, atom, integer or boolean"))
           end
