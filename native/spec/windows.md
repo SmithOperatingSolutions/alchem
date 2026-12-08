@@ -235,6 +235,10 @@ branch never taken.
 - **Directories.** `File.cwd` is `GetCurrentDirectoryW` with `/` (no
   `PWD`), `System.user_home` is `USERPROFILE`, `System.tmp_dir` is
   `GetTempPathW` without its last `\` (pseudo call 1000103).
+- **Processors.** `alchem test`'s default `-jobs` is `GetSystemInfo`'s
+  processor count (pseudo call 1000108), where Linux reads
+  `sched_getaffinity` and macOS `sysconf(_SC_NPROCESSORS_ONLN)` (the
+  layer's call 9008).
 - **Local time** (`Date.dl`, Logger's times) is the system's zone, as
   Go's `time.Local` there (pseudo call 1000105): `GetTimeZoneInformation`,
   one zone without summer time, else two with their transitions for the
