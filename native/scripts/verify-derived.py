@@ -19,6 +19,8 @@ says why its output is not made again here, and every file that says it is
 generated must be one a generator here writes: a new one cannot be left out.
 """
 import argparse
+import hashlib
+import json
 from pathlib import Path
 import re
 import shutil
@@ -129,9 +131,65 @@ def files(root):
     return {path.relative_to(root): path.read_bytes() for folder in HELD for path in (root / folder).rglob('*') if path.is_file() and '__pycache__' not in path.parts}
 
 
+CACHE = ROOT / 'build/derived.json'
+
+
+def inputs(name, outputs):
+    """A digest of all a generator of Python can read: the copied tree but its
+    own files, what the linked directories hold (by name, size and time),
+    and this Python. A generator of Go is never skipped: its toolchain is
+    not named here."""
+    h = hashlib.sha256(f'{name}\0{sys.version}\0'.encode())
+    for folder in COPIED:
+        for path in sorted((ROOT / folder).rglob('*')):
+            if path.is_file() and '__pycache__' not in path.parts and str(path.relative_to(ROOT)) not in outputs:
+                h.update(str(path.relative_to(ROOT)).encode() + b'\0' + path.read_bytes() + b'\0')
+    for folder in LINKED:
+        for path in sorted((ROOT / folder).rglob('*')) if (ROOT / folder).exists() else []:
+            if path.is_file():
+                s = path.stat()
+                h.update(f'{path.relative_to(ROOT)}\0{s.st_size}\0{s.st_mtime_ns}\0'.encode())
+    return h.hexdigest()
+
+
+def written(outputs):
+    h = hashlib.sha256()
+    for path in outputs:
+        h.update(path.encode() + b'\0' + ((ROOT / path).read_bytes() if (ROOT / path).exists() else b'-') + b'\0')
+    return h.hexdigest()
+
+
 def made(name):
     """({file: bytes} that the generator writes otherwise than the tree has
-    it, what it says when it fails)."""
+    it, what it says when it fails). A generator of Python whose inputs and
+    outputs are what they were when it last made exactly these outputs here
+    (build/derived.json, untracked) is not run again: it would make them
+    once more."""
+    command, outputs = GENERATORS[name]
+    if command(ROOT)[0] != 'go':
+        try:
+            held = json.loads(CACHE.read_text())
+        except (OSError, ValueError):
+            held = {}
+        key = inputs(name, outputs)
+        if held.get(name) == [key, written(outputs)]:
+            return {}, ''
+        changed, said = made_now(name)
+        if not said:
+            after = dict(held)
+            # The outputs as the generator makes them: written or already so.
+            h = hashlib.sha256()
+            for path in outputs:
+                data = changed.get(Path(path), (ROOT / path).read_bytes() if (ROOT / path).exists() else None)
+                h.update(path.encode() + b'\0' + (data if data is not None else b'-') + b'\0')
+            after[name] = [key, h.hexdigest()]
+            CACHE.parent.mkdir(parents=True, exist_ok=True)
+            CACHE.write_text(json.dumps(after, sort_keys=True))
+        return changed, said
+    return made_now(name)
+
+
+def made_now(name):
     command, outputs = GENERATORS[name]
     with tempfile.TemporaryDirectory(prefix='alchem-derived-') as top:
         root = copy_of_tree(top)

@@ -35,6 +35,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import threads
 from concurrent.futures import ThreadPoolExecutor
 from importlib.util import module_from_spec, spec_from_file_location
 from elixir_forms import started
@@ -78,7 +79,7 @@ def loaded(command, texts, pinned=False):
             run = subprocess.run([str(command), 'x.alc'], cwd=directory, capture_output=True, env=environment, timeout=600)
             said = run.stdout.replace(str(directory).encode(), b'D').replace(str(directory.parent).encode(), b'P')
             return hashlib.sha256(said.replace(str(Path(top).resolve()).encode(), b'T')).hexdigest()
-        with ThreadPoolExecutor(os.cpu_count() or 2) as pool:
+        with ThreadPoolExecutor(threads.count()) as pool:
             return list(pool.map(one, range(len(texts))))
 
 
@@ -96,7 +97,7 @@ def checked(command, texts, pinned=False, flags=()):
             run = subprocess.run([str(command), 'check', *flags, 'x.alc'], cwd=directory, capture_output=True, env=environment, timeout=600)
             said = run.stderr.decode('utf8', 'replace').replace(str(directory), 'D').replace(str(directory.parent), 'P')
             return [run.returncode, said.replace(str(Path(top).resolve()), 'T').replace(top, 'T')]
-        with ThreadPoolExecutor(os.cpu_count() or 2) as pool:
+        with ThreadPoolExecutor(threads.count()) as pool:
             return list(pool.map(one, range(len(texts))))
 
 
@@ -182,16 +183,24 @@ def verify(compiler):
     with tempfile.TemporaryDirectory(prefix='alchem-front-end-') as top:
         base = Path(top)
         alchem = base / 'alchem'
+        # alchem first (its build changes the working directory, which a
+        # bundle names files by), then the five dumps at once.
         builder.build(compiler, alchem, builder.platform_of(compiler).startswith('darwin/'))
-        for name in ('lexer-dump', 'parser-dump', 'format-dump', 'module-dump', 'loaded-dump'):
-            builder.build_tool(compiler, ROOT / 'scripts' / (name + '.alc'), base / name)
+        with ThreadPoolExecutor(5) as pool:
+            for done in [pool.submit(builder.build_tool, compiler, ROOT / 'scripts' / (name + '.alc'), base / name) for name in ('lexer-dump', 'parser-dump', 'format-dump', 'module-dump', 'loaded-dump')]:
+                done.result()
         paths = []
         for k, case in enumerate(held):
             path = base / 'texts' / f'{k:05d}.alc'
             path.parent.mkdir(exist_ok=True)
             path.write_bytes(case['text'].encode('utf8', 'surrogateescape'))
             paths.append(path)
-        tokens, trees, formats, modules = (lines(base / name, paths) for name in ('lexer-dump', 'parser-dump', 'format-dump', 'module-dump'))
+        # Each dump over a share of the texts, all at once: a dump's lines are
+        # by file name, so the shares join.
+        shares = max(1, threads.count())
+        with ThreadPoolExecutor(threads.count()) as pool:
+            runs = {name: [pool.submit(lines, base / name, paths[i::shares]) for i in range(shares)] for name in ('lexer-dump', 'parser-dump', 'format-dump', 'module-dump')}
+            tokens, trees, formats, modules = ({k: v for run in runs[name] for k, v in run.result().items()} for name in ('lexer-dump', 'parser-dump', 'format-dump', 'module-dump'))
         refused = 0
         for path, case in zip(paths, held):
             assert digest(tokens.get(str(path), b''), path) == case['tokens'], ('tokens', case['name'])
@@ -203,17 +212,27 @@ def verify(compiler):
         # loader is followed to its end for here: the pinned one, byte for
         # byte.
         followed = 0
-        for case, seen in zip(held, loaded(base / 'loaded-dump', [case['text'] for case in held])):
+        # The loader and the four sweeps of check run at once; each is checked
+        # in the order written here.
+        refusing = [case for case in held if case['check'][0] != 0]
+        accepting = [case for case in held if case['check'][0] == 0]
+        probes = json.loads(PROBES.read_text())
+        texts = [case['text'] for case in refusing]
+        with ThreadPoolExecutor(5) as pool:
+            sweeps = [pool.submit(loaded, base / 'loaded-dump', [case['text'] for case in held]),
+                      pool.submit(checked, alchem, texts), pool.submit(checked, alchem, texts, flags=('--json',)),
+                      pool.submit(checked, alchem, [case['text'] for case in accepting]),
+                      pool.submit(checked, alchem, [probe['text'] for probe in probes])]
+            seen_loaded, seen_refusing, seen_described, seen_accepting, seen_probes = (sweep.result() for sweep in sweeps)
+        for case, seen in zip(held, seen_loaded):
             if seen != case['skipped']:
                 assert seen == case['loaded'], ('loaded', case['name'])
                 followed += 1
         # check: the pinned message for every text the pinned compiler
         # refuses, and with --json its diagnostic, or none where the front
         # end does not reach the reason.
-        refusing = [case for case in held if case['check'][0] != 0]
         explained = 0
-        texts = [case['text'] for case in refusing]
-        for case, seen, described in zip(refusing, checked(alchem, texts), checked(alchem, texts, flags=('--json',))):
+        for case, seen, described in zip(refusing, seen_refusing, seen_described):
             if seen == case['check']:
                 explained += 1
                 assert described == case['described'], ('check --json', case['name'], described, case['described'])
@@ -221,13 +240,11 @@ def verify(compiler):
                 assert quiet(seen, case['text'], case['check']), ('check', case['name'], seen, case['check'])
         assert explained >= EXPLAINED, f'check explains {explained} of the {len(refusing)} refused texts, fewer than {EXPLAINED}'
         # And no text the pinned compiler accepts is refused with a reason.
-        accepting = [case for case in held if case['check'][0] == 0]
-        for case, seen in zip(accepting, checked(alchem, [case['text'] for case in accepting])):
+        for case, seen in zip(accepting, seen_accepting):
             assert quiet(seen, case['text']), ('check of an accepted text', case['name'], seen)
         # The probes: the pinned answer, or none.
-        probes = json.loads(PROBES.read_text())
         answered = 0
-        for probe, seen in zip(probes, checked(alchem, [probe['text'] for probe in probes])):
+        for probe, seen in zip(probes, seen_probes):
             if seen == probe['check']:
                 answered += 1
             else:

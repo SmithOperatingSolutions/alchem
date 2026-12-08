@@ -39,6 +39,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threads
 
 ROOT = Path(__file__).resolve().parents[1]
 REPOSITORY = ROOT.parent
@@ -179,13 +180,26 @@ def runs(alchem, base, hits):
         return None if done.returncode == 0 else (folder, done.returncode, done.stdout[-1500:])
 
     fixtures = base / 'fixtures'
-    shutil.copytree(ROOT / 'tests/fixtures', fixtures / 'fixtures')
+    # The test files in parts of about the same size, each part one `alchem
+    # test` (which runs its files one after another), started first.
+    files = sorted((ROOT / 'tests/fixtures').glob('*'), key=lambda f: -f.stat().st_size)
+    parts = [[] for _ in range(max(1, min(8, threads.count())))]
+    sizes = [0] * len(parts)
+    for path in files:
+        i = sizes.index(min(sizes))
+        parts[i].append(path)
+        sizes[i] += path.stat().st_size
+    for i, part in enumerate(parts):
+        (fixtures / 'fixtures' / f'part{i}').mkdir(parents=True)
+        for path in part:
+            shutil.copy(path, fixtures / 'fixtures' / f'part{i}' / path.name)
     shutil.copytree(ROOT / 'tests/programs', fixtures / 'programs')
     shutil.copytree(REPOSITORY / 'examples/kv', base / 'kv')
     programs = sorted(elixir.glob('*.alc')) + sorted(elixir.glob('*.exs'))
-    with ThreadPoolExecutor(os.cpu_count() or 4) as pool:
-        jobs = [pool.submit(program, path) for path in programs]
-        jobs += [pool.submit(suite, 'fixtures', fixtures), pool.submit(suite, 'programs', fixtures), pool.submit(suite, 'test', base / 'kv')]
+    with ThreadPoolExecutor(threads.count()) as pool:
+        jobs = [pool.submit(suite, f'fixtures/part{i}', fixtures) for i in range(len(parts))]
+        jobs += [pool.submit(suite, 'programs', fixtures), pool.submit(suite, 'test', base / 'kv')]
+        jobs += [pool.submit(program, path) for path in programs]
         return [failed for failed in (job.result() for job in jobs) if failed]
 
 
