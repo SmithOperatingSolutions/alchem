@@ -1147,7 +1147,7 @@ end
   # false end, the pattern with a guard when it has one.
   def matched(p: P, t: AlchemLexer.Token, e: AlchemJson.J): result[tuple[AlchemJson.J, P], string] do
     with ok({pat, p1}) <- pattern_of(adv_n(p, 2)),
-         ok({guard, p2}) <- (if peek(p1).kind == "identifier" and peek(p1).text == "when" do expr_at(adv(p1), 0) else ok({nul(), p1}) end),
+         ok({guard, p2}) <- (if peek(p1).kind == "identifier" and peek(p1).text == "when" do guard_at(adv(p1)) else ok({nul(), p1}) end),
          ok({_, p3}) <- expect(p2, ",", ""),
          ok({value, p4}) <- expr_at(p3, 0),
          ok({_, p5}) <- expect(p4, ")", "") do
@@ -1848,12 +1848,13 @@ end
     spelled = op_spelling(p, t)
     if spelled == "" do made else added(made, [{"Spelled", s(spelled)}]) end
   end
+  # The lexer reads ||, && and ! as operators (or, and, not) and the words
+  # as identifiers, so the token says how it was written, when compiling
+  # as when formatting: a guard refuses || and && as Elixir's does
+  # (guard_at), and the word forms take only booleans.
   def op_spelling(p: P, t: AlchemLexer.Token): string do
-    if not (t.text in ["or", "and", "not"]) do "" else
-      case offset(p, t) do
-        none -> ""
-        some(at) -> spelled_at(p.source, at)
-      end
+    if t.kind != "operator" or not (t.text in ["or", "and", "not"]) do "" else
+      if t.text == "or" do "||" else (if t.text == "and" do "&&" else "!" end) end
     end
   end
   def spelled_at(source: string, at: integer): string do
@@ -2078,7 +2079,7 @@ end
         ok({_, p2}) ->
           with ok({pat, p3}) <- pattern_of(p2) do
             guarded: result[tuple[list[AlchemJson.J], P], string] = if peek(p3).text == "when" do
-              case expr_at(adv(p3), 0) do
+              case guard_at(adv(p3)) do
                 ok({guard, p4}) -> ok({[set(arm(), [{"Guard", guard}])], p4})
                 error(why) -> error(why)
               end
@@ -2115,7 +2116,7 @@ end
   def own_receive(p: P, t: AlchemLexer.Token, st: AlchemJson.J): result[tuple[AlchemJson.J, P], string] do
     with ok({pat, p3}) <- pattern_of(p) do
       guarded: result[tuple[option[AlchemJson.J], P], string] = if peek(p3).text == "when" do
-        case expr_at(adv(p3), 0) do
+        case guard_at(adv(p3)) do
           ok({guard, p4}) -> ok({some(guard), p4})
           error(why) -> error(why)
         end
@@ -2245,7 +2246,7 @@ end
   # A with clause's guard, pattern when guard <- value: its expression, or
   # none (the clause's own Guard is its value; the guard is its Class).
   def with_guard(p: P): result[tuple[AlchemJson.J, P], string] do
-    if peek(p).kind != "identifier" or peek(p).text != "when" do ok({nul(), p}) else expr_at(adv(p), 0) end
+    if peek(p).kind != "identifier" or peek(p).text != "when" do ok({nul(), p}) else guard_at(adv(p)) end
   end
   def with_clauses(p: P, done: list[AlchemJson.J]): result[tuple[list[AlchemJson.J], P], string] do
     {above, p0} = if done != [] do notes(p, peek(p)) else {[], p} end
@@ -2431,7 +2432,18 @@ end
     end
   end
   def guard_of(p: P): result[tuple[AlchemJson.J, P], string] do
-    if peek(p).text == "when" do expr_at(adv(p), 0) else ok({nul(), p}) end
+    if peek(p).text == "when" do guard_at(adv(p)) else ok({nul(), p}) end
+  end
+  # A guard: || and && are refused in one, as Elixir refuses them.
+  def guard_at(p: P): result[tuple[AlchemJson.J, P], string] do
+    case expr_at(p, 0) do
+      error(why) -> error(why)
+      ok({guard, p1}) ->
+        found = AlchemJson.first_with(guard, "Spelled", ["||", "&&"])
+        if AlchemJson.null?(found) do ok({guard, p1}) else
+          error(problem(line_of(found), column_of(found), "invalid expression in guard, " <> text(found, "Spelled") <> " is not allowed in guards"))
+        end
+    end
   end
 
   # Arms up to what ends the block they are in.
@@ -2665,7 +2677,7 @@ end
     end
   end
   def guarded_generator(pat: AlchemJson.J, at_when: P, above: list[string], noted: boolean): result[tuple[AlchemJson.J, P], string] do
-    with ok({when_e, p1}) <- expr_at(adv(at_when), 0),
+    with ok({when_e, p1}) <- guard_at(adv(at_when)),
          ok({_, p2}) <- expect(p1, "operator", "<-"),
          ok({value, p3}) <- expr_at(p2, 0) do
       ok({added(set(arm(), [{"Pattern", pat}, {"Guard", value}] ++ if noted do [{"Comments", made_strs(above)}] else [] end), [{"When", when_e}]), p3})
@@ -2852,7 +2864,7 @@ end
             error(why) -> error(why)
           end
         else
-          guarded = if peek(p5).text == "when" do expr_at(adv(p5), 0) else ok({nul(), p5}) end
+          guarded = if peek(p5).text == "when" do guard_at(adv(p5)) else ok({nul(), p5}) end
           # def name(...), do: expression
           one_line = fn(q: P): boolean do peek(q).kind == "," and ahead(q, 1).text == "do" and ahead(q, 2).kind == ":" end
           case guarded do
