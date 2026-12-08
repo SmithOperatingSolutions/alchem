@@ -308,11 +308,124 @@ defmodule AlchemModules do
   end
 
   # The text path reads as, read: a file of one module as it is.
+  # A variable named some or none, as Elixir may name one, is read under a
+  # name of the same length (s0me, n0ne: always these, since a text the
+  # checker writes and reads again holds both), so that the some(v) and none the
+  # checker writes for an option are never the program's own and every
+  # place it notes stays where it is. In an Elixir script every bare some
+  # or none is a variable; in a program, Alchem's none is the option's, so
+  # only those of a function that binds the name (name =, name <-, or a
+  # parameter) are. A call some(...), an atom, a key, a field and a def's
+  # name are left as they are.
+  def options_renamed(text: string, script: boolean): string do
+    if not String.contains?(text, "some") and not String.contains?(text, "none") do text else
+      case AlchemLexer.scan(text) do
+        error(_) -> text
+        ok({tokens, _}) ->
+          places = option_places(tokens, script)
+          if places == [] do text else option_edited(text, places, "s0me", "n0ne") end
+      end
+    end
+  end
+  # The tokens of some and none to rename, by line and column.
+  def option_places(tokens: list[AlchemLexer.Token], script: boolean): list[tuple[integer, integer, string]] do
+    indexed = Enum.with_index(tokens)
+    heads = option_heads(tokens)
+    bound = if script do [] else option_binding_defs(indexed, tokens, heads) end
+    Enum.flat_map(indexed, fn {k, i} ->
+      if option_renamed?(tokens, k, i, script, bound, heads) do [{k.line, k.column, k.text}] else [] end
+    end)
+  end
+  def option_word?(k: AlchemLexer.Token): boolean do
+    k.kind == "identifier" and k.text in ["some", "none"]
+  end
+  # A bare some or none: not a call, an atom, a key, a field, a capture
+  # or a def's name.
+  def option_bare?(tokens: list[AlchemLexer.Token], i: integer): boolean do
+    k = Enum.at(tokens, i, %AlchemLexer.Token{kind: "", text: "", line: 0, column: 0})
+    before = if i == 0 do "" else Enum.at(tokens, i - 1, k).text end
+    after = Enum.at(tokens, i + 1, k)
+    plain = not (before in [".", "def", "defp", "defmacro", "defmacrop", "@", "&", "\\\\"])
+    plain and after.text != "(" and (after.kind != ":" or option_typed?(tokens, i))
+  end
+  # name: type = value, a binding the checker writes with its type: the
+  # name starts its line and an = follows on it, where a key does not.
+  def option_typed?(tokens: list[AlchemLexer.Token], i: integer): boolean do
+    k = Enum.at(tokens, i, hd(tokens))
+    starts = i == 0 or Enum.at(tokens, i - 1, k).line != k.line
+    starts and option_assigned?(tokens, i + 2, k.line)
+  end
+  def option_assigned?(tokens: list[AlchemLexer.Token], i: integer, line: integer): boolean do
+    k = Enum.at(tokens, i, hd(tokens))
+    if i >= length(tokens) or k.line != line do false else
+      if k.kind == "=" do true else option_assigned?(tokens, i + 1, line) end
+    end
+  end
+  def option_renamed?(tokens: list[AlchemLexer.Token], k: AlchemLexer.Token, i: integer, script: boolean, bound: list[tuple[integer, string]], heads: list[tuple[integer, integer, integer]]): boolean do
+    if not option_word?(k) do false else
+      if script do option_bare?(tokens, i) else
+        d = option_def_of(heads, i)
+        if not ({d, k.text} in bound) do false else option_bare?(tokens, i) or option_param?(tokens, heads, i) end
+      end
+    end
+  end
+  # Each def: the index of its def, and the first and last index of its
+  # parameters' brackets (-1, -1 for none).
+  def option_heads(tokens: list[AlchemLexer.Token]): list[tuple[integer, integer, integer]] do
+    Enum.flat_map(Enum.with_index(tokens), fn {k, i} ->
+      if k.kind == "identifier" and k.text in ["def", "defp"] do [option_head(tokens, i)] else [] end
+    end)
+  end
+  def option_head(tokens: list[AlchemLexer.Token], i: integer): tuple[integer, integer, integer] do
+    opening = Enum.at(tokens, i + 2, Enum.at(tokens, i, hd(tokens)))
+    if opening.text != "(" do {i, -1, -1} else {i, i + 2, option_closing(tokens, i + 3, 1)} end
+  end
+  def option_closing(tokens: list[AlchemLexer.Token], i: integer, depth: integer): integer do
+    if i >= length(tokens) do i else
+      k = Enum.at(tokens, i, hd(tokens))
+      if k.text == ")" and depth == 1 do i else
+        if k.text in ["(", "[", "{", "%{"] do option_closing(tokens, i + 1, depth + 1) else
+          if k.text in [")", "]", "}"] do option_closing(tokens, i + 1, depth - 1) else option_closing(tokens, i + 1, depth) end
+        end
+      end
+    end
+  end
+  # The def a token stands in: the index of the last def before it, -1.
+  def option_def_of(heads: list[tuple[integer, integer, integer]], i: integer): integer do
+    Enum.reduce(heads, -1, fn {d, _, _}, found -> if d <= i do d else found end end)
+  end
+  def option_param?(tokens: list[AlchemLexer.Token], heads: list[tuple[integer, integer, integer]], i: integer): boolean do
+    Enum.any?(heads, fn {_, from, to} -> from >= 0 and i > from and i < to end) and option_head_name?(tokens, i)
+  end
+  def option_head_name?(tokens: list[AlchemLexer.Token], i: integer): boolean do
+    before = Enum.at(tokens, i - 1, hd(tokens)).text
+    before in ["(", ","]
+  end
+  # The defs of a program that bind some or none: {def, name}.
+  def option_binding_defs(indexed: list[tuple[AlchemLexer.Token, integer]], tokens: list[AlchemLexer.Token], heads: list[tuple[integer, integer, integer]]): list[tuple[integer, string]] do
+    Enum.uniq(Enum.flat_map(indexed, fn {k, i} ->
+      if option_word?(k) and option_binds?(tokens, heads, i) do [{option_def_of(heads, i), k.text}] else [] end
+    end))
+  end
+  def option_binds?(tokens: list[AlchemLexer.Token], heads: list[tuple[integer, integer, integer]], i: integer): boolean do
+    after = Enum.at(tokens, i + 1, hd(tokens)).text
+    if after == "=" or after == "<-" or (after == ":" and option_typed?(tokens, i)) do true else option_param?(tokens, heads, i) end
+  end
+  # The text with each place's word written as the new name.
+  def option_edited(text: string, places: list[tuple[integer, integer, string]], some_name: string, none_name: string): string do
+    lines = String.split(text, "\n")
+    edited = Enum.reduce(places, lines, fn {line, column, word}, sofar ->
+      was = Enum.at(sofar, line - 1, "")
+      named = if word == "some" do some_name else none_name end
+      List.replace_at(sofar, line - 1, String.slice(was, 0, column - 1) <> named <> String.slice(was, column + 3, String.length(was)))
+    end)
+    Enum.join(edited, "\n")
+  end
   def read(path: string, given: fn[string, result[string, string]]): result[string, string] do
     read_file = fn(p: string): result[string, string] do
       case given.(p) do
         ok(text0) ->
-          text = native_text(text0)
+          text = options_renamed(native_text(text0), String.ends_with?(p, ".exs"))
           extra = imported_dotted(text, p, given)
           ok(agent_used(operated(ported(siblings_imported(if String.ends_with?(p, ".exs") do tailed(dotted_with(nested(expanded(text)), extra)) else dotted_with(nested(expanded(text)), extra) end, Path.dirname(p), given)))))
         error(why) -> error(why)
@@ -1409,7 +1522,10 @@ defmodule AlchemModules do
   # A problem's text with each module of a file of several said by the
   # file: dir/file.alc/Name.alc:3:5 is dir/file.alc:3:5.
   def said(text: string): string do
-    Regex.replace(~r/\.exs\/[A-Z][A-Za-z0-9_.]*\.alc:/, Regex.replace(~r/\.alc\/[A-Z][A-Za-z0-9_.]*\.alc:/, text, ".alc:"), ".exs:")
+    placed = Regex.replace(~r/\.exs\/[A-Z][A-Za-z0-9_.]*\.alc:/, Regex.replace(~r/\.alc\/[A-Z][A-Za-z0-9_.]*\.alc:/, text, ".alc:"), ".exs:")
+    # (A variable named some or none, read under s0me or n0ne, is said as
+    # written: options_renamed.)
+    Regex.replace(~r/\bn0ne\b/, Regex.replace(~r/\bs0me\b/, placed, "some"), "none")
   end
   # The path a person knows a unit's by: the file it is within.
   def shown(path: string): string do

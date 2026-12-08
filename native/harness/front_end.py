@@ -65,7 +65,13 @@ moved from what the pinned formatter gave, each to mix format's text:
 - a float keeps its spelling (1.0e3, 1_000.5), as do || and && and ! (of
   which Elixir's not raises for what is not a boolean), an @type
   as written, raise, reraise, refute and assert written without brackets,
-  operator atoms (:>=, :+), and @impl written under the function before."""
+  operator atoms (:>=, :+), and @impl written under the function before.
+A variable named some or none is read under s0me or n0ne (the loader's
+options_renamed), so that the checker's option some(v) and none are never
+the program's own: the program the loader gives of 20 texts that bind such
+a name (operations.alc, folds_and_tail_calls_test.alc) is recorded as
+ours, each the pinned loader's but for those names.
+"""
 from pathlib import Path
 import hashlib
 import json
