@@ -132,6 +132,15 @@ defmodule AlchemLexer do
   def add(at: At, kind: string, text: string, line: integer, col: integer, next: integer, next_col: integer): At do
     %At{at | tokens: [%Token{kind: kind, text: text, line: line, column: col} | at.tokens], i: next, col: next_col}
   end
+  # The same for a token that may hold line breaks (a string or a sigil
+  # written over several lines): the line and column after it count them.
+  def add_lines(at: At, kind: string, text: string, line: integer, col: integer, next: integer, next_col: integer): At do
+    breaks = Enum.count(bytes_of(part(at.s, at.i, next)), fn b -> b == 10 end)
+    if breaks == 0 do add(at, kind, text, line, col, next, next_col) else
+      line_start = last_newline(at.s, next - 1) + 1
+      %At{at | tokens: [%Token{kind: kind, text: text, line: line, column: col} | at.tokens], i: next, line: line + breaks, col: runes(at.s, line_start, next) + 1}
+    end
+  end
 
   # --- strings ----------------------------------------------------------------
 
@@ -144,18 +153,16 @@ defmodule AlchemLexer do
     if i >= byte_size(s) do {0, false, "unterminated string"} else
       {r, size} = rune(s, i)
       if r == -1 do {0, false, "invalid UTF-8"} else
-        if r == 10 do {0, false, "newline in string"} else
-          if r == 92 do
-            after_escape = i + size
-            skip = if after_escape < byte_size(s) do elem(rune(s, after_escape), 1) else 0 end
-            string_from(s, after_escape + skip, interpolated)
-          else
-            if r == 34 do {i + 1, interpolated, ""} else
-              if r == 35 and byte(s, i + 1) == 123 do
-                {closing, wrong} = interpolation_end(s, i)
-                if wrong != "" do {0, false, wrong} else string_from(s, closing + 1, true) end
-              else string_from(s, i + size, interpolated) end
-            end
+        if r == 92 do
+          after_escape = i + size
+          skip = if after_escape < byte_size(s) do elem(rune(s, after_escape), 1) else 0 end
+          string_from(s, after_escape + skip, interpolated)
+        else
+          if r == 34 do {i + 1, interpolated, ""} else
+            if r == 35 and byte(s, i + 1) == 123 do
+              {closing, wrong} = interpolation_end(s, i)
+              if wrong != "" do {0, false, wrong} else string_from(s, closing + 1, true) end
+            else string_from(s, i + size, interpolated) end
           end
         end
       end
@@ -173,10 +180,8 @@ defmodule AlchemLexer do
         {inner, _, wrong} = string_end(s, i)
         if wrong != "" do {0, wrong} else interpolation_from(s, inner, depth) end
       else
-        if c == 10 do {0, "newline in string"} else
-          if c == 123 do interpolation_from(s, i + 1, depth + 1) else
-            if c == 125 do (if depth == 1 do {i, ""} else interpolation_from(s, i + 1, depth - 1) end) else interpolation_from(s, i + 1, depth) end
-          end
+        if c == 123 do interpolation_from(s, i + 1, depth + 1) else
+          if c == 125 do (if depth == 1 do {i, ""} else interpolation_from(s, i + 1, depth - 1) end) else interpolation_from(s, i + 1, depth) end
         end
       end
     end
@@ -192,6 +197,13 @@ defmodule AlchemLexer do
     if text == "" do [] else Enum.map(Enum.to_list(0..(byte_size(text) - 1)), fn k -> byte(text, k) end) end
   end
 
+  # The size of a \u{...} at i of a text, 0 where there is none.
+  def braced_size(text: string, i: integer): integer do
+    case braced(text, i) do
+      some({_, size}) -> size
+      none -> 0
+    end
+  end
   # \u{...} at i of a text: its code point and the escape's size, or none.
   def braced(text: string, i: integer): option[tuple[integer, integer]] do
     if not starts?(text, i, "\\u{") do none else
@@ -212,8 +224,12 @@ defmodule AlchemLexer do
     String.duplicate("0", max(0, width - byte_size(digits))) <> digits
   end
 
-  # The backslash off \#, Elixir's \u{...}, \e, \d and \s spelled as Go
-  # spells them.
+  # A string as Elixir reads its escapes, spelled as Go spells them (the
+  # form AlchemParse.unquote reads): \u{...} as \U, \e, \d, \0 and \s as
+  # bytes, \# as #, a backslash before a line break as nothing, and a
+  # backslash before a character that starts no escape (\1, \U, \', \q) as
+  # that character. A line break written in the string is \n. \x and \u
+  # that are not whole are left for string_problem to name.
   def unescape(raw: string): string do
     Enum.join(Enum.reverse(unescaped(raw, 0, [])), "")
   end
@@ -223,24 +239,41 @@ defmodule AlchemLexer do
       if c == 92 and i + 1 < byte_size(raw) do
         case braced(raw, i) do
           some({code, size}) -> unescaped(raw, i + size, ["\\U" <> hex_text(code, 8) | done])
-          none ->
-            next = byte(raw, i + 1)
-            if next == 101 do unescaped(raw, i + 2, ["\\x1b" | done]) else if next == 100 do unescaped(raw, i + 2, ["\\x7f" | done]) else
-              if next == 115 do unescaped(raw, i + 2, [" " | done]) else
-                if next == 35 do unescaped(raw, i + 2, ["#" | done]) else unescaped(raw, i + 2, [part(raw, i, i + 2) | done]) end
-              end
-            end end
+          none -> unescaped(raw, i + (if kept_escape?(byte(raw, i + 1)) do 2 else 1 end), [escaped_text(raw, i) | done])
         end
       else
-        stop = next_special(raw, i + 1)
-        unescaped(raw, stop, [part(raw, i, stop) | done])
+        if c == 10 do unescaped(raw, i + 1, ["\\n" | done]) else
+          stop = next_special(raw, i + 1)
+          unescaped(raw, stop, [part(raw, i, stop) | done])
+        end
       end
     end
   end
+  # Whether the escape at a backslash is one of Elixir's, two bytes from
+  # the backslash (\x and \u count their digits as plain text after it).
+  def kept_escape?(e: integer): boolean do
+    e in [97, 98, 102, 110, 114, 116, 118, 92, 34, 120, 117, 101, 100, 115, 35, 48, 10]
+  end
+  # The text an escape at i stands for, as unquote reads it: for an escape
+  # Elixir does not have, the character after the backslash (whose bytes
+  # follow as plain text, since only the backslash is passed).
+  def escaped_text(raw: string, i: integer): string do
+    case byte(raw, i + 1) do
+      101 -> "\\x1b"
+      100 -> "\\x7f"
+      115 -> " "
+      35 -> "#"
+      48 -> "\\x00"
+      10 -> ""
+      e -> if kept_escape?(e) do part(raw, i, i + 2) else "" end
+    end
+  end
+  # Where the next backslash or line break is, from i.
   def next_special(raw: string, i: integer): integer do
-    case index_of(raw, i, 92) do
-      -1 -> byte_size(raw)
-      found -> found
+    slash = index_of(raw, i, 92)
+    newline = index_of(raw, i, 10)
+    if slash < 0 and newline < 0 do byte_size(raw) else
+      if slash < 0 do newline else if newline < 0 do slash else min(slash, newline) end end
     end
   end
 
@@ -256,6 +289,8 @@ defmodule AlchemLexer do
           e = byte(raw, i + 1)
           if i + 1 >= stop do false else
             if e in [97, 98, 102, 110, 114, 116, 118, 92, 34] do valid_from(raw, i + 2, stop) else
+              braces = if e == 117 do braced_size(raw, i) else 0 end
+              if braces > 0 do valid_from(raw, i + braces, stop) else
               if octal?(e) do
                 ok_octal = i + 3 < stop and octal?(byte(raw, i + 2)) and octal?(byte(raw, i + 3)) and (e - 48) * 64 + (byte(raw, i + 2) - 48) * 8 + (byte(raw, i + 3) - 48) < 256
                 ok_octal and valid_from(raw, i + 4, stop)
@@ -267,6 +302,7 @@ defmodule AlchemLexer do
                   code = if ok_hex do hex_value(digits) else 0 end
                   ok_hex and (e == 120 or (code <= 1114111 and (code < 55296 or code > 57343))) and valid_from(raw, i + 2 + width, stop)
                 end
+              end
               end
             end
           end
@@ -280,7 +316,7 @@ defmodule AlchemLexer do
   def string_problem(raw: string): string do
     case first_bad(raw, 0) do
       "" -> ""
-      escape -> "invalid escape " <> escape <> "; a string takes \\n, \\t, \\r, \\e, \\s, \\a, \\b, \\d, \\f, \\v, \\\\, \\\", \\#, \\xHH (a byte), \\uHHHH, \\UHHHHHHHH and \\u{H...} (a Unicode code point)"
+      escape -> "invalid escape " <> escape <> "; \\x takes two hexadecimal digits (a byte), and \\u four (\\uHHHH) or a code point in braces (\\u{H...})"
     end
   end
   def first_bad(raw: string, i: integer): string do
@@ -288,35 +324,28 @@ defmodule AlchemLexer do
     if i + 1 >= n do "" else
       if byte(raw, i) != 92 do first_bad(raw, i + 1) else
         c = byte(raw, i + 1)
-        if c in [97, 98, 100, 102, 110, 114, 116, 118, 92, 34, 39, 101, 115, 35] do first_bad(raw, i + 2) else
-          if octal?(c) do
-            if i + 3 < n and octal?(byte(raw, i + 2)) and octal?(byte(raw, i + 3)) do first_bad(raw, i + 2) else part(raw, i, min(n - 1, i + 4)) end
-          else
-            if c == 120 do
-              if i + 3 < n and hex?(byte(raw, i + 2)) and hex?(byte(raw, i + 3)) do first_bad(raw, i + 2) else part(raw, i, min(n - 1, i + 4)) end
-            else
-              if c == 117 or c == 85 do
-                case braced(raw, i) do
-                  some({_, size}) -> first_bad(raw, i + size)
-                  none ->
-                    digits = if c == 85 do 8 else 4 end
-                    plain_end = min(n - 1, i + 2 + digits)
-                    end_at = if c == 117 and starts?(raw, i, "\\u{") do
-                      close = index_of(raw, i, 125)
-                      if close > i do close + 1 else plain_end end
-                    else plain_end end
-                    valid = if not starts?(raw, i, "\\u{") and end_at - i == 2 + digits do
-                      text = part(raw, i + 2, end_at)
-                      if Enum.all?(bytes_of(text), fn d -> hex?(d) end) do
-                        v = hex_value(text)
-                        v <= 1114111 and (v < 55296 or v > 57343)
-                      else false end
-                    else false end
-                    if valid do first_bad(raw, i + 2) else part(raw, i, end_at) end
-                end
-              else part(raw, i, i + 2) end
+        if c == 120 do
+          if i + 3 < n and hex?(byte(raw, i + 2)) and hex?(byte(raw, i + 3)) do first_bad(raw, i + 4) else part(raw, i, min(n - 1, i + 4)) end
+        else
+          if c == 117 do
+            case braced(raw, i) do
+              some({_, size}) -> first_bad(raw, i + size)
+              none ->
+                plain_end = min(n - 1, i + 6)
+                end_at = if starts?(raw, i, "\\u{") do
+                  close = index_of(raw, i, 125)
+                  if close > i do close + 1 else plain_end end
+                else plain_end end
+                valid = if not starts?(raw, i, "\\u{") and end_at - i == 6 do
+                  text = part(raw, i + 2, end_at)
+                  if Enum.all?(bytes_of(text), fn d -> hex?(d) end) do
+                    v = hex_value(text)
+                    v <= 1114111 and (v < 55296 or v > 57343)
+                  else false end
+                else false end
+                if valid do first_bad(raw, i + 6) else part(raw, i, end_at) end
             end
-          end
+          else first_bad(raw, i + 2) end
         end
       end
     end
@@ -512,7 +541,8 @@ defmodule AlchemLexer do
   end
 
   # A text as Go's strconv.Quote writes it: a rune strconv.IsPrint says is
-  # not printable as an escape, and a byte that starts no rune as \x.
+  # not printable as an escape, and a byte that starts no rune as \x; but
+  # a rune past \uFFFF as Elixir's \u{...}, since Elixir has no \U.
   def go_quote(text: string): string do
     "\"" <> Enum.join(Enum.reverse(quoted_from(text, 0, 0, [])), "") <> "\""
   end
@@ -540,7 +570,7 @@ defmodule AlchemLexer do
       _ ->
         if code < 32 or code == 127 do "\\x" <> String.downcase(hex_text(code, 2)) else
           if printable?(code) do text else
-            if code < 65536 do "\\u" <> String.downcase(hex_text(code, 4)) else "\\U" <> String.downcase(hex_text(code, 8)) end
+            if code < 65536 do "\\u" <> String.downcase(hex_text(code, 4)) else "\\u{" <> String.downcase(Integer.to_string(code, 16)) <> "}" end
           end
         end
     end
@@ -572,20 +602,18 @@ defmodule AlchemLexer do
       ok(stop) ->
         mods = modifiers_end(s, stop + 1)
         content = sigil_unescape(part(s, i + 3, stop), close, interpolates)
-        ok(add(at, "sigil", part(s, i + 1, i + 2) <> "\u{0}" <> content <> "\u{0}" <> part(s, stop + 1, mods), at.line, at.col, mods, at.col + runes(s, i, mods)))
+        ok(add_lines(at, "sigil", part(s, i + 1, i + 2) <> "\u{0}" <> content <> "\u{0}" <> part(s, stop + 1, mods), at.line, at.col, mods, at.col + runes(s, i, mods)))
     end
   end
   def sigil_close(s: string, k: integer, close: integer, interpolates: boolean, line: integer, col: integer): result[integer, string] do
     if k >= byte_size(s) do error(problem(line, col, "unterminated sigil")) else
       c = byte(s, k)
       if c == close do ok(k) else
-        if c == 10 do error(problem(line, col, "newline in sigil")) else
-          if c == 92 and k + 1 < byte_size(s) do sigil_close(s, k + 2, close, interpolates, line, col) else
-            if interpolates and c == 35 and byte(s, k + 1) == 123 do
-              {inner, wrong} = interpolation_end(s, k)
-              if wrong != "" do error(problem(line, col, "sigil interpolation: " <> wrong)) else sigil_close(s, inner + 1, close, interpolates, line, col) end
-            else sigil_close(s, k + 1, close, interpolates, line, col) end
-          end
+        if c == 92 and k + 1 < byte_size(s) do sigil_close(s, k + 2, close, interpolates, line, col) else
+          if interpolates and c == 35 and byte(s, k + 1) == 123 do
+            {inner, wrong} = interpolation_end(s, k)
+            if wrong != "" do error(problem(line, col, "sigil interpolation: " <> wrong)) else sigil_close(s, inner + 1, close, interpolates, line, col) end
+          else sigil_close(s, k + 1, close, interpolates, line, col) end
         end
       end
     end
@@ -777,9 +805,9 @@ defmodule AlchemLexer do
           if wrong != "" do error(problem(line, col, wrong)) else
             written = part(s, i, stop)
             after_col = col + runes(s, i, stop)
-            if interpolated do ok(add(at, "template", written, line, col, stop, after_col)) else
+            if interpolated do ok(add_lines(at, "template", written, line, col, stop, after_col)) else
               plain = unescape(written)
-              if quoted?(plain) do ok(add(at, "string", plain, line, col, stop, after_col)) else
+              if quoted?(plain) do ok(add_lines(at, "string", plain, line, col, stop, after_col)) else
                 case string_problem(written) do
                   "" -> error(problem(line, col, "invalid string: invalid syntax"))
                   why -> error(problem(line, col, why))

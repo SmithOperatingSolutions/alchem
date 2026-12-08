@@ -48,6 +48,19 @@ import elixir_departures as departures  # noqa: E402
 ROOT = Path(__file__).resolve().parents[1]
 
 
+def paths_sorted(out):
+    """The paths of each ok([...]) or {:ok, [...]} line in their order by
+    name: File.rm_rf and File.cp_r give theirs in the order Elixir's do (the
+    last written first, a directory before what it held), where the pinned
+    compiler gave them in filepath.WalkDir's (harness/system.py)."""
+    def line(l):
+        m = re.fullmatch(rb'(ok\(\[|\{:ok, \[)(.*)(\]\)|\]\})', l)
+        if not m or not m.group(2):
+            return l
+        return m.group(1) + b', '.join(sorted(m.group(2).split(b', '))) + m.group(3)
+    return b'\n'.join(line(l) for l in out.split(b'\n'))
+
+
 def ended(status):
     """The status a program ends with where the pinned runtime's ended with
     status: one that fails ends with 1, as Elixir's scripts do, where the
@@ -551,6 +564,9 @@ def reference(directory, pinned_compiler, compiler, runner, only='', repeat=1):
                         shutil.rmtree(d / (f'run-{k}-' + program))
                     except OSError:
                         held.append(f'{name} ({program})')
+                listing = name.startswith('gate/system/') and (b'File.rm_rf' in case['source'] or b'File.cp_r' in case['source'])
+                if listing:
+                    got = [(g[0], paths_sorted(g[1]), g[2]) for g in got]
                 if ended(got[0][0]) != got[1][0] or got[0][2] != got[1][2] or not departures.agrees(got[0][1], got[1][1]):
                     import difflib
                     diff = ''

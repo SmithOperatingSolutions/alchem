@@ -1,5 +1,8 @@
 #!/usr/bin/env python3
-"""inspect and IO.inspect of every kind of value, the escapes of a string, and pipelines as statements: every program runs as the pinned compiler runs it."""
+"""inspect and IO.inspect of every kind of value, the escapes of a string, and pipelines as statements: every program runs as the pinned compiler runs it.
+
+A code point past \\uFFFF is written \\u{...}: Elixir has no \\U, which the
+reference took."""
 from pathlib import Path
 import subprocess
 import sys
@@ -7,7 +10,14 @@ import tempfile
 from elixir_forms import options
 
 # (program, status, standard output, standard error) as the pinned compiler runs it
-RUNS=[('defmodule M do\n'
+RUNS=[
+ # Elixir's escapes: \' and \1 stand for their characters (there are no
+ # octal escapes), which the pinned compiler refused; so do \q, \18 and
+ # \400, which were among its rejections.
+ ('defmodule M do\n  def main() do\nIO.puts(inspect("\\a\\b\\f\\v\\e\\s|\\\'\\#\\101\\377\\x41\\n\\t\\r"))\n  end\nend\n',
+  0,
+  b'"\\a\\b\\f\\v\\e |\'#101377A\\n\\t\\r"\n',
+  b''),('defmodule M do\n'
   '  struct P do\n'
   '    x: integer\n'
   '    name: string\n'
@@ -54,7 +64,7 @@ RUNS=[('defmodule M do\n'
   b'ree.leaf))\n%Box{v: some("s")}\n{1, "a", true, [1, 2], %{"a" => [], "k" => [some(-5), none]}}\n[ok(1), error("bad")]\n#Function<>\n{}\n%{-1 => {0,'
   b' 0}, 1 => {2, 3}}%{false => 2, true => 1}\n[]""-9223372036854775808\n{1, "two"}\n5\n6\n[1, 2]\n2\n%{}\nfalse\n',
   b''),
- ('defmodule M do\n  def main() do\nIO.puts("a\\u0001b\\u00e9\\u{1F600}\\U0001F601\\u{41}")\n  end\nend\n',
+ ('defmodule M do\n  def main() do\nIO.puts("a\\u0001b\\u00e9\\u{1F600}\\u{1F601}\\u{41}")\n  end\nend\n',
   0,
   b'a\x01b\xc3\xa9\xf0\x9f\x98\x80\xf0\x9f\x98\x81A\n',
   b''),
@@ -66,14 +76,14 @@ RUNS=[('defmodule M do\n'
   b'5\nab\n8\n',
   b'')]
 # programs the pinned compiler rejects
-REJECTS=['defmodule M do\n  def main() do\nIO.puts(inspect("\\a\\b\\f\\v\\e\\s|\\\'\\#\\101\\377\\x41\\n\\t\\r"))\n  end\nend\n',
- 'defmodule M do\n  def main() do\nIO.puts("\\q")\n  end\nend\n',
+REJECTS=[
+ 
  'defmodule M do\n  def main() do\nIO.puts("\\u12")\n  end\nend\n',
  'defmodule M do\n  def main() do\nIO.puts("\\ud800")\n  end\nend\n',
  'defmodule M do\n  def main() do\nIO.puts("\\u{}")\n  end\nend\n',
  'defmodule M do\n  def main() do\nIO.puts("\\u{110000}")\n  end\nend\n',
- 'defmodule M do\n  def main() do\nIO.puts("\\18")\n  end\nend\n',
- 'defmodule M do\n  def main() do\nIO.puts(inspect("\\400"))\n  end\nend\n',
+ 
+ 
  'defmodule M do\n  def main() do\nx = 4\nx + 1\nIO.puts("a")\n  end\nend\n',
  'defmodule M do\n  def main() do\n[1, 2]\nIO.puts("a")\n  end\nend\n',
  'defmodule M do\n  def main() do\nx = "a |> b"\n"|>" <> x\nIO.puts("a")\n  end\nend\n']

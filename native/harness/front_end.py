@@ -26,7 +26,9 @@ between an import and the first function, the lowering names a function's clause
 def name do parses, and so does a call written without brackets,
 f a, b, and Enum.zip, List.zip and Stream.zip of a list written out with
 two to four lists are lowered to the calls that give tuples
-(AlchemLower.desugar_zips)."""
+(AlchemLower.desugar_zips); and a string, a sigil or an interpolation goes
+on past a line break, as Elixir's do, and a string takes Elixir's escapes
+(no \\U, and an escape Elixir does not have stands for its character)."""
 from pathlib import Path
 import hashlib
 import json
@@ -125,7 +127,8 @@ def quiet(seen, text, pinned=None):
     module's name the pinned checker did not take, anything of a text
     that calls a function whose result follows Elixir where the pinned
     one's did not (elixir_forms.started), or of one whose refusal was a
-    value read from a call that gives nothing, Elixir's :ok (VOIDED)."""
+    value read from a call that gives nothing, Elixir's :ok (VOIDED), or a
+    string or sigil Elixir reads otherwise (STRUNG)."""
     return (seen[0] == 0 or any(word in seen[1] for word in UNEXPLAINED) or (EXTERN in seen[1] and 'extern ' in text)
             or (pinned is not None and pinned[0] != 0 and bool(MODULE_ATOM.search(pinned[1]))) or started(text)
             or (pinned is not None and pinned[0] != 0 and bool(EMPTY.search(pinned[1])))
@@ -133,9 +136,14 @@ def quiet(seen, text, pinned=None):
             or (pinned is not None and pinned[0] != 0 and pinned[1].endswith(STATEMENT))
             or (pinned is not None and pinned[0] != 0 and bool(MIXED.search(pinned[1])))
             or (pinned is not None and pinned[0] != 0 and bool(VOIDED.search(pinned[1])))
-            or (pinned is not None and pinned[0] != 0 and bool(SIGILED.search(pinned[1]))))
+            or (pinned is not None and pinned[0] != 0 and bool(SIGILED.search(pinned[1])))
+            or (pinned is not None and pinned[0] != 0 and bool(STRUNG.search(pinned[1]))))
 # A ~c that interpolates and ~W, which Elixir takes: taken, or the text
 # refused for what follows.
+# A string or a sigil with a line break, or an escape Elixir reads as its
+# character, which Elixir takes: taken, or the text refused for what
+# follows (an unterminated string is said where it starts).
+STRUNG = re.compile(r': (unsupported syntax: )?(newline in (string|sigil)|invalid string: invalid syntax|invalid escape [^\n]*)\n$')
 SIGILED = re.compile(r': (~c does not interpolate|unknown sigil ~W: [^\n]*)\n$')
 # A call of no value whose value is read, IO.puts(text) among them, which is
 # Elixir's :ok: taken, or the text refused for what follows.
@@ -156,8 +164,11 @@ RESCUED = 'RuntimeError.RuntimeError'
 # expression is a statement, as in Elixir: the pinned compiler refused a
 # value written as one, which check takes. One fewer since a call of a
 # name ending in ? or ! on a value parses, x.contains?(y), as in Elixir.
-# One fewer since IO.puts(text) where its value is read is Elixir's :ok.)
-EXPLAINED = 1991
+# One fewer since IO.puts(text) where its value is read is Elixir's :ok.
+# Thirty-six fewer since a string or sigil goes on past a line break and
+# takes Elixir's escapes: the pinned compiler's newline in string, and
+# its invalid escapes, are taken or said otherwise (STRUNG).)
+EXPLAINED = 1955
 # And of the probes, how many check answers as the pinned command does.
 # Four the pinned command refused compare an integer with a string in a
 # test's assert, which Elixir takes (false), as check now does. Twelve it

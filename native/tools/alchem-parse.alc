@@ -543,6 +543,7 @@ defmodule AlchemParse do
         "{" -> sequence_pattern(adv(p), pat, "tuple", "}")
         "[" -> sequence_pattern(adv(p), pat, "list", "]")
         "identifier" -> name_pattern(adv(p), t, pat)
+        "sigil" -> sigil_pattern(adv(p), t, pat)
         _ ->
           if t.kind == "operator" and t.text == "<<" do bits_pattern(adv(p), pat, [], []) else
           if t.kind in ["integer", "float", "string", "atom", "operator"] do
@@ -610,6 +611,43 @@ defmodule AlchemParse do
         end
       else
         error(why) -> error(why)
+      end
+    end
+  end
+
+  # A sigil as a pattern, as Elixir takes it: ~s and ~S a string, ~c and
+  # ~C a list of code points, ~w and ~W a list of words (atoms with the
+  # modifier a, charlists with c), each without interpolation.
+  def sigil_pattern(p: P, t: AlchemLexer.Token, pat: AlchemJson.J): result[tuple[AlchemJson.J, P], string] do
+    pieces = String.split(t.text, "\u{0}")
+    letter = Enum.at(pieces, 0, "")
+    body = Enum.at(pieces, 1, "")
+    mods = Enum.at(pieces, 2, "")
+    raw = letter in ["S", "C", "W"]
+    holed = not raw and String.contains?(body, "\#{")
+    text = if raw do body else sigil_pattern_text(body) end
+    if holed or not (letter in ["s", "S", "c", "C", "w", "W"]) or (mods != "" and not (letter in ["w", "W"] and mods in ["a", "c", "s"])) do error(problem(t.line, t.column, "a sigil in a pattern is ~s, ~S, ~c, ~C, ~w or ~W, without interpolation")) else
+      string_pat = fn(v: string): AlchemJson.J do set(pat, [{"Kind", s("literal")}, {"Value", set(literal("string"), [{"Text", s(v)}])}]) end
+      chars_pat = fn(v: string): AlchemJson.J do set(pat, [{"Kind", s("list")}, {"Children", made(Enum.map(String.to_charlist(v), fn code -> set(pat, [{"Kind", s("literal")}, {"Value", set(literal("integer"), [{"Integer", n(code)}])}]) end))}, {"Tail", nul()}]) end
+      made_pat = if letter in ["s", "S"] do string_pat.(text) else
+        if letter in ["c", "C"] do chars_pat.(text) else
+          set(pat, [{"Kind", s("list")}, {"Children", made(Enum.map(String.split(text), fn w ->
+            if mods == "a" do set(pat, [{"Kind", s("literal")}, {"Value", set(literal("atom"), [{"Text", s(w)}])}]) else if mods == "c" do chars_pat.(w) else string_pat.(w) end end
+          end))}, {"Tail", nul()}])
+        end
+      end
+      ok({made_pat, p})
+    end
+  end
+  # The text of a sigil that takes escapes, read as a string is.
+  def sigil_pattern_text(body: string): string do
+    unquote(AlchemLexer.unescape("\"" <> Enum.join(Enum.reverse(sigil_quote_from(body, 0, [])), "") <> "\""))
+  end
+  def sigil_quote_from(body: string, i: integer, done: list[string]): list[string] do
+    if i >= byte_size(body) do done else
+      c = AlchemLexer.byte(body, i)
+      if c == 92 do sigil_quote_from(body, i + 2, [AlchemLexer.part(body, i, i + 2) | done]) else
+        if c == 34 do sigil_quote_from(body, i + 1, ["\\\"" | done]) else sigil_quote_from(body, i + 1, [AlchemLexer.part(body, i, i + 1) | done]) end
       end
     end
   end
@@ -1565,7 +1603,12 @@ end
         end
         if simple != "" do unquoted(t, i + 2, [simple | done]) else
           if e == 120 do unquoted(t, i + 4, [byte_text(AlchemLexer.hex_value(binary_part(t, i + 2, 2))) | done]) else
-            if e == 117 do unquoted(t, i + 6, [code_text(AlchemLexer.hex_value(binary_part(t, i + 2, 4))) | done]) else
+            if e == 117 do
+              case AlchemLexer.braced(t, i) do
+                some({code, size}) -> unquoted(t, i + size, [code_text(code) | done])
+                none -> unquoted(t, i + 6, [code_text(AlchemLexer.hex_value(binary_part(t, i + 2, 4))) | done])
+              end
+            else
               if e == 85 do unquoted(t, i + 10, [code_text(AlchemLexer.hex_value(binary_part(t, i + 2, 8))) | done]) else
                 value = (e - 48) * 64 + (AlchemLexer.byte(t, i + 2) - 48) * 8 + (AlchemLexer.byte(t, i + 3) - 48)
                 unquoted(t, i + 4, [byte_text(value) | done])

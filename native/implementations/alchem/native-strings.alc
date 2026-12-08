@@ -10,9 +10,11 @@ defmodule NativeStrings do
       end
     end
   end
-  # The escapes of the pinned language: \a \b \f \n \r \t \v \e \s \\ \" \#,
-  # three octal digits, \xHH (a byte), and a code point as \uHHHH, \UHHHHHHHH
-  # or \u{H...}, written as UTF-8. The position after it and its bytes.
+  # The escapes of Elixir's strings: \a \b \f \n \r \t \v \e \s \d \0 \\ \"
+  # \#, \xHH (a byte), and a code point as \uHHHH or \u{H...}, written as
+  # UTF-8; a backslash before a line break stands for nothing, and before
+  # any other character for that character (its first byte: the rest of it
+  # follows as plain text). The position after it and its bytes.
   def ns_escape(source: bytes, pos: integer): bytes do
     value = byte_at(source,pos)
     plain = if value == 110 do 10 else if value == 114 do 13 else if value == 116 do 9 else
@@ -20,11 +22,11 @@ defmodule NativeStrings do
     end end end
     if plain >= 0 do Enum.concat(nc_u32(pos+1),b[plain]) else
       if value == 120 do ns_escape_byte(pos+3,ns_hex_run(source,pos+1,2,0)) else
-        if (value-48)*(55-value) >= 0 do ns_escape_byte(pos+3,ns_octal_run(source,pos,3,0)) else
-          if value == 85 do ns_escape_point(pos+9,ns_hex_run(source,pos+1,8,0)) else
-            if value != 117 do b[] else
-              if byte_at(source,pos+1) == 123 do ns_escape_braced(source,pos+2,0,0) else ns_escape_point(pos+5,ns_hex_run(source,pos+1,4,0)) end
-            end
+        if value == 117 do
+          if byte_at(source,pos+1) == 123 do ns_escape_braced(source,pos+2,0,0) else ns_escape_point(pos+5,ns_hex_run(source,pos+1,4,0)) end
+        else
+          if value == 48 do Enum.concat(nc_u32(pos+1),b[0]) else
+            if value == 10 do nc_u32(pos+1) else Enum.concat(nc_u32(pos+1),b[value]) end
           end
         end
       end
@@ -53,10 +55,6 @@ defmodule NativeStrings do
   def ns_hex_run(source: bytes, pos: integer, count: integer, value: integer): integer do
     digit = ns_hex(byte_at(source,pos))
     if count == 0 do value else if digit < 0 do -1 else ns_hex_run(source,pos+1,count-1,value*16+digit) end end
-  end
-  def ns_octal_run(source: bytes, pos: integer, count: integer, value: integer): integer do
-    digit = byte_at(source,pos)-48
-    if count == 0 do value else if digit*(7-digit) < 0 do -1 else ns_octal_run(source,pos+1,count-1,value*8+digit) end end
   end
   def ns_shift(value: integer): integer do nc_half(nc_half(nc_half(nc_half(nc_half(nc_half(value)))))) end
   # A code point as UTF-8; b[] for a surrogate or one past U+10FFFF.
@@ -309,7 +307,10 @@ defmodule NativeStrings do
     if value == 34 do Enum.concat(nc_u32(pos+1),b[1]) else
       if size >= 1073741824 do b[] else
         if budget == 0 do Enum.concat(nc_u32(pos),b[0]) else
-          if value < 32 do b[] else
+          # A control character is no text, but a tab and a line break
+          # (a string may be written over several lines).
+          bad = if value < 32 do (value-9)*(value-10)*(value-13) else 0 end
+          if bad != 0 do b[] else
             token = if value == 92 do ns_escape(source,pos+1) else
               Enum.concat(nc_u32(pos+1),b[value])
             end

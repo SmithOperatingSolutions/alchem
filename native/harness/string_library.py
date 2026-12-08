@@ -1,5 +1,9 @@
 #!/usr/bin/env python3
-"""Typed native strings and output, independently checked as byte streams."""
+"""Typed native strings and output, independently checked as byte streams.
+
+A string takes Elixir's escapes: a backslash before a character that starts
+no escape stands for that character (\\q, \\1), and a string may hold a line
+break, so neither is refused, as the pinned compiler refused them."""
 from pathlib import Path
 from source_syntax import native_bytes
 import json
@@ -67,7 +71,7 @@ def verify(compiler):
                 assert (status,data,errors,charged)==(0,b'',b'',charge),(expression,charged,charge)
                 measured+=1
             except TraceUnavailable:print('SKIP string arena: ptrace unavailable')
-        invalid=['Integer.to_string(\"x\")','Integer.to_string([])','Integer.to_string(1,2,3)','Integer.to_string()','String.length([])','String.length(1)','String.length(\"x\",1)','String.length()','byte_size([])' ,'Enum.count("x")','1 <> "x"','"x" + "y"','byte_size(1)','byte_size("x",1)',r'"bad\q"',r'"bad\xZ1"',r'"bad\u{}"',r'"bad\ud800"',r'"bad\18"','"unterminated','"line\nline"']
+        invalid=['Integer.to_string(\"x\")','Integer.to_string([])','Integer.to_string(1,2,3)','Integer.to_string()','String.length([])','String.length(1)','String.length(\"x\",1)','String.length()','byte_size([])' ,'Enum.count("x")','1 <> "x"','"x" + "y"','byte_size(1)','byte_size("x",1)',r'"bad\xZ1"',r'"bad\u{}"',r'"bad\ud800"','"unterminated']
         bad=['Integer=1\nSystem.halt(0)']+['value='+expression+'\nSystem.halt(0)' for expression in invalid]+['IO.puts([])\nSystem.halt(0)','IO.puts(1)\nSystem.halt(0)','System.halt(\"x\")','IO.puts("x",1)\nSystem.halt(0)']
         for body in bad:
             source=('defmodule M do def main() do '+body+' end end').encode()
