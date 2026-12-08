@@ -20,9 +20,10 @@ to read the environment and write) counts only where a program calls it
 too.
 
 FLOOR is the share of the library's functions that run, in tenths of a
-percent. A run below it fails: what the suites run is not let go. One that
-is FLOOR + 5 or more fails too, until FLOOR is moved up to it, so the floor
-follows the suites. A function is run or not whatever the order the
+percent. A run below it fails: what the suites run is not let go. One above
+it passes and says so, and the floor is moved up when it suits: it does not
+fail above, so that pull requests that each raise it do not each have to
+move it and then meet the others' moves. A function is run or not whatever the order the
 programs run in; one whose run depends on time (a retry, a timeout) could
 move the share by a tenth, which the margin allows.
 
@@ -176,7 +177,8 @@ def runs(alchem, base, hits):
         return None if (done.stdout, done.returncode) == (expected, status) or path.suffix == '.exs' else (path.name, done.returncode, done.stderr.decode(errors='replace')[-400:])
 
     def suite(folder, place):
-        done = subprocess.run([str(alchem), 'test', folder], cwd=place, capture_output=True, text=True, env=env, timeout=3600)
+        # A share of the threads each, the three suites running side by side.
+        done = subprocess.run([str(alchem), 'test', '-jobs', str(max(1, threads.count() // 3)), folder], cwd=place, capture_output=True, text=True, env=env, timeout=3600)
         return None if done.returncode == 0 else (folder, done.returncode, done.stdout[-1500:])
 
     fixtures = base / 'fixtures'
@@ -231,8 +233,8 @@ def verify(compiler, table=False, missed=False):
         for module, (count, run, names) in sorted(modules.items()):
             print(f'{100 * run / count:6.1f}%  {run:4}/{count:<4} {module}' + (': ' + ' '.join(names) if missed and names else ''))
     assert share >= FLOOR, f'the suites run {ran} of the library\'s {total} functions, {share / 10}%, below the floor of {FLOOR / 10}%'
-    assert share < FLOOR + 5, f'the suites run {ran} of the library\'s {total} functions, {share / 10}%: move FLOOR in harness/library_coverage.py up to {share}'
-    print(f'PASS library_coverage: the suites run {ran} of the library\'s {total} functions, {share / 10}% (floor {FLOOR / 10}%)')
+    raised = f'; better than the floor, which may be moved up to {share}' if share > FLOOR else ''
+    print(f'PASS library_coverage: the suites run {ran} of the library\'s {total} functions, {share / 10}% (floor {FLOOR / 10}%){raised}')
 
 
 if __name__ == '__main__':

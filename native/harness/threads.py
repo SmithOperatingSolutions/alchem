@@ -1,14 +1,66 @@
 """How many threads a gate's own pool takes: ALCHEM_GATE_THREADS when
 scripts/verify-quick.py sets it (it runs several gates at once and shares
-the machine among them), and every processor when a gate runs alone."""
+the machine among them), and every processor when a gate runs alone; and
+no more than the memory free gives a gigabyte each (count)."""
 import os
+
+
+# A job of a gate (building a program, running it, a file of alchem test)
+# takes well under a gigabyte; source_capacity's compiles, two to three,
+# keep a small pool of their own. The memory a run may take is the smaller
+# of what is free and the ceiling it runs under: scripts/verify-quick.py
+# runs itself under scripts/limited, a systemd scope of 24 GiB, and kills
+# the whole run past it. A gate's share of that is the ceiling over the
+# gates running at once (ALCHEM_GATE_JOBS, set by verify-quick), and its
+# pool takes no more threads than its share gives a gigabyte each.
+PER_THREAD = 1 << 30
+
+
+def ceiling():
+    """The memory this process and what it starts may take: the smallest
+    memory.max of its cgroup and those above it, else what is free
+    (MemAvailable); None where the system says neither."""
+    limits = []
+    try:
+        with open('/proc/self/cgroup') as groups:
+            path = next((line.strip().split(':', 2)[2] for line in groups if line.startswith('0::')), None)
+        while path is not None:
+            try:
+                with open(f'/sys/fs/cgroup{path}/memory.max') as limit:
+                    text = limit.read().strip()
+                if text != 'max':
+                    limits.append(int(text))
+            except (OSError, ValueError):
+                pass
+            if path in ('', '/'):
+                break
+            path = path.rsplit('/', 1)[0] or '/'
+    except (OSError, StopIteration, IndexError):
+        pass
+    try:
+        with open('/proc/meminfo') as info:
+            for line in info:
+                if line.startswith('MemAvailable:'):
+                    limits.append(int(line.split()[1]) * 1024)
+                    break
+    except (OSError, ValueError, IndexError):
+        pass
+    return min(limits) if limits else None
 
 
 def count():
     try:
-        return max(1, int(os.environ['ALCHEM_GATE_THREADS']))
+        n = max(1, int(os.environ['ALCHEM_GATE_THREADS']))
     except (KeyError, ValueError):
-        return os.cpu_count() or 4
+        n = os.cpu_count() or 4
+    room = ceiling()
+    if room is None:
+        return n
+    try:
+        gates = max(1, int(os.environ['ALCHEM_GATE_JOBS']))
+    except (KeyError, ValueError):
+        gates = 1
+    return max(1, min(n, room // gates // PER_THREAD))
 
 
 def ordered(pool, jobs, order=None, first=()):

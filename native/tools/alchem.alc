@@ -1071,14 +1071,18 @@ defmodule AlchemCommand do
   def jobs_of(s: Settings): integer do
     if s.jobs > 0 do s.jobs else processors() end
   end
-  # The processors the program may run on (sched_getaffinity), 4 where the
-  # system does not say.
+  # The processors the program may run on, 4 where the system does not say:
+  # sched_getaffinity on Linux, sysconf(_SC_NPROCESSORS_ONLN) on macOS (the
+  # layer's call 9008), GetSystemInfo on Windows (the layer's 1000108).
   def processors(): integer do
+    counted = if Sys.windows() == 1 do Sys.call(1000108, 0) else if Sys.arm() == 3 do Sys.call(9008, 58) else affinity() end end
+    if counted < 1 do 4 else counted end
+  end
+  def affinity(): integer do
     buffer = String.duplicate("\x00", 128)
     got = Sys.call(204, 0, 128, Sys.addr(buffer))
-    if got <= 0 do 4 else
-      counted = Enum.sum(Enum.map(Enum.to_list(0..(got - 1)), fn k -> bits_set(Sys.byte(Sys.addr(buffer) + k)) end))
-      if counted < 1 do 4 else counted end
+    if got <= 0 do 0 else
+      Enum.sum(Enum.map(Enum.to_list(0..(got - 1)), fn k -> bits_set(Sys.byte(Sys.addr(buffer) + k)) end))
     end
   end
   def bits_set(b: integer): integer do
