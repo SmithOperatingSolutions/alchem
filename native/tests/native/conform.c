@@ -9,6 +9,17 @@ static double half(alchem_env *env, double x) { return x / 2; }
 static double mix(alchem_env *env, int64_t a, double x, int64_t b, double y) { return a * x + b * y; }
 static double eight(alchem_env *env, double a, double b, double c, double d, double e, double f, double g, double h) { return a + 2 * b + 3 * c + 4 * d + 5 * e + 6 * f + 7 * g + 8 * h; }
 static double root(alchem_env *env, double x) { return sqrt(x); }
+/* Twelve integers: all past the registers' five or seven go on the stack. */
+static int64_t spread(alchem_env *env, int64_t a, int64_t b, int64_t c, int64_t d, int64_t e, int64_t f,
+                      int64_t g, int64_t h, int64_t i, int64_t j, int64_t k, int64_t l) {
+    return a + 2 * b + 3 * c + 4 * d + 5 * e + 6 * f + 7 * g + 8 * h + 9 * i + 10 * j + 11 * k + 12 * l;
+}
+/* Twelve of every kind in turn: integers, floats, binaries and a boolean. */
+static double many(alchem_env *env, int64_t a, double x, const alchem_binary *s, int64_t b, bool f, double y,
+                   int64_t c, int64_t d, int64_t e, int64_t g, const alchem_binary *t, int64_t h) {
+    return a + 10 * b + 100 * c + 1000 * d + 10000 * e + 100000 * g + 1000000 * h
+        + s->size * 0.5 + t->size * 0.25 + x * y + (f ? 7 : 0);
+}
 static int64_t rounded(alchem_env *env, double x) { return (int64_t)llround(x); }
 static bool negate(alchem_env *env, bool x) { return !x; }
 static bool positive(alchem_env *env, int64_t x) { return x > 0; }
@@ -152,6 +163,7 @@ static int64_t destroyed(alchem_env *env) { return destroyed_count; }
 static const alchem_nif_entry entries[] = {
     {"add", "ii:i", add}, {"five", "iiiii:i", five}, {"answer", ":i", answer},
     {"half", "f:f", half}, {"mix", "ifif:f", mix}, {"eight", "ffffffff:f", eight},
+    {"spread", "iiiiiiiiiiii:i", spread}, {"many", "ifsibfiiiisi:f", many},
     {"root", "f:f", root}, {"rounded", "f:i", rounded},
     {"negate", "b:b", negate}, {"positive?", "i:b", positive},
     {"size", "s:i", size}, {"reversed", "s:s", reversed}, {"joined", "ssi:s", joined},

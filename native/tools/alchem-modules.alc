@@ -681,15 +681,28 @@ defmodule AlchemModules do
           paired = Enum.zip(names, nv_codes)
           nv_params = Enum.join(Enum.map(paired, fn {n, t} -> n <> ": " <> native_alchem(t) end), ", ")
           nv_load = if loader == "" do ":ok" else loader <> "()" end
-          floats = Enum.join(Enum.map(Enum.filter(paired, fn {_, t} -> t == "f" end), fn {n, _} -> n end), ", ")
-          nv_found = "Kernel._nif_fn(\"Elixir." <> nv_module <> "\", \"" <> name <> "\", \"" <> Enum.join(nv_codes, "") <> ":" <> nv_back <> "\", [" <> floats <> "], fn -> " <> nv_load <> " end)"
-          passed = Enum.map(Enum.filter(paired, fn {_, t} -> t != "f" end), fn {n, t} -> native_enc(t, n, 1) end)
-          nv_call = "Kernel._nif_call" <> Integer.to_string(length(whole)) <> "(" <> Enum.join([nv_found] ++ passed, ", ") <> ")"
+          nv_call = native_stub_call(nv_module, name, nv_codes, nv_back, paired, nv_load, length(whole))
           gives = native_given(nv_back, nv_call)
           written = nv_indent <> "def " <> name <> "(" <> nv_params <> "): " <> native_alchem(nv_back) <> " do " <> gives <> " end"
           [""] ++ Enum.map(Enum.take(nv_rest, nv_blank), fn _ -> "" end) ++ [written] ++ (if long do ["", ""] else [] end)
         end end end
       _ -> []
+    end
+  end
+  # The call a stub makes: with five or fewer arguments that are not floats,
+  # those in the registers after the alchem_env and the floats in theirs
+  # (Kernel._nif_call0 to _nif_call5); with more, every argument as a word in
+  # its order, placed as a system's function's are (Kernel._nif_callv).
+  def native_stub_call(nv_module: string, name: string, nv_codes: list[string], nv_back: string, paired: list[tuple[string, string]], nv_load: string, nv_words: integer): string do
+    wide = nv_words > 5
+    floats = if wide do "" else Enum.join(Enum.map(Enum.filter(paired, fn {_, t} -> t == "f" end), fn {n, _} -> n end), ", ") end
+    nv_found = "Kernel._nif_fn(\"Elixir." <> nv_module <> "\", \"" <> name <> "\", \"" <> Enum.join(nv_codes, "") <> ":" <> nv_back <> "\", [" <> floats <> "], fn -> " <> nv_load <> " end)"
+    if wide do
+      nv_order = "i" <> Enum.join(Enum.map(nv_codes, fn t -> if t == "f" do "f" else "i" end end), "")
+      "Kernel._nif_callv(" <> nv_found <> ", [" <> Enum.join(Enum.map(paired, fn {n, t} -> native_enc(t, n, 1) end), ", ") <> "], \"" <> nv_order <> "\")"
+    else
+      passed = Enum.map(Enum.filter(paired, fn {_, t} -> t != "f" end), fn {n, t} -> native_enc(t, n, 1) end)
+      "Kernel._nif_call" <> Integer.to_string(nv_words) <> "(" <> Enum.join([nv_found] ++ passed, ", ") <> ")"
     end
   end
   # A function of a system's library (use NIF, @native): its @spec says the
@@ -864,7 +877,7 @@ defmodule AlchemModules do
     untaken = Enum.filter(Enum.zip(written, nv_codes), fn {_, c} -> c == "" end)
     if untaken != [] do "the @spec of the native function " <> name <> " writes " <> String.trim(elem(hd(untaken), 0)) <> taken else
     if nv_back == "" do "the @spec of the native function " <> name <> " writes " <> String.trim(result) <> taken else
-    if nv_words > 5 do "the native function " <> name <> " takes " <> Integer.to_string(nv_words) <> " arguments that are not floats, and a native function takes at most 5" else
+    if nv_words + floats > 31 do "the native function " <> name <> " takes " <> Integer.to_string(nv_words + floats) <> " arguments, and a native function takes at most 31 (its alchem_env is the 32nd)" else
     if floats > 8 do "the native function " <> name <> " takes " <> Integer.to_string(floats) <> " floats, and a native function takes at most 8" else "" end end end end
   end
   def native_body?(line: string): boolean do
