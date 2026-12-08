@@ -357,9 +357,14 @@ defmodule AlchemTagged do
       _ -> {text, {"", 0}}
     end
   end
-  def rewritten_plain(given: list[tuple[string, string]], made_all: list[tuple[string, integer, integer, string, integer]]): list[tuple[string, string]] do
+  # What is written anew before anything else: literals over several lines
+  # put on one (lines_first), then sigils and keys (sigils_first).
+  def written_first(given: list[tuple[string, string]], made_all: list[tuple[string, integer, integer, string, integer]]): tuple[list[tuple[string, string]], list[tuple[string, integer, integer, string, integer]]] do
     {joined, made_joined} = lines_first(Enum.map(given, fn {path, text} -> {path, directives_blanked(if String.contains?(text, "def") do bracketed(text) else text end)} end), made_all)
-    {files, made_moved} = sigils_first(joined, made_joined)
+    sigils_first(joined, made_joined)
+  end
+  def rewritten_plain(given: list[tuple[string, string]], made_all: list[tuple[string, integer, integer, string, integer]]): list[tuple[string, string]] do
+    {files, made_moved} = written_first(given, made_all)
     made = protocols_placed(files, errors_kept(Enum.map(files, fn {_, text} -> text end), made_moved))
     declaring = Enum.any?(files, fn {_, text} -> String.contains?(text, "@type") or String.contains?(text, "@opaque") or served?(text) or String.contains?(text, "defstruct") or String.contains?(text, "defexception") or errors_named(text) != [] or erlang_text?(text) or String.contains?(text, ", do:") end)
     spelled = Enum.filter(files, fn {_, text} -> elixir_spelled?(text) end) != []
@@ -2907,35 +2912,41 @@ defmodule AlchemTagged do
   def joined_literal(written: string): string do
     c = AlchemLexer.byte(written, 0)
     letter = if c == 126 do AlchemLexer.byte(written, 1) else 0 end
-    if letter == 83 or letter == 67 do
-      # ~S and ~C: the text as written, without modifiers.
-      close = AlchemLexer.closer(AlchemLexer.byte(written, 2))
-      body = AlchemLexer.part(written, 3, byte_size(written) - 1)
-      closing = AlchemLexer.part(written, byte_size(written) - 1, byte_size(written))
-      raw = String.replace(body, "\\" <> closing, closing)
-      if AlchemLexer.byte(written, byte_size(written) - 1) != close do "" else
-        if letter == 83 do AlchemLexer.go_quote(raw) else "String.to_charlist(" <> AlchemLexer.go_quote(raw) <> ")" end
-      end
-    else
-      words = letter == 119 or letter == 87
-      raw_sigil = letter >= 65 and letter <= 90
-      Enum.join(Enum.reverse(joined_from(written, 0, 0, words, raw_sigil, [])), "")
+    if letter == 83 or letter == 67 do raw_joined(written, letter) else
+      kind = if letter == 119 or letter == 87 do 1 else 0 end
+      Enum.join(Enum.reverse(joined_from(written, 0, 0, kind + (if letter >= 65 and letter <= 90 do 2 else 0 end), [])), "")
     end
   end
-  def joined_from(s: string, i: integer, depth: integer, words: boolean, raw_sigil: boolean, done: list[string]): list[string] do
+  # ~S and ~C over several lines: the string or charlist they stand for,
+  # without modifiers; "" where there are some.
+  def raw_joined(written: string, letter: integer): string do
+    close = AlchemLexer.closer(AlchemLexer.byte(written, 2))
+    closing = AlchemLexer.part(written, byte_size(written) - 1, byte_size(written))
+    raw = String.replace(AlchemLexer.part(written, 3, byte_size(written) - 1), "\\" <> closing, closing)
+    if AlchemLexer.byte(written, byte_size(written) - 1) != close do "" else
+      if letter == 83 do AlchemLexer.go_quote(raw) else "String.to_charlist(" <> AlchemLexer.go_quote(raw) <> ")" end
+    end
+  end
+  # The pieces of a literal on one line; kind: 1 for words, plus 2 for a
+  # sigil that takes no escapes.
+  def joined_from(s: string, i: integer, depth: integer, kind: integer, done: list[string]): list[string] do
     if i >= byte_size(s) do done else
-      c = AlchemLexer.byte(s, i)
-      if c == 92 and not raw_sigil and depth == 0 do
-        if AlchemLexer.byte(s, i + 1) == 10 do joined_from(s, i + 2, depth, words, raw_sigil, done) else joined_from(s, i + 2, depth, words, raw_sigil, [AlchemLexer.part(s, i, i + 2) | done]) end
-      else
-        if c == 10 do joined_from(s, i + 1, depth, words, raw_sigil, [(if depth > 0 or words do " " else "\\n" end) | done]) else
-          if c == 35 and AlchemLexer.byte(s, i + 1) == 123 and not raw_sigil do joined_from(s, i + 2, depth + 1, words, raw_sigil, ["\#{" | done]) else
-            if c == 125 and depth > 0 do joined_from(s, i + 1, depth - 1, words, raw_sigil, ["}" | done]) else
-              if c == 123 and depth > 0 do joined_from(s, i + 1, depth + 1, words, raw_sigil, ["{" | done]) else
-                joined_from(s, i + 1, depth, words, raw_sigil, [AlchemLexer.part(s, i, i + 1) | done])
-              end
-            end
-          end
+      {next, deeper, piece} = joined_step(s, i, depth, kind)
+      joined_from(s, next, deeper, kind, [piece | done])
+    end
+  end
+  # One step: where the next starts, the depth of #{...} there, and the text.
+  def joined_step(s: string, i: integer, depth: integer, kind: integer): tuple[integer, integer, string] do
+    c = AlchemLexer.byte(s, i)
+    raw = kind >= 2
+    if c == 92 and not raw and depth == 0 do (if AlchemLexer.byte(s, i + 1) == 10 do {i + 2, depth, ""} else {i + 2, depth, AlchemLexer.part(s, i, i + 2)} end) else
+      if c == 10 do {i + 1, depth, if depth > 0 or kind == 1 or kind == 3 do " " else "\\n" end} else
+        if c == 35 and AlchemLexer.byte(s, i + 1) == 123 and not raw do {i + 2, depth + 1, "\#{"} else
+          if depth > 0 and (c == 125 or c == 123) do {i + 1, if c == 125 do depth - 1 else depth + 1 end, AlchemLexer.part(s, i, i + 1)} else {i + 1, depth, AlchemLexer.part(s, i, i + 1)} end
+        end
+      end
+    end
+  end
   # What is written anew before anything else: sigils that read escapes
   # (sigil_edits), and atom keys written "with quotes": and calendar sigils
   # of a year before 1, which the compiler does not read (keyed_edits).
@@ -3056,19 +3067,29 @@ defmodule AlchemTagged do
     if line < first do false else line <= last end
   end
   def spanned_note(text: string, found: list[tuple[integer, integer, string]], path: string, line: integer, column: integer, said: string, fields: integer): tuple[string, integer, integer, string, integer] do
-    hit = Enum.find(found, fn {at, stop, _} -> spans_line?(text, at, stop, line) end)
-    case hit do
+    case Enum.find(found, fn {at, stop, _} -> spans_line?(text, at, stop, line) end) do
       none -> {path, line, column, said, fields}
-      some({at, stop, joined}) ->
-        before = String.split(AlchemLexer.part(text, 0, at), "\n")
-        upto = String.split(AlchemLexer.part(text, 0, stop), "\n")
-        first = length(before)
-        last = length(upto)
-        open_col = String.length(List.last(before, "")) + 1
-        close_col = String.length(List.last(upto, "")) + 1
-        if line == first and column < open_col do {path, last, column, said, fields} else
-          if line == last and column >= close_col do {path, last, open_col + String.length(joined) + column - close_col, said, fields} else {path, last, open_col, said, fields} end
-        end
+      some(hit) -> {path, line_after(text, hit), column_after(text, hit, line, column), said, fields}
+    end
+  end
+  # The line a note on a literal's lines stands on once it is on one: the
+  # one the literal ended on.
+  def line_after(text: string, hit: tuple[integer, integer, string]): integer do
+    {_, stop, _} = hit
+    length(String.split(AlchemLexer.part(text, 0, stop), "\n"))
+  end
+  # Its column there: as it was before the literal, counted from the
+  # literal's new end after it, and the literal's start within it.
+  def column_after(text: string, hit: tuple[integer, integer, string], line: integer, column: integer): integer do
+    {at, stop, joined} = hit
+    before = String.split(AlchemLexer.part(text, 0, at), "\n")
+    upto = String.split(AlchemLexer.part(text, 0, stop), "\n")
+    open_col = String.length(List.last(before, "")) + 1
+    close_col = String.length(List.last(upto, "")) + 1
+    if line == length(before) and column < open_col do column else
+      if line == length(upto) and column >= close_col do open_col + String.length(joined) + column - close_col else open_col end
+    end
+  end
   def entry(m: map[integer, tuple[string, string, integer]], start: integer, ends: integer, acc: list[tuple[integer, integer]]): list[tuple[integer, integer]] do
     if keyword_key?(m, start) do [{start, ends} | acc] else acc end
   end
@@ -4273,7 +4294,7 @@ defmodule AlchemTagged do
           if opened < 0 or closed < 0 do [] else
             last = Enum.filter(tokens, fn {o, k} -> o >= opened and o < closed and k.kind != "EOF" end) |> List.last({-1, %AlchemLexer.Token{kind: "", text: "", line: 0, column: 0}})
             stop = case last do
-              {o, k} -> if o < 0 do opened else token_end(text, o, k) end
+              {o, k} -> if o < 0 do opened else token_stop(text, o, k) end
             end
             failing = if kind == "case" do "unmatched__ -> raise(\"no case clause matching: \" <> inspect(unmatched__))" else "unmatched__ -> raise(\"no function clause matching in anonymous fn/1\")" end
             [%Edit{start: stop, stop: stop, text: " " <> failing}]
@@ -4329,10 +4350,21 @@ defmodule AlchemTagged do
     end
   end
 
+  # Whether a bundle has nothing to write anew: no note to act on, and
+  # none of the forms the rewrites take.
+  def untouched?(bundle: string, made: list[tuple[string, integer, integer, string, integer]]): boolean do
+    if errors_kept([bundle], made) != [] or errors_named(bundle) != [] or erlang_text?(bundle) do false else
+      if String.contains?(bundle, ", do:") or String.contains?(bundle, "@type") or String.contains?(bundle, "@opaque") do false else
+        if elixir_spelled?(bundle) or served?(bundle) or String.contains?(bundle, "<<") or String.contains?(bundle, "match?(") do false else
+          if sigiled?(bundle) or bracketed(bundle) != bundle or directives_blanked(bundle) != bundle do false else not spanning_lines?(bundle) end
+        end
+      end
+    end
+  end
   # A bundle (tools/alchem-bundle.alc: "#alchem-bundle N", a line
   # "# length path" for each file, then the files) with its files rewritten.
   def bundle_rewritten(bundle: string, made: list[tuple[string, integer, integer, string, integer]]): string do
-    if errors_kept([bundle], made) == [] and errors_named(bundle) == [] and not erlang_text?(bundle) and not String.contains?(bundle, ", do:") and not String.contains?(bundle, "@type") and not String.contains?(bundle, "@opaque") and not elixir_spelled?(bundle) and not served?(bundle) and not String.contains?(bundle, "<<") and not String.contains?(bundle, "match?(") and not sigiled?(bundle) and bracketed(bundle) == bundle and directives_blanked(bundle) == bundle and not spanning_lines?(bundle) do bundle else
+    if untouched?(bundle, made) do bundle else
       case bundle_files(bundle) do
         none -> bundle
         some(files) ->
@@ -5035,13 +5067,13 @@ defmodule AlchemTagged do
   # Past the last token before stop that is after at.
   def last_token_end(text: string, tokens: list[tuple[integer, AlchemLexer.Token]], at: integer, stop: integer): integer do
     case Enum.filter(tokens, fn {o, k} -> o >= at and o < stop and k.kind != "EOF" end) |> List.last({-1, %AlchemLexer.Token{kind: "", text: "", line: 0, column: 0}}) do
-      {o, k} -> if o < 0 do at else token_end(text, o, k) end
+      {o, k} -> if o < 0 do at else token_stop(text, o, k) end
     end
   end
   # Where a token that starts at o ends in the text: a string's and a
   # quoted atom's closing quote, past the colon of an atom, and a sigil's
   # closing delimiter and modifiers, since their texts are not as written.
-  def token_end(text: string, o: integer, k: AlchemLexer.Token): integer do
+  def token_stop(text: string, o: integer, k: AlchemLexer.Token): integer do
     if k.kind == "string" do string_end(text, o) else
       if k.kind == "atom" do (if AlchemLexer.byte(text, o + 1) == 34 do string_end(text, o + 1) else o + 1 + byte_size(k.text) end) else
         if k.kind == "sigil" do sigil_token_end(text, o) else o + byte_size(k.text) end
