@@ -14,8 +14,9 @@ arithmetic takes it, and so is one that compares values of different types
 with == or !=, as Elixir does, and one whose arms give plain values of
 several types, one with a ~c that interpolates or a ~W, one that reads
 the value of a call that gives nothing, which is Elixir's :ok, one that
-calls tuple_size, and a string with an escape Elixir reads as its
-character or with a line break. Nothing
+calls tuple_size, a string with an escape Elixir reads as its
+character or with a line break, and an if, !, && or || of a value that
+is not a boolean, which Elixir takes as true unless nil or false. Nothing
 is refused with the one message alone.
 
     refusals.py --record PINNED   write refusals.json.xz from the pinned command line
@@ -152,6 +153,11 @@ def verify(compiler):
         elif held[key] and (seen[key] == '' or re.match(r'm\.alc:\d+:\d+: ', seen[key])) and held[key].endswith(': undefined function tuple_size'):
             # tuple_size, Elixir's size of a tuple: taken, or the text
             # refused for what follows.
+            departed += 1
+        elif held[key] and (seen[key] == '' or re.match(r'm\.alc:\d+:\d+: ', seen[key])) and re.search(r': (if requires boolean condition|unary not requires boolean|boolean operator requires booleans)$', held[key]):
+            # A condition, !, && or || of a value that is not a boolean,
+            # which Elixir takes as true unless nil or false: taken, or the
+            # text refused for what follows.
             departed += 1
         elif held[key] and started(text):
             departed += 1

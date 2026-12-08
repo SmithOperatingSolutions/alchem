@@ -151,7 +151,8 @@ def quiet(seen, text, pinned=None):
     that calls a function whose result follows Elixir where the pinned
     one's did not (elixir_forms.started), or of one whose refusal was a
     value read from a call that gives nothing, Elixir's :ok (VOIDED), or a
-    string or sigil Elixir reads otherwise (STRUNG)."""
+    string or sigil Elixir reads otherwise (STRUNG), or a condition, !, &&
+    or || of a value that is not a boolean (TRUTHY)."""
     return (seen[0] == 0 or any(word in seen[1] for word in UNEXPLAINED) or (EXTERN in seen[1] and 'extern ' in text)
             or (pinned is not None and pinned[0] != 0 and bool(MODULE_ATOM.search(pinned[1]))) or started(text)
             or (pinned is not None and pinned[0] != 0 and bool(EMPTY.search(pinned[1])))
@@ -160,7 +161,12 @@ def quiet(seen, text, pinned=None):
             or (pinned is not None and pinned[0] != 0 and bool(MIXED.search(pinned[1])))
             or (pinned is not None and pinned[0] != 0 and bool(VOIDED.search(pinned[1])))
             or (pinned is not None and pinned[0] != 0 and bool(SIGILED.search(pinned[1])))
-            or (pinned is not None and pinned[0] != 0 and bool(STRUNG.search(pinned[1]))))
+            or (pinned is not None and pinned[0] != 0 and bool(STRUNG.search(pinned[1])))
+            or (pinned is not None and pinned[0] != 0 and bool(TRUTHY.search(pinned[1]))))
+# A condition, !, && or || of a value that is not a boolean, which Elixir
+# takes as true unless nil or false: taken, or the text refused for what
+# follows.
+TRUTHY = re.compile(r': (if requires boolean condition|unary not requires boolean|boolean operator requires booleans)\n$')
 # A ~c that interpolates and ~W, which Elixir takes: taken, or the text
 # refused for what follows.
 # A string or a sigil with a line break, or an escape Elixir reads as its
@@ -190,8 +196,10 @@ RESCUED = 'RuntimeError.RuntimeError'
 # One fewer since IO.puts(text) where its value is read is Elixir's :ok.
 # Thirty-six fewer since a string or sigil goes on past a line break and
 # takes Elixir's escapes: the pinned compiler's newline in string, and
-# its invalid escapes, are taken or said otherwise (STRUNG).)
-EXPLAINED = 1955
+# its invalid escapes, are taken or said otherwise (STRUNG). One fewer since
+# !, if, && and || take any value as Elixir's do: a broken text's ! of an
+# integer is taken, and the text refused for what follows (TRUTHY).)
+EXPLAINED = 1954
 # And of the probes, how many check answers as the pinned command does.
 # Four the pinned command refused compare an integer with a string in a
 # test's assert, which Elixir takes (false), as check now does. Twelve it

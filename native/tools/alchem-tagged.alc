@@ -1242,7 +1242,7 @@ defmodule AlchemTagged do
     # its end, as the gathering function places those of <<...>>.
     ending = trimmed_end(text, 0, byte_size(text)) - 3
     laid = laid_edits(text, starts, some(tree), Enum.filter(here, fn {_, _, _, _, fields} -> fields == -34 end), ending)
-    keyword_if_edits(text, starts, tree, exprs) ++ laid ++ capture_edits(text, starts, tree, exprs, Enum.flat_map(here, fn {_, l, k, made, fields} -> if fields == -80 do [{l, k, Enum.map(String.split(made, "\u{1E}"), fn typ -> compiled_type(typ, module, tables) end)}] else [] end end)) ++ thunk_edits(text, starts, Enum.filter(here, fn {_, _, _, _, fields} -> fields == -40 or fields == -41 end), module, tables) ++ option_edits(text, starts, Enum.filter(here, fn {_, _, _, _, fields} -> fields == -43 end)) ++ record_edits(text, starts, Enum.filter(here, fn {_, _, _, _, fields} -> fields == -44 end)) ++ record_call_edits(text, starts, tree, exprs, Enum.filter(here, fn {_, _, _, _, fields} -> fields == -46 end)) ++ char_edits(text, starts) ++ listener_edits(text, starts, exprs, Enum.filter(here, fn {_, _, _, _, fields} -> fields == -47 end), module, tables) ++ with_else_edits(text, starts, tree, exprs, Enum.filter(here, fn {_, _, _, _, fields} -> fields == -48 end), module, tables) ++ or_else_edits(text, starts, exprs, here) ++ settled_edits(text, starts, exprs, Enum.filter(here, fn {_, _, _, _, fields} -> fields == -56 end)) ++ pattern_edits(text, starts, Enum.filter(here, fn {_, _, _, _, fields} -> fields == -58 end), module, tables) ++ posix_edits(text, starts, Enum.filter(here, fn {_, _, _, _, fields} -> fields == -59 end)) ++ zip_edits(text, starts, tree)
+    keyword_if_edits(text, starts, tree, exprs) ++ laid ++ capture_edits(text, starts, tree, exprs, Enum.flat_map(here, fn {_, l, k, made, fields} -> if fields == -80 do [{l, k, Enum.map(String.split(made, "\u{1E}"), fn typ -> compiled_type(typ, module, tables) end)}] else [] end end)) ++ thunk_edits(text, starts, Enum.filter(here, fn {_, _, _, _, fields} -> fields == -40 or fields == -41 end), module, tables) ++ option_edits(text, starts, Enum.filter(here, fn {_, _, _, _, fields} -> fields == -43 end)) ++ record_edits(text, starts, Enum.filter(here, fn {_, _, _, _, fields} -> fields == -44 end)) ++ record_call_edits(text, starts, tree, exprs, Enum.filter(here, fn {_, _, _, _, fields} -> fields == -46 end)) ++ char_edits(text, starts) ++ listener_edits(text, starts, exprs, Enum.filter(here, fn {_, _, _, _, fields} -> fields == -47 end), module, tables) ++ with_else_edits(text, starts, tree, exprs, Enum.filter(here, fn {_, _, _, _, fields} -> fields == -48 end), module, tables) ++ logic_edits(text, starts, exprs, here) ++ renamed_edits(text, starts, Enum.filter(here, fn {_, _, _, _, fields} -> fields == -93 end)) ++ settled_edits(text, starts, exprs, Enum.filter(here, fn {_, _, _, _, fields} -> fields == -56 end)) ++ pattern_edits(text, starts, Enum.filter(here, fn {_, _, _, _, fields} -> fields == -58 end), module, tables) ++ posix_edits(text, starts, Enum.filter(here, fn {_, _, _, _, fields} -> fields == -59 end)) ++ zip_edits(text, starts, tree)
   end
   # Enum.zip([a, b]) and the like, as AlchemLower.desugar_zips makes them:
   # the call's name, and the list's brackets left out.
@@ -1377,23 +1377,118 @@ defmodule AlchemTagged do
   end
   # x || default where x may be nil (-51, AlchemTyping.or_else):
   # Kernel._or_else(x, fn -> default end), on its line.
-  def or_else_edits(text: string, starts: map[integer, integer], exprs: list[tuple[integer, integer, string, integer, integer, integer, integer]], here: list[tuple[string, integer, integer, string, integer]]): list[Edit] do
+  # The rewrites of || and && (or_else_spans, lazy_spans), each with how
+  # far it reaches: of two that start at one place the one that reaches
+  # less is written first, so that the other, written after it at that
+  # place, stands outside it (a || b || c).
+  def logic_edits(text: string, starts: map[integer, integer], exprs: list[tuple[integer, integer, string, integer, integer, integer, integer]], here: list[tuple[string, integer, integer, string, integer]]): list[Edit] do
+    spans = or_else_spans(text, starts, exprs, here) ++ lazy_spans(text, starts, exprs, here)
+    Enum.flat_map(Enum.sort_by(spans, fn {reach, _} -> reach end), fn {_, edits} -> edits end)
+  end
+  def or_else_spans(text: string, starts: map[integer, integer], exprs: list[tuple[integer, integer, string, integer, integer, integer, integer]], here: list[tuple[string, integer, integer, string, integer]]): list[tuple[integer, list[Edit]]] do
     Enum.flat_map(Enum.uniq(Enum.filter(here, fn {_, _, _, _, fields} -> fields == -51 end)), fn {_, line, column, kind, _} ->
-      case extent_of(text, starts, exprs, kind, Integer.to_string(line), Integer.to_string(column)) do
+      case chained_extent(text, starts, exprs, kind, line, column, "||") do
         some({from, to}) ->
           op = top_operator(text, from, to, 0)
           # (What wraps the whole of it, to_string of it where it is
           # written out, is written with it: around_or?.)
           around = Enum.map(Enum.filter(Enum.uniq(here), fn {_, l, c, _, fields} -> fields == -2 and l == line and c == column end), fn {_, _, _, made, _} -> hd(String.split(made, "\u{1E}")) end)
           opening = Enum.join(Enum.map(Enum.reverse(around), fn name -> name <> "(" end), "")
-          if op < 0 do [] else [%Edit{start: from, stop: from, text: opening <> "Kernel._or_else("}, %Edit{start: op, stop: op + 2, text: ", fn ->"}, %Edit{start: to, stop: to, text: " end)" <> String.duplicate(")", length(around))}] end
+          if op < 0 do [] else [{to, [%Edit{start: from, stop: from, text: opening <> "Kernel._or_else("}, %Edit{start: op, stop: op + 2, text: ", fn ->"}, %Edit{start: trimmed_end(text, from, to), stop: trimmed_end(text, from, to), text: " end)" <> String.duplicate(")", length(around))}]}] end
         none -> []
       end
     end)
   end
-  # A wrap of the whole of x || default, which or_else_edits writes.
+  # Where a || b (or a && b) noted at its operator is: as extent_of has it,
+  # or, for one that starts where the chain it is the left of does (a ||
+  # b of a || b || c, which the parser lists under the chain), from the
+  # chain's start to the next op after its own.
+  def chained_extent(text: string, starts: map[integer, integer], exprs: list[tuple[integer, integer, string, integer, integer, integer, integer]], kind: string, line: integer, column: integer, op: string): option[tuple[integer, integer]] do
+    case extent_of(text, starts, exprs, kind, Integer.to_string(line), Integer.to_string(column)) do
+      some(found) -> some(found)
+      none ->
+        at = offset(text, starts, line, column)
+        word = if op == "&&" do "and" else "or" end
+        holding = Enum.filter(Enum.flat_map(exprs, fn {el, ec, ek, _, _, _, _} -> if ek == kind do (case extent_of(text, starts, exprs, ek, Integer.to_string(el), Integer.to_string(ec)) do
+          some(span) -> [span]
+          none -> []
+        end) else [] end end), fn {from, to} -> from < at and at < to end)
+        case Enum.sort_by(holding, fn {from, to} -> to - from end) do
+          [{from, to} | _] ->
+            next = top_logic(text, at + 2, to, 0, op, word, -1)
+            first = if next < 0 do -1 else first_logic(text, at + 2, to, 0, op, word) end
+            if kind != "binary" or at < 0 do none else some({from, trimmed_end(text, from, if first < 0 do to else first end)}) end
+          [] -> none
+        end
+    end
+  end
+  # The first op (or its word between spaces) in text from at to to outside
+  # brackets and strings; -1 for none.
+  def first_logic(text: string, at: integer, to: integer, depth: integer, op: string, word: string): integer do
+    if at >= to do -1 else
+      b = AlchemLexer.byte(text, at)
+      if b == 34 do first_logic(text, string_end(text, at), to, depth, op, word) else
+        if b == 40 or b == 91 or b == 123 do first_logic(text, at + 1, to, depth + 1, op, word) else
+          if b == 41 or b == 93 or b == 125 do first_logic(text, at + 1, to, depth - 1, op, word) else
+            if depth == 0 and (AlchemLexer.starts?(text, at, op) or (AlchemLexer.byte(text, at - 1) == 32 and AlchemLexer.starts?(text, at, word <> " "))) do at else first_logic(text, at + 1, to, depth, op, word) end
+          end
+        end
+      end
+    end
+  end
+  # A wrap of the whole of x || default, which logic_edits writes.
   def around_or?(here: list[tuple[string, integer, integer, string, integer]], line: integer, column: integer): boolean do
-    Enum.any?(here, fn {_, l, c, _, fields} -> fields == -51 and l == line and c == column end)
+    Enum.any?(here, fn {_, l, c, _, fields} -> (fields == -51 or fields == -92) and l == line and c == column end)
+  end
+  # A read of a name given as another (-93, AlchemTyping.renamed).
+  def renamed_edits(text: string, starts: map[integer, integer], noted: list[tuple[string, integer, integer, string, integer]]): list[Edit] do
+    Enum.flat_map(Enum.uniq(noted), fn {_, line, column, made, _} ->
+      case String.split(made, "\u{1E}") do
+        [name, param] ->
+          at = offset(text, starts, line, column)
+          if at < 0 or AlchemLexer.part(text, at, at + byte_size(name)) != name do [] else [%Edit{start: at, stop: at + byte_size(name), text: param}] end
+        _ -> []
+      end
+    end)
+  end
+  # a || b and a && b as Elixir's truthy operators (-92, AlchemTyping.lazy):
+  # made(a, fn param -> b end), so that b runs only when made calls it.
+  def lazy_spans(text: string, starts: map[integer, integer], exprs: list[tuple[integer, integer, string, integer, integer, integer, integer]], here: list[tuple[string, integer, integer, string, integer]]): list[tuple[integer, list[Edit]]] do
+    Enum.flat_map(Enum.uniq(Enum.filter(here, fn {_, _, _, _, fields} -> fields == -92 end)), fn {_, line, column, made, _} ->
+      case String.split(made, "\u{1E}") do
+        [name, kind, op, param] ->
+          case chained_extent(text, starts, exprs, kind, line, column, op) do
+            some({from, to}) -> [{to, lazy_made(text, from, to, name, op, param, Enum.map(Enum.filter(Enum.uniq(here), fn {_, l, c, _, fields} -> fields == -2 and l == line and c == column end), fn {_, _, _, wrap, _} -> hd(String.split(wrap, "\u{1E}")) end))}]
+            none -> []
+          end
+        _ -> []
+      end
+    end)
+  end
+  def lazy_made(text: string, from: integer, to: integer, name: string, op: string, param: string, around: list[string]): list[Edit] do
+    word = if op == "&&" do "and" else "or" end
+    # (Of one written in brackets, (a && b): the op within them.)
+    outer = top_logic(text, from, to, 0, op, word, -1)
+    at = if outer < 0 and AlchemLexer.byte(text, from) == 40 do top_logic(text, from + 1, to, 0, op, word, -1) else outer end
+    width = if at >= 0 and AlchemLexer.starts?(text, at, op) do 2 else byte_size(word) end
+    opening = Enum.join(Enum.map(Enum.reverse(around), fn wrap -> wrap <> "(" end), "")
+    if at < 0 do [] else [%Edit{start: from, stop: from, text: opening <> name <> "("}, %Edit{start: at, stop: at + width, text: ", fn " <> (if param == "" do "" else param <> " " end) <> "->"}, %Edit{start: trimmed_end(text, from, to), stop: trimmed_end(text, from, to), text: " end)" <> String.duplicate(")", length(around))}] end
+  end
+  # The last op (or its word, and or or, between spaces) in text from at to
+  # to outside brackets and strings; found where there is none, -1.
+  def top_logic(text: string, at: integer, to: integer, depth: integer, op: string, word: string, found: integer): integer do
+    if at >= to do found else
+      b = AlchemLexer.byte(text, at)
+      if b == 34 do top_logic(text, string_end(text, at), to, depth, op, word, found) else
+        if b == 40 or b == 91 or b == 123 do top_logic(text, at + 1, to, depth + 1, op, word, found) else
+          if b == 41 or b == 93 or b == 125 do top_logic(text, at + 1, to, depth - 1, op, word, found) else
+            if depth == 0 and (AlchemLexer.starts?(text, at, op) or (AlchemLexer.byte(text, at - 1) == 32 and AlchemLexer.starts?(text, at, word <> " "))) do
+              top_logic(text, at + 2, to, depth, op, word, at)
+            else top_logic(text, at + 1, to, depth, op, word, found) end
+          end
+        end
+      end
+    end
   end
   # A for's generator name <- list followed by the filter name != nil,
   # where the list's values may be nil (-90, AlchemTyping.nil_filtered):
