@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
 """Multi-module programs: bundled imports, qualified calls and their rules."""
+from concurrent.futures import ThreadPoolExecutor
 import importlib.util
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
 from run import FUNCTION_LIMIT,at_limit
+import threads
 
 ROOT=Path(__file__).resolve().parents[1]
 spec=importlib.util.spec_from_file_location('alchem_bundle',ROOT/'scripts/bundle-alchem.py')
@@ -110,32 +112,37 @@ NATIVE_ERRORS=['no such file or directory','import cycle','duplicate module Util
 
 
 def native_bundler(compiler,base):
-    """tools/alchem-bundle.alc built by the compiler under test: the same bundles
-    as the Python bundler for every project and path spelling, and its errors."""
+    """tools/alchem-bundle.alc built by the compiler under test, and the jobs
+    that hold it to the Python bundler: the same bundles for every project
+    and path spelling, and its errors. The jobs are independent; the gate
+    runs them beside its others and checks them first."""
     built=subprocess.run([str(compiler)],input=(ROOT/'tools/alchem-bundle.alc').read_bytes(),capture_output=True,env={'PATH':''},timeout=120)
     assert (built.returncode,built.stderr)==(0,b''),('bundler build',built.returncode,built.stderr)
     tool=base/'alchem-bundle';tool.unlink(missing_ok=True);tool.write_bytes(built.stdout);tool.chmod(0o700)
-    bundles=0
-    for index,(files,_) in enumerate(PROJECTS+REJECTED):
+    def project(index,files):
         entry=write(base/f'native{index}',files)
         want=bundler.bundle(entry)
         for argument,cwd in [(str(entry),None),(entry.name,entry.parent),('./'+entry.name,entry.parent),('../'+entry.parent.name+'/'+entry.name,entry.parent)]:
             done=subprocess.run([str(tool),argument],capture_output=True,cwd=cwd,env={'PATH':''},timeout=120)
             assert (done.returncode,done.stdout,done.stderr)==(0,want,b''),('native bundle',index,argument,done.returncode,done.stderr)
-            bundles+=1
-    for index,((files,_),message) in enumerate(zip(UNBUNDLED,NATIVE_ERRORS)):
-        done=subprocess.run([str(tool),str(write(base/f'unbundled{index}',files))],capture_output=True,env={'PATH':''},timeout=120)
+    def error(index,files,message):
+        done=subprocess.run([str(tool),str(write(base/f'unbundled-native{index}',files))],capture_output=True,env={'PATH':''},timeout=120)
         assert (done.returncode,done.stdout)==(1,b'') and done.stderr.startswith(b'E_BUNDLE: ') and message.encode() in done.stderr,('native bundler error',message,done)
-    for arguments in [[],['a.alc','b.alc'],['--locked']]:
-        done=subprocess.run([str(tool)]+arguments,capture_output=True,env={'PATH':''},timeout=120)
-        assert (done.returncode,done.stdout,done.stderr)==(2,b'',b'Usage: alchem-bundle [--locked] ENTRY.alc\n'),('native bundler usage',done)
-    # Header forms: a name containing "do", a one-line module, a comment before the header, CRLF lines.
-    odd={'app.alc':'# defmodule lower do\r\ndefmodule Window do\r\n  import "domino.alc"\r\n  def main() do\r\n    System.halt(Domino.double(21))\r\n  end\r\nend\r\n',
-         'domino.alc':'defmodule Domino do def double(n: integer): integer do n * 2 end end'}
-    entry=write(base/'nativeodd',odd)
-    done=subprocess.run([str(tool),str(entry)],capture_output=True,env={'PATH':''},timeout=120)
-    assert (done.returncode,done.stdout,done.stderr)==(0,bundler.bundle(entry),b''),('native bundle header forms',done)
-    return tool,bundles+1
+    def usage():
+        for arguments in [[],['a.alc','b.alc'],['--locked']]:
+            done=subprocess.run([str(tool)]+arguments,capture_output=True,env={'PATH':''},timeout=120)
+            assert (done.returncode,done.stdout,done.stderr)==(2,b'',b'Usage: alchem-bundle [--locked] ENTRY.alc\n'),('native bundler usage',done)
+    def odd():
+        # Header forms: a name containing "do", a one-line module, a comment before the header, CRLF lines.
+        files={'app.alc':'# defmodule lower do\r\ndefmodule Window do\r\n  import "domino.alc"\r\n  def main() do\r\n    System.halt(Domino.double(21))\r\n  end\r\nend\r\n',
+               'domino.alc':'defmodule Domino do def double(n: integer): integer do n * 2 end end'}
+        entry=write(base/'nativeodd',files)
+        done=subprocess.run([str(tool),str(entry)],capture_output=True,env={'PATH':''},timeout=120)
+        assert (done.returncode,done.stdout,done.stderr)==(0,bundler.bundle(entry),b''),('native bundle header forms',done)
+    jobs=[(lambda i=i,f=f:project(i,f)) for i,(f,_) in enumerate(PROJECTS+REJECTED)]
+    jobs+=[(lambda i=i,f=f,m=m:error(i,f,m)) for i,((f,_),m) in enumerate(zip(UNBUNDLED,NATIVE_ERRORS))]
+    jobs+=[usage,odd]
+    return tool,4*len(PROJECTS+REJECTED)+1,jobs
 
 
 def write(root,files):
@@ -158,62 +165,72 @@ def verify(compiler):
         def compiled(source):
             return subprocess.run([str(compiler)],input=source,capture_output=True,env={'PATH':''},timeout=120)
         def run(source,label):
-            result=compiled(source)
+            # The program and the same compile again, for determinism, at once.
+            with ThreadPoolExecutor(2) as twice:
+                result,again=twice.map(compiled,[source,source])
             assert (result.returncode,result.stderr)==(0,b''),(label,result.returncode,result.stderr)
-            assert compiled(source).stdout==result.stdout,(label,'determinism')
-            out=base/'out';out.unlink(missing_ok=True);out.write_bytes(result.stdout);out.chmod(0o700)
+            assert again.stdout==result.stdout,(label,'determinism')
+            out=base/f'out-{abs(hash(str(label)))}';out.unlink(missing_ok=True);out.write_bytes(result.stdout);out.chmod(0o700)
             return subprocess.run([str(out)],capture_output=True,env={'PATH':''},timeout=120)
-        tool,bundles=native_bundler(compiler,base)
-        for index,(files,stdout) in enumerate(PROJECTS):
+        tool,bundles,native=native_bundler(compiler,base)
+        # The cases are independent programs: they are built and run side by
+        # side (harness/threads.py), and checked in the order written here.
+        def project(index,files,stdout):
             entry=write(base/f'project{index}',files)
             done=run(bundler.bundle(entry),('project',index))
             assert (done.returncode,done.stdout,done.stderr)==(0,stdout,b''),('project',index,done)
+        def native_project(index,files,stdout):
             # The same project with no Python between source files and executable.
+            entry=write(base/f'project-native{index}',files)
             done=run(subprocess.run([str(tool),str(entry)],capture_output=True,env={'PATH':''},timeout=120).stdout,('native project',index))
             assert (done.returncode,done.stdout,done.stderr)==(0,stdout,b''),('native project',index,done)
-        for index,(files,label) in enumerate(REJECTED):
+        def rejected(index,files,label):
             result=compiled(bundler.bundle(write(base/f'rejected{index}',files)))
             assert (result.returncode,result.stdout)==(65,b''),(label,result.returncode)
-        for index,(files,message) in enumerate(UNBUNDLED):
+        def unbundled(index,files,message):
             try:bundler.bundle(write(base/f'unbundled{index}',files))
             except bundler.BundleError as error:assert message in str(error),(message,str(error))
             else:raise AssertionError(('bundler accepted',message))
-        for source in INVALID:
+        def invalid(source):
             result=compiled(source.encode())
             assert (result.returncode,result.stdout)==(65,b''),(source[:90],result.returncode)
-        # An unused import of an absent module is harmless; same names coexist.
-        done=run(('defmodule App do\nimport "module:Nope"\nimport "module:Util"\n def twice(n: integer): integer do n end def main() do System.halt(twice(1)+Util.twice(20)+1) end end '+ONE).encode(),'names')
-        assert done.returncode==42,('same names in two modules',done.returncode)
-        # 200 modules in a chain: each imports and calls the next, one frame per module.
-        chain=['defmodule App do\nimport "module:M0"\n def main() do System.halt(M0.next(0)-157) end end\n']
-        for i in range(200):
-            last=i==199
-            imports='' if last else f'import "module:M{i+1}"\n'
-            following='n' if last else f'M{i+1}.next(n+1)'
-            chain.append(f'defmodule M{i} do\n{imports} def next(n: integer): integer do {following} end defp unused(n: integer): integer do n end end\n')
-        done=run(''.join(chain).encode(),'chain')
-        assert done.returncode==42,('200-module chain',done.returncode)
-        wide=''.join(f'defmodule W{i} do def f(n: integer): integer do n+{i} end end\n' for i in range(300))
-        imports=''.join(f'import "module:W{i}"\n' for i in range(0,300,37))
-        calls='+'.join(f'W{i}.f(0)' for i in range(0,300,37))
-        done=run((f'defmodule App do\n{imports} def main() do System.halt({calls}-{sum(range(0,300,37))}+42) end end\n'+wide).encode(),'wide')
-        assert done.returncode==42,('300 modules',done.returncode)
-        # Five files of about a megabyte each: no file is over the 1 MiB a file may
-        # have, and the program is over the 4 MiB positions once held. The pinned
-        # compiler runs it (168427).
-        n=0;big={}
-        for m in range(5):
-            lines=[f'defmodule M{m} do']
-            while sum(len(l)+1 for l in lines)<1_000_000:
-                body=''.join(f'    y{k} = x + {k} * {n}\n' for k in range(12))
-                lines.append(f'  def f{n}(x: integer): integer do\n{body}    y0 + y11\n  end');n+=1
-            lines.append('end');big[f'm{m}.alc']='\n'.join(lines)+'\n'
-        imports=''.join(f'  import "m{m}.alc"\n' for m in range(5))
-        big={'main.alc':'defmodule Main do\n'+imports+f'  def main() do IO.puts(Integer.to_string(M4.f{n-1}(1) + M0.f0(2))) end\nend\n',**big}
-        source=bundler.bundle(write(base/'five',big))
-        assert len(source)>5_000_000,len(source)
-        done=run(source,'five megabytes')
-        assert (done.returncode,done.stdout,done.stderr)==(0,b'168427\n',b''),('five files of a megabyte',done)
+        def names():
+            # An unused import of an absent module is harmless; same names coexist.
+            done=run(('defmodule App do\nimport "module:Nope"\nimport "module:Util"\n def twice(n: integer): integer do n end def main() do System.halt(twice(1)+Util.twice(20)+1) end end '+ONE).encode(),'names')
+            assert done.returncode==42,('same names in two modules',done.returncode)
+        def chained():
+            # 200 modules in a chain: each imports and calls the next, one frame per module.
+            chain=['defmodule App do\nimport "module:M0"\n def main() do System.halt(M0.next(0)-157) end end\n']
+            for i in range(200):
+                last=i==199
+                imports='' if last else f'import "module:M{i+1}"\n'
+                following='n' if last else f'M{i+1}.next(n+1)'
+                chain.append(f'defmodule M{i} do\n{imports} def next(n: integer): integer do {following} end defp unused(n: integer): integer do n end end\n')
+            done=run(''.join(chain).encode(),'chain')
+            assert done.returncode==42,('200-module chain',done.returncode)
+        def wide():
+            modules=''.join(f'defmodule W{i} do def f(n: integer): integer do n+{i} end end\n' for i in range(300))
+            imports=''.join(f'import "module:W{i}"\n' for i in range(0,300,37))
+            calls='+'.join(f'W{i}.f(0)' for i in range(0,300,37))
+            done=run((f'defmodule App do\n{imports} def main() do System.halt({calls}-{sum(range(0,300,37))}+42) end end\n'+modules).encode(),'wide')
+            assert done.returncode==42,('300 modules',done.returncode)
+        def five():
+            # Five files of about a megabyte each: no file is over the 1 MiB a file may
+            # have, and the program is over the 4 MiB positions once held. The pinned
+            # compiler runs it (168427).
+            n=0;big={}
+            for m in range(5):
+                lines=[f'defmodule M{m} do']
+                while sum(len(l)+1 for l in lines)<1_000_000:
+                    body=''.join(f'    y{k} = x + {k} * {n}\n' for k in range(12))
+                    lines.append(f'  def f{n}(x: integer): integer do\n{body}    y0 + y11\n  end');n+=1
+                lines.append('end');big[f'm{m}.alc']='\n'.join(lines)+'\n'
+            imports=''.join(f'  import "m{m}.alc"\n' for m in range(5))
+            big={'main.alc':'defmodule Main do\n'+imports+f'  def main() do IO.puts(Integer.to_string(M4.f{n-1}(1) + M0.f0(2))) end\nend\n',**big}
+            source=bundler.bundle(write(base/'five',big))
+            assert len(source)>5_000_000,len(source)
+            done=run(source,'five megabytes')
+            assert (done.returncode,done.stdout,done.stderr)==(0,b'168427\n',b''),('five files of a megabyte',done)
         # A table held 65536 records and a module's header is one: 64 modules
         # of 1023 functions filled it, and one function more was rejected. A
         # record's number is three bytes now (harness/past_limit.py): one
@@ -226,16 +243,25 @@ def verify(compiler):
                 if m==0:parts.append('defmodule App do\nimport "module:P63"\n '+functions+f'def main() do System.halt(P63.f{each-1}(f0(40))) end end\n')
                 else:parts.append(f'defmodule P{m} do '+functions+'end\n')
             return ''.join(parts).encode()
-        result=at_limit([str(compiler)],input=spread(0),capture_output=True,env={'PATH':''},timeout=600)
-        assert (result.returncode,result.stderr)==(0,b''),('spread',result.returncode,result.stderr)
-        out=base/'out';out.unlink(missing_ok=True);out.write_bytes(result.stdout);out.chmod(0o700)
-        done=subprocess.run([str(out)],capture_output=True,env={'PATH':''},timeout=10)
-        assert done.returncode==42,('65472 functions in 64 modules',done.returncode)
-        result=at_limit([str(compiler)],input=spread(1),capture_output=True,env={'PATH':''},timeout=600)
-        assert (result.returncode,result.stderr)==(0,b''),('65473 functions in 64 modules',result.returncode,result.stderr)
-        out.unlink(missing_ok=True);out.write_bytes(result.stdout);out.chmod(0o700)
-        done=subprocess.run([str(out)],capture_output=True,env={'PATH':''},timeout=10)
-        assert done.returncode==42,('65473 functions in 64 modules',done.returncode)
+        def filled(extra,label):
+            result=at_limit([str(compiler)],input=spread(extra),capture_output=True,env={'PATH':''},timeout=600)
+            assert (result.returncode,result.stderr)==(0,b''),(label,result.returncode,result.stderr)
+            out=base/f'spread{extra}';out.unlink(missing_ok=True);out.write_bytes(result.stdout);out.chmod(0o700)
+            done=subprocess.run([str(out)],capture_output=True,env={'PATH':''},timeout=10)
+            assert done.returncode==42,(label,done.returncode)
+        jobs=list(native)
+        for i,(f,s) in enumerate(PROJECTS):
+            jobs+=[(lambda i=i,f=f,s=s:project(i,f,s)),(lambda i=i,f=f,s=s:native_project(i,f,s))]
+        jobs+=[(lambda i=i,f=f,l=l:rejected(i,f,l)) for i,(f,l) in enumerate(REJECTED)]
+        jobs+=[(lambda i=i,f=f,m=m:unbundled(i,f,m)) for i,(f,m) in enumerate(UNBUNDLED)]
+        jobs+=[(lambda s=s:invalid(s)) for s in INVALID]
+        jobs+=[names,chained,wide,five,lambda:filled(0,'65472 functions in 64 modules'),lambda:filled(1,'65473 functions in 64 modules')]
+        # The longest start first: the five megabytes, the two tables at their
+        # limit, and the largest projects through both bundlers.
+        projects=len(native)
+        longest=[len(jobs)-3,len(jobs)-2,len(jobs)-1]+[projects+2*i+k for i in sorted(range(len(PROJECTS)),key=lambda i:-sum(len(v) if isinstance(v,str) else v[1] for v in PROJECTS[i][0].values()))[:3] for k in (0,1)]
+        with ThreadPoolExecutor(threads.count()) as pool:
+            threads.ordered(pool,jobs,first=longest)
     print(f'PASS modules: {len(PROJECTS)} bundled projects, {bundles} bundles by the Alchem-written bundler identical to the Python one and its {len(NATIVE_ERRORS)} errors, {len(REJECTED)} visibility rejections, {len(UNBUNDLED)} bundler errors, {len(INVALID)} invalid bundles, 300-module programs, a 5 MB program of five 1 MB files, 65472/65473 functions across 64 modules (65536/65537 table records)')
 
 
