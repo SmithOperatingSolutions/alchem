@@ -116,28 +116,28 @@ def native_bundler(compiler,base):
     that hold it to the Python bundler: the same bundles for every project
     and path spelling, and its errors. The jobs are independent; the gate
     runs them beside its others and checks them first."""
-    built=subprocess.run([str(compiler)],input=(ROOT/'tools/alchem-bundle.alc').read_bytes(),capture_output=True,env={'PATH':''},timeout=120)
+    built=threads.run([str(compiler)],input=(ROOT/'tools/alchem-bundle.alc').read_bytes(),capture_output=True,env={'PATH':''},timeout=120)
     assert (built.returncode,built.stderr)==(0,b''),('bundler build',built.returncode,built.stderr)
-    tool=base/'alchem-bundle';tool.unlink(missing_ok=True);tool.write_bytes(built.stdout);tool.chmod(0o700)
+    tool=base/'alchem-bundle';threads.executable(tool,built.stdout)
     def project(index,files):
         entry=write(base/f'native{index}',files)
         want=bundler.bundle(entry)
         for argument,cwd in [(str(entry),None),(entry.name,entry.parent),('./'+entry.name,entry.parent),('../'+entry.parent.name+'/'+entry.name,entry.parent)]:
-            done=subprocess.run([str(tool),argument],capture_output=True,cwd=cwd,env={'PATH':''},timeout=120)
+            done=threads.run([str(tool),argument],capture_output=True,cwd=cwd,env={'PATH':''},timeout=120)
             assert (done.returncode,done.stdout,done.stderr)==(0,want,b''),('native bundle',index,argument,done.returncode,done.stderr)
     def error(index,files,message):
-        done=subprocess.run([str(tool),str(write(base/f'unbundled-native{index}',files))],capture_output=True,env={'PATH':''},timeout=120)
+        done=threads.run([str(tool),str(write(base/f'unbundled-native{index}',files))],capture_output=True,env={'PATH':''},timeout=120)
         assert (done.returncode,done.stdout)==(1,b'') and done.stderr.startswith(b'E_BUNDLE: ') and message.encode() in done.stderr,('native bundler error',message,done)
     def usage():
         for arguments in [[],['a.alc','b.alc'],['--locked']]:
-            done=subprocess.run([str(tool)]+arguments,capture_output=True,env={'PATH':''},timeout=120)
+            done=threads.run([str(tool)]+arguments,capture_output=True,env={'PATH':''},timeout=120)
             assert (done.returncode,done.stdout,done.stderr)==(2,b'',b'Usage: alchem-bundle [--locked] ENTRY.alc\n'),('native bundler usage',done)
     def odd():
         # Header forms: a name containing "do", a one-line module, a comment before the header, CRLF lines.
         files={'app.alc':'# defmodule lower do\r\ndefmodule Window do\r\n  import "domino.alc"\r\n  def main() do\r\n    System.halt(Domino.double(21))\r\n  end\r\nend\r\n',
                'domino.alc':'defmodule Domino do def double(n: integer): integer do n * 2 end end'}
         entry=write(base/'nativeodd',files)
-        done=subprocess.run([str(tool),str(entry)],capture_output=True,env={'PATH':''},timeout=120)
+        done=threads.run([str(tool),str(entry)],capture_output=True,env={'PATH':''},timeout=120)
         assert (done.returncode,done.stdout,done.stderr)==(0,bundler.bundle(entry),b''),('native bundle header forms',done)
     jobs=[(lambda i=i,f=f:project(i,f)) for i,(f,_) in enumerate(PROJECTS+REJECTED)]
     jobs+=[(lambda i=i,f=f,m=m:error(i,f,m)) for i,((f,_),m) in enumerate(zip(UNBUNDLED,NATIVE_ERRORS))]
@@ -163,15 +163,15 @@ def verify(compiler):
     with tempfile.TemporaryDirectory(prefix='alchem-modules-') as d:
         base=Path(d)
         def compiled(source):
-            return subprocess.run([str(compiler)],input=source,capture_output=True,env={'PATH':''},timeout=120)
+            return threads.run([str(compiler)],input=source,capture_output=True,env={'PATH':''},timeout=120)
         def run(source,label):
             # The program and the same compile again, for determinism, at once.
             with ThreadPoolExecutor(2) as twice:
                 result,again=twice.map(compiled,[source,source])
             assert (result.returncode,result.stderr)==(0,b''),(label,result.returncode,result.stderr)
             assert again.stdout==result.stdout,(label,'determinism')
-            out=base/f'out-{abs(hash(str(label)))}';out.unlink(missing_ok=True);out.write_bytes(result.stdout);out.chmod(0o700)
-            return subprocess.run([str(out)],capture_output=True,env={'PATH':''},timeout=120)
+            out=base/f'out-{abs(hash(str(label)))}';threads.executable(out,result.stdout)
+            return threads.run([str(out)],capture_output=True,env={'PATH':''},timeout=120)
         tool,bundles,native=native_bundler(compiler,base)
         # The cases are independent programs: they are built and run side by
         # side (harness/threads.py), and checked in the order written here.
@@ -182,7 +182,7 @@ def verify(compiler):
         def native_project(index,files,stdout):
             # The same project with no Python between source files and executable.
             entry=write(base/f'project-native{index}',files)
-            done=run(subprocess.run([str(tool),str(entry)],capture_output=True,env={'PATH':''},timeout=120).stdout,('native project',index))
+            done=run(threads.run([str(tool),str(entry)],capture_output=True,env={'PATH':''},timeout=120).stdout,('native project',index))
             assert (done.returncode,done.stdout,done.stderr)==(0,stdout,b''),('native project',index,done)
         def rejected(index,files,label):
             result=compiled(bundler.bundle(write(base/f'rejected{index}',files)))
@@ -246,8 +246,8 @@ def verify(compiler):
         def filled(extra,label):
             result=at_limit([str(compiler)],input=spread(extra),capture_output=True,env={'PATH':''},timeout=600)
             assert (result.returncode,result.stderr)==(0,b''),(label,result.returncode,result.stderr)
-            out=base/f'spread{extra}';out.unlink(missing_ok=True);out.write_bytes(result.stdout);out.chmod(0o700)
-            done=subprocess.run([str(out)],capture_output=True,env={'PATH':''},timeout=10)
+            out=base/f'spread{extra}';threads.executable(out,result.stdout)
+            done=threads.run([str(out)],capture_output=True,env={'PATH':''},timeout=10)
             assert done.returncode==42,(label,done.returncode)
         jobs=list(native)
         for i,(f,s) in enumerate(PROJECTS):

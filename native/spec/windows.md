@@ -259,7 +259,12 @@ branch never taken.
   and `ENOTDIR`, which Go's syscall names for `ERROR_FILE_NOT_FOUND` and
   `ERROR_PATH_NOT_FOUND`. The file runtime of the Windows compiler is
   assembled with `WINDOWS` defined to ask for it
-  (scripts/generate-file-read-runtime.py). A socket error names the call
+  (scripts/generate-file-read-runtime.py). The texts stay Go's, as the
+  reference has them; the atoms Elixir's functions give are Elixir's on
+  Windows (`File._posix_part`): `ERROR_PATH_NOT_FOUND`, which the layer
+  gives as `ENOTDIR`, is `:enoent`, as the BEAM there gives it for a path
+  with a directory missing or one under a file; a file listed is
+  `:enotdir` and a directory read `:eisdir`, as on Linux and macOS. A socket error names the call
   Go's net makes on Windows (`connectex`, `wsarecv`, `wsasend`,
   `acceptex`, `wsasendto`: `TCP._sysop`).
 

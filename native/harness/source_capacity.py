@@ -5,6 +5,7 @@ from pathlib import Path
 import re
 import resource
 import subprocess
+import threads
 import time
 import tempfile
 import sys
@@ -85,13 +86,9 @@ def deep(compiler,root,total):
 
 
 def started(out):
-    """Run a program this process has just written. Another thread's fork may
-    still hold the file open for writing for a moment (ETXTBSY)."""
-    for attempt in range(200):
-        try:return subprocess.run([str(out)],capture_output=True,env={'PATH':''},timeout=120)
-        except OSError as error:
-            if error.errno!=26 or attempt==199:raise
-            time.sleep(0.02)
+    """Run a program this process has just written (threads.run: another
+    thread's fork may still hold the file open for writing, ETXTBSY)."""
+    return threads.run([str(out)],capture_output=True,env={'PATH':''},timeout=120)
 
 
 def traced(compiler,root,total):

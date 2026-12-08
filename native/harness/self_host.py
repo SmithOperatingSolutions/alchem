@@ -7,6 +7,7 @@ import importlib.util
 import json
 from pathlib import Path
 import subprocess
+import threads
 import sys
 import tempfile
 from run import ROOT
@@ -103,14 +104,14 @@ def verify(frontend,backends):
         root=Path(directory);stages=[];seed_images=[]
         for index,backend in enumerate(backends):
             seed=root/f'A0-{index}'
-            built=subprocess.run([sys.executable,str(ROOT/'scripts/bootstrap-alchem-compiler.py'),'--language','functions','--frontend',str(frontend),'--backend',str(backend),'--output',str(seed)],capture_output=True,timeout=120)
+            built=threads.run([sys.executable,str(ROOT/'scripts/bootstrap-alchem-compiler.py'),'--language','functions','--frontend',str(frontend),'--backend',str(backend),'--output',str(seed)],capture_output=True,timeout=120)
             assert built.returncode==0,built.stderr
             seed_images.append(seed.read_bytes());previous=seed
             for stage in range(1,4):
                 image=root/f'A{stage}-{index}'
-                result=subprocess.run([str(previous)],input=text,capture_output=True,env={'PATH':''},timeout=120)
+                result=threads.run([str(previous)],input=text,capture_output=True,env={'PATH':''},timeout=120)
                 assert result.returncode==0 and not result.stderr,('self rebuild',index,stage,result.returncode,result.stderr)
-                image.unlink(missing_ok=True);image.write_bytes(result.stdout);image.chmod(0o700)
+                threads.executable(image,result.stdout)
                 if index==0:stages.append(image)
                 else:assert image.read_bytes()==stages[stage-1].read_bytes(),('backend self rebuild differs',stage)
                 try:
@@ -132,20 +133,20 @@ def verify(frontend,backends):
             # The two oldest gates compare compilers: they get A2 and A3.
             call='m.verify(Path(%r),[Path(%r)]*2,[Path(%r),Path(%r)])'%(str(frontend),str(backends[0]),str(stages[1]),str(stages[2])) if gate in (verify_integers,verify_bytes) else f'm.verify(Path({str(compiler)!r}))'
             code=f'import sys;from pathlib import Path;sys.path.insert(0,{str(ROOT/"harness")!r});import {gate.__module__} as m;'+call
-            return gate.__module__,subprocess.run([sys.executable,'-c',code],capture_output=True,cwd=ROOT/'harness')
+            return gate.__module__,threads.run([sys.executable,'-c',code],capture_output=True,cwd=ROOT/'harness')
         with ThreadPoolExecutor(max_workers=os.cpu_count() or 4) as pool:
             for name,done in pool.map(run,gates):
                 sys.stdout.write(done.stdout.decode(errors='replace'))
                 assert done.returncode==0,(name,done.stderr.decode(errors='replace')[-2000:])
         published=root/'published'
-        built=subprocess.run([sys.executable,str(ROOT/'scripts/build-self-hosted.py'),'--frontend',str(frontend),'--backend',str(backends[0]),'--output-directory',str(published)],capture_output=True,timeout=120)
+        built=threads.run([sys.executable,str(ROOT/'scripts/build-self-hosted.py'),'--frontend',str(frontend),'--backend',str(backends[0]),'--output-directory',str(published)],capture_output=True,timeout=120)
         assert built.returncode==0,built.stderr
         assert (published/'alchem-compiler').read_bytes()==stages[2].read_bytes()
         assert (published/'compiler-source.alc').read_bytes()==text
         manifest=json.loads((published/'self-host.json').read_text())
         assert len(set(manifest['stage_sha256']))==1 and manifest['compiler_sha256']==hashlib.sha256(stages[2].read_bytes()).hexdigest()
         before={p.name:p.read_bytes() for p in published.iterdir()}
-        failed=subprocess.run([sys.executable,str(ROOT/'scripts/build-self-hosted.py'),'--frontend',str(frontend),'--backend','/bin/false','--output-directory',str(published)],capture_output=True,timeout=120)
+        failed=threads.run([sys.executable,str(ROOT/'scripts/build-self-hosted.py'),'--frontend',str(frontend),'--backend','/bin/false','--output-directory',str(published)],capture_output=True,timeout=120)
         assert failed.returncode!=0 and before=={p.name:p.read_bytes() for p in published.iterdir()},'failed build replaced published artifacts'
         result={'source_bytes' :len(text),'source_sha256':hashlib.sha256(text).hexdigest(),'compiler_bytes':stages[2].stat().st_size,'compiler_sha256':hashlib.sha256(stages[2].read_bytes()).hexdigest(),'arena_measurements':records}
         print('SELF_HOST_RESULT '+json.dumps(result,sort_keys=True))

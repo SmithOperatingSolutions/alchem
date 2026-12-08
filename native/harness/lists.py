@@ -24,6 +24,7 @@ from pathlib import Path
 import json
 import lzma
 import subprocess
+import threads
 import sys
 import tempfile
 from native_memory import profile,TraceUnavailable
@@ -705,14 +706,9 @@ end
 # one before and 4 more: 64 bytes an element at most and 24 a block, and 32
 # an element when the last block is just full, as at 131,068.
 def started(out):
-    """Run a program this process has just written. Another thread's fork may
-    still hold the file open for writing for a moment (ETXTBSY)."""
-    import time
-    for attempt in range(200):
-        try:return subprocess.run([str(out)],capture_output=True,env={'PATH':''},timeout=120)
-        except OSError as error:
-            if error.errno!=26 or attempt==199:raise
-            time.sleep(0.02)
+    """Run a program this process has just written (threads.run: another
+    thread's fork may still hold the file open for writing, ETXTBSY)."""
+    return threads.run([str(out)],capture_output=True,env={'PATH':''},timeout=120)
 
 def prepended(n):
     blocks=[];room=0
