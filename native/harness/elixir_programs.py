@@ -30,7 +30,6 @@ PROGRAMS = ROOT / 'tests/elixir'
 # what each needs.
 WRITTEN = {
     'closures': 'a closure returned by an untyped function, whose parameter types no call says (fn value -> value end); a guard on an anonymous function clause',
-    'control_flow': 'a with of no else whose clause does not match gives that value (nil), where native gives :error (with a when a != nil <- List.first(xs))',
     'core_library': 'MapSet.new() bound without a type, its element type learned from a later put',
     'list_sharing': 'a receive of a catch-all arm whose value is then used as a list (hd(a)), the program\'s messages being of several shapes',
     'map_sharing': 'a receive of a catch-all arm whose value is then used as a map (map_size), the program\'s messages being of several shapes',

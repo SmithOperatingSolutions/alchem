@@ -2390,7 +2390,12 @@ defmodule AlchemTyping do
     plain = Enum.any?(shapes0, fn sh -> sh in plains end)
     shapes = if not plain do shapes0 else Enum.uniq(Enum.map(shapes0, fn sh -> if String.starts_with?(sh, ":") and not String.contains?(sh, "{") do "atom" else sh end end)) end
     all_plain = Enum.all?(shapes, fn sh -> sh in ["integer", "float", "string", "boolean", "atom"] end) and Enum.sort(shapes) != ["float", "integer"]
-    if length(given) < 2 or not null?(e, "Right") or "" in shapes or length(shapes) < 2 or list_typed?(c, e, scope, f) do false else
+    # (Values of one type among nils, [1, nil, 3]: an option of it, as
+    # nil_listed has them, not a union that happens to hold both.)
+    nils = Enum.any?(given, fn v -> nil_literal?(v) end)
+    rest_shapes = Enum.uniq(Enum.map(Enum.filter(given, fn v -> not nil_literal?(v) end), fn v -> shape_of(c, v, scope, f) end))
+    optional = nils and length(rest_shapes) == 1 and hd(rest_shapes) in ["integer", "float", "string", "boolean"]
+    if optional or length(given) < 2 or not null?(e, "Right") or "" in shapes or length(shapes) < 2 or list_typed?(c, e, scope, f) do false else
       case declared_holding(c, given, scope, f) do
         some(held) -> note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), "value\u{1F}list\u{1F}=list[" <> held <> "]", -54))
         none ->
@@ -3009,6 +3014,30 @@ defmodule AlchemTyping do
       none -> ""
     end
   end
+  # A for's filter name != nil (or not is_nil(name)) where the name may be
+  # nil: past it the name is its value, as the compiler has it.
+  # The compiler is given the generator before it as some(name) <- list,
+  # which takes the values that are there (-90), and the filter as true
+  # (-56); only where that generator binds the name alone.
+  def nil_filtered(c: Ctx, guard: AlchemJson.J, local: map[string, string], before: AlchemJson.J): map[string, string] do
+    name = filtered_name(guard)
+    pj = if AlchemJson.null?(before) do AlchemJson.J.null else g(before, "Pattern") end
+    bound = not AlchemJson.null?(pj) and tx(pj, "Kind") == "name" and tx(pj, "Name") == name
+    case Map.get(local, name) do
+      some(t) ->
+        if name != "" and bound and String.starts_with?(t, "option[") and String.ends_with?(t, "]") do
+          note(c, Note.tagged(current_source(c), num(pj, "Line"), num(pj, "Column"), name, -90))
+          note(c, Note.tagged(current_source(c), num(guard, "Line"), num(guard, "Column"), tx(guard, "Kind") <> "\u{1F}true", -56))
+          Map.put(local, name, String.slice(t, 7, String.length(t) - 8))
+        else local end
+      none -> local
+    end
+  end
+  def filtered_name(guard: AlchemJson.J): string do
+    if tx(guard, "Op") == "!=" and tx(g(guard, "Left"), "Kind") == "name" and nil_literal?(g(guard, "Right")) do tx(g(guard, "Left"), "Name") else
+      if tx(guard, "Op") == "not" and tx(g(guard, "Right"), "Kind") == "call" and tx(g(guard, "Right"), "Name") == "is_nil" and length(its(g(guard, "Right"), "Args")) == 1 and tx(hd(its(g(guard, "Right"), "Args")), "Kind") == "name" do tx(hd(its(g(guard, "Right"), "Args")), "Name") else "" end
+    end
+  end
   def comprehension(c: Ctx, e: AlchemJson.J, scope: map[string, string], want: string, st: boolean, f: Flow): result[tuple[string, Flow], tuple[string, string]] do
     labels = texts(e, "Labels")
     args = its(e, "Args")
@@ -3044,7 +3073,8 @@ defmodule AlchemTyping do
         error(s) -> error(s)
         ok({reduced, f0}) ->
           start: result[tuple[map[string, string], Flow], tuple[string, string]] = ok({scope, f0})
-          generated = Enum.reduce(its(statement, "Arms"), start, fn arm, sofar ->
+          clauses = its(statement, "Arms")
+          generated = Enum.reduce(Enum.with_index(clauses), start, fn {arm, i}, sofar ->
             case sofar do
               error(s) -> error(s)
               ok({local, now}) ->
@@ -3052,7 +3082,7 @@ defmodule AlchemTyping do
                 if null?(arm, "Pattern") do
                   case ex(c, guard, local, "boolean", false, now) do
                     error(s) -> error(s)
-                    ok({_, next}) -> ok({local, next})
+                    ok({_, next}) -> ok({nil_filtered(c, guard, local, if i > 0 do Enum.at(clauses, i - 1, AlchemJson.J.null) else AlchemJson.J.null end), next})
                   end
                 else
                   case gathered_ex(c, guard, local, "", now) do
@@ -3112,12 +3142,17 @@ defmodule AlchemTyping do
   # each of a value whose shapes the clause takes only some of.
   def unmatched_shapes(c: Ctx, source: string, covers: string, want: string): boolean do
     {from, args} = split(source)
-    ok_shape = "{:ok, " <> Enum.at(args, 0, "") <> "}"
-    other = if from == "result" do "{:error, " <> Enum.at(args, 1, "") <> "}" else ":error" end
+    # (An option a clause takes by {:ok, v} stands for {:ok, v} or :error,
+    # Map.fetch's; one it takes by a name and a guard, a value or nil, as
+    # List.first's: what does not match is then the value the guard
+    # refuses, or nil.)
+    nilled = from == "option" and covers == "name"
+    ok_shape = if nilled do Enum.at(args, 0, "") else "{:ok, " <> Enum.at(args, 0, "") <> "}" end
+    other = if from == "result" do "{:error, " <> Enum.at(args, 1, "") <> "}" else (if nilled do ":nil" else ":error" end) end
     left = if not (from == "result" and length(args) == 2) and not (from == "option" and length(args) == 1) do [] else
       if covers == "ok/1" do [other] else
         if covers == "error/1" and from == "result" do [ok_shape] else
-          if covers == "" do [ok_shape, other] else [] end
+          if covers == "" or covers == "name" do [ok_shape, other] else [] end
         end
       end
     end
@@ -3226,6 +3261,9 @@ defmodule AlchemTyping do
       if from == "result" and covers != "error/1" and covers != "ok/1" and length(from_args) == 2 do [{"ok", "ok", "", [hd(from_args)]}, {"error", "error", "", [Enum.at(from_args, 1, "")]}] else
       if from == "result" and covers == "error/1" do [{"ok", "ok", "", [hd(from_args)]}] else
       if from == "option" and covers == "" and length(from_args) == 1 do [{"some", "ok", "", [hd(from_args)]}, {"none", "error", "", []}] else
+      # (A name a guard refuses, a when a != nil <- List.first(xs): the
+      # value as it is, or nil.)
+      if from == "option" and covers == "name" and length(from_args) == 1 do [{"some", AlchemParse.plain_name(hd(from_args)), "", [hd(from_args)]}, {"none", "nil", "", []}] else
         case Map.get(c.types, from) do
           some(d) ->
             if d.kind != "sum" or not d.tagged do [{"", "", "", []}] else
@@ -3244,11 +3282,15 @@ defmodule AlchemTyping do
       end
       end
       end
+      end
     end
   end
   def converted_arm(c: Ctx, target: Decl, want: string, shape: tuple[string, string, string, list[string]], source: string): string do
     {kind, tag, name, types} = shape
-    found = if kind == "" or tag == "" do none else Enum.find(Enum.with_index(target.variants), fn {w, _} -> w.tag == tag and length(w.fields) == length(types) end) end
+    # (A plain value, as an option's that a guard refuses: the union's
+    # variant of no tag that holds its type, named __type.)
+    plain = String.starts_with?(tag, "__") and kind == "some"
+    found = if kind == "" or tag == "" do none else Enum.find(Enum.with_index(target.variants), fn {w, _} -> (w.tag == tag or (plain and w.tag == "")) and length(w.fields) == length(types) end) end
     case found do
       some({w, j}) ->
         case field_types(c, want, j) do
@@ -6647,6 +6689,9 @@ defmodule AlchemTyping do
     else library_plain(c, e, entry, scope, want, f) end
     end
   end
+  def blocked_argument(c: Ctx, chosen: AlchemJson.J, expected: string, scope: map[string, string], f: Flow): string do
+    if expected == "" and tx(chosen, "Kind") in ["case", "if", "cond", "try", "value"] do nil_wanted(c, "bind", chosen, "", scope, f) else expected end
+  end
   def library_plain(c: Ctx, e: AlchemJson.J, entry: Lib, scope: map[string, string], want: string, f: Flow): result[tuple[string, Flow], tuple[string, string]] do
     vars = entry.vars
     args = its(e, "Args")
@@ -6700,7 +6745,10 @@ defmodule AlchemTyping do
               expected1 = if entry.name == "Enum.into" and expected0 == "" and its(chosen, "Args") == [] and its(chosen, "Keys") == [] do into_target(chosen, Map.get(b, "a", "")) else expected0 end
               # &f/1 of a function whose types are inferred: the parameters
               # known so far (untyped_reference).
-              expected = if expected1 == "" and untyped_named?(c, chosen) do instantiate(param, vars, b) else expected1 end
+              expected2 = if expected1 == "" and untyped_named?(c, chosen) do instantiate(param, vars, b) else expected1 end
+              # (A case, if, cond or try of plain values of several types
+              # given as it is, IO.inspect(try ... end): as when bound.)
+              expected = blocked_argument(c, chosen, expected2, scope, now)
               # ({:ok, value} an accumulator starts from, of a result
               # (tuple_started): the tuple, given to the library's function
               # that makes it a result of that reason.)
@@ -9990,7 +10038,7 @@ defmodule AlchemTyping do
                     ok({p, branch0}) ->
                       # A with's clause that does not match: what its pattern
                       # takes whole, for the else it may be given (unmatched).
-                      branch = if String.starts_with?(tx(pj, "Name"), "with$") do Map.put(branch0, tx(pj, "Name") <> "#covers", if null?(hd(its(s, "Arms")), "Guard") do covered_in(c, g(hd(its(s, "Arms")), "Pattern"), typ) else "" end) else branch0 end
+                      branch = if String.starts_with?(tx(pj, "Name"), "with$") do Map.put(branch0, tx(pj, "Name") <> "#covers", if null?(hd(its(s, "Arms")), "Guard") do covered_in(c, g(hd(its(s, "Arms")), "Pattern"), typ) else (if tx(g(hd(its(s, "Arms")), "Pattern"), "Kind") == "name" do "name" else "" end) end) else branch0 end
                       # Not the cases a with or a receive is made into.
                       clauses = String.starts_with?(tx(s, "Name"), "clauses:")
                       # A fn's clauses are arms (AlchemTagged.arm_bits).
