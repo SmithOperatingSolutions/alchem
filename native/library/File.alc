@@ -107,16 +107,10 @@
   def rename(a: string, b: string): result[tuple[], string] do
     Sys.done(Sys.two(82, a, b), "rename", a <> " " <> b)
   end
-#: ls/1 needs Sys.fail/3 Sys.list/2 _ls_failed/3
+#: ls/1 needs Sys.fail/3 Sys.list/2
   def ls(p: string): result[list[string], string] do
     f = Sys.list(p, -1)
-    if elem(f, 0) < 0 do error(File._ls_failed(elem(f, 1), p, elem(f, 0))) else ok(elem(f, 2)) end
-  end
-# Why listing p failed: on Windows a file listed is refused as an invalid
-# name, where Linux and macOS say it is not a directory.
-#: _ls_failed/3 needs Sys.fail/3 regular?/1
-  def _ls_failed(op: string, p: string, r: integer): string do
-    if Sys.windows() == 1 and File.regular?(p) do op <> " " <> p <> ": enotdir" else Sys.fail(op, p, r) end
+    if elem(f, 0) < 0 do error(Sys.fail(elem(f, 1), p, elem(f, 0))) else ok(elem(f, 2)) end
   end
 #: list/1 needs ls/1
   def list(p: string): result[list[string], string] do
@@ -231,14 +225,14 @@
       error(e) -> raise("could not read the working directory: " <> e)
     end
   end
-#: cp/2 needs Sys.done/3 Sys.fail/3 Sys.open/3 Sys.put/3 Sys.state/0 _cp_failed/2 dir?/1
+#: cp/2 needs Sys.done/3 Sys.fail/3 Sys.open/3 Sys.put/3 Sys.state/0
   def cp(a: string, b: string): result[tuple[], string] do
-    s = if Sys.windows() == 1 and File.dir?(a) do -21 else Sys.open(a, 0, 0) end
+    s = Sys.open(a, 0, 0)
     d = if s < 0 do 0 else Sys.open(b, 578, 0o666) end
     e = if s < 0 or d < 0 do "" else cp_pour(s, d, a, b, 0) end
     if s >= 0 do Sys.call(3, s) end
     c = if d > 0 do Sys.call(3, d) else 0 end
-    if s < 0 do error(File._cp_failed(a, s)) else if d < 0 do error(Sys.fail("open", b, d)) else
+    if s < 0 do error(Sys.fail("open", a, s)) else if d < 0 do error(Sys.fail("open", b, d)) else
       if e != "" do error(e) else Sys.done(c, "close", b) end
     end end
   end
@@ -263,12 +257,6 @@
 # The paths rm_rf removes, as Elixir gives them: the path, then what is
 # under it in filepath.WalkDir's order, joined to it with / on every system;
 # none when nothing is there.
-# Why opening the source a of a copy failed. On Windows a directory is not
-# opened (-21), where Linux and macOS open it and fail to read it.
-#: _cp_failed/2 needs Sys.fail/3
-  def _cp_failed(a: string, s: integer): string do
-    if s == -21 do "read " <> a <> ": eisdir" else Sys.fail("open", a, s) end
-  end
 #: rm_rf/1 needs _listed/1 _rm_rf/1
   def rm_rf(p: string): result[list[string], string] do
     l = File._listed(p)
@@ -462,14 +450,14 @@
   def copy(a: string, b: string): result[integer, string] do
     File.copy(a, b, -1)
   end
-#: copy/3 needs Sys.fail/3 Sys.open/3 Sys.put/3 Sys.state/0 _cp_failed/2 dir?/1
+#: copy/3 needs Sys.fail/3 Sys.open/3 Sys.put/3 Sys.state/0
   def copy(a: string, b: string, most: integer): result[integer, string] do
-    s = if Sys.windows() == 1 and File.dir?(a) do -21 else Sys.open(a, 0, 0) end
+    s = Sys.open(a, 0, 0)
     d = if s < 0 do 0 else Sys.open(b, 578, 0o666) end
     r = if s < 0 or d < 0 do {0, ""} else copy_pour(s, d, a, b, most, 0) end
     if s >= 0 do Sys.call(3, s) end
     c = if d > 0 do Sys.call(3, d) else 0 end
-    if s < 0 do error(File._cp_failed(a, s)) else if d < 0 do error(Sys.fail("open", b, d)) else
+    if s < 0 do error(Sys.fail("open", a, s)) else if d < 0 do error(Sys.fail("open", b, d)) else
       if elem(r, 1) != "" do error(elem(r, 1)) else if c < 0 do error(Sys.fail("close", b, c)) else ok(elem(r, 0)) end end
     end end
   end
@@ -643,17 +631,21 @@
       end
     end
   end
-# On Windows a path with a part missing (ERROR_PATH_NOT_FOUND) comes as
-# ENOTDIR, which Linux and macOS give only where a part of the path is a
-# file: elsewhere it is :enoent, as they give it. The path is what the
-# reason names, "op path: text"; a reason that ends in the name enotdir
-# was decided already (Sys.why, ls of a file) and stays.
-#: _posix_part/2 needs Sys.below_file/1 Enum.drop/2 Enum.join/2 Enum.reverse/1 String.ends_with?/2 String.split/2
+# Elixir's reason on Windows, where it differs from what the system's text
+# names (the text stays Go's, as the reference has it). ERROR_PATH_NOT_FOUND
+# comes as ENOTDIR, for a path with a directory missing or one under a
+# file, which the BEAM there gives as :enoent. Listing a file is refused as
+# an invalid name and reading a directory as an incorrect function, which
+# Elixir gives as :enotdir and :eisdir, as on Linux and macOS. The path is
+# what the reason names, "op path: text".
+#: _posix_part/2 needs dir?/1 regular?/1 Enum.at/3 Enum.drop/2 Enum.join/2 Enum.reverse/1 String.split/2
   def _posix_part(why: atom, reason: string): atom do
-    if why != :enotdir or Sys.windows() != 1 or String.ends_with?(reason, "enotdir") do why else
-      named = Enum.join(Enum.reverse(Enum.drop(Enum.reverse(String.split(reason, ": ")), 1)), ": ")
-      path = Enum.join(Enum.drop(String.split(named, " "), 1), " ")
-      if Sys.below_file(path) do :enotdir else :enoent end
+    if Sys.windows() != 1 or why == :enotdir do (if Sys.windows() != 1 do why else :enoent end) else
+      words = String.split(Enum.join(Enum.reverse(Enum.drop(Enum.reverse(String.split(reason, ": ")), 1)), ": "), " ")
+      path = Enum.join(Enum.drop(words, 1), " ")
+      if why == :einval and File.regular?(path) do :enotdir else
+        if Enum.at(words, 0, "") == "read" and File.dir?(path) do :eisdir else why end
+      end
     end
   end
 #: _posix_at/2 needs Atom.to_string/1 _posix_at/2 _posix_name/1
