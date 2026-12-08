@@ -221,7 +221,7 @@ def triggers(e):
 BUILTIN_FORMS={'Enum.at/2','Enum.at/3','Enum.concat/2','Enum.count/1','Enum.drop/2','Enum.each/2','Enum.filter/2','Enum.join/1',
                'Enum.join/2','Enum.map/2','Enum.reduce/3','Enum.reverse/1','Enum.slice/3','Enum.sum/1','Enum.take/2','Map.new/1',
                'Map.to_list/1','String.contains?/2','String.ends_with?/2','String.replace/3','String.split/2','String.split/3',
-               'String.starts_with?/2','List.last/2','Atom.to_string/1'}
+               'String.starts_with?/2','List.last/2'}
 
 
 def arity_at(code,i):
@@ -249,9 +249,10 @@ def unnamed(found):
         if e.get('struct'):continue
         code=re.sub(r'#[^\n]*','',re.sub(r'"(?:\\.|[^"\\])*"','""',e['text']))
         named={(module,name) for module,name,_ in e['needs']}
-        for call in re.finditer(r'(?<![\w.])([A-Z]\w*)\.([a-z_]\w*[?!]?)\(',code):
-            module,name=call[1],call[2]
-            arity=arity_at(code,call.end()-1)+(1 if re.search(r'\|>\s*$',code[:call.start()]) else 0)
+        # Calls, Module.name(...), and captures, &Module.name/2.
+        calls=[(c[1],c[2],arity_at(code,c.end()-1)+(1 if re.search(r'\|>\s*$',code[:c.start()]) else 0)) for c in re.finditer(r'(?<![\w.&])([A-Z]\w*)\.([a-z_]\w*[?!]?)\(',code)]
+        calls+=[(c[1],c[2],int(c[3])) for c in re.finditer(r'&([A-Z]\w*)\.([a-z_]\w*[?!]?)/(\d+)',code)]
+        for module,name,arity in calls:
             if (module,name) in named or (module,name)==(e['module'],e['name']) or f'{module}.{name}/{arity}' in BUILTIN_FORMS:continue
             if arity in written.get((module,name),set()):
                 wrong.append(f"library/{e['module']}.alc: {e['name']}/{e['arity']} calls {module}.{name}/{arity}, which its #: line does not name")

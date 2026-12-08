@@ -657,22 +657,35 @@
     Sys.poke(s + 136, b)
     e
   end
-#: encs/3 needs colon/1 err/1 ints/5 out/3 puts/2 quote/3 sep/2 usec/2
+#: encs/3 needs cal/3 err/1 ints/5
   def encs(s: integer, w: integer, t: integer): integer do
     p = w + 8
-    if t == 23 do JSON.ints(s, w + Sys.peek(w) * 16 + 8, ["first", "last", "step"], 1, 125) else if t == 30 do JSON.ints(s, p, ["year", "month", "day"], 1, 125) else
-      if t == 31 do JSON.ints(s, p, ["hour", "minute", "second"], 1, 0) + JSON.usec(s, Sys.peek(p + 24)) + JSON.out(s, 125, 1) else if t == 32 do JSON.ints(s, p, ["year", "month", "day", "hour", "minute", "second"], 1, 0) + JSON.usec(s, Sys.peek(p + 48)) + JSON.out(s, 125, 1) else
-        if t == 33 do
-          JSON.ints(s, p, ["year", "month", "day", "hour", "minute", "second"], 1, 0)
-          JSON.usec(s, Sys.peek(p + 48))
-          JSON.sep(s, 0)
-          JSON.puts(s, "\"time_zone\"")
-          JSON.colon(s)
-          JSON.quote(s, Sys.peek(w + 64) + 8, Sys.peek(Sys.peek(w + 64)))
-          JSON.ints(s, w + 72, ["utc_offset"], 0, 125)
-        else JSON.err(if t == 29 do "#Regexp<> cannot be written as JSON" else "#Function<> cannot be written as JSON" end) end
-      end end
-    end end
+    if t == 23 do JSON.ints(s, w + Sys.peek(w) * 16 + 8, ["first", "last", "step"], 1, 125) else
+      if t >= 30 and t <= 33 do JSON.cal(s, w, t) else JSON.err(if t == 29 do "#Regexp<> cannot be written as JSON" else "#Function<> cannot be written as JSON" end) end
+    end
+  end
+# Date, Time, NaiveDateTime and DateTime (30 to 33) as Elixir's JSON writes
+# them: their ISO 8601 text, made by their own to_iso8601. Each struct's
+# words follow its count; a microsecond is the address of the pair
+# {value, precision}, a time zone the address of its text.
+#: cal/3 needs puts/2 Date.to_iso8601/1 Time.to_iso8601/1 NaiveDateTime.to_iso8601/1 DateTime.to_iso8601/1
+  def cal(s: integer, w: integer, t: integer): integer do
+    p = w + 8
+    text = if t == 30 do Date.to_iso8601(%Date{year: Sys.peek(p), month: Sys.peek(p + 8), day: Sys.peek(p + 16)}) else
+      if t == 31 do
+        u = Sys.peek(p + 24)
+        Time.to_iso8601(%Time{hour: Sys.peek(p), minute: Sys.peek(p + 8), second: Sys.peek(p + 16), microsecond: {Sys.peek(u + 8), Sys.peek(u + 16)}})
+      else
+        u = Sys.peek(p + 48)
+        if t == 32 do
+          NaiveDateTime.to_iso8601(%NaiveDateTime{year: Sys.peek(p), month: Sys.peek(p + 8), day: Sys.peek(p + 16), hour: Sys.peek(p + 24), minute: Sys.peek(p + 32), second: Sys.peek(p + 40), microsecond: {Sys.peek(u + 8), Sys.peek(u + 16)}})
+        else
+          z = Sys.peek(w + 64)
+          DateTime.to_iso8601(%DateTime{year: Sys.peek(p), month: Sys.peek(p + 8), day: Sys.peek(p + 16), hour: Sys.peek(p + 24), minute: Sys.peek(p + 32), second: Sys.peek(p + 40), microsecond: {Sys.peek(u + 8), Sys.peek(u + 16)}, time_zone: Sys.text(z + 8, Sys.peek(z)), utc_offset: Sys.peek(w + 72)})
+        end
+      end
+    end
+    JSON.puts(s, "\"" <> text <> "\"")
   end
 # Over several lines each member starts a line of its own, two spaces in
 # for each array or object it stands in.
@@ -1441,7 +1454,7 @@
   end
 # The structs of the library that a description names by a number only:
 # a range and the four of the calendar.
-#: fixed/3 needs rec/1 under/2 unfit/3 usecr/3 whole/5 wrong/2
+#: fixed/3 needs iso/4 rec/1 under/2 unfit/3 usecr/3 whole/5 wrong/2
   def fixed(e: integer, v: JSON, t: integer): integer do
     names = if t == 23 do ["first", "last", "step"] else if t == 30 do ["year", "month", "day"] else if t == 31 do ["hour", "minute", "second"] else ["year", "month", "day", "hour", "minute", "second"] end end end
     case v do
@@ -1463,8 +1476,35 @@
           if Sys.peek(e) == 0 do JSON.whole(e, m, ["utc_offset"], r + 72, 0) end
         end
         r
+      # (A date or time as Elixir's JSON writes it: its ISO 8601 text.)
+      JSON.string(text) when t >= 30 -> JSON.iso(e, text, t, v)
       _ -> JSON.unfit(e, "an object for " <> (if t == 23 do "Range" else if t == 30 do "Date" else if t == 31 do "Time" else if t == 32 do "NaiveDateTime" else "DateTime" end end end end), v)
     end
+  end
+# A date or time from its ISO 8601 text, as the struct's word.
+#: iso/4 needs unfit/3 Date.from_iso8601/1 Time.from_iso8601/1 NaiveDateTime.from_iso8601/1 DateTime.from_iso8601/1
+  def iso(e: integer, text: string, t: integer, v: JSON): integer do
+    if t == 30 do
+      case Date.from_iso8601(text) do
+        ok(d) -> JSON.__word(d)
+        error(_) -> JSON.unfit(e, "an ISO 8601 date", v)
+      end
+    else if t == 31 do
+      case Time.from_iso8601(text) do
+        ok(d) -> JSON.__word(d)
+        error(_) -> JSON.unfit(e, "an ISO 8601 time", v)
+      end
+    else if t == 32 do
+      case NaiveDateTime.from_iso8601(text) do
+        ok(d) -> JSON.__word(d)
+        error(_) -> JSON.unfit(e, "an ISO 8601 date and time", v)
+      end
+    else
+      case DateTime.from_iso8601(text) do
+        ok({d, _}) -> JSON.__word(d)
+        error(_) -> JSON.unfit(e, "an ISO 8601 date and time with an offset", v)
+      end
+    end end end
   end
 #: whole/5 needs Enum.at/3 under/2 unfit/3 whole/5 wrong/2
   def whole(e: integer, m: map[string, JSON], names: list[string], p: integer, i: integer): integer do
