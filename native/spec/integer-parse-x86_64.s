@@ -2039,7 +2039,9 @@ ins_struct:
  mov al,125
  jmp ins_char
 # The library's Duration (37) as Elixir writes it: %Duration{hour: 2}, of
-# its eight amounts after the struct's count only those that are not zero.
+# its seven whole amounts after the struct's count only those that are not
+# zero, then the microseconds, the address of the pair {value, precision},
+# unless both are 0: %Duration{microsecond: {5, 3}}.
 ins_duration:
  add rdi,8
  push rdi
@@ -2050,7 +2052,7 @@ ins_duration:
  push rax
  xor eax,eax
  push rax
- mov eax,8
+ mov eax,7
  push rax
 1:
  mov rsi,[rsp+16]
@@ -2088,6 +2090,40 @@ ins_duration:
  add qword ptr [rsp+24],8
  dec qword ptr [rsp]
  jnz 1b
+ mov rdi,[rsp+24]
+ mov rdi,[rdi]
+ mov rax,[rdi+8]
+ or rax,[rdi+16]
+ jz 8f
+ cmp qword ptr [rsp+8],0
+ je 5f
+ lea rsi,[rip+ins_comma]
+ mov ecx,2
+ call ins_text
+5:
+ mov rsi,[rsp+16]
+ movzx ecx,byte ptr [rsi]
+ inc rsi
+ call ins_text
+ lea rsi,[rip+ins_colon]
+ mov ecx,2
+ call ins_text
+ mov al,123
+ call ins_char
+ mov rdi,[rsp+24]
+ mov rdi,[rdi]
+ mov rdi,[rdi+8]
+ call ins_int
+ lea rsi,[rip+ins_comma]
+ mov ecx,2
+ call ins_text
+ mov rdi,[rsp+24]
+ mov rdi,[rdi]
+ mov rdi,[rdi+16]
+ call ins_int
+ mov al,125
+ call ins_char
+8:
  add rsp,32
  mov al,125
  jmp ins_char

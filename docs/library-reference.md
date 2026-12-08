@@ -7391,7 +7391,7 @@ Parses an ISO 8601 duration such as P1Y2M3DT4H5M6S. The reason is an atom, as El
 
 ```elixir
 alx> Duration.from_iso8601("P2Y1M4DT3H7M1.5S")
-ok(%Duration{year: 2, month: 1, day: 4, hour: 3, minute: 7, second: 1, microsecond: 500000})
+ok(%Duration{year: 2, month: 1, day: 4, hour: 3, minute: 7, second: 1, microsecond: {500000, 1}})
 alx> case Duration.from_iso8601("soon") do
 ...>   ok(_) -> "valid"
 ...>   error(_) -> "invalid"
@@ -7435,7 +7435,7 @@ A duration of that many microseconds; the other units are zero.
 
 ```elixir
 alx> Duration.microseconds(3).microsecond
-3
+{3, 6}
 ```
 
 ### Duration.minutes
@@ -7501,6 +7501,8 @@ A duration from a keyword list of year:, month:, week:, day:, hour:, minute:, se
 ```elixir
 alx> Duration.new!([hour: 2, minute: 30]).minute
 30
+alx> Duration.new!(second: 1, microsecond: {500000, 1}) |> Duration.to_iso8601()
+"PT1.5S"
 ```
 
 ### Duration.seconds
