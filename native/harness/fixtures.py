@@ -308,6 +308,29 @@ end
 '''
 
 
+# A do: whose value is a block of many lines, and an if as a keyword's
+# value, as mix format writes them (mix format gives the text back as it
+# is).
+KEPT_KEYWORD_BLOCKS = '''defmodule F do
+  def collect(n) do
+    for _ <- 1..n,
+        do:
+          (receive do
+             {:v, x} -> x
+           end)
+  end
+
+  def pick(x),
+    do:
+      (case x do
+         1 -> :one
+         _ -> :other
+       end)
+
+  def short(x), do: if(x, do: 1, else: 2)
+end
+'''
+
 KEPT_FITTING = r'''defmodule Fit1 do
   def main() do
     m = %{
@@ -636,6 +659,21 @@ def verify(compiler):
             work, done = program('kept_forms', KEPT_FORMS, ['fmt'], None)
             assert done.returncode == 0 and (work / 'm.alc').read_text() == KEPT_FORMS, (done, (work / 'm.alc').read_text())
 
+        def kept_keyword_blocks():
+            work, done = program('kept_keyword_blocks', KEPT_KEYWORD_BLOCKS, ['fmt'], None)
+            assert done.returncode == 0 and (work / 'm.alc').read_text() == KEPT_KEYWORD_BLOCKS, (done, (work / 'm.alc').read_text())
+
+        def refused_logic():
+            # || and && in a guard are refused as Elixir refuses them, and or
+            # and and take a boolean on the left, as Elixir's do.
+            cases = [('guard_or', 'defmodule M do\n  def f(x) when x > 1 || x < -1, do: 1\n  def f(_), do: 0\n  def main() do\n    IO.inspect(f(3))\n  end\nend\n', 'm.alc:2:23: unsupported syntax: invalid expression in guard, || is not allowed in guards'),
+                     ('guard_and', 'defmodule M do\n  def main() do\n    case 3 do\n      x when x > 1 && x < 9 -> IO.puts("in")\n      _ -> IO.puts("out")\n    end\n  end\nend\n', 'm.alc:4:20: unsupported syntax: invalid expression in guard, && is not allowed in guards'),
+                     ('strict_and', 'defmodule M do\n  def main() do\n    IO.inspect(1 and true)\n  end\nend\n', 'm.alc:3:18: expected a boolean on left-side of "and", found integer'),
+                     ('strict_not', 'defmodule M do\n  def main() do\n    IO.inspect(not 1)\n  end\nend\n', 'm.alc:3:16: unary not requires boolean')]
+            for name, source, said in cases:
+                _, done = program('refused-' + name, source, ['check'], None)
+                assert done.returncode != 0 and said in done.stdout + done.stderr, (name, done.stdout, done.stderr)
+
         def kept_spelled():
             work, done = program('kept_spelled', KEPT_SPELLED, ['fmt'], None)
             assert done.returncode == 0 and (work / 'm.alc').read_text() == KEPT_SPELLED, (done, (work / 'm.alc').read_text())
@@ -719,7 +757,7 @@ def verify(compiler):
 
         jobs = [(lambda i=i: tests(i)) for i in range(len(parts))] + [kv, programs]
         jobs += [(lambda path=path: check(path)) for path in alone]
-        jobs += [(lambda c=c: reference(*c)) for c in REFERENCES] + [held, kept, kept_guards, kept_fitting, kept_functions, kept_forms, kept_spelled, together, regexes, fetched]
+        jobs += [(lambda c=c: reference(*c)) for c in REFERENCES] + [held, kept, kept_guards, kept_fitting, kept_functions, kept_forms, kept_spelled, kept_keyword_blocks, refused_logic, together, regexes, fetched]
         # Checked in the order of the text before: the programs checked, the
         # references and the programs formatted and run, the tests, kv and programs.
         first = len(parts) + 2
