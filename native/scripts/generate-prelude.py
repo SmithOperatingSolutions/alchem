@@ -192,6 +192,12 @@ def assemble(found):
     return found
 
 
+# What compiles a regular expression as a program runs: wanted only where a
+# program does (by its needs), not wherever it holds one.
+COMPILING={'rx_compile','compile','compile!','rx_sigil','rx_with','rx_refused','rx_known','rx_flags','rx_has','rx_body','rx_x',
+           'rx_flagged','rx_kept','rx_tail','rx_rev','rx_letters','rx_bad'}
+
+
 def triggers(e):
     """What in a program's text marks the entry (see the top of the file).
     A struct is wanted wherever the name of its file's module, its own name
@@ -308,8 +314,9 @@ def generate():
         # holds one (sg_hints names Regex in it) and to no other, whatever
         # needs it; the forms of other modules that take one only to such a
         # program; the component that compiles one only to a program that
-        # compiles one as it runs.
-        if e['module']=='Regex' and e['name'] not in ('rx_compile','compile','compile!'):e['extras']={flag('Regex')};e['homes']=e['homes']|{flag('Regex')}
+        # compiles one as it runs (compile, compile!, a ~r with values:
+        # rx_sigil, and rx_with and its helpers, which they share).
+        if e['module']=='Regex' and e['name'] not in COMPILING:e['extras']={flag('Regex')};e['homes']=e['homes']|{flag('Regex')}
         if e['module']!='Regex' and any(module=='Regex' for module,_,_ in e['needs']):e['homes']=e['homes']|{flag('Regex')}
     # A module is of use when a module that needs one of its functions is mentioned.
     guards=[]

@@ -2290,7 +2290,8 @@ defmodule AlchemTyping do
       "invoke" -> if tx(g(e, "Left"), "Kind") == "lambda" and length(its(g(e, "Left"), "Params")) == length(its(e, "Args")) and Enum.any?(its(g(e, "Left"), "Params"), fn q -> tx(q, "Type") == "" end) do lambda_invoked(c, e, scope, f) else
         case ex(c, g(e, "Left"), scope, "", false, f) do
           error(s) -> error(s)
-          ok({callee, next}) ->
+          ok({callee0, next}) ->
+            callee = opened_fn(c, g(e, "Left"), callee0)
             case fn_parts(callee) do
               none -> fail(e, "expression is not callable")
               some({params, result}) ->
@@ -3093,7 +3094,7 @@ defmodule AlchemTyping do
                 case list_elem(collection) do
                   some(x) -> typed(x, after)
                   none ->
-                    case tuple_elems(collection) do
+                    case tuple_elems(opened_tuple(c, g(e, "Left"), collection)) do
                       some(parts) ->
                         if tx(right, "Kind") != "literal" do fail(e, "tuple index must be an integer literal") else
                           i = num(g(right, "Value"), "Integer")
@@ -3711,7 +3712,7 @@ defmodule AlchemTyping do
   # for a modifier there is not.
   def regex_source(text: string, modifiers: string): option[string] do
     letters = String.codepoints(modifiers)
-    if not Enum.all?(letters, fn m -> m in ["i", "m", "s", "U", "u", "x"] end) do none else
+    if not Enum.all?(letters, fn m -> m in ["i", "m", "s", "U", "u", "x", "f"] end) do none else
       flags = Enum.join(Enum.filter(letters, fn m -> m in ["i", "m", "s", "U"] end), "")
       # Each x strips again, as the pinned checker does.
       source = Enum.reduce(Enum.filter(letters, fn m -> m == "x" end), text, fn _, now -> extended(now) end)
@@ -4729,6 +4730,7 @@ defmodule AlchemTyping do
     empty = (kind == "list" and its(arg, "Args") == []) or (kind == "map" and its(arg, "Keys") == [] and AlchemJson.null?(g(arg, "Left")))
     reducer = List.last(args, nojson())
     fn_param = List.last(entry.params, "")
+    if empty and tx(reducer, "Kind") == "funcref" do captured_empty(c, reducer, fn_param, vars, b, f) else
     if not empty or tx(reducer, "Kind") != "lambda" or length(its(reducer, "Params")) != 2 do "" else
       element = case fn_parts(fn_param) do
         some({[first | _], _}) -> if resolved?(first, vars, b) do instantiate(first, vars, b) else "" end
@@ -4751,6 +4753,39 @@ defmodule AlchemTyping do
         some(inner) -> made_type(c, made, acc_name, inner, f)
       end
     end
+    end
+  end
+  # %{} or [] a reduce starts from, given &f/2 of a function of the program
+  # whose types are inferred (Enum.reduce(xs, [], &push/2)): what f's last
+  # line makes of its second parameter, its first the list's element.
+  def captured_empty(c: Ctx, reducer: AlchemJson.J, fn_param: string, vars: list[string], b: map[string, string], f: Flow): string do
+    element = case fn_parts(fn_param) do
+      some({[first | _], _}) -> if resolved?(first, vars, b) do instantiate(first, vars, b) else "" end
+      _ -> ""
+    end
+    case Map.get(c.functions, tx(reducer, "Name")) do
+      some(fun) -> captured_made(c, fun, element, f)
+      none -> ""
+    end
+  end
+  # (Each clause of f, as its patterns name its parameters: the first that
+  # says.)
+  def captured_made(c: Ctx, fun: AlchemJson.J, element: string, f: Flow): string do
+    if element == "" or length(its(fun, "Params")) != 2 do "" else
+      made = Enum.map(started_forms(fun), fn {patterns, body} -> form_made(c, patterns, body, element, f) end)
+      hd(Enum.filter(made, fn m -> m != "" end) ++ [""])
+    end
+  end
+  def form_made(c: Ctx, patterns: list[AlchemJson.J], body: AlchemJson.J, element: string, f: Flow): string do
+    x = hd(patterns ++ [nojson()])
+    acc = List.last(patterns, nojson())
+    statements = case body do
+      AlchemJson.J.list(items) -> items
+      _ -> [body]
+    end
+    last = List.last(statements, nojson())
+    made = if AlchemJson.null?(g(last, "Expr")) do last else g(last, "Expr") end
+    if tx(x, "Kind") != "name" or tx(acc, "Kind") != "name" do "" else made_type(c, made, tx(acc, "Name"), Map.put(none_map(), tx(x, "Name"), element), f) end
   end
   def made_type(c: Ctx, e: AlchemJson.J, acc: string, scope: map[string, string], f: Flow): string do
     name = tx(e, "Name")
@@ -4765,8 +4800,20 @@ defmodule AlchemTyping do
             ok({t, _}) -> "list[" <> t <> "]"
             error(_) -> ""
           end
-        else ""
+        else appended_type(c, e, acc, scope, f)
         end
+      end
+    end
+  end
+  # acc ++ [x] or [x] ++ acc: a list of x's type.
+  def appended_type(c: Ctx, e: AlchemJson.J, acc: string, scope: map[string, string], f: Flow): string do
+    left = g(e, "Left")
+    right = g(e, "Right")
+    other = if tx(left, "Kind") == "name" and tx(left, "Name") == acc do right else (if tx(right, "Kind") == "name" and tx(right, "Name") == acc do left else nojson() end) end
+    if tx(e, "Kind") != "binary" or tx(e, "Op") != "++" or tx(other, "Kind") != "list" or its(other, "Args") == [] do "" else
+      case ex(c, hd(its(other, "Args")), scope, "", false, f) do
+        ok({t, _}) -> "list[" <> t <> "]"
+        error(_) -> ""
       end
     end
   end
@@ -4982,6 +5029,24 @@ defmodule AlchemTyping do
   # lower-case letter).
   def concrete?(t: string): boolean do
     t != "" and not holed?(t) and tvars(t, none_strings()) == []
+  end
+  def used_hint(c: Ctx, written: AlchemJson.J, f: Flow): boolean do
+    case Map.get(c.functions, tx(written, "Name")) do
+      some(fun) ->
+        if Map.has_key?(c.names, "params:" <> tx(fun, "Name")) or not untyped?(fun) do false else
+          used = used_params(c, fun, f)
+          if used == [] do false else note(c, Note.named("params:" <> tx(fun, "Name"), used)) end
+        end
+      none -> false
+    end
+  end
+  def used_params(c: Ctx, fun: AlchemJson.J, f: Flow): list[string] do
+    case started_forms(fun) do
+      [{patterns, body}] ->
+        used = Enum.map(patterns, fn q -> if tx(q, "Kind") != "name" do "" else used_type(c, body, tx(q, "Name"), none_map(), f) end end)
+        if used != [] and Enum.all?(used, fn u -> concrete?(u) end) do used else none_strings() end
+      _ -> none_strings()
+    end
   end
   def untyped_reference(c: Ctx, e: AlchemJson.J, fun: AlchemJson.J, want: string, f: Flow): result[tuple[string, Flow], tuple[string, string]] do
     params = its(fun, "Params")
@@ -6851,6 +6916,10 @@ defmodule AlchemTyping do
     else none_map() end
     b0 = named_types(c, entry, args, b00)
     order = if entry.name == "Enum.into" and length(args) == 3 do [0, 2, 1] else Enum.map(Enum.with_index(args), fn {_, i} -> i end) end
+    # (&f/1 of a function of the program whose types are inferred, given
+    # beside [] or %{}, which says nothing of them, Enum.map([], &explode/1):
+    # what its body does with each parameter, used_hint.)
+    if Enum.any?(args, fn a -> empty_literal?(a) end) do Enum.each(args, fn a -> if tx(a, "Kind") == "funcref" do used_hint(c, a, f) end end) end
     start: result[tuple[map[string, string], Flow], tuple[string, string]] = ok({b0, f})
     walked = Enum.reduce(order, start, fn i, sofar ->
       case sofar do
@@ -9505,7 +9574,20 @@ defmodule AlchemTyping do
       [] -> ""
       [i | rest] ->
         found = used_type(c, i, name, scope, f)
-        if found != "" do found else first_used(c, rest, name, scope, f) end
+        if found != "" do found else first_used(c, rest, name, bound_after(c, i, name, scope, f), f) end
+    end
+  end
+  # A statement that binds a name a value of a type of no hole, x = expr
+  # not using the name looked for: that name, for the statements after it
+  # (Map.delete(single, "a") == empty, single bound after empty).
+  def bound_after(c: Ctx, s: AlchemJson.J, name: string, scope: map[string, string], f: Flow): map[string, string] do
+    pattern = g(s, "Pattern")
+    value = g(s, "Expr")
+    if tx(pattern, "Kind") != "name" or tx(pattern, "Name") == "" or tx(pattern, "Name") == name or AlchemJson.null?(value) or names_in?(value, [name]) do scope else
+      case ex(c, value, scope, "", false, f) do
+        ok({t, _}) -> if concrete?(t) do Map.put(scope, tx(pattern, "Name"), t) else scope end
+        error(_) -> scope
+      end
     end
   end
   def use_type(c: Ctx, j: AlchemJson.J, name: string, scope: map[string, string], f: Flow): string do
@@ -9516,6 +9598,22 @@ defmodule AlchemTyping do
   end
   # name given whole to a function of the program whose parameter there
   # is written with its type (a probe's __start(arg, options)): that type.
+  # (Or to a function of the library of one signature, div(n, 0): the type
+  # it takes there, where that is a plain type.)
+  def library_passed(c: Ctx, j: AlchemJson.J, k: integer): string do
+    arity = Integer.to_string(length(its(j, "Args")))
+    key = tx(j, "Name") <> "/" <> arity
+    found = case Map.get(c.t.libs, key) do
+      some(entry) -> some(entry)
+      none -> Map.get(c.t.libs, "Kernel." <> key)
+    end
+    case found do
+      some(entry) ->
+        t = Enum.at(entry.params, k, "")
+        if Map.get(c.t.overloads, entry.key, none_strings()) == [] and t in ["integer", "float", "string", "boolean", "atom"] do t else "" end
+      none -> ""
+    end
+  end
   def passed_type(c: Ctx, j: AlchemJson.J, name: string): string do
     # (The options of GenServer.start_link or start, name: an atom.)
     started = tx(j, "Kind") == "call" and tx(j, "Name") in ["GenServer.start_link", "GenServer.start"] and length(its(j, "Args")) == 3 and passed_whole?(Enum.at(its(j, "Args"), 2, nojson()), name)
@@ -9533,10 +9631,37 @@ defmodule AlchemTyping do
               p = Enum.at(its(fun, "Params"), k, nojson())
               t = tx(p, "Type")
               if t != "" and not truth(p, "Inferred") and concrete?(t) do t else "" end
-            none -> ""
+            none -> library_passed(c, j, k)
           end
       end
     end
+    end
+  end
+  # x == other or x != other: the other side's type, where it has one of no
+  # hole (empty == Map.delete(%{"a" => 1}, "a")).
+  # A function that may be nil, called (Enum.at(fns, 0).()): the function,
+  # nil failing as Elixir's call of nil fails (Kernel._present).
+  # A tuple that may be nil, indexed (elem(Enum.at(pairs, 1), 1)): the
+  # tuple, nil failing as Elixir's elem of nil fails (Kernel._present).
+  def opened_tuple(c: Ctx, left: AlchemJson.J, collection: string): string do
+    {head, inner} = split(collection)
+    held = hd(inner ++ [""])
+    if head == "option" and tuple_elems(held) != none and present(c, left, "Kernel._present") do held else collection end
+  end
+  def opened_fn(c: Ctx, left: AlchemJson.J, callee: string): string do
+    {head, inner} = split(callee)
+    held = hd(inner ++ [""])
+    if head == "option" and fn_parts(held) != none and present(c, left, "Kernel._present") do held else callee end
+  end
+  def compared_type(c: Ctx, j: AlchemJson.J, name: string, scope: map[string, string], f: Flow): string do
+    left = g(j, "Left")
+    right = g(j, "Right")
+    other = if named_use?(left, name) do right else (if named_use?(right, name) do left else nojson() end) end
+    if tx(j, "Kind") != "binary" or not (tx(j, "Op") in ["==", "!="]) or AlchemJson.null?(other) or named_use?(other, name) do "" else
+      case ex(c, other, scope, "", false, f) do
+        ok({t, _}) -> if concrete?(t) do t else "" end
+        error(_) -> ""
+      end
     end
   end
   def use_type_written(c: Ctx, j: AlchemJson.J, name: string, scope: map[string, string], f: Flow, args: list[AlchemJson.J], kind: string): string do
@@ -9550,7 +9675,7 @@ defmodule AlchemTyping do
         if head == "" do "" else "list[" <> head <> "]" end
       else
         if kind == "binary" and tx(j, "Op") == "++" and named_use?(g(j, "Left"), name) do shape_type(c, g(j, "Right"), scope, f) else
-          if kind == "binary" and tx(j, "Op") == "++" and named_use?(g(j, "Right"), name) do shape_type(c, g(j, "Left"), scope, f) else "" end
+          if kind == "binary" and tx(j, "Op") == "++" and named_use?(g(j, "Right"), name) do shape_type(c, g(j, "Left"), scope, f) else compared_type(c, j, name, scope, f) end
         end
       end
     end
