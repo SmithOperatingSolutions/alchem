@@ -61,6 +61,8 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / 'harness'))
+import threads  # executable and run: a program written and run among threads (ETXTBSY)
 # Code that only compiling for another system reaches.
 OTHER_SYSTEMS = {'native-x86arm.alc', 'native-arm64.alc', 'native-macho.alc', 'native-runtimes-arm64.alc',
                  'native-memory-data-arm64.alc', 'native-memory-data-darwin.alc', 'native-windows.alc', 'native-windows-data.alc'}
@@ -354,11 +356,10 @@ def main():
                 built = subprocess.run(limited + [str(args.compiler.resolve())], input=bundle(source), capture_output=True, env=dict(env, ALCHEM_MEMORY=os.environ.get('ALCHEM_REACH_BUILD_MEMORY', '12G')))
                 if built.returncode or built.stderr:
                     raise SystemExit(f'the compiler did not build the test for {system}: {built.returncode} {built.stderr.decode(errors="replace")[:300]}')
-                test.write_bytes(built.stdout)
+                threads.executable(test, built.stdout)
                 if built_at:
                     built_at.parent.mkdir(parents=True, exist_ok=True)
-                    built_at.write_bytes(built.stdout)
-                    built_at.chmod(0o700)
+                    threads.executable(built_at, built.stdout)
             test.chmod(0o700)
 
             def run(part, test=test):

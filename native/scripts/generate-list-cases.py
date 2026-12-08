@@ -33,6 +33,8 @@ import sys
 import tempfile
 
 ROOT=Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / 'harness'))
+import threads  # executable and run: a program written and run among threads (ETXTBSY)
 PROGRAMS=300
 SCENARIOS=10
 STEPS=28
@@ -222,7 +224,7 @@ def native(source):
         out=Path(d)/'out'
         made=subprocess.run([str(ROOT/'build/dev/A2')],input=source.encode(),capture_output=True,timeout=300)
         if made.returncode!=0:return made.returncode,'',made.stderr.decode()
-        out.write_bytes(made.stdout);out.chmod(0o700)
+        threads.executable(out,made.stdout)
         run=subprocess.run([str(ROOT/'scripts/limited'),str(out)],capture_output=True,timeout=300)
         return run.returncode,run.stdout.decode(),run.stderr.decode()
 
