@@ -6046,13 +6046,26 @@ defmodule AlchemTyping do
           inner = if tx(e, "Kind") == "value" do List.last(its(e, "Body"), nojson()) else e end
           mixed = mixed0 and Enum.any?(arm_tails(inner), fn t -> String.starts_with?(said, spot(t) <> ":") end)
           if mixed and not (List.last(found_pair, "") == "atom" and nil_within?(e)) do "Binary.switch" else
+          headed = nil_headed(e, kind, wanted_at, found_pair)
+          if headed != "" do headed else
           if not String.ends_with?(said, ", found atom") or length(wanted_at) != 2 or not nil_within?(e) or kind != "bind" do want else
             t = String.replace_suffix(List.last(wanted_at, ""), ", found atom", "")
             if concrete?(t) and t != "atom" and not String.starts_with?(t, "option[") do "option[" <> t <> "]" else want end
           end
           end
           end
+          end
       end
+    end
+  end
+  # The same where an arm that gives nil comes first and a later one gives
+  # a value of another type (a receive's message, say): the value an arm
+  # ends with was found where nil's atom was expected, and the block's value
+  # may be nil, option[t], as Elixir's is.
+  def nil_headed(e: AlchemJson.J, kind: string, wanted_at: list[string], found_pair: list[string]): string do
+    t = List.last(found_pair, "")
+    if kind != "bind" or length(wanted_at) != 2 or length(found_pair) != 2 or hd(found_pair) != "atom" or not nil_within?(e) do "" else
+      if concrete?(t) and t != "atom" and not String.starts_with?(t, "option[") do "option[" <> t <> "]" else "" end
     end
   end
   # A with whose clause that does not match gives a value that may be nil
@@ -8759,6 +8772,10 @@ defmodule AlchemTyping do
   # @type shape lists it), else a type variable.
   def mixed_noted(c: Ctx, fun: AlchemJson.J, a: AlchemJson.J, i: integer, scope: map[string, string], f: Flow, given: list[string]): boolean do
     key = tx(fun, "Name") <> ":" <> Integer.to_string(i)
+    # (nil, or a list of nil, given where another call gives a value, or a
+    # list of values: one that may be nil, param_joined.)
+    optional = if nil_given?(a) or Map.has_key?(c.names, "nil-param:" <> key) do mixed_optional(given) else "" end
+    if optional != "" do note(c, Note.named("union:" <> key, [optional])) else
     # (A server whose calls reply with a string here and a number there:
     # its reply is one of those, as a switch's value is, and used so.)
     replies = String.ends_with?(tx(fun, "Name"), "__probe_reply") and Enum.all?(given, fn t -> t in ["string", "integer", "float", "boolean", "atom", "Binary.switch"] end)
@@ -8773,6 +8790,25 @@ defmodule AlchemTyping do
         if replies or numbers do note(c, Note.named("union:" <> key, ["Binary.switch"])) else
           if answering do Enum.all?(given, fn t -> note(c, Note.named("replytype:" <> key <> "\u{1F}" <> t, [t])) end) else note(c, Note.named("generic:" <> key, ["a"])) end
         end
+    end
+    end
+  end
+  # nil, or a list of nothing but nil, written as an argument.
+  # A call's types of a function's parameters, and which of them nil gave
+  # (nil-param:NAME:INDEX), so that another call's value joins it.
+  def params_noted(c: Ctx, name: string, args: list[AlchemJson.J], ts: list[string], weak: boolean): boolean do
+    Enum.each(Enum.with_index(args), fn {a, k} -> if nil_given?(a) do note(c, Note.named("nil-param:" <> name <> ":" <> Integer.to_string(k), ["nil"])) end end)
+    note(c, Note.named((if weak do "params-weak:" else "params:" end) <> name, ts))
+  end
+  def nil_given?(a: AlchemJson.J): boolean do
+    if nil_literal?(a) do true else
+      tx(a, "Kind") == "list" and null?(a, "Right") and its(a, "Args") != [] and Enum.all?(its(a, "Args"), fn x -> nil_literal?(x) end)
+    end
+  end
+  def mixed_optional(given: list[string]): string do
+    if length(given) != 2 do "" else
+      joined = param_joined(hd(given), List.last(given, ""))
+      if String.contains?(joined, "option[") and concrete?(joined) do joined else "" end
     end
   end
   # A parameter the function's clauses take as tuples of several tags,
@@ -9051,7 +9087,7 @@ defmodule AlchemTyping do
               # ([] or %{} given to a parameter not typed: started_type.)
               # (A field not yet known to hold more than nil, where one
               # that may be nil is taken, while the walks learn: as it.)
-              error(s) -> if (c.gathering or now.shaping) and String.starts_with?(wanted, "option[") and quietly(c, a, scope, "", now) == some("atom") do ok({ts ++ [wanted], now}) else started_empty(c, a, p, ts, now, s) end
+              error(s) -> if (c.gathering or now.shaping) and String.starts_with?(wanted, "option[") and quietly(c, a, scope, "", now) == some("atom") do ok({ts ++ [wanted], now}) else joined_or_started(c, a, p, ts, now, s, wanted, scope, tx(fun, "Name")) end
               ok({t, next}) -> ok({ts ++ [t], next})
             end
             end
@@ -9077,7 +9113,7 @@ defmodule AlchemTyping do
           # a plain tuple alone but a result beside another call's: a weak
           # guess, params-weak, which any other call's stands over.)
           weak = Enum.any?(Enum.zip(args, ts), fn {given_arg, t} -> tx(given_arg, "Kind") == "lambda" and String.contains?(t, ",tuple[atom,") and ok_within?(given_arg) != error_tuple?(given_arg) end)
-          if not echoed and not nil_given and not pending and not unknown_shape do note(c, Note.named((if weak do "params-weak:" else "params:" end) <> tx(fun, "Name"), ts)) end
+          if not echoed and not nil_given and not pending and not unknown_shape do params_noted(c, tx(fun, "Name"), args, ts, weak) end
           # A call of the function whose result is being inferred, within
           # it, or of one not known yet while a result is inferred (one
           # calls the other): what is expected there, or what the other
@@ -11399,10 +11435,59 @@ defmodule AlchemTyping do
   def learned_names(made: list[Note], names: map[string, list[string]]): map[string, list[string]] do
     Enum.reduce(made, names, fn n, sofar ->
       case n do
-        Note.named(name, types) -> if Map.has_key?(sofar, name) do sofar else Map.put(sofar, name, types) end
+        Note.named(name, types) -> if Map.has_key?(sofar, name) do params_learned(sofar, name, types) else Map.put(sofar, name, types) end
         _ -> sofar
       end
     end)
+  end
+  # A function not typed, called with nil (an atom) where another call gives
+  # a value of a type, or a list of nil where another gives a list of
+  # values: the parameter may be nil, option[t], as Elixir's takes either. A
+  # call whose atom is not nil is refused by the next walk, where it stands.
+  # Of other types the first call's stands, as before.
+  def params_learned(sofar: map[string, list[string]], name: string, types: list[string]): map[string, list[string]] do
+    if not String.starts_with?(name, "params:") do sofar else
+      was = Map.get(sofar, name, types)
+      joined = if length(was) != length(types) do was else Enum.map(Enum.zip(was, types), fn {a, b} -> param_joined(a, b) end) end
+      if joined == types and joined != was and Enum.any?(types, fn ty -> String.contains?(ty, "option[") end) do Map.put(sofar, name, joined) else sofar end
+    end
+  end
+  # A call that gives a parameter typed so far by another call a value of
+  # the type that may be nil of it ([nil] where list[integer] stands, nil
+  # where integer does): while the walks learn, the parameter is the joined
+  # type (param_joined), which the next walk checks every call against.
+  def joined_or_started(c: Ctx, a: AlchemJson.J, p: AlchemJson.J, ts: list[string], now: Flow, s: tuple[string, string], wanted: string, scope: map[string, string], name: string): result[tuple[list[string], Flow], tuple[string, string]] do
+    nilled = nil_given?(a) or Map.has_key?(c.names, "nil-param:" <> name <> ":" <> Integer.to_string(length(ts)))
+    own = if c.gathering and concrete?(wanted) and nilled do quietly(c, a, scope, "", now) else none end
+    joined = case own do
+      some(t) -> param_joined(wanted, t)
+      none -> wanted
+    end
+    if joined != wanted and String.contains?(joined, "option[") do ok({ts ++ [joined], now}) else started_empty(c, a, p, ts, now, s) end
+  end
+  def param_joined(a: string, b: string): string do
+    if a == b do a else
+      if a == "atom" and param_value?(b) do "option[" <> b <> "]" else
+        if b == "atom" and param_value?(a) do "option[" <> a <> "]" else
+          if a == "atom" and String.starts_with?(b, "option[") do b else
+            if b == "atom" and String.starts_with?(a, "option[") do a else
+              if a == "option[" <> b <> "]" do a else
+                if b == "option[" <> a <> "]" do b else param_listed(a, b) end
+              end
+            end
+          end
+        end
+      end
+    end
+  end
+  def param_listed(a: string, b: string): string do
+    if String.starts_with?(a, "list[") and String.starts_with?(b, "list[") and String.ends_with?(a, "]") and String.ends_with?(b, "]") do
+      inner = param_joined(String.slice(a, 5, String.length(a) - 6), String.slice(b, 5, String.length(b) - 6))
+      if String.starts_with?(inner, "option[") or inner == String.slice(a, 5, String.length(a) - 6) do "list[" <> inner <> "]" else a end
+    else a end
+  end
+  def param_value?(t: string): boolean do
+    concrete?(t) and t != "atom" and t != "" and not String.starts_with?(t, "option[") and not String.starts_with?(t, "list[")
   end
   # The names the program gives types to, learned by walks that go on past
   # a call of a name not known yet, until a walk learns no more.
