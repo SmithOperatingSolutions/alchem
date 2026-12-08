@@ -969,13 +969,26 @@ end
     end
   end
 
+  # expr.(args): the call of what an expression gives, marked when
+  # formatting so that it is written back with its dot.
+  def dot_paren(p: P, e: AlchemJson.J, count: integer): result[tuple[AlchemJson.J, P], string] do
+    if text(e, "Kind") == "name" and not String.contains?(text(e, "Name"), ".") do suffixes(p, e, count + 1) else
+      t = peek(p)
+      with ok({args, p1}) <- call_arguments(adv(p)) do
+        made = expr_of("invoke", t.line, t.column, [{"Left", e}, {"Args", AlchemJson.J.list(args)}])
+        suffixes(p1, if p.source != "" do added(made, [{"Dotted", b(true)}]) else made end, count + 1)
+      else
+        error(why) -> error(why)
+      end
+    end
+  end
   def suffixes(p: P, e: AlchemJson.J, count: integer): result[tuple[AlchemJson.J, P], string] do
     k = peek(p).kind
     if not (k == "." or ((k == "[" or k == "(") and not new_line?(p))) do ok({e, p}) else
       if count >= 1024 do error(chain_limit(peek(p))) else
         if k == "." do
           p1 = adv(p)
-          if peek(p1).kind == "(" do suffixes(p1, e, count + 1) else
+          if peek(p1).kind == "(" do dot_paren(p1, e, count) else
             with ok({name, p2}) <- expect(p1, "identifier", ""),
                  ok(chained) <- field_chain(e, name, String.split(name.text, ".")) do
               suffixes(p2, chained, count + 1)
@@ -1558,7 +1571,7 @@ end
         # calls an anonymous function.)
         marked = if p.source != "" do added(named, [{"Dotted", b(true)}]) else named end
         case field_chain(set(marked, [{"Name", s(hd(segments))}]), t, tl(segments)) do
-          ok(v) -> ok({v, p})
+          ok(v) -> ok({if p.source != "" and length(segments) > 1 do added(v, [{"Dotted", b(true)}]) else v end, p})
           error(why) -> error(why)
         end
       else

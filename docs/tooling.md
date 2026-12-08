@@ -18,6 +18,8 @@ alchem test --timeout 10s native/tests/fixtures
 
 `alchem fmt` rewrites files into one layout: two-space indentation, one declaration group after another, and long collections split one item per line. Strings and sigils written as heredocs (`"""`, `~S"""`, `~s"""` and other sigil letters) stay heredocs, their lines indented to the code around them; whatever follows a heredoc in the same expression stays on the line of its closing quotes. A one-line sigil keeps the delimiters it was written with.
 
+Its layout is `mix format`'s. It fits lines in 98 columns, keeps the line breaks `mix format` keeps (lists, maps, tuples, structs and calls written one element to a line, an fn's body, operators, pipelines, the arms of a block), and keeps `for(...)` and `if(...)` brackets, `f.(x)` and `&f(&1)` as Elixir writes them. Still different from `mix format`: a `do:` value that is a block stays beside `do:` in brackets, `raise "x"` is written with brackets, number literals lose their spelling, `||` is written `or`, an operator atom is quoted (`:">="`), and the blank lines around `@impl` differ.
+
 ## Help built into the command
 
 The compiler documents itself from the same tables it compiles with, so help cannot describe something the installed compiler lacks:
