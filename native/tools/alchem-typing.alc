@@ -1600,6 +1600,53 @@ defmodule AlchemTyping do
   # rewrites one into: a call becomes an index, a reference a capture.
   def object(fields: list[tuple[string, AlchemJson.J]]): AlchemJson.J do AlchemJson.J.object(fields) end
 
+  # IO.ANSI.format([:red, "hi"]), Elixir's list of names and text, typed
+  # as the pairs the compiler is given for it (AlchemTagged.ansi_edits).
+  def ansi_pairs(name: string, i: integer, arg: AlchemJson.J): AlchemJson.J do
+    if name != "IO.ANSI.format" or i != 0 or tx(arg, "Kind") != "list" or not Enum.all?(its(arg, "Args"), fn a -> ansi_item?(a) end) or its(arg, "Args") == [] do arg else
+      AlchemJson.put(arg, "Args", AlchemJson.J.list(Enum.map(its(arg, "Args"), fn a -> ansi_pair(a) end)))
+    end
+  end
+  def ansi_item?(a: AlchemJson.J): boolean do
+    tx(a, "Kind") == "literal" and tx(g(a, "Value"), "Kind") in ["atom", "string"]
+  end
+  def ansi_pair(a: AlchemJson.J): AlchemJson.J do
+    atom_text = tx(g(a, "Value"), "Kind") == "atom"
+    name = expression("literal", a, [{"Value", object([{"Kind", AlchemJson.str("atom")}, {"Text", AlchemJson.str(if atom_text do tx(g(a, "Value"), "Text") else "text" end)}])}])
+    shown = if atom_text do expression("literal", a, [{"Value", object([{"Kind", AlchemJson.str("string")}, {"Text", AlchemJson.str("")}])}]) else a end
+    expression("tuple", a, [{"Args", AlchemJson.J.list([name, shown])}])
+  end
+  # (fn x -> x * 2 end).(21): a function written where it is called takes
+  # the types of what it is given, and the compiler is given them (-13).
+  def lambda_invoked(c: Ctx, e: AlchemJson.J, scope: map[string, string], f: Flow): result[tuple[string, Flow], tuple[string, string]] do
+    start: result[tuple[list[string], Flow], tuple[string, string]] = ok({[], f})
+    given = Enum.reduce(its(e, "Args"), start, fn a, sofar ->
+      case sofar do
+        error(s) -> error(s)
+        ok({ts, now}) ->
+          case ex(c, a, scope, "", false, now) do
+            error(s) -> error(s)
+            ok({t, next}) -> ok({ts ++ [t], next})
+          end
+      end
+    end)
+    case given do
+      error(s) -> error(s)
+      ok({ts, next}) -> lambda_given(c, g(e, "Left"), scope, ts, next)
+    end
+  end
+  def lambda_given(c: Ctx, lam: AlchemJson.J, scope: map[string, string], ts: list[string], f: Flow): result[tuple[string, Flow], tuple[string, string]] do
+    case ex(c, lam, scope, "fn[" <> Enum.join(ts ++ ["?"], ",") <> "]", false, f) do
+      error(s) -> error(s)
+      ok({t, next}) ->
+        case fn_parts(t) do
+          none -> fail(lam, "expression is not callable")
+          some({params, result}) ->
+            note(c, Note.tagged(current_source(c), num(lam, "Line"), num(lam, "Column"), Enum.join(params ++ [result], "\u{1E}"), -13))
+            typed(result, next)
+        end
+    end
+  end
   def expression(kind: string, e: AlchemJson.J, more: list[tuple[string, AlchemJson.J]]): AlchemJson.J do
     object([{"Kind", AlchemJson.str(kind)}, {"Line", g(e, "Line")}, {"Column", g(e, "Column")}] ++ more)
   end
@@ -2208,7 +2255,7 @@ defmodule AlchemTyping do
                 end
             end
         end
-      "invoke" ->
+      "invoke" -> if tx(g(e, "Left"), "Kind") == "lambda" and length(its(g(e, "Left"), "Params")) == length(its(e, "Args")) and Enum.any?(its(g(e, "Left"), "Params"), fn q -> tx(q, "Type") == "" end) do lambda_invoked(c, e, scope, f) else
         case ex(c, g(e, "Left"), scope, "", false, f) do
           error(s) -> error(s)
           ok({callee, next}) ->
@@ -2222,6 +2269,7 @@ defmodule AlchemTyping do
                   end
                 end
             end
+        end
         end
       "value" -> value(c, e, scope, want, f)
       "closure" -> closure(c, e, scope, f)
@@ -2306,7 +2354,19 @@ defmodule AlchemTyping do
   end
   def listed(c: Ctx, e: AlchemJson.J, scope: map[string, string], given: string, f: Flow): result[tuple[string, Flow], tuple[string, string]] do
     case given == "" and not Map.has_key?(scope, "bound@" <> spot(e)) and mixed_list_noted(c, e, scope, f) do
-      _ -> list_items(c, e, scope, given, f)
+      _ -> list_items(c, e, scope, nil_listed(c, e, scope, given, f), f)
+    end
+  end
+  # [1, nil, 3] with no type expected: values of one type among nils, as
+  # Elixir writes a list of what may be missing, are a list of options.
+  def nil_listed(c: Ctx, e: AlchemJson.J, scope: map[string, string], given: string, f: Flow): string do
+    items = its(e, "Args")
+    values = Enum.filter(items, fn a -> not nil_literal?(a) end)
+    if given != "" or values == [] or length(values) == length(items) or not null?(e, "Tail") do given else
+      case quietly(c, hd(values), scope, "", f) do
+        some(t) -> if concrete?(t) and t != "atom" and not String.starts_with?(t, "option[") do "option[" <> t <> "]" else given end
+        none -> given
+      end
     end
   end
   # [5, :infinity] where no list type is expected and not bound to a name,
@@ -6529,7 +6589,7 @@ defmodule AlchemTyping do
       case sofar do
         error(s) -> error(s)
         ok({b, now}) ->
-          arg = builtin_reference(c, Enum.at(args, i, nojson()))
+          arg = ansi_pairs(entry.name, i, builtin_reference(c, Enum.at(args, i, nojson())))
           param = Enum.at(entry.params, i, "")
           {head, inner} = split(param)
           if head == "enum" do
@@ -10197,6 +10257,35 @@ defmodule AlchemTyping do
     end
   end
 
+  # The type of a body that ends in + - or * with an integer or a float
+  # literal on one side, as Elixir's arithmetic gives: "" for any other.
+  def arithmetic_tail(body: list[AlchemJson.J]): string do
+    last = List.last(body, nojson())
+    kind = tx(last, "Kind")
+    if kind == "case" do first_found(Enum.map(its(last, "Arms"), fn arm -> arithmetic_tail(its(arm, "Body")) end)) else
+      if kind == "if" do first_found([arithmetic_tail(its(last, "Then")), arithmetic_tail(its(last, "Else"))]) else
+        arithmetic_of(if kind in ["call", "expr", "return"] do g(last, "Expr") else last end)
+      end
+    end
+  end
+  def first_found(found: list[string]): string do
+    case Enum.find(found, fn t -> t != "" end) do
+      some(t) -> t
+      none -> ""
+    end
+  end
+  def arithmetic_of(e: AlchemJson.J): string do
+    if tx(e, "Kind") != "binary" or not (tx(e, "Op") in ["+", "-", "*"]) do "" else
+      sides = [literal_kind(g(e, "Left")), literal_kind(g(e, "Right"))]
+      if "float" in sides do "float" else (if "integer" in sides do "integer" else "" end) end
+    end
+  end
+  def literal_kind(e: AlchemJson.J): string do
+    if tx(e, "Kind") != "literal" do "" else
+      kind = tx(g(e, "Value"), "Kind")
+      if kind == "integer" or kind == "float" do kind else "" end
+    end
+  end
   # A body that ends in a receive.
   def receive_tail?(body: list[AlchemJson.J]): boolean do
     last = List.last(body, nojson())
@@ -10214,7 +10303,10 @@ defmodule AlchemTyping do
         # is learned on a later walk.)
         own = Enum.any?(calls_within(AlchemJson.J.list(body)), fn call -> List.last(String.split(tx(call, "Name"), "."), "") == local_name(fun) and length(its(call, "Args")) == length(its(fun, "Params")) end)
         if not own or not String.contains?(message, "cannot infer the result of " <> local_name(fun) <> " here yet") do error({kind, message}) else
-          block(%Ctx{c | gathering: false}, body, scope, "?", %Flow{clause_flow() | inferring: true, infer: "tuple[]", shaping: true})
+          # (Of a body whose way out is arithmetic on its own call, deep(n -
+          # 1) + 1: the literal's type, as Elixir's arithmetic gives.)
+          presumed = if arithmetic_tail(body) == "" do "tuple[]" else arithmetic_tail(body) end
+          block(%Ctx{c | gathering: false}, body, scope, "?", %Flow{clause_flow() | inferring: true, infer: presumed, shaping: true})
         end
     end
   end

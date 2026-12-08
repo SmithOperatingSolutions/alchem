@@ -2378,12 +2378,37 @@ end
   def plain_generator(p0: P, above: list[string], noted: boolean): result[tuple[AlchemJson.J, P], string] do
     # (pattern = name <- list too, %{age: a} = u <- users.)
     probe = bound_pattern(%P{p0 | probing: true})
-    {pat, p1} = case probe do
-      ok({found, after_it}) -> if peek(after_it).kind == "operator" and peek(after_it).text == "<-" do {found, %P{adv(after_it) | probing: p0.probing}} else {nul(), p0} end
-      error(_) -> {nul(), p0}
+    # (pattern when guard <- list: the guard is When, and for_clauses puts
+    # it after the generator as a filter of its own.)
+    if when_next?(probe) do guarded_from(probe, p0, above, noted) else
+      {pat, p1} = case probe do
+        ok({found, after_it}) -> if peek(after_it).kind == "operator" and peek(after_it).text == "<-" do {found, %P{adv(after_it) | probing: p0.probing}} else {nul(), p0} end
+        error(_) -> {nul(), p0}
+      end
+      with ok({value, p2}) <- expr_at(p1, 0) do
+        ok({set(arm(), [{"Pattern", pat}, {"Guard", value}] ++ if noted do [{"Comments", made_strs(above)}] else [] end), p2})
+      else
+        error(why) -> error(why)
+      end
     end
-    with ok({value, p2}) <- expr_at(p1, 0) do
-      ok({set(arm(), [{"Pattern", pat}, {"Guard", value}] ++ if noted do [{"Comments", made_strs(above)}] else [] end), p2})
+  end
+  def when_next?(probe: result[tuple[AlchemJson.J, P], string]): boolean do
+    case probe do
+      ok({_, after_it}) -> peek(after_it).text == "when"
+      error(_) -> false
+    end
+  end
+  def guarded_from(probe: result[tuple[AlchemJson.J, P], string], p0: P, above: list[string], noted: boolean): result[tuple[AlchemJson.J, P], string] do
+    case probe do
+      ok({found, after_it}) -> guarded_generator(found, %P{after_it | probing: p0.probing}, above, noted)
+      error(why) -> error(why)
+    end
+  end
+  def guarded_generator(pat: AlchemJson.J, at_when: P, above: list[string], noted: boolean): result[tuple[AlchemJson.J, P], string] do
+    with ok({when_e, p1}) <- expr_at(adv(at_when), 0),
+         ok({_, p2}) <- expect(p1, "operator", "<-"),
+         ok({value, p3}) <- expr_at(p2, 0) do
+      ok({added(set(arm(), [{"Pattern", pat}, {"Guard", value}] ++ if noted do [{"Comments", made_strs(above)}] else [] end), [{"When", when_e}]), p3})
     else
       error(why) -> error(why)
     end
@@ -2462,7 +2487,8 @@ end
         end
       else
         with ok({one, p1}) <- generators(p, arms, false) do
-          if peek(p1).kind != "," do ok({{labels, args, arms ++ [one]}, p1}) else for_clauses(adv(p1), labels, args, arms ++ [one]) end
+          given = arms ++ [one] ++ when_filter(one)
+          if peek(p1).kind != "," do ok({{labels, args, given}, p1}) else for_clauses(adv(p1), labels, args, given) end
         else
           error(why) -> error(why)
         end
@@ -2470,6 +2496,12 @@ end
     end
   end
 
+  # A generator's guard (pattern when guard <- list) as the filter after it,
+  # marked as made from When, which the formatter writes back in its place.
+  def when_filter(one: AlchemJson.J): list[AlchemJson.J] do
+    when_e = get(one, "When")
+    if null?(when_e) do [] else [added(set(arm(), [{"Pattern", nul()}, {"Guard", when_e}]), [{"FromWhen", b(true)}])] end
+  end
   def check_all(p: P, st: AlchemJson.J): result[tuple[AlchemJson.J, P], string] do
     t = peek(p)
     with ok({{runs, arms}, p1}) <- check_clauses(adv_n(p, 2), nul(), []) do
@@ -3523,6 +3555,9 @@ end
         error(why) -> error(why)
       end
     else
+      # (@derive JSON.Encoder, as Elixir writes it: the protocols of
+      # inspect and JSON take every struct without it.)
+      if derive?(p, kind) do derived(p, m, kind) else
       if kind.kind == "identifier" and not (kind.text in ["moduledoc", "doc", "typedoc", "tag", "moduletag", "describetag"]) do
         with ok({constant, p1}) <- constant_decl(p, m.constants) do
           {with_doc, m1} = if doc != [] do {set(constant, [{"Comments", strs(doc)}]), %M{m | docs: Enum.drop(m.docs, 1)}} else {constant, m} end
@@ -3536,11 +3571,43 @@ end
   error(why) -> error(why)
 end
       end
+      end
     end
     end
     end
     end
     end
+  end
+  def derive?(p: P, kind: AlchemLexer.Token): boolean do
+    kind.kind == "identifier" and kind.text == "derive" and peek(adv_n(p, 2)).line == kind.line
+  end
+  def derived(p: P, m: M, kind: AlchemLexer.Token): result[tuple[M, P], string] do
+    with ok({written, p1}) <- derive_decl(adv_n(p, 2), kind) do declarations(p1, %M{m | directives: m.directives ++ [obj([{"Word", s("@derive")}, {"Module", s(written)}, {"Options", AlchemJson.J.null}, {"Line", n(kind.line)}])]}, false) else
+      error(why) -> error(why)
+    end
+  end
+  # @derive JSON.Encoder, or [JSON.Encoder, Inspect]: the protocols as
+  # written. With options, {JSON.Encoder, only: [...]}, it would change
+  # what is shown: refused.
+  def derive_decl(p: P, kind: AlchemLexer.Token): result[tuple[string, P], string] do
+    if peek(p).kind == "[" do derive_list(adv(p), kind, []) else
+      if peek(p).kind == "identifier" and upper_first?(peek(p).text) do
+        {name, p1} = dotted_name(p, "")
+        ok({name, p1})
+      else error(problem(kind.line, kind.column, "@derive takes protocols, JSON.Encoder or [JSON.Encoder, Inspect]; one with options changes what is shown, and is not taken")) end
+    end
+  end
+  def derive_list(p: P, kind: AlchemLexer.Token, names: list[string]): result[tuple[string, P], string] do
+    if peek(p).kind == "]" do ok({"[" <> Enum.join(names, ", ") <> "]", adv(p)}) else
+      if peek(p).kind == "identifier" and upper_first?(peek(p).text) do
+        {name, p1} = dotted_name(p, "")
+        derive_list(if peek(p1).kind == "," do adv(p1) else p1 end, kind, names ++ [name])
+      else error(problem(kind.line, kind.column, "@derive takes protocols, JSON.Encoder or [JSON.Encoder, Inspect]; one with options changes what is shown, and is not taken")) end
+    end
+  end
+  def dotted_name(p: P, sofar: string): tuple[string, P] do
+    here = sofar <> peek(p).text
+    if ahead(p, 1).text == "." and ahead(p, 2).kind == "identifier" do dotted_name(adv_n(p, 2), here <> ".") else {here, adv(p)} end
   end
   # The comments above a mark (@impl, @spec) stay above it, and those below
   # it stay between it and the function, as after a @doc.

@@ -2952,7 +2952,113 @@ defmodule AlchemTagged do
   # of a year before 1, which the compiler does not read (keyed_edits).
   def first_edits(text: string): list[Edit] do
     sigils = if sigiled?(text) do sigil_edits(text, line_starts(text)) else [] end
-    if keyed_first?(text) do sigils ++ keyed_edits(text, line_starts(text)) else sigils end
+    keyed = if keyed_first?(text) do sigils ++ keyed_edits(text, line_starts(text)) else sigils end
+    guarded = if String.contains?(text, " when ") and String.contains?(text, "for") do keyed ++ for_when_edits(text, line_starts(text)) else keyed end
+    if String.contains?(text, "IO.ANSI.format(") do guarded ++ ansi_edits(text, line_starts(text)) else guarded end
+  end
+  # IO.ANSI.format([:red, "hi"], true), Elixir's list of names and text:
+  # the pairs the library's format takes, [red: "", text: "hi"].
+  def ansi_edits(text: string, starts: map[integer, integer]): list[Edit] do
+    case AlchemLexer.scan(text) do
+      error(_) -> []
+      ok({tokens, _}) ->
+        items = Enum.map(tokens, fn t -> {t.kind, t.text, offset(text, starts, t.line, t.column)} end)
+        m = Map.new(Enum.map(Enum.with_index(items), fn {it, i} -> {i, it} end))
+        calls = Enum.filter(Enum.to_list(0..(length(items) - 1)), fn i -> ansi_format_at?(m, i) end)
+        Enum.flat_map(calls, fn i -> ansi_list_edit(m, i + 2, i + 3, []) end)
+    end
+  end
+  # (The lexer reads IO.ANSI.format as one name.)
+  def ansi_format_at?(m: map[integer, tuple[string, string, integer]], i: integer): boolean do
+    {kind, word, _} = item(m, i)
+    kind == "identifier" and word == "IO.ANSI.format" and elem(item(m, i + 1), 0) == "(" and elem(item(m, i + 2), 0) == "["
+  end
+  # The list from its [ (at o) to its ]: names and strings only, else none.
+  def ansi_list_edit(m: map[integer, tuple[string, string, integer]], o: integer, k: integer, parts: list[string]): list[Edit] do
+    {kind, raw, _} = item(m, k)
+    if kind == "]" do
+      {_, _, from} = item(m, o)
+      {_, _, to} = item(m, k)
+      [%Edit{start: from, stop: to + 1, text: "[" <> Enum.join(parts, ", ") <> "]"}]
+    else
+      part = if kind == "atom" and not String.starts_with?(raw, "\"") do raw <> ": \"\"" else (if kind == "string" do "text: " <> raw else "" end) end
+      if part == "" do [] else
+        next = if elem(item(m, k + 1), 0) == "," do k + 2 else k + 1 end
+        ansi_list_edit(m, o, next, parts ++ [part])
+      end
+    end
+  end
+  # for n when n != nil <- xs, ...: a generator's guard, which the compiler
+  # does not read, as the filter after it, which means the same: for n <-
+  # xs, n != nil, ... (AlchemParse.when_filter).
+  def for_when_edits(text: string, starts: map[integer, integer]): list[Edit] do
+    Enum.flat_map(for_when_spots(text, starts), fn {w, a, at} -> for_when_edit(text, w, a, at) end)
+  end
+  # Where each such guard's when, its <- and the end of its generator's
+  # value stand.
+  def for_when_spots(text: string, starts: map[integer, integer]): list[tuple[integer, integer, integer]] do
+    case AlchemLexer.scan(text) do
+      error(_) -> []
+      ok({tokens, _}) ->
+        items = Enum.map(tokens, fn t -> {t.kind, t.text, offset(text, starts, t.line, t.column)} end)
+        m = Map.new(Enum.map(Enum.with_index(items), fn {it, i} -> {i, it} end))
+        fors = Enum.filter(Enum.to_list(0..(length(items) - 1)), fn i -> for_word?(m, i) end)
+        Enum.flat_map(fors, fn i -> for_clauses_spots(text, m, if elem(item(m, i + 1), 0) == "(" do i + 2 else i + 1 end, []) end)
+    end
+  end
+  def for_word?(m: map[integer, tuple[string, string, integer]], i: integer): boolean do
+    {kind, word, _} = item(m, i)
+    if kind != "identifier" or word != "for" do false else elem(item(m, i + 1), 0) != ":" end
+  end
+  # The clauses of a for from token j: each one's edits, until do or the
+  # closing parenthesis.
+  def for_clauses_spots(text: string, m: map[integer, tuple[string, string, integer]], j: integer, done: list[tuple[integer, integer, integer]]): list[tuple[integer, integer, integer]] do
+    {when_i, arrow_i, end_i, more} = for_clause(m, j, 0, -1, -1)
+    made = if when_i >= 0 and arrow_i > when_i do [for_when_spot(text, m, when_i, arrow_i, end_i)] else [] end
+    if more and end_i > j do for_clauses_spots(text, m, end_i + 1, done ++ made) else done ++ made end
+  end
+  def for_when_spot(text: string, m: map[integer, tuple[string, string, integer]], when_i: integer, arrow_i: integer, end_i: integer): tuple[integer, integer, integer] do
+    {_, _, w} = item(m, when_i)
+    {_, _, a} = item(m, arrow_i)
+    {_, _, e} = item(m, end_i)
+    {w, a, trimmed_end(text, a, e)}
+  end
+  # Where a clause's when and <- stand, where it ends, and whether another
+  # clause follows.
+  def for_clause(m: map[integer, tuple[string, string, integer]], k: integer, depth: integer, when_i: integer, arrow_i: integer): tuple[integer, integer, integer, boolean] do
+    {kind, word, _} = item(m, k)
+    step = nesting(m, k)
+    if kind == "EOF" do {when_i, arrow_i, k, false} else
+      if depth == 0 and (kind == "," or step < 0) do {when_i, arrow_i, k, kind == ","} else
+        if depth == 0 and kind == "identifier" and word == "do" do {when_i, arrow_i, k, false} else
+          w = if depth == 0 and word == "when" and when_i < 0 and arrow_i < 0 do k else when_i end
+          a = if depth == 0 and kind == "operator" and word == "<-" and arrow_i < 0 do k else arrow_i end
+          for_clause(m, k + 1, depth + step, w, a)
+        end
+      end
+    end
+  end
+  def for_when_edit(text: string, w: integer, a: integer, at: integer): list[Edit] do
+    guard_text = String.trim(AlchemLexer.part(text, w + 4, a))
+    [%Edit{start: w, stop: a, text: ""}, %Edit{start: at, stop: at, text: ", " <> guard_text}]
+  end
+  # The checker's notes in a guard so moved, on one line with its value:
+  # path, line, the columns the guard took, and where it starts after.
+  def for_when_moves(path: string, text: string): list[tuple[string, integer, integer, integer, integer]] do
+    Enum.flat_map(for_when_spots(text, line_starts(text)), fn {w, a, at} -> for_when_move(path, text, w, a, at) end)
+  end
+  def for_when_move(path: string, text: string, w: integer, a: integer, at: integer): list[tuple[string, integer, integer, integer, integer]] do
+    gs = skip_blank(text, w + 4)
+    ge = trimmed_end(text, gs, a)
+    before = String.split(AlchemLexer.part(text, 0, gs), "\n")
+    line = length(before)
+    one_line = not String.contains?(AlchemLexer.part(text, w, at), "\n")
+    if not one_line do [] else
+      start_col = String.length(List.last(before, "")) + 1
+      gone = String.length(AlchemLexer.part(text, w, a))
+      at_col = start_col + String.length(AlchemLexer.part(text, gs, at))
+      [{path, line, start_col, start_col + String.length(AlchemLexer.part(text, gs, ge)), at_col - gone + 2}]
+    end
   end
   def keyed_first?(text: string): boolean do
     if String.contains?(text, "\":") do true else
@@ -3200,7 +3306,7 @@ defmodule AlchemTagged do
   # the compiler is given spaces where they stand (the places of what
   # follows are kept). A @spec goes on while a bracket it opens is open.
   def directives_blanked(text: string): string do
-    if not String.contains?(text, "import ExUnit") and not String.contains?(text, "require ") and not String.contains?(text, "@spec ") and not String.contains?(text, "\\\\") do text else
+    if not String.contains?(text, "import ExUnit") and not String.contains?(text, "require ") and not String.contains?(text, "@spec ") and not String.contains?(text, "@derive ") and not String.contains?(text, "\\\\") do text else
       {lines, _, _} = Enum.reduce(String.split(text, "\n"), {[], 0, false}, fn line, {done, open, after} -> directive_blank(line, done, open, after) end)
       Enum.join(Enum.reverse(lines), "\n")
     end
@@ -3211,10 +3317,12 @@ defmodule AlchemTagged do
     blank = String.duplicate(" ", byte_size(line))
     colons = String.ends_with?(String.trim(line), "::")
     if open > 0 or after do {[blank | done], max(open + bracket_count(line), 0), colons} else
+      if String.starts_with?(String.trim_leading(line), "@derive ") do {[blank | done], 0, false} else
       if String.starts_with?(String.trim_leading(line), "@spec ") do {[blank | done], max(bracket_count(line), 0), colons} else
         # (And the head of a function of clauses, def f(a, b \\\\ 0) with no
         # body: the checker gives its defaults to the clauses.)
         if Regex.match?(~r/^\s*(import ExUnit(\.[A-Z][A-Za-z0-9_]*)*(,.*)?|require [A-Z][A-Za-z0-9_.]*|defp? [a-z_][A-Za-z0-9_]*[?!]?\(.*\\\\.*\))\s*$/, line) do {[blank | done], 0, false} else {[line | done], 0, false} end
+      end
       end
     end
   end
@@ -3227,7 +3335,32 @@ defmodule AlchemTagged do
     done = Enum.map(files, fn {path, text} -> {path, text, Enum.sort_by(first_edits(text), fn e -> 0 - e.start end)} end)
     texts = Enum.map(done, fn {path, text, es} -> {path, if es == [] do text else applied(text, es) end} end)
     moves = Enum.flat_map(done, fn {path, text, es} -> Enum.map(es, fn e -> sigil_move(path, text, e) end) end)
-    {texts, Enum.map(made_all, fn {path, line, column, said, fields} -> {path, line, column + sigil_shift(moves, path, line, column), said, fields} end)}
+    guards = Enum.flat_map(files, fn {path, text} -> if String.contains?(text, " when ") do for_when_moves(path, text) else [] end end)
+    # (The checker's notes within a list IO.ANSI.format takes, which the
+    # compiler is given written anew as pairs that need none: dropped.)
+    ansi = Enum.flat_map(files, fn {path, text} -> if String.contains?(text, "IO.ANSI.format(") do ansi_spans(path, text) else [] end end)
+    kept = Enum.filter(made_all, fn {path, line, column, _, _} -> not Enum.any?(ansi, fn {p, l, from, to} -> p == path and l == line and column > from and column < to end) end)
+    {texts, Enum.map(kept, fn {path, line, column, said, fields} -> {path, line, moved_column(guards, moves, path, line, column), said, fields} end)}
+  end
+  # Where each list so written anew stands: path, line and its columns.
+  def ansi_spans(path: string, text: string): list[tuple[string, integer, integer, integer]] do
+    Enum.flat_map(ansi_edits(text, line_starts(text)), fn e -> ansi_span(path, text, e) end)
+  end
+  def ansi_span(path: string, text: string, e: Edit): list[tuple[string, integer, integer, integer]] do
+    before = String.split(AlchemLexer.part(text, 0, e.start), "\n")
+    if String.contains?(AlchemLexer.part(text, e.start, e.stop), "\n") do [] else
+      from = String.length(List.last(before, "")) + 1
+      [{path, length(before), from, from + String.length(AlchemLexer.part(text, e.start, e.stop))}]
+    end
+  end
+  # A note's column after the first edits: where its guard went, for one in
+  # a for's generator guard moved after the value (for_when_moves), else
+  # shifted by the edits before it on its line.
+  def moved_column(guards: list[tuple[string, integer, integer, integer, integer]], moves: list[tuple[string, integer, integer, integer]], path: string, line: integer, column: integer): integer do
+    case Enum.find(guards, fn {p, l, gs, ge, _} -> p == path and l == line and column >= gs and column < ge end) do
+      some({_, _, gs, _, to}) -> to + column - gs
+      none -> column + sigil_shift(moves, path, line, column)
+    end
   end
   def sigil_move(path: string, text: string, e: Edit): tuple[string, integer, integer, integer] do
     lines = String.split(AlchemLexer.part(text, 0, e.start), "\n")

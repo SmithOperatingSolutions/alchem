@@ -31,10 +31,8 @@ PROGRAMS = ROOT / 'tests/elixir'
 WRITTEN = {
     'assertions_in_programs': 'assert_raise with an exception module; assert_receive and refute_receive on the mailbox of self()',
     'closures': 'a closure returned by an untyped function; a guard on an anonymous function clause',
-    'control_flow': 'a guard in a for generator; raise as the end of an untyped function; a guard in a with clause',
+    'control_flow': 'a with of no else whose clause does not match gives that value (nil), where native gives :error (with a when a != nil <- List.first(xs))',
     'core_library': 'MapSet.new() bound without a type, its element type learned from a later put',
-    'function_values': 'an anonymous function applied where it is written, its types inferred ((fn x -> x * 2 end).(21))',
-    'json_values': '@derive JSON.Encoder',
     'list_sharing': 'an untyped function given only as a capture to Enum.reduce from [] (&push/2)',
     'map_sharing': 'an untyped function given only as a capture to Enum.reduce from %{} (&record/2)',
     'map_traversal': "an untyped empty map with string keys; Enum.at's result used as a tuple or a function",
@@ -42,7 +40,6 @@ WRITTEN = {
     'ranges_keys': 'File.stream!(path, [:append]) as what Stream.into writes into',
     'stream': 'Stream.transform and Stream.resource functions that give {:halt, acc} or {[x], acc}',
     'strings_more': 'Map.get_and_update with a function that gives :pop; an untyped empty map with string keys',
-    'system_more': 'IO.ANSI.format\'s chardata form ([:red, "hi"])',
     'tagged_unions': 'a map whose values are shapes of a union @type declares (%{"a" => :read, "b" => {:add, 4}})',
     'values': 'an untyped function whose case takes lists of several element types',
 }
