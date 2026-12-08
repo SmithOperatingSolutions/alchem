@@ -16,6 +16,8 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import threads
+from concurrent.futures import ThreadPoolExecutor
 import time
 
 
@@ -323,23 +325,25 @@ def chosen():
 
 
 def verify(compiler,runner=(),cases=programs):
-    """Every program made by the compiler prints what it has to; how many there were."""
-    count=0
+    """Every program made by the compiler prints what it has to; how many there
+    were. The programs are built and run side by side (harness/threads.py)
+    and checked in their order."""
     with tempfile.TemporaryDirectory(prefix='alchem-long-types-') as d:
-        out=Path(d)/'out'
-        for what,text_,stdout in cases():
+        def made(index,what,text_,stdout):
             result=subprocess.run([str(compiler)],input=text_.encode(),capture_output=True,env={'PATH':''},timeout=600)
             assert (result.returncode,result.stderr)==(0,b''),(what,result.returncode,result.stderr[:300])
-            out.unlink(missing_ok=True);out.write_bytes(result.stdout);out.chmod(0o700)
+            out=Path(d)/f'out{index}';out.unlink(missing_ok=True);out.write_bytes(result.stdout);out.chmod(0o700)
             run=subprocess.run([*runner,str(out)],capture_output=True,timeout=600)
             assert (run.returncode,run.stderr)==(0,b''),(what,run.returncode,run.stderr[:300])
             assert run.stdout==optioned(stdout),(what,[(a[:200],b[:200]) for a,b in zip(run.stdout.split(b'\n'),stdout.split(b'\n')) if a!=b][:2])
-            count+=1
-        for what,text_ in refused() if cases is programs else ():
+        def refusal(what,text_):
             result=subprocess.run([str(compiler)],input=text_.encode(),capture_output=True,env={'PATH':''},timeout=600)
             assert (result.returncode,result.stdout)==(65,b''),(what,result.returncode,result.stderr[:300])
-            count+=1
-    return count
+        jobs=[(lambda i=i,c=c:made(i,*c)) for i,c in enumerate(cases())]
+        jobs+=[(lambda c=c:refusal(*c)) for c in (refused() if cases is programs else ())]
+        with ThreadPoolExecutor(threads.count()) as pool:
+            threads.ordered(pool,jobs)
+    return len(jobs)
 
 
 def reference(command):

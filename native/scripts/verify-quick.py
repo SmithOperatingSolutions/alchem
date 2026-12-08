@@ -13,10 +13,12 @@ gates, publication preservation and core tools. Run `mise run verify` before
 committing.
 """
 import argparse
+import hashlib
 from concurrent.futures import ThreadPoolExecutor,as_completed
 import importlib.util
 import json
 import os
+import re
 from pathlib import Path
 import subprocess
 import sys
@@ -175,6 +177,16 @@ def build(from_source=False,converge=False):
         seed.unlink(missing_ok=True);seed.write_bytes(pinned.read_bytes());seed.chmod(0o700)
         print(f'{time.monotonic()-started:6.2f}s A0 (pinned release, {pinned.parent.name})',flush=True)
     previous=seed
+    # A1 and A2 depend only on A0 and the source: when both are what they
+    # were when A1==A2 last held here (build/dev/A2.key, untracked), the
+    # compiler is the one already built. --fresh builds it all the same, as a
+    # checkout without the key does (CI).
+    key=hashlib.sha256(hashlib.sha256(seed.read_bytes()).digest()+source).hexdigest()
+    held=WORK/'A2.key'
+    if not from_source and not converge and not FRESH and held.exists() and held.read_text()==key and (WORK/'A1').exists() and (WORK/'A2').exists() and (WORK/'A1').read_bytes()==(WORK/'A2').read_bytes():
+        print(f'A1==A2: {len(source):,} source bytes -> {(WORK/"A2").stat().st_size:,} compiler bytes (unchanged since it was built)',flush=True)
+        return frontend,backend,WORK/'A2'
+    held.unlink(missing_ok=True)
     # A change of what the compiler makes of its own code (its runtimes, the
     # code it emits) makes A1, made by the pinned compiler, differ from A2:
     # with converge, A2 must make itself again, and A3 is the compiler, which
@@ -191,8 +203,11 @@ def build(from_source=False,converge=False):
         return frontend,backend,WORK/'A2'
     if (WORK/'A1').read_bytes()!=(WORK/'A2').read_bytes():sys.exit('FAIL A1/A2 fixpoint mismatch')
     print(f'A1==A2: {len(source):,} source bytes -> {(WORK/"A2").stat().st_size:,} compiler bytes',flush=True)
+    if not from_source:held.write_text(key)
     return frontend,backend,WORK/'A2'
 
+
+FRESH=False
 
 # Gates that measure time or memory, or wait for one another's programs.
 TIMED={'speed','long_bodies','fuzz','check_scaling','past_limit','nodes','memory_reclaim','collection_memory','compiler_memory','tls','network','processes'}
@@ -231,17 +246,57 @@ def limited():
     os.execve(str(ROOT/'scripts/limited'),[str(ROOT/'scripts/limited'),sys.executable]+sys.argv,env)
 
 
+
+def affected(names):
+    """The gates a change since origin/main can reach, for a quicker local
+    run; None when it can reach any of them. A gate is its harness module:
+    a change to a module of harness/ reaches the gates that import it, at
+    any depth; to a file of harness/ or a folder of tests that a gate names
+    in its text, those gates. Any other change reaches every gate."""
+    def git(*arguments):
+        done=subprocess.run(['git',*arguments],capture_output=True,text=True,cwd=ROOT)
+        return done.stdout.split() if done.returncode==0 else None
+    changed=git('diff','--name-only','origin/main')
+    untracked=git('ls-files','--others','--exclude-standard')
+    if changed is None or untracked is None:return None
+    changed=sorted(set(changed)|{('native/'+u if not u.startswith('native/') else u) for u in untracked})
+    texts={path.stem:path.read_text(errors='replace') for path in (ROOT/'harness').glob('*.py')}
+    imports={name:set(re.findall(r'^\s*(?:from|import)\s+(\w+)',text,re.M))&set(texts) for name,text in texts.items()}
+    def reaches(gate,module,seen=None):
+        seen=seen if seen is not None else set()
+        if gate==module:return True
+        seen.add(gate)
+        return any(reaches(m,module,seen) for m in imports.get(gate,()) if m not in seen)
+    chosen=set()
+    for path in changed:
+        if not path.startswith('native/'):return None
+        inside=path[len('native/'):]
+        if inside.startswith('harness/') and inside.endswith('.py'):
+            module=Path(inside).stem
+            chosen|={g for g in names if reaches(g,module)}
+        elif inside.startswith('harness/') or inside.startswith('tests/'):
+            key=inside[len('harness/'):] if inside.startswith('harness/') else '/'.join(inside.split('/')[:2])
+            named={g for g in names if key in texts.get(g,'') or any(key in texts.get(m,'') for m in texts if reaches(g,m))}
+            if not named:return None
+            chosen|=named
+        else:return None
+    return [g for g in names if g in chosen]
+
 def main():
     limited()
     parser=argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument('gates',nargs='*',help='substring filters on gate names (default: all)')
     parser.add_argument('--list',action='store_true',help='list gate names and exit')
+    parser.add_argument('--affected',action='store_true',help='only the gates a change since origin/main can reach (a local shortcut: all of them when it is not clear)')
     parser.add_argument('--jobs',type=int,default=os.cpu_count(),help='parallel gates (default: CPU count)')
     parser.add_argument('--build-only',action='store_true',help='stop after the A1==A2 fixpoint')
+    parser.add_argument('--fresh',action='store_true',help='build A1 and A2 even when A0 and the source are those of the last build')
     parser.add_argument('--converge',action='store_true',help='with --build-only: A2==A3 instead, for the release that moves the pin past a change of what the compiler makes of its own code')
     parser.add_argument('--shard',metavar='K/N',help='only the k-th of n parts of the selected gates, shared out by their time in scripts/gate-seconds.json, for CI jobs side by side')
     parser.add_argument('--seed',action='store_true',help='start from the seed the Go frontend and the Rust backend make, not from the pinned release; the gates that take the two run only so')
     args=parser.parse_args()
+    global FRESH
+    FRESH=args.fresh
     if args.list:print('\n'.join(GATES));return
     # The seed and the compiler are x86-64 executables. An ARM64 host runs
     # them through binfmt_misc and QEMU (qemu-user-static), and the ARM64
@@ -249,6 +304,12 @@ def main():
     x86=os.uname().machine=='x86_64' or Path('/proc/sys/fs/binfmt_misc/qemu-x86_64').exists()
     if sys.platform!='linux' or not x86:sys.exit('Requires Linux x86-64, or ARM64 with qemu-user-static; use mise run linux:quick')
     selected=[name for name in GATES if not args.gates or any(f in name for f in args.gates)]
+    if args.affected:
+        reached=affected(selected)
+        if reached is not None:
+            selected=reached
+            print(f'affected by the change since origin/main: {", ".join(selected) or "none"}',flush=True)
+        else:print('the change since origin/main can reach any gate: all are run',flush=True)
     # The gates that compare with the seed's frontend and backend need them.
     seeded=[name for name in selected if 'frontend' in GATES[name] or 'backend' in GATES[name]]
     if not args.seed:
@@ -265,6 +326,10 @@ def main():
     frontend,backend,compiler=build(args.seed,args.converge)
     if args.build_only:return
     failed=[];skipped=[]
+    # A gate's own pool (harness/threads.py) shares the machine with the
+    # other gates running beside it: twice its share of the processors, so
+    # that the last long gates, alone at the end, still use most of them.
+    os.environ.setdefault('ALCHEM_GATE_THREADS',str(max(2,2*(os.cpu_count() or 4)//max(1,args.jobs))))
     with ThreadPoolExecutor(max_workers=max(1,args.jobs)) as pool:
         futures=[pool.submit(run_gate,name,frontend,backend,compiler) for name in selected]
         for future in as_completed(futures):

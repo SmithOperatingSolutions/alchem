@@ -3311,11 +3311,25 @@ defmodule AlchemTyping do
 
   # One part of a layout read from the text: what is left, with the year,
   # month and day so far; or none where the text does not have it.
+  # The year of a calendar sigil: four digits, with a minus before them for
+  # a year before 1 (-0005), as Elixir writes one.
+  def clock_year(rest: list[string], m: integer, d: integer): option[tuple[list[string], integer, integer, integer]] do
+    case rest do
+      ["-" | unsigned] ->
+        case clock_digits(unsigned, m, d) do
+          some({left, y, m1, d1}) -> some({left, 0 - y, m1, d1})
+          none -> none
+        end
+      _ -> clock_digits(rest, m, d)
+    end
+  end
+  def clock_digits(rest: list[string], m: integer, d: integer): option[tuple[list[string], integer, integer, integer]] do
+    four = Enum.take(rest, 4)
+    if length(four) == 4 and Enum.all?(four, &digit?/1) do some({Enum.drop(rest, 4), digits(four), m, d}) else none end
+  end
   def clock_part(part: string, rest: list[string], y: integer, m: integer, d: integer): option[tuple[list[string], integer, integer, integer]] do
     case part do
-      "year" ->
-        four = Enum.take(rest, 4)
-        if length(four) == 4 and Enum.all?(four, &digit?/1) do some({Enum.drop(rest, 4), digits(four), m, d}) else none end
+      "year" -> clock_year(rest, m, d)
       "month" ->
         case clock_number(rest, true) do
           some({n, left}) -> if n < 1 or n > 12 do none else some({left, y, n, d}) end
@@ -9825,11 +9839,21 @@ defmodule AlchemTyping do
     if stop_tag(kind) == "skip" do stop else {"found", path <> ":" <> message} end
   end
 
+  # The library's types but those of a module the program's own takes the
+  # place of (WebSocket.Event, when the program has a module WebSocket):
+  # the program's types of that name are its own (#381).
+  def library_kept(builtin: list[Decl], replaced: list[string]): list[Decl] do
+    if replaced == [] do builtin else
+      Enum.filter(builtin, fn d -> not Enum.any?(replaced, fn m -> d.name == m or String.starts_with?(d.name, m <> ".") end) end)
+    end
+  end
+
   # The program's types, its own after the builtin ones; or why they are
   # not followed here, or the problem declare finds.
   def declare(program: AlchemJson.J, t: Tables): result[tuple[map[string, Decl], map[string, tuple[string, integer]]], tuple[string, string]] do
-    builtin_types = Map.new(Enum.map(t.builtin, fn d -> {d.name, d} end))
-    builtin_variants = Map.new(Enum.flat_map(t.builtin, fn d -> Enum.map(Enum.with_index(d.variants), fn {v, i} -> {constructor_name(d, v.name), {d.name, i}} end) end))
+    builtin = library_kept(t.builtin, texts(program, "Replaced"))
+    builtin_types = Map.new(Enum.map(builtin, fn d -> {d.name, d} end))
+    builtin_variants = Map.new(Enum.flat_map(builtin, fn d -> Enum.map(Enum.with_index(d.variants), fn {v, i} -> {constructor_name(d, v.name), {d.name, i}} end) end))
     start: result[tuple[map[string, Decl], map[string, tuple[string, integer]]], tuple[string, string]] = ok({builtin_types, builtin_variants})
     Enum.reduce(its(program, "Types"), start, fn j, sofar ->
       case sofar do
@@ -10602,7 +10626,11 @@ defmodule AlchemTyping do
   def outcome(program: AlchemJson.J, holder: agent[list[Note]], names: map[string, list[string]], gathering: boolean): tuple[string, string] do
     functions = Enum.map(its(program, "Functions"), fn fun -> inferred(fun, arg_unions(program, fun, names)) end)
     named = reserved_type(program)
-    if elem(named, 0) == "found" do named else if not null?(program, "Replaced") or Enum.any?(functions, fn fun -> tx(fun, "Extern") != "" end) do {"skip", "replaced modules, or an extern (AlchemCheck.extern_problem)"} else
+    # A module that takes a retiring library module's name (Replaced) is
+    # walked as any other: its notes are what the compiler is given for
+    # {:ok, pid} = Agent.start(...) and the like, and its types are its own
+    # (reserved_type). Only an extern is not followed.
+    if elem(named, 0) == "found" do named else if Enum.any?(functions, fn fun -> tx(fun, "Extern") != "" end) do {"skip", "an extern (AlchemCheck.extern_problem)"} else
       t = tables()
       case protocols(program, functions) do
         error(stop) -> stop
