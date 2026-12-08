@@ -10,7 +10,7 @@ defmodule DurationModuleTest do
       assert(Duration.hours(3) == Duration.new!([hour: 3]))
       assert(Duration.minutes(3) == Duration.new!([minute: 3]))
       assert(Duration.seconds(3) == Duration.new!([second: 3]))
-      assert(Duration.microseconds(3) == Duration.new!([microsecond: 3]))
+      assert(Duration.microseconds(3) == Duration.new!([microsecond: {3, 6}]))
     end
 
     test "new! takes the units by name" do
@@ -19,7 +19,7 @@ defmodule DurationModuleTest do
     end
 
     test "new! fails on a name that is no unit" do
-      assert_raise("Duration.new! takes year:, month:, week:, day:, hour:, minute:, second: and microsecond:", fn -> Duration.new!([fortnight: 1]) end)
+      assert_raise("unknown unit :fortnight. Expected :year, :month, :week, :day, :hour, :minute, :second, :microsecond", fn -> Duration.new!([fortnight: 1]) end)
     end
   end
 
@@ -57,7 +57,9 @@ defmodule DurationModuleTest do
     end
 
     test "to_iso8601 writes seconds and microseconds as one number" do
-      assert(Duration.to_iso8601(Duration.new!([second: 1, microsecond: 500000])) == "PT1.5S")
+      assert(Duration.to_iso8601(Duration.new!([second: 1, microsecond: {500000, 1}])) == "PT1.5S")
+      assert(Duration.to_iso8601(Duration.new!([second: 1, microsecond: {500000, 6}])) == "PT1.500000S")
+      assert(Duration.to_iso8601(Duration.new!([second: 1, microsecond: {5, 3}])) == "PT1.000S")
       assert(Duration.to_iso8601(Duration.microseconds(-1)) == "PT-0.000001S")
     end
 
@@ -66,24 +68,26 @@ defmodule DurationModuleTest do
     end
 
     test "from_iso8601 reads every unit" do
-      assert(Duration.from_iso8601("P2Y1M4DT3H7M1.5S") == ok(Duration.new!([year: 2, month: 1, day: 4, hour: 3, minute: 7, second: 1, microsecond: 500000])))
+      assert(Duration.from_iso8601("P2Y1M4DT3H7M1.5S") == ok(Duration.new!([year: 2, month: 1, day: 4, hour: 3, minute: 7, second: 1, microsecond: {500000, 1}])))
       assert(Duration.from_iso8601("P1W") == ok(Duration.weeks(1)))
       assert(Duration.from_iso8601("PT0S") == ok(Duration.seconds(0)))
     end
 
     test "from_iso8601 gives an error for text that is no duration" do
-      assert(Duration.from_iso8601("soon") == error("invalid duration \"soon\""))
-      assert(Duration.from_iso8601("P") == error("invalid duration \"P\""))
-      assert(Duration.from_iso8601("-P1D") == error("invalid duration \"-P1D\""))
+      assert(Duration.from_iso8601("soon") == error("invalid duration"))
+      assert(Duration.from_iso8601("P") == error("invalid duration"))
+      assert(Duration.from_iso8601("PT1.5M") == error("invalid time component"))
+      assert(Duration.from_iso8601("P1.5D") == error("invalid date component"))
+      assert(Duration.from_iso8601("-P1D") == ok(Duration.days(-1)))
     end
   end
 
   describe "properties" do
-    test "a duration of amounts that are not negative reads back from its ISO 8601 form" do
+    test "a duration of amounts that are not negative, its microseconds of six digits, reads back from its ISO 8601 form" do
       check all {year, month, week} <- Gen.tuple(Gen.integer(0, 9999), Gen.integer(0, 9999), Gen.integer(0, 9999)),
                 {day, hour, minute} <- Gen.tuple(Gen.integer(0, 9999), Gen.integer(0, 9999), Gen.integer(0, 9999)),
-                {second, microsecond} <- Gen.tuple(Gen.integer(0, 9999), Gen.integer(0, 999999)) do
-        made = Duration.new!([year: year, month: month, week: week, day: day, hour: hour, minute: minute, second: second, microsecond: microsecond])
+                {second, microsecond} <- Gen.tuple(Gen.integer(0, 9999), Gen.integer(1, 999999)) do
+        made = Duration.add(Duration.new!([year: year, month: month, week: week, day: day, hour: hour, minute: minute, second: second]), Duration.microseconds(microsecond))
         assert(Duration.from_iso8601(Duration.to_iso8601(made)) == ok(made))
       end
     end
@@ -122,13 +126,13 @@ defmodule DurationModuleTest do
       assert(Duration.to_string(Duration.new!([hour: 1, minute: 30])) == "1h 30min")
       assert(Duration.to_string(Duration.new!([year: 1, month: 2, week: 3, day: 4])) == "1a 2mo 3wk 4d")
       assert(Duration.to_string(Duration.new!([minute: -5])) == "-5min")
-      assert(Duration.to_string(Duration.new!([second: 4, microsecond: 500000])) == "4.5s")
+      assert(Duration.to_string(Duration.new!([second: 4, microsecond: {500000, 1}])) == "4.5s")
       assert(Duration.to_string(Duration.new!([])) == "0s")
     end
 
     test "from_iso8601! reads a duration or fails" do
       assert(Duration.from_iso8601!("P1DT2H") == Duration.new!([day: 1, hour: 2]))
-      assert_raise("invalid duration \"nope\"", fn -> Duration.from_iso8601!("nope") end)
+      assert_raise("failed to parse duration \"nope\". reason: :invalid_duration", fn -> Duration.from_iso8601!("nope") end)
     end
   end
 end
