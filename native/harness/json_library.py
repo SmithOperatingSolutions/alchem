@@ -1,20 +1,42 @@
 #!/usr/bin/env python3
 """JSON: every program runs as the pinned compiler runs it, but that a map
-whose keys are tuples is not written, as in Elixir (the first run).
+whose keys are tuples is not written, as in Elixir (the first run), and a
+date or time is written as its ISO 8601 text, as Elixir's JSON writes it,
+where the pinned compiler wrote an object (iso).
 
 A program that fails ends with status 1, as Elixir's scripts do, where the
 reference's ended with 2 (elixir_forms.ended)."""
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tempfile
 from elixir_forms import elixir, ended
 
 
+CALENDAR = re.compile(rb'\{\s*(?:"year":\s*(-?\d+),\s*"month":\s*(\d+),\s*"day":\s*(\d+))?,?\s*(?:"hour":\s*(\d+),\s*"minute":\s*(\d+),\s*"second":\s*(\d+),\s*"microsecond":\s*\[\s*(\d+),\s*(\d+)\s*\])?\s*(?:,\s*"time_zone":\s*"([^"]*)",\s*"utc_offset":\s*(-?\d+))?\s*\}')
+
+
+def iso(m):
+    """A date or time the pinned compiler wrote as an object, as Elixir's
+    JSON writes it: its ISO 8601 text."""
+    year, month, day, hour, minute, second, usec, digits, zone, offset = m.groups()
+    if year is None and hour is None:return m.group(0)
+    date = (b'-' if year.startswith(b'-') else b'') + year.lstrip(b'-').rjust(4, b'0') + b'-' + month.rjust(2, b'0') + b'-' + day.rjust(2, b'0') if year is not None else b''
+    if hour is None:return b'"' + date + b'"'
+    fraction = b'.' + usec.rjust(6, b'0')[:int(digits)] if int(digits) > 0 else b''
+    time = hour.rjust(2, b'0') + b':' + minute.rjust(2, b'0') + b':' + second.rjust(2, b'0') + fraction
+    if zone is None:return b'"' + (date + b'T' if date else b'') + time + b'"'
+    o = int(offset)
+    tail = b'Z' if o == 0 and zone == b'Etc/UTC' else (b'+' if o >= 0 else b'-') + f'{abs(o) // 3600:02d}:{abs(o) % 3600 // 60:02d}'.encode()
+    return b'"' + date + b'T' + time + tail + b'"'
+
+
 def AS_ELIXIR(out):
     """What the pinned compiler printed, as Elixir writes it: an atom it
-    quotes, too (scripts/windows-examples.py)."""
-    return elixir(out.replace(b'ok(:hello world)', b'ok(:"hello world")'))
+    quotes, too (scripts/windows-examples.py), and a date or time as its
+    ISO 8601 text, where the pinned compiler wrote an object (iso)."""
+    return elixir(CALENDAR.sub(iso, out.replace(b'ok(:hello world)', b'ok(:"hello world")')))
 
 # (program, status, standard output, standard error, environment, standard input) as the pinned compiler runs it
 RUNS=[('defmodule Main do\n'

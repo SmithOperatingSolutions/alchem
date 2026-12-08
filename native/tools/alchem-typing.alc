@@ -2260,7 +2260,7 @@ defmodule AlchemTyping do
                 if d.kind != "struct" do fail(e, "field access requires a struct, found " <> target) else
                   case Enum.find_index(d.fields, fn fd -> fd.name == tx(e, "Name") end) do
                     some(i) -> typed(Enum.at(types, i, ""), next)
-                    none -> fail(e, d.local <> " has no field " <> tx(e, "Name"))
+                    none -> if tx(e, "Name") == "__struct__" do struct_named(c, e, d, next) else fail(e, d.local <> " has no field " <> tx(e, "Name")) end
                   end
                 end
               none -> fail(e, "field access requires a struct, found " <> target)
@@ -6958,6 +6958,101 @@ defmodule AlchemTyping do
   # (A list of numbers that may be nil, Enum.sum of what Enum.at gave:
   # its values, Kernel._presents.)
   def library_call(c: Ctx, e: AlchemJson.J, entry: Lib, scope: map[string, string], want: string, f: Flow): result[tuple[string, Flow], tuple[string, string]] do
+    case struct_mapped(c, e, entry, scope, f) do
+      some(done) -> done
+      none -> library_called(c, e, entry, scope, want, f)
+    end
+  end
+  # Map.get, fetch, fetch!, has_key? and keys of a struct with a written
+  # atom key, as Elixir's: a struct is a map of its fields and :__struct__.
+  # The compiler is given the struct as a map of the one field asked for,
+  # %{x: (p).x} (or %{__struct__: Point} for a key it has not), written in
+  # its place (-2 with U+001C, AlchemTagged.wrap_edits), so that the map's
+  # function gives what it gives; Map.keys is given its list (-56).
+  def struct_mapped(c: Ctx, e: AlchemJson.J, entry: Lib, scope: map[string, string], f: Flow): option[result[tuple[string, Flow], tuple[string, string]]] do
+    given = its(e, "Args")
+    asked = entry.name in ["Map.get", "Map.fetch", "Map.fetch!", "Map.has_key?", "Map.keys"]
+    if not asked or given == [] do none else
+      case quietly(c, hd(given), scope, "", f) do
+        some(t) ->
+          case field_types(c, t, 0) do
+            some({d, types}) -> if d.kind == "struct" do some(struct_map_call(c, e, entry.name, d, types, given, scope, f)) else none end
+            none -> none
+          end
+        none -> none
+      end
+    end
+  end
+  # x.__struct__ of a struct or an exception: its module, as Elixir's
+  # (the compiler is given the module's name, written in its place: -2 with
+  # U+001C, AlchemTagged.wrap_edits).
+  def struct_named(c: Ctx, e: AlchemJson.J, d: Decl, f: Flow): result[tuple[string, Flow], tuple[string, string]] do
+    # (Read from a name, p.__struct__, the place it stands is the name's.)
+    if tx(g(e, "Left"), "Kind") != "name" do fail(e, "__struct__ is read here from a name: bind the struct to one first") else
+      present(c, e, "\u{1C}:\"Elixir." <> String.replace(d.local, "__dot__", ".") <> "\"")
+      typed("atom", f)
+    end
+  end
+  # Map.keys of a struct: its fields and :__struct__, as Elixir's (the
+  # compiler is given the list, -56).
+  def struct_keys(c: Ctx, e: AlchemJson.J, mt: string, f: Flow): result[tuple[string, Flow], tuple[string, string]] do
+    case field_types(c, mt, 0) do
+      some({d, _}) ->
+        if d.kind != "struct" do fail(e, "Map.keys requires a map") else
+          listed = "[" <> Enum.join(Enum.map(d.fields, fn fd -> ":" <> fd.name end) ++ [":__struct__"], ", ") <> "]"
+          note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), tx(e, "Kind") <> "\u{1F}" <> listed, -56))
+          typed("list[atom]", f)
+        end
+      none -> fail(e, "Map.keys requires a map")
+    end
+  end
+  # The atom a written key names, "" for another key.
+  def written_key(k: AlchemJson.J): string do
+    if tx(k, "Kind") == "literal" and tx(g(k, "Value"), "Kind") == "atom" do String.trim_leading(tx(g(k, "Value"), "Text"), ":") else "" end
+  end
+  def struct_map_call(c: Ctx, e: AlchemJson.J, name: string, d: Decl, types: list[string], given: list[AlchemJson.J], scope: map[string, string], f: Flow): result[tuple[string, Flow], tuple[string, string]] do
+    first = hd(given)
+    module = ":\"Elixir." <> String.replace(d.local, "__dot__", ".") <> "\""
+    key = written_key(Enum.at(given, 1, nojson()))
+    if name == "Map.keys" do
+      listed = "[" <> Enum.join(Enum.map(d.fields, fn fd -> ":" <> fd.name end) ++ [":__struct__"], ", ") <> "]"
+      note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), tx(e, "Kind") <> "\u{1F}" <> listed, -56))
+      typed("list[atom]", f)
+    else
+      if key == "" do error(at(e, name <> " of a struct takes a written atom key")) else
+        held = case Enum.find_index(d.fields, fn fd -> fd.name == key end) do
+          some(i) -> Enum.at(types, i, "")
+          none -> if key == "__struct__" do "atom" else "" end
+        end
+        struct_map_typed(c, e, name, module, key, held, first, given, scope, f)
+      end
+    end
+  end
+  def struct_map_typed(c: Ctx, e: AlchemJson.J, name: string, module: string, key: string, held: string, first: AlchemJson.J, given: list[AlchemJson.J], scope: map[string, string], f: Flow): result[tuple[string, Flow], tuple[string, string]] do
+    value = if held == "" or key == "__struct__" do "atom" else held end
+    # (Written as the compiler reads a map, keys with =>: the text is put in
+    # after AlchemTagged.keyed_edits.)
+    as_map = if held == "" or key == "__struct__" do "%{:__struct__ => " <> module <> "}" else "%{:" <> key <> " => \u{1D}." <> key <> "}" end
+    defaulted = name == "Map.get" and length(given) == 3
+    case ex(c, first, scope, "", false, f) do
+      error(s) -> error(s)
+      ok({_, next}) ->
+        present(c, first, "\u{1C}" <> as_map)
+        if name == "Map.has_key?" do typed("boolean", next) else
+          if name == "Map.fetch" do typed(posix_named(c, e, "Map.fetch", "option[" <> value <> "]"), next) else
+            if name == "Map.fetch!" do typed(value, next) else
+              if not defaulted do typed("option[" <> value <> "]", next) else
+                case ex(c, Enum.at(given, 2, nojson()), scope, value, false, next) do
+                  error(s) -> error(s)
+                  ok({dt, later}) -> if dt == value do typed(value, later) else error(at(Enum.at(given, 2, nojson()), "the default of Map.get of a struct is a " <> dt <> ", where the value at :" <> key <> " is a " <> value)) end
+                end
+              end
+            end
+          end
+        end
+    end
+  end
+  def library_called(c: Ctx, e: AlchemJson.J, entry: Lib, scope: map[string, string], want: string, f: Flow): result[tuple[string, Flow], tuple[string, string]] do
     given = its(e, "Args")
     maybe_numbers = entry.name in ["Enum.sum", "Enum.max", "Enum.min", "Enum.product"] and length(given) == 1 and quietly(c, hd(given), scope, "", f) in [some("list[option[integer]]"), some("list[option[float]]")]
     # (to_string of Elixir's value of one of several plain types: its text,
@@ -8463,7 +8558,7 @@ defmodule AlchemTyping do
                 error(s) -> error(s)
                 ok({mt, f1}) ->
                   case map_parts(mt) do
-                    none -> fail(e, n <> " requires a map")
+                    none -> if n == "Map.keys" do struct_keys(c, e, mt, f1) else fail(e, n <> " requires a map") end
                     some({k, v}) ->
                       if n == "Map.keys" do typed("list[" <> k <> "]", f1) else
                         if n == "Map.values" do typed("list[" <> v <> "]", f1) else
