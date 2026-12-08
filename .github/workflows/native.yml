@@ -542,6 +542,35 @@ jobs:
         run: |
           ./alchem.exe test -seed 7 testing/test/cart_test.alc | tee test.txt
           grep -q '^8 tests, 0 failures$' test.txt
+          # Two test files that each leave a mark and wait for the other's pass
+          # only when alchem test runs them at once (-jobs), as the fixtures
+          # gate checks on Linux and macOS: alchem.exe finds itself to run
+          # each file by an alchem of its own.
+          mkdir -p meet
+          here="$(pwd -W)"
+          cat > meet.tmpl <<'MEET'
+            defmodule MeetNAMETest do
+              test "meets OTHER" do
+                File.write!("DIR/ME.mark", "ME")
+                assert(waited("DIR/OTHER.mark", 400))
+              end
+
+              def waited(path: string, left: integer): boolean do
+                if File.exists?(path) do true else
+                  if left == 0 do false else
+                    Process.sleep(50)
+                    waited(path, left - 1)
+                  end
+                end
+              end
+            end
+          MEET
+          for pair in "a b" "b a"; do
+            set -- $pair
+            sed -e "s|NAME|${1^^}|; s|OTHER|$2|g; s|ME|$1|g; s|DIR|$here|g" meet.tmpl > "meet/meet_$1_test.alc"
+          done
+          ./alchem.exe test -seed 1 -jobs 2 meet | tee meet.txt
+          grep -q '^2 tests, 0 failures$' meet.txt
           ./alchem.exe build -o built.exe hello.alc
           test "$(./built.exe)" = 'Hello from native Alchem!'
           # A file of modules with no main, as a package is, that uses the
