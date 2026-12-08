@@ -225,7 +225,7 @@ Standard input is shared by all processes, and reads are serialized. A read wait
 
 ## Typed maps
 
-`map[K,V]` is an immutable map with homogeneous keys and values. Keys must be `integer`, `boolean` or `string`; values may be any supported type, including nested collections. A literal uses `%{key => value, ...}`. An empty `%{}` requires expected map type context, such as `empty: map[string,integer] = %{}` or a typed parameter/return. Keys and values infer left to right when no annotation is supplied.
+`map[K,V]` is an immutable map with homogeneous keys and values. Keys must be `integer`, `boolean` or `string`; values may be any supported type, including nested collections. A literal uses `%{key => value, ...}`; atom keys may be written as Elixir writes them, `%{name: value}`, with quotes for a key that is not a plain name (`%{"max size": 9}`), and `inspect` writes them so. An empty `%{}` requires expected map type context, such as `empty: map[string,integer] = %{}` or a typed parameter/return. Keys and values infer left to right when no annotation is supplied.
 
 ```elixir
 data = %{"count" => 3,"zero" => 0}
