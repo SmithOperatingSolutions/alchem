@@ -2964,7 +2964,64 @@ defmodule AlchemTagged do
     keyed = if keyed_first?(text) do sigils ++ keyed_edits(text, line_starts(text)) else sigils end
     guarded = if String.contains?(text, " when ") and String.contains?(text, "for") do keyed ++ for_when_edits(text, line_starts(text)) else keyed end
     ansi = if String.contains?(text, "IO.ANSI.format(") do guarded ++ ansi_edits(text, line_starts(text)) else guarded end
-    if String.contains?(text, "Duration.new!(") or String.contains?(text, ".shift(") do ansi ++ duration_edits(text, line_starts(text)) else ansi end
+    durations = if String.contains?(text, "Duration.new!(") or String.contains?(text, ".shift(") do ansi ++ duration_edits(text, line_starts(text)) else ansi end
+    if String.contains?(text, "_receive") do durations ++ receive_edits(text, line_starts(text)) else durations end
+  end
+  # Elixir's assert_receive(pattern, timeout) and the like, on the program's
+  # own mailbox (AlchemParse.own_receive): the receive they stand for, on
+  # their line.
+  def receive_edits(text: string, starts: map[integer, integer]): list[Edit] do
+    case AlchemLexer.scan(text) do
+      error(_) -> []
+      ok({tokens, _}) ->
+        items = Enum.map(tokens, fn t -> {t.kind, t.text, offset(text, starts, t.line, t.column)} end)
+        m = Map.new(Enum.map(Enum.with_index(items), fn {it, i} -> {i, it} end))
+        calls = Enum.filter(Enum.to_list(0..(length(items) - 1)), fn i -> own_receive_at?(m, i) end)
+        Enum.flat_map(calls, fn i -> own_receive_edit(text, m, i) end)
+    end
+  end
+  def own_receive_at?(m: map[integer, tuple[string, string, integer]], i: integer): boolean do
+    {kind, word, _} = item(m, i)
+    {next, _, _} = item(m, i + 2)
+    kind == "identifier" and word in ["assert_receive", "refute_receive", "assert_received", "refute_received"] and elem(item(m, i + 1), 0) == "(" and (next in ["string", "template", "integer", "float", "atom", "char", "{", "[", "%", "^", "%{"])
+  end
+  def own_receive_edit(text: string, m: map[integer, tuple[string, string, integer]], i: integer): list[Edit] do
+    {_, word, at} = item(m, i)
+    {_, _, open} = item(m, i + 1)
+    case receive_commas(m, i + 2, 0, []) do
+      none -> []
+      some({close, commas}) ->
+        bounds = [open] ++ commas ++ [close]
+        args = Enum.map(Enum.zip(Enum.drop(bounds, -1), tl(bounds)), fn {a, b} -> String.trim(binary_part(text, a + 1, b - a - 1)) end)
+        pat = hd(args)
+        asserting = String.starts_with?(word, "assert")
+        waits = Enum.at(args, 1, if String.ends_with?(word, "received") do "0" else "100" end)
+        failure = Enum.at(args, 2, if asserting do inspect("Assertion failed, no matching message after " <> waits <> "ms") else inspect("Unexpectedly received message") end)
+        # (The pattern stays where it is written, so that what the checker
+        # notes of it stands where it did: the receive's head is padded to
+        # the length of the name and its bracket.)
+        {_, _, from} = item(m, i + 2)
+        pattern_end = hd(Enum.drop(bounds, 1))
+        head = "receive do" <> String.duplicate(" ", from - at - 10)
+        # (The arm that passes writes nothing, a call of no value: a value
+        # there would need a note of the checker's, whose place is not
+        # written.)
+        tail = if asserting do " -> IO.write(\"\") after " <> waits <> " -> raise(" <> failure <> ") end" else " -> raise(" <> failure <> ") after " <> waits <> " -> IO.write(\"\") end" end
+        if from - at < 11 or String.trim(pat) == "" do [] else [%Edit{start: at, stop: from, text: head}, %Edit{start: pattern_end, stop: close + 1, text: tail}] end
+    end
+  end
+  # The closing bracket of the call and the commas between its arguments.
+  def receive_commas(m: map[integer, tuple[string, string, integer]], j: integer, depth: integer, commas: list[integer]): option[tuple[integer, list[integer]]] do
+    {kind, _, at} = item(m, j)
+    if kind == "EOF" do none else
+      if kind in ["(", "[", "{", "%{"] do receive_commas(m, j + 1, depth + 1, commas) else
+        if kind in [")", "]", "}"] and depth == 0 do some({at, commas}) else
+          if kind in [")", "]", "}"] do receive_commas(m, j + 1, depth - 1, commas) else
+            if kind == "," and depth == 0 do receive_commas(m, j + 1, depth, commas ++ [at]) else receive_commas(m, j + 1, depth, commas) end
+          end
+        end
+      end
+    end
   end
   # Duration.new!(hour: 1, microsecond: {5, 3}), Elixir's units of which the
   # microseconds are a pair: each other value written {value, 0}, the form
