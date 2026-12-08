@@ -259,6 +259,55 @@ end
 # calls, the last fn or data, keywords below, operators filled, a <> b <> c
 # broken after its first operand), arms below their heads where one was
 # written so, f.(x) on any callee, for and if bracketed as written, &f(&1).
+# A file mix format gives back unchanged, as alchem fmt must too: what the
+# parser rewrites as it reads (|| and && and !, a float's spelling, raise and
+# assert without brackets, operator atoms, an @type as written, @impl under
+# the function before) and a do ... end block an operator goes on from,
+# which the parser takes at a statement's place as Elixir does.
+KEPT_SPELLED = '''defmodule Spelled do
+  use GenServer
+
+  @type pair :: {atom, String.t()}
+
+  @impl true
+  def init(x), do: {:ok, x}
+  @impl true
+  def handle_call(:get, _from, s), do: {:reply, s, s}
+
+  def f(a, b) do
+    raise "x"
+    n = 1_000 + 0x1F + 1.0e3
+    ops = [:>=, :+, :==, :||, :"a b", :<>]
+    assert n > 0
+    {ops, a || (b && a), !b, !!a}
+  end
+
+  def g(c, xs) do
+    case xs do
+      _ ->
+        if c do
+          [1]
+        else
+          []
+        end ++ [2]
+    end
+  end
+
+  def h(c) do
+    s = if(c, do: "a", else: "b") <> "x"
+
+    b =
+      case c do
+        true -> [1]
+        _ -> []
+      end ++ [3]
+
+    {s, b}
+  end
+end
+'''
+
+
 KEPT_FITTING = r'''defmodule Fit1 do
   def main() do
     m = %{
@@ -587,6 +636,10 @@ def verify(compiler):
             work, done = program('kept_forms', KEPT_FORMS, ['fmt'], None)
             assert done.returncode == 0 and (work / 'm.alc').read_text() == KEPT_FORMS, (done, (work / 'm.alc').read_text())
 
+        def kept_spelled():
+            work, done = program('kept_spelled', KEPT_SPELLED, ['fmt'], None)
+            assert done.returncode == 0 and (work / 'm.alc').read_text() == KEPT_SPELLED, (done, (work / 'm.alc').read_text())
+
         def together():
             # alchem test runs a directory's files at once: two that each
             # wait for the other's mark pass only so; and what a directory's
@@ -666,7 +719,7 @@ def verify(compiler):
 
         jobs = [(lambda i=i: tests(i)) for i in range(len(parts))] + [kv, programs]
         jobs += [(lambda path=path: check(path)) for path in alone]
-        jobs += [(lambda c=c: reference(*c)) for c in REFERENCES] + [held, kept, kept_guards, kept_fitting, kept_functions, kept_forms, together, regexes, fetched]
+        jobs += [(lambda c=c: reference(*c)) for c in REFERENCES] + [held, kept, kept_guards, kept_fitting, kept_functions, kept_forms, kept_spelled, together, regexes, fetched]
         # Checked in the order of the text before: the programs checked, the
         # references and the programs formatted and run, the tests, kv and programs.
         first = len(parts) + 2
