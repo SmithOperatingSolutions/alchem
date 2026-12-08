@@ -543,7 +543,7 @@ defmodule AlchemParse do
         "{" -> sequence_pattern(adv(p), pat, "tuple", "}")
         "[" -> sequence_pattern(adv(p), pat, "list", "]")
         "identifier" -> name_pattern(adv(p), t, pat)
-        "sigil" -> sigil_pattern(adv(p), t, pat)
+        "sigil" -> sigil_or_calendar(adv(p), t, pat)
         _ ->
           if t.kind == "operator" and t.text == "<<" do bits_pattern(adv(p), pat, [], []) else
           if t.kind in ["integer", "float", "string", "atom", "operator"] do
@@ -618,6 +618,17 @@ defmodule AlchemParse do
   # A sigil as a pattern, as Elixir takes it: ~s and ~S a string, ~c and
   # ~C a list of code points, ~w and ~W a list of words (atoms with the
   # modifier a, charlists with c), each without interpolation.
+  def sigil_or_calendar(p: P, t: AlchemLexer.Token, pat: AlchemJson.J): result[tuple[AlchemJson.J, P], string] do
+    pieces = String.split(t.text, "\u{0}")
+    letter = Enum.at(pieces, 0, "")
+    if letter in ["D", "T", "N", "U"] and Enum.at(pieces, 2, "") == "" do calendar_sigil(p, t, pat, letter, Enum.at(pieces, 1, "")) else sigil_pattern(p, t, pat) end
+  end
+  def calendar_sigil(p: P, t: AlchemLexer.Token, pat: AlchemJson.J, letter: string, body: string): result[tuple[AlchemJson.J, P], string] do
+    fields = calendar_fields(letter, body)
+    # (The sigil kept, Sigil and SigilText, so that alchem fmt writes it as
+    # it was written.)
+    if length(fields) == 0 do error(problem(t.line, t.column, "~" <> letter <> " needs a valid ISO 8601 text")) else ok({added(calendar_pattern(pat, letter, fields), [{"Sigil", s(letter)}, {"SigilText", s(body)}]), p}) end
+  end
   def sigil_pattern(p: P, t: AlchemLexer.Token, pat: AlchemJson.J): result[tuple[AlchemJson.J, P], string] do
     pieces = String.split(t.text, "\u{0}")
     letter = Enum.at(pieces, 0, "")
@@ -638,6 +649,76 @@ defmodule AlchemParse do
       end
       ok({made_pat, p})
     end
+  end
+  # ~D, ~T, ~N and ~U as patterns, as Elixir takes them: the struct each
+  # stands for, with the fields its text writes ({label, text}; [] for text
+  # that is not of its form). A microsecond is "value.digits".
+  def calendar_fields(letter: string, body: string): list[tuple[string, string]] do
+    if letter == "D" do calendar_date(body) else
+      if letter == "T" do calendar_time(body) else calendar_moment(body, letter == "U") end
+    end
+  end
+  # ~N and ~U: a date and a time apart by a space or T, ~U's ending in Z.
+  def calendar_moment(body: string, zoned: boolean): list[tuple[string, string]] do
+    marked = String.ends_with?(body, "Z")
+    text = if marked do String.slice(body, 0, String.length(body) - 1) else body end
+    halves = String.split(String.replace(text, "T", " "), " ")
+    if length(halves) != 2 or zoned != marked do [] else calendar_joined(calendar_date(Enum.at(halves, 0, "")), calendar_time(Enum.at(halves, 1, "")), zoned) end
+  end
+  def calendar_joined(date: list[tuple[string, string]], time: list[tuple[string, string]], zoned: boolean): list[tuple[string, string]] do
+    if length(date) == 0 or length(time) == 0 do [] else
+      if zoned do date ++ time ++ [{"time_zone", "Etc/UTC"}, {"utc_offset", "0"}] else date ++ time end
+    end
+  end
+  def calendar_date(text: string): list[tuple[string, string]] do
+    below = String.starts_with?(text, "-")
+    rest = if below do String.slice(text, 1, String.length(text)) else text end
+    case String.split(rest, "-") do
+      [y, m, d] -> if calendar_digits?([y, m, d]) do [{"year", (if below do "-" else "" end) <> y}, {"month", m}, {"day", d}] else [] end
+      _ -> []
+    end
+  end
+  def calendar_time(text: string): list[tuple[string, string]] do
+    case String.split(text, ":") do
+      [h, mi, sec] ->
+        case String.split(sec, ".") do
+          [whole] -> if calendar_digits?([h, mi, whole]) do [{"hour", h}, {"minute", mi}, {"second", whole}, {"microsecond", "0.0"}] else [] end
+          [whole, frac] -> if calendar_digits?([h, mi, whole, frac]) and String.length(frac) <= 6 do [{"hour", h}, {"minute", mi}, {"second", whole}, {"microsecond", String.slice(frac <> "000000", 0, 6) <> "." <> Integer.to_string(String.length(frac))}] else [] end
+          _ -> []
+        end
+      _ -> []
+    end
+  end
+  def calendar_digits?(parts: list[string]): boolean do
+    Enum.all?(parts, fn part -> calendar_number?(part) end)
+  end
+  def calendar_number?(part: string): boolean do
+    if part == "" do false else String.match?(part, ~r/^[0-9]+$/) end
+  end
+  def calendar_pattern(pat: AlchemJson.J, letter: string, fields: list[tuple[string, string]]): AlchemJson.J do
+    name = case letter do
+      "D" -> "Date"
+      "T" -> "Time"
+      "N" -> "NaiveDateTime"
+      _ -> "DateTime"
+    end
+    children = Enum.map(fields, fn {label, text} -> calendar_field(pat, label, text) end)
+    set(pat, [{"Kind", s("struct")}, {"Name", s(name)}, {"Children", made(children)}, {"Labels", made_strs(Enum.map(fields, fn {label, _} -> label end))}])
+  end
+  def calendar_field(pat: AlchemJson.J, label: string, text: string): AlchemJson.J do
+    if label == "time_zone" do set(pat, [{"Kind", s("literal")}, {"Value", set(literal("string"), [{"Text", s(text)}])}]) else
+      if label == "microsecond" do
+        halves = String.split(text, ".")
+        set(pat, [{"Kind", s("tuple")}, {"Children", made([calendar_int(pat, Enum.at(halves, 0, "0")), calendar_int(pat, Enum.at(halves, 1, "0"))])}, {"Tail", nul()}])
+      else calendar_int(pat, text) end
+    end
+  end
+  def calendar_int(pat: AlchemJson.J, text: string): AlchemJson.J do
+    value = case Integer.parse(text) do
+      ok(v) -> v
+      error(_) -> 0
+    end
+    set(pat, [{"Kind", s("literal")}, {"Value", set(literal("integer"), [{"Integer", n(value)}])}])
   end
   # The text of a sigil that takes escapes, read as a string is.
   def sigil_pattern_text(body: string): string do
@@ -661,7 +742,7 @@ defmodule AlchemParse do
     end
   end
   def pattern_items(p: P, kind: string, done: list[AlchemJson.J]): result[tuple[tuple[list[AlchemJson.J], AlchemJson.J], P], string] do
-    with ok({child, p1}) <- pattern_of(p) do
+    with ok({child, p1}) <- item_pattern(p, kind) do
       if kind == "list" and peek(p1).kind == "|" do
         with ok({tail, p2}) <- pattern_of(adv(p1)) do ok({{Enum.reverse([child | done]), tail}, p2}) else
   error(why) -> error(why)
@@ -669,6 +750,25 @@ end
       else
         if peek(p1).kind != "," do ok({{Enum.reverse([child | done]), nul()}, p1}) else pattern_items(adv(p1), kind, [child | done]) end
       end
+    else
+      error(why) -> error(why)
+    end
+  end
+
+  # A list's item may be written key: pattern (keyword_pattern).
+  def item_pattern(p: P, kind: string): result[tuple[AlchemJson.J, P], string] do
+    if kind == "list" and keyword_next?(p) do keyword_pattern(p) else pattern_of(p) end
+  end
+  # key: pattern in a list pattern, as Elixir writes a keyword list: the
+  # tuple {:key, pattern}, with the key kept (Key) so that alchem fmt writes
+  # it as it was written.
+  def keyword_pattern(p: P): result[tuple[AlchemJson.J, P], string] do
+    t = peek(p)
+    key_name = key_text(t)
+    with ok({value, p1}) <- pattern_of(adv_n(p, 2)) do
+      pat = pattern(t.line, t.column)
+      key = set(pat, [{"Kind", s("literal")}, {"Value", set(literal("atom"), [{"Text", s(key_name)}])}])
+      ok({added(set(pat, [{"Kind", s("tuple")}, {"Children", made([key, value])}, {"Tail", nul()}]), [{"Key", s(key_name)}]), p1})
     else
       error(why) -> error(why)
     end
