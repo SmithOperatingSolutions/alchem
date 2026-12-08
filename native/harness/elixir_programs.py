@@ -31,7 +31,6 @@ PROGRAMS = ROOT / 'tests/elixir'
 WRITTEN = {
     'assertions_in_programs': 'assert_raise with an exception module; assert_receive and refute_receive on the mailbox of self()',
     'closures': 'a closure returned by an untyped function; a guard on an anonymous function clause',
-    'control_flow': 'a with of no else whose clause does not match gives that value (nil), where native gives :error (with a when a != nil <- List.first(xs))',
     'core_library': 'MapSet.new() bound without a type, its element type learned from a later put',
     'list_sharing': 'an untyped function given only as a capture to Enum.reduce from [] (&push/2)',
     'map_sharing': 'an untyped function given only as a capture to Enum.reduce from %{} (&record/2)',

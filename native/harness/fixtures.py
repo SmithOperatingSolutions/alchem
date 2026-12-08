@@ -155,6 +155,18 @@ KEPT_FORMS = '''defmodule Shop.Item do
     {w, :erlang.nif_error(:nif_not_loaded)}
   end
 end
+
+defmodule Shop.Order do
+  defstruct name: nil, tags: [], age: nil
+end
+
+defmodule Shop.Line do
+  defstruct [:sku, count: 1]
+end
+
+defmodule Shop.Note do
+  defstruct [:text, :at]
+end
 '''
 
 # Two test files that each leave a mark and wait for the other's: they pass
