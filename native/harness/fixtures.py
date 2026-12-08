@@ -89,6 +89,24 @@ end
 '''
 
 
+# A generator's guard (n when n != nil <- xs) and @derive, kept as written.
+KEPT_GUARDS = '''defmodule KeptGuards do
+  @moduledoc "One line, kept as written."
+  @derive JSON.Encoder
+
+  @typedoc "What a code is."
+  @type code :: integer
+
+  def main() do
+    IO.inspect(for(n when n != nil <- [1, nil], do: n))
+
+    for {k, v} when v > 1 <- [a: 1, b: 2] do
+      IO.inspect(k)
+    end
+  end
+end
+'''
+
 # Functions as Elixir's formatter keeps them (mix format gives this file
 # back unchanged): def f(x), do: value as written, past 98 columns with do:
 # on the next line; functions written one after another without a blank
@@ -267,6 +285,10 @@ def verify(compiler):
             work, done = program('kept', KEPT, ['fmt'], None)
             assert done.returncode == 0 and (work / 'm.alc').read_text() == KEPT, (done, (work / 'm.alc').read_text())
 
+        def kept_guards():
+            work, done = program('kept_guards', KEPT_GUARDS, ['fmt'], None)
+            assert done.returncode == 0 and (work / 'm.alc').read_text() == KEPT_GUARDS, (done, (work / 'm.alc').read_text())
+
         def kept_functions():
             work, done = program('kept_functions', KEPT_FUNCTIONS, ['fmt'], None)
             assert done.returncode == 0 and (work / 'm.alc').read_text() == KEPT_FUNCTIONS, (done, (work / 'm.alc').read_text())
@@ -333,9 +355,9 @@ def verify(compiler):
 
         jobs = [(lambda i=i: tests(i)) for i in range(len(parts))] + [kv, programs]
         jobs += [(lambda path=path: check(path)) for path in alone]
-        jobs += [(lambda c=c: reference(*c)) for c in REFERENCES] + [held, kept, kept_functions, kept_forms, together, regexes]
+        jobs += [(lambda c=c: reference(*c)) for c in REFERENCES] + [held, kept, kept_guards, kept_functions, kept_forms, together, regexes]
         # Checked in the order of the text before: the programs checked, the
-        # references and the three programs, the tests, kv and programs.
+        # references and the programs formatted and run, the tests, kv and programs.
         first = len(parts) + 2
         order = list(range(first, len(jobs))) + list(range(first))
         with ThreadPoolExecutor(threads.count()) as pool:
