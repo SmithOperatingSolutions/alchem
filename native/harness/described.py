@@ -1995,22 +1995,22 @@ def verify(compiler):
         # Every case is a program of its own: built and run side by side
         # (harness/threads.py), checked in the order written here.
         def ran(index,source,status,stdout,stderr):
-            result=subprocess.run([str(compiler)],input=source.encode(),capture_output=True,env={'PATH':''},timeout=120)
+            result=threads.run([str(compiler)],input=source.encode(),capture_output=True,env={'PATH':''},timeout=120)
             assert (result.returncode,result.stderr)==(0,b''),(source,result.returncode,result.stderr)
-            out=Path(d)/f'run{index}';out.unlink(missing_ok=True);out.write_bytes(result.stdout);out.chmod(0o700)
-            run=subprocess.run([str(out)],capture_output=True,env={'PATH':''},timeout=120)
+            out=Path(d)/f'run{index}';threads.executable(out,result.stdout)
+            run=threads.run([str(out)],capture_output=True,env={'PATH':''},timeout=120)
             assert (run.returncode,run.stdout,run.stderr)==(ended(status),options(stdout),options(stderr)),(source,run)
         def rejected(source):
-            result=subprocess.run([str(compiler)],input=source.encode(),capture_output=True,env={'PATH':''},timeout=120)
+            result=threads.run([str(compiler)],input=source.encode(),capture_output=True,env={'PATH':''},timeout=120)
             assert (result.returncode,result.stdout)==(65,b''),(source,result.returncode)
         def tested_file(index,files,entry,status,stdout,stderr):
             home=Path(d)/str(index);home.mkdir()
             for path,text in files.items():
                 (home/path).parent.mkdir(parents=True,exist_ok=True);(home/path).write_text(text)
-            result=subprocess.run([str(compiler)],input=bundler.bundle(home/entry),capture_output=True,env={'PATH':''},timeout=120)
+            result=threads.run([str(compiler)],input=bundler.bundle(home/entry),capture_output=True,env={'PATH':''},timeout=120)
             assert (result.returncode,result.stderr)==(0,b''),(entry,result.returncode,result.stderr)
-            out=Path(d)/f'test{index}';out.unlink(missing_ok=True);out.write_bytes(result.stdout);out.chmod(0o700)
-            run=subprocess.run([str(out)],capture_output=True,env={'PATH':''},cwd=home,timeout=120)
+            out=Path(d)/f'test{index}';threads.executable(out,result.stdout)
+            run=threads.run([str(out)],capture_output=True,env={'PATH':''},cwd=home,timeout=120)
             assert (run.returncode,re.sub(rb'\(\d+\.\dms\)',b'(Xms)',run.stdout),run.stderr)==(ended(status),tested(stdout),tested(stderr)),(entry,differ((run.returncode,run.stdout,run.stderr),(status,tested(stdout),tested(stderr))))
         jobs=[(lambda i=i,c=c:ran(i,*c)) for i,c in enumerate(RUNS)]
         jobs+=[(lambda s=s:rejected(s)) for s,_ in REJECTS]

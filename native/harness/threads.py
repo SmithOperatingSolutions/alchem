@@ -22,3 +22,39 @@ def ordered(pool, jobs, order=None, first=()):
     for i in (order if order is not None else range(len(jobs))):
         futures[i].result()
     return [future.result() for future in futures]
+
+
+# A gate whose threads write programs and run them meets a race of fork
+# and exec: while one thread writes a program, another thread's child,
+# forked but not yet replaced by what it runs, holds the file open for
+# writing, and running the program then fails with ETXTBSY ("Text file
+# busy"). The file is written under a name of its own and renamed into
+# place, so the moment it is open for writing is short and the name is
+# never half written; and a run that meets ETXTBSY is started again, as
+# the child that held the file has by then gone on to run its own program.
+ETXTBSY = 26
+
+
+def executable(path, data):
+    """Write data to path as a program this process will run."""
+    import threading
+    path = os.fspath(path)
+    temporary = f'{path}.{os.getpid()}.{threading.get_ident()}.part'
+    with open(temporary, 'wb') as out:
+        out.write(data)
+    os.chmod(temporary, 0o700)
+    os.replace(temporary, path)
+
+
+def run(*args, **kwargs):
+    """subprocess.run, started again where the program it runs was still
+    held open for writing by another thread's child (ETXTBSY)."""
+    import subprocess
+    import time
+    for attempt in range(200):
+        try:
+            return subprocess.run(*args, **kwargs)
+        except OSError as error:
+            if error.errno != ETXTBSY or attempt == 199:
+                raise
+            time.sleep(0.01)
