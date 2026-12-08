@@ -317,6 +317,7 @@ defmodule LibC do
   def compare(a, b) do
     <<x::little-signed-32>> = NIF.bytes(a, 4)
     <<y::little-signed-32>> = NIF.bytes(b, 4)
+
     cond do
       x < y -> -1
       x > y -> 1

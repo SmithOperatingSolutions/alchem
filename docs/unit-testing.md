@@ -201,7 +201,7 @@ Test files run in a random order, and so do the tests inside each. Every run end
 | `--trace` | print each test with its duration instead of a dot |
 | `--max-failures N` | stop each test file after `N` failures; the tests not run are counted as skipped |
 | `--timeout d` | the limit for one test, such as `5s` |
-| `--jobs N` | compile and run `N` test files at once; one per processor by default, and `1` runs them one at a time. The output is in the same order either way |
+| `--jobs N` | compile and run `N` test files at once; one per processor by default, and `1` runs them one at a time. The output is in the same order either way. With `--trace` or `--max-failures`, whose output and stop follow that order, the files run one at a time |
 | `--receive-timeout d` | how long `assert_receive` and `refute_receive` wait when a test gives no timeout; `100ms` by default |
 | `--cover` | report line coverage |
 | `--cover-min P` | with `--cover`, fail when total coverage is below `P` percent |

@@ -94,6 +94,70 @@ end
 # on the next line; functions written one after another without a blank
 # line stay so where each is one line, and one of several lines has a
 # blank line on each side; nothing added under @moduledoc or use.
+# What mix format gives back as it is: aliases (one, several, as:), a def
+# without brackets, blank lines around a body's statements of several lines,
+# an fn of clauses of two parameters, f.(x), x = case on the line after,
+# and :erlang.nif_error as written.
+KEPT_FORMS = '''defmodule Shop.Item do
+  alias Shop.Item
+  alias Tui.{Canvas, Widgets}
+  alias Tui.Widgets.Label, as: L
+
+  def load do
+    :ok
+  end
+
+  def pick(x) do
+    y = x + 1
+
+    cond do
+      y > 2 -> :big
+      true -> :small
+    end
+  end
+
+  def run() do
+    f = fn
+      {:a, n}, acc -> acc + n
+      {:b, n}, acc when acc > 0 -> acc - n
+      _, acc -> acc
+    end
+
+    g = fn a -> a end
+    f.(g.({:a, 1}), 2)
+  end
+
+  def bound(x) do
+    w =
+      case x do
+        1 -> :one
+        _ -> :other
+      end
+
+    {w, :erlang.nif_error(:nif_not_loaded)}
+  end
+end
+'''
+
+# Two test files that each leave a mark and wait for the other's: they pass
+# only when alchem test runs them at once (-jobs).
+MEET = '''defmodule MeetNAMETest do
+  test "meets OTHER" do
+    File.write!("DIR/ME.mark", "ME")
+    assert(waited("DIR/OTHER.mark", 400))
+  end
+
+  def waited(path: string, left: integer): boolean do
+    if File.exists?(path) do true else
+      if left == 0 do false else
+        Process.sleep(50)
+        waited(path, left - 1)
+      end
+    end
+  end
+end
+'''
+
 KEPT_FUNCTIONS = '''defmodule LibC do
   use NIF, linux: "libc.so.6", macos: "/usr/lib/libSystem.B.dylib"
 
@@ -207,6 +271,25 @@ def verify(compiler):
             work, done = program('kept_functions', KEPT_FUNCTIONS, ['fmt'], None)
             assert done.returncode == 0 and (work / 'm.alc').read_text() == KEPT_FUNCTIONS, (done, (work / 'm.alc').read_text())
 
+        def kept_forms():
+            work, done = program('kept_forms', KEPT_FORMS, ['fmt'], None)
+            assert done.returncode == 0 and (work / 'm.alc').read_text() == KEPT_FORMS, (done, (work / 'm.alc').read_text())
+
+        def together():
+            # alchem test runs a directory's files at once: two that each
+            # wait for the other's mark pass only so; and what a directory's
+            # tests print is what one after another gives (-jobs 1).
+            work = base / 'work' / 'together'
+            (work / 'meet').mkdir(parents=True)
+            for me, other in (('a', 'b'), ('b', 'a')):
+                (work / 'meet' / f'meet_{me}_test.alc').write_text(MEET.replace('NAME', me.upper()).replace('OTHER', other).replace('ME', me).replace('DIR', str(work)))
+            done = subprocess.run([str(alchem), 'test', '-seed', '1', '-jobs', '2', 'meet'], capture_output=True, text=True, cwd=work, env=env, timeout=600)
+            assert done.returncode == 0 and re.search(r'^2 tests, 0 failures$', done.stdout, re.M), ('meet', done.stdout[-2000:], done.stderr[-1000:])
+            shutil.copytree(REPOSITORY / 'examples/kv', work / 'kv')
+            runs = [subprocess.run([str(alchem), 'test', '-seed', '5', '-jobs', jobs, 'test'], capture_output=True, text=True, cwd=work / 'kv', env=env, timeout=1200) for jobs in ('1', '4')]
+            shown = [[line for line in r.stdout.split('\n') if not line.startswith('Finished in')] for r in runs]
+            assert [r.returncode for r in runs] == [0, 0] and shown[0] == shown[1], ('kv at once', runs[0].stdout[-1500:], runs[1].stdout[-1500:])
+
         def regexes():
             _, done = program('regexes', REGEXES, ['run'], None)
             assert (done.returncode, done.stdout, done.stderr) == (0, 'true\n"x+"\ntrue\n"y"\n"z"\n["a", "b"]\n', ''), done
@@ -250,7 +333,7 @@ def verify(compiler):
 
         jobs = [(lambda i=i: tests(i)) for i in range(len(parts))] + [kv, programs]
         jobs += [(lambda path=path: check(path)) for path in alone]
-        jobs += [(lambda c=c: reference(*c)) for c in REFERENCES] + [held, kept, kept_functions, regexes]
+        jobs += [(lambda c=c: reference(*c)) for c in REFERENCES] + [held, kept, kept_functions, kept_forms, together, regexes]
         # Checked in the order of the text before: the programs checked, the
         # references and the three programs, the tests, kv and programs.
         first = len(parts) + 2
