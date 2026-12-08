@@ -253,6 +253,27 @@ end
 '''
 
 
+# A package's file that matches the library's tagged results (#402).
+PACKAGED = '''defmodule Tagged do
+  def parsed(text: string): integer do
+    case Base.decode64(text) do
+      {:ok, raw} -> byte_size(raw)
+      :error -> -1
+    end
+  end
+
+  def held(): integer do
+    {:ok, agent} = Agent.start(fn -> 7 end)
+    Agent.get(agent, fn n -> n end)
+  end
+
+  def both(count: string, coded: string): tuple[integer, integer] do
+    {{n, ""}, {:ok, raw}} = {Integer.parse(count), Base.decode64(coded)}
+    {n, byte_size(raw)}
+  end
+end
+'''
+
 def verify(compiler):
     spec = spec_from_file_location('build_alchem', ROOT / 'scripts/build-alchem.py')
     builder = module_from_spec(spec)
@@ -324,6 +345,27 @@ def verify(compiler):
             shown = [[line for line in r.stdout.split('\n') if not line.startswith('Finished in')] for r in runs]
             assert [r.returncode for r in runs] == [0, 0] and shown[0] == shown[1], ('kv at once', runs[0].stdout[-1500:], runs[1].stdout[-1500:])
 
+        def fetched():
+            # A package's file, read from the package cache, is checked as a
+            # file beside the program is (#402): its tagged results build, and
+            # a refusal in it names the file and its line.
+            cache = base / 'package-cache'
+            files = cache / 'packages' / 'example.com' / 'acme' / 'tagged@v1.0.0' / 'files'
+            files.mkdir(parents=True)
+            (files.parent / 'h1').write_text('h1:Tagged=\n')
+            (files / 'tagged.alc').write_text(PACKAGED)
+            (files / 'broken.alc').write_text('defmodule Broken do\n  def bad(): integer do\n    "x"\n  end\nend\n')
+            work = base / 'work' / 'fetched'
+            work.mkdir(parents=True)
+            (work / 'm.alc').write_text('defmodule M do\n  import "example.com/acme/tagged@v1.0.0/tagged.alc"\n\n  def main() do\n'
+                                        '    IO.inspect({Tagged.parsed("YWJj"), Tagged.parsed("%"), Tagged.held(), Tagged.both("12", "YWI=")})\n  end\nend\n')
+            (work / 'b.alc').write_text('defmodule B do\n  import "example.com/acme/tagged@v1.0.0/broken.alc"\n\n  def main() do\n    IO.inspect(Broken.bad())\n  end\nend\n')
+            fenv = dict(env, ALCHEM_CACHE=str(cache))
+            done = subprocess.run([str(alchem), 'run', 'm.alc'], capture_output=True, text=True, cwd=work, env=fenv, timeout=600)
+            assert (done.returncode, done.stdout, done.stderr) == (0, '{3, -1, 7, {12, 2}}\n', ''), done
+            done = subprocess.run([str(alchem), 'check', 'b.alc'], capture_output=True, text=True, cwd=work, env=fenv, timeout=600)
+            assert done.returncode != 0 and f'{files}/broken.alc:3:' in done.stdout + done.stderr and 'E_COMPILE' not in done.stdout + done.stderr, done
+
         def regexes():
             _, done = program('regexes', REGEXES, ['run'], None)
             assert (done.returncode, done.stdout, done.stderr) == (0, 'true\n"x+"\ntrue\n"y"\n"z"\n["a", "b"]\n', ''), done
@@ -367,7 +409,7 @@ def verify(compiler):
 
         jobs = [(lambda i=i: tests(i)) for i in range(len(parts))] + [kv, programs]
         jobs += [(lambda path=path: check(path)) for path in alone]
-        jobs += [(lambda c=c: reference(*c)) for c in REFERENCES] + [held, kept, kept_guards, kept_functions, kept_forms, together, regexes]
+        jobs += [(lambda c=c: reference(*c)) for c in REFERENCES] + [held, kept, kept_guards, kept_functions, kept_forms, together, regexes, fetched]
         # Checked in the order of the text before: the programs checked, the
         # references and the programs formatted and run, the tests, kv and programs.
         first = len(parts) + 2
