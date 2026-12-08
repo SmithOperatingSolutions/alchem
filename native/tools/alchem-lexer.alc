@@ -702,16 +702,24 @@ defmodule AlchemLexer do
     end
   end
 
-  # An atom that is a comparison, :> or :>= as a match specification's
-  # guard names it ({:>, :"$1", 1}): where it ends, 0 for none.
+  # An atom that is an operator, :>= or :+ or :|| as Elixir writes them
+  # (a match specification's guard names :> and :>=, {:>, :"$1", 1}): where
+  # it ends, 0 for none. Only before what ends an element, so that :a and
+  # keywords and :: read as before.
   def operator_atom(s: string, i: integer, n: integer): integer do
     if i > 0 and (atom_before?(byte(s, i - 1)) or byte(s, i - 1) == 58) do 0 else
-      two = if i + 2 < n do part(s, i + 1, i + 3) else "" end
-      stop = if two in [">=", "=<", "==", "/=", "<="] do i + 3 else
-        if i + 1 < n and (byte(s, i + 1) == 62 or byte(s, i + 1) == 60) do i + 2 else 0 end
+      found = Enum.find(operator_atoms(), fn op -> i + 1 + byte_size(op) <= n and part(s, i + 1, i + 1 + byte_size(op)) == op end)
+      stop = case found do
+        some(op) -> i + 1 + byte_size(op)
+        none -> 0
       end
-      if stop > 0 and stop < n and byte(s, stop) in [44, 32, 125, 41, 93] do stop else 0 end
+      if stop > 0 and (stop == n or byte(s, stop) in [44, 32, 125, 41, 93, 10, 13]) do stop else 0 end
     end
+  end
+  # Elixir's operators that are atoms when written after a colon, the
+  # longest first.
+  def operator_atoms(): list[string] do
+    ["===", "!==", "&&&", "|||", "^^^", "<<<", ">>>", "~~~", ">=", "=<", "==", "/=", "<=", "!=", "&&", "||", "<>", "++", "--", "|>", "=~", "..", "<-", "\\\\", "+", "-", "*", "/", "<", ">", "!", "^", "@", "&", "|"]
   end
   def rest(at: At, r: integer, size: integer, two: string): result[At, string] do
     s = at.s

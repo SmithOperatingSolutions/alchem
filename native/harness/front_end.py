@@ -51,7 +51,20 @@ a short pipeline on one line; f.(x)'s dot is kept on any callee, for and
 if keep their brackets as written, a call's ending keyword list loses its
 brackets and a capture of a call or a literal is written &f(&1) (& &1
 before a name). Each format digest moved so was of what main's formatter
-gave, which the pinned compiler's formatter gave too."""
+gave, which the pinned compiler's formatter gave too.
+The formatter keeps every program: each text it formats parses, formatted,
+to the same program (positions, comments, a call's bare brackets and a
+bracketed block that is a whole statement aside: canonical), and
+formatting that again changes nothing. To keep that, 85 format digests
+moved from what the pinned formatter gave, each to mix format's text:
+- a doc's lines keep their trailing spaces, which are the doc's text;
+- a do ... end block before an operator is written as mix format writes
+  it, if c do ... end ++ rest (the parser reads it so, as Elixir does), and
+  an if of do: as if(c, do: a) <> rest; where the pinned one dropped the
+  brackets of (if ...) ++ rest, its text did not parse;
+- a float keeps its spelling (1.0e3, 1_000.5), as do || and &&, an @type
+  as written, raise, reraise, refute and assert written without brackets,
+  operator atoms (:>=, :+), and @impl written under the function before."""
 from pathlib import Path
 import hashlib
 import json
@@ -210,6 +223,55 @@ EXPLAINED = 1955
 PROBED = 392
 
 
+# A parse tree as its program, for the formatter's checks: positions and
+# comments left out, a call written without brackets as one with them
+# (Op "bare", which mix format also brackets), and a statement that only
+# holds a bracketed block, (if ... end) as an else branch, as that block
+# (Elixir's tree has no brackets either). Nothing else is forgiven.
+CANON_BLOCKS = ('if', 'case', 'cond', 'with', 'try', 'receive', 'for')
+
+
+def canonical(o):
+    if isinstance(o, dict):
+        expr = o.get('Expr')
+        if o.get('Kind') == 'call' and isinstance(expr, dict) and expr.get('Kind') == 'value' and len(expr.get('Body') or []) == 1 and not o.get('Pattern') and not o.get('Name'):
+            inner = expr['Body'][0]
+            if isinstance(inner, dict) and inner.get('Kind') in CANON_BLOCKS:
+                return canonical(inner)
+        out = {}
+        for k, v in o.items():
+            if k in ('Comments', 'Closing', 'Notes') or k.endswith('Line') or k.endswith('Column'):
+                continue
+            out[k] = canonical('' if k == 'Op' and v in ('keywords', 'bare') else v)
+        return out
+    if isinstance(o, list):
+        return [canonical(v) for v in o]
+    if isinstance(o, str):
+        return re.sub(r'\$\d+_\d+', '$P', o)
+    return o
+
+
+def program(line):
+    """The canonical program of a parser-dump line, None for a refusal."""
+    if not line:
+        return None
+    j = json.loads(line.decode('utf8', 'surrogateescape'))
+    return None if len(j) < 2 or j[1] == 'error' else json.dumps(canonical(j[1:]), sort_keys=True)
+
+
+def formatted_text(line):
+    """The text of a format-dump line, None for a refusal."""
+    if not line:
+        return None
+    j = json.loads(line.decode('utf8', 'surrogateescape'))
+    return j[1] if len(j) == 2 and isinstance(j[1], str) else None
+
+
+# Texts whose formatting may still change their program or not settle on
+# a second pass, with why. Only ever shrinks.
+UNKEPT = {}
+
+
 def verify(compiler):
     held = cases()
     spec = spec_from_file_location('build_alchem', ROOT / 'scripts/build-alchem.py')
@@ -243,6 +305,30 @@ def verify(compiler):
             assert digest(formats.get(str(path), b''), path) == case['format'], ('format', case['name'])
             assert digest(modules.get(str(path), b''), path) == case['module'], ('module', case['name'])
             refused += case['refused']
+        # The formatter keeps every program: what it writes parses to the
+        # same program (canonical), and formatting that again changes nothing.
+        again = []
+        for path in paths:
+            text = formatted_text(formats.get(str(path)))
+            if text is not None:
+                once = base / 'formatted' / path.name
+                once.parent.mkdir(exist_ok=True)
+                once.write_text(text, encoding='utf8', errors='surrogateescape')
+                again.append((path, once))
+        twice = [once for _, once in again]
+        with ThreadPoolExecutor(threads.count()) as pool:
+            runs = {name: [pool.submit(lines, base / name, twice[i::shares]) for i in range(shares)] for name in ('parser-dump', 'format-dump')}
+            trees2, formats2 = ({k: v for run in runs[name] for k, v in run.result().items()} for name in ('parser-dump', 'format-dump'))
+        unkept = []
+        for path, once in again:
+            if path.name in UNKEPT:
+                continue
+            if program(trees.get(str(path))) != program(trees2.get(str(once))):
+                unkept.append(('program', path.name))
+            elif formatted_text(formats2.get(str(once))) != once.read_text(encoding='utf8', errors='surrogateescape'):
+                unkept.append(('second format', path.name))
+        assert not unkept, ('formatting changes these programs or does not settle', unkept[:20], len(unkept))
+        kept = len(again)
         # The program the loader gives the checker, for every text the
         # loader is followed to its end for here: the pinned one, byte for
         # byte.
@@ -285,7 +371,7 @@ def verify(compiler):
             else:
                 assert quiet(seen, probe['text'], probe['check']), ('check of a probe', probe['text'], seen, probe['check'])
         assert answered >= PROBED, f'check answers {answered} of the {len(probes)} probes as the pinned command does, fewer than {PROBED}'
-    print(f'PASS front_end: {len(held)} texts lexed, parsed, formatted and lowered as the pinned compiler lexes, parses, formats and lowers them, byte for byte; {refused} of them refused with its message; {followed} loaded as its loader loads them; check gives the pinned message and --json diagnostic for {explained} of the {len(refusing)} texts the pinned compiler refuses, and no other message, and refuses none of the {len(accepting)} it accepts; {answered} of {len(probes)} probes of the walk over function bodies answered as the pinned command answers them')
+    print(f'PASS front_end: {len(held)} texts lexed, parsed, formatted and lowered as the pinned compiler lexes, parses, formats and lowers them, byte for byte; the {kept} it formats keep their program when formatted and do not change when formatted again; {refused} of them refused with its message; {followed} loaded as its loader loads them; check gives the pinned message and --json diagnostic for {explained} of the {len(refusing)} texts the pinned compiler refuses, and no other message, and refuses none of the {len(accepting)} it accepts; {answered} of {len(probes)} probes of the walk over function bodies answered as the pinned command answers them')
 
 
 if __name__ == '__main__':

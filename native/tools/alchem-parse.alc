@@ -945,7 +945,7 @@ end
                       links(p2, min, piped, compared, count + 1)
                     end
                   else
-                    links(p2, min, expr_of("binary", line, col, [{"Op", s(t.text)}, {"Left", left}, {"Right", right}]), compared or prec == 3, count + 1)
+                    links(p2, min, binary_of(p, t, left, right), compared or prec == 3, count + 1)
                   end
                 end
                 end
@@ -1355,7 +1355,7 @@ end
             spelled = String.starts_with?(t.text, "?") or String.contains?(t.text, "_") or String.contains?(t.text, "x") or String.contains?(t.text, "o") or String.contains?(t.text, "b")
             ok({set(e, [{"Kind", s("literal")}, {"Value", set(literal("integer"), [{"Integer", n(v)}, {"Text", s(if spelled do t.text else "" end)}])}]), adv(p)})
         end
-      "float" -> if not float_held?(t.text) do error(problem(t.line, t.column, "float outside 64-bit range")) else ok({set(e, [{"Kind", s("literal")}, {"Value", set(literal("float"), [{"Float", AlchemJson.J.number(float_json(t.text, false))}])}]), adv(p)}) end
+      "float" -> if not float_held?(t.text) do error(problem(t.line, t.column, "float outside 64-bit range")) else ok({set(e, [{"Kind", s("literal")}, {"Value", spelled_float(p, set(literal("float"), [{"Float", AlchemJson.J.number(float_json(t.text, false))}]), t.text)}]), adv(p)}) end
       "template" ->
         with ok({template, p1}) <- template(adv(p), t) do ok({set(template, [{"Heredoc", s(heredoc_of(p, t))}]), p1}) else
   error(why) -> error(why)
@@ -1836,6 +1836,23 @@ end
     end
   end
 
+  # A binary operation, and when formatting, how its operator was spelled
+  # where the lexer reads two spellings as one: || and && (or, and), so
+  # that the formatter writes them back as written.
+  def binary_of(p: P, t: AlchemLexer.Token, left: AlchemJson.J, right: AlchemJson.J): AlchemJson.J do
+    made = expr_of("binary", t.line, t.column, [{"Op", s(t.text)}, {"Left", left}, {"Right", right}])
+    spelled = op_spelling(p, t)
+    if spelled == "" do made else added(made, [{"Spelled", s(spelled)}]) end
+  end
+  def op_spelling(p: P, t: AlchemLexer.Token): string do
+    if not (t.text in ["or", "and"]) do "" else
+      case offset(p, t) do
+        none -> ""
+        some(at) -> if AlchemLexer.starts?(p.source, at, "||") do "||" else (if AlchemLexer.starts?(p.source, at, "&&") do "&&" else "" end) end
+      end
+    end
+  end
+
   # --- where a token is in the source ---------------------------------------------
 
   # The byte offset of a token, from the offsets at which its lines start.
@@ -1907,6 +1924,13 @@ end
   def line_of(v: AlchemJson.J): integer do AlchemJson.int_of(get(v, "Line")) end
   def column_of(v: AlchemJson.J): integer do AlchemJson.int_of(get(v, "Column")) end
 
+  # A float's text where the formatter must keep it (1.0e3, 1_000.5), as
+  # Spelling, which only the formatter reads (so only when the source is
+  # kept); none for one written as its digits are printed.
+  def spelled_float(p: P, v: AlchemJson.J, written: string): AlchemJson.J do
+    if p.source != "" and (String.contains?(written, "e") or String.contains?(written, "E") or String.contains?(written, "_")) do added(v, [{"Spelling", s(written)}]) else v end
+  end
+
   # A statement made of an expression: a call, or the output or assertion
   # of its one argument.
   def call_statement(st: AlchemJson.J, e: AlchemJson.J): result[AlchemJson.J, string] do
@@ -1966,10 +1990,31 @@ end
     end
   end
 
+  # A block statement an operator goes on from, as Elixir reads one:
+  # if c do [a] else [] end ++ rest, or case ... end <> text, is that
+  # expression, the block its first operand ((if ... end) ++ rest). Not a
+  # - on a new line, which starts the next statement.
+  def compound_continued(p: P, st: AlchemJson.J, t: AlchemLexer.Token): result[tuple[AlchemJson.J, P], string] do
+    case compound(p, st) do
+      ok({made, p1}) ->
+        next = peek(p1)
+        if next.kind == "operator" and precedence(next) >= 0 and not (next.text == "-" and new_line?(p1)) do
+          block_value = expr_of("value", t.line, t.column, [{"Body", AlchemJson.J.list([made])}])
+          with ok({whole, p2}) <- links(p1, 0, block_value, false, 0),
+               ok(called) <- call_statement(statement(t.line, t.column), whole) do
+            ok({called, p2})
+          else
+            error(why) -> error(why)
+          end
+        else ok({made, p1}) end
+      error(why) -> error(why)
+    end
+  end
+
   def one_statement(p: P, t: AlchemLexer.Token): result[tuple[AlchemJson.J, P], string] do
     st = statement(t.line, t.column)
     next = ahead(p, 1)
-    if t.kind == "identifier" and t.text in ["if", "unless", "case", "cond", "with", "receive"] and (t.text != "receive" or ahead(p, 1).text == "do") do compound(p, st) else
+    if t.kind == "identifier" and t.text in ["if", "unless", "case", "cond", "with", "receive"] and (t.text != "receive" or ahead(p, 1).text == "do") do compound_continued(p, st, t) else
       if t.kind == "identifier" and t.text == "check" and next.text == "all" and next.kind == "identifier" do check_all(p, st) else
         if t.text == "return" do
           with ok({e, p1}) <- expr_at(adv(p), 0) do ok({set(st, [{"Kind", s("return")}, {"Expr", e}]), p1}) else
@@ -3913,9 +3958,20 @@ end
         first = peek(p1)
         if first.kind != ":" or ahead(p1, 1).kind != ":" do error(problem(first.line, first.column, "expected :: after @" <> attribute <> " " <> name.text)) else
           none_yet: list[AlchemJson.J] = []
-          type_alternatives(adv_n(p1, 2), decl, attribute, name.text, none_yet)
+          case type_alternatives(adv_n(p1, 2), decl, attribute, name.text, none_yet) do
+            ok({made, pe}) -> ok({type_written(p, made, at.line, pe), pe})
+            error(why) -> error(why)
+          end
         end
       end
+    end
+  end
+  # When formatting, the lines an @type was written on, as written, for the
+  # formatter to keep (as @spec is kept).
+  def type_written(p: P, decl: AlchemJson.J, first: integer, pe: P): AlchemJson.J do
+    if p.source == "" do decl else
+      lines = Enum.slice(String.split(p.source, "\n"), first - 1, pe.last.line - first + 1)
+      added(decl, [{"Written", s(Enum.join(lines, "\n"))}])
     end
   end
   def type_alternatives(p: P, decl: AlchemJson.J, attribute: string, name: string, done: list[AlchemJson.J]): result[tuple[AlchemJson.J, P], string] do
