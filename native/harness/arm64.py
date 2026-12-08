@@ -80,14 +80,14 @@ def encoders(root,compiler):
         return f'Enum.concat({joined(calls[:middle])},{joined(calls[middle:])})'
     expression=joined([call for call,_ in CASES])
     source=f'defmodule ArmEncoders do\n{helpers}{body}  def native_compile(source: bytes): bytes do {expression} end\n  def main() do System.halt(0) end\nend\n'
-    built=subprocess.run([str(compiler)],input=source.encode(),capture_output=True,env={'PATH':''},timeout=300)
+    built=threads.run([str(compiler)],input=source.encode(),capture_output=True,env={'PATH':''},timeout=300)
     assert (built.returncode,built.stderr)==(0,b''),('encoder program',built.returncode,built.stderr)
-    program=root/'encoders';program.unlink(missing_ok=True);program.write_bytes(built.stdout);program.chmod(0o700)
-    got=subprocess.run([str(program)],input=b'',capture_output=True,timeout=60)
+    program=root/'encoders';threads.executable(program,built.stdout)
+    got=threads.run([str(program)],input=b'',capture_output=True,timeout=60)
     assert got.returncode==0,('encoder run',got)
     (root/'want.s').write_text('\n'.join(text for _,text in CASES)+'\n')
-    subprocess.run([str(TOOLS/'aarch64-linux-gnu-as'),str(root/'want.s'),'-o',str(root/'want.o')],check=True)
-    subprocess.run([str(TOOLS/'aarch64-linux-gnu-objcopy'),'-O','binary','-j','.text',str(root/'want.o'),str(root/'want.bin')],check=True)
+    threads.run([str(TOOLS/'aarch64-linux-gnu-as'),str(root/'want.s'),'-o',str(root/'want.o')],check=True)
+    threads.run([str(TOOLS/'aarch64-linux-gnu-objcopy'),'-O','binary','-j','.text',str(root/'want.o'),str(root/'want.bin')],check=True)
     want=(root/'want.bin').read_bytes()
     for index in range(0,max(len(want),len(got.stdout)),4):
         assert got.stdout[index:index+4]==want[index:index+4],('encoder word',index//4,got.stdout[index:index+4].hex(),want[index:index+4].hex())
@@ -107,12 +107,12 @@ def compiler_entry(root,compiler,arm):
     """ENTRY built for ARM64 answers as its x86-64 build does."""
     built=[]
     for name,which in (('x86',compiler),('arm',arm)):
-        made=subprocess.run([str(which)],input=ENTRY.encode(),capture_output=True,env={'PATH':''},timeout=120)
+        made=threads.run([str(which)],input=ENTRY.encode(),capture_output=True,env={'PATH':''},timeout=120)
         assert made.returncode==0,('compiler entry build',name,made.returncode,made.stderr)
-        path=root/f'entry-{name}';path.unlink(missing_ok=True);path.write_bytes(made.stdout);path.chmod(0o700);built.append(path)
+        path=root/f'entry-{name}';threads.executable(path,made.stdout);built.append(path)
     for given in INPUTS:
-        want=subprocess.run([str(built[0])],input=given,capture_output=True,timeout=120)
-        got=subprocess.run([*ARM64_RUN,str(built[1])],input=given,capture_output=True,timeout=120)
+        want=threads.run([str(built[0])],input=given,capture_output=True,timeout=120)
+        got=threads.run([*ARM64_RUN,str(built[1])],input=given,capture_output=True,timeout=120)
         assert (got.returncode,got.stdout,got.stderr)==(want.returncode,want.stdout,want.stderr)==(0,given[::-1]+b'\x07',b''),('compiler entry',len(given),got.returncode,got.stderr[:200])
     return len(INPUTS)
 
@@ -122,13 +122,13 @@ def self_hosted(root,compiler,arm):
     what the x86-64 compiler is."""
     spec=spec_from_file_location('alchem_bootstrap',ROOT/'scripts/bootstrap-alchem-compiler.py');bootstrap=module_from_spec(spec);spec.loader.exec_module(bootstrap)
     source=bootstrap.source_text('functions').encode()
-    made=subprocess.run([str(arm)],input=source,capture_output=True,env={'PATH':''},timeout=600)
+    made=threads.run([str(arm)],input=source,capture_output=True,env={'PATH':''},timeout=600)
     assert made.returncode==0 and made.stdout[18:20]==b'\xb7\x00',('the compiler built for ARM64',made.returncode,made.stderr[:200])
-    hosted=root/'compiler-arm64-hosted';hosted.unlink(missing_ok=True);hosted.write_bytes(made.stdout);hosted.chmod(0o700)
+    hosted=root/'compiler-arm64-hosted';threads.executable(hosted,made.stdout)
     # The x86-64 compiler's answer is made while QEMU runs the hosted one.
     with ThreadPoolExecutor(1) as aside:
         answered=aside.submit(subprocess.run,[str(compiler)],input=source,capture_output=True,env={'PATH':''},timeout=600)
-        again=subprocess.run([*ARM64_RUN,str(hosted)],input=source,capture_output=True,timeout=1200)
+        again=threads.run([*ARM64_RUN,str(hosted)],input=source,capture_output=True,timeout=1200)
         reference=answered.result()
     assert (again.returncode,again.stderr)==(0,b'') and again.stdout==reference.stdout,('the compiler under QEMU',again.returncode,again.stderr[:200],len(again.stdout),len(reference.stdout))
     return len(source)
@@ -141,14 +141,14 @@ def verify(compiler):
         root=Path(d)
         arm=root/'alchem-compiler-arm64'
         def run(index,source):
-            native=subprocess.run([str(compiler)],input=source.encode(),capture_output=True,env={'PATH':''},timeout=120)
-            reference=root/f'reference{index}';reference.unlink(missing_ok=True);reference.write_bytes(native.stdout);reference.chmod(0o700)
-            done=subprocess.run([str(reference)],capture_output=True,env={'PATH':''},timeout=120)
+            native=threads.run([str(compiler)],input=source.encode(),capture_output=True,env={'PATH':''},timeout=120)
+            reference=root/f'reference{index}';threads.executable(reference,native.stdout)
+            done=threads.run([str(reference)],capture_output=True,env={'PATH':''},timeout=120)
             expected=(done.returncode,done.stdout,done.stderr)
-            made=subprocess.run([str(arm)],input=source.encode(),capture_output=True,env={'PATH':''},timeout=120)
+            made=threads.run([str(arm)],input=source.encode(),capture_output=True,env={'PATH':''},timeout=120)
             assert made.returncode==0 and made.stdout[:4]==b'\x7fELF' and made.stdout[18:20]==b'\xb7\x00',('ARM64 compiler output',source,made.returncode,made.stdout[:20])
-            program=root/f'program{index}';program.unlink(missing_ok=True);program.write_bytes(made.stdout);program.chmod(0o700)
-            ran=subprocess.run([*ARM64_RUN,str(program)],capture_output=True,env={'PATH':''},timeout=120)
+            program=root/f'program{index}';threads.executable(program,made.stdout)
+            ran=threads.run([*ARM64_RUN,str(program)],capture_output=True,env={'PATH':''},timeout=120)
             assert (ran.returncode,ran.stdout,ran.stderr)==expected,('ARM64 run',source,ran.returncode,ran.stdout,ran.stderr[:300])
         # The encoders need no ARM64 compiler: they are checked while it is
         # built. Then what it compiles is run side by side (harness/threads.py)

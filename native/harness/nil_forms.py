@@ -23,6 +23,7 @@ from pathlib import Path
 import json
 import lzma
 import subprocess
+import threads
 import sys
 import tempfile
 from elixir_forms import bound, elixir, ended
@@ -42,14 +43,14 @@ def verify(compiler):
             number,(source,status,stdout,stderr)=item
             # An agent's start gives {:ok, agent} as in Elixir (elixir_forms.bound).
             source=bound(source)
-            built=subprocess.run([str(compiler)],input=source.encode(),capture_output=True,env={'PATH':''},timeout=120)
+            built=threads.run([str(compiler)],input=source.encode(),capture_output=True,env={'PATH':''},timeout=120)
             if status is None:
                 assert (built.returncode,built.stdout)==(65,b''),(source,built.returncode)
                 return 0
             assert (built.returncode,built.stderr)==(0,b''),(source,built.returncode,built.stderr)
-            out=Path(d)/f'p{number}';out.unlink(missing_ok=True);out.write_bytes(built.stdout);out.chmod(0o700)
+            out=Path(d)/f'p{number}';threads.executable(out,built.stdout)
             for attempt in range(50):
-                try:run=subprocess.run([str(out)],capture_output=True,env={'PATH':''},cwd=d,stdin=subprocess.DEVNULL,timeout=120);break
+                try:run=threads.run([str(out)],capture_output=True,env={'PATH':''},cwd=d,stdin=subprocess.DEVNULL,timeout=120);break
                 except OSError as error:
                     # Another thread's fork may still hold the file open for writing.
                     if error.errno!=26 or attempt==49:raise
