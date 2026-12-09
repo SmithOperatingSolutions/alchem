@@ -2965,3 +2965,253 @@
   def _nif_ok(r: integer): atom do
     :ok
   end
+# The key of a map whose keys are of several plain types
+# (spec/alchem-mixed-keys.md): a string whose order among such keys is
+# Elixir's order of a small map's keys: integers by value, then floats by
+# value, then atoms (true and false among them) by name, then strings.
+# An integer is "1a" and n + 2^63 for one below zero, "1b" and n for any
+# other, in 19 digits; a float "2a" or "2b" and its bits so ordered; an atom
+# "3" and its name; a string "4" and itself.
+#: _key_pad/1
+  def _key_pad(n: integer): string do
+    s = Integer.to_string(n)
+    String.duplicate("0", 19 - byte_size(s)) <> s
+  end
+#: _key_integer/1 needs _key_pad/1
+  def _key_integer(n: integer): string do
+    if n < 0 do "1a" <> Kernel._key_pad(n + 9223372036854775807 + 1) else "1b" <> Kernel._key_pad(n) end
+  end
+#: _key_float/1 needs _key_pad/1
+  def _key_float(x: float): string do
+    b: integer = Process.__any(x)
+    if b < 0 do "2a" <> Kernel._key_pad(0 - 1 - b) else "2b" <> Kernel._key_pad(b) end
+  end
+#: _key_atom/1 needs Atom.to_string/1
+  def _key_atom(a: atom): string do
+    "3" <> Atom.to_string(a)
+  end
+#: _key_boolean/1
+  def _key_boolean(b: boolean): string do
+    if b do "3true" else "3false" end
+  end
+#: _key_string/1
+  def _key_string(s: string): string do
+    "4" <> s
+  end
+#: _key_switch/1 needs _key_integer/1 _key_float/1 _key_atom/1 _key_boolean/1 Atom.to_string/1
+  def _key_switch(v: Binary.Switch__tagged): string do
+    case v do
+      Binary.Switch__tagged.__string__1(x) -> "4" <> x
+      Binary.Switch__tagged.__integer__1(x) -> Kernel._key_integer(x)
+      Binary.Switch__tagged.__float__1(x) -> Kernel._key_float(x)
+      Binary.Switch__tagged.__boolean__1(x) -> Kernel._key_boolean(x)
+      Binary.Switch__tagged.__atom__1(x) -> Kernel._key_atom(x)
+    end
+  end
+#: _key_atom_shown/1
+  def _key_atom_shown(rest: string): string do
+    if rest == "true" or rest == "false" or rest == "nil" do
+      rest
+    else
+      inspect(String.to_atom(rest))
+    end
+  end
+# The integer of an integer key, and the bits of a float key.
+#: _key_number/1 needs Kernel.binary_part/3
+  def _key_number(k: string): integer do
+    n = String.to_integer(binary_part(k, 2, 19))
+    if binary_part(k, 1, 1) == "a" do
+      n - 4611686018427387904 - 4611686018427387904
+    else
+      n
+    end
+  end
+#: _key_bits/1 needs Kernel.binary_part/3
+  def _key_bits(k: string): integer do
+    n = String.to_integer(binary_part(k, 2, 19))
+    if binary_part(k, 1, 1) == "a" do
+      0 - 1 - n
+    else
+      n
+    end
+  end
+#: _key_float_value/1 needs _key_bits/1 Binary._float/2
+  def _key_float_value(k: string): float do
+    Binary._float(Kernel._key_bits(k), 64)
+  end
+# The value a key stands for.
+#: _key_out/1 needs _key_number/1 _key_float_value/1 Kernel.binary_part/3
+  def _key_out(k: string): Binary.Switch__tagged do
+    rank = binary_part(k, 0, 1)
+    rest = binary_part(k, 1, byte_size(k) - 1)
+    if rank == "4" do Binary.Switch__tagged.__string__1(rest) else
+      if rank == "3" do
+        if rest == "true" do Binary.Switch__tagged.__boolean__1(true) else
+          if rest == "false" do Binary.Switch__tagged.__boolean__1(false) else Binary.Switch__tagged.__atom__1(String.to_atom(rest)) end
+        end
+      else
+        if rank == "1" do
+          Binary.Switch__tagged.__integer__1(Kernel._key_number(k))
+        else
+          Binary.Switch__tagged.__float__1(Kernel._key_float_value(k))
+        end
+      end
+    end
+  end
+#: _keys_out/1 needs _key_out/1 Enum.map/2
+  def _keys_out(l: list[string]): list[Binary.Switch__tagged] do
+    Enum.map(l, fn k -> Kernel._key_out(k) end)
+  end
+#: _keys_in/1 needs _key_switch/1 Enum.map/2
+  def _keys_in(l: list[Binary.Switch__tagged]): list[string] do
+    Enum.map(l, fn k -> Kernel._key_switch(k) end)
+  end
+#: _pairs_out/1 needs _key_out/1 Enum.map/2
+  def _pairs_out(l: list[tuple[string, v]]): list[tuple[Binary.Switch__tagged, v]] do
+    Enum.map(l, fn e -> {Kernel._key_out(elem(e, 0)), elem(e, 1)} end)
+  end
+#: _pairs_in/1 needs _key_switch/1 Enum.map/2
+  def _pairs_in(l: list[tuple[Binary.Switch__tagged, v]]): list[tuple[string, v]] do
+    Enum.map(l, fn e -> {Kernel._key_switch(elem(e, 0)), elem(e, 1)} end)
+  end
+# Such a map as the list of its pairs, in Elixir's order of them.
+#: _keyed_list/1 needs _pairs_out/1
+  def _keyed_list(m: map[string, v]): list[tuple[Binary.Switch__tagged, v]] do
+    Kernel._pairs_out(Map.to_list(m))
+  end
+# A key as inspect writes it, and as it stands in a map of atom keys alone
+# (%{d: 1}).
+#: _key_shown/1 needs _key_atom_shown/1 _key_number/1 _key_float_value/1 Kernel.binary_part/3
+  def _key_shown(k: string): string do
+    rank = binary_part(k, 0, 1)
+    rest = binary_part(k, 1, byte_size(k) - 1)
+    if rank == "4" do
+      inspect(rest)
+    else
+      if rank == "3" do
+        Kernel._key_atom_shown(rest)
+      else
+        if rank == "1" do
+          Integer.to_string(Kernel._key_number(k))
+        else
+          to_string(Kernel._key_float_value(k))
+        end
+      end
+    end
+  end
+#: _key_label/1 needs _key_shown/1 Kernel.binary_part/3
+  def _key_label(k: string): string do
+    s = Kernel._key_shown(k)
+    if binary_part(s, 0, 1) == ":" do binary_part(s, 1, byte_size(s) - 1) else s end
+  end
+# inspect of such a map, as Elixir writes it: key => value, or key: value
+# where every key is an atom; show writes a value.
+#: _keyed_shown/2 needs _keyed_join/4 _keyed_atoms/1
+  def _keyed_shown(m: map[string, v], show: fn[v, string]): string do
+    "%{" <> Kernel._keyed_join(Map.to_list(m), show, Kernel._keyed_atoms(Map.keys(m)), "") <> "}"
+  end
+#: _keyed_atoms/1 needs _keyed_atoms/1 Kernel.binary_part/3
+  def _keyed_atoms(ks: list[string]): boolean do
+    case ks do
+      [] -> false
+      [k | rest] -> if binary_part(k, 0, 1) == "3" do rest == [] or Kernel._keyed_atoms(rest) else false end
+    end
+  end
+#: _keyed_join/4 needs _keyed_join/4 _key_shown/1 _key_label/1
+  def _keyed_join(pairs: list[tuple[string, v]], show: fn[v, string], atoms: boolean, done: string): string do
+    case pairs do
+      [] -> done
+      [p | rest] ->
+        one = if atoms do Kernel._key_label(elem(p, 0)) <> ": " <> show(elem(p, 1)) else Kernel._key_shown(elem(p, 0)) <> " => " <> show(elem(p, 1)) end
+        Kernel._keyed_join(rest, show, atoms, if done == "" do one else done <> ", " <> one end)
+    end
+  end
+#: _keyed_inspect/2 needs _keyed_shown/2
+  def _keyed_inspect(m: map[string, v], show: fn[v, string]): map[string, v] do
+    IO.puts(Kernel._keyed_shown(m, show))
+    m
+  end
+# is_integer and the like of a value of several plain types, where the
+# answer is wanted as a value.
+#: _switch_is_integer/1
+  def _switch_is_integer(v: Binary.Switch__tagged): boolean do
+    case v do
+      Binary.Switch__tagged.__string__1(_) -> false
+      Binary.Switch__tagged.__integer__1(_) -> true
+      Binary.Switch__tagged.__float__1(_) -> false
+      Binary.Switch__tagged.__boolean__1(_) -> false
+      Binary.Switch__tagged.__atom__1(_) -> false
+    end
+  end
+#: _switch_is_float/1
+  def _switch_is_float(v: Binary.Switch__tagged): boolean do
+    case v do
+      Binary.Switch__tagged.__string__1(_) -> false
+      Binary.Switch__tagged.__integer__1(_) -> false
+      Binary.Switch__tagged.__float__1(_) -> true
+      Binary.Switch__tagged.__boolean__1(_) -> false
+      Binary.Switch__tagged.__atom__1(_) -> false
+    end
+  end
+#: _switch_is_binary/1
+  def _switch_is_binary(v: Binary.Switch__tagged): boolean do
+    case v do
+      Binary.Switch__tagged.__string__1(_) -> true
+      Binary.Switch__tagged.__integer__1(_) -> false
+      Binary.Switch__tagged.__float__1(_) -> false
+      Binary.Switch__tagged.__boolean__1(_) -> false
+      Binary.Switch__tagged.__atom__1(_) -> false
+    end
+  end
+#: _switch_is_boolean/1
+  def _switch_is_boolean(v: Binary.Switch__tagged): boolean do
+    case v do
+      Binary.Switch__tagged.__string__1(_) -> false
+      Binary.Switch__tagged.__integer__1(_) -> false
+      Binary.Switch__tagged.__float__1(_) -> false
+      Binary.Switch__tagged.__boolean__1(_) -> true
+      Binary.Switch__tagged.__atom__1(_) -> false
+    end
+  end
+#: _switch_is_atom/1
+  def _switch_is_atom(v: Binary.Switch__tagged): boolean do
+    case v do
+      Binary.Switch__tagged.__string__1(_) -> false
+      Binary.Switch__tagged.__integer__1(_) -> false
+      Binary.Switch__tagged.__float__1(_) -> false
+      Binary.Switch__tagged.__boolean__1(_) -> true
+      Binary.Switch__tagged.__atom__1(_) -> true
+    end
+  end
+#: _switch_is_number/1
+  def _switch_is_number(v: Binary.Switch__tagged): boolean do
+    case v do
+      Binary.Switch__tagged.__string__1(_) -> false
+      Binary.Switch__tagged.__integer__1(_) -> true
+      Binary.Switch__tagged.__float__1(_) -> true
+      Binary.Switch__tagged.__boolean__1(_) -> false
+      Binary.Switch__tagged.__atom__1(_) -> false
+    end
+  end
+# A map of one plain key type given a key of another: its keys as the
+# strings that stand for them, so the map holds keys of several types.
+#: _rekey_integer/1 needs _key_integer/1 Map.new/1 Enum.map/2
+  def _rekey_integer(m: map[integer, v]): map[string, v] do
+    Map.new(Enum.map(Map.to_list(m), fn e -> {Kernel._key_integer(elem(e, 0)), elem(e, 1)} end))
+  end
+#: _rekey_float/1 needs _key_float/1 Map.new/1 Enum.map/2
+  def _rekey_float(m: map[float, v]): map[string, v] do
+    Map.new(Enum.map(Map.to_list(m), fn e -> {Kernel._key_float(elem(e, 0)), elem(e, 1)} end))
+  end
+#: _rekey_string/1 needs _key_string/1 Map.new/1 Enum.map/2
+  def _rekey_string(m: map[string, v]): map[string, v] do
+    Map.new(Enum.map(Map.to_list(m), fn e -> {Kernel._key_string(elem(e, 0)), elem(e, 1)} end))
+  end
+#: _rekey_atom/1 needs _key_atom/1 Map.new/1 Enum.map/2
+  def _rekey_atom(m: map[atom, v]): map[string, v] do
+    Map.new(Enum.map(Map.to_list(m), fn e -> {Kernel._key_atom(elem(e, 0)), elem(e, 1)} end))
+  end
+#: _rekey_boolean/1 needs _key_boolean/1 Map.new/1 Enum.map/2
+  def _rekey_boolean(m: map[boolean, v]): map[string, v] do
+    Map.new(Enum.map(Map.to_list(m), fn e -> {Kernel._key_boolean(elem(e, 0)), elem(e, 1)} end))
+  end
