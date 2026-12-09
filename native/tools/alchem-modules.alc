@@ -1,5 +1,6 @@
 defmodule AlchemModules do
   import "alchem-lexer.alc"
+  import "alchem-dbg.alc"
   # Elixir's files of several modules. Each top-level defmodule of a file
   # is a unit of its own: the file's path reads as the module that defines
   # main (else the first), and dir/file.alc/Name.alc as module Name. A
@@ -173,11 +174,17 @@ defmodule AlchemModules do
         end
         body = Enum.join(if wrapped?(name) do mine else opened ++ Enum.drop(mine, 1) end, "\n")
         main_name = primary(text)
+        # (A name in a string or a comment names no module: dbg's place,
+        # "[file:3: Outer.Inner.f/0]", in a module within Outer.)
+        words = case AlchemLexer.scan(body) do
+          ok({tokens, _}) -> some(Enum.flat_map(tokens, fn k -> if k.kind == "string" or k.kind == "sigil" do [] else [k.text] end end))
+          error(_) -> none
+        end
         imports = Enum.flat_map(all, fn {other, _, _} ->
           seen = written_name(other)
           # The file's own module takes in each protocol and implementation.
           taken = name == main_name and wrapped?(other)
-          if other == name or (not taken and (seen == "" or not mentions?(body, seen))) do [] else
+          if other == name or (not taken and (seen == "" or not code_mentions?(body, words, seen))) do [] else
             # The file's own module is the file; the others within it.
             target = if other == main_name do (if own do base else "../" <> base end) else (if own do base <> "/" else "" end) <> other <> ".alc" end
             [" import \"" <> target <> "\""]
@@ -284,6 +291,12 @@ defmodule AlchemModules do
     count.("(") == count.(")") and count.("[") == count.("]") and count.("{") == count.("}")
   end
   # Whether text names a module: Name not within a longer name.
+  def code_mentions?(body: string, words: option[list[string]], name: string): boolean do
+    case words do
+      some(ws) -> Enum.any?(ws, fn w -> mentions?(w, name) end)
+      none -> mentions?(body, name)
+    end
+  end
   def mentions?(text: string, name: string): boolean do
     parts = String.split(text, name)
     pairs = Enum.zip(Enum.drop(parts, -1), Enum.drop(parts, 1))
@@ -424,10 +437,15 @@ defmodule AlchemModules do
   def read(path: string, given: fn[string, result[string, string]]): result[string, string] do
     read_file = fn(p: string): result[string, string] do
       case given.(p) do
-        ok(text0) ->
-          text = options_renamed(native_text(text0), String.ends_with?(p, ".exs"))
-          extra = imported_dotted(text, p, given)
-          ok(agent_used(operated(ported(siblings_imported(if String.ends_with?(p, ".exs") do tailed(mains_renamed(dotted_with(nested(expanded(text)), extra))) else dotted_with(nested(expanded(text)), extra) end, Path.dirname(p), given)))))
+        ok(as_written) ->
+          # (Elixir's dbg, first: as the file is written, AlchemDbg.)
+          case AlchemDbg.written(as_written, p) do
+            ok(text0) ->
+              text = options_renamed(native_text(text0), String.ends_with?(p, ".exs"))
+              extra = imported_dotted(text, p, given)
+              ok(agent_used(operated(ported(siblings_imported(if String.ends_with?(p, ".exs") do tailed(mains_renamed(dotted_with(nested(expanded(text)), extra))) else dotted_with(nested(expanded(text)), extra) end, Path.dirname(p), given)))))
+            error(why) -> error(why)
+          end
         error(why) -> error(why)
       end
     end

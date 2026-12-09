@@ -1,0 +1,237 @@
+defmodule DbgTest do
+  @moduletag area: "debugging"
+  # dbg/1,2 as Elixir's: what it writes to standard output, byte for byte
+  # (escapes included: Elixir formats them whatever the device), and the
+  # value it gives back. Each expectation is what Elixir 1.20 writes for
+  # the same test.
+
+  defmodule Shown do
+    def twice(n), do: dbg(n * 2)
+    def piped(xs) do
+      xs
+      |> Enum.map(fn x -> x + 1 end)
+      |> Enum.sum()
+      |> dbg(print_location: false)
+    end
+  end
+
+  # One entry: the code, faint " #=>", the value; a reset ends each write.
+  defp said(code, value), do: code <> "\e[2m #=>\e[0m " <> value
+  defp last(code, value), do: said(code, value) <> "\n\n\e[0m"
+  defp part(code, value), do: said(code, value) <> "\n\e[0m"
+  defp step(code, value), do: "\e[2m|> \e[0m" <> part(code, value)
+  defp last_step(code, value), do: "\e[2m|> \e[0m" <> last(code, value)
+  defp first_line(out), do: hd(String.split(out, "\n"))
+
+  describe "a value" do
+    test "is written with its code" do
+      assert(capture_io(fn -> dbg(1 + 2, print_location: false) end) == last("1 + 2", "3"))
+    end
+
+    test "is given back" do
+      capture_io(fn ->
+        assert(dbg(20, print_location: false) * 2 == 40)
+        assert(dbg("a", print_location: false) <> "b" == "ab")
+      end)
+    end
+
+    test "strings, atoms, nil and booleans" do
+      assert(capture_io(fn -> dbg("hi", print_location: false) end) == last("\"hi\"", "\"hi\""))
+      assert(capture_io(fn -> dbg(:ok, print_location: false) end) == last(":ok", ":ok"))
+      assert(capture_io(fn -> dbg(nil, print_location: false) end) == last("nil", "nil"))
+      assert(capture_io(fn -> dbg(1 > 2, print_location: false) end) == last("1 > 2", "false"))
+    end
+
+    test "floats" do
+      assert(capture_io(fn -> dbg(2.5 * 2, print_location: false) end) == last("2.5 * 2", "5.0"))
+      assert(capture_io(fn -> dbg(0.1 + 0.2, print_location: false) end) == last("0.1 + 0.2", "0.30000000000000004"))
+    end
+
+    test "lists, tuples and maps" do
+      assert(capture_io(fn -> dbg([1, 2] ++ [3], print_location: false) end) == last("[1, 2] ++ [3]", "[1, 2, 3]"))
+      assert(capture_io(fn -> dbg({:ok, "a"}, print_location: false) end) == last("{:ok, \"a\"}", "{:ok, \"a\"}"))
+      assert(capture_io(fn -> dbg(%{a: 1, b: [2]}, print_location: false) end) == last("%{a: 1, b: [2]}", "%{a: 1, b: [2]}"))
+      assert(capture_io(fn -> dbg(Map.put(%{"k" => 1}, "j", 2), print_location: false) end) == last("Map.put(%{\"k\" => 1}, \"j\", 2)", "%{\"j\" => 2, \"k\" => 1}"))
+    end
+
+    test "a name" do
+      x = 5
+      assert(capture_io(fn -> dbg(x, print_location: false) end) == last("x", "5"))
+    end
+
+    test "code as the formatter writes it" do
+      assert(capture_io(fn -> dbg([1,2,3], print_location: false) end) == last("[1, 2, 3]", "[1, 2, 3]"))
+      assert(capture_io(fn -> dbg(Enum.map(1..3, &(&1 + 1)), print_location: false) end) == last("Enum.map(1..3, &(&1 + 1))", "[2, 3, 4]"))
+    end
+
+    test "numbers by their value" do
+      assert(capture_io(fn -> dbg(1_000 + 0x1F, print_location: false) end) == last("1000 + 31", "1031"))
+      assert(capture_io(fn -> dbg(100000, print_location: false) end) == last("100_000", "100000"))
+      assert(capture_io(fn -> dbg(1.5e3, print_location: false) end) == last("1500.0", "1500.0"))
+      assert(capture_io(fn -> dbg(?a, print_location: false) end) == last("97", "97"))
+    end
+
+    test "a long value laid out at 80 columns" do
+      out = capture_io(fn -> dbg(Enum.to_list(1..30), print_location: false) end)
+      assert(out == last("Enum.to_list(1..30)", "[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22,\n 23, 24, 25, 26, 27, 28, 29, 30]"))
+    end
+
+    test "a string over lines" do
+      assert(capture_io(fn -> dbg("a\nb", print_location: false) end) == last("\"a\\nb\"", "\"a\\nb\""))
+    end
+  end
+
+  describe "the place" do
+    test "file, line, module and test" do
+      out = capture_io(fn -> dbg(:here) end)
+      assert(first_line(out) =~ ~r/^\x1b\[36m\x1b\[3m\[.*dbg_test\.[a-z]+:86: DbgTest\."test the place file, line, module and test"\/1\]\x1b\[0m$/)
+      assert(String.ends_with?(out, "\n\e[0m" <> last(":here", ":here")))
+    end
+
+    test "a function of another module" do
+      out = capture_io(fn -> assert(Shown.twice(4) == 8) end)
+      assert(first_line(out) =~ ~r/:9: DbgTest\.Shown\.twice\/1\]\x1b\[0m$/)
+      assert(String.ends_with?(out, last("n * 2", "8")))
+    end
+
+    test "a closure names the function it is in" do
+      out = capture_io(fn -> Enum.map([7], fn n -> dbg(n) end) end)
+      assert(first_line(out) =~ ~r/: DbgTest\."test the place a closure names the function it is in"\/1\]\x1b\[0m$/)
+    end
+
+    test "print_location: false leaves it out" do
+      assert(capture_io(fn -> dbg(1, print_location: false) end) == last("1", "1"))
+    end
+  end
+
+  describe "pipes" do
+    test "piped into dbg: each step" do
+      out = capture_io(fn -> [1, 2, 3] |> Enum.map(fn n -> n * 2 end) |> Enum.sum() |> dbg(print_location: false) end)
+      assert(out == part("[1, 2, 3]", "[1, 2, 3]") <> step("Enum.map(fn n -> n * 2 end)", "[2, 4, 6]") <> last_step("Enum.sum()", "12"))
+    end
+
+    test "written in dbg" do
+      out = capture_io(fn -> dbg([3, 1, 2] |> Enum.sort(), print_location: false) end)
+      assert(out == part("[3, 1, 2]", "[3, 1, 2]") <> last_step("Enum.sort()", "[1, 2, 3]"))
+    end
+
+    test "the value is given on" do
+      capture_io(fn ->
+        assert(([1, 2] |> Enum.sum() |> dbg(print_location: false)) + 1 == 4)
+      end)
+    end
+
+    test "over several lines, in another module" do
+      out = capture_io(fn -> assert(Shown.piped([1, 2]) == 5) end)
+      assert(out == part("xs", "[1, 2]") <> step("Enum.map(fn x -> x + 1 end)", "[2, 3]") <> last_step("Enum.sum()", "5"))
+    end
+
+    test "a value alone piped into dbg" do
+      assert(capture_io(fn -> 5 |> dbg(print_location: false) end) == last("5", "5"))
+    end
+  end
+
+  describe "and, or, && and ||" do
+    test "each left part, then the whole" do
+      x = 3
+      out = capture_io(fn -> dbg(x > 1 and x < 5, print_location: false) end)
+      assert(out == part("x > 1", "true") <> last("x > 1 and x < 5", "true"))
+    end
+
+    test "three parts" do
+      a = true
+      b = false
+      out = capture_io(fn -> dbg(a and b or a, print_location: false) end)
+      assert(out == part("a", "true") <> part("a and b", "false") <> last("(a and b) or a", "true"))
+    end
+
+    test "|| gives the first value that is not false or nil" do
+      out = capture_io(fn -> assert(dbg(false || 7, print_location: false) == 7) end)
+      assert(out == part("false", "false") <> last("false || 7", "7"))
+    end
+  end
+
+  describe "if and case" do
+    test "an if: its condition, then the if" do
+      x = 3
+      out = capture_io(fn -> dbg(if x > 1 do :big else :small end, print_location: false) end)
+      assert(out == "If condition:\n" <> last("x > 1", "true") <> "If expression:\n" <> last("if x > 1 do\n  :big\nelse\n  :small\nend", ":big"))
+    end
+
+    test "an if written with do:" do
+      x = 0
+      out = capture_io(fn -> assert(dbg(if x > 1, do: "big", else: "small") == "small") end)
+      assert(String.ends_with?(out, "If condition:\n" <> last("x > 1", "false") <> "If expression:\n" <> last("if x > 1 do\n  \"big\"\nelse\n  \"small\"\nend", "\"small\"")))
+    end
+
+    test "an if in brackets" do
+      x = 2
+      out = capture_io(fn -> dbg(if(x > 1, do: :yes, else: :no), print_location: false) end)
+      assert(out == "If condition:\n" <> last("x > 1", "true") <> "If expression:\n" <> last("if x > 1 do\n  :yes\nelse\n  :no\nend", ":yes"))
+    end
+
+    test "a case: its argument, then the clause that matched" do
+      for {x, n, said_value} <- [{1, "1", ":one"}, {2, "2", ":two"}, {9, "3", ":other"}] do
+        out = capture_io(fn ->
+          dbg(case x do
+            1 -> :one
+            2 -> :two
+            _ -> :other
+          end, print_location: false)
+        end)
+        assert(out == "Case argument:\n" <> last("x", Integer.to_string(x)) <> "Case expression (clause #" <> n <> " matched):\n" <> last("case x do\n  1 -> :one\n  2 -> :two\n  _ -> :other\nend", said_value))
+      end
+    end
+
+    test "a case with guards gives its value back" do
+      capture_io(fn ->
+        y = dbg(case {3, 4} do
+          {a, b} when a > b -> a
+          {_, b} -> b
+        end, print_location: false)
+        assert(y == 4)
+      end)
+    end
+  end
+
+  describe "options" do
+    test "inspect's limit:" do
+      assert(capture_io(fn -> dbg([1, 2, 3], limit: 2, print_location: false) end) == last("[1, 2, 3]", "[1, 2, ...]"))
+    end
+
+    test "written in brackets" do
+      assert(capture_io(fn -> dbg([1, 2, 3], [limit: 1, print_location: false]) end) == last("[1, 2, 3]", "[1, ...]"))
+    end
+
+    test "width:" do
+      out = capture_io(fn -> dbg(%{a: 1, b: [1, 2]}, width: 5, print_location: false) end)
+      assert(out == last("%{a: 1, b: [1, 2]}", "%{\n  a: 1,\n  b: [1,\n   2]\n}"))
+    end
+
+    test "syntax_colors: [] writes no escapes" do
+      assert(capture_io(fn -> dbg(1 + 1, syntax_colors: [], print_location: false) end) == "1 + 1 #=> 2\n\n")
+      out = capture_io(fn -> [2] |> Enum.sum() |> dbg(syntax_colors: [], print_location: false) end)
+      assert(out == "[2] #=> [2]\n|> Enum.sum() #=> 2\n\n")
+    end
+  end
+
+  describe "where dbg is" do
+    test "in a task" do
+      out = capture_io(fn ->
+        t = Task.async(fn -> dbg(:in_task, print_location: false) end)
+        assert(Task.await(t) == :in_task)
+      end)
+      assert(out == last(":in_task", ":in_task"))
+    end
+
+    test "inside another dbg" do
+      out = capture_io(fn -> assert(dbg(dbg(1, print_location: false) + 1, print_location: false) == 2) end)
+      assert(out == last("1", "1") <> last("dbg(1, print_location: false) + 1", "2"))
+    end
+
+    test "in each turn of a comprehension" do
+      out = capture_io(fn -> for n <- [1, 2], do: dbg(n * 10, print_location: false) end)
+      assert(out == last("n * 10", "10") <> last("n * 10", "20"))
+    end
+  end
+end
