@@ -418,8 +418,10 @@ VERSIONS = re.compile(r'\bVersion\.parse|%Version\{')
 def started(text):
     """Whether a text calls a function whose result follows Elixir where the
     reference's did not, or divides: / gives a float, as Elixir's, where the
-    reference's divided integers to an integer."""
-    return bool(STARTED.search(text)) or bool(SWITCHES.search(text)) or bool(VERSIONS.search(text)) or '/' in HIDDEN.sub('', text)
+    reference's divided integers to an integer; or that expects the
+    reference's failure of Map.fetch!, "map key not found", where Elixir's
+    KeyError names the key and the map."""
+    return 'map key not found' in text or bool(STARTED.search(text)) or bool(SWITCHES.search(text)) or bool(VERSIONS.search(text)) or '/' in HIDDEN.sub('', text)
 
 
 def bound(text):
