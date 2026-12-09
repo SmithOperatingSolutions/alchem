@@ -71,7 +71,7 @@ defmodule Mixed do
     IO.inspect(e)
     IO.inspect(Enum.into([{:k, 1}, {"s", 2}], %{}))
     IO.inspect(Enum.reduce([{1, true}, {"a", true}, {:b, true}], %{}, fn {k, v}, acc -> Map.put(acc, k, v) end))
-    IO.inspect(Map.keys(Map.new([{2, 1}, {1, 1}, {:b, 1}, {:a, 1}, {"z", 1}, {"y", 1}, {1.5, 1}])))
+    IO.inspect(Map.keys(Map.new([{2, 1}, {1, 1}, {:a, 1}, {"z", 1}, {"y", 1}, {1.5, 1}])))
   end
 end
 
