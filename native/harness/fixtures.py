@@ -689,6 +689,19 @@ def verify(compiler):
                 _, done = program('refused-' + name, 'defmodule M do\n  def main() do\n' + body + '  end\nend\n', ['check'], None)
                 assert done.returncode != 0 and said in done.stdout + done.stderr, (name, done.stdout, done.stderr)
 
+        def refused_tested():
+            # A type test, or == nil, of a value whose type each call gives
+            # (a type variable): refused with its place and what to write,
+            # not answered false when compiling.
+            told = " tests a value whose type each call gives, which is not known when compiling; tell the values apart in clauses (def f(x) when "
+            cases = [('tested_written', 'defmodule M do\n  def f(x: a): boolean do\n    is_integer(x)\n  end\n  def main() do\n    IO.inspect(f(1))\n  end\nend\n', 'm.alc:3:5: is_integer(x)' + told + 'is_integer(x) -> ...), or write the parameter\'s type'),
+                     ('nil_written', 'defmodule M do\n  def f(x: a): boolean do\n    x == nil\n  end\n  def main() do\n    IO.inspect(f(1))\n  end\nend\n', 'm.alc:3:7: x == nil' + told + 'is_nil(x) -> ...), or write the parameter\'s type'),
+                     ('tested_given', 'defmodule M do\n  def f(x), do: is_integer(x)\n  def main() do\n    IO.inspect(f(1))\n    IO.inspect(f("a"))\n  end\nend\n', 'm.alc:2:17: is_integer(x)' + told),
+                     ('nil_given', 'defmodule M do\n  def missing(list), do: Enum.count(list, fn x -> x == nil end)\n  def main() do\n    IO.inspect(missing([1, nil]))\n    IO.inspect(missing([1, 2]))\n  end\nend\n', 'm.alc:2:53: x == nil' + told)]
+            for name, source, said in cases:
+                _, done = program('refused-' + name, source, ['check'], None)
+                assert done.returncode != 0 and said in done.stdout + done.stderr, (name, done.stdout, done.stderr)
+
         def kept_spelled():
             work, done = program('kept_spelled', KEPT_SPELLED, ['fmt'], None)
             assert done.returncode == 0 and (work / 'm.alc').read_text() == KEPT_SPELLED, (done, (work / 'm.alc').read_text())
@@ -774,7 +787,7 @@ def verify(compiler):
 
         jobs = [(lambda i=i: tests(i)) for i in range(len(parts))] + [kv, programs]
         jobs += [(lambda path=path: check(path)) for path in alone]
-        jobs += [(lambda c=c: reference(*c)) for c in REFERENCES] + [held, kept, kept_guards, kept_fitting, kept_functions, kept_forms, kept_spelled, kept_keyword_blocks, refused_logic, refused_keys, together, regexes, fetched]
+        jobs += [(lambda c=c: reference(*c)) for c in REFERENCES] + [held, kept, kept_guards, kept_fitting, kept_functions, kept_forms, kept_spelled, kept_keyword_blocks, refused_logic, refused_keys, refused_tested, together, regexes, fetched]
         # Checked in the order of the text before: the programs checked, the
         # references and the programs formatted and run, the tests, kv and programs.
         first = len(parts) + 2
