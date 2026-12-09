@@ -30,6 +30,7 @@ WORK=ROOT/'build/dev'
 # Module name -> call. Stage gates take one compiler; the two older gates
 # take frontend/backends plus saved compilers.
 GATES={
+    'tools_lint':'verify(compiler)',
     'alchem_compiler':'verify(frontend,[backend]*2,[compiler]*2)',
     'alchem_byte_compiler':'verify(frontend,[backend]*2,[compiler]*2)',
     'enum_library':'verify(compiler)',
@@ -212,7 +213,7 @@ def build(from_source=False,converge=False):
 FRESH=False
 
 # Gates that measure time or memory, or wait for one another's programs.
-TIMED={'ahead_pool','speed','long_bodies','fuzz','check_scaling','past_limit','nodes','memory_reclaim','collection_memory','compiler_memory','tls','network','processes'}
+TIMED={'tools_lint','ahead_pool','speed','long_bodies','fuzz','check_scaling','past_limit','nodes','memory_reclaim','collection_memory','compiler_memory','tls','network','processes'}
 
 
 def run_gate(name,frontend,backend,compiler):
@@ -350,6 +351,12 @@ def main():
         print(f'part {k} of {n}: {", ".join(selected)}',flush=True)
     if not selected and not args.build_only:sys.exit(f'No gate matches {args.gates}; see --list')
     started=time.monotonic()
+    # What the compiler would refuse in its own tools and library with no
+    # place, said with its place before anything is built.
+    spec=importlib.util.spec_from_file_location('tools_lint',ROOT/'harness/tools_lint.py')
+    lint=importlib.util.module_from_spec(spec);spec.loader.exec_module(lint)
+    lint.examples_checked();lint.lint()
+    print(f'tools lint: nothing the compiler refuses without a place ({time.monotonic()-started:.1f}s)',flush=True)
     if args.converge and not args.build_only:sys.exit('--converge makes a compiler for a release: it goes with --build-only')
     frontend,backend,compiler=build(args.seed,args.converge)
     if args.build_only:return

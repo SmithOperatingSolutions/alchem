@@ -92,9 +92,9 @@ def included(name):
     return re.sub(r'[A-Za-z_][A-Za-z_0-9]*',lambda m:alias.get(m[0],m[0]),text)
 
 
-def entries():
+def entries(root=ROOT):
     found=[]
-    for path in sorted((ROOT/'library').glob('*.alc')):
+    for path in sorted((root/'library').glob('*.alc')):
         module=path.stem;current=None
         for number,line in enumerate(path.read_text().split('\n'),1):
             # Where the function starts, for a refusal of it (places()).
@@ -105,7 +105,7 @@ def entries():
                 current={'module':module,'name':kind[1],'arity':0,'form':1,'needs':[],'text':'','struct':True,'also':(kind[2] or '').split()}
                 found.append(current);continue
             if head:
-                current={'module':module,'name':head[1],'arity':int(head[2]),'form':int(head[3] or 1),'needs':[((n.split('.')[0] if '.' in n else module),n.split('.')[-1].split('/')[0],n.split('/')[1]) for n in (head[5] or '').split()],'text':'','exact':bool(head[4])}
+                current={'head':number,'module':module,'name':head[1],'arity':int(head[2]),'form':int(head[3] or 1),'needs':[((n.split('.')[0] if '.' in n else module),n.split('.')[-1].split('/')[0],n.split('/')[1]) for n in (head[5] or '').split()],'text':'','exact':bool(head[4])}
                 found.append(current)
             elif current is not None and line.startswith('#include '):current['text']+=included(line.split()[1])
             elif current is not None and not line.startswith('#'):current['text']+=line+'\n'
@@ -237,16 +237,22 @@ def arity_at(code,i):
     return -1
 
 
-def unnamed(found):
-    """The calls of a library-written function a function's `needs` do not
-    name: without it the function is not taken where nothing else brings it,
-    and every program of its module fails with no place (issue #241)."""
+def needs_wrong(found):
+    """What is wrong with the `#:` lines, each as `library/NAME.alc:line:
+    needs: ...`: a call of a library-written function that a function's
+    `needs` do not name (without it the function is not taken where nothing
+    else brings it, and every program of its module fails with no place,
+    issue #241), and a need the library does not hold."""
     written={}
     for e in found:
         if not e.get('struct'):written.setdefault((e['module'],e['name']),set()).add(e['arity'])
     wrong=[]
     for e in found:
         if e.get('struct'):continue
+        where=f"library/{e['module']}.alc:{e['head']}: needs: {e['name']}/{e['arity']}"
+        for module,name,arity in e['needs']:
+            if not arity.isdigit() or int(arity) not in written.get((module,name),set()):
+                wrong.append(f"{where} needs {module}.{name}/{arity}, which the library does not hold")
         code=re.sub(r'#[^\n]*','',re.sub(r'"(?:\\.|[^"\\])*"','""',e['text']))
         named={(module,name) for module,name,_ in e['needs']}
         # Calls, Module.name(...), and captures, &Module.name/2.
@@ -255,14 +261,35 @@ def unnamed(found):
         for module,name,arity in calls:
             if (module,name) in named or (module,name)==(e['module'],e['name']) or f'{module}.{name}/{arity}' in BUILTIN_FORMS:continue
             if arity in written.get((module,name),set()):
-                wrong.append(f"library/{e['module']}.alc: {e['name']}/{e['arity']} calls {module}.{name}/{arity}, which its #: line does not name")
+                wrong.append(f"{where} calls {module}.{name}/{arity}, which its #: line does not name")
     return sorted(set(wrong))
+
+
+def needs_problems(root=ROOT):
+    return needs_wrong(assemble(entries(root)))
+
+
+def needs_examples_checked():
+    """needs_wrong finds a need left out and a need of nothing, at the line
+    of the `#:` that is wrong, and nothing in the same file put right."""
+    import tempfile
+    bad='#: twice/1\n  def twice(n: integer): integer do\n    Example.once(n) + Example.once(n)\n  end\n#: once/1 needs gone/2\n  def once(n: integer): integer do n end\n'
+    good=bad.replace('#: twice/1','#: twice/1 needs once/1').replace(' needs gone/2','')
+    with tempfile.TemporaryDirectory(prefix='alchem-needs-') as top:
+        (Path(top)/'library').mkdir()
+        (Path(top)/'library/Example.alc').write_text(bad)
+        found=needs_problems(Path(top))
+        assert found==['library/Example.alc:1: needs: twice/1 calls Example.once/1, which its #: line does not name',
+                       'library/Example.alc:5: needs: once/1 needs Example.gone/2, which the library does not hold'],found
+        (Path(top)/'library/Example.alc').write_text(good)
+        assert needs_problems(Path(top))==[],needs_problems(Path(top))
+    return True
 
 
 def generate():
     found=assemble(entries());key=lambda e:(e['module'],e['name'],str(e['arity']),e['form'])
-    wrong=unnamed(found)
-    if wrong:raise SystemExit('\n'.join(wrong))
+    wrong=needs_wrong(found)
+    if wrong:raise SystemExit('the library is not packed: its #: lines are wrong\n'+'\n'.join(wrong))
     by_call={}
     for e in found:by_call.setdefault(key(e)[:3],[]).append(e)
     def closure(e,seen):
