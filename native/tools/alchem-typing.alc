@@ -2358,6 +2358,7 @@ defmodule AlchemTyping do
       "index" -> index(c, e, scope, f)
       "field" ->
         if tx(e, "Name") == "message" and rescued_name?(g(e, "Left"), scope) and note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), "Kernel._exception(" <> tx(g(e, "Left"), "Name") <> ")", -4)) do typed("string", f) else
+        if tx(e, "Name") == "__struct__" and rescued_module(c, e, scope) do typed("atom", f) else
         case present_ex(c, g(e, "Left"), scope, true, f) do
           error(s) -> error(s)
           ok({target, next}) ->
@@ -2369,7 +2370,7 @@ defmodule AlchemTyping do
               some(value) ->
                 # map.key of a map of atoms is the value at :key, which
                 # must be there, as Elixir's (for the compiler, map[:key], -9).
-                note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), tx(e, "Name") <> "\u{1E}" <> Integer.to_string(field_depth(e)), -9))
+                note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), tx(e, "Name") <> "\u{1E}" <> Integer.to_string(field_depth(e)) <> (if concrete?(target) do "\u{1E}" <> target else "" end), -9))
                 typed(value, next)
               none ->
             case field_types(c, target, 0) do
@@ -2383,6 +2384,7 @@ defmodule AlchemTyping do
               none -> fail(e, "field access requires a struct, found " <> target)
             end
             end
+        end
         end
         end
       "range" ->
@@ -4390,7 +4392,7 @@ defmodule AlchemTyping do
                     ok({_, branch0}) ->
                       branch = rescued_branch(c, arm, pj, matched, branch0, st, now)
                       both_rescued(c, arm, arms)
-                      own_rescued(c, arm, tried, branch0, st, now)
+                      own_rescued(c, arm, arms, branch0, branch, st, now)
                       guard = g(arm, "Guard")
                       guarded: result[tuple[string, Flow], tuple[string, string]] = if AlchemJson.null?(guard) do ok({"boolean", f}) else ex(c, guard, branch, "boolean", false, f) end
                       case guarded do
@@ -5585,32 +5587,36 @@ defmodule AlchemTyping do
   # Elixir's does, and any other failure as before. The compiler is given
   # the arm once more before it, e in ShopError (-83: the name and the
   # exception's type).
-  def own_rescued(c: Ctx, arm: AlchemJson.J, tried: list[AlchemJson.J], branch: map[string, string], st: boolean, now: Flow): boolean do
+  def own_rescued(c: Ctx, arm: AlchemJson.J, arms: list[AlchemJson.J], branch0: map[string, string], branch: map[string, string], st: boolean, now: Flow): boolean do
     pj = g(arm, "Pattern")
     name = tx(pj, "Name")
     bare = not (tx(arm, "Kind") in ["else", "catch", "after"]) and tx(pj, "Kind") == "name" and name != "" and name != "_" and AlchemJson.null?(g(arm, "Guard"))
-    if not bare or not own_exceptions?(c) do false else
-      raised = Enum.uniq(Enum.flat_map(calls_within(AlchemJson.J.list(tried)), fn call ->
-        first = hd(its(call, "Args") ++ [nojson()])
-        written = if tx(first, "Kind") in ["name", "variant"] do tx(first, "Name") else (if tx(first, "Kind") == "struct" do tx(first, "Name") else "" end) end
-        builtin = Enum.any?(AlchemParse.elixir_errors(), fn {n, _} -> n == written end)
-        if tx(call, "Name") == "raise" and written != "" and not builtin and exception?(c, written) do [exception_name(c, written)] else [] end
-      end))
-      case raised do
-        [typ] ->
-          # (Only where the arm gives the same as it gives now: its value
-          # may be the try's.)
-          nothing: list[Note] = []
-          scratch = held(Agent.start(fn -> nothing end))
-          walked = block(%Ctx{c | notes: scratch}, prepared(its(arm, "Body"), st), Map.put(branch, name, typ), "void", now)
-          plain = block(%Ctx{c | notes: scratch}, prepared(its(arm, "Body"), st), branch, "void", now)
-          Agent.stop(scratch)
-          case {walked, plain} do
-            {ok({_, f1}), ok({_, f2})} -> if f1.yield == f2.yield do note(c, Note.tagged(current_source(c), num(pj, "Line"), num(pj, "Column"), name <> "\u{1E}" <> typ, -83)) else false end
-            _ -> false
-          end
-        _ -> false
-      end
+    if not bare do false else
+      # (Every exception the program declares or names, but those an arm
+      # of the try takes by name, and RuntimeError, which the arm itself
+      # makes of a failure.)
+      named = Enum.flat_map(arms, fn a -> if tx(g(a, "Pattern"), "Kind") == "in" do [exception_name(c, tx(g(a, "Pattern"), "Type"))] else [] end end)
+      # (One of Elixir's the program has a module of only where it names it.)
+      builtin = Enum.flat_map(AlchemParse.elixir_errors(), fn {n, _} -> if Enum.any?(c.functions, fn {_, fun} -> names_module?(fun, n) end) do [] else [n <> "." <> n] end end)
+      kinds = Enum.sort(Enum.flat_map(Map.to_list(c.types), fn {typ, d} -> if d.exception and typ != exception_name(c, "RuntimeError") and not (typ in named) and not (typ in builtin) do [typ] else [] end end))
+      # (Not where the arm raises the failure again, which is written of
+      # the message: it goes on as it was.)
+      again = Enum.any?(calls_within(g(arm, "Body")), fn call -> tx(call, "Name") == "reraise" or (tx(call, "Name") == "raise" and tx(hd(its(call, "Args") ++ [nojson()]), "Name") == name) end)
+      taken = if again do [] else Enum.filter(kinds, fn typ -> rescued_as?(c, arm, branch0, branch, name, typ, st, now) end) end
+      if taken == [] do false else note(c, Note.tagged(current_source(c), num(pj, "Line"), num(pj, "Column"), Enum.join([name | taken], "\u{1E}"), -83)) end
+    end
+  end
+  # Whether the arm's body takes the name as the exception typ and gives
+  # what it gives of the failure (its value may be the try's).
+  def rescued_as?(c: Ctx, arm: AlchemJson.J, branch0: map[string, string], branch: map[string, string], name: string, typ: string, st: boolean, now: Flow): boolean do
+    nothing: list[Note] = []
+    scratch = held(Agent.start(fn -> nothing end))
+    walked = block(%Ctx{c | notes: scratch}, prepared(its(arm, "Body"), st), Map.put(branch0, name, typ), "void", now)
+    plain = block(%Ctx{c | notes: scratch}, prepared(its(arm, "Body"), st), branch, "void", now)
+    Agent.stop(scratch)
+    case {walked, plain} do
+      {ok({_, f1}), ok({_, f2})} -> f1.yield == f2.yield
+      _ -> false
     end
   end
   def own_exceptions?(c: Ctx): boolean do
@@ -5629,6 +5635,16 @@ defmodule AlchemTyping do
     note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), if plain do "Kernel._rescued_inspect" else "Kernel._rescued_shown" end, -4))
     note(c, Note.tagged(current_source(c), num(arg, "Line"), num(arg, "Column"), if plain do raw else raw <> ", " <> tx(arg, "Name") end, -4))
     typed(if plain do "string" else Map.get(scope, tx(arg, "Name"), "") end, f)
+  end
+  # e.__struct__ of a failure rescued as e: the module of the exception the
+  # failure is of, as Elixir's (Kernel._failed_module of its message: of
+  # the name where it holds the message, -4, of name__r where it was made
+  # the exception, written in its place).
+  def rescued_module(c: Ctx, e: AlchemJson.J, scope: map[string, string]): boolean do
+    left = g(e, "Left")
+    if rescued_name?(left, scope) do note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), "Kernel._failed_module(" <> tx(left, "Name") <> ")", -4)) else
+      if rescued_struct?(left, scope) do present(c, e, "\u{1C}Kernel._failed_module(" <> tx(left, "Name") <> "__r)") else false end
+    end
   end
   def rescued_name?(e: AlchemJson.J, scope: map[string, string]): boolean do
     tx(e, "Kind") == "name" and Map.get(scope, tx(e, "Name") <> "#rescued", "") == "1" and Map.get(scope, tx(e, "Name"), "") == "string"
@@ -5961,6 +5977,7 @@ defmodule AlchemTyping do
     if alternate(c, e, scope, f) != "" do alternated(c, e, scope, want, st, f) else
     if maybe_shown(c, e, scope, f) != "" do calendar_call(c, e, scope, maybe_shown(c, e, scope, f), "string", [""], f) else
     if not (length(its(e, "Args")) == 1 and (rescued_name?(hd(its(e, "Args")), scope) or rescued_struct?(hd(its(e, "Args")), scope))) and not keyed_shown?(c, e, scope, f) do inspected(c, e, tx(e, "Name")) end
+    if tx(e, "Name") in ["Map.fetch!", "Keyword.fetch!"] and length(its(e, "Args")) == 2 do fetch_noted(c, e, scope, f) end
     case served(c, e, scope, f) do
       error(stop) -> error(stop)
       ok(some(rewritten)) -> call(c, rewritten, scope, want, st, f)
@@ -7506,6 +7523,14 @@ defmodule AlchemTyping do
       end
     end
   end
+  def struct_defaulted(c: Ctx, e: AlchemJson.J, default: AlchemJson.J, scope: map[string, string], f: Flow): result[tuple[string, Flow], tuple[string, string]] do
+    case ex(c, default, scope, "", false, f) do
+      error(s) -> error(s)
+      ok({dt, later}) ->
+        note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), "Kernel._third", -4))
+        typed(dt, later)
+    end
+  end
   def struct_map_typed(c: Ctx, e: AlchemJson.J, name: string, module: string, key: string, held: string, first: AlchemJson.J, given: list[AlchemJson.J], scope: map[string, string], f: Flow): result[tuple[string, Flow], tuple[string, string]] do
     value = if held == "" or key == "__struct__" do "atom" else held end
     # (Written as the compiler reads a map, keys with =>: the text is put in
@@ -7520,9 +7545,13 @@ defmodule AlchemTyping do
           if name == "Map.fetch" do typed(posix_named(c, e, "Map.fetch", "option[" <> value <> "]"), next) else
             if name == "Map.fetch!" do typed(value, next) else
               if not defaulted do typed("option[" <> value <> "]", next) else
+                # (A key the struct has not gives the default, whatever its
+                # type: the compiler is given Kernel._third, -4.)
+                if held == "" and key != "__struct__" do struct_defaulted(c, e, Enum.at(given, 2, nojson()), scope, next) else
                 case ex(c, Enum.at(given, 2, nojson()), scope, value, false, next) do
                   error(s) -> error(s)
                   ok({dt, later}) -> if dt == value do typed(value, later) else error(at(Enum.at(given, 2, nojson()), "the default of Map.get of a struct is a " <> dt <> ", where the value at :" <> key <> " is a " <> value)) end
+                end
                 end
               end
             end
@@ -8525,6 +8554,96 @@ defmodule AlchemTyping do
     if n == "IO.inspect" do note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), "", -34)) end
     true
   end
+  # Map.fetch!(map, key) and Keyword.fetch!(list, key) fail as Elixir's
+  # KeyError says it, of the key and of what it was not found in: the
+  # compiler is given Kernel._fetch_ and Kernel._fetch_keyed, with a
+  # function that writes the two (-34 with "fetch" and their types;
+  # AlchemTagged.fetch_edits). The arguments are walked once to see their
+  # types, the notes left out.
+  def fetch_noted(c: Ctx, e: AlchemJson.J, scope: map[string, string], f: Flow): boolean do
+    nothing: list[Note] = []
+    scratch = held(Agent.start(fn -> nothing end))
+    walked = each(%Ctx{c | notes: scratch}, its(e, "Args"), scope, ["", ""], f)
+    Agent.stop(scratch)
+    case walked do
+      ok({types, _}) -> fetch_typed(c, e, Enum.at(types, 0, ""), Enum.at(types, 1, ""))
+      _ -> false
+    end
+  end
+  def fetch_typed(c: Ctx, e: AlchemJson.J, held: string, key: string): boolean do
+    # (Not of a map whose keys are of several types, which its own
+    # functions read, spec/alchem-mixed-keys.md, nor of values of several,
+    # a switch.)
+    if concrete?(held) and concrete?(key) and key != "Binary.switch" and not String.contains?(held, "Binary.switch") and (map_parts(held) != none or String.starts_with?(held, "list[tuple[atom,")) do note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), "fetch\u{1E}" <> held <> "\u{1E}" <> key, -34)) else false end
+  end
+  # A call written without its module's name, map(xs, f), in a module that
+  # imports the module (import Enum; only: and except: as Elixir's): the
+  # library's function of that name and as many arguments, where the
+  # module has no function of the name. Named whole in the program before
+  # it is walked (imported_program), marked Imported; the compiler is given
+  # its whole name where the call is walked (-4, imported_noted).
+  def imported_program(t: Tables, program: AlchemJson.J): AlchemJson.J do
+    functions = its(program, "Functions")
+    if not Enum.any?(functions, fn fun -> tx(fun, "ImportedFrom") != "" end) do program else
+      AlchemJson.put(program, "Functions", AlchemJson.J.list(Enum.map(functions, fn fun -> imported_function(t, fun, functions) end)))
+    end
+  end
+  def imported_function(t: Tables, fun: AlchemJson.J, functions: list[AlchemJson.J]): AlchemJson.J do
+    specs = tx(fun, "ImportedFrom")
+    if specs == "" do fun else
+      module = tx(fun, "Module")
+      # (The module's own functions, which an import does not hide.)
+      own = Enum.flat_map(functions, fn other -> if tx(other, "Module") == module do [tx(other, "Name"), local_name(other)] else [] end end)
+      AlchemJson.put(fun, "Body", imported_body(t, g(fun, "Body"), {String.split(specs, "\u{1D}"), own}))
+    end
+  end
+  def imported_body(t: Tables, j: AlchemJson.J, place: tuple[list[string], list[string]]): AlchemJson.J do
+    case j do
+      AlchemJson.J.list(items) -> AlchemJson.J.list(Enum.map(items, fn i -> imported_body(t, i, place) end))
+      AlchemJson.J.object(fields) ->
+        inner = AlchemJson.J.object(Enum.map(fields, fn {k, v} -> {k, imported_body(t, v, place)} end))
+        whole = if tx(j, "Kind") == "call" do imported_whole(t, j, place) else "" end
+        if whole == "" do inner else AlchemParse.added(AlchemJson.put(inner, "Name", AlchemJson.str(whole)), [{"Imported", AlchemJson.str("1")}]) end
+      _ -> j
+    end
+  end
+  def imported_whole(t: Tables, e: AlchemJson.J, place: tuple[list[string], list[string]]): string do
+    {specs, own} = place
+    name = tx(e, "Name")
+    if name == "" or String.contains?(name, ".") or name in own do "" else
+      count = length(its(e, "Args"))
+      hd(Enum.flat_map(specs, fn spec -> imported_named(t, spec, name, count) end) ++ [""])
+    end
+  end
+  # The compiler is given the whole name of each (-4).
+  def imported_notes(program: AlchemJson.J): list[Note] do
+    Enum.flat_map(its(program, "Functions"), fn fun ->
+      if tx(fun, "ImportedFrom") == "" do [] else
+        Enum.flat_map(calls_within(g(fun, "Body")), fn call -> if tx(call, "Imported") == "1" do [Note.tagged(tx(fun, "Source"), num(call, "Line"), num(call, "Column"), tx(call, "Name"), -4)] else [] end end)
+      end
+    end)
+  end
+  def imported_fixed?(t: Tables, whole: string, count: integer): boolean do
+    found = case Map.get(t.simple, String.trim_trailing(whole, "?")) do
+      some(held) -> some(held)
+      none -> fixed(whole)
+    end
+    case found do
+      some({ps, _}) -> length(ps) == count
+      none -> false
+    end
+  end
+  def imported_named(t: Tables, spec: string, name: string, count: integer): list[string] do
+    parts = String.split(spec, ",", [parts: 2])
+    module = hd(parts)
+    options = Enum.at(parts, 1, "")
+    listed = Enum.map(Regex.scan(~r/([a-z_][A-Za-z0-9_]*[?!]?):(\d+)/, options), fn found -> Enum.at(found, 1, "") <> "/" <> Enum.at(found, 2, "") end)
+    key = name <> "/" <> Integer.to_string(count)
+    allowed = if String.starts_with?(options, "only:") do key in listed else (if String.starts_with?(options, "except:") do not (key in listed) else true end) end
+    whole = module <> "." <> name
+    known = Map.has_key?(t.libs, module <> "." <> key) or imported_fixed?(t, whole, count)
+    if allowed and known do [whole] else [] end
+  end
   # tuple_size(t), Elixir's size of a tuple: the compiler is given length
   # (-4), which takes the tuple the checker has made sure of.
   def tuple_size(c: Ctx, e: AlchemJson.J, scope: map[string, string], f: Flow): result[tuple[string, Flow], tuple[string, string]] do
@@ -9472,7 +9591,12 @@ defmodule AlchemTyping do
     if shape_told?(fun, i) and plain and length(Enum.uniq(given)) >= 2 and not Map.has_key?(c.names, "toldbuilt:" <> key) and not built_patterns?(fun, i) do note(c, Note.named("union:" <> key, ["Binary.switch"])) else
     if shape_told?(fun, i) and Enum.any?(given, fn t -> built_shape?(c, t) end) do true else
       lists = length(given) >= 2 and Enum.all?(given, fn t -> elem(split(t), 0) == "list" end)
+      # (Keyword lists of different plain values, [name: "x", size: 3]
+      # here and [size: 1] there: one whose values are any of them, as the
+      # first is by itself, keyword_noted.)
+      if lists and keyword_noted(c, key, given) do true else
       if lists do note(c, Note.named("genericlist:" <> key, ["list"])) else false end
+      end
     end
     end
   end
@@ -9575,6 +9699,16 @@ defmodule AlchemTyping do
   def params_noted(c: Ctx, name: string, args: list[AlchemJson.J], ts: list[string], weak: boolean): boolean do
     Enum.each(Enum.with_index(args), fn {a, k} -> if nil_given?(a) do note(c, Note.named("nil-param:" <> name <> ":" <> Integer.to_string(k), ["nil"])) end end)
     note(c, Note.named((if weak do "params-weak:" else "params:" end) <> name, ts))
+  end
+  def keyword_noted(c: Ctx, key: string, given: list[string]): boolean do
+    if Enum.all?(given, fn t -> keyword_plain?(t) end) do note(c, Note.named("union:" <> key, ["list[tuple[atom,Binary.switch]]"])) else false end
+  end
+  def keyword_plain?(t: string): boolean do
+    if String.starts_with?(t, "list[tuple[atom,") and String.ends_with?(t, "]]") do
+      String.slice(t, 16, byte_size(t) - 18) in ["string", "integer", "float", "boolean", "atom", "Binary.switch"]
+    else
+      false
+    end
   end
   def nil_given?(a: AlchemJson.J): boolean do
     if nil_literal?(a) do true else
@@ -10098,13 +10232,15 @@ defmodule AlchemTyping do
   # :nil (-11). A union whose variants differ in what they test is tested
   # by the variant, in a case.
   def type_test?(n: string, args: list[AlchemJson.J]): boolean do
-    length(args) == 1 and n in ["is_integer", "is_float", "is_number", "is_binary", "is_bitstring", "is_atom", "is_boolean", "is_list", "is_map", "is_tuple", "is_function", "is_pid", "is_port", "is_nil"]
+    length(args) == 1 and n in ["is_integer", "is_float", "is_number", "is_binary", "is_bitstring", "is_atom", "is_boolean", "is_list", "is_map", "is_tuple", "is_function", "is_pid", "is_port", "is_nil", "is_struct", "is_exception"]
   end
   def type_test(c: Ctx, e: AlchemJson.J, n: string, arg: AlchemJson.J, scope: map[string, string], f: Flow): result[tuple[string, Flow], tuple[string, string]] do
     case one(c, arg, scope, "", f) do
       error(s) -> error(s)
       ok({typ, f1}) ->
         {head, _} = split(typ)
+        # (A failure rescued as a name is the exception it is of, as Elixir's.)
+        failure = rescued_name?(arg, scope)
         variants = case Map.get(c.types, head) do
           some(d) -> if d.tagged do some(d.variants) else none end
           none -> none
@@ -10145,6 +10281,8 @@ defmodule AlchemTyping do
               "is_function" -> head == "fn"
               "is_pid" -> head in ["pid", "task", "agent", "server", "supervisor", "dynamic_supervisor", "registry", "Supervisor.supervisor"]
               "is_port" -> head == "port"
+              "is_struct" -> failure or struct_type?(c, head)
+              "is_exception" -> failure or exception?(c, typ)
               _ -> false
             end
             note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), if answer do "true" else "false" end, -10))
@@ -12173,7 +12311,7 @@ defmodule AlchemTyping do
 
   # What the walk ends in: {"found", message}, {"skip", why} or {"clean", ""}.
   def outcome_noted(written: AlchemJson.J): tuple[tuple[string, string], list[Note]] do
-    program = struct_aliased(written)
+    program = imported_program(tables(), struct_aliased(written))
     nothing: list[Note] = []
     none_named: map[string, list[string]] = %{}
     # A name given its types somewhere types every call given it: the walk
@@ -12198,7 +12336,7 @@ defmodule AlchemTyping do
         Note.served(_, _, _, _, _) -> true
         _ -> false
       end
-    end) ++ probe_noted(program, known) ++ settled_shapes(shapes_noted(program, known), empty_noted(again), known) ++ heads_noted(program, known) ++ empty_noted(again)}
+    end) ++ imported_notes(program) ++ probe_noted(program, known) ++ settled_shapes(shapes_noted(program, known), empty_noted(again), known) ++ heads_noted(program, known) ++ empty_noted(again)}
   end
 
   # The unions of shapes without those of a function whose parameter only

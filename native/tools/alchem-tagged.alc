@@ -186,6 +186,20 @@ defmodule AlchemTagged do
        if AlchemLexer.byte(text, first) == 35 do %Edit{start: after, stop: after, text: " " <> made} else %Edit{start: first, stop: first, text: made <> "; "} end]
     end
   end
+  # The edit that binds a rescued name (rescued_edits), which stands before
+  # whatever else is written where the arm's body starts: IO.inspect made
+  # its laid-out form there replaces from the same place.
+  def rescued_bind?(e: Edit): boolean do
+    e.stop == e.start and String.contains?(e.text, " = %RuntimeError.RuntimeError{message: Kernel._exception(")
+  end
+  # A default that builds structs, a: %Point{}: each by its whole name, as
+  # the compiler knows it.
+  def structs_named(given: string, module: string, tables: list[Declared]): string do
+    if not String.contains?(given, "%") do given else
+      names = Enum.uniq(Enum.map(Regex.scan(~r/%([A-Z][A-Za-z0-9_.]*)\{/, given), fn found -> Enum.at(found, 1, "") end))
+      Enum.reduce(names, given, fn name, sofar -> String.replace(sofar, "%" <> name <> "{", "%" <> compiled_type(name, module, tables) <> "{") end)
+    end
+  end
   def line_stop(text: string, at: integer): integer do
     b = AlchemLexer.byte(text, at)
     if b < 0 or b == 10 do at else line_stop(text, at + 1) end
@@ -1072,6 +1086,7 @@ defmodule AlchemTagged do
         calls = Enum.flat_map(noted, fn {_, line, column, how, _} ->
           if how == "options" do optioned_edits(text, starts, t, line, column) else
           if how == "version" do versioned_edits(text, starts, line, column) else
+          if String.starts_with?(how, "fetch\u{1E}") do [] else
           case found_named(t, line, column, "IO.inspect") do
             some(call) ->
               at = offset(text, starts, line, column)
@@ -1088,6 +1103,7 @@ defmodule AlchemTagged do
           end
           end
           end
+          end
         end)
         forms = Enum.uniq(Enum.map(calls, fn {form, _} -> form end))
         helpers = Enum.join(Enum.map(forms, fn form -> if form == "" or form == "inspect__o" or form == "inspect__w" or form == "inspect__v" do optioned_helper(form) else if form == "inspect___" do
@@ -1101,6 +1117,29 @@ defmodule AlchemTagged do
         end end end), "")
         Enum.map(calls, fn {_, edit} -> edit end) ++ (if helpers == "" or ending < 0 do [] else [%Edit{start: ending, stop: ending, text: helpers}] end)
     end
+  end
+  # Map.fetch!(map, key) and Keyword.fetch!(list, key) (-34 with "fetch",
+  # the type of what is looked in and the key's: AlchemTyping.fetch_noted):
+  # Kernel._fetch_ and Kernel._fetch_keyed, as long names, given one more
+  # argument, the function that writes the failure as Elixir's KeyError
+  # says it.
+  def fetch_edits(text: string, starts: map[integer, integer], noted: list[tuple[string, integer, integer, string, integer]], module: string, tables: list[Declared]): list[Edit] do
+    Enum.flat_map(noted, fn {_, line, column, how, _} -> fetch_edit(text, offset(text, starts, line, column), String.split(how, "\u{1E}"), module, tables) end)
+  end
+  def fetch_edit(text: string, at: integer, said: list[string], module: string, tables: list[Declared]): list[Edit] do
+    held = Enum.at(said, 1, "")
+    key = Enum.at(said, 2, "")
+    mapped = AlchemLexer.starts?(text, at, "Map.fetch!(")
+    keyed = AlchemLexer.starts?(text, at, "Keyword.fetch!(")
+    size = if mapped do 10 else 14 end
+    close = if at < 0 or length(said) != 3 or not (mapped or keyed) do -1 else closing(text, at + size + 1, 1) end
+    if close < 1 do [] else
+      [%Edit{start: at, stop: at + size, text: if mapped do "Kernel._fetch_" else "Kernel._fetch_keyed" end}, %Edit{start: close - 1, stop: close - 1, text: ", " <> key_said(compiled_type(held, module, tables), compiled_type(key, module, tables))}]
+    end
+  end
+  # The function that writes what a key was not found in.
+  def key_said(held: string, key: string): string do
+    "fn(m__: " <> held <> ", k__: " <> key <> "): string do Kernel._key_text(inspect(k__), inspect(m__)) end"
   end
   # inspect and IO.inspect with options told apart (-34 with "options",
   # AlchemTyping.inspect_optioned). The compiler's inspect takes the
@@ -1421,7 +1460,7 @@ defmodule AlchemTagged do
     # its end, as the gathering function places those of <<...>>.
     ending = trimmed_end(text, 0, byte_size(text)) - 3
     laid = laid_edits(text, starts, some(tree), Enum.filter(here, fn {_, _, _, _, fields} -> fields == -34 end), ending)
-    keyword_if_edits(text, starts, tree, exprs) ++ laid ++ capture_edits(text, starts, tree, exprs, Enum.flat_map(here, fn {_, l, k, made, fields} -> if fields == -80 do [{l, k, Enum.map(String.split(made, "\u{1E}"), fn typ -> compiled_type(typ, module, tables) end)}] else [] end end)) ++ thunk_edits(text, starts, Enum.filter(here, fn {_, _, _, _, fields} -> fields == -40 or fields == -41 end), module, tables) ++ option_edits(text, starts, Enum.filter(here, fn {_, _, _, _, fields} -> fields == -43 end)) ++ record_edits(text, starts, Enum.filter(here, fn {_, _, _, _, fields} -> fields == -44 end)) ++ record_call_edits(text, starts, tree, exprs, Enum.filter(here, fn {_, _, _, _, fields} -> fields == -46 end)) ++ char_edits(text, starts) ++ listener_edits(text, starts, exprs, Enum.filter(here, fn {_, _, _, _, fields} -> fields == -47 end), module, tables) ++ with_else_edits(text, starts, tree, exprs, Enum.filter(here, fn {_, _, _, _, fields} -> fields == -48 end), module, tables) ++ logic_edits(text, starts, exprs, here) ++ renamed_edits(text, starts, Enum.filter(here, fn {_, _, _, _, fields} -> fields == -93 end)) ++ settled_edits(text, starts, exprs, Enum.filter(here, fn {_, _, _, _, fields} -> fields == -56 end)) ++ pattern_edits(text, starts, Enum.filter(here, fn {_, _, _, _, fields} -> fields == -58 end), module, tables) ++ posix_edits(text, starts, Enum.filter(here, fn {_, _, _, _, fields} -> fields == -59 end)) ++ zip_edits(text, starts, tree)
+    keyword_if_edits(text, starts, tree, exprs) ++ laid ++ fetch_edits(text, starts, Enum.filter(here, fn {_, _, _, how, fields} -> fields == -34 and String.starts_with?(how, "fetch\u{1E}") end), module, tables) ++ capture_edits(text, starts, tree, exprs, Enum.flat_map(here, fn {_, l, k, made, fields} -> if fields == -80 do [{l, k, Enum.map(String.split(made, "\u{1E}"), fn typ -> compiled_type(typ, module, tables) end)}] else [] end end)) ++ thunk_edits(text, starts, Enum.filter(here, fn {_, _, _, _, fields} -> fields == -40 or fields == -41 end), module, tables) ++ option_edits(text, starts, Enum.filter(here, fn {_, _, _, _, fields} -> fields == -43 end)) ++ record_edits(text, starts, Enum.filter(here, fn {_, _, _, _, fields} -> fields == -44 end)) ++ record_call_edits(text, starts, tree, exprs, Enum.filter(here, fn {_, _, _, _, fields} -> fields == -46 end)) ++ char_edits(text, starts) ++ listener_edits(text, starts, exprs, Enum.filter(here, fn {_, _, _, _, fields} -> fields == -47 end), module, tables) ++ with_else_edits(text, starts, tree, exprs, Enum.filter(here, fn {_, _, _, _, fields} -> fields == -48 end), module, tables) ++ logic_edits(text, starts, exprs, here) ++ renamed_edits(text, starts, Enum.filter(here, fn {_, _, _, _, fields} -> fields == -93 end)) ++ settled_edits(text, starts, exprs, Enum.filter(here, fn {_, _, _, _, fields} -> fields == -56 end)) ++ pattern_edits(text, starts, Enum.filter(here, fn {_, _, _, _, fields} -> fields == -58 end), module, tables) ++ posix_edits(text, starts, Enum.filter(here, fn {_, _, _, _, fields} -> fields == -59 end)) ++ zip_edits(text, starts, tree)
   end
   # Enum.zip([a, b]) and the like, as AlchemLower.desugar_zips makes them:
   # the call's name, and the list's brackets left out.
@@ -2391,7 +2430,7 @@ defmodule AlchemTagged do
         none -> ""
       end
       # (The struct within itself, a tree's branches: by its own name.)
-      name <> ": " <> String.replace(compiled_type(typ, module, tables), "[" <> module <> "." <> local <> "]", "[" <> local <> "]") <> (if keep == "1" and given != "" do " = " <> (if given == "nil" and String.starts_with?(typ, "option[") do "(none)" else (if given == "nil" and typ == "atom" do ":nil" else given end) end) else "" end)
+      name <> ": " <> String.replace(compiled_type(typ, module, tables), "[" <> module <> "." <> local <> "]", "[" <> local <> "]") <> (if keep == "1" and given != "" do " = " <> (if given == "nil" and String.starts_with?(typ, "option[") do "(none)" else (if given == "nil" and typ == "atom" do ":nil" else structs_named(given, module, tables) end) end) else "" end)
     end)
     lines = String.duplicate("\n", length(String.split(AlchemLexer.part(text, at, stop), "\n")) - 1)
     [%Edit{start: at, stop: stop, text: (if exception do "defexception " else "struct " end) <> local <> " do " <> Enum.join(fields, " ") <> " end" <> lines}]
@@ -2521,7 +2560,7 @@ defmodule AlchemTagged do
                 if fields == -78 do number_reference_edits(text, at, constructor, module, tables) else
                 if fields == -77 do or_comma_edits(text, at) else
                 if fields == -76 do present_field_edits(text, at, constructor) else
-                if fields == -9 do field_edits(text, at, constructor) else
+                if fields == -9 do field_edits(text, at, constructor, module, tables) else
                   if fields == -10 or fields == -11 do test_edits(text, at, constructor, fields == -11) else
                     if fields == -12 do typed_call_edits(text, at, compiled_type(constructor, module, tables)) else
                       if fields == -13 do typed_lambda_edits(text, at, Enum.map(String.split(constructor, "\u{1E}"), fn typ -> compiled_type(typ, module, tables) end)) else
@@ -2579,7 +2618,7 @@ defmodule AlchemTagged do
     # wraps, which stand around it.)
     keyed = keyed_edits(text, starts, exprs, Enum.filter(Enum.uniq(here), fn {_, _, _, _, fields} -> fields <= -67 and fields >= -71 end))
     all = declarations ++ kept ++ calls ++ modules ++ options ++ keyed ++ emptied_edits(text, starts, here) ++ port_edits(text, starts, here) ++ wraps ++ serving ++ impl_edits(text) ++ somed_edits(text, starts, here)
-    outside = Enum.filter(all, fn e -> not Enum.any?(settled, fn s -> e.start >= s.start and e.stop <= s.stop and not (e.start == s.start and e.stop == s.stop) and not closes_before?(e, s) end) end)
+    outside = Enum.filter(all, fn e -> rescued_bind?(e) or not Enum.any?(settled, fn s -> e.start >= s.start and e.stop <= s.stop and not (e.start == s.start and e.stop == s.stop) and not closes_before?(e, s) and not wraps_settled?(e, s, all) end) end)
     # (%Name{...} written as the struct's whole name, which a function a
     # pattern is made into is given too.)
     structs = structs_of(text, starts, tree, here, module, tables)
@@ -2602,7 +2641,7 @@ defmodule AlchemTagged do
     # made of it, not within it.)
     # (Nor a wrap's opening where a record's %{ is written anew: it stands
     # before it, some(%AlchemRecords...{.)
-    taken = Enum.filter(outside, fn e -> not Enum.any?(receiving, fn r -> r.stop > r.start and e.start >= r.start and e.stop <= r.stop and not closes_before?(e, r) and not (e.start == e.stop and e.start == r.start and String.starts_with?(r.text, "%AlchemRecords.")) and not (r.text == "none" and e.start == e.stop and e.start == r.stop) and not (e.start == e.stop and e.start == r.stop and String.ends_with?(e.text, "(")) end) end)
+    taken = Enum.filter(outside, fn e -> rescued_bind?(e) or not Enum.any?(receiving, fn r -> r.stop > r.start and e.start >= r.start and e.stop <= r.stop and not closes_before?(e, r) and not (e.start == e.stop and e.start == r.start and String.starts_with?(r.text, "%AlchemRecords.")) and not (r.text == "none" and e.start == e.stop and e.start == r.stop) and not (e.start == e.stop and e.start == r.stop and String.ends_with?(e.text, "(")) end) end)
     # A bare call's brackets cover nothing.
     bracketing = case tree do
       some(t) -> bare_edits(text, starts, t, exprs)
@@ -2693,6 +2732,12 @@ defmodule AlchemTagged do
         # (One that starts with U+001A is text written after it, more
         # arguments of the call it stands in: , fn x -> inspect(x) end.)
         if String.starts_with?(constructor, "\u{1A}") do [%Edit{start: to, stop: to, text: String.trim_leading(constructor, "\u{1A}")}] else
+        # (Written around it where it stands in once, so that what is
+        # written anew within it, a struct's whole name, still is.)
+        if String.starts_with?(constructor, "\u{1C}") and length(String.split(constructor, "\u{1D}")) == 2 do
+          sides = String.split(String.trim_leading(constructor, "\u{1C}"), "\u{1D}")
+          [%Edit{start: from, stop: from, text: hd(sides) <> "("}, %Edit{start: to, stop: to, text: ")" <> List.last(sides, "")}]
+        else
         if String.starts_with?(constructor, "\u{1C}") do [%Edit{start: from, stop: to, text: String.replace(String.trim_leading(constructor, "\u{1C}"), "\u{1D}", "(" <> AlchemLexer.part(text, from, to) <> ")")}] else
         if constructor == "Supervisor.sup_extra" do extra_edits(text, from, to) else
           # (A call of the library's that gives nothing, where its value is
@@ -2715,6 +2760,7 @@ defmodule AlchemTagged do
           end
           end
           end
+        end
         end
         end
         end
@@ -2912,13 +2958,23 @@ defmodule AlchemTagged do
   end
   # map.key of a map of atoms as map[:key]: made is the key and how many
   # fields deep it is among those written as one name.
-  def field_edits(text: string, at: integer, made: string): list[Edit] do
-    [name, depth] = String.split(made, "\u{1E}")
+  def field_edits(text: string, at: integer, made: string, module: string, tables: list[Declared]): list[Edit] do
+    said = String.split(made, "\u{1E}")
+    name = hd(said)
+    depth = Enum.at(said, 1, "1")
+    held = Enum.at(said, 2, "")
     stop = name_end(text, at)
     found = nth_dot(text, at, stop, String.to_integer(depth))
     # A capture's &1.field is noted at its field, after the dot.
     dot = if found < 0 and depth == "1" and AlchemLexer.byte(text, at - 1) == 46 do at - 1 else found end
-    if dot < 0 or AlchemLexer.part(text, dot + 1, dot + 1 + byte_size(name)) != name do [] else [%Edit{start: dot, stop: dot + 1 + byte_size(name), text: "[:" <> name <> "]"}] end
+    # (m.key of a name whose type is settled: Kernel._fetch_, whose failure
+    # names the key and the map as Elixir's KeyError does; any other, the
+    # index.)
+    if dot < 0 or AlchemLexer.part(text, dot + 1, dot + 1 + byte_size(name)) != name do [] else
+      if found < 0 or held == "" do [%Edit{start: dot, stop: dot + 1 + byte_size(name), text: "[:" <> name <> "]"}] else
+        [%Edit{start: at, stop: at, text: "Kernel._fetch_("}, %Edit{start: dot, stop: dot + 1 + byte_size(name), text: ", :" <> name <> ", " <> key_said(compiled_type(held, module, tables), "atom") <> ")"}]
+      end
+    end
   end
   # &f/1 of a function of a number given integers or floats (-78,
   # AlchemTyping.number_reference): fn(a1__: integer): R do f(number of
@@ -3852,12 +3908,13 @@ defmodule AlchemTagged do
   end
   # The sigils written anew before anything else is (sigil_edits), and
   # where the checker saw something after one on its line, moved as far.
-  # import ExUnit.Assertions, require Logger and @spec in a module, as
+  # import ExUnit.Assertions (or import Enum, whose calls the checker writes
+  # with the module's name), require Logger and @spec in a module, as
   # Elixir writes them: the checker takes them, and they make no code, so
   # the compiler is given spaces where they stand (the places of what
   # follows are kept). A @spec goes on while a bracket it opens is open.
   def directives_blanked(text: string): string do
-    if not String.contains?(text, "import ExUnit") and not String.contains?(text, "require ") and not String.contains?(text, "@spec ") and not String.contains?(text, "@derive ") and not String.contains?(text, "\\\\") do text else
+    if not String.contains?(text, "import ") and not String.contains?(text, "require ") and not String.contains?(text, "@spec ") and not String.contains?(text, "@derive ") and not String.contains?(text, "\\\\") do text else
       {lines, _, _} = Enum.reduce(String.split(text, "\n"), {[], 0, false}, fn line, {done, open, after} -> directive_blank(line, done, open, after) end)
       Enum.join(Enum.reverse(lines), "\n")
     end
@@ -3872,7 +3929,7 @@ defmodule AlchemTagged do
       if String.starts_with?(String.trim_leading(line), "@spec ") do {[blank | done], max(bracket_count(line), 0), colons} else
         # (And the head of a function of clauses, def f(a, b \\\\ 0) with no
         # body: the checker gives its defaults to the clauses.)
-        if Regex.match?(~r/^\s*(import ExUnit(\.[A-Z][A-Za-z0-9_]*)*(,.*)?|require [A-Z][A-Za-z0-9_.]*|defp? [a-z_][A-Za-z0-9_]*[?!]?\(.*\\\\.*\))\s*$/, line) do {[blank | done], 0, false} else {[line | done], 0, false} end
+        if Regex.match?(~r/^\s*(import [A-Z][A-Za-z0-9_]*(\.[A-Z][A-Za-z0-9_]*)*(,.*)?|require [A-Z][A-Za-z0-9_.]*|defp? [a-z_][A-Za-z0-9_]*[?!]?\(.*\\\\.*\))\s*$/, line) do {[blank | done], 0, false} else {[line | done], 0, false} end
       end
       end
     end
@@ -4189,7 +4246,24 @@ defmodule AlchemTagged do
   # The bracket that closes a wrap of what stands before a settled edit,
   # written where that edit starts: not within it.
   def closes_before?(e: Edit, s: Edit): boolean do
-    e.start == e.stop and e.start == s.start and s.stop > s.start and e.text == ")"
+    e.start == e.stop and s.stop > s.start and e.start == s.start and e.text == ")"
+  end
+  # (And a wrap of the settled value itself, or of what it starts, the
+  # to_string( and ) of IO.puts(is_integer(3)): written around it, where
+  # it opens where the value starts and closes where it ends or later.)
+  def wraps_settled?(e: Edit, s: Edit, all: list[Edit]): boolean do
+    if s.stop <= s.start or not (opens_at?(e, s.start) or closes_at?(e, s.stop)) do false else
+      Enum.any?(all, fn x -> opens_at?(x, s.start) end) and Enum.any?(all, fn x -> closes_after?(x, s.stop) end)
+    end
+  end
+  def opens_at?(x: Edit, at: integer): boolean do
+    if x.start == x.stop and x.start == at do String.ends_with?(x.text, "(") else false end
+  end
+  def closes_after?(x: Edit, at: integer): boolean do
+    if x.start == x.stop and x.start >= at do String.starts_with?(x.text, ")") else false end
+  end
+  def closes_at?(x: Edit, at: integer): boolean do
+    if x.start == x.stop and x.start == at do String.starts_with?(x.text, ")") else false end
   end
   # A with whose clause has a guard, pattern when guard <- value, or whose
   # clauses are several with an else: the compiler's with takes no guard,
@@ -4423,9 +4497,11 @@ defmodule AlchemTagged do
     # (A capture's end, written after a wrap of its body, some(...)  end.)
     # (A rescued name bound where its arm starts, before any wrap of the
     # arm's value written there too: rescued_edits.)
+    # (m.key's Kernel._fetch_( around a wrap of m that starts where it does,
+    # Kernel._present(m).)
     # (The printer of a map's values, after a wrap of the map's call that
     # ends where it does: Kernel._keyed_inspect((fn() ... end).(), fn ... end).)
-    (if e.stop == e.start do (if e.text == "Kernel._fetched(" or e.text == "  end" or String.starts_with?(e.text, ", fn keyed_shown_value") or String.contains?(e.text, "_ -> raise(\"no function clause matches the binary\")") do 1 else (if e.text == ") " do 3 else (if String.contains?(e.text, " = %RuntimeError.RuntimeError{message: Kernel._exception(") do 4 else 2 end) end) end) else 0 end) - 4 * e.start
+    (if e.stop == e.start do (if e.text == "Kernel._fetched(" or e.text == "  end" or String.starts_with?(e.text, ", fn keyed_shown_value") or String.contains?(e.text, "_ -> raise(\"no function clause matches the binary\")") do 1 else (if e.text == ") " or e.text == "Kernel._fetch_(" do 3 else (if String.contains?(e.text, " = %RuntimeError.RuntimeError{message: Kernel._exception(") do 4 else 2 end) end) end) else 0 end) - 4 * e.start
   end
   def applied(text: string, edits: list[Edit]): string do
     # (An edit within the bytes another replaces is of text that goes: none,
@@ -5160,22 +5236,32 @@ defmodule AlchemTagged do
         error(_) -> []
       end
       Enum.flat_map(noted, fn {_, line, column, said, _} ->
-        [name, typ] = String.split(said, "\u{1E}")
+        [name | kinds] = String.split(said, "\u{1E}")
         at = offset(text, starts, line, column)
         arrow = if at < 0 do -1 else arrow_at(text, at) end
         ending = if arrow < 0 do -1 else arm_stop(Enum.filter(tokens, fn {o, _} -> o > arrow + 1 end), 0) end
-        named = if String.starts_with?(typ, module <> ".") do String.slice(typ, byte_size(module) + 1, byte_size(typ) - byte_size(module) - 1) else typ end
         if arrow < 0 or ending < 0 or not AlchemLexer.starts?(text, arrow, "->") do [] else
-          # (What the arm's body makes of the name as a failure's message
-          # is not this arm's: here it is the exception.)
           body0 = edited(text, arrow + 2, trimmed_end(text, arrow + 2, ending), edits)
-          body1 = String.replace(String.replace(body0, "Kernel._rescued_show(" <> name <> ")", "IO.inspect(" <> name <> ")"), "Kernel._rescued_inspect(" <> name <> ")", "inspect(" <> name <> ")")
-          body = String.replace(body1, "Kernel._exception(" <> name <> ")", "(" <> name <> ").message")
           indent = String.duplicate(" ", at - line_start(text, at))
-          [%Edit{start: at, stop: at, text: name <> " in " <> named <> " ->" <> body <> "\n" <> indent}]
+          [%Edit{start: at, stop: at, text: Enum.join(Enum.map(kinds, fn typ -> own_arm(name, typ, body0, module) <> "\n" <> indent end), "")}]
         end
       end)
     end
+  end
+  # The arm once more for one exception: what the arm's body makes of the
+  # name as a failure's message is not this arm's, where it is the
+  # exception (its message, its module, inspect of it, and the name bound
+  # from the message: rescued_edits).
+  def own_arm(name: string, typ: string, body0: string, module: string): string do
+    named = if String.starts_with?(typ, module <> ".") do String.slice(typ, byte_size(module) + 1, byte_size(typ) - byte_size(module) - 1) else typ end
+    local = List.last(String.split(typ, "."), typ)
+    atom = ":\"Elixir." <> String.replace(local, "__dot__", ".") <> "\""
+    bound = name <> " = %RuntimeError.RuntimeError{message: Kernel._exception(" <> name <> "__r)}"
+    body1 = String.replace(String.replace(body0, bound <> "; ", ""), " " <> bound, "")
+    body2 = String.replace(String.replace(body1, "Kernel._rescued_shown(" <> name <> "__r, " <> name <> ")", "IO.inspect(" <> name <> ")"), "Kernel._rescued_inspect(" <> name <> "__r)", "inspect(" <> name <> ")")
+    body3 = String.replace(String.replace(body2, "Kernel._rescued_show(" <> name <> ")", "IO.inspect(" <> name <> ")"), "Kernel._rescued_inspect(" <> name <> ")", "inspect(" <> name <> ")")
+    body4 = String.replace(String.replace(body3, "Kernel._failed_module(" <> name <> "__r)", atom), "Kernel._failed_module(" <> name <> ")", atom)
+    name <> " in " <> named <> " ->" <> String.replace(body4, "Kernel._exception(" <> name <> ")", "(" <> name <> ").message")
   end
   def both_edits(text: string, starts: map[integer, integer], noted: list[tuple[string, integer, integer, string, integer]], edits: list[Edit]): list[Edit] do
     if noted == [] do [] else

@@ -1,0 +1,215 @@
+defmodule RescueBindingTest do
+  @moduletag area: "errors"
+  # A bare rescue e -> binds the exception itself, as Elixir's does: its
+  # module, its message and the struct. Each expectation is what Elixir
+  # 1.20 gives for the same test.
+
+  defmodule ShopError do
+    defexception message: "shop closed"
+  end
+
+  defmodule StockError do
+    defexception message: "out of stock"
+  end
+
+  def risky(n) do
+    if n == 1, do: raise("boom")
+    if n == 2, do: raise(ArgumentError, "bad argument")
+    if n == 3, do: raise(ShopError)
+    if n == 4, do: raise(StockError, "none left")
+    n
+  end
+
+  def kind(n) do
+    try do
+      risky(n)
+      :fine
+    rescue
+      e -> e.__struct__
+    end
+  end
+
+  def message(n) do
+    try do
+      risky(n)
+      "fine"
+    rescue
+      e -> Exception.message(e)
+    end
+  end
+
+  def field(n) do
+    try do
+      risky(n)
+      "fine"
+    rescue
+      e -> e.message
+    end
+  end
+
+  describe "the exception's module" do
+    test "a raise of a message is a RuntimeError" do
+      assert(kind(1) == RuntimeError)
+    end
+
+    test "a raise of a module and message is that module" do
+      assert(kind(2) == ArgumentError)
+    end
+
+    test "an exception the program declares" do
+      assert(kind(3) == ShopError)
+      assert(kind(4) == StockError)
+    end
+
+    test "nothing raised gives the try's value" do
+      assert(kind(5) == :fine)
+    end
+
+    test "every case in one list" do
+      assert(Enum.map(1..5, &kind/1) == [RuntimeError, ArgumentError, ShopError, StockError, :fine])
+    end
+
+    test "the module compared in a case" do
+      said = case kind(3) do
+        ShopError -> "shop"
+        _ -> "other"
+      end
+      assert(said == "shop")
+    end
+  end
+
+  describe "the exception's message" do
+    test "Exception.message of each" do
+      assert(Enum.map(1..5, &message/1) == ["boom", "bad argument", "shop closed", "none left", "fine"])
+    end
+
+    test "the message field of each" do
+      assert(Enum.map(1..5, &field/1) == ["boom", "bad argument", "shop closed", "none left", "fine"])
+    end
+
+    test "a default message" do
+      assert(message(3) == "shop closed")
+    end
+
+    test "a message given at the raise" do
+      assert(message(4) == "none left")
+    end
+  end
+
+  describe "the exception as a value" do
+    test "is_exception" do
+      r = try do
+        raise ArgumentError, "x"
+      rescue
+        e -> is_exception(e)
+      end
+      assert(r)
+    end
+
+    test "is_struct" do
+      r = try do
+        raise "x"
+      rescue
+        e -> is_struct(e)
+      end
+      assert(r)
+    end
+
+    test "inspect writes the struct" do
+      r = try do
+        raise ArgumentError, "x"
+      rescue
+        e -> inspect(e)
+      end
+      assert(r == "%ArgumentError{message: \"x\"}")
+    end
+
+    test "inspect of a runtime error" do
+      r = try do
+        raise "boom"
+      rescue
+        e -> inspect(e)
+      end
+      assert(r == "%RuntimeError{message: \"boom\"}")
+    end
+
+    test "the module and message together" do
+      r = try do
+        raise ShopError
+      rescue
+        e -> {e.__struct__, Exception.message(e)}
+      end
+      assert(r == {ShopError, "shop closed"})
+    end
+
+    test "the message interpolated" do
+      r = try do
+        raise "boom"
+      rescue
+        e -> "failed: #{Exception.message(e)}"
+      end
+      assert(r == "failed: boom")
+    end
+  end
+
+  describe "beside other arms" do
+    test "an arm by module first, the bare arm for the rest" do
+      tried = fn n ->
+        try do
+          risky(n)
+          :fine
+        rescue
+          ArgumentError -> :argument
+          e -> e.__struct__
+        end
+      end
+      assert(Enum.map(1..5, tried) == [RuntimeError, :argument, ShopError, StockError, :fine])
+    end
+
+    test "an arm binding a module, then the bare arm" do
+      tried = fn n ->
+        try do
+          risky(n)
+          "fine"
+        rescue
+          e in ShopError -> "shop: " <> e.message
+          e -> "other: " <> Exception.message(e)
+        end
+      end
+      assert(Enum.map(1..5, tried) == ["other: boom", "other: bad argument", "shop: shop closed", "other: none left", "fine"])
+    end
+  end
+
+  describe "failures of the library" do
+    test "Map.fetch! of a missing key is a KeyError" do
+      r = try do
+        Map.fetch!(%{a: 1}, :b)
+        :found
+      rescue
+        e -> e.__struct__
+      end
+      assert(r == KeyError)
+    end
+
+    test "a division by zero is an ArithmeticError" do
+      zero = String.length("")
+      r = try do
+        div(1, zero)
+        :divided
+      rescue
+        e -> e.__struct__
+      end
+      assert(r == ArithmeticError)
+    end
+
+    test "String.to_integer of a word is an ArgumentError" do
+      r = try do
+        String.to_integer("abc")
+        :parsed
+      rescue
+        e -> e.__struct__
+      end
+      assert(r == ArgumentError)
+    end
+  end
+end

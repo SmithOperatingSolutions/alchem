@@ -3689,7 +3689,7 @@ end
       # library's are there without it.)
       if keyword.text == "require" and next.kind == "identifier" and upper_first?(next.text) do declarations(module_path_past(adv_n(p1, 2)), %M{m0 | directives: m0.directives ++ [directive_j("require", next, AlchemJson.J.null)]}, false) else
       if keyword.text == "import" and next.kind == "identifier" and upper_first?(next.text) do
-        with ok({p2, options}) <- module_import(p1, keyword, next) do declarations(p2, %M{m0 | directives: m0.directives ++ [directive_j("import", next, options)]}, false) else
+        with ok({p2, options}) <- module_import(p1, keyword, next) do declarations(p2, %M{m0 | directives: m0.directives ++ [added(directive_j("import", next, options), [{"Spec", s(import_spec(adv(p1), p2, next))}])]}, false) else
           error(why) -> error(why)
         end
       else
@@ -3739,14 +3739,26 @@ end
   # functions are called by its name.
   def module_import(p: P, keyword: AlchemLexer.Token, first: AlchemLexer.Token): result[tuple[P, AlchemJson.J], string] do
     past = module_path_past(adv_n(p, 2))
-    if hd(String.split(first.text, ".")) != "ExUnit" do error(problem(keyword.line, keyword.column, "import of a module is taken for ExUnit's modules only; call " <> first.text <> "'s functions by its name")) else
-      if peek(past).kind != "," do ok({past, AlchemJson.J.null}) else
-        at = peek(adv(past))
-        with ok({options, p1}) <- trailing_keywords(adv(past), expr_of("list", at.line, at.column, [{"Op", s("keywords")}]), []) do ok({p1, options}) else
-          error(why) -> error(why)
-        end
+    if peek(past).kind != "," do ok({past, AlchemJson.J.null}) else
+      at = peek(adv(past))
+      with ok({options, p1}) <- trailing_keywords(adv(past), expr_of("list", at.line, at.column, [{"Op", s("keywords")}]), []) do ok({p1, options}) else
+        error(why) -> error(why)
       end
     end
+  end
+  # What an import of a module brings (any but ExUnit's, whose functions are
+  # there without it): the module, and its only: or except: as written,
+  # without spaces. A function is given those of its module (ImportedFrom),
+  # by which the checker finds a call written without the module's name
+  # (AlchemTyping.imported_call).
+  def import_spec(before: P, after: P, first: AlchemLexer.Token): string do
+    if hd(String.split(first.text, ".")) == "ExUnit" do "" else
+      taken = Enum.take(before.rest, length(before.rest) - length(after.rest))
+      Enum.join(Enum.map(taken, fn k -> k.text end), "")
+    end
+  end
+  def imported_from(f: AlchemJson.J, specs: list[string]): AlchemJson.J do
+    if specs == [] do f else added(f, [{"ImportedFrom", s(Enum.join(specs, "\u{1D}"))}]) end
   end
   def directive_j(word: string, name: AlchemLexer.Token, options: AlchemJson.J): AlchemJson.J do
     obj([{"Word", s(word)}, {"Module", s(name.text)}, {"Options", options}, {"Line", n(name.line)}])
@@ -4393,7 +4405,7 @@ end
       {"Library", b(false)}, {"Protocols", made(m.protocols)}, {"Macros", made(m.macros)}, {"Uses", made(m.uses)}, {"GroupTags", map_of(m.group_tags)},
       {"Constants", made(m.constants)}, {"Remotes", nul()}, {"Fetched", b(false)}, {"Replaced", nul()}, {"Types", made(record_decls(p.records) ++ m.types)},
       {"Requires", made(m.requires)}, {"Imports", made_strs(m.imports)}, {"ImportPositions", made(m.import_positions)},
-      {"ModuleLine", n(m.line)}, {"ModuleColumn", n(m.column)}, {"Source", s("")}, {"Functions", made(Enum.map(if p.keep do functions else specced(headed(functions), m.specs) end, fn f -> texts_dropped(f) end))},
+      {"ModuleLine", n(m.line)}, {"ModuleColumn", n(m.column)}, {"Source", s("")}, {"Functions", made(Enum.map(if p.keep do functions else specced(headed(functions), m.specs) end, fn f -> imported_from(texts_dropped(f), Enum.filter(Enum.map(m.directives, fn d -> text(d, "Spec") end), fn spec -> spec != "" end)) end))},
       {"Statements", if null?(statements) do nul() else AlchemJson.J.list(shown_output) end}, {"Module", s(m.name)}, {"Output", s(output)},
       {"Comparison", comparison}, {"Assertion", assertion}, {"Notes", map_of(p.noted)}] ++ (if m.directives == [] do [] else [{"Directives", made(m.directives)}] end))
   end
