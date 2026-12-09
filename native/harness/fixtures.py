@@ -696,6 +696,16 @@ def verify(compiler):
                      ('nil_written', 'defmodule M do\n  def f(x: a): boolean do\n    x == nil\n  end\n  def main() do\n    IO.inspect(f(1))\n  end\nend\n', 'm.alc:3:7: x == nil' + told + 'is_nil(x) -> ...), or write the parameter\'s type'),
                      ('tested_given', 'defmodule M do\n  def f(x), do: is_integer(x)\n  def main() do\n    IO.inspect(f(1))\n    IO.inspect(f("a"))\n  end\nend\n', 'm.alc:2:17: is_integer(x)' + told),
                      ('nil_given', 'defmodule M do\n  def missing(list), do: Enum.count(list, fn x -> x == nil end)\n  def main() do\n    IO.inspect(missing([1, 2]))\n    IO.inspect(missing(["a"]))\n  end\nend\n', 'm.alc:2:53: x == nil' + told)]
+            # && and || of a value that may be false or nil, where the
+            # types cannot say what Elixir's give (false, nil or the other
+            # value): refused with their place, not given the other value.
+            depends = ' depends on whether it is nil or false; test it in a case: nil -> ..., false -> ...'
+            cases += [('and_held', 'defmodule M do\n  def f(m) do\n    Map.get(m, :k) && "on"\n  end\n  def main() do\n    IO.inspect(f(%{k: false}))\n  end\nend\n',
+                       'm.alc:3:20: && of a value that may be false or nil and a value that is no boolean gives false, nil or that value; write it as a case'),
+                      ('or_message', 'defmodule M do\n  def f() do\n    receive do\n      x -> x || :none\n    end\n  end\n  def main() do\n    send(self(), false)\n    IO.inspect(f())\n  end\nend\n',
+                       'm.alc:4:14: || of a AlchemMessages.message' + depends),
+                      ('if_mixed', 'defmodule M do\n  def f(l) do\n    Enum.map(l, fn x -> if x do 1 else 0 end end)\n  end\n  def main() do\n    IO.inspect(f([1, "a", false]))\n  end\nend\n',
+                       'm.alc:3:25: if of a M.list_value' + depends)]
             for name, source, said in cases:
                 _, done = program('refused-' + name, source, ['check'], None)
                 assert done.returncode != 0 and said in done.stdout + done.stderr, (name, done.stdout, done.stderr)

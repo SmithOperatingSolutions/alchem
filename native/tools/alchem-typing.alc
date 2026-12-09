@@ -2354,7 +2354,7 @@ defmodule AlchemTyping do
           ok({t, next}) ->
             w = if tx(e, "Op") == "not" do "boolean" else if t == "float" do "float" else "integer" end end
             # (!x of any value, as Elixir's: false unless x is nil or false.)
-            if t != w do (if w == "boolean" and truthy_op?(e) and truthy_made(c, g(e, "Left"), t) do typed(w, next) else fail(e, "unary " <> tx(e, "Op") <> " requires " <> w) end) else typed(w, next) end
+            if t != w do (if w == "boolean" and truthy_op?(e) and truthy_made(c, g(e, "Left"), t) do typed(w, next) else fail(e, if w == "boolean" and falsy_union?(c, t) do falsy_text("!", t) else "unary " <> tx(e, "Op") <> " requires " <> w end) end) else typed(w, next) end
         end
       "binary" -> binary(c, e, scope, f)
       "index" -> index(c, e, scope, f)
@@ -3160,6 +3160,7 @@ defmodule AlchemTyping do
         none -> ""
       end
       made = or_made(a, b, absent, false_literal?(left))
+      if falsy_union?(c, a) do some(falsy_said(e, a)) else
       if made == "" do none else
         case ex(c, left, scope, "", false, f) do
           error(s) -> some(error(s))
@@ -3169,6 +3170,7 @@ defmodule AlchemTyping do
               ok({_, f2}) -> if or_marked(c, e, made) do some(typed(or_result(made, a, b), f2)) else none end
             end
         end
+      end
       end
     end
     end
@@ -3272,7 +3274,7 @@ defmodule AlchemTyping do
               some(done) -> some(done)
               none -> and_nil(c, e, scope, f)
             end) else
-              if plain_or?(a) do and_then(c, e, scope, f) else none end
+              if falsy_union?(c, a) do some(falsy_said(e, a)) else (if plain_or?(a) do and_then(c, e, scope, f) else none end) end
             end
             end
           end
@@ -3296,9 +3298,14 @@ defmodule AlchemTyping do
           ok({u, f2}) ->
             flat = held_type(u) != none
             param = if named == "" do "_" else named <> "__v" end
-            if lazy(c, e, if flat do "Kernel._and_flat" else "Kernel._and_else" end, "&&", param) and renamed(c, g(e, "Right"), named, param) do
+            # (a may be false, or the nil a list of nils holds: false or
+            # nil then, as Elixir's, and b not run.)
+            if inner == "boolean" and u != "boolean" and u != "option[boolean]" do some(fail(e, "&& of a value that may be false or nil and a value that is no boolean gives false, nil or that value; write it as a case")) else
+            made = if inner == "boolean" do (if flat do "Kernel._and_truth_flat" else "Kernel._and_truth" end) else if inner == "atom" do (if flat do "Kernel._and_atom_flat" else "Kernel._and_atom_else" end) else (if flat do "Kernel._and_flat" else "Kernel._and_else" end) end end
+            if lazy(c, e, made, "&&", param) and renamed(c, g(e, "Right"), named, param) do
               some(typed(if flat do u else "option[" <> u <> "]" end, f2))
             else none end
+            end
         end
     end
   end
@@ -3460,6 +3467,8 @@ defmodule AlchemTyping do
           # x == nil where x may be nil: nil is none.
           nil_right = (op0 == "==" or op0 == "!=") and held_type(a1) != none and tx(right, "Kind") == "literal" and atom_written(right) == "nil"
           if nil_right do note(c, Note.tagged(current_source(c), num(right, "Line"), num(right, "Column"), "none", 0)) end
+          # (A value of nils only that may be nil: the nil it holds is nil.)
+          if nil_right and a1 == "option[atom]" do present(c, left, "Kernel._nil_none") end
           sided = if nil_right do ok({a1, next}) else right_side(c, right, scope, a, numeric, next) end
           case sided do
             error(s) ->
@@ -3484,7 +3493,7 @@ defmodule AlchemTyping do
               end
             ok({b, after}) ->
               if held != none do
-                if op0 == "or" and truthy_op?(e) do or_else(c, e, left, right) else
+                if op0 == "or" and truthy_op?(e) do or_held(c, e, left, right, a1) else
                   if (op0 == "or" or op0 == "and") and a1 == "option[boolean]" do present(c, left, "Kernel._boolean_" <> op0) else present_plain(c, left, a1) end
                 end
               end
@@ -3562,6 +3571,14 @@ defmodule AlchemTyping do
   def plain_side?(e: AlchemJson.J): boolean do tx(e, "Kind") == "name" or tx(e, "Kind") == "literal" end
   # x || default where x may be nil (-51): the compiler is given
   # Kernel._or_else(x, fn -> default end); the expression's kind.
+  # The same of a value that may be false, or the nil a list of nils
+  # holds: the default for those too, as Elixir's (Kernel._or_truth,
+  # _or_atom_else).
+  def or_held(c: Ctx, e: AlchemJson.J, left: AlchemJson.J, right: AlchemJson.J, a: string): boolean do
+    if a == "option[boolean]" do lazy(c, e, "Kernel._or_truth", "||", "") else
+      if a == "option[atom]" do lazy(c, e, "Kernel._or_atom_else", "||", "") else or_else(c, e, left, right) end
+    end
+  end
   def or_else(c: Ctx, e: AlchemJson.J, left: AlchemJson.J, right: AlchemJson.J): boolean do
     note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), tx(e, "Kind"), -51))
   end
@@ -10566,11 +10583,16 @@ defmodule AlchemTyping do
       "is_atom" -> inner == "atom" or inner == "boolean"
       "is_boolean" -> inner == "boolean"
       "is_list" -> head == "list"
-      "is_map" -> head == "map"
+      "is_map" -> head == "map" or struct_type?(c, head)
       "is_tuple" -> head == "tuple"
+      "is_function" -> head == "fn"
+      "is_struct" -> struct_type?(c, head)
+      "is_exception" -> exception?(c, inner)
       _ -> false
     end
-    made = if n == "is_nil" do "Kernel._absent" else if n == "is_atom" do (if own do "Kernel._always" else "Kernel._absent" end) else if own do "Kernel._given" else "" end end end
+    # (A value of nils only, [nil] or %{k: nil}, holds the atom: nil where
+    # it is there too, _absent_atom.)
+    made = if n == "is_nil" and inner == "atom" do "Kernel._absent_atom" else if n == "is_nil" do "Kernel._absent" else if n == "is_atom" do (if own do "Kernel._always" else "Kernel._absent" end) else if own do "Kernel._given" else "" end end end end
     if made == "" do note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), "false", -10)) else note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), made, -4)) end
     typed("boolean", f)
   end
@@ -11521,21 +11543,41 @@ defmodule AlchemTyping do
       if typ == "Binary.switch" do present(c, x, "Kernel._switch_truthy") else
         if typ == "option[Binary.switch]" do present(c, x, "Kernel._switch_held") else
           if typ == "option[boolean]" do present(c, x, "Kernel._truthy_boolean") else
+            if typ == "option[atom]" do present(c, x, "Kernel._truthy_atom") else
+            if typ == message_type() do present(c, x, "AlchemMessages.truthy__") else
             if held_type(typ) != none do present(c, x, "Kernel._truthy") else
               if typ == "atom" do present(c, x, "Kernel._atom_truthy") else
-                plain_or?(typ) and not holed?(typ) and present(c, x, "Kernel._valued")
+                plain_or?(typ) and not holed?(typ) and not falsy_union?(c, typ) and present(c, x, "Kernel._valued")
               end
+            end
+            end
             end
           end
         end
       end
     end
   end
+  # Whether a value of typ, a union, may be nil or false: one of its
+  # variants is nil, false, a boolean or an atom. Such a value is no
+  # condition as it is, and || and && cannot give what Elixir's give.
+  def falsy_union?(c: Ctx, typ: string): boolean do
+    {head, _} = split(typ)
+    case Map.get(c.types, head) do
+      some(d) -> d.tagged and Enum.any?(d.variants, fn v -> v.name in ["__boolean", "__atom", "nil", "false", "nil__0", "false__0", "__boolean__1", "__atom__1"] or (v.fields == [] and v.tag in ["nil", "false"]) end)
+      none -> false
+    end
+  end
+  def falsy_said(e: AlchemJson.J, typ: string): result[tuple[string, Flow], tuple[string, string]] do
+    fail(e, falsy_text(tx(e, "Spelled"), typ))
+  end
+  def falsy_text(word: string, typ: string): string do
+    word <> " of a " <> typ <> " depends on whether it is nil or false; test it in a case: nil -> ..., false -> ..."
+  end
   def if_statement(c: Ctx, s: AlchemJson.J, typ: string, scope: map[string, string], result: string, f: Flow): result[tuple[boolean, map[string, string], Flow], tuple[string, string]] do
     # if over a value that may be nil: whether it holds one, as Elixir's.
     # (A switch's value, or one that may be nil: true unless it is false
     # or there is none.)
-    if not truthy_made(c, g(s, "Expr"), typ) do error(at(s, "if requires boolean condition")) else
+    if not truthy_made(c, g(s, "Expr"), typ) do error(at(s, if falsy_union?(c, typ) do falsy_text("if", typ) else "if requires boolean condition" end)) else
       case block(c, its(s, "Then"), scope, result, f) do
         error(stop) ->
           if not undetermined?(stop) do error(stop) else
