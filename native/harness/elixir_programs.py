@@ -31,11 +31,9 @@ PROGRAMS = ROOT / 'tests/elixir'
 WRITTEN = {
     'closures': 'a function bound to a name whose only call passes a value bound later by a case pattern (flag_of = fn flag -> flag end, called flag_of.(flag) inside case {3, true} do {captured, flag} -> ...), so nothing gives its parameter a type where it is bound',
     'core_library': 'MapSet.new() bound without a type, its element type learned from a later put',
-    'list_sharing': 'a receive of a catch-all arm whose value is then used as a list (hd(a)), the program\'s messages being of several shapes',
-    'map_sharing': 'a receive of a catch-all arm whose value is then used as a map (map_size), the program\'s messages being of several shapes',
     'ranges_keys': 'File.stream!(path, [:append]) as what Stream.into writes into',
     'stream': 'Stream.transform and Stream.resource functions that give {:halt, acc} or {[x], acc}',
-    'values': 'an untyped function whose case takes lists of several element types',
+    'values': 'two parameters of an untyped function compared with ==, given values of different types (same(1, nil))',
 }
 
 

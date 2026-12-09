@@ -1,0 +1,400 @@
+defmodule MultiShapeTest do
+  @moduletag area: "Shapes"
+
+  defmodule Point do
+    defstruct x: 0, y: 0
+  end
+
+  def kind(v) when is_integer(v), do: :integer
+  def kind(v) when is_binary(v), do: :string
+  def kind(v) when is_atom(v), do: :atom
+  def kind(v) when is_list(v), do: :list
+  def kind(v) when is_map(v), do: :map
+  def kind(v) when is_tuple(v), do: :tuple
+
+  def describe_value(0), do: "zero"
+  def describe_value(""), do: "empty string"
+  def describe_value(:none), do: "none"
+  def describe_value([]), do: "empty list"
+  def describe_value(n) when is_integer(n), do: "number " <> Integer.to_string(n)
+  def describe_value(s) when is_binary(s), do: "string " <> s
+  def describe_value(a) when is_atom(a), do: "atom " <> Atom.to_string(a)
+  def describe_value(l) when is_list(l), do: "list of " <> Integer.to_string(length(l))
+
+  def size([]), do: 0
+  def size([_ | rest]), do: 1 + size(rest)
+
+  def empty?([]), do: true
+  def empty?([_ | _]), do: false
+
+  def arity_of({_}), do: 1
+  def arity_of({_, _}), do: 2
+  def arity_of({_, _, _}), do: 3
+
+  def only_int(n) when is_integer(n), do: n * 2
+
+  def total(n) when is_integer(n), do: n
+  def total(l) when is_list(l), do: Enum.sum(l)
+  def total(m) when is_map(m), do: Map.fetch!(m, "n")
+  def total({a, b}), do: a + b
+
+  def label(:ok), do: "fine"
+  def label("ok"), do: "text"
+  def label(1), do: "one"
+  def label([]), do: "nothing"
+  def label(_), do: "other"
+
+  def head_or(l, d) when is_list(l) and l != [], do: hd(l)
+  def head_or(_, d), do: d
+
+  def take_n(n), do: Enum.map(1..n, fn _ -> take() end)
+
+  def drain(acc) do
+    receive do
+      m -> drain([m | acc])
+    after
+      0 -> Enum.reverse(acc)
+    end
+  end
+
+  def take() do
+    receive do
+      m -> m
+    after
+      100 -> :timeout
+    end
+  end
+
+  def send_all() do
+    send(self(), 42)
+    send(self(), "hello")
+    send(self(), :ready)
+    send(self(), [1, 2, 3])
+    send(self(), %{"a" => 1})
+    send(self(), {:quad, 1, 2, 3})
+    send(self(), %Point{x: 3, y: 4})
+  end
+
+  describe "a catch-all receive" do
+    test "takes messages of every shape in the order sent" do
+      send_all()
+      taken = drain([])
+      assert(length(taken) == 7)
+      assert(Enum.map(taken, fn m -> kind(m) end) == [:integer, :string, :atom, :list, :map, :tuple, :map])
+    end
+
+    test "leaves nothing in the mailbox" do
+      send_all()
+      _ = drain([])
+      assert(take() == :timeout)
+    end
+
+    test "an integer taken is used as one" do
+      send(self(), 42)
+      m = take()
+      assert(m + 1 == 43)
+      assert(only_int(m) == 84)
+    end
+
+    test "a string taken is used as one" do
+      send(self(), "hello")
+      m = take()
+      assert(m <> "!" == "hello!")
+      assert(String.length(m) == 5)
+    end
+
+    test "a list taken is used as one" do
+      send(self(), [1, 2, 3])
+      m = take()
+      assert(hd(m) == 1)
+      assert(length(m) == 3)
+      assert(Enum.sum(m) == 6)
+      assert(m ++ [4] == [1, 2, 3, 4])
+    end
+
+    test "a map taken is used as one" do
+      send(self(), %{"a" => 1})
+      m = take()
+      assert(map_size(m) == 1)
+      assert(Map.get(m, "a") == 1)
+    end
+
+    test "a value taken compares with ==" do
+      send(self(), :ready)
+      m = take()
+      assert(m == :ready)
+      assert(m != 42)
+    end
+  end
+
+  describe "a case over taken values" do
+    test "patterns tell the shapes apart" do
+      send_all()
+      described =
+        Enum.map(drain([]), fn m ->
+          case m do
+            n when is_integer(n) -> "int"
+            s when is_binary(s) -> "str"
+            [h | _] -> "list from " <> Integer.to_string(h)
+            {:quad, a, b, c} -> "quad " <> Integer.to_string(a + b + c)
+            mp when is_map(mp) -> "map"
+            a when is_atom(a) -> "atom"
+          end
+        end)
+      assert(described == ["int", "str", "atom", "list from 1", "map", "quad 6", "map"])
+    end
+
+    test "guards pick each shape" do
+      send_all()
+      tests =
+        Enum.map(drain([]), fn m ->
+          case m do
+            x when is_list(x) -> :l
+            x when is_map(x) -> :m
+            x when is_integer(x) -> :i
+            x when is_binary(x) -> :b
+            x when is_atom(x) -> :a
+            _ -> :other
+          end
+        end)
+      assert(tests == [:i, :b, :a, :l, :m, :other, :m])
+    end
+
+    test "a value no arm takes is CaseClauseError" do
+      send(self(), "hello")
+      m = take()
+      assert_raise(CaseClauseError, fn ->
+        case m do
+          n when is_integer(n) -> n
+        end
+      end)
+    end
+  end
+
+  describe "functions whose clauses take different shapes" do
+    test "called literally" do
+      assert(kind(1) == :integer)
+      assert(kind("a") == :string)
+      assert(kind(:b) == :atom)
+      assert(kind([1]) == :list)
+      assert(kind(%{"k" => 2}) == :map)
+      assert(kind({:quad, 0, 0, 0}) == :tuple)
+      assert(kind(%Point{}) == :map)
+    end
+
+    test "literal clauses before guards" do
+      assert(describe_value(0) == "zero")
+      assert(describe_value("") == "empty string")
+      assert(describe_value(:none) == "none")
+      assert(describe_value([]) == "empty list")
+      assert(describe_value(7) == "number 7")
+      assert(describe_value("x") == "string x")
+      assert(describe_value(:y) == "atom y")
+      assert(describe_value([1, 2]) == "list of 2")
+    end
+
+    test "called with taken values" do
+      send(self(), 0)
+      send(self(), "x")
+      send(self(), [5])
+      assert(describe_value(take()) == "zero")
+      assert(describe_value(take()) == "string x")
+      assert(describe_value(take()) == "list of 1")
+    end
+
+    test "[] and [_ | _] over lists of different element types" do
+      assert(size([]) == 0)
+      assert(size([1, 2, 3]) == 3)
+      assert(size(["a", "b"]) == 2)
+      assert(empty?([]))
+      assert(empty?([9]) == false)
+      assert(empty?(["s"]) == false)
+      assert(empty?([:a, :b]) == false)
+    end
+
+    test "tuples of different sizes" do
+      assert(arity_of({1}) == 1)
+      assert(arity_of({1, 2}) == 2)
+      assert(arity_of({1, 2, 3}) == 3)
+    end
+
+    test "no clause matching is FunctionClauseError" do
+      assert_raise(FunctionClauseError, fn -> only_int(take_string()) end)
+      assert_raise(FunctionClauseError, fn -> describe_value(%{"k" => 1}) end)
+    end
+  end
+
+  def take_string() do
+    send(self(), "nope")
+    take()
+  end
+
+  describe "values used where one shape fits" do
+    test "a string given to hd is ArgumentError" do
+      send(self(), "hello")
+      m = take()
+      assert_raise(ArgumentError, fn -> hd(m) end)
+    end
+
+    test "a list given to Map.get is BadMapError" do
+      send(self(), [1])
+      m = take()
+      assert_raise(BadMapError, fn -> Map.get(m, "a") end)
+    end
+  end
+
+  describe "anonymous functions of several clauses" do
+    test "pick the clause by shape" do
+      name = fn
+        n when is_integer(n) -> "n"
+        s when is_binary(s) -> "s"
+        l when is_list(l) -> "l"
+      end
+      assert(name.(1) == "n")
+      assert(name.("a") == "s")
+      assert(name.([1]) == "l")
+    end
+
+    test "no clause matching is FunctionClauseError" do
+      only = fn
+        n when is_integer(n) -> n
+      end
+      send(self(), "x")
+      m = take()
+      assert_raise(FunctionClauseError, fn -> only.(m) end)
+    end
+  end
+
+  describe "nesting" do
+    test "a list of taken values" do
+      send(self(), 1)
+      send(self(), "b")
+      send(self(), :c)
+      values = [take(), take(), take()]
+      assert(Enum.map(values, fn v -> kind(v) end) == [:integer, :string, :atom])
+      assert(Enum.count(values, fn v -> is_integer(v) end) == 1)
+    end
+
+    test "a map whose values are taken values" do
+      send(self(), 1)
+      send(self(), "b")
+      held = %{"one" => take(), "two" => take()}
+      assert(kind(Map.get(held, "one")) == :integer)
+      assert(kind(Map.get(held, "two")) == :string)
+      assert(map_size(held) == 2)
+    end
+  end
+  describe "a function of lists, maps, tuples and numbers" do
+    test "each clause by shape" do
+      assert(total(4) == 4)
+      assert(total([1, 2, 3]) == 6)
+      assert(total(%{"n" => 7}) == 7)
+      assert(total({2, 5}) == 7)
+    end
+
+    test "the same clauses over taken values" do
+      send(self(), 4)
+      send(self(), [1, 2, 3])
+      send(self(), %{"n" => 7})
+      send(self(), {2, 5})
+      assert(Enum.map(take_n(4), fn v -> total(v) end) == [4, 6, 7, 7])
+    end
+
+    test "a map without the key is KeyError" do
+      assert_raise(KeyError, fn -> total(%{"m" => 1}) end)
+    end
+
+    test "a tuple of another size is FunctionClauseError" do
+      assert_raise(FunctionClauseError, fn -> total({1, 2, 3}) end)
+    end
+  end
+
+  describe "literal clauses of every kind" do
+    test "an atom, a string, an integer and []" do
+      assert(label(:ok) == "fine")
+      assert(label("ok") == "text")
+      assert(label(1) == "one")
+      assert(label([]) == "nothing")
+    end
+
+    test "a value no literal is takes the last clause" do
+      assert(label(:error) == "other")
+      assert(label("no") == "other")
+      assert(label(2) == "other")
+      assert(label([1]) == "other")
+    end
+
+    test "taken values reach the literal clauses" do
+      send(self(), :ok)
+      send(self(), "ok")
+      send(self(), 1)
+      send(self(), 2)
+      assert(Enum.map(take_n(4), fn v -> label(v) end) == ["fine", "text", "one", "other"])
+    end
+  end
+
+  describe "guards joined with and" do
+    test "a list that is not empty" do
+      assert(head_or([5, 6], 0) == 5)
+      assert(head_or([], 0) == 0)
+      assert(head_or(:x, 0) == 0)
+      assert(head_or("s", 9) == 9)
+    end
+  end
+
+  describe "type tests of taken values" do
+    test "each test answers for each shape" do
+      send_all()
+      taken = drain([])
+      assert(Enum.map(taken, fn m -> is_integer(m) end) == [true, false, false, false, false, false, false])
+      assert(Enum.map(taken, fn m -> is_binary(m) end) == [false, true, false, false, false, false, false])
+      assert(Enum.map(taken, fn m -> is_atom(m) end) == [false, false, true, false, false, false, false])
+      assert(Enum.map(taken, fn m -> is_list(m) end) == [false, false, false, true, false, false, false])
+      assert(Enum.map(taken, fn m -> is_map(m) end) == [false, false, false, false, true, false, true])
+      assert(Enum.map(taken, fn m -> is_tuple(m) end) == [false, false, false, false, false, true, false])
+    end
+
+    test "Enum.filter by a type test" do
+      send_all()
+      taken = drain([])
+      assert(length(Enum.filter(taken, fn m -> is_map(m) end)) == 2)
+      assert(Enum.count(taken, fn m -> is_atom(m) end) == 1)
+    end
+  end
+
+  describe "a case of literal arms over taken values" do
+    test "literals pick their value" do
+      send(self(), 1)
+      send(self(), "two")
+      send(self(), :three)
+      named =
+        Enum.map(take_n(3), fn m ->
+          case m do
+            1 -> "one"
+            "two" -> "two"
+            :three -> "three"
+            _ -> "?"
+          end
+        end)
+      assert(named == ["one", "two", "three"])
+    end
+  end
+
+  describe "taken values compared and shown" do
+    test "equal to the values sent" do
+      send(self(), [1, 2])
+      send(self(), %{"a" => 1})
+      [l, m] = take_n(2)
+      assert(l == [1, 2])
+      assert(m == %{"a" => 1})
+      assert(l != m)
+    end
+
+    test "inspect shows the value itself" do
+      send(self(), 42)
+      send(self(), "hi")
+      send(self(), [1, 2])
+      assert(Enum.map(take_n(3), fn v -> inspect(v) end) == ["42", "\"hi\"", "[1, 2]"])
+    end
+  end
+end
