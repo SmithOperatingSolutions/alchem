@@ -93,7 +93,15 @@ def install(compiler, name, module, workers=None):
         waiting = made.pop(key, None)
         given.add(key)
         fill()
-        answer = waiting.result() if waiting else None
+        # Waited no longer than the gate's own limit: a compile that is slow
+        # or stuck in the pool is then asked of the compiler directly, under
+        # that limit, so the gate fails as it would have without this,
+        # rather than holding its run for the pool's 900 seconds. A pool
+        # whose worker died answers nothing either.
+        try:
+            answer = waiting.result(timeout=options.get('timeout')) if waiting else None
+        except Exception:
+            answer = None
         if answer is None:
             return real(*args, **options)
         return subprocess.CompletedProcess([str(compiler)], *answer)
