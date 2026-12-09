@@ -696,9 +696,20 @@ defmodule AlchemTagged do
   def compiled_type(t: string, module: string, tables: list[Declared]): string do
     if t == "AlchemMessages.message" do "AlchemMessages.Message__tagged" else compiled_type_at(t, module, tables, 0) end
   end
+  def keyed_type?(t: string): boolean do
+    {head, args} = AlchemTypeNames.split_type(t)
+    if head != "map" or length(args) != 2 do false else hd(args) == "Binary.switch" end
+  end
+  def keyed_as(t: string): string do
+    {_, args} = AlchemTypeNames.split_type(t)
+    "map[string," <> Enum.at(args, 1, "") <> "]"
+  end
   def compiled_type_at(t: string, module: string, tables: list[Declared], depth: integer): string do
     # (The messages' union inside another type too: option[AlchemMessages.message].)
     if t == "AlchemMessages.message" do "AlchemMessages.Message__tagged" else
+    # (A map whose keys are of several plain types is the compiler's map of
+    # the strings that stand for them, spec/alchem-mixed-keys.md.)
+    if keyed_type?(t) do compiled_type_at(keyed_as(t), module, tables, depth) else
     {head, args} = AlchemTypeNames.split_type(t)
     own = case Enum.find(tables, fn d -> d.module == module end) do
       some(d) -> d
@@ -728,6 +739,7 @@ defmodule AlchemTagged do
         end
         if args == [] and named != "tuple" do named else named <> "[" <> Enum.join(Enum.map(args, fn a -> compiled_type_at(a, module, tables, depth) end), ", ") <> "]" end
         end
+    end
     end
     end
   end
@@ -2387,6 +2399,8 @@ defmodule AlchemTagged do
       if at < 0 do [] else
         if fields == -4 do [%Edit{start: at, stop: name_end(text, at), text: constructor}] else
           if fields == -5 do child_edits(text, at, constructor) else
+            if fields == -94 do keyed_key_edits(text, at, false) else
+            if fields == -95 do keyed_key_edits(text, at, true) else
             if fields == -7 do keyword_key_edits(text, at) else
               if fields == -8 do update_edits(text, at, String.to_integer(constructor)) else
                 if fields == -86 do always_edits(text, at) else
@@ -2405,6 +2419,8 @@ defmodule AlchemTagged do
                           if fields == -64 do rescued_edits(text, at, constructor) else
                           if fields == -49 do rename_edits(text, at, constructor) else
                             if fields == -52 do inferred_edits(text, at, constructor, module, tables) else [] end
+                          end
+                          end
                           end
                           end
                         end
@@ -2564,6 +2580,9 @@ defmodule AlchemTagged do
       some({from, to}) ->
         # (A constructor that starts with U+001C is text the expression is
         # written as, U+001D standing for it in brackets: %{x: (p).x}.)
+        # (One that starts with U+001A is text written after it, more
+        # arguments of the call it stands in: , fn x -> inspect(x) end.)
+        if String.starts_with?(constructor, "\u{1A}") do [%Edit{start: to, stop: to, text: String.trim_leading(constructor, "\u{1A}")}] else
         if String.starts_with?(constructor, "\u{1C}") do [%Edit{start: from, stop: to, text: String.replace(String.trim_leading(constructor, "\u{1C}"), "\u{1D}", "(" <> AlchemLexer.part(text, from, to) <> ")")}] else
         if constructor == "Supervisor.sup_extra" do extra_edits(text, from, to) else
           # (A call of the library's that gives nothing, where its value is
@@ -2586,6 +2605,7 @@ defmodule AlchemTagged do
           end
           end
           end
+        end
         end
         end
       none -> []
@@ -2693,6 +2713,41 @@ defmodule AlchemTagged do
   # in them still finds them.
   # The keys of the map at at written key: as the compiler reads them,
   # :key =>.
+  # The keys of a map whose keys are of several plain types, as the strings
+  # that stand for them (Kernel._key_integer and the rest,
+  # spec/alchem-mixed-keys.md): a key written key: as "3key" => (-94, a map
+  # that is made), and in a pattern every key that is written, 1 as its
+  # digits behind "1b", "b" as "4b", :d and true as "3d" and "3true" (-95).
+  def keyed_key_edits(text: string, at: integer, every: boolean): list[Edit] do
+    if AlchemLexer.part(text, at, at + 2) != "%{" do [] else
+      close = closing(text, at + 2, 1) - 1
+      if close < 0 do [] else
+        Enum.flat_map(argument_spans(text, at + 2, close), fn {s, e} -> keyed_key_edit(text, s, e, every) end)
+      end
+    end
+  end
+  def keyed_key_edit(text: string, s: integer, e: integer, every: boolean): list[Edit] do
+    stop = name_end(text, s)
+    if stop > s and AlchemLexer.byte(text, stop) == 58 and AlchemLexer.byte(text, stop + 1) != 58 do [%Edit{start: s, stop: stop + 1, text: "\"3" <> AlchemLexer.part(text, s, stop) <> "\" =>"}] else
+      arrow = top_level_arrow(text, s, e)
+      if not every or arrow < 0 do [] else keyed_written(text, s, trimmed_end(text, s, arrow)) end
+    end
+  end
+  def keyed_written(text: string, s: integer, e: integer): list[Edit] do
+    word = AlchemLexer.part(text, s, e)
+    first = AlchemLexer.byte(text, s)
+    if first == 34 do [%Edit{start: s + 1, stop: s + 1, text: "4"}] else
+      if first == 58 and AlchemLexer.byte(text, s + 1) != 34 do [%Edit{start: s, stop: e, text: "\"3" <> AlchemLexer.part(text, s + 1, e) <> "\""}] else
+        if word == "true" or word == "false" do [%Edit{start: s, stop: e, text: "\"3" <> word <> "\""}] else
+          if Regex.match?(~r/^-?[0-9][0-9_]*$/, word) do [%Edit{start: s, stop: e, text: "\"" <> keyed_integer(String.to_integer(String.replace(word, "_", ""))) <> "\""}] else [] end
+        end
+      end
+    end
+  end
+  def keyed_integer(n: integer): string do
+    digits = Integer.to_string(if n < 0 do n + 9223372036854775807 + 1 else n end)
+    (if n < 0 do "1a" else "1b" end) <> String.duplicate("0", 19 - byte_size(digits)) <> digits
+  end
   def keyword_key_edits(text: string, at: integer): list[Edit] do
     if AlchemLexer.part(text, at, at + 2) != "%{" do [] else
       close = closing(text, at + 2, 1) - 1
@@ -4258,7 +4313,9 @@ defmodule AlchemTagged do
     # (A capture's end, written after a wrap of its body, some(...)  end.)
     # (A rescued name bound where its arm starts, before any wrap of the
     # arm's value written there too: rescued_edits.)
-    (if e.stop == e.start do (if e.text == "Kernel._fetched(" or e.text == "  end" or String.contains?(e.text, "_ -> raise(\"no function clause matches the binary\")") do 1 else (if e.text == ") " do 3 else (if String.contains?(e.text, " = %RuntimeError.RuntimeError{message: Kernel._exception(") do 4 else 2 end) end) end) else 0 end) - 4 * e.start
+    # (The printer of a map's values, after a wrap of the map's call that
+    # ends where it does: Kernel._keyed_inspect((fn() ... end).(), fn ... end).)
+    (if e.stop == e.start do (if e.text == "Kernel._fetched(" or e.text == "  end" or String.starts_with?(e.text, ", fn keyed_shown_value") or String.contains?(e.text, "_ -> raise(\"no function clause matches the binary\")") do 1 else (if e.text == ") " do 3 else (if String.contains?(e.text, " = %RuntimeError.RuntimeError{message: Kernel._exception(") do 4 else 2 end) end) end) else 0 end) - 4 * e.start
   end
   def applied(text: string, edits: list[Edit]): string do
     # (An edit within the bytes another replaces is of text that goes: none,

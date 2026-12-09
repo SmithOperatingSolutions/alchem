@@ -674,6 +674,21 @@ def verify(compiler):
                 _, done = program('refused-' + name, source, ['check'], None)
                 assert done.returncode != 0 and said in done.stdout + done.stderr, (name, done.stdout, done.stderr)
 
+        def refused_keys():
+            # A map whose keys are of several types, where it is refused
+            # (spec/alchem-mixed-keys.md): each said with its place.
+            keyed = '    m = %{1 => :a, d: :e}\n'
+            cases = [('tuple_key', '    IO.inspect(%{{1, 2} => :a, 3 => :b})\n', "m.alc:3:16: a map's keys are of several types only where each is an integer, float, string, atom or boolean; these mix tuple[integer,integer] and integer (spec/alchem-mixed-keys.md)"),
+                     ('keyword_update', keyed + '    IO.inspect(%{m | d: :f})\n', 'm.alc:4:22: a key written key: in an update of a map whose keys are of several types: write it :key => (spec/alchem-mixed-keys.md)'),
+                     ('map_filter', keyed + '    IO.inspect(Map.filter(m, fn {_, v} -> v == :a end))\n', 'm.alc:4:16: Map.filter of a map whose keys are of several types is not taken yet (spec/alchem-mixed-keys.md)'),
+                     ('json', keyed + '    IO.inspect(JSON.encode!(m))\n', 'm.alc:4:16: JSON.encode! of a map whose keys are of several types is not taken yet (spec/alchem-mixed-keys.md)'),
+                     ('inspect_within', keyed + '    IO.inspect({:ok, m})\n', 'm.alc:4:5: a map whose keys are of several types is inspected by itself, with no options: found it in tuple[atom,map[Binary.switch,atom]] (spec/alchem-mixed-keys.md)'),
+                     ('inspect_options', keyed + '    IO.inspect(m, label: "m")\n', 'm.alc:4:5: a map whose keys are of several types is inspected by itself, with no options: found it in map[Binary.switch,atom] (spec/alchem-mixed-keys.md)'),
+                     ('sort_keys', keyed + '    IO.inspect(Enum.sort(Map.keys(m)))\n', 'm.alc:4:16: Enum.sort needs values with an order (integers, floats, strings, booleans, or tuples and lists of them), which Binary.switch does not have')]
+            for name, body, said in cases:
+                _, done = program('refused-' + name, 'defmodule M do\n  def main() do\n' + body + '  end\nend\n', ['check'], None)
+                assert done.returncode != 0 and said in done.stdout + done.stderr, (name, done.stdout, done.stderr)
+
         def kept_spelled():
             work, done = program('kept_spelled', KEPT_SPELLED, ['fmt'], None)
             assert done.returncode == 0 and (work / 'm.alc').read_text() == KEPT_SPELLED, (done, (work / 'm.alc').read_text())
@@ -759,7 +774,7 @@ def verify(compiler):
 
         jobs = [(lambda i=i: tests(i)) for i in range(len(parts))] + [kv, programs]
         jobs += [(lambda path=path: check(path)) for path in alone]
-        jobs += [(lambda c=c: reference(*c)) for c in REFERENCES] + [held, kept, kept_guards, kept_fitting, kept_functions, kept_forms, kept_spelled, kept_keyword_blocks, refused_logic, together, regexes, fetched]
+        jobs += [(lambda c=c: reference(*c)) for c in REFERENCES] + [held, kept, kept_guards, kept_fitting, kept_functions, kept_forms, kept_spelled, kept_keyword_blocks, refused_logic, refused_keys, together, regexes, fetched]
         # Checked in the order of the text before: the programs checked, the
         # references and the programs formatted and run, the tests, kv and programs.
         first = len(parts) + 2

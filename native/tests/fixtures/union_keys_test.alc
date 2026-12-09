@@ -1,0 +1,279 @@
+defmodule UnionKeysTest do
+  @moduletag area: "maps"
+  # Maps whose keys are of several plain types (spec/alchem-mixed-keys.md).
+  # Each expectation is what Elixir 1.20 gives for the same test.
+
+  def kind(k) when is_integer(k), do: :integer
+  def kind(k) when is_binary(k), do: :string
+  def kind(k) when is_atom(k), do: :atom
+  def kind(k) when is_float(k), do: :float
+
+  def first(%{1 => x}), do: x
+  def first(_), do: :none
+
+  def named(%{"b" => y}), do: y
+  def named(_), do: :none
+
+  def three() do
+    %{1 => :a, "b" => :c, d: :e}
+  end
+
+  describe "literals" do
+    test "two key types" do
+      m = %{1 => :a, "b" => :c}
+      assert(map_size(m) == 2)
+      assert(Map.get(m, 1) == :a)
+      assert(Map.get(m, "b") == :c)
+    end
+
+    test "three key types, with keyword-form keys" do
+      m = three()
+      assert(map_size(m) == 3)
+      assert(Map.get(m, :d) == :e)
+      assert(m == %{1 => :a, "b" => :c, :d => :e})
+    end
+
+    test "float keys are not integer keys" do
+      m = %{1 => :int, 1.5 => :float, "s" => :str}
+      assert(Map.get(m, 1.5) == :float)
+      assert(Map.get(m, 1) == :int)
+      assert(Map.get(m, 1.0) == nil)
+    end
+
+    test "boolean and atom keys with strings" do
+      m = %{true => 1, :x => 2, "t" => 3}
+      assert(Map.get(m, true) == 1)
+      assert(Map.get(m, :x) == 2)
+      refute(Map.has_key?(m, false))
+    end
+
+    test "negative and large integers keep their order" do
+      m = %{-5 => :neg, 0 => :zero, 9_000_000_000_000 => :big, "z" => :s}
+      assert(Map.keys(m) == [-5, 0, 9_000_000_000_000, "z"])
+    end
+
+    test "inspect writes numbers, then atoms, then strings" do
+      m = %{"y" => 1, :b => 2, 2 => 3, 1.5 => 4, :a => 5, 1 => 6, "x" => 7}
+      assert(inspect(m) == "%{1 => 6, 2 => 3, 1.5 => 4, :a => 5, :b => 2, \"x\" => 7, \"y\" => 1}")
+    end
+
+    test "inspect of three key types" do
+      assert(inspect(three()) == "%{1 => :a, :d => :e, \"b\" => :c}")
+    end
+  end
+
+  describe "reading" do
+    test "get with and without a default" do
+      m = three()
+      assert(Map.get(m, 2) == nil)
+      assert(Map.get(m, "x", :none) == :none)
+      assert(Map.get(m, 1, :none) == :a)
+    end
+
+    test "access syntax" do
+      m = three()
+      assert(m[1] == :a)
+      assert(m["b"] == :c)
+      assert(m[:zz] == nil)
+    end
+
+    test "fetch" do
+      m = three()
+      assert(Map.fetch(m, "b") == {:ok, :c})
+      assert(Map.fetch(m, 9) == :error)
+    end
+
+    test "fetch!" do
+      assert(Map.fetch!(three(), :d) == :e)
+    end
+
+    test "fetch! of a missing key raises KeyError" do
+      assert_raise(KeyError, fn -> Map.fetch!(three(), "missing") end)
+    end
+
+    test "has_key?" do
+      m = three()
+      assert(Map.has_key?(m, 1))
+      refute(Map.has_key?(m, "1"))
+      refute(Map.has_key?(m, 1.0))
+    end
+
+    test "keys, values and to_list" do
+      m = three()
+      assert(Map.keys(m) == [1, :d, "b"])
+      assert(Map.values(m) == [:a, :e, :c])
+      assert(Map.to_list(m) == [{1, :a}, {:d, :e}, {"b", :c}])
+    end
+  end
+
+  describe "changing" do
+    test "put of a new key of a type the map has" do
+      assert(Map.put(three(), 2, :f) == %{1 => :a, 2 => :f, "b" => :c, d: :e})
+    end
+
+    test "put of a new key of another type" do
+      m2 = Map.put(three(), 2.5, :f)
+      assert(map_size(m2) == 4)
+      assert(Map.keys(m2) == [1, 2.5, :d, "b"])
+    end
+
+    test "put replaces" do
+      assert(Map.get(Map.put(three(), 1, :z), 1) == :z)
+    end
+
+    test "delete" do
+      m = three()
+      assert(Map.delete(m, "b") == %{1 => :a, d: :e})
+      assert(Map.delete(m, "nope") == m)
+    end
+
+    test "update and update!" do
+      m = three()
+      assert(Map.update(m, 1, :new, fn _ -> :changed end) == %{1 => :changed, "b" => :c, d: :e})
+      assert(Map.update(m, 7, :new, fn _ -> :changed end) == %{1 => :a, 7 => :new, "b" => :c, d: :e})
+      assert(Map.update!(m, "b", fn _ -> :x end) == %{1 => :a, "b" => :x, d: :e})
+    end
+
+    test "update! of a missing key raises KeyError" do
+      assert_raise(KeyError, fn -> Map.update!(three(), :missing, fn _ -> :x end) end)
+    end
+
+    test "merge" do
+      assert(Map.merge(three(), %{1 => :one, "q" => :r}) == %{1 => :one, "b" => :c, "q" => :r, d: :e})
+    end
+
+    test "drop and take" do
+      m = three()
+      assert(Map.drop(m, [1, :d]) == %{"b" => :c})
+      assert(Map.take(m, ["b", :nope]) == %{"b" => :c})
+    end
+
+    test "pop" do
+      {v, rest} = Map.pop(three(), "b")
+      assert(v == :c)
+      assert(rest == %{1 => :a, d: :e})
+    end
+
+    test "update syntax" do
+      m = three()
+      assert(%{m | 1 => :updated} == %{1 => :updated, "b" => :c, d: :e})
+    end
+
+    test "update syntax of a missing key raises KeyError" do
+      m = three()
+      assert_raise(KeyError, fn -> %{m | 99 => :x} end)
+    end
+
+    test "an empty map widened by put" do
+      m = Map.put(Map.put(%{}, 1, :a), "b", :c)
+      assert(m == %{1 => :a, "b" => :c})
+      assert(Map.keys(m) == [1, "b"])
+    end
+  end
+
+  describe "enumerating" do
+    test "Enum.map" do
+      assert(Enum.map(three(), fn {k, _} -> kind(k) end) == [:integer, :atom, :string])
+    end
+
+    test "Enum.filter" do
+      m = three()
+      assert(Enum.filter(m, fn {k, _} -> is_integer(k) end) == [{1, :a}])
+      assert(Enum.filter(m, fn {k, _} -> is_binary(k) end) == [{"b", :c}])
+    end
+
+    test "Enum.reduce over the map" do
+      assert(Enum.reduce(three(), 0, fn {k, _}, n -> if is_atom(k), do: n + 10, else: n + 1 end) == 12)
+    end
+
+    test "Enum.reduce into a map" do
+      m = Enum.reduce([{1, true}, {"a", true}, {:b, true}], %{}, fn {k, v}, acc -> Map.put(acc, k, v) end)
+      assert(m == %{1 => true, "a" => true, b: true})
+    end
+
+    test "Enum.into and Map.new" do
+      assert(Enum.into([{:k, 1}, {"s", 2}], %{}) == %{"s" => 2, k: 1})
+      assert(Map.new([{1, :a}, {"x", :b}]) == %{1 => :a, "x" => :b})
+    end
+
+    test "Enum.count" do
+      assert(Enum.count(three()) == 3)
+    end
+
+    test "for with guards on the key" do
+      m = three()
+      assert(for({k, v} <- m, is_integer(k), do: v) == [:a])
+      assert(for({k, v} <- m, is_binary(k), do: v) == [:c])
+      assert(for({k, v} <- m, is_atom(k), do: v) == [:e])
+      assert(for({k, _} <- m, do: kind(k)) == [:integer, :atom, :string])
+    end
+  end
+
+  describe "patterns" do
+    test "match" do
+      m = three()
+      %{1 => x} = m
+      assert(x == :a)
+      %{"b" => y, d: z} = m
+      assert({y, z} == {:c, :e})
+    end
+
+    test "case" do
+      r =
+        case three() do
+          %{2 => _} -> :two
+          %{"b" => v} -> v
+        end
+
+      assert(r == :c)
+    end
+
+    test "function heads" do
+      assert(first(three()) == :a)
+      assert(named(three()) == :c)
+      assert(first(%{"x" => :p, y: :q}) == :none)
+      assert(named(%{1 => :p, y: :q}) == :none)
+    end
+
+    test "a failed match raises MatchError" do
+      m = three()
+      assert_raise(MatchError, fn -> %{2 => _} = m end)
+    end
+  end
+
+  describe "equality" do
+    test "maps built differently are equal" do
+      a = %{1 => :a, "b" => :c}
+      b = Map.put(Map.new([{"b", :c}]), 1, :a)
+      assert(a == b)
+      assert(Map.equal?(a, b))
+    end
+
+    test "maps that differ are not equal" do
+      refute(%{1 => :a, "b" => :c} == %{1 => :a, "b" => :x})
+      refute(%{1 => :a, "b" => :c} == %{1 => :a})
+    end
+  end
+
+  describe "values" do
+    test "values of several types with keys of several types" do
+      n = %{1 => "one", :two => 2, "three" => 3.0}
+      assert(Map.get(n, :two) == 2)
+      assert(Map.get(n, 1) == "one")
+      assert(Map.values(n) == ["one", 2, 3.0])
+    end
+
+    test "nested maps with keys of several types" do
+      outer = %{1 => %{"a" => 1, b: 2}, "x" => %{"a" => 3, b: 4}}
+      assert(Map.get(Map.fetch!(outer, 1), :b) == 2)
+      assert(Map.get(Map.fetch!(outer, "x"), "a") == 3)
+    end
+
+    test "tuple keys, of one type, as values of a map of several key types" do
+      pairs = %{{1, 2} => :pair, {3, 4} => :other}
+      m = %{1 => pairs, "b" => %{{5, 6} => :far}}
+      assert(Map.get(Map.fetch!(m, 1), {1, 2}) == :pair)
+      assert(Map.keys(Map.fetch!(m, "b")) == [{5, 6}])
+    end
+  end
+end
