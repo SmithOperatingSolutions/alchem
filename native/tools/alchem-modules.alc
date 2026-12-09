@@ -427,7 +427,7 @@ defmodule AlchemModules do
         ok(text0) ->
           text = options_renamed(native_text(text0), String.ends_with?(p, ".exs"))
           extra = imported_dotted(text, p, given)
-          ok(agent_used(operated(ported(siblings_imported(if String.ends_with?(p, ".exs") do tailed(dotted_with(nested(expanded(text)), extra)) else dotted_with(nested(expanded(text)), extra) end, Path.dirname(p), given)))))
+          ok(agent_used(operated(ported(siblings_imported(if String.ends_with?(p, ".exs") do tailed(mains_renamed(dotted_with(nested(expanded(text)), extra))) else dotted_with(nested(expanded(text)), extra) end, Path.dirname(p), given)))))
         error(why) -> error(why)
       end
     end
@@ -1532,6 +1532,56 @@ defmodule AlchemModules do
       Enum.join(before ++ rest, "\n") <> "\nend\nend\n"
     end
   end
+  # A script whose statements call main as functions are called, as
+  # Elixir runs them: two modules' mains (A.main(); B.main()), one called
+  # twice, with arguments, or within an expression. No module's main is
+  # then the program's: each reads as m4in (said as main), and the
+  # statements are the program (tailed). A script that ends with one call
+  # of the one main it defines stays as it was: that main is the program's.
+  def mains_renamed(text: string): string do
+    if not String.contains?(text, ".main") or not mains_called?(text) do text else
+      case AlchemLexer.scan(text) do
+        error(_) -> text
+        ok({tokens, _}) ->
+          modules = Enum.map(spans(text), fn {n, _, _} -> List.last(String.split(written_name(n), "."), "") end)
+          # (A.main is one word: its main is at its end.)
+          places = Enum.flat_map(Enum.with_index(tokens), fn {k, i} -> if main_renamed?(tokens, k, i, modules) do [{k.line, k.column + String.length(k.text) - 4}] else [] end end)
+          lines = String.split(text, "\n")
+          edited = Enum.reduce(places, lines, fn {line, column}, sofar ->
+            was = Enum.at(sofar, line - 1, "")
+            List.replace_at(sofar, line - 1, String.slice(was, 0, column - 1) <> "m4in" <> String.slice(was, column + 3, String.length(was)))
+          end)
+          Enum.join(edited, "\n")
+      end
+    end
+  end
+  # Whether the statements outside the modules call main other than as
+  # the one call of the one module that defines it.
+  def mains_called?(text: string): boolean do
+    all = spans(text)
+    lines = String.split(text, "\n")
+    inside = fn(i: integer): boolean do Enum.any?(all, fn {_, a, b} -> i + 1 >= a and i + 1 <= b end) end
+    defining = Enum.filter(all, fn {_, a, b} -> Enum.any?(Enum.slice(lines, a - 1, b - a + 1), fn l -> entry_line?(String.trim(l)) end) end)
+    outside = Enum.flat_map(Enum.with_index(lines), fn {line, i} -> if inside.(i) or not Regex.match?(~r/\.main\b/, line) or String.starts_with?(String.trim(line), "#") do [] else [String.trim(line)] end end)
+    names = Enum.map(defining, fn {n, _, _} -> written_name(n) end)
+    outside != [] and all != [] and (length(defining) > 1 or length(outside) > 1 or not main_call?(hd(outside), names))
+  end
+  # A word main to read as m4in: a def's name, a call of a module of the
+  # file's main, or a local call or capture of main.
+  def main_renamed?(tokens: list[AlchemLexer.Token], k: AlchemLexer.Token, i: integer, modules: list[string]): boolean do
+    dotted = String.split(k.text, ".")
+    if k.kind == "identifier" and length(dotted) > 1 and List.last(dotted, "") == "main" do Enum.at(dotted, length(dotted) - 2, "") in modules else
+    if k.kind != "identifier" or k.text != "main" or i == 0 do false else
+      before = Enum.at(tokens, i - 1, k)
+      after = Enum.at(tokens, i + 1, k)
+      if before.text in ["def", "defp"] do true else
+        if before.text == "." do i > 1 and Enum.at(tokens, i - 2, k).text in modules else
+          before.text == "&" or (after.text == "(" and after.line == k.line and after.column == k.column + 4)
+        end
+      end
+    end
+    end
+  end
   # A module's first line with its imports: before the main a script's
   # statements are (tailed), which starts on that line.
   def imported(line: string, imports: string): string do
@@ -1606,7 +1656,8 @@ defmodule AlchemModules do
     placed = Regex.replace(~r/\.exs\/[A-Z][A-Za-z0-9_.]*\.alc:/, Regex.replace(~r/\.alc\/[A-Z][A-Za-z0-9_.]*\.alc:/, text, ".alc:"), ".exs:")
     # (A variable named some or none, read under s0me or n0ne, is said as
     # written: options_renamed.)
-    Regex.replace(~r/\bn0ne\b/, Regex.replace(~r/\bs0me\b/, placed, "some"), "none")
+    # (So is a script's main read as m4in: mains_renamed.)
+    Regex.replace(~r/\bm4in\b/, Regex.replace(~r/\bn0ne\b/, Regex.replace(~r/\bs0me\b/, placed, "some"), "none"), "main")
   end
   # The path a person knows a unit's by: the file it is within.
   def shown(path: string): string do
