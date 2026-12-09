@@ -780,8 +780,8 @@ def generated():
     # name is refused when the prelude is made, both named (issue #241).
     found=module.entries()
     caller=next(e for e in found if (e['module'],e['name'],e['arity'])==('Base','to16',1))
-    wrong=module.unnamed([dict(caller,text=caller['text'].replace('Enum.map(','Enum.flat_map('))]+[e for e in found if e is not caller])
-    assert wrong==['library/Base.alc: to16/1 calls Enum.flat_map/2, which its #: line does not name'],wrong
+    wrong=module.needs_wrong([dict(caller,text=caller['text'].replace('Enum.map(','Enum.flat_map('))]+[e for e in found if e is not caller])
+    assert wrong==[f"library/Base.alc:{caller['head']}: needs: to16/1 calls Enum.flat_map/2, which its #: line does not name"],wrong
     return count
 
 

@@ -203,13 +203,53 @@ def compiled(compiler, source):
         return made
 
 
+def refused_in(compiler, source, entry=None):
+    """What to add to `the compiler did not build ...`: the function the
+    compiler could not make of source, with its file and line, as the
+    compiler itself finds it (nc_explain: the functions compiled again one
+    by one). The compiler's refusal names nothing, and the tools are given
+    to it as they are written, so without this a tool that does not build
+    is found by taking it apart by hand. Nothing is added where the refusal
+    is in no one function, or the compiler cannot be asked."""
+    asking = (b'defmodule AlchemExplain do\n  import "module:AlchemCompiler"\n  def main() do\n'
+              b'    path = case System.get_env("ALCHEM_EXPLAIN") do\n      some(p) -> p\n      none -> ""\n    end\n'
+              b'    IO.puts(rx_as(AlchemCompiler.nc_explain(rx_ab(File.read!(path)))))\n  end\nend\n')
+    try:
+        inside = compiler_module().encode()
+        tool = compiled(compiler, b'#alchem-bundle 2\x7f\n# %d explain.alc\n# %d compiler.alc\n' % (len(asking), len(inside)) + asking + inside)
+        if tool.returncode or tool.stderr:
+            return ''
+        with tempfile.TemporaryDirectory(prefix='alchem-explain-') as directory:
+            work = Path(directory)
+            (work / 'explain').write_bytes(tool.stdout)
+            (work / 'explain').chmod(0o700)
+            (work / 'source').write_bytes(source)
+            said = subprocess.run([str(work / 'explain')], capture_output=True, env={'PATH': '', 'ALCHEM_EXPLAIN': str(work / 'source')}, timeout=1800).stdout.decode(errors='replace').strip()
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return ''
+    found = re.fullmatch(r'(\w+)\.([\w?!]+)/(\d+)', said)
+    if not found:
+        return ''
+    where = ''
+    for path in ([Path(entry)] if entry else []) + sorted((ROOT / 'tools').glob('*.alc')):
+        text = path.read_text()
+        if re.match(r'defmodule ' + re.escape(found[1]) + r' do', text):
+            for number, line in enumerate(text.split('\n'), 1):
+                if re.match(r'  defp? ' + re.escape(found[2]) + r'(?![\w?!])', line):
+                    where = f' ({path if entry and path == Path(entry) else "tools/" + path.name}:{number})'
+                    break
+            break
+    return f'\nthe compiler does not take something in {said}{where}'
+
+
 def build_tool(compiler, entry, output):
     """A program that imports alchem's own modules (tools/): a marked bundle,
     as alchem itself is."""
     bundle = _load('alchem_bundle', ROOT / 'scripts/bundle-alchem.py')
-    made = compiled(compiler, bundle.marked(bundle.bundle(Path(entry), limit=None)))
+    source = bundle.marked(bundle.bundle(Path(entry), limit=None))
+    made = compiled(compiler, source)
     if made.returncode or made.stderr:
-        raise RuntimeError(f'the compiler did not build {entry}: {made.returncode} {made.stderr.decode(errors="replace").strip()}')
+        raise RuntimeError(f'the compiler did not build {entry}: {made.returncode} {made.stderr.decode(errors="replace").strip()}{refused_in(compiler, source, entry)}')
     Path(output).write_bytes(made.stdout)
     Path(output).chmod(0o755)
 
@@ -222,7 +262,7 @@ def build(compiler, output, darwin=False, windows=False, version='devel', arm64=
     source = program(darwin, windows, version, platform, arm64)
     made = compiled(compiler, source)
     if made.returncode or made.stderr or made.stdout[:4] not in (b'\x7fELF', b'\xcf\xfa\xed\xfe') and made.stdout[:2] != b'MZ':
-        raise RuntimeError(f'the compiler did not build alchem: {made.returncode} {made.stderr.decode(errors="replace").strip()}')
+        raise RuntimeError(f'the compiler did not build alchem: {made.returncode} {made.stderr.decode(errors="replace").strip()}{refused_in(compiler, source)}')
     if windows and made.stdout[:2] != b'MZ':
         # A compiler for another system would make an alchem that takes
         # itself for Windows' and is not: --compiler must be the cross compiler.
