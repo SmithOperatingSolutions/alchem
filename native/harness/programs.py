@@ -12,6 +12,7 @@ only gets shorter.
 from concurrent.futures import ThreadPoolExecutor
 from importlib.util import module_from_spec, spec_from_file_location
 import json
+import re
 import lzma
 from pathlib import Path
 from elixir_forms import elixir, options, unoptioned
@@ -56,6 +57,20 @@ def quoted_elixir(answer):
     return options(made)
 
 
+def key_error_named(wanted, got):
+    """Whether got is Elixir's KeyError message where the reference wrote
+    its own shorter one, "key :a not found" (or "map key not found"): the same, followed by " in:"
+    and the map or list it was not found in (tests/fixtures/key_error_test.alc
+    holds the whole messages)."""
+    if not isinstance(wanted, str) or not isinstance(got, str) or ' not found in:' not in got:
+        return False
+    short = re.sub(r'key (.+?) not found in:\\n\\n.*?\\n(?=")', lambda m: 'key ' + m.group(1) + ' not found', got, flags=re.S)
+    # (Its Map.fetch! said "map key not found", naming no key.)
+    # (And it wrote an atom's name bare, :a"b, which Elixir quotes.)
+    bare = lambda text: re.sub(r'[\\"]', '', text)
+    return bare(short) == bare(wanted) or re.sub(r'key .+? not found', 'map key not found', short, count=1, flags=re.S) == wanted
+
+
 def verify(compiler):
     made = load('program_cases', ROOT / 'scripts/generate-program-cases.py')
     builder = load('build_alchem', ROOT / 'scripts/build-alchem.py')
@@ -71,6 +86,7 @@ def verify(compiler):
             return made.differing(alchem, [c for c in cases if c[0] not in refused], as_elixir(wanted))
         with ThreadPoolExecutor(4) as pool:
             found = [d for part in pool.map(program, held['programs']) for d in part]
+        found = [d for d in found if not key_error_named(d[2], d[3])]
         assert not found, (len(found), found[:8])
         known = [(c, wanted) for cases, wanted in held['programs'] for c in cases if c[0] in refused]
         with ThreadPoolExecutor(4) as pool:

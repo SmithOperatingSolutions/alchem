@@ -226,7 +226,7 @@ defmodule AlchemLower do
       # (nil alone types nothing: a clause for nil beside one for a value
       # takes a value that may be nil, which the calls type.)
       absent = tx(pattern, "Kind") == "literal" and tx(g(pattern, "Value"), "Kind") == "atom" and tx(g(pattern, "Value"), "Text") == "nil"
-      if tx(p, "Type") == "" and present?(pattern) and tx(pattern, "Kind") == "literal" and not absent do tx(g(pattern, "Value"), "Kind") else tx(p, "Type") end
+      if tx(p, "Type") == "" and present?(pattern) and tx(pattern, "Kind") == "literal" and not absent and not truth(p, "Told") do tx(g(pattern, "Value"), "Kind") else tx(p, "Type") end
     end)
   end
 
@@ -301,6 +301,61 @@ defmodule AlchemLower do
   def tagged_locals(tree: AlchemJson.J): list[string] do
     Enum.map(Enum.filter(its(tree, "Types"), fn d -> truth(d, "Tagged") end), fn d -> tx(d, "Local") end)
   end
+  # A parameter whose clauses write literals of different kinds, def f(0)
+  # and def f(""), and also tell its values apart by what they are, a type
+  # test (when is_list(x)) or a list, a map or a tuple written for it: one
+  # function over every value, each clause tried in turn as Elixir does,
+  # not a function for each kind of literal (Told; forms).
+  def shapes_told(group: list[AlchemJson.J]): list[AlchemJson.J] do
+    count = length(its(hd(group), "Params"))
+    if length(group) < 2 or count == 0 do group else
+      told = Enum.filter(Enum.to_list(0..(count - 1)), fn k -> told_param?(group, k) end)
+      if told == [] do group else
+        Enum.map(group, fn clause ->
+          params = Enum.map(Enum.with_index(its(clause, "Params")), fn {param, k} ->
+            if k in told do told_field(param) else param end
+          end)
+          AlchemJson.put(clause, "Params", AlchemJson.J.list(params))
+        end)
+      end
+    end
+  end
+  def told_field(param: AlchemJson.J): AlchemJson.J do
+    case param do
+      AlchemJson.J.object(fields) -> AlchemJson.J.object(Enum.filter(fields, fn {k, _} -> k != "Told" end) ++ [{"Told", AlchemJson.bool(true)}])
+      other -> other
+    end
+  end
+  def told_param?(group: list[AlchemJson.J], k: integer): boolean do
+    params = Enum.map(group, fn clause -> Enum.at(its(clause, "Params"), k, AlchemJson.J.null) end)
+    # (A clause the checker has already written of the program's messages,
+    # def f(Message__tagged.none__0: Message__tagged): the others are of
+    # them too, a literal of any kind among them.)
+    messages = "AlchemMessages.Message__tagged"
+    if Enum.any?(params, fn p -> tx(p, "Type") == messages end) and Enum.all?(params, fn p -> tx(p, "Type") in ["", messages] end) do true else
+    if Enum.any?(params, fn p -> tx(p, "Type") != "" end) do false else
+      kinds = Enum.uniq(Enum.flat_map(params, fn p ->
+        pattern = g(p, "Pattern")
+        if present?(pattern) and tx(pattern, "Kind") == "literal" and not (tx(g(pattern, "Value"), "Kind") == "atom" and tx(g(pattern, "Value"), "Text") == "nil") do [tx(g(pattern, "Value"), "Kind")] else [] end
+      end))
+      built = Enum.any?(Enum.zip(group, params), fn {clause, p} ->
+        pattern = g(p, "Pattern")
+        named = if present?(pattern) and tx(pattern, "Kind") == "name" do tx(pattern, "Name") else (if present?(pattern) do "" else tx(p, "Name") end) end
+        (present?(pattern) and tx(pattern, "Kind") in ["list", "map", "tuple"]) or (named != "" and type_tested?(g(clause, "Guard"), named))
+      end)
+      length(kinds) >= 2 and built
+    end
+    end
+  end
+  def type_tested?(guard: AlchemJson.J, name: string): boolean do
+    case tx(guard, "Kind") do
+      "call" ->
+        args = its(guard, "Args")
+        String.starts_with?(tx(guard, "Name"), "is_") and length(args) == 1 and tx(hd(args), "Kind") == "name" and tx(hd(args), "Name") == name
+      "binary" -> type_tested?(g(guard, "Left"), name) or type_tested?(g(guard, "Right"), name)
+      _ -> false
+    end
+  end
   # atomsTagged: a parameter written as an atom takes the type another
   # clause declares for it when that is a union declared with @type.
   def atoms_tagged(group: list[AlchemJson.J], tagged: list[string]): list[AlchemJson.J] do
@@ -331,7 +386,7 @@ defmodule AlchemLower do
       [] -> ""
       [first | rest] ->
         count = group_end(functions, first, rest, 0)
-        group = atoms_tagged([first | Enum.take(rest, count)], tagged)
+        group = shapes_told(atoms_tagged([first | Enum.take(rest, count)], tagged))
         left = Enum.drop(rest, count)
         name = tx(first, "Name")
         if tx(first, "Test") != "" or truth(first, "Setup") do merge_from(left, seen, tagged) else
@@ -722,7 +777,7 @@ defmodule AlchemLower do
       [] -> Enum.reverse(done)
       [first | rest] ->
         count = group_end(functions, first, rest, 0)
-        group = atoms_tagged([first | Enum.take(rest, count)], tagged)
+        group = shapes_told(atoms_tagged([first | Enum.take(rest, count)], tagged))
         left = Enum.drop(rest, count)
         made = if tx(first, "Test") != "" or AlchemJson.truth_of(g(first, "Setup")) do [first] else
           Enum.map(Enum.with_index(forms(group)), fn {form, k} ->
@@ -777,7 +832,7 @@ defmodule AlchemLower do
       {"Private", g(first, "Private")}, {"Doc", AlchemJson.J.text(Enum.at(docs, 0, ""))}, {"Comments", g(first, "Comments")},
       # (An implementation's, defimpl's function of untyped parameters, stays one.)
       {"Protocol", g(first, "Protocol")}, {"ProtocolFunction", g(first, "ProtocolFunction")}, {"For", g(first, "For")},
-      {"Params", if params == [] do AlchemJson.J.null else AlchemJson.J.list(params) end}, {"Body", AlchemJson.J.list([match])}])
+      {"Params", if params == [] do AlchemJson.J.null else AlchemJson.J.list(params) end}, {"Body", AlchemJson.J.list([match])}] ++ (if AlchemJson.null?(g(first, "ImportedFrom")) do [] else [{"ImportedFrom", g(first, "ImportedFrom")}] end))
   end
 
   # desugarReceives: assert_receive(pid, pattern) binds the pattern to the

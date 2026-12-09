@@ -666,7 +666,88 @@ defmodule AlchemModules do
   def module_replaced(text: string, name: string, other: string): string do
     if name == "" do text else module_replaced_named(text, name, other) end
   end
+  # (Not within a string's text, "%Shop.Item{}" as inspect writes it: in
+  # the code around it and in what it interpolates.)
   def module_replaced_named(text: string, name: string, other: string): string do
+    if not String.contains?(text, "\"") do module_replaced_code(text, name, other) else
+      Enum.join(Enum.map(literal_spans(text), fn {code, from, to} ->
+        cut = binary_part(text, from, to - from)
+        if code do module_replaced_code(cut, name, other) else cut end
+      end), "")
+    end
+  end
+  # The text cut where strings start and end: {true, from, to} of code,
+  # {false, from, to} of a string's text (its quotes too); an interpolation,
+  # #{...}, is code. Comments, sigils and characters (?") are code, passed
+  # over whole.
+  def literal_spans(text: string): list[tuple[boolean, integer, integer]] do
+    Enum.reverse(literal_spans_at(text, 0, 0, {0, "", 0}, []))
+  end
+  # (mode: 0 code, 1 a string ended by q, 2 code interpolated in one, with
+  # open_braces braces open.)
+  def literal_spans_at(text: string, i: integer, from: integer, state: tuple[integer, string, integer], acc: list[tuple[boolean, integer, integer]]): list[tuple[boolean, integer, integer]] do
+    {mode, q, open_braces} = state
+    text_size = byte_size(text)
+    if i >= text_size do [{mode != 1, from, text_size} | acc] else
+      ch = AlchemLexer.byte(text, i)
+      if mode == 1 do literal_in_string(text, i, from, q, ch, acc) else
+        if ch == 35 and mode == 0 do literal_spans_at(text, comment_end(text, i), from, state, acc) else
+        if ch == 63 do literal_spans_at(text, i + 2, from, state, acc) else
+        if ch == 126 and i + 2 < text_size and sigil_letter?(AlchemLexer.byte(text, i + 1)) do literal_spans_at(text, sigil_end_at(text, i + 2), from, state, acc) else
+        if ch == 34 and mode == 0 do
+          opened_quote = if AlchemLexer.part(text, i, i + 3) == "\"\"\"" do "\"\"\"" else "\"" end
+          literal_spans_at(text, i + byte_size(opened_quote), i, {1, opened_quote, 0}, [{true, from, i} | acc])
+        else
+        if ch == 34 do literal_spans_at(text, quoted_end(text, i + 1), from, state, acc) else
+        if ch == 123 and mode == 2 do literal_spans_at(text, i + 1, from, {2, q, open_braces + 1}, acc) else
+        if ch == 125 and mode == 2 and open_braces == 1 do literal_spans_at(text, i, i, {1, q, 0}, [{true, from, i} | acc]) else
+        if ch == 125 and mode == 2 do literal_spans_at(text, i + 1, from, {2, q, open_braces - 1}, acc) else
+          literal_spans_at(text, i + 1, from, state, acc)
+        end
+        end
+        end
+        end
+        end
+        end
+        end
+        end
+      end
+    end
+  end
+  def literal_in_string(text: string, i: integer, from: integer, q: string, ch: integer, acc: list[tuple[boolean, integer, integer]]): list[tuple[boolean, integer, integer]] do
+    if ch == 92 do literal_spans_at(text, i + 2, from, {1, q, 0}, acc) else
+      if ch == 35 and AlchemLexer.byte(text, i + 1) == 123 do literal_spans_at(text, i + 2, i + 2, {2, q, 1}, [{false, from, i + 2} | acc]) else
+        if AlchemLexer.part(text, i, i + byte_size(q)) == q do literal_spans_at(text, i + byte_size(q), i + byte_size(q), {0, "", 0}, [{false, from, i + byte_size(q)} | acc]) else
+          literal_spans_at(text, i + 1, from, {1, q, 0}, acc)
+        end
+      end
+    end
+  end
+  def sigil_letter?(ch: integer): boolean do ch >= 97 and ch <= 122 or ch >= 65 and ch <= 90 end
+  # Past the end of the line i is on.
+  def comment_end(text: string, i: integer): integer do
+    if i >= byte_size(text) or AlchemLexer.byte(text, i) == 10 do i else comment_end(text, i + 1) end
+  end
+  # Past a string (from after its quote) within an interpolation.
+  def quoted_end(text: string, i: integer): integer do
+    if i >= byte_size(text) do i else
+      ch = AlchemLexer.byte(text, i)
+      if ch == 92 do quoted_end(text, i + 2) else (if ch == 34 do i + 1 else quoted_end(text, i + 1) end) end
+    end
+  end
+  # Past a sigil, from its delimiter.
+  def sigil_end_at(text: string, i: integer): integer do
+    open_byte = AlchemLexer.byte(text, i)
+    close_byte = if open_byte == 40 do 41 else (if open_byte == 91 do 93 else (if open_byte == 123 do 125 else (if open_byte == 60 do 62 else open_byte end) end) end) end
+    closed_by(text, i + 1, close_byte)
+  end
+  def closed_by(text: string, i: integer, close_byte: integer): integer do
+    if i >= byte_size(text) do i else
+      ch = AlchemLexer.byte(text, i)
+      if ch == 92 do closed_by(text, i + 2, close_byte) else (if ch == close_byte do i + 1 else closed_by(text, i + 1, close_byte) end) end
+    end
+  end
+  def module_replaced_code(text: string, name: string, other: string): string do
     escaped = String.replace(name, ".", "\\.")
     # (Twice: of two mentions side by side the second's first byte is the
     # first's last.)
