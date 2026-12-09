@@ -88,6 +88,7 @@ RECORDED = {
     'front-end-cases': 'harness/front_end.py',
     'front-end-probes': 'harness/front_end.py',
     'gaps-cases': 'harness/gaps.py (chosen from random programs)',
+    'type-matrices': 'tests/fixtures/type_*matrix*_test.alc, written from scripts/type-matrices.tsv (what Elixir gives for each cell; harness/fixtures.py checks the modules are as written)',
     'grapheme-cases': 'harness/graphemes.py and harness/string_graphemes.py (the pinned runtime\'s grapheme boundaries)',
     'list-cases': 'harness/lists.py (chosen from random programs)',
     'nil-forms-cases': 'harness/nil_forms.py (chosen from random programs)',
