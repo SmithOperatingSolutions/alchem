@@ -1,0 +1,729 @@
+defmodule AlchemDbg do
+  import "alchem-lexer.alc"
+  import "alchem-format.alc"
+  # Elixir's dbg/1,2 (Macro.dbg): each call written as the code it runs,
+  # before anything else reads the file (AlchemModules.read). A value is
+  # given to a function that writes what Elixir 1.20 writes to standard
+  # output, then gives the value back:
+  #
+  #     dbg(x + 1)
+  #     Kernel.then(x + 1, fn dbg__v -> IO.write(:stdio, "...x + 1 #=> " <> inspect(dbg__v, pretty: true, width: 80) <> "\n\n"); dbg__v end)
+  #
+  # The text Elixir writes, where standard output is no terminal: the place
+  # [file:line: Module.function/arity] in cyan italics, the code as the
+  # formatter writes it, " #=>" faint, the value inspected at 80 columns,
+  # each write ended by a reset (Macro.__dbg__ formats it with IO.ANSI
+  # whatever the device). A pipe (written into dbg or piped into it) shows
+  # each step, &&, ||, and and or each left part, an if its condition and a
+  # case its argument and the clause that matched. Options are inspect's,
+  # with print_location: false and syntax_colors: [] (no escapes). Every
+  # line stays where it was.
+
+  # A token, the byte it starts at and its depth in the brackets and
+  # blocks of the call it is read in.
+  def placed(text: string, tokens: list[AlchemLexer.Token]): list[tuple[integer, AlchemLexer.Token]] do
+    starts = byte_starts(text)
+    Enum.map(tokens, fn k -> {byte_at(text, starts, k.line, k.column), k} end)
+  end
+  def byte_starts(text: string): map[integer, integer] do
+    start: list[tuple[integer, integer]] = [{1, 0}]
+    {_, found} = Enum.reduce(String.split(text, "\n"), {0, start}, fn line, {at, sofar} ->
+      next = at + byte_size(line) + 1
+      {next, [{length(sofar) + 1, next} | sofar]}
+    end)
+    Map.new(found)
+  end
+  def byte_at(text: string, starts: map[integer, integer], line: integer, column: integer): integer do
+    case Map.get(starts, line) do
+      some(at) -> runes_past(text, at, column - 1)
+      none -> -1
+    end
+  end
+  def runes_past(text: string, at: integer, left: integer): integer do
+    if left <= 0 or at >= byte_size(text) do at else runes_past(text, rune_after(text, at + 1), left - 1) end
+  end
+  def rune_after(text: string, at: integer): integer do
+    b = AlchemLexer.byte(text, at)
+    if b >= 128 and b < 192 do rune_after(text, at + 1) else at end
+  end
+
+  # The text with each call of dbg written as what it runs, or the place
+  # and message of one that cannot be.
+  def written(text: string, path: string): result[string, string] do
+    if not String.contains?(text, "dbg") do ok(text) else
+      case AlchemLexer.scan(text) do
+        error(_) -> ok(text)
+        ok({tokens, _}) ->
+          toks = placed(text, tokens)
+          if own?(toks) do ok(text) else
+            case first_call(toks) do
+              -1 -> ok(text)
+              i ->
+                case rewritten(text, path, toks, i) do
+                  ok(next) -> if next == text do ok(text) else written(next, path) end
+                  error(why) -> error(why)
+                end
+            end
+          end
+      end
+    end
+  end
+
+  # Whether the module defines a function of its own named dbg.
+  def own?(toks: list[tuple[integer, AlchemLexer.Token]]): boolean do
+    if toks == [] do false else
+      Enum.any?(Enum.zip(toks, tl(toks)), fn {{_, a}, {_, b}} -> (a.text == "def" or a.text == "defp") and b.text == "dbg" end)
+    end
+  end
+
+  # The index of the first token dbg called with its bracket after it, -1
+  # where there is none.
+  def first_call(toks: list[tuple[integer, AlchemLexer.Token]]): integer do
+    if toks == [] do -1 else
+      pairs = Enum.with_index(Enum.zip(toks, tl(toks)))
+      case Enum.find(pairs, fn {{{_, a}, {_, b}}, _} -> a.kind == "identifier" and (a.text == "dbg" or a.text == "Kernel.dbg") and b.text == "(" and b.line == a.line and b.column == a.column + String.length(a.text) end) do
+        some({_, i}) -> i
+        none -> -1
+      end
+    end
+  end
+
+  def opener?(k: AlchemLexer.Token, key: boolean): boolean do
+    k.text == "(" or k.text == "[" or k.text == "{" or k.text == "<<" or k.text == "%{" or (k.kind == "identifier" and (k.text == "fn" or (k.text == "do" and not key)))
+  end
+  def closer?(k: AlchemLexer.Token): boolean do
+    k.text == ")" or k.text == "]" or k.text == "}" or k.text == ">>" or (k.kind == "identifier" and k.text == "end")
+  end
+  # Whether a token is a key: a word with its colon right after it.
+  def keyed?(k: AlchemLexer.Token, rest: list[tuple[integer, AlchemLexer.Token]]): boolean do
+    case rest do
+      [{_, n} | _] -> n.text == ":" and n.line == k.line and n.column == k.column + String.length(k.text)
+      _ -> false
+    end
+  end
+
+  # The tokens after an open bracket up to the one that closes it, each
+  # with its depth (0 the call's own), and where the closing one is (-1
+  # where none does).
+  def inside(toks: list[tuple[integer, AlchemLexer.Token]], depth: integer, done: list[tuple[integer, AlchemLexer.Token, integer]]): tuple[integer, list[tuple[integer, AlchemLexer.Token, integer]]] do
+    case toks do
+      [] -> {-1, Enum.reverse(done)}
+      [{at, k} | more] ->
+        if closer?(k) do
+          if depth == 0 do {(if k.text == ")" do at else -1 end), Enum.reverse(done)} else inside(more, depth - 1, [{at, k, depth - 1} | done]) end
+        else
+          if opener?(k, keyed?(k, more)) do inside(more, depth + 1, [{at, k, depth} | done]) else inside(more, depth, [{at, k, depth} | done]) end
+        end
+    end
+  end
+
+  # One call: dbg(value), dbg(value, options), or value |> dbg(options).
+  def rewritten(text: string, path: string, toks: list[tuple[integer, AlchemLexer.Token]], i: integer): result[string, string] do
+    before = Enum.take(toks, i)
+    case Enum.drop(toks, i) do
+      [{d_at, d}, {o_at, _} | after_open] ->
+        {close, items} = inside(after_open, 0, [])
+        where = "\u{1F}dbg " <> Integer.to_string(d.line) <> ":" <> Integer.to_string(d.column)
+        if close < 0 do error(where <> ": dbg's call is not closed") else
+          head = place(before, d, shown_path(path))
+          piped = case Enum.reverse(before) do
+            [{_, p} | _] -> p.text == "|>"
+            _ -> false
+          end
+          if piped do
+            piped_into(text, before, d_at, close, items, head, where)
+          else
+            called(text, d_at, o_at, close, items, head, where)
+          end
+        end
+      _ -> ok(text)
+    end
+  end
+
+  # The options of a call: the inspect options written, whether the place
+  # is written and whether in colours; or what is wrong with them.
+  struct Opts do
+    given: string
+    located: boolean
+    colors: boolean
+  end
+  def options(text: string, items: list[tuple[integer, AlchemLexer.Token, integer]], stop: integer, where: string): result[Opts, string] do
+    bare = Enum.filter(items, fn {_, _, depth} -> depth == 0 end)
+    {first_at, last_at, bracketed} = case {bare, Enum.reverse(bare)} do
+      {[{a, f, _} | _], [{b, l, _} | _]} -> {a, b, f.text == "[" and l.text == "]" and length(bare) == 2}
+      _ -> {stop, stop, false}
+    end
+    from = if bracketed do first_at + 1 else first_at end
+    to = if bracketed do last_at else stop end
+    level = if bracketed do 1 else 0 end
+    commas = Enum.flat_map(items, fn {a, k, depth} -> if depth == level and k.text == "," and a >= from and a < to do [a] else [] end end)
+    bounds = Enum.zip([from | Enum.map(commas, fn c -> c + 1 end)], commas ++ [to])
+    pairs = Enum.map(bounds, fn {a, b} -> String.trim(AlchemLexer.part(text, a, b)) end)
+    read_options(Enum.filter(pairs, fn p -> p != "" end), %Opts{given: "", located: true, colors: true}, where)
+  end
+  def read_options(pairs: list[string], sofar: Opts, where: string): result[Opts, string] do
+    case pairs do
+      [] -> ok(sofar)
+      [p | more] ->
+        case Regex.run(~r/^([a-z_][a-zA-Z0-9_]*): *(.*)$/s, p) do
+          some([_, key, value]) ->
+            if key == "print_location" do read_options(more, %Opts{sofar | located: value != "false"}, where) else
+              if key == "syntax_colors" do read_options(more, %Opts{sofar | colors: String.trim(value) != "[]"}, where) else
+                read_options(more, %Opts{sofar | given: sofar.given <> ", " <> key <> ": " <> value}, where)
+              end
+            end
+          _ -> error(where <> ": dbg's options are a keyword list written in the call, as dbg(value, limit: 5)")
+        end
+    end
+  end
+  # What inspect is given: Elixir's pretty: true and width: 80 where the
+  # call does not say otherwise.
+  def inspected(o: Opts): string do
+    given = o.given
+    defaults = (if String.contains?(given, ", pretty:") do "" else ", pretty: true" end) <> (if String.contains?(given, ", width:") do "" else ", width: 80" end)
+    String.trim_leading(defaults <> given, ", ")
+  end
+
+  # dbg(...) not piped into: the value is the first argument, unless the
+  # call's argument is a call written without brackets, whose arguments
+  # all are (dbg(if x, do: 1, else: 2)).
+  def called(text: string, d_at: integer, o_at: integer, close: integer, items: list[tuple[integer, AlchemLexer.Token, integer]], head: string, where: string): result[string, string] do
+    bare = Enum.filter(items, fn {_, _, depth} -> depth == 0 end)
+    if bare == [] do error(where <> ": dbg() shows Elixir's binding(), which alchem does not keep; give it the value, as dbg(name)") else
+      # (A call with a do block ends at its end: dbg(if x do a end, limit: 1).)
+      whole = unbracketed?(bare) and not do_block?(bare)
+      comma = if whole do -1 else (case Enum.find(bare, fn {_, k, _} -> k.text == "," end) do some({a, _, _}) -> a; none -> -1 end) end
+      value_end = if comma < 0 do close else comma end
+      value_items = Enum.filter(items, fn {a, _, _} -> a < value_end end)
+      read = if comma < 0 do ok(%Opts{given: "", located: true, colors: true}) else options(text, Enum.filter(items, fn {a, _, _} -> a > comma end), close, where) end
+      case read do
+        error(why) -> error(why)
+        ok(o) ->
+          from = skip_space(text, o_at + 1)
+          to = trimmed(text, from, value_end)
+          edits = if whole and not (first_word(bare) in ["if", "case"]) do
+            # (A call without brackets is put in them, that what is added
+            # after it is not taken for its arguments.)
+            [{from, from, "Kernel.then(("}, {to, to, "), " <> writer(head, code_line(shown(AlchemLexer.part(text, from, to)), o), "\n\n", o) <> ")"}]
+          else value_edits(text, from, to, value_items, head, o) end
+          ok(applied(text, [{d_at, o_at + 1, "("} | edits] ++ [{to, close, ""}]))
+      end
+    end
+  end
+  # A call written without brackets as dbg's argument: a word, then
+  # neither a bracket nor an operator nor a comma.
+  def unbracketed?(bare: list[tuple[integer, AlchemLexer.Token, integer]]): boolean do
+    case bare do
+      [{_, a, _}, {_, b, _} | _] ->
+        a.kind == "identifier" and not (a.text in ["not", "fn", "true", "false", "nil", "do", "end"]) and b.kind != "operator" and not (b.text in ["and", "or", "in", "when", "not", "do", "|>", "<>", "++", "--", ".."]) and b.text != "," and b.text != "." and not (b.text == "(" and b.line == a.line and b.column == a.column + String.length(a.text)) and b.text != "[" and b.text != ":"
+      _ -> false
+    end
+  end
+
+  def first_word(bare: list[tuple[integer, AlchemLexer.Token, integer]]): string do
+    case bare do
+      [{_, k, _} | _] -> k.text
+      [] -> ""
+    end
+  end
+  def do_block?(bare: list[tuple[integer, AlchemLexer.Token, integer]]): boolean do
+    if bare == [] do false else
+      Enum.any?(Enum.zip(bare, tl(bare) ++ [List.last(bare, hd(bare))]), fn {{_, k, _}, {_, n, _}} -> k.kind == "identifier" and k.text == "do" and not (n.text == ":" and n.line == k.line and n.column == k.column + 2) end)
+    end
+  end
+  def skip_space(text: string, at: integer): integer do
+    b = AlchemLexer.byte(text, at)
+    if b == 32 or b == 10 or b == 9 or b == 13 do skip_space(text, at + 1) else at end
+  end
+  # The end of the text from..to without the spaces and line breaks it ends with.
+  def trimmed(text: string, from: integer, to: integer): integer do
+    if to <= from do from else
+      b = AlchemLexer.byte(text, to - 1)
+      if b == 32 or b == 10 or b == 9 or b == 13 do trimmed(text, from, to - 1) else to end
+    end
+  end
+
+  # The edits that show the value from..to: by its kind, as Macro.dbg
+  # takes it apart.
+  def value_edits(text: string, from: integer, to: integer, items: list[tuple[integer, AlchemLexer.Token, integer]], head: string, o: Opts): list[tuple[integer, integer, string]] do
+    bare = Enum.filter(items, fn {a, _, depth} -> depth == 0 and a >= from and a < to end)
+    lower = Enum.any?(bare, fn {_, k, _} -> k.text in ["=", "->", "<-", "when", "::", "\\\\", "|", "=>"] end)
+    ors = Enum.filter(bare, fn {_, k, _} -> k.text == "||" or (k.kind == "identifier" and k.text == "or") or (k.kind == "operator" and k.text == "or") end)
+    ands = Enum.filter(bare, fn {_, k, _} -> k.text == "&&" or k.text == "and" end)
+    compared = Enum.any?(bare, fn {_, k, _} -> k.text in ["==", "!=", "===", "!==", "<", ">", "<=", ">=", "=~"] end)
+    pipes = Enum.filter(bare, fn {_, k, _} -> k.text == "|>" end)
+    first = case bare do [{_, k, _} | _] -> k.text; [] -> "" end
+    if lower do plain(text, from, to, head, o, true) else
+      if first == "if" and pipes == [] do if_edits(text, from, to, items, head, o) else
+        if first == "case" and pipes == [] do case_edits(text, from, to, items, head, o) else
+          if ors != [] or ands != [] do logic_edits(text, from, to, bare, head, o) else
+            if compared do plain(text, from, to, head, o, true) else
+              if pipes != [] do pipe_edits(text, from, to, Enum.map(pipes, fn {a, _, _} -> a end), head, o, false) else
+                plain(text, from, to, head, o, true)
+              end
+            end
+          end
+        end
+      end
+    end
+  end
+
+  # The value as it is: Kernel.then(value, the function that writes it).
+  def plain(text: string, from: integer, to: integer, head: string, o: Opts, last: boolean): list[tuple[integer, integer, string]] do
+    code = shown(AlchemLexer.part(text, from, to))
+    [{from, from, "Kernel.then("}, {to, to, ", " <> writer(head, code_line(code, o), if last do "\n\n" else "\n" end, o) <> ")"}]
+  end
+
+  # The function that writes one entry and gives the value back.
+  def writer(head: string, said: string, ending: string, o: Opts): string do
+    "fn dbg__v -> IO.write(:stdio, " <> quoted(located(head, o) <> said) <> " <> inspect(dbg__v, " <> inspected(o) <> ") <> " <> quoted(ending <> reset(o)) <> "); dbg__v end"
+  end
+  def located(head: string, o: Opts): string do
+    if head == "" or not o.located do "" else
+      if o.colors do "\e[36m\e[3m" <> head <> "\e[0m\n\e[0m" else head <> "\n" end
+    end
+  end
+  def reset(o: Opts): string do
+    if o.colors do "\e[0m" else "" end
+  end
+  def code_line(code: string, o: Opts): string do
+    if o.colors do code <> "\e[2m #=>\e[0m " else code <> " #=> " end
+  end
+  def piped_line(code: string, o: Opts): string do
+    if o.colors do "\e[2m|> \e[0m" <> code_line(code, o) else "|> " <> code_line(code, o) end
+  end
+
+  # A string literal of the text.
+  def quoted(s: string): string do
+    "\"" <> Enum.join(Enum.map(String.graphemes(s), fn c -> escaped(c) end), "") <> "\""
+  end
+  def escaped(c: string): string do
+    if c == "\\" do "\\\\" else
+      if c == "\"" do "\\\"" else
+        if c == "\n" do "\\n" else
+          if c == "\t" do "\\t" else
+            if c == "\r" do "\\r" else
+              if c == "\e" do "\\e" else
+                if c == "#" do "\\#" else c end
+              end
+            end
+          end
+        end
+      end
+    end
+  end
+
+  # a && b, a and b || c ...: each left part, then the whole, as
+  # Macro.dbg's boolean tree: the last operator of the lowest kind is the
+  # whole's, its left side taken apart the same way.
+  def logic_edits(text: string, from: integer, to: integer, bare: list[tuple[integer, AlchemLexer.Token, integer]], head: string, o: Opts): list[tuple[integer, integer, string]] do
+    stops = logic_stops(bare, to)
+    count = length(stops) + 1
+    left_end = case stops do [s | _] -> s; [] -> to end
+    first_to = trimmed(text, from, left_end)
+    first_code = shown(AlchemLexer.part(text, from, first_to))
+    opening = {from, from, String.duplicate("Kernel.then(", count)}
+    first_close = {first_to, first_to, ", " <> writer(head, code_line(first_code, o), "\n", o) <> ")"}
+    rest = Enum.map(Enum.with_index(stops), fn {s, n} ->
+      stop = if n + 1 < length(stops) do Enum.at(stops, n + 1, to) else to end
+      upto = trimmed(text, from, stop)
+      code = shown(AlchemLexer.part(text, from, upto))
+      {upto, upto, ", " <> writer("", code_line(code, o), if n + 1 == length(stops) do "\n\n" else "\n" end, o) <> ")"}
+    end)
+    [opening, first_close | rest]
+  end
+  # Where each operator of the chain stands, left to right: the whole's,
+  # and those of its left sides.
+  def logic_stops(bare: list[tuple[integer, AlchemLexer.Token, integer]], to: integer): list[integer] do
+    ors = Enum.filter(bare, fn {a, k, _} -> a < to and (k.text == "||" or k.text == "or") end)
+    ands = Enum.filter(bare, fn {a, k, _} -> a < to and (k.text == "&&" or k.text == "and") end)
+    top = case {Enum.reverse(ors), Enum.reverse(ands)} do
+      {[{a, _, _} | _], _} -> a
+      {[], [{a, _, _} | _]} -> a
+      _ -> -1
+    end
+    if top < 0 do [] else logic_stops(bare, top) ++ [top] end
+  end
+
+  # A pipe written in dbg: its first value, then each step.
+  def pipe_edits(text: string, from: integer, to: integer, pipes: list[integer], head: string, o: Opts, into: boolean): list[tuple[integer, integer, string]] do
+    starts = [from | Enum.map(pipes, fn p -> skip_space(text, p + 2) end)]
+    ends = Enum.map(pipes, fn p -> trimmed(text, from, p) end) ++ [to]
+    stages = Enum.zip(starts, ends)
+    n = length(stages)
+    Enum.flat_map(Enum.with_index(stages), fn {{a, b}, k} ->
+      stage = AlchemLexer.part(text, a, b)
+      if k == 0 do
+        [{b, b, " |> Kernel.then(" <> writer(head, code_line(shown(stage), o), "\n", o) <> ")"}]
+      else
+        ending = if k + 1 == n do "\n\n" else "\n" end
+        if into and k + 1 == n do [] else
+          [{b, b, " |> Kernel.then(" <> writer("", piped_line(step_shown(stage), o), ending, o) <> ")"}]
+        end
+      end
+    end)
+  end
+  # A step as Elixir shows it: a function named without brackets is
+  # called with them.
+  def step_shown(stage: string): string do
+    s = String.trim(stage)
+    if Regex.match?(~r/^[A-Za-z_][A-Za-z0-9_.?!]*$/, s) do s <> "()" else shown(s) end
+  end
+
+  # value |> dbg(options): the pipe before it, from where its first value
+  # starts, each step shown, dbg itself the last step's writer.
+  def piped_into(text: string, before: list[tuple[integer, AlchemLexer.Token]], d_at: integer, close: integer, items: list[tuple[integer, AlchemLexer.Token, integer]], head: string, where: string): result[string, string] do
+    read = if items == [] do ok(%Opts{given: "", located: true, colors: true}) else options(text, items, close, where) end
+    case read do
+      error(why) -> error(why)
+      ok(o) ->
+        back = Enum.reverse(before)
+        case back do
+          [{last_pipe, pipe_k} | earlier] ->
+            from = chain_start(earlier, last_pipe, pipe_k, 0)
+            chain_items = Enum.filter(before, fn {a, _} -> a >= from and a < last_pipe end)
+            depths = depth_of(chain_items, 0, [])
+            pipes = Enum.flat_map(depths, fn {a, k, depth} -> if depth == 0 and k.text == "|>" do [a] else [] end end)
+            to = trimmed(text, from, last_pipe)
+            if pipes == [] do
+              # (value |> dbg(): dbg(value).)
+              code = shown(AlchemLexer.part(text, from, to))
+              ok(applied(text, [{d_at, close + 1, "Kernel.then(" <> writer(head, code_line(code, o), "\n\n", o) <> ")"}]))
+            else
+              # (Each step but the last shown where it ends, the last by
+              # a writer in dbg's place.)
+              edits = Enum.filter(pipe_edits(text, from, to, pipes, head, o, false), fn {a, _, _} -> a != to end)
+              last_code = step_shown(AlchemLexer.part(text, skip_space(text, List.last(pipes, from) + 2), to))
+              ok(applied(text, edits ++ [{d_at, close + 1, "Kernel.then(" <> writer("", piped_line(last_code, o), "\n\n", o) <> ")"}]))
+            end
+          [] -> error(where <> ": dbg is piped into from nothing")
+        end
+    end
+  end
+  def depth_of(toks: list[tuple[integer, AlchemLexer.Token]], depth: integer, done: list[tuple[integer, AlchemLexer.Token, integer]]): list[tuple[integer, AlchemLexer.Token, integer]] do
+    case toks do
+      [] -> Enum.reverse(done)
+      [{at, k} | more] ->
+        if closer?(k) do depth_of(more, depth - 1, [{at, k, depth - 1} | done]) else
+          if opener?(k, keyed?(k, more)) do depth_of(more, depth + 1, [{at, k, depth} | done]) else depth_of(more, depth, [{at, k, depth} | done]) end
+        end
+    end
+  end
+  # Where the expression piped into dbg starts: back from the pipe over
+  # the tokens of its level, to an operator that binds less than |>, a
+  # comma, an open bracket or block, or a line the one after does not go
+  # on from. toks: the tokens before, nearest first; next: the start of
+  # the token after them.
+  def chain_start(toks: list[tuple[integer, AlchemLexer.Token]], next_at: integer, next_k: AlchemLexer.Token, depth: integer): integer do
+    case toks do
+      [] -> next_at
+      [{at, k} | rest] ->
+        key = next_k.text == ":" and next_k.line == k.line and next_k.column == k.column + String.length(k.text)
+        crossed = depth == 0 and k.line < next_k.line and not (next_k.text == "|>" or (k.kind == "operator" and not bound?(k)))
+        if crossed do next_at else
+          if closer?(k) do chain_start(rest, at, k, depth + 1) else
+            if depth > 0 do
+              if opener?(k, key) do chain_start(rest, at, k, depth - 1) else chain_start(rest, at, k, depth) end
+            else
+              if opener?(k, key) or bound?(k) do next_at else chain_start(rest, at, k, depth) end
+            end
+          end
+        end
+    end
+  end
+  # An operator that binds less than |>, or a token that ends what is before it.
+  def bound?(k: AlchemLexer.Token): boolean do
+    k.text in ["=", "->", "<-", ",", ":", "when", "::", "\\\\", "|", "=>", "==", "!=", "===", "!==", "<", ">", "<=", ">=", "=~", "&&", "||", "and", "or", "else", "after", "rescue", "catch", ";", "do"]
+  end
+
+  # if condition do ... end, or if condition, do: ..., else: ...: the
+  # condition, then the if.
+  def if_edits(text: string, from: integer, to: integer, items: list[tuple[integer, AlchemLexer.Token, integer]], head: string, o: Opts): list[tuple[integer, integer, string]] do
+    bare = Enum.filter(items, fn {a, _, depth} -> depth == 0 and a >= from and a < to end)
+    ended = case Enum.reverse(bare) do [{_, k, _} | _] -> k.kind == "identifier" and k.text == "end"; [] -> false end
+    block = if ended do Enum.find(bare, fn {_, k, _} -> k.text == "do" and k.kind == "identifier" end) else none end
+    comma = Enum.find(bare, fn {_, k, _} -> k.text == "," end)
+    cond_from = skip_space(text, from + 2)
+    bracketed = AlchemLexer.byte(text, from + 2) == 40
+    # (if(condition, do: ..., else: ...): the condition up to the first
+    # comma in the brackets.)
+    in_brackets = Enum.find(items, fn {a, k, depth} -> depth == 1 and k.text == "," and a > from + 2 and a < to end)
+    case {(if bracketed do none else block end), (if bracketed do none else comma end)} do
+      {none, none} when bracketed and in_brackets != none ->
+        {c_at, _, _} = some_or(in_brackets, {to, %AlchemLexer.Token{kind: "", text: "", line: 0, column: 0}, 0})
+        inner_from = skip_space(text, from + 3)
+        inner_to = trimmed(text, inner_from, c_at)
+        whole = shown(AlchemLexer.part(text, from, to))
+        if_parts(text, from, to, inner_from, inner_to, whole, head, o, false)
+      {some({do_at, _, _}), _} ->
+        cond_to = trimmed(text, cond_from, do_at)
+        whole = shown(AlchemLexer.part(text, from, to))
+        if_parts(text, from, to, cond_from, cond_to, whole, head, o, false)
+      {none, some({c_at, _, _})} ->
+        cond_to = trimmed(text, cond_from, c_at)
+        whole = shown(AlchemLexer.part(text, from, to))
+        if_parts(text, from, to, cond_from, cond_to, whole, head, o, true)
+      _ -> plain(text, from, to, head, o, true)
+    end
+  end
+  def some_or(found: option[tuple[integer, AlchemLexer.Token, integer]], other: tuple[integer, AlchemLexer.Token, integer]): tuple[integer, AlchemLexer.Token, integer] do
+    case found do
+      some(v) -> v
+      none -> other
+    end
+  end
+  def if_parts(text: string, from: integer, to: integer, cond_from: integer, cond_to: integer, whole: string, head: string, o: Opts, keyword: boolean): list[tuple[integer, integer, string]] do
+    condition = shown(AlchemLexer.part(text, cond_from, cond_to))
+    first = writer(head, "If condition:\n" <> code_line(condition, o), "\n\n", o)
+    second = writer("", "If expression:\n" <> code_line(whole, o), "\n\n", o)
+    opening = if keyword do [{from, from + 2, "Kernel.then(if("}, {from + 2, cond_from, ""}] else [{from, from, "Kernel.then("}] end
+    opening ++ [{cond_from, cond_from, "Kernel.then("}, {cond_to, cond_to, ", " <> first <> ")"}, {to, to, (if keyword do ")" else "" end) <> ", " <> second <> ")"}]
+  end
+  # case value do clauses end: the value, then the case and the number of
+  # the clause that matched (its patterns matched again on the value).
+  def case_edits(text: string, from: integer, to: integer, items: list[tuple[integer, AlchemLexer.Token, integer]], head: string, o: Opts): list[tuple[integer, integer, string]] do
+    bare = Enum.filter(items, fn {a, _, depth} -> depth == 0 and a >= from and a < to end)
+    case Enum.find(bare, fn {_, k, _} -> k.text == "do" and k.kind == "identifier" end) do
+      some({do_at, _, _}) ->
+        arg_from = skip_space(text, from + 4)
+        arg_to = trimmed(text, arg_from, do_at)
+        inner = Enum.filter(items, fn {a, _, depth} -> a > do_at and a < to and depth >= 1 end)
+        arrows = Enum.flat_map(inner, fn {a, k, depth} -> if depth == 1 and k.text == "->" do [a] else [] end end)
+        patterns = Enum.map(arrows, fn arrow -> pattern_text(text, Enum.filter(inner, fn {a, _, _} -> a < arrow end), arrow) end)
+        matched = "case dbg__a do " <> Enum.join(Enum.map(Enum.with_index(patterns), fn {p, n} -> p <> " -> " <> Integer.to_string(n + 1) end), "; ") <> " end"
+        argument = shown(AlchemLexer.part(text, arg_from, arg_to))
+        whole = shown(AlchemLexer.part(text, from, to))
+        arg_write = "IO.write(:stdio, " <> quoted(located(head, o) <> "Case argument:\n" <> code_line(argument, o)) <> " <> inspect(dbg__a, " <> inspected(o) <> ") <> " <> quoted("\n\n" <> reset(o)) <> ")"
+        said = if o.colors do "\e[2m #=>\e[0m " else " #=> " end
+        case_write = "IO.write(:stdio, " <> quoted("Case expression (clause #") <> " <> Integer.to_string(" <> matched <> ") <> " <> quoted(" matched):\n" <> whole <> said) <> " <> inspect(dbg__v, " <> inspected(o) <> ") <> " <> quoted("\n\n" <> reset(o)) <> ")"
+        [{from, arg_from, "Kernel.then("}, {arg_to, arg_to, ", fn dbg__a -> " <> arg_write <> "; Kernel.then(case dbg__a"}, {to, to, ", fn dbg__v -> " <> case_write <> "; dbg__v end) end)"}]
+      none -> plain(text, from, to, head, o, true)
+    end
+  end
+  # A clause's pattern (and guard), on one line: back from its arrow to
+  # the first token of the line it starts on, over brackets.
+  def pattern_text(text: string, earlier: list[tuple[integer, AlchemLexer.Token, integer]], arrow: integer): string do
+    back = Enum.reverse(earlier)
+    start = pattern_start(back, 0, arrow)
+    String.replace(String.trim(AlchemLexer.part(text, start, arrow)), ~r/\s*\n\s*/, " ")
+  end
+  def pattern_start(back: list[tuple[integer, AlchemLexer.Token, integer]], depth: integer, sofar: integer): integer do
+    case back do
+      [] -> sofar
+      [{at, k, _} | rest] ->
+        d = if closer?(k) do depth + 1 else if opener?(k, false) do depth - 1 else depth end end
+        same_line = case rest do
+          [{_, p, _} | _] -> p.line == k.line
+          [] -> false
+        end
+        if d > 0 or same_line do pattern_start(rest, d, at) else at end
+    end
+  end
+
+  # The edits made at once, in order: each {from, to, text} put in place
+  # of the bytes from..to.
+  def applied(text: string, edits: list[tuple[integer, integer, string]]): string do
+    sorted = Enum.sort_by(Enum.with_index(edits), fn {{a, b, _}, n} -> {a, b, n} end)
+    {done, at} = Enum.reduce(sorted, {[], 0}, fn {{a, b, t}, _}, {parts, pos} ->
+      if a < pos do {[t | parts], pos} else {[t, AlchemLexer.part(text, pos, a) | parts], max(b, a)} end
+    end)
+    Enum.join(Enum.reverse([AlchemLexer.part(text, at, byte_size(text)) | done]), "")
+  end
+
+  # The code as Elixir shows it: as the formatter writes it, numbers by
+  # their value.
+  def shown(code: string): string do
+    trimmed_code = String.trim(code)
+    wrapped = "defmodule D do\n  def f do\n" <> trimmed_code <> "\n  end\nend\n"
+    laid = case AlchemFormat.format(wrapped) do
+      ok(t) ->
+        lines = String.split(t, "\n")
+        n = length(lines)
+        if n >= 6 and hd(lines) == "defmodule D do" and Enum.at(lines, 1, "") == "  def f do" and Enum.at(lines, n - 3, "") == "  end" and Enum.at(lines, n - 2, "") == "end" do
+          Enum.join(Enum.map(Enum.slice(lines, 2, n - 5), fn l -> String.replace_prefix(l, "    ", "") end), "\n")
+        else trimmed_code end
+      error(_) -> trimmed_code
+    end
+    blocked(valued(laid))
+  end
+  # A form written with do: (if x, do: a, else: b; for x <- xs, do: f(x))
+  # as Elixir's quoted form shows it: a block.
+  def blocked(code: string): string do
+    case AlchemLexer.scan(code) do
+      error(_) -> code
+      ok({tokens, _}) ->
+        toks = placed(code, tokens)
+        first = case toks do [{_, k} | _] -> k.text; [] -> "" end
+        # (if(x, do: y): as if x, do: y.)
+        unbracketed_code = case toks do
+          [{_, k}, {b_at, b} | rest] ->
+            {close_at, _} = inside(rest, 0, [])
+            if b.text == "(" and b.column == k.column + String.length(k.text) and close_at == byte_size(code) - 1 and first in ["if", "unless", "for", "with"] do
+              first <> " " <> AlchemLexer.part(code, b_at + 1, close_at)
+            else code end
+          _ -> code
+        end
+        if unbracketed_code != code do blocked(unbracketed_code) else blocked_form(code, toks, first) end
+    end
+  end
+  def blocked_form(code: string, toks: list[tuple[integer, AlchemLexer.Token]], first: string): string do
+        depths = depth_of(toks, 0, [])
+        commas = Enum.flat_map(depths, fn {a, k, depth} -> if depth == 0 and k.text == "," do [a] else [] end end)
+        keyed = Enum.flat_map(commas, fn c -> if Regex.match?(~r/^, *(do|else|after|rescue|catch): /, AlchemLexer.part(code, c, byte_size(code))) do [c] else [] end end)
+        if not (first in ["if", "unless", "for", "with", "try", "receive"]) or keyed == [] or String.contains?(code, "\n") do code else
+          start = hd(keyed)
+          parts = Enum.map(Enum.zip(keyed, Enum.drop(keyed, 1) ++ [byte_size(code)]), fn {a, b} -> String.trim(AlchemLexer.part(code, a + 1, b)) end)
+          body = Enum.map(parts, fn p ->
+            case Regex.run(~r/^(do|else|after|rescue|catch): *(.*)$/s, p) do
+              some([_, key, value]) -> (if key == "do" do " do" else "\n" <> key end) <> "\n  " <> value
+              _ -> ""
+            end
+          end)
+          AlchemLexer.part(code, 0, start) <> Enum.join(body, "") <> "\nend"
+        end
+  end
+  # Numbers as Elixir's quoted form shows them: by their value, written
+  # in decimal with _ between each three digits where there are six or
+  # more; floats as inspect writes them, the same way.
+  def valued(code: string): string do
+    case AlchemLexer.scan(code) do
+      error(_) -> code
+      ok({tokens, _}) ->
+        toks = placed(code, tokens)
+        edits = Enum.flat_map(toks, fn {at, k} ->
+          if k.kind == "integer" do [{at, at + byte_size(k.text), grouped(integer_value(k.text))}] else
+            if k.kind == "float" do [{at, at + byte_size(k.text), float_value(k.text)}] else [] end
+          end
+        end)
+        if edits == [] do code else applied(code, edits) end
+    end
+  end
+  def integer_value(t: string): string do
+    if String.starts_with?(t, "?") do AlchemLexer.int_text(t) else
+      plain_digits = String.replace(t, "_", "")
+      base = if String.starts_with?(plain_digits, "0x") do 16 else if String.starts_with?(plain_digits, "0o") do 8 else if String.starts_with?(plain_digits, "0b") do 2 else 10 end end end
+      digits = if base == 10 do plain_digits else String.slice(plain_digits, 2, String.length(plain_digits)) end
+      Integer.to_string(Enum.reduce(String.graphemes(String.downcase(digits)), 0, fn c, n -> n * base + digit_value(c) end))
+    end
+  end
+  def digit_value(c: string): integer do
+    case Enum.find_index(String.graphemes("0123456789abcdef"), fn x -> x == c end) do
+      some(at) -> at
+      none -> 0
+    end
+  end
+  def float_value(t: string): string do
+    f = inspect(String.to_float(String.replace(t, "_", "")))
+    if String.contains?(f, "e") do f else
+      case String.split(f, ".") do
+        [whole, fraction] -> grouped(whole) <> "." <> fraction
+        _ -> f
+      end
+    end
+  end
+  def grouped(digits: string): string do
+    if String.length(digits) < 6 do digits else
+      ones = String.graphemes(digits)
+      n = length(ones)
+      Enum.join(Enum.map(Enum.with_index(ones), fn {c, i} -> if i > 0 and rem(n - i, 3) == 0 do "_" <> c else c end end), "")
+    end
+  end
+
+  # The place dbg shows: [file:line: Module.function/arity], the module
+  # alone with (module) outside its functions, (file) outside any module.
+  def place(before: list[tuple[integer, AlchemLexer.Token]], d: AlchemLexer.Token, file: string): string do
+    scope = scope_of(before, [], "", "")
+    "[" <> file <> ":" <> Integer.to_string(d.line) <> ": " <> scope <> "]"
+  end
+  def shown_path(path: string): string do
+    here = File.cwd!() <> "/"
+    if String.starts_with?(path, here) do String.replace_prefix(path, here, "") else path end
+  end
+
+  # The blocks open at dbg: each what opened it ("module Name", "def
+  # name/arity", "describe text", or "" another), innermost first.
+  # keyword: the def written with do: that the forms since are in (until
+  # the next def or the end of its module).
+  def scope_of(toks: list[tuple[integer, AlchemLexer.Token]], open: list[string], pending: string, keyword: string): string do
+    case toks do
+      [] -> scope_named(if keyword == "" do open else ["def " <> keyword | open] end)
+      [{_, k} | more] ->
+        word = k.kind == "identifier"
+        if word and k.text == "defmodule" do
+          name = case more do [{_, n} | _] -> n.text; [] -> "" end
+          scope_of(more, open, "module " <> name, "")
+        else
+          if word and (k.text == "def" or k.text == "defp" or k.text == "defmacro" or k.text == "defmacrop") do
+            scope_of(more, open, "def " <> def_named(more), "")
+          else
+            if word and (k.text == "test" or k.text == "describe") and string_next?(more) do
+              scope_of(more, open, k.text <> " " <> string_text(more), "")
+            else
+              if word and k.text == "do" and keyed?(k, more) do
+                # (def f, do: ...: the function holds what follows.)
+                if String.starts_with?(pending, "def ") do scope_of(more, open, "", String.replace_prefix(pending, "def ", "")) else scope_of(more, open, "", keyword) end
+              else
+                if word and opener?(k, keyed?(k, more)) do
+                  scope_of(more, [(if k.text == "do" do pending else "" end) | open], "", keyword)
+                else
+                  if word and closer?(k) do
+                    case open do
+                      [top | rest] -> scope_of(more, rest, "", (if String.starts_with?(top, "module ") do "" else keyword end))
+                      [] -> scope_of(more, [], "", "")
+                    end
+                  else
+                    scope_of(more, open, pending, keyword)
+                  end
+                end
+              end
+            end
+          end
+        end
+    end
+  end
+  def string_next?(more: list[tuple[integer, AlchemLexer.Token]]): boolean do
+    case more do
+      [{_, n} | _] -> n.kind == "string"
+      [] -> false
+    end
+  end
+  def string_text(more: list[tuple[integer, AlchemLexer.Token]]): string do
+    case more do
+      [{_, n} | _] ->
+        t = n.text
+        if String.length(t) >= 2 and String.starts_with?(t, "\"") and String.ends_with?(t, "\"") do String.slice(t, 1, String.length(t) - 2) else t end
+      [] -> ""
+    end
+  end
+  # The name and arity of the function a def's head names.
+  def def_named(more: list[tuple[integer, AlchemLexer.Token]]): string do
+    case more do
+      [{_, n}, {_, b} | rest] ->
+        if b.text == "(" and b.line == n.line and b.column == n.column + String.length(n.text) do
+          {_, inner} = inside(rest, 0, [])
+          bare = Enum.filter(inner, fn {_, _, depth} -> depth == 0 end)
+          count = if inner == [] do 0 else 1 + Enum.count(bare, fn {_, k, _} -> k.text == "," end) end
+          n.text <> "/" <> Integer.to_string(count)
+        else n.text <> "/0" end
+      [{_, n}] -> n.text <> "/0"
+      [] -> ""
+    end
+  end
+  def scope_named(open: list[string]): string do
+    modules = Enum.flat_map(Enum.reverse(open), fn s -> if String.starts_with?(s, "module ") do [String.replace_prefix(s, "module ", "")] else [] end end)
+    module = Enum.join(modules, ".")
+    funs = Enum.flat_map(open, fn s -> if String.starts_with?(s, "def ") do [String.replace_prefix(s, "def ", "")] else [] end end)
+    tests = Enum.flat_map(open, fn s -> if String.starts_with?(s, "test ") do [String.replace_prefix(s, "test ", "")] else [] end end)
+    describes = Enum.flat_map(Enum.reverse(open), fn s -> if String.starts_with?(s, "describe ") do [String.replace_prefix(s, "describe ", "")] else [] end end)
+    if module == "" do "(file)" else
+      case funs do
+        [f | _] -> module <> "." <> f
+        [] ->
+          case tests do
+            [t | _] -> module <> ".\"" <> String.replace(String.replace("test " <> Enum.join(Enum.map(describes, fn d -> d <> " " end), "") <> t, "\\", "\\\\"), "\"", "\\\"") <> "\"/1"
+            [] -> module <> " (module)"
+          end
+      end
+    end
+  end
+end
