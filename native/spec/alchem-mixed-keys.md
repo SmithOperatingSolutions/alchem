@@ -61,6 +61,7 @@ over the map) are made values again by `Kernel._key_out`.
   `replace!`, `get_lazy`, `put_new_lazy`, `pop_lazy`, `get_and_update`,
   `get_and_update!`, `take`, `drop`, `split`, `keys`, `values`,
   `to_list`, `merge/2`, `equal?`, `new/1`, and `map[key]`.
+- `{key, value} in m` and `not in`, as `Enum.member?` of its pairs.
 - `Enum` and `Stream` functions over the map, which see its pairs
   `{key, value}` with the key as it was written; `Enum.into(pairs, %{})`;
   `for {k, v} <- m`, with guards on the key.
