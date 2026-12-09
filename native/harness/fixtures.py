@@ -697,7 +697,7 @@ def verify(compiler):
             cases = [('tested_written', 'defmodule M do\n  def f(x: a): boolean do\n    is_integer(x)\n  end\n  def main() do\n    IO.inspect(f(1))\n  end\nend\n', 'm.alc:3:5: is_integer(x)' + told + 'is_integer(x) -> ...), or write the parameter\'s type'),
                      ('nil_written', 'defmodule M do\n  def f(x: a): boolean do\n    x == nil\n  end\n  def main() do\n    IO.inspect(f(1))\n  end\nend\n', 'm.alc:3:7: x == nil' + told + 'is_nil(x) -> ...), or write the parameter\'s type'),
                      ('tested_given', 'defmodule M do\n  def f(x), do: is_integer(x)\n  def main() do\n    IO.inspect(f(1))\n    IO.inspect(f("a"))\n  end\nend\n', 'm.alc:2:17: is_integer(x)' + told),
-                     ('nil_given', 'defmodule M do\n  def missing(list), do: Enum.count(list, fn x -> x == nil end)\n  def main() do\n    IO.inspect(missing([1, nil]))\n    IO.inspect(missing([1, 2]))\n  end\nend\n', 'm.alc:2:53: x == nil' + told)]
+                     ('nil_given', 'defmodule M do\n  def missing(list), do: Enum.count(list, fn x -> x == nil end)\n  def main() do\n    IO.inspect(missing([1, 2]))\n    IO.inspect(missing(["a"]))\n  end\nend\n', 'm.alc:2:53: x == nil' + told)]
             for name, source, said in cases:
                 _, done = program('refused-' + name, source, ['check'], None)
                 assert done.returncode != 0 and said in done.stdout + done.stderr, (name, done.stdout, done.stderr)
