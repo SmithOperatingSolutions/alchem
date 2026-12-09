@@ -464,11 +464,15 @@ def differing(alchem, cases, wanted):
         return []
     if len(cases) == 1:
         n, lines = cases[0]
-        return [(n, lines, wanted.get(str(n)), got.get(str(n)) if status == 0 else said.strip()[:300])]
+        return [(n, lines, wanted.get(str(n)), got.get(str(n)) if status == 0 else f'status {status}: {said.strip()[:300]}')]
     if status == 0:
         return [(n, lines, wanted.get(str(n)), got.get(str(n))) for n, lines in cases if got.get(str(n)) != wanted.get(str(n))]
     half = len(cases) // 2
-    return differing(alchem, cases[:half], wanted) + differing(alchem, cases[half:], wanted)
+    found = differing(alchem, cases[:half], wanted) + differing(alchem, cases[half:], wanted)
+    # A program that fails as a whole while each half of it passes (one that
+    # is at a limit, or fails now and then) is no pass: it is reported as it
+    # is, by its first case.
+    return found or [(cases[0][0], [f'the {len(cases)} cases from {cases[0][0]} to {cases[-1][0]} as one program'], 'status 0', f'status {status}: {said.strip()[-300:]}')]
 
 
 def refusal(alchem, pinned, case):

@@ -16,10 +16,19 @@ as the formatter writes it:
   took four times as long, so eight times would take sixty-four), and
   32,000 take less than 4 GiB (2 now; the arena was used up before).
 
+And the checker's own processes are over when it has done with them: a
+list written within lists within lists, each tried in turn, is checked in
+64 GiB of address space. (Every try starts a process to keep its notes,
+whose stack is a gigabyte of address space until the process is over; they
+were only asked to stop and never ran, 91,000 of them for the program
+below, and one more try of the list was the 131,000 a program's address
+space holds: the check ended with status 71 and said nothing.)
+
 The time is what the processor spent on the command, not the clock's: the
 gates run side by side, and a clock would measure the others too.
 """
 import os
+import resource
 from importlib.util import module_from_spec, spec_from_file_location
 from pathlib import Path
 import subprocess
@@ -43,6 +52,14 @@ def module(count):
     return ''.join(parts)
 
 
+NESTED = (
+    'defmodule Nested do\n'
+    '  def main() do\n'
+    '    IO.puts(inspect(Enum.max(Enum.max([[[5], [100], [255]], [[1], [1, 1], [100, -1, 2]], [[9223372036854775807, 42], [1, 42], [0, 10, 0]]]))))\n'
+    '  end\n'
+    'end\n')
+
+
 def verify(compiler):
     spec = spec_from_file_location('build_alchem', ROOT / 'scripts/build-alchem.py')
     builder = module_from_spec(spec)
@@ -51,13 +68,17 @@ def verify(compiler):
         alchem = Path(top) / 'alchem'
         builder.build(compiler, alchem, builder.platform_of(compiler).startswith('darwin/'))
 
-        def run(*arguments):
+        def run(*arguments, space=None):
             """(status, standard output and error, the processor's seconds, the most memory in bytes)."""
-            child = subprocess.Popen([str(alchem), *arguments], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, cwd=top, env={'PATH': '', 'HOME': top})
+            within = (lambda: resource.setrlimit(resource.RLIMIT_AS, (space, space))) if space else None
+            child = subprocess.Popen([str(alchem), *arguments], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, cwd=top, env={'PATH': '', 'HOME': top}, preexec_fn=within)
             said = child.stdout.read()
             _, status, usage = os.wait4(child.pid, 0)
             return os.waitstatus_to_exitcode(status), said, usage.ru_utime, usage.ru_maxrss * (1 if sys.platform == 'darwin' else 1024)
 
+        (Path(top) / 'nested.alc').write_text(NESTED)
+        status, said, _, _ = run('check', 'nested.alc', space=64 << 30)
+        assert (status, said) == (0, b''), ('check of nested lists in 64 GiB of address space', status, said[:200])
         taken = {}
         for count in (4000, 32000):
             file = Path(top) / f'many{count}.alc'
