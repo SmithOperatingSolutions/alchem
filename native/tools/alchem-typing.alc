@@ -715,6 +715,8 @@ defmodule AlchemTyping do
       "is_map" -> "map"
       "is_tuple" -> "tuple"
       "is_function" -> "fn"
+      "is_struct" -> "struct"
+      "is_exception" -> "exception"
       _ -> ""
     end
   end
@@ -740,7 +742,7 @@ defmodule AlchemTyping do
   def headed_field?(c: Ctx, want: string, i: integer, kind: string): boolean do
     case field_types(c, want, i) do
       # (A struct is a map too, to is_map: of the two, neither alone.)
-      some({_, [only]}) -> elem(split(only), 0) == kind or (kind == "map" and struct_type?(c, only))
+      some({_, [only]}) -> elem(split(only), 0) == kind or (kind == "map" and struct_type?(c, only)) or (kind == "struct" and struct_type?(c, only)) or (kind == "exception" and exception?(c, only))
       _ -> false
     end
   end
@@ -2396,20 +2398,9 @@ defmodule AlchemTyping do
           ok({_, next}) -> typed(if want == "stream[integer]" do want else "Range" end, next)
         end
       "in" ->
-        case ex(c, g(e, "Right"), scope, "", false, f) do
-          error(s) -> error(s)
-          ok({collection, next}) ->
-            # A map whose keys are of several types is given as its pairs,
-            # as Enum.member? is (keyed_read).
-            if several_keyed?(collection) do present(c, g(e, "Right"), "Kernel._keyed_list") end
-            case element(collection) do
-              none -> fail(e, "in requires a list, map, set or stream on the right, found " <> collection)
-              some(member) ->
-                case ex(c, g(e, "Left"), scope, member, false, next) do
-                  error(s) -> error(s)
-                  ok({_, after}) -> if not compare?(c, member) do fail(e, "in requires elements that support equality") else typed("boolean", after) end
-                end
-            end
+        case in_settled(c, e, scope, f) do
+          some(done) -> done
+          none -> in_plain(c, e, scope, f)
         end
       "invoke" -> if tx(g(e, "Left"), "Kind") == "lambda" and length(its(g(e, "Left"), "Params")) == length(its(e, "Args")) and Enum.any?(its(g(e, "Left"), "Params"), fn q -> tx(q, "Type") == "" end) do lambda_invoked(c, e, scope, f) else
         case ex(c, g(e, "Left"), scope, "", false, f) do
@@ -2434,7 +2425,7 @@ defmodule AlchemTyping do
       "capture" -> written_function(c, e, scope, want, f)
       "funcref" -> reference(c, e, scope, want, f)
       "struct" -> struct_literal(c, e, scope, want, f)
-      "call" -> call(c, e, scope, want, st, f)
+      "call" -> flattened(c, e, scope, want, st, f)
       "for" -> comprehension(c, e, scope, want, st, f)
       "unmatched" -> unmatched(c, e, scope, want, st, f)
       "sigil" -> sigil(c, e, scope, want, f)
@@ -3155,17 +3146,19 @@ defmodule AlchemTyping do
         ok({t, _}) -> t
         error(_) -> ""
       end
-      b = case quietly(c, right, scope, "", f) do
+      # (x || nil of a value that may be nil: the value, its nil none.)
+      nil_default = nil_literal?(right) and held_type(a) != none and a != "option[atom]"
+      b = if nil_default do a else (case quietly(c, right, scope, "", f) do
         some(t) -> t
         none -> ""
-      end
+      end) end
       made = or_made(a, b, absent, false_literal?(left))
       if falsy_union?(c, a) do some(falsy_said(e, a)) else
       if made == "" do none else
         case ex(c, left, scope, "", false, f) do
           error(s) -> some(error(s))
           ok({_, f1}) ->
-            case ex(c, right, scope, "", false, f1) do
+            case ex(c, right, scope, if nil_default do a else "" end, false, f1) do
               error(s) -> some(error(s))
               ok({_, f2}) -> if or_marked(c, e, made) do some(typed(or_result(made, a, b), f2)) else none end
             end
@@ -3486,7 +3479,7 @@ defmodule AlchemTyping do
               # values of different types are never equal (-56).
               if (op0 == "==" or op0 == "!=") and tvar?(a1) and tx(right, "Kind") == "literal" and atom_written(right) == "nil" do error(at(e, unknown_said(arg_text(left) <> " " <> op0 <> " nil", "is_nil"))) else
               if differing?(c, op0, left, right, a1, scope, next) do
-                note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), tx(e, "Kind") <> "\u{1F}" <> (if op0 == "==" do "false" else "true" end), -56))
+                note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), tx(e, "Kind") <> "\u{1F}" <> (if op0 == "==" do "false" else "true" end) <> "\u{1F}" <> Integer.to_string(num(right, "Line")) <> "\u{1F}" <> Integer.to_string(num(right, "Column")), -56))
                 ok({"?differ", "?differ", next})
               else error(s) end
               end
@@ -3559,6 +3552,96 @@ defmodule AlchemTyping do
   # A test of a value whose type each call gives (a type variable, def
   # f(x) called with an integer and a string): what the value is, is not
   # known when compiling, so the test is refused, with what to write.
+  def in_plain(c: Ctx, e: AlchemJson.J, scope: map[string, string], f: Flow): result[tuple[string, Flow], tuple[string, string]] do
+    case ex(c, g(e, "Right"), scope, "", false, f) do
+      error(s) -> error(s)
+      ok({collection, next}) ->
+        # A map whose keys are of several types is given as its pairs,
+        # as Enum.member? is (keyed_read).
+        if several_keyed?(collection) do present(c, g(e, "Right"), "Kernel._keyed_list") end
+        case element(collection) do
+          none -> fail(e, "in requires a list, map, set or stream on the right, found " <> collection)
+          some(member) ->
+            case ex(c, g(e, "Left"), scope, member, false, next) do
+              error(s) -> error(s)
+              ok({_, after}) -> if not compare?(c, member) do fail(e, "in requires elements that support equality") else typed("boolean", after) end
+            end
+        end
+    end
+  end
+  # name in [nil, false] and the like, a written list of literals one of
+  # which is nil or of another type than the name's: as Elixir's, the name
+  # compared with each literal of its own type, and false where there is
+  # none (-56). nil is none of a name that may be nil.
+  def in_settled(c: Ctx, e: AlchemJson.J, scope: map[string, string], f: Flow): option[result[tuple[string, Flow], tuple[string, string]]] do
+    left = g(e, "Left")
+    right = g(e, "Right")
+    members = its(right, "Args")
+    if tx(left, "Kind") != "name" or String.ends_with?(tx(left, "Name"), "__") or tx(right, "Kind") != "list" or members == [] or not Enum.all?(members, fn m -> literal_written(m) != "" end) do none else
+      case quietly(c, left, scope, "", f) do
+        none -> none
+        some(a) ->
+          inner = case held_type(a) do
+            some(t) -> t
+            none -> a
+          end
+          kinds = Enum.map(members, fn m -> if nil_literal?(m) do "nil" else (case quietly(c, m, scope, "", f) do
+            some(t) -> t
+            none -> ""
+          end) end end)
+          if not (inner in ["integer", "float", "string", "atom", "boolean"]) or a == "option[atom]" or Enum.all?(kinds, fn k -> k == inner end) or Enum.any?(kinds, fn k -> k == "" end) do none else
+            name = tx(left, "Name")
+            parts = Enum.flat_map(Enum.zip(members, kinds), fn {m, k} ->
+              if k == "nil" do (if a != inner do [name <> " == none"] else [] end) else
+                if k != inner do [] else [name <> " == " <> (if a != inner do "some(" <> literal_written(m) <> ")" else literal_written(m) end)] end
+              end
+            end)
+            note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), "in\u{1F}" <> (if parts == [] do "false" else "(" <> Enum.join(parts, " or ") <> ")" end), -56))
+            some(typed("boolean", f))
+          end
+      end
+    end
+  end
+  # A literal as the compiler is given it: nil, a boolean, an integer, an
+  # atom of letters, or a string; "" for another.
+  def literal_written(m: AlchemJson.J): string do
+    v = g(m, "Value")
+    if tx(m, "Kind") != "literal" do "" else
+      case tx(v, "Kind") do
+        "boolean" -> if truth(v, "Boolean") do "true" else "false" end
+        "integer" -> Integer.to_string(num(v, "Integer"))
+        "atom" -> if tx(v, "Text") == "nil" do "nil" else (if Regex.match?(~r/^[a-z_][a-zA-Z0-9_]*$/, tx(v, "Text")) do ":" <> tx(v, "Text") else "" end) end
+        "string" -> "\"" <> String.replace(String.replace(String.replace(String.replace(tx(v, "Text"), "\\", "\\\\"), "\"", "\\\""), "\n", "\\n"), "\#{", "\\\#{") <> "\""
+        _ -> ""
+      end
+    end
+  end
+  # What a function of the library gives of a list or a map whose values
+  # may be nil, Enum.at([1, nil], 0): a value that may be nil, the nil
+  # the list holds nil as the nil past its end is, as Elixir's are
+  # (Kernel._flat, -2). Not where a value that may be nil twice over is
+  # written as wanted.
+  def flattened(c: Ctx, e: AlchemJson.J, scope: map[string, string], want: string, st: boolean, f: Flow): result[tuple[string, Flow], tuple[string, string]] do
+    # (A function that gives one of the values or nothing, option[a]: not
+    # one that gives a value as it is, List.last!.)
+    library = String.contains?(tx(e, "Name"), ".") and not Map.has_key?(c.functions, tx(e, "Name")) and (case Map.get(c.t.libs, tx(e, "Name") <> "/" <> Integer.to_string(length(its(e, "Args")))) do
+      some(lib) -> String.starts_with?(lib.result, "option[") and String.slice(lib.result, 7, String.length(lib.result) - 8) in lib.vars
+      none -> false
+    end)
+    twice = "option[" <> want <> "]"
+    case call(c, e, scope, want, st, f) do
+      # (Wanted as a value that may be nil, the function's result of
+      # another: as it gives a value that may be nil twice over.)
+      error(s) -> if library and String.starts_with?(want, "option[") and not String.starts_with?(want, "option[option[") and quietly(c, e, scope, twice, f) == some(twice) do flat_call(c, e, call(c, e, scope, twice, st, f)) else error(s) end
+      ok({t, next}) -> if library and String.starts_with?(t, "option[option[") and not String.starts_with?(want, "option[option[") do flat_call(c, e, typed(t, next)) else typed(t, next) end
+    end
+  end
+  def flat_call(c: Ctx, e: AlchemJson.J, done: result[tuple[string, Flow], tuple[string, string]]): result[tuple[string, Flow], tuple[string, string]] do
+    case done do
+      error(_) -> done
+      ok({t, next}) -> if String.starts_with?(t, "option[option[") and present(c, e, "Kernel._flat") do typed(String.slice(t, 7, String.length(t) - 8), next) else done end
+    end
+  end
   def unknown_tested(e: AlchemJson.J, test: string, n: string): result[tuple[string, Flow], tuple[string, string]] do
     fail(e, unknown_said(test, n))
   end
@@ -5938,6 +6021,12 @@ defmodule AlchemTyping do
         end
       end
     end
+  end
+  # assert x == y, written without brackets: the compiler is given them
+  # (-26, AlchemTagged.bare_edits). True.
+  def bare_noted(c: Ctx, s: AlchemJson.J): boolean do
+    if tx(s, "Name") == "bare" do note(c, Note.tagged(current_source(c), num(s, "Line"), num(s, "Column"), "", -26)) end
+    true
   end
   # IO.puts of a string, or as Elixir's of a value String.Chars writes
   # (an integer, a float, an atom or a boolean): given to the compiler as
@@ -9788,7 +9877,7 @@ defmodule AlchemTyping do
     kind = tx(guard, "Kind")
     if kind == "call" do
       args = its(guard, "Args")
-      tx(guard, "Name") in ["is_list", "is_map", "is_tuple"] and length(args) == 1 and tx(hd(args), "Kind") == "name" and tx(hd(args), "Name") == name
+      tx(guard, "Name") in ["is_list", "is_map", "is_tuple", "is_struct", "is_exception"] and length(args) == 1 and tx(hd(args), "Kind") == "name" and tx(hd(args), "Name") == name
     else
       if kind == "binary" do built_test?(g(guard, "Left"), name) or built_test?(g(guard, "Right"), name) else false end
     end
@@ -11270,7 +11359,7 @@ defmodule AlchemTyping do
                       ok({false, bound, next})
                   end
                 "output" -> printed(c, s, typ, scope, next)
-                "assert" -> if typ != "boolean" and not (typ == "option[boolean]" and present(c, e, "Kernel._present")) do error(at(s, "assert requires boolean or comparison")) else ok({false, scope, next}) end
+                "assert" -> if bare_noted(c, s) and typ != "boolean" and not (typ == "option[boolean]" and present(c, e, "Kernel._present")) do error(at(s, "assert requires boolean or comparison")) else ok({false, scope, next}) end
                 "call" ->
                   final = final_kind(c, e, scope)
                   if last and final == "literal" do left_value(c, e, scope, next) else

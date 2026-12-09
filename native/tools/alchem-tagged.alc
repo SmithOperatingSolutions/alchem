@@ -446,7 +446,7 @@ defmodule AlchemTagged do
       # and what receives them (receive_edits).
       messaging = Enum.any?(made, fn {_, _, _, _, fields} -> fields == -14 end)
       parsed = Enum.map(files, fn {path, text} ->
-        if declaring or elixir_spelled?(text) or messaging or bare or String.contains?(text, "<<") or escaped_sigil?(text) or guarded_with?(text) or Enum.any?(made, fn {_, _, _, _, fields} -> fields == -2 or fields == -17 or fields == -61 or fields == -64 or fields == -66 or (fields <= -67 and fields >= -75) or fields == -65 or fields == -18 or fields == -19 or fields == -29 or fields == -30 or fields == -31 or fields == -35 or fields == -36 or fields == -37 or fields == -38 or fields == -33 or fields == -34 or fields == -39 or fields == -40 or fields == -41 or fields == -42 or fields == -43 or fields == -44 or fields == -46 or fields == -47 or fields == -48 or fields == -51 or fields == -56 or fields == -57 or fields == -58 or fields == -59 end) or String.contains?(text, "match?(") do
+        if declaring or elixir_spelled?(text) or messaging or bare or String.contains?(text, "<<") or escaped_sigil?(text) or guarded_with?(text) or Enum.any?(made, fn {_, _, _, _, fields} -> fields == -2 or fields == -17 or fields == -61 or fields == -64 or fields == -66 or (fields <= -67 and fields >= -93) or fields == -65 or fields == -18 or fields == -19 or fields == -29 or fields == -30 or fields == -31 or fields == -35 or fields == -36 or fields == -37 or fields == -38 or fields == -33 or fields == -34 or fields == -39 or fields == -40 or fields == -41 or fields == -42 or fields == -43 or fields == -44 or fields == -46 or fields == -47 or fields == -48 or fields == -51 or fields == -56 or fields == -57 or fields == -58 or fields == -59 end) or String.contains?(text, "match?(") do
           case AlchemParse.parse_expressions(text) do
             ok({tree, spans, exprs}) -> {path, text, some(tree), spans, exprs}
             error(_) -> {path, text, none, [], []}
@@ -482,7 +482,7 @@ defmodule AlchemTagged do
       case Enum.find(made, fn {_, _, _, _, fields} -> fields == -14 end) do
         some({_, _, _, written, _}) ->
           importing = Enum.map(recorded, fn {path, text} -> {path, if String.contains?(text, "AlchemMessages.") do messages_imported(text) else text end} end)
-          errors_inserted([hd(importing), {"alchem-messages.alc", messages_module(written, tables)} | tl(importing)], errors)
+          errors_inserted([hd(importing), {"alchem-messages.alc", messages_module(written, tables, exceptions_declared(Enum.map(recorded, fn {_, text} -> text end)))} | tl(importing)], errors)
         none -> errors_inserted(recorded, errors)
       end
     end
@@ -513,6 +513,19 @@ defmodule AlchemTagged do
         _ -> [{source, line, column, text, fields}]
       end
     end)
+  end
+  # The exceptions a program may hold: Elixir's, and those its texts
+  # declare (defexception Name do), each by the last part of its name.
+  def exceptions_declared(texts: list[string]): list[string] do
+    own = Enum.flat_map(texts, fn text ->
+      Enum.flat_map(Regex.scan(~r/defexception ([A-Za-z0-9_.]+)/, text), fn found ->
+        case found do
+          [_, name] -> [List.last(String.split(name, "."), "")]
+          _ -> []
+        end
+      end)
+    end)
+    Enum.map(AlchemParse.elixir_errors(), fn {name, _} -> name end) ++ own
   end
   def declares_protocol?(text: string, name: string): boolean do String.contains?(text, "defprotocol " <> name <> " do") end
   # Elixir's exceptions (AlchemParse.elixir_errors) a text names.
@@ -599,26 +612,33 @@ defmodule AlchemTagged do
       none -> text
     end
   end
-  def messages_module(written: string, tables: list[Declared]): string do
+  def messages_module(written: string, tables: list[Declared], raised: list[string]): string do
     variants = Enum.map(String.split(written, "\u{1D}"), fn v ->
       [name | types] = String.split(v, "\u{1F}")
       if types == [] do "    " <> name else
         "    " <> name <> "(" <> Enum.join(Enum.map(Enum.with_index(types), fn {typ, i} -> "e" <> Integer.to_string(i + 1) <> ": " <> compiled_type(typ, "", tables) end), ", ") <> ")"
       end
     end)
-    "defmodule AlchemMessages do\n  type Message__tagged do\n" <> Enum.join(variants, "\n") <> "\n  end\n" <> messages_read(written, tables) <> messages_tested(written) <> "end\n"
+    "defmodule AlchemMessages do\n  type Message__tagged do\n" <> Enum.join(variants, "\n") <> "\n  end\n" <> messages_read(written, tables) <> messages_tested(written, raised) <> "end\n"
   end
   # A function for each of Elixir's type tests, TEST__: whether a message is
   # of that type, by its variant, for a test the checker cannot settle where
   # it is written (AlchemTyping.type_test): an integer, a list, an atom
   # (a message sent as :ready), a tuple (one tagged {:pair, 1, 2}).
-  def messages_tested(written: string): string do
+  def struct_written?(typ: string): boolean do
+    not String.contains?(typ, "[") and Regex.match?(~r/^[A-Z]/, typ)
+  end
+  def messages_tested(written: string, raised: list[string]): string do
     parts = Enum.map(String.split(written, "\u{1D}"), fn v -> String.split(v, "\u{1F}") end)
-    tests = ["is_integer", "is_float", "is_number", "is_binary", "is_bitstring", "is_atom", "is_boolean", "is_list", "is_map", "is_tuple", "is_nil"]
+    tests = ["is_integer", "is_float", "is_number", "is_binary", "is_bitstring", "is_atom", "is_boolean", "is_list", "is_map", "is_tuple", "is_nil", "is_struct", "is_exception"]
     Enum.join(Enum.map(tests, fn test ->
       arms = Enum.map(parts, fn [name | types] ->
         held = if types == [] do "" else "(" <> Enum.join(Enum.map(types, fn _ -> "_" end), ", ") <> ")" end
-        "      Message__tagged." <> name <> held <> " -> " <> (if message_kind_tested?(message_kind(name, types), test, name) do "true" else "false" end) <> "\n"
+        # (A struct is the variant of one value whose type is a module's;
+        # an exception, one a defexception declares or Elixir has.)
+        structed = String.starts_with?(name, "__") and length(types) == 1 and struct_written?(hd(types))
+        answer = if test == "is_struct" do structed else (if test == "is_exception" do structed and List.last(String.split(hd(types), "."), "") in raised else message_kind_tested?(message_kind(name, types), test, name) end) end
+        "      Message__tagged." <> name <> held <> " -> " <> (if answer do "true" else "false" end) <> "\n"
       end)
       "  def " <> test <> "__(m: Message__tagged): boolean do\n    case m do\n" <> Enum.join(arms, "") <> "    end\n  end\n"
     end), "") <> messages_truthy(parts) <> messages_atom(parts) <> messages_sized(parts)
@@ -1761,9 +1781,44 @@ defmodule AlchemTagged do
             some({from, to}) -> [%Edit{start: from, stop: trimmed_end(text, from, to), text: value}]
             none -> []
           end
+        # (With where its right side is: a comparison that starts where
+        # the or it is the left of starts is the one that holds it.)
+        [kind, value, right_line, right_column] ->
+          case settled_extent(text, starts, exprs, kind, line, column, whole(right_line), whole(right_column)) do
+            some({from, to}) -> [%Edit{start: from, stop: trimmed_end(text, from, to), text: value}]
+            none -> []
+          end
         _ -> []
       end
     end)
+  end
+  def whole(digits: string): integer do
+    case Integer.parse(digits) do
+      ok(n) -> n
+      error(_) -> 0
+    end
+  end
+  # Where a comparison noted at its operator is: as extent_of has it, or,
+  # for one that starts where the chain it is the left of does (x == nil
+  # of x == nil or y, which the parser lists under the chain), from the
+  # chain's start to the first or, and, || or && past its right side.
+  def settled_extent(text: string, starts: map[integer, integer], exprs: list[tuple[integer, integer, string, integer, integer, integer, integer]], kind: string, line: integer, column: integer, right_line: integer, right_column: integer): option[tuple[integer, integer]] do
+    case extent_of(text, starts, exprs, kind, Integer.to_string(line), Integer.to_string(column)) do
+      some(found) -> some(found)
+      none ->
+        at = offset(text, starts, line, column)
+        past = offset(text, starts, right_line, right_column)
+        holding = Enum.filter(Enum.flat_map(exprs, fn {el, ec, ek, _, _, _, _} -> if ek == kind do (case extent_of(text, starts, exprs, ek, Integer.to_string(el), Integer.to_string(ec)) do
+          some(span) -> [span]
+          none -> []
+        end) else [] end end), fn {from, to} -> from <= at and at < to end)
+        case Enum.sort_by(holding, fn {from, to} -> to - from end) do
+          [{from, to} | _] ->
+            ends = Enum.filter([first_logic(text, past, to, 0, "||", "or"), first_logic(text, past, to, 0, "&&", "and")], fn n -> n >= 0 end)
+            if kind != "binary" or at < 0 or past < at do none else some({from, trimmed_end(text, from, Enum.min([to | ends]))}) end
+          [] -> none
+        end
+    end
   end
   # The last || in text from at to to outside brackets and strings; -1.
   def top_operator(text: string, at: integer, to: integer, depth: integer): integer do
@@ -2323,9 +2378,10 @@ defmodule AlchemTagged do
     extents = Map.new(Enum.map(exprs, fn {l, c, k, l1, c1, l2, c2} -> {{l, c, k}, {l1, c1, l2, c2}} end))
     Enum.flat_map(Enum.uniq_by(bare_calls(tree), fn n -> {number(n, "Line"), number(n, "Column")} end), fn n ->
       at = offset(text, starts, number(n, "Line"), number(n, "Column"))
-      # IO.puts x is a statement of its own, its value the expression.
-      output = text(n, "Kind") == "output"
-      space = at + (if output do 7 else byte_size(text(n, "Name")) end)
+      # IO.puts x is a statement of its own, its value the expression,
+      # and so is assert x.
+      output = text(n, "Kind") == "output" or text(n, "Kind") == "assert"
+      space = at + (if text(n, "Kind") == "assert" do 6 else (if output do 7 else byte_size(text(n, "Name")) end) end)
       last = if output do AlchemJson.get(n, "Expr") else n end
       # Only a name and a space before what it calls need brackets.
       bare = at >= 0 and AlchemLexer.byte(text, space) == 32
@@ -2349,7 +2405,7 @@ defmodule AlchemTagged do
     case j do
       AlchemJson.J.list(items) -> Enum.flat_map(items, fn i -> bare_calls(i) end)
       AlchemJson.J.object(fields) ->
-        here = if (text(j, "Kind") == "call" and text(j, "Op") == "bare") or text(j, "Kind") == "output" do [j] else [] end
+        here = if (text(j, "Kind") == "call" and text(j, "Op") == "bare") or text(j, "Kind") == "output" or (text(j, "Kind") == "assert" and text(j, "Name") == "bare") do [j] else [] end
         here ++ Enum.flat_map(fields, fn {_, v} -> bare_calls(v) end)
       _ -> []
     end
@@ -2735,6 +2791,12 @@ defmodule AlchemTagged do
       if length(sorted) < read_count do exprs else Enum.drop(sorted, read_count - 1) end
     end
   end
+  # Where the { of a map or a struct written from at, %{ or %Name{, is;
+  # -1 where a line ends first.
+  def brace_from(text: string, at: integer): integer do
+    b = AlchemLexer.byte(text, at)
+    if at >= byte_size(text) or b == 10 do -1 else (if b == 123 do at else brace_from(text, at + 1) end) end
+  end
   def wrap_edits(text: string, starts: map[integer, integer], exprs: list[tuple[integer, integer, string, integer, integer, integer, integer]], line: integer, column: integer, made: string): list[Edit] do
     [constructor | rest] = String.split(made, "\u{1E}")
     # (Of field reads starting at one place, the one so many deep, by
@@ -2751,7 +2813,7 @@ defmodule AlchemTagged do
         # (An Erlang call, :timer.sleep(5), runs from its colon.)
         if kind == "index" and index_extent(text, at) != none do index_extent(text, at) else
         # (A name, a.total's a, is the name alone.)
-        if at < 0 do none else some({at, if kind == "name" and AlchemLexer.byte(text, at) != 58 do token_end(text, at) else if AlchemLexer.byte(text, at) == 123 or AlchemLexer.byte(text, at) == 91 do bracket_end(text, at + 1, 1) else called_end(text, if AlchemLexer.byte(text, at) == 58 do name_end(text, at + 1) else token_end(text, at) end) end end}) end end
+        if at < 0 do none else some({at, if kind == "name" and AlchemLexer.byte(text, at) != 58 do token_end(text, at) else if AlchemLexer.byte(text, at) == 123 or AlchemLexer.byte(text, at) == 91 do bracket_end(text, at + 1, 1) else if (kind == "map" or kind == "struct") and AlchemLexer.byte(text, at) == 37 and brace_from(text, at) >= 0 do bracket_end(text, brace_from(text, at) + 1, 1) else called_end(text, if AlchemLexer.byte(text, at) == 58 do name_end(text, at + 1) else token_end(text, at) end) end end end}) end end
     end
     extent = case extent0 do
       some({from, to}) ->
@@ -4535,7 +4597,9 @@ defmodule AlchemTagged do
     # Kernel._present(m).)
     # (The printer of a map's values, after a wrap of the map's call that
     # ends where it does: Kernel._shown_said((fn() ... end).(), fn ... end).)
-    (if e.stop == e.start do (if e.text == "Kernel._fetched(" or e.text == "  end" or String.starts_with?(e.text, ", fn keyed_shown1 ->") or String.contains?(e.text, "_ -> raise(\"no function clause matches the binary\")") do 1 else (if e.text == ") " or e.text == "Kernel._fetch_(" do 3 else (if String.contains?(e.text, " = %RuntimeError.RuntimeError{message: Kernel._exception(") do 4 else 2 end) end) end) else 0 end) - 4 * e.start
+    # (The arm for what no arm of a case matches, after what closes a wrap
+    # of its last arm's value: !Kernel._atom_truthy(x) unmatched__ -> ...)
+    (if e.stop == e.start do (if e.text == "Kernel._fetched(" or e.text == "  end" or String.starts_with?(e.text, ", fn keyed_shown1 ->") or String.contains?(e.text, "_ -> raise(\"no function clause matches the binary\")") or String.starts_with?(e.text, " unmatched__ -> raise(") do 1 else (if e.text == ") " or e.text == "Kernel._fetch_(" do 3 else (if String.contains?(e.text, " = %RuntimeError.RuntimeError{message: Kernel._exception(") do 4 else 2 end) end) end) else 0 end) - 4 * e.start
   end
   def applied(text: string, edits: list[Edit]): string do
     # (An edit within the bytes another replaces is of text that goes: none,
