@@ -1,0 +1,160 @@
+defmodule NilValuesTest do
+  @moduletag area: "Options"
+
+  def pick(list) do
+    some = Enum.find(list, fn x -> x > 2 end)
+    none = Enum.find(list, fn x -> x > 100 end)
+    {some, none}
+  end
+
+  def renamed(some, none), do: {some, none}
+
+  def empties() do
+    none = []
+    _unused = :x
+    some = [1]
+    {none, some, length(none) + length(some)}
+  end
+
+  def collect(xs) do
+    none = []
+    case Enum.find(xs, fn x -> x > 1 end) do
+      nil -> none
+      v -> [v | none]
+    end
+  end
+
+  def wait_last() do
+    receive do
+      {:val, v} -> v
+      :stop -> nil
+    end
+  end
+
+  def wait_first() do
+    receive do
+      :halt -> nil
+      {:num, v} -> v
+    end
+  end
+
+  def wait_bound() do
+    r =
+      receive do
+        {:item, v} -> v
+        :done -> nil
+      end
+
+    r
+  end
+
+  def tally(list), do: length(list)
+
+  def show(x), do: inspect(x)
+
+  def present(list), do: Enum.reject(list, &is_nil/1)
+
+  def missing(list), do: Enum.count(list, fn x -> x == nil end)
+
+  describe "variables named some and none" do
+    test "hold the values bound to them" do
+      assert(pick([1, 2, 3]) == {3, nil})
+      assert(pick([]) == {nil, nil})
+    end
+
+    test "as parameters" do
+      assert(renamed(1, nil) == {1, nil})
+      assert(renamed(Map.get(%{a: 1}, :a), Map.get(%{}, :b)) == {1, nil})
+    end
+
+    test "beside options the checker makes" do
+      {found, lost} = pick([5])
+      assert(found == 5)
+      assert(is_nil(lost))
+      refute(is_nil(found))
+    end
+  end
+
+  describe "an empty list named none" do
+    test "beside a binding never used" do
+      assert(empties() == {[], [1], 1})
+    end
+
+    test "given back by an arm, or extended by another" do
+      assert(collect([1, 2]) == [2])
+      assert(collect([0]) == [])
+      assert(collect([]) == [])
+    end
+  end
+
+  describe "a receive one of whose arms gives nil" do
+    test "after the arm that gives a value" do
+      send(self(), {:val, 3})
+      assert(wait_last() == 3)
+      send(self(), :stop)
+      assert(wait_last() == nil)
+    end
+
+    test "before the arm that gives a value" do
+      send(self(), {:num, 4})
+      assert(wait_first() == 4)
+      send(self(), :halt)
+      assert(is_nil(wait_first()))
+    end
+
+    test "bound to a name that is then given back" do
+      send(self(), {:item, 5})
+      assert(wait_bound() == 5)
+      send(self(), :done)
+      assert(wait_bound() == nil)
+    end
+
+    test "its value is used as one that may be nil" do
+      send(self(), {:val, 7})
+      assert((wait_last() || 0) + 1 == 8)
+      send(self(), :stop)
+      assert((wait_last() || 0) + 1 == 1)
+    end
+
+    test "messages are taken in the order sent" do
+      send(self(), :stop)
+      send(self(), {:val, 1})
+      assert(wait_last() == nil)
+      assert(wait_last() == 1)
+    end
+  end
+
+  describe "a function given nil and values of several types" do
+    test "lists of integers, of nil and of strings" do
+      assert(tally([1, 2]) == 2)
+      assert(tally([nil]) == 1)
+      assert(tally(["a", "b", "c"]) == 3)
+      assert(tally([]) == 0)
+    end
+
+    test "all given within one expression" do
+      assert({tally([1, 2]), tally([nil]), tally(["a", "b", "c"])} == {2, 1, 3})
+      assert(Enum.join([show(1), show(nil), show(:ok), show("s")], " ") == "1 nil :ok \"s\"")
+    end
+
+    test "plain values and nil" do
+      assert(show(1) == "1")
+      assert(show(nil) == "nil")
+      assert(show(:ok) == ":ok")
+      assert(show("s") == "\"s\"")
+    end
+  end
+
+  describe "lists of values that may be nil, of several types" do
+    test "is_nil leaves out the nils" do
+      assert(present([1, nil, 2]) == [1, 2])
+      assert(present(["a", nil]) == ["a"])
+      assert(present([nil, 3]) == [3])
+    end
+
+    test "== nil counts them" do
+      assert(missing([1, nil]) == 1)
+      assert(missing(["a", nil, nil]) == 2)
+    end
+  end
+end
