@@ -61,6 +61,9 @@ over the map) are made values again by `Kernel._key_out`.
   `replace!`, `get_lazy`, `put_new_lazy`, `pop_lazy`, `get_and_update`,
   `get_and_update!`, `take`, `drop`, `split`, `keys`, `values`,
   `to_list`, `merge/2`, `equal?`, `new/1`, and `map[key]`.
+- `Map.filter`, `reject`, `split_with`, `merge/3`, `intersect/2`,
+  `replace_lazy` and `from_keys` (of a list of such keys): a callback is
+  given each key as it was written (`Kernel._keyed_filter` and the rest).
 - `{key, value} in m` and `not in`, as `Enum.member?` of its pairs.
 - `Enum` and `Stream` functions over the map, which see its pairs
   `{key, value}` with the key as it was written; `Enum.into(pairs, %{})`;
@@ -72,7 +75,17 @@ over the map) are made values again by `Kernel._key_out`.
 - `==` and `!=` between such maps, and `map_size`.
 - `inspect` and `IO.inspect` of the map, written as Elixir writes it:
   `%{1 => :a, :d => 4, "b" => :c}`, or `%{a: 1, b: 2}` when every key is
-  an atom.
+  an atom; and of a tuple, list, keyword list or map that holds such maps,
+  at any depth. The checker writes a function of the value's type that
+  makes its text (`AlchemTyping.keyed_show`), which `IO.inspect` lays out
+  as Elixir does. `pretty:`, `width:` and `label:` are taken, and a value
+  piped in.
+- `Enum.sort` (with `:asc` or `:desc`), `Enum.min` and `Enum.max` of the
+  keys, `Map.keys(m)`, in Elixir's term order: numbers by value (an integer
+  before a float equal to it), then atoms and booleans by name, then
+  strings by their bytes (`Kernel._switch_le?`).
+- `JSON.encode!` of the map: each key as its text, in the map's order, and
+  values of several plain types as JSON's numbers, booleans and strings.
 - `is_integer`, `is_float`, `is_number`, `is_binary`, `is_atom` and
   `is_boolean` of a key read from it, in a guard or as a value.
 
@@ -87,15 +100,17 @@ Each refusal names the place and this file.
   several key types whose values are maps of tuple keys, are taken.
 - **`%{m | key: value}`** of such a map: the update is written with
   `=>`, `%{m | :key => value}`, which Elixir takes too.
-- **Other `Map` functions** (`Map.filter`, `Map.reject`, `Map.map`,
-  `Map.from_keys`, `Map.intersect` and the rest), and **`JSON`,
+- **Other `Map` functions** (`Map.new/2` of such a map, `Map.intersect/3`
+  and the rest), and **`JSON` functions other than `encode!`, and
   `Keyword`, `MapSet` and `List` functions** given such a map: their
   callbacks or results would see the strings that stand for the keys.
   `Enum` over the map takes the same work and gives Elixir's values.
-- **`inspect` with options, or of a value that holds such a map inside
-  it** (a tuple, a list, another map): the map is written by a function
-  of its own, `Kernel._keyed_shown`, which writes the map alone. Bind the
-  inner map and inspect it, or read the parts of the value one by one.
+- **A set of such keys**, `MapSet.new(Map.keys(m))`: a set is a map of its
+  values, and the runtime's maps are not keyed by values of several types.
+- **`inspect` with `limit:`, `base:` and the other options**, and of a
+  struct or a value that may be nil that holds such a map: the text is
+  written by a function of the value's type, which takes the options that
+  lay it out alone.
 - **A key taken from a written list of several plain types**,
   `Enum.reduce([1, "a"], %{}, fn k, acc -> Map.put(acc, k, true) end)`:
   such a list is a union of its own shapes, as before, so that its
@@ -104,13 +119,13 @@ Each refusal names the place and this file.
   `[{1, true}, {"a", true}]`, whose places are of the keys' type. A
   written list given to `Map.take`, `Map.drop` and `Map.split` of such a
   map is a list of its keys' type.
-- **`Enum.sort` of keys of several types**: Elixir orders values of
-  different types by its term order, which `Binary.switch` does not
-  carry.
 
 ## Tests
 
 - `native/tests/fixtures/union_keys_test.alc`: the ExUnit tests, each
   with Elixir 1.20's answer; the same file runs under Elixir as it is.
-- `native/tests/elixir/mixed_keys.alc`, `.exs` and `.stdout`: a program
-  whose output is compared with Elixir's.
+- `native/tests/fixtures/union_keys_more_test.alc`: the Map functions with
+  callbacks, term order, `inspect` of values that hold such maps, and JSON.
+- `native/tests/elixir/mixed_keys.alc` and `mixed_keys_more.alc`, with
+  their `.exs` and `.stdout`: programs whose output is compared with
+  Elixir's.

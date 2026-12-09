@@ -1803,7 +1803,9 @@ defmodule AlchemTyping do
       case ex(c, hd(its(e, "Args")), scope, "", false, f) do
         error(s) -> error(s)
         ok({_, next}) ->
-          note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), "Kernel._number_" <> String.slice(tx(e, "Name"), 5, 3), -4))
+          # (max and min in Elixir's term order, which a value of another
+          # plain type than a number has too: Kernel._switch_max.)
+          note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), (if tx(e, "Name") == "Enum.sum" do "Kernel._number_" else "Kernel._switch_" end) <> String.slice(tx(e, "Name"), 5, 3), -4))
           typed("Binary.switch", next)
       end
     else
@@ -2892,6 +2894,13 @@ defmodule AlchemTyping do
   # that would read the keys is refused.
   def keyed_noted(c: Ctx, e: AlchemJson.J, entry: Lib, scope: map[string, string], f: Flow, done: result[tuple[string, Flow], tuple[string, string]]): result[tuple[string, Flow], tuple[string, string]] do
     args = its(e, "Args")
+    # (A set of values of several plain types: the runtime's maps, which
+    # sets are, are not keyed by such values.)
+    unkeyed = case done do
+      ok({t, _}) -> String.contains?(t, "set[Binary.switch]")
+      error(_) -> false
+    end
+    if unkeyed do fail(e, entry.name <> " of values of several types (integers, floats, strings, atoms or booleans together) is not taken: a set holds values of one type (spec/alchem-mixed-keys.md)") else
     if args == [] or not keyed_family?(entry.name) do done else
       case done do
         error(_) -> done
@@ -2900,10 +2909,11 @@ defmodule AlchemTyping do
             some(x) -> x
             none -> ""
           end
-          if several_keyed?(first) or several_keyed?(t) do keyed_call(c, e, entry.name, args, several_keyed?(first), several_keyed?(t), done) else
+          if several_keyed?(first) or several_keyed?(t) do keyed_call(c, e, entry.name, args, several_keyed?(first), several_keyed?(t), done, first) else
             if keyed_within?(first) and not String.starts_with?(entry.name, "Enum.") and not String.starts_with?(entry.name, "List.") do fail(e, keyed_refused(entry.name)) else done end
           end
       end
+    end
     end
   end
   def keyed_family?(name: string): boolean do
@@ -2912,9 +2922,9 @@ defmodule AlchemTyping do
   def keyed_refused(name: string): string do
     name <> " of a map whose keys are of several types is not taken yet (spec/alchem-mixed-keys.md)"
   end
-  def keyed_call(c: Ctx, e: AlchemJson.J, name: string, args: list[AlchemJson.J], kheld: boolean, kmade: boolean, done: result[tuple[string, Flow], tuple[string, string]]): result[tuple[string, Flow], tuple[string, string]] do
+  def keyed_call(c: Ctx, e: AlchemJson.J, name: string, args: list[AlchemJson.J], kheld: boolean, kmade: boolean, done: result[tuple[string, Flow], tuple[string, string]], first: string): result[tuple[string, Flow], tuple[string, string]] do
     second = Enum.at(args, 1, AlchemJson.J.null)
-    keyed_one = ["Map.get", "Map.fetch", "Map.fetch!", "Map.has_key?", "Map.put", "Map.put_new", "Map.delete", "Map.update", "Map.update!", "Map.pop", "Map.pop!", "Map.get_lazy", "Map.put_new_lazy", "Map.pop_lazy", "Map.replace", "Map.replace!", "Map.get_and_update", "Map.get_and_update!"]
+    keyed_one = ["Map.get", "Map.fetch", "Map.fetch!", "Map.has_key?", "Map.put", "Map.put_new", "Map.delete", "Map.update", "Map.update!", "Map.pop", "Map.pop!", "Map.get_lazy", "Map.put_new_lazy", "Map.pop_lazy", "Map.replace", "Map.replace!", "Map.get_and_update", "Map.get_and_update!", "Map.replace_lazy"]
     if name in keyed_one and length(args) > 1 do
       present(c, second, "Kernel._key_switch")
       done
@@ -2923,11 +2933,11 @@ defmodule AlchemTyping do
         if name in ["Map.take", "Map.drop", "Map.split"] and length(args) == 2 do
           present(c, second, "Kernel._keys_in")
           done
-        else keyed_read(c, e, name, args, kmade, done) end
+        else keyed_read(c, e, name, args, kmade, done, first) end
       end
     end
   end
-  def keyed_read(c: Ctx, e: AlchemJson.J, name: string, args: list[AlchemJson.J], made: boolean, done: result[tuple[string, Flow], tuple[string, string]]): result[tuple[string, Flow], tuple[string, string]] do
+  def keyed_read(c: Ctx, e: AlchemJson.J, name: string, args: list[AlchemJson.J], made: boolean, done: result[tuple[string, Flow], tuple[string, string]], first: string): result[tuple[string, Flow], tuple[string, string]] do
     if name == "Map.keys" do
       present(c, e, "Kernel._keys_out")
       done
@@ -2936,13 +2946,79 @@ defmodule AlchemTyping do
         present(c, e, "Kernel._pairs_out")
         done
       else
-        if name in ["Map.values", "Map.equal?"] or (name == "Map.merge" and length(args) == 2) do done else
+        if name in ["Map.values", "Map.equal?", "Map.intersect"] or (name == "Map.merge" and length(args) == 2) do done else
+          if keyed_helper(name, length(args)) != "" do
+            said_ok(c, e, keyed_helper(name, length(args)))
+            done
+          else
+          if name in ["JSON.encode!", "JSON.encode"] and length(args) == 1 do
+            said_ok(c, e, if name == "JSON.encode!" do "Kernel._keyed_json" else "Kernel._keyed_json_ok" end)
+            said = "fn keyed_json_key -> JSON.encode!(keyed_json_key) end"
+            plain = map_parts(first) == some({"Binary.switch", "Binary.switch"})
+            enc = if plain do "fn keyed_json_value -> Kernel._switch_json(keyed_json_value, " <> said <> ") end" else "fn keyed_json_value -> JSON.encode!(keyed_json_value) end" end
+            present(c, hd(args), "\u{1A}, " <> enc <> ", " <> said)
+            done
+          else
           if (String.starts_with?(name, "Enum.") or String.starts_with?(name, "Stream.")) and not made do
             present(c, hd(args), "Kernel._keyed_list")
             done
           else fail(e, keyed_refused(name)) end
+          end
+          end
         end
       end
+    end
+  end
+  # Enum.sort of values of several plain types: Elixir's term order of
+  # them (Kernel._switch_sort; min and max are Kernel._switch_min and max,
+  # ex).
+  def switch_ordered?(c: Ctx, name: string, args: list[AlchemJson.J], scope: map[string, string], f: Flow): boolean do
+    one = length(args) == 1 and name == "Enum.sort"
+    two = length(args) == 2 and name == "Enum.sort" and literal_atom(Enum.at(args, 1, AlchemJson.J.null)) in ["asc", "desc"]
+    if not (one or two) do false else quietly(c, hd(args), scope, "", f) == some("list[Binary.switch]") end
+  end
+  def switch_ordered(c: Ctx, e: AlchemJson.J, name: string, args: list[AlchemJson.J], scope: map[string, string], f: Flow): result[tuple[string, Flow], tuple[string, string]] do
+    case ex(c, hd(args), scope, "", false, f) do
+      error(s) -> error(s)
+      ok({t, next}) ->
+        said_ok(c, e, if length(args) == 2 do "Kernel._switch_sorted" else "Kernel._switch_sort" end)
+        typed(t, next)
+    end
+  end
+  # A Map function with a callback, of such a map: the library's function
+  # that gives the callback each key as the value it stands for.
+  def keyed_helper(name: string, n: integer): string do
+    case {name, n} do
+      {"Map.filter", 2} -> "Kernel._keyed_filter"
+      {"Map.reject", 2} -> "Kernel._keyed_reject"
+      {"Map.split_with", 2} -> "Kernel._keyed_split_with"
+      {"Map.merge", 3} -> "Kernel._keyed_merge"
+      _ -> ""
+    end
+  end
+  # Map.filter, reject, split_with and merge/3 of such a map: the callback
+  # is given each key as the value it stands for (keyed_helper).
+  def keyed_called(c: Ctx, e: AlchemJson.J, name: string, args: list[AlchemJson.J], scope: map[string, string], f: Flow): result[tuple[string, Flow], tuple[string, string]] do
+    case ex(c, hd(args), scope, "", false, f) do
+      error(s) -> error(s)
+      ok({t, f1}) ->
+        value = case map_parts(t) do
+          some({_, v}) -> v
+          none -> ""
+        end
+        merged = name == "Map.merge"
+        given = if merged do ex(c, Enum.at(args, 1, AlchemJson.J.null), scope, t, false, f1) else ok({t, f1}) end
+        case given do
+          error(s) -> error(s)
+          ok({_, f2}) ->
+            want = if merged do "fn[Binary.switch," <> value <> "," <> value <> "," <> value <> "]" else "fn[tuple[Binary.switch," <> value <> "],boolean]" end
+            case ex(c, List.last(args, AlchemJson.J.null), scope, want, false, f2) do
+              error(s) -> error(s)
+              ok({_, f3}) ->
+                said_ok(c, e, keyed_helper(name, length(args)))
+                typed(if name == "Map.split_with" do "tuple[" <> t <> "," <> t <> "]" else t end, f3)
+            end
+        end
     end
   end
   # A map of such keys made of a list of pairs (Map.new, Enum.into of %{}).
@@ -2952,9 +3028,19 @@ defmodule AlchemTyping do
       present(c, hd(args), "Kernel._pairs_in")
       done
     else
+      if name == "Map.from_keys" and length(args) == 2 do
+        present(c, hd(args), "Kernel._keys_in")
+        done
+      else
+      if name == "Map.new" and length(args) == 2 do
+        said_ok(c, e, "Kernel._keyed_new")
+        done
+      else
       # a fold whose accumulator is such a map: its keys are made where
       # they are put, so the fold itself is as it is.
       if name in ["Enum.reduce", "Enum.reduce_while", "Enum.map_reduce"] and length(args) == 3 do done else fail(e, keyed_refused(name)) end
+      end
+      end
     end
   end
   # inspect and IO.inspect of such a map: Elixir's text of it
@@ -2975,11 +3061,70 @@ defmodule AlchemTyping do
     case ex(c, hd(args), scope, "", false, f) do
       error(s) -> error(s)
       ok({t, next}) ->
-        if length(args) != 1 or not several_keyed?(t) or keyed_within?(String.slice(t, 4, String.length(t) - 4)) do fail(e, "a map whose keys are of several types is inspected by itself, with no options: found it in " <> t <> " (spec/alchem-mixed-keys.md)") else
-          said_ok(c, e, if n == "inspect" do "Kernel._keyed_shown" else "Kernel._keyed_inspect" end)
-          present(c, hd(args), "\u{1A}, fn keyed_shown_value -> inspect(keyed_shown_value) end")
+        show = keyed_show(t, 1)
+        labelled = n == "IO.inspect" and length(args) == 2 and inspect_labelled?(List.last(args, nojson()))
+        if labelled and show != "" do inspect_optioned(c, e, scope, f) else
+        if length(args) != 1 or show == "" do fail(e, "a map whose keys are of several types is inspected with no options, or with pretty:, width: and label:, in a map, list or tuple: found it in " <> t <> " (spec/alchem-mixed-keys.md)") else
+          helper = if n == "inspect" do "Kernel._shown_with" else "Kernel._shown_said" end
+          # (A value piped in: piped into the helper given the function, and
+          # on through Kernel._shown_id, which the call's brackets are of.)
+          piped = num(hd(args), "Line") < num(e, "Line") or (num(hd(args), "Line") == num(e, "Line") and num(hd(args), "Column") < num(e, "Column"))
+          if piped do said_ok(c, e, helper <> "(" <> show <> ") |> Kernel._shown_id") else
+            said_ok(c, e, helper)
+            present(c, hd(args), "\u{1A}, " <> show)
+          end
           typed(if n == "inspect" do "string" else t end, next)
         end
+        end
+    end
+  end
+  # IO.inspect's options, label: alone.
+  def inspect_labelled?(options: AlchemJson.J): boolean do
+    pairs = its(options, "Args")
+    tx(options, "Kind") == "list" and length(pairs) == 1 and Enum.all?(pairs, fn pair -> length(its(pair, "Args")) == 2 and literal_atom(hd(its(pair, "Args"))) == "label" end)
+  end
+  # The function that writes a value holding a map whose keys are of
+  # several types as inspect writes it (Kernel._keyed_shown for such a map,
+  # inspect for any value without one): "" for a type it does not reach
+  # into (a struct, an option, a function's).
+  def keyed_show(t: string, depth: integer): string do
+    x = "keyed_shown" <> Integer.to_string(depth)
+    made = keyed_shown_of(t, x, depth)
+    if made == "" do "" else "fn " <> x <> " -> " <> made <> " end" end
+  end
+  # The text of value, an expression of type t, as inspect writes it: ""
+  # where it is not reached.
+  def keyed_shown_of(t: string, value: string, depth: integer): string do
+    x = "keyed_shown" <> Integer.to_string(depth + 1)
+    if not keyed_within?(t) do "inspect(" <> value <> ")" else
+      {head, parts} = split(t)
+      case head do
+        "map" ->
+          inner = keyed_shown_of(List.last(parts, ""), x, depth + 1)
+          if inner == "" do "" else
+            if hd(parts) == "Binary.switch" do "Kernel._keyed_shown(" <> value <> ", fn " <> x <> " -> " <> inner <> " end)" else
+              k = "k" <> x
+              key = if hd(parts) == "atom" do "Kernel._key_label(Kernel._key_atom(" <> k <> ")) <> \": \"" else (if hd(parts) in ["integer", "float", "string", "boolean"] do "inspect(" <> k <> ") <> \" => \"" else "" end) end
+              if key == "" do "" else "\"%{\" <> Enum.map_join(Map.to_list(" <> value <> "), \", \", fn {" <> k <> ", " <> x <> "} -> " <> key <> " <> " <> inner <> " end) <> \"}\"" end
+            end
+          end
+        "list" ->
+          # (A list of pairs of an atom and a value: a keyword list, which
+          # inspect writes as [key: value].)
+          {element, pair} = split(hd(parts))
+          if element == "tuple" and length(pair) == 2 and hd(pair) == "atom" do
+            k = "k" <> x
+            inner = keyed_shown_of(List.last(pair, ""), x, depth + 1)
+            if inner == "" do "" else "\"[\" <> Enum.map_join(" <> value <> ", \", \", fn {" <> k <> ", " <> x <> "} -> Kernel._key_label(Kernel._key_atom(" <> k <> ")) <> \": \" <> " <> inner <> " end) <> \"]\"" end
+          else
+            inner = keyed_shown_of(hd(parts), x, depth + 1)
+            if inner == "" do "" else "\"[\" <> Enum.map_join(" <> value <> ", \", \", fn " <> x <> " -> " <> inner <> " end) <> \"]\"" end
+          end
+        "tuple" ->
+          items = Enum.map(Enum.with_index(parts), fn {part, at} -> keyed_shown_of(part, "elem(" <> value <> ", " <> Integer.to_string(at) <> ")", depth + 1) end)
+          if Enum.any?(items, fn i -> i == "" end) do "" else "\"{\" <> " <> Enum.join(items, " <> \", \" <> ") <> " <> \"}\"" end
+        _ -> ""
+      end
     end
   end
 
@@ -6209,11 +6354,18 @@ defmodule AlchemTyping do
               end
           end
         end)
+        # (A value that holds a map whose keys are of several types is
+        # written by a function of its type, keyed_show, with pretty:,
+        # width: and label: alone.)
+        show = if keyed_within?(t) do keyed_show(t, 1) else "" end
+        plain = Enum.all?(inspect_options(e), fn {k, _} -> k in ["pretty", "width", "label"] end)
         case walked do
           error(stop) -> error(stop)
           ok(done) ->
-            note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), "options", -34))
-            typed(if tx(e, "Name") == "inspect" do "string" else t end, done)
+            if keyed_within?(t) and (show == "" or not plain) do fail(e, "a map whose keys are of several types is inspected with no options, or with pretty:, width: and label:, in a map, list or tuple: found it in " <> t <> " (spec/alchem-mixed-keys.md)") else
+              note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), if show == "" do "options" else "options:" <> show end, -34))
+              typed(if tx(e, "Name") == "inspect" do "string" else t end, done)
+            end
         end
     end
   end
@@ -7395,6 +7547,8 @@ defmodule AlchemTyping do
   def widened(c: Ctx, e: AlchemJson.J, entry: Lib, scope: map[string, string], f: Flow): option[result[tuple[string, Flow], tuple[string, string]]] do
     args = its(e, "Args")
     if keyed_unread?(c, entry.name, args, scope, f) do some(fail(e, keyed_refused(entry.name))) else
+    if switch_ordered?(c, entry.name, args, scope, f) do some(switch_ordered(c, e, entry.name, args, scope, f)) else
+    if keyed_helper(entry.name, length(args)) != "" and keyed_first?(c, args, scope, f) do some(keyed_called(c, e, entry.name, args, scope, f)) else
     if entry.name in ["Map.take", "Map.drop", "Map.split"] and length(args) == 2 and tx(Enum.at(args, 1, AlchemJson.J.null), "Kind") == "list" and keyed_first?(c, args, scope, f) do some(keys_listed(c, e, entry.name, args, scope, f)) else
     if not (entry.name in ["Map.put", "Map.put_new"]) or length(args) != 3 do none else
       t0 = case quietly(c, hd(args), scope, "", f) do
@@ -7414,6 +7568,8 @@ defmodule AlchemTyping do
         none -> none
       end
       end
+    end
+    end
     end
     end
     end
@@ -7442,7 +7598,7 @@ defmodule AlchemTyping do
   # a map whose keys are of several types: its callbacks or what it gives
   # would see the strings that stand for the keys.
   def keyed_unread?(c: Ctx, name: string, args: list[AlchemJson.J], scope: map[string, string], f: Flow): boolean do
-    taken = ["Map.get", "Map.fetch", "Map.fetch!", "Map.has_key?", "Map.put", "Map.put_new", "Map.delete", "Map.update", "Map.update!", "Map.pop", "Map.pop!", "Map.get_lazy", "Map.put_new_lazy", "Map.pop_lazy", "Map.replace", "Map.replace!", "Map.get_and_update", "Map.get_and_update!", "Map.take", "Map.drop", "Map.split", "Map.keys", "Map.values", "Map.to_list", "Map.equal?", "Map.merge", "Map.new"]
+    taken = ["Map.get", "Map.fetch", "Map.fetch!", "Map.has_key?", "Map.put", "Map.put_new", "Map.delete", "Map.update", "Map.update!", "Map.pop", "Map.pop!", "Map.get_lazy", "Map.put_new_lazy", "Map.pop_lazy", "Map.replace", "Map.replace!", "Map.get_and_update", "Map.get_and_update!", "Map.take", "Map.drop", "Map.split", "Map.keys", "Map.values", "Map.to_list", "Map.equal?", "Map.merge", "Map.new", "Map.filter", "Map.reject", "Map.split_with", "Map.intersect", "Map.from_keys", "Map.replace_lazy"]
     if not String.starts_with?(name, "Map.") or name in taken or args == [] do false else
       case quietly(c, hd(args), scope, "", f) do
         some(t) -> several_keyed?(t)
