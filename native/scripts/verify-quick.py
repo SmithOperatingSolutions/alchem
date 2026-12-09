@@ -125,6 +125,7 @@ GATES={
     'testing':'verify(compiler)',
     'clauses':'verify(compiler)',
     'comprehensions':'verify(compiler)',
+    'ahead_pool':'verify(compiler)',
     'floats':'verify(compiler)',
     'collection_memory':'verify(compiler)',
     'type_words':'verify(compiler)',
@@ -211,7 +212,7 @@ def build(from_source=False,converge=False):
 FRESH=False
 
 # Gates that measure time or memory, or wait for one another's programs.
-TIMED={'speed','long_bodies','fuzz','check_scaling','past_limit','nodes','memory_reclaim','collection_memory','compiler_memory','tls','network','processes'}
+TIMED={'ahead_pool','speed','long_bodies','fuzz','check_scaling','past_limit','nodes','memory_reclaim','collection_memory','compiler_memory','tls','network','processes'}
 
 
 def run_gate(name,frontend,backend,compiler):
