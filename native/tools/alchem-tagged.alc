@@ -592,7 +592,101 @@ defmodule AlchemTagged do
         "    " <> name <> "(" <> Enum.join(Enum.map(Enum.with_index(types), fn {typ, i} -> "e" <> Integer.to_string(i + 1) <> ": " <> compiled_type(typ, "", tables) end), ", ") <> ")"
       end
     end)
-    "defmodule AlchemMessages do\n  type Message__tagged do\n" <> Enum.join(variants, "\n") <> "\n  end\n" <> messages_read(written, tables) <> "end\n"
+    "defmodule AlchemMessages do\n  type Message__tagged do\n" <> Enum.join(variants, "\n") <> "\n  end\n" <> messages_read(written, tables) <> messages_tested(written) <> "end\n"
+  end
+  # A function for each of Elixir's type tests, TEST__: whether a message is
+  # of that type, by its variant, for a test the checker cannot settle where
+  # it is written (AlchemTyping.type_test): an integer, a list, an atom
+  # (a message sent as :ready), a tuple (one tagged {:pair, 1, 2}).
+  def messages_tested(written: string): string do
+    parts = Enum.map(String.split(written, "\u{1D}"), fn v -> String.split(v, "\u{1F}") end)
+    tests = ["is_integer", "is_float", "is_number", "is_binary", "is_bitstring", "is_atom", "is_boolean", "is_list", "is_map", "is_tuple", "is_nil"]
+    Enum.join(Enum.map(tests, fn test ->
+      arms = Enum.map(parts, fn [name | types] ->
+        held = if types == [] do "" else "(" <> Enum.join(Enum.map(types, fn _ -> "_" end), ", ") <> ")" end
+        "      Message__tagged." <> name <> held <> " -> " <> (if message_kind_tested?(message_kind(name, types), test, name) do "true" else "false" end) <> "\n"
+      end)
+      "  def " <> test <> "__(m: Message__tagged): boolean do\n    case m do\n" <> Enum.join(arms, "") <> "    end\n  end\n"
+    end), "") <> messages_atom(parts) <> messages_sized(parts)
+  end
+  # tuple_size__: the size of a message that is a tuple, of a tuple sent
+  # ({1, "a"}) or a tagged one ({:pair, 1, 2}); of another shape, an
+  # ArgumentError, as Elixir's tuple_size fails on it.
+  def messages_sized(parts: list[list[string]]): string do
+    arms = Enum.flat_map(parts, fn [name | types] ->
+      if types == [] or message_kind(name, types) != "tuple" do [] else
+        held = "(" <> Enum.join(Enum.map(types, fn _ -> "_" end), ", ") <> ")"
+        size = if String.starts_with?(name, "__") do places(hd(types)) else length(types) + 1 end
+        ["      Message__tagged." <> name <> held <> " -> " <> Integer.to_string(size) <> "\n"]
+      end
+    end)
+    if arms == [] do "" else
+      "  def tuple_size__(m: Message__tagged): integer do\n    case m do\n" <> Enum.join(arms, "") <> "      _ -> raise(\"argument error\")\n    end\n  end\n"
+    end
+  end
+  # The places of a tuple type, tuple[integer, list[string]]: 2.
+  def places(t: string): integer do
+    inner = String.slice(t, 6, byte_size(t) - 7)
+    {count, _} = Enum.reduce(String.graphemes(inner), {1, 0}, fn ch, {n, depth} ->
+      case ch do
+        "[" -> {n, depth + 1}
+        "]" -> {n, depth - 1}
+        "," -> if depth == 0 do {n + 1, depth} else {n, depth} end
+        _ -> {n, depth}
+      end
+    end)
+    if String.trim(inner) == "" do 0 else count end
+  end
+  # as_atom__: the atom a message is, sent as :ready (a variant of its own,
+  # ready__0) or given to clauses as any atom (__atom__1); of another shape,
+  # an ArgumentError, as Elixir's function of an atom fails on it.
+  def messages_atom(parts: list[list[string]]): string do
+    arms = Enum.flat_map(parts, fn [name | types] ->
+      if types == [] and not String.starts_with?(name, "__") and String.ends_with?(name, "__0") do
+        tag = String.slice(name, 0, byte_size(name) - 3)
+        atom = if String.starts_with?(tag, "u__") do String.slice(tag, 3, byte_size(tag) - 3) else tag end
+        ["      Message__tagged." <> name <> " -> :" <> atom <> "\n"]
+      else
+        if name == "__atom__1" do ["      Message__tagged.__atom__1(v) -> v\n"] else [] end
+      end
+    end)
+    if arms == [] do "" else
+      "  def as_atom__(m: Message__tagged): atom do\n    case m do\n" <> Enum.join(arms, "") <> "      _ -> raise(\"argument error\")\n    end\n  end\n"
+    end
+  end
+  # What a variant holds: integer, float, string, atom, boolean, list, map,
+  # tuple, or "" for the markers a receive's after uses.
+  def message_kind(name: string, types: list[string]): string do
+    if types == [] do
+      if String.starts_with?(name, "__") do "" else (if name == "true__0" or name == "false__0" do "boolean" else "atom" end) end
+    else
+      if String.starts_with?(name, "__") and length(types) == 1 do
+        typ = hd(types)
+        if typ in ["integer", "float", "string", "atom", "boolean"] do typ else
+          if String.starts_with?(typ, "list[") do "list" else
+            if String.starts_with?(typ, "map[") do "map" else
+              if String.starts_with?(typ, "tuple[") do "tuple" else (if String.starts_with?(typ, "fn[") do "fn" else "map" end) end
+            end
+          end
+        end
+      else "tuple" end
+    end
+  end
+  def message_kind_tested?(kind: string, test: string, name: string): boolean do
+    case test do
+      "is_integer" -> kind == "integer"
+      "is_float" -> kind == "float"
+      "is_number" -> kind == "integer" or kind == "float"
+      "is_binary" -> kind == "string"
+      "is_bitstring" -> kind == "string"
+      "is_atom" -> kind == "atom" or kind == "boolean"
+      "is_boolean" -> kind == "boolean"
+      "is_list" -> kind == "list"
+      "is_map" -> kind == "map"
+      "is_tuple" -> kind == "tuple"
+      "is_nil" -> name == "nil__0"
+      _ -> false
+    end
   end
   # A function for each variant of one value, as__NAME: the value a message
   # holds where it is that variant, read where the program uses a message

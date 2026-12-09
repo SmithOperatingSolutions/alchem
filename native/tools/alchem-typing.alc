@@ -635,8 +635,26 @@ defmodule AlchemTyping do
     {head, _} = split(want)
     case Map.get(c.types, head) do
       some(d) ->
-        if not d.tagged do none else
-          found = Enum.find(Enum.with_index(d.variants), fn {v, i} ->
+        fits = tuple_fits(c, j, want, scope, outer)
+        # (Of several, one a value has before the one a clause {_, _}
+        # alone made, told_given.)
+        real = Enum.filter(fits, fn {v, _} -> not (length(v.fields) == 1 and Map.has_key?(c.names, "toldwild:" <> hd(v.fields).type)) end)
+        case (if real == [] do fits else real end) do
+          [{_, i} | _] -> some({d, i})
+          [] -> none
+        end
+      none -> none
+    end
+  end
+  # The variants of a union that hold a tuple of the pattern's size whose
+  # places it matches; of the program's messages, none a clause {_, _}
+  # alone made (toldwild) where another fits.
+  def tuple_fits(c: Ctx, j: AlchemJson.J, want: string, scope: map[string, string], outer: map[string, string]): list[tuple[Variant, integer]] do
+    {head, _} = split(want)
+    case Map.get(c.types, head) do
+      some(d) ->
+        if not d.tagged do [] else
+          fits = Enum.filter(Enum.with_index(d.variants), fn {v, i} ->
             v.tag == "" and (case field_types(c, want, i) do
               some({_, [only]}) ->
                 case tuple_elems(only) do
@@ -649,12 +667,10 @@ defmodule AlchemTyping do
               _ -> false
             end)
           end)
-          case found do
-            some({_, i}) -> some({d, i})
-            none -> none
-          end
+          real = Enum.filter(fits, fn {v, _} -> not (length(v.fields) == 1 and Map.has_key?(c.names, "toldwild:" <> hd(v.fields).type)) end)
+          if real == [] do fits else real end
         end
-      none -> none
+      none -> []
     end
   end
   # The variant of a union declared with @type that holds a value of the
@@ -723,7 +739,8 @@ defmodule AlchemTyping do
   end
   def headed_field?(c: Ctx, want: string, i: integer, kind: string): boolean do
     case field_types(c, want, i) do
-      some({_, [only]}) -> elem(split(only), 0) == kind
+      # (A struct is a map too, to is_map: of the two, neither alone.)
+      some({_, [only]}) -> elem(split(only), 0) == kind or (kind == "map" and struct_type?(c, only))
       _ -> false
     end
   end
@@ -738,8 +755,26 @@ defmodule AlchemTyping do
   # a list, where the pattern is one of its type.
   def shaped_variant(c: Ctx, j: AlchemJson.J, want: string, scope: map[string, string], outer: map[string, string]): option[tuple[Decl, integer]] do
     case headed_variant(c, want, tx(j, "Kind")) do
-      none -> none
       some({d, i}) -> if shaped_fits?(c, j, want, i, scope, outer) do some({d, i}) else none end
+      # (Of several variants of that kind, tuples of different sizes: the
+      # one the pattern fits.)
+      none -> fitted_variant(c, j, want, scope, outer)
+    end
+  end
+  def fitted_variant(c: Ctx, j: AlchemJson.J, want: string, scope: map[string, string], outer: map[string, string]): option[tuple[Decl, integer]] do
+    {head, _} = split(want)
+    kind = tx(j, "Kind")
+    case Map.get(c.types, head) do
+      some(d) ->
+        tagged_tuples = kind == "tuple" and Enum.any?(d.variants, fn v -> v.tag != "" and v.fields != [] end)
+        if not d.tagged or kind == "" or tagged_tuples do none else
+          found = Enum.filter(Enum.with_index(d.variants), fn {v, i} -> v.tag == "" and headed_field?(c, want, i, kind) and shaped_fits?(c, j, want, i, scope, outer) end)
+          case found do
+            [{_, i}] -> some({d, i})
+            _ -> none
+          end
+        end
+      none -> none
     end
   end
   def shaped_fits?(c: Ctx, j: AlchemJson.J, want: string, i: integer, scope: map[string, string], outer: map[string, string]): boolean do
@@ -1167,6 +1202,8 @@ defmodule AlchemTyping do
           end
           end
         end
+        several = tx(j, "Kind") == "tuple" and typ == message_type() and length(tuple_fits(c, j, typ, scope, outer)) >= 2
+        if several do error(at(j, "a tuple pattern here takes one of the tuples of " <> Integer.to_string(length(its(j, "Children"))) <> " places the program has, which hold different types; take them all with t when is_tuple(t) and tuple_size(t) == " <> Integer.to_string(length(its(j, "Children"))) <> ", or give them one type")) else
         case literal do
           some({d, index}) ->
             if tx(j, "Kind") == "variant" do variant_pattern(c, j, raw(j), d, index, typ, scope, outer) else
@@ -1175,6 +1212,7 @@ defmodule AlchemTyping do
               variant_pattern(c, variant, raw(variant), d, index, typ, scope, outer)
             end
           none -> pattern_of(c, j, typ, scope, outer)
+        end
         end
     end
   end
@@ -1312,7 +1350,7 @@ defmodule AlchemTyping do
         if its(j, "Labels") != [] do note(c, Note.tagged(current_source(c), num(j, "Line"), num(j, "Column"), "", -7)) end
         end
         case map_parts(typ) do
-          none -> error(at(j, "map pattern requires map value"))
+          none -> error(at(j, if typ == message_type() do "a map pattern for a value of several shapes is not supported; take it with m when is_map(m) and read its keys with Map.get or Map.fetch!" else "map pattern requires map value" end))
           some({key, value}) ->
             keys = its(j, "Keys")
             children = its(j, "Children")
@@ -1918,7 +1956,7 @@ defmodule AlchemTyping do
               some({d, index}) ->
                 note_plain(c, e, d, index, tx(e, "Kind"))
                 ok({want, next})
-              none -> if message_held(c, e, t, want, none_strings(), none_map()) != none do ok({want, next}) else fail(e, mismatch(c, shaped_given(c, e, want, t), want, t)) end
+              none -> if message_taken(c, e, t, want, none_strings(), none_map(), tx(e, "Kind") == "name") != none do ok({want, next}) else fail(e, mismatch(c, shaped_given(c, e, want, t), want, t)) end
             end
             end
           else ok({t, next}) end
@@ -7794,16 +7832,29 @@ defmodule AlchemTyping do
   # fails there when the program runs, as Elixir's function fails on it.
   # A parameter of any type takes the message as it is.
   def message_held(c: Ctx, e: AlchemJson.J, t: string, param: string, vars: list[string], b: map[string, string]): option[string] do
+    message_taken(c, e, t, param, vars, b, false)
+  end
+  # (atoms: a message given to a function's atom, Atom.to_string(a) in
+  # a when is_atom(a): read by as_atom__. Not where a list of atoms is
+  # only a guess at one, [m | acc]: started_type.)
+  def message_taken(c: Ctx, e: AlchemJson.J, t: string, param: string, vars: list[string], b: map[string, string], atoms: boolean): option[string] do
     if t != message_type() or param == message_type() or param in vars or param == "any" do none else
       case Map.get(c.types, t) do
         none -> none
         some(d) ->
           fitting = Enum.filter(d.variants, fn v -> message_fits?(v, param, vars, b) end)
+          # (An atom, of the atoms sent each as a variant of its own: as_atom__.)
+          atomic = atoms and param == "atom" and Enum.any?(d.variants, fn v -> v.fields == [] and not String.starts_with?((if v.tag == "" do v.name else v.tag end), "_") end)
+          if atomic do
+            present(c, e, "AlchemMessages.as_atom__")
+            some("atom")
+          else
           case fitting do
             [v] ->
               present(c, e, "AlchemMessages.as__" <> AlchemTagged.variant_name(given_tag(v), 1))
               some(hd(v.fields).type)
             _ -> none
+          end
           end
       end
     end
@@ -7846,7 +7897,7 @@ defmodule AlchemTyping do
   # The type an argument is taken as: the one value a message holds where
   # the parameter takes that (message_held), else its own.
   def message_read(c: Ctx, e: AlchemJson.J, t: string, param: string, vars: list[string], b: map[string, string]): string do
-    case message_held(c, e, t, param, vars, b) do
+    case message_taken(c, e, t, param, vars, b, true) do
       some(held) -> held
       none -> t
     end
@@ -8482,11 +8533,14 @@ defmodule AlchemTyping do
       case ex(c, hd(args), scope, "", false, f) do
         error(s) -> error(s)
         ok({t, next}) ->
+          # (Of a message: by its variant, AlchemMessages' tuple_size__.)
+          if t == message_type() and said_ok(c, e, "AlchemMessages.tuple_size__") do typed("integer", next) else
           if not String.starts_with?(t, "tuple[") do fail(e, "tuple_size requires a tuple, found " <> t) else
             note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), "length", -4))
             typed("integer", next)
           end
       end
+    end
     end
   end
   def other_call(c: Ctx, e: AlchemJson.J, scope: map[string, string], want: string, st: boolean, f: Flow): result[tuple[string, Flow], tuple[string, string]] do
@@ -9333,14 +9387,93 @@ defmodule AlchemTyping do
   # alone so far, and of the program's messages (told_given).
   def literal_told?(fun: AlchemJson.J, p: AlchemJson.J, i: integer): boolean do
     typ = tx(p, "Type")
+    # (An atom a clause writes, def f(:none): of the messages too, where the
+    # clauses are not the tags of a union the module declares, arg_unions.)
+    if typ == "atom" do
+      shape_told?(fun, i) and length(head_shapes(fun, i)) < 2 and Enum.any?(told_arms(fun, i), fn {pattern, _} -> tx(pattern, "Kind") == "literal" and atom_written(pattern) != "" end)
+    else
     if not (typ in ["string", "integer", "float"]) do false else
       shape_told?(fun, i) and Enum.any?(told_arms(fun, i), fn {pattern, _} -> pattern_kind(pattern) == [typ] end)
     end
+    end
+  end
+  # A value built as a list, a map, a tuple or a struct, or already one of
+  # the program's messages: what makes a parameter whose clauses tell
+  # shapes apart one of the messages (told_given). Plain values alone, an
+  # integer here and a string there, are a switch, which narrows them
+  # itself.
+  def struct_type?(c: Ctx, t: string): boolean do
+    case Map.get(c.types, t) do
+      some(d) -> d.kind == "struct"
+      none -> false
+    end
+  end
+  def built_shape?(c: Ctx, t: string): boolean do
+    {head, _} = split(t)
+    if head in ["list", "map", "tuple"] or t == message_type() do true else
+      case Map.get(c.types, head) do
+        some(d) -> d.kind == "struct"
+        none -> false
+      end
+    end
+  end
+  def wild?(p: AlchemJson.J): boolean do tx(p, "Kind") == "wildcard" or (tx(p, "Kind") == "name" and String.starts_with?(tx(p, "Name"), "_")) end
+  def wild_shape(p: AlchemJson.J): string do
+    kids = its(p, "Children")
+    if tx(p, "Kind") == "list" and Enum.all?(kids, fn k -> wild?(k) end) and (null?(p, "Tail") or wild?(g(p, "Tail"))) do "list[integer]" else
+      if tx(p, "Kind") == "tuple" and kids != [] and Enum.all?(kids, fn k -> wild?(k) end) do "tuple[" <> Enum.join(Enum.map(kids, fn _ -> "integer" end), ",") <> "]" else "" end
+    end
+  end
+  # Whether a message of the program already has this shape's kind (and a
+  # tuple its size).
+  def shape_held?(c: Ctx, shape: string): boolean do
+    {head, parts} = split(shape)
+    Enum.any?(Map.to_list(c.names), fn {k, held} ->
+      if not String.starts_with?(k, "message:") do false else
+        case held do
+          [ty] -> (case split(ty) do
+            {h, ps} -> h == head and (head != "tuple" or length(ps) == length(parts))
+          end)
+          _ -> false
+        end
+      end
+    end)
+  end
+  def plain_value?(t: string): boolean do t in ["integer", "float", "string", "atom", "boolean"] end
+  # Whether the clauses take the parameter as a list, a map or a tuple
+  # somewhere (a pattern or an is_list test): values of the program then
+  # come built so, whatever this call gives.
+  def built_patterns?(fun: AlchemJson.J, i: integer): boolean do
+    Enum.any?(told_arms(fun, i), fn {pattern, guard} ->
+      Enum.any?(pattern_kind(pattern), fn k -> k in ["list", "map", "tuple"] end) or (tx(pattern, "Kind") == "name" and built_test?(guard, tx(pattern, "Name")))
+    end)
+  end
+  def built_test?(guard: AlchemJson.J, name: string): boolean do
+    kind = tx(guard, "Kind")
+    if kind == "call" do
+      args = its(guard, "Args")
+      tx(guard, "Name") in ["is_list", "is_map", "is_tuple"] and length(args) == 1 and tx(hd(args), "Kind") == "name" and tx(hd(args), "Name") == name
+    else
+      if kind == "binary" do built_test?(g(guard, "Left"), name) or built_test?(g(guard, "Right"), name) else false end
+    end
+  end
+  def told_already?(c: Ctx, fun: AlchemJson.J, i: integer): boolean do
+    case Map.get(c.names, "union:" <> tx(fun, "Name") <> ":" <> Integer.to_string(i)) do
+      some(us) -> message_type() in us
+      none -> false
+    end
   end
   def told_noted(c: Ctx, fun: AlchemJson.J, i: integer, key: string, given: list[string]): boolean do
-    if shape_told?(fun, i) do true else
+    # (Plain values of several types, an integer here and a string there,
+    # given to clauses that tell them apart: a switch, whose tests run on
+    # the value, not a type variable whose tests are settled by its type.)
+    plain = Enum.all?(given, fn t -> t in ["integer", "float", "string", "atom", "boolean", "Binary.switch"] end)
+    # (Unless a call gives a list, a map or a tuple: of the messages, told_given.)
+    if shape_told?(fun, i) and plain and length(Enum.uniq(given)) >= 2 and not Map.has_key?(c.names, "toldbuilt:" <> key) and not built_patterns?(fun, i) do note(c, Note.named("union:" <> key, ["Binary.switch"])) else
+    if shape_told?(fun, i) and Enum.any?(given, fn t -> built_shape?(c, t) end) do true else
       lists = length(given) >= 2 and Enum.all?(given, fn t -> elem(split(t), 0) == "list" end)
       if lists do note(c, Note.named("genericlist:" <> key, ["list"])) else false end
+    end
     end
   end
   # A value given to a parameter whose values the function's clauses tell
@@ -9351,11 +9484,27 @@ defmodule AlchemTyping do
   # receive took is given as it is, and any other value is made the
   # variant where it is given (ex_typed).
   def told_given(c: Ctx, fun: AlchemJson.J, a: AlchemJson.J, i: integer, t: string): boolean do
-    if not shape_told?(fun, i) do false else
+    if not shape_told?(fun, i) or not (built_shape?(c, t) or told_already?(c, fun, i) or (plain_value?(t) and built_patterns?(fun, i))) do false else
       if t != message_type() and concrete?(t) do
         {shape, held} = message_shape(a, t)
         note(c, Note.named(sent_key(c, shape, held), held))
       end
+      note(c, Note.named("toldbuilt:" <> tx(fun, "Name") <> ":" <> Integer.to_string(i), ["1"]))
+      # (A clause of a list or a tuple of only _, which binds nothing, for a
+      # shape no value has: a variant of that shape, so the clause stands
+      # and never matches, as in Elixir.)
+      Enum.each(told_arms(fun, i), fn {pattern, _} ->
+        shape = wild_shape(pattern)
+        if shape != "" and not shape_held?(c, shape) do
+          note(c, Note.named("toldwild:" <> shape, [shape]))
+          note(c, Note.named("message:#" <> shape, [shape]))
+        end
+        # (A literal of a kind no value has, def f(""): a variant of it.)
+        literal = if tx(pattern, "Kind") == "literal" do tx(g(pattern, "Value"), "Kind") else "" end
+        if literal in ["integer", "float", "string"] and not shape_held?(c, literal) do note(c, Note.named("message:#" <> literal, [literal])) end
+        # (And an atom a clause writes, def f(:none), whether or not given.)
+        if tx(pattern, "Kind") == "literal" and atom_written(pattern) != "" and not Map.has_key?(c.names, "message:" <> atom_written(pattern) <> "/0") do note(c, Note.named("message:" <> atom_written(pattern) <> "/0", none_strings())) end
+      end)
       note(c, Note.named("union:" <> tx(fun, "Name") <> ":" <> Integer.to_string(i), [message_type()]))
     end
   end
@@ -9368,7 +9517,9 @@ defmodule AlchemTyping do
     arms = told_arms(fun, i)
     tested = Enum.any?(arms, fn {pattern, guard} -> tx(pattern, "Kind") == "name" and guard_tests?(guard, tx(pattern, "Name")) end)
     kinds = Enum.uniq(Enum.flat_map(arms, fn {pattern, _} -> pattern_kind(pattern) end))
-    tested or length(kinds) >= 2
+    # (Or tuples of different sizes, {_} and {_, _}.)
+    sizes = Enum.uniq(Enum.flat_map(arms, fn {pattern, _} -> if pattern_kind(pattern) == ["tuple"] do [length(its(pattern, "Children"))] else [] end end))
+    tested or length(kinds) >= 2 or length(sizes) >= 2
   end
   def told_arms(fun: AlchemJson.J, i: integer): list[tuple[AlchemJson.J, AlchemJson.J]] do
     params = its(fun, "Params")
@@ -9968,6 +10119,9 @@ defmodule AlchemTyping do
         end
         mixed = variants != none and (Enum.any?(elem_or(variants), fn v -> String.starts_with?(v.name, "__") end) or ((n == "is_atom" or n == "is_tuple" or n == "is_nil") and not atoms and not tuples))
         if typ == "Binary.switch" and n in ["is_integer", "is_float", "is_binary", "is_boolean", "is_atom", "is_number"] and said_ok(c, e, "Kernel._switch_" <> n) do typed("boolean", f1) else
+        # (A message of the program: tested by its variant where the value is,
+        # AlchemMessages' TEST__.)
+        if mixed and typ == message_type() and n != "is_function" and said_ok(c, e, "AlchemMessages." <> n <> "__") do typed("boolean", f1) else
         if mixed do fail(e, n <> " of a " <> typ <> " depends on its variant; test it in a case: x when " <> n <> "(x) -> ...") else
           if head == "option" do maybe_tested(c, e, n, typ, f1) else
           if n == "is_nil" and (typ == "atom" or atoms) do
@@ -9999,6 +10153,7 @@ defmodule AlchemTyping do
           end
         end
         end
+    end
     end
   end
   # A test of a value that may be nil: is_nil whether it is nil, the test
@@ -10284,14 +10439,14 @@ defmodule AlchemTyping do
     Enum.each(calls, fn call ->
       Enum.each(Enum.with_index(its(call, "Args")), fn {a, i} ->
         given = if shape_told?(e, i) do shape_type(c, a, scope, f) else "" end
-        if given != "" and given != message_type() do shaped_given(c, a, message_type(), given) end
+        if given != "" and given != message_type() and built_shape?(c, given) do shaped_given(c, a, message_type(), given) end
       end)
     end)
     true
   end
   def told_hint(c: Ctx, e: AlchemJson.J, a: AlchemJson.J, i: integer, scope: map[string, string], f: Flow): string do
     given = shape_type(c, a, scope, f)
-    if not shape_told?(e, i) do given else
+    if not shape_told?(e, i) or not (built_shape?(c, given) or Map.has_key?(c.types, message_type())) do given else
       if Map.has_key?(c.types, message_type()) do message_type() else
         # (No message in the program yet: this value's shape is the first.)
         if given != "" and concrete?(given) do shaped_given(c, a, message_type(), given) end
@@ -11735,7 +11890,7 @@ defmodule AlchemTyping do
     # the module's union of the clauses' shapes stands over it.)
     over_atom = inferable?(fun) and Enum.any?(Enum.with_index(its(fun, "Params")), fn {p, k} ->
       case Map.get(names, "union:" <> tx(fun, "Name") <> ":" <> Integer.to_string(k)) do
-        some([u]) -> if tx(p, "Type") == "atom" do String.ends_with?(u, "_result") or String.ends_with?(u, "_arg") else u == message_type() and literal_told?(fun, p, k) end
+        some([u]) -> if tx(p, "Type") == "atom" and u != message_type() do String.ends_with?(u, "_result") or String.ends_with?(u, "_arg") else u == message_type() and literal_told?(fun, p, k) end
         _ -> false
       end
     end)
