@@ -592,7 +592,23 @@ defmodule AlchemTagged do
         "    " <> name <> "(" <> Enum.join(Enum.map(Enum.with_index(types), fn {typ, i} -> "e" <> Integer.to_string(i + 1) <> ": " <> compiled_type(typ, "", tables) end), ", ") <> ")"
       end
     end)
-    "defmodule AlchemMessages do\n  type Message__tagged do\n" <> Enum.join(variants, "\n") <> "\n  end\nend\n"
+    "defmodule AlchemMessages do\n  type Message__tagged do\n" <> Enum.join(variants, "\n") <> "\n  end\n" <> messages_read(written, tables) <> "end\n"
+  end
+  # A function for each variant of one value, as__NAME: the value a message
+  # holds where it is that variant, read where the program uses a message
+  # as a list, a map or another one value (AlchemTyping.message_held). A
+  # message of another shape fails there as Elixir's function fails on it:
+  # a BadMapError where a map is wanted, else an ArgumentError.
+  def messages_read(written: string, tables: list[Declared]): string do
+    Enum.join(Enum.map(String.split(written, "\u{1D}"), fn v -> message_reader(String.split(v, "\u{1F}"), tables) end), "")
+  end
+  def message_reader(parts: list[string], tables: list[Declared]): string do
+    case parts do
+      [name, typ] ->
+        failed = if String.starts_with?(typ, "map[") do "\"expected a map, got: \" <> inspect(m)" else "\"argument error\"" end
+        "  def as__" <> name <> "(m: Message__tagged): " <> compiled_type(typ, "", tables) <> " do\n    case m do\n      Message__tagged." <> name <> "(v) -> v\n      _ -> raise(" <> failed <> ")\n    end\n  end\n"
+      _ -> ""
+    end
   end
   # The records' module: a struct of each, its fields in the order of their
   # names, as Elixir writes a map of atom keys.
