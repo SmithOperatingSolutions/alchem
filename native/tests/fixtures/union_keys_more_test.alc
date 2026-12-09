@@ -1,0 +1,229 @@
+defmodule UnionKeysMoreTest do
+  @moduletag area: "maps"
+  # Maps whose keys are of several plain types (spec/alchem-mixed-keys.md):
+  # Map functions with callbacks, term order, inspect and JSON. Each
+  # expectation is what Elixir 1.20 gives for the same test. A map here
+  # holds at most one atom key where its order is read: Elixir orders atom
+  # keys by the atom's index, not its name.
+
+  def mixed() do
+    %{1 => :a, "b" => :c, 2.5 => :e}
+  end
+
+  def big() do
+    %{1 => "one", 2 => "two", 3 => "three", 4 => "four", 5 => "five", "six" => 6, "seven" => 7, "eight" => 8}
+  end
+
+  describe "Map functions with a callback" do
+    test "filter sees each key as it was written" do
+      assert(Map.filter(mixed(), fn {k, _} -> is_integer(k) or is_binary(k) end) == %{1 => :a, "b" => :c})
+    end
+
+    test "filter on the value" do
+      assert(Map.filter(mixed(), fn {_, v} -> v != :c end) == %{1 => :a, 2.5 => :e})
+    end
+
+    test "filter that keeps nothing, and everything" do
+      assert(Map.filter(mixed(), fn _ -> false end) == %{})
+      assert(Map.filter(mixed(), fn _ -> true end) == mixed())
+    end
+
+    test "reject" do
+      assert(Map.reject(mixed(), fn {k, _} -> is_number(k) end) == %{"b" => :c})
+    end
+
+    test "reject keeps the keys' types" do
+      kept = Map.reject(mixed(), fn {k, _} -> is_binary(k) end)
+      assert(Map.keys(kept) == [1, 2.5])
+      assert(Map.get(kept, 1) == :a)
+      assert(Map.get(kept, 1.0) == nil)
+    end
+
+    test "split_with" do
+      {numbers, rest} = Map.split_with(mixed(), fn {k, _} -> is_number(k) end)
+      assert(numbers == %{1 => :a, 2.5 => :e})
+      assert(rest == %{"b" => :c})
+    end
+
+    test "merge with a function, given the key" do
+      merged = Map.merge(%{1 => 10, "b" => 20}, %{1 => 1, "c" => 3}, fn k, a, b -> if is_integer(k) do a + b else a end end)
+      assert(merged == %{1 => 11, "b" => 20, "c" => 3})
+    end
+
+    test "merge with a function, keys of other types untouched" do
+      merged = Map.merge(%{1 => 1, :x => 2}, %{:x => 5, "y" => 6}, fn _k, a, b -> a * b end)
+      assert(merged == %{1 => 1, :x => 10, "y" => 6})
+    end
+
+    test "intersect" do
+      assert(Map.intersect(mixed(), %{1 => :z, "q" => :r}) == %{1 => :z})
+    end
+
+    test "replace_lazy" do
+      assert(Map.replace_lazy(%{1 => 2, "b" => 3}, "b", fn v -> v * 10 end) == %{1 => 2, "b" => 30})
+      assert(Map.replace_lazy(%{1 => 2, "b" => 3}, 9, fn v -> v * 10 end) == %{1 => 2, "b" => 3})
+    end
+
+    test "from_keys of a map's keys" do
+      assert(Map.from_keys(Map.keys(mixed()), 0) == %{1 => 0, 2.5 => 0, "b" => 0})
+    end
+
+    test "a filtered map is still read by key" do
+      m = Map.filter(%{1 => :a, "1" => :b, 1.0 => :c}, fn {_, v} -> v != :b end)
+      assert(Map.fetch(m, 1) == {:ok, :a})
+      assert(Map.fetch(m, 1.0) == {:ok, :c})
+      assert(Map.fetch(m, "1") == :error)
+    end
+
+    test "filter, then Enum over the result" do
+      kept = Map.filter(mixed(), fn {k, _} -> not is_float(k) end)
+      assert(Enum.map(kept, fn {k, _} -> k end) == [1, "b"])
+    end
+  end
+
+  describe "term order" do
+    test "sort of keys of several types: numbers, then atoms, then strings" do
+      keys = Map.keys(%{"b" => 0, 2 => 0, :c => 0, 1.5 => 0})
+      assert(Enum.sort(keys) == [1.5, 2, :c, "b"])
+    end
+
+    test "sort descending" do
+      keys = Map.keys(%{2 => 0, 1.5 => 0, "b" => 0})
+      assert(Enum.sort(keys, :desc) == ["b", 2, 1.5])
+      assert(Enum.sort(keys, :asc) == [1.5, 2, "b"])
+    end
+
+    test "integers and floats by value, an integer before an equal float" do
+      keys = Map.keys(%{2 => 0, 1.0 => 0, 1 => 0, 0.5 => 0})
+      assert(Enum.sort(keys) == [0.5, 1, 1.0, 2])
+    end
+
+    test "booleans are atoms, by name" do
+      keys = Map.keys(%{true => 0, false => 0, 3 => 0, "a" => 0})
+      assert(Enum.sort(keys) == [3, false, true, "a"])
+    end
+
+    test "strings by their bytes" do
+      keys = Map.keys(%{"b" => 0, "B" => 0, "a" => 0, 0 => 0})
+      assert(Enum.sort(keys) == [0, "B", "a", "b"])
+    end
+
+    test "min and max" do
+      keys = Map.keys(%{3 => 0, "a" => 0, 1.5 => 0, :z => 0})
+      assert(Enum.min(keys) == 1.5)
+      assert(Enum.max(keys) == "a")
+    end
+
+    test "min and max of numbers alone" do
+      keys = Map.keys(%{3 => 0, -1.5 => 0, "x" => 0}) |> Enum.filter(fn k -> is_number(k) end)
+      assert(Enum.min(keys) == -1.5)
+      assert(Enum.max(keys) == 3)
+    end
+
+    test "piped" do
+      assert((mixed() |> Map.keys() |> Enum.sort(:desc)) == ["b", 2.5, 1])
+    end
+  end
+
+  describe "inspect" do
+    test "with pretty: and a width that breaks it" do
+      assert(inspect(mixed(), pretty: true, width: 10) == "%{\n  1 => :a,\n  2.5 => :e,\n  \"b\" => :c\n}")
+    end
+
+    test "with pretty: and room enough" do
+      assert(inspect(mixed(), pretty: true) == "%{1 => :a, 2.5 => :e, \"b\" => :c}")
+    end
+
+    test "with width: alone it is not laid out" do
+      assert(inspect(mixed(), width: 10) == "%{1 => :a, 2.5 => :e, \"b\" => :c}")
+    end
+
+    test "in a tuple" do
+      assert(inspect({:ok, mixed()}) == "{:ok, %{1 => :a, 2.5 => :e, \"b\" => :c}}")
+    end
+
+    test "in a list" do
+      assert(inspect([mixed(), %{1 => :q, "x" => :y}]) == "[%{1 => :a, 2.5 => :e, \"b\" => :c}, %{1 => :q, \"x\" => :y}]")
+    end
+
+    test "as a value of a map of string keys" do
+      assert(inspect(%{"outer" => mixed()}) == "%{\"outer\" => %{1 => :a, 2.5 => :e, \"b\" => :c}}")
+    end
+
+    test "as a value of a map of atom keys" do
+      assert(inspect(%{name: mixed()}) == "%{name: %{1 => :a, 2.5 => :e, \"b\" => :c}}")
+    end
+
+    test "nested in a list in a map" do
+      assert(inspect(%{1 => [mixed()]}) == "%{1 => [%{1 => :a, 2.5 => :e, \"b\" => :c}]}")
+    end
+
+    test "in a keyword list" do
+      assert(inspect([found: mixed()]) == "[found: %{1 => :a, 2.5 => :e, \"b\" => :c}]")
+      assert(inspect(["two words": mixed()]) == "[\"two words\": %{1 => :a, 2.5 => :e, \"b\" => :c}]")
+    end
+
+    test "in tuples in a list" do
+      assert(inspect([{1, mixed()}]) == "[{1, %{1 => :a, 2.5 => :e, \"b\" => :c}}]")
+    end
+
+    test "of a map whose values are such maps" do
+      assert(inspect(%{1 => mixed(), "x" => %{2 => :b, "y" => :z}}) == "%{1 => %{1 => :a, 2.5 => :e, \"b\" => :c}, \"x\" => %{2 => :b, \"y\" => :z}}")
+    end
+
+    test "piped" do
+      assert((mixed() |> inspect()) == "%{1 => :a, 2.5 => :e, \"b\" => :c}")
+      assert((mixed() |> inspect(pretty: true, width: 12)) == "%{\n  1 => :a,\n  2.5 => :e,\n  \"b\" => :c\n}")
+    end
+
+    test "IO.inspect lays a long map out" do
+      printed = capture_io(fn -> IO.inspect(big()) end)
+      assert(printed == "%{\n  1 => \"one\",\n  2 => \"two\",\n  3 => \"three\",\n  4 => \"four\",\n  5 => \"five\",\n  \"eight\" => 8,\n  \"seven\" => 7,\n  \"six\" => 6\n}\n")
+    end
+
+    test "IO.inspect of a list of them" do
+      printed = capture_io(fn -> IO.inspect([mixed(), mixed()]) end)
+      assert(printed == "[%{1 => :a, 2.5 => :e, \"b\" => :c}, %{1 => :a, 2.5 => :e, \"b\" => :c}]\n")
+    end
+
+    test "IO.inspect with a label" do
+      assert(capture_io(fn -> IO.inspect(mixed(), label: "m") end) == "m: %{1 => :a, 2.5 => :e, \"b\" => :c}\n")
+    end
+
+    test "IO.inspect with a label and a width, in a tuple" do
+      printed = capture_io(fn -> IO.inspect({1, mixed()}, label: "t", width: 20) end)
+      assert(printed == "t: {1,\n %{\n   1 => :a,\n   2.5 => :e,\n   \"b\" => :c\n }}\n")
+    end
+
+    test "IO.inspect piped, with and without a label" do
+      assert(capture_io(fn -> mixed() |> IO.inspect() end) == "%{1 => :a, 2.5 => :e, \"b\" => :c}\n")
+      assert(capture_io(fn -> mixed() |> IO.inspect(label: "p") end) == "p: %{1 => :a, 2.5 => :e, \"b\" => :c}\n")
+    end
+
+    test "IO.inspect gives the map back" do
+      capture_io(fn ->
+        m = IO.inspect(Map.put(mixed(), 2, :z))
+        send(self(), {:got, map_size(m)})
+      end)
+      assert_received({:got, 4})
+    end
+  end
+
+  describe "JSON" do
+    test "keys as text, in the map's order" do
+      assert(JSON.encode!(%{1 => "a", "b" => "c"}) == "{\"1\":\"a\",\"b\":\"c\"}")
+    end
+
+    test "values of several plain types" do
+      assert(JSON.encode!(%{1 => "a", "b" => 2, 3 => 1.5, 4 => true, 5 => :x}) == "{\"1\":\"a\",\"3\":1.5,\"4\":true,\"5\":\"x\",\"b\":2}")
+    end
+
+    test "a float key and an atom key" do
+      assert(JSON.encode!(%{2.5 => 1, :k => 2}) == "{\"2.5\":1,\"k\":2}")
+    end
+
+    test "a key that needs escaping" do
+      assert(JSON.encode!(%{1 => 0, "q\"t" => 1}) == "{\"1\":0,\"q\\\"t\":1}")
+    end
+  end
+end

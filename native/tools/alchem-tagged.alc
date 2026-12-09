@@ -1084,7 +1084,7 @@ defmodule AlchemTagged do
       none -> []
       some(t) ->
         calls = Enum.flat_map(noted, fn {_, line, column, how, _} ->
-          if how == "options" do optioned_edits(text, starts, t, line, column) else
+          if how == "options" or String.starts_with?(how, "options:") do optioned_edits(text, starts, t, line, column, if how == "options" do "" else binary_part(how, 8, byte_size(how) - 8) end) else
           if how == "version" do versioned_edits(text, starts, line, column) else
           if String.starts_with?(how, "fetch\u{1E}") do [] else
           case found_named(t, line, column, "IO.inspect") do
@@ -1148,7 +1148,7 @@ defmodule AlchemTagged do
   # IO.inspect writes it after its label, by a function the module is
   # given. A call a value is piped into has no value written: the layout
   # is piped after it.
-  def optioned_edits(text: string, starts: map[integer, integer], t: AlchemJson.J, line: integer, column: integer): list[tuple[string, Edit]] do
+  def optioned_edits(text: string, starts: map[integer, integer], t: AlchemJson.J, line: integer, column: integer, show: string): list[tuple[string, Edit]] do
     io = found_named(t, line, column, "IO.inspect")
     case (if io != none do io else found_named(t, line, column, "inspect") end) do
       none -> []
@@ -1185,6 +1185,7 @@ defmodule AlchemTagged do
           based = of.("base", ":decimal")
           as = (if based == ":hex" do "16" else if based == ":binary" do "2" else if based == ":octal" do "8" else "10" end end end) <> ", " <> (if of.("charlists", "") == ":as_lists" do "1" else if of.("charlists", "") == ":as_charlists" do "2" else "0" end end) <> ", " <> (if of.("binaries", "") == ":as_binaries" do "true" else "false" end)
           plain = as == "10, 0, false"
+          if show != "" do keyed_optioned(text, starts, args, io != none, at, open, close, comma, piped, show, of.("pretty", "false"), width, labelled, length(args) == 3 and text(AlchemJson.get(Enum.at(args, 0, AlchemJson.J.null), "Value"), "Text") == "stderr") else
           if io != none do
             form = if limits == [] do "inspect__w" else "inspect__o" end
             device = Enum.at(args, 0, AlchemJson.J.null)
@@ -1205,7 +1206,26 @@ defmodule AlchemTagged do
               else [{"", %Edit{start: comma, stop: close - 1, text: if limits == [] do "" else ", " <> limited end}}] end
             end
           end
+          end
         end
+    end
+  end
+  # inspect and IO.inspect, with pretty:, width: or label:, of a value that
+  # holds a map whose keys are of several types (AlchemTyping.keyed_show):
+  # the text show writes of it (Kernel._shown_with), laid out where it is
+  # pretty, and IO.inspect's written after its label (Kernel._shown_labelled).
+  def keyed_optioned(text: string, starts: map[integer, integer], args: list[AlchemJson.J], io: boolean, at: integer, open: integer, close: integer, comma: integer, piped: boolean, show: string, pretty: string, width: string, labelled: string, err: boolean): list[tuple[string, Edit]] do
+    if io do
+      tail = labelled <> ", " <> width <> ", " <> (if err do "true" else "false" end)
+      if piped do [{"", %Edit{start: at, stop: close, text: "Kernel._shown_labelled(" <> show <> ", " <> tail <> ")"}}] else
+        value = Enum.at(args, length(args) - 2, AlchemJson.J.null)
+        from = offset(text, starts, number(value, "Line"), number(value, "Column"))
+        [{"", %Edit{start: at, stop: from, text: "Kernel._shown_labelled("}}, {"", %Edit{start: comma, stop: close - 1, text: ", " <> show <> ", " <> tail}}]
+      end
+    else
+      if piped do [{"", %Edit{start: at, stop: close, text: "Kernel._shown_with(" <> show <> ") |> IO.laid(" <> pretty <> ", " <> width <> ")"}}] else
+        [{"", %Edit{start: at, stop: open + 1, text: "IO.laid(Kernel._shown_with("}}, {"", %Edit{start: comma, stop: close - 1, text: ", " <> show <> "), " <> pretty <> ", " <> width}}]
+      end
     end
   end
   # The parts of a text between its commas outside any bracket or string.
@@ -4500,8 +4520,8 @@ defmodule AlchemTagged do
     # (m.key's Kernel._fetch_( around a wrap of m that starts where it does,
     # Kernel._present(m).)
     # (The printer of a map's values, after a wrap of the map's call that
-    # ends where it does: Kernel._keyed_inspect((fn() ... end).(), fn ... end).)
-    (if e.stop == e.start do (if e.text == "Kernel._fetched(" or e.text == "  end" or String.starts_with?(e.text, ", fn keyed_shown_value") or String.contains?(e.text, "_ -> raise(\"no function clause matches the binary\")") do 1 else (if e.text == ") " or e.text == "Kernel._fetch_(" do 3 else (if String.contains?(e.text, " = %RuntimeError.RuntimeError{message: Kernel._exception(") do 4 else 2 end) end) end) else 0 end) - 4 * e.start
+    # ends where it does: Kernel._shown_said((fn() ... end).(), fn ... end).)
+    (if e.stop == e.start do (if e.text == "Kernel._fetched(" or e.text == "  end" or String.starts_with?(e.text, ", fn keyed_shown1 ->") or String.contains?(e.text, "_ -> raise(\"no function clause matches the binary\")") do 1 else (if e.text == ") " or e.text == "Kernel._fetch_(" do 3 else (if String.contains?(e.text, " = %RuntimeError.RuntimeError{message: Kernel._exception(") do 4 else 2 end) end) end) else 0 end) - 4 * e.start
   end
   def applied(text: string, edits: list[Edit]): string do
     # (An edit within the bytes another replaces is of text that goes: none,

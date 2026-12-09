@@ -680,11 +680,9 @@ def verify(compiler):
             keyed = '    m = %{1 => :a, d: :e}\n'
             cases = [('tuple_key', '    IO.inspect(%{{1, 2} => :a, 3 => :b})\n', "m.alc:3:16: a map's keys are of several types only where each is an integer, float, string, atom or boolean; these mix tuple[integer,integer] and integer (spec/alchem-mixed-keys.md)"),
                      ('keyword_update', keyed + '    IO.inspect(%{m | d: :f})\n', 'm.alc:4:22: a key written key: in an update of a map whose keys are of several types: write it :key => (spec/alchem-mixed-keys.md)'),
-                     ('map_filter', keyed + '    IO.inspect(Map.filter(m, fn {_, v} -> v == :a end))\n', 'm.alc:4:16: Map.filter of a map whose keys are of several types is not taken yet (spec/alchem-mixed-keys.md)'),
-                     ('json', keyed + '    IO.inspect(JSON.encode!(m))\n', 'm.alc:4:16: JSON.encode! of a map whose keys are of several types is not taken yet (spec/alchem-mixed-keys.md)'),
-                     ('inspect_within', keyed + '    IO.inspect({:ok, m})\n', 'm.alc:4:5: a map whose keys are of several types is inspected by itself, with no options: found it in tuple[atom,map[Binary.switch,atom]] (spec/alchem-mixed-keys.md)'),
-                     ('inspect_options', keyed + '    IO.inspect(m, label: "m")\n', 'm.alc:4:5: a map whose keys are of several types is inspected by itself, with no options: found it in map[Binary.switch,atom] (spec/alchem-mixed-keys.md)'),
-                     ('sort_keys', keyed + '    IO.inspect(Enum.sort(Map.keys(m)))\n', 'm.alc:4:16: Enum.sort needs values with an order (integers, floats, strings, booleans, or tuples and lists of them), which Binary.switch does not have')]
+                     ('map_new', keyed + '    IO.inspect(Map.new(m, fn {k, v} -> {k, v} end))\n', 'm.alc:4:16: Map.new of a map whose keys are of several types is not taken yet (spec/alchem-mixed-keys.md)'),
+                     ('set_keys', keyed + '    IO.inspect(MapSet.new(Map.keys(m)))\n', 'm.alc:4:16: MapSet.new of values of several types (integers, floats, strings, atoms or booleans together) is not taken: a set holds values of one type (spec/alchem-mixed-keys.md)'),
+                     ('inspect_limit', keyed + '    IO.inspect(m, limit: 2)\n', 'm.alc:4:5: a map whose keys are of several types is inspected with no options, or with pretty:, width: and label:, in a map, list or tuple: found it in map[Binary.switch,atom] (spec/alchem-mixed-keys.md)')]
             for name, body, said in cases:
                 _, done = program('refused-' + name, 'defmodule M do\n  def main() do\n' + body + '  end\nend\n', ['check'], None)
                 assert done.returncode != 0 and said in done.stdout + done.stderr, (name, done.stdout, done.stderr)

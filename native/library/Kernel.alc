@@ -3162,10 +3162,137 @@
         Kernel._keyed_join(rest, show, atoms, if done == "" do one else done <> ", " <> one end)
     end
   end
-#: _keyed_inspect/2 needs _keyed_shown/2
+#: _keyed_inspect/2 needs _keyed_shown/2 IO.laid_out/2
   def _keyed_inspect(m: map[string, v], show: fn[v, string]): map[string, v] do
-    IO.puts(Kernel._keyed_shown(m, show))
+    IO.puts(IO.laid_out(Kernel._keyed_shown(m, show), 80))
     m
+  end
+# inspect and IO.inspect of a value that holds such a map, written by a
+# function of its type the checker makes (AlchemTyping.keyed_show): the
+# text, laid out as IO.inspect lays it, after its label.
+#: _shown_with/2
+  def _shown_with(x: a, show: fn[a, string]): string do
+    show(x)
+  end
+#: _shown_id/1
+  def _shown_id(x: a): a do
+    x
+  end
+#: _shown_said/2 needs IO.laid_out/2
+  def _shown_said(x: a, show: fn[a, string]): a do
+    IO.puts(IO.laid_out(show(x), 80))
+    x
+  end
+#: _shown_labelled/5 needs IO.laid_out/2 IO.puts/2
+  def _shown_labelled(x: a, show: fn[a, string], label: string, width: integer, err: boolean): a do
+    text = label <> (if width < 0 do show(x) else IO.laid_out(show(x), width) end)
+    if err do IO.puts(:stderr, text) else IO.puts(text) end
+    x
+  end
+# Map functions with a callback, of such a map: the callback is given each
+# key as the value it stands for.
+#: _keyed_filter/2 needs _key_out/1 Map.filter/2
+  def _keyed_filter(m: map[string, v], f: fn[tuple[Binary.Switch__tagged, v], boolean]): map[string, v] do
+    Map.filter(m, fn {k, x} -> f({Kernel._key_out(k), x}) end)
+  end
+#: _keyed_reject/2 needs _key_out/1 Map.reject/2
+  def _keyed_reject(m: map[string, v], f: fn[tuple[Binary.Switch__tagged, v], boolean]): map[string, v] do
+    Map.reject(m, fn {k, x} -> f({Kernel._key_out(k), x}) end)
+  end
+#: _keyed_split_with/2 needs _key_out/1 Map.split_with/2
+  def _keyed_split_with(m: map[string, v], f: fn[tuple[Binary.Switch__tagged, v], boolean]): tuple[map[string, v], map[string, v]] do
+    Map.split_with(m, fn {k, x} -> f({Kernel._key_out(k), x}) end)
+  end
+#: _keyed_merge/3 needs _key_out/1 Map.merge/3
+  def _keyed_merge(left: map[string, v], right: map[string, v], f: fn[Binary.Switch__tagged, v, v, v]): map[string, v] do
+    Map.merge(left, right, fn k, a, b -> f(Kernel._key_out(k), a, b) end)
+  end
+#: _keyed_new/2 needs _key_switch/1 Map.new/1 Enum.map/2
+  def _keyed_new(l: list[a], f: fn[a, tuple[Binary.Switch__tagged, v]]): map[string, v] do
+    Map.new(Enum.map(l, fn x ->
+      p = f(x)
+      {Kernel._key_switch(elem(p, 0)), elem(p, 1)}
+    end))
+  end
+# Such a map as JSON: each key as its text (to_string), in the map's order.
+#: _key_text_of/1 needs _key_number/1 _key_float_value/1 Kernel.binary_part/3
+  def _key_text_of(k: string): string do
+    rank = binary_part(k, 0, 1)
+    rest = binary_part(k, 1, byte_size(k) - 1)
+    if rank == "4" or rank == "3" do rest else
+      if rank == "1" do Integer.to_string(Kernel._key_number(k)) else to_string(Kernel._key_float_value(k)) end
+    end
+  end
+#: _keyed_json/3 needs _key_text_of/1 Enum.map_join/3
+  def _keyed_json(m: map[string, v], enc: fn[v, string], said: fn[string, string]): string do
+    "{" <> Enum.map_join(Map.to_list(m), ",", fn {k, x} -> said(Kernel._key_text_of(k)) <> ":" <> enc(x) end) <> "}"
+  end
+#: _keyed_json_ok/3 needs _keyed_json/3
+  def _keyed_json_ok(m: map[string, v], enc: fn[v, string], said: fn[string, string]): result[string, string] do
+    ok(Kernel._keyed_json(m, enc, said))
+  end
+# A value of several plain types as JSON, said writing a string.
+#: _switch_json/2 needs Atom.to_string/1
+  def _switch_json(v: Binary.Switch__tagged, said: fn[string, string]): string do
+    case v do
+      Binary.Switch__tagged.__integer__1(x) -> Integer.to_string(x)
+      Binary.Switch__tagged.__float__1(x) -> to_string(x)
+      Binary.Switch__tagged.__boolean__1(x) -> if x do "true" else "false" end
+      Binary.Switch__tagged.__atom__1(x) -> said(Atom.to_string(x))
+      Binary.Switch__tagged.__string__1(x) -> said(x)
+    end
+  end
+# Values of several plain types in Elixir's term order: numbers by value,
+# then atoms (true and false among them) by name, then strings.
+#: _switch_rank/1
+  def _switch_rank(v: Binary.Switch__tagged): integer do
+    case v do
+      Binary.Switch__tagged.__integer__1(_) -> 0
+      Binary.Switch__tagged.__float__1(_) -> 0
+      Binary.Switch__tagged.__atom__1(_) -> 1
+      Binary.Switch__tagged.__boolean__1(_) -> 1
+      Binary.Switch__tagged.__string__1(_) -> 2
+    end
+  end
+#: _switch_name/1 needs Atom.to_string/1
+  def _switch_name(v: Binary.Switch__tagged): string do
+    case v do
+      Binary.Switch__tagged.__atom__1(x) -> Atom.to_string(x)
+      Binary.Switch__tagged.__boolean__1(x) -> if x do "true" else "false" end
+      Binary.Switch__tagged.__string__1(x) -> x
+      _ -> ""
+    end
+  end
+#: _switch_le?/2 needs _switch_rank/1 _number_whole/1 _number_float/1 _switch_name/1
+  def _switch_le?(a: Binary.Switch__tagged, b: Binary.Switch__tagged): boolean do
+    ra = Kernel._switch_rank(a)
+    rb = Kernel._switch_rank(b)
+    if ra != rb do ra < rb else
+      if ra == 0 do
+        case {Kernel._number_whole(a), Kernel._number_whole(b)} do
+          {some(x), some(y)} -> x <= y
+          _ -> Kernel._number_float(a) <= Kernel._number_float(b)
+        end
+      else
+        Kernel._switch_name(a) <= Kernel._switch_name(b)
+      end
+    end
+  end
+#: _switch_sort/1 needs _switch_le?/2 Enum.sort/2
+  def _switch_sort(l: list[Binary.Switch__tagged]): list[Binary.Switch__tagged] do
+    Enum.sort(l, fn a, b -> Kernel._switch_le?(a, b) end)
+  end
+#: _switch_sorted/2 needs _switch_le?/2 Enum.sort/2
+  def _switch_sorted(l: list[Binary.Switch__tagged], order: atom): list[Binary.Switch__tagged] do
+    if order == :desc do Enum.sort(l, fn a, b -> Kernel._switch_le?(b, a) end) else Enum.sort(l, fn a, b -> Kernel._switch_le?(a, b) end) end
+  end
+#: _switch_min/1 needs _switch_le?/2 Enum.reduce/2
+  def _switch_min(l: list[Binary.Switch__tagged]): Binary.Switch__tagged do
+    Enum.reduce(l, fn x, m -> if Kernel._switch_le?(m, x) do m else x end end)
+  end
+#: _switch_max/1 needs _switch_le?/2 Enum.reduce/2
+  def _switch_max(l: list[Binary.Switch__tagged]): Binary.Switch__tagged do
+    Enum.reduce(l, fn x, m -> if Kernel._switch_le?(x, m) do m else x end end)
   end
 # is_integer and the like of a value of several plain types, where the
 # answer is wanted as a value.
