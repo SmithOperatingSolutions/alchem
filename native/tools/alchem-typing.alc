@@ -8091,7 +8091,11 @@ defmodule AlchemTyping do
           {head, inner} = split(param)
           if head == "enum" do
             member_type = Enum.at(inner, 0, "")
-            expected = if tx(arg, "Kind") == "list" and its(arg, "Args") == [] and resolved?(member_type, vars, b) do "list[" <> instantiate(member_type, vars, b) <> "]" else present_list(c, arg, entry.name, scope, now) end
+            emptied_list = tx(arg, "Kind") == "list" and its(arg, "Args") == [] and resolved?(member_type, vars, b)
+            expected = if emptied_list do "list[" <> instantiate(member_type, vars, b) <> "]" else present_list(c, arg, entry.name, scope, now) end
+            # (An empty list a later argument typed, Enum.member?([], 1): the
+            # compiler is given it typed, witnessed.)
+            if emptied_list and typed_after?(args, i) do witnessed(c, arg, expected) end
             case empty_retry(c, arg, args, entry.name, scope, expected, now, gathered_ex(c, arg, scope, expected, now)) do
               error(s) -> error(s)
               ok({t0, next}) ->
@@ -10619,6 +10623,11 @@ defmodule AlchemTyping do
     start: tuple[list[integer], list[integer]] = {[], []}
     sorted = Enum.reduce(Enum.with_index(args), start, fn pair, sofar -> empty_placed(elem(pair, 0), elem(pair, 1), elem(sofar, 0), elem(sofar, 1)) end)
     elem(sorted, 0) ++ elem(sorted, 1)
+  end
+  # Whether the empty literal at i was typed after a plain value that
+  # follows it (empty_later).
+  def typed_after?(args: list[AlchemJson.J], i: integer): boolean do
+    Enum.any?(Enum.drop(args, i + 1), fn a -> not empty_literal?(a) and not (tx(a, "Kind") in ["lambda", "capture", "funcref"]) end)
   end
   def empty_placed(a: AlchemJson.J, i: integer, typed_first: list[integer], waiting: list[integer]): tuple[list[integer], list[integer]] do
     if empty_literal?(a) do {typed_first, waiting ++ [i]} else
