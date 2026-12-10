@@ -231,12 +231,97 @@
   defp uri_some(text: string, present: boolean): option[string] do
     if present do some(text) else none end
   end
-#: parse/1 needs new/1
+#: parse/1 needs default_port/1 _scheme_run/3 _upto/6 _authority_split/1 Binary.at/2 String.trim_leading/2 String.trim_trailing/2 Enum.at/3 Kernel.binary_part/3
+# Elixir's parse: the text split by RFC 3986's appendix B, unchecked, its
+# scheme lowered, and the authority split into user information, host and
+# port as Elixir's split_authority splits it.
   def parse(text: string): URI do
-    case URI.new(text) do
-      ok(uri) -> uri
-      error(_) -> %URI{scheme: none, userinfo: none, host: none, port: none, path: (if text == "" do none else some(text) end), query: none, fragment: none}
+    n = byte_size(text)
+    u_run = URI._scheme_run(text, 0, n)
+    scheme = if u_run > 0 and u_run < n and Binary.at(text, u_run) == 58 do some(String.downcase(binary_part(text, 0, u_run))) else none end
+    u_from = case scheme do
+      some(_) -> u_run + 1
+      none -> 0
     end
+    slashed = u_from + 1 < n and Binary.at(text, u_from) == 47 and Binary.at(text, u_from + 1) == 47
+    after_authority = if slashed do URI._upto(text, u_from + 2, n, 47, 63, 35) else u_from end
+    path_end = URI._upto(text, after_authority, n, 63, 35, -1)
+    query_end = if path_end < n and Binary.at(text, path_end) == 63 do URI._upto(text, path_end + 1, n, 35, -1, -1) else path_end end
+    query = if query_end > path_end do some(binary_part(text, path_end + 1, query_end - path_end - 1)) else none end
+    fragment = if query_end < n and Binary.at(text, query_end) == 35 do some(binary_part(text, query_end + 1, URI._upto(text, query_end + 1, n, 10, -1, -1) - query_end - 1)) else none end
+    path = binary_part(text, after_authority, path_end - after_authority)
+    no_bits: list[string] = []
+    u_bits = if slashed do URI._authority_split(binary_part(text, u_from + 2, after_authority - u_from - 2)) else no_bits end
+    ui_text = if length(u_bits) > 0 and Enum.at(u_bits, 0, "") != "" do some(Enum.at(u_bits, 0, "")) else none end
+    host = if slashed and length(u_bits) == 0 do some("") else if length(u_bits) > 0 and Enum.at(u_bits, 1, "") != "" do some(String.trim_trailing(String.trim_leading(Enum.at(u_bits, 1, ""), "["), "]")) else none end end
+    port_text = Enum.at(u_bits, 2, "")
+    trimmed = String.trim_leading(port_text, "0")
+    port = if port_text == "" or Enum.at(u_bits, 3, "") == "" do
+      case scheme do
+        some(name) -> URI.default_port(name)
+        none -> none
+      end
+    else
+      if trimmed == "" do some(0) else
+        if byte_size(trimmed) <= 6 and String.to_integer(trimmed) <= 65535 do some(String.to_integer(trimmed)) else none end
+      end
+    end
+    path_kept = if path == "" do none else some(path) end
+    %URI{scheme: scheme, userinfo: ui_text, host: host, port: port, path: path_kept, query: query, fragment: fragment}
+  end
+# The length of the run of scheme characters that starts text, a letter
+# then letters, digits, +, - and .; 0 where text does not start with a letter.
+#: _scheme_run/3 needs Binary.at/2
+  def _scheme_run(text: string, i: integer, n: integer): integer do
+    if i >= n do i else
+      b = Binary.at(text, i)
+      letter = (b >= 97 and b <= 122) or (b >= 65 and b <= 90)
+      if letter or (i > 0 and ((b >= 48 and b <= 57) or b == 43 or b == 45 or b == 46)) do URI._scheme_run(text, i + 1, n) else i end
+    end
+  end
+# The first position from i of a byte of stops, else n.
+#: _upto/6 needs Binary.at/2
+  def _upto(text: string, i: integer, n: integer, s1: integer, s2: integer, s3: integer): integer do
+    b = if i >= n do -1 else Binary.at(text, i) end
+    if i >= n or b == s1 or b == s2 or b == s3 do i else URI._upto(text, i + 1, n, s1, s2, s3) end
+  end
+# An authority as Elixir's split_authority reads it: the user information
+# (to the last @ before a line break), the host ([...] of letters, digits, :
+# and ., else to the first :), the digits after a : that follows, and "1"
+# where that : is there. [] for "//" alone.
+#: _authority_split/1 needs _upto/6 _last_at/2 _bracket_run/3 _digit_run/3 Binary.at/2 Kernel.binary_part/3
+  def _authority_split(a: string): list[string] do
+    n = byte_size(a)
+    u_nl = URI._upto(a, 0, n, 10, -1, -1)
+    u_at = URI._last_at(a, u_nl - 1)
+    ui_text = if u_at >= 0 do binary_part(a, 0, u_at) else "" end
+    h = u_at + 1
+    u_close = if h < n and Binary.at(a, h) == 91 do URI._bracket_run(a, h + 1, n) else -1 end
+    host_end = if u_close >= 0 do u_close + 1 else URI._upto(a, h, n, 58, -1, -1) end
+    u_colon = host_end < n and Binary.at(a, host_end) == 58
+    digits_end = if u_colon do URI._digit_run(a, host_end + 1, n) else host_end end
+    no_bits: list[string] = []
+    port_digits = if u_colon do binary_part(a, host_end + 1, digits_end - host_end - 1) else "" end
+    flag = if u_colon do "1" else "" end
+    if n == 0 do no_bits else [ui_text, binary_part(a, h, host_end - h), port_digits, flag] end
+  end
+#: _last_at/2 needs Binary.at/2
+  def _last_at(a: string, i: integer): integer do
+    if i < 0 or Binary.at(a, i) == 64 do i else URI._last_at(a, i - 1) end
+  end
+# The position of the ] that closes a run of letters, digits, : and ., else -1.
+#: _bracket_run/3 needs Binary.at/2
+  def _bracket_run(a: string, i: integer, n: integer): integer do
+    if i >= n do -1 else
+      b = Binary.at(a, i)
+      if b == 93 do i else
+        if (b >= 97 and b <= 122) or (b >= 65 and b <= 90) or (b >= 48 and b <= 58) or b == 46 do URI._bracket_run(a, i + 1, n) else -1 end
+      end
+    end
+  end
+#: _digit_run/3 needs Binary.at/2
+  def _digit_run(a: string, i: integer, n: integer): integer do
+    if i < n and Binary.at(a, i) >= 48 and Binary.at(a, i) <= 57 do URI._digit_run(a, i + 1, n) else i end
   end
 #: to_string/1 needs default_port/1 Kernel._carrying/2
 # Elixir's String.Chars.URI: the scheme, "//" and the authority where there
