@@ -189,18 +189,35 @@ def compiled(compiler, source):
             fcntl.flock(lock, fcntl.LOCK_EX)
         except ImportError:
             pass
+        # The lock is this key's alone: another build may remove the image
+        # between its being found and read, and it is then made again.
         if image.exists():
-            os.utime(image)
-            return subprocess.CompletedProcess([str(compiler)], 0, image.read_bytes(), b'')
+            try:
+                os.utime(image)
+                return subprocess.CompletedProcess([str(compiler)], 0, image.read_bytes(), b'')
+            except FileNotFoundError:
+                pass
         made = subprocess.run([str(compiler)], input=source, capture_output=True, env={'PATH': ''}, timeout=1800)
         if made.returncode == 0 and not made.stderr:
             staged = held / f'{key}.{os.getpid()}'
             staged.write_bytes(made.stdout)
             staged.replace(image)
-            # The twelve used last are kept.
-            for old in sorted((p for p in held.iterdir() if len(p.name) == 64), key=lambda p: p.stat().st_mtime)[:-12]:
-                old.unlink(missing_ok=True)
+            _pruned(held, 12)
         return made
+
+
+def _pruned(held, kept):
+    """The kept images used last stay; the rest go. Another build may remove
+    one between its being listed and looked at: it is passed over."""
+    used = []
+    for p in held.iterdir():
+        if len(p.name) == 64:
+            try:
+                used.append((p.stat().st_mtime, p))
+            except FileNotFoundError:
+                pass
+    for _, old in sorted(used)[:-kept]:
+        old.unlink(missing_ok=True)
 
 
 def refused_in(compiler, source, entry=None):
