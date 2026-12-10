@@ -269,6 +269,9 @@ MACRO_FILES = {
     'forever.alc': macro_local('    IO.puts(Integer.to_string(again(1)))\n', '  defmacro again(v) do\n    quote do\n      again(unquote(v))\n    end\n  end\n\n'),
     'guard.alc': macro_local('    IO.puts(Integer.to_string(f(3)))\n', MACRO_TWICE + '  def f(x: integer): integer when twice(x) > "a" do\n    1\n  end\n\n  def f(x: integer): integer do\n    0\n  end\n\n'),
     'hygiene.alc': macro_local('    shown = 1\n    report(2)\n    IO.puts(shown)\n', '  defmacro report(v) do\n    quote do\n      shown = unquote(v)\n      IO.puts(Integer.to_string(shown))\n    end\n  end\n\n'),
+    # A value a macro pipes into IO.puts has no text where the macro is
+    # called: refused there, not left to the compiler (#444).
+    'piped.alc': macro_local('    shout(3)\n', '  defmacro shout(v) do\n    quote do\n      said = unquote(v)\n      said |> IO.puts()\n    end\n  end\n\n'),
 }
 MACRO_LINES=[line for name in MACRO_FILES if name != 'shapes.alc' for line in (['check', name], ['check', '--json', name])]
 SCENES=[
@@ -337,7 +340,20 @@ def surroundings(home,pinned=False,building=False):
     return {**{name:os.environ[name] for name in ('SystemRoot','SystemDrive','TEMP','TMP','PATH') if name in os.environ},'USERPROFILE':str(home),**go}
 
 
+# What the native compiler says where it cannot compile a program it took:
+# never what a command is meant to say, so never a departure recorded as
+# meant (scripts/generate-command-cases.py records alchem's answers).
+BARE='E_COMPILE: the native compiler does not take something'
+
+
+def unmeant(known):
+    """The departures the cases record that are the native compiler failing
+    to compile a program it took, not an answer meant."""
+    return [(s['name'],s['lines'][i]) for s in known for i in s.get('departs',[]) if any(BARE in text for text in s['runs'][i][1:])]
+
+
 def against(pinned,alchem):
+    assert not unmeant(cases()),('departures that are a program alchem could not compile',unmeant(cases()))
     count=0
     for recorded in cases():
         name,files,lines=recorded['name'],recorded['files'],recorded['lines']
@@ -363,6 +379,7 @@ def platform(compiler):
 
 def verify(compiler):
     known=cases()
+    assert not unmeant(known),('departures that are a program alchem could not compile',unmeant(known))
     # Where the repository is not there the scene of its files is the cases'.
     mine=[[name,files,lines] for name,files,lines in SCENES if name!='files' or TREE]
     assert mine==[[s['name'],s['files'],s['lines']] for s in known if s['name']!='files' or TREE],'harness/commands-cases.json.xz is not of these scenes: run scripts/generate-command-cases.py'
