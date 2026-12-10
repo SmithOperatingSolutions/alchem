@@ -61,25 +61,26 @@ import threads
 
 ROOT = Path(__file__).resolve().parents[1]
 REPOSITORY = ROOT.parent
-FLOOR = 847
+FLOOR = 883
 # Each module's floor, as FLOOR is the whole's (tenths of a percent): no
 # module may run less, and a floor only goes up (held).
 # The modules of processes, sockets and timers get one function's room
 # below what the suites run, as one of their functions may run or not by
 # time (a retry, a timeout); the others none.
 MODULE_FLOORS = {
-    'ANSI': 1000, 'Agent': 967, 'Atom': 1000, 'Base': 951, 'Binary': 896,
+    'ANSI': 1000, 'Agent': 967, 'Atom': 1000, 'Base': 967, 'Binary': 896,
     'Calendar': 1000, 'Crypto': 1000, 'Date': 1000, 'DateTime': 1000,
     'DiskStore': 970, 'Duration': 1000, 'DynamicSupervisor': 954,
-    'Enum': 578, 'ErlangMath': 819, 'File': 1000, 'Function': 1000,
+    'Enum': 982, 'ErlangMath': 819, 'File': 1000, 'Function': 1000,
     'Gen': 1000, 'HTTP': 931, 'IO': 888, 'Integer': 1000, 'JSON': 896,
     'Kernel': 771, 'Keyword': 980, 'List': 781, 'Logger': 845, 'Map': 970,
-    'MapSet': 840, 'Markup': 1000, 'NIF': 916, 'NaiveDateTime': 1000,
+    'MapSet': 920, 'Markup': 1000, 'NIF': 916, 'NaiveDateTime': 1000,
     'Node': 392, 'OptionParser': 800, 'Path': 1000, 'Port': 966,
     'Process': 890, 'Range': 1000, 'Regex': 975, 'Registry': 946,
-    'Server': 960, 'Stream': 978, 'String': 923, 'Supervisor': 897,
+    'Server': 960, 'Stream': 978, 'String': 942, 'Supervisor': 897,
     'System': 1000, 'TCP': 879, 'TLS': 751, 'Task': 964, 'Testing': 925,
-    'Time': 1000, 'UDP': 923, 'URI': 918, 'Version': 1000, 'WebSocket': 978,
+    'Time': 1000, 'UDP': 923, 'URI': 918, 'Version': 1000,
+    'WebSocket': 978,
 }
 # The functions the suites cannot run on Linux, where the count is taken,
 # and why; they are left out of it. The gate fails where the library holds

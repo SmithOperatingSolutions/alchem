@@ -626,8 +626,10 @@ def verify(compiler, part=None):
     the checks' gate and its few threads."""
     # The type matrices are what their generator writes from its table: a
     # cell changes there, not in a module.
-    stale = subprocess.run(['python3', str(ROOT / 'scripts/generate-type-matrices.py'), '--check'], capture_output=True, text=True)
-    assert stale.returncode == 0, stale.stdout + stale.stderr
+    # So are the modules of the library's forms (generate-library-variants).
+    for generator in ('generate-type-matrices.py', 'generate-library-variants.py'):
+        stale = subprocess.run(['python3', str(ROOT / 'scripts' / generator), '--check'], capture_output=True, text=True)
+        assert stale.returncode == 0, stale.stdout + stale.stderr
     spec = spec_from_file_location('build_alchem', ROOT / 'scripts/build-alchem.py')
     builder = module_from_spec(spec)
     spec.loader.exec_module(builder)
