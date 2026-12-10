@@ -4455,7 +4455,7 @@ defmodule AlchemTyping do
   def rescued_in(c: Ctx, p: AlchemJson.J, plain: AlchemJson.J): result[tuple[string, AlchemJson.J], tuple[string, string]] do
     kind = tx(p, "Type")
     if String.starts_with?(kind, "[") do rescued_any(c, p, plain, String.split(String.slice(kind, 1, String.length(kind) - 2), ", ")) else
-    if kind in ["ArithmeticError", "ArgumentError", "BadBooleanError", "BadMapError", "KeyError", "MatchError", "CaseClauseError", "Enum.OutOfBoundsError", "Enum.EmptyError", "OptionParser.ParseError", "FunctionClauseError", "Protocol.UndefinedError"] and not Enum.any?(c.functions, fn {_, f} -> names_module?(f, kind) end) do
+    if kind in ["ArithmeticError", "ArgumentError", "BadBooleanError", "BadMapError", "KeyError", "MatchError", "CaseClauseError", "Enum.OutOfBoundsError", "Enum.EmptyError", "OptionParser.ParseError", "FunctionClauseError", "Protocol.UndefinedError", "ExUnit.AssertionError"] and not exception?(c, kind) do
       # Elixir's exception of a failure of the runtime, which the program
       # does not raise itself: the arm takes a failure of that kind, its
       # message bound (-39, Kernel._failed).
@@ -4473,8 +4473,8 @@ defmodule AlchemTyping do
   # the program does not raise itself, the arm given the failure's message
   # (-39 of them all, Kernel._failed).
   def rescued_any(c: Ctx, p: AlchemJson.J, plain: AlchemJson.J, kinds: list[string]): result[tuple[string, AlchemJson.J], tuple[string, string]] do
-    runtime = ["ArithmeticError", "ArgumentError", "BadBooleanError", "BadMapError", "KeyError", "MatchError", "CaseClauseError", "Enum.OutOfBoundsError", "Enum.EmptyError", "OptionParser.ParseError", "FunctionClauseError", "Protocol.UndefinedError", "RuntimeError"]
-    case Enum.find(kinds, fn k -> not (k in runtime) or Enum.any?(c.functions, fn {_, f} -> names_module?(f, k) end) end) do
+    runtime = ["ArithmeticError", "ArgumentError", "BadBooleanError", "BadMapError", "KeyError", "MatchError", "CaseClauseError", "Enum.OutOfBoundsError", "Enum.EmptyError", "OptionParser.ParseError", "FunctionClauseError", "Protocol.UndefinedError", "RuntimeError", "ExUnit.AssertionError"]
+    case Enum.find(kinds, fn k -> not (k in runtime) or exception?(c, k) end) do
       some(k) -> error(at(p, "rescue of a list takes the exceptions of the runtime's failures, which the program does not raise itself; " <> k <> " is not one; write an arm of its own for it"))
       none ->
         note(c, Note.tagged(current_source(c), num(p, "Line"), num(p, "Column"), Enum.join(kinds, "|"), -39))
@@ -7441,9 +7441,22 @@ defmodule AlchemTyping do
       _ -> []
     end
   end
+  # assert_raise(Module, fn) of an exception the program declares or
+  # raises itself: a failure's exception is told by its message
+  # (Kernel._failed), which says nothing of this one, so the function is
+  # given within one that takes that exception by its type and fails with
+  # its message marked (the byte 2), Kernel._raised_as running it.
+  def asserted_own(c: Ctx, e: AlchemJson.J): boolean do
+    args = its(e, "Args")
+    module = tx(Enum.at(args, 0, nojson()), "Name")
+    if tx(e, "Name") != "assert_raise" or length(args) < 2 or module == "" or not exception?(c, module) do false else
+      present(c, List.last(args, nojson()), "\u{1C}fn -> try do Kernel._raised_as\u{1D} rescue raised__e in " <> exception_name(c, module) <> " -> raise(\"\\u{2}\" <> raised__e.message) end end")
+    end
+  end
   def plain_call(c: Ctx, e0: AlchemJson.J, scope: map[string, string], want: string, st: boolean, f: Flow): result[tuple[string, Flow], tuple[string, string]] do
     n0 = tx(e0, "Name")
     args0 = its(e0, "Args")
+    asserted_own(c, e0)
     if n0 == "Kernel.__receive" or n0 == "__receive" do received(c, e0, scope, f) else
     if n0 == "Process.exit" and length(args0) == 2 and Map.has_key?(c.names, "message:EXIT/2") do exit_trapped(c, e0, scope, f) else
     if match_pattern?(c, e0, scope, f) do pattern_matched(c, e0, scope, want, st, f) else
