@@ -904,27 +904,38 @@
     String.starts_with?(m, "assertion failed")
   end
 # A failure whose message does not tell its kind (an assertion's: flunk,
-# refute, assert_raise) carries it: the failing process's record holds the
-# kind's name (word 384) and the address of the message raised (392), and
-# _kind_of gives the kind for that failure alone; a later failure, of
-# another message, is not taken for it.
-#: _raise_kind/2 needs Process._g/0
+# refute, assert_raise; File.Error) carries it: the failing process's
+# record holds the kind's name (word 384) and the address of the message
+# raised (392), or, where the program runs no processes, the program's
+# state (words 160 and 168); _kind_of gives the kind for that failure
+# alone, so a later failure of another message is not taken for it.
+#: _raise_kind/2 needs _carrying/2
   def _raise_kind(k: string, m: string): tuple[] do
-    p = Sys.peek(Process._g())
-    Sys.poke(p + 384, Sys.__word(k))
-    Sys.poke(p + 392, Sys.addr(m))
-    if m == m do raise(m) end
+    if Kernel._carrying(k, m) == m do raise(m) end
     {}
+  end
+# A message raise is then given, carrying the kind k: raise(Kernel.
+# _carrying(k, m)) where the raise must stand in for a value.
+#: _carrying/2 needs _kind_at/1 _running/0
+  def _carrying(k: string, m: string): string do
+    at = Kernel._kind_at(Kernel._running())
+    Sys.poke(at, Sys.__word(k))
+    Sys.poke(at + 8, Sys.addr(m))
+    m
+  end
+# Where the kind of a failure of the process whose record is p is kept.
+#: _kind_at/1 needs Sys.state/0
+  def _kind_at(p: integer): integer do
+    if p == 0 do Sys.state() + 160 else p + 384 end
   end
 # The kind the failure m carries in the process whose record is p; "" for
 # none.
-#: _kind_of/2
+#: _kind_of/2 needs _kind_at/1
   def _kind_of(p: integer, m: string): string do
-    if p == 0 do "" else
-      if Sys.peek(p + 384) == 0 or Sys.peek(p + 392) != Sys.addr(m) do "" else
-        k: string = Sys.__cast(Sys.peek(p + 384))
-        k
-      end
+    at = Kernel._kind_at(p)
+    if Sys.peek(at) == 0 or Sys.peek(at + 8) != Sys.addr(m) do "" else
+      k: string = Sys.__cast(Sys.peek(at))
+      k
     end
   end
 # The record of the process running; 0 where the program runs none.
