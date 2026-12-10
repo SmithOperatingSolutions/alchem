@@ -867,9 +867,9 @@
       # A tuple has no text of its own to be a key, as in Elixir.
       if Sys.byte(k + 2) == 5 do JSON.err("protocol String.Chars not implemented for Tuple\n\nGot value:\n\n    " <> t <> "\n") else
         JSON.sep(s, if lo == 0 do 1 else 0 end)
-        if Sys.byte(k + 2) == 2 or Sys.byte(k + 2) == 22 do JSON.quote(s, x + 8, Sys.peek(x)) else JSON.quote(s, Sys.addr(t), byte_size(t)) end
+        q = if Sys.byte(k + 2) == 2 or Sys.byte(k + 2) == 22 do JSON.quote(s, x + 8, Sys.peek(x)) else JSON.quote(s, Sys.addr(t), byte_size(t)) end
         JSON.colon(s)
-        JSON.enc(s, Sys.peek(p + lo * 16 + 8), JSON.nx(k))
+        if q != 0 do q else JSON.enc(s, Sys.peek(p + lo * 16 + 8), JSON.nx(k)) end
       end
     else
       e = JSON.pair(s, p, k, lo, m)
@@ -968,29 +968,35 @@
   end
 # A string as Elixir's JSON writes it: ", \ and the control characters
 # escaped (\uXXXX of upper-case digits where there is no short escape),
-# the rest as it is; bytes that are no character as U+FFFD.
+# the rest as it is. Bytes that are not UTF-8 fail as in Elixir, with
+# Erlang's error: the byte that cannot stand where it is, or
+# :unexpected_end where the text ends inside a character (JSON.u8). 0, or
+# the bytes of the message.
 #: quote/3 needs putc/2 qs/3
   def quote(s: integer, a: integer, n: integer): integer do
     JSON.putc(s, 34)
-    JSON.qs(s, a, n)
+    e = JSON.qs(s, a, n)
     JSON.putc(s, 34)
+    e
   end
 #: qs/3 needs qs/3 qsk/5
   def qs(s: integer, a: integer, n: integer): integer do
     u = JSON.qsk(s, a, n, 0, 300)
-    if u < n do JSON.qs(s, a + u, n - u) else 0 end
+    if u < 0 do 0 - u else if u < n do JSON.qs(s, a + u, n - u) else 0 end end
   end
-#: qsk/5 needs Sys.rune/2 put/3 putw/3 qc/2 qsk/5 safe/3
+# Where the bytes from i on are written up to, after at most k characters
+# that need care; minus the message's address when they are not UTF-8.
+#: qsk/5 needs err/1 put/3 qc/2 qsk/5 safe/3 u8/3
   def qsk(s: integer, a: integer, n: integer, i: integer, k: integer): integer do
     j = JSON.safe(a, n, i)
     c = if j < n do Sys.byte(a + j) else 0 end
-    v = if c >= 128 do Sys.rune(a + j, n - j) else 0 end
-    w = if v == 0 or v == 2162685 do 1 else div(v, 2097152) end
-    r = rem(v, 2097152)
+    w = if c >= 128 do JSON.u8(a, n, j) else 1 end
     JSON.put(s, a + i, j - i)
     if j >= n or k == 0 do j else
-      if c < 128 do JSON.qc(s, c) else if w == 1 do JSON.putw(s, 12435439, 3) else JSON.put(s, a + j, w) end end
-      JSON.qsk(s, a, n, j + w, k - 1)
+      if w == -1 do 0 - JSON.err("Erlang error: :unexpected_end") else if w < -1 do 0 - JSON.err("Erlang error: {:invalid_byte, " <> Integer.to_string(Sys.byte(a + j - w - 2)) <> "}") else
+        if c < 128 do JSON.qc(s, c) else JSON.put(s, a + j, w) end
+        JSON.qsk(s, a, n, j + w, k - 1)
+      end end
     end
   end
 #: safe/3 needs safe/3 safek/4
@@ -1032,6 +1038,13 @@
     JSON.shut(s)
     r
   end
+# A failure of writing: an ErlangError for what Erlang's json refuses (text
+# that is not UTF-8), as in Elixir; else the message alone.
+#: raised/1 needs Kernel._carrying/2 String.starts_with?/2
+  def raised(m: string): integer do
+    if String.starts_with?(m, "Erlang error: ") do raise(Kernel._carrying("ErlangError", m)) end
+    raise(m)
+  end
 # JSON.encode(value), JSON.encode!(value) and JSON.encode!(value, options)
 # as the compiler passes them (native-json.alc).
 #: encode/2 needs write/3 written/1
@@ -1040,18 +1053,18 @@
     r = JSON.written(s)
     if Sys.peek(s + 24) != 0 do error(r) else ok(r) end
   end
-#: encode!/2 needs write/3 written/1
+#: encode!/2 needs raised/1 write/3 written/1
   def encode!(w: integer, k: integer): string do
     s = JSON.write(w, k, 0)
     r = JSON.written(s)
-    if Sys.peek(s + 24) != 0 do raise(r) end
+    if Sys.peek(s + 24) != 0 do JSON.raised(r) end
     r
   end
-#: encode!/3 needs Enum.any?/2 write/3 written/1
+#: encode!/3 needs Enum.any?/2 raised/1 write/3 written/1
   def encode!(w: integer, o: list[tuple[atom, boolean]], k: integer): string do
     s = JSON.write(w, k, 0)
     r = JSON.written(s)
-    if Sys.peek(s + 24) != 0 do raise(r) end
+    if Sys.peek(s + 24) != 0 do JSON.raised(r) end
     if Enum.any?(o, fn x -> elem(x, 0) != :pretty end) do raise("JSON.encode! takes pretty:") end
     # Go's json.Indent, which the pinned runtime lays the text out with,
     # refuses +Inf, -Inf and NaN, and the runtime then has no text at all.

@@ -213,9 +213,20 @@ integer part, `.0e` and the exponent, a zero alone without its sign, so
 `-0e5` is `0.0` as in Elixir). An integer that does not fit 64 bits is the
 nearest float, where Elixir has a big integer.
 
+## Writing text
+
+A string is written as Elixir's JSON writes it: `"`, `\` and the control
+characters escaped (`\uXXXX` of upper-case digits where there is no short
+escape), the rest as it is. A string that is not UTF-8 (`JSON.u8`), as a
+value or as a map's key, fails as Erlang's `json:encode` fails:
+`encode!` raises `ErlangError`, `Erlang error: {:invalid_byte, byte}` for
+the first byte that cannot stand where it is, or `Erlang error:
+:unexpected_end` where the string ends inside a character (`JSON.raised`);
+`encode` gives that message as its error.
+
 ## The library file
 
-`library/JSON.alc` has an entry for every function (147), each with the
+`library/JSON.alc` has an entry for every function (155), each with the
 functions it needs (`scripts/check-library-needs.py` finds none missing),
 so a program gets what it calls and what that calls: one that only decodes
 gets the reader of text and nothing of the writer or of `decode_as`.

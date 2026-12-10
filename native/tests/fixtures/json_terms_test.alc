@@ -327,4 +327,48 @@ defmodule JsonTermsTest do
       assert said == "invalid byte 50 at position (byte offset) 3"
     end
   end
+
+  describe "writing text that is not UTF-8" do
+    test "encode! raises Erlang's error, as Elixir's JSON does" do
+      rows = [
+        {"a\xFFb", "Erlang error: {:invalid_byte, 255}"},
+        {"\xE2\x82", "Erlang error: :unexpected_end"},
+        {"ok \xE2\x82 x", "Erlang error: {:invalid_byte, 32}"},
+        {"\xC3", "Erlang error: :unexpected_end"},
+        {"\xED\xA0\x80", "Erlang error: {:invalid_byte, 160}"},
+        {"\xF4\x90\x80\x80", "Erlang error: {:invalid_byte, 144}"},
+        {"\xC3\xA9\xFF", "Erlang error: {:invalid_byte, 255}"},
+        {"\xC0\xAF", "Erlang error: {:invalid_byte, 192}"},
+        {"\xF5", "Erlang error: {:invalid_byte, 245}"},
+        {"\x80", "Erlang error: {:invalid_byte, 128}"},
+        {"\xE0\x80\x80", "Erlang error: {:invalid_byte, 128}"},
+        {"\xF0\x8F\xBF\xBF", "Erlang error: {:invalid_byte, 143}"},
+        {"\xEF\xBF\xBD\xFF", "Erlang error: {:invalid_byte, 255}"},
+        {"abc\xF0\x9F\x98", "Erlang error: :unexpected_end"},
+        {"\xF0\x9F\x98\x80\xF0", "Erlang error: :unexpected_end"},
+        {"\x7F\x01\xFF", "Erlang error: {:invalid_byte, 255}"}
+      ]
+      for {text, said} <- rows do
+        message = try do
+          JSON.encode!(text)
+          "no failure"
+        rescue
+          e in ErlangError -> Exception.message(e)
+        end
+        assert message == said
+      end
+    end
+
+    test "the text fails inside a list, as a map's key and as a map's value" do
+      assert_raise(ErlangError, "Erlang error: {:invalid_byte, 255}", fn -> JSON.encode!(["ok", "x\xFF"]) end)
+      assert_raise(ErlangError, "Erlang error: {:invalid_byte, 255}", fn -> JSON.encode!(%{"k\xFF" => 1}) end)
+      assert_raise(ErlangError, "Erlang error: :unexpected_end", fn -> JSON.encode!(%{"k" => "\xC3"}) end)
+    end
+
+    test "UTF-8 of every length, and control characters, are written as Elixir writes them" do
+      assert JSON.encode!("a\u00e9\u20ac\u{1F600}") == "\"a\u00e9\u20ac\u{1F600}\""
+      assert JSON.encode!("\x7F\x01\t") == "\"\x7F\\u0001\\t\""
+      assert JSON.encode!(["\u{10FFFF}", "\u{FFFD}"]) == "[\"\u{10FFFF}\",\"\u{FFFD}\"]"
+    end
+  end
 end
