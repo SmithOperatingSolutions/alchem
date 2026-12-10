@@ -11190,10 +11190,15 @@ defmodule AlchemTyping do
       end
     end
   end
+  # (A capture, &(&1 * 2) or &String.upcase/1 of the library, is hinted as
+  # an fn of as many parameters: the capture the reference is read as has
+  # its place, spot.)
   def fn_hinted_one(c: Ctx, s: AlchemJson.J, rest: list[AlchemJson.J], scope: map[string, string], f: Flow): map[string, string] do
-    e = g(s, "Expr")
+    e0 = g(s, "Expr")
+    e = if tx(e0, "Kind") == "funcref" do builtin_reference(c, e0) else e0 end
     pattern = g(s, "Pattern")
-    if tx(s, "Kind") != "bind" or tx(s, "Declared") != "" or tx(e, "Kind") != "lambda" or tx(pattern, "Kind") != "name" or its(e, "Params") == [] or Enum.any?(its(e, "Params"), fn p -> tx(p, "Type") != "" end) do scope else
+    count = hinted_count(e)
+    if tx(s, "Kind") != "bind" or tx(s, "Declared") != "" or tx(pattern, "Kind") != "name" or count == 0 do scope else
       case first_invoke(AlchemJson.J.list(rest), tx(pattern, "Name")) do
         some(call) ->
           # (A parameter whose values the fn's clauses tell apart by what
@@ -11202,7 +11207,7 @@ defmodule AlchemTyping do
           # (Each later call's value is a shape of them: invokes_shaped.)
           invokes_shaped(c, e, invokes_within(AlchemJson.J.list(rest), tx(pattern, "Name")), scope, f)
           types = Enum.map(Enum.with_index(its(call, "Args")), fn {a, i} -> told_hint(c, e, a, i, scope, f) end)
-          if "" in types or length(types) != length(its(e, "Params")) do scope else Map.put(scope, "fn@" <> spot(e), Enum.join(types, "\u{1F}") <> "\u{1E}" <> spot(pattern)) end
+          if "" in types or length(types) != count do scope else Map.put(scope, "fn@" <> spot(e), Enum.join(types, "\u{1F}") <> "\u{1E}" <> spot(pattern)) end
         none ->
           # (Or given whole to Enum's function of a list, Enum.map(list, f):
           # each value its parameter, and a reduce's accumulator its second.)
@@ -11214,11 +11219,20 @@ defmodule AlchemTyping do
                 none -> ""
               end
               acc = if length(its(call, "Args")) == 3 do shape_type(c, Enum.at(its(call, "Args"), 1, nojson()), scope, f) else "" end
-              types = if length(its(e, "Params")) == 1 do [each] else (if length(its(e, "Params")) == 2 and acc != "" do [each, acc] else [""] end) end
+              types = if count == 1 do [each] else (if count == 2 and acc != "" do [each, acc] else [""] end) end
               if "" in types do scope else Map.put(scope, "fn@" <> spot(e), Enum.join(types, "\u{1F}") <> "\u{1E}" <> spot(pattern)) end
             none -> scope
           end
       end
+    end
+  end
+  # The parameters of an fn of no written types, or of a capture; 0 for
+  # anything else.
+  def hinted_count(e: AlchemJson.J): integer do
+    case tx(e, "Kind") do
+      "lambda" -> if Enum.any?(its(e, "Params"), fn p -> tx(p, "Type") != "" end) do 0 else length(its(e, "Params")) end
+      "capture" -> num(g(e, "Value"), "Integer")
+      _ -> 0
     end
   end
   # name = [] whose later uses take a list of any type (IO.inspect,
