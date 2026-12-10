@@ -15,7 +15,12 @@ it, once, what it checks and what is measured besides:
   tests of examples/kv, which that gate checks;
 - the programs of tests/elixir, as Alchem and as Elixir writes them
   (programs), compared there with Elixir's answers
-  (harness/elixir_programs.py): one run, for both.
+  (harness/elixir_programs.py): one run, for both;
+- the programs of the gates nodes, tls and native_functions (gates), which
+  reach what no test file can: other nodes, TLS with Python's ssl, curl
+  and openssl, and libraries of C. They are gates no more: the suites run
+  them, once, with the compiler built from the same copy (bare) and the
+  counting alchem in place of their own, and fail as they failed.
 
 The test files ran twice before, once for this number: the counting
 alchem runs them as fast as alchem does (32 s for both, the files of
@@ -61,26 +66,27 @@ import threads
 
 ROOT = Path(__file__).resolve().parents[1]
 REPOSITORY = ROOT.parent
-FLOOR = 909
+FLOOR = 968
 # Each module's floor, as FLOOR is the whole's (tenths of a percent): no
 # module may run less, and a floor only goes up (held).
 # The modules of processes, sockets and timers get one function's room
 # below what the suites run, as one of their functions may run or not by
-# time (a retry, a timeout); the others none.
+# time (a retry, a timeout); TLS three, as the servers of Python's ssl a
+# machine's Python cannot set up are passed over (harness/tls.py); the
+# others none. FLOOR is two tenths below the share, for the same reasons.
 MODULE_FLOORS = {
     'ANSI': 1000, 'Agent': 967, 'Atom': 1000, 'Base': 1000, 'Binary': 896,
     'Calendar': 1000, 'Crypto': 1000, 'Date': 1000, 'DateTime': 1000,
-    'DiskStore': 970, 'Duration': 1000, 'DynamicSupervisor': 977,
-    'Enum': 996, 'ErlangMath': 980, 'File': 1000, 'Function': 1000,
-    'Gen': 1000, 'HTTP': 931, 'IO': 1000, 'Integer': 1000, 'JSON': 900,
-    'Kernel': 804, 'Keyword': 980, 'List': 1000, 'Logger': 1000, 'Map': 1000,
-    'MapSet': 920, 'Markup': 1000, 'NIF': 916, 'NaiveDateTime': 1000,
-    'Node': 392, 'OptionParser': 800, 'Path': 1000, 'Port': 966,
-    'Process': 890, 'Range': 1000, 'Regex': 975, 'Registry': 982,
-    'Server': 960, 'Stream': 1000, 'String': 980, 'Supervisor': 974,
-    'System': 1000, 'TCP': 879, 'TLS': 751, 'Task': 964, 'Testing': 925,
-    'Time': 1000, 'UDP': 923, 'URI': 1000, 'Version': 1000,
-    'WebSocket': 978,
+    'DiskStore': 970, 'Duration': 1000, 'DynamicSupervisor': 977, 'Enum': 996,
+    'ErlangMath': 980, 'File': 1000, 'Function': 1000, 'Gen': 1000,
+    'HTTP': 942, 'IO': 1000, 'Integer': 1000, 'JSON': 915, 'Kernel': 920,
+    'Keyword': 1000, 'List': 1000, 'Logger': 1000, 'Map': 1000, 'MapSet': 920,
+    'Markup': 1000, 'NIF': 1000, 'NaiveDateTime': 1000, 'Node': 987,
+    'OptionParser': 800, 'Path': 1000, 'Port': 966, 'Process': 923,
+    'Range': 1000, 'Regex': 975, 'Registry': 982, 'Server': 960,
+    'Stream': 1000, 'String': 980, 'Supervisor': 974, 'System': 1000,
+    'TCP': 907, 'TLS': 955, 'Task': 964, 'Testing': 925, 'Time': 1000,
+    'UDP': 923, 'URI': 1000, 'Version': 1000, 'WebSocket': 978,
 }
 # The functions the suites cannot run on Linux, where the count is taken,
 # and why; they are left out of it. The gate fails where the library holds
@@ -231,13 +237,29 @@ def build(tree, compiler, output):
     builder.build(compiler, output, builder.platform_of(compiler).startswith('darwin/'))
 
 
+def bare(tree, compiler, output):
+    """The compiler alone, as verify-quick.py makes A1 of the source, from
+    the copy: the programs it makes count."""
+    spec = spec_from_file_location('counted_bootstrap', tree / 'scripts/bootstrap-alchem-compiler.py')
+    bootstrap = module_from_spec(spec)
+    spec.loader.exec_module(bootstrap)
+    made = subprocess.run([str(compiler)], input=bootstrap.source_text('functions').encode(), capture_output=True, env={'PATH': ''}, timeout=600)
+    assert (made.returncode, made.stderr) == (0, b''), ('the counting compiler', made.returncode, made.stderr[-2000:])
+    output.write_bytes(made.stdout)
+    output.chmod(0o700)
+
+
 def counting(compiler, base):
-    """alchem built from a copy of native/ in base whose library counts:
-    (the alchem, the numbers of the functions that are not counted)."""
+    """alchem and the compiler alone, built from a copy of native/ in base
+    whose library counts: (the alchem, the compiler, the numbers of the
+    functions that are not counted)."""
     tree, uncounted = copy(base)
-    alchem = base / 'alchem-counting'
-    build(tree, Path(compiler).resolve(), alchem)
-    return alchem, uncounted
+    alchem, alone = base / 'alchem-counting', base / 'compiler-counting'
+    with ThreadPoolExecutor(1) as pool:
+        made = pool.submit(build, tree, Path(compiler).resolve(), alchem)
+        bare(tree, Path(compiler).resolve(), alone)
+        made.result()
+    return alchem, alone, uncounted
 
 
 def programs(alchem, base, hits):
@@ -249,9 +271,28 @@ def programs(alchem, base, hits):
     return elixir_programs.compared(alchem, base / 'counted-programs', env)
 
 
-def runs(alchem, base, hits):
-    """Every program of the suites, run with the counting alchem: a list of
-    (what, status) for those that did not end as their suite says."""
+def gates(compiler, alchem, alone, base, hits):
+    """The gates whose programs reach what the suites cannot (GATES), run
+    here with the counting compiler and alchem in place of their own: each
+    passes or raises, as it does alone."""
+    import native_functions
+    import nodes
+    import tls
+    # Their programs take the file from the environment (their harness
+    # passes it on), and alchem keeps what it builds apart from the cache
+    # of the machine.
+    if hits is not None:
+        os.environ['ALCHEM_LIBRARY_COVER'] = str(hits)
+    os.environ['ALCHEM_CACHE'] = str(base / 'gates-cache')
+    nodes.verify(alone)
+    tls.verify(alone)
+    native_functions.verify(Path(compiler).resolve(), alchem)
+
+
+def runs(compiler, alchem, alone, base, hits):
+    """Every program of the suites, run with the counting alchem, and those
+    of GATES with the counting compiler: a list of (what, status) for those
+    that did not end as their suite says (a gate raises)."""
     env = {'PATH': '/usr/bin:/bin', 'HOME': str(base), 'ALCHEM_LIBRARY_COVER': str(hits)}
 
     def suite(folder, place):
@@ -262,10 +303,13 @@ def runs(alchem, base, hits):
     shutil.copytree(ROOT / 'tests/fixtures', fixtures / 'fixtures')
     shutil.copytree(ROOT / 'tests/programs', fixtures / 'programs')
     shutil.copytree(REPOSITORY / 'examples/kv', base / 'kv')
-    with ThreadPoolExecutor(4) as pool:
+    with ThreadPoolExecutor(5) as pool:
         jobs = [pool.submit(suite, 'fixtures', fixtures), pool.submit(suite, 'programs', fixtures), pool.submit(suite, 'test', base / 'kv')]
         counted = pool.submit(programs, alchem, base, hits)
-        return [failed for failed in (job.result() for job in jobs) if failed] + counted.result()
+        gated = pool.submit(gates, compiler, alchem, alone, base, hits)
+        failed = [failed for failed in (job.result() for job in jobs) if failed] + counted.result()
+        gated.result()
+        return failed
 
 
 def measured(hits, uncounted):
@@ -394,9 +438,9 @@ def verify(compiler, table=False, missed=False):
     module_examples()
     with tempfile.TemporaryDirectory(prefix='alchem-library-coverage-') as top:
         base = Path(top).resolve()
-        alchem, uncounted = counting(compiler, base)
+        alchem, alone, uncounted = counting(compiler, base)
         hits = base / 'hits'
-        failed = runs(alchem, base, hits)
+        failed = runs(compiler, alchem, alone, base, hits)
         assert not failed, failed
         total, ran, modules = measured(hits, uncounted)
     if table or missed:

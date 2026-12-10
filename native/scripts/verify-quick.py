@@ -107,8 +107,6 @@ GATES={
     'time_zones':'verify(compiler)',
     'logger':'verify(compiler)',
     'gen':'verify(compiler)',
-    'nodes':'verify(compiler)',
-    'tls':'verify(compiler)',
     'gaps':'verify(compiler)',
     'described':'verify(compiler)',
     'nil_forms':'verify(compiler)',
@@ -121,12 +119,13 @@ GATES={
     'changed':'verify(compiler)',
     'module_tests':'verify(compiler)',
     'fixtures':'verify(compiler,"checks")',
+    # And, with the compiler and alchem that count, the programs of nodes,
+    # tls and native_functions (harness/library_coverage.py, gates).
     'suites':'verify(compiler)',
     'refusals':'verify(compiler)',
     'binary':'verify(compiler)',
     'facts':'verify(compiler)',
     'elixir_parity':'verify(compiler)',
-    'native_functions':'verify(compiler)',
     'arm64_native_functions':'verify(compiler)',
     'elixir_coverage':'verify(compiler)',
     'corpus':'verify(compiler)',
@@ -291,7 +290,7 @@ def build(from_source=False,converge=False):
 FRESH=False
 
 # Gates that measure time or memory, or wait for one another's programs.
-TIMED={'tools_lint','ahead_pool','speed','long_bodies','fuzz','check_scaling','past_limit','nodes','memory_reclaim','collection_memory','compiler_memory','tls','network','processes'}
+TIMED={'tools_lint','ahead_pool','speed','long_bodies','fuzz','check_scaling','past_limit','memory_reclaim','collection_memory','compiler_memory','network','processes'}
 
 
 def run_gate(name,frontend,backend,compiler):

@@ -363,17 +363,20 @@ def c_compiler():
     return cc
 
 
-def verify(compiler):
+def verify(compiler, alchem=None):
     """With the compiler of Linux x86-64, or on macOS with the compiler built
     for it (scripts/verify-darwin.py), where every program is one dyld links
-    and none is static."""
+    and none is static. alchem, where given, is the alchem that compiler
+    built (the one whose library counts, harness/library_coverage.py): it is
+    not built again."""
     build = builder()
     platform = build.platform_of(compiler)
     assert platform in ('linux/amd64', 'darwin/arm64'), f'the compiler of this gate makes Linux x86-64 or macOS programs, not {platform}'
     with tempfile.TemporaryDirectory(prefix='alchem-native-functions-') as top:
         base = Path(top)
-        alchem = base / 'alchem'
-        build.build(compiler, alchem, platform == 'darwin/arm64')
+        if alchem is None:
+            alchem = base / 'alchem'
+            build.build(compiler, alchem, platform == 'darwin/arm64')
         lines, asked = held(alchem, c_compiler(), base, None if platform == 'darwin/arm64' else b'/lib64/ld-linux-x86-64.so.2\0')
     passed('native_functions', 'on macOS ' if platform == 'darwin/arm64' else '', lines, asked)
 

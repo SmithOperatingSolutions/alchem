@@ -197,7 +197,11 @@ that checks them is the run that counts; the nightly and requested runs
 run the test files with `alchem` as it is released too), and the programs
 of `tests/elixir` (as Alchem and as Elixir writes them), which that run
 also compares with what Elixir prints for them
-(`harness/elixir_programs.py`); and counts the functions that ran. A
+(`harness/elixir_programs.py`), and the programs of `nodes`, `tls` and
+`native_functions`, which reach what no test file can (other nodes, TLS
+with other implementations, libraries of C) and are run there, once, with
+a compiler built from the same copy, in place of gates of their own; and
+counts the functions that ran. A
 function is the library's unit here, one `#:` entry: a function counts
 once one of its clauses has run. The functions the suites cannot run on
 Linux (Windows' own, and the DNS resolver, which needs a name server) are
