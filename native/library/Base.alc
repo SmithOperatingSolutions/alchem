@@ -521,13 +521,13 @@
   def encode32(text: string): string do
     to32(text, "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567")
   end
-#: decode32/1 needs from32/1
+#: decode32/1 needs from32/1 _why/4
   def decode32(text: string): option[string] do
-    from32(text, false)
+    if Base._why(text, 32, :upper, true) != "" do none else from32(text, false) end
   end
-#: decode32!/1 needs from32/1
+#: decode32!/1 needs decode32/1
   def decode32!(text: string): string do
-    case from32(text, false) do
+    case Base.decode32(text) do
       some(value) -> value
       none -> raise("the encoded text is not valid")
     end
@@ -536,9 +536,9 @@
   def hex_encode32(text: string): string do
     to32(text, "0123456789ABCDEFGHIJKLMNOPQRSTUV")
   end
-#: hex_decode32/1 needs from32/1
+#: hex_decode32/1 needs from32/1 _why/4
   def hex_decode32(text: string): option[string] do
-    from32(text, true)
+    if Base._why(text, 33, :upper, true) != "" do none else from32(text, true) end
   end
 #: encode64/1 needs to64/1
   def encode64(text: string): string do
@@ -648,13 +648,15 @@
   def url_encode64(t: string, o: list[tuple[atom, atom]]): string do
     enc(Base.url_encode64(t), o, false)
   end
-#: decode32/2 needs dec/2 decode32/1
+#: decode32/2 needs dec/2 decode32/1 opt/2 _why/4
+# A text Elixir's decode32 refuses is refused first: a shape padding does
+# not allow, or a byte not of the alphabet.
   def decode32(t: string, o: list[tuple[atom, atom]]): option[string] do
-    dec(t, o, fn x -> Base.decode32(x) end)
+    if Base._why(t, 32, elem(opt(o), 0), elem(opt(o), 1)) != "" do none else dec(t, o, fn x -> Base.decode32(x) end) end
   end
-#: hex_decode32/2 needs dec/2 hex_decode32/1
+#: hex_decode32/2 needs dec/2 hex_decode32/1 opt/2 _why/4
   def hex_decode32(t: string, o: list[tuple[atom, atom]]): option[string] do
-    dec(t, o, fn x -> Base.hex_decode32(x) end)
+    if Base._why(t, 33, elem(opt(o), 0), elem(opt(o), 1)) != "" do none else dec(t, o, fn x -> Base.hex_decode32(x) end) end
   end
 #: decode64/2 needs opt/2 unspaced/2 decode64/1
   def decode64(t: string, o: list[tuple[atom, atom]]): option[string] do
@@ -691,6 +693,109 @@
 #: decode64/2 form 2 needs decode64/2
   def decode64(t: string, o: list[tuple[atom, boolean]]): option[string] do
     Base.decode64(t, Enum.map(o, fn p -> {elem(p, 0), if elem(p, 1) do :true else :false end} end))
+  end
+#: _why/4 needs _bad/3 _shaped32/3 _shaped64/3 Kernel.binary_part/3
+  def _why(t: string, kind: integer, low: atom, pad: boolean): string do
+    n = byte_size(t)
+    whole = if kind == 16 or n == 0 do n else (div(n + 7, 8) - 1) * 8 end
+    left = n - whole
+    groups = Base._bad(binary_part(t, 0, whole), kind, low)
+    rest = binary_part(t, whole, left)
+    data = if kind == 16 do 0 else if kind == 32 or kind == 33 do Base._shaped32(rest, left, pad) else Base._shaped64(rest, left, pad) end end
+    cond do
+      kind == 16 and rem(n, 2) == 1 -> "string given to decode has wrong length. An even number of bytes was expected, got: " <> Integer.to_string(n) <> ". Double check your string for unwanted characters or pad it accordingly"
+      groups != "" -> groups
+      n == 0 -> ""
+      data < 0 -> "incorrect padding"
+      true -> Base._bad(binary_part(rest, 0, data), kind, low)
+    end
+  end
+# How many bytes of what is left after the groups of eight are data, as
+# the first shape of Elixir's base 32 it matches says; -1 for none.
+#: _shaped32/3 needs _padded/3
+  def _shaped32(rest: string, size: integer, pad: boolean): integer do
+    cond do
+      size == 8 and Base._padded(rest, 2, 8) -> 2
+      size == 8 and Base._padded(rest, 4, 8) -> 4
+      size == 8 and Base._padded(rest, 5, 8) -> 5
+      size == 8 and Base._padded(rest, 7, 8) -> 7
+      size == 8 -> 8
+      not pad and (size == 2 or size == 4 or size == 5 or size == 7) -> size
+      true -> -1
+    end
+  end
+# The same of base 64.
+#: _shaped64/3 needs _padded/3
+  def _shaped64(rest: string, size: integer, pad: boolean): integer do
+    cond do
+      size == 4 and Base._padded(rest, 2, 4) -> 2
+      size == 4 and Base._padded(rest, 3, 4) -> 3
+      size == 4 -> 4
+      size == 8 and Base._padded(rest, 6, 8) -> 6
+      size == 8 and Base._padded(rest, 7, 8) -> 7
+      size == 8 -> 8
+      not pad and (size == 2 or size == 3 or size == 6 or size == 7) -> size
+      true -> -1
+    end
+  end
+# Whether the bytes of text from data to size are all =.
+#: _padded/3 needs Binary.at/2
+  def _padded(text: string, data: integer, size: integer): boolean do
+    if data >= size do true else Binary.at(text, data) == 61 and Base._padded(text, data + 1, size) end
+  end
+# The message of the first byte of t from i that is not of the alphabet,
+# "" for none.
+#: _bad/3 needs _bad_at/4
+  def _bad(t: string, kind: integer, low: atom): string do
+    Base._bad_at(t, 0, kind, low)
+  end
+#: _bad_at/4 needs _alpha/3 _shown/1 Binary.at/2
+  def _bad_at(t: string, i: integer, kind: integer, low: atom): string do
+    b = if i < byte_size(t) do Binary.at(t, i) else -1 end
+    cond do
+      b < 0 -> ""
+      Base._alpha(b, kind, low) -> Base._bad_at(t, i + 1, kind, low)
+      true -> "non-alphabet character found: " <> Base._shown(b) <> " (byte " <> Integer.to_string(b) <> ")"
+    end
+  end
+# Whether the byte b is of the alphabet of the base of kind, in letters of
+# case low.
+#: _alpha/3
+  def _alpha(b: integer, kind: integer, low: atom): boolean do
+    upper = b >= 65 and b <= 90
+    lower = b >= 97 and b <= 122
+    digit = b >= 48 and b <= 57
+    uppers = low != :lower
+    lowers = low != :upper
+    case kind do
+      16 -> digit or (uppers and b >= 65 and b <= 70) or (lowers and b >= 97 and b <= 102)
+      32 -> (b >= 50 and b <= 55) or (uppers and upper) or (lowers and lower)
+      33 -> digit or (uppers and b >= 65 and b <= 86) or (lowers and b >= 97 and b <= 118)
+      64 -> upper or lower or digit or b == 43 or b == 47
+      _ -> upper or lower or digit or b == 45 or b == 95
+    end
+  end
+# A byte as inspect(<<b>>, binaries: :as_strings) writes it.
+#: _shown/1 needs Binary.from_list/1
+  def _shown(b: integer): string do
+    hex = Integer.to_string(b, 16)
+    escaped = case b do
+      0 -> "\\0"
+      7 -> "\\a"
+      8 -> "\\b"
+      9 -> "\\t"
+      10 -> "\\n"
+      11 -> "\\v"
+      12 -> "\\f"
+      13 -> "\\r"
+      27 -> "\\e"
+      34 -> "\\\""
+      92 -> "\\\\"
+      127 -> "\\d"
+      _ -> ""
+    end
+    plain = if b < 32 or b >= 128 do "\\x" <> (if b < 16 do "0" <> hex else hex end) else Binary.from_list([b]) end
+    "\"" <> (if escaped != "" do escaped else plain end) <> "\""
   end
 # The rest of Elixir's Base: a text is valid when it decodes, with the same
 # options.
@@ -776,19 +881,13 @@
       none -> raise("the encoded text is not valid")
     end
   end
-#: decode64!/2 form 2 needs decode64/2
+#: decode64!/2 form 2 needs decode64!/2
   def decode64!(t: string, o: list[tuple[atom, boolean]]): string do
-    case Base.decode64(t, o) do
-      some(v) -> v
-      none -> raise("the encoded text is not valid")
-    end
+    Base.decode64!(t, Enum.map(o, fn p -> {elem(p, 0), if elem(p, 1) do :true else :false end} end))
   end
-#: decode64!/2 form 3 needs decode64/2
+#: decode64!/2 form 3 needs switched/1 decode64!/2
   def decode64!(t: string, o: list[tuple[atom, Binary.Switch__tagged]]): string do
-    case Base.decode64(t, o) do
-      some(v) -> v
-      none -> raise("the encoded text is not valid")
-    end
+    Base.decode64!(t, Base.switched(o))
   end
 #: url_decode64!/2 needs url_decode64/2
   def url_decode64!(t: string, o: list[tuple[atom, atom]]): string do
@@ -797,19 +896,13 @@
       none -> raise("the encoded text is not valid")
     end
   end
-#: url_decode64!/2 form 2 needs url_decode64/2
+#: url_decode64!/2 form 2 needs url_decode64!/2
   def url_decode64!(t: string, o: list[tuple[atom, boolean]]): string do
-    case Base.url_decode64(t, o) do
-      some(v) -> v
-      none -> raise("the encoded text is not valid")
-    end
+    Base.url_decode64!(t, Enum.map(o, fn p -> {elem(p, 0), if elem(p, 1) do :true else :false end} end))
   end
-#: url_decode64!/2 form 3 needs url_decode64/2
+#: url_decode64!/2 form 3 needs switched/1 url_decode64!/2
   def url_decode64!(t: string, o: list[tuple[atom, Binary.Switch__tagged]]): string do
-    case Base.url_decode64(t, o) do
-      some(v) -> v
-      none -> raise("the encoded text is not valid")
-    end
+    Base.url_decode64!(t, Base.switched(o))
   end
 #: decode16!/2 needs decode16/2
   def decode16!(t: string, o: list[tuple[atom, atom]]): string do
