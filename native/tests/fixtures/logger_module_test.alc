@@ -169,5 +169,49 @@ defmodule LoggerModuleTest do
       end)
       assert(sent == ["emergency|plain|[]", "emergency|lazy|[]", "alert|still|[]"])
     end
+
+    test "notice and critical take a function, called only when the level lets it through" do
+      sent = logged(:logger_module_high_lazy, fn ->
+        Logger.notice(fn -> "lazy notice" end)
+        Logger.critical(fn -> "lazy critical" end)
+        Logger.configure("emergency")
+        Logger.notice(fn -> raise("called") end)
+        Logger.critical(fn -> raise("called") end)
+        0
+      end)
+      assert(sent == ["notice|lazy notice|[]", "critical|lazy critical|[]"])
+    end
+  end
+
+  describe "a function that only fails" do
+    test "is called for its failure where the level lets it through" do
+      Logger.configure("debug")
+      assert_raise(RuntimeError, fn -> Logger.debug(fn -> raise("debug") end) end)
+      assert_raise(RuntimeError, fn -> Logger.info(fn -> raise("info") end) end)
+      assert_raise(RuntimeError, fn -> Logger.notice(fn -> raise("notice") end) end)
+      assert_raise(RuntimeError, fn -> Logger.warning(fn -> raise("warning") end) end)
+      assert_raise(RuntimeError, fn -> Logger.error(fn -> raise("error") end) end)
+      assert_raise(RuntimeError, fn -> Logger.critical(fn -> raise("critical") end) end)
+      assert_raise(RuntimeError, fn -> Logger.alert(fn -> raise("alert") end) end)
+      assert_raise(RuntimeError, fn -> Logger.emergency(fn -> raise("emergency") end) end)
+    end
+
+    test "is not called below the level" do
+      Logger.configure("none")
+      Logger.emergency(fn -> raise("called") end)
+      Logger.configure("debug")
+      assert(Logger.level() == :debug)
+    end
+  end
+
+  describe "the format" do
+    test "$date is the local date, as YYYY-MM-DD" do
+      out = capture_io(fn ->
+        Logger.configure([format: "$date|$level|$message"])
+        Logger.info("dated")
+        Logger.configure([format: "\n$time $metadata[$level] $message"])
+      end)
+      assert(Regex.match?(~r/^\d{4}-\d{2}-\d{2}\|info\|dated\n$/, out))
+    end
   end
 end
