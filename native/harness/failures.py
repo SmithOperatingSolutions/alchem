@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Failures of the library's machine code, zero values, assertion texts and coverage, as the pinned compiler has them (spec/alchem-failures.md), but ranges written as Elixir writes them, Range.new and Range.split of Elixir's, and the failures of Duration.new! for a unit that is none and of a shift by units a date or a time does not take as Elixir's.
+"""Failures of the library's machine code, zero values, assertion texts and coverage, as the pinned compiler has them (spec/alchem-failures.md), but ranges written as Elixir writes them, Range.new and Range.split of Elixir's, the failures of Duration.new! for a unit that is none and of a shift by units a date or a time does not take as Elixir's, and URI.append_path's and Base's decoders' as Elixir's.
 
 A program that fails ends with status 1, as Elixir's scripts do, where the
 reference's ended with 2 (elixir_forms.ended)."""
@@ -954,7 +954,7 @@ RUNS=[('defmodule P do\n'
   'end\n',
   0,
   b'precision must be between 0 and 15\nprecision must be between 0 and 15\nprecision must be between 0 and 15\nprecision must be between 0 and 15\n'
-  b'the encoded text is not valid\nthe encoded text is not valid\nthe encoded text is not valid\nthe encoded text is not valid\nBase takes case: :up'
+  b'incorrect padding\nnon-alphabet character found: "z" (byte 122)\nincorrect padding\nincorrect padding\nBase takes case: :up'
   b'per, :lower or :mixed and padding: true or false\nBase takes case: :upper, :lower or :mixed and padding: true or false\nBase takes case: :uppe'
   b'r, :lower or :mixed and padding: true or false\nFloat.ratio: the fraction does not fit in 64-bit integers\nbinary_part: the part is outside th'
   b'e string\nbinary_part: the part is outside the string\nbinary_part: the part is outside the string\ncannot join an empty list of paths\nmalforme'
@@ -1588,7 +1588,7 @@ RUNS=[('defmodule P do\n'
   b'strftime: unknown directive %Q\ncannot shift date by time scale unit. Expected :year, :month, :week, :day\ncannot shift time by date scale unit. Expected :hour, :minute, :second, :microsecond'
   b'\nthe duration is out of range\nno failure\nno failure\ninvalid version "x"\ninvalid requirement "x"\ninvalid requirement "~> x"\n'
   b'invalid requirement ">= 1.0.0 and"\ninvalid requirement "== 1.x"\ninvalid version "x"\nVersion.match? takes allow_pre:\ninvalid version "x"\ninva'
-  b'lid version "y"\nURI.append_path needs a path that starts with /\nno failure\nOptionParser.parse takes strict: or switches:, not both\nthe type '
+  b'lid version "y"\npath must start with \"/\", got: \"c\"\nno failure\nOptionParser.parse takes strict: or switches:, not both\nthe type '
   b'of :a is :boolean, :string, :integer, :float, :count or :keep\nOptionParser.parse takes strict:, switches: and aliases:\nkey :b not found\nunkn'
   b'own option :other; DynamicSupervisor.start_link takes max_restarts:, max_seconds: and max_children:\nmax_children: cannot be negative\nCrypto.'
   b'hash: the algorithms are :md5, :sha1, :sha224, :sha256, :sha384 and :sha512, not :other\nCrypto.hmac: the algorithms are :md5, :sha1, :sha224, :s'

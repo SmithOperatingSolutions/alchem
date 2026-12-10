@@ -415,13 +415,18 @@ SWITCHES = re.compile(r'\b(?:strict|switches): \[')
 VERSIONS = re.compile(r'\bVersion\.parse|%Version\{')
 
 
+# A URI's path is nil where there is none, as Elixir's, an option where the
+# reference's was text: a URI written with its path as text is not one.
+URI_PATH = re.compile(r'%URI\{[^}]*\bpath: "')
+
+
 def started(text):
     """Whether a text calls a function whose result follows Elixir where the
     reference's did not, or divides: / gives a float, as Elixir's, where the
     reference's divided integers to an integer; or that expects the
     reference's failure of Map.fetch!, "map key not found", where Elixir's
-    KeyError names the key and the map."""
-    return 'map key not found' in text or bool(STARTED.search(text)) or bool(SWITCHES.search(text)) or bool(VERSIONS.search(text)) or '/' in HIDDEN.sub('', text)
+    KeyError names the key and the map; or writes a URI's path as text."""
+    return 'map key not found' in text or bool(STARTED.search(text)) or bool(SWITCHES.search(text)) or bool(VERSIONS.search(text)) or bool(URI_PATH.search(text)) or '/' in HIDDEN.sub('', text)
 
 
 def bound(text):

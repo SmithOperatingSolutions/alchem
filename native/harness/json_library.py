@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """JSON: every program runs as the pinned compiler runs it, but that a map
-whose keys are tuples is not written, as in Elixir (the first run), and a
+whose keys are tuples is not written, as in Elixir (the first run), a
 date or time is written as its ISO 8601 text, as Elixir's JSON writes it,
-where the pinned compiler wrote an object (iso).
+where the pinned compiler wrote an object (iso), and a string's escapes
+are Elixir's (go_escaped; one long string is compared with Elixir's text).
 
 A program that fails ends with status 1, as Elixir's scripts do, where the
 reference's ended with 2 (elixir_forms.ended)."""
@@ -32,11 +33,34 @@ def iso(m):
     return b'"' + date + b'T' + time + tail + b'"'
 
 
+# An escape of a JSON string the pinned compiler wrote as Go's json.Marshal
+# does: <, >, & and U+2028, U+2029 escaped, and \u00XX of lower-case
+# digits. Elixir's JSON writes the first as they are and the digits in
+# upper case. (An escape whose backslash is itself escaped, in the text of
+# a decode's error, is not one.)
+GO_ESCAPED = re.compile(rb'(?<!\\)\\u(003c|003e|0026|2028|2029|00[0-9a-f]{2})')
+UNESCAPED = {b'003c': b'<', b'003e': b'>', b'0026': b'&', b'2028': '\u2028'.encode(), b'2029': '\u2029'.encode()}
+
+
+def go_escaped(m):
+    """A JSON escape of the pinned compiler as Elixir's JSON writes it."""
+    code = m.group(1)
+    return UNESCAPED.get(code, b'\\u' + code.upper())
+
+
 def AS_ELIXIR(out):
     """What the pinned compiler printed, as Elixir writes it: an atom it
-    quotes, too (scripts/windows-examples.py), and a date or time as its
-    ISO 8601 text, where the pinned compiler wrote an object (iso)."""
-    return elixir(CALENDAR.sub(iso, out.replace(b'ok(:hello world)', b'ok(:"hello world")')))
+    quotes, too (scripts/windows-examples.py), a date or time as its ISO
+    8601 text, where the pinned compiler wrote an object (iso), and a JSON
+    string's escapes as Elixir's JSON writes them (go_escaped)."""
+    made = CALENDAR.sub(iso, out.replace(b'ok(:hello world)', b'ok(:"hello world")'))
+    return elixir(b'\n'.join(line if inspected(line) else GO_ESCAPED.sub(go_escaped, line) for line in made.split(b'\n')))
+
+
+def inspected(line):
+    """Whether a line is a value inspect wrote, a decode's result, whose
+    strings inspect escapes as Elixir's does, and not JSON text."""
+    return b'JSON.' in line or line.startswith((b'{:', b'ok(', b'error(', b'some(', b'none'))
 
 # (program, status, standard output, standard error, environment, standard input) as the pinned compiler runs it,
 # but for the floats of runs 1, 8, 9 and 12: written as Elixir's JSON writes them (1.0, 1.0e-7), where the
@@ -568,7 +592,7 @@ RUNS=[('defmodule Main do\n'
   '    IO.puts(JSON.encode!("\\xff\\xfe ok \\xe2\\x82"))\n'
   '    IO.puts(JSON.encode!(Tree.node(Tree.node(Tree.leaf, 1, Tree.leaf), 2, Tree.leaf)))\n'
   '    IO.puts(inspect(JSON.encode!(Enum.to_list(1..3000)) == "[" <> Enum.join(Enum.map(1..3000, fn i -> Integer.to_string(i) end), ",") <> "]"))\n'
-  '    IO.puts(inspect(JSON.encode!(String.duplicate("é<\\n", 2000)) == "\\"" <> String.duplicate("é\\\\u003c\\\\n", 2000) <> "\\""))\n'
+  '    IO.puts(inspect(JSON.encode!(String.duplicate("é<\\n", 2000)) == "\\"" <> String.duplicate("é<\\\\n", 2000) <> "\\""))\n'
   '    IO.puts(JSON.encode!(true) <> JSON.encode!(false) <> JSON.encode!(:atom) <> JSON.encode!(-5) <> JSON.encode!(none_of()))\n'
   '    IO.puts(JSON.encode!(5, [ugly: true]))\n'
   '  end\n'

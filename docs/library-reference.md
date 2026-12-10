@@ -9419,7 +9419,7 @@ Percent-encoding and query strings.
 URI.append_path(URI, string) -> URI
 ```
 
-Adds a path, which starts with /, to the URI's path.
+Adds a path, which starts with / but not //, to the URI's path, as Elixir's does; another path is an ArgumentError.
 
 ```elixir
 alx> URI.to_string(URI.append_path(URI.parse("http://a.com/api"), "/v1"))
@@ -9600,10 +9600,10 @@ alx> URI.to_string(URI.merge("http://a.com/x/y", "../z?q=1"))
 URI.new(string) -> result[URI,string]
 ```
 
-Like URI.parse, returning an error for text that is not a well-formed address.
+Reads text as Elixir's URI.new does, by RFC 3986 as Erlang's :uri_string.parse reads it: the URI, or an error giving the character, the IPv6 address or the port that is not one.
 
 ```elixir
-alx> case URI.new("http://example.com/%zz") do
+alx> case URI.new("http://example.com/a b") do
 ...>   ok(_) -> "valid"
 ...>   error(_) -> "malformed"
 ...> end
@@ -9616,7 +9616,7 @@ alx> case URI.new("http://example.com/%zz") do
 URI.new!(string) -> URI
 ```
 
-URI.new that fails on text that is not a URI.
+URI.new that raises URI.Error on text that is not a URI.
 
 ```elixir
 alx> URI.new!("https://a.com/x?q=1").path
@@ -9629,14 +9629,14 @@ alx> URI.new!("https://a.com/x?q=1").path
 URI.parse(string) -> URI
 ```
 
-Splits an address into a URI struct: scheme, userinfo, host, port, path, query and fragment. Parts the address lacks are none; http, https, ws, wss and ftp get their usual port. Text that is not an address becomes a URI with only a path.
+Splits text into a URI struct as Elixir's parse does, without checking it: scheme (lowered), userinfo, host, port, path, query and fragment. Parts the text lacks are none; a scheme URI.default_port knows gets that port where none is given.
 
 ```elixir
 alx> uri = URI.parse("https://ada@example.com:8443/a/b?q=1#top")
 alx> {uri.scheme, uri.userinfo, uri.host, uri.port}
 {some("https"), some("ada"), some("example.com"), some(8443)}
 alx> {uri.path, uri.query, uri.fragment}
-{"/a/b", some("q=1"), some("top")}
+{some("/a/b"), some("q=1"), some("top")}
 alx> URI.parse("http://example.com").port
 some(80)
 alx> URI.parse("/only/a/path").host
@@ -9662,13 +9662,13 @@ alx> URI.query_decoder("a=1&b=2+3&c")
 URI.to_string(URI) -> string
 ```
 
-Writes a URI struct as text, leaving out the usual port of its scheme.
+Writes a URI struct as text, as Elixir's to_string does, leaving out the port URI.default_port gives its scheme.
 
 ```elixir
 alx> URI.to_string(URI.parse("https://example.com:443/a?b=1"))
 "https://example.com/a?b=1"
 alx> uri = URI.parse("http://example.com/a")
-alx> URI.to_string(%URI{uri | path: "/b", query: some("page=2")})
+alx> URI.to_string(%URI{uri | path: some("/b"), query: some("page=2")})
 "http://example.com/b?page=2"
 ```
 
