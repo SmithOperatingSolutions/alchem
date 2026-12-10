@@ -636,11 +636,13 @@ RUNS=[('defmodule T do\n'
   2,
   b'',
   b'<stdin>:5:17: the file is closed\n  at T.main (<stdin>:5)\n'),
+ # (These two read \r\n as \n, as Elixir's line reads and IO.read(:eof)
+ # do; the pinned compiler kept the \r.)
  ('defmodule T do\n  def main() do\nIO.puts(inspect({IO.read(:line), IO.read(:stdio, :line), IO.read(:line), IO.read(:line)}))\n  end\nend\n',
   b'one\ntwo\r\nthree',
   1,
   0,
-  b'{some("one\\n"), some("two\\r\\n"), some("three"), none}\n',
+  b'{some("one\\n"), some("two\\n"), some("three"), none}\n',
   b''),
  ('defmodule T do\n'
   '  def main() do\n'
@@ -650,7 +652,7 @@ RUNS=[('defmodule T do\n'
   b'one\ntwo\r\nthree',
   1,
   0,
-  b'{some("on"), some("e\\nt"), some("wo\\r\\nthree"), none, none, none, some(""), some("")}\n',
+  b'{some("on"), some("e\\nt"), some("wo\\nthree"), none, none, none, some(""), some("")}\n',
   b''),
  ('defmodule T do\n  def main() do\nIO.puts(inspect({IO.read(3), IO.read(4), IO.read(3), IO.read(5), IO.read(100)}))\n  end\nend\n',
   b'h\xc3\xa9llo \xe2\x82\xac \xff\xe2\x82 ok \xf0\x9f\x98\x80!\xe2',
