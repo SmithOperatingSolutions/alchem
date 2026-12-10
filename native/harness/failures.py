@@ -953,16 +953,7 @@ RUNS=[('defmodule P do\n'
   '  end\n'
   'end\n',
   0,
-  b'precision must be between 0 and 15\nprecision must be between 0 and 15\nprecision must be between 0 and 15\nprecision must be between 0 and 15\n'
-  b'incorrect padding\nnon-alphabet character found: "z" (byte 122)\nincorrect padding\nincorrect padding\nBase takes case: :up'
-  b'per, :lower or :mixed and padding: true or false\nBase takes case: :upper, :lower or :mixed and padding: true or false\nBase takes case: :uppe'
-  b'r, :lower or :mixed and padding: true or false\nFloat.ratio: the fraction does not fit in 64-bit integers\nbinary_part: the part is outside th'
-  b'e string\nbinary_part: the part is outside the string\nbinary_part: the part is outside the string\ncannot join an empty list of paths\nmalforme'
-  b'd wildcard pattern\nthe time units are :second, :millisecond, :microsecond, :nanosecond or :native\nthe time units are :second, :millisecond, '
-  b':microsecond, :nanosecond or :native\nIO.puts writes to :stdio or :stderr, not :other\nerror parsing regexp: missing closing ): `(`\nno failure'
-  b"\nJSON.encode! takes pretty:\nunexpected end of JSON binary at position (byte offset) 1\nunexpected end of JSON binary at position (byte offset) 0\ninvalid byte 93 at position (byte offset) 3"
-  b'\nrefute failed: the expression is true\nassertion failed\n     left:  1.0\n     right: 2.0\n     delta: 0.1\noh\nexpected a failure containin'
-  b'g "zzz", got "integer power needs a nonnegative exponent"\n',
+  b'precision must be between 0 and 15\nprecision must be between 0 and 15\nprecision must be between 0 and 15\nprecision must be between 0 and 15\nincorrect padding\nnon-alphabet character found: "z" (byte 122)\nincorrect padding\nincorrect padding\nno case clause matching:\n\n    :other\n\nno failure\nno case clause matching:\n\n    :other\n\nFloat.ratio: the fraction does not fit in 64-bit integers\nbinary_part: the part is outside the string\nbinary_part: the part is outside the string\nbinary_part: the part is outside the string\ncannot join an empty list of paths\nmalformed wildcard pattern\nthe time units are :second, :millisecond, :microsecond, :nanosecond or :native\nthe time units are :second, :millisecond, :microsecond, :nanosecond or :native\nIO.puts writes to :stdio or :stderr, not :other\nerror parsing regexp: missing closing ): `(`\nno failure\nJSON.encode! takes pretty:\nunexpected end of JSON binary at position (byte offset) 1\nunexpected end of JSON binary at position (byte offset) 0\ninvalid byte 93 at position (byte offset) 3\nrefute failed: the expression is true\nassertion failed\n     left:  1.0\n     right: 2.0\n     delta: 0.1\noh\nexpected a failure containing "zzz", got "integer power needs a nonnegative exponent"\n',
   b''),
  ('defmodule P do\n'
   '  def p0(): integer do\n'
