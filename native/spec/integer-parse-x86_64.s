@@ -2142,9 +2142,14 @@ ins_absent:
  mov rsi,rdx
  call ins_count
 # A type without a name here (step) has its variants written alone, and so
-# does a union declared with @type, whose name is ":".
+# does a union declared with @type, whose name is ":", and JSON (ins_json).
  test ecx,ecx
  jz 3f
+ cmp ecx,4
+ jne 6f
+ cmp dword ptr [rsi],0x4e4f534a
+ je 3f
+6:
  cmp ecx,1
  jne 5f
  cmp byte ptr [rsi],58
@@ -2178,7 +2183,13 @@ ins_absent:
  add rsi,4
 4:
 # A variant of a union declared with @type is :tag, or {:tag, values}.
+# A value of the library's JSON type is the term Elixir's JSON.decode gives.
  mov rax,[rsp]
+ cmp byte ptr [rax],4
+ jne 6f
+ cmp dword ptr [rax+1],0x4e4f534a
+ je ins_json
+6:
  movzx eax,word ptr [rax]
  cmp eax,14849
  je ins_tagged
@@ -2282,6 +2293,23 @@ ins_alone:
  add rdi,16
  mov r8d,1
  jmp ins_seq
+# JSON's first variant, null, is nil; any other is the value it holds,
+# behind the variant's name, written as that value is, so that it counts
+# toward a limit only as the value does. RDI is the value, RSI the
+# variant's name.
+ins_json:
+ pop rdx
+ cmp qword ptr [rdi+8],0
+ jne 1f
+ pop rdi
+ jmp ins_absent
+1:
+ call ins_count
+ add rsi,rcx
+ pop rdi
+ call ins_count
+ mov rdi,[rdi+16]
+ jmp ins
 ins_count:
  movzx ecx,byte ptr [rsi]
  inc rsi

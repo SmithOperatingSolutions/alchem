@@ -25,6 +25,13 @@ upstream), and `Name.variant` finds a sum type of the library when the
 program has no such name and `variant` is one of its variants (so
 `JSON.decode` stays a function).
 
+`inspect` writes a value of the type as the term Elixir's `JSON.decode`
+gives: `null` as `nil`, any other variant as the value it holds, so
+`JSON.object(%{"k" => JSON.list([JSON.integer(1)])})` is `%{"k" => [1]}`
+(`ins_json` in `spec/integer-parse-x86_64.s`, for a sum type named
+`JSON`, as `JSON.variant` takes one). The variant counts toward `limit:`
+only as the value it holds does.
+
 ## By the type of a value
 
 `JSON.encode(value)`, `JSON.encode!(value[, options])` and
