@@ -146,6 +146,16 @@ a fresh checkout, CI's among them, does everything:
   `generate-elixir-cases.py` takes an example recorded by the same Elixir
   from the recording, which is keyed by the example's text. `--all` runs
   everything; `--check`, which CI runs, always does.
+  `record-program-cases.py ALCHEM` records what Elixir gives for the random
+  programs of the `programs` gate: a case that is an Elixir program once
+  its types are taken away is held to Elixir's answer, one that is not (it
+  names a sum type or a function Elixir has not) to what `alchem` gave when
+  it was recorded, and a case `alchem` answers otherwise than Elixir is
+  listed with its cause in `harness/programs-differences.tsv`, which only
+  gets shorter (`--probe` strikes the cases that are mended, `--check`
+  says whether the recording is what Elixir and `alchem` give now, and
+  `--twin N` prints case N as Elixir runs it). The gate does not run
+  Elixir.
 
 Inside a gate, cases that are programs of their own are built and run side
 by side, in a pool of `harness/threads.py`'s size, and checked in the

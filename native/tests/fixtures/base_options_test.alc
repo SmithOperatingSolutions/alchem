@@ -1,0 +1,89 @@
+defmodule BaseOptionsTest do
+  @moduletag area: "Base"
+
+  # Base reads its options as Keyword.get does: the first value given for
+  # case:, padding: and ignore:, each by the functions that have a use for
+  # it, and nothing of an option of another name. A value it cannot use
+  # fails as Elixir's does, with a CaseClauseError or a FunctionClauseError.
+  describe "an option of another name" do
+    test "is passed over by the encoders" do
+      assert(Base.encode16("ab", k: :b) == "6162")
+      assert(Base.encode32("ab", ok: false, lower: true) == "MFRA====")
+      assert(Base.encode32("a b c", k: false) == "MEQGEIDD")
+      assert(Base.hex_encode32("ab", case: :lower, other: :x) == "c5h0====")
+      assert(Base.encode64("a", other: true) == "YQ==")
+      assert(Base.url_encode64("  pad ", k: :b) == "ICBwYWQg")
+    end
+
+    test "is passed over by the decoders" do
+      assert(Base.decode16("6162", k: :b) == {:ok, "ab"})
+      assert(Base.decode32("MFRA====", other: true) == {:ok, "ab"})
+      assert(Base.decode64("YQ==", other: :x, padding: true) == {:ok, "a"})
+      assert(Base.url_decode64("YQ", lower: true, padding: false) == {:ok, "a"})
+      assert(Base.decode64!("YQ==", k: 1 == 1) == "a")
+    end
+  end
+
+  describe "an option given twice" do
+    test "is read where it is first given" do
+      assert(Base.encode16("j", case: :lower, case: :upper) == "6a")
+      assert(Base.encode16("j", case: :upper, case: :lower) == "6A")
+      assert(Base.decode16("6a", case: :lower, case: :upper) == {:ok, "j"})
+      assert(Base.decode16("6a", case: :upper, case: :lower) == :error)
+      assert(Base.encode32("ab", padding: false, padding: true) == "MFRA")
+      assert(Base.encode32("ab", padding: true, padding: false) == "MFRA====")
+      assert(Base.decode64("Y Q==", ignore: :whitespace, ignore: :x) == {:ok, "a"})
+    end
+  end
+
+  describe "an option a function has no use for" do
+    test "is not read" do
+      assert(Base.encode64("a", case: :nope) == "YQ==")
+      assert(Base.decode64("YQ==", case: :nope) == {:ok, "a"})
+      assert(Base.encode16("a", padding: :nope) == "61")
+      assert(Base.decode16("61", padding: :nope) == {:ok, "a"})
+      assert(Base.decode16("61", ignore: :nope) == {:ok, "a"})
+      assert(Base.decode32("ME======", ignore: :nope) == {:ok, "a"})
+    end
+  end
+
+  describe "a value an option cannot have" do
+    test "case: fails with a CaseClauseError that shows it" do
+      assert_raise(CaseClauseError, "no case clause matching:\n\n    :sideways\n", fn -> Base.encode32("x", case: :sideways) end)
+      assert_raise(CaseClauseError, "no case clause matching:\n\n    :other\n", fn -> Base.encode16("a", case: :other) end)
+      assert_raise(CaseClauseError, "no case clause matching:\n\n    :mixed\n", fn -> Base.encode16("a", case: :mixed) end)
+      assert_raise(CaseClauseError, "no case clause matching:\n\n    :foo\n", fn -> Base.decode16("61", case: :foo) end)
+      assert_raise(CaseClauseError, "no case clause matching:\n\n    :foo\n", fn -> Base.decode16!("61", case: :foo) end)
+      assert_raise(CaseClauseError, "no case clause matching:\n\n    :foo\n", fn -> Base.hex_decode32("C4======", case: :foo) end)
+    end
+
+    test "padding: fails in an encoder and asks for padding in a decoder" do
+      assert_raise(FunctionClauseError, "no function clause matching in Base.maybe_pad/3", fn -> Base.encode32("ab", padding: :nope) end)
+      assert_raise(FunctionClauseError, "no function clause matching in Base.maybe_pad/3", fn -> Base.url_encode64("a", padding: :nope) end)
+      assert(Base.decode32("ME======", padding: :nope) == {:ok, "a"})
+      assert(Base.decode32("ME", padding: :nope) == :error)
+      assert(Base.decode64("YWI", padding: :a) == :error)
+      assert_raise(ArgumentError, "incorrect padding", fn -> Base.decode64!("YQ", padding: :nope) end)
+    end
+
+    test "ignore: fails where base 64 is read" do
+      assert_raise(FunctionClauseError, "no function clause matching in Base.remove_ignored/2", fn -> Base.decode64("YQ==", ignore: :all) end)
+      assert_raise(FunctionClauseError, "no function clause matching in Base.remove_ignored/2", fn -> Base.url_decode64("YQ==", ignore: :nope) end)
+      assert_raise(FunctionClauseError, "no function clause matching in Base.remove_ignored/2", fn -> Base.decode64!("YQ==", ignore: :all) end)
+      assert_raise(FunctionClauseError, "no function clause matching in Base.remove_ignored/2", fn -> Base.decode64("Y Q==", ignore: :x, ignore: :whitespace) end)
+    end
+  end
+
+  describe "the options as they were" do
+    test "case:, padding: and ignore: :whitespace still do what they did" do
+      assert(Base.encode16("hi", case: :lower) == "6869")
+      assert(Base.decode16("6A", case: :mixed) == {:ok, "j"})
+      assert(Base.encode32("hi", padding: false) == "NBUQ")
+      assert(Base.decode32("nbuq====", case: :lower) == {:ok, "hi"})
+      assert(Base.decode32("NBUQ", padding: false) == {:ok, "hi"})
+      assert(Base.encode64("a", padding: false) == "YQ")
+      assert(Base.decode64("Y Q = =", ignore: :whitespace) == {:ok, "a"})
+      assert(Base.decode64("Y Q==") == :error)
+    end
+  end
+end

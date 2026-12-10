@@ -773,7 +773,11 @@ def verify(compiler, part=None):
                      ('list_range', 'List.foldl(1..3, 0, fn x, acc -> acc + x end)', 'm.alc:3:28: argument type mismatch for List.foldl: expected list[a], found Range'),
                      ('list_set', 'List.insert_at(MapSet.new([1]), 0, 2)', 'm.alc:3:31: argument type mismatch for List.insert_at: expected list[a], found set[integer]'),
                      ('list_delete', 'List.delete(%{a: 1}, {:a, 1})', 'm.alc:3:28: argument type mismatch for List.delete: expected list[a], found map[atom,integer]'),
-                     ('map_list', 'Map.to_list([a: 1])', 'm.alc:3:28: argument type mismatch for Map.to_list: expected map[k,v], found list[tuple[atom,integer]]')]
+                     ('map_list', 'Map.to_list([a: 1])', 'm.alc:3:28: argument type mismatch for Map.to_list: expected map[k,v], found list[tuple[atom,integer]]'),
+                     # MapSet.to_list takes a set, as Elixir's does.
+                     ('set_list', 'MapSet.to_list([1000])', 'm.alc:3:31: argument type mismatch for MapSet.to_list: expected set[a], found list[integer]'),
+                     ('set_map', 'MapSet.to_list(%{1 => 2})', 'm.alc:3:31: argument type mismatch for MapSet.to_list: expected set[a], found map[integer,integer]'),
+                     ('set_range', 'MapSet.to_list(1..3)', 'm.alc:3:32: argument type mismatch for MapSet.to_list: expected set[a], found Range')]
             for name, call, said in cases:
                 _, done = program('refused-' + name, f'defmodule M do\n  def main() do\n    IO.inspect({call})\n  end\nend\n', ['check'], None)
                 assert done.returncode != 0 and said in done.stdout + done.stderr, (name, done.stdout, done.stderr)

@@ -12,7 +12,14 @@ ranges, empty and with duplicates, and the types the pinned language gives
 no order.
 
 A program that fails ends with status 1, as Elixir's scripts do, where the
-reference's ended with 2 (elixir_forms.ended)."""
+reference's ended with 2 (elixir_forms.ended).
+
+The 22 programs that give min, max, min_by or max_by a sorter hold what
+Elixir prints, the calls it makes of the sorter and of the key function
+(the element held, then the next; a key once for each element), where the
+reference made others. Four of them do not: over a range Elixir asks the
+sorter of the two ends alone, and alchem of every element; those hold what
+alchem prints, whose last line, the result, is Elixir's."""
 from elixir_forms import charlists, options, ended
 # Windows' run of these programs (scripts/windows-examples.py) takes their
 # output as Elixir writes it, as this gate does.

@@ -135,7 +135,7 @@ RUNS=[('defmodule Main do\n'
  ('defmodule Main do\n  def main() do\nIO.inspect(Integer.undigits(1..3))\n  end\nend\n', 0, b'123\n', b''),
  ('defmodule Main do\n  def main() do\nIO.inspect(Integer.undigits(Stream.take(Stream.cycle([1]), 3), 2))\n  end\nend\n', 0, b'7\n', b''),
  ('defmodule Main do\n  def main() do\nIO.inspect(Path.join(MapSet.new(["a", "b"])))\n  end\nend\n', 0, b'"a/b"\n', b''),
- ('defmodule Main do\n  def main() do\nIO.inspect(MapSet.to_list(1..3))\n  end\nend\n', 0, b'[1, 2, 3]\n', b''),
+ ('defmodule Main do\n  def main() do\nIO.inspect(MapSet.to_list(MapSet.new(1..3)))\n  end\nend\n', 0, b'[1, 2, 3]\n', b''),
  ('defmodule Main do\n  def main() do\nIO.inspect(MapSet.new(Stream.map(3..1, fn x -> x end)))\n  end\nend\n', 0, b'MapSet.new([1, 2, 3])\n', b''),
  ('defmodule Main do\n  def main() do\nIO.inspect(MapSet.new(1..3, fn x -> rem(x, 2) end))\n  end\nend\n', 0, b'MapSet.new([0, 1])\n', b''),
  ('defmodule Main do\n  def main() do\nIO.inspect(MapSet.new(%{1 => 2}))\n  end\nend\n', 0, b'MapSet.new([{1, 2}])\n', b''),
