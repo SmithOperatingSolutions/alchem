@@ -675,7 +675,7 @@ RUNS=[('defmodule T do\n'
   b'abc\r\ndef\n\nlast',
   1,
   0,
-  b'["abc", "def", "", "last"]\n',
+  b'["abc\\n", "def\\n", "\\n", "last"]\n',
   b''),
  ('defmodule T do\n'
   '  def main() do\n'

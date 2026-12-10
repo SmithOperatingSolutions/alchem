@@ -444,7 +444,7 @@
   end
 # The links of p: one that traps exits gets an event, another is stopped
 # when p did not end well.
-#: _fl/4 needs _abnormal/1 _cancel/4 _event/5 _lcut/2
+#: _fl/4 needs _fells/1 _cancel/4 _event/5 _lcut/2
   def _fl(g: integer, p: integer, r: integer, f: integer): integer do
     x = Sys.peek(p + 224)
     if x == 0 do 0 else
@@ -453,7 +453,7 @@
       Process._lcut(g, x)
       if Sys.peek(o + 376) == 0 do
         if Sys.peek(o + 312) == 1 do Process._event(g, o, 0, Sys.peek(p + 40), r) else
-          if Process._abnormal(r) == 1 do
+          if Process._fells(r) == 1 do
             s: string = Process.__any(r)
             Process._cancel(g, o, Process.__word("linked: " <> s), f)
           end
@@ -741,13 +741,13 @@
       if ms == 0 do 0 else Process._join(g, Sys.peek(g), q, Process._due(g, ms)) end
     end
   end
-#: _link/3 needs _abnormal/1 _cancel/4 _event/5 _lhas/4 _pair/3
+#: _link/3 needs _fells/1 _cancel/4 _event/5 _lhas/4 _pair/3
   def _link(g: integer, c: integer, q: integer): integer do
     if q == c do 0 else
       if Sys.peek(q + 376) == 1 do
         r = Sys.peek(q + 160)
         if Sys.peek(c + 312) == 1 do Process._event(g, c, 0, Sys.peek(q + 40), r) else
-          if Process._abnormal(r) == 1 do
+          if Process._fells(r) == 1 do
             s: string = Process.__any(r)
             Process._cancel(g, c, Process.__word("linked: " <> s), Sys.peek(q + 168))
           end
@@ -971,6 +971,14 @@
     s: string = Process.__any(r)
     if s == "normal" or s == "shutdown" do 0 else Process._shut(s) end
   end
+# 1 where the end of a process with the reason r stops a process linked
+# to it that does not trap exits: every reason but normal, as Elixir's
+# exit signals do (shutdown too, so a supervisor's children end with it).
+#: _fells/1
+  def _fells(r: integer): integer do
+    s: string = Process.__any(r)
+    if s == "normal" do 0 else 1 end
+  end
 #: _shut/1 needs String.starts_with?/2
   def _shut(s: string): integer do
     if String.starts_with?(s, "{:shutdown, ") do
@@ -1058,11 +1066,20 @@
     end
   end
 # Process q is asked to stop: true when it was not before.
-#: _halt/1 needs _cancel/4 _check/1 _g/0
+#: _halt/1 needs _cancel/4 _check/1 _g/0 _lcut/2 _lhas/4
   def _halt(q: integer): boolean do
     g = Process._g()
     Process._check(g)
     ok = Sys.peek(q + 56) + Sys.peek(q + 376) == 0
+    # The caller stops q for itself, as Elixir's GenServer.stop, Agent.stop
+    # and Task.shutdown do: q's end with shutdown does not reach it through
+    # their link (_fells), which is cut first.
+    c = Sys.peek(g)
+    x = Process._lhas(Sys.peek(c + 224), q, Sys.peek(q + 224), c)
+    if x != 0 do
+      Process._lcut(g, Sys.peek(x + 16))
+      Process._lcut(g, x)
+    end
     Process._cancel(g, q, Process.__word("shutdown"), 0)
     ok
   end
