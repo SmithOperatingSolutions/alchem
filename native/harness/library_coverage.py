@@ -14,8 +14,8 @@ it, once, what it checks and what is measured besides:
 - the test files of tests/fixtures, the programs of tests/programs and the
   tests of examples/kv, which that gate checks;
 - the programs of tests/elixir, as Alchem and as Elixir writes them
-  (programs), which the gate elixir_programs compares with Elixir's
-  answers, run here for what they call.
+  (programs), compared there with Elixir's answers
+  (harness/elixir_programs.py): one run, for both.
 
 The test files ran twice before, once for this number: the counting
 alchem runs them as fast as alchem does (32 s for both, the files of
@@ -174,29 +174,12 @@ def counting(compiler, base):
 
 
 def programs(alchem, base, hits):
-    """Every program of tests/elixir, run with the counting alchem: a list
-    of (what, status, the end of what it said) for those written as Alchem
-    writes them that did not end as recorded."""
+    """Every program of tests/elixir, run with the counting alchem and
+    compared with what Elixir prints (harness/elixir_programs.py): what
+    failed."""
+    import elixir_programs
     env = {'PATH': '/usr/bin:/bin', 'HOME': str(base), 'ALCHEM_LIBRARY_COVER': str(hits)}
-    elixir = ROOT / 'tests/elixir'
-    work = base / 'counted-programs'
-    work.mkdir()
-
-    def program(path):
-        place = work / path.stem
-        place.mkdir(exist_ok=True)
-        shutil.copy(path, place / path.name)
-        if (elixir / path.stem).is_dir() and not (place / path.stem).exists():
-            shutil.copytree(elixir / path.stem, place / path.stem)
-        given = path.with_suffix('.stdin').read_bytes() if path.with_suffix('.stdin').exists() else b''
-        command = [str(alchem), 'run', path.name] if path.suffix == '.alc' else [str(alchem), path.name]
-        done = subprocess.run(command, cwd=place, capture_output=True, input=given, env=env, timeout=600)
-        status = int(path.with_suffix('.status').read_text()) if path.with_suffix('.status').exists() else 0
-        expected = path.with_suffix('.stdout').read_bytes()
-        return None if (done.stdout, done.returncode) == (expected, status) or path.suffix == '.exs' else (path.name, done.returncode, done.stderr.decode(errors='replace')[-400:])
-
-    with ThreadPoolExecutor(threads.count()) as pool:
-        return [failed for failed in pool.map(program, sorted(elixir.glob('*.alc')) + sorted(elixir.glob('*.exs'))) if failed]
+    return elixir_programs.compared(alchem, base / 'counted-programs', env)
 
 
 def runs(alchem, base, hits):

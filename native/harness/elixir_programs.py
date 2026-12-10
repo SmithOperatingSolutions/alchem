@@ -5,7 +5,12 @@ Each is written twice, NAME.alc as Alchem writes it and NAME.exs as Elixir
 does, and NAME.stdout (with NAME.status when it is not 0) is what Elixir
 printed, given NAME.stdin on standard input where there is one, recorded
 by scripts/generate-elixir-programs.py, which needs
-Elixir; this gate does not. alchem run NAME.alc must print the same on
+Elixir; the check does not. They are run once, in the gate suites
+(harness/fixtures.py), with the alchem that counts the library's functions
+(harness/library_coverage.py), and in the nightly and requested runs with
+alchem as it is released too; this file is that check (compared), and run
+on its own the check with alchem as it is released. alchem run NAME.alc
+must print the same on
 standard output and end with the same status, and so must alchem NAME.exs,
 the program as Elixir writes it, but for those of WRITTEN, which still need
 what their entry there says. The modules a program
@@ -16,6 +21,7 @@ is not asked.
 """
 from importlib.util import module_from_spec, spec_from_file_location
 from pathlib import Path
+import shlex
 import shutil
 import subprocess
 import sys
@@ -37,9 +43,80 @@ WRITTEN = {
 }
 
 
-def verify(compiler):
+def compared(alchem, base, env=None, only=None):
+    """Every program of tests/elixir (or those named in only) run with
+    alchem in a directory of its own under base, side by side
+    (harness/threads.py), env the environment (None: this one's): what
+    failed, in the order of the programs' names, as (what, what it printed
+    and its status, what Elixir printed and its)."""
     programs = sorted(PROGRAMS.glob('*.alc'))
     assert programs, 'tests/elixir holds no program'
+    assert set(WRITTEN) <= {p.stem for p in programs}, sorted(set(WRITTEN) - {p.stem for p in programs})
+    programs = [p for p in programs if only is None or p.stem in only]
+    work_top = Path(base) / 'elixir-programs'
+
+    def one(program):
+        assert program.with_suffix('.exs').exists() and program.with_suffix('.stdout').exists(), f'{program.name}: no {program.stem}.exs or {program.stem}.stdout; run scripts/generate-elixir-programs.py'
+        work = work_top / program.stem
+        work.mkdir(parents=True)
+        shutil.copy(program, work / program.name)
+        if (PROGRAMS / program.stem).is_dir():
+            shutil.copytree(PROGRAMS / program.stem, work / program.stem)
+        given = program.with_suffix('.stdin').read_bytes() if program.with_suffix('.stdin').exists() else b''
+        status = int(program.with_suffix('.status').read_text()) if program.with_suffix('.status').exists() else 0
+        expected = program.with_suffix('.stdout').read_bytes()
+        failed = []
+        done = subprocess.run([str(alchem), 'run', program.name], cwd=work, capture_output=True, timeout=300, input=given, env=env)
+        if (done.stdout, done.returncode) != (expected, status):
+            failed.append((program.name, done.stdout.decode(errors='replace'), done.returncode, done.stderr.decode(errors='replace')[-2000:], expected.decode(errors='replace'), status))
+        script = program.with_suffix('.exs')
+        shutil.copy(script, work / script.name)
+        ran = subprocess.run([str(alchem), script.name], cwd=work, capture_output=True, timeout=300, input=given, env=env)
+        same = (ran.stdout, ran.returncode) == (expected, status)
+        if program.stem in WRITTEN and same:
+            failed.append((script.name, f'runs as Elixir writes it now: take {program.stem} out of WRITTEN'))
+        elif program.stem not in WRITTEN and not same:
+            failed.append((script.name, ran.stdout.decode(errors='replace'), ran.returncode, ran.stderr.decode(errors='replace')[-2000:], expected.decode(errors='replace'), status))
+        return failed
+
+    with ThreadPoolExecutor(threads.count()) as pool:
+        return [f for found in threads.ordered(pool, [(lambda program=program: one(program)) for program in programs]) for f in found]
+
+
+def said():
+    """What a run in which none failed shows."""
+    programs = sorted(PROGRAMS.glob('*.alc'))
+    return f'{len(programs)} programs of tests/elixir print what Elixir prints for them, and end as it does; {len(programs) - len(WRITTEN)} as Elixir writes them'
+
+
+def examples():
+    """What fails, tried with a stand-in alchem: a program and its script
+    that print what Elixir printed pass; one that prints other fails, as
+    does its script; and a script of WRITTEN that prints what Elixir
+    printed fails, to be taken out of WRITTEN."""
+    plain = next(p.stem for p in sorted(PROGRAMS.glob('*.alc')) if p.stem not in WRITTEN)
+    written = sorted(WRITTEN)[0]
+
+    def answer(stem):
+        status = int((PROGRAMS / f'{stem}.status').read_text()) if (PROGRAMS / f'{stem}.status').exists() else 0
+        return f'{stem}) cat {shlex.quote(str(PROGRAMS / f"{stem}.stdout"))}; exit {status};;'
+
+    with tempfile.TemporaryDirectory(prefix='alchem-elixir-programs-examples-') as top:
+        fake = Path(top) / 'alchem'
+        fake.write_text(f'#!/bin/sh\ncase "$(basename "$PWD")" in {answer(plain)} {answer(written)} esac\necho other\n')
+        fake.chmod(0o755)
+        failed = [f[0] for f in compared(fake, Path(top) / 'right', only={plain, written})]
+        assert failed == [f'{written}.exs'], failed
+        fake.write_text('#!/bin/sh\necho other\n')
+        failed = [f[0] for f in compared(fake, Path(top) / 'wrong', only={plain, written})]
+        assert sorted(failed) == sorted([f'{plain}.alc', f'{plain}.exs', f'{written}.alc']), failed
+
+
+def verify(compiler):
+    """The gate, as it was before the suites ran these programs (they now
+    run in the gate suites, harness/fixtures.py, with the alchem that counts
+    the library's functions): with alchem built from compiler."""
+    examples()
     spec = spec_from_file_location('build_alchem', ROOT / 'scripts/build-alchem.py')
     builder = module_from_spec(spec)
     spec.loader.exec_module(builder)
@@ -47,32 +124,9 @@ def verify(compiler):
         base = Path(top)
         alchem = base / 'alchem'
         builder.build(compiler, alchem, builder.platform_of(compiler).startswith('darwin/'))
-        # Each program in a directory of its own, side by side
-        # (harness/threads.py), checked in the order of their names.
-        def one(program):
-            assert program.with_suffix('.exs').exists() and program.with_suffix('.stdout').exists(), f'{program.name}: no {program.stem}.exs or {program.stem}.stdout; run scripts/generate-elixir-programs.py'
-            work = base / program.stem
-            work.mkdir()
-            shutil.copy(program, work / program.name)
-            if (PROGRAMS / program.stem).is_dir():
-                shutil.copytree(PROGRAMS / program.stem, work / program.stem)
-            given = program.with_suffix('.stdin').read_bytes() if program.with_suffix('.stdin').exists() else b''
-            done = subprocess.run([str(alchem), 'run', program.name], cwd=work, capture_output=True, timeout=300, input=given)
-            status = int(program.with_suffix('.status').read_text()) if program.with_suffix('.status').exists() else 0
-            expected = program.with_suffix('.stdout').read_bytes()
-            assert (done.stdout, done.returncode) == (expected, status), (program.name, done.stdout.decode(errors='replace'), done.returncode, done.stderr.decode(errors='replace')[-2000:], expected.decode(errors='replace'), status)
-            script = program.with_suffix('.exs')
-            shutil.copy(script, work / script.name)
-            ran = subprocess.run([str(alchem), script.name], cwd=work, capture_output=True, timeout=300, input=given)
-            same = (ran.stdout, ran.returncode) == (expected, status)
-            if program.stem in WRITTEN:
-                assert not same, f'{script.name} runs as Elixir writes it now: take it out of WRITTEN'
-            else:
-                assert same, (script.name, ran.stdout.decode(errors='replace'), ran.returncode, ran.stderr.decode(errors='replace')[-2000:], expected.decode(errors='replace'), status)
-        with ThreadPoolExecutor(threads.count()) as pool:
-            threads.ordered(pool, [(lambda program=program: one(program)) for program in programs])
-    assert set(WRITTEN) <= {p.stem for p in programs}, sorted(set(WRITTEN) - {p.stem for p in programs})
-    print(f'PASS elixir_programs: {len(programs)} programs of tests/elixir print what Elixir prints for them, and end as it does; {len(programs) - len(WRITTEN)} as Elixir writes them')
+        failed = compared(alchem, base)
+    assert not failed, failed
+    print('PASS elixir_programs: ' + said())
 
 
 if __name__ == '__main__':

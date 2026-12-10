@@ -21,6 +21,7 @@ import subprocess
 import sys
 import tempfile
 from elixir_forms import optioned
+import elixir_programs
 import library_coverage
 import threads
 
@@ -632,6 +633,8 @@ def verify(compiler, part=None):
         every = os.environ.get('ALCHEM_EVERY_GATE') == '1'
         if counts:
             library_coverage.examples()
+        if part == 'suites':
+            elixir_programs.examples()
         hits = base / 'hits'
         making = ThreadPoolExecutor(1)
         made = making.submit(library_coverage.counting, compiler, base) if counts else None
@@ -831,13 +834,21 @@ def verify(compiler, part=None):
             assert done.returncode == 0 and passed == len(list((ROOT / 'tests/programs').glob('*.alc'))), (done.returncode, done.stdout[-3000:], done.stderr[-1000:])
             return passed
 
-        def counted_programs():
-            # What the programs of tests/elixir call counts too.
-            failed = library_coverage.programs(made.result()[0], base, hits) if counts else []
+        def elixir(released=False):
+            # The programs of tests/elixir print what Elixir prints for them
+            # (harness/elixir_programs.py), run here with the alchem that
+            # counts, so that what they call counts too; in the nightly and
+            # requested runs with alchem as it is released as well.
+            runner, given = (alchem, env) if released else suites()
+            failed = elixir_programs.compared(runner, base / ('released' if released else 'counted'), given)
             assert not failed, failed
 
-        ran = [(lambda i=i: tests(i)) for i in range(len(parts))] + [programs, kv_tests, counted_programs]
+        # The programs of tests/elixir are compared where this is the gate
+        # suites (scripts/verify-quick.py), not in the macOS run of both.
+        compares = part == 'suites'
+        ran = [(lambda i=i: tests(i)) for i in range(len(parts))] + [programs, kv_tests] + ([elixir] if compares else [])
         ran += [(lambda i=i: tests(i, True)) for i in range(len(parts) if counts and every else 0)]
+        ran += [lambda: elixir(True)] if compares and counts and every else []
         checked = [(lambda path=path: check(path)) for path in alone]
         checked += [(lambda c=c: reference(*c)) for c in REFERENCES] + [held, kept, kept_guards, kept_fitting, kept_functions, kept_forms, kept_spelled, kept_keyword_blocks, refused_logic, refused_keys, refused_tested, together, regexes, fetched, kv]
         # Checked in the order of the text before: the programs checked, the
@@ -854,7 +865,7 @@ def verify(compiler, part=None):
             results = results[len(jobs) - len(ran):]
             counted = sum(results[:len(parts)])
             assert counted >= TESTS, (counted, TESTS)
-            said.insert(0, f'{counted} tests pass, {results[len(parts)]} programs give what they should')
+            said.insert(0, f'{counted} tests pass, {results[len(parts)]} programs give what they should' + ('; ' + elixir_programs.said() if compares else ''))
             if counts:
                 total, ran_functions, _ = library_coverage.measured(hits, made.result()[1])
                 said.append(library_coverage.share_checked(total, ran_functions))
