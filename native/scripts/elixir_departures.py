@@ -43,6 +43,9 @@ ELIXIR = {
     # (URI.new reads RFC 3986 as Erlang's :uri_string does: an escape that is
     # not one is kept in the path, where the reference's Go URLs refused it.)
     'lib/URI/URI.new/1': b'"valid"\n',
+    # (JSON.decode gives Elixir's terms, which inspect writes as Elixir does.)
+    'lib/JSON/JSON.decode/1': b'{:ok, [1, true]}\n"invalid"\n',
+    'lib/JSON/JSON.decode!/1': b'%{"a" => nil}\n',
     'lib/Duration/Duration.from_iso8601/1': b'{:ok, %Duration{year: 2, month: 1, day: 4, hour: 3, minute: 7, second: 1, microsecond: {500000, 1}}}\n"invalid"\n',
 }
 

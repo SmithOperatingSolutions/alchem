@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Failures of the library's machine code, zero values, assertion texts and coverage, as the pinned compiler has them (spec/alchem-failures.md), but ranges written as Elixir writes them, Range.new and Range.split of Elixir's, the failures of Duration.new! for a unit that is none and of a shift by units a date or a time does not take as Elixir's, and URI.append_path's and Base's decoders' as Elixir's.
+"""Failures of the library's machine code, zero values, assertion texts and coverage, as the pinned compiler has them (spec/alchem-failures.md), but ranges written as Elixir writes them, Range.new and Range.split of Elixir's, the failures of Duration.new! for a unit that is none and of a shift by units a date or a time does not take as Elixir's, URI.append_path's and Base's decoders', and JSON.decode!'s, as Elixir's.
 
 A program that fails ends with status 1, as Elixir's scripts do, where the
 reference's ended with 2 (elixir_forms.ended)."""
@@ -960,8 +960,8 @@ RUNS=[('defmodule P do\n'
   b'e string\nbinary_part: the part is outside the string\nbinary_part: the part is outside the string\ncannot join an empty list of paths\nmalforme'
   b'd wildcard pattern\nthe time units are :second, :millisecond, :microsecond, :nanosecond or :native\nthe time units are :second, :millisecond, '
   b':microsecond, :nanosecond or :native\nIO.puts writes to :stdio or :stderr, not :other\nerror parsing regexp: missing closing ): `(`\nno failure'
-  b"\nJSON.encode! takes pretty:\ninvalid JSON: unexpected EOF\ninvalid JSON: EOF\ninvalid JSON: invalid character ']' looking for beginning of valu"
-  b'e\nrefute failed: the expression is true\nassertion failed\n     left:  1.0\n     right: 2.0\n     delta: 0.1\noh\nexpected a failure containin'
+  b"\nJSON.encode! takes pretty:\nunexpected end of JSON binary at position (byte offset) 1\nunexpected end of JSON binary at position (byte offset) 0\ninvalid byte 93 at position (byte offset) 3"
+  b'\nrefute failed: the expression is true\nassertion failed\n     left:  1.0\n     right: 2.0\n     delta: 0.1\noh\nexpected a failure containin'
   b'g "zzz", got "integer power needs a nonnegative exponent"\n',
   b''),
  ('defmodule P do\n'
