@@ -1774,7 +1774,7 @@ end
     # (A placeholder &1 within it counts for the capture it stands in.)
     case template_parts(p, t, raw, 1, 1, []) do
       error(why) -> error(why)
-      ok({args, held}) -> ok({expr_of("template", t.line, t.column, [{"Args", made(args)}]), %P{p | capture: held}})
+      ok({args, held}) -> ok({expr_of("template", t.line, t.column, [{"Args", made(args)}]), %P{p | capture: held.capture, exprs: held.exprs}})
     end
   end
   def template_text(t: AlchemLexer.Token, raw: string, from: integer, to: integer, done: list[AlchemJson.J]): result[list[AlchemJson.J], string] do
@@ -1791,10 +1791,10 @@ end
       end
     end
   end
-  def template_parts(p: P, t: AlchemLexer.Token, raw: string, i: integer, start: integer, done: list[AlchemJson.J]): result[tuple[list[AlchemJson.J], integer], string] do
+  def template_parts(p: P, t: AlchemLexer.Token, raw: string, i: integer, start: integer, done: list[AlchemJson.J]): result[tuple[list[AlchemJson.J], P], string] do
     if i >= byte_size(raw) - 1 do
       case template_text(t, raw, start, byte_size(raw) - 1, done) do
-        ok(all) -> ok({Enum.reverse(all), p.capture})
+        ok(all) -> ok({Enum.reverse(all), p})
         error(why) -> error(why)
       end
     else
@@ -1811,7 +1811,11 @@ end
                 inner = %P{p | rest: moved, last: %AlchemLexer.Token{kind: "", text: "", line: 0, column: 0}, comments: [], in_arm: false, cond_arms: false, trying: 0, probing: false, keep: false, tags: [], noted: [], carry: [], source: ""}
                 with ok({value, p1}) <- expr_at(inner, 0),
                      ok({_, _}) <- expect(p1, "EOF", "") do
-                  template_parts(%P{p | capture: p1.capture}, t, raw, stop + 1, stop + 1, [value | with_text])
+                  # (Where what is within it runs is kept, as of any
+                  # expression, where the string is on one line and so
+                  # its places are those of the text.)
+                  kept = if String.contains?(raw, "\n") do p.exprs else p1.exprs end
+                  template_parts(%P{p | capture: p1.capture, exprs: kept}, t, raw, stop + 1, stop + 1, [value | with_text])
                 else
                   error(why) -> error(why)
                 end
