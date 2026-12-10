@@ -3373,6 +3373,17 @@ defmodule AlchemTyping do
       end
     end
   end
+  # a && b of a switch's value that may be nil, as OptionParser gives one
+  # (opts[:verbose] && b): nil, false or b, as Elixir gives them, of the
+  # switch's union (Kernel._and_maybe_switch and its forms by b's type, b run
+  # only where it is the value). b of another type is refused with its
+  # place.
+  def and_switch(c: Ctx, e: AlchemJson.J, u: string, named: string, param: string, f: Flow): result[tuple[string, Flow], tuple[string, string]] do
+    made = if u in ["string", "integer", "float", "boolean", "atom"] do "Kernel._and_maybe_switch_" <> u else (if u == "Binary.switch" do "Kernel._and_maybe_switch" else (if u == "option[Binary.switch]" do "Kernel._and_maybe_switch_maybe" else "" end) end) end
+    if made == "" do fail(e, "&& of a switch's value that may be false or nil and a value of type " <> u <> " gives false, nil or that value; write it as a case") else
+      if lazy(c, e, made, "&&", param) and renamed(c, g(e, "Right"), named, param) do typed("option[Binary.switch]", f) else fail(e, "&& of a switch's value") end
+    end
+  end
   def and_held(c: Ctx, e: AlchemJson.J, a: string, scope: map[string, string], f: Flow): option[result[tuple[string, Flow], tuple[string, string]]] do
     left = g(e, "Left")
     inner = case held_type(a) do
@@ -3391,11 +3402,13 @@ defmodule AlchemTyping do
             param = if named == "" do "_" else named <> "__v" end
             # (a may be false, or the nil a list of nils holds: false or
             # nil then, as Elixir's, and b not run.)
+            if inner == "Binary.switch" do some(and_switch(c, e, u, named, param, f2)) else
             if inner == "boolean" and u != "boolean" and u != "option[boolean]" do some(fail(e, "&& of a value that may be false or nil and a value that is no boolean gives false, nil or that value; write it as a case")) else
             made = if inner == "boolean" do (if flat do "Kernel._and_truth_flat" else "Kernel._and_truth" end) else if inner == "atom" do (if flat do "Kernel._and_atom_flat" else "Kernel._and_atom_else" end) else (if flat do "Kernel._and_flat" else "Kernel._and_else" end) end end
             if lazy(c, e, made, "&&", param) and renamed(c, g(e, "Right"), named, param) do
               some(typed(if flat do u else "option[" <> u <> "]" end, f2))
             else none end
+            end
             end
         end
     end
