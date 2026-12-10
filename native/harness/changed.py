@@ -149,9 +149,12 @@ DURATIONED = re.compile(r'\bDuration\.(?:new!|microseconds|from_iso8601!?|to_iso
 
 
 # A float JSON writes (1.0, where the reference wrote 1), Base's ignore:
-# :whitespace, which the reference refused, and URI.new, which reads RFC
-# 3986 as Elixir's where the reference read Go's URLs.
-ENCODED = re.compile(r'JSON\.encode!?\(JSON\.float\(|\bignore: :whitespace\b|\bURI\.new!?\(')
+# :whitespace, which the reference refused, URI.new, which reads RFC 3986
+# as Elixir's where the reference read Go's URLs, and String.split's
+# options, which are read as Elixir reads them (an earlier text of
+# language_gaps_test.alc, which asserts the reference's failures of them;
+# the suites run the test as it is now).
+ENCODED = re.compile(r'JSON\.encode!?\(JSON\.float\(|\bignore: :whitespace\b|\bURI\.new!?\(|parts: must be at least 1')
 
 
 def elixir_cased(text):
