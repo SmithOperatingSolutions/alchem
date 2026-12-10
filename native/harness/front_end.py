@@ -287,7 +287,7 @@ def formatted_text(line):
 UNKEPT = {}
 
 
-def verify(compiler):
+def verify(compiler, part=None):
     held = cases()
     spec = spec_from_file_location('build_alchem', ROOT / 'scripts/build-alchem.py')
     builder = module_from_spec(spec)
@@ -296,97 +296,105 @@ def verify(compiler):
         base = Path(top)
         alchem = base / 'alchem'
         # alchem first (its build changes the working directory, which a
-        # bundle names files by), then the five dumps at once.
+        # bundle names files by), then the dumps at once: the four of the
+        # texts' part, the loader's for the check's (part: 'texts', 'check'
+        # or, with none, both).
         builder.build(compiler, alchem, builder.platform_of(compiler).startswith('darwin/'))
+        tools = [name for name in ('lexer-dump', 'parser-dump', 'format-dump', 'module-dump') if part != 'check'] + (['loaded-dump'] if part != 'texts' else [])
         with ThreadPoolExecutor(5) as pool:
-            for done in [pool.submit(builder.build_tool, compiler, ROOT / 'scripts' / (name + '.alc'), base / name) for name in ('lexer-dump', 'parser-dump', 'format-dump', 'module-dump', 'loaded-dump')]:
+            for done in [pool.submit(builder.build_tool, compiler, ROOT / 'scripts' / (name + '.alc'), base / name) for name in tools]:
                 done.result()
-        paths = []
-        for k, case in enumerate(held):
-            path = base / 'texts' / f'{k:05d}.alc'
-            path.parent.mkdir(exist_ok=True)
-            path.write_bytes(case['text'].encode('utf8', 'surrogateescape'))
-            paths.append(path)
-        # Each dump over a share of the texts, all at once: a dump's lines are
-        # by file name, so the shares join.
-        shares = max(1, threads.count())
-        with ThreadPoolExecutor(threads.count()) as pool:
-            runs = {name: [pool.submit(lines, base / name, paths[i::shares]) for i in range(shares)] for name in ('lexer-dump', 'parser-dump', 'format-dump', 'module-dump')}
-            tokens, trees, formats, modules = ({k: v for run in runs[name] for k, v in run.result().items()} for name in ('lexer-dump', 'parser-dump', 'format-dump', 'module-dump'))
-        refused = 0
-        for path, case in zip(paths, held):
-            assert digest(tokens.get(str(path), b''), path) == case['tokens'], ('tokens', case['name'])
-            assert digest(trees.get(str(path), b''), path) == case['tree'], ('tree', case['name'])
-            assert digest(formats.get(str(path), b''), path) == case['format'], ('format', case['name'])
-            assert digest(modules.get(str(path), b''), path) == case['module'], ('module', case['name'])
-            refused += case['refused']
-        # The formatter keeps every program: what it writes parses to the
-        # same program (canonical), and formatting that again changes nothing.
-        again = []
-        for path in paths:
-            text = formatted_text(formats.get(str(path)))
-            if text is not None:
-                once = base / 'formatted' / path.name
-                once.parent.mkdir(exist_ok=True)
-                once.write_text(text, encoding='utf8', errors='surrogateescape')
-                again.append((path, once))
-        twice = [once for _, once in again]
-        with ThreadPoolExecutor(threads.count()) as pool:
-            runs = {name: [pool.submit(lines, base / name, twice[i::shares]) for i in range(shares)] for name in ('parser-dump', 'format-dump')}
-            trees2, formats2 = ({k: v for run in runs[name] for k, v in run.result().items()} for name in ('parser-dump', 'format-dump'))
-        unkept = []
-        for path, once in again:
-            if path.name in UNKEPT:
-                continue
-            if program(trees.get(str(path))) != program(trees2.get(str(once))):
-                unkept.append(('program', path.name))
-            elif formatted_text(formats2.get(str(once))) != once.read_text(encoding='utf8', errors='surrogateescape'):
-                unkept.append(('second format', path.name))
-        assert not unkept, ('formatting changes these programs or does not settle', unkept[:20], len(unkept))
-        kept = len(again)
-        # The program the loader gives the checker, for every text the
-        # loader is followed to its end for here: the pinned one, byte for
-        # byte.
-        followed = 0
-        # The loader and the four sweeps of check run at once; each is checked
-        # in the order written here.
-        refusing = [case for case in held if case['check'][0] != 0]
-        accepting = [case for case in held if case['check'][0] == 0]
-        probes = json.loads(PROBES.read_text())
-        texts = [case['text'] for case in refusing]
-        with ThreadPoolExecutor(5) as pool:
-            sweeps = [pool.submit(loaded, base / 'loaded-dump', [case['text'] for case in held]),
-                      pool.submit(checked, alchem, texts), pool.submit(checked, alchem, texts, flags=('--json',)),
-                      pool.submit(checked, alchem, [case['text'] for case in accepting]),
-                      pool.submit(checked, alchem, [probe['text'] for probe in probes])]
-            seen_loaded, seen_refusing, seen_described, seen_accepting, seen_probes = (sweep.result() for sweep in sweeps)
-        for case, seen in zip(held, seen_loaded):
-            if seen != case['skipped']:
-                assert seen == case['loaded'], ('loaded', case['name'])
-                followed += 1
-        # check: the pinned message for every text the pinned compiler
-        # refuses, and with --json its diagnostic, or none where the front
-        # end does not reach the reason.
-        explained = 0
-        for case, seen, described in zip(refusing, seen_refusing, seen_described):
-            if seen == case['check']:
-                explained += 1
-                assert described == case['described'], ('check --json', case['name'], described, case['described'])
-            else:
-                assert quiet(seen, case['text'], case['check']), ('check', case['name'], seen, case['check'])
-        assert explained >= EXPLAINED, f'check explains {explained} of the {len(refusing)} refused texts, fewer than {EXPLAINED}'
-        # And no text the pinned compiler accepts is refused with a reason.
-        for case, seen in zip(accepting, seen_accepting):
-            assert quiet(seen, case['text']), ('check of an accepted text', case['name'], seen)
-        # The probes: the pinned answer, or none.
-        answered = 0
-        for probe, seen in zip(probes, seen_probes):
-            if seen == probe['check']:
-                answered += 1
-            else:
-                assert quiet(seen, probe['text'], probe['check']), ('check of a probe', probe['text'], seen, probe['check'])
-        assert answered >= PROBED, f'check answers {answered} of the {len(probes)} probes as the pinned command does, fewer than {PROBED}'
-    print(f'PASS front_end: {len(held)} texts lexed, parsed, formatted and lowered as the pinned compiler lexes, parses, formats and lowers them, byte for byte; the {kept} it formats keep their program when formatted and do not change when formatted again; {refused} of them refused with its message; {followed} loaded as its loader loads them; check gives the pinned message and --json diagnostic for {explained} of the {len(refusing)} texts the pinned compiler refuses, and no other message, and refuses none of the {len(accepting)} it accepts; {answered} of {len(probes)} probes of the walk over function bodies answered as the pinned command answers them')
+        if part != 'check':
+            paths = []
+            for k, case in enumerate(held):
+                path = base / 'texts' / f'{k:05d}.alc'
+                path.parent.mkdir(exist_ok=True)
+                path.write_bytes(case['text'].encode('utf8', 'surrogateescape'))
+                paths.append(path)
+            # Each dump over a share of the texts, all at once: a dump's lines are
+            # by file name, so the shares join.
+            shares = max(1, threads.count())
+            with ThreadPoolExecutor(threads.count()) as pool:
+                runs = {name: [pool.submit(lines, base / name, paths[i::shares]) for i in range(shares)] for name in ('lexer-dump', 'parser-dump', 'format-dump', 'module-dump')}
+                tokens, trees, formats, modules = ({k: v for run in runs[name] for k, v in run.result().items()} for name in ('lexer-dump', 'parser-dump', 'format-dump', 'module-dump'))
+            refused = 0
+            for path, case in zip(paths, held):
+                assert digest(tokens.get(str(path), b''), path) == case['tokens'], ('tokens', case['name'])
+                assert digest(trees.get(str(path), b''), path) == case['tree'], ('tree', case['name'])
+                assert digest(formats.get(str(path), b''), path) == case['format'], ('format', case['name'])
+                assert digest(modules.get(str(path), b''), path) == case['module'], ('module', case['name'])
+                refused += case['refused']
+            # The formatter keeps every program: what it writes parses to the
+            # same program (canonical), and formatting that again changes nothing.
+            again = []
+            for path in paths:
+                text = formatted_text(formats.get(str(path)))
+                if text is not None:
+                    once = base / 'formatted' / path.name
+                    once.parent.mkdir(exist_ok=True)
+                    once.write_text(text, encoding='utf8', errors='surrogateescape')
+                    again.append((path, once))
+            twice = [once for _, once in again]
+            with ThreadPoolExecutor(threads.count()) as pool:
+                runs = {name: [pool.submit(lines, base / name, twice[i::shares]) for i in range(shares)] for name in ('parser-dump', 'format-dump')}
+                trees2, formats2 = ({k: v for run in runs[name] for k, v in run.result().items()} for name in ('parser-dump', 'format-dump'))
+            unkept = []
+            for path, once in again:
+                if path.name in UNKEPT:
+                    continue
+                if program(trees.get(str(path))) != program(trees2.get(str(once))):
+                    unkept.append(('program', path.name))
+                elif formatted_text(formats2.get(str(once))) != once.read_text(encoding='utf8', errors='surrogateescape'):
+                    unkept.append(('second format', path.name))
+            assert not unkept, ('formatting changes these programs or does not settle', unkept[:20], len(unkept))
+            kept = len(again)
+        if part != 'texts':
+            # The program the loader gives the checker, for every text the
+            # loader is followed to its end for here: the pinned one, byte for
+            # byte.
+            followed = 0
+            # The loader and the four sweeps of check run at once; each is checked
+            # in the order written here.
+            refusing = [case for case in held if case['check'][0] != 0]
+            accepting = [case for case in held if case['check'][0] == 0]
+            probes = json.loads(PROBES.read_text())
+            texts = [case['text'] for case in refusing]
+            with ThreadPoolExecutor(5) as pool:
+                sweeps = [pool.submit(loaded, base / 'loaded-dump', [case['text'] for case in held]),
+                          pool.submit(checked, alchem, texts), pool.submit(checked, alchem, texts, flags=('--json',)),
+                          pool.submit(checked, alchem, [case['text'] for case in accepting]),
+                          pool.submit(checked, alchem, [probe['text'] for probe in probes])]
+                seen_loaded, seen_refusing, seen_described, seen_accepting, seen_probes = (sweep.result() for sweep in sweeps)
+            for case, seen in zip(held, seen_loaded):
+                if seen != case['skipped']:
+                    assert seen == case['loaded'], ('loaded', case['name'])
+                    followed += 1
+            # check: the pinned message for every text the pinned compiler
+            # refuses, and with --json its diagnostic, or none where the front
+            # end does not reach the reason.
+            explained = 0
+            for case, seen, described in zip(refusing, seen_refusing, seen_described):
+                if seen == case['check']:
+                    explained += 1
+                    assert described == case['described'], ('check --json', case['name'], described, case['described'])
+                else:
+                    assert quiet(seen, case['text'], case['check']), ('check', case['name'], seen, case['check'])
+            assert explained >= EXPLAINED, f'check explains {explained} of the {len(refusing)} refused texts, fewer than {EXPLAINED}'
+            # And no text the pinned compiler accepts is refused with a reason.
+            for case, seen in zip(accepting, seen_accepting):
+                assert quiet(seen, case['text']), ('check of an accepted text', case['name'], seen)
+            # The probes: the pinned answer, or none.
+            answered = 0
+            for probe, seen in zip(probes, seen_probes):
+                if seen == probe['check']:
+                    answered += 1
+                else:
+                    assert quiet(seen, probe['text'], probe['check']), ('check of a probe', probe['text'], seen, probe['check'])
+            assert answered >= PROBED, f'check answers {answered} of the {len(probes)} probes as the pinned command does, fewer than {PROBED}'
+    if part != 'check':
+        print(f'PASS front_end: {len(held)} texts lexed, parsed, formatted and lowered as the pinned compiler lexes, parses, formats and lowers them, byte for byte; the {kept} it formats keep their program when formatted and do not change when formatted again; {refused} of them refused with its message')
+    if part != 'texts':
+        print(f'PASS front_end, check: of {len(held)} texts, {followed} loaded as its loader loads them; check gives the pinned message and --json diagnostic for {explained} of the {len(refusing)} texts the pinned compiler refuses, and no other message, and refuses none of the {len(accepting)} it accepts; {answered} of {len(probes)} probes of the walk over function bodies answered as the pinned command answers them')
 
 
 if __name__ == '__main__':

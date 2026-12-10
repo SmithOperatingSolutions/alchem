@@ -478,10 +478,13 @@ under emulation:
 | 32,000 | 2,046,744 | 19.5 s, 2.0 GB | 137 s, 11.7 GB after the first mending | 3.1 s |
 | 64,000 | 4,126,744 | 40.2 s, 4.3 GB | the arena used up (status 71) | 6.6 s |
 
-`harness/check_scaling.py` (the gate `check_scaling`) holds 4,000 and
+`harness/check_scaling.py` holds 4,000 and
 32,000 functions with notes and `@doc` to that: eight times the functions
 in less than twenty-four times the processor's time and under 4 GiB, and
-the formatter finding nothing to change.
+the formatter finding nothing to change (the gate `check_growth`, run
+where the front end or the compiler changed and in the nightly and
+requested runs; the gate `check_scaling` checks, formats and runs the
+4,000 on every pull request).
 
 A pass of `AlchemLower.lowered` goes through every statement and
 expression of a module and makes each again, an object of some thirty

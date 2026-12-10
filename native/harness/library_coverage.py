@@ -7,27 +7,36 @@ at least once. A copy of native/ is made in which every function of the
 library but Sys's begins by calling Sys._lc with its number; Sys._lc, which
 only that copy holds, writes the number once per program to the file
 ALCHEM_LIBRARY_COVER names (and does nothing where it names none). alchem
-is built from that copy with the compiler given, and runs:
+is built from that copy with the compiler given (counting), and the gate
+suites (harness/suites.py, the suites of harness/fixtures.py) runs with
+it, once, what it checks and what is measured besides:
 
+- the test files of tests/fixtures, the programs of tests/programs and the
+  tests of examples/kv, which that gate checks;
 - the programs of tests/elixir, as Alchem and as Elixir writes them
-  (elixir_programs);
-- the programs of tests/programs and the test files of tests/fixtures
-  (fixtures);
-- the tests of examples/kv.
+  (programs), which the gate elixir_programs compares with Elixir's
+  answers, run here for what they call.
+
+The test files ran twice before, once for this number: the counting
+alchem runs them as fast as alchem does (32 s for both, the files of
+tests/fixtures on eight processors) and to the same results, so the one
+run is the counted one. The nightly and requested runs run them with
+alchem as it is released too (ALCHEM_EVERY_GATE).
 
 A function the copy calls only while Sys._lc itself writes (what it needs
 to read the environment and write) counts only where a program calls it
 too.
 
 FLOOR is the share of the library's functions that run, in tenths of a
-percent. A run below it fails: what the suites run is not let go. One above
+percent. A run below it fails (share_checked, which examples tries): what
+the suites run is not let go. One above
 it passes and says so, and the floor is moved up when it suits: it does not
 fail above, so that pull requests that each raise it do not each have to
 move it and then meet the others' moves. A function is run or not whatever the order the
 programs run in; one whose run depends on time (a retry, a timeout) could
 move the share by a tenth, which the margin allows.
 
-    library_coverage.py COMPILER          the gate
+    library_coverage.py COMPILER          the share, from a run of the suites of its own
     library_coverage.py COMPILER --table  and the share of each module
     library_coverage.py COMPILER --missed and the functions of each that did not run
 """
@@ -155,12 +164,22 @@ def build(tree, compiler, output):
     builder.build(compiler, output, builder.platform_of(compiler).startswith('darwin/'))
 
 
-def runs(alchem, base, hits):
-    """Every program of the suites, run with the counting alchem: a list of
-    (what, status) for those that did not end as their suite says."""
+def counting(compiler, base):
+    """alchem built from a copy of native/ in base whose library counts:
+    (the alchem, the numbers of the functions that are not counted)."""
+    tree, uncounted = copy(base)
+    alchem = base / 'alchem-counting'
+    build(tree, Path(compiler).resolve(), alchem)
+    return alchem, uncounted
+
+
+def programs(alchem, base, hits):
+    """Every program of tests/elixir, run with the counting alchem: a list
+    of (what, status, the end of what it said) for those written as Alchem
+    writes them that did not end as recorded."""
     env = {'PATH': '/usr/bin:/bin', 'HOME': str(base), 'ALCHEM_LIBRARY_COVER': str(hits)}
     elixir = ROOT / 'tests/elixir'
-    work = base / 'work'
+    work = base / 'counted-programs'
     work.mkdir()
 
     def program(path):
@@ -176,33 +195,27 @@ def runs(alchem, base, hits):
         expected = path.with_suffix('.stdout').read_bytes()
         return None if (done.stdout, done.returncode) == (expected, status) or path.suffix == '.exs' else (path.name, done.returncode, done.stderr.decode(errors='replace')[-400:])
 
+    with ThreadPoolExecutor(threads.count()) as pool:
+        return [failed for failed in pool.map(program, sorted(elixir.glob('*.alc')) + sorted(elixir.glob('*.exs'))) if failed]
+
+
+def runs(alchem, base, hits):
+    """Every program of the suites, run with the counting alchem: a list of
+    (what, status) for those that did not end as their suite says."""
+    env = {'PATH': '/usr/bin:/bin', 'HOME': str(base), 'ALCHEM_LIBRARY_COVER': str(hits)}
+
     def suite(folder, place):
-        # A share of the threads each, the three suites running side by side.
         done = subprocess.run([str(alchem), 'test', '-jobs', str(max(1, threads.count() // 3)), folder], cwd=place, capture_output=True, text=True, env=env, timeout=3600)
         return None if done.returncode == 0 else (folder, done.returncode, done.stdout[-1500:])
 
     fixtures = base / 'fixtures'
-    # The test files in parts of about the same size, each part one `alchem
-    # test` (which runs its files one after another), started first.
-    files = sorted((ROOT / 'tests/fixtures').glob('*'), key=lambda f: -f.stat().st_size)
-    parts = [[] for _ in range(max(1, min(8, threads.count())))]
-    sizes = [0] * len(parts)
-    for path in files:
-        i = sizes.index(min(sizes))
-        parts[i].append(path)
-        sizes[i] += path.stat().st_size
-    for i, part in enumerate(parts):
-        (fixtures / 'fixtures' / f'part{i}').mkdir(parents=True)
-        for path in part:
-            shutil.copy(path, fixtures / 'fixtures' / f'part{i}' / path.name)
+    shutil.copytree(ROOT / 'tests/fixtures', fixtures / 'fixtures')
     shutil.copytree(ROOT / 'tests/programs', fixtures / 'programs')
     shutil.copytree(REPOSITORY / 'examples/kv', base / 'kv')
-    programs = sorted(elixir.glob('*.alc')) + sorted(elixir.glob('*.exs'))
-    with ThreadPoolExecutor(threads.count()) as pool:
-        jobs = [pool.submit(suite, f'fixtures/part{i}', fixtures) for i in range(len(parts))]
-        jobs += [pool.submit(suite, 'programs', fixtures), pool.submit(suite, 'test', base / 'kv')]
-        jobs += [pool.submit(program, path) for path in programs]
-        return [failed for failed in (job.result() for job in jobs) if failed]
+    with ThreadPoolExecutor(4) as pool:
+        jobs = [pool.submit(suite, 'fixtures', fixtures), pool.submit(suite, 'programs', fixtures), pool.submit(suite, 'test', base / 'kv')]
+        counted = pool.submit(programs, alchem, base, hits)
+        return [failed for failed in (job.result() for job in jobs) if failed] + counted.result()
 
 
 def measured(hits, uncounted):
@@ -218,23 +231,49 @@ def measured(hits, uncounted):
     return sum(m[0] for m in modules.values()), sum(m[1] for m in modules.values()), modules
 
 
+def examples():
+    """The floor fails where the suites run less: every function counted
+    run passes; one in two, and a tenth of a percent under the floor, fail;
+    and a file of hits is read as the functions it names."""
+    count = len(functions())
+    with tempfile.TemporaryDirectory(prefix='alchem-library-coverage-') as top:
+        hits = Path(top) / 'hits'
+        hits.write_text(''.join(f'{n}\n' for n in range(count)))
+        total, ran, _ = measured(hits, set())
+        assert (total, ran) == (count, count) and 'floor' in share_checked(total, ran)
+        hits.write_text(''.join(f'{n}\n' for n in range(0, count, 2)))
+        total, ran, modules = measured(hits, {1})
+        assert (total, ran) == (count - 1, (count + 1) // 2) and sum(m[1] for m in modules.values()) == ran
+        for total, ran, passes in ((total, ran, False), (1000, FLOOR, True), (1000, FLOOR - 1, False), (1000, FLOOR + 1, True)):
+            try:
+                share_checked(total, ran)
+                assert passes, (total, ran)
+            except AssertionError as error:
+                assert not passes and 'below the floor' in str(error), (total, ran, error)
+
+
+def share_checked(total, ran):
+    """The share of the functions counted that ran, against FLOOR: what is
+    said of it, or an AssertionError below the floor."""
+    share = ran * 1000 // total
+    assert share >= FLOOR, f'the suites run {ran} of the library\'s {total} functions, {share / 10}%, below the floor of {FLOOR / 10}%'
+    raised = f'; better than the floor, which may be moved up to {share}' if share > FLOOR else ''
+    return f'the suites run {ran} of the library\'s {total} functions, {share / 10}% (floor {FLOOR / 10}%){raised}'
+
+
 def verify(compiler, table=False, missed=False):
+    examples()
     with tempfile.TemporaryDirectory(prefix='alchem-library-coverage-') as top:
         base = Path(top).resolve()
-        tree, uncounted = copy(base)
-        alchem = base / 'alchem'
-        build(tree, Path(compiler).resolve(), alchem)
+        alchem, uncounted = counting(compiler, base)
         hits = base / 'hits'
         failed = runs(alchem, base, hits)
         assert not failed, failed
         total, ran, modules = measured(hits, uncounted)
-    share = ran * 1000 // total
     if table or missed:
         for module, (count, run, names) in sorted(modules.items()):
             print(f'{100 * run / count:6.1f}%  {run:4}/{count:<4} {module}' + (': ' + ' '.join(names) if missed and names else ''))
-    assert share >= FLOOR, f'the suites run {ran} of the library\'s {total} functions, {share / 10}%, below the floor of {FLOOR / 10}%'
-    raised = f'; better than the floor, which may be moved up to {share}' if share > FLOOR else ''
-    print(f'PASS library_coverage: the suites run {ran} of the library\'s {total} functions, {share / 10}% (floor {FLOOR / 10}%){raised}')
+    print('library coverage: ' + share_checked(total, ran))
 
 
 if __name__ == '__main__':

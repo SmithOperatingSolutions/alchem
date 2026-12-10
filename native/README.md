@@ -118,6 +118,7 @@ pull request's checks.
 
 ```sh
 python3 scripts/verify-quick.py             # the fixpoint and the gates, in parallel, from the pinned release
+python3 scripts/verify-quick.py --every     # those too that run only where their files changed since origin/main
 python3 scripts/verify-quick.py --seed      # the same from the seed, with the gates that take the seed's parts
 bash scripts/verify-local.sh --with-source  # the complete suite, from the seed
 ```

@@ -11,8 +11,16 @@ per A1/A2/A3. This is an iteration aid, not a substitute for the full suite:
 it skips the second seed backend, Go/Rust backend comparison, legacy component
 gates, publication preservation and core tools. Run `mise run verify` before
 committing.
+
+A few gates take minutes and are reached by few changes (WHEN): each runs
+where a file it reads has changed since the change left origin/main
+(--since), and --every runs them all, as the nightly and requested runs do;
+elsewhere such a gate is not needed, which is said and is neither a pass
+nor a skip. scripts/gates-covered.py requires the jobs to run every gate,
+and scripts/gate-budget.py the gates' time to stay within its budget.
 """
 import argparse
+import fnmatch
 import hashlib
 from concurrent.futures import ThreadPoolExecutor,as_completed
 import importlib.util
@@ -62,6 +70,7 @@ GATES={
     'past_limit':'verify(compiler)',
     'reached':'verify(compiler)',
     'check_scaling':'verify(compiler)',
+    'check_growth':'verify(compiler)',
     'statements':'verify(compiler)',
     'traces':'verify(compiler)',
     'packages':'verify(compiler)',
@@ -111,7 +120,8 @@ GATES={
     'written':'verify(compiler)',
     'changed':'verify(compiler)',
     'module_tests':'verify(compiler)',
-    'fixtures':'verify(compiler)',
+    'fixtures':'verify(compiler,"checks")',
+    'suites':'verify(compiler)',
     'refusals':'verify(compiler)',
     'binary':'verify(compiler)',
     'facts':'verify(compiler)',
@@ -120,9 +130,9 @@ GATES={
     'native_functions':'verify(compiler)',
     'arm64_native_functions':'verify(compiler)',
     'elixir_coverage':'verify(compiler)',
-    'library_coverage':'verify(compiler)',
     'corpus':'verify(compiler)',
-    'front_end':'verify(compiler)',
+    'front_end':'verify(compiler,"texts")',
+    'front_end_check':'verify(compiler)',
     'testing':'verify(compiler)',
     'clauses':'verify(compiler)',
     'comprehensions':'verify(compiler)',
@@ -137,6 +147,75 @@ GATES={
     'x86_to_arm64':'verify(150, compiler=compiler)',
     'arm64_floats':'verify(compiler)',
 }
+
+# The gates whose subject few changes reach. Each runs where a file it reads
+# has changed since the change left the main branch, and in the nightly and
+# requested runs, which run every gate (--every); elsewhere it is not
+# needed, and said so. What a gate reads: the files named here (a pattern,
+# from the repository's root; one after ! is left out), its module of
+# harness/ and those that imports, and the files of harness/ and scripts/
+# those name.
+COMPILER=['native/implementations/alchem/*','!native/implementations/alchem/native-prelude-data.alc','native/pinned-compiler.json',
+          'native/scripts/bootstrap-alchem-compiler.py','native/scripts/pinned-compiler.py','native/scripts/verify-quick.py']
+COMMAND=COMPILER+['native/tools/*','native/scripts/build-alchem.py','native/scripts/bundle-alchem.py']
+LIBRARY=['native/library/*','native/implementations/alchem/native-prelude-data.alc','native/scripts/generate-prelude.py']
+WHEN={
+    # Sources of 16 MiB and the input limit: the compiler's reading of a
+    # source and its tables, which the library's text is no part of.
+    'source_capacity':COMPILER,
+    # The ARM64 code checked from x86-64, under QEMU. The ARM64 job runs
+    # this gate on an ARM64 machine on every pull request.
+    'arm64':COMPILER+['native/scripts/fetch-arm64-tools.sh'],
+    # alchem check and fmt of 32,000 functions: the front end and the compiler.
+    'check_growth':COMMAND,
+    # The lexer, parser, formatter and lowering over 3,004 texts: programs
+    # (scripts/*-dump.alc) made of those tools, the library and the compiler.
+    'front_end':COMMAND+LIBRARY+['native/scripts/*-dump.alc'],
+}
+
+
+def changed_since(base):
+    """The files that differ from where HEAD left base (those of the working
+    tree and those not yet tracked among them), from the repository's root;
+    None where git cannot say."""
+    def git(*arguments):
+        done=subprocess.run(['git',*arguments],capture_output=True,text=True,cwd=ROOT.parent)
+        return done.stdout.splitlines() if done.returncode==0 else None
+    left=git('merge-base',base,'HEAD')
+    if not left:return None
+    differing=git('diff','--name-only',left[0])
+    untracked=git('ls-files','--others','--exclude-standard','--full-name')
+    if differing is None or untracked is None:return None
+    return sorted(set(differing)|set(untracked))
+
+
+def reads(name,texts=None):
+    """The patterns of the files the gate name reads (see WHEN)."""
+    texts=texts if texts is not None else {path.stem:path.read_text(errors='replace') for path in (ROOT/'harness').glob('*.py')}
+    modules,todo=set(),[name]
+    while todo:
+        module=todo.pop()
+        if module in modules or module not in texts:continue
+        modules.add(module)
+        todo+=re.findall(r'^\s*(?:from|import)\s+(\w+)',texts[module],re.M)
+    named=set()
+    for module in modules:
+        named|={f'native/{folder}/{file}' for folder,file in re.findall(r"\b(harness|scripts)/([\w-]+(?:\.[a-z]+)+)",texts[module])}
+    return list(WHEN[name])+sorted({f'native/harness/{module}.py' for module in modules}|named)
+
+
+def touched(patterns,paths):
+    """The paths the patterns take: one that some pattern matches and no
+    pattern after ! does."""
+    kept=[p for p in patterns if not p.startswith('!')];left=[p[1:] for p in patterns if p.startswith('!')]
+    return [path for path in paths if any(fnmatch.fnmatchcase(path,p) for p in kept) and not any(fnmatch.fnmatchcase(path,p) for p in left)]
+
+
+def not_needed(names,paths):
+    """Of the gates names, those of WHEN none of whose files is among the
+    changed paths; none where the paths are not known (None)."""
+    if paths is None:return []
+    return [name for name in names if name in WHEN and not touched(reads(name),paths)]
 
 
 def step(label,command,**options):
@@ -227,7 +306,13 @@ def run_gate(name,frontend,backend,compiler):
     # ten minutes (ALCHEM_GATE_SECONDS sets one for every gate).
     seconds=json.loads((ROOT/'scripts/gate-seconds.json').read_text())
     limit=float(os.environ.get('ALCHEM_GATE_SECONDS') or max(600,5*seconds.get(name,60)))
-    gate=subprocess.Popen([sys.executable,'-c',code],stdout=subprocess.PIPE,stderr=subprocess.PIPE,cwd=ROOT/'harness',start_new_session=True)
+    # The gate is run by a process that says, when the gate is over, what
+    # the gate and everything it ran took of the processors: the measure of
+    # the gates' budget (scripts/gate-budget.py), which the other gates
+    # running beside it do not move as they move its time by the clock.
+    within=('import resource,subprocess,sys;status=subprocess.call([sys.executable,"-c",sys.argv[1]]);spent=resource.getrusage(resource.RUSAGE_CHILDREN);'
+            'sys.stderr.write("\\nGATE-PROCESSOR-SECONDS %.1f\\n"%(spent.ru_utime+spent.ru_stime));sys.exit(status if status>=0 else 1)')
+    gate=subprocess.Popen([sys.executable,'-c',within,code],stdout=subprocess.PIPE,stderr=subprocess.PIPE,cwd=ROOT/'harness',start_new_session=True)
     try:
         out,err=gate.communicate(timeout=limit)
         code_=gate.returncode
@@ -239,15 +324,17 @@ def run_gate(name,frontend,backend,compiler):
         code_=-9
         err+=(f'\n{name} did not end within {limit:.0f}s and was stopped; still running:\n{still}').encode()
     output=out.decode(errors='replace')+err.decode(errors='replace')
-    return name,code_,time.monotonic()-started,output
+    spent=re.search(r'\nGATE-PROCESSOR-SECONDS (\d+\.\d)\n',output)
+    if spent:output=output.replace(spent.group(0),'')
+    return name,code_,time.monotonic()-started,output,float(spent.group(1)) if spent else None
 
 
 def shard(names,k,n):
     """The gates of the k-th of n parts (from 1): each gate, the longest
     first, goes to the part with the least time so far. A gate with no time
-    in scripts/gate-seconds.json (a new one) counts as a minute; the file is
-    the times of a CI run, written again when they drift (refresh it from a
-    job's log: the lines 'N.NNs pass name')."""
+    in scripts/gate-seconds.json counts as a minute; the file is the gates'
+    times in the pull request jobs, which scripts/gate-budget.py keeps and
+    measures again."""
     seconds=json.loads((ROOT/'scripts/gate-seconds.json').read_text())
     load=[0]*n
     parts=[[] for _ in range(n)]
@@ -323,10 +410,12 @@ def main():
     parser.add_argument('--converge',action='store_true',help='with --build-only: A2==A3 instead, for the release that moves the pin past a change of what the compiler makes of its own code')
     parser.add_argument('--shard',metavar='K/N',help='only the k-th of n parts of the selected gates, shared out by their time in scripts/gate-seconds.json, for CI jobs side by side')
     parser.add_argument('--seed',action='store_true',help='start from the seed the Go frontend and the Rust backend make, not from the pinned release; the gates that take the two run only so')
+    parser.add_argument('--every',action='store_true',help='every gate, those too whose files have not changed (the nightly and requested runs; ALCHEM_EVERY_GATE=1)')
+    parser.add_argument('--since',metavar='REF',default=os.environ.get('ALCHEM_CHANGED_SINCE') or 'origin/main',help='what the change is measured from, for the gates run only where their files changed (origin/main; ALCHEM_CHANGED_SINCE)')
     args=parser.parse_args()
     global FRESH
     FRESH=args.fresh
-    if args.list:print('\n'.join(GATES));return
+    if args.list:print('\n'.join(name+(' (where its files changed, and with --every)' if name in WHEN else '') for name in GATES));return
     # The seed and the compiler are x86-64 executables. An ARM64 host runs
     # them through binfmt_misc and QEMU (qemu-user-static), and the ARM64
     # gates' programs directly.
@@ -344,6 +433,18 @@ def main():
     if not args.seed:
         selected=[name for name in selected if name not in seeded]
         if seeded:print(f'not run without --seed (they take the Go frontend and the Rust backend): {", ".join(seeded)}',flush=True)
+    # The gates run only where their files changed. A gate asked for by
+    # name runs, and so does every gate where git cannot say what changed.
+    spared=[]
+    # A gate that does more in a run of every gate is told (fixtures).
+    if args.every:os.environ['ALCHEM_EVERY_GATE']='1'
+    if not (os.environ.get('ALCHEM_EVERY_GATE')=='1' or args.gates):
+        paths=changed_since(args.since)
+        if paths is None:print(f'what changed since {args.since} is not known: every gate is run',flush=True)
+        spared=not_needed(selected,paths)
+        selected=[name for name in selected if name not in spared]
+    unneeded=f'not needed, their files unchanged since {args.since} (--every runs them): {", ".join(spared)}' if spared else ''
+    if unneeded:print(unneeded,flush=True)
     if args.shard:
         k,n=(int(x) for x in args.shard.split('/'))
         if not 1<=k<=n:sys.exit(f'--shard {args.shard}: K is from 1 to N')
@@ -351,6 +452,9 @@ def main():
         print(f'part {k} of {n}: {", ".join(selected)}',flush=True)
     if not selected and not args.build_only:sys.exit(f'No gate matches {args.gates}; see --list')
     started=time.monotonic()
+    # The time the gates take is a budget (scripts/gate-budget.py).
+    budget=load('gate-budget')
+    budget.examples();budget.check(GATES,WHEN,args.since)
     # What the compiler would refuse in its own tools and library with no
     # place, said with its place before anything is built.
     spec=importlib.util.spec_from_file_location('tools_lint',ROOT/'harness/tools_lint.py')
@@ -360,7 +464,7 @@ def main():
     if args.converge and not args.build_only:sys.exit('--converge makes a compiler for a release: it goes with --build-only')
     frontend,backend,compiler=build(args.seed,args.converge)
     if args.build_only:return
-    failed=[];skipped=[]
+    failed=[];skipped=[];took={}
     # A gate's own pool (harness/threads.py) shares the machine with the
     # other gates running beside it: twice its share of the processors, so
     # that the last long gates, alone at the end, still use most of them.
@@ -368,15 +472,25 @@ def main():
     # And its share of the memory (harness/threads.py): the gates at once.
     os.environ.setdefault('ALCHEM_GATE_JOBS',str(max(1,args.jobs)))
     with ThreadPoolExecutor(max_workers=max(1,args.jobs)) as pool:
-        futures=[pool.submit(run_gate,name,frontend,backend,compiler) for name in selected]
+        # The longest first: a long gate started last would run on alone
+        # after the others, and the run would wait for it.
+        seconds=json.loads((ROOT/'scripts/gate-seconds.json').read_text())
+        futures=[pool.submit(run_gate,name,frontend,backend,compiler) for name in sorted(selected,key=lambda g:-seconds.get(g,60))]
         for future in as_completed(futures):
-            name,status,elapsed,output=future.result()
+            name,status,elapsed,output,spent=future.result()
             if status!=0:failed.append(name);print(f'{elapsed:6.2f}s FAIL {name}\n{output}',flush=True)
             elif 'SKIP' in output:skipped.append(name);print(f'{elapsed:6.2f}s SKIP {name}\n'+'\n'.join(l for l in output.splitlines() if 'SKIP' in l),flush=True)
-            else:print(f'{elapsed:6.2f}s pass {name}',flush=True)
+            elif spent is None:failed.append(name);print(f'{elapsed:6.2f}s FAIL {name}\nwhat it took of the processors was not said',flush=True)
+            else:took[name]=spent;print(f'{elapsed:6.2f}s pass {name}, {spent:.0f}s of the processors',flush=True)
     total=time.monotonic()-started
-    if failed or skipped:sys.exit(f'Quick check FAILED in {total:.1f}s: failed {failed} skipped {skipped} (skips are not passes)')
-    print(f'Quick check passed: {len(selected)} gates on A2 in {total:.1f}s (not a full verification; run mise run verify before committing)')
+    unneeded='; '+unneeded if unneeded else ''
+    if failed or skipped:sys.exit(f'Quick check FAILED in {total:.1f}s: failed {failed} skipped {skipped} (skips are not passes){unneeded}')
+    # Where the times are those of the runners the budget was measured on
+    # (ALCHEM_GATE_BUDGET=1: the pull request jobs), a gate far over its
+    # time fails the run.
+    over=budget.over(took) if os.environ.get('ALCHEM_GATE_BUDGET')=='1' else []
+    if over:sys.exit(f'Quick check FAILED in {total:.1f}s: every gate passed, but over the time budget (scripts/gate-budget.py):\n'+'\n'.join(over))
+    print(f'Quick check passed: {len(selected)} gates on A2 in {total:.1f}s, {sum(took.values()):.0f}s of the processors (not a full verification; run mise run verify before committing){unneeded}')
 
 
 if __name__=='__main__':main()
