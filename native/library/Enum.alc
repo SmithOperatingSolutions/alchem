@@ -408,16 +408,38 @@
       Enum.take(items, from) ++ Enum.reverse(Enum.slice(items, from, count)) ++ Enum.drop(items, from + count)
     end
   end
-#: slide/3
+#: slide/3 needs Kernel._carrying/2
+# Elixir's Enum.slide of one index. An index below zero counts from the end
+# and wraps until it is in the list (a start below the first element is the
+# first, and the end of what is moved wraps on); the element then goes
+# before the insertion index, or to the end where that is past it.
   def slide(items: list[a], from: integer, to: integer): list[a] do
-    n = length(items)
-    i = if from < 0 do from + n else from end
-    j = if to < 0 do to + n else to end
-    if i < 0 or i >= n do items else
-      if j < 0 or j >= n do raise("Enum.slide: insertion index out of range") end
-      rest = Enum.take(items, i) ++ Enum.drop(items, i + 1)
-      Enum.take(rest, j) ++ Enum.slice(items, i, 1) ++ Enum.drop(rest, j)
+    count = length(items)
+    if from >= 0 and to >= 0 do slid(items, {from, from, to}) else
+      first = if from >= 0 or from + count < 0 do (if from >= 0 do from else 0 end) else from + count end
+      if first >= count do items else
+        last = if from >= 0 do from else rem(rem(from, count) + count, count) end
+        t = if to >= 0 do to else rem(rem(to, count) + count, count) end
+        if first == t do items else slid(items, {first, last, t}) end
+      end
     end
+  end
+  defp slid(items: list[a], at: tuple[integer, integer, integer]): list[a] do
+    first = elem(at, 0)
+    last = elem(at, 1)
+    to = elem(at, 2)
+    if to > first and to <= last do raise(Kernel._carrying("ArgumentError", "insertion index for slide must be outside the range being moved (tried to insert #{first}..#{last} at #{to})")) end
+    if to == first or first > last do items else
+      if to <= first do slid_at(items, {to, first, last}) else slid_at(items, {first, last + 1, to}) end
+    end
+  end
+# The elements from middle to last moved before those from start.
+  defp slid_at(items: list[a], at: tuple[integer, integer, integer]): list[a] do
+    start = elem(at, 0)
+    middle = elem(at, 1)
+    last = elem(at, 2)
+    rest = Enum.drop(items, middle)
+    Enum.take(items, start) ++ Enum.take(rest, last - middle + 1) ++ Enum.slice(items, start, middle - start) ++ Enum.drop(rest, last - middle + 1)
   end
 #: into/2
   def into(items: list[a], target: list[a]): list[a] do
