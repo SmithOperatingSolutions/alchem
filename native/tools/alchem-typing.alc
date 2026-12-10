@@ -1794,6 +1794,27 @@ defmodule AlchemTyping do
     end
   end
 
+  # max(a, b) and min(a, b) where one is of several plain types, a
+  # switch's value, and the other one of them: in Elixir's term order
+  # (Kernel._switch_max2, Kernel._switch_min2).
+  def switch_pair?(c: Ctx, args: list[AlchemJson.J], scope: map[string, string], f: Flow): boolean do
+    if length(args) != 2 do false else
+      sides = Enum.map(args, fn a -> quietly(c, a, scope, "", f) end)
+      some("Binary.switch") in sides and Enum.all?(sides, fn t -> t in [some("Binary.switch"), some("string"), some("integer"), some("float"), some("boolean"), some("atom")] end)
+    end
+  end
+  # Enum.join of values of several plain types, Keyword.values(opts): the
+  # text of each joined (Kernel._switch_texts), as Elixir's to_string
+  # gives it.
+  def switches_joined(c: Ctx, e: AlchemJson.J, scope: map[string, string], f: Flow): result[tuple[string, Flow], tuple[string, string]] do
+    args = its(e, "Args")
+    case each(c, args, scope, Enum.take(["list[Binary.switch]", "string"], length(args)), f) do
+      error(s) -> error(s)
+      ok({_, next}) ->
+        present(c, hd(args), "Kernel._switch_texts")
+        typed("string", next)
+    end
+  end
   # Typing an expression: the checks every kind ends with.
   def ex(c: Ctx, e: AlchemJson.J, scope: map[string, string], want: string, st: boolean, f: Flow): result[tuple[string, Flow], tuple[string, string]] do
     # A call written without brackets: the compiler is given them (-26).
@@ -1801,6 +1822,27 @@ defmodule AlchemTyping do
     # x y, x a binding: not a call, two expressions side by side.
     if tx(e, "Op") == "bare" and tx(e, "Kind") == "call" and Map.get(scope, tx(e, "Name"), "") != "" and its(e, "Args") != [] do fail(hd(its(e, "Args")), "expected binding or function call") else
     # (Enum.sum of numbers each an integer or a float: Kernel._number_sum.)
+    # (Enum.join of them: of the text of each, Kernel._switch_texts; and
+    # Enum.max and Enum.min of them where they may be nil: nil the atom.)
+    if tx(e, "Kind") == "call" and tx(e, "Name") in ["max", "min", "Kernel.max", "Kernel.min"] and switch_pair?(c, its(e, "Args"), scope, f) do
+      case each(c, its(e, "Args"), scope, ["Binary.switch", "Binary.switch"], f) do
+        error(s) -> error(s)
+        ok({_, next}) ->
+          note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), "Kernel._switch_" <> String.replace_prefix(tx(e, "Name"), "Kernel.", "") <> "2", -4))
+          # (Where a plain value is taken, the one it holds: switch_given.)
+          typed(if want != "" and switch_given(c, e, "Binary.switch", want) != "" do want else "Binary.switch" end, next)
+      end
+    else
+    if tx(e, "Kind") == "call" and tx(e, "Name") == "Enum.join" and length(its(e, "Args")) in [1, 2] and quietly(c, hd(its(e, "Args")), scope, "", f) == some("list[Binary.switch]") do switches_joined(c, e, scope, f) else
+    if tx(e, "Kind") == "call" and tx(e, "Name") in ["Enum.max", "Enum.min"] and length(its(e, "Args")) == 1 and quietly(c, hd(its(e, "Args")), scope, "", f) == some("list[option[Binary.switch]]") do
+      case ex(c, hd(its(e, "Args")), scope, "", false, f) do
+        error(s) -> error(s)
+        ok({_, next}) ->
+          present(c, hd(its(e, "Args")), "Kernel._switches_nil")
+          note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), "Kernel._switch_" <> String.slice(tx(e, "Name"), 5, 3), -4))
+          typed(if want != "" and switch_given(c, e, "Binary.switch", want) != "" do want else "Binary.switch" end, next)
+      end
+    else
     if tx(e, "Kind") == "call" and tx(e, "Name") in ["Enum.sum", "Enum.max", "Enum.min"] and length(its(e, "Args")) == 1 and quietly(c, hd(its(e, "Args")), scope, "", f) == some("list[Binary.switch]") do
       case ex(c, hd(its(e, "Args")), scope, "", false, f) do
         error(s) -> error(s)
@@ -1831,6 +1873,9 @@ defmodule AlchemTyping do
         end) do
           ex_typed(c, e, scope, "list[Supervisor.child_spec]", st, f)
         else ex_typed(c, e, scope, want, st, f) end
+    end
+    end
+    end
     end
     end
     end
@@ -3220,6 +3265,8 @@ defmodule AlchemTyping do
         none -> ""
       end) end
       made = or_made(a, b, absent, false_literal?(left))
+      switched = switch_or_made(a, b)
+      if switched != "" do some(switch_or(c, e, switched, b, scope, f)) else
       if falsy_union?(c, a) do some(falsy_said(e, a)) else
       if made == "" do none else
         case ex(c, left, scope, "", false, f) do
@@ -3232,9 +3279,38 @@ defmodule AlchemTyping do
         end
       end
       end
+      end
     end
     end
     end
+    end
+  end
+  # a || b of a switch's value, as OptionParser gives one (opts[:name] ||
+  # default): the value where it is neither nil nor false, else b, of the
+  # union of plain values (Kernel._switch_or and Kernel._switch_or_held, b
+  # run as it is written and made the union's value inside); of two that
+  # may be nil, the one that is neither, else the second
+  # (Kernel._switch_or_maybe). "" for other sides.
+  def switch_or_made(a: string, b: string): string do
+    plain = b in ["string", "integer", "float", "boolean", "atom"]
+    ending = if plain do "_" <> b else "" end
+    if a == "option[Binary.switch]" and (plain or b == "Binary.switch") do "Kernel._switch_or" <> ending else
+      if a == "option[Binary.switch]" and b == "option[Binary.switch]" do "Kernel._switch_or_maybe" else
+        if a == "Binary.switch" and (plain or b == "Binary.switch") do "Kernel._switch_or_held" <> ending else "" end
+      end
+    end
+  end
+  def switch_or(c: Ctx, e: AlchemJson.J, made: string, b: string, scope: map[string, string], f: Flow): result[tuple[string, Flow], tuple[string, string]] do
+    given = if made == "Kernel._switch_or_maybe" do "option[Binary.switch]" else "Binary.switch" end
+    case ex(c, g(e, "Left"), scope, "", false, f) do
+      error(s) -> error(s)
+      ok({_, f1}) ->
+        case ex(c, g(e, "Right"), scope, b, false, f1) do
+          error(s) -> error(s)
+          ok({_, f2}) ->
+            lazy(c, e, made, "||", "")
+            typed(given, f2)
+        end
     end
   end
   # a or b and a and b: a boolean on the left, as Elixir's take (Elixir
@@ -3342,6 +3418,17 @@ defmodule AlchemTyping do
       end
     end
   end
+  # a && b of a switch's value that may be nil, as OptionParser gives one
+  # (opts[:verbose] && b): nil, false or b, as Elixir gives them, of the
+  # switch's union (Kernel._and_maybe_switch and its forms by b's type, b run
+  # only where it is the value). b of another type is refused with its
+  # place.
+  def and_switch(c: Ctx, e: AlchemJson.J, u: string, named: string, param: string, f: Flow): result[tuple[string, Flow], tuple[string, string]] do
+    made = if u in ["string", "integer", "float", "boolean", "atom"] do "Kernel._and_maybe_switch_" <> u else (if u == "Binary.switch" do "Kernel._and_maybe_switch" else (if u == "option[Binary.switch]" do "Kernel._and_maybe_switch_maybe" else "" end) end) end
+    if made == "" do fail(e, "&& of a switch's value that may be false or nil and a value of type " <> u <> " gives false, nil or that value; write it as a case") else
+      if lazy(c, e, made, "&&", param) and renamed(c, g(e, "Right"), named, param) do typed("option[Binary.switch]", f) else fail(e, "&& of a switch's value") end
+    end
+  end
   def and_held(c: Ctx, e: AlchemJson.J, a: string, scope: map[string, string], f: Flow): option[result[tuple[string, Flow], tuple[string, string]]] do
     left = g(e, "Left")
     inner = case held_type(a) do
@@ -3360,11 +3447,13 @@ defmodule AlchemTyping do
             param = if named == "" do "_" else named <> "__v" end
             # (a may be false, or the nil a list of nils holds: false or
             # nil then, as Elixir's, and b not run.)
+            if inner == "Binary.switch" do some(and_switch(c, e, u, named, param, f2)) else
             if inner == "boolean" and u != "boolean" and u != "option[boolean]" do some(fail(e, "&& of a value that may be false or nil and a value that is no boolean gives false, nil or that value; write it as a case")) else
             made = if inner == "boolean" do (if flat do "Kernel._and_truth_flat" else "Kernel._and_truth" end) else if inner == "atom" do (if flat do "Kernel._and_atom_flat" else "Kernel._and_atom_else" end) else (if flat do "Kernel._and_flat" else "Kernel._and_else" end) end end
             if lazy(c, e, made, "&&", param) and renamed(c, g(e, "Right"), named, param) do
               some(typed(if flat do u else "option[" <> u <> "]" end, f2))
             else none end
+            end
             end
         end
     end
@@ -8053,10 +8142,18 @@ defmodule AlchemTyping do
     # (to_string of Elixir's value of one of several plain types: its text,
     # as interpolation gives it, Kernel._switch_shown.)
     shown_switch = entry.name in ["to_string", "Kernel.to_string"] and length(given) == 1 and quietly(c, hd(given), scope, "", f) == some("Binary.switch")
-    if shown_switch and present(c, hd(given), "Kernel._switch_shown") do
+    # (&to_string/1 and &to_string(&1) so: the function that gives that
+    # text called in its place, -4, of the capture's own argument.)
+    captured = shown_switch and tx(hd(given), "Kind") == "name" and String.starts_with?(tx(hd(given), "Name"), "&")
+    if captured and note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), "Kernel._switch_shown", -4)) do typed("string", f) else
+    # (Noted after what the value is made of, so that it stands outside a
+    # function written around the value itself, to_string(n * 2).)
+    if shown_switch do
       case ex(c, hd(given), scope, "", false, f) do
         error(stop) -> error(stop)
-        ok({_, next}) -> typed("string", next)
+        ok({_, next}) ->
+          present(c, hd(given), "Kernel._switch_shown")
+          typed("string", next)
       end
     else
     if maybe_numbers and present(c, hd(given), "Kernel._presents") do
@@ -8065,6 +8162,7 @@ defmodule AlchemTyping do
         ok({t, next}) -> typed(String.slice(t, 12, String.length(t) - 14), next)
       end
     else library_plain(c, e, entry, scope, want, f) end
+    end
     end
   end
   def blocked_argument(c: Ctx, chosen: AlchemJson.J, expected: string, scope: map[string, string], f: Flow): string do
