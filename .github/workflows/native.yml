@@ -8,10 +8,13 @@ name: Native compiler
 # requires the compiler made from it to be the one made from the pinned
 # release, byte for byte, on pull requests too: the seed's frontend takes
 # less than the native compiler does, and the compiler's source must stay
-# within it. The nightly and requested runs also run the gates that take
-# those two. On x86-64 the ARM64 programs run under QEMU; the ARM64 job runs
-# them on an ARM64 machine, and the x86-64 compiler stages under QEMU
-# instead. A job of its own builds the compiler
+# within it. On a pull request that is all the x86-64 job does: the quick
+# gates take neither Go nor Rust, and run once, in the jobs without them
+# (scripts/gates-covered.py requires that those jobs run every one). The
+# nightly and requested runs also run the complete suite there, with the
+# gates that take those two. On x86-64 the ARM64 programs run under QEMU;
+# the ARM64 job runs them on an ARM64 machine, and the x86-64 compiler
+# stages under QEMU instead. A job of its own builds the compiler
 # for macOS as a macOS program, which four macOS jobs check side by side
 # (scripts/verify-darwin.py --shard). The complete suite
 # (scripts/verify-local.sh --with-source) runs nightly and on request. The
@@ -23,8 +26,8 @@ name: Native compiler
 # jobs run on a pull request that changes code that differs between
 # platforms, or is labelled "platforms" (.github/scripts/platform-changes.sh);
 # what a library computes is the same everywhere, and the nightly run checks
-# every platform. The x86-64 gates, and those run without Go or Rust, are
-# each shared out over two jobs by their times (verify-quick.py --shard).
+# every platform. The gates run without Go or Rust are shared out over two
+# jobs by their times (verify-quick.py --shard).
 on:
   pull_request:
     paths:
@@ -102,19 +105,15 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - name: x86-64 (1/2)
+          # The seed and, nightly and on request, the complete suite: no
+          # quick gates of its own (the jobs without Go or Rust run them).
+          - name: x86-64
             runner: ubuntu-24.04
             gates: ''
-            shard: 1/2
-          - name: x86-64 (2/2)
-            runner: ubuntu-24.04
-            gates: ''
-            shard: 2/2
           - name: ARM64
             runner: ubuntu-24.04-arm
             # Matches arm64, x86_to_arm64 and arm64_floats.
             gates: arm64
-            shard: ''
     defaults:
       run:
         shell: bash
@@ -125,9 +124,9 @@ jobs:
         with:
           working_directory: native
           cache: false
-          # Rust only where the seed is made: the first x86-64 job, and every
-          # job of the nightly and requested runs.
-          install_args: ${{ github.event_name == 'pull_request' && (matrix.gates != '' || matrix.shard == '2/2') && 'go python' || '' }}
+          # Rust only where the seed is made: the x86-64 job, and every job
+          # of the nightly and requested runs.
+          install_args: ${{ github.event_name == 'pull_request' && matrix.gates != '' && 'go python' || '' }}
       - name: Tools
         # strace for the fault-injection gates; QEMU and an ARM64 assembler
         # unpacked into build/arm64-tools for the ARM64 gates. On ARM64,
@@ -159,26 +158,24 @@ jobs:
       - name: Dependencies
         env:
           GATES: ${{ matrix.gates }}
-          SHARD: ${{ matrix.shard }}
         run: |
           mise run fetch
-          if [[ "$GITHUB_EVENT_NAME" != pull_request || ( -z "$GATES" && "$SHARD" != 2/2 ) ]]; then mise run fetch:seed; fi
+          if [[ "$GITHUB_EVENT_NAME" != pull_request || -z "$GATES" ]]; then mise run fetch:seed; fi
       - name: Fixpoint and gates
-        if: github.event_name == 'pull_request' || matrix.gates != ''
+        if: matrix.gates != ''
         env:
           ALCHEM_VERIFY_MEMORY: 14G
           GATES: ${{ matrix.gates }}
-          SHARD: ${{ matrix.shard }}
-        run: python3 scripts/verify-quick.py --jobs 4 ${SHARD:+--shard "$SHARD"} $GATES
+        run: python3 scripts/verify-quick.py --jobs 4 $GATES
       - name: Complete suite
-        if: github.event_name != 'pull_request' && matrix.gates == '' && matrix.shard == '1/2'
+        if: github.event_name != 'pull_request' && matrix.gates == ''
         env:
           ALCHEM_VERIFY_MEMORY: 14G
         run: bash scripts/verify-local.sh --with-source
       - name: The seed gives the compiler the pinned release gives
         # The first stage can still be made from the source, without a
         # released compiler, and it comes to the same compiler.
-        if: matrix.gates == '' && matrix.shard == '1/2'
+        if: matrix.gates == ''
         env:
           ALCHEM_VERIFY_LIMITED: '1'
         run: |
@@ -256,6 +253,9 @@ jobs:
             if command -v "$tool"; then echo "$tool is still on the path" >&2; exit 1; fi
           done
           test ! -e build/dev/alchem-upstream
+          # These jobs are the only ones that run the quick gates on a pull
+          # request: between them they must run every one.
+          python3 scripts/gates-covered.py
           python3 scripts/verify-quick.py --jobs 4 --shard "${{ matrix.shard }}"
 
   derived:
