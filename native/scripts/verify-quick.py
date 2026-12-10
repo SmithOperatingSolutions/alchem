@@ -305,7 +305,13 @@ def run_gate(name,frontend,backend,compiler):
     # ten minutes (ALCHEM_GATE_SECONDS sets one for every gate).
     seconds=json.loads((ROOT/'scripts/gate-seconds.json').read_text())
     limit=float(os.environ.get('ALCHEM_GATE_SECONDS') or max(600,5*seconds.get(name,60)))
-    gate=subprocess.Popen([sys.executable,'-c',code],stdout=subprocess.PIPE,stderr=subprocess.PIPE,cwd=ROOT/'harness',start_new_session=True)
+    # The gate is run by a process that says, when the gate is over, what
+    # the gate and everything it ran took of the processors: the measure of
+    # the gates' budget (scripts/gate-budget.py), which the other gates
+    # running beside it do not move as they move its time by the clock.
+    within=('import resource,subprocess,sys;status=subprocess.call([sys.executable,"-c",sys.argv[1]]);spent=resource.getrusage(resource.RUSAGE_CHILDREN);'
+            'sys.stderr.write("\\nGATE-PROCESSOR-SECONDS %.1f\\n"%(spent.ru_utime+spent.ru_stime));sys.exit(status if status>=0 else 1)')
+    gate=subprocess.Popen([sys.executable,'-c',within,code],stdout=subprocess.PIPE,stderr=subprocess.PIPE,cwd=ROOT/'harness',start_new_session=True)
     try:
         out,err=gate.communicate(timeout=limit)
         code_=gate.returncode
@@ -317,7 +323,9 @@ def run_gate(name,frontend,backend,compiler):
         code_=-9
         err+=(f'\n{name} did not end within {limit:.0f}s and was stopped; still running:\n{still}').encode()
     output=out.decode(errors='replace')+err.decode(errors='replace')
-    return name,code_,time.monotonic()-started,output
+    spent=re.search(r'\nGATE-PROCESSOR-SECONDS (\d+\.\d)\n',output)
+    if spent:output=output.replace(spent.group(0),'')
+    return name,code_,time.monotonic()-started,output,float(spent.group(1)) if spent else None
 
 
 def shard(names,k,n):
@@ -468,10 +476,11 @@ def main():
         seconds=json.loads((ROOT/'scripts/gate-seconds.json').read_text())
         futures=[pool.submit(run_gate,name,frontend,backend,compiler) for name in sorted(selected,key=lambda g:-seconds.get(g,60))]
         for future in as_completed(futures):
-            name,status,elapsed,output=future.result()
+            name,status,elapsed,output,spent=future.result()
             if status!=0:failed.append(name);print(f'{elapsed:6.2f}s FAIL {name}\n{output}',flush=True)
             elif 'SKIP' in output:skipped.append(name);print(f'{elapsed:6.2f}s SKIP {name}\n'+'\n'.join(l for l in output.splitlines() if 'SKIP' in l),flush=True)
-            else:took[name]=elapsed;print(f'{elapsed:6.2f}s pass {name}',flush=True)
+            elif spent is None:failed.append(name);print(f'{elapsed:6.2f}s FAIL {name}\nwhat it took of the processors was not said',flush=True)
+            else:took[name]=spent;print(f'{elapsed:6.2f}s pass {name}, {spent:.0f}s of the processors',flush=True)
     total=time.monotonic()-started
     unneeded='; '+unneeded if unneeded else ''
     if failed or skipped:sys.exit(f'Quick check FAILED in {total:.1f}s: failed {failed} skipped {skipped} (skips are not passes){unneeded}')
@@ -480,7 +489,7 @@ def main():
     # time fails the run.
     over=budget.over(took) if os.environ.get('ALCHEM_GATE_BUDGET')=='1' else []
     if over:sys.exit(f'Quick check FAILED in {total:.1f}s: every gate passed, but over the time budget (scripts/gate-budget.py):\n'+'\n'.join(over))
-    print(f'Quick check passed: {len(selected)} gates on A2 in {total:.1f}s, {sum(took.values()):.0f}s of gates (not a full verification; run mise run verify before committing){unneeded}')
+    print(f'Quick check passed: {len(selected)} gates on A2 in {total:.1f}s, {sum(took.values()):.0f}s of the processors (not a full verification; run mise run verify before committing){unneeded}')
 
 
 if __name__=='__main__':main()

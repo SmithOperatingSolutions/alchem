@@ -1,8 +1,14 @@
 #!/usr/bin/env python3
 """The time the gates take is a budget, and it only goes down.
 
-scripts/gate-seconds.json holds what each gate of scripts/verify-quick.py
-takes, in seconds: the median over several runs of the pull request jobs
+The time is what a gate and everything it runs take of the processors, in
+seconds (verify-quick.py prints it beside each gate's time by the clock:
+'N.NNs pass name, Ns of the processors'). A job's time by the clock is that
+sum over its processors; a gate's own time by the clock moves with the
+gates that happen to run beside it, and the processors' time much less.
+
+scripts/gate-seconds.json holds it for each gate of scripts/verify-quick.py:
+the median over several runs of the pull request jobs
 (.github/workflows/native.yml, the jobs without Go or Rust, four gates at a
 time on a runner of four processors). scripts/gate-budget.json holds two
 sums no change may pass:
@@ -23,9 +29,9 @@ This requires, before anything is built (verify-quick.py runs it first):
 
 And where the gates were run on those runners (ALCHEM_GATE_BUDGET=1),
 verify-quick.py fails a run in which a gate took far more than its time, or
-the gates together far more than theirs (over): a runner is up to a fifth
-slower or faster than the median, and a small gate several times, so far
-more is twice and a minute for a gate and a third and a minute for the sum.
+the gates together far more than theirs (over): runners differ, and a small
+gate by several times, so far more is twice and a minute for a gate and a
+third and a minute for the sum.
 A gate that grows by less is found when the times are measured again, which
 is then a change that has to fit the sums.
 
@@ -107,11 +113,12 @@ def over(took, seconds=None):
 
 
 def medians(logs, least=3):
-    """Each gate's median over the logs' lines 'N.NNs pass name', a whole
-    number of seconds; a gate must be in three logs or more (least)."""
+    """Each gate's median over the logs' lines 'N.NNs pass name, Ns of the
+    processors', a whole number of seconds; a gate must be in three logs or
+    more (least)."""
     seen = {}
     for text in logs:
-        for spent, name in re.findall(r'(\d+\.\d+)s pass (\w+)', text):
+        for name, spent in re.findall(r'\d+\.\d+s pass (\w+), (\d+)s of the processors', text):
             seen.setdefault(name, []).append(float(spent))
     few = sorted(g for g, v in seen.items() if len(v) < least)
     if few:
@@ -147,7 +154,7 @@ def examples():
     assert over({'a': 71, 'b': 20}, seconds) == ['a took 71 s, its time is 10 s (scripts/gate-seconds.json)']
     assert [p.split(',')[0] for p in over({'a': 60, 'b': 80}, seconds)] == ['the gates took 140 s together']
     # The times measured again: medians of three runs or more.
-    logs = [' 10.40s pass a\n300.00s pass big\n', '2026 12.00s pass a\n280.20s pass big\n', ' 11.60s pass a\n340.00s pass big\n']
+    logs = [' 3.40s pass a, 10s of the processors\n90.00s pass big, 300s of the processors\n', '2026 4.00s pass a, 12s of the processors\n80.20s pass big, 280s of the processors\n', ' 3.60s pass a, 13s of the processors\n99.00s pass big, 340s of the processors\n 1.00s pass old\n']
     assert medians(logs) == {'a': 12, 'big': 300}
     try:
         medians(logs[:2])
