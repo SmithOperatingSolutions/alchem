@@ -1096,7 +1096,7 @@ defmodule AlchemTyping do
         if length(cut) < 2 do {none, ""} else
           owner = Enum.join(Enum.drop(cut, -1), ".")
           case Map.get(c.types, owner) do
-            some(d) -> if d.kind == "sum" do {none, d.local <> " has no variant " <> List.last(cut, "")} else {none, ""} end
+            some(d) -> if d.kind == "sum" and not runtime_error?(name) do {none, d.local <> " has no variant " <> List.last(cut, "")} else {none, ""} end
             none -> {none, ""}
           end
         end
@@ -4494,7 +4494,7 @@ defmodule AlchemTyping do
   def rescued_in(c: Ctx, p: AlchemJson.J, plain: AlchemJson.J): result[tuple[string, AlchemJson.J], tuple[string, string]] do
     kind = tx(p, "Type")
     if String.starts_with?(kind, "[") do rescued_any(c, p, plain, String.split(String.slice(kind, 1, String.length(kind) - 2), ", ")) else
-    if kind in ["ArithmeticError", "ArgumentError", "BadBooleanError", "BadMapError", "KeyError", "MatchError", "CaseClauseError", "Enum.OutOfBoundsError", "Enum.EmptyError", "OptionParser.ParseError", "FunctionClauseError", "Protocol.UndefinedError", "ExUnit.AssertionError", "ErlangError", "URI.Error"] and not own_error?(c, kind) do
+    if runtime_error?(kind) and kind != "RuntimeError" and not own_error?(c, kind) do
       # Elixir's exception of a failure of the runtime, which the program
       # does not raise itself: the arm takes a failure of that kind, its
       # message bound (-39, Kernel._failed).
@@ -4512,13 +4512,17 @@ defmodule AlchemTyping do
   # the program does not raise itself, the arm given the failure's message
   # (-39 of them all, Kernel._failed).
   def rescued_any(c: Ctx, p: AlchemJson.J, plain: AlchemJson.J, kinds: list[string]): result[tuple[string, AlchemJson.J], tuple[string, string]] do
-    runtime = ["ArithmeticError", "ArgumentError", "BadBooleanError", "BadMapError", "KeyError", "MatchError", "CaseClauseError", "Enum.OutOfBoundsError", "Enum.EmptyError", "OptionParser.ParseError", "FunctionClauseError", "Protocol.UndefinedError", "RuntimeError", "ExUnit.AssertionError", "ErlangError", "URI.Error"]
-    case Enum.find(kinds, fn k -> not (k in runtime) or own_error?(c, k) end) do
+    case Enum.find(kinds, fn k -> not runtime_error?(k) or own_error?(c, k) end) do
       some(k) -> error(at(p, "rescue of a list takes the exceptions of the runtime's failures, which the program does not raise itself; " <> k <> " is not one; write an arm of its own for it"))
       none ->
         note(c, Note.tagged(current_source(c), num(p, "Line"), num(p, "Column"), Enum.join(kinds, "|"), -39))
         ok({"string", plain})
     end
+  end
+  # Elixir's exceptions of the runtime's failures, which a program rescues
+  # by name without declaring them.
+  def runtime_error?(kind: string): boolean do
+    kind in ["ArithmeticError", "ArgumentError", "BadBooleanError", "BadMapError", "KeyError", "MatchError", "CaseClauseError", "Enum.OutOfBoundsError", "Enum.EmptyError", "OptionParser.ParseError", "FunctionClauseError", "Protocol.UndefinedError", "RuntimeError", "ExUnit.AssertionError", "ErlangError", "URI.Error", "JSON.DecodeError"]
   end
   # Whether the program raises one of Elixir's exceptions itself: one of
   # those it is given a module of where it names it (AlchemParse.
