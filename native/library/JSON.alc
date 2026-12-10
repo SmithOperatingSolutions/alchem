@@ -873,69 +873,18 @@
   def outcome(s: integer, w: integer, k: integer): integer do
     if Sys.peek(w) != 0 do JSON.named(s, Sys.addr("ok"), 2, w + 8, 1, k) else JSON.named(s, Sys.addr("error"), 5, w + 8, 1, JSON.nx(k)) end
   end
-# A float as Go's strconv writes it with 'g' and the fewest digits that
-# give it back: with an exponent below -4 or from 6 up in the form d.ddde+XX.
+# A float as Elixir's JSON writes it, the shortest text that gives it back
+# with its point, as Float.to_string writes it (1.0, 1.0e-7, 1.0e21).
 # An infinity or NaN has no JSON (strict 1), but in a JSON value is written
 # as Go names it, as the pinned runtime does (88 of the record notes it).
-#: fnum/3 needs err/1 gnum/2 puts/2
+#: fnum/3 needs err/1 puts/2
   def fnum(s: integer, w: integer, strict: integer): integer do
     m = if w < 0 do w + 9223372036854775807 + 1 else w end
     x: float = JSON.__cast(w)
     odd = if rem(m, 4503599627370496) != 0 do "NaN" else if w < 0 do "-Inf" else "+Inf" end end
-    if div(m, 4503599627370496) != 2047 do JSON.gnum(s, Float.to_string(x)) else if strict == 1 do JSON.err(odd <> " cannot be written as JSON") else
+    if div(m, 4503599627370496) != 2047 do JSON.puts(s, Float.to_string(x)) else if strict == 1 do JSON.err(odd <> " cannot be written as JSON") else
       Sys.poke(s + 88, 1)
       JSON.puts(s, odd)
-    end end
-  end
-# The text t of a float as the library writes it (digits, a point, an
-# exponent) becomes Go's: the digits are gathered 32 bytes past the end of
-# the buffer, where what is written does not reach.
-#: gnum/2 needs digits/3 gexp/4 gfix/4 putc/2 room/2 zeros/4
-  def gnum(s: integer, t: string): integer do
-    a = Sys.addr(t)
-    n = byte_size(t)
-    g = if Sys.byte(a) == 45 do 1 else 0 end
-    e = Sys.find(a, n, 101)
-    me = if e < 0 do n else e end
-    d = Sys.find(a, me, 46)
-    pd = if d < 0 do me else d end
-    r = JSON.room(s, 64) + 32
-    l = pd - g + (if d < 0 do 0 else me - pd - 1 end)
-    Sys.copy(r, a + g, pd - g)
-    if d >= 0 do Sys.copy(r + pd - g, a + pd + 1, me - pd - 1) end
-    z = JSON.zeros(r, l, 0, 1)
-    nd = l - z - (if z == l do 0 else JSON.zeros(r, l, 0, -1) end)
-    x = pd - g + (if e < 0 do 0 else if Sys.byte(a + e + 1) == 45 do 0 - JSON.digits(a + e + 2, n - e - 2, 0) else JSON.digits(a + e + 1, n - e - 1, 0) end end) - z - 1
-    if g == 1 do JSON.putc(s, 45) end
-    if nd == 0 do JSON.putc(s, 48) else if x < -4 or x >= 6 do JSON.gexp(s, r + z, nd, x) else JSON.gfix(s, r + z, nd, x + 1) end end
-  end
-#: gexp/4 needs put/3 putc/2
-  def gexp(s: integer, p: integer, nd: integer, x: integer): integer do
-    ax = if x < 0 do 0 - x else x end
-    JSON.putc(s, Sys.byte(p))
-    if nd > 1 do
-      JSON.putc(s, 46)
-      JSON.put(s, p + 1, nd - 1)
-    end
-    JSON.putc(s, 101)
-    JSON.putc(s, if x < 0 do 45 else 43 end)
-    if ax >= 100 do JSON.putc(s, 48 + div(ax, 100)) end
-    JSON.putc(s, 48 + rem(div(ax, 10), 10))
-    JSON.putc(s, 48 + rem(ax, 10))
-  end
-# nd digits with the point after the first dp of them.
-#: gfix/4 needs Kernel.binary_part/3 put/3 putc/2 puts/2
-  def gfix(s: integer, p: integer, nd: integer, dp: integer): integer do
-    if dp <= 0 do
-      JSON.puts(s, binary_part("0.00000", 0, 2 - dp))
-      JSON.put(s, p, nd)
-    else if dp >= nd do
-      JSON.put(s, p, nd)
-      JSON.puts(s, binary_part("00000", 0, dp - nd))
-    else
-      JSON.put(s, p, dp)
-      JSON.putc(s, 46)
-      JSON.put(s, p + dp, nd - dp)
     end end
   end
 # An integer in decimal.
@@ -950,11 +899,6 @@
   def decp(s: integer, w: integer): integer do
     if w >= 10 do JSON.decp(s, div(w, 10)) end
     JSON.putc(s, 48 + rem(w, 10))
-  end
-# How many zeros stand at the start (step 1) or the end (step -1) of the n bytes at a.
-#: zeros/4 needs zeros/4
-  def zeros(a: integer, n: integer, i: integer, step: integer): integer do
-    if i < n and Sys.byte(if step == 1 do a + i else a + n - 1 - i end) == 48 do JSON.zeros(a, n, i + 1, step) else i end
   end
 # A string as Go's json.Marshal writes it: <, > and & as \u00XX, U+2028
 # and U+2029 escaped, bytes that are no character as U+FFFD.
