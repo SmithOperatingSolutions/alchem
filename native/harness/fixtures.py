@@ -647,6 +647,7 @@ def verify(compiler, part=None):
         every = os.environ.get('ALCHEM_EVERY_GATE') == '1'
         if counts:
             library_coverage.examples()
+            library_coverage.module_examples()
         if part == 'suites':
             elixir_programs.examples()
         hits = base / 'hits'
@@ -892,8 +893,11 @@ def verify(compiler, part=None):
             assert counted >= TESTS, (counted, TESTS)
             said.insert(0, f'{counted} tests pass, {results[len(parts)]} programs give what they should' + ('; ' + elixir_programs.said() if compares else ''))
             if counts:
-                total, ran_functions, _ = library_coverage.measured(hits, made.result()[1])
-                said.append(library_coverage.share_checked(total, ran_functions))
+                total, ran_functions, modules = library_coverage.measured(hits, made.result()[1])
+                said.append(library_coverage.held(total, ran_functions, modules))
+                if os.environ.get('ALCHEM_COVERAGE_TABLE'):
+                    for module, (count, run, names) in sorted(modules.items()):
+                        print(f'{run * 1000 // count:5} {run:4}/{count:<4} {module}: ' + ' '.join(names))
     print(f'fixtures: ' + '; '.join(said))
 
 
