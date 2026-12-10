@@ -90,8 +90,10 @@ defmodule BaseModuleTest do
     end
   end
 
-  test "an option that is none of case: and padding: fails" do
-    assert_raise("Base takes case: :upper, :lower or :mixed and padding: true or false", fn -> Base.decode64("YQ==", [ignore: :whitespace]) end)
+  test "a value case:, padding: or ignore: does not take fails, and another option is passed over" do
+    assert_raise("Base takes case: :upper, :lower or :mixed, padding: true or false and ignore: :whitespace", fn -> Base.decode16("61", [case: :foo]) end)
+    assert_raise("Base takes case: :upper, :lower or :mixed, padding: true or false and ignore: :whitespace", fn -> Base.decode64("YQ==", [ignore: :all]) end)
+    assert(Base.decode64("YQ==", [foo: :bar]) == some("a"))
   end
 
   describe "properties" do
@@ -153,6 +155,47 @@ defmodule BaseModuleTest do
       assert(Base.hex_decode32!("CPNMU===") == "foo")
       assert_raise("the encoded text is not valid", fn -> Base.hex_decode32!("!!") end)
       assert(Base.url_decode64("_-8", [padding: false]) == some("\xFF\xEF"))
+    end
+  end
+
+  describe "ignore: :whitespace" do
+    test "the base 64 decoders leave out spaces, tabs and line breaks" do
+      assert Base.decode64("aGVs\nbG8=", ignore: :whitespace) == {:ok, "hello"}
+      assert Base.decode64("aG Vs\tbG8=\r\n", ignore: :whitespace) == {:ok, "hello"}
+      assert Base.decode64!("aGVs\r\nbG8=", ignore: :whitespace) == "hello"
+      assert Base.url_decode64("aGVs\tbG8", ignore: :whitespace, padding: false) == {:ok, "hello"}
+      assert Base.url_decode64!("aGVs bG8=", ignore: :whitespace) == "hello"
+      assert Base.valid64?("aGVs bG8=", ignore: :whitespace)
+      assert Base.url_valid64?("aGVs bG8", ignore: :whitespace, padding: false)
+      assert Base.decode64("", ignore: :whitespace) == {:ok, ""}
+      assert Base.decode64("  ", ignore: :whitespace) == {:ok, ""}
+      assert Base.decode64("aGVs*bG8=", ignore: :whitespace) == :error
+    end
+
+    test "without it a space or a line break is not base 64" do
+      assert Base.decode64("aGVs\nbG8=") == :error
+      assert Base.decode64("aGVs\r\nbG8=") == :error
+      refute Base.valid64?("aGVs bG8=")
+      assert Base.url_decode64("aGVs\nbG8=") == :error
+      assert Base.decode32("NBSW\nY3DP") == :error
+    end
+
+    test "the base 16 and 32 decoders take the option and leave the text as it is" do
+      assert Base.decode16("6865", ignore: :whitespace) == {:ok, "he"}
+      assert Base.decode16("68 65", ignore: :whitespace) == :error
+      assert Base.decode32("NBSW\nY3DP", ignore: :whitespace) == :error
+      assert Base.decode32("NBSWY3DP", ignore: :whitespace) == {:ok, "hello"}
+      assert Base.hex_decode32("D1IMOR3F", ignore: :whitespace) == {:ok, "hello"}
+      assert Base.decode16("6865", case: :mixed, ignore: :whitespace) == {:ok, "he"}
+    end
+
+    test "padding: false takes the padding as well" do
+      assert Base.decode64("aGVsbG8=", padding: false) == {:ok, "hello"}
+      assert Base.decode64("aGVsbG8", padding: false) == {:ok, "hello"}
+      assert Base.url_decode64("aGVsbG8=", padding: false) == {:ok, "hello"}
+      assert Base.decode32("NBSWY3DP", padding: false) == {:ok, "hello"}
+      assert Base.decode64("aGVsbG8=", padding: true) == {:ok, "hello"}
+      assert Base.decode64("aGVsbG8", padding: true) == :error
     end
   end
 end
