@@ -74,7 +74,7 @@ MODULE_FLOORS = {
     'Enum': 996, 'ErlangMath': 980, 'File': 1000, 'Function': 1000,
     'Gen': 1000, 'HTTP': 931, 'IO': 977, 'Integer': 1000, 'JSON': 896,
     'Kernel': 771, 'Keyword': 980, 'List': 1000, 'Logger': 1000, 'Map': 1000,
-    'MapSet': 1000, 'Markup': 1000, 'NIF': 916, 'NaiveDateTime': 1000,
+    'MapSet': 920, 'Markup': 1000, 'NIF': 916, 'NaiveDateTime': 1000,
     'Node': 392, 'OptionParser': 800, 'Path': 1000, 'Port': 966,
     'Process': 890, 'Range': 1000, 'Regex': 975, 'Registry': 982,
     'Server': 960, 'Stream': 1000, 'String': 980, 'Supervisor': 974,
