@@ -6117,7 +6117,9 @@ defmodule AlchemTyping do
       e = g(s, "Expr")
       # Code a macro made stands where the macro is called, the statement
       # and its value both: there is no text to give to_string in.
-      expanded = num(s, "Line") == num(e, "Line") and num(s, "Column") == num(e, "Column")
+      # (A literal or a name there is one piped, 5 |> IO.puts(), which a
+      # statement starts with.)
+      expanded = num(s, "Line") == num(e, "Line") and num(s, "Column") == num(e, "Column") and not (tx(e, "Kind") in ["literal", "name"])
       # (A value that may be nil writes an empty line for nil, as Elixir's.)
       if not expanded and shown_given(c, e, typ) do ok({false, scope, next}) else
       if typ in ["integer", "float", "atom", "boolean"] and not expanded do
@@ -6564,7 +6566,7 @@ defmodule AlchemTyping do
     first = Enum.at(args, 0, nojson())
     key_j = Enum.at(args, 1, nojson())
     key = if tx(key_j, "Kind") == "literal" and tx(g(key_j, "Value"), "Kind") == "atom" do tx(g(key_j, "Value"), "Text") else "" end
-    if not (n in ["Map.get", "Map.put", "Map.has_key?", "Map.keys", "Map.fetch!", "Map.fetch", "Map.update"]) or args == [] do none else
+    if not (n in ["Map.get", "Map.put", "Map.has_key?", "Map.keys", "Map.fetch!", "Map.fetch", "Map.update", "map_size"]) or args == [] do none else
       case ex(c, first, scope, "", false, f) do
         ok({t, next}) ->
           case (if String.starts_with?(t, "AlchemRecords.") do struct_named(c, t) else none end) do
@@ -6572,6 +6574,13 @@ defmodule AlchemTyping do
             some(d) ->
               here = fn(made: string): boolean do note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), made, -46)) end
               field = Enum.find(d.fields, fn fd -> fd.name == key end)
+              # (map_size of a record: how many keys it has, which
+              # Kernel._record_size is given after it, -4 and -2.)
+              if n == "map_size" and length(args) == 1 do
+                said_ok(c, e, "Kernel._record_size")
+                present(c, first, "\u{1A}, " <> Integer.to_string(length(d.fields)))
+                some(typed("integer", next))
+              else
               if n == "Map.keys" and length(args) == 1 do
                 here.("keys:" <> Enum.join(Enum.map(d.fields, fn fd -> fd.name end), ","))
                 some(typed("list[atom]", next))
@@ -6622,6 +6631,7 @@ defmodule AlchemTyping do
                       end
                   end
                 end
+              end
               end
           end
         error(_) -> none
