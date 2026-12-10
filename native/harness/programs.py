@@ -42,10 +42,15 @@ QUOTED = {'956': '":\\"  pad \\""', '4957': '":\\"\\\\e[9m\\""', '6984': '":\\"<
 # reference wrote its own.
 SHIFTED = {'150': '"failed: cannot shift date by time scale unit. Expected :year, :month, :week, :day"', '1276': '"failed: cannot shift date by time scale unit. Expected :year, :month, :week, :day"', '1321': '"failed: cannot shift date by time scale unit. Expected :year, :month, :week, :day"', '6478': '"failed: cannot shift date by time scale unit. Expected :year, :month, :week, :day"'}
 
+# A Base ! form fails with Elixir's ArgumentError message ("incorrect
+# padding", "non-alphabet character found: ...", the wrong length of base
+# 16), where the reference wrote "the encoded text is not valid"; each
+# checked under Elixir 1.20.5.
+BASED = {'526': '"failed: incorrect padding"', '814': '"failed: incorrect padding"', '1172': '"failed: incorrect padding"', '1177': '"failed: incorrect padding"', '1307': '"failed: incorrect padding"', '1866': '"failed: incorrect padding"', '3325': '"failed: non-alphabet character found: \\" \\" (byte 32)"', '3326': '"failed: non-alphabet character found: \\" \\" (byte 32)"', '3771': '"failed: incorrect padding"', '5755': '"failed: incorrect padding"', '5938': '"failed: incorrect padding"', '6805': '"failed: string given to decode has wrong length. An even number of bytes was expected, got: 9. Double check your string for unwanted characters or pad it accordingly"', '7090': '"failed: incorrect padding"'}
 
 def as_elixir(wanted):
     """The answers the reference gave, as Elixir writes their values."""
-    return {n: (QUOTED | FETCHED | SHIFTED).get(n, quoted_elixir(answer) if isinstance(answer, str) else answer) for n, answer in wanted.items()}
+    return {n: (QUOTED | FETCHED | SHIFTED | BASED).get(n, quoted_elixir(answer) if isinstance(answer, str) else answer) for n, answer in wanted.items()}
 
 
 def quoted_elixir(answer):

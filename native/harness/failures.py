@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Failures of the library's machine code, zero values, assertion texts and coverage, as the pinned compiler has them (spec/alchem-failures.md), but ranges written as Elixir writes them, Range.new and Range.split of Elixir's, the failures of Duration.new! for a unit that is none and of a shift by units a date or a time does not take as Elixir's, and URI.append_path's as Elixir's.
+"""Failures of the library's machine code, zero values, assertion texts and coverage, as the pinned compiler has them (spec/alchem-failures.md), but ranges written as Elixir writes them, Range.new and Range.split of Elixir's, the failures of Duration.new! for a unit that is none and of a shift by units a date or a time does not take as Elixir's, and URI.append_path's and Base's decoders' as Elixir's.
 
 A program that fails ends with status 1, as Elixir's scripts do, where the
 reference's ended with 2 (elixir_forms.ended)."""
@@ -954,7 +954,7 @@ RUNS=[('defmodule P do\n'
   'end\n',
   0,
   b'precision must be between 0 and 15\nprecision must be between 0 and 15\nprecision must be between 0 and 15\nprecision must be between 0 and 15\n'
-  b'the encoded text is not valid\nthe encoded text is not valid\nthe encoded text is not valid\nthe encoded text is not valid\nBase takes case: :up'
+  b'incorrect padding\nnon-alphabet character found: "z" (byte 122)\nincorrect padding\nincorrect padding\nBase takes case: :up'
   b'per, :lower or :mixed and padding: true or false\nBase takes case: :upper, :lower or :mixed and padding: true or false\nBase takes case: :uppe'
   b'r, :lower or :mixed and padding: true or false\nFloat.ratio: the fraction does not fit in 64-bit integers\nbinary_part: the part is outside th'
   b'e string\nbinary_part: the part is outside the string\nbinary_part: the part is outside the string\ncannot join an empty list of paths\nmalforme'
