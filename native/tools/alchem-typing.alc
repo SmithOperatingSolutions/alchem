@@ -6969,12 +6969,35 @@ defmodule AlchemTyping do
   def referred(c: Ctx, e: AlchemJson.J): string do
     n = tx(e, "Name")
     args = its(e, "Args")
-    if not (n == "inspect" or n == "IO.inspect") or length(args) != 1 or Map.has_key?(c.functions, n) or tx(hd(args), "Kind") != "funcref" do "" else
-      name = tx(hd(args), "Name")
-      case Map.get(c.functions, name) do
-        none -> ""
-        some(fun) -> if not String.contains?(name, ".") or tx(hd(args), "Op") == "" do "" else "&" <> String.replace(hd(String.split(name, "/")), "__dot__", ".") <> "/" <> tx(hd(args), "Op") end
+    if not (n == "inspect" or n == "IO.inspect") or length(args) != 1 or Map.has_key?(c.functions, n) do "" else
+      # (A name the function binds once, to a reference written: that one.)
+      ref = if tx(hd(args), "Kind") == "name" do bound_reference(c, tx(hd(args), "Name")) else hd(args) end
+      name = tx(ref, "Name")
+      if tx(ref, "Kind") != "funcref" or not Map.has_key?(c.functions, name) or not String.contains?(name, ".") or tx(ref, "Op") == "" do "" else
+        "&" <> String.replace(hd(String.split(name, "/")), "__dot__", ".") <> "/" <> tx(ref, "Op")
       end
+    end
+  end
+  # What the current function binds a name to, where it binds it once and
+  # the name is no parameter of it: the expression. Elixir's null otherwise.
+  def bound_reference(c: Ctx, name: string): AlchemJson.J do
+    case Map.get(c.functions, c.current) do
+      none -> nojson()
+      some(fun) ->
+        bound = binds_of(g(fun, "Body"), name, false)
+        if length(bound) != 1 or tx(hd(bound), "Kind") != "bind" or Enum.any?(its(fun, "Params"), fn p -> tx(p, "Name") == name end) do nojson() else g(hd(bound), "Expr") end
+    end
+  end
+  # What binds a name within: the statements name = ..., and the name
+  # wherever else a pattern or a fn's parameters hold it.
+  def binds_of(j: AlchemJson.J, name: string, patterned: boolean): list[AlchemJson.J] do
+    case j do
+      AlchemJson.J.list(items) -> Enum.flat_map(items, fn i -> binds_of(i, name, patterned) end)
+      AlchemJson.J.object(fields) ->
+        own = tx(j, "Kind") == "bind" and tx(g(j, "Pattern"), "Kind") == "name" and tx(g(j, "Pattern"), "Name") == name
+        held = patterned and tx(j, "Kind") in ["name", "param"] and tx(j, "Name") == name
+        (if own or held do [j] else [] end) ++ Enum.flat_map(fields, fn {k, v} -> if k == "Pattern" and own do [] else binds_of(v, name, patterned or k in ["Pattern", "Patterns", "Params"]) end end)
+      _ -> []
     end
   end
   def referred_inspect(c: Ctx, e: AlchemJson.J, scope: map[string, string], f: Flow): result[tuple[string, Flow], tuple[string, string]] do
