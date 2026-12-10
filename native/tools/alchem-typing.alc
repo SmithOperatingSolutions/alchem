@@ -1794,6 +1794,15 @@ defmodule AlchemTyping do
     end
   end
 
+  # max(a, b) and min(a, b) where one is of several plain types, a
+  # switch's value, and the other one of them: in Elixir's term order
+  # (Kernel._switch_max2, Kernel._switch_min2).
+  def switch_pair?(c: Ctx, args: list[AlchemJson.J], scope: map[string, string], f: Flow): boolean do
+    if length(args) != 2 do false else
+      sides = Enum.map(args, fn a -> quietly(c, a, scope, "", f) end)
+      some("Binary.switch") in sides and Enum.all?(sides, fn t -> t in [some("Binary.switch"), some("string"), some("integer"), some("float"), some("boolean"), some("atom")] end)
+    end
+  end
   # Enum.join of values of several plain types, Keyword.values(opts): the
   # text of each joined (Kernel._switch_texts), as Elixir's to_string
   # gives it.
@@ -1815,6 +1824,15 @@ defmodule AlchemTyping do
     # (Enum.sum of numbers each an integer or a float: Kernel._number_sum.)
     # (Enum.join of them: of the text of each, Kernel._switch_texts; and
     # Enum.max and Enum.min of them where they may be nil: nil the atom.)
+    if tx(e, "Kind") == "call" and tx(e, "Name") in ["max", "min", "Kernel.max", "Kernel.min"] and switch_pair?(c, its(e, "Args"), scope, f) do
+      case each(c, its(e, "Args"), scope, ["Binary.switch", "Binary.switch"], f) do
+        error(s) -> error(s)
+        ok({_, next}) ->
+          note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), "Kernel._switch_" <> String.replace_prefix(tx(e, "Name"), "Kernel.", "") <> "2", -4))
+          # (Where a plain value is taken, the one it holds: switch_given.)
+          typed(if want != "" and switch_given(c, e, "Binary.switch", want) != "" do want else "Binary.switch" end, next)
+      end
+    else
     if tx(e, "Kind") == "call" and tx(e, "Name") == "Enum.join" and length(its(e, "Args")) in [1, 2] and quietly(c, hd(its(e, "Args")), scope, "", f) == some("list[Binary.switch]") do switches_joined(c, e, scope, f) else
     if tx(e, "Kind") == "call" and tx(e, "Name") in ["Enum.max", "Enum.min"] and length(its(e, "Args")) == 1 and quietly(c, hd(its(e, "Args")), scope, "", f) == some("list[option[Binary.switch]]") do
       case ex(c, hd(its(e, "Args")), scope, "", false, f) do
@@ -1822,7 +1840,7 @@ defmodule AlchemTyping do
         ok({_, next}) ->
           present(c, hd(its(e, "Args")), "Kernel._switches_nil")
           note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), "Kernel._switch_" <> String.slice(tx(e, "Name"), 5, 3), -4))
-          typed("Binary.switch", next)
+          typed(if want != "" and switch_given(c, e, "Binary.switch", want) != "" do want else "Binary.switch" end, next)
       end
     else
     if tx(e, "Kind") == "call" and tx(e, "Name") in ["Enum.sum", "Enum.max", "Enum.min"] and length(its(e, "Args")) == 1 and quietly(c, hd(its(e, "Args")), scope, "", f) == some("list[Binary.switch]") do
@@ -1855,6 +1873,7 @@ defmodule AlchemTyping do
         end) do
           ex_typed(c, e, scope, "list[Supervisor.child_spec]", st, f)
         else ex_typed(c, e, scope, want, st, f) end
+    end
     end
     end
     end
