@@ -623,226 +623,6 @@
       none -> ""
     end
   end
-#: uri_keep/1
-# Whether every byte of text is one of the characters of set, which are ASCII.
-  defp uri_keep(text: string, set: string): boolean do
-    count = String.length(text)
-    if count > 1 do uri_keep(String.slice(text, 0, div(count, 2)), set) and uri_keep(String.slice(text, div(count, 2), count), set) else
-      String.contains?(set, text)
-    end
-  end
-#: uri_ctl/1
-# Whether text holds a control character.
-  defp uri_ctl(text: string): boolean do
-    uri_ctl0(text) or uri_ctl1(text) or uri_ctl2(text)
-  end
-  defp uri_ctl0(text: string): boolean do
-    String.contains?(text, "\x00") or String.contains?(text, "\x01") or String.contains?(text, "\x02") or String.contains?(text, "\x03") or String.contains?(text, "\x04") or String.contains?(text, "\x05") or String.contains?(text, "\x06") or String.contains?(text, "\x07") or String.contains?(text, "\x08") or String.contains?(text, "\x09") or String.contains?(text, "\x0A")
-  end
-  defp uri_ctl1(text: string): boolean do
-    String.contains?(text, "\x0B") or String.contains?(text, "\x0C") or String.contains?(text, "\x0D") or String.contains?(text, "\x0E") or String.contains?(text, "\x0F") or String.contains?(text, "\x10") or String.contains?(text, "\x11") or String.contains?(text, "\x12") or String.contains?(text, "\x13") or String.contains?(text, "\x14") or String.contains?(text, "\x15")
-  end
-  defp uri_ctl2(text: string): boolean do
-    String.contains?(text, "\x16") or String.contains?(text, "\x17") or String.contains?(text, "\x18") or String.contains?(text, "\x19") or String.contains?(text, "\x1A") or String.contains?(text, "\x1B") or String.contains?(text, "\x1C") or String.contains?(text, "\x1D") or String.contains?(text, "\x1E") or String.contains?(text, "\x1F") or String.contains?(text, "\x7F")
-  end
-#: uri_raw/1 needs uri_quote/1 uri_keep/1
-# The escaped form of a path or fragment as Go gives it: as it was written
-# when that is a valid encoding, otherwise the decoded text escaped anew.
-  defp uri_raw(raw: string, plain: string, keep: string): string do
-    quoted = uri_quote(plain, keep)
-    if quoted == raw or uri_keep(raw, keep <> "!$&'()*+,;=:@[]%") do raw else quoted end
-  end
-#: uri_split/1 needs uri_ctl/1 uri_main/1 uri_raw/1 decode/1
-# The parts of an address: scheme, "1" with user information, the user
-# information, host with port, path, "1" with a query, query, fragment.
-# No parts for text that is not an address.
-  defp uri_split(text: string): list[string] do
-    pieces = String.split(text, "#")
-    fragment = Enum.join(tl(pieces), "#")
-    failed: list[string] = []
-    parts = if uri_ctl(hd(pieces)) do failed else uri_main(hd(pieces)) end
-    if length(parts) == 0 do failed else
-      if fragment == "" do parts ++ [""] else
-        case URI.decode(fragment) do
-          ok(plain) -> parts ++ [uri_raw(fragment, plain, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789!$&()*+,-./:;=?@_~")]
-          error(_) -> failed
-        end
-      end
-    end
-  end
-#: uri_main/1 needs uri_keep/1 uri_rest/1
-# The parts of an address without its fragment.
-  defp uri_main(text: string): list[string] do
-    pieces = String.split(text, ":")
-    head = hd(pieces)
-    failed: list[string] = []
-    if length(pieces) > 1 and head == "" do failed else
-      if length(pieces) > 1 and uri_keep(head, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789+-.") and not uri_keep(String.slice(head, 0, 1), "0123456789+-.") do
-        uri_rest(String.downcase(head), Enum.join(tl(pieces), ":"))
-      else uri_rest("", text) end
-    end
-  end
-#: uri_rest/1 needs uri_path/1 uri_authority/1
-# The parts of an address after its scheme.
-  defp uri_rest(scheme: string, text: string): list[string] do
-    asked = String.split(text, "?")
-    rest = hd(asked)
-    query = Enum.join(tl(asked), "?")
-    flag = if length(asked) > 1 and (query != "" or length(asked) == 2) do "1" else "" end
-    failed: list[string] = []
-    if not String.starts_with?(rest, "/") do
-      if scheme != "" do [scheme, "", "", "", rest, flag, query] else
-        if String.contains?(hd(String.split(rest, "/")), ":") do failed else uri_path(["", "", "", "", rest, flag, query]) end
-      end
-    else
-      if String.starts_with?(rest, "//") and (scheme != "" or not String.starts_with?(rest, "///")) do
-        pieces = String.split(rest, "/")
-        path = if length(pieces) > 3 do "/" <> Enum.join(Enum.drop(pieces, 3), "/") else "" end
-        found = uri_authority(scheme, Enum.at(pieces, 2, ""))
-        if length(found) == 0 do failed else uri_path([scheme] ++ found ++ [path, flag, query]) end
-      else uri_path([scheme, "", "", "", rest, flag, query]) end
-    end
-  end
-#: uri_path/1 needs decode/1 uri_raw/1
-# The parts with the path, the fifth, in its escaped form.
-  defp uri_path(parts: list[string]): list[string] do
-    raw = Enum.at(parts, 4, "")
-    case URI.decode(raw) do
-      ok(plain) -> Enum.take(parts, 4) ++ [uri_raw(raw, plain, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789$&+,-./:;=@_~")] ++ Enum.drop(parts, 5)
-      error(_) -> Enum.take(parts, 0)
-    end
-  end
-#: uri_authority/1 needs uri_host/1 uri_user/1
-# "1" with user information, the user information and the host with its port.
-  defp uri_authority(scheme: string, text: string): list[string] do
-    pieces = String.split(text, "@")
-    last = length(pieces) - 1
-    host = uri_host(scheme, Enum.at(pieces, last, ""))
-    user = if last == 0 do [""] else uri_user(Enum.join(Enum.take(pieces, last), "@")) end
-    if length(host) == 0 or length(user) == 0 do Enum.take(host, 0) else [if last == 0 do "" else "1" end] ++ user ++ host end
-  end
-#: uri_user/1 needs uri_keep/1 uri_quote/1 decode/1
-# The user information in its escaped form.
-  defp uri_user(text: string): list[string] do
-    failed: list[string] = []
-    pieces = String.split(text, ":")
-    if not uri_keep(text, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-._:~!$&'()*+,;=%@") do failed else
-      case {URI.decode(hd(pieces)), URI.decode(Enum.join(tl(pieces), ":"))} do
-        {ok(name), ok(password)} -> [uri_quote(name, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789$&+,-.;=_~") <> (if length(pieces) == 1 do "" else ":" <> uri_quote(password, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789$&+,-.;=_~") end)]
-        _ -> failed
-      end
-    end
-  end
-#: uri_host/1 needs uri_keep/1 uri_literal/1 uri_named/1
-# The host with its port, escapes decoded.
-  defp uri_host(scheme: string, text: string): list[string] do
-    failed: list[string] = []
-    colons = String.split(text, ":")
-    last = Enum.at(colons, length(colons) - 1, "")
-    if String.contains?(text, "[") do
-      if String.starts_with?(text, "[") and length(String.split(text, "[")) == 2 do uri_literal(text) else failed end
-    else
-      if length(colons) > 2 and (scheme == "http" or scheme == "https") do failed else
-        if length(colons) > 1 and not uri_keep(last, "0123456789") do failed else uri_named(text) end
-      end
-    end
-  end
-#: uri_named/1 needs uri_plain/1 uri_coded/1 decode/1
-# A host name with its escapes decoded.
-  defp uri_named(text: string): list[string] do
-    failed: list[string] = []
-    if not (uri_plain(text) and uri_coded(text, false)) do failed else
-      case URI.decode(text) do
-        ok(host) -> [host]
-        error(_) -> failed
-      end
-    end
-  end
-#: uri_plain/1 needs uri_first/1 uri_byte/1 Enum.all?/2
-# Whether every ASCII character of text may stand in a host.
-  defp uri_plain(text: string): boolean do
-    count = String.length(text)
-    if count > 1 do uri_plain(String.slice(text, 0, div(count, 2))) and uri_plain(String.slice(text, div(count, 2), count)) else uri_hosted(text) end
-  end
-  defp uri_hosted(text: string): boolean do
-    if text == "" do true else
-      value = uri_first(text)
-      (value >= 128 or String.contains?("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789!\"$&'()*+,-.:;<=>[]_~%", uri_byte(value))) and
-        Enum.all?(tl(String.split(text, uri_byte(value))), fn piece -> uri_hosted(piece) end)
-    end
-  end
-#: uri_coded/1 needs uri_hex/1 uri_after/1 uri_byte/1 Enum.all?/2
-# Whether each escape of a host, or of the zone of an address, is one
-# that may stand there.
-  defp uri_coded(text: string, zone: boolean): boolean do
-    Enum.all?(tl(String.split(text, "%")), fn part ->
-      first = uri_hex(part)
-      second = if first == "" do "" else uri_hex(uri_after(part, first)) end
-      if second == "" do false else
-        if first <> second == "25" do true else
-          if zone do uri_zoned(first <> second) else String.contains?("89abcdefABCDEF", first) end
-        end
-      end
-    end)
-  end
-  defp uri_zoned(digits: string): boolean do
-    case Integer.parse(digits, 16) do
-      ok(value) -> value == 32 or (value < 128 and String.contains?("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789!\"$&'()*+,-.:;<=>[]_~", uri_byte(value)))
-      error(_) -> false
-    end
-  end
-#: uri_literal/1 needs uri_keep/1 uri_plain/1 uri_coded/1 uri_six/1 uri_after/1 decode/1
-# An IPv6 address in brackets with its port.
-  defp uri_literal(text: string): list[string] do
-    failed: list[string] = []
-    pieces = String.split(text, "]")
-    last = length(pieces) - 1
-    port = Enum.at(pieces, last, "")
-    inner = uri_after(Enum.join(Enum.take(pieces, last), "]"), "[")
-    zoned = String.split(inner, "%25")
-    fine = last > 0 and (port == "" or (String.starts_with?(port, ":") and uri_keep(uri_after(port, ":"), "0123456789"))) and
-      uri_plain(inner) and uri_coded(hd(zoned), false) and uri_coded(Enum.join(tl(zoned), "%25"), true)
-    if not fine do failed else
-      case URI.decode(inner) do
-        ok(address) -> if uri_six(address) do ["[" <> address <> "]" <> port] else failed end
-        error(_) -> failed
-      end
-    end
-  end
-#: uri_six/1 needs uri_groups/1
-# Whether text is an IPv6 address.
-  defp uri_six(text: string): boolean do
-    zoned = String.split(text, "%")
-    address = hd(zoned)
-    halves = String.split(address, "::")
-    if (length(zoned) > 1 and Enum.join(tl(zoned), "%") == "") or String.contains?(address, ":::") or length(halves) > 2 do false else
-      if length(halves) == 1 do uri_groups(address, true) == 8 else
-        uri_groups(hd(halves), false) + uri_groups(Enum.at(halves, 1, ""), true) <= 7
-      end
-    end
-  end
-#: uri_groups/1 needs uri_keep/1 uri_four/1
-# The 16-bit groups of colon-separated text, 100 when it is not groups.
-# The last may be an IPv4 address, two groups, where four says so.
-  defp uri_groups(text: string, four: boolean): integer do
-    fields = String.split(text, ":")
-    last = Enum.at(fields, length(fields) - 1, "")
-    if text == "" do 0 else
-      Enum.sum(Enum.map(Enum.take(fields, length(fields) - 1), fn field -> uri_group(field) end)) + (if four and String.contains?(last, ".") do uri_four(last) else uri_group(last) end)
-    end
-  end
-  defp uri_group(field: string): integer do
-    if field != "" and byte_size(field) <= 4 and uri_keep(field, "0123456789abcdefABCDEF") do 1 else 100 end
-  end
-#: uri_four/1 needs uri_keep/1 Enum.all?/2
-# 2 for an IPv4 address, else 100.
-  defp uri_four(text: string): integer do
-    fields = String.split(text, ".")
-    fine = length(fields) == 4 and Enum.all?(fields, fn field ->
-      field != "" and byte_size(field) <= 3 and uri_keep(field, "0123456789") and (field == "0" or not String.starts_with?(field, "0")) and String.to_integer(field) <= 255
-    end)
-    if fine do 2 else 100 end
-  end
 #: append_path/2 needs Kernel._carrying/2 Sys.q/1 String.starts_with?/2 String.ends_with?/2
 # Elixir's: the path joined to the URI's own, one "/" between them; a path
 # that does not start with "/", or starts with "//", is an ArgumentError.
@@ -861,77 +641,111 @@
       none -> %URI{u | query: some(query)}
     end
   end
-#: merge/2 needs merged/1 parse/1
+#: merge/2 needs merge_uris/2 parse/1
+# Elixir's URI.merge: the reference, parsed as URI.parse parses it,
+# resolved against the base as RFC 3986 5.2 says.
   def merge(base: string, reference: string): URI do
-    URI.parse(URI.merged({base, reference}))
+    URI.merge_uris(URI.parse(base), URI.parse(reference))
   end
-#: merge/2 form 2 needs merge/2 to_string/1
+#: merge/2 form 2 needs merge_uris/2 parse/1
   def merge(base: URI, reference: string): URI do
-    URI.merge(URI.to_string(base), reference)
+    URI.merge_uris(base, URI.parse(reference))
   end
-#: merged/1 needs uri_split/1 uri_quote/1
-# The text of a reference resolved against a base, as Go's ResolveReference
-# and String write it. It is public so that URI.merge/2 reaches it.
-  def merged(pair: tuple[string, string]): string do
-    b = uri_split(elem(pair, 0))
-    r = uri_split(elem(pair, 1))
-    rest = Enum.join(tl(String.split(elem(pair, 1), ":")), ":")
-    if length(b) == 0 or length(r) == 0 do elem(pair, 1) else
-      uri_resolved(b, r, String.starts_with?(rest, "/") and not String.starts_with?(rest, "//"))
+#: merge_uris/2 needs Kernel._carrying/2 Enum.join/2 Enum.reverse/1 String.split/2 String.starts_with?/2
+# The clauses of Elixir's merge/2 on two URIs. It is public so that both
+# forms of merge reach it.
+  def merge_uris(base: URI, rel: URI): URI do
+    absolute = case base.scheme do
+      some(_) -> true
+      none -> false
     end
-  end
-  defp uri_at(p: list[string], i: integer): string do
-    Enum.at(p, i, "")
-  end
-# Whether the parts are of "scheme:text" with text that is not a path.
-  defp uri_opaque(p: list[string]): boolean do
-    uri_at(p, 0) != "" and uri_at(p, 4) != "" and not String.starts_with?(uri_at(p, 4), "/")
-  end
-# omit: the reference is "scheme:/path", written back without "//".
-  defp uri_resolved(b: list[string], r: list[string], omit: boolean): string do
-    scheme = if uri_at(r, 0) == "" do uri_at(b, 0) else uri_at(r, 0) end
-    path = uri_at(r, 4)
-    if uri_at(r, 0) != "" or uri_at(r, 3) != "" or uri_at(r, 1) != "" do
-      uri_text([scheme] ++ Enum.slice(r, 1, 3) ++ [if uri_opaque(r) do path else uri_dots(path) end] ++ Enum.drop(r, 5), uri_opaque(r), omit)
-    else
-      same = path == "" and uri_at(r, 5) == ""
-      query = uri_at(if same do b else r end, 6)
-      tail = [if same and query != "" do "1" else uri_at(r, 5) end, query, uri_at(if same and uri_at(r, 7) == "" do b else r end, 7)]
-      if path == "" and uri_opaque(b) do uri_text([scheme, "", "", "", uri_at(b, 4)] ++ tail, true, false) else
-        base = if uri_opaque(b) do "" else uri_at(b, 4) end
-        k = String.split(base, "/")
-        full = if path == "" do base else if String.starts_with?(path, "/") do path else (if length(k) == 1 do "" else Enum.join(Enum.take(k, length(k) - 1), "/") <> "/" end) <> path end end
-        uri_text([scheme] ++ Enum.slice(b, 1, 3) ++ [uri_dots(full)] ++ tail, false, false)
+    if not absolute do raise(Kernel._carrying("ArgumentError", "you must merge onto an absolute URI")) end
+    has_scheme = case rel.scheme do
+      some(_) -> true
+      none -> false
+    end
+    has_host = case rel.host do
+      some(_) -> true
+      none -> false
+    end
+    has_path = case rel.path do
+      some(_) -> true
+      none -> false
+    end
+    bare = case {base.host, base.path} do
+      {none, none} -> true
+      _ -> false
+    end
+    query = case rel.query do
+      some(q) -> some(q)
+      none -> base.query
+    end
+    if has_scheme do %URI{rel | path: uri_no_dots(rel.path)} else
+      if has_host do %URI{rel | scheme: base.scheme, path: uri_no_dots(rel.path)} else
+        if not has_path do %URI{base | query: query, fragment: rel.fragment} else
+          if bare do %URI{base | path: uri_no_dots(rel.path), query: rel.query, fragment: rel.fragment} else
+            %URI{base | path: some(uri_merge_paths(base.path, rel.path)), query: rel.query, fragment: rel.fragment}
+          end
+        end
       end
     end
   end
-# A path without its "." and ".." segments.
-  defp uri_dots(full: string): string do
-    e = String.split(full, "/")
-    last = Enum.at(e, length(e) - 1, "")
-    d = elem(Enum.reduce(e, {"", true}, fn x, s ->
-      k = String.split(elem(s, 0), "/")
-      cond do
-        x == "." -> {elem(s, 0), false}
-        x != ".." -> {elem(s, 0) <> (if elem(s, 1) do "" else "/" end) <> x, false}
-        length(k) == 1 -> {"", true}
-        true -> {Enum.join(Enum.take(k, length(k) - 1), "/"), elem(s, 1)}
-      end
-    end), 0) <> (if last == "." or last == ".." do "/" else "" end)
-    if full == "" or String.starts_with?(d, "/") do d else "/" <> d end
+# The base's path, but its last segment, then the reference's, without
+# their dot segments; a reference's path that starts with / alone.
+  defp uri_merge_paths(base: option[string], rel: option[string]): string do
+    b = case base do
+      some(p) -> if p == "" do "/" else p end
+      none -> "/"
+    end
+    r = case rel do
+      some(p) -> p
+      none -> ""
+    end
+    if String.starts_with?(r, "/") do uri_joined(uri_dot_segments(uri_segments(r), [])) else
+      uri_joined(uri_dot_segments(uri_segments(b) ++ ["\x00+"] ++ uri_segments(r), []))
+    end
   end
-# The parts of uri_split written as an address.
-  defp uri_text(p: list[string], opaque: boolean, omit: boolean): string do
-    scheme = uri_at(p, 0)
-    host = uri_at(p, 3)
-    path = uri_at(p, 4)
-    named = host != "" or uri_at(p, 1) != ""
-    lead = (if scheme == "" do "" else scheme <> ":" end) <>
-      (if opaque or (scheme == "" and not named) or (omit and not named) or (path == "" and not named) do "" else "//" end) <>
-      (if uri_at(p, 1) != "" do uri_at(p, 2) <> "@" else "" end) <> uri_quote(host, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_.~!$&'()*+,;=:[]<>\"") <>
-      (if host != "" and path != "" and not String.starts_with?(path, "/") do "/" else "" end)
-    lead <> (if lead == "" and String.contains?(hd(String.split(path, "/")), ":") do "./" else "" end) <> path <>
-      (if uri_at(p, 5) != "" do "?" <> uri_at(p, 6) else "" end) <> (if uri_at(p, 7) != "" do "#" <> uri_at(p, 7) else "" end)
+  defp uri_no_dots(path: option[string]): option[string] do
+    case path do
+      some(p) -> some(uri_joined(uri_dot_segments(uri_segments(p), [])))
+      none -> none
+    end
+  end
+# A path split at /, a leading / the segment "\x00/" (Elixir's :/); "\x00+"
+# stands between the base's segments and the reference's (Elixir's :+).
+  defp uri_segments(path: string): list[string] do
+    case String.split(path, "/") do
+      ["" | tail] -> ["\x00/" | tail]
+      segments -> segments
+    end
+  end
+# Elixir's remove_dot_segments: the segments kept, the last first.
+  defp uri_dot_segments(segments: list[string], acc: list[string]): list[string] do
+    case segments do
+      [] -> acc
+      ["\x00/" | tail] -> uri_dot_segments(tail, ["\x00/" | acc])
+      [_, "\x00+" | tail] -> uri_dot_segments(tail, acc)
+      ["."] -> uri_dot_segments([], ["" | acc])
+      ["." | tail] -> uri_dot_segments(tail, acc)
+      [".." | tail] -> uri_dotdot(tail, acc)
+      [head | tail] -> uri_dot_segments(tail, [head | acc])
+    end
+  end
+  defp uri_dotdot(tail: list[string], acc: list[string]): list[string] do
+    case acc do
+      ["\x00/"] -> uri_dot_segments(tail, ["\x00/"])
+      [_ | rest] -> if tail == [] do uri_dot_segments([], ["" | rest]) else uri_dot_segments(tail, rest) end
+      [] -> uri_dot_segments(tail, [".."])
+    end
+  end
+# The kept segments, the last first, as a path.
+  defp uri_joined(reversed: list[string]): string do
+    if reversed == ["\x00/"] do "/" else
+      case Enum.reverse(reversed) do
+        ["\x00/" | tail] -> Enum.join(["" | tail], "/")
+        list -> Enum.join(list, "/")
+      end
+    end
   end
 #: struct URI
   struct URI do

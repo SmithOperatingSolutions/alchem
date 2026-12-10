@@ -484,7 +484,7 @@ RUNS=[('defmodule Main do\n'
   '  def main() do\n'
   '    g: fn[list[integer], list[tuple[atom, boolean]], string] = &JSON.encode!/2\n'
   '    IO.puts(g([1], [pretty: true]))\n'
-  '    h: fn[string, result[JSON, string]] = &JSON.decode/1\n'
+  '    h: fn[string, result[JSON, JSON.Decode_error_reason__tagged]] = &JSON.decode/1\n'
   '    IO.puts(inspect(h("[1]")))\n'
   '    IO.puts(inspect(Enum.map(["1", "x"], &JSON.decode/1)))\n'
   '    IO.puts(inspect(Enum.map([[1], [2]], &JSON.encode/1)))\n'
@@ -492,7 +492,7 @@ RUNS=[('defmodule Main do\n'
   '  end\n'
   'end\n',
   0,
-  b'[\n  1\n]\nok(JSON.list([JSON.integer(1)]))\n[ok(JSON.integer(1)), error("invalid character \'x\' looking for beginning of value")]\n[ok("[1]"), ok("[2]")]'
+  b'[\n  1\n]\n{:ok, [1]}\n[ok: 1, error: {:invalid_byte, 0, 120}]\n[ok("[1]"), ok("[2]")]'
   b'\n["null", "2"]\n',
   b''),
  ('defmodule Main do\n'

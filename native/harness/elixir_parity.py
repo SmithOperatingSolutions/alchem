@@ -36,7 +36,6 @@ CASES = ROOT / 'harness/elixir-cases.json.xz'
 # docs/elixir-parity.md that says so.
 REASONS = {
     'typed': 'A function returns one type',
-    'json': '`JSON.decode` gives a `JSON` value',
     'ansi': '`IO.ANSI.format` gives a string',
     'clock': 'the BEAM\'s monotonic clock may start below zero',
     'stat': '`stat` and `write_stat` hold size, type, access, mtime and mode',
@@ -47,7 +46,6 @@ REASONS = {
 DEPARTURES = {
     'File/File.write_stat/1': 'stat',
     'URI/URI.query_decoder/1': 'a list',
-    'JSON/JSON.decode!/1': 'json',
     'System/System.monotonic_time/1': 'clock',
     'Node/Node.disconnect/1': 'typed',
     'IO.ANSI/IO.ANSI.format/1': 'ansi',

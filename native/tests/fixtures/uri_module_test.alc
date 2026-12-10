@@ -428,4 +428,94 @@ defmodule UriModuleTest do
       assert URI.to_string(URI.merge("http://[1:2:3:4:5:6:7:8]/a", "c")) == "http://[1:2:3:4:5:6:7:8]/c"
     end
   end
+
+  describe "merge as Elixir's" do
+    test "a reference resolves against a base as RFC 3986 says, as Elixir's merge resolves it" do
+      rows = [
+        {"http://a/b/c/d;p?q", "g:h", "{\"g\", nil, nil, nil, \"h\", nil, nil}", "\"g:h\""},
+        {"http://a/b/c/d;p?q", "g", "{\"http\", nil, \"a\", 80, \"/b/c/g\", nil, nil}", "\"http://a/b/c/g\""},
+        {"http://a/b/c/d;p?q", "./g", "{\"http\", nil, \"a\", 80, \"/b/c/g\", nil, nil}", "\"http://a/b/c/g\""},
+        {"http://a/b/c/d;p?q", "g/", "{\"http\", nil, \"a\", 80, \"/b/c/g/\", nil, nil}", "\"http://a/b/c/g/\""},
+        {"http://a/b/c/d;p?q", "/g", "{\"http\", nil, \"a\", 80, \"/g\", nil, nil}", "\"http://a/g\""},
+        {"http://a/b/c/d;p?q", "//g", "{\"http\", nil, \"g\", nil, nil, nil, nil}", "\"http://g\""},
+        {"http://a/b/c/d;p?q", "?y", "{\"http\", nil, \"a\", 80, \"/b/c/d;p\", \"y\", nil}", "\"http://a/b/c/d;p?y\""},
+        {"http://a/b/c/d;p?q", "g?y", "{\"http\", nil, \"a\", 80, \"/b/c/g\", \"y\", nil}", "\"http://a/b/c/g?y\""},
+        {"http://a/b/c/d;p?q", "#s", "{\"http\", nil, \"a\", 80, \"/b/c/d;p\", \"q\", \"s\"}", "\"http://a/b/c/d;p?q#s\""},
+        {"http://a/b/c/d;p?q", "g#s", "{\"http\", nil, \"a\", 80, \"/b/c/g\", nil, \"s\"}", "\"http://a/b/c/g#s\""},
+        {"http://a/b/c/d;p?q", "g?y#s", "{\"http\", nil, \"a\", 80, \"/b/c/g\", \"y\", \"s\"}", "\"http://a/b/c/g?y#s\""},
+        {"http://a/b/c/d;p?q", ";x", "{\"http\", nil, \"a\", 80, \"/b/c/;x\", nil, nil}", "\"http://a/b/c/;x\""},
+        {"http://a/b/c/d;p?q", "g;x", "{\"http\", nil, \"a\", 80, \"/b/c/g;x\", nil, nil}", "\"http://a/b/c/g;x\""},
+        {"http://a/b/c/d;p?q", "g;x?y#s", "{\"http\", nil, \"a\", 80, \"/b/c/g;x\", \"y\", \"s\"}", "\"http://a/b/c/g;x?y#s\""},
+        {"http://a/b/c/d;p?q", "", "{\"http\", nil, \"a\", 80, \"/b/c/d;p\", \"q\", nil}", "\"http://a/b/c/d;p?q\""},
+        {"http://a/b/c/d;p?q", ".", "{\"http\", nil, \"a\", 80, \"/b/c/\", nil, nil}", "\"http://a/b/c/\""},
+        {"http://a/b/c/d;p?q", "./", "{\"http\", nil, \"a\", 80, \"/b/c/\", nil, nil}", "\"http://a/b/c/\""},
+        {"http://a/b/c/d;p?q", "..", "{\"http\", nil, \"a\", 80, \"/b/\", nil, nil}", "\"http://a/b/\""},
+        {"http://a/b/c/d;p?q", "../", "{\"http\", nil, \"a\", 80, \"/b/\", nil, nil}", "\"http://a/b/\""},
+        {"http://a/b/c/d;p?q", "../g", "{\"http\", nil, \"a\", 80, \"/b/g\", nil, nil}", "\"http://a/b/g\""},
+        {"http://a/b/c/d;p?q", "../..", "{\"http\", nil, \"a\", 80, \"/\", nil, nil}", "\"http://a/\""},
+        {"http://a/b/c/d;p?q", "../../", "{\"http\", nil, \"a\", 80, \"/\", nil, nil}", "\"http://a/\""},
+        {"http://a/b/c/d;p?q", "../../g", "{\"http\", nil, \"a\", 80, \"/g\", nil, nil}", "\"http://a/g\""},
+        {"http://a/b/c/d;p?q", "../../../g", "{\"http\", nil, \"a\", 80, \"/g\", nil, nil}", "\"http://a/g\""},
+        {"http://a/b/c/d;p?q", "../../../../g", "{\"http\", nil, \"a\", 80, \"/g\", nil, nil}", "\"http://a/g\""},
+        {"http://a/b/c/d;p?q", "/./g", "{\"http\", nil, \"a\", 80, \"/g\", nil, nil}", "\"http://a/g\""},
+        {"http://a/b/c/d;p?q", "/../g", "{\"http\", nil, \"a\", 80, \"/g\", nil, nil}", "\"http://a/g\""},
+        {"http://a/b/c/d;p?q", "g.", "{\"http\", nil, \"a\", 80, \"/b/c/g.\", nil, nil}", "\"http://a/b/c/g.\""},
+        {"http://a/b/c/d;p?q", ".g", "{\"http\", nil, \"a\", 80, \"/b/c/.g\", nil, nil}", "\"http://a/b/c/.g\""},
+        {"http://a/b/c/d;p?q", "g..", "{\"http\", nil, \"a\", 80, \"/b/c/g..\", nil, nil}", "\"http://a/b/c/g..\""},
+        {"http://a/b/c/d;p?q", "..g", "{\"http\", nil, \"a\", 80, \"/b/c/..g\", nil, nil}", "\"http://a/b/c/..g\""},
+        {"http://a/b/c/d;p?q", "./../g", "{\"http\", nil, \"a\", 80, \"/b/g\", nil, nil}", "\"http://a/b/g\""},
+        {"http://a/b/c/d;p?q", "./g/.", "{\"http\", nil, \"a\", 80, \"/b/c/g/\", nil, nil}", "\"http://a/b/c/g/\""},
+        {"http://a/b/c/d;p?q", "g/./h", "{\"http\", nil, \"a\", 80, \"/b/c/g/h\", nil, nil}", "\"http://a/b/c/g/h\""},
+        {"http://a/b/c/d;p?q", "g/../h", "{\"http\", nil, \"a\", 80, \"/b/c/h\", nil, nil}", "\"http://a/b/c/h\""},
+        {"http://a/b/c/d;p?q", "g;x=1/./y", "{\"http\", nil, \"a\", 80, \"/b/c/g;x=1/y\", nil, nil}", "\"http://a/b/c/g;x=1/y\""},
+        {"http://a/b/c/d;p?q", "g;x=1/../y", "{\"http\", nil, \"a\", 80, \"/b/c/y\", nil, nil}", "\"http://a/b/c/y\""},
+        {"http://a/b/c/d;p?q", "g?y/./x", "{\"http\", nil, \"a\", 80, \"/b/c/g\", \"y/./x\", nil}", "\"http://a/b/c/g?y/./x\""},
+        {"http://a/b/c/d;p?q", "g?y/../x", "{\"http\", nil, \"a\", 80, \"/b/c/g\", \"y/../x\", nil}", "\"http://a/b/c/g?y/../x\""},
+        {"http://a/b/c/d;p?q", "g#s/./x", "{\"http\", nil, \"a\", 80, \"/b/c/g\", nil, \"s/./x\"}", "\"http://a/b/c/g#s/./x\""},
+        {"http://a/b/c/d;p?q", "g#s/../x", "{\"http\", nil, \"a\", 80, \"/b/c/g\", nil, \"s/../x\"}", "\"http://a/b/c/g#s/../x\""},
+        {"http://a/b/c/d;p?q", "http:g", "{\"http\", nil, nil, 80, \"g\", nil, nil}", "\"http:g\""},
+        {"http://x/a/b", "c d", "{\"http\", nil, \"x\", 80, \"/a/c d\", nil, nil}", "\"http://x/a/c d\""},
+        {"http://x/a/b", "c%20d", "{\"http\", nil, \"x\", 80, \"/a/c%20d\", nil, nil}", "\"http://x/a/c%20d\""},
+        {"http://x", "p", "{\"http\", nil, \"x\", 80, \"/p\", nil, nil}", "\"http://x/p\""},
+        {"http://x", "", "{\"http\", nil, \"x\", 80, nil, nil, nil}", "\"http://x\""},
+        {"http://x/", "?q", "{\"http\", nil, \"x\", 80, \"/\", \"q\", nil}", "\"http://x/?q\""},
+        {"http://x?a#b", "#c", "{\"http\", nil, \"x\", 80, nil, \"a\", \"c\"}", "\"http://x?a#c\""},
+        {"http://x/a?q", "", "{\"http\", nil, \"x\", 80, \"/a\", \"q\", nil}", "\"http://x/a?q\""},
+        {"https://u@h:8443/a/b/", "../../../c", "{\"https\", \"u\", \"h\", 8443, \"/c\", nil, nil}", "\"https://u@h:8443/c\""},
+        {"http://x/a/", "https://y/z/../w", "{\"https\", nil, \"y\", 443, \"/w\", nil, nil}", "\"https://y/w\""},
+        {"http://x/a/b", "//y/../p?q", "{\"http\", nil, \"y\", nil, \"/p\", \"q\", nil}", "\"http://y/p?q\""},
+        {"mailto:a@b", "c", "{\"mailto\", nil, nil, nil, \"c\", nil, nil}", "\"mailto:c\""},
+        {"foo:bar", "baz", "{\"foo\", nil, nil, nil, \"baz\", nil, nil}", "\"foo:baz\""},
+        {"http://x/a/b", "\xC3\xA9/\xC3\xBC", "{\"http\", nil, \"x\", 80, \"/a/é/ü\", nil, nil}", "\"http://x/a/é/ü\""},
+        {"http://x/a/b/", ".", "{\"http\", nil, \"x\", 80, \"/a/b/\", nil, nil}", "\"http://x/a/b/\""},
+        {"http://x/a/b/", "..", "{\"http\", nil, \"x\", 80, \"/a/\", nil, nil}", "\"http://x/a/\""},
+        {"http://x/a/b", "../../../../..", "{\"http\", nil, \"x\", 80, \"/\", nil, nil}", "\"http://x/\""},
+        {"http://x/a//b", "c", "{\"http\", nil, \"x\", 80, \"/a//c\", nil, nil}", "\"http://x/a//c\""},
+        {"http://x/a/b", "c?", "{\"http\", nil, \"x\", 80, \"/a/c\", \"\", nil}", "\"http://x/a/c?\""},
+        {"http://x/a/b", "c#", "{\"http\", nil, \"x\", 80, \"/a/c\", nil, \"\"}", "\"http://x/a/c#\""},
+        {"http://x/a/b?q=1", "?", "{\"http\", nil, \"x\", 80, \"/a/b\", \"\", nil}", "\"http://x/a/b?\""},
+        {"http://x/a/b#f", "", "{\"http\", nil, \"x\", 80, \"/a/b\", nil, nil}", "\"http://x/a/b\""},
+        {"ftp://h/p", "q", "{\"ftp\", nil, \"h\", 21, \"/q\", nil, nil}", "\"ftp://h/q\""},
+        {"http://x/%41/b", "c", "{\"http\", nil, \"x\", 80, \"/%41/c\", nil, nil}", "\"http://x/%41/c\""},
+        {"HTTP://X/a", "b", "{\"http\", nil, \"X\", 80, \"/b\", nil, nil}", "\"http://X/b\""},
+        {"http://x:81/a", "b", "{\"http\", nil, \"x\", 81, \"/b\", nil, nil}", "\"http://x:81/b\""}
+      ]
+      for {base, reference, parts, written} <- rows do
+        u = URI.merge(base, reference)
+        assert inspect({u.scheme, u.userinfo, u.host, u.port, u.path, u.query, u.fragment}) == parts
+        assert inspect(URI.to_string(u)) == written
+      end
+    end
+
+    test "a base given as a URI resolves as its text does" do
+      base = URI.parse("http://a/b/c/d;p?q")
+      assert URI.to_string(URI.merge(base, "../g")) == "http://a/b/g"
+      assert URI.merge(base, "g?y#s").fragment == "s"
+    end
+
+    test "a base without a scheme is an ArgumentError" do
+      assert_raise(ArgumentError, "you must merge onto an absolute URI", fn -> URI.merge("/rel", "x") end)
+      assert_raise(ArgumentError, "you must merge onto an absolute URI", fn -> URI.merge("//host/p", "x") end)
+    end
+  end
 end

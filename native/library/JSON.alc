@@ -1,9 +1,10 @@
 # JSON: the JSON type, JSON.decode and decode!, and what the compiler makes
 # of JSON.encode, encode! and decode_as (native-json.alc): those go by the
-# type of a value, which the compiler passes as a description. The text
-# read and written, the errors and their wording are those of the pinned
-# runtime, which uses Go 1.27's encoding/json (the version built on
-# jsontext). spec/alchem-json.md says what is here.
+# type of a value, which the compiler passes as a description. Text is read
+# as Elixir's JSON.decode reads it (Erlang's json module), with its errors;
+# what is written and its errors are those of the pinned runtime (Go 1.27's
+# encoding/json), but where Elixir's JSON writes otherwise.
+# spec/alchem-json.md says what is here.
 #: struct JSON
   type JSON do
     null
@@ -14,18 +15,33 @@
     list(items: list[JSON])
     object(fields: map[string, JSON])
   end
-# The record a parse or a write works on, 144 bytes: 0 the text and 8 its
-# length, 16 the place in it, 24 what went wrong (the bytes of a message; 0:
-# nothing), 40 a stack of words, 48 how many it holds and 56 its room, 64
+# Elixir's reason JSON.decode gives for text that is not JSON
+# (JSON.decode_error_reason): {:unexpected_end, offset},
+# {:invalid_byte, offset, byte}, {:unexpected_sequence, offset, bytes} or
+# {:integer_too_large, digits}.
+#: struct JSON.Decode_error_reason__tagged
+  type JSON.Decode_error_reason__tagged do
+    unexpected_end__1(e1: integer)
+    invalid_byte__2(e1: integer, e2: integer)
+    unexpected_sequence__2(e1: integer, e2: string)
+    integer_too_large__1(e1: integer)
+  end
+# The record a parse or a write works on, 192 bytes: 0 the text and 8 its
+# length, 16 the place in it, 24 what went wrong (a write: the bytes of a
+# message; a parse: 1, and 168 on say what; 0: nothing), 40 a stack of words, 48 how many it holds and 56 its room, 64
 # the open array or object (where its first word is on the stack; -1: none),
 # 72 how many are open, 80 what comes next (0 a value, 1 what follows one,
 # 2 a member's name, 3 nothing), 88 the finished value, 96 a buffer of
 # bytes, 104 how many it holds and 112 its room, 120 1 to write over
 # several lines, 128 how deep the writing is, 136 the first description,
-# 144, 152 and 160 the values null, true and false once one was read.
+# 144, 152 and 160 the values null, true and false once one was read, 168
+# the kind of what is wrong with the text read (1 it ends too soon, 2 a
+# byte stands where it cannot, 3 an escape or a number is not one, 4 an
+# integer has more digits than Elixir reads), 176 where it is (for 4 how
+# many digits), 184 the byte, or the bytes of the sequence.
 #: open/1
   def open(t: string): integer do
-    s = Sys.addr(String.duplicate("\x00", 168))
+    s = Sys.addr(String.duplicate("\x00", 192))
     Sys.poke(s, Sys.addr(t))
     Sys.poke(s + 8, byte_size(t))
     Sys.poke(s + 64, -1)
@@ -91,34 +107,38 @@
     Sys.poke(s + 104, Sys.peek(s + 104) + k)
     0
   end
-#: fail/2
-  def fail(s: integer, m: string): integer do
-    if Sys.peek(s + 24) == 0 do Sys.poke(s + 24, Sys.addr(m)) end
+# What is wrong with the text read, the first thing only (168 on).
+#: stop/4
+  def stop(s: integer, kind: integer, at: integer, x: integer): integer do
+    if Sys.peek(s + 24) == 0 do
+      Sys.poke(s + 24, 1)
+      Sys.poke(s + 168, kind)
+      Sys.poke(s + 176, at)
+      Sys.poke(s + 184, x)
+    end
     0
   end
-# The character at a of n bytes as Go's jsonwire.QuoteRune writes it.
-#: qr/2 needs Kernel.binary_part/3 Sys.rune/2 Sys.q/1
-  def qr(a: integer, n: integer): string do
-    v = Sys.rune(a, n)
-    c = Sys.byte(a)
-    h = "0123456789abcdef"
-    if v == 0 or v == 2162685 do "'\\x" <> binary_part(h, div(c, 16), 1) <> binary_part(h, rem(c, 16), 1) <> "'" else
-      if c == 39 do "'\\''" else if c == 34 do "'\"'" else
-        q = Sys.q(Sys.text(a, div(v, 2097152)))
-        "'" <> binary_part(q, 1, byte_size(q) - 2) <> "'"
-      end end
-    end
+# The text ends too soon: Elixir says where it ends.
+#: over/1 needs stop/4
+  def over(s: integer): integer do
+    JSON.stop(s, 1, Sys.peek(s + 8), 0)
   end
-# Go's decoder reads its text in pieces of 64 bytes, then 128, 256 and so
-# on, and what it says of a character or an escape that a piece ends in
-# goes by the bytes read so far: where the piece that holds byte j ends.
-#: lim/3 needs lim/3
-  def lim(j: integer, n: integer, b: integer): integer do
-    if b > j do if b < n do b else n end else JSON.lim(j, n, b * 2) end
+# The byte at i cannot stand where it is.
+#: ib/2 needs stop/4
+  def ib(s: integer, i: integer): integer do
+    JSON.stop(s, 2, i, Sys.byte(Sys.peek(s) + i))
   end
-#: bad/3 needs fail/2 lim/3 qr/2
-  def bad(s: integer, i: integer, w: string): integer do
-    JSON.fail(s, "invalid character " <> JSON.qr(Sys.peek(s) + i, JSON.lim(i, Sys.peek(s + 8), 64) - i) <> " " <> w)
+# The escape or number t that starts at i is not one.
+#: us/3 needs stop/4
+  def us(s: integer, i: integer, t: string): integer do
+    JSON.stop(s, 3, i, Sys.addr(t))
+  end
+# Erlang's json:unexpected: what is read from skip on needs pos + len
+# bytes more, so the text ends too soon when it has no more, and else the
+# byte at skip + pos is wrong.
+#: unx/4 needs ib/2 over/1
+  def unx(s: integer, skip: integer, pos: integer, len: integer): integer do
+    if Sys.peek(s + 8) <= skip + pos + len do JSON.over(s) else JSON.ib(s, skip + pos) end
   end
 # Past spaces, tabs and line breaks: the byte that stands there, -1 at the end.
 #: ws/1 needs ws/1 wsk/4
@@ -132,9 +152,10 @@
     c = if i < n do Sys.byte(a + i) else -1 end
     if c == 32 or c == 9 or c == 13 or c == 10 do if k == 0 do 0 - i - 1 else JSON.wsk(a, n, i + 1, k - 1) end else i end
   end
-# The parser is jsontext's consumeValue (Go 1.27) with its stack written
-# out, a thousand steps to a level of calls, so that neither depth nor
-# length costs calls.
+# The parser follows Erlang's json:decode (which Elixir's JSON.decode
+# calls), with its stack written out, a thousand steps to a level of calls,
+# so that neither depth nor length costs calls: what it takes and where it
+# says the text goes wrong are Erlang's.
 #: go/1 needs go/1 run/2
   def go(s: integer): integer do
     JSON.run(s, 1000)
@@ -147,20 +168,20 @@
       JSON.run(s, k - 1)
     end
   end
-#: step/1 needs after/3 fail/2 first/3 key/3 ws/1
+#: step/1 needs after/3 first/3 key/3 over/1 ws/1
   def step(s: integer): integer do
     st = Sys.peek(s + 80)
     c = JSON.ws(s)
     i = Sys.peek(s + 16)
-    if c < 0 do JSON.fail(s, "unexpected EOF") else
+    if c < 0 do JSON.over(s) else
       if st == 0 do JSON.first(s, c, i) else if st == 1 do JSON.after(s, c, i) else JSON.key(s, c, i) end end
     end
   end
-#: first/3 needs bad/3 enter/3 lit/4 num/2 str/1
+#: first/3 needs enter/3 ib/2 lit/4 num/2 str/1
   def first(s: integer, c: integer, i: integer): integer do
     if c == 91 or c == 123 do JSON.enter(s, c, i) else if c == 34 do JSON.str(s) else if c == 45 or (c >= 48 and c <= 57) do JSON.num(s, i) else
       if c == 116 do JSON.lit(s, 1702195828, 4, 152) else if c == 102 do JSON.lit(s, 435728179558, 5, 160) else
-        if c == 110 do JSON.lit(s, 1819047278, 4, 144) else JSON.bad(s, i, "looking for beginning of value") end
+        if c == 110 do JSON.lit(s, 1819047278, 4, 144) else JSON.ib(s, i) end
       end end
     end end end
   end
@@ -180,12 +201,12 @@
     end
     0
   end
-#: enter/3 needs fail/2 got/2 push/2 ws/1
+#: enter/3 needs got/2 over/1 push/2 ws/1
   def enter(s: integer, c: integer, i: integer): integer do
     Sys.poke(s + 16, i + 1)
-    e = if Sys.peek(s + 72) == 10000 do 0 else JSON.ws(s) end
+    e = JSON.ws(s)
     j = Sys.peek(s + 16)
-    if Sys.peek(s + 72) == 10000 do JSON.fail(s, "exceeded max depth") else if e < 0 do JSON.fail(s, "unexpected EOF") else
+    if e < 0 do JSON.over(s) else
       if e == c + 2 do
         el: list[JSON] = []
         em: map[string, JSON] = %{}
@@ -199,9 +220,9 @@
         Sys.poke(s + 80, if c == 91 do 0 else 2 end)
         0
       end
-    end end
+    end
   end
-#: after/3 needs bad/3 close/3
+#: after/3 needs close/3 ib/2
   def after(s: integer, c: integer, i: integer): integer do
     h = Sys.peek(s + 64)
     o = rem(Sys.peek(Sys.peek(s + 40) + h * 8), 2)
@@ -213,17 +234,17 @@
       if c == 93 + 32 * o do
         Sys.poke(s + 16, i + 1)
         JSON.close(s, h, o)
-      else JSON.bad(s, i, if o == 1 do "after object key:value pair" else "after array element" end) end
+      else JSON.ib(s, i) end
     end
   end
 # A member is three words on the stack, 2, the name and the value: a tuple.
-#: key/3 needs bad/3 fail/2 push/2 text/1 ws/1
+#: key/3 needs ib/2 over/1 push/2 text/1 ws/1
   def key(s: integer, c: integer, i: integer): integer do
     t = if c != 34 do "" else JSON.text(s) end
     e = if c != 34 or Sys.peek(s + 24) != 0 do 0 else JSON.ws(s) end
     j = Sys.peek(s + 16)
-    if c != 34 do JSON.bad(s, i, "looking for beginning of object key string") else if Sys.peek(s + 24) != 0 do 0 else
-      if e < 0 do JSON.fail(s, "unexpected EOF") else if e != 58 do JSON.bad(s, j, "after object key") else
+    if c != 34 do JSON.ib(s, i) else if Sys.peek(s + 24) != 0 do 0 else
+      if e < 0 do JSON.over(s) else if e != 58 do JSON.ib(s, j) else
         JSON.push(s, 2)
         JSON.push(s, JSON.__word(t))
         Sys.poke(s + 16, j + 1)
@@ -234,9 +255,10 @@
   end
 # The array or object whose first word is at h on the stack is complete:
 # its words become a list, or its members a map. Up to 64 members are put
-# in order where they stand, the later of two with one name staying; more
-# go through the list of tuples a map is made of.
-#: close/3 needs Map.new/1 aslist/1 fill/3 got/2 pack/3 sortm/4
+# in order where they stand, the first of two with one name staying, as in
+# Elixir; more go through the list of tuples a map is made of, from the
+# last, so that there too the first stays.
+#: close/3 needs Enum.reverse/1 Map.new/1 aslist/1 fill/3 got/2 pack/3 sortm/4
   def close(s: integer, h: integer, o: integer): integer do
     b = Sys.peek(s + 40) + h * 8
     t = Sys.peek(s + 48)
@@ -260,12 +282,13 @@
         Sys.poke(b, n)
         JSON.fill(b + 8, x, n)
         q: list[tuple[string, JSON]] = JSON.__cast(JSON.aslist(b))
-        JSON.got(s, JSON.__word(JSON.object(Map.new(q))))
+        JSON.got(s, JSON.__word(JSON.object(Map.new(Enum.reverse(q)))))
       end
     end
   end
 # The members from i on of the n at p (three words each: 2, name, value)
-# go among the m in order before them; how many there are in the end.
+# go among the m in order before them, but one whose name is there; how
+# many there are in the end.
 #: sortm/4 needs below/3 lift/3 same/3 sortm/4
   def sortm(p: integer, i: integer, n: integer, m: integer): integer do
     at = p + (if i < n do i else 0 end) * 24
@@ -274,7 +297,6 @@
     j = if i < n do JSON.below(p, m, k) else 0 end
     if i >= n do m else
       if j > 0 and JSON.same(p, j - 1, k) do
-        Sys.poke(p + (j - 1) * 24 + 16, v)
         JSON.sortm(p, i + 1, n, m)
       else
         JSON.lift(p, m, j)
@@ -325,35 +347,37 @@
       JSON.fillk(p + 8, x + 24, k - 1)
     end
   end
-# jsonwire.ConsumeNumber: the integer part, the fraction, the exponent.
-#: num/2 needs bad/3 digs/3 fail/2 frac/3
+# Erlang's json numbers: the integer part, the fraction, the exponent, and
+# where each says the text goes wrong.
+#: num/2 needs digs/3 frac/3 unx/4
   def num(s: integer, i: integer): integer do
     a = Sys.peek(s)
     n = Sys.peek(s + 8)
     p = if Sys.byte(a + i) == 45 do i + 1 else i end
     c = if p < n do Sys.byte(a + p) else -1 end
     q = if c == 48 do p + 1 else if c >= 49 and c <= 57 do JSON.digs(a, n, p + 1) else -1 end end
-    if c < 0 do JSON.fail(s, "unexpected EOF") else if q < 0 do JSON.bad(s, p, "in numeric literal") else JSON.frac(s, i, q) end end
+    if q < 0 do JSON.unx(s, i, 1, 0) else JSON.frac(s, i, q) end
   end
-#: frac/3 needs bad/3 digs/3 expo/4 fail/2
+#: frac/3 needs digs/3 expo/4 unx/4
   def frac(s: integer, i: integer, q: integer): integer do
     a = Sys.peek(s)
     n = Sys.peek(s + 8)
     d = if q < n and Sys.byte(a + q) == 46 do 1 else 0 end
     c = if q + 1 < n do Sys.byte(a + q + 1) else -1 end
-    if d == 0 do JSON.expo(s, i, q, 0) else
-      if c < 0 do JSON.fail(s, "unexpected EOF") else if c < 48 or c > 57 do JSON.bad(s, q + 1, "in numeric literal") else JSON.expo(s, i, JSON.digs(a, n, q + 2), 1) end end
+    if d == 0 do JSON.expo(s, i, q, q) else
+      if c < 48 or c > 57 do JSON.unx(s, i, q + 1 - i, 0) else JSON.expo(s, i, JSON.digs(a, n, q + 2), -1) end
     end
   end
-#: expo/4 needs bad/3 digs/3 fail/2 numv/4
-  def expo(s: integer, i: integer, q: integer, f: integer): integer do
+# w: where the integer part ends when there is no fraction, else -1.
+#: expo/4 needs digs/3 numv/4 unx/4
+  def expo(s: integer, i: integer, q: integer, w: integer): integer do
     a = Sys.peek(s)
     n = Sys.peek(s + 8)
     e = if q < n and (Sys.byte(a + q) == 101 or Sys.byte(a + q) == 69) do 1 else 0 end
     g = if e == 1 and q + 1 < n and (Sys.byte(a + q + 1) == 43 or Sys.byte(a + q + 1) == 45) do q + 2 else q + 1 end
     c = if g < n do Sys.byte(a + g) else -1 end
-    if e == 0 do JSON.numv(s, i, q, f) else
-      if c < 0 do JSON.fail(s, "unexpected EOF") else if c < 48 or c > 57 do JSON.bad(s, g, "in numeric literal") else JSON.numv(s, i, JSON.digs(a, n, g + 1), 1) end end
+    if e == 0 do JSON.numv(s, i, q, if w >= 0 do -2 else -1 end) else
+      if c < 48 or c > 57 do JSON.unx(s, i, g - i, 0) else JSON.numv(s, i, JSON.digs(a, n, g + 1), w) end
     end
   end
 #: digs/3 needs digk/4 digs/3
@@ -365,48 +389,58 @@
   def digk(a: integer, n: integer, p: integer, k: integer): integer do
     if p < n and Sys.byte(a + p) >= 48 and Sys.byte(a + p) <= 57 do if k == 0 do 0 - p - 1 else JSON.digk(a, n, p + 1, k - 1) end else p end
   end
-# A number without fraction or exponent that fits an integer is one; any
-# other is the nearest float, an infinity when it is too large for one.
-#: numv/4 needs digits/3 flt/1 got/2
-  def numv(s: integer, i: integer, q: integer, f: integer): integer do
+# A number without fraction or exponent (w -2) is an integer, refused past
+# the 310 digits Elixir's JSON reads (one that does not fit 64 bits is the
+# nearest float). Any other is read as the token Erlang's binary_to_float
+# is given: the text with a fraction (w -1), else the integer part, ".0e"
+# and the exponent, the integer part a bare 0 when it is a zero (so -0e5 is
+# 0.0, as in Elixir); w is where the integer part ends. A token too large
+# for a float is a sequence that is not a number.
+#: numv/4 needs Kernel.binary_part/3 digits/3 got/2 stop/4 us/3
+  def numv(s: integer, i: integer, q: integer, w: integer): integer do
     a = Sys.peek(s) + i
     Sys.poke(s + 16, q)
-    if f == 0 and q - i <= 18 do
-      JSON.got(s, JSON.__word(JSON.integer(if Sys.byte(a) == 45 do 0 - JSON.digits(a + 1, q - i - 1, 0) else JSON.digits(a, q - i, 0) end)))
+    sign = if Sys.byte(a) == 45 do 1 else 0 end
+    if w == -2 and q - i <= 18 do
+      JSON.got(s, JSON.__word(JSON.integer(if sign == 1 do 0 - JSON.digits(a + 1, q - i - 1, 0) else JSON.digits(a, q - i, 0) end)))
     else
-      t = Sys.text(a, q - i)
-      w = if f == 1 do JSON.flt(t) else
-        case Integer.parse(t) do
-          ok(v) -> JSON.__word(JSON.integer(v))
-          error(_) -> JSON.flt(t)
+      if w == -2 and q - i - sign > 310 do JSON.stop(s, 4, q - i - sign, 0) else
+        t = Sys.text(a, q - i)
+        whole = if w < 0 do "" else binary_part(t, 0, w - i) end
+        token = if w < 0 do t else (if whole == "0" or whole == "-0" do "0" else whole end) <> ".0e" <> binary_part(t, w - i + 1, q - w - 1) end
+        if w == -2 do
+          case Integer.parse(t) do
+            ok(v) -> JSON.got(s, JSON.__word(JSON.integer(v)))
+            error(_) -> JSON.got(s, JSON.__word(JSON.float(case Float.parse(t) do
+              ok(x) -> x
+              error(_) -> 0.0
+            end)))
+          end
+        else
+          case Float.parse(token) do
+            ok(x) -> JSON.got(s, JSON.__word(JSON.float(x)))
+            error(_) -> JSON.us(s, i, token)
+          end
         end
       end
-      JSON.got(s, w)
     end
   end
 #: digits/3 needs digits/3
   def digits(a: integer, n: integer, v: integer): integer do
     if n == 0 do v else JSON.digits(a + 1, n - 1, v * 10 + Sys.byte(a) - 48) end
   end
-#: flt/1 needs String.starts_with?/2
-  def flt(t: string): integer do
-    far: float = JSON.__cast(if String.starts_with?(t, "-") do -4503599627370496 else 9218868437227405312 end)
-    case Float.parse(t) do
-      ok(x) -> JSON.__word(JSON.float(x))
-      error(_) -> JSON.__word(JSON.float(far))
-    end
-  end
-# true, false or null: w holds the m letters, v is where the record keeps the value.
-#: lit/4 needs Kernel.binary_part/3 bad/3 fail/2 got/2 litk/4
+# true, false or null: w holds the m letters, v is where the record keeps
+# the value. Erlang's json takes the letters after the first as one: the
+# byte after the first is wrong when they differ.
+#: lit/4 needs got/2 litk/4 unx/4
   def lit(s: integer, w: integer, m: integer, v: integer): integer do
     i = Sys.peek(s + 16)
     j = JSON.litk(Sys.peek(s) + i, Sys.peek(s + 8) - i, w, m)
-    name = if j < 0 or j == m do "" else if v == 152 do "true" else if v == 160 do "false" else "null" end end end
-    if j < 0 do JSON.fail(s, "unexpected EOF") else if j < m do JSON.bad(s, i + j, "in literal " <> name <> " (expecting '" <> binary_part(name, j, 1) <> "')") else
+    if j != m do JSON.unx(s, i, 1, m - 1) else
       if Sys.peek(s + v) == 0 do Sys.poke(s + v, if v == 144 do JSON.__word(JSON.null) else JSON.__word(JSON.boolean(v == 152)) end) end
       Sys.poke(s + 16, i + j)
       JSON.got(s, Sys.peek(s + v))
-    end end
+    end
   end
 # How many of the m letters in w the n bytes at a start with: m, the place
 # of the first that differs, or -1 when the text ends before either.
@@ -443,68 +477,88 @@
     c = if i < n do Sys.byte(a + i) else 0 end
     if c >= 32 and c < 128 and c != 34 and c != 92 do if k == 0 do 0 - i - 1 else JSON.plaink(a, n, i + 1, k - 1) end else i end
   end
-# jsonwire.ConsumeString and AppendUnquote in one pass from p: the place
-# after the closing quote, or -1.
+# The string from p on, unquoted into the buffer: the place after the
+# closing quote, or -1 when it is not one, as Erlang's json says.
 #: unq/2 needs unq/2 unqk/3
   def unq(s: integer, p: integer): integer do
     r = JSON.unqk(s, p, 300)
     if r < -1 do JSON.unq(s, 0 - r - 2) else r end
   end
-#: unqk/3 needs bad/3 esc/3 fail/2 plain/3 put/3 wide/3
+#: unqk/3 needs esc/3 ib/2 over/1 plain/3 put/3 wide/3
   def unqk(s: integer, p: integer, k: integer): integer do
     a = Sys.peek(s)
     n = Sys.peek(s + 8)
     j = JSON.plain(a, n, p)
     c = if j < n do Sys.byte(a + j) else -1 end
     JSON.put(s, a + p, j - p)
-    if c < 0 do JSON.fail(s, "unexpected EOF") - 1 else if c == 34 do j + 1 else if k == 0 do 0 - j - 2 else
-      if c == 92 do JSON.esc(s, j, k) else if c < 32 do JSON.bad(s, j, "in string") - 1 else JSON.wide(s, j, k) end end
+    if c < 0 do JSON.over(s) - 1 else if c == 34 do j + 1 else if k == 0 do 0 - j - 2 else
+      if c == 92 do JSON.esc(s, j, k) else if c < 32 do JSON.ib(s, j) - 1 else JSON.wide(s, j, k) end end
     end end end
   end
-# Bytes that are no character become U+FFFD one by one.
-#: wide/3 needs Sys.rune/2 put/3 putw/3 unqk/3
+# A character of more than one byte, which must be UTF-8 (JSON.u8).
+#: wide/3 needs ib/2 over/1 put/3 u8/3 unqk/3
   def wide(s: integer, j: integer, k: integer): integer do
     a = Sys.peek(s)
-    v = Sys.rune(a + j, Sys.peek(s + 8) - j)
-    w = if v == 0 or v == 2162685 do 1 else div(v, 2097152) end
-    if w == 1 do JSON.putw(s, 12435439, 3) else JSON.put(s, a + j, w) end
-    JSON.unqk(s, j + w, k - 1)
+    w = JSON.u8(a, Sys.peek(s + 8), j)
+    if w == -1 do JSON.over(s) - 1 else if w < -1 do JSON.ib(s, j - w - 2) - 1 else
+      JSON.put(s, a + j, w)
+      JSON.unqk(s, j + w, k - 1)
+    end end
   end
-#: esc/3 needs fail/2 putc/2 seq/3 uni/3 unqk/3
+# The character at j of the n bytes at a, as UTF-8 (Unicode's table 3-7,
+# the automaton Erlang's json reads with): its length; -1 when the text
+# ends inside it; -2 - d when its byte d bytes on cannot stand there.
+#: u8/3 needs u8k/5
+  def u8(a: integer, n: integer, j: integer): integer do
+    c = Sys.byte(a + j)
+    w = if c >= 194 and c <= 223 do 2 else if c >= 224 and c <= 239 do 3 else if c >= 240 and c <= 244 do 4 else 0 end end end
+    lo = if c == 224 do 160 else if c == 240 do 144 else 128 end end
+    hi = if c == 237 do 159 else if c == 244 do 143 else 191 end end
+    if w == 0 do -2 else JSON.u8k(a, n, j, 1, w * 65536 + lo * 256 + hi) end
+  end
+# Byte d of the character at j, whose length and the bounds of its second
+# byte are in x.
+#: u8k/5 needs u8k/5
+  def u8k(a: integer, n: integer, j: integer, d: integer, x: integer): integer do
+    w = div(x, 65536)
+    lo = if d == 1 do rem(div(x, 256), 256) else 128 end
+    hi = if d == 1 do rem(x, 256) else 191 end
+    c = if j + d < n do Sys.byte(a + j + d) else -1 end
+    if d == w do w else if c < 0 do -1 else if c < lo or c > hi do -2 - d else JSON.u8k(a, n, j, d + 1, x) end end end
+  end
+#: esc/3 needs ib/2 over/1 putc/2 uni/3 unqk/3
   def esc(s: integer, j: integer, k: integer): integer do
     a = Sys.peek(s)
     e = if j + 1 < Sys.peek(s + 8) do Sys.byte(a + j + 1) else -1 end
     x = if e == 34 or e == 92 or e == 47 do e else if e == 98 do 8 else if e == 102 do 12 else if e == 110 do 10 else if e == 114 do 13 else if e == 116 do 9 else -1 end end end end end end
-    if e < 0 do JSON.fail(s, "unexpected EOF") - 1 else if x >= 0 do
+    if e < 0 do JSON.over(s) - 1 else if x >= 0 do
       JSON.putc(s, x)
       JSON.unqk(s, j + 2, k - 1)
     else
-      if e == 117 do JSON.uni(s, j, k) else JSON.seq(s, j, 2) end
+      if e == 117 do JSON.uni(s, j, k) else JSON.ib(s, j + 1) - 1 end
     end end
   end
-# \uXXXX: a pair of surrogates is one character, half a pair U+FFFD. An
-# escape that is wrong is named by the bytes of it that were read (cut).
-#: uni/3 needs fail/2 hex4/1 lim/3 pre/3 putw/3 seq/3 unqk/3 utf/2
+# \uXXXX: a high surrogate must have a low one behind it, in an escape of
+# its own; an escape that is not one is the sequence Erlang's json names
+# (the escape, or the pair).
+#: uni/3 needs hex4/1 over/1 unqk/3 unx/4 us/3 utf/2
   def uni(s: integer, j: integer, k: integer): integer do
     a = Sys.peek(s)
     n = Sys.peek(s + 8)
     h = if j + 6 <= n do JSON.hex4(a + j + 2) else -1 end
-    l = if h >= 55296 and h < 56320 and j + 12 <= n and Sys.byte(a + j + 6) == 92 and Sys.byte(a + j + 7) == 117 do JSON.hex4(a + j + 8) else -1 end
-    near = JSON.lim(j + 1, n, 64) - j
-    cut = if near < 6 and not JSON.pre(a + j, near, 2) do near else if j + 6 <= n do 0 else if JSON.pre(a + j, n - j, 2) do -1 else n - j end end end
-    if cut < 0 do JSON.fail(s, "unexpected EOF") - 1 else if cut > 0 do JSON.seq(s, j, cut) else if h < 0 do JSON.seq(s, j, 6) else
-      if l >= 56320 and l <= 57343 do
-        JSON.utf(s, 65536 + (h - 55296) * 1024 + l - 56320)
-        JSON.unqk(s, j + 12, k - 1)
+    two = j + 12 <= n and Sys.byte(a + j + 6) == 92 and Sys.byte(a + j + 7) == 117
+    l = if h >= 55296 and h < 56320 and two do JSON.hex4(a + j + 8) else -1 end
+    if j + 6 > n do JSON.over(s) - 1 else if h < 0 or (h >= 56320 and h <= 57343) do JSON.us(s, j, Sys.text(a + j, 6)) - 1 else
+      if h >= 55296 and h < 56320 do
+        if not two do JSON.unx(s, j, 6, 5) - 1 else if l < 56320 or l > 57343 do JSON.us(s, j, Sys.text(a + j, 12)) - 1 else
+          JSON.utf(s, 65536 + (h - 55296) * 1024 + l - 56320)
+          JSON.unqk(s, j + 12, k - 1)
+        end end
       else
-        if h >= 55296 and h <= 57343 do JSON.putw(s, 12435439, 3) else JSON.utf(s, h) end
+        JSON.utf(s, h)
         JSON.unqk(s, j + 6, k - 1)
       end
-    end end end
-  end
-#: pre/3 needs hex1/1 pre/3
-  def pre(a: integer, m: integer, i: integer): boolean do
-    if i >= m do true else if JSON.hex1(Sys.byte(a + i)) < 0 do false else JSON.pre(a, m, i + 1) end end
+    end end
   end
 #: hex1/1
   def hex1(c: integer): integer do
@@ -534,43 +588,55 @@
       JSON.putc(s, 128 + rem(r, 64))
     end end end
   end
-# An escape the grammar does not have, as jsonwire.InvalidTextError names
-# it: between backquotes unless it holds a backquote, a space or what
-# strconv would not print as it is.
-#: seq/3 needs String.contains?/2 String.replace/3 fail/2 Sys.q/1
-  def seq(s: integer, j: integer, m: integer): integer do
-    w = Sys.text(Sys.peek(s) + j, m)
-    x = String.replace(String.replace(w, "\\", "x"), "\"", "x")
-    odd = String.contains?(w, "`") or String.contains?(w, " ") or String.contains?(w, "\xEF\xBF\xBD") or Sys.q(x) != "\"" <> x <> "\""
-    JSON.fail(s, "invalid escape sequence " <> (if odd do Sys.q(w) else "`" <> w <> "`" end) <> " in string") - 1
-  end
-# The text as a JSON value: 0, or the bytes of what is wrong with it.
-#: parse/1 needs fail/2 go/1 shut/1 ws/1
+# The text as a JSON value: 0, or 1 when it is not one (168 on say why).
+# After the value only spaces, tabs and line breaks may follow; Elixir
+# names the first byte after the value when anything else does.
+#: parse/1 needs go/1 ib/2 over/1 shut/1 ws/1
   def parse(s: integer): integer do
     c = JSON.ws(s)
-    if c < 0 do JSON.fail(s, "EOF") else JSON.go(s) end
-    d = if Sys.peek(s + 24) != 0 do -1 else JSON.ws(s) end
-    if d >= 0 and d != 93 and d != 125 do JSON.fail(s, "unexpected text after the JSON value") end
+    if c < 0 do JSON.over(s) else JSON.go(s) end
+    p = Sys.peek(s + 16)
+    if Sys.peek(s + 24) == 0 and JSON.ws(s) >= 0 do JSON.ib(s, p) end
     JSON.shut(s)
     Sys.peek(s + 24)
   end
-#: decode/1 needs open/1 parse/1
-  def decode(t: string): result[JSON, string] do
+# Elixir's reason the text is not JSON.
+#: reason/1
+  def reason(s: integer): JSON.Decode_error_reason__tagged do
+    k = Sys.peek(s + 168)
+    at = Sys.peek(s + 176)
+    t = if k == 3 do Sys.text(Sys.peek(s + 184), Sys.peek(Sys.peek(s + 184) - 8)) else "" end
+    if k == 1 do JSON.Decode_error_reason__tagged.unexpected_end__1(at) else if k == 2 do JSON.Decode_error_reason__tagged.invalid_byte__2(at, Sys.peek(s + 184)) else
+      if k == 3 do JSON.Decode_error_reason__tagged.unexpected_sequence__2(at, t) else JSON.Decode_error_reason__tagged.integer_too_large__1(at) end
+    end end
+  end
+# The message of Elixir's JSON.DecodeError.
+#: said/1
+  def said(s: integer): string do
+    k = Sys.peek(s + 168)
+    at = " at position (byte offset) " <> Integer.to_string(Sys.peek(s + 176))
+    t = if k == 3 do Sys.text(Sys.peek(s + 184), Sys.peek(Sys.peek(s + 184) - 8)) else "" end
+    if k == 1 do "unexpected end of JSON binary" <> at else if k == 2 do "invalid byte " <> Integer.to_string(Sys.peek(s + 184)) <> at else
+      if k == 3 do "unexpected sequence " <> inspect(t) <> at else "integer with " <> Integer.to_string(Sys.peek(s + 176)) <> " digits exceeds the limit of 310 digits" end
+    end end
+  end
+#: decode/1 needs open/1 parse/1 reason/1
+  def decode(t: string): result[JSON, JSON.Decode_error_reason__tagged] do
     s = JSON.open(t)
     e = JSON.parse(s)
     v: JSON = JSON.__cast(if e != 0 do JSON.__word(JSON.null) else Sys.peek(s + 88) end)
-    if e != 0 do error(Sys.text(e, Sys.peek(e - 8))) else ok(v) end
+    if e != 0 do error(JSON.reason(s)) else ok(v) end
   end
-#: decode!/1 needs open/1 parse/1
+#: decode!/1 needs Kernel._carrying/2 open/1 parse/1 said/1
   def decode!(t: string): JSON do
     s = JSON.open(t)
     e = JSON.parse(s)
-    if e != 0 do raise("invalid JSON: " <> Sys.text(e, Sys.peek(e - 8))) end
+    if e != 0 do raise(Kernel._carrying("JSON.DecodeError", JSON.said(s))) end
     v: JSON = JSON.__cast(Sys.peek(s + 88))
     v
   end
 
-# Writing. A nil (an option that is 0x400000, a result or a sum type whose
+# Writing. A nil# Writing. A nil (an option that is 0x400000, a result or a sum type whose
 # discriminant is -1: zf_zero) is null. A value is written by the description of its type, the one
 # inspect walks (spec/integer-parse-x86_64.s): w is the word the value is
 # held in and k where the node of its type stands. Each function gives 0,
@@ -801,9 +867,9 @@
       # A tuple has no text of its own to be a key, as in Elixir.
       if Sys.byte(k + 2) == 5 do JSON.err("protocol String.Chars not implemented for Tuple\n\nGot value:\n\n    " <> t <> "\n") else
         JSON.sep(s, if lo == 0 do 1 else 0 end)
-        if Sys.byte(k + 2) == 2 or Sys.byte(k + 2) == 22 do JSON.quote(s, x + 8, Sys.peek(x)) else JSON.quote(s, Sys.addr(t), byte_size(t)) end
+        q = if Sys.byte(k + 2) == 2 or Sys.byte(k + 2) == 22 do JSON.quote(s, x + 8, Sys.peek(x)) else JSON.quote(s, Sys.addr(t), byte_size(t)) end
         JSON.colon(s)
-        JSON.enc(s, Sys.peek(p + lo * 16 + 8), JSON.nx(k))
+        if q != 0 do q else JSON.enc(s, Sys.peek(p + lo * 16 + 8), JSON.nx(k)) end
       end
     else
       e = JSON.pair(s, p, k, lo, m)
@@ -902,29 +968,35 @@
   end
 # A string as Elixir's JSON writes it: ", \ and the control characters
 # escaped (\uXXXX of upper-case digits where there is no short escape),
-# the rest as it is; bytes that are no character as U+FFFD.
+# the rest as it is. Bytes that are not UTF-8 fail as in Elixir, with
+# Erlang's error: the byte that cannot stand where it is, or
+# :unexpected_end where the text ends inside a character (JSON.u8). 0, or
+# the bytes of the message.
 #: quote/3 needs putc/2 qs/3
   def quote(s: integer, a: integer, n: integer): integer do
     JSON.putc(s, 34)
-    JSON.qs(s, a, n)
+    e = JSON.qs(s, a, n)
     JSON.putc(s, 34)
+    e
   end
 #: qs/3 needs qs/3 qsk/5
   def qs(s: integer, a: integer, n: integer): integer do
     u = JSON.qsk(s, a, n, 0, 300)
-    if u < n do JSON.qs(s, a + u, n - u) else 0 end
+    if u < 0 do 0 - u else if u < n do JSON.qs(s, a + u, n - u) else 0 end end
   end
-#: qsk/5 needs Sys.rune/2 put/3 putw/3 qc/2 qsk/5 safe/3
+# Where the bytes from i on are written up to, after at most k characters
+# that need care; minus the message's address when they are not UTF-8.
+#: qsk/5 needs err/1 put/3 qc/2 qsk/5 safe/3 u8/3
   def qsk(s: integer, a: integer, n: integer, i: integer, k: integer): integer do
     j = JSON.safe(a, n, i)
     c = if j < n do Sys.byte(a + j) else 0 end
-    v = if c >= 128 do Sys.rune(a + j, n - j) else 0 end
-    w = if v == 0 or v == 2162685 do 1 else div(v, 2097152) end
-    r = rem(v, 2097152)
+    w = if c >= 128 do JSON.u8(a, n, j) else 1 end
     JSON.put(s, a + i, j - i)
     if j >= n or k == 0 do j else
-      if c < 128 do JSON.qc(s, c) else if w == 1 do JSON.putw(s, 12435439, 3) else JSON.put(s, a + j, w) end end
-      JSON.qsk(s, a, n, j + w, k - 1)
+      if w == -1 do 0 - JSON.err("Erlang error: :unexpected_end") else if w < -1 do 0 - JSON.err("Erlang error: {:invalid_byte, " <> Integer.to_string(Sys.byte(a + j - w - 2)) <> "}") else
+        if c < 128 do JSON.qc(s, c) else JSON.put(s, a + j, w) end
+        JSON.qsk(s, a, n, j + w, k - 1)
+      end end
     end
   end
 #: safe/3 needs safe/3 safek/4
@@ -966,6 +1038,13 @@
     JSON.shut(s)
     r
   end
+# A failure of writing: an ErlangError for what Erlang's json refuses (text
+# that is not UTF-8), as in Elixir; else the message alone.
+#: raised/1 needs Kernel._carrying/2 String.starts_with?/2
+  def raised(m: string): integer do
+    if String.starts_with?(m, "Erlang error: ") do raise(Kernel._carrying("ErlangError", m)) end
+    raise(m)
+  end
 # JSON.encode(value), JSON.encode!(value) and JSON.encode!(value, options)
 # as the compiler passes them (native-json.alc).
 #: encode/2 needs write/3 written/1
@@ -974,18 +1053,18 @@
     r = JSON.written(s)
     if Sys.peek(s + 24) != 0 do error(r) else ok(r) end
   end
-#: encode!/2 needs write/3 written/1
+#: encode!/2 needs raised/1 write/3 written/1
   def encode!(w: integer, k: integer): string do
     s = JSON.write(w, k, 0)
     r = JSON.written(s)
-    if Sys.peek(s + 24) != 0 do raise(r) end
+    if Sys.peek(s + 24) != 0 do JSON.raised(r) end
     r
   end
-#: encode!/3 needs Enum.any?/2 write/3 written/1
+#: encode!/3 needs Enum.any?/2 raised/1 write/3 written/1
   def encode!(w: integer, o: list[tuple[atom, boolean]], k: integer): string do
     s = JSON.write(w, k, 0)
     r = JSON.written(s)
-    if Sys.peek(s + 24) != 0 do raise(r) end
+    if Sys.peek(s + 24) != 0 do JSON.raised(r) end
     if Enum.any?(o, fn x -> elem(x, 0) != :pretty end) do raise("JSON.encode! takes pretty:") end
     # Go's json.Indent, which the pinned runtime lays the text out with,
     # refuses +Inf, -Inf and NaN, and the runtime then has no text at all.
@@ -1492,12 +1571,12 @@
   end
 # JSON.decode_as(text) and JSON.decode_as(value) as the compiler passes
 # them: k is the description of the type the context expects.
-#: decode_as/2 needs failed/1 open/1 parse/1 read/2
+#: decode_as/2 needs failed/1 open/1 parse/1 read/2 said/1
   def decode_as(t: string, k: integer): integer do
     s = JSON.open(t)
     e = JSON.parse(s)
     v: JSON = JSON.__cast(if e != 0 do JSON.__word(JSON.null) else Sys.peek(s + 88) end)
-    if e != 0 do JSON.failed("invalid JSON: " <> Sys.text(e, Sys.peek(e - 8))) else JSON.read(v, k) end
+    if e != 0 do JSON.failed(JSON.said(s)) else JSON.read(v, k) end
   end
 #: decode_as/2 form 2 needs read/2
   def decode_as(v: JSON, k: integer): integer do

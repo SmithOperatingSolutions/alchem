@@ -1,8 +1,9 @@
 # JSON
 
 The `JSON` type and `JSON.decode`, `decode!`, `encode`, `encode!` (with
-`pretty:`) and `decode_as`, with the text, the errors and the failures of
-the pinned runtime. That runtime uses Go 1.27's `encoding/json`, the
+`pretty:`) and `decode_as`. Text is read as Elixir reads it ("Reading
+text"); what is written, and its failures, are those of the pinned
+runtime but where Elixir's JSON writes otherwise. That runtime uses Go 1.27's `encoding/json`, the
 version built on `jsontext`, and the library follows it function by
 function (`consumeValue`, `ConsumeString`, `AppendUnquote`,
 `ConsumeNumber`, the error wording of `transformSyntacticError`).
@@ -24,6 +25,13 @@ variant may have the name of a type word (`integer`, `boolean`, `string`,
 upstream), and `Name.variant` finds a sum type of the library when the
 program has no such name and `variant` is one of its variants (so
 `JSON.decode` stays a function).
+
+`inspect` writes a value of the type as the term Elixir's `JSON.decode`
+gives: `null` as `nil`, any other variant as the value it holds, so
+`JSON.object(%{"k" => JSON.list([JSON.integer(1)])})` is `%{"k" => [1]}`
+(`ins_json` in `spec/integer-parse-x86_64.s`, for a sum type named
+`JSON`, as `JSON.variant` takes one). The variant counts toward `limit:`
+only as the value it holds does.
 
 ## By the type of a value
 
@@ -168,28 +176,57 @@ number of parameters).
 
 ## Reading text
 
-The parser keeps its own stack (mapped memory, given back at the end) and
-runs a thousand steps to a level of calls, so neither a text of megabytes
-nor 10,000 levels of nesting costs call depth. An array becomes a list in
-one copy; an object of up to 64 members is put in order where it stands
-and copied once, a larger one goes through `Map.new`. A string without
-escapes is copied as it stands.
+Text is read as Elixir's `JSON.decode` reads it: by Erlang's `json:decode`
+(OTP 29), whose clauses the parser follows for what it takes and where it
+says the text goes wrong. The parser keeps its own stack (mapped memory,
+given back at the end) and runs a thousand steps to a level of calls, so
+neither a text of megabytes nor any depth of nesting costs call depth (Go's
+limit of 10,000 levels is gone). An array becomes a list in one copy; an
+object of up to 64 members is put in order where it stands and copied
+once, a larger one goes through `Map.new`; of two members with one name
+the first stays, as in Elixir. A string without escapes is copied as it
+stands; one that is not UTF-8 (Unicode's table 3-7, `JSON.u8`), a high
+surrogate escape without its low one, or a low one alone, is refused.
+After the value only spaces, tabs and line breaks may follow.
 
-Go's decoder reads its text in pieces of 64 bytes, then 128, 256 and so
-on, and names an invalid character or escape by the bytes read so far: a
-two-byte character that a piece ends in is reported as its first byte
-(`'\xc3'`), an escape as the part of it that was read. The library does
-the same (`lim`), since the messages are part of what a program sees.
+`JSON.decode` gives `{:error, reason}` with Elixir's reason, of the
+library's tagged union `JSON.decode_error_reason` (`JSON.reason`):
 
-Numbers: an integer when the text has no fraction or exponent and fits 64
-bits, else the nearest float; a number too large for a float is an
-infinity, as the pinned runtime leaves it (`JSON.float(+Inf)`), which
-`encode!` then writes as `+Inf`, and for which `pretty: true` gives the
-empty text Go's `Indent` leaves.
+- `{:unexpected_end, offset}`: the text ends too soon, offset its length;
+- `{:invalid_byte, offset, byte}`: a byte stands where it cannot. Where
+  Erlang reads a few bytes as one (`rue` after `t`, the digits after a
+  `.`), the byte named is the first of them, and the text ends too soon
+  when it has fewer (`json:unexpected`, `JSON.unx`); after a value it is
+  the first byte behind the value, a space too (`1 2` is byte 32 at 1);
+- `{:unexpected_sequence, offset, bytes}`: an escape that is not one (six
+  bytes, or twelve for a pair), or a number too large for a float, named
+  by the token Erlang's `binary_to_float` is given (`1e999` is
+  `"1.0e999"`);
+- `{:integer_too_large, digits}`: an integer of more than 310 digits.
+
+`decode!` raises `JSON.DecodeError` with Elixir's message for each
+(`JSON.said`), and `decode_as` of text gives that message as its error.
+
+Numbers: an integer when the text has no fraction or exponent, else a
+float read from Erlang's token (an exponent without a fraction is the
+integer part, `.0e` and the exponent, a zero alone without its sign, so
+`-0e5` is `0.0` as in Elixir). An integer that does not fit 64 bits is the
+nearest float, where Elixir has a big integer.
+
+## Writing text
+
+A string is written as Elixir's JSON writes it: `"`, `\` and the control
+characters escaped (`\uXXXX` of upper-case digits where there is no short
+escape), the rest as it is. A string that is not UTF-8 (`JSON.u8`), as a
+value or as a map's key, fails as Erlang's `json:encode` fails:
+`encode!` raises `ErlangError`, `Erlang error: {:invalid_byte, byte}` for
+the first byte that cannot stand where it is, or `Erlang error:
+:unexpected_end` where the string ends inside a character (`JSON.raised`);
+`encode` gives that message as its error.
 
 ## The library file
 
-`library/JSON.alc` has an entry for every function (147), each with the
+`library/JSON.alc` has an entry for every function (155), each with the
 functions it needs (`scripts/check-library-needs.py` finds none missing),
 so a program gets what it calls and what that calls: one that only decodes
 gets the reader of text and nothing of the writer or of `decode_as`.

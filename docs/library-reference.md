@@ -5826,14 +5826,16 @@ Converts between JSON text, the builtin JSON type and declared types.
 ### JSON.decode
 
 ```
-JSON.decode(string) -> result[JSON,string]
+JSON.decode(string) -> result[JSON,JSON.decode_error_reason]
 ```
 
-Parses JSON text into the JSON type, whose constructors are JSON.null, JSON.boolean, JSON.integer, JSON.float, JSON.string, JSON.list and JSON.object.
+Parses JSON text as Elixir's JSON.decode does into the JSON type, whose constructors are JSON.null, JSON.boolean, JSON.integer, JSON.float, JSON.string, JSON.list and JSON.object, and which inspect writes as Elixir's terms. Text that is not JSON gives Elixir's reason: {:unexpected_end, offset}, {:invalid_byte, offset, byte}, {:unexpected_sequence, offset, bytes} or {:integer_too_large, digits}.
 
 ```elixir
 alx> JSON.decode("[1, true]")
-ok(JSON.list([JSON.integer(1), JSON.boolean(true)]))
+{:ok, [1, true]}
+alx> JSON.decode("[1,x]")
+{:error, {:invalid_byte, 3, 120}}
 alx> case JSON.decode("{") do
 ...>   ok(_) -> "valid"
 ...>   error(_) -> "invalid"
@@ -5847,11 +5849,11 @@ alx> case JSON.decode("{") do
 JSON.decode!(string) -> JSON
 ```
 
-Parses JSON text; fails when it is invalid.
+Parses JSON text; raises JSON.DecodeError with Elixir's message when it is not JSON.
 
 ```elixir
 alx> JSON.decode!("{\"a\": null}")
-JSON.object(%{"a" => JSON.null})
+%{"a" => nil}
 ```
 
 ### JSON.decode_as
@@ -5861,7 +5863,7 @@ JSON.decode_as(JSON) -> result[a,string]
 JSON.decode_as(string) -> result[a,string]
 ```
 
-Reads JSON as the type the result is annotated with, from text or from a JSON value: the reverse of what JSON.encode! writes for that type. A struct is read from an object by field name, where a field that is an option may be left out and members the struct has no field for are passed over; a variant from its name, or from {"name": [fields]} when it has fields; lists, sets and tuples from arrays; a map from an object, its keys read as strings, atoms, integers, floats or booleans; an option from null or the value; and an integer is accepted where a float is wanted. JSON that does not fit is an error that says where, as in "items[2].price: expected an integer, found a string". A type holding functions or processes cannot be read. In a generic function the type may be one of the function's type variables, and is read as the type the function was called with, which must then be one that can be read.
+Reads JSON as the type the result is annotated with, from text or from a JSON value: the reverse of what JSON.encode! writes for that type. A struct is read from an object by field name, where a field that is an option may be left out and members the struct has no field for are passed over; a variant from its name, or from {"name": [fields]} when it has fields; lists, sets and tuples from arrays; a map from an object, its keys read as strings, atoms, integers, floats or booleans; an option from null or the value; and an integer is accepted where a float is wanted. Text that is not JSON is an error with the message of JSON.decode!; JSON that does not fit is an error that says where, as in "items[2].price: expected an integer, found a string". A type holding functions or processes cannot be read. In a generic function the type may be one of the function's type variables, and is read as the type the function was called with, which must then be one that can be read.
 
 ```elixir
 alx> prices: result[map[string, list[integer]], string] = JSON.decode_as("{\"pen\": [3, 4]}")
@@ -9587,7 +9589,7 @@ URI.merge(URI, string) -> URI
 URI.merge(string, string) -> URI
 ```
 
-Resolves a reference against a base URI, as a browser resolves a link.
+Resolves a reference against a base URI as Elixir's merge does (RFC 3986, section 5.2), the reference read as URI.parse reads it; a base without a scheme is an ArgumentError.
 
 ```elixir
 alx> URI.to_string(URI.merge("http://a.com/x/y", "../z?q=1"))
