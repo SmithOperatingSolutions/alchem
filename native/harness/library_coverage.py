@@ -108,6 +108,9 @@ UNREACHABLE = {
     **{name: WRITTEN_BY_COMPILER for name in ('Enum.each/2', 'Enum.concat/2 form 4', 'List.last/2')},
     # (IO.gets is the compiler's Kernel._gets, &IO.gets/1 too.)
     'IO.gets/1': WRITTEN_BY_COMPILER,
+    # (Kernel._parse_strict and _parse_head_strict, captures and options
+    # bound to a name too.)
+    'OptionParser.parse!/2': WRITTEN_BY_COMPILER, 'OptionParser.parse_head!/2': WRITTEN_BY_COMPILER,
     **{name: WINDOWS for name in (
     'Path._wsep/1', 'Path._wat/2', 'Path._wsub/3', 'Path._wslash/1',
     'Path._wfrom/1', 'Path._wfold/2', 'Path._wfold_at/3', 'Path._wup/1',
