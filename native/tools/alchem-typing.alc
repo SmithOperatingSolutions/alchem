@@ -8686,16 +8686,25 @@ defmodule AlchemTyping do
     name in ["IO.read", "IO.binread", "IO.getn"]
   end
   def gets_call(c: Ctx, e: AlchemJson.J, scope: map[string, string], want: string, f: Flow): result[tuple[string, Flow], tuple[string, string]] do
-    case each(c, its(e, "Args"), scope, (if length(its(e, "Args")) == 2 do ["atom", "string"] else ["string"] end), f) do
+    args = its(e, "Args")
+    device = if length(args) == 2 and quietly(c, hd(args), scope, "", f) == some("file") do "file" else "atom" end
+    case each(c, args, scope, (if length(args) == 2 do [device, "string"] else ["string"] end), f) do
       error(s) -> error(s)
       ok({_, next}) ->
-        note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), if want == "string" do "Kernel._gets_line" else "Kernel._gets" end, -4))
+        made = if device == "file" do "Kernel._gets_file" else "Kernel._gets" end
+        note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), if want == "string" do made <> "_line" else made end, -4))
         typed(if want == "string" do "string" else "Binary.read" end, next)
     end
   end
   def read_note?(n: Note, line: integer, column: integer): boolean do
     case n do
-      Note.tagged(_, l, k, made, fields) -> if (fields == -59 and made == "_read") or (fields == -4 and made == "Kernel._gets") do l == line and k == column else false end
+      Note.tagged(_, l, k, made, fields) -> if (fields == -59 and made == "_read") or (fields == -4 and made in ["Kernel._gets", "Kernel._gets_file"]) do l == line and k == column else false end
+      _ -> false
+    end
+  end
+  def gets_file_note?(n: Note): boolean do
+    case n do
+      Note.tagged(_, _, _, made, _) -> made == "Kernel._gets_file"
       _ -> false
     end
   end
@@ -8710,8 +8719,10 @@ defmodule AlchemTyping do
       if not call do
         if present(c, e, if want == "string" do "Kernel._line" else "Kernel._unread" end) do want else "" end
       else
+        filed = Enum.any?(Agent.get(c.notes, fn held -> held end), fn n -> read_note?(n, line, column) and gets_file_note?(n) end)
         Agent.update(c.notes, fn held -> Enum.filter(held, fn n -> not read_note?(n, line, column) end) end)
-        if want == "string" do note(c, Note.tagged(current_source(c), line, column, if name == "IO.gets" do "Kernel._gets_line" else "_read_line" end, if name == "IO.gets" do -4 else -59 end)) end
+        gets_made = if filed do "Kernel._gets_file_line" else "Kernel._gets_line" end
+        if want == "string" do note(c, Note.tagged(current_source(c), line, column, if name == "IO.gets" do gets_made else "_read_line" end, if name == "IO.gets" do -4 else -59 end)) end
         want
       end
     end

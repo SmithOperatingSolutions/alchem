@@ -1,0 +1,12 @@
+defmodule IoLines do
+  def main() do
+    IO.inspect(IO.gets("p> "))
+    IO.inspect(IO.read(:line))
+    IO.inspect(IO.binread(:line))
+    IO.inspect(IO.gets(:stdio, "e> "))
+    IO.inspect(IO.read(:eof))
+    IO.inspect(IO.gets("d> "))
+  end
+end
+
+IoLines.main()
