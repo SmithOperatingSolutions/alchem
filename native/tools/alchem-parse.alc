@@ -906,15 +906,14 @@ end
     first = peek(given)
     with ok(p) <- descend(given),
          ok({left, p1}) <- primary(p),
-         ok({e, p2}) <- links(p1, min, left, false, 0) do
+         ok({e, p2}) <- links(p1, min, left, false, 0, first) do
       next = peek(p2)
       ok({e, %P{ascend(p2, given.depth) | exprs: [{line_of(e), column_of(e), text(e, "Kind"), first.line, first.column, next.line, next.column} | p2.exprs]}})
     else
       error(why) -> error(why)
     end
   end
-
-  def links(p: P, min: integer, left: AlchemJson.J, compared: boolean, count: integer): result[tuple[AlchemJson.J, P], string] do
+  def links(p: P, min: integer, left: AlchemJson.J, compared: boolean, count: integer, first: AlchemLexer.Token): result[tuple[AlchemJson.J, P], string] do
     t = peek(p)
     # x not in collection is the negation of x in collection, and binds as
     # in does.
@@ -933,21 +932,28 @@ end
               ranged = expr_of("range", line, col, [{"Left", left}, {"Right", right}])
               step = peek(p2)
               if step.kind == "operator" and step.text == "//" do
-                with ok({by, p3}) <- expr_at(adv(p2), 6) do links(p3, min, set(ranged, [{"Args", AlchemJson.J.list([by])}]), compared, count + 1) else
+                with ok({by, p3}) <- expr_at(adv(p2), 6) do links(p3, min, set(ranged, [{"Args", AlchemJson.J.list([by])}]), compared, count + 1, first) else
   error(why) -> error(why)
 end
-              else links(p2, min, ranged, compared, count + 1) end
+              else links(p2, min, ranged, compared, count + 1, first) end
             else
-              if t.text == "=~" do links(p2, min, expr_of("call", line, col, [{"Name", s("String.match?")}, {"Args", AlchemJson.J.list([left, right])}]), true, count + 1) else
-                if negated do links(p2, min, expr_of("in", line, col, [{"Op", s("not")}, {"Left", left}, {"Right", right}]), true, count + 1) else
-                if t.text == "in" do links(p2, min, expr_of("in", line, col, [{"Left", left}, {"Right", right}]), true, count + 1) else
+              if t.text == "=~" do links(p2, min, expr_of("call", line, col, [{"Name", s("String.match?")}, {"Args", AlchemJson.J.list([left, right])}]), true, count + 1, first) else
+                if negated do links(p2, min, expr_of("in", line, col, [{"Op", s("not")}, {"Left", left}, {"Right", right}]), true, count + 1, first) else
+                if t.text == "in" do links(p2, min, expr_of("in", line, col, [{"Left", left}, {"Right", right}]), true, count + 1, first) else
                   if t.text == "|>" do
                     if text(right, "Kind") != "call" do error(problem(line, col, "pipe target must be a function call")) else
                       piped = set(right, [{"Pipe", b(true)}, {"Args", AlchemJson.J.list([left | items(right, "Args")])}] ++ if stage_notes == [] do [] else [{"Comments", strs(stage_notes)}] end)
-                      links(p2, min, piped, compared, count + 1)
+                      links(p2, min, piped, compared, count + 1, first)
                     end
                   else
-                    links(p2, min, binary_of(p, t, left, right), compared or prec == 3, count + 1)
+                    # (Kept with where it runs, from the expression's start
+                    # to what follows it, so that what is written around
+                    # it is placed where an operator after it uses it as
+                    # its left side: n + 1 of n + 1 > 2, AlchemTagged.)
+                    made = binary_of(p, t, left, right)
+                    after = peek(p2)
+                    kept = if first.line > 0 do %P{p2 | exprs: [{line_of(made), column_of(made), text(made, "Kind"), first.line, first.column, after.line, after.column} | p2.exprs]} else p2 end
+                    links(kept, min, made, compared or prec == 3, count + 1, first)
                   end
                 end
                 end
@@ -2017,7 +2023,7 @@ end
         next = peek(p1)
         if next.kind == "operator" and precedence(next) >= 0 and not (next.text == "-" and new_line?(p1)) do
           block_value = expr_of("value", t.line, t.column, [{"Body", AlchemJson.J.list([made])}])
-          with ok({whole, p2}) <- links(p1, 0, block_value, false, 0),
+          with ok({whole, p2}) <- links(p1, 0, block_value, false, 0, %AlchemLexer.Token{kind: "", text: "", line: 0, column: 0}),
                ok(called) <- call_statement(statement(t.line, t.column), whole) do
             ok({called, p2})
           else
