@@ -272,4 +272,96 @@ defmodule NilValuesTest do
       assert(JSON.encode!(JSON.decode!("{\"a\":null}")) == "{\"a\":null}")
     end
   end
+
+  def tagged_head({:ok, v}), do: "ok #{v}"
+  def tagged_head({:error, v}), do: "error #{v}"
+  def tagged_head(nil), do: "nil"
+
+  def tagged_case(x) do
+    case x do
+      {:ok, v} -> "ok #{v}"
+      {:error, v} -> "error #{v}"
+      nil -> "nil"
+    end
+  end
+
+  describe "a tagged tuple that a value that may be nil holds" do
+    test "matched by =" do
+      {:ok, v} = Enum.at([{:ok, 3}], 0)
+      assert(v == 3)
+      assert_raise(MatchError, fn -> {:ok, _} = Enum.at([{:error, 3}], 0) end)
+      assert_raise(MatchError, fn -> {:ok, _} = Enum.at([{:ok, 3}], 5) end)
+    end
+
+    test "told apart by a case, from each function that gives a value or nil" do
+      assert(tagged_case(Enum.at([{:error, 3}], 0)) == "error 3")
+      assert(tagged_case(Enum.at([{:ok, 3}], 0)) == "ok 3")
+      assert(tagged_case(Enum.at([{:ok, 3}], 9)) == "nil")
+      assert(tagged_case(Map.get(%{1 => {:error, 4}}, 1)) == "error 4")
+      assert(tagged_case(Map.get(%{1 => {:error, 4}}, 2)) == "nil")
+      assert(tagged_case(List.first([{:ok, 5}])) == "ok 5")
+      assert(tagged_case(List.first(Enum.drop([{:ok, 5}], 1))) == "nil")
+      assert(tagged_case(List.last([{:ok, 1}, {:error, 6}])) == "error 6")
+      assert(tagged_case(Enum.find([{:error, 7}], fn _ -> true end)) == "error 7")
+      assert(tagged_case(Keyword.get([a: {:ok, 8}], :a)) == "ok 8")
+      assert(tagged_case(Keyword.get([a: {:ok, 8}], :b)) == "nil")
+    end
+
+    test "told apart by a case written in place, and by a name" do
+      x = List.first([{:error, 3}])
+      r = case x do
+        {:ok, v} -> "ok #{v}"
+        _ -> "other"
+      end
+      assert(r == "other")
+      r2 = case Enum.at([{:error, 2}], 0) do
+        {:ok, v} -> v
+        {:error, v} -> v * 10
+        nil -> 0
+      end
+      assert(r2 == 20)
+    end
+
+    test "told apart by a function's clauses" do
+      assert(tagged_head(Enum.at([{:error, 3}], 0)) == "error 3")
+      assert(tagged_head(Enum.at([{:ok, 3}], 0)) == "ok 3")
+      assert(tagged_head(Enum.at([{:ok, 3}], 9)) == "nil")
+    end
+
+    test "a with whose clause does not match goes to else" do
+      r = with {:ok, v} <- Enum.find([{:error, 1}], fn _ -> true end) do
+        "ok #{v}"
+      else
+        other -> "else #{inspect(other)}"
+      end
+      assert(r == "else {:error, 1}")
+      r2 = with {:ok, v} <- Enum.find([{:ok, 1}], fn _ -> true end) do
+        "ok #{v}"
+      else
+        other -> "else #{inspect(other)}"
+      end
+      assert(r2 == "ok 1")
+      r3 = with {:ok, v} <- Enum.find([{:ok, 1}], fn _ -> false end) do
+        "ok #{v}"
+      else
+        other -> "else #{inspect(other)}"
+      end
+      assert(r3 == "else nil")
+    end
+
+    test "fetch's {:ok, value} keeps its meaning, also of tagged values" do
+      {:ok, v} = Map.fetch(%{1 => {:error, 3}}, 1)
+      assert(v == {:error, 3})
+      r = Map.fetch(%{1 => {:ok, 2}}, 1)
+      w = case r do
+        {:ok, v} -> v
+        :error -> {:none, 0}
+      end
+      assert(w == {:ok, 2})
+      assert(Map.fetch(%{1 => {:ok, 2}}, 9) == :error)
+      {:ok, n} = Map.fetch(%{1 => 2}, 1)
+      assert(n == 2)
+      assert(Enum.fetch([{:error, 1}], 0) == {:ok, {:error, 1}})
+    end
+  end
 end
