@@ -217,19 +217,285 @@
   def encode_query(fields: map[string, string]): string do
     Enum.join(Enum.map(Map.to_list(fields), fn {key, value} -> URI.encode_www_form(key) <> "=" <> URI.encode_www_form(value) end), "&")
   end
-#: new/1 needs uri_split/1 uri_port/1 Sys.q/1
+#: new/1 needs _n_hier/3 _n_relative/2 _n_is/2 _n_scan/4 _n_made/1 Binary.at/2 Kernel.binary_part/3
+# Elixir's new: the text read as Erlang's :uri_string.parse reads RFC 3986,
+# a URI-reference: with a scheme, its hierarchical part, else a relative
+# reference; an error gives the character that cannot stand where it is,
+# or the IPv6 address or the port of more than five digits that is not one.
+# The scheme is lowered, and the port is the scheme's default where none
+# is given.
   def new(text: string): result[URI, string] do
-    parts = uri_split(text)
-    if length(parts) == 0 do error("malformed URI " <> Sys.q(text)) else
-      scheme = Enum.at(parts, 0, "")
-      host = Enum.at(parts, 3, "")
-      ok(%URI{scheme: uri_some(scheme, scheme != ""), userinfo: uri_some(Enum.at(parts, 2, ""), Enum.at(parts, 1, "") != ""),
-        host: uri_some(uri_name(host), host != ""), port: uri_port(scheme, host), path: uri_some(Enum.at(parts, 4, ""), Enum.at(parts, 4, "") != ""),
-        query: uri_some(Enum.at(parts, 6, ""), Enum.at(parts, 5, "") != ""), fragment: uri_some(Enum.at(parts, 7, ""), Enum.at(parts, 7, "") != "")})
+    n = byte_size(text)
+    none_yet: map[string, string] = %{}
+    run = if n > 0 and URI._n_is(Binary.at(text, 0), 11) do URI._n_scan(text, 1, n, 7) else 0 end
+    read = if run > 0 and run < n and Binary.at(text, run) == 58 do
+      URI._n_hier(text, run + 1, Map.put(none_yet, "scheme", binary_part(text, 0, run)))
+    else
+      if n == 0 do ok(none_yet) else URI._n_relative(text, none_yet) end
+    end
+    case read do
+      ok(m) -> ok(URI._n_made(m))
+      error(part) -> error(part)
     end
   end
-  defp uri_some(text: string, present: boolean): option[string] do
-    if present do some(text) else none end
+#: _n_made/1 needs default_port/1
+# The URI of the parts read, as Elixir's uri_from_map makes it.
+  def _n_made(m: map[string, string]): URI do
+    scheme = case Map.get(m, "scheme") do
+      some(text) -> some(String.downcase(text))
+      none -> none
+    end
+    digits = case Map.get(m, "port") do
+      some(text) -> text
+      none -> ""
+    end
+    port = if digits != "" do some(String.to_integer(digits)) else
+      case scheme do
+        some(name) -> URI.default_port(name)
+        none -> none
+      end
+    end
+    path = case Map.get(m, "path") do
+      some(text) -> if text == "" do none else some(text) end
+      none -> none
+    end
+    %URI{scheme: scheme, userinfo: Map.get(m, "userinfo"), host: Map.get(m, "host"), port: port, path: path, query: Map.get(m, "query"), fragment: Map.get(m, "fragment")}
+  end
+#: _n_is/2
+# Whether the byte b may stand in a part of a URI: 1 a path's (pchar), 2 the
+# first segment of a relative path's (no :), 3 user information's, 4 a host
+# name's, 5 a query's or a fragment's, 6 an IPv6 address's, 7 a scheme's,
+# 8 a port's, 9 a path's with its /, 10 what may follow an IPv6 address's ]
+# (hexadecimal digits and .), 11 a letter. A byte past ASCII is none's.
+  def _n_is(b: integer, kind: integer): boolean do
+    letter = (b >= 97 and b <= 122) or (b >= 65 and b <= 90)
+    digit = b >= 48 and b <= 57
+    hex = digit or (b >= 97 and b <= 102) or (b >= 65 and b <= 70)
+    unreserved = letter or digit or b == 45 or b == 46 or b == 95 or b == 126
+    sub = b == 33 or b == 36 or (b >= 38 and b <= 44) or b == 59 or b == 61
+    pchar = b == 37 or b == 58 or b == 64 or unreserved or sub
+    case kind do
+      1 -> pchar
+      2 -> b == 37 or b == 64 or unreserved or sub
+      3 -> b == 37 or b == 58 or unreserved or sub
+      4 -> b == 37 or unreserved or sub
+      5 -> b == 47 or b == 63 or pchar
+      6 -> b == 58 or b == 46 or hex
+      7 -> letter or digit or b == 43 or b == 45 or b == 46
+      8 -> digit
+      9 -> b == 47 or pchar
+      10 -> b == 46 or hex
+      _ -> letter
+    end
+  end
+#: _n_scan/4 needs _n_is/2 Binary.at/2
+# The first position from i of a byte that may not stand in a part of the
+# kind, else n.
+  def _n_scan(text: string, i: integer, n: integer, kind: integer): integer do
+    if i < n and URI._n_is(Binary.at(text, i), kind) do URI._n_scan(text, i + 1, n, kind) else i end
+  end
+#: _n_char/2 needs Binary.at/2 Kernel.binary_part/3
+# The character at i, as an error gives it: its bytes in UTF-8.
+  def _n_char(text: string, i: integer): string do
+    b = Binary.at(text, i)
+    size = if b >= 240 do 4 else if b >= 224 do 3 else if b >= 192 do 2 else 1 end end end
+    left = byte_size(text) - i
+    binary_part(text, i, if size < left do size else left end)
+  end
+#: _n_hier/3 needs _n_authority/3 _n_path/4 _n_query/3 _n_fragment/3 _n_is/2 _n_char/2 Binary.at/2
+# What follows "scheme:": //authority and its path, a path, a query or a
+# fragment.
+  def _n_hier(text: string, i: integer, m: map[string, string]): result[map[string, string], string] do
+    n = byte_size(text)
+    b = if i < n do Binary.at(text, i) else -1 end
+    cond do
+      i >= n -> ok(m)
+      b == 47 and i + 1 < n and Binary.at(text, i + 1) == 47 -> URI._n_authority(text, i + 2, m)
+      b == 63 -> URI._n_query(text, i + 1, m)
+      b == 35 -> URI._n_fragment(text, i + 1, m)
+      b == 47 or URI._n_is(b, 1) -> URI._n_path(text, i, i + 1, m)
+      true -> error(URI._n_char(text, i))
+    end
+  end
+#: _n_relative/2 needs _n_authority/3 _n_path/4 _n_query/3 _n_fragment/3 _n_is/2 _n_scan/4 _n_char/2 Binary.at/2 Kernel.binary_part/3
+# A relative reference: //authority, a path, a query, a fragment, or a path
+# whose first segment holds no :.
+  def _n_relative(text: string, m: map[string, string]): result[map[string, string], string] do
+    n = byte_size(text)
+    b = Binary.at(text, 0)
+    cond do
+      b == 47 and n > 1 and Binary.at(text, 1) == 47 -> URI._n_authority(text, 2, m)
+      b == 47 -> URI._n_path(text, 0, 1, m)
+      b == 63 -> URI._n_query(text, 1, m)
+      b == 35 -> URI._n_fragment(text, 1, m)
+      URI._n_is(b, 2) ->
+        k = URI._n_scan(text, 1, n, 2)
+        c = if k < n do Binary.at(text, k) else -1 end
+        cond do
+          k >= n -> ok(Map.put(m, "path", text))
+          c == 47 -> URI._n_path(text, 0, k + 1, m)
+          c == 63 -> URI._n_query(text, k + 1, Map.put(m, "path", binary_part(text, 0, k)))
+          c == 35 -> URI._n_fragment(text, k + 1, Map.put(m, "path", binary_part(text, 0, k)))
+          true -> error(URI._n_char(text, k))
+        end
+      true -> error(URI._n_char(text, 0))
+    end
+  end
+#: _n_path/4 needs _n_query/3 _n_fragment/3 _n_scan/4 _n_char/2 Binary.at/2 Kernel.binary_part/3
+# A path from start, read on from j, then its query or fragment.
+  def _n_path(text: string, start: integer, j: integer, m: map[string, string]): result[map[string, string], string] do
+    n = byte_size(text)
+    k = URI._n_scan(text, j, n, 9)
+    taken = Map.put(m, "path", binary_part(text, start, k - start))
+    c = if k < n do Binary.at(text, k) else -1 end
+    cond do
+      k >= n -> ok(taken)
+      c == 63 -> URI._n_query(text, k + 1, taken)
+      c == 35 -> URI._n_fragment(text, k + 1, taken)
+      true -> error(URI._n_char(text, k))
+    end
+  end
+#: _n_query/3 needs _n_fragment/3 _n_scan/4 _n_char/2 Binary.at/2 Kernel.binary_part/3
+  def _n_query(text: string, j: integer, m: map[string, string]): result[map[string, string], string] do
+    n = byte_size(text)
+    k = URI._n_scan(text, j, n, 5)
+    taken = Map.put(m, "query", binary_part(text, j, k - j))
+    cond do
+      k >= n -> ok(taken)
+      Binary.at(text, k) == 35 -> URI._n_fragment(text, k + 1, taken)
+      true -> error(URI._n_char(text, k))
+    end
+  end
+#: _n_fragment/3 needs _n_scan/4 _n_char/2 Kernel.binary_part/3
+  def _n_fragment(text: string, j: integer, m: map[string, string]): result[map[string, string], string] do
+    n = byte_size(text)
+    k = URI._n_scan(text, j, n, 5)
+    if k >= n do ok(Map.put(m, "fragment", binary_part(text, j, k - j))) else error(URI._n_char(text, k)) end
+  end
+#: _n_authority/3 needs _n_host/3 _n_scan/4 Binary.at/2 Kernel.binary_part/3
+# //authority: user information and @ before the host where that reads,
+# else the host from i; anything that fails after the @ is read again
+# without user information, as :uri_string does.
+  def _n_authority(text: string, i: integer, m: map[string, string]): result[map[string, string], string] do
+    n = byte_size(text)
+    k = URI._n_scan(text, i, n, 3)
+    named = k < n and Binary.at(text, k) == 64
+    tried = if not named do error("") else
+      with_user = Map.put(m, "userinfo", binary_part(text, i, k - i))
+      if k + 1 == n do ok(Map.put(with_user, "host", "")) else URI._n_host(text, k + 1, with_user) end
+    end
+    case tried do
+      ok(done) -> ok(done)
+      error(_) -> URI._n_host(text, i, m)
+    end
+  end
+#: _n_host/3 needs _n_port/3 _n_path/4 _n_query/3 _n_fragment/3 _n_bracket/4 _n_scan/4 _n_char/2 Binary.at/2 Kernel.binary_part/3
+# The host from i: an IPv6 address in brackets, else a name (an IPv4
+# address reads as one), then its port, path, query or fragment.
+  def _n_host(text: string, i: integer, m: map[string, string]): result[map[string, string], string] do
+    n = byte_size(text)
+    first = if i < n do Binary.at(text, i) else -1 end
+    if first == 91 do URI._n_bracket(text, i + 1, i, m) else
+      k = URI._n_scan(text, i, n, 4)
+      taken = Map.put(m, "host", binary_part(text, i, k - i))
+      c = if k < n do Binary.at(text, k) else -1 end
+      cond do
+        k >= n -> ok(taken)
+        c == 58 -> URI._n_port(text, k + 1, taken)
+        c == 47 -> URI._n_path(text, k, k + 1, taken)
+        c == 63 -> URI._n_query(text, k + 1, taken)
+        c == 35 -> URI._n_fragment(text, k + 1, taken)
+        true -> error(URI._n_char(text, k))
+      end
+    end
+  end
+#: _n_bracket/4 needs _n_port/3 _n_path/4 _n_query/3 _n_fragment/3 _n_v6/1 _n_scan/4 _n_char/2 Binary.at/2 Kernel.binary_part/3 String.ends_with?/2
+# [address]: the address checked as an IPv6 one, then what may follow the ]
+# (hexadecimal digits and ., kept in the host, as :uri_string keeps them),
+# its port, path, query or fragment. The host is without its brackets.
+  def _n_bracket(text: string, j: integer, open: integer, m: map[string, string]): result[map[string, string], string] do
+    n = byte_size(text)
+    k = URI._n_scan(text, j, n, 6)
+    closed = k < n and Binary.at(text, k) == 93
+    address = binary_part(text, j, k - j)
+    if k >= n do error("") else
+      if not closed do error(URI._n_char(text, k)) else
+        if not URI._n_v6(address) do error(address) else
+          e = URI._n_scan(text, k + 1, n, 10)
+          held = binary_part(text, open + 1, e - open - 1)
+          host = if String.ends_with?(held, "]") do binary_part(held, 0, byte_size(held) - 1) else held end
+          taken = Map.put(m, "host", host)
+          c = if e < n do Binary.at(text, e) else -1 end
+          cond do
+            e >= n -> ok(taken)
+            c == 58 -> URI._n_port(text, e + 1, taken)
+            c == 47 -> URI._n_path(text, e, e + 1, taken)
+            c == 63 -> URI._n_query(text, e + 1, taken)
+            c == 35 -> URI._n_fragment(text, e + 1, taken)
+            true -> error(URI._n_char(text, e))
+          end
+        end
+      end
+    end
+  end
+#: _n_port/3 needs _n_path/4 _n_query/3 _n_fragment/3 _n_scan/4 _n_char/2 Binary.at/2 Kernel.binary_part/3
+# The port's digits, then the path, query or fragment; a port of more
+# than five digits is the error, once what follows it reads.
+  def _n_port(text: string, j: integer, m: map[string, string]): result[map[string, string], string] do
+    n = byte_size(text)
+    k = URI._n_scan(text, j, n, 8)
+    digits = binary_part(text, j, k - j)
+    c = if k < n do Binary.at(text, k) else -1 end
+    rest = cond do
+      k >= n -> ok(m)
+      c == 47 -> URI._n_path(text, k, k + 1, m)
+      c == 63 -> URI._n_query(text, k + 1, m)
+      c == 35 -> URI._n_fragment(text, k + 1, m)
+      true -> error(URI._n_char(text, k))
+    end
+    case rest do
+      ok(done) -> if byte_size(digits) > 5 do error(digits) else ok(Map.put(done, "port", digits)) end
+      error(part) -> error(part)
+    end
+  end
+#: _n_v6/1 needs _n_groups/2 String.split/2 Enum.at/3
+# Whether text is an IPv6 address as inet:parse_ipv6strict_address reads
+# one: eight groups, or at most seven beside one ::, the last two of which
+# may be an IPv4 address.
+  def _n_v6(text: string): boolean do
+    halves = String.split(text, "::")
+    case length(halves) do
+      1 -> URI._n_groups(text, true) == 8
+      2 ->
+        left = hd(halves)
+        right = Enum.at(halves, 1, "")
+        (if left == "" do 0 else URI._n_groups(left, false) end) + (if right == "" do 0 else URI._n_groups(right, true) end) <= 7
+      _ -> false
+    end
+  end
+#: _n_groups/2 needs _n_four/1 _n_scan/4 Enum.all?/2 String.split/2 List.last/2 Enum.take/2 String.contains?/2
+# The 16-bit groups colon-separated text holds, 100 where it is not groups;
+# the last may be an IPv4 address where four says so.
+  def _n_groups(text: string, four: boolean): integer do
+    fields = String.split(text, ":")
+    last = List.last(fields, "")
+    early = Enum.take(fields, length(fields) - 1)
+    fine = Enum.all?(early, fn f -> f != "" and byte_size(f) <= 4 and URI._n_scan(f, 0, byte_size(f), 10) == byte_size(f) and not String.contains?(f, ".") end)
+    if not fine do 100 else
+      if four and String.contains?(last, ".") do length(early) + URI._n_four(last) else
+        if last != "" and byte_size(last) <= 4 and URI._n_scan(last, 0, byte_size(last), 10) == byte_size(last) and not String.contains?(last, ".") do length(early) + 1 else 100 end
+      end
+    end
+  end
+#: _n_four/1 needs _n_scan/4 Enum.all?/2 String.split/2 String.starts_with?/2
+# 2 for an IPv4 address of four decimal numbers to 255 with no leading
+# zero, else 100.
+  def _n_four(text: string): integer do
+    fields = String.split(text, ".")
+    fine = length(fields) == 4 and Enum.all?(fields, fn f ->
+      f != "" and byte_size(f) <= 3 and URI._n_scan(f, 0, byte_size(f), 8) == byte_size(f) and (f == "0" or not String.starts_with?(f, "0")) and String.to_integer(f) <= 255
+    end)
+    if fine do 2 else 100 end
   end
 #: parse/1 needs default_port/1 _scheme_run/3 _upto/6 _authority_split/1 Binary.at/2 String.trim_leading/2 String.trim_trailing/2 Enum.at/3 Kernel.binary_part/3
 # Elixir's parse: the text split by RFC 3986's appendix B, unchecked, its
@@ -323,7 +589,7 @@
   def _digit_run(a: string, i: integer, n: integer): integer do
     if i < n and Binary.at(a, i) >= 48 and Binary.at(a, i) <= 57 do URI._digit_run(a, i + 1, n) else i end
   end
-#: to_string/1 needs default_port/1 Kernel._carrying/2
+#: to_string/1 needs default_port/1 Kernel._carrying/2 String.contains?/2 String.starts_with?/2
 # Elixir's String.Chars.URI: the scheme, "//" and the authority where there
 # is a host, the path, the query and the fragment, a port left out where it
 # is the scheme's usual one; a path that is not absolute beside a host is
@@ -355,28 +621,6 @@
     case uri.host do
       some(host) -> "//" <> uri_part("", uri.userinfo, "@") <> (if String.contains?(host, ":") do "[" <> host <> "]" else host end) <> port
       none -> ""
-    end
-  end
-#: uri_port/1 needs uri_keep/1
-# The host of "host:port", without the brackets of an address.
-  defp uri_name(host: string): string do
-    pieces = String.split(host, ":")
-    last = length(pieces) - 1
-    name = if last > 0 and uri_keep(Enum.at(pieces, last, ""), "0123456789") do Enum.join(Enum.take(pieces, last), ":") else host end
-    inner = String.split(name, "]")
-    if String.starts_with?(name, "[") and String.ends_with?(name, "]") do
-      Enum.join(tl(String.split(Enum.join(Enum.take(inner, length(inner) - 1), "]"), "[")), "[")
-    else name end
-  end
-# The port of "host:port", else the usual one of the scheme when there is a host.
-  defp uri_port(scheme: string, host: string): option[integer] do
-    pieces = String.split(host, ":")
-    last = Enum.at(pieces, length(pieces) - 1, "")
-    case Integer.parse(if length(pieces) > 1 and uri_keep(last, "0123456789") do last else "" end) do
-      ok(port) -> some(port)
-      error(_) -> if host == "" do none else
-        if scheme == "http" or scheme == "ws" do some(80) else if scheme == "https" or scheme == "wss" do some(443) else if scheme == "ftp" do some(21) else none end end end
-      end
     end
   end
 #: uri_keep/1
@@ -599,7 +843,7 @@
     end)
     if fine do 2 else 100 end
   end
-#: append_path/2 needs Kernel._carrying/2 Sys.q/1
+#: append_path/2 needs Kernel._carrying/2 Sys.q/1 String.starts_with?/2 String.ends_with?/2
 # Elixir's: the path joined to the URI's own, one "/" between them; a path
 # that does not start with "/", or starts with "//", is an ArgumentError.
   def append_path(u: URI, path: string): URI do
@@ -729,11 +973,12 @@
       _ -> none
     end
   end
-#: new!/1 needs new/1
+#: new!/1 needs new/1 Kernel._carrying/2
+# new, raising Elixir's URI.Error with the part that is not one.
   def new!(text: string): URI do
     case URI.new(text) do
       ok(u) -> u
-      error(e) -> raise(e)
+      error(part) -> raise(Kernel._carrying("URI.Error", "cannot parse due to reason invalid_uri: " <> inspect(part)))
     end
   end
 # The pairs of a query in order, each name and value decoded as a form

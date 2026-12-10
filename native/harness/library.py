@@ -705,7 +705,7 @@ RUNS=[('defmodule M do\n  def main() do\nIO.puts(inspect(Enum.all?([true, false]
  ('defmodule T do\n  def main() do\n    IO.puts(inspect(URI.encode_www_form("a b&c=d")))\n  end\nend\n', 0, b'"a+b%26c%3Dd"\n', b''),
  ('defmodule T do\n'
   '  def main() do\n'
-  '    IO.puts(inspect(case URI.new("http://example.com/%zz") do\n'
+  '    IO.puts(inspect(case URI.new("http://example.com/a b") do\n'
   '      ok(_) -> "valid"\n'
   '      error(_) -> "malformed"\n'
   '    end))\n'

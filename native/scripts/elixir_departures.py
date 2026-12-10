@@ -40,6 +40,9 @@ ELIXIR = {
     # {count, digits}, as Elixir's does.)
     # (Alchem's Duration.microseconds gives Elixir's {count, digits}, 6 digits.)
     'lib/Duration/Duration.microseconds/1': b'{3, 6}\n',
+    # (URI.new reads RFC 3986 as Erlang's :uri_string does: an escape that is
+    # not one is kept in the path, where the reference's Go URLs refused it.)
+    'lib/URI/URI.new/1': b'"valid"\n',
     'lib/Duration/Duration.from_iso8601/1': b'{:ok, %Duration{year: 2, month: 1, day: 4, hour: 3, minute: 7, second: 1, microsecond: {500000, 1}}}\n"invalid"\n',
 }
 

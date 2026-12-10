@@ -25,7 +25,7 @@ defmodule UriModuleTest do
     end
 
     test "new gives an error for an address that is not well formed" do
-      assert(URI.new("http://example.com/%zz") == error("malformed URI \"http://example.com/%zz\""))
+      assert(URI.new("http://example.com/a b") == error(" "))
       assert(URI.new("http://example.com/a") == ok(URI.parse("http://example.com/a")))
     end
   end
@@ -276,6 +276,148 @@ defmodule UriModuleTest do
         u = URI.parse(text)
         assert inspect({u.scheme, u.userinfo, u.host, u.port, u.path, u.query, u.fragment}) == parts
       end
+    end
+  end
+
+  describe "new as Elixir's" do
+    test "each text gives Elixir's URI, or the character, address or port that is not one" do
+      rows = [
+        {"http://[::ffff:1.2.3.256]/", "{:error, \"::ffff:1.2.3.256\"}"},
+        {"http://a b/", "{:error, \" \"}"},
+        {"http://[::1/", "{:error, \"/\"}"},
+        {"ht tp://x", "{:error, \" \"}"},
+        {"http://x:99999/", "{:ok, %URI{scheme: \"http\", userinfo: nil, host: \"x\", port: 99999, path: \"/\", query: nil, fragment: nil}}"},
+        {"http://x:abc/", "{:error, \"a\"}"},
+        {"%zz", "{:ok, %URI{scheme: nil, userinfo: nil, host: nil, port: nil, path: \"%zz\", query: nil, fragment: nil}}"},
+        {"http://x/%zz", "{:ok, %URI{scheme: \"http\", userinfo: nil, host: \"x\", port: 80, path: \"/%zz\", query: nil, fragment: nil}}"},
+        {"http://x/a%2", "{:ok, %URI{scheme: \"http\", userinfo: nil, host: \"x\", port: 80, path: \"/a%2\", query: nil, fragment: nil}}"},
+        {"", "{:ok, %URI{scheme: nil, userinfo: nil, host: nil, port: nil, path: nil, query: nil, fragment: nil}}"},
+        {"/path", "{:ok, %URI{scheme: nil, userinfo: nil, host: nil, port: nil, path: \"/path\", query: nil, fragment: nil}}"},
+        {"http://[::1]:80/", "{:ok, %URI{scheme: \"http\", userinfo: nil, host: \"::1\", port: 80, path: \"/\", query: nil, fragment: nil}}"},
+        {"http://ex.com/a b", "{:error, \" \"}"},
+        {"http://x/?q=a b", "{:error, \" \"}"},
+        {"http://x/#a b", "{:error, \" \"}"},
+        {"http://user@:80/", "{:ok, %URI{scheme: \"http\", userinfo: \"user\", host: \"\", port: 80, path: \"/\", query: nil, fragment: nil}}"},
+        {"::", "{:error, \":\"}"},
+        {"http://x:/", "{:ok, %URI{scheme: \"http\", userinfo: nil, host: \"x\", port: 80, path: \"/\", query: nil, fragment: nil}}"},
+        {"HTTP://Ex.COM/P", "{:ok, %URI{scheme: \"http\", userinfo: nil, host: \"Ex.COM\", port: 80, path: \"/P\", query: nil, fragment: nil}}"},
+        {"http://x:0/", "{:ok, %URI{scheme: \"http\", userinfo: nil, host: \"x\", port: 0, path: \"/\", query: nil, fragment: nil}}"},
+        {"http://x:08080/", "{:ok, %URI{scheme: \"http\", userinfo: nil, host: \"x\", port: 8080, path: \"/\", query: nil, fragment: nil}}"},
+        {"https://u:p%41@h.com:8443/a/b?q=1&r=2#frag", "{:ok, %URI{scheme: \"https\", userinfo: \"u:p%41\", host: \"h.com\", port: 8443, path: \"/a/b\", query: \"q=1&r=2\", fragment: \"frag\"}}"},
+        {"http://user@host", "{:ok, %URI{scheme: \"http\", userinfo: \"user\", host: \"host\", port: 80, path: nil, query: nil, fragment: nil}}"},
+        {"//host/p", "{:ok, %URI{scheme: nil, userinfo: nil, host: \"host\", port: nil, path: \"/p\", query: nil, fragment: nil}}"},
+        {"?q", "{:ok, %URI{scheme: nil, userinfo: nil, host: nil, port: nil, path: nil, query: \"q\", fragment: nil}}"},
+        {"#f", "{:ok, %URI{scheme: nil, userinfo: nil, host: nil, port: nil, path: nil, query: nil, fragment: \"f\"}}"},
+        {"a:b", "{:ok, %URI{scheme: \"a\", userinfo: nil, host: nil, port: nil, path: \"b\", query: nil, fragment: nil}}"},
+        {"1a:b", "{:error, \":\"}"},
+        {"mailto:a@b.c", "{:ok, %URI{scheme: \"mailto\", userinfo: nil, host: nil, port: nil, path: \"a@b.c\", query: nil, fragment: nil}}"},
+        {"http://1.2.3.4/", "{:ok, %URI{scheme: \"http\", userinfo: nil, host: \"1.2.3.4\", port: 80, path: \"/\", query: nil, fragment: nil}}"},
+        {"http://1.2.3.256/", "{:ok, %URI{scheme: \"http\", userinfo: nil, host: \"1.2.3.256\", port: 80, path: \"/\", query: nil, fragment: nil}}"},
+        {"http://1.2.3/", "{:ok, %URI{scheme: \"http\", userinfo: nil, host: \"1.2.3\", port: 80, path: \"/\", query: nil, fragment: nil}}"},
+        {"http://[v1.x]/", "{:error, \"v\"}"},
+        {"http://[::1]x/", "{:error, \"x\"}"},
+        {"http://é/", "{:error, \"é\"}"},
+        {"http://x/é", "{:error, \"é\"}"},
+        {"http://x/a\tb", "{:error, \"\\t\"}"},
+        {"http://x?a=1?b#c/d?", "{:ok, %URI{scheme: \"http\", userinfo: nil, host: \"x\", port: 80, path: nil, query: \"a=1?b\", fragment: \"c/d?\"}}"},
+        {"http://x/#", "{:ok, %URI{scheme: \"http\", userinfo: nil, host: \"x\", port: 80, path: \"/\", query: nil, fragment: \"\"}}"},
+        {"http://x/?", "{:ok, %URI{scheme: \"http\", userinfo: nil, host: \"x\", port: 80, path: \"/\", query: \"\", fragment: nil}}"},
+        {"foo://", "{:ok, %URI{scheme: \"foo\", userinfo: nil, host: \"\", port: nil, path: nil, query: nil, fragment: nil}}"},
+        {"http:", "{:ok, %URI{scheme: \"http\", userinfo: nil, host: nil, port: 80, path: nil, query: nil, fragment: nil}}"},
+        {"http:/", "{:ok, %URI{scheme: \"http\", userinfo: nil, host: nil, port: 80, path: \"/\", query: nil, fragment: nil}}"},
+        {"http:///", "{:ok, %URI{scheme: \"http\", userinfo: nil, host: \"\", port: 80, path: \"/\", query: nil, fragment: nil}}"},
+        {"http://@/", "{:ok, %URI{scheme: \"http\", userinfo: \"\", host: \"\", port: 80, path: \"/\", query: nil, fragment: nil}}"},
+        {"http://a@b@c/", "{:error, \"@\"}"},
+        {"http://[]/", "{:error, \"\"}"},
+        {"x", "{:ok, %URI{scheme: nil, userinfo: nil, host: nil, port: nil, path: \"x\", query: nil, fragment: nil}}"},
+        {".", "{:ok, %URI{scheme: nil, userinfo: nil, host: nil, port: nil, path: \".\", query: nil, fragment: nil}}"},
+        {"a/b:c", "{:ok, %URI{scheme: nil, userinfo: nil, host: nil, port: nil, path: \"a/b:c\", query: nil, fragment: nil}}"},
+        {"/a:b", "{:ok, %URI{scheme: nil, userinfo: nil, host: nil, port: nil, path: \"/a:b\", query: nil, fragment: nil}}"},
+        {"http://x/a#b#c", "{:error, \"#\"}"},
+        {"http://[1:2:3:4:5:6:7:8]/", "{:ok, %URI{scheme: \"http\", userinfo: nil, host: \"1:2:3:4:5:6:7:8\", port: 80, path: \"/\", query: nil, fragment: nil}}"},
+        {"http://[1:2:3:4:5:6:7:8:9]/", "{:error, \"1:2:3:4:5:6:7:8:9\"}"},
+        {"http://[::ffff:01.2.3.4]/", "{:error, \"::ffff:01.2.3.4\"}"},
+        {"file:///tmp/a.txt", "{:ok, %URI{scheme: \"file\", userinfo: nil, host: \"\", port: nil, path: \"/tmp/a.txt\", query: nil, fragment: nil}}"},
+        {"urn:isbn:0451450523", "{:ok, %URI{scheme: \"urn\", userinfo: nil, host: nil, port: nil, path: \"isbn:0451450523\", query: nil, fragment: nil}}"},
+        {"http://x/a%20b", "{:ok, %URI{scheme: \"http\", userinfo: nil, host: \"x\", port: 80, path: \"/a%20b\", query: nil, fragment: nil}}"},
+        {"http://x/%", "{:ok, %URI{scheme: \"http\", userinfo: nil, host: \"x\", port: 80, path: \"/%\", query: nil, fragment: nil}}"},
+        {"http://x:65536/", "{:ok, %URI{scheme: \"http\", userinfo: nil, host: \"x\", port: 65536, path: \"/\", query: nil, fragment: nil}}"},
+        {"http://[::1]ab/", "{:ok, %URI{scheme: \"http\", userinfo: nil, host: \"::1]ab\", port: 80, path: \"/\", query: nil, fragment: nil}}"},
+        {"http://[::1]:/", "{:ok, %URI{scheme: \"http\", userinfo: nil, host: \"::1\", port: 80, path: \"/\", query: nil, fragment: nil}}"},
+        {"http://x:123456/", "{:error, \"123456\"}"},
+        {"http://x:012345/", "{:error, \"012345\"}"},
+        {"http://u@", "{:ok, %URI{scheme: \"http\", userinfo: \"u\", host: \"\", port: 80, path: nil, query: nil, fragment: nil}}"},
+        {"http://u@x", "{:ok, %URI{scheme: \"http\", userinfo: \"u\", host: \"x\", port: 80, path: nil, query: nil, fragment: nil}}"},
+        {"http://u:p@[::1]:8/", "{:ok, %URI{scheme: \"http\", userinfo: \"u:p\", host: \"::1\", port: 8, path: \"/\", query: nil, fragment: nil}}"},
+        {"http://[::1]", "{:ok, %URI{scheme: \"http\", userinfo: nil, host: \"::1\", port: 80, path: nil, query: nil, fragment: nil}}"},
+        {"http://[::1%eth0]/", "{:error, \"%\"}"},
+        {"http://[::]/", "{:ok, %URI{scheme: \"http\", userinfo: nil, host: \"::\", port: 80, path: \"/\", query: nil, fragment: nil}}"},
+        {"http://[1::]/", "{:ok, %URI{scheme: \"http\", userinfo: nil, host: \"1::\", port: 80, path: \"/\", query: nil, fragment: nil}}"},
+        {"http://[::1:2:3:4:5:6:7]/", "{:ok, %URI{scheme: \"http\", userinfo: nil, host: \"::1:2:3:4:5:6:7\", port: 80, path: \"/\", query: nil, fragment: nil}}"},
+        {"http://[1:2:3:4:5:6:7::]/", "{:ok, %URI{scheme: \"http\", userinfo: nil, host: \"1:2:3:4:5:6:7::\", port: 80, path: \"/\", query: nil, fragment: nil}}"},
+        {"http://[1:2:3:4:5:6:1.2.3.4]/", "{:ok, %URI{scheme: \"http\", userinfo: nil, host: \"1:2:3:4:5:6:1.2.3.4\", port: 80, path: \"/\", query: nil, fragment: nil}}"},
+        {"http://[::1.2.3.4]/", "{:ok, %URI{scheme: \"http\", userinfo: nil, host: \"::1.2.3.4\", port: 80, path: \"/\", query: nil, fragment: nil}}"},
+        {"http://[1::2::3]/", "{:error, \"1::2::3\"}"},
+        {"http://[12345::]/", "{:error, \"12345::\"}"},
+        {"http://[::ffff:1.2.3]/", "{:error, \"::ffff:1.2.3\"}"},
+        {"http://[:1]/", "{:error, \":1\"}"},
+        {"http://[1:]/", "{:error, \"1:\"}"},
+        {"http://[::1.2.3.04]/", "{:error, \"::1.2.3.04\"}"},
+        {"a:", "{:ok, %URI{scheme: \"a\", userinfo: nil, host: nil, port: nil, path: nil, query: nil, fragment: nil}}"},
+        {"a:?", "{:ok, %URI{scheme: \"a\", userinfo: nil, host: nil, port: nil, path: nil, query: \"\", fragment: nil}}"},
+        {"a:#", "{:ok, %URI{scheme: \"a\", userinfo: nil, host: nil, port: nil, path: nil, query: nil, fragment: \"\"}}"},
+        {"a:b:c", "{:ok, %URI{scheme: \"a\", userinfo: nil, host: nil, port: nil, path: \"b:c\", query: nil, fragment: nil}}"},
+        {"a:/b", "{:ok, %URI{scheme: \"a\", userinfo: nil, host: nil, port: nil, path: \"/b\", query: nil, fragment: nil}}"},
+        {"//", "{:ok, %URI{scheme: nil, userinfo: nil, host: \"\", port: nil, path: nil, query: nil, fragment: nil}}"},
+        {"///", "{:ok, %URI{scheme: nil, userinfo: nil, host: \"\", port: nil, path: \"/\", query: nil, fragment: nil}}"},
+        {"//x:8", "{:ok, %URI{scheme: nil, userinfo: nil, host: \"x\", port: 8, path: nil, query: nil, fragment: nil}}"},
+        {"//@x", "{:ok, %URI{scheme: nil, userinfo: \"\", host: \"x\", port: nil, path: nil, query: nil, fragment: nil}}"},
+        {"//u@x@y", "{:error, \"@\"}"},
+        {"http://x/a?b?c", "{:ok, %URI{scheme: \"http\", userinfo: nil, host: \"x\", port: 80, path: \"/a\", query: \"b?c\", fragment: nil}}"},
+        {"http://x:8a/", "{:error, \"a\"}"},
+        {"é", "{:error, \"é\"}"},
+        {"aé:b", "{:error, \"é\"}"},
+        {"http://x%41y/", "{:ok, %URI{scheme: \"http\", userinfo: nil, host: \"x%41y\", port: 80, path: \"/\", query: nil, fragment: nil}}"},
+        {"http://x%/", "{:ok, %URI{scheme: \"http\", userinfo: nil, host: \"x%\", port: 80, path: \"/\", query: nil, fragment: nil}}"},
+        {"http://ab:cd@x/", "{:ok, %URI{scheme: \"http\", userinfo: \"ab:cd\", host: \"x\", port: 80, path: \"/\", query: nil, fragment: nil}}"},
+        {"http://a:b:c@x/", "{:ok, %URI{scheme: \"http\", userinfo: \"a:b:c\", host: \"x\", port: 80, path: \"/\", query: nil, fragment: nil}}"},
+        {"http://[::1]@x/", "{:error, \"@\"}"},
+        {"h+t-p.1://x/", "{:ok, %URI{scheme: \"h+t-p.1\", userinfo: nil, host: \"x\", port: nil, path: \"/\", query: nil, fragment: nil}}"},
+        {"1http://x", "{:error, \":\"}"},
+        {"http://x:+8/", "{:error, \"+\"}"},
+        {"HTTP://X:80/", "{:ok, %URI{scheme: \"http\", userinfo: nil, host: \"X\", port: 80, path: \"/\", query: nil, fragment: nil}}"},
+        {"mailto:é", "{:error, \"é\"}"},
+        {"http://x:123456/a b", "{:error, \" \"}"},
+        {"http://[::1:2:3:4:5:6:7:8]/", "{:error, \"::1:2:3:4:5:6:7:8\"}"},
+        {"http://1.2.3.4:8/", "{:ok, %URI{scheme: \"http\", userinfo: nil, host: \"1.2.3.4\", port: 8, path: \"/\", query: nil, fragment: nil}}"},
+        {"http://[::FFFF:1.2.3.4]/", "{:ok, %URI{scheme: \"http\", userinfo: nil, host: \"::FFFF:1.2.3.4\", port: 80, path: \"/\", query: nil, fragment: nil}}"},
+        {"http://x/%7e", "{:ok, %URI{scheme: \"http\", userinfo: nil, host: \"x\", port: 80, path: \"/%7e\", query: nil, fragment: nil}}"},
+        {"sftp://h", "{:ok, %URI{scheme: \"sftp\", userinfo: nil, host: \"h\", port: 22, path: nil, query: nil, fragment: nil}}"},
+        {"ftp://h:21", "{:ok, %URI{scheme: \"ftp\", userinfo: nil, host: \"h\", port: 21, path: nil, query: nil, fragment: nil}}"},
+        {"urn:a:b", "{:ok, %URI{scheme: \"urn\", userinfo: nil, host: nil, port: nil, path: \"a:b\", query: nil, fragment: nil}}"},
+        {"http://😀/", "{:error, \"😀\"}"},
+        {"http://u@h/a b", "{:error, \"@\"}"},
+        {"http://u@[::1/x", "{:error, \"@\"}"},
+        {"//u@h:99999999/", "{:error, \"@\"}"}
+      ]
+      for {text, given} <- rows do
+        assert inspect(URI.new(text)) == given
+      end
+    end
+
+    test "new! raises URI.Error with the part that is not one" do
+      assert_raise(URI.Error, "cannot parse due to reason invalid_uri: \" \"", fn -> URI.new!("http://a b/") end)
+      assert_raise(URI.Error, "cannot parse due to reason invalid_uri: \"/\"", fn -> URI.new!("http://[::1/") end)
+      assert_raise(URI.Error, "cannot parse due to reason invalid_uri: \"\"", fn -> URI.new!("http://[]/") end)
+      assert_raise(URI.Error, "cannot parse due to reason invalid_uri: \"123456\"", fn -> URI.new!("http://x:123456/") end)
+      said = try do
+        URI.new!("http://a b/")
+        "no failure"
+      rescue
+        e in URI.Error -> Exception.message(e)
+      end
+      assert said == "cannot parse due to reason invalid_uri: \" \""
+      assert URI.new!("http://x/a").path == "/a"
     end
   end
 end
