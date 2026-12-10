@@ -765,15 +765,17 @@ def verify(compiler, part=None):
                 assert done.returncode != 0 and said in done.stdout + done.stderr, (name, done.stdout, done.stderr)
 
         def refused_not_lists():
-            # List's functions take a list and MapSet.to_list a set, as
-            # Elixir's do: a map, a range or a set given to them is refused
-            # with its place, where Elixir raises FunctionClauseError.
+            # List's functions take a list, MapSet.to_list a set and
+            # Map.to_list a map, as Elixir's do: anything else given to them
+            # is refused with its place, where Elixir raises
+            # FunctionClauseError (BadMapError for Map.to_list).
             cases = [('list_map', 'List.foldl(%{a: 1}, 0, fn {_, v}, acc -> acc + v end)', 'm.alc:3:27: argument type mismatch for List.foldl: expected list[a], found map[atom,integer]'),
                      ('list_range', 'List.foldl(1..3, 0, fn x, acc -> acc + x end)', 'm.alc:3:28: argument type mismatch for List.foldl: expected list[a], found Range'),
                      ('list_set', 'List.insert_at(MapSet.new([1]), 0, 2)', 'm.alc:3:31: argument type mismatch for List.insert_at: expected list[a], found set[integer]'),
                      ('list_delete', 'List.delete(%{a: 1}, {:a, 1})', 'm.alc:3:28: argument type mismatch for List.delete: expected list[a], found map[atom,integer]'),
                      ('set_list', 'MapSet.to_list([1, 2])', 'm.alc:3:31: argument type mismatch for MapSet.to_list: expected set[a], found list[integer]'),
-                     ('set_map', 'MapSet.to_list(%{a: 1})', 'm.alc:3:31: argument type mismatch for MapSet.to_list: expected set[a], found map[atom,integer]')]
+                     ('set_map', 'MapSet.to_list(%{a: 1})', 'm.alc:3:31: argument type mismatch for MapSet.to_list: expected set[a], found map[atom,integer]'),
+                     ('map_list', 'Map.to_list([a: 1])', 'm.alc:3:28: argument type mismatch for Map.to_list: expected map[k,v], found list[tuple[atom,integer]]')]
             for name, call, said in cases:
                 _, done = program('refused-' + name, f'defmodule M do\n  def main() do\n    IO.inspect({call})\n  end\nend\n', ['check'], None)
                 assert done.returncode != 0 and said in done.stdout + done.stderr, (name, done.stdout, done.stderr)
