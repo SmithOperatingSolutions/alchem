@@ -890,9 +890,14 @@
 # The failures of the assertions, Elixir's ExUnit.AssertionError: assert
 # and refute that do not hold, and assert_raise given no failure, another
 # one, or another message.
-#: _asserted?/1 needs String.starts_with?/2
+# The message of the last flunk (Kernel.flunk).
+#: _flunked?/1 needs Sys.crc/3 Sys.state/0
+  def _flunked?(m: string): boolean do
+    Sys.peek(Sys.state() + 168) == byte_size(m) + 1 and Sys.peek(Sys.state() + 160) == Sys.crc(Sys.addr(m), byte_size(m), 0)
+  end
+#: _asserted?/1 needs String.starts_with?/2 _flunked?/1
   def _asserted?(m: string): boolean do
-    String.starts_with?(m, "\u{1}") or String.starts_with?(m, "assertion failed") or String.starts_with?(m, "refute failed") or String.starts_with?(m, "Expected exception ") or String.starts_with?(m, "Wrong message for ") or String.starts_with?(m, "expected a failure containing ")
+    Kernel._flunked?(m) or String.starts_with?(m, "assertion failed") or String.starts_with?(m, "refute failed") or String.starts_with?(m, "Expected exception ") or String.starts_with?(m, "Wrong message for ") or String.starts_with?(m, "expected a failure containing ")
   end
 # The library's failures Elixir raises as ArgumentError: of Duration's
 # units and text, and a date or time shifted by units it does not take.
@@ -941,7 +946,7 @@
 #: _exception/1 needs Kernel.binary_part/3 String.starts_with?/2 String.ends_with?/2
   def _exception(m: string): string do
     given = "errors were found at the given arguments:\n\n  * 1st argument: "
-    if String.starts_with?(m, "\u{1}") or String.starts_with?(m, "\u{2}") do binary_part(m, 1, byte_size(m) - 1) else
+    if String.starts_with?(m, "\u{2}") do binary_part(m, 1, byte_size(m) - 1) else
     if m == "division by zero" or m == "integer power needs a nonnegative exponent" do "bad argument in arithmetic expression" else
       if String.ends_with?(m, " is not an integer") do given <> "not a textual representation of an integer\n" else
         if String.ends_with?(m, " is not a float") do given <> "not a textual representation of a float\n" else
@@ -1788,12 +1793,15 @@
     if c do raise("refute failed: the expression is true") end
     {}
   end
-# flunk's failure is an assertion's whatever its message: the message after
-# the byte 1, which Kernel._asserted? knows it by and Kernel._exception
-# and the report of a test (Testing._report) leave out.
-#: flunk/1
+# flunk's failure is an assertion's whatever its message: the program
+# keeps the CRC-32 of its message and its length plus one (Sys.state() +
+# 160 and 168), which Kernel._asserted? knows it by. The message itself is
+# the program's, unchanged.
+#: flunk/1 needs Sys.crc/3 Sys.state/0
   def flunk(m: string): tuple[] do
-    if m == m do raise("\u{1}" <> m) end
+    Sys.poke(Sys.state() + 160, Sys.crc(Sys.addr(m), byte_size(m), 0))
+    Sys.poke(Sys.state() + 168, byte_size(m) + 1)
+    if m == m do raise(m) end
     {}
   end
 # min and max of two values of any type with an order; the compiler has code
