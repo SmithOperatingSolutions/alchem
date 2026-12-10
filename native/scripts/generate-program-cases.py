@@ -22,6 +22,10 @@ the same line and column.
 --write keeps every case, with the numbers of those ALCHEM refuses (the gate
 lets these be refused, and no others). A case ALCHEM answers otherwise than
 the pinned command is an error: it is mended, not written down.
+
+The answers the gate holds the cases to are not the pinned compiler's:
+scripts/record-program-cases.py records them afterwards, from Elixir where
+a case is an Elixir program, and writes the file the gate reads.
 """
 import argparse
 from concurrent.futures import ThreadPoolExecutor

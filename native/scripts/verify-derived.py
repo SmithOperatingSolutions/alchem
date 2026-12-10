@@ -94,7 +94,7 @@ RECORDED = {
     'list-cases': 'harness/lists.py (chosen from random programs)',
     'nil-forms-cases': 'harness/nil_forms.py (chosen from random programs)',
     'ordering-cases': 'harness/ordering.py (chosen from random programs)',
-    'program-cases': 'harness/programs.py (random programs)',
+    'program-cases': 'harness/programs.py (random programs; scripts/record-program-cases.py then records what Elixir gives for them)',
     'test-driver-cases': 'harness/test_driver.py',
     'written-cases': 'harness/written.py (programs written by hand)',
 }
