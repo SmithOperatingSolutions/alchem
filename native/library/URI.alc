@@ -224,7 +224,7 @@
       scheme = Enum.at(parts, 0, "")
       host = Enum.at(parts, 3, "")
       ok(%URI{scheme: uri_some(scheme, scheme != ""), userinfo: uri_some(Enum.at(parts, 2, ""), Enum.at(parts, 1, "") != ""),
-        host: uri_some(uri_name(host), host != ""), port: uri_port(scheme, host), path: Enum.at(parts, 4, ""),
+        host: uri_some(uri_name(host), host != ""), port: uri_port(scheme, host), path: uri_some(Enum.at(parts, 4, ""), Enum.at(parts, 4, "") != ""),
         query: uri_some(Enum.at(parts, 6, ""), Enum.at(parts, 5, "") != ""), fragment: uri_some(Enum.at(parts, 7, ""), Enum.at(parts, 7, "") != "")})
     end
   end
@@ -235,14 +235,25 @@
   def parse(text: string): URI do
     case URI.new(text) do
       ok(uri) -> uri
-      error(_) -> %URI{scheme: none, userinfo: none, host: none, port: none, path: text, query: none, fragment: none}
+      error(_) -> %URI{scheme: none, userinfo: none, host: none, port: none, path: (if text == "" do none else some(text) end), query: none, fragment: none}
     end
   end
-#: to_string/1 needs new/1
+#: to_string/1 needs default_port/1 Kernel._carrying/2
+# Elixir's String.Chars.URI: the scheme, "//" and the authority where there
+# is a host, the path, the query and the fragment, a port left out where it
+# is the scheme's usual one; a path that is not absolute beside a host is
+# an ArgumentError.
   def to_string(uri: URI): string do
-    scheme = uri_part("", uri.scheme, "")
-    usual = if scheme == "http" or scheme == "ws" do 80 else if scheme == "https" or scheme == "wss" do 443 else if scheme == "ftp" do 21 else 0 end end end
-    uri_part("", uri.scheme, ":") <> uri_address(uri, usual) <> uri.path <> uri_part("?", uri.query, "") <> uri_part("#", uri.fragment, "")
+    relative = case {uri.host, uri.path} do
+      {some(_), some(path)} -> path != "" and not String.starts_with?(path, "/")
+      _ -> false
+    end
+    if relative do raise(Kernel._carrying("ArgumentError", ":path in URI must be empty or an absolute path if URL has a :host, got: " <> inspect(uri))) end
+    usual = case uri.scheme do
+      some(scheme) -> URI.default_port(scheme) == uri.port
+      none -> uri.port == none
+    end
+    uri_part("", uri.scheme, ":") <> uri_address(uri, usual) <> uri_part("", uri.path, "") <> uri_part("?", uri.query, "") <> uri_part("#", uri.fragment, "")
   end
   defp uri_part(lead: string, part: option[string], tail: string): string do
     case part do
@@ -251,9 +262,9 @@
     end
   end
 # "//", the user information, the host and a port that is not the usual one.
-  defp uri_address(uri: URI, usual: integer): string do
+  defp uri_address(uri: URI, usual: boolean): string do
     port = case uri.port do
-      some(number) -> if number == usual do "" else ":" <> Integer.to_string(number) end
+      some(number) -> if usual do "" else ":" <> Integer.to_string(number) end
       none -> ""
     end
     case uri.host do
@@ -503,12 +514,16 @@
     end)
     if fine do 2 else 100 end
   end
-#: append_path/2
+#: append_path/2 needs Kernel._carrying/2 Sys.q/1
+# Elixir's: the path joined to the URI's own, one "/" between them; a path
+# that does not start with "/", or starts with "//", is an ArgumentError.
   def append_path(u: URI, path: string): URI do
-    if not String.starts_with?(path, "/") do raise("URI.append_path needs a path that starts with /") end
-    k = String.split(u.path, "/")
-    n = length(k) - 1
-    %URI{u | path: (if n > 0 and Enum.at(k, n, "") == "" do Enum.join(Enum.take(k, n), "/") else u.path end) <> path}
+    if String.starts_with?(path, "//") do raise(Kernel._carrying("ArgumentError", "path cannot start with \"//\", got: " <> Sys.q(path))) end
+    if not String.starts_with?(path, "/") do raise(Kernel._carrying("ArgumentError", "path must start with \"/\", got: " <> Sys.q(path))) end
+    case u.path do
+      some(old) -> %URI{u | path: some(if String.ends_with?(old, "/") do old <> String.slice(path, 1, String.length(path)) else old <> path end)}
+      none -> %URI{u | path: some(path)}
+    end
   end
 #: append_query/2
   def append_query(u: URI, query: string): URI do
@@ -595,7 +610,7 @@
     userinfo: option[string]
     host: option[string]
     port: option[integer]
-    path: string
+    path: option[string]
     query: option[string]
     fragment: option[string]
   end
