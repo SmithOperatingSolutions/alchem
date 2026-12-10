@@ -7035,7 +7035,7 @@ defmodule AlchemTyping do
     if (n == "inspect" or n == "IO.inspect") and length(its(e, "Args")) == 1 and rescued_name?(hd(its(e, "Args")), scope) and not Map.has_key?(c.functions, n) do rescued_inspect(c, e, f) else
     if (n == "inspect" or n == "IO.inspect") and length(its(e, "Args")) == 1 and rescued_struct?(hd(its(e, "Args")), scope) and not Map.has_key?(c.functions, n) do rescued_shown(c, e, scope, f) else
     if switch_call?(c, e, scope, want, f) do switches_call(c, e, scope, f) else
-    if switch_default(c, e, scope, f) != "" do switch_got(c, e, scope, switch_default(c, e, scope, f), st, f) else
+    if switch_default(c, e, scope, f) != "" do switch_got(c, e, scope, switch_default(c, e, scope, f), want, st, f) else
     if n == "IO.gets" and (length(its(e, "Args")) == 1 or length(its(e, "Args")) == 2) and not Map.has_key?(c.functions, n) and (want == "" or want == "string" or want == "Binary.read") do gets_call(c, e, scope, want, f) else
     {made, given, params} = calendar_made(e)
     if made != "" and (want == "" or want == given) and not Map.has_key?(c.functions, n) and not result_spelling?(c) do calendar_call(c, e, scope, made, given, params, f) else
@@ -8703,7 +8703,11 @@ defmodule AlchemTyping do
     end
   end
   # Keyword.get(opts, :count, 1) over parsed switches: the default says
-  # what the switch holds, so the value is of the default's type.
+  # what the switch holds, so the value is of the default's type. Where
+  # the switch is declared of another type (strict: [name: :string] and
+  # Keyword.get(opts, :name, 1)), it is the switch's value where it is
+  # there, else the default: one of those plain values (Binary.switch), as
+  # opts[:name] || 1 is, of the type wanted where one is (switch_given).
   def switch_default(c: Ctx, e: AlchemJson.J, scope: map[string, string], f: Flow): string do
     args = its(e, "Args")
     if tx(e, "Name") != "Keyword.get" or length(args) != 3 or Map.has_key?(c.functions, "Keyword.get") do "" else
@@ -8715,12 +8719,71 @@ defmodule AlchemTyping do
       end
     end
   end
-  def switch_got(c: Ctx, e: AlchemJson.J, scope: map[string, string], t: string, st: boolean, f: Flow): result[tuple[string, Flow], tuple[string, string]] do
+  def switch_got(c: Ctx, e: AlchemJson.J, scope: map[string, string], t: string, want: string, st: boolean, f: Flow): result[tuple[string, Flow], tuple[string, string]] do
+    other = switch_other(c, e, t)
     case plain_call(c, e, scope, "Binary.switch", st, f) do
       error(s) -> error(s)
       ok({_, next}) ->
-        present(c, e, "Kernel._switch_" <> t)
-        typed(t, next)
+        if other do typed(if want != "" and switch_given(c, e, "Binary.switch", want) != "" do want else "Binary.switch" end, next) else
+          present(c, e, "Kernel._switch_" <> t)
+          typed(t, next)
+        end
+    end
+  end
+  # Whether Keyword.get(opts, :name, default)'s switch is declared of a
+  # type other than t, the default's, where opts is bound once in the
+  # current function by {opts, _, _} = OptionParser.parse(argv, strict:
+  # [...]) (or switches:, of parse_head or parse!) with the types written.
+  def switch_other(c: Ctx, e: AlchemJson.J, t: string): boolean do
+    args = its(e, "Args")
+    key = literal_atom(Enum.at(args, 1, nojson()))
+    if tx(hd(args), "Kind") != "name" or key == "" do false else
+      case switches_declared(c, tx(hd(args), "Name")) do
+        some(declared) ->
+          case Map.get(declared, key) do
+            some(d) -> switch_held_type(d) != t
+            none -> false
+          end
+        none -> false
+      end
+    end
+  end
+  def switch_held_type(d: string): string do
+    if d == "integer" or d == "count" do "integer" else (if d == "float" or d == "string" or d == "boolean" do d else "" end) end
+  end
+  # The types the switches of name are declared of, by switch: where the
+  # current function binds name once, the first of the tuple a call of
+  # OptionParser's parse gives, its options written there.
+  def switches_declared(c: Ctx, name: string): option[map[string, string]] do
+    case Map.get(c.functions, c.current) do
+      none -> none
+      some(fun) ->
+        body = g(fun, "Body")
+        parsed = switches_bound(body, name)
+        if length(parsed) != 1 or length(binds_of(body, name, false)) != 1 or Enum.any?(its(fun, "Params"), fn p -> tx(p, "Name") == name end) do none else
+          switch_types(Enum.at(its(g(hd(parsed), "Expr"), "Args"), 1, nojson()))
+        end
+    end
+  end
+  def switches_bound(j: AlchemJson.J, name: string): list[AlchemJson.J] do
+    case j do
+      AlchemJson.J.list(items) -> Enum.flat_map(items, fn i -> switches_bound(i, name) end)
+      AlchemJson.J.object(fields) ->
+        pattern = g(j, "Pattern")
+        expr = g(j, "Expr")
+        first = Enum.at(its(pattern, "Children"), 0, nojson())
+        own = tx(j, "Kind") == "bind" and tx(pattern, "Kind") == "tuple" and tx(first, "Kind") == "name" and tx(first, "Name") == name and tx(expr, "Kind") == "call" and tx(expr, "Name") in ["OptionParser.parse", "OptionParser.parse_head", "OptionParser.parse!", "OptionParser.parse_head!"] and length(its(expr, "Args")) == 2
+        (if own do [j] else [] end) ++ Enum.flat_map(fields, fn {_, v} -> switches_bound(v, name) end)
+      _ -> []
+    end
+  end
+  # strict: [n: :integer, ...] or switches: [...] as written: each
+  # switch's type, by its name; none where any is not written so.
+  def switch_types(options: AlchemJson.J): option[map[string, string]] do
+    pairs = Enum.filter(its(options, "Args"), fn pair -> literal_atom(Enum.at(its(pair, "Args"), 0, nojson())) in ["strict", "switches"] end)
+    typed = Enum.flat_map(pairs, fn pair -> its(Enum.at(its(pair, "Args"), 1, nojson()), "Args") end)
+    if pairs == [] or Enum.any?(typed, fn p -> length(its(p, "Args")) != 2 or literal_atom(hd(its(p, "Args"))) == "" or literal_atom(Enum.at(its(p, "Args"), 1, nojson())) == "" end) do none else
+      some(Map.new(Enum.map(typed, fn p -> {literal_atom(hd(its(p, "Args"))), literal_atom(Enum.at(its(p, "Args"), 1, nojson()))} end)))
     end
   end
   def switches_call(c: Ctx, e: AlchemJson.J, scope: map[string, string], f: Flow): result[tuple[string, Flow], tuple[string, string]] do
