@@ -61,7 +61,7 @@ import threads
 
 ROOT = Path(__file__).resolve().parents[1]
 REPOSITORY = ROOT.parent
-FLOOR = 836
+FLOOR = 847
 # Each module's floor, as FLOOR is the whole's (tenths of a percent): no
 # module may run less, and a floor only goes up (held).
 # The modules of processes, sockets and timers get one function's room
@@ -71,10 +71,10 @@ MODULE_FLOORS = {
     'ANSI': 1000, 'Agent': 967, 'Atom': 1000, 'Base': 951, 'Binary': 896,
     'Calendar': 1000, 'Crypto': 1000, 'Date': 1000, 'DateTime': 1000,
     'DiskStore': 970, 'Duration': 1000, 'DynamicSupervisor': 954,
-    'Enum': 536, 'ErlangMath': 695, 'File': 973, 'Function': 1000,
+    'Enum': 578, 'ErlangMath': 819, 'File': 1000, 'Function': 1000,
     'Gen': 1000, 'HTTP': 931, 'IO': 888, 'Integer': 1000, 'JSON': 896,
-    'Kernel': 767, 'Keyword': 980, 'List': 781, 'Logger': 746, 'Map': 970,
-    'MapSet': 840, 'Markup': 1000, 'NIF': 833, 'NaiveDateTime': 1000,
+    'Kernel': 771, 'Keyword': 980, 'List': 781, 'Logger': 845, 'Map': 970,
+    'MapSet': 840, 'Markup': 1000, 'NIF': 916, 'NaiveDateTime': 1000,
     'Node': 392, 'OptionParser': 800, 'Path': 1000, 'Port': 966,
     'Process': 890, 'Range': 1000, 'Regex': 975, 'Registry': 946,
     'Server': 960, 'Stream': 978, 'String': 923, 'Supervisor': 897,
