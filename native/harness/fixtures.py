@@ -764,6 +764,20 @@ def verify(compiler, part=None):
                 _, done = program('refused-' + name, source, ['check'], None)
                 assert done.returncode != 0 and said in done.stdout + done.stderr, (name, done.stdout, done.stderr)
 
+        def refused_not_lists():
+            # List's functions take a list and MapSet.to_list a set, as
+            # Elixir's do: a map, a range or a set given to them is refused
+            # with its place, where Elixir raises FunctionClauseError.
+            cases = [('list_map', 'List.foldl(%{a: 1}, 0, fn {_, v}, acc -> acc + v end)', 'm.alc:3:27: argument type mismatch for List.foldl: expected list[a], found map[atom,integer]'),
+                     ('list_range', 'List.foldl(1..3, 0, fn x, acc -> acc + x end)', 'm.alc:3:28: argument type mismatch for List.foldl: expected list[a], found Range'),
+                     ('list_set', 'List.insert_at(MapSet.new([1]), 0, 2)', 'm.alc:3:31: argument type mismatch for List.insert_at: expected list[a], found set[integer]'),
+                     ('list_delete', 'List.delete(%{a: 1}, {:a, 1})', 'm.alc:3:28: argument type mismatch for List.delete: expected list[a], found map[atom,integer]'),
+                     ('set_list', 'MapSet.to_list([1, 2])', 'm.alc:3:31: argument type mismatch for MapSet.to_list: expected set[a], found list[integer]'),
+                     ('set_map', 'MapSet.to_list(%{a: 1})', 'm.alc:3:31: argument type mismatch for MapSet.to_list: expected set[a], found map[atom,integer]')]
+            for name, call, said in cases:
+                _, done = program('refused-' + name, f'defmodule M do\n  def main() do\n    IO.inspect({call})\n  end\nend\n', ['check'], None)
+                assert done.returncode != 0 and said in done.stdout + done.stderr, (name, done.stdout, done.stderr)
+
         def kept_spelled():
             work, done = program('kept_spelled', KEPT_SPELLED, ['fmt'], None)
             assert done.returncode == 0 and (work / 'm.alc').read_text() == KEPT_SPELLED, (done, (work / 'm.alc').read_text())
@@ -881,7 +895,7 @@ def verify(compiler, part=None):
         ran += [(lambda i=i: tests(i, True)) for i in range(len(parts) if counts and every else 0)]
         ran += [lambda: elixir(True)] if compares and counts and every else []
         checked = [(lambda path=path: check(path)) for path in alone]
-        checked += [(lambda c=c: reference(*c)) for c in REFERENCES] + [held, kept, kept_guards, kept_fitting, kept_functions, kept_forms, kept_spelled, kept_keyword_blocks, refused_logic, refused_keys, refused_tested, together, regexes, flunk_marks, fetched, kv]
+        checked += [(lambda c=c: reference(*c)) for c in REFERENCES] + [held, kept, kept_guards, kept_fitting, kept_functions, kept_forms, kept_spelled, kept_keyword_blocks, refused_logic, refused_keys, refused_tested, refused_not_lists, together, regexes, flunk_marks, fetched, kv]
         # Checked in the order of the text before: the programs checked, the
         # references and the programs formatted and run, then the tests,
         # the programs and kv's tests.
