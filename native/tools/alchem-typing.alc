@@ -5532,6 +5532,19 @@ defmodule AlchemTyping do
     Enum.reduce(its(fun, "Params"), none_strings(), fn p, seen -> tvars(tx(p, "Type"), seen) end)
   end
 
+  # &f/1 of a function that gives no value, one that ends in IO.puts:
+  # Elixir's gives :ok. The compiler is given the function that calls it
+  # and gives :ok (-78 with Kernel._ok, AlchemTagged.number_reference_edits),
+  # and inspect the reference itself. One whose types are not all known,
+  # or of type variables, is refused as it was.
+  def void_reference(c: Ctx, e: AlchemJson.J, n: string, fun: AlchemJson.J, f: Flow): result[tuple[string, Flow], tuple[string, string]] do
+    types = Enum.map(its(fun, "Params"), fn q -> tx(q, "Type") end)
+    op = tx(e, "Op")
+    if generic(fun) != [] or Enum.any?(types, fn t -> not concrete?(t) end) or (op != "" and op != Integer.to_string(length(types))) do fail(e, tx(fun, "Name") <> " returns no value and cannot be referenced") else
+      note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), Enum.join([hd(String.split(n, "/")), Enum.join(Enum.map(types, fn t -> "=" <> t end), "\u{1D}"), "atom", "Kernel._ok"], "\u{1E}"), -78))
+      typed("fn[" <> Enum.join(types ++ ["atom"], ",") <> "]", f)
+    end
+  end
   def fn_type(fun: AlchemJson.J): string do
     "fn[" <> Enum.join(Enum.map(its(fun, "Params"), fn p -> tx(p, "Type") end) ++ [tx(fun, "Type")], ",") <> "]"
   end
@@ -5666,7 +5679,7 @@ defmodule AlchemTyping do
                   none -> fail(e, local_name(fun0) <> " is defined for arguments of several types, and a reference to it needs an expected function type: one of " <> form_list(c, n))
                   some(fun) ->
                     if untyped?(fun) do untyped_reference(c, e, fun, want, f) else
-                    if tx(fun, "Type") == "void" do fail(e, tx(fun, "Name") <> " returns no value and cannot be referenced") else
+                    if tx(fun, "Type") == "void" do void_reference(c, e, n, fun, f) else
                       op = tx(e, "Op")
                       if op != "" and op != Integer.to_string(length(its(fun, "Params"))) do fail(e, local_name(fun) <> " takes " <> Integer.to_string(length(its(fun, "Params"))) <> " arguments, not " <> op) else
                         t = fn_type(fun)
@@ -6289,7 +6302,7 @@ defmodule AlchemTyping do
     if version_shown?(c, e, scope, f) do version_shown(c, e, scope, want, st, f) else
     if alternate(c, e, scope, f) != "" do alternated(c, e, scope, want, st, f) else
     if maybe_shown(c, e, scope, f) != "" do calendar_call(c, e, scope, maybe_shown(c, e, scope, f), "string", [""], f) else
-    if not (length(its(e, "Args")) == 1 and (rescued_name?(hd(its(e, "Args")), scope) or rescued_struct?(hd(its(e, "Args")), scope))) and not keyed_shown?(c, e, scope, f) do inspected(c, e, tx(e, "Name")) end
+    if not (length(its(e, "Args")) == 1 and (rescued_name?(hd(its(e, "Args")), scope) or rescued_struct?(hd(its(e, "Args")), scope))) and not keyed_shown?(c, e, scope, f) and referred(c, e) == "" do inspected(c, e, tx(e, "Name")) end
     if tx(e, "Name") in ["Map.fetch!", "Keyword.fetch!"] and length(its(e, "Args")) == 2 do fetch_noted(c, e, scope, f) end
     case served(c, e, scope, f) do
       error(stop) -> error(stop)
@@ -6865,6 +6878,7 @@ defmodule AlchemTyping do
     if n == "String.replace" and length(its(e, "Args")) == 4 do replaced_call(c, e, scope, f) else
     union = if n == "Integer.parse" do "Binary.integer_parsed" else (if n == "Float.parse" do "Binary.float_parsed" else "" end) end
     if keyed_shown?(c, e, scope, f) do keyed_inspect(c, e, scope, f) else
+    if referred(c, e) != "" do referred_inspect(c, e, scope, f) else
     if (n == "inspect" or n == "IO.inspect") and length(its(e, "Args")) == 1 and rescued_name?(hd(its(e, "Args")), scope) and not Map.has_key?(c.functions, n) do rescued_inspect(c, e, f) else
     if (n == "inspect" or n == "IO.inspect") and length(its(e, "Args")) == 1 and rescued_struct?(hd(its(e, "Args")), scope) and not Map.has_key?(c.functions, n) do rescued_shown(c, e, scope, f) else
     if switch_call?(c, e, scope, want, f) do switches_call(c, e, scope, f) else
@@ -6891,6 +6905,32 @@ defmodule AlchemTyping do
     end
     end
     end
+    end
+    end
+  end
+
+  # inspect and IO.inspect of a reference written to a function of another
+  # module of the program, &Mod.f/1: Elixir's text of it, the reference as
+  # written (Kernel._shown_with and _shown_said, given a function that
+  # writes it). "" for any other call.
+  def referred(c: Ctx, e: AlchemJson.J): string do
+    n = tx(e, "Name")
+    args = its(e, "Args")
+    if not (n == "inspect" or n == "IO.inspect") or length(args) != 1 or Map.has_key?(c.functions, n) or tx(hd(args), "Kind") != "funcref" do "" else
+      name = tx(hd(args), "Name")
+      case Map.get(c.functions, name) do
+        none -> ""
+        some(fun) -> if not String.contains?(name, ".") or tx(hd(args), "Op") == "" do "" else "&" <> String.replace(hd(String.split(name, "/")), "__dot__", ".") <> "/" <> tx(hd(args), "Op") end
+      end
+    end
+  end
+  def referred_inspect(c: Ctx, e: AlchemJson.J, scope: map[string, string], f: Flow): result[tuple[string, Flow], tuple[string, string]] do
+    case ex(c, hd(its(e, "Args")), scope, "", false, f) do
+      error(s) -> error(s)
+      ok({t, next}) ->
+        said_ok(c, e, if tx(e, "Name") == "inspect" do "Kernel._shown_with" else "Kernel._shown_said" end)
+        present(c, hd(its(e, "Args")), "\u{1A}, fn _ -> \"" <> referred(c, e) <> "\" end")
+        typed(if tx(e, "Name") == "inspect" do "string" else t end, next)
     end
   end
 
