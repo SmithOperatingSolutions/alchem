@@ -2695,13 +2695,15 @@ defmodule AlchemTyping do
       else
       if "" in typed_values or length(Enum.uniq(typed_values)) < 2 do none else
         pairs = Enum.sort_by(Enum.zip(named, typed_values), fn {k, _} -> k end)
-        record = record_name(Enum.map(pairs, fn {k, _} -> k end))
-        note(c, Note.named("record:" <> Enum.join(Enum.map(pairs, fn {k, _} -> k end), ","), Enum.map(pairs, fn {_, t} -> t end)))
+        keyed = Enum.join(Enum.map(pairs, fn {k, _} -> k end), ",")
+        variant = record_variant(c, pairs)
+        record = record_name(Enum.map(pairs, fn {k, _} -> k end)) <> variant
+        note(c, Note.named(if variant == "" do "record:" <> keyed else "recordv:" <> keyed <> "\u{1F}" <> variant end, Enum.map(pairs, fn {_, t} -> t end)))
         # (A key given nil here, struct-nil: of what a later map gives it,
         # a value that may be nil, as a struct's field is, with_records.)
         Enum.each(Enum.zip(named, its(e, "Args")), fn {k, v} -> if nil_literal?(v) do note(c, Note.named("struct-nil:" <> record <> "." <> k, ["nil"])) end end)
         # Elixir writes the keys in the order of its own: as the map wrote them.
-        note(c, Note.named("record-order:" <> Enum.join(Enum.map(pairs, fn {k, _} -> k end), ","), named))
+        note(c, Note.named("record-order:" <> keyed <> (if variant == "" do "" else "\u{1F}" <> variant end), named))
         # (A record learned while a function's result is: that result is
         # left to a later walk, which knows the record.)
         if not Map.has_key?(c.types, record) do (if c.gathering do some(typed("map[atom,integer]", f)) else (if f.inferring do some(error(mark(at(e, "cannot infer this map's record here yet"), f))) else none end) end) else
@@ -2712,16 +2714,53 @@ defmodule AlchemTyping do
       end
     end
   end
+  # Maps of the same atom keys whose values are of other types,
+  # %{a: 1, b: "x"} and %{a: true, b: 1.5}: a record each. The first the
+  # walks learn is named by the keys alone; another, whose values are not
+  # that one's (a value fits a key given nil before, and a value that may
+  # be nil or a record within fits any), by its values' types after them,
+  # __0 and the types. "" for the
+  # first; one already learned that these values fit otherwise.
+  def record_variant(c: Ctx, pairs: list[tuple[string, string]]): string do
+    keys = Enum.map(pairs, fn {k, _} -> k end)
+    keyed = Enum.join(keys, ",")
+    case Map.get(c.names, "record:" <> keyed) do
+      none -> ""
+      some(held) ->
+        if record_fits?(c, record_name(keys), pairs, held) do "" else
+          others = Enum.sort(Enum.filter(Map.keys(c.names), fn k -> String.starts_with?(k, "recordv:" <> keyed <> "\u{1F}") end))
+          own = "__0" <> Enum.join(Enum.map(pairs, fn {_, t} -> record_word(t) end), "_")
+          case Enum.find(others, fn k -> record_fits?(c, record_name(keys) <> String.slice(k, String.length("recordv:" <> keyed) + 1, 400), pairs, Map.get(c.names, k, none_strings())) end) do
+            some(k) -> String.slice(k, String.length("recordv:" <> keyed) + 1, 400)
+            none -> own
+          end
+        end
+    end
+  end
+  def record_fits?(c: Ctx, record: string, pairs: list[tuple[string, string]], held: list[string]): boolean do
+    loose = fn(t: string): boolean do String.starts_with?(t, "option[") or String.contains?(t, "AlchemRecords.") end
+    length(held) == length(pairs) and Enum.all?(Enum.zip(pairs, held), fn {{k, t}, h} ->
+      t == h or (h == "atom" and Map.has_key?(c.names, "struct-nil:" <> record <> "." <> k)) or loose.(t) or loose.(h)
+    end)
+  end
+  # A type as part of a name: its letters and digits, _ for the rest.
+  def record_word(t: string): string do
+    Enum.join(Enum.map(String.graphemes(t), fn g -> if (g >= "a" and g <= "z") or (g >= "A" and g <= "Z") or (g >= "0" and g <= "9") do g else "_" end end), "")
+  end
   # (A key's ? or ! is no part of a type's name: _q, _b.)
   def record_name(keys: list[string]): string do "AlchemRecords.Map__" <> String.replace(String.replace(Enum.join(keys, "__"), "?", "_q"), "!", "_b") end
   # The records the program's maps make (record_mapping), as structs.
   def with_records(types: map[string, Decl], names: map[string, list[string]]): map[string, Decl] do
-    Enum.reduce(Enum.filter(Enum.sort(Map.keys(names)), fn k -> String.starts_with?(k, "record:") end), types, fn k, sofar ->
-      keys = String.split(String.slice(k, 7, String.length(k) - 7), ",")
+    Enum.reduce(Enum.filter(Enum.sort(Map.keys(names)), fn k -> String.starts_with?(k, "record:") or String.starts_with?(k, "recordv:") end), types, fn k, sofar ->
+      # (recordv: the keys, U+001F and what a record of other values is
+      # named with after them, record_variant.)
+      rest = String.slice(k, if String.starts_with?(k, "recordv:") do 8 else 7 end, String.length(k))
+      parts = String.split(rest, "\u{1F}")
+      keys = String.split(hd(parts), ",")
       held = Map.get(names, k, [])
-      order = Map.get(names, "record-order:" <> String.slice(k, 7, String.length(k) - 7), keys)
+      order = Map.get(names, "record-order:" <> rest, keys)
       typed_keys = Enum.zip(keys, held)
-      name = record_name(keys)
+      name = record_name(keys) <> (if length(parts) > 1 do List.last(parts, "") else "" end)
       fields = Enum.map(order, fn field_name -> %Field{name: field_name, type: record_field(names, name, field_name, case Enum.find(typed_keys, fn {n, _} -> n == field_name end) do
         some({_, typ}) -> typ
         none -> ""
@@ -2788,9 +2827,13 @@ defmodule AlchemTyping do
   end
   # %{"p" => 1, "q" => nil} with no type expected: values of one type
   # among nils are options of it, as a list's are (nil_listed).
-  def nil_valued(c: Ctx, values: list[AlchemJson.J], scope: map[string, string], given: string, f: Flow): string do
+  # (Not under atom keys written by name, %{a: "s", b: nil}: a record,
+  # whose field holds the nil, record_mapping.)
+  def nil_valued(c: Ctx, e: AlchemJson.J, scope: map[string, string], given: string, f: Flow): string do
+    values = its(e, "Args")
     there = Enum.filter(values, fn a -> not nil_literal?(a) end)
-    if given != "" or there == [] or length(there) == length(values) do given else
+    named = Enum.all?(its(e, "Keys"), fn k -> tx(k, "Op") == "keyword" or (tx(k, "Kind") == "literal" and tx(g(k, "Value"), "Kind") == "atom") end)
+    if given != "" or named or there == [] or length(there) == length(values) do given else
       case quietly(c, hd(there), scope, "", f) do
         some(t) -> if concrete?(t) and t != "atom" and not String.starts_with?(t, "option[") do "option[" <> t <> "]" else given end
         none -> given
@@ -2810,7 +2853,7 @@ defmodule AlchemTyping do
       # (A tuple or another key among keys of plain types is not one of
       # them: Binary.switch holds plain values alone.)
       if key0 == "" and several_unplain?(c, keys, scope, f) do fail(e, "a map's keys are of several types only where each is an integer, float, string, atom or boolean; these mix " <> Enum.join(key_kinds(c, keys, scope, f), " and ") <> " (spec/alchem-mixed-keys.md)") else
-      start: result[tuple[string, string, list[string], Flow], tuple[string, string]] = ok({key0, nil_valued(c, its(e, "Args"), scope, value0, f), none_strings(), f})
+      start: result[tuple[string, string, list[string], Flow], tuple[string, string]] = ok({key0, nil_valued(c, e, scope, value0, f), none_strings(), f})
       done = Enum.reduce(Enum.zip(keys, its(e, "Args")), start, fn {k, v}, sofar ->
         case sofar do
           error(s) -> error(s)
@@ -4451,7 +4494,7 @@ defmodule AlchemTyping do
   def rescued_in(c: Ctx, p: AlchemJson.J, plain: AlchemJson.J): result[tuple[string, AlchemJson.J], tuple[string, string]] do
     kind = tx(p, "Type")
     if String.starts_with?(kind, "[") do rescued_any(c, p, plain, String.split(String.slice(kind, 1, String.length(kind) - 2), ", ")) else
-    if kind in ["ArithmeticError", "ArgumentError", "BadBooleanError", "BadMapError", "KeyError", "MatchError", "CaseClauseError", "Enum.OutOfBoundsError", "Enum.EmptyError", "OptionParser.ParseError", "FunctionClauseError", "Protocol.UndefinedError"] and not Enum.any?(c.functions, fn {_, f} -> names_module?(f, kind) end) do
+    if kind in ["ArithmeticError", "ArgumentError", "BadBooleanError", "BadMapError", "KeyError", "MatchError", "CaseClauseError", "Enum.OutOfBoundsError", "Enum.EmptyError", "OptionParser.ParseError", "FunctionClauseError", "Protocol.UndefinedError", "ExUnit.AssertionError"] and not own_error?(c, kind) do
       # Elixir's exception of a failure of the runtime, which the program
       # does not raise itself: the arm takes a failure of that kind, its
       # message bound (-39, Kernel._failed).
@@ -4469,13 +4512,20 @@ defmodule AlchemTyping do
   # the program does not raise itself, the arm given the failure's message
   # (-39 of them all, Kernel._failed).
   def rescued_any(c: Ctx, p: AlchemJson.J, plain: AlchemJson.J, kinds: list[string]): result[tuple[string, AlchemJson.J], tuple[string, string]] do
-    runtime = ["ArithmeticError", "ArgumentError", "BadBooleanError", "BadMapError", "KeyError", "MatchError", "CaseClauseError", "Enum.OutOfBoundsError", "Enum.EmptyError", "OptionParser.ParseError", "FunctionClauseError", "Protocol.UndefinedError", "RuntimeError"]
-    case Enum.find(kinds, fn k -> not (k in runtime) or Enum.any?(c.functions, fn {_, f} -> names_module?(f, k) end) end) do
+    runtime = ["ArithmeticError", "ArgumentError", "BadBooleanError", "BadMapError", "KeyError", "MatchError", "CaseClauseError", "Enum.OutOfBoundsError", "Enum.EmptyError", "OptionParser.ParseError", "FunctionClauseError", "Protocol.UndefinedError", "RuntimeError", "ExUnit.AssertionError"]
+    case Enum.find(kinds, fn k -> not (k in runtime) or own_error?(c, k) end) do
       some(k) -> error(at(p, "rescue of a list takes the exceptions of the runtime's failures, which the program does not raise itself; " <> k <> " is not one; write an arm of its own for it"))
       none ->
         note(c, Note.tagged(current_source(c), num(p, "Line"), num(p, "Column"), Enum.join(kinds, "|"), -39))
         ok({"string", plain})
     end
+  end
+  # Whether the program raises one of Elixir's exceptions itself: one of
+  # those it is given a module of where it names it (AlchemParse.
+  # elixir_errors) where a function names it, any other where it is
+  # declared (ExUnit.AssertionError, named in assert_raise, is not).
+  def own_error?(c: Ctx, kind: string): boolean do
+    if Enum.any?(AlchemParse.elixir_errors(), fn {n, _} -> n == kind end) do Enum.any?(c.functions, fn {_, f} -> names_module?(f, kind) end) else exception?(c, kind) end
   end
   # Whether a function names a module: raise Module, %Module{}.
   def names_module?(j: AlchemJson.J, module: string): boolean do
@@ -6074,7 +6124,9 @@ defmodule AlchemTyping do
       e = g(s, "Expr")
       # Code a macro made stands where the macro is called, the statement
       # and its value both: there is no text to give to_string in.
-      expanded = num(s, "Line") == num(e, "Line") and num(s, "Column") == num(e, "Column")
+      # (A literal or a name there is one piped, 5 |> IO.puts(), which a
+      # statement starts with.)
+      expanded = num(s, "Line") == num(e, "Line") and num(s, "Column") == num(e, "Column") and not (tx(e, "Kind") in ["literal", "name"])
       # (A value that may be nil writes an empty line for nil, as Elixir's.)
       if not expanded and shown_given(c, e, typ) do ok({false, scope, next}) else
       if typ in ["integer", "float", "atom", "boolean"] and not expanded do
@@ -6521,7 +6573,7 @@ defmodule AlchemTyping do
     first = Enum.at(args, 0, nojson())
     key_j = Enum.at(args, 1, nojson())
     key = if tx(key_j, "Kind") == "literal" and tx(g(key_j, "Value"), "Kind") == "atom" do tx(g(key_j, "Value"), "Text") else "" end
-    if not (n in ["Map.get", "Map.put", "Map.has_key?", "Map.keys", "Map.fetch!", "Map.fetch", "Map.update"]) or args == [] do none else
+    if not (n in ["Map.get", "Map.put", "Map.has_key?", "Map.keys", "Map.fetch!", "Map.fetch", "Map.update", "map_size"]) or args == [] do none else
       case ex(c, first, scope, "", false, f) do
         ok({t, next}) ->
           case (if String.starts_with?(t, "AlchemRecords.") do struct_named(c, t) else none end) do
@@ -6529,6 +6581,13 @@ defmodule AlchemTyping do
             some(d) ->
               here = fn(made: string): boolean do note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), made, -46)) end
               field = Enum.find(d.fields, fn fd -> fd.name == key end)
+              # (map_size of a record: how many keys it has, which
+              # Kernel._record_size is given after it, -4 and -2.)
+              if n == "map_size" and length(args) == 1 do
+                said_ok(c, e, "Kernel._record_size")
+                present(c, first, "\u{1A}, " <> Integer.to_string(length(d.fields)))
+                some(typed("integer", next))
+              else
               if n == "Map.keys" and length(args) == 1 do
                 here.("keys:" <> Enum.join(Enum.map(d.fields, fn fd -> fd.name end), ","))
                 some(typed("list[atom]", next))
@@ -6579,6 +6638,7 @@ defmodule AlchemTyping do
                       end
                   end
                 end
+              end
               end
           end
         error(_) -> none
@@ -6916,12 +6976,35 @@ defmodule AlchemTyping do
   def referred(c: Ctx, e: AlchemJson.J): string do
     n = tx(e, "Name")
     args = its(e, "Args")
-    if not (n == "inspect" or n == "IO.inspect") or length(args) != 1 or Map.has_key?(c.functions, n) or tx(hd(args), "Kind") != "funcref" do "" else
-      name = tx(hd(args), "Name")
-      case Map.get(c.functions, name) do
-        none -> ""
-        some(fun) -> if not String.contains?(name, ".") or tx(hd(args), "Op") == "" do "" else "&" <> String.replace(hd(String.split(name, "/")), "__dot__", ".") <> "/" <> tx(hd(args), "Op") end
+    if not (n == "inspect" or n == "IO.inspect") or length(args) != 1 or Map.has_key?(c.functions, n) do "" else
+      # (A name the function binds once, to a reference written: that one.)
+      ref = if tx(hd(args), "Kind") == "name" do bound_reference(c, tx(hd(args), "Name")) else hd(args) end
+      name = tx(ref, "Name")
+      if tx(ref, "Kind") != "funcref" or not Map.has_key?(c.functions, name) or not String.contains?(name, ".") or tx(ref, "Op") == "" do "" else
+        "&" <> String.replace(hd(String.split(name, "/")), "__dot__", ".") <> "/" <> tx(ref, "Op")
       end
+    end
+  end
+  # What the current function binds a name to, where it binds it once and
+  # the name is no parameter of it: the expression. Elixir's null otherwise.
+  def bound_reference(c: Ctx, name: string): AlchemJson.J do
+    case Map.get(c.functions, c.current) do
+      none -> nojson()
+      some(fun) ->
+        bound = binds_of(g(fun, "Body"), name, false)
+        if length(bound) != 1 or tx(hd(bound), "Kind") != "bind" or Enum.any?(its(fun, "Params"), fn p -> tx(p, "Name") == name end) do nojson() else g(hd(bound), "Expr") end
+    end
+  end
+  # What binds a name within: the statements name = ..., and the name
+  # wherever else a pattern or a fn's parameters hold it.
+  def binds_of(j: AlchemJson.J, name: string, patterned: boolean): list[AlchemJson.J] do
+    case j do
+      AlchemJson.J.list(items) -> Enum.flat_map(items, fn i -> binds_of(i, name, patterned) end)
+      AlchemJson.J.object(fields) ->
+        own = tx(j, "Kind") == "bind" and tx(g(j, "Pattern"), "Kind") == "name" and tx(g(j, "Pattern"), "Name") == name
+        held = patterned and tx(j, "Kind") in ["name", "param"] and tx(j, "Name") == name
+        (if own or held do [j] else [] end) ++ Enum.flat_map(fields, fn {k, v} -> if k == "Pattern" and own do [] else binds_of(v, name, patterned or k in ["Pattern", "Patterns", "Params"]) end end)
+      _ -> []
     end
   end
   def referred_inspect(c: Ctx, e: AlchemJson.J, scope: map[string, string], f: Flow): result[tuple[string, Flow], tuple[string, string]] do
@@ -7437,9 +7520,22 @@ defmodule AlchemTyping do
       _ -> []
     end
   end
+  # assert_raise(Module, fn) of an exception the program declares or
+  # raises itself: a failure's exception is told by its message
+  # (Kernel._failed), which says nothing of this one, so the function is
+  # given within one that takes that exception by its type and fails with
+  # its message marked (the byte 2), Kernel._raised_as running it.
+  def asserted_own(c: Ctx, e: AlchemJson.J): boolean do
+    args = its(e, "Args")
+    module = tx(Enum.at(args, 0, nojson()), "Name")
+    if tx(e, "Name") != "assert_raise" or length(args) < 2 or module == "" or not exception?(c, module) do false else
+      present(c, List.last(args, nojson()), "\u{1C}fn -> try do Kernel._raised_as\u{1D} rescue raised__e in " <> exception_name(c, module) <> " -> raise(\"\\u{2}\" <> raised__e.message) end end")
+    end
+  end
   def plain_call(c: Ctx, e0: AlchemJson.J, scope: map[string, string], want: string, st: boolean, f: Flow): result[tuple[string, Flow], tuple[string, string]] do
     n0 = tx(e0, "Name")
     args0 = its(e0, "Args")
+    asserted_own(c, e0)
     if n0 == "Kernel.__receive" or n0 == "__receive" do received(c, e0, scope, f) else
     if n0 == "Process.exit" and length(args0) == 2 and Map.has_key?(c.names, "message:EXIT/2") do exit_trapped(c, e0, scope, f) else
     if match_pattern?(c, e0, scope, f) do pattern_matched(c, e0, scope, want, st, f) else
@@ -10214,7 +10310,7 @@ defmodule AlchemTyping do
           Agent.stop(scratch)
           Enum.each(kept_notes, fn n ->
             case n do
-              Note.named(k, _) -> if String.starts_with?(k, "record:") or String.starts_with?(k, "record-order:") or String.starts_with?(k, "struct-nil:") do note(c, n) else false end
+              Note.named(k, _) -> if String.starts_with?(k, "record:") or String.starts_with?(k, "recordv:") or String.starts_with?(k, "record-order:") or String.starts_with?(k, "struct-nil:") do note(c, n) else false end
               _ -> false
             end
           end)

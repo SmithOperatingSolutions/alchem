@@ -6,6 +6,50 @@ defmodule BareAssertTest do
 
   def flag(n), do: n > 1
 
+  defmodule ShopError do
+    defexception message: "shop closed"
+  end
+
+  def served(n) do
+    if n > 2 do raise ShopError, "sold out" end
+    n
+  end
+
+  def flunked(text) do
+    try do
+      flunk(text)
+      "not raised"
+    rescue
+      e in ExUnit.AssertionError -> e.message
+    end
+  end
+
+  def caught(n) do
+    try do
+      if n > 1 do raise ArgumentError, "too big" end
+      "fine"
+    rescue
+      e in ArgumentError -> "argument: " <> e.message
+    end
+  end
+
+  def quiet() do
+    try do
+      assert 1 == 2
+      "held"
+    rescue
+      _ in ExUnit.AssertionError -> "did not hold"
+    end
+  end
+
+  def keyed(m) do
+    try do
+      Map.fetch!(m, :b)
+    rescue
+      _ in KeyError -> 0
+    end
+  end
+
   describe "assert without brackets" do
     test "a comparison of a call and a literal" do
       assert two() == 2
@@ -77,6 +121,40 @@ defmodule BareAssertTest do
       end)
       assert_raise(ExUnit.AssertionError, fn ->
         assert_raise(ArgumentError, fn -> raise "not that one" end)
+      end)
+    end
+
+    test "so does flunk, whatever its message" do
+      assert_raise(ExUnit.AssertionError, fn -> flunk("not this way") end)
+      assert_raise(ExUnit.AssertionError, fn -> flunk("key :a not found") end)
+      assert_raise(ExUnit.AssertionError, fn -> flunk("division by zero") end)
+    end
+
+    test "is rescued by its module, which the test names elsewhere too" do
+      assert flunked("gone") == "gone"
+      assert quiet() == "did not hold"
+      assert caught(2) == "argument: too big"
+      assert caught(1) == "fine"
+      assert keyed(%{a: 1}) == 0
+      assert keyed(%{b: 2}) == 2
+      assert_raise(ArgumentError, fn -> raise ArgumentError, "x" end)
+      assert_raise(KeyError, fn -> Map.fetch!(%{a: 1}, :c) end)
+    end
+
+    test "assert_raise of an exception the program declares or raises itself" do
+      assert_raise(ShopError, fn -> raise ShopError end)
+      assert_raise(ShopError, "shop closed", fn -> raise ShopError end)
+      assert_raise(ShopError, "sold out", fn -> served(3) end)
+      assert_raise(ArgumentError, "x", fn -> raise ArgumentError, "x" end)
+      assert_raise(RuntimeError, "plain", fn -> raise "plain" end)
+      assert_raise(ExUnit.AssertionError, fn ->
+        assert_raise(ShopError, fn -> served(1) end)
+      end)
+      assert_raise(ExUnit.AssertionError, fn ->
+        assert_raise(ShopError, fn -> raise ArgumentError, "another" end)
+      end)
+      assert_raise(ExUnit.AssertionError, fn ->
+        assert_raise(ShopError, "sold", fn -> served(3) end)
       end)
     end
 

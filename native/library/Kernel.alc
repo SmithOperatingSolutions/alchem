@@ -890,9 +890,14 @@
 # The failures of the assertions, Elixir's ExUnit.AssertionError: assert
 # and refute that do not hold, and assert_raise given no failure, another
 # one, or another message.
-#: _asserted?/1 needs String.starts_with?/2
+# The message of the last flunk (Kernel.flunk).
+#: _flunked?/1 needs Sys.crc/3 Sys.state/0
+  def _flunked?(m: string): boolean do
+    Sys.peek(Sys.state() + 168) == byte_size(m) + 1 and Sys.peek(Sys.state() + 160) == Sys.crc(Sys.addr(m), byte_size(m), 0)
+  end
+#: _asserted?/1 needs String.starts_with?/2 _flunked?/1
   def _asserted?(m: string): boolean do
-    String.starts_with?(m, "assertion failed") or String.starts_with?(m, "refute failed") or String.starts_with?(m, "Expected exception ") or String.starts_with?(m, "Wrong message for ") or String.starts_with?(m, "expected a failure containing ")
+    Kernel._flunked?(m) or String.starts_with?(m, "assertion failed") or String.starts_with?(m, "refute failed") or String.starts_with?(m, "Expected exception ") or String.starts_with?(m, "Wrong message for ") or String.starts_with?(m, "expected a failure containing ")
   end
 # The library's failures Elixir raises as ArgumentError: of Duration's
 # units and text, and a date or time shifted by units it does not take.
@@ -941,6 +946,7 @@
 #: _exception/1 needs Kernel.binary_part/3 String.starts_with?/2 String.ends_with?/2
   def _exception(m: string): string do
     given = "errors were found at the given arguments:\n\n  * 1st argument: "
+    if String.starts_with?(m, "\u{2}") do binary_part(m, 1, byte_size(m) - 1) else
     if m == "division by zero" or m == "integer power needs a nonnegative exponent" do "bad argument in arithmetic expression" else
       if String.ends_with?(m, " is not an integer") do given <> "not a textual representation of an integer\n" else
         if String.ends_with?(m, " is not a float") do given <> "not a textual representation of a float\n" else
@@ -949,6 +955,7 @@
           end
         end
       end
+    end
     end
   end
 # A value that may be nil used as Elixir uses it (AlchemTyping.present):
@@ -1786,8 +1793,14 @@
     if c do raise("refute failed: the expression is true") end
     {}
   end
-#: flunk/1
+# flunk's failure is an assertion's whatever its message: the program
+# keeps the CRC-32 of its message and its length plus one (Sys.state() +
+# 160 and 168), which Kernel._asserted? knows it by. The message itself is
+# the program's, unchanged.
+#: flunk/1 needs Sys.crc/3 Sys.state/0
   def flunk(m: string): tuple[] do
+    Sys.poke(Sys.state() + 160, Sys.crc(Sys.addr(m), byte_size(m), 0))
+    Sys.poke(Sys.state() + 168, byte_size(m) + 1)
     if m == m do raise(m) end
     {}
   end
@@ -1829,20 +1842,32 @@
 # Elixir's assert_raise(Module, fn) and assert_raise(Module, message, fn):
 # the function fails with an exception of that module (_failed names it by
 # the failure's message), whose message is the one given.
-#: assert_raise/2 form 2 needs _raised_of/1 _failed/1 Atom.to_string/1 String.replace_prefix/3 Sys.q/1
+#: assert_raise/2 form 2 needs _raised_of/1 _failed/1 Atom.to_string/1 String.replace_prefix/3 String.starts_with?/2 Sys.q/1
   def assert_raise(m: atom, f: fn[a]): tuple[] do
     r = Kernel._raised_of(f)
     want = String.replace_prefix(Atom.to_string(m), "Elixir.", "")
     if r == "" do raise("Expected exception " <> want <> " but nothing was raised") end
-    if Kernel._failed(r) != want do raise("Expected exception " <> want <> " but got " <> Kernel._failed(r) <> " (" <> r <> ")") end
+    if not String.starts_with?(r, "\u{2}") and Kernel._failed(r) != want do raise("Expected exception " <> want <> " but got " <> Kernel._failed(r) <> " (" <> r <> ")") end
     {}
   end
-#: assert_raise/3 needs _raised_of/1 _failed/1 _exception/1 Atom.to_string/1 String.replace_prefix/3 Sys.q/1
+# map_size of a record (AlchemTyping.record_call), a struct of the keys
+# its map was written with: how many they are.
+#: _record_size/2
+  def _record_size(r: a, n: integer): integer do
+    if r == r do n else n end
+  end
+# A function run within a try that takes the program's own exception by
+# its type (AlchemTyping.asserted_own).
+#: _raised_as/1
+  def _raised_as(f: fn[a]): a do
+    f()
+  end
+#: assert_raise/3 needs _raised_of/1 _failed/1 _exception/1 Atom.to_string/1 String.replace_prefix/3 String.starts_with?/2 Sys.q/1
   def assert_raise(m: atom, e: string, f: fn[a]): tuple[] do
     r = Kernel._raised_of(f)
     want = String.replace_prefix(Atom.to_string(m), "Elixir.", "")
     if r == "" do raise("Expected exception " <> want <> " but nothing was raised") end
-    if Kernel._failed(r) != want do raise("Expected exception " <> want <> " but got " <> Kernel._failed(r) <> " (" <> r <> ")") end
+    if not String.starts_with?(r, "\u{2}") and Kernel._failed(r) != want do raise("Expected exception " <> want <> " but got " <> Kernel._failed(r) <> " (" <> r <> ")") end
     if Kernel._exception(r) != e do raise("Wrong message for " <> want <> "\nexpected:\n  " <> Sys.q(e) <> "\nactual:\n  " <> Sys.q(Kernel._exception(r))) end
     {}
   end
