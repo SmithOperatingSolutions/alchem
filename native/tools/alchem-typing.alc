@@ -2695,13 +2695,15 @@ defmodule AlchemTyping do
       else
       if "" in typed_values or length(Enum.uniq(typed_values)) < 2 do none else
         pairs = Enum.sort_by(Enum.zip(named, typed_values), fn {k, _} -> k end)
-        record = record_name(Enum.map(pairs, fn {k, _} -> k end))
-        note(c, Note.named("record:" <> Enum.join(Enum.map(pairs, fn {k, _} -> k end), ","), Enum.map(pairs, fn {_, t} -> t end)))
+        keyed = Enum.join(Enum.map(pairs, fn {k, _} -> k end), ",")
+        variant = record_variant(c, pairs)
+        record = record_name(Enum.map(pairs, fn {k, _} -> k end)) <> variant
+        note(c, Note.named(if variant == "" do "record:" <> keyed else "recordv:" <> keyed <> "\u{1F}" <> variant end, Enum.map(pairs, fn {_, t} -> t end)))
         # (A key given nil here, struct-nil: of what a later map gives it,
         # a value that may be nil, as a struct's field is, with_records.)
         Enum.each(Enum.zip(named, its(e, "Args")), fn {k, v} -> if nil_literal?(v) do note(c, Note.named("struct-nil:" <> record <> "." <> k, ["nil"])) end end)
         # Elixir writes the keys in the order of its own: as the map wrote them.
-        note(c, Note.named("record-order:" <> Enum.join(Enum.map(pairs, fn {k, _} -> k end), ","), named))
+        note(c, Note.named("record-order:" <> keyed <> (if variant == "" do "" else "\u{1F}" <> variant end), named))
         # (A record learned while a function's result is: that result is
         # left to a later walk, which knows the record.)
         if not Map.has_key?(c.types, record) do (if c.gathering do some(typed("map[atom,integer]", f)) else (if f.inferring do some(error(mark(at(e, "cannot infer this map's record here yet"), f))) else none end) end) else
@@ -2712,16 +2714,53 @@ defmodule AlchemTyping do
       end
     end
   end
+  # Maps of the same atom keys whose values are of other types,
+  # %{a: 1, b: "x"} and %{a: true, b: 1.5}: a record each. The first the
+  # walks learn is named by the keys alone; another, whose values are not
+  # that one's (a value fits a key given nil before, and a value that may
+  # be nil or a record within fits any), by its values' types after them,
+  # __0 and the types. "" for the
+  # first; one already learned that these values fit otherwise.
+  def record_variant(c: Ctx, pairs: list[tuple[string, string]]): string do
+    keys = Enum.map(pairs, fn {k, _} -> k end)
+    keyed = Enum.join(keys, ",")
+    case Map.get(c.names, "record:" <> keyed) do
+      none -> ""
+      some(held) ->
+        if record_fits?(c, record_name(keys), pairs, held) do "" else
+          others = Enum.sort(Enum.filter(Map.keys(c.names), fn k -> String.starts_with?(k, "recordv:" <> keyed <> "\u{1F}") end))
+          own = "__0" <> Enum.join(Enum.map(pairs, fn {_, t} -> record_word(t) end), "_")
+          case Enum.find(others, fn k -> record_fits?(c, record_name(keys) <> String.slice(k, String.length("recordv:" <> keyed) + 1, 400), pairs, Map.get(c.names, k, none_strings())) end) do
+            some(k) -> String.slice(k, String.length("recordv:" <> keyed) + 1, 400)
+            none -> own
+          end
+        end
+    end
+  end
+  def record_fits?(c: Ctx, record: string, pairs: list[tuple[string, string]], held: list[string]): boolean do
+    loose = fn(t: string): boolean do String.starts_with?(t, "option[") or String.contains?(t, "AlchemRecords.") end
+    length(held) == length(pairs) and Enum.all?(Enum.zip(pairs, held), fn {{k, t}, h} ->
+      t == h or (h == "atom" and Map.has_key?(c.names, "struct-nil:" <> record <> "." <> k)) or loose.(t) or loose.(h)
+    end)
+  end
+  # A type as part of a name: its letters and digits, _ for the rest.
+  def record_word(t: string): string do
+    Enum.join(Enum.map(String.graphemes(t), fn g -> if (g >= "a" and g <= "z") or (g >= "A" and g <= "Z") or (g >= "0" and g <= "9") do g else "_" end end), "")
+  end
   # (A key's ? or ! is no part of a type's name: _q, _b.)
   def record_name(keys: list[string]): string do "AlchemRecords.Map__" <> String.replace(String.replace(Enum.join(keys, "__"), "?", "_q"), "!", "_b") end
   # The records the program's maps make (record_mapping), as structs.
   def with_records(types: map[string, Decl], names: map[string, list[string]]): map[string, Decl] do
-    Enum.reduce(Enum.filter(Enum.sort(Map.keys(names)), fn k -> String.starts_with?(k, "record:") end), types, fn k, sofar ->
-      keys = String.split(String.slice(k, 7, String.length(k) - 7), ",")
+    Enum.reduce(Enum.filter(Enum.sort(Map.keys(names)), fn k -> String.starts_with?(k, "record:") or String.starts_with?(k, "recordv:") end), types, fn k, sofar ->
+      # (recordv: the keys, U+001F and what a record of other values is
+      # named with after them, record_variant.)
+      rest = String.slice(k, if String.starts_with?(k, "recordv:") do 8 else 7 end, String.length(k))
+      parts = String.split(rest, "\u{1F}")
+      keys = String.split(hd(parts), ",")
       held = Map.get(names, k, [])
-      order = Map.get(names, "record-order:" <> String.slice(k, 7, String.length(k) - 7), keys)
+      order = Map.get(names, "record-order:" <> rest, keys)
       typed_keys = Enum.zip(keys, held)
-      name = record_name(keys)
+      name = record_name(keys) <> (if length(parts) > 1 do List.last(parts, "") else "" end)
       fields = Enum.map(order, fn field_name -> %Field{name: field_name, type: record_field(names, name, field_name, case Enum.find(typed_keys, fn {n, _} -> n == field_name end) do
         some({_, typ}) -> typ
         none -> ""
@@ -10231,7 +10270,7 @@ defmodule AlchemTyping do
           Agent.stop(scratch)
           Enum.each(kept_notes, fn n ->
             case n do
-              Note.named(k, _) -> if String.starts_with?(k, "record:") or String.starts_with?(k, "record-order:") or String.starts_with?(k, "struct-nil:") do note(c, n) else false end
+              Note.named(k, _) -> if String.starts_with?(k, "record:") or String.starts_with?(k, "recordv:") or String.starts_with?(k, "record-order:") or String.starts_with?(k, "struct-nil:") do note(c, n) else false end
               _ -> false
             end
           end)
