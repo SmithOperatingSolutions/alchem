@@ -1,0 +1,136 @@
+defmodule KeywordGetSwitchTest do
+  @moduletag area: "OptionParser"
+
+  # Keyword.get, Keyword.fetch and Map.get over the switches a command
+  # line gives: the switch's value where it is there, of whatever type it
+  # holds, else the default, as Elixir gives them.
+  describe "Keyword.get(opts, :name, default)" do
+    test "gives the switch's value where the default is of another type" do
+      {opts, _, _} = OptionParser.parse(["--name", "x", "--n", "3"], strict: [name: :string, n: :integer, f: :float])
+      assert(Keyword.get(opts, :name, 1) == "x")
+      assert(Keyword.get(opts, :n, "none") == 3)
+      assert(Keyword.get(opts, :name, :none) == "x")
+      assert(Keyword.get(opts, :name, 1.5) == "x")
+      assert(inspect(Keyword.get(opts, :name, 1)) == "\"x\"")
+    end
+
+    test "gives the switch's value where the default is of its type" do
+      {opts, _, _} = OptionParser.parse(["--name", "x", "--n", "3", "--f", "2.5"], strict: [name: :string, n: :integer, f: :float])
+      assert(Keyword.get(opts, :name, "d") == "x")
+      assert(Keyword.get(opts, :n, 1) == 3)
+      assert(Keyword.get(opts, :f, 0.5) == 2.5)
+    end
+
+    test "gives the default where the switch is not given" do
+      {opts, _, _} = OptionParser.parse([], strict: [name: :string, n: :integer])
+      assert(Keyword.get(opts, :name, 1) == 1)
+      assert(Keyword.get(opts, :n, 1) == 1)
+      assert(Keyword.get(opts, :name, "d") == "d")
+      assert(Keyword.get(opts, :n, :none) == :none)
+    end
+
+    test "gives false for a boolean switch given false, not the default" do
+      {opts, _, _} = OptionParser.parse(["--no-v"], strict: [v: :boolean])
+      assert(Keyword.get(opts, :v, true) == false)
+      assert(Keyword.get(opts, :v, 1) == false)
+      assert((opts[:v] || true) == true)
+    end
+
+    test "is used as the value it holds" do
+      {opts, _, _} = OptionParser.parse(["--n", "2", "--name", "ada"], strict: [n: :integer, name: :string])
+      n = Keyword.get(opts, :n, 1)
+      name = Keyword.get(opts, :name, "world")
+      assert(n + 1 == 3)
+      assert(n * 2 + 1 == 5)
+      assert(Enum.take([1, 2, 3], n) == [1, 2])
+      assert("Hello, " <> name == "Hello, ada")
+      assert(String.upcase(name) == "ADA")
+      assert("#{name} #{n}" == "ada 2")
+      assert(Keyword.get(opts, :n, 1) > 1)
+    end
+  end
+
+  describe "Keyword.get(opts, :name, default) of the switch's type" do
+    test "is of that type wherever it is used" do
+      {opts, _, _} = OptionParser.parse(["--n", "3", "--f", "2.5", "--v", "--name", "ab"], strict: [n: :integer, f: :float, v: :boolean, name: :string])
+      assert((Keyword.get(opts, :v, false) and true) == true)
+      assert((Keyword.get(opts, :v, false) or false) == true)
+      assert((not Keyword.get(opts, :v, false)) == false)
+      assert(-Keyword.get(opts, :n, 1) == -3)
+      assert(Enum.take(["a", "b", "c", "d"], -Keyword.get(opts, :n, 1)) == ["b", "c", "d"])
+      held = case Keyword.get(opts, :n, 1) do
+        1 -> :one
+        k -> k
+      end
+      assert(held == 3)
+      assert(Float.round(Keyword.get(opts, :f, 0.5), 1) == 2.5)
+      assert(Integer.to_string(Keyword.get(opts, :n, 1)) == "3")
+      assert(String.length(Keyword.get(opts, :name, "d")) == 2)
+      assert(Enum.map(1..Keyword.get(opts, :n, 1), fn i -> i * 2 end) == [2, 4, 6])
+      assert(div(Keyword.get(opts, :n, 1), 2) == 1)
+    end
+
+    test "is the default, of that type, where the switch is not given" do
+      {opts, _, _} = OptionParser.parse([], strict: [n: :integer, f: :float, v: :boolean, mode: :string])
+      assert((Keyword.get(opts, :v, true) and true) == true)
+      assert(-Keyword.get(opts, :n, 2) == -2)
+      assert(Float.round(Keyword.get(opts, :f, 0.25), 1) == 0.3)
+      assert(Atom.to_string(Keyword.get(opts, :speed, :fast)) == "fast")
+    end
+  end
+
+  describe "a switch's value || opts[:name]" do
+    test "gives the value where it is neither nil nor false, else the switch's" do
+      {opts, _, _} = OptionParser.parse(["--n", "3", "--no-v", "--name", "x"], strict: [n: :integer, v: :boolean, name: :string, m: :integer])
+      [{_, n}, {_, v}, {_, name}] = opts
+      assert((v || opts[:n]) == 3)
+      assert((v || opts[:m]) == nil)
+      assert((n || opts[:m]) == 3)
+      assert((name || opts[:n]) == "x")
+      assert(inspect(v || opts[:m]) == "nil")
+    end
+
+    test "is used as the value it holds" do
+      {opts, _, _} = OptionParser.parse(["--n", "3", "--no-v"], strict: [n: :integer, v: :boolean, m: :integer])
+      [{_, _}, {_, v}] = opts
+      assert((v || opts[:m] || 7) == 7)
+      held = v || opts[:n]
+      assert(held + 1 == 4)
+      assert("#{v || opts[:n]}" == "3")
+      assert((opts[:m] || v) == false)
+    end
+  end
+
+  describe "the switches' neighbours" do
+    test "Keyword.get/2 gives the value or nil" do
+      {opts, _, _} = OptionParser.parse(["--name", "x"], strict: [name: :string, n: :integer])
+      assert(Keyword.get(opts, :name) == "x")
+      assert(Keyword.get(opts, :n) == nil)
+    end
+
+    test "Keyword.fetch and Keyword.fetch!" do
+      {opts, _, _} = OptionParser.parse(["--name", "x"], strict: [name: :string, n: :integer])
+      assert(Keyword.fetch(opts, :name) == {:ok, "x"})
+      assert(Keyword.fetch(opts, :n) == :error)
+      assert(Keyword.fetch!(opts, :name) == "x")
+      assert_raise(KeyError, fn -> Keyword.fetch!(opts, :n) end)
+    end
+
+    test "Map.get on a map of the switches" do
+      {opts, _, _} = OptionParser.parse(["--name", "x", "--n", "3"], strict: [name: :string, n: :integer, m: :integer])
+      m = Map.new(opts)
+      assert(Map.get(m, :name, 0) == "x")
+      assert(Map.get(m, :n, 0) == 3)
+      assert(Map.get(m, :m, 0) == 0)
+      assert(Map.get(m, :name) == "x")
+    end
+
+    test "opts[:name] || a default of another type" do
+      {opts, _, _} = OptionParser.parse(["--n", "3"], strict: [n: :integer, name: :string])
+      assert((opts[:n] || "none") == 3)
+      assert((opts[:name] || 0) == 0)
+      assert((opts[:name] || :none) == :none)
+      assert((opts[:name] || 1.5) == 1.5)
+    end
+  end
+end
