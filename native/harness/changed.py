@@ -172,17 +172,19 @@ def verify(compiler):
     with tempfile.TemporaryDirectory(prefix='alchem-changed-') as top:
         alchem = Path(top) / 'alchem'
         builder.build(compiler, alchem, builder.platform_of(compiler).startswith('darwin/'))
+        # A program left out by its text (departed below) is not run: nothing
+        # is checked of what it gives.
+        departed = {number for number, case in enumerate(held['cases']) if started(case[0]) or elixir_cased(case[0])}
         with ThreadPoolExecutor(4) as pool:
-            found = list(pool.map(lambda case: made.ran(alchem, case[0]), held['cases']))
-    departed = {number for number, case in enumerate(held['cases']) if started(case[0]) or elixir_cased(case[0])}
+            found = list(pool.map(lambda numbered: None if numbered[0] in departed and numbered[0] not in refused else made.ran(alchem, numbered[1][0]), enumerate(held['cases'])))
     # Elixir's rebinding (x = x + 1, a parameter or an arm that names a
     # variable bound outside) and variables named as alchem's builtins: what
     # the pinned compiler refused for them runs, or is refused with a place.
-    rebound = {number for number, case in enumerate(held['cases']) if case[1] != 0 and REBOUND.search(case[2]) and (found[number][0] == 0 or re.search(r'\.alc:\d+:\d+: ', found[number][1]))}
+    rebound = {number for number, case in enumerate(held['cases']) if number not in departed and case[1] != 0 and REBOUND.search(case[2]) and (found[number][0] == 0 or re.search(r'\.alc:\d+:\d+: ', found[number][1]))}
     departed |= rebound
     # A text that compares what inspect gives with a string written as the
     # reference wrote an option or a result: Elixir writes it otherwise.
-    inspected = {number for number, case in enumerate(held['cases']) if writes_options(case[0]) and not alike(found[number], case)}
+    inspected = {number for number, case in enumerate(held['cases']) if number not in departed and writes_options(case[0]) and not alike(found[number], case)}
     departed |= inspected
     wrong = [(number, case[0][-400:], case[1:], given) for number, (case, given) in enumerate(zip(held['cases'], found))
              if number not in refused and number not in departed and not alike(given, case)]

@@ -40,6 +40,9 @@ def main(arguments):
         if reference:
             theirs,their_left=commands.scene(reference,files,lines,True)
             departs=[i for i,(ours,its) in enumerate(zip(runs,theirs)) if ours!=its]
+            # A program alchem took and could not compile is no answer meant.
+            bare=[lines[i] for i in departs if any(commands.BARE in text for text in runs[i][1:])]
+            assert not bare,(name,'alchem could not compile a program it took',bare)
             if departs:scene['departs']=departs
             if left!=their_left:scene['departs_left']=True
         scenes.append(scene)

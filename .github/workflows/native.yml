@@ -608,6 +608,48 @@ jobs:
           test "$out" = '["a", "b c"]'
           test "$status" = 3
 
+  gate-audit:
+    # The gates' times over the last five pull request runs that ran them
+    # (native/scripts/gate-budget.py --audit): a rise one run cannot tell
+    # from the spread of the runners shows in the medians of five.
+    name: Gate time audit
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: read
+    defaults:
+      run:
+        shell: bash
+        working-directory: native
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Audit the last runs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          logs="$RUNNER_TEMP/gate-logs"
+          mkdir -p "$logs"
+          found=0
+          # Runs that skipped the gates (inputs already verified) hold none,
+          # and another job of a run may have failed where the gates passed:
+          # the last five whose two parts of the gates both passed are audited.
+          for run in $(gh run list --repo "$GITHUB_REPOSITORY" --workflow native.yml --event pull_request --status completed --limit 30 --json databaseId --jq '.[].databaseId'); do
+            : > "$logs/$run.log"
+            for job in $(gh run view "$run" --repo "$GITHUB_REPOSITORY" --json jobs --jq '.jobs[] | select(.name | startswith("Gates without")) | .databaseId'); do
+              gh api "repos/$GITHUB_REPOSITORY/actions/jobs/$job/logs" >> "$logs/$run.log"
+            done
+            if [ "$(grep -c 'Quick check passed' "$logs/$run.log")" = 2 ]; then
+              found=$((found + 1))
+            else
+              rm "$logs/$run.log"
+            fi
+            [ "$found" -lt 5 ] || break
+          done
+          python3 scripts/gate-budget.py --audit "$logs"/*.log
+
   record:
     # Every job passed, the macOS and Windows ones skipped where the change
     # does not need them: the inputs are recorded as verified, by an

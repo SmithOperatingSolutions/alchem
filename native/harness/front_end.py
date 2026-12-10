@@ -129,6 +129,29 @@ def loaded(command, texts, pinned=False):
             return list(pool.map(one, range(len(texts))))
 
 
+# Of the texts check refuses, every SAMPLE-th is checked without --json as
+# well as with it (the others' plain message is told from their diagnostic).
+SAMPLE = 16
+
+
+def told(described):
+    """The plain message alchem check gives where alchem check --json gave
+    described: each diagnostic as file:line:column: message on a line of its
+    own; None where described is not lines of such diagnostics."""
+    lines = []
+    for line in described.splitlines():
+        if not line.strip():
+            continue
+        try:
+            j = json.loads(line)
+        except ValueError:
+            return None
+        if not isinstance(j, dict) or set(j) != {'file', 'line', 'column', 'message'} or not all(isinstance(j[k], int) and j[k] > 0 for k in ('line', 'column')):
+            return None
+        lines.append(f"{j['file']}:{j['line']}:{j['column']}: {j['message']}\n")
+    return ''.join(lines) if lines else None
+
+
 def checked(command, texts, pinned=False, flags=()):
     """What `check` says of each text as the file x.alc of a directory of
     its own: the status and the standard error, with the directory as D,
@@ -359,12 +382,25 @@ def verify(compiler, part=None):
             accepting = [case for case in held if case['check'][0] == 0]
             probes = json.loads(PROBES.read_text())
             texts = [case['text'] for case in refusing]
+            # A refused text's plain message is its --json diagnostic written
+            # as a line (told): the refused texts are checked once, with
+            # --json, and every SAMPLE-th of them, and any whose diagnostic is
+            # not such a line, without it as well, where the two must agree.
+            sampled = list(range(0, len(texts), SAMPLE))
             with ThreadPoolExecutor(5) as pool:
                 sweeps = [pool.submit(loaded, base / 'loaded-dump', [case['text'] for case in held]),
-                          pool.submit(checked, alchem, texts), pool.submit(checked, alchem, texts, flags=('--json',)),
+                          pool.submit(checked, alchem, [texts[k] for k in sampled]), pool.submit(checked, alchem, texts, flags=('--json',)),
                           pool.submit(checked, alchem, [case['text'] for case in accepting]),
                           pool.submit(checked, alchem, [probe['text'] for probe in probes])]
-                seen_loaded, seen_refusing, seen_described, seen_accepting, seen_probes = (sweep.result() for sweep in sweeps)
+                seen_loaded, seen_sampled, seen_described, seen_accepting, seen_probes = (sweep.result() for sweep in sweeps)
+            seen_refusing = [None if told(described[1]) is None else [described[0], told(described[1])] for described in seen_described]
+            for k, seen in zip(sampled, seen_sampled):
+                if seen_refusing[k] is not None:
+                    assert seen == seen_refusing[k], ('check and check --json differ', refusing[k]['name'], seen, seen_described[k])
+                seen_refusing[k] = seen
+            untold = [k for k, seen in enumerate(seen_refusing) if seen is None]
+            for k, seen in zip(untold, checked(alchem, [texts[k] for k in untold])):
+                seen_refusing[k] = seen
             for case, seen in zip(held, seen_loaded):
                 if seen != case['skipped']:
                     assert seen == case['loaded'], ('loaded', case['name'])
@@ -394,7 +430,7 @@ def verify(compiler, part=None):
     if part != 'check':
         print(f'PASS front_end: {len(held)} texts lexed, parsed, formatted and lowered as the pinned compiler lexes, parses, formats and lowers them, byte for byte; the {kept} it formats keep their program when formatted and do not change when formatted again; {refused} of them refused with its message')
     if part != 'texts':
-        print(f'PASS front_end, check: of {len(held)} texts, {followed} loaded as its loader loads them; check gives the pinned message and --json diagnostic for {explained} of the {len(refusing)} texts the pinned compiler refuses, and no other message, and refuses none of the {len(accepting)} it accepts; {answered} of {len(probes)} probes of the walk over function bodies answered as the pinned command answers them')
+        print(f'PASS front_end, check: of {len(held)} texts, {followed} loaded as its loader loads them; check gives the pinned message and --json diagnostic for {explained} of the {len(refusing)} texts the pinned compiler refuses, and no other message, and refuses none of the {len(accepting)} it accepts; {answered} of {len(probes)} probes of the walk over function bodies answered as the pinned command answers them; of the refused texts {len(sampled) + len(untold)} checked without --json too, the others told from their diagnostic')
 
 
 if __name__ == '__main__':

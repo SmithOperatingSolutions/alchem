@@ -93,11 +93,23 @@ gate in the pull request jobs, the median of several runs, and
 they may not pass: the gates every pull request runs, and all of them. A
 new gate comes with its time; a change whose times add up to more than a
 sum takes the time from another gate, and one that raises a sum against
-the main branch fails. In those jobs a gate that takes far more than its
-time (twice and a minute, or the gates together a third and a minute)
-fails the run. `gate-budget.py --refresh LOG...`
-measures the times again from the logs of three or more runs and lowers
-the sums to what they then add up to.
+the main branch fails. Time comes off only by measuring: a change that
+removes a gate or lowers a time measures the times again too, since the
+work a gate gave up may have gone to another. `gate-budget.py --refresh
+LOG...` measures the times again from the logs of three or more runs,
+lowers the sums to what they then add up to, and writes what they were
+measured from (the budget's `measured`).
+
+One run spreads widely: the runner and the gates that run beside a gate
+move its time, over the CI runs of 2026-12 to 1.29 times its median, and
+the sum of a run's gates to 1.05 times. So in the pull request jobs a run
+fails where a gate of a minute or more takes half again and half a minute
+over its time (a smaller gate twice and a minute), or the gates together a
+seventh and a minute over theirs. A smaller rise that stays is
+found by the nightly audit (`gate-budget.py --audit`, the job Gate time
+audit), over the last five pull request runs that ran the gates: a gate
+whose median is a tenth and five seconds over its time, or the medians of
+the gates a fourteenth over the sum of their times, fails it.
 
 ## Memory and time
 
