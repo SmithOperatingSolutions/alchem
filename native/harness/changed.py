@@ -148,12 +148,17 @@ SIGILED = re.compile(r"""~[scw][/|"'(\[{<][^\n]*\\|~c[/|"'(\[{<][^\n]*#\{|~w(?:\
 DURATIONED = re.compile(r'\bDuration\.(?:new!|microseconds|from_iso8601!?|to_iso8601|to_string)(?!\w)|\.shift\(')
 
 
+# A float JSON writes (1.0, where the reference wrote 1) and Base's ignore:
+# :whitespace, which the reference refused.
+ENCODED = re.compile(r'JSON\.encode!?\(JSON\.float\(|\bignore: :whitespace\b')
+
+
 def elixir_cased(text):
     """Whether a text zips a list written out, changes the case of a rune
-    of the special casing or writes a sigil that reads escapes: what alchem
-    gives follows Elixir there."""
+    of the special casing, writes a sigil that reads escapes, a float as
+    JSON or Base's ignore: option: what alchem gives follows Elixir there."""
     cased = re.search(r'\b(?:upcase|downcase|capitalize)\b', text) and any(c in text for c in SPECIAL)
-    return bool(ZIPPED.search(text) or cased or SIGILED.search(text) or DURATIONED.search(text))
+    return bool(ZIPPED.search(text) or cased or SIGILED.search(text) or DURATIONED.search(text) or ENCODED.search(text))
 
 
 def verify(compiler):

@@ -61,25 +61,25 @@ import threads
 
 ROOT = Path(__file__).resolve().parents[1]
 REPOSITORY = ROOT.parent
-FLOOR = 901
+FLOOR = 905
 # Each module's floor, as FLOOR is the whole's (tenths of a percent): no
 # module may run less, and a floor only goes up (held).
 # The modules of processes, sockets and timers get one function's room
 # below what the suites run, as one of their functions may run or not by
 # time (a retry, a timeout); the others none.
 MODULE_FLOORS = {
-    'ANSI': 1000, 'Agent': 967, 'Atom': 1000, 'Base': 967, 'Binary': 896,
+    'ANSI': 1000, 'Agent': 967, 'Atom': 1000, 'Base': 1000, 'Binary': 896,
     'Calendar': 1000, 'Crypto': 1000, 'Date': 1000, 'DateTime': 1000,
     'DiskStore': 970, 'Duration': 1000, 'DynamicSupervisor': 977,
     'Enum': 996, 'ErlangMath': 980, 'File': 1000, 'Function': 1000,
-    'Gen': 1000, 'HTTP': 931, 'IO': 977, 'Integer': 1000, 'JSON': 896,
-    'Kernel': 771, 'Keyword': 980, 'List': 1000, 'Logger': 1000, 'Map': 1000,
+    'Gen': 1000, 'HTTP': 931, 'IO': 1000, 'Integer': 1000, 'JSON': 900,
+    'Kernel': 775, 'Keyword': 980, 'List': 1000, 'Logger': 1000, 'Map': 1000,
     'MapSet': 920, 'Markup': 1000, 'NIF': 916, 'NaiveDateTime': 1000,
     'Node': 392, 'OptionParser': 800, 'Path': 1000, 'Port': 966,
     'Process': 890, 'Range': 1000, 'Regex': 975, 'Registry': 982,
     'Server': 960, 'Stream': 1000, 'String': 980, 'Supervisor': 974,
     'System': 1000, 'TCP': 879, 'TLS': 751, 'Task': 964, 'Testing': 925,
-    'Time': 1000, 'UDP': 923, 'URI': 918, 'Version': 1000,
+    'Time': 1000, 'UDP': 923, 'URI': 1000, 'Version': 1000,
     'WebSocket': 978,
 }
 # The functions the suites cannot run on Linux, where the count is taken,
@@ -100,6 +100,8 @@ WRITTEN_BY_COMPILER = 'the compiler writes the call itself, directly, piped or i
 UNREACHABLE = {
     **{f'Bitwise.{name}': INLINE for name in ('band/2', 'bor/2', 'bxor/2', 'bnot/1', 'bsl/2', 'bsr/2')},
     **{name: WRITTEN_BY_COMPILER for name in ('Enum.each/2', 'Enum.concat/2 form 4', 'List.last/2')},
+    # (IO.gets is the compiler's Kernel._gets, &IO.gets/1 too.)
+    'IO.gets/1': WRITTEN_BY_COMPILER,
     **{name: WINDOWS for name in (
     'Path._wsep/1', 'Path._wat/2', 'Path._wsub/3', 'Path._wslash/1',
     'Path._wfrom/1', 'Path._wfold/2', 'Path._wfold_at/3', 'Path._wup/1',

@@ -178,4 +178,81 @@ defmodule IoModuleTest do
       assert(IO.iodata_length(["ab", "c"]) == 3)
     end
   end
+
+  describe "a file as Elixir's IO writes it" do
+    test "write, puts and binwrite to a file give :ok" do
+      path = scratch("elixir_write.txt")
+      {:ok, file} = File.open(path, [:write])
+      assert IO.write(file, "a") == :ok
+      assert IO.puts(file, "b") == :ok
+      assert IO.binwrite(file, "c") == :ok
+      assert IO.write(file, "") == :ok
+      assert Enum.map(["d", "e"], fn t -> IO.write(file, t) end) == [:ok, :ok]
+      File.close(file)
+      assert File.read!(path) == "ab\ncde"
+      File.rm(path)
+    end
+
+    test "a write to a closed file fails as ErlangError" do
+      path = scratch("elixir_closed.txt")
+      {:ok, file} = File.open(path, [:write])
+      File.close(file)
+      assert_raise(ErlangError, fn -> IO.write(file, "x") end)
+      assert_raise(ErlangError, fn -> IO.puts(file, "x") end)
+      assert_raise(ErlangError, fn -> IO.binwrite(file, "x") end)
+      said = try do
+        IO.write(file, "x")
+        "written"
+      rescue
+        e in ErlangError -> Exception.message(e)
+      end
+      assert said == "Erlang error: :terminated"
+      File.rm(path)
+    end
+  end
+
+  describe "a line read as Elixir's IO reads it" do
+    test "a line of a file ends in a newline where the file has \\r\\n" do
+      path = holding("crlf.txt", "a\r\nb\r\nc\rd\n\r\ne")
+      {:ok, file} = File.open(path, [:read])
+      assert IO.binread(file, :line) == "a\n"
+      assert IO.gets(file, "") == "b\n"
+      assert IO.read(file, :line) == "c\rd\n"
+      assert IO.read(file, :line) == "\n"
+      assert IO.read(file, :line) == "e"
+      assert IO.read(file, :line) == :eof
+      assert IO.gets(file, "") == :eof
+      File.close(file)
+      {:ok, again} = File.open(path, [:read])
+      assert IO.read(again, :line) == "a\n"
+      assert IO.read(again, :eof) == "b\nc\rd\n\ne"
+      File.close(again)
+      File.rm(path)
+    end
+
+    test "a line of a file read by IO.gets used as a string" do
+      path = Path.join(System.tmp_dir!(), "io2_twin_gets.txt")
+      File.write!(path, " one \r\ntwo")
+      {:ok, file} = File.open(path, [:read])
+      assert String.trim(IO.gets(file, "")) == "one"
+      assert String.length(IO.gets(file, "")) == 3
+      File.close(file)
+      File.rm(path)
+    end
+
+    test "lines without \\r are read as they are" do
+      path = holding("lf.txt", "one\ntwo")
+      {:ok, file} = File.open(path, [:read])
+      assert IO.gets(file, "") == "one\n"
+      assert IO.read(file, :line) == "two"
+      File.close(file)
+      path2 = holding("empty.txt", "")
+      {:ok, empty} = File.open(path2, [:read])
+      assert IO.read(empty, :line) == :eof
+      assert IO.read(empty, :eof) == :eof
+      File.close(empty)
+      File.rm(path)
+      File.rm(path2)
+    end
+  end
 end

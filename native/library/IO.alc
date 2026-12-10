@@ -36,7 +36,9 @@
     IO.write(d, t)
   end
 # Standard input: a line with its line break, or all of it.
-#: read/1 needs Sys.busy/0 Sys.getl/0 Sys.got/0 Sys.pad/0 Sys.rest/0
+# A line read ends in \n where the input has \r\n, and what is read to
+# the end has its \r\n read as \n, as Elixir's line reads give them.
+#: read/1 needs Sys.busy/0 Sys.getl/0 Sys.got/0 Sys.pad/0 Sys.rest/0 _lf/1 _lfs/1
   def read(how: atom): option[string] do
     Sys.pad()
     if how != :line and how != :eof and how != :all do raise("IO.read takes :line, :eof or a number of characters") end
@@ -45,7 +47,15 @@
     t = if how == :line or Sys.busy() == 1 do Sys.got() else IO.read_all() end
     if byte_size(t) > 16777216 do raise("input exceeds 16777216 bytes") end
     if how != :line and Sys.busy() == 1 do if not String.valid?(t) do System.halt(73) end end
-    if t == "" do none else some(t) end
+    if t == "" do none else some(if how == :line do IO._lf(t) else IO._lfs(t) end) end
+  end
+#: _lf/1 needs String.ends_with?/2 Kernel.binary_part/3
+  def _lf(t: string): string do
+    if String.ends_with?(t, "\r\n") do Kernel.binary_part(t, 0, byte_size(t) - 2) <> "\n" else t end
+  end
+#: _lfs/1 needs String.replace/3
+  def _lfs(t: string): string do
+    String.replace(t, "\r\n", "\n")
   end
 #: read/1 form 2 needs Sys.chars/1 Sys.got/0 Sys.pad/0
   def read(c: integer): option[string] do
@@ -60,7 +70,7 @@
     if d != :stdio do raise("IO.read reads :stdio, or a file opened with File.open") end
     IO.read(how)
   end
-#: read/2 form 2 needs Sys.got/0 Sys.line/1 Sys.load/1 Sys.pad/0 Sys.take/2
+#: read/2 form 2 needs Sys.got/0 Sys.line/1 Sys.load/1 Sys.pad/0 Sys.take/2 _lf/1 _lfs/1
   def read(f: file, how: atom): option[string] do
     h = f.at
     if Sys.peek(h + 8) == 1 do raise("the file is closed") end
@@ -69,7 +79,7 @@
     if how == :line do Sys.line(h) else Sys.take(h, Sys.peek(h + 24) - Sys.peek(h + 16)) end
     if how != :line do Sys.load(Sys.peek(h)) end
     t = Sys.got()
-    if t == "" do none else some(t) end
+    if t == "" do none else some(if how == :line do IO._lf(t) else IO._lfs(t) end) end
   end
 #: read/2 form 3 needs Sys.got/0 Sys.pad/0 Sys.runes/2
   def read(f: file, c: integer): option[string] do
@@ -136,6 +146,9 @@
     if d != :stdio do raise("IO.getn reads :stdio") end
     IO.getn(p, c)
   end
+# The library's gets, which the tools call (alchem alx): the line without
+# its break. A program's IO.gets, and &IO.gets/1, is the compiler's
+# Kernel._gets, which keeps it as Elixir's does.
 #: gets/1
   def gets(p: string): option[string] do
     IO.write(p)

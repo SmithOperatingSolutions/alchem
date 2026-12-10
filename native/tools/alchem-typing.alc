@@ -4494,7 +4494,7 @@ defmodule AlchemTyping do
   def rescued_in(c: Ctx, p: AlchemJson.J, plain: AlchemJson.J): result[tuple[string, AlchemJson.J], tuple[string, string]] do
     kind = tx(p, "Type")
     if String.starts_with?(kind, "[") do rescued_any(c, p, plain, String.split(String.slice(kind, 1, String.length(kind) - 2), ", ")) else
-    if kind in ["ArithmeticError", "ArgumentError", "BadBooleanError", "BadMapError", "KeyError", "MatchError", "CaseClauseError", "Enum.OutOfBoundsError", "Enum.EmptyError", "OptionParser.ParseError", "FunctionClauseError", "Protocol.UndefinedError", "ExUnit.AssertionError"] and not own_error?(c, kind) do
+    if kind in ["ArithmeticError", "ArgumentError", "BadBooleanError", "BadMapError", "KeyError", "MatchError", "CaseClauseError", "Enum.OutOfBoundsError", "Enum.EmptyError", "OptionParser.ParseError", "FunctionClauseError", "Protocol.UndefinedError", "ExUnit.AssertionError", "ErlangError"] and not own_error?(c, kind) do
       # Elixir's exception of a failure of the runtime, which the program
       # does not raise itself: the arm takes a failure of that kind, its
       # message bound (-39, Kernel._failed).
@@ -4512,7 +4512,7 @@ defmodule AlchemTyping do
   # the program does not raise itself, the arm given the failure's message
   # (-39 of them all, Kernel._failed).
   def rescued_any(c: Ctx, p: AlchemJson.J, plain: AlchemJson.J, kinds: list[string]): result[tuple[string, AlchemJson.J], tuple[string, string]] do
-    runtime = ["ArithmeticError", "ArgumentError", "BadBooleanError", "BadMapError", "KeyError", "MatchError", "CaseClauseError", "Enum.OutOfBoundsError", "Enum.EmptyError", "OptionParser.ParseError", "FunctionClauseError", "Protocol.UndefinedError", "RuntimeError", "ExUnit.AssertionError"]
+    runtime = ["ArithmeticError", "ArgumentError", "BadBooleanError", "BadMapError", "KeyError", "MatchError", "CaseClauseError", "Enum.OutOfBoundsError", "Enum.EmptyError", "OptionParser.ParseError", "FunctionClauseError", "Protocol.UndefinedError", "RuntimeError", "ExUnit.AssertionError", "ErlangError"]
     case Enum.find(kinds, fn k -> not (k in runtime) or own_error?(c, k) end) do
       some(k) -> error(at(p, "rescue of a list takes the exceptions of the runtime's failures, which the program does not raise itself; " <> k <> " is not one; write an arm of its own for it"))
       none ->
@@ -8076,7 +8076,7 @@ defmodule AlchemTyping do
       end
     else none_map() end
     b0 = named_types(c, entry, args, b00)
-    order = if entry.name == "Enum.into" and length(args) == 3 do [0, 2, 1] else Enum.map(Enum.with_index(args), fn {_, i} -> i end) end
+    order = if entry.name == "Enum.into" and length(args) == 3 do [0, 2, 1] else empty_later(args) end
     # (&f/1 of a function of the program whose types are inferred, given
     # beside [] or %{}, which says nothing of them, Enum.map([], &explode/1):
     # what its body does with each parameter, used_hint.)
@@ -8091,7 +8091,11 @@ defmodule AlchemTyping do
           {head, inner} = split(param)
           if head == "enum" do
             member_type = Enum.at(inner, 0, "")
-            expected = if tx(arg, "Kind") == "list" and its(arg, "Args") == [] and resolved?(member_type, vars, b) do "list[" <> instantiate(member_type, vars, b) <> "]" else present_list(c, arg, entry.name, scope, now) end
+            emptied_list = tx(arg, "Kind") == "list" and its(arg, "Args") == [] and resolved?(member_type, vars, b)
+            expected = if emptied_list do "list[" <> instantiate(member_type, vars, b) <> "]" else present_list(c, arg, entry.name, scope, now) end
+            # (An empty list a later argument typed, Enum.member?([], 1): the
+            # compiler is given it typed, witnessed.)
+            if emptied_list and typed_after?(args, i) do witnessed(c, arg, expected) end
             case empty_retry(c, arg, args, entry.name, scope, expected, now, gathered_ex(c, arg, scope, expected, now)) do
               error(s) -> error(s)
               ok({t0, next}) ->
@@ -8557,6 +8561,11 @@ defmodule AlchemTyping do
       note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), "_calendar", -59))
       "result[" <> hd(parts) <> ",atom]"
     else
+    if name in ["IO.write", "IO.puts", "IO.binwrite"] and result == "result[tuple[],string]" and not result_spelling?(c) do
+      # A write to a file: Elixir's :ok, failing as ErlangError (Kernel._written).
+      note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), "_written", -59))
+      "atom"
+    else
     if not String.starts_with?(name, "File.") or head != "result" or Enum.at(parts, 1, "") != "string" do result else
     # (rm_rf and cp_r fail with the file as well, {:error, reason, file},
     # where the function does not write Alchem's ok(...) and error(...).)
@@ -8567,6 +8576,7 @@ defmodule AlchemTyping do
       done = hd(parts) == "tuple[]"
       note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), if done do "_done" else "" end, -59))
       if done do "Binary.file_done" else "result[" <> hd(parts) <> ",atom]" end
+    end
     end
     end
     end
@@ -8680,16 +8690,25 @@ defmodule AlchemTyping do
     name in ["IO.read", "IO.binread", "IO.getn"]
   end
   def gets_call(c: Ctx, e: AlchemJson.J, scope: map[string, string], want: string, f: Flow): result[tuple[string, Flow], tuple[string, string]] do
-    case each(c, its(e, "Args"), scope, (if length(its(e, "Args")) == 2 do ["atom", "string"] else ["string"] end), f) do
+    args = its(e, "Args")
+    device = if length(args) == 2 and quietly(c, hd(args), scope, "", f) == some("file") do "file" else "atom" end
+    case each(c, args, scope, (if length(args) == 2 do [device, "string"] else ["string"] end), f) do
       error(s) -> error(s)
       ok({_, next}) ->
-        note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), if want == "string" do "Kernel._gets_line" else "Kernel._gets" end, -4))
+        made = if device == "file" do "Kernel._gets_file" else "Kernel._gets" end
+        note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), if want == "string" do made <> "_line" else made end, -4))
         typed(if want == "string" do "string" else "Binary.read" end, next)
     end
   end
   def read_note?(n: Note, line: integer, column: integer): boolean do
     case n do
-      Note.tagged(_, l, k, made, fields) -> if (fields == -59 and made == "_read") or (fields == -4 and made == "Kernel._gets") do l == line and k == column else false end
+      Note.tagged(_, l, k, made, fields) -> if (fields == -59 and made == "_read") or (fields == -4 and made in ["Kernel._gets", "Kernel._gets_file"]) do l == line and k == column else false end
+      _ -> false
+    end
+  end
+  def gets_file_note?(n: Note): boolean do
+    case n do
+      Note.tagged(_, _, _, made, _) -> made == "Kernel._gets_file"
       _ -> false
     end
   end
@@ -8704,8 +8723,10 @@ defmodule AlchemTyping do
       if not call do
         if present(c, e, if want == "string" do "Kernel._line" else "Kernel._unread" end) do want else "" end
       else
+        filed = Enum.any?(Agent.get(c.notes, fn held -> held end), fn n -> read_note?(n, line, column) and gets_file_note?(n) end)
         Agent.update(c.notes, fn held -> Enum.filter(held, fn n -> not read_note?(n, line, column) end) end)
-        if want == "string" do note(c, Note.tagged(current_source(c), line, column, if name == "IO.gets" do "Kernel._gets_line" else "_read_line" end, if name == "IO.gets" do -4 else -59 end)) end
+        gets_made = if filed do "Kernel._gets_file_line" else "Kernel._gets_line" end
+        if want == "string" do note(c, Note.tagged(current_source(c), line, column, if name == "IO.gets" do gets_made else "_read_line" end, if name == "IO.gets" do -4 else -59 end)) end
         want
       end
     end
@@ -10594,6 +10615,25 @@ defmodule AlchemTyping do
     end
   end
 
+  # The order a library call's arguments are typed in: [] or %{} after the
+  # plain values that follow it, which may say what it holds, List.last([],
+  # 0) and Enum.concat([], [1]), but before a function given after them,
+  # whose parameters it may type.
+  def empty_later(args: list[AlchemJson.J]): list[integer] do
+    start: tuple[list[integer], list[integer]] = {[], []}
+    sorted = Enum.reduce(Enum.with_index(args), start, fn pair, sofar -> empty_placed(elem(pair, 0), elem(pair, 1), elem(sofar, 0), elem(sofar, 1)) end)
+    elem(sorted, 0) ++ elem(sorted, 1)
+  end
+  # Whether the empty literal at i was typed after a plain value that
+  # follows it (empty_later).
+  def typed_after?(args: list[AlchemJson.J], i: integer): boolean do
+    Enum.any?(Enum.drop(args, i + 1), fn a -> not empty_literal?(a) and not (tx(a, "Kind") in ["lambda", "capture", "funcref"]) end)
+  end
+  def empty_placed(a: AlchemJson.J, i: integer, typed_first: list[integer], waiting: list[integer]): tuple[list[integer], list[integer]] do
+    if empty_literal?(a) do {typed_first, waiting ++ [i]} else
+      if tx(a, "Kind") in ["lambda", "capture", "funcref"] do {typed_first ++ waiting ++ [i], []} else {typed_first ++ [i], waiting} end
+    end
+  end
   # An accumulator started empty, f([], n) or f(%{}, n): the parameter is
   # of the type its first use in the function makes it ([x | acc],
   # Map.put(acc, k, v), acc ++ list: used_type), the other parameters of
