@@ -102,10 +102,10 @@ measured from (the budget's `measured`).
 
 One run spreads widely: the runner and the gates that run beside a gate
 move its time, over the CI runs of 2026-12 to 1.29 times its median, and
-the two parts of one run were on runners a third apart. So in the pull
-request jobs a run fails only where a gate takes twice and a minute over
-its time, or the gates together a third and a minute over theirs. A
-smaller rise that stays is
+the sum of a run's gates to 1.05 times. So in the pull request jobs a run
+fails where a gate of a minute or more takes half again and half a minute
+over its time (a smaller gate twice and a minute), or the gates together a
+seventh and a minute over theirs. A smaller rise that stays is
 found by the nightly audit (`gate-budget.py --audit`, the job Gate time
 audit), over the last five pull request runs that ran the gates: a gate
 whose median is a tenth and five seconds over its time, or the medians of

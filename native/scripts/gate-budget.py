@@ -115,18 +115,19 @@ def problems(seconds, budget, before, gates, when, before_seconds=None):
 
 def over(took, seconds=None):
     """What a run's gates took (name: seconds) that is far over their times:
-    twice and a minute for a gate, a third and a minute for the sum. One run
-    spreads widely (over the CI runs of 2026-12-09 and 10, a gate to 1.29
-    times its median, and the two parts of one run on runners a third
-    apart); a smaller rise kept over several runs is audit's."""
+    a gate of a minute or more half again and half a minute over, a smaller
+    one twice and a minute, the sum a seventh and a minute. One run of the
+    pull request jobs spreads that far on its own (a gate to 1.29 times its
+    median, the sum to 1.05 times, over the CI runs of 2026-12-09 and 10);
+    a smaller rise kept over several runs is audit's."""
     seconds = seconds if seconds is not None else json.loads(SECONDS.read_text())
     said = []
     for g, t in sorted(took.items()):
         allowed = seconds.get(g, 60)
-        if t > max(2 * allowed, allowed + 60):
+        if t > (1.5 * allowed + 30 if allowed >= 60 else max(2 * allowed, allowed + 60)):
             said.append(f'{g} took {t:.0f} s, its time is {allowed} s (scripts/gate-seconds.json)')
     allowed = sum(seconds.get(g, 60) for g in took)
-    if sum(took.values()) > allowed * 4 / 3 + 60:
+    if sum(took.values()) > allowed * 1.15 + 60:
         said.append(f'the gates took {sum(took.values()):.0f} s together, their times add up to {allowed} s')
     return said
 
@@ -198,6 +199,14 @@ def examples():
     assert [p.split(',')[0] for p in over({'a': 10, 'b': 20, 'big': 601}, seconds)] == ['big took 601 s', 'the gates took 631 s together']
     assert over({'a': 71, 'b': 20}, seconds) == ['a took 71 s, its time is 10 s (scripts/gate-seconds.json)']
     assert [p.split(',')[0] for p in over({'a': 60, 'b': 80}, seconds)] == ['the gates took 140 s together']
+    # A gate of a minute or more is held closer: half again and half a
+    # minute, the run's sum a seventh and a minute (the CI runs of 2026-12
+    # spread to 1.29 times a gate's median, and to 1.05 times the sum's).
+    assert [p.split(',')[0] for p in over({'a': 10, 'b': 20, 'big': 481}, seconds)] == ['big took 481 s', 'the gates took 511 s together']
+    assert [p.split(',')[0] for p in over({'a': 30, 'b': 60, 'big': 470}, seconds)] == ['the gates took 560 s together']
+    assert over({'a': 10, 'b': 20, 'big': 409}, seconds) == []
+    assert [p.split(',')[0] for p in over({'a': 10, 'b': 20, 'big': 413}, seconds)] == ['the gates took 443 s together']
+    assert over({'a': 10, 'b': 20, 'big': 340}, seconds) == []
     # A rise kept over several runs: the medians of five or more runs, a
     # gate of a minute or more a tenth and five seconds over its time, or the
     # sum a fourteenth over theirs.
