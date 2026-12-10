@@ -39,7 +39,7 @@ CASES = ROOT / 'harness/programs.json.xz'
 DIFFERENCES = ROOT / 'harness/programs-differences.tsv'
 REFUSED = 'refused: '
 # The most cases that may be listed as differing from Elixir.
-LISTED = 305
+LISTED = 241
 # Why a listed case differs, and what the difference is. Each is wrong (a
 # value Elixir does not give, or one where Elixir fails: to mend), message
 # (both fail, and alchem's failure says something else: to mend) or
@@ -49,20 +49,11 @@ CAUSES = {
     'boolean-keyword': ('wrong', 'inspect writes a list of {true, x} and {false, x} as tuples; Elixir as a keyword list, [true: x]'),
     'charlist-unwritten': ('wrong', 'inspect writes a list of 255 sevens, and a list of integers that may be nil, as a list; Elixir as a charlist'),
     'chunk-while': ('wrong', "Enum.chunk_while's functions give {some(chunk) or none, state} and an option; Elixir's give {:cont, chunk, state}, {:cont, state} or {:halt, state}"),
-    'count-empty-pattern': ('wrong', 'String.count(text, "") is 0; Elixir counts the places between graphemes, one more than there are graphemes'),
-    'parse-beside-own-result': ('wrong', "Integer.parse and Float.parse give {:error, message} in a function that matches Alchem's own ok(...) or error(...); :error elsewhere, as Elixir's"),
-    'slide-out-of-range': ('wrong', 'Enum.slide to an index past the end fails; Elixir gives a list'),
-    'sort-order-unasked': ('wrong', 'a sort of fewer than two elements fails on an order that is neither :asc nor :desc; Elixir never asks the order of them'),
-    'split-other-option': ('wrong', 'String.split fails on an option of another name; Elixir passes it over'),
     # Wrong values: alchem gives a value where Elixir fails.
-    'ansi-number': ('wrong', "IO.ANSI's cursor functions and color_background write a number below zero (or past 255); Elixir raises FunctionClauseError"),
     'json-no-encoder': ('wrong', 'JSON.encode! writes a tuple as an array; Elixir raises Protocol.UndefinedError'),
     'length-of-no-list': ('wrong', 'length of a map or a tuple counts its entries; Elixir raises ArgumentError'),
-    'pad-negative': ('wrong', 'String.pad_leading and pad_trailing to a count below zero give the text; Elixir raises FunctionClauseError'),
-    'replace-empty-match': ('wrong', 'String.replace_leading and replace_trailing of "" give the text; Elixir raises ArgumentError'),
-    'slice-negative-step': ('wrong', 'Enum.slice by a range that steps down gives elements; Elixir raises ArgumentError'),
     # Both fail, and what alchem's failure says is its own.
-    'message-arithmetic': ('message', 'a division by zero says "division by zero", and a number past what the system holds "integer overflow" or a panic of the runtime; Elixir "bad argument in arithmetic expression" and "a system limit has been reached"'),
+    'message-arithmetic': ('message', 'a number past what the system holds is a panic of the runtime; Elixir says "a system limit has been reached"'),
     'message-calendar': ('message', "a date, time or zone that cannot be: Elixir's messages name the reason (cannot build date, reason: :invalid_date; cannot parse ... as date; Calendar.ISO's clause)"),
     'message-erlang-argument': ('message', 'a text that is no number: Elixir\'s ArgumentError says "errors were found at the given arguments" and which'),
     'message-function-clause': ('message', "an argument a function has no clause for: Elixir's FunctionClauseError names the function, alchem says what the argument must be"),
@@ -70,12 +61,12 @@ CAUSES = {
     'message-other': ('message', "other failures whose text is alchem's own: a digit out of its base, a precision out of 0..15, an empty list's first or last, a limit below one, JSON.encode!'s options"),
     'message-out-of-bounds': ('message', 'an index out of bounds: Elixir says the position and the enumerable, alchem "out of bounds error" alone'),
     'message-time-unit': ('message', "a unit of time that is none: Elixir's message lists its units and ends with the one given"),
-    'message-version': ('message', 'a version or requirement that is none: Elixir writes a colon before the text, "invalid version: "'),
     # Recorded in docs/elixir-parity.md.
     'ansi-format-text': ('documented', 'IO.ANSI.format gives a string; Elixir chardata'),
     'integer-64-bit': ('documented', "an integer is 64 bits, and arithmetic past them fails; Elixir's integers grow"),
+    'parse-beside-own-result': ('documented', "Integer.parse and Float.parse give {:error, message} in a function that writes Alchem's own ok(...) or error(...); :error elsewhere, as Elixir's"),
     'option-beside-fetch': ('documented', "Alchem's own some(x) joined with a fetch's {:ok, x} or :error reads the fetch as an option: :error is nil"),
-    'refused-unreached': ('documented', 'a call refused when compiled is refused where the program never reaches it; Elixir fails only when it runs the call'),
+    'refused-unreached': ('documented', 'a call refused when compiled (MapSet.to_list of a list) is refused where the program never reaches it; Elixir fails only when it runs the call'),
     'zip-unwritten': ('documented', "Enum.zip/1 of a list of lists that is not written out gives lists, since a tuple's size is part of its type"),
 }
 

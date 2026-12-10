@@ -407,7 +407,7 @@ def program(cases):
         out += [f'  def c{number}(): string do'] + ['    ' + part for line in lines for part in line.split('\n')] + ['  end', '']
         for i in range(first, len(out)):
             of[i + 1] = number
-    out += ['  def shown(n: integer, f: fn[string]): tuple[] do', '    text = try do', '      f()', '    rescue', '      m -> "failed: " <> m', '    end', '    IO.puts("#{n} " <> inspect(text))', '    {}', '  end', '', '  def main() do']
+    out += ['  def shown(n: integer, f: fn[string]): tuple[] do', '    text = try do', '      f()', '    rescue', '      e -> "failed: " <> Exception.message(e)', '    end', '    IO.puts("#{n} " <> inspect(text))', '    {}', '  end', '', '  def main() do']
     out += [f'    shown({number}, fn -> c{number}() end)' for number, _ in cases]
     out += ['    IO.puts("end")', '  end', 'end', '']
     return '\n'.join(out), of
