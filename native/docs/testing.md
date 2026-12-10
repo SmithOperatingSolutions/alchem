@@ -56,6 +56,45 @@ container. A change to `check.sh` or to those jobs is made to both.
 A pull request whose inputs passed these jobs before is not checked again
 (`.github/scripts/native-verified.sh`).
 
+## Gates run where their files changed
+
+Four gates take minutes and are reached by few changes. Each runs where a
+file it reads has changed since the change left `origin/main`, and in every
+nightly and requested run, a release's among them; elsewhere it is *not
+needed*, which `verify-quick.py` says at its start and in its last line,
+and which is neither a pass nor a skip:
+
+| Gate | Runs where these changed |
+|---|---|
+| `source_capacity` | the compiler (`implementations/alchem` but the library's packed text) |
+| `arm64`, from x86-64 under QEMU | the compiler; the ARM64 job runs this gate on an ARM64 machine on every pull request |
+| `check_growth` (32,000 functions against 4,000) | the compiler and the front end (`tools/`) |
+| `front_end` (lexer, parser, formatter and lowering over 3,004 texts) | the compiler, the front end, the library and the programs that dump them |
+
+and each where its own module of `harness/`, a module that imports or a
+file of `harness/` or `scripts/` those name changed. The table is `WHEN`
+in `verify-quick.py`; `--every` runs them all, `--since REF` measures the
+change from another commit, and a gate asked for by name runs. Where git
+cannot say what changed, every gate runs. `scripts/gates-covered.py`
+requires that no gate is lost so: that each of these has files that exist,
+that the jobs run them all nightly and on request, and that the first part
+of `front_end` names every file its programs import.
+
+## The time the gates take
+
+The gates' time is a budget that only goes down (`scripts/gate-budget.py`,
+which `verify-quick.py` runs before it builds anything).
+`scripts/gate-seconds.json` holds each gate's seconds in the pull request
+jobs, the median of several runs, and `scripts/gate-budget.json` two sums
+they may not pass: the gates every pull request runs, and all of them. A
+new gate comes with its time; a change whose times add up to more than a
+sum takes the time from another gate, and one that raises a sum against
+the main branch fails. In those jobs a gate that takes far more than its
+time (twice and a minute, or the gates together a third and a minute:
+runners differ by a fifth) fails the run. `gate-budget.py --refresh LOG...`
+measures the times again from the logs of three or more runs and lowers
+the sums to what they then add up to.
+
 ## Against Elixir
 
 What the language gains now that the Go reference is frozen is tested
@@ -175,7 +214,8 @@ gate's share of the processors; a gate run alone takes every processor.
 `harness/` reaches the gates that import it, at any depth, and a file of
 `harness/` or a folder of `tests/` the gates that name it. A change to the
 compiler, the library, the tools or anything else reaches every gate, and
-then all are run. A pull request runs them all.
+then all are run. A pull request runs them all, but for the four [run
+where their files changed](#gates-run-where-their-files-changed).
 
 ## Emulation
 
@@ -202,18 +242,20 @@ none of whose lines ran (`spec/alchem-testing-gen.md`). The aim is to
 reach every function with a test, so that the native compiler needs no
 other implementation to be trusted.
 
-How much of the library the suites run is a gate of its own,
-`harness/library_coverage.py` (`library_coverage`), which holds the
+How much of the library the suites run is measured by the gate `fixtures`
+(`harness/library_coverage.py`), which holds the
 measure where Go's coverage gate held the Go compiler's. It builds `alchem`
 from a copy of the library in which every function but Sys's starts by
 writing its number, once per program, to the file `ALCHEM_LIBRARY_COVER`
-names; runs the programs of `tests/elixir` (as Alchem and as Elixir writes
-them), `tests/programs`, the test files of `tests/fixtures`, and the tests of
-`examples/kv` with it; and counts the
+names; runs the test files of `tests/fixtures`, the programs of
+`tests/programs` and the tests of `examples/kv` with it, once (the run
+that checks them is the run that counts; the nightly and requested runs
+run the test files with `alchem` as it is released too), and the programs
+of `tests/elixir` (as Alchem and as Elixir writes them); and counts the
 functions that ran. A function is the library's unit here, one `#:` entry:
 a function counts once one of its clauses has run. Its `FLOOR` (in tenths
-of a percent) only moves up: below it the gate fails, and five tenths or
-more above it too, until the floor is moved. `--table` prints the share of
+of a percent) only moves up: below it the gate fails. On its own it
+measures with a run of the suites of its own; `--table` prints the share of
 each module and `--missed` the functions of each that did not run:
 
 ```sh

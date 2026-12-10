@@ -62,6 +62,7 @@ The layout of the index, every offset a u24 from its start:
        of `length, name of the appended module`, u24 list of its guard (0
        for none)"""
 import base64
+import collections
 from pathlib import Path
 import re
 
@@ -142,23 +143,27 @@ def compress(texts):
     raw=sorted({b for t in texts for b in t if b>=128})
     table=[(255,b) for b in raw]
     alias={b:128+i for i,b in enumerate(raw)}
-    coded=[[alias.get(b,b) for b in t] for t in texts]
+    # Every symbol is below 255, so a text is a byte string: its pairs are
+    # counted and replaced by the interpreter's own loops (bytes.replace
+    # takes the pairs from the left, none overlapping, as a loop would).
+    coded=[bytes(alias.get(b,b) for b in t) for t in texts]
+    # The pairs of each text are counted once, and again only for the texts
+    # a replacement changes.
+    each=[collections.Counter(zip(t,t[1:])) for t in coded]
+    counts=collections.Counter()
+    for found in each:counts.update(found)
     while len(table)<127:
-        counts={}
-        for t in coded:
-            for pair in zip(t,t[1:]):counts[pair]=counts.get(pair,0)+1
         if not counts:break
         best=max(sorted(counts),key=counts.get)
         if counts[best]<4:break
         code=128+len(table);table.append(best)
-        merged=[]
-        for t in coded:
-            out=[];i=0
-            while i<len(t):
-                if i+1<len(t) and (t[i],t[i+1])==best:out.append(code);i+=2
-                else:out.append(t[i]);i+=1
-            merged.append(out)
-        coded=merged
+        pair=bytes(best)
+        for i,t in enumerate(coded):
+            if pair in t:
+                coded[i]=t.replace(pair,bytes([code]))
+                counts.subtract(each[i])
+                each[i]=collections.Counter(zip(coded[i],coded[i][1:]))
+                counts.update(each[i])
     # A byte of the compiler's source costs by its decimal digits, so the
     # symbols are numbered by how often they occur: the commonest ten are
     # one digit. order gives the symbol behind each number.

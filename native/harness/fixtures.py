@@ -14,11 +14,14 @@ compiler/syntax/builtins.go) needs neither its arity nor an expected type.
 from concurrent.futures import ThreadPoolExecutor
 from importlib.util import module_from_spec, spec_from_file_location
 from pathlib import Path
+import os
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 from elixir_forms import optioned
+import library_coverage
 import threads
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -612,6 +615,23 @@ def verify(compiler):
         alchem = base / 'alchem'
         builder.build(compiler, alchem, builder.platform_of(compiler).startswith('darwin/'))
         env = {'PATH': '/usr/bin:/bin', 'HOME': str(base)}
+        # The test files, the programs of tests/programs and the tests of
+        # examples/kv run once, with the alchem whose library counts the
+        # functions run (harness/library_coverage.py, whose floor is
+        # checked below), made while the checks before them run. It counts
+        # with Linux x86-64's system calls: elsewhere alchem itself runs
+        # them and nothing is counted. In the nightly and requested runs
+        # alchem as it is released runs the test files as well.
+        library_coverage.examples()
+        counts = sys.platform == 'linux' and builder.platform_of(compiler) == 'linux/amd64'
+        every = os.environ.get('ALCHEM_EVERY_GATE') == '1'
+        hits = base / 'hits'
+        making = ThreadPoolExecutor(1)
+        made = making.submit(library_coverage.counting, compiler, base) if counts else None
+
+        def suites():
+            """(the alchem that runs the suites, its environment)."""
+            return (made.result()[0], dict(env, ALCHEM_LIBRARY_COVER=str(hits))) if counts else (alchem, env)
 
         def check(path):
             done = subprocess.run([str(alchem), 'check', str(path)], capture_output=True, text=True, env=env, timeout=600)
@@ -768,14 +788,15 @@ def verify(compiler):
             parts[i].append(path)
             sizes[i] += path.stat().st_size
 
-        def tests(i):
-            where = base / 'fixtures' / f'part{i}'
+        def tests(i, released=False):
+            where = base / ('released' if released else 'fixtures') / f'part{i}'
             where.mkdir(parents=True)
             for path in parts[i]:
                 shutil.copy(path, where / path.name)
+            runner, given = (alchem, env) if released else suites()
             # Each part's alchem test takes its share of the threads, as
             # alchem test would otherwise run a file per processor in each.
-            done = subprocess.run([str(alchem), 'test', '-jobs', str(max(1, threads.count() // len(parts))), f'fixtures/part{i}'], capture_output=True, text=True, cwd=base, env=env, timeout=1800)
+            done = subprocess.run([str(runner), 'test', '-jobs', str(max(1, threads.count() // len(parts))), f'{where.parent.name}/part{i}'], capture_output=True, text=True, cwd=base, env=given, timeout=1800)
             counted = re.search(r'^(\d+) tests, 0 failures$', done.stdout, re.M)
             assert done.returncode == 0 and counted, (done.returncode, done.stdout[-3000:], done.stderr[-1000:])
             return int(counted.group(1))
@@ -787,17 +808,25 @@ def verify(compiler):
             for name in ('main.alc', 'client.alc'):
                 done = subprocess.run([str(alchem), 'check', name], capture_output=True, text=True, cwd=base / 'kv', env=env, timeout=600)
                 assert done.returncode == 0, (name, done.stdout + done.stderr)
-            done = subprocess.run([str(alchem), 'test', '-jobs', str(threads.count()), 'test'], capture_output=True, text=True, cwd=base / 'kv', env=env, timeout=1800)
+            runner, given = suites()
+            done = subprocess.run([str(runner), 'test', '-jobs', str(threads.count()), 'test'], capture_output=True, text=True, cwd=base / 'kv', env=given, timeout=1800)
             assert done.returncode == 0 and re.search(r'^\d+ tests, 0 failures$', done.stdout, re.M), (done.returncode, done.stdout[-3000:], done.stderr[-1000:])
 
         def programs():
             shutil.copytree(ROOT / 'tests/programs', base / 'programs')
-            done = subprocess.run([str(alchem), 'test', '-jobs', str(threads.count()), 'programs'], capture_output=True, text=True, cwd=base, env=env, timeout=1800)
+            runner, given = suites()
+            done = subprocess.run([str(runner), 'test', '-jobs', str(threads.count()), 'programs'], capture_output=True, text=True, cwd=base, env=given, timeout=1800)
             passed = done.stdout.count('PASS ')
             assert done.returncode == 0 and passed == len(list((ROOT / 'tests/programs').glob('*.alc'))), (done.returncode, done.stdout[-3000:], done.stderr[-1000:])
             return passed
 
+        def counted_programs():
+            # What the programs of tests/elixir call counts too.
+            failed = library_coverage.programs(made.result()[0], base, hits) if counts else []
+            assert not failed, failed
+
         jobs = [(lambda i=i: tests(i)) for i in range(len(parts))] + [kv, programs]
+        jobs += [counted_programs] + [(lambda i=i: tests(i, True)) for i in range(len(parts) if counts and every else 0)]
         jobs += [(lambda path=path: check(path)) for path in alone]
         jobs += [(lambda c=c: reference(*c)) for c in REFERENCES] + [held, kept, kept_guards, kept_fitting, kept_functions, kept_forms, kept_spelled, kept_keyword_blocks, refused_logic, refused_keys, refused_tested, together, regexes, fetched]
         # Checked in the order of the text before: the programs checked, the
@@ -809,7 +838,12 @@ def verify(compiler):
         counted = sum(results[:len(parts)])
         passed = results[len(parts) + 1]
         assert counted >= TESTS, (counted, TESTS)
-    print(f'fixtures: {counted} tests pass, {passed} programs give what they should, {len(alone)} programs are accepted, {len(REFERENCES)} builtins are referred to')
+        making.shutdown()
+        covered = ''
+        if counts:
+            total, ran, _ = library_coverage.measured(hits, made.result()[1])
+            covered = '; ' + library_coverage.share_checked(total, ran)
+    print(f'fixtures: {counted} tests pass, {passed} programs give what they should, {len(alone)} programs are accepted, {len(REFERENCES)} builtins are referred to{covered}')
 
 
 if __name__ == '__main__':
