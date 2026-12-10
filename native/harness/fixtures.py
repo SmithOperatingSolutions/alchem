@@ -603,6 +603,20 @@ end
 '''
 
 
+FLUNK_MARK = '''defmodule FlunkMarkTest do
+  def two(), do: 2
+
+  test "a flunk with a runtime failure's text" do
+    assert_raise(ExUnit.AssertionError, fn -> flunk("division by zero") end)
+  end
+
+  test "the runtime failure itself, in another test" do
+    assert_raise(ArithmeticError, fn -> two() / (two() - 2) end)
+  end
+end
+'''
+
+
 def verify(compiler, part=None):
     """part 'checks' is what is checked of single programs and commands,
     'suites' (the gate suites, harness/suites.py) the test files, the
@@ -784,6 +798,17 @@ def verify(compiler, part=None):
             done = subprocess.run([str(alchem), 'check', 'b.alc'], capture_output=True, text=True, cwd=work, env=fenv, timeout=600)
             assert done.returncode != 0 and f'{files}/broken.alc:3:' in done.stdout + done.stderr and 'E_COMPILE' not in done.stdout + done.stderr, done
 
+        def flunk_marks():
+            # A flunk's mark (Kernel.flunk) is the test's own: a later test
+            # whose runtime failure has the flunk's text fails as that
+            # failure, whichever order the seed gives the two tests.
+            work = base / 'work' / 'flunk_marks'
+            work.mkdir(parents=True)
+            (work / 'flunk_mark_test.alc').write_text(FLUNK_MARK)
+            for seed in range(1, 7):
+                done = subprocess.run([str(alchem), 'test', '-seed', str(seed), 'flunk_mark_test.alc'], capture_output=True, text=True, cwd=work, env=env, timeout=600)
+                assert done.returncode == 0 and re.search(r'^2 tests, 0 failures$', done.stdout, re.M), (seed, done.stdout[-1500:], done.stderr[-500:])
+
         def regexes():
             _, done = program('regexes', REGEXES, ['run'], None)
             assert (done.returncode, done.stdout, done.stderr) == (0, 'true\n"x+"\ntrue\n"y"\n"z"\n["a", "b"]\n', ''), done
@@ -850,7 +875,7 @@ def verify(compiler, part=None):
         ran += [(lambda i=i: tests(i, True)) for i in range(len(parts) if counts and every else 0)]
         ran += [lambda: elixir(True)] if compares and counts and every else []
         checked = [(lambda path=path: check(path)) for path in alone]
-        checked += [(lambda c=c: reference(*c)) for c in REFERENCES] + [held, kept, kept_guards, kept_fitting, kept_functions, kept_forms, kept_spelled, kept_keyword_blocks, refused_logic, refused_keys, refused_tested, together, regexes, fetched, kv]
+        checked += [(lambda c=c: reference(*c)) for c in REFERENCES] + [held, kept, kept_guards, kept_fitting, kept_functions, kept_forms, kept_spelled, kept_keyword_blocks, refused_logic, refused_keys, refused_tested, together, regexes, flunk_marks, fetched, kv]
         # Checked in the order of the text before: the programs checked, the
         # references and the programs formatted and run, then the tests,
         # the programs and kv's tests.
