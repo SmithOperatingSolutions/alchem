@@ -66,7 +66,7 @@ import threads
 
 ROOT = Path(__file__).resolve().parents[1]
 REPOSITORY = ROOT.parent
-FLOOR = 968
+FLOOR = 969
 # Each module's floor, as FLOOR is the whole's (tenths of a percent): no
 # module may run less, and a floor only goes up (held).
 # The modules of processes, sockets and timers get one function's room
@@ -79,7 +79,7 @@ MODULE_FLOORS = {
     'Calendar': 1000, 'Crypto': 1000, 'Date': 1000, 'DateTime': 1000,
     'DiskStore': 970, 'Duration': 1000, 'DynamicSupervisor': 977, 'Enum': 996,
     'ErlangMath': 980, 'File': 1000, 'Function': 1000, 'Gen': 1000,
-    'HTTP': 942, 'IO': 1000, 'Integer': 1000, 'JSON': 915, 'Kernel': 920,
+    'HTTP': 942, 'IO': 1000, 'Integer': 1000, 'JSON': 915, 'Kernel': 923,
     'Keyword': 1000, 'List': 1000, 'Logger': 1000, 'Map': 1000, 'MapSet': 920,
     'Markup': 1000, 'NIF': 1000, 'NaiveDateTime': 1000, 'Node': 987,
     'OptionParser': 800, 'Path': 1000, 'Port': 966, 'Process': 923,
