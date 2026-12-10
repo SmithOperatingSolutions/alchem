@@ -858,11 +858,19 @@
 # ArithmeticError, a key not found a KeyError, a value a protocol does not
 # take a Protocol.UndefinedError), any other a RuntimeError.
 # A rescue arm of one of these exceptions is given the failure's message
-# (AlchemTyping.rescued_in).
-#: _failed/1 needs String.starts_with?/2 String.ends_with?/2 String.contains?/2 _argument?/1 _asserted?/1
+# (AlchemTyping.rescued_in). A failure that carries its kind (_raise_kind)
+# is of that kind, whatever its message.
+#: _failed/1 needs _failed_in/2 _running/0
   def _failed(m: string): string do
+    Kernel._failed_in(Kernel._running(), m)
+  end
+# The kind of the failure m of the process whose record is p (0: none).
+#: _failed_in/2 needs String.starts_with?/2 String.ends_with?/2 String.contains?/2 _argument?/1 _asserted?/1 _kind_of/2
+  def _failed_in(p: integer, m: string): string do
+    carried = Kernel._kind_of(p, m)
+    if carried != "" do carried else
     if Kernel._asserted?(m) do "ExUnit.AssertionError" else
-    if m == "division by zero" or m == "integer power needs a nonnegative exponent" do "ArithmeticError" else
+    if m == "division by zero" or m == "integer power needs a nonnegative exponent" or m == "bad argument in arithmetic expression" do "ArithmeticError" else
     if String.starts_with?(m, "expected a boolean on left-side of ") do "BadBooleanError" else
       if m == "the list is empty" or m == "argument error" or String.ends_with?(m, " is not an integer") or String.ends_with?(m, " is not a float") or Kernel._argument?(m) do "ArgumentError" else
         if m == "map key not found" or (String.starts_with?(m, "key ") and (String.ends_with?(m, " not found") or String.contains?(m, " not found in:\n\n"))) do "KeyError" else
@@ -886,18 +894,55 @@
       end
     end
     end
+    end
   end
-# The failures of the assertions, Elixir's ExUnit.AssertionError: assert
-# and refute that do not hold, and assert_raise given no failure, another
-# one, or another message.
-# The message of the last flunk (Kernel.flunk).
-#: _flunked?/1 needs Sys.crc/3 Sys.state/0
-  def _flunked?(m: string): boolean do
-    Sys.peek(Sys.state() + 168) == byte_size(m) + 1 and Sys.peek(Sys.state() + 160) == Sys.crc(Sys.addr(m), byte_size(m), 0)
-  end
-#: _asserted?/1 needs String.starts_with?/2 _flunked?/1
+# The failures of assert that do not hold, which the compiler makes
+# (native-testing.alc), Elixir's ExUnit.AssertionError. The library's own
+# assertions carry their kind (_raise_kind).
+#: _asserted?/1 needs String.starts_with?/2
   def _asserted?(m: string): boolean do
-    Kernel._flunked?(m) or String.starts_with?(m, "assertion failed") or String.starts_with?(m, "refute failed") or String.starts_with?(m, "Expected exception ") or String.starts_with?(m, "Wrong message for ") or String.starts_with?(m, "expected a failure containing ")
+    String.starts_with?(m, "assertion failed")
+  end
+# A failure whose message does not tell its kind (an assertion's: flunk,
+# refute, assert_raise; File.Error) carries it: the failing process's
+# record holds the kind's name (word 384) and the address of the message
+# raised (392), or, where the program runs no processes, the program's
+# state (words 160 and 168); _kind_of gives the kind for that failure
+# alone, so a later failure of another message is not taken for it.
+#: _raise_kind/2 needs _carrying/2
+  def _raise_kind(k: string, m: string): tuple[] do
+    if Kernel._carrying(k, m) == m do raise(m) end
+    {}
+  end
+# A message raise is then given, carrying the kind k: raise(Kernel.
+# _carrying(k, m)) where the raise must stand in for a value.
+#: _carrying/2 needs _kind_at/1 _running/0
+  def _carrying(k: string, m: string): string do
+    at = Kernel._kind_at(Kernel._running())
+    Sys.poke(at, Sys.__word(k))
+    Sys.poke(at + 8, Sys.addr(m))
+    m
+  end
+# Where the kind of a failure of the process whose record is p is kept.
+#: _kind_at/1 needs Sys.state/0
+  def _kind_at(p: integer): integer do
+    if p == 0 do Sys.state() + 160 else p + 384 end
+  end
+# The kind the failure m carries in the process whose record is p; "" for
+# none.
+#: _kind_of/2 needs _kind_at/1
+  def _kind_of(p: integer, m: string): string do
+    at = Kernel._kind_at(p)
+    if Sys.peek(at) == 0 or Sys.peek(at + 8) != Sys.addr(m) do "" else
+      k: string = Sys.__cast(Sys.peek(at))
+      k
+    end
+  end
+# The record of the process running; 0 where the program runs none.
+#: _running/0 needs Sys.state/0
+  def _running(): integer do
+    g = Sys.peek(Sys.state() + 96)
+    if g == 0 do 0 else Sys.peek(g) end
   end
 # The library's failures Elixir raises as ArgumentError: of Duration's
 # units and text, and a date or time shifted by units it does not take.
@@ -943,10 +988,11 @@
   end
 # Exception.message of a failure's message, as Elixir writes the message of
 # the runtime's failures; any other as it is.
-#: _exception/1 needs Kernel.binary_part/3 String.starts_with?/2 String.ends_with?/2
+#: _exception/1 needs Kernel.binary_part/3 String.starts_with?/2 String.ends_with?/2 String.split/2 Enum.join/2 Enum.drop/2
   def _exception(m: string): string do
     given = "errors were found at the given arguments:\n\n  * 1st argument: "
     if String.starts_with?(m, "\u{2}") do binary_part(m, 1, byte_size(m) - 1) else
+    if String.starts_with?(m, "\u{3}") do Enum.join(Enum.drop(String.split(m, "\u{3}"), 2), "\u{3}") else
     if m == "division by zero" or m == "integer power needs a nonnegative exponent" do "bad argument in arithmetic expression" else
       if String.ends_with?(m, " is not an integer") do given <> "not a textual representation of an integer\n" else
         if String.ends_with?(m, " is not a float") do given <> "not a textual representation of a float\n" else
@@ -955,6 +1001,7 @@
           end
         end
       end
+    end
     end
     end
   end
@@ -1788,21 +1835,16 @@
     # The bytes from from, as they are: a string is its bytes in a row.
     if size == 0 do "" else Sys.text(Sys.addr(text) + from, size) end
   end
-#: refute/1
+#: refute/1 needs _raise_kind/2
   def refute(c: boolean): tuple[] do
-    if c do raise("refute failed: the expression is true") end
+    if c do Kernel._raise_kind("ExUnit.AssertionError", "refute failed: the expression is true") end
     {}
   end
-# flunk's failure is an assertion's whatever its message: the program
-# keeps the CRC-32 of its message and its length plus one (Sys.state() +
-# 160 and 168), which Kernel._asserted? knows it by. The message itself is
-# the program's, unchanged.
-#: flunk/1 needs Sys.crc/3 Sys.state/0
+# flunk's failure is an assertion's whatever its message, which is the
+# program's, unchanged (_raise_kind).
+#: flunk/1 needs _raise_kind/2
   def flunk(m: string): tuple[] do
-    Sys.poke(Sys.state() + 160, Sys.crc(Sys.addr(m), byte_size(m), 0))
-    Sys.poke(Sys.state() + 168, byte_size(m) + 1)
-    if m == m do raise(m) end
-    {}
+    Kernel._raise_kind("ExUnit.AssertionError", m)
   end
 # min and max of two values of any type with an order; the compiler has code
 # of its own for integers, booleans, strings and floats.
@@ -1840,15 +1882,27 @@
     {}
   end
 # Elixir's assert_raise(Module, fn) and assert_raise(Module, message, fn):
-# the function fails with an exception of that module (_failed names it by
-# the failure's message), whose message is the one given.
-#: assert_raise/2 form 2 needs _raised_of/1 _failed/1 Atom.to_string/1 String.replace_prefix/3 String.starts_with?/2 Sys.q/1
+# the function fails with an exception of that module (_raised_kind),
+# whose message is the one given.
+#: assert_raise/2 form 2 needs _raised_by/1 _raised_kind/3 _exception/1 _raise_kind/2 Atom.to_string/1 String.replace_prefix/3
   def assert_raise(m: atom, f: fn[a]): tuple[] do
-    r = Kernel._raised_of(f)
+    {failed, r, t} = Kernel._raised_by(f)
     want = String.replace_prefix(Atom.to_string(m), "Elixir.", "")
-    if r == "" do raise("Expected exception " <> want <> " but nothing was raised") end
-    if not String.starts_with?(r, "\u{2}") and Kernel._failed(r) != want do raise("Expected exception " <> want <> " but got " <> Kernel._failed(r) <> " (" <> r <> ")") end
+    if not failed do Kernel._raise_kind("ExUnit.AssertionError", "Expected exception " <> want <> " but nothing was raised") end
+    got = Kernel._raised_kind(t, r, want)
+    if got != want do Kernel._raise_kind("ExUnit.AssertionError", "Expected exception " <> want <> " but got " <> got <> " (" <> Kernel._exception(r) <> ")") end
     {}
+  end
+# The kind of the failure r of the process t: want where the function was
+# given within a try that took the exception asserted (the byte 2 before
+# the message, AlchemTyping.asserted_own), the program's own exception
+# named between bytes 3 where it took another, else what the failure
+# carries or its message tells (_failed_in).
+#: _raised_kind/3 needs _failed_in/2 String.starts_with?/2 String.split/2 Enum.at/3
+  def _raised_kind(t: integer, r: string, want: string): string do
+    if String.starts_with?(r, "\u{2}") do want else
+      if String.starts_with?(r, "\u{3}") do Enum.at(String.split(r, "\u{3}"), 1, "") else Kernel._failed_in(t, r) end
+    end
   end
 # map_size of a record (AlchemTyping.record_call), a struct of the keys
 # its map was written with: how many they are.
@@ -1862,21 +1916,26 @@
   def _raised_as(f: fn[a]): a do
     f()
   end
-#: assert_raise/3 needs _raised_of/1 _failed/1 _exception/1 Atom.to_string/1 String.replace_prefix/3 String.starts_with?/2 Sys.q/1
+#: assert_raise/3 needs _raised_by/1 _raised_kind/3 _exception/1 _raise_kind/2 Atom.to_string/1 String.replace_prefix/3 Sys.q/1
   def assert_raise(m: atom, e: string, f: fn[a]): tuple[] do
-    r = Kernel._raised_of(f)
+    {failed, r, t} = Kernel._raised_by(f)
     want = String.replace_prefix(Atom.to_string(m), "Elixir.", "")
-    if r == "" do raise("Expected exception " <> want <> " but nothing was raised") end
-    if not String.starts_with?(r, "\u{2}") and Kernel._failed(r) != want do raise("Expected exception " <> want <> " but got " <> Kernel._failed(r) <> " (" <> r <> ")") end
-    if Kernel._exception(r) != e do raise("Wrong message for " <> want <> "\nexpected:\n  " <> Sys.q(e) <> "\nactual:\n  " <> Sys.q(Kernel._exception(r))) end
+    if not failed do Kernel._raise_kind("ExUnit.AssertionError", "Expected exception " <> want <> " but nothing was raised") end
+    got = Kernel._raised_kind(t, r, want)
+    if got != want do Kernel._raise_kind("ExUnit.AssertionError", "Expected exception " <> want <> " but got " <> got <> " (" <> Kernel._exception(r) <> ")") end
+    if Kernel._exception(r) != e do Kernel._raise_kind("ExUnit.AssertionError", "Wrong message for " <> want <> "\nexpected:\n  " <> Sys.q(e) <> "\nactual:\n  " <> Sys.q(Kernel._exception(r))) end
     {}
   end
-# The failure a function ends its process with, "" where it returns.
-#: _raised_of/1 needs Testing._spawn/1 Testing._ran/1 Task._yield/2 Process._reason/1
-  def _raised_of(f: fn[a]): string do
+# Whether a function fails, run in a process of its own; the failure; the
+# process's record, which holds the kind the failure carries. A failure
+# with an empty message fails too where it carries its kind (flunk("")).
+#: _raised_by/1 needs Testing._spawn/1 Testing._ran/1 Task._yield/2 Process._reason/1 _kind_of/2
+  def _raised_by(f: fn[a]): tuple[boolean, string, integer] do
     w: fn[integer] = fn(): integer do Testing._ran(f) end
     t = Testing._spawn(w)
-    if Task._yield(t, -1) == 1 do "" else Process._reason(t) end
+    k = Task._yield(t, -1)
+    r = if k == 1 do "" else Process._reason(t) end
+    {k != 1 or Sys.peek(t + 384) != 0 and Sys.peek(t + 392) != 0 and Kernel._kind_of(t, r) != "", r, t}
   end
 # What the function writes to standard output goes to a file in memory
 # (memfd_create) that descriptor 1 names meanwhile. The record c: 1 once

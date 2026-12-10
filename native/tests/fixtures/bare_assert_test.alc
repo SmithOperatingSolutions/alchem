@@ -50,6 +50,96 @@ defmodule BareAssertTest do
     end
   end
 
+  # A flunk of a runtime failure's text, rescued, then that failure itself
+  # in the same process: the second is the runtime's, not an assertion.
+  def flunked_then_divided(text, d) do
+    first =
+      try do
+        flunk(text)
+        "not raised"
+      rescue
+        _ -> "rescued"
+      end
+
+    second =
+      try do
+        div(1, d)
+        "fine"
+      rescue
+        _ in ExUnit.AssertionError -> "assertion"
+        _ in ArithmeticError -> "arithmetic"
+      end
+
+    {first, second}
+  end
+
+  def clause(1), do: :one
+
+  def errored(n), do: {:error, n}
+
+  # Each kind of failure, by a name for it.
+  def fail_with(kind, n) do
+    case kind do
+      "runtime" ->
+        raise "boom"
+
+      "argument" ->
+        String.to_integer("x#{n}")
+        :none
+
+      "arithmetic" ->
+        div(1, n)
+        :none
+
+      "key" ->
+        Map.fetch!(%{a: n}, :b)
+        :none
+
+      "match" ->
+        {:ok, _} = errored(n)
+        :none
+
+      "case" ->
+        case n do
+          1 -> :one
+        end
+
+      "clause" ->
+        clause(n)
+
+      "boolean" ->
+        Map.get(%{a: n > 0}, :b) and true
+        :none
+
+      "assertion" ->
+        flunk("no #{n}")
+        :none
+
+      "declared" ->
+        served(n + 3)
+        :none
+    end
+  end
+
+  # What rescue tells of each kind, by an arm of that kind.
+  def told(kind) do
+    try do
+      fail_with(kind, 0)
+      :none
+    rescue
+      _ in ShopError -> "declared"
+      _ in ExUnit.AssertionError -> "assertion"
+      _ in BadBooleanError -> "boolean"
+      _ in FunctionClauseError -> "clause"
+      _ in CaseClauseError -> "case"
+      _ in MatchError -> "match"
+      _ in KeyError -> "key"
+      _ in ArithmeticError -> "arithmetic"
+      _ in ArgumentError -> "argument"
+      _ in RuntimeError -> "runtime"
+    end
+  end
+
   describe "assert without brackets" do
     test "a comparison of a call and a literal" do
       assert two() == 2
@@ -161,6 +251,57 @@ defmodule BareAssertTest do
     test "a failure that is no assertion is not one" do
       assert_raise(RuntimeError, fn -> raise "assert this" end)
       assert_raise(ArithmeticError, fn -> two() / (two() - 2) end)
+    end
+  end
+
+  describe "a failure carries its kind" do
+    test "flunk with an empty message is an assertion's failure" do
+      assert_raise(ExUnit.AssertionError, fn -> flunk("") end)
+      assert flunked("") == ""
+    end
+
+    test "assert_raise of RuntimeError does not hold for an exception the program declares" do
+      assert_raise(ExUnit.AssertionError, fn ->
+        assert_raise(RuntimeError, fn -> served(3) end)
+      end)
+      assert_raise(ExUnit.AssertionError, fn ->
+        assert_raise(ArgumentError, fn -> served(3) end)
+      end)
+    end
+
+    test "a flunk of a runtime failure's text is not taken for that failure later" do
+      assert flunked_then_divided("bad argument in arithmetic expression", 0) == {"rescued", "arithmetic"}
+      assert flunked_then_divided("division by zero", 0) == {"rescued", "arithmetic"}
+      assert flunked_then_divided("division by zero", 1) == {"rescued", "fine"}
+    end
+
+    test "each kind is rescued by an arm of its own" do
+      for kind <- ["runtime", "argument", "arithmetic", "key", "match", "case", "clause", "boolean", "assertion", "declared"] do
+        assert told(kind) == kind
+      end
+    end
+
+    test "assert_raise holds for each kind's module" do
+      assert_raise(RuntimeError, fn -> fail_with("runtime", 0) end)
+      assert_raise(ArgumentError, fn -> fail_with("argument", 0) end)
+      assert_raise(ArithmeticError, fn -> fail_with("arithmetic", 0) end)
+      assert_raise(KeyError, fn -> fail_with("key", 0) end)
+      assert_raise(MatchError, fn -> fail_with("match", 0) end)
+      assert_raise(CaseClauseError, fn -> fail_with("case", 0) end)
+      assert_raise(FunctionClauseError, fn -> fail_with("clause", 0) end)
+      assert_raise(BadBooleanError, fn -> fail_with("boolean", 0) end)
+      assert_raise(ExUnit.AssertionError, fn -> fail_with("assertion", 0) end)
+      assert_raise(ShopError, fn -> fail_with("declared", 0) end)
+    end
+
+    test "and does not hold for another kind's" do
+      assert_raise(ExUnit.AssertionError, fn -> assert_raise(ArgumentError, fn -> fail_with("runtime", 0) end) end)
+      assert_raise(ExUnit.AssertionError, fn -> assert_raise(RuntimeError, fn -> fail_with("arithmetic", 0) end) end)
+      assert_raise(ExUnit.AssertionError, fn -> assert_raise(ArithmeticError, fn -> fail_with("key", 0) end) end)
+      assert_raise(ExUnit.AssertionError, fn -> assert_raise(KeyError, fn -> fail_with("match", 0) end) end)
+      assert_raise(ExUnit.AssertionError, fn -> assert_raise(RuntimeError, fn -> fail_with("assertion", 0) end) end)
+      assert_raise(ExUnit.AssertionError, fn -> assert_raise(ExUnit.AssertionError, fn -> fail_with("runtime", 0) end) end)
+      assert_raise(ExUnit.AssertionError, fn -> assert_raise(RuntimeError, fn -> fail_with("declared", 0) end) end)
     end
   end
 end

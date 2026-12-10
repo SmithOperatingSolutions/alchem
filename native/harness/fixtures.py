@@ -661,8 +661,11 @@ def verify(compiler, part=None):
         def check(path):
             done = subprocess.run([str(alchem), 'check', str(path)], capture_output=True, text=True, env=env, timeout=600)
             assert done.returncode == 0, (str(path), done.stdout + done.stderr)
-        alone = [path for folder in ('examples', 'native/tests/fixtures', 'native/tests/programs') for path in sorted((REPOSITORY / folder).rglob('*.alc')) if 'import "' not in path.read_text()]
-        assert len(alone) > 80, len(alone)
+        # (The test files of tests/fixtures are not checked here: the suites
+        # compile each of them, which checks it as alchem check does, and
+        # fail where one does not compile.)
+        alone = [path for folder in ('examples', 'native/tests/fixtures', 'native/tests/programs') for path in sorted((REPOSITORY / folder).rglob('*.alc')) if 'import "' not in path.read_text() and not (folder == 'native/tests/fixtures' and path.name.endswith('_test.alc'))]
+        assert len(alone) > 30, len(alone)
 
         # Every case below is a program of its own in a directory of its own:
         # they run side by side (harness/threads.py) and are checked in the

@@ -7520,17 +7520,41 @@ defmodule AlchemTyping do
       _ -> []
     end
   end
-  # assert_raise(Module, fn) of an exception the program declares or
-  # raises itself: a failure's exception is told by its message
-  # (Kernel._failed), which says nothing of this one, so the function is
-  # given within one that takes that exception by its type and fails with
-  # its message marked (the byte 2), Kernel._raised_as running it.
+  # assert_raise(Module, fn) where the program declares exceptions: a
+  # failure's message does not tell one of those, so the function is given
+  # within one that takes each by its type (Kernel._raised_as running it)
+  # and fails with its message marked: the byte 2 before it for the module
+  # asserted, the exception's name between bytes 3 for another
+  # (Kernel._raised_kind).
   def asserted_own(c: Ctx, e: AlchemJson.J): boolean do
     args = its(e, "Args")
     module = tx(Enum.at(args, 0, nojson()), "Name")
-    if tx(e, "Name") != "assert_raise" or length(args) < 2 or module == "" or not exception?(c, module) do false else
-      present(c, List.last(args, nojson()), "\u{1C}fn -> try do Kernel._raised_as\u{1D} rescue raised__e in " <> exception_name(c, module) <> " -> raise(\"\\u{2}\" <> raised__e.message) end end")
+    if tx(e, "Name") != "assert_raise" or length(args) < 2 or module == "" do false else
+      asserted = if exception?(c, module) do exception_name(c, module) else "" end
+      own = Enum.sort(Enum.filter(Enum.map(Map.values(c.types), fn d -> d.name end), fn n -> n == asserted or declared_exception?(c, n) or (exception?(c, n) and own_error?(c, exception_shown(n))) end))
+      if own == [] do false else
+      arms = Enum.map(own, fn n ->
+        mark = if n == asserted do "\"\\u{2}\"" else "\"\\u{3}" <> exception_shown(n) <> "\\u{3}\"" end
+        "raised__e in " <> n <> " -> raise(" <> mark <> " <> raised__e.message)"
+      end)
+      present(c, List.last(args, nojson()), "\u{1C}fn -> try do Kernel._raised_as\u{1D} rescue " <> Enum.join(arms, "; ") <> " end end")
+      end
     end
+  end
+  # Whether a type is an exception the program declares (defexception), not
+  # one of Elixir's the compiler gives it (with_errors).
+  def declared_exception?(c: Ctx, name: string): boolean do
+    case Map.get(c.types, name) do
+      some(d) -> d.exception and not Enum.any?(AlchemParse.elixir_errors(), fn {k, _} -> name == k <> "." <> k end)
+      none -> false
+    end
+  end
+  # An exception's module as Elixir names it: its type's name without the
+  # repeated last part (Shop.ShopError.ShopError is Shop.ShopError).
+  def exception_shown(name: string): string do
+    parts = String.split(name, ".")
+    n = length(parts)
+    if n > 1 and Enum.at(parts, n - 1, "") == Enum.at(parts, n - 2, "") do Enum.join(Enum.take(parts, n - 1), ".") else name end
   end
   def plain_call(c: Ctx, e0: AlchemJson.J, scope: map[string, string], want: string, st: boolean, f: Flow): result[tuple[string, Flow], tuple[string, string]] do
     n0 = tx(e0, "Name")
