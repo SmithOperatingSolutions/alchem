@@ -92,8 +92,14 @@ RESOLVER = 'the DNS resolver: it needs a name server on the network'
 # call it could not write that way would reach, which no program of the
 # suites makes.
 INLINE = 'compiled inline wherever it is called; the entry is the fallback no program reaches'
+# Enum.each over a map, Enum.concat of two lists and List.last with a
+# default: the compiler writes these calls itself (List.last in
+# native-options.alc), directly, piped or in a closure; the entries are the
+# fallbacks no program of the suites reaches.
+WRITTEN_BY_COMPILER = 'the compiler writes the call itself, directly, piped or in a closure; the entry is the fallback no program reaches'
 UNREACHABLE = {
     **{f'Bitwise.{name}': INLINE for name in ('band/2', 'bor/2', 'bxor/2', 'bnot/1', 'bsl/2', 'bsr/2')},
+    **{name: WRITTEN_BY_COMPILER for name in ('Enum.each/2', 'Enum.concat/2 form 4', 'List.last/2')},
     **{name: WINDOWS for name in (
     'Path._wsep/1', 'Path._wat/2', 'Path._wsub/3', 'Path._wslash/1',
     'Path._wfrom/1', 'Path._wfold/2', 'Path._wfold_at/3', 'Path._wup/1',
