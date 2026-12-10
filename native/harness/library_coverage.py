@@ -8,8 +8,8 @@ library but Sys's begins by calling Sys._lc with its number; Sys._lc, which
 only that copy holds, writes the number once per program to the file
 ALCHEM_LIBRARY_COVER names (and does nothing where it names none). alchem
 is built from that copy with the compiler given (counting), and the gate
-fixtures (harness/fixtures.py) runs with it, once, what it runs anyway and
-what is measured besides:
+suites (harness/suites.py, the suites of harness/fixtures.py) runs with
+it, once, what it checks and what is measured besides:
 
 - the test files of tests/fixtures, the programs of tests/programs and the
   tests of examples/kv, which that gate checks;
@@ -21,7 +21,7 @@ The test files ran twice before, once for this number: the counting
 alchem runs them as fast as alchem does (32 s for both, the files of
 tests/fixtures on eight processors) and to the same results, so the one
 run is the counted one. The nightly and requested runs run them with
-alchem as it is released too (fixtures.py, ALCHEM_EVERY_GATE).
+alchem as it is released too (ALCHEM_EVERY_GATE).
 
 A function the copy calls only while Sys._lc itself writes (what it needs
 to read the environment and write) counts only where a program calls it

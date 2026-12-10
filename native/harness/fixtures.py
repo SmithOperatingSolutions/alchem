@@ -602,7 +602,13 @@ end
 '''
 
 
-def verify(compiler):
+def verify(compiler, part=None):
+    """part 'checks' is what is checked of single programs and commands,
+    'suites' (the gate suites, harness/suites.py) the test files, the
+    programs of tests/programs, the tests of examples/kv and the library's
+    coverage; with none, both (macOS, scripts/verify-darwin.py). Two gates,
+    so that the suites, which wait for an alchem of their own, do not hold
+    the checks' gate and its few threads."""
     # The type matrices are what their generator writes from its table: a
     # cell changes there, not in a module.
     stale = subprocess.run(['python3', str(ROOT / 'scripts/generate-type-matrices.py'), '--check'], capture_output=True, text=True)
@@ -622,9 +628,10 @@ def verify(compiler):
         # with Linux x86-64's system calls: elsewhere alchem itself runs
         # them and nothing is counted. In the nightly and requested runs
         # alchem as it is released runs the test files as well.
-        library_coverage.examples()
-        counts = sys.platform == 'linux' and builder.platform_of(compiler) == 'linux/amd64'
+        counts = part != 'checks' and sys.platform == 'linux' and builder.platform_of(compiler) == 'linux/amd64'
         every = os.environ.get('ALCHEM_EVERY_GATE') == '1'
+        if counts:
+            library_coverage.examples()
         hits = base / 'hits'
         making = ThreadPoolExecutor(1)
         made = making.submit(library_coverage.counting, compiler, base) if counts else None
@@ -803,13 +810,17 @@ def verify(compiler):
 
         def kv():
             # The key-value server example, which imports its modules: its
-            # programs are accepted and its tests pass.
+            # programs are accepted.
             shutil.copytree(REPOSITORY / 'examples/kv', base / 'kv')
             for name in ('main.alc', 'client.alc'):
                 done = subprocess.run([str(alchem), 'check', name], capture_output=True, text=True, cwd=base / 'kv', env=env, timeout=600)
                 assert done.returncode == 0, (name, done.stdout + done.stderr)
+
+        def kv_tests():
+            # And its tests pass.
+            shutil.copytree(REPOSITORY / 'examples/kv', base / 'kv-tests')
             runner, given = suites()
-            done = subprocess.run([str(runner), 'test', '-jobs', str(threads.count()), 'test'], capture_output=True, text=True, cwd=base / 'kv', env=given, timeout=1800)
+            done = subprocess.run([str(runner), 'test', '-jobs', str(threads.count()), 'test'], capture_output=True, text=True, cwd=base / 'kv-tests', env=given, timeout=1800)
             assert done.returncode == 0 and re.search(r'^\d+ tests, 0 failures$', done.stdout, re.M), (done.returncode, done.stdout[-3000:], done.stderr[-1000:])
 
         def programs():
@@ -825,25 +836,29 @@ def verify(compiler):
             failed = library_coverage.programs(made.result()[0], base, hits) if counts else []
             assert not failed, failed
 
-        jobs = [(lambda i=i: tests(i)) for i in range(len(parts))] + [kv, programs]
-        jobs += [counted_programs] + [(lambda i=i: tests(i, True)) for i in range(len(parts) if counts and every else 0)]
-        jobs += [(lambda path=path: check(path)) for path in alone]
-        jobs += [(lambda c=c: reference(*c)) for c in REFERENCES] + [held, kept, kept_guards, kept_fitting, kept_functions, kept_forms, kept_spelled, kept_keyword_blocks, refused_logic, refused_keys, refused_tested, together, regexes, fetched]
+        ran = [(lambda i=i: tests(i)) for i in range(len(parts))] + [programs, kv_tests, counted_programs]
+        ran += [(lambda i=i: tests(i, True)) for i in range(len(parts) if counts and every else 0)]
+        checked = [(lambda path=path: check(path)) for path in alone]
+        checked += [(lambda c=c: reference(*c)) for c in REFERENCES] + [held, kept, kept_guards, kept_fitting, kept_functions, kept_forms, kept_spelled, kept_keyword_blocks, refused_logic, refused_keys, refused_tested, together, regexes, fetched, kv]
         # Checked in the order of the text before: the programs checked, the
-        # references and the programs formatted and run, the tests, kv and programs.
-        first = len(parts) + 2
-        order = list(range(first, len(jobs))) + list(range(first))
+        # references and the programs formatted and run, then the tests,
+        # the programs and kv's tests.
+        jobs = (checked if part != 'suites' else []) + (ran if part != 'checks' else [])
         with ThreadPoolExecutor(threads.count()) as pool:
-            results = threads.ordered(pool, jobs, order)
-        counted = sum(results[:len(parts)])
-        passed = results[len(parts) + 1]
-        assert counted >= TESTS, (counted, TESTS)
+            results = threads.ordered(pool, jobs, list(range(len(jobs))))
         making.shutdown()
-        covered = ''
-        if counts:
-            total, ran, _ = library_coverage.measured(hits, made.result()[1])
-            covered = '; ' + library_coverage.share_checked(total, ran)
-    print(f'fixtures: {counted} tests pass, {passed} programs give what they should, {len(alone)} programs are accepted, {len(REFERENCES)} builtins are referred to{covered}')
+        said = []
+        if part != 'suites':
+            said.append(f'{len(alone)} programs are accepted, {len(REFERENCES)} builtins are referred to')
+        if part != 'checks':
+            results = results[len(jobs) - len(ran):]
+            counted = sum(results[:len(parts)])
+            assert counted >= TESTS, (counted, TESTS)
+            said.insert(0, f'{counted} tests pass, {results[len(parts)]} programs give what they should')
+            if counts:
+                total, ran_functions, _ = library_coverage.measured(hits, made.result()[1])
+                said.append(library_coverage.share_checked(total, ran_functions))
+    print(f'fixtures: ' + '; '.join(said))
 
 
 if __name__ == '__main__':

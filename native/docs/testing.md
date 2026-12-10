@@ -174,7 +174,7 @@ none of whose lines ran (`spec/alchem-testing-gen.md`). The aim is to
 reach every function with a test, so that the native compiler needs no
 other implementation to be trusted.
 
-How much of the library the suites run is measured by the gate `fixtures`
+How much of the library the suites run is measured by the gate `suites`
 (`harness/library_coverage.py`), which holds the
 measure where Go's coverage gate held the Go compiler's. It builds `alchem`
 from a copy of the library in which every function but Sys's starts by
