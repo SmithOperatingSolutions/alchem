@@ -2575,11 +2575,24 @@ defmodule AlchemTyping do
       error(_) -> false
     end
   end
+  # [nil, nil, 2] where the values may be nil: how many nils it starts
+  # with, each noted (-96) and the list with their number, which
+  # AlchemTagged.led_edits writes Kernel._led(2, [some(2)]): the compiler
+  # takes a list's type from its first value, and none has none. None
+  # where no value that is not nil follows them.
+  def led(c: Ctx, e: AlchemJson.J, args: list[AlchemJson.J], given: string): integer do
+    nils = Enum.take_while(args, fn a -> nil_literal?(a) end)
+    if nils == [] or length(nils) == length(args) or not String.starts_with?(given, "option[") do 0 else
+      Enum.each(nils, fn a -> note(c, Note.tagged(current_source(c), num(a, "Line"), num(a, "Column"), "", -96)) end)
+      note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), Integer.to_string(length(nils)), -96))
+      length(nils)
+    end
+  end
   def list_items(c: Ctx, e: AlchemJson.J, scope: map[string, string], given: string, f: Flow): result[tuple[string, Flow], tuple[string, string]] do
     args = its(e, "Args")
     if args == [] and given == "" do fail(e, "empty list requires an expected list type") else
       start: result[tuple[string, Flow], tuple[string, string]] = ok({given, f})
-      elems = Enum.reduce(args, start, fn arg, sofar ->
+      elems = Enum.reduce(Enum.drop(args, led(c, e, args, given)), start, fn arg, sofar ->
         case sofar do
           error(s) -> error(s)
           ok({elem, now}) ->
