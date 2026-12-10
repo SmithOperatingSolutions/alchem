@@ -1166,9 +1166,15 @@ defmodule AlchemTagged do
     mapped = AlchemLexer.starts?(text, at, "Map.fetch!(")
     keyed = AlchemLexer.starts?(text, at, "Keyword.fetch!(")
     size = if mapped do 10 else 14 end
-    close = if at < 0 or length(said) != 3 or not (mapped or keyed) do -1 else closing(text, at + size + 1, 1) end
+    close = if at < 0 or not (length(said) in [3, 4]) or not (mapped or keyed) do -1 else closing(text, at + size + 1, 1) end
     if close < 1 do [] else
-      [%Edit{start: at, stop: at + size, text: if mapped do "Kernel._fetch_" else "Kernel._fetch_keyed" end}, %Edit{start: close - 1, stop: close - 1, text: ", " <> key_said(compiled_type(held, module, tables), compiled_type(key, module, tables))}]
+      # (A fourth part: the text of what was looked in, of a map whose keys
+      # are of several types or a keyword list whose values are; the
+      # function's types are those it is given to.)
+      writes = if length(said) == 4 do "fn m__, k__ -> Kernel._key_text(" <> (if mapped do "Kernel._key_shown(k__)" else "inspect(k__)" end) <> ", " <> Enum.at(said, 3, "") <> ") end" else key_said(compiled_type(held, module, tables), compiled_type(key, module, tables)) end
+      # (Written after what closes a wrap of the key that ends where the
+      # call does, Kernel._key_switch(...): edit_order.)
+      [%Edit{start: at, stop: at + size, text: if mapped do "Kernel._fetch_" else "Kernel._fetch_keyed" end}, %Edit{start: close - 1, stop: close - 1, text: ", " <> writes}]
     end
   end
   # The function that writes what a key was not found in.
@@ -2748,7 +2754,7 @@ defmodule AlchemTagged do
     # made of it, not within it.)
     # (Nor a wrap's opening where a record's %{ is written anew: it stands
     # before it, some(%AlchemRecords...{.)
-    taken = Enum.filter(outside, fn e -> rescued_bind?(e) or not Enum.any?(receiving, fn r -> r.stop > r.start and e.start >= r.start and e.stop <= r.stop and not closes_before?(e, r) and not (e.start == e.stop and e.start == r.start and String.starts_with?(r.text, "%AlchemRecords.")) and not (r.text == "none" and e.start == e.stop and e.start == r.stop) and not (e.start == e.stop and e.start == r.stop and String.ends_with?(e.text, "(")) end) end)
+    taken = Enum.filter(outside, fn e -> rescued_bind?(e) or not Enum.any?(receiving, fn r -> r.stop > r.start and e.start >= r.start and e.stop <= r.stop and not closes_before?(e, r) and not (e.start == e.stop and e.start == r.start and (String.starts_with?(r.text, "%AlchemRecords.") or String.starts_with?(r.text, "Kernel._fetch_"))) and not (r.text == "none" and e.start == e.stop and e.start == r.stop) and not (e.start == e.stop and e.start == r.stop and String.ends_with?(e.text, "(")) end) end)
     # A bare call's brackets cover nothing.
     bracketing = case tree do
       some(t) -> bare_edits(text, starts, t, exprs)
@@ -4635,7 +4641,7 @@ defmodule AlchemTagged do
     # ends where it does: Kernel._shown_said((fn() ... end).(), fn ... end).)
     # (The arm for what no arm of a case matches, after what closes a wrap
     # of its last arm's value: !Kernel._atom_truthy(x) unmatched__ -> ...)
-    (if e.stop == e.start do (if e.text == "Kernel._fetched(" or e.text == "  end" or String.starts_with?(e.text, ", fn keyed_shown1 ->") or String.contains?(e.text, "_ -> raise(\"no function clause matches the binary\")") or String.starts_with?(e.text, " unmatched__ -> raise(") do 1 else (if e.text == ") " or e.text == "Kernel._fetch_(" do 3 else (if String.contains?(e.text, " = %RuntimeError.RuntimeError{message: Kernel._exception(") do 4 else 2 end) end) end) else 0 end) - 4 * e.start
+    (if e.stop == e.start do (if e.text == "Kernel._fetched(" or e.text == "  end" or String.starts_with?(e.text, ", fn keyed_shown1 ->") or String.starts_with?(e.text, ", fn m__, k__ ->") or String.contains?(e.text, "_ -> raise(\"no function clause matches the binary\")") or String.starts_with?(e.text, " unmatched__ -> raise(") do 1 else (if e.text == ") " or e.text == "Kernel._fetch_(" do 3 else (if String.contains?(e.text, " = %RuntimeError.RuntimeError{message: Kernel._exception(") do 4 else 2 end) end) end) else 0 end) - 4 * e.start
   end
   def applied(text: string, edits: list[Edit]): string do
     # (An edit within the bytes another replaces is of text that goes: none,
