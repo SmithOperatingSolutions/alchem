@@ -1676,7 +1676,9 @@ def oracle(address,cookie='oracle'):
 
 def bounds(directory,seconds):
     env=dict(PATH=os.environ.get('PATH','/usr/bin:/bin'),ALCHEM_SECONDS=str(seconds),ALCHEM_MEMORY='3G',TMPDIR=str(directory))
-    for name in ('XDG_RUNTIME_DIR','DBUS_SESSION_BUS_ADDRESS'):
+    # ALCHEM_LIBRARY_COVER: where the suites count the library's functions
+    # the programs run (harness/library_coverage.py runs this gate so).
+    for name in ('XDG_RUNTIME_DIR','DBUS_SESSION_BUS_ADDRESS','ALCHEM_LIBRARY_COVER'):
         if name in os.environ:env[name]=os.environ[name]
     return env
 

@@ -888,8 +888,19 @@ def verify(compiler, part=None):
             failed = elixir_programs.compared(runner, base / ('released' if released else 'counted'), given)
             assert not failed, failed
 
+        def gated():
+            # The gates whose programs reach what the suites cannot
+            # (library_coverage.gates: nodes, tls, native_functions), run
+            # here, once, with the counting compiler and alchem.
+            if counts:
+                runner, alone, _ = made.result()
+                library_coverage.gates(compiler, runner, alone, base, hits)
+            else:
+                library_coverage.gates(compiler, alchem, compiler, base, None)
+
         # The programs of tests/elixir are compared where this is the gate
-        # suites (scripts/verify-quick.py), not in the macOS run of both.
+        # suites (scripts/verify-quick.py), not in the macOS run of both;
+        # so are the gates of library_coverage.gates run.
         compares = part == 'suites'
         ran = [(lambda i=i: tests(i)) for i in range(len(parts))] + [programs, kv_tests] + ([elixir] if compares else [])
         ran += [(lambda i=i: tests(i, True)) for i in range(len(parts) if counts and every else 0)]
@@ -900,8 +911,16 @@ def verify(compiler, part=None):
         # references and the programs formatted and run, then the tests,
         # the programs and kv's tests.
         jobs = (checked if part != 'suites' else []) + (ran if part != 'checks' else [])
+        # The gates' programs start at once, beside the suites, not behind
+        # them in the pool: they wait on one another's programs more than
+        # they work.
+        gating = ThreadPoolExecutor(1) if compares else None
+        gates_ran = gating.submit(gated) if compares else None
         with ThreadPoolExecutor(threads.count()) as pool:
             results = threads.ordered(pool, jobs, list(range(len(jobs))))
+        if compares:
+            gates_ran.result()
+            gating.shutdown()
         making.shutdown()
         said = []
         if part != 'suites':
@@ -912,7 +931,7 @@ def verify(compiler, part=None):
             assert counted >= TESTS, (counted, TESTS)
             said.insert(0, f'{counted} tests pass, {results[len(parts)]} programs give what they should' + ('; ' + elixir_programs.said() if compares else ''))
             if counts:
-                total, ran_functions, modules = library_coverage.measured(hits, made.result()[1])
+                total, ran_functions, modules = library_coverage.measured(hits, made.result()[2])
                 said.append(library_coverage.held(total, ran_functions, modules))
                 if os.environ.get('ALCHEM_COVERAGE_TABLE'):
                     for module, (count, run, names) in sorted(modules.items()):
