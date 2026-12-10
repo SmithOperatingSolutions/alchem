@@ -306,6 +306,7 @@ JOINED = [
     ('struct', '%Pt{x: 1, y: 2}', '%Pt{x: 3, y: 4}'),
     ('maybe_integer', 'Enum.at([1], 0)', 'Enum.at([1], 5)'), ('maybe_string', 'Enum.at(["s"], 0)', 'Enum.at(["s"], 5)'),
 ]
+PART = 48
 PLACES = ['calls', 'list', 'if', 'case', 'cond', 'map', 'values', 'or']
 JSAID = {'calls': 'two calls of a function with no types written', 'list': 'the elements of a list', 'if': 'the arms of an if',
          'case': 'the arms of a case', 'cond': 'the arms of a cond', 'map': 'what the fn of Enum.map gives', 'values': 'the values of a map',
@@ -428,13 +429,21 @@ def modules(table):
     """Each module's name and text."""
     made = []
     for files, units, head0 in ((TYPE_FILES, type_units(table), TYPE_HEAD), (JOIN_FILES, join_units(table), JOIN_HEAD)):
-        for name, mod, prefixes, about in files:
-            mine = [u for u in units if u[1].split('_')[0] in prefixes]
-            mine = [tuple(x.replace('%TypeJoinMatrixTest.Pt{', '%' + mod + '.Pt{') for x in u) for u in mine]
-            head = head0.replace('TypeTestMatrixTest', mod).replace('TypeJoinMatrixTest', mod).replace('ABOUT', about)
-            if mod != 'TypeTestMatrixToldTest':
-                head = head.replace('  defmodule Sz do\n    defstruct w: 0\n  end\n\n', '')
-            made.append((name, module(head, mine)))
+        for name0, mod0, prefixes, about in files:
+            every = [u for u in units if u[1].split('_')[0] in prefixes]
+            # The checker's time grows faster than a module does: a module
+            # holds at most PART units, the rest in modules of their own.
+            count = max(1, -(-len(every) // PART))
+            size = -(-len(every) // count) if every else 0
+            parts = [every[i * size:(i + 1) * size] for i in range(count)]
+            for k, part in enumerate(parts):
+                name = name0 if k == 0 else name0[:-len('_test')] + f'_part{k + 1}_test'
+                mod = mod0 if k == 0 else mod0[:-len('Test')] + f'Part{k + 1}Test'
+                mine = [tuple(x.replace('%TypeJoinMatrixTest.Pt{', '%' + mod + '.Pt{') for x in u) for u in part]
+                head = head0.replace('TypeTestMatrixTest', mod).replace('TypeJoinMatrixTest', mod).replace('ABOUT', about)
+                if mod0 != 'TypeTestMatrixToldTest':
+                    head = head.replace('  defmodule Sz do\n    defstruct w: 0\n  end\n\n', '')
+                made.append((name, module(head, mine)))
     return made
 
 
@@ -590,12 +599,20 @@ if __name__ == '__main__':
             open(os.path.join(where, name + '.exs'), 'w').write(twin(text))
         sys.exit(0)
     stale = []
-    for name, text in modules(table):
+    made = modules(table)
+    for name, text in made:
         path = os.path.join(FIXTURES, name + '.alc')
         if '--check' in sys.argv:
             if not os.path.exists(path) or open(path).read() != text:
                 stale.append(name)
         else:
             open(path, 'w').write(text)
+    # A module the table no longer makes (a part gone) is not left behind.
+    names = {name for name, _ in made}
+    for left in sorted(f[:-4] for f in os.listdir(FIXTURES) if re.fullmatch(r'type_\w*matrix\w*_test\.alc', f) and f[:-4] not in names):
+        if '--check' in sys.argv:
+            stale.append(left)
+        else:
+            os.remove(os.path.join(FIXTURES, left + '.alc'))
     if stale:
         sys.exit('not as scripts/generate-type-matrices.py writes them: ' + ', '.join(stale))
