@@ -126,7 +126,6 @@ GATES={
     'binary':'verify(compiler)',
     'facts':'verify(compiler)',
     'elixir_parity':'verify(compiler)',
-    'elixir_programs':'verify(compiler)',
     'native_functions':'verify(compiler)',
     'arm64_native_functions':'verify(compiler)',
     'elixir_coverage':'verify(compiler)',

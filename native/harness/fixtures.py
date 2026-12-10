@@ -21,6 +21,7 @@ import subprocess
 import sys
 import tempfile
 from elixir_forms import optioned
+import elixir_programs
 import library_coverage
 import threads
 
@@ -602,6 +603,20 @@ end
 '''
 
 
+FLUNK_MARK = '''defmodule FlunkMarkTest do
+  def two(), do: 2
+
+  test "a flunk with a runtime failure's text" do
+    assert_raise(ExUnit.AssertionError, fn -> flunk("division by zero") end)
+  end
+
+  test "the runtime failure itself, in another test" do
+    assert_raise(ArithmeticError, fn -> two() / (two() - 2) end)
+  end
+end
+'''
+
+
 def verify(compiler, part=None):
     """part 'checks' is what is checked of single programs and commands,
     'suites' (the gate suites, harness/suites.py) the test files, the
@@ -632,6 +647,9 @@ def verify(compiler, part=None):
         every = os.environ.get('ALCHEM_EVERY_GATE') == '1'
         if counts:
             library_coverage.examples()
+            library_coverage.module_examples()
+        if part == 'suites':
+            elixir_programs.examples()
         hits = base / 'hits'
         making = ThreadPoolExecutor(1)
         made = making.submit(library_coverage.counting, compiler, base) if counts else None
@@ -781,6 +799,17 @@ def verify(compiler, part=None):
             done = subprocess.run([str(alchem), 'check', 'b.alc'], capture_output=True, text=True, cwd=work, env=fenv, timeout=600)
             assert done.returncode != 0 and f'{files}/broken.alc:3:' in done.stdout + done.stderr and 'E_COMPILE' not in done.stdout + done.stderr, done
 
+        def flunk_marks():
+            # A flunk's mark (Kernel.flunk) is the test's own: a later test
+            # whose runtime failure has the flunk's text fails as that
+            # failure, whichever order the seed gives the two tests.
+            work = base / 'work' / 'flunk_marks'
+            work.mkdir(parents=True)
+            (work / 'flunk_mark_test.alc').write_text(FLUNK_MARK)
+            for seed in range(1, 7):
+                done = subprocess.run([str(alchem), 'test', '-seed', str(seed), 'flunk_mark_test.alc'], capture_output=True, text=True, cwd=work, env=env, timeout=600)
+                assert done.returncode == 0 and re.search(r'^2 tests, 0 failures$', done.stdout, re.M), (seed, done.stdout[-1500:], done.stderr[-500:])
+
         def regexes():
             _, done = program('regexes', REGEXES, ['run'], None)
             assert (done.returncode, done.stdout, done.stderr) == (0, 'true\n"x+"\ntrue\n"y"\n"z"\n["a", "b"]\n', ''), done
@@ -831,15 +860,23 @@ def verify(compiler, part=None):
             assert done.returncode == 0 and passed == len(list((ROOT / 'tests/programs').glob('*.alc'))), (done.returncode, done.stdout[-3000:], done.stderr[-1000:])
             return passed
 
-        def counted_programs():
-            # What the programs of tests/elixir call counts too.
-            failed = library_coverage.programs(made.result()[0], base, hits) if counts else []
+        def elixir(released=False):
+            # The programs of tests/elixir print what Elixir prints for them
+            # (harness/elixir_programs.py), run here with the alchem that
+            # counts, so that what they call counts too; in the nightly and
+            # requested runs with alchem as it is released as well.
+            runner, given = (alchem, env) if released else suites()
+            failed = elixir_programs.compared(runner, base / ('released' if released else 'counted'), given)
             assert not failed, failed
 
-        ran = [(lambda i=i: tests(i)) for i in range(len(parts))] + [programs, kv_tests, counted_programs]
+        # The programs of tests/elixir are compared where this is the gate
+        # suites (scripts/verify-quick.py), not in the macOS run of both.
+        compares = part == 'suites'
+        ran = [(lambda i=i: tests(i)) for i in range(len(parts))] + [programs, kv_tests] + ([elixir] if compares else [])
         ran += [(lambda i=i: tests(i, True)) for i in range(len(parts) if counts and every else 0)]
+        ran += [lambda: elixir(True)] if compares and counts and every else []
         checked = [(lambda path=path: check(path)) for path in alone]
-        checked += [(lambda c=c: reference(*c)) for c in REFERENCES] + [held, kept, kept_guards, kept_fitting, kept_functions, kept_forms, kept_spelled, kept_keyword_blocks, refused_logic, refused_keys, refused_tested, together, regexes, fetched, kv]
+        checked += [(lambda c=c: reference(*c)) for c in REFERENCES] + [held, kept, kept_guards, kept_fitting, kept_functions, kept_forms, kept_spelled, kept_keyword_blocks, refused_logic, refused_keys, refused_tested, together, regexes, flunk_marks, fetched, kv]
         # Checked in the order of the text before: the programs checked, the
         # references and the programs formatted and run, then the tests,
         # the programs and kv's tests.
@@ -854,10 +891,13 @@ def verify(compiler, part=None):
             results = results[len(jobs) - len(ran):]
             counted = sum(results[:len(parts)])
             assert counted >= TESTS, (counted, TESTS)
-            said.insert(0, f'{counted} tests pass, {results[len(parts)]} programs give what they should')
+            said.insert(0, f'{counted} tests pass, {results[len(parts)]} programs give what they should' + ('; ' + elixir_programs.said() if compares else ''))
             if counts:
-                total, ran_functions, _ = library_coverage.measured(hits, made.result()[1])
-                said.append(library_coverage.share_checked(total, ran_functions))
+                total, ran_functions, modules = library_coverage.measured(hits, made.result()[1])
+                said.append(library_coverage.held(total, ran_functions, modules))
+                if os.environ.get('ALCHEM_COVERAGE_TABLE'):
+                    for module, (count, run, names) in sorted(modules.items()):
+                        print(f'{run * 1000 // count:5} {run:4}/{count:<4} {module}: ' + ' '.join(names))
     print(f'fixtures: ' + '; '.join(said))
 
 

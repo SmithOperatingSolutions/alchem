@@ -183,10 +183,18 @@ names; runs the test files of `tests/fixtures`, the programs of
 `tests/programs` and the tests of `examples/kv` with it, once (the run
 that checks them is the run that counts; the nightly and requested runs
 run the test files with `alchem` as it is released too), and the programs
-of `tests/elixir` (as Alchem and as Elixir writes them); and counts the
-functions that ran. A function is the library's unit here, one `#:` entry:
-a function counts once one of its clauses has run. Its `FLOOR` (in tenths
-of a percent) only moves up: below it the gate fails. On its own it
+of `tests/elixir` (as Alchem and as Elixir writes them), which that run
+also compares with what Elixir prints for them
+(`harness/elixir_programs.py`); and counts the functions that ran. A
+function is the library's unit here, one `#:` entry: a function counts
+once one of its clauses has run. The functions the suites cannot run on
+Linux (Windows' own, and the DNS resolver, which needs a name server) are
+listed by name with the reason in `UNREACHABLE` and left out of the count;
+the gate fails where the library holds one no more. Its `FLOOR` and each
+module's floor in `MODULE_FLOORS` (in tenths of a percent) only move up:
+below one the gate fails, naming the module and the functions of it that
+did not run, and a floor lowered or dropped against where the change left
+main fails too. On its own it
 measures with a run of the suites of its own; `--table` prints the share of
 each module and `--missed` the functions of each that did not run:
 

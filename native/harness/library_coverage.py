@@ -14,14 +14,22 @@ it, once, what it checks and what is measured besides:
 - the test files of tests/fixtures, the programs of tests/programs and the
   tests of examples/kv, which that gate checks;
 - the programs of tests/elixir, as Alchem and as Elixir writes them
-  (programs), which the gate elixir_programs compares with Elixir's
-  answers, run here for what they call.
+  (programs), compared there with Elixir's answers
+  (harness/elixir_programs.py): one run, for both.
 
 The test files ran twice before, once for this number: the counting
 alchem runs them as fast as alchem does (32 s for both, the files of
 tests/fixtures on eight processors) and to the same results, so the one
 run is the counted one. The nightly and requested runs run them with
 alchem as it is released too (ALCHEM_EVERY_GATE).
+
+The functions the suites cannot run on Linux are in UNREACHABLE, by name
+with the reason, and are left out of the count; the gate fails where the
+library holds one no more. Each module has a floor of its own in
+MODULE_FLOORS, as FLOOR is the whole's: a module that runs less fails,
+naming the functions of it that did not run, and FLOOR and the floors of
+the modules may not be lowered or dropped against where the change left
+main (held).
 
 A function the copy calls only while Sys._lc itself writes (what it needs
 to read the environment and write) counts only where a program calls it
@@ -53,7 +61,57 @@ import threads
 
 ROOT = Path(__file__).resolve().parents[1]
 REPOSITORY = ROOT.parent
-FLOOR = 814
+FLOOR = 836
+# Each module's floor, as FLOOR is the whole's (tenths of a percent): no
+# module may run less, and a floor only goes up (held).
+# The modules of processes, sockets and timers get one function's room
+# below what the suites run, as one of their functions may run or not by
+# time (a retry, a timeout); the others none.
+MODULE_FLOORS = {
+    'ANSI': 1000, 'Agent': 967, 'Atom': 1000, 'Base': 951, 'Binary': 896,
+    'Calendar': 1000, 'Crypto': 1000, 'Date': 1000, 'DateTime': 1000,
+    'DiskStore': 970, 'Duration': 1000, 'DynamicSupervisor': 954,
+    'Enum': 536, 'ErlangMath': 695, 'File': 973, 'Function': 1000,
+    'Gen': 1000, 'HTTP': 931, 'IO': 888, 'Integer': 1000, 'JSON': 896,
+    'Kernel': 767, 'Keyword': 980, 'List': 781, 'Logger': 746, 'Map': 970,
+    'MapSet': 840, 'Markup': 1000, 'NIF': 833, 'NaiveDateTime': 1000,
+    'Node': 392, 'OptionParser': 800, 'Path': 1000, 'Port': 966,
+    'Process': 890, 'Range': 1000, 'Regex': 975, 'Registry': 946,
+    'Server': 960, 'Stream': 978, 'String': 923, 'Supervisor': 897,
+    'System': 1000, 'TCP': 879, 'TLS': 751, 'Task': 964, 'Testing': 925,
+    'Time': 1000, 'UDP': 923, 'URI': 918, 'Version': 1000, 'WebSocket': 978,
+}
+# The functions the suites cannot run on Linux, where the count is taken,
+# and why; they are left out of it. The gate fails where the library holds
+# one no more.
+WINDOWS = 'Windows only: the Windows CI job runs it'
+RESOLVER = 'the DNS resolver: it needs a name server on the network'
+# The backend writes the operators wherever Bitwise's functions are called,
+# a capture too (native-speed.alc, vs_bitwise); the entries are only what a
+# call it could not write that way would reach, which no program of the
+# suites makes.
+INLINE = 'compiled inline wherever it is called; the entry is the fallback no program reaches'
+UNREACHABLE = {
+    **{f'Bitwise.{name}': INLINE for name in ('band/2', 'bor/2', 'bxor/2', 'bnot/1', 'bsl/2', 'bsr/2')},
+    **{name: WINDOWS for name in (
+    'Path._wsep/1', 'Path._wat/2', 'Path._wsub/3', 'Path._wslash/1',
+    'Path._wfrom/1', 'Path._wfold/2', 'Path._wfold_at/3', 'Path._wup/1',
+    'Path._wunc/3', 'Path._wnext/2', 'Path._wlast/3', 'Path._wvlen/1',
+    'Path._wabs/1', 'Path._wclean/1', 'Path._wkeep/3', 'Path._wpost/2',
+    'Path._wjoin/1', 'Path._wjoin_text/2', 'Path._wtrim/1', 'Path._wbase/1',
+    'Path._wstrip/1', 'Path._wdir/1', 'Path._wext/1', 'Path._wext_at/2',
+    'Path._wrel/2', 'Path._wrel_parts/2', 'Path._wups/2', 'Path._wsame/2',
+    'Path._wtype/1', 'Path._wfull/1', 'Path._whome/0', 'Path._wsafe/1',
+    'TCP._wresolve/1', 'TCP._wgot/3', 'File._wcwd/0',
+    'Kernel._nif_windows_place/4', 'System._wtmp/0',
+    )},
+    **{name: RESOLVER for name in (
+    'TCP._resolv/1', 'TCP._resolv1/3', 'TCP._words/2', 'TCP._question/3',
+    'TCP._labels/3', 'TCP._past/3', 'TCP._answer/2', 'TCP._records/5',
+    'TCP._ask/4', 'TCP._heard/4', 'TCP._tcpask/4', 'TCP._lookup/5',
+    'TCP._dns/1', 'TCP._tryall/3',
+    )},
+}
 HEAD = re.compile(r'#: (\S+)/(\d+)(?: form (\d+))?( exact)?(?: needs (.*))?')
 
 # Sys._lc: on its first call, the file is opened for appending and a word
@@ -174,29 +232,12 @@ def counting(compiler, base):
 
 
 def programs(alchem, base, hits):
-    """Every program of tests/elixir, run with the counting alchem: a list
-    of (what, status, the end of what it said) for those written as Alchem
-    writes them that did not end as recorded."""
+    """Every program of tests/elixir, run with the counting alchem and
+    compared with what Elixir prints (harness/elixir_programs.py): what
+    failed."""
+    import elixir_programs
     env = {'PATH': '/usr/bin:/bin', 'HOME': str(base), 'ALCHEM_LIBRARY_COVER': str(hits)}
-    elixir = ROOT / 'tests/elixir'
-    work = base / 'counted-programs'
-    work.mkdir()
-
-    def program(path):
-        place = work / path.stem
-        place.mkdir(exist_ok=True)
-        shutil.copy(path, place / path.name)
-        if (elixir / path.stem).is_dir() and not (place / path.stem).exists():
-            shutil.copytree(elixir / path.stem, place / path.stem)
-        given = path.with_suffix('.stdin').read_bytes() if path.with_suffix('.stdin').exists() else b''
-        command = [str(alchem), 'run', path.name] if path.suffix == '.alc' else [str(alchem), path.name]
-        done = subprocess.run(command, cwd=place, capture_output=True, input=given, env=env, timeout=600)
-        status = int(path.with_suffix('.status').read_text()) if path.with_suffix('.status').exists() else 0
-        expected = path.with_suffix('.stdout').read_bytes()
-        return None if (done.stdout, done.returncode) == (expected, status) or path.suffix == '.exs' else (path.name, done.returncode, done.stderr.decode(errors='replace')[-400:])
-
-    with ThreadPoolExecutor(threads.count()) as pool:
-        return [failed for failed in pool.map(program, sorted(elixir.glob('*.alc')) + sorted(elixir.glob('*.exs'))) if failed]
+    return elixir_programs.compared(alchem, base / 'counted-programs', env)
 
 
 def runs(alchem, base, hits):
@@ -225,7 +266,7 @@ def measured(hits, uncounted):
     ran = {int(word) for word in hits.read_text().split()} if hits.exists() else set()
     modules = {}
     for number, (module, name, _, _) in enumerate(listed):
-        if number not in uncounted:
+        if number not in uncounted and f'{module}.{name}' not in UNREACHABLE:
             total, run, missed = modules.get(module, (0, 0, []))
             modules[module] = (total + 1, run + (number in ran), missed + ([] if number in ran else [name]))
     return sum(m[0] for m in modules.values()), sum(m[1] for m in modules.values()), modules
@@ -235,21 +276,99 @@ def examples():
     """The floor fails where the suites run less: every function counted
     run passes; one in two, and a tenth of a percent under the floor, fail;
     and a file of hits is read as the functions it names."""
-    count = len(functions())
+    listed = functions()
+    count = len(listed)
+    # The unreachable are left out of the count, run or not.
+    out = {n for n, (module, name, _, _) in enumerate(listed) if f'{module}.{name}' in UNREACHABLE}
+    assert len(out) == len(UNREACHABLE), (len(out), len(UNREACHABLE))
     with tempfile.TemporaryDirectory(prefix='alchem-library-coverage-') as top:
         hits = Path(top) / 'hits'
         hits.write_text(''.join(f'{n}\n' for n in range(count)))
         total, ran, _ = measured(hits, set())
-        assert (total, ran) == (count, count) and 'floor' in share_checked(total, ran)
+        assert (total, ran) == (count - len(out), count - len(out)) and 'floor' in share_checked(total, ran)
         hits.write_text(''.join(f'{n}\n' for n in range(0, count, 2)))
         total, ran, modules = measured(hits, {1})
-        assert (total, ran) == (count - 1, (count + 1) // 2) and sum(m[1] for m in modules.values()) == ran
+        assert 1 not in out and (total, ran) == (count - 1 - len(out), len([n for n in range(0, count, 2) if n not in out])) and sum(m[1] for m in modules.values()) == ran
         for total, ran, passes in ((total, ran, False), (1000, FLOOR, True), (1000, FLOOR - 1, False), (1000, FLOOR + 1, True)):
             try:
                 share_checked(total, ran)
                 assert passes, (total, ran)
             except AssertionError as error:
                 assert not passes and 'below the floor' in str(error), (total, ran, error)
+
+
+def module_examples():
+    """Each module is held to its floor too: a module that runs less than
+    its floor fails, naming it; one at or above passes; a module with no
+    floor yet passes. A floor lowered, or dropped, against the base fails;
+    one raised passes. A function listed as unreachable that the library
+    no longer holds fails."""
+    modules = {'A': (10, 9, ['x/1']), 'B': (4, 4, []), 'C': (3, 1, ['y/1', 'z/2'])}
+    assert modules_checked(modules, {'A': 900, 'B': 1000}) == []
+    said = modules_checked(dict(modules, A=(10, 8, ['x/1', 'w/0'])), {'A': 900, 'B': 1000})
+    assert len(said) == 1 and said[0].startswith('A runs 8 of its 10 functions, 80.0%, below its floor of 90.0%'), said
+    assert floors_lowered({'A': 900, 'B': 1000}, 814, {'A': 900, 'B': 990}, 810) == []
+    lowered = floors_lowered({'A': 890}, 813, {'A': 900, 'B': 1000}, 814)
+    assert sorted(lowered) == ['FLOOR is lowered from 81.4% to 81.3%', 'the floor of A is lowered from 90.0% to 89.0%', 'the floor of B is dropped'], lowered
+    assert unreachable_gone({'Path._wsep/1': 'Windows'}, [('Path', '_wsep/1', 'Path.alc', 1)]) == []
+    assert unreachable_gone({'Path._gone/1': 'Windows'}, [('Path', '_wsep/1', 'Path.alc', 1)]) == ['Path._gone/1 is listed as unreachable but the library has it no more']
+
+
+def modules_checked(modules, floors):
+    """What is said of each module that runs less than its floor (floors:
+    {module: tenths of a percent}); a module with no floor is not held."""
+    said = []
+    for module, (count, run, names) in sorted(modules.items()):
+        if module in floors and run * 1000 // count < floors[module]:
+            said.append(f'{module} runs {run} of its {count} functions, {run * 1000 // count / 10}%, below its floor of {floors[module] / 10}%: ' + ' '.join(names))
+    return said
+
+
+def floors_lowered(floors, floor, before, floor_before):
+    """What is said of the floors lowered or dropped against those before."""
+    said = [f'FLOOR is lowered from {floor_before / 10}% to {floor / 10}%'] if floor < floor_before else []
+    for module, held in sorted(before.items()):
+        if module not in floors:
+            said.append(f'the floor of {module} is dropped')
+        elif floors[module] < held:
+            said.append(f'the floor of {module} is lowered from {held / 10}% to {floors[module] / 10}%')
+    return said
+
+
+def unreachable_gone(unreachable, listed):
+    """The functions listed as unreachable that the library holds no more."""
+    held = {f'{module}.{name}' for module, name, _, _ in listed}
+    return [f'{name} is listed as unreachable but the library has it no more' for name in sorted(unreachable) if name not in held]
+
+
+def floors_before(since):
+    """(FLOOR, MODULE_FLOORS) where the change left since; None where that is
+    not known (no git, no such commit), and {} for floors not kept there."""
+    def git(*arguments):
+        done = subprocess.run(['git', *arguments], capture_output=True, text=True, cwd=REPOSITORY)
+        return done.stdout if done.returncode == 0 else None
+    left = git('merge-base', since, 'HEAD')
+    text = left and git('show', f'{left.strip()}:native/harness/library_coverage.py')
+    if not text:
+        return None
+    import ast
+    found = {}
+    for node in ast.parse(text).body:
+        if isinstance(node, ast.Assign) and len(node.targets) == 1 and getattr(node.targets[0], 'id', '') in ('FLOOR', 'MODULE_FLOORS'):
+            found[node.targets[0].id] = ast.literal_eval(node.value)
+    return found.get('FLOOR', 0), found.get('MODULE_FLOORS', {})
+
+
+def held(total, ran, modules, since=None):
+    """The floors checked, the whole and each module's, and not lowered
+    against where the change left since (ALCHEM_CHANGED_SINCE, or
+    origin/main): what is said of the share, or an AssertionError."""
+    problems = unreachable_gone(UNREACHABLE, functions()) + modules_checked(modules, MODULE_FLOORS)
+    before = floors_before(since or os.environ.get('ALCHEM_CHANGED_SINCE') or 'origin/main')
+    if before:
+        problems += floors_lowered(MODULE_FLOORS, FLOOR, before[1], before[0])
+    assert not problems, 'library coverage:\n' + '\n'.join(problems)
+    return share_checked(total, ran) + f'; {len(MODULE_FLOORS)} modules at or above their floors'
 
 
 def share_checked(total, ran):
@@ -263,6 +382,7 @@ def share_checked(total, ran):
 
 def verify(compiler, table=False, missed=False):
     examples()
+    module_examples()
     with tempfile.TemporaryDirectory(prefix='alchem-library-coverage-') as top:
         base = Path(top).resolve()
         alchem, uncounted = counting(compiler, base)
@@ -273,7 +393,7 @@ def verify(compiler, table=False, missed=False):
     if table or missed:
         for module, (count, run, names) in sorted(modules.items()):
             print(f'{100 * run / count:6.1f}%  {run:4}/{count:<4} {module}' + (': ' + ' '.join(names) if missed and names else ''))
-    print('library coverage: ' + share_checked(total, ran))
+    print('library coverage: ' + held(total, ran, modules))
 
 
 if __name__ == '__main__':
