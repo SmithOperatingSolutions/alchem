@@ -969,14 +969,18 @@ def verify(compiler, part=None):
             # part (number_equality_test); === and !== of them are false
             # and true. Where a list, a map's keys or a set would be
             # searched for a number of the other kind, which Elixir never
-            # finds there, the call is refused with its place; so are the
-            # two in a guard.
+            # finds there, the call is refused with its place. A guard
+            # compares as a body does, a clause's and a function's.
             _, done = program('apart', 'defmodule M do\n  def main() do\n    a = {1, [2]}\n    b = {1.0, [2.0]}\n    IO.inspect({a == b, a != b, a === b, a !== b})\n  end\nend\n', ['run'], None)
             assert (done.returncode, done.stdout) == (0, '{true, false, false, true}\n'), done
+            _, done = program('apart_guard', 'defmodule M do\n  def same(x, y) when x == y, do: 1\n  def same(_, _), do: 2\n  def main() do\n    a = [1]\n    b = [1.0]\n    IO.inspect({same(a, b), case a do\n      x when x == b -> 1\n      _ -> 2\n    end})\n  end\nend\n', ['run'], None)
+            assert (done.returncode, done.stdout) == (0, '{1, 1}\n'), done
+            # (A function of untyped parameters that calls give lists of
+            # different elements compares none of them as never equal.)
+            _, done = program('refused-apart_each', 'defmodule M do\n  def same(x, y) do\n    if x == y do 1 else 2 end\n  end\n  def main() do\n    IO.inspect({same([1, 2.0], [1.0, 2]), same([1, 2.0], [1, 2])})\n  end\nend\n', ['check'], None)
+            assert done.returncode != 0 and 'm.alc:3:13: expected list[Binary.switch], found list[a2]' in done.stdout + done.stderr, done
             cases = [('apart_in', 'a = 1\n    b = [1.0, 2.0]\n    IO.inspect(a in b)', 'm.alc:5:16: expected float, found integer'),
-                     ('apart_key', 'a = %{1 => :a}\n    b = 1.0\n    IO.inspect(Map.get(a, b))', 'm.alc:5:27: expected integer, found float'),
-                     # (A guard takes no function written for the two.)
-                     ('apart_guard', 'a = [1]\n    b = [1.0]\n    IO.inspect(case a do\n      x when x == b -> 1\n      _ -> 2\n    end)', 'm.alc:6:16: == of list[integer] and list[float] in a guard: Elixir compares an integer and a float within them by value, which a guard here cannot; compare them in the body, or write the numbers of both as one kind')]
+                     ('apart_key', 'a = %{1 => :a}\n    b = 1.0\n    IO.inspect(Map.get(a, b))', 'm.alc:5:27: expected integer, found float')]
             for name, lines, said in cases:
                 _, done = program('refused-' + name, f'defmodule M do\n  def main() do\n    {lines}\n  end\nend\n', ['check'], None)
                 assert done.returncode != 0 and said in done.stdout + done.stderr, (name, done.stdout, done.stderr)
