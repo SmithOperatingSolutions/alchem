@@ -19,6 +19,13 @@ anything is built (scripts/verify-quick.py runs lint() first):
   leaves out one its function calls (scripts/generate-prelude.py's own
   reading, with the line).
 
+- `other group`: a library function's call, by the name alone, of a
+  function that another group of its file holds and its own does not. The
+  library's functions of one module, number of parameters and form (the
+  number in the `#:` line, whatever the function itself takes) are one
+  module to the compiler (scripts/generate-prelude.py), and a name alone
+  is of that module: `opt64(o)` in Base.decode64/2 finds no `#: opt64/1`.
+  `Base.opt64(o)` does, from any group.
 - `kernel name`: a library function's call by a name of Kernel's that
   another function of its group takes. The library's functions of one
   module, number of parameters and form are one module to the compiler
@@ -293,29 +300,40 @@ KERNELS=set('abs byte_size ceil div elem floor hd inspect length map_size max mi
 HEADER=re.compile(r'#: (\S+)/(\d+)(?: form (\d+))?( exact)?(?: needs (.*))?')
 
 
-def group_problems(text):
+def group_problems(text,kernel=False):
     """The `kernel name` refusals of a library file's text, as (line, rule,
     message): a call by one of KERNELS with a number of arguments that
-    another function of the caller's group takes by that name."""
+    another function of the caller's group takes by that name; and the
+    `other group` ones: a call by the name alone of a function only
+    another group of the file holds. kernel: the file is Kernel's, whose
+    functions are called by their names alone from anywhere; ok, error
+    and some build values where the group has no function of the name."""
     entries=[];current=None
     for number,line in enumerate(text.split('\n'),1):
         head=HEADER.fullmatch(line)
         if head:current={'name':head[1],'group':(int(head[2]),int(head[3] or 1)),'first':number+1,'lines':[]};entries.append(current)
         elif line.startswith('#: '):current=None
         elif current is not None:current['lines'].append(line)
-    defined={}
+    defined={};groups={}
     for e in entries:
         e['functions']=[(name,count,line+e['first']-1,[(kind,word,at+e['first']-1) for kind,word,at in body]) for name,count,line,body in functions('\n'.join(e['lines']))]
-        for name,count,_,_ in e['functions']:defined.setdefault((e['group'],name,count),[]).append(e)
+        for name,count,_,_ in e['functions']:
+            defined.setdefault((e['group'],name,count),[]).append(e)
+            groups.setdefault(name,set()).add(e['group'])
     out=[]
     for e in entries:
         own={(name,count) for name,count,_,_ in e['functions']}
         for name,count,_,body in e['functions']:
+            bound={held for held,_,_ in bindings(body)}
             for k,(kind,word,at) in enumerate(body):
-                if kind!='name' or word not in KERNELS or k+1>=len(body) or body[k+1][1]!='(' or k==0 or body[k-1][1] in ('.','def','defp','&'):continue
-                given=arity(body[k-1:])+(1 if body[k-1][1]=='|>' else 0)
-                if (word,given) in own or (e['group'],word,given) not in defined:continue
-                out.append((at,'kernel name',f'`{word}` of {given} in {name}/{count} is the library\'s {word}/{given} in a program that calls that; `Kernel.{word}` is Kernel\'s'))
+                if kind!='name' or k+1>=len(body) or body[k+1][1]!='(' or k==0 or body[k-1][1] in ('.','def','defp','&'):continue
+                if word in KERNELS:
+                    given=arity(body[k-1:])+(1 if body[k-1][1]=='|>' else 0)
+                    if (word,given) in own or (e['group'],word,given) not in defined:continue
+                    out.append((at,'kernel name',f'`{word}` of {given} in {name}/{count} is the library\'s {word}/{given} in a program that calls that; `Kernel.{word}` is Kernel\'s'))
+                elif not kernel and word not in ('ok','error','some') and word in groups and e['group'] not in groups[word] and word not in bound:
+                    held=sorted(groups[word])[0]
+                    out.append((at,'other group',f'`{word}` in {name}/{count} is a function of the group of {held[0]}'+(f' form {held[1]}' if held[1]>1 else '')+f' (`#: {word}/{held[0]}`), which this group of {e["group"][0]}'+(f' form {e["group"][1]}' if e['group'][1]>1 else '')+' calls with its module\'s name before it'))
     return out
 
 
@@ -347,7 +365,7 @@ def problems(root=ROOT):
     out=[]
     for folder,library in (('tools',False),('library',True)):
         for path in sorted((root/folder).glob('*.alc')):
-            for line,rule,message in file_problems(path,path.read_text(),library)+(group_problems(path.read_text()) if library else []):
+            for line,rule,message in file_problems(path,path.read_text(),library)+(group_problems(path.read_text(),path.stem=='Kernel') if library else []):
                 out.append(f'{folder}/{path.name}:{line}: {rule}: {message}')
     out+=generator().needs_problems(root)
     return out
@@ -390,7 +408,7 @@ FINE=('  def f(n: integer): integer do\n    a = Enum.map([1], fn x -> x + n end)
 # The `kernel name` rule's example: two functions of one group of the
 # library, as the compiler is given them (one module), the line of the
 # call, and the same put right.
-GROUP=('  def max(items: list[integer], f: fn[integer, integer, boolean]): integer do\n    Enum.reduce(tl(items), hd(items), fn x, m -> if f(x, m) do x else m end end)\n  end\n',
+GROUP=('  def max(items: list[integer], order: fn[integer, integer, boolean]): integer do\n    Enum.reduce(tl(items), hd(items), fn x, m -> if order(x, m) do x else m end end)\n  end\n',
        '  def f(n: integer, m: integer): integer do\n    max(n, m)\n  end\n',7,
        '  def f(n: integer, m: integer): integer do\n    Kernel.max(n, m)\n  end\n')
 GROUP_TAIL='  def main() do\n    IO.puts(inspect(f(1, 0)))\n  end\nend\n'
@@ -416,6 +434,11 @@ def examples_checked():
     assert not group_problems(as_library(held,good)),group_problems(as_library(held,good))
     # Of another number of arguments than the group's, the name is Kernel's to the compiler.
     assert not group_problems(as_library(held,'  def f(n: integer, m: integer, k: integer): integer do\n    max(n, m) + k\n  end\n'))
+    # A helper of the group of 1 called by its name alone from the group of 2.
+    apart='#: opt64/1\n  def opt64(n: integer): integer do n + 64 end\n#: pick/2\n  def pick(n: integer, m: integer): integer do\n    opt64(n) + m\n  end\n'
+    assert [(at,which) for at,which,_ in group_problems(apart)]==[(5,'other group')],group_problems(apart)
+    assert not group_problems(apart.replace('    opt64(n)','    Example.opt64(n)')),group_problems(apart.replace('    opt64(n)','    Example.opt64(n)'))
+    assert not group_problems(apart.replace('#: opt64/1','#: opt64/2')),group_problems(apart.replace('#: opt64/1','#: opt64/2'))
     assert generator().needs_examples_checked()
     # As lint() says them: file, line, rule.
     import tempfile
