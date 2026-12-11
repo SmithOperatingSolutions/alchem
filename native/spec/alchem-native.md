@@ -559,10 +559,10 @@ How it is made (`Kernel._nif_dirty`):
      Each runs `Kernel._nif_worker_code` (from `spec/nif-worker-*.s`, at
      65280 of the callbacks' code): it waits up to 100 ms for a job, runs
      it, and waits again; a thread that waits that long with none ends, so
-     that none is left to keep the program from ending. A waiting thread
-     counts itself out before its last look at the pipe, and the program
-     writes the job before it reads the count, so a job is never left with
-     no thread to take it.
+     that a program that makes no more dirty calls holds no thread for
+     them. A waiting thread counts itself out before its last look at the
+     pipe, and the program writes the job before it reads the count, so a
+     job is never left with no thread to take it.
 3. The thread takes none of the program's signals (Linux), places the
    arguments, calls the function, keeps what it gave (120, and the float
    register at 112), writes a byte down the pipe (a system call on Linux,
@@ -573,9 +573,25 @@ How it is made (`Kernel._nif_dirty`):
    nothing of it after the mark.
 
 A thread has the system's stack for a thread: 8 MB on Linux, 512 KB on
-macOS, 1 MB on Windows. A program whose last dirty call ended less than
-100 ms before it ends waits that long on Linux, for the pool's threads to
-end. `tests/native/dirty.c` and `dirty.exs` sleep in a dirty call while
+macOS, 1 MB on Windows.
+
+**The program's end is the process's.** When the program ends (its main
+process returns or fails, `System.halt`, `System.stop`, an exit that
+reaches the main process, a failure of the runtime's own), the process
+ends at once with the program's status, whatever other thread still runs:
+a dirty call another process waits for, the pool's waiting threads, a
+thread a library made for itself. No thread is waited for and none
+outlives it. On Linux every exit the compiler writes is `exit_group`
+(231), which ends every thread; `exit` (60) ends the calling thread alone,
+and a program that ended with it while a dirty call ran stayed until the
+call came back, lost its status, and, its other threads taking no signal,
+could be ended by `SIGKILL` alone. macOS (`_exit`) and Windows
+(`ExitProcess`) end the process for either number.
+`tests/native/ending.exs` ends each way with a thread of each kind still
+running for a minute, and `ending.ways` has the status of each, which is
+Elixir's.
+
+`tests/native/dirty.c` and `dirty.exs` sleep in a dirty call while
 another process runs, make four at once, make a call that is not dirty for
 contrast (it holds the others), keep a string given while other native
 calls are made, fill a buffer, read a struct, give back every type, make

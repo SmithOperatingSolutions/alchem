@@ -288,7 +288,7 @@ tr_line:
  jnz tr_frame
 tr_exit:
  mov edi,1
- mov eax,60
+ mov eax,231
  syscall
 # The name of the function whose code holds RBX: the last slot that starts at
 # or before it.

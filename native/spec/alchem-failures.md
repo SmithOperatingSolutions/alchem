@@ -10,7 +10,7 @@ prints for each; the code is `implementations/alchem/native-failures.alc`
 A routine of `spec/library-x86_64.s`, `spec/collections-x86_64.s` or
 `spec/failures-x86_64.s` that cannot go on used to leave the program with
 status 73 (or 70). It now ends in twelve bytes with a status that names its
-message, `mov edi,status; mov eax,60; syscall`, and where the compiler puts
+message, `mov edi,status; mov eax,231; syscall`, and where the compiler puts
 such a routine into a traced program (`zf_wrap`, called where the `String`,
 `Integer`, `Enum` and `IO` calls of the compiler's own are made) each of
 these exits becomes a jump to code after the routine that fails at the call,

@@ -73,7 +73,7 @@
  jmp fl_whole_int
 fl_arena:
  mov edi,71
- mov eax,60
+ mov eax,231
  syscall
 
 # ---- integers of RCX words at RDI (and RSI); RDI, RSI and RCX are kept ----

@@ -12,7 +12,7 @@
  or rax,rdx
  jns 1f
  mov edi,87
- mov eax,60
+ mov eax,231
  syscall
 1:
  mov rax,rsi
@@ -72,7 +72,7 @@
  mov rsi,r12
  mov r12,r11
  mov edi,97
- mov eax,60
+ mov eax,231
  syscall
 8: .ascii "panic: runtime error: slice bounds out of range [:-"
 9:

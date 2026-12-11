@@ -152,7 +152,7 @@ gm_resume:
  ret
 gm_full:
  mov edi,71
- mov eax,60
+ mov eax,231
  syscall
 
 # R12 start, R11 the end a site may fill up to. Gives R12 with that much

@@ -233,7 +233,7 @@ gr_bounds:
 gr_arena:
  mov edi,71
 gr_exit:
- mov eax,60
+ mov eax,231
  syscall
 # First cluster byte length. Input RSI, RDX; no heap allocation.
 gr_next:

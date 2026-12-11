@@ -170,11 +170,11 @@ ip_written:
  ret
 ip_base_error:
  mov edi,73
- mov eax,60
+ mov eax,231
  syscall
 ip_arena_error:
  mov edi,71
- mov eax,60
+ mov eax,231
  syscall
 # inspect (RDX 4): the value in RDI as text in source form, by the description
 # of its type at RSI. A description is a node: its length (16 bits), a tag
@@ -356,7 +356,7 @@ ins_char:
  ret
 ins_deep:
  mov edi,70
- mov eax,60
+ mov eax,231
  syscall
 ins_int:
  mov rax,rdi

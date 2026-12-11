@@ -92,3 +92,30 @@ EXPORT int64_t dirty_struct_sum(const int32_t *s, int64_t ms) {
 }
 
 EXPORT void dirty_nothing(int64_t ms) { nap(ms); }
+
+/* A thread of the library's own that sleeps ms; the call gives 1 at once
+   (0 if no thread could be made). The program's end does not wait for it
+   (tests/native/ending.exs). */
+#ifdef _WIN32
+static DWORD WINAPI lingering(LPVOID ms) {
+  nap((int64_t)(intptr_t)ms);
+  return 0;
+}
+EXPORT int64_t dirty_lingers(int64_t ms) {
+  HANDLE thread = CreateThread(NULL, 0, lingering, (LPVOID)(intptr_t)ms, 0, NULL);
+  if (!thread) return 0;
+  CloseHandle(thread);
+  return 1;
+}
+#else
+static void *lingering(void *ms) {
+  nap((int64_t)(intptr_t)ms);
+  return NULL;
+}
+EXPORT int64_t dirty_lingers(int64_t ms) {
+  pthread_t thread;
+  if (pthread_create(&thread, NULL, lingering, (void *)(intptr_t)ms) != 0) return 0;
+  pthread_detach(thread);
+  return 1;
+}
+#endif

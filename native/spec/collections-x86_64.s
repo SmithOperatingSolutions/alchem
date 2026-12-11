@@ -118,7 +118,7 @@
   test %rdx,%rdx
   jns 4f
   mov $80,%edi
-  mov $60,%eax
+  mov $231,%eax
   syscall
 4:
   mov %rcx,%r8

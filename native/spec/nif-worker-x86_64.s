@@ -8,8 +8,8 @@
         # dirty code (768 of the callbacks' code) that runs a job as a thread
         # of its own would. It waits up to 100 ms for a job, runs it, and
         # waits again; when none comes it stops counting itself as waiting,
-        # looks once more, and returns, ending the thread, so that none is
-        # left to keep the program from ending.
+        # looks once more, and returns, ending the thread, so that a program
+        # that makes no more dirty calls holds none.
         push rbx
         push r12
         sub rsp, 24
