@@ -6578,11 +6578,23 @@ defmodule AlchemTyping do
       ok(done) -> ok(done)
     end
   end
+  # Whether a defstruct's field typed by its default, an integer or a
+  # float, is given a number of the other kind here.
+  def number_field?(c: Ctx, d: Decl, fd: Field, arg: AlchemJson.J, scope: map[string, string], f: Flow): boolean do
+    if d.attribute != "defstruct" or not (fd.type in ["integer", "float"]) do false else
+      case quietly(c, arg, scope, "", f) do
+        some(t) -> kinds_apart?(fd.type, t) or t == "Binary.switch"
+        none -> false
+      end
+    end
+  end
   def struct_fields(types: map[string, Decl], names: map[string, list[string]]): map[string, Decl] do
     Map.new(Enum.map(Map.to_list(types), fn {k, d} ->
       if d.attribute != "defstruct" do {k, d} else
         {k, %Decl{d | fields: Enum.map(d.fields, fn fd ->
-          if fd.type != "" do fd else
+          # (One whose default is an integer that is given a float, or a
+          # float's an integer, struct-number: a number.)
+          if fd.type != "" do (if fd.type in ["integer", "float"] and Map.has_key?(names, "struct-number:" <> d.name <> "." <> fd.name) do %Field{fd | type: "Binary.switch"} else fd end) else
             # (One a %Struct{} leaves nil, struct-nil: a value that may
             # be nil.)
             maybe = Map.has_key?(names, "struct-nil:" <> d.name <> "." <> fd.name)
@@ -6645,13 +6657,22 @@ defmodule AlchemTyping do
                           only_nil = fd.type == "atom" and (d.attribute == "defstruct" or String.starts_with?(d.name, "AlchemRecords.")) and Map.has_key?(c.names, "struct-nil:" <> d.name <> "." <> label) and not Map.has_key?(c.names, "struct:" <> d.name <> "." <> label)
                           if only_nil and not nil_literal?(arg) do later_field(c, d, label, arg, scope, b, seen, now) else
                           if nil_literal?(arg) and String.starts_with?(expected, "option[") and (own_default or note(c, Note.tagged(current_source(c), num(arg, "Line"), num(arg, "Column"), "none", 0))) do ok({b, seen ++ [label], now}) else
+                          # (A number's own default, 0 of a field of integers
+                          # and floats: written with the struct.)
+                          if own_default and expected == "Binary.switch" and d.attribute == "defstruct" do ok({b, seen ++ [label], now}) else
                           case ex(c, arg, scope, expected, false, now) do
-                            error(s) -> error(s)
+                            # (A defstruct's field whose default is an
+                            # integer, given a float, or a float's an
+                            # integer: a number, one or the other, as
+                            # Elixir's field is of any value, struct-number;
+                            # the walks are made again with it so.)
+                            error(s) -> if number_field?(c, d, fd, arg, scope, now) and note(c, Note.named("struct-number:" <> d.name <> "." <> label, ["number"])) do error(s) else error(s) end
                             ok({t, next}) ->
                               case unify(fd.type, t, d.params, b) do
                                 some(b1) -> ok({b1, seen ++ [label], next})
                                 none -> error(at(arg, "field " <> label <> ": expected " <> instantiate(fd.type, d.params, b) <> ", found " <> t))
                               end
+                          end
                           end
                           end
                           end
