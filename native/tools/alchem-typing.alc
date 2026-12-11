@@ -3587,10 +3587,52 @@ defmodule AlchemTyping do
     case or_value(c, e, scope, f) do
       some(done) -> done
       none ->
-        case number_value(c, e, scope, f) do
+        case strict_value(c, e, scope, f) do
           some(done) -> done
-          none -> binary_plain(c, e, scope, f)
+          none ->
+            case number_value(c, e, scope, f) do
+              some(done) -> done
+              none -> binary_plain(c, e, scope, f)
+            end
         end
+    end
+  end
+  # a === b and a !== b where they are not == and !=: of an integer and a
+  # float, which are never the same; of two floats, whose zeros differ; and
+  # of a number that is an integer or a float. The library's function of
+  # the two (Kernel._same_if and the others; the operator a comma, -77).
+  # Any other is == or !=, which the compiler is given (AlchemTagged.
+  # strict_spelled).
+  def strict_value(c: Ctx, e: AlchemJson.J, scope: map[string, string], f: Flow): option[result[tuple[string, Flow], tuple[string, string]]] do
+    spelled = tx(e, "Spelled")
+    if spelled != "===" and spelled != "!==" do none else
+      left = g(e, "Left")
+      right = g(e, "Right")
+      a = quietly(c, left, scope, "", f)
+      b = quietly(c, right, scope, "", f)
+      named = if spelled == "===" do "same" else "other" end
+      numbers = [some("Binary.switch"), some("integer"), some("float")]
+      made = if a == some("integer") and b == some("float") do {"Kernel._" <> named <> "_if", "", ""} else
+        if a == some("float") and b == some("integer") do {"Kernel._" <> named <> "_fi", "", ""} else
+          if a == some("float") and b == some("float") do {"Kernel._" <> named <> "_float", "float", "float"} else
+            if (a == some("Binary.switch") or b == some("Binary.switch")) and a in numbers and b in numbers do {"Kernel._number_" <> named, "Binary.switch", "Binary.switch"} else {"", "", ""} end
+          end
+        end
+      end
+      {call, want_left, want_right} = made
+      if call == "" do none else
+        case ex(c, left, scope, want_left, false, f) do
+          error(s) -> some(error(s))
+          ok({_, f1}) ->
+            case ex(c, right, scope, want_right, false, f1) do
+              error(s) -> some(error(s))
+              ok({_, f2}) ->
+                present(c, e, call)
+                note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), spelled, -77))
+                some(typed("boolean", f2))
+            end
+        end
+      end
     end
   end
   def binary_plain(c: Ctx, e: AlchemJson.J, scope: map[string, string], f: Flow): result[tuple[string, Flow], tuple[string, string]] do

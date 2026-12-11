@@ -502,7 +502,7 @@ defmodule AlchemTagged do
     # what it noted on that line is where it saw it, and the imports are
     # written again after.
     held = Map.new(Enum.map(given, fn {path, text} -> {path, elem(unheaded(path, text), 1)} end))
-    Enum.map(rewritten_plain(Enum.map(given, fn {path, text} -> {path, elem(unheaded(path, text), 0)} end), made_all), fn {path, text} ->
+    Enum.map(rewritten_plain(Enum.map(given, fn {path, text} -> {path, strict_spelled(elem(unheaded(path, text), 0))} end), made_all), fn {path, text} ->
       case Map.get(held, path, {"", 0}) do
         {"", _} -> {path, text}
         {imports, width} ->
@@ -514,6 +514,40 @@ defmodule AlchemTagged do
           end
       end
     end)
+  end
+  # === and !== as the compiler is given them: == and != with a space
+  # after, so that nothing moves. Where they are more than those the
+  # checker has given the two sides to the library's function
+  # (AlchemTyping.strict_value), whose comma stands where the operator
+  # did. Those in a string's \#{...} too.
+  def strict_spelled(text: string): string do
+    if not String.contains?(text, "===") and not String.contains?(text, "!==") do text else applied(text, strict_edits(text, 0)) end
+  end
+  def strict_edits(code: string, from: integer): list[Edit] do
+    case AlchemLexer.scan(code) do
+      error(_) -> []
+      ok({tokens, _}) ->
+        starts = line_starts(code)
+        Enum.flat_map(tokens, fn k ->
+          at = offset(code, starts, k.line, k.column)
+          if k.kind == "operator" and (k.text == "===" or k.text == "!==") do
+            [%Edit{start: from + at, stop: from + at + 3, text: String.slice(k.text, 0, 2) <> " "}]
+          else
+            if k.kind == "template" and AlchemLexer.part(code, at, at + byte_size(k.text)) == k.text and (String.contains?(k.text, "===") or String.contains?(k.text, "!==")) do strict_holes(k.text, 0, from + at) else [] end
+          end
+        end)
+    end
+  end
+  def strict_holes(quoted: string, i: integer, from: integer): list[Edit] do
+    b = AlchemLexer.byte(quoted, i)
+    if b < 0 do [] else
+      if b == 92 do strict_holes(quoted, i + 2, from) else
+        if b == 35 and AlchemLexer.byte(quoted, i + 1) == 123 do
+          {last, wrong} = AlchemLexer.interpolation_end(quoted, i)
+          if wrong != "" or last <= i do [] else strict_edits(AlchemLexer.part(quoted, i + 2, last), from + i + 2) ++ strict_holes(quoted, last + 1, from) end
+        else strict_holes(quoted, i + 1, from) end
+      end
+    end
   end
   # The line a script's module and its main start on, -1 for none.
   def script_header(lines: list[string]): integer do
