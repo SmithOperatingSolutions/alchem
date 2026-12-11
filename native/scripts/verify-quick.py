@@ -273,7 +273,11 @@ def build(from_source=False,converge=False):
     # becomes the next pinned release (README.md, "Moving the pin").
     for stage in (1,2,3) if converge else (1,2):
         image=WORK/f'A{stage}'
+        began=time.monotonic()
         result=step(f'A{stage} (self-build, empty PATH)',[str(previous)],input=source,env={'PATH':''},timeout=120)
+        # The pinned compiler's time over the source is the machine's pace
+        # (scripts/gate-budget.py): no change moves it but by the source's size.
+        if stage==1 and not from_source:BUILT.update(seconds=time.monotonic()-began,source=len(source))
         if result.stderr:sys.exit(f'FAIL A{stage}: unexpected stderr {result.stderr!r}')
         image.write_bytes(result.stdout);image.chmod(0o700);previous=image
     if converge:
@@ -288,6 +292,8 @@ def build(from_source=False,converge=False):
 
 
 FRESH=False
+# A1's seconds and the source's bytes, where this run built it from the pinned compiler.
+BUILT={}
 
 # Gates that measure time or memory, or wait for one another's programs.
 TIMED={'tools_lint','ahead_pool','speed','long_bodies','fuzz','check_scaling','past_limit','memory_reclaim','collection_memory','compiler_memory','network','processes'}
@@ -485,8 +491,10 @@ def main():
     if failed or skipped:sys.exit(f'Quick check FAILED in {total:.1f}s: failed {failed} skipped {skipped} (skips are not passes){unneeded}')
     # Where the times are those of the runners the budget was measured on
     # (ALCHEM_GATE_BUDGET=1: the pull request jobs), a gate far over its
-    # time fails the run.
-    over=budget.over(took) if os.environ.get('ALCHEM_GATE_BUDGET')=='1' else []
+    # time at this runner's pace fails the run.
+    speed=budget.pace(BUILT.get('seconds'),BUILT.get('source'))
+    over=budget.over(took,speed=speed) if os.environ.get('ALCHEM_GATE_BUDGET')=='1' else []
+    if os.environ.get('ALCHEM_GATE_BUDGET')=='1':print(f'this runner\'s pace is {speed:.2f} of the times\' (scripts/gate-budget.py): {sum(took.values()):.0f}s of the processors for {sum(json.loads((ROOT/"scripts/gate-seconds.json").read_text()).get(g,60) for g in took)*speed:.0f}s',flush=True)
     if over:sys.exit(f'Quick check FAILED in {total:.1f}s: every gate passed, but over the time budget (scripts/gate-budget.py):\n'+'\n'.join(over))
     print(f'Quick check passed: {len(selected)} gates on A2 in {total:.1f}s, {sum(took.values()):.0f}s of the processors (not a full verification; run mise run verify before committing){unneeded}')
 

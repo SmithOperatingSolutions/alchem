@@ -100,16 +100,37 @@ LOG...` measures the times again from the logs of three or more runs,
 lowers the sums to what they then add up to, and writes what they were
 measured from (the budget's `measured`).
 
-One run spreads widely: the runner and the gates that run beside a gate
-move its time, over the CI runs of 2026-12 to 1.29 times its median, and
-the sum of a run's gates to 1.05 times. So in the pull request jobs a run
-fails where a gate of a minute or more takes half again and half a minute
-over its time (a smaller gate twice and a minute), or the gates together a
-seventh and a minute over theirs. A smaller rise that stays is
-found by the nightly audit (`gate-budget.py --audit`, the job Gate time
-audit), over the last five pull request runs that ran the gates: a gate
-whose median is a tenth and five seconds over its time, or the medians of
-the gates a fourteenth over the sum of their times, fails it.
+The runners are not one machine. Those of 2026-12 came at three speeds,
+the slowest taking 1.7 times the fastest over the same gates, so the times
+are kept at one pace and a run's are held to them at its own. A run's pace
+is its A1, the current source compiled by the pinned compiler at the start
+of every run, in seconds for each megabyte of source, over the budget's
+(`self_build` in `scripts/gate-budget.json`, with the pinned compiler it
+was measured by): no change makes A1 faster or slower but by the size of
+the source. `--refresh` and `--audit` bring each job's gates to the times'
+pace by the A1 its log holds. When the pin moves, the new pinned compiler's
+A1 is timed beside the old one's on one machine and `seconds_per_megabyte`
+multiplied by new over old; the check fails until the pin's name there is
+the new one, and where the pace is slowed without the pin moving.
+
+At its pace one run still spreads: the gates that run beside a gate move
+its time, over the 62 jobs of 2026-12-10 and 11 to 1.43 times its median
+(1.3 for 99 in 100), and the sum of a job's gates from 0.83 to 1.08 times.
+So in the pull request jobs a run fails where a gate of a minute or more
+takes half again and half a minute over its time at the run's pace (a
+smaller gate twice and a minute), or the gates together a tenth and half a
+minute over theirs; the failure names the gates furthest over. A smaller
+rise that stays is found by the nightly audit (`gate-budget.py --audit`,
+the job Gate time audit), over the last five pull request runs that ran the
+gates: a gate whose median is a tenth and five seconds over its time, or
+the medians of the gates a fourteenth over the sum of their times, fails
+it.
+
+A gate's time on one machine is compared between two commits by running
+them in turn there (`verify-quick.py NAME...` prints each gate's seconds
+of the processors); the suites' share cannot be read on a machine whose
+Python cannot start the TLS servers, where the gate is skipped, and is
+read from the pull request's own run.
 
 ## Memory and time
 

@@ -10,7 +10,7 @@ gates that happen to run beside it, and the processors' time much less.
 scripts/gate-seconds.json holds it for each gate of scripts/verify-quick.py:
 the median over several runs of the pull request jobs
 (.github/workflows/native.yml, the jobs without Go or Rust, four gates at a
-time on a runner of four processors). scripts/gate-budget.json holds two
+time on a runner of four processors), each brought to one pace (below). scripts/gate-budget.json holds two
 sums no change may pass:
 
 - pull_request: the gates every pull request runs;
@@ -31,12 +31,23 @@ This requires, before anything is built (verify-quick.py runs it first):
   budget's measured), for a gate's work may have gone to another gate,
   whose time only a run shows.
 
-And where the gates were run on those runners (ALCHEM_GATE_BUDGET=1),
-verify-quick.py fails a run in which a gate took far more than its time, or
-the gates together far more than theirs (over). One run spreads widely (a
-gate to 1.29 times its median, as the runner and the gates beside it go),
-so a smaller rise is found over several: the nightly run audits the last
-five runs of pull requests (--audit), whose medians spread far less.
+The runners are not one machine: those of 2026-12 came at three speeds,
+the slowest taking 1.7 times the fastest over the same gates. What tells
+them apart is the self-build every run starts with: A1, the current source
+compiled by the pinned compiler, which no change makes faster or slower but
+by the source's size. Its seconds for each megabyte of source, beside those
+scripts/gate-budget.json holds (self_build: the pace the times are of, and
+the pinned compiler they were measured with), is the run's pace: 1 on a
+runner as fast as the times', more on a slower one. The times are kept at
+that one pace, and a run's are held to them at its own.
+
+So where the gates were run on those runners (ALCHEM_GATE_BUDGET=1),
+verify-quick.py fails a run in which a gate took far more than its time at
+the run's pace, or the gates together far more than theirs (over), and
+names the gates furthest over. One run still spreads (a gate to 1.3 times
+its median, as the gates beside it go), so a smaller rise is found over
+several: the nightly run audits the last five runs of pull requests
+(--audit), whose medians spread far less.
 
     gate-budget.py                      the check
     gate-budget.py --refresh LOG...     gate-seconds.json from the logs of
@@ -50,6 +61,12 @@ five runs of pull requests (--audit), whose medians spread far less.
                                         than three (a gate just changed)
     gate-budget.py --audit LOG...       the medians of five runs or more
                                         against the times (audit)
+
+--refresh and --audit bring each job's gates to the times' pace by the A1
+its log holds. When the pin moves (pinned-compiler.json), the new pinned
+compiler's A1 is timed beside the old one's on one machine, and
+self_build's seconds_per_megabyte is multiplied by new over old, with the
+new release's name.
 """
 import hashlib
 import importlib.util
@@ -63,6 +80,9 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 SECONDS = ROOT / 'scripts/gate-seconds.json'
 BUDGET = ROOT / 'scripts/gate-budget.json'
+PIN = ROOT / 'pinned-compiler.json'
+# What a run's log says: its A1, the source's size, and each gate.
+SAID = re.compile(r'(?P<built>\d+\.\d+)s A1 \(self-build|A1==A2: (?P<source>[\d,]+) source bytes|\d+\.\d+s pass (?P<gate>\w+), (?P<spent>\d+)s of the processors')
 
 
 def quick():
@@ -84,11 +104,17 @@ def sums(seconds, gates, when):
     return sum(seconds.get(g, 0) for g in names if g not in when), sum(seconds.get(g, 0) for g in names)
 
 
-def problems(seconds, budget, before, gates, when, before_seconds=None):
+def problems(seconds, budget, before, gates, when, before_seconds=None, pinned=None):
     """What is wrong with the times and the sums; before is the budget
     where the change left the main branch and before_seconds the times
-    there, or None where that is not known."""
+    there, or None where that is not known; pinned is the pinned
+    compiler's release, whose A1 the pace is measured by."""
     said = []
+    built = budget.get('self_build')
+    if pinned is not None and built is not None and built.get('pinned') != pinned:
+        said.append(f'the pace of the times (scripts/gate-budget.json, self_build) is that of {built.get("pinned")}\'s A1 and the pinned compiler is {pinned}: time both on one machine and multiply seconds_per_megabyte by the new one\'s over the old one\'s')
+    if before is not None and (before.get('self_build') or {}).get('pinned') == (built or {}).get('pinned') and (before.get('self_build') or {}).get('seconds_per_megabyte', 0) < (built or {}).get('seconds_per_megabyte', 0):
+        said.append(f'the pace of the times is slowed from {before["self_build"]["seconds_per_megabyte"]} to {built["seconds_per_megabyte"]} seconds a megabyte with the same pinned compiler: every time would be allowed more')
     if before is not None and before_seconds is not None and budget.get('measured') == before.get('measured'):
         # Time comes off only by measuring again (--refresh): a gate's work
         # may have gone to another gate, whose time only a run shows.
@@ -113,41 +139,84 @@ def problems(seconds, budget, before, gates, when, before_seconds=None):
     return said
 
 
-def over(took, seconds=None):
-    """What a run's gates took (name: seconds) that is far over their times:
-    a gate of a minute or more half again and half a minute over, a smaller
-    one twice and a minute, the sum a seventh and a minute. One run of the
-    pull request jobs spreads that far on its own (a gate to 1.29 times its
-    median, the sum to 1.05 times, over the CI runs of 2026-12-09 and 10);
-    a smaller rise kept over several runs is audit's."""
+def pace(built, source, budget=None):
+    """How slow a run is beside the times: its A1's seconds for each
+    megabyte of source (built, source: seconds and bytes) over the budget's
+    self_build. 1 where either is not known (a compiler already built, a
+    budget without one). Held between a half and two and a half: the
+    runners of 2026-12 ran from 0.6 to 1.2, and a pace past those is no
+    runner's but a fault of the measure."""
+    budget = budget if budget is not None else json.loads(BUDGET.read_text())
+    held = (budget.get('self_build') or {}).get('seconds_per_megabyte')
+    if not held or not built or not source:
+        return 1.0
+    return min(2.5, max(0.5, built / (source / 1e6) / held))
+
+
+def jobs(text, budget=None):
+    """The jobs a log holds, one or several one after another (the audit's
+    logs hold a run's two parts): for each, (its pace, {gate: seconds}). A
+    job starts at its A1; gates before any are of a job whose pace is 1."""
+    found = []
+    for said in SAID.finditer(text):
+        if said['built']:
+            found.append([float(said['built']), None, {}])
+        elif said['source']:
+            if found and found[-1][1] is None:
+                found[-1][1] = int(said['source'].replace(',', ''))
+        else:
+            if not found:
+                found.append([None, None, {}])
+            found[-1][2][said['gate']] = float(said['spent'])
+    return [(pace(built, source, budget), gates) for built, source, gates in found if gates]
+
+
+def paced(text, budget=None):
+    """A log's gates at the times' pace: {gate: seconds}, each job's by its
+    own pace."""
+    return {g: t / speed for speed, gates in jobs(text, budget) for g, t in gates.items()}
+
+
+def over(took, seconds=None, speed=1.0):
+    """What a run's gates took (name: seconds) that is far over their times
+    at the run's pace (speed: pace): a gate of a minute or more half again
+    and half a minute over, a smaller one twice and a minute, the sum a
+    tenth and half a minute. At its pace one run of the pull request jobs
+    spreads that far on its own (a gate to 1.43 times its median and 1.3
+    for 99 in 100, the sum from 0.83 to 1.08 times, over the 62 jobs of
+    2026-12-10 and 11); a smaller rise kept over several runs is audit's.
+    Where the sum is over, the gates furthest over their times are named."""
     seconds = seconds if seconds is not None else json.loads(SECONDS.read_text())
     said = []
+    at = f' at this runner\'s pace of {speed:.2f}' if speed != 1.0 else ''
+
+    def time(g):
+        return f'{seconds.get(g, 60) * speed:.0f} s{at} ({seconds.get(g, 60)} s in scripts/gate-seconds.json)' if at else f'{seconds.get(g, 60)} s (scripts/gate-seconds.json)'
     for g, t in sorted(took.items()):
-        allowed = seconds.get(g, 60)
+        allowed = seconds.get(g, 60) * speed
         if t > (1.5 * allowed + 30 if allowed >= 60 else max(2 * allowed, allowed + 60)):
-            said.append(f'{g} took {t:.0f} s, its time is {allowed} s (scripts/gate-seconds.json)')
-    allowed = sum(seconds.get(g, 60) for g in took)
-    if sum(took.values()) > allowed * 1.15 + 60:
-        said.append(f'the gates took {sum(took.values()):.0f} s together, their times add up to {allowed} s')
+            said.append(f'{g} took {t:.0f} s, its time is {time(g)}')
+    allowed = sum(seconds.get(g, 60) for g in took) * speed
+    if sum(took.values()) > allowed * 1.1 + 30:
+        furthest = [g for g in sorted(took, key=lambda g: seconds.get(g, 60) * speed - took[g])[:5] if took[g] > seconds.get(g, 60) * speed]
+        named = ', '.join(f'{g} {took[g]:.0f} s for {seconds.get(g, 60) * speed:.0f} s' for g in furthest)
+        said.append(f'the gates took {sum(took.values()):.0f} s together, their times add up to {allowed:.0f} s{at}; furthest over: {named}')
     return said
 
 
-def audit(logs, seconds=None, least=5):
+def audit(logs, seconds=None, least=5, budget=None):
     """A rise kept over the last runs (the logs of five or more runs of the
-    pull request jobs): a gate of a minute or more whose median is a sixth
-    and ten seconds over its time, or the medians of the gates every run
-    holds a fourteenth over the sum of their times: a gate a tenth and five
-    seconds over. Over five runs at a time of the CI runs of 2026-12-09 and
-    10, neither was ever reached with nothing changed (the sum's medians to
-    1.04 times), and a gate fifteen per cent slower all along is caught in
-    half of them, every gate so in all. The nightly run audits the last
-    runs of pull requests (native.yml)."""
+    pull request jobs, each job's gates brought to the times' pace): a gate
+    of a minute or more whose median is a tenth and five seconds over its
+    time, or the medians of the gates every run holds a fourteenth over the
+    sum of their times. The nightly run audits the last runs of pull
+    requests (native.yml)."""
     seconds = seconds if seconds is not None else json.loads(SECONDS.read_text())
     if len(logs) < least:
         raise ValueError(f'{len(logs)} runs: an audit takes {least} or more')
-    seen = [dict(re.findall(r'\d+\.\d+s pass (\w+), (\d+)s of the processors', text)) for text in logs]
+    seen = [paced(text, budget) for text in logs]
     held = sorted(set.intersection(*(set(s) for s in seen)) & set(seconds))
-    medians = {g: statistics.median(float(s[g]) for s in seen) for g in held}
+    medians = {g: statistics.median(s[g] for s in seen) for g in held}
     said = []
     for g in held:
         if seconds[g] >= 60 and medians[g] > seconds[g] * 1.1 + 5:
@@ -158,14 +227,14 @@ def audit(logs, seconds=None, least=5):
     return said
 
 
-def medians(logs, least=3):
+def medians(logs, least=3, budget=None):
     """Each gate's median over the logs' lines 'N.NNs pass name, Ns of the
-    processors', a whole number of seconds; a gate must be in three logs or
-    more (least)."""
+    processors', each job's brought to the times' pace, a whole number of
+    seconds; a gate must be in three logs or more (least)."""
     seen = {}
     for text in logs:
-        for name, spent in re.findall(r'\d+\.\d+s pass (\w+), (\d+)s of the processors', text):
-            seen.setdefault(name, []).append(float(spent))
+        for name, spent in paced(text, budget).items():
+            seen.setdefault(name, []).append(spent)
     few = sorted(g for g, v in seen.items() if len(v) < least)
     if few:
         raise ValueError(f'fewer than {least} runs of {", ".join(few)}')
@@ -193,20 +262,53 @@ def examples():
     # The budget raised to make room.
     raised = problems(dict(seconds, a=15), {'pull_request': 35, 'every': 335}, budget, gates, when)
     assert sorted(p.split(':')[0] for p in raised) == ['the budget every is raised from 330 s to 335 s', 'the budget pull_request is raised from 30 s to 35 s'], raised
-    # A run: within what a slow runner takes, a gate twice over, the sum a third over.
-    assert over({'a': 19, 'b': 40, 'big': 359}, seconds) == []
-    assert over({'a': 12, 'b': 24, 'big': 380}, seconds) == []
+    # A run at the times' own pace: within its spread, a gate twice over,
+    # the sum a tenth and half a minute over.
+    assert over({'a': 19, 'b': 40, 'big': 330}, seconds) == []
+    assert over({'a': 12, 'b': 24, 'big': 350}, seconds) == []
     assert [p.split(',')[0] for p in over({'a': 10, 'b': 20, 'big': 601}, seconds)] == ['big took 601 s', 'the gates took 631 s together']
-    assert over({'a': 71, 'b': 20}, seconds) == ['a took 71 s, its time is 10 s (scripts/gate-seconds.json)']
-    assert [p.split(',')[0] for p in over({'a': 60, 'b': 80}, seconds)] == ['the gates took 140 s together']
+    assert over({'a': 71, 'b': 20, 'big': 290}, seconds) == ['a took 71 s, its time is 10 s (scripts/gate-seconds.json)']
+    assert [p.split(',')[0] for p in over({'a': 60, 'b': 80, 'big': 300}, seconds)] == ['the gates took 440 s together']
     # A gate of a minute or more is held closer: half again and half a
-    # minute, the run's sum a seventh and a minute (the CI runs of 2026-12
-    # spread to 1.29 times a gate's median, and to 1.05 times the sum's).
+    # minute. The sum's gates furthest over their times are named.
     assert [p.split(',')[0] for p in over({'a': 10, 'b': 20, 'big': 481}, seconds)] == ['big took 481 s', 'the gates took 511 s together']
-    assert [p.split(',')[0] for p in over({'a': 30, 'b': 60, 'big': 470}, seconds)] == ['the gates took 560 s together']
-    assert over({'a': 10, 'b': 20, 'big': 409}, seconds) == []
-    assert [p.split(',')[0] for p in over({'a': 10, 'b': 20, 'big': 413}, seconds)] == ['the gates took 443 s together']
-    assert over({'a': 10, 'b': 20, 'big': 340}, seconds) == []
+    assert over({'a': 30, 'b': 60, 'big': 470}, seconds) == ['the gates took 560 s together, their times add up to 330 s; furthest over: big 470 s for 300 s, b 60 s for 20 s, a 30 s for 10 s']
+    assert over({'a': 10, 'b': 20, 'big': 363}, seconds) == []
+    assert over({'a': 10, 'b': 20, 'big': 364}, seconds) == ['the gates took 394 s together, their times add up to 330 s; furthest over: big 364 s for 300 s']
+    # The runner's pace: its A1 for each megabyte of source beside the
+    # budget's. The runners of 2026-12 built 3,450,592 bytes in 4.43 s, 5.42 s
+    # and 7.42 s.
+    held = {'self_build': {'pinned': 'native-compiler-3', 'seconds_per_megabyte': 1.93}}
+    slow, fast = pace(7.42, 3_450_592, held), pace(4.43, 3_450_592, held)
+    assert (round(slow, 3), round(fast, 3)) == (1.114, 0.665), (slow, fast)
+    assert pace(None, 3_450_592, held) == pace(7.42, None, held) == pace(7.42, 3_450_592, {}) == 1.0
+    assert pace(0.5, 3_450_592, held) == 0.5 and pace(60, 3_450_592, held) == 2.5
+    # A part of the gates whose times add up to 2,736 s, as the one that
+    # failed twice on a slow runner with nothing slower (3,311 s and 3,272 s
+    # against the times as they were then kept).
+    part = {'front': 1368, 'rest': 1368}
+
+    def ran(speed, grown=1.0, spread=1.05):
+        return {g: t * speed * grown * spread for g, t in part.items()}
+    # A slow runner and nothing grown: within the times at its pace, though
+    # not at the times' own.
+    assert over(ran(slow), part, slow) == []
+    assert [p.split(',')[0] for p in over(ran(slow), part)] == ['the gates took 3201 s together']
+    assert over(ran(fast), part, fast) == []
+    # A fifth more work fails on a fast runner, whose time is still under
+    # the times as written, and on a slow one.
+    assert sum(ran(fast, 1.2, 1.0).values()) < sum(part.values())
+    assert over(ran(fast, 1.2, 1.0), part, fast) == ["the gates took 2184 s together, their times add up to 1820 s at this runner's pace of 0.67; furthest over: front 1092 s for 910 s, rest 1092 s for 910 s"], over(ran(fast, 1.2, 1.0), part, fast)
+    assert [p.split(',')[0] for p in over(ran(slow, 1.2, 1.0), part, slow)] == ['the gates took 3658 s together']
+    # One gate grown by two thirds on a slow runner is named with its time there.
+    assert over({'front': 1368 * slow * 1.7, 'rest': 1368 * slow}, part, slow)[0] == "front took 2591 s, its time is 1524 s at this runner's pace of 1.11 (1368 s in scripts/gate-seconds.json)"
+    # A log's jobs, each with its own A1: the gates of each at the times' pace.
+    log = ('  7.42s A1 (self-build, empty PATH)\n  6.34s A2 (self-build, empty PATH)\nA1==A2: 3,450,592 source bytes -> 4,093,863 compiler bytes\n'
+           ' 9.00s pass big, 334s of the processors\n 1.00s pass a, 11s of the processors\n'
+           '  4.43s A1 (self-build, empty PATH)\nA1==A2: 3,450,592 source bytes -> 4,093,863 compiler bytes\n 1.00s pass b, 13s of the processors\n')
+    assert [(round(speed, 3), gates) for speed, gates in jobs(log, held)] == [(1.114, {'big': 334.0, 'a': 11.0}), (0.665, {'b': 13.0})]
+    assert {g: round(t) for g, t in paced(log, held).items()} == {'big': 300, 'a': 10, 'b': 20}
+    assert jobs(' 1.00s pass a, 10s of the processors\n', held) == [(1.0, {'a': 10.0})]
     # A rise kept over several runs: the medians of five or more runs, a
     # gate of a minute or more a tenth and five seconds over its time, or the
     # sum a fourteenth over theirs.
@@ -214,11 +316,25 @@ def examples():
     assert audit(runs, seconds) == []
     risen = [f' 1.00s pass a, 10s of the processors\n 1.00s pass b, 20s of the processors\n 9.00s pass big, {t}s of the processors\n' for t in (330, 345, 350, 340, 360)]
     assert [p.split(',')[0] for p in audit(risen, seconds)] == ['big takes 345 s over the last 5 runs', 'the gates take 375 s together over the last 5 runs'], audit(risen, seconds)
+    # Five runs on slow runners, each gate a ninth longer than its time
+    # and no more: nothing has risen at their pace.
+    slower = ['  7.42s A1 (self-build, empty PATH)\nA1==A2: 3,450,592 source bytes -> 1 compiler bytes\n' + f' 1.00s pass a, 11s of the processors\n 1.00s pass b, 22s of the processors\n 9.00s pass big, {round(t * 1.114)}s of the processors\n' for t in (300, 310, 320, 305, 315)]
+    assert audit(slower, seconds, budget=held) == []
+    assert [p.split(',')[0] for p in audit(slower, seconds, budget={})] == ['big takes 345 s over the last 5 runs', 'the gates take 378 s together over the last 5 runs']
+    # And on fast ones a rise shows that the times as written would hide.
+    faster = ['  4.43s A1 (self-build, empty PATH)\nA1==A2: 3,450,592 source bytes -> 1 compiler bytes\n' + f' 1.00s pass a, 7s of the processors\n 1.00s pass b, 13s of the processors\n 9.00s pass big, {round(t * 0.665)}s of the processors\n' for t in (330, 345, 350, 340, 360)]
+    assert audit(faster, seconds, budget={}) == []
+    assert [p.split(',')[0] for p in audit(faster, seconds, budget=held)] == ['big takes 344 s over the last 5 runs', 'the gates take 374 s together over the last 5 runs'], audit(faster, seconds, budget=held)
     try:
         audit(runs[:4], seconds)
         raise AssertionError('four runs were taken')
     except ValueError:
         pass
+    # The pace is that of one pinned compiler's A1: the pin moved without
+    # it, or the pace slowed to make room, is said.
+    assert problems(seconds, dict(budget, **held), dict(budget, **held), gates, when, pinned='native-compiler-3') == []
+    assert [p.split(':')[0] for p in problems(seconds, dict(budget, **held), None, gates, when, pinned='native-compiler-4')] == ["the pace of the times (scripts/gate-budget.json, self_build) is that of native-compiler-3's A1 and the pinned compiler is native-compiler-4"]
+    assert [p.split(':')[0] for p in problems(seconds, dict(budget, self_build={'pinned': 'native-compiler-3', 'seconds_per_megabyte': 2.2}), dict(budget, **held), gates, when, pinned='native-compiler-3')] == ['the pace of the times is slowed from 1.93 to 2.2 seconds a megabyte with the same pinned compiler']
     # Time is taken off only by measuring: a gate gone, or one whose time
     # is lowered, needs the times measured again in the same change (the
     # budget's measured, which --refresh writes), so that the work a gate
@@ -252,7 +368,7 @@ def base_budget(since='origin/main', name='gate-budget.json'):
 
 
 def check(gates, when, since='origin/main'):
-    said = problems(json.loads(SECONDS.read_text()), json.loads(BUDGET.read_text()), base_budget(since), gates, when, base_budget(since, 'gate-seconds.json'))
+    said = problems(json.loads(SECONDS.read_text()), json.loads(BUDGET.read_text()), base_budget(since), gates, when, base_budget(since, 'gate-seconds.json'), json.loads(PIN.read_text())['release'])
     if said:
         sys.exit('the time budget of the gates (scripts/gate-budget.py):\n' + '\n'.join(said))
 
@@ -260,7 +376,8 @@ def check(gates, when, since='origin/main'):
 def refresh(paths, least=3):
     module = quick()
     texts = [Path(p).read_text(errors='replace') for p in paths]
-    measured = medians(texts, least)
+    budget = json.loads(BUDGET.read_text()) if BUDGET.exists() else {}
+    measured = medians(texts, least, budget)
     names = timed(module.GATES)
     seconds = json.loads(SECONDS.read_text())
     # A gate the logs do not hold (one run only where its files changed)
@@ -270,12 +387,13 @@ def refresh(paths, least=3):
     if missing:
         sys.exit(f'no time for {", ".join(missing)}: neither in the logs nor in scripts/gate-seconds.json')
     SECONDS.write_text(json.dumps(seconds, indent=1) + '\n')
-    budget = json.loads(BUDGET.read_text()) if BUDGET.exists() else {}
     always, every = sums(seconds, module.GATES, module.WHEN)
     lowered = {'pull_request': min(always, budget.get('pull_request', always)), 'every': min(every, budget.get('every', every)),
                # What they were measured from: a time lowered or a gate gone
                # needs this to change (problems).
                'measured': hashlib.sha256(json.dumps(sorted(json.dumps(sorted(re.findall(r'\d+\.\d+s pass (\w+), (\d+)s of the processors', t))) for t in texts)).encode()).hexdigest()[:16]}
+    if budget.get('self_build'):
+        lowered['self_build'] = budget['self_build']
     BUDGET.write_text(json.dumps(lowered, indent=1) + '\n')
     print(f'the gates every pull request runs take {always} s (budget {lowered["pull_request"]} s), all the gates {every} s (budget {lowered["every"]} s)')
     check(module.GATES, module.WHEN)
