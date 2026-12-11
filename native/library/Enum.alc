@@ -408,16 +408,38 @@
       Enum.take(items, from) ++ Enum.reverse(Enum.slice(items, from, count)) ++ Enum.drop(items, from + count)
     end
   end
-#: slide/3
+#: slide/3 needs Kernel._carrying/2
+# Elixir's Enum.slide of one index. An index below zero counts from the end
+# and wraps until it is in the list (a start below the first element is the
+# first, and the end of what is moved wraps on); the element then goes
+# before the insertion index, or to the end where that is past it.
   def slide(items: list[a], from: integer, to: integer): list[a] do
-    n = length(items)
-    i = if from < 0 do from + n else from end
-    j = if to < 0 do to + n else to end
-    if i < 0 or i >= n do items else
-      if j < 0 or j >= n do raise("Enum.slide: insertion index out of range") end
-      rest = Enum.take(items, i) ++ Enum.drop(items, i + 1)
-      Enum.take(rest, j) ++ Enum.slice(items, i, 1) ++ Enum.drop(rest, j)
+    count = length(items)
+    if from >= 0 and to >= 0 do slid(items, {from, from, to}) else
+      first = if from >= 0 or from + count < 0 do (if from >= 0 do from else 0 end) else from + count end
+      if first >= count do items else
+        last = if from >= 0 do from else rem(rem(from, count) + count, count) end
+        t = if to >= 0 do to else rem(rem(to, count) + count, count) end
+        if first == t do items else slid(items, {first, last, t}) end
+      end
     end
+  end
+  defp slid(items: list[a], at: tuple[integer, integer, integer]): list[a] do
+    first = elem(at, 0)
+    last = elem(at, 1)
+    to = elem(at, 2)
+    if to > first and to <= last do raise(Kernel._carrying("ArgumentError", "insertion index for slide must be outside the range being moved (tried to insert #{first}..#{last} at #{to})")) end
+    if to == first or first > last do items else
+      if to <= first do slid_at(items, {to, first, last}) else slid_at(items, {first, last + 1, to}) end
+    end
+  end
+# The elements from middle to last moved before those from start.
+  defp slid_at(items: list[a], at: tuple[integer, integer, integer]): list[a] do
+    start = elem(at, 0)
+    middle = elem(at, 1)
+    last = elem(at, 2)
+    rest = Enum.drop(items, middle)
+    Enum.take(items, start) ++ Enum.take(rest, last - middle + 1) ++ Enum.slice(items, start, middle - start) ++ Enum.drop(rest, last - middle + 1)
   end
 #: into/2
   def into(items: list[a], target: list[a]): list[a] do
@@ -530,7 +552,7 @@
   def sort(items: list[a], f: fn[a, a, boolean]): list[a] do
     Enum.o_sort(items, fn x, y -> if f(y, x) do f(x, y) and false else true end end)
   end
-#: o_sort/2 needs reduce/3
+#: o_sort/2 needs reduce/3 Kernel._carrying/2
   def o_sort(items: list[a], g: fn[a, a, boolean]): list[a] do Enum.o_stable(items, g) end
   def o_least(s: stream[a], l: fn[a, a, boolean]): option[a] do
     start: option[a] = none
@@ -547,9 +569,17 @@
       none -> raise("empty error")
     end
   end
+# An order that is neither :asc nor :desc is, to Elixir, a module to
+# compare with: one it has not, and never asked of fewer than two elements.
   def o_dir(o: atom, l: fn[a, a, boolean]): fn[a, a, boolean] do
-    if o != :asc and o != :desc do raise("the sort order is :asc or :desc, not :#{o}") end
-    if o == :asc do l else fn x, y -> l(y, x) end end
+    if o == :asc do l else
+      if o == :desc do fn x, y -> l(y, x) end else
+        fn x, y ->
+          raise(Kernel._carrying("UndefinedFunctionError", "function #{inspect(o)}.compare/2 is undefined (module #{inspect(o)} is not available)"))
+          l(y, x)
+        end
+      end
+    end
   end
 #: chunk_while/4
   def chunk_while(items: list[a], first: s, step: fn[a, s, tuple[option[c], s]], last: fn[s, option[c]]): list[c] do
@@ -912,8 +942,12 @@
   def into(items: map[k, v], target: map[k, v]): map[k, v] do
     Map.merge(target, items)
   end
-#: slice/2 needs take_every/2
+#: slice/2 needs take_every/2 Kernel._carrying/2
+# A range that steps down is Elixir's ArgumentError, but for first..last
+# written without a step where first is the larger: that is read as a step
+# of one, as Elixir still reads it.
   def slice(items: list[a], r: Range): list[a] do
+    if r.step < 0 and not (r.step == -1 and r.first > r.last) do raise(Kernel._carrying("ArgumentError", "Enum.slice/2 does not accept ranges with negative steps, got: #{r.first}..#{r.last}//#{r.step}")) end
     n = length(items)
     f = if r.first < 0 do r.first + n else r.first end
     l = if r.last < 0 do r.last + n else r.last end

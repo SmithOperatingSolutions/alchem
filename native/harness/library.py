@@ -739,7 +739,7 @@ RUNS=[('defmodule M do\n  def main() do\nIO.puts(inspect(Enum.all?([true, false]
   '  end\n'
   'end\n',
   0,
-  b'{2, 10, 3}\n{["rc", 1], some("build5")}\n"invalid version \\"1.2\\""\n',
+  b'{2, 10, 3}\n{["rc", 1], some("build5")}\n"invalid version: \\"1.2\\""\n',
   b''),
  ('defmodule T do\n  def main() do\n    IO.puts(inspect(Version.parse!("1.2.3").minor))\n  end\nend\n', 0, b'2\n', b''),
  ('defmodule T do\n  def main() do\n    IO.puts(inspect(Range.disjoint?(1..5, 6..9)))\n    IO.puts(inspect(Range.disjoint?(1..5, 5..9)))\n  end\nend\n',

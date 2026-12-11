@@ -152,6 +152,9 @@ Where the pinned Go compiler and Elixir disagreed, Alchem now follows Elixir (#2
 
 What is still different, to be done:
 
+- `length` of a map or a tuple counts its entries and `JSON.encode!` writes a tuple, a range or a set as an array; Elixir raises for each (`ArgumentError`, `Protocol.UndefinedError`). Programs written before Elixir was the reference use both, so neither is refused yet.
+- `Enum.chunk_while` takes functions that give `{some(chunk) or none, state}`; Elixir's give `{:cont, chunk, state}`, `{:cont, state}` or `{:halt, state}`.
+- `inspect` writes a list of `{true, x}` pairs as tuples, where Elixir writes a keyword list, `[true: x]`, and a list of 255 printable integers, or of integers that may be `nil`, as a list, where Elixir writes a charlist.
 - A `Duration` holds its microseconds as an integer, without the precision Elixir keeps beside them.
 
 What the library says of a value it refuses (`invalid date: "..."`, `malformed URI "..."` and the like) is Alchem's own message and keeps Go's quoting of the value.
@@ -184,5 +187,6 @@ An earlier version of these notes also listed distribution here. It is built: se
 - An integer is 64 bits: arithmetic whose result does not fit fails with `integer overflow`, where Elixir's integers grow.
 - `inspect` writes the atom keys of a map and the atoms of a `MapSet` in the atoms' own order, `%{b: 1, ok: 2}`; Elixir writes them in the order its virtual machine made the atoms.
 - A call the compiler refuses is refused wherever it stands, also in a branch the program never takes; Elixir fails only when it runs the call.
+- In a function that writes Alchem's own `ok(value)` or `error(reason)`, `Integer.parse` and `Float.parse` give the library's result, `{:error, message}` for a text that is no number, as such a function was written for; in any other function they give Elixir's `{number, rest}` or `:error`.
 - `System.monotonic_time` counts from a start of its own, as Elixir's does; Alchem's is not below zero, while the BEAM's monotonic clock may start below zero.
 - `TCP.Event` and `UDP.Event` messages carry the data but not the socket, which Elixir's `{:tcp, socket, data}` includes: give each socket its own receiving process, or a `Server.mailbox` whose conversion tags it. There is no `binary:` option, since text is always a binary.

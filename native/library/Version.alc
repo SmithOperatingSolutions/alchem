@@ -1,14 +1,14 @@
 # Version: the functions written in Alchem. The private functions (defp) of
 # the two-argument functions are entries of their own under /2 whatever they
 # take, so that they are appended to the module of those functions.
-#: parse/1 needs Sys.q/1
+#: parse/1
   def parse(text: string): result[Version, string] do
     built = String.split(text, "+")
     dashed = String.split(hd(built), "-")
     pre = Enum.join(tl(dashed), "-")
     fields = String.split(hd(dashed), ".")
     numbers = Enum.map(fields, fn field -> version_number(field) end)
-    if length(fields) != 3 or -1 in numbers or (length(dashed) > 1 and pre == "") do error("invalid version " <> Sys.q(text)) else
+    if length(fields) != 3 or -1 in numbers or (length(dashed) > 1 and pre == "") do error("invalid version: " <> inspect(text)) else
       start: list[Binary.Switch__tagged] = []
       ok(%Version{major: Enum.at(numbers, 0, 0), minor: Enum.at(numbers, 1, 0), patch: Enum.at(numbers, 2, 0),
         pre: if pre == "" do start else pre_parts(String.split(pre, ".")) end,
@@ -32,11 +32,11 @@
       error(_) -> -1
     end
   end
-#: parse!/1 needs parse/1
+#: parse!/1 needs parse/1 Kernel._carrying/2
   def parse!(text: string): Version do
     case Version.parse(text) do
       ok(version) -> version
-      error(reason) -> raise(reason)
+      error(reason) -> raise(Kernel._carrying("Version.InvalidVersionError", reason))
     end
   end
 #: to_string/1 needs parse/1 Kernel._switch_shown/1 Enum.join/2 Enum.map/2
@@ -48,11 +48,11 @@
     Integer.to_string(version.major) <> "." <> Integer.to_string(version.minor) <> "." <> Integer.to_string(version.patch) <>
       (if length(version.pre) > 0 do "-" <> Enum.join(Enum.map(version.pre, fn part -> Kernel._switch_shown(part) end), ".") else "" end) <> build
   end
-#: match?/2 needs version_code/2 Sys.q/1
+#: match?/2 needs version_code/2 Kernel._carrying/2
   def match?(version: string, requirement: string): boolean do
     met = Version.version_code(version, requirement)
-    if met == 2 do raise("invalid requirement " <> Sys.q(requirement)) end
-    if met == 3 do raise("invalid version " <> Sys.q(version)) end
+    if met == 2 do raise(Kernel._carrying("Version.InvalidRequirementError", "invalid requirement: " <> inspect(requirement))) end
+    if met == 3 do raise(Kernel._carrying("Version.InvalidVersionError", "invalid version: " <> inspect(version))) end
     met == 1
   end
 #: match?/2 form 2 needs match?/2 to_string/1
@@ -67,18 +67,18 @@
   def match?(version: Version, requirement: Version.Requirement): boolean do
     Version.match?(Version.to_string(version), requirement.source)
   end
-#: parse_requirement/1 needs version_code/2 Sys.q/1
+#: parse_requirement/1 needs version_code/2
   def parse_requirement(text: string): result[Version.Requirement, string] do
-    if Version.version_code("0.0.0", text) > 1 do error("invalid requirement " <> Sys.q(text)) else ok(%Version.Requirement{source: text}) end
+    if Version.version_code("0.0.0", text) > 1 do error("invalid requirement: " <> inspect(text)) else ok(%Version.Requirement{source: text}) end
   end
 # Elixir's compile_requirement: the requirement, which is matched as it is.
 #: compile_requirement/1
   def compile_requirement(r: Version.Requirement): Version.Requirement do
     r
   end
-#: parse_requirement!/1 needs version_code/2 Sys.q/1
+#: parse_requirement!/1 needs version_code/2 Kernel._carrying/2
   def parse_requirement!(text: string): Version.Requirement do
-    if Version.version_code("0.0.0", text) > 1 do raise("invalid requirement " <> Sys.q(text)) end
+    if Version.version_code("0.0.0", text) > 1 do raise(Kernel._carrying("Version.InvalidRequirementError", "invalid requirement: " <> inspect(text))) end
     %Version.Requirement{source: text}
   end
 #: version_code/2 needs version_met/2 version_words/2
@@ -108,7 +108,7 @@
       " ", " ", " ", " ", " ", " ", " ", " ", "　"]
     Enum.filter(String.split(Enum.reduce(spaces, text, fn space, plain -> String.replace(plain, space, " ") end), " "), fn word -> word != "" end)
   end
-#: version_met/2 needs version_order/2 version_core/2 Sys.q/1
+#: version_met/2 needs version_order/2 version_core/2 Kernel._carrying/2
 # Whether a version meets one comparison: 1 or 0, 2 for an invalid
 # comparison, 3 for an invalid version.
   defp version_met(version: string, operator: string, target: string): integer do
@@ -143,7 +143,7 @@
           next = if number == 9223372036854775807 do "-9223372036854775808" else Integer.to_string(number + 1) end
           upper = if count == 2 do next <> ".0.0" else hd(parts) <> "." <> next <> ".0" end
           if least == 2 do 3 else if least < 0 do 0 else
-            if length(version_core(upper)) == 0 do raise("invalid version " <> Sys.q(upper)) end
+            if length(version_core(upper)) == 0 do raise(Kernel._carrying("Version.InvalidVersionError", "invalid version: " <> inspect(upper))) end
             version_bit(version_order(version, upper) < 0)
           end end
         end
@@ -210,10 +210,10 @@
       _ -> if left < right do -1 else if left > right do 1 else 0 end end
     end
   end
-#: compare/2 needs version_order/2 version_core/2 Sys.q/1
+#: compare/2 needs version_order/2 version_core/2 Kernel._carrying/2
   def compare(a: string, b: string): atom do
-    if length(version_core(a)) == 0 do raise("invalid version " <> Sys.q(a)) end
-    if length(version_core(b)) == 0 do raise("invalid version " <> Sys.q(b)) end
+    if length(version_core(a)) == 0 do raise(Kernel._carrying("Version.InvalidVersionError", "invalid version: " <> inspect(a))) end
+    if length(version_core(b)) == 0 do raise(Kernel._carrying("Version.InvalidVersionError", "invalid version: " <> inspect(b))) end
     o = version_order(a, b)
     if o < 0 do :lt else if o > 0 do :gt else :eq end end
   end
@@ -222,18 +222,18 @@
     Version.compare(Version.to_string(a), Version.to_string(b))
   end
 #: match?/3 needs match?/2 parse/1
+# The options as Elixir's Keyword.get reads them: the first allow_pre:
+# counts, and an option of another name is passed over.
   def match?(v: string, r: string, o: list[tuple[atom, boolean]]): boolean do
     pre = case Version.parse(v) do
       ok(_) -> String.contains?(hd(String.split(v, "+")), "-")
       error(_) -> false
     end
-    hit = Enum.reduce(o, false, fn p, h ->
-      if h do h else
-        if elem(p, 0) != :allow_pre do raise("Version.match? takes allow_pre:") end
-        pre and not elem(p, 1) and not String.contains?(r, "-")
-      end
-    end)
-    if hit do Version.match?("0.0.0", r) and false else Version.match?(v, r) end
+    allowed = case Enum.filter(o, fn p -> elem(p, 0) == :allow_pre end) do
+      [] -> true
+      [p | _] -> elem(p, 1)
+    end
+    if pre and not allowed and not String.contains?(r, "-") do Version.match?("0.0.0", r) and false else Version.match?(v, r) end
   end
 #: struct Version
   struct Version do

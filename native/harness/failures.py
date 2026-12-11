@@ -328,8 +328,8 @@ RUNS=[('defmodule P do\n'
   b"no failure\na range's step cannot be 0\ninteger power needs a nonnegative exponent\nout of bounds error\ncount_until needs a positive limit\ncoun"
   b't_until needs a positive limit\nempty error\nempty error\nempty error\nempty error\nempty error\nreverse_slice needs a nonnegative start and c'
   b'ount\nreverse_slice needs a nonnegative start and count\nslice needs a nonnegative amount\nslice needs a nonnegative amount\nslice needs a nonne'
-  b'gative amount\nslice needs a nonnegative amount\nEnum.slide: insertion index out of range\nEnum.chunk_every takes a list to pad the last chunk '
-  b'with, or :discard\nthe sort order is :asc or :desc, not :other\nthe sort order is :asc or :desc, not :other\nnth must be a nonnegative integer\n'
+  b'gative amount\nslice needs a nonnegative amount\nno failure\nEnum.chunk_every takes a list to pad the last chunk '
+  b'with, or :discard\nfunction :other.compare/2 is undefined (module :other is not available)\nfunction :other.compare/2 is undefined (module :other is not available)\nnth must be a nonnegative integer\n'
   b'nth must be a nonnegative integer\nnth must be a nonnegative integer\nnth must be a nonnegative integer\nchunk_every needs a positive count and'
   b' step\nchunk_every needs a positive count and step\nchunk_every needs a positive count and step\nchunk_every needs a positive count and step\nch'
   b'unk_every needs a positive count and step\n',
@@ -1261,15 +1261,7 @@ RUNS=[('defmodule P do\n'
   'end\n',
   0,
   b'expected a failure containing "zzz", but the function returned\nassertion failed\nassertion failed\nassertion failed\nassertion failed\nassertion'
-  b' failed\nthe amount to add is out of range\nthe number of days to add is out of range\nthe amount to add is out of range\nthe unit is :day, :hou'
-  b'r, :minute, :second, :millisecond or :microsecond, not :other\nthe unit is :day, :hour, :minute, :second, :millisecond or :microsecond, not :othe'
-  b'r\nthe unit is :day, :hour, :minute, :second, :millisecond or :microsecond, not :other\nthe unit is :day, :hour, :minute, :second, :millisecon'
-  b'd or :microsecond, not :other\ntruncate takes :second, :millisecond or :microsecond\ntruncate takes :second, :millisecond or :microsecond\nDate'
-  b'.range needs a step other than 0\na week starts on :monday, :tuesday, :wednesday, :thursday, :friday, :saturday or :sunday\na week starts on :'
-  b'monday, :tuesday, :wednesday, :thursday, :friday, :saturday or :sunday\nunknown unit :other. Expected :year, :month, :week, :day, :hour, :minute, :second, :microsecond'
-  b'\ninvalid date\ninvalid time\ninvalid date or time\ninvalid date: "x"\ninvalid time: "x"\ninvalid date and time: "x"\nthe Unix t'
-  b'ime is outside years -9999 to 9999\nunknown time zone "Mars/Olympus"\nstrftime format ends in the middle of a directive\nstrftime: %H needs a v'
-  b'alue with a time\nstrftime: %Y needs a value with a date\n',
+  b' failed\nthe amount to add is out of range\nthe number of days to add is out of range\nthe amount to add is out of range\nunsupported time unit. Expected :day, :hour, :minute, :second, :millisecond, :microsecond, :nanosecond, or a positive integer, got :other\nunsupported time unit. Expected :hour, :minute, :second, :millisecond, :microsecond, :nanosecond, or a positive integer, got :other\nunsupported time unit. Expected :day, :hour, :minute, :second, :millisecond, :microsecond, :nanosecond, or a positive integer, got :other\nunsupported time unit. Expected :day, :hour, :minute, :second, :millisecond, :microsecond, :nanosecond, or a positive integer, got :other\ntruncate takes :second, :millisecond or :microsecond\ntruncate takes :second, :millisecond or :microsecond\nDate.range needs a step other than 0\na week starts on :monday, :tuesday, :wednesday, :thursday, :friday, :saturday or :sunday\na week starts on :monday, :tuesday, :wednesday, :thursday, :friday, :saturday or :sunday\nunknown unit :other. Expected :year, :month, :week, :day, :hour, :minute, :second, :microsecond\ninvalid date\ninvalid time\ninvalid date or time\ninvalid date: "x"\ninvalid time: "x"\ninvalid date and time: "x"\nthe Unix time is outside years -9999 to 9999\nunknown time zone "Mars/Olympus"\nstrftime format ends in the middle of a directive\nstrftime: %H needs a value with a time\nstrftime: %Y needs a value with a date\n',
   b''),
  ('defmodule P do\n'
   '  def p0(): integer do\n'
@@ -1577,15 +1569,15 @@ RUNS=[('defmodule P do\n'
   'end\n',
   0,
   b'strftime: unknown directive %Q\ncannot shift date by time scale unit. Expected :year, :month, :week, :day\ncannot shift time by date scale unit. Expected :hour, :minute, :second, :microsecond'
-  b'\nthe duration is out of range\nno failure\nno failure\ninvalid version "x"\ninvalid requirement "x"\ninvalid requirement "~> x"\n'
-  b'invalid requirement ">= 1.0.0 and"\ninvalid requirement "== 1.x"\ninvalid version "x"\nVersion.match? takes allow_pre:\ninvalid version "x"\ninva'
-  b'lid version "y"\npath must start with \"/\", got: \"c\"\nno failure\nOptionParser.parse takes strict: or switches:, not both\nthe type '
+  b'\nthe duration is out of range\nno failure\nno failure\ninvalid version: "x"\ninvalid requirement: "x"\ninvalid requirement: "~> x"\n'
+  b'invalid requirement: ">= 1.0.0 and"\ninvalid requirement: "== 1.x"\ninvalid version: "x"\nno failure\ninvalid version: "x"\ninva'
+  b'lid version: "y"\npath must start with \"/\", got: \"c\"\nno failure\nOptionParser.parse takes strict: or switches:, not both\nthe type '
   b'of :a is :boolean, :string, :integer, :float, :count or :keep\nOptionParser.parse takes strict:, switches: and aliases:\nkey :b not found\nunkn'
   b'own option :other; DynamicSupervisor.start_link takes max_restarts:, max_seconds: and max_children:\nmax_children: cannot be negative\nCrypto.'
   b'hash: the algorithms are :md5, :sha1, :sha224, :sha256, :sha384 and :sha512, not :other\nCrypto.hmac: the algorithms are :md5, :sha1, :sha224, :s'
   b'ha256, :sha384 and :sha512, not :other\nCrypto.pbkdf2 takes from 1 to 100000000 iterations\nCrypto.pbkdf2 gives a key of 1 to 1024 bytes\nCrypt'
-  b'o.pbkdf2 gives a key of 1 to 1024 bytes\nCrypto.pbkdf2: the algorithms are :md5, :sha1, :sha224, :sha256, :sha384 and :sha512, not :other\nStr'
-  b'ing.split: unknown option :other; it takes parts: n or trim: true\n',
+  b'o.pbkdf2 gives a key of 1 to 1024 bytes\nCrypto.pbkdf2: the algorithms are :md5, :sha1, :sha224, :sha256, :sha384 and :sha512, not :other\n'
+  b'no failure\n',
   b''),
  ('defmodule P do\n'
   '  def p0(): integer do\n'
@@ -1892,7 +1884,7 @@ RUNS=[('defmodule P do\n'
   '  end\n'
   'end\n',
   0,
-  b'String.split: parts: must be at least 1\nseparator must not be empty\nseparator must not be empty\nseparator must not be empty\nslice bounds mus'
+  b'no function clause matching in String.parts_to_index/1\nseparator must not be empty\nseparator must not be empty\nseparator must not be empty\nslice bounds mus'
   b't be nonnegative\nslice bounds must be nonnegative\nslice bounds must be nonnegative\nno failure\nmap key not found\ndivision by zero\ndivisio'
   b'n by zero\ndivision by zero\ninteger overflow\ninteger overflow\nfloat out of integer range\nfloat out of integer range\nfloat out of integer '
   b'range\nfloat out of integer range\ndivision by zero\ndivision by zero\ninteger overflow\ninteger overflow\ninteger overflow\ninteger overflow\nb'
@@ -3445,7 +3437,7 @@ RUNS=[('defmodule P do\n'
   '  end\n'
   'end\n',
   0,
-  b'[]\n[1, 3]\n[1, 2, 3]\n[""]\nseparator must not be empty\n["", ""]\n["a", "bXc"]\n["a", "b", "c"]\n["a"]\n["a", "b"]\n[]\n""\n"xyxya"\n"a"\nso'
+  b'[]\n[1, 3]\nEnum.slice/2 does not accept ranges with negative steps, got: 0..2//-1\n[""]\nseparator must not be empty\n["", ""]\n["a", "bXc"]\n["a", "b", "c"]\n["a"]\n["a", "b"]\n[]\n""\n"xyxya"\n"a"\nso'
   b'me("\xc3\xa9")\nsome("c")\nnone\nnone\nnone\n""\n""\n""\n"-a-b-c-"\n"-"\n1\n0\ntrue\ntrue\ntrue\n1\n',
   b''),
  ('defmodule P do\n'

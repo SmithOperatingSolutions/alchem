@@ -128,11 +128,11 @@ RUNS=[('defmodule Main do\n'
  ('defmodule Main do\n  def main() do\n    IO.puts(inspect(String.split("a1b", ~r/\\d/, [parts: 0])))\n  end\nend\n',
   2,
   b'',
-  b'<stdin>:3:21: String.split: parts: must be at least 1\n  at Main.main (<stdin>:3)\n'),
+  b'<stdin>:3:21: no function clause matching in Regex.parts_to_index/1\n  at Main.main (<stdin>:3)\n'),
  ('defmodule Main do\n  def main() do\n    IO.puts(inspect(String.split("a1b", ~r/\\d/, [foo: 1])))\n  end\nend\n',
-  2,
-  b'',
-  b'<stdin>:3:21: String.split: unknown option :foo; it takes parts: n or trim: true\n  at Main.main (<stdin>:3)\n'),
+  0,
+  b'["a", "b"]\n',
+  b''),
  ('defmodule Main do\n'
   '  def main() do\n'
   '    IO.puts(inspect(Regex.named_captures(~r/(?P<key>\\w+)=(?P<value>\\w+)/, "a=1")))\n'
