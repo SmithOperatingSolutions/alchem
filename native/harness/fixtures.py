@@ -962,6 +962,25 @@ def verify(compiler, part=None):
                 _, done = program('refused-' + name, f'defmodule M do\n  def main() do\n    IO.inspect({call})\n  end\nend\n', ['check'], None)
                 assert done.returncode != 0 and said in done.stdout + done.stderr, (name, done.stdout, done.stderr)
 
+        def refused_apart():
+            # == and != of two values whose types differ only in which
+            # numbers are integers and which floats: Elixir compares those
+            # by value ({1, 2} == {1.0, 2.0}), which a comparison of two
+            # types cannot, so it is refused with its place, not given
+            # false. (=== and !== of them are false and true:
+            # strict_equality_test.)
+            told = ": Elixir compares an integer and a float within them by value; write the numbers of both as one kind"
+            cases = [('apart_tuples', 'a = {1, 2}\n    b = {1.0, 2.0}\n    IO.inspect(a == b)', 'm.alc:5:18: == of tuple[integer,integer] and tuple[float,float]' + told),
+                     ('apart_lists', 'a = [1, 2]\n    b = [1.0, 2.0]\n    IO.inspect(a != b)', 'm.alc:5:18: != of list[integer] and list[float]' + told),
+                     ('apart_maps', 'a = %{k: 1}\n    b = %{k: 1.0}\n    IO.inspect(a == b)', 'm.alc:5:18: == of map[atom,integer] and map[atom,float]' + told),
+                     ('apart_nested', 'a = [{1, "x"}]\n    b = [{1.0, "x"}]\n    IO.inspect(a == b)', 'm.alc:5:18: == of list[tuple[integer,string]] and list[tuple[float,string]]' + told)]
+            for name, lines, said in cases:
+                _, done = program('refused-' + name, f'defmodule M do\n  def main() do\n    {lines}\n  end\nend\n', ['check'], None)
+                assert done.returncode != 0 and said in done.stdout + done.stderr, (name, done.stdout, done.stderr)
+            # Values of types that differ otherwise are never equal.
+            _, done = program('differing', 'defmodule M do\n  def main() do\n    a = {1, 2}\n    b = {1, "x"}\n    c = 5\n    IO.inspect({a == b, a != b, c == "five"})\n  end\nend\n', ['run'], None)
+            assert (done.returncode, done.stdout) == (0, '{false, true, false}\n'), done
+
         def refused_tuples():
             # Tuple's functions write a tuple out, so they take a
             # tuple whose size is known and an index or a count
@@ -1133,6 +1152,7 @@ def verify(compiler, part=None):
         checked = [(lambda path=path: check(path)) for path in alone]
         checked += [references, held, kept, kept_guards, kept_fitting, kept_functions, kept_forms, kept_spelled, kept_typed, kept_with, settled, kept_keyword_blocks, refused_logic, refused_keys, refused_tested, refused_not_lists, together, regexes, flunk_marks, fetched, kv]
         checked += [refused_tuples]
+        checked += [refused_apart]
         checked += [refused_unwritten]
 
         # alchem fmt over the repository's own programs
