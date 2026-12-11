@@ -421,6 +421,39 @@ end
 '''
 
 
+# A with clause's guard (pattern when guard <- value), which alchem fmt
+# left out: the formatted program took the else where it had gone on.
+KEPT_WITH = '''defmodule Guarded do
+  def parse(text) do
+    with {n, ""} when n >= 0 <- Integer.parse(text) do
+      {:ok, n}
+    else
+      _ -> :error
+    end
+  end
+
+  def both(m) do
+    with {:ok, x} when is_integer(x) <- Map.fetch(m, "x"),
+         # The second differs from the first.
+         {:ok, y} when y != x and y > 0 <- Map.fetch(m, "y"),
+         z when z > 0 <- x + y do
+      {:ok, z}
+    else
+      _ -> :error
+    end
+  end
+
+  def short(x), do: (with n when n > 1 <- x, do: n + 1)
+
+  def main() do
+    IO.inspect({parse("7"), parse("-7"), parse("x")})
+    IO.inspect({both(%{"x" => 1, "y" => 2}), both(%{"x" => 1, "y" => 1}), both(%{"x" => 1})})
+    IO.inspect({short(5), short(1)})
+  end
+end
+'''
+
+
 # A do: whose value is a block of many lines, and an if as a keyword's
 # value, as mix format writes them (mix format gives the text back as it
 # is).
@@ -957,6 +990,12 @@ def verify(compiler, part=None):
             ran = subprocess.run([str(alchem), 'run', 'm.alc'], capture_output=True, text=True, cwd=work, env=env, timeout=600)
             assert (ran.returncode, ran.stdout, ran.stderr) == (0, 'Ann (33)\n{"l", [4]}\nn3\n', ''), ran
 
+        def kept_with():
+            work, done = program('kept_with', KEPT_WITH, ['fmt'], None)
+            assert done.returncode == 0 and (work / 'm.alc').read_text() == KEPT_WITH, (done, (work / 'm.alc').read_text())
+            ran = subprocess.run([str(alchem), 'run', 'm.alc'], capture_output=True, text=True, cwd=work, env=env, timeout=600)
+            assert (ran.returncode, ran.stdout, ran.stderr) == (0, '{{:ok, 7}, :error, :error}\n{{:ok, 3}, :error, :error}\n{6, 1}\n', ''), ran
+
         def kept_spelled():
             work, done = program('kept_spelled', KEPT_SPELLED, ['fmt'], None)
             assert done.returncode == 0 and (work / 'm.alc').read_text() == KEPT_SPELLED, (done, (work / 'm.alc').read_text())
@@ -1085,7 +1124,7 @@ def verify(compiler, part=None):
         ran += [(lambda i=i: tests(i, True)) for i in range(len(parts) if counts and every else 0)]
         ran += [lambda: elixir(True)] if compares and counts and every else []
         checked = [(lambda path=path: check(path)) for path in alone]
-        checked += [(lambda c=c: reference(*c)) for c in REFERENCES] + [held, kept, kept_guards, kept_fitting, kept_functions, kept_forms, kept_spelled, kept_typed, settled, kept_keyword_blocks, refused_logic, refused_keys, refused_tested, refused_not_lists, together, regexes, flunk_marks, fetched, kv]
+        checked += [(lambda c=c: reference(*c)) for c in REFERENCES] + [held, kept, kept_guards, kept_fitting, kept_functions, kept_forms, kept_spelled, kept_typed, kept_with, settled, kept_keyword_blocks, refused_logic, refused_keys, refused_tested, refused_not_lists, together, regexes, flunk_marks, fetched, kv]
         checked += [refused_tuples]
         checked += [refused_unwritten]
         # Checked in the order of the text before: the programs checked, the
