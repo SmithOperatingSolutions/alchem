@@ -525,7 +525,7 @@ defmodule AlchemCheck do
         name = tx(e, "Name")
         if String.starts_with?(name, "Kernel.") and not String.contains?(binary_part(name, 7, byte_size(name) - 7), ".") do AlchemJson.put(e, "Name", text_j(binary_part(name, 7, byte_size(name) - 7))) else
           case Map.get(locals, name) do
-            some(key) -> AlchemJson.put(e, "Name", text_j(key))
+            some(key) -> if kind == "call" and kernels?(locals, name, length(its(e, "Args"))) do e else AlchemJson.put(e, "Name", text_j(key)) end
             none -> e
           end
         end
@@ -535,6 +535,15 @@ defmodule AlchemCheck do
           {"Args", AlchemLower.q_map(AlchemJson.get(named, "Args"), fn a -> resolve_names(a, locals) end)}, {"Keys", AlchemLower.q_map(AlchemJson.get(named, "Keys"), fn k -> resolve_names(k, locals) end)},
           {"Body", resolve_body(AlchemJson.get(named, "Body"), locals)}])
       end
+    end
+  end
+  # Whether a call by a name of the module's is Kernel's all the same: the
+  # module's function takes another number of arguments (its fewest and its
+  # most are in locals at the name and "\u{1}"), and Kernel's this one.
+  def kernels?(locals: map[string, string], name: string, count: integer): boolean do
+    case String.split(Map.get(locals, name <> "\u{1}", ""), ",") do
+      [low, high] -> (count < String.to_integer(low) or count > String.to_integer(high)) and AlchemLower.kernel_call?(name, count)
+      _ -> false
     end
   end
   def resolve_body(body: AlchemJson.J, locals: map[string, string]): AlchemJson.J do
@@ -553,7 +562,10 @@ defmodule AlchemCheck do
     functions = Enum.flat_map(lowered, fn {u, tree} ->
       module = tx(tree, "Module")
       keyed = fn(name: string): string do if u.path == entry and name == "main" do "main" else module <> "." <> name end end
-      locals = Map.new(Enum.map(its(tree, "Functions"), fn f -> {tx(f, "Name"), keyed(tx(f, "Name"))} end))
+      locals = Map.new(Enum.flat_map(its(tree, "Functions"), fn f ->
+        taken = AlchemLower.span_of(tx(f, "Name"), f)
+        [{tx(f, "Name"), keyed(tx(f, "Name"))}, {tx(f, "Name") <> "\u{1}", Integer.to_string(taken.min) <> "," <> Integer.to_string(taken.max)}]
+      end))
       Enum.map(its(tree, "Functions"), fn f ->
         key = keyed(tx(f, "Name"))
         source = if tx(f, "Source") == "" do text_j(shown(u.path)) else AlchemJson.get(f, "Source") end

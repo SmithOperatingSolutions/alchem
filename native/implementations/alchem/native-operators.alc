@@ -480,6 +480,39 @@ defmodule NativeOperators do
     if nc_word(source,pos,b[97,115,115,101,114,116]) == 1 do 11 else if nc_word(source,pos,b[105,110,115,112,101,99,116]) == 1 do 12 else ne_op(source,pos) end end
     end end end end end end end end end end
   end
+  # The number of arguments of the call whose name is at pos, a value piped
+  # in among them; -1 where they are not read.
+  def nk_given(source: bytes, pos: integer, env: bytes): integer do
+    paren = nc_expect(source,nc_end(source,nc_start(source,pos)),b[40])
+    empty = if paren < 0 do 1 else nc_word(source,paren,b[41]) end
+    spans = if empty == 1 do b[] else nc_list_collect(source,paren,b[],0,41) end
+    given = if empty == 1 do 0 else if nc_pos(spans) < 0 do -1 else nc_units(Enum.count(nc_code(spans)),8) end end
+    if paren < 0 do -1 else if given < 0 do -1 else if nc_pos(nf_piped(source,paren,env)) < 0 do given else given+1 end end end
+  end
+  # The function of found's name and module that takes count arguments, -1
+  # for none; found itself where the count is not known.
+  def nk_taken(source: bytes, table: bytes, found: integer, count: integer): integer do
+    if count < 0 do found else nj_fit(source,table,found,count) end
+  end
+  # 1 where the call at pos is of the module's own function: one of the
+  # name takes the number of arguments given (elem(t, 1, d) of the module's
+  # elem/3, which is not Kernel's elem/2).
+  def nk_own(source: bytes, pos: integer, env: bytes, table: bytes): integer do
+    found = nc_find(source,nc_start(source,pos),table,nc_owner(table,nc_cursor(env,0)))
+    if found < 0 do 0 else if nk_taken(source,table,found,nk_given(source,pos,env)) < 0 do 0 else 1 end end
+  end
+  # A call by a name of the module's that its function found did not take:
+  # Kernel's, where the library writes one of the name and none of the
+  # module's takes the number of arguments.
+  def nk_kernels(source: bytes, pos: integer, env: bytes, table: bytes, depth: integer, found: integer): bytes do
+    if nk_first(byte_at(source,pos))*nk_op(source,pos) != 0 do b[] else
+      if nk_taken(source,table,found,nk_given(source,pos,env)) >= 0 do b[] else ny_bare(source,pos,env,table,depth) end
+    end
+  end
+  # 1 for the first letter of a name nk_op knows: a c d f h i l m r t.
+  def nk_first(value: integer): integer do
+    if (value-97)*(value-99)*(value-100)*(value-102)*(value-104) == 0 do 1 else if (value-105)*(value-108)*(value-109)*(value-114)*(value-116) == 0 do 1 else 0 end end
+  end
   # hd of a list whose elements have no type yet (hd([])) takes its type
   # from where it stands, as the pinned compiler types it.
   def nk_kernel(source: bytes, pos: integer, env: bytes, table: bytes, depth: integer): bytes do
@@ -530,9 +563,11 @@ defmodule NativeOperators do
     end
   end
   # Kernel.name for a name that is no function of the library (elem, some,
-  # byte_size, put_elem) is the name alone. plan: the nesting, the environment.
+  # byte_size, put_elem) is the name alone, where the module has no function
+  # of the name that takes the arguments (nk_own). plan: the nesting, the
+  # environment.
   def nk_else(built: bytes, source: bytes, name: integer, plan: bytes, table: bytes): bytes do
-    if nc_pos(built) >= 0 do built else if nc_word(source,name,b[75,101,114,110,101,108]) == 1 do built else if nc_find(source,name,table,nc_owner(table,nc_read(plan,1))) >= 0 do b[] else nc_unary_plain(source,name,nc_slice(plan,1,Enum.count(plan)),table,Enum.at(plan,0,0)+1) end end end
+    if nc_pos(built) >= 0 do built else if nc_word(source,name,b[75,101,114,110,101,108]) == 1 do built else if nk_own(source,name,nc_slice(plan,1,Enum.count(plan)),table) == 1 do b[] else nc_unary_plain(source,name,nc_slice(plan,1,Enum.count(plan)),table,Enum.at(plan,0,0)+1) end end end
   end
   # A failure of Kernel.name(...) is named at the module, as a library call's.
   def nk_from(source: bytes, pos: integer): integer do
