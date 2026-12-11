@@ -1,7 +1,7 @@
 # Additional native library operations; independent fixed-size scratch space.
 .macro library_error status
  mov $\status,%edi
- mov $60,%eax
+ mov $231,%eax
  syscall
 .endm
 .macro byte_arena
@@ -425,7 +425,7 @@
  jmp 81b
 88:
  mov edi,89
- mov eax,60
+ mov eax,231
  syscall
 89:
 .endm
@@ -489,11 +489,11 @@
  jmp 10f
 7:
  mov edi,90
- mov eax,60
+ mov eax,231
  syscall
 9:
  mov edi,71
- mov eax,60
+ mov eax,231
  syscall
 10:
  gm_release
@@ -580,11 +580,11 @@
  jmp 10f
 8:
  mov edi,88
- mov eax,60
+ mov eax,231
  syscall
 9:
  mov edi,71
- mov eax,60
+ mov eax,231
  syscall
 10:
  gm_release
@@ -663,7 +663,7 @@
  jmp 10f
 9:
  mov edi,71
- mov eax,60
+ mov eax,231
  syscall
 # Copy RSI..RDX as strings.ToValidUTF8: RDI write flag, R11 cursor; R10 run flag.
 20:
@@ -794,7 +794,7 @@
  jmp 10f
 9:
  mov edi,71
- mov eax,60
+ mov eax,231
  syscall
 10:
 # String equality: RCX left, RAX right string records; RAX 1 when the bytes match.
@@ -935,11 +935,11 @@
  jmp 10f
 8:
  mov edi,86
- mov eax,60
+ mov eax,231
  syscall
 9:
  mov edi,71
- mov eax,60
+ mov eax,231
  syscall
 # Piece [rsp+24] (caller's start)..RDX becomes list element [rsp+16].
 20:
@@ -1085,7 +1085,7 @@
  jmp 10f
 9:
  mov edi,71
- mov eax,60
+ mov eax,231
  syscall
 # Append RSI/RCX at R11 when writing; always advance R11.
 20:
@@ -1223,7 +1223,7 @@
  jmp 10f
 9:
  mov edi,71
- mov eax,60
+ mov eax,231
  syscall
 # Three-byte spaces: EAX, R9D, R10D bytes; R11D 1 for U+1680, U+2000-200A,
 # U+2028/2029, U+202F, U+205F or U+3000.
@@ -1454,7 +1454,7 @@
  jmp 10f
 9:
  mov edi,71
- mov eax,60
+ mov eax,231
  syscall
 # Fill: [rsp+32] missing runes cycling through with.
 20:
@@ -1518,15 +1518,15 @@
  jmp 49f
 46:
  mov edi,98
- mov eax,60
+ mov eax,231
  syscall
 47:
  mov edi,96
- mov eax,60
+ mov eax,231
  syscall
 48:
  mov edi,99
- mov eax,60
+ mov eax,231
  syscall
 49:
 .section .text.na_cwd,"ax"
@@ -1549,7 +1549,7 @@
  jmp 8f
 9:
  mov edi,71
- mov eax,60
+ mov eax,231
  syscall
 8:
 .att_syntax

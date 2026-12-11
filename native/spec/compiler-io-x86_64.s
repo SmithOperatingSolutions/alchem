@@ -67,7 +67,7 @@ io_after:
  sub rdx,rax
  jne 3b
  xor edi,edi
- mov eax,60
+ mov eax,231
  syscall
 io_limit:
  lea rsi,[rip+io_m_limit]
@@ -94,7 +94,7 @@ io_write_failed:
  mov eax,1
  syscall
  mov edi,r10d
- mov eax,60
+ mov eax,231
  syscall
 io_m_limit:
  .ascii "E_RUNTIME_INPUT: input exceeds byte limit\n"

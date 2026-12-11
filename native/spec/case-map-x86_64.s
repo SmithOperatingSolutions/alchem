@@ -271,7 +271,7 @@ cm_written:
  ret
 cm_arena:
  mov edi,71
- mov eax,60
+ mov eax,231
  syscall
 # EAX rune >= 128 -> mapped rune. Six-byte entries sorted by start:
 # start21 | span8 << 21 | (stride-1) << 29 | (delta+65536) << 30.

@@ -44,7 +44,7 @@ add rsi,rax
 sub rdx,rax
 jnz write_loop
 xor edi,edi
-mov eax,60
+mov eax,231
 syscall
 input_error:
 lea rsi,[rip+input_message]
@@ -71,7 +71,7 @@ mov edi,2
 mov eax,1
 syscall
 mov edi,r10d
-mov eax,60
+mov eax,231
 syscall
 input_message:
 .ascii "E_RUNTIME_INPUT: input exceeds byte limit\n"

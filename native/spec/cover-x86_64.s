@@ -93,6 +93,6 @@ cover_start:
  jmp 2b
 9:
  mov edi,71
- mov eax,60
+ mov eax,231
  syscall
 cover_end:

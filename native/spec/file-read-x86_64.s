@@ -408,7 +408,7 @@ fr_close:
  ret
 fr_arena:
  mov edi,71
- mov eax,60
+ mov eax,231
  syscall
 fr_open_text:
  .ascii "open "

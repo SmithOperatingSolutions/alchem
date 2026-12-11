@@ -33,6 +33,6 @@ retry:
  jmp done
 error:
  mov edi,74
- mov eax,60
+ mov eax,231
  syscall
 done:

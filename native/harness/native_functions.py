@@ -27,6 +27,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 
 ROOT = Path(__file__).resolve().parents[1]
 TESTS = ROOT / 'tests/native'
@@ -189,6 +190,13 @@ def held(alchem, cc, base, loader):
         made = subprocess.run([str(alchem), 'fmt', 'dirty.alc'], cwd=dirty, capture_output=True, timeout=300)
         ran = subprocess.run([str(alchem), 'run', 'dirty.alc'], cwd=dirty, capture_output=True, timeout=300)
         assert made.returncode == 0 and (ran.stdout, ran.returncode) == ((TESTS / 'dirty.stdout').read_bytes(), 0), ('dirty.alc formatted', made.stderr, ran.stdout, ran.stderr.decode(errors='replace')[-1000:])
+        # A program's end ends its process at once, with its status, whatever
+        # thread still runs (tests/native/ending.exs).
+        shutil.copy(TESTS / 'ending.exs', dirty / 'ending.alc')
+        built = subprocess.run([str(alchem), 'build', '-o', 'ending', 'ending.alc'], cwd=dirty, capture_output=True, timeout=300)
+        assert built.returncode == 0, ('ending.alc', built.stderr.decode(errors='replace')[-1000:])
+        late = endings(dirty / 'ending', dirty)
+        assert not late, late
         for name, text, place in (('nifdirty.alc', ADDER.replace('  @spec add(', '  @dirty true\n  @spec add(', 1), 'nifdirty.alc:9:3: '), ('calldirty.alc', CALLBACK_DIRTY, 'calldirty.alc:5:3: ')):
             (dirty / name).write_text(text)
             ran = subprocess.run([str(alchem), 'check', name], cwd=dirty, capture_output=True, timeout=300)
@@ -249,6 +257,32 @@ def held(alchem, cc, base, loader):
         ran = subprocess.run([str(small / name)], cwd=small, capture_output=True, timeout=300)
         assert (ran.stdout, ran.returncode) == (printed, 0), (name, ran.stdout, ran.returncode, ran.stderr.decode(errors='replace')[-1000:])
     return expected.count(10), asked
+
+
+def endings(program, work, limit=20):
+    """What is wrong of the rows of tests/native/ending.ways, each a kind of
+    thread, a way of ending and the status Elixir ends with: program, given
+    the kind and the way, starts a thread that goes on for a minute, prints
+    the way and ends so. Every row is started at once and all must have
+    ended, with their status, within limit seconds: a third of what the
+    thread has left, and a hundred times what a program takes to end, so a
+    loaded machine does not fail it and a process that waits for its thread
+    does. One that has not ended is killed."""
+    rows = [row.split() for row in (TESTS / 'ending.ways').read_text().splitlines() if row.strip()]
+    started = [(kind, way, int(status), subprocess.Popen([str(program), kind, way], cwd=work, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE)) for kind, way, status in rows]
+    until = time.monotonic() + limit
+    wrong = []
+    for kind, way, status, child in started:
+        try:
+            out, err = child.communicate(timeout=max(0.1, until - time.monotonic()))
+        except subprocess.TimeoutExpired:
+            child.kill()
+            out, err = child.communicate()
+            wrong.append(f'{kind} {way}: still running after {limit} s (it printed {out!r})')
+            continue
+        if (out.replace(b'\r\n', b'\n'), child.returncode) != (way.encode() + b'\n', status):
+            wrong.append(f'{kind} {way}: printed {out!r} and ended with status {child.returncode}, not {status}: {err.decode(errors="replace")[-300:]}')
+    return wrong
 
 
 # A callback marked dirty, which is refused (spec/alchem-native.md, "Dirty

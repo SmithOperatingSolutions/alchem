@@ -88,6 +88,6 @@ start:
 6:
  mov edi,1
 7:
- mov eax,60
+ mov eax,231
  syscall
 blob:
