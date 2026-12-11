@@ -716,6 +716,90 @@ defmodule AlchemLexer do
       if stop > 0 and (stop == n or byte(s, stop) in [44, 32, 125, 41, 93, 10, 13]) do stop else 0 end
     end
   end
+  # Elixir's fn(x) -> ... end and a clause written (x) -> ...: a head in
+  # brackets is the head without them, as mix format writes it. The text
+  # with a space where each such bracket stood, so that nothing moves: a
+  # bracket after fn or first on its line, whose closing one an arrow or
+  # a guard follows. (fn(x: integer): integer do ... end, Alchem's own
+  # fn of typed parameters, is followed by neither.) Those in a string's
+  # \#{...} too.
+  def unbracketed(text: string): string do
+    if not Regex.match?(~r/\bfn\s*\([^\n]*\)\s*(->|when\b)/, text) and not Regex.match?(~r/(^|\n)[ \t]*\([^\n]*\)\s*(->|when\b)/, text) do text else
+      case Enum.sort(head_places(text, 0)) do
+        [] -> text
+        places -> spaced(text, places, 0, "")
+      end
+    end
+  end
+  def spaced(text: string, places: list[integer], done: integer, made: string): string do
+    case places do
+      [] -> made <> part(text, done, byte_size(text))
+      [place | others] -> spaced(text, others, place + 1, made <> part(text, done, place) <> " ")
+    end
+  end
+  # Where those brackets are in code, counted from its place in the text.
+  def head_places(code: string, from: integer): list[integer] do
+    case scan(code) do
+      error(_) -> []
+      ok({tokens, _}) ->
+        nothing: list[tuple[integer, integer]] = [{1, 0}]
+        {_, lines} = Enum.reduce(String.split(code, "\n"), {0, nothing}, fn line, {reached, sofar} ->
+          next = reached + byte_size(line) + 1
+          {next, [{length(sofar) + 1, next} | sofar]}
+        end)
+        firsts = Map.new(lines)
+        none_yet: list[Token] = []
+        nowhere: list[tuple[Token, boolean]] = []
+        heads = Enum.map(head_brackets(tokens, %Token{kind: "", text: "", line: 0, column: 0}, nowhere, none_yet), fn k -> from + place_of(code, Map.get(firsts, k.line, 0), k.column) end)
+        holes = Enum.flat_map(tokens, fn k ->
+          if k.kind != "template" or not String.contains?(k.text, "fn") do [] else
+            start = place_of(code, Map.get(firsts, k.line, 0), k.column)
+            if part(code, start, start + byte_size(k.text)) != k.text do [] else hole_places(k.text, 0, from + start) end
+          end
+        end)
+        heads ++ holes
+    end
+  end
+  def place_of(code: string, reached: integer, column: integer): integer do
+    if column <= 1 or reached >= byte_size(code) do reached else
+      next = reached + 1
+      b = byte(code, next)
+      place_of(code, next, if b >= 128 and b < 192 do column else column - 1 end)
+    end
+  end
+  def hole_places(quoted: string, i: integer, from: integer): list[integer] do
+    b = byte(quoted, i)
+    if b < 0 do [] else
+      if b == 92 do hole_places(quoted, i + 2, from) else
+        if b == 35 and byte(quoted, i + 1) == 123 do
+          {last, wrong} = interpolation_end(quoted, i)
+          if wrong != "" or last <= i do [] else head_places(part(quoted, i + 2, last), from + i + 2) ++ hole_places(quoted, last + 1, from) end
+        else hole_places(quoted, i + 1, from) end
+      end
+    end
+  end
+  def head_brackets(tokens: list[Token], prev: Token, open: list[tuple[Token, boolean]], found: list[Token]): list[Token] do
+    case tokens do
+      [] -> found
+      [t | rest] ->
+        if t.kind == "(" do head_brackets(rest, t, [{t, (prev.kind == "identifier" and prev.text == "fn") or prev.line < t.line} | open], found) else
+          if t.kind == "[" or t.kind == "{" or t.kind == "%{" do head_brackets(rest, t, [{t, false} | open], found) else
+            if t.kind == ")" or t.kind == "]" or t.kind == "}" do
+              case open do
+                [] -> head_brackets(rest, t, open, found)
+                [{opened, led} | outer] ->
+                  following = case rest do
+                    [n | _] -> n
+                    [] -> t
+                  end
+                  headed = led and t.kind == ")" and (following.kind == "->" or (following.kind == "identifier" and following.text == "when"))
+                  head_brackets(rest, t, outer, if headed do [opened, t | found] else found end)
+              end
+            else head_brackets(rest, t, open, found) end
+          end
+        end
+    end
+  end
   # Elixir's operators that are atoms when written after a colon, the
   # longest first.
   def operator_atoms(): list[string] do
