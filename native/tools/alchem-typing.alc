@@ -753,8 +753,18 @@ defmodule AlchemTyping do
   # built as it says (is_list).
   def tested_variant(c: Ctx, typ: string, test: string): option[tuple[Decl, integer]] do
     wanted = tested_type(test)
-    exact = if wanted == "" do none else plain_variant(c, typ, wanted) end
+    exact = if wanted == "" or (wanted == "atom" and atoms_apart?(c, typ)) do none else plain_variant(c, typ, wanted) end
     if exact != none do exact else headed_variant(c, typ, tested_head(test)) end
+  end
+  # Whether a union the checker made holds atoms as variants of their own
+  # (:ready written is ready__0, and nil is nil__0) beside the variant
+  # that holds any atom: is_atom then picks no one variant, as is_tuple
+  # picks none where tuples are variants by their tags (headed_variant).
+  def atoms_apart?(c: Ctx, typ: string): boolean do
+    case Map.get(c.types, elem(split(typ), 0)) do
+      some(d) -> d.tagged and Enum.any?(d.variants, fn v -> v.fields == [] and not String.starts_with?(given_tag(v), "__") end)
+      none -> false
+    end
   end
   # A list written as a pattern against a union: the one variant that holds
   # a list, where the pattern is one of its type.
@@ -3602,6 +3612,7 @@ defmodule AlchemTyping do
     numbers = ["integer", "float", "Binary.switch"]
     case {a, b} do
       {some(ta), some(tb)} ->
+        if (op == "==" or op == "!=") and (ta == message_type() or tb == message_type()) do message_alike(c, e, scope, f, ta, tb) else
         if (op != "==" and op != "!=") or (ta in numbers and tb in numbers) or holed?(ta) or holed?(tb) do none else
           spelled = tx(e, "Spelled")
           strict = spelled == "===" or spelled == "!=="
@@ -3625,8 +3636,157 @@ defmodule AlchemTyping do
             none -> none
           end
         end
+        end
       _ -> none
     end
+  end
+  # == and != where a side is a value of any of the program's shapes (a
+  # parameter the clauses tell apart with is_map, a message received): the
+  # other side is made a value of them too, and the two are compared by
+  # AlchemMessages.alike__ (unlike__ for !=), which compares two shapes
+  # that differ in their numbers by value, and one value held as two
+  # shapes as the one it is, as Elixir's == (messages_alike; the operator
+  # a comma, -77). === and !== are given to same__ and other__, which
+  # compare a number's kind too. Where the program has no two such shapes
+  # the compiler's == of the two is Elixir's. A value of one type on the
+  # left is never read out of the one on the right, which may be of any
+  # other shape: 1 == [1] is false.
+  def message_alike(c: Ctx, e: AlchemJson.J, scope: map[string, string], f: Flow, ta: string, tb: string): option[result[tuple[string, Flow], tuple[string, string]]] do
+    spelled = tx(e, "Spelled")
+    op = tx(e, "Op")
+    strict = spelled == "===" or spelled == "!=="
+    arms = Enum.at(String.split(messages_alike(c), "\u{1D}"), if strict do 1 else 0 end, "")
+    called = fn(done: result[tuple[string, Flow], tuple[string, string]]): option[result[tuple[string, Flow], tuple[string, string]]] do
+      if arms != "" do
+        note(c, Note.tagged("", 0, 0, messages_alike(c), -97))
+        present(c, e, "AlchemMessages." <> (if strict do (if op == "!=" do "other__" else "same__" end) else (if op == "!=" do "unlike__" else "alike__" end) end))
+        note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), op, -77))
+      end
+      some(done)
+    end
+    if ta == message_type() do
+      if arms == "" do none else
+        case binary_plain(c, e, scope, f) do
+          error(s) -> some(error(s))
+          ok(done) -> called.(ok(done))
+        end
+      end
+    else
+      if not concrete?(ta) or holed?(ta) or ta == "void" do none else
+        case ex(c, g(e, "Left"), scope, message_type(), false, f) do
+          error(s) -> some(error(s))
+          ok({_, f1}) ->
+            case ex(c, g(e, "Right"), scope, "", false, f1) do
+              error(s) -> some(error(s))
+              ok({_, f2}) -> called.(typed("boolean", f2))
+            end
+        end
+      end
+    end
+  end
+  # What AlchemMessages.alike__ and same__ compare otherwise than the
+  # compiler's == does (-97): an arm for each two shapes of the program's
+  # values that are equal to Elixir where their variants differ, or that
+  # hold numbers Elixir compares by value: the test of what the two hold
+  # (alike_made). The arms of ==, U+001D, and those of ===. Found once
+  # where a walk starts (messages_compared), and noted by an == that is
+  # given to them.
+  def messages_alike(c: Ctx): string do
+    case Map.get(c.names, "alike:messages") do
+      some([text]) -> text
+      _ -> ""
+    end
+  end
+  def messages_compared(c: Ctx): Ctx do
+    case Map.get(c.types, message_type()) do
+      none -> c
+      some(d) ->
+        # (Each variant with what tells whether another may be compared
+        # with it, so that most pairs are passed over at once.)
+        known = Enum.map(d.variants, fn v ->
+          t = if length(v.fields) == 1 do hd(v.fields).type else "" end
+          {v, v.tag == "" and length(v.fields) == 1, elem(split(t), 0), t}
+        end)
+        arms = fn(strict: boolean): string do
+          Enum.join(Enum.flat_map(known, fn {va, plain_a, ha, ta} -> Enum.flat_map(known, fn {vb, plain_b, hb, tb} ->
+            may = if plain_a and plain_b do alike_heads?(ha, ta, hb, tb) else
+              if va.tag != "" and vb.tag != "" do va.fields != [] and va.tag == vb.tag and length(va.fields) == length(vb.fields) else
+                # (A variant of a tag beside one of a type: an atom beside
+                # atoms, a tuple beside tuples.)
+                if va.tag != "" and plain_b do (if va.fields == [] do tb == "atom" or tb == "boolean" else hb == "tuple" end) else
+                  plain_a and vb.tag != "" and (if vb.fields == [] do ta == "atom" or ta == "boolean" else ha == "tuple" end)
+                end
+              end
+            end
+            if may do message_arm(c, va, vb, strict) else [] end
+          end) end), "")
+        end
+        %Ctx{c | names: Map.put(c.names, "alike:messages", [arms.(false) <> "\u{1D}" <> arms.(true)])}
+    end
+  end
+  def message_arm(c: Ctx, va: Variant, vb: Variant, strict: boolean): list[string] do
+    plain_a = va.tag == "" and length(va.fields) == 1
+    plain_b = vb.tag == "" and length(vb.fields) == 1
+    if va.tag != "" and plain_b do message_crossed(c, va, vb, false, strict) else
+    if plain_a and vb.tag != "" do message_crossed(c, vb, va, true, strict) else
+    if va.fields == [] or (not (plain_a and plain_b) and not (va.tag != "" and va.tag == vb.tag and length(va.fields) == length(vb.fields))) do [] else
+      side = fn(v: Variant, names: list[string]): string do "Message__tagged." <> AlchemTagged.variant_name(given_tag(v), length(v.fields)) <> "(" <> Enum.join(names, ", ") <> ")" end
+      each = Enum.map(Enum.with_index(Enum.zip(va.fields, vb.fields)), fn {{fa, fb}, i} ->
+        li = "l0_" <> Integer.to_string(i) <> "__"
+        ri = "r0_" <> Integer.to_string(i) <> "__"
+        {li, ri, alike_made(c, fa.type, fb.type, li, ri, strict, 1)}
+      end)
+      if Enum.any?(each, fn {_, _, got} -> got == none end) or not Enum.any?(each, fn {_, _, got} -> alike_special(got) end) do [] else
+        tests = Enum.join(Enum.map(each, fn {_, _, got} -> alike_text(got) end), " and ")
+        ["      {" <> side.(va, Enum.map(each, fn {li, _, _} -> li end)) <> ", " <> side.(vb, Enum.map(each, fn {_, ri, _} -> ri end)) <> "} -> " <> tests <> "\n"]
+      end
+    end
+    end
+    end
+  end
+  # One value Elixir has, which the program holds as two shapes: a tuple
+  # written with its atom first, {:ok, 1}, is the variant of its tag, and
+  # the same tuple read from a name is the variant of its type,
+  # tuple[atom, integer]; an atom written, :ok, and an atom read from a
+  # name. The arm that compares the two (flipped: the tagged one on the
+  # right), or none where what they hold is never equal.
+  def message_crossed(c: Ctx, tagged: Variant, plain: Variant, flipped: boolean, strict: boolean): list[string] do
+    t = hd(plain.fields).type
+    {head, parts} = split(t)
+    count = length(tagged.fields)
+    constructor = fn(v: Variant, names: list[string]): string do "Message__tagged." <> AlchemTagged.variant_name(given_tag(v), length(v.fields)) <> (if names == [] do "" else "(" <> Enum.join(names, ", ") <> ")" end) end
+    mine = if flipped do "r0_" else "l0_" end
+    other = if flipped do "l0_" else "r0_" end
+    arm = fn(names: list[string], test: string): list[string] do
+      tagged_side = constructor.(tagged, names)
+      plain_side = constructor.(plain, [other <> "_"])
+      ["      {" <> (if flipped do plain_side <> ", " <> tagged_side else tagged_side <> ", " <> plain_side end) <> "} -> " <> test <> "\n"]
+    end
+    if String.starts_with?(tagged.tag, "__") or not Regex.match?(~r/^[A-Za-z_][A-Za-z0-9_]*[?!]?$/, tagged.tag) do [] else
+      if count == 0 do
+        if t == "atom" or (t == "boolean" and tagged.tag in ["true", "false"]) do arm.([], other <> "_ == " <> (if t == "boolean" do "" else ":" end) <> tagged.tag) else [] end
+      else
+        if head != "tuple" or length(parts) != count + 1 or hd(parts) != "atom" do [] else
+          each = Enum.map(Enum.with_index(Enum.zip(tagged.fields, tl(parts))), fn {{fd, part}, i} ->
+            own = mine <> Integer.to_string(i) <> "__"
+            read = other <> Integer.to_string(i) <> "__"
+            {own, read, if flipped do alike_made(c, part, fd.type, read, own, strict, 1) else alike_made(c, fd.type, part, own, read, strict, 1) end}
+          end)
+          if Enum.any?(each, fn {_, _, got} -> got == none end) do [] else
+            tests = Enum.join([other <> "t__ == :" <> tagged.tag | Enum.map(each, fn {_, _, got} -> alike_text(got) end)], " and ")
+            arm.(Enum.map(each, fn {own, _, _} -> own end), "(case " <> other <> "_ do {" <> Enum.join([other <> "t__" | Enum.map(each, fn {_, read, _} -> read end)], ", ") <> "} -> " <> tests <> " end)")
+          end
+        end
+      end
+    end
+  end
+  # Whether two types (their heads ha and hb) may be equal to Elixir where
+  # they differ, or hold numbers it compares by value: both numbers, or
+  # built the same way, or one a value that may be nil, or both of the
+  # program's own (what alike_made looks further into).
+  def alike_heads?(ha: string, a: string, hb: string, b: string): boolean do
+    numbers = ["integer", "float", "Binary.switch"]
+    (a in numbers and b in numbers) or (ha == hb and not (a in ["integer", "string", "atom", "boolean"])) or ha == "option" or hb == "option" or (not builtin_head?(ha) and not builtin_head?(hb))
   end
   # x == y of an x of type a and a y of type b, written for the two types,
   # and whether it is more than the compiler's == of them: none for two
@@ -7175,10 +7335,30 @@ defmodule AlchemTyping do
   # the plain arms are made some(v) (spec: arms of T and option[T]).
   def unwrapped_join(e: AlchemJson.J, made: list[Note], t: string, want: string): string do
     inner = if tx(e, "Kind") == "value" do List.last(its(e, "Body"), nojson()) else e end
+    if switch_read_tail?(inner, made, t) do "Binary.switch" else
     if concrete?(t) and t != "atom" and not String.starts_with?(t, "option[") and unwrapped_tail?(inner, made) do "option[" <> t <> "]" else want end
+    end
   end
   def unwrapped_inferred(s0: AlchemJson.J, made: list[Note], t: string, f: Flow): Flow do
+    if switch_read_tail?(s0, made, t) do %Flow{f | infer: "Binary.switch"} else
     if concrete?(t) and t != "atom" and not String.starts_with?(t, "option[") and unwrapped_tail?(s0, made) do %Flow{f | infer: "option[" <> t <> "]"} else f end
+    end
+  end
+  # An arm that ends in a value of several plain types (Binary.switch: a
+  # number that is an integer or a float, say), taken by the trial as the
+  # plain value of the arm before it (Kernel._switch_atom, which fails on
+  # any other): Elixir gives the value as it is, so the block's value is
+  # any of them, Binary.switch, and the plain arms are written as one.
+  def switch_read_tail?(s: AlchemJson.J, made: list[Note], t: string): boolean do
+    t in ["string", "integer", "float", "boolean", "atom"] and Enum.any?(arm_tails(s), fn tail ->
+      read = "Kernel._switch_" <> t <> "\u{1E}" <> tx(tail, "Kind")
+      Enum.any?(made, fn n ->
+        case n do
+          Note.tagged(_, l, k, text, code) -> code == -2 and l == num(tail, "Line") and k == num(tail, "Column") and String.starts_with?(text, read)
+          _ -> false
+        end
+      end)
+    end)
   end
   def unwrapped_tail?(s: AlchemJson.J, made: list[Note]): boolean do
     Enum.any?(arm_tails(s), fn tail -> unwrapped_at?(made, num(tail, "Line"), num(tail, "Column")) end)
@@ -13926,7 +14106,7 @@ defmodule AlchemTyping do
               types = with_records(with_errors(struct_fields(messaged, names)), names)
               nothing: list[Note] = []
               notes = held(Agent.start(fn -> nothing end))
-              c = %Ctx{t: t, functions: Map.new(Enum.map(functions, fn fun -> {tx(fun, "Name"), fun} end)), types: types, variants: variants, vars: none_strings(), current: "", declared: declared, implementations: implementations, notes: notes, names: names, gathering: gathering}
+              c = messages_compared(%Ctx{t: t, functions: Map.new(Enum.map(functions, fn fun -> {tx(fun, "Name"), fun} end)), types: types, variants: variants, vars: none_strings(), current: "", declared: declared, implementations: implementations, notes: notes, names: names, gathering: gathering})
               messages_noted(c)
               records_noted(c)
               protocol_noted(c, program)
