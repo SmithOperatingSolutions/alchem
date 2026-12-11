@@ -716,6 +716,238 @@ defmodule AlchemLexer do
       if stop > 0 and (stop == n or byte(s, stop) in [44, 32, 125, 41, 93, 10, 13]) do stop else 0 end
     end
   end
+  # A parameter's default that is no constant, def f(x, g \\ fn a -> a end):
+  # Elixir works it out at each call that leaves the argument out, in a
+  # clause of fewer parameters that calls the function with it. The text
+  # with those clauses written, each default where it stood, on the line
+  # the head stands on so that no line moves:
+  #   def f(p1__) do f(p1__, fn a -> a end) end def f(x, g) ...
+  # A default sees no parameter, as Elixir's does not: the clause names
+  # those before it anew. A head whose defaults are all constants is left
+  # as it is, to the compiler's own defaults. (alchem fmt reads the file as
+  # it is written.)
+  def defaulted(text: string): string do
+    if not String.contains?(text, "\\\\") do text else
+      case scan(text) do
+        error(_) -> text
+        ok({tokens, _}) ->
+          nothing: list[tuple[integer, integer]] = [{1, 0}]
+          {_, lines} = Enum.reduce(String.split(text, "\n"), {0, nothing}, fn line, {reached, sofar} ->
+            next = reached + byte_size(line) + 1
+            {next, [{length(sofar) + 1, next} | sofar]}
+          end)
+          firsts = Map.new(lines)
+          none_yet: list[tuple[integer, integer, string]] = []
+          case Enum.sort_by(default_edits(text, firsts, tokens, none_yet), fn {start, _, _} -> start end) do
+            [] -> text
+            edits -> default_applied(text, edits, 0, "")
+          end
+      end
+    end
+  end
+  def default_applied(text: string, edits: list[tuple[integer, integer, string]], done: integer, made: string): string do
+    case edits do
+      [] -> made <> part(text, done, byte_size(text))
+      [{start, stop, anew} | others] -> default_applied(text, others, stop, made <> part(text, done, start) <> anew)
+    end
+  end
+  def default_edits(text: string, firsts: map[integer, integer], tokens: list[Token], found: list[tuple[integer, integer, string]]): list[tuple[integer, integer, string]] do
+    case tokens do
+      [] -> found
+      [d | rest] ->
+        gone = %Token{kind: "EOF", text: "", line: 0, column: 0}
+        named = Enum.at(rest, 0, gone)
+        bracket = Enum.at(rest, 1, gone)
+        if d.kind == "identifier" and (d.text == "def" or d.text == "defp") and named.kind == "identifier" and bracket.kind == "(" do
+          none_yet: list[Token] = []
+          nowhere: list[tuple[list[Token], Token]] = []
+          unopened: list[string] = []
+          {params, closing, after} = default_params(Enum.drop(rest, 2), unopened, none_yet, nowhere)
+          default_edits(text, firsts, after, found ++ default_head(text, firsts, d, named, params, closing, after))
+        else default_edits(text, firsts, rest, found) end
+    end
+  end
+  # A head's parameters, each with the comma or the bracket that ends it,
+  # the closing bracket and what follows. (blocks: what is open, innermost
+  # first; an fn of resulted parameters ends in the end its do opens.)
+  def default_params(tokens: list[Token], blocks: list[string], so_far: list[Token], done: list[tuple[list[Token], Token]]): tuple[list[tuple[list[Token], Token]], Token, list[Token]] do
+    case tokens do
+      [] -> {[], %Token{kind: "EOF", text: "", line: 0, column: 0}, []}
+      [t | rest] ->
+        following = Enum.at(rest, 0, %Token{kind: "EOF", text: "", line: 0, column: 0})
+        worded = t.kind == "identifier" and following.kind != ":"
+        if blocks == [] and (t.kind == ")" or t.kind == ",") do
+          kept_so = if so_far == [] and t.kind == ")" do done else [{Enum.reverse(so_far), t} | done] end
+          if t.kind == ")" do {Enum.reverse(kept_so), t, rest} else default_params(rest, blocks, [], kept_so) end
+        else
+          now_open = if t.kind == "(" or t.kind == "[" or t.kind == "{" or t.kind == "%{" or t.kind == "<<" do [t.kind | blocks] else
+            # (fn[integer, integer] is a type.)
+            if worded and t.text == "fn" and following.kind != "[" do ["fn" | blocks] else
+              if t.kind == "->" and blocks != [] and hd(blocks) == "fn" do ["fn of clauses" | tl(blocks)] else
+                if worded and t.text == "do" do (if blocks != [] and hd(blocks) == "fn" do ["fn of clauses" | tl(blocks)] else ["do" | blocks] end) else
+                  if (t.kind == ")" or t.kind == "]" or t.kind == "}" or t.kind == ">>" or (worded and t.text == "end")) and blocks != [] do tl(blocks) else blocks end
+                end
+              end
+            end
+          end
+          default_params(rest, now_open, [t | so_far], done)
+        end
+    end
+  end
+  def default_place(text: string, firsts: map[integer, integer], t: Token): integer do
+    place_of(text, Map.get(firsts, t.line, 0), t.column)
+  end
+  # Whether a default's tokens are a constant's: no name but those of
+  # constants, no reference and no text with a hole.
+  def default_constant?(tokens: list[Token]): boolean do
+    case tokens do
+      [] -> true
+      [t | rest] ->
+        following = Enum.at(rest, 0, %Token{kind: "EOF", text: "", line: 0, column: 0})
+        # (A function of a module is one name: Keyword.new.)
+        first = String.slice(List.last(String.split(t.text, "."), ""), 0, 1)
+        named = t.kind == "identifier" and following.kind != ":" and first == String.downcase(first) and not (t.text in ["true", "false", "nil", "none", "some", "ok", "error"])
+        if named or t.kind == "&" or t.kind == "template" do false else default_constant?(rest) end
+    end
+  end
+  def default_head(text: string, firsts: map[integer, integer], d: Token, named: Token, params: list[tuple[list[Token], Token]], closing: Token, after: list[Token]): list[tuple[integer, integer, string]] do
+    nothing: list[tuple[integer, integer, string]] = []
+    halved = Enum.map(params, fn {q, ender} ->
+      {before, given} = Enum.split_while(q, fn t -> t.kind != "\\\\" end)
+      {before, given, ender}
+    end)
+    with_default = Enum.map(halved, fn {_, given, _} -> given != [] end)
+    k = Enum.count(Enum.take_while(with_default, fn x -> not x end))
+    n = length(halved)
+    suited = closing.kind == ")" and k < n and Enum.all?(Enum.drop(with_default, k), fn x -> x end) and Enum.all?(halved, fn {before, given, _} -> before != [] and length(given) != 1 end) and not Enum.all?(halved, fn {_, given, _} -> default_constant?(Enum.drop(given, 1)) end)
+    if not suited do nothing else
+      gone = %Token{kind: "EOF", text: "", line: 0, column: 0}
+      # The result's type, written after the bracket, and whether a body
+      # follows the head: one of clauses has none.
+      resulted = Enum.at(after, 0, gone).kind == ":" and Enum.at(after, 0, gone).line == closing.line
+      left_over = if resulted do Enum.drop_while(after, fn t -> not (t.kind == "," or (t.kind == "identifier" and (t.text == "do" or t.text == "when"))) end) else after end
+      next = Enum.at(left_over, 0, gone)
+      gives = if resulted and next.kind != "EOF" do String.trim_trailing(part(text, default_place(text, firsts, Enum.at(after, 0, gone)), default_place(text, firsts, next))) else "" end
+      bodied = next.kind == "," or (next.kind == "identifier" and (next.text == "do" or next.text == "when"))
+      if resulted and (gives == "" or not bodied) do nothing else
+        pieces = Enum.map(Enum.with_index(halved), fn {{before, given, ender}, i} ->
+          first = Enum.at(before, 0, gone)
+          stop = default_place(text, firsts, if given == [] do ender else Enum.at(given, 0, gone) end)
+          anew = "p" <> Integer.to_string(i + 1) <> "__"
+          spelled = if length(before) >= 2 and first.kind == "identifier" and Enum.at(before, 1, gone).kind == ":" do anew <> String.trim_trailing(part(text, default_place(text, firsts, Enum.at(before, 1, gone)), stop)) else anew end
+          from = if given == [] do 0 else default_place(text, firsts, Enum.at(given, 1, gone)) end
+          {String.trim(part(text, default_place(text, firsts, first), stop)), spelled, anew, from, default_place(text, firsts, ender)}
+        end)
+        clause_head = fn(j: integer): string do Enum.join(Enum.map(Enum.take(pieces, j), fn {_, spelled, _, _, _} -> spelled end), ", ") <> ")" <> gives <> " do " <> named.text <> "(" <> Enum.join(Enum.map(Enum.take(pieces, j), fn {_, _, anew, _, _} -> anew <> ", " end), "") end
+        begun = Enum.map(halved, fn {before, _, _} -> default_place(text, firsts, Enum.at(before, 0, gone)) end)
+        leading = {Enum.at(begun, 0, 0), elem(Enum.at(pieces, k, {"", "", "", 0, 0}), 3), clause_head(k)}
+        middles = Enum.map(Enum.to_list((k + 1)..n) -- [n], fn j ->
+          {elem(Enum.at(pieces, j - 1, {"", "", "", 0, 0}), 4), elem(Enum.at(pieces, j, {"", "", "", 0, 0}), 3), ") end " <> d.text <> " " <> named.text <> "(" <> clause_head(j)}
+        end)
+        shut = default_place(text, firsts, closing)
+        trailing = if bodied do {shut, shut, ") end " <> d.text <> " " <> named.text <> "(" <> Enum.join(Enum.map(pieces, fn {written, _, _, _, _} -> written end), ", ")} else {shut, shut + 1, ") end"} end
+        [leading] ++ middles ++ [trailing]
+      end
+    end
+  end
+  # An fn whose first clause stands on the fn's own line with a guard, or
+  # with more clauses on the lines after it: fn x when x > 0 -> :pos ...
+  # end. It is read as an fn of one clause that gives its arguments to a
+  # case of those clauses, written on the same lines so that no line moves:
+  #   fn p1__ -> try do case p1__ do x when x > 0 -> :pos ... end rescue ... end end
+  # and, of several parameters, a case of their tuple, each clause's head
+  # the tuple of its patterns. What no clause takes is Elixir's
+  # FunctionClauseError: the case's failure, raised anew as that. (An fn whose clauses all stand on the lines
+  # after fn is read as it is, and so is one of typed parameters.)
+  def claused(text: string): string do
+    if not Regex.match?(~r/\bfn[ \t]+[^\n]/, text) do text else
+      case scan(text) do
+        error(_) -> text
+        ok({tokens, _}) ->
+          nothing: list[tuple[integer, integer]] = [{1, 0}]
+          {_, lines} = Enum.reduce(String.split(text, "\n"), {0, nothing}, fn line, {reached, sofar} ->
+            next = reached + byte_size(line) + 1
+            {next, [{length(sofar) + 1, next} | sofar]}
+          end)
+          firsts = Map.new(lines)
+          none_yet: list[tuple[integer, integer, string]] = []
+          case Enum.sort_by(clause_edits(text, firsts, tokens, %Token{kind: "", text: "", line: 0, column: 0}, none_yet), fn {start, _, _} -> start end) do
+            [] -> text
+            edits -> default_applied(text, edits, 0, "")
+          end
+      end
+    end
+  end
+  def clause_edits(text: string, firsts: map[integer, integer], tokens: list[Token], prev: Token, found: list[tuple[integer, integer, string]]): list[tuple[integer, integer, string]] do
+    case tokens do
+      [] -> found
+      [t | rest] ->
+        gone = %Token{kind: "", text: "", line: 0, column: 0}
+        following = Enum.at(rest, 0, gone)
+        led = t.kind == "identifier" and t.text == "fn" and prev.kind != "." and following.line == t.line and following.kind != "->" and following.kind != "(" and following.kind != ":" and following.kind != ""
+        if not led do clause_edits(text, firsts, rest, t, found) else
+          unopened: list[string] = []
+          no_heads: list[tuple[Token, Token, integer]] = []
+          {heads, closing} = clause_scan(rest, unopened, following, gone, 0, no_heads)
+          guarded = case heads do
+            [{_, ender, _} | _] -> ender.kind != "->"
+            [] -> false
+          end
+          count = case heads do
+            [{_, _, commas} | _] -> commas + 1
+            [] -> 0
+          end
+          lines_apart = length(Enum.uniq(Enum.map(heads, fn {_, ender, _} -> ender.line end))) == length(heads)
+          suited = closing.kind == "identifier" and heads != [] and (guarded or length(heads) > 1) and lines_apart and Enum.all?(heads, fn {_, _, commas} -> commas + 1 == count end)
+          if not suited do clause_edits(text, firsts, rest, t, found) else
+            names = Enum.map(Enum.to_list(1..count), fn i -> "p" <> Integer.to_string(i) <> "__" end)
+            given = if count == 1 do "p1__" else "{" <> Enum.join(names, ", ") <> "}" end
+            opening = Enum.join(names, ", ") <> " -> try do case " <> given <> " do " <> (if count == 1 do "" else "{" end)
+            first_place = default_place(text, firsts, following)
+            shut = default_place(text, firsts, closing)
+            wrapped = if count == 1 do none_edits() else
+              Enum.flat_map(Enum.with_index(heads), fn {{first, ender, _}, i} ->
+                closer = {default_place(text, firsts, ender), default_place(text, firsts, ender), "} "}
+                if i == 0 do [closer] else [{default_place(text, firsts, first), default_place(text, firsts, first), "{"}, closer] end
+              end)
+            end
+            clause_edits(text, firsts, rest, t, found ++ [{first_place, first_place, opening}, {shut, shut, "end rescue CaseClauseError -> raise(\"no function clause matching in anonymous fn/" <> Integer.to_string(count) <> "\") end "}] ++ wrapped)
+          end
+        end
+    end
+  end
+  def none_edits(): list[tuple[integer, integer, string]] do [] end
+  # The heads of an fn's clauses from what follows fn to its end: of each
+  # the first token, the when or the arrow that ends its patterns, and how
+  # many commas part them; and the fn's end. (blocks: what is open within
+  # the fn, innermost first, as default_params keeps it.)
+  def clause_scan(tokens: list[Token], blocks: list[string], first: Token, guard: Token, commas: integer, heads: list[tuple[Token, Token, integer]]): tuple[list[tuple[Token, Token, integer]], Token] do
+    case tokens do
+      [] -> {[], %Token{kind: "", text: "", line: 0, column: 0}}
+      [t | rest] ->
+        gone = %Token{kind: "", text: "", line: 0, column: 0}
+        following = Enum.at(rest, 0, gone)
+        worded = t.kind == "identifier" and following.kind != ":"
+        if blocks == [] and worded and t.text == "end" do {Enum.reverse(heads), t} else
+          outer = blocks == []
+          fresh = outer and t.line != first.line
+          first1 = if fresh do t else first end
+          guard1 = if fresh do gone else (if outer and worded and t.text == "when" and guard.kind == "" do t else guard end) end
+          commas1 = if fresh do 0 else (if outer and t.kind == "," do commas + 1 else commas end) end
+          heads1 = if outer and t.kind == "->" do [{first1, if guard1.kind == "" do t else guard1 end, commas1} | heads] else heads end
+          now_open = if t.kind == "(" or t.kind == "[" or t.kind == "{" or t.kind == "%{" or t.kind == "<<" do [t.kind | blocks] else
+            if worded and t.text == "fn" and following.kind != "[" do ["fn" | blocks] else
+              if t.kind == "->" and blocks != [] and hd(blocks) == "fn" do ["fn of clauses" | tl(blocks)] else
+                if worded and t.text == "do" do (if blocks != [] and hd(blocks) == "fn" do ["fn of clauses" | tl(blocks)] else ["do" | blocks] end) else
+                  if (t.kind == ")" or t.kind == "]" or t.kind == "}" or t.kind == ">>" or (worded and t.text == "end")) and blocks != [] do tl(blocks) else blocks end
+                end
+              end
+            end
+          end
+          clause_scan(rest, now_open, first1, guard1, commas1, heads1)
+        end
+    end
+  end
   # Elixir's fn(x) -> ... end and a clause written (x) -> ...: a head in
   # brackets is the head without them, as mix format writes it. The text
   # with a space where each such bracket stood, so that nothing moves: a
@@ -795,15 +1027,19 @@ defmodule AlchemLexer do
         word = t.kind == "identifier" and following.kind != ":" and prev.kind != "."
         # (An fn that has had no arrow when its do comes is one of typed
         # parameters, whose do is its own.)
+        # (And a case's do opens its clauses, whose patterns may stand in
+        # brackets too: case, then the do that follows it.)
         around = if word and t.text == "fn" do ["fn" | blocks] else
-          if word and t.text == "do" do (if blocks != [] and hd(blocks) == "fn" do ["do" | tl(blocks)] else ["do" | blocks] end) else
+          if word and t.text == "case" and following.kind != "(" do ["case of" | blocks] else
+          if word and t.text == "do" do (if blocks != [] and hd(blocks) == "fn" do ["do" | tl(blocks)] else (if blocks != [] and hd(blocks) == "case of" do ["case" | tl(blocks)] else ["do" | blocks] end) end) else
             if word and t.text == "end" do (if blocks == [] do blocks else tl(blocks) end) else
               if t.kind == "->" and blocks != [] and hd(blocks) == "fn" do ["fn of clauses" | tl(blocks)] else blocks end
             end
           end
+          end
         end
         if t.kind == "(" do
-          led = (prev.kind == "identifier" and prev.text == "fn") or (prev.line < t.line and blocks != [] and (hd(blocks) == "fn" or hd(blocks) == "fn of clauses"))
+          led = (prev.kind == "identifier" and prev.text == "fn") or (prev.line < t.line and blocks != [] and (hd(blocks) == "fn" or hd(blocks) == "fn of clauses" or hd(blocks) == "case"))
           head_brackets(rest, t, [{t, led} | open], around, found)
         else
           if t.kind == "[" or t.kind == "{" or t.kind == "%{" do head_brackets(rest, t, [{t, false} | open], around, found) else

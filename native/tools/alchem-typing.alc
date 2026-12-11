@@ -338,6 +338,9 @@ defmodule AlchemTyping do
     # A walk that only learns names: a call given a name it does not know
     # yet goes on as if it held integers.
     gathering: boolean
+    # Whether what is typed is a clause's guard, which takes no function
+    # written for it (alike_value).
+    guarding: boolean = false
   end
 
   # What the walk notes of type variables as it goes (the checker's needs,
@@ -3567,7 +3570,7 @@ defmodule AlchemTyping do
               end
           end
         else
-        if not (a == some("Binary.switch") or b == some("Binary.switch")) or not (a in numbers and b in numbers) do none else
+        if not (a == some("Binary.switch") or b == some("Binary.switch")) or not (a in numbers and b in numbers) do alike_value(c, e, scope, f, a, b) else
           case ex(c, left, scope, "Binary.switch", false, f) do
             error(s) -> some(error(s))
             ok({_, f1}) ->
@@ -3581,6 +3584,178 @@ defmodule AlchemTyping do
           end
         end
         end
+    end
+  end
+  # a == b and a != b of two lists, tuples, maps or values that may be nil
+  # whose numbers are integers here and floats there, or each one or the
+  # other ([1, 2.0] == [1.0, 2], {1, 2} == {1.0, 2.0}): Elixir compares the
+  # numbers within them by value, and the compiler compares two values of
+  # one type as they are. The two are given to a function written for
+  # their types (alike_made), which compares them part by part: the
+  # operator a comma (-77) between the two, and the function written
+  # where they start (AlchemTagged.alike_written). === and !== so too
+  # where they are not == and != of the two: of floats within, whose zeros
+  # differ, and of types that differ in their numbers, which are the same
+  # only where they hold none.
+  def alike_value(c: Ctx, e: AlchemJson.J, scope: map[string, string], f: Flow, a: option[string], b: option[string]): option[result[tuple[string, Flow], tuple[string, string]]] do
+    op = tx(e, "Op")
+    numbers = ["integer", "float", "Binary.switch"]
+    case {a, b} do
+      {some(ta), some(tb)} ->
+        if (op != "==" and op != "!=") or (ta in numbers and tb in numbers) or holed?(ta) or holed?(tb) do none else
+          spelled = tx(e, "Spelled")
+          strict = spelled == "===" or spelled == "!=="
+          case alike_made(c, ta, tb, "l0__", "r0__", strict, 1) do
+            some({written, special}) ->
+              if not special or (c.guarding and ta == tb) do none else
+              # (A guard takes no function written for it: there the two
+              # are refused, with their place; of one type they are
+              # compared as they are.)
+              if c.guarding do some(error(at(e, (if strict do spelled else op end) <> " of " <> ta <> " and " <> tb <> " in a guard: Elixir compares an integer and a float within them by value, which a guard here cannot; compare them in the body, or write the numbers of both as one kind"))) else
+                case ex(c, g(e, "Left"), scope, "", false, f) do
+                  error(s) -> some(error(s))
+                  ok({_, f1}) ->
+                    case ex(c, g(e, "Right"), scope, "", false, f1) do
+                      error(s) -> some(error(s))
+                      ok({_, f2}) ->
+                        present(c, e, "\u{1B}" <> ta <> "\u{1B}" <> tb <> "\u{1B}" <> (if op == "!=" do "not (" <> written <> ")" else written end) <> " end).")
+                        note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), op, -77))
+                        some(typed("boolean", f2))
+                    end
+                end
+              end
+              end
+            none -> none
+          end
+        end
+      _ -> none
+    end
+  end
+  # x == y of an x of type a and a y of type b, written for the two types,
+  # and whether it is more than the compiler's == of them: none for two
+  # types that no rule here compares. A number that is an integer or a
+  # float is compared by its value (by its kind too, strict); a map's keys
+  # and a set's elements are compared as they are, so maps and sets whose
+  # keys are integers here and floats there are equal only when empty.
+  def alike_made(c: Ctx, a: string, b: string, x: string, y: string, strict: boolean, deep: integer): option[tuple[string, boolean]] do
+    plain = x <> " == " <> y
+    if a == "float" and b == "float" do (if strict do some({"Kernel._same_float(" <> x <> ", " <> y <> ")", true}) else some({plain, false}) end) else
+    if a == "Binary.switch" and b == "Binary.switch" do (if strict do some({"Kernel._number_same(" <> x <> ", " <> y <> ")", false}) else some({"Kernel._switch_alike(" <> x <> ", " <> y <> ")", true}) end) else
+    if a == "integer" and b == "float" do some({if strict do "false" else "Float.from_integer(" <> x <> ") == " <> y end, true}) else
+    if a == "float" and b == "integer" do some({if strict do "false" else x <> " == Float.from_integer(" <> y <> ")" end, true}) else
+    if (a == "integer" or a == "float") and b == "Binary.switch" do some({alike_beside(a, x, y, strict), true}) else
+    if a == "Binary.switch" and (b == "integer" or b == "float") do some({alike_beside(b, y, x, strict), true}) else
+    alike_parts(c, a, b, x, y, strict, deep)
+    end
+    end
+    end
+    end
+    end
+    end
+  end
+  # An integer or a float x beside a y that is one or the other.
+  def alike_beside(kind: string, x: string, y: string, strict: boolean): string do
+    called = if kind == "integer" do (if strict do "Kernel._same_whole" else "Kernel._alike_whole" end) else (if strict do "Kernel._same_part" else "Kernel._alike_float" end) end
+    called <> "(" <> x <> ", " <> y <> ")"
+  end
+  def alike_parts(c: Ctx, a: string, b: string, x: string, y: string, strict: boolean, deep: integer): option[tuple[string, boolean]] do
+    {ha, pa} = split(a)
+    {hb, pb} = split(b)
+    l = "l" <> Integer.to_string(deep) <> "__"
+    r = "r" <> Integer.to_string(deep) <> "__"
+    plain = x <> " == " <> y
+    over = fn(called: string, ta: string, tb: string, xs: string, ys: string): option[tuple[string, boolean]] do
+      case alike_made(c, ta, tb, l, r, strict, deep + 1) do
+        some({inner, special}) -> some({if special do called <> "(" <> xs <> ", " <> ys <> ", fn " <> l <> ", " <> r <> " -> " <> inner <> " end)" else plain end, special})
+        none -> none
+      end
+    end
+    if ha == "list" and hb == "list" and length(pa) == 1 and length(pb) == 1 do over("Kernel._alike_lists", Enum.at(pa, 0, ""), Enum.at(pb, 0, ""), x, y) else
+    if ha == "option" and hb == "option" and length(pa) == 1 and length(pb) == 1 do over("Kernel._alike_maybe", Enum.at(pa, 0, ""), Enum.at(pb, 0, ""), x, y) else
+    if ha == "map" and hb == "map" and length(pa) == 2 and length(pb) == 2 do
+      ka = Enum.at(pa, 0, "")
+      kb = Enum.at(pb, 0, "")
+      if ka == kb do over("Kernel._alike_maps", Enum.at(pa, 1, ""), Enum.at(pb, 1, ""), x, y) else
+        if (ka == "integer" and kb == "float") or (ka == "float" and kb == "integer") do some({"(map_size(" <> x <> ") == 0 and map_size(" <> y <> ") == 0)", true}) else none end
+      end
+    else
+    if ha == "set" and hb == "set" and length(pa) == 1 and length(pb) == 1 do
+      ea = Enum.at(pa, 0, "")
+      eb = Enum.at(pb, 0, "")
+      if ea == eb do some({plain, false}) else
+        if (ea == "integer" and eb == "float") or (ea == "float" and eb == "integer") do some({"(MapSet.size(" <> x <> ") == 0 and MapSet.size(" <> y <> ") == 0)", true}) else none end
+      end
+    else
+    if ha == "tuple" and hb == "tuple" and length(pa) == length(pb) and pa != [] do
+      each = Enum.map(Enum.zip(Enum.zip(pa, pb), Enum.to_list(0..(length(pa) - 1))), fn {{ta, tb}, i} ->
+        li = "l" <> Integer.to_string(deep) <> "_" <> Integer.to_string(i) <> "__"
+        ri = "r" <> Integer.to_string(deep) <> "_" <> Integer.to_string(i) <> "__"
+        {li, ri, alike_made(c, ta, tb, li, ri, strict, deep + 1)}
+      end)
+      if Enum.any?(each, fn {_, _, got} -> got == none end) do none else
+        special = Enum.any?(each, fn {_, _, got} -> alike_special(got) end)
+        if not special do (if a == b do some({plain, false}) else none end) else
+          ls = Enum.join(Enum.map(each, fn {li, _, _} -> li end), ", ")
+          rs = Enum.join(Enum.map(each, fn {_, ri, _} -> ri end), ", ")
+          tests = Enum.join(Enum.map(each, fn {_, _, got} -> alike_text(got) end), " and ")
+          some({"(case " <> x <> " do {" <> ls <> "} -> (case " <> y <> " do {" <> rs <> "} -> " <> tests <> " end) end)", true})
+        end
+      end
+    else
+    # A value that may be nil beside one that is not: the value it holds.
+    if ha == "option" and hb != "option" and length(pa) == 1 and b != "atom" do over("Kernel._alike_maybe", Enum.at(pa, 0, ""), b, x, "some(" <> y <> ")") else
+    if hb == "option" and ha != "option" and length(pb) == 1 and a != "atom" do over("Kernel._alike_maybe", a, Enum.at(pb, 0, ""), "some(" <> x <> ")", y) else
+    alike_fields(c, a, b, x, y, strict, deep)
+    end
+    end
+    end
+    end
+    end
+    end
+    end
+  end
+  # Two values of one struct, or of two that hold the same fields (a map
+  # of atoms to values of several types is a struct of its own for each
+  # way its fields are typed, AlchemRecords): field by field where a field
+  # holds a number that is an integer or a float, else as they are.
+  def alike_fields(c: Ctx, a: string, b: string, x: string, y: string, strict: boolean, deep: integer): option[tuple[string, boolean]] do
+    case {alike_struct(c, a, b, deep), alike_struct(c, b, a, deep)} do
+      {some(da), some(db)} ->
+        if Enum.map(da.fields, fn fd -> fd.name end) != Enum.map(db.fields, fn fd -> fd.name end) do alike_plain(a, b, x, y) else
+          each = Enum.map(Enum.zip(da.fields, db.fields), fn {fa, fb} -> alike_made(c, fa.type, fb.type, x <> "." <> fa.name, y <> "." <> fb.name, strict, deep + 1) end)
+          if Enum.any?(each, fn got -> got == none end) or not (a != b or Enum.any?(each, fn got -> alike_special(got) end)) do alike_plain(a, b, x, y) else
+            some({"(" <> Enum.join(Enum.map(each, fn got -> alike_text(got) end), " and ") <> ")", true})
+          end
+        end
+      _ -> alike_plain(a, b, x, y)
+    end
+  end
+  def alike_plain(a: string, b: string, x: string, y: string): option[tuple[string, boolean]] do
+    if a == b do some({x <> " == " <> y, false}) else none end
+  end
+  # The struct of a name, where its fields can be read one by one: none
+  # for a union, a struct of type parameters, one that holds itself, or
+  # one too deep within others.
+  def alike_struct(c: Ctx, t: string, other: string, deep: integer): option[Decl] do
+    if deep > 6 do none else
+      case struct_named(c, t) do
+        some(d) ->
+          fit = d.kind == "struct" and d.params == [] and d.variants == [] and d.fields != [] and Enum.all?(d.fields, fn fd -> Regex.match?(~r/^[a-z_][a-zA-Z0-9_]*$/, fd.name) and not String.contains?(fd.type, t) and not String.contains?(fd.type, other) end)
+          if fit do some(d) else none end
+        none -> none
+      end
+    end
+  end
+  def alike_special(got: option[tuple[string, boolean]]): boolean do
+    case got do
+      some({_, special}) -> special
+      none -> false
+    end
+  end
+  def alike_text(got: option[tuple[string, boolean]]): string do
+    case got do
+      some({written, _}) -> written
+      none -> "false"
     end
   end
   def binary(c: Ctx, e: AlchemJson.J, scope: map[string, string], f: Flow): result[tuple[string, Flow], tuple[string, string]] do
@@ -4889,7 +5064,7 @@ defmodule AlchemTyping do
                       both_rescued(c, arm, arms)
                       own_rescued(c, arm, arms, branch0, branch, st, now)
                       guard = g(arm, "Guard")
-                      guarded: result[tuple[string, Flow], tuple[string, string]] = if AlchemJson.null?(guard) do ok({"boolean", f}) else ex(c, guard, branch, "boolean", false, f) end
+                      guarded: result[tuple[string, Flow], tuple[string, string]] = if AlchemJson.null?(guard) do ok({"boolean", f}) else ex(%Ctx{c | guarding: true}, guard, branch, "boolean", false, f) end
                       case guarded do
                         error(stop) -> error(stop)
                         ok({_, watched}) ->
@@ -12481,7 +12656,7 @@ defmodule AlchemTyping do
               error(_) -> false
               ok({_, branch}) ->
                 guard = g(arm, "Guard")
-                guarded = AlchemJson.null?(guard) or (case ex(quiet, guard, branch, "boolean", false, flow) do
+                guarded = AlchemJson.null?(guard) or (case ex(%Ctx{quiet | guarding: true}, guard, branch, "boolean", false, flow) do
                   ok(_) -> true
                   error(_) -> false
                 end)
@@ -12572,7 +12747,7 @@ defmodule AlchemTyping do
                       if not made do note_bits(c, pj, typ, scope, branch, if clauses do -18 else -17 end) end
                       with_bits_noted(c, s, pj, typ, scope, branch)
                       guard = g(arm, "Guard")
-                      guarded = case (if AlchemJson.null?(guard) do ok({"boolean", flow}) else ex(c, guard, branch, "boolean", false, flow) end) do
+                      guarded = case (if AlchemJson.null?(guard) do ok({"boolean", flow}) else ex(%Ctx{c | guarding: true}, guard, branch, "boolean", false, flow) end) do
                         error(stop) -> error(mark(stop, flow))
                         ok({_, f1}) -> ok(f1)
                       end

@@ -965,21 +965,35 @@ def verify(compiler, part=None):
         def refused_apart():
             # == and != of two values whose types differ only in which
             # numbers are integers and which floats: Elixir compares those
-            # by value ({1, 2} == {1.0, 2.0}), which a comparison of two
-            # types cannot, so it is refused with its place, not given
-            # false. (=== and !== of them are false and true:
-            # strict_equality_test.)
-            told = ": Elixir compares an integer and a float within them by value; write the numbers of both as one kind"
-            cases = [('apart_tuples', 'a = {1, 2}\n    b = {1.0, 2.0}\n    IO.inspect(a == b)', 'm.alc:5:18: == of tuple[integer,integer] and tuple[float,float]' + told),
-                     ('apart_lists', 'a = [1, 2]\n    b = [1.0, 2.0]\n    IO.inspect(a != b)', 'm.alc:5:18: != of list[integer] and list[float]' + told),
-                     ('apart_maps', 'a = %{k: 1}\n    b = %{k: 1.0}\n    IO.inspect(a == b)', 'm.alc:5:18: == of map[atom,integer] and map[atom,float]' + told),
-                     ('apart_nested', 'a = [{1, "x"}]\n    b = [{1.0, "x"}]\n    IO.inspect(a == b)', 'm.alc:5:18: == of list[tuple[integer,string]] and list[tuple[float,string]]' + told)]
+            # by value ({1, 2} == {1.0, 2.0}), and so do they, part by
+            # part (number_equality_test); === and !== of them are false
+            # and true. Where a list, a map's keys or a set would be
+            # searched for a number of the other kind, which Elixir never
+            # finds there, the call is refused with its place; so are the
+            # two in a guard.
+            _, done = program('apart', 'defmodule M do\n  def main() do\n    a = {1, [2]}\n    b = {1.0, [2.0]}\n    IO.inspect({a == b, a != b, a === b, a !== b})\n  end\nend\n', ['run'], None)
+            assert (done.returncode, done.stdout) == (0, '{true, false, false, true}\n'), done
+            cases = [('apart_in', 'a = 1\n    b = [1.0, 2.0]\n    IO.inspect(a in b)', 'm.alc:5:16: expected float, found integer'),
+                     ('apart_key', 'a = %{1 => :a}\n    b = 1.0\n    IO.inspect(Map.get(a, b))', 'm.alc:5:27: expected integer, found float'),
+                     # (A guard takes no function written for the two.)
+                     ('apart_guard', 'a = [1]\n    b = [1.0]\n    IO.inspect(case a do\n      x when x == b -> 1\n      _ -> 2\n    end)', 'm.alc:6:16: == of list[integer] and list[float] in a guard: Elixir compares an integer and a float within them by value, which a guard here cannot; compare them in the body, or write the numbers of both as one kind')]
             for name, lines, said in cases:
                 _, done = program('refused-' + name, f'defmodule M do\n  def main() do\n    {lines}\n  end\nend\n', ['check'], None)
                 assert done.returncode != 0 and said in done.stdout + done.stderr, (name, done.stdout, done.stderr)
             # Values of types that differ otherwise are never equal.
             _, done = program('differing', 'defmodule M do\n  def main() do\n    a = {1, 2}\n    b = {1, "x"}\n    c = 5\n    IO.inspect({a == b, a != b, c == "five"})\n  end\nend\n', ['run'], None)
             assert (done.returncode, done.stdout) == (0, '{false, true, false}\n'), done
+
+        def refused_defaults():
+            # A default that is no constant is given by a clause of fewer
+            # parameters (default_arguments_test); it sees no parameter, as
+            # Elixir's does not, and one that names one is refused on its
+            # line.
+            _, done = program('refused-default_names', 'defmodule M do\n  def next(a, b \\\\ a + 1), do: {a, b}\n  def main() do\n    IO.inspect(next(1))\n  end\nend\n', ['check'], None)
+            assert done.returncode != 0 and 'm.alc:2:' in done.stdout + done.stderr and 'undefined binding a' in done.stdout + done.stderr, done
+            # Written with types and a result's type.
+            _, done = program('default_typed', 'defmodule M do\n  def run(x: integer, g: fn[integer, integer] \\\\ fn(a: integer): integer do a + 1 end): integer do\n    g(x)\n  end\n  def main() do\n    IO.inspect({run(1), run(1, fn(a: integer): integer do a * 5 end)})\n  end\nend\n', ['run'], None)
+            assert (done.returncode, done.stdout) == (0, '{2, 5}\n'), done
 
         def refused_tuples():
             # Tuple's functions write a tuple out, so they take a
@@ -1152,7 +1166,7 @@ def verify(compiler, part=None):
         checked = [(lambda path=path: check(path)) for path in alone]
         checked += [references, held, kept, kept_guards, kept_fitting, kept_functions, kept_forms, kept_spelled, kept_typed, kept_with, settled, kept_keyword_blocks, refused_logic, refused_keys, refused_tested, refused_not_lists, together, regexes, flunk_marks, fetched, kv]
         checked += [refused_tuples]
-        checked += [refused_apart]
+        checked += [refused_apart, refused_defaults]
         checked += [refused_unwritten]
 
         # alchem fmt over the repository's own programs

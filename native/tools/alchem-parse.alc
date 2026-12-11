@@ -1687,7 +1687,12 @@ end
     first = peek(p1)
     inner = fn(q: P): P do %P{q | in_arm: false, cond_arms: false, capture: -1} end
     back = fn(q: P): P do %P{q | in_arm: p.in_arm, cond_arms: p.cond_arms, capture: p.capture} end
-    if first.line > t.line and first.kind != "->" do
+    # (An fn whose first clause stands on its own line, with a guard or
+    # with clauses after it, is one of clauses too. A file that is
+    # compiled is read with it written as a case, AlchemLexer.claused;
+    # alchem fmt reads it here, and writes the clauses on lines of their
+    # own.)
+    if (first.line > t.line and first.kind != "->") or (p.keep and first.line == t.line and lined_clauses?(p1)) do
       with ok({arms, p2}) <- arms_many(inner.(p1), true),
            ok({_, p3}) <- expect(p2, "identifier", "end") do
         name = "fn$#{t.line}_#{t.column}"
@@ -1715,6 +1720,20 @@ end
       else
         error(why) -> error(why)
       end
+    end
+  end
+  def lined_clauses?(p: P): boolean do
+    first = peek(p)
+    gone = %AlchemLexer.Token{kind: "", text: "", line: 0, column: 0}
+    unopened: list[string] = []
+    no_heads: list[tuple[AlchemLexer.Token, AlchemLexer.Token, integer]] = []
+    if first.kind == "->" or first.kind == "(" do false else
+      {heads, closing} = AlchemLexer.clause_scan(p.rest, unopened, first, gone, 0, no_heads)
+      guarded = case heads do
+        [{_, ender, _} | _] -> ender.kind != "->"
+        [] -> false
+      end
+      closing.kind == "identifier" and (guarded or length(heads) > 1)
     end
   end
   def lambda_params(p: P, done: list[AlchemJson.J]): result[tuple[list[AlchemJson.J], P], string] do
@@ -3064,7 +3083,10 @@ end
               case expr_at(adv(p2), 0) do
                 error(why) -> error(why)
                 ok({value, p3}) ->
-                  if not constant_default?(value) do error(problem(mark.line, mark.column, "a default value is a constant: literals, lists, tuples and maps of them, none, some(...), ok(...) or error(...)")) else
+                  # (One that is no constant is given by a clause of fewer
+                  # parameters before a file is read here, AlchemLexer.
+                  # defaulted; alchem fmt reads it as it is written.)
+                  if not constant_default?(value) and not p.keep do error(problem(mark.line, mark.column, "a default value is a constant: literals, lists, tuples and maps of them, none, some(...), ok(...) or error(...)")) else
                     ok({added(param, [{"Default", value}, {"DefaultText", s(default_text(adv(p2), peek(p3), ""))}]), p3})
                   end
               end
