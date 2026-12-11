@@ -361,6 +361,66 @@ end
 '''
 
 
+# Types as they are written, which alchem fmt gives back as they are: a
+# record's type (%{name: type, ...}), which the parser reads as a struct of
+# its keys, and Elixir's spellings (String.t(), integer()), which it reads
+# as alchem's. The struct was written into the file and the types as read,
+# and a second pass wrote the struct again, a type declared twice.
+KEPT_TYPED = '''defmodule Typed do
+  @type person :: %{name: String.t(), age: integer}
+
+  struct Pair do
+    left: String.t()
+    right: list[integer()]
+  end
+
+  defprotocol Sized do
+    def size(value: t): integer()
+    def label(value, lead: String.t()): String.t()
+  end
+
+  defimpl Sized, for: integer() do
+    def size(value): integer() do
+      value
+    end
+
+    def label(value: integer(), lead: String.t()): String.t() do
+      lead <> to_string(value)
+    end
+  end
+
+  def make(name: String.t(), age: integer): person do
+    %{name: name, age: age}
+  end
+
+  def describe(p: %{name: String.t(), age: integer}): String.t() do
+    "#{p.name} (#{p.age})"
+  end
+
+  def older(p: person, years: non_neg_integer()): %{name: String.t(), age: integer} do
+    %{p | age: p.age + years}
+  end
+
+  def lengths(words: list[String.t()]): map[String.t(), integer()] do
+    count = fn(word: String.t()): integer() do
+      String.length(word)
+    end
+
+    Map.new(words, fn word -> {word, count.(word)} end)
+  end
+
+  def main() do
+    ann: %{name: String.t(), age: integer} = make("Ann", 31)
+    IO.puts(describe(older(ann, 2)))
+    total: integer() = Enum.sum(Map.values(lengths(["a", "bcd"])))
+    pair = %Pair{left: "l", right: [total]}
+    IO.inspect({pair.left, pair.right})
+    IO.puts(Sized.label(Sized.size(3), "n"))
+  end
+end
+'''
+
+
 # A do: whose value is a block of many lines, and an if as a keyword's
 # value, as mix format writes them (mix format gives the text back as it
 # is).
@@ -891,6 +951,12 @@ def verify(compiler, part=None):
             ran = subprocess.run([str(alchem), 'run', 'm.alc'], capture_output=True, text=True, cwd=work, env=env, timeout=600)
             assert (ran.returncode, ran.stderr) == (0, '') and ran.stdout.startswith('[{"a", "x0y"}]\n{"ab", [5, 7], 2}\n{:ok, {"ab", [4]}}\n'), ran
 
+        def kept_typed():
+            work, done = program('kept_typed', KEPT_TYPED, ['fmt'], None)
+            assert done.returncode == 0 and (work / 'm.alc').read_text() == KEPT_TYPED, (done, (work / 'm.alc').read_text())
+            ran = subprocess.run([str(alchem), 'run', 'm.alc'], capture_output=True, text=True, cwd=work, env=env, timeout=600)
+            assert (ran.returncode, ran.stdout, ran.stderr) == (0, 'Ann (33)\n{"l", [4]}\nn3\n', ''), ran
+
         def kept_spelled():
             work, done = program('kept_spelled', KEPT_SPELLED, ['fmt'], None)
             assert done.returncode == 0 and (work / 'm.alc').read_text() == KEPT_SPELLED, (done, (work / 'm.alc').read_text())
@@ -1019,7 +1085,7 @@ def verify(compiler, part=None):
         ran += [(lambda i=i: tests(i, True)) for i in range(len(parts) if counts and every else 0)]
         ran += [lambda: elixir(True)] if compares and counts and every else []
         checked = [(lambda path=path: check(path)) for path in alone]
-        checked += [(lambda c=c: reference(*c)) for c in REFERENCES] + [held, kept, kept_guards, kept_fitting, kept_functions, kept_forms, kept_spelled, settled, kept_keyword_blocks, refused_logic, refused_keys, refused_tested, refused_not_lists, together, regexes, flunk_marks, fetched, kv]
+        checked += [(lambda c=c: reference(*c)) for c in REFERENCES] + [held, kept, kept_guards, kept_fitting, kept_functions, kept_forms, kept_spelled, kept_typed, settled, kept_keyword_blocks, refused_logic, refused_keys, refused_tested, refused_not_lists, together, regexes, flunk_marks, fetched, kv]
         checked += [refused_tuples]
         checked += [refused_unwritten]
         # Checked in the order of the text before: the programs checked, the

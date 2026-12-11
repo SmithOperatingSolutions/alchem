@@ -80,6 +80,13 @@ defmodule AlchemFormat do
 
   # spaced writes a type as people do, with a space after each comma.
   def spaced(t: string): string do String.replace(t, ",", ", ") end
+  # A node's type as it is written, where the parser kept that (a type it
+  # reads as another: String.t(), integer(), a record's %{name: type}),
+  # else as it is read.
+  def written_type(node: AlchemJson.J, key: string): string do
+    written = tx(node, key <> "Written")
+    if written != "" do String.replace(spaced(written), ":", ": ") else spaced(tx(node, key)) end
+  end
 
   def remarks(lines: list[string], n: integer): string do
     join(Enum.map(lines, fn line -> trim_spaces_end(indent(n) <> "# " <> line) <> "\n" end), "")
@@ -369,7 +376,7 @@ defmodule AlchemFormat do
         operator = if tx(e, "Op") == "not" do " not in " else " in " end
         within(g(e, "Left"), n, compare + 1) <> operator <> within(g(e, "Right"), n, compare + 1)
       "value" -> trim_suffix(trim_prefix(block(its(e, "Body"), n), indent(n)), "\n")
-      "closure" -> "fn(" <> params(its(e, "Params")) <> "): " <> spaced(tx(e, "ReturnType")) <> " do\n" <> block(its(e, "Body"), n + 1) <> indent(n) <> "end"
+      "closure" -> "fn(" <> params(its(e, "Params")) <> "): " <> written_type(e, "ReturnType") <> " do\n" <> block(its(e, "Body"), n + 1) <> indent(n) <> "end"
       _ -> ""
     end
   end
@@ -591,7 +598,7 @@ defmodule AlchemFormat do
   def params(given: list[AlchemJson.J]): string do
     join(Enum.map(given, fn p ->
       named = if present?(g(p, "Pattern")) do pattern(g(p, "Pattern")) else tx(p, "Name") end
-      typed = if tx(p, "Type") != "" do named <> ": " <> spaced(tx(p, "Type")) else named end
+      typed = if tx(p, "Type") != "" do named <> ": " <> written_type(p, "Type") else named end
       if present?(g(p, "Default")) do typed <> " \\\\ " <> expr(g(p, "Default"), 0) else typed end
     end), ", ")
   end
@@ -604,7 +611,7 @@ defmodule AlchemFormat do
       "wildcard" -> "_"
       "pin" -> "^" <> tx(p, "Name")
       "in" -> if tx(p, "Name") == "_" and AlchemJson.int_of(AlchemJson.get(p, "Index")) == 1 do tx(p, "Type") else tx(p, "Name") <> " in " <> tx(p, "Type") end
-      "typed" -> tx(p, "Name") <> ": " <> spaced(tx(p, "Type"))
+      "typed" -> tx(p, "Name") <> ": " <> written_type(p, "Type")
       "literal" -> literal(g(p, "Value"))
       kind ->
         parts = Enum.map(its(p, "Children"), fn c -> pattern(c) end)
@@ -990,7 +997,7 @@ defmodule AlchemFormat do
       "comment" -> trim_spaces_end(pad <> "# " <> tx(s, "Name")) <> "\n"
       "blank" -> "\n"
       "bind" ->
-        annotation = if tx(s, "Declared") != "" do ": " <> spaced(tx(s, "Declared")) else "" end
+        annotation = if tx(s, "Declared") != "" do ": " <> written_type(s, "Declared") else "" end
         bound(pad <> pattern(g(s, "Pattern")) <> annotation, g(s, "Expr"), n)
       "receive" ->
         args = its(g(s, "Expr"), "Args")
@@ -1450,7 +1457,7 @@ defmodule AlchemFormat do
       name = tx(decl, "Name")
       fields = Enum.map(its(decl, "Fields"), fn field ->
         default = if present?(g(field, "Default")) do " = " <> expr(g(field, "Default"), 2) else "" end
-        remarks(note(p, "field:" <> name <> "." <> tx(field, "Name")), 2) <> "    " <> tx(field, "Name") <> ": " <> spaced(tx(field, "Type")) <> default <> "\n"
+        remarks(note(p, "field:" <> name <> "." <> tx(field, "Name")), 2) <> "    " <> tx(field, "Name") <> ": " <> written_type(field, "Type") <> default <> "\n"
       end)
       variants = Enum.map(its(decl, "Variants"), fn v ->
         shown = if its(v, "Fields") != [] do "(" <> params(its(v, "Fields")) <> ")" else "" end
@@ -1518,7 +1525,7 @@ defmodule AlchemFormat do
   def protocol_text(p: AlchemJson.J, protocol: AlchemJson.J): string do
     name = tx(protocol, "Name")
     functions = Enum.map(its(protocol, "Functions"), fn f ->
-      typed = if tx(f, "Type") != "void" do ": " <> spaced(tx(f, "Type")) else "" end
+      typed = if tx(f, "Type") != "void" do ": " <> written_type(f, "Type") else "" end
       remarks(note(p, "declares:" <> name <> "." <> tx(f, "Name")), 2) <> "    def " <> tx(f, "Name") <> "(" <> join(lines_of(f, "Params"), ", ") <> ")" <> typed <> "\n"
     end)
     remarks(note(p, "protocol:" <> name), 1) <> "  defprotocol " <> name <> " do\n" <> join(functions, "") <> remarks(note(p, "ends:protocol:" <> name), 2) <> "  end\n"
@@ -1529,7 +1536,7 @@ defmodule AlchemFormat do
     parameters = if tx(macro, "Block") != "" do lines_of(macro, "Params") ++ ["do: " <> tx(macro, "Block")] else lines_of(macro, "Params") end
     definitions = Enum.map(Enum.with_index(its(macro, "Definitions")), fn {f, j} ->
       keyword = if truth(f, "Private") do "defp" else "def" end
-      typed = if tx(f, "Type") != "void" do ": " <> spaced(tx(f, "Type")) else "" end
+      typed = if tx(f, "Type") != "void" do ": " <> written_type(f, "Type") else "" end
       guard = if present?(g(f, "Guard")) do " when " <> expr(g(f, "Guard"), 3) else "" end
       (if j > 0 do "\n" else "" end) <> remarks(lines_of(f, "Comments"), 3) <> indent(3) <> keyword <> " " <> tx(f, "Name") <> "(" <> params(its(f, "Params")) <> ")" <> typed <> guard <> " do\n" <> block(its(f, "Body"), 4) <> indent(3) <> "end\n"
     end)
@@ -1596,7 +1603,7 @@ defmodule AlchemFormat do
         own = function_text(f, length(open1) + 1)
         joined = if i == 0 do truth(f, "Joined") else truth(f, "Joined") and done != [] and one_line?(own) and ends_one_line?(hd(done)) end
         gap = if (i > 0 or before) and not joined do "\n" else "" end
-        started = if block_name != implementing and block_name != "" do remarks(note(p, "impl:" <> block_name), 1) <> "  defimpl " <> tx(f, "Protocol") <> ", for: " <> tx(f, "For") <> " do\n" else "" end
+        started = if block_name != implementing and block_name != "" do remarks(note(p, "impl:" <> block_name), 1) <> "  defimpl " <> tx(f, "Protocol") <> ", for: " <> written_type(f, "For") <> " do\n" else "" end
         inner = if block_name != "" do 1 else 0 end
         {described, open2} = open_describes(p, open1, Enum.drop(path, shared), [])
         d = length(open2) + 1 + inner
@@ -1638,7 +1645,7 @@ defmodule AlchemFormat do
       protocol = tx(f, "Protocol") != ""
       name = if protocol do tx(f, "ProtocolFunction") else tx(f, "Name") end
       at = if protocol do 2 else 1 end
-      typed = if tx(f, "Type") != "void" do ": " <> spaced(tx(f, "Type")) else "" end
+      typed = if tx(f, "Type") != "void" do ": " <> written_type(f, "Type") else "" end
       bracketed = if truth(f, "Bare") and its(f, "Params") == [] do "" else "(" <> params(its(f, "Params")) <> ")" end
       head = indent(at) <> keyword <> " " <> name <> bracketed <> typed
       if tx(f, "Extern") != "" do head <> " = " <> quote_text(tx(f, "Extern")) <> "\n" else
