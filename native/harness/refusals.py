@@ -160,6 +160,11 @@ def verify(compiler):
             # which Elixir takes as true unless nil or false: taken, or the
             # text refused for what follows.
             departed += 1
+        elif held[key] and (seen[key] == '' or re.match(r'm\.alc:\d+:\d+: ', seen[key])) and ': a default value is a constant: ' in held[key]:
+            # A default that is no constant, a call or a function: worked
+            # out at each call that leaves the argument out, as Elixir's
+            # is; taken, or the text refused for what follows.
+            departed += 1
         elif held[key] and held[key].endswith(': length requires a list, tuple or map'):
             # length takes a list alone, as Elixir's does: refused at the
             # same place, with what was found.
