@@ -149,12 +149,17 @@ Where the pinned Go compiler and Elixir disagreed, Alchem now follows Elixir (#2
 - `<<104, 105>>` builds a string of the bytes written: an integer segment gives its low byte (`<<300, -1>>` is `<<44, 255>>`), and a string segment, a literal or one written `value::binary`, joins as it is. So what `inspect` writes of a string that is not printable reads back as source (#227).
 - `inspect` stops where Elixir's does: 200 elements of collections, one budget for the whole value that nested collections spend too, then `...`; 4,096 characters of a string, then `" <> ...`; a string written as bytes spends the limit by its length. `inspect(value, [limit: n, printable_limit: n])` and `IO.inspect` set them, `:infinity` lifts them, and `IO.inspect(value, [label: "name"])` writes `name: ` before the value (#223).
 - `Time`, `NaiveDateTime` and `DateTime` hold their microseconds as Elixir does, `{value, precision}`, the precision being how many of the six digits are written: a sigil or ISO 8601 text gives the digits it writes, `Time.new/4` and the clocks six, `Time.new/3` and `DateTime.from_unix` none. `add` keeps the finer of the value's and the unit's, `truncate` the coarser, and `inspect`, `to_string` and `%f` write that many digits, so `Time.truncate(~T[10:00:00.123456], :millisecond)` is `~T[10:00:00.123]`. JSON writes the microsecond as `[value, precision]` (#229).
+- A module's function takes a name of Kernel's only for its own number of arguments: `max(a, b)` beside the module's `max/3` is Kernel's `max/2`, and so `length`, `hd`, `tl`, `abs`, `div`, `rem`, `elem`, `put_elem`, `byte_size`, `tuple_size`, `to_string`, `inspect`, `round`, `trunc`, `floor`, `ceil`, `then`, `tap` and the type tests. The pinned compiler refused the call ("wrong argument count for Main.max").
+- `Map.update!` and `Map.replace!` of a key the map has not raise `KeyError` with Elixir's message, the key and the map, as `Map.fetch!` does.
+- `Enum.min_by`, `max_by` and `min_max_by` ask the key of each element once.
 
 What is still different, to be done:
 
 - `Enum.chunk_while` takes functions that give `{some(chunk) or none, state}`; Elixir's give `{:cont, chunk, state}`, `{:cont, state}` or `{:halt, state}`.
 - `inspect` writes a list of `{true, x}` pairs as tuples, where Elixir writes a keyword list, `[true: x]`, and a list of 255 printable integers, or of integers that may be `nil`, as a list, where Elixir writes a charlist.
 - A `Duration` holds its microseconds as an integer, without the precision Elixir keeps beside them.
+- `Enum.min_by` and `Enum.max_by` take no function for an empty enumerable (`Enum.min_by([], f, fn -> 0 end)`): refused with its place.
+- A map written with values of several plain types under keys of one (`%{"n" => 1.5, "s" => "t"}`) is refused with its place, unless the program also holds a list of several plain types; Elixir takes it.
 
 What the library says of a value it refuses (`invalid date: "..."`, `malformed URI "..."` and the like) is Alchem's own message and keeps Go's quoting of the value.
 
