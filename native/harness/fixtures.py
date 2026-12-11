@@ -193,6 +193,22 @@ MEET = '''defmodule MeetNAMETest do
 end
 '''
 
+# Test files that end in another order than they start in (together).
+ORDER = {'a': 400, 'b': 0, 'c': 150, 'd': 0, 'e': 200}
+ORDERED = '''defmodule OrderNAMETest do
+  test "prints ME first" do
+    Process.sleep(WAIT)
+    IO.puts("ME one")
+    assert 1 + 1 == SUM
+  end
+
+  test "prints ME again" do
+    IO.puts("ME two")
+    assert String.length("ME") == 1
+  end
+end
+'''
+
 KEPT_FUNCTIONS = '''defmodule LibC do
   use NIF, linux: "libc.so.6", macos: "/usr/lib/libSystem.B.dylib"
 
@@ -1062,10 +1078,22 @@ def verify(compiler, part=None):
                 (work / 'meet' / f'meet_{me}_test.alc').write_text(MEET.replace('NAME', me.upper()).replace('OTHER', other).replace('ME', me).replace('DIR', str(work)))
             done = subprocess.run([str(alchem), 'test', '-seed', '1', '-jobs', '2', 'meet'], capture_output=True, text=True, cwd=work, env=env, timeout=600)
             assert done.returncode == 0 and re.search(r'^2 tests, 0 failures$', done.stdout, re.M), ('meet', done.stdout[-2000:], done.stderr[-1000:])
-            shutil.copytree(REPOSITORY / 'examples/kv', work / 'kv')
-            runs = [subprocess.run([str(alchem), 'test', '-seed', '5', '-jobs', jobs, 'test'], capture_output=True, text=True, cwd=work / 'kv', env=env, timeout=1200) for jobs in ('1', '4')]
+            # Five files that end in another order than they are run in
+            # (each waits its own time before it prints), one with a test
+            # that fails: at once they print what one after another prints,
+            # the failure in its place. (examples/kv's tests were run twice
+            # for this, some twenty seconds of the processors, and end in
+            # the order they start in; the suites run them once.)
+            (work / 'order').mkdir()
+            for name, wait in ORDER.items():
+                (work / 'order' / f'{name}_test.alc').write_text(ORDERED.replace('NAME', name.upper()).replace('ME', name).replace('WAIT', str(wait)).replace('SUM', '3' if name == 'e' else '2'))
+            runs = [subprocess.run([str(alchem), 'test', '-seed', '3', '-jobs', jobs, 'order'], capture_output=True, text=True, cwd=work, env=env, timeout=600) for jobs in ('1', '4')]
             shown = [[line for line in r.stdout.split('\n') if not line.startswith('Finished in')] for r in runs]
-            assert [r.returncode for r in runs] == [0, 0] and shown[0] == shown[1], ('kv at once', runs[0].stdout[-1500:], runs[1].stdout[-1500:])
+            first = [line.lstrip('.')[0] for line in shown[0] if line.lstrip('.').endswith(' one')]
+            assert [r.returncode for r in runs] == [1, 1] and shown[0] == shown[1] and '10 tests, 1 failure' in shown[0] and 'order/e_test.alc:5:5: assertion failed' in runs[0].stdout, ('tests at once', runs[0].stdout[-1500:], runs[1].stdout[-1500:])
+            # The order is one in which a file that waits long comes before
+            # files that do not wait: at once, those end first.
+            assert sorted(first) == sorted(ORDER) and any(ORDER[a] > ORDER[b] + 100 for i, a in enumerate(first) for b in first[i + 1:]), first
 
         def fetched():
             # A package's file, read from the package cache, is checked as a
