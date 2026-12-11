@@ -11037,7 +11037,37 @@ defmodule AlchemTyping do
     kinds = Enum.uniq(Enum.flat_map(arms, fn {pattern, _} -> pattern_kind(pattern) end))
     # (Or tuples of different sizes, {_} and {_, _}.)
     sizes = Enum.uniq(Enum.flat_map(arms, fn {pattern, _} -> if pattern_kind(pattern) == ["tuple"] do [length(its(pattern, "Children"))] else [] end end))
-    tested or length(kinds) >= 2 or length(sizes) >= 2
+    tested or length(kinds) >= 2 or length(sizes) >= 2 or compared_told?(fun, i)
+  end
+  # Or a clause compares it, == or !=, with a parameter its guard tests:
+  # def same(x, y) when is_map(x) and x == y. What is compared with a value
+  # of any shape is one too, whatever each call gives it.
+  def compared_told?(fun: AlchemJson.J, i: integer): boolean do
+    params = its(fun, "Params")
+    case its(fun, "Body") do
+      [s] ->
+        if tx(s, "Kind") != "case" or not String.starts_with?(tx(s, "Name"), "clauses:") or length(params) < 2 do false else
+          Enum.any?(its(s, "Arms"), fn arm ->
+            heads = its(g(arm, "Pattern"), "Children")
+            own = Enum.at(heads, i, nojson())
+            guard = g(arm, "Guard")
+            others = Enum.flat_map(Enum.with_index(heads), fn {h, k} -> if k != i and tx(h, "Kind") == "name" and guard_tests?(guard, tx(h, "Name")) do [tx(h, "Name")] else [] end end)
+            tx(own, "Kind") == "name" and others != [] and not guard_tests?(guard, tx(own, "Name")) and compared_within?(AlchemJson.J.list([guard | its(arm, "Body")]), tx(own, "Name"), others)
+          end)
+        end
+      _ -> false
+    end
+  end
+  def compared_within?(j: AlchemJson.J, name: string, others: list[string]): boolean do
+    case j do
+      AlchemJson.J.list(items) -> Enum.any?(items, fn i -> compared_within?(i, name, others) end)
+      AlchemJson.J.object(fields) ->
+        l = g(j, "Left")
+        r = g(j, "Right")
+        here = tx(j, "Kind") == "binary" and tx(j, "Op") in ["==", "!="] and tx(l, "Kind") == "name" and tx(r, "Kind") == "name" and ((tx(l, "Name") == name and tx(r, "Name") in others) or (tx(r, "Name") == name and tx(l, "Name") in others))
+        here or Enum.any?(fields, fn {_, v} -> compared_within?(v, name, others) end)
+      _ -> false
+    end
   end
   # (A body whose last statement is that case, y = 10; case x do ... end:
   # the same.)

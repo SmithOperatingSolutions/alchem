@@ -6,6 +6,11 @@ defmodule Shapes do
   def tuple_strict(x, y) when is_tuple(x) and x === y, do: :same
   def tuple_strict(_, _), do: :other
 
+  # The other side, which no clause tells apart, given several shapes.
+  def untold(x, y) when is_map(x) and x == y, do: :same_map
+  def untold(x, y) when is_list(x), do: y != x
+  def untold(_, _), do: :other
+
   def both(x, y) when is_list(x) and is_list(y), do: x == y
   def both(x, y) when is_map(x) and is_map(y), do: x != y
   def both(x, y) when is_integer(x) and is_float(y), do: x == y
@@ -29,6 +34,8 @@ defmodule ShapeEquality do
 
   def main do
     IO.inspect(Shapes.map_same(%{"k" => 1}, %{"k" => 1.0}))
+    IO.inspect({Shapes.untold(%{"k" => 1}, %{"k" => 1.0}), Shapes.untold(%{"k" => 1}, [1]), Shapes.untold(%{a: 1, b: 2}, %{a: 1, b: 2})})
+    IO.inspect({Shapes.untold([1], [1.0]), Shapes.untold([1], %{a: 1, b: 2}), Shapes.untold({1}, {1})})
     IO.inspect(Shapes.map_same(%{"k" => 1}, %{"k" => 1.5}))
     IO.inspect(Shapes.list_unlike([1, 2], [1.0, 2.0]))
     IO.inspect(Shapes.list_unlike([1, 2], [1.0, 2.5]))
