@@ -2220,10 +2220,15 @@ end
   def own_receive_block(t: AlchemLexer.Token, st: AlchemJson.J, pat: AlchemJson.J, guard: option[AlchemJson.J], extras: list[AlchemJson.J], around: tuple[AlchemLexer.Token, AlchemLexer.Token], valued: boolean): AlchemJson.J do
     {next, closing} = around
     waits = if String.ends_with?(t.text, "received") do 0 else 100 end
-    timeout = hd(extras ++ [expr_of("literal", t.line, t.column, [{"Value", set(literal("integer"), [{"Integer", n(waits)}])}])])
+    # (assert_received and refute_received wait for nothing: what follows
+    # their pattern is the failure's message, as Elixir's.)
+    nothing = expr_of("literal", t.line, t.column, [{"Value", set(literal("integer"), [{"Integer", n(waits)}])}])
+    timeout = if waits == 0 do nothing else hd(extras ++ [nothing]) end
     asserting = String.starts_with?(t.text, "assert")
     failure = if asserting do "Assertion failed, no matching message after " <> Integer.to_string(waits) <> "ms" else "Unexpectedly received message" end
-    failed = own_statement(t, expr_of("call", t.line, t.column, [{"Name", s("raise")}, {"Args", AlchemJson.J.list([expr_of("literal", t.line, t.column, [{"Value", set(literal("string"), [{"Text", s(failure)}])}])])}]))
+    # (A statement's failure is ExUnit's AssertionError, as flunk's is:
+    # AlchemTagged.receive_tail_plain.)
+    failed = own_statement(t, expr_of("call", t.line, t.column, [{"Name", s(if valued do "raise" else "flunk" end)}, {"Args", AlchemJson.J.list([expr_of("literal", t.line, t.column, [{"Value", set(literal("string"), [{"Text", s(failure)}])}])])}]))
     # (As Elixir's: assert_receive gives the message it took, bound to a name
     # of its place, as AlchemTagged.own_receive_edit writes it for the
     # compiler; refute_receive gives false.)

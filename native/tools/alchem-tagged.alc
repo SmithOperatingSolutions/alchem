@@ -1954,7 +1954,14 @@ defmodule AlchemTagged do
         [kind, value] ->
           case extent_of(text, starts, exprs, kind, Integer.to_string(line), Integer.to_string(column)) do
             some({from, to}) -> [%Edit{start: from, stop: trimmed_end(text, from, to), text: value}]
-            none -> []
+            # (A call that is the left of an operator, whose extent is the
+            # operator's: from its name to the bracket that closes it.)
+            none ->
+              at = offset(text, starts, line, column)
+              # (A pinned name, ^f, that never matches: to its name's end.)
+              if kind == "pin" and at >= 0 and AlchemLexer.byte(text, at) == 94 do [%Edit{start: at, stop: variable_end(text, at + 1), text: value}] else
+              if kind != "call" or at < 0 or AlchemLexer.byte(text, at) == 58 do [] else [%Edit{start: at, stop: called_end(text, token_end(text, at)), text: value}] end
+              end
           end
         # (With where its right side is: a comparison that starts where
         # the or it is the left of starts is the one that holds it.)
@@ -2699,7 +2706,9 @@ defmodule AlchemTagged do
         none -> ""
       end
       # (The struct within itself, a tree's branches: by its own name.)
-      name <> ": " <> String.replace(compiled_type(typ, module, tables), "[" <> module <> "." <> local <> "]", "[" <> local <> "]") <> (if keep == "1" and given != "" do " = " <> (if given == "nil" and String.starts_with?(typ, "option[") do "(none)" else (if given == "nil" and typ == "atom" do ":nil" else structs_named(given, module, tables) end) end) else "" end)
+      # (A number a field of integers and floats defaults to: as the one
+      # of the two it is, AlchemTyping.number_field?.)
+      name <> ": " <> String.replace(compiled_type(typ, module, tables), "[" <> module <> "." <> local <> "]", "[" <> local <> "]") <> (if keep == "1" and given != "" do " = " <> (if given == "nil" and String.starts_with?(typ, "option[") do "(none)" else (if given == "nil" and typ == "atom" do ":nil" else (if typ == "Binary.switch" and Regex.match?(~r/^-?[0-9][0-9_]*(\.[0-9][0-9_]*([eE][+-]?[0-9]+)?)?$/, given) do "Binary.Switch__tagged." <> (if String.contains?(given, ".") do "__float__1" else "__integer__1" end) <> "(" <> given <> ")" else structs_named(given, module, tables) end) end) end) else "" end)
     end)
     lines = String.duplicate("\n", length(String.split(AlchemLexer.part(text, at, stop), "\n")) - 1)
     [%Edit{start: at, stop: stop, text: (if exception do "defexception " else "struct " end) <> local <> " do " <> Enum.join(fields, " ") <> " end" <> lines}]
@@ -3695,8 +3704,11 @@ defmodule AlchemTagged do
         args = Enum.map(Enum.zip(Enum.drop(bounds, -1), tl(bounds)), fn {a, b} -> String.trim(binary_part(text, a + 1, b - a - 1)) end)
         pat = hd(args)
         asserting = String.starts_with?(word, "assert")
-        waits = Enum.at(args, 1, if String.ends_with?(word, "received") do "0" else "100" end)
-        failure = Enum.at(args, 2, if asserting do inspect("Assertion failed, no matching message after " <> waits <> "ms") else inspect("Unexpectedly received message") end)
+        # (assert_received and refute_received wait for nothing: what
+        # follows their pattern is the failure's message, as Elixir's.)
+        now = String.ends_with?(word, "received")
+        waits = if now do "0" else Enum.at(args, 1, "100") end
+        failure = Enum.at(args, if now do 1 else 2 end, if asserting do inspect("Assertion failed, no matching message after " <> waits <> "ms") else inspect("Unexpectedly received message") end)
         # (The pattern stays where it is written, so that what the checker
         # notes of it stands where it did: the receive's head is padded to
         # the length of the name and its bracket.)
@@ -3741,7 +3753,8 @@ defmodule AlchemTagged do
     String.trim(line) != ""
   end
   def receive_tail_plain(asserting: boolean, waits: string, failure: string): string do
-    if asserting do " -> IO.write(\"\") after " <> waits <> " -> raise(" <> failure <> ") end" else " -> raise(" <> failure <> ") after " <> waits <> " -> IO.write(\"\") end" end
+    # (The failure is ExUnit's AssertionError, as flunk's is.)
+    if asserting do " -> IO.write(\"\") after " <> waits <> " -> flunk(" <> failure <> ") end" else " -> flunk(" <> failure <> ") after " <> waits <> " -> IO.write(\"\") end" end
   end
   def received_name(line: integer, column: integer): string do
     "received_" <> Integer.to_string(line) <> "_" <> Integer.to_string(column)
