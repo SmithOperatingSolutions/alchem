@@ -1590,23 +1590,51 @@ ins_tree_keyable:
  ret
 # A list of {atom, value} tuples is written as a keyword list.
 # A list of integers that are all printable (32 to 126, 7 to 13 and 27) is
-# written as Elixir writes it, as a charlist: ~c"...". A list holds its
-# count, then 16 bytes an item, the value first.
+# written as Elixir writes it, as a charlist: ~c"...". So is one of
+# integers that may be nil where none is (R9 is then 1: each is behind an
+# option's address). As Elixir's printable_limit (R14-456), only the first
+# so many are looked at. A list holds its count, then 16 bytes an item,
+# the value first.
 ins_list:
- movzx eax,byte ptr [rdx+2]
- cmp eax,35
+ xor r9d,r9d
+ mov rax,rdx
+ cmp byte ptr [rax+2],35
  jne 1f
- mov rax,[rdx+8]
- movzx eax,byte ptr [rax+2]
+ mov rax,[rax+8]
 1:
- test eax,eax
- jnz ins_list_plain
+ cmp byte ptr [rax+2],4
+ je 5f
+ cmp byte ptr [rax+2],34
+ jne 6f
+5:
+ mov r9d,1
+ add rax,3
+ cmp byte ptr [rax+2],35
+ jne 6f
+ mov rax,[rax+8]
+6:
+ cmp byte ptr [rax+2],0
+ jne ins_list_plain
  mov rcx,[rdi]
  test rcx,rcx
  jz ins_list_plain
+ cmp rcx,[r14-456]
+ jle 7f
+ mov rcx,[r14-456]
+ test rcx,rcx
+ jle ins_charlist
+7:
  lea r8,[rdi+8]
 2:
  mov rax,[r8]
+ test r9d,r9d
+ jz 8f
+ cmp rax,0x400000
+ je ins_list_plain
+ test rax,rax
+ jz ins_list_plain
+ mov rax,[rax+8]
+8:
  cmp rax,32
  jb 3f
  cmp rax,126
@@ -1623,13 +1651,8 @@ ins_list:
  add r8,16
  dec rcx
  jnz 2b
-# The items are spent from inspect's limit as a list's are; where there are
-# not enough left the list is written as one, to its ellipsis.
- mov rax,[r14-488]
- cmp rax,[rdi]
- jl ins_list_plain
- sub rax,[rdi]
- mov [r14-488],rax
+# A charlist is one element of what holds it, which spent it from
+# inspect's limit: its characters are not spent from it.
  jmp ins_charlist
 ins_list_plain:
  push rdi
@@ -1654,10 +1677,20 @@ ins_list_plain:
  mov al,93
  jmp ins_char
 # ~c"..." with Elixir's escapes: \a to \r, \e, \", \\ and \# before {.
+# As Elixir's printable_limit (R14-456), only the first so many characters
+# are written: a longer one ends in " ++ ... . R9 is 1 where each integer
+# is behind an option's address. On the stack: the count left to write,
+# where the next is, the list, and R9.
 ins_charlist:
+ push r9
+ push rdi
  lea rax,[rdi+8]
  push rax
  mov rax,[rdi]
+ cmp rax,[r14-456]
+ jle 1f
+ mov rax,[r14-456]
+1:
  push rax
  mov al,126
  call ins_char
@@ -1665,9 +1698,15 @@ ins_charlist:
  call ins_char
  mov al,34
  call ins_char
+ cmp qword ptr [rsp],0
+ jle 5f
 1:
  mov rdx,[rsp+8]
  mov rax,[rdx]
+ cmp qword ptr [rsp+24],0
+ je 6f
+ mov rax,[rax+8]
+6:
  add qword ptr [rsp+8],16
  cmp eax,7
  jb 2f
@@ -1697,7 +1736,12 @@ ins_charlist:
  cmp qword ptr [rsp],1
  je 4f
  mov rdx,[rsp+8]
- cmp qword ptr [rdx],123
+ mov rdx,[rdx]
+ cmp qword ptr [rsp+24],0
+ je 6f
+ mov rdx,[rdx+8]
+6:
+ cmp rdx,123
  jne 4f
 3:
  push rax
@@ -1708,9 +1752,20 @@ ins_charlist:
  call ins_char
  dec qword ptr [rsp]
  jnz 1b
+5:
  add rsp,16
  mov al,34
- jmp ins_char
+ call ins_char
+ pop rdi
+ add rsp,8
+ mov rax,[rdi]
+ cmp rax,[r14-456]
+ jle 9f
+ lea rsi,[rip+ins_more_list]
+ mov ecx,7
+ jmp ins_text
+9:
+ ret
 ins_items:
  cmp byte ptr [rsi+2],14
  je ins_sum_items
@@ -1726,21 +1781,32 @@ ins_items:
 3:
  cmp byte ptr [rdx],2
  jne 5f
- cmp byte ptr [rdx+3],22
- je 3f
- cmp byte ptr [rdx+3],35
- jne 5f
+# (true and false are atoms too: R9 is 1 where the keys are booleans, and
+# is kept on the stack behind the three.)
+ xor r9d,r9d
+ movzx eax,byte ptr [rdx+3]
+ cmp eax,35
+ jne 1f
  mov rax,[rdx+9]
- cmp byte ptr [rax+2],22
+ movzx eax,byte ptr [rax+2]
+1:
+ cmp eax,22
+ je 3f
+ cmp eax,3
  jne 5f
+ mov r9d,1
 3:
  test rcx,rcx
  jz 5f
+ test r9d,r9d
+ jnz 1f
  call ins_list_keyable
  test eax,eax
  jz 5f
+1:
  movzx eax,word ptr [rdx+1]
  lea rsi,[rdx+rax+1]
+ push r9
  push rdi
  push rcx
  push rsi
@@ -1750,8 +1816,22 @@ ins_items:
  jz 7f
  mov rsi,[rsp+16]
  mov rsi,[rsi]
+ cmp qword ptr [rsp+24],0
+ jne 2f
  mov rsi,[rsi+8]
  call ins_key
+ jmp 4f
+2:
+ mov rax,[rsi+8]
+ lea rsi,[rip+ins_true_key]
+ mov ecx,6
+ test rax,rax
+ jnz 2f
+ lea rsi,[rip+ins_false_key]
+ mov ecx,7
+2:
+ call ins_text
+4:
  mov rdi,[rsp+16]
  mov rdi,[rdi]
  mov rdi,[rdi+16]
@@ -1765,7 +1845,7 @@ ins_items:
  call ins_text
  jmp 6b
 7:
- add rsp,24
+ add rsp,32
  ret
 5:
  xor r8d,r8d
@@ -2376,6 +2456,9 @@ ins_error: .ascii "{:error, "
 ins_comma: .ascii ", "
 ins_ok_key: .ascii "ok: "
 ins_error_key: .ascii "error: "
+ins_true_key: .ascii "true: "
+ins_false_key: .ascii "false: "
+ins_more_list: .ascii " ++ ..."
 ins_escapes: .ascii "abtnvfr"
 ins_arrow: .ascii " => "
 ins_elixir_dot: .ascii "Elixir."

@@ -408,7 +408,7 @@ RUNS=[('server',
   '    IO.puts(inspect(Enum.map(ws, fn w -> Process.await(w, 60000) end)))\n'
   '  end\n'
   'end\n',
-  b'[{true, "exit:5"}, {true, "exit:5"}, {true, "exit:5"}, {true, "exit:5"}]\n'),
+  b'[true: "exit:5", true: "exit:5", true: "exit:5", true: "exit:5"]\n'),
  ('appending',
   'strings built by acc <> piece: three million turns of a function that calls itself, a million of Enum.reduce and of for with reduce, and loops in which the string of a turn before is still held',
   'defmodule Example do\n'

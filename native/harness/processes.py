@@ -231,7 +231,7 @@ RUNS=[('defmodule Example do\n'
   '  end\n'
   'end\n',
   0,
-  b'[true, true, false, false]\n[{true, 1}, {true, 2}, {false, 0}]\n',
+  b'[true, true, false, false]\n[true: 1, true: 2, false: 0]\n',
   b''),
  ('defmodule Example do\n'
   '  def main() do\n'

@@ -167,8 +167,10 @@ defmodule AlchemParse do
     words = ["do", "end", "when", "in", "and", "or", "not", "else", "after", "rescue", "catch", "fn", "true", "false", "nil", "do:", "else:", "->", "return"]
     # x [1] stays an index, as it was before such calls were taken.
     # (assert and refute take any expression: not x, !x, true, a list.)
-    asserted = t.text in ["assert", "refute"] and (next.text in ["not", "true", "false", "nil", "!", "["] or next.kind in ["[", "!"])
-    starts = asserted or next.kind in ["string", "integer", "float", "atom", "%Name", "%{", "sigil", "{"] or (next.kind == "identifier" and not (next.text in words))
+    # (And one that starts with a bracket: assert (a + b) * 2 == c.)
+    asserted = t.text in ["assert", "refute"] and (next.text in ["not", "true", "false", "nil", "!", "["] or next.kind in ["[", "!", "("])
+    # (A string that interpolates is a string: IO.puts "n is #{n}".)
+    starts = asserted or next.kind in ["string", "template", "integer", "float", "atom", "%Name", "%{", "sigil", "{"] or (next.kind == "identifier" and not (next.text in words))
     # f [1] is a call and f[1] an access: a space follows the name.
     spaced = next.column > t.column + String.length(t.text)
     not new_line?(p) and next.line == t.line and spaced and starts and not (t.text in words) and not p.probing and t.text != "_" and not String.starts_with?(t.text, "_") and AlchemTypeNames.variable?(String.replace(List.last(String.split(t.text, "."), t.text), "?", "")) == true and not (next.kind == "identifier" and ahead(p, 1).kind == "->")
@@ -1633,7 +1635,9 @@ end
             error(why) -> error(why)
           end
         else
-          if peek(p).kind == "(" and not new_line?(p) do
+          # (assert (a + b) * 2 == c: the bracket after a space starts
+          # what is asserted, as Elixir reads it, not assert's arguments.)
+          if peek(p).kind == "(" and not new_line?(p) and not (t.text in ["assert", "refute"] and bare_call?(p, t)) do
             with ok({args, p1}) <- call_arguments(adv(p)) do ok({set(named, [{"Kind", s("call")}, {"Args", made(args)}]), p1}) else
   error(why) -> error(why)
 end

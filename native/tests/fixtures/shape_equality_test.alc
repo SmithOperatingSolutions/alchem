@@ -90,6 +90,37 @@ defmodule ShapeEqualityTest do
     end
   end
 
+  # The other side, which no clause tells apart, given values of several
+  # shapes: it is a value of any shape too.
+  def untold(x, y) when is_map(x) and x == y, do: :same_map
+  def untold(x, y) when is_list(x) and x != y, do: :unlike_list
+  def untold(_, _), do: :other
+  def untold_body(x, y) when is_map(x), do: x == y
+  def untold_body(x, y) when is_list(x), do: y != x
+  def untold_body(_, _), do: false
+
+  describe "== with a parameter no clause tells apart" do
+    test "given maps, lists and records in a guard" do
+      assert untold(%{"k" => 1}, %{"k" => 1.0}) == :same_map
+      assert untold(%{"k" => 1}, [1]) == :other
+      assert untold(%{a: 1, b: 2}, %{a: 1, b: 2}) == :same_map
+      assert untold(%{a: 1, b: 2}, %{a: 1, b: 3}) == :other
+      assert untold([1], [1.0]) == :other
+      assert untold([1], [2]) == :unlike_list
+      assert untold([1], %{"k" => 1}) == :unlike_list
+      assert untold({1}, {1}) == :other
+    end
+
+    test "in the clause's body" do
+      assert untold_body(%{"k" => 1}, %{"k" => 1.0})
+      refute untold_body(%{"k" => 1}, [1])
+      assert untold_body(%{a: 1, b: 2}, %{a: 1, b: 2})
+      refute untold_body([1], [1.0])
+      assert untold_body([1], %{a: 1, b: 2})
+      refute untold_body({1}, {1})
+    end
+  end
+
   describe "== beside is_map, is_list and is_tuple in a guard" do
     test "a map of integers and one of floats" do
       assert map_same(%{"k" => 1}, %{"k" => 1.0}) == :same
@@ -186,6 +217,40 @@ defmodule ShapeEqualityTest do
         _ -> :other
       end
       assert {first, second} == {:by_value, :strictly}
+    end
+  end
+
+  # Plain values of several types, an atom here and an integer there:
+  # true, false and nil are atoms to is_atom, as Elixir's.
+  def plain_name(x) when is_atom(x), do: Atom.to_string(x)
+  def plain_name(x) when is_integer(x), do: "int"
+  def plain_name(x) when is_binary(x), do: x
+  def atom_first(x) when is_atom(x), do: :atom
+  def atom_first(x) when is_boolean(x), do: :bool
+  def atom_first(_), do: :other
+  def boolean_first(x) when is_boolean(x), do: :bool
+  def boolean_first(x) when is_atom(x), do: :atom
+  def boolean_first(_), do: :other
+  def plain_cased(x) do
+    case x do
+      a when is_atom(a) -> "atom " <> Atom.to_string(a)
+      n when is_integer(n) -> "int #{n}"
+    end
+  end
+  def not_boolean(x) when is_atom(x) and not is_boolean(x), do: :plain_atom
+  def not_boolean(x) when is_atom(x), do: :boolean
+  def not_boolean(_), do: :other
+
+  describe "is_atom of plain values of several types" do
+    test "a boolean and nil are atoms" do
+      assert {plain_name(:on), plain_name(true), plain_name(false), plain_name(nil), plain_name(3), plain_name("s")} == {"on", "true", "false", "nil", "int", "s"}
+      assert {atom_first(:on), atom_first(true), atom_first(nil), atom_first(3)} == {:atom, :atom, :atom, :other}
+      assert {boolean_first(:on), boolean_first(true), boolean_first(nil), boolean_first(3)} == {:atom, :bool, :atom, :other}
+    end
+
+    test "in a case's clause, and beside is_boolean" do
+      assert {plain_cased(:on), plain_cased(true), plain_cased(3)} == {"atom on", "atom true", "int 3"}
+      assert {not_boolean(:on), not_boolean(false), not_boolean(nil), not_boolean(1.5)} == {:plain_atom, :boolean, :plain_atom, :other}
     end
   end
 

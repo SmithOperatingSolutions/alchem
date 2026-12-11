@@ -10,7 +10,9 @@ gate compares what it runs with the reference's text rewritten here
 - the atoms nil, true and false are written alone: :nil is nil;
 - the empty atom is quoted, :"";
 - a list of integers that are all printable is a charlist: [72, 105] is
-  ~c"Hi".
+  ~c"Hi";
+- a list of {true, value} and {false, value} pairs is a keyword list, since
+  true and false are atoms: [{true, 1}] is [true: 1].
 
 The rewriting reads brackets and not strings, so it is for the values
 programs inspect, wherever they stand in what was printed (inside an
@@ -111,14 +113,44 @@ def charlist(found):
     return '~c"' + shown + '"'
 
 
+PAIRED = re.compile(r'\{(?:true|false), ')
+
+
+def boolean_keywords(text):
+    """The reference's text with its lists of {true, value} and {false, value}
+    pairs written as Elixir writes them, as keyword lists: true and false
+    are atoms."""
+    out, i = [], 0
+    while i < len(text):
+        if text.startswith('[{', i):
+            end = closing(text, i)
+            pairs = []
+            for part in (entries(text[i + 1:end]) if end > 0 else []):
+                inner = entries(part[1:-1]) if PAIRED.match(part) and closing(part, 0) == len(part) - 1 else []
+                if len(inner) != 2:
+                    pairs = []
+                    break
+                pairs.append(f'{inner[0]}: {boolean_keywords(inner[1])}')
+            if pairs:
+                out.append('[' + ', '.join(pairs) + ']')
+                i = end + 1
+                continue
+        out.append(text[i])
+        i += 1
+    return ''.join(out)
+
+
 def charlists(text):
     """The reference's text, str or bytes, with its lists of printable integers
-    written as Elixir writes them (charlist), but in MapSet.new([...]). Inside an inspected string the
-    charlist's quotes and backslashes are escaped as the string's are."""
+    written as Elixir writes them (charlist), but in MapSet.new([...]), and
+    its lists of {boolean, value} pairs as keyword lists (boolean_keywords).
+    Inside an inspected string the charlist's quotes and backslashes are
+    escaped as the string's are."""
     if isinstance(text, bytes):
         return charlists(text.decode('utf-8', 'surrogateescape')).encode('utf-8', 'surrogateescape')
     if text is None:
         return None
+    text = boolean_keywords(text)
     out, i, quoted = [], 0, False
     while i < len(text):
         c = text[i]

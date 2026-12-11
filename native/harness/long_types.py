@@ -47,10 +47,9 @@ def shown(v,budget=None):
             left[0]-=1;out.append(each(x))
         return ', '.join(out)
     if isinstance(v,(bool,int,str)):return source(v)
-    if isinstance(v,list) and v and left[0]>=len(v) and all(isinstance(x,int) and not isinstance(x,bool) and (32<=x<=126 or 7<=x<=13 or x==27) for x in v):
+    if isinstance(v,list) and v and all(isinstance(x,int) and not isinstance(x,bool) and (32<=x<=126 or 7<=x<=13 or x==27) for x in v):
         # a list of printable integers is written as Elixir's charlist,
-        # its items spent from the limit as a list's are
-        left[0]-=len(v)
+        # whole: one element of what holds it, whatever the limit has left
         return charlists('['+', '.join(str(x) for x in v)+']')
     if isinstance(v,list):return '['+items(v)+']'
     if v[0]=='some':return 'some('+items([v[1]])+')'

@@ -39,15 +39,13 @@ CASES = ROOT / 'harness/programs.json.xz'
 DIFFERENCES = ROOT / 'harness/programs-differences.tsv'
 REFUSED = 'refused: '
 # The most cases that may be listed as differing from Elixir.
-LISTED = 192
+LISTED = 189
 # Why a listed case differs, and what the difference is. Each is wrong (a
 # value Elixir does not give, or one where Elixir fails: to mend), message
 # (both fail, and alchem's failure says something else: to mend) or
 # documented (docs/elixir-parity.md records it).
 CAUSES = {
     # Wrong values: alchem gives a value Elixir does not.
-    'boolean-keyword': ('wrong', 'inspect writes a list of {true, x} and {false, x} as tuples; Elixir as a keyword list, [true: x]'),
-    'charlist-unwritten': ('wrong', 'inspect writes a list of 255 sevens, and a list of integers that may be nil, as a list; Elixir as a charlist'),
     'chunk-while': ('wrong', "Enum.chunk_while's functions give {some(chunk) or none, state} and an option; Elixir's give {:cont, chunk, state}, {:cont, state} or {:halt, state}"),
     # Wrong values: alchem gives a value where Elixir fails.
     # Both fail, and what alchem's failure says is its own.

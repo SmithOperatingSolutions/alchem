@@ -21,6 +21,14 @@ defmodule InspectOptions do
     IO.inspect(["aa", "bb", "cc"], width: w, limit: :infinity)
     IO.inspect({:ok, %{"name" => ["a"], "tags" => ["x", "y"]}}, width: 12)
     IO.inspect(Enum.to_list(1..30), width: :infinity, label: "wide")
+    # A charlist stops at printable_limit:, not at limit:, and a list of
+    # {boolean, value} is a keyword list.
+    IO.inspect(List.duplicate(7, 60), limit: 5, width: :infinity)
+    IO.inspect(~c"abcdef", printable_limit: 3)
+    IO.inspect([~c"abcdefgh", [1, 2, 3]], limit: 3)
+    IO.inspect([List.first([7]), 97])
+    IO.inspect([{true, 1.5}, {false, 2.5}])
+    IO.inspect([{true, [1]}, {false, [2, 3]}], limit: 3)
   end
 end
 

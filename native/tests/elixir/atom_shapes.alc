@@ -13,10 +13,23 @@ defmodule Kinds do
   end
 end
 
+# Plain values of several types: true, false and nil are atoms to is_atom.
+defmodule Plain do
+  def name(x) when is_atom(x), do: Atom.to_string(x)
+  def name(x) when is_integer(x), do: "int"
+  def name(x) when is_binary(x), do: x
+
+  def kind(x) when is_atom(x), do: :atom
+  def kind(x) when is_boolean(x), do: :bool
+  def kind(_), do: :other
+end
+
 defmodule AtomShapes do
   def pick(n), do: if(n > 0, do: :ready, else: :done)
 
   def main do
+    IO.inspect({Plain.name(:on), Plain.name(true), Plain.name(false), Plain.name(nil), Plain.name(3), Plain.name("s")})
+    IO.inspect({Plain.kind(:on), Plain.kind(true), Plain.kind(nil), Plain.kind(3)})
     IO.puts(Kinds.named(:ready))
     IO.puts(Kinds.named(pick(0)))
     IO.puts(Kinds.named(nil))
