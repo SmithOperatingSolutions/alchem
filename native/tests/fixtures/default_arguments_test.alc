@@ -1,0 +1,103 @@
+defmodule DefaultArgumentsTest do
+  @moduletag area: "functions"
+
+  # A default that is no constant: a function, a reference or a call. As
+  # Elixir's, it is worked out at each call that leaves the argument out,
+  # and a clause of fewer parameters gives it; it sees no parameter.
+  def applied(x, f \\ fn a -> a + 1 end), do: f.(x)
+  def doubled(n), do: n * 2
+  def referred(x, f \\ &DefaultArgumentsTest.doubled/1), do: f.(x)
+  def counted(x, opts \\ Keyword.new()), do: x + length(opts)
+  def three(a, b \\ String.length("ab"), c \\ noted() + 2), do: {a, b, c}
+  def joined(parts, sep \\ String.duplicate("-", 2)), do: Enum.join(parts, sep)
+  def mixed(a, b \\ 10, c \\ String.length("abc")), do: a + b + c
+  defp hidden(x, f \\ fn a -> a * 10 end), do: f.(x)
+  def shown(x), do: hidden(x)
+  def other(x, f), do: hidden(x, f)
+  def guarded(x, y \\ abs(-3)) when x != 0, do: x + y
+
+  def picked(kind, f \\ fn x -> x + 1 end)
+  def picked(:twice, f), do: f.(2) * 2
+  def picked(_, f), do: f.(2)
+
+  def noted() do
+    Agent.update(:defaults_worked_out, fn n -> n + 1 end)
+    1
+  end
+
+  def worked_out(), do: Agent.get(:defaults_worked_out, fn n -> n end)
+
+  def stamped(x, n \\ noted()) do
+    x + n
+  end
+
+  def body(x, pad \\ String.duplicate(" ", 2)) do
+    text = Integer.to_string(x)
+    pad <> text
+  end
+
+  describe "a default that is a function" do
+    test "is called where the argument is left out" do
+      assert applied(1) == 2
+      assert applied(1, fn a -> a * 5 end) == 5
+    end
+
+    test "a reference to a function" do
+      assert referred(4) == 8
+      assert referred(4, fn a -> a - 1 end) == 3
+    end
+
+    test "in a private function" do
+      assert shown(3) == 30
+      assert other(3, fn a -> a + 1 end) == 4
+    end
+
+    test "under a head of several clauses" do
+      assert picked(:twice) == 6
+      assert picked(:once) == 3
+      assert picked(:twice, fn x -> x * 10 end) == 40
+      assert picked(:once, fn x -> x * 10 end) == 20
+    end
+  end
+
+  describe "a default that is a call or an expression" do
+    test "a call" do
+      assert counted(5) == 5
+      assert counted(5, [a: 1]) == 6
+      assert joined(["a", "b"]) == "a--b"
+      assert joined(["a", "b"], "+") == "a+b"
+      assert body(7) == "  7"
+      assert body(7, "0") == "07"
+    end
+
+    test "several defaults, a constant among them" do
+      {:ok, counter} = Agent.start_link(fn -> 0 end, name: :defaults_worked_out)
+      assert three(1) == {1, 2, 3}
+      assert worked_out() == 1
+      assert three(1, 5) == {1, 5, 3}
+      assert three(1, 5, 9) == {1, 5, 9}
+      assert worked_out() == 2
+      assert mixed(1) == 14
+      assert mixed(1, 2) == 6
+      assert mixed(1, 2, 4) == 7
+      Agent.stop(counter)
+    end
+
+    test "beside a guard" do
+      assert guarded(-2) == 1
+      assert guarded(2, 5) == 7
+      assert_raise FunctionClauseError, fn -> guarded(0) end
+    end
+
+    test "is worked out at each call that leaves it out, and at no other" do
+      {:ok, counter} = Agent.start_link(fn -> 0 end, name: :defaults_worked_out)
+      assert stamped(1) == 2
+      assert worked_out() == 1
+      assert stamped(2) == 3
+      assert worked_out() == 2
+      assert stamped(1, 5) == 6
+      assert worked_out() == 2
+      Agent.stop(counter)
+    end
+  end
+end
