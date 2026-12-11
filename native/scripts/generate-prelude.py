@@ -221,12 +221,13 @@ def triggers(e):
 
 
 # Functions the compiler gives itself for some types, which the library also
-# writes for others (Enum.at/3 of a map): a library function may call them
-# without naming them in its `needs`.
+# writes for others (Enum.at/3 of a map, Kernel.max/2 of what is no integer,
+# boolean, string or float): a library function may call them without
+# naming them in its `needs`.
 BUILTIN_FORMS={'Enum.at/2','Enum.at/3','Enum.concat/2','Enum.count/1','Enum.drop/2','Enum.each/2','Enum.filter/2','Enum.join/1',
                'Enum.join/2','Enum.map/2','Enum.reduce/3','Enum.reverse/1','Enum.slice/3','Enum.sum/1','Enum.take/2','Map.new/1',
                'Map.to_list/1','String.contains?/2','String.ends_with?/2','String.replace/3','String.split/2','String.split/3',
-               'String.starts_with?/2','List.last/2'}
+               'String.starts_with?/2','List.last/2','Kernel.max/2','Kernel.min/2'}
 
 
 def arity_at(code,i):

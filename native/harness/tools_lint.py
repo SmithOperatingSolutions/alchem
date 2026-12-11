@@ -19,6 +19,14 @@ anything is built (scripts/verify-quick.py runs lint() first):
   leaves out one its function calls (scripts/generate-prelude.py's own
   reading, with the line).
 
+- `kernel name`: a library function's call by a name of Kernel's that
+  another function of its group takes. The library's functions of one
+  module, number of parameters and form are one module to the compiler
+  (scripts/generate-prelude.py), where a name is the module's own for a
+  number of arguments one of the module's takes: `max(n, 0)` in
+  Enum.split/2 is Enum.max/2 in a program that calls that, and the
+  compiler's own nowhere else. `Kernel.max(n, 0)` is Kernel's always.
+
 verify(compiler) is the gate: it shows that each rule is a real one. The
 compiler refuses each rule's example and takes the same example put right;
 a rule whose example it takes has outlived its reason and is to go. (The
@@ -279,6 +287,38 @@ def file_problems(path,text,library=False):
     return out
 
 
+# Kernel's functions the compiler has code of its own for, which a library
+# function calls by the name alone.
+KERNELS=set('abs byte_size ceil div elem floor hd inspect length map_size max min put_elem rem round tl to_string trunc'.split())
+HEADER=re.compile(r'#: (\S+)/(\d+)(?: form (\d+))?( exact)?(?: needs (.*))?')
+
+
+def group_problems(text):
+    """The `kernel name` refusals of a library file's text, as (line, rule,
+    message): a call by one of KERNELS with a number of arguments that
+    another function of the caller's group takes by that name."""
+    entries=[];current=None
+    for number,line in enumerate(text.split('\n'),1):
+        head=HEADER.fullmatch(line)
+        if head:current={'name':head[1],'group':(int(head[2]),int(head[3] or 1)),'first':number+1,'lines':[]};entries.append(current)
+        elif line.startswith('#: '):current=None
+        elif current is not None:current['lines'].append(line)
+    defined={}
+    for e in entries:
+        e['functions']=[(name,count,line+e['first']-1,[(kind,word,at+e['first']-1) for kind,word,at in body]) for name,count,line,body in functions('\n'.join(e['lines']))]
+        for name,count,_,_ in e['functions']:defined.setdefault((e['group'],name,count),[]).append(e)
+    out=[]
+    for e in entries:
+        own={(name,count) for name,count,_,_ in e['functions']}
+        for name,count,_,body in e['functions']:
+            for k,(kind,word,at) in enumerate(body):
+                if kind!='name' or word not in KERNELS or k+1>=len(body) or body[k+1][1]!='(' or k==0 or body[k-1][1] in ('.','def','defp','&'):continue
+                given=arity(body[k-1:])+(1 if body[k-1][1]=='|>' else 0)
+                if (word,given) in own or (e['group'],word,given) not in defined:continue
+                out.append((at,'kernel name',f'`{word}` of {given} in {name}/{count} is the library\'s {word}/{given} in a program that calls that; `Kernel.{word}` is Kernel\'s'))
+    return out
+
+
 def held_as_value(body,k):
     """Whether the `nil ->` at k is an arm of a `cond`, where nil is a
     value and no pattern."""
@@ -307,7 +347,7 @@ def problems(root=ROOT):
     out=[]
     for folder,library in (('tools',False),('library',True)):
         for path in sorted((root/folder).glob('*.alc')):
-            for line,rule,message in file_problems(path,path.read_text(),library):
+            for line,rule,message in file_problems(path,path.read_text(),library)+(group_problems(path.read_text()) if library else []):
                 out.append(f'{folder}/{path.name}:{line}: {rule}: {message}')
     out+=generator().needs_problems(root)
     return out
@@ -347,6 +387,20 @@ FINE=('  def f(n: integer): integer do\n    a = Enum.map([1], fn x -> x + n end)
       '    case some(n) do\n      some(v) -> v + length(a) + length(b) + k + j + z + p + q\n      none -> 0\n    end\n  end\n')
 
 
+# The `kernel name` rule's example: two functions of one group of the
+# library, as the compiler is given them (one module), the line of the
+# call, and the same put right.
+GROUP=('  def max(items: list[integer], f: fn[integer, integer, boolean]): integer do\n    Enum.reduce(tl(items), hd(items), fn x, m -> if f(x, m) do x else m end end)\n  end\n',
+       '  def f(n: integer, m: integer): integer do\n    max(n, m)\n  end\n',7,
+       '  def f(n: integer, m: integer): integer do\n    Kernel.max(n, m)\n  end\n')
+GROUP_TAIL='  def main() do\n    IO.puts(inspect(f(1, 0)))\n  end\nend\n'
+
+
+def as_library(*parts):
+    """Functions as a library file writes them: each after its `#:` line."""
+    return ''.join(f'#: {re.match(r"  def ([a-z_]+)",part)[1]}/{arity(tokens(part))}\n{part}' for part in parts)
+
+
 def examples_checked():
     """Each rule finds its example, at its line, and nothing in the example
     put right."""
@@ -357,6 +411,11 @@ def examples_checked():
         assert [(at,which) for at,which,_ in found]==[(line,rule)],(rule,bad,found)
         if good:assert not file_problems(name,HEAD+good+TAIL,library),(rule,good,file_problems(name,HEAD+good+TAIL,library))
     assert not file_problems('tools/example.alc',HEAD+FINE+TAIL),file_problems('tools/example.alc',HEAD+FINE+TAIL)
+    held,bad,line,good=GROUP
+    assert [(at,which) for at,which,_ in group_problems(as_library(held,bad))]==[(line,'kernel name')],group_problems(as_library(held,bad))
+    assert not group_problems(as_library(held,good)),group_problems(as_library(held,good))
+    # Of another number of arguments than the group's, the name is Kernel's to the compiler.
+    assert not group_problems(as_library(held,'  def f(n: integer, m: integer, k: integer): integer do\n    max(n, m) + k\n  end\n'))
     assert generator().needs_examples_checked()
     # As lint() says them: file, line, rule.
     import tempfile
@@ -396,11 +455,14 @@ def verify(compiler):
         assert made(HEAD+bad+TAIL)==(65,REFUSED),f'{rule}: the compiler takes the example, so the rule has outlived its reason:\n{bad}'
         assert made(HEAD+good+TAIL)[0]==0,(rule,good,made(HEAD+good+TAIL))
     assert made(HEAD+FINE+TAIL)[0]==0,made(HEAD+FINE+TAIL)
+    held,bad,_,good=GROUP
+    assert made(HEAD+held+bad+GROUP_TAIL)==(65,REFUSED),f'kernel name: the compiler takes the example, so the rule has outlived its reason:\n{bad}'
+    assert made(HEAD+held+good+GROUP_TAIL)[0]==0,('kernel name',good,made(HEAD+held+good+GROUP_TAIL))
     refused={word for word in sorted(CANDIDATES) if made(HEAD+f'  def f(n: integer): integer do\n    {word} = n + 1\n    {word}\n  end\n'+TAIL)[0]}
     assert refused==RESERVED,f'RESERVED is not what the compiler refuses as a name: it takes {sorted(RESERVED-refused)} and refuses {sorted(refused-RESERVED)}'
     lint()
     named_by_the_build(compiler)
-    print(f'PASS tools lint: {len(EXAMPLES)} examples refused by the compiler and found by their rule, {len(RESERVED)} reserved names, no place in tools/ or library/')
+    print(f'PASS tools lint: {len(EXAMPLES)+1} examples refused by the compiler and found by their rule, {len(RESERVED)} reserved names, no place in tools/ or library/')
 
 
 if __name__=='__main__':
