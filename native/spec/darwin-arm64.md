@@ -137,8 +137,6 @@ Not done:
   megabyte); with the translation of large programs to ARM64, a program of
   tens of megabytes takes minutes to compile, which keeps the gates modules
   and gaps from running on macOS in their time;
-- `alchem run` gives the program its own standard input through /proc,
-  which macOS has not: there the program has none (test_driver);
 - the gates that cap a program's address space to make its arena small
   (RLIMIT_AS, which macOS neither lowers nor enforces), that trace it with
   Linux's ptrace, or that need /dev/full or Linux's file system and kernel,

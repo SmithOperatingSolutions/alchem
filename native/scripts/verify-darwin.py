@@ -38,8 +38,8 @@ HERE = ROOT / 'build' / sys.platform
 # /dev/full, which macOS has not, or name files with bytes that are no UTF-8
 # (APFS refuses them); time_zones (APFS ignores case), network (connecting to
 # port 0 is EADDRNOTAVAIL there), tls (it fakes the year with Linux's
-# tools), core_tools (it builds Linux tools), test_driver (alchem run reaches
-# its standard input through /proc), and modules and gaps, whose programs of
+# tools), core_tools (it builds Linux tools), test_driver (not run there
+# yet: alchem run gave a program no input on macOS until #456), and modules and gaps, whose programs of
 # megabytes take the compiler for macOS past their time (spec/darwin-arm64.md),
 # and elixir_parity, whose Elixir answers were recorded on Linux (the file
 # examples' errors are Linux's).

@@ -263,6 +263,55 @@ end
 # calls, the last fn or data, keywords below, operators filled, a <> b <> c
 # broken after its first operand), arms below their heads where one was
 # written so, f.(x) on any callee, for and if bracketed as written, &f(&1).
+# Tuples too long for their line, as they might be written by hand: one
+# pass of alchem fmt writes what --check accepts and a second pass leaves
+# (#457: a tuple packed with a call of several lines on a line of its own
+# was read back as fitting, and joined).
+UNSETTLED = r'''defmodule Settle do
+  def fill(tree: tuple[string, list[tuple[string, string]]], values: list[string]): option[list[tuple[string, string]]] do
+    case tree do
+      {"", _} -> none
+      {_, attributes} ->
+        given = Enum.map(attributes, fn {name, value} ->
+          if String.contains?(value, "x") do
+            {name, Regex.replace(~r/\x{E000}(\d+)\x{E001}/u, value, fn(found: list[string]): string do
+              [_, number] = found
+              some(chosen) = Enum.at(values, String.to_integer(number))
+              chosen
+            end)}
+          else
+            {name, value}
+          end
+        end)
+        some(given)
+    end
+  end
+
+  def middle(name: string, values: list[integer]): tuple[string, list[integer], integer] do
+    {name, Enum.map(values, fn(value: integer): integer do value * String.length(name) + String.length(name) + 1 end), length(values)}
+  end
+
+  def nested(name: string, values: list[integer]): tuple[atom, tuple[string, list[integer]]] do
+    {:ok, {name, Enum.filter(Enum.map(values, fn(value: integer): integer do value * 2 end), fn(value: integer): boolean do value > String.length(name) end)}}
+  end
+
+  def data(name: string, count: integer): tuple[string, map[string, integer], list[integer]] do
+    {name, %{"first of the keys" => count, "second of the keys" => count + 1, "third of the keys" => count + 2}, [count, count]}
+  end
+
+  def plain(name: string, count: integer): tuple[string, string, string, string] do
+    {String.duplicate(name, count), String.duplicate(name, count + 1), String.duplicate(name, count + 2), name}
+  end
+
+  def main() do
+    IO.inspect(fill({"a", [{"a", "x0y"}]}, ["one"]))
+    IO.inspect(middle("ab", [1, 2]))
+    IO.inspect(nested("ab", [1, 2]))
+    IO.inspect(data("ab", 1))
+    IO.inspect(plain("ab", 1))
+  end
+end
+'''
 # A file mix format gives back unchanged, as alchem fmt must too: what the
 # parser rewrites as it reads (|| and && and !, a float's spelling, raise and
 # assert without brackets, operator atoms, an @type as written, @impl under
@@ -830,6 +879,18 @@ def verify(compiler, part=None):
                 _, done = program('refused-' + name, f'defmodule M do\n  def main() do\n    IO.inspect({call})\n  end\nend\n', ['check'], None)
                 assert done.returncode != 0 and said in done.stdout + done.stderr, (name, done.stdout, done.stderr)
 
+        def settled():
+            work, done = program('settled', UNSETTLED, ['fmt'], None)
+            once = (work / 'm.alc').read_text()
+            assert done.returncode == 0 and once != UNSETTLED, (done, once)
+            checked_once = subprocess.run([str(alchem), 'fmt', '--check', 'm.alc'], capture_output=True, text=True, cwd=work, env=env, timeout=600)
+            assert (checked_once.returncode, checked_once.stdout, checked_once.stderr) == (0, '', ''), ('one pass of fmt is not what --check accepts', checked_once)
+            again = subprocess.run([str(alchem), 'fmt', 'm.alc'], capture_output=True, text=True, cwd=work, env=env, timeout=600)
+            twice = (work / 'm.alc').read_text()
+            assert again.returncode == 0 and twice == once, ('a second pass of fmt changes what the first wrote', [(a, b) for a, b in zip(once.split('\n'), twice.split('\n')) if a != b][:6])
+            ran = subprocess.run([str(alchem), 'run', 'm.alc'], capture_output=True, text=True, cwd=work, env=env, timeout=600)
+            assert (ran.returncode, ran.stderr) == (0, '') and ran.stdout.startswith('[{"a", "x0y"}]\n{"ab", [5, 7], 2}\n{:ok, {"ab", [4]}}\n'), ran
+
         def kept_spelled():
             work, done = program('kept_spelled', KEPT_SPELLED, ['fmt'], None)
             assert done.returncode == 0 and (work / 'm.alc').read_text() == KEPT_SPELLED, (done, (work / 'm.alc').read_text())
@@ -958,7 +1019,7 @@ def verify(compiler, part=None):
         ran += [(lambda i=i: tests(i, True)) for i in range(len(parts) if counts and every else 0)]
         ran += [lambda: elixir(True)] if compares and counts and every else []
         checked = [(lambda path=path: check(path)) for path in alone]
-        checked += [(lambda c=c: reference(*c)) for c in REFERENCES] + [held, kept, kept_guards, kept_fitting, kept_functions, kept_forms, kept_spelled, kept_keyword_blocks, refused_logic, refused_keys, refused_tested, refused_not_lists, together, regexes, flunk_marks, fetched, kv]
+        checked += [(lambda c=c: reference(*c)) for c in REFERENCES] + [held, kept, kept_guards, kept_fitting, kept_functions, kept_forms, kept_spelled, settled, kept_keyword_blocks, refused_logic, refused_keys, refused_tested, refused_not_lists, together, regexes, flunk_marks, fetched, kv]
         checked += [refused_tuples]
         checked += [refused_unwritten]
         # Checked in the order of the text before: the programs checked, the

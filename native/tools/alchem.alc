@@ -1339,17 +1339,10 @@ defmodule AlchemCommand do
       {code, _, _} = wexec(binary, given, "", "", 0, true)
       code
     else
-      # The program reads this program's standard input and writes to
-      # its standard output as it runs: /bin/sh opens both again from
-      # /proc (System.cmd gives a program no input and collects what it
-      # writes); where they cannot be opened (a socket) it has no input
-      # and what it wrote is written when it has ended. The tests use
-      # true, not :, which is a special built-in: a redirection it
-      # cannot make would end the shell with status 2.
-      script = "i=/proc/$PPID/fd/0; o=/proc/$PPID/fd/1; { true < \"$i\"; } 2>/dev/null || i=/dev/null; if { true >> \"$o\"; } 2>/dev/null; then exec \"$0\" \"$@\" < \"$i\" >> \"$o\"; else exec \"$0\" \"$@\" < \"$i\"; fi"
-      {said, code} = System.cmd("/bin/sh", ["-c", script, binary] ++ given)
-      IO.write(said)
-      if code < 0 do 255 else code end
+      # The program has this program's input, output and errors as they
+      # are, whatever they are (a terminal, a pipe, a socket), as the
+      # pinned command gives them: it reads and writes as it runs.
+      uexec(binary, given)
     end end
     File.rm_rf(work)
     status
@@ -1410,6 +1403,33 @@ defmodule AlchemCommand do
   end
   def exe(): string do
     if Sys.windows() == 1 do ".exe" else "" end
+  end
+
+  # Not Windows: the program at path run with the arguments args, its
+  # input, output and errors this program's own (fork, execve, wait4): a
+  # child of this program keeps its descriptors. Its exit status; 255
+  # where a signal ended it or it could not be started.
+  def uexec(path: string, args: list[string]): integer do
+    g = [path] ++ args
+    s = Sys.pad()
+    Enum.reduce(g, 0, fn x, i -> Sys.push(Sys.z(x), 8) end)
+    Sys.push(0, 8)
+    n = Sys.peek(Sys.env() + 8)
+    Sys.keep(Sys.peek(s), n * 8)
+    Sys.push(0, 8)
+    y = Sys.peek(s + 56) + 8 * length(g) + 8
+    program = Sys.z(path)
+    o = Sys.state() + 512
+    c = Sys.call(57)
+    if c == 0 do
+      Sys.call(59, program, Sys.peek(s + 56), y)
+      Sys.call(60, 253)
+    end
+    if c < 0 do 255 else
+      Sys.wait(61, c, o + 16, 0)
+      t = rem(Sys.peek(o + 16), 65536)
+      if rem(t, 128) == 0 do div(t, 256) else 255 end
+    end
   end
 
   # Windows: the program at path started with the arguments args, in dir
