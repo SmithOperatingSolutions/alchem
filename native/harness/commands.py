@@ -387,7 +387,11 @@ def verify(compiler):
     assert mine==[[s['name'],s['files'],s['lines']] for s in known if s['name']!='files' or TREE],'harness/commands-cases.json.xz is not of these scenes: run scripts/generate-command-cases.py'
     builder,target=platform(compiler)
     with tempfile.TemporaryDirectory(prefix='alchem-commands-') as top:
-        alchem=Path(top)/'alchem';builder.build(compiler,alchem,target.startswith('darwin/'),version='v9.8.7-test')
+        # The alchem the other gates build (scripts/build-alchem.py keeps what
+        # the compiler makes of one source), whose version is devel: one
+        # built with a version of its own for this gate alone took a build
+        # of alchem, most of the gate's time.
+        alchem=Path(top)/'alchem';builder.build(compiler,alchem,target.startswith('darwin/'))
         count=0
         for expected in known:
             runs,left=scene(alchem,expected['files'],expected['lines'])
@@ -418,8 +422,15 @@ def verify(compiler):
         runs,_=scene(alchem,{'lib/lib.alc':refused['lib/lib.alc'].replace('    day = ~N[2026-01-05  13:04:05]\n    n * 2\n','    nope_here(n) * 2\n'),'a.alc':refused['a.alc']},[['check','a.alc']])
         assert runs[0]==[1,'',f'.{os.sep}lib{os.sep}lib.alc:5:5: undefined function nope_here\n'],runs[0]
         runs,_=scene(alchem,{},[['version'],['--version'],['version','--json'],['version','-json']])
-        text=f'alchem v9.8.7-test {target}\n';data=json.dumps({'version':'v9.8.7-test','platform':target},indent=2)+'\n'
+        text=f'alchem devel {target}\n';data=json.dumps({'version':'devel','platform':target},indent=2)+'\n'
         assert runs==[[0,text,''],[0,text,''],[0,data,''],[0,data,'']],runs
+        # What it says is what the module of its build says (version and
+        # platform of tools/alchem-guide.alc), and a build given a version
+        # writes that one there and changes nothing else: so a release says
+        # its own, which the release's jobs look at in each program they
+        # publish (.github/workflows/release.yml).
+        named,plain=builder.guide_module('v9.8.7-test',target,'b'),builder.guide_module('devel',target,'b')
+        assert [(a,b) for a,b in zip(named.split('\n'),plain.split('\n')) if a!=b]==[('  def version(): string do "v9.8.7-test" end','  def version(): string do "devel" end')] and named.count('\n')==plain.count('\n'),'the version of a build is not one line of its guide'
         scripts(alchem)
         replaced(alchem)
         streamed(alchem)
