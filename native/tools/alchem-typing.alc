@@ -7335,10 +7335,30 @@ defmodule AlchemTyping do
   # the plain arms are made some(v) (spec: arms of T and option[T]).
   def unwrapped_join(e: AlchemJson.J, made: list[Note], t: string, want: string): string do
     inner = if tx(e, "Kind") == "value" do List.last(its(e, "Body"), nojson()) else e end
+    if switch_read_tail?(inner, made, t) do "Binary.switch" else
     if concrete?(t) and t != "atom" and not String.starts_with?(t, "option[") and unwrapped_tail?(inner, made) do "option[" <> t <> "]" else want end
+    end
   end
   def unwrapped_inferred(s0: AlchemJson.J, made: list[Note], t: string, f: Flow): Flow do
+    if switch_read_tail?(s0, made, t) do %Flow{f | infer: "Binary.switch"} else
     if concrete?(t) and t != "atom" and not String.starts_with?(t, "option[") and unwrapped_tail?(s0, made) do %Flow{f | infer: "option[" <> t <> "]"} else f end
+    end
+  end
+  # An arm that ends in a value of several plain types (Binary.switch: a
+  # number that is an integer or a float, say), taken by the trial as the
+  # plain value of the arm before it (Kernel._switch_atom, which fails on
+  # any other): Elixir gives the value as it is, so the block's value is
+  # any of them, Binary.switch, and the plain arms are written as one.
+  def switch_read_tail?(s: AlchemJson.J, made: list[Note], t: string): boolean do
+    t in ["string", "integer", "float", "boolean", "atom"] and Enum.any?(arm_tails(s), fn tail ->
+      read = "Kernel._switch_" <> t <> "\u{1E}" <> tx(tail, "Kind")
+      Enum.any?(made, fn n ->
+        case n do
+          Note.tagged(_, l, k, text, code) -> code == -2 and l == num(tail, "Line") and k == num(tail, "Column") and String.starts_with?(text, read)
+          _ -> false
+        end
+      end)
+    end)
   end
   def unwrapped_tail?(s: AlchemJson.J, made: list[Note]): boolean do
     Enum.any?(arm_tails(s), fn tail -> unwrapped_at?(made, num(tail, "Line"), num(tail, "Column")) end)
