@@ -136,6 +136,24 @@ what it took of the processors and the share of the library it ran, and
 holds every floor but that of TLS. The workflows' jobs start every server
 and hold that floor too.
 
+### Where a check's time goes
+
+A gate's time is mostly `alchem check` and `alchem build` run thousands of
+times, so what one check costs is what the gates cost. With `ALCHEM_TIMES`
+set, `alchem` writes a mark to standard error where each phase of a check
+starts and ends, and `scripts/check-phases.py` sums them over a set of
+programs for one build of `alchem`, or for two side by side:
+
+```sh
+python3 scripts/build-alchem.py --compiler build/dev/A2 --output /tmp/alchem-now
+python3 scripts/check-phases.py then=/tmp/alchem-then now=/tmp/alchem-now -- tests/elixir/*.alc
+```
+
+The phases are the bundle, the check (each file read and parsed, the
+library's tables, each walk of the type checker), the rewriting and the
+compiler. A phase that takes more than before, or runs more times, is
+where a change put its time.
+
 ## Memory and time
 
 A runaway program can take the whole machine. Everything the gates run goes
