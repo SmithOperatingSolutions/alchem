@@ -39,7 +39,7 @@ CASES = ROOT / 'harness/programs.json.xz'
 DIFFERENCES = ROOT / 'harness/programs-differences.tsv'
 REFUSED = 'refused: '
 # The most cases that may be listed as differing from Elixir.
-LISTED = 214
+LISTED = 197
 # Why a listed case differs, and what the difference is. Each is wrong (a
 # value Elixir does not give, or one where Elixir fails: to mend), message
 # (both fail, and alchem's failure says something else: to mend) or
@@ -50,8 +50,6 @@ CAUSES = {
     'charlist-unwritten': ('wrong', 'inspect writes a list of 255 sevens, and a list of integers that may be nil, as a list; Elixir as a charlist'),
     'chunk-while': ('wrong', "Enum.chunk_while's functions give {some(chunk) or none, state} and an option; Elixir's give {:cont, chunk, state}, {:cont, state} or {:halt, state}"),
     # Wrong values: alchem gives a value where Elixir fails.
-    'json-no-encoder': ('wrong', 'JSON.encode! writes a tuple as an array; Elixir raises Protocol.UndefinedError'),
-    'length-of-no-list': ('wrong', 'length of a map or a tuple counts its entries; Elixir raises ArgumentError'),
     # Both fail, and what alchem's failure says is its own.
     'message-arithmetic': ('message', 'a number past what the system holds is a panic of the runtime; Elixir says "a system limit has been reached"'),
     'message-calendar': ('message', "a date, time or zone that cannot be: Elixir's messages name the reason (cannot build date, reason: :invalid_date; cannot parse ... as date; Calendar.ISO's clause)"),
@@ -65,7 +63,7 @@ CAUSES = {
     'integer-64-bit': ('documented', "an integer is 64 bits, and arithmetic past them fails; Elixir's integers grow"),
     'parse-beside-own-result': ('documented', "Integer.parse and Float.parse give {:error, message} in a function that writes Alchem's own ok(...) or error(...); :error elsewhere, as Elixir's"),
     'option-beside-fetch': ('documented', "Alchem's own some(x) joined with a fetch's {:ok, x} or :error reads the fetch as an option: :error is nil"),
-    'refused-unreached': ('documented', 'a call refused when compiled (MapSet.to_list of a list) is refused where the program never reaches it; Elixir fails only when it runs the call'),
+    'refused-unreached': ('documented', 'a call refused when compiled (MapSet.to_list of a list, length of a map) is refused where the program never reaches it; Elixir fails only when it runs the call'),
     'zip-unwritten': ('documented', "Enum.zip/1 of a list of lists that is not written out gives lists, since a tuple's size is part of its type"),
 }
 

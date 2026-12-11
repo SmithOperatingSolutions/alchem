@@ -46,9 +46,10 @@ defmodule JsonModuleTest do
       assert(JSON.encode(Float.max_finite() * 10.0) == error("+Inf cannot be written as JSON"))
     end
 
-    test "encode! writes tuples, sets, atoms, options and maps with other keys" do
-      assert(JSON.encode!({:ok, some(1.5)}) == "[\"ok\",1.5]")
-      assert(JSON.encode!(MapSet.new([2, 1])) == "[1,2]")
+    test "encode! writes the lists of tuples and sets, atoms, options and maps with other keys" do
+      assert(JSON.encode!(Tuple.to_list({1.5, 2.5})) == "[1.5,2.5]")
+      assert(JSON.encode!([:ok, 1.5]) == "[\"ok\",1.5]")
+      assert(JSON.encode!(MapSet.to_list(MapSet.new([2, 1]))) == "[1,2]")
       assert(JSON.encode!(%{1 => true}) == "{\"1\":true}")
       assert_raise("+Inf cannot be written as JSON", fn -> JSON.encode!(Float.max_finite() * 10.0) end)
     end
@@ -99,14 +100,19 @@ defmodule JsonModuleTest do
       end
     end
 
-    test "a map of strings to options and tuples written is read back" do
-      check all table <- Gen.map_of(Gen.string(:lower), Gen.tuple(Gen.integer(), Gen.boolean())), gone <- Gen.boolean() do
-        held = Map.new(Map.entries(table), fn {key, {number, flag}} -> {key, {(if gone do none else some(number) end), flag}} end)
+    test "a map of strings to options written is read back, as tuples too" do
+      check all table <- Gen.map_of(Gen.string(:lower), Gen.integer()), gone <- Gen.boolean() do
+        held = Map.new(Map.entries(table), fn {key, number} -> {key, (if gone do none else some(number) end)} end)
         text = JSON.encode!(held)
-        back: result[map[string, tuple[option[integer], boolean]], string] = JSON.decode_as(text)
+        back: result[map[string, option[integer]], string] = JSON.decode_as(text)
         assert(back == ok(held))
-        again: result[map[string, tuple[option[integer], boolean]], string] = JSON.decode_as(JSON.decode!(text))
+        again: result[map[string, option[integer]], string] = JSON.decode_as(JSON.decode!(text))
         assert(again == ok(held))
+        # (A tuple is read from a list; none is written, as Elixir's
+        # JSON.encode! writes none.)
+        paired = JSON.encode!(Map.new(Map.entries(table), fn {key, number} -> {key, [number, number]} end))
+        pairs: result[map[string, tuple[integer, integer]], string] = JSON.decode_as(paired)
+        assert(pairs == ok(Map.new(Map.entries(table), fn {key, number} -> {key, {number, number}} end)))
         keys = case JSON.decode!(text) do
           JSON.object(members) -> Map.keys(members)
           _ -> ["not an object"]
