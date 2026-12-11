@@ -129,9 +129,12 @@ it.
 
 A gate's time on one machine is compared between two commits by running
 them in turn there (`verify-quick.py NAME...` prints each gate's seconds
-of the processors); the suites' share cannot be read on a machine whose
-Python cannot start the TLS servers, where the gate is skipped, and is
-read from the pull request's own run.
+of the processors). On a machine whose Python cannot start some of the
+TLS servers, the suites pass those servers over and say so: the gate is
+listed as skipped, which is not a pass, but it runs everything else, says
+what it took of the processors and the share of the library it ran, and
+holds every floor but that of TLS. The workflows' jobs start every server
+and hold that floor too.
 
 ## Memory and time
 

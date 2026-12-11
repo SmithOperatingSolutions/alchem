@@ -487,7 +487,11 @@ def main():
         for future in as_completed(futures):
             name,status,elapsed,output,spent=future.result()
             if status!=0:failed.append(name);print(f'{elapsed:6.2f}s FAIL {name}\n{output}',flush=True)
-            elif 'SKIP' in output:skipped.append(name);print(f'{elapsed:6.2f}s SKIP {name}\n'+'\n'.join(l for l in output.splitlines() if 'SKIP' in l),flush=True)
+            elif 'SKIP' in output:
+                # What a gate passed over is not a pass, but what it did
+                # run is said: its last line and what it took.
+                skipped.append(name);lines=output.splitlines();last=[l for l in lines[-1:] if 'SKIP' not in l]
+                print(f'{elapsed:6.2f}s SKIP {name}'+(f', {spent:.0f}s of the processors' if spent is not None else '')+'\n'+'\n'.join([l for l in lines if 'SKIP' in l]+last),flush=True)
             elif spent is None:failed.append(name);print(f'{elapsed:6.2f}s FAIL {name}\nwhat it took of the processors was not said',flush=True)
             else:took[name]=spent;print(f'{elapsed:6.2f}s pass {name}, {spent:.0f}s of the processors',flush=True)
     total=time.monotonic()-started
