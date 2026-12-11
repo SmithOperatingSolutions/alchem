@@ -850,6 +850,104 @@ defmodule AlchemLexer do
       end
     end
   end
+  # An fn whose first clause stands on the fn's own line with a guard, or
+  # with more clauses on the lines after it: fn x when x > 0 -> :pos ...
+  # end. It is read as an fn of one clause that gives its arguments to a
+  # case of those clauses, written on the same lines so that no line moves:
+  #   fn p1__ -> try do case p1__ do x when x > 0 -> :pos ... end rescue ... end end
+  # and, of several parameters, a case of their tuple, each clause's head
+  # the tuple of its patterns. What no clause takes is Elixir's
+  # FunctionClauseError: the case's failure, raised anew as that. (An fn whose clauses all stand on the lines
+  # after fn is read as it is, and so is one of typed parameters.)
+  def claused(text: string): string do
+    if not Regex.match?(~r/\bfn[ \t]+[^\n]/, text) do text else
+      case scan(text) do
+        error(_) -> text
+        ok({tokens, _}) ->
+          nothing: list[tuple[integer, integer]] = [{1, 0}]
+          {_, lines} = Enum.reduce(String.split(text, "\n"), {0, nothing}, fn line, {reached, sofar} ->
+            next = reached + byte_size(line) + 1
+            {next, [{length(sofar) + 1, next} | sofar]}
+          end)
+          firsts = Map.new(lines)
+          none_yet: list[tuple[integer, integer, string]] = []
+          case Enum.sort_by(clause_edits(text, firsts, tokens, %Token{kind: "", text: "", line: 0, column: 0}, none_yet), fn {start, _, _} -> start end) do
+            [] -> text
+            edits -> default_applied(text, edits, 0, "")
+          end
+      end
+    end
+  end
+  def clause_edits(text: string, firsts: map[integer, integer], tokens: list[Token], prev: Token, found: list[tuple[integer, integer, string]]): list[tuple[integer, integer, string]] do
+    case tokens do
+      [] -> found
+      [t | rest] ->
+        gone = %Token{kind: "", text: "", line: 0, column: 0}
+        following = Enum.at(rest, 0, gone)
+        led = t.kind == "identifier" and t.text == "fn" and prev.kind != "." and following.line == t.line and following.kind != "->" and following.kind != "(" and following.kind != ":" and following.kind != ""
+        if not led do clause_edits(text, firsts, rest, t, found) else
+          unopened: list[string] = []
+          no_heads: list[tuple[Token, Token, integer]] = []
+          {heads, closing} = clause_scan(rest, unopened, following, gone, 0, no_heads)
+          guarded = case heads do
+            [{_, ender, _} | _] -> ender.kind != "->"
+            [] -> false
+          end
+          count = case heads do
+            [{_, _, commas} | _] -> commas + 1
+            [] -> 0
+          end
+          lines_apart = length(Enum.uniq(Enum.map(heads, fn {_, ender, _} -> ender.line end))) == length(heads)
+          suited = closing.kind == "identifier" and heads != [] and (guarded or length(heads) > 1) and lines_apart and Enum.all?(heads, fn {_, _, commas} -> commas + 1 == count end)
+          if not suited do clause_edits(text, firsts, rest, t, found) else
+            names = Enum.map(Enum.to_list(1..count), fn i -> "p" <> Integer.to_string(i) <> "__" end)
+            given = if count == 1 do "p1__" else "{" <> Enum.join(names, ", ") <> "}" end
+            opening = Enum.join(names, ", ") <> " -> try do case " <> given <> " do " <> (if count == 1 do "" else "{" end)
+            first_place = default_place(text, firsts, following)
+            shut = default_place(text, firsts, closing)
+            wrapped = if count == 1 do none_edits() else
+              Enum.flat_map(Enum.with_index(heads), fn {{first, ender, _}, i} ->
+                closer = {default_place(text, firsts, ender), default_place(text, firsts, ender), "} "}
+                if i == 0 do [closer] else [{default_place(text, firsts, first), default_place(text, firsts, first), "{"}, closer] end
+              end)
+            end
+            clause_edits(text, firsts, rest, t, found ++ [{first_place, first_place, opening}, {shut, shut, "end rescue CaseClauseError -> raise(\"no function clause matching in anonymous fn/" <> Integer.to_string(count) <> "\") end "}] ++ wrapped)
+          end
+        end
+    end
+  end
+  def none_edits(): list[tuple[integer, integer, string]] do [] end
+  # The heads of an fn's clauses from what follows fn to its end: of each
+  # the first token, the when or the arrow that ends its patterns, and how
+  # many commas part them; and the fn's end. (blocks: what is open within
+  # the fn, innermost first, as default_params keeps it.)
+  def clause_scan(tokens: list[Token], blocks: list[string], first: Token, guard: Token, commas: integer, heads: list[tuple[Token, Token, integer]]): tuple[list[tuple[Token, Token, integer]], Token] do
+    case tokens do
+      [] -> {[], %Token{kind: "", text: "", line: 0, column: 0}}
+      [t | rest] ->
+        gone = %Token{kind: "", text: "", line: 0, column: 0}
+        following = Enum.at(rest, 0, gone)
+        worded = t.kind == "identifier" and following.kind != ":"
+        if blocks == [] and worded and t.text == "end" do {Enum.reverse(heads), t} else
+          outer = blocks == []
+          fresh = outer and t.line != first.line
+          first1 = if fresh do t else first end
+          guard1 = if fresh do gone else (if outer and worded and t.text == "when" and guard.kind == "" do t else guard end) end
+          commas1 = if fresh do 0 else (if outer and t.kind == "," do commas + 1 else commas end) end
+          heads1 = if outer and t.kind == "->" do [{first1, if guard1.kind == "" do t else guard1 end, commas1} | heads] else heads end
+          now_open = if t.kind == "(" or t.kind == "[" or t.kind == "{" or t.kind == "%{" or t.kind == "<<" do [t.kind | blocks] else
+            if worded and t.text == "fn" and following.kind != "[" do ["fn" | blocks] else
+              if t.kind == "->" and blocks != [] and hd(blocks) == "fn" do ["fn of clauses" | tl(blocks)] else
+                if worded and t.text == "do" do (if blocks != [] and hd(blocks) == "fn" do ["fn of clauses" | tl(blocks)] else ["do" | blocks] end) else
+                  if (t.kind == ")" or t.kind == "]" or t.kind == "}" or t.kind == ">>" or (worded and t.text == "end")) and blocks != [] do tl(blocks) else blocks end
+                end
+              end
+            end
+          end
+          clause_scan(rest, now_open, first1, guard1, commas1, heads1)
+        end
+    end
+  end
   # Elixir's fn(x) -> ... end and a clause written (x) -> ...: a head in
   # brackets is the head without them, as mix format writes it. The text
   # with a space where each such bracket stood, so that nothing moves: a
@@ -929,15 +1027,19 @@ defmodule AlchemLexer do
         word = t.kind == "identifier" and following.kind != ":" and prev.kind != "."
         # (An fn that has had no arrow when its do comes is one of typed
         # parameters, whose do is its own.)
+        # (And a case's do opens its clauses, whose patterns may stand in
+        # brackets too: case, then the do that follows it.)
         around = if word and t.text == "fn" do ["fn" | blocks] else
-          if word and t.text == "do" do (if blocks != [] and hd(blocks) == "fn" do ["do" | tl(blocks)] else ["do" | blocks] end) else
+          if word and t.text == "case" and following.kind != "(" do ["case of" | blocks] else
+          if word and t.text == "do" do (if blocks != [] and hd(blocks) == "fn" do ["do" | tl(blocks)] else (if blocks != [] and hd(blocks) == "case of" do ["case" | tl(blocks)] else ["do" | blocks] end) end) else
             if word and t.text == "end" do (if blocks == [] do blocks else tl(blocks) end) else
               if t.kind == "->" and blocks != [] and hd(blocks) == "fn" do ["fn of clauses" | tl(blocks)] else blocks end
             end
           end
+          end
         end
         if t.kind == "(" do
-          led = (prev.kind == "identifier" and prev.text == "fn") or (prev.line < t.line and blocks != [] and (hd(blocks) == "fn" or hd(blocks) == "fn of clauses"))
+          led = (prev.kind == "identifier" and prev.text == "fn") or (prev.line < t.line and blocks != [] and (hd(blocks) == "fn" or hd(blocks) == "fn of clauses" or hd(blocks) == "case"))
           head_brackets(rest, t, [{t, led} | open], around, found)
         else
           if t.kind == "[" or t.kind == "{" or t.kind == "%{" do head_brackets(rest, t, [{t, false} | open], around, found) else
