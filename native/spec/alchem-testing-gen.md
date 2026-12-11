@@ -289,9 +289,11 @@ where the entry's arena grows past 2 GB.
   name` for each, and the first that differs ends the run with upstream's
   message.
 - **`run`** builds into `$TMPDIR/alchem-run-N` and runs the program with
-  the arguments, its standard input and output this program's own
-  (`/bin/sh` opens `/proc/$PPID/fd/0` and `1` again for it); its status is
-  the command's, 255 for one a signal ended.
+  the arguments, its standard input, output and errors this program's own,
+  whatever they are (a terminal, a pipe, a socket): the program is a child
+  that keeps the command's descriptors (fork and execve; on Windows the
+  handles), so it reads and writes as it runs. Its status is the
+  command's, 255 for one a signal ended.
 - **`build`** of a file with no `def main` gives the pinned `FILE:1:1:
   missing main/0`; otherwise it writes the executable to `-o OUT`, or beside the working
   directory under the file's name without `.alc`. `-target` must be

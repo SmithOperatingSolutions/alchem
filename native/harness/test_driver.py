@@ -112,9 +112,9 @@ def verify(compiler):
         for project,command,arguments,given,status,stdout,stderr in held['runs']:
             seen=driven(compiler,made,roots[project],temporary,command,arguments,given)
             assert seen==[status,stdout,stderr],(project,command,arguments,seen,[status,stdout,stderr])
-        # Standard input a socket, which /proc cannot open again: the program
-        # reads no input, as with an empty one (a special built-in testing it
-        # ended the shell with status 2).
+        # Standard input a socket that has ended: the program reads no input,
+        # as with an empty one (harness/commands.py, streamed, has a socket
+        # it reads and writes through).
         project,command,arguments,given,status,stdout,stderr=next(r for r in held['runs'] if r[1]=='run' and r[3]=='')
         mine,theirs=socket.socketpair();theirs.close()
         try:run=subprocess.run([str(made['alchem']),command]+arguments,stdin=mine,capture_output=True,cwd=roots[project],env={'PATH':'/usr/bin:/bin','TMPDIR':str(temporary)},timeout=600)
