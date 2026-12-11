@@ -3587,10 +3587,52 @@ defmodule AlchemTyping do
     case or_value(c, e, scope, f) do
       some(done) -> done
       none ->
-        case number_value(c, e, scope, f) do
+        case strict_value(c, e, scope, f) do
           some(done) -> done
-          none -> binary_plain(c, e, scope, f)
+          none ->
+            case number_value(c, e, scope, f) do
+              some(done) -> done
+              none -> binary_plain(c, e, scope, f)
+            end
         end
+    end
+  end
+  # a === b and a !== b where they are not == and !=: of an integer and a
+  # float, which are never the same; of two floats, whose zeros differ; and
+  # of a number that is an integer or a float. The library's function of
+  # the two (Kernel._same_if and the others; the operator a comma, -77).
+  # Any other is == or !=, which the compiler is given (AlchemTagged.
+  # strict_spelled).
+  def strict_value(c: Ctx, e: AlchemJson.J, scope: map[string, string], f: Flow): option[result[tuple[string, Flow], tuple[string, string]]] do
+    spelled = tx(e, "Spelled")
+    if spelled != "===" and spelled != "!==" do none else
+      left = g(e, "Left")
+      right = g(e, "Right")
+      a = quietly(c, left, scope, "", f)
+      b = quietly(c, right, scope, "", f)
+      named = if spelled == "===" do "same" else "other" end
+      numbers = [some("Binary.switch"), some("integer"), some("float")]
+      made = if a == some("integer") and b == some("float") do {"Kernel._" <> named <> "_if", "", ""} else
+        if a == some("float") and b == some("integer") do {"Kernel._" <> named <> "_fi", "", ""} else
+          if a == some("float") and b == some("float") do {"Kernel._" <> named <> "_float", "float", "float"} else
+            if (a == some("Binary.switch") or b == some("Binary.switch")) and a in numbers and b in numbers do {"Kernel._number_" <> named, "Binary.switch", "Binary.switch"} else {"", "", ""} end
+          end
+        end
+      end
+      {call, want_left, want_right} = made
+      if call == "" do none else
+        case ex(c, left, scope, want_left, false, f) do
+          error(s) -> some(error(s))
+          ok({_, f1}) ->
+            case ex(c, right, scope, want_right, false, f1) do
+              error(s) -> some(error(s))
+              ok({_, f2}) ->
+                present(c, e, call)
+                note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), spelled, -77))
+                some(typed("boolean", f2))
+            end
+        end
+      end
     end
   end
   def binary_plain(c: Ctx, e: AlchemJson.J, scope: map[string, string], f: Flow): result[tuple[string, Flow], tuple[string, string]] do
@@ -3646,10 +3688,12 @@ defmodule AlchemTyping do
               # x == :infinity where x is an integer: false, as Elixir's
               # values of different types are never equal (-56).
               if (op0 == "==" or op0 == "!=") and tvar?(a1) and tx(right, "Kind") == "literal" and atom_written(right) == "nil" do error(at(e, unknown_said(arg_text(left) <> " " <> op0 <> " nil", "is_nil"))) else
+              if apart(c, e, op0, left, right, a1, scope, next) != "" do error(at(e, op0 <> " of " <> a1 <> " and " <> apart(c, e, op0, left, right, a1, scope, next) <> ": Elixir compares an integer and a float within them by value; write the numbers of both as one kind")) else
               if differing?(c, op0, left, right, a1, scope, next) do
                 note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), tx(e, "Kind") <> "\u{1F}" <> (if op0 == "==" do "false" else "true" end) <> "\u{1F}" <> Integer.to_string(num(right, "Line")) <> "\u{1F}" <> Integer.to_string(num(right, "Column")), -56))
                 ok({"?differ", "?differ", next})
               else error(s) end
+              end
               end
               end
             ok({b, after}) ->
@@ -3705,6 +3749,19 @@ defmodule AlchemTyping do
         end
         end
         end
+    end
+  end
+  # == or != of two values whose types differ only in which of their
+  # numbers are integers and which floats ({1, 2} == {1.0, 2.0}): the
+  # other's type, "" for any other two. Elixir compares such numbers by
+  # value, so the two are not of types that are never equal (differing?);
+  # === and !== of them are false and true, as of any two types.
+  def apart(c: Ctx, e: AlchemJson.J, op: string, left: AlchemJson.J, right: AlchemJson.J, a: string, scope: map[string, string], f: Flow): string do
+    if tx(e, "Spelled") == "===" or tx(e, "Spelled") == "!==" or not differing?(c, op, left, right, a, scope, f) do "" else
+      case quietly(c, right, scope, "", f) do
+        some(b) -> if Regex.replace(~r/\b(integer|float)\b/, a, "number") == Regex.replace(~r/\b(integer|float)\b/, b, "number") do b else "" end
+        none -> ""
+      end
     end
   end
   # == or != of a name or a literal and another of a type of its own, both
@@ -13525,7 +13582,17 @@ defmodule AlchemTyping do
   # a call of a name not known yet, until a walk learns no more.
   def gathered(program: AlchemJson.J, names: map[string, list[string]], left: integer): map[string, list[string]] do
     {_, made} = walked(program, names, true)
-    learned = learned_names(made, names)
+    all_learned = learned_names(made, names)
+    # A record this walk learned stood, where it was written, as a map of
+    # atoms to integers (record_mapping), and a function given it was noted
+    # as taking that map: what the walk learned of such a map is left to
+    # the next walk, which knows the record. (Else the map stood as the
+    # parameter's type, and %{name: n} in the function's head was refused
+    # wherever another function was called before it.)
+    recorded = Enum.any?(Map.keys(all_learned), fn k -> (String.starts_with?(k, "record:") or String.starts_with?(k, "recordv:")) and not Map.has_key?(names, k) end)
+    learned = if not recorded do all_learned else
+      Map.new(Enum.filter(Map.to_list(all_learned), fn {k, types} -> Map.has_key?(names, k) or not (String.contains?(k, "map[atom,integer]") or Enum.any?(types, fn t -> String.contains?(t, "map[atom,integer]") end)) end))
+    end
     if map_size(learned) == map_size(names) or left <= 1 do learned else gathered(program, learned, left - 1) end
   end
 
