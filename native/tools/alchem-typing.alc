@@ -6460,7 +6460,7 @@ defmodule AlchemTyping do
     if alternate(c, e, scope, f) != "" do alternated(c, e, scope, want, st, f) else
     if maybe_shown(c, e, scope, f) != "" do calendar_call(c, e, scope, maybe_shown(c, e, scope, f), "string", [""], f) else
     if not (length(its(e, "Args")) == 1 and (rescued_name?(hd(its(e, "Args")), scope) or rescued_struct?(hd(its(e, "Args")), scope))) and not keyed_shown?(c, e, scope, f) and referred(c, e) == "" do inspected(c, e, tx(e, "Name")) end
-    if tx(e, "Name") in ["Map.fetch!", "Keyword.fetch!"] and length(its(e, "Args")) == 2 do fetch_noted(c, e, scope, f) end
+    if (tx(e, "Name") in ["Map.fetch!", "Keyword.fetch!"] and length(its(e, "Args")) == 2) or (tx(e, "Name") in ["Map.update!", "Map.replace!"] and length(its(e, "Args")) == 3) do fetch_noted(c, e, scope, f) end
     case served(c, e, scope, f) do
       error(stop) -> error(stop)
       ok(some(rewritten)) -> call(c, rewritten, scope, want, st, f)
@@ -9391,15 +9391,17 @@ defmodule AlchemTyping do
     true
   end
   # Map.fetch!(map, key) and Keyword.fetch!(list, key) fail as Elixir's
-  # KeyError says it, of the key and of what it was not found in: the
-  # compiler is given Kernel._fetch_ and Kernel._fetch_keyed, with a
+  # KeyError says it, of the key and of what it was not found in, and so
+  # do Map.update!(map, key, f) and Map.replace!(map, key, value): the
+  # compiler is given Kernel._fetch_ and Kernel._fetch_keyed (and
+  # Kernel._update_ and Kernel._replace_ of a map of one type of key), with a
   # function that writes the two (-34 with "fetch" and their types;
   # AlchemTagged.fetch_edits). The arguments are walked once to see their
   # types, the notes left out.
   def fetch_noted(c: Ctx, e: AlchemJson.J, scope: map[string, string], f: Flow): boolean do
     nothing: list[Note] = []
     scratch = held(Agent.start(fn -> nothing end))
-    walked = each(%Ctx{c | notes: scratch}, its(e, "Args"), scope, ["", ""], f)
+    walked = each(%Ctx{c | notes: scratch}, Enum.take(its(e, "Args"), 2), scope, ["", ""], f)
     Agent.stop(scratch)
     case walked do
       ok({types, _}) -> fetch_typed(c, e, Enum.at(types, 0, ""), Enum.at(types, 1, ""))
@@ -9418,7 +9420,7 @@ defmodule AlchemTyping do
   # inspect writes. The function is given with no types written, a
   # fourth part of the note.
   def fetch_switched(c: Ctx, e: AlchemJson.J, held: string, key: string): boolean do
-    shown = if several_keyed?(held) do keyed_shown_of(held, "m__", 1) else (if String.starts_with?(held, "list[tuple[atom,") and key == "atom" and not keyed_within?(held) do "inspect(m__)" else "" end) end
+    shown = if tx(e, "Name") in ["Map.update!", "Map.replace!"] do "" else if several_keyed?(held) do keyed_shown_of(held, "m__", 1) else (if String.starts_with?(held, "list[tuple[atom,") and key == "atom" and not keyed_within?(held) do "inspect(m__)" else "" end) end end
     if shown == "" or not concrete?(held) do false else note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), "fetch\u{1E}" <> held <> "\u{1E}" <> key <> "\u{1E}" <> shown, -34)) end
   end
   # A call written without its module's name, map(xs, f), in a module that

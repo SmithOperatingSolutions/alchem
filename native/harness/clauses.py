@@ -2081,7 +2081,24 @@ RUNS=[('defmodule Example do\n'
   b'',
   b'<stdin>:3:27: division by zero\n  at Example.b (<stdin>:3)\n  at Example.c (<stdin>:8)\n  at Example.b (<stdin>'
   b':7)\n  at Example.c (<stdin>:8)\n  at Example.b (<stdin>:7)\n  at Example.a (<stdin>:2)\n  at Example.main (<std'
-  b'in>:9)\n')]
+  b'in>:9)\n'),
+ # A name of Kernel's with another number of arguments than the module's
+ # function takes is Kernel's, as in Elixir (max of two beside max/3).
+ ('defmodule Example do\n'
+  '  def length(a: integer, b: integer): integer do a + b end\n'
+  '  def max(a: integer, b: integer, c: integer): integer do\n'
+  '    if a > b do max(a, c) else max(b, c) end\n'
+  '  end\n'
+  '  def main() do\n'
+  '    IO.puts(inspect(length(1, 2)))\n'
+  '    IO.puts(inspect(length([1, 2, 3])))\n'
+  '    IO.puts(inspect(max(1, 5, 3)))\n'
+  '    IO.puts(inspect(max(4, 2)))\n'
+  '  end\n'
+  'end\n',
+  0,
+  b'3\n3\n5\n4\n',
+  b'')]
 # (program, what the pinned compiler says of it): each is rejected
 REJECTS=[('defmodule Example do\n'
   '  def f(0): integer do 1 end\n'
@@ -2352,18 +2369,6 @@ REJECTS=[('defmodule Example do\n'
   'end\n',
   'cannot infer the parameter types of this function here; write fn(name: type): type do ... end, or pass it where a '
   'function type is expected'),
- ('defmodule Example do\n'
-  '  def length(a: integer, b: integer): integer do a + b end\n'
-  '  def max(a: integer, b: integer, c: integer): integer do\n'
-  '    if a > b do max(a, c) else max(b, c) end\n'
-  '  end\n'
-  '  def main() do\n'
-  '    IO.puts(inspect(length(1, 2)))\n'
-  '    IO.puts(inspect(max(1, 5, 3)))\n'
-  '    IO.puts(inspect(max(4, 2)))\n'
-  '  end\n'
-  'end\n',
-  'wrong argument count for Example.max'),
  ('defmodule Example do\n'
   '  def f(0): string do "zero" end\n'
   '  def f(0) do "again" end\n'

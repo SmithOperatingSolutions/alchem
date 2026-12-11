@@ -19,7 +19,10 @@ Elixir prints, the calls it makes of the sorter and of the key function
 (the element held, then the next; a key once for each element), where the
 reference made others. Four of them do not: over a range Elixir asks the
 sorter of the two ends alone, and alchem of every element; those hold what
-alchem prints, whose last line, the result, is Elixir's."""
+alchem prints, whose last line, the result, is Elixir's. The 15 that give
+min_by, max_by or min_max_by a key function that prints, and no sorter,
+hold what Elixir prints too: the key once for each element, as it is
+read."""
 from elixir_forms import charlists, options, ended
 # Windows' run of these programs (scripts/windows-examples.py) takes their
 # output as Elixir writes it, as this gate does.

@@ -263,8 +263,8 @@
   end
 #: split/2
   def split(items: list[a], count: integer): tuple[list[a], list[a]] do
-    # Not max(...): beside Enum.max/2 in a program that name is the library's.
-    at = if count < 0 do if length(items) + count < 0 do 0 else length(items) + count end else count end
+    # (Kernel.max: beside Enum.max/2 in a program, max of two is the library's.)
+    at = if count < 0 do Kernel.max(length(items) + count, 0) else count end
     {Enum.take(items, at), Enum.drop(items, at)}
   end
 #: split_with/2
@@ -299,8 +299,7 @@
   # How many of n elements are behind the last full chunk, as Elixir's
   # chunk_every keeps them: a chunk of its own when there are any.
   defp chunk_rest(n: integer, count: integer, step: integer): integer do
-    # Not max(...): beside Enum.max/2 in a program that name is the library's.
-    limit = if count > step do count else step end
+    limit = max(count, step)
     left = if n < limit do n else limit - step + rem(n - limit, step) end
     if left < count do left else 0 end
   end
@@ -416,7 +415,7 @@
   def slide(items: list[a], from: integer, to: integer): list[a] do
     count = length(items)
     if from >= 0 and to >= 0 do slid(items, {from, from, to}) else
-      first = if from >= 0 or from + count < 0 do (if from >= 0 do from else 0 end) else from + count end
+      first = if from >= 0 do from else max(from + count, 0) end
       if first >= count do items else
         last = if from >= 0 do from else rem(rem(from, count) + count, count) end
         t = if to >= 0 do to else rem(rem(to, count) + count, count) end
@@ -1053,8 +1052,21 @@
     g: fn[integer, integer, boolean] = fn x, y -> l(Enum.at(k, x, hd(k)), Enum.at(k, y, hd(k))) end
     if n < 2 do i else Enum.map(Enum.o_sort(Enum.map(0..n - 1, fn x -> x end), g), fn x -> Enum.at(i, x, hd(i)) end) end
   end
+# The element whose key comes first by l, the first of those with one key;
+# the key is asked of each element once, as Elixir's min_by and max_by ask.
   def o_by(i: stream[a], f: fn[a, b], l: fn[b, b, boolean]): a do
-    Enum.o_first(i, fn x, y -> l(f(x), f(y)) end)
+    start: option[tuple[b, a]] = none
+    best = Enum.reduce(i, start, fn x, held ->
+      k = f(x)
+      case held do
+        some(h) -> if l(k, elem(h, 0)) do some({k, x}) else held end
+        none -> some({k, x})
+      end
+    end)
+    case best do
+      some(h) -> elem(h, 1)
+      none -> raise("empty error")
+    end
   end
 #: o_pdq/1
   def o_pdq(i: list[ord]): list[ord] do
@@ -1112,7 +1124,20 @@
 #: min_by/2 needs o_keys/3
   def min_by(i: stream[a], f: fn[a, ord]): a do Enum.o_by(i, f, fn x, y -> x < y end) end
 #: min_max_by/2 needs o_keys/3
-  def min_max_by(i: list[a], f: fn[a, ord]): tuple[a, a] do {Enum.o_by(i, f, fn x, y -> x < y end), Enum.o_by(i, f, fn x, y -> y < x end)} end
+  def min_max_by(i: stream[a], f: fn[a, ord]): tuple[a, a] do
+    start: option[tuple[tuple[ord, a], tuple[ord, a]]] = none
+    best = Enum.reduce(i, start, fn x, held ->
+      k = f(x)
+      case held do
+        some(h) -> some({(if k < elem(elem(h, 0), 0) do {k, x} else elem(h, 0) end), (if elem(elem(h, 1), 0) < k do {k, x} else elem(h, 1) end)})
+        none -> some({{k, x}, {k, x}})
+      end
+    end)
+    case best do
+      some(h) -> {elem(elem(h, 0), 1), elem(elem(h, 1), 1)}
+      none -> raise("empty error")
+    end
+  end
 #: sort_by/3 needs sort/2
   def sort_by(i: list[a], f: fn[a, b], o: fn[b, b, boolean]): list[a] do
     Enum.map(Enum.sort(Enum.map(i, fn x -> {f(x), x} end), fn x, y -> o(elem(x, 0), elem(y, 0)) end), fn x -> elem(x, 1) end)
