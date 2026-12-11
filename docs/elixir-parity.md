@@ -158,7 +158,6 @@ Where the pinned Go compiler and Elixir disagreed, Alchem now follows Elixir (#2
 What is still different, to be done:
 
 - `Enum.chunk_while` takes functions that give `{some(chunk) or none, state}`; Elixir's give `{:cont, chunk, state}`, `{:cont, state}` or `{:halt, state}`.
-- `inspect` writes a list of `{true, x}` pairs as tuples, where Elixir writes a keyword list, `[true: x]`, and a list of 255 printable integers, or of integers that may be `nil`, as a list, where Elixir writes a charlist.
 - A `Duration` holds its microseconds as an integer, without the precision Elixir keeps beside them.
 - `Enum.min_by` and `Enum.max_by` take no function for an empty enumerable (`Enum.min_by([], f, fn -> 0 end)`): refused with its place.
 - A map written with values of several plain types under keys of one (`%{"n" => 1.5, "s" => "t"}`) is refused with its place, unless the program also holds a list of several plain types; Elixir takes it.

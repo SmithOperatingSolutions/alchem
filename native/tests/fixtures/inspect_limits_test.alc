@@ -40,4 +40,49 @@ defmodule InspectLimitsTest do
     assert(capture_io(fn -> IO.inspect([1, 2, 3], [label: "xs"]) end) == "xs: [1, 2, 3]\n")
     assert(IO.inspect([1, 2], [label: "kept"]) == [1, 2])
   end
+
+  # A list of printable integers is a charlist whatever limit: has left:
+  # it stops at printable_limit:, as a string does.
+  test "a charlist is written whole, as one element of what holds it" do
+    assert(inspect(List.duplicate(7, 5)) == "~c\"\\a\\a\\a\\a\\a\"")
+    assert(byte_size(inspect(List.duplicate(7, 255))) == 514)
+    assert(byte_size(inspect(List.duplicate(97, 300))) == 304)
+    assert(inspect(~c"abcdef", [limit: 2]) == "~c\"abcdef\"")
+    assert(inspect([~c"abcdefgh", [1, 2, 3]], [limit: 3]) == "[~c\"abcdefgh\", [1, ...]]")
+    assert(inspect([[1, 2, 3], ~c"abcdefgh", [1, 2, 3]], [limit: 5]) == "[[1, 2, 3], ~c\"abcdefgh\", ...]")
+  end
+
+  test "a charlist stops at printable_limit:" do
+    assert(String.ends_with?(inspect(List.duplicate(97, 5000)), "aaaa\" ++ ..."))
+    assert(byte_size(inspect(List.duplicate(97, 5000))) == 4107)
+    assert(byte_size(inspect(List.duplicate(97, 4096))) == 4100)
+    assert(inspect(~c"abc", [printable_limit: 2]) == "~c\"ab\" ++ ...")
+    assert(inspect(~c"abc", [printable_limit: 0]) == "~c\"\" ++ ...")
+    assert(String.ends_with?(inspect({List.duplicate(97, 4100), ~c"ab"}), "a\" ++ ..., ~c\"ab\"}"))
+    assert(inspect([97, 98, 0], [printable_limit: 2]) == "~c\"ab\" ++ ...")
+    assert(inspect([97, 98, 0], [printable_limit: 3]) == "[97, 98, 0]")
+    assert(inspect([97, 35, 123, 98]) == "~c\"a\\\#{b\"")
+    assert(inspect([97, 35, 123, 98], [printable_limit: 2]) == "~c\"a#\" ++ ...")
+  end
+
+  test "integers that may be nil are a charlist where none is" do
+    assert(inspect([List.first([7]), 97]) == "~c\"\\aa\"")
+    assert(inspect([List.first([7]), List.first([]), 97]) == "[7, nil, 97]")
+    assert(inspect([List.first([7]), 300]) == "[7, 300]")
+    assert(inspect([[List.first([7]), 97]], [limit: 1]) == "[~c\"\\aa\"]")
+    assert(inspect(Enum.dedup([List.first([7]), List.first([7])])) == "~c\"\\a\"")
+  end
+
+  # true and false are atoms: a list of {boolean, value} is a keyword list.
+  test "a list of pairs whose keys are booleans" do
+    assert(inspect([{true, 1.5}]) == "[true: 1.5]")
+    assert(inspect([{false, 1}, {true, 2}]) == "[false: 1, true: 2]")
+    assert(inspect([{true, "a"}, {true, "b"}]) == "[true: \"a\", true: \"b\"]")
+    assert(inspect([{1 > 0, :x}]) == "[true: :x]")
+    assert(inspect([[{true, 1}], [{false, 2}]]) == "[[true: 1], [false: 2]]")
+    assert(inspect({[{true, 1}], 2}) == "{[true: 1], 2}")
+    assert(inspect([{true, [1]}, {false, [2, 3]}], [limit: 3]) == "[true: [1], false: [...]]")
+    assert(inspect([{true, 1}, {false, 2}], [limit: 1]) == "[true: 1, ...]")
+    assert(inspect(%{true => 1, false => 2}) == "%{false: 2, true: 1}")
+  end
 end
