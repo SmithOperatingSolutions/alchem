@@ -196,6 +196,16 @@ none of whose lines ran (`spec/alchem-testing-gen.md`). The aim is to
 reach every function with a test, so that the native compiler needs no
 other implementation to be trusted.
 
+`alchem fmt` is held to the repository's own programs by the gate
+`fixtures` (`harness/formatted.py`): every `.alc` file and Elixir script
+of `tests/elixir`, `tests/fixtures`, `tests/programs`, the examples and
+the benchmarks is formatted, and `alchem fmt --check` must accept what
+one pass wrote; a program of `tests/elixir`, formatted, must still print
+what Elixir prints for it, one in 54 of them on a pull request and every
+one in the nightly and requested runs. `harness/formatted-known.tsv`
+lists the programs that fail one of these, each with which and why; a
+program listed must still fail so, so the list only shrinks.
+
 How much of the library the suites run is measured by the gate `suites`
 (`harness/library_coverage.py`), which holds the
 measure where Go's coverage gate held the Go compiler's. It builds `alchem`
