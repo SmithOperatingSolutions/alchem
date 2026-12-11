@@ -164,6 +164,10 @@ WHEN={
     # The ARM64 code checked from x86-64, under QEMU. The ARM64 job runs
     # this gate on an ARM64 machine on every pull request.
     'arm64':COMPILER+['native/scripts/fetch-arm64-tools.sh'],
+    # alchem for ARM64 under QEMU, building two programs: what of
+    # native_functions needs no C compiler of ARM64. The ARM64 job runs the
+    # whole of it, libraries built and loaded, on every pull request.
+    'arm64_native_functions':COMMAND+['native/scripts/fetch-arm64-tools.sh'],
     # alchem check and fmt of 32,000 functions: the front end and the compiler.
     'check_growth':COMMAND,
     # The lexer, parser, formatter and lowering over 3,004 texts: programs

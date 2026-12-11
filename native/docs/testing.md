@@ -58,7 +58,7 @@ A pull request whose inputs passed these jobs before is not checked again
 
 ## Gates run where their files changed
 
-Four gates take minutes and are reached by few changes. Each runs where a
+Five gates take minutes and are reached by few changes. Each runs where a
 file it reads has changed since the change left `origin/main`, and in every
 nightly and requested run, a release's among them; elsewhere it is *not
 needed*, which `verify-quick.py` says at its start and in its last line,
@@ -68,6 +68,7 @@ and which is neither a pass nor a skip:
 |---|---|
 | `source_capacity` | the compiler (`implementations/alchem` but the library's packed text) |
 | `arm64`, from x86-64 under QEMU | the compiler; the ARM64 job runs this gate on an ARM64 machine on every pull request |
+| `arm64_native_functions`, from x86-64 under QEMU | the compiler and the front end; the ARM64 job runs the whole of it, with libraries built and loaded, on every pull request |
 | `check_growth` (32,000 functions against 4,000) | the compiler and the front end (`tools/`) |
 | `front_end` (lexer, parser, formatter and lowering over 3,004 texts) | the compiler, the front end, the library and the programs that dump them |
 
