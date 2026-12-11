@@ -750,7 +750,8 @@ defmodule AlchemLexer do
         firsts = Map.new(lines)
         none_yet: list[Token] = []
         nowhere: list[tuple[Token, boolean]] = []
-        heads = Enum.map(head_brackets(tokens, %Token{kind: "", text: "", line: 0, column: 0}, nowhere, none_yet), fn k -> from + place_of(code, Map.get(firsts, k.line, 0), k.column) end)
+        unopened: list[string] = []
+        heads = Enum.map(head_brackets(tokens, %Token{kind: "", text: "", line: 0, column: 0}, nowhere, unopened, none_yet), fn k -> from + place_of(code, Map.get(firsts, k.line, 0), k.column) end)
         holes = Enum.flat_map(tokens, fn k ->
           if k.kind != "template" or not String.contains?(k.text, "fn") do [] else
             start = place_of(code, Map.get(firsts, k.line, 0), k.column)
@@ -778,24 +779,42 @@ defmodule AlchemLexer do
       end
     end
   end
-  def head_brackets(tokens: list[Token], prev: Token, open: list[tuple[Token, boolean]], found: list[Token]): list[Token] do
+  # (blocks: what is open around a token, innermost first: "fn", then "fn
+  # of clauses" from its first arrow, and "do" for anything else that ends
+  # in end, Alchem's fn of typed parameters among them. A bracket first on its line starts a
+  # clause's head only where an fn of clauses is the innermost: in a cond
+  # or a case, (a |> f()) -> ... keeps its brackets.)
+  def head_brackets(tokens: list[Token], prev: Token, open: list[tuple[Token, boolean]], blocks: list[string], found: list[Token]): list[Token] do
     case tokens do
       [] -> found
       [t | rest] ->
-        if t.kind == "(" do head_brackets(rest, t, [{t, (prev.kind == "identifier" and prev.text == "fn") or prev.line < t.line} | open], found) else
-          if t.kind == "[" or t.kind == "{" or t.kind == "%{" do head_brackets(rest, t, [{t, false} | open], found) else
+        following = case rest do
+          [n | _] -> n
+          [] -> t
+        end
+        word = t.kind == "identifier" and following.kind != ":" and prev.kind != "."
+        # (An fn that has had no arrow when its do comes is one of typed
+        # parameters, whose do is its own.)
+        around = if word and t.text == "fn" do ["fn" | blocks] else
+          if word and t.text == "do" do (if blocks != [] and hd(blocks) == "fn" do ["do" | tl(blocks)] else ["do" | blocks] end) else
+            if word and t.text == "end" do (if blocks == [] do blocks else tl(blocks) end) else
+              if t.kind == "->" and blocks != [] and hd(blocks) == "fn" do ["fn of clauses" | tl(blocks)] else blocks end
+            end
+          end
+        end
+        if t.kind == "(" do
+          led = (prev.kind == "identifier" and prev.text == "fn") or (prev.line < t.line and blocks != [] and (hd(blocks) == "fn" or hd(blocks) == "fn of clauses"))
+          head_brackets(rest, t, [{t, led} | open], around, found)
+        else
+          if t.kind == "[" or t.kind == "{" or t.kind == "%{" do head_brackets(rest, t, [{t, false} | open], around, found) else
             if t.kind == ")" or t.kind == "]" or t.kind == "}" do
               case open do
-                [] -> head_brackets(rest, t, open, found)
+                [] -> head_brackets(rest, t, open, around, found)
                 [{opened, led} | outer] ->
-                  following = case rest do
-                    [n | _] -> n
-                    [] -> t
-                  end
                   headed = led and t.kind == ")" and (following.kind == "->" or (following.kind == "identifier" and following.text == "when"))
-                  head_brackets(rest, t, outer, if headed do [opened, t | found] else found end)
+                  head_brackets(rest, t, outer, around, if headed do [opened, t | found] else found end)
               end
-            else head_brackets(rest, t, open, found) end
+            else head_brackets(rest, t, open, around, found) end
           end
         end
     end
