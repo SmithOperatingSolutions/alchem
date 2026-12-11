@@ -28,6 +28,7 @@ from pathlib import Path
 import json
 import lzma
 import os
+import re
 import socket
 import subprocess
 import sys
@@ -422,6 +423,7 @@ def verify(compiler):
         scripts(alchem)
         replaced(alchem)
         streamed(alchem)
+        placed(alchem)
         # The reference pages under docs/ are what this alchem writes, from
         # spec/guide.json: the documentation is the native compiler's.
         if TREE:
@@ -508,6 +510,56 @@ def streamed(alchem):
         assert (built.returncode,built.stdout,built.stderr)==(0,b'',b''),built
         run=subprocess.run([str(root/'a')],capture_output=True,cwd=root,env=dict(env,PATH=str(root/'bin')+os.pathsep+env['PATH']),timeout=900)
         assert (run.returncode,run.stdout,run.stderr)==(0,b'peer: b connect {:ok, "a"}\npeer: ready\nwaited: :ok\na lists ["b"]\npeer ended: :gone\n',b''),('a node started with alchem run',run)
+
+
+# A file of several modules, one of them a struct the other matches, with an
+# import beside it; the same with a call nothing defines; and a test file.
+PLACED=('defmodule Score do\n  defstruct name: "", points: 0\nend\n\ndefmodule Main do\n  import "lib.alc"\n\n  def tag(s) do\n    case s do\n'
+        '      x = %Score{points: 0} -> {:none, x.name}\n      %Score{name: "b"} = x -> {:bee, x.points}\n      x -> {:other, x.name}\n    end\n  end\n\n'
+        '  def main() do\n    IO.inspect(tag(%Score{name: "a", points: 4}))\n    IO.inspect(Map.put(%{}, Lib.name(), 1))\n  end\nend\n')
+PLACED_LIB='defmodule Lib do\n  def name(): string do\n    "lib"\n  end\nend\n'
+PLACED_TEST='defmodule PlacedTest do\n  test "adds" do\n    assert 1 + 1 == 2\n  end\nend\n'
+
+
+def placed(alchem):
+    """What a program is does not depend on what its directories are called:
+    one in a directory named as a file is (x.alc, x.exs, x_test.alc, a
+    module's name, a name with a space, a link) is checked, run, built,
+    formatted and tested as the same files are anywhere else, and what is
+    said of it names the file. (A module of a file of several is read under
+    the path file.alc/Name.alc, AlchemModules.within; a directory is not
+    such a file.)"""
+    with tempfile.TemporaryDirectory(prefix='alchem-placed-') as d:
+        root=Path(d).resolve();(root/'home').mkdir()
+        bad=PLACED.replace('Map.put(%{}, Lib.name(), 1)','nope(1)')
+        files={'x.alc':PLACED,'Main.alc':PLACED,'lib.alc':PLACED_LIB,'x_test.alc':PLACED_TEST,'bad.alc':bad,'Bad.alc':bad}
+        named=['plain','x.alc','x.exs','x_test.alc','a b','Up.alc','deep/x.alc/y.alc']
+        for name in named:lay(files,root/name)
+        if os.name!='nt':
+            os.symlink(root/'plain',root/'link.alc',target_is_directory=True);named.append('link.alc')
+        env=dict(surroundings(root/'home'),ALCHEM_CACHE=str(root/'cache'))
+        def ran(name,*arguments):
+            run=subprocess.run([str(alchem),*arguments],capture_output=True,text=True,cwd=root,env=env,timeout=600)
+            there=str(Path(name));said=lambda text:re.sub(r'Finished in [0-9.]+ seconds|Randomized with seed [0-9]+','',text.replace(there+os.sep,'D'+os.sep))
+            return run.returncode,said(run.stdout),said(run.stderr)
+        # Checked in every one, by the path given and by the whole path, with
+        # what is said of a call nothing defines.
+        def checked(name):
+            return [(what,ran(name,'check',at)) for what,at in (('check',str(Path(name)/'x.alc')),('check of the whole path',str(root/name/'x.alc')),('check of a file named as a module',str(Path(name)/'Main.alc')),
+                                                                ('check of a call nothing defines',str(Path(name)/'bad.alc')),('the same in a file named as a module',str(Path(name)/'Bad.alc')))]
+        # Run, built, formatted and tested in those a module's path could be
+        # taken for.
+        def made(name):
+            built=ran(name,'build','-o',str(root/'made'),str(Path(name)/'Main.alc'))
+            return [('run',ran(name,'run',str(Path(name)/'x.alc'))),('build',built+(subprocess.run([str(root/'made')],capture_output=True,text=True,timeout=60).stdout,)),
+                    ('fmt',ran(name,'fmt','--check',str(Path(name)/'x.alc'))),('test',ran(name,'test',str(Path(name)/'x_test.alc')))]
+        plain=checked('plain');whole=made('plain')
+        refusal=lambda file:(1,'',str(root/'D'/file)+':18:16: undefined function nope\n')
+        assert [seen for _,seen in plain]==[(0,'','')]*3+[refusal('bad.alc'),refusal('Bad.alc')],plain
+        assert whole[0][1]==(0,'{:other, "a"}\n%{"lib" => 1}\n','') and whole[1][1]==(0,'','',whole[0][1][1]) and whole[2][1]==(0,'','') and whole[3][1][0]==0 and '1 test, 0 failures' in whole[3][1][1],whole
+        for name in named[1:]:
+            for (what,seen),(_,wanted) in zip(checked(name)+(made(name) if name in ('x_test.alc','Up.alc') else []),plain+whole):
+                assert seen==wanted,('in a directory named '+name,what,seen,wanted)
 
 
 def scripts(alchem):
