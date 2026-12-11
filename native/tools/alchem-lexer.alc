@@ -730,17 +730,44 @@ defmodule AlchemLexer do
     if not String.contains?(text, "\\\\") do text else
       case scan(text) do
         error(_) -> text
+        ok({tokens, _}) -> defaulted_of(text, tokens)
+      end
+    end
+  end
+  # (tokens: the text's, scanned.)
+  def defaulted_of(text: string, tokens: list[Token]): string do
+    nothing: list[tuple[integer, integer]] = [{1, 0}]
+    {_, lines} = Enum.reduce(String.split(text, "\n"), {0, nothing}, fn line, {reached, sofar} ->
+      next = reached + byte_size(line) + 1
+      {next, [{length(sofar) + 1, next} | sofar]}
+    end)
+    firsts = Map.new(lines)
+    none_yet: list[tuple[integer, integer, string]] = []
+    case Enum.sort_by(default_edits(text, firsts, tokens, none_yet), fn {start, _, _} -> start end) do
+      [] -> text
+      edits -> default_applied(text, edits, 0, "")
+    end
+  end
+  # A file as it is read (AlchemModules.read): defaulted, then unbracketed,
+  # then claused. Most files are left as they are by all three, and each
+  # scans the text it is given: here the text is scanned once for those
+  # that leave it so, and one that writes it anew gives it to the rest as
+  # they stand alone.
+  def formed(text: string): string do
+    defaults = String.contains?(text, "\\\\")
+    brackets = bracketed_head?(text)
+    clauses = clause_led?(text)
+    if not defaults and not brackets and not clauses do text else
+      case scan(text) do
+        # (None of the three touches a text that does not scan.)
+        error(_) -> text
         ok({tokens, _}) ->
-          nothing: list[tuple[integer, integer]] = [{1, 0}]
-          {_, lines} = Enum.reduce(String.split(text, "\n"), {0, nothing}, fn line, {reached, sofar} ->
-            next = reached + byte_size(line) + 1
-            {next, [{length(sofar) + 1, next} | sofar]}
-          end)
-          firsts = Map.new(lines)
-          none_yet: list[tuple[integer, integer, string]] = []
-          case Enum.sort_by(default_edits(text, firsts, tokens, none_yet), fn {start, _, _} -> start end) do
-            [] -> text
-            edits -> default_applied(text, edits, 0, "")
+          first = if defaults do defaulted_of(text, tokens) else text end
+          if first != text do claused(unbracketed(first)) else
+            second = if brackets do unbracketed_of(text, tokens) else text end
+            if second != text do claused(second) else
+              if clauses do claused_of(text, tokens) else text end
+            end
           end
       end
     end
@@ -860,22 +887,28 @@ defmodule AlchemLexer do
   # FunctionClauseError: the case's failure, raised anew as that. (An fn whose clauses all stand on the lines
   # after fn is read as it is, and so is one of typed parameters.)
   def claused(text: string): string do
-    if not Regex.match?(~r/\bfn[ \t]+[^\n]/, text) do text else
+    if not clause_led?(text) do text else
       case scan(text) do
         error(_) -> text
-        ok({tokens, _}) ->
-          nothing: list[tuple[integer, integer]] = [{1, 0}]
-          {_, lines} = Enum.reduce(String.split(text, "\n"), {0, nothing}, fn line, {reached, sofar} ->
-            next = reached + byte_size(line) + 1
-            {next, [{length(sofar) + 1, next} | sofar]}
-          end)
-          firsts = Map.new(lines)
-          none_yet: list[tuple[integer, integer, string]] = []
-          case Enum.sort_by(clause_edits(text, firsts, tokens, %Token{kind: "", text: "", line: 0, column: 0}, none_yet), fn {start, _, _} -> start end) do
-            [] -> text
-            edits -> default_applied(text, edits, 0, "")
-          end
+        ok({tokens, _}) -> claused_of(text, tokens)
       end
+    end
+  end
+  # Whether the text has an fn with something after it on its line.
+  def clause_led?(text: string): boolean do
+    Regex.match?(~r/\bfn[ \t]+[^\n]/, text)
+  end
+  def claused_of(text: string, tokens: list[Token]): string do
+    nothing: list[tuple[integer, integer]] = [{1, 0}]
+    {_, lines} = Enum.reduce(String.split(text, "\n"), {0, nothing}, fn line, {reached, sofar} ->
+      next = reached + byte_size(line) + 1
+      {next, [{length(sofar) + 1, next} | sofar]}
+    end)
+    firsts = Map.new(lines)
+    none_yet: list[tuple[integer, integer, string]] = []
+    case Enum.sort_by(clause_edits(text, firsts, tokens, %Token{kind: "", text: "", line: 0, column: 0}, none_yet), fn {start, _, _} -> start end) do
+      [] -> text
+      edits -> default_applied(text, edits, 0, "")
     end
   end
   def clause_edits(text: string, firsts: map[integer, integer], tokens: list[Token], prev: Token, found: list[tuple[integer, integer, string]]): list[tuple[integer, integer, string]] do
@@ -956,11 +989,22 @@ defmodule AlchemLexer do
   # fn of typed parameters, is followed by neither.) Those in a string's
   # \#{...} too.
   def unbracketed(text: string): string do
-    if not Regex.match?(~r/\bfn\s*\([^\n]*\)\s*(->|when\b)/, text) and not Regex.match?(~r/(^|\n)[ \t]*\([^\n]*\)\s*(->|when\b)/, text) do text else
+    if not bracketed_head?(text) do text else
       case Enum.sort(head_places(text, 0)) do
         [] -> text
         places -> spaced(text, places, 0, "")
       end
+    end
+  end
+  # Whether the text may have such a head: a bracket after fn, or first on
+  # its line, closed before an arrow or a guard.
+  def bracketed_head?(text: string): boolean do
+    Regex.match?(~r/\bfn\s*\([^\n]*\)\s*(->|when\b)/, text) or Regex.match?(~r/(^|\n)[ \t]*\([^\n]*\)\s*(->|when\b)/, text)
+  end
+  def unbracketed_of(text: string, tokens: list[Token]): string do
+    case Enum.sort(head_places_of(text, 0, tokens)) do
+      [] -> text
+      places -> spaced(text, places, 0, "")
     end
   end
   def spaced(text: string, places: list[integer], done: integer, made: string): string do
@@ -973,25 +1017,27 @@ defmodule AlchemLexer do
   def head_places(code: string, from: integer): list[integer] do
     case scan(code) do
       error(_) -> []
-      ok({tokens, _}) ->
-        nothing: list[tuple[integer, integer]] = [{1, 0}]
-        {_, lines} = Enum.reduce(String.split(code, "\n"), {0, nothing}, fn line, {reached, sofar} ->
-          next = reached + byte_size(line) + 1
-          {next, [{length(sofar) + 1, next} | sofar]}
-        end)
-        firsts = Map.new(lines)
-        none_yet: list[Token] = []
-        nowhere: list[tuple[Token, boolean]] = []
-        unopened: list[string] = []
-        heads = Enum.map(head_brackets(tokens, %Token{kind: "", text: "", line: 0, column: 0}, nowhere, unopened, none_yet), fn k -> from + place_of(code, Map.get(firsts, k.line, 0), k.column) end)
-        holes = Enum.flat_map(tokens, fn k ->
-          if k.kind != "template" or not String.contains?(k.text, "fn") do [] else
-            start = place_of(code, Map.get(firsts, k.line, 0), k.column)
-            if part(code, start, start + byte_size(k.text)) != k.text do [] else hole_places(k.text, 0, from + start) end
-          end
-        end)
-        heads ++ holes
+      ok({tokens, _}) -> head_places_of(code, from, tokens)
     end
+  end
+  def head_places_of(code: string, from: integer, tokens: list[Token]): list[integer] do
+    nothing: list[tuple[integer, integer]] = [{1, 0}]
+    {_, lines} = Enum.reduce(String.split(code, "\n"), {0, nothing}, fn line, {reached, sofar} ->
+      next = reached + byte_size(line) + 1
+      {next, [{length(sofar) + 1, next} | sofar]}
+    end)
+    firsts = Map.new(lines)
+    none_yet: list[Token] = []
+    nowhere: list[tuple[Token, boolean]] = []
+    unopened: list[string] = []
+    heads = Enum.map(head_brackets(tokens, %Token{kind: "", text: "", line: 0, column: 0}, nowhere, unopened, none_yet), fn k -> from + place_of(code, Map.get(firsts, k.line, 0), k.column) end)
+    holes = Enum.flat_map(tokens, fn k ->
+      if k.kind != "template" or not String.contains?(k.text, "fn") do [] else
+        start = place_of(code, Map.get(firsts, k.line, 0), k.column)
+        if part(code, start, start + byte_size(k.text)) != k.text do [] else hole_places(k.text, 0, from + start) end
+      end
+    end)
+    heads ++ holes
   end
   def place_of(code: string, reached: integer, column: integer): integer do
     if column <= 1 or reached >= byte_size(code) do reached else
