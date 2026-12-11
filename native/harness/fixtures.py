@@ -22,6 +22,7 @@ import sys
 import tempfile
 from elixir_forms import optioned
 import elixir_programs
+import formatted
 import library_coverage
 import threads
 
@@ -808,8 +809,11 @@ def verify(compiler, part=None):
         # (The test files of tests/fixtures are not checked here: the suites
         # compile each of them, which checks it as alchem check does, and
         # fail where one does not compile.)
-        alone = [path for folder in ('examples', 'native/tests/fixtures', 'native/tests/programs') for path in sorted((REPOSITORY / folder).rglob('*.alc')) if 'import "' not in path.read_text() and not (folder == 'native/tests/fixtures' and path.name.endswith('_test.alc'))]
-        assert len(alone) > 30, len(alone)
+        # (Nor the programs of tests/programs themselves, which the suites
+        # compile and run: the modules in its directories are checked.)
+        alone = [path for folder in ('examples', 'native/tests/fixtures', 'native/tests/programs') for path in sorted((REPOSITORY / folder).rglob('*.alc'))
+                 if 'import "' not in path.read_text() and not (folder == 'native/tests/fixtures' and path.name.endswith('_test.alc')) and not (folder == 'native/tests/programs' and path.parent == REPOSITORY / folder)]
+        assert len(alone) > 10, len(alone)
 
         # Every case below is a program of its own in a directory of its own:
         # they run side by side (harness/threads.py) and are checked in the
@@ -821,10 +825,13 @@ def verify(compiler, part=None):
             done = subprocess.run([str(alchem), *command, 'm.alc'], capture_output=True, text=True, cwd=work, env=env, timeout=600)
             return work, done
 
-        def reference(name, arguments, shown):
-            body = [f'f = &{name}', f'IO.inspect(f({arguments}))', f'g = &{name}/{1 + arguments.count(", ")}', f'IO.inspect(g({arguments}))']
-            _, done = program(f'reference-{name}', 'defmodule M do\n  def main() do\n' + ''.join(f'    {line}\n' for line in body) + '  end\nend\n', ['run'], None)
-            assert (done.returncode, done.stdout, done.stderr) == (0, optioned(f'{shown}\n{shown}\n'), ''), (name, done)
+        def references():
+            # Every reference in one program, compiled once: each bound to
+            # a name of its own, with and without its count, and called.
+            body = [line for k, (name, arguments, _) in enumerate(REFERENCES) for line in (f'f{k} = &{name}', f'IO.inspect(f{k}({arguments}))', f'g{k} = &{name}/{1 + arguments.count(", ")}', f'IO.inspect(g{k}({arguments}))')]
+            _, done = program('references', 'defmodule M do\n  def main() do\n' + ''.join(f'    {line}\n' for line in body) + '  end\nend\n', ['run'], None)
+            expected = ''.join(optioned(f'{shown}\n{shown}\n') for _, _, shown in REFERENCES)
+            assert (done.returncode, done.stdout, done.stderr) == (0, expected, ''), ([(name, got) for (name, _, _), got in zip(REFERENCES, done.stdout.split('\n')[::2])], done)
 
         def held():
             # A branch with a list that starts with none takes its type from the
@@ -1124,9 +1131,19 @@ def verify(compiler, part=None):
         ran += [(lambda i=i: tests(i, True)) for i in range(len(parts) if counts and every else 0)]
         ran += [lambda: elixir(True)] if compares and counts and every else []
         checked = [(lambda path=path: check(path)) for path in alone]
-        checked += [(lambda c=c: reference(*c)) for c in REFERENCES] + [held, kept, kept_guards, kept_fitting, kept_functions, kept_forms, kept_spelled, kept_typed, kept_with, settled, kept_keyword_blocks, refused_logic, refused_keys, refused_tested, refused_not_lists, together, regexes, flunk_marks, fetched, kv]
+        checked += [references, held, kept, kept_guards, kept_fitting, kept_functions, kept_forms, kept_spelled, kept_typed, kept_with, settled, kept_keyword_blocks, refused_logic, refused_keys, refused_tested, refused_not_lists, together, regexes, flunk_marks, fetched, kv]
         checked += [refused_tuples]
         checked += [refused_unwritten]
+
+        # alchem fmt over the repository's own programs
+        # (harness/formatted.py): each formatted in one pass that --check
+        # accepts, and those of tests/elixir run formatted, one in
+        # formatted.STEP of them here and every one in the nightly and
+        # requested runs.
+        def formats(job):
+            failed = job()
+            assert not failed, failed
+        checked += [(lambda job=job: formats(job)) for job in formatted.jobs(alchem, base, env, every)]
         # Checked in the order of the text before: the programs checked, the
         # references and the programs formatted and run, then the tests,
         # the programs and kv's tests.
@@ -1145,6 +1162,7 @@ def verify(compiler, part=None):
         said = []
         if part != 'suites':
             said.append(f'{len(alone)} programs are accepted, {len(REFERENCES)} builtins are referred to')
+            said.append(formatted.said(every))
         if part != 'checks':
             results = results[len(jobs) - len(ran):]
             counted = sum(results[:len(parts)])
