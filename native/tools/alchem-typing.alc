@@ -3860,11 +3860,16 @@ defmodule AlchemTyping do
               # x == :infinity where x is an integer: false, as Elixir's
               # values of different types are never equal (-56).
               if (op0 == "==" or op0 == "!=") and tvar?(a1) and tx(right, "Kind") == "literal" and atom_written(right) == "nil" do error(at(e, unknown_said(arg_text(left) <> " " <> op0 <> " nil", "is_nil"))) else
+              if without_none?(c, op0, left, right, a1, scope, next) do
+                note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), tx(e, "Kind") <> "\u{1F}" <> tx(left, "Name") <> "\u{1F}" <> Integer.to_string(num(right, "Line")) <> "\u{1F}" <> Integer.to_string(num(right, "Column")), -56))
+                ok({a1, a1, next})
+              else
               if apart(c, e, op0, left, right, a1, scope, next) != "" do error(at(e, op0 <> " of " <> a1 <> " and " <> apart(c, e, op0, left, right, a1, scope, next) <> ": Elixir compares an integer and a float within them by value; write the numbers of both as one kind")) else
               if differing?(c, op0, left, right, a1, scope, next) do
                 note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), tx(e, "Kind") <> "\u{1F}" <> (if op0 == "==" do "false" else "true" end) <> "\u{1F}" <> Integer.to_string(num(right, "Line")) <> "\u{1F}" <> Integer.to_string(num(right, "Column")), -56))
                 ok({"?differ", "?differ", next})
               else error(s) end
+              end
               end
               end
               end
@@ -3936,6 +3941,19 @@ defmodule AlchemTyping do
       end
     end
   end
+  # list -- other of a list of integers and one of floats, or of floats
+  # and integers: Elixir takes out a number of the same kind alone, so
+  # the list is left as it is (-56). Of a named list and a name or
+  # written names and literals.
+  def without_none?(c: Ctx, op: string, left: AlchemJson.J, right: AlchemJson.J, a: string, scope: map[string, string], f: Flow): boolean do
+    written = tx(right, "Kind") == "name" or (tx(right, "Kind") == "list" and Enum.all?(its(right, "Args"), fn m -> plain_side?(m) end))
+    if op != "--" or tx(left, "Kind") != "name" or not written or not (a in ["list[integer]", "list[float]"]) do false else
+      case quietly(c, right, scope, "", f) do
+        some(b) -> b in ["list[integer]", "list[float]"] and b != a
+        none -> false
+      end
+    end
+  end
   # == or != of a name or a literal and another of a type of its own, both
   # of types that compare.
   def differing?(c: Ctx, op: string, left: AlchemJson.J, right: AlchemJson.J, a: string, scope: map[string, string], f: Flow): boolean do
@@ -3962,9 +3980,17 @@ defmodule AlchemTyping do
         case element(collection) do
           none -> fail(e, "in requires a list, map, set or stream on the right, found " <> collection)
           some(member) ->
+            # (A number of the other kind is in none of them, as Elixir's:
+            # false, never_found.)
+            sought = if plain_side?(g(e, "Left")) and still?(g(e, "Right")) and member in ["integer", "float"] do quietly(c, g(e, "Left"), scope, "", next) else none end
+            if (case sought do
+              some(t) -> kinds_apart?(member, t)
+              none -> false
+            end) and note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), "in\u{1F}false", -56)) do typed("boolean", next) else
             case ex(c, g(e, "Left"), scope, member, false, next) do
               error(s) -> error(s)
               ok({_, after}) -> if not compare?(c, member) do fail(e, "in requires elements that support equality") else typed("boolean", after) end
+            end
             end
         end
     end
@@ -6693,6 +6719,65 @@ defmodule AlchemTyping do
   end
 
   def call(c: Ctx, e: AlchemJson.J, scope: map[string, string], want: string, st: boolean, f: Flow): result[tuple[string, Flow], tuple[string, string]] do
+    case never_found(c, e, scope, f) do
+      some(done) -> done
+      none -> call_found(c, e, scope, want, st, f)
+    end
+  end
+  # An integer and a float: Elixir never finds one where it looks for the
+  # other by its kind too, in a list, among a map's keys and in a set.
+  # A name, a literal, or a list or a range written of those: what
+  # nothing is lost by not working out.
+  def still?(e: AlchemJson.J): boolean do
+    plain_side?(e) or (tx(e, "Kind") == "list" and Enum.all?(its(e, "Args"), fn m -> plain_side?(m) end)) or (tx(e, "Kind") == "range" and plain_side?(g(e, "Left")) and plain_side?(g(e, "Right")) and Enum.all?(its(e, "Args"), fn m -> plain_side?(m) end))
+  end
+  def kinds_apart?(a: string, b: string): boolean do
+    (a == "integer" and b == "float") or (a == "float" and b == "integer")
+  end
+  # A list, a map's keys or a set searched for a number of the other kind
+  # (Enum.member?([1.0, 2.0], 1), Map.get(%{1 => :a}, 1.0), List.delete):
+  # Elixir compares a number there by its kind too, so it is never found.
+  # The call is given as what it gives then (-56): false, the list or
+  # the map as it is, nil or the default. Of arguments that are names
+  # and literals, which nothing is lost by not working out; of others
+  # the call is refused with its place, as before.
+  def never_found(c: Ctx, e: AlchemJson.J, scope: map[string, string], f: Flow): option[result[tuple[string, Flow], tuple[string, string]]] do
+    name = tx(e, "Name")
+    args = its(e, "Args")
+    falsely = ["Enum.member?", "MapSet.member?", "Map.has_key?"]
+    kept = ["List.delete", "Map.delete", "MapSet.delete"]
+    if not (name in falsely or name in kept or name == "Map.get") or Map.has_key?(c.functions, name) or truth(e, "Piped") or length(args) < 2 or length(args) > 3 or (length(args) == 3 and name != "Map.get") or not Enum.all?(args, fn a -> still?(a) end) do none else
+      first = hd(args)
+      case {quietly(c, first, scope, "", f), quietly(c, Enum.at(args, 1, nojson()), scope, "", f)} do
+        {some(holder), some(sought)} ->
+          {head, parts} = split(holder)
+          within = if String.starts_with?(name, "Map.") do (if head == "map" and length(parts) == 2 do Enum.at(parts, 0, "") else "" end) else
+            case element(holder) do
+              some(member) -> if head == "map" or (String.starts_with?(name, "MapSet.") and head != "set") or (String.starts_with?(name, "List.") and head != "list") do "" else member end
+              none -> ""
+            end
+          end
+          if not kinds_apart?(within, sought) do none else
+            valued = Enum.at(parts, 1, "")
+            given: tuple[string, string] = if name in falsely do {"false", "boolean"} else
+              if name in kept do {if tx(first, "Kind") == "name" do tx(first, "Name") else "" end, holder} else
+                if length(args) == 2 do {if tx(first, "Kind") == "name" do "Kernel._never_got(" <> tx(first, "Name") <> ")" else "" end, if String.starts_with?(valued, "option[") do valued else "option[" <> valued <> "]" end} else
+                  otherwise = Enum.at(args, 2, nojson())
+                  {if quietly(c, otherwise, scope, valued, f) == some(valued) do (if tx(otherwise, "Kind") == "name" do tx(otherwise, "Name") else literal_written(otherwise) end) else "" end, valued}
+                end
+              end
+            end
+            {written, result} = given
+            if written == "" do none else
+              note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), "call\u{1F}" <> written, -56))
+              some(typed(result, f))
+            end
+          end
+        _ -> none
+      end
+    end
+  end
+  def call_found(c: Ctx, e: AlchemJson.J, scope: map[string, string], want: string, st: boolean, f: Flow): result[tuple[string, Flow], tuple[string, string]] do
     # (IO.inspect of a rescue arm's name is written as the exception, rescued_inspect.)
     if inspect_options(e) != [] do inspect_optioned(c, e, scope, f) else
     if device_shown?(c, e, scope, f) do call(c, device_shown(c, e), scope, want, st, f) else
@@ -12695,6 +12780,23 @@ defmodule AlchemTyping do
     e = if tx(last, "Kind") == "literal" do last else g(last, "Expr") end
     if tx(e, "Kind") == "literal" do atom_written(e) else "" end
   end
+  # An arm of a pinned number of the other kind than the value's (^f of
+  # a float over an integer): Elixir's clause that never matches. The
+  # compiler is given it as _ when false (-56), an arm no value takes.
+  def unpinned(c: Ctx, s: AlchemJson.J, arm: AlchemJson.J, typ: string, scope: map[string, string]): AlchemJson.J do
+    pj = g(arm, "Pattern")
+    # (Not the case match?(^f, x) is read as, which stands where the
+    # match? does: that is refused with its place, as before.)
+    made = case its(arm, "Body") do
+      [first | _] -> num(first, "Line") == num(s, "Line") and num(first, "Column") == num(s, "Column")
+      [] -> false
+    end
+    if tx(pj, "Kind") != "pin" or made or tx(s, "Name") != "" or not AlchemJson.null?(g(arm, "Guard")) or not kinds_apart?(Map.get(scope, tx(pj, "Name"), ""), typ) do arm else
+      note(c, Note.tagged(current_source(c), num(pj, "Line"), num(pj, "Column"), "pin\u{1F}_ when false", -56))
+      never = expression("literal", pj, [{"Value", AlchemJson.put_all(AlchemParse.literal("boolean"), [{"Boolean", AlchemJson.bool(false)}])}])
+      AlchemJson.put_all(arm, [{"Pattern", AlchemJson.put(pj, "Kind", AlchemJson.str("wildcard"))}, {"Guard", never}])
+    end
+  end
   def case_statement(c: Ctx, s: AlchemJson.J, typ: string, scope: map[string, string], result: string, f: Flow): result[tuple[boolean, map[string, string], Flow], tuple[string, string]] do
     otherwise = tx(s, "Name") == "with-else"
     if tx(s, "Name") == "receive" and typ == message_type() do after_atoms_noted(c, s) end
@@ -12705,7 +12807,7 @@ defmodule AlchemTyping do
       error(stop) -> error(stop)
       ok(written) ->
         if otherwise do with_arms_noted(c, s, written, typ) end
-        arms = Enum.map(written, fn arm -> narrowed(c, arm, typ) end)
+        arms = Enum.map(written, fn arm -> unpinned(c, s, narrowed(c, arm, typ), typ, scope) end)
         if otherwise and arms == [] do error(mark(at(s, "no else arm of this with handles a " <> typ <> " that does not match its clause"), f)) else
           checked: list[tuple[Pat, boolean]] = []
           start: result[tuple[list[tuple[Pat, boolean]], boolean, boolean, Flow, list[AlchemJson.J]], tuple[string, string]] = ok({checked, false, true, f, none_json()})
