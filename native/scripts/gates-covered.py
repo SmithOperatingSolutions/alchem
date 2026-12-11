@@ -114,8 +114,9 @@ def problems(workflow, suite, gates, shard, when, files, imported, touched):
     if when and (SINCE not in text or 'fetch-depth: 2' not in text):
         said.append(f'the jobs without Go or Rust do not know what a pull request changed: fetch-depth: 2 and {SINCE}')
     arm = x86.partition('- name: ARM64\n')[2].partition('- name:')[0].partition('defaults:')[0]
-    if 'arm64' in when and not re.search(r'^\s+gates: arm64$', arm, re.M):
-        said.append('the ARM64 job does not ask for the gates named arm64, which runs them whatever changed: arm64 would run only where its files changed')
+    for g in when:
+        if 'arm64' in g and not re.search(r'^\s+gates: arm64$', arm, re.M):
+            said.append(f'the ARM64 job does not ask for the gates named arm64, which runs them whatever changed: {g} would run only where its files changed')
     if 'front_end' in when:
         for name in imported:
             if not touched(when['front_end'], [name]):

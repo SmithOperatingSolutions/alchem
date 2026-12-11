@@ -661,11 +661,22 @@ def prepare(out, compiler):
 def check_one(directory, compiler, number, name, runner):
     d = Path(tempfile.mkdtemp())
     why = check_in(d, compiler, directory, read_case(directory, number), runner)
-    # A process the program left running holds p.exe on Windows.
-    try:
-        shutil.rmtree(d)
-    except OSError as e:
-        held = f'a process of it outlived it, holding {Path(e.filename).name}'
+    # A process the program left running holds p.exe on Windows. The
+    # program's own image is let go a moment after it is seen to have ended
+    # (the system is still taking the process down: one run in 2,260 of a
+    # program that starts none, gate/processes/119, was found holding it),
+    # so the directory is tried for three seconds before a process is said
+    # to have outlived the program; one left running holds it far longer.
+    held = None
+    for attempt in range(30):
+        try:
+            shutil.rmtree(d)
+            held = None
+            break
+        except OSError as e:
+            held = f'a process of it outlived it, holding {Path(e.filename).name}'
+            time.sleep(0.1)
+    if held:
         why = f'{why}; {held}' if why else held
     return name, why
 
