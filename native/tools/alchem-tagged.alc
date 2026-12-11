@@ -3704,8 +3704,11 @@ defmodule AlchemTagged do
         args = Enum.map(Enum.zip(Enum.drop(bounds, -1), tl(bounds)), fn {a, b} -> String.trim(binary_part(text, a + 1, b - a - 1)) end)
         pat = hd(args)
         asserting = String.starts_with?(word, "assert")
-        waits = Enum.at(args, 1, if String.ends_with?(word, "received") do "0" else "100" end)
-        failure = Enum.at(args, 2, if asserting do inspect("Assertion failed, no matching message after " <> waits <> "ms") else inspect("Unexpectedly received message") end)
+        # (assert_received and refute_received wait for nothing: what
+        # follows their pattern is the failure's message, as Elixir's.)
+        now = String.ends_with?(word, "received")
+        waits = if now do "0" else Enum.at(args, 1, "100") end
+        failure = Enum.at(args, if now do 1 else 2 end, if asserting do inspect("Assertion failed, no matching message after " <> waits <> "ms") else inspect("Unexpectedly received message") end)
         # (The pattern stays where it is written, so that what the checker
         # notes of it stands where it did: the receive's head is padded to
         # the length of the name and its bracket.)
@@ -3750,7 +3753,8 @@ defmodule AlchemTagged do
     String.trim(line) != ""
   end
   def receive_tail_plain(asserting: boolean, waits: string, failure: string): string do
-    if asserting do " -> IO.write(\"\") after " <> waits <> " -> raise(" <> failure <> ") end" else " -> raise(" <> failure <> ") after " <> waits <> " -> IO.write(\"\") end" end
+    # (The failure is ExUnit's AssertionError, as flunk's is.)
+    if asserting do " -> IO.write(\"\") after " <> waits <> " -> flunk(" <> failure <> ") end" else " -> flunk(" <> failure <> ") after " <> waits <> " -> IO.write(\"\") end" end
   end
   def received_name(line: integer, column: integer): string do
     "received_" <> Integer.to_string(line) <> "_" <> Integer.to_string(column)
