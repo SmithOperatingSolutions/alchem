@@ -1,0 +1,175 @@
+#!/usr/bin/env python3
+"""alchem fmt over the repository's own programs: it never changes what a
+program means, and one pass gives what --check accepts.
+
+The programs are the .alc files and the Elixir scripts of DIRS, as they
+are written there, none written for this check. Of each:
+
+  settled   alchem fmt takes it, and alchem fmt --check then accepts what
+            that wrote (so a second pass would change nothing);
+  ran       for a program of tests/elixir, which has what Elixir prints
+            for it recorded (harness/elixir_programs.py): formatted, it
+            still prints that and ends with the same status.
+
+settled is checked of every program wherever the gate fixtures runs
+(harness/fixtures.py), the programs formatted a part at a time by one
+alchem; ran of one program in STEP there, and of every one in the nightly
+and requested runs (ALCHEM_EVERY_GATE), since a program compiled and run
+takes some forty times what formatting it takes.
+
+harness/formatted-known.tsv lists the programs that fail one of these,
+each with which and why. A program not listed must pass; one listed must
+still fail in the way its line says, so the list only shrinks: a program
+that passes now is taken out with the change that mended it.
+"""
+from pathlib import Path
+import shutil
+import subprocess
+
+import elixir_programs
+
+ROOT = Path(__file__).resolve().parents[1]
+REPOSITORY = ROOT.parent
+DIRS = ('native/tests/elixir', 'native/tests/fixtures', 'native/tests/programs', 'native/examples', 'examples', 'benchmarks/alchem')
+KNOWN = ROOT / 'harness/formatted-known.tsv'
+PARTS = 8
+# Of the programs of tests/elixir, in the order of their names, one in STEP
+# is run formatted on a pull request.
+STEP = 54
+
+
+def corpus():
+    """The programs, as paths from the repository's root, in order."""
+    found = [path.relative_to(REPOSITORY).as_posix() for folder in DIRS for path in (REPOSITORY / folder).rglob('*') if path.suffix in ('.alc', '.exs') and path.is_file()]
+    assert len(found) > 800, len(found)
+    return sorted(found)
+
+
+def known():
+    """{path: (kind, cause)} of harness/formatted-known.tsv: kind is
+    refused (alchem fmt does not take the file), unsettled (--check does
+    not accept one pass) or differs (formatted, it does not print what it
+    printed)."""
+    listed = {}
+    for line in KNOWN.read_text().splitlines():
+        if not line.strip() or line.startswith('#'):
+            continue
+        path, kind, cause = line.split('\t')
+        assert kind in ('refused', 'unsettled', 'differs') and cause and path not in listed, line
+        listed[path] = (kind, cause)
+    return listed
+
+
+def fmt(alchem, work, names, env, check=False):
+    return subprocess.run([str(alchem), 'fmt'] + (['--check'] if check else []) + names, capture_output=True, text=True, cwd=work, env=env, timeout=900)
+
+
+def laid(base, name, paths):
+    """The programs copied under base/name, each at its path."""
+    work = Path(base) / 'formatted' / name
+    for path in paths:
+        (work / path).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy(REPOSITORY / path, work / path)
+    return work
+
+
+def settled(alchem, base, env, part):
+    """Part part of PARTS of the programs not listed as refused or
+    unsettled: formatted together by one alchem and then checked by one;
+    where either fails, each alone, to name those that fail. What failed."""
+    listed = known()
+    paths = [path for path in corpus() if listed.get(path, ('', ''))[0] not in ('refused', 'unsettled')][part::PARTS]
+    work = laid(base, f'settled-{part}', paths)
+    done = fmt(alchem, work, paths, env)
+    # (A program that one pass leaves as it is, --check accepts: those it
+    # changed are checked.)
+    changed = [path for path in paths if (work / path).read_bytes() != (REPOSITORY / path).read_bytes()]
+    checked = (fmt(alchem, work, changed, env, True) if changed else subprocess.CompletedProcess([], 0, '', '')) if done.returncode == 0 else done
+    if (checked.returncode, checked.stdout, checked.stderr) == (0, '', ''):
+        return []
+    failed = []
+    alone = laid(base, f'settled-{part}-alone', paths)
+    for path in paths:
+        one = fmt(alchem, alone, [path], env)
+        if one.returncode != 0:
+            failed.append((path, 'alchem fmt refuses it', (one.stdout + one.stderr)[-300:]))
+            continue
+        again = fmt(alchem, alone, [path], env, True)
+        if again.returncode != 0:
+            failed.append((path, 'alchem fmt --check does not accept what one pass of alchem fmt wrote', (again.stdout + again.stderr)[-300:]))
+    return failed or [('part %d' % part, 'failed together and not alone', (checked.stdout + checked.stderr)[-300:])]
+
+
+def still(alchem, base, env):
+    """The programs listed as refused or unsettled fail so still: those
+    that do not."""
+    failed = []
+    listed = {path: kind for path, (kind, _) in known().items() if kind in ('refused', 'unsettled')}
+    missing = sorted(set(listed) - set(corpus()))
+    assert not missing, ('harness/formatted-known.tsv lists files that are gone', missing)
+    work = laid(base, 'still', sorted(listed))
+    for path, kind in sorted(listed.items()):
+        one = fmt(alchem, work, [path], env)
+        now = 'refused' if one.returncode != 0 else ('unsettled' if fmt(alchem, work, [path], env, True).returncode != 0 else 'settled')
+        if now != kind:
+            failed.append((path, f'listed as {kind} in harness/formatted-known.tsv and {now} now' + (': take it out' if now == 'settled' else ': list it so')))
+    return failed
+
+
+def programs(every):
+    """The programs of tests/elixir run formatted: every one, or one in
+    STEP of them as Alchem writes them, and those listed as differing."""
+    stems = sorted(path.stem for path in elixir_programs.PROGRAMS.glob('*.alc'))
+    listed = known()
+    chosen = []
+    for k, stem in enumerate(stems):
+        for suffix in ('.alc', '.exs'):
+            path = f'native/tests/elixir/{stem}{suffix}'
+            kind = listed.get(path, ('', ''))[0]
+            if kind in ('refused', 'unsettled') or (suffix == '.exs' and stem in elixir_programs.WRITTEN):
+                continue
+            if every or kind == 'differs' or (k % STEP == 0 and suffix == '.alc'):
+                chosen.append(path)
+    return chosen
+
+
+def ran(alchem, base, env, path):
+    """One program of tests/elixir formatted and run: what failed."""
+    source = REPOSITORY / path
+    # (No dot in the directory's name: a program in a directory named as
+    # a file is, m.alc/m.alc, is not compiled as it is elsewhere.)
+    work = Path(base) / 'formatted' / ('ran-' + source.name.replace('.', '-'))
+    work.mkdir(parents=True)
+    shutil.copy(source, work / source.name)
+    if (source.parent / source.stem).is_dir():
+        shutil.copytree(source.parent / source.stem, work / source.stem)
+    given = source.with_suffix('.stdin').read_bytes() if source.with_suffix('.stdin').exists() else b''
+    status = int(source.with_suffix('.status').read_text()) if source.with_suffix('.status').exists() else 0
+    expected = source.with_suffix('.stdout').read_bytes()
+    done = fmt(alchem, work, [source.name], env)
+    assert done.returncode == 0, (path, done.stdout + done.stderr)
+    command = [str(alchem), 'run', source.name] if source.suffix == '.alc' else [str(alchem), source.name]
+    made = subprocess.run(command, cwd=work, capture_output=True, timeout=300, input=given, env=env)
+    same = (made.stdout, made.returncode) == (expected, status)
+    differing = known().get(path, ('', ''))[0] == 'differs'
+    if differing and same:
+        return [(path, 'listed as differing in harness/formatted-known.tsv, and formatted it prints what it printed: take it out')]
+    if not differing and not same:
+        return [(path, 'formatted, it does not print what it printed', made.stdout.decode(errors='replace')[-600:], made.returncode, made.stderr.decode(errors='replace')[-600:])]
+    return []
+
+
+def jobs(alchem, base, env, every):
+    """What the gate fixtures runs side by side: each gives what failed."""
+    made = [(lambda part=part: settled(alchem, base, env, part)) for part in range(PARTS)]
+    made.append(lambda: still(alchem, base, env))
+    made += [(lambda path=path: ran(alchem, base, env, path)) for path in programs(every)]
+    return made
+
+
+def said(every):
+    listed = known()
+    kinds = [kind for kind, _ in listed.values()]
+    return (f'alchem fmt: {len(corpus()) - kinds.count("refused") - kinds.count("unsettled")} programs formatted in one pass that --check accepts '
+            f'({kinds.count("refused")} listed as refused, {kinds.count("unsettled")} as unsettled), {len(programs(every)) - kinds.count("differs")} of tests/elixir print what Elixir prints once formatted '
+            f'({kinds.count("differs")} listed as differing)')

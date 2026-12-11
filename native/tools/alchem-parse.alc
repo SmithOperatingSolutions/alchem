@@ -418,6 +418,36 @@ defmodule AlchemParse do
       error(why) -> error(why)
     end
   end
+  # A type as it is read and, when formatting, as it is written where that
+  # is something else (Elixir's String.t() and integer(), a record's
+  # %{name: type, ...}): its text without its blanks, for the formatter to
+  # write back; "" for a type read as it is written.
+  def type_both(given: P): result[tuple[tuple[string, string], P], string] do
+    case type_name(given) do
+      ok({t, p}) -> ok({{t, type_spelled(given, p, t)}, p})
+      error(why) -> error(why)
+    end
+  end
+  def type_spelled(given: P, p: P, read: string): string do
+    case {offset(p, peek(given)), offset(p, p.last)} do
+      {some(from), some(to)} ->
+        written = unblanked(binary_part(p.source, from, to + byte_size(p.last.text) - from))
+        if written == read do "" else written end
+      _ -> ""
+    end
+  end
+  def unblanked(written: string): string do
+    lines = Enum.map(String.split(written, "\n"), fn line -> hd(String.split(line, "#")) end)
+    String.replace(String.replace(String.replace(Enum.join(lines, ""), " ", ""), "\t", ""), "\r", "")
+  end
+  # A type as the formatter writes it: as written where that is kept.
+  def type_text(read: string, spelled: string): string do
+    if spelled == "" do String.replace(read, ",", ", ") else String.replace(String.replace(spelled, ",", ", "), ":", ": ") end
+  end
+  # The node with its type as written under key, where there is one.
+  def spelt(node: AlchemJson.J, key: string, spelled: string): AlchemJson.J do
+    if spelled == "" do node else added(node, [{key, s(spelled)}]) end
+  end
   # %{name: type, ...}: the record of those keys.
   def record_type(given: P): result[tuple[string, P], string] do
     with ok(p0) <- descend(given),
@@ -1617,11 +1647,11 @@ end
          ok({params, p2}) <- (if peek(p1).kind != ")" do typed_params(p1, []) else ok({[], p1}) end),
          ok({_, p3}) <- expect(p2, ")", ""),
          ok({_, p4}) <- expect(p3, ":", ""),
-         ok({result_type, p5}) <- type_name(p4),
+         ok({{result_type, spelled}, p5}) <- type_both(p4),
          ok({_, p6}) <- expect(p5, "identifier", "do"),
          ok({body, p7}) <- block(%P{p6 | in_arm: false, cond_arms: false, capture: -1}, false),
          ok({_, p8}) <- expect(p7, "identifier", "end") do
-      ok({set(e, [{"Params", made(params)}, {"ReturnType", s(result_type)}, {"Body", made(body)}]), %P{p8 | in_arm: p.in_arm, cond_arms: p.cond_arms, capture: p.capture}})
+      ok({spelt(set(e, [{"Params", made(params)}, {"ReturnType", s(result_type)}, {"Body", made(body)}]), "ReturnTypeWritten", spelled), %P{p8 | in_arm: p.in_arm, cond_arms: p.cond_arms, capture: p.capture}})
     else
       error(why) -> error(why)
     end
@@ -1629,8 +1659,8 @@ end
   def typed_params(p: P, done: list[AlchemJson.J]): result[tuple[list[AlchemJson.J], P], string] do
     with ok({name, p1}) <- expect(p, "identifier", ""),
          ok({_, p2}) <- expect(p1, ":", ""),
-         ok({type, p3}) <- type_name(p2) do
-      param = set(parameter(name.line, name.column), [{"Name", s(name.text)}, {"Type", s(type)}])
+         ok({{type, spelled}, p3}) <- type_both(p2) do
+      param = spelt(set(parameter(name.line, name.column), [{"Name", s(name.text)}, {"Type", s(type)}]), "TypeWritten", spelled)
       if peek(p3).kind != "," do ok({Enum.reverse([param | done]), p3}) else typed_params(adv(p3), [param | done]) end
     else
       error(why) -> error(why)
@@ -2051,12 +2081,12 @@ end
           if t.kind == "identifier" and receive_form?(t.text) and next.kind == "(" do receive(adv_n(p, 2), t, st) else
             if assignment_start?(p) do
               with ok({pat, p1}) <- pattern_of(p) do
-                typed: result[tuple[string, P], string] = if peek(p1).kind == ":" do type_name(adv(p1)) else ok({"", p1}) end
-                with ok({declared, p2}) <- typed,
+                typed: result[tuple[tuple[string, string], P], string] = if peek(p1).kind == ":" do type_both(adv(p1)) else ok({{"", ""}, p1}) end
+                with ok({{declared, spelled}, p2}) <- typed,
                      ok({_, p3}) <- expect(p2, "=", ""),
                      ok({e, p4}) <- expr_at(p3, 0),
                      ok({done_e, p5}) <- do_block(p4, e) do
-                  ok({set(st, [{"Pattern", pat}, {"Kind", s("bind")}, {"Name", get(pat, "Name")}, {"Declared", s(declared)}, {"Expr", done_e}]), p5})
+                  ok({spelt(set(st, [{"Pattern", pat}, {"Kind", s("bind")}, {"Name", get(pat, "Name")}, {"Declared", s(declared)}, {"Expr", done_e}]), "DeclaredWritten", spelled), p5})
                 else
                   error(why) -> error(why)
                 end
@@ -2545,9 +2575,9 @@ end
   def handler_value(p: P): result[tuple[AlchemJson.J, P], string] do
     t = peek(p)
     if t.kind == "identifier" and ahead(p, 1).kind == ":" and binding_name?(t.text) do
-      case type_name(adv_n(p, 2)) do
+      case type_both(adv_n(p, 2)) do
         error(why) -> error(why)
-        ok({type, p1}) -> ok({set(pattern(t.line, t.column), [{"Kind", s("typed")}, {"Name", s(t.text)}, {"Type", s(type)}]), p1})
+        ok({{type, spelled}, p1}) -> ok({spelt(set(pattern(t.line, t.column), [{"Kind", s("typed")}, {"Name", s(t.text)}, {"Type", s(type)}]), "TypeWritten", spelled), p1})
       end
     else pattern_of(p) end
   end
@@ -2601,9 +2631,9 @@ end
           ok({set(pattern(t.line, t.column), [{"Kind", s("in")}, {"Name", s("_")}, {"Type", s(t.text)}, {"Index", n(1)}]), adv(p0)})
         else
         if t.kind == "identifier" and next.kind == ":" and binding_name?(t.text) do
-          case type_name(adv_n(p0, 2)) do
+          case type_both(adv_n(p0, 2)) do
             error(why) -> error(why)
-            ok({type, p1}) -> ok({set(pattern(t.line, t.column), [{"Kind", s("typed")}, {"Name", s(t.text)}, {"Type", s(type)}]), p1})
+            ok({{type, spelled}, p1}) -> ok({spelt(set(pattern(t.line, t.column), [{"Kind", s("typed")}, {"Name", s(t.text)}, {"Type", s(type)}]), "TypeWritten", spelled), p1})
           end
         else pattern_of(p0) end
         end
@@ -2907,9 +2937,9 @@ end
          ok({_, p2}) <- (if bare and not is_extern do ok({peek(p1), p1}) else expect(p1, "(", "") end),
          ok({params, p3}) <- (if bare and not is_extern do ok({[], p2}) else (if peek(p2).kind != ")" do function_params(p2, is_extern, []) else ok({[], p2}) end) end),
          ok({_, p4}) <- (if bare and not is_extern do ok({peek(p3), p3}) else expect(p3, ")", "") end) do
-      typed = if peek(p4).kind == ":" do type_name(adv(p4)) else ok({"void", p4}) end
-      with ok({type, p5}) <- typed do
-        f0 = set(function(name.line, name.column), [{"Name", s(name.text)}, {"Type", s(type)}, {"Private", b(private)}, {"Params", made(params)}])
+      typed = if peek(p4).kind == ":" do type_both(adv(p4)) else ok({{"void", ""}, p4}) end
+      with ok({{type, spelled}, p5}) <- typed do
+        f0 = spelt(set(function(name.line, name.column), [{"Name", s(name.text)}, {"Type", s(type)}, {"Private", b(private)}, {"Params", made(params)}]), "TypeWritten", spelled)
         # (Written without brackets, def load do: so when formatting, which
         # writes it back so, as mix format does.)
         f = if bare and not is_extern and p.source != "" do added(f0, [{"Bare", b(true)}]) else f0 end
@@ -3018,8 +3048,8 @@ end
     with ok({pat, p1}) <- bound_pattern(p) do
       base = pattern_parameter(pat)
       typed = if peek(p1).kind == ":" do
-        case type_name(adv(p1)) do
-          ok({type, p2}) -> ok({set(base, [{"Type", s(type)}]), p2})
+        case type_both(adv(p1)) do
+          ok({{type, spelled}, p2}) -> ok({spelt(set(base, [{"Type", s(type)}]), "TypeWritten", spelled), p2})
           error(why) -> error(why)
         end
       else ok({base, p1}) end
@@ -3157,8 +3187,8 @@ end
       if not member_name?(label.text) do error(problem(label.line, label.column, "invalid field name " <> quoted(label.text))) else
         if label.text in seen do error(problem(label.line, label.column, "duplicate field " <> label.text)) else
           with ok({_, p2}) <- expect(p1, ":", ""),
-               ok({type, p3}) <- type_name(p2) do
-            f = set(parameter(label.line, label.column), [{"Name", s(label.text)}, {"Type", s(type)}])
+               ok({{type, spelled}, p3}) <- type_both(p2) do
+            f = spelt(set(parameter(label.line, label.column), [{"Name", s(label.text)}, {"Type", s(type)}]), "TypeWritten", spelled)
             if kind == "struct" and peek(p3).kind == "=" do
               with ok({value, p4}) <- expr_at(adv(p3), 0) do ok({set(f, [{"Default", value}]), p4}) else
   error(why) -> error(why)
@@ -3426,9 +3456,9 @@ end
              ok({params, p4}) <- protocol_params(p3, []),
              ok({_, p5}) <- expect(p4, ")", "") do
           if params == [] do error(problem(function.line, function.column, "a protocol function takes at least the value it is called on")) else
-            typed = if peek(p5).kind == ":" do type_name(adv(p5)) else ok({"void", p5}) end
-            with ok({type, p6}) <- typed do
-              protocol_functions(p6, protocol, done ++ [obj([{"Name", s(function.text)}, {"Type", s(type)}, {"Params", strs(params)}])])
+            typed = if peek(p5).kind == ":" do type_both(adv(p5)) else ok({{"void", ""}, p5}) end
+            with ok({{type, spelled}, p6}) <- typed do
+              protocol_functions(p6, protocol, done ++ [spelt(obj([{"Name", s(function.text)}, {"Type", s(type)}, {"Params", strs(params)}]), "TypeWritten", spelled)])
             else
               error(why) -> error(why)
             end
@@ -3444,14 +3474,16 @@ end
   def protocol_params(p: P, done: list[string]): result[tuple[list[string], P], string] do
     if peek(p).kind == ")" do ok({done, p}) else
       with ok({param, p1}) <- expect(p, "identifier", "") do
+        # (When formatting, a parameter's type as it is written goes with its
+        # name, for the formatter to write back.)
         typed = if peek(p1).kind == ":" do
-          case type_name(adv(p1)) do
-            ok({_, p2}) -> ok(p2)
+          case type_both(adv(p1)) do
+            ok({{type, spelled}, p2}) -> ok({if p.keep do param.text <> ": " <> type_text(type, spelled) else param.text end, p2})
             error(why) -> error(why)
           end
-        else ok(p1) end
-        with ok(p2) <- typed do
-          if peek(p2).kind != "," do ok({done ++ [param.text], p2}) else protocol_params(adv(p2), done ++ [param.text]) end
+        else ok({param.text, p1}) end
+        with ok({shown, p2}) <- typed do
+          if peek(p2).kind != "," do ok({done ++ [shown], p2}) else protocol_params(adv(p2), done ++ [shown]) end
         else
           error(why) -> error(why)
         end
@@ -3470,9 +3502,10 @@ end
         ok({_, p2}) ->
           word = peek(p2)
           if word.text != "for" or ahead(p2, 1).kind != ":" do error(problem(word.line, word.column, "defimpl names a protocol and a type: defimpl " <> protocol.text <> ", for: Type do")) else
-            with ok({target, p3}) <- type_name(adv_n(p2, 2)),
+            with ok({{target, spelled}, p3}) <- type_both(adv_n(p2, 2)),
                  ok({_, p4}) <- expect(p3, "identifier", "do"),
-                 ok({functions, p5}) <- implemented(p4, protocol.text, target, index, []) do
+                 ok({read, p5}) <- implemented(p4, protocol.text, target, index, []) do
+              functions = Enum.map(read, fn f -> spelt(f, "ForWritten", spelled) end)
               if functions == [] do error(problem(start.line, start.column, "defimpl " <> protocol.text <> ", for: " <> target <> " defines no functions")) else
                 {ending, p6} = notes(p5, peek(p5))
                 with ok({_, p7}) <- expect(note_as(p6, "ends:impl:$" <> protocol.text <> "$#{index}", ending), "identifier", "end") do
@@ -3501,7 +3534,9 @@ end
           if text(first, "Type") != "" and text(first, "Type") != target do
             error(problem(line_of(first), column_of(first), "the first parameter of " <> protocol <> "." <> name <> " is the " <> target <> " it is implemented for, not " <> text(first, "Type")))
           else
-            typed_first = if text(first, "Type") == "" do set(first, [{"Type", s(target)}]) else first end
+            # (Not when formatting, which writes the parameter back as it
+            # is written.)
+            typed_first = if text(first, "Type") == "" and not p.keep do set(first, [{"Type", s(target)}]) else first end
             made_f = set(f, [{"Comments", made_strs(above)}, {"Params", AlchemJson.J.list([typed_first | tl(params)])}, {"Protocol", s(protocol)}, {"ProtocolFunction", s(name)}, {"For", s(target)}, {"Name", s(name <> "$" <> protocol <> "$#{index}")}])
             implemented(p1, protocol, target, index, done ++ [made_f])
           end
@@ -4418,7 +4453,7 @@ end
     else m.functions end
     obj([{"Leading", made_strs(m.leading)}, {"Trailing", made_strs(m.trailing)}, {"Doctests", made_strs(m.doctests)}, {"ModuleDoc", s(m.module_doc)},
       {"Library", b(false)}, {"Protocols", made(m.protocols)}, {"Macros", made(m.macros)}, {"Uses", made(m.uses)}, {"GroupTags", map_of(m.group_tags)},
-      {"Constants", made(m.constants)}, {"Remotes", nul()}, {"Fetched", b(false)}, {"Replaced", nul()}, {"Types", made(record_decls(p.records) ++ m.types)},
+      {"Constants", made(m.constants)}, {"Remotes", nul()}, {"Fetched", b(false)}, {"Replaced", nul()}, {"Types", made((if p.keep do [] else record_decls(p.records) end) ++ m.types)},
       {"Requires", made(m.requires)}, {"Imports", made_strs(m.imports)}, {"ImportPositions", made(m.import_positions)},
       {"ModuleLine", n(m.line)}, {"ModuleColumn", n(m.column)}, {"Source", s("")}, {"Functions", made(Enum.map(if p.keep do functions else specced(headed(functions), m.specs) end, fn f -> imported_from(texts_dropped(f), Enum.filter(Enum.map(m.directives, fn d -> text(d, "Spec") end), fn spec -> spec != "" end)) end))},
       {"Statements", if null?(statements) do nul() else AlchemJson.J.list(shown_output) end}, {"Module", s(m.name)}, {"Output", s(output)},

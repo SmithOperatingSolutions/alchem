@@ -22,6 +22,7 @@ import sys
 import tempfile
 from elixir_forms import optioned
 import elixir_programs
+import formatted
 import library_coverage
 import threads
 
@@ -356,6 +357,99 @@ KEPT_SPELLED = '''defmodule Spelled do
       end ++ [3]
 
     {s, b}
+  end
+end
+'''
+
+
+# Types as they are written, which alchem fmt gives back as they are: a
+# record's type (%{name: type, ...}), which the parser reads as a struct of
+# its keys, and Elixir's spellings (String.t(), integer()), which it reads
+# as alchem's. The struct was written into the file and the types as read,
+# and a second pass wrote the struct again, a type declared twice.
+KEPT_TYPED = '''defmodule Typed do
+  @type person :: %{name: String.t(), age: integer}
+
+  struct Pair do
+    left: String.t()
+    right: list[integer()]
+  end
+
+  defprotocol Sized do
+    def size(value: t): integer()
+    def label(value, lead: String.t()): String.t()
+  end
+
+  defimpl Sized, for: integer() do
+    def size(value): integer() do
+      value
+    end
+
+    def label(value: integer(), lead: String.t()): String.t() do
+      lead <> to_string(value)
+    end
+  end
+
+  def make(name: String.t(), age: integer): person do
+    %{name: name, age: age}
+  end
+
+  def describe(p: %{name: String.t(), age: integer}): String.t() do
+    "#{p.name} (#{p.age})"
+  end
+
+  def older(p: person, years: non_neg_integer()): %{name: String.t(), age: integer} do
+    %{p | age: p.age + years}
+  end
+
+  def lengths(words: list[String.t()]): map[String.t(), integer()] do
+    count = fn(word: String.t()): integer() do
+      String.length(word)
+    end
+
+    Map.new(words, fn word -> {word, count.(word)} end)
+  end
+
+  def main() do
+    ann: %{name: String.t(), age: integer} = make("Ann", 31)
+    IO.puts(describe(older(ann, 2)))
+    total: integer() = Enum.sum(Map.values(lengths(["a", "bcd"])))
+    pair = %Pair{left: "l", right: [total]}
+    IO.inspect({pair.left, pair.right})
+    IO.puts(Sized.label(Sized.size(3), "n"))
+  end
+end
+'''
+
+
+# A with clause's guard (pattern when guard <- value), which alchem fmt
+# left out: the formatted program took the else where it had gone on.
+KEPT_WITH = '''defmodule Guarded do
+  def parse(text) do
+    with {n, ""} when n >= 0 <- Integer.parse(text) do
+      {:ok, n}
+    else
+      _ -> :error
+    end
+  end
+
+  def both(m) do
+    with {:ok, x} when is_integer(x) <- Map.fetch(m, "x"),
+         # The second differs from the first.
+         {:ok, y} when y != x and y > 0 <- Map.fetch(m, "y"),
+         z when z > 0 <- x + y do
+      {:ok, z}
+    else
+      _ -> :error
+    end
+  end
+
+  def short(x), do: (with n when n > 1 <- x, do: n + 1)
+
+  def main() do
+    IO.inspect({parse("7"), parse("-7"), parse("x")})
+    IO.inspect({both(%{"x" => 1, "y" => 2}), both(%{"x" => 1, "y" => 1}), both(%{"x" => 1})})
+    IO.inspect({short(5), short(1)})
   end
 end
 '''
@@ -715,8 +809,11 @@ def verify(compiler, part=None):
         # (The test files of tests/fixtures are not checked here: the suites
         # compile each of them, which checks it as alchem check does, and
         # fail where one does not compile.)
-        alone = [path for folder in ('examples', 'native/tests/fixtures', 'native/tests/programs') for path in sorted((REPOSITORY / folder).rglob('*.alc')) if 'import "' not in path.read_text() and not (folder == 'native/tests/fixtures' and path.name.endswith('_test.alc'))]
-        assert len(alone) > 30, len(alone)
+        # (Nor the programs of tests/programs themselves, which the suites
+        # compile and run: the modules in its directories are checked.)
+        alone = [path for folder in ('examples', 'native/tests/fixtures', 'native/tests/programs') for path in sorted((REPOSITORY / folder).rglob('*.alc'))
+                 if 'import "' not in path.read_text() and not (folder == 'native/tests/fixtures' and path.name.endswith('_test.alc')) and not (folder == 'native/tests/programs' and path.parent == REPOSITORY / folder)]
+        assert len(alone) > 10, len(alone)
 
         # Every case below is a program of its own in a directory of its own:
         # they run side by side (harness/threads.py) and are checked in the
@@ -728,10 +825,13 @@ def verify(compiler, part=None):
             done = subprocess.run([str(alchem), *command, 'm.alc'], capture_output=True, text=True, cwd=work, env=env, timeout=600)
             return work, done
 
-        def reference(name, arguments, shown):
-            body = [f'f = &{name}', f'IO.inspect(f({arguments}))', f'g = &{name}/{1 + arguments.count(", ")}', f'IO.inspect(g({arguments}))']
-            _, done = program(f'reference-{name}', 'defmodule M do\n  def main() do\n' + ''.join(f'    {line}\n' for line in body) + '  end\nend\n', ['run'], None)
-            assert (done.returncode, done.stdout, done.stderr) == (0, optioned(f'{shown}\n{shown}\n'), ''), (name, done)
+        def references():
+            # Every reference in one program, compiled once: each bound to
+            # a name of its own, with and without its count, and called.
+            body = [line for k, (name, arguments, _) in enumerate(REFERENCES) for line in (f'f{k} = &{name}', f'IO.inspect(f{k}({arguments}))', f'g{k} = &{name}/{1 + arguments.count(", ")}', f'IO.inspect(g{k}({arguments}))')]
+            _, done = program('references', 'defmodule M do\n  def main() do\n' + ''.join(f'    {line}\n' for line in body) + '  end\nend\n', ['run'], None)
+            expected = ''.join(optioned(f'{shown}\n{shown}\n') for _, _, shown in REFERENCES)
+            assert (done.returncode, done.stdout, done.stderr) == (0, expected, ''), ([(name, got) for (name, _, _), got in zip(REFERENCES, done.stdout.split('\n')[::2])], done)
 
         def held():
             # A branch with a list that starts with none takes its type from the
@@ -891,6 +991,18 @@ def verify(compiler, part=None):
             ran = subprocess.run([str(alchem), 'run', 'm.alc'], capture_output=True, text=True, cwd=work, env=env, timeout=600)
             assert (ran.returncode, ran.stderr) == (0, '') and ran.stdout.startswith('[{"a", "x0y"}]\n{"ab", [5, 7], 2}\n{:ok, {"ab", [4]}}\n'), ran
 
+        def kept_typed():
+            work, done = program('kept_typed', KEPT_TYPED, ['fmt'], None)
+            assert done.returncode == 0 and (work / 'm.alc').read_text() == KEPT_TYPED, (done, (work / 'm.alc').read_text())
+            ran = subprocess.run([str(alchem), 'run', 'm.alc'], capture_output=True, text=True, cwd=work, env=env, timeout=600)
+            assert (ran.returncode, ran.stdout, ran.stderr) == (0, 'Ann (33)\n{"l", [4]}\nn3\n', ''), ran
+
+        def kept_with():
+            work, done = program('kept_with', KEPT_WITH, ['fmt'], None)
+            assert done.returncode == 0 and (work / 'm.alc').read_text() == KEPT_WITH, (done, (work / 'm.alc').read_text())
+            ran = subprocess.run([str(alchem), 'run', 'm.alc'], capture_output=True, text=True, cwd=work, env=env, timeout=600)
+            assert (ran.returncode, ran.stdout, ran.stderr) == (0, '{{:ok, 7}, :error, :error}\n{{:ok, 3}, :error, :error}\n{6, 1}\n', ''), ran
+
         def kept_spelled():
             work, done = program('kept_spelled', KEPT_SPELLED, ['fmt'], None)
             assert done.returncode == 0 and (work / 'm.alc').read_text() == KEPT_SPELLED, (done, (work / 'm.alc').read_text())
@@ -1019,9 +1131,19 @@ def verify(compiler, part=None):
         ran += [(lambda i=i: tests(i, True)) for i in range(len(parts) if counts and every else 0)]
         ran += [lambda: elixir(True)] if compares and counts and every else []
         checked = [(lambda path=path: check(path)) for path in alone]
-        checked += [(lambda c=c: reference(*c)) for c in REFERENCES] + [held, kept, kept_guards, kept_fitting, kept_functions, kept_forms, kept_spelled, settled, kept_keyword_blocks, refused_logic, refused_keys, refused_tested, refused_not_lists, together, regexes, flunk_marks, fetched, kv]
+        checked += [references, held, kept, kept_guards, kept_fitting, kept_functions, kept_forms, kept_spelled, kept_typed, kept_with, settled, kept_keyword_blocks, refused_logic, refused_keys, refused_tested, refused_not_lists, together, regexes, flunk_marks, fetched, kv]
         checked += [refused_tuples]
         checked += [refused_unwritten]
+
+        # alchem fmt over the repository's own programs
+        # (harness/formatted.py): each formatted in one pass that --check
+        # accepts, and those of tests/elixir run formatted, one in
+        # formatted.STEP of them here and every one in the nightly and
+        # requested runs.
+        def formats(job):
+            failed = job()
+            assert not failed, failed
+        checked += [(lambda job=job: formats(job)) for job in formatted.jobs(alchem, base, env, every)]
         # Checked in the order of the text before: the programs checked, the
         # references and the programs formatted and run, then the tests,
         # the programs and kv's tests.
@@ -1040,6 +1162,7 @@ def verify(compiler, part=None):
         said = []
         if part != 'suites':
             said.append(f'{len(alone)} programs are accepted, {len(REFERENCES)} builtins are referred to')
+            said.append(formatted.said(every))
         if part != 'checks':
             results = results[len(jobs) - len(ran):]
             counted = sum(results[:len(parts)])

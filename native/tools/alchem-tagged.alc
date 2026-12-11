@@ -71,10 +71,20 @@ defmodule AlchemTagged do
     end
   end
   # Where a parameter's pattern written from at ends: before the comma, the
-  # bracket or the default that follows it, past no spaces.
+  # bracket or the default that follows it, past no spaces. (A head whose
+  # parameters are one to a line, as mix format writes one that does not
+  # fit its line: a pattern goes on over the lines its brackets hold, and
+  # one whose line ends ends there where the bracket or the comma that
+  # closes it starts the next.)
   def param_end(text: string, at: integer, depth: integer): integer do
     b = AlchemLexer.byte(text, at)
-    if b < 0 or b == 10 do -1 else
+    if b < 0 do -1 else
+      if b == 10 do
+        if depth > 0 do param_end(text, at + 1, depth) else
+          next = unspaced(text, at)
+          if AlchemLexer.byte(text, next) == 41 or AlchemLexer.byte(text, next) == 44 do trimmed_end(text, 0, at) else -1 end
+        end
+      else
       if b == 34 do param_end(text, string_end(text, at), depth) else
         if depth == 0 and (b == 44 or b == 41 or AlchemLexer.starts?(text, at, "\\\\")) do trimmed_end(text, 0, at) else
           if b == 40 or b == 91 or b == 123 do param_end(text, at + 1, depth + 1) else
@@ -82,7 +92,13 @@ defmodule AlchemTagged do
           end
         end
       end
+      end
     end
+  end
+  # Past the spaces and line ends from at.
+  def unspaced(text: string, at: integer): integer do
+    b = AlchemLexer.byte(text, at)
+    if b == 32 or b == 9 or b == 10 or b == 13 do unspaced(text, at + 1) else at end
   end
   # A file with the types a probe learned written in
   # (AlchemGenServer.probe_types): each parameter's after its pattern, and
@@ -234,9 +250,104 @@ defmodule AlchemTagged do
         at = if headed do keyword_do(line, 0, 0) else -1 end
         if at >= 0 do keyword_same(line, at, rest, done) else
           if headed and String.ends_with?(String.trim_trailing(line), ",") and rest != [] and String.trim(hd(rest)) == "do:" do keyword_below(line, rest, done) else
-            keyword_blocks(rest, [line | done])
+            # (Only a def whose head goes on below its line is looked at
+            # further: the lines of a file are walked here in a loop, which
+            # a call through keyword_else is not.)
+            if headed and wrapped_ahead?(line, rest) do keyword_else(line, rest, done) else
+              keyword_blocks(rest, [line | done])
+            end
           end
         end
+    end
+  end
+  # Whether a def's line may be the first of a head that ends, on it or
+  # below it, with a comma before a do: on the next line: its brackets are
+  # open at its end, or the next line starts with do: or with its guard.
+  def wrapped_ahead?(line: string, rest: list[string]): boolean do
+    case rest do
+      [] -> false
+      [next | _] ->
+        following = String.trim_leading(next)
+        String.starts_with?(following, "do:") or String.starts_with?(following, "when ") or bracket_depth(line, 0, 0) > 0
+    end
+  end
+  def keyword_else(line: string, rest: list[string], done: list[string]): list[string] do
+    rest_trimmed = String.trim_leading(line)
+    headed = String.starts_with?(rest_trimmed, "def ") or String.starts_with?(rest_trimmed, "defp ")
+    case (if headed do keyword_wrapped(line, rest) else none end) do
+      some([made | below]) -> keyword_blocks(below, [made | done])
+      _ -> keyword_blocks(rest, [line | done])
+    end
+  end
+  # def name(...),\n do: value, as mix format writes a function whose do:
+  # does not fit its line: the head on one line or on several (a guard on
+  # a line of its own, the parameters one to a line), the value on the
+  # do:'s line or on the lines below it. It is def name(...) do value end:
+  # " do" where the comma ended the head's line and spaces where "do:" was,
+  # so that each line and column is kept and the head ends as a block's
+  # does, and " end" after the value's last line, the last before a line
+  # no deeper than the def. The lines from the def's on, or
+  # none where they are not such a function.
+  def keyword_wrapped(line: string, rest: list[string]): option[list[string]] do
+    all = [line | rest]
+    case head_end(all, 0, 0) do
+      none -> none
+      some(h) ->
+        indent = byte_size(line) - byte_size(String.trim_leading(line))
+        last = h + 1 + body_last(Enum.drop(all, h + 1), indent, 0, 0)
+        some(Enum.map(Enum.with_index(all), fn {l, i} ->
+          if i == h do
+            trimmed = String.trim_trailing(l)
+            binary_part(trimmed, 0, byte_size(trimmed) - 1) <> " do" <> binary_part(l, byte_size(trimmed), byte_size(l) - byte_size(trimmed))
+          else
+            opened = if i == h + 1 do
+              lead = byte_size(l) - byte_size(String.trim_leading(l))
+              binary_part(l, 0, lead) <> "   " <> binary_part(l, lead + 3, byte_size(l) - lead - 3)
+            else l end
+            if i == last do ended_line(opened) else opened end
+          end
+        end))
+    end
+  end
+  # The index of the line that ends a def's head with a comma, the next
+  # line starting with do:, or none: the head's brackets are closed there,
+  # and a line before it that closes them is followed by its guard.
+  def head_end(lines: list[string], i: integer, depth: integer): option[integer] do
+    case lines do
+      [l, next | more] ->
+        d = bracket_depth(l, 0, depth)
+        following = String.trim(next)
+        if i > 60 or d < 0 do none else
+          if d == 0 and String.ends_with?(String.trim_trailing(l), ",") and (following == "do:" or String.starts_with?(following, "do: ")) do some(i) else
+            if d > 0 or String.starts_with?(following, "when ") do head_end([next | more], i + 1, d) else none end
+          end
+        end
+      _ -> none
+    end
+  end
+  # The index of the last line of a value that starts on the first of
+  # lines: the last that is not blank before a line no deeper than indent.
+  def body_last(lines: list[string], indent: integer, i: integer, last: integer): integer do
+    case lines do
+      [] -> last
+      [l | more] ->
+        if String.trim(l) == "" do body_last(more, indent, i + 1, last) else
+          if i > 0 and byte_size(l) - byte_size(String.trim_leading(l)) <= indent do last else body_last(more, indent, i + 1, i) end
+        end
+    end
+  end
+  # The line with " end" after its code: before a comment that ends it.
+  def ended_line(l: string): string do
+    at = remark_at(l, 0)
+    if at < 0 do l <> " end" else binary_part(l, 0, at) <> "end " <> binary_part(l, at, byte_size(l) - at) end
+  end
+  # Where a comment starts on a line, outside strings (and not ?#), or -1.
+  def remark_at(l: string, at: integer): integer do
+    b = AlchemLexer.byte(l, at)
+    if b < 0 do -1 else
+      if b == 34 do remark_at(l, string_end(l, at)) else
+        if b == 35 and not (at > 0 and AlchemLexer.byte(l, at - 1) == 63) do at else remark_at(l, at + 1) end
+      end
     end
   end
   def keyword_same(line: string, at: integer, rest: list[string], done: list[string]): list[string] do
@@ -257,9 +368,9 @@ defmodule AlchemTagged do
     head = binary_part(trimmed, 0, byte_size(trimmed) - 1) <> " " <> binary_part(line, byte_size(trimmed), byte_size(line) - byte_size(trimmed))
     do_line = hd(rest)
     below = tl(rest)
-    if below == [] or not String.starts_with?(String.trim_leading(hd(below)), "(") do keyword_blocks(rest, [line | done]) else
+    if below == [] or not String.starts_with?(String.trim_leading(hd(below)), "(") do keyword_else(line, rest, done) else
       case closing_line(below, 0, 0) do
-        none -> keyword_blocks(rest, [line | done])
+        none -> keyword_else(line, rest, done)
         some(k) ->
           lead = byte_size(do_line) - byte_size(String.trim_leading(do_line))
           made_do = binary_part(do_line, 0, lead) <> "do " <> binary_part(do_line, lead + 3, byte_size(do_line) - lead - 3)
