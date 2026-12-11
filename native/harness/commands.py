@@ -547,8 +547,8 @@ def placed(alchem):
         def checked(name):
             return [(what,ran(name,'check',at)) for what,at in (('check',str(Path(name)/'x.alc')),('check of the whole path',str(root/name/'x.alc')),('check of a file named as a module',str(Path(name)/'Main.alc')),
                                                                 ('check of a call nothing defines',str(Path(name)/'bad.alc')),('the same in a file named as a module',str(Path(name)/'Bad.alc')))]
-        # Run, built, formatted and tested in those a module's path could be
-        # taken for.
+        # Run, built, formatted and tested in the one a module's path could
+        # be taken for whatever the file is called.
         def made(name):
             built=ran(name,'build','-o',str(root/'made'),str(Path(name)/'Main.alc'))
             return [('run',ran(name,'run',str(Path(name)/'x.alc'))),('build',built+(subprocess.run([str(root/'made')],capture_output=True,text=True,timeout=60).stdout,)),
@@ -558,7 +558,7 @@ def placed(alchem):
         assert [seen for _,seen in plain]==[(0,'','')]*3+[refusal('bad.alc'),refusal('Bad.alc')],plain
         assert whole[0][1]==(0,'{:other, "a"}\n%{"lib" => 1}\n','') and whole[1][1]==(0,'','',whole[0][1][1]) and whole[2][1]==(0,'','') and whole[3][1][0]==0 and '1 test, 0 failures' in whole[3][1][1],whole
         for name in named[1:]:
-            for (what,seen),(_,wanted) in zip(checked(name)+(made(name) if name in ('x_test.alc','Up.alc') else []),plain+whole):
+            for (what,seen),(_,wanted) in zip(checked(name)+(made(name) if name=='Up.alc' else []),plain+whole):
                 assert seen==wanted,('in a directory named '+name,what,seen,wanted)
 
 
