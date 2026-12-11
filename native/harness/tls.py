@@ -962,5 +962,6 @@ def verify(compiler):
           f', {tunnelled} requests through the tunnel of a proxy, {lines} observations of native servers by Python\'s ssl{"".join(", "+name for name in optional)} and a native client'
           f', {len(RUNS)} programs, {len(REJECTS)} rejected')
 
+    return skipped
 
 if __name__=='__main__':verify(Path(sys.argv[1]).resolve())

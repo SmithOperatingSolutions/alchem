@@ -1192,9 +1192,8 @@ def verify(compiler, part=None):
             # here, once, with the counting compiler and alchem.
             if counts:
                 runner, alone, _ = made.result()
-                library_coverage.gates(compiler, runner, alone, base, hits)
-            else:
-                library_coverage.gates(compiler, alchem, compiler, base, None)
+                return library_coverage.gates(compiler, runner, alone, base, hits)
+            return library_coverage.gates(compiler, alchem, compiler, base, None)
 
         # The programs of tests/elixir are compared where this is the gate
         # suites (scripts/verify-quick.py), not in the macOS run of both;
@@ -1229,8 +1228,9 @@ def verify(compiler, part=None):
         gates_ran = gating.submit(gated) if compares else None
         with ThreadPoolExecutor(threads.count()) as pool:
             results = threads.ordered(pool, jobs, list(range(len(jobs))))
+        passed_over = 0
         if compares:
-            gates_ran.result()
+            passed_over = gates_ran.result()
             gating.shutdown()
         making.shutdown()
         said = []
@@ -1244,7 +1244,7 @@ def verify(compiler, part=None):
             said.insert(0, f'{counted} tests pass, {results[len(parts)]} programs give what they should' + ('; ' + elixir_programs.said() if compares else ''))
             if counts:
                 total, ran_functions, modules = library_coverage.measured(hits, made.result()[2])
-                said.append(library_coverage.held(total, ran_functions, modules))
+                said.append(library_coverage.held(total, ran_functions, modules, passed_over=passed_over))
                 if os.environ.get('ALCHEM_COVERAGE_TABLE'):
                     for module, (count, run, names) in sorted(modules.items()):
                         print(f'{run * 1000 // count:5} {run:4}/{count:<4} {module}: ' + ' '.join(names))

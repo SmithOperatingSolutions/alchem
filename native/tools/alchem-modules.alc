@@ -18,37 +18,46 @@ defmodule AlchemModules do
       error(_) -> line_spans(text)
       ok({tokens, _}) ->
         lines = String.split(text, "\n")
-        indexed = Enum.with_index(tokens)
-        start: tuple[list[tuple[string, integer, integer]], integer, option[tuple[string, integer]]] = {[], 0, none}
-        {found, _, open} = Enum.reduce(indexed, start, fn {k, i}, {done, depth, current} ->
-          next = Enum.at(tokens, i + 1, k)
-          # (A typed fn, fn(x: integer): integer do ... end, is opened by
-          # its do alone, and the type of a function, fn[integer, string],
-          # opens nothing: counted, the module's end was not found and the
-          # next defmodule was read as part of it.)
-          opens = k.kind == "identifier" and ((k.text == "do" and next.kind != ":") or (k.text == "fn" and not fn_type?(k, next) and not (next.kind == "(" and typed_fn?(Enum.drop(tokens, i + 2), 1))))
-          closes = k.kind == "identifier" and k.text == "end"
-          if depth == 0 and current == none and k.kind == "identifier" and k.column == 1 and k.text in ["defmodule", "defprotocol", "defimpl"] do
-            line = Enum.at(lines, k.line - 1, "")
-            name = if k.text == "defmodule" do hd(String.split(String.trim(hd(String.split(String.slice(line, 10, String.length(line) - 10), " do"))), ",")) else wrapped_name(String.trim_leading(line)) end
-            {done, depth, some({name, k.line})}
-          else
-            if opens do {done, depth + 1, current} else
-              if closes and depth == 1 do
-                case current do
-                  some({name, first}) -> {done ++ [{name, first, k.line}], 0, none}
-                  none -> {done, 0, none}
-                end
-              else
-                if closes do {done, depth - 1, current} else {done, depth, current} end
-              end
-            end
-          end
-        end)
+        {found, open} = spanned(tokens, lines, [], 0, none)
         case open do
           some({name, first}) -> found ++ [{name, first, length(lines)}]
           none -> found
         end
+    end
+  end
+  # The tokens walked once, each with the one after it (the last with
+  # itself): the modules closed so far, and the one still open.
+  def spanned(tokens: list[AlchemLexer.Token], lines: list[string], done: list[tuple[string, integer, integer]], depth: integer, current: option[tuple[string, integer]]): tuple[list[tuple[string, integer, integer]], option[tuple[string, integer]]] do
+    case tokens do
+      [] -> {done, current}
+      [k | rest] ->
+        next = case rest do
+          [n | _] -> n
+          [] -> k
+        end
+        # (A typed fn, fn(x: integer): integer do ... end, is opened by
+        # its do alone, and the type of a function, fn[integer, string],
+        # opens nothing: counted, the module's end was not found and the
+        # next defmodule was read as part of it.)
+        opens = k.kind == "identifier" and ((k.text == "do" and next.kind != ":") or (k.text == "fn" and not fn_type?(k, next) and not (next.kind == "(" and typed_fn?(Enum.drop(rest, 1), 1))))
+        closes = k.kind == "identifier" and k.text == "end"
+        {done1, depth1, current1} = if depth == 0 and current == none and k.kind == "identifier" and k.column == 1 and k.text in ["defmodule", "defprotocol", "defimpl"] do
+          line = Enum.at(lines, k.line - 1, "")
+          name = if k.text == "defmodule" do hd(String.split(String.trim(hd(String.split(String.slice(line, 10, String.length(line) - 10), " do"))), ",")) else wrapped_name(String.trim_leading(line)) end
+          {done, depth, some({name, k.line})}
+        else
+          if opens do {done, depth + 1, current} else
+            if closes and depth == 1 do
+              case current do
+                some({name, first}) -> {done ++ [{name, first, k.line}], 0, none}
+                none -> {done, 0, none}
+              end
+            else
+              if closes do {done, depth - 1, current} else {done, depth, current} end
+            end
+          end
+        end
+        spanned(rest, lines, done1, depth1, current1)
     end
   end
   # fn[integer, string], the type of a function: its bracket right after
@@ -144,18 +153,28 @@ defmodule AlchemModules do
   # and a call of main between them: any other is read as it is, and said
   # wrong where it is.
   def several?(text: string): boolean do
-    length(spans(text)) > 1 and clean?(text)
+    several_of?(spans(text), text)
+  end
+  # (all: the text's spans, found once for all that is asked of it.)
+  def several_of?(all: list[tuple[string, integer, integer]], text: string): boolean do
+    length(all) > 1 and clean_of?(all, text)
   end
   # Whether a file of one module ends with Elixir's call of its main, which
   # is read as the file without it.
   def called?(text: string): boolean do
-    all = spans(text)
-    names = Enum.map(all, fn {n, _, _} -> written_name(n) end)
-    calls = Enum.any?(String.split(text, "\n"), fn line -> passed?(line, names) and String.trim(line) != "" and not String.starts_with?(String.trim(line), "#") end)
-    length(all) == 1 and calls and clean?(text)
+    called_of?(spans(text), text)
+  end
+  def called_of?(all: list[tuple[string, integer, integer]], text: string): boolean do
+    if length(all) != 1 do false else
+      names = Enum.map(all, fn {n, _, _} -> written_name(n) end)
+      calls = Enum.any?(String.split(text, "\n"), fn line -> passed?(line, names) and String.trim(line) != "" and not String.starts_with?(String.trim(line), "#") end)
+      calls and clean_of?(all, text)
+    end
   end
   def clean?(text: string): boolean do
-    all = spans(text)
+    clean_of?(spans(text), text)
+  end
+  def clean_of?(all: list[tuple[string, integer, integer]], text: string): boolean do
     lines = String.split(text, "\n")
     names = Enum.map(all, fn {n, _, _} -> written_name(n) end)
     closed = Enum.all?(all, fn {_, _, last} -> String.starts_with?(Enum.at(lines, last - 1, ""), "end") end)
@@ -502,7 +521,9 @@ defmodule AlchemModules do
               # (And assert_receive pattern, written without brackets as
               # mix format leaves it, is assert_receive(pattern):
               # receives_bracketed.)
-              text = options_renamed(native_text(AlchemLexer.claused(AlchemLexer.unbracketed(AlchemLexer.defaulted(receives_bracketed(text0))))), String.ends_with?(p, ".exs"))
+              # (The three as one, AlchemLexer.formed, which scans the text
+              # once where they leave it as it is.)
+              text = options_renamed(native_text(AlchemLexer.formed(receives_bracketed(text0))), String.ends_with?(p, ".exs"))
               extra = imported_dotted(text, p, given)
               ok(agent_used(operated(ported(siblings_imported(if String.ends_with?(p, ".exs") do tailed(mains_renamed(dotted_with(nested(expanded(text)), extra))) else dotted_with(nested(expanded(text)), extra) end, Path.dirname(p), given)))))
             error(why) -> error(why)
@@ -513,7 +534,9 @@ defmodule AlchemModules do
     case read_file.(path) do
       ok(text) ->
         if String.ends_with?(path, ".exs") and script?(text) do ok(scripted(text)) else
-        if not several?(text) and not called?(text) do ok(text) else
+        # (Its spans found once for both.)
+        all = spans(text)
+        if not several_of?(all, text) and not called_of?(all, text) do ok(text) else
           base = List.last(String.split(path, "/"), path)
           case unit(text, primary(text), true, base) do
             some(made) -> ok(made)
@@ -830,11 +853,14 @@ defmodule AlchemModules do
     escaped = String.replace(name, ".", "\\.")
     # (Twice: of two mentions side by side the second's first byte is the
     # first's last.)
+    # (A text without the name has no mention of it.)
+    if not String.contains?(text, name) do text else
     case Regex.compile("(?m)(^|[^A-Za-z0-9_.])" <> escaped <> "([^A-Za-z0-9_]|$)") do
       ok(r) ->
         once = Regex.replace(r, text, fn(found: list[string]): string do Enum.at(found, 1, "") <> other <> Enum.at(found, 2, "") end)
         Regex.replace(r, once, fn(found: list[string]): string do Enum.at(found, 1, "") <> other <> Enum.at(found, 2, "") end)
       error(_) -> text
+    end
     end
   end
   # A module defined in another, defmodule Library do ... defmodule Book

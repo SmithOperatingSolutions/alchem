@@ -277,7 +277,9 @@ def programs(alchem, base, hits):
 def gates(compiler, alchem, alone, base, hits):
     """The gates whose programs reach what the suites cannot (GATES), run
     here with the counting compiler and alchem in place of their own: each
-    passes or raises, as it does alone."""
+    passes or raises, as it does alone. The number of servers of tls this
+    machine's Python could not set up (harness/tls.py), which the floor of
+    TLS then makes no claim about (held)."""
     import native_functions
     import nodes
     import tls
@@ -288,8 +290,9 @@ def gates(compiler, alchem, alone, base, hits):
         os.environ['ALCHEM_LIBRARY_COVER'] = str(hits)
     os.environ['ALCHEM_CACHE'] = str(base / 'gates-cache')
     nodes.verify(alone)
-    tls.verify(alone)
+    passed_over = tls.verify(alone)
     native_functions.verify(Path(compiler).resolve(), alchem)
+    return passed_over
 
 
 def runs(compiler, alchem, alone, base, hits):
@@ -311,8 +314,7 @@ def runs(compiler, alchem, alone, base, hits):
         counted = pool.submit(programs, alchem, base, hits)
         gated = pool.submit(gates, compiler, alchem, alone, base, hits)
         failed = [failed for failed in (job.result() for job in jobs) if failed] + counted.result()
-        gated.result()
-        return failed
+        return failed, gated.result()
 
 
 def measured(hits, uncounted):
@@ -366,6 +368,8 @@ def module_examples():
     assert floors_lowered({'A': 900, 'B': 1000}, 814, {'A': 900, 'B': 990}, 810) == []
     lowered = floors_lowered({'A': 890}, 813, {'A': 900, 'B': 1000}, 814)
     assert sorted(lowered) == ['FLOOR is lowered from 81.4% to 81.3%', 'the floor of A is lowered from 90.0% to 89.0%', 'the floor of B is dropped'], lowered
+    assert floors_held({'A': 900, 'TLS': 955}, 0) == {'A': 900, 'TLS': 955}
+    assert floors_held({'A': 900, 'TLS': 955}, 3) == {'A': 900}
     assert unreachable_gone({'Path._wsep/1': 'Windows'}, [('Path', '_wsep/1', 'Path.alc', 1)]) == []
     assert unreachable_gone({'Path._gone/1': 'Windows'}, [('Path', '_wsep/1', 'Path.alc', 1)]) == ['Path._gone/1 is listed as unreachable but the library has it no more']
 
@@ -415,16 +419,29 @@ def floors_before(since):
     return found.get('FLOOR', 0), found.get('MODULE_FLOORS', {})
 
 
-def held(total, ran, modules, since=None):
+def floors_held(floors, passed_over):
+    """The floors held in this run: every one, but that of TLS where servers
+    of tls were passed over."""
+    return {module: floor for module, floor in floors.items() if not (passed_over and module == 'TLS')}
+
+
+def held(total, ran, modules, since=None, passed_over=0):
     """The floors checked, the whole and each module's, and not lowered
     against where the change left since (ALCHEM_CHANGED_SINCE, or
-    origin/main): what is said of the share, or an AssertionError."""
-    problems = unreachable_gone(UNREACHABLE, functions()) + modules_checked(modules, MODULE_FLOORS)
+    origin/main): what is said of the share, or an AssertionError.
+
+    Where this machine's Python could not set up passed_over of the servers
+    of tls (harness/tls.py), the functions of TLS only those reach did not
+    run: the floor of TLS is not held here, and that is said. (The jobs of
+    the workflows set every one up, and hold it.)"""
+    floors = floors_held(MODULE_FLOORS, passed_over)
+    problems = unreachable_gone(UNREACHABLE, functions()) + modules_checked(modules, floors)
     before = floors_before(since or os.environ.get('ALCHEM_CHANGED_SINCE') or 'origin/main')
     if before:
         problems += floors_lowered(MODULE_FLOORS, FLOOR, before[1], before[0])
     assert not problems, 'library coverage:\n' + '\n'.join(problems)
-    return share_checked(total, ran) + f'; {len(MODULE_FLOORS)} modules at or above their floors'
+    without = f' (not that of TLS: {passed_over} of its servers could not be set up here)' if passed_over else ''
+    return share_checked(total, ran) + f'; {len(floors)} modules at or above their floors{without}'
 
 
 def share_checked(total, ran):
@@ -443,13 +460,13 @@ def verify(compiler, table=False, missed=False):
         base = Path(top).resolve()
         alchem, alone, uncounted = counting(compiler, base)
         hits = base / 'hits'
-        failed = runs(compiler, alchem, alone, base, hits)
+        failed, passed_over = runs(compiler, alchem, alone, base, hits)
         assert not failed, failed
         total, ran, modules = measured(hits, uncounted)
     if table or missed:
         for module, (count, run, names) in sorted(modules.items()):
             print(f'{100 * run / count:6.1f}%  {run:4}/{count:<4} {module}' + (': ' + ' '.join(names) if missed and names else ''))
-    print('library coverage: ' + held(total, ran, modules))
+    print('library coverage: ' + held(total, ran, modules, passed_over=passed_over))
 
 
 if __name__ == '__main__':
