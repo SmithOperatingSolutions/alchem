@@ -11,6 +11,13 @@ booleans, atoms, and tuples and lists of them, nested), lists, maps and
 ranges, empty and with duplicates, and the types the pinned language gives
 no order.
 
+Nine of the answers are no longer the pinned compiler's: a value longer
+than inspect's limit that holds charlists. The pinned compiler spent a
+charlist's characters from the limit and Elixir does not, so more of the
+value is written before the ellipsis. Those answers are what this compiler
+prints, checked line by line against Elixir 1.20 wherever Elixir runs the
+call.
+
 A program that fails ends with status 1, as Elixir's scripts do, where the
 reference's ended with 2 (elixir_forms.ended).
 
