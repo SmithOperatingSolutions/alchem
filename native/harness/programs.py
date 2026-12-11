@@ -39,7 +39,7 @@ CASES = ROOT / 'harness/programs.json.xz'
 DIFFERENCES = ROOT / 'harness/programs-differences.tsv'
 REFUSED = 'refused: '
 # The most cases that may be listed as differing from Elixir.
-LISTED = 241
+LISTED = 214
 # Why a listed case differs, and what the difference is. Each is wrong (a
 # value Elixir does not give, or one where Elixir fails: to mend), message
 # (both fail, and alchem's failure says something else: to mend) or
@@ -60,7 +60,6 @@ CAUSES = {
     'message-key-error': ('message', "a key not found: Elixir's KeyError shows the key and the map; alchem says \"map key not found\" for Map.fetch!, and writes a function in the map as #Function<>"),
     'message-other': ('message', "other failures whose text is alchem's own: a digit out of its base, a precision out of 0..15, an empty list's first or last, a limit below one, JSON.encode!'s options"),
     'message-out-of-bounds': ('message', 'an index out of bounds: Elixir says the position and the enumerable, alchem "out of bounds error" alone'),
-    'message-time-unit': ('message', "a unit of time that is none: Elixir's message lists its units and ends with the one given"),
     # Recorded in docs/elixir-parity.md.
     'ansi-format-text': ('documented', 'IO.ANSI.format gives a string; Elixir chardata'),
     'integer-64-bit': ('documented', "an integer is 64 bits, and arithmetic past them fails; Elixir's integers grow"),

@@ -1261,15 +1261,7 @@ RUNS=[('defmodule P do\n'
   'end\n',
   0,
   b'expected a failure containing "zzz", but the function returned\nassertion failed\nassertion failed\nassertion failed\nassertion failed\nassertion'
-  b' failed\nthe amount to add is out of range\nthe number of days to add is out of range\nthe amount to add is out of range\nthe unit is :day, :hou'
-  b'r, :minute, :second, :millisecond or :microsecond, not :other\nthe unit is :day, :hour, :minute, :second, :millisecond or :microsecond, not :othe'
-  b'r\nthe unit is :day, :hour, :minute, :second, :millisecond or :microsecond, not :other\nthe unit is :day, :hour, :minute, :second, :millisecon'
-  b'd or :microsecond, not :other\ntruncate takes :second, :millisecond or :microsecond\ntruncate takes :second, :millisecond or :microsecond\nDate'
-  b'.range needs a step other than 0\na week starts on :monday, :tuesday, :wednesday, :thursday, :friday, :saturday or :sunday\na week starts on :'
-  b'monday, :tuesday, :wednesday, :thursday, :friday, :saturday or :sunday\nunknown unit :other. Expected :year, :month, :week, :day, :hour, :minute, :second, :microsecond'
-  b'\ninvalid date\ninvalid time\ninvalid date or time\ninvalid date: "x"\ninvalid time: "x"\ninvalid date and time: "x"\nthe Unix t'
-  b'ime is outside years -9999 to 9999\nunknown time zone "Mars/Olympus"\nstrftime format ends in the middle of a directive\nstrftime: %H needs a v'
-  b'alue with a time\nstrftime: %Y needs a value with a date\n',
+  b' failed\nthe amount to add is out of range\nthe number of days to add is out of range\nthe amount to add is out of range\nunsupported time unit. Expected :day, :hour, :minute, :second, :millisecond, :microsecond, :nanosecond, or a positive integer, got :other\nunsupported time unit. Expected :hour, :minute, :second, :millisecond, :microsecond, :nanosecond, or a positive integer, got :other\nunsupported time unit. Expected :day, :hour, :minute, :second, :millisecond, :microsecond, :nanosecond, or a positive integer, got :other\nunsupported time unit. Expected :day, :hour, :minute, :second, :millisecond, :microsecond, :nanosecond, or a positive integer, got :other\ntruncate takes :second, :millisecond or :microsecond\ntruncate takes :second, :millisecond or :microsecond\nDate.range needs a step other than 0\na week starts on :monday, :tuesday, :wednesday, :thursday, :friday, :saturday or :sunday\na week starts on :monday, :tuesday, :wednesday, :thursday, :friday, :saturday or :sunday\nunknown unit :other. Expected :year, :month, :week, :day, :hour, :minute, :second, :microsecond\ninvalid date\ninvalid time\ninvalid date or time\ninvalid date: "x"\ninvalid time: "x"\ninvalid date and time: "x"\nthe Unix time is outside years -9999 to 9999\nunknown time zone "Mars/Olympus"\nstrftime format ends in the middle of a directive\nstrftime: %H needs a value with a time\nstrftime: %Y needs a value with a date\n',
   b''),
  ('defmodule P do\n'
   '  def p0(): integer do\n'
