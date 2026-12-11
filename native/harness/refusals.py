@@ -16,8 +16,9 @@ several types, one with a ~c that interpolates or a ~W, one that reads
 the value of a call that gives nothing, which is Elixir's :ok, one that
 calls tuple_size, a string with an escape Elixir reads as its
 character or with a line break, and an if, !, && or || of a value that
-is not a boolean, which Elixir takes as true unless nil or false. Nothing
-is refused with the one message alone.
+is not a boolean, which Elixir takes as true unless nil or false; one whose
+length is of no list is refused where it was, as Elixir's length takes a
+list alone. Nothing is refused with the one message alone.
 
     refusals.py --record PINNED   write refusals.json.xz from the pinned command line
 """
@@ -159,6 +160,11 @@ def verify(compiler):
             # which Elixir takes as true unless nil or false: taken, or the
             # text refused for what follows.
             departed += 1
+        elif held[key] and held[key].endswith(': length requires a list, tuple or map'):
+            # length takes a list alone, as Elixir's does: refused at the
+            # same place, with what was found.
+            departed += 1
+            assert seen[key].startswith(held[key][:-len(', tuple or map')] + ', found '), (text, seen[key], held[key])
         elif held[key] and started(text):
             departed += 1
             assert re.match(r'm\.alc:\d+:\d+: ', seen[key]), (text, seen[key])

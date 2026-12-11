@@ -196,12 +196,17 @@ def verify(compiler):
     # reference wrote an option or a result: Elixir writes it otherwise.
     inspected = {number for number, case in enumerate(held['cases']) if number not in departed and writes_options(case[0]) and not alike(found[number], case)}
     departed |= inspected
+    # length of a map or a tuple, which the reference counted and Elixir
+    # raises ArgumentError for: refused with its place and the size to write.
+    sized = {number for number, case in enumerate(held['cases']) if number not in departed and number not in refused and case[1] == 0 and found[number][0] != 0
+             and re.search(r"\.alc:\d+:\d+: length requires a list, found (map|tuple)\[[^\n]*: a (map|tuple)'s size is (map|tuple)_size\((map|tuple)\)", found[number][1])}
+    departed |= sized
     wrong = [(number, case[0][-400:], case[1:], given) for number, (case, given) in enumerate(zip(held['cases'], found))
              if number not in refused and number not in departed and not alike(given, case)]
     assert not wrong, (len(wrong), [(w[0], w[1][-200:], differ(w[3], [w[2][0], elixir(w[2][1])]) or (w[3][0], w[2][0], w[3][1][-300:], elixir(w[2][1])[-300:])) for w in wrong[:6]])
     still = [number for number in refused if list(found[number]) != [held['cases'][number][1], elixir(held['cases'][number][2])]]
     assert all('E_COMPILE' in found[number][1] for number in still), still
-    print(f'changed: {len(CHANGES)} lines are changed as said; {len(held["cases"]) - len(refused) - len(departed)} changed programs give what the pinned compiler gives ({len(departed) - len(rebound) - len(inspected)} call a function whose result follows Elixir, {len(rebound)} rebind a name as Elixir does, {len(inspected)} compare inspect with an option written as the reference wrote it); {len(still)} of the {len(refused)} known refusals remain')
+    print(f'changed: {len(CHANGES)} lines are changed as said; {len(held["cases"]) - len(refused) - len(departed)} changed programs give what the pinned compiler gives ({len(departed) - len(rebound) - len(inspected) - len(sized)} call a function whose result follows Elixir, {len(sized)} take length of a map or a tuple and are refused, {len(rebound)} rebind a name as Elixir does, {len(inspected)} compare inspect with an option written as the reference wrote it); {len(still)} of the {len(refused)} known refusals remain')
 
 
 if __name__ == '__main__':

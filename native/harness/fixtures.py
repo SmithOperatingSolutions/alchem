@@ -768,7 +768,7 @@ def verify(compiler, part=None):
             # List's functions take a list and Map.to_list a map, as
             # Elixir's do: anything else given to them is refused with its
             # place, where Elixir raises FunctionClauseError (BadMapError
-            # for Map.to_list).
+            # for Map.to_list, ArgumentError for length).
             cases = [('list_map', 'List.foldl(%{a: 1}, 0, fn {_, v}, acc -> acc + v end)', 'm.alc:3:27: argument type mismatch for List.foldl: expected list[a], found map[atom,integer]'),
                      ('list_range', 'List.foldl(1..3, 0, fn x, acc -> acc + x end)', 'm.alc:3:28: argument type mismatch for List.foldl: expected list[a], found Range'),
                      ('list_set', 'List.insert_at(MapSet.new([1]), 0, 2)', 'm.alc:3:31: argument type mismatch for List.insert_at: expected list[a], found set[integer]'),
@@ -777,7 +777,55 @@ def verify(compiler, part=None):
                      # MapSet.to_list takes a set, as Elixir's does.
                      ('set_list', 'MapSet.to_list([1000])', 'm.alc:3:31: argument type mismatch for MapSet.to_list: expected set[a], found list[integer]'),
                      ('set_map', 'MapSet.to_list(%{1 => 2})', 'm.alc:3:31: argument type mismatch for MapSet.to_list: expected set[a], found map[integer,integer]'),
-                     ('set_range', 'MapSet.to_list(1..3)', 'm.alc:3:32: argument type mismatch for MapSet.to_list: expected set[a], found Range')]
+                     ('set_range', 'MapSet.to_list(1..3)', 'm.alc:3:32: argument type mismatch for MapSet.to_list: expected set[a], found Range'),
+                     # length takes a list alone, as Elixir's does, which
+                     # raises ArgumentError for a map or a tuple: their
+                     # sizes are map_size's and tuple_size's.
+                     ('length_map', 'length(%{a: 1})', "m.alc:3:16: length requires a list, found map[atom,integer]: a map's size is map_size(map)"),
+                     ('length_keyed', 'length(Map.put(%{"a" => 1}, "b", 2))', "m.alc:3:16: length requires a list, found map[string,integer]: a map's size is map_size(map)"),
+                     ('length_tuple', 'length({1, "a"})', "m.alc:3:16: length requires a list, found tuple[integer,string]: a tuple's size is tuple_size(tuple)"),
+                     ('length_unit', 'length({})', "m.alc:3:16: length requires a list, found tuple[]: a tuple's size is tuple_size(tuple)"),
+                     ('length_held', 'length(Map.get(%{a: {1, 2}}, :a))', "m.alc:3:16: length requires a list, found tuple[integer,integer]: a tuple's size is tuple_size(tuple)"),
+                     ('length_set', 'length(MapSet.new([1]))', 'm.alc:3:16: length requires a list, found set[integer]'),
+                     ('length_text', 'length("abc")', 'm.alc:3:16: length requires a list, found string')]
+            for name, call, said in cases:
+                _, done = program('refused-' + name, f'defmodule M do\n  def main() do\n    IO.inspect({call})\n  end\nend\n', ['check'], None)
+                assert done.returncode != 0 and said in done.stdout + done.stderr, (name, done.stdout, done.stderr)
+
+        def refused_unwritten():
+            # JSON.encode! writes no tuple, range or set, alone or
+            # within a list, a map's values or a value that may be
+            # nil, as Elixir's writes none
+            # (Protocol.UndefinedError): each is refused with the
+            # list to write.
+            cases = [('json_tuple', 'JSON.encode!({1, "x"})', "m.alc:3:16: JSON.encode! takes no tuple, found tuple[integer,string]: Elixir's raises Protocol.UndefinedError for one; write the list, Tuple.to_list(tuple)"),
+                     ('json_tagged', 'JSON.encode!({:ok, 1})', "m.alc:3:16: JSON.encode! takes no tuple, found tuple[atom,integer]: Elixir's raises Protocol.UndefinedError for one; write the list, Tuple.to_list(tuple)"),
+                     ('json_range', 'JSON.encode!(1..3)', "m.alc:3:16: JSON.encode! takes no range: Elixir's raises Protocol.UndefinedError for one; write the list, Enum.to_list(range)"),
+                     ('json_set', 'JSON.encode!(MapSet.new([1]))', "m.alc:3:16: JSON.encode! takes no set, found set[integer]: Elixir's raises Protocol.UndefinedError for one; write the list, MapSet.to_list(set)"),
+                     ('json_listed', 'JSON.encode!([{1, 2}])', "m.alc:3:16: JSON.encode! takes no tuple, found tuple[integer,integer]: Elixir's raises Protocol.UndefinedError for one; write the list, Tuple.to_list(tuple)"),
+                     ('json_valued', 'JSON.encode!(%{a: 1..2})', "m.alc:3:16: JSON.encode! takes no range: Elixir's raises Protocol.UndefinedError for one; write the list, Enum.to_list(range)"),
+                     ('json_held', 'JSON.encode!(Map.get(%{a: {1, 2}}, :a))', "m.alc:3:16: JSON.encode! takes no tuple, found tuple[integer,integer]: Elixir's raises Protocol.UndefinedError for one; write the list, Tuple.to_list(tuple)"),
+                     ('json_keywords', 'JSON.encode!([a: 1])', "m.alc:3:16: JSON.encode! takes no keyword list, found list[tuple[atom,integer]]: Elixir's raises Protocol.UndefinedError for one; write the map, Map.new(list)"),
+                     ('json_piped', '{1, 2} |> JSON.encode!()', "m.alc:3:26: JSON.encode! takes no tuple, found tuple[integer,integer]"),
+                     ('json_options', 'JSON.encode!({1, 2}, [pretty: true])', "m.alc:3:16: JSON.encode! takes no tuple, found tuple[integer,integer]"),
+                     ('json_result', 'JSON.encode({1, 2})', "m.alc:3:16: JSON.encode takes no tuple, found tuple[integer,integer]")]
+            for name, call, said in cases:
+                _, done = program('refused-' + name, f'defmodule M do\n  def main() do\n    IO.inspect({call})\n  end\nend\n', ['check'], None)
+                assert done.returncode != 0 and said in done.stdout + done.stderr, (name, done.stdout, done.stderr)
+
+        def refused_tuples():
+            # Tuple's functions write a tuple out, so they take a
+            # tuple whose size is known and an index or a count
+            # written as a number.
+            cases = [('tuple_several', 'Tuple.to_list({1, "a"})', 'm.alc:3:16: Tuple.to_list of a tuple of several types, tuple[integer,string]: write the list, [elem(t, 0), elem(t, 1)]'),
+                     ('tuple_empty', 'Tuple.to_list({})', 'm.alc:3:16: Tuple.to_list of an empty tuple gives an empty list of no type: write []'),
+                     ('tuple_list', 'Tuple.to_list([1])', 'm.alc:3:30: Tuple.to_list needs a tuple, found list[integer]'),
+                     ('tuple_beyond', 'Tuple.delete_at({1, 2}, 2)', 'm.alc:3:40: Tuple.delete_at: index 2 is out of bounds for a tuple of 2'),
+                     ('tuple_past', 'Tuple.insert_at({1, 2}, 3, 0)', 'm.alc:3:40: Tuple.insert_at: index 3 is out of bounds for a tuple of 2'),
+                     ('tuple_counted', 'Tuple.duplicate(1, Enum.count([1]))', 'm.alc:3:35: Tuple.duplicate needs an integer written out for its count, since each element of a tuple has its own type'),
+                     ('tuple_texts', 'Tuple.sum({1, "a"})', 'm.alc:3:26: Tuple.sum needs a tuple of numbers, found tuple[integer,string]'),
+                     ('tuple_unknown', 'Tuple.append({1}, 2)', 'm.alc:3:16: undefined function Tuple.append'),
+                     ('tuple_arity', 'Tuple.to_list({1}, 2)', 'm.alc:3:16: Tuple.to_list takes 1 argument')]
             for name, call, said in cases:
                 _, done = program('refused-' + name, f'defmodule M do\n  def main() do\n    IO.inspect({call})\n  end\nend\n', ['check'], None)
                 assert done.returncode != 0 and said in done.stdout + done.stderr, (name, done.stdout, done.stderr)

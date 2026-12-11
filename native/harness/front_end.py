@@ -195,7 +195,8 @@ def quiet(seen, text, pinned=None):
     one's did not (elixir_forms.started), or of one whose refusal was a
     value read from a call that gives nothing, Elixir's :ok (VOIDED), or a
     string or sigil Elixir reads otherwise (STRUNG), or a condition, !, &&
-    or || of a value that is not a boolean (TRUTHY)."""
+    or || of a value that is not a boolean (TRUTHY), or that length is of a
+    map or a tuple (SIZED)."""
     return (seen[0] == 0 or any(word in seen[1] for word in UNEXPLAINED) or (EXTERN in seen[1] and 'extern ' in text)
             or (pinned is not None and pinned[0] != 0 and bool(MODULE_ATOM.search(pinned[1]))) or started(text)
             or (pinned is not None and pinned[0] != 0 and bool(EMPTY.search(pinned[1])))
@@ -205,7 +206,12 @@ def quiet(seen, text, pinned=None):
             or (pinned is not None and pinned[0] != 0 and bool(VOIDED.search(pinned[1])))
             or (pinned is not None and pinned[0] != 0 and bool(SIGILED.search(pinned[1])))
             or (pinned is not None and pinned[0] != 0 and bool(STRUNG.search(pinned[1])))
-            or (pinned is not None and pinned[0] != 0 and bool(TRUTHY.search(pinned[1]))))
+            or (pinned is not None and pinned[0] != 0 and bool(TRUTHY.search(pinned[1])))
+            or bool(SIZED.search(seen[1])))
+# length of a map or a tuple, which the pinned compiler counted and Elixir
+# raises ArgumentError for: refused with its place and the size to write,
+# whatever the pinned compiler says of the text.
+SIZED = re.compile(r"^[^\n]*:\d+:\d+: length requires a list, found (map|tuple)\[[^\n]*: a (map|tuple)'s size is (map|tuple)_size\((map|tuple)\)\n$")
 # A condition, !, && or || of a value that is not a boolean, which Elixir
 # takes as true unless nil or false: taken, or the text refused for what
 # follows.
@@ -241,8 +247,10 @@ RESCUED = 'RuntimeError.RuntimeError'
 # takes Elixir's escapes: the pinned compiler's newline in string, and
 # its invalid escapes, are taken or said otherwise (STRUNG). One fewer since
 # !, if, && and || take any value as Elixir's do: a broken text's ! of an
-# integer is taken, and the text refused for what follows (TRUTHY).)
-EXPLAINED = 1954
+# integer is taken, and the text refused for what follows (TRUTHY). Two
+# fewer since length takes a list alone: a broken text that takes the
+# length of a tuple is refused for that first (SIZED).)
+EXPLAINED = 1952
 # And of the probes, how many check answers as the pinned command does.
 # Four the pinned command refused compare an integer with a string in a
 # test's assert, which Elixir takes (false), as check now does. Twelve it

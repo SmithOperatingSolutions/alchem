@@ -2209,11 +2209,19 @@ defmodule AlchemTyping do
   def maybe_switch(c: Ctx, e: AlchemJson.J, t: string, want: string): boolean do
     t == "option[Binary.switch]" and want in ["string", "integer", "float", "boolean", "atom"] and present(c, e, "Kernel._present") and present(c, e, "Kernel._switch_" <> want)
   end
-  def countable?(c: Ctx, e: AlchemJson.J, t0: string): boolean do
-    # (A message counted: the list it may be, as Elixir's length takes a
-    # list alone; else the tuple or the map.)
-    t = message_built(c, e, unwrapped_many(c, e, t0), ["list", "tuple", "map"])
-    list_elem(t) != none or tuple_elems(t) != none or map_parts(t) != none
+  # Why length does not take a value of this type, "" where it does:
+  # Elixir's length takes a list alone, and raises ArgumentError for a
+  # tuple or a map, whose sizes are tuple_size's and map_size's. (Of a
+  # message: the list it may be, which fails when run for any other.)
+  def uncountable(c: Ctx, e: AlchemJson.J, t0: string): string do
+    t = message_built(c, e, unwrapped_many(c, e, t0), ["list"])
+    if list_elem(t) != none do "" else
+      if tuple_elems(t) != none do "length requires a list, found " <> t <> ": a tuple's size is tuple_size(tuple)" else
+        if map_parts(t) != none or String.starts_with?(t, "AlchemRecords.") do "length requires a list, found " <> t <> ": a map's size is map_size(map)" else
+          "length requires a list, found " <> t
+        end
+      end
+    end
   end
   # The option a type is of: option[x] gives x.
   def held_type(t: string): option[string] do
@@ -9387,7 +9395,11 @@ defmodule AlchemTyping do
         if length(args) != 1 do fail(e, "length requires one argument") else
           case empty_retry(c, hd(args), args, n, scope, "", f, ex(c, hd(args), scope, "", false, f)) do
             error(s) -> error(s)
-            ok({t, next}) -> if not countable?(c, hd(args), t) do fail(e, "length requires a list, tuple or map") else typed("integer", next) end
+            ok({t, next}) ->
+              case uncountable(c, hd(args), t) do
+                "" -> typed("integer", next)
+                said -> fail(e, said)
+              end
           end
         end
       else
