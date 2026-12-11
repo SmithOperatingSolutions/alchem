@@ -28,6 +28,7 @@ from pathlib import Path
 import json
 import lzma
 import os
+import socket
 import subprocess
 import sys
 import tempfile
@@ -420,6 +421,7 @@ def verify(compiler):
         assert runs==[[0,text,''],[0,text,''],[0,data,''],[0,data,'']],runs
         scripts(alchem)
         replaced(alchem)
+        streamed(alchem)
         # The reference pages under docs/ are what this alchem writes, from
         # spec/guide.json: the documentation is the native compiler's.
         if TREE:
@@ -442,6 +444,70 @@ def replaced(alchem):
         assert made[0]!=made[1],('built over the old file in place',made)
         assert sorted(os.listdir(top))==['calc','calc.alc'],os.listdir(top)
         assert subprocess.run([str(Path(top)/'calc')],capture_output=True,timeout=60).stdout==b'hi\n'
+
+
+# A program that says it is ready and then reads a line, and two nodes: the
+# first starts the second through a port with `alchem run`, hears it say it
+# has connected, and lists the nodes it is connected to while the second
+# still runs (#456).
+ECHO='defmodule Echo do\n  def main() do\n    IO.puts("ready")\n    IO.puts("got " <> inspect(IO.read(:line)))\n  end\nend\n'
+PEER=('defmodule B do\n  def main() do\n    [peer | _] = System.argv()\n    ok({}) = Node.start("b", "127.0.0.1:0", "cookie-cookie-cookie")\n'
+      '    IO.puts("b connect " <> inspect(Node.connect(peer)))\n    IO.puts("ready")\n    Process.sleep(1500)\n  end\nend\n')
+FIRST=('defmodule A do\n  def wait(me: pid[PortEvent]): atom do\n    case Process.receive(me, 120000) do\n      {true, PortEvent.data(line)} ->\n'
+       '        IO.puts("peer: " <> line)\n        if line == "ready", do: :ok, else: wait(me)\n      _ -> :gone\n    end\n  end\n\n'
+       '  def main() do\n    ok({}) = Node.start("a", "127.0.0.1:0", "cookie-cookie-cookie")\n    me: pid[PortEvent] = Process.self(64)\n'
+       '    ok(_) = Port.open("alchem", ["run", "b.alc", "--", Node.address()], me)\n    IO.puts("waited: " <> inspect(wait(me)))\n'
+       '    IO.puts("a lists " <> inspect(Node.list()))\n    IO.puts("peer ended: " <> inspect(wait(me)))\n  end\nend\n')
+
+
+def streamed(alchem):
+    """run gives the program this command's own input and output, whatever
+    they are: what the program writes is read while it runs, and it reads
+    what is written to it after. Through pipes, through a socket, which
+    /proc cannot open again (#73), and for a node started through a port,
+    which the node it connects to lists while it runs (#456: where there is
+    no /proc, macOS, the program had no input and what it wrote came when
+    it had ended)."""
+    with tempfile.TemporaryDirectory(prefix='alchem-streamed-') as d:
+        root=Path(d).resolve();(root/'home').mkdir();(root/'bin').mkdir()
+        lay({'echo.alc':ECHO,'a.alc':FIRST,'b.alc':PEER},root)
+        env=dict(surroundings(root/'home'),ALCHEM_CACHE=str(root/'cache'))
+        def ended(process):
+            try:process.wait(timeout=300)
+            finally:
+                if process.poll() is None:process.kill();process.wait()
+            return process.returncode
+        process=subprocess.Popen([str(alchem),'run','echo.alc'],stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.PIPE,cwd=root,env=env)
+        try:
+            first=process.stdout.readline()
+            process.stdin.write(b'x\n');process.stdin.close()
+            rest=process.stdout.read();errors=process.stderr.read()
+        finally:status=ended(process)
+        assert (status,first,rest,errors)==(0,b'ready\n',b'got "x\\n"\n',b''),('run through pipes',status,first,rest,errors)
+        if os.name=='nt':return
+        mine,theirs=socket.socketpair()
+        try:
+            process=subprocess.Popen([str(alchem),'run','echo.alc'],stdin=theirs,stdout=theirs,stderr=subprocess.PIPE,cwd=root,env=env)
+            theirs.close();mine.settimeout(300);reader=mine.makefile('rb')
+            try:
+                # (What is sent to a program that reads nothing is an error
+                # here: it is told below with what was read.)
+                first=rest=b''
+                try:
+                    first=reader.readline()
+                    mine.sendall(b'x\n')
+                    rest=reader.read()
+                except OSError as error:rest+=str(error).encode()
+                errors=process.stderr.read()
+            finally:status=ended(process)
+        finally:mine.close()
+        assert (status,first,rest,errors)==(0,b'ready\n',b'got "x\\n"\n',b''),('run through a socket',status,first,rest,errors)
+        # The second node is run by the alchem the first finds on its path.
+        os.symlink(alchem,root/'bin'/'alchem')
+        built=subprocess.run([str(alchem),'build','a.alc'],capture_output=True,cwd=root,env=env,timeout=900)
+        assert (built.returncode,built.stdout,built.stderr)==(0,b'',b''),built
+        run=subprocess.run([str(root/'a')],capture_output=True,cwd=root,env=dict(env,PATH=str(root/'bin')+os.pathsep+env['PATH']),timeout=900)
+        assert (run.returncode,run.stdout,run.stderr)==(0,b'peer: b connect {:ok, "a"}\npeer: ready\nwaited: :ok\na lists ["b"]\npeer ended: :gone\n',b''),('a node started with alchem run',run)
 
 
 def scripts(alchem):
