@@ -1,0 +1,205 @@
+defmodule ShapeEqualityTest do
+  @moduletag area: "operators"
+
+  # A parameter the clauses tell apart with is_map, is_list or is_tuple
+  # holds a value of any of the program's shapes. == and != of such a
+  # value compare numbers by value, as Elixir's: %{"k" => 1} is
+  # %{"k" => 1.0}. === and !== compare a number's kind too.
+  def map_same(x, y) when is_map(x) and x == y, do: :same
+  def map_same(_, _), do: :other
+  def map_later(x, y) when x == y and is_map(x), do: :same
+  def map_later(_, _), do: :other
+  def map_unlike(x, y) when is_map(x) and x != y, do: :unlike
+  def map_unlike(_, _), do: :alike
+  def map_strict(x, y) when is_map(x) and x === y, do: :same
+  def map_strict(_, _), do: :other
+  def list_same(x, y) when is_list(x) and x == y, do: :same
+  def list_same(_, _), do: :other
+  def tuple_same(x, y) when is_tuple(x) and x == y, do: :same
+  def tuple_same(_, _), do: :other
+  def either(x, y) when is_binary(x) or x == y, do: :same
+  def either(_, _), do: :other
+  def nested_map(x, y) when is_map(x) and x == y, do: :same
+  def nested_map(_, _), do: :other
+  def nested_list(x, y) when is_list(x) and x == y, do: :same
+  def nested_list(_, _), do: :other
+  def nested_tuple(x, y) when is_tuple(x) and x == y, do: :same
+  def nested_tuple(_, _), do: :other
+
+  # In the body of a clause whose guard tells the shape.
+  def body_same(x, y) when is_map(x), do: x == y
+  def body_same(_, _), do: false
+  def body_unlike(x, y) when is_list(x), do: x != y
+  def body_unlike(_, _), do: false
+
+  # Both told apart: each is a value of any shape.
+  def both_same(x, y) when is_map(x) and is_map(y) and x == y, do: :same
+  def both_same(_, _), do: :other
+  def both(x, y) when is_list(x) and is_list(y), do: x == y
+  def both(x, y) when is_tuple(x) and is_tuple(y), do: x != y
+  def both(x, y) when is_integer(x) and is_float(y), do: x == y
+  def both(x, y) when is_float(x) and is_integer(y), do: x != y
+  def both(_, _), do: false
+
+  # One side a number the clause knows, the other of any shape.
+  def beside(x, y) when is_integer(x) and (is_number(y) or is_list(y)), do: x == y
+  def beside(_, _), do: false
+
+  # In the guard of a case's clause, an fn's and a with's.
+  def in_case(x, y) when is_map(x) or is_list(x) do
+    case x do
+      m when is_map(m) and m == y -> :same_map
+      l when is_list(l) and l == y -> :same_list
+      _ -> :other
+    end
+  end
+  def in_case(_, _), do: :none
+  def in_fn(x, y) when is_map(x) do
+    f = fn
+      m when m == y -> :same
+      _ -> :other
+    end
+    f.(x)
+  end
+  def in_fn(_, _), do: :none
+  def in_with(x, y) when is_list(x) do
+    with l when l == y <- x do
+      :same
+    else
+      _ -> :other
+    end
+  end
+  def in_with(_, _), do: :none
+
+  # One value held two ways: a tuple written with its atom first and the
+  # same tuple read from a name, an atom written and one read from a name.
+  def held(x, y) when is_tuple(x) or is_atom(x), do: x == y
+  def held(_, _), do: false
+  def pick(n), do: if(n > 0, do: :ready, else: :done)
+
+  describe "== beside is_map, is_list and is_tuple in a guard" do
+    test "a map of integers and one of floats" do
+      assert map_same(%{"k" => 1}, %{"k" => 1.0}) == :same
+      assert map_same(%{"k" => 1}, %{"k" => 1.5}) == :other
+      assert map_later(%{"k" => 2}, %{"k" => 2.0}) == :same
+      assert map_unlike(%{"k" => 1}, %{"k" => 1.0}) == :alike
+      assert map_unlike(%{"k" => 1}, %{"k" => 1.5}) == :unlike
+      assert map_strict(%{"k" => 1}, %{"k" => 1.0}) == :other
+    end
+
+    test "a list, a tuple, and a test joined with or" do
+      assert list_same([1, 2], [1.0, 2.0]) == :same
+      assert list_same([1, 2], [1.0, 2.5]) == :other
+      assert tuple_same({1, "a"}, {1.0, "a"}) == :same
+      assert tuple_same({1, "a"}, {1.0, "b"}) == :other
+      assert either(%{"k" => 3}, %{"k" => 3.0}) == :same
+      assert either(%{"k" => 3}, %{"k" => 3.5}) == :other
+    end
+
+    test "numbers within lists within maps" do
+      assert nested_map(%{"k" => [1], "j" => [2, 3]}, %{"j" => [2.0, 3.0], "k" => [1.0]}) == :same
+      assert nested_map(%{"k" => [1], "j" => [2, 3]}, %{"j" => [2.0, 3.5], "k" => [1.0]}) == :other
+      assert nested_list([[1], [2, 3]], [[1.0], [2.0, 3.0]]) == :same
+      assert nested_list([[1], [2, 3]], [[1.0], [2.0, 3.5]]) == :other
+      assert nested_tuple({[1], {2, 3}}, {[1.0], {2.0, 3.0}}) == :same
+      assert nested_tuple({[1], {2, 3}}, {[1.5], {2.0, 3.0}}) == :other
+    end
+  end
+
+  describe "== in the body of a clause that tells the shape" do
+    test "by value" do
+      assert body_same(%{"k" => 1}, %{"k" => 1.0})
+      refute body_same(%{"k" => 1}, %{"k" => 2.0})
+      refute body_unlike([1, 2], [1.0, 2.0])
+      assert body_unlike([1, 2], [1.0, 3.0])
+    end
+  end
+
+  describe "== in the guard of a clause within the function" do
+    test "a case's, an fn's and a with's" do
+      assert in_case(%{"k" => 1}, %{"k" => 1.0}) == :same_map
+      assert in_case(%{"k" => 1}, %{"k" => 1.5}) == :other
+      assert in_fn(%{"k" => 1}, %{"k" => 1.0}) == :same
+      assert in_fn(%{"k" => 1}, %{"k" => 1.5}) == :other
+      assert in_with([1], [1.0]) == :same
+      assert in_with([1], [1.5]) == :other
+    end
+  end
+
+  describe "== of one value held two ways" do
+    test "a tuple written with its tag and one read from a name" do
+      pair = {:ok, 2}
+      assert held({:ok, 2}, pair)
+      refute held({:ok, 3}, pair)
+      refute held({:error, 2}, pair)
+      refute held(:ok, pair)
+    end
+
+    test "a message received beside a tuple or an atom of a name" do
+      send(self(), {:ok, 3})
+      send(self(), :ready)
+      send(self(), [1, 2])
+      send(self(), 3)
+      want = {:ok, 3}
+      state = pick(1)
+      first = receive do
+        m -> {m == want, want == m, m != want, m == {:ok, 3}, m == state}
+      end
+      assert first == {true, true, false, true, false}
+      second = receive do
+        m -> {m == state, state == m, m != state, m == :ready, m == :done, m == want}
+      end
+      assert second == {true, true, false, true, false, false}
+      third = receive do
+        m -> {m == [1.0, 2.0], [1.0, 2.0] == m, m != [1.0, 2.0], m === [1.0, 2.0], m == want}
+      end
+      assert third == {true, true, false, false, false}
+      fourth = receive do
+        m -> {m == 3.0, 3.0 == m, m != 3.0, m === 3.0, m == 3, m == state}
+      end
+      assert fourth == {true, true, false, false, true, false}
+    end
+
+    test "a receive's guard" do
+      send(self(), {:ok, 1})
+      send(self(), {:ok, 1.0})
+      want = {:ok, 1.0}
+      first = receive do
+        m when m == want -> :by_value
+        _ -> :other
+      end
+      second = receive do
+        m when m === want -> :strictly
+        _ -> :other
+      end
+      assert {first, second} == {:by_value, :strictly}
+    end
+  end
+
+  describe "== of two values of any shape" do
+    test "maps, lists and tuples" do
+      assert both_same(%{"k" => 1}, %{"k" => 1.0}) == :same
+      assert both_same(%{"k" => 1}, %{"k" => 1.5}) == :other
+      assert both([1], [1.0])
+      refute both([1], [2.0])
+      refute both({1, 2}, {1.0, 2.0})
+      assert both({1, 2}, {1.0, 2.5})
+    end
+
+    test "an integer and a float" do
+      assert both(1, 1.0)
+      refute both(1, 1.5)
+      refute both(2.0, 2)
+      assert both(2.5, 2)
+    end
+
+    test "values of shapes that are never equal" do
+      refute both([1], [])
+      refute both([1], {1, 2})
+      refute beside(1, [1])
+      assert beside(1, 1)
+      assert beside(1, 1.0)
+      refute beside(1, 1.5)
+    end
+  end
+end

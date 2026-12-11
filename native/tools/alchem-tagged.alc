@@ -627,7 +627,11 @@ defmodule AlchemTagged do
       case Enum.find(made, fn {_, _, _, _, fields} -> fields == -14 end) do
         some({_, _, _, written, _}) ->
           importing = Enum.map(recorded, fn {path, text} -> {path, if String.contains?(text, "AlchemMessages.") do messages_imported(text) else text end} end)
-          errors_inserted([hd(importing), {"alchem-messages.alc", messages_module(written, tables, exceptions_declared(Enum.map(recorded, fn {_, text} -> text end)))} | tl(importing)], errors)
+          alike = case Enum.find(made, fn {_, _, _, _, fields} -> fields == -97 end) do
+            some({_, _, _, arms, _}) -> arms
+            none -> ""
+          end
+          errors_inserted([hd(importing), {"alchem-messages.alc", messages_module(written, tables, exceptions_declared(Enum.map(recorded, fn {_, text} -> text end)), alike)} | tl(importing)], errors)
         none -> errors_inserted(recorded, errors)
       end
     end
@@ -757,14 +761,33 @@ defmodule AlchemTagged do
       none -> text
     end
   end
-  def messages_module(written: string, tables: list[Declared], raised: list[string]): string do
+  def messages_module(written: string, tables: list[Declared], raised: list[string], alike: string): string do
     variants = Enum.map(String.split(written, "\u{1D}"), fn v ->
       [name | types] = String.split(v, "\u{1F}")
       if types == [] do "    " <> name else
         "    " <> name <> "(" <> Enum.join(Enum.map(Enum.with_index(types), fn {typ, i} -> "e" <> Integer.to_string(i + 1) <> ": " <> compiled_type(typ, "", tables) end), ", ") <> ")"
       end
     end)
-    "defmodule AlchemMessages do\n  type Message__tagged do\n" <> Enum.join(variants, "\n") <> "\n  end\n" <> messages_read(written, tables) <> messages_tested(written, raised) <> "end\n"
+    "defmodule AlchemMessages do\n  type Message__tagged do\n" <> Enum.join(variants, "\n") <> "\n  end\n" <> messages_read(written, tables) <> messages_tested(written, raised) <> messages_alike(alike) <> "end\n"
+  end
+  # alike__ and unlike__: == and != of two messages, as Elixir's. Two
+  # variants that differ in their numbers alone (a list of integers and
+  # one of floats) hold values Elixir compares by value, and a tuple
+  # written with its tag is the variant of the tag where the same tuple
+  # read from a name is the variant of its type: an arm for each two such
+  # (AlchemTyping.messages_alike, -97: the arms of ==, U+001D, those of
+  # ===), and the compiler's == for any other two. same__ and other__ are
+  # === and !==. Written where an == of the program is given to them.
+  def messages_alike(arms: string): string do
+    compared = fn(named: string, negated: string, held: string): string do
+      if held == "" do "" else
+        "  def " <> named <> "(a: Message__tagged, b: Message__tagged): boolean do\n    case {a, b} do\n" <> held <> "      _ -> a == b\n    end\n  end\n  def " <> negated <> "(a: Message__tagged, b: Message__tagged): boolean do\n    not " <> named <> "(a, b)\n  end\n"
+      end
+    end
+    case String.split(arms, "\u{1D}") do
+      [alike, same] -> compared.("alike__", "unlike__", alike) <> compared.("same__", "other__", same)
+      _ -> ""
+    end
   end
   # A function for each of Elixir's type tests, TEST__: whether a message is
   # of that type, by its variant, for a test the checker cannot settle where
@@ -5289,7 +5312,7 @@ defmodule AlchemTagged do
         taken = Enum.find(edits, fn e -> e.start == from and e.stop > to and String.contains?(e.text, "end) -> case ") end)
         written = case taken do
           some(e) -> hd(String.split(e.text, "end) -> case ")) <> "end)"
-          none -> applied(AlchemLexer.part(text, from, to), Enum.sort_by(Enum.uniq(inside), fn e -> edit_order(e) end))
+          none -> applied(AlchemLexer.part(text, from, to), Enum.sort_by(inside, fn e -> edit_order(e) end))
         end
         String.replace(String.trim(written), "\n", " ") <> " -> true"
       end)
@@ -5660,7 +5683,7 @@ defmodule AlchemTagged do
   # The text between at and stop with the edits within it.
   def edited(text: string, from: integer, to: integer, edits: list[Edit]): string do
     inside = Enum.flat_map(edits, fn e -> if e.start >= from and e.stop <= to and not (e.start == from and e.stop == to and e.start == e.stop) do [%Edit{start: e.start - from, stop: e.stop - from, text: e.text}] else [] end end)
-    applied(AlchemLexer.part(text, from, to), Enum.sort_by(Enum.uniq(inside), fn e -> edit_order(e) end))
+    applied(AlchemLexer.part(text, from, to), Enum.sort_by(inside, fn e -> edit_order(e) end))
   end
   # The parts of text between from and to apart at commas outside brackets
   # and strings (<< and >> brackets too): their bounds.
