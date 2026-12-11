@@ -686,7 +686,9 @@ defmodule AlchemFormat do
       if kind == "call" and tx(e, "Op") != "do" do fit_call(e, n, used) else
         if kind == "binary" do fit_binary(e, n, used) else
           if kind == "lambda" and not fits?(text, used) do lambda_broken(e, n) else
-            if (kind == "tuple" or kind == "map" or kind == "struct") and not fits?(text, used) do broken_data(e, n) else text end
+            if kind == "tuple" and not fits?(text, used) do tuple_fit(e, n, used) else
+              if (kind == "map" or kind == "struct") and not fits?(text, used) do broken_data(e, n) else text end
+            end
           end
         end
       end
@@ -694,6 +696,22 @@ defmodule AlchemFormat do
   end
   def fit_within(e: AlchemJson.J, n: integer, used: integer, least: integer): string do
     if binding(e) < least do "(" <> fit(e, n, used + 1) <> ")" else fit(e, n, used) end
+  end
+  # A tuple that does not fit as it is written, its elements each fitted.
+  # Where one of them is then of several lines, a call, an fn or data whose
+  # own breaks the source keeps, and the tuple fits with it after the
+  # others, {name, f(\n...\n)}, it is written so: that is how it is read
+  # back, so a second pass leaves it (#457). Else packed.
+  def tuple_fit(e: AlchemJson.J, n: integer, used: integer): string do
+    args = its(e, "Args")
+    items = Enum.map(args, fn a -> fit(a, n, 2 * n + 1) end)
+    whole = "{" <> join(items, ", ") <> "}"
+    long = Enum.filter(Enum.zip(args, items), fn {_, i} -> many_lines?(i) end)
+    kept = Enum.all?(long, fn {a, _} ->
+      kind = tx(a, "Kind")
+      kind in ["lambda", "list", "tuple", "map", "struct"] or (kind == "call" and not piped?(a) and tx(a, "Op") != "do")
+    end)
+    if long != [] and kept and fits?(whole, used) do whole else packed(items, 2 * n + 1) end
   end
   # A list, tuple, map or struct one element to a line.
   def broken_data(e: AlchemJson.J, n: integer): string do
