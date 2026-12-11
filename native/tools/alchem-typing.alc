@@ -7701,6 +7701,7 @@ defmodule AlchemTyping do
     if n0 == "Process.exit" and length(args0) == 2 and Map.has_key?(c.names, "message:EXIT/2") do exit_trapped(c, e0, scope, f) else
     if match_pattern?(c, e0, scope, f) do pattern_matched(c, e0, scope, want, st, f) else
     if (n0 == "elem" or n0 == "put_elem") and not Map.has_key?(c.functions, n0) and Map.get(scope, n0, "") == "" do tuple_call(c, e0, scope, want, f) else
+    if String.starts_with?(n0, "Tuple.") and not Map.has_key?(c.functions, n0) do tuple_module(c, e0, scope, f) else
       key0 = n0 <> "/" <> Integer.to_string(length(args0))
       regex = case key0 do
         "String.replace/3" -> "Regex.replace"
@@ -7734,6 +7735,105 @@ defmodule AlchemTyping do
     end
     end
     end
+    end
+    end
+  end
+
+  # Elixir's Tuple module. How many elements a tuple has and the type of
+  # each are known where it is written, so each function is the list, the
+  # number or the tuple written out from the tuple, which is bound once: the
+  # compiler is given then (-4) and the function that writes it (-2).
+  def tuple_module(c: Ctx, e: AlchemJson.J, scope: map[string, string], f: Flow): result[tuple[string, Flow], tuple[string, string]] do
+    n = tx(e, "Name")
+    args = its(e, "Args")
+    takes = case n do
+      "Tuple.to_list" -> 1
+      "Tuple.sum" -> 1
+      "Tuple.product" -> 1
+      "Tuple.duplicate" -> 2
+      "Tuple.delete_at" -> 2
+      "Tuple.insert_at" -> 3
+      _ -> 0
+    end
+    if takes == 0 do fail(e, "undefined function " <> n) else
+    if length(args) != takes do fail(e, n <> " takes " <> Integer.to_string(takes) <> " argument" <> (if takes == 1 do "" else "s" end)) else
+      second = Enum.at(args, 1, nojson())
+      nth_at = if tx(second, "Kind") == "literal" and tx(g(second, "Value"), "Kind") == "integer" do num(g(second, "Value"), "Integer") else -1 end
+      if takes > 1 and nth_at < 0 do fail(second, n <> " needs an integer written out for its " <> (if n == "Tuple.duplicate" do "count" else "index" end) <> ", since each element of a tuple has its own type") else
+        case ex(c, hd(args), scope, "", false, f) do
+          error(s) -> error(s)
+          ok({t, next}) ->
+            # (Names of their own, by where the call is written.)
+            where_text = Integer.to_string(num(e, "Line")) <> "_" <> Integer.to_string(num(e, "Column"))
+            whole_name = "tuple_whole_" <> where_text
+            one_name = "tuple_part_" <> where_text
+            elem_text = fn(k: integer): string do "elem(" <> whole_name <> ", " <> Integer.to_string(k) <> ")" end
+            if n == "Tuple.duplicate" do
+              said_ok(c, e, "then")
+              present(c, second, "\u{1C}fn " <> one_name <> " -> {" <> Enum.join(List.duplicate(one_name, nth_at), ", ") <> "} end")
+              typed("tuple[" <> Enum.join(List.duplicate(t, nth_at), ",") <> "]", next)
+            else
+              case tuple_elems(t) do
+                none -> fail(hd(args), n <> " needs a tuple, found " <> t)
+                some(parts) ->
+                  size = length(parts)
+                  elems = Enum.map(Enum.with_index(parts), fn {_, k} -> elem_text.(k) end)
+                  case n do
+                    "Tuple.to_list" ->
+                      if size == 0 do fail(e, "Tuple.to_list of an empty tuple gives an empty list of no type: write []") else
+                        if length(Enum.uniq(parts)) != 1 do fail(e, "Tuple.to_list of a tuple of several types, " <> t <> ": write the list, [" <> Enum.join(Enum.map(Enum.with_index(parts), fn {_, k} -> "elem(t, " <> Integer.to_string(k) <> ")" end), ", ") <> "]") else
+                          tuple_given(c, e, hd(args), "fn " <> whole_name <> " -> [" <> Enum.join(elems, ", ") <> "] end")
+                          typed("list[" <> hd(parts) <> "]", next)
+                        end
+                      end
+                    "Tuple.delete_at" ->
+                      if nth_at >= size do fail(second, "Tuple.delete_at: index " <> Integer.to_string(nth_at) <> " is out of bounds for a tuple of " <> Integer.to_string(size)) else
+                        kept_pairs = Enum.filter(Enum.with_index(parts), fn {_, k} -> k != nth_at end)
+                        said_ok(c, e, "then")
+                        present(c, second, "\u{1C}fn " <> whole_name <> " -> {" <> Enum.join(Enum.map(kept_pairs, fn {_, k} -> elem_text.(k) end), ", ") <> "} end")
+                        typed("tuple[" <> Enum.join(Enum.map(kept_pairs, fn {tp, _} -> tp end), ",") <> "]", next)
+                      end
+                    "Tuple.insert_at" ->
+                      if nth_at > size do fail(second, "Tuple.insert_at: index " <> Integer.to_string(nth_at) <> " is out of bounds for a tuple of " <> Integer.to_string(size)) else
+                        third = Enum.at(args, 2, nojson())
+                        case ex(c, third, scope, "", false, next) do
+                          error(s) -> error(s)
+                          ok({put_type, flow_after}) ->
+                            made_list = Enum.take(elems, nth_at) ++ [one_name] ++ Enum.drop(elems, nth_at)
+                            said_ok(c, e, "then")
+                            present(c, second, "\u{1C}fn " <> whole_name <> " -> then(elem({0")
+                            present(c, third, "\u{1A}}, 1), fn " <> one_name <> " -> {" <> Enum.join(made_list, ", ") <> "} end) end")
+                            typed("tuple[" <> Enum.join(Enum.take(parts, nth_at) ++ [put_type] ++ Enum.drop(parts, nth_at), ",") <> "]", flow_after)
+                        end
+                      end
+                    _ ->
+                      plus = n == "Tuple.sum"
+                      all_numbers = Enum.all?(parts, fn tp -> tp == "integer" or tp == "float" end)
+                      if not all_numbers do fail(hd(args), n <> " needs a tuple of numbers, found " <> t) else
+                        # (An integer among floats is a float, as Elixir's
+                        # arithmetic makes it.)
+                        floats = "float" in parts
+                        terms = Enum.map(Enum.with_index(parts), fn {tp, k} -> if floats and tp == "integer" do "Float.from_integer(" <> elem_text.(k) <> ")" else elem_text.(k) end end)
+                        tuple_given(c, e, hd(args), "fn " <> (if size == 0 do "_ -> " <> (if plus do "0" else "1" end) else whole_name <> " -> " <> Enum.join(terms, if plus do " + " else " * " end) end) <> " end")
+                        typed(if floats do "float" else "integer" end, next)
+                      end
+                  end
+              end
+            end
+        end
+      end
+    end
+    end
+  end
+
+  # A tuple given to the function that writes what it gives: then's second
+  # argument, or, of a tuple piped in, then's only one, and on through
+  # Kernel._shown_id, which the call's brackets are of.
+  def tuple_given(c: Ctx, e: AlchemJson.J, arg0: AlchemJson.J, text0: string): boolean do
+    piped = num(arg0, "Line") < num(e, "Line") or (num(arg0, "Line") == num(e, "Line") and num(arg0, "Column") < num(e, "Column"))
+    if piped do said_ok(c, e, "then(" <> text0 <> ") |> Kernel._shown_id") else
+      said_ok(c, e, "then")
+      present(c, arg0, "\u{1A}, " <> text0)
     end
   end
 
