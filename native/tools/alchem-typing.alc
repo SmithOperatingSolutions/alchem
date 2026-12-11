@@ -9231,7 +9231,7 @@ defmodule AlchemTyping do
       keys = Enum.find(entry.keys, fn v -> not key_type?(Map.get(b, v, "")) end)
       nums = Enum.find(entry.num, fn v -> Map.get(b, v, "") != "integer" and Map.get(b, v, "") != "float" end)
       cal = Enum.find(entry.cal, fn v -> not (Map.get(b, v, "") in ["Date", "Time", "NaiveDateTime", "DateTime"]) end)
-      into = if entry.name == "Enum.into" do into_problem(Map.get(b, "a", ""), Map.get(b, "c", "")) else "" end
+      into = if entry.name == "Enum.into" do into_problem(Map.get(b, "a", ""), Map.get(b, "c", "")) else (if entry.name == "JSON.encode!" or entry.name == "JSON.encode" do json_unwritten(entry.name, Map.get(b, "a", "")) else "" end) end
       case equal do
         some(v) -> entry.name <> " needs values that support equality, which " <> Map.get(b, v, "") <> " does not"
         none ->
@@ -9272,6 +9272,27 @@ defmodule AlchemTyping do
                   end
               end
           end
+      end
+    end
+  end
+
+  # Why JSON.encode! does not write a value of this type, "" where it
+  # does: a tuple, a range and a set, alone or in a list, a map's values or
+  # a value that may be nil, have no encoder in Elixir, whose JSON.encode!
+  # raises Protocol.UndefinedError for them. Each is written as the list
+  # it stands for. (A tuple among a map's keys fails when the program
+  # runs, as Elixir's does.)
+  def json_unwritten(name: string, t: string): string do
+    {head, parts} = split(t)
+    if head == "tuple" do name <> " takes no tuple, found " <> t <> ": Elixir's raises Protocol.UndefinedError for one; write the list, Tuple.to_list(tuple)" else
+      if t == "Range" do name <> " takes no range: Elixir's raises Protocol.UndefinedError for one; write the list, Enum.to_list(range)" else
+        if head == "set" do name <> " takes no set, found " <> t <> ": Elixir's raises Protocol.UndefinedError for one; write the list, MapSet.to_list(set)" else
+          if head == "list" and length(parts) == 1 and String.starts_with?(hd(parts), "tuple[atom,") do name <> " takes no keyword list, found " <> t <> ": Elixir's raises Protocol.UndefinedError for one; write the map, Map.new(list)" else
+          if (head == "list" or head == "option") and length(parts) == 1 do json_unwritten(name, hd(parts)) else
+            if head == "map" and length(parts) == 2 do json_unwritten(name, Enum.at(parts, 1, "")) else "" end
+          end
+          end
+        end
       end
     end
   end

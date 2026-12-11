@@ -960,6 +960,7 @@ def verify(compiler, part=None):
         checked = [(lambda path=path: check(path)) for path in alone]
         checked += [(lambda c=c: reference(*c)) for c in REFERENCES] + [held, kept, kept_guards, kept_fitting, kept_functions, kept_forms, kept_spelled, kept_keyword_blocks, refused_logic, refused_keys, refused_tested, refused_not_lists, together, regexes, flunk_marks, fetched, kv]
         checked += [refused_tuples]
+        checked += [refused_unwritten]
         # Checked in the order of the text before: the programs checked, the
         # references and the programs formatted and run, then the tests,
         # the programs and kv's tests.
