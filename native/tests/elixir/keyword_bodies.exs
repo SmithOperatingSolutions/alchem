@@ -44,6 +44,10 @@ defmodule KeywordBodies do
   def last_one(list),
     do: List.last(list)
 
+  # A default, whose head the compiler is given once more.
+  def stepped(%KeywordBodies{discount: discount} = cart, step \\ 5),
+    do: %{cart | discount: discount + step}
+
   def main do
     cart = %KeywordBodies{items: [{"pen", 3, 1}, {"book", 12, 2}], discount: 10}
     IO.inspect(subtotal(cart))
@@ -53,6 +57,7 @@ defmodule KeywordBodies do
     IO.inspect(names(cart))
     IO.puts(described(cart))
     IO.inspect(last_one([1, 2, 3]))
+    IO.inspect({stepped(cart).discount, stepped(cart, 1).discount})
   end
 end
 
