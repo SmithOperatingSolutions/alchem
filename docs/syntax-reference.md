@@ -716,19 +716,19 @@ list[T]: immutable, written [1, 2, 3].
 
 - An empty list needs a type from an annotation or its use: xs: list[integer] = [].
 - [head | tail] is a pattern; build with prepend(list, value), ++ or Enum.
-- list[index] reads by zero-based position and fails out of range; Enum.at returns an option.
+- Enum.at(list, index) reads a position from 0 and returns an option; a list is not indexed with [ ], as Elixir's Access indexes no list.
 - length(list), hd(list), tl(list). The Enum module works on every enumerable; List has positional updates.
 
 Example: building and reading lists
 
 ```elixir
 numbers = [3, 1, 2]
-assert(numbers[0] == 3 and length(numbers) == 3)
+assert(Enum.at(numbers, 0) == 3 and length(numbers) == 3)
 assert(prepend(numbers, 0) == [0, 3, 1, 2])
 assert(Enum.sort(numbers) == [1, 2, 3])
 assert(Enum.at(numbers, 9) == none)
 nested: list[list[integer]] = [[], [1, 2]]
-assert(nested[1][0] == 1)
+assert(Enum.at(Enum.at(nested, 1), 0) == 1)
 ```
 
 See also: alchem syntax for, alchem syntax patterns, alchem doc Enum, alchem doc List

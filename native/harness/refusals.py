@@ -21,7 +21,8 @@ character or with a line break, and an if, !, && or || of a value that
 is not a boolean, which Elixir takes as true unless nil or false; one whose
 length is of no list is refused where it was, as Elixir's length takes a
 list alone; one that gives a range, a set, a stream or a map where a list
-is asked says too that Enum.to_list makes the list. Nothing is refused with
+is asked says too that Enum.to_list makes the list; one that indexes a
+list with [ ] is refused there, as Elixir's Access indexes no list. Nothing is refused with
 the one message alone.
 
     refusals.py --record PINNED   write refusals.json.xz from the pinned command line
@@ -183,6 +184,11 @@ def verify(compiler):
             # A range, a set, a stream or a map where a list is asked, as
             # Elixir's List functions ask: the same refusal, and that
             # Enum.to_list makes the list.
+            departed += 1
+        elif held[key] and re.match(r'm\.alc:\d+:\d+: a list is not indexed with \[ \]', seen[key]):
+            # A list is not indexed with [ ], as Elixir's Access indexes
+            # none: refused at the index, before what the pinned command
+            # found wrong with the element.
             departed += 1
         elif held[key] and started(text):
             departed += 1

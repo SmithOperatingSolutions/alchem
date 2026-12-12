@@ -78,13 +78,13 @@ Lists are homogeneous and preserve element order: `[1,2,3]` has type `list[integ
 empty: list[integer] = []
 nested: list[list[integer]] = [[],[1,2]]
 pair = {[1,2],"ok"}
-assert(pair[0][1] == 2)
-assert(length(pair) == 2)
+assert(Enum.at(pair[0], 1) == 2)
+assert(tuple_size(pair) == 2)
 ```
 
 Empty list literals need an expected type, supplied by a binding annotation, function parameter/return type, a prior list element, or a known opposite equality operand. Inference proceeds through list elements from left to right: unannotated `[]` or `[[],[1]]` cannot infer a type. `length([])` also requires a typed binding instead. There are no implicit conversions; type variables are described under Generics.
 
-Indexing is zero-based. List indices may be any integer expression and are checked at runtime; negative or out-of-range indices report `list index out of bounds`. Tuple indices must be integer literals in range and are checked at compile time. `length(value)` returns an integer for either collection and evaluates its argument exactly once.
+A list's elements are read with `Enum.at(list, index)`, from 0, which gives `nil` past the end. A list is not indexed with `[ ]`: Elixir's Access indexes no list (it raises `ArgumentError`), and `alchem` refuses `list[index]` where it is written, naming `Enum.at`. Tuple indices are zero-based integer literals in range, checked at compile time. `length(list)` takes a list and `tuple_size(tuple)` a tuple, each evaluating its argument exactly once.
 
 `==` and `!=` compare collections structurally, recursively, with matching types. List order and length matter; tuple arity, order and element types matter. Empty lists and empty tails compare equal within the same type, including the placeholder list or map in a timed-out `Process.receive` result. Ordering comparisons on collections are unsupported. Values cannot be updated or mutated. List tails may share read-only storage. This implementation emits Go slices/structs and uses deep equality; it does not promise linked-list complexity or a particular allocation cost. List operations are described below; head-cons construction expressions remain deferred.
 
