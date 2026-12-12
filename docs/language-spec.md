@@ -396,7 +396,7 @@ Every branch must end in a value of the same type; the first branch fixes it unl
 
 ## Floats
 
-`float` literals need digits on both sides of the point and may carry an exponent: `1.5`, `0.25`, `1.0e21`, `1.5e-7`. `+`, `-`, `*`, `/` and unary minus work on two floats or two integers; there is no implicit conversion, so `1 + 1.5` is a type error. Float division by zero fails with `division by zero`. `%` is integer-only. Floats compare with `==` and the ordering operators, can be literal patterns, sort with `List.sort`, and cannot be map keys. Float arithmetic is not overflow-checked.
+`float` literals need digits on both sides of the point and may carry an exponent: `1.5`, `0.25`, `1.0e21`, `1.5e-7`. `+`, `-`, `*`, `/` and unary minus work on two floats or two integers; there is no implicit conversion, so `1 + 1.5` is a type error. Float division by zero fails with `division by zero`. `%` is integer-only. Floats compare with `==` and the ordering operators, can be literal patterns, sort with `List.sort`, and cannot be map keys. A float result too large for a float (an infinity or a NaN, as from `1.0e308 * 10.0`, a sum, a product, `**` or `Float.pow`) fails with `bad argument in arithmetic expression`, an `ArithmeticError`, as Elixir's does; one too small to be told from zero is `0.0`.
 
 ## Strings
 

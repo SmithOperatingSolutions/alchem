@@ -586,7 +586,7 @@ RUNS=[('server',
   'end\n',
   b'{150000, 77, [1, 4, 7], 0}\n{1000, 3000, 3000000}\n{3000, 1, 857}\n{0, 50021, 50024, false, true, [-3, -2, -1, 0, 1]}\n{97, 11, 17, -1, 14}\n{1000, 200, 201}\n{5065, 5, 35, [{0, 3}, {1, 4}, {2, 4}, {3, 5}]}\n{10, 97, 10, false, 148, 120}\n{3600, 3599, 0, 6478200}\n{2000, 1999, 1999000, 2050, false}\n{2001, 1200, 1500, 200}\n{50, 1225}\n{20011, "v80692", ["k0", "k1", "k10"]}\n{25013, 312812578, 1000, [5, 1005, 2005], 777, 103}\n{3000, 1, 100, 30011, 50021}\n{4000, 11100525}\n0\n'),
  ('keys',
-  'maps of 120,000 float keys and 100,000 tuple keys as trees, with keys that are or hold a NaN, 0.0 and -0.0, deletes down to one leaf and a set of floats',
+  'maps of 120,000 float keys and 100,000 tuple keys as trees, with a key put again thousands of times, keys 0.0 and -0.0, deletes down to one leaf and a set of floats',
   'defmodule Example do\n'
   '  def fl(n: integer, m: map[float, integer]): map[float, integer] do\n'
   '    if n == 0 do m else fl(n - 1, Map.put(m, Float.from_integer(rem(n * 7919, 100003)) * 0.25, n)) end\n'
@@ -609,7 +609,7 @@ RUNS=[('server',
   '    b: map[tuple[integer, string], integer] = %{}\n'
   '    t = tu(100000, b)\n'
   '    IO.puts(inspect({map_size(t), Map.get(t, {7, "217"}, 0), Map.get(t, {7, "nope"}, -1), Enum.take(Map.to_list(t), 3)}))\n'
-  '    nan = Float.pow(-8.0, 0.5)\n'
+  '    nan = -1.0e-300\n'
   '    z = Map.put(Map.put(a, 0.0, 1), -0.0, 2)\n'
   '    IO.puts(inspect({map_size(z), Map.get(z, 0.0, 0), Map.get(z, -0.0, 0)}))\n'
   '    n1 = nans(40, nan, a)\n'
@@ -630,7 +630,7 @@ RUNS=[('server',
   '    IO.puts(inspect({MapSet.size(s), MapSet.member?(s, 3.5), MapSet.member?(s, 3.25), Enum.take(MapSet.to_list(s), 3)}))\n'
   '  end\n'
   'end\n',
-  b'{100003, 73168, -1, [0.0, 0.25, 0.5], [{25000.5, 52685}, {25000.25, 5367}]}\n{99003, false, true, true, [0.0, 250.25]}\n{100000, 7, -1, [{{0, "10027"}, 21300}, {{0, "10065"}, 56800}, {{0, "10103"}, 92300}]}\n{1, 2, 2}\n{80, -1, false, 7, 80, 79}\n{6000, -1, false, 2999, -1, 6000, 5999}\n{3000, false, false, false}\n{5980, -1, 21}\n{3010, 2995, 10}\n{4000, -1, 57, false, 4000, 3999}\n{166, 100, 27, false, 126}\n{9973, true, false, [0.0, 0.5, 1.0]}\n'),
+  b'{100003, 73168, -1, [0.0, 0.25, 0.5], [{25000.5, 52685}, {25000.25, 5367}]}\n{99003, false, true, true, [0.0, 250.25]}\n{100000, 7, -1, [{{0, "10027"}, 21300}, {{0, "10065"}, 56800}, {{0, "10103"}, 92300}]}\n{1, 2, 2}\n{41, 1, true, 7, 40, 40}\n{3001, 1, true, 2999, -1, 3000, 3000}\n{3000, true, true, true}\n{2981, -1, 21}\n{11, 2995, 10}\n{2007, 3, 57, false, 2006, 2006}\n{127, 100, 27, true, 126}\n{9973, true, false, [0.0, 0.5, 1.0]}\n'),
  ('dirty',
   '1,500 rounds that fill memory with bytes and addresses, drop it and build lists, maps and strings where it lay',
   'defmodule Example do\n'
