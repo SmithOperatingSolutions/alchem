@@ -46,7 +46,7 @@ OWN = 688
 # Why a listed program differs (as harness/written.py tells them).
 CAUSES = {
     'compiler-alone': ('documented', 'the gate gives the compiler the program alone, and alchem, whose front end rewrites it first, gives what Elixir gives: a for of IO.write or Process.sleep gives [{}, {}] or [0, 0] where Elixir gives [:ok, :ok], Process.sleep(1) gives 0, and calls that give nothing are refused as statements'),
-    'agent-update': ('refused', '{:ok, ag} = Agent.start(fn -> 1 end) and then Agent.update(ag, f), bound to a name or inspected, is a compile error with no place in alchem too; Elixir gives :ok'),
+    'agent-update': ('refused', 'Agent.update(ag, f) bound to a name or inspected is a compile error with no place from the compiler alone, which the gate gives the program; alchem, whose front end makes the call a statement in a function that gives :ok, gives :ok as Elixir does where the program starts the agent as Elixir writes it, {:ok, ag} = Agent.start(fn -> 1 end) (tests/elixir/agent_update_value)'),
     'for-statement': ('refused', 'for({a, _} <- l, do: IO.puts("x")) as a statement, in brackets, is a compile error with no place in alchem too; Elixir prints'),
 }
 
