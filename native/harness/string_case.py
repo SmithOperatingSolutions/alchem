@@ -31,11 +31,11 @@ SPECIAL={name:{rune:''.join(map(chr,made)) for rune,made in entries} for name,en
 
 def convert(data,name):
     """Elixir's case of each rune: the special casing, else the simple
-    mapping; each invalid byte becomes U+FFFD."""
+    mapping; each invalid byte stands as it is, as Elixir keeps it."""
     out=bytearray();i=0
     while i<len(data):
         rune,width=decode(data,i)
-        out+='�'.encode() if rune is None else SPECIAL[name].get(rune,chr(MAPS[name].get(rune,rune))).encode()
+        out+=data[i:i+width] if rune is None else SPECIAL[name].get(rune,chr(MAPS[name].get(rune,rune))).encode()
         i+=width
     return bytes(out)
 
