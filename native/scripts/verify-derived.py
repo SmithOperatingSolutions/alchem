@@ -81,7 +81,7 @@ GENERATORS = {
 RECORDED = {
     'elixir-programs': 'harness/elixir_programs.py (what Elixir prints for the programs of tests/elixir; the Elixir job checks it)',
     'elixir-cases': 'harness/elixir_parity.py (what Elixir prints for the library reference\'s examples; the Elixir job checks it)',
-    'changed-cases': 'harness/changed.py (programs of tests/fixtures and examples, changed at random)',
+    'changed-cases': 'harness/changed.py (programs of tests/fixtures and examples, changed at random; scripts/record-changed-cases.py then records what Elixir gives for them, and the Elixir job checks that)',
     'case-special': 'spec/case-special.json (Unicode\'s special casing, as the Python that runs it has it; Elixir\'s agrees, harness/string_case.py)',
     'command-cases': 'harness/commands.py',
     'corpus-cases': 'harness/corpus.py and scripts/verify-darwin.py (what the pinned compiler printed for the examples of its references)',

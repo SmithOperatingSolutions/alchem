@@ -198,7 +198,18 @@ a fresh checkout, CI's among them, does everything:
   gets shorter (`--probe` strikes the cases that are mended, `--check`
   says whether the recording is what Elixir and `alchem` give now, and
   `--twin N` prints case N as Elixir runs it). The gate does not run
-  Elixir.
+  Elixir; `--elixir`, which CI runs, needs no `alchem`: it asks Elixir
+  again for every case and says whether what the recording holds as
+  Elixir's is what Elixir gives, and whether what it holds as no Elixir
+  program is none.
+  `record-changed-cases.py ALCHEM` does the same for the changed programs
+  of the `changed` gate, whole programs given to Elixir as `gaps`' are
+  (below), through `alchem run`. A test file is no Elixir program here
+  (ExUnit's runner prints otherwise than `alchem test`) and is held to the
+  line that counts its tests and failures and to the names of the tests
+  that fail. `OWN` and `LISTED` in `harness/changed.py` and
+  `harness/changed-differences.tsv` are as `gaps`' are; `--elixir`, which
+  CI runs, needs no `alchem`.
   `record-gaps-cases.py COMPILER` does the same for the programs of the
   `gaps` gate, which are whole programs: each is given to Elixir as it is
   written and, where that is no Elixir program, as its twin, with the types
@@ -384,9 +395,10 @@ as the seed:
   refuse it with the same message; not in a program with a `require`,
   which the native front end does not follow to its end
   ([spec/alchem-front-end.md](../spec/alchem-front-end.md)). The gate
-  `changed` holds 576 such cases (`harness/changed-cases.json.xz`: 322 of
-  them test files, 59 refused), and requires at least 100 test files and
-  30 refusals among them.
+  `changed` holds 260 such cases (`harness/changed-cases.json.xz`: 112 of
+  them test files, and requires at least 100 test files and 10 refusals
+  among them), each held to Elixir's answer or, where it is no Elixir
+  program, to `alchem`'s own (`record-changed-cases.py`, below).
 - With `--tools COMPILER N` it changes alchem's own modules (`tools/`) so as
   well. They call what only the library may, so no pinned command builds
   them: COMPILER does, as alchem is built, and a driver of

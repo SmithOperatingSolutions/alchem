@@ -48,9 +48,10 @@ driver of scripts/*-dump.alc on four of the programs above, must print what
 it prints unchanged (tooled()). A change the compiler refuses is counted and
 not compared, as no pinned command says whether it should be.
 
---write makes COUNT cases and writes harness/changed-cases.json.xz: those
-PINNED takes, with its status and output; the ones ALCHEM refuses are
-listed in it as refused, and one ALCHEM answers otherwise ends the run.
+--write makes COUNT cases and writes their texts to
+harness/changed-cases.json.xz: those PINNED runs to status 0 or refuses.
+What each is held to, Elixir's answer or alchem's own, is recorded after by
+scripts/record-changed-cases.py, not taken from PINNED.
 """
 import argparse
 from concurrent.futures import ThreadPoolExecutor
@@ -518,12 +519,10 @@ def main():
         if args.tools:
             found += tooled(Path(args.tools[0]).resolve(), int(args.tools[1]), args.seed, args.keep)
         return 1 if found else 0
-    wrong = [item for item in found if 'E_COMPILE' not in item[1][1]]
-    if wrong:
-        raise SystemExit(f'{len(wrong)} cases are answered otherwise than the pinned command answers them: {str(wrong[0])[-1500:]}')
-    refused = [index for index, (case, got) in enumerate(zip(made, given)) if got != (case[3], case[4])]
-    CASES.write_bytes(lzma.compress(json.dumps({'cases': [[case[2], case[3], case[4]] for case in made], 'refused': refused}).encode(), preset=9))
-    print(f'wrote {CASES.name}: {len(made)} cases, {len(refused)} of them refused')
+    # The texts alone: what each is held to, Elixir's answer or alchem's own,
+    # record-changed-cases.py records.
+    CASES.write_bytes(lzma.compress(json.dumps({'cases': [case[2] for case in made]}).encode(), preset=9))
+    print(f'wrote {CASES.name}: {len(made)} cases; scripts/record-changed-cases.py ALCHEM records their answers')
     return 0
 
 
