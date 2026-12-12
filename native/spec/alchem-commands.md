@@ -47,13 +47,18 @@ with text, one with half a block), the marked block replaced, appended and
 refused, and `docs` written, checked and written again. Each scene is a
 directory, its command lines run one after another: `alchem`, built by the
 compiler under test, gives the status, standard output and standard error
-the pinned command gave for each of the 242, and leaves the same files.
-`scripts/generate-command-cases.py PINNED` writes what the pinned command
-gave (`harness/commands-cases.json.xz`). On Windows the job runs the scenes
-of that file with both, `commands.py --against alchem-upstream.exe
-alchem.exe`, as the pinned command prints a path with Windows' separators
-there. The pinned command finds a package with the Go toolchain, which it is
-given; `alchem` is given none.
+recorded for each, and leaves the same files.
+`scripts/generate-command-cases.py ALCHEM` writes what the alchem of the
+current tree gives (`harness/commands-cases.json.xz`): the command line's
+own text, of which alchem is the source. The file was first recorded of the
+pinned Go command; the command lines where alchem answers otherwise by
+design are the scene's departs, kept where they were and added to where an
+answer is no longer the one recorded. On Windows the job runs the scenes of
+that file with the pinned Windows command and alchem.exe, `commands.py
+--against alchem-upstream.exe alchem.exe`, taking the recorded answer for a
+departure, as a path is printed with Windows' separators there. The pinned
+command finds a package with the Go toolchain, which it is given; `alchem`
+is given none.
 
 ## doc of a file, of the project and of its packages
 
