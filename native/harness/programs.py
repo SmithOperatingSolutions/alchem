@@ -43,7 +43,7 @@ CASES = ROOT / 'harness/programs.json.xz'
 DIFFERENCES = ROOT / 'harness/programs-differences.tsv'
 REFUSED = 'refused: '
 # The most cases that may be listed as differing from Elixir.
-LISTED = 191
+LISTED = 174
 # Why a listed case differs, and what the difference is. Each is wrong (a
 # value Elixir does not give, or one where Elixir fails: to mend), message
 # (both fail, and alchem's failure says something else: to mend) or

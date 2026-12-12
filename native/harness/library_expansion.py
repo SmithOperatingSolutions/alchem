@@ -50,7 +50,7 @@ def verify(compiler):
         ('', 'IO.write("a\\x00b")\nIO.puts("end")\nSystem.stop(0)',b'a\0bend\n',0),
     ]
     # Failures of the library's machine code end the program at the call, as the pinned runtime ends it.
-    errors=[('Integer.to_string(1,1)','base must be between 2 and 36'),('Integer.to_string(1,37)','base must be between 2 and 36'),('Integer.digits(1,0)','base must be at least 2'),('Integer.undigits([10])','digit out of range for the base'),('Integer.undigits([-10])','digit out of range for the base'),('Integer.undigits([1],1)','base must be at least 2'),('Integer.undigits([9,9,9,9,9,9,9,9,9,9,9,9,9,9,9,9,9,9,9,9])','integer overflow'),
+    errors=[('Integer.to_string(1,1)','errors were found at the given arguments:\n\n  * 2nd argument: not an integer in the range 2 through 36\n'),('Integer.to_string(1,37)','errors were found at the given arguments:\n\n  * 2nd argument: not an integer in the range 2 through 36\n'),('Integer.digits(1,0)','no function clause matching in Integer.digits/2'),('Integer.undigits([10])','digit out of range for the base'),('Integer.undigits([-10])','digit out of range for the base'),('Integer.undigits([1],1)','no function clause matching in Integer.undigits/2'),('Integer.undigits([9,9,9,9,9,9,9,9,9,9,9,9,9,9,9,9,9,9,9,9])','integer overflow'),
             ('String.duplicate("x",-1)','duplicate needs a nonnegative count and a result under 1 GiB'),('String.duplicate("xx",536870913)','duplicate needs a nonnegative count and a result under 1 GiB')]
     cases += [('',f'value={expression}\nSystem.halt(0)',f'<stdin>:1:36: {reason}\n  at M.main (<stdin>:1)\n'.encode(),2) for expression,reason in errors]
     # A product past 64 bits is a panic of the pinned runtime, which names no place.
