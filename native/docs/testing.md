@@ -214,11 +214,14 @@ a fresh checkout, CI's among them, does everything:
   what it gives; `--all` asks Elixir again for the programs it did not
   finish, a minute each.
   The `gaps` gate gives a program to the compiler alone, not to `alchem`,
-  and two of the listed causes are of that way of running, not of what a
+  and three of the listed causes are of that way of running, not of what a
   program run by `alchem` gives: the compiler alone writes an inspected
   value on one line, where `alchem` lays it out at 80 columns as Elixir
-  does, and refuses a `case` of numbers with no arm for the rest, which
-  `alchem` compiles.
+  does; refuses a `case` of numbers with no arm for the rest, which
+  `alchem` compiles; and has a function that ends in `IO.puts` give `{}`
+  where the program's types ask it for the empty tuple, which `alchem`
+  refuses with the type to write (or, of a type variable, gives `:ok`
+  for, as Elixir does).
 
 Inside a gate, cases that are programs of their own are built and run side
 by side, in a pool of `harness/threads.py`'s size, and checked in the
