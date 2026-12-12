@@ -199,6 +199,26 @@ a fresh checkout, CI's among them, does everything:
   says whether the recording is what Elixir and `alchem` give now, and
   `--twin N` prints case N as Elixir runs it). The gate does not run
   Elixir.
+  `record-gaps-cases.py COMPILER` does the same for the programs of the
+  `gaps` gate, which are whole programs: each is given to Elixir as it is
+  written and, where that is no Elixir program, as its twin, with the types
+  of its heads, bindings and structs taken away. A program neither way
+  Elixir's (it names a sum type, calls what Elixir has not, is refused by
+  the compiler for its types, is over 64,000 bytes or is one Elixir does
+  not finish in a minute) is held to what the compiler gave when it was
+  recorded, and `OWN` in `harness/gaps.py` is the most there may be of
+  them. `harness/gaps-differences.tsv` lists the programs the compiler
+  answers otherwise than Elixir, or refuses, and only gets shorter.
+  `--elixir`, which CI runs, needs no compiler: it asks Elixir again for
+  the programs of 8,000 bytes or fewer and says whether the recording is
+  what it gives; `--all` asks Elixir again for the programs it did not
+  finish, a minute each.
+  The `gaps` gate gives a program to the compiler alone, not to `alchem`,
+  and two of the listed causes are of that way of running, not of what a
+  program run by `alchem` gives: the compiler alone writes an inspected
+  value on one line, where `alchem` lays it out at 80 columns as Elixir
+  does, and refuses a `case` of numbers with no arm for the rest, which
+  `alchem` compiles.
 
 Inside a gate, cases that are programs of their own are built and run side
 by side, in a pool of `harness/threads.py`'s size, and checked in the

@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
-"""Regenerate harness/gaps-cases.json.xz: the programs of the gaps gate with
-what the pinned compiler makes of each. Not used by normal builds.
+"""The programs of the gaps gate (harness/gaps.py), and those of them that
+harness/gaps-cases.json.xz does not hold. Not used by normal builds.
+
+    generate-gaps-cases.py          list the programs the file does not hold
+    generate-gaps-cases.py --add    add them to the file
 
 The programs are the probes behind the differences closed in
 spec/alchem-closures.md ("Where a lambda takes its types"),
@@ -13,19 +16,19 @@ spec/source-capacity.md ("Fixed limits") and spec/alchem-library-profile.md:
   sizes of a few thousand (limits());
 - the hand-written probes of harness/gaps-hand.json.xz.
 
-Every program is run by build/dev/alchem-upstream (the pinned compiler
-behind its memory and time ceiling; its answers are kept in
-build/dev/gaps-upstream.json) and compiled by build/dev/A2. A case is the
-source, then the status, standard output and standard error of the run with
-the file named <stdin>; a program the pinned compiler rejects has status
-null. Only programs the native compiler agrees on are written, since the
-gate has to pass; the others are printed, and spec/source-capacity.md and
-the specs above say why each remains. The native compiler is given 1 GB and
-a minute for each, so that the gate can run eight at a time: a program that
-needs more is printed as one that differs."""
+The file holds the programs alone until scripts/record-gaps-cases.py
+records, for each, what Elixir gives for it, or what the compiler does
+where it is no Elixir program. A program it does not hold was left out
+when the answers were the pinned compiler's, for differing from it or
+having no answer of it; one added is held to Elixir as the rest are, and
+is mended or listed there (harness/gaps-differences.tsv).
+
+upstream() and native() run a program by build/dev/alchem-upstream (the
+pinned compiler behind its memory and time ceiling) and by build/dev/A2,
+for the generators of other gates that still take the pinned compiler's
+answers (scripts/generate-nil-forms-cases.py)."""
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-import hashlib
 import itertools
 import json
 import lzma
@@ -432,28 +435,17 @@ def native(source):
 
 
 def main():
+    path=ROOT/'harness/gaps-cases.json.xz'
+    held=json.loads(lzma.decompress(path.read_bytes()))
     hand=json.loads(lzma.decompress((ROOT/'harness/gaps-hand.json.xz').read_bytes()))
-    programs=list(dict.fromkeys(hand+lambdas()+bodies()+limits()))
-    kept_path=ROOT/'build/dev/gaps-upstream.json'
-    kept=json.loads(kept_path.read_text()) if kept_path.exists() else {}
-    key=lambda s:hashlib.sha1(s.encode()).hexdigest()
-    todo=[s for s in programs if key(s) not in kept]
-    with ThreadPoolExecutor(4) as pool:
-        for s,r in zip(todo,pool.map(upstream,todo)):kept[key(s)]=r
-    kept_path.write_text(json.dumps(kept))
-    with ThreadPoolExecutor(4) as pool:ours=list(pool.map(native,programs))
-    cases=[];differ=[]
-    unanswered=0
-    for s,n in zip(programs,ours):
-        u=kept[key(s)]
-        # No answer from the pinned compiler (its Go build exceeded the ceiling of the wrapper): nothing to hold a case to.
-        if u[0] in ('timeout','resources') or (u[0]==1 and 'go build: context canceled' in u[2]) or u[0]==-9:unanswered+=1;continue
-        same=(u[0] is None and n[0] is None) or (u[0] is not None and u==n)
-        if same:cases.append([s,u[0],u[1],u[2] if u[0] is not None else ''])
-        else:differ.append((s,u,n))
-    (ROOT/'harness/gaps-cases.json.xz').write_bytes(lzma.compress(json.dumps(cases).encode(),preset=9))
-    for s,u,n in differ:print('DIFFERS',repr(s[:300]),'| pinned',u[0],repr(u[1][-80:]),repr(u[2][-160:]),'| native',n[0],repr(n[1][-80:]),repr(n[2][-80:]))
-    print(len(cases),'cases written,',sum(1 for c in cases if c[1] is None),'of them rejections;',len(differ),'programs differ and are left out;',unanswered,'had no answer from the pinned compiler within its ceiling')
+    has=set(held['cases'])
+    new=[s for s in dict.fromkeys(hand+lambdas()+bodies()+limits()) if s not in has]
+    if '--add' not in sys.argv[1:]:
+        for s in new:print(f'not held: {len(s)} bytes, {s[:120]!r}')
+        print(len(held['cases']),'programs held,',len(new),'of the makers\' not held (--add adds them; scripts/record-gaps-cases.py then records their answers)')
+        return
+    path.write_bytes(lzma.compress(json.dumps({'cases':held['cases']+new},sort_keys=True,ensure_ascii=False).encode(),preset=9))
+    print(len(new),'programs added: scripts/record-gaps-cases.py records their answers')
 
 
 if __name__=='__main__':main()

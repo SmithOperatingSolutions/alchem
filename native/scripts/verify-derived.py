@@ -87,7 +87,7 @@ RECORDED = {
     'corpus-cases': 'harness/corpus.py and scripts/verify-darwin.py (what the pinned compiler printed for the examples of its references)',
     'front-end-cases': 'harness/front_end.py',
     'front-end-probes': 'harness/front_end.py',
-    'gaps-cases': 'harness/gaps.py (chosen from random programs)',
+    'gaps-cases': 'harness/gaps.py (the programs it adds to; scripts/record-gaps-cases.py then records what Elixir gives for them, and the Elixir job checks that)',
     'type-matrices': 'tests/fixtures/type_*matrix*_test.alc, written from scripts/type-matrices.tsv (what Elixir gives for each cell; harness/fixtures.py checks the modules are as written)',
     'library-variants': 'tests/fixtures/enum_map_variants_test.alc and enum_stream_variants_test.alc, written from scripts/library-variants.tsv (what Elixir gives for each expression; harness/fixtures.py checks the modules are as written)',
     'grapheme-cases': 'harness/graphemes.py and harness/string_graphemes.py (the pinned runtime\'s grapheme boundaries)',
