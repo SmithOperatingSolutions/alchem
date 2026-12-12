@@ -31,7 +31,7 @@ import sys
 ROOT = Path(__file__).resolve().parents[1]
 # The most programs that may be listed as differing from Elixir, and the
 # most that may be held to alchem's own answer.
-LISTED = 5
+LISTED = 4
 OWN = 90
 # Why a listed program differs: wrong (a value Elixir does not give, or one
 # where Elixir fails: to mend), refused (Elixir gives a value and alchem
@@ -39,8 +39,7 @@ OWN = 90
 # something else: to mend) or documented (a spec or docs/elixir-parity.md
 # records it).
 CAUSES = {
-    'ansi-unknown': ('wrong', 'IO.ANSI.format([{:x_y, "a"}], false) of a name that is no ANSI sequence gives ""; Elixir gives the data back, [[], {:x_y, "a"}]'),
-    'pad-empty': ('wrong', 'String.pad_leading and pad_trailing with "" to pad with give the text; Elixir raises ArgumentError'),
+    'ansi-unknown': ('documented', 'IO.ANSI.format takes a tuple in its list for a name and its text, {:x_y, "a"} as [x_y: "a"] (docs/elixir-parity.md), and fails for a name with no sequence, as Elixir does for :x_y; Elixir passes a tuple through as data, [[], {:x_y, "a"}]'),
     'not-elixir-rescued': ('documented', 'the program calls JSON.decode_as, which Elixir has not, inside a try whose rescue takes the UndefinedFunctionError, so Elixir gives the rescue\'s value: no Elixir program, though Elixir runs it'),
 }
 

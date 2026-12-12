@@ -1736,8 +1736,8 @@ defmodule AlchemTyping do
   end
   def ansi_pair(a: AlchemJson.J): AlchemJson.J do
     atom_text = tx(g(a, "Value"), "Kind") == "atom"
-    name = expression("literal", a, [{"Value", object([{"Kind", AlchemJson.str("atom")}, {"Text", AlchemJson.str(if atom_text do tx(g(a, "Value"), "Text") else "text" end)}])}])
-    shown = if atom_text do expression("literal", a, [{"Value", object([{"Kind", AlchemJson.str("string")}, {"Text", AlchemJson.str("")}])}]) else a end
+    name = expression("literal", a, [{"Value", object([{"Kind", AlchemJson.str("atom")}, {"Text", AlchemJson.str(if atom_text do "__ansi__" else "text" end)}])}])
+    shown = if atom_text do expression("literal", a, [{"Value", object([{"Kind", AlchemJson.str("string")}, {"Text", AlchemJson.str(tx(g(a, "Value"), "Text"))}])}]) else a end
     expression("tuple", a, [{"Args", AlchemJson.J.list([name, shown])}])
   end
   # Duration.new!(hour: 1, microsecond: {5, 3}) (and the shifts that take
@@ -2286,7 +2286,7 @@ defmodule AlchemTyping do
     end
     case shaped do
       some(text) -> "expected " <> want <> ", found " <> text
-      none -> "expected " <> want <> ", found " <> t <> tagged_hint(c, want, t)
+      none -> "expected " <> want <> ", found " <> t <> tagged_hint(c, want, t) <> to_list_hint(want, t)
     end
   end
   # A tag and a tuple size as a pattern: :read, {:add, _}.
@@ -7661,8 +7661,8 @@ defmodule AlchemTyping do
   # String.count of a pattern that is "", or may be: Elixir counts the
   # places between graphemes, where the runtime's count is 0
   # (String.count_places). String.pad_leading and pad_trailing to a count
-  # that may be below zero: Elixir's FunctionClauseError
-  # (String.pad_leading_counted).
+  # that may be below zero, or with a text to pad with that may be "":
+  # Elixir's FunctionClauseError (String.pad_leading_counted).
   def looked_first(c: Ctx, e: AlchemJson.J): string do
     n = tx(e, "Name")
     args = its(e, "Args")
@@ -7671,7 +7671,9 @@ defmodule AlchemTyping do
       value = g(second, "Value")
       plain = tx(second, "Kind") == "literal"
       if n == "String.count" and length(args) == 2 and not (plain and not (tx(value, "Kind") == "string" and tx(value, "Text") == "")) do "String.count_places" else
-        if n in ["String.pad_leading", "String.pad_trailing"] and length(args) in [2, 3] and not (plain and tx(value, "Kind") == "integer" and num(value, "Integer") >= 0) do n <> "_counted" else "" end
+        padding = Enum.at(args, 2, nojson())
+        filled = length(args) == 2 or (tx(padding, "Kind") == "literal" and tx(g(padding, "Value"), "Kind") == "string" and tx(g(padding, "Value"), "Text") != "")
+        if n in ["String.pad_leading", "String.pad_trailing"] and length(args) in [2, 3] and not (plain and tx(value, "Kind") == "integer" and num(value, "Integer") >= 0 and filled) do n <> "_counted" else "" end
       end
     end
   end
@@ -8962,6 +8964,12 @@ defmodule AlchemTyping do
     end
     end
   end
+  # A list asked of a range, a set, a stream or a map, as Elixir's List
+  # functions and Integer.undigits ask (they raise FunctionClauseError for
+  # the others): Enum.to_list makes the list.
+  def to_list_hint(expected: string, t: string): string do
+    if String.starts_with?(expected, "list[") and (t == "Range" or String.starts_with?(t, "set[") or String.starts_with?(t, "stream[") or String.starts_with?(t, "map[")) do ": Enum.to_list makes a list of it" else "" end
+  end
   def blocked_argument(c: Ctx, chosen: AlchemJson.J, expected: string, scope: map[string, string], f: Flow): string do
     if expected == "" and tx(chosen, "Kind") in ["case", "if", "cond", "try", "value"] do nil_wanted(c, "bind", chosen, "", scope, f) else expected end
   end
@@ -9057,9 +9065,9 @@ defmodule AlchemTyping do
                       some(adapted) ->
                         case unify(param, adapted, vars, b) do
                           some(b1) -> ok({b1, next})
-                          none -> error(at(arg, "argument type mismatch for " <> entry.name <> ": expected " <> instantiate(param, vars, b) <> ", found " <> t))
+                          none -> error(at(arg, "argument type mismatch for " <> entry.name <> ": expected " <> instantiate(param, vars, b) <> ", found " <> t <> to_list_hint(instantiate(param, vars, b), t)))
                         end
-                      none -> error(at(arg, "argument type mismatch for " <> entry.name <> ": expected " <> instantiate(param, vars, b) <> ", found " <> t))
+                      none -> error(at(arg, "argument type mismatch for " <> entry.name <> ": expected " <> instantiate(param, vars, b) <> ", found " <> t <> to_list_hint(instantiate(param, vars, b), t)))
                     end
                 end
             end
@@ -10735,8 +10743,10 @@ defmodule AlchemTyping do
                   error(s) -> error(s)
                   ok({lt, next}) ->
                     case list_elem(lt) do
-                      none -> error(at(e, "List.zip requires two lists"))
-                      some(elem) -> ok({parts ++ [elem], next})
+                      none -> error(at(arg, "argument type mismatch for List.zip: expected list[a], found " <> lt <> to_list_hint("list[a]", lt)))
+                      # (Elixir's List.zip of one list zips the lists in it,
+                      # and raises FunctionClauseError for a range there.)
+                      some(elem) -> if length(args) == 1 and list_elem(elem) == none do error(at(arg, "argument type mismatch for List.zip: expected list[list[a]], found " <> lt)) else ok({parts ++ [elem], next}) end
                     end
                 end
             end
