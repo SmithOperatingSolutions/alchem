@@ -69,6 +69,7 @@ jobs:
       key: ${{ steps.look.outputs.key }}
       run: ${{ steps.look.outputs.run }}
       platforms: ${{ steps.look.outputs.platforms }}
+      recordings: ${{ steps.look.outputs.recordings }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - id: look
@@ -82,13 +83,21 @@ jobs:
           echo "key=$key" >> "$GITHUB_OUTPUT"
           run=''
           platforms=true
+          # The recordings of Elixir's answers whose check reads a file the
+          # change makes (.github/scripts/elixir-recordings.py, its rule
+          # tried first): every one but on a pull request.
+          python3 .github/scripts/elixir-recordings.py --examples
+          recordings='gaps programs changed'
           if [[ "$EVENT" == pull_request ]]; then
             run=$(bash .github/scripts/native-verified.sh run "$REPO" "$key")
             platforms=$(bash .github/scripts/platform-changes.sh native "$REPO" "$NUMBER")
+            recordings=$(python3 .github/scripts/elixir-recordings.py "$REPO" "$NUMBER")
           fi
           echo "run=$run" >> "$GITHUB_OUTPUT"
           echo "platforms=$platforms" >> "$GITHUB_OUTPUT"
+          echo "recordings=$recordings" >> "$GITHUB_OUTPUT"
           echo "macOS and Windows run: $platforms" >> "$GITHUB_STEP_SUMMARY"
+          echo "The recordings of Elixir's answers checked: ${recordings:-none}" >> "$GITHUB_STEP_SUMMARY"
           if [[ -n "$run" ]]; then
             echo "The native jobs' inputs ($key) passed in $run: they are not checked again." >> "$GITHUB_STEP_SUMMARY"
           else
@@ -323,11 +332,16 @@ jobs:
         run: python3 scripts/generate-elixir-cases.py --check
       - name: The programs of tests/elixir print what Elixir prints
         run: python3 scripts/generate-elixir-programs.py --check
+      # On a pull request, the recordings whose check reads a file it
+      # changes (the job verified works them out); every one elsewhere.
       - name: The programs of the gaps gate give what Elixir gives
+        if: contains(needs.verified.outputs.recordings, 'gaps')
         run: python3 scripts/record-gaps-cases.py --elixir
       - name: The cases of the programs gate give what Elixir gives
+        if: contains(needs.verified.outputs.recordings, 'programs')
         run: python3 scripts/record-program-cases.py --elixir
       - name: The cases of the changed gate give what Elixir gives
+        if: contains(needs.verified.outputs.recordings, 'changed')
         run: python3 scripts/record-changed-cases.py --elixir
 
   windows-compiler:
