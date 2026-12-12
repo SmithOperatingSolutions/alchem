@@ -63,7 +63,10 @@ def main(arguments):
         bare=[lines[i] for i,run in enumerate(runs) if any(commands.BARE in text for text in run[1:])]
         assert not bare,(name,'alchem could not compile a program it took',bare)
         recorded=known.get(name)
-        if recorded is not None and (recorded['files'],recorded['lines'])!=(files,lines):recorded=None
+        # A scene whose command lines are the same is held to what it was,
+        # though the repository's files it lays out changed: a line departs
+        # where its answer did, and the files where they did (departed).
+        if recorded is not None and recorded['lines']!=lines:recorded=None
         departs,departs_left=departed(recorded,runs,left)
         scene={'name':name,'files':files,'lines':lines,'runs':runs,'left':left}
         if departs:scene['departs']=departs
