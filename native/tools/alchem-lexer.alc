@@ -55,6 +55,21 @@ defmodule AlchemLexer do
     written: string
   end
 
+  # An if or unless written on one line with do: and no else:, as read so
+  # far (nil_elsed): where it starts, its line, the depth of brackets in it,
+  # whether its do: is read, whether it holds what makes it no such if, and
+  # its last token.
+  struct OneLine do
+    at: integer
+    line: integer
+    depth: integer
+    worded: boolean
+    blocky: boolean
+    last: integer
+    ended_kind: string
+    ended_text: string
+  end
+
   struct At do
     s: string
     n: integer
@@ -1024,15 +1039,17 @@ defmodule AlchemLexer do
   # empty tuple (not main),
   # an fn or a for, or ends a branch of an if, or the last arm of a case,
   # that is taken so itself. Elsewhere, a statement, it is left as it is.
+  # One written on one line with do:, if c, do: v, is given , else: nil
+  # after its value where its value is taken so.
   def nil_elsed(text: string): string do
-    if not Regex.match?(~r/\b(if|unless)\b[^\n]*\bdo(\s|$)/, text) do text else
+    if not Regex.match?(~r/\b(if|unless)\b[^\n]*\bdo(\s|:|$)/, text) do text else
       case scan(text) do
         error(_) -> text
-        ok({tokens, _}) -> nil_elsed_of(text, tokens)
+        ok({tokens, comments}) -> nil_elsed_of(text, tokens, comments)
       end
     end
   end
-  def nil_elsed_of(text: string, tokens: list[Token]): string do
+  def nil_elsed_of(text: string, tokens: list[Token], comments: list[Comment]): string do
     gone = %Token{kind: "EOF", text: "", line: 0, column: 0}
     following = Enum.drop(tokens, 1) ++ [gone]
     before = [gone | tokens]
@@ -1046,7 +1063,10 @@ defmodule AlchemLexer do
       end
       word = k.kind == "identifier" and n.kind != ":"
       if word and k.text in ["if", "unless", "case", "cond", "receive", "try", "with", "for", "def", "defp", "defmacro", "defmacrop", "defmodule", "test", "describe", "setup", "quote", "defimpl", "defprotocol"] do
-        {frames, stack, %Head{kind: opened_kind(k.text), line: k.line, eq: p.kind == "=", depth: 0, closed: false, typed: false, main: n.text == "main", written: ""}}
+        # (The word of an if, where its block is the one it stands in: an
+        # if written with do: opens none.)
+        worded = if k.text in ["if", "unless"] do Map.put(frames, i, %Opened{kind: "if word", parent: parent, eq: p.kind == "=", typed: false, main: false, elses: [], stop: -1, arrowed: false}) else frames end
+        {worded, stack, %Head{kind: opened_kind(k.text), line: k.line, eq: p.kind == "=", depth: 0, closed: false, typed: false, main: n.text == "main", written: ""}}
       else
         if word and k.text == "fn" do
           {Map.put(frames, i, %Opened{kind: "fn", parent: parent, eq: p.kind == "=", typed: false, main: false, elses: [], stop: -1, arrowed: false}), [i | stack], head}
@@ -1093,19 +1113,75 @@ defmodule AlchemLexer do
     stops = Enum.flat_map(Map.values(opened), fn f ->
       if f.kind == "if" and f.elses == [] and f.stop >= 0 and value_taken?(opened, f) do [f.stop] else [] end
     end)
-    if stops == [] do text else
+    lined = Enum.flat_map(one_line_ifs(tokens), fn {at, last} ->
+      case Map.get(opened, at) do
+        some(f) -> if value_taken?(opened, %Opened{f | stop: last}) do [last] else [] end
+        none -> []
+      end
+    end)
+    if stops == [] and lined == [] do text else
       nothing_yet: list[tuple[integer, integer]] = [{1, 0}]
       {_, lines} = Enum.reduce(String.split(text, "\n"), {0, nothing_yet}, fn line, {reached, sofar} ->
         next = reached + byte_size(line) + 1
         {next, [{length(sofar) + 1, next} | sofar]}
       end)
       firsts = Map.new(lines)
-      ends = Enum.map(Enum.sort(stops), fn i ->
+      ends = Enum.map(stops, fn i ->
         k = Enum.at(tokens, i, gone)
-        place_of(text, Map.get(firsts, k.line, 0), k.column)
+        {place_of(text, Map.get(firsts, k.line, 0), k.column), "else nil "}
       end)
-      elsed(text, ends, 0, "")
+      valued = Enum.map(lined, fn last -> {value_end(text, firsts, comments, Enum.at(tokens, last, gone), Enum.at(tokens, last + 1, gone)), ", else: nil"} end)
+      elsed(text, Enum.sort_by(ends ++ valued, fn {place, _} -> place end), 0, "")
     end
+  end
+  # The ifs and unlesses written on one line with do: and no else:, each
+  # whole on its line or before the end of the block it stands in, and
+  # holding no block, no fn and no other if: the index of the if and of its
+  # last token.
+  def one_line_ifs(tokens: list[Token]): list[tuple[integer, integer]] do
+    gone = %Token{kind: "EOF", text: "", line: 0, column: 0}
+    following = Enum.drop(tokens, 1) ++ [gone]
+    shut = %OneLine{at: -1, line: 0, depth: 0, worded: false, blocky: false, last: -1, ended_kind: "", ended_text: ""}
+    none_found: list[tuple[integer, integer]] = []
+    {_, found} = Enum.reduce(Enum.with_index(Enum.zip(tokens, following)), {shut, none_found}, fn {{k, n}, i}, {c, found} ->
+      word = k.kind == "identifier" and n.kind != ":"
+      ended = c.at >= 0 and (k.line != c.line or k.kind == "EOF" or (word and k.text == "end" and c.depth == 0))
+      kept = if ended and c.worded and not c.blocky and c.depth == 0 and c.last > c.at and whole_value?(c.ended_kind, c.ended_text) do [{c.at, c.last} | found] else found end
+      open = if ended do shut else c end
+      if word and k.text in ["if", "unless"] do
+        if open.at >= 0 do {%OneLine{open | blocky: true}, kept} else {%OneLine{shut | at: i, line: k.line}, kept} end
+      else
+        if open.at < 0 do {open, kept} else
+          depth = open.depth + (if k.kind in ["(", "[", "{", "%{", "<<"] do 1 else if k.kind in [")", "]", "}", ">>"] do -1 else 0 end end)
+          blocky = open.blocky or k.kind == "->" or (word and k.text in ["do", "fn", "end", "case", "cond", "with", "for", "receive", "try"]) or (k.kind == "identifier" and k.text == "else" and n.kind == ":")
+          worded = open.worded or (k.kind == "identifier" and k.text == "do" and n.kind == ":" and open.depth == 0)
+          {%OneLine{open | depth: depth, blocky: blocky, worded: worded, last: i, ended_kind: k.kind, ended_text: k.text}, kept}
+        end
+      end
+    end)
+    found
+  end
+  # Whether a token ends a value: no operator, comma or word that asks for
+  # more after it, and no string over several lines.
+  def whole_value?(kind: string, text: string): boolean do
+    if kind in ["string", "template", "sigil"] do not String.contains?(text, "\n") else
+      kind in ["integer", "float", "atom", ")", "]", "}", ">>"] or (kind == "identifier" and not (text in ["and", "or", "not", "in", "when", "do"]))
+    end
+  end
+  # Where a one-line if's value ends: before the end of the block that
+  # follows it on its line, or before the comment or the end of its line.
+  def value_end(text: string, firsts: map[integer, integer], comments: list[Comment], last: Token, next: Token): integer do
+    at = if next.line == last.line do place_of(text, Map.get(firsts, next.line, 0), next.column) else
+      case Enum.find(comments, fn c -> c.line == last.line end) do
+        some(c) -> place_of(text, Map.get(firsts, c.line, 0), c.column)
+        none -> Map.get(firsts, last.line + 1, byte_size(text) + 1) - 1
+      end
+    end
+    before_space(text, min(at, byte_size(text)))
+  end
+  def before_space(text: string, at: integer): integer do
+    b = byte(text, at - 1)
+    if at > 0 and (b == 32 or b == 9 or b == 13 or b == 10) do before_space(text, at - 1) else at end
   end
   def nil_held?(written: string): boolean do
     String.starts_with?(written, ":option[") or written == ":atom" or String.ends_with?(written, "_result")
@@ -1139,10 +1215,10 @@ defmodule AlchemLexer do
       end
     end
   end
-  def elsed(text: string, places: list[integer], done: integer, made: string): string do
+  def elsed(text: string, places: list[tuple[integer, string]], done: integer, made: string): string do
     case places do
       [] -> made <> part(text, done, byte_size(text))
-      [place | others] -> elsed(text, others, place, made <> part(text, done, place) <> "else nil ")
+      [{place, written} | others] -> elsed(text, others, place, made <> part(text, done, place) <> written)
     end
   end
 
