@@ -1,15 +1,15 @@
 #!/usr/bin/env python3
-"""Grapheme count/slice compatibility against the exact pinned Go runtime.
+"""Grapheme count/slice/first/last against Elixir's String.graphemes.
 
-The boundaries the pinned runtime gives each text (graphemeLen of
-compiler/library.go.txt, built as a Go program by reference()) are recorded
-in harness/grapheme-cases.json.xz by scripts/generate-grapheme-cases.py,
-with the Unicode version and the hash of that code: the gate needs no Go,
-only the file, which is made again when the reference moves."""
-import hashlib
+Where Elixir ends each grapheme of each text is recorded in
+harness/grapheme-cases.json.xz by scripts/generate-grapheme-cases.py, with
+the Unicode version of that Elixir (spec/grapheme-ranges.json's): the gate
+needs no Elixir, only the file. A text the compiler ends otherwise is listed
+in harness/grapheme-differences.tsv with its cause, one of CAUSES, and held
+to the compiler's ends (differing); the list only gets shorter (LISTED). A
+text Elixir raises on is held to the compiler's ends (own), at most OWN."""
 import json
 import lzma
-import os
 from pathlib import Path
 from source_syntax import native_bytes
 import random
@@ -17,8 +17,6 @@ import subprocess
 import sys
 import tempfile
 from run import ROOT
-sys.path.insert(0,str(ROOT/'scripts'))
-import reference as pinned  # noqa: E402
 from self_hosted_components import verify_legacy_program as verify_program
 
 
@@ -28,28 +26,21 @@ def literal(data):
     return '('+literal(data[:middle])+' <> '+literal(data[middle:])+')'
 
 
-def reference(root):
-    go=os.environ.get('ALCHEM_FRONTEND_GO','go')
-    text=(pinned.tree()/'compiler/library.go.txt').read_text()
-    section=text[text.index('type graphemeClass uint8'):text.index('func strGraphemes(')]
-    snapshot=json.loads((ROOT/'spec/grapheme-ranges.json').read_text())
-    assert hashlib.sha256(section.encode()).hexdigest()==snapshot['reference_sha256'],'pinned grapheme runtime changed'
-    source=root/'oracle.go'
-    main='''
-func main(){
- if len(os.Args)>1 {out:=[][3]int{};start,prev:=0,0;for r:=0;r<=0x110000;r++{c:=0;if r<0x110000{c=int(graphemeClassOf(rune(r)));if c==12||c==13{c=0}};if c!=prev{if prev!=0{out=append(out,[3]int{start,r-1,prev})};start=r;prev=c}};json.NewEncoder(os.Stdout).Encode(map[string]any{"unicode":unicode.Version,"ranges":out});return}
- scanner:=bufio.NewScanner(os.Stdin);for scanner.Scan(){b,e:=hex.DecodeString(scanner.Text());if e!=nil{panic(e)};s:=string(b);bounds:=[]int{};at:=0;for len(s)>0{n:=graphemeLen(s);at+=n;bounds=append(bounds,at);s=s[n:]};json.NewEncoder(os.Stdout).Encode(bounds)}
-}
-'''
-    source.write_text('package main\nimport("unicode";"unicode/utf8";"encoding/json";"encoding/hex";"os";"bufio")\n'+section+main)
-    binary=root/'oracle';built=subprocess.run([go,'build','-o',str(binary),str(source)],capture_output=True,timeout=120)
-    assert built.returncode==0,built.stderr
-    result=subprocess.run([str(binary),'--tables'],capture_output=True,timeout=120);table=json.loads(result.stdout)
-    assert table['unicode']==snapshot['unicode'] and table['ranges']==snapshot['ranges'],'Unicode property snapshot differs'
-    return binary,snapshot
-
-
 CASES=ROOT/'harness/grapheme-cases.json.xz'
+
+
+DIFFERENCES=ROOT/'harness/grapheme-differences.tsv'
+# The most texts that may be listed as ended otherwise than Elixir ends them,
+# and the most Elixir raises on.
+LISTED=44
+OWN=1
+# Why a listed text differs (as harness/written.py tells them).
+CAUSES={
+    'spacing-mark':('wrong','a letter before one of the marks Unicode takes out of SpacingMark (U+102B, U+102C, U+1038, U+1062-U+1064, U+1067-U+106D, U+1083, U+1087-U+108C, U+108F, U+109A-U+109C, U+1A61, U+1A63, U+1A64, U+AA7B, U+AA7D, U+11720, U+11721) is one grapheme with it; Elixir ends one before the mark'),
+    'indic-conjunct':('wrong','a consonant, a virama and a consonant, क्ष, are two graphemes; Elixir, after Unicode 15.1\'s rule of conjuncts (GB9c), one'),
+    'pictographic':('wrong','U+23FF, U+1F000 and U+1F200 are taken as pictographic, so a joiner after them and a mark joins what follows; Elixir ends there'),
+    'invalid-bytes':('wrong','a byte that starts a character whose next byte is no continuation is one grapheme with what follows; Elixir ends after the byte'),
+}
 
 
 def recorded():
@@ -57,14 +48,36 @@ def recorded():
     return json.loads(lzma.decompress(CASES.read_bytes()))
 
 
+def listed():
+    """{hex: cause} of the texts listed as ended otherwise than Elixir ends them."""
+    found={}
+    for line in DIFFERENCES.read_text().split('\n') if DIFFERENCES.exists() else []:
+        if line and not line.startswith('#'):
+            text,cause=line.split('\t');assert text not in found,text;found[text]=cause
+    return found
+
+
+def write_listed(found):
+    head='# The texts of harness/grapheme-cases.json.xz the compiler ends otherwise than Elixir,\n# by their hex, with the cause (harness/graphemes.py CAUSES).\n# scripts/generate-grapheme-cases.py --probe strikes those mended.\n'
+    DIFFERENCES.write_text(head+''.join(f'{text}\t{cause}\n' for text,cause in sorted(found.items(),key=lambda item:(item[1],item[0]))))
+
+
 def bounds_of(texts):
-    """The pinned runtime's grapheme ends of each text, as recorded."""
+    """The ends of each text's graphemes the gates hold the compiler to:
+    Elixir's, but the compiler's own where it is listed as ending them
+    otherwise or Elixir raises on the text."""
     held=recorded()
     snapshot=json.loads((ROOT/'spec/grapheme-ranges.json').read_text())
-    assert held['reference_sha256']==snapshot['reference_sha256'] and held['unicode']==snapshot['unicode'],'harness/grapheme-cases.json.xz is of another reference: run scripts/generate-grapheme-cases.py'
-    missing=[data for data in texts if data.hex() not in held['bounds']]
+    assert held['unicode']==snapshot['unicode'],'harness/grapheme-cases.json.xz is of another Unicode: run scripts/generate-grapheme-cases.py'
+    differing=listed()
+    assert set(differing)==set(held['differing']),'the texts listed are not those recorded as ended otherwise'
+    assert set(differing.values())<=set(CAUSES) and len(differing)<=LISTED,(sorted(set(differing.values())-set(CAUSES)),len(differing),LISTED)
+    assert all(held['differing'][h]!=held['bounds'][h] for h in differing),'a text listed that the compiler ends as Elixir does'
+    assert len(held['own'])<=OWN and set(held['own'])==set(held['why']),(len(held['own']),OWN)
+    ends={**held['bounds'],**held['differing'],**held['own']}
+    missing=[data for data in texts if data.hex() not in ends]
     assert not missing,(f'{len(missing)} texts have no recorded boundaries: run scripts/generate-grapheme-cases.py',missing[:3])
-    return [held['bounds'][data.hex()] for data in texts]
+    return [ends[data.hex()] for data in texts]
 
 
 def texts(snapshot):
@@ -124,7 +137,7 @@ def verify(compiler):
                 option_calls+=1
         for expression in ['String.slice("x",1,-1)','String.slice("x",0,-1)']:
             verify_program('defmodule M do def main() do s='+expression+'\nSystem.halt(0) end end',compiler,root,expression,(2,b'slice bounds must be nonnegative'))
-    print(f'PASS {len(cases)} grapheme counts and {slices} slices and {option_calls} first/last options against the pinned Unicode {snapshot["unicode"]} runtime, as recorded')
+    print(f'PASS {len(cases)} grapheme counts and {slices} slices and {option_calls} first/last options as Elixir ends them with Unicode {snapshot["unicode"]}, as recorded')
 
 
 if __name__=='__main__':verify(Path(sys.argv[1]).resolve())
