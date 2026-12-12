@@ -1833,7 +1833,9 @@ defmodule AlchemTyping do
     # A call written without brackets: the compiler is given them (-26).
     if tx(e, "Op") == "bare" and tx(e, "Kind") == "call" do note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), "", -26)) end
     # x y, x a binding: not a call, two expressions side by side.
-    if tx(e, "Op") == "bare" and tx(e, "Kind") == "call" and Map.get(scope, tx(e, "Name"), "") != "" and its(e, "Args") != [] do fail(hd(its(e, "Args")), "expected binding or function call") else
+    # (x -y, the sign against what it signs: a call of x with -y, as
+    # Elixir reads it, which refuses it of a binding too.)
+    if tx(e, "Op") == "bare" and tx(e, "Kind") == "call" and Map.get(scope, tx(e, "Name"), "") != "" and its(e, "Args") != [] do fail(hd(its(e, "Args")), if truth(e, "Signed") do "a - that stands against what follows it, after a space, starts what " <> tx(e, "Name") <> " is called with, and " <> tx(e, "Name") <> " is a binding: put a space after the - to subtract" else "expected binding or function call" end) else
     # (Enum.sum of numbers each an integer or a float: Kernel._number_sum.)
     # (Enum.join of them: of the text of each, Kernel._switch_texts; and
     # Enum.max and Enum.min of them where they may be nil: nil the atom.)
@@ -5491,6 +5493,24 @@ defmodule AlchemTyping do
     end
   end
 
+  # Whether a function's body ends in what gives no value where Elixir
+  # gives :ok for it (IO.puts, IO.write, IO.puts(:stderr, text), a
+  # function of the library with no result), in a way out of an if or a
+  # case it ends with too: where lambda_tail has the function give {}
+  # after it, and fn[..., atom] gives :ok. (Not a write to a file, which
+  # gives a result here.)
+  def ok_ended?(c: Ctx, body: list[AlchemJson.J]): boolean do
+    last = List.last(body, nojson())
+    e = g(last, "Expr")
+    case tx(last, "Kind") do
+      "if" -> its(last, "Else") != [] and (ok_ended?(c, its(last, "Then")) or ok_ended?(c, its(last, "Else")))
+      "case" -> Enum.any?(its(last, "Arms"), fn arm -> ok_ended?(c, its(arm, "Body")) end)
+      "output" -> true
+      "call" -> tx(e, "Kind") == "call" and not not_ok?(tx(e, "Name")) and (said_helper(tx(e, "Name"), length(its(e, "Args"))) != "" or void_form?(c, e))
+      _ -> false
+    end
+  end
+
   # A try a body ends with whose own body, or an arm, ends in a call of no
   # value (IO.puts): Elixir's :ok there, which nothing reads; the try is a
   # statement, as an if of such branches is.
@@ -5539,6 +5559,10 @@ defmodule AlchemTyping do
       case bound do
         error(s) -> error(s)
         ok({local, binds}) ->
+          # (A function asked for the empty tuple that ends in IO.puts
+          # gives :ok, as Elixir's does, and not {}: what is written of
+          # it says what it gives and makes it give nothing else.)
+          if result == "tuple[]" and ok_ended?(c, body0) do fail(List.last(body0, e), "this function ends in what gives :ok, as Elixir's does, and " <> describe_type("fn[" <> Enum.join(params ++ ["tuple[]"], ",") <> "]") <> " asks for the empty tuple: write atom for what it gives, " <> describe_type("fn[" <> Enum.join(params ++ ["atom"], ",") <> "]") <> ", or end it with {}") else
           body = if result == "tuple[]" do lambda_tail(c, binds ++ body0, true) else ok_tail(c, binds ++ body0) end
           # (Elixir's {:ok, value} and {:error, reason} where the body
           # ends: a result, as a function's whose result is learned.)
@@ -5560,6 +5584,7 @@ defmodule AlchemTyping do
               if returns and after.infer == "" and result == "" do never_returning(c, e, body, local, params, inner, f) else
               if not returns or after.infer == "" do fail(e, "every path of this function must produce a value") else typed("fn[" <> Enum.join(params ++ [if tagged do filled_result(after.infer) else after.infer end], ",") <> "]", back(f, after)) end
               end
+          end
           end
       end
     end

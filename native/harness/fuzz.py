@@ -5,8 +5,8 @@ Two parts, both of scripts/fuzz-compiler.py, which says what is asked of the
 compiler and needs no other compiler to say it:
 
 - the texts of harness/fuzz-cases.json, each of which once ended the
-  compiler with status 72 (a search found it; the line before each says what
-  it is), are taken or refused;
+  compiler with status 72 or kept it from ending at all (a search found it;
+  the line before each says what it is), are taken or refused;
 - a search of 2,000 changed programs and 250 made ones with a seed that
   stays: the same cases every time, so a failure here is one of the
   compiler's and is there the next time.

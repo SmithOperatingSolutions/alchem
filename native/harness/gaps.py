@@ -62,7 +62,6 @@ CAUSES={
     'capture-pipe':('wrong','&(&1 * 2) |> f(4) pipes the capture into f; Elixir reads the pipe as the capture\'s body, and the program fails where the function is printed'),
     'list-index':('wrong','a list indexed by a number, list[0], gives the element; Elixir\'s lists take keys there, and it raises'),
     'normalize-invalid':('wrong','String.normalize of text that is not UTF-8 gives it with U+FFFD in place of the bytes; Elixir gives the bytes as they were'),
-    'puts-unit':('wrong','what IO.puts gives is {} in a program that writes types (tuple[], or a type variable); Elixir\'s :ok in one that writes none'),
     'rescue-message':('wrong','a rescue arm that is a name alone, m ->, binds the failure\'s message; Elixir\'s binds the exception'),
     'shift-64-bit':('documented','a shift whose result does not fit 64 bits fails with integer overflow, as + and * do; Elixir\'s integer grows (docs/elixir-parity.md)'),
     # Refused: Elixir gives a value and the program is not compiled.
@@ -72,6 +71,7 @@ CAUSES={
     'case-without-rest':('documented','the compiler alone refuses a case of numbers with no arm for the rest; alchem, which gives the compiler its programs, compiles it, and it gives what Elixir gives'),
     'chain-1024':('documented','an expression chains more than 1024 operations (spec/source-capacity.md)'),
     'inspect-one-line':('documented','the compiler alone writes an inspected value on one line; alchem lays it out at 80 columns, as Elixir does'),
+    'puts-unit':('documented','the compiler alone has a function that ends in IO.puts give {} where the program\'s types ask it for the empty tuple (tuple[], or a type variable); alchem refuses the one that writes tuple[], with the type to write (fn[..., atom]: Elixir\'s gives :ok), and gives :ok for the other (docs/elixir-parity.md, spec/alchem-system.md)'),
     'integer-64-bit':('documented','an integer written past 64 bits is refused; Elixir\'s integers grow'),
     'nesting-256':('documented','brackets, operators or blocks nested more than 256 deep (spec/source-capacity.md)'),
 }

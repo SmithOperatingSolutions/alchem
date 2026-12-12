@@ -116,6 +116,12 @@ tuple, `fn[file, tuple[]]`. `IO.puts(text)`, `IO.write(text)` and
 is read, as a binding, an argument, the end of a `fn` or of a `for` body,
 it is `:ok`, as Elixir's, but where the empty tuple is asked for.
 
+That is the compiler given a program alone. `alchem`, which checks a
+program before the compiler has it, refuses a `fn` asked for the empty
+tuple that ends in one of these, with the type to write: Elixir's gives
+`:ok`, so the `fn` is `fn[file, atom]`, or it ends with `{}`. What is
+written of a function never changes what it gives.
+
 ## Also changed in the compiler
 
 - `0x1F`, `0o17`, `0b101` (with `_` between digits) are integers; the
