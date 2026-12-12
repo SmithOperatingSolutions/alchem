@@ -20,7 +20,9 @@ calls tuple_size, a string with an escape Elixir reads as its
 character or with a line break, and an if, !, && or || of a value that
 is not a boolean, which Elixir takes as true unless nil or false; one whose
 length is of no list is refused where it was, as Elixir's length takes a
-list alone. Nothing is refused with the one message alone.
+list alone; one that gives a range, a set, a stream or a map where a list
+is asked says too that Enum.to_list makes the list. Nothing is refused with
+the one message alone.
 
     refusals.py --record PINNED   write refusals.json.xz from the pinned command line
 """
@@ -177,6 +179,11 @@ def verify(compiler):
             # same place, with what was found.
             departed += 1
             assert seen[key].startswith(held[key][:-len(', tuple or map')] + ', found '), (text, seen[key], held[key])
+        elif held[key] and seen[key] == held[key] + ': Enum.to_list makes a list of it' and re.search(r'expected list\[[^,]*\], found (Range|(set|stream|map)\[.*\])$', held[key]):
+            # A range, a set, a stream or a map where a list is asked, as
+            # Elixir's List functions ask: the same refusal, and that
+            # Enum.to_list makes the list.
+            departed += 1
         elif held[key] and started(text):
             departed += 1
             assert re.match(r'm\.alc:\d+:\d+: ', seen[key]), (text, seen[key])

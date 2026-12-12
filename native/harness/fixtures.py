@@ -952,7 +952,17 @@ def verify(compiler, part=None):
                      ('length_unit', 'length({})', "m.alc:3:16: length requires a list, found tuple[]: a tuple's size is tuple_size(tuple)"),
                      ('length_held', 'length(Map.get(%{a: {1, 2}}, :a))', "m.alc:3:16: length requires a list, found tuple[integer,integer]: a tuple's size is tuple_size(tuple)"),
                      ('length_set', 'length(MapSet.new([1]))', 'm.alc:3:16: length requires a list, found set[integer]'),
-                     ('length_text', 'length("abc")', 'm.alc:3:16: length requires a list, found string')]
+                     ('length_text', 'length("abc")', 'm.alc:3:16: length requires a list, found string'),
+                     # Integer.undigits, List.flatten and List.zip take a list
+                     # too, as Elixir's do (FunctionClauseError for a range,
+                     # a set or a stream); a list of the other is Enum.to_list's.
+                     ('undigits_range', 'Integer.undigits(1..3)', 'm.alc:3:34: expected list[integer], found Range: Enum.to_list makes a list of it'),
+                     ('undigits_set', 'Integer.undigits(MapSet.new([1]), 2)', 'm.alc:3:33: expected list[integer], found set[integer]: Enum.to_list makes a list of it'),
+                     ('undigits_stream', 'Integer.undigits(Stream.map([1], fn d -> d end))', 'm.alc:3:33: expected list[integer], found stream[integer]: Enum.to_list makes a list of it'),
+                     ('flatten_stream', 'List.flatten(Stream.map([[1]], fn d -> d end))', 'argument type mismatch for List.flatten: expected list[list[a]], found stream[list[integer]]: Enum.to_list makes a list of it'),
+                     ('zip_stream', 'List.zip(Stream.map([[1]], fn d -> d end))', 'argument type mismatch for List.zip: expected list[list[a]], found stream[list[integer]]: Enum.to_list makes a list of it'),
+                     ('zip_ranges', 'List.zip([1..2, 3..4])', 'argument type mismatch for List.zip: expected list[a], found Range: Enum.to_list makes a list of it'),
+                     ('delete_range_hint', 'List.delete(1..3, 2)', 'm.alc:3:29: argument type mismatch for List.delete: expected list[a], found Range: Enum.to_list makes a list of it')]
             for name, call, said in cases:
                 _, done = program('refused-' + name, f'defmodule M do\n  def main() do\n    IO.inspect({call})\n  end\nend\n', ['check'], None)
                 assert done.returncode != 0 and said in done.stdout + done.stderr, (name, done.stdout, done.stderr)

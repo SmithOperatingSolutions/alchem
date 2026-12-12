@@ -2530,7 +2530,7 @@ alx> List.first!([1, 2])
 ### List.flatten
 
 ```
-List.flatten(enum[list[a]]) -> list[a]
+List.flatten(list[list[a]]) -> list[a]
 ```
 
 Concatenates a list of lists, one level deep.
@@ -2922,7 +2922,7 @@ alx> List.update_at([4, 5, 6], 0, &(&1 * 10))
 ### List.zip
 
 ```
-List.zip(enum[list[a]]) -> list[list[a]]
+List.zip(list[list[a]]) -> list[list[a]]
 List.zip(list[a], list[b]) -> list[tuple[a,b]]
 ```
 
@@ -5257,8 +5257,8 @@ alx> Integer.to_string(255, 16)
 ### Integer.undigits
 
 ```
-Integer.undigits(enum[integer]) -> integer
-Integer.undigits(enum[integer], integer) -> integer
+Integer.undigits(list[integer]) -> integer
+Integer.undigits(list[integer], integer) -> integer
 ```
 
 Builds an integer from its digits, optionally in a base. A digit is smaller than the base and may be negative, so that it takes back what Integer.digits gives for any integer.
