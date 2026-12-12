@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""String.reverse/capitalize/pad_leading/pad_trailing against the pinned grapheme
-runtime's cluster boundaries and Go's case and rune rules; reverse, as
+"""String.reverse/capitalize/pad_leading/pad_trailing against where Elixir ends
+graphemes (harness/graphemes.py) and Go's case and rune rules; reverse, as
 Elixir's, leaves a byte that is no UTF-8 where it stands.
 
 A program that fails ends with status 1, as Elixir's scripts do, where the
@@ -93,7 +93,7 @@ def verify(compiler):
     with tempfile.TemporaryDirectory(prefix='alchem-string-graphemes-') as d:
         root=Path(d)
         texts=sorted({data for _,data,_,_ in all_cases})
-        # The pinned runtime's boundaries, as recorded (harness/graphemes.py).
+        # Where Elixir ends each grapheme, as recorded (harness/graphemes.py).
         bounds=dict(zip(texts,bounds_of(texts)))
         def build(source):
             r=subprocess.run([str(compiler)],input=source.encode(),capture_output=True,env={'PATH':''},timeout=120)
@@ -133,7 +133,7 @@ def verify(compiler):
         for source in sources:
             r=subprocess.run([str(compiler)],input=source.encode(),capture_output=True,env={'PATH':''},timeout=120)
             assert (r.returncode,r.stdout)==(65,b''),(source[-100:],r.returncode)
-    print(f'PASS grapheme strings: {len(all_cases)} reverse/capitalize/pad cases vs the pinned grapheme oracle and Go case/rune rules, arena limits, shared runtime reuse, 65535 functions with the runtime, {len(sources)} rejections')
+    print(f'PASS grapheme strings: {len(all_cases)} reverse/capitalize/pad cases vs graphemes as Elixir ends them (harness/graphemes.py) and Go case/rune rules, arena limits, shared runtime reuse, 65535 functions with the runtime, {len(sources)} rejections')
 
 
 if __name__=='__main__':verify(Path(sys.argv[1]).resolve())

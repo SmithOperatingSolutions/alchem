@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Regenerate harness/list-cases.json.xz: random programs that share and extend
-lists, with what the pinned compiler prints for each. Not used by normal builds.
+"""Regenerate the programs of harness/list-cases.json.xz: random programs that
+share and extend lists. Not used by normal builds.
 
 A list of the self-hosted compiler lies in a block other lists may lie in too
 (spec/alchem-lists.md): a tail is an address inside its list, and an element
@@ -11,22 +11,20 @@ list, onto tails and tails of tails, onto lists held by closures, maps,
 structs, tuples and other lists, sent to a process and
 back, inside for and reduce, through ++, --, reverse, take, drop, slice, map,
 filter, sort and uniq) and then prints every list it made, the oldest first:
-a write into a neighbour shows as a difference from the pinned compiler.
-(A list cannot be a map key: the pinned compiler rejects it.)
+a write into a neighbour shows as a difference from what Elixir prints.
+(A list is no map key here: the pinned language rejected it.)
 
-Every program is run by build/dev/alchem-upstream (the pinned compiler behind
-its memory and time ceiling). A case is the source and the standard output of
-the run; the status is 0 and standard error empty for all of them.
-
-  scripts/generate-list-cases.py                 write the gate's cases
-  scripts/generate-list-cases.py SEED COUNT DIR  compare COUNT further programs
-                                                 with build/dev/A2, keeping the
-                                                 ones that differ in DIR"""
+  scripts/generate-list-cases.py                 write the gate's programs
+  scripts/record-held-cases.py lists COMPILER    then record what Elixir gives for each
+  scripts/generate-list-cases.py SEED COUNT DIR  compare COUNT further programs,
+                                                 built by build/dev/A2, with what
+                                                 Elixir gives, keeping the ones
+                                                 that differ in DIR"""
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+import importlib.util
 import json
 import lzma
-import os
 import random
 import subprocess
 import sys
@@ -211,14 +209,6 @@ def program(seed):
     return HEAD+''.join(parts)+f'  def main() do\n{calls}\n  end\nend\n'
 
 
-def pinned(source):
-    with tempfile.TemporaryDirectory(prefix='alchem-list-cases-') as d:
-        path=Path(d)/'main.alc';path.write_text(source)
-        env=dict(os.environ,GOTOOLCHAIN='local',GOPROXY='off',GOFLAGS='-mod=mod')
-        run=subprocess.run([str(ROOT/'build/dev/alchem-upstream'),'run',str(path)],capture_output=True,env=env,timeout=300)
-        return run.returncode,run.stdout.decode(),run.stderr.decode()
-
-
 def native(source):
     with tempfile.TemporaryDirectory(prefix='alchem-list-cases-') as d:
         out=Path(d)/'out'
@@ -229,29 +219,32 @@ def native(source):
         return run.returncode,run.stdout.decode(),run.stderr.decode()
 
 
+def elixir(sources):
+    """What Elixir gives for each program, as scripts/record-held-cases.py
+    asks it (the twin of each, its function values called with the dot and
+    its echo as Elixir writes it): [status, output], or None."""
+    spec=importlib.util.spec_from_file_location('record_held_cases',ROOT/'scripts/record-held-cases.py')
+    held=importlib.util.module_from_spec(spec);spec.loader.exec_module(held)
+    written,twins=held.gaps.elixir_given([held.asked('lists',source) for source in sources])
+    return [found[1] if found and found[0]=='gave' else None for found in (twins.get(n,written.get(n)) for n in range(len(sources)))]
+
+
 def main():
     if len(sys.argv)==4:
         seed,count,keep=int(sys.argv[1]),int(sys.argv[2]),Path(sys.argv[3]);keep.mkdir(parents=True,exist_ok=True)
         sources=[program(seed+i) for i in range(count)]
-        with ThreadPoolExecutor(8) as pool:
-            theirs=list(pool.map(pinned,sources));ours=list(pool.map(native,sources))
+        theirs=elixir(sources)
+        with ThreadPoolExecutor(8) as pool:ours=list(pool.map(native,sources))
         differ=0
         for i,(source,a,b) in enumerate(zip(sources,theirs,ours)):
-            if a!=b:
+            if a!=list(b[:2]):
                 differ+=1;(keep/f'{seed+i}.alc').write_text(source)
-                (keep/f'{seed+i}.pinned').write_text(repr(a));(keep/f'{seed+i}.native').write_text(repr(b))
+                (keep/f'{seed+i}.elixir').write_text(repr(a));(keep/f'{seed+i}.native').write_text(repr(b))
         print(f'{count} programs from seed {seed}: {differ} differ')
         return 1 if differ else 0
     sources=[program(i) for i in range(PROGRAMS)]
-    with ThreadPoolExecutor(8) as pool:
-        results=list(pool.map(pinned,sources))
-    cases=[]
-    for source,(status,stdout,stderr) in zip(sources,results):
-        assert (status,stderr)==(0,''),(source,status,stderr)
-        cases.append([source,stdout])
-    data=lzma.compress(json.dumps(cases).encode(),preset=9|lzma.PRESET_EXTREME)
-    (ROOT/'harness/list-cases.json.xz').write_bytes(data)
-    print(f'{len(cases)} programs of {SCENARIOS} scenarios, {len(data)} bytes')
+    (ROOT/'harness/list-cases.json.xz').write_bytes(lzma.compress(json.dumps({'cases':sources},sort_keys=True,ensure_ascii=False).encode(),preset=9))
+    print(f'{len(sources)} programs of {SCENARIOS} scenarios; now scripts/record-held-cases.py lists COMPILER records what Elixir gives for each')
     return 0
 
 

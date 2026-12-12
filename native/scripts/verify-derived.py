@@ -90,13 +90,13 @@ RECORDED = {
     'gaps-cases': 'harness/gaps.py (the programs it adds to; scripts/record-gaps-cases.py then records what Elixir gives for them, and the Elixir job checks that)',
     'type-matrices': 'tests/fixtures/type_*matrix*_test.alc, written from scripts/type-matrices.tsv (what Elixir gives for each cell; harness/fixtures.py checks the modules are as written)',
     'library-variants': 'tests/fixtures/enum_map_variants_test.alc and enum_stream_variants_test.alc, written from scripts/library-variants.tsv (what Elixir gives for each expression; harness/fixtures.py checks the modules are as written)',
-    'grapheme-cases': 'harness/graphemes.py and harness/string_graphemes.py (the pinned runtime\'s grapheme boundaries)',
-    'list-cases': 'harness/lists.py (chosen from random programs)',
-    'nil-forms-cases': 'harness/nil_forms.py (chosen from random programs)',
-    'ordering-cases': 'harness/ordering.py (chosen from random programs)',
+    'grapheme-cases': 'harness/graphemes.py and harness/string_graphemes.py (where Elixir ends each grapheme of their texts; the Elixir job checks it)',
+    'list-cases': 'harness/lists.py (random programs; scripts/record-held-cases.py then records what Elixir gives for them, and the Elixir job checks that)',
+    'nil-forms-cases': 'harness/nil_forms.py (the hand-written probes of nil-forms-hand.json.xz; scripts/record-held-cases.py then records what Elixir gives for them, and the Elixir job checks that)',
+    'ordering-cases': 'harness/ordering.py (programs written by the generator; scripts/record-held-cases.py then records what Elixir gives for them, and the Elixir job checks that)',
     'program-cases': 'harness/programs.py (random programs; scripts/record-program-cases.py then records what Elixir gives for them)',
     'test-driver-cases': 'harness/test_driver.py (what alchem prints: the command line\'s own text, recorded from the alchem the current tree builds)',
-    'written-cases': 'harness/written.py (programs written by hand)',
+    'written-cases': 'harness/written.py (programs found by random search and reduced; scripts/record-held-cases.py then records what Elixir gives for them, and the Elixir job checks that)',
 }
 
 

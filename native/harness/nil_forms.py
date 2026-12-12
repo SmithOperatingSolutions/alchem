@@ -1,76 +1,68 @@
 #!/usr/bin/env python3
-"""The nil of an option, a result and a sum type, and the calls that are no statements or give no value, as the pinned compiler has them (spec/alchem-failures.md).
+"""The nil of an option, a result and a sum type, and the calls that are no
+statements or give no value (spec/alchem-failures.md), given to the compiler
+alone.
 
-harness/nil-forms-cases.json.xz holds the programs with the pinned
-compiler's status, standard output and standard error for each, and the
-programs it rejects (scripts/generate-nil-forms-cases.py makes the file from
-the pinned compiler). They read the value a receive that ran out of time
-leaves beside false (an option, a result, a sum type, structs and tuples of
-them) in every way a program can: inspect and interpolation, == and !=
-(also through type variables, lists, tuples, maps and structs), case with
-and without a catch-all, clauses, with, for, pattern bindings, the
-library's functions that take an option from a function, JSON, sending the
-value on, tasks and agents. And they hold the forms the pinned compiler
-rejects that the native compiler took: Kernel. before what is no function
-of its own, elem, put_elem and a variant of a sum type as a statement, a
+harness/nil-forms-cases.json.xz holds the programs (scripts/generate-nil-forms-cases.py
+chooses them from the hand-written probes of harness/nil-forms-hand.json.xz)
+and for each one answer and where it is from (scripts/record-held-cases.py
+nil_forms records them; Elixir is not run here). They read the value a
+receive that ran out of time leaves beside false (an option, a result, a
+sum type, structs and tuples of them) in every way a program can: inspect
+and interpolation, == and != (also through type variables, lists, tuples,
+maps and structs), case with and without a catch-all, clauses, with, for,
+pattern bindings, the library's functions that take an option from a
+function, JSON, sending the value on, tasks and agents. And they hold the
+forms the pinned language rejected: Kernel. before what is no function of
+its own, elem, put_elem and a variant of a sum type as a statement, a
 pipeline that ends in one, Process.self as a statement, and a call of a
 function that gives no value where a value is used.
 
-A program that fails ends with status 1, as Elixir's scripts do, where the
-reference's ended with 2 (elixir_forms.ended). exit takes an integer, as
-Elixir's does, where the pinned compiler refused one: a program of
-EXITED is built, and ends with status 1 having printed nothing."""
+- a program that is an Elixir program, as it is written or once its types
+  are taken away, is held to the status Elixir ends with and what it prints;
+  the start of an agent, a task or a registry is given to Elixir matched to
+  {:ok, name} (elixir_forms.matched) and to the compiler bound as the front
+  end binds it (elixir_forms.bound);
+- one that is not (most name a sum type) is held to what the compiler gave
+  when it was recorded, or to being refused, with why. OWN is the most there
+  may be of them.
 
-# The rejected programs that exit an integer, which Elixir takes (exit/1).
-EXITED = ('Kernel.exit(1)',)
-from concurrent.futures import ThreadPoolExecutor
+What a program writes on standard error is the compiler's own, and is held
+to what it was when recorded.
+
+A program that is Elixir's and that the compiler answers otherwise, or
+refuses, is listed in harness/nil-forms-differences.tsv with its cause, one
+of CAUSES, and held to what the compiler gives now; the list only gets
+shorter (record-held-cases.py nil_forms --probe, and LISTED with it)."""
+from importlib.util import module_from_spec, spec_from_file_location
 from pathlib import Path
-import json
-import lzma
-import subprocess
-import threads
 import sys
-import tempfile
-from elixir_forms import bound, elixir, ended
 
-# What the pinned compiler printed, as Elixir writes it (scripts/windows-examples.py).
-AS_ELIXIR = elixir
+ROOT = Path(__file__).resolve().parents[1]
+# The most programs that may be listed as differing from Elixir, and the
+# most that may be held to the compiler's own answer.
+LISTED = 76
+OWN = 688
+# Why a listed program differs (as harness/written.py tells them).
+CAUSES = {
+    'compiler-alone': ('documented', 'the gate gives the compiler the program alone, and alchem, whose front end rewrites it first, gives what Elixir gives: a for of IO.write or Process.sleep gives [{}, {}] or [0, 0] where Elixir gives [:ok, :ok], Process.sleep(1) gives 0, and calls that give nothing are refused as statements'),
+    'agent-update': ('refused', '{:ok, ag} = Agent.start(fn -> 1 end) and then Agent.update(ag, f), bound to a name or inspected, is a compile error with no place in alchem too; Elixir gives :ok'),
+    'for-statement': ('refused', 'for({a, _} <- l, do: IO.puts("x")) as a statement, in brackets, is a compile error with no place in alchem too; Elixir prints'),
+}
 
 
-def cases():
-    return json.loads(lzma.decompress((Path(__file__).resolve().parent/'nil-forms-cases.json.xz').read_bytes()))
+def load(name, path):
+    spec = spec_from_file_location(name, path)
+    module = module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 
 
 def verify(compiler):
-    held=cases()
-    with tempfile.TemporaryDirectory(prefix='alchem-nil-forms-') as d:
-        def one(item):
-            number,(source,status,stdout,stderr)=item
-            # An agent's start gives {:ok, agent} as in Elixir (elixir_forms.bound).
-            source=bound(source)
-            built=threads.run([str(compiler)],input=source.encode(),capture_output=True,env={'PATH':''},timeout=120)
-            if status is None and any(e in source for e in EXITED):
-                assert (built.returncode,built.stderr)==(0,b''),(source,built.returncode,built.stderr)
-                out=Path(d)/f'p{number}';out.write_bytes(built.stdout);out.chmod(0o700)
-                run=threads.run([str(out)],capture_output=True,env={'PATH':''},cwd=d,stdin=subprocess.DEVNULL,timeout=120)
-                out.unlink()
-                assert (run.returncode,run.stdout)==(1,b''),(source,run)
-                return 0
-            if status is None:
-                assert (built.returncode,built.stdout)==(65,b''),(source,built.returncode)
-                return 0
-            assert (built.returncode,built.stderr)==(0,b''),(source,built.returncode,built.stderr)
-            out=Path(d)/f'p{number}';threads.executable(out,built.stdout)
-            for attempt in range(50):
-                try:run=threads.run([str(out)],capture_output=True,env={'PATH':''},cwd=d,stdin=subprocess.DEVNULL,timeout=120);break
-                except OSError as error:
-                    # Another thread's fork may still hold the file open for writing.
-                    if error.errno!=26 or attempt==49:raise
-            out.unlink()
-            assert (run.returncode,run.stdout.decode('utf8','replace'),run.stderr.decode('utf8','replace'))==(ended(status),elixir(stdout),elixir(stderr)),(source,run,status,stdout,stderr)
-            return 1
-        with ThreadPoolExecutor(8) as pool:ran=sum(pool.map(one,enumerate(held)))
-    print(f'PASS nil_forms: {ran} programs run as the pinned compiler runs them, {len(held)-ran} rejected; the nil of options, results and sum types read every way, calls that are no statements and calls that give no value')
+    recorder = load('record_held_cases', ROOT / 'scripts/record-held-cases.py')
+    recorder.examples()
+    print('PASS nil_forms: ' + recorder.verify('nil_forms', compiler, LISTED, OWN, CAUSES))
 
 
-if __name__=='__main__':verify(Path(sys.argv[1]).resolve())
+if __name__ == '__main__':
+    verify(Path(sys.argv[1]).resolve())

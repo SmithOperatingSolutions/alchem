@@ -1,20 +1,17 @@
 #!/usr/bin/env python3
-"""Regenerate harness/ordering-cases.json.xz: the programs of the ordering gate
-with what the pinned compiler makes of each. Not used by normal builds.
+"""Regenerate the programs of harness/ordering-cases.json.xz, the ordering
+gate's. Not used by normal builds.
 
-Every program is run by build/dev/alchem-upstream (the pinned compiler behind
-its memory and time ceiling). A case is the source, then the status, standard
-output and standard error of the run with the file named <stdin>; a program
-the pinned compiler rejects has status null and its diagnostic."""
-from concurrent.futures import ThreadPoolExecutor
+    generate-ordering-cases.py               write the programs
+    record-held-cases.py ordering COMPILER   then record what each gives
+
+The programs are written here; what each is held to (what Elixir gives, or
+the compiler where it is no Elixir program) is recorded by
+scripts/record-held-cases.py, which this leaves to run."""
 from pathlib import Path
 import json
 import lzma
-import os
 import random
-import re
-import subprocess
-import tempfile
 
 ROOT=Path(__file__).resolve().parents[1]
 NAN='inf = Enum.reduce([1.0e308, 10.0], 1.0, fn a, b -> a * b end)\nnan = inf - inf\n'
@@ -262,21 +259,7 @@ def enumerables():
     return P
 
 
-def pinned(source):
-    with tempfile.TemporaryDirectory(prefix='alchem-ordering-') as d:
-        (Path(d)/'p.alc').write_text(source)
-        env=dict(os.environ,GOTOOLCHAIN='local',GOPROXY='off',GOFLAGS='-mod=mod')
-        run=subprocess.run([str(ROOT/'build/dev/alchem-upstream'),'run','p.alc'],cwd=d,env=env,capture_output=True,timeout=300)
-        place=re.compile(re.escape(d)+r'/p\.alc|(?<![\w/])p\.alc')
-        stderr=place.sub('<stdin>',run.stderr.decode())
-        if run.returncode in (0,2):
-            return [source,run.returncode,run.stdout.decode(),stderr]
-        assert run.returncode==1 and run.stdout==b'' and stderr.startswith('<stdin>:'),(source,run)
-        return [source,None,'',stderr.split('\n')[0]]
-
-
 if __name__=='__main__':
-    with ThreadPoolExecutor(4) as pool:cases=list(pool.map(pinned,programs()))
-    data=lzma.compress(json.dumps(cases,separators=(',',':')).encode(),preset=9|lzma.PRESET_EXTREME)
-    (ROOT/'harness/ordering-cases.json.xz').write_bytes(data)
-    print(f'Ordering cases: {len(cases)} programs ({sum(1 for c in cases if c[1] is None)} rejected), {len(data)} bytes')
+    cases=programs()
+    (ROOT/'harness/ordering-cases.json.xz').write_bytes(lzma.compress(json.dumps({'cases':cases},sort_keys=True,ensure_ascii=False).encode(),preset=9))
+    print(f'Ordering cases: {len(cases)} programs; now scripts/record-held-cases.py ordering COMPILER records what each gives')

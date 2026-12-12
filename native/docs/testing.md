@@ -233,6 +233,27 @@ a fresh checkout, CI's among them, does everything:
   where the program's types ask it for the empty tuple, which `alchem`
   refuses with the type to write (or, of a type variable, gives `:ok`
   for, as Elixir does).
+  `record-held-cases.py GATE COMPILER` does the same for the programs of
+  `ordering`, `lists`, `nil_forms` and `written`, by `gaps`' twins and ways
+  of asking Elixir, each recording beside its gate
+  (`harness/ordering-cases.json.xz`, `list-cases`, `nil-forms-cases`,
+  `written-cases`) with its own list of differences
+  (`harness/GATE-differences.tsv`) and its own `OWN` and `LISTED` in the
+  gate's file. `ordering`, `lists` and `nil_forms` give their programs to
+  the compiler alone, as `gaps` does, and `written` to `alchem run`. Elixir
+  is given `lists`' programs with their function values called with the
+  dot and their echo (a list sent to a process and back) as Elixir writes
+  it, and `nil_forms`' with the start of an agent, a task or a registry
+  matched to `{:ok, name}`, where the compiler is given it bound as the
+  front end binds it. `--elixir`, which CI runs, needs no compiler, and asks
+  Elixir again for every program of `lists`, whose programs are all over
+  8,000 bytes. `generate-grapheme-cases.py COMPILER` records where Elixir's
+  `String.graphemes` ends each grapheme of the texts of `graphemes` and
+  `string_graphemes`, lists in `harness/grapheme-differences.tsv` the texts
+  the compiler ends otherwise, and holds those to the compiler's ends;
+  `--elixir` needs no compiler. CI runs each of these checks on a pull
+  request only where it changes what the check reads
+  (`.github/scripts/elixir-recordings.py`), and every one of them on main.
 
 Inside a gate, cases that are programs of their own are built and run side
 by side, in a pool of `harness/threads.py`'s size, and checked in the

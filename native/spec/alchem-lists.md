@@ -277,7 +277,8 @@ programs of ten
 scenarios each (`harness/list-cases.json.xz`, made by
 `scripts/generate-list-cases.py`: a scenario makes about thirty lists from
 one another and prints all of them at its end, so a write into a neighbour
-shows), and the charges above. A further 1,200 programs of the generator
+shows), each held to what Elixir prints for it
+(`scripts/record-held-cases.py lists`), and the charges above. A further 1,200 programs of the generator
 (12,000 scenarios) agree with the pinned compiler; with the test for an
 unclaimed pair broken on purpose (any pair that is not the block's first
 taken as free), 40 of 40 differ.

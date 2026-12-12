@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Which recordings of Elixir's answers a pull request needs checked again:
-prints the names of those among gaps, programs and changed whose check
-(scripts/record-*-cases.py --elixir, in the job Elixir's answers) reads a
-file the pull request changes, separated by spaces, or nothing.
+prints the names of those of ALL whose check (scripts/record-*-cases.py
+--elixir, scripts/generate-grapheme-cases.py --elixir, in the job Elixir's
+answers) reads a file the pull request changes, separated by spaces, or
+nothing.
 
     elixir-recordings.py <owner/repo> <pull request number>   (needs gh and GH_TOKEN)
     elixir-recordings.py --examples                           the rule, tried
@@ -18,7 +19,7 @@ recording: the workflow asks this of pull requests alone.
 import subprocess
 import sys
 
-ALL = ('gaps', 'programs', 'changed')
+ALL = ('gaps', 'programs', 'changed', 'ordering', 'lists', 'nil_forms', 'written', 'graphemes')
 # What every check reads: the versions of Elixir and OTP, this rule, and
 # the script each recording script loads for the version it was made with.
 EVERY = ('.github/workflows/native.yml', 'mise.toml', '.github/scripts/elixir-recordings.py', 'native/scripts/record-program-cases.py')
@@ -30,7 +31,19 @@ CHECKED = {
     'programs': ('native/harness/programs.json.xz', 'native/harness/programs-differences.tsv', 'native/harness/programs.py'),
     'changed': ('native/harness/changed-cases.json.xz', 'native/harness/changed-differences.tsv', 'native/harness/changed.py',
                 'native/scripts/record-changed-cases.py', 'native/scripts/record-gaps-cases.py', 'native/harness/threads.py'),
+    'graphemes': ('native/harness/grapheme-cases.json.xz', 'native/harness/grapheme-differences.tsv', 'native/harness/graphemes.py',
+                  'native/harness/string_graphemes.py', 'native/scripts/generate-grapheme-cases.py', 'native/spec/grapheme-ranges.json',
+                  'native/harness/threads.py'),
 }
+# The gates scripts/record-held-cases.py records, by their recording and
+# differences: its check loads gaps' recording script for its twins and its
+# ways of asking Elixir, harness/elixir_forms.py and harness/threads.py.
+HELD = {'ordering': ('ordering-cases', 'ordering-differences'), 'lists': ('list-cases', 'list-differences'),
+        'nil_forms': ('nil-forms-cases', 'nil-forms-differences'), 'written': ('written-cases', 'written-differences')}
+for gate, (cases, differences) in HELD.items():
+    CHECKED[gate] = (f'native/harness/{cases}.json.xz', f'native/harness/{differences}.tsv', f'native/harness/{gate}.py',
+                     'native/scripts/record-held-cases.py', 'native/scripts/record-gaps-cases.py', 'native/harness/elixir_forms.py',
+                     'native/harness/threads.py')
 
 
 def needed(files):
@@ -49,7 +62,11 @@ def examples():
     assert needed(['native/tools/alchem-typing.alc', 'docs/elixir-parity.md', 'native/tests/elixir/x.exs']) == []
     assert needed(['native/harness/gaps-differences.tsv']) == ['gaps']
     assert needed(['native/harness/programs.json.xz', 'native/tools/alchem.alc']) == ['programs']
-    assert needed(['native/scripts/record-gaps-cases.py']) == ['gaps', 'changed']
+    assert needed(['native/scripts/record-gaps-cases.py']) == ['gaps', 'changed', 'ordering', 'lists', 'nil_forms', 'written']
+    assert needed(['native/harness/threads.py']) == [name for name in ALL if name != 'programs']
+    assert needed(['native/scripts/record-held-cases.py']) == ['ordering', 'lists', 'nil_forms', 'written']
+    assert needed(['native/harness/nil-forms-differences.tsv', 'native/harness/written.py']) == ['nil_forms', 'written']
+    assert needed(['native/harness/string_graphemes.py']) == ['graphemes'] and needed(['native/harness/list-cases.json.xz']) == ['lists']
     assert needed(['native/harness/changed.py']) == ['changed']
     assert needed(['native/scripts/record-program-cases.py']) == list(ALL)
     assert needed(['mise.toml']) == list(ALL) and needed(['.github/workflows/native.yml']) == list(ALL)
