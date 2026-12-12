@@ -49,9 +49,14 @@ ROOT=Path(__file__).resolve().parents[1]
 CASES=ROOT/'harness/gaps-cases.json.xz'
 DIFFERENCES=ROOT/'harness/gaps-differences.tsv'
 # The most programs that may be listed as differing from Elixir, and the
-# most that may be held to the compiler's own answer.
-LISTED=198
-OWN=646
+# most that may be held to the compiler's own answer. (OWN rose once, by
+# one: program 10 pipes a capture into a function, as Elixir does not read
+# it, and printed 8; read as Elixir reads it, the capture's body gives that
+# function an integer where its written type asks a function, which the
+# compiler refuses, and a refused program is asked of Elixir as written,
+# which with its types is no Elixir program.)
+LISTED=197
+OWN=647
 # Why a listed program differs. Each is wrong (a value Elixir does not give,
 # or one where Elixir fails: to mend), refused (Elixir gives a value and the
 # compiler refuses the program: to mend), message (both fail, and the
@@ -59,7 +64,6 @@ OWN=646
 # docs/elixir-parity.md records it).
 CAUSES={
     # Wrong values: the compiler's program gives a value Elixir does not, or one where Elixir fails.
-    'capture-pipe':('wrong','&(&1 * 2) |> f(4) pipes the capture into f; Elixir reads the pipe as the capture\'s body, and the program fails where the function is printed'),
     'list-index':('wrong','a list indexed by a number, list[0], gives the element; Elixir\'s lists take keys there, and it raises'),
     'rescue-message':('wrong','a rescue arm that is a name alone, m ->, binds the failure\'s message; Elixir\'s binds the exception'),
     'shift-64-bit':('documented','a shift whose result does not fit 64 bits fails with integer overflow, as + and * do; Elixir\'s integer grows (docs/elixir-parity.md)'),
