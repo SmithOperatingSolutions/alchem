@@ -4358,7 +4358,8 @@ defmodule AlchemTyping do
   # An if or case used as a value: its branches' last expressions are what
   # it produces (yields).
   def value(c: Ctx, e: AlchemJson.J, scope: map[string, string], want: string, f: Flow): result[tuple[string, Flow], tuple[string, string]] do
-    body = yields(its(e, "Body"))
+    # (A branch that ends in IO.puts gives Elixir's :ok: ok_finals.)
+    body = ok_finals(c, its(e, "Body"), "yield")
     inner = %Flow{f | yielding: true, yield: want, hinting: true, hint: "", hint_for: ""}
     case block(c, body, scope, "void", inner) do
       error(s) -> error(remark(s, f, false))
@@ -5487,9 +5488,45 @@ defmodule AlchemTyping do
     case tx(last, "Kind") do
       "return" -> body
       "call" -> if void_try?(c, g(last, "Expr"), asked) or tx(g(last, "Expr"), "Kind") == "call" and (void_form?(c, g(last, "Expr")) or (asked and void_call?(c, tx(g(last, "Expr"), "Name"))) or tx(hd(outputs([last])), "Kind") == "output") do body ++ [unit] else Enum.drop(body, -1) ++ [with_kind(last, "return")] end
-      "if" -> if its(last, "Else") == [] do body ++ [unit] else Enum.drop(body, -1) ++ [AlchemJson.put(AlchemJson.put(last, "Then", AlchemJson.J.list(lambda_tail(c, its(last, "Then"), asked))), "Else", AlchemJson.J.list(lambda_tail(c, its(last, "Else"), asked)))] end
+      "if" -> if its(last, "Else") == [] do body ++ [unit] else Enum.drop(body, -1) ++ [AlchemJson.put(AlchemJson.put(last, "Then", AlchemJson.J.list(lambda_tail(c, its(last, "Then"), asked))), "Else", AlchemJson.J.list(lambda_tail(c, its(last, "Else"), asked)))] |> ok_mixed(c) end
       "case" -> Enum.drop(body, -1) ++ [AlchemJson.put(last, "Arms", AlchemJson.J.list(Enum.map(its(last, "Arms"), fn arm -> AlchemJson.put(arm, "Body", AlchemJson.J.list(lambda_tail(c, its(arm, "Body"), asked))) end)))]
       _ -> body ++ [unit]
+    end
+  end
+  # An if whose one branch ends in a value and the other in IO.puts (or a
+  # call that gives nothing), as if x > 0 do IO.puts("a") else nil end:
+  # that branch gives Elixir's :ok (made_ok?), not {}.
+  def ok_mixed(body: list[AlchemJson.J], c: Ctx): list[AlchemJson.J] do
+    last = List.last(body, nojson())
+    sides = [its(last, "Then"), its(last, "Else")]
+    unit_ended = fn(side: list[AlchemJson.J]): boolean do unit_tail?(side) and length(side) >= 2 end
+    if Enum.all?(sides, fn side -> unit_ended.(side) end) or not Enum.any?(sides, fn side -> unit_ended.(side) end) do body else
+      okd = fn(side: list[AlchemJson.J]): list[AlchemJson.J] do
+        if not unit_ended.(side) do side else
+          kept = Enum.drop(side, -1)
+          before = List.last(kept, nojson())
+          if made_ok?(c, before) do kept ++ [ok_said(before, "return")] else side end
+        end
+      end
+      Enum.drop(body, -1) ++ [AlchemJson.put(AlchemJson.put(last, "Then", AlchemJson.J.list(okd.(its(last, "Then")))), "Else", AlchemJson.J.list(okd.(its(last, "Else"))))]
+    end
+  end
+  # As returns_of, for a function of an atom (or one that may be nil): a branch of an if or a case
+  # that ends in IO.puts (or a call that gives nothing) returns Elixir's
+  # :ok (made_ok?), as if x > 0 do IO.puts("a") else nil end does.
+  def ok_returns(c: Ctx, body: list[AlchemJson.J]): list[AlchemJson.J] do ok_finals(c, body, "return") end
+  # As finals, a branch that ends in what gives nothing given Elixir's :ok
+  # (made_ok?).
+  def ok_finals(c: Ctx, body: list[AlchemJson.J], kind: string): list[AlchemJson.J] do
+    case body do
+      [] -> body
+      _ ->
+        last = List.last(body, nojson())
+        case tx(last, "Kind") do
+          "if" -> Enum.drop(body, -1) ++ [AlchemJson.put(AlchemJson.put(last, "Then", AlchemJson.J.list(ok_finals(c, its(last, "Then"), kind))), "Else", AlchemJson.J.list(ok_finals(c, its(last, "Else"), kind)))]
+          "case" -> Enum.drop(body, -1) ++ [AlchemJson.put(last, "Arms", AlchemJson.J.list(Enum.map(its(last, "Arms"), fn arm -> AlchemJson.put(arm, "Body", AlchemJson.J.list(ok_finals(c, its(arm, "Body"), kind))) end)))]
+          _ -> if made_ok?(c, last) do body ++ [ok_said(last, kind)] else finals(body, kind) end
+        end
     end
   end
 
@@ -12763,7 +12800,9 @@ defmodule AlchemTyping do
       # (Not where a tail is the program's messages, a receive's that gives
       # what it takes: the others are shapes of it, after_atoms_noted; but
       # nil, which makes it a value that may be nil.)
-      if length(shapes) < 2 or (message_type() in shapes and not ("nil" in shapes)) or not literal_shapes?(shapes) or alike_tuples?(shapes) or Enum.all?(shapes, fn sh -> String.starts_with?(sh, ":") or sh == "atom" end) or tx(fun, "Type") != "void" or local_name(fun) == "main" or tx(fun, "Test") != "" do [] else
+      # (Nor :ok and nil, what an if without an else whose block ends in
+      # IO.puts gives: an atom, as an fn's is.)
+      if length(shapes) < 2 or (message_type() in shapes and not ("nil" in shapes)) or not literal_shapes?(shapes) or alike_tuples?(shapes) or Enum.all?(shapes, fn sh -> String.starts_with?(sh, ":") or sh == "atom" end) or Enum.sort(shapes) == [":ok", "nil"] or tx(fun, "Type") != "void" or local_name(fun) == "main" or tx(fun, "Test") != "" do [] else
         # (An integer here and a float there: a number, the library's
         # union that holds either, which arithmetic takes: number_value.)
         # (Plain values of several types, a string here and an integer
@@ -13421,7 +13460,7 @@ defmodule AlchemTyping do
           case params do
             error(stop) -> error(stop)
             ok(scope) ->
-              body = if rtype != "void" do returns_of(outputs(its(fun, "Body"))) else outputs(its(fun, "Body")) end
+              body = if rtype == "atom" or rtype == "option[atom]" or String.ends_with?(rtype, "_result") do ok_returns(c, outputs(its(fun, "Body"))) else (if rtype != "void" do returns_of(outputs(its(fun, "Body"))) else outputs(its(fun, "Body")) end) end
               case block(c, body, scope, rtype, clause_flow()) do
                 error(stop) -> error(stop)
                 ok({returns, _}) -> if rtype != "void" and not returns do error(at(fun, "function " <> AlchemLexer.go_quote(tx(fun, "Name")) <> " must return on every path")) else ok(0) end

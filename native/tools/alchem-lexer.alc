@@ -27,6 +27,34 @@ defmodule AlchemLexer do
 
   # Where the lexer is: the text and its length, the index, the line and
   # column there, and what has been read, last first.
+  # A block an if, a case, a def, an fn and the rest open (nil_elsed):
+  # what opened it, the block it stands in, whether it is bound to a name,
+  # whether a def's result is written as the empty tuple or it is main,
+  # where its else (or
+  # rescue, catch, after) and its end are, by the index of the token.
+  struct Opened do
+    kind: string
+    parent: integer
+    eq: boolean
+    typed: boolean
+    main: boolean
+    elses: list[integer]
+    stop: integer
+    arrowed: boolean
+  end
+
+  # What a block's do will open, as read so far on its line (nil_elsed).
+  struct Head do
+    kind: string
+    line: integer
+    eq: boolean
+    depth: integer
+    closed: boolean
+    typed: boolean
+    main: boolean
+    written: string
+  end
+
   struct At do
     s: string
     n: integer
@@ -988,6 +1016,136 @@ defmodule AlchemLexer do
   # a guard follows. (fn(x: integer): integer do ... end, Alchem's own
   # fn of typed parameters, is followed by neither.) Those in a string's
   # \#{...} too.
+  # An if or unless written as a block without an else, whose value is
+  # taken: Elixir's is nil where the block is not run. It is given else nil
+  # before its end as the file is read (AlchemModules.read), so all that
+  # reads the file has the value written. Its value is taken where it is
+  # bound to a name, or ends a def whose result is not written as the
+  # empty tuple (not main),
+  # an fn or a for, or ends a branch of an if, or the last arm of a case,
+  # that is taken so itself. Elsewhere, a statement, it is left as it is.
+  def nil_elsed(text: string): string do
+    if not Regex.match?(~r/\b(if|unless)\b[^\n]*\bdo(\s|$)/, text) do text else
+      case scan(text) do
+        error(_) -> text
+        ok({tokens, _}) -> nil_elsed_of(text, tokens)
+      end
+    end
+  end
+  def nil_elsed_of(text: string, tokens: list[Token]): string do
+    gone = %Token{kind: "EOF", text: "", line: 0, column: 0}
+    following = Enum.drop(tokens, 1) ++ [gone]
+    before = [gone | tokens]
+    unheaded = %Head{kind: "", line: -1, eq: false, depth: 0, closed: false, typed: false, main: false, written: ""}
+    nothing: map[integer, Opened] = %{}
+    none_open: list[integer] = []
+    {opened, _, _} = Enum.reduce(Enum.with_index(Enum.zip(Enum.zip(tokens, following), before)), {nothing, none_open, unheaded}, fn {{{k, n}, p}, i}, {frames, stack, head} ->
+      parent = case stack do
+        [top | _] -> top
+        [] -> -1
+      end
+      word = k.kind == "identifier" and n.kind != ":"
+      if word and k.text in ["if", "unless", "case", "cond", "receive", "try", "with", "for", "def", "defp", "defmacro", "defmacrop", "defmodule", "test", "describe", "setup", "quote", "defimpl", "defprotocol"] do
+        {frames, stack, %Head{kind: opened_kind(k.text), line: k.line, eq: p.kind == "=", depth: 0, closed: false, typed: false, main: n.text == "main", written: ""}}
+      else
+        if word and k.text == "fn" do
+          {Map.put(frames, i, %Opened{kind: "fn", parent: parent, eq: p.kind == "=", typed: false, main: false, elses: [], stop: -1, arrowed: false}), [i | stack], head}
+        else
+          top = Map.get(frames, parent, %Opened{kind: "", parent: -1, eq: false, typed: false, main: false, elses: [], stop: -1, arrowed: true})
+          # (An fn's arrow; and the do of an fn whose head is typed,
+          # fn(x: integer): boolean do ... end, which is the fn's own.)
+          if top.kind == "fn" and not top.arrowed and (k.kind == "->" or (word and k.text == "do")) do
+            {Map.put(frames, parent, %Opened{top | arrowed: true}), stack, unheaded}
+          else
+          if word and k.text == "do" do
+            here = head.line == k.line
+            # (A def whose result is written of a type nil is no value of,
+            # def f(x): tuple[] do, as the language has it: its if is a
+            # statement, or it is refused where it is not one. An option,
+            # an atom or a union of a function's results, the checker's
+            # own writing of what it learned, holds nil.)
+            made = %Opened{kind: if here do head.kind else "other" end, parent: parent, eq: here and head.eq, typed: here and head.typed and not nil_held?(head.written), main: here and head.main, elses: [], stop: -1, arrowed: false}
+            {Map.put(frames, i, made), [i | stack], unheaded}
+          else
+            if word and k.text in ["else", "rescue", "catch", "after"] and parent >= 0 do
+              f = Map.get(frames, parent, %Opened{kind: "", parent: -1, eq: false, typed: false, main: false, elses: [], stop: -1, arrowed: false})
+              {Map.put(frames, parent, %Opened{f | elses: [i | f.elses]}), stack, head}
+            else
+              if word and k.text == "end" and parent >= 0 do
+                f = Map.get(frames, parent, %Opened{kind: "", parent: -1, eq: false, typed: false, main: false, elses: [], stop: -1, arrowed: false})
+                {Map.put(frames, parent, %Opened{f | stop: i}), tl(stack), head}
+              else
+                # (A def's head: whether a result is written after its
+                # bracket, def f(x): integer do.)
+                if head.kind == "def" and not head.closed and (k.kind == "(" or k.kind == ")") do
+                  depth = if k.kind == "(" do head.depth + 1 else head.depth - 1 end
+                  {frames, stack, %Head{head | depth: depth, closed: depth == 0, typed: depth == 0 and n.kind == ":"}}
+                else
+                  if head.typed and byte_size(head.written) < 200 do {frames, stack, %Head{head | written: head.written <> k.text}} else {frames, stack, head} end
+                end
+              end
+            end
+          end
+          end
+        end
+      end
+    end)
+    stops = Enum.flat_map(Map.values(opened), fn f ->
+      if f.kind == "if" and f.elses == [] and f.stop >= 0 and value_taken?(opened, f) do [f.stop] else [] end
+    end)
+    if stops == [] do text else
+      nothing_yet: list[tuple[integer, integer]] = [{1, 0}]
+      {_, lines} = Enum.reduce(String.split(text, "\n"), {0, nothing_yet}, fn line, {reached, sofar} ->
+        next = reached + byte_size(line) + 1
+        {next, [{length(sofar) + 1, next} | sofar]}
+      end)
+      firsts = Map.new(lines)
+      ends = Enum.map(Enum.sort(stops), fn i ->
+        k = Enum.at(tokens, i, gone)
+        place_of(text, Map.get(firsts, k.line, 0), k.column)
+      end)
+      elsed(text, ends, 0, "")
+    end
+  end
+  def nil_held?(written: string): boolean do
+    String.starts_with?(written, ":option[") or written == ":atom" or String.ends_with?(written, "_result")
+  end
+  def opened_kind(word: string): string do
+    case word do
+      "if" -> "if"
+      "unless" -> "if"
+      "for" -> "fn"
+      "def" -> "def"
+      "defp" -> "def"
+      _ -> if word in ["case", "cond", "receive", "try", "with"] do "case" else "other" end
+    end
+  end
+  # Whether the value of the block f opens is taken (nil_elsed).
+  def value_taken?(opened: map[integer, Opened], f: Opened): boolean do
+    if f.eq do true else
+      case Map.get(opened, f.parent) do
+        none -> false
+        some(p) ->
+          last = f.stop + 1 == p.stop or (f.stop + 1) in p.elses
+          if not last do false else
+            case p.kind do
+              "def" -> not p.typed and not p.main
+              "fn" -> true
+              "if" -> value_taken?(opened, p)
+              "case" -> value_taken?(opened, p)
+              _ -> false
+            end
+          end
+      end
+    end
+  end
+  def elsed(text: string, places: list[integer], done: integer, made: string): string do
+    case places do
+      [] -> made <> part(text, done, byte_size(text))
+      [place | others] -> elsed(text, others, place, made <> part(text, done, place) <> "else nil ")
+    end
+  end
+
   def unbracketed(text: string): string do
     if not bracketed_head?(text) do text else
       case Enum.sort(head_places(text, 0)) do
