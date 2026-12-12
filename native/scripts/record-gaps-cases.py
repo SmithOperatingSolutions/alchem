@@ -475,14 +475,16 @@ def why_only(found):
     return 'Elixir refuses it: ' + said[:120]
 
 
-def elixir_given(cases, left=()):
+def elixir_given(cases, left=(), refused=()):
     """What Elixir makes of each program as it is written and as its twin:
     ({number: found}, {number: found}), the twins of those alone whose
     twin is another text. A program over TOO_LARGE is given neither way,
-    nor is one of left."""
+    nor is one of left; one of refused, which the compiler refuses, is
+    given as it is written alone (chosen)."""
     asked = [(n, source) for n, source in enumerate(cases) if len(source) <= TOO_LARGE and n not in left]
-    twins = [(n, twin(source)) for n, source in asked]
-    return elixir_all(asked), elixir_all([(n, text) for (n, text), (_, source) in zip(twins, asked) if text is not None and text != source])
+    twins = [(n, twin(source)) for n, source in asked if n not in refused]
+    sources = dict(asked)
+    return elixir_all(asked), elixir_all([(n, text) for n, text in twins if text is not None and text != sources[n]])
 
 
 def chosen(source, given, first, second):
@@ -539,7 +541,7 @@ def recorded(compiler, probe=False, propose=None, every=False):
     cases = now['cases']
     left = {} if every else not_finished(now)
     given = compiler_answers(compiler, cases)
-    written, twins = elixir_given(cases, left)
+    written, twins = elixir_given(cases, left, {n for n, got in enumerate(given) if got is None})
     listed = differences()
     answers, source, only, via, stderr, refused, unlisted, mended = {}, {}, {}, {}, {}, [], [], []
     for number, text in enumerate(cases):
@@ -587,7 +589,8 @@ def elixir_alone():
     ASKED_AGAIN."""
     held = json.loads(lzma.decompress(CASES.read_bytes()))
     left = set(not_finished(held)) | {n for n, source in enumerate(held['cases']) if len(source) > ASKED_AGAIN}
-    written, twins = elixir_given(held['cases'], left)
+    refused = {int(n) for n in held['refused']} | {int(n) for n, answer in {**held['answers'], **held['differing']}.items() if answer is None}
+    written, twins = elixir_given(held['cases'], left, refused)
     wrong = []
     for number in sorted(written):
         n = str(number)
@@ -692,7 +695,8 @@ def main():
     if args.check:
         now = json.loads(lzma.decompress(CASES.read_bytes()))
         if now != json.loads(json.dumps(held)):
-            raise SystemExit(f'harness/gaps-cases.json.xz is not what Elixir {version.ELIXIR} and this compiler give: {[k for k in held if now.get(k) != held[k]]} differ')
+            differ = {k: [n for n in held[k] if now.get(k, {}).get(n) != held[k][n]][:4] if isinstance(held[k], dict) else '' for k in held if now.get(k) != held[k]}
+            raise SystemExit(f'harness/gaps-cases.json.xz is not what Elixir {version.ELIXIR} and this compiler give: {differ} differ')
         print(f'gaps-cases.json.xz holds what Elixir {version.ELIXIR} gives for {said}')
         return 0
     CASES.write_bytes(pack(held))
