@@ -1,25 +1,26 @@
 #!/usr/bin/env python3
-"""Floats on ARM64 as the pinned compiler's ARM64 programs have them.
+"""Floats on ARM64 as on x86-64, which are Elixir's: each operation rounded
+on its own.
 
-Go's compiler for ARM64 makes an addition or subtraction of floats with a
-product as an operand one fused multiply-add, through a variable and
-through a function it inlines; its math.Log is log.go compiled so and its
-math.Exp exp_arm64.s (spec/arm64.md). A program of FORMS, each a function of
-four floats parsed at run time (so that no compiler folds them), built for
-ARM64 by the compiler and run (under QEMU off ARM64), must print what the same program
-built by the pinned compiler for linux/arm64 prints, and built for x86-64
-what the pinned compiler's x86-64 program prints. Those are kept in
-harness/arm64-floats.json; with build/dev/alchem-upstream at hand
-`--freeze` makes them again, but for the results the pinned compiler gave
-as an infinity or a NaN: each call is rescued, and where Elixir's
-arithmetic fails, as Alchem's does, the line is ArithmeticError. Nor for
-the forms that take a power: a power is glibc's pow, as Elixir's :math.pow
-is (spec/float-x86_64.s), on ARM64 its build for fused multiply-add, and
-those lines hold what Elixir prints for them.
+Elixir's arithmetic never fuses a product with the sum it stands in: a * b
++ c is a * b rounded, then the sum rounded. Go's compiler for ARM64, which
+made the pinned compiler's ARM64 programs, fused them (FMADDD and its kin,
+through a name and through a function it inlined), and so did this
+compiler's ARM64 code until it was made to round each, which the double
+arithmetic of the library's :math needs (ErlangMath.alc: the error of a
+product, a * b - p, is 0.0 where the product is rounded, as Elixir has it).
 
-The one form left out is a sum of two products: which of them Go fuses
-follows how its CSE numbers every value of the function the sum is inlined
-into (spec/arm64.md)."""
+A program of FORMS, each a function of four floats parsed at run time (so
+that no compiler folds them), built for ARM64 and for x86-64 by the
+compiler, must print on each what the x86-64 program printed when
+harness/arm64-floats.json was recorded (`--freeze`, with
+build/dev/alchem-upstream at hand, makes it again but for the lines of an
+infinity or a NaN, where each call is rescued and the line is
+ArithmeticError as Elixir's arithmetic fails, and for the forms that take a
+power, which hold what Elixir prints: glibc's pow, as Elixir's :math.pow,
+spec/float-x86_64.s). ROUNDED, a program of the forms the library's double
+arithmetic is made of, must print what Elixir prints for it (ELIXIR) on
+both."""
 from importlib.util import module_from_spec, spec_from_file_location
 from pathlib import Path
 import json
@@ -51,6 +52,40 @@ HELPERS = ['  def p(s: string): float do', '    case Float.parse(s) do', '      
            # Inlined by Go and a product at its top: (x+y)*(x-y)*0.5.
            '  def big(x: float, y: float): float do (x + y) * (x - y) * 0.5 end',
            '  def scaled(x: float): float do 2.5e-3 * x end']
+
+
+# The forms of ErlangMath's double arithmetic, with what Elixir 1.20.5
+# prints for them: the error of a product (0.0 where each product is
+# rounded), Dekker's split, a product beside a sum written out, and one
+# through names.
+ROUNDED = '''defmodule M do
+  def p(s: string): float do
+    case Float.parse(s) do
+      ok(x) -> x
+      error(_) -> 0.0
+    end
+  end
+  def err(a: float, b: float): float do
+    q = a * b
+    a * b - q
+  end
+  def split(a: float): float do
+    c = 134217729.0 * a
+    c - (c - a)
+  end
+  def main() do
+    a = p("0.1")
+    b = p("0.7")
+    c = p("-0.07")
+    IO.inspect(err(a, b))
+    IO.inspect(err(p("1.0000000000000002"), p("0.9999999999999998")))
+    IO.inspect(split(p("0.3333333333333333")))
+    IO.inspect(a * b + c)
+    IO.inspect(c - a * b)
+  end
+end
+'''
+ELIXIR = '0.0\n0.0\n0.3333333358168602\n-1.3877787807814457e-17\n-0.14\n'
 
 
 def program(seed=1, count=500):
@@ -95,9 +130,8 @@ def freeze():
         root = Path(d)
         (root / 'p.alc').write_text(source)
         frozen = {}
-        for name, target, run in (('amd64', [], []), ('arm64', ['-target', 'linux/arm64'], ARM64_RUN)):
-            subprocess.run([str(upstream), 'build', *target, '-o', str(root / name), str(root / 'p.alc')], check=True, env=env, timeout=600)
-            frozen[name] = ran(run + [str(root / name)], root)
+        subprocess.run([str(upstream), 'build', '-o', str(root / 'amd64'), str(root / 'p.alc')], check=True, env=env, timeout=600)
+        frozen['amd64'] = ran([str(root / 'amd64')], root)
         FROZEN.write_text(json.dumps(frozen, indent=0) + '\n')
     print(f'froze {FROZEN}')
 
@@ -118,11 +152,17 @@ def verify(compiler):
             (root / name).write_bytes(made.stdout)
             (root / name).chmod(0o700)
             got = ran(run + [str(root / name)], root)
-            want = frozen[name]
+            want = frozen['amd64']
             lines = [(i, w, g) for i, (w, g) in enumerate(zip(want[1].split('\n'), got[1].split('\n'))) if w != g]
-            assert got == want, (name, got[0], want[0], lines[:5], got[2][:300])
-    print(f'PASS arm64_floats: {len(frozen["arm64"][1].splitlines())} float results of {len(FORMS)} forms (fused multiply-adds; powers as Elixir prints them)'
-          ' as the pinned compiler\'s ARM64 and x86-64 programs print them')
+            assert got == want, (name, got[0], want[0], len(lines), lines[:5], got[2][:300])
+            made = subprocess.run([str(made_by)], input=ROUNDED.encode(), capture_output=True, env={'PATH': ''}, timeout=300)
+            assert made.returncode == 0, (name, 'rounded', made.returncode, made.stderr[:300])
+            (root / 'rounded').write_bytes(made.stdout)
+            (root / 'rounded').chmod(0o700)
+            got = ran(run + [str(root / 'rounded')], root)
+            assert got == [0, ELIXIR, ''], (name, 'rounded', got)
+    print(f'PASS arm64_floats: {len(frozen["amd64"][1].splitlines())} float results of {len(FORMS)} forms, each operation rounded on its own,'
+          ' the same on ARM64 as on x86-64 (powers as Elixir prints them), and the forms of the library\'s double arithmetic as Elixir prints them')
 
 
 if __name__ == '__main__':

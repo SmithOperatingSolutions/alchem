@@ -211,40 +211,28 @@ builds print (Logger's time of day aside).
 
 ## Floats
 
-The pinned compiler's ARM64 programs are Go's, and Go's compiler for ARM64
+Each operation on floats is rounded on its own, on ARM64 as on x86-64 and
+as Elixir has it: `a * b + c` is `a * b` rounded, then the sum rounded. The
+library's double arithmetic needs it (ErlangMath.alc: the error of a
+product, `a * b - p`, is 0.0 where `p` is `a * b` rounded, and `:math.exp`,
+`:math.log` and the rest are built on it).
+
+The pinned compiler's ARM64 programs were Go's, and Go's compiler for ARM64
 fuses: an addition or subtraction of floats with a product (or a negated
 product) as an operand is one rounding (FMADDD, FMSUBD, FNMSUBD, FNMADDD of
-ARM64.rules, which ask nothing of how often the product is used). The ARM64
-compiler does the same (native-floats.alc, "fused multiply-add"):
-
-- where the product is an operand as written, in parentheses or negated: a
-  product's value is flagged and ends in its multiplication, which the sum
-  takes off (`ne_fused`); a difference takes Go's rules in their order;
-- through a name bound to a product: its factors are kept in two slots
-  beside it (`nx_binding`, `ne_read`);
-- not where Go's compiler folds: an operation on two floats it knows at
-  compile time (literals, names bound to them, operations on them; bit 8
-  of a value's flags, a hidden record after such a name) is a constant to
-  it, no product (so `inf - inf` stays NaN where inf = 1.0e308 * 10.0);
-- through a call Go's compiler inlines: a function of one clause whose body
-  is assignments and a last expression of names, numbers, + - * / and
-  parentheses with * at its top returns with its factors still in RCX and
-  XMM1, which the call takes (`ne_called`, `ne_inlined`).
+ARM64.rules), through a name bound to a product and through a call it
+inlines. This compiler's ARM64 code did the same, and `:math.exp(1.0)` was
+2.7182818284590944 there where Elixir gives 2.718281828459045. It fuses
+nothing now: no value is marked a product (`ne_product` in
+native-floats.alc), so `ne_fused` finds none to take.
 
 A power is glibc's pow, as on x86-64, in its build for fused multiply-add,
-which glibc's ARM64 build is (spec/alchem-floats.md). harness/arm64_floats.py
-runs 500 results of 38 forms against the pinned compiler's ARM64 and x86-64
-programs (where those differ in 42 of them), and holds the 66 that take a
-power to what Elixir prints.
-
-What is not the same: in a sum of two products Go fuses one of them, and
-which follows the order its CSE pass gives the sum's operands: by the
-equivalence class of each, which depends on every value of the function
-the sum ends up in after inlining (a sum alone in its function keeps the
-order as written and fuses the right product; among others the one made
-first, mostly the left). That is a property of the whole function as Go's
-compiler sees it, and the same source function inlined into two callers
-can fuse differently in each; the ARM64 compiler fuses the left one.
+which glibc's ARM64 build is (spec/alchem-floats.md): the runtime's routine
+asks for its fused operations itself. harness/arm64_floats.py runs 500
+results of 38 forms built for ARM64 and for x86-64, and each must print what
+the x86-64 program printed when they were recorded (the 66 that take a
+power, what Elixir prints); and the forms of the library's double
+arithmetic, which must print what Elixir prints on both.
 
 An invalid operation (0/0, inf - inf) gives each processor's default NaN:
 negative on x86-64, positive on ARM64, as Go's own programs do on the two.
