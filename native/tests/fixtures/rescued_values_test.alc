@@ -1,0 +1,91 @@
+defmodule Closed do
+  defexception message: "closed"
+end
+
+defmodule RescuedValuesTest do
+  @moduletag area: "errors"
+
+  # What a bare rescue arm's name holds once the arm gives it out: the
+  # exception, of the kind the failure is of, with its message and its
+  # module. Each expectation is what Elixir 1.20 gives for the same test.
+  def risky(n) do
+    if n == 1, do: raise("boom")
+    if n == 2, do: raise(ArgumentError, "bad argument")
+    if n == 3, do: raise(Closed)
+    if n == 4, do: raise(Closed, "closed early")
+    if n == 5, do: String.to_integer("x")
+    if n == 6, do: div(n, n - 6)
+    n
+  end
+
+  def tried(n) do
+    try do
+      {:ok, risky(n)}
+    rescue
+      e -> {:error, e}
+    end
+  end
+
+  def reason(n) do
+    case tried(n) do
+      {:ok, _} -> "fine"
+      {:error, e} -> Exception.message(e)
+    end
+  end
+
+  def kind(n) do
+    case tried(n) do
+      {:ok, _} -> nil
+      {:error, e} -> e.__struct__
+    end
+  end
+
+  describe "an exception given out of its arm" do
+    test "keeps the kind the failure is of" do
+      assert(kind(1) == RuntimeError)
+      assert(kind(2) == ArgumentError)
+      assert(kind(3) == Closed)
+      assert(kind(5) == ArgumentError)
+      assert(kind(6) == ArithmeticError)
+      assert(kind(0) == nil)
+    end
+
+    test "keeps its message" do
+      assert(reason(1) == "boom")
+      assert(reason(2) == "bad argument")
+      assert(reason(3) == "closed")
+      assert(reason(4) == "closed early")
+      assert(reason(6) == "bad argument in arithmetic expression")
+      assert(reason(0) == "fine")
+    end
+
+    test "inspect writes the struct of its kind" do
+      assert(inspect(tried(2)) == "{:error, %ArgumentError{message: \"bad argument\"}}")
+      assert(inspect(tried(4)) == "{:error, %Closed{message: \"closed early\"}}")
+      assert(inspect(tried(0)) == "{:ok, 0}")
+    end
+
+    test "bound to a name" do
+      e =
+        try do
+          raise ArgumentError, "x"
+        rescue
+          e -> e
+        end
+
+      assert(e.message == "x")
+      assert(e.__struct__ == ArgumentError)
+      assert(inspect(e) == "%ArgumentError{message: \"x\"}")
+      assert(is_exception(e))
+      assert(is_struct(e))
+    end
+
+    test "in a list" do
+      a = tried(1)
+      b = tried(3)
+      both = [a, b]
+
+      assert(Enum.map(both, fn {:error, e} -> Exception.message(e) end) == ["boom", "closed"])
+    end
+  end
+end

@@ -992,6 +992,19 @@ def verify(compiler, part=None):
                 _, done = program('refused-' + name, source, ['check'], None)
                 assert done.returncode != 0 and text in done.stdout + done.stderr, (name, done.stdout, done.stderr)
 
+        def refused_raised():
+            # A bare rescue arm's name is the exception (Kernel.Raised) where
+            # the arm gives it out; where the try's body gives a value of
+            # another type, which Elixir's try gives here and the exception
+            # there, it is refused where the arm gives it (docs/elixir-parity.md
+            # says what to write). It gave the failure's message.
+            cases = [('raised_value', '    x = try do String.to_integer("zz") rescue e -> e end\n    IO.inspect(x)\n', 'm.alc:3:52: expected integer, found exception'),
+                     ('raised_tagged', '    x = try do String.to_integer("zz") rescue e -> {:error, e} end\n    IO.inspect(x)\n', 'm.alc:3:52: expected integer, found tuple[atom,exception]'),
+                     ('raised_text', '    x = try do "fine" rescue e -> e end\n    IO.inspect(x)\n', 'm.alc:3:35: expected string, found exception')]
+            for name, body, text in cases:
+                _, done = program('refused-' + name, 'defmodule M do\n  def main() do\n' + body + '  end\nend\n', ['check'], None)
+                assert done.returncode != 0 and text in done.stdout + done.stderr, (name, done.stdout, done.stderr)
+
         def refused_unwritten():
             # JSON.encode! writes no tuple, range or set, alone or
             # within a list, a map's values or a value that may be
@@ -1307,7 +1320,7 @@ def verify(compiler, part=None):
         ran += [(lambda i=i: tests(i, True)) for i in range(len(parts) if counts and every else 0)]
         ran += [lambda: elixir(True)] if compares and counts and every else []
         checked = [(lambda path=path: check(path)) for path in alone]
-        checked += [references, held, kept, kept_guards, kept_fitting, kept_functions, kept_forms, kept_spelled, kept_typed, kept_with, settled, kept_keyword_blocks, refused_logic, refused_keys, refused_tested, refused_not_lists, refused_indexed, together, regexes, flunk_marks, fetched, kv]
+        checked += [references, held, kept, kept_guards, kept_fitting, kept_functions, kept_forms, kept_spelled, kept_typed, kept_with, settled, kept_keyword_blocks, refused_logic, refused_keys, refused_tested, refused_not_lists, refused_indexed, refused_raised, together, regexes, flunk_marks, fetched, kv]
         checked += [refused_tuples]
         checked += [refused_apart, refused_defaults, refused_calendar]
         checked += [refused_unwritten, refused_signed, refused_asked]
