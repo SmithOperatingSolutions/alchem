@@ -14,6 +14,8 @@ arithmetic takes it, and so is one that compares values of different types
 with == or !=, as Elixir does, and one whose arms give plain values of
 several types, one with a ~c that interpolates or a ~W, one that reads
 the value of a call that gives nothing, which is Elixir's :ok, one that
+binds an if or case whose branch ends in IO.puts (Elixir's :ok) or an if
+without an else (Elixir's nil where it is not run), one that
 calls tuple_size, a string with an escape Elixir reads as its
 character or with a line break, and an if, !, && or || of a value that
 is not a boolean, which Elixir takes as true unless nil or false; one whose
@@ -105,6 +107,11 @@ def verify(compiler):
         if held[key] and re.search(r': \S+ returns no value$', held[key]) and (seen[key] == '' or re.match(r'm\.alc:\d+:\d+: ', seen[key])):
             # A call of no value whose value is read, Elixir's :ok: taken,
             # or refused for what follows.
+            departed += 1
+        elif held[key] and re.search(r': (every branch of an if or case used as a value must end in a value|an if used as a value needs an else)$', held[key]) and (seen[key] == '' or re.match(r'm\.alc:\d+:\d+: ', seen[key])):
+            # An if or case bound to a name whose branch ends in IO.puts,
+            # Elixir's :ok, or an if without an else, Elixir's nil where it
+            # is not run: taken, or refused for what follows.
             departed += 1
         elif key in loose:
             # Some of these are programs.
