@@ -32,6 +32,10 @@ defmodule IfValues do
     end
   end
 
+  def unit(f), do: f.(2)
+  def empty(), do: {}
+  def run(f), do: f.(3)
+
   def main do
     IO.inspect({said(1), said(0)})
     IO.inspect({seven(1), seven(0)})
@@ -57,6 +61,12 @@ defmodule IfValues do
       x + 1
     end
     IO.inspect({r, s, t})
+    a = unit(fn _ -> {} end)
+    IO.inspect(a)
+    IO.inspect([empty(), a])
+    IO.inspect(%{k: a})
+    IO.inspect({a == {}, tuple_size(a)})
+    IO.inspect(run(fn _ -> IO.puts("puts") end))
   end
 end
 
