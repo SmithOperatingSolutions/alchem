@@ -4545,11 +4545,17 @@ defmodule AlchemTyping do
                     if not complete or after.yield != reduced do fail(e, "every arm of a for with reduce: must end in the next accumulator, of type " <> reduced) else typed(reduced, back(f1, after)) end
                 end
               else
-                {effect, body} = for_body(c, its(statement, "Then"), st, produced)
-                case block(c, body, local, "void", %Flow{f1 | yielding: true, yield: if effect do "" else produced end, inferring: false, infer: ""}) do
-                  error(s) -> error(remark(s, f1, true))
-                  ok({complete, after}) ->
-                    if not complete or after.yield == "" do fail(e, "the body of for must end in a value") else typed("list[" <> after.yield <> "]", back(f1, after)) end
+                then = its(statement, "Then")
+                # (A body that ends in IO.puts gives :ok for each element,
+                # as Elixir's does: where empty tuples are asked of it, as
+                # of a function value, the type to write is said.)
+                if not st and produced == "tuple[]" and ok_ended?(c, then) do fail(List.last(then, e), "this for ends in what gives :ok, as Elixir's does, and list[tuple[]] asks for the empty tuple: write atom for what it gives, list[atom], or end it with {}") else
+                  {effect, body} = for_body(c, then, st, produced)
+                  case block(c, body, local, "void", %Flow{f1 | yielding: true, yield: if effect do "" else produced end, inferring: false, infer: ""}) do
+                    error(s) -> error(remark(s, f1, true))
+                    ok({complete, after}) ->
+                      if not complete or after.yield == "" do fail(e, "the body of for must end in a value") else typed("list[" <> after.yield <> "]", back(f1, after)) end
+                  end
                 end
               end
           end
@@ -13507,9 +13513,17 @@ defmodule AlchemTyping do
             error(stop) -> error(stop)
             ok(scope) ->
               body = if rtype == "atom" or rtype == "option[atom]" or String.ends_with?(rtype, "_result") do ok_returns(c, outputs(its(fun, "Body"))) else (if rtype != "void" do returns_of(outputs(its(fun, "Body"))) else outputs(its(fun, "Body")) end) end
-              case block(c, body, scope, rtype, clause_flow()) do
-                error(stop) -> error(stop)
-                ok({returns, _}) -> if rtype != "void" and not returns do error(at(fun, "function " <> AlchemLexer.go_quote(tx(fun, "Name")) <> " must return on every path")) else ok(0) end
+              # (A function asked for the empty tuple that ends in IO.puts
+              # gives :ok, as Elixir's does: the type to write is said, as
+              # of a function value, not that it does not return.)
+              if rtype in ["tuple[]", "option[tuple[]]"] and its(fun, "Body") != [] and ok_ended?(c, its(fun, "Body")) do
+                written = if rtype == "tuple[]" do "" else ", " <> String.replace(rtype, "tuple[]", "atom") end
+                error(at(List.last(its(fun, "Body"), fun), "this function ends in what gives :ok, as Elixir's does, and " <> rtype <> " asks for the empty tuple: write atom for what it gives" <> written <> ", or end it with {}"))
+              else
+                case block(c, body, scope, rtype, clause_flow()) do
+                  error(stop) -> error(stop)
+                  ok({returns, _}) -> if rtype != "void" and not returns do error(at(fun, "function " <> AlchemLexer.go_quote(tx(fun, "Name")) <> " must return on every path")) else ok(0) end
+                end
               end
           end
         end

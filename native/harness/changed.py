@@ -48,16 +48,19 @@ ROOT = Path(__file__).resolve().parents[1]
 CASES = ROOT / 'harness/changed-cases.json.xz'
 DIFFERENCES = ROOT / 'harness/changed-differences.tsv'
 # The most cases that may be listed as differing from Elixir, and the most
-# that may be held to alchem's own answer.
-LISTED = 6
-OWN = 228
+# that may be held to alchem's own answer. (OWN rose once, by six, as LISTED
+# fell by six: a for of IO.puts asked for list[tuple[]] gave [{}, ...] where
+# Elixir gives [:ok, ...], and is refused with the type to write; a refused
+# case is asked of Elixir as written, which with its types is no Elixir
+# program.)
+LISTED = 0
+OWN = 234
 # Why a listed case differs: wrong (a value Elixir does not give, or one
 # where Elixir fails: to mend), refused (Elixir gives a value and alchem
 # refuses the program: to mend), message (both fail, and alchem says
 # something else: to mend) or documented (a spec or docs/elixir-parity.md
 # records it).
 CAUSES = {
-    'puts-unit-list': ('wrong', 'a function whose types ask it for a list of the empty tuple, list[tuple[]], and that ends in a for of IO.puts gives [{}, ...]; Elixir gives [:ok, ...] (the tuple[] alone is refused with the type to write)'),
 }
 # (the change, a line, what it makes of it: every text it may give).
 CHANGES = [

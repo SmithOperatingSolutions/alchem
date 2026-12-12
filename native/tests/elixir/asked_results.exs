@@ -11,6 +11,19 @@ defmodule AskedResults do
     length(items)
   end
 
+  def shown(items) do
+    for item <- items do
+      IO.puts("shown " <> item)
+    end
+  end
+
+  def done(items) do
+    for item <- items do
+      IO.puts("done " <> item)
+      {}
+    end
+  end
+
   def main do
     IO.inspect(told(fn n -> IO.puts("told #{n}") end))
 
@@ -40,6 +53,8 @@ defmodule AskedResults do
     IO.inspect(Enum.map([7, 8], fn n -> IO.puts("map #{n}") end))
     plain = fn n -> IO.puts("plain #{n}") end
     IO.inspect(plain.(9))
+    IO.inspect(shown(["a", "b"]))
+    IO.inspect(done(["c"]))
   end
 end
 
