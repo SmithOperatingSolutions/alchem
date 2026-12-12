@@ -250,23 +250,28 @@ sign put in, two lines swapped, characters taken out); three copies
 written otherwise than the formatter writes them (indentation taken out,
 or added with spaces at the ends of lines and none after commas, or blank
 lines moved and operators spaced); and up to four copies with a comment
-put before one line, of those the pinned formatter takes, where comments
+put before one line, of those the formatter takes, where comments
 are kept in lists and between clauses (#40, #42). For each it keeps the
-SHA-256 of what the pinned lexer, parser, formatter and module parse give
-as JSON (`scripts/pinned-lexer`, `scripts/pinned-parser`,
-`scripts/pinned-format`, `scripts/pinned-module`). `scripts/lexer-dump.alc`,
-`scripts/parser-dump.alc`, `scripts/format-dump.alc` and
-`scripts/module-dump.alc`, built by `alchem`, must give the same bytes for
-every text: 1,541 of the texts are refused, each with the pinned message at
-the pinned place. Each text loaded as a program of its own gives the
-program the pinned loader gives, byte for byte, for all but the 8 the
-loader is not followed to its end for. The cases also hold what the pinned command's `check`
-says of each text as a file of its own; `alchem check` must say the same,
-or, where the front end does not reach the reason, the native compiler's
-or bundler's own message (`E_COMPILE`, `E_BUNDLE`). It says the same for
-all 2,005 texts the pinned compiler refuses; the gate holds that count as
-the least it may give (`EXPLAINED`). `scripts/generate-front-end-cases.py` makes
-the file; `scripts/compare-lexer.py` compares the lexers on any files.
+SHA-256 of what `scripts/lexer-dump.alc`, `scripts/parser-dump.alc`,
+`scripts/format-dump.alc` and `scripts/module-dump.alc` give as JSON, of
+the program `scripts/loaded-dump.alc` gives the checker for it as a file
+of its own, and what `alchem check` says of it, plain and with `--json`:
+all built by the compiler under test must give the same bytes for every
+text. These are alchem's own answers, of which it is the source:
+`scripts/generate-front-end-cases.py COMPILER` records them again of the
+current tree. The file was first recorded of the pinned Go compiler's
+lexer, parser, formatter, module parse (`scripts/pinned-lexer` and the
+others), loader and `check`; the tokens, trees, formatted texts, lowered
+modules and loaded programs alchem gives are those where this document
+does not say otherwise, and where its `check` came to part from the
+pinned one, by Elixir's rules (what follows below and
+`harness/front_end.py` say which), its own answer is the one recorded.
+A text whose check alchem answers with the native compiler's or
+bundler's own message (`E_COMPILE`, `E_BUNDLE`), a program it took and
+could not compile, is never recorded so: it keeps the answer it had and
+is listed in `DIFFERENT` with its cause, held to fail so until it is
+mended and struck. `scripts/compare-lexer.py` compares the lexers on any
+files.
 
 `harness/front-end-probes.json` holds 428 programs written for what the
 walk follows that the repository's files reach seldom: `try` and its
@@ -275,13 +280,13 @@ the other sigils, branches that settle each other's types and the hints
 between them, functions that only raise, a builtin struct's defaults,
 `with` and its `else`, setup blocks and their contexts, and protocols;
 most with a mistake after the construct, which only following the
-construct reaches, and without it. `scripts/generate-front-end-probes.py`
-writes them with what the pinned `check` says of each. `alchem check`
-must say the same or give its own message; it says the same for 427,
-which the gate holds as the least (`PROBED`). The other is
-`~N[2026-01-05  13:04:05]`, with two spaces: the pinned compiler takes
-it because Go's `time.Parse` takes any run of spaces for one, and the
-native compiler, as Elixir, takes exactly one space or a `T`.
+construct reaches, and without it. `scripts/generate-front-end-probes.py
+COMPILER` writes them with what `alchem check` says of each; `alchem
+check` must say the same. One is listed (`PROBES_DIFFERENT`):
+`~N[2026-01-05  13:04:05]`, with two spaces, which the pinned compiler took
+because Go's `time.Parse` takes any run of spaces for one, and the
+native compiler, as Elixir, refuses, though with its own message and no
+place.
 
 ## Not as the pinned front end
 

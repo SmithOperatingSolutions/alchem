@@ -2,7 +2,7 @@
 """Regenerate harness/front-end-probes.json for the front_end gate
 (harness/front_end.py). Not used by normal builds.
 
-    generate-front-end-probes.py PINNED
+    generate-front-end-probes.py COMPILER
 
 The probes are small programs written for what the checker's walk
 (tools/alchem-typing.alc) follows that the repository's own files reach
@@ -13,12 +13,18 @@ constructor shows of it), a function whose every path raises, a builtin
 struct's defaults, with and its else, setup blocks and the contexts they
 give, and protocols. Most are written twice, with a mistake after the
 construct, which the walk reaches only by following the construct, and
-without it. For each, what `check` of the
-pinned command line PINNED (build/dev/alchem-upstream.bin) says of it as
-a file of its own is written: front_end.checked."""
+without it. For each, what `alchem check` says of it as a file of its own
+is written (front_end.checked), alchem built by COMPILER from the current
+tree: its own answer, of which it is the source. The file was first
+recorded of the pinned Go command's check. A probe alchem's check answers
+with a failure to compile a program it took (front_end.UNEXPLAINED) keeps
+the answer it had and must be listed in front_end.PROBES_DIFFERENT with
+its cause (scripts/generate-front-end-cases.py, answer)."""
 from pathlib import Path
+from importlib.util import module_from_spec, spec_from_file_location
 import json
 import sys
+import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'harness'))
@@ -266,10 +272,28 @@ def texts():
 def main(arguments):
     if len(arguments) != 1:
         raise SystemExit(__doc__)
+    spec = spec_from_file_location('generate_front_end_cases', ROOT / 'scripts/generate-front-end-cases.py')
+    cases = module_from_spec(spec)
+    spec.loader.exec_module(cases)
     probes = texts()
-    checks = front_end.checked(Path(arguments[0]).resolve(), probes, True)
-    front_end.PROBES.write_text(json.dumps([{'text': text, 'check': check} for text, check in zip(probes, checks)], indent=0) + '\n')
-    print(f'wrote {front_end.PROBES.name}: {len(probes)} probes, {sum(check[0] != 0 for check in checks)} refused')
+    old = {probe['text']: probe for probe in json.loads(front_end.PROBES.read_text())} if front_end.PROBES.exists() else {}
+    with tempfile.TemporaryDirectory() as d:
+        alchem = front_end.built(Path(arguments[0]).resolve(), Path(d), [])
+        checks = front_end.checked(alchem, probes)
+    held, kept = [], []
+    for text, check in zip(probes, checks):
+        before = old.get(text)
+        given = cases.answer(check, check, None if before is None else {'check': before['check'], 'described': before['check']})
+        if given is None:
+            print('left out, as alchem check fails to compile it:', text)
+            continue
+        if given[2]:
+            kept.append(front_end.probe_key(text))
+        held.append({'text': text, 'check': given[0]})
+    unlisted = sorted(set(kept) - set(front_end.PROBES_DIFFERENT))
+    assert not unlisted, ('alchem check fails to compile these probes, which keep the answer they had: list each in front_end.PROBES_DIFFERENT with its cause', unlisted)
+    front_end.PROBES.write_text(json.dumps(held, indent=0) + '\n')
+    print(f'wrote {front_end.PROBES.name}: {len(held)} probes, {sum(probe["check"][0] != 0 for probe in held)} refused')
 
 
 if __name__ == '__main__':
