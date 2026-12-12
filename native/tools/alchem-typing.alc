@@ -5034,7 +5034,7 @@ defmodule AlchemTyping do
   # the program does not raise itself, the arm given the failure's message
   # (-39 of them all, Kernel._failed).
   def rescued_any(c: Ctx, p: AlchemJson.J, plain: AlchemJson.J, kinds: list[string]): result[tuple[string, AlchemJson.J], tuple[string, string]] do
-    case Enum.find(kinds, fn k -> not runtime_error?(k) or own_error?(c, k) end) do
+    case Enum.find(kinds, fn k -> not runtime_error?(k) or raised_error?(c, k) end) do
       some(k) -> error(at(p, "rescue of a list takes the exceptions of the runtime's failures, which the program does not raise itself; " <> k <> " is not one; write an arm of its own for it"))
       none ->
         note(c, Note.tagged(current_source(c), num(p, "Line"), num(p, "Column"), Enum.join(kinds, "|"), -39))
@@ -5053,11 +5053,37 @@ defmodule AlchemTyping do
   def own_error?(c: Ctx, kind: string): boolean do
     if Enum.any?(AlchemParse.elixir_errors(), fn {n, _} -> n == kind end) do Enum.any?(c.functions, fn {_, f} -> names_module?(f, kind) end) else exception?(c, kind) end
   end
-  # Whether a function names a module: raise Module, %Module{}.
+  # Whether the program raises one of Elixir's exceptions itself, for an
+  # arm of a list (rescued_any): where a function raises it or makes one,
+  # not where it is only named, as by assert_raise(KeyError, ...) or
+  # r == KeyError; any other where it is declared.
+  def raised_error?(c: Ctx, kind: string): boolean do
+    if Enum.any?(AlchemParse.elixir_errors(), fn {n, _} -> n == kind end) do Enum.any?(c.functions, fn {_, f} -> raises_module?(f, kind) end) else exception?(c, kind) end
+  end
+  # Whether a function raises a module itself: raise Module, raise
+  # Module.exception(...), reraise, or makes one, %Module{}. A name that
+  # is only mentioned, r == KeyError or assert_raise(KeyError, ...), is
+  # not a raise.
+  def raises_module?(j: AlchemJson.J, module: string): boolean do
+    case j do
+      AlchemJson.J.list(items) -> Enum.any?(items, fn i -> raises_module?(i, module) end)
+      AlchemJson.J.object(fields) ->
+        name = tx(j, "Name")
+        made = tx(j, "Kind") == "struct" and name == module
+        raised = name in ["raise", "reraise"] and (case its(j, "Args") do
+          [first | _] -> names_module?(first, module)
+          [] -> false
+        end)
+        if made or raised do true else Enum.any?(fields, fn {_, v} -> raises_module?(v, module) end) end
+      _ -> false
+    end
+  end
+  # Whether an expression names a module: Module, or a call of one of its
+  # functions, Module.exception(...).
   def names_module?(j: AlchemJson.J, module: string): boolean do
     case j do
       AlchemJson.J.list(items) -> Enum.any?(items, fn i -> names_module?(i, module) end)
-      AlchemJson.J.object(fields) -> if tx(j, "Name") == module do true else Enum.any?(fields, fn {_, v} -> names_module?(v, module) end) end
+      AlchemJson.J.object(fields) -> if tx(j, "Name") == module or String.starts_with?(tx(j, "Name"), module <> ".") do true else Enum.any?(fields, fn {_, v} -> names_module?(v, module) end) end
       _ -> false
     end
   end
