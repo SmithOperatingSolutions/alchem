@@ -298,7 +298,7 @@ hour of one digit, any offset).
   (`AlchemCheck.extern_problem`; `docs/interop.md` has the list):
   `main.alc:2:10: extern is no longer in the language: sqrt was bound to
   the Go function "math.Sqrt", and a program is not built with Go; use
-  Float.pow(value, 0.5)`. The `front_end` gate takes that for a text
+  :math.sqrt(value)`. The `front_end` gate takes that for a text
   with an `extern`, whatever the pinned compiler says of it.
 - A letter, a digit, an upper case letter and a space beyond ASCII are told
   apart by ranges, not by Unicode's tables.

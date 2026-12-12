@@ -30,7 +30,7 @@ Functions here report an expected failure with `result` or an absent value with 
 | `Float.round(x)`, `Float.floor(x)`, `Float.ceil(x)` | `float`; each also takes a number of decimal places |
 | `round(x)`, `trunc(x)`, `ceil(x)`, `floor(x)` | `integer`; round is half away from zero; values outside the integer range fail |
 
-A square root is `Float.pow(x, 0.5)`.
+A square root is `:math.sqrt(x)`, rounded once as C's `sqrt`; `Float.pow(x, 0.5)` is C's `pow`, which can be one unit off it in the last place.
 
 ## File, System, Time and IO
 

@@ -12,7 +12,7 @@ It could only mean something while a program was compiled to Go. The native `alc
 - **The native `alchem` refuses a program with an `extern`**, at the declaration, and names the library function to use where there is one:
 
   ```
-  main.alc:2:10: extern is no longer in the language: sqrt was bound to the Go function "math.Sqrt", and a program is not built with Go; use Float.pow(value, 0.5)
+  main.alc:2:10: extern is no longer in the language: sqrt was bound to the Go function "math.Sqrt", and a program is not built with Go; use :math.sqrt(value)
   ```
 
 - **The Go `alchem` still takes it** until it is retired, so that older programs build with the releases that have it. Nothing new should use it.
@@ -34,7 +34,7 @@ It could only mean something while a program was compiled to Go. The native `alc
 | `strings.Split`, `strings.Join` | `String.split`, `Enum.join` |
 | `strings.Repeat` | `String.duplicate` |
 | `strings.ReplaceAll` | `String.replace` |
-| `math.Sqrt` | `Float.pow(value, 0.5)` |
+| `math.Sqrt` | `:math.sqrt(value)` |
 | `math.Pow`, `math.Floor`, `math.Ceil`, `math.Abs` | `Float.pow`, `Float.floor`, `Float.ceil`, `abs` |
 
 The [library reference](library-reference.md) has the rest: files, the environment, time, JSON, HTTP, TCP and TLS, cryptography, processes. A program that needs another program's work runs it with `System.cmd` or `Port`. What the library does not have is written in Alchem, in the program or in a [package](modules.md).

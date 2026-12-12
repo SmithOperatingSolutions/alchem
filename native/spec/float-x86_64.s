@@ -12,7 +12,8 @@
 #      infinity and no NaN, so "inf" and "nan" are refused with the rest)
 #   4  Float.round, 5 Float.floor, 6 Float.ceil: RDI float, RSI decimal
 #      places -> RAX float, RDX 0, or RDX 1 for places outside 0..15
-#   7  pow: RDI base, RSI exponent -> RAX (Go math.Pow)
+#   7  pow: RDI base, RSI exponent -> RAX (glibc's pow; an infinity or a
+#      NaN is given back for the caller to fail with)
 #   8  Float.ratio: RDI float -> RAX numerator, RDX denominator, RCX 0; RCX 1
 #      for infinity or NaN, 2 when the fraction leaves 64 bits
 #   9  floor, 10 ceil, 11 trunc, 12 round (halves away from zero): RDI float
@@ -1591,562 +1592,50 @@ fl_ratio:
  mov ecx,2
  ret
 
-# ---- power: Go's math.Pow, with its Exp and Log for amd64 ----
+# ---- power: x to the power y, as glibc's pow ----
+# A port of the scalar pow of Arm's optimized-routines (math/scalar/ha/pow.c
+# with pow_log_data.c and exp_data.c, commit 38b7e2be), which is glibc's pow:
+# log(x) to about 68 bits as a sum hi + lo (a table of 128 parts of
+# [0x1.69555p-1, 0x1.69555p0] and a polynomial of order 8), y times it with
+# the rounding of the product kept, then exp of that sum (a table of
+# 2^(i/128) and a polynomial of order 5) with the scale put together from
+# its bits. Copyright (c) 2018-2026, Arm Limited.
+# SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception (docs/provenance.md)
+# Changed from the C: written out twice,
+# as glibc's two x86-64 builds of it compute (below); the errno and
+# rounding-mode work is left out, and an infinity or a NaN is given back as
+# it comes, for the caller to fail with (ne_finite).
+# RDI x, RSI y -> RAX. Uses RAX, RCX, RDX, RSI, RDI, R8 to R11 and XMM0 to
+# XMM12.
 fl_pow:
- movq xmm0,rdi
- movq xmm1,rsi
-fp_again:
- xorpd xmm7,xmm7
- movsd xmm6,[rip+fl_one]
- ucomisd xmm1,xmm7
- jne 1f
- jnp fp_one
-1:
- ucomisd xmm0,xmm6
- jne 2f
- jnp fp_one
-2:
- ucomisd xmm1,xmm6
- jne 3f
- jnp fp_x
-3:
- ucomisd xmm0,xmm0
- jp fp_nan
- ucomisd xmm1,xmm1
- jp fp_nan
- ucomisd xmm0,xmm7
- jne fp_y_infinite
- movq rax,xmm0                 # a zero to a power
- ucomisd xmm1,xmm7
- ja 4f
- test rax,rax
- jns fp_inf
- call fp_odd
- jz fp_inf
- mov rax,0xfff0000000000000
- ret
-4:
- test rax,rax
- jns fp_zero_result
- call fp_odd
- jz fp_zero_result
- jmp fp_x
-fp_y_infinite:
- movq rax,xmm1
- mov rdx,rax
- btr rdx,63
- mov rcx,0x7ff0000000000000
- cmp rdx,rcx
- jne fp_x_infinite
- ucomisd xmm0,[rip+fl_minus_one]
- je fp_one
- movq rdx,xmm0
- btr rdx,63
- mov r8,0x3ff0000000000000
- cmp rdx,r8
- setb dl
- test rax,rax
- setns cl
- cmp dl,cl
- je fp_zero_result
- jmp fp_inf
-fp_x_infinite:
- movq rax,xmm0
- mov rdx,rax
- btr rdx,63
- cmp rdx,rcx
- jne fp_half
- test rax,rax
- jns 1f
- mov rax,0x8000000000000000    # minus infinity: the power of -0 to -y
- movq xmm0,rax
- movq rdx,xmm1
- btc rdx,63
- movq xmm1,rdx
- jmp fp_again
-1:
- ucomisd xmm1,xmm7
- jb fp_zero_result
- jmp fp_inf
-fp_half:
- ucomisd xmm1,[rip+fl_half]
- jne 1f
- sqrtsd xmm0,xmm0
- jmp fp_x
-1:
- ucomisd xmm1,[rip+fl_minus_half]
- jne fp_general
- sqrtsd xmm0,xmm0
- movapd xmm2,xmm6
- divsd xmm2,xmm0
- movq rax,xmm2
- ret
-fp_one:
- mov rax,0x3ff0000000000000
- ret
-fp_x:
- movq rax,xmm0
- ret
-fp_nan:
- mov rax,0x7ff8000000000001
- ret
-fp_inf:
- mov rax,0x7ff0000000000000
- ret
-fp_zero_result:
- xor eax,eax
- ret
-# ZF clear when XMM1 is an odd whole number.
-fp_odd:
- movq rdx,xmm1
- btr rdx,63
- mov rcx,0x4340000000000000
- cmp rdx,rcx
- jae 1f
- cvttsd2si rdx,xmm1
- cvtsi2sd xmm2,rdx
- ucomisd xmm2,xmm1
- jne 1f
- test dl,1
- ret
-1:
- xor edx,edx
- ret
-# The stack holds x, y, the whole part of |y| and its fraction.
-fp_general:
- sub rsp,40
- movsd [rsp],xmm0
- movsd [rsp+8],xmm1
- movq rax,xmm1
- btr rax,63
- movq xmm0,rax
- movapd xmm2,xmm0
- mov ecx,2
- call fl_fint
- subsd xmm2,xmm0
- movsd [rsp+16],xmm0
- movsd [rsp+24],xmm2
- xorpd xmm7,xmm7
- movsd xmm3,[rsp]
- ucomisd xmm2,xmm7
- je 1f
- ucomisd xmm7,xmm3
- jbe 1f
- add rsp,40
- jmp fp_nan
-1:
- ucomisd xmm0,[rip+fl_two63]
- jb 3f
- add rsp,40                    # a whole exponent too large to count
- ucomisd xmm3,[rip+fl_minus_one]
- je fp_one
- movq rdx,xmm3
- btr rdx,63
- mov r8,0x3ff0000000000000
- cmp rdx,r8
- setb dl
- ucomisd xmm1,xmm7
- seta cl
- cmp dl,cl
- je fp_zero_result
- jmp fp_inf
-3:
- movsd xmm4,[rip+fl_one]       # the answer is XMM4 * 2**R8
- ucomisd xmm2,xmm7
- je 5f
- ucomisd xmm2,[rip+fl_half]
- jbe 4f
- subsd xmm2,[rip+fl_one]
- addsd xmm0,[rip+fl_one]
- movsd [rsp+16],xmm0
- movsd [rsp+24],xmm2
-4:
- movsd xmm0,[rsp]
- call fl_log
- mulsd xmm0,[rsp+24]
- call fl_exp
- movapd xmm4,xmm0
-5:
- xor r8d,r8d
- mov rax,[rsp]                 # frexp: x is XMM5 * 2**R9
- xor r9d,r9d
- mov rdx,rax
- btr rdx,63
- mov rcx,0x0010000000000000
- cmp rdx,rcx
- jae 6f
- movq xmm5,rax
- mulsd xmm5,[rip+fl_two52]
- movq rax,xmm5
- mov r9,-52
-6:
- mov rdx,rax
- shr rdx,52
+ mov r8,rdi                    # ix
+ mov r9,rsi                    # iy
+ xor r10d,r10d                 # the sign bias: 0x40000 for a negative result
+ mov rax,r8
+ shr rax,52                    # topx
+ mov rcx,r9
+ shr rcx,52                    # topy
+ mov rdx,rcx
  and edx,0x7ff
- lea r9,[r9+rdx-1022]
- mov rcx,0x800fffffffffffff
- and rax,rcx
- mov rcx,0x3fe0000000000000
- or rax,rcx
- movq xmm5,rax
- cvttsd2si r10,[rsp+16]
-7:
- test r10,r10
- jz 11f
- cmp r9,-4096
- jl 10f
- cmp r9,4096
- jg 10f
- test r10b,1
- jz 8f
- mulsd xmm4,xmm5
- add r8,r9
-8:
-.ifdef ARM
- movapd xmm6,xmm5
-.endif
- mulsd xmm5,xmm5
- shl r9,1
- ucomisd xmm5,[rip+fl_half]
- jae 9f
-.ifdef ARM
-# Go's compiler on ARM64 makes x1 *= x1; x1 += x1 one fused step.
- vfmadd231sd xmm5,xmm6,xmm6
-.else
- addsd xmm5,xmm5
-.endif
- dec r9
-9:
- sar r10,1
- jmp 7b
-10:
- add r8,r9
-11:
- xorpd xmm7,xmm7
- ucomisd xmm7,[rsp+8]
- jbe 12f
- movsd xmm0,[rip+fl_one]
- divsd xmm0,xmm4
- movapd xmm4,xmm0
- neg r8
-12:
- add rsp,40
- movq rax,xmm4                 # ldexp
- mov rdx,rax
- btr rdx,63
- test rdx,rdx
- jz 16f
- mov rcx,0x7ff0000000000000
- cmp rdx,rcx
- jae 16f
- mov rcx,0x0010000000000000
- cmp rdx,rcx
- jae 13f
- mulsd xmm4,[rip+fl_two52]
- movq rax,xmm4
- sub r8,52
-13:
- mov rdx,rax
- shr rdx,52
- and edx,0x7ff
- lea r8,[r8+rdx-1023]
- cmp r8,-1075
- jge 14f
- shr rax,63
- shl rax,63
- ret
-14:
- cmp r8,1023
- jle 15f
- shr rax,63
- shl rax,63
- mov rcx,0x7ff0000000000000
- or rax,rcx
- ret
-15:
- xor r11d,r11d
- cmp r8,-1022
- jge 17f
- add r8,53
- mov r11d,1
-17:
- mov rcx,0x800fffffffffffff
- and rax,rcx
- add r8,1023
- shl r8,52
- or rax,r8
- test r11d,r11d
- jz 16f
- movq xmm4,rax
- mulsd xmm4,[rip+fl_two_m53]
- movq rax,xmm4
-16:
- ret
-# Go's archLog (math/log_amd64.s): XMM0 to its natural logarithm.
-fl_log:
-.ifdef ARM
-# Go's math.log on ARM64 (log.go as Go's compiler makes it there: frexp,
-# then the polynomial with its fused multiply-adds, read from the pinned
-# toolchain's code): NaN and +Inf are themselves, a negative x NaN, zero
-# -Inf.
- movq rcx,xmm0
- mov rax,rcx
- btr rax,63
- mov rdx,0x7ff0000000000000
- cmp rax,rdx
- ja 9f                         # NaN
- test rcx,rcx
- js 7f
- je 8f
- cmp rax,rdx
- je 9f                         # +Inf
- xor edx,edx                   # frexp: x is XMM1 * 2**EDX, XMM1 in [0.5, 1)
- mov rax,0x0010000000000000
- cmp rcx,rax
- jae 1f
- mulsd xmm0,[rip+fl_two52]
- movq rcx,xmm0
- mov edx,-52
-1:
- mov rax,rcx
- shr rax,52
- and eax,0x7ff
- lea edx,[rdx+rax-1022]
- mov rax,0x800fffffffffffff
- and rcx,rax
- mov rax,0x3fe0000000000000
- or rcx,rax
- movq xmm1,rcx
- ucomisd xmm1,[rip+fl_hsqrt2]
- jae 2f
- addsd xmm1,xmm1
- dec edx
-2:
- subsd xmm1,[rip+fl_one]       # f
- cvtsi2sd xmm2,edx             # k
- movsd xmm3,[rip+fl_two]
- addsd xmm3,xmm1
- movapd xmm4,xmm1
- divsd xmm4,xmm3               # s
- movapd xmm5,xmm4
- mulsd xmm5,xmm4               # s2
- movapd xmm6,xmm5
- mulsd xmm6,xmm5               # s4
- movsd xmm7,[rip+fl_l5]
- movsd xmm8,[rip+fl_l7]
- vfmadd231sd xmm7,xmm6,xmm8    # L5 + s4*L7
- movsd xmm8,[rip+fl_l3]
- vfmadd231sd xmm8,xmm6,xmm7
- movsd xmm7,[rip+fl_l1]
- vfmadd231sd xmm7,xmm6,xmm8    # L1 + s4*(L3 + s4*(L5 + s4*L7))
- movsd xmm8,[rip+fl_l4]
- movsd xmm9,[rip+fl_l6]
- vfmadd231sd xmm8,xmm6,xmm9    # L4 + s4*L6
- movsd xmm9,[rip+fl_l2]
- vfmadd231sd xmm9,xmm6,xmm8
- mulsd xmm9,xmm6               # t2
- vfmadd231sd xmm9,xmm5,xmm7    # R = s2*(...) + t2
- movsd xmm10,[rip+fl_half]
- mulsd xmm10,xmm1              # 0.5*f
- vfmadd231sd xmm9,xmm10,xmm1   # hfsq + R
- movsd xmm11,[rip+fl_ln2lo]
- mulsd xmm11,xmm2              # k*Ln2Lo
- vfmadd231sd xmm11,xmm4,xmm9   # s*(hfsq+R) + k*Ln2Lo
- vfmsub231sd xmm11,xmm10,xmm1  # hfsq - (...)
- subsd xmm11,xmm1              # (...) - f
- movsd xmm12,[rip+fl_ln2hi]
- vfmsub231sd xmm11,xmm2,xmm12  # k*Ln2Hi - (...)
- movapd xmm0,xmm11
- ret
-7:
- mov rax,0x7ff8000000000001
- movq xmm0,rax
- ret
-8:
- mov rax,0xfff0000000000000
- movq xmm0,rax
-9:
- ret
-.else
- movq rcx,xmm0
- mov rax,rcx
- btr rax,63
- test rax,rax
- jnz 2f
- mov rax,0xfff0000000000000
- movq xmm0,rax
- ret
-2:
- test rcx,rcx
- jns 3f
- mov rax,0x7ff8000000000001
- movq xmm0,rax
- ret
-3:
- mov rax,0x7ff0000000000000
- cmp rax,rcx
- jg 4f
- ret
-4:
- mov rax,0x000fffffffffffff
- movq xmm2,rax
- andpd xmm2,xmm0
- movsd xmm0,[rip+fl_half]
- orpd xmm2,xmm0
- shr rcx,52
- and ecx,0x7ff
- sub ecx,0x3fe
- xorps xmm1,xmm1
- cvtsi2sd xmm1,ecx
- movsd xmm0,[rip+fl_hsqrt2]
- cmpnltsd xmm0,xmm2
- movsd xmm3,[rip+fl_one]
- andpd xmm3,xmm0
- subsd xmm1,xmm3
- movsd xmm0,[rip+fl_one]
- addsd xmm3,xmm0
- mulsd xmm2,xmm3
- subsd xmm2,xmm0
- movsd xmm0,[rip+fl_two]
- addsd xmm0,xmm2
- movapd xmm3,xmm2
- divsd xmm3,xmm0
- movapd xmm4,xmm3
- mulsd xmm4,xmm4
- movapd xmm5,xmm4
- mulsd xmm5,xmm5
- movsd xmm6,[rip+fl_l7]
- mulsd xmm6,xmm5
- addsd xmm6,[rip+fl_l5]
- mulsd xmm6,xmm5
- addsd xmm6,[rip+fl_l3]
- mulsd xmm6,xmm5
- addsd xmm6,[rip+fl_l1]
- mulsd xmm4,xmm6
- movsd xmm6,[rip+fl_l6]
- mulsd xmm6,xmm5
- addsd xmm6,[rip+fl_l4]
- mulsd xmm6,xmm5
- addsd xmm6,[rip+fl_l2]
- mulsd xmm5,xmm6
- addsd xmm4,xmm5
- movsd xmm0,[rip+fl_half]
- mulsd xmm0,xmm2
- mulsd xmm0,xmm2
- addsd xmm4,xmm0
- mulsd xmm3,xmm4
- movsd xmm4,[rip+fl_ln2lo]
- mulsd xmm4,xmm1
- addsd xmm3,xmm4
- subsd xmm0,xmm3
- subsd xmm0,xmm2
- mulsd xmm1,[rip+fl_ln2hi]
- subsd xmm1,xmm0
- movapd xmm0,xmm1
- ret
-.endif
-# Go's archExp (math/exp_amd64.s): XMM0 to e to its power, with fused
-# multiply-add where the processor and the system have it, as Go chooses.
-fl_exp:
-.ifdef ARM
-# Go's archExp on ARM64 (math/exp_arm64.s), instruction for instruction.
- ucomisd xmm0,xmm0
- jp 9f                         # NaN
- ucomisd xmm0,[rip+fl_exp_overflow]
- ja 7f
- ucomisd xmm0,[rip+fa_underflow]
- jb 8f
- movq rax,xmm0
- btr rax,63
- mov rdx,0x3e30000000000000    # 2**-28
- cmp rax,rdx
- jae 1f
- addsd xmm0,[rip+fl_one]       # 1 + x
- ret
-1:
- movsd xmm2,[rip+fl_log2e]
- movsd xmm4,[rip+fl_half]
- vfmsub231sd xmm4,xmm2,xmm0    # Log2e*x - 0.5
- movsd xmm3,[rip+fl_half]
- vfmadd231sd xmm3,xmm2,xmm0    # Log2e*x + 0.5
- xorpd xmm5,xmm5
- ucomisd xmm0,xmm5
- jae 2f
- movapd xmm3,xmm4
-2:
- cvttsd2si rcx,xmm3
- cvtsi2sd xmm3,rcx             # k
- movsd xmm4,[rip+fl_ln2hi]
- movapd xmm6,xmm0
- vfnmadd231sd xmm6,xmm3,xmm4   # hi = x - k*Ln2Hi
- movsd xmm5,[rip+fl_ln2lo]
- mulsd xmm5,xmm3               # lo = k*Ln2Lo
- movapd xmm7,xmm6
- subsd xmm7,xmm5               # r = hi - lo
- movapd xmm8,xmm7
- mulsd xmm8,xmm7               # t = r*r
- movsd xmm9,[rip+fa_p4]
- movsd xmm10,[rip+fa_p5]
- vfmadd231sd xmm9,xmm8,xmm10   # P4 + t*P5
- movsd xmm10,[rip+fa_p3]
- vfmadd231sd xmm10,xmm8,xmm9
- movsd xmm9,[rip+fa_p2]
- vfmadd231sd xmm9,xmm8,xmm10
- movsd xmm10,[rip+fa_p1]
- vfmadd231sd xmm10,xmm8,xmm9   # P1 + t*(...)
- movapd xmm11,xmm7
- vfnmadd231sd xmm11,xmm8,xmm10 # c = r - t*(...)
- movsd xmm12,[rip+fl_two]
- subsd xmm12,xmm11             # 2 - c
- movapd xmm13,xmm11
- mulsd xmm13,xmm7              # r*c
- divsd xmm13,xmm12
- movapd xmm14,xmm5
- subsd xmm14,xmm13             # lo - (r*c)/(2-c)
- subsd xmm14,xmm6              # ... - hi
- movsd xmm0,[rip+fl_one]
- subsd xmm0,xmm14              # y
- movq rax,xmm0                 # ldexp(y, k) as Go inlines it
- mov rdx,0x000fffffffffffff
- and rdx,rax
- shr rax,52
- add rax,rcx
- movsd xmm1,[rip+fl_one]
- cmp rax,1
- jge 3f
- add rax,52
- movsd xmm1,[rip+fa_m52]
-3:
- shl rax,52
- or rax,rdx
- movq xmm0,rax
- mulsd xmm0,xmm1
- ret
-7:
- mov rax,0x7ff0000000000000
- movq xmm0,rax
- ret
-8:
- xorpd xmm0,xmm0
-9:
- ret
-.else
+ lea r11,[rax-1]
+ cmp r11,0x7fe
+ jae pw_special                # x subnormal, negative, zero, infinite or NaN
+ lea r11,[rdx-0x3be]
+ cmp r11,0x80
+ jae pw_special                # |y| below 2^-65 or from 2^63, or y not finite
+# glibc takes a build compiled so that a product beside a sum is one fused
+# operation where the processor has fused multiply-add (with AVX2, or AMD's
+# FMA4, which fuse the same operations) and the system keeps its registers;
+# elsewhere its build for SSE2. Both are here, the first taken where cpuid
+# reports FMA, AVX and OSXSAVE and XGETBV the registers, as Go's math decides
+# (one cpuid a call: a second, for AVX2, doubled what a power takes where a
+# hypervisor answers cpuid). ARM64's cpuid reports FMA, as glibc's build for
+# ARM64 has it.
+pw_main:
  push rbx
- movq r8,xmm0
- mov rdx,r8
- btr rdx,63
- mov rax,0x7ff0000000000000
- cmp rax,rdx
- jle fe_not_finite
- movsd xmm1,[rip+fl_exp_overflow]
- comisd xmm0,xmm1
- ja fe_overflow
- movsd xmm1,[rip+fl_log2e]
- mulsd xmm1,xmm0
- cvtsd2si r9d,xmm1
- cvtsi2sd xmm1,r9d
  mov eax,1
  cpuid
+ pop rbx
  and ecx,0x18001000            # AVX, OSXSAVE and FMA
  cmp ecx,0x18001000
  jne 1f
@@ -2154,145 +1643,843 @@ fl_exp:
  xgetbv
  and eax,6
  cmp eax,6
- je fe_fused
+ je pw_fused
 1:
- movsd xmm2,[rip+fl_ln2u]
- mulsd xmm2,xmm1
- subsd xmm0,xmm2
- movsd xmm2,[rip+fl_ln2l]
- mulsd xmm2,xmm1
- subsd xmm0,xmm2
- mulsd xmm0,[rip+fl_sixteenth]
- movsd xmm1,[rip+fl_e8]
- mulsd xmm1,xmm0
- addsd xmm1,[rip+fl_e7]
- mulsd xmm1,xmm0
- addsd xmm1,[rip+fl_e6]
- mulsd xmm1,xmm0
- addsd xmm1,[rip+fl_e5]
- mulsd xmm1,xmm0
- addsd xmm1,[rip+fl_e4]
- mulsd xmm1,xmm0
- addsd xmm1,[rip+fl_e3]
- mulsd xmm1,xmm0
- addsd xmm1,[rip+fl_half]
- mulsd xmm1,xmm0
- addsd xmm1,[rip+fl_one]
- mulsd xmm0,xmm1
- movsd xmm1,[rip+fl_two]
- addsd xmm1,xmm0
- mulsd xmm0,xmm1
- movsd xmm1,[rip+fl_two]
- addsd xmm1,xmm0
- mulsd xmm0,xmm1
- movsd xmm1,[rip+fl_two]
- addsd xmm1,xmm0
- mulsd xmm0,xmm1
- movsd xmm1,[rip+fl_two]
- addsd xmm1,xmm0
- mulsd xmm0,xmm1
- addsd xmm0,[rip+fl_one]
-fe_ldexp:
- add r9d,0x3ff
- jle fe_denormal
- cmp r9d,0x7ff
- jge fe_overflow
-fe_last:
- shl r9,52
+# log_inline: XMM4 + XMM1 = log(R8 as a float).
+ mov rax,r8
+ mov r11,0x3fe6955500000000
+ sub rax,r11                   # tmp
+ mov rcx,rax
+ shr rcx,45
+ and ecx,127                   # i
+ mov rdx,rax
+ sar rdx,52                    # k
+ mov r11,0xfff0000000000000
+ and rax,r11
+ mov rsi,r8
+ sub rsi,rax                   # iz
+ movq xmm2,rsi                 # z
+ cvtsi2sd xmm3,rdx             # kd
+ lea rcx,[rcx+rcx*2]
+ lea r11,[rip+pw_log_table]
+ movsd xmm4,[r11+rcx*8]        # invc
+ movsd xmm5,[r11+rcx*8+8]      # logc
+ movsd xmm6,[r11+rcx*8+16]     # logctail
+ mov rax,rsi
+ mov r11,0x80000000
+ add rax,r11
+ mov r11,0xffffffff00000000
+ and rax,r11
+ movq xmm7,rax                 # zhi
+ movapd xmm8,xmm2
+ subsd xmm8,xmm7               # zlo = z - zhi
+ mulsd xmm7,xmm4
+ subsd xmm7,[rip+fl_one]       # rhi = zhi*invc - 1.0
+ mulsd xmm8,xmm4               # rlo = zlo*invc
+ movapd xmm0,xmm7
+ addsd xmm0,xmm8               # r = rhi + rlo
+ movapd xmm9,xmm3
+ mulsd xmm9,[rip+pw_ln2hi]
+ addsd xmm9,xmm5               # t1 = kd*Ln2hi + logc
+ movapd xmm10,xmm9
+ addsd xmm10,xmm0              # t2 = t1 + r
+ mulsd xmm3,[rip+pw_ln2lo]
+ addsd xmm3,xmm6               # lo1 = kd*Ln2lo + logctail
+ subsd xmm9,xmm10
+ addsd xmm9,xmm0               # lo2 = t1 - t2 + r
+ movsd xmm4,[rip+pw_a0]
+ mulsd xmm4,xmm0               # ar = A0*r
+ movapd xmm5,xmm0
+ mulsd xmm5,xmm4               # ar2 = r*ar
+ movapd xmm6,xmm0
+ mulsd xmm6,xmm5               # ar3 = r*ar2
+ movsd xmm11,[rip+pw_a0]
+ mulsd xmm11,xmm7              # arhi = A0*rhi
+ movapd xmm12,xmm7
+ mulsd xmm12,xmm11             # arhi2 = rhi*arhi
+ movapd xmm1,xmm10
+ addsd xmm1,xmm12              # hi = t2 + arhi2
+ addsd xmm11,xmm4
+ mulsd xmm11,xmm8              # lo3 = rlo*(ar + arhi)
+ subsd xmm10,xmm1
+ addsd xmm10,xmm12             # lo4 = t2 - hi + arhi2
+ movsd xmm2,[rip+pw_a6]
+ mulsd xmm2,xmm0
+ addsd xmm2,[rip+pw_a5]
+ mulsd xmm2,xmm5               # ar2*(A5 + r*A6)
+ movsd xmm7,[rip+pw_a4]
+ mulsd xmm7,xmm0
+ addsd xmm7,[rip+pw_a3]
+ addsd xmm7,xmm2
+ mulsd xmm7,xmm5               # ar2*(A3 + r*A4 + ar2*(...))
+ movsd xmm2,[rip+pw_a2]
+ mulsd xmm2,xmm0
+ addsd xmm2,[rip+pw_a1]
+ addsd xmm2,xmm7
+ mulsd xmm2,xmm6               # p = ar3*(A1 + r*A2 + ar2*(...))
+ addsd xmm3,xmm9
+ addsd xmm3,xmm11
+ addsd xmm3,xmm10
+ addsd xmm3,xmm2               # lo = lo1 + lo2 + lo3 + lo4 + p
+ movapd xmm4,xmm1
+ addsd xmm4,xmm3               # log: hi + lo
+ subsd xmm1,xmm4
+ addsd xmm1,xmm3               # and its tail: hi - (hi + lo) + lo
+# y times the log, its parts of 26 bits multiplied exactly.
+ mov rax,r9
+ mov r11,0xfffffffff8000000
+ and rax,r11
+ movq xmm5,rax                 # yhi
+ movq xmm6,r9                  # y
+ movapd xmm7,xmm6
+ subsd xmm7,xmm5               # ylo
+ movq rax,xmm4
+ and rax,r11
+ movq xmm8,rax                 # lhi
+ movapd xmm9,xmm4
+ subsd xmm9,xmm8
+ addsd xmm9,xmm1               # llo = hi - lhi + lo
+ movapd xmm0,xmm5
+ mulsd xmm0,xmm8               # ehi = yhi*lhi
+ mulsd xmm7,xmm8
+ mulsd xmm6,xmm9
+ addsd xmm7,xmm6               # elo = ylo*lhi + y*llo
+ movapd xmm1,xmm7
+# exp_inline: the sign of R10 times e to the power XMM0 + XMM1.
+ movq rax,xmm0
+ mov rdx,rax
+ shr rdx,52
+ and edx,0x7ff                 # abstop
+ xor esi,esi
+ cmp edx,0x3c9
+ jb pw_tiny                    # |x| below 2^-54
+ cmp edx,0x408
+ jb 1f
+ cmp edx,0x409
+ jae pw_huge                   # |x| from 1024
+ mov esi,1                     # from 512: its scale may leave the floats
+1:
+ movsd xmm2,[rip+pw_invln2n]
+ mulsd xmm2,xmm0               # z = InvLn2N*x
+ addsd xmm2,[rip+pw_shift]     # kd = z + Shift
+ movq rcx,xmm2                 # ki
+ subsd xmm2,[rip+pw_shift]     # kd -= Shift
+ movsd xmm3,[rip+pw_negln2hin]
+ mulsd xmm3,xmm2
+ addsd xmm3,xmm0
+ mulsd xmm2,[rip+pw_negln2lon]
+ addsd xmm3,xmm2               # r = x + kd*NegLn2hiN + kd*NegLn2loN
+ addsd xmm3,xmm1               # r += xtail
+ mov rax,rcx
+ and eax,127
+ shl eax,4
+ lea r11,[rip+pw_exp_table]
+ movsd xmm4,[r11+rax]          # tail
+ mov rdi,[r11+rax+8]
+ mov r8,rcx
+ add r8,r10
+ shl r8,45
+ add rdi,r8                    # sbits = T[idx + 1] + ((ki + sign_bias) << 45)
+ movapd xmm5,xmm3
+ mulsd xmm5,xmm3               # r2
+ movsd xmm6,[rip+pw_c3]
+ mulsd xmm6,xmm3
+ addsd xmm6,[rip+pw_c2]
+ mulsd xmm6,xmm5               # r2*(C2 + r*C3)
+ movsd xmm7,[rip+pw_c5]
+ mulsd xmm7,xmm3
+ addsd xmm7,[rip+pw_c4]
+ movapd xmm8,xmm5
+ mulsd xmm8,xmm5
+ mulsd xmm8,xmm7               # r2*r2*(C4 + r*C5)
+ addsd xmm4,xmm3
+ addsd xmm4,xmm6
+ addsd xmm4,xmm8               # tmp = tail + r + ...
+ test esi,esi
+ jnz pw_scaled
+ movq xmm0,rdi                 # scale
+ mulsd xmm4,xmm0
+ addsd xmm0,xmm4               # scale + scale*tmp
+ movq rax,xmm0
+ ret
+pw_tiny:
+ movsd xmm1,[rip+fl_one]
+ addsd xmm1,xmm0               # 1 + x
+ movq rax,xmm1
+ test r10,r10
+ jz 1f
+ mov r11,0x8000000000000000
+ xor rax,r11
+1:
+ ret
+pw_huge:
+ test rax,rax
+ js 1f
+ mov rax,0x7ff0000000000000    # beyond the floats
+ jmp 2f
+1:
+ xor eax,eax                   # below them
+2:
+ test r10,r10
+ jz 3f
+ mov r11,0x8000000000000000
+ xor rax,r11
+3:
+ ret
+# specialcase: scale*(1 + tmp) where scale's exponent left the floats.
+pw_scaled:
+ mov eax,ecx
+ shr eax,31
+ jnz pw_scaled_low
+ mov r11,0x3f10000000000000    # k > 0: 1009 less, then times 2^1009
+ sub rdi,r11
+ movq xmm0,rdi
+ mulsd xmm4,xmm0
+ addsd xmm0,xmm4
+ mulsd xmm0,[rip+pw_two1009]
+ movq rax,xmm0
+ ret
+pw_scaled_low:
+ mov r11,0x3fe0000000000000    # k < 0: 1022 more, then times 2^-1022
+ add rdi,r11
+ movq xmm0,rdi                 # scale
+ movapd xmm5,xmm4
+ mulsd xmm5,xmm0               # scale*tmp
+ movapd xmm1,xmm0
+ addsd xmm1,xmm5               # y = scale + scale*tmp
+ movq rax,xmm1
+ mov r11,0x7fffffffffffffff
+ and rax,r11
+ mov r11,0x3ff0000000000000
+ cmp rax,r11
+ jae 3f
+# |y| < 1: rounded to the subnormal's precision once, not twice.
+ movsd xmm2,[rip+fl_one]       # one
+ xorpd xmm3,xmm3
+ ucomisd xmm1,xmm3
+ jae 2f
+ movsd xmm2,[rip+pw_minus_one]
+2:
+ movapd xmm6,xmm0
+ subsd xmm6,xmm1
+ addsd xmm6,xmm5               # lo = scale - y + scale*tmp
+ movapd xmm7,xmm2
+ addsd xmm7,xmm1               # hi = one + y
+ movapd xmm8,xmm2
+ subsd xmm8,xmm7
+ addsd xmm8,xmm1
+ addsd xmm8,xmm6               # lo = one - hi + y + lo
+ addsd xmm7,xmm8
+ subsd xmm7,xmm2               # y = (hi + lo) - one
+ movapd xmm1,xmm7
+ xorpd xmm3,xmm3
+ ucomisd xmm1,xmm3
+ jne 3f
+ jp 3f
+ mov rax,rdi                   # a zero keeps the scale's sign
+ mov r11,0x8000000000000000
+ and rax,r11
+ movq xmm1,rax
+3:
+ mulsd xmm1,[rip+pw_two_m1022]
+ movq rax,xmm1
+ ret
+# The build for FMA: the same steps, with the products GCC fuses into the
+# sums beside them fused.
+pw_fused:
+ mov rax,r8
+ mov r11,0x3fe6955500000000
+ sub rax,r11                   # tmp
+ mov rcx,rax
+ shr rcx,45
+ and ecx,127                   # i
+ mov rdx,rax
+ sar rdx,52                    # k
+ mov r11,0xfff0000000000000
+ and rax,r11
+ mov rsi,r8
+ sub rsi,rax                   # iz
+ movq xmm2,rsi                 # z
+ cvtsi2sd xmm3,rdx             # kd
+ lea rcx,[rcx+rcx*2]
+ lea r11,[rip+pw_log_table]
+ movsd xmm4,[r11+rcx*8]        # invc
+ movsd xmm5,[r11+rcx*8+8]      # logc
+ movsd xmm6,[r11+rcx*8+16]     # logctail
+ movsd xmm9,[rip+pw_ln2hi]
+ vfmadd213sd xmm9,xmm3,xmm5    # t1 = kd*Ln2hi + logc
+ movsd xmm10,[rip+pw_ln2lo]
+ vfmadd213sd xmm10,xmm3,xmm6   # lo1 = kd*Ln2lo + logctail
+ movsd xmm0,[rip+pw_minus_one]
+ vfmadd231sd xmm0,xmm2,xmm4    # r = z*invc - 1
+ movsd xmm7,[rip+pw_a0]
+ mulsd xmm7,xmm0               # ar = A0*r
+ movsd xmm11,[rip+pw_a2]
+ vfmadd213sd xmm11,xmm0,[rip+pw_a1]  # A1 + r*A2
+ movsd xmm12,[rip+pw_a4]
+ vfmadd213sd xmm12,xmm0,[rip+pw_a3]  # A3 + r*A4
+ movapd xmm1,xmm9
+ addsd xmm1,xmm0               # t2 = t1 + r
+ subsd xmm9,xmm1
+ addsd xmm9,xmm0               # lo2 = t1 - t2 + r
+ movapd xmm5,xmm0
+ mulsd xmm5,xmm7               # ar2 = r*ar
+ movapd xmm6,xmm0
+ mulsd xmm6,xmm5               # ar3 = r*ar2
+ vfmsub213sd xmm7,xmm0,xmm5    # lo3 = ar*r - ar2
+ movapd xmm2,xmm1
+ addsd xmm2,xmm5               # hi = t2 + ar2
+ movsd xmm3,[rip+pw_a6]
+ vfmadd213sd xmm3,xmm0,[rip+pw_a5]   # A5 + r*A6
+ subsd xmm1,xmm2
+ addsd xmm1,xmm5               # lo4 = t2 - hi + ar2
+ vfmadd213sd xmm3,xmm5,xmm12   # A3 + r*A4 + ar2*(A5 + r*A6)
+ vfmadd213sd xmm3,xmm5,xmm11   # A1 + r*A2 + ar2*(...)
+ addsd xmm10,xmm9
+ addsd xmm10,xmm7
+ addsd xmm10,xmm1              # lo1 + lo2 + lo3 + lo4
+ vfmadd231sd xmm10,xmm6,xmm3   # lo = ... + ar3*(...)
+ movapd xmm4,xmm2
+ addsd xmm4,xmm10              # log: hi + lo
+ subsd xmm2,xmm4
+ addsd xmm2,xmm10              # and its tail
+ movq xmm11,r9                 # y
+ movapd xmm0,xmm11
+ mulsd xmm0,xmm4               # ehi = y*hi
+ movapd xmm12,xmm0
+ vfmsub231sd xmm12,xmm11,xmm4  # y*hi - ehi
+ vfmadd231sd xmm12,xmm11,xmm2  # elo = y*lo + (y*hi - ehi)
+ movapd xmm1,xmm12
+ movq rax,xmm0
+ mov rdx,rax
+ shr rdx,52
+ and edx,0x7ff                 # abstop
+ xor esi,esi
+ cmp edx,0x3c9
+ jb pw_tiny
+ cmp edx,0x408
+ jb 1f
+ cmp edx,0x409
+ jae pw_huge
+ mov esi,1
+1:
+ movsd xmm2,[rip+pw_shift]
+ movsd xmm3,[rip+pw_invln2n]
+ vfmadd231sd xmm2,xmm0,xmm3    # kd = x*InvLn2N + Shift
+ movq rcx,xmm2                 # ki
+ subsd xmm2,[rip+pw_shift]
+ movsd xmm3,[rip+pw_negln2hin]
+ vfmadd213sd xmm3,xmm2,xmm0    # kd*NegLn2hiN + x
+ movsd xmm5,[rip+pw_negln2lon]
+ vfmadd213sd xmm5,xmm2,xmm3    # r = ... + kd*NegLn2loN
+ movapd xmm3,xmm5
+ addsd xmm3,xmm1               # r += xtail
+ mov rax,rcx
+ and eax,127
+ shl eax,4
+ lea r11,[rip+pw_exp_table]
+ movsd xmm4,[r11+rax]          # tail
+ mov rdi,[r11+rax+8]
+ mov r8,rcx
+ add r8,r10
+ shl r8,45
+ add rdi,r8                    # sbits
+ movsd xmm6,[rip+pw_c3]
+ vfmadd213sd xmm6,xmm3,[rip+pw_c2]   # C2 + r*C3
+ addsd xmm4,xmm3               # tail + r
+ movapd xmm5,xmm3
+ mulsd xmm5,xmm3               # r2
+ movsd xmm7,[rip+pw_c5]
+ vfmadd213sd xmm7,xmm3,[rip+pw_c4]   # C4 + r*C5
+ vfmadd213sd xmm6,xmm5,xmm4    # tail + r + r2*(C2 + r*C3)
+ mulsd xmm5,xmm5               # r2*r2
+ vfmadd213sd xmm7,xmm5,xmm6    # tmp = ... + r2*r2*(C4 + r*C5)
+ movapd xmm4,xmm7
+ test esi,esi
+ jnz 2f
+ movq xmm0,rdi                 # scale
+ vfmadd132sd xmm0,xmm0,xmm4    # scale + scale*tmp
+ movq rax,xmm0
+ ret
+2:
+ mov eax,ecx
+ shr eax,31
+ jnz pw_scaled_low
+ mov r11,0x3f10000000000000
+ sub rdi,r11
+ movq xmm0,rdi
+ vfmadd132sd xmm0,xmm0,xmm4
+ mulsd xmm0,[rip+pw_two1009]
+ movq rax,xmm0
+ ret
+# x or y outside the main path.
+pw_special:
+ mov rsi,0xffdfffffffffffff    # 2*infinity less 1
+ lea r11,[r9+r9]
+ sub r11,1
+ cmp r11,rsi
+ jae pw_y_zeroinfnan
+ lea r11,[r8+r8]
+ sub r11,1
+ cmp r11,rsi
+ jae pw_x_zeroinfnan
+ test r8,r8
+ jns 1f
+ call pw_checkint              # a negative x: y must be whole
+ test eax,eax
+ jz pw_nan
+ cmp eax,1
+ jne 2f
+ mov r10d,0x40000              # an odd y: the result is negative
+2:
+ mov r11,0x7fffffffffffffff
+ and r8,r11
+ mov rcx,r9
+ shr rcx,52
+ mov rdx,rcx
+ and edx,0x7ff
+1:
+ lea r11,[rdx-0x3be]
+ cmp r11,0x80
+ jb 3f
+ mov r11,0x3ff0000000000000    # |y| below 2^-65 or from 2^63
+ cmp r8,r11
+ je pw_one
+ cmp edx,0x3be
+ jae 4f
+ movq xmm1,r9                  # 1 + y log x is 1 + y or 1 - y
+ movsd xmm0,[rip+fl_one]
+ cmp r8,r11
+ jbe 5f
+ addsd xmm0,xmm1
+ movq rax,xmm0
+ ret
+5:
+ subsd xmm0,xmm1
+ movq rax,xmm0
+ ret
+4:
+ xor esi,esi                   # an infinity when |x| > 1 and y > 0 or
+ cmp r8,r11                    # |x| < 1 and y < 0, else zero
+ jbe 6f
+ mov esi,1
+6:
+ xor edi,edi
+ cmp rcx,0x800
+ jae 7f
+ mov edi,1
+7:
+ cmp esi,edi
+ je pw_inf
+ jmp pw_zero
+3:
+ mov rax,r8
+ shr rax,52
+ test rax,rax
+ jnz pw_main
+ movq xmm0,rdi                 # a subnormal x made normal: 2^52 times it,
+ mulsd xmm0,[rip+pw_two52]     # 52 off its exponent
+ movq r8,xmm0
+ mov r11,0x7fffffffffffffff
+ and r8,r11
+ mov r11,0x0340000000000000
+ sub r8,r11
+ jmp pw_main
+# y zero, infinite or NaN.
+pw_y_zeroinfnan:
+ lea r11,[r9+r9]
+ test r11,r11
+ jz pw_one
+ mov rsi,0x3ff0000000000000
+ cmp r8,rsi
+ je pw_one
+ mov rsi,0xffe0000000000000
+ lea rax,[r8+r8]
+ cmp rax,rsi
+ ja pw_add
+ cmp r11,rsi
+ ja pw_add
+ mov rsi,0x7fe0000000000000
+ cmp rax,rsi
+ je pw_one
+ xor edi,edi
+ cmp rax,rsi
+ jae 1f
+ mov edi,1
+1:
+ xor esi,esi
+ test r9,r9
+ js 2f
+ mov esi,1
+2:
+ cmp edi,esi
+ je pw_zero
  movq xmm1,r9
- mulsd xmm0,xmm1
- pop rbx
+ mulsd xmm1,xmm1
+ movq rax,xmm1
  ret
-fe_not_finite:
- mov rax,0xfff0000000000000
- cmp rax,r8
- jne fe_given
-fe_underflow:
- xorpd xmm0,xmm0
- pop rbx
- ret
-fe_overflow:
- mov r8,0x7ff0000000000000
-fe_given:
+pw_add:
  movq xmm0,r8
- pop rbx
- ret
-fe_denormal:
- cmp r9d,-52
- jl fe_underflow
- add r9d,0x3fe
- shl r9,52
  movq xmm1,r9
- mulsd xmm0,xmm1
- mov r9d,1
- jmp fe_last
-fe_fused:
- movsd xmm2,[rip+fl_ln2u]
- vfnmadd231sd xmm0,xmm1,xmm2
- movsd xmm2,[rip+fl_ln2l]
- vfnmadd231sd xmm0,xmm1,xmm2
- mulsd xmm0,[rip+fl_sixteenth]
- movsd xmm1,[rip+fl_e8]
- vfmadd213sd xmm1,xmm0,[rip+fl_e7]
- vfmadd213sd xmm1,xmm0,[rip+fl_e6]
- vfmadd213sd xmm1,xmm0,[rip+fl_e5]
- vfmadd213sd xmm1,xmm0,[rip+fl_e4]
- vfmadd213sd xmm1,xmm0,[rip+fl_e3]
- vfmadd213sd xmm1,xmm0,[rip+fl_half]
- vfmadd213sd xmm1,xmm0,[rip+fl_one]
- mulsd xmm0,xmm1
- vaddsd xmm1,xmm0,[rip+fl_two]
- mulsd xmm0,xmm1
- vaddsd xmm1,xmm0,[rip+fl_two]
- mulsd xmm0,xmm1
- vaddsd xmm1,xmm0,[rip+fl_two]
- mulsd xmm0,xmm1
- vaddsd xmm1,xmm0,[rip+fl_two]
- vfmadd213sd xmm0,xmm1,[rip+fl_one]
- jmp fe_ldexp
-.endif
+ addsd xmm0,xmm1
+ movq rax,xmm0
+ ret
+# x zero, infinite or NaN.
+pw_x_zeroinfnan:
+ movq xmm0,r8
+ mulsd xmm0,xmm0               # x2
+ test r8,r8
+ jns 1f
+ call pw_checkint
+ cmp eax,1
+ jne 1f
+ movq rax,xmm0
+ mov r11,0x8000000000000000
+ xor rax,r11
+ movq xmm0,rax
+1:
+ test r9,r9
+ jns 2f
+ movsd xmm1,[rip+fl_one]
+ divsd xmm1,xmm0
+ movq rax,xmm1
+ ret
+2:
+ movq rax,xmm0
+ ret
+pw_one:
+ mov rax,0x3ff0000000000000
+ ret
+pw_inf:
+ mov rax,0x7ff0000000000000
+ ret
+pw_zero:
+ xor eax,eax
+ ret
+pw_nan:
+ mov rax,0x7ff8000000000000
+ ret
+# checkint: EAX 0 when R9 as a float is no whole number, 1 when it is an odd
+# one, 2 when an even one. Uses RAX, RCX, RSI and R11.
+pw_checkint:
+ mov rax,r9
+ shr rax,52
+ and eax,0x7ff
+ cmp eax,0x3ff
+ jb 1f
+ cmp eax,0x433
+ ja 2f
+ mov ecx,0x433
+ sub ecx,eax
+ mov r11,1
+ shl r11,cl
+ lea rsi,[r11-1]
+ test r9,rsi
+ jnz 1f
+ test r9,r11
+ jnz 3f
+2:
+ mov eax,2
+ ret
+1:
+ xor eax,eax
+ ret
+3:
+ mov eax,1
+ ret
+
 
  .balign 8
 fl_one: .quad 0x3ff0000000000000
-fl_minus_one: .quad 0xbff0000000000000
-fl_two: .quad 0x4000000000000000
 fl_half: .quad 0x3fe0000000000000
 fl_minus_half: .quad 0xbfe0000000000000
 fl_low: .quad 0xc3e0000000000000
 fl_two63: .quad 0x43e0000000000000
-fl_two52: .quad 0x4330000000000000
-fl_two_m53: .quad 0x3ca0000000000000
 fl_split: .quad 0x41a0000002000000
-fl_sixteenth: .quad 0x3fb0000000000000
-fl_hsqrt2: .quad 0x3fe6a09e667f3bcd
-fl_ln2hi: .quad 0x3fe62e42fee00000
-fl_ln2lo: .quad 0x3dea39ef35793c76
-fl_l1: .quad 0x3fe5555555555593
-fl_l2: .quad 0x3fd999999997fa04
-fl_l3: .quad 0x3fd2492494229359
-fl_l4: .quad 0x3fcc71c51d8e78af
-fl_l5: .quad 0x3fc7466496cb03de
-fl_l6: .quad 0x3fc39a09d078c69f
-fl_l7: .quad 0x3fc2f112df3e5244
-fl_log2e: .quad 0x3ff71547652b82fe
-fl_ln2u: .quad 0x3fe62e42fefa3000
-fl_ln2l: .quad 0x3d53de6af278ece6
-fl_exp_overflow: .quad 0x40862e42fefa39ef
-.ifdef ARM
-fa_underflow: .quad 0xc0874910d52d3051
-fa_p1: .quad 0x3fc5555555555555
-fa_p2: .quad 0xbf66c16c16bebd93
-fa_p3: .quad 0x3f11566aaf25de2c
-fa_p4: .quad 0xbebbbd41c5d26bf1
-fa_p5: .quad 0x3e66376972bea4d0
-fa_m52: .quad 0x3cb0000000000000
-.endif
-fl_e3: .quad 0x3fc5555555555555
-fl_e4: .quad 0x3fa5555555555555
-fl_e5: .quad 0x3f81111111111111
-fl_e6: .quad 0x3f56c16c16c16c17
-fl_e7: .quad 0x3f2a01a01a01a01a
-fl_e8: .quad 0x3efa01a01a01a01a
+ .balign 8
+pw_minus_one: .quad 0xbff0000000000000
+pw_two52: .quad 0x4330000000000000
+pw_two1009: .quad 0x7f00000000000000
+pw_two_m1022: .quad 0x0010000000000000
+ .balign 8
+pw_ln2hi: .quad 0x3fe62e42fefa3800
+pw_ln2lo: .quad 0x3d2ef35793c76730
+pw_a0: .quad 0xbfe0000000000000
+pw_a1: .quad 0xbfe5555555555560
+pw_a2: .quad 0x3fe0000000000006
+pw_a3: .quad 0x3fe999999959554e
+pw_a4: .quad 0xbfe555555529a47a
+pw_a5: .quad 0xbff2495b9b4845e9
+pw_a6: .quad 0x3ff0002b8b263fc3
+pw_invln2n: .quad 0x40671547652b82fe
+pw_negln2hin: .quad 0xbf762e42fefa0000
+pw_negln2lon: .quad 0xbd0cf79abc9e3b3a
+pw_shift: .quad 0x4338000000000000
+pw_c2: .quad 0x3fdffffffffffdbd
+pw_c3: .quad 0x3fc555555555543c
+pw_c4: .quad 0x3fa55555cf172b91
+pw_c5: .quad 0x3f81111167a4d017
+# 1/c, log(c) and its tail for the 128 parts of [0x1.69555p-1, 0x1.69555p0]
+# (pow_log_data.c), three words a part.
+pw_log_table:
+ .quad 0x3ff6a00000000000,0xbfd62c82f2b9c800,0x3cfab42428375680
+ .quad 0x3ff6800000000000,0xbfd5d1bdbf580800,0xbd1ca508d8e0f720
+ .quad 0x3ff6600000000000,0xbfd5767717455800,0xbd2362a4d5b6506d
+ .quad 0x3ff6400000000000,0xbfd51aad872df800,0xbce684e49eb067d5
+ .quad 0x3ff6200000000000,0xbfd4be5f95777800,0xbd041b6993293ee0
+ .quad 0x3ff6000000000000,0xbfd4618bc21c6000,0x3d13d82f484c84cc
+ .quad 0x3ff5e00000000000,0xbfd404308686a800,0x3cdc42f3ed820b3a
+ .quad 0x3ff5c00000000000,0xbfd3a64c55694800,0x3d20b1c686519460
+ .quad 0x3ff5a00000000000,0xbfd347dd9a988000,0x3d25594dd4c58092
+ .quad 0x3ff5800000000000,0xbfd2e8e2bae12000,0x3d267b1e99b72bd8
+ .quad 0x3ff5600000000000,0xbfd2895a13de8800,0x3d15ca14b6cfb03f
+ .quad 0x3ff5600000000000,0xbfd2895a13de8800,0x3d15ca14b6cfb03f
+ .quad 0x3ff5400000000000,0xbfd22941fbcf7800,0xbd165a242853da76
+ .quad 0x3ff5200000000000,0xbfd1c898c1699800,0xbd1fafbc68e75404
+ .quad 0x3ff5000000000000,0xbfd1675cababa800,0x3d1f1fc63382a8f0
+ .quad 0x3ff4e00000000000,0xbfd1058bf9ae4800,0xbd26a8c4fd055a66
+ .quad 0x3ff4c00000000000,0xbfd0a324e2739000,0xbd0c6bee7ef4030e
+ .quad 0x3ff4a00000000000,0xbfd0402594b4d000,0xbcf036b89ef42d7f
+ .quad 0x3ff4a00000000000,0xbfd0402594b4d000,0xbcf036b89ef42d7f
+ .quad 0x3ff4800000000000,0xbfcfb9186d5e4000,0x3d0d572aab993c87
+ .quad 0x3ff4600000000000,0xbfcef0adcbdc6000,0x3d2b26b79c86af24
+ .quad 0x3ff4400000000000,0xbfce27076e2af000,0xbd172f4f543fff10
+ .quad 0x3ff4200000000000,0xbfcd5c216b4fc000,0x3d21ba91bbca681b
+ .quad 0x3ff4000000000000,0xbfcc8ff7c79aa000,0x3d27794f689f8434
+ .quad 0x3ff4000000000000,0xbfcc8ff7c79aa000,0x3d27794f689f8434
+ .quad 0x3ff3e00000000000,0xbfcbc286742d9000,0x3d194eb0318bb78f
+ .quad 0x3ff3c00000000000,0xbfcaf3c94e80c000,0x3cba4e633fcd9066
+ .quad 0x3ff3a00000000000,0xbfca23bc1fe2b000,0xbd258c64dc46c1ea
+ .quad 0x3ff3a00000000000,0xbfca23bc1fe2b000,0xbd258c64dc46c1ea
+ .quad 0x3ff3800000000000,0xbfc9525a9cf45000,0xbd2ad1d904c1d4e3
+ .quad 0x3ff3600000000000,0xbfc87fa06520d000,0x3d2bbdbf7fdbfa09
+ .quad 0x3ff3400000000000,0xbfc7ab890210e000,0x3d2bdb9072534a58
+ .quad 0x3ff3400000000000,0xbfc7ab890210e000,0x3d2bdb9072534a58
+ .quad 0x3ff3200000000000,0xbfc6d60fe719d000,0xbd10e46aa3b2e266
+ .quad 0x3ff3000000000000,0xbfc5ff3070a79000,0xbd1e9e439f105039
+ .quad 0x3ff3000000000000,0xbfc5ff3070a79000,0xbd1e9e439f105039
+ .quad 0x3ff2e00000000000,0xbfc526e5e3a1b000,0xbd20de8b90075b8f
+ .quad 0x3ff2c00000000000,0xbfc44d2b6ccb8000,0x3d170cc16135783c
+ .quad 0x3ff2c00000000000,0xbfc44d2b6ccb8000,0x3d170cc16135783c
+ .quad 0x3ff2a00000000000,0xbfc371fc201e9000,0x3cf178864d27543a
+ .quad 0x3ff2800000000000,0xbfc29552f81ff000,0xbd248d301771c408
+ .quad 0x3ff2600000000000,0xbfc1b72ad52f6000,0xbd2e80a41811a396
+ .quad 0x3ff2600000000000,0xbfc1b72ad52f6000,0xbd2e80a41811a396
+ .quad 0x3ff2400000000000,0xbfc0d77e7cd09000,0x3d0a699688e85bf4
+ .quad 0x3ff2400000000000,0xbfc0d77e7cd09000,0x3d0a699688e85bf4
+ .quad 0x3ff2200000000000,0xbfbfec9131dbe000,0xbd2575545ca333f2
+ .quad 0x3ff2000000000000,0xbfbe27076e2b0000,0x3d2a342c2af0003c
+ .quad 0x3ff2000000000000,0xbfbe27076e2b0000,0x3d2a342c2af0003c
+ .quad 0x3ff1e00000000000,0xbfbc5e548f5bc000,0xbd1d0c57585fbe06
+ .quad 0x3ff1c00000000000,0xbfba926d3a4ae000,0x3d253935e85baac8
+ .quad 0x3ff1c00000000000,0xbfba926d3a4ae000,0x3d253935e85baac8
+ .quad 0x3ff1a00000000000,0xbfb8c345d631a000,0x3d137c294d2f5668
+ .quad 0x3ff1a00000000000,0xbfb8c345d631a000,0x3d137c294d2f5668
+ .quad 0x3ff1800000000000,0xbfb6f0d28ae56000,0xbd269737c93373da
+ .quad 0x3ff1600000000000,0xbfb51b073f062000,0x3d1f025b61c65e57
+ .quad 0x3ff1600000000000,0xbfb51b073f062000,0x3d1f025b61c65e57
+ .quad 0x3ff1400000000000,0xbfb341d7961be000,0x3d2c5edaccf913df
+ .quad 0x3ff1400000000000,0xbfb341d7961be000,0x3d2c5edaccf913df
+ .quad 0x3ff1200000000000,0xbfb16536eea38000,0x3d147c5e768fa309
+ .quad 0x3ff1000000000000,0xbfaf0a30c0118000,0x3d2d599e83368e91
+ .quad 0x3ff1000000000000,0xbfaf0a30c0118000,0x3d2d599e83368e91
+ .quad 0x3ff0e00000000000,0xbfab42dd71198000,0x3d1c827ae5d6704c
+ .quad 0x3ff0e00000000000,0xbfab42dd71198000,0x3d1c827ae5d6704c
+ .quad 0x3ff0c00000000000,0xbfa77458f632c000,0xbd2cfc4634f2a1ee
+ .quad 0x3ff0c00000000000,0xbfa77458f632c000,0xbd2cfc4634f2a1ee
+ .quad 0x3ff0a00000000000,0xbfa39e87b9fec000,0x3cf502b7f526feaa
+ .quad 0x3ff0a00000000000,0xbfa39e87b9fec000,0x3cf502b7f526feaa
+ .quad 0x3ff0800000000000,0xbf9f829b0e780000,0xbd2980267c7e09e4
+ .quad 0x3ff0800000000000,0xbf9f829b0e780000,0xbd2980267c7e09e4
+ .quad 0x3ff0600000000000,0xbf97b91b07d58000,0xbd288d5493faa639
+ .quad 0x3ff0400000000000,0xbf8fc0a8b0fc0000,0xbcdf1e7cf6d3a69c
+ .quad 0x3ff0400000000000,0xbf8fc0a8b0fc0000,0xbcdf1e7cf6d3a69c
+ .quad 0x3ff0200000000000,0xbf7fe02a6b100000,0xbd19e23f0dda40e4
+ .quad 0x3ff0200000000000,0xbf7fe02a6b100000,0xbd19e23f0dda40e4
+ .quad 0x3ff0000000000000,0x0000000000000000,0x0000000000000000
+ .quad 0x3ff0000000000000,0x0000000000000000,0x0000000000000000
+ .quad 0x3fefc00000000000,0x3f80101575890000,0xbd10c76b999d2be8
+ .quad 0x3fef800000000000,0x3f90205658938000,0xbd23dc5b06e2f7d2
+ .quad 0x3fef400000000000,0x3f98492528c90000,0xbd2aa0ba325a0c34
+ .quad 0x3fef000000000000,0x3fa0415d89e74000,0x3d0111c05cf1d753
+ .quad 0x3feec00000000000,0x3fa466aed42e0000,0xbd2c167375bdfd28
+ .quad 0x3fee800000000000,0x3fa894aa149fc000,0xbd197995d05a267d
+ .quad 0x3fee400000000000,0x3faccb73cdddc000,0xbd1a68f247d82807
+ .quad 0x3fee200000000000,0x3faeea31c006c000,0xbd0e113e4fc93b7b
+ .quad 0x3fede00000000000,0x3fb1973bd1466000,0xbd25325d560d9e9b
+ .quad 0x3feda00000000000,0x3fb3bdf5a7d1e000,0x3d2cc85ea5db4ed7
+ .quad 0x3fed600000000000,0x3fb5e95a4d97a000,0xbd2c69063c5d1d1e
+ .quad 0x3fed400000000000,0x3fb700d30aeac000,0x3cec1e8da99ded32
+ .quad 0x3fed000000000000,0x3fb9335e5d594000,0x3d23115c3abd47da
+ .quad 0x3fecc00000000000,0x3fbb6ac88dad6000,0xbd1390802bf768e5
+ .quad 0x3feca00000000000,0x3fbc885801bc4000,0x3d2646d1c65aacd3
+ .quad 0x3fec600000000000,0x3fbec739830a2000,0xbd2dc068afe645e0
+ .quad 0x3fec400000000000,0x3fbfe89139dbe000,0xbd2534d64fa10afd
+ .quad 0x3fec000000000000,0x3fc1178e8227e000,0x3d21ef78ce2d07f2
+ .quad 0x3febe00000000000,0x3fc1aa2b7e23f000,0x3d2ca78e44389934
+ .quad 0x3feba00000000000,0x3fc2d1610c868000,0x3d039d6ccb81b4a1
+ .quad 0x3feb800000000000,0x3fc365fcb0159000,0x3cc62fa8234b7289
+ .quad 0x3feb400000000000,0x3fc4913d8333b000,0x3d25837954fdb678
+ .quad 0x3feb200000000000,0x3fc527e5e4a1b000,0x3d2633e8e5697dc7
+ .quad 0x3feae00000000000,0x3fc6574ebe8c1000,0x3d19cf8b2c3c2e78
+ .quad 0x3feac00000000000,0x3fc6f0128b757000,0xbd25118de59c21e1
+ .quad 0x3feaa00000000000,0x3fc7898d85445000,0xbd1c661070914305
+ .quad 0x3fea600000000000,0x3fc8beafeb390000,0xbd073d54aae92cd1
+ .quad 0x3fea400000000000,0x3fc95a5adcf70000,0x3d07f22858a0ff6f
+ .quad 0x3fea000000000000,0x3fca93ed3c8ae000,0xbd28724350562169
+ .quad 0x3fe9e00000000000,0x3fcb31d8575bd000,0xbd0c358d4eace1aa
+ .quad 0x3fe9c00000000000,0x3fcbd087383be000,0xbd2d4bc4595412b6
+ .quad 0x3fe9a00000000000,0x3fcc6ffbc6f01000,0xbcf1ec72c5962bd2
+ .quad 0x3fe9600000000000,0x3fcdb13db0d49000,0xbd2aff2af715b035
+ .quad 0x3fe9400000000000,0x3fce530effe71000,0x3cc212276041f430
+ .quad 0x3fe9200000000000,0x3fcef5ade4dd0000,0xbcca211565bb8e11
+ .quad 0x3fe9000000000000,0x3fcf991c6cb3b000,0x3d1bcbecca0cdf30
+ .quad 0x3fe8c00000000000,0x3fd07138604d5800,0x3cf89cdb16ed4e91
+ .quad 0x3fe8a00000000000,0x3fd0c42d67616000,0x3d27188b163ceae9
+ .quad 0x3fe8800000000000,0x3fd1178e8227e800,0xbd2c210e63a5f01c
+ .quad 0x3fe8600000000000,0x3fd16b5ccbacf800,0x3d2b9acdf7a51681
+ .quad 0x3fe8400000000000,0x3fd1bf99635a6800,0x3d2ca6ed5147bdb7
+ .quad 0x3fe8200000000000,0x3fd214456d0eb800,0x3d0a87deba46baea
+ .quad 0x3fe7e00000000000,0x3fd2bef07cdc9000,0x3d2a9cfa4a5004f4
+ .quad 0x3fe7c00000000000,0x3fd314f1e1d36000,0xbd28e27ad3213cb8
+ .quad 0x3fe7a00000000000,0x3fd36b6776be1000,0x3d116ecdb0f177c8
+ .quad 0x3fe7800000000000,0x3fd3c25277333000,0x3d183b54b606bd5c
+ .quad 0x3fe7600000000000,0x3fd419b423d5e800,0x3d08e436ec90e09d
+ .quad 0x3fe7400000000000,0x3fd4718dc271c800,0xbd2f27ce0967d675
+ .quad 0x3fe7200000000000,0x3fd4c9e09e173000,0xbd2e20891b0ad8a4
+ .quad 0x3fe7000000000000,0x3fd522ae0738a000,0x3d2ebe708164c759
+ .quad 0x3fe6e00000000000,0x3fd57bf753c8d000,0x3d1fadedee5d40ef
+ .quad 0x3fe6c00000000000,0x3fd5d5bddf596000,0xbd0a0b2a08a465dc
+# 2^(i/128) as a tail and the bits of the scale (exp_data.c), two words each.
+pw_exp_table:
+ .quad 0x0000000000000000,0x3ff0000000000000
+ .quad 0x3c9b3b4f1a88bf6e,0x3feff63da9fb3335
+ .quad 0xbc7160139cd8dc5d,0x3fefec9a3e778061
+ .quad 0xbc905e7a108766d1,0x3fefe315e86e7f85
+ .quad 0x3c8cd2523567f613,0x3fefd9b0d3158574
+ .quad 0xbc8bce8023f98efa,0x3fefd06b29ddf6de
+ .quad 0x3c60f74e61e6c861,0x3fefc74518759bc8
+ .quad 0x3c90a3e45b33d399,0x3fefbe3ecac6f383
+ .quad 0x3c979aa65d837b6d,0x3fefb5586cf9890f
+ .quad 0x3c8eb51a92fdeffc,0x3fefac922b7247f7
+ .quad 0x3c3ebe3d702f9cd1,0x3fefa3ec32d3d1a2
+ .quad 0xbc6a033489906e0b,0x3fef9b66affed31b
+ .quad 0xbc9556522a2fbd0e,0x3fef9301d0125b51
+ .quad 0xbc5080ef8c4eea55,0x3fef8abdc06c31cc
+ .quad 0xbc91c923b9d5f416,0x3fef829aaea92de0
+ .quad 0x3c80d3e3e95c55af,0x3fef7a98c8a58e51
+ .quad 0xbc801b15eaa59348,0x3fef72b83c7d517b
+ .quad 0xbc8f1ff055de323d,0x3fef6af9388c8dea
+ .quad 0x3c8b898c3f1353bf,0x3fef635beb6fcb75
+ .quad 0xbc96d99c7611eb26,0x3fef5be084045cd4
+ .quad 0x3c9aecf73e3a2f60,0x3fef54873168b9aa
+ .quad 0xbc8fe782cb86389d,0x3fef4d5022fcd91d
+ .quad 0x3c8a6f4144a6c38d,0x3fef463b88628cd6
+ .quad 0x3c807a05b0e4047d,0x3fef3f49917ddc96
+ .quad 0x3c968efde3a8a894,0x3fef387a6e756238
+ .quad 0x3c875e18f274487d,0x3fef31ce4fb2a63f
+ .quad 0x3c80472b981fe7f2,0x3fef2b4565e27cdd
+ .quad 0xbc96b87b3f71085e,0x3fef24dfe1f56381
+ .quad 0x3c82f7e16d09ab31,0x3fef1e9df51fdee1
+ .quad 0xbc3d219b1a6fbffa,0x3fef187fd0dad990
+ .quad 0x3c8b3782720c0ab4,0x3fef1285a6e4030b
+ .quad 0x3c6e149289cecb8f,0x3fef0cafa93e2f56
+ .quad 0x3c834d754db0abb6,0x3fef06fe0a31b715
+ .quad 0x3c864201e2ac744c,0x3fef0170fc4cd831
+ .quad 0x3c8fdd395dd3f84a,0x3feefc08b26416ff
+ .quad 0xbc86a3803b8e5b04,0x3feef6c55f929ff1
+ .quad 0xbc924aedcc4b5068,0x3feef1a7373aa9cb
+ .quad 0xbc9907f81b512d8e,0x3feeecae6d05d866
+ .quad 0xbc71d1e83e9436d2,0x3feee7db34e59ff7
+ .quad 0xbc991919b3ce1b15,0x3feee32dc313a8e5
+ .quad 0x3c859f48a72a4c6d,0x3feedea64c123422
+ .quad 0xbc9312607a28698a,0x3feeda4504ac801c
+ .quad 0xbc58a78f4817895b,0x3feed60a21f72e2a
+ .quad 0xbc7c2c9b67499a1b,0x3feed1f5d950a897
+ .quad 0x3c4363ed60c2ac11,0x3feece086061892d
+ .quad 0x3c9666093b0664ef,0x3feeca41ed1d0057
+ .quad 0x3c6ecce1daa10379,0x3feec6a2b5c13cd0
+ .quad 0x3c93ff8e3f0f1230,0x3feec32af0d7d3de
+ .quad 0x3c7690cebb7aafb0,0x3feebfdad5362a27
+ .quad 0x3c931dbdeb54e077,0x3feebcb299fddd0d
+ .quad 0xbc8f94340071a38e,0x3feeb9b2769d2ca7
+ .quad 0xbc87deccdc93a349,0x3feeb6daa2cf6642
+ .quad 0xbc78dec6bd0f385f,0x3feeb42b569d4f82
+ .quad 0xbc861246ec7b5cf6,0x3feeb1a4ca5d920f
+ .quad 0x3c93350518fdd78e,0x3feeaf4736b527da
+ .quad 0x3c7b98b72f8a9b05,0x3feead12d497c7fd
+ .quad 0x3c9063e1e21c5409,0x3feeab07dd485429
+ .quad 0x3c34c7855019c6ea,0x3feea9268a5946b7
+ .quad 0x3c9432e62b64c035,0x3feea76f15ad2148
+ .quad 0xbc8ce44a6199769f,0x3feea5e1b976dc09
+ .quad 0xbc8c33c53bef4da8,0x3feea47eb03a5585
+ .quad 0xbc845378892be9ae,0x3feea34634ccc320
+ .quad 0xbc93cedd78565858,0x3feea23882552225
+ .quad 0x3c5710aa807e1964,0x3feea155d44ca973
+ .quad 0xbc93b3efbf5e2228,0x3feea09e667f3bcd
+ .quad 0xbc6a12ad8734b982,0x3feea012750bdabf
+ .quad 0xbc6367efb86da9ee,0x3fee9fb23c651a2f
+ .quad 0xbc80dc3d54e08851,0x3fee9f7df9519484
+ .quad 0xbc781f647e5a3ecf,0x3fee9f75e8ec5f74
+ .quad 0xbc86ee4ac08b7db0,0x3fee9f9a48a58174
+ .quad 0xbc8619321e55e68a,0x3fee9feb564267c9
+ .quad 0x3c909ccb5e09d4d3,0x3feea0694fde5d3f
+ .quad 0xbc7b32dcb94da51d,0x3feea11473eb0187
+ .quad 0x3c94ecfd5467c06b,0x3feea1ed0130c132
+ .quad 0x3c65ebe1abd66c55,0x3feea2f336cf4e62
+ .quad 0xbc88a1c52fb3cf42,0x3feea427543e1a12
+ .quad 0xbc9369b6f13b3734,0x3feea589994cce13
+ .quad 0xbc805e843a19ff1e,0x3feea71a4623c7ad
+ .quad 0xbc94d450d872576e,0x3feea8d99b4492ed
+ .quad 0x3c90ad675b0e8a00,0x3feeaac7d98a6699
+ .quad 0x3c8db72fc1f0eab4,0x3feeace5422aa0db
+ .quad 0xbc65b6609cc5e7ff,0x3feeaf3216b5448c
+ .quad 0x3c7bf68359f35f44,0x3feeb1ae99157736
+ .quad 0xbc93091fa71e3d83,0x3feeb45b0b91ffc6
+ .quad 0xbc5da9b88b6c1e29,0x3feeb737b0cdc5e5
+ .quad 0xbc6c23f97c90b959,0x3feeba44cbc8520f
+ .quad 0xbc92434322f4f9aa,0x3feebd829fde4e50
+ .quad 0xbc85ca6cd7668e4b,0x3feec0f170ca07ba
+ .quad 0x3c71affc2b91ce27,0x3feec49182a3f090
+ .quad 0x3c6dd235e10a73bb,0x3feec86319e32323
+ .quad 0xbc87c50422622263,0x3feecc667b5de565
+ .quad 0x3c8b1c86e3e231d5,0x3feed09bec4a2d33
+ .quad 0xbc91bbd1d3bcbb15,0x3feed503b23e255d
+ .quad 0x3c90cc319cee31d2,0x3feed99e1330b358
+ .quad 0x3c8469846e735ab3,0x3feede6b5579fdbf
+ .quad 0xbc82dfcd978e9db4,0x3feee36bbfd3f37a
+ .quad 0x3c8c1a7792cb3387,0x3feee89f995ad3ad
+ .quad 0xbc907b8f4ad1d9fa,0x3feeee07298db666
+ .quad 0xbc55c3d956dcaeba,0x3feef3a2b84f15fb
+ .quad 0xbc90a40e3da6f640,0x3feef9728de5593a
+ .quad 0xbc68d6f438ad9334,0x3feeff76f2fb5e47
+ .quad 0xbc91eee26b588a35,0x3fef05b030a1064a
+ .quad 0x3c74ffd70a5fddcd,0x3fef0c1e904bc1d2
+ .quad 0xbc91bdfbfa9298ac,0x3fef12c25bd71e09
+ .quad 0x3c736eae30af0cb3,0x3fef199bdd85529c
+ .quad 0x3c8ee3325c9ffd94,0x3fef20ab5fffd07a
+ .quad 0x3c84e08fd10959ac,0x3fef27f12e57d14b
+ .quad 0x3c63cdaf384e1a67,0x3fef2f6d9406e7b5
+ .quad 0x3c676b2c6c921968,0x3fef3720dcef9069
+ .quad 0xbc808a1883ccb5d2,0x3fef3f0b555dc3fa
+ .quad 0xbc8fad5d3ffffa6f,0x3fef472d4a07897c
+ .quad 0xbc900dae3875a949,0x3fef4f87080d89f2
+ .quad 0x3c74a385a63d07a7,0x3fef5818dcfba487
+ .quad 0xbc82919e2040220f,0x3fef60e316c98398
+ .quad 0x3c8e5a50d5c192ac,0x3fef69e603db3285
+ .quad 0x3c843a59ac016b4b,0x3fef7321f301b460
+ .quad 0xbc82d52107b43e1f,0x3fef7c97337b9b5f
+ .quad 0xbc892ab93b470dc9,0x3fef864614f5a129
+ .quad 0x3c74b604603a88d3,0x3fef902ee78b3ff6
+ .quad 0x3c83c5ec519d7271,0x3fef9a51fbc74c83
+ .quad 0xbc8ff7128fd391f0,0x3fefa4afa2a490da
+ .quad 0xbc8dae98e223747d,0x3fefaf482d8e67f1
+ .quad 0x3c8ec3bc41aa2008,0x3fefba1bee615a27
+ .quad 0x3c842b94c3a9eb32,0x3fefc52b376bba97
+ .quad 0x3c8a64a931d185ee,0x3fefd0765b6e4540
+ .quad 0xbc8e37bae43be3ed,0x3fefdbfdad9cbe14
+ .quad 0x3c77893b4d91cd9d,0x3fefe7c1819e90d8
+ .quad 0x3c5305c14160cc89,0x3feff3c22b8f71f1
 # Go 1.27.4 internal/strconv pow10Tab: 10**p from -348 to 347 as two words, the high one first, scaled so that its highest bit is set.
  .balign 8
 fl_pow10:

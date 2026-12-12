@@ -22,3 +22,8 @@ Against Elixir v1.20.5 the check reports no shared passages.
 The first run found no shared prose. It found short examples whose values matched Elixir's: calls on `[1, 2, 3]`, keyword lists of `a:`, `b:` and `c:`, and a few distinctive ones such as the date in the `Calendar.strftime` example and `Integer.extended_gcd(240, 46)`. Those examples were given different values; every example is still run by the documentation tests.
 
 At 8 words the remaining matches are lists of names that any description of the same thing would use, such as calendar field names and the ANSI colour names, and examples like `List.flatten([[1], [2, 3]])` that have no other natural form.
+
+## Code of others
+
+The power of floats (`**`, `Float.pow` and `:math.pow`: the routine `fl_pow` and its tables in `native/spec/float-x86_64.s`, and the runtimes made of it, `native/implementations/alchem/native-float-data.alc` and `native-runtimes-arm64.alc`) is a port of `pow` from Arm's [optimized-routines](https://github.com/ARM-software/optimized-routines) (`math/scalar/ha/pow.c`, `pow_log_data.c` and `exp_data.c`, commit 38b7e2be), Copyright (c) 2018-2026, Arm Limited. It is offered under the MIT License or the Apache License 2.0 with the LLVM exception, and is used here under the second, beside Alchem's own Apache License 2.0; by the exception, a program Alchem compiles, which carries the routine, owes no notice of it. The C is written out in assembly; what was changed is said beside the routine.
+

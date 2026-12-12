@@ -231,12 +231,11 @@ compiler does the same (native-floats.alc, "fused multiply-add"):
   parentheses with * at its top returns with its factors still in RCX and
   XMM1, which the call takes (`ne_called`, `ne_inlined`).
 
-The runtime is Go's ARM64 one where it differs: math.Log is log.go as Go
-compiles it for ARM64 (read from the pinned toolchain's code), math.Exp is
-exp_arm64.s, and math.Pow's squaring fuses `x1 *= x1; x1 += x1`
-(spec/float-x86_64.s, `.ifdef ARM`). harness/arm64_floats.py runs 500
-results of 34 forms against the pinned compiler's ARM64 and x86-64 programs
-(where those differ in 42 of them).
+A power is glibc's pow, as on x86-64, in its build for fused multiply-add,
+which glibc's ARM64 build is (spec/alchem-floats.md). harness/arm64_floats.py
+runs 500 results of 38 forms against the pinned compiler's ARM64 and x86-64
+programs (where those differ in 42 of them), and holds the 66 that take a
+power to what Elixir prints.
 
 What is not the same: in a sum of two products Go fuses one of them, and
 which follows the order its CSE pass gives the sum's operands: by the
