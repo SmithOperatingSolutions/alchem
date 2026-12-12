@@ -150,26 +150,46 @@ Range functions and `harness/ranges.py` the programs.
 `a &&& b`, `a ||| b`, `a ^^^ b`, `a <<< n`, `a >>> n` and `~~~a` take
 integers and give one; they stand for `Bitwise.band`, `bor`, `bxor`, `bsl`,
 `bsr` and `bnot`, as the pinned parser rewrites them, and a failed
-assertion writes them as those calls. `|||` and `^^^` bind as `or` does,
-`&&&` as `and`, the shifts as `|>` (tighter than a comparison, looser than
-`<>` and `+`), each to the left; `~~~` takes the value after it as a minus
-does. So `1 ||| 2 == 3` is `1 ||| (2 == 3)` and is rejected, and
-`1 <<< 2 + 1` is 8. They stand wherever an expression does: guards,
+assertion writes them as those calls. They bind as Elixir's do: `|||` as
+`or` does, `&&&` as `and`, the shifts as `|>` (tighter than a comparison,
+looser than `<>` and `+`), and `^^^` tighter than a shift and looser than
+`<>` and `+`; each to the left; `~~~` takes the value after it as a minus
+does. So `1 ||| 2 == 3` is `1 ||| (2 == 3)` and is rejected,
+`1 <<< 2 + 1` is 8, `1 <<< 2 ^^^ 1` is 8 and `1 ||| 2 ^^^ 3` is 1. (The
+pinned parser had `^^^` bind as `or` does, which made
+`1 <<< 2 >>> 1 ||| 16 &&& 255 ^^^ 3` 17 where Elixir gives 18.)
+`tests/elixir/bitwise_operators` holds a table of them to Elixir. They
+stand wherever an expression does: guards,
 module constants and default values, `for` filters, pipes, interpolation.
 
-A shift by a negative count is the opposite shift by its size. Left by 64
-or more gives 0; right keeps the sign, and by 64 or more shifts by 63.
-The code is in line (`nk_bits`): the processor's and, or and exclusive or
-(`dn_emit`, which the library's `Process.__and` and the like share), and
-a few instructions for a shift. Each sign three times is one token
+A shift by a negative count is the opposite shift by its size. Right
+keeps the sign, and by 64 or more shifts by 63. Left, an integer being 64
+bits, fails with `integer overflow` where the result does not fit them, as
+`+` and `*` do and where Elixir's integer grows: `1 <<< 63`, `1 <<< 64`,
+`3 <<< 62` and `1 >>> -64` fail, `-1 <<< 63` is the least integer and 0
+shifted by any count is 0. (It gave 0 or a number of the other sign, as
+the pinned runtime's did.) `Bitwise.bsl` and `bsr`, called or passed on,
+do the same.
+
+Two kinds of program keep a left shift that loses the bits past the 64th,
+and gives 0 from 64 on (`nk_shift_plain`): a compiler entry, which checks
+no arithmetic, and a module of the library, which packs bits with it (a
+float's sign, a hash, the high byte of a word). The compiler's own source
+loses no bit in a shift, since inside `alchem` it is no entry.
+
+The code is in line (`nk_bits`, `nk_shift_code`): the processor's and, or
+and exclusive or (`dn_emit`, which the library's `Process.__and` and the
+like share), and a few instructions for a shift. Each sign three times is
+one token
 (`nk_tripled`), so `|||` is not `||` and `<<<` no comparison; a line that
 ends or starts with one continues the expression.
 
 One difference remains: a shift by the least integer, -9223372036854775808,
 whose size is itself. Upstream's `bitShiftLeft` and `bitShiftRight` call
 each other without end there and the program dies of its stack; the native
-operator shifts by 64 or more the opposite way, and `Bitwise.bsl` written
-in Alchem fails on the negation.
+operator and `Bitwise.bsl` and `bsr` shift by 64 or more the opposite way:
+to the right that is the sign in every bit, to the left 0 of 0 and
+`integer overflow` of any other value.
 
 `harness/gaps.py` holds the programs.
 

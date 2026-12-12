@@ -155,15 +155,21 @@ DURATIONED = re.compile(r'\bDuration\.(?:new!|microseconds|from_iso8601!?|to_iso
 # language_gaps_test.alc, which asserts the reference's failures of them;
 # the suites run the test as it is now).
 ENCODED = re.compile(r'JSON\.encode!?\(JSON\.float\(|\bignore: :whitespace\b|\bURI\.new!?\(|parts: must be at least 1')
+# A shift to the left whose result does not fit 64 bits, which the reference
+# gave the bits that were left of and which fails with integer overflow, as
+# + and * do (an earlier text of bitwise_module_test.alc, which asserts
+# the bits that were left; the suites run the test as it is now).
+SHIFTED = re.compile(r'bits past the sixty-fourth are lost')
 
 
 def elixir_cased(text):
     """Whether a text zips a list written out, changes the case of a rune
     of the special casing, writes a sigil that reads escapes, a float as
-    JSON, Base's ignore: option or URI.new: what alchem gives follows Elixir
-    there."""
+    JSON, Base's ignore: option or URI.new, or shifts past 64 bits: what
+    alchem gives follows Elixir there, or fails where Elixir's integer
+    grows."""
     cased = re.search(r'\b(?:upcase|downcase|capitalize)\b', text) and any(c in text for c in SPECIAL)
-    return bool(ZIPPED.search(text) or cased or SIGILED.search(text) or DURATIONED.search(text) or ENCODED.search(text))
+    return bool(ZIPPED.search(text) or cased or SIGILED.search(text) or DURATIONED.search(text) or ENCODED.search(text) or SHIFTED.search(text))
 
 
 def verify(compiler):

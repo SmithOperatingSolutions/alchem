@@ -50,7 +50,7 @@ CASES=ROOT/'harness/gaps-cases.json.xz'
 DIFFERENCES=ROOT/'harness/gaps-differences.tsv'
 # The most programs that may be listed as differing from Elixir, and the
 # most that may be held to the compiler's own answer.
-LISTED=200
+LISTED=199
 OWN=646
 # Why a listed program differs. Each is wrong (a value Elixir does not give,
 # or one where Elixir fails: to mend), refused (Elixir gives a value and the
@@ -59,13 +59,12 @@ OWN=646
 # docs/elixir-parity.md records it).
 CAUSES={
     # Wrong values: the compiler's program gives a value Elixir does not, or one where Elixir fails.
-    'bitwise-precedence':('wrong','1 <<< 2 >>> 1 ||| 16 &&& 255 ^^^ 3 is 17; Elixir, which binds the bitwise operators otherwise, gives 18'),
     'capture-pipe':('wrong','&(&1 * 2) |> f(4) pipes the capture into f; Elixir reads the pipe as the capture\'s body, and the program fails where the function is printed'),
     'list-index':('wrong','a list indexed by a number, list[0], gives the element; Elixir\'s lists take keys there, and it raises'),
     'normalize-invalid':('wrong','String.normalize of text that is not UTF-8 gives it with U+FFFD in place of the bytes; Elixir gives the bytes as they were'),
     'puts-unit':('wrong','what IO.puts gives is {} in a program that writes types (tuple[], or a type variable); Elixir\'s :ok in one that writes none'),
     'rescue-message':('wrong','a rescue arm that is a name alone, m ->, binds the failure\'s message; Elixir\'s binds the exception'),
-    'shift-64-bit':('wrong','a shift past 64 bits gives 0 or a number of another sign, with no failure; Elixir\'s integer grows (docs/elixir-parity.md has arithmetic past 64 bits fail)'),
+    'shift-64-bit':('documented','a shift whose result does not fit 64 bits fails with integer overflow, as + and * do; Elixir\'s integer grows (docs/elixir-parity.md)'),
     # Refused: Elixir gives a value and the program is not compiled.
     'unreachable-arm':('refused','a case arm no value reaches (after _, or a second arm of one value) is refused, "unreachable case branch"; Elixir warns and runs'),
     # Recorded: by spec/source-capacity.md ("Fixed limits"), docs/elixir-parity.md, and

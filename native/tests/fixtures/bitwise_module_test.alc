@@ -1,4 +1,5 @@
 defmodule BitwiseModuleTest do
+  import Bitwise
   @moduletag area: "Bitwise"
 
   test "band, bor and bxor work bit by bit" do
@@ -19,12 +20,78 @@ defmodule BitwiseModuleTest do
     assert(Bitwise.bnot(9223372036854775807) == -9223372036854775807 - 1)
   end
 
-  test "bsl shifts left, and bits past the sixty-fourth are lost" do
+  test "bsl shifts left" do
     assert(Bitwise.bsl(1, 4) == 16)
     assert(Bitwise.bsl(-1, 1) == -2)
     assert(Bitwise.bsl(1, 62) == 4611686018427387904)
-    assert(Bitwise.bsl(1, 63) == -9223372036854775807 - 1)
-    assert(Bitwise.bsl(1, 64) == 0)
+    assert(Bitwise.bsl(-1, 63) == -9223372036854775807 - 1)
+    assert(Bitwise.bsl(-2, 62) == -9223372036854775807 - 1)
+    assert(Bitwise.bsl(0, 64) == 0)
+    assert(Bitwise.bsl(0, 1000) == 0)
+  end
+
+  # An integer is 64 bits: where Elixir's grows, a shift fails as + and *
+  # do (docs/elixir-parity.md), and never gives the bits that are left.
+  describe "a shift whose result does not fit 64 bits fails with integer overflow" do
+    test "bsl called" do
+      {one, count} = {1, 63}
+      assert_raise("integer overflow", fn -> Bitwise.bsl(one, count) end)
+      assert_raise("integer overflow", fn -> Bitwise.bsl(one, 64) end)
+      assert_raise("integer overflow", fn -> Bitwise.bsl(one, 65) end)
+      assert_raise("integer overflow", fn -> Bitwise.bsl(one, 1000) end)
+      assert_raise("integer overflow", fn -> Bitwise.bsl(3, 62) end)
+      assert_raise("integer overflow", fn -> Bitwise.bsl(-3, 62) end)
+      assert_raise("integer overflow", fn -> Bitwise.bsl(-1, 64) end)
+      assert_raise("integer overflow", fn -> Bitwise.bsl(4611686018427387904, 1) end)
+    end
+
+    test "bsr by a negative count, which shifts left" do
+      {one, count} = {1, -64}
+      assert(Bitwise.bsr(one, -3) == 8)
+      assert(Bitwise.bsr(-1, -63) == -9223372036854775807 - 1)
+      assert(Bitwise.bsr(0, count) == 0)
+      assert_raise("integer overflow", fn -> Bitwise.bsr(one, count) end)
+      assert_raise("integer overflow", fn -> Bitwise.bsr(one, -63) end)
+    end
+
+    test "the operators" do
+      {one, count} = {1, 63}
+      assert(one <<< 62 == 4611686018427387904)
+      assert(-one <<< count == -9223372036854775807 - 1)
+      assert(0 <<< 64 == 0)
+      assert(one >>> -3 == 8)
+      assert(16 <<< -2 == 4)
+      assert_raise("integer overflow", fn -> one <<< count end)
+      assert_raise("integer overflow", fn -> one <<< 64 end)
+      assert_raise("integer overflow", fn -> one <<< 64 ||| 1 end)
+      assert_raise("integer overflow", fn -> 1 <<< 65 end)
+      assert_raise("integer overflow", fn -> one >>> -64 end)
+      assert_raise("integer overflow", fn -> 3 <<< 62 end)
+    end
+
+    test "a shift by the least integer goes the other way by 64 or more" do
+      {one, least} = {1, -9223372036854775807 - 1}
+      assert(one <<< least == 0)
+      assert(-one <<< least == -1)
+      assert(0 >>> least == 0)
+      assert(Bitwise.bsl(-one, least) == -1)
+      assert(Bitwise.bsr(0, least) == 0)
+      assert_raise("integer overflow", fn -> one >>> least end)
+      assert_raise("integer overflow", fn -> Bitwise.bsr(one, least) end)
+    end
+
+    test "the functions passed on" do
+      assert_raise("integer overflow", fn -> Enum.zip_with([1, 1], [3, 64], &Bitwise.bsl/2) end)
+      assert_raise("integer overflow", fn -> Enum.zip_with([1, 1], [-3, -64], &Bitwise.bsr/2) end)
+
+      assert(
+        Enum.zip_with([1, -1, 0], [62, 63, 99], &Bitwise.bsl/2) == [
+          4611686018427387904,
+          -9223372036854775807 - 1,
+          0
+        ]
+      )
+    end
   end
 
   test "bsr shifts right and keeps the sign" do
@@ -45,7 +112,8 @@ defmodule BitwiseModuleTest do
 
   describe "properties" do
     test "the laws of and, or and exclusive or" do
-      check all a <- Gen.integer(), b <- Gen.integer() do
+      check all a <- Gen.integer(),
+                b <- Gen.integer() do
         assert(Bitwise.band(a, b) == Bitwise.band(b, a))
         assert(Bitwise.bor(a, b) == Bitwise.bor(b, a))
         assert(Bitwise.bxor(Bitwise.bxor(a, b), b) == a)
@@ -62,7 +130,8 @@ defmodule BitwiseModuleTest do
     end
 
     test "shifting a small number left and back gives it again" do
-      check all a <- Gen.integer(-1000000, 1000000), count <- Gen.integer(0, 40) do
+      check all a <- Gen.integer(-1000000, 1000000),
+                count <- Gen.integer(0, 40) do
         assert(Bitwise.bsr(Bitwise.bsl(a, count), count) == a)
       end
     end

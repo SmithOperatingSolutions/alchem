@@ -36,7 +36,9 @@ here whose behaviour could differ. The table of times is at the end.
   the operators' code where they are called** (`vs_or`, in front of the
   library's lookup; a piped value included). The operators give what the
   library's functions give for every count, a negative one and one of 64
-  or more included. Anything else under the name (another number of
+  or more included, and fail where they fail: a shift to the left whose
+  result does not fit 64 bits (`spec/alchem-operators.md`). Anything else
+  under the name (another number of
   arguments, another type, `&Bitwise.band/2`) goes the usual way.
 - **`floor`, `ceil`, `trunc` and `round` of a float to an integer are in
   line** when the processor's own conversion says the value fits

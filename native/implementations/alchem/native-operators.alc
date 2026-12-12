@@ -173,9 +173,10 @@ defmodule NativeOperators do
     end
   end
   # The bitwise operators are written with one sign three times: &&& and,
-  # ||| or, ^^^ exclusive or, <<< and >>> shifts, ~~~ complement. As the
-  # pinned parser has them: ||| and ^^^ bind as `or` does, &&& as `and`,
-  # the shifts as |>, all to the left, and ~~~ takes the value after it as
+  # ||| or, ^^^ exclusive or, <<< and >>> shifts, ~~~ complement. As
+  # Elixir has them: ||| binds as `or` does, &&& as `and`, the shifts as
+  # |>, and ^^^ tighter than those and than a comparison and looser than
+  # <>, ++, .. and +; all to the left, and ~~~ takes the value after it as
   # a minus does. They stand for the functions of Bitwise.
   def nk_tripled(source: bytes, pos: integer): integer do
     value = byte_at(source,pos)
@@ -190,21 +191,63 @@ defmodule NativeOperators do
     value = byte_at(source,start)
     if start < 0 do 0 else if nk_tripled(source,start) == 0 do 0 else if (value-Enum.at(which,0,0))*(value-Enum.at(which,1,0)) == 0 do value else 0 end end end
   end
-  # left op right for two integers. Both wait on the stack; and, or and
-  # exclusive or are the processor's (dn_emit, which the library's own
-  # Process.__and and the like use too). A shift by a negative count is
-  # the opposite shift by its size; left by 64 or more gives 0, right by 64
-  # or more shifts by 63, and right keeps the sign, as Go's do for
-  # Bitwise.bsl and Bitwise.bsr.
-  def nk_bits(left: bytes, right: bytes, sign: integer): bytes do
-    code = if sign == 38 do dn_emit(8) else if sign == 124 do dn_emit(9) else if sign == 94 do dn_emit(7) else
-      if sign == 60 do b[89,88,72,133,201,121,5,72,247,217,235,15,72,131,249,64,115,5,72,211,224,235,18,49,192,235,14,72,131,249,63,118,5,185,63,0,0,0,72,211,248] else
-        b[89,88,72,133,201,121,20,72,247,217,235,0,72,131,249,64,115,5,72,211,224,235,18,49,192,235,14,72,131,249,63,118,5,185,63,0,0,0,72,211,248]
+  # What ^^^ joins: a sum, or sums joined by <>, ++, -- or .. (nk_join_tail).
+  def nk_xor(source: bytes, pos: integer, env: bytes, table: bytes, depth: integer): bytes do
+    nk_xor_tail(source,nk_join_tail(source,nc_sum(source,pos,env,table,depth),env,table,depth,1024),env,table,depth,1024)
+  end
+  # budget: how many more the chain may hold, as a chain of any operator.
+  def nk_xor_tail(source: bytes, left: bytes, env: bytes, table: bytes, depth: integer, budget: integer): bytes do
+    if nc_pos(left) < 0 do b[] else
+      pos = nc_start(source,nc_pos(left))
+      if nk_bit_at(source,pos,b[94,94]) == 0 do left else
+        if budget <= 0 do b[] else
+          nk_xor_tail(source,nk_bits(left,nk_join_tail(source,nc_sum(source,pos+3,env,table,depth),env,table,depth,1024),94),env,table,depth,budget-1)
+        end
       end
-    end end end
+    end
+  end
+  # left op right for two integers, op one of &&& ||| ^^^. Both wait on the
+  # stack; and, or and exclusive or are the processor's (dn_emit, which the
+  # library's own Process.__and and the like use too).
+  def nk_bits(left: bytes, right: bytes, sign: integer): bytes do
+    nk_bits_with(left,right,if sign == 38 do dn_emit(8) else if sign == 124 do dn_emit(9) else dn_emit(7) end end)
+  end
+  def nk_bits_with(left: bytes, right: bytes, code: bytes): bytes do
     if nc_pos(left) < 0 do b[] else if nc_pos(right) < 0 do b[] else if nw_marked(left) > 0 do b[] else if nj_integer(left)*nj_integer(right) == 0 do b[] else
       nc_result(nc_pos(right),nc_join(Enum.concat(nc_code(left),b[80]),Enum.concat(nc_code(right),b[80]),code))
     end end end end
+  end
+  # left <<< right or left >>> right (sign 60 or 62), the operator at pos;
+  # plain is nk_shift_plain's word. (Six parameters, the most the seed
+  # frontend takes of a function.)
+  def nk_shift(table: bytes, pos: integer, left: bytes, right: bytes, sign: integer, plain: integer): bytes do
+    nk_bits_with(left,right,nk_shift_code(table,pos,sign,plain))
+  end
+  # 1 where a shift loses the bits past the 64th as the processor does: in
+  # a compiler entry, which checks no arithmetic (nk_checked), and in a
+  # module of the library, which packs bits so (a float's sign, a hash, the
+  # high byte of a word).
+  def nk_shift_plain(source: bytes, env: bytes, table: bytes): integer do
+    if nz_on(table) == 0 do 1 else nn_library(source,env,table) end
+  end
+  # The code of a shift: the count is on the stack above the value. A shift
+  # by a negative count is the opposite shift by its size; right keeps the
+  # sign, and by 64 or more shifts by 63. Left, an integer being 64 bits:
+  # 0 stays 0 whatever the count; any other value by 64 or more, or one that
+  # does not come back when what it gave is shifted right again, does not
+  # fit, and the program fails with integer overflow at pos, as + and * do
+  # (nk_checked), where Elixir's integer grows. Where plain is 1 the bits
+  # past the 64th are lost and left by 64 or more gives 0.
+  def nk_shift_code(table: bytes, pos: integer, sign: integer, plain: integer): bytes do
+    if plain == 1 do
+      if sign == 60 do b[89,88,72,133,201,121,5,72,247,217,235,15,72,131,249,64,115,5,72,211,224,235,18,49,192,235,14,72,131,249,63,118,5,185,63,0,0,0,72,211,248] else
+        b[89,88,72,133,201,121,20,72,247,217,235,0,72,131,249,64,115,5,72,211,224,235,18,49,192,235,14,72,131,249,63,118,5,185,63,0,0,0,72,211,248]
+      end
+    else
+      left = nc_join(b[72,133,192,116,47,72,131,249,63,119,22,72,137,194,72,211,224,80,72,211,248,72,41,208,72,137,194,88,72,133,210,116,19],nz_fail(table,pos,3),b[235,14])
+      right = b[72,131,249,63,118,5,185,63,0,0,0,72,211,248]
+      if sign == 60 do nc_join(b[89,88,72,133,201,121,5,72,247,217,235,54],left,right) else nc_join(b[89,88,72,133,201,121,57,72,247,217],left,right) end
+    end
   end
   # ~~~value.
   def nk_bnot(source: bytes, pos: integer, env: bytes, table: bytes, depth: integer): bytes do
