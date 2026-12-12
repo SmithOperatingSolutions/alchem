@@ -12,7 +12,10 @@ what the pinned compiler's x86-64 program prints. Those are kept in
 harness/arm64-floats.json; with build/dev/alchem-upstream at hand
 `--freeze` makes them again, but for the results the pinned compiler gave
 as an infinity or a NaN: each call is rescued, and where Elixir's
-arithmetic fails, as Alchem's does, the line is ArithmeticError.
+arithmetic fails, as Alchem's does, the line is ArithmeticError. Nor for
+the forms that take a power: a power is glibc's pow, as Elixir's :math.pow
+is (spec/float-x86_64.s), on ARM64 its build for fused multiply-add, and
+those lines hold what Elixir prints for them.
 
 The one form left out is a sum of two products: which of them Go fuses
 follows how its CSE numbers every value of the function the sum is inlined
@@ -118,7 +121,7 @@ def verify(compiler):
             want = frozen[name]
             lines = [(i, w, g) for i, (w, g) in enumerate(zip(want[1].split('\n'), got[1].split('\n'))) if w != g]
             assert got == want, (name, got[0], want[0], lines[:5], got[2][:300])
-    print(f'PASS arm64_floats: {len(frozen["arm64"][1].splitlines())} float results of {len(FORMS)} forms (fused multiply-adds, Log, Exp, Pow)'
+    print(f'PASS arm64_floats: {len(frozen["arm64"][1].splitlines())} float results of {len(FORMS)} forms (fused multiply-adds; powers as Elixir prints them)'
           ' as the pinned compiler\'s ARM64 and x86-64 programs print them')
 
 

@@ -14,7 +14,7 @@ trace) and 98 it rejects.
 | `float` in annotations | parameters, results, bindings, fields, type arguments |
 | literals | digits on both sides of the point, underscores between the digits before it, an optional exponent `e`, sign, digits: `1.5`, `1_000.25`, `1.0e3`, `2.5e-7`. `1..3` is a range and `1.` and `1.5e` are no floats. A literal too large for 64 bits is rejected; one too small is zero |
 | `+` `-` `*` `/` | two floats; `1 + 1.5` is rejected. `/` by `0.0` or `-0.0` ends the program with `division by zero`, naming the operator. Nothing is checked for overflow: results may be `+Inf`, `-Inf` and `NaN` |
-| `**` | two floats: Go's `math.Pow` |
+| `**` | two floats: glibc's `pow`, as Elixir's `:math.pow` is on Linux (below) |
 | unary `-` | flips the sign, also of zero |
 | `==` `!=` `<` `<=` `>` `>=` | IEEE: `NaN` equals and orders nothing, `0.0 == -0.0` |
 | `to_string`, `"#{x}"`, `Float.to_string` | the shortest digits that read back as the value, in exponent form when that is strictly shorter or the value is at least 2**53: `1000.0` is `1.0e3`, `1250.0` is `1250.0`; `+Inf`, `-Inf`, `NaN` |
@@ -95,10 +95,21 @@ adds the runtime. EAX selects the operation.
   error (Dekker's product, in place of Go's fused multiply-add: the same
   value), and for products of 2**52 or more the pinned function's exact
   path: a 128-bit product, then the ratio division.
-- `**` and `Float.pow`: Go's `math.Pow`, `frexp` and `ldexp`, with its amd64
-  `Exp` and `Log` routines instruction for instruction. `Exp` uses fused
-  multiply-add when the processor and the system have it (CPUID and XGETBV,
-  as Go decides), since the two paths differ in the last bit.
+- `**`, `Float.pow` and `:math.pow`: glibc's `pow` (the routine of Arm's
+  optimized-routines, docs/provenance.md), which Elixir's `:math.pow`
+  calls on Linux: log(x) to about 68 bits from a table of 128 parts, y
+  times it with the product's rounding kept, and exp of that from a table
+  of 2^(i/128). glibc has two x86-64 builds of it, one where the processor
+  has fused multiply-add, compiled so that a product beside a sum is one
+  fused operation, and one for SSE2; the two differ in the last bit of
+  about one result in a thousand, so both are here, chosen as glibc
+  chooses (cpuid's FMA, AVX and OSXSAVE, and XGETBV; ARM64's cpuid
+  reports FMA, as glibc's ARM64 build fuses). Checked against Elixir on
+  20,484 pairs (none differs; Go's `math.Pow`, which stood here before,
+  gave another last digit for 13,334 of them, and for a base below the
+  normal floats another value) and against both of glibc's builds on two
+  million more. `:math.sqrt` is the square root rounded once (`sqrtsd`),
+  which `pow(x, 0.5)` is not for about one float in a thousand.
 - `inspect` reaches the runtime through the description of the value's type:
   a float's node (tag 24) holds the address of the runtime's table entry, and
   the inspect routine jumps there to append the text.
