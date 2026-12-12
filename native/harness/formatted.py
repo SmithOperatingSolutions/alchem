@@ -13,9 +13,9 @@ are written there, none written for this check. Of each:
 
 settled is checked of every program wherever the gate fixtures runs
 (harness/fixtures.py), the programs formatted a part at a time by one
-alchem; ran of one program in STEP there, and of every one in the nightly
-and requested runs (ALCHEM_EVERY_GATE), since a program compiled and run
-takes some forty times what formatting it takes.
+alchem; ran of one program in STEP there and of those of ALWAYS, and of
+every one in the nightly and requested runs (ALCHEM_EVERY_GATE), since a
+program compiled and run takes some forty times what formatting it takes.
 
 harness/formatted-known.tsv lists the programs that fail one of these,
 each with which and why. A program not listed must pass; one listed must
@@ -36,6 +36,10 @@ PARTS = 8
 # Of the programs of tests/elixir, in the order of their names, one in STEP
 # is run formatted on a pull request.
 STEP = 54
+# And these every time: programs whose text alchem fmt writes anew where
+# a mistake of its would change what they mean (brackets it takes away
+# before an operator, a sign after a call written without brackets).
+ALWAYS = ('bare_operators',)
 
 
 def corpus():
@@ -118,7 +122,7 @@ def still(alchem, base, env):
 
 def programs(every):
     """The programs of tests/elixir run formatted: every one, or one in
-    STEP of them as Alchem writes them, and those listed as differing."""
+    STEP of them as Alchem writes them, those of ALWAYS as both write them, and those listed as differing."""
     stems = sorted(path.stem for path in elixir_programs.PROGRAMS.glob('*.alc'))
     listed = known()
     chosen = []
@@ -128,7 +132,7 @@ def programs(every):
             kind = listed.get(path, ('', ''))[0]
             if kind in ('refused', 'unsettled') or (suffix == '.exs' and stem in elixir_programs.WRITTEN):
                 continue
-            if every or kind == 'differs' or (k % STEP == 0 and suffix == '.alc'):
+            if every or kind == 'differs' or (k % STEP == 0 and suffix == '.alc') or stem in ALWAYS:
                 chosen.append(path)
     return chosen
 

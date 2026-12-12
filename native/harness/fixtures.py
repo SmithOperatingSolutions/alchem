@@ -978,6 +978,16 @@ def verify(compiler, part=None):
                 _, done = program('refused-' + name, f'defmodule M do\n  def main() do\n    IO.inspect({call})\n  end\nend\n', ['check'], None)
                 assert done.returncode != 0 and said in done.stdout + done.stderr, (name, done.stdout, done.stderr)
 
+        def refused_signed():
+            # x -1, a - against the number after a space: Elixir reads a
+            # call of x with -1 and refuses it of a variable, and so is
+            # it refused here, with what to write. (f -1 of a function
+            # is the call: bare_assert_test.)
+            said = 'a - that stands against what follows it, after a space, starts what a is called with, and a is a binding: put a space after the - to subtract'
+            for name, line, column in (('signed', 'IO.inspect(a -1)', 18), ('signed_tested', 'if a -n > 3 do IO.puts("y") end', 13)):
+                _, done = program('refused-' + name, f'defmodule M do\n  def main() do\n    a = 5\n    n = 1\n    {line}\n    IO.inspect(a - n)\n  end\nend\n', ['check'], None)
+                assert done.returncode != 0 and f'm.alc:5:{column}: {said}' in done.stdout + done.stderr, (name, done.stdout, done.stderr)
+
         def refused_apart():
             # == and != of two values whose types differ only in which
             # numbers are integers and which floats: Elixir compares those
@@ -1206,7 +1216,7 @@ def verify(compiler, part=None):
         checked += [references, held, kept, kept_guards, kept_fitting, kept_functions, kept_forms, kept_spelled, kept_typed, kept_with, settled, kept_keyword_blocks, refused_logic, refused_keys, refused_tested, refused_not_lists, together, regexes, flunk_marks, fetched, kv]
         checked += [refused_tuples]
         checked += [refused_apart, refused_defaults]
-        checked += [refused_unwritten]
+        checked += [refused_unwritten, refused_signed]
 
         # alchem fmt over the repository's own programs
         # (harness/formatted.py): each formatted in one pass that --check

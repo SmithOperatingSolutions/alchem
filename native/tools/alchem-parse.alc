@@ -170,10 +170,41 @@ defmodule AlchemParse do
     # (And one that starts with a bracket: assert (a + b) * 2 == c.)
     asserted = t.text in ["assert", "refute"] and (next.text in ["not", "true", "false", "nil", "!", "["] or next.kind in ["[", "!", "("])
     # (A string that interpolates is a string: IO.puts "n is #{n}".)
-    starts = asserted or next.kind in ["string", "template", "integer", "float", "atom", "%Name", "%{", "sigil", "{"] or (next.kind == "identifier" and not (next.text in words))
+    # (A sign that stands against what it signs, after a space, is that
+    # value's: f -x is f(-x) and f - x a subtraction, as Elixir tells
+    # them apart. ~~~x, !x and not x are a value's in any place; x not in
+    # list is not one.)
+    signed = next.kind == "operator" and ((next.text == "-" and ahead(p, 1).line == next.line and ahead(p, 1).column == next.column + 1) or next.text == "~~~" or (next.text == "not" and ahead(p, 1).text != "in"))
+    # (A bracket after a space that an operator follows starts the
+    # argument: f (a + b) * c is f((a + b) * c).)
+    bracketed = next.kind == "(" and bracket_starts?(tl(p.rest), 1)
+    starts = asserted or signed or bracketed or next.kind in ["string", "template", "integer", "float", "atom", "%Name", "%{", "sigil", "{"] or (next.kind == "identifier" and not (next.text in words))
     # f [1] is a call and f[1] an access: a space follows the name.
     spaced = next.column > t.column + String.length(t.text)
     not new_line?(p) and next.line == t.line and spaced and starts and not (t.text in words) and not p.probing and t.text != "_" and not String.starts_with?(t.text, "_") and AlchemTypeNames.variable?(String.replace(List.last(String.split(t.text, "."), t.text), "?", "")) == true and not (next.kind == "identifier" and ahead(p, 1).kind == "->")
+  end
+  # Whether the bracket that opens before rest, after a name and a space,
+  # starts what the name is called with, as Elixir reads f (a + b) * c:
+  # what it holds is one expression, with no comma of its own, and an
+  # operator of two sides follows on its line the bracket that closes it.
+  # (f (a, b) and f (a) are the call written with a space, as before.)
+  def bracket_starts?(rest: list[AlchemLexer.Token], depth: integer): boolean do
+    case rest do
+      [] -> false
+      [t | more] ->
+        if t.kind in ["(", "[", "{", "%{", "<<"] do bracket_starts?(more, depth + 1) else
+          if t.kind in [")", "]", "}", ">>"] do
+            if depth > 1 do bracket_starts?(more, depth - 1) else
+              case more do
+                [after | _] -> t.kind == ")" and after.line == t.line and (precedence(after) > 0 or after.text in ["||", "&&"])
+                [] -> false
+              end
+            end
+          else
+            if t.kind == "EOF" or (t.kind == "," and depth == 1) do false else bracket_starts?(more, depth) end
+          end
+        end
+    end
   end
   def new_line?(p: P): boolean do
     p.last.line > 0 and peek(p).line > p.last.line
@@ -1637,7 +1668,9 @@ end
         else
           # (assert (a + b) * 2 == c: the bracket after a space starts
           # what is asserted, as Elixir reads it, not assert's arguments.)
-          if peek(p).kind == "(" and not new_line?(p) and not (t.text in ["assert", "refute"] and bare_call?(p, t)) do
+          # (And so in any call a bracket after a space starts what it is
+          # given where an operator follows it: f (a + b) * c.)
+          if peek(p).kind == "(" and not new_line?(p) and not bare_call?(p, t) do
             with ok({args, p1}) <- call_arguments(adv(p)) do ok({set(named, [{"Kind", s("call")}, {"Args", made(args)}]), p1}) else
   error(why) -> error(why)
 end
@@ -1645,7 +1678,10 @@ end
             # raise "message", IO.puts x, f a, b: a call written without
             # brackets, as Elixir takes one, its arguments to the line's end.
             if bare_call?(p, t) do
-              with ok({args, p1}) <- expression_list(p, []) do ok({set(named, [{"Kind", s("call")}, {"Op", s("bare")}, {"Args", made(args)}]), p1}) else
+              # (f -x: kept as written so, for what is said where f is a
+              # binding and no function.)
+              signed = if peek(p).text == "-" and peek(p).kind == "operator" do [{"Signed", b(true)}] else [] end
+              with ok({args, p1}) <- expression_list(p, []) do ok({added(set(named, [{"Kind", s("call")}, {"Op", s("bare")}, {"Args", made(args)}]), signed), p1}) else
                 error(why) -> error(why)
               end
             else ok({named, p}) end
