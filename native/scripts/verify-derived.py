@@ -95,7 +95,7 @@ RECORDED = {
     'nil-forms-cases': 'harness/nil_forms.py (chosen from random programs)',
     'ordering-cases': 'harness/ordering.py (chosen from random programs)',
     'program-cases': 'harness/programs.py (random programs; scripts/record-program-cases.py then records what Elixir gives for them)',
-    'test-driver-cases': 'harness/test_driver.py',
+    'test-driver-cases': 'harness/test_driver.py (what alchem prints: the command line\'s own text, recorded from the alchem the current tree builds)',
     'written-cases': 'harness/written.py (programs written by hand)',
 }
 

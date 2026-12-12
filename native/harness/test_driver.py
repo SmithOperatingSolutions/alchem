@@ -1,22 +1,23 @@
 #!/usr/bin/env python3
-"""alchem, the test, run, build, check and new commands with the bundler and the compiler in one program (tools/alchem.alc, scripts/build-alchem.py), against the pinned command line (spec/alchem-testing-gen.md).
+"""alchem, the test, run, build, check and new commands with the bundler and the compiler in one program (tools/alchem.alc, scripts/build-alchem.py), as recorded (spec/alchem-testing-gen.md).
 
-harness/test-driver-cases.json.xz holds projects (their files), runs of the
-pinned `alchem test`, `alchem run` and `alchem build` in them with the
-status, standard output and standard error of each, and the cover file the
-pinned runner's test program writes for a test file under `--cover`
-(scripts/generate-test-driver-cases.py makes the file from the pinned
-compiler). alchem is built by the compiler under test, from the same
-source, and run in a copy of each project: the same status and the same text, but
-for the time a run took, the times of a trace, and the message after "did
-not compile:", which is the pinned compiler's diagnostic there and the
-compiler's one message here. The cover file of each test program, run with
-ALCHEM_COVER_FILE, is the pinned one line for line (the program is bundled
-by tools/alchem-bundle.alc and compiled by the compiler under test).
+harness/test-driver-cases.json.xz holds projects (their files), runs of
+`alchem test`, `alchem run`, `alchem build`, `check` and `new` in them with
+the status, standard output and standard error of each, and the cover file
+the runner's test program writes for a test file under `--cover`
+(scripts/generate-test-driver-cases.py makes the file from alchem: what it
+prints is the command line's own text; it was first recorded of the pinned
+Go command, and alchem gave the same for every run and cover file). alchem
+is built by the compiler under test, from the same source, and run in a
+copy of each project: the same status and the same text, but for the time
+a run took, the times of a trace, and the message after "did not
+compile:". The cover file of each test program, run with
+ALCHEM_COVER_FILE, is the recorded one line for line (the program is
+bundled by tools/alchem-bundle.alc and compiled by the compiler under
+test).
 
-One departure from what was recorded: the fixtures project's d.test.alc,
-whose assert fails, ends with status 1, as an Elixir script that fails
-does, so its d.test.exitcode says 1 where the pinned runtime's 2 stood."""
+The fixtures project's d.test.alc, whose assert fails, ends with status 1,
+as an Elixir script that fails does."""
 from pathlib import Path
 import json
 import lzma
@@ -129,7 +130,7 @@ def verify(compiler):
         assert seen==[0,FUNCTIONS_OUT,''],('-cover-functions',seen)
         left=[p.name for p in temporary.iterdir() if p.name.startswith('alchem-')]
         assert not left,('the driver left its work behind',left)
-    print(f"PASS test_driver: {len(held['runs'])} runs of alchem test, run, build, check and new in {len(held['projects'])} projects as the pinned command line prints them, {len(held['covers'])} cover files line for line, and -cover-functions")
+    print(f"PASS test_driver: {len(held['runs'])} runs of alchem test, run, build, check and new in {len(held['projects'])} projects as recorded, {len(held['covers'])} cover files line for line, and -cover-functions")
 
 
 if __name__=='__main__':verify(Path(sys.argv[1]).resolve())

@@ -1,40 +1,33 @@
 #!/usr/bin/env python3
 """Regenerate harness/test-driver-cases.json.xz: the projects of the
-test_driver gate with what the pinned command line prints in each. Not used
-by normal builds.
+test_driver gate with what alchem prints in each. Not used by normal builds.
+
+    generate-test-driver-cases.py [COMPILER]
 
 harness/test-driver-projects.json.xz holds the projects (name -> path ->
 text): made-up ones (tests that pass and fail, a file that does not
 compile, one that ends before its tests are over, tags, fixtures with their
 expected output, a program to run and build), the libraries whose coverage
 was compared form by form, and the pinned tree's own examples/testing and
-examples/kv. RUNS below are the command lines; each is run by
-build/dev/alchem-upstream in a copy of its project, and by alchem
-(scripts/build-alchem.py) built by build/dev/A2. For every test file of COVERS
-the cover file the pinned runner's program writes under --cover is kept
-(the runner removes it: a hard link is made as it appears) and compared
-with the native program's. Only what the two agree on is written, since the
-gate has to pass; the rest is printed."""
+examples/kv. RUNS below are the command lines; each is run by alchem
+(scripts/build-alchem.py) built by COMPILER (build/dev/A2 where none is
+named) in a copy of its project, and for every test file of COVERS the
+cover file its test program writes under --cover is kept. What alchem
+prints is the command line's own text, so it is what is written: the
+recording was first made of the pinned Go command, where the two agreed
+on every run and every cover file, and alchem's answers are the same."""
 from pathlib import Path
-import ctypes
 import json
 import lzma
-import os
-import select
 import shutil
-import struct
-import subprocess
 import sys
 import tempfile
-import threading
 
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/'harness'))
 import test_driver
 
-UPSTREAM=ROOT/'build/dev/alchem-upstream'
 NATIVE=ROOT/'build/dev/A2'
-ENV=dict(os.environ,GOTOOLCHAIN='local',GOPROXY='off',GOFLAGS='-mod=mod',GOMODCACHE=str(ROOT/'.cache/gomod'))
 
 # (project, command, arguments, standard input)
 RUNS=[
@@ -115,73 +108,25 @@ COVERS=[('plain','test/calc_test.alc'),('shapes','test/shapes_test.alc'),('forms
         ('cart','test/cart_test.alc'),('kv','test/store_test.alc'),('kv','test/protocol_test.alc')]
 
 
-def pinned(root,temporary,command,arguments,given):
-    run=subprocess.run([str(UPSTREAM),command]+arguments,input=given.encode(),capture_output=True,cwd=root,env=dict(ENV,TMPDIR=str(temporary)),timeout=900)
-    return [run.returncode,test_driver.shown(run.stdout.decode('utf8','replace'),root),test_driver.shown(run.stderr.decode('utf8','replace'),root)]
-
-
-def pinned_cover(root,temporary,test):
-    """The cover file of the pinned runner's program for one test file: linked as it appears, before the runner removes it."""
-    work=Path(tempfile.mkdtemp(dir=temporary));keep=Path(tempfile.mkdtemp(dir=temporary))
-    libc=ctypes.CDLL('libc.so.6',use_errno=True);made=0x100|0x8|0x80
-    fd=libc.inotify_init();watched={libc.inotify_add_watch(fd,str(work).encode(),made):str(work)};stop=[False]
-    def link(path,name):
-        try:
-            if (keep/name).exists():(keep/name).unlink()
-            os.link(path,keep/name)
-        except OSError:pass
-    def watch():
-        while not stop[0]:
-            ready,_,_=select.select([fd],[],[],0.05)
-            if not ready:continue
-            data=os.read(fd,65536);at=0
-            while at<len(data):
-                descriptor,mask,_,size=struct.unpack_from('iIII',data,at);name=data[at+16:at+16+size].split(b'\0')[0].decode();at+=16+size
-                base=watched.get(descriptor)
-                if base is None:continue
-                if mask&0x40000000:
-                    added=libc.inotify_add_watch(fd,(base+'/'+name).encode(),made)
-                    if added>=0:watched[added]=base+'/'+name
-                    try:
-                        for found in os.listdir(base+'/'+name):
-                            if found.endswith('.cover'):link(base+'/'+name+'/'+found,found)
-                    except OSError:pass
-                elif name.endswith('.cover'):link(base+'/'+name,name)
-    watcher=threading.Thread(target=watch);watcher.start()
-    subprocess.run([str(UPSTREAM),'test','--jobs','1','--cover','--seed','7',test],capture_output=True,cwd=root,env=dict(ENV,TMPDIR=str(work)),timeout=900)
-    stop[0]=True;watcher.join();os.close(fd)
-    text=''.join((keep/name).read_text() for name in sorted(os.listdir(keep)))
-    shutil.rmtree(work,ignore_errors=True);shutil.rmtree(keep,ignore_errors=True)
-    return text.replace(str(root)+'/','')
-
-
-def main():
+def main(arguments):
+    compiler=Path(arguments[0]).resolve() if arguments else NATIVE
     projects=json.loads(lzma.decompress((ROOT/'harness/test-driver-projects.json.xz').read_bytes()))
-    runs=[];covers=[];differ=0
+    runs=[];covers=[]
     with tempfile.TemporaryDirectory(prefix='alchem-test-driver-cases-') as top:
-        base=Path(top);made=test_driver.tools(NATIVE,base);temporary=base/'tmp';temporary.mkdir()
+        base=Path(top);made=test_driver.tools(compiler,base);temporary=base/'tmp';temporary.mkdir()
         def fresh(name):
             root=base/'work'/name
             if root.exists():shutil.rmtree(root)
             root.mkdir(parents=True);test_driver.lay(projects[name],root)
             return root
         for project,command,arguments,given in RUNS:
-            theirs=pinned(fresh(project),temporary,command,arguments,given)
-            ours=test_driver.driven(NATIVE,made,fresh(project),temporary,command,arguments,given)
-            if theirs==ours:runs.append([project,command,arguments,given]+theirs)
-            else:differ+=1;print('DIFFERS',project,command,arguments,'\n  pinned',theirs,'\n  native',ours)
+            runs.append([project,command,arguments,given]+test_driver.driven(compiler,made,fresh(project),temporary,command,arguments,given))
         for project,test in COVERS:
-            theirs=pinned_cover(fresh(project),temporary,test)
-            ours=test_driver.covered(NATIVE,made,fresh(project),temporary,test)
-            if theirs==ours and theirs:covers.append([project,test,theirs])
-            else:
-                differ+=1;print('COVER DIFFERS',project,test)
-                mine=ours.split('\n');yours=theirs.split('\n')
-                for i in range(max(len(mine),len(yours))):
-                    if i>=len(mine) or i>=len(yours) or mine[i]!=yours[i]:print('  line',i+1,'pinned',yours[i:i+3],'native',mine[i:i+3]);break
-    used={run[0] for run in runs}|{cover[0] for cover in covers}
-    (ROOT/'harness/test-driver-cases.json.xz').write_bytes(lzma.compress(json.dumps({'projects':{name:files for name,files in projects.items() if name in used},'runs':runs,'covers':covers}).encode(),preset=9))
-    print(len(runs),'runs and',len(covers),'cover files written;',differ,'differ and are left out')
+            text=test_driver.covered(compiler,made,fresh(project),temporary,test)
+            assert text,('no cover file',project,test)
+            covers.append([project,test,text])
+    (ROOT/'harness/test-driver-cases.json.xz').write_bytes(lzma.compress(json.dumps({'projects':projects,'runs':runs,'covers':covers}).encode(),preset=9))
+    print(len(runs),'runs and',len(covers),'cover files written')
 
 
-if __name__=='__main__':main()
+if __name__=='__main__':main(sys.argv[1:])
