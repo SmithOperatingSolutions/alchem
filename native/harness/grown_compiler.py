@@ -37,8 +37,13 @@ def verify(frontend,backend,compiler):
     # once held: the limit is 65,535 and the source limit comes first.
     # As many as leave each one room for its hundred bytes: the compiler's
     # own source grows with the library it holds, and what is left for data
-    # shrinks.
-    functions=min(6000,(LIMIT-len(text.encode()))//620)
+    # shrinks. And no more than 2,500: the seed frontend lowers the source in
+    # parts of at most 1 MiB, each the body of some functions beside a stub
+    # of every other, so each data function's stub (about 70 bytes) stands in
+    # every part, and 6,000 of them left too little room for the largest of
+    # the compiler's own (the float runtime's data, 356 KB as the frontend
+    # reads it, with the tables of glibc's pow).
+    functions=min(2500,(LIMIT-len(text.encode()))//620)
     source=grown(text,LIMIT,functions)
     assert count+functions>4096
     assert len(source.encode())>4*boot.FRONTEND_LIMIT-2,'the grown source is past the pinned parser several times over'
