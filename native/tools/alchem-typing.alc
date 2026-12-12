@@ -12628,7 +12628,7 @@ defmodule AlchemTyping do
     if not (kind in ["bind", "output", "assert", "call", "yield", "return", "case", "if"]) do error(skip("statement " <> kind)) else
       if message != "" do error(at(s, message)) else
         if kind == "return" and f.yielding do error(at(s, "return cannot be used inside an if or case that produces a value")) else
-          expected = if kind == "bind" do declared else
+          expected = if kind == "bind" do (if declared != "" do declared else bound_result(c, s, scope, f) end) else
             if kind == "return" and result == "?" do widened_infer(c, g(s, "Expr"), scope, f) else
               if kind == "return" and result != "void" do result else
                 if kind == "yield" do (if f.yield == "" and f.hinting do f.hint else f.yield end) else "" end
@@ -13613,6 +13613,33 @@ defmodule AlchemTyping do
     arms = Enum.filter(its(statement, "Arms"), fn arm -> tx(arm, "Kind") != "after" end)
     if Enum.any?(arms, fn arm -> tx(arm, "Kind") == "else" end) do "plain" else
       tails_joined([tail_tags(returns_of(its(statement, "Then"))) | Enum.map(arms, fn arm -> tail_tags(returns_of(its(arm, "Body"))) end)])
+    end
+  end
+  # A name bound to an if, a case or a try whose ways out are {:ok, value}
+  # and {:error, reason}: a result of the two, as a function's whose result
+  # is learned (result_inferred), written after the name for the compiler
+  # (-52); "" for any other binding.
+  def bound_result(c: Ctx, s: AlchemJson.J, scope: map[string, string], f: Flow): string do
+    p = g(s, "Pattern")
+    e = g(s, "Expr")
+    body = case tx(e, "Kind") do
+      "value" -> finals(its(e, "Body"), "return")
+      "try" -> [with_kind(s, "return")]
+      _ -> []
+    end
+    if tx(p, "Kind") != "name" or body == [] or tail_tags(body) != "tagged" or only_ok?(body) do "" else
+      nothing: list[Note] = []
+      scratch = held(Agent.start(fn -> nothing end))
+      walked = block(%Ctx{c | notes: scratch}, body, scope, "?", %Flow{f | yielding: false, yield: "", inferring: true, infer: "result[?,?]", shaping: false})
+      Agent.stop(scratch)
+      case walked do
+        ok({_, after}) ->
+          if not String.starts_with?(after.infer, "result[") or String.contains?(after.infer, "?") do "" else
+            note(c, Note.tagged(current_source(c), num(p, "Line"), num(p, "Column"), "bound\u{1F}" <> after.infer, -52))
+            after.infer
+          end
+        error(_) -> ""
+      end
     end
   end
   def tails_joined(found: list[string]): string do
