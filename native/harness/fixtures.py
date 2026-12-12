@@ -967,6 +967,31 @@ def verify(compiler, part=None):
                 _, done = program('refused-' + name, f'defmodule M do\n  def main() do\n    IO.inspect({call})\n  end\nend\n', ['check'], None)
                 assert done.returncode != 0 and said in done.stdout + done.stderr, (name, done.stdout, done.stderr)
 
+        def refused_indexed():
+            # A list is not indexed with [ ], as Elixir's Access indexes
+            # none (ArgumentError when run): refused with its place and
+            # Enum.at to write. elem of a list is refused too (Elixir's
+            # raises ArgumentError, "not a tuple"). A keyword list's atom
+            # keys and a map's keys are still read with [ ]: the Elixir
+            # program access_forms.
+            said = 'a list is not indexed with [ ], as Elixir\'s Access indexes no list: write Enum.at(list, index)'
+            cases = [('index_literal', '    IO.inspect([1, 2, 3][0])\n', f'm.alc:3:25: {said}'),
+                     ('index_name', '    xs = [10, 20]\n    i = 1\n    IO.inspect(xs[i])\n', f'm.alc:5:18: {said}'),
+                     ('index_sum', '    xs = [10, 20]\n    i = 0\n    IO.inspect(xs[i + 1])\n', f'm.alc:5:18: {said}'),
+                     ('index_called', '    f: fn[integer, integer] = fn x -> x + 1 end\n    IO.inspect([f][0].(3))\n', f'm.alc:4:19: {said}'),
+                     ('index_field', '    l = [%{run: 1}]\n    IO.inspect(l[0].run)\n', f'm.alc:4:17: {said}'),
+                     ('index_nested', '    nested = [[1, 2], [3]]\n    IO.inspect(nested[1][0])\n', f'm.alc:4:22: {said}'),
+                     ('elem_list', '    IO.inspect(elem([1, 2], 0))\n', 'm.alc:3:16: elem needs a tuple, found list[integer]')]
+            for name, body, text in cases:
+                _, done = program('refused-' + name, 'defmodule M do\n  def main() do\n' + body + '  end\nend\n', ['check'], None)
+                assert done.returncode != 0 and text in done.stdout + done.stderr, (name, done.stdout, done.stderr)
+            # In a guard, and in a module of tests.
+            guarded = 'defmodule M do\n  def f(xs) when xs[0] == 1, do: :one\n  def f(_), do: :other\n  def main() do\n    IO.inspect(f([1]))\n  end\nend\n'
+            tested = 'defmodule MTest do\n  test "first" do\n    xs = [1]\n    assert xs[0] == 1\n  end\nend\n'
+            for name, source, text in (('index_guard', guarded, 'm.alc:2:20: ' + said), ('index_test', tested, 'm.alc:4:14: ' + said)):
+                _, done = program('refused-' + name, source, ['check'], None)
+                assert done.returncode != 0 and text in done.stdout + done.stderr, (name, done.stdout, done.stderr)
+
         def refused_unwritten():
             # JSON.encode! writes no tuple, range or set, alone or
             # within a list, a map's values or a value that may be
@@ -1282,7 +1307,7 @@ def verify(compiler, part=None):
         ran += [(lambda i=i: tests(i, True)) for i in range(len(parts) if counts and every else 0)]
         ran += [lambda: elixir(True)] if compares and counts and every else []
         checked = [(lambda path=path: check(path)) for path in alone]
-        checked += [references, held, kept, kept_guards, kept_fitting, kept_functions, kept_forms, kept_spelled, kept_typed, kept_with, settled, kept_keyword_blocks, refused_logic, refused_keys, refused_tested, refused_not_lists, together, regexes, flunk_marks, fetched, kv]
+        checked += [references, held, kept, kept_guards, kept_fitting, kept_functions, kept_forms, kept_spelled, kept_typed, kept_with, settled, kept_keyword_blocks, refused_logic, refused_keys, refused_tested, refused_not_lists, refused_indexed, together, regexes, flunk_marks, fetched, kv]
         checked += [refused_tuples]
         checked += [refused_apart, refused_defaults, refused_calendar]
         checked += [refused_unwritten, refused_signed, refused_asked]
