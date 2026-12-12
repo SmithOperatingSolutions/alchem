@@ -19,7 +19,7 @@ def generate():
         packed.extend((start+(kind<<21)+((end-start)<<25)).to_bytes(5,'little'))
     packed.extend(b'\0'*3)
     asm=(ROOT/'spec/graphemes-x86_64.s').read_text()
-    assert 'mov r9d,613' in asm and len(ranges)==613
+    assert f'mov r9d,{len(ranges)}\n' in asm, 'spec/graphemes-x86_64.s searches another number of ranges than spec/grapheme-ranges.json holds'
     asm=asm.replace('# GRAPHEME_DATA','\n'.join('.byte '+','.join(map(str,packed[i:i+32])) for i in range(0,len(packed),32)))
     with tempfile.TemporaryDirectory(prefix='alchem-grapheme-generation-') as d:
         root=Path(d);source=root/'runtime.s';obj=root/'runtime.o';binary=root/'runtime.bin';source.write_text(asm)

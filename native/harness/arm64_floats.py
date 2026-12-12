@@ -10,7 +10,9 @@ ARM64 by the compiler and run (under QEMU off ARM64), must print what the same p
 built by the pinned compiler for linux/arm64 prints, and built for x86-64
 what the pinned compiler's x86-64 program prints. Those are kept in
 harness/arm64-floats.json; with build/dev/alchem-upstream at hand
-`--freeze` makes them again.
+`--freeze` makes them again, but for the results the pinned compiler gave
+as an infinity or a NaN: each call is rescued, and where Elixir's
+arithmetic fails, as Alchem's does, the line is ArithmeticError.
 
 The one form left out is a sum of two products: which of them Go fuses
 follows how its CSE numbers every value of the function the sum is inlined
@@ -71,7 +73,9 @@ def program(seed=1, count=500):
             lines.append(f'  def f{i}(a: float, b: float, c: float, d: float): float do\n    {form[3:]}\n  end')
         else:
             lines.append(f'  def f{i}(a: float, b: float, c: float, d: float): float do {form} end')
-        body.append(f'    IO.puts(inspect(f{i}(p("{a}"), p("{b}"), p("{c}"), p("{d}"))))')
+        # A result too large for a float, or none (a NaN), fails as Elixir's
+        # arithmetic does, which each call rescues.
+        body.append(f'    try do\n      IO.puts(inspect(f{i}(p("{a}"), p("{b}"), p("{c}"), p("{d}"))))\n    rescue\n      _ -> IO.puts("ArithmeticError")\n    end')
     return '\n'.join(lines + ['  def main() do'] + body + ['  end', 'end', ''])
 
 

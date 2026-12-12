@@ -553,6 +553,13 @@ tr_reasons:
  .ascii "no cond clause matched"
  .quad 14
  .ascii "uncaught throw"
+# 10 to 12 are the exception, the raise again and the passing on above,
+# which never read the table.
+ .quad 0
+ .quad 0
+ .quad 0
+ .quad 37
+ .ascii "bad argument in arithmetic expression"
 tr_at: .ascii "  at "
 tr_closure: .ascii " <closure>"
 tr_open: .ascii " ("

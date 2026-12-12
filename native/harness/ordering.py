@@ -73,11 +73,10 @@ REJECTS=['defmodule M do\n  def main() do\nIO.inspect(Enum.sort([some(1), none])
 
 # The most programs that may be listed as differing from Elixir, and the
 # most that may be held to the compiler's own answer.
-LISTED = 326
+LISTED = 96
 OWN = 527
 # Why a listed program differs (as harness/written.py tells them).
 CAUSES = {
-    'float-overflow': ('wrong', 'float arithmetic past the greatest float gives +Inf, and Inf - Inf NaN, which then sort and print; Elixir raises ArithmeticError: Enum.reduce([1.0e308, 10.0], 1.0, fn a, b -> a * b end) is +Inf'),
     'sort-calls': ('wrong', 'a sorter that prints is asked of other pairs, in another order, than Elixir\'s merge sort asks it; the sorted result is the same'),
     'list-of-enumerable': ('wrong', 'List.delete(1..3, 2) and List.foldl(MapSet.new([1, 2]), 0, f) take a range or a set; Elixir\'s List functions take lists and raise'),
     'rescue-message': ('wrong', 'a rescued name is the failure\'s message, so "rescued " <> x of an Enum.max([]) prints; Elixir\'s x is the Enum.EmptyError and <> raises'),

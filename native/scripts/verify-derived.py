@@ -91,6 +91,7 @@ RECORDED = {
     'type-matrices': 'tests/fixtures/type_*matrix*_test.alc, written from scripts/type-matrices.tsv (what Elixir gives for each cell; harness/fixtures.py checks the modules are as written)',
     'library-variants': 'tests/fixtures/enum_map_variants_test.alc and enum_stream_variants_test.alc, written from scripts/library-variants.tsv (what Elixir gives for each expression; harness/fixtures.py checks the modules are as written)',
     'grapheme-cases': 'harness/graphemes.py and harness/string_graphemes.py (where Elixir ends each grapheme of their texts; the Elixir job checks it)',
+    'grapheme-ranges': 'spec/grapheme-ranges.json (the grapheme classes of Unicode\'s own data files, which are not kept here; their digests are)',
     'list-cases': 'harness/lists.py (random programs; scripts/record-held-cases.py then records what Elixir gives for them, and the Elixir job checks that)',
     'nil-forms-cases': 'harness/nil_forms.py (the hand-written probes of nil-forms-hand.json.xz; scripts/record-held-cases.py then records what Elixir gives for them, and the Elixir job checks that)',
     'ordering-cases': 'harness/ordering.py (programs written by the generator; scripts/record-held-cases.py then records what Elixir gives for them, and the Elixir job checks that)',

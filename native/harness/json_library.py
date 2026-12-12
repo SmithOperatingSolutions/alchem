@@ -991,7 +991,7 @@ RUNS=[('defmodule Main do\n'
  ('defmodule Main do\n  def main() do\n    IO.puts("before")\n    IO.puts(inspect(JSON.encode!(1.0e308 * Float.from_integer(10))))\n  end\nend\n',
   2,
   b'before\n',
-  b'<stdin>:4:21: +Inf cannot be written as JSON\n  at Main.main (<stdin>:4)\n',
+  b'<stdin>:4:42: bad argument in arithmetic expression\n  at Main.main (<stdin>:4)\n',
   {},
   b''),
  ('defmodule Main do\n'
