@@ -36,7 +36,9 @@ and inherited limitations; byte length is never substituted for grapheme count.
 `==` and `!=` compare strings byte for byte (Go string equality); `<`, `<=`, `>`
 and `>=` order by unsigned bytes with a proper prefix first (Go string
 comparison). Further Go-exact operations:
-String.split(s,sep) (strings.Split; an empty separator exits73),
+String.split(s,sep) (strings.Split; an empty separator exits73 from the compiler
+alone, and through alchem is String.split_places, Elixir's split between the
+graphemes),
 String.replace(s,old,new) (strings.ReplaceAll; an empty old inserts new before
 every UTF-8 sequence, invalid bytes singly, and at the end), String.count(s,pat)
 (non-overlapping; 0 for an empty pattern), String.valid?(s) (utf8.ValidString),
@@ -57,7 +59,9 @@ String.to_integer(s) / to_integer(s,base) parse like Integer.parse and return th
 integer; where the pinned runtime fails the process (not an integer, or a base
 outside2..36) the native program exits73. It shares the Integer.parse runtime.
 harness/string_case.py checks every mapped rune and range neighbour.
-String.reverse(s) reverses grapheme clusters. String.capitalize(s) title-cases
+String.reverse(s) reverses grapheme clusters within each run of valid UTF-8,
+as Elixir's does, and leaves a byte that is no UTF-8 where it stands.
+String.capitalize(s) title-cases
 the first grapheme (special casing first: "ß" becomes "Ss") and lower-cases the
 rest.
 String.pad_leading/pad_trailing(s,width[,fill]) measure s in graphemes and add

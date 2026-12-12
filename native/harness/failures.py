@@ -1884,7 +1884,7 @@ RUNS=[('defmodule P do\n'
   '  end\n'
   'end\n',
   0,
-  b'no function clause matching in String.parts_to_index/1\nseparator must not be empty\nseparator must not be empty\nseparator must not be empty\nslice bounds mus'
+  b'no function clause matching in String.parts_to_index/1\nno failure\nno failure\nseparator must not be empty\nslice bounds mus'
   b't be nonnegative\nslice bounds must be nonnegative\nslice bounds must be nonnegative\nno failure\nmap key not found\ndivision by zero\ndivisio'
   b'n by zero\ndivision by zero\ninteger overflow\ninteger overflow\nfloat out of integer range\nfloat out of integer range\nfloat out of integer '
   b'range\nfloat out of integer range\ndivision by zero\ndivision by zero\ninteger overflow\ninteger overflow\ninteger overflow\ninteger overflow\nb'

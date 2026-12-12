@@ -167,7 +167,10 @@ gr_finish:
  pop rbx
  pop rbp
  ret
-# Reverse: each cluster is copied to its mirrored position in a fresh record.
+# Reverse: each cluster is copied to its mirrored position in a fresh record,
+# within the run of valid UTF-8 it stands in; a byte that is no UTF-8 stays
+# where it stands, as Elixir's String.reverse leaves it. [rbp-104] is where
+# the run starts, [rbp-112] where it ends.
 gr_reverse:
  mov rcx,[rbp-40]
  lea r11,[rcx+15]
@@ -178,13 +181,47 @@ gr_reverse:
  mov r12,r11
  mov [rax],rcx
  mov [rbp-88],rax
-gr_reverse_loop:
+gr_reverse_run:
  mov rax,[rbp-80]
  cmp rax,[rbp-40]
  jae gr_reverse_done
+ mov [rbp-104],rax
+ mov [rbp-112],rax
+gr_reverse_scan:
+ mov rax,[rbp-112]
+ cmp rax,[rbp-40]
+ jae gr_reverse_found
  mov rsi,[rbp-32]
  add rsi,rax
  mov rdx,[rbp-40]
+ sub rdx,rax
+ call gr_decode
+ cmp ecx,1
+ jne 3f
+ cmp eax,65533
+ je gr_reverse_found
+3:
+ add [rbp-112],rcx
+ jmp gr_reverse_scan
+gr_reverse_found:
+ mov rax,[rbp-112]
+ cmp rax,[rbp-80]
+ jne gr_reverse_loop
+ mov rsi,[rbp-32]
+ add rsi,rax
+ movzx ecx,byte ptr [rsi]
+ mov rdi,[rbp-88]
+ mov [rdi+rax+8],cl
+ inc rax
+ mov [rbp-80],rax
+ jmp gr_reverse_run
+gr_reverse_loop:
+ mov rax,[rbp-80]
+ cmp rax,[rbp-112]
+ jae gr_reverse_run
+ mov rsi,[rbp-32]
+ add rsi,rax
+ mov rdx,[rbp-112]
  sub rdx,rax
  movzx ecx,byte ptr [rsi]
  cmp cl,13
@@ -199,7 +236,8 @@ gr_reverse_loop:
  inc rax
  mov [rbp-80],rax
  mov rdi,[rbp-88]
- add rdi,[rbp-40]
+ add rdi,[rbp-112]
+ add rdi,[rbp-104]
  sub rdi,rax
  mov [rdi+8],cl
  jmp gr_reverse_loop
@@ -211,7 +249,8 @@ gr_reverse_loop:
  add [rbp-80],rax
  mov rdi,[rbp-88]
  add rdi,8
- add rdi,[rbp-40]
+ add rdi,[rbp-112]
+ add rdi,[rbp-104]
  sub rdi,[rbp-80]
  cld
  rep movsb

@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """String.reverse/capitalize/pad_leading/pad_trailing against the pinned grapheme
-runtime's cluster boundaries and Go's case and rune rules.
+runtime's cluster boundaries and Go's case and rune rules; reverse, as
+Elixir's, leaves a byte that is no UTF-8 where it stands.
 
 A program that fails ends with status 1, as Elixir's scripts do, where the
 reference's ended with 2 (elixir_forms.ended)."""
@@ -41,9 +42,26 @@ def padding(count,width,fill):
     return b''.join(units[i%len(units)] for i in range(missing))
 
 
+def reversed_runs(data,bounds):
+    """Elixir's String.reverse: each run of valid UTF-8 has its clusters
+    turned around in place, and a byte that is no character (decode's None)
+    stays where it stands."""
+    out=b'';i=0
+    while i<len(data):
+        j=i
+        while j<len(data):
+            rune,width=decode(data,j)
+            if rune is None:break
+            j+=width
+        if j==i:out+=data[i:i+1];i+=1;continue
+        cuts=[i]+[b for b in bounds if i<b<j]+[j]
+        out+=b''.join(data[a:b] for a,b in reversed(list(zip(cuts,cuts[1:]))));i=j
+    return out
+
+
 def expected(kind,data,bounds,width,fill):
     clusters=[data[a:b] for a,b in zip([0]+bounds,bounds)]
-    if kind=='reverse':return b''.join(reversed(clusters))
+    if kind=='reverse':return reversed_runs(data,bounds)
     if kind=='capitalize':
         first=bounds[0] if bounds else 0
         return convert(data[:first],'title')+convert(data[first:],'lower')
