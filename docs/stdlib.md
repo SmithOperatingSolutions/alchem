@@ -11,7 +11,7 @@ Functions here report an expected failure with `result` or an absent value with 
 | `String.length(text)` | `integer`: number of Unicode code points |
 | `String.slice(text, start, count)` | `string` of up to `count` characters from zero-based `start`; shorter or empty when the string ends first; a negative `start` counts from the end, and a negative `count` fails with `slice bounds must be nonnegative` |
 | `String.contains(text, part)`, `String.starts_with(text, prefix)`, `String.ends_with(text, suffix)` | `boolean` |
-| `String.split(text, separator)` | `list[string]`, including empty pieces; an empty separator fails with `separator must not be empty` |
+| `String.split(text, separator)` | `list[string]`, including empty pieces; at the empty separator, between the graphemes with an empty text at each end, as Elixir's (through `alchem`; the compiler alone fails with `separator must not be empty`) |
 | `String.join(parts, separator)` | `string` |
 | `String.trim(text)` | `string` without leading and trailing whitespace |
 | `String.upcase(text)`, `String.downcase(text)` | `string`, by simple per-character Unicode case mapping |
