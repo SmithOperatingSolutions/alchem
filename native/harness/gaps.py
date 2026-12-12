@@ -50,7 +50,7 @@ CASES=ROOT/'harness/gaps-cases.json.xz'
 DIFFERENCES=ROOT/'harness/gaps-differences.tsv'
 # The most programs that may be listed as differing from Elixir, and the
 # most that may be held to the compiler's own answer.
-LISTED=200
+LISTED=199
 OWN=646
 # Why a listed program differs. Each is wrong (a value Elixir does not give,
 # or one where Elixir fails: to mend), refused (Elixir gives a value and the
@@ -59,7 +59,6 @@ OWN=646
 # docs/elixir-parity.md records it).
 CAUSES={
     # Wrong values: the compiler's program gives a value Elixir does not, or one where Elixir fails.
-    'bitwise-precedence':('wrong','1 <<< 2 >>> 1 ||| 16 &&& 255 ^^^ 3 is 17; Elixir, which binds the bitwise operators otherwise, gives 18'),
     'capture-pipe':('wrong','&(&1 * 2) |> f(4) pipes the capture into f; Elixir reads the pipe as the capture\'s body, and the program fails where the function is printed'),
     'list-index':('wrong','a list indexed by a number, list[0], gives the element; Elixir\'s lists take keys there, and it raises'),
     'normalize-invalid':('wrong','String.normalize of text that is not UTF-8 gives it with U+FFFD in place of the bytes; Elixir gives the bytes as they were'),
