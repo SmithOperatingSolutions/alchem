@@ -2545,6 +2545,17 @@ defmodule AlchemTagged do
       none -> offset(text, starts, number(e, "Line"), number(e, "Column"))
     end
   end
+  # Where what stands at a line and column starts: an operation's left
+  # operand where the parser noted an operation there, else the place.
+  def operation_start(text: string, starts: map[integer, integer], exprs: list[tuple[integer, integer, string, integer, integer, integer, integer]], line: integer, column: integer): integer do
+    at = offset(text, starts, line, column)
+    case Enum.find(exprs, fn {l, c, k, _, _, _, _} -> l == line and c == column and k == "binary" end) do
+      some({_, _, _, l1, c1, _, _}) ->
+        from = offset(text, starts, l1, c1)
+        if from >= 0 and from < at do from else at end
+      none -> at
+    end
+  end
   # Where the expression the parser noted the extent of ends; -1 where it
   # noted none.
   def extent_end(text: string, starts: map[integer, integer], exprs: list[tuple[integer, integer, string, integer, integer, integer, integer]], e: AlchemJson.J): integer do
@@ -2916,8 +2927,10 @@ defmodule AlchemTagged do
     # reads (-66), each its own: the compiler does not take _ bound twice
     # to values of different types where the second ends a try. The last
     # of the edits, so before whatever else is written where it starts.
+    # An operation stands at its operator: the name goes before its left
+    # operand, where the parser noted the operation starts.
     statements = Enum.flat_map(Enum.uniq(here), fn {_, line, column, _, fields} ->
-      at = offset(text, starts, line, column)
+      at = operation_start(text, starts, exprs, line, column)
       if fields != -66 or at < 0 do [] else [%Edit{start: at, stop: at, text: "_s" <> Integer.to_string(line) <> "_" <> Integer.to_string(column) <> " = "}] end
     end)
     # (opts[:key] is written anew whole, a name and an atom: before the
