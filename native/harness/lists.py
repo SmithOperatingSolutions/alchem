@@ -11,18 +11,22 @@ lists, sent between processes, inside for and reduce, across the lengths at
 which a block is full, and onto what drop, take, slice, reverse, ++, --, sort,
 map, filter, a range, String.split, Map.keys and the other makers of lists
 give. harness/list-cases.json.xz holds random programs of the same kind
-with the pinned compiler's output (scripts/generate-list-cases.py).
+(scripts/generate-list-cases.py makes them), each held to what Elixir gives
+for it, its types taken away, its function values called with the dot and
+its echo written as Elixir writes it (scripts/record-held-cases.py lists
+records them; Elixir is not run here). One that Elixir's answer is not the
+compiler's is listed in harness/list-differences.tsv with its cause, one of
+CAUSES; the list only gets shorter.
 
-A program that fails ends with status 1, as Elixir's scripts do, where the
-reference's ended with 2 (elixir_forms.ended)."""
+A program of RUNS that fails ends with status 1, as Elixir's scripts do,
+where the reference's ended with 2 (elixir_forms.ended)."""
 from elixir_forms import charlists, options, ended
 # Windows' run of these programs (scripts/windows-examples.py) takes their
 # output as Elixir writes it, as this gate does.
 AS_ELIXIR = charlists
 from concurrent.futures import ThreadPoolExecutor
+from importlib.util import module_from_spec, spec_from_file_location
 from pathlib import Path
-import json
-import lzma
 import subprocess
 import threads
 import sys
@@ -756,9 +760,17 @@ CHARGES=[
     ('ys = String.graphemes(String.duplicate("a", 100000))',100008+ONCE+40*N-64,57*N),  # the literal "a" lies in the image: 16 bytes fewer
 ]
 
+# The most programs of list-cases.json.xz that may be listed as differing
+# from Elixir, and the most that may be held to the compiler's own answer.
+LISTED = 0
+OWN = 0
+# Why a listed program differs (as harness/written.py tells them).
+CAUSES = {
+}
+
+
 def cases():
-    held=json.loads(lzma.decompress((Path(__file__).resolve().parent/'list-cases.json.xz').read_bytes()))
-    return RUNS+[(source,0,stdout.encode(),b'') for source,stdout in held]
+    return RUNS
 
 
 def verify(compiler):
@@ -789,7 +801,10 @@ def verify(compiler):
                 assert charged<=bound,(body,charged,bound)
                 measured+=1
             except TraceUnavailable:print('SKIP list arena measurement: ptrace unavailable')
-    print(f'PASS lists: {len(runs)} programs run as the pinned compiler runs them ({len(runs)-len(RUNS)} of them random, ten scenarios each), {len(REJECTS)} rejected; lists made from one another and looked at again, tails, prepending in place and to a copy, the library\'s builders; arena measurements: {measured}/{len(CHARGES)}')
+    spec=spec_from_file_location('record_held_cases',Path(__file__).resolve().parents[1]/'scripts/record-held-cases.py')
+    recorder=module_from_spec(spec);spec.loader.exec_module(recorder);recorder.examples()
+    random=recorder.verify('lists',compiler,LISTED,OWN,CAUSES)
+    print(f'PASS lists: {len(runs)} programs written here run as they should, {len(REJECTS)} rejected; the random ones, ten scenarios each: {random}; lists made from one another and looked at again, tails, prepending in place and to a copy, the library\'s builders; arena measurements: {measured}/{len(CHARGES)}')
 
 
 if __name__=='__main__':verify(Path(sys.argv[1]).resolve())
