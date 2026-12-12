@@ -88,7 +88,7 @@ defmodule Data do
   def main() do
     {label,items} = {"ready",[1,2,3]}
     assert(items |> total() == 6)
-    assert(Enum.at(items, 0) == 1)
+    assert(hd(items) == 1)
     label |> IO.puts()
   end
 end
