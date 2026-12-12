@@ -1,29 +1,36 @@
 #!/usr/bin/env python3
-"""Real programs, changed a little, give what the pinned compiler's give.
+"""Real programs, changed a little, give what Elixir gives.
 
 scripts/generate-changed-cases.py takes programs people wrote (tests/fixtures
 and examples) and makes one small change that keeps a program's meaning: a
 value in parentheses, a call turned into a pipe or a pipe into a call, a
 value bound to a name first, a type written or left out, a body begun with
-600 bindings. Every refusal the
-random search found in ordinary code was such a change around it.
+600 bindings. Every refusal the random search found in ordinary code was
+such a change around it.
 
-harness/changed-cases.json.xz holds changed programs and test files with the
-status and the output of the pinned compiler's program for each (a test file
-run with `test --seed 1`). Every one gives the same here, but those listed as
-refused: programs the pinned compiler takes and the native one does not,
-yet. The list only gets shorter (REFUSED). A change the pinned compiler
-refuses is kept, with its message: the native one must refuse it with the
-same message at the same line and column. A program that calls a function
-whose result follows Elixir where the pinned compiler's did not
-(elixir_forms.started) is left out: what it was written for no longer holds
-(native/tests/fixtures has its tests as they are now). So is one that
-zips a list written out (Enum.zip([[1, 2], [3, 4]]) gives tuples, as
-Elixir's), changes the case of a rune of Unicode's special casing ("ß"
-upper-cased is "SS"), or writes a ~s, ~c or ~w whose text has an escape
-(~s(a\\db) holds DEL, as Elixir's), a ~c that interpolates or a ~w with
-a modifier, or makes, writes or reads a Duration or shifts by one (its
-microseconds are {count, digits}, its failures Elixir's): elixir_cased.
+harness/changed-cases.json.xz holds the changed programs and test files
+(cases) and, for each, one answer and where it is from
+(scripts/record-changed-cases.py records them; Elixir is not run here):
+
+- a program that is an Elixir program, as it is written or once its types
+  are taken away (via tells those held by their twins), is held to the
+  status Elixir ends with and what it prints (source "elixir");
+- a case that is not (a test file, whose runner is alchem's own; a program
+  that names a sum type, that Elixir refuses or that calls what Elixir has
+  not) is held to what `alchem` gave when it was recorded, or to being
+  refused, and why it is no Elixir program is kept with it (only). A test
+  file, run with `test --seed 1`, is held to the line that counts its tests
+  and failures and to the tests that fail. OWN is the most there may be of
+  them.
+
+What a case writes on standard error is alchem's own, and is held to what it
+was when recorded (stderr): a refusal's message and place among it.
+
+A program that is Elixir's and that alchem answers otherwise, or refuses, is
+listed in harness/changed-differences.tsv with its cause, one of CAUSES. It
+is held to what alchem gives now; one that comes to give Elixir's answer is
+struck from the list (record-changed-cases.py --probe), and LISTED, the
+most that may be listed, comes down with it. The list only gets shorter.
 
 The changes themselves are checked first, on lines written here: what each
 makes of a line, and the lines it leaves alone.
@@ -33,18 +40,25 @@ from importlib.util import module_from_spec, spec_from_file_location
 import json
 import lzma
 from pathlib import Path
-from elixir_forms import elixir, ended, started, unlaid, differ, elixir_tested
-import re
-OPTION = re.compile(r'(?<![\w.])(some|ok|error)\(|(?<![\w.])none(?=[,\]})])|^none$')
-REBOUND = re.compile(r'immutable binding "[^"]*" already defined|is reserved for a builtin and cannot name a (binding|parameter)|shadows an existing binding|needs a (return )?type in one clause|returns void, which is not a valid type|empty (list|map) requires an expected (list|map) type')
+import threads
 import sys
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 CASES = ROOT / 'harness/changed-cases.json.xz'
-# The most cases that may be refused.
-REFUSED = 0
-
+DIFFERENCES = ROOT / 'harness/changed-differences.tsv'
+# The most cases that may be listed as differing from Elixir, and the most
+# that may be held to alchem's own answer.
+LISTED = 6
+OWN = 228
+# Why a listed case differs: wrong (a value Elixir does not give, or one
+# where Elixir fails: to mend), refused (Elixir gives a value and alchem
+# refuses the program: to mend), message (both fail, and alchem says
+# something else: to mend) or documented (a spec or docs/elixir-parity.md
+# records it).
+CAUSES = {
+    'puts-unit-list': ('wrong', 'a function whose types ask it for a list of the empty tuple, list[tuple[]], and that ends in a for of IO.puts gives [{}, ...]; Elixir gives [:ok, ...] (the tuple[] alone is refused with the type to write)'),
+}
 # (the change, a line, what it makes of it: every text it may give).
 CHANGES = [
     ('parens', '    x = f(1) + 2', ['    x = (f(1) + 2)']),
@@ -94,125 +108,71 @@ def load(name, path):
     return module
 
 
-def writes_options(text):
-    """Whether a string a text writes holds an option or a result as the
-    reference wrote them, some(1) or none: what inspect gives is compared
-    with it."""
-    i = 0
-    while i < len(text):
-        c = text[i]
-        if c == '#':
-            i = text.find('\n', i)
-            if i < 0:
-                return False
-            continue
-        if c == '"':
-            j = i + 1
-            while j < len(text) and text[j] != '"':
-                j += 2 if text[j] == '\\' else 1
-            if OPTION.search(text[i + 1:j]):
-                return True
-            i = j + 1
-            continue
-        i += 1
-    return False
+def listed():
+    """{number: cause} of the differences listed."""
+    found = {}
+    for line in DIFFERENCES.read_text().split('\n'):
+        if line and not line.startswith('#'):
+            number, cause = line.split('\t')
+            assert number not in found, number
+            found[number] = cause
+    return found
 
 
-def alike(given, case):
-    """Whether a run gives what the pinned compiler's gave, as Elixir writes
-    it. A refusal is held as its last 600 characters, which begin elsewhere
-    once the text is written otherwise: its whole lines are compared from
-    the end. A program that fails ends with status 1, as Elixir's scripts
-    do, where the pinned runtime's ended with 2 (elixir_forms.ended)."""
-    wanted, status = elixir_tested(case[2]), ended(case[1])
-    if list(given) == [status, wanted] or [given[0], unlaid(given[1])] == [status, wanted]:
-        return True
-    if given[0] != status or status == 0:
-        return False
-    seen, held = given[1].split('\n')[1:], wanted.split('\n')[1:]
-    n = min(len(seen), len(held))
-    return n > 0 and seen[-n:] == held[-n:]
-
-
-ZIPPED = re.compile(r'\b(?:Enum|List|Stream)\.zip\(\s*\[')
-SPECIAL = {chr(rune) for kind, entries in json.loads((ROOT / 'spec/case-special.json').read_text()).items() if kind != 'unicode' for rune, _ in entries}
-
-
-# A ~s, ~c or ~w whose text reads an escape, a ~c that interpolates and a
-# ~w with a modifier (AlchemTagged.sigil_edits).
-SIGILED = re.compile(r"""~[scw][/|"'(\[{<][^\n]*\\|~c[/|"'(\[{<][^\n]*#\{|~w(?:\([^)\n]*\)|\[[^\]\n]*\]|\{[^}\n]*\}|<[^>\n]*>|/[^/\n]*/|\|[^|\n]*\||"[^"\n]*"|'[^'\n]*')[acs]""")
-
-
-# A Duration's microseconds, which are Elixir's {count, digits}, its ISO 8601
-# text and failures, and a shift's failure, Elixir's message.
-DURATIONED = re.compile(r'\bDuration\.(?:new!|microseconds|from_iso8601!?|to_iso8601|to_string)(?!\w)|\.shift\(')
-
-
-# A float JSON writes (1.0, where the reference wrote 1), Base's ignore:
-# :whitespace, which the reference refused, URI.new, which reads RFC 3986
-# as Elixir's where the reference read Go's URLs, and String.split's
-# options, which are read as Elixir reads them (an earlier text of
-# language_gaps_test.alc, which asserts the reference's failures of them;
-# the suites run the test as it is now).
-ENCODED = re.compile(r'JSON\.encode!?\(JSON\.float\(|\bignore: :whitespace\b|\bURI\.new!?\(|parts: must be at least 1')
-# A shift to the left whose result does not fit 64 bits, which the reference
-# gave the bits that were left of and which fails with integer overflow, as
-# + and * do (an earlier text of bitwise_module_test.alc, which asserts
-# the bits that were left; the suites run the test as it is now).
-SHIFTED = re.compile(r'bits past the sixty-fourth are lost')
-
-
-def elixir_cased(text):
-    """Whether a text zips a list written out, changes the case of a rune
-    of the special casing, writes a sigil that reads escapes, a float as
-    JSON, Base's ignore: option or URI.new, or shifts past 64 bits: what
-    alchem gives follows Elixir there, or fails where Elixir's integer
-    grows."""
-    cased = re.search(r'\b(?:upcase|downcase|capitalize)\b', text) and any(c in text for c in SPECIAL)
-    return bool(ZIPPED.search(text) or cased or SIGILED.search(text) or DURATIONED.search(text) or ENCODED.search(text) or SHIFTED.search(text))
+def held():
+    """The cases, their answers and the differences, as they must hold
+    together: every case one answer with its source, every one that is no
+    Elixir program its reason, and every listed difference an Elixir
+    program with alchem's own answer, which is not Elixir's."""
+    cases = json.loads(lzma.decompress(CASES.read_bytes()))
+    differing = listed()
+    numbers = {str(n) for n in range(len(cases['cases']))}
+    assert numbers == set(cases['answers']) == set(cases['source']), 'a case without one answer and one source'
+    assert set(cases['source'].values()) <= {'elixir', 'alchem'}, set(cases['source'].values())
+    assert set(cases['only']) == {n for n, source in cases['source'].items() if source == 'alchem'}, 'a case that is no Elixir program without its reason'
+    assert len(cases['only']) <= OWN, f"{len(cases['only'])} cases are held to alchem's own answer, and OWN is {OWN}: a case that is Elixir's is held to Elixir"
+    assert all(cases['source'][n] == 'elixir' for n in cases['via']) and set(cases['via'].values()) <= {'twin'}
+    assert set(differing.values()) <= set(CAUSES), sorted(set(differing.values()) - set(CAUSES))
+    assert all(kind in ('wrong', 'refused', 'message', 'documented') for kind, _ in CAUSES.values())
+    assert len(differing) <= LISTED, (len(differing), LISTED)
+    assert set(differing) == set(cases['differing']), 'the differences listed are not those recorded'
+    assert all(cases['source'][n] == 'elixir' and cases['differing'][n] != cases['answers'][n] for n in differing), 'a difference listed that is none'
+    assert all(cases['source'][n] == 'elixir' and cases['answers'][n][0] != 0 for n in cases['refused']), 'a program refused where Elixir gives a value, and not listed'
+    assert set(cases['stderr']) <= numbers
+    return cases, differing
 
 
 def verify(compiler):
     made = load('changed_cases', ROOT / 'scripts/generate-changed-cases.py')
     for kind, line, wanted in CHANGES:
         assert made.sites(kind, line) == wanted, (kind, line, made.sites(kind, line), wanted)
+    # What records the answers is tried here: what a test run is held to.
+    recorder = load('record_changed_cases', ROOT / 'scripts/record-changed-cases.py')
+    recorder.examples()
     builder = load('build_alchem', ROOT / 'scripts/build-alchem.py')
-    held = json.loads(lzma.decompress(CASES.read_bytes()))
-    refused = set(held['refused'])
-    assert len(refused) <= REFUSED, (len(refused), REFUSED)
-    assert len(held['cases']) >= 300, len(held['cases'])
-    # Test files, run with `test --seed 1`, and texts the pinned command
-    # refuses, which must be refused with its message, are among them.
-    assert sum(made.tested(case[0]) for case in held['cases']) >= 100, 'too few test files'
-    assert sum(case[1] != 0 for case in held['cases']) >= 30, 'too few refusals'
+    cases, differing = held()
+    assert sum(recorder.tested(text) for text in cases['cases']) >= 100, 'too few test files'
+    assert sum(answer is None or answer[1] is None for answer in cases['answers'].values()) >= 10, 'too few refusals'
+    wanted = {**cases['answers'], **cases['differing'], **{n: None for n in cases['refused']}}
     with tempfile.TemporaryDirectory(prefix='alchem-changed-') as top:
         alchem = Path(top) / 'alchem'
         builder.build(compiler, alchem, builder.platform_of(compiler).startswith('darwin/'))
-        # A program left out by its text (departed below) is not run: nothing
-        # is checked of what it gives.
-        departed = {number for number, case in enumerate(held['cases']) if started(case[0]) or elixir_cased(case[0])}
-        with ThreadPoolExecutor(4) as pool:
-            found = list(pool.map(lambda numbered: None if numbered[0] in departed and numbered[0] not in refused else made.ran(alchem, numbered[1][0]), enumerate(held['cases'])))
-    # Elixir's rebinding (x = x + 1, a parameter or an arm that names a
-    # variable bound outside) and variables named as alchem's builtins: what
-    # the pinned compiler refused for them runs, or is refused with a place.
-    rebound = {number for number, case in enumerate(held['cases']) if number not in departed and case[1] != 0 and REBOUND.search(case[2]) and (found[number][0] == 0 or re.search(r'\.alc:\d+:\d+: ', found[number][1]))}
-    departed |= rebound
-    # A text that compares what inspect gives with a string written as the
-    # reference wrote an option or a result: Elixir writes it otherwise.
-    inspected = {number for number, case in enumerate(held['cases']) if number not in departed and writes_options(case[0]) and not alike(found[number], case)}
-    departed |= inspected
-    # length of a map or a tuple, which the reference counted and Elixir
-    # raises ArgumentError for: refused with its place and the size to write.
-    sized = {number for number, case in enumerate(held['cases']) if number not in departed and number not in refused and case[1] == 0 and found[number][0] != 0
-             and re.search(r"\.alc:\d+:\d+: length requires a list, found (map|tuple)\[[^\n]*: a (map|tuple)'s size is (map|tuple)_size\((map|tuple)\)", found[number][1])}
-    departed |= sized
-    wrong = [(number, case[0][-400:], case[1:], given) for number, (case, given) in enumerate(zip(held['cases'], found))
-             if number not in refused and number not in departed and not alike(given, case)]
-    assert not wrong, (len(wrong), [(w[0], w[1][-200:], differ(w[3], [w[2][0], elixir(w[2][1])]) or (w[3][0], w[2][0], w[3][1][-300:], elixir(w[2][1])[-300:])) for w in wrong[:6]])
-    still = [number for number in refused if list(found[number]) != [held['cases'][number][1], elixir(held['cases'][number][2])]]
-    assert all('E_COMPILE' in found[number][1] for number in still), still
-    print(f'changed: {len(CHANGES)} lines are changed as said; {len(held["cases"]) - len(refused) - len(departed)} changed programs give what the pinned compiler gives ({len(departed) - len(rebound) - len(inspected) - len(sized)} call a function whose result follows Elixir, {len(sized)} take length of a map or a tuple and are refused, {len(rebound)} rebind a name as Elixir does, {len(inspected)} compare inspect with an option written as the reference wrote it); {len(still)} of the {len(refused)} known refusals remain')
+        with ThreadPoolExecutor(threads.count()) as pool:
+            gave = list(pool.map(lambda text: recorder.observed(alchem, text), cases['cases']))
+    mended = [n for n in differing if gave[int(n)][:2] == cases['answers'][n]]
+    assert not mended, f'cases {mended[:8]} are listed as differing from Elixir and give its answers now: scripts/record-changed-cases.py --probe strikes them (and LISTED comes down)'
+    def answer(n, got):
+        return got[:2] if got[1] is not None or recorder.tested(cases['cases'][int(n)]) else None
+    found = [(n, cases['cases'][n][-300:], f"{cases['source'][str(n)]}: {wanted[str(n)]}" + (f' (listed: {differing[str(n)]})' if str(n) in differing else ''), got)
+             for n, got in enumerate(gave) if answer(str(n), got) != wanted[str(n)] or got[2] != cases['stderr'].get(str(n), '')]
+    assert not found, (len(found), found[:4])
+    total = len(cases['cases'])
+    elixir = sum(source == 'elixir' for source in cases['source'].values())
+    tests = sum(recorder.tested(text) for text in cases['cases'])
+    kinds = {kind: sum(CAUSES[cause][0] == kind for cause in differing.values()) for kind in ('wrong', 'refused', 'message', 'documented')}
+    print(f"changed: {len(CHANGES)} lines are changed as said; {total} changed cases: {elixir - len(differing)} give what Elixir gives ({sum(n not in differing for n in cases['via'])} of them by their twins, and {len(cases['refused'])} refused, where Elixir fails), "
+          f"{tests} test files their counts and the tests that fail, {total - elixir - tests} that are no Elixir programs what alchem gave when recorded, "
+          f"and {len(differing)} are listed as differing from Elixir: {kinds['wrong']} wrong values, {kinds['refused']} refused, {kinds['message']} failures of another text, {kinds['documented']} documented")
 
 
 if __name__ == '__main__':
