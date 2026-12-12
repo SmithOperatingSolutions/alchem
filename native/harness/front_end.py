@@ -212,10 +212,9 @@ DIFFERENT = {
 }
 # The same of the probes, by probe_key.
 PROBES_DIFFERENT = {
-    'd1d5df35709546e0': 'a calendar sigil with two spaces, ~N[2026-01-05  13:04:05], which Elixir refuses, is refused by the compiler with no reason said',
 }
 # How many the two lists may hold, at the most: the count may only come down.
-LISTED = 1
+LISTED = 0
 
 
 def probe_key(text):
