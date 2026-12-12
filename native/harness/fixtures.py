@@ -1072,6 +1072,26 @@ def verify(compiler, part=None):
             _, done = program('default_typed', 'defmodule M do\n  def run(x: integer, g: fn[integer, integer] \\\\ fn(a: integer): integer do a + 1 end): integer do\n    g(x)\n  end\n  def main() do\n    IO.inspect({run(1), run(1, fn(a: integer): integer do a * 5 end)})\n  end\nend\n', ['run'], None)
             assert (done.returncode, done.stdout) == (0, '{2, 5}\n'), done
 
+        def refused_calendar():
+            # A calendar sigil takes the text Elixir's does: a date and a
+            # time apart by one space or a T, every number of its width,
+            # nothing around it, and a ~U's offset UTC's. Each other is
+            # refused on its line, as Elixir refuses it when compiling.
+            cases = [('two_spaces', '~N[2026-01-05  13:04:05]', 'NaiveDateTime'),
+                     ('utc_two_spaces', '~U[2026-01-05  13:04:05Z]', 'DateTime'),
+                     ('one_digit_hour', '~N[2026-01-05 1:04:05]', 'NaiveDateTime'),
+                     ('time_one_digit_hour', '~T[1:02:03]', 'Time'),
+                     ('spaced_after', '~N[2026-01-05 13:04:05 ]', 'NaiveDateTime'),
+                     ('spaced_date', '~D[ 2026-01-05 ]', 'Date'),
+                     ('utc_offset', '~U[2026-01-05 13:04:05+02:00]', 'DateTime'),
+                     ('utc_minus_zero', '~U[2026-01-05 13:04:05-00:00]', 'DateTime')]
+            for name, sigil, kind in cases:
+                _, done = program('refused-calendar_' + name, 'defmodule M do\n  def main() do\n    d = ' + sigil + '\n    IO.inspect(d)\n  end\nend\n', ['check'], None)
+                text = sigil[3:-1]
+                assert done.returncode != 0 and f'm.alc:3:9: ~{sigil[1]} needs a valid ISO 8601 {kind}, found {text}' in done.stdout + done.stderr, (name, done.stdout, done.stderr)
+            _, done = program('calendar_taken', 'defmodule M do\n  def main() do\n    IO.inspect(~N[2026-01-05 13:04:05])\n    IO.inspect(~N[2026-01-05T13:04:05.5])\n    IO.inspect({~T[01:02:03], ~U[2026-01-05 13:04:05Z]})\n    IO.inspect(~U[2026-01-05 13:04:05+00:00])\n  end\nend\n', ['run'], None)
+            assert (done.returncode, done.stdout) == (0, '~N[2026-01-05 13:04:05]\n~N[2026-01-05 13:04:05.5]\n{~T[01:02:03], ~U[2026-01-05 13:04:05Z]}\n~U[2026-01-05 13:04:05Z]\n'), done
+
         def refused_tuples():
             # Tuple's functions write a tuple out, so they take a
             # tuple whose size is known and an index or a count
@@ -1254,7 +1274,7 @@ def verify(compiler, part=None):
         checked = [(lambda path=path: check(path)) for path in alone]
         checked += [references, held, kept, kept_guards, kept_fitting, kept_functions, kept_forms, kept_spelled, kept_typed, kept_with, settled, kept_keyword_blocks, refused_logic, refused_keys, refused_tested, refused_not_lists, together, regexes, flunk_marks, fetched, kv]
         checked += [refused_tuples]
-        checked += [refused_apart, refused_defaults]
+        checked += [refused_apart, refused_defaults, refused_calendar]
         checked += [refused_unwritten, refused_signed, refused_asked]
 
         # alchem fmt over the repository's own programs

@@ -209,15 +209,12 @@ UNEXPLAINED = ('E_COMPILE: ', 'E_BUNDLE: ')
 # it took: each keeps the answer it had, and is held to fail so still,
 # until it is mended and struck. By name, with the cause.
 DIFFERENT = {
-    'build/repo-alc/tests/fixtures/language_gaps_test.alc (commented 2)':
-        'a comment line after a one-line if (if n > 0, do: IO.puts("")) fails to compile: E_COMPILE with no place',
 }
 # The same of the probes, by probe_key.
 PROBES_DIFFERENT = {
-    'd1d5df35709546e0': 'a calendar sigil with two spaces, ~N[2026-01-05  13:04:05], which Elixir refuses, is refused by the compiler with no reason said',
 }
 # How many the two lists may hold, at the most: the count may only come down.
-LISTED = 2
+LISTED = 0
 
 
 def probe_key(text):

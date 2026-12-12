@@ -282,11 +282,11 @@ between them, functions that only raise, a builtin struct's defaults,
 most with a mistake after the construct, which only following the
 construct reaches, and without it. `scripts/generate-front-end-probes.py
 COMPILER` writes them with what `alchem check` says of each; `alchem
-check` must say the same. One is listed (`PROBES_DIFFERENT`):
-`~N[2026-01-05  13:04:05]`, with two spaces, which the pinned compiler took
-because Go's `time.Parse` takes any run of spaces for one, and the
-native compiler, as Elixir, refuses, though with its own message and no
-place.
+check` must say the same. The calendar sigils take what Elixir's take:
+one space or a `T` between a date and a time, each number of its width,
+nothing around the text, and a `~U` of UTC alone, where the pinned
+compiler took what Go's `time.Parse` takes (any run of spaces for one, an
+hour of one digit, any offset).
 
 ## Not as the pinned front end
 

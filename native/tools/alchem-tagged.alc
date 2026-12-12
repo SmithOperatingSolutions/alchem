@@ -2545,6 +2545,17 @@ defmodule AlchemTagged do
       none -> offset(text, starts, number(e, "Line"), number(e, "Column"))
     end
   end
+  # Where what stands at a line and column starts: an operation's left
+  # operand where the parser noted an operation there, else the place.
+  def operation_start(text: string, starts: map[integer, integer], exprs: list[tuple[integer, integer, string, integer, integer, integer, integer]], line: integer, column: integer): integer do
+    at = offset(text, starts, line, column)
+    case Enum.find(exprs, fn {l, c, k, _, _, _, _} -> l == line and c == column and k == "binary" end) do
+      some({_, _, _, l1, c1, _, _}) ->
+        from = offset(text, starts, l1, c1)
+        if from >= 0 and from < at do from else at end
+      none -> at
+    end
+  end
   # Where the expression the parser noted the extent of ends; -1 where it
   # noted none.
   def extent_end(text: string, starts: map[integer, integer], exprs: list[tuple[integer, integer, string, integer, integer, integer, integer]], e: AlchemJson.J): integer do
@@ -2916,8 +2927,10 @@ defmodule AlchemTagged do
     # reads (-66), each its own: the compiler does not take _ bound twice
     # to values of different types where the second ends a try. The last
     # of the edits, so before whatever else is written where it starts.
+    # An operation stands at its operator: the name goes before its left
+    # operand, where the parser noted the operation starts.
     statements = Enum.flat_map(Enum.uniq(here), fn {_, line, column, _, fields} ->
-      at = offset(text, starts, line, column)
+      at = operation_start(text, starts, exprs, line, column)
       if fields != -66 or at < 0 do [] else [%Edit{start: at, stop: at, text: "_s" <> Integer.to_string(line) <> "_" <> Integer.to_string(column) <> " = "}] end
     end)
     # (opts[:key] is written anew whole, a name and an atom: before the
@@ -3557,9 +3570,48 @@ defmodule AlchemTagged do
     own = AlchemLexer.starts?(text, from, "if ") or AlchemLexer.starts?(text, from, "if(") or AlchemLexer.starts?(text, from, "unless ") or AlchemLexer.starts?(text, from, "for ")
     if worded > from and worded < to and not own do worded else to end
   end
+  # The end of what an extent the parser noted holds of code: before the
+  # space and the comments after its last token, which the parser's end, at
+  # the next token, takes in (an end written there would be commented out).
   def trimmed_end(text: string, start: integer, to: integer): integer do
+    ended = spaced_end(text, start, to)
+    if ended <= start or not String.contains?(binary_part(text, start, ended - start), "#") do ended else uncommented_end(text, start, ended) end
+  end
+  def spaced_end(text: string, start: integer, to: integer): integer do
     b = AlchemLexer.byte(text, to - 1)
-    if to > start and (b == 32 or b == 9 or b == 10 or b == 13) do trimmed_end(text, start, to - 1) else to end
+    if to > start and (b == 32 or b == 9 or b == 10 or b == 13) do spaced_end(text, start, to - 1) else to end
+  end
+  # Where the last comment of the extent stands when only space follows it:
+  # the extent ends before it. A text the lexer refuses is left as it was.
+  def uncommented_end(text: string, start: integer, to: integer): integer do
+    part = binary_part(text, start, to - start)
+    case AlchemLexer.scan(part) do
+      error(_) -> to
+      ok({_, comments}) ->
+        if comments == [] do to else
+          last = hd(Enum.reverse(comments))
+          at = column_at(part, line_at(part, 0, last.line), last.column)
+          line_end = if at < 0 do -1 else AlchemLexer.index_of(part, at, 10) end
+          if at < 0 or (line_end >= 0 and line_end < byte_size(part)) do to else trimmed_end(text, start, start + at) end
+        end
+    end
+  end
+  # The index where a line of a text starts (its first is 1), -1 past its end.
+  def line_at(s: string, i: integer, line: integer): integer do
+    if line <= 1 do i else
+      case AlchemLexer.index_of(s, i, 10) do
+        -1 -> -1
+        k -> line_at(s, k + 1, line - 1)
+      end
+    end
+  end
+  # The index of a column of the line that starts at i, counted in runes as
+  # the lexer counts them.
+  def column_at(s: string, i: integer, column: integer): integer do
+    if i < 0 or column <= 1 or i >= byte_size(s) do i else
+      {_, size} = AlchemLexer.rune(s, i)
+      column_at(s, i + max(size, 1), column - 1)
+    end
   end
 
   # The options a call ends with, f(x, name: value), as the list the
