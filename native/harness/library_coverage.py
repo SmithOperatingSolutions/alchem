@@ -103,11 +103,14 @@ INLINE = 'compiled inline wherever it is called; the entry is the fallback no pr
 # native-options.alc), directly, piped or in a closure; the entries are the
 # fallbacks no program of the suites reaches.
 WRITTEN_BY_COMPILER = 'the compiler writes the call itself, directly, piped or in a closure; the entry is the fallback no program reaches'
+COMPILER_ALONE = 'the compiler given a program alone takes a range, a set or a stream where it asks a list, and reaches it so; alchem refuses those, as Elixir has no clause for them'
 UNREACHABLE = {
     **{f'Bitwise.{name}': INLINE for name in ('band/2', 'bor/2', 'bxor/2', 'bnot/1', 'bsl/2', 'bsr/2')},
     **{name: WRITTEN_BY_COMPILER for name in ('Enum.each/2', 'Enum.concat/2 form 4', 'List.last/2')},
     # (IO.gets is the compiler's Kernel._gets, &IO.gets/1 too.)
     'IO.gets/1': WRITTEN_BY_COMPILER,
+    # (alchem gives a list to Kernel._undigits.)
+    'Integer.undigits/1': COMPILER_ALONE, 'Integer.undigits/2': COMPILER_ALONE,
     # (Kernel._parse_strict and _parse_head_strict, captures and options
     # bound to a name too.)
     'OptionParser.parse!/2': WRITTEN_BY_COMPILER, 'OptionParser.parse_head!/2': WRITTEN_BY_COMPILER,
