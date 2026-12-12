@@ -275,14 +275,27 @@ gr_exit:
  mov eax,231
  syscall
 # First cluster byte length. Input RSI, RDX; no heap allocation.
+# [rsp+64] is where the cluster stands in the Indic conjunct rule (GB9c): 0
+# outside it, 1 after a consonant and the extends after it, 2 once a linker
+# is among them, when a consonant joins; [rsp+72] is the code point read.
+# A byte that is no UTF-8 is a cluster of its own, as Elixir has it.
 gr_next:
- sub rsp,64
+ sub rsp,80
  mov [rsp],rsi
  mov [rsp+8],rdx
  call gr_decode
  mov [rsp+16],rcx
+ cmp eax,65533
+ jne gr_next_valid
+ cmp ecx,1
+ je gr_next_done
+gr_next_valid:
  call gr_class
  mov [rsp+24],eax
+ xor edx,edx
+ cmp eax,15
+ sete dl
+ mov [rsp+64],edx
  xor edx,edx
  cmp eax,6
  sete dl
@@ -302,6 +315,12 @@ gr_next_loop:
  sub rdx,rax
  call gr_decode
  mov [rsp+56],ecx
+ cmp eax,65533
+ jne gr_next_read
+ cmp ecx,1
+ je gr_next_done
+gr_next_read:
+ mov [rsp+72],eax
  call gr_class
  mov ebx,eax
  mov ecx,[rsp+24]
@@ -349,6 +368,19 @@ gr_t_next:
  cmp ebx,11
  je gr_join
 gr_extends:
+ # After a pictograph, its extends and a joiner, Elixir joins a pictograph
+ # alone: a mark, a joiner or anything else there starts a cluster.
+ cmp dword ptr [rsp+48],0
+ je gr_extends_conjunct
+ cmp ebx,14
+ je gr_join
+ jmp gr_next_done
+gr_extends_conjunct:
+ cmp ebx,15
+ jne gr_extends_marks
+ cmp dword ptr [rsp+64],2
+ je gr_join
+gr_extends_marks:
  cmp ebx,4
  je gr_join
  cmp ebx,5
@@ -391,13 +423,49 @@ gr_reset:
  mov dword ptr [rsp+40],0
  mov dword ptr [rsp+48],0
 gr_joined:
+ cmp ebx,15
+ jne gr_conjunct_extend
+ mov dword ptr [rsp+64],1
+ jmp gr_conjunct_done
+gr_conjunct_extend:
+ cmp ebx,5
+ je gr_conjunct_done
+ cmp ebx,4
+ je gr_conjunct_linker
+ mov dword ptr [rsp+64],0
+ jmp gr_conjunct_done
+gr_conjunct_linker:
+ cmp dword ptr [rsp+64],0
+ je gr_conjunct_done
+ mov eax,[rsp+72]
+ call gr_linker
+ test eax,eax
+ jz gr_conjunct_done
+ mov dword ptr [rsp+64],2
+gr_conjunct_done:
  mov [rsp+24],ebx
  mov eax,[rsp+56]
  add [rsp+16],rax
  jmp gr_next_loop
 gr_next_done:
  mov rax,[rsp+16]
- add rsp,64
+ add rsp,80
+ ret
+# EAX 1 when the code point in EAX is an Indic_Conjunct_Break=Linker of
+# Unicode 17 (each is a Grapheme_Cluster_Break=Extend), else 0.
+gr_linker:
+ lea rdx,[rip+gr_linkers]
+ mov ecx,20
+gr_linker_loop:
+ cmp eax,[rdx]
+ je gr_linker_yes
+ add rdx,4
+ dec ecx
+ jnz gr_linker_loop
+ xor eax,eax
+ ret
+gr_linker_yes:
+ mov eax,1
  ret
 # Exact Go UTF-8 decoding: invalid/truncated sequences consume one byte.
 gr_decode:
@@ -527,7 +595,7 @@ gr_lookup:
  mov esi,eax
  lea rdi,[rip+gr_table]
  xor r8d,r8d
- mov r9d,613
+ mov r9d,821
 gr_search:
  cmp r8d,r9d
  jae gr_other
@@ -558,5 +626,9 @@ gr_bigger:
 gr_other:
  xor eax,eax
  ret
+# The linkers gr_linker looks for, then the ranges.
+gr_linkers:
+ .long 0x094D,0x09CD,0x0ACD,0x0B4D,0x0C4D,0x0D4D,0x1039,0x17D2,0x1A60,0x1B44
+ .long 0x1BAB,0xA9C0,0xAAF6,0x10A3F,0x11133,0x113D0,0x1193E,0x11A47,0x11A99,0x11F42
 gr_table:
 # GRAPHEME_DATA

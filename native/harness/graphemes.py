@@ -32,15 +32,10 @@ CASES=ROOT/'harness/grapheme-cases.json.xz'
 DIFFERENCES=ROOT/'harness/grapheme-differences.tsv'
 # The most texts that may be listed as ended otherwise than Elixir ends them,
 # and the most Elixir raises on.
-LISTED=44
+LISTED=0
 OWN=1
 # Why a listed text differs (as harness/written.py tells them).
-CAUSES={
-    'spacing-mark':('wrong','a letter before one of the marks Unicode takes out of SpacingMark (U+102B, U+102C, U+1038, U+1062-U+1064, U+1067-U+106D, U+1083, U+1087-U+108C, U+108F, U+109A-U+109C, U+1A61, U+1A63, U+1A64, U+AA7B, U+AA7D, U+11720, U+11721) is one grapheme with it; Elixir ends one before the mark'),
-    'indic-conjunct':('wrong','a consonant, a virama and a consonant, क्ष, are two graphemes; Elixir, after Unicode 15.1\'s rule of conjuncts (GB9c), one'),
-    'pictographic':('wrong','U+23FF, U+1F000 and U+1F200 are taken as pictographic, so a joiner after them and a mark joins what follows; Elixir ends there'),
-    'invalid-bytes':('wrong','a byte that starts a character whose next byte is no continuation is one grapheme with what follows; Elixir ends after the byte'),
-}
+CAUSES={}
 
 
 def recorded():
