@@ -5,6 +5,7 @@ answers the gate holds alchem to.
     record-program-cases.py ALCHEM            write the answers
     record-program-cases.py ALCHEM --check    the answers written are these
     record-program-cases.py ALCHEM --probe    strike the differences alchem no longer has
+    record-program-cases.py --elixir          what is written as Elixir's is what Elixir gives (no alchem)
     record-program-cases.py --twin N          print case N as Elixir runs it
 
 harness/programs.json.xz holds the cases (scripts/generate-program-cases.py
@@ -369,6 +370,23 @@ def recorded(alchem, probe=False, propose=None):
     return {'programs': programs, 'answers': answers, 'source': source, 'only': only, 'differing': differing, 'refused': refused}, listed
 
 
+def elixir_alone():
+    """What programs.json.xz holds as Elixir's is what Elixir gives, and
+    what it holds as no Elixir program is none: (held, the cases asked,
+    those that are not so). alchem is not asked."""
+    held = json.loads(lzma.decompress(CASES.read_bytes()))
+    with ThreadPoolExecutor(os.cpu_count() or 4) as pool:
+        elixir = {n: found for part in pool.map(elixir_answers, held['programs']) for n, found in part.items()}
+    wrong = []
+    for n, source in sorted(held['source'].items(), key=lambda item: int(item[0])):
+        found = elixir.get(n)
+        if source == 'elixir' and (found is None or found != ('gave', held['answers'][n])):
+            wrong.append((int(n), 'Elixir gives', found))
+        elif source == 'alchem' and found is not None and found[0] == 'gave':
+            wrong.append((int(n), 'an Elixir program after all', found))
+    return held, len(elixir), wrong
+
+
 def pack(held):
     return lzma.compress(json.dumps(held, sort_keys=True, ensure_ascii=False).encode(), preset=9)
 
@@ -378,6 +396,7 @@ def main():
     parser.add_argument('alchem', type=Path, nargs='?')
     parser.add_argument('--check', action='store_true')
     parser.add_argument('--probe', action='store_true')
+    parser.add_argument('--elixir', action='store_true')
     parser.add_argument('--twin', type=int)
     parser.add_argument('--survey', type=Path, help='write what differs, unlisted, to this file, and no answers')
     args = parser.parse_args()
@@ -389,9 +408,15 @@ def main():
                     print(twin(lines) if twin(lines) is not None else '# names a sum type: no Elixir program')
                     return 0
         raise SystemExit(f'no case {args.twin}')
+    elixir_version()
+    if args.elixir:
+        held, asked, wrong = elixir_alone()
+        if wrong:
+            raise SystemExit(f'harness/programs.json.xz is not what Elixir {ELIXIR} gives for {len(wrong)} cases: {wrong[:4]}')
+        print(f'programs.json.xz holds what Elixir {ELIXIR} gives: {asked} of its {len(held["source"])} cases asked again; {sum(s == "elixir" for s in held["source"].values())} are held to Elixir and {len(held["only"])} are none of its own')
+        return 0
     if args.alchem is None:
         parser.error('ALCHEM is needed')
-    elixir_version()
     if args.survey:
         unlisted = []
         held, listed = recorded(args.alchem.resolve(), probe=True, propose=unlisted)

@@ -198,7 +198,10 @@ a fresh checkout, CI's among them, does everything:
   gets shorter (`--probe` strikes the cases that are mended, `--check`
   says whether the recording is what Elixir and `alchem` give now, and
   `--twin N` prints case N as Elixir runs it). The gate does not run
-  Elixir.
+  Elixir; `--elixir`, which CI runs, needs no `alchem`: it asks Elixir
+  again for every case and says whether what the recording holds as
+  Elixir's is what Elixir gives, and whether what it holds as no Elixir
+  program is none.
   `record-gaps-cases.py COMPILER` does the same for the programs of the
   `gaps` gate, which are whole programs: each is given to Elixir as it is
   written and, where that is no Elixir program, as its twin, with the types
