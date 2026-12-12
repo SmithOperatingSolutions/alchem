@@ -1,14 +1,20 @@
 #!/usr/bin/env python3
-"""The front end of alchem (tools/alchem-lexer.alc, tools/alchem-parse.alc)
-and its formatter (tools/alchem-format.alc) against the pinned compiler's
-lexer, parser and formatter (spec/alchem-front-end.md).
+"""The front end of alchem (tools/alchem-lexer.alc, tools/alchem-parse.alc),
+its formatter (tools/alchem-format.alc), its loader and `alchem check`, as
+recorded (spec/alchem-front-end.md).
 
 harness/front-end-cases.json.xz holds source texts and, for each, the
-SHA-256 of what the pinned lexer, parser and formatter give for it as
-JSON: the tokens and comments, the tree ParseSyntax gives or its message,
-the text Format gives or its message, and the tree ParseModule lowers for
-the checker or its message (scripts/generate-front-end-cases.py
-makes the file). The texts are the repository's source files as they were
+SHA-256 of what alchem's lexer, parser, formatter and lowering give for it
+as JSON: the tokens and comments, the tree or its message, the formatted
+text or its message, and the tree lowered for the checker or its message;
+the program the loader gives the checker; and what `alchem check` says of
+it, plain and with --json. scripts/generate-front-end-cases.py makes the
+file from the alchem and dumps the current tree builds: these are alchem's
+own answers. The file was first recorded of the pinned Go compiler's
+lexer, parser (ParseSyntax), formatter (Format), lowering (ParseModule),
+loader and check; what follows says where alchem's came to part from
+those. A text alchem's check answers with a failure to compile a program
+it took keeps the answer it had and is listed in DIFFERENT, below. The texts are the repository's source files as they were
 when the file was made, broken copies of them (a line dropped, the text cut
 short, a sign put in, two lines swapped, a few characters taken out), and
 copies written otherwise than the formatter writes them (indentation taken
@@ -84,7 +90,6 @@ import tempfile
 import threads
 from concurrent.futures import ThreadPoolExecutor
 from importlib.util import module_from_spec, spec_from_file_location
-from elixir_forms import started
 
 ROOT = Path(__file__).resolve().parents[1]
 CASES = Path(__file__).resolve().parent / 'front-end-cases.json.xz'
@@ -110,6 +115,32 @@ def lines(program, paths):
 def digest(line, path):
     """The SHA-256 of a dump's line with the file's name taken out."""
     return hashlib.sha256(line.replace(json.dumps(str(path)).encode(), b'"FILE"', 1)).hexdigest()
+
+
+DUMPS = ('lexer-dump', 'parser-dump', 'format-dump', 'module-dump')
+
+
+def built(compiler, base, tools):
+    """alchem and the dumps of tools (of DUMPS and loaded-dump), built by
+    the compiler in base: alchem first, its build changing the working
+    directory, which a bundle names files by, then the dumps at once."""
+    spec = spec_from_file_location('build_alchem', ROOT / 'scripts/build-alchem.py')
+    builder = module_from_spec(spec)
+    spec.loader.exec_module(builder)
+    builder.build(compiler, base / 'alchem', builder.platform_of(compiler).startswith('darwin/'))
+    with ThreadPoolExecutor(5) as pool:
+        for done in [pool.submit(builder.build_tool, compiler, ROOT / 'scripts' / (name + '.alc'), base / name) for name in tools]:
+            done.result()
+    return base / 'alchem'
+
+
+def dumped(base, paths, names=DUMPS):
+    """What each dump of names, built in base, gives for each path, by the
+    path's name: each dump over a share of the texts, all at once."""
+    shares = max(1, threads.count())
+    with ThreadPoolExecutor(threads.count()) as pool:
+        runs = {name: [pool.submit(lines, base / name, paths[i::shares]) for i in range(shares)] for name in names}
+        return [{k: v for run in runs[name] for k, v in run.result().items()} for name in names]
 
 
 def loaded(command, texts, pinned=False):
@@ -171,108 +202,54 @@ def checked(command, texts, pinned=False, flags=()):
 
 
 # What is said of a program the native compiler or bundler refuses that the
-# front end does not explain (spec/alchem-commands.md).
+# front end does not explain (spec/alchem-commands.md): never an answer
+# recorded (scripts/generate-front-end-cases.py, answer).
 UNEXPLAINED = ('E_COMPILE: ', 'E_BUNDLE: ')
-# extern is out of the language (#89): of a text that has one, check says
-# so, whatever the pinned compiler, which still takes it, says of the text.
-EXTERN = 'extern is no longer in the language: '
+# The texts whose check alchem answers with a failure to compile a program
+# it took: each keeps the answer it had, and is held to fail so still,
+# until it is mended and struck. By name, with the cause.
+DIFFERENT = {
+    'build/repo-alc/tests/fixtures/language_gaps_test.alc (commented 2)':
+        'a comment line after a one-line if (if n > 0, do: IO.puts("")) fails to compile: E_COMPILE with no place',
+}
+# The same of the probes, by probe_key.
+PROBES_DIFFERENT = {
+    'd1d5df35709546e0': 'a calendar sigil with two spaces, ~N[2026-01-05  13:04:05], which Elixir refuses, is refused by the compiler with no reason said',
+}
+# How many the two lists may hold, at the most: the count may only come down.
+LISTED = 2
 
 
-# A module's name written as a value is its atom, as in Elixir
-# (AlchemTyping.module_atom): where the pinned checker said such a name is
-# undefined, check takes it and goes on to what follows.
-# [] or %{} nothing types, which Elixir takes: taken, or refused for what
-# follows.
-EMPTY = re.compile(r': empty (list|map) requires an expected (list|map) type\n$')
-MODULE_ATOM = re.compile(r':\d+:\d+: undefined binding [A-Z]\w*(?:\.[A-Z]\w*)*\n$')
+def probe_key(text):
+    """A probe's name in PROBES_DIFFERENT: the start of its text's SHA-256."""
+    return hashlib.sha256(text.encode('utf8', 'surrogateescape')).hexdigest()[:16]
 
 
-def quiet(seen, text, pinned=None):
-    """What check may say that is not the pinned compiler's word: nothing,
-    its own message, that an extern the text has is gone, what follows a
-    module's name the pinned checker did not take, anything of a text
-    that calls a function whose result follows Elixir where the pinned
-    one's did not (elixir_forms.started), or of one whose refusal was a
-    value read from a call that gives nothing, Elixir's :ok (VOIDED), or a
-    string or sigil Elixir reads otherwise (STRUNG), or a condition, !, &&
-    or || of a value that is not a boolean (TRUTHY), or that length is of a
-    map or a tuple (SIZED), or that what ends in IO.puts is asked for the
-    empty tuple (ASKED)."""
-    return (seen[0] == 0 or any(word in seen[1] for word in UNEXPLAINED) or (EXTERN in seen[1] and 'extern ' in text)
-            or (pinned is not None and pinned[0] != 0 and bool(MODULE_ATOM.search(pinned[1]))) or started(text)
-            or (pinned is not None and pinned[0] != 0 and bool(EMPTY.search(pinned[1])))
-            or (pinned is not None and pinned[0] != 0 and RESCUED in seen[1])
-            or (pinned is not None and pinned[0] != 0 and pinned[1].endswith(STATEMENT))
-            or (pinned is not None and pinned[0] != 0 and bool(MIXED.search(pinned[1])))
-            or (pinned is not None and pinned[0] != 0 and bool(VOIDED.search(pinned[1])))
-            or (pinned is not None and pinned[0] != 0 and bool(SIGILED.search(pinned[1])))
-            or (pinned is not None and pinned[0] != 0 and bool(STRUNG.search(pinned[1])))
-            or (pinned is not None and pinned[0] != 0 and bool(TRUTHY.search(pinned[1])))
-            or bool(SIZED.search(seen[1])) or bool(ASKED.search(seen[1])))
-# A for or a function that ends in IO.puts, which gives Elixir's :ok,
-# where the empty tuple is asked of it, which the pinned compiler made it
-# give: refused with its place and the type to write, whatever the pinned
-# compiler says of the text.
-ASKED = re.compile(r"^[^\n]*:\d+:\d+: this (for|function) ends in what gives :ok, as Elixir's does, and [^\n]* asks for the empty tuple: write atom for what it gives[^\n]*\n$")
-# length of a map or a tuple, which the pinned compiler counted and Elixir
-# raises ArgumentError for: refused with its place and the size to write,
-# whatever the pinned compiler says of the text.
-SIZED = re.compile(r"^[^\n]*:\d+:\d+: length requires a list, found (map|tuple)\[[^\n]*: a (map|tuple)'s size is (map|tuple)_size\((map|tuple)\)\n$")
-# A condition, !, && or || of a value that is not a boolean, which Elixir
-# takes as true unless nil or false: taken, or the text refused for what
-# follows.
-TRUTHY = re.compile(r': (if requires boolean condition|unary not requires boolean|boolean operator requires booleans)\n$')
-# A ~c that interpolates and ~W, which Elixir takes: taken, or the text
-# refused for what follows.
-# A string or a sigil with a line break, or an escape Elixir reads as its
-# character, which Elixir takes: taken, or the text refused for what
-# follows (an unterminated string is said where it starts).
-STRUNG = re.compile(r': (unsupported syntax: )?(newline in (string|sigil)|invalid string: invalid syntax|invalid escape [^\n]*)\n$')
-SIGILED = re.compile(r': (~c does not interpolate|unknown sigil ~W: [^\n]*)\n$')
-# A call of no value whose value is read, IO.puts(text) among them, which is
-# Elixir's :ok: taken, or the text refused for what follows.
-VOIDED = re.compile(r'(: \S+ returns no value|: IO\.puts/1 is undefined; IO\.puts takes 2 arguments)\n$')
-# Arms of an if, case or with that give plain values of several types,
-# which Elixir takes: taken, or the text refused for what follows.
-MIXED = re.compile(r': expected (string|integer|float|boolean|atom), found (string|integer|float|boolean|atom)\n$')
-# An expression written as a statement, which Elixir takes: taken, or the
-# text refused for what follows.
-STATEMENT = ': expected binding or function call\n'
-# A rescue arm's name that the arm gives on is Elixir's RuntimeError, where
-# the pinned checker's is the message: said of where it is used so.
-RESCUED = 'RuntimeError.RuntimeError'
-# How many of the texts the pinned compiler refuses check explains as it
-# does, at the least: the count may only grow.
-# (Ten fewer since File's results are Elixir's: a text that used one as a
-# result of a text reason is refused for that first. Two fewer since an
-# expression is a statement, as in Elixir: the pinned compiler refused a
-# value written as one, which check takes. One fewer since a call of a
-# name ending in ? or ! on a value parses, x.contains?(y), as in Elixir.
-# One fewer since IO.puts(text) where its value is read is Elixir's :ok.
-# Thirty-six fewer since a string or sigil goes on past a line break and
-# takes Elixir's escapes: the pinned compiler's newline in string, and
-# its invalid escapes, are taken or said otherwise (STRUNG). One fewer since
-# !, if, && and || take any value as Elixir's do: a broken text's ! of an
-# integer is taken, and the text refused for what follows (TRUTHY). Two
-# fewer since length takes a list alone: a broken text that takes the
-# length of a tuple is refused for that first (SIZED).)
-EXPLAINED = 1952
-# And of the probes, how many check answers as the pinned command does.
-# Four the pinned command refused compare an integer with a string in a
-# test's assert, which Elixir takes (false), as check now does. Twelve it
-# refused for a [] nothing types, which Elixir takes, are taken, or refused
-# for what follows. Two bind a rescue arm's name the arm gives on, Elixir's
-# RuntimeError now, and are refused for that where it is used as text. Two
-# write a value as a statement, which Elixir takes, and are refused for
-# what follows it.
-# Four name a version's pre-release, which holds a number as an integer, as
-# Elixir's: check says the type it has now. Three give plain values of
-# several types from the arms of a with, which Elixir takes, and are
-# refused for what follows. Six give an integer from a try's body and a
-# string from its rescue or catch, which Elixir takes (#351): taken, or
-# refused for what follows.
-# Two write a ~c that interpolates or a ~W, which Elixir takes.
-PROBED = 392
+def unexplained(seen):
+    return any(word in seen[1] for word in UNEXPLAINED)
+
+
+def held_to(seen, recorded, cause):
+    """What is wrong of an answer of check: seen against the recorded one,
+    or, of a text listed with cause, that it no longer fails to compile as
+    it did (mended, so to be struck, or changed)."""
+    if cause is None:
+        return None if seen == recorded else ('check', seen, recorded)
+    if seen == recorded:
+        return ('listed as failing to compile, and answered as recorded: strike it', cause)
+    return None if unexplained(seen) else ('listed as failing to compile, and answered otherwise', cause, seen, recorded)
+
+
+def examples():
+    bare = [1, 'D/x.alc:2:3: E_COMPILE: the native compiler does not take something in Main.main/0\n']
+    plain = [1, 'D/x.alc:2:3: undefined function f\n']
+    assert held_to(plain, plain, None) is None
+    assert held_to([0, ''], plain, None) == ('check', [0, ''], plain)
+    assert held_to(bare, [0, ''], 'why') is None
+    assert held_to([0, ''], [0, ''], 'why')[0].endswith('strike it')
+    assert held_to(plain, [0, ''], 'why')[0] == 'listed as failing to compile, and answered otherwise'
+    assert len(probe_key('x')) == 16
+
 
 
 # A parse tree as its program, for the formatter's checks: positions and
@@ -326,21 +303,11 @@ UNKEPT = {}
 
 def verify(compiler, part=None):
     held = cases()
-    spec = spec_from_file_location('build_alchem', ROOT / 'scripts/build-alchem.py')
-    builder = module_from_spec(spec)
-    spec.loader.exec_module(builder)
     with tempfile.TemporaryDirectory(prefix='alchem-front-end-') as top:
         base = Path(top)
-        alchem = base / 'alchem'
-        # alchem first (its build changes the working directory, which a
-        # bundle names files by), then the dumps at once: the four of the
-        # texts' part, the loader's for the check's (part: 'texts', 'check'
-        # or, with none, both).
-        builder.build(compiler, alchem, builder.platform_of(compiler).startswith('darwin/'))
-        tools = [name for name in ('lexer-dump', 'parser-dump', 'format-dump', 'module-dump') if part != 'check'] + (['loaded-dump'] if part != 'texts' else [])
-        with ThreadPoolExecutor(5) as pool:
-            for done in [pool.submit(builder.build_tool, compiler, ROOT / 'scripts' / (name + '.alc'), base / name) for name in tools]:
-                done.result()
+        # alchem and the dumps: the four of the texts' part, the loader's for
+        # the check's (part: 'texts', 'check' or, with none, both).
+        alchem = built(compiler, base, [name for name in DUMPS if part != 'check'] + (['loaded-dump'] if part != 'texts' else []))
         if part != 'check':
             paths = []
             for k, case in enumerate(held):
@@ -348,12 +315,7 @@ def verify(compiler, part=None):
                 path.parent.mkdir(exist_ok=True)
                 path.write_bytes(case['text'].encode('utf8', 'surrogateescape'))
                 paths.append(path)
-            # Each dump over a share of the texts, all at once: a dump's lines are
-            # by file name, so the shares join.
-            shares = max(1, threads.count())
-            with ThreadPoolExecutor(threads.count()) as pool:
-                runs = {name: [pool.submit(lines, base / name, paths[i::shares]) for i in range(shares)] for name in ('lexer-dump', 'parser-dump', 'format-dump', 'module-dump')}
-                tokens, trees, formats, modules = ({k: v for run in runs[name] for k, v in run.result().items()} for name in ('lexer-dump', 'parser-dump', 'format-dump', 'module-dump'))
+            tokens, trees, formats, modules = dumped(base, paths)
             refused = 0
             for path, case in zip(paths, held):
                 assert digest(tokens.get(str(path), b''), path) == case['tokens'], ('tokens', case['name'])
@@ -372,9 +334,7 @@ def verify(compiler, part=None):
                     once.write_text(text, encoding='utf8', errors='surrogateescape')
                     again.append((path, once))
             twice = [once for _, once in again]
-            with ThreadPoolExecutor(threads.count()) as pool:
-                runs = {name: [pool.submit(lines, base / name, twice[i::shares]) for i in range(shares)] for name in ('parser-dump', 'format-dump')}
-                trees2, formats2 = ({k: v for run in runs[name] for k, v in run.result().items()} for name in ('parser-dump', 'format-dump'))
+            trees2, formats2 = dumped(base, twice, ('parser-dump', 'format-dump'))
             unkept = []
             for path, once in again:
                 if path.name in UNKEPT:
@@ -387,7 +347,7 @@ def verify(compiler, part=None):
             kept = len(again)
         if part != 'texts':
             # The program the loader gives the checker, for every text the
-            # loader is followed to its end for here: the pinned one, byte for
+            # loader is followed to its end for here: the recorded one, byte for
             # byte.
             followed = 0
             # The loader and the four sweeps of check run at once; each is checked
@@ -419,32 +379,37 @@ def verify(compiler, part=None):
                 if seen != case['skipped']:
                     assert seen == case['loaded'], ('loaded', case['name'])
                     followed += 1
-            # check: the pinned message for every text the pinned compiler
-            # refuses, and with --json its diagnostic, or none where the front
-            # end does not reach the reason.
-            explained = 0
+            # check: the recorded answer for every text, and with --json the
+            # recorded diagnostic of a refused one, but for those listed as
+            # failing to compile (DIFFERENT), which must fail so still.
+            examples()
+            spec = spec_from_file_location('generate_front_end_cases', ROOT / 'scripts/generate-front-end-cases.py')
+            recorder = module_from_spec(spec)
+            spec.loader.exec_module(recorder)
+            recorder.examples()
+            assert set(DIFFERENT) <= {case['name'] for case in held}, ('listed and not held', sorted(set(DIFFERENT) - {case['name'] for case in held}))
+            assert set(PROBES_DIFFERENT) <= {probe_key(probe['text']) for probe in probes}, 'a listed probe is not held'
+            assert len(DIFFERENT) + len(PROBES_DIFFERENT) <= LISTED, f'{len(DIFFERENT) + len(PROBES_DIFFERENT)} texts listed as failing to compile, more than {LISTED}'
+            wrong = []
             for case, seen, described in zip(refusing, seen_refusing, seen_described):
-                if seen == case['check']:
-                    explained += 1
-                    assert described == case['described'], ('check --json', case['name'], described, case['described'])
-                else:
-                    assert quiet(seen, case['text'], case['check']), ('check', case['name'], seen, case['check'])
-            assert explained >= EXPLAINED, f'check explains {explained} of the {len(refusing)} refused texts, fewer than {EXPLAINED}'
-            # And no text the pinned compiler accepts is refused with a reason.
+                found = held_to(seen, case['check'], DIFFERENT.get(case['name']))
+                if found is None and case['name'] not in DIFFERENT and described != case['described']:
+                    found = ('check --json', described, case['described'])
+                if found is not None:
+                    wrong.append((case['name'],) + found)
             for case, seen in zip(accepting, seen_accepting):
-                assert quiet(seen, case['text']), ('check of an accepted text', case['name'], seen)
-            # The probes: the pinned answer, or none.
-            answered = 0
+                found = held_to(seen, case['check'], DIFFERENT.get(case['name']))
+                if found is not None:
+                    wrong.append((case['name'],) + found)
             for probe, seen in zip(probes, seen_probes):
-                if seen == probe['check']:
-                    answered += 1
-                else:
-                    assert quiet(seen, probe['text'], probe['check']), ('check of a probe', probe['text'], seen, probe['check'])
-            assert answered >= PROBED, f'check answers {answered} of the {len(probes)} probes as the pinned command does, fewer than {PROBED}'
+                found = held_to(seen, probe['check'], PROBES_DIFFERENT.get(probe_key(probe['text'])))
+                if found is not None:
+                    wrong.append((probe['text'],) + found)
+            assert not wrong, (len(wrong), wrong[:5])
     if part != 'check':
-        print(f'PASS front_end: {len(held)} texts lexed, parsed, formatted and lowered as the pinned compiler lexes, parses, formats and lowers them, byte for byte; the {kept} it formats keep their program when formatted and do not change when formatted again; {refused} of them refused with its message')
+        print(f'PASS front_end: {len(held)} texts lexed, parsed, formatted and lowered as recorded, byte for byte; the {kept} it formats keep their program when formatted and do not change when formatted again')
     if part != 'texts':
-        print(f'PASS front_end, check: of {len(held)} texts, {followed} loaded as its loader loads them; check gives the pinned message and --json diagnostic for {explained} of the {len(refusing)} texts the pinned compiler refuses, and no other message, and refuses none of the {len(accepting)} it accepts; {answered} of {len(probes)} probes of the walk over function bodies answered as the pinned command answers them; of the refused texts {len(sampled) + len(untold)} checked without --json too, the others told from their diagnostic')
+        print(f'PASS front_end, check: of {len(held)} texts, {followed} loaded as recorded; check gives the recorded answer for each, and the recorded --json diagnostic for the {len(refusing)} it refuses, and the recorded answer for each of the {len(probes)} probes of the walk over function bodies, but for {len(DIFFERENT) + len(PROBES_DIFFERENT)} listed as failing to compile; of the refused texts {len(sampled) + len(untold)} checked without --json too, the others told from their diagnostic')
 
 
 if __name__ == '__main__':

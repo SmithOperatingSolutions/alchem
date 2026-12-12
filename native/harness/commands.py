@@ -8,7 +8,9 @@ of the project in the current directory and of a package it imports
 formats files in place (tools/alchem-format.alc).
 
 harness/commands-cases.json.xz holds scenes (scripts/generate-command-cases.py
-makes it from the pinned command): the files a directory starts with, the
+makes it from alchem, the source of what its command line says; it was
+first recorded of the pinned Go command, which alchem gives the same as
+but where a scene's departs say): the files a directory starts with, the
 command lines run in it one after another with the status, standard output
 and standard error of each, and the files the directory holds at the end.
 alchem is built by the compiler under test and run through the same scenes:
@@ -382,6 +384,8 @@ def platform(compiler):
 def verify(compiler):
     known=cases()
     assert not unmeant(known),('departures that are a program alchem could not compile',unmeant(known))
+    # The rule the file's departs are kept by when it is made again.
+    spec=spec_from_file_location('generate_command_cases',ROOT/'scripts/generate-command-cases.py');made=module_from_spec(spec);spec.loader.exec_module(made);made.examples()
     # Where the repository is not there the scene of its files is the cases'.
     mine=[[name,files,lines] for name,files,lines in SCENES if name!='files' or TREE]
     assert mine==[[s['name'],s['files'],s['lines']] for s in known if s['name']!='files' or TREE],'harness/commands-cases.json.xz is not of these scenes: run scripts/generate-command-cases.py'
@@ -440,7 +444,7 @@ def verify(compiler):
         if TREE:
             pages=subprocess.run([str(alchem),'docs','--check','--dir',str(ROOT.parent/'docs')],capture_output=True,text=True)
             assert pages.returncode==0,('docs/ is not what alchem docs writes; run native/build/dev/alchem docs --dir docs',pages.stdout,pages.stderr)
-    print(f'PASS commands: {count} command lines of help, syntax, doc (the library, files, a project and its packages), docs, agent-guide, agent-install, alx, fmt, the refusals of check and the flags of build, run, check and new in {len(known)} scenes as the pinned command line prints them, with the files they write; version for {target}; a refusal named by its function and place; scripts and the programs run keeps')
+    print(f'PASS commands: {count} command lines of help, syntax, doc (the library, files, a project and its packages), docs, agent-guide, agent-install, alx, fmt, the refusals of check and the flags of build, run, check and new in {len(known)} scenes as recorded, with the files they write; version for {target}; a refusal named by its function and place; scripts and the programs run keeps')
 
 
 def replaced(alchem):
