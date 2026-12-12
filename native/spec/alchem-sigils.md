@@ -81,7 +81,10 @@ module (`Date`, `Time`, `URI`, ...), as the pinned compiler has it.
 the value's line:
 
 - `list[index]` is the element at a position from 0; an index below 0 or
-  past the end ends the program with `list index out of bounds`.
+  past the end ends the program with `list index out of bounds`. (This is
+  the compiler given a program alone. `alchem` refuses `list[index]` where
+  it is written and names `Enum.at(list, index)`, as Elixir's Access
+  indexes no list: docs/elixir-parity.md.)
 - `map[key]` is the value of a key of the map's key type; a key the map
   does not hold ends the program with `map key not found`.
 - `tuple[index]` takes the index as a number written out: decimal digits,
