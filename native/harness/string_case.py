@@ -87,11 +87,12 @@ def verify(compiler):
         bad=[(data,base) for data,base in integers if b' is not an integer' in parse(data,base)]
         call=lambda data,base:f'String.to_integer({literal(data)})' if base is None else f'String.to_integer({literal(data)},{base})'
         check([f'Integer.to_string({call(data,base)})' for data,base in good],[parse(data,base) for data,base in good],'to_integer')
-        # The pinned runtime fails the process at the call, with the quoted text or the base rule.
+        # The process fails at the call, with the quoted text or, for a base out of
+        # 2..36, Elixir's ArgumentError text.
         failures=rng.sample(bad,24)+[(b'1',1),(b'1',37),(b'1',0)]
         for data,base in failures:
             run=subprocess.run([str(build('defmodule M do def main() do System.halt(String.to_integer('+literal(data)+('' if base is None else f',{base}')+')) end end'))],capture_output=True,env={'PATH':''},timeout=120)
-            reason=b'base must be between 2 and 36' if base is not None and not 2<=base<=36 else parse(data,base).split(b' is not an integer')[0]+b' is not an integer'
+            reason=b'errors were found at the given arguments:\n\n  * 2nd argument: not an integer in the range 2 through 36\n' if base is not None and not 2<=base<=36 else parse(data,base).split(b' is not an integer')[0]+b' is not an integer'
             assert (run.returncode,run.stdout,run.stderr)==(1,b'',b'<stdin>:1:42: '+reason+b'\n  at M.main (<stdin>:1)\n'),(data,base,run)
         # Shared runtimes sit beyond the user functions: the full 65535 may use
         # them (one program calls both, since a compile that large is slow).
