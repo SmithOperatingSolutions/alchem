@@ -258,19 +258,17 @@ defmodule NativeFloats do
       end
     end end end end
   end
-  # ---- fused multiply-add (ARM64) ----
-  # The pinned compiler's ARM64 programs are Go's, whose compiler makes an
-  # addition or subtraction of floats with a product (or a negated product)
-  # as an operand one fused operation (ARM64.rules: FMADDD a x y for a + x*y,
-  # FMSUBD a - x*y, FNMSUBD x*y - a, FNMADDD -(x*y) - a). The ARM64 compiler
-  # does the same: a product's value has bit 32 of its flags and ends in the
-  # multiplication (ne_product), a negated one bit 16 and the sign's flip
-  # after it, and a sum or difference takes that off, keeping the factors.
-  # A difference takes the rules in their order (a product on the right
-  # first); a sum of two products is fused on its left, which is what Go's
-  # compiler did in every case observed: which one it takes depends on how
-  # its CSE numbers every value of the function (spec/arm64.md).
-  def ne_product(value: bytes): bytes do ne_flag(value,32) end
+  # ---- products and sums (ARM64) ----
+  # Elixir rounds a product before the sum it stands in, on every machine,
+  # and the library's double arithmetic needs it (ErlangMath.alc: the error
+  # of a product, a * b - p, is 0.0 where p is a * b rounded). The pinned
+  # compiler's ARM64 programs were Go's, whose compiler fused an addition or
+  # subtraction with a product into one rounding (FMADDD and its kin,
+  # through a name and through a function it inlined, spec/arm64.md), and
+  # this compiler's ARM64 code did the same. No product is marked one now
+  # (ne_product), so nothing is fused: what follows is what a fused
+  # operation would be made of, should a routine ask for one.
+  def ne_product(value: bytes): bytes do value end
   # The value of -operand: a negated product when operand is a product, a
   # constant when it is one.
   def ne_negated(operand: bytes, value: bytes): bytes do
@@ -281,15 +279,10 @@ defmodule NativeFloats do
   def ne_go_constant(value: bytes): integer do
     if ne_constant(value) == 1 do 1 else if Enum.count(value) < 5 do 0 else if Enum.at(value,4,0)-16*a_div(Enum.at(value,4,0),16) >= 8 do 1 else 0 end end end
   end
-  # A call of function id on ARM64 whose body Go's compiler inlines and
-  # whose value is a product is a product where it is called: the factors
-  # are still in RCX and XMM1 when it returns (ne_multiply_tail, then dec
-  # r15, leave, ret), from which they are taken and multiplied again.
-  def ne_called(source: bytes, table: bytes, id: integer, value: bytes): bytes do
-    if nc_arm() == 0 do value else if nc_tag(value) != 24 do value else if ne_inlined(source,table,id) == 0 do value else
-      ne_product(nc_value(nc_pos(value),nc_join(nc_code(value),b[81,102,72,15,126,200],ne_multiply_tail()),nc_kind(value)))
-    end end end
-  end
+  # A call's value: no product to fuse (a call of a function Go's compiler
+  # inlined was one where it was called, its factors taken from RCX and
+  # XMM1 and multiplied again).
+  def ne_called(source: bytes, table: bytes, id: integer, value: bytes): bytes do value end
   # 1 when Go's compiler inlines function id and it ends in a product: one
   # clause whose body is assignments and a last expression of names,
   # numbers, + - * / and parentheses (no call, no keyword, no comparison),
