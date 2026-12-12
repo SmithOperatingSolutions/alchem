@@ -172,12 +172,17 @@ CODE='''  def normalize(text: string, form: atom): string do
     end
   end
   # The code points of the n bytes at a, decomposed, in reverse. A byte
-  # that is no UTF-8 is U+FFFD, as Go ranges over a string.
+  # that is no UTF-8 stands as it is, as Elixir keeps it: as -1 - the byte,
+  # which has no decomposition, no class and composes with nothing, so the
+  # text on each side of it is normalized apart. (Sys.rune gives such a
+  # byte as U+FFFD one byte long, or 0 where the text ends within one.)
   defp nm_runes(a: integer, n: integer, wide: integer, done: list[integer]): list[integer] do
     if n == 0 do done else
       u = Sys.rune(a, n)
-      k = if u == 0 do 1 else u / 2097152 end
-      nm_runes(a + k, n - k, wide, nm_apart(if u == 0 do 65533 else u % 2097152 end, wide, done))
+      if u == 0 or u == 2162685 do nm_runes(a + 1, n - 1, wide, [-1 - Sys.byte(a) | done]) else
+        k = u / 2097152
+        nm_runes(a + k, n - k, wide, nm_apart(u % 2097152, wide, done))
+      end
     end
   end
   # Canonical ordering: the marks between two starters in the order of
@@ -235,13 +240,13 @@ CODE='''  def normalize(text: string, form: atom): string do
   defp nm_text(runes: list[integer]): string do
     if runes == [] do Sys.got() else
       r = hd(runes)
-      w = if r < 128 do Sys.push(r, 1) else
+      w = if r < 0 do Sys.push(-1 - r, 1) else if r < 128 do Sys.push(r, 1) else
         if r < 2048 do Sys.push(192 + r / 64 + (128 + r % 64) * 256, 2) else
           if r < 65536 do Sys.push(224 + r / 4096 + (128 + (r / 64) % 64) * 256 + (128 + r % 64) * 65536, 3) else
             Sys.push(240 + r / 262144 + (128 + (r / 4096) % 64) * 256 + (128 + (r / 64) % 64) * 65536 + (128 + r % 64) * 16777216, 4)
           end
         end
-      end
+      end end
       nm_text(tl(runes))
     end
   end

@@ -1488,6 +1488,20 @@ end
     end
   end
 
+  # A capture's body from p, and where it ends; closed: p is past a
+  # bracket the body ends with.
+  def captured_body(p: P, closed: boolean): result[tuple[AlchemJson.J, P], string] do
+    case expr_at(p, 0) do
+      error(why) -> error(why)
+      ok({body, p1}) ->
+        if closed do
+          case expect(p1, ")", "") do
+            ok({_, p2}) -> ok({body, p2})
+            error(why) -> error(why)
+          end
+        else ok({body, p1}) end
+    end
+  end
   def capture(p: P, t: AlchemLexer.Token, e: AlchemJson.J): result[tuple[AlchemJson.J, P], string] do
     next = peek(p)
     if next.kind == "integer" and p.capture >= 0 do
@@ -1505,24 +1519,24 @@ end
       # (&[x | &1] and &{&1, &2}, a list or a tuple of placeholders, too.)
       if parenthesized or call or next.kind == "&" or next.kind == "template" or next.kind == "[" or next.kind == "{" do
         if p.capture >= 0 do error(problem(t.line, t.column, "captures cannot be nested")) else
-          p1 = %P{(if parenthesized do adv(p) else p end) | capture: 0}
-          case expr_at(p1, 0) do
+          # The body is all that follows the &, as Elixir reads it: a
+          # bracket is where it starts, not all of it, so &(&1 * 2) |> f()
+          # is &((&1 * 2) |> f()) and &(&1 + 1) == 2 is &(&1 + 1 == 2).
+          # Where nothing that continues it follows the bracket, the body
+          # is what the bracket holds, as before.
+          inner = if parenthesized do captured_body(%P{adv(p) | capture: 0}, true) else error("") end
+          whole = case inner do
+            ok({_, q}) -> if precedence(peek(q)) >= 0 and not new_line?(q) do captured_body(%P{p | capture: 0}, false) else inner end
+            error("") -> captured_body(%P{p | capture: 0}, false)
+            error(why) -> error(why)
+          end
+          case whole do
             error(why) -> error(why)
             ok({body, p2}) ->
               count = p2.capture
               p3 = %P{p2 | capture: -1}
-              closed = if parenthesized do
-                case expect(p3, ")", "") do
-                  ok({_, p4}) -> ok(p4)
-                  error(why) -> error(why)
-                end
-              else ok(p3) end
-              case closed do
-                error(why) -> error(why)
-                ok(p5) ->
-                  if count == 0 do error(problem(t.line, t.column, "a capture needs at least &1")) else
-                    ok({set(e, [{"Kind", s("capture")}, {"Left", body}, {"Value", set(literal("integer"), [{"Integer", n(count)}])}]), p5})
-                  end
+              if count == 0 do error(problem(t.line, t.column, "a capture needs at least &1")) else
+                ok({set(e, [{"Kind", s("capture")}, {"Left", body}, {"Value", set(literal("integer"), [{"Integer", n(count)}])}]), p3})
               end
           end
         end

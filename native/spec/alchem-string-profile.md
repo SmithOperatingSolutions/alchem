@@ -51,7 +51,7 @@ casing (the unconditional mappings of SpecialCasing.txt, spec/case-special.json)
 becomes the runes there, so "ß" upper-cased is "SS" and "İ" lower-cased is
 "i̇"; every other rune goes through the simple unicode.ToUpper/ToLower mapping
 (spec/case-ranges.json from Go 1.27.4, Unicode 17.0.0), and each invalid byte
-becomes U+FFFD. Their runtime
+stands as it is, as Elixir keeps it. Their runtime
 (spec/case-map-x86_64.s, about4.5KB) is the third shared runtime.
 String.to_integer(s) / to_integer(s,base) parse like Integer.parse and return the
 integer; where the pinned runtime fails the process (not an integer, or a base
@@ -136,6 +136,7 @@ decomposed (Hangul by arithmetic, the rest by table, fully, with the
 compatibility decompositions for the two `k` forms), the marks between
 starters are put in the order of their combining classes, and for the two
 `c` forms starters take the marks that compose with them. A byte that is
-no UTF-8 becomes U+FFFD, as Go ranges over a string. The tables are text
+no UTF-8 stands as it is and the text on each side of it is normalized
+apart, as Elixir does. The tables are text
 of 64 printable characters in pieces a `case` picks, searched by halves
 where they lie: nothing is allocated to read them.

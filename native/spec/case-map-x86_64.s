@@ -3,7 +3,7 @@
 # extra function-table entry. RDI string record, ESI 0 for upper, 1 for lower or
 # 2 for capitalize with RDX the byte length of the first grapheme; RAX returns a
 # fresh string. Go strings.ToUpper/ToLower/ToTitle: every rune goes through the
-# simple unicode mapping and each invalid byte becomes U+FFFD. Capitalize is
+# simple unicode mapping and each invalid byte stands as it is. Capitalize is
 # ToTitle of the first grapheme followed by ToLower of the rest. A rune of
 # Unicode's special casing (spec/case-special.json) becomes the runes there
 # first, as Elixir's: ß upper-cased is SS.
@@ -163,9 +163,15 @@ cm_sp_found:
 cm_sp_none:
  call cm_map
  jmp cm_encode
+# A byte that is no UTF-8 is written as it stands, as Elixir keeps it.
 cm_invalid:
+ movzx eax,byte ptr [rsi]
  inc rsi
- mov eax,65533
+ mov rcx,[rsp+24]
+ test rcx,rcx
+ jz cm_one_counted
+ mov [r11],al
+ jmp cm_one_counted
 # Append rune EAX as UTF-8 at R11 when writing; always advance R11.
 cm_encode:
  mov rcx,[rsp+24]
