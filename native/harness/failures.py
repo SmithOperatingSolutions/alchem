@@ -642,11 +642,14 @@ RUNS=[('defmodule P do\n'
   b'cannot cycle over an empty enumerable\nthe list is empty\nthe list is empty\nthe list is empty\nthe list is empty\nduplicate needs a count betwee'
   b'n 0 and 67108864\nString.normalize takes :nfc, :nfd, :nfkc or :nfkd\nString.splitter needs patterns that are not empty\nthe case mode is :defau'
   b'lt, :ascii, :greek or :turkic, not :other\nthe case mode is :default, :ascii, :greek or :turkic, not :other\nthe case mode is :default, :ascii'
-  b', :greek or :turkic, not :other\nduplicate needs a nonnegative count and a result under 1 GiB\nbase must be between 2 and 36\nbase must be betw'
-  b'een 2 and 36\n"zz" is not an integer\n"zz" is not an integer\n"" is not an integer\n"9223372036854775808" is not an integer\n"a\\tb\xc3\xa9\\"" i'
-  b's not an integer\n"x" is not a float\nno failure\nbase must be between 2 and 36\nbase must be between 2 and 36\nbase must be between 2 and 36'
-  b'\nbase must be between 2 and 36\nbase must be at least 2\nbase must be at least 2\ndigit out of range for the base\ndigit out of range for the ba'
-  b'se\ninteger overflow\n',
+  b', :greek or :turkic, not :other\nduplicate needs a nonnegative count and a result under 1 GiB\nerrors were found at the given arguments:\n\n  * '
+  b'2nd argument: not an integer in the range 2 through 36\n\nerrors were found at the given arguments:\n\n  * 2nd argument: not an integer in the r'
+  b'ange 2 through 36\n\n"zz" is not an integer\n"zz" is not an integer\n"" is not an integer\n"9223372036854775808" is not an integer\n"a\\tb\xc3\xa9\\"" is '
+  b'not an integer\n"x" is not a float\nno failure\nerrors were found at the given arguments:\n\n  * 2nd argument: not an integer in the range 2 thro'
+  b'ugh 36\n\nerrors were found at the given arguments:\n\n  * 2nd argument: not an integer in the range 2 through 36\n\nerrors were found at the give'
+  b'n arguments:\n\n  * 2nd argument: not an integer in the range 2 through 36\n\nerrors were found at the given arguments:\n\n  * 2nd argument: not a'
+  b'n integer in the range 2 through 36\n\nno function clause matching in Integer.digits/2\nno function clause matching in Integer.undigits/2\ndigit'
+  b' out of range for the base\ndigit out of range for the base\ninteger overflow\n',
   b''),
  ('defmodule P do\n'
   '  def p0(): integer do\n'
@@ -2504,12 +2507,14 @@ RUNS=[('defmodule P do\n'
   'end\n',
   0,
   b'float out of integer range\nfloat out of integer range\nfloat out of integer range\nbinary_part: the part is outside the string\ndivision by zer'
-  b'o\ndivision by zero\ndivision by zero\ndivision by zero\ndivision by zero\n{1, 1, 0}\nslice needs a nonnegative amount\nslice needs a nonnegati'
-  b've amount\nslice needs a nonnegative amount\nslice bounds must be nonnegative\nduplicate needs a nonnegative count and a result under 1 GiB\nsep'
-  b'arator must not be empty\nbase must be between 2 and 36\nbase must be at least 2\nbase must be at least 2\nbase must be between 2 and 36\nbase mu'
-  b'st be between 2 and 36\n"zzz" is not an integer\nduplicate needs a nonnegative count and a result under 1 GiB\nslice needs a nonnegative amount'
-  b'\nslice needs a nonnegative amount\n"q" is not an integer\nbase must be between 2 and 36\n"1x" is not an integer\n"x" is not an integer\n"x1" '
-  b'is not an integer\n',
+  b'o\ndivision by zero\ndivision by zero\ndivision by zero\ndivision by zero\n{1, 1, 0}\nslice needs a nonnegative amount\nslice needs a nonnegative a'
+  b'mount\nslice needs a nonnegative amount\nslice bounds must be nonnegative\nduplicate needs a nonnegative count and a result under 1 GiB\nseparat'
+  b'or must not be empty\nerrors were found at the given arguments:\n\n  * 2nd argument: not an integer in the range 2 through 36\n\nno function clau'
+  b'se matching in Integer.digits/2\nno function clause matching in Integer.undigits/2\nerrors were found at the given arguments:\n\n  * 2nd argumen'
+  b't: not an integer in the range 2 through 36\n\nerrors were found at the given arguments:\n\n  * 2nd argument: not an integer in the range 2 thro'
+  b'ugh 36\n\n"zzz" is not an integer\nduplicate needs a nonnegative count and a result under 1 GiB\nslice needs a nonnegative amount\nslice needs a '
+  b'nonnegative amount\n"q" is not an integer\nerrors were found at the given arguments:\n\n  * 2nd argument: not an integer in the range 2 through '
+  b'36\n\n"1x" is not an integer\n"x" is not an integer\n"x1" is not an integer\n',
   b''),
  ('defmodule P do\n'
   '  def p0(): integer do\n'
@@ -3745,9 +3750,9 @@ RUNS=[('defmodule P do\n'
   '  end\n'
   'end\n',
   0,
-  b'2\n"5"\n"[1]"\n1\n2\n1\n"b"\n2.5\n2\n1\n{5, 2}\n"b"\n5\n1\n2\n"1.5truesa"\n[2, 1]\n[1, 2]\n[1]\nsome(1)\ndivision by zero\nthe list is empty\n'
-  b'"y" is not an integer\n"y" is not an integer\n"y" is not an integer\nbase must be between 2 and 36\nduplicate needs a nonnegative count and a re'
-  b'sult under 1 GiB\nthe list is empty\ndivision by zero\ndivision by zero\n',
+  b'2\n"5"\n"[1]"\n1\n2\n1\n"b"\n2.5\n2\n1\n{5, 2}\n"b"\n5\n1\n2\n"1.5truesa"\n[2, 1]\n[1, 2]\n[1]\nsome(1)\ndivision by zero\nthe list is empty\n"y" is not an intege'
+  b'r\n"y" is not an integer\n"y" is not an integer\nerrors were found at the given arguments:\n\n  * 2nd argument: not an integer in the range 2 thr'
+  b'ough 36\n\nduplicate needs a nonnegative count and a result under 1 GiB\nthe list is empty\ndivision by zero\ndivision by zero\n',
   b''),
  ('defmodule P do\n'
   '  def p0(): integer do\n'
@@ -4929,8 +4934,8 @@ RUNS=[('defmodule P do\n'
   '  end\n'
   'end\n',
   2,
-  b'base must be between 2 and 36\n',
-  b'<stdin>:9:5: base must be between 2 and 36\n  at P.main (<stdin>:9)\n'),
+  b'errors were found at the given arguments:\n\n  * 2nd argument: not an integer in the range 2 through 36\n\n',
+  b'<stdin>:9:5: errors were found at the given arguments:\n\n  * 2nd argument: not an integer in the range 2 through 36\n\n  at P.main (<stdin>:9)\n'),
  ('defmodule P do\n'
   '  def main() do\n'
   '    IO.puts(try do\n'
@@ -4974,8 +4979,8 @@ RUNS=[('defmodule P do\n'
   '  end\n'
   'end\n',
   2,
-  b'base must be between 2 and 36\n',
-  b'<stdin>:9:5: base must be between 2 and 36\n  at P.main (<stdin>:9)\n'),
+  b'errors were found at the given arguments:\n\n  * 2nd argument: not an integer in the range 2 through 36\n\n',
+  b'<stdin>:9:5: errors were found at the given arguments:\n\n  * 2nd argument: not an integer in the range 2 through 36\n\n  at P.main (<stdin>:9)\n'),
  ('defmodule P do\n'
   '  def main() do\n'
   '    IO.puts(try do\n'
@@ -4989,8 +4994,8 @@ RUNS=[('defmodule P do\n'
   '  end\n'
   'end\n',
   2,
-  b'base must be between 2 and 36\n',
-  b'<stdin>:9:5: base must be between 2 and 36\n  at P.main (<stdin>:9)\n'),
+  b'errors were found at the given arguments:\n\n  * 2nd argument: not an integer in the range 2 through 36\n\n',
+  b'<stdin>:9:5: errors were found at the given arguments:\n\n  * 2nd argument: not an integer in the range 2 through 36\n\n  at P.main (<stdin>:9)\n'),
  ('defmodule P do\n'
   '  def main() do\n'
   '    IO.puts(try do\n'
@@ -5004,8 +5009,8 @@ RUNS=[('defmodule P do\n'
   '  end\n'
   'end\n',
   2,
-  b'base must be at least 2\n',
-  b'<stdin>:9:5: base must be at least 2\n  at P.main (<stdin>:9)\n'),
+  b'no function clause matching in Integer.digits/2\n',
+  b'<stdin>:9:5: no function clause matching in Integer.digits/2\n  at P.main (<stdin>:9)\n'),
  ('defmodule P do\n'
   '  def main() do\n'
   '    IO.puts(try do\n'
@@ -5034,8 +5039,8 @@ RUNS=[('defmodule P do\n'
   '  end\n'
   'end\n',
   2,
-  b'base must be at least 2\n',
-  b'<stdin>:9:5: base must be at least 2\n  at P.main (<stdin>:9)\n'),
+  b'no function clause matching in Integer.undigits/2\n',
+  b'<stdin>:9:5: no function clause matching in Integer.undigits/2\n  at P.main (<stdin>:9)\n'),
  ('defmodule P do\n'
   '  def main() do\n'
   '    IO.puts(try do\n'
@@ -5349,8 +5354,8 @@ RUNS=[('defmodule P do\n'
   '  end\n'
   'end\n',
   2,
-  b'base must be between 2 and 36\n',
-  b'<stdin>:9:17: base must be between 2 and 36\n  at P.main (<stdin>:9)\n'),
+  b'errors were found at the given arguments:\n\n  * 2nd argument: not an integer in the range 2 through 36\n\n',
+  b'<stdin>:9:17: errors were found at the given arguments:\n\n  * 2nd argument: not an integer in the range 2 through 36\n\n  at P.main (<stdin>:9)\n'),
  ('defmodule P do\n'
   '  def main() do\n'
   '    IO.puts(try do\n'

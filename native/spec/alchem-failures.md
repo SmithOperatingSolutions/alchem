@@ -31,8 +31,9 @@ that spells its length twice (`nc_literal_emit`, `nc_text_emit`,
 | --- | --- | --- |
 | 80 | `slice needs a nonnegative amount` | `Enum.slice(list, start, count)` |
 | 81 | `duplicate needs a nonnegative count and a result under 1 GiB` | `String.duplicate` |
-| 82 | `base must be between 2 and 36` | `Integer.to_string/2`, `Integer.parse/2`, `String.to_integer/2` |
-| 83 | `base must be at least 2` | `Integer.digits/2`, `Integer.undigits/2` |
+| 82 | `errors were found at the given arguments:` and `* 2nd argument: not an integer in the range 2 through 36` on its own line, Elixir's `ArgumentError` | `Integer.to_string/2`, `String.to_integer/2` |
+| 83 | `no function clause matching in Integer.digits/2`, Elixir's `FunctionClauseError` | `Integer.digits/2` |
+| 93 | `no function clause matching in Integer.undigits/2`, Elixir's `FunctionClauseError` | `Integer.undigits/2` |
 | 84 | `digit out of range for the base` | `Integer.undigits` |
 | 85 | `integer overflow` | `Integer.undigits` |
 | 86 | `separator must not be empty` | `String.split/2` |

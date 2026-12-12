@@ -152,8 +152,10 @@ def verify(compiler):
             source='defmodule M do '+SHOW+'def main() do '+body+' end end'
             built=compile_program(compiler,source,root)
             run=subprocess.run([str(built)],capture_output=True,env={'PATH':''},timeout=120,preexec_fn=floor_arena(built))
-            # A base outside 2..36 fails at the call, as in the pinned runtime.
-            assert (run.returncode,run.stdout)==(ended(status),b'') and (run.stderr==b'' if status!=2 else run.stderr.split(b': ',1)[1]==b'base must be between 2 and 36\n  at M.main (<stdin>:1)\n'),(body,run)
+            # A base outside 2..36 fails at the call with the ArgumentError Elixir's
+            # Integer.to_string/2 gives (Elixir's Integer.parse/2 says "invalid base";
+            # alchem's checker sends it to Kernel._integer_parse, which says that).
+            assert (run.returncode,run.stdout)==(ended(status),b'') and (run.stderr==b'' if status!=2 else run.stderr.split(b': ',1)[1]==b'errors were found at the given arguments:\n\n  * 2nd argument: not an integer in the range 2 through 36\n\n  at M.main (<stdin>:1)\n'),(body,run)
         # Shared runtimes use table slots beyond the user functions, so a program
         # with the full 65535 functions can still call them.
         full=''.join(f'def f{i}(n: integer): integer do n+1 end ' for i in range(FUNCTION_LIMIT-1))
