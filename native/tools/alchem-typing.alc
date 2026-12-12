@@ -2286,9 +2286,12 @@ defmodule AlchemTyping do
     end
     case shaped do
       some(text) -> "expected " <> want <> ", found " <> text
-      none -> "expected " <> want <> ", found " <> t <> tagged_hint(c, want, t) <> to_list_hint(want, t)
+      none -> "expected " <> want <> ", found " <> raised_named(t) <> tagged_hint(c, want, t) <> to_list_hint(want, t)
     end
   end
+  # A rescued exception (the library's Kernel.Raised: rescued_branch) as
+  # the type the program knows it by.
+  def raised_named(t: string): string do String.replace(t, "Kernel.Raised", "exception") end
   # A tag and a tuple size as a pattern: :read, {:add, _}.
   def tag_shape(tag: string, fields: integer): string do
     if fields == 0 do ":" <> tag else "{:" <> tag <> String.duplicate(", _", fields) <> "}" end
@@ -6520,8 +6523,10 @@ defmodule AlchemTyping do
     if tx(arm, "Kind") in ["else", "catch"] or matched != "string" or tx(pj, "Kind") != "name" do branch else Map.put(branch, tx(pj, "Name") <> "#rescued", "1") end
   end
   # Where the arm's body takes the name as an exception, it is one:
-  # Elixir's RuntimeError of the failure's message, which the compiler is
-  # given bound from the message where the arm starts (-64,
+  # Elixir's exception of the failure, of its kind and message (the
+  # library's Kernel.Raised, which inspect writes as the struct of its
+  # kind), which the compiler is given bound from the message where the
+  # arm starts (-64,
   # AlchemTagged.rescued_edits; the message is name__r). So rescue e -> e
   # and {:error, e} give the exception, as Elixir's do. A body that takes
   # the name as text, "failed: " <> e, keeps the message. The body is
@@ -6529,16 +6534,25 @@ defmodule AlchemTyping do
   def rescued_branch(c: Ctx, arm: AlchemJson.J, pj: AlchemJson.J, matched: string, branch: map[string, string], st: boolean, now: Flow): map[string, string] do
     marked = rescued_scope(arm, pj, matched, branch)
     name = tx(pj, "Name")
-    # (Not where the program has exceptions of its own, which the arm may
-    # take and a RuntimeError would misname; nor where the arm raises the
-    # failure again, which goes on as it was.)
-    if Map.get(marked, name <> "#rescued", "") != "1" or not AlchemJson.null?(g(arm, "Guard")) or tx(g(arm, "Pattern"), "Kind") == "in" or own_exceptions?(c) or Enum.any?(calls_within(g(arm, "Body")), fn call -> tx(call, "Name") == "reraise" end) do marked else
-      trial = Map.put(Map.put(branch, name, exception_name(c, "RuntimeError")), name <> "#rescued", "2")
+    # (Not where the arm raises the failure again, which goes on as it
+    # was. An exception of the program's the arm takes is given an arm of
+    # its own before it, which makes it the library's exception of its
+    # module and message: own_rescued.)
+    if Map.get(marked, name <> "#rescued", "") != "1" or not AlchemJson.null?(g(arm, "Guard")) or tx(g(arm, "Pattern"), "Kind") == "in" or Enum.any?(calls_within(g(arm, "Body")), fn call -> tx(call, "Name") == "reraise" end) do marked else
+      trial = Map.put(Map.put(branch, name, "Kernel.Raised"), name <> "#rescued", "2")
       nothing: list[Note] = []
       scratch = held(Agent.start(fn -> nothing end))
       walked = block(%Ctx{c | notes: scratch}, prepared(its(arm, "Body"), st), trial, "void", now)
+      # (Or that takes it as the exception where the try's body gives a
+      # value of another type, as try do String.to_integer(s) rescue e ->
+      # e end: the try is then refused where the arm gives the exception,
+      # where Elixir's gives an integer here and the exception there.)
+      apart = case walked do
+        ok(_) -> walked
+        error(_) -> if now.yield == "" do walked else block(%Ctx{c | notes: scratch}, prepared(its(arm, "Body"), st), trial, "void", %Flow{now | yield: ""}) end
+      end
       Agent.stop(scratch)
-      case walked do
+      case apart do
         error(_) -> marked
         ok(_) ->
           # (With the arm's own name for it where it shadows one bound before,
@@ -6596,7 +6610,10 @@ defmodule AlchemTyping do
       # (Not where the arm raises the failure again, which is written of
       # the message: it goes on as it was.)
       again = Enum.any?(calls_within(g(arm, "Body")), fn call -> tx(call, "Name") == "reraise" or (tx(call, "Name") == "raise" and tx(hd(its(call, "Args") ++ [nojson()]), "Name") == name) end)
-      taken = if again do [] else Enum.filter(kinds, fn typ -> rescued_as?(c, arm, branch0, branch, name, typ, st, now) end) end
+      # (Every one where the arm made the name the library's exception,
+      # Kernel.Raised: each is made one too, rescued_branch.)
+      made = Map.get(branch, name <> "#rescued", "") == "2"
+      taken = if again do [] else Enum.filter(kinds, fn typ -> made or rescued_as?(c, arm, branch0, branch, name, typ, st, now) end) end
       if taken == [] do false else note(c, Note.tagged(current_source(c), num(pj, "Line"), num(pj, "Column"), Enum.join([name | taken], "\u{1E}"), -83)) end
     end
   end
@@ -6669,7 +6686,7 @@ defmodule AlchemTyping do
           note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), "", -27))
           typed("string", f1)
         else
-          if exception?(c, t) do
+          if exception?(c, t) or t == "Kernel.Raised" do
             note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), ".message", -27))
             typed("string", f1)
           else fail(e, "Exception.message takes an exception, or the message of a failure rescued as a name; found " <> t) end
@@ -7132,7 +7149,7 @@ defmodule AlchemTyping do
     n = tx(e, "Name")
     if not (n == "inspect" or n == "IO.inspect") or length(its(e, "Args")) != 1 or Map.has_key?(c.functions, n) do false else
       case quietly(c, hd(its(e, "Args")), scope, "", f) do
-        some(t) -> String.contains?(t, "Version") or String.contains?(t, "map[boolean,")
+        some(t) -> String.contains?(t, "Version") or String.contains?(t, "map[boolean,") or String.contains?(t, "Kernel.Raised")
         none -> false
       end
     end
@@ -8862,7 +8879,8 @@ defmodule AlchemTyping do
   def struct_named(c: Ctx, e: AlchemJson.J, d: Decl, f: Flow): result[tuple[string, Flow], tuple[string, string]] do
     # (Read from a name, p.__struct__, the place it stands is the name's.)
     if tx(g(e, "Left"), "Kind") != "name" do fail(e, "__struct__ is read here from a name: bind the struct to one first") else
-      present(c, e, "\u{1C}:\"Elixir." <> String.replace(d.local, "__dot__", ".") <> "\"")
+      # (A rescued exception, Kernel.Raised: the module of its kind.)
+      present(c, e, if d.local == "Kernel.Raised" or d.local == "Raised" do "\u{1C}" <> tx(g(e, "Left"), "Name") <> ".kind" else "\u{1C}:\"Elixir." <> String.replace(d.local, "__dot__", ".") <> "\"" end)
       typed("atom", f)
     end
   end
@@ -11907,7 +11925,7 @@ defmodule AlchemTyping do
               "is_pid" -> head in ["pid", "task", "agent", "server", "supervisor", "dynamic_supervisor", "registry", "Supervisor.supervisor"]
               "is_port" -> head == "port"
               "is_struct" -> failure or struct_type?(c, head)
-              "is_exception" -> failure or exception?(c, typ)
+              "is_exception" -> failure or exception?(c, typ) or typ == "Kernel.Raised"
               _ -> false
             end
             note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), if answer do "true" else "false" end, -10))
@@ -11942,7 +11960,7 @@ defmodule AlchemTyping do
       "is_tuple" -> head == "tuple"
       "is_function" -> head == "fn"
       "is_struct" -> struct_type?(c, head)
-      "is_exception" -> exception?(c, inner)
+      "is_exception" -> exception?(c, inner) or inner == "Kernel.Raised"
       _ -> false
     end
     # (A value of nils only, [nil] or %{k: nil}, holds the atom: nil where
