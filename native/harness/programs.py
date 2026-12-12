@@ -24,7 +24,11 @@ a wrong value still to mend, or a difference docs/elixir-parity.md records.
 Such a case is held to what alchem gives now, so a wrong value does not
 turn into another unseen; one that comes to give Elixir's answer is struck
 from the list (record-program-cases.py --probe), and LISTED, the most that
-may be listed, comes down with it. The list only gets shorter.
+may be listed, comes down with it. The list only gets shorter. (It grew
+once, by two: cases that shift an integer past 64 bits and print nothing
+of what the shift gave agreed with Elixir while the bits were lost
+unseen; a shift that does not fit fails now, as + and * do, which is the
+difference of integer-64-bit.)
 """
 from concurrent.futures import ThreadPoolExecutor
 from importlib.util import module_from_spec, spec_from_file_location
@@ -39,7 +43,7 @@ CASES = ROOT / 'harness/programs.json.xz'
 DIFFERENCES = ROOT / 'harness/programs-differences.tsv'
 REFUSED = 'refused: '
 # The most cases that may be listed as differing from Elixir.
-LISTED = 189
+LISTED = 191
 # Why a listed case differs, and what the difference is. Each is wrong (a
 # value Elixir does not give, or one where Elixir fails: to mend), message
 # (both fail, and alchem's failure says something else: to mend) or

@@ -64,7 +64,7 @@ CAUSES={
     'normalize-invalid':('wrong','String.normalize of text that is not UTF-8 gives it with U+FFFD in place of the bytes; Elixir gives the bytes as they were'),
     'puts-unit':('wrong','what IO.puts gives is {} in a program that writes types (tuple[], or a type variable); Elixir\'s :ok in one that writes none'),
     'rescue-message':('wrong','a rescue arm that is a name alone, m ->, binds the failure\'s message; Elixir\'s binds the exception'),
-    'shift-64-bit':('wrong','a shift past 64 bits gives 0 or a number of another sign, with no failure; Elixir\'s integer grows (docs/elixir-parity.md has arithmetic past 64 bits fail)'),
+    'shift-64-bit':('documented','a shift whose result does not fit 64 bits fails with integer overflow, as + and * do; Elixir\'s integer grows (docs/elixir-parity.md)'),
     # Refused: Elixir gives a value and the program is not compiled.
     'unreachable-arm':('refused','a case arm no value reaches (after _, or a second arm of one value) is refused, "unreachable case branch"; Elixir warns and runs'),
     # Recorded: by spec/source-capacity.md ("Fixed limits"), docs/elixir-parity.md, and
