@@ -52,6 +52,24 @@ defmodule Main do
       e -> IO.puts(inspect(e.__struct__) <> ": " <> Exception.message(e))
     end
 
+    try do
+      Integer.undigits([1, 5], 2)
+    rescue
+      e -> IO.puts(inspect(e.__struct__) <> ": " <> Exception.message(e))
+    end
+
+    try do
+      Integer.undigits([-20])
+    rescue
+      e in [ArgumentError] -> IO.puts(Exception.message(e))
+    end
+
+    try do
+      Integer.undigits([1, 36], 36)
+    rescue
+      e in ArgumentError -> IO.puts(Exception.message(e))
+    end
+
     IO.inspect(Integer.digits(5, 2))
     IO.inspect(Integer.undigits([1, 0, 1], 2))
     IO.puts(Integer.to_string(35, 36))

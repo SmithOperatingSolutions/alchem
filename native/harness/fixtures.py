@@ -1005,6 +1005,27 @@ def verify(compiler, part=None):
             for name, lines, place in cases:
                 _, done = program('refused-asked_' + name, 'defmodule M do\n  def ap(f: fn[integer, tuple[]]): tuple[] do f.(0) end\n  def main() do\n' + lines + '  end\nend\n', ['check'], None)
                 assert done.returncode != 0 and f'm.alc:{place}: {said}' in done.stdout + done.stderr, (name, done.stdout, done.stderr)
+            # A for whose body ends in IO.puts gives :ok for each element,
+            # as Elixir's does, where a list of empty tuples is asked of
+            # it (a function's result, a binding's type, a parameter's):
+            # refused the same way, not made to give [{}, {}].
+            said = "this for ends in what gives :ok, as Elixir's does, and list[tuple[]] asks for the empty tuple: write atom for what it gives, list[atom], or end it with {}"
+            heads = {'result': ('  def show(items: list[string]): list[tuple[]] do\n    for item <- items do\n      IO.puts("item " <> item)\n    end\n  end\n', '    IO.inspect(show(["a", "b"]))\n', '4:7'),
+                     'bound': ('', '    r: list[tuple[]] = for item <- ["a"] do\n      IO.puts(item)\n    end\n    IO.inspect(r)\n', '4:7'),
+                     'given': ('  def count(xs: list[tuple[]]): integer do length(xs) end\n', '    IO.inspect(count(for item <- ["a"] do IO.puts(item) end))\n', '4:43'),
+                     'branched': ('', '    r: list[tuple[]] = for item <- ["a"] do\n      if item == "a" do IO.puts(item) else IO.write(item) end\n    end\n    IO.inspect(r)\n', '4:7')}
+            # A function whose written result is the empty tuple, or one
+            # that may be nil, likewise (it was refused as not returning),
+            # and IO.puts as a map's value or a tuple's element, where
+            # the empty tuple is asked: refused, never written as {}.
+            heads.update({'def': ('  def one(s: string): tuple[] do\n    IO.puts(s)\n  end\n', '    IO.inspect(one("a"))\n', "3:5: this function ends in what gives :ok, as Elixir's does, and tuple[] asks for the empty tuple: write atom for what it gives, or end it with {}"),
+                          'option': ('  def one(s: string): option[tuple[]] do\n    if s == "" do nil else IO.puts(s) end\n  end\n', '    IO.inspect(one("a"))\n', "3:5: this function ends in what gives :ok, as Elixir's does, and option[tuple[]] asks for the empty tuple: write atom for what it gives, option[atom], or end it with {}"),
+                          'valued': ('  def show(items: list[string]): map[string, tuple[]] do\n    Map.new(items, fn i -> {i, IO.puts(i)} end)\n  end\n', '    IO.inspect(show(["a"]))\n', '3:32: expected tuple[], found atom'),
+                          'element': ('  def show(s: string): tuple[integer, tuple[]] do\n    {1, IO.puts(s)}\n  end\n', '    IO.inspect(show("a"))\n', '3:9: expected tuple[], found atom')})
+            for name, (before, lines, place) in heads.items():
+                _, done = program('refused-asked_for_' + name, 'defmodule M do\n' + before + '  def main() do\n' + lines + '  end\nend\n', ['check'], None)
+                expected = place if ': ' in place else f'{place}: {said}'
+                assert done.returncode != 0 and f'm.alc:{expected}' in done.stdout + done.stderr, (name, done.stdout, done.stderr)
 
         def refused_apart():
             # == and != of two values whose types differ only in which

@@ -196,7 +196,8 @@ def quiet(seen, text, pinned=None):
     value read from a call that gives nothing, Elixir's :ok (VOIDED), or a
     string or sigil Elixir reads otherwise (STRUNG), or a condition, !, &&
     or || of a value that is not a boolean (TRUTHY), or that length is of a
-    map or a tuple (SIZED)."""
+    map or a tuple (SIZED), or that what ends in IO.puts is asked for the
+    empty tuple (ASKED)."""
     return (seen[0] == 0 or any(word in seen[1] for word in UNEXPLAINED) or (EXTERN in seen[1] and 'extern ' in text)
             or (pinned is not None and pinned[0] != 0 and bool(MODULE_ATOM.search(pinned[1]))) or started(text)
             or (pinned is not None and pinned[0] != 0 and bool(EMPTY.search(pinned[1])))
@@ -207,7 +208,12 @@ def quiet(seen, text, pinned=None):
             or (pinned is not None and pinned[0] != 0 and bool(SIGILED.search(pinned[1])))
             or (pinned is not None and pinned[0] != 0 and bool(STRUNG.search(pinned[1])))
             or (pinned is not None and pinned[0] != 0 and bool(TRUTHY.search(pinned[1])))
-            or bool(SIZED.search(seen[1])))
+            or bool(SIZED.search(seen[1])) or bool(ASKED.search(seen[1])))
+# A for or a function that ends in IO.puts, which gives Elixir's :ok,
+# where the empty tuple is asked of it, which the pinned compiler made it
+# give: refused with its place and the type to write, whatever the pinned
+# compiler says of the text.
+ASKED = re.compile(r"^[^\n]*:\d+:\d+: this (for|function) ends in what gives :ok, as Elixir's does, and [^\n]* asks for the empty tuple: write atom for what it gives[^\n]*\n$")
 # length of a map or a tuple, which the pinned compiler counted and Elixir
 # raises ArgumentError for: refused with its place and the size to write,
 # whatever the pinned compiler says of the text.

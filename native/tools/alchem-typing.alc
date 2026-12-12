@@ -4545,11 +4545,17 @@ defmodule AlchemTyping do
                     if not complete or after.yield != reduced do fail(e, "every arm of a for with reduce: must end in the next accumulator, of type " <> reduced) else typed(reduced, back(f1, after)) end
                 end
               else
-                {effect, body} = for_body(c, its(statement, "Then"), st, produced)
-                case block(c, body, local, "void", %Flow{f1 | yielding: true, yield: if effect do "" else produced end, inferring: false, infer: ""}) do
-                  error(s) -> error(remark(s, f1, true))
-                  ok({complete, after}) ->
-                    if not complete or after.yield == "" do fail(e, "the body of for must end in a value") else typed("list[" <> after.yield <> "]", back(f1, after)) end
+                then = its(statement, "Then")
+                # (A body that ends in IO.puts gives :ok for each element,
+                # as Elixir's does: where empty tuples are asked of it, as
+                # of a function value, the type to write is said.)
+                if not st and produced == "tuple[]" and ok_ended?(c, then) do fail(List.last(then, e), "this for ends in what gives :ok, as Elixir's does, and list[tuple[]] asks for the empty tuple: write atom for what it gives, list[atom], or end it with {}") else
+                  {effect, body} = for_body(c, then, st, produced)
+                  case block(c, body, local, "void", %Flow{f1 | yielding: true, yield: if effect do "" else produced end, inferring: false, infer: ""}) do
+                    error(s) -> error(remark(s, f1, true))
+                    ok({complete, after}) ->
+                      if not complete or after.yield == "" do fail(e, "the body of for must end in a value") else typed("list[" <> after.yield <> "]", back(f1, after)) end
+                  end
                 end
               end
           end
@@ -7677,18 +7683,32 @@ defmodule AlchemTyping do
   def looked_call(c: Ctx, e: AlchemJson.J, helper: string, scope: map[string, string], f: Flow): result[tuple[string, Flow], tuple[string, string]] do
     counted = helper == "String.count_places"
     split = helper == "String.split_places"
-    wanted = if counted or split do ["string", "string"] else Enum.take(["string", "integer", "string"], length(its(e, "Args"))) end
+    digits = helper in ["Kernel._undigits", "Kernel._undigits_ten"]
+    wanted = if digits do Enum.take(["list[integer]", "integer"], length(its(e, "Args"))) else (if counted or split do ["string", "string"] else Enum.take(["string", "integer", "string"], length(its(e, "Args"))) end) end
     case each(c, its(e, "Args"), scope, wanted, f) do
       error(s) -> error(s)
       ok({_, next}) ->
         note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), helper, -4))
-        typed(if counted do "integer" else (if split do "list[string]" else "string" end) end, next)
+        typed(if counted or digits do "integer" else (if split do "list[string]" else "string" end) end, next)
     end
   end
   # String.split at a separator that is "", or a text that may be: Elixir
   # splits between the graphemes, where the runtime's split refuses the
   # empty separator (String.split_places). A separator written out that is
   # not "", a list of them or a pattern is the runtime's.
+  # Integer.undigits of a list: Elixir's ArgumentError names a digit as
+  # large as the base (Kernel._undigits), where the runtime's routine says
+  # only that one is. A set, a stream or a range goes to the library's
+  # Integer.undigits, which asks Kernel._undigits too.
+  def undigits_looked?(c: Ctx, e: AlchemJson.J, scope: map[string, string], f: Flow): boolean do
+    args = its(e, "Args")
+    if tx(e, "Name") != "Integer.undigits" or not (length(args) in [1, 2]) or Map.has_key?(c.functions, "Integer.undigits") do false else
+      case quietly(c, hd(args), scope, "", f) do
+        some(t) -> t == "list[integer]"
+        none -> false
+      end
+    end
+  end
   def split_looked?(c: Ctx, e: AlchemJson.J, scope: map[string, string], f: Flow): boolean do
     args = its(e, "Args")
     if tx(e, "Name") != "String.split" or length(args) != 2 or Map.has_key?(c.functions, "String.split") do false else
@@ -7706,6 +7726,7 @@ defmodule AlchemTyping do
     n = tx(e, "Name")
     if looked_first(c, e) != "" do looked_call(c, e, looked_first(c, e), scope, f) else
     if split_looked?(c, e, scope, f) do looked_call(c, e, "String.split_places", scope, f) else
+    if undigits_looked?(c, e, scope, f) do looked_call(c, e, if length(its(e, "Args")) == 1 do "Kernel._undigits_ten" else "Kernel._undigits" end, scope, f) else
     if n == "String.replace" and length(its(e, "Args")) == 4 do replaced_call(c, e, scope, f) else
     union = if n == "Integer.parse" do "Binary.integer_parsed" else (if n == "Float.parse" do "Binary.float_parsed" else "" end) end
     if keyed_shown?(c, e, scope, f) do keyed_inspect(c, e, scope, f) else
@@ -7726,6 +7747,7 @@ defmodule AlchemTyping do
         error(s) -> error(s)
         ok({chosen, next}) -> plain_call(c, chosen, scope, want, st, next)
       end
+    end
     end
     end
     end
@@ -13507,9 +13529,17 @@ defmodule AlchemTyping do
             error(stop) -> error(stop)
             ok(scope) ->
               body = if rtype == "atom" or rtype == "option[atom]" or String.ends_with?(rtype, "_result") do ok_returns(c, outputs(its(fun, "Body"))) else (if rtype != "void" do returns_of(outputs(its(fun, "Body"))) else outputs(its(fun, "Body")) end) end
-              case block(c, body, scope, rtype, clause_flow()) do
-                error(stop) -> error(stop)
-                ok({returns, _}) -> if rtype != "void" and not returns do error(at(fun, "function " <> AlchemLexer.go_quote(tx(fun, "Name")) <> " must return on every path")) else ok(0) end
+              # (A function asked for the empty tuple that ends in IO.puts
+              # gives :ok, as Elixir's does: the type to write is said, as
+              # of a function value, not that it does not return.)
+              if rtype in ["tuple[]", "option[tuple[]]"] and its(fun, "Body") != [] and ok_ended?(c, its(fun, "Body")) do
+                written = if rtype == "tuple[]" do "" else ", " <> String.replace(rtype, "tuple[]", "atom") end
+                error(at(List.last(its(fun, "Body"), fun), "this function ends in what gives :ok, as Elixir's does, and " <> rtype <> " asks for the empty tuple: write atom for what it gives" <> written <> ", or end it with {}"))
+              else
+                case block(c, body, scope, rtype, clause_flow()) do
+                  error(stop) -> error(stop)
+                  ok({returns, _}) -> if rtype != "void" and not returns do error(at(fun, "function " <> AlchemLexer.go_quote(tx(fun, "Name")) <> " must return on every path")) else ok(0) end
+                end
               end
           end
         end
