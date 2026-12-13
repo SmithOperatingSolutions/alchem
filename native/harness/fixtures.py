@@ -1053,6 +1053,16 @@ def verify(compiler, part=None):
             for name, lines, place in cases:
                 _, done = program('refused-asked_' + name, 'defmodule M do\n  def ap(f: fn[integer, tuple[]]): tuple[] do f.(0) end\n  def main() do\n' + lines + '  end\nend\n', ['check'], None)
                 assert done.returncode != 0 and f'm.alc:{place}: {said}' in done.stdout + done.stderr, (name, done.stdout, done.stderr)
+            # A write to a file gives :ok as well, however the file was
+            # opened (it was a compile error with no place): bound, given
+            # to a module function and to a function value's parameter.
+            for way, opened in (('elixir', '{:ok, file} = File.open("w.txt", [:write])'), ('alchem', 'ok(file) = File.open("w.txt", [:write])')):
+                filed = [('bound', '    f: fn[integer, tuple[]] = fn x -> IO.puts(file, "side #{x}") end\n    IO.inspect(f.(0))\n', '5:39'),
+                         ('given', '    IO.inspect(ap(fn x -> IO.write(file, "side #{x}") end))\n', '5:27'),
+                         ('local', '    g = fn(h: fn[integer, tuple[]]): integer do 1 end\n    IO.inspect(g.(fn x -> IO.binwrite(file, "side #{x}") end))\n', '6:27')]
+                for name, lines, place in filed:
+                    _, done = program('refused-asked_file_' + way + '_' + name, 'defmodule M do\n  def ap(f: fn[integer, tuple[]]): tuple[] do f.(0) end\n  def main() do\n    ' + opened + '\n' + lines + '  end\nend\n', ['check'], None)
+                    assert done.returncode != 0 and f'm.alc:{place}: {said}' in done.stdout + done.stderr, (opened, name, done.stdout, done.stderr)
             # A for whose body ends in IO.puts gives :ok for each element,
             # as Elixir's does, where a list of empty tuples is asked of
             # it (a function's result, a binding's type, a parameter's):
