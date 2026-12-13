@@ -1139,6 +1139,9 @@ defmodule AlchemTagged do
             # its }, so what is written within the options (a field's value
             # made an option: some(code)) is kept.
             if from < 0 or os < 0 or stop < os do [] else
+              # (raise "message" as Elixir's RuntimeError: the message's
+              # text within the struct, as before.)
+              if messaged do [%Edit{start: from, stop: stop, text: "%" <> named <> "{message: " <> AlchemLexer.part(text, os, stop) <> "}"}] else
               # (Options in brackets, raise Module, [field: value]: the
               # brackets become the struct's.)
               if AlchemLexer.byte(text, os) == 91 do
@@ -1147,6 +1150,7 @@ defmodule AlchemTagged do
               else
                 # (Without brackets its end is the bracket's too: bare_edits.)
                 [%Edit{start: from, stop: os, text: "%" <> named <> "{" <> (if plain_message do "message: " else "" end)}] ++ (if text(call, "Op") == "bare" do [] else [%Edit{start: stop, stop: stop, text: " }"}] end)
+              end
               end
             end
           end
@@ -5727,8 +5731,22 @@ defmodule AlchemTagged do
     body2 = String.replace(String.replace(body1, "Kernel._rescued_shown(" <> name <> "__r, " <> name <> ")", "IO.inspect(" <> name <> ")"), "Kernel._rescued_inspect(" <> name <> "__r)", "inspect(" <> name <> ")")
     body3 = String.replace(String.replace(body2, "Kernel._rescued_show(" <> name <> ")", "IO.inspect(" <> name <> ")"), "Kernel._rescued_inspect(" <> name <> ")", "inspect(" <> name <> ")")
     body4 = String.replace(String.replace(body3, "Kernel._failed_module(" <> name <> "__r)", atom), "Kernel._failed_module(" <> name <> ")", atom)
-    name <> " in " <> named <> " ->" <> String.replace(body4, "Kernel._exception(" <> name <> ")", "(" <> name <> ").message")
+    name <> " in " <> named <> " ->" <> raised_again_text(String.replace(body4, "Kernel._exception(" <> name <> ")", "(" <> name <> ").message"), name)
     end
+  end
+  # The arm's raise of the failure's message again, written Elixir's
+  # RuntimeError of it where the program rescues that by name
+  # (raise(%RuntimeError{message: e})), raises the exception itself in an
+  # arm where the name is the exception: raise(e).
+  def raised_again_text(body: string, name: string): string do
+    parts = String.split(body, "raise(%")
+    tail = "RuntimeError{message: " <> name <> "})"
+    hd(parts) <> Enum.join(Enum.map(tl(parts), fn p ->
+      case String.split(p, tail, [parts: 2]) do
+        [lead, rest] -> if Regex.match?(~r/^[A-Za-z_.]*$/, lead) do "raise(" <> name <> ")" <> rest else "raise(%" <> p end
+        _ -> "raise(%" <> p
+      end
+    end), "")
   end
   # The arm once more for one exception, where the arm made the name the
   # library's exception of the failure (rescued_made): the exception taken

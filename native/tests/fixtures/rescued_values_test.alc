@@ -2,6 +2,10 @@ defmodule Closed do
   defexception message: "closed"
 end
 
+defmodule Coded do
+  defexception [:code, message: "coded"]
+end
+
 defmodule RescuedValuesTest do
   @moduletag area: "errors"
 
@@ -15,7 +19,31 @@ defmodule RescuedValuesTest do
     if n == 4, do: raise(Closed, "closed early")
     if n == 5, do: String.to_integer("x")
     if n == 6, do: div(n, n - 6)
+    if n == 7, do: raise(Coded, code: 7)
     n
+  end
+
+  def again(n) do
+    try do
+      try do
+        {:ok, risky(n)}
+      rescue
+        e -> raise e
+      end
+    rescue
+      e in Coded -> {:error, Integer.to_string(e.code)}
+      e in Closed -> {:error, "closed " <> e.message}
+      e in ArgumentError -> {:error, "argument " <> e.message}
+    end
+  end
+
+  def matched(n) do
+    case tried(n) do
+      {:ok, _} -> "fine"
+      {:error, %ArgumentError{message: m}} -> "argument " <> m
+      {:error, %Closed{}} -> "closed"
+      {:error, _} -> "other"
+    end
   end
 
   def tried(n) do
@@ -116,6 +144,26 @@ defmodule RescuedValuesTest do
       assert(Exception.message(missing) == "key :c not found in:\n\n    %{a: 1}\n")
       assert(inspect(unmatched) == "%CaseClauseError{term: 5}")
       assert(inspect(unclaused) == "%FunctionClauseError{module: Integer, function: :digits, arity: 2, kind: nil, args: nil, clauses: nil}")
+    end
+  end
+
+  describe "an exception given out of its arm, again" do
+    test "is raised again as it was" do
+      assert(again(7) == {:error, "7"})
+      assert(again(3) == {:error, "closed closed"})
+      assert(again(2) == {:error, "argument bad argument"})
+      assert(again(0) == {:ok, 0})
+    end
+
+    test "keeps every field it was raised with" do
+      assert(inspect(tried(7)) == "{:error, %Coded{code: 7, message: \"coded\"}}")
+    end
+
+    test "matches the struct of its kind" do
+      assert(matched(2) == "argument bad argument")
+      assert(matched(4) == "closed")
+      assert(matched(1) == "other")
+      assert(matched(0) == "fine")
     end
   end
 end
