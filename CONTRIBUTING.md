@@ -10,15 +10,13 @@ For a bug, open an issue with the program, the command, what you expected and wh
 
 ## Development
 
-You need Go 1.27 or newer.
+You need Linux on x86-64 (or the development container, `mise run linux:shell`, from any host) and the tools `mise.toml` pins (`mise install`). The compiler is built from its pinned release and checked by the gates:
 
 ```bash
-go test ./...
+cd native && python3 scripts/verify-quick.py
 ```
 
-```bash
-go vet ./... && gofmt -l .
-```
+[native/docs/testing.md](native/docs/testing.md) says which check to run where.
 
 The reference pages under `docs/` are written by the native compiler's
 `alchem docs` from `native/spec/guide.json`, and its `commands` gate checks
@@ -33,13 +31,11 @@ native/build/dev/alchem docs --check
 native/build/dev/alchem test native/tests/fixtures
 ```
 
-CI also runs the suite under the race detector on Linux, macOS and Windows, cross-compiles six targets, and requires the coverage measured by `go run ./tools/coverage` to stay above its minimum. Run `go test -race ./...` before a change to the runtime in `compiler/actor`.
-
 ## Pull requests
 
 - Each change comes with tests. Language and library behaviour goes in `native/tests/elixir`: the program as Alchem writes it (`NAME.alc`), as Elixir writes it (`NAME.exs`), and what Elixir prints (`NAME.stdout`, recorded by `native/scripts/generate-elixir-programs.py`). What Elixir has no form for goes in `native/tests/programs` or `native/tests/fixtures`.
 - Library functions carry a description and examples (`alx>` lines), and the tests run the examples. Their documentation is in `native/spec/guide.json` and their signatures in `native/spec/check-data.tsv`; after changing them, run `python3 native/scripts/generate-guide-data.py` and `python3 native/scripts/generate-check-data.py`, rebuild `native/build/dev/alchem`, and run `native/build/dev/alchem docs` to regenerate the reference pages.
-- Write documentation and examples in your own words. `go run ./tools/provenance -elixir <checkout>` checks that nothing is copied from Elixir's documentation; see [docs/provenance.md](docs/provenance.md).
+- Write documentation and examples in your own words. `alchem run tools/provenance/provenance.alc --elixir <checkout>` checks that nothing is copied from Elixir's documentation; see [docs/provenance.md](docs/provenance.md).
 - Keep one topic per pull request, and describe what changed and why.
 
 ## License

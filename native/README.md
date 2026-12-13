@@ -71,13 +71,10 @@ both compile alike. It is made in one change, before it is merged:
 Nothing else needs a new release: a pin may stay behind the source for as
 long as it compiles it.
 
-**The seed.** Before there was a release the first stage was made from the
-source by the Go compiler's frontend (`adapters/alchem`) and a Rust backend
-(`implementations/rust`). `scripts/verify-quick.py --seed` and the complete
-suite still start so (`mise install go rust python`, `mise run fetch`,
-`mise run fetch:seed`), and CI checks that the compiler made from the seed
-is, byte for byte, the one made from the pinned release: the
-first stage can still be made without a released compiler.
+**Releases kept.** The compiler is made only from an earlier release of
+itself, as a compiler written in its own language is: no compiler of another
+language makes a first stage. The newest three releases of the compiler
+(`native-compiler-N`) are kept; the pinned one is always among them.
 
 ## Linux ARM64
 
@@ -119,8 +116,6 @@ pull request's checks.
 ```sh
 python3 scripts/verify-quick.py             # the fixpoint and the gates, in parallel, from the pinned release
 python3 scripts/verify-quick.py --every     # those too that run only where their files changed since origin/main
-python3 scripts/verify-quick.py --seed      # the same from the seed, with the gates that take the seed's parts
-bash scripts/verify-local.sh --with-source  # the complete suite, from the seed
 ```
 
 On a Mac with Apple silicon, `scripts/verify-arm64.sh [GATE...]` runs the

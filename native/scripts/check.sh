@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# What a pull request's x86-64 and Derived files jobs check
+# What a pull request's gates and Derived files jobs check
 # (.github/workflows/native.yml), with the same settings: run in the
 # linux/amd64 container (mise run linux:check), from any host, it gives the
 # answer CI gives. See docs/testing.md.
@@ -8,8 +8,7 @@
 #
 # 1. The fixpoint (A1 = A2) from the pinned release and the gates, four at a
 #    time with 14 GiB each, as CI runs them.
-# 2. The seed makes the compiler the pinned release makes, byte for byte.
-# 3. Every derived file is what its generator makes.
+# 2. Every derived file is what its generator makes.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 if [[ "$(uname -s)-$(uname -m)" != Linux-x86_64 ]]; then
@@ -31,19 +30,11 @@ fi
 step() { echo "== $*"; }
 
 step dependencies
-mise run fetch
-mise run fetch:seed
 # QEMU and an ARM64 assembler, for the ARM64 gates (build/arm64-tools).
 bash scripts/fetch-arm64-tools.sh
 
 step 'fixpoint and gates'
 ALCHEM_VERIFY_MEMORY=14G python3 scripts/verify-quick.py --jobs 4 "$@"
-
-step 'the seed gives the compiler the pinned release gives'
-ALCHEM_VERIFY_LIMITED=1 python3 scripts/verify-quick.py --build-only
-cp build/dev/A2 build/dev/A2-pinned
-ALCHEM_VERIFY_LIMITED=1 python3 scripts/verify-quick.py --seed --build-only
-cmp build/dev/A2 build/dev/A2-pinned
 
 step 'derived files'
 python3 scripts/verify-derived.py

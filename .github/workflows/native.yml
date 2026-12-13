@@ -1,20 +1,12 @@
 name: Native compiler
 # The compiler written in Alchem (native/): the released compiler
-# native/pinned-compiler.json names builds it, it builds itself to a fixpoint
-# (A1 = A2), and every gate compares its programs with those of the Go
-# compiler this native/ is pinned to. A build needs neither Go nor Rust; Go
-# is installed as that reference. The x86-64 job also makes the first stage
-# from the source with the Go frontend and the Rust backend (the seed) and
-# requires the compiler made from it to be the one made from the pinned
-# release, byte for byte, on pull requests too: the seed's frontend takes
-# less than the native compiler does, and the compiler's source must stay
-# within it. On a pull request that is all the x86-64 job does: the quick
-# gates take neither Go nor Rust, and run once, in the jobs without them
-# (scripts/gates-covered.py requires that those jobs run every one). The
-# nightly and requested runs also run the complete suite there, with the
-# gates that take those two. On x86-64 the ARM64 programs run under QEMU;
-# the ARM64 job runs them on an ARM64 machine, and the x86-64 compiler
-# stages under QEMU instead. A job of its own builds the compiler
+# native/pinned-compiler.json names builds it, as a compiler written in its
+# own language is, and it builds itself to a fixpoint (A1 = A2). The gates
+# hold its programs to Elixir's answers, or to alchem's own where a program
+# is no Elixir program. The quick gates run once, in the jobs without Go or
+# Rust (scripts/gates-covered.py requires that those jobs run every one). On
+# x86-64 the ARM64 programs run under QEMU; the ARM64 job runs them on an
+# ARM64 machine, and the x86-64 compiler stages under QEMU instead. A job of its own builds the compiler
 # for macOS as a macOS program, which four macOS jobs check side by side
 # (scripts/verify-darwin.py --shard). The complete suite
 # (scripts/verify-local.sh --with-source) runs nightly and on request. The
@@ -114,11 +106,6 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # The seed and, nightly and on request, the complete suite: no
-          # quick gates of its own (the jobs without Go or Rust run them).
-          - name: x86-64
-            runner: ubuntu-24.04
-            gates: ''
           - name: ARM64
             runner: ubuntu-24.04-arm
             # Matches arm64, x86_to_arm64 and arm64_floats.
@@ -133,9 +120,7 @@ jobs:
         with:
           working_directory: native
           cache: false
-          # Rust only where the seed is made: the x86-64 job, and every job
-          # of the nightly and requested runs.
-          install_args: ${{ github.event_name == 'pull_request' && matrix.gates != '' && 'go python' || '' }}
+          install_args: python
       - name: Tools
         # strace for the fault-injection gates; QEMU and an ARM64 assembler
         # unpacked into build/arm64-tools for the ARM64 gates. On ARM64,
@@ -164,34 +149,11 @@ jobs:
           done
           echo 'no systemd user manager' >&2
           exit 1
-      - name: Dependencies
-        env:
-          GATES: ${{ matrix.gates }}
-        run: |
-          mise run fetch
-          if [[ "$GITHUB_EVENT_NAME" != pull_request || -z "$GATES" ]]; then mise run fetch:seed; fi
       - name: Fixpoint and gates
-        if: matrix.gates != ''
         env:
           ALCHEM_VERIFY_MEMORY: 14G
           GATES: ${{ matrix.gates }}
         run: python3 scripts/verify-quick.py --jobs 4 $GATES
-      - name: Complete suite
-        if: github.event_name != 'pull_request' && matrix.gates == ''
-        env:
-          ALCHEM_VERIFY_MEMORY: 14G
-        run: bash scripts/verify-local.sh --with-source
-      - name: The seed gives the compiler the pinned release gives
-        # The first stage can still be made from the source, without a
-        # released compiler, and it comes to the same compiler.
-        if: matrix.gates == ''
-        env:
-          ALCHEM_VERIFY_LIMITED: '1'
-        run: |
-          python3 scripts/verify-quick.py --build-only
-          cp build/dev/A2 build/dev/A2-pinned
-          python3 scripts/verify-quick.py --seed --build-only
-          cmp build/dev/A2 build/dev/A2-pinned
 
   without-go:
     # The gates need neither Go nor Rust (#152): every quick gate runs on a
@@ -303,7 +265,6 @@ jobs:
       - name: Regenerate and compare
         run: |
           bash scripts/linux-container.sh bash -c '
-            (cd adapters/alchem && go mod download) &&
             python3 scripts/verify-derived.py'
 
   elixir:
@@ -384,9 +345,7 @@ jobs:
         with:
           working_directory: native
           cache: false
-          install_args: go python
-      - name: Dependencies
-        run: mise run fetch
+          install_args: python
       - name: Build
         # One build at a time: no memory ceiling (scripts/limited would cap
         # address space here, with no systemd user manager).
@@ -434,9 +393,7 @@ jobs:
         with:
           working_directory: native
           cache: false
-          install_args: go python
-      - name: Dependencies
-        run: mise run fetch
+          install_args: python
       - name: Build
         # One build at a time: no memory ceiling (scripts/limited would cap
         # address space here, with no systemd user manager).

@@ -1,0 +1,70 @@
+# Writes the package-manager manifests for a release from its checksums:
+# Formula/alchem.rb, which makes this repository a Homebrew tap, and
+# bucket/alchem.json, which makes it a Scoop bucket.
+#
+#     gh release download v0.2.2 -p checksums.txt
+#     alchem run tools/packaging/packaging.alc --version v0.2.2 --checksums checksums.txt
+#
+# --dir names the repository root to write into (the current directory when
+# not given).
+#
+# A release has an archive for Linux on amd64 and arm64, macOS on arm64 and
+# Windows on amd64. Where it also has one for macOS on amd64 or Windows on
+# arm64 the manifests name it; where it has none, the formula says that
+# macOS needs Apple silicon, and Scoop installs the amd64 program on arm64,
+# where Windows runs it.
+defmodule Main do
+  import "manifests.alc"
+
+  def main() do
+    {opts, _rest, invalid} =
+      OptionParser.parse(System.argv(),
+        strict: [version: :string, checksums: :string, dir: :string]
+      )
+
+    if invalid != [] do
+      fail("unknown option " <> inspect(invalid))
+    end
+
+    version = Keyword.get(opts, :version, "")
+    dir = Keyword.get(opts, :dir, ".")
+
+    if not Regex.match?(~r/^v\d+\.\d+\.\d+(-[0-9A-Za-z.]+)?$/, version) do
+      fail("--version must be a release tag such as v0.2.2, not " <> inspect(version))
+    end
+
+    text =
+      case Keyword.get(opts, :checksums) do
+        nil ->
+          fail(
+            "--checksums names the release's checksums.txt (gh release download " <>
+              version <> " -p checksums.txt)"
+          )
+
+        path ->
+          File.read!(path)
+      end
+
+    sums = Packaging.checksums(text)
+
+    case {Packaging.formula(version, sums), Packaging.manifest(version, sums)} do
+      {{:ok, rb}, {:ok, json}} ->
+        File.mkdir_p!(Path.join(dir, "Formula"))
+        File.mkdir_p!(Path.join(dir, "bucket"))
+        File.write!(Path.join(dir, "Formula/alchem.rb"), rb)
+        File.write!(Path.join(dir, "bucket/alchem.json"), json)
+
+      {{:error, why}, _} ->
+        fail(why)
+
+      {_, {:error, why}} ->
+        fail(why)
+    end
+  end
+
+  def fail(why: string): string do
+    IO.puts(:stderr, "packaging: " <> why)
+    System.halt(1)
+    ""
+  end
+end

@@ -30,7 +30,7 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 HELD = ('implementations', 'library', 'tools', 'spec')
-COPIED = HELD + ('scripts', 'adapters')
+COPIED = HELD + ('scripts',)
 LINKED = ('.cache', 'build/arm64-tools')
 
 
@@ -38,22 +38,10 @@ def python(name, *arguments):
     return lambda root: [sys.executable, str(root / f'scripts/generate-{name}.py'), *arguments]
 
 
-def go(name):
-    return lambda root: ['go', 'run', str(root / f'scripts/generate-{name}.go')]
-
-
-# name: (the command in a tree, the files it writes). A command of Go prints
-# its file. One that writes no file checks what is written by hand.
+# name: (the command in a tree, the files it writes). One that writes no
+# file checks what is written by hand.
 GENERATORS = {
-    'case-ranges': (go('case-ranges'), ['spec/case-ranges.json']),
-    'errno-messages': (go('errno-messages'), ['spec/errno-messages.json']),
-    'print-ranges': (go('print-ranges'), ['spec/print-ranges.json']),
-    'regex-tables': (go('regex-tables'), ['spec/regex-tables.json']),
-    'print-data': (lambda root: ['go', 'run', '.'], ['tools/alchem-print-data.alc']),
-    'normalization': (python('normalization'), ['library/String.alc']),
-    'tzdata': (python('tzdata'), ['library/Date.alc']),
     'check-data': (python('check-data'), ['tools/alchem-check-data.alc']),
-    'enumerable-params': (python('enumerable-params'), ['implementations/alchem/native-enumerable-data.alc']),
     'case-runtime': (python('case-runtime'), ['implementations/alchem/native-case-data.alc']),
     'collection-runtime': (python('collection-runtime'), ['implementations/alchem/native-collection-data.alc']),
     'crypto-runtime': (python('crypto-runtime'), ['implementations/alchem/native-crypto-data.alc']),
@@ -75,6 +63,18 @@ GENERATORS = {
     'arm64-runtimes': (python('arm64-runtimes'), ['implementations/alchem/native-runtimes-arm64.alc']),
     'nif-code': (python('nif-code'), ['implementations/alchem/native-system.alc', 'library/Kernel.alc']),
     'guide-data': (python('guide-data'), ['tools/alchem-guide-data.alc']),
+}
+# Files made once from the tables of the reference compiler this repository
+# held until it was removed, kept as data: nothing here makes them again.
+KEPT = {
+    'spec/case-ranges.json': 'the case mappings of its Unicode 17.0.0 tables',
+    'spec/errno-messages.json': 'the text of each errno, as its runtime wrote it',
+    'spec/print-ranges.json': 'the printable characters of its Unicode 17.0.0 tables',
+    'spec/regex-tables.json': 'the character classes of its regular expressions',
+    'tools/alchem-print-data.alc': 'what its printer wrote for each kind of value',
+    'library/String.alc': 'the tables of String.normalize at its end (Unicode 17.0.0)',
+    'implementations/alchem/native-enumerable-data.alc': 'which parameters of its library took any enumerable',
+    'library/Date.alc': 'the time zone database between its BEGIN and END lines (lib/time/zoneinfo.zip of its Go toolchain, 1.27.4)',
 }
 # What a pinned program said once, held as a gate's expectations: made again
 # by hand when the reference moves, and compared with every build meanwhile.
@@ -117,7 +117,7 @@ def unlisted():
         for path in sorted((ROOT / folder).rglob('*.alc')):
             name = str(path.relative_to(ROOT))
             says = re.search(r'^\s*#.*\bgenerated (by|from|Unicode)\b', path.read_text(), re.M | re.I)
-            if says and name not in written:
+            if says and name not in written and name not in KEPT:
                 wrong.append(f'{name} says it is generated, and no generator here writes it')
     return wrong
 
@@ -168,32 +168,30 @@ def written(outputs):
 
 def made(name):
     """({file: bytes} that the generator writes otherwise than the tree has
-    it, what it says when it fails). A generator of Python whose inputs and
+    it, what it says when it fails). A generator whose inputs and
     outputs are what they were when it last made exactly these outputs here
     (build/derived.json, untracked) is not run again: it would make them
     once more."""
     command, outputs = GENERATORS[name]
-    if command(ROOT)[0] != 'go':
-        try:
-            held = json.loads(CACHE.read_text())
-        except (OSError, ValueError):
-            held = {}
-        key = inputs(name, outputs)
-        if held.get(name) == [key, written(outputs)]:
-            return {}, ''
-        changed, said = made_now(name)
-        if not said:
-            after = dict(held)
-            # The outputs as the generator makes them: written or already so.
-            h = hashlib.sha256()
-            for path in outputs:
-                data = changed.get(Path(path), (ROOT / path).read_bytes() if (ROOT / path).exists() else None)
-                h.update(path.encode() + b'\0' + (data if data is not None else b'-') + b'\0')
-            after[name] = [key, h.hexdigest()]
-            CACHE.parent.mkdir(parents=True, exist_ok=True)
-            CACHE.write_text(json.dumps(after, sort_keys=True))
-        return changed, said
-    return made_now(name)
+    try:
+        held = json.loads(CACHE.read_text())
+    except (OSError, ValueError):
+        held = {}
+    key = inputs(name, outputs)
+    if held.get(name) == [key, written(outputs)]:
+        return {}, ''
+    changed, said = made_now(name)
+    if not said:
+        after = dict(held)
+        # The outputs as the generator makes them: written or already so.
+        h = hashlib.sha256()
+        for path in outputs:
+            data = changed.get(Path(path), (ROOT / path).read_bytes() if (ROOT / path).exists() else None)
+            h.update(path.encode() + b'\0' + (data if data is not None else b'-') + b'\0')
+        after[name] = [key, h.hexdigest()]
+        CACHE.parent.mkdir(parents=True, exist_ok=True)
+        CACHE.write_text(json.dumps(after, sort_keys=True))
+    return changed, said
 
 
 def made_now(name):
@@ -202,13 +200,9 @@ def made_now(name):
         root = copy_of_tree(top)
         before = files(root)
         arguments = command(root)
-        prints = arguments[0] == 'go'
-        where = root / 'scripts/pinned-print' if name == 'print-data' else root
-        run = subprocess.run(arguments, cwd=where, capture_output=True, timeout=1800)
+        run = subprocess.run(arguments, cwd=root, capture_output=True, timeout=1800)
         if run.returncode:
             return {}, (run.stderr or run.stdout).decode(errors='replace').strip()[-1500:] or f'status {run.returncode}'
-        if prints:
-            (root / outputs[0]).write_bytes(run.stdout)
         after = files(root)
         changed = {path: data for path, data in after.items() if before.get(path) != data}
         stray = sorted(str(path) for path in changed if str(path) not in outputs)

@@ -9,7 +9,7 @@ gid="${ALCHEM_GID:-0}"
 if [ "$uid" = 0 ]; then exec mise exec -- "$@"; fi
 # The caches are volumes that outlive the container: they become the user's
 # once, the first time a container runs as that user.
-for dir in /var/cache/alchem-native /opt/cargo/registry; do
+for dir in /var/cache/alchem-native; do
   mkdir -p "$dir"
   if [ "$(stat -c %u:%g "$dir")" != "$uid:$gid" ]; then chown -R "$uid:$gid" "$dir"; fi
 done

@@ -53,7 +53,7 @@ defmodule Hello do
 end
 ```
 
-Run `alchem build examples/hello.alc` (from a checkout, `go run ./cmd/alchem build examples/hello.alc`), then execute `./hello` (Windows: `hello.exe`). Run the test files of a directory with `alchem test DIR` (`native/build/dev/alchem test native/tests/fixtures` runs the compiler's own).
+Run `alchem build examples/hello.alc`, then execute `./hello` (Windows: `hello.exe`). Run the test files of a directory with `alchem test DIR` (`native/build/dev/alchem test native/tests/fixtures` runs the compiler's own).
 
 ## Expressions and functions
 
@@ -94,13 +94,13 @@ defmodule Data do
 end
 ```
 
-Build the example with `go run ./cmd/alchem build examples/collections.alc`, then run `./collections`. Lists are homogeneous; tuples have fixed typed positions. Equality compares nested collections structurally. Known runtime failures report Alchem source locations, for example `program.alc:12:8: list index out of bounds`.
+Build the example with `alchem build examples/collections.alc`, then run `./collections`. Lists are homogeneous; tuples have fixed typed positions. Equality compares nested collections structurally. Known runtime failures report Alchem source locations, for example `program.alc:12:8: list index out of bounds`.
 
 ## Collection operations and maps
 
 `map`, `filter` and `reduce` accept typed function references such as `&double`. `prepend`, `concat` and map `put` return new values without mutating their inputs. Maps use `%{"key" => value}` and `map[K,V]` types; `case` arms can add `when` guards.
 
-Try `go run ./cmd/alchem build examples/operations.alc`, then run `./operations`. The example combines a map/filter/reduce pipeline with an immutable map update and guarded matching. See the specification for callback signatures, map lookup behavior and allocation costs.
+Try `alchem build examples/operations.alc`, then run `./operations`. The example combines a map/filter/reduce pipeline with an immutable map update and guarded matching. See the specification for callback signatures, map lookup behavior and allocation costs.
 
 ## Inline callbacks
 
@@ -112,13 +112,13 @@ end)
 assert(values == [3,6])
 ```
 
-Anonymous functions capture existing immutable bindings and can be returned or stored as values. Try `go run ./cmd/alchem build examples/closures.alc`, then run `./closures`.
+Anonymous functions capture existing immutable bindings and can be returned or stored as values. Try `alchem build examples/closures.alc`, then run `./closures`.
 
 ## Map snapshots
 
 `Map.keys`, `Map.values` and `Map.entries` return lists sorted by key, so maps can feed existing collection pipelines reproducibly. `Map.delete` returns a new map and preserves the original.
 
-Try `go run ./cmd/alchem build examples/map_traversal.alc`, then run `./map_traversal`.
+Try `alchem build examples/map_traversal.alc`, then run `./map_traversal`.
 
 ## Clauses, types and generics
 
@@ -187,9 +187,9 @@ The compiler documents itself: `alchem syntax <topic>` explains a construct with
 `examples/system` imports a typed echo worker, sends immutable messages through a bounded mailbox, and shuts down its supervisor tree:
 
 ```sh
-go run ./cmd/alchem check examples/system
-go run ./cmd/alchem fmt --check examples/system
-go run ./cmd/alchem build -o system examples/system
+alchem check examples/system
+alchem fmt --check examples/system
+alchem build -o system examples/system
 ./system
 ```
 

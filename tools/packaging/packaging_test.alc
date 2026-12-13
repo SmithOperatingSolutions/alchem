@@ -1,0 +1,69 @@
+defmodule PackagingTest do
+  import "manifests.alc"
+
+  def sums(version: string): map[string, string] do
+    [
+      "darwin_amd64.tar.gz",
+      "darwin_arm64.tar.gz",
+      "linux_amd64.tar.gz",
+      "linux_arm64.tar.gz",
+      "windows_amd64.zip",
+      "windows_arm64.zip"
+    ]
+    |> Enum.with_index(1)
+    |> Map.new(fn {platform, i} ->
+      {"alchem_" <> version <> "_" <> platform, String.duplicate(Integer.to_string(i), 64)}
+    end)
+  end
+
+  test "the formula names every Unix archive" do
+    {:ok, formula} = Packaging.formula("v1.2.3", sums("v1.2.3"))
+
+    for want <- [
+      "version \"1.2.3\"",
+      "url \"https://github.com/SmithOperatingSolutions/alchem/releases/download/v1.2.3/alchem_v1.2.3_darwin_arm64.tar.gz\"",
+      "sha256 \"" <> String.duplicate("2", 64) <> "\"",
+      "url \"https://github.com/SmithOperatingSolutions/alchem/releases/download/v1.2.3/alchem_v1.2.3_linux_amd64.tar.gz\"",
+      "bin.install \"alchem\"",
+      "assert_match \"alchem v1.2.3\""
+    ] do
+      assert String.contains?(formula, want)
+    end
+
+    assert String.contains?(
+      formula,
+      "on_intel do\n      url \"https://github.com/SmithOperatingSolutions/alchem/releases/download/v1.2.3/alchem_v1.2.3_darwin_amd64.tar.gz\""
+    )
+  end
+
+  test "a missing archive is named" do
+    missing = Map.delete(sums("v1.2.3"), "alchem_v1.2.3_linux_arm64.tar.gz")
+
+    assert Packaging.formula("v1.2.3", missing) ==
+      {:error, "no checksum for alchem_v1.2.3_linux_arm64.tar.gz"}
+
+    missing = Map.delete(sums("v1.2.3"), "alchem_v1.2.3_windows_amd64.zip")
+
+    assert Packaging.manifest("v1.2.3", missing) ==
+      {:error, "no checksum for alchem_v1.2.3_windows_amd64.zip"}
+  end
+
+  test "without macOS on Intel the formula is for Apple silicon alone" do
+    native = Map.delete(sums("v1.2.3"), "alchem_v1.2.3_darwin_amd64.tar.gz")
+    {:ok, formula} = Packaging.formula("v1.2.3", native)
+    assert String.contains?(formula, "depends_on arch: :arm64")
+    assert not String.contains?(formula, "darwin_amd64")
+    assert length(String.split(formula, "on_intel")) == 2
+  end
+
+  test "the manifest names both Windows archives, or the amd64 one twice" do
+    {:ok, both} = Packaging.manifest("v1.2.3", sums("v1.2.3"))
+    assert String.contains?(both, "\"hash\": \"" <> String.duplicate("6", 64) <> "\"")
+    assert String.contains?(both, "\"extract_dir\": \"alchem_v1.2.3_windows_arm64\"")
+    assert String.contains?(both, "\"url\": \"$baseurl/checksums.txt\"")
+    native = Map.delete(sums("v1.2.3"), "alchem_v1.2.3_windows_arm64.zip")
+    {:ok, one} = Packaging.manifest("v1.2.3", native)
+    assert not String.contains?(one, "windows_arm64")
+    assert length(String.split(one, String.duplicate("5", 64))) == 3
+  end
+end
