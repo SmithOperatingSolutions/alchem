@@ -14,8 +14,8 @@ self-build and the corpus, and the gates are shared out by their time
 (SECONDS).
 
 - the compiler compiles its own source to itself, byte for byte;
-- every example of the pinned compiler's references prints what that
-  compiler printed, recorded in harness/corpus-cases.json.xz;
+- every example of the references gives what harness/corpus-cases.json.xz
+  holds: Elixir's answer, or the compiler's own where it is no Elixir program;
 - the gates of harness/ in GATES (or those named) pass.
 """
 from concurrent.futures import ThreadPoolExecutor
@@ -101,30 +101,19 @@ def self_build(compiler):
 
 
 def corpus(compiler, k=1, n=1):
-    """The examples of the pinned compiler's references, each built by the
-    native compiler, print what the pinned compiler printed for them,
-    recorded in harness/corpus-cases.json.xz by
-    scripts/generate-corpus-cases.py (no Go is needed here)."""
-    examples = load(ROOT / 'scripts/upstream-examples.py', 'upstream_examples')
-    departures = load(ROOT / 'scripts/elixir_departures.py', 'elixir_departures')
+    """The examples of the references, each built by the native compiler,
+    give what harness/corpus-cases.json.xz holds for them: Elixir's answer,
+    or the compiler's own where one is no Elixir program
+    (harness/corpus.py)."""
     recorder = load(ROOT / 'scripts/generate-corpus-cases.py', 'generate_corpus_cases')
-    held = recorder.recorded()
-    # The k-th of n parts runs every n-th example from the k-th.
-    # An example that calls a function whose result follows Elixir where the
-    # pinned compiler's does not ({:ok, agent} = Agent.start(...)) is built
-    # through alchem and compared with Elixir by harness/elixir_parity.py.
-    cases = recorder.chosen(held['cases'], examples, departures)[k - 1::n]
-    # The programs are built and run in directories of their own under HERE,
-    # which nothing before this makes now that no pinned compiler is built.
+    # The programs are built and run in directories of their own under HERE.
     HERE.mkdir(parents=True, exist_ok=True)
-    counted, refused, failures = recorder.compared(cases, compiler, HERE, examples.env, departures)
+    counted, failures = recorder.compared(compiler, HERE, k, n)
     for line in failures:
         print('FAIL ' + line)
     assert not failures, f'{len(failures)} of {counted} examples differ'
-    # An example the pinned compiler refused is not compared: with nothing
-    # compared the record is at fault.
     assert counted > 800 // n, f'only {counted} examples run'
-    print(f'PASS corpus: {counted} examples print what the pinned compiler ({held["version"]}) printed (or, where Alchem follows Elixir, Elixir does: scripts/elixir_departures.py), {refused} it refused standalone')
+    print(f'PASS corpus: {counted} examples give what harness/corpus-cases.json.xz holds (Elixir\'s answers, or the compiler\'s own where one is no Elixir program)')
 
 
 def gate(compiler, name):

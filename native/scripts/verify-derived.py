@@ -84,7 +84,7 @@ RECORDED = {
     'changed-cases': 'harness/changed.py (programs of tests/fixtures and examples, changed at random; scripts/record-changed-cases.py then records what Elixir gives for them, and the Elixir job checks that)',
     'case-special': 'spec/case-special.json (Unicode\'s special casing, as the Python that runs it has it; Elixir\'s agrees, harness/string_case.py)',
     'command-cases': 'harness/commands.py (what alchem\'s command line says, recorded from the alchem the current tree builds)',
-    'corpus-cases': 'harness/corpus.py and scripts/verify-darwin.py (what the pinned compiler printed for the examples of its references)',
+    'corpus-cases': 'harness/corpus.py and scripts/verify-darwin.py (what Elixir gives for the examples of the references; scripts/record-held-cases.py corpus)',
     'front-end-cases': 'harness/front_end.py (what alchem\'s lexer, parser, formatter, lowering, loader and check give, recorded from the current tree)',
     'front-end-probes': 'harness/front_end.py (what alchem check says, recorded from the current tree)',
     'gaps-cases': 'harness/gaps.py (the programs it adds to; scripts/record-gaps-cases.py then records what Elixir gives for them, and the Elixir job checks that)',

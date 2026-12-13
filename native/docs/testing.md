@@ -31,9 +31,10 @@ the change's (`ALCHEM_CHECK_EMULATED=1` runs it anyway).
 files* of `.github/workflows/native.yml` run, with their settings:
 
 1. the fixpoint from the pinned release (A1 = A2) and the gates
-   (`verify-quick.py --jobs 4`, 14 GiB a gate), which compare with what the
-   pinned Go command printed, recorded in `harness/` (the corpus of its
-   references in `harness/corpus-cases.json.xz`): none runs it;
+   (`verify-quick.py --jobs 4`, 14 GiB a gate), which compare with answers
+   recorded in `harness/`: Elixir's, or alchem's own where a program is no
+   Elixir program (the corpus of the references' examples in
+   `harness/corpus-cases.json.xz`, `scripts/record-held-cases.py corpus`);
 2. the seed (Go frontend, Rust backend) makes the compiler the pinned
    release makes, byte for byte;
 3. every derived file is what its generator makes (`verify-derived.py`).

@@ -609,7 +609,7 @@ def recorded_examples():
     spec = importlib.util.spec_from_file_location('generate_corpus_cases', ROOT / 'scripts/generate-corpus-cases.py')
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
-    return [(name, source) for name, source, _, _ in module.recorded()['cases']]
+    return module.examples()
 
 
 # The fewest upstream examples prepare may write: fewer means the Linux
