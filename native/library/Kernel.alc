@@ -2227,6 +2227,54 @@
   def _nil_min_max_float(items: list[option[float]]): tuple[option[float], option[float]] do
     {Kernel._nil_min_float(items), Kernel._nil_max_float(items)}
   end
+# Elixir's String.to_float, where alchem checks the program: the text is
+# a float only as [+-]digits.digits, with [eE][+-]digits after, as
+# Erlang's binary_to_float reads it ("42", "42.", ".5" and "1_000.0" are
+# not), else ArgumentError. The checker sends String.to_float here
+# (to_float_strict in tools/alchem-typing.alc); the compiler alone reads
+# more.
+#: _to_float_strict/1 needs _float_text?/1 _carrying/2
+  def _to_float_strict(s: string): float do
+    if not Kernel._float_text?(s) do raise(Kernel._carrying("ArgumentError", "errors were found at the given arguments:\n\n  * 1st argument: not a textual representation of a float\n")) end
+    String.to_float(s)
+  end
+#: _float_text?/1 needs _float_digits/2 _float_exponent?/1 String.to_charlist/1
+  def _float_text?(s: string): boolean do
+    cs = String.to_charlist(s)
+    signed = case cs do
+      [c | rest] -> if c == 43 or c == 45 do rest else cs end
+      [] -> cs
+    end
+    {whole, after} = Kernel._float_digits(signed, 0)
+    case after do
+      [46 | fraction] ->
+        {part, rest} = Kernel._float_digits(fraction, 0)
+        whole > 0 and part > 0 and Kernel._float_exponent?(rest)
+      _ -> false
+    end
+  end
+#: _float_digits/2
+  def _float_digits(cs: list[integer], n: integer): tuple[integer, list[integer]] do
+    case cs do
+      [c | rest] -> if c >= 48 and c <= 57 do Kernel._float_digits(rest, n + 1) else {n, cs} end
+      [] -> {n, cs}
+    end
+  end
+#: _float_exponent?/1 needs _float_digits/2
+  def _float_exponent?(cs: list[integer]): boolean do
+    case cs do
+      [] -> true
+      [e | rest] ->
+        if e != 101 and e != 69 do false else
+          signed = case rest do
+            [c | more] -> if c == 43 or c == 45 do more else rest end
+            [] -> rest
+          end
+          {n, left} = Kernel._float_digits(signed, 0)
+          n > 0 and left == []
+        end
+    end
+  end
 # Elixir's Integer.undigits of a list, where alchem checks the program
 # (AlchemTyping.undigits_looked?): a digit as large as the base, either
 # way, is Elixir's ArgumentError that names it and the base, where the
