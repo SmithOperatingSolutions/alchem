@@ -5566,8 +5566,8 @@ defmodule AlchemTyping do
   # gives :ok for it (IO.puts, IO.write, IO.puts(:stderr, text), a
   # function of the library with no result), in a way out of an if or a
   # case it ends with too: where lambda_tail has the function give {}
-  # after it, and fn[..., atom] gives :ok. (Not a write to a file, which
-  # gives a result here.)
+  # after it, and fn[..., atom] gives :ok. A write to a file is one too:
+  # it gives :ok as Elixir's does, however the file was opened.
   def ok_ended?(c: Ctx, body: list[AlchemJson.J]): boolean do
     last = List.last(body, nojson())
     e = g(last, "Expr")
@@ -5575,9 +5575,13 @@ defmodule AlchemTyping do
       "if" -> its(last, "Else") != [] and (ok_ended?(c, its(last, "Then")) or ok_ended?(c, its(last, "Else")))
       "case" -> Enum.any?(its(last, "Arms"), fn arm -> ok_ended?(c, its(arm, "Body")) end)
       "output" -> true
-      "call" -> tx(e, "Kind") == "call" and not not_ok?(tx(e, "Name")) and (said_helper(tx(e, "Name"), length(its(e, "Args"))) != "" or void_form?(c, e))
+      "call" -> tx(e, "Kind") == "call" and not not_ok?(tx(e, "Name")) and (said_helper(tx(e, "Name"), length(its(e, "Args"))) != "" or void_form?(c, e) or file_written?(e))
       _ -> false
     end
+  end
+  # IO.puts, IO.write or IO.binwrite of a device and a text.
+  def file_written?(e: AlchemJson.J): boolean do
+    tx(e, "Name") in ["IO.puts", "IO.write", "IO.binwrite"] and length(its(e, "Args")) == 2
   end
 
   # A try a body ends with whose own body, or an arm, ends in a call of no
@@ -9490,8 +9494,9 @@ defmodule AlchemTyping do
       note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), "_calendar", -59))
       "result[" <> hd(parts) <> ",atom]"
     else
-    if name in ["IO.write", "IO.puts", "IO.binwrite"] and result == "result[tuple[],string]" and not result_spelling?(c) do
-      # A write to a file: Elixir's :ok, failing as ErlangError (Kernel._written).
+    if name in ["IO.write", "IO.puts", "IO.binwrite"] and result == "result[tuple[],string]" do
+      # A write to a file: Elixir's :ok, failing as ErlangError (Kernel._written),
+      # whichever way the file was opened.
       note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), "_written", -59))
       "atom"
     else

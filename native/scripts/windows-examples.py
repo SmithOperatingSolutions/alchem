@@ -245,7 +245,6 @@ GATE_SKIPPED = {
     'c06ae20b49152443': 'system 6: Windows\' file, path and exec texts, Unix programs and places',
     'c902ad61c7b24206': 'system 7: Windows\' file, path and exec texts, Unix programs and places',
     '15c570da24157304': 'system 8: Windows\' file, path and exec texts, Unix programs and places',
-    'e3de30801d6de652': 'system 9: Windows\' file, path and exec texts, Unix programs and places',
     'b68af474d11c1c0d': 'system 11: Windows\' file, path and exec texts, Unix programs and places',
     'aebb25567d8fd85d': 'system 13: Windows\' file, path and exec texts, Unix programs and places',
     '582f3e05f855f38e': 'system 14: Windows\' file, path and exec texts, Unix programs and places',
@@ -274,6 +273,7 @@ GATE_SKIPPED = {
 # checked on Linux.
 GATE_APART = {
     '41a56090adb4d965': 'system 63: Path.wildcard is Elixir\'s, the pinned compiler\'s Go\'s; /dev/null is no file on Windows',
+    'e3de30801d6de652': 'system 9: File.close gives :ok, as Elixir\'s, the pinned compiler\'s true and false; Windows\' file and path texts',
 }
 
 REFERENCE_PROGRAMS = [

@@ -238,8 +238,8 @@ RUNS=[('defmodule T do\n'
   b'',
   1,
   2,
-  b'ok(#fileHandle<>)\nok(true)\nerror("enoent")\nerror("enoent")\nerror("enoent")\nerror("eexist")\nerror("open .: is a directory")\n#fileHandle<>'
-  b'\ntrue\nfalse\n',
+  b'ok(#fileHandle<>)\nok(:ok)\nerror("enoent")\nerror("enoent")\nerror("enoent")\nerror("eexist")\nerror("open .: is a directory")\n#fileHandle<>'
+  b'\n:ok\n:ok\n',
   b'<stdin>:14:17: File.open takes :read, :write, :append, :exclusive, :utf8 and :binary\n  at T.main (<stdin>:14)\n'),
  ('defmodule T do\n'
   '  def main() do\n'
@@ -547,7 +547,7 @@ RUNS=[('defmodule T do\n'
   b'',
   1,
   0,
-  b'ok({})\nok({})\nok({})\ntrue\nerror("closed")\nerror("closed")\nok("line\\nmore")\nok(some("line\\n"))\nok({some("line\\n"), some("more"), none'
+  b'ok({})\nok({})\nok({})\n:ok\nerror("closed")\nerror("closed")\nok("line\\nmore")\nok(some("line\\n"))\nok({some("line\\n"), some("more"), none'
   b'})\nok({some("li"), some("ne\\nmore"), none, none, some("")})\nok({some("lin"), some("e\\nmore"), none, some("")})\nok({some("line\\nmore"), n'
   b'one})\nthe write failed\nok(none)\nok(ok({}))\nok("tail\\n")\n',
   b''),
