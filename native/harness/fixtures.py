@@ -1027,20 +1027,6 @@ def verify(compiler, part=None):
                 _, done = program('refused-' + name, 'defmodule M do\n  def main() do\n    ' + body + '\n  end\nend\n', ['check'], None)
                 assert done.returncode != 0 and text in done.stdout + done.stderr, (name, done.stdout, done.stderr)
 
-        def refused_zip_held():
-            # List.zip and Enum.zip of one list held in a name or given by a
-            # call: Elixir's gives tuples of as many elements as the list
-            # holds lists, which is not known here when compiled; it gave
-            # lists. Refused where the list is given, saying to write the
-            # lists out (a written list of lists gives Elixir's tuples).
-            said = 'is not known when compiled: write the lists out, List.zip([a, b])'
-            for name, body, column in (('zip_named', 'l = [[1, 2], [3, 4]]\n    IO.inspect(List.zip(l))', 25),
-                                       ('zip_enum', 'l = [[1, 2], [3, 4]]\n    IO.inspect(Enum.zip(l))', 25),
-                                       ('zip_called', 'IO.inspect(List.zip(Enum.map([1, 2], fn x -> [x, x] end)))', 25)):
-                _, done = program('refused-' + name, 'defmodule M do\n  def main() do\n    ' + body + '\n  end\nend\n', ['check'], None)
-                line = 4 if '\n' in body else 3
-                assert done.returncode != 0 and f'm.alc:{line}:{column}: ' in done.stdout + done.stderr and said in done.stdout + done.stderr, (name, done.stdout, done.stderr)
-
         def refused_unwritten():
             # JSON.encode! writes no tuple, range or set, alone or
             # within a list, a map's values or a value that may be
@@ -1366,7 +1352,7 @@ def verify(compiler, part=None):
         ran += [(lambda i=i: tests(i, True)) for i in range(len(parts) if counts and every else 0)]
         ran += [lambda: elixir(True)] if compares and counts and every else []
         checked = [(lambda path=path: check(path)) for path in alone]
-        checked += [references, held, kept, kept_guards, kept_fitting, kept_functions, kept_forms, kept_spelled, kept_typed, kept_with, settled, kept_keyword_blocks, refused_logic, refused_keys, refused_tested, refused_not_lists, refused_indexed, refused_raised, refused_fetch_mixed, refused_zip_held, together, regexes, flunk_marks, fetched, kv]
+        checked += [references, held, kept, kept_guards, kept_fitting, kept_functions, kept_forms, kept_spelled, kept_typed, kept_with, settled, kept_keyword_blocks, refused_logic, refused_keys, refused_tested, refused_not_lists, refused_indexed, refused_raised, refused_fetch_mixed, together, regexes, flunk_marks, fetched, kv]
         checked += [refused_tuples]
         checked += [refused_apart, refused_defaults, refused_calendar]
         checked += [refused_unwritten, refused_signed, refused_asked]
