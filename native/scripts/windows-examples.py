@@ -3,8 +3,6 @@
 
     windows-examples.py prepare DIR [--compiler build/dev/A2]
     windows-examples.py check DIR COMPILER.exe [--jobs N] [--wine] [--only PREFIX --repeat N]
-    windows-examples.py pinned OUT.exe
-    windows-examples.py reference DIR PINNED.exe COMPILER.exe [--wine] [--only PREFIX --repeat N] [--record OUT]
     windows-examples.py reference DIR --held RECORDING COMPILER.exe [--wine]
 
 prepare (on Linux) writes each example of harness/corpus-cases.json.xz that
@@ -41,6 +39,7 @@ from concurrent.futures import ThreadPoolExecutor
 import statistics
 import threading
 import time
+import resource
 
 # Beside this file in the scripts and on the Windows runner alike.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -470,14 +469,6 @@ def place(directory, case, run):
         shutil.copytree(directory / 'files' / case['files'], run, dirs_exist_ok=True)
 
 
-def pinned(out):
-    """The pinned compiler built from the module cache as a Windows program."""
-    examples = load_examples()
-    env = dict(examples.env, GOOS='windows', GOARCH='amd64')
-    subprocess.run(['go', 'build', '-o', str(Path(out).resolve()), './cmd/alchem'], cwd=examples.U, env=env, check=True)
-    print(f'built {out}')
-
-
 def normal(text, where):
     """Output with what differs from run to run as N: ports, the directory."""
     import re
@@ -513,93 +504,6 @@ def named(text, source):
     for form in (str(source), str(source).replace('\\', '/')):
         text = text.replace(form.encode(), b'<stdin>')
     return text
-
-
-def reference(directory, pinned_compiler, compiler, runner, only='', repeat=1, record=None):
-    """With --only PREFIX --repeat N, the programs whose name starts with
-    PREFIX, each built once and its two programs run N times, with what
-    they cost: a difference that comes and goes shows its rate, and on which
-    side it falls."""
-    import hashlib
-    directory = Path(directory) / 'reference'
-    names = (directory / 'names.txt').read_text().split('\n')[:-1]
-    failed = []
-    held = []
-    timed = 0
-    # What the native programs print where they print what the pinned
-    # compiler's do, by name, for --record: [status, stdout, stderr].
-    recorded = {}
-    chosen = [(i, name) for i, name in enumerate(names) if name.startswith(only)] if only else list(enumerate(names))
-    for i, name in chosen:
-        case = read_case(directory, f'{i:04}')
-        if hashlib.sha1(case['source']).hexdigest()[:16] in REFERENCE_TIMING:
-            timed += 1
-            continue
-        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
-            d = Path(d)
-            (d / 'p.alc').write_bytes(case['source'])
-            # Under Wine the pinned compiler is the Linux one (it has a Go
-            # toolchain there), which builds windows/amd64 programs as well.
-            made = subprocess.run([*([] if runner and not str(pinned_compiler).endswith('.exe') else runner), str(pinned_compiler), 'build', '-target', 'windows/amd64', '-o', str(d / 'pinned.exe'), str(d / 'p.alc')],
-                                  capture_output=True, timeout=600)
-            ours = subprocess.run([*runner, str(compiler)], input=case['source'], capture_output=True, timeout=300)
-            if made.returncode or ours.returncode:
-                failed.append((name, f'did not build: {made.stderr[:200]!r} {ours.stderr[:200]!r}'))
-                continue
-            (d / 'native.exe').write_bytes(ours.stdout)
-            for k in range(repeat):
-                got = []
-                for program in ('pinned.exe', 'native.exe'):
-                    # A directory of its own for each: a process a program
-                    # leaves behind can hold its directory on Windows.
-                    run = d / (f'run-{k}-' + program[:-4])
-                    run.mkdir()
-                    (run / 'tmp').mkdir()
-                    place(directory, case, run)
-                    env = dict(os.environ, TMP=str(run / 'tmp'), TEMP=str(run / 'tmp'), **case['env'])
-                    try:
-                        r = measured(program[:-4], [*runner, str(d / program)], 120, cwd=run, env=env, **given(case))
-                        got.append((r.returncode, *(named(normal(text, run), d / 'p.alc') for text in (r.stdout, r.stderr))))
-                    except subprocess.TimeoutExpired:
-                        # Never equal to the other's, which may have timed out too.
-                        got.append((f'{program} timed out', b'', b''))
-                for program in ('pinned', 'native'):
-                    try:
-                        shutil.rmtree(d / (f'run-{k}-' + program))
-                    except OSError:
-                        held.append(f'{name} ({program})')
-                listing = name.startswith('gate/system/') and (b'File.rm_rf' in case['source'] or b'File.cp_r' in case['source'])
-                if listing:
-                    got = [(g[0], paths_sorted(g[1]), g[2]) for g in got]
-                if ended(got[0][0]) != got[1][0] or got[0][2] != got[1][2] or not departures.agrees(got[0][1], got[1][1]):
-                    import difflib
-                    diff = ''
-                    for part, said in ((1, 'output'), (2, 'errors')):
-                        lines = difflib.unified_diff(got[0][part].decode(errors='replace').split('\n'),
-                                                     got[1][part].decode(errors='replace').split('\n'),
-                                                     'pinned ' + said, 'native ' + said, lineterm='', n=0)
-                        diff += ''.join('\n    ' + line[:240] for line in list(lines)[:40])
-                    failed.append((name, f'status pinned {got[0][0]}, native {got[1][0]}{diff}'))
-                elif k == 0:
-                    recorded[name] = [got[1][0], got[1][1].decode('utf8', 'replace'), got[1][2].decode('utf8', 'replace')]
-                if name.startswith('windows/') and k == 0 and name in recorded:
-                    # What both print is not frozen anywhere: it is shown.
-                    print(f'same {name}: {got[0][0]} {got[0][1][:300]!r} {got[0][2][:200]!r}')
-    if record:
-        import json
-        Path(record).write_text(json.dumps(recorded, ensure_ascii=False, sort_keys=True, indent=0), encoding='utf-8')
-    for name, why in failed:
-        print(f'FAIL {name}: {why}')
-    for name in held:
-        print(f'note: a process of {name} outlived it, holding its directory')
-    if repeat > 1:
-        print(f'{len(chosen) * repeat - len(failed)} of {len(chosen) * repeat} runs of {len(chosen)} programs ({only}, {repeat} times each) print what the pinned compiler\'s Windows programs print')
-        for line in cost_summary(None):
-            print(line)
-        return 1 if failed else 0
-    print(f'{len(chosen) - timed - len(failed)} of {len(chosen) - timed} print what the pinned compiler\'s Windows programs print'
-          f' ({timed} a matter of timing, REFERENCE_TIMING)')
-    return 1 if failed else 0
 
 
 def held(directory, compiler, runner, recording):
@@ -652,12 +556,35 @@ def held(directory, compiler, runner, recording):
     return 1 if failed else 0
 
 
-def load_examples():
-    import importlib.util
-    spec = importlib.util.spec_from_file_location('upstream_examples', ROOT / 'scripts/upstream-examples.py')
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
+# Run an example: built by the compiler, then run with a directory of its
+# own for temporary files.
+# Examples name files in the directory for temporary ones, some the same, and
+# run side by side: each has a directory of its own, shown as /tmp.
+def scratch(d):
+    os.mkdir(d+'/tmp');return d+'/tmp'
+def native(src,comp):
+    with tempfile.TemporaryDirectory(dir=str(ROOT / 'build/dev')) as d:
+        try:n=subprocess.run([comp],input=src.encode(),capture_output=True,env={'PATH':''},timeout=60)
+        except subprocess.TimeoutExpired:return ['compile-timeout',0,'','']
+        if n.returncode:return ['reject',n.returncode,'','']
+        tmp=scratch(d);open(d+'/p','wb').write(n.stdout);os.chmod(d+'/p',0o700)
+        for attempt in range(50):
+            # Another thread's fork may still hold the file open for writing.
+            # A native program reserves its arena lazily, up to 16 GiB: under an
+            # address-space limit it settles for less, so a runaway example
+            # cannot take the machine's memory.
+            try:r=subprocess.run([d+'/p'],capture_output=True,env=dict(os.environ,TMPDIR=tmp),timeout=20,stdin=subprocess.DEVNULL,cwd=d,preexec_fn=lambda:resource.setrlimit(resource.RLIMIT_AS,(3<<30,3<<30)));break
+            except subprocess.TimeoutExpired:return ['run-timeout',0,'','']
+            except OSError as error:
+                if error.errno!=26 or attempt==49:raise
+                time.sleep(0.01)
+        return ['ran',r.returncode,r.stdout.decode('utf8','replace').replace(tmp,'/tmp'),r.stderr.decode('utf8','replace').replace(tmp,'/tmp')]
+# Examples the compiler alone is not given. A union declared with @type,
+# and a module that uses GenServer, reach the compiler only as the front
+# end rewrites them (tools/alchem-tagged.alc): their examples run through
+# alchem, as the fixtures tests/fixtures/tagged_unions.alc and genserver.alc
+# do. Elixir's Supervisor is the native compiler's alone (tests/elixir).
+DROPPED={'syntax/extern','syntax/tagged-unions','syntax/genserver','syntax/supervisor'}
 
 
 def recorded_examples():
@@ -677,15 +604,14 @@ EXAMPLES_AT_LEAST = 850
 
 
 def prepare(out, compiler):
-    examples = load_examples()
     out = Path(out)
     if out.exists():
         shutil.rmtree(out)
     out.mkdir(parents=True)
     recorded = recorded_examples()
-    cases = [(n, s) for n, s in recorded if '/'.join(n.split('/')[:2]) not in examples.DROPPED and n not in SKIPPED]
+    cases = [(n, s) for n, s in recorded if '/'.join(n.split('/')[:2]) not in DROPPED and n not in SKIPPED]
     with ThreadPoolExecutor(os.cpu_count() or 4) as pool:
-        results = list(pool.map(lambda c: examples.native(c[1], str(compiler)), cases))
+        results = list(pool.map(lambda c: native(c[1], str(compiler)), cases))
     alike, otherwise, bundles = gate_cases()
     # An example whose output holds the time of day (Logger's console, as
     # Elixir's, on standard output) prints otherwise on every run.
@@ -805,18 +731,9 @@ def main():
             compiler = Path(args[args.index('--compiler') + 1])
         prepare(args[1], compiler.resolve())
         return 0
-    if len(args) == 2 and args[0] == 'pinned':
-        pinned(args[1])
-        return 0
     if len(args) >= 4 and args[0] == 'reference' and args[2] == '--held':
         runner = [str(ROOT / 'scripts/run-windows')] if '--wine' in args else []
         return held(args[1], Path(args[4]).resolve(), runner, args[3])
-    if len(args) >= 4 and args[0] == 'reference':
-        runner = [str(ROOT / 'scripts/run-windows')] if '--wine' in args else []
-        only = args[args.index('--only') + 1] if '--only' in args else ''
-        repeat = int(args[args.index('--repeat') + 1]) if '--repeat' in args else 1
-        record = args[args.index('--record') + 1] if '--record' in args else None
-        return reference(args[1], Path(args[2]).resolve(), Path(args[3]).resolve(), runner, only, repeat, record)
     if len(args) >= 3 and args[0] == 'check':
         jobs = int(args[args.index('--jobs') + 1]) if '--jobs' in args else 4
         runner = [str(ROOT / 'scripts/run-windows')] if '--wine' in args else []

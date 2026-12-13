@@ -21,12 +21,10 @@ with: it is `alchem VERSION SYSTEM/MACHINE`, of the programs the compiler
 makes, and the same two as JSON.
 
     commands.py COMPILER
-    commands.py --against PINNED ALCHEM [--record OUT]
     commands.py --windows ALCHEM
 
-With --against nothing is built: the scenes of the cases are run by a pinned
-command line and by an alchem, both given, and what the two give compared. That is the
-check on Windows, where the pinned command's paths have its separators."""
+With --windows nothing is built: the scenes are run by the alchem given and
+held to what alchem.exe gave on Windows when recorded (WINDOWS)."""
 from pathlib import Path
 import json
 import lzma
@@ -357,31 +355,9 @@ def unmeant(known):
     return [(s['name'],s['lines'][i]) for s in known for i in s.get('departs',[]) if any(BARE in text for text in s['runs'][i][1:])]
 
 
-def against(pinned,alchem,record=None):
-    assert not unmeant(cases()),('departures that are a program alchem could not compile',unmeant(cases()))
-    count=0;written={}
-    for recorded in cases():
-        name,files,lines=recorded['name'],recorded['files'],recorded['lines']
-        theirs,left=scene(pinned,files,lines,True);ours,kept=scene(alchem,files,lines)
-        # What departs from the frozen reference by design (the native
-        # documentation, say) is what was recorded, there being nothing of
-        # the platform in it.
-        for i in recorded.get('departs',[]):theirs[i]=recorded['runs'][i]
-        if recorded.get('departs_left'):left=recorded['left']
-        for arguments,seen,expected in zip(lines,ours,theirs):
-            assert seen==expected,(name,arguments,seen,expected)
-            count+=1
-        assert kept==left,(name,{path:(kept.get(path),left.get(path)) for path in set(kept)|set(left) if kept.get(path)!=left.get(path)})
-        written[name]={'runs':ours,'left':kept}
-    if record:Path(record).write_text(json.dumps(written,ensure_ascii=False,sort_keys=True),encoding='utf-8')
-    runs,_=scene(alchem,{},[['version'],['version','--json']])
-    assert runs[0][0]==0 and runs[0][1].startswith('alchem ') and runs[0][2]=='' and set(json.loads(runs[1][1]))=={'version','platform'},runs
-    print(f'PASS commands: {count} command lines of help, syntax, doc (the library, files, a project and its packages), docs, agent-guide, agent-install, alx, fmt, the refusals of check and the flags of build, run, check and new in {len(cases())} scenes as {pinned.name} prints them, with the files they write; {runs[0][1].strip()}')
-
-
 # What alchem.exe gives in each scene on Windows, by the scene's name:
-# written by --against --record while the pinned Windows command still gave
-# the same, and held by --windows.
+# written while the pinned Windows command of the reference compiler, since
+# removed, still gave the same, and held by --windows.
 WINDOWS=Path(__file__).resolve().parent/'commands-windows.json.xz'
 
 
@@ -650,5 +626,4 @@ def scripts(alchem):
 
 if __name__=='__main__':
     if sys.argv[1]=='--windows':windows(Path(sys.argv[2]).resolve())
-    elif sys.argv[1]=='--against':against(Path(sys.argv[2]).resolve(),Path(sys.argv[3]).resolve(),sys.argv[sys.argv.index('--record')+1] if '--record' in sys.argv else None)
     else:verify(Path(sys.argv[1]).resolve())
