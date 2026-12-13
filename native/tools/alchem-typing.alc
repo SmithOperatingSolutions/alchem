@@ -2693,9 +2693,13 @@ defmodule AlchemTyping do
         case sofar do
           error(s) -> error(s)
           ok({elem, now}) ->
-            case ex(c, arg, scope, elem, false, now) do
-              error(s) -> error(s)
-              ok({t, next}) -> ok({if elem == "" do t else elem end, next})
+            case fetch_mixed(c, arg, scope, elem, now, "list") do
+              some(s) -> error(s)
+              none ->
+                case ex(c, arg, scope, elem, false, now) do
+                  error(s) -> error(s)
+                  ok({t, next}) -> ok({if elem == "" do t else elem end, next})
+                end
             end
         end
       end)
@@ -2963,9 +2967,13 @@ defmodule AlchemTyping do
                   literal = tx(k, "Kind") == "literal"
                   if literal and literal_key(g(k, "Value")) in seen do error(at(e, "duplicate literal map key")) else
                     seen1 = if literal do seen ++ [literal_key(g(k, "Value"))] else seen end
-                    case ex(c, v, scope, value, false, next) do
-                      error(s) -> error(s)
-                      ok({vt, after}) -> ok({key1, if value == "" do vt else value end, seen1, after})
+                    case fetch_mixed(c, v, scope, value, next, "map's values") do
+                      some(s) -> error(s)
+                      none ->
+                        case ex(c, v, scope, value, false, next) do
+                          error(s) -> error(s)
+                          ok({vt, after}) -> ok({key1, if value == "" do vt else value end, seen1, after})
+                        end
                     end
                   end
                 end
@@ -9847,6 +9855,28 @@ defmodule AlchemTyping do
       plain_fetch(c, e)
       "option[" <> hd(parts) <> "]"
     end
+    end
+  end
+  # An option beside a fetch's {:ok, value} or :error in one list or one
+  # map's values, [Map.fetch(m, :a), none]: Elixir writes none as nil and
+  # some(v) as v, and keeps a fetch's {:ok, value} and :error, so neither
+  # is made the other there (fetch_given would make none :error, or
+  # {:ok, "x"} "x"); refused where it stands.
+  def fetch_mixed(c: Ctx, arg: AlchemJson.J, scope: map[string, string], elem: string, f: Flow, what: string): option[tuple[string, string]] do
+    {head, _} = split(elem)
+    if head != "Binary.fetched" and head != "option" do none else
+      spelled = option_pattern?(AlchemJson.put(arg, "Kind", AlchemJson.str(if tx(arg, "Kind") == "call" do "variant" else tx(arg, "Kind") end)))
+      own = if spelled do "option" else
+        case quietly(c, arg, scope, "", f) do
+          some(t) ->
+            {h, _} = split(t)
+            h
+          none -> ""
+        end
+      end
+      if (head == "Binary.fetched" and own == "option") or (head == "option" and own == "Binary.fetched") do
+        some(at(arg, "an option, a value or nil in Elixir, beside {:ok, value} or :error, what a fetch gives, in one " <> what <> ": Elixir keeps the two apart; write one shape for both, {:ok, value} and :error, or the value and nil"))
+      else none end
     end
   end
   def option_pattern?(p: AlchemJson.J): boolean do

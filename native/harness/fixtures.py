@@ -1011,6 +1011,22 @@ def verify(compiler, part=None):
                 _, done = program('refused-' + name, 'defmodule M do\n  def main() do\n' + body + '  end\nend\n', ['check'], None)
                 assert done.returncode != 0 and text in done.stdout + done.stderr, (name, done.stdout, done.stderr)
 
+        def refused_fetch_mixed():
+            # An option (some/none: a value or nil in Elixir) beside a
+            # fetch's {:ok, value} or :error in one list or one map's
+            # values: one was made the other, none printed as :error and
+            # some("y") as {:ok, "y"}, or {:ok, "x"} as "x". Each is
+            # refused where it stands, with the shapes to write.
+            said = 'an option, a value or nil in Elixir, beside {:ok, value} or :error, what a fetch gives, in one '
+            cases = [('fetch_tail', 'IO.inspect([Path.safe_relative("x") | [none, some("y")]])', 'm.alc:3:44: ' + said + 'list'),
+                     ('fetch_none', 'IO.inspect([Map.fetch(%{a: 1}, :a), none])', 'm.alc:3:41: ' + said + 'list'),
+                     ('fetch_after', 'IO.inspect([some("y"), Path.safe_relative("x")])', 'm.alc:3:28: ' + said + 'list'),
+                     ('fetch_valued', 'IO.inspect(%{:ok => Base.decode32("a"), :a => none})', 'm.alc:3:51: ' + said + "map's values"),
+                     ('fetch_bound', 'r = Map.fetch(%{a: 1}, :a)\n    IO.inspect([r, some(2)])', 'm.alc:4:20: ' + said + 'list')]
+            for name, body, text in cases:
+                _, done = program('refused-' + name, 'defmodule M do\n  def main() do\n    ' + body + '\n  end\nend\n', ['check'], None)
+                assert done.returncode != 0 and text in done.stdout + done.stderr, (name, done.stdout, done.stderr)
+
         def refused_unwritten():
             # JSON.encode! writes no tuple, range or set, alone or
             # within a list, a map's values or a value that may be
@@ -1336,7 +1352,7 @@ def verify(compiler, part=None):
         ran += [(lambda i=i: tests(i, True)) for i in range(len(parts) if counts and every else 0)]
         ran += [lambda: elixir(True)] if compares and counts and every else []
         checked = [(lambda path=path: check(path)) for path in alone]
-        checked += [references, held, kept, kept_guards, kept_fitting, kept_functions, kept_forms, kept_spelled, kept_typed, kept_with, settled, kept_keyword_blocks, refused_logic, refused_keys, refused_tested, refused_not_lists, refused_indexed, refused_raised, together, regexes, flunk_marks, fetched, kv]
+        checked += [references, held, kept, kept_guards, kept_fitting, kept_functions, kept_forms, kept_spelled, kept_typed, kept_with, settled, kept_keyword_blocks, refused_logic, refused_keys, refused_tested, refused_not_lists, refused_indexed, refused_raised, refused_fetch_mixed, together, regexes, flunk_marks, fetched, kv]
         checked += [refused_tuples]
         checked += [refused_apart, refused_defaults, refused_calendar]
         checked += [refused_unwritten, refused_signed, refused_asked]
