@@ -1,0 +1,96 @@
+# Passages of Alchem's documentation that match Elixir's word for word:
+# runs of at least --words consecutive words (10 when not given) that also
+# appear, in the same order, in an Elixir source tree.
+#
+#     git clone --depth 1 --branch v1.20.5 https://github.com/elixir-lang/elixir /tmp/elixir
+#     alchem run tools/provenance/provenance.alc --elixir /tmp/elixir
+#
+# Words are compared case-insensitively with punctuation removed, so a match
+# survives reformatting. What is read: the guide's text (native/spec/guide.json,
+# which alchem doc shows), the comments of the library's sources, docs/ and
+# the README. The generated
+# reference pages are passed over: they repeat the library documentation
+# that is checked at its source. The status is 1 when a passage is found.
+defmodule Main do
+  import "shared.alc"
+
+  @generated [
+    "docs/library-reference.md",
+    "docs/syntax-reference.md",
+    "docs/agent-guide.md",
+    "docs/cli-reference.md"
+  ]
+
+  def main() do
+    {opts, _rest, invalid} =
+      OptionParser.parse(System.argv(), strict: [elixir: :string, words: :integer])
+
+    elixir = Keyword.get(opts, :elixir, "")
+    n = Keyword.get(opts, :words, 10)
+
+    if invalid != [] or elixir == "" or n < 2 do
+      IO.puts(
+        :stderr,
+        "usage: alchem run tools/provenance/provenance.alc --elixir PATH [--words 10]"
+      )
+
+      System.halt(2)
+    end
+
+    sources =
+      ["**/*.ex", "**/*.exs", "**/*.md", "**/*.cheatmd"]
+      |> Enum.flat_map(fn pattern -> Path.wildcard(Path.join(elixir, pattern)) end)
+
+    if sources == [] do
+      IO.puts(:stderr, "no Elixir sources found under " <> elixir)
+      System.halt(1)
+    end
+
+    reference = Shared.shingles(Enum.map(sources, &File.read!/1), n)
+
+    files =
+      ["native/library/*.alc", "native/spec/guide.json", "docs/*.md", "README.md"]
+      |> Enum.flat_map(&Path.wildcard/1)
+      |> Enum.reject(fn file -> file in @generated end)
+      |> Enum.sort()
+
+    found =
+      Enum.flat_map(files, fn file ->
+        Enum.map(Shared.matches(prose(file), reference, n), fn {line, count, text} ->
+          {file, line, count, text}
+        end)
+      end)
+
+    Enum.each(found, fn {file, line, count, text} ->
+      IO.puts(
+        file <>
+          ":" <> Integer.to_string(line) <> ": " <> Integer.to_string(count) <> " words: " <> text
+      )
+    end)
+
+    IO.puts(
+      Integer.to_string(length(found)) <>
+        " passages of " <> Integer.to_string(n) <> " or more words shared with " <> elixir
+    )
+
+    if found != [], do: System.halt(1)
+  end
+
+  # The text of a file that is prose: of the library's sources, their
+  # comments alone, each line kept in its place (the code, and the messages
+  # written as Elixir's on purpose, are not prose); of the others, all.
+  def prose(file: string): string do
+    text = File.read!(file)
+
+    if String.ends_with?(file, ".alc") do
+      text
+      |> String.split("\n")
+      |> Enum.map(fn line ->
+        if String.starts_with?(String.trim_leading(line), "#"), do: line, else: ""
+      end)
+      |> Enum.join("\n")
+    else
+      text
+    end
+  end
+end

@@ -1,0 +1,63 @@
+# What provenance.alc compares: runs of words a text shares with a
+# reference, words compared case-insensitively with punctuation removed.
+defmodule Shared do
+  # The words of a line, lowercased: letters, digits and _, with a ? or !
+  # that ends one.
+  def words(line: string): list[string] do
+    Regex.scan(~r/[A-Za-z0-9_]+[?!]?/, line)
+    |> Enum.map(fn found -> String.downcase(hd(found)) end)
+  end
+
+  # Every run of n words of the texts.
+  def shingles(texts: list[string], n: integer): set[string] do
+    Enum.reduce(texts, MapSet.new(), fn text, set ->
+      found = words(text)
+
+      if length(found) < n do
+        set
+      else
+        found
+        |> Enum.chunk_every(n, 1, :discard)
+        |> Enum.reduce(set, fn run, acc -> MapSet.put(acc, Enum.join(run, " ")) end)
+      end
+    end)
+  end
+
+  # The runs of n or more words of text found in reference, each as
+  # {line, count of words, the words}: the longest run from where one
+  # starts, and the next looked for after it.
+  def matches(text: string, reference: set[string], n: integer): list[tuple[integer, integer, string]] do
+    placed =
+      text
+      |> String.split("\n")
+      |> Enum.with_index(1)
+      |> Enum.flat_map(fn {line, number} -> Enum.map(words(line), fn w -> {w, number} end) end)
+
+    if length(placed) < n do
+      []
+    else
+      placed
+      |> Enum.chunk_every(n, 1, :discard)
+      |> Enum.map(fn run ->
+        joined = Enum.join(Enum.map(run, fn {w, _} -> w end), " ")
+        {MapSet.member?(reference, joined), elem(hd(run), 1), joined, elem(List.last(run), 0)}
+      end)
+      |> runs(n, [])
+    end
+  end
+
+  def runs(starts: list[tuple[boolean, integer, string, string]], n: integer, acc: list[tuple[integer, integer, string]]): list[tuple[integer, integer, string]] do
+    case starts do
+      [] ->
+        Enum.reverse(acc)
+
+      [{true, line, joined, _} | rest] ->
+        {more, after_run} = Enum.split_while(rest, fn {shared, _, _, _} -> shared end)
+        words = joined <> Enum.join(Enum.map(more, fn {_, _, _, last} -> " " <> last end), "")
+        runs(Enum.drop(after_run, n - 1), n, [{line, n + length(more), words} | acc])
+
+      [_ | rest] ->
+        runs(rest, n, acc)
+    end
+  end
+end
