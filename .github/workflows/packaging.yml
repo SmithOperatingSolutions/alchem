@@ -7,6 +7,7 @@ on:
       - 'install.sh'
       - 'install.ps1'
       - 'tools/packaging/**'
+      - 'mise.toml'
       - '.github/workflows/packaging.yml'
   release:
     types: [published]
@@ -23,6 +24,30 @@ concurrency:
 # GitHub and on the package managers, so they are not part of the required
 # gate.
 jobs:
+  manifests:
+    # tools/packaging, an Alchem program run by the alchem mise.toml pins:
+    # its tests, and Formula/ and bucket/ as it writes them from the pinned
+    # release's checksums, byte for byte.
+    name: Manifests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: jdx/mise-action@6612f0ef07ed2a736cd1e00a94a065522dd41195 # v5.2.5
+        with:
+          cache: false
+          install_args: 'github:SmithOperatingSolutions/alchem'
+      - name: Tests, and the manifests of the pinned release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          alchem test tools/packaging/packaging_test.alc
+          version="v$(sed -n 's/^"github:SmithOperatingSolutions\/alchem" = "\(.*\)"$/\1/p' mise.toml)"
+          gh release download "$version" -p checksums.txt -D "$RUNNER_TEMP"
+          alchem run tools/packaging/packaging.alc --version "$version" --checksums "$RUNNER_TEMP/checksums.txt" --dir "$RUNNER_TEMP/out"
+          diff "$RUNNER_TEMP/out/Formula/alchem.rb" Formula/alchem.rb
+          diff "$RUNNER_TEMP/out/bucket/alchem.json" bucket/alchem.json
+
   homebrew:
     name: Homebrew tap
     runs-on: macos-latest
