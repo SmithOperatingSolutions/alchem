@@ -155,6 +155,9 @@ def variables(t):
 # listed them (doc --all --json), kept for --elixir, which has no pinned
 # command to ask.
 LIBRARY = ROOT / 'harness/program-library.json.xz'
+# What --elixir leaves out: functions whose difference from Elixir is
+# documented (docs/elixir-parity.md), which would fail every search.
+DOCUMENTED = {'IO.ANSI.format'}
 
 
 def library(pinned):
@@ -169,7 +172,7 @@ def library(pinned):
         for f in module['functions']:
             name = f['name']
             full = name if '.' in name or module['name'] == 'Kernel' else module['name'] + '.' + name
-            if module['name'] in LEFT or LEFT_FUNCTIONS.search(full):
+            if module['name'] in LEFT or LEFT_FUNCTIONS.search(full) or (pinned is None and full in DOCUMENTED):
                 continue
             for signature in f['signatures']:
                 m = re.fullmatch(r'[^(]*\((.*)\) -> (.*)', signature)
