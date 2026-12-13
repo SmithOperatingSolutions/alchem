@@ -19,7 +19,11 @@ import tempfile
 from elixir_forms import options, ended
 
 # (program, status, standard output, standard error) as the pinned compiler runs it
-RUNS=[('defmodule Main do\n'
+RUNS=[('defmodule Main do\n  def main() do\n    IO.puts(inspect("a" =~ "a"))\n    IO.puts(inspect("ab" =~ "c"))\n  end\nend\n',
+  0,
+  b'true\nfalse\n',
+  b''),
+ ('defmodule Main do\n'
   '  def main() do\n'
   '    IO.puts(inspect(~r/a/))\n'
   '    IO.puts(inspect({~r/a/, [~r/b/]}))\n'
@@ -2153,7 +2157,6 @@ REJECTS=['defmodule Main do\n  def main() do\n    IO.puts(inspect(~r/a/ == ~r/a/
  'defmodule Main do\n  def main() do\n    r = ~r/a/\n    IO.puts("#{r}")\n  end\nend\n',
  'defmodule Main do\n  def main() do\n    IO.puts(to_string(~r/a/))\n  end\nend\n',
  'defmodule Main do\n  def main() do\n    m = %{~r/a/ => 1}\n    IO.puts(inspect(m))\n  end\nend\n',
- 'defmodule Main do\n  def main() do\n    IO.puts(inspect("a" =~ "a"))\n  end\nend\n',
  'defmodule Main do\n  def main() do\n    IO.puts(inspect(~r/a/ =~ "a"))\n  end\nend\n',
  'defmodule Main do\n  def main() do\n    IO.puts(inspect(Regex.match?(~r/a(/, "a")))\n  end\nend\n',
  'defmodule Main do\n  def main() do\n    IO.puts(Regex.source(~r/ab/g))\n  end\nend\n',
