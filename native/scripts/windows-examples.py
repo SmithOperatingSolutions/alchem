@@ -586,7 +586,7 @@ def reference(directory, pinned_compiler, compiler, runner, only='', repeat=1, r
                     print(f'same {name}: {got[0][0]} {got[0][1][:300]!r} {got[0][2][:200]!r}')
     if record:
         import json
-        Path(record).write_text(json.dumps(recorded, ensure_ascii=False, sort_keys=True, indent=0))
+        Path(record).write_text(json.dumps(recorded, ensure_ascii=False, sort_keys=True, indent=0), encoding='utf-8')
     for name, why in failed:
         print(f'FAIL {name}: {why}')
     for name in held:

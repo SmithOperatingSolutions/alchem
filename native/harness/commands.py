@@ -372,7 +372,7 @@ def against(pinned,alchem,record=None):
             count+=1
         assert kept==left,(name,{path:(kept.get(path),left.get(path)) for path in set(kept)|set(left) if kept.get(path)!=left.get(path)})
         recorded[name]={'runs':ours,'left':kept}
-    if record:Path(record).write_text(json.dumps(recorded,ensure_ascii=False,sort_keys=True))
+    if record:Path(record).write_text(json.dumps(recorded,ensure_ascii=False,sort_keys=True),encoding='utf-8')
     runs,_=scene(alchem,{},[['version'],['version','--json']])
     assert runs[0][0]==0 and runs[0][1].startswith('alchem ') and runs[0][2]=='' and set(json.loads(runs[1][1]))=={'version','platform'},runs
     print(f'PASS commands: {count} command lines of help, syntax, doc (the library, files, a project and its packages), docs, agent-guide, agent-install, alx, fmt, the refusals of check and the flags of build, run, check and new in {len(cases())} scenes as {pinned.name} prints them, with the files they write; {runs[0][1].strip()}')
