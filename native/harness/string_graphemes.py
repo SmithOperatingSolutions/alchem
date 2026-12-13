@@ -29,8 +29,8 @@ DIFFERENCES=ROOT/'harness/string-differences.tsv'
 LISTED=21
 # Why a listed call differs: wrong (to mend) or documented.
 CAUSES={
-    'fill-bytes':('wrong','a fill holding a byte that is no UTF-8 pads with U+FFFD in its place; Elixir pads with the byte'),
-    'fill-graphemes':('wrong','a fill whose grapheme is several code points (e and a combining accent) pads code point by code point; Elixir pads grapheme by grapheme'),
+    'fill-bytes':('documented','a fill holding a byte that is no UTF-8: the compiler alone pads with U+FFFD in its place; alchem run pads with the byte, as Elixir (String.pad_fill)'),
+    'fill-graphemes':('documented','a fill whose grapheme is several code points (e and a combining accent): the compiler alone pads code point by code point; alchem run pads grapheme by grapheme, as Elixir (String.pad_fill)'),
     'compiler-alone':('documented','a negative count or an empty fill: Elixir raises FunctionClauseError, as alchem run does; the compiler alone pads with nothing'),
 }
 
