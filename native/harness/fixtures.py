@@ -1001,8 +1001,8 @@ def verify(compiler, part=None):
             for name, body, text in cases:
                 _, done = program('refused-' + name, 'defmodule M do\n  def main() do\n' + body + '  end\nend\n', ['check'], None)
                 assert done.returncode != 0 and text in done.stdout + done.stderr, (name, done.stdout, done.stderr)
-            _, done = program('elem-tuple', 'defmodule M do\n  def main() do\n    t = {:ok, 5}\n    IO.inspect(elem(t, 1))\n  end\nend\n', ['run'], None)
-            assert (done.returncode, done.stdout) == (0, '5\n'), ('elem-tuple', done.stdout, done.stderr)
+            _, done = program('elem-tuple', 'defmodule M do\n  def main() do\n    t = {:ok, 5}\n    IO.inspect(elem(t, 1))\n    IO.inspect(put_elem(t, 0, :error))\n  end\nend\n', ['run'], None)
+            assert (done.returncode, done.stdout) == (0, '5\n{:error, 5}\n'), ('elem-tuple', done.stdout, done.stderr)
 
         def refused_raised():
             # A bare rescue arm's name is the exception (Kernel.Raised) where
