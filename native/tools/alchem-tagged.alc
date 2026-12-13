@@ -2687,9 +2687,18 @@ defmodule AlchemTagged do
         if from < 0 or to < 0 do [] else [%Edit{start: from, stop: to, text: String.duplicate("\n", length(String.split(AlchemLexer.part(text, from, to), "\n")) - 1)}] end
       else [] end
     end)
+    # %ArgumentError{...} matched against a rescued exception (-98): the
+    # library's exception of its kind, %Kernel.Raised{kind: ..., ...}.
+    rescued_kinds = Map.new(Enum.flat_map(noted_all, fn {_, line, column, written, fields} -> if fields == -98 do [{{line, column}, written}] else [] end end))
     named = Enum.flat_map(Enum.uniq_by(struct_nodes(tree), fn n -> {number(n, "Line"), number(n, "Column")} end), fn n ->
       name = text(n, "Name")
       at = offset(text, starts, number(n, "Line"), number(n, "Column"))
+      case Map.get(rescued_kinds, {number(n, "Line"), number(n, "Column")}) do
+        some(written) ->
+          atom = hd(String.split(written, "\u{1F}"))
+          more = List.last(String.split(written, "\u{1F}"), "")
+          if at < 0 or AlchemLexer.byte(text, at) != 37 or not AlchemLexer.starts?(text, at + 1 + byte_size(name), "{") do [] else [%Edit{start: at, stop: at + 2 + byte_size(name), text: "%Kernel.Raised{kind: :\"" <> atom <> "\"" <> (if more == "1" do ", " else "" end)}] end
+        none ->
       target = if name == "__MODULE__" do (if own != none do local else module end) else
         case struct_module(name, module, tables) do
           some(found) -> found
@@ -2697,6 +2706,7 @@ defmodule AlchemTagged do
         end
       end
       if at < 0 or target == "" or AlchemLexer.byte(text, at) != 37 do [] else [%Edit{start: at + 1, stop: at + 1 + byte_size(name), text: target}] end
+      end
     end)
     # %{value | field: new} of a struct (-24): %Struct{...}.
     updates = Enum.flat_map(Enum.filter(noted_all, fn {_, _, _, _, fields} -> fields == -24 end), fn {_, line, column, typ, _} ->
@@ -5632,7 +5642,7 @@ defmodule AlchemTagged do
   # edits made, and the functions' text.
   def structs_of(text: string, starts: map[integer, integer], tree: option[AlchemJson.J], here: list[tuple[string, integer, integer, string, integer]], module: string, tables: list[Declared]): list[Edit] do
     case tree do
-      some(t) -> struct_edits(text, starts, t, Enum.filter(Enum.uniq(here), fn {_, _, _, _, fields} -> fields == -23 or fields == -24 or fields == -39 end), module, tables)
+      some(t) -> struct_edits(text, starts, t, Enum.filter(Enum.uniq(here), fn {_, _, _, _, fields} -> fields == -23 or fields == -24 or fields == -39 or fields == -98 end), module, tables)
       none -> []
     end
   end
