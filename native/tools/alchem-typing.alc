@@ -7713,7 +7713,8 @@ defmodule AlchemTyping do
   # places between graphemes, where the runtime's count is 0
   # (String.count_places). String.pad_leading and pad_trailing to a count
   # that may be below zero, or with a text to pad with that may be "":
-  # Elixir's FunctionClauseError (String.pad_leading_counted).
+  # Elixir's FunctionClauseError (String.pad_leading_counted); with a text
+  # to pad with that is not of bytes below 128 alone, its graphemes.
   def looked_first(c: Ctx, e: AlchemJson.J): string do
     n = tx(e, "Name")
     args = its(e, "Args")
@@ -7723,7 +7724,11 @@ defmodule AlchemTyping do
       plain = tx(second, "Kind") == "literal"
       if n == "String.count" and length(args) == 2 and not (plain and not (tx(value, "Kind") == "string" and tx(value, "Text") == "")) do "String.count_places" else
         padding = Enum.at(args, 2, nojson())
-        filled = length(args) == 2 or (tx(padding, "Kind") == "literal" and tx(g(padding, "Value"), "Kind") == "string" and tx(g(padding, "Value"), "Text") != "")
+        # A text to pad with whose every grapheme is one byte: the runtime
+        # pads with them as Elixir does; any other is padded by its
+        # graphemes (String.pad_fill).
+        written = tx(g(padding, "Value"), "Text")
+        filled = length(args) == 2 or (tx(padding, "Kind") == "literal" and tx(g(padding, "Value"), "Kind") == "string" and written != "" and byte_size(written) == String.length(written))
         if n in ["String.pad_leading", "String.pad_trailing"] and length(args) in [2, 3] and not (plain and tx(value, "Kind") == "integer" and num(value, "Integer") >= 0 and filled) do n <> "_counted" else "" end
       end
     end
@@ -7775,6 +7780,8 @@ defmodule AlchemTyping do
     if looked_first(c, e) != "" do looked_call(c, e, looked_first(c, e), scope, f) else
     if split_looked?(c, e, scope, f) do looked_call(c, e, "String.split_places", scope, f) else
     if undigits_looked?(c, e, scope, f) do looked_call(c, e, if length(its(e, "Args")) == 1 do "Kernel._undigits_ten" else "Kernel._undigits" end, scope, f) else
+    truthy = find_truthy(c, e, scope, f)
+    if truthy != "" do truthy_call(c, e, scope, want, st, f) else
     if n == "String.replace" and length(its(e, "Args")) == 4 do replaced_call(c, e, scope, f) else
     union = if n == "Integer.parse" do "Binary.integer_parsed" else (if n == "Float.parse" do "Binary.float_parsed" else "" end) end
     if keyed_shown?(c, e, scope, f) do keyed_inspect(c, e, scope, f) else
@@ -7810,6 +7817,36 @@ defmodule AlchemTyping do
     end
     end
     end
+    end
+  end
+  # Enum.find_value of a list with a function that gives a boolean: Elixir
+  # takes false as falsy and gives true, or nil or the default, where the
+  # library's find_value asks a function of an option and held a false as
+  # some(false). Such a call goes to Kernel._find_truthy; the list's type, or
+  # "" for any other call.
+  def find_truthy(c: Ctx, e: AlchemJson.J, scope: map[string, string], f: Flow): string do
+    args = its(e, "Args")
+    count = length(args)
+    if tx(e, "Name") != "Enum.find_value" or count < 2 or count > 3 or Map.has_key?(c.functions, "Enum.find_value") do "" else
+      t = case quietly(c, hd(args), scope, "", f) do
+        some(found) -> found
+        none -> ""
+      end
+      listed = String.starts_with?(t, "list[") and String.ends_with?(t, "]")
+      given = if listed do "fn[" <> binary_part(t, 5, byte_size(t) - 6) <> ",boolean]" else "" end
+      defaulted = count == 2 or truthy_typed(c, Enum.at(args, 1, nojson()), scope, "boolean", f)
+      if listed and defaulted and truthy_typed(c, Enum.at(args, count - 1, nojson()), scope, given, f) do t else "" end
+    end
+  end
+  def truthy_typed(c: Ctx, e: AlchemJson.J, scope: map[string, string], want: string, f: Flow): boolean do
+    case quietly(c, e, scope, want, f) do
+      some(found) -> found == want
+      none -> false
+    end
+  end
+  def truthy_call(c: Ctx, e: AlchemJson.J, scope: map[string, string], want: string, st: boolean, f: Flow): result[tuple[string, Flow], tuple[string, string]] do
+    note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), "Kernel._find_truthy", -4))
+    plain_call(c, AlchemJson.put(e, "Name", AlchemJson.str("Kernel._find_truthy")), scope, want, st, f)
   end
 
   # inspect and IO.inspect of a reference written to a function of another
