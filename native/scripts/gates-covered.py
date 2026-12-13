@@ -5,10 +5,8 @@ The gates of scripts/verify-quick.py run once on a pull request, in the jobs
 without Go or Rust, shared out over their parts (--shard K/N). This requires:
 
 - those jobs' parts to be 1/N to N/N, each run with no filter on the gates;
-- the parts to hold every gate that needs neither Go nor Rust, each once;
-- every gate that takes the seed's Go frontend or Rust backend (run only
-  with --seed) to be run by the complete suite, scripts/verify-local.sh,
-  which the x86-64 job runs nightly and on request.
+- the parts to hold every gate, each once; a gate takes the compiler alone
+  (there is no seed of another language to give it).
 
 Some gates run only where a file they read has changed (verify-quick.py's
 WHEN), and in the runs that run every gate. For those it requires:
@@ -74,10 +72,12 @@ def imports(entries):
     return sorted(seen)
 
 
-def problems(workflow, suite, gates, shard, when, files, imported, touched):
+def problems(workflow, gates, shard, when, files, imported, touched):
     said = []
     seeded = [g for g in gates if 'frontend' in gates[g] or 'backend' in gates[g]]
     plain = [g for g in gates if g not in seeded]
+    for g in seeded:
+        said.append(f'{g} takes a frontend or a backend of another language, which nothing builds')
     text = job(workflow, 'without-go')
     listed = re.search(r'^\s+shard: \[([^\]]*)\]', text, re.M)
     parts = [p.strip() for p in listed.group(1).split(',')] if listed else []
@@ -92,18 +92,11 @@ def problems(workflow, suite, gates, shard, when, files, imported, touched):
     for g in plain:
         if ran.count(g) != 1:
             said.append(f'{g} is run {ran.count(g)} times by the parts of the jobs without Go or Rust')
-    for g in seeded:
-        if f'harness/{g}.py' not in suite:
-            said.append(f'{g} takes the seed and scripts/verify-local.sh does not run it')
     x86 = job(workflow, 'native')
-    if 'verify-local.sh --with-source' not in x86:
-        said.append('the x86-64 job does not run the complete suite (scripts/verify-local.sh --with-source)')
     # The gates run only where their files changed.
     for g, patterns in when.items():
         if g not in gates:
             said.append(f'{g} is run where its files changed, and is no gate')
-        elif g in seeded:
-            said.append(f'{g} takes the seed, which only the complete suite runs: it cannot be run where its files changed')
         for pattern in patterns:
             if pattern not in MATCHED:
                 MATCHED[pattern] = pattern.startswith('!') or bool(touched([pattern], files))
@@ -124,14 +117,14 @@ def problems(workflow, suite, gates, shard, when, files, imported, touched):
     return said
 
 
-def examples(module, workflow, suite, files, imported):
+def examples(module, workflow, files, imported):
     """The check itself fails where it should."""
     gates = dict(module.GATES)
     when = dict(module.WHEN)
-    said = lambda **changed: problems(**dict(dict(workflow=workflow, suite=suite, gates=gates, shard=module.shard, when=when, files=files, imported=imported, touched=module.touched), **changed))
+    said = lambda **changed: problems(**dict(dict(workflow=workflow, gates=gates, shard=module.shard, when=when, files=files, imported=imported, touched=module.touched), **changed))
     assert not said()
     more = dict(gates, a_new_gate='verify(frontend,backend,compiler)')
-    assert any('a_new_gate takes the seed' in p for p in said(gates=more))
+    assert any('a_new_gate takes a frontend or a backend' in p for p in said(gates=more))
     half = lambda names, k, n: module.shard(names, k, n)[1:]
     assert any('is run 0 times' in p for p in said(shard=half))
     one = workflow.replace('shard: [1/2, 2/2]', 'shard: [1/2]')
@@ -143,7 +136,6 @@ def examples(module, workflow, suite, files, imported):
     # run them all, which the workflow has to ask for.
     assert any('maps is run where native/nowhere/* changed, which no file is' in p for p in said(when=dict(when, maps=['native/nowhere/*'])))
     assert any('gone is run where its files changed, and is no gate' in p for p in said(when=dict(when, gone=['native/tools/*'])))
-    assert any('alchem_compiler takes the seed' in p and 'where its files changed' in p for p in said(when=dict(when, alchem_compiler=['native/tools/*'])))
     assert any('nightly and requested runs' in p for p in said(workflow=workflow.replace(EVERY, '')))
     assert any('what a pull request changed' in p for p in said(workflow=workflow.replace(SINCE, '')))
     assert any('what a pull request changed' in p for p in said(workflow=workflow.replace('fetch-depth: 2', 'fetch-depth: 1')))
@@ -156,19 +148,17 @@ def examples(module, workflow, suite, files, imported):
 def main():
     module = quick()
     workflow = (ROOT.parent / '.github/workflows/native.yml').read_text()
-    suite = (ROOT / 'scripts/verify-local.sh').read_text()
     files = []
     for folder, folders, names in os.walk(ROOT):
         if folder == str(ROOT):
             folders[:] = [f for f in folders if f != 'build']
         files += [os.path.relpath(os.path.join(folder, name), ROOT.parent) for name in names]
     imported = imports(ROOT / 'scripts' / (name + '.alc') for name in DUMPS)
-    examples(module, workflow, suite, files, imported)
-    said = problems(workflow, suite, module.GATES, module.shard, module.WHEN, files, imported, module.touched)
+    examples(module, workflow, files, imported)
+    said = problems(workflow, module.GATES, module.shard, module.WHEN, files, imported, module.touched)
     if said:
         sys.exit('\n'.join(said))
-    seeded = sum('frontend' in c or 'backend' in c for c in module.GATES.values())
-    print(f'every gate is run: {len(module.GATES) - seeded} by the jobs without Go or Rust ({len(module.WHEN)} of them where their files changed, and in the nightly and requested runs: {", ".join(module.WHEN)}), {seeded} by the complete suite')
+    print(f'every gate is run: {len(module.GATES)} by the jobs without Go or Rust ({len(module.WHEN)} of them where their files changed, and in the nightly and requested runs: {", ".join(module.WHEN)})')
 
 
 if __name__ == '__main__':

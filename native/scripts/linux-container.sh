@@ -53,5 +53,4 @@ exec "$DOCKER" run --rm --name "$NAME" "${TTY[@]}" --platform "$PLATFORM" \
   -v "$REPOSITORY:/work" \
   -v "$BUILD:/work/native/build" \
   -v "alchem-native-cache-${PLATFORM##*/}:/var/cache/alchem-native" \
-  -v alchem-native-cargo-registry:/opt/cargo/registry \
   "$IMAGE" "${@:-bash}"

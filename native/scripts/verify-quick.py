@@ -3,14 +3,9 @@
 
 A0 is the released compiler pinned-compiler.json names (downloaded once and
 checked against its sum; scripts/pinned-compiler.py), which builds A1 from
-the current source, and A1 builds A2: A1==A2 is required. Neither Go nor
-Rust is needed for that. With --seed, A0 is instead the seed the Go frontend
-and the Rust backend make of the source, and the gates that take those two
-run as well. Every self-hosted stage gate then runs once against A2 instead of once
-per A1/A2/A3. This is an iteration aid, not a substitute for the full suite:
-it skips the second seed backend, Go/Rust backend comparison, legacy component
-gates, publication preservation and core tools. Run `mise run verify` before
-committing.
+the current source, and A1 builds A2: A1==A2 is required. Every stage gate
+then runs once against A2. The compiler is made only so, from its previous
+release, as a compiler written in its own language is.
 
 A few gates take minutes and are reached by few changes (WHEN): each runs
 where a file it reads has changed since the change left origin/main
@@ -35,12 +30,9 @@ import time
 
 ROOT=Path(__file__).resolve().parents[1]
 WORK=ROOT/'build/dev'
-# Module name -> call. Stage gates take one compiler; the two older gates
-# take frontend/backends plus saved compilers.
+# Module name -> call. Each gate takes the compiler.
 GATES={
     'tools_lint':'verify(compiler)',
-    'alchem_compiler':'verify(frontend,[backend]*2,[compiler]*2)',
-    'alchem_byte_compiler':'verify(frontend,[backend]*2,[compiler]*2)',
     'enum_library':'verify(compiler)',
     'string_library':'verify(compiler)',
     'boolean_library':'verify(compiler)',
@@ -139,7 +131,6 @@ GATES={
     'collection_memory':'verify(compiler)',
     'type_words':'verify(compiler)',
     'source_capacity':'verify(compiler)',
-    'grown_compiler':'verify(frontend,backend,compiler)',
     'graphemes':'verify(compiler)',
     'arm64':'verify(compiler)',
     'x86_to_arm64':'verify(150, compiler=compiler)',
@@ -238,28 +229,17 @@ def load(name):
 
 def build(from_source=False,converge=False):
     """A0, then A1 and A2 from the current source. A0 is the pinned release
-    of the compiler (pinned-compiler.json); with from_source it is the seed
-    the Go frontend and the Rust backend make of the source, as it was
-    before there was a release to start from."""
+    of the compiler (pinned-compiler.json)."""
     WORK.mkdir(parents=True,exist_ok=True)
     source=load('bootstrap-alchem-compiler').source_text('functions').encode()
     (WORK/'compiler-source.alc').write_bytes(source)
     seed=WORK/'A0'
     frontend=backend=None
-    if from_source:
-        env=dict(os.environ,GOTOOLCHAIN='local',GOPROXY='off',GOSUMDB='off',GOWORK='off')
-        frontend=WORK/'alchem-source-probe'
-        target=Path(env.setdefault('CARGO_TARGET_DIR',str(ROOT/'implementations/rust/target')))
-        backend=target/'debug/alchem-native-rust'
-        step('frontend (go build)',['go','build','-mod=readonly','-trimpath','-o',str(frontend),'.'],cwd=ROOT/'adapters/alchem',env=env)
-        step('backend (cargo build)',['cargo','build','--locked','--offline','--quiet','--manifest-path',str(ROOT/'implementations/rust/Cargo.toml'),'--bin','alchem-native-rust'],env=env)
-        step('A0 (seed)',[sys.executable,str(ROOT/'scripts/bootstrap-alchem-compiler.py'),'--language','functions','--frontend',str(frontend),'--backend',str(backend),'--output',str(seed)])
-    else:
-        started=time.monotonic()
-        try:pinned=load('pinned-compiler').fetch('linux-x86_64')
-        except (OSError,ValueError,RuntimeError,KeyError) as error:sys.exit(f'FAIL A0 (pinned release): {error}')
-        seed.unlink(missing_ok=True);seed.write_bytes(pinned.read_bytes());seed.chmod(0o700)
-        print(f'{time.monotonic()-started:6.2f}s A0 (pinned release, {pinned.parent.name})',flush=True)
+    started=time.monotonic()
+    try:pinned=load('pinned-compiler').fetch('linux-x86_64')
+    except (OSError,ValueError,RuntimeError,KeyError) as error:sys.exit(f'FAIL A0 (pinned release): {error}')
+    seed.unlink(missing_ok=True);seed.write_bytes(pinned.read_bytes());seed.chmod(0o700)
+    print(f'{time.monotonic()-started:6.2f}s A0 (pinned release, {pinned.parent.name})',flush=True)
     previous=seed
     # A1 and A2 depend only on A0 and the source: when both are what they
     # were when A1==A2 last held here (build/dev/A2.key, untracked), the
@@ -417,14 +397,13 @@ def main():
     parser.add_argument('--fresh',action='store_true',help='build A1 and A2 even when A0 and the source are those of the last build')
     parser.add_argument('--converge',action='store_true',help='with --build-only: A2==A3 instead, for the release that moves the pin past a change of what the compiler makes of its own code')
     parser.add_argument('--shard',metavar='K/N',help='only the k-th of n parts of the selected gates, shared out by their time in scripts/gate-seconds.json, for CI jobs side by side')
-    parser.add_argument('--seed',action='store_true',help='start from the seed the Go frontend and the Rust backend make, not from the pinned release; the gates that take the two run only so')
     parser.add_argument('--every',action='store_true',help='every gate, those too whose files have not changed (the nightly and requested runs; ALCHEM_EVERY_GATE=1)')
     parser.add_argument('--since',metavar='REF',default=os.environ.get('ALCHEM_CHANGED_SINCE') or 'origin/main',help='what the change is measured from, for the gates run only where their files changed (origin/main; ALCHEM_CHANGED_SINCE)')
     args=parser.parse_args()
     global FRESH
     FRESH=args.fresh
     if args.list:print('\n'.join(name+(' (where its files changed, and with --every)' if name in WHEN else '') for name in GATES));return
-    # The seed and the compiler are x86-64 executables. An ARM64 host runs
+    # The compiler is an x86-64 executable. An ARM64 host runs
     # them through binfmt_misc and QEMU (qemu-user-static), and the ARM64
     # gates' programs directly.
     x86=os.uname().machine=='x86_64' or Path('/proc/sys/fs/binfmt_misc/qemu-x86_64').exists()
@@ -436,11 +415,6 @@ def main():
             selected=reached
             print(f'affected by the change since origin/main: {", ".join(selected) or "none"}',flush=True)
         else:print('the change since origin/main can reach any gate: all are run',flush=True)
-    # The gates that compare with the seed's frontend and backend need them.
-    seeded=[name for name in selected if 'frontend' in GATES[name] or 'backend' in GATES[name]]
-    if not args.seed:
-        selected=[name for name in selected if name not in seeded]
-        if seeded:print(f'not run without --seed (they take the Go frontend and the Rust backend): {", ".join(seeded)}',flush=True)
     # The gates run only where their files changed. A gate asked for by
     # name runs, and so does every gate where git cannot say what changed.
     spared=[]
@@ -470,7 +444,7 @@ def main():
     lint.examples_checked();lint.lint()
     print(f'tools lint: nothing the compiler refuses without a place ({time.monotonic()-started:.1f}s)',flush=True)
     if args.converge and not args.build_only:sys.exit('--converge makes a compiler for a release: it goes with --build-only')
-    frontend,backend,compiler=build(args.seed,args.converge)
+    frontend,backend,compiler=build(False,args.converge)
     if args.build_only:return
     failed=[];skipped=[];took={}
     # A gate's own pool (harness/threads.py) shares the machine with the
