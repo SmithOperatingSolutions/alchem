@@ -46,10 +46,12 @@ Where the documentation lives:
 
 | What | Where | Enforced by |
 | --- | --- | --- |
-| Library function descriptions and examples | `doc(...)` in `compiler/syntax/docs_*.go`, beside the signature table | every function must have one; every example runs |
-| Library module descriptions and grouping | `module(...)` in `compiler/syntax/docs.go` | every function's module must be listed |
-| Syntax topics | `topic(...)` in `compiler/syntax/topics.go` | every example runs |
-| Commands and options | `guide.Commands` and the flags in `cmd/alchem/main.go` | options are read from the flags themselves |
+| Library function descriptions and examples | `functions` and `examples` in `native/spec/guide.json` | every function must have one; every example runs |
+| Library module descriptions and grouping | `modules` in `native/spec/guide.json` | every function's module must be listed |
+| Syntax topics | `topics` in `native/spec/guide.json` | every example runs |
+| Commands and options | `commands` in `native/spec/guide.json` | the `commands` gate holds what each command prints |
+
+`native/scripts/generate-guide-data.py` writes `native/tools/alchem-guide-data.alc` from that file, the tables `alchem` is built with.
 
 ## Creating and running a project
 
@@ -119,7 +121,7 @@ Other editors start it the same way: the command is `alchem lsp` and the files a
 
 ## Checking, formatting and building
 
-`check` resolves imports and checks every reachable function without running source or invoking the Go compiler. Positioned compile errors include the defining file, one-based line/column and a message. `--json` on build/check writes a structured diagnostic object to stderr (`file`, `line`, `column`, `message`); non-source errors may have no position. Syntax/import chains and semantic errors remain available as human-readable errors without that flag.
+`check` resolves imports and checks every reachable function without running source. Positioned compile errors include the defining file, one-based line/column and a message. `--json` on build/check writes a structured diagnostic object to stderr (`file`, `line`, `column`, `message`); non-source errors may have no position. Syntax/import chains and semantic errors remain available as human-readable errors without that flag.
 
 `fmt` accepts multiple files/directories, recursively finds `.alc` files, and skips `.git`/`artifacts`. It parses all input before writing any file, so a syntax error leaves the batch untouched. Each file is replaced through a same-directory temporary file with its existing permissions. Symlinks/nonregular files are rejected. `--check` reports out-of-date files, writes nothing and exits 1. Canonical formatting is deterministic and idempotent across the implemented grammar, with two-space indentation. Operators get parentheses only where precedence needs them (`a - (b - c)`, `(a + b) * c`), and a `case`, `rescue` or `fn` arm that is one short expression stays on the line of its pattern. Formatting never changes what a program means: its syntax tree is the same before and after. Call and index targets are never wrapped: statements have no terminator, so an added leading parenthesis would attach to the preceding statement. Pipes and imports are retained. Formatting does not require imports to exist or type-check. Comments and documentation attributes are kept.
 
@@ -127,41 +129,20 @@ Build options:
 
 | Option | Default/meaning |
 | --- | --- |
-| `-o path` | Explicit executable path; otherwise derive from the resolved entry basename (so `build .` uses the directory name) and append `.exe` for a Windows target; entries with no usable name require `-o` |
-| `--target GOOS/GOARCH` | Explicit target; otherwise use inherited Go target settings or the native platform |
-| `--timeout duration` | Two-minute total build context, propagated across import loading and toolchain execution |
-| `--shutdown-timeout duration` | Two seconds for runtime tree cleanup; minimum 1 ms |
-| `--max-call-depth n` | 100,000 nested Alchem calls per process; accepts 1 to 1,000,000. Exceeding it is a recoverable `call depth exceeded` failure |
-| `--trace=true/false` | Include automatic Alchem runtime frames by default |
-| `--race` | Ask the Go toolchain to instrument the generated executable; requires a supported race target and native/C toolchain |
+| `-o path` | Explicit executable path; otherwise derive from the resolved entry basename (so `build .` uses the directory name) and append `.exe` on Windows; entries with no usable name require `-o` |
+| `--target os/arch` | The system to build for; `alchem` builds for the system it runs on alone, and names it when another is asked |
+| `--locked` | Fail instead of updating `alchem.lock` |
 | `--json` | Structured compile diagnostics on stderr |
 
-Builds use an isolated, embedded-runtime Go module with workspace discovery and VCS stamping disabled. Target overrides are passed explicitly; unsupported targets/toolchain combinations fail without replacing an existing executable. Success publishes a staged binary next to the destination. Ctrl-C cancels the build context. Cross-compiled executables are compilation evidence until run on an appropriate host.
 
 Source limits: each `.alc` file may be at most 1 MiB, grammar nesting (expressions, patterns, types and blocks) at most 256 levels, and a single operator or postfix chain at most 1024 operations. One import graph may contain at most 1024 modules. Exceeding a limit is a compile diagnostic for `check`, `fmt` and `build` alike.
 
 `test --timeout` configures each fixture's execution deadline (default 30 seconds); its context also cancels builds and execution on interruption. Stream bounds, exact stdout/stderr checks and explicit exit-code metadata are retained. Fixture deadline and the compiled program's shutdown deadline are separate budgets.
 
-Library entry points are `Check`/`CheckContext`, `Format`, `BuildWithOptions`/`BuildWithOptionsContext` and the existing `Build`, `BuildTo`, `BuildToContext` wrappers. `BuildOptions` provides `Output`, `GOOS`, `GOARCH`, `Timeout`, `ShutdownTimeout`, `NoTrace`, `Race` and `MaxCallDepth`. Zero timeout fields select defaults; negative deadlines are rejected. `Describe(error)` exposes positioned diagnostics, preserving imported-source information. `testrunner.RunContext` and `RunWithTimeout` expose fixture deadlines programmatically.
 
-## The Go toolchain
+## No toolchain to install
 
-The released `alchem` is the one written in Alchem: it compiles programs itself, needs no Go and downloads nothing, and nothing of this section applies to it. This is how the `alchem` written in Go (`cmd/alchem`, released up to v0.3.11 and kept as the reference) finds the Go it builds with.
-
-The Go `alchem` (not the native one, which compiles programs itself) runs a `go` command for builds, tests, `run` and `alx`, found in this order:
-
-1. `ALCHEM_GO`, the path of a go executable.
-2. `go` on `PATH`, when it is Go 1.27 or newer. An older one is skipped, and `alchem version` says so; one whose version cannot be read is used as it is.
-3. The Go release alchem downloaded before, in `<user cache>/alchem/toolchains/<release>` (`ALCHEM_CACHE` replaces `<user cache>/alchem`).
-4. Otherwise the pinned release (`compiler.GoRelease`) is downloaded from `https://go.dev/dl/` (`ALCHEM_GO_MIRROR` replaces it), checked against the SHA-256 recorded in the compiler, and unpacked there. A notice goes to standard error. Set `ALCHEM_GO_DOWNLOAD=off` to fail with an explanation instead.
-
-A downloaded release runs with its own `GOROOT` and `GOTOOLCHAIN=local`, so settings left by another Go installation do not mix two releases. `alchem version` prints the compiler version and which go builds use; `--json` adds the pinned release. `go run ./tools/gorelease go1.N.M` pins a new release, reading its checksums from go.dev.
-
-Compiled programs are self-contained native executables: running one needs neither Go nor Alchem.
-
-## Go declarations and the lock file
-
-`alchem check` checks a program without Go.
+`alchem` compiles programs itself: it needs no other compiler and downloads no toolchain. Compiled programs are self-contained native executables: running one needs neither Alchem nor anything else installed.
 
 `check` and `build` accept `--locked`, which fails instead of updating `alchem.lock`; see [modules](modules.md).
 

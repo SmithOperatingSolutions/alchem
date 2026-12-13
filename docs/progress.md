@@ -131,4 +131,4 @@ Some of this changes behaviour:
 
 What the table still lists as missing is either impossible here, such as macros that compute and Hex packages, or follows from static types, such as heterogeneous keyword lists and dynamic `apply`.
 
-`go run ./tools/coverage` measures coverage across the compiler, the tools and the runtime that compiled programs carry, and CI holds it above a minimum.
+The weekly Compiler reach run (`native/scripts/compiler-reach.py`) measures the share of the compiler's functions the gates reach and holds it above a floor; `native/harness/library_coverage.py` does the same for the library.
