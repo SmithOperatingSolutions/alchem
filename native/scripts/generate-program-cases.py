@@ -302,6 +302,10 @@ class Make:
                 continue
             for v in sorted(set().union(*[variables(p) for p in params], set()) - set(b)):
                 b[v] = r.choice(['integer', 'string', 'atom', 'tuple[integer,string]', 'list[integer]'] if r.random() < .4 else ['integer', 'string'])
+            # (No option within an option, which a variable bound to an
+            # option makes of a parameter option[a]: see type.)
+            if any('option[option[' in subst(p, b) for p in params):
+                continue
             try:
                 args = [self.expr(subst(p, b), depth - 1, scope) for p in params]
             except KeyError:
@@ -559,6 +563,11 @@ def sorted_examples():
     assert sorted_differences([told, grown, unprinted, value]) == ([value], [told, grown, unprinted])
     make = Make('nested', {})
     assert all('option[option[' not in make.type(4) for _ in range(2000))
+    # Nor through a library signature's type variable: a function of a to
+    # a, asked for an option, given an option of that option.
+    called = Make('nested-call', [('F.same', ['option[a]'], 'a')])
+    made = [called.call('option[string]', 2, {}) for _ in range(500)]
+    assert not any('some(some(' in m or 'some(none' in m for m in made), [m for m in made if 'some(some(' in m or 'some(none' in m][:3]
 
 
 def against_elixir(alchem, count, seed, keep=None):
