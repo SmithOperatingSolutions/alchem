@@ -247,7 +247,7 @@ defmodule AlchemFormat do
   # How tightly an expression holds together as the operand of an operator.
   def binding(e: AlchemJson.J): integer do
     kind = tx(e, "Kind")
-    if kind == "binary" do precedence(tx(e, "Op")) else
+    if kind == "binary" or (kind == "call" and tx(e, "Op") == "=~") do precedence(tx(e, "Op")) else
       if kind == "in" do precedence("in") else
         if kind == "range" do precedence("..") else
           if piped?(e) do precedence("|>") else
@@ -298,7 +298,7 @@ defmodule AlchemFormat do
   def captured(inner: AlchemJson.J, n: integer): string do
     text = expr(inner, n)
     kind = tx(inner, "Kind")
-    if (kind == "call" and not piped?(inner) and tx(inner, "Op") != "do") or kind in ["tuple", "list", "map", "struct", "bits", "template", "literal", "sigil"] do "&" <> text else
+    if (kind == "call" and not piped?(inner) and not (tx(inner, "Op") in ["do", "=~"])) or kind in ["tuple", "list", "map", "struct", "bits", "template", "literal", "sigil"] do "&" <> text else
       if kind in ["name", "field", "index"] do "& " <> text else "&(" <> text <> ")" end
     end
   end
@@ -353,7 +353,14 @@ defmodule AlchemFormat do
       "map" ->
         base = if present?(g(e, "Left")) do expr(g(e, "Left"), n) <> " | " else "" end
         if truth(e, "Broken") and base == "" do spread("%{", map_items(e, n + 1), "}", n) else "%{" <> base <> join(map_items(e, n), ", ") <> "}" end
-      "call" -> call_expr(e, n)
+      "call" ->
+        # text =~ pattern is read as String.match?(text, pattern) marked
+        # =~ (Op), and written back as it was written.
+        if tx(e, "Op") == "=~" and length(its(e, "Args")) == 2 do
+          binary(AlchemJson.put_all(e, [{"Kind", AlchemJson.J.text("binary")}, {"Left", hd(its(e, "Args"))}, {"Right", hd(tl(its(e, "Args")))}]), n)
+        else
+          call_expr(e, n)
+        end
       "invoke" ->
         callee = within(g(e, "Left"), n, 100)
         shown = if tx(g(e, "Left"), "Kind") in ["lambda", "closure"] and not String.starts_with?(callee, "(") do "(" <> callee <> ")" else callee end

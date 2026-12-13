@@ -40,7 +40,7 @@ STEP = 54
 # And these every time: programs whose text alchem fmt writes anew where
 # a mistake of its would change what they mean (brackets it takes away
 # before an operator, a sign after a call written without brackets).
-ALWAYS = ('bare_operators', 'negative_floats')
+ALWAYS = ('bare_operators', 'negative_floats', 'tilde_text')
 
 
 def corpus():

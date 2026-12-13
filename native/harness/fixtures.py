@@ -991,6 +991,18 @@ def verify(compiler, part=None):
             for name, source, text in (('index_guard', guarded, 'm.alc:2:20: ' + said), ('index_test', tested, 'm.alc:4:14: ' + said)):
                 _, done = program('refused-' + name, source, ['check'], None)
                 assert done.returncode != 0 and text in done.stdout + done.stderr, (name, done.stdout, done.stderr)
+            # Nor is a tuple (Elixir's Access indexes no tuple: UndefinedFunctionError
+            # when run): refused with its place and elem to write. elem of a
+            # tuple is as it was.
+            tupled = 'a tuple is not indexed with [ ], as Elixir\'s Access indexes no tuple: write elem(tuple, index)'
+            cases = [('tuple_literal', '    IO.inspect({1, 2}[0])\n', f'm.alc:3:22: {tupled}'),
+                     ('tuple_name', '    t = {:ok, 5}\n    IO.inspect(t[1])\n', f'm.alc:4:17: {tupled}'),
+                     ('tuple_field', '    t = {%{run: 1}}\n    IO.inspect(t[0].run)\n', f'm.alc:4:17: {tupled}')]
+            for name, body, text in cases:
+                _, done = program('refused-' + name, 'defmodule M do\n  def main() do\n' + body + '  end\nend\n', ['check'], None)
+                assert done.returncode != 0 and text in done.stdout + done.stderr, (name, done.stdout, done.stderr)
+            _, done = program('elem-tuple', 'defmodule M do\n  def main() do\n    t = {:ok, 5}\n    IO.inspect(elem(t, 1))\n    IO.inspect(put_elem(t, 0, :error))\n  end\nend\n', ['run'], None)
+            assert (done.returncode, done.stdout) == (0, '5\n{:error, 5}\n'), ('elem-tuple', done.stdout, done.stderr)
 
         def refused_raised():
             # A bare rescue arm's name is the exception (Kernel.Raised) where

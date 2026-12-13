@@ -22,7 +22,8 @@ is not a boolean, which Elixir takes as true unless nil or false; one whose
 length is of no list is refused where it was, as Elixir's length takes a
 list alone; one that gives a range, a set, a stream or a map where a list
 is asked says too that Enum.to_list makes the list; one that indexes a
-list with [ ] is refused there, as Elixir's Access indexes no list; one that
+list or a tuple with [ ] is refused there, as Elixir's Access indexes
+neither; one that
 sorts or takes the least or greatest of numbers among nils is taken, as
 Elixir orders every number before nil. Nothing is refused with
 the one message alone.
@@ -191,10 +192,10 @@ def verify(compiler):
             # Elixir's List functions ask: the same refusal, and that
             # Enum.to_list makes the list.
             departed += 1
-        elif held[key] and re.match(r'm\.alc:\d+:\d+: a list is not indexed with \[ \]', seen[key]):
-            # A list is not indexed with [ ], as Elixir's Access indexes
-            # none: refused at the index, before what the pinned command
-            # found wrong with the element.
+        elif held[key] and re.match(r'm\.alc:\d+:\d+: a (list|tuple) is not indexed with \[ \]', seen[key]):
+            # A list or a tuple is not indexed with [ ], as Elixir's Access
+            # indexes neither: refused at the index, before what the pinned
+            # command found wrong with the element.
             departed += 1
         elif held[key] and started(text):
             departed += 1

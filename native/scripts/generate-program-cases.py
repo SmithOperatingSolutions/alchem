@@ -205,7 +205,13 @@ class Make:
             return r.choice(SCALARS + ['integer', 'string'])
         kind = r.choice(['list', 'list', 'list', 'option', 'result', 'tuple', 'map', 'set', 'P', 'Shape', 'Date'])
         inner = lambda: self.type(depth - 1)
-        if kind in ('list', 'option'):
+        if kind == 'option':
+            # No option directly within an option: some(none) is no Elixir
+            # value apart from none (its twin gives nil for both), so a
+            # case of one would differ from Elixir by the twin alone.
+            held = inner()
+            return f'option[{held[len("option["):-1] if held.startswith("option[") else held}]'
+        if kind == 'list':
             return f'{kind}[{inner()}]'
         if kind == 'set':
             return f'set[{r.choice(["integer", "string", "atom"])}]'
@@ -532,6 +538,29 @@ def batches(pinned, count, seed, refused=None, kept=False):
         return list(pool.map(one, range((count + BATCH - 1) // BATCH)))
 
 
+def sorted_differences(differ):
+    """(the cases that give another value, those shown and no failure of
+    the run) of differ, each (number, lines, Elixir's answer, alchem's).
+    Where both fail and only what they say differs, the case is a message
+    to mend, not a value. Where alchem fails with integer overflow, an
+    integer past 64 bits was made, which Elixir's integer holds and alchem
+    fails on: the documented difference integer-64-bit, whether or not the
+    program prints it (an overflow is never another value)."""
+    said = [d for d in differ if all(str(text).startswith('"failed: ') for text in d[2:])]
+    said += [d for d in differ if d not in said and d[3] == '"failed: integer overflow"']
+    return [d for d in differ if d not in said], said
+
+
+def sorted_examples():
+    told = (1, [], '"failed: no match"', '"failed: no match of right hand side"')
+    grown = (2, [], '"18446744073709551616"', '"failed: integer overflow"')
+    unprinted = (3, [], '"ok"', '"failed: integer overflow"')
+    value = (4, [], '"true"', '"false"')
+    assert sorted_differences([told, grown, unprinted, value]) == ([value], [told, grown, unprinted])
+    make = Make('nested', {})
+    assert all('option[option[' not in make.type(4) for _ in range(2000))
+
+
 def against_elixir(alchem, count, seed, keep=None):
     """The --elixir search: (cases ALCHEM prints otherwise than Elixir) as
     lines on standard output; 1 where there are any."""
@@ -539,6 +568,7 @@ def against_elixir(alchem, count, seed, keep=None):
     recorder = module_from_spec(spec)
     spec.loader.exec_module(recorder)
     recorder.elixir_version()
+    sorted_examples()
     made = batches(alchem, count, seed, kept=True)
     cases = [case for part, _ in made for case in part]
     given = {n: text for _, answers in made for n, text in answers.items()}
@@ -547,13 +577,7 @@ def against_elixir(alchem, count, seed, keep=None):
         found = {n: f for part in pool.map(recorder.elixir_answers, parts) for n, f in part.items()}
     asked = [(n, lines) for n, lines in cases if found.get(str(n), ('', ''))[0] == 'gave']
     differ = sorted([(n, lines, found[str(n)][1], given.get(str(n))) for n, lines in asked if given.get(str(n)) != found[str(n)][1]], key=lambda d: sum(map(len, d[1])))
-    # Where both fail and only what they say differs, the case is a
-    # message to mend, not a value: shown, and no failure of the run.
-    said = [d for d in differ if all(str(text).startswith('"failed: ') for text in d[2:])]
-    # An integer past 64 bits fails in alchem where Elixir's grows: the
-    # documented difference integer-64-bit, shown and no failure.
-    said += [d for d in differ if d not in said and d[3] == '"failed: integer overflow"' and re.fullmatch(r'-?\d+', d[2].strip('"')) and not -2**63 <= int(d[2].strip('"')) < 2**63]
-    wrong = [d for d in differ if d not in said]
+    wrong, said = sorted_differences(differ)
     print(f'{len(cases)} of {count} cases are programs alchem takes; {len(asked)} of them are Elixir programs; {len(wrong)} give another value, and {len(said)} fail as Elixir does but say otherwise')
     if len(cases) * 2 < count:
         raise SystemExit('fewer than half are programs: the generator or alchem is at fault')

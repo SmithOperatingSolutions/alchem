@@ -4379,6 +4379,9 @@ defmodule AlchemTyping do
                   some(_) -> if tx(e, "Elem") == "1" do fail(e, "elem needs a tuple, found " <> collection) else fail(e, "a list is not indexed with [ ], as Elixir's Access indexes no list: write Enum.at(list, index)") end
                   none ->
                     case tuple_elems(opened_tuple(c, g(e, "Left"), collection)) do
+                      # Nor is a tuple (Elixir's Access indexes none): elem
+                      # takes one.
+                      some(_) when tx(e, "Elem") != "1" -> fail(e, "a tuple is not indexed with [ ], as Elixir's Access indexes no tuple: write elem(tuple, index)")
                       some(parts) ->
                         if tx(right, "Kind") != "literal" do fail(e, "tuple index must be an integer literal") else
                           i = num(g(right, "Value"), "Integer")
@@ -7770,6 +7773,27 @@ defmodule AlchemTyping do
       end
     end
   end
+  # text =~ part, where part is not a pattern: whether text holds part, as
+  # Elixir's =~ of two strings is (String.contains?). A ~r/.../ or a
+  # value of type regex on the right is String.match?, as before.
+  def tilde_text?(c: Ctx, e: AlchemJson.J, scope: map[string, string], f: Flow): boolean do
+    args = its(e, "Args")
+    if tx(e, "Name") != "String.match?" or tx(e, "Op") != "=~" or length(args) != 2 do false else
+      right = Enum.at(args, 1, nojson())
+      if tx(right, "Kind") == "sigil" do false else
+        case quietly(c, right, scope, "", f) do
+          some(t) -> t != "regex"
+          none -> true
+        end
+      end
+    end
+  end
+  def tilde_text_call(c: Ctx, e: AlchemJson.J, scope: map[string, string], f: Flow): result[tuple[string, Flow], tuple[string, string]] do
+    case each(c, its(e, "Args"), scope, ["string", "string"], f) do
+      error(s) -> error(s)
+      ok({_, next}) -> typed("boolean", next)
+    end
+  end
   def split_looked?(c: Ctx, e: AlchemJson.J, scope: map[string, string], f: Flow): boolean do
     args = its(e, "Args")
     if tx(e, "Name") != "String.split" or length(args) != 2 or Map.has_key?(c.functions, "String.split") do false else
@@ -7787,6 +7811,7 @@ defmodule AlchemTyping do
     n = tx(e, "Name")
     if looked_first(c, e) != "" do looked_call(c, e, looked_first(c, e), scope, f) else
     if split_looked?(c, e, scope, f) do looked_call(c, e, "String.split_places", scope, f) else
+    if tilde_text?(c, e, scope, f) do tilde_text_call(c, e, scope, f) else
     if undigits_looked?(c, e, scope, f) do looked_call(c, e, if length(its(e, "Args")) == 1 do "Kernel._undigits_ten" else "Kernel._undigits" end, scope, f) else
     truthy = find_truthy(c, e, scope, f)
     if truthy != "" do truthy_call(c, e, scope, want, st, f) else
@@ -7810,6 +7835,7 @@ defmodule AlchemTyping do
         error(s) -> error(s)
         ok({chosen, next}) -> plain_call(c, chosen, scope, want, st, next)
       end
+    end
     end
     end
     end
@@ -8696,7 +8722,7 @@ defmodule AlchemTyping do
               bound = "tuple$" <> Integer.to_string(num(e, "Line")) <> "_" <> Integer.to_string(num(e, "Column"))
               literal = fn(k: integer): AlchemJson.J do expression("literal", e, [{"Value", object([{"Kind", AlchemJson.str("integer")}, {"Integer", AlchemJson.int(k)}])}]) end
               items = Enum.map(Enum.with_index(parts), fn {_, k} ->
-                if k == index do Enum.at(args, 2, nojson()) else expression("index", e, [{"Left", expression("name", e, [{"Name", AlchemJson.str(bound)}])}, {"Right", literal.(k)}]) end
+                if k == index do Enum.at(args, 2, nojson()) else expression("index", e, [{"Left", expression("name", e, [{"Name", AlchemJson.str(bound)}])}, {"Right", literal.(k)}, {"Elem", AlchemJson.str("1")}]) end
               end)
               pattern = expression("name", e, [{"Name", AlchemJson.str(bound)}, {"Value", object([{"Kind", AlchemJson.str("")}])}])
               body = [expression("bind", e, [{"Pattern", pattern}, {"Expr", hd(args)}, {"Declared", AlchemJson.str("")}]), expression("call", e, [{"Expr", expression("tuple", e, [{"Args", AlchemJson.J.list(items)}])}])]
