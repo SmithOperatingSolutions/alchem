@@ -7844,6 +7844,15 @@ defmodule AlchemTyping do
       if t == "list[option[integer]]" or t == "list[option[float]]" do Map.get(names, n, "") <> "_" <> binary_part(t, 12, byte_size(t) - 14) else "" end
     end
   end
+  def zip_held?(c: Ctx, e: AlchemJson.J, scope: map[string, string], f: Flow): boolean do
+    args = its(e, "Args")
+    if not (tx(e, "Name") in ["List.zip", "Enum.zip"]) or length(args) != 1 or tx(hd(args), "Kind") == "list" or Map.has_key?(c.functions, tx(e, "Name")) do false else
+      case quietly(c, hd(args), scope, "", f) do
+        some(t) -> String.starts_with?(t, "list[list[")
+        none -> false
+      end
+    end
+  end
   def renamed_call(c: Ctx, e: AlchemJson.J, name: string, scope: map[string, string], want: string, st: boolean, f: Flow): result[tuple[string, Flow], tuple[string, string]] do
     note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), name, -4))
     plain_call(c, AlchemJson.put(e, "Name", AlchemJson.str(name)), scope, want, st, f)
@@ -9059,6 +9068,11 @@ defmodule AlchemTyping do
     # String.to_float reads a float's text as Elixir's does
     # (Kernel._to_float_strict): "42", "42." and ".5" are none.
     if tx(e, "Name") == "String.to_float" and length(its(e, "Args")) == 1 and not Map.has_key?(c.functions, "String.to_float") do renamed_call(c, e, "Kernel._to_float_strict", scope, want, false, f) else
+    # List.zip and Enum.zip of one list held in a name or given by a call:
+    # Elixir's gives tuples of as many elements as it holds lists, which
+    # is not known when compiled (a written list of lists is lowered to
+    # Kernel._zip3 and the like).
+    if zip_held?(c, e, scope, f) do fail(hd(its(e, "Args")), tx(e, "Name") <> " of a list held in a name or given by a call gives tuples of as many elements as it holds lists, which is not known when compiled: write the lists out, List.zip([a, b])") else
     given = its(e, "Args")
     maybe_numbers = entry.name in ["Enum.sum", "Enum.product"] and length(given) == 1 and quietly(c, hd(given), scope, "", f) in [some("list[option[integer]]"), some("list[option[float]]")]
     # (to_string of Elixir's value of one of several plain types: its text,
@@ -9084,6 +9098,7 @@ defmodule AlchemTyping do
         ok({t, next}) -> typed(String.slice(t, 12, String.length(t) - 14), next)
       end
     else library_plain(c, e, entry, scope, want, f) end
+    end
     end
     end
     end
