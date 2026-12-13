@@ -158,10 +158,8 @@ def variables(t):
 # command to ask.
 LIBRARY = ROOT / 'harness/program-library.json.xz'
 # What --elixir leaves out: functions whose difference from Elixir is
-# documented (docs/elixir-parity.md), which would fail every search; and
-# Enum.find_value, whose callback's some(false) is a value found, and its
-# twin false, which Elixir takes for none.
-DOCUMENTED = {'IO.ANSI.format', 'Enum.find_value'}
+# documented (docs/elixir-parity.md), which would fail every search.
+DOCUMENTED = {'IO.ANSI.format'}
 
 
 def library(pinned):
