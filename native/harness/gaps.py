@@ -64,7 +64,6 @@ OWN=647
 # docs/elixir-parity.md records it).
 CAUSES={
     # Wrong values: the compiler's program gives a value Elixir does not, or one where Elixir fails.
-    'field-call':('wrong','v.run(3) calls the function a field of v holds; Elixir reads it as a call of a function run of the module v names, and raises'),
     'rescue-message':('wrong','a rescue arm that is a name alone, m ->, binds the failure\'s message; Elixir\'s binds the exception'),
     'shift-64-bit':('documented','a shift whose result does not fit 64 bits fails with integer overflow, as + and * do; Elixir\'s integer grows (docs/elixir-parity.md)'),
     # Refused: Elixir gives a value and the program is not compiled.
@@ -74,6 +73,7 @@ CAUSES={
     'case-without-rest':('documented','the compiler alone refuses a case of numbers with no arm for the rest; alchem, which gives the compiler its programs, compiles it, and it gives what Elixir gives'),
     'chain-1024':('documented','an expression chains more than 1024 operations (spec/source-capacity.md)'),
     'inspect-one-line':('documented','the compiler alone writes an inspected value on one line; alchem lays it out at 80 columns, as Elixir does'),
+    'field-call':('documented','the compiler alone calls the function a field of v holds for v.run(3); alchem refuses it where it is written, naming v.run.(3), as Elixir reads v.run(3) as a call of a function of a module and raises'),
     'list-index':('documented','the compiler alone reads a list indexed by a number, list[0], as its element; alchem refuses it where it is written, naming Enum.at, as Elixir\'s Access indexes no list'),
     'puts-unit':('documented','the compiler alone has a function that ends in IO.puts give {} where the program\'s types ask it for the empty tuple (tuple[], or a type variable); alchem refuses the one that writes tuple[], with the type to write (fn[..., atom]: Elixir\'s gives :ok), and gives :ok for the other (docs/elixir-parity.md, spec/alchem-system.md)'),
     'integer-64-bit':('documented','an integer written past 64 bits is refused; Elixir\'s integers grow'),

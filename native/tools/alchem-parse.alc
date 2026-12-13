@@ -931,6 +931,13 @@ end
     name in ["length", "prepend", "concat", "map", "filter", "reduce", "put", "get", "has_key", "main"] or binding_name?(plain)
   end
 
+  # v.run(3), a field followed by its arguments with no dot, Elixir reads
+  # as a call of a function of a module: the field is marked, and the
+  # checker refuses its call (v.run.(3) calls the function it holds).
+  def undotted(p: P, e: AlchemJson.J): AlchemJson.J do
+    if text(e, "Kind") == "field" and peek(p).kind == "(" and not new_line?(p) do added(e, [{"Undotted", b(true)}]) else e end
+  end
+
   def field_chain(e: AlchemJson.J, at: AlchemLexer.Token, names: list[string]): result[AlchemJson.J, string] do
     case names do
       [] -> ok(e)
@@ -1077,7 +1084,7 @@ end
           if peek(p1).kind == "(" do dot_paren(p1, e, count) else
             with ok({name, p2}) <- expect(p1, "identifier", ""),
                  ok(chained) <- field_chain(e, name, String.split(name.text, ".")) do
-              suffixes(p2, chained, count + 1)
+              suffixes(p2, undotted(p2, chained), count + 1)
             else
               error(why) -> error(why)
             end
@@ -1682,7 +1689,7 @@ end
         segments = String.split(t.text, ".")
         if length(segments) > 1 and not upper_first?(t.text) do
           case field_chain(set(named, [{"Name", s(hd(segments))}]), t, tl(segments)) do
-            ok(v) -> ok({v, p})
+            ok(v) -> ok({undotted(p, v), p})
             error(why) -> error(why)
           end
         else
