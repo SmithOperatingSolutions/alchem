@@ -86,17 +86,11 @@ def imports():
 
 
 def abbreviations():
-    """Go's table of abbreviations by Windows zone name (time.abbrs) as the
-    pinned toolchain has it, for the local zone (windows-layer.c)."""
-    import re
-    goroot = subprocess.run(['go', 'env', 'GOROOT'], capture_output=True, text=True, check=True, cwd=ROOT).stdout.strip()
-    text = (Path(goroot) / 'src/time/zoneinfo_abbrs_windows.go').read_text()
-    rows = re.findall(r'^\s*"([^"]+)":\s*\{"([^"]*)", "([^"]*)"\}', text, re.M)
-    assert len(rows) > 100, len(rows)
-    lines = ['static const char *const abbrs[][3] = {']
-    lines += [f'  {{"{a}", "{b}", "{c}"}},' for a, b, c in rows]
-    lines.append('};')
-    return '\n'.join(lines) + '\n'
+    """Go's table of abbreviations by Windows zone name (time.abbrs), for the
+    local zone (windows-layer.c): spec/windows-zone-abbreviations.h, taken
+    once from Go 1.27.4 and kept as data, without its opening comment."""
+    text = (ROOT / 'spec/windows-zone-abbreviations.h').read_text()
+    return text[text.index('*/\n') + 3:]
 
 
 def assemble():

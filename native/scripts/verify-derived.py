@@ -41,7 +41,6 @@ def python(name, *arguments):
 # name: (the command in a tree, the files it writes). One that writes no
 # file checks what is written by hand.
 GENERATORS = {
-    'tzdata': (python('tzdata'), ['library/Date.alc']),
     'check-data': (python('check-data'), ['tools/alchem-check-data.alc']),
     'case-runtime': (python('case-runtime'), ['implementations/alchem/native-case-data.alc']),
     'collection-runtime': (python('collection-runtime'), ['implementations/alchem/native-collection-data.alc']),
@@ -75,6 +74,7 @@ KEPT = {
     'tools/alchem-print-data.alc': 'what its printer wrote for each kind of value',
     'library/String.alc': 'the tables of String.normalize at its end (Unicode 17.0.0)',
     'implementations/alchem/native-enumerable-data.alc': 'which parameters of its library took any enumerable',
+    'library/Date.alc': 'the time zone database between its BEGIN and END lines (lib/time/zoneinfo.zip of its Go toolchain, 1.27.4)',
 }
 # What a pinned program said once, held as a gate's expectations: made again
 # by hand when the reference moves, and compared with every build meanwhile.

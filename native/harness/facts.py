@@ -3,10 +3,6 @@
 
 A fact of the language that the tools and the compiler each hold a copy
 of is written once, in spec/library-facts.json, and every copy must be it;
-a version several files name must be one version.
-
-- The Go module every program of the reference is built from: the go.mod
-  files under native/ name one version of it.
 - The namespaces of the library (ReservedModule) and the ones a program's
   module may take (RetiringModule), in the front end (tools/) and in the
   compiler (implementations/alchem/native-compiler.alc), where a name is
@@ -26,19 +22,6 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 FACTS = ROOT / 'spec/library-facts.json'
-
-MODULE = 'github.com/SmithOperatingSolutions/alchem'
-
-
-def versions():
-    """{go.mod: the version of the reference it names}."""
-    found = {}
-    for path in sorted(ROOT.glob('adapters/*/go.mod')) + sorted(ROOT.glob('scripts/*/go.mod')):
-        named = re.search(re.escape(MODULE) + r' (\S+)', path.read_text())
-        if named:
-            found[str(path.relative_to(ROOT))] = named.group(1)
-    return found
-
 
 def alchem_list(path, opening):
     """The strings of the list that follows opening in a file of tools/."""
@@ -60,8 +43,6 @@ def compiler_words(function):
 
 
 def verify(compiler=None):
-    named = versions()
-    assert len(named) >= 5 and len(set(named.values())) == 1, f'the go.mod files of native/ name more than one version of the reference: {named}'
     recorded = json.loads(FACTS.read_text())
     reserved, retiring = recorded['reserved'], recorded['retiring']
     assert len(reserved) > 40 and len(retiring) >= 1, (reserved, retiring)
@@ -85,15 +66,15 @@ def verify(compiler=None):
         for module, name in re.findall(r'nf_simple_pair\(source,name,last,b\[([0-9,]+)\],b\[([0-9,]+)\]\)', body):
             held.add(('.'.join(bytes(int(n) for n in word.split(',')).decode() for word in (module, name)), count))
     assert held == pinned, f'the compiler, nf_simple: only here {sorted(held - pinned)}, only in spec/library-facts.json {sorted(pinned - held)}'
-    # The seed (the Go frontend of adapters/alchem) knows a function by its
-    # name alone, and only nightly runs start from it.
+    # A function of the compiler defined twice is a mistake the compiler
+    # does not refuse by itself.
     spec = spec_from_file_location('bootstrap', ROOT / 'scripts/bootstrap-alchem-compiler.py')
     bootstrap = module_from_spec(spec)
     spec.loader.exec_module(bootstrap)
     defined = re.findall(r'^  def (\w+)\(', bootstrap.source_text('functions', False), re.M)
     twice = sorted({name for name in defined if defined.count(name) > 1}) if len(set(defined)) != len(defined) else []
     assert not twice and len(defined) > 3000, f'functions of the compiler defined twice: {twice}'
-    print(f'facts: {len(named)} go.mod files name {next(iter(named.values()))}; {len(copies)} copies of the library\'s namespaces are those of spec/library-facts.json')
+    print(f'facts: {len(copies)} copies of the library\'s namespaces are those of spec/library-facts.json; the compiler defines each of its {len(defined)} functions once')
 
 
 if __name__ == '__main__':

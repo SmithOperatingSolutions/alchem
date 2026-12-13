@@ -39,7 +39,6 @@ from concurrent.futures import ThreadPoolExecutor
 import statistics
 import threading
 import time
-import resource
 
 # Beside this file in the scripts and on the Windows runner alike.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -562,6 +561,11 @@ def held(directory, compiler, runner, recording):
 # run side by side: each has a directory of its own, shown as /tmp.
 def scratch(d):
     os.mkdir(d+'/tmp');return d+'/tmp'
+def limited():
+    """An address-space limit of 3 GiB for an example's process (Linux: the
+    module is not there on Windows, where prepare is not run)."""
+    import resource
+    resource.setrlimit(resource.RLIMIT_AS,(3<<30,3<<30))
 def native(src,comp):
     with tempfile.TemporaryDirectory(dir=str(ROOT / 'build/dev')) as d:
         try:n=subprocess.run([comp],input=src.encode(),capture_output=True,env={'PATH':''},timeout=60)
@@ -573,7 +577,7 @@ def native(src,comp):
             # A native program reserves its arena lazily, up to 16 GiB: under an
             # address-space limit it settles for less, so a runaway example
             # cannot take the machine's memory.
-            try:r=subprocess.run([d+'/p'],capture_output=True,env=dict(os.environ,TMPDIR=tmp),timeout=20,stdin=subprocess.DEVNULL,cwd=d,preexec_fn=lambda:resource.setrlimit(resource.RLIMIT_AS,(3<<30,3<<30)));break
+            try:r=subprocess.run([d+'/p'],capture_output=True,env=dict(os.environ,TMPDIR=tmp),timeout=20,stdin=subprocess.DEVNULL,cwd=d,preexec_fn=limited);break
             except subprocess.TimeoutExpired:return ['run-timeout',0,'','']
             except OSError as error:
                 if error.errno!=26 or attempt==49:raise
