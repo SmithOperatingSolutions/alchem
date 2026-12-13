@@ -1231,6 +1231,23 @@ defmodule AlchemTyping do
         end
     end
   end
+  # %ArgumentError{message: m} (or %Bad{}) against an exception rescued and
+  # given out of its arm, Kernel.Raised: the pattern of its kind and its
+  # message, %Kernel.Raised{kind: ArgumentError, message: m}, which the
+  # compiler is given in its place (-98, the kind's atom and whether
+  # fields follow). Such an exception holds its kind and message; a field
+  # besides is matched where an arm takes the exception by its kind.
+  def rescued_pattern(c: Ctx, j: AlchemJson.J, p: Pat, d: Decl, typ: string, scope: map[string, string], outer: map[string, string]): result[tuple[Pat, map[string, string]], tuple[string, string]] do
+    other = Enum.filter(p.labels, fn l -> l != "message" end)
+    held = other != [] and Enum.any?(d.fields, fn fd -> fd.name == hd(other) end)
+    if other != [] do error(at(j, "an exception given out of its rescue arm holds its kind and message, not " <> hd(other) <> (if held do "; match it where an arm takes the exception by its kind, rescue e in " <> d.local <> " -> e." <> hd(other) else "" end))) else
+      atom = "Elixir." <> String.replace(d.local, "__dot__", ".")
+      kind_j = AlchemJson.put_all(j, [{"Kind", AlchemJson.str("literal")}, {"Value", AlchemJson.put_all(AlchemParse.literal("atom"), [{"Text", AlchemJson.str(atom)}])}, {"Children", AlchemJson.J.list([])}, {"Labels", AlchemJson.J.list([])}, {"Name", AlchemJson.str("")}])
+      made = AlchemJson.put_all(j, [{"Name", AlchemJson.str("Kernel.Raised")}, {"Labels", AlchemJson.J.list(Enum.map(["kind" | p.labels], fn l -> AlchemJson.str(l) end))}, {"Children", AlchemJson.J.list([kind_j | its(j, "Children")])}])
+      note(c, Note.tagged(current_source(c), num(j, "Line"), num(j, "Column"), atom <> "\u{1F}" <> (if p.labels == [] do "0" else "1" end), -98))
+      pattern_of(c, made, typ, scope, outer)
+    end
+  end
   def pattern_of(c: Ctx, j: AlchemJson.J, typ: string, scope: map[string, string], outer: map[string, string]): result[tuple[Pat, map[string, string]], tuple[string, string]] do
     p = raw(j)
     # __MODULE__ in a pattern is the module's atom, as in Elixir.
@@ -1247,6 +1264,9 @@ defmodule AlchemTyping do
             if d.kind != "struct" do error(at(j, "unknown type " <> AlchemLexer.go_quote(p.name))) else
               case field_types(c, typ, 0) do
                 some({fd, types}) ->
+                  # (An exception's struct against a rescued exception, the
+                  # library's Kernel.Raised: rescued_pattern.)
+                  if fd.name != d.name and typ == "Kernel.Raised" and d.exception do rescued_pattern(c, j, p, d, typ, scope, outer) else
                   if fd.name != d.name do error(at(j, d.local <> " pattern does not match " <> typ)) else
                     children = its(j, "Children")
                     empty: list[integer] = []
@@ -1277,6 +1297,7 @@ defmodule AlchemTyping do
                       error(e) -> error(e)
                       ok({fields, kids, _, now}) -> ok({%Pat{p | kind: "struct", fields: fields, children: kids}, now})
                     end
+                  end
                   end
                 none -> error(at(j, d.local <> " pattern does not match " <> typ))
               end
@@ -2448,6 +2469,10 @@ defmodule AlchemTyping do
                 note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), tx(e, "Name") <> "\u{1E}" <> Integer.to_string(field_depth(e)) <> (if concrete?(target) do "\u{1E}" <> target else "" end), -9))
                 typed(value, next)
               none ->
+            # (An exception given out of its rescue arm, Kernel.Raised,
+            # holds its kind and message: its fields besides are read
+            # where an arm takes it by its kind.)
+            if target == "Kernel.Raised" and not (tx(e, "Name") in ["message", "__struct__"]) do fail(e, "an exception given out of its rescue arm holds its kind and message, not " <> tx(e, "Name") <> "; a field of the program's own exception is read where an arm takes it by its kind, rescue e in Kind -> e." <> tx(e, "Name")) else
             case field_types(c, target, 0) do
               some({d, types}) ->
                 if d.kind != "struct" do fail(e, "field access requires a struct, found " <> target) else
@@ -2457,6 +2482,7 @@ defmodule AlchemTyping do
                   end
                 end
               none -> fail(e, "field access requires a struct, found " <> target)
+            end
             end
             end
         end
@@ -6611,13 +6637,15 @@ defmodule AlchemTyping do
       # (One of Elixir's the program has a module of only where it names it.)
       builtin = Enum.flat_map(AlchemParse.elixir_errors(), fn {n, _} -> if Enum.any?(c.functions, fn {_, fun} -> names_module?(fun, n) end) do [] else [n <> "." <> n] end end)
       kinds = Enum.sort(Enum.flat_map(Map.to_list(c.types), fn {typ, d} -> if d.exception and typ != exception_name(c, "RuntimeError") and not (typ in named) and not (typ in builtin) do [typ] else [] end end))
-      # (Not where the arm raises the failure again, which is written of
-      # the message: it goes on as it was.)
+      # (Where the arm raises the failure again, raise e or reraise e,
+      # __STACKTRACE__, each exception has the arm too, so what is raised
+      # again is the exception itself, of its kind and with its fields;
+      # any other failure goes on as its message.)
       again = Enum.any?(calls_within(g(arm, "Body")), fn call -> tx(call, "Name") == "reraise" or (tx(call, "Name") == "raise" and tx(hd(its(call, "Args") ++ [nojson()]), "Name") == name) end)
       # (Every one where the arm made the name the library's exception,
       # Kernel.Raised: each is made one too, rescued_branch.)
       made = Map.get(branch, name <> "#rescued", "") == "2"
-      taken = if again do [] else Enum.filter(kinds, fn typ -> made or rescued_as?(c, arm, branch0, branch, name, typ, st, now) end) end
+      taken = if again do kinds else Enum.filter(kinds, fn typ -> made or rescued_as?(c, arm, branch0, branch, name, typ, st, now) end) end
       if taken == [] do false else note(c, Note.tagged(current_source(c), num(pj, "Line"), num(pj, "Column"), Enum.join([name | taken], "\u{1E}"), -83)) end
     end
   end

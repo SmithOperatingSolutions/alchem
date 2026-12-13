@@ -822,14 +822,18 @@
 # exception of it: the module of its kind, as e.__struct__, and its
 # message, as Exception.message gives it (AlchemTyping.rescued_branch).
 # The kind is read where the arm starts, while the failure is the last.
+# shown is inspect's text of an exception raised as a struct, the
+# program's own or Elixir's it names, with every field as it was raised
+# (AlchemTagged.raised_arm); "" for a failure of the runtime.
 #: struct Kernel.Raised
   struct Kernel.Raised do
     kind: atom
     message: string
+    shown: string
   end
 #: _raised/1 needs _failed_module/1 _exception/1
   def _raised(m: string): Kernel.Raised do
-    %Kernel.Raised{kind: Kernel._failed_module(m), message: Kernel._exception(m)}
+    %Kernel.Raised{kind: Kernel._failed_module(m), message: Kernel._exception(m), shown: ""}
   end
 # inspect and IO.inspect of the library's exception, where the checker did
 # not see them written (an arm the rewriting adds: AlchemTagged.raised_arm).
@@ -844,17 +848,36 @@
   end
 # inspect's text of a rescued exception as Elixir writes it: the struct of
 # its kind, %ArgumentError{message: "..."}, where %Kernel.Raised{kind:
-# ArgumentError, message: "..."} is written.
-#: _raised_texts/1 needs String.split/2 String.split/3 Enum.join/2 Enum.map/2 _raised_fields/2
+# ArgumentError, message: "...", shown: ""} is written; the exception as
+# it was raised where shown holds it.
+#: _raised_texts/1 needs String.split/2 String.split/3 Enum.join/2 Enum.map/2 _raised_shown/2
   def _raised_texts(s: string): string do
     parts = String.split(s, "%Kernel.Raised{kind: ")
     if tl(parts) == [] do s else
       hd(parts) <> Enum.join(Enum.map(tl(parts), fn p ->
         case String.split(p, ", ", [parts: 2]) do
-          [kind, rest] -> Kernel._raised_fields(kind, rest)
+          [kind, rest] -> Kernel._raised_shown(kind, rest)
           _ -> p
         end
       end), "")
+    end
+  end
+# The struct of one rescued exception, from rest (message: "...", shown:
+# "..."} and what follows, as inspect wrote them): shown's text where it
+# holds one, else the struct of its kind of its message (_raised_fields).
+#: _raised_shown/2 needs String.starts_with?/2 Kernel.binary_part/3 IO._string_end/2 _unescaped/3 _raised_fields/2
+  def _raised_shown(kind: string, rest: string): string do
+    if not String.starts_with?(rest, "message: \"") do "%" <> kind <> "{" <> rest else
+      body = binary_part(rest, 9, byte_size(rest) - 9)
+      e = IO._string_end(body, 1)
+      after_message = binary_part(body, e, byte_size(body) - e)
+      if not String.starts_with?(after_message, ", shown: \"") do Kernel._raised_fields(kind, rest) else
+        held = binary_part(after_message, 9, byte_size(after_message) - 9)
+        s = IO._string_end(held, 1)
+        shown = Kernel._unescaped(binary_part(held, 1, s - 2), 0, "")
+        behind = binary_part(held, s, byte_size(held) - s)
+        if shown != "" do shown <> binary_part(behind, 1, byte_size(behind) - 1) else Kernel._raised_fields(kind, "message: " <> binary_part(body, 0, e) <> behind) end
+      end
     end
   end
 # The struct of a rescued exception of the runtime whose kind has fields

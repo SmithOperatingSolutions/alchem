@@ -1135,7 +1135,24 @@ defmodule AlchemTagged do
               none -> -1
             end
             stop = if text(call, "Op") != "bare" and ended > 0 and AlchemLexer.byte(text, ended - 1) == 41 do trimmed_end(text, os, ended - 1) else ended end
-            if from < 0 or os < 0 or stop < os do [] else [%Edit{start: from, stop: stop, text: "%" <> named <> "{" <> (if plain_message do "message: " else "" end) <> AlchemLexer.part(text, os, stop) <> "}"}] end
+            # The module and its comma become the struct's head and the end
+            # its }, so what is written within the options (a field's value
+            # made an option: some(code)) is kept.
+            if from < 0 or os < 0 or stop < os do [] else
+              # (raise "message" as Elixir's RuntimeError: the message's
+              # text within the struct, as before.)
+              if messaged do [%Edit{start: from, stop: stop, text: "%" <> named <> "{message: " <> AlchemLexer.part(text, os, stop) <> "}"}] else
+              # (Options in brackets, raise Module, [field: value]: the
+              # brackets become the struct's.)
+              if AlchemLexer.byte(text, os) == 91 do
+                shut = closing(text, os + 1, 1) - 1
+                if shut < os do [] else [%Edit{start: from, stop: os + 1, text: "%" <> named <> "{"}, %Edit{start: shut, stop: shut + 1, text: " }"}] end
+              else
+                # (Without brackets its end is the bracket's too: bare_edits.)
+                [%Edit{start: from, stop: os, text: "%" <> named <> "{" <> (if plain_message do "message: " else "" end)}] ++ (if text(call, "Op") == "bare" do [] else [%Edit{start: stop, stop: stop, text: " }"}] end)
+              end
+              end
+            end
           end
         none -> []
       end
@@ -2622,7 +2639,10 @@ defmodule AlchemTagged do
         some(o) -> [%Edit{start: offset(text, starts, number(o, "Line"), number(o, "Column")), stop: offset(text, starts, number(o, "Line"), number(o, "Column")), text: "["}]
         none -> []
       end
-      if at < 0 or stop <= space or AlchemLexer.byte(text, space) != 32 do [] else [%Edit{start: space, stop: space + 1, text: "("}, %Edit{start: stop, stop: stop, text: if options == none do ")" else "])" end}] ++ opened end
+      # raise Module, field: value (or "message"): the struct's end with
+      # the bracket's (raise_edits).
+      structed = raising_module and length(AlchemJson.items_of(AlchemJson.get(n, "Args"))) == 2 and AlchemLexer.byte(text, offset(text, starts, number(Enum.at(AlchemJson.items_of(AlchemJson.get(n, "Args")), 1, AlchemJson.J.null), "Line"), number(Enum.at(AlchemJson.items_of(AlchemJson.get(n, "Args")), 1, AlchemJson.J.null), "Column"))) != 91
+      if at < 0 or stop <= space or AlchemLexer.byte(text, space) != 32 do [] else [%Edit{start: space, stop: space + 1, text: "("}, %Edit{start: stop, stop: stop, text: if structed do " })" else (if options == none do ")" else "])" end) end}] ++ opened end
     end)
   end
   def bare_calls(j: AlchemJson.J): list[AlchemJson.J] do
@@ -2671,9 +2691,18 @@ defmodule AlchemTagged do
         if from < 0 or to < 0 do [] else [%Edit{start: from, stop: to, text: String.duplicate("\n", length(String.split(AlchemLexer.part(text, from, to), "\n")) - 1)}] end
       else [] end
     end)
+    # %ArgumentError{...} matched against a rescued exception (-98): the
+    # library's exception of its kind, %Kernel.Raised{kind: ..., ...}.
+    rescued_kinds = Map.new(Enum.flat_map(noted_all, fn {_, line, column, written, fields} -> if fields == -98 do [{{line, column}, written}] else [] end end))
     named = Enum.flat_map(Enum.uniq_by(struct_nodes(tree), fn n -> {number(n, "Line"), number(n, "Column")} end), fn n ->
       name = text(n, "Name")
       at = offset(text, starts, number(n, "Line"), number(n, "Column"))
+      case Map.get(rescued_kinds, {number(n, "Line"), number(n, "Column")}) do
+        some(written) ->
+          atom = hd(String.split(written, "\u{1F}"))
+          more = List.last(String.split(written, "\u{1F}"), "")
+          if at < 0 or AlchemLexer.byte(text, at) != 37 or not AlchemLexer.starts?(text, at + 1 + byte_size(name), "{") do [] else [%Edit{start: at, stop: at + 2 + byte_size(name), text: "%Kernel.Raised{kind: :\"" <> atom <> "\"" <> (if more == "1" do ", " else "" end)}] end
+        none ->
       target = if name == "__MODULE__" do (if own != none do local else module end) else
         case struct_module(name, module, tables) do
           some(found) -> found
@@ -2681,6 +2710,7 @@ defmodule AlchemTagged do
         end
       end
       if at < 0 or target == "" or AlchemLexer.byte(text, at) != 37 do [] else [%Edit{start: at + 1, stop: at + 1 + byte_size(name), text: target}] end
+      end
     end)
     # %{value | field: new} of a struct (-24): %Struct{...}.
     updates = Enum.flat_map(Enum.filter(noted_all, fn {_, _, _, _, fields} -> fields == -24 end), fn {_, line, column, typ, _} ->
@@ -3631,8 +3661,10 @@ defmodule AlchemTagged do
       AlchemJson.J.list(items) -> Enum.flat_map(items, fn i -> keyword_places(i) end)
       AlchemJson.J.object(fields) ->
         here = if text(j, "Kind") == "list" and text(j, "Op") == "keywords" do [{number(j, "Line"), number(j, "Column")}] else [] end
-        # A call written without brackets brackets its own (bare_edits).
-        if text(j, "Kind") == "call" and text(j, "Op") == "bare" do Enum.flat_map(AlchemJson.items_of(AlchemJson.get(j, "Args")), fn a -> if text(a, "Op") == "keywords" do Enum.flat_map(AlchemJson.items_of(AlchemJson.get(a, "Args")), fn k -> keyword_places(k) end) else keyword_places(a) end end) else
+        # A call written without brackets brackets its own (bare_edits), and
+        # raise Module, field: value makes its options the struct's fields
+        # (raise_edits).
+        if text(j, "Kind") == "call" and (text(j, "Op") == "bare" or text(j, "Name") == "raise") do Enum.flat_map(AlchemJson.items_of(AlchemJson.get(j, "Args")), fn a -> if text(a, "Op") == "keywords" do Enum.flat_map(AlchemJson.items_of(AlchemJson.get(a, "Args")), fn k -> keyword_places(k) end) else keyword_places(a) end end) else
           here ++ Enum.flat_map(fields, fn {_, v} -> keyword_places(v) end)
         end
       _ -> []
@@ -4932,7 +4964,9 @@ defmodule AlchemTagged do
     # ends where it does: Kernel._shown_said((fn() ... end).(), fn ... end).)
     # (The arm for what no arm of a case matches, after what closes a wrap
     # of its last arm's value: !Kernel._atom_truthy(x) unmatched__ -> ...)
-    (if e.stop == e.start do (if e.text == "Kernel._fetched(" or e.text == "  end" or String.starts_with?(e.text, ", fn keyed_shown1 ->") or String.starts_with?(e.text, ", fn m__, k__ ->") or String.contains?(e.text, "_ -> raise(\"no function clause matches the binary\")") or String.starts_with?(e.text, " unmatched__ -> raise(") do 1 else (if e.text == ") " or e.text == "Kernel._fetch_(" do 3 else (if String.contains?(e.text, " = Kernel._raised(") do 4 else 2 end) end) end) else 0 end) - 4 * e.start
+    # (The end of a raise's struct, " }", after what closes a wrap of its
+    # last field's value: raise(%Bad{code: some(code) }): raise_edits.)
+    (if e.stop == e.start do (if e.text == "Kernel._fetched(" or e.text == " }" or e.text == " })" or e.text == "  end" or String.starts_with?(e.text, ", fn keyed_shown1 ->") or String.starts_with?(e.text, ", fn m__, k__ ->") or String.contains?(e.text, "_ -> raise(\"no function clause matches the binary\")") or String.starts_with?(e.text, " unmatched__ -> raise(") do 1 else (if e.text == ") " or e.text == "Kernel._fetch_(" do 3 else (if String.contains?(e.text, " = Kernel._raised(") do 4 else 2 end) end) end) else 0 end) - 4 * e.start
   end
   def applied(text: string, edits: list[Edit]): string do
     # (An edit within the bytes another replaces is of text that goes: none,
@@ -5612,7 +5646,7 @@ defmodule AlchemTagged do
   # edits made, and the functions' text.
   def structs_of(text: string, starts: map[integer, integer], tree: option[AlchemJson.J], here: list[tuple[string, integer, integer, string, integer]], module: string, tables: list[Declared]): list[Edit] do
     case tree do
-      some(t) -> struct_edits(text, starts, t, Enum.filter(Enum.uniq(here), fn {_, _, _, _, fields} -> fields == -23 or fields == -24 or fields == -39 end), module, tables)
+      some(t) -> struct_edits(text, starts, t, Enum.filter(Enum.uniq(here), fn {_, _, _, _, fields} -> fields == -23 or fields == -24 or fields == -39 or fields == -98 end), module, tables)
       none -> []
     end
   end
@@ -5697,15 +5731,29 @@ defmodule AlchemTagged do
     body2 = String.replace(String.replace(body1, "Kernel._rescued_shown(" <> name <> "__r, " <> name <> ")", "IO.inspect(" <> name <> ")"), "Kernel._rescued_inspect(" <> name <> "__r)", "inspect(" <> name <> ")")
     body3 = String.replace(String.replace(body2, "Kernel._rescued_show(" <> name <> ")", "IO.inspect(" <> name <> ")"), "Kernel._rescued_inspect(" <> name <> ")", "inspect(" <> name <> ")")
     body4 = String.replace(String.replace(body3, "Kernel._failed_module(" <> name <> "__r)", atom), "Kernel._failed_module(" <> name <> ")", atom)
-    name <> " in " <> named <> " ->" <> String.replace(body4, "Kernel._exception(" <> name <> ")", "(" <> name <> ").message")
+    name <> " in " <> named <> " ->" <> raised_again_text(String.replace(body4, "Kernel._exception(" <> name <> ")", "(" <> name <> ").message"), name)
     end
+  end
+  # The arm's raise of the failure's message again, written Elixir's
+  # RuntimeError of it where the program rescues that by name
+  # (raise(%RuntimeError{message: e})), raises the exception itself in an
+  # arm where the name is the exception: raise(e).
+  def raised_again_text(body: string, name: string): string do
+    parts = String.split(body, "raise(%")
+    tail = "RuntimeError{message: " <> name <> "})"
+    hd(parts) <> Enum.join(Enum.map(tl(parts), fn p ->
+      case String.split(p, tail, [parts: 2]) do
+        [lead, rest] -> if Regex.match?(~r/^[A-Za-z_.]*$/, lead) do "raise(" <> name <> ")" <> rest else "raise(%" <> p end
+        _ -> "raise(%" <> p
+      end
+    end), "")
   end
   # The arm once more for one exception, where the arm made the name the
   # library's exception of the failure (rescued_made): the exception taken
   # as name__s, the name the library's exception of its module and message,
   # and what the body made of the failure's message (name__r) made of it.
   def raised_arm(name: string, named: string, atom: string, body0: string, bound: string): string do
-    made = name <> " = %Kernel.Raised{kind: " <> atom <> ", message: (" <> name <> "__s).message}"
+    made = name <> " = %Kernel.Raised{kind: " <> atom <> ", message: (" <> name <> "__s).message, shown: inspect(" <> name <> "__s)}"
     body1 = String.replace(body0, bound, made)
     body2 = String.replace(String.replace(body1, "Kernel._rescued_shown(" <> name <> "__r, " <> name <> ")", "Kernel._raised_show(" <> name <> ")"), "Kernel._rescued_inspect(" <> name <> "__r)", "Kernel._raised_inspect(" <> name <> ")")
     body3 = String.replace(body2, "Kernel._failed_module(" <> name <> "__r)", "(" <> name <> ").kind")
