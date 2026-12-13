@@ -4,7 +4,8 @@
     windows-examples.py prepare DIR [--compiler build/dev/A2]
     windows-examples.py check DIR COMPILER.exe [--jobs N] [--wine] [--only PREFIX --repeat N]
     windows-examples.py pinned OUT.exe
-    windows-examples.py reference DIR PINNED.exe COMPILER.exe [--wine] [--only PREFIX --repeat N]
+    windows-examples.py reference DIR PINNED.exe COMPILER.exe [--wine] [--only PREFIX --repeat N] [--record OUT]
+    windows-examples.py reference DIR --held RECORDING COMPILER.exe [--wine]
 
 prepare (on Linux) writes each example of harness/corpus-cases.json.xz that
 the native Linux compiler builds and runs to exit 0 into DIR as NNNN.alc,
@@ -514,7 +515,7 @@ def named(text, source):
     return text
 
 
-def reference(directory, pinned_compiler, compiler, runner, only='', repeat=1):
+def reference(directory, pinned_compiler, compiler, runner, only='', repeat=1, record=None):
     """With --only PREFIX --repeat N, the programs whose name starts with
     PREFIX, each built once and its two programs run N times, with what
     they cost: a difference that comes and goes shows its rate, and on which
@@ -525,6 +526,9 @@ def reference(directory, pinned_compiler, compiler, runner, only='', repeat=1):
     failed = []
     held = []
     timed = 0
+    # What the native programs print where they print what the pinned
+    # compiler's do, by name, for --record: [status, stdout, stderr].
+    recorded = {}
     chosen = [(i, name) for i, name in enumerate(names) if name.startswith(only)] if only else list(enumerate(names))
     for i, name in chosen:
         case = read_case(directory, f'{i:04}')
@@ -576,9 +580,14 @@ def reference(directory, pinned_compiler, compiler, runner, only='', repeat=1):
                                                      'pinned ' + said, 'native ' + said, lineterm='', n=0)
                         diff += ''.join('\n    ' + line[:240] for line in list(lines)[:40])
                     failed.append((name, f'status pinned {got[0][0]}, native {got[1][0]}{diff}'))
-                elif name.startswith('windows/') and k == 0:
+                elif k == 0:
+                    recorded[name] = [got[1][0], got[1][1].decode('utf8', 'replace'), got[1][2].decode('utf8', 'replace')]
+                if name.startswith('windows/') and k == 0 and name in recorded:
                     # What both print is not frozen anywhere: it is shown.
                     print(f'same {name}: {got[0][0]} {got[0][1][:300]!r} {got[0][2][:200]!r}')
+    if record:
+        import json
+        Path(record).write_text(json.dumps(recorded, ensure_ascii=False, sort_keys=True, indent=0), encoding='utf-8')
     for name, why in failed:
         print(f'FAIL {name}: {why}')
     for name in held:
@@ -590,6 +599,56 @@ def reference(directory, pinned_compiler, compiler, runner, only='', repeat=1):
         return 1 if failed else 0
     print(f'{len(chosen) - timed - len(failed)} of {len(chosen) - timed} print what the pinned compiler\'s Windows programs print'
           f' ({timed} a matter of timing, REFERENCE_TIMING)')
+    return 1 if failed else 0
+
+
+def held(directory, compiler, runner, recording):
+    """reference without the pinned compiler: each program, built by the
+    Windows compiler and run in a directory of its own, prints what the
+    native Windows program printed when the pinned compiler's still printed
+    the same (harness/windows-reference.json, written by reference
+    --record): its status, output and errors."""
+    import hashlib
+    import json
+    recorded = json.loads(Path(recording).read_text(encoding='utf-8'))
+    directory = Path(directory) / 'reference'
+    names = (directory / 'names.txt').read_text().split('\n')[:-1]
+    failed, timed = [], 0
+    for i, name in enumerate(names):
+        case = read_case(directory, f'{i:04}')
+        if hashlib.sha1(case['source']).hexdigest()[:16] in REFERENCE_TIMING:
+            timed += 1
+            continue
+        if name not in recorded:
+            failed.append((name, 'no answer is recorded for it'))
+            continue
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
+            d = Path(d)
+            (d / 'p.alc').write_bytes(case['source'])
+            ours = subprocess.run([*runner, str(compiler)], input=case['source'], capture_output=True, timeout=300)
+            if ours.returncode:
+                failed.append((name, f'did not build: {ours.stderr[:200]!r}'))
+                continue
+            (d / 'native.exe').write_bytes(ours.stdout)
+            run = d / 'run'
+            run.mkdir()
+            (run / 'tmp').mkdir()
+            place(directory, case, run)
+            env = dict(os.environ, TMP=str(run / 'tmp'), TEMP=str(run / 'tmp'), **case['env'])
+            try:
+                r = measured('native', [*runner, str(d / 'native.exe')], 120, cwd=run, env=env, **given(case))
+                got = (r.returncode, *(named(normal(text, run), d / 'p.alc') for text in (r.stdout, r.stderr)))
+            except subprocess.TimeoutExpired:
+                failed.append((name, 'timed out'))
+                continue
+            if name.startswith('gate/system/') and (b'File.rm_rf' in case['source'] or b'File.cp_r' in case['source']):
+                got = (got[0], paths_sorted(got[1]), got[2])
+            want = recorded[name]
+            if [got[0], got[1].decode('utf8', 'replace'), got[2].decode('utf8', 'replace')] != want:
+                failed.append((name, f'status {got[0]}, wanted {want[0]}; output {got[1][:200]!r}, wanted {want[1][:200]!r}; errors {got[2][:200]!r}, wanted {want[2][:200]!r}'))
+    for name, why in failed:
+        print(f'FAIL {name}: {why}')
+    print(f'{len(names) - timed - len(failed)} of {len(names) - timed} print what harness/windows-reference.json holds ({timed} a matter of timing, REFERENCE_TIMING)')
     return 1 if failed else 0
 
 
@@ -609,7 +668,7 @@ def recorded_examples():
     spec = importlib.util.spec_from_file_location('generate_corpus_cases', ROOT / 'scripts/generate-corpus-cases.py')
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
-    return [(name, source) for name, source, _, _ in module.recorded()['cases']]
+    return module.examples()
 
 
 # The fewest upstream examples prepare may write: fewer means the Linux
@@ -749,11 +808,15 @@ def main():
     if len(args) == 2 and args[0] == 'pinned':
         pinned(args[1])
         return 0
+    if len(args) >= 4 and args[0] == 'reference' and args[2] == '--held':
+        runner = [str(ROOT / 'scripts/run-windows')] if '--wine' in args else []
+        return held(args[1], Path(args[4]).resolve(), runner, args[3])
     if len(args) >= 4 and args[0] == 'reference':
         runner = [str(ROOT / 'scripts/run-windows')] if '--wine' in args else []
         only = args[args.index('--only') + 1] if '--only' in args else ''
         repeat = int(args[args.index('--repeat') + 1]) if '--repeat' in args else 1
-        return reference(args[1], Path(args[2]).resolve(), Path(args[3]).resolve(), runner, only, repeat)
+        record = args[args.index('--record') + 1] if '--record' in args else None
+        return reference(args[1], Path(args[2]).resolve(), Path(args[3]).resolve(), runner, only, repeat, record)
     if len(args) >= 3 and args[0] == 'check':
         jobs = int(args[args.index('--jobs') + 1]) if '--jobs' in args else 4
         runner = [str(ROOT / 'scripts/run-windows')] if '--wine' in args else []

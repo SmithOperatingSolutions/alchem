@@ -5,6 +5,7 @@ otherwise.
 
     generate-program-cases.py PINNED --write ALCHEM COUNT [--seed N]    write harness/programs.json.xz
     generate-program-cases.py PINNED --search ALCHEM COUNT [--seed N] [--keep DIR]
+    generate-program-cases.py ALCHEM --elixir COUNT [--seed N] [--keep DIR]
 
 A case is the body of a function that gives a string: an expression of a
 random type, built from the signatures `doc --all --json` of the pinned
@@ -23,12 +24,25 @@ the same line and column.
 lets these be refused, and no others). A case ALCHEM answers otherwise than
 the pinned command is an error: it is mended, not written down.
 
+--elixir needs no pinned command: the cases are made from what ALCHEM's
+`doc --all --json` lists, those its `check` refuses are left out, and each
+case that is an Elixir program once its types are taken away (the twin of
+scripts/record-program-cases.py) is given to Elixir; it prints, smallest
+first, the cases ALCHEM prints otherwise than Elixir, and --keep writes
+each to DIR. It fails where a case gives another value than Elixir's, or
+fails where Elixir gives one, or the other way round; a case where both
+fail and only the message differs, or an integer past 64 bits fails in
+alchem where Elixir's grows (a documented difference), is shown and does
+not fail it. What ALCHEM refuses is not compared, and neither is a case
+that is no Elixir program.
+
 The answers the gate holds the cases to are not the pinned compiler's:
 scripts/record-program-cases.py records them afterwards, from Elixir where
 a case is an Elixir program, and writes the file the gate reads.
 """
 import argparse
 from concurrent.futures import ThreadPoolExecutor
+from importlib.util import module_from_spec, spec_from_file_location
 import json
 import lzma
 import os
@@ -139,15 +153,28 @@ def variables(t):
     return set(re.findall(r'(?<![A-Za-z_.])[a-z](?![A-Za-z_])', t))
 
 
+# The library's signatures the cases are made from, as the pinned command
+# listed them (doc --all --json), kept for --elixir, which has no pinned
+# command to ask.
+LIBRARY = ROOT / 'harness/program-library.json.xz'
+# What --elixir leaves out: functions whose difference from Elixir is
+# documented (docs/elixir-parity.md), which would fail every search.
+DOCUMENTED = {'IO.ANSI.format'}
+
+
 def library(pinned):
-    """[(name, parameter types, result type)] of the functions used."""
-    run = subprocess.run([str(pinned), 'doc', '--all', '--json'], capture_output=True, text=True, check=True)
+    """[(name, parameter types, result type)] of the functions used: from
+    the pinned command, or from LIBRARY where pinned is None."""
+    if pinned is None:
+        modules = json.loads(lzma.decompress(LIBRARY.read_bytes()))
+    else:
+        modules = json.loads(subprocess.run([str(pinned), 'doc', '--all', '--json'], capture_output=True, text=True, check=True).stdout)
     found = []
-    for module in json.loads(run.stdout):
+    for module in modules:
         for f in module['functions']:
             name = f['name']
             full = name if '.' in name or module['name'] == 'Kernel' else module['name'] + '.' + name
-            if module['name'] in LEFT or LEFT_FUNCTIONS.search(full):
+            if module['name'] in LEFT or LEFT_FUNCTIONS.search(full) or (pinned is None and full in DOCUMENTED):
                 continue
             for signature in f['signatures']:
                 m = re.fullmatch(r'[^(]*\((.*)\) -> (.*)', signature)
@@ -493,8 +520,8 @@ def refusal(alchem, pinned, case):
     return case[0], case[1], f'status {wanted[0]}: {wanted[2].strip()[:300]}', f'status {got[0]}: {got[2].strip()[:300]}'
 
 
-def batches(pinned, count, seed, refused=None):
-    functions = library(pinned)
+def batches(pinned, count, seed, refused=None, kept=False):
+    functions = library(None if kept else pinned)
     def one(k):
         make = Make(f'{seed}/{k}', functions)
         return taken(pinned, [(k * BATCH + i, make.case()) for i in range(BATCH)], refused)
@@ -502,15 +529,54 @@ def batches(pinned, count, seed, refused=None):
         return list(pool.map(one, range((count + BATCH - 1) // BATCH)))
 
 
+def against_elixir(alchem, count, seed, keep=None):
+    """The --elixir search: (cases ALCHEM prints otherwise than Elixir) as
+    lines on standard output; 1 where there are any."""
+    spec = spec_from_file_location('record_program_cases', ROOT / 'scripts/record-program-cases.py')
+    recorder = module_from_spec(spec)
+    spec.loader.exec_module(recorder)
+    recorder.elixir_version()
+    made = batches(alchem, count, seed, kept=True)
+    cases = [case for part, _ in made for case in part]
+    given = {n: text for _, answers in made for n, text in answers.items()}
+    parts = [cases[i:i + 64] for i in range(0, len(cases), 64)]
+    with ThreadPoolExecutor(max(1, (os.cpu_count() or 4) // 2)) as pool:
+        found = {n: f for part in pool.map(recorder.elixir_answers, parts) for n, f in part.items()}
+    asked = [(n, lines) for n, lines in cases if found.get(str(n), ('', ''))[0] == 'gave']
+    differ = sorted([(n, lines, found[str(n)][1], given.get(str(n))) for n, lines in asked if given.get(str(n)) != found[str(n)][1]], key=lambda d: sum(map(len, d[1])))
+    # Where both fail and only what they say differs, the case is a
+    # message to mend, not a value: shown, and no failure of the run.
+    said = [d for d in differ if all(str(text).startswith('"failed: ') for text in d[2:])]
+    # An integer past 64 bits fails in alchem where Elixir's grows: the
+    # documented difference integer-64-bit, shown and no failure.
+    said += [d for d in differ if d not in said and d[3] == '"failed: integer overflow"' and re.fullmatch(r'-?\d+', d[2].strip('"')) and not -2**63 <= int(d[2].strip('"')) < 2**63]
+    wrong = [d for d in differ if d not in said]
+    print(f'{len(cases)} of {count} cases are programs alchem takes; {len(asked)} of them are Elixir programs; {len(wrong)} give another value, and {len(said)} fail as Elixir does but say otherwise')
+    if len(cases) * 2 < count:
+        raise SystemExit('fewer than half are programs: the generator or alchem is at fault')
+    for n, lines, wanted, got in wrong + said:
+        print(f'--- {n}')
+        print('\n'.join(lines))
+        print('  elixir:', wanted)
+        print('  alchem:', got)
+        if keep:
+            keep.mkdir(parents=True, exist_ok=True)
+            (keep / f'{seed}-{n}.alc').write_text(program([(n, lines)])[0])
+    return 1 if wrong else 0
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('pinned', type=Path)
     parser.add_argument('--write', nargs=2, metavar=('ALCHEM', 'COUNT'))
     parser.add_argument('--search', nargs=2, metavar=('ALCHEM', 'COUNT'))
+    parser.add_argument('--elixir', type=int, metavar='COUNT')
     parser.add_argument('--seed', default='1')
     parser.add_argument('--keep', type=Path)
     args = parser.parse_args()
     pinned = args.pinned.resolve()
+    if args.elixir:
+        return against_elixir(pinned, args.elixir, args.seed, args.keep)
     if args.search:
         alchem, count = Path(args.search[0]).resolve(), int(args.search[1])
         refused = []

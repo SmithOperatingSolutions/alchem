@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """What Elixir gives for the programs of the gates ordering, lists,
-nil_forms and written: the answers each gate holds the compiler to, as
+nil_forms, written and corpus: the answers each gate holds the compiler to, as
 harness/gaps-cases.json.xz holds those of gaps.
 
     record-held-cases.py GATE COMPILER            write the answers
@@ -27,9 +27,16 @@ What a program writes on standard error is the compiler's own, and is held
 to what it was when recorded (stderr).
 
 A gate runs its programs one way (RUNNERS): "compiler", the compiler given
-the program and its program run, as gaps does; or "alchem", `alchem run`
+the program and its program run, as gaps does; "alchem", `alchem run`
 of the program in a directory of its own, as changed does, where the answer
-of a program alchem refuses is null and its message is what it wrote.
+of a program alchem refuses is null and its message is what it wrote; or
+"corpus", the compiler given the program and its program run in a
+directory of its own, whose temporary files are shown as /tmp (corpus's
+examples write files there, and Elixir's System.tmp_dir is /tmp).
+
+A recording may hold more beside its programs and answers (EXTRA): corpus
+keeps each example's name, and the examples it does not run (others),
+which scripts/windows-examples.py builds on Windows.
 
 A program that is Elixir's and that the compiler answers otherwise, or
 refuses, is a difference: the gate's differences file lists it with its
@@ -64,12 +71,15 @@ GATES = {
     'lists': ('harness/list-cases.json.xz', 'harness/list-differences.tsv', 'compiler'),
     'nil_forms': ('harness/nil-forms-cases.json.xz', 'harness/nil-forms-differences.tsv', 'compiler'),
     'written': ('harness/written-cases.json.xz', 'harness/written-differences.tsv', 'alchem'),
+    'corpus': ('harness/corpus-cases.json.xz', 'harness/corpus-differences.tsv', 'corpus'),
 }
-RUNNERS = ('compiler', 'alchem')
+RUNNERS = ('compiler', 'alchem', 'corpus')
+# What a recording holds beside what held_of makes, kept as it is.
+EXTRA = ('names', 'others')
 # How many programs each gate runs at once: more than this costs the gate
 # more of the processors for the same programs, without its time coming down
 # as much.
-WORKERS = {'ordering': 4, 'lists': 4, 'nil_forms': 8, 'written': 4}
+WORKERS = {'ordering': 4, 'lists': 4, 'nil_forms': 8, 'written': 4, 'corpus': 8}
 # The helper of every program of lists that sends a list to a process and
 # has it sent back three ways (scripts/generate-list-cases.py), and the same
 # as Elixir writes it.
@@ -177,6 +187,26 @@ def by_alchem(compiler, cases, workers):
 
 
 
+def by_corpus(compiler, cases, workers):
+    """[(answer, stderr)] of the programs, the compiler given each and its
+    program run in an empty directory of its own whose temporary files are
+    shown as /tmp (scripts/generate-corpus-cases.py, run); answer None
+    where the compiler refuses one."""
+    corpus = load('generate_corpus_cases', ROOT / 'scripts/generate-corpus-cases.py')
+    here = ROOT / 'build/dev'
+    here.mkdir(parents=True, exist_ok=True)
+
+    def one(source):
+        kind, status, out, err = corpus.run([str(compiler)], source, True, here, dict(os.environ))
+        if kind == 'reject':
+            assert status == 65, (source[:300], status, err[-300:])
+            return None, ''
+        assert kind == 'ran', (source[:300], kind)
+        return [status, out], err
+    with ThreadPoolExecutor(workers) as pool:
+        return list(pool.map(one, cases))
+
+
 def observed(gate, compiler, cases, gating=False):
     """What the gate's way of running its programs gives for each: as many
     at once as the gate runs (WORKERS) where gating, every processor's worth
@@ -184,7 +214,8 @@ def observed(gate, compiler, cases, gating=False):
     runner = paths(gate)[2]
     texts = [compiled(gate, text) for text in cases]
     workers = WORKERS[gate] if gating else threads.count()
-    return by_compiler(compiler, texts, workers) if runner == 'compiler' else by_alchem(compiler, texts, workers)
+    by = {'compiler': by_compiler, 'alchem': by_alchem, 'corpus': by_corpus}[runner]
+    return by(compiler, texts, workers)
 
 
 def differences(gate):
@@ -259,7 +290,9 @@ def recorded(gate, compiler, probe=False, propose=None, every=False):
     left = {} if every else gaps.not_finished(now)
     given = observed(gate, compiler, cases)
     written, twins = gaps.elixir_given([asked(gate, text) for text in cases], left, {n for n, (got, _) in enumerate(given) if got is None})
-    return held_of(cases, given, written, twins, left, differences(gate), probe, propose)
+    held, listed = held_of(cases, given, written, twins, left, differences(gate), probe, propose)
+    held.update({key: now[key] for key in EXTRA if key in now})
+    return held, listed
 
 
 def elixir_alone(gate):
@@ -332,7 +365,7 @@ def verify(gate, compiler, listed_most, own_most, causes):
 
 def examples():
     """The choice of each program's answer, tried: the gates run these."""
-    assert set(GATES) == set(WORKERS) == {'ordering', 'lists', 'nil_forms', 'written'} and all(runner in RUNNERS for _, _, runner in GATES.values())
+    assert set(GATES) == set(WORKERS) == {'ordering', 'lists', 'nil_forms', 'written', 'corpus'} and all(runner in RUNNERS for _, _, runner in GATES.values())
     gave, other, refused = ('gave', [0, 'a\n']), ('gave', [1, '']), ('refused', 'CompileError m.exs:3: undefined function struct/2')
     cases = ['x', 'y', 'z', 'w', 'v']
     given = [([0, 'a\n'], ''), (None, 'm.alc:1:1: refused'), ([0, 'b\n'], 'warned'), ([1, ''], ''), ([0, 'a\n'], '')]

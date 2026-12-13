@@ -1,24 +1,15 @@
 name: Random search
-# Random programs against the Go compiler native/ is pinned to
-# (native/scripts/generate-program-cases.py --search): each night with a
-# new seed, the date's, so a difference is seen the day it appears and the
-# gates' recorded cases are not all that is checked. A case the pinned
-# compiler refuses must be refused with the same message at the same line
-# and column. A run on request may name its own seed and count. Every
-# program that differs is kept as an artifact, and the run fails. A pull
-# request that changes this file runs a shorter search, so the job is tried
-# before it is merged.
-#
-# The same job then changes the programs and test files of tests/fixtures
-# and examples and the examples of the pinned compiler's documentation a
-# little (native/scripts/generate-changed-cases.py --search): a value in
-# parentheses, a call turned into a pipe, a value bound first, a type
-# written or left out, a body begun with 600 bindings. A test file is run
-# with `alchem test --seed 1`, and a change the pinned compiler refuses must
-# be refused with its message. The pinned compiler builds every case on its
-# own, so there are fewer of them. alchem's own modules (native/tools) are
-# changed so too (--tools), and each, built by the compiler, must show what
-# it shows unchanged of a few of those programs.
+# Random programs against Elixir (native/scripts/generate-program-cases.py
+# --elixir): each night with a new seed, the date's, so a difference is seen
+# the day it appears and the gates' recorded cases are not all that is
+# checked. The cases are made from the library's signatures kept in
+# harness/program-library.json.xz; those alchem's check refuses are left
+# out, and each case that is an Elixir program once its types are taken
+# away is given to Elixir. A case alchem gives another value for is kept
+# as an artifact, and the run fails; one where both fail and only the
+# message differs is kept and shown. A run on request may name its own seed and
+# count. A pull request that changes this file runs a shorter search, so
+# the job is tried before it is merged.
 #
 # A second job asks no other compiler (native/scripts/fuzz-compiler.py):
 # changed programs, which the compiler must take or refuse and not end any
@@ -39,7 +30,7 @@ on:
       count:
         description: 'Cases'
         required: false
-        default: '50000'
+        default: '3000'
 
 permissions:
   contents: read
@@ -67,59 +58,34 @@ jobs:
         with:
           working_directory: native
           cache: false
-          # Go for the pinned compiler; no Rust, as the seed is not made.
-          install_args: go python
-      - name: Memory limits
-        # scripts/limited, which runs the pinned compiler's programs, caps
-        # memory with a systemd user scope: start the user manager.
-        run: |
-          sudo loginctl enable-linger "$USER"
-          echo "XDG_RUNTIME_DIR=/run/user/$(id -u)" >> "$GITHUB_ENV"
-          export XDG_RUNTIME_DIR="/run/user/$(id -u)"
-          for _ in $(seq 30); do
-            systemd-run --user --scope --quiet -p MemoryMax=1G true && exit 0
-            sleep 1
-          done
-          echo 'no systemd user manager' >&2
-          exit 1
-      - name: Dependencies
-        run: mise run fetch
-      - name: Compilers
+          # No other compiler is asked; Elixir comes from setup-beam.
+          install_args: python
+      - uses: erlef/setup-beam@54075bcc5e249e4758d363f27d099f55d843f124 # v1.24.1
+        with:
+          # The versions of mise.toml.
+          otp-version: '29.1.3'
+          elixir-version: '1.20.5'
+          version-type: strict
+      - name: Compiler
         # The native compiler from the pinned release (A2) and its alchem
-        # command; the pinned Go command, build/dev/alchem-upstream.
+        # command.
         run: |
           python3 scripts/verify-quick.py --build-only
           python3 scripts/build-alchem.py --compiler build/dev/A2 --output build/dev/alchem
-          python3 -c "import importlib.util as u; s = u.spec_from_file_location('upstream', 'scripts/upstream-examples.py'); m = u.module_from_spec(s); s.loader.exec_module(m); m.build_upstream()"
       - name: Search
         env:
           SEED: ${{ inputs.seed }}
-          COUNT: ${{ inputs.count || (github.event_name == 'pull_request' && '2000') || '50000' }}
+          COUNT: ${{ inputs.count || (github.event_name == 'pull_request' && '200') || '3000' }}
         run: |
           seed="${SEED:-$(date -u +%Y-%m-%d)}"
           echo "seed $seed, $COUNT cases"
-          python3 scripts/generate-program-cases.py build/dev/alchem-upstream \
-            --search build/dev/alchem "$COUNT" --seed "$seed" --keep build/search
-      - name: Changed programs
-        if: always()
-        env:
-          SEED: ${{ inputs.seed }}
-          COUNT: ${{ (github.event_name == 'pull_request' && '200') || '3000' }}
-          TOOLS: ${{ (github.event_name == 'pull_request' && '16') || '300' }}
-        run: |
-          seed="${SEED:-$(date -u +%Y-%m-%d)}"
-          echo "seed $seed, $COUNT cases, $TOOLS of tools"
-          python3 scripts/generate-changed-cases.py build/dev/alchem-upstream \
-            --search build/dev/alchem "$COUNT" --seed "$seed" --keep build/search-changed \
-            --tools build/dev/A2 "$TOOLS"
+          python3 scripts/generate-program-cases.py build/dev/alchem --elixir "$COUNT" --seed "$seed" --keep build/search
       - name: Programs that differ
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: search-differences
-          path: |
-            native/build/search
-            native/build/search-changed
+          path: native/build/search
           if-no-files-found: ignore
 
   fuzz:
