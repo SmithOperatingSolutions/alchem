@@ -13,12 +13,10 @@ product, a * b - p, is 0.0 where the product is rounded, as Elixir has it).
 A program of FORMS, each a function of four floats parsed at run time (so
 that no compiler folds them), built for ARM64 and for x86-64 by the
 compiler, must print on each what the x86-64 program printed when
-harness/arm64-floats.json was recorded (`--freeze`, with
-build/dev/alchem-upstream at hand, makes it again but for the lines of an
-infinity or a NaN, where each call is rescued and the line is
-ArithmeticError as Elixir's arithmetic fails, and for the forms that take a
-power, which hold what Elixir prints: glibc's pow, as Elixir's :math.pow,
-spec/float-x86_64.s). ROUNDED, a program of the forms the library's double
+harness/arm64-floats.json was recorded (`--freeze COMPILER` makes it again
+from what COMPILER's x86-64 program prints: an infinity or a NaN is
+rescued and the line is ArithmeticError, as Elixir's arithmetic fails, and
+a power is glibc's pow, as Elixir's :math.pow, spec/float-x86_64.s). ROUNDED, a program of the forms the library's double
 arithmetic is made of, must print what Elixir prints for it (ELIXIR) on
 both."""
 from importlib.util import module_from_spec, spec_from_file_location
@@ -122,17 +120,17 @@ def ran(command, cwd):
     return [done.returncode, done.stdout.decode(), done.stderr.decode()]
 
 
-def freeze():
-    source = program()
-    env = dict(os.environ, GOTOOLCHAIN='local', GOPROXY='off', GOFLAGS='-mod=mod')
-    upstream = ROOT / 'build/dev/alchem-upstream'
+def freeze(compiler):
+    """harness/arm64-floats.json made again: what compiler's x86-64 program
+    of program() prints."""
+    source = program().encode()
     with tempfile.TemporaryDirectory(prefix='alchem-arm64-floats-') as d:
         root = Path(d)
-        (root / 'p.alc').write_text(source)
-        frozen = {}
-        subprocess.run([str(upstream), 'build', '-o', str(root / 'amd64'), str(root / 'p.alc')], check=True, env=env, timeout=600)
-        frozen['amd64'] = ran([str(root / 'amd64')], root)
-        FROZEN.write_text(json.dumps(frozen, indent=0) + '\n')
+        made = subprocess.run([str(compiler)], input=source, capture_output=True, env={'PATH': ''}, timeout=300)
+        assert made.returncode == 0, (made.returncode, made.stderr[:300])
+        (root / 'amd64').write_bytes(made.stdout)
+        (root / 'amd64').chmod(0o700)
+        FROZEN.write_text(json.dumps({'amd64': ran([str(root / 'amd64')], root)}, indent=0) + '\n')
     print(f'froze {FROZEN}')
 
 
@@ -166,7 +164,7 @@ def verify(compiler):
 
 
 if __name__ == '__main__':
-    if sys.argv[1:] == ['--freeze']:
-        freeze()
+    if sys.argv[1:2] == ['--freeze']:
+        freeze(Path(sys.argv[2]).resolve())
     else:
         verify(Path(sys.argv[1]).resolve())

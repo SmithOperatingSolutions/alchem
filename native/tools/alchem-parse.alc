@@ -944,6 +944,8 @@ end
   # --- expressions ------------------------------------------------------------------
 
   def precedence(t: AlchemLexer.Token): integer do
+    # (An atom, :and or :+, is no operator.)
+    if t.kind == "atom" do -1 else
     case t.text do
       "or" -> 1
       "|||" -> 1
@@ -963,6 +965,7 @@ end
         if other in ["==", "!=", "===", "!==", "<", "<=", ">", ">=", "in", "=~"] do 3 else
           if other in ["<>", "++", "--", ".."] do 6 else -1 end
         end
+    end
     end
   end
 
@@ -1214,7 +1217,8 @@ end
               if t.kind == "@" and next.kind == "identifier" and next.line == t.line and next.column == t.column + 1 do
                 ok({set(e, [{"Kind", s("constant")}, {"Name", s(next.text)}]), adv_n(p, 2)})
               else
-                if t.text in ["-", "not", "~~~"] do unary(adv(p), t, e) else atom_kind(p, t, e) end
+                # (An atom written :not or :- is an atom, not the operator.)
+                if t.kind != "atom" and t.text in ["-", "not", "~~~"] do unary(adv(p), t, e) else atom_kind(p, t, e) end
               end
               end
             end
@@ -3822,7 +3826,10 @@ end
     if doc == [] do {p, m} else {note_as(p, key, doc), %M{m | docs: Enum.drop(m.docs, 1)}} end
   end
 
-  def declarations(p: P, m: M, after_doc: boolean): result[tuple[M, P], string] do
+  def declarations(given: P, m: M, after_doc: boolean): result[tuple[M, P], string] do
+    # (Definitions a ; parts, def f(n) do n end; def g() ..., are read as
+    # those a line parts.)
+    p = skip_semicolons(given)
     keyword = peek(p)
     {found_doc, p0} = before(p, keyword)
     {doc, p1} = if after_doc do {[], note_as(p0, "documented:#{keyword.line}", found_doc)} else {found_doc, p0} end
@@ -4025,6 +4032,10 @@ end
         end
       end
     end
+  end
+
+  def skip_semicolons(p: P): P do
+    if peek(p).kind == ";" do skip_semicolons(adv(p)) else p end
   end
 
   def extern_type(p: P, m: M, shared: boolean): result[tuple[M, P], string] do

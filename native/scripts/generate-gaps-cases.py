@@ -21,28 +21,15 @@ records, for each, what Elixir gives for it, or what the compiler does
 where it is no Elixir program. A program it does not hold was left out
 when the answers were the pinned compiler's, for differing from it or
 having no answer of it; one added is held to Elixir as the rest are, and
-is mended or listed there (harness/gaps-differences.tsv).
-
-upstream() and native() run a program by build/dev/alchem-upstream (the
-pinned compiler behind its memory and time ceiling) and by build/dev/A2,
-for the generators of other gates that still take the pinned compiler's
-answers (scripts/generate-nil-forms-cases.py)."""
-from concurrent.futures import ThreadPoolExecutor
+is mended or listed there (harness/gaps-differences.tsv)."""
 from pathlib import Path
 import itertools
 import json
 import lzma
-import os
-import subprocess
 import sys
-import tempfile
 
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'harness'))
-import threads  # executable and run: a program written and run among threads (ETXTBSY)
-UPSTREAM=ROOT/'build/dev/alchem-upstream'
-NATIVE=ROOT/'build/dev/A2'
-ENV=dict(os.environ,GOTOOLCHAIN='local',GOPROXY='off',GOFLAGS='-mod=mod',GOMODCACHE=str(ROOT/'.cache/gomod'))
 
 
 def lambdas():
@@ -408,30 +395,6 @@ def limits():
             except (TypeError,ValueError):s=None
             if s is not None and len(s)<(60000 if n<=1026 else 200000 if n<=5000 else 1000000):P.append(s)
     return P
-
-
-def upstream(source):
-    with tempfile.TemporaryDirectory() as d:
-        path=Path(d)/'p.alc';path.write_text(source)
-        try:run=subprocess.run([str(UPSTREAM),'run',str(path)],capture_output=True,env=ENV,cwd=d,stdin=subprocess.DEVNULL,timeout=150)
-        except subprocess.TimeoutExpired:return ['timeout','','']
-        out=run.stdout.decode('utf8','replace');err=run.stderr.decode('utf8','replace').replace(str(path),'<stdin>')
-        # A compile error: nothing printed, status 1 and a diagnostic at a position of the file.
-        if run.returncode==1 and not out and err.startswith('<stdin>:') and '\n  at ' not in err:return [None,'',err]
-        # The pinned compiler's own Go build ran out of its memory or time ceiling: no answer.
-        if run.returncode in (-9,137) or 'go build: context canceled' in err or 'signal: killed' in err:return ['resources','','']
-        return [run.returncode,out,err]
-
-
-def native(source):
-    with tempfile.TemporaryDirectory() as d:
-        built=subprocess.run([str(ROOT/'scripts/limited'),str(NATIVE)],input=source.encode(),capture_output=True,env=dict(os.environ,ALCHEM_MEMORY='1G',ALCHEM_SECONDS='60'))
-        if built.returncode==65 and not built.stdout:return [None,'','']
-        if built.returncode:return ['compiler %d'%built.returncode,'','']
-        out=Path(d)/'p';threads.executable(out,built.stdout)
-        try:run=threads.run([str(out)],capture_output=True,env={'PATH':''},cwd=d,stdin=subprocess.DEVNULL,timeout=60)
-        except subprocess.TimeoutExpired:return ['timeout','','']
-        return [run.returncode,run.stdout.decode('utf8','replace'),run.stderr.decode('utf8','replace')]
 
 
 def main():
