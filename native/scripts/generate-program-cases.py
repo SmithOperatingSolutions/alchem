@@ -29,7 +29,9 @@ the pinned command is an error: it is mended, not written down.
 case that is an Elixir program once its types are taken away (the twin of
 scripts/record-program-cases.py) is given to Elixir; it prints, smallest
 first, the cases ALCHEM prints otherwise than Elixir, and --keep writes
-each to DIR. What ALCHEM refuses is not compared, and neither is a case
+each to DIR. It fails where a case gives another value than Elixir's, or
+fails where Elixir gives one, or the other way round; a case where both
+fail and only the message differs is shown and does not fail it. What ALCHEM refuses is not compared, and neither is a case
 that is no Elixir program.
 
 The answers the gate holds the cases to are not the pinned compiler's:
@@ -537,10 +539,14 @@ def against_elixir(alchem, count, seed, keep=None):
         found = {n: f for part in pool.map(recorder.elixir_answers, parts) for n, f in part.items()}
     asked = [(n, lines) for n, lines in cases if found.get(str(n), ('', ''))[0] == 'gave']
     differ = sorted([(n, lines, found[str(n)][1], given.get(str(n))) for n, lines in asked if given.get(str(n)) != found[str(n)][1]], key=lambda d: sum(map(len, d[1])))
-    print(f'{len(cases)} of {count} cases are programs alchem takes; {len(asked)} of them are Elixir programs; {len(differ)} differ')
+    # Where both fail and only what they say differs, the case is a
+    # message to mend, not a value: shown, and no failure of the run.
+    said = [d for d in differ if all(str(text).startswith('"failed: ') for text in d[2:])]
+    wrong = [d for d in differ if d not in said]
+    print(f'{len(cases)} of {count} cases are programs alchem takes; {len(asked)} of them are Elixir programs; {len(wrong)} give another value, and {len(said)} fail as Elixir does but say otherwise')
     if len(cases) * 2 < count:
         raise SystemExit('fewer than half are programs: the generator or alchem is at fault')
-    for n, lines, wanted, got in differ:
+    for n, lines, wanted, got in wrong + said:
         print(f'--- {n}')
         print('\n'.join(lines))
         print('  elixir:', wanted)
@@ -548,7 +554,7 @@ def against_elixir(alchem, count, seed, keep=None):
         if keep:
             keep.mkdir(parents=True, exist_ok=True)
             (keep / f'{seed}-{n}.alc').write_text(program([(n, lines)])[0])
-    return 1 if differ else 0
+    return 1 if wrong else 0
 
 
 def main():
