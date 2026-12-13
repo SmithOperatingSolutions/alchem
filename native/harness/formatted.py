@@ -23,6 +23,7 @@ still fail in the way its line says, so the list only shrinks: a program
 that passes now is taken out with the change that mended it.
 """
 from pathlib import Path
+import os
 import shutil
 import subprocess
 
@@ -153,7 +154,8 @@ def ran(alchem, base, env, path):
     done = fmt(alchem, work, [source.name], env)
     assert done.returncode == 0, (path, done.stdout + done.stderr)
     command = [str(alchem), 'run', source.name] if source.suffix == '.alc' else [str(alchem), source.name]
-    made = subprocess.run(command, cwd=work, capture_output=True, timeout=300, input=given, env=env)
+    # A System.tmp_dir! of its own (harness/elixir_programs.py says why).
+    made = subprocess.run(command, cwd=work, capture_output=True, timeout=300, input=given, env=dict(env if env is not None else os.environ, TMPDIR=str(work)))
     same = (made.stdout, made.returncode) == (expected, status)
     differing = known().get(path, ('', ''))[0] == 'differs'
     if differing and same:

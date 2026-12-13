@@ -21,6 +21,7 @@ is not asked.
 """
 from importlib.util import module_from_spec, spec_from_file_location
 from pathlib import Path
+import os
 import shlex
 import shutil
 import subprocess
@@ -67,12 +68,18 @@ def compared(alchem, base, env=None, only=None):
         status = int(program.with_suffix('.status').read_text()) if program.with_suffix('.status').exists() else 0
         expected = program.with_suffix('.stdout').read_bytes()
         failed = []
-        done = subprocess.run([str(alchem), 'run', program.name], cwd=work, capture_output=True, timeout=300, input=given, env=env)
+        # Each run has a directory of its own as System.tmp_dir!, as a
+        # program that writes there (path_wildcard) and its twin, or its
+        # formatted copy, run side by side would meet in one.
+        alone = dict(env if env is not None else os.environ, TMPDIR=str(work))
+        done = subprocess.run([str(alchem), 'run', program.name], cwd=work, capture_output=True, timeout=300, input=given, env=alone)
         if (done.stdout, done.returncode) != (expected, status):
             failed.append((program.name, done.stdout.decode(errors='replace'), done.returncode, done.stderr.decode(errors='replace')[-2000:], expected.decode(errors='replace'), status))
         script = program.with_suffix('.exs')
         shutil.copy(script, work / script.name)
-        ran = subprocess.run([str(alchem), script.name], cwd=work, capture_output=True, timeout=300, input=given, env=env)
+        alone_script = work / 'script-tmp'
+        alone_script.mkdir()
+        ran = subprocess.run([str(alchem), script.name], cwd=work, capture_output=True, timeout=300, input=given, env=dict(alone, TMPDIR=str(alone_script)))
         same = (ran.stdout, ran.returncode) == (expected, status)
         if program.stem in WRITTEN and same:
             failed.append((script.name, f'runs as Elixir writes it now: take {program.stem} out of WRITTEN'))
