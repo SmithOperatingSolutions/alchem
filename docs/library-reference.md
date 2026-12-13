@@ -2120,7 +2120,7 @@ alx> ok(f) = File.open(path, [:write])
 alx> Stream.into(["a\n", "b\n"], f) |> Enum.count()
 2
 alx> File.close(f)
-true
+:ok
 alx> File.read(path)
 ok("a\nb\n")
 ```
@@ -7738,18 +7738,18 @@ true
 ### File.close
 
 ```
-File.close(file) -> boolean
+File.close(file) -> atom
 ```
 
-Closes a file opened with File.open; false when it was already closed.
+Closes a file opened with File.open, and gives :ok as Elixir's does, whether it was open or closed already.
 
 ```elixir
 alx> path = Path.join(System.tmp_dir!(), "file_doc.txt")
 alx> ok(f) = File.open(path, [:write])
 alx> File.close(f)
-true
+:ok
 alx> File.close(f)
-false
+:ok
 ```
 
 ### File.copy
@@ -8136,9 +8136,9 @@ Opens a file with modes: :read (the default), :write (from empty), :append, :exc
 alx> path = Path.join(System.tmp_dir!(), "file_doc.txt")
 alx> ok(f) = File.open(path, [:write])
 alx> IO.puts(f, "line")
-ok({})
+:ok
 alx> File.close(f)
-true
+:ok
 alx> File.open(path, [:read], fn file -> IO.read(file, :line) end)
 ok(some("line\n"))
 alx> case File.open(Path.join(System.tmp_dir!(), "no/such/dir/x"), [:read]) do
@@ -8802,9 +8802,9 @@ Reads that many bytes, or with :line or :eof a line or the rest, from standard i
 ```elixir
 alx> ok(f) = File.open(Path.join(System.tmp_dir!(), "io_binread_doc.txt"), [:write])
 alx> IO.write(f, "bytes")
-ok({})
+:ok
 alx> File.close(f)
-true
+:ok
 alx> File.open(Path.join(System.tmp_dir!(), "io_binread_doc.txt"), [:read], fn file -> IO.binread(file, 3) end)
 ok(some("byt"))
 ```
@@ -8814,7 +8814,7 @@ ok(some("byt"))
 ```
 IO.binwrite(string)
 IO.binwrite(atom, string)
-IO.binwrite(file, string) -> result[tuple[],string]
+IO.binwrite(file, string) -> atom
 ```
 
 Writes the bytes of a string as they are, to standard output, to :stdio or :stderr, or to a file: what IO.write does, whose strings are bytes too.
@@ -8902,7 +8902,7 @@ alx> IO.iodata_to_binary(["ab", "c"])
 ```
 IO.puts(string)
 IO.puts(atom, string)
-IO.puts(file, string) -> result[tuple[],string]
+IO.puts(file, string) -> atom
 ```
 
 Writes a string to standard output, or to the device given first, :stdio or :stderr, followed by a newline. Interpolate other values: IO.puts("total: #{n}").
@@ -8929,9 +8929,9 @@ Reads standard input: :line gives the next line with its newline, :eof the rest 
 ```elixir
 alx> ok(f) = File.open(Path.join(System.tmp_dir!(), "io_read_doc.txt"), [:write])
 alx> IO.write(f, "one\ntwo\n")
-ok({})
+:ok
 alx> File.close(f)
-true
+:ok
 alx> File.open(Path.join(System.tmp_dir!(), "io_read_doc.txt"), [:read], fn file -> {IO.read(file, :line), IO.read(file, 2), IO.read(file, :eof)} end)
 ok({some("one\n"), some("tw"), some("o\n")})
 ```
@@ -8976,7 +8976,7 @@ alx> IO.warn("careful")
 
 ```
 IO.write(string)
-IO.write(file, string) -> result[tuple[],string]
+IO.write(file, string) -> atom
 IO.write(atom, string)
 ```
 

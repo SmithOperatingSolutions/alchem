@@ -229,7 +229,7 @@ PROGRAMS = [('a module the program declares with the name of one of the library 
               '  end\n'
               'end\n'},
   0,
-  b'ok({})\nok({})\nerror("open reached_none.txt: no such file or directory")\nok({})\ntrue\n',
+  b'ok({})\nok({})\nerror("open reached_none.txt: no such file or directory")\nok({})\n:ok\n',
   b'')]
 
 # A statement that does not compile in a block of more than ninety
