@@ -95,6 +95,7 @@ RECORDED = {
     'list-cases': 'harness/lists.py (random programs; scripts/record-held-cases.py then records what Elixir gives for them, and the Elixir job checks that)',
     'nil-forms-cases': 'harness/nil_forms.py (the hand-written probes of nil-forms-hand.json.xz; scripts/record-held-cases.py then records what Elixir gives for them, and the Elixir job checks that)',
     'ordering-cases': 'harness/ordering.py (programs written by the generator; scripts/record-held-cases.py then records what Elixir gives for them, and the Elixir job checks that)',
+    'program-library': 'scripts/generate-program-cases.py (the library\'s signatures its random cases are made from, as the pinned command listed them, kept so the search against Elixir needs no other compiler)',
     'program-cases': 'harness/programs.py (random programs; scripts/record-program-cases.py then records what Elixir gives for them)',
     'string-cases': 'harness/string_graphemes.py (what Elixir gives for its String.reverse, capitalize and padding calls; scripts/record-string-cases.py, and the Elixir job checks it)',
     'test-driver-cases': 'harness/test_driver.py (what alchem prints: the command line\'s own text, recorded from the alchem the current tree builds)',
