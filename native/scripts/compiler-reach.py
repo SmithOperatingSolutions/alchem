@@ -266,7 +266,7 @@ def seeded(call):
 
 # The least share of the compiler's functions the gates reach on Linux
 # x86-64, in tenths of a percent (--floor): it may be raised, not lowered.
-FLOOR = 0
+FLOOR = 967
 
 
 def share(text):
