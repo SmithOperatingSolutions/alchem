@@ -23,17 +23,18 @@ Releases are GitHub releases built by `.github/workflows/release.yml`.
 
 Running the workflow by hand (`workflow_dispatch`) does steps 3 to 7 and uploads the archives as a workflow artifact without publishing anything. With no signing secrets it signs with certificates it makes for the run, so that steps 5 and 7 run the binaries as a release signs them. With its `unsigned` input set it signs nothing, which is what a tag does while no signing secret is set (`gh workflow run release.yml -f unsigned=true`).
 
-The Go `alchem` (`cmd/alchem`) is not released any more. It stays in the repository as the reference the checks of `native/` compare against. The releases up to v0.3.11 are of it, for six targets; there is no native release for macOS on Intel, and none for Windows on ARM64 until the native compiler has that target, where the x64 program is installed and runs.
+The releases up to v0.3.11 are of an earlier `alchem` written in Go, for six targets; there is no native release for macOS on Intel, and none for Windows on ARM64 until the native compiler has that target, where the x64 program is installed and runs.
 
 ## After a release
 
 The tap and the bucket are `Formula/alchem.rb` and `bucket/alchem.json` in this repository, so they move to a new release by pull request:
 
 ```bash
-go run ./tools/packaging -version v0.4.2
+gh release download v0.4.2 -p checksums.txt
+alchem run tools/packaging/packaging.alc --version v0.4.2 --checksums checksums.txt
 ```
 
-The tool downloads the release's `checksums.txt` and rewrites both files. The same pull request moves the `alchem` that `mise.toml` pins for working in this repository (`"github:SmithOperatingSolutions/alchem" = "0.4.2"`). The Packaging workflow checks the pull request by installing from them. Scoop can also find a newer release on its own through the manifest's `checkver` and `autoupdate`.
+The tool, an Alchem program, rewrites both files from the release's `checksums.txt`. The same pull request moves the `alchem` that `mise.toml` pins for working in this repository (`"github:SmithOperatingSolutions/alchem" = "0.4.2"`). The Packaging workflow checks the pull request by installing from them. Scoop can also find a newer release on its own through the manifest's `checkver` and `autoupdate`.
 
 ## Signing
 
@@ -52,13 +53,3 @@ macOS binaries are signed with the hardened runtime and notarized with [rcodesig
 ## Versions
 
 Versions follow semantic versioning with a `v` prefix. Before 1.0, a minor version may change the language or the library incompatibly; a patch version does not.
-
-## The pinned Go release
-
-Each compiler records the Go release it downloads when no `go` command is installed (`compiler.GoRelease`) and the SHA-256 of that release's archives. To move to a newer Go:
-
-```bash
-go run ./tools/gorelease go1.27.5
-```
-
-The tool reads the checksums from go.dev and rewrites `compiler/toolchain.go`. Commit the result with the tests; the next release carries it.

@@ -9,13 +9,13 @@ Every change to the compiler, runtime or tooling meets these before it merges:
 3. **Exact runtime diagnostics.** Anything that can fail at runtime has a case in `TestRuntimeSourceDiagnostics` asserting the file, line, column and message.
 4. **An executable fixture.** User-visible language behaviour is exercised end to end by a program with exact expected output: in `native/tests/elixir`, written twice (`NAME.alc` and `NAME.exs`) with the output Elixir gives, or in `native/tests/programs` where Elixir has no form for it. The Go compiler's shared `tests/fixtures` has moved there in full. Fixtures are also the formatter's round-trip corpus, so every new form is automatically checked for idempotent, program-preserving formatting.
 5. **Bounds are tested at the bound.** Each limit (source size, nesting, chains, modules, call depth, range size, memory budget) has a test that crosses it and asserts the diagnostic or failure.
-6. **The whole suite, not the touched package.** `go test -race ./...`, `go vet ./...` and `gofmt -l .` are clean locally, and the required CI gate is green on Linux, Windows and macOS before merge.
+6. **The whole suite, not the touched part.** The gates (`native/scripts/verify-quick.py`) pass, and the Native compiler workflow is green on Linux, Windows and macOS before merge.
 7. **No weakened tests.** A test is never skipped, loosened or deleted to make a change pass; if behaviour changes on purpose, the test and the specification change together in the same commit.
-8. **Measurements are reproducible.** Performance claims come from `benchmarks/harness` with the environment recorded, and budgets are enforced by tests rather than by prose.
+8. **Measurements are reproducible.** Performance claims come with the environment recorded, and budgets are enforced by gates (`native/scripts/gate-budget.py`) rather than by prose.
 
 ## Current executable tests
 
-Go's test runner validates compiler behavior and builds/runs Alchem fixture programs. Run `go test ./...`, `go test -race ./...`, and `go vet ./...`. `tests/testdata/hello.alc` and `hello.stdout` form the Go compiler's behavioral contract.
+The gates of `native/` run the programs of `native/tests` (Elixir-compared programs in `native/tests/elixir`, test modules in `native/tests/fixtures`) and the gates' own programs; [native/docs/testing.md](../native/docs/testing.md) lists them and says how to run them.
 
 ## Executable fixture contract
 

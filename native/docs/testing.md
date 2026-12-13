@@ -49,10 +49,9 @@ container. A change to `check.sh` or to those jobs is made to both.
 | ARM64 | pull requests | CI runs `verify-quick.py arm64` on an ARM64 runner; on a Mac, `bash scripts/verify-arm64.sh` runs the ARM64 compiler's gates in a native ARM64 container |
 | macOS ARM64, 4 parts | pull requests | `python3 scripts/verify-darwin.py build/dev/alchem-compiler-macos` on a Mac, after building it ([README](../README.md#macos-arm64)) |
 | Windows x64 | pull requests | on Windows only ([spec/windows.md](../spec/windows.md)) |
-| Gates without Go or Rust | pull requests | the quick gates with no `go`, `cargo` or `rustc` on the path and no `build/dev/alchem-upstream` (below) |
-| Complete suite | nightly, on request | `mise run linux:verify` (`verify-local.sh --with-source`) |
+| Gates without Go or Rust | pull requests | the quick gates, with no `go`, `cargo` or `rustc` on the path (below) |
 | Fuzzing | nightly, on request; the gate `fuzz` on pull requests | `fuzz-compiler.py build/dev/A2 COUNT --seed S` (`.github/workflows/search.yml`) |
-| Random search | nightly, on request | `generate-program-cases.py build/dev/alchem-upstream --search build/dev/alchem COUNT --seed S` and `generate-changed-cases.py` with the same arguments (`.github/workflows/search.yml`; [Searches](#searches-against-the-pinned-compiler)) |
+| Random search | nightly, on request | `generate-program-cases.py build/dev/alchem --elixir COUNT --seed S` (`.github/workflows/search.yml`) |
 
 A pull request whose inputs passed these jobs before is not checked again
 (`.github/scripts/native-verified.sh`).
