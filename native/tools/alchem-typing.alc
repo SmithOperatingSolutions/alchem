@@ -7775,6 +7775,8 @@ defmodule AlchemTyping do
     if looked_first(c, e) != "" do looked_call(c, e, looked_first(c, e), scope, f) else
     if split_looked?(c, e, scope, f) do looked_call(c, e, "String.split_places", scope, f) else
     if undigits_looked?(c, e, scope, f) do looked_call(c, e, if length(its(e, "Args")) == 1 do "Kernel._undigits_ten" else "Kernel._undigits" end, scope, f) else
+    truthy = find_truthy(c, e, scope, f)
+    if truthy != "" do truthy_call(c, e, scope, want, st, f) else
     if n == "String.replace" and length(its(e, "Args")) == 4 do replaced_call(c, e, scope, f) else
     union = if n == "Integer.parse" do "Binary.integer_parsed" else (if n == "Float.parse" do "Binary.float_parsed" else "" end) end
     if keyed_shown?(c, e, scope, f) do keyed_inspect(c, e, scope, f) else
@@ -7810,6 +7812,36 @@ defmodule AlchemTyping do
     end
     end
     end
+    end
+  end
+  # Enum.find_value of a list with a function that gives a boolean: Elixir
+  # takes false as falsy and gives true, or nil or the default, where the
+  # library's find_value asks a function of an option and held a false as
+  # some(false). Such a call goes to Kernel._find_truthy; the list's type, or
+  # "" for any other call.
+  def find_truthy(c: Ctx, e: AlchemJson.J, scope: map[string, string], f: Flow): string do
+    args = its(e, "Args")
+    count = length(args)
+    if tx(e, "Name") != "Enum.find_value" or count < 2 or count > 3 or Map.has_key?(c.functions, "Enum.find_value") do "" else
+      t = case quietly(c, hd(args), scope, "", f) do
+        some(found) -> found
+        none -> ""
+      end
+      listed = String.starts_with?(t, "list[") and String.ends_with?(t, "]")
+      given = if listed do "fn[" <> binary_part(t, 5, byte_size(t) - 6) <> ",boolean]" else "" end
+      defaulted = count == 2 or truthy_typed(c, Enum.at(args, 1, nojson()), scope, "boolean", f)
+      if listed and defaulted and truthy_typed(c, Enum.at(args, count - 1, nojson()), scope, given, f) do t else "" end
+    end
+  end
+  def truthy_typed(c: Ctx, e: AlchemJson.J, scope: map[string, string], want: string, f: Flow): boolean do
+    case quietly(c, e, scope, want, f) do
+      some(found) -> found == want
+      none -> false
+    end
+  end
+  def truthy_call(c: Ctx, e: AlchemJson.J, scope: map[string, string], want: string, st: boolean, f: Flow): result[tuple[string, Flow], tuple[string, string]] do
+    note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), "Kernel._find_truthy", -4))
+    plain_call(c, AlchemJson.put(e, "Name", AlchemJson.str("Kernel._find_truthy")), scope, want, st, f)
   end
 
   # inspect and IO.inspect of a reference written to a function of another
