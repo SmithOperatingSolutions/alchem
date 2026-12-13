@@ -49,10 +49,9 @@ jobs:
         with:
           working_directory: native
           cache: false
-          # Go for the pinned command some gates compare with and for the
-          # seed's frontend, Rust for its backend: the gates that take the
-          # two are counted as well.
-          install_args: go rust python
+          # The compiler is built from the pinned release, as the gates'
+          # job builds it: neither Go nor Rust.
+          install_args: python
       - name: Tools
         # As the gates' job has them (native.yml): strace for the gates that
         # make calls fail, QEMU and an ARM64 assembler for the ARM64 gates.
@@ -73,15 +72,10 @@ jobs:
           done
           echo 'no systemd user manager' >&2
           exit 1
-      - name: Dependencies
+      - name: Compiler
+        # The native compiler the pinned release makes (A2 == A1).
         run: |
-          mise run fetch
-          mise run fetch:seed
-      - name: Compilers
-        # The seed's frontend and backend and the native compiler they make
-        # (A2, which is the one the pinned release makes).
-        run: |
-          python3 scripts/verify-quick.py --seed --build-only
+          python3 scripts/verify-quick.py --build-only
       - name: Reach
         env:
           GATES: ${{ inputs.gates || (github.event_name == 'pull_request' && 'statements wide') || '' }}
@@ -93,8 +87,10 @@ jobs:
         run: |
           # Every program for Linux x86-64, and one in four for each of the
           # other systems.
-          python3 scripts/compiler-reach.py build/dev/A2 --gates $GATES --others 4 --jobs 4 --keep build/reach \
-            --seed build/dev/alchem-source-probe "${CARGO_TARGET_DIR:-implementations/rust/target}/debug/alchem-native-rust" | tee build/reach.log
+          # Every gate (no words given) is held to the floor of the share
+          # of the compiler's functions they reach (compiler-reach.py FLOOR).
+          floor=$([ -z "$GATES" ] && echo --floor || true)
+          python3 scripts/compiler-reach.py build/dev/A2 --gates $GATES --others 4 --jobs 4 --keep build/reach $floor | tee build/reach.log
           {
             echo '```'
             sed -n '/^Compiling for Linux x86-64$/,$p' build/reach.log | cut -c1-2000
