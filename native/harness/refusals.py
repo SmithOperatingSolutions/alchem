@@ -22,7 +22,9 @@ is not a boolean, which Elixir takes as true unless nil or false; one whose
 length is of no list is refused where it was, as Elixir's length takes a
 list alone; one that gives a range, a set, a stream or a map where a list
 is asked says too that Enum.to_list makes the list; one that indexes a
-list with [ ] is refused there, as Elixir's Access indexes no list. Nothing is refused with
+list with [ ] is refused there, as Elixir's Access indexes no list; one that
+sorts or takes the least or greatest of numbers among nils is taken, as
+Elixir orders every number before nil. Nothing is refused with
 the one message alone.
 
     refusals.py --record PINNED   write refusals.json.xz from the pinned command line
@@ -115,6 +117,10 @@ def verify(compiler):
             # An if or case bound to a name whose branch ends in IO.puts,
             # Elixir's :ok, or an if without an else, Elixir's nil where it
             # is not run: taken, or refused for what follows.
+            departed += 1
+        elif held[key] and seen[key] == '' and re.search(r': Enum\.(sort|min|max|min_max) needs values with an order .*, which option\[(integer|float)\] does not have$', held[key]):
+            # Numbers among nils, ordered: taken, as Elixir orders every
+            # number before nil (Kernel._nil_min and the like).
             departed += 1
         elif key in loose:
             # Some of these are programs.

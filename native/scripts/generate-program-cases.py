@@ -159,7 +159,10 @@ def variables(t):
 LIBRARY = ROOT / 'harness/program-library.json.xz'
 # What --elixir leaves out: functions whose difference from Elixir is
 # documented (docs/elixir-parity.md), which would fail every search.
-DOCUMENTED = {'IO.ANSI.format'}
+# Enum.chunk_while's functions give {some(chunk) or none, state} where
+# Elixir's give {:cont, chunk, state}, {:cont, state} or {:halt, state}
+# ("still different, to be done").
+DOCUMENTED = {'IO.ANSI.format', 'Enum.chunk_while'}
 
 
 def library(pinned):

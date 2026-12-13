@@ -2693,9 +2693,13 @@ defmodule AlchemTyping do
         case sofar do
           error(s) -> error(s)
           ok({elem, now}) ->
-            case ex(c, arg, scope, elem, false, now) do
-              error(s) -> error(s)
-              ok({t, next}) -> ok({if elem == "" do t else elem end, next})
+            case fetch_mixed(c, arg, scope, elem, now, "list") do
+              some(s) -> error(s)
+              none ->
+                case ex(c, arg, scope, elem, false, now) do
+                  error(s) -> error(s)
+                  ok({t, next}) -> ok({if elem == "" do t else elem end, next})
+                end
             end
         end
       end)
@@ -2963,9 +2967,13 @@ defmodule AlchemTyping do
                   literal = tx(k, "Kind") == "literal"
                   if literal and literal_key(g(k, "Value")) in seen do error(at(e, "duplicate literal map key")) else
                     seen1 = if literal do seen ++ [literal_key(g(k, "Value"))] else seen end
-                    case ex(c, v, scope, value, false, next) do
-                      error(s) -> error(s)
-                      ok({vt, after}) -> ok({key1, if value == "" do vt else value end, seen1, after})
+                    case fetch_mixed(c, v, scope, value, next, "map's values") do
+                      some(s) -> error(s)
+                      none ->
+                        case ex(c, v, scope, value, false, next) do
+                          error(s) -> error(s)
+                          ok({vt, after}) -> ok({key1, if value == "" do vt else value end, seen1, after})
+                        end
                     end
                   end
                 end
@@ -5712,7 +5720,7 @@ defmodule AlchemTyping do
   def present_list(c: Ctx, arg: AlchemJson.J, name: string, scope: map[string, string], f: Flow): string do
     # (Not one written of some(value) and none, Alchem's own spelling.)
     spelled = Enum.any?(its(arg, "Args"), fn a -> tx(a, "Kind") == "variant" or tx(a, "Name") == "none" or tx(a, "Name") == "some" end)
-    if not (name in ["Enum.sum", "Enum.product", "Enum.max", "Enum.min", "Enum.sort"]) or tx(arg, "Kind") != "list" or its(arg, "Args") == [] or spelled do "" else
+    if not (name in ["Enum.sum", "Enum.product"]) or tx(arg, "Kind") != "list" or its(arg, "Args") == [] or spelled do "" else
       case quietly(c, arg, scope, "", f) do
         some(t) ->
           inner = case list_elem(t) do
@@ -7819,6 +7827,27 @@ defmodule AlchemTyping do
     end
     end
   end
+  # Enum.min, max, sort and min_max of a list of numbers among nils,
+  # [2, nil, 1] or [some(3), none]: Elixir orders every number before nil,
+  # where the library's would take each as a number and fail on the nil.
+  # Such a call goes to Kernel._nil_min and the like; the name, or "" for
+  # any other call.
+  def nil_ordered(c: Ctx, e: AlchemJson.J, scope: map[string, string], f: Flow): string do
+    n = tx(e, "Name")
+    args = its(e, "Args")
+    names = %{"Enum.min" => "Kernel._nil_min", "Enum.max" => "Kernel._nil_max", "Enum.sort" => "Kernel._nil_sort", "Enum.min_max" => "Kernel._nil_min_max"}
+    if not Map.has_key?(names, n) or length(args) != 1 or Map.has_key?(c.functions, n) do "" else
+      t = case quietly(c, hd(args), scope, "", f) do
+        some(found) -> found
+        none -> ""
+      end
+      if t == "list[option[integer]]" or t == "list[option[float]]" do Map.get(names, n, "") <> "_" <> binary_part(t, 12, byte_size(t) - 14) else "" end
+    end
+  end
+  def renamed_call(c: Ctx, e: AlchemJson.J, name: string, scope: map[string, string], want: string, st: boolean, f: Flow): result[tuple[string, Flow], tuple[string, string]] do
+    note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), name, -4))
+    plain_call(c, AlchemJson.put(e, "Name", AlchemJson.str(name)), scope, want, st, f)
+  end
   # Enum.find_value of a list with a function that gives a boolean: Elixir
   # takes false as falsy and gives true, or nil or the default, where the
   # library's find_value asks a function of an option and held a false as
@@ -9025,8 +9054,13 @@ defmodule AlchemTyping do
     end
   end
   def library_called(c: Ctx, e: AlchemJson.J, entry: Lib, scope: map[string, string], want: string, f: Flow): result[tuple[string, Flow], tuple[string, string]] do
+    ordered = nil_ordered(c, e, scope, f)
+    if ordered != "" do renamed_call(c, e, ordered, scope, want, false, f) else
+    # String.to_float reads a float's text as Elixir's does
+    # (Kernel._to_float_strict): "42", "42." and ".5" are none.
+    if tx(e, "Name") == "String.to_float" and length(its(e, "Args")) == 1 and not Map.has_key?(c.functions, "String.to_float") do renamed_call(c, e, "Kernel._to_float_strict", scope, want, false, f) else
     given = its(e, "Args")
-    maybe_numbers = entry.name in ["Enum.sum", "Enum.max", "Enum.min", "Enum.product"] and length(given) == 1 and quietly(c, hd(given), scope, "", f) in [some("list[option[integer]]"), some("list[option[float]]")]
+    maybe_numbers = entry.name in ["Enum.sum", "Enum.product"] and length(given) == 1 and quietly(c, hd(given), scope, "", f) in [some("list[option[integer]]"), some("list[option[float]]")]
     # (to_string of Elixir's value of one of several plain types: its text,
     # as interpolation gives it, Kernel._switch_shown.)
     shown_switch = entry.name in ["to_string", "Kernel.to_string"] and length(given) == 1 and quietly(c, hd(given), scope, "", f) == some("Binary.switch")
@@ -9050,6 +9084,8 @@ defmodule AlchemTyping do
         ok({t, next}) -> typed(String.slice(t, 12, String.length(t) - 14), next)
       end
     else library_plain(c, e, entry, scope, want, f) end
+    end
+    end
     end
     end
   end
@@ -9847,6 +9883,28 @@ defmodule AlchemTyping do
       plain_fetch(c, e)
       "option[" <> hd(parts) <> "]"
     end
+    end
+  end
+  # An option beside a fetch's {:ok, value} or :error in one list or one
+  # map's values, [Map.fetch(m, :a), none]: Elixir writes none as nil and
+  # some(v) as v, and keeps a fetch's {:ok, value} and :error, so neither
+  # is made the other there (fetch_given would make none :error, or
+  # {:ok, "x"} "x"); refused where it stands.
+  def fetch_mixed(c: Ctx, arg: AlchemJson.J, scope: map[string, string], elem: string, f: Flow, what: string): option[tuple[string, string]] do
+    {head, _} = split(elem)
+    if head != "Binary.fetched" and head != "option" do none else
+      spelled = option_pattern?(AlchemJson.put(arg, "Kind", AlchemJson.str(if tx(arg, "Kind") == "call" do "variant" else tx(arg, "Kind") end)))
+      own = if spelled do "option" else
+        case quietly(c, arg, scope, "", f) do
+          some(t) ->
+            {h, _} = split(t)
+            h
+          none -> ""
+        end
+      end
+      if (head == "Binary.fetched" and own == "option") or (head == "option" and own == "Binary.fetched") do
+        some(at(arg, "an option, a value or nil in Elixir, beside {:ok, value} or :error, what a fetch gives, in one " <> what <> ": Elixir keeps the two apart; write one shape for both, {:ok, value} and :error, or the value and nil"))
+      else none end
     end
   end
   def option_pattern?(p: AlchemJson.J): boolean do
