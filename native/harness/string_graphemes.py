@@ -1,11 +1,18 @@
 #!/usr/bin/env python3
-"""String.reverse/capitalize/pad_leading/pad_trailing against where Elixir ends
-graphemes (harness/graphemes.py) and Go's case and rune rules; reverse, as
-Elixir's, leaves a byte that is no UTF-8 where it stands.
+"""String.reverse, capitalize, pad_leading and pad_trailing give what Elixir
+gives for each call of cases (harness/string-cases.json.xz, recorded by
+scripts/record-string-cases.py; Elixir is not run here).
+
+A call the compiler answers otherwise is listed in
+harness/string-differences.tsv with its cause, one of CAUSES, and held to
+what the compiler gives now (differing); one that comes to give Elixir's
+answer is struck (record-string-cases.py --probe), and LISTED, the most
+that may be listed, comes down with it.
 
 A program that fails ends with status 1, as Elixir's scripts do, where the
 reference's ended with 2 (elixir_forms.ended)."""
 import json
+import lzma
 from pathlib import Path
 import random
 import subprocess
@@ -15,58 +22,42 @@ from native_memory import floor_arena
 from run import FUNCTION_LIMIT,at_limit
 from elixir_forms import ended
 
-from graphemes import bounds_of
-from integer_parse import decode
-from string_case import convert
+ROOT=Path(__file__).resolve().parents[1]
+CASES=ROOT/'harness/string-cases.json.xz'
+DIFFERENCES=ROOT/'harness/string-differences.tsv'
+# The most calls that may be listed as answered otherwise than Elixir.
+LISTED=21
+# Why a listed call differs: wrong (to mend) or documented.
+CAUSES={
+    'fill-bytes':('wrong','a fill holding a byte that is no UTF-8 pads with U+FFFD in its place; Elixir pads with the byte'),
+    'fill-graphemes':('wrong','a fill whose grapheme is several code points (e and a combining accent) pads code point by code point; Elixir pads grapheme by grapheme'),
+    'compiler-alone':('documented','a negative count or an empty fill: Elixir raises FunctionClauseError, as alchem run does; the compiler alone pads with nothing'),
+}
+
+
+def recorded():
+    """{'cases': [line], 'elixir': [answer], 'differing': {n: answer}}."""
+    return json.loads(lzma.decompress(CASES.read_bytes()))
+
+
+def listed():
+    """{number: cause} of harness/string-differences.tsv."""
+    found={}
+    for line in DIFFERENCES.read_text().split('\n') if DIFFERENCES.exists() else []:
+        if line and not line.startswith('#'):
+            number,cause=line.split('\t');found[number]=cause
+    return found
+
+
+def write_listed(found):
+    head='# The calls of harness/string-cases.json.xz the compiler answers otherwise than Elixir,\n# each with its cause (harness/string_graphemes.py CAUSES). scripts/record-string-cases.py --probe strikes those mended.\n'
+    DIFFERENCES.write_text(head+''.join(f'{n}\t{c}\n' for n,c in sorted(found.items(),key=lambda i:(i[1],int(i[0])))))
 
 
 def literal(data):
     if len(data)<=128:return '"'+''.join(chr(b) if 32<=b<127 and b not in (34,35,92) else f'\\x{b:02x}' for b in data)+'"'
     middle=len(data)//2
     return '('+literal(data[:middle])+' <> '+literal(data[middle:])+')'
-
-
-def runes(data):
-    """[]rune(s): each invalid byte is one U+FFFD."""
-    out=[];i=0
-    while i<len(data):
-        rune,width=decode(data,i);out.append('�'.encode() if rune is None else data[i:i+width]);i+=width
-    return out
-
-
-def padding(count,width,fill):
-    """The pinned padding(): the first width-count runes of the fill repeated."""
-    missing=width-count
-    if missing<=0 or not fill:return b''
-    units=runes(fill)
-    return b''.join(units[i%len(units)] for i in range(missing))
-
-
-def reversed_runs(data,bounds):
-    """Elixir's String.reverse: each run of valid UTF-8 has its clusters
-    turned around in place, and a byte that is no character (decode's None)
-    stays where it stands."""
-    out=b'';i=0
-    while i<len(data):
-        j=i
-        while j<len(data):
-            rune,width=decode(data,j)
-            if rune is None:break
-            j+=width
-        if j==i:out+=data[i:i+1];i+=1;continue
-        cuts=[i]+[b for b in bounds if i<b<j]+[j]
-        out+=b''.join(data[a:b] for a,b in reversed(list(zip(cuts,cuts[1:]))));i=j
-    return out
-
-
-def expected(kind,data,bounds,width,fill):
-    clusters=[data[a:b] for a,b in zip([0]+bounds,bounds)]
-    if kind=='reverse':return reversed_runs(data,bounds)
-    if kind=='capitalize':
-        first=bounds[0] if bounds else 0
-        return convert(data[:first],'title')+convert(data[first:],'lower')
-    pad=padding(len(clusters),width,b' ' if fill is None else fill)
-    return pad+data if kind=='pad_leading' else data+pad
 
 
 def call(kind,data,width,fill):
@@ -92,22 +83,35 @@ def verify(compiler):
     all_cases=cases(rng)
     with tempfile.TemporaryDirectory(prefix='alchem-string-graphemes-') as d:
         root=Path(d)
-        texts=sorted({data for _,data,_,_ in all_cases})
-        # Where Elixir ends each grapheme, as recorded (harness/graphemes.py).
-        bounds=dict(zip(texts,bounds_of(texts)))
+        held=recorded()
+        found=listed()
+        assert held['cases']==[f"{k} {d.hex() or '-'} {w} {'nil' if f is None else (f.hex() or '-')}" for k,d,w,f in all_cases],'harness/string-cases.json.xz holds other calls: scripts/record-string-cases.py'
+        assert set(found)==set(held['differing']) and len(found)<=LISTED and set(found.values())<=set(CAUSES),(len(found),LISTED)
+        # What each call is held to: Elixir's answer, or the compiler's own
+        # where the call is listed.
+        wanted=[held['differing'].get(str(n),answer) for n,answer in enumerate(held['elixir'])]
         def build(source):
             r=subprocess.run([str(compiler)],input=source.encode(),capture_output=True,env={'PATH':''},timeout=120)
             assert (r.returncode,r.stderr)==(0,b''),(source[:300],r.returncode,r.stderr)
             out=root/'out';out.unlink(missing_ok=True);out.write_bytes(r.stdout);out.chmod(0o700);return out
-        for first in range(0,len(all_cases),16):
-            batch=all_cases[first:first+16]
-            source='defmodule M do def main() do\n'+''.join(f'IO.puts({call(kind,data,width,fill)})\n' for kind,data,width,fill in batch)+'System.halt(0) end end'
+        def alone(kind,data,width,fill):
+            return subprocess.run([str(build('defmodule M do def main() do IO.puts('+call(kind,data,width,fill)+')\nSystem.halt(0) end end'))],capture_output=True,env={'PATH':''},timeout=120)
+        # A call that fails is run alone, and must fail; the others sixteen
+        # to a program.
+        failing=[n for n,w in enumerate(wanted) if w[0]=='raises']
+        for n in failing:
+            one=alone(*all_cases[n])
+            assert one.returncode!=0 and one.stdout==b'',(all_cases[n],one.returncode,one.stdout[:80])
+        ok=[n for n,w in enumerate(wanted) if w[0]=='ok']
+        for first in range(0,len(ok),16):
+            batch=ok[first:first+16]
+            source='defmodule M do def main() do\n'+''.join(f'IO.puts({call(*all_cases[n])})\n' for n in batch)+'System.halt(0) end end'
             run=subprocess.run([str(build(source))],capture_output=True,env={'PATH':''},timeout=120)
-            want=b''.join(expected(kind,data,bounds[data],width,fill)+b'\n' for kind,data,width,fill in batch)
+            want=b''.join(bytes.fromhex(wanted[n][1])+b'\n' for n in batch)
             if (run.returncode,run.stdout,run.stderr)!=(0,want,b''):
-                for kind,data,width,fill in batch:
-                    one=subprocess.run([str(build('defmodule M do def main() do IO.puts('+call(kind,data,width,fill)+')\nSystem.halt(0) end end'))],capture_output=True,env={'PATH':''},timeout=120)
-                    assert one.stdout==expected(kind,data,bounds[data],width,fill)+b'\n',(kind,data,width,fill,one.stdout,expected(kind,data,bounds[data],width,fill))
+                for n in batch:
+                    one=alone(*all_cases[n])
+                    assert one.stdout==bytes.fromhex(wanted[n][1])+b'\n',(n,all_cases[n],one.stdout,wanted[n],'listed: '+found.get(str(n),'no'))
                 raise AssertionError(('grapheme string batch',first,run.returncode))
         # A fill larger than the arena (here its 4 MiB floor, floor_arena) exits71 without looping;
         # many calls share one runtime.
@@ -133,7 +137,7 @@ def verify(compiler):
         for source in sources:
             r=subprocess.run([str(compiler)],input=source.encode(),capture_output=True,env={'PATH':''},timeout=120)
             assert (r.returncode,r.stdout)==(65,b''),(source[-100:],r.returncode)
-    print(f'PASS grapheme strings: {len(all_cases)} reverse/capitalize/pad cases vs graphemes as Elixir ends them (harness/graphemes.py) and Go case/rune rules, arena limits, shared runtime reuse, 65535 functions with the runtime, {len(sources)} rejections')
+    print(f'PASS grapheme strings: {len(all_cases)} reverse/capitalize/pad calls give what Elixir gives ({len(found)} listed as answered otherwise), arena limits, shared runtime reuse, 65535 functions with the runtime, {len(sources)} rejections')
 
 
 if __name__=='__main__':verify(Path(sys.argv[1]).resolve())

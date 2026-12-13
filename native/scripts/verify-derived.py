@@ -96,6 +96,7 @@ RECORDED = {
     'nil-forms-cases': 'harness/nil_forms.py (the hand-written probes of nil-forms-hand.json.xz; scripts/record-held-cases.py then records what Elixir gives for them, and the Elixir job checks that)',
     'ordering-cases': 'harness/ordering.py (programs written by the generator; scripts/record-held-cases.py then records what Elixir gives for them, and the Elixir job checks that)',
     'program-cases': 'harness/programs.py (random programs; scripts/record-program-cases.py then records what Elixir gives for them)',
+    'string-cases': 'harness/string_graphemes.py (what Elixir gives for its String.reverse, capitalize and padding calls; scripts/record-string-cases.py, and the Elixir job checks it)',
     'test-driver-cases': 'harness/test_driver.py (what alchem prints: the command line\'s own text, recorded from the alchem the current tree builds)',
     'written-cases': 'harness/written.py (programs found by random search and reduced; scripts/record-held-cases.py then records what Elixir gives for them, and the Elixir job checks that)',
 }

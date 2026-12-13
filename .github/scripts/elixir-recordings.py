@@ -19,7 +19,7 @@ recording: the workflow asks this of pull requests alone.
 import subprocess
 import sys
 
-ALL = ('gaps', 'programs', 'changed', 'ordering', 'lists', 'nil_forms', 'written', 'corpus', 'graphemes')
+ALL = ('gaps', 'programs', 'changed', 'ordering', 'lists', 'nil_forms', 'written', 'corpus', 'graphemes', 'strings')
 # What every check reads: the versions of Elixir and OTP, this rule, and
 # the script each recording script loads for the version it was made with.
 EVERY = ('.github/workflows/native.yml', 'mise.toml', '.github/scripts/elixir-recordings.py', 'native/scripts/record-program-cases.py')
@@ -31,6 +31,8 @@ CHECKED = {
     'programs': ('native/harness/programs.json.xz', 'native/harness/programs-differences.tsv', 'native/harness/programs.py'),
     'changed': ('native/harness/changed-cases.json.xz', 'native/harness/changed-differences.tsv', 'native/harness/changed.py',
                 'native/scripts/record-changed-cases.py', 'native/scripts/record-gaps-cases.py', 'native/harness/threads.py'),
+    'strings': ('native/harness/string-cases.json.xz', 'native/harness/string-differences.tsv', 'native/harness/string_graphemes.py',
+                'native/scripts/record-string-cases.py', 'native/harness/threads.py'),
     'graphemes': ('native/harness/grapheme-cases.json.xz', 'native/harness/grapheme-differences.tsv', 'native/harness/graphemes.py',
                   'native/harness/string_graphemes.py', 'native/scripts/generate-grapheme-cases.py', 'native/spec/grapheme-ranges.json',
                   'native/harness/threads.py'),
@@ -68,9 +70,10 @@ def examples():
     assert needed(['native/scripts/record-gaps-cases.py']) == ['gaps', 'changed', 'ordering', 'lists', 'nil_forms', 'written', 'corpus']
     assert needed(['native/harness/threads.py']) == [name for name in ALL if name != 'programs']
     assert needed(['native/scripts/record-held-cases.py']) == ['ordering', 'lists', 'nil_forms', 'written', 'corpus']
+    assert needed(['native/harness/string-differences.tsv']) == ['strings'] and needed(['native/scripts/record-string-cases.py']) == ['strings']
     assert needed(['native/harness/corpus-differences.tsv']) == ['corpus'] and needed(['native/scripts/generate-corpus-cases.py']) == ['corpus']
     assert needed(['native/harness/nil-forms-differences.tsv', 'native/harness/written.py']) == ['nil_forms', 'written']
-    assert needed(['native/harness/string_graphemes.py']) == ['graphemes'] and needed(['native/harness/list-cases.json.xz']) == ['lists']
+    assert needed(['native/harness/string_graphemes.py']) == ['graphemes', 'strings'] and needed(['native/harness/list-cases.json.xz']) == ['lists']
     assert needed(['native/harness/changed.py']) == ['changed']
     assert needed(['native/scripts/record-program-cases.py']) == list(ALL)
     assert needed(['mise.toml']) == list(ALL) and needed(['.github/workflows/native.yml']) == list(ALL)
