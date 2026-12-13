@@ -34,6 +34,18 @@ SEED = 'gate'
 COUNT = 2250
 
 
+def taken(compiler, text, runs=3):
+    """The least processor time, of runs, the compiler takes over text."""
+    least = None
+    for _ in range(runs):
+        before = os.times()
+        subprocess.run([str(compiler)], input=text.encode('latin-1'), capture_output=True, env={'PATH': ''}, timeout=600)
+        after = os.times()
+        spent = (after.children_user - before.children_user) + (after.children_system - before.children_system)
+        least = spent if least is None else min(least, spent)
+    return least
+
+
 def verify(compiler):
     spec = importlib.util.spec_from_file_location('fuzz_compiler', ROOT / 'scripts/fuzz-compiler.py')
     fuzz = importlib.util.module_from_spec(spec)
@@ -43,6 +55,14 @@ def verify(compiler):
     for case in kept:
         wrong, _ = fuzz.compiled(str(compiler), case['text'].encode('latin-1'), 120, 2 << 30)
         assert wrong is None, (case['what'], wrong)
+    # A case with its text mended ("fixed") is refused in about the time the
+    # mended text takes to compile: a ratio, so that a slow runner does not
+    # fail it. The open bracket of the first such case took thirty times as
+    # long when each walk for its closing bracket read the library to its end.
+    for case in kept:
+        if 'fixed' in case:
+            broken, mended = (taken(compiler, case[key]) for key in ('text', 'fixed'))
+            assert broken < 4 * mended + 0.5, (case['what'], f'{broken:.2f} s of the processor against {mended:.2f} s mended')
     entry = 'defmodule C do\n  def native_compile(source: bytes): bytes do\n    b[Enum.count(source) + 253]\n  end\n%s  def main() do\n    System.halt(0)\n  end\nend\n'
     with tempfile.TemporaryDirectory(prefix='alchem-fuzz-entry-') as top:
         def made(text, name):
