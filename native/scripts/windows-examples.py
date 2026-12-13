@@ -514,7 +514,7 @@ def named(text, source):
     return text
 
 
-def reference(directory, pinned_compiler, compiler, runner, only='', repeat=1):
+def reference(directory, pinned_compiler, compiler, runner, only='', repeat=1, record=None):
     """With --only PREFIX --repeat N, the programs whose name starts with
     PREFIX, each built once and its two programs run N times, with what
     they cost: a difference that comes and goes shows its rate, and on which
@@ -525,6 +525,9 @@ def reference(directory, pinned_compiler, compiler, runner, only='', repeat=1):
     failed = []
     held = []
     timed = 0
+    # What the native programs print where they print what the pinned
+    # compiler's do, by name, for --record: [status, stdout, stderr].
+    recorded = {}
     chosen = [(i, name) for i, name in enumerate(names) if name.startswith(only)] if only else list(enumerate(names))
     for i, name in chosen:
         case = read_case(directory, f'{i:04}')
@@ -576,9 +579,14 @@ def reference(directory, pinned_compiler, compiler, runner, only='', repeat=1):
                                                      'pinned ' + said, 'native ' + said, lineterm='', n=0)
                         diff += ''.join('\n    ' + line[:240] for line in list(lines)[:40])
                     failed.append((name, f'status pinned {got[0][0]}, native {got[1][0]}{diff}'))
-                elif name.startswith('windows/') and k == 0:
+                elif k == 0:
+                    recorded[name] = [got[1][0], got[1][1].decode('utf8', 'replace'), got[1][2].decode('utf8', 'replace')]
+                if name.startswith('windows/') and k == 0 and name in recorded:
                     # What both print is not frozen anywhere: it is shown.
                     print(f'same {name}: {got[0][0]} {got[0][1][:300]!r} {got[0][2][:200]!r}')
+    if record:
+        import json
+        Path(record).write_text(json.dumps(recorded, ensure_ascii=False, sort_keys=True, indent=0))
     for name, why in failed:
         print(f'FAIL {name}: {why}')
     for name in held:
@@ -753,7 +761,8 @@ def main():
         runner = [str(ROOT / 'scripts/run-windows')] if '--wine' in args else []
         only = args[args.index('--only') + 1] if '--only' in args else ''
         repeat = int(args[args.index('--repeat') + 1]) if '--repeat' in args else 1
-        return reference(args[1], Path(args[2]).resolve(), Path(args[3]).resolve(), runner, only, repeat)
+        record = args[args.index('--record') + 1] if '--record' in args else None
+        return reference(args[1], Path(args[2]).resolve(), Path(args[3]).resolve(), runner, only, repeat, record)
     if len(args) >= 3 and args[0] == 'check':
         jobs = int(args[args.index('--jobs') + 1]) if '--jobs' in args else 4
         runner = [str(ROOT / 'scripts/run-windows')] if '--wine' in args else []

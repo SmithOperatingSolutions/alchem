@@ -356,9 +356,9 @@ def unmeant(known):
     return [(s['name'],s['lines'][i]) for s in known for i in s.get('departs',[]) if any(BARE in text for text in s['runs'][i][1:])]
 
 
-def against(pinned,alchem):
+def against(pinned,alchem,record=None):
     assert not unmeant(cases()),('departures that are a program alchem could not compile',unmeant(cases()))
-    count=0
+    count=0;recorded={}
     for recorded in cases():
         name,files,lines=recorded['name'],recorded['files'],recorded['lines']
         theirs,left=scene(pinned,files,lines,True);ours,kept=scene(alchem,files,lines)
@@ -371,6 +371,8 @@ def against(pinned,alchem):
             assert seen==expected,(name,arguments,seen,expected)
             count+=1
         assert kept==left,(name,{path:(kept.get(path),left.get(path)) for path in set(kept)|set(left) if kept.get(path)!=left.get(path)})
+        recorded[name]={'runs':ours,'left':kept}
+    if record:Path(record).write_text(json.dumps(recorded,ensure_ascii=False,sort_keys=True))
     runs,_=scene(alchem,{},[['version'],['version','--json']])
     assert runs[0][0]==0 and runs[0][1].startswith('alchem ') and runs[0][2]=='' and set(json.loads(runs[1][1]))=={'version','platform'},runs
     print(f'PASS commands: {count} command lines of help, syntax, doc (the library, files, a project and its packages), docs, agent-guide, agent-install, alx, fmt, the refusals of check and the flags of build, run, check and new in {len(cases())} scenes as {pinned.name} prints them, with the files they write; {runs[0][1].strip()}')
@@ -622,5 +624,5 @@ def scripts(alchem):
 
 
 if __name__=='__main__':
-    if sys.argv[1]=='--against':against(Path(sys.argv[2]).resolve(),Path(sys.argv[3]).resolve())
+    if sys.argv[1]=='--against':against(Path(sys.argv[2]).resolve(),Path(sys.argv[3]).resolve(),sys.argv[sys.argv.index('--record')+1] if '--record' in sys.argv else None)
     else:verify(Path(sys.argv[1]).resolve())
