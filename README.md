@@ -4,9 +4,9 @@
 
 Alchem is experimental. A typical Elixir program compiles as it is written; where a program is only valid because Elixir is dynamic, the compiler says what type to write rather than guessing ([what it takes of Elixir](docs/elixir-parity.md)).
 
-Alchem explores expressive functional syntax, message-passing concurrency and OTP-inspired supervision. Its compiler is written in Alchem and makes executables itself, with no other toolchain ([native/](native/README.md)); the first compiler, written in Go, stays in this repository as the reference the native one is checked against. It is not Elixir or a BEAM implementation.
+Alchem explores expressive functional syntax, message-passing concurrency and OTP-inspired supervision. Its compiler is written in Alchem and makes executables itself, with no other toolchain ([native/](native/README.md)); it is checked against Elixir's answers. It is not Elixir or a BEAM implementation.
 
-**Status:** Experimental working compiler. Supports typed functions and closures, collections, immutable bindings, arithmetic/booleans, conditionals and guarded pattern matching, list operations and maps, pipes, output, assertions, multi-file modules, typed processes with bounded mailboxes, supervision trees, pin patterns, `List`/`Map`/`String` operations, integer conversion, a clock, and formatting/diagnostic tooling. See [benchmarks](docs/benchmarks.md) for measurements against Go.
+**Status:** Experimental working compiler. Supports typed functions and closures, collections, immutable bindings, arithmetic/booleans, conditionals and guarded pattern matching, list operations and maps, pipes, output, assertions, multi-file modules, typed processes with bounded mailboxes, supervision trees, pin patterns, `List`/`Map`/`String` operations, integer conversion, a clock, and formatting/diagnostic tooling.
 
 ## Install
 
@@ -41,7 +41,7 @@ scoop install https://raw.githubusercontent.com/SmithOperatingSolutions/alchem/m
 
 Or download the archive for your platform from [Releases](https://github.com/SmithOperatingSolutions/alchem/releases), unpack it, and put `alchem` on your `PATH`.
 
-Alchem compiles through Go, but you do not need to install Go: when no `go` command is on `PATH`, the first build downloads the pinned Go release into the user cache, checks its SHA-256 and uses it from then on. `alchem version` shows which Go builds use; see [toolchain](docs/tooling.md#the-go-toolchain).
+`alchem` compiles programs to native executables itself: nothing else needs installing, and a compiled program runs on its own.
 
 ## Hello World
 
@@ -73,7 +73,7 @@ defmodule Example do
 end
 ```
 
-Arithmetic uses checked signed 64-bit integers. Overflow and division by zero fail at runtime. Go toolchain builds have a two-minute default deadline; library callers can use `compiler.BuildToContext` for custom cancellation. See the language specification for precedence, scopes, explicit return types and limitations.
+Arithmetic uses checked signed 64-bit integers. Overflow and division by zero fail at runtime. See the language specification for precedence, scopes, explicit return types and limitations.
 
 ## Collections and patterns
 
@@ -193,13 +193,13 @@ alchem build -o system examples/system
 ./system
 ```
 
-See [modules](docs/modules.md), [processes and fault tolerance](docs/runtime.md), and [developer tooling](docs/tooling.md) for complete APIs and explicit ownership/lifecycle contracts. The CLI supports output/target selection, build/shutdown deadlines, structured diagnostics, tracing, and race-enabled builds. Go goroutines share an address space; cancellation is cooperative and does not imply BEAM isolation.
+See [modules](docs/modules.md), [processes and fault tolerance](docs/runtime.md), and [developer tooling](docs/tooling.md) for complete APIs and explicit ownership/lifecycle contracts. The CLI supports output/target selection, build/shutdown deadlines, structured diagnostics, tracing, and race-enabled builds. Processes share one address space; cancellation is cooperative and does not imply BEAM isolation.
 
 ## Architecture
 
-`.alc` source → lexer → parser → AST → semantic analysis → Go code generation → Go compiler → native executable.
+`.alc` source → lexer → parser → type checker → native code generation → native executable, with the runtime written into each executable.
 
-The compiler (`compiler`) and process runtime (`compiler/actor`) are separate packages; the runtime source is embedded and copied into each generated build. Native builds use the Go toolchain, and CI cross-compiles six targets with CGO disabled.
+The compiler and the `alchem` command are written in Alchem (`native/`). The compiler builds itself from its previous release (`native/pinned-compiler.json`), and makes executables for Linux (x86-64 and ARM64), macOS (ARM64) and Windows (x86-64).
 
 ## Roadmap
 
@@ -216,11 +216,11 @@ Since then: constant-time `prepend`, maps with logarithmic updates, string opera
 
 ## Platform validation
 
-CI runs native tests and a CLI smoke test on Linux, Windows and macOS, plus cross-builds for AMD64/ARM64 across all three operating systems. Cross-built artifacts are compilation evidence; native runtime coverage is limited to the runner architectures shown in job logs. See [testing](docs/testing.md) for the matrix, Go versions and current limitations.
+CI builds the compiler from its pinned release and runs its gates on Linux (x86-64 and ARM64), macOS and Windows, holding programs to Elixir's answers. See [testing](native/docs/testing.md).
 
 ## Engineering rules
 
-Define behavior and acceptance criteria; write failing tests first; implement the smallest change; run unit, integration and regression tests; review correctness, security and performance before committing. Document limitations and avoid claiming BEAM-equivalent isolation: Go goroutines share an address space and cannot recover from all fatal runtime failures.
+Define behavior and acceptance criteria; write failing tests first; implement the smallest change; run unit, integration and regression tests; review correctness, security and performance before committing. Document limitations and avoid claiming BEAM-equivalent isolation: processes share one address space and cannot recover from all fatal runtime failures.
 
 See [architecture](docs/architecture.md), [language specification](docs/language-spec.md), and [roadmap](docs/roadmap.md).
 
