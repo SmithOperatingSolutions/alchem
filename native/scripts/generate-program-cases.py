@@ -31,7 +31,9 @@ scripts/record-program-cases.py) is given to Elixir; it prints, smallest
 first, the cases ALCHEM prints otherwise than Elixir, and --keep writes
 each to DIR. It fails where a case gives another value than Elixir's, or
 fails where Elixir gives one, or the other way round; a case where both
-fail and only the message differs is shown and does not fail it. What ALCHEM refuses is not compared, and neither is a case
+fail and only the message differs, or an integer past 64 bits fails in
+alchem where Elixir's grows (a documented difference), is shown and does
+not fail it. What ALCHEM refuses is not compared, and neither is a case
 that is no Elixir program.
 
 The answers the gate holds the cases to are not the pinned compiler's:
@@ -156,8 +158,10 @@ def variables(t):
 # command to ask.
 LIBRARY = ROOT / 'harness/program-library.json.xz'
 # What --elixir leaves out: functions whose difference from Elixir is
-# documented (docs/elixir-parity.md), which would fail every search.
-DOCUMENTED = {'IO.ANSI.format'}
+# documented (docs/elixir-parity.md), which would fail every search; and
+# Enum.find_value, whose callback's some(false) is a value found, and its
+# twin false, which Elixir takes for none.
+DOCUMENTED = {'IO.ANSI.format', 'Enum.find_value'}
 
 
 def library(pinned):
@@ -545,6 +549,9 @@ def against_elixir(alchem, count, seed, keep=None):
     # Where both fail and only what they say differs, the case is a
     # message to mend, not a value: shown, and no failure of the run.
     said = [d for d in differ if all(str(text).startswith('"failed: ') for text in d[2:])]
+    # An integer past 64 bits fails in alchem where Elixir's grows: the
+    # documented difference integer-64-bit, shown and no failure.
+    said += [d for d in differ if d not in said and d[3] == '"failed: integer overflow"' and re.fullmatch(r'-?\d+', d[2].strip('"')) and not -2**63 <= int(d[2].strip('"')) < 2**63]
     wrong = [d for d in differ if d not in said]
     print(f'{len(cases)} of {count} cases are programs alchem takes; {len(asked)} of them are Elixir programs; {len(wrong)} give another value, and {len(said)} fail as Elixir does but say otherwise')
     if len(cases) * 2 < count:
