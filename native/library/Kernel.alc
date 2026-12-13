@@ -845,16 +845,74 @@
 # inspect's text of a rescued exception as Elixir writes it: the struct of
 # its kind, %ArgumentError{message: "..."}, where %Kernel.Raised{kind:
 # ArgumentError, message: "..."} is written.
-#: _raised_texts/1 needs String.split/2 String.split/3 Enum.join/2 Enum.map/2
+#: _raised_texts/1 needs String.split/2 String.split/3 Enum.join/2 Enum.map/2 _raised_fields/2
   def _raised_texts(s: string): string do
     parts = String.split(s, "%Kernel.Raised{kind: ")
     if tl(parts) == [] do s else
       hd(parts) <> Enum.join(Enum.map(tl(parts), fn p ->
         case String.split(p, ", ", [parts: 2]) do
-          [kind, rest] -> "%" <> kind <> "{" <> rest
+          [kind, rest] -> Kernel._raised_fields(kind, rest)
           _ -> p
         end
       end), "")
+    end
+  end
+# The struct of a rescued exception of the runtime whose kind has fields
+# besides its message, as Elixir writes it: KeyError's key and term,
+# CaseClauseError's term and FunctionClauseError's module, function and
+# arity, read back from the message the runtime gave (rest: message:
+# "..."} and what follows, as inspect wrote it). Any other as it is.
+#: _raised_fields/2 needs String.starts_with?/2 Kernel.binary_part/3 IO._string_end/2 _unescaped/3 _raised_held/2
+  def _raised_fields(kind: string, rest: string): string do
+    plain = "%" <> kind <> "{" <> rest
+    if not (kind in ["KeyError", "CaseClauseError", "FunctionClauseError"]) or not String.starts_with?(rest, "message: \"") do plain else
+      body = binary_part(rest, 9, byte_size(rest) - 9)
+      e = IO._string_end(body, 1)
+      held = Kernel._raised_held(kind, Kernel._unescaped(binary_part(body, 1, e - 2), 0, ""))
+      if held == "" do plain else "%" <> kind <> "{" <> held <> binary_part(body, e, byte_size(body) - e) end
+    end
+  end
+#: _raised_held/2 needs String.split/3 String.starts_with?/2 String.ends_with?/2 String.replace/3 Kernel.binary_part/3 _last_split/2
+  def _raised_held(kind: string, m: string): string do
+    case kind do
+      "KeyError" ->
+        case String.split(m, " not found in:\n\n    ", [parts: 2]) do
+          [k, t] -> if String.starts_with?(k, "key ") and String.ends_with?(t, "\n") do "key: " <> binary_part(k, 4, byte_size(k) - 4) <> ", term: " <> String.replace(binary_part(t, 0, byte_size(t) - 1), "\n    ", "\n") <> ", message: nil" else "" end
+          _ -> ""
+        end
+      "CaseClauseError" ->
+        lead = "no case clause matching:\n\n    "
+        if String.starts_with?(m, lead) and String.ends_with?(m, "\n") do "term: " <> String.replace(binary_part(m, byte_size(lead), byte_size(m) - byte_size(lead) - 1), "\n    ", "\n") else "" end
+      _ ->
+        lead = "no function clause matching in "
+        if not String.starts_with?(m, lead) do "" else
+          case Kernel._last_split(binary_part(m, byte_size(lead), byte_size(m) - byte_size(lead)), "/") do
+            [called, arity] ->
+              case Kernel._last_split(called, ".") do
+                [module, function] -> "module: " <> module <> ", function: :" <> function <> ", arity: " <> arity <> ", kind: nil, args: nil, clauses: nil"
+                _ -> ""
+              end
+            _ -> ""
+          end
+        end
+    end
+  end
+# s in two at the last of separator: [before, after], or [s] without one.
+#: _last_split/2 needs String.split/2 Enum.join/2 Enum.drop/2 List.last/2
+  def _last_split(s: string, separator: string): list[string] do
+    parts = String.split(s, separator)
+    if tl(parts) == [] do parts else [Enum.join(Enum.drop(parts, -1), separator), List.last(parts, "")] end
+  end
+# The text a string literal holds, its escapes \n, \t, \" and \\ read, from
+# i on after what is done.
+#: _unescaped/3 needs _unescaped/3 Kernel.binary_part/3
+  def _unescaped(s: string, i: integer, done: string): string do
+    if i >= byte_size(s) do done else
+      b = Sys.byte(Sys.addr(s) + i)
+      if b == 92 and i + 1 < byte_size(s) do
+        n = Sys.byte(Sys.addr(s) + i + 1)
+        Kernel._unescaped(s, i + 2, done <> (if n == 110 do "\n" else (if n == 116 do "\t" else binary_part(s, i + 1, 1) end) end))
+      else Kernel._unescaped(s, i + 1, done <> binary_part(s, i, 1)) end
     end
   end
 #: _requirement_text/1 needs _requirement_text/1 IO._string_end/2 Kernel.binary_part/3 Enum.join/2
