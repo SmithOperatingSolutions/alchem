@@ -258,6 +258,44 @@ def report(systems):
     return '\n'.join(out) + '\n'
 
 
+def seeded(call):
+    """Whether a gate's call takes the seed's frontend or backend; the others
+    take the compiler alone, as verify(compiler) or with more arguments."""
+    return 'frontend' in call or 'backend' in call
+
+
+# The least share of the compiler's functions the gates reach on Linux
+# x86-64, in tenths of a percent (--floor): it may be raised, not lowered.
+FLOOR = 967
+
+
+def share(text):
+    """The functions run and the functions of the first table's Total row
+    of a report: (run, all), or None where there is none."""
+    found = re.search(r'(\d+)/(\d+) \| Total', text)
+    return (int(found.group(1)), int(found.group(2))) if found else None
+
+
+def held(text, floor):
+    """What is wrong of a report against the floor (tenths of a percent):
+    a line, or None."""
+    counted = share(text)
+    if counted is None:
+        return 'the report has no Total row'
+    run, every = counted
+    if run * 1000 < floor * every:
+        return f'the gates reach {run * 100 / every:.1f}% of the compiler\'s functions, under the floor of {floor / 10:.1f}% (FLOOR)'
+    return None
+
+
+def examples():
+    assert seeded('verify(frontend,backend,compiler)') and not seeded('verify(compiler,"checks")') and not seeded('verify(150, compiler=compiler)')
+    table = 'Percentage | Functions run | File\n     97.2% |     3771/3894 | Total\n'
+    assert share(table) == (3771, 3894) and share('') is None
+    assert held(table, 968) is None and 'reach 96.8% of the compiler\'s functions, under the floor of 96.9%' in held(table, 969)
+    assert held('nothing', 1) == 'the report has no Total row'
+
+
 def recorded(compiler, words, jobs, work, seed=None):
     """What the gates give the compiler: each gate is run with a command in
     its place that keeps what it reads and gives it to the compiler."""
@@ -274,14 +312,14 @@ def recorded(compiler, words, jobs, work, seed=None):
     # frontend and backend as well.
     quick.GATES.update(SUITE)
     frontend, backend = seed or (None, None)
-    names = [name for name, call in quick.GATES.items() if (call == 'verify(compiler)' or seed) and (not words or any(w in name for w in words))]
+    names = [name for name, call in quick.GATES.items() if (seed or not seeded(call)) and (not words or any(w in name for w in words))]
     if not seed:
-        print('not run without --seed: ' + ' '.join(name for name, call in quick.GATES.items() if call != 'verify(compiler)'), flush=True)
+        print('not run without --seed: ' + ' '.join(name for name, call in quick.GATES.items() if seeded(call)), flush=True)
     if not names:
         raise SystemExit(f'no gate has one of {words} in its name')
     failed = []
     with ThreadPoolExecutor(max(1, jobs)) as pool:
-        for name, status, elapsed, _ in pool.map(lambda name: quick.run_gate(name, frontend, backend, shim), names):
+        for name, status, elapsed, *_ in pool.map(lambda name: quick.run_gate(name, frontend, backend, shim), names):
             print(f'{elapsed:7.1f}s {"ran " if status == 0 else "FAIL"} {name}', flush=True)
             if status:
                 failed.append(name)
@@ -332,7 +370,9 @@ def main():
     parser.add_argument('--built', type=Path, help='the tests (FILE-0, FILE-1, ...): made and kept there, or used when they are there')
     parser.add_argument('--seed', nargs=2, type=Path, metavar=('FRONTEND', 'BACKEND'), help='with --gates: the gates that take the seed\'s frontend and backend too')
     parser.add_argument('--others', type=int, default=0, metavar='N', help='compile for the other systems too, one program in N')
+    parser.add_argument('--floor', action='store_true', help='fail where the share of the functions the first system runs is under FLOOR')
     args = parser.parse_args()
+    examples()
     if args.gates is None and not (args.search or args.programs):
         parser.error('name the programs: --gates, --search or --programs')
     with tempfile.TemporaryDirectory(prefix='alchem-reach-') as top:
@@ -409,6 +449,13 @@ def main():
             args.keep.mkdir(parents=True, exist_ok=True)
             (args.keep / 'cover.tsv').write_text(kept)
             (args.keep / 'report.txt').write_text(text)
+        if args.floor:
+            wrong = held(text, FLOOR)
+            if wrong:
+                print('FAIL ' + wrong, flush=True)
+                return 1
+            run, every = share(text)
+            print(f'the gates reach {run * 100 / every:.1f}% of the compiler\'s functions, at or above the floor of {FLOOR / 10:.1f}%', flush=True)
     return 0
 
 
