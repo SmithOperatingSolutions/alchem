@@ -121,7 +121,7 @@ RUNS=[('defmodule Main do\n'
   b'{%{1 => 2}, %{3 => 4}}\n',
   b''),
  ('defmodule Main do\n  def main() do\nIO.inspect(List.flatten(Stream.map(1..2, fn x -> [x] end)))\n  end\nend\n', 0, b'[1, 2]\n', b''),
- ('defmodule Main do\n  def main() do\nIO.inspect(List.zip(Stream.map(1..2, fn x -> [x, x] end)))\n  end\nend\n', 0, b'[[1, 2], [1, 2]]\n', b''),
+ ('defmodule Main do\n  def main() do\nIO.inspect(List.zip(Stream.map(1..2, fn x -> [x, x] end)))\n  end\nend\n', 0, b'[{1, 2}, {1, 2}]\n', b''),
  ('defmodule Main do\n  def main() do\nIO.inspect(List.foldl(1..3, 0, fn x, acc -> x + acc end))\n  end\nend\n', 0, b'6\n', b''),
  ('defmodule Main do\n  def main() do\nIO.inspect(List.foldr(MapSet.new([1, 2]), 0, fn x, acc -> x - acc end))\n  end\nend\n', 0, b'-1\n', b''),
  ('defmodule Main do\n  def main() do\nIO.inspect(List.delete(1..3, 2))\n  end\nend\n', 0, b'[1, 3]\n', b''),
