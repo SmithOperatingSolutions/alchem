@@ -150,7 +150,7 @@ assembled source is 851,625 bytes and will pass that.
 parts (`frontend_ir`): each part is the whole module with the bodies of the
 functions outside it replaced by a constant of their type, so every call is
 still checked against the real signature, and each function's IR is taken from
-the part that holds its body. `harness/compiler_entry.py` checks that the IR
+the part that holds its body. the removed seed checked that the IR
 made in three parts equals the IR of the whole source, byte for byte. A single
 function must still fit the parser beside the signatures of all the others.
 
@@ -588,7 +588,7 @@ starts with; a function and a module named in 200,000 bytes compile and
 run; a name of 16,777,215 bytes compiles and one of 16,777,216 is refused. `harness/modules.py` builds a project
 whose imported file is 16,777,217 bytes, with both bundlers, and has both
 refuse a file of 1,073,740,800 bytes, imported or the entry; `harness/file_read.py`
-reads files of 16,777,217 and 1,073,741,824 bytes and is given the error for one byte more. `harness/compiler_entry.py` reads
+reads files of 16,777,217 and 1,073,741,824 bytes and is given the error for one byte more. the removed seed read
 binary standard input of 65,535, 65,536, 1,048,575, 1,048,576, 4,194,303,
 4,194,304 bytes through a compiler entry and is refused past
 1,073,740,799; `harness/input.py` does the same for seed IR V11 at 4,194,303,
