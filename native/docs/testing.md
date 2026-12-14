@@ -35,9 +35,7 @@ files* of `.github/workflows/native.yml` run, with their settings:
    recorded in `harness/`: Elixir's, or alchem's own where a program is no
    Elixir program (the corpus of the references' examples in
    `harness/corpus-cases.json.xz`, `scripts/record-held-cases.py corpus`);
-2. the seed (Go frontend, Rust backend) makes the compiler the pinned
-   release makes, byte for byte;
-3. every derived file is what its generator makes (`verify-derived.py`).
+2. every derived file is what its generator makes (`verify-derived.py`).
 
 On a Linux x86-64 machine `bash scripts/check.sh` runs the same without the
 container. A change to `check.sh` or to those jobs is made to both.
@@ -182,7 +180,7 @@ a fresh checkout, CI's among them, does everything:
 - **Derived files.** `verify-derived.py` skips a generator of Python whose
   inputs (the copied tree but its own files, the linked toolchains by name,
   size and time, the Python) and outputs are those it last made
-  (`build/derived.json`). Generators of Go always run.
+  (`build/derived.json`).
 - **Elixir's answers.** `generate-elixir-programs.py` runs its programs side
   by side and, without `--check`, only those whose `.exs`, `.stdin`,
   recorded answer or Elixir changed (`build/elixir-programs.json`);
@@ -306,7 +304,7 @@ program listed must still fail so, so the list only shrinks.
 
 How much of the library the suites run is measured by the gate `suites`
 (`harness/library_coverage.py`), which holds the
-measure where Go's coverage gate held the Go compiler's. It builds `alchem`
+measure. It builds `alchem`
 from a copy of the library in which every function but Sys's starts by
 writing its number, once per program, to the file `ALCHEM_LIBRARY_COVER`
 names; runs the test files of `tests/fixtures`, the programs of
@@ -343,14 +341,11 @@ programs with it and prints the same report, file by file of
 
 ```sh
 bash scripts/linux-container.sh python3 scripts/compiler-reach.py build/dev/A2 --gates --jobs 4 --keep build/work/reach
-python3 scripts/compiler-reach.py build/dev/A2 --search build/dev/alchem-upstream 2000 1   # the random search's cases
 ```
 
 `--gates` runs the gates with a compiler that keeps every text it is given
 and counts all of them (`--gates maps sets` only the gates so named): those
-of `verify-quick.py`, `core_modules` and `core_tools` of the complete
-suite, and with `--seed FRONTEND BACKEND` the gates that take the seed's
-two as well. A text of more than 1 MiB, the compiler's own source and the
+of `verify-quick.py`. A text of more than 1 MiB, the compiler's own source and the
 commands bundled with it, is left out and counted. The test asks what the
 `alchem` command asks of the compiler: the program, why it is refused when
 it is, and of one program in ten whether it would be taken.
@@ -364,24 +359,22 @@ no system ran.
 On a Mac the gates that emulation fails stop early and count only what
 they compiled until then: the figure to go by is that of a Linux x86-64
 machine, which `.github/workflows/reach.yml` gives once a week and on
-request (`--others 4`, with the seed's gates), as the job's summary and an
+request (`--others 4`), as the job's summary and an
 artifact.
 
 What the gates did not reach of what a program can reach has programs of
-its own in `harness/reached.py` (the gate `reached`), each with what the
-pinned command prints for it. The report still lists functions that
+its own in `harness/reached.py` (the gate `reached`), each with what
+`alchem` prints for it. The report still lists functions that
 compiling a program does not run, for four reasons:
 
 - the ARM64 instruction encoders the compiler itself does not use
   (`a_eor`, `a_ret`, `a_csel` and others of `native-arm64.alc`):
   `harness/arm64.py` calls each and compares its words with the
   assembler's;
-- the arithmetic and the SHA-256 written by steps for the seed's
-  frontend, in whose place every other build has `native-fast.alc` and
-  `native-sha.alc` (`nc_quot256`, the `sh_` functions of
-  `native-macho.alc`, the decoder of `native-x86arm.alc`): the seed's
-  build runs the arithmetic, and CI holds the compiler it makes to the one
-  the pinned release makes. No check runs the SHA-256 by steps;
+- the arithmetic and the SHA-256 written by steps (`nc_quot256`, the `sh_`
+  functions of `native-macho.alc`, the decoder of `native-x86arm.alc`), in
+  whose place every build has `native-fast.alc` and `native-sha.alc`:
+  nothing runs them now that the compiler is not built from a seed;
 - forms of x86-64 code the translator to ARM64 has and the compiler does
   not write (`xa_carry_op`, `xa_add_image`): `harness/x86_to_arm64.py`
   translates instructions of its own;
@@ -390,45 +383,17 @@ compiling a program does not run, for four reasons:
   where a quoted part of a regular expression with a byte that is no
   UTF-8 ends (`rx_qe`: such a source is refused before it).
 
-## Searches against the pinned compiler
+## The random search
 
-Two searches hold the native compiler to the pinned one beyond the cases
-the gates keep, every night in `.github/workflows/search.yml` with the date
-as the seed:
-
-- `scripts/generate-program-cases.py PINNED --search ALCHEM COUNT --seed S`
-  makes random cases from the library's signatures and the forms of the
-  language, a hundred to a program. A case the pinned compiler takes must
-  print the same under both. A case its `check` refuses is checked again
-  alone by both, and the native compiler must refuse it with the same
-  status and say the same: the same message at the same line and column.
-- `scripts/generate-changed-cases.py PINNED --search ALCHEM COUNT --seed S`
-  changes the programs and test files of `tests/fixtures` and `examples`
-  and the examples of the pinned compiler's syntax and library references
-  (the corpus of `verify-darwin.py`) a little (a value in parentheses, a
-  call turned into a pipe, a type left out, a body begun with 600
-  bindings, which is compiled in windows of its environment). The
-  documentation's examples are drawn as often as the other programs
-  together. A program is run with `run` and a test file with `test --seed 1`,
-  each in a directory of its own that is also its `TMPDIR`; the time of
-  day of a Logger line and the length of a test run are not compared. A
-  change the pinned compiler refuses is kept, and the native compiler must
-  refuse it with the same message; not in a program with a `require`,
-  which the native front end does not follow to its end
-  ([spec/alchem-front-end.md](../spec/alchem-front-end.md)). The gate
-  `changed` holds 260 such cases (`harness/changed-cases.json.xz`: 112 of
-  them test files, and requires at least 100 test files and 10 refusals
-  among them), each held to Elixir's answer or, where it is no Elixir
-  program, to `alchem`'s own (`record-changed-cases.py`, below).
-- With `--tools COMPILER N` it changes alchem's own modules (`tools/`) so as
-  well. They call what only the library may, so no pinned command builds
-  them: COMPILER does, as alchem is built, and a driver of
-  `scripts/*-dump.alc` built with the changed module must print what it
-  prints unchanged of four of those programs. A change the compiler
-  refuses is counted, not compared.
-
-`--keep DIR` writes every case that differs. A difference is mended in the
-compiler, with a test of `tests/fixtures` that shows it.
+Every night `.github/workflows/search.yml` runs, with the date as the seed,
+`scripts/generate-program-cases.py --elixir COUNT --seed S`: random cases
+made from the library's signatures (`harness/program-library.json.xz`) and
+the forms of the language, a hundred to a program, each held to what
+Elixir prints for its twin (the program with its types taken away). A case
+alchem gives another value for fails the run; one where both fail with
+another message, or where an integer passes 64 bits (a documented
+difference), is shown and not failed. The job's fuzzing step
+(`fuzz-compiler.py`, below) runs beside it.
 
 ## Fuzzing
 

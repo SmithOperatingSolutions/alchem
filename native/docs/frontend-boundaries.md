@@ -1,5 +1,7 @@
 # Upstream frontend boundary — pinned inspection and probe
 
+> **History.** This inspected the first implementation, a compiler written in Go, whose frontend the seed used. That implementation and the seed are gone.
+
 Inspected production Alchem read-only at commit
 [`0b73f880b108fe5548f79896a91a59a0aa571fda`](https://github.com/SmithOperatingSolutions/alchem/tree/0b73f880b108fe5548f79896a91a59a0aa571fda).
 The native repository's adapter pins that revision with Go module checksums.

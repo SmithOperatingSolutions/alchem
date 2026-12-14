@@ -4,11 +4,11 @@ A compiler for Alchem written in Alchem. It builds native executables for
 Linux x86-64 and Windows x64, and for Linux ARM64 and macOS by translating
 each function, without Go, a C compiler or LLVM in the compilation path. It compiles itself: the
 compiler it builds from its own source builds the same bytes again
-(A1 = A2 = A3). The aim is an Alchem that is self-hosted.
+(A1 = A2 = A3). Alchem is self-hosted: the compiler is built by its previous release.
 
-All 878 counted examples of the syntax and library references give the same
-output, status and errors as programs built by the Go compiler of this
-repository. Where the two still differ, `spec/` says so and why.
+The gates hold the compiler to Elixir's answers wherever a program is one
+Elixir runs, and to its own recorded answers elsewhere; where Alchem differs
+from Elixir, the gates' lists and `docs/elixir-parity.md` say so and why.
 
 ## Build and run
 
@@ -80,8 +80,7 @@ language makes a first stage. The newest three releases of the compiler
 
 `scripts/build-arm64.py` builds the compiler that targets ARM64;
 `scripts/fetch-arm64-tools.sh` fetches QEMU and an assembler to run and check
-its programs on x86-64. The design, and its one known difference from the Go
-compiler's ARM64 programs, are in [spec/arm64.md](spec/arm64.md).
+its programs on x86-64. The design is in [spec/arm64.md](spec/arm64.md).
 
 ## macOS ARM64
 
@@ -104,8 +103,8 @@ python3 scripts/verify-darwin.py build/dev/alchem-compiler-macos   # on macOS
 and that compiler as a Windows program: PE executables whose code is the
 Linux image, its system calls made by a layer over kernel32 and Winsock
 ([spec/windows.md](spec/windows.md)). CI runs it on Windows, where it must
-make itself again byte for byte and its programs print what those of the Go
-compiler print there (`scripts/windows-examples.py`).
+make itself again byte for byte and its programs print what was recorded of
+them there (`scripts/windows-examples.py`).
 
 ## Verification
 
@@ -147,10 +146,9 @@ bash scripts/linux-container.sh python3 scripts/verify-derived.py           # co
 bash scripts/linux-container.sh python3 scripts/verify-derived.py --write   # regenerate what differs
 ```
 
-The complete suite needs ptrace permission for fault injection and register
-measurements; a skip is not a pass. The Go compiler of this repository is the
-reference the gates compare against: they need Go (`mise install go`, `mise
-run fetch`), a build does not.
+Some gates need ptrace permission for fault injection and register
+measurements; a skip is not a pass. Neither a build nor the gates need Go or
+Rust.
 
 ## Documents
 

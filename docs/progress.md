@@ -1,5 +1,8 @@
 # Alchem progress
 
+This is the progress record as it was written at each stage; where it names Go, its runtime or its tests, it is about the first implementation, a compiler written in Go that emitted Go, which is gone. The compiler is now written in Alchem and builds itself ([native/README.md](../native/README.md)).
+
+
 Updated: 2026-11-10
 
 ## Merged baseline
@@ -44,11 +47,11 @@ How to run the suite, the micro-benchmarks and the three-language harness locall
 
 Conventions that have held throughout: each change lands with tests that would have failed before it, performance claims come from the harness with the environment recorded, behaviour changes are stated in the specification in the same commit, and pull requests are rebase-merged after the required `test` check passes.
 
-Known physical/runtime limits are explicit: goroutines share an address space; cancellation is cooperative at generated boundaries and runtime waits; fatal Go runtime errors and blocked OS writes do not acquire BEAM isolation. Maps now update in logarithmic time through a persistent hash trie, and the language has string operations, integer conversion and a clock. Programs can read their arguments, standard input and files. On a hosted runner with all of this merged, Alchem is within 1.5 to 1.7 times Go on processes, messaging, computation and list building, and ahead of Elixir on every workload as a whole program. The open items under "Next" in `roadmap.md` are richer output and faster map updates. Distributed nodes and package registries remain out of scope.
+Known physical/runtime limits are explicit: processes share one address space; cancellation is cooperative at generated boundaries and runtime waits; fatal runtime errors and blocked OS writes do not acquire BEAM isolation. Maps now update in logarithmic time through a persistent hash trie, and the language has string operations, integer conversion and a clock. Programs can read their arguments, standard input and files. On a hosted runner with all of this merged, Alchem is within 1.5 to 1.7 times Go on processes, messaging, computation and list building, and ahead of Elixir on every workload as a whole program. The open items under "Next" in `roadmap.md` are richer output and faster map updates. Distributed nodes and package registries remain out of scope.
 
 ## Usable programs
 
-Go interop (`extern`, `require`), implicit returns, multi-clause functions, floats, string interpolation, structs, sum types, `option`/`result`, generics, additional `String`, `Float`, `File`, `System` and `IO` functions, the typed `Server` behaviour, private functions and versioned remote packages are implemented with fixtures (`clauses`, `text_numbers`, `types`, `stdlib`) and compiler tests, including dependency and package resolution against a file-based module proxy. The minimum Go version is 1.27. `if`/`case` values, supervised servers, type-checked Go bindings (methods, opaque types, structs, variadics, callbacks), equality on type variables and the lock file followed. Fetching from the public module proxy is covered by an opt-in test (`ALCHEM_NETWORK_TESTS=1`). A line that starts with `(`, `[` or `-` now begins a new statement, and string ordering comparisons, previously rejected, are accepted.
+Implicit returns, multi-clause functions, floats, string interpolation, structs, sum types, `option`/`result`, generics, additional `String`, `Float`, `File`, `System` and `IO` functions, the typed `Server` behaviour, private functions and versioned remote packages are implemented with fixtures (`clauses`, `text_numbers`, `types`, `stdlib`) and compiler tests, including dependency and package resolution against a file-based module proxy. The minimum Go version is 1.27. `if`/`case` values, supervised servers, type-checked Go bindings (methods, opaque types, structs, variadics, callbacks), equality on type variables and the lock file followed. Fetching from the public module proxy is covered by an opt-in test (`ALCHEM_NETWORK_TESTS=1`). A line that starts with `(`, `[` or `-` now begins a new statement, and string ordering comparisons, previously rejected, are accepted.
 
 ## Elixir-style library and testing
 

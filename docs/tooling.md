@@ -34,7 +34,7 @@ alchem doc --search chunk          # search functions, modules and topics
 alchem doc lib/cart.alc            # the @moduledoc and @doc text of a file
 ```
 
-`--json` gives structured output for each, `syntax --all` prints every topic and `doc --all Module` every function in full. Every example these commands print is compiled and run by the test suite (`testrunner/docs_test.go`), and a library function without a description and an example fails it.
+`--json` gives structured output for each, `syntax --all` prints every topic and `doc --all Module` every function in full. Every example of the library reference is run by the `elixir_parity` gate (`native/harness/elixir_parity.py`) and compared with what Elixir prints for it.
 
 `alchem agent-install <agent>` writes a short instruction file that tells a coding agent what Alchem is and to run `alchem agent-guide`; the file holds no reference material, so it does not go stale. Agents: `claude`, `cursor`, `windsurf`, `cline`, `copilot` and `agents` (`AGENTS.md`); `--list` shows the path each uses. `--scope user` installs for every project where the agent supports it, `--dir` chooses the directory, and `--force` replaces a file that has been edited. `AGENTS.md` and the Copilot instructions belong to the project, so only a marked block inside them is written and refreshed.
 

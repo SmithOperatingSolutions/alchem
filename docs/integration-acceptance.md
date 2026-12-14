@@ -1,5 +1,8 @@
 # Integrated build/runtime/tooling acceptance
 
+This is the acceptance record of the integration work as the first implementation, a compiler written in Go, met it. That implementation and the tests named below are gone; the same areas are now held by the gates of the self-hosted compiler ([native/docs/testing.md](../native/docs/testing.md)).
+
+
 This PR must demonstrate all of the following with executable tests, rather than only API stubs.
 
 - Multi-file builds: relative imports, qualified module calls/references, one entry point, dependency/duplicate/cycle diagnostics, deterministic loading, source locations across files.

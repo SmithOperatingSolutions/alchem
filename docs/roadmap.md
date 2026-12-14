@@ -1,5 +1,7 @@
 # Development Roadmap
 
+This is the record of the milestones as they were reached. Alchem was first a compiler written in Go that emitted Go; that compiler and its runtime are gone, and the items below that name Go, its packages or its tests are history. The compiler today is written in Alchem and builds itself from its previous release ([native/README.md](../native/README.md)).
+
 ## M1 — Native Hello World
 
 - [x] Initialize Go module and CLI.
@@ -121,18 +123,15 @@ Ratios on the hosted runner at v0.3.0 are 1.7 for processes, 1.5 for messaging, 
 
 ## Working locally
 
-A development machine with Go 1.23 or newer runs everything except the Elixir baselines; with Elixir 1.18 on OTP 27 on `PATH` the harness measures all three languages.
+A development machine needs the Python and Elixir of the repository's `mise.toml`; neither Go nor Rust. From `native/`:
 
 ```sh
-go test -race ./...                        # full suite; about a minute
-go vet ./... && gofmt -l .                 # both must be clean
-go test -race -count=20 ./compiler/actor   # after any runtime concurrency change
-go test -run '^$' -bench . -benchmem ./compiler/actor
-go run ./benchmarks/harness -runs 7        # Alchem, Go and, when installed, Elixir
-go run ./cmd/alchem test tests/testdata    # the Go CLI's contract program
+python3 scripts/verify-quick.py --build-only   # the compiler from its pinned release, A1 == A2
+python3 scripts/verify-quick.py --affected     # the gates a change since main can reach
+python3 scripts/verify-quick.py fixtures       # one gate by name
 ```
 
-Run the harness before and after a performance change on the same machine and record both; figures from different machines are not comparable. The **Benchmarks** workflow remains the reference for the published table.
+[native/docs/testing.md](../native/docs/testing.md) lists every gate and what it holds the compiler to.
 
 ## M7 — Usable programs
 
