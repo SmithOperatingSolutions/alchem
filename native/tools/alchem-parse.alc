@@ -124,6 +124,8 @@ defmodule AlchemParse do
     # Each map type written as Elixir's, %{name: type, ...}: the record it
     # names and its fields in the order written (AlchemTyping.record_mapping).
     records: list[tuple[string, list[tuple[string, string]]]] = []
+    # Whether the arms read are those of else: (...), which a ) ends.
+    parened: boolean = false
   end
 
   def eof(): AlchemLexer.Token do %AlchemLexer.Token{kind: "EOF", text: "", line: 0, column: 0} end
@@ -213,7 +215,7 @@ defmodule AlchemParse do
 
   def ends?(p: P): boolean do
     t = peek(p)
-    if t.kind == "EOF" or t.text == "end" or t.text == "else" do true else
+    if t.kind == "EOF" or t.text == "end" or t.text == "else" or (p.parened and t.kind == ")") do true else
       p.trying > 0 and t.kind == "identifier" and t.text in ["rescue", "catch", "after"] and ahead(p, 1).kind != "=" and ahead(p, 1).kind != ":"
     end
   end
@@ -2434,14 +2436,29 @@ end
       error(why) -> error(why)
     end
   end
-  # Elixir's with ..., do: value.
+  # Elixir's with ..., do: value, and its arms after else: in brackets,
+  # else: (pattern -> value; pattern -> value).
   def with_keyword(p1: P, clauses: list[AlchemJson.J], st: AlchemJson.J): result[tuple[AlchemJson.J, P], string] do
     with ok({then_e, p2}) <- expr_at(adv_n(p1, 3), 0),
-         ok(then_st) <- call_statement(statement(line_of(then_e), column_of(then_e)), then_e) do
-      none_else: list[AlchemJson.J] = []
-      ok({set(st, [{"Arms", made(clauses)}, {"Then", AlchemJson.J.list([then_st])}, {"Else", made(none_else)}, {"Declared", s("do:")}]), p2})
+         ok(then_st) <- call_statement(statement(line_of(then_e), column_of(then_e)), then_e),
+         ok({otherwise, p3}) <- with_keyword_else(p2) do
+      ok({set(st, [{"Arms", made(clauses)}, {"Then", AlchemJson.J.list([then_st])}, {"Else", made(otherwise)}, {"Declared", s("do:")}]), p3})
     else
       error(why) -> error(why)
+    end
+  end
+  def with_keyword_else(p: P): result[tuple[list[AlchemJson.J], P], string] do
+    none_else: list[AlchemJson.J] = []
+    if not keyword_ahead?(p, "else") do ok({none_else, p}) else
+      t = ahead(p, 3)
+      if t.kind != "(" do error(problem(t.line, t.column, "the else: of a with written on one line is its arms in brackets, else: (pattern -> value)")) else
+        with ok({arms, p1}) <- arms_of(%P{adv_n(p, 4) | parened: true}),
+             ok({_, p2}) <- expect(%P{p1 | parened: p.parened}, ")", "") do
+          ok({[set(statement(t.line, t.column), [{"Kind", s("case")}, {"Arms", made(arms)}])], p2})
+        else
+          error(why) -> error(why)
+        end
+      end
     end
   end
   def with_block(p1: P, clauses: list[AlchemJson.J], t: AlchemLexer.Token, st: AlchemJson.J): result[tuple[AlchemJson.J, P], string] do
