@@ -984,6 +984,11 @@ def verify(compiler, part=None):
             for name, source in (('kept_atoms', written), ('kept_atoms_quoted', written.replace(':\u00e9,', ':"\u00e9",').replace(':<<>>,', ':"<<>>",').replace('+: 2', '"+": 2'))):
                 work, done = program(name, source, ['fmt'], None)
                 assert done.returncode == 0 and (work / 'm.alc').read_text() == written, (name, done, (work / 'm.alc').read_text())
+            # A capture or a reference called where it stands keeps its
+            # brackets: &(&1 + 1).(1) would capture what the call gives.
+            called = 'defmodule M do\n  def main() do\n    IO.inspect((&(&1 + 1)).(1))\n    IO.inspect((&String.upcase/1).("x"))\n  end\nend\n'
+            work, done = program('kept_called', called, ['fmt'], None)
+            assert done.returncode == 0 and (work / 'm.alc').read_text() == called, (done, (work / 'm.alc').read_text())
             _, done = program('atom_names', written, ['run'], None)
             assert (done.returncode, done.stdout, done.stderr) == (0, '{:\u00e9, :a@b, :<<>>, :"<|>", [\u00e9: 1, +: 2, a@b: 3, <<>>: 4, "::": 5, \u00e9?: 6]}\n', ''), done
 
