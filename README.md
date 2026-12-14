@@ -98,15 +98,15 @@ Build the example with `alchem build examples/collections.alc`, then run `./coll
 
 ## Collection operations and maps
 
-`map`, `filter` and `reduce` accept typed function references such as `&double`. `prepend`, `concat` and map `put` return new values without mutating their inputs. Maps use `%{"key" => value}` and `map[K,V]` types; `case` arms can add `when` guards.
+`Enum.map`, `Enum.filter` and `Enum.reduce` accept typed function references such as `&double`. `[value | list]`, `Enum.concat` and `Map.put` return new values without mutating their inputs. Maps use `%{"key" => value}` and `map[K,V]` types; `case` arms can add `when` guards.
 
-Try `alchem build examples/operations.alc`, then run `./operations`. The example combines a map/filter/reduce pipeline with an immutable map update and guarded matching. See the specification for callback signatures, map lookup behavior and allocation costs.
+Try `alchem build examples/operations.alc`, then run `./operations`. The example combines an `Enum.map`/`Enum.filter`/`Enum.reduce` pipeline with an immutable map update and guarded matching. See the specification for callback signatures, map lookup behavior and allocation costs.
 
 ## Inline callbacks
 
 ```elixir
 factor = 3
-values = [1,2] |> map(fn(n: integer): integer do
+values = [1,2] |> Enum.map(fn(n: integer): integer do
   return n*factor
 end)
 assert(values == [3,6])
