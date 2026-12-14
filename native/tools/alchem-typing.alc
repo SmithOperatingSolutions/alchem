@@ -13092,7 +13092,10 @@ defmodule AlchemTyping do
       tried = one(%Ctx{c | notes: scratch}, e, scope, "", %Flow{f | inferring: false, infer: ""})
       Agent.stop(scratch)
       case tried do
-        ok({found, _}) -> if found == "option[" <> t <> "]" do found else t end
+        # (And of a function's result, which is walked again with what is
+        # learned, true or false here and another atom there: an atom, as
+        # Elixir's booleans are.)
+        ok({found, _}) -> if found == "option[" <> t <> "]" or (f.shaping and t == "boolean" and found == "atom") do found else t end
         error(_) -> t
       end
     end
@@ -13351,6 +13354,12 @@ defmodule AlchemTyping do
     results = Enum.filter(shapes, fn s -> result_shape?(s) end)
     numbers = length(shapes) >= 2 and Enum.all?(shapes, fn sh -> plain_shape?(sh) end)
     maybe = length(shapes) == 2 and "nil" in shapes and length(tagged) == 0
+  # Atoms, among them nil, true and false, which are atoms as Elixir's
+  # are: an atom, no union (:ok here and nil there, false and :yes).
+  def atoms_shapes?(shapes: list[string]): boolean do
+    atomic = fn(sh: string): boolean do String.starts_with?(sh, ":") or sh == "atom" end
+    Enum.all?(shapes, fn sh -> atomic.(sh) or sh == "nil" or sh == "boolean" end) and Enum.any?(shapes, atomic)
+  end
     numbers or maybe or (tagged != [] and length(results) < length(shapes))
   end
   # Shapes that are each a tuple of a tag and values of the same types,
@@ -13405,7 +13414,7 @@ defmodule AlchemTyping do
       # nil, which makes it a value that may be nil.)
       # (Nor :ok and nil, what an if without an else whose block ends in
       # IO.puts gives: an atom, as an fn's is.)
-      if length(shapes) < 2 or (message_type() in shapes and not ("nil" in shapes)) or not literal_shapes?(shapes) or alike_tuples?(shapes) or Enum.all?(shapes, fn sh -> String.starts_with?(sh, ":") or sh == "atom" end) or Enum.sort(shapes) == [":ok", "nil"] or tx(fun, "Type") != "void" or local_name(fun) == "main" or tx(fun, "Test") != "" do [] else
+      if length(shapes) < 2 or (message_type() in shapes and not ("nil" in shapes)) or not literal_shapes?(shapes) or alike_tuples?(shapes) or atoms_shapes?(shapes) or tx(fun, "Type") != "void" or local_name(fun) == "main" or tx(fun, "Test") != "" do [] else
         # (An integer here and a float there: a number, the library's
         # union that holds either, which arithmetic takes: number_value.)
         # (Plain values of several types, a string here and an integer
