@@ -885,6 +885,23 @@ end
 
   # Whether an arm starts here: a pattern and -> or when; in a cond, a
   # condition and ->.
+  # Whether the list the tokens begin with is followed by -> or when.
+  def rescue_listed?(tokens: list[AlchemLexer.Token], depth: integer): boolean do
+    case tokens do
+      [] -> false
+      [t | rest] ->
+        if t.kind == "[" do rescue_listed?(rest, depth + 1) else
+          if t.kind == "]" and depth == 1 do
+            case rest do
+              [n | _] -> n.kind == "->" or n.text == "when"
+              [] -> false
+            end
+          else
+            if t.kind == "]" do rescue_listed?(rest, depth - 1) else rescue_listed?(rest, depth) end
+          end
+        end
+    end
+  end
   def arm_start?(given: P): boolean do
     p = %P{given | probing: true}
     if p.cond_arms do
@@ -893,8 +910,10 @@ end
         ok({_, p1}) -> peek(p1).kind == "->"
       end
     else
-      # A rescue's e in Module -> starts an arm too.
-      rescued = peek(p).kind == "identifier" and ahead(p, 1).text == "in" and (ahead(p, 2).kind == "[" or (ahead(p, 2).kind == "identifier" and (ahead(p, 3).kind == "->" or ahead(p, 3).text == "when")))
+      # A rescue's e in Module -> starts an arm too, and e in [A, B] ->
+      # (where -> or when follows the list: x in [1, 2] beginning an arm's
+      # body is its value).
+      rescued = peek(p).kind == "identifier" and ahead(p, 1).text == "in" and ((ahead(p, 2).kind == "[" and rescue_listed?(Enum.drop(p.rest, 2), 0)) or (ahead(p, 2).kind == "identifier" and (ahead(p, 3).kind == "->" or ahead(p, 3).text == "when")))
       # and a catch's kind, value ->.
       classed = (peek(p).kind == "identifier" or peek(p).kind == "atom") and ahead(p, 1).kind == "," and arm_start?(adv_n(p, 2))
       if rescued or classed do true else
