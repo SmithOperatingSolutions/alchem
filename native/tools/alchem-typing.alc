@@ -1347,7 +1347,16 @@ defmodule AlchemTyping do
             else ok({p, rebound(c, j, scope, p.name, typ)}) end
           end
         end
-      "literal" -> if p.vkind != typ do error(at(j, "pattern type does not match " <> typ)) else ok({p, scope}) end
+      "literal" ->
+        # (true or false over an atom: the atom, as Elixir's booleans are
+        # atoms; the compiler is given :true, -49.)
+        if p.vkind == "boolean" and typ == "atom" do
+          word = if p.truth do "true" else "false" end
+          note(c, Note.tagged(current_source(c), num(j, "Line"), num(j, "Column"), word <> "\u{1E}:" <> word, -49))
+          ok({raw(AlchemJson.put(j, "Value", AlchemJson.put_all(AlchemParse.literal("atom"), [{"Text", AlchemJson.str(word)}]))), scope})
+        else
+          if p.vkind != typ do error(at(j, "pattern type does not match " <> typ)) else ok({p, scope}) end
+        end
       "list" ->
         case list_elem(typ) do
           none -> error(at(j, "list pattern requires list value"))
@@ -2034,7 +2043,9 @@ defmodule AlchemTyping do
           if want != "" and t != want and not fills_hint?(t, want) do
             # A value that may be nil where its value is wanted, as Elixir
             # uses it: the value (present).
-            if (t == "option[" <> want <> "]" and present(c, e, "Kernel._present")) or (want == "option[" <> t <> "]" and present(c, e, "some")) or maybe_switch(c, e, t, want) or switches_of(c, e, t, want) or present_switch(c, e, t, want) or plain_switch(c, e, t, want) do ok({want, next}) else
+            # (And true and false where an atom is, as Elixir's are atoms:
+            # the atom, Kernel._boolean_atom; a list of them, each.)
+            if (t == "option[" <> want <> "]" and present(c, e, "Kernel._present")) or (want == "option[" <> t <> "]" and present(c, e, "some")) or (want == "atom" and t == "boolean" and not Map.has_key?(scope, "#exact") and present(c, e, "Kernel._boolean_atom")) or (want == "list[atom]" and t == "list[boolean]" and not Map.has_key?(scope, "#exact") and present(c, e, "Kernel._boolean_atoms")) or maybe_switch(c, e, t, want) or switches_of(c, e, t, want) or present_switch(c, e, t, want) or plain_switch(c, e, t, want) do ok({want, next}) else
             # A union that holds a value of the type found is what the
             # value is made, as Elixir takes 5 where a timeout is expected.
             case plain_variant(c, want, t) do
@@ -2597,9 +2608,26 @@ defmodule AlchemTyping do
       error(_) -> false
     end
   end
-  def listed(c: Ctx, e: AlchemJson.J, scope: map[string, string], given: string, f: Flow): result[tuple[string, Flow], tuple[string, string]] do
+  def listed(c: Ctx, e: AlchemJson.J, scope: map[string, string], given0: string, f: Flow): result[tuple[string, Flow], tuple[string, string]] do
+    given = if given0 == "" and (atoms_with_booleans?(c, its(e, "Args"), scope, f) or booleans_onto_atoms?(c, e, scope, f)) do "atom" else given0 end
     case given == "" and not Map.has_key?(scope, "bound@" <> spot(e)) and mixed_list_noted(c, e, scope, f) do
       _ -> list_items(c, e, scope, nil_listed(c, e, scope, given, f), f)
+    end
+  end
+  # [true, :a, nil] with no type expected: atoms, true and false (and nil),
+  # a list of atoms, as Elixir's booleans are atoms (ex_typed gives each
+  # boolean its atom).
+  # [true | atoms]: booleans put onto a list of atoms.
+  def booleans_onto_atoms?(c: Ctx, e: AlchemJson.J, scope: map[string, string], f: Flow): boolean do
+    if null?(e, "Right") or its(e, "Args") == [] do false else
+      Enum.all?(its(e, "Args"), fn v -> shape_of(c, v, scope, f) in ["boolean", "nil"] end) and quietly(c, g(e, "Right"), scope, "", f) == some("list[atom]")
+    end
+  end
+  def atoms_with_booleans?(c: Ctx, items: list[AlchemJson.J], scope: map[string, string], f: Flow): boolean do
+    if length(items) < 2 do false else
+      shapes = Enum.map(items, fn v -> shape_of(c, v, scope, f) end)
+      atomic = fn(sh: string): boolean do sh == "atom" or (String.starts_with?(sh, ":") and not String.contains?(sh, "{")) end
+      Enum.all?(shapes, fn sh -> sh == "boolean" or sh == "nil" or atomic.(sh) end) and "boolean" in shapes and Enum.any?(shapes, fn sh -> atomic.(sh) end)
     end
   end
   # [1, nil, 3] with no type expected: values of one type among nils, as
@@ -2954,7 +2982,10 @@ defmodule AlchemTyping do
       # (A tuple or another key among keys of plain types is not one of
       # them: Binary.switch holds plain values alone.)
       if key0 == "" and several_unplain?(c, keys, scope, f) do fail(e, "a map's keys are of several types only where each is an integer, float, string, atom or boolean; these mix " <> Enum.join(key_kinds(c, keys, scope, f), " and ") <> " (spec/alchem-mixed-keys.md)") else
-      start: result[tuple[string, string, list[string], Flow], tuple[string, string]] = ok({key0, nil_valued(c, e, scope, value0, f), none_strings(), f})
+      # (Values of atoms, true and false (and nil) are atoms, as Elixir's
+      # booleans are: atoms_with_booleans?.)
+      valued = if value0 == "" and atoms_with_booleans?(c, its(e, "Args"), scope, f) do "atom" else nil_valued(c, e, scope, value0, f) end
+      start: result[tuple[string, string, list[string], Flow], tuple[string, string]] = ok({key0, valued, none_strings(), f})
       done = Enum.reduce(Enum.zip(keys, its(e, "Args")), start, fn {k, v}, sofar ->
         case sofar do
           error(s) -> error(s)
@@ -4020,7 +4051,13 @@ defmodule AlchemTyping do
           end
       end
     else
-      case ex(c, left, scope, side_want(left, right, tx(e, "Op")), false, f) do
+      # (A list of booleans joined to a list of atoms is one of atoms, as
+      # Elixir's booleans are atoms: ex_typed makes each its atom.)
+      # (So a boolean compared with an atom is compared as the atom it is,
+      # true == :true.)
+      atoms_joined = tx(e, "Op") == "++" and quietly(c, left, scope, "", f) == some("list[boolean]") and quietly(c, right, scope, "", f) == some("list[atom]")
+      atoms_compared = tx(e, "Op") in ["==", "!=", "===", "!=="] and quietly(c, right, scope, "", f) == some("atom") and quietly(c, left, scope, "", f) == some("boolean")
+      case ex(c, left, scope, if atoms_joined do "list[atom]" else (if atoms_compared do "atom" else side_want(left, right, tx(e, "Op")) end) end, false, f) do
         error(s) -> error(s)
         ok({a1r, next}) ->
           # (A message on the left: the one value the operator takes that
@@ -8820,7 +8857,7 @@ defmodule AlchemTyping do
                     ok({head == "fn" and length(parts) - 1 == arity and atom_result_fits?(arg, List.last(parts, ""), entry.name), b, known})
                   none ->
                     if not String.contains?(param, "enum[") and tvars(param, none_strings()) == [] do
-                      case ex(c, arg, scope, param, false, f) do
+                      case ex(c, arg, Map.put(scope, "#exact", ""), param, false, f) do
                         error({"skip", why}) -> error({"skip", why})
                         error(_) -> ok({false, b, known})
                         ok(_) -> ok({true, b, known})
@@ -12157,6 +12194,12 @@ defmodule AlchemTyping do
             note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), "", -11))
             typed("boolean", f1)
           else
+          # (is_boolean of an atom: whether it is true or false, which are
+          # atoms, Kernel._atom_boolean, -49.)
+          if n == "is_boolean" and typ == "atom" do
+            note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), "is_boolean\u{1E}Kernel._atom_boolean", -49))
+            typed("boolean", f1)
+          else
             answer = case n do
               "is_integer" -> typ == "integer"
               "is_float" -> typ == "float"
@@ -12180,6 +12223,7 @@ defmodule AlchemTyping do
             end
             note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), if answer do "true" else "false" end, -10))
             typed("boolean", f1)
+          end
           end
           end
           end
@@ -12215,7 +12259,8 @@ defmodule AlchemTyping do
     end
     # (A value of nils only, [nil] or %{k: nil}, holds the atom: nil where
     # it is there too, _absent_atom.)
-    made = if n == "is_nil" and inner == "atom" do "Kernel._absent_atom" else if n == "is_nil" do "Kernel._absent" else if n == "is_atom" do (if own do "Kernel._always" else "Kernel._absent" end) else if own do "Kernel._given" else "" end end end end
+    # (is_boolean of an atom that may be nil: whether it is true or false.)
+    made = if n == "is_nil" and inner == "atom" do "Kernel._absent_atom" else if n == "is_nil" do "Kernel._absent" else if n == "is_atom" do (if own do "Kernel._always" else "Kernel._absent" end) else if n == "is_boolean" and inner == "atom" do "Kernel._atom_boolean_held" else if own do "Kernel._given" else "" end end end end end
     if made == "" do note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), "false", -10)) else note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), made, -4)) end
     typed("boolean", f)
   end
@@ -12265,8 +12310,10 @@ defmodule AlchemTyping do
   # form: the form of a function of several the call's arguments fit.
   # A trial typing: the type, "" where it fails, or the stop where the walk
   # does not follow it.
+  # (A form is picked by the types its arguments are of: a boolean fits no
+  # form of an atom here, #exact, which ex_typed reads.)
   def trial(c: Ctx, e: AlchemJson.J, scope: map[string, string], want: string, f: Flow): result[string, tuple[string, string]] do
-    case ex(c, e, scope, want, false, f) do
+    case ex(c, e, Map.put(scope, "#exact", ""), want, false, f) do
       ok({t, _}) -> ok(t)
       error({"skip", why}) -> error({"skip", why})
       error(_) -> ok("")
