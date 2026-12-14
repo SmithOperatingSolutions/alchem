@@ -960,12 +960,26 @@ def verify(compiler, part=None):
                      ('undigits_set', 'Integer.undigits(MapSet.new([1]), 2)', 'm.alc:3:33: expected list[integer], found set[integer]: Enum.to_list makes a list of it'),
                      ('undigits_stream', 'Integer.undigits(Stream.map([1], fn d -> d end))', 'm.alc:3:33: expected list[integer], found stream[integer]: Enum.to_list makes a list of it'),
                      ('flatten_stream', 'List.flatten(Stream.map([[1]], fn d -> d end))', 'argument type mismatch for List.flatten: expected list[list[a]], found stream[list[integer]]: Enum.to_list makes a list of it'),
+                     # List.flatten takes out every level of lists, as
+                     # Elixir's does, of a list of one type: lists nested
+                     # to different depths, and nil beside lists (of which
+                     # Elixir's keeps nil and takes out the lists), are
+                     # refused with why, as is a tail of another type.
+                     ('flatten_mixed', 'List.flatten([1, [2, [3]]])', "m.alc:3:37: expected integer, found list[integer]: a list holds values of one type, so List.flatten is given lists nested to one depth, not values beside lists of them as Elixir's may be"),
+                     ('flatten_shallow', 'List.flatten([[[1]], [2]])', "m.alc:3:38: expected list[integer], found integer: a list holds values of one type, so List.flatten is given lists nested to one depth, not values beside lists of them as Elixir's may be"),
+                     ('flatten_nil', 'List.flatten([nil, [1]])', "m.alc:3:29: List.flatten of lists that hold nil beside lists, list[option[list[integer]]]: Elixir's keeps each nil and takes the values out of the lists beside it, which Alchem's does not; write [] where nil stands"),
+                     ('flatten_tail', 'List.flatten([[1]], [[2]])', 'm.alc:3:37: expected integer, found list[integer]: List.flatten puts its tail after the values as it is, so the tail is a list of those values'),
                      ('zip_stream', 'List.zip(Stream.map([[1]], fn d -> d end))', 'argument type mismatch for List.zip: expected list[list[a]], found stream[list[integer]]: Enum.to_list makes a list of it'),
                      ('zip_ranges', 'List.zip([1..2, 3..4])', 'argument type mismatch for List.zip: expected list[a], found Range: Enum.to_list makes a list of it'),
                      ('delete_range_hint', 'List.delete(1..3, 2)', 'm.alc:3:29: argument type mismatch for List.delete: expected list[a], found Range: Enum.to_list makes a list of it')]
             for name, call, said in cases:
                 _, done = program('refused-' + name, f'defmodule M do\n  def main() do\n    IO.inspect({call})\n  end\nend\n', ['check'], None)
                 assert done.returncode != 0 and said in done.stdout + done.stderr, (name, done.stdout, done.stderr)
+            # Nor are values of a union that may be lists, which Elixir's
+            # flatten takes the values out of too.
+            _, done = program('refused-flatten_union', 'defmodule M do\n  @type t :: integer | list(integer)\n  @spec f() :: [t]\n  def f(), do: [1, [2, 3]]\n  def main() do\n    IO.inspect(List.flatten(f()))\n  end\nend\n', ['check'], None)
+            said = "m.alc:6:29: List.flatten of list[M.t], whose values may be lists: Elixir's takes the values out of those lists too, which Alchem's does not; make each value a list first (a case of what it may be) and flatten that"
+            assert done.returncode != 0 and said in done.stdout + done.stderr, ('flatten_union', done.stdout, done.stderr)
 
         def refused_atom_names():
             # A name beyond ASCII Elixir does not read, of two scripts or of

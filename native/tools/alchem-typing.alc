@@ -9455,7 +9455,7 @@ defmodule AlchemTyping do
             # found and tested so.)
             truthy_ref = referenced and Map.has_key?(scope, "#truthy@" <> spot(written_arg))
             plain_scope = Map.delete(scope, "#truthy@" <> spot(written_arg))
-            got = if referenced do maybe_reference(c, written_arg, tx(written_arg, "Name"), lambda_argument(c, arg, if truthy_ref do Map.put(plain_scope, "#open-result", "") else plain_scope end, param, vars, b, now)) else
+            got0 = if referenced do maybe_reference(c, written_arg, tx(written_arg, "Name"), lambda_argument(c, arg, if truthy_ref do Map.put(plain_scope, "#open-result", "") else plain_scope end, param, vars, b, now)) else
             if kind == "lambda" or kind == "capture" do lambda_argument(c, arg, scope, param, vars, b, now) else
               chosen = chosen_reference(c, arg, param, vars, b)
               expected00 = if resolved?(param, vars, b) do instantiate(param, vars, b) else emptied(c, chosen, args, entry, scope, vars, b, now) end
@@ -9470,7 +9470,11 @@ defmodule AlchemTyping do
               expected2 = if expected1 == "" and untyped_named?(c, chosen) do instantiate(param, vars, b) else expected1 end
               # (A case, if, cond or try of plain values of several types
               # given as it is, IO.inspect(try ... end): as when bound.)
-              expected = blocked_argument(c, chosen, expected2, scope, now)
+              expected3 = blocked_argument(c, chosen, expected2, scope, now)
+              # (List.flatten's list, of values under any levels of lists:
+              # typed as it is where a list of lists of the values it
+              # gives is not what it is, flat_read.)
+              expected = if entry.name == "List.flatten" and i == 0 and expected3 != "" and not empty_literal?(chosen) and quietly(c, chosen, scope, expected3, now) == none and quietly(c, chosen, scope, "", now) != none do "" else expected3 end
               # ({:ok, value} an accumulator starts from, of a result
               # (tuple_started): the tuple, given to the library's function
               # that makes it a result of that reason.)
@@ -9488,10 +9492,11 @@ defmodule AlchemTyping do
               end
             end
             end
+            got = if entry.name == "List.flatten" do flat_given(c, arg, i, got0) else got0 end
             case got do
               error(s) -> error(s)
               ok({t, next}) ->
-                case unify(param, message_read(c, arg, t, param, vars, b), vars, b) do
+                case unify(param, flat_read(entry.name, i, message_read(c, arg, t, param, vars, b)), vars, b) do
                   some(b1) -> ok({b1, next})
                   none ->
                     case (if referenced and truthy_function(c, written_arg, t, instantiate(param, vars, b), scope) do unify(param, instantiate(param, vars, b), vars, b) else none end) do
@@ -9759,6 +9764,53 @@ defmodule AlchemTyping do
       note(c, Note.named(sent_key(c, shape, held), held))
     end
     e
+  end
+  # List.flatten takes out every level of lists, as Elixir's does: its
+  # list, of values of one type under any levels of lists, is read as a
+  # list of lists of those values, which it gives a list of
+  # (NativeGenerics.nu_flat compiles it so). A list of values of a type
+  # variable stays as it is: the variable may stand for lists.
+  def flat_read(name: string, i: integer, t: string): string do
+    inner = flat_innermost(t)
+    lists = name == "List.flatten" and i == 0 and list_elem(t) != none and not holed?(t)
+    if not lists or (list_elem(t) == some(inner) and tvar?(inner)) do t else "list[list[" <> inner <> "]]" end
+  end
+  # What List.flatten's list is typed, refused with why where Elixir's
+  # flatten is given what Alchem's is not: lists nested to different
+  # depths, [1, [2, [3]]], which a list of one type is not, and nil or a
+  # union's values beside lists, [nil, [1]], whose lists Elixir's takes the
+  # values out of too. A tail (i 1) is put after the values as it is.
+  def flat_given(c: Ctx, arg: AlchemJson.J, i: integer, got: result[tuple[string, Flow], tuple[string, string]]): result[tuple[string, Flow], tuple[string, string]] do
+    case got do
+      ok({t, _}) ->
+        inner = flat_innermost(t)
+        if i == 0 and String.starts_with?(inner, "option[list[") do error(at(arg, "List.flatten of lists that hold nil beside lists, " <> t <> ": Elixir's keeps each nil and takes the values out of the lists beside it, which Alchem's does not; write [] where nil stands")) else
+          if i == 0 and list_held?(c, inner) do error(at(arg, "List.flatten of " <> t <> ", whose values may be lists: Elixir's takes the values out of those lists too, which Alchem's does not; make each value a list first (a case of what it may be) and flatten that")) else got end
+        end
+      error({"found", said}) ->
+        case Regex.run(~r/^(\d+:\d+: expected (.+), found (.+))$/, said) do
+          some([_, whole, wanted, given]) ->
+            why = if i == 0 do "a list holds values of one type, so List.flatten is given lists nested to one depth, not values beside lists of them as Elixir's may be" else "List.flatten puts its tail after the values as it is, so the tail is a list of those values" end
+            if wanted != given and flat_innermost(wanted) == flat_innermost(given) do error({"found", whole <> ": " <> why}) else got end
+          _ -> got
+        end
+      _ -> got
+    end
+  end
+  # Whether a value of the type may be a list: a union with a variant that
+  # holds one.
+  def list_held?(c: Ctx, t: string): boolean do
+    {head, _} = split(t)
+    case Map.get(c.types, head) do
+      some(d) -> Enum.any?(Enum.with_index(d.variants), fn {v, i} -> v.tag == "" and headed_field?(c, t, i, "list") end)
+      none -> false
+    end
+  end
+  def flat_innermost(t: string): string do
+    case list_elem(t) do
+      some(x) -> flat_innermost(x)
+      none -> t
+    end
   end
   # The type an argument is taken as: the one value a message holds where
   # the parameter takes that (message_held), else its own.
