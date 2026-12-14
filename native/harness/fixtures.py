@@ -904,6 +904,10 @@ def verify(compiler, part=None):
                      ('keyword_update', keyed + '    IO.inspect(%{m | d: :f})\n', 'm.alc:4:22: a key written key: in an update of a map whose keys are of several types: write it :key => (spec/alchem-mixed-keys.md)'),
                      ('map_new', keyed + '    IO.inspect(Map.new(m, fn {k, v} -> {k, v} end))\n', 'm.alc:4:16: Map.new of a map whose keys are of several types is not taken yet (spec/alchem-mixed-keys.md)'),
                      ('set_keys', keyed + '    IO.inspect(MapSet.new(Map.keys(m)))\n', 'm.alc:4:16: MapSet.new of values of several types (integers, floats, strings, atoms or booleans together) is not taken: a set holds values of one type (spec/alchem-mixed-keys.md)'),
+                     # A map of values of several types read with a key
+                     # that is not written: the values of plain types
+                     # alone, as one read gives one type.
+                     ('record_variable_key', '    m = %{a: [1], b: "x"}\n    k = :a\n    IO.inspect(m[k])\n', "m.alc:5:17: a key that is not written reads a map whose values are of several types, list[integer], string: Alchem gives such a read one type, of the values' if they are of plain types; write the key, m[:key], or a case of the key"),
                      ('inspect_limit', keyed + '    IO.inspect(m, limit: 2)\n', 'm.alc:4:5: a map whose keys are of several types is inspected with no options, or with pretty:, width: and label:, in a map, list or tuple: found it in map[Binary.switch,atom] (spec/alchem-mixed-keys.md)')]
             for name, body, said in cases:
                 _, done = program('refused-' + name, 'defmodule M do\n  def main() do\n' + body + '  end\nend\n', ['check'], None)

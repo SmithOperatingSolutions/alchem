@@ -1754,12 +1754,16 @@ defmodule AlchemTagged do
   end
   # opts[:key] over a keyword list (-67, AlchemTyping.index):
   # Keyword.get(opts, :key).
-  def keyed_edits(text: string, starts: map[integer, integer], exprs: list[tuple[integer, integer, string, integer, integer, integer, integer]], noted: list[tuple[string, integer, integer, string, integer]]): list[Edit] do
-    made = Enum.map(Enum.uniq(noted), fn {_, line, column, kind, fields} ->
+  def keyed_edits(text: string, starts: map[integer, integer], exprs: list[tuple[integer, integer, string, integer, integer, integer, integer]], noted: list[tuple[string, integer, integer, string, integer]], module: string, tables: list[Declared]): list[Edit] do
+    made = Enum.map(Enum.uniq(noted), fn {_, line, column, held, fields} ->
+      # (The kind, then for -60 the function the key is read with.)
+      kind = hd(String.split(held, "\u{1F}"))
       case extent_of(text, starts, exprs, kind, Integer.to_string(line), Integer.to_string(column)) do
         some({from, to}) ->
           bracket = bracket_before(text, to - 2, 0)
-          if bracket < 0 or AlchemLexer.byte(text, to - 1) != 93 do [] else keyed_made(text, from, bracket, to, fields) end
+          if bracket < 0 or AlchemLexer.byte(text, to - 1) != 93 do [] else
+            if fields == -60 do [%Edit{start: from, stop: from, text: "Kernel._keyed_read("}, %Edit{start: bracket, stop: bracket + 1, text: ", "}, %Edit{start: to - 1, stop: to, text: ", " <> typed_template(Enum.at(String.split(held, "\u{1F}"), 1, ""), module, tables) <> ")"}] else keyed_made(text, from, bracket, to, fields) end
+          end
         none -> []
       end
     end)
@@ -1829,6 +1833,13 @@ defmodule AlchemTagged do
   # The function a key is looked up with, around what is written (the
   # value before the bracket may be made anew itself); a record's field;
   # nil for a field the record does not have.
+  # Text the checker wrote with types between U+0018, each written as the
+  # compiler names it (AlchemTyping.record_read).
+  def typed_template(made: string, module: string, tables: list[Declared]): string do
+    if not String.contains?(made, "\u{18}") do made else
+      Enum.join(Enum.map(Enum.with_index(String.split(made, "\u{18}")), fn {part, i} -> if rem(i, 2) == 1 do compiled_type(part, module, tables) else part end end), "")
+    end
+  end
   def keyed_made(text: string, from: integer, bracket: integer, to: integer, fields: integer): list[Edit] do
     if fields == -71 do [%Edit{start: from, stop: to, text: "Kernel._nothing(" <> AlchemLexer.part(text, from, bracket) <> ")"}] else
       if fields == -70 do [%Edit{start: bracket, stop: to, text: "." <> String.trim_leading(String.trim(AlchemLexer.part(text, bracket + 1, to - 1)), ":")}] else
@@ -2899,7 +2910,7 @@ defmodule AlchemTagged do
     # is listed later, so its constructor stands first; of two that reach
     # as far, the one noted later, which is the outer.)
     wrapped = Enum.map(Enum.uniq(here), fn {_, line, column, constructor, fields} ->
-      if fields == -2 do (if around_or?(here, line, column) do [] else wrap_edits(text, starts, exprs, line, column, alike_written(constructor, module, tables)) end) else
+      if fields == -2 do (if around_or?(here, line, column) do [] else wrap_edits(text, starts, exprs, line, column, typed_template(alike_written(constructor, module, tables), module, tables)) end) else
         if fields == -3 do narrowed_edits(text, offset(text, starts, line, column), constructor) else [] end
       end
     end)
@@ -2998,7 +3009,7 @@ defmodule AlchemTagged do
     end)
     # (opts[:key] is written anew whole, a name and an atom: before the
     # wraps, which stand around it.)
-    keyed = keyed_edits(text, starts, exprs, Enum.filter(Enum.uniq(here), fn {_, _, _, _, fields} -> fields <= -67 and fields >= -71 end))
+    keyed = keyed_edits(text, starts, exprs, Enum.filter(Enum.uniq(here), fn {_, _, _, _, fields} -> (fields <= -67 and fields >= -71) or fields == -60 end), module, tables)
     all = declarations ++ kept ++ calls ++ modules ++ options ++ keyed ++ emptied_edits(text, starts, here) ++ port_edits(text, starts, here) ++ wraps ++ serving ++ impl_edits(text) ++ somed_edits(text, starts, here) ++ led_edits(text, starts, here)
     outside = Enum.filter(all, fn e -> rescued_bind?(e) or not Enum.any?(settled, fn s -> e.start >= s.start and e.stop <= s.stop and not (e.start == s.start and e.stop == s.stop) and not closes_before?(e, s) and not wraps_settled?(e, s, all) end) end)
     # (%Name{...} written as the struct's whole name, which a function a

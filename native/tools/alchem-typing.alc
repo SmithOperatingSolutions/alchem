@@ -4539,6 +4539,13 @@ defmodule AlchemTyping do
           note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), tx(e, "Kind"), -67))
           typed("option[" <> keyed <> "]", next)
         else
+        # (m[k] of a record with a key not written: record_read.)
+        if String.starts_with?(collection, "AlchemRecords.") and literal_atom(right) == "" and tx(e, "Elem") != "1" do
+          case field_types(c, collection, 0) do
+            some({d, types}) -> record_read(c, e, collection, d, types, right, nojson(), "index", scope, next)
+            none -> fail(e, "indexing requires a list or tuple")
+          end
+        else
         if keyed_other?(c, e, collection) do keyed_other(c, e, scope, collection, next) else
         case ex(c, right, scope, key, false, next) do
           error(s) -> error(s)
@@ -4569,7 +4576,89 @@ defmodule AlchemTyping do
         end
         end
         end
+        end
     end
+  end
+
+  # m[k], Map.get(m, k) and Map.get(m, k, default) of a map of values of
+  # several types, a record, with a key that is not written, as Elixir's:
+  # the value of the key, or nil (or the default) for a key it has not.
+  # The values are of one type where the fields' are, or are atoms and
+  # booleans, an atom (nil for none); else of plain types, a switch's value
+  # (nil the atom). The compiler is given a function of the record and the
+  # key, a case of the key over its fields (types between U+0018, which
+  # AlchemTagged writes as it names them): m[k] is Kernel._keyed_read(m, k,
+  # function) (-60), Map.get Kernel._keyed_read or _keyed_default (-4, and
+  # the function after the last argument, -2 with U+001A). Values of other
+  # types are refused with what to write (write a type).
+  def record_read(c: Ctx, e: AlchemJson.J, record: string, d: Decl, types: list[string], key: AlchemJson.J, default: AlchemJson.J, mode: string, scope: map[string, string], f: Flow): result[tuple[string, Flow], tuple[string, string]] do
+    case ex(c, key, scope, "atom", false, f) do
+      error(s) -> error(s)
+      ok({_, f1}) ->
+        real = not String.starts_with?(record, "AlchemRecords.")
+        named = Enum.map(d.fields, fn fd -> fd.name end) ++ (if real do ["__struct__"] else [] end)
+        typed_all = types ++ (if real do ["atom"] else [] end)
+        bases = Enum.map(typed_all, fn t -> record_base(t) end)
+        optional = Enum.any?(typed_all, fn t -> held_type(t) != none end)
+        plains = Enum.uniq(Enum.map(bases, fn t -> if t == "boolean" do "atom" else t end end))
+        switch = length(plains) > 1
+        shown = Enum.join(Enum.uniq(typed_all), ", ")
+        written = if mode == "index" do "m[:key]" else "Map.get(m, :key)" end
+        maybe_boolean = Enum.any?(typed_all, fn t -> held_type(t) == some("boolean") end)
+        if maybe_boolean or (switch and (optional or not Enum.all?(plains, fn t -> t in ["integer", "float", "string", "atom"] end))) do
+          fail(e, "a key that is not written reads a map whose values are of several types, " <> shown <> ": Alchem gives such a read one type, of the values' if they are of plain types; write the key, " <> written <> ", or a case of the key")
+        else
+          base = hd(plains)
+          module = ":\"Elixir." <> String.replace(d.local, "__dot__", ".") <> "\""
+          given = if mode != "get3" do ok({"", f1}) else record_default(c, default, scope, if switch do "" else base end, switch, f1) end
+          case given do
+            error(s) -> error(s)
+            ok({dt, f2}) ->
+              # (With a default, the value itself where no field may be
+              # nil, else the value that may be nil, nil kept.)
+              plain = mode == "get3" and not optional
+              result = if switch do "Binary.switch" else (if plain do base else "option[" <> base <> "]" end) end
+              arms = Enum.map(Enum.zip(named, typed_all), fn {name, t} -> record_arm(name, t, module, base, switch, plain) end)
+              missing = if mode == "get3" do (if switch do record_value(dt, "d__", base, true) else (if plain do "d__" else "some(d__)" end) end) else (if switch do "Binary.Switch__tagged.__atom__1(:nil)" else "none" end) end
+              made = "fn(r__: \u{18}" <> record <> "\u{18}, k__: atom" <> (if mode == "get3" do ", d__: \u{18}" <> dt <> "\u{18}" else "" end) <> "): \u{18}" <> result <> "\u{18} do case k__ do " <> Enum.join(arms ++ ["_ -> " <> missing], "; ") <> " end end"
+              if mode == "index" do
+                note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), tx(e, "Kind") <> "\u{1F}" <> made, -60))
+              else
+                note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), if mode == "get3" do "Kernel._keyed_default" else "Kernel._keyed_read" end, -4))
+                present(c, List.last(its(e, "Args"), nojson()), "\u{1A}, " <> made)
+              end
+              typed(result, f2)
+          end
+        end
+    end
+  end
+  def record_base(t: string): string do
+    case held_type(t) do
+      some(x) -> x
+      none -> t
+    end
+  end
+  # The default of Map.get of a record with a key not written: of the
+  # values' type, or of a plain type where they are a switch's.
+  def record_default(c: Ctx, default: AlchemJson.J, scope: map[string, string], want: string, switch: boolean, f: Flow): result[tuple[string, Flow], tuple[string, string]] do
+    case ex(c, default, scope, want, false, f) do
+      error(s) -> error(s)
+      ok({dt, f2}) -> if switch and not (dt in ["integer", "float", "string", "atom", "boolean"]) do found(default, "the default of Map.get of a map whose values are of several plain types is of a plain type too, found " <> dt) else ok({dt, f2}) end
+    end
+  end
+  # The arm of a field: its atom, then its value as the read gives it.
+  def record_arm(name: string, t: string, module: string, base: string, switch: boolean, plain: boolean): string do
+    read = if name == "__struct__" do module else "r__." <> name end
+    atom = ":" <> (if AlchemLexer.compiler_name?(name) do name else AlchemLexer.go_quote(name) end)
+    value = if plain do record_value(t, read, base, switch) else
+      if held_type(t) != none do read else (if switch do record_value(t, read, base, true) else "some(" <> record_value(t, read, base, false) <> ")" end) end
+    end
+    atom <> " -> " <> value
+  end
+  # A value of type t as one of the read's: a switch's, or a boolean as
+  # the atom it is.
+  def record_value(t: string, v: string, base: string, switch: boolean): string do
+    if switch do "Binary.Switch__tagged.__" <> t <> "__1(" <> v <> ")" else (if t == "boolean" and base == "atom" do "Kernel._boolean_atom(" <> v <> ")" else v end) end
   end
 
   # An if or case used as a value: its branches' last expressions are what
@@ -9343,6 +9432,8 @@ defmodule AlchemTyping do
       note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), tx(e, "Kind") <> "\u{1F}" <> listed, -56))
       typed("list[atom]", f)
     else
+      # (Map.get with a key that is not written: record_read.)
+      if key == "" and name == "Map.get" and length(given) in [2, 3] do record_read(c, e, struct_type_of(c, first, scope, f), d, types, Enum.at(given, 1, nojson()), Enum.at(given, 2, nojson()), if length(given) == 3 do "get3" else "get" end, scope, f) else
       if key == "" do error(at(e, name <> " of a struct takes a written atom key")) else
         held = case Enum.find_index(d.fields, fn fd -> fd.name == key end) do
           some(i) -> Enum.at(types, i, "")
@@ -9350,6 +9441,14 @@ defmodule AlchemTyping do
         end
         struct_map_typed(c, e, name, module, key, held, first, given, scope, f)
       end
+      end
+    end
+  end
+  # The type of the struct or record given, as the checker names it.
+  def struct_type_of(c: Ctx, first: AlchemJson.J, scope: map[string, string], f: Flow): string do
+    case quietly(c, first, scope, "", f) do
+      some(t) -> t
+      none -> ""
     end
   end
   def struct_defaulted(c: Ctx, e: AlchemJson.J, default: AlchemJson.J, scope: map[string, string], f: Flow): result[tuple[string, Flow], tuple[string, string]] do
