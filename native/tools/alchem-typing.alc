@@ -6534,7 +6534,10 @@ defmodule AlchemTyping do
       some({ps, result}) -> typed("fn[" <> Enum.join(ps ++ [result], ",") <> "]", f)
       none ->
         rewritten = builtin_reference(c, e)
-        if not Map.has_key?(c.functions, n) and tx(rewritten, "Kind") == "capture" do reference_noted(c, e, n, Map.has_key?(scope, "#invoked"), maybe_reference(c, e, n, ex(c, rewritten, scope, want, false, f))) else
+        # (Where no function type is expected nor said by a later call, a
+        # function of the library of one form: the types it takes.)
+        lone = if fn_parts(want) == none and not Map.has_key?(scope, "fn@" <> spot(e)) and not Map.has_key?(scope, "fn@" <> spot(rewritten)) do lone_library_want(c, n, tx(e, "Op")) else "" end
+        if not Map.has_key?(c.functions, n) and tx(rewritten, "Kind") == "capture" do reference_noted(c, e, n, lone != "" or Map.has_key?(scope, "#invoked"), maybe_reference(c, e, n, ex(c, rewritten, scope, if lone != "" do lone else want end, false, f))) else
           case Map.get(c.functions, n) do
             none -> tested_reference(c, e, n, want, f)
             some(fun0) ->
@@ -6577,8 +6580,30 @@ defmodule AlchemTyping do
     end
   end
 
+  # &String.length/1 where no function type is expected, in a map, a list
+  # or a tuple, or given to a function of the program that takes any
+  # value: a function of the library of one form of that arity, whose
+  # parameters' types are written (fixed, the table's L rows), takes
+  # those; its result is what the call gives. "" for any other.
+  def lone_library_want(c: Ctx, n: string, op: string): string do
+    case Integer.parse(op) do
+      ok(arity) ->
+        key = n <> "/" <> op
+        written = case fixed(n) do
+          some({ps, _}) -> if length(ps) == arity do ps else none_strings() end
+          none ->
+            case Map.get(c.t.libs, key) do
+              some(lib) -> if lib.vars == [] and Map.get(c.t.overloads, key, none_strings()) == [] and length(lib.params) == arity do lib.params else none_strings() end
+              none -> none_strings()
+            end
+        end
+        if written == [] or not Enum.all?(written, fn t -> concrete?(t) end) do "" else "fn[" <> Enum.join(written ++ ["?"], ",") <> "]" end
+      error(_) -> ""
+    end
+  end
   # A reference to a function of the library typed where nothing else
-  # tells the compiler its types, (&String.upcase/1).(x): it is given the
+  # tells the compiler its types, (&String.upcase/1).(x) or one of those:
+  # it is given the
   # function that calls it, its types written (-78).
   def reference_noted(c: Ctx, e: AlchemJson.J, n: string, told: boolean, made: result[tuple[string, Flow], tuple[string, string]]): result[tuple[string, Flow], tuple[string, string]] do
     case made do

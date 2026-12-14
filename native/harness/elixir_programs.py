@@ -38,7 +38,6 @@ PROGRAMS = ROOT / 'tests/elixir'
 WRITTEN = {
     'closures': 'a function bound to a name whose only call passes a value bound later by a case pattern (flag_of = fn flag -> flag end, called flag_of.(flag) inside case {3, true} do {captured, flag} -> ...), so nothing gives its parameter a type where it is bound',
     'core_library': 'MapSet.new() bound without a type, its element type learned from a later put',
-    'default_function': 'a capture of a library function in a map or a list (%{"a" => &String.length/1}, [&String.upcase/1]) where nothing asks for a function of its type, so nothing gives it one',
     'file_writes': 'a function bound to a name whose parameter is a function, called with an fn literal (run = fn g -> g.("f") end), so nothing gives its parameter a type where it is made',
     'reduce_typed_start': 'an untyped function given to Enum.reduce as &record/2 from %{} or [], whose body reads its accumulator (Map.get(counts, n, 0), map_size(counts), Enum.count(items)), so nothing gives its parameters a type',
     'ranges_keys': 'File.stream!(path, [:append]) as what Stream.into writes into',
