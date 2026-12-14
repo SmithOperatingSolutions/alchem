@@ -146,6 +146,46 @@ defmodule AlchemLexer do
     (c >= 9 and c <= 13) or c == 32 or c == 133 or c == 160 or c == 5760 or (c >= 8192 and c <= 8202) or c == 8232 or c == 8233 or c == 8239 or c == 8287 or c == 12288
   end
   def atom_start?(c: integer): boolean do c == 95 or ascii_letter?(c) end
+  # What may begin a name Elixir reads as an atom or a key: an ASCII letter,
+  # _, or a character beyond ASCII that is no space (which characters of
+  # those a name may hold, identifier_read says).
+  def name_start?(c: integer): boolean do atom_start?(c) or (c >= 128 and not space?(c)) end
+  # Where such a name ends from i: letters, digits, _ and @, and characters
+  # beyond ASCII that are no space; then one ? or ! (as Elixir's
+  # tokenizer reads an atom or a key: :a@b, :é?).
+  def atom_name_end(s: string, i: integer): integer do
+    stop = atom_name_run(s, i)
+    if byte(s, stop) == 63 or byte(s, stop) == 33 do stop + 1 else stop end
+  end
+  def atom_name_run(s: string, i: integer): integer do
+    if i >= byte_size(s) do i else
+      {c, size} = rune(s, i)
+      if atom_start?(c) or digit?(c) or c == 64 or (c >= 128 and not space?(c)) do atom_name_run(s, i + size) else i end
+    end
+  end
+  def ascii?(text: string): boolean do
+    Enum.all?(bytes_of(text), fn b -> b < 128 end)
+  end
+  # A name beyond ASCII as Elixir reads it: the micro sign taken for mu,
+  # then in normalization form C; and only one Elixir writes after a colon
+  # as it is, which the inspection of atoms says by Elixir's own tables of
+  # identifiers (spec/atom-ranges.json): its characters those Unicode
+  # allows in names, of one script, or each run between two _ of one.
+  # (A key's message says it written "aб": 1, an atom's :"aб".)
+  def identifier_read(text: string, keyed: boolean): result[string, string] do
+    if ascii?(text) do ok(text) else
+      read = String.normalize(String.replace(text, "\u{B5}", "\u{3BC}"), :nfc)
+      if inspect(String.to_atom(read)) == ":" <> read do ok(read) else
+        written = if keyed do go_quote(text) <> ":" else ":" <> go_quote(text) end
+        error("invalid " <> (if keyed do "key " else "atom :" end) <> text <> ": Elixir reads a name beyond ASCII only of the letters and marks Unicode allows in names, of one script, or each run between two _ of one; write it between quote marks, " <> written)
+      end
+    end
+  end
+  # A plain name the compiler reads after a colon or before a key's colon
+  # as it is: ASCII letters, digits and _, then one ? or !.
+  def compiler_name?(text: string): boolean do
+    byte_size(text) > 0 and atom_start?(byte(text, 0)) and ascii?(text) and not String.contains?(text, "@")
+  end
   # A character after which a colon does not begin an atom.
   def atom_before?(c: integer): boolean do
     atom_start?(c) or digit?(c) or c in [41, 93, 125, 63, 33, 34] or c >= 128
@@ -519,6 +559,17 @@ defmodule AlchemLexer do
     i = at.i
     line = at.line
     col = at.col
+    keyed = if r == 35 or r == 34 do 0 else bare_key_end(at, r) end
+    named = if keyed > 0 or r == 35 or r == 34 do 0 else named_key_end(at, r) end
+    if keyed > 0 or named > 0 do
+      # (A key the compiler reads between quote marks, +: or a@b:, is the
+      # string it stands for, as "+": is; a name beyond ASCII is a name.
+      # Each is so written for the compiler: atoms_quoted.)
+      case identifier_read(part(s, i, max(keyed, named)), true) do
+        ok(text) -> ok(add(at, if keyed > 0 do "string" else "identifier" end, if keyed > 0 do go_quote(text) else text end, line, col, max(keyed, named), col + runes(s, i, max(keyed, named))))
+        error(why) -> error(problem(line, col, why))
+      end
+    else
     if r == 35 do
       stop = case index_of(s, i, 10) do
         -1 -> at.n
@@ -541,6 +592,7 @@ defmodule AlchemLexer do
           end
         end
       end
+    end
     end
   end
 
@@ -752,12 +804,12 @@ defmodule AlchemLexer do
   # keywords and :: read as before.
   def operator_atom(s: string, i: integer, n: integer): integer do
     if i > 0 and (atom_before?(byte(s, i - 1)) or byte(s, i - 1) == 58) do 0 else
-      found = Enum.find(operator_atoms(), fn op -> i + 1 + byte_size(op) <= n and part(s, i + 1, i + 1 + byte_size(op)) == op end)
+      found = Enum.find(operator_names(), fn op -> i + 1 + byte_size(op) <= n and part(s, i + 1, i + 1 + byte_size(op)) == op end)
       stop = case found do
         some(op) -> i + 1 + byte_size(op)
         none -> 0
       end
-      if stop > 0 and (stop == n or byte(s, stop) in [44, 32, 125, 41, 93, 10, 13]) do stop else 0 end
+      if stop > 0 and (stop == n or byte(s, stop) in [44, 32, 125, 41, 93, 10, 13, 9, 59]) do stop else 0 end
     end
   end
   # A parameter's default that is no constant, def f(x, g \\ fn a -> a end):
@@ -1433,10 +1485,58 @@ defmodule AlchemLexer do
         end
     end
   end
-  # Elixir's operators that are atoms when written after a colon, the
-  # longest first.
-  def operator_atoms(): list[string] do
-    ["===", "!==", "&&&", "|||", "^^^", "<<<", ">>>", "~~~", ">=", "=<", "==", "/=", "<=", "!=", "&&", "||", "<>", "++", "--", "|>", "=~", "..", "<-", "->", "\\\\", "+", "-", "*", "/", "<", ">", "!", "^", "@", "&", "|"]
+  # All that Elixir reads after a colon as an operator's atom, and before a
+  # key's colon as its key (:<<>>, %{}: 1), the longest first; and :=< and
+  # :/=, which the lexer has read as atoms though Elixir reads neither.
+  def operator_names(): list[string] do
+    ["<<>>", "..//", "<<<", ">>>", "<<~", "~>>", "<~>", "<|>", "+++", "---", "&&&", "|||", "^^^", "~~~", "===", "!==", "%{}", "...",
+     "==", "!=", "<=", ">=", "=<", "/=", "&&", "||", "<>", "++", "--", "**", "<-", "->", "|>", "=~", "<~", "~>", "..", "{}", "\\\\",
+     "+", "-", "*", "/", "<", ">", "!", "^", "@", "&", "|", "=", ".", "%"]
+  end
+  # Whether Elixir writes an atom after a colon as it is (Macro.inspect_atom):
+  # a name as Elixir reads one (identifier_read), or an operator but those
+  # it writes between quote marks.
+  def plain_atom?(text: string): boolean do
+    if name_start?(elem(rune(text, 0), 0)) and atom_name_end(text, 0) == byte_size(text) do
+      identifier_read(text, false) == ok(text)
+    else text in operator_names() and not (text in ["<|>", "^^^", "~~~", "=<", "/="]) end
+  end
+  # A key Elixir reads that the compiler reads only between quote marks: an
+  # operator (+: 1, <<>>: 2) after what a key may follow, or a name holding
+  # @ or a character beyond ASCII (a@b: 1, é: 1), or fn or end, each before
+  # a colon and a space. Where it ends, or 0 for none.
+  def bare_key_end(at: At, r: integer): integer do
+    s = at.s
+    i = at.i
+    keyed = fn(stop: integer): boolean do byte(s, stop) == 58 and (stop + 1 >= at.n or byte(s, stop + 1) in [32, 9, 10, 13]) end
+    if name_start?(r) do
+      stop = atom_name_end(s, i)
+      # (And fn: and end:, which the compiler reads as its words. A name
+      # beyond ASCII alone may be a typed parameter's, wörter: list[string]:
+      # its token is a name, named_key_end.)
+      if keyed.(stop) and (String.contains?(part(s, i, stop), "@") or part(s, i, stop) in ["fn", "end"]) do stop else 0 end
+    else
+      after_key = case at.tokens do
+        [last | _] -> last.kind in ["[", "(", "{", "%{", ",", "|"]
+        [] -> false
+      end
+      found = if after_key do Enum.find(operator_names(), fn op -> not (op in ["=<", "/="]) and starts?(s, i, op) and keyed.(i + byte_size(op)) end) else none end
+      case found do
+        some(op) -> i + byte_size(op)
+        none -> 0
+      end
+    end
+  end
+
+  # A name beyond ASCII before a colon and a space, é: 1 or a typed
+  # parameter's wörter: list[string]: where it ends, or 0 for none. Its
+  # token is the name as Elixir reads it (identifier_read).
+  def named_key_end(at: At, r: integer): integer do
+    if r < 128 and not atom_start?(r) do 0 else
+      stop = atom_name_end(at.s, at.i)
+      written = part(at.s, at.i, stop)
+      if byte(at.s, stop) == 58 and (stop + 1 >= at.n or byte(at.s, stop + 1) in [32, 9, 10, 13]) and not ascii?(written) and not String.contains?(written, "@") do stop else 0 end
+    end
   end
 
   # A definition written with do: and ended by a ; before another on its
@@ -1526,9 +1626,13 @@ defmodule AlchemLexer do
   # :end and :fn and the operators (:-, :==, :->), which Elixir reads
   # without quotes: written between them, :"do" and :"-", which the compiler
   # reads as the same atoms. A text with none is left as it is unscanned.
+  # So too an atom or a key of a name holding @ or a character beyond
+  # ASCII, :é and é:, and a key that is an operator, +:, which the lexer
+  # reads (bare_key_end) as the string it stands for: written "é": and
+  # "+":, with the name as Elixir reads it (identifier_read).
   def atoms_quoted(text: string): string do
-    marks = [":do", ":end", ":fn", ":-", ":+", ":*", ":/", ":=", ":!", ":<", ":>", ":&", ":|", ":^", ":@", ":\\", ":.", ":~"]
-    if not Enum.any?(marks, fn m -> String.contains?(text, m) end) do text else
+    marks = [":do", ":end", ":fn", ":-", ":+", ":*", ":/", ":=", ":!", ":<", ":>", ":&", ":|", ":^", ":@", ":\\", ":.", ":~", ":{", ":%"]
+    if not (Enum.any?(marks, fn m -> String.contains?(text, m) end) or not ascii?(text) or Regex.match?(~r/[A-Za-z0-9_]@|[-+*\/<>!^@&|=\\.%}~]:\s/, text)) do text else
       case scan(text) do
         error(_) -> text
         ok({tokens, _}) ->
@@ -1538,14 +1642,32 @@ defmodule AlchemLexer do
             {next, [{length(sofar) + 1, next} | sofar]}
           end)
           firsts = Map.new(lines)
-          words = ["do", "end", "fn"] ++ operator_atoms()
+          words = ["do", "end", "fn"] ++ operator_names()
+          keys = named_keys(tokens)
           edits = Enum.flat_map(tokens, fn t ->
-            if t.kind != "atom" or not (t.text in words) do [] else
-              at = place_of(text, Map.get(firsts, t.line, 0), t.column)
-              written = at + 1 + byte_size(t.text)
-              if byte(text, at) != 58 or written > byte_size(text) or part(text, at + 1, written) != t.text do [] else
-                [{at, written, ":\"" <> String.replace(t.text, "\\", "\\\\") <> "\""}]
+            if t.kind == "identifier" do
+              # (A key é: is a name to the lexer: one in a list, a map, a
+              # tuple or a call's arguments, but a head's typed parameter.)
+              if not MapSet.member?(keys, {t.line, t.column}) do [] else
+                at = place_of(text, Map.get(firsts, t.line, 0), t.column)
+                stop = index_of(text, at, 58)
+                if stop < 0 do [] else [{at, stop, go_quote(t.text)}] end
               end
+            else
+            if t.kind == "string" do
+              # (A key written bare, é: or +:, is no string written so.)
+              at = place_of(text, Map.get(firsts, t.line, 0), t.column)
+              stop = index_of(text, at, 58)
+              if byte(text, at) == 34 or stop < 0 do [] else [{at, stop, t.text}] end
+            else
+            if t.kind != "atom" or String.starts_with?(t.text, "\"") or (not (t.text in words) and compiler_name?(t.text)) do [] else
+              at = place_of(text, Map.get(firsts, t.line, 0), t.column)
+              written = if t.text in words and operator_atom(text, at, byte_size(text)) > 0 do operator_atom(text, at, byte_size(text)) else atom_name_end(text, at + 1) end
+              if byte(text, at) != 58 or byte(text, at + 1) == 34 or written > byte_size(text) or written <= at + 1 do [] else
+                [{at, written, ":" <> go_quote(t.text)}]
+              end
+            end
+            end
             end
           end)
           case edits do
@@ -1554,6 +1676,27 @@ defmodule AlchemLexer do
           end
       end
     end
+  end
+  # The places of the names beyond ASCII that are keys, é: 1: each before
+  # a colon, after the bracket or comma of a list, a map, a tuple or a
+  # call's arguments, but those of a function's head (def f(wörter: ...),
+  # fn(x: ...)), whose names are typed parameters.
+  def named_keys(tokens: list[Token]): set[tuple[integer, integer]] do
+    start: tuple[list[boolean], list[Token], list[tuple[integer, integer]]] = {[], [], []}
+    {_, _, found} = Enum.reduce(Enum.zip(tokens, Enum.drop(tokens, 1) ++ [%Token{kind: "EOF", text: "", line: 0, column: 0}]), start, fn {t, next}, {open, before, sofar} ->
+      head = case before do
+        [last, earlier | _] -> (last.kind == "identifier" and last.text == "fn") or (last.kind == "identifier" and earlier.kind == "identifier" and earlier.text in ["def", "defp", "defmacro", "defmacrop", "defguard", "defguardp"])
+        [last] -> last.kind == "identifier" and last.text == "fn"
+        [] -> false
+      end
+      opened = if t.kind in ["(", "[", "{", "%{"] do [t.kind == "(" and head | open] else if t.kind in [")", "]", "}"] do Enum.drop(open, 1) else open end end
+      keyed = t.kind == "identifier" and next.kind == ":" and not ascii?(t.text) and open != [] and not hd(open) and (case before do
+        [last | _] -> last.kind in ["[", "(", "{", "%{", ",", "|"]
+        [] -> false
+      end)
+      {opened, Enum.take([t | before], 2), if keyed do [{t.line, t.column} | sofar] else sofar end}
+    end)
+    MapSet.new(found)
   end
   def rest(at: At, r: integer, size: integer, two: string): result[At, string] do
     s = at.s
@@ -1565,10 +1708,12 @@ defmodule AlchemLexer do
       ended = operator_atom(s, i, at.n)
       ok(add(at, "atom", part(s, i + 1, ended), line, col, ended, col + ended - i))
     else
-    if r == 58 and i + 1 < at.n and atom_start?(byte(s, i + 1)) and (i == 0 or not atom_before?(byte(s, i - 1))) do
-      stop = atom_end(s, i + 2)
-      stop2 = if byte(s, stop) == 63 or byte(s, stop) == 33 do stop + 1 else stop end
-      ok(add(at, "atom", part(s, i + 1, stop2), line, col, stop2, col + stop2 - i))
+    if r == 58 and i + 1 < at.n and name_start?(elem(rune(s, i + 1), 0)) and (i == 0 or not atom_before?(byte(s, i - 1))) do
+      stop = atom_name_end(s, i + 1)
+      case identifier_read(part(s, i + 1, stop), false) do
+        ok(text) -> ok(add(at, "atom", text, line, col, stop, col + runes(s, i, stop)))
+        error(why) -> error(problem(line, col, why))
+      end
     else
       if two == "<>" do ok(add(at, "operator", "<>", line, col, i + 2, col + 2)) else
         if two == "->" do ok(add(at, "->", "->", line, col, i + 2, col + 2)) else

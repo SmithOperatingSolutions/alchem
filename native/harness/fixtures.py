@@ -967,6 +967,26 @@ def verify(compiler, part=None):
                 _, done = program('refused-' + name, f'defmodule M do\n  def main() do\n    IO.inspect({call})\n  end\nend\n', ['check'], None)
                 assert done.returncode != 0 and said in done.stdout + done.stderr, (name, done.stdout, done.stderr)
 
+        def refused_atom_names():
+            # A name beyond ASCII Elixir does not read, of two scripts or of
+            # a character Unicode allows in no name, is refused with its
+            # place, as an atom and as a key, and what to write instead;
+            # alchem fmt writes atoms and keys as mix format does (é: and
+            # +: bare, <|> between quote marks), and so reads them back.
+            said = ': Elixir reads a name beyond ASCII only of the letters and marks Unicode allows in names, of one script, or each run between two _ of one; write it between quote marks, '
+            cases = [('atom_scripts', 'IO.inspect(:a\u0431)', 'm.alc:3:16: unsupported syntax: invalid atom :a\u0431' + said + ':"a\u0431"'),
+                     ('key_scripts', 'IO.inspect([a\u0431: 1])', 'm.alc:3:17: unsupported syntax: invalid key a\u0431' + said + '"a\u0431":'),
+                     ('atom_subscript', 'IO.inspect(:x\u2081)', 'm.alc:3:16: unsupported syntax: invalid atom :x\u2081' + said + ':"x\u2081"')]
+            for name, call, text in cases:
+                _, done = program('refused-' + name, f'defmodule M do\n  def main() do\n    {call}\n  end\nend\n', ['check'], None)
+                assert done.returncode != 0 and text in done.stdout + done.stderr, (name, done.stdout, done.stderr)
+            written = 'defmodule M do\n  def main() do\n    IO.inspect({:\u00e9, :a@b, :<<>>, :"<|>", [\u00e9: 1, +: 2, a@b: 3, <<>>: 4, "::": 5, \u00e9?: 6]})\n  end\nend\n'
+            for name, source in (('kept_atoms', written), ('kept_atoms_quoted', written.replace(':\u00e9,', ':"\u00e9",').replace(':<<>>,', ':"<<>>",').replace('+: 2', '"+": 2'))):
+                work, done = program(name, source, ['fmt'], None)
+                assert done.returncode == 0 and (work / 'm.alc').read_text() == written, (name, done, (work / 'm.alc').read_text())
+            _, done = program('atom_names', written, ['run'], None)
+            assert (done.returncode, done.stdout, done.stderr) == (0, '{:\u00e9, :a@b, :<<>>, :"<|>", [\u00e9: 1, +: 2, a@b: 3, <<>>: 4, "::": 5, \u00e9?: 6]}\n', ''), done
+
         def refused_indexed():
             # A list is not indexed with [ ], as Elixir's Access indexes
             # none (ArgumentError when run): refused with its place and
@@ -1407,7 +1427,7 @@ def verify(compiler, part=None):
         ran += [(lambda i=i: tests(i, True)) for i in range(len(parts) if counts and every else 0)]
         ran += [lambda: elixir(True)] if compares and counts and every else []
         checked = [(lambda path=path: check(path)) for path in alone]
-        checked += [references, held, kept, kept_guards, kept_fitting, kept_functions, kept_forms, kept_spelled, kept_typed, kept_with, settled, kept_keyword_blocks, refused_logic, refused_keys, refused_tested, refused_not_lists, refused_indexed, refused_builtins, refused_raised, refused_fetch_mixed, together, regexes, flunk_marks, fetched, kv]
+        checked += [references, held, kept, kept_guards, kept_fitting, kept_functions, kept_forms, kept_spelled, kept_typed, kept_with, settled, kept_keyword_blocks, refused_logic, refused_keys, refused_tested, refused_not_lists, refused_indexed, refused_atom_names, refused_builtins, refused_raised, refused_fetch_mixed, together, regexes, flunk_marks, fetched, kv]
         checked += [refused_tuples]
         checked += [refused_apart, refused_defaults, refused_calendar]
         checked += [refused_unwritten, refused_signed, refused_asked]
