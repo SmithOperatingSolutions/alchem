@@ -2559,7 +2559,9 @@ defmodule AlchemTyping do
           none -> in_plain(c, e, scope, f)
         end
       "invoke" -> if truth(g(e, "Left"), "Undotted") do fail(g(e, "Left"), "a function a field holds is called with a dot, as Elixir calls it: v.run.(x), where v.run(x) calls a function of a module") else if tx(g(e, "Left"), "Kind") == "lambda" and length(its(g(e, "Left"), "Params")) == length(its(e, "Args")) and Enum.any?(its(g(e, "Left"), "Params"), fn q -> tx(q, "Type") == "" end) do lambda_invoked(c, e, scope, f) else
-        if tx(g(e, "Left"), "Kind") != "name" and quietly(c, g(e, "Left"), scope, "", f) == none do callee_invoked(c, e, scope, f) else
+        # (Of an if, a case, a capture or a call: what may hold functions
+        # nothing else types.)
+        if tx(g(e, "Left"), "Kind") in ["value", "capture", "funcref", "call"] and quietly(c, g(e, "Left"), scope, "", f) == none do callee_invoked(c, e, scope, f) else
         case ex(c, g(e, "Left"), scope, "", false, f) do
           error(s) -> error(s)
           ok({callee0, next}) ->
@@ -2669,12 +2671,19 @@ defmodule AlchemTyping do
   # boolean its atom).
   # [true | atoms]: booleans put onto a list of atoms.
   def booleans_onto_atoms?(c: Ctx, e: AlchemJson.J, scope: map[string, string], f: Flow): boolean do
-    if null?(e, "Right") or its(e, "Args") == [] do false else
-      Enum.all?(its(e, "Args"), fn v -> shape_of(c, v, scope, f) in ["boolean", "nil"] end) and quietly(c, g(e, "Right"), scope, "", f) == some("list[atom]")
+    if null?(e, "Right") or its(e, "Args") == [] or not Enum.all?(its(e, "Args"), fn v -> written_kind(v) == "boolean" or nil_literal?(v) end) do false else
+      quietly(c, g(e, "Right"), scope, "", f) == some("list[atom]")
     end
   end
+  # The kind of a literal written, boolean or atom (nil apart), "" for
+  # anything else.
+  def written_kind(v: AlchemJson.J): string do
+    if tx(v, "Kind") != "literal" or nil_literal?(v) do "" else tx(g(v, "Value"), "Kind") end
+  end
   def atoms_with_booleans?(c: Ctx, items: list[AlchemJson.J], scope: map[string, string], f: Flow): boolean do
-    if length(items) < 2 do false else
+    # (Only where an atom and true or false are written among them: the
+    # shapes of the values, typed again, are asked of no other list.)
+    if length(items) < 2 or not Enum.any?(items, fn v -> written_kind(v) == "boolean" end) or not Enum.any?(items, fn v -> written_kind(v) == "atom" end) do false else
       shapes = Enum.map(items, fn v -> shape_of(c, v, scope, f) end)
       atomic = fn(sh: string): boolean do sh == "atom" or (String.starts_with?(sh, ":") and not String.contains?(sh, "{")) end
       Enum.all?(shapes, fn sh -> sh == "boolean" or sh == "nil" or atomic.(sh) end) and "boolean" in shapes and Enum.any?(shapes, fn sh -> atomic.(sh) end)
@@ -4105,8 +4114,14 @@ defmodule AlchemTyping do
       # Elixir's booleans are atoms: ex_typed makes each its atom.)
       # (So a boolean compared with an atom is compared as the atom it is,
       # true == :true.)
-      atoms_joined = tx(e, "Op") == "++" and quietly(c, left, scope, "", f) == some("list[boolean]") and quietly(c, right, scope, "", f) == some("list[atom]")
-      atoms_compared = tx(e, "Op") in ["==", "!=", "===", "!=="] and quietly(c, right, scope, "", f) == some("atom") and quietly(c, left, scope, "", f) == some("boolean")
+      # (Each asked only where what is written may be so: a list of true
+      # and false or a name on the left of ++, and an atom written on the
+      # right of a comparison, a boolean written on its left, or two
+      # names.)
+      joined_written = tx(left, "Kind") == "name" or (tx(left, "Kind") == "list" and its(left, "Args") != [] and Enum.all?(its(left, "Args"), fn v -> written_kind(v) == "boolean" end))
+      compared_written = written_kind(right) == "atom" or written_kind(left) == "boolean" or (tx(left, "Kind") == "name" and tx(right, "Kind") == "name")
+      atoms_joined = tx(e, "Op") == "++" and joined_written and quietly(c, left, scope, "", f) == some("list[boolean]") and quietly(c, right, scope, "", f) == some("list[atom]")
+      atoms_compared = tx(e, "Op") in ["==", "!=", "===", "!=="] and compared_written and quietly(c, right, scope, "", f) == some("atom") and quietly(c, left, scope, "", f) == some("boolean")
       case ex(c, left, scope, if atoms_joined do "list[atom]" else (if atoms_compared do "atom" else side_want(left, right, tx(e, "Op")) end) end, false, f) do
         error(s) -> error(s)
         ok({a1r, next}) ->

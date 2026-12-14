@@ -163,8 +163,10 @@ defmodule AlchemLexer do
       if atom_start?(c) or digit?(c) or c == 64 or (c >= 128 and not space?(c)) do atom_name_run(s, i + size) else i end
     end
   end
-  def ascii?(text: string): boolean do
-    Enum.all?(bytes_of(text), fn b -> b < 128 end)
+  # (A byte at a time, no list of them made: a whole file is asked.)
+  def ascii?(text: string): boolean do ascii_from?(text, 0, byte_size(text)) end
+  def ascii_from?(text: string, i: integer, n: integer): boolean do
+    if i >= n do true else (if byte(text, i) >= 128 do false else ascii_from?(text, i + 1, n) end) end
   end
   # A name beyond ASCII as Elixir reads it: the micro sign taken for mu,
   # then in normalization form C; and only one Elixir writes after a colon
@@ -559,14 +561,15 @@ defmodule AlchemLexer do
     i = at.i
     line = at.line
     col = at.col
-    keyed = if r == 35 or r == 34 do 0 else bare_key_end(at, r) end
-    named = if keyed > 0 or r == 35 or r == 34 do 0 else named_key_end(at, r) end
-    if keyed > 0 or named > 0 do
+    # (A colon close after it first: most tokens are no key.)
+    near = if r == 35 or r == 34 do false else (if name_start?(r) do colon_after_name?(s, i) else byte(s, i + 1) == 58 or byte(s, i + 2) == 58 or byte(s, i + 3) == 58 or byte(s, i + 4) == 58 end) end
+    {keyed, stringed} = if near do key_end(at, r) else {0, false} end
+    if keyed > 0 do
       # (A key the compiler reads between quote marks, +: or a@b:, is the
       # string it stands for, as "+": is; a name beyond ASCII is a name.
       # Each is so written for the compiler: atoms_quoted.)
-      case identifier_read(part(s, i, max(keyed, named)), true) do
-        ok(text) -> ok(add(at, if keyed > 0 do "string" else "identifier" end, if keyed > 0 do go_quote(text) else text end, line, col, max(keyed, named), col + runes(s, i, max(keyed, named))))
+      case identifier_read(part(s, i, keyed), true) do
+        ok(text) -> ok(add(at, if stringed do "string" else "identifier" end, if stringed do go_quote(text) else text end, line, col, keyed, col + runes(s, i, keyed)))
         error(why) -> error(problem(line, col, why))
       end
     else
@@ -1501,42 +1504,54 @@ defmodule AlchemLexer do
       identifier_read(text, false) == ok(text)
     else text in operator_names() and not (text in ["<|>", "^^^", "~~~", "=<", "/="]) end
   end
-  # A key Elixir reads that the compiler reads only between quote marks: an
-  # operator (+: 1, <<>>: 2) after what a key may follow, or a name holding
-  # @ or a character beyond ASCII (a@b: 1, é: 1), or fn or end, each before
-  # a colon and a space. Where it ends, or 0 for none.
-  def bare_key_end(at: At, r: integer): integer do
+  # A key before a colon and a space that the lexer reads itself: where it
+  # ends ({0, false} for none), and whether its token is the string it
+  # stands for. That string is a key the compiler reads only between quote
+  # marks: an operator (+: 1, <<>>: 2) after what a key may follow, a name
+  # holding @ (a@b: 1), or fn or end. A name beyond ASCII (é: 1), which
+  # may be a typed parameter's (wörter: list[string]), is a name as Elixir
+  # reads it (identifier_read). The colon is looked for first: most tokens
+  # are no key.
+  def key_end(at: At, r: integer): tuple[integer, boolean] do
     s = at.s
     i = at.i
-    keyed = fn(stop: integer): boolean do byte(s, stop) == 58 and (stop + 1 >= at.n or byte(s, stop + 1) in [32, 9, 10, 13]) end
     if name_start?(r) do
       stop = atom_name_end(s, i)
-      # (And fn: and end:, which the compiler reads as its words. A name
-      # beyond ASCII alone may be a typed parameter's, wörter: list[string]:
-      # its token is a name, named_key_end.)
-      if keyed.(stop) and (String.contains?(part(s, i, stop), "@") or part(s, i, stop) in ["fn", "end"]) do stop else 0 end
-    else
-      after_key = case at.tokens do
-        [last | _] -> last.kind in ["[", "(", "{", "%{", ",", "|"]
-        [] -> false
+      if not keyed_at?(at, stop) do {0, false} else
+        written = part(s, i, stop)
+        if String.contains?(written, "@") or written in ["fn", "end"] do {stop, true} else
+          if ascii?(written) do {0, false} else {stop, false} end
+        end
       end
-      found = if after_key do Enum.find(operator_names(), fn op -> not (op in ["=<", "/="]) and starts?(s, i, op) and keyed.(i + byte_size(op)) end) else none end
-      case found do
-        some(op) -> i + byte_size(op)
-        none -> 0
+    else
+      stop = operator_run(s, i, i + 4)
+      if stop == i or not keyed_at?(at, stop) do {0, false} else
+        after_key = case at.tokens do
+          [last | _] -> last.kind in ["[", "(", "{", "%{", ",", "|"]
+          [] -> false
+        end
+        written = part(s, i, stop)
+        if after_key and written in operator_names() and not (written in ["=<", "/="]) do {stop, true} else {0, false} end
       end
     end
   end
-
-  # A name beyond ASCII before a colon and a space, é: 1 or a typed
-  # parameter's wörter: list[string]: where it ends, or 0 for none. Its
-  # token is the name as Elixir reads it (identifier_read).
-  def named_key_end(at: At, r: integer): integer do
-    if r < 128 and not atom_start?(r) do 0 else
-      stop = atom_name_end(at.s, at.i)
-      written = part(at.s, at.i, stop)
-      if byte(at.s, stop) == 58 and (stop + 1 >= at.n or byte(at.s, stop + 1) in [32, 9, 10, 13]) and not ascii?(written) and not String.contains?(written, "@") do stop else 0 end
+  # Whether a colon follows the name at i, its bytes read as they are: a
+  # quick look before the name is read as a key (key_end).
+  def colon_after_name?(s: string, i: integer): boolean do
+    b = byte(s, i)
+    if b == 58 do true else
+      if (b >= 97 and b <= 122) or (b >= 65 and b <= 90) or (b >= 48 and b <= 57) or b == 95 or b == 64 or b >= 128 do colon_after_name?(s, i + 1) else
+        (b == 63 or b == 33) and byte(s, i + 1) == 58
+      end
     end
+  end
+  def keyed_at?(at: At, stop: integer): boolean do
+    byte(at.s, stop) == 58 and (stop + 1 >= at.n or byte(at.s, stop + 1) in [32, 9, 10, 13])
+  end
+  # Where the characters operators are written of end from i, at most at
+  # limit.
+  def operator_run(s: string, i: integer, limit: integer): integer do
+    if i >= limit or not (byte(s, i) in [60, 62, 61, 33, 43, 45, 42, 47, 124, 38, 94, 126, 46, 37, 123, 125, 92, 64]) do i else operator_run(s, i + 1, limit) end
   end
 
   # A definition written with do: and ended by a ; before another on its
@@ -1628,11 +1643,11 @@ defmodule AlchemLexer do
   # reads as the same atoms. A text with none is left as it is unscanned.
   # So too an atom or a key of a name holding @ or a character beyond
   # ASCII, :é and é:, and a key that is an operator, +:, which the lexer
-  # reads (bare_key_end) as the string it stands for: written "é": and
+  # reads (key_end) as the string it stands for: written "é": and
   # "+":, with the name as Elixir reads it (identifier_read).
   def atoms_quoted(text: string): string do
     marks = [":do", ":end", ":fn", ":-", ":+", ":*", ":/", ":=", ":!", ":<", ":>", ":&", ":|", ":^", ":@", ":\\", ":.", ":~", ":{", ":%"]
-    if not (Enum.any?(marks, fn m -> String.contains?(text, m) end) or not ascii?(text) or Regex.match?(~r/[A-Za-z0-9_]@|[-+*\/<>!^@&|=\\.%}~]:\s/, text)) do text else
+    if not (Enum.any?(marks, fn m -> String.contains?(text, m) end) or Regex.match?(~r/:[^\x00-\x7F]|[^\x00-\x7F][A-Za-z0-9_@]*[?!]?:\s/, text) or Regex.match?(~r/[A-Za-z0-9_]@|[-+*\/<>!^@&|=\\.%}~]:\s/, text)) do text else
       case scan(text) do
         error(_) -> text
         ok({tokens, _}) ->
@@ -1643,7 +1658,8 @@ defmodule AlchemLexer do
           end)
           firsts = Map.new(lines)
           words = ["do", "end", "fn"] ++ operator_names()
-          keys = named_keys(tokens)
+          # (Only where a name beyond ASCII may stand before a colon.)
+          keys = if Regex.match?(~r/[^\x00-\x7F][A-Za-z0-9_@]*[?!]?:\s/, text) do named_keys(tokens) else MapSet.new() end
           edits = Enum.flat_map(tokens, fn t ->
             if t.kind == "identifier" do
               # (A key é: is a name to the lexer: one in a list, a map, a
