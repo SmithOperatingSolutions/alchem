@@ -990,7 +990,7 @@ def verify(compiler, part=None):
             flat = 'defmodule M do\n  def flat(xs: list[list[a]]): list[a] do\n    List.flatten(xs)\n  end\n  def again(ys: list[list[b]]): list[b] do\n    flat(ys)\n  end\n  def main() do\n    CALL\n  end\nend\n'
             said = ": Elixir's List.flatten takes the values out of those lists too, which flat's type does not say; write in its type every level of lists it is given (list[list[list[a]]] for lists of lists of lists)"
             cases = [('flatten_generic', 'IO.inspect(flat([[[1]], [[2]]]))', 'm.alc:9:16: flat flattens lists of a, and a is list[integer] here' + said),
-                     ('flatten_generic_caller', 'IO.inspect(again([[[1]], [[2]]]))', 'm.alc:9:16: again flattens lists of b, and b is list[integer] here' + said.replace("flat's", "again's").replace('[[[a]]]', '[[[b]]]')),
+                     ('flatten_generic_caller', 'IO.inspect(again([[[1]], [[2]]]))', 'm.alc:9:16: again flattens lists of b, and b is list[integer] here' + said.replace("flat's", "again's").replace('list[a]]]', 'list[b]]]')),
                      ('flatten_generic_reference', 'g: fn[list[list[list[integer]]], list[list[integer]]] = &flat/1', 'm.alc:9:61: flat flattens lists of a, and a is list[integer] here' + said)]
             for name, call, said in cases:
                 _, done = program('refused-' + name, flat.replace('CALL', call), ['check'], None)
