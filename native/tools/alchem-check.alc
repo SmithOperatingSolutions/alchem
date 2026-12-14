@@ -58,10 +58,40 @@ defmodule AlchemCheck do
     if Sys.windows() == 1 do String.replace(path, "\\", "/") else path end
   end
 
-  def diagnostic(file: string, line: integer, column: integer, message: string): Problem do
+  def diagnostic(file: string, line: integer, column0: integer, message: string): Problem do
     # A module of a file of several is said by the file (AlchemModules).
     said = shown(AlchemModules.shown(file))
+    column = column0 - script_shift(AlchemModules.shown(file), line, column0)
     %Problem{text: said <> ":" <> Integer.to_string(line) <> ":" <> Integer.to_string(column) <> ": " <> message, file: said, line: line, column: column, message: message}
+  end
+  # A problem's text at a place of a script, its column as the file has it
+  # (script_shift).
+  def script_placed(text: string): string do
+    if not String.contains?(text, ".exs") do text else
+      case Regex.run(~r/^([^\n]*?\.exs(?:\/[A-Z][A-Za-z0-9_.]*\.alc)?):([0-9]+):([0-9]+): /, text) do
+        some([whole, file, line, column]) ->
+          by = script_shift(AlchemModules.shown(file), String.to_integer(line), String.to_integer(column))
+          if by == 0 do text else file <> ":" <> line <> ":" <> Integer.to_string(String.to_integer(column) - by) <> ": " <> binary_part(text, byte_size(whole), byte_size(text) - byte_size(whole)) end
+        _ -> text
+      end
+    end
+  end
+  # A script's statements are read as a module's main, written on the line
+  # of the first of them (AlchemModules.scripted and tailed): a place on
+  # that line is said where it is in the file, the columns of what was
+  # written before it taken off.
+  def script_shift(file: string, line: integer, column: integer): integer do
+    if not String.ends_with?(file, ".exs") do 0 else
+      case File.read(file) do
+        error(_) -> 0
+        ok(raw) ->
+          read = if AlchemModules.script?(raw) do AlchemModules.scripted(raw) else AlchemModules.tailed(raw) end
+          written = Enum.at(String.split(raw, "\n"), line - 1, "")
+          given = Enum.at(String.split(read, "\n"), line - 1, "")
+          by = String.length(given) - String.length(written)
+          if read == raw or given == written or not String.ends_with?(given, written) or column <= by do 0 else by end
+      end
+    end
   end
   def plain(text: string): Problem do %Problem{text: text, file: "", line: 0, column: 0, message: ""} end
 
@@ -472,7 +502,7 @@ defmodule AlchemCheck do
                   end
               end
             end
-            {if analyzed != "" do some(plain(analyzed)) else none end, noted}
+            {if analyzed != "" do some(plain(script_placed(analyzed))) else none end, noted}
           else {none, none_tagged} end
           {found, some(made), tagged}
         end

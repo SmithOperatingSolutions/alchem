@@ -895,6 +895,20 @@ def verify(compiler, part=None):
                 _, done = program('refused-' + name, source, ['check'], None)
                 assert done.returncode != 0 and said in done.stdout + done.stderr, (name, done.stdout, done.stderr)
 
+        def refused_scripts():
+            # A script's place is the file's own, on its first line too,
+            # where its statements are read as a module's main: with no
+            # module, and after the modules of one.
+            cases = [('script_first', 'x = [1, [2]]\nIO.inspect(x)\n', 'm.exs:1:9: expected integer, found list[integer]'),
+                     ('script_later', 'IO.puts("a")\nx = [1, [2]]\n', 'm.exs:2:9: expected integer, found list[integer]'),
+                     ('script_tail', 'defmodule M do\n  def f, do: 1\nend\nx = [1, [2]]\nIO.inspect(x)\n', 'm.exs:4:9: expected integer, found list[integer]')]
+            for name, source, said in cases:
+                work = base / 'work' / name
+                work.mkdir(parents=True)
+                (work / 'm.exs').write_text(source)
+                done = subprocess.run([str(alchem), 'm.exs'], capture_output=True, text=True, cwd=work, env=env, timeout=600)
+                assert done.returncode != 0 and said in done.stdout + done.stderr, (name, done.stdout, done.stderr)
+
         def refused_keys():
             # A map whose keys are of several types, where it is refused
             # (spec/alchem-mixed-keys.md): each said with its place.
@@ -1476,7 +1490,7 @@ def verify(compiler, part=None):
         checked += [references, held, kept, kept_guards, kept_fitting, kept_functions, kept_forms, kept_spelled, kept_typed, kept_with, settled, kept_keyword_blocks, refused_logic, refused_keys, refused_tested, refused_not_lists, refused_indexed, refused_atom_names, refused_builtins, refused_raised, refused_fetch_mixed, together, regexes, flunk_marks, fetched, kv]
         checked += [refused_tuples]
         checked += [refused_apart, refused_defaults, refused_calendar]
-        checked += [refused_unwritten, refused_signed, refused_asked]
+        checked += [refused_unwritten, refused_signed, refused_asked, refused_scripts]
 
         # alchem fmt over the repository's own programs
         # (harness/formatted.py): each formatted in one pass that --check
