@@ -548,11 +548,12 @@
       _ -> false
     end
   end
-# A switch's value as a condition: true but for false.
+# A switch's value as a condition: true but for false and nil.
 #: _switch_truthy/1
   def _switch_truthy(v: Binary.Switch__tagged): boolean do
     case v do
       Binary.Switch__tagged.__boolean__1(x) -> x
+      Binary.Switch__tagged.__atom__1(a) -> a != :nil and a != :false
       _ -> true
     end
   end
@@ -1392,19 +1393,79 @@
       none -> none
     end
   end
+# Of an atom that may be nil and b an atom: nil for nil, false for
+# false, else b (given a's value).
 #: _and_atom_else/2
-  def _and_atom_else(x: option[atom], f: fn[atom, b]): option[b] do
+  def _and_atom_else(x: option[atom], f: fn[atom, atom]): option[atom] do
     case x do
-      some(v) -> if v == :nil do none else some(f(v)) end
+      some(v) -> if v == :nil do none else (if v == :false do x else some(f(v)) end) end
       none -> none
     end
   end
 #: _and_atom_flat/2
-  def _and_atom_flat(x: option[atom], f: fn[atom, option[b]]): option[b] do
+  def _and_atom_flat(x: option[atom], f: fn[atom, option[atom]]): option[atom] do
     case x do
-      some(v) -> if v == :nil do none else f(v) end
+      some(v) -> if v == :nil do none else (if v == :false do x else f(v) end) end
       none -> none
     end
+  end
+# And b a boolean: nil, false or b, a boolean that may be nil.
+#: _and_atom_held_boolean/2
+  def _and_atom_held_boolean(x: option[atom], f: fn[atom, boolean]): option[boolean] do
+    case x do
+      some(v) -> if v == :nil do none else (if v == :false do some(false) else some(f(v)) end) end
+      none -> none
+    end
+  end
+# And b a string or a number: nil, false or b, as one of a switch's
+# values.
+#: _and_atom_held_switch/2
+  def _and_atom_held_switch(x: option[atom], f: fn[atom, Binary.Switch__tagged]): option[Binary.Switch__tagged] do
+    case x do
+      some(v) -> if v == :nil do none else (if v == :false do some(Binary.Switch__tagged.__boolean__1(false)) else some(f(v)) end) end
+      none -> none
+    end
+  end
+#: _and_atom_held_string/2 needs _and_atom_held_switch/2
+  def _and_atom_held_string(x: option[atom], f: fn[atom, string]): option[Binary.Switch__tagged] do
+    Kernel._and_atom_held_switch(x, fn v -> Binary.Switch__tagged.__string__1(f(v)) end)
+  end
+#: _and_atom_held_integer/2 needs _and_atom_held_switch/2
+  def _and_atom_held_integer(x: option[atom], f: fn[atom, integer]): option[Binary.Switch__tagged] do
+    Kernel._and_atom_held_switch(x, fn v -> Binary.Switch__tagged.__integer__1(f(v)) end)
+  end
+#: _and_atom_held_float/2 needs _and_atom_held_switch/2
+  def _and_atom_held_float(x: option[atom], f: fn[atom, float]): option[Binary.Switch__tagged] do
+    Kernel._and_atom_held_switch(x, fn v -> Binary.Switch__tagged.__float__1(f(v)) end)
+  end
+# a || b of an atom that may be nil and b a boolean: a where it is
+# neither nil nor false, else b, as an atom; and b a string or a number,
+# as one of a switch's values.
+#: _or_atom_held_boolean/2 needs _boolean_atom/1
+  def _or_atom_held_boolean(x: option[atom], f: fn[boolean]): atom do
+    case x do
+      some(v) -> if v == :nil or v == :false do Kernel._boolean_atom(f()) else v end
+      none -> Kernel._boolean_atom(f())
+    end
+  end
+#: _or_atom_held_switch/2
+  def _or_atom_held_switch(x: option[atom], f: fn[Binary.Switch__tagged]): Binary.Switch__tagged do
+    case x do
+      some(v) -> if v == :nil or v == :false do f() else Binary.Switch__tagged.__atom__1(v) end
+      none -> f()
+    end
+  end
+#: _or_atom_held_string/2 needs _or_atom_held_switch/2
+  def _or_atom_held_string(x: option[atom], f: fn[string]): Binary.Switch__tagged do
+    Kernel._or_atom_held_switch(x, fn -> Binary.Switch__tagged.__string__1(f()) end)
+  end
+#: _or_atom_held_integer/2 needs _or_atom_held_switch/2
+  def _or_atom_held_integer(x: option[atom], f: fn[integer]): Binary.Switch__tagged do
+    Kernel._or_atom_held_switch(x, fn -> Binary.Switch__tagged.__integer__1(f()) end)
+  end
+#: _or_atom_held_float/2 needs _or_atom_held_switch/2
+  def _or_atom_held_float(x: option[atom], f: fn[float]): Binary.Switch__tagged do
+    Kernel._or_atom_held_switch(x, fn -> Binary.Switch__tagged.__float__1(f()) end)
   end
 #: _given/1
   def _given(x: option[a]): boolean do
@@ -1630,29 +1691,53 @@
   def _number_div(a: Binary.Switch__tagged, b: Binary.Switch__tagged): float do
     Kernel._number_float(a) / Kernel._number_float(b)
   end
-#: _number_lt/2 needs _number_float/1
+# Two of a switch's values compared in Elixir's order of terms: numbers
+# by their value, an integer and a float alike, before atoms (true and
+# false among them), before strings; -1, 0 or 1. Of a value that is no
+# number, as a || 5 of an atom gives: :x == 5 is false, as Elixir's.
+#: _switch_compare/2 needs _switch_rank/1 _number_whole/1 _number_float/1 _switch_name/1
+  def _switch_compare(a: Binary.Switch__tagged, b: Binary.Switch__tagged): integer do
+    ra = Kernel._switch_rank(a)
+    rb = Kernel._switch_rank(b)
+    if ra != rb do (if ra < rb do -1 else 1 end) else
+      if ra == 0 do
+        case {Kernel._number_whole(a), Kernel._number_whole(b)} do
+          {some(x), some(y)} -> if x < y do -1 else (if x > y do 1 else 0 end) end
+          _ ->
+            fa = Kernel._number_float(a)
+            fb = Kernel._number_float(b)
+            if fa < fb do -1 else (if fa > fb do 1 else 0 end) end
+        end
+      else
+        na = Kernel._switch_name(a)
+        nb = Kernel._switch_name(b)
+        if na < nb do -1 else (if na > nb do 1 else 0 end) end
+      end
+    end
+  end
+#: _number_lt/2 needs _switch_compare/2
   def _number_lt(a: Binary.Switch__tagged, b: Binary.Switch__tagged): boolean do
-    Kernel._number_float(a) < Kernel._number_float(b)
+    Kernel._switch_compare(a, b) < 0
   end
-#: _number_gt/2 needs _number_float/1
+#: _number_gt/2 needs _switch_compare/2
   def _number_gt(a: Binary.Switch__tagged, b: Binary.Switch__tagged): boolean do
-    Kernel._number_float(a) > Kernel._number_float(b)
+    Kernel._switch_compare(a, b) > 0
   end
-#: _number_le/2 needs _number_float/1
+#: _number_le/2 needs _switch_compare/2
   def _number_le(a: Binary.Switch__tagged, b: Binary.Switch__tagged): boolean do
-    Kernel._number_float(a) <= Kernel._number_float(b)
+    Kernel._switch_compare(a, b) <= 0
   end
-#: _number_ge/2 needs _number_float/1
+#: _number_ge/2 needs _switch_compare/2
   def _number_ge(a: Binary.Switch__tagged, b: Binary.Switch__tagged): boolean do
-    Kernel._number_float(a) >= Kernel._number_float(b)
+    Kernel._switch_compare(a, b) >= 0
   end
-#: _number_eq/2 needs _number_float/1
+#: _number_eq/2 needs _switch_compare/2
   def _number_eq(a: Binary.Switch__tagged, b: Binary.Switch__tagged): boolean do
-    Kernel._number_float(a) == Kernel._number_float(b)
+    Kernel._switch_compare(a, b) == 0
   end
-#: _number_ne/2 needs _number_float/1
+#: _number_ne/2 needs _switch_compare/2
   def _number_ne(a: Binary.Switch__tagged, b: Binary.Switch__tagged): boolean do
-    Kernel._number_float(a) != Kernel._number_float(b)
+    Kernel._switch_compare(a, b) != 0
   end
 # a === b and a !== b, Elixir's strict comparisons, where they are not ==
 # and != (AlchemTyping.strict_value): an integer is never a float, the two
@@ -2178,11 +2263,51 @@
   def _or_switch_atom(a: boolean, f: fn[atom]): Binary.Switch__tagged do
     if not a do Binary.Switch__tagged.__atom__1(f.()) else Binary.Switch__tagged.__boolean__1(true) end
   end
-# a && b of an atom that may be nil and a value of another type: nil, or
-# the value (AlchemTyping.and_nil).
-#: _and_nil/2
-  def _and_nil(x: atom, f: fn[b]): option[b] do
-    if x == :nil do none else some(f.()) end
+# a && b of an atom, which may be nil or false, and a boolean: nil, false
+# or b, a boolean that may be nil (AlchemTyping.and_nil); and b a string
+# or a number: the same as one of a switch's values.
+#: _and_atom_boolean/2
+  def _and_atom_boolean(x: atom, f: fn[boolean]): option[boolean] do
+    if x == :nil do none else (if x == :false do some(false) else some(f.()) end) end
+  end
+#: _and_atom_switch/2
+  def _and_atom_switch(x: atom, f: fn[Binary.Switch__tagged]): option[Binary.Switch__tagged] do
+    if x == :nil do none else (if x == :false do some(Binary.Switch__tagged.__boolean__1(false)) else some(f.()) end) end
+  end
+#: _and_atom_string/2 needs _and_atom_switch/2
+  def _and_atom_string(x: atom, f: fn[string]): option[Binary.Switch__tagged] do
+    Kernel._and_atom_switch(x, fn -> Binary.Switch__tagged.__string__1(f()) end)
+  end
+#: _and_atom_integer/2 needs _and_atom_switch/2
+  def _and_atom_integer(x: atom, f: fn[integer]): option[Binary.Switch__tagged] do
+    Kernel._and_atom_switch(x, fn -> Binary.Switch__tagged.__integer__1(f()) end)
+  end
+#: _and_atom_float/2 needs _and_atom_switch/2
+  def _and_atom_float(x: atom, f: fn[float]): option[Binary.Switch__tagged] do
+    Kernel._and_atom_switch(x, fn -> Binary.Switch__tagged.__float__1(f()) end)
+  end
+# a || b of an atom and a boolean: a where it is neither nil nor false,
+# else b, as an atom; and b a string or a number, as one of a switch's
+# values.
+#: _or_atom_boolean/2 needs _boolean_atom/1
+  def _or_atom_boolean(x: atom, f: fn[boolean]): atom do
+    if x == :nil or x == :false do Kernel._boolean_atom(f()) else x end
+  end
+#: _or_atom_switch/2
+  def _or_atom_switch(x: atom, f: fn[Binary.Switch__tagged]): Binary.Switch__tagged do
+    if x == :nil or x == :false do f() else Binary.Switch__tagged.__atom__1(x) end
+  end
+#: _or_atom_string/2 needs _or_atom_switch/2
+  def _or_atom_string(x: atom, f: fn[string]): Binary.Switch__tagged do
+    Kernel._or_atom_switch(x, fn -> Binary.Switch__tagged.__string__1(f()) end)
+  end
+#: _or_atom_integer/2 needs _or_atom_switch/2
+  def _or_atom_integer(x: atom, f: fn[integer]): Binary.Switch__tagged do
+    Kernel._or_atom_switch(x, fn -> Binary.Switch__tagged.__integer__1(f()) end)
+  end
+#: _or_atom_float/2 needs _or_atom_switch/2
+  def _or_atom_float(x: atom, f: fn[float]): Binary.Switch__tagged do
+    Kernel._or_atom_switch(x, fn -> Binary.Switch__tagged.__float__1(f()) end)
   end
 # a or b and a and b of a boolean that may be nil: the boolean, or for nil
 # Elixir's BadBooleanError.
