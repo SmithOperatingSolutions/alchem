@@ -2389,7 +2389,11 @@ defmodule AlchemTagged do
       fielded = Enum.any?(holders, fn {o, n} -> AlchemLexer.byte(text, o + 1 + byte_size(n)) == 46 and AlchemLexer.byte(text, o + 2 + byte_size(n)) >= 97 end)
       count = AlchemJson.int_of(AlchemJson.get(AlchemJson.get(c, "Value"), "Integer"))
       params = holder_params(max(count, 1))
-      if at < 0 or holders == [] or (bracketed and not fielded and types == []) or Enum.any?(holders, fn {o, _} -> o < 0 end) do [] else
+      # (Of one that holds a || b or a && b, which b may be given as a
+      # function of its own, made(a, fn -> b end): a function written out,
+      # as a placeholder stands in no function within the capture.)
+      lazy = bracketed and (String.contains?(AlchemLexer.part(text, open, closing(text, open + 1, 1)), "&&") or String.contains?(AlchemLexer.part(text, open, closing(text, open + 1, 1)), "||"))
+      if at < 0 or holders == [] or (bracketed and not fielded and not lazy and types == []) or Enum.any?(holders, fn {o, _} -> o < 0 end) do [] else
         names = Enum.map(holders, fn {o, n} -> %Edit{start: o, stop: o + 1 + byte_size(n), text: "c" <> n <> "__"} end)
         if bracketed do
           close = closing(text, open + 1, 1) - 1
@@ -3009,7 +3013,7 @@ defmodule AlchemTagged do
     # before it, some(%AlchemRecords...{. Nor where a struct's update is
     # given its name, %{p | x: 1} as %Pt{p | x: 1}: Kernel._number_add(
     # of %{p | x: 3}.x + 1.)
-    taken = Enum.filter(outside, fn e -> rescued_bind?(e) or not Enum.any?(receiving, fn r -> r.stop > r.start and e.start >= r.start and e.stop <= r.stop and not closes_before?(e, r) and not (e.start == e.stop and e.start == r.start and (String.starts_with?(r.text, "%AlchemRecords.") or String.starts_with?(r.text, "Kernel._fetch_") or (r.stop == r.start + 2 and String.starts_with?(r.text, "%") and String.ends_with?(r.text, "{")))) and not (r.text == "none" and e.start == e.stop and e.start == r.stop) and not (e.start == e.stop and e.start == r.stop and String.ends_with?(e.text, "(")) end) end)
+    taken = Enum.filter(outside, fn e -> rescued_bind?(e) or not Enum.any?(receiving, fn r -> r.stop > r.start and e.start >= r.start and e.stop <= r.stop and not closes_before?(e, r) and not (e.start == e.stop and e.start == r.start and (String.starts_with?(r.text, "%AlchemRecords.") or String.starts_with?(r.text, "Kernel._fetch_") or (r.stop == r.start + 2 and String.starts_with?(r.text, "%") and String.ends_with?(r.text, "{")))) and not (r.text == "none" and e.start == e.stop and e.start == r.stop) and not (e.start == e.stop and e.start == r.stop and String.ends_with?(e.text, "(")) and not held_edge?(text, e, r) end) end)
     # A bare call's brackets cover nothing.
     bracketing = case tree do
       some(t) -> bare_edits(text, starts, t, exprs)
@@ -4993,6 +4997,12 @@ defmodule AlchemTagged do
     # clause's head is written anew over.)
     kept_edits = Enum.filter(edits, fn e -> not Enum.any?(replacing, fn o -> (e.start > o.start and e.start < o.stop and e.stop <= o.stop) or (e.start == o.start and e.stop > e.start and e.stop < o.stop) end) end)
     Enum.reduce(nested(kept_edits), text, fn e, sofar -> AlchemLexer.part(sofar, 0, e.start) <> e.text <> AlchemLexer.part(sofar, e.stop, byte_size(sofar)) end)
+  end
+  # A wrap of a capture's argument, &1 written c1__ where the capture is
+  # written as a function: it stands around the name, which it does not
+  # replace (!Kernel._atom_truthy(c1__)).
+  def held_edge?(text: string, e: Edit, r: Edit): boolean do
+    e.start == e.stop and (e.start == r.start or e.start == r.stop) and AlchemLexer.byte(text, r.start) == 38 and String.starts_with?(r.text, "c") and String.ends_with?(r.text, "__")
   end
   # Of closing brackets written at one place, in the order edit_order
   # gives, those that know where they were opened made so that the one
