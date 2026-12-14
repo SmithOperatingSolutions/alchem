@@ -183,6 +183,19 @@ defmodule AlchemLexer do
       end
     end
   end
+  # A variable's or a function's name beyond ASCII as Elixir reads it: as
+  # an atom's (identifier_read), and starting with no capital letter; an
+  # alias is of ASCII alone.
+  def name_read(text: string): result[string, string] do
+    if upper?(byte(text, 0)) do error("invalid alias " <> text <> ": an alias is of ASCII letters, digits and _ alone, as Elixir's is") else
+      case identifier_read(text, false) do
+        error(_) -> error("invalid name " <> text <> ": Elixir reads a name beyond ASCII only of the letters and marks Unicode allows in names, of one script, or each run between two _ of one")
+        ok(read) ->
+          first = String.slice(read, 0, 1)
+          if String.downcase(first) != first do error("invalid name " <> text <> ": a variable's or a function's name starts with no capital letter, as Elixir's does") else ok(read) end
+      end
+    end
+  end
   # A plain name the compiler reads after a colon or before a key's colon
   # as it is: ASCII letters, digits and _, then one ? or !.
   def compiler_name?(text: string): boolean do
@@ -1647,7 +1660,8 @@ defmodule AlchemLexer do
   # "+":, with the name as Elixir reads it (identifier_read).
   def atoms_quoted(text: string): string do
     marks = [":do", ":end", ":fn", ":-", ":+", ":*", ":/", ":=", ":!", ":<", ":>", ":&", ":|", ":^", ":@", ":\\", ":.", ":~", ":{", ":%"]
-    if not (Enum.any?(marks, fn m -> String.contains?(text, m) end) or Regex.match?(~r/:[^\x00-\x7F]|[^\x00-\x7F][A-Za-z0-9_@]*[?!]?:\s/, text) or Regex.match?(~r/[A-Za-z0-9_]@|[-+*\/<>!^@&|=\\.%}~]:\s/, text)) do text else
+    respelled = not ascii?(text) and String.normalize(String.replace(text, "\u{B5}", "\u{3BC}"), :nfc) != text
+    if not (respelled or Enum.any?(marks, fn m -> String.contains?(text, m) end) or Regex.match?(~r/:[^\x00-\x7F]|[^\x00-\x7F][A-Za-z0-9_@]*[?!]?:\s/, text) or Regex.match?(~r/[A-Za-z0-9_]@|[-+*\/<>!^@&|=\\.%}~]:\s/, text)) do text else
       case scan(text) do
         error(_) -> text
         ok({tokens, _}) ->
@@ -1664,10 +1678,19 @@ defmodule AlchemLexer do
             if t.kind == "identifier" do
               # (A key é: is a name to the lexer: one in a list, a map, a
               # tuple or a call's arguments, but a head's typed parameter.)
-              if not MapSet.member?(keys, {t.line, t.column}) do [] else
+              # (A name written otherwise than Elixir reads it, the micro
+              # sign or not in normalization form C, is written as read.)
+              if not MapSet.member?(keys, {t.line, t.column}) do
+                at = place_of(text, Map.get(firsts, t.line, 0), t.column)
+                if ascii?(t.text) or part(text, at, at + byte_size(t.text)) == t.text do [] else [{at, identifier_end(text, at), t.text}] end
+              else
                 at = place_of(text, Map.get(firsts, t.line, 0), t.column)
                 stop = index_of(text, at, 58)
-                if stop < 0 do [] else [{at, stop, go_quote(t.text)}] end
+                # (One written as Elixir reads it the compiler reads as it
+                # is, as a record's field too: only another spelling of it,
+                # not in normalization form C, is written between quote
+                # marks.)
+                if stop < 0 or identifier_read(part(text, at, stop), true) == ok(part(text, at, stop)) do [] else [{at, stop, go_quote(t.text)}] end
               end
             else
             if t.kind == "string" do
@@ -1679,7 +1702,10 @@ defmodule AlchemLexer do
             if t.kind != "atom" or String.starts_with?(t.text, "\"") or (not (t.text in words) and compiler_name?(t.text)) do [] else
               at = place_of(text, Map.get(firsts, t.line, 0), t.column)
               written = if t.text in words and operator_atom(text, at, byte_size(text)) > 0 do operator_atom(text, at, byte_size(text)) else atom_name_end(text, at + 1) end
-              if byte(text, at) != 58 or byte(text, at + 1) == 34 or written > byte_size(text) or written <= at + 1 do [] else
+              # (A name beyond ASCII written as Elixir reads it the compiler
+              # reads as it is, as a struct's field named in defstruct.)
+              read = not ascii?(t.text) and not String.contains?(t.text, "@") and written <= byte_size(text) and part(text, at + 1, written) == t.text
+              if read or byte(text, at) != 58 or byte(text, at + 1) == 34 or written > byte_size(text) or written <= at + 1 do [] else
                 [{at, written, ":" <> go_quote(t.text)}]
               end
             end
@@ -1841,16 +1867,39 @@ defmodule AlchemLexer do
     if atom_start?(c) or digit?(c) do atom_end(s, i + 1) else i end
   end
 
+  # Where a name, perhaps dotted, that starts at i ends: then one ? or !
+  # (but !=).
+  def identifier_end(s: string, i: integer): integer do
+    stop = name_end(s, i, true)
+    last = byte(s, stop)
+    if stop < byte_size(s) and (last == 63 or (last == 33 and byte(s, stop + 1) != 61)) and byte(s, stop - 1) != 46 do stop + 1 else stop end
+  end
+
   def words(at: At, r: integer, size: integer): result[At, string] do
     s = at.s
     i = at.i
     line = at.line
     col = at.col
     if letter?(r) or r == 95 do
-      stop = name_end(s, i, true)
-      last = byte(s, stop)
-      full = if stop < at.n and (last == 63 or (last == 33 and byte(s, stop + 1) != 61)) and byte(s, stop - 1) != 46 do stop + 1 else stop end
-      ok(add(at, "identifier", part(s, i, full), line, col, full, col + runes(s, i, full)))
+      full = identifier_end(s, i)
+      written = part(s, i, full)
+      if ascii?(written) do ok(add(at, "identifier", written, line, col, full, col + runes(s, i, full))) else
+        # (Each part of a dotted name, m.é, as it is read.)
+        start: result[list[string], string] = ok([])
+        read = Enum.reduce(String.split(written, "."), start, fn part_of, sofar ->
+          case sofar do
+            error(why) -> error(why)
+            ok(done) -> if ascii?(part_of) do ok(done ++ [part_of]) else (case name_read(part_of) do
+              ok(one) -> ok(done ++ [one])
+              error(why) -> error(why)
+            end) end
+          end
+        end)
+        case read do
+          ok(parts) -> ok(add(at, "identifier", Enum.join(parts, "."), line, col, full, col + runes(s, i, full)))
+          error(why) -> error(problem(line, col, why))
+        end
+      end
     else
       if starts?(s, i, "\"\"\"") do
         case heredoc(s, i, line, col) do

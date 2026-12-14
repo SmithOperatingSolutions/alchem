@@ -1005,6 +1005,13 @@ def verify(compiler, part=None):
             cases = [('atom_scripts', 'IO.inspect(:a\u0431)', 'm.alc:3:16: unsupported syntax: invalid atom :a\u0431' + said + ':"a\u0431"'),
                      ('key_scripts', 'IO.inspect([a\u0431: 1])', 'm.alc:3:17: unsupported syntax: invalid key a\u0431' + said + '"a\u0431":'),
                      ('atom_subscript', 'IO.inspect(:x\u2081)', 'm.alc:3:16: unsupported syntax: invalid atom :x\u2081' + said + ':"x\u2081"')]
+            # So is a variable's or a function's name, which starts with no
+            # capital letter, and an alias, of ASCII alone, as Elixir's.
+            named = ': Elixir reads a name beyond ASCII only of the letters and marks Unicode allows in names, of one script, or each run between two _ of one'
+            cases += [('name_scripts', 'a\u0431 = 1', 'm.alc:3:5: unsupported syntax: invalid name a\u0431' + named),
+                      ('name_subscript', 'IO.inspect(x\u2081)', 'm.alc:3:16: unsupported syntax: invalid name x\u2081' + named),
+                      ('name_capital', '\u00c9a = 1', "m.alc:3:5: unsupported syntax: invalid name \u00c9a: a variable's or a function's name starts with no capital letter, as Elixir's does"),
+                      ('name_alias', 'IO.inspect(M\u00f3d.f())', "m.alc:3:16: unsupported syntax: invalid alias M\u00f3d: an alias is of ASCII letters, digits and _ alone, as Elixir's is")]
             for name, call, text in cases:
                 _, done = program('refused-' + name, f'defmodule M do\n  def main() do\n    {call}\n  end\nend\n', ['check'], None)
                 assert done.returncode != 0 and text in done.stdout + done.stderr, (name, done.stdout, done.stderr)

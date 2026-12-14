@@ -4080,8 +4080,17 @@ defmodule AlchemTagged do
         m = Map.new(Enum.map(Enum.with_index(items), fn {it, i} -> {i, it} end))
         every = Enum.to_list(0..(length(items) - 1))
         keys = Enum.filter(every, fn i -> quoted_key?(m, i) end)
-        opens = Enum.uniq(Enum.map(keys, fn i -> group_open(m, i - 1, 0) end) ++ keyword_patterns(m, every))
-        Enum.flat_map(opens, fn o -> group_edits(m, o) end) ++ Enum.flat_map(every, fn i -> sigil_edit(text, m, i) end)
+        # (A map's key "name": of a name the compiler reads as it is, is
+        # written name:, so that a record's literal keeps its keys so,
+        # %{"e": 5, n: "n"}; a map's are written :name => after.)
+        named = Enum.filter(keys, fn i -> plain_key?(m, i) and elem(item(m, group_open(m, i - 1, 0)), 0) == "%{" end)
+        kept = Enum.filter(keys, fn i -> not (i in named) end)
+        opens = Enum.uniq(Enum.map(kept, fn i -> group_open(m, i - 1, 0) end) ++ keyword_patterns(m, every))
+        unquoted = Enum.flat_map(named, fn i ->
+          {_, raw, at} = item(m, i)
+          if group_open(m, i - 1, 0) in opens do [] else [%Edit{start: at, stop: at + byte_size(raw), text: String.slice(raw, 1, String.length(raw) - 2)}] end
+        end)
+        unquoted ++ Enum.flat_map(opens, fn o -> group_edits(m, o) end) ++ Enum.flat_map(every, fn i -> sigil_edit(text, m, i) end)
     end
   end
   def item(m: map[integer, tuple[string, string, integer]], i: integer): tuple[string, string, integer] do
@@ -4089,6 +4098,16 @@ defmodule AlchemTagged do
       some(it) -> it
       none -> {"EOF", "", -1}
     end
+  end
+  # Whether the quoted key at i is a name the compiler reads as a key as it
+  # is: a lowercase letter, _ or a name beyond ASCII Elixir reads so, then
+  # letters, digits and _, and one ? or ! at its end; not a word.
+  def plain_key?(m: map[integer, tuple[string, string, integer]], i: integer): boolean do
+    {_, raw, _} = item(m, i)
+    name = if String.starts_with?(raw, "\"") and String.ends_with?(raw, "\"") and byte_size(raw) >= 3 do binary_part(raw, 1, byte_size(raw) - 2) else "" end
+    shaped = Regex.match?(~r/^[a-z_\x{80}-\x{10FFFF}][A-Za-z0-9_\x{80}-\x{10FFFF}]*[?!]?$/u, name)
+    lower = String.downcase(String.slice(name, 0, 1)) == String.slice(name, 0, 1)
+    shaped and lower and AlchemLexer.identifier_read(name, true) == ok(name) and not (name in ["do", "end", "fn", "when", "and", "or", "not", "in", "true", "false", "nil", "after", "else", "catch", "rescue"])
   end
   def quoted_key?(m: map[integer, tuple[string, string, integer]], i: integer): boolean do
     {kind, raw, at} = item(m, i)
