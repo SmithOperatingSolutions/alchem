@@ -8541,6 +8541,14 @@ defmodule AlchemTyping do
   # each are known where it is written, so each function is the list, the
   # number or the tuple written out from the tuple, which is bound once: the
   # compiler is given then (-4) and the function that writes it (-2).
+  # What Enum.zip/1 or List.zip/1 gives of a list of lists of the type
+  # given (list[a]): the tuples of a size known when the program runs.
+  def zipped_of(lists_elem: string): string do
+    case list_elem(lists_elem) do
+      some(a) -> "list[Binary.zipped[" <> a <> "]]"
+      none -> "list[Binary.zipped[?]]"
+    end
+  end
   def tuple_module(c: Ctx, e: AlchemJson.J, scope: map[string, string], f: Flow): result[tuple[string, Flow], tuple[string, string]] do
     n = tx(e, "Name")
     args = its(e, "Args")
@@ -8571,6 +8579,9 @@ defmodule AlchemTyping do
               present(c, second, "\u{1C}fn " <> one_name <> " -> {" <> Enum.join(List.duplicate(one_name, nth_at), ", ") <> "} end")
               typed("tuple[" <> Enum.join(List.duplicate(t, nth_at), ",") <> "]", next)
             else
+              # (Of Enum.zip's tuple of a size known when the program runs:
+              # Kernel._zipped_list.)
+              if n == "Tuple.to_list" and String.starts_with?(t, "Binary.zipped[") and said_ok(c, e, "Kernel._zipped_list") do typed("list[" <> hd(elem(split(t), 1)) <> "]", next) else
               case tuple_elems(t) do
                 none -> fail(hd(args), n <> " needs a tuple, found " <> t)
                 some(parts) ->
@@ -8616,6 +8627,7 @@ defmodule AlchemTyping do
                         typed(if floats do "float" else "integer" end, next)
                       end
                   end
+              end
               end
             end
         end
@@ -8686,6 +8698,20 @@ defmodule AlchemTyping do
     args = its(e, "Args")
     if length(args) != wanted do fail(e, n <> " takes " <> Integer.to_string(wanted) <> " arguments") else
       i = Enum.at(args, 1, nojson())
+      # (elem of Enum.zip's tuple of a size known when the program runs,
+      # at any index: Kernel._zipped_at.)
+      zipped = if n == "elem" do (case quietly(c, hd(args), scope, "", f) do
+        some(t) -> if String.starts_with?(t, "Binary.zipped[") do hd(elem(split(t), 1)) else "" end
+        none -> ""
+      end) else "" end
+      if zipped != "" do
+        case each(c, args, scope, ["Binary.zipped[" <> zipped <> "]", "integer"], f) do
+          error(s) -> error(s)
+          ok({_, next}) ->
+            said_ok(c, e, "Kernel._zipped_at")
+            typed(zipped, next)
+        end
+      else
       if tx(i, "Kind") != "literal" or tx(g(i, "Value"), "Kind") != "integer" do fail(e, n <> " needs an integer literal for the index, since each element of a tuple has its own type") else
         if n == "elem" and num(g(i, "Value"), "Integer") == 0 and tag_of(c, e, hd(args), scope, f) do
           case ex(c, hd(args), scope, "", false, f) do
@@ -8704,6 +8730,7 @@ defmodule AlchemTyping do
           end
         else rebuilt_tuple(c, e, args, scope, want, f) end
         end
+      end
       end
     end
   end
@@ -10338,9 +10365,12 @@ defmodule AlchemTyping do
         ok({t, next}) ->
           # (Of a message: by its variant, AlchemMessages' tuple_size__.)
           if t == message_type() and said_ok(c, e, "AlchemMessages.tuple_size__") do typed("integer", next) else
+          # (Of Enum.zip's tuple of a size known when the program runs.)
+          if String.starts_with?(t, "Binary.zipped[") and said_ok(c, e, "Kernel._zipped_size") do typed("integer", next) else
           if not String.starts_with?(t, "tuple[") do fail(e, "tuple_size requires a tuple, found " <> t) else
             note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), "length", -4))
             typed("integer", next)
+          end
           end
       end
     end
@@ -10929,7 +10959,9 @@ defmodule AlchemTyping do
           end)
           case zipped do
             error(s) -> error(s)
-            ok({parts, f1}) -> typed("list[tuple[" <> Enum.at(parts, 0, "") <> "," <> Enum.at(parts, 1, "") <> "]]", f1)
+            # (Of one list of lists, Elixir's tuples of a size known when
+            # the program runs: Binary.zipped.)
+            ok({parts, f1}) -> if length(parts) == 1 do typed(zipped_of(hd(parts)), f1) else typed("list[tuple[" <> Enum.at(parts, 0, "") <> "," <> Enum.at(parts, 1, "") <> "]]", f1) end
           end
         else
           if n == "Map.merge" do
@@ -12774,6 +12806,29 @@ defmodule AlchemTyping do
     if kind == "return" and tx(e, "Kind") == "lambda" do Map.put(scope, "#tail-fn", "") else scope end
   end
   def statement(c: Ctx, s0: AlchemJson.J, last: boolean, scope: map[string, string], result: string, f0: Flow): result[tuple[boolean, map[string, string], Flow], tuple[string, string]] do
+    case arms_fetch_mixed(s0) do
+      some(stop) -> error(mark(stop, f0))
+      none -> statement_checked(c, s0, last, scope, result, f0)
+    end
+  end
+  # An if's or a case's arms that end, one in an option written some(v) or
+  # none, another in a fetch's {:ok, value} or :error (Base.decode64,
+  # Map.fetch): Elixir gives v or nil there and keeps the fetch's as it is,
+  # so neither is made the other (fetch_given would make :error nil);
+  # refused at the fetch, as one list or map holding both is (fetch_mixed).
+  def arms_fetch_mixed(s: AlchemJson.J): option[tuple[string, string]] do
+    node = if tx(s, "Kind") in ["if", "case"] do s else g(s, "Expr") end
+    if not (tx(node, "Kind") in ["if", "case"]) do none else
+      tails = arm_tails(node)
+      written = Enum.any?(tails, fn t -> option_pattern?(AlchemJson.put(t, "Kind", AlchemJson.str(if tx(t, "Kind") == "call" do "variant" else tx(t, "Kind") end))) end)
+      case Enum.find(tails, fn t -> tx(t, "Kind") == "call" and fetch?(tx(t, "Name")) end) do
+        some(fetched) ->
+          if written do some(at(fetched, "an option, a value or nil in Elixir, beside {:ok, value} or :error, what a fetch gives, in the arms of one if or case: Elixir keeps the two apart; write one shape for both, {:ok, value} and :error, or the value and nil")) else none end
+        none -> none
+      end
+    end
+  end
+  def statement_checked(c: Ctx, s0: AlchemJson.J, last: boolean, scope: map[string, string], result: string, f0: Flow): result[tuple[boolean, map[string, string], Flow], tuple[string, string]] do
     f = switch_inferred(c, s0, last, scope, result, f0)
     s = hd(outputs([s0]))
     kind = tx(s, "Kind")

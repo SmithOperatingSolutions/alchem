@@ -1049,7 +1049,10 @@ def verify(compiler, part=None):
                      ('fetch_none', 'IO.inspect([Map.fetch(%{a: 1}, :a), none])', 'm.alc:3:41: ' + said + 'list'),
                      ('fetch_after', 'IO.inspect([some("y"), Path.safe_relative("x")])', 'm.alc:3:28: ' + said + 'list'),
                      ('fetch_valued', 'IO.inspect(%{:ok => Base.decode32("a"), :a => none})', 'm.alc:3:51: ' + said + "map's values"),
-                     ('fetch_bound', 'r = Map.fetch(%{a: 1}, :a)\n    IO.inspect([r, some(2)])', 'm.alc:4:20: ' + said + 'list')]
+                     ('fetch_bound', 'r = Map.fetch(%{a: 1}, :a)\n    IO.inspect([r, some(2)])', 'm.alc:4:20: ' + said + 'list'),
+                     # (The arms of one case or if: :error printed as nil.)
+                     ('fetch_arms', 'x = case System.argv() do\n      [] -> some("x")\n      _ -> Base.decode64("!!")\n    end\n    IO.inspect(x)', 'm.alc:5:12: ' + said[:-len('in one ')] + 'in the arms of one if or case'),
+                     ('fetch_if', 'y = if System.argv() == [], do: Map.fetch(%{a: 1}, :b), else: none\n    IO.inspect(y)', 'm.alc:3:37: ' + said[:-len('in one ')] + 'in the arms of one if or case')]
             for name, body, text in cases:
                 _, done = program('refused-' + name, 'defmodule M do\n  def main() do\n    ' + body + '\n  end\nend\n', ['check'], None)
                 assert done.returncode != 0 and text in done.stdout + done.stderr, (name, done.stdout, done.stderr)

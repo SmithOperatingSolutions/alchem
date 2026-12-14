@@ -1,5 +1,7 @@
 # Self-hosting profile closure inventory
 
+> **History.** Written while Go and Rust still made the seed; the seed is gone.
+
 The current assembled compiler distribution is 89,611 UTF-8 bytes and 305
 functions including native_compile and the compatibility main. The pinned
 frontend reports 83 integer/221 byte returns and 383 integer/380 byte parameters

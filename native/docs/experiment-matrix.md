@@ -1,5 +1,7 @@
 # Experiment matrix
 
+> **History.** The Go and Rust implementations compared here were the bootstrap compilers of the early native work; both have been removed.
+
 Use identical IR inputs, target triple, fixtures, optimization levels and hardware for Go and Rust implementations. Record compiler build toolchain versions, OS/kernel, CPU, warm-up policy and run counts.
 
 | Metric | Go | Rust | Alchem |

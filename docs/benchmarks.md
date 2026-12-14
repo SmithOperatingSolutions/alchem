@@ -1,5 +1,7 @@
 # Benchmarks
 
+> **History.** These figures were measured by the harness of the first implementation, a compiler written in Go, against its Go baselines; the harness and the Go programs were removed with it. The Alchem and Elixir programs remain in `benchmarks/alchem` and `benchmarks/elixir`, with nothing that runs them yet.
+
 Alchem programs are measured next to equivalent Go and Elixir programs. Sources live in `benchmarks/`: `alchem/*.alc`, `go/*/main.go` and `elixir/*.exs` implement the same seven workloads, and `harness` builds, runs and reports them.
 
 The same harness also runs the standard library suite: 193 operations across the library modules, each written in Alchem, Elixir and Go. Its method, results and the list of operations to optimise are in [standard library benchmarks](stdlib-benchmarks.md).

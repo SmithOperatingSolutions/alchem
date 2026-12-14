@@ -1,5 +1,7 @@
 # Core modules on the self-hosted build
 
+> **History.** Written while Go and Rust still made the seed; the seed is gone, and the compiler builds itself from its pinned previous release.
+
 The standard build now compiles every existing Alchem-written compiler component
 with A3, rather than rebuilding the arithmetic compiler through the host frontend.
 Go/Rust still create the initial seed and provide independent reference checks.

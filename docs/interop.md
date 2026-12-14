@@ -7,7 +7,7 @@ extern sqrt(value: float): float = "math.Sqrt"
 extern type Buffer = "*bytes.Buffer"
 ```
 
-It could only mean something while a program was compiled to Go. The native `alchem` compiles a program itself, with no Go to call, and it is what Alchem is moving to ([native/](../native/README.md)), so `extern` and `extern type` are gone, and with them `require` of a Go module and Go packages beside a program.
+It could only mean something while a program was compiled to Go, as the first implementation compiled it. `alchem` compiles a program itself ([native/](../native/README.md)), with no Go to call, so `extern` and `extern type` are gone, and with them `require` of a Go module and Go packages beside a program.
 
 - **The native `alchem` refuses a program with an `extern`**, at the declaration, and names the library function to use where there is one:
 

@@ -69,58 +69,29 @@ chmod 700 /tmp/rebuilt
 cmp build/native/alchem-compiler /tmp/rebuilt
 ```
 
-No frontend, backend, Go, Rust, Python, Cargo or linker is needed for that rebuild.
+No other compiler, Python or linker is needed for that rebuild.
 compiler-source.alc is the exact assembled distribution; self-host.json records
 source/bootstrap/stage hashes. The builder also retains alchem-compiler-bootstrap
 (A0). Individual publication files are atomic; failed rebuild checks preserve the
 previous publication.
 
-## Other research tools
-
-The original Rust driver/prebuilt pinned frontend remain for IR/source oracle
-work, with some broader source features such as literal IO.puts. `mise run
-build` no longer makes them (it starts from the pinned release and needs
-neither Go nor Rust); `cargo build --release` in `implementations/rust` and
-`go build` in `adapters/alchem` do:
-
-```sh
-build/native/alchem-native --source examples/invoice.alc --output /tmp/invoice
-/tmp/invoice
-echo "$?"  # 42
-build/native/alchem-native --source examples/hello-native.alc --output /tmp/hello
-/tmp/hello
-```
-
-That driver needs its alchem-source-probe sibling. IR mode remains
---target x86_64-unknown-linux-gnu --input FILE.json --output FILE. Failed compiler
-output replacement is atomic/preserving and cannot overwrite the input source.
-The old build/native/alchem-arithmetic mode still folds small expressions:
-
-```sh
-printf '6*7\n' | build/native/alchem-arithmetic > /tmp/answer
-chmod 700 /tmp/answer
-/tmp/answer
-echo "$?"  # 42
-```
-
 ## Verify and measure
 
 ```sh
-bash scripts/verify-local.sh --with-source
 python3 scripts/benchmark-self-host.py \
   --compiler build/native/alchem-compiler --source build/native/compiler-source.alc \
   --samples 10 --warmups 2 --output /tmp/self-build.json
 ```
 
-For iteration, `mise run verify:quick` (scripts/verify-quick.py) bootstraps A0,
+For iteration, `mise run verify:quick` (scripts/verify-quick.py) takes A0 from the pinned release,
 requires the A1==A2 fixpoint and runs every gate once against A2 in parallel.
 Pass name filters to narrow it (`mise run verify:quick -- maps graphemes`;
 `--list` shows gates). Before a pull request, `bash scripts/check.sh` runs
 what its CI checks, with CI's settings; [testing](testing.md) says what each
 check covers and where it runs.
 
-The full suite checks native profiles, source/components, A1/A2/A3, all generated
-stages' correctness/rejections and measured arena limits. Ptrace/strace permission
+The gates check native profiles, A1/A2/A3, the generated programs' correctness
+and rejections and measured arena limits. Ptrace/strace permission
 is needed for fault injection and register measurements; skips are not passes.
 See [the initial baseline](self-hosting-benchmarks.md).
 

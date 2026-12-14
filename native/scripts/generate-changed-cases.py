@@ -1,19 +1,16 @@
 #!/usr/bin/env python3
-"""Programs people wrote, changed a little: the cases of harness/changed.py,
-and a search for changed programs the native compiler makes otherwise of.
+"""Programs people wrote, changed a little: the cases of harness/changed.py.
 
-    generate-changed-cases.py PINNED --write ALCHEM COUNT [--seed N]
-    generate-changed-cases.py PINNED --search ALCHEM COUNT [--seed N] [--keep DIR]
-                              [--tools COMPILER N]
+    generate-changed-cases.py ALCHEM COUNT [--seed N]
 
 The random programs of generate-program-cases.py are made of the library's
 signatures; these are the programs and test files of tests/fixtures and
-examples and the examples of the pinned compiler's syntax and library
-references (the corpus of scripts/verify-darwin.py), each with one or two
-changes that keep its meaning (sites()). The documentation's examples are
-drawn as often as the other programs together. A program is run with `run`,
-a test file with `test --seed 1`, and a time of day or a test run's length
-in what they print is not compared.
+examples and the examples of the syntax and library references (the corpus
+of scripts/verify-darwin.py), each with one or two changes that keep its
+meaning (sites()). The documentation's examples are drawn as often as the
+other programs together. A program is run with `run`, a test file with
+`test --seed 1`, and a time of day or a test run's length in what they print
+is not compared.
 
 parens       a bound value in parentheses: x = (f(1) + 2)
 condition    the condition of an if, unless or case in parentheses
@@ -29,34 +26,16 @@ padded       a function's body started with 600 bindings, each of the one
 
 A change is made on one line, by the text, with no parser: where it does
 not keep a program a program (a type left out that the value needed, a line
-in the middle of a longer expression), the pinned command refuses it. Such a
-case is kept, but in a program with a require, which the native front end
-does not follow to its end (spec/alchem-front-end.md): the native command
-must refuse it too, with the same message at the same line and column. Any other case the pinned command does not run
-to status 0 is dropped. PINNED is that command (build/dev/alchem-upstream);
-a program is used when PINNED runs it, unchanged, to status 0 with the same
-output twice, and ALCHEM gives that output too.
-
---search makes COUNT cases, runs each as PINNED and as ALCHEM make it, and
-prints, shortest first, those ALCHEM answers otherwise; with --keep it
-writes each to DIR. It ends with status 1 when there are any.
-
---tools COMPILER N makes N cases of alchem's own modules (tools/) as well,
-which call what only the library may and so are built by COMPILER
-(build/dev/A2) as alchem builds them: a module changed so, run through a
-driver of scripts/*-dump.alc on four of the programs above, must print what
-it prints unchanged (tooled()). A change the compiler refuses is counted and
-not compared, as no pinned command says whether it should be.
-
---write makes COUNT cases and writes their texts to
-harness/changed-cases.json.xz: those PINNED runs to status 0 or refuses.
-What each is held to, Elixir's answer or alchem's own, is recorded after by
-scripts/record-changed-cases.py, not taken from PINNED.
+in the middle of a longer expression), ALCHEM refuses it, and such a case is
+kept. A program is used when ALCHEM runs it, unchanged, to status 0 with the
+same output twice; a case is kept when ALCHEM runs it to status 0 or refuses
+it. The texts are written to harness/changed-cases.json.xz; what each is
+held to, Elixir's answer or alchem's own, scripts/record-changed-cases.py
+records after.
 """
 import argparse
 from concurrent.futures import ThreadPoolExecutor
 import functools
-import hashlib
 from importlib.util import module_from_spec, spec_from_file_location
 import json
 import lzma
@@ -248,7 +227,7 @@ NETWORK = re.compile(r'\b(HTTP|TCP|UDP|WebSocket|Node|TLS)\.')
 
 
 def documented():
-    """The examples of the pinned compiler's syntax and library references,
+    """The examples of the syntax and library references,
     each a program as the corpus of scripts/verify-darwin.py runs it
     (scripts/upstream-examples.py): (name, text)."""
     spec = spec_from_file_location('upstream_examples', ROOT / 'scripts/upstream-examples.py')
@@ -306,11 +285,6 @@ def tested(text):
     return 'def main(' not in text and re.search(r'^\s*test "', text, re.M) is not None
 
 
-# A program the native front end does not follow to its end: macros and
-# uses it expands (tools/alchem-macros.alc), a require it does not follow.
-EXPANDED = re.compile(r'^\s*require ', re.M)
-
-
 # What a run prints that is not the same twice: the time of day of a
 # Logger line, and how long a test run took.
 CLOCK = [(re.compile(r'\b\d\d:\d\d:\d\d\.\d{3}\b'), 'HH:MM:SS.mmm'), (re.compile(r'Finished in [0-9.]+ seconds'), 'Finished in N seconds')]
@@ -349,18 +323,18 @@ def refused(status, out):
     return 'did not compile' in out or re.match(r'm\.alc:\d+:\d+: ', out) is not None and '\n  at ' not in out
 
 
-def steady(pinned, alchem):
-    """The programs to change: those both run to the same output, twice."""
+def steady(alchem):
+    """The programs to change: those alchem runs to the same output, twice."""
     def one(source):
-        first = ran(pinned, source[1])
-        return source if first[0] == 0 and ran(pinned, source[1]) == first and ran(alchem, source[1]) == first else None
+        first = ran(alchem, source[1])
+        return source if first[0] == 0 and ran(alchem, source[1]) == first else None
     with ThreadPoolExecutor(os.cpu_count() or 4) as pool:
         return [source for source in pool.map(one, sources()) if source]
 
 
-def cases(pinned, programs, count, seed):
-    """[(number, the program it is of, text, the pinned status and output)]
-    for the cases the pinned command runs to status 0 or refuses."""
+def cases(alchem, programs, count, seed):
+    """[(number, the program it is of, text)] for the cases alchem runs to
+    status 0 or refuses."""
     groups = [group for group in ([p for p in programs if p[0].startswith('docs/')], [p for p in programs if not p[0].startswith('docs/')]) if group]
     def one(number):
         rng = random.Random(f'{seed}/{number}')
@@ -370,155 +344,22 @@ def cases(pinned, programs, count, seed):
         made = changed(rng, text)
         if made is None or made == text:
             return None
-        status, out = ran(pinned, made)
-        # The native front end does not follow a program with a require to
-        # its end (spec/alchem-front-end.md): there the compiler alone
-        # refuses, and what it refuses is not held to the pinned messages.
-        kept = status == 0 or refused(status, out) and not EXPANDED.search(made)
-        return (number, name, made, status, out) if kept else None
+        status, out = ran(alchem, made)
+        return (number, name, made) if status == 0 or refused(status, out) else None
     with ThreadPoolExecutor(os.cpu_count() or 4) as pool:
         return [case for case in pool.map(one, range(count)) if case]
 
 
-# alchem's own modules (tools/) call what only the library may (nc_ours),
-# which neither command takes: they are built as alchem builds them, a
-# marked bundle given to the compiler, and run through the programs that
-# show what they make of a source (scripts/*-dump.alc).
-DRIVERS = ['lexer', 'parser', 'format', 'module', 'loaded', 'typing']
-IMPORTED = re.compile(r'^\s*import "([^"]+\.alc)"', re.M)
-
-
-def imported(path):
-    """The files of tools/ path imports, itself and those they import."""
-    found = []
-    def visit(at):
-        if at not in found:
-            found.append(at)
-            for target in IMPORTED.findall(at.read_text()):
-                visit((at.parent / target).resolve())
-    visit(path.resolve())
-    return [at for at in found if at.parent == ROOT / 'tools']
-
-
-def built(compiler, top, driver):
-    """(status, the program or what the compiler said) of the driver as the
-    files of top/tools make it."""
-    spec = spec_from_file_location('bundle_alchem', ROOT / 'scripts/bundle-alchem.py')
-    bundler = module_from_spec(spec)
-    spec.loader.exec_module(bundler)
-    made = subprocess.run([str(compiler)], input=bundler.marked(bundler.bundle(Path(top) / 'scripts' / f'{driver}-dump.alc', limit=None)),
-                          capture_output=True, timeout=300)
-    if made.returncode:
-        return made.returncode, (made.stdout + made.stderr).decode(errors='replace')[-600:]
-    program = Path(top) / driver
-    threads.executable(program, made.stdout)
-    return 0, program
-
-
-def shown(program, inputs):
-    """(status, a hash of what it printed) of the driver given inputs."""
-    with tempfile.TemporaryDirectory(prefix='alchem-changed-') as top:
-        try:
-            run = threads.run([str(program), *map(str, inputs)], capture_output=True, timeout=300, cwd=top, stdin=subprocess.DEVNULL, env=dict(os.environ, TMPDIR=top))
-        except subprocess.TimeoutExpired:
-            return 124, 'timed out'
-        return run.returncode, hashlib.sha256(run.stdout).hexdigest()
-
-
-def laid_out(top, changes=None):
-    """top/scripts holds the drivers and top/tools the modules of tools/,
-    with the texts of changes ({path: text}) in place of theirs."""
-    (Path(top) / 'scripts').mkdir()
-    (Path(top) / 'tools').mkdir()
-    for driver in DRIVERS:
-        name = f'{driver}-dump.alc'
-        (Path(top) / 'scripts' / name).write_text((ROOT / 'scripts' / name).read_text())
-    for path in (ROOT / 'tools').glob('*.alc'):
-        (Path(top) / 'tools' / path.name).write_text((changes or {}).get(path, path.read_text()))
-
-
-def tooled(compiler, count, seed, keep=None):
-    """Changed modules of tools/, built by the compiler: a driver built with
-    one must print what it prints built with none, for a few of the programs
-    of sources() (a hash of it). There is no pinned command to say what a
-    change it refuses should have been, so a refusal is counted and not
-    compared; any other end of the compiler is a difference. Returns the
-    differences: (number, driver, the module changed, what was found)."""
-    written = sorted(path for folder in ('tests/fixtures', 'examples', 'native/examples') for path in (REPOSITORY / folder).glob('*.alc'))
-    with tempfile.TemporaryDirectory(prefix='alchem-tools-') as unchanged:
-        laid_out(unchanged)
-        programs = {driver: built(compiler, unchanged, driver) for driver in DRIVERS}
-        broken = {driver: made for driver, made in programs.items() if made[0]}
-        if broken:
-            raise SystemExit(f'the unchanged drivers are not built: {broken}')
-
-        def one(number):
-            rng = random.Random(f'{seed}/tools/{number}')
-            driver = rng.choice(DRIVERS)
-            modules = imported(ROOT / 'scripts' / f'{driver}-dump.alc')
-            rng.shuffle(modules)
-            for module in modules:
-                made = changed(rng, module.read_text(), typed=True)
-                if made is not None and made != module.read_text():
-                    break
-            else:
-                return number, driver, None, 'unchanged'
-            inputs = rng.sample(written, 4)
-            with tempfile.TemporaryDirectory(prefix='alchem-tools-') as top:
-                laid_out(top, {module: made})
-                status, program = built(compiler, top, driver)
-                if status == 65 and 'E_COMPILE' in program:
-                    return number, driver, module, 'refused'
-                if status:
-                    found = f'the compiler ended with status {status}: {program}'
-                else:
-                    wanted, got = shown(programs[driver][1], inputs), shown(program, inputs)
-                    found = None if got == wanted else f'{driver} of {[str(i.relative_to(REPOSITORY)) for i in inputs]} gives {got}, unchanged {wanted}'
-                if found and keep:
-                    kept = keep / f'{seed}-tools-{number}'
-                    kept.mkdir(parents=True, exist_ok=True)
-                    (kept / module.name).write_text(made)
-                    (kept / 'found.txt').write_text(f'{driver}-dump.alc with tools/{module.name} changed: {found}\n')
-                return number, driver, module, found
-        with ThreadPoolExecutor(os.cpu_count() or 4) as pool:
-            results = list(pool.map(one, range(count)))
-    refusals = sum(result[3] == 'refused' for result in results)
-    found = [result for result in results if result[3] not in (None, 'refused', 'unchanged')]
-    print(f'tools: {sum(result[3] != "unchanged" for result in results)} of {count} cases change a module, {refusals} of them refused by the compiler; {len(found)} differ')
-    for number, driver, module, said in found:
-        print(f'--- tools {number} ({driver}-dump.alc, tools/{module.name})')
-        print('  ', said[-400:])
-    return found
-
-
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument('pinned', type=Path)
-    parser.add_argument('--write', nargs=2, metavar=('ALCHEM', 'COUNT'))
-    parser.add_argument('--search', nargs=2, metavar=('ALCHEM', 'COUNT'))
+    parser.add_argument('alchem', type=Path)
+    parser.add_argument('count', type=int)
     parser.add_argument('--seed', default='1')
-    parser.add_argument('--keep', type=Path)
-    parser.add_argument('--tools', nargs=2, metavar=('COMPILER', 'COUNT'))
     args = parser.parse_args()
-    pinned = args.pinned.resolve()
-    alchem, count = Path((args.search or args.write)[0]).resolve(), int((args.search or args.write)[1])
-    programs = steady(pinned, alchem)
-    made = cases(pinned, programs, count, args.seed)
-    with ThreadPoolExecutor(os.cpu_count() or 4) as pool:
-        given = list(pool.map(lambda case: ran(alchem, case[2]), made))
-    found = [(case, got) for case, got in zip(made, given) if got != (case[3], case[4])]
-    print(f'{len(programs)} of {len(sources())} programs are changed ({sum(tested(p[1]) for p in programs)} of them test files); {len(made)} of {count} cases are kept, '
-          f'{sum(case[3] != 0 for case in made)} of them refused by the pinned command; {len(found)} differ')
-    if args.search:
-        for (number, name, text, status, out), got in sorted(found, key=lambda item: len(item[0][2])):
-            print(f'--- {number} ({name})')
-            print('  native:', got[0], got[1].strip()[-300:])
-            if args.keep:
-                args.keep.mkdir(parents=True, exist_ok=True)
-                (args.keep / f'{args.seed}-{number}.alc').write_text(text)
-        if args.tools:
-            found += tooled(Path(args.tools[0]).resolve(), int(args.tools[1]), args.seed, args.keep)
-        return 1 if found else 0
+    alchem = args.alchem.resolve()
+    programs = steady(alchem)
+    made = cases(alchem, programs, args.count, args.seed)
+    print(f'{len(programs)} of {len(sources())} programs are changed ({sum(tested(p[1]) for p in programs)} of them test files); {len(made)} of {args.count} cases are kept')
     # The texts alone: what each is held to, Elixir's answer or alchem's own,
     # record-changed-cases.py records.
     CASES.write_bytes(lzma.compress(json.dumps({'cases': [case[2] for case in made]}).encode(), preset=9))

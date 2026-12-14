@@ -1,5 +1,7 @@
 # Local Go/Rust measurements — 2026-11-16
 
+> **History.** These measure the Go and Rust bootstrap compilers of the early native work. Both, and the seed they made, have been removed: the compiler now builds itself from its pinned previous release.
+
 These are bounded smoke measurements of compiler revision `8334491`, not a
 statistical comparison of implementation languages. Raw samples, executable and
 compiler hashes, tool versions, CPU/kernel information, and measurement-script

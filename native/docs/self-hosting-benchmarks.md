@@ -1,5 +1,7 @@
 # Verified self-hosting and first measurement baseline
 
+> **History.** Written when the seed (a Go frontend and a Rust backend) still made the first compiler; the seed is gone, and the compiler builds itself from its pinned previous release.
+
 The compiler now rebuilds its actual assembled Alchem source without host
 compiler tools. A1, A2 and A3 are byte-identical and each passes the integer/byte
 correctness/rejection suites. These gates are satisfied for the documented native

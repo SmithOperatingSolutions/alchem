@@ -43,7 +43,7 @@ CASES = ROOT / 'harness/programs.json.xz'
 DIFFERENCES = ROOT / 'harness/programs-differences.tsv'
 REFUSED = 'refused: '
 # The most cases that may be listed as differing from Elixir.
-LISTED = 164
+LISTED = 163
 # Why a listed case differs, and what the difference is. Each is wrong (a
 # value Elixir does not give, or one where Elixir fails: to mend), message
 # (both fail, and alchem's failure says something else: to mend) or
@@ -64,9 +64,8 @@ CAUSES = {
     'ansi-format-text': ('documented', 'IO.ANSI.format gives a string; Elixir chardata'),
     'integer-64-bit': ('documented', "an integer is 64 bits, and arithmetic past them fails; Elixir's integers grow"),
     'parse-beside-own-result': ('documented', "Integer.parse and Float.parse give {:error, message} in a function that writes Alchem's own ok(...) or error(...); :error elsewhere, as Elixir's"),
-    'option-beside-fetch': ('documented', "Alchem's own some(x) joined with a fetch's {:ok, x} or :error reads the fetch as an option: :error is nil"),
+    'option-beside-fetch': ('documented', "Alchem's own some(x) joined with a fetch's {:ok, x} or :error in one if's or case's arms is refused where the fetch stands; Elixir gives x, nil or the fetch's value"),
     'refused-unreached': ('documented', 'a call refused when compiled (MapSet.to_list of a list, length of a map) is refused where the program never reaches it; Elixir fails only when it runs the call'),
-    'zip-unwritten': ('documented', "Enum.zip/1 of a list of lists that is not written out gives lists, since a tuple's size is part of its type"),
 }
 
 

@@ -6,21 +6,16 @@ cover file (ALCHEM_COVER_FILE, spec/alchem-failures.md) is reported as
 `alchem test -cover-functions` reports one, file by file of
 implementations/alchem.
 
-    compiler-reach.py COMPILER [--gates [WORD...]] [--search PINNED COUNT SEED]
-                      [--programs DIR] [--others N] [--jobs N] [--keep DIR]
-                      [--built FILE] [--seed FRONTEND BACKEND]
+    compiler-reach.py COMPILER [--gates [WORD...]] [--programs DIR]
+                      [--others N] [--jobs N] [--keep DIR] [--built FILE]
 
 COMPILER is the compiler that builds the test (build/dev/A2), with
 ALCHEM_REACH_BUILD_MEMORY (12G); each part runs with ALCHEM_MEMORY (8G).
 The programs: --gates, every program the gates (scripts/verify-quick.py
-and core_modules and core_tools of the complete suite: those that take the
-compiler alone, and with --seed FRONTEND BACKEND those that take the seed's
-two as well; all, or those whose names have one of the words given) give
-the compiler: each gate is run with a compiler that
+and core_modules and core_tools: all, or those whose names have one of the
+words given) give the compiler: each gate is run with a compiler that
 keeps what it is given and then compiles it, so a gate that fails counts
-what it compiled until then, and is named; --search, the random cases
-generate-program-cases.py makes with the pinned command, and each it refuses
-alone; --programs, the
+what it compiled until then, and is named; --programs, the
 .alc files of a directory. A program met twice is compiled once, and one of
 more than ALCHEM_REACH_LARGEST bytes (1 MiB: the compiler's own source and
 the commands bundled with it) is left out and counted. They are compiled a
@@ -258,12 +253,6 @@ def report(systems):
     return '\n'.join(out) + '\n'
 
 
-def seeded(call):
-    """Whether a gate's call takes the seed's frontend or backend; the others
-    take the compiler alone, as verify(compiler) or with more arguments."""
-    return 'frontend' in call or 'backend' in call
-
-
 # The least share of the compiler's functions the gates reach on Linux
 # x86-64, in tenths of a percent (--floor): it may be raised, not lowered.
 FLOOR = 967
@@ -289,14 +278,13 @@ def held(text, floor):
 
 
 def examples():
-    assert seeded('verify(frontend,backend,compiler)') and not seeded('verify(compiler,"checks")') and not seeded('verify(150, compiler=compiler)')
     table = 'Percentage | Functions run | File\n     97.2% |     3771/3894 | Total\n'
     assert share(table) == (3771, 3894) and share('') is None
     assert held(table, 968) is None and 'reach 96.8% of the compiler\'s functions, under the floor of 96.9%' in held(table, 969)
     assert held('nothing', 1) == 'the report has no Total row'
 
 
-def recorded(compiler, words, jobs, work, seed=None):
+def recorded(compiler, words, jobs, work):
     """What the gates give the compiler: each gate is run with a command in
     its place that keeps what it reads and gives it to the compiler."""
     kept = work / 'given'
@@ -307,19 +295,14 @@ def recorded(compiler, words, jobs, work, seed=None):
     shim.write_text(f'#!{tools["sh"]}\nf=$({tools["mktemp"]} {kept}/XXXXXXXXXXXX) || exit 70\n{tools["cat"]} > "$f"\nexec {compiler} "$@" < "$f"\n')
     shim.chmod(0o700)
     quick = load('verify_quick', ROOT / 'scripts/verify-quick.py')
-    # The gates of the complete suite that take the compiler alone
-    # (scripts/verify-local.sh), and with --seed those that take the seed's
-    # frontend and backend as well.
+    # (And core_modules and core_tools, which take the compiler alone.)
     quick.GATES.update(SUITE)
-    frontend, backend = seed or (None, None)
-    names = [name for name, call in quick.GATES.items() if (seed or not seeded(call)) and (not words or any(w in name for w in words))]
-    if not seed:
-        print('not run without --seed: ' + ' '.join(name for name, call in quick.GATES.items() if seeded(call)), flush=True)
+    names = [name for name in quick.GATES if not words or any(w in name for w in words)]
     if not names:
         raise SystemExit(f'no gate has one of {words} in its name')
     failed = []
     with ThreadPoolExecutor(max(1, jobs)) as pool:
-        for name, status, elapsed, *_ in pool.map(lambda name: quick.run_gate(name, frontend, backend, shim), names):
+        for name, status, elapsed, *_ in pool.map(lambda name: quick.run_gate(name, None, None, shim), names):
             print(f'{elapsed:7.1f}s {"ran " if status == 0 else "FAIL"} {name}', flush=True)
             if status:
                 failed.append(name)
@@ -332,16 +315,7 @@ def programs_of(args, directory):
     """The programs, written to directory as NNNNN.alc: how many."""
     texts = []
     if args.gates is not None:
-        texts += recorded(args.compiler.resolve(), args.gates, args.jobs, directory.parent, [p.resolve() for p in args.seed] if args.seed else None)
-    if args.search:
-        pinned, count, seed = args.search
-        generate = load('generate_program_cases', ROOT / 'scripts/generate-program-cases.py')
-        refused = []
-        made = generate.batches(Path(pinned).resolve(), int(count), seed, refused)
-        texts += [generate.program(cases)[0].encode() for cases, _ in made if cases]
-        # The cases the pinned check refuses, each alone: what the compiler
-        # does to refuse them.
-        texts += [generate.program([case])[0].encode() for case in refused]
+        texts += recorded(args.compiler.resolve(), args.gates, args.jobs, directory.parent)
     if args.programs:
         texts += [p.read_bytes() for p in sorted(Path(args.programs).glob('*.alc'))]
     largest = int(os.environ.get('ALCHEM_REACH_LARGEST', 1 << 20))
@@ -363,18 +337,16 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('compiler', type=Path)
     parser.add_argument('--gates', nargs='*', metavar='WORD')
-    parser.add_argument('--search', nargs=3, metavar=('PINNED', 'COUNT', 'SEED'))
     parser.add_argument('--programs', type=Path)
     parser.add_argument('--jobs', type=int, default=os.cpu_count() or 4)
     parser.add_argument('--keep', type=Path, help='keep the cover file and the report here')
     parser.add_argument('--built', type=Path, help='the tests (FILE-0, FILE-1, ...): made and kept there, or used when they are there')
-    parser.add_argument('--seed', nargs=2, type=Path, metavar=('FRONTEND', 'BACKEND'), help='with --gates: the gates that take the seed\'s frontend and backend too')
     parser.add_argument('--others', type=int, default=0, metavar='N', help='compile for the other systems too, one program in N')
     parser.add_argument('--floor', action='store_true', help='fail where the share of the functions the first system runs is under FLOOR')
     args = parser.parse_args()
     examples()
-    if args.gates is None and not (args.search or args.programs):
-        parser.error('name the programs: --gates, --search or --programs')
+    if args.gates is None and not args.programs:
+        parser.error('name the programs: --gates or --programs')
     with tempfile.TemporaryDirectory(prefix='alchem-reach-') as top:
         work = Path(top)
         every = work / 'programs'

@@ -12,11 +12,11 @@ defmodule Application do
 end
 ```
 
-The example import must declare `defmodule Math` in `math.alc`; filenames do not rename modules. In the native compiler a file may hold several modules, as Elixir's files do, and importing it gives all of them, those named in several parts (`defmodule Tui.Canvas`) and those defined within another (`Shop.Item`) included. Imports may stand anywhere among a module's declarations, usually after `@moduledoc`, and resolve relative to the importing file, including `../` paths. Imports are not transitive: a file names every module it uses. Imports introduce a module namespace, not unqualified function names. Qualified calls and `&Module.function` references require a direct import; transitively loaded modules are not implicitly visible. Functions in the same module may use unqualified calls/references and forward or recursive calls. Functions declared with `def` are public; `defp` functions are private to their module.
+The example import must declare `defmodule Math` in `math.alc`; filenames do not rename modules. A file may hold several modules, as Elixir's files do, and importing it gives all of them, those named in several parts (`defmodule Tui.Canvas`) and those defined within another (`Shop.Item`) included. Imports may stand anywhere among a module's declarations, usually after `@moduledoc`, and resolve relative to the importing file, including `../` paths. Imports are not transitive: a file names every module it uses. Imports introduce a module namespace, not unqualified function names. Qualified calls and `&Module.function` references require a direct import; transitively loaded modules are not implicitly visible. Functions in the same module may use unqualified calls/references and forward or recursive calls. Functions declared with `def` are public; `defp` functions are private to their module.
 
-Loading canonicalizes absolute paths, sorts dependency visits, loads shared dependencies once, and rejects missing/invalid files, import cycles, duplicate module names, duplicate functions and imported entry points. Builtin module names `IO`, `List`, `Map`, `String`, `Integer`, `Float`, `File`, `System`, `Time`, `Process`, `Supervisor` and `Server` are reserved, for modules and for type names. The entire reachable graph is type-checked before a Go build or executable publication. Semantic errors identify the defining file; import errors retain the import chain. Unreachable files outside the graph are not compiled.
+Loading canonicalizes absolute paths, sorts dependency visits, loads shared dependencies once, and rejects missing/invalid files, import cycles, duplicate module names, duplicate functions and imported entry points. Builtin module names `IO`, `List`, `Map`, `String`, `Integer`, `Float`, `File`, `System`, `Time`, `Process`, `Supervisor` and `Server` are reserved, for modules and for type names. The entire reachable graph is type-checked before an executable is written. Semantic errors identify the defining file; import errors retain the import chain. Unreachable files outside the graph are not compiled.
 
-Each function keeps its source file for runtime errors and frames. The backend emits one temporary Go module with compiler-owned identifiers, preserving namespace separation. Runtime sources are embedded in the compiler and copied into that temporary project: building an Alchem project does not download an Alchem runtime dependency. Output is staged beside its destination and replaced only after successful compilation.
+Each function keeps its source file for runtime errors and frames. The compiler writes the executable itself, with the runtime it carries: building a project downloads no runtime and needs no other toolchain. Output is staged beside its destination and replaced only after successful compilation.
 
 Run `alchem check examples/system`, `alchem build -o system examples/system`, then `./system` (`system.exe` on Windows). The example imports a typed actor worker and uses supervision, immutable messages and orderly shutdown.
 
@@ -32,7 +32,7 @@ An import may name a file inside a versioned package instead of a relative path:
 import "github.com/example/mathlib@v1.2.0/lib/math.alc"
 ```
 
-The text before `@` is the package path, the version is an exact tag, and the rest is the file inside the package. Packages are fetched with the Go module system (`go mod download`), so they come from the configured `GOPROXY`, are verified against the Go checksum database, are cached in the Go module cache, and honour `GOPRIVATE` and related settings for private hosts. A package needs no `go.mod`.
+The text before `@` is the package path, the version is an exact tag, and the rest is the file inside the package. `alchem` fetches packages itself, with no Go installed, by the Go module proxy protocol: they come from the configured `GOPROXY` (`https://proxy.golang.org` by default), are verified against the Go checksum database, are kept in alchem's own cache (a package already in the Go module cache is taken from there), and honour `GOPRIVATE` and related settings for private hosts. A package needs no `go.mod`.
 
 Files inside a package import each other with ordinary relative paths, which may not leave the package directory. One program may use only one version of a package; two different versions are the compile error `conflicting versions`. `alchem check` and `alchem build` contact the network only when a program has remote imports or `require` lines whose modules are not already cached.
 
@@ -95,10 +95,9 @@ A module may name its functions `put`, `get`, `has_key`, `length`, `map`, `filte
 
 ## Lock file
 
-A program that uses remote packages or `require` gets an `alchem.lock` beside its entry file. It records the content hash of each remote package and the Go checksum lines of every required module, including indirect ones. Commit it.
+A program that uses remote packages gets an `alchem.lock` beside its entry file. It records the content hash of each remote package. Commit it.
 
 - A remote package whose fetched content differs from its locked hash fails with `module@version does not match alchem.lock`.
-- The locked Go checksums are given to the Go toolchain before it resolves dependencies, so a changed module fails with Go's `checksum mismatch`.
 - New entries are added, and entries no longer used are removed, whenever `check` or `build` runs.
 - `--locked` on `check` or `build` writes nothing and fails if the lock lacks an entry the program needs. Use it in CI.
 

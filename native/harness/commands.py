@@ -384,7 +384,28 @@ def platform(compiler):
     return builder,builder.platform_of(compiler)
 
 
+# The flags each command reads (tools/alchem.alc, flagged): the help
+# spec/guide.json gives lists these and no other, and no flag or command is
+# said to be of a toolchain alchem does not use.
+READ_FLAGS={'build':{'json','locked','o','target'},'run':{'locked'}}
+
+
+def help_true():
+    """What spec/guide.json says of the commands that is not so: a flag of
+    build or run that alchem does not read, or a word of the Go toolchain."""
+    guide=json.loads((ROOT/'spec/guide.json').read_text())
+    wrong=[]
+    for name,usage,summary,flags,said in guide['commands']:
+        if name in READ_FLAGS and {f[0] for f in flags}!=READ_FLAGS[name]:
+            wrong.append(f'{name} lists {sorted(f[0] for f in flags)}, reads {sorted(READ_FLAGS[name])}')
+        for text in [summary,said]+[f[2] for f in flags]:
+            if ' Go ' in f' {text} ' or 'GOOS' in text or 'Go toolchain' in text:
+                wrong.append(f'{name}: {text.strip()[:80]}')
+    return wrong
+
+
 def verify(compiler):
+    assert not help_true(),('spec/guide.json says what alchem does not do',help_true())
     known=cases()
     assert not unmeant(known),('departures that are a program alchem could not compile',unmeant(known))
     # The rule the file's departs are kept by when it is made again.

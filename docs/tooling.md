@@ -8,13 +8,11 @@ alchem check --json examples/system
 alchem fmt --check examples/system
 alchem fmt examples/system
 alchem build -o system examples/system
-alchem build --target windows/arm64 -o system.exe examples/system
-alchem build --timeout 60s --shutdown-timeout 5s --trace=false examples/system
-alchem build --race -o system-race examples/system
+alchem build --json examples/system
 alchem test --timeout 10s native/tests/fixtures
 ```
 
-`alchem check` reports compile errors without building, so its entry may also be a library: a module without `main` that other files import. `alchem build` and `alchem run` need a `main`. `alchem run` passes an interrupt or a request to terminate on to the program it started and waits for it, so ending `alchem run` ends the program; one that has not gone five seconds later is killed.
+`alchem build` builds for the system it runs on: `--target` takes that system's `os/arch` alone, as an installed compiler for each system is released. `alchem check` reports compile errors without building, so its entry may also be a library: a module without `main` that other files import. `alchem build` and `alchem run` need a `main`. `alchem run` passes an interrupt or a request to terminate on to the program it started and waits for it, so ending `alchem run` ends the program; one that has not gone five seconds later is killed.
 
 `alchem fmt` rewrites files into one layout: two-space indentation, one declaration group after another, and long collections split one item per line. Strings and sigils written as heredocs (`"""`, `~S"""`, `~s"""` and other sigil letters) stay heredocs, their lines indented to the code around them; whatever follows a heredoc in the same expression stays on the line of its closing quotes. A one-line sigil keeps the delimiters it was written with.
 
@@ -36,7 +34,7 @@ alchem doc --search chunk          # search functions, modules and topics
 alchem doc lib/cart.alc            # the @moduledoc and @doc text of a file
 ```
 
-`--json` gives structured output for each, `syntax --all` prints every topic and `doc --all Module` every function in full. Every example these commands print is compiled and run by the test suite (`testrunner/docs_test.go`), and a library function without a description and an example fails it.
+`--json` gives structured output for each, `syntax --all` prints every topic and `doc --all Module` every function in full. Every example of the library reference is run by the `elixir_parity` gate (`native/harness/elixir_parity.py`) and compared with what Elixir prints for it.
 
 `alchem agent-install <agent>` writes a short instruction file that tells a coding agent what Alchem is and to run `alchem agent-guide`; the file holds no reference material, so it does not go stale. Agents: `claude`, `cursor`, `windsurf`, `cline`, `copilot` and `agents` (`AGENTS.md`); `--list` shows the path each uses. `--scope user` installs for every project where the agent supports it, `--dir` chooses the directory, and `--force` replaces a file that has been edited. `AGENTS.md` and the Copilot instructions belong to the project, so only a marked block inside them is written and refreshed.
 
