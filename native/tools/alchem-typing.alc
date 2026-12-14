@@ -4666,7 +4666,11 @@ defmodule AlchemTyping do
   def value(c: Ctx, e: AlchemJson.J, scope: map[string, string], want: string, f: Flow): result[tuple[string, Flow], tuple[string, string]] do
     # (A branch that ends in IO.puts gives Elixir's :ok: ok_finals.)
     body = ok_finals(c, its(e, "Body"), "yield")
-    inner = %Flow{f | yielding: true, yield: if want == "" do error_first_fetch(c, e, scope, f) else want end, hinting: true, hint: "", hint_for: ""}
+    # (Where nothing is expected, in a tuple, a list or a map written
+    # around it, an if or case whose arms end in plain values of several
+    # types gives one of them, as one bound to a name does: mixed_tails.)
+    asked = if want == "" do mixed_tails(c, e, scope, f) else want end
+    inner = %Flow{f | yielding: true, yield: if asked == "" do error_first_fetch(c, e, scope, f) else asked end, hinting: true, hint: "", hint_for: ""}
     case block(c, body, scope, "void", inner) do
       error(s) -> error(remark(s, f, false))
       ok({complete, after}) ->
@@ -4677,6 +4681,21 @@ defmodule AlchemTyping do
     end
   end
 
+  # Binary.switch for an if or a case whose arms end in plain values of
+  # several types (atoms and booleans being atoms), each typed where it
+  # stands; "" for any other, or where a value's type is not known so.
+  def mixed_tails(c: Ctx, e: AlchemJson.J, scope: map[string, string], f: Flow): string do
+    node = List.last(its(e, "Body"), nojson())
+    tails = if tx(node, "Kind") == "if" or tx(node, "Kind") == "case" do arm_tails(node) else [] end
+    if length(tails) < 2 or Enum.any?(tails, fn t -> nil_literal?(t) end) or nil_within?(node) do "" else
+      kinds = Enum.map(tails, fn t -> case quietly(c, t, scope, "", f) do
+        some(k) -> if k == "boolean" do "atom" else k end
+        none -> ""
+      end end)
+      plain = Enum.all?(kinds, fn k -> k in ["string", "integer", "float", "atom"] end)
+      if plain and length(Enum.uniq(kinds)) > 1 do "Binary.switch" else "" end
+    end
+  end
   # An if or a case used as a value whose first way out is :error and whose
   # others are fetches ({:ok, value} or :error, as Map.fetch gives): the
   # fetch's type for every way out, as where the fetch comes first; "" for
