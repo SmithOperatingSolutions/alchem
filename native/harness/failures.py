@@ -325,12 +325,12 @@ RUNS=[('defmodule P do\n'
   '  end\n'
   'end\n',
   0,
-  b"no failure\na range's step cannot be 0\ninteger power needs a nonnegative exponent\nout of bounds error\ncount_until needs a positive limit\ncoun"
-  b't_until needs a positive limit\nempty error\nempty error\nempty error\nempty error\nempty error\nreverse_slice needs a nonnegative start and c'
+  b"no failure\na range's step cannot be 0\ninteger power needs a nonnegative exponent\nout of bounds error\nexpected limit to be greater than 0, got: 0\nexpe"
+  b'cted limit to be greater than 0, got: 0\nempty error\nempty error\nempty error\nempty error\nempty error\nreverse_slice needs a nonnegative start and c'
   b'ount\nreverse_slice needs a nonnegative start and count\nslice needs a nonnegative amount\nslice needs a nonnegative amount\nslice needs a nonne'
   b'gative amount\nslice needs a nonnegative amount\nno failure\nEnum.chunk_every takes a list to pad the last chunk '
-  b'with, or :discard\nfunction :other.compare/2 is undefined (module :other is not available)\nfunction :other.compare/2 is undefined (module :other is not available)\nnth must be a nonnegative integer\n'
-  b'nth must be a nonnegative integer\nnth must be a nonnegative integer\nnth must be a nonnegative integer\nchunk_every needs a positive count and'
+  b'with, or :discard\nfunction :other.compare/2 is undefined (module :other is not available)\nfunction :other.compare/2 is undefined (module :other is not available)\nno function clause matching in Stream.take_every/2\n'
+  b'no function clause matching in Enum.take_every/2\nno function clause matching in Enum.drop_every/2\nno function clause matching in Stream.drop_every/2\nchunk_every needs a positive count and'
   b' step\nchunk_every needs a positive count and step\nchunk_every needs a positive count and step\nchunk_every needs a positive count and step\nch'
   b'unk_every needs a positive count and step\n',
   b''),

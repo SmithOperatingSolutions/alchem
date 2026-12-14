@@ -54,8 +54,9 @@ list was).
 - Every `Stream` function of the pinned library except `Stream.publish`
   (below), with the pinned behaviour in the cases probed:
   negative counts of `take` and `drop`, `nth` 0, the partial last chunk of
-  `chunk_every` with any step, the failures (`nth must be a nonnegative
-  integer`, `chunk_every needs a positive count and step` where the stream
+  `chunk_every` with any step, the failures (a negative `nth`, Elixir's
+  FunctionClauseError, `no function clause matching in
+  Stream.take_every/2`; `chunk_every needs a positive count and step` where the stream
   is made; `cannot cycle over an empty enumerable` and `sleep duration must
   be nonnegative` when it is read, naming where it was made),
   `Stream.resource` starting at the first element and running `after` once,

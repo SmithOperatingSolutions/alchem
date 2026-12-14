@@ -52,7 +52,7 @@ A square root is `:math.sqrt(x)`, rounded once as C's `sqrt`; `Float.pow(x, 0.5)
 
 Paths are relative to the working directory of the running program. Unless a table gives the text, the reasons in `result` errors are the operating system's messages and differ between platforms. Input limits and UTF-8 handling for `File.read`, `IO.read_line` and `IO.read_all` are specified under Program input in the [language specification](language-spec.md). File and input operations block the calling process and are not interrupted by cancellation.
 
-`String.reverse`, `String.starts_with`, `String.ends_with`, `String.replace`, the `Float` functions, `File.write`, `File.append`, `File.remove`, `File.list`, `File.exists` and `System.env` can be referenced as function values, for example `map(words, &String.reverse)`. The other functions must be called directly; wrap one in an anonymous function to pass it.
+`String.reverse`, `String.starts_with`, `String.ends_with`, `String.replace`, the `Float` functions, `File.write`, `File.append`, `File.remove`, `File.list`, `File.exists` and `System.env` can be referenced as function values, for example `Enum.map(words, &String.reverse)`. The other functions must be called directly; wrap one in an anonymous function to pass it.
 
 ## Records that outlast the program
 

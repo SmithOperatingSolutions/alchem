@@ -6188,9 +6188,15 @@ defmodule AlchemTyping do
   # (Each clause of f, as its patterns name its parameters: the first that
   # says.)
   def captured_made(c: Ctx, fun: AlchemJson.J, element: string, f: Flow): string do
+    # (An accumulator written with its type is of it: what the body reads
+    # of it is not asked, def record(n: integer, counts: map[integer,
+    # integer]).)
+    written = tx(List.last(its(fun, "Params"), nojson()), "Type")
+    if length(its(fun, "Params")) == 2 and written != "" and not truth(List.last(its(fun, "Params"), nojson()), "Inferred") and concrete?(written) do written else
     if element == "" or length(its(fun, "Params")) != 2 do "" else
       made = Enum.map(started_forms(fun), fn {patterns, body} -> form_made(c, patterns, body, element, f) end)
       hd(Enum.filter(made, fn m -> m != "" end) ++ [""])
+    end
     end
   end
   def form_made(c: Ctx, patterns: list[AlchemJson.J], body: AlchemJson.J, element: string, f: Flow): string do
@@ -6245,7 +6251,10 @@ defmodule AlchemTyping do
     end
   end
   def lambda_argument(c: Ctx, arg: AlchemJson.J, scope: map[string, string], param: string, vars: list[string], b: map[string, string], f: Flow): result[tuple[string, Flow], tuple[string, string]] do
-    case fn_parts(param) do
+    # A parameter of a type variable that an argument before has made a
+    # function, Map.get(map, key, fn ...)'s default beside the map's
+    # functions: a function of that type.
+    case fn_parts(if param in vars and Map.has_key?(b, param) do instantiate(param, vars, b) else param end) do
       none -> fail(arg, "a function is not expected here; expected " <> instantiate(param, vars, b))
       some({parts, result}) ->
         open = Enum.find_index(parts, fn part -> not resolved?(part, vars, b) end)
@@ -7145,7 +7154,7 @@ defmodule AlchemTyping do
     if alternate(c, e, scope, f) != "" do alternated(c, e, scope, want, st, f) else
     if maybe_shown(c, e, scope, f) != "" do calendar_call(c, e, scope, maybe_shown(c, e, scope, f), "string", [""], f) else
     if not (length(its(e, "Args")) == 1 and (rescued_name?(hd(its(e, "Args")), scope) or rescued_struct?(hd(its(e, "Args")), scope))) and not keyed_shown?(c, e, scope, f) and referred(c, e) == "" do inspected(c, e, tx(e, "Name")) end
-    if (tx(e, "Name") in ["Map.fetch!", "Keyword.fetch!"] and length(its(e, "Args")) == 2) or (tx(e, "Name") in ["Map.update!", "Map.replace!"] and length(its(e, "Args")) == 3) do fetch_noted(c, e, scope, f) end
+    if (tx(e, "Name") in ["Map.fetch!", "Keyword.fetch!", "Enum.fetch!"] and length(its(e, "Args")) == 2) or (tx(e, "Name") in ["Map.update!", "Map.replace!"] and length(its(e, "Args")) == 3) do fetch_noted(c, e, scope, f) end
     case served(c, e, scope, f) do
       error(stop) -> error(stop)
       ok(some(rewritten)) -> call(c, rewritten, scope, want, st, f)
@@ -10267,6 +10276,26 @@ defmodule AlchemTyping do
     if fits do "" else "Enum.into cannot collect " <> element <> " into " <> target <> ": a list or set takes its own elements, a map takes {key, value} tuples, and a string takes strings" end
   end
 
+  # The first language's bare built-ins, which Elixir has none of: a call
+  # of one that is no function of the module and no variable is refused
+  # where it stands, with Elixir's function to write (an imported
+  # function of the name is its module's call by then).
+  def first_builtin?(n: string): boolean do
+    n in ["prepend", "concat", "map", "filter", "reduce", "put", "get", "has_key"]
+  end
+  def first_builtin_refused(n: string, arity: integer): string do
+    written = case n do
+      "get" -> "Map.get(map, key, default)"
+      "put" -> "Map.put(map, key, value)"
+      "has_key" -> "Map.has_key?(map, key)"
+      "map" -> "Enum.map(enumerable, fun)"
+      "filter" -> "Enum.filter(enumerable, fun)"
+      "reduce" -> "Enum.reduce(enumerable, acc, fn element, acc -> ... end), whose function takes the element first"
+      "prepend" -> "[value | list]"
+      _ -> "Enum.concat(left, right) or left ++ right"
+    end
+    n <> "/" <> Integer.to_string(arity) <> " is no function of Elixir: write " <> written
+  end
   def builtin?(n: string): boolean do
     n in ["prepend", "concat", "map", "filter", "reduce", "put", "get", "has_key", "Map.keys", "Map.values", "Map.entries", "Map.delete", "Map.merge",
           "List.reverse", "List.take", "List.drop", "List.contains", "List.sort", "List.range", "List.zip",
@@ -10282,7 +10311,9 @@ defmodule AlchemTyping do
   end
   # Map.fetch!(map, key) and Keyword.fetch!(list, key) fail as Elixir's
   # KeyError says it, of the key and of what it was not found in, and so
-  # do Map.update!(map, key, f) and Map.replace!(map, key, value): the
+  # do Map.update!(map, key, f) and Map.replace!(map, key, value); and
+  # Enum.fetch!(list, index) as Elixir's Enum.OutOfBoundsError, of the
+  # position and the list (Kernel._fetch_at, "fetch\u{1E}list[...]"): the
   # compiler is given Kernel._fetch_ and Kernel._fetch_keyed (and
   # Kernel._update_ and Kernel._replace_ of a map of one type of key), with a
   # function that writes the two (-34 with "fetch" and their types;
@@ -10299,10 +10330,15 @@ defmodule AlchemTyping do
     end
   end
   def fetch_typed(c: Ctx, e: AlchemJson.J, held: string, key: string): boolean do
+    if tx(e, "Name") == "Enum.fetch!" do
+      # (Of a list alone: a map, a range or a stream fails as it did.)
+      if concrete?(held) and key == "integer" and String.starts_with?(held, "list[") and not String.contains?(held, "Binary.switch") do note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), "fetch\u{1E}" <> held <> "\u{1E}" <> key, -34)) else false end
+    else
     # (Not of a map whose keys are of several types, which its own
     # functions read, spec/alchem-mixed-keys.md, nor of values of several,
     # a switch.)
     if concrete?(held) and concrete?(key) and key != "Binary.switch" and not String.contains?(held, "Binary.switch") and (map_parts(held) != none or String.starts_with?(held, "list[tuple[atom,")) do note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), "fetch\u{1E}" <> held <> "\u{1E}" <> key, -34)) else fetch_switched(c, e, held, key) end
+    end
   end
   # Those: of a map whose keys are of several types the key and the map
   # as inspect writes them (Kernel._key_shown, keyed_shown_of); of a
@@ -10431,6 +10467,7 @@ defmodule AlchemTyping do
                 end
               end
             none ->
+              if first_builtin?(n) and not Map.has_key?(c.functions, n) and Map.get(scope, n, "") == "" do fail(e, first_builtin_refused(n, length(args))) else
               if builtin?(n) do builtin(c, e, scope, want, f) else
                 if Map.has_key?(scope, n) and not Map.has_key?(c.functions, n) do
                   case fn_parts(Map.get(scope, n, "")) do
@@ -10444,6 +10481,7 @@ defmodule AlchemTyping do
                       end
                   end
                 else program_call(c, e, scope, want, f) end
+              end
               end
           end
         end

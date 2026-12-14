@@ -113,13 +113,15 @@ ACCEPTED=[
     ('IO.puts(Enum.join(Enum.map([mk("a")], fn %Account{owner: o} -> o end), ","))',b'a\n'),
     ('IO.puts(Enum.join(Enum.map([{mk("a"), 1}], fn {%Account{owner: o}, n} -> o end), ","))',b'a\n'),
     ('IO.puts(Integer.to_string(Enum.sum(Enum.map([Shape.circle(2)], fn Shape.circle(r) -> r end))))',b'2\n'),
+    # A lambda as the default of Map.get beside the map's functions takes
+    # their type, as Elixir runs it.
+    ('m = %{:b => fn(v: string): integer do 1 end}\nIO.puts(inspect(Map.get(m, :c, fn v -> 0 end).("a")))',b'0\n'),
 ]
 # Main bodies the pinned compiler rejects: (body, what it could not type).
 REJECTED=[
     ('IO.puts(inspect(abs(hd([]))))','a call on an empty list for a parameter that is a bare type variable'),
     ('IO.puts(inspect(Kernel.abs(hd([]))))','a call on an empty list for a Kernel parameter that is a bare type variable'),
     ('x: string = inspect(abs(then(7, fn _ -> hd([]) end)))\nIO.puts(x)','such a call where a type is expected of a call whose result does not have the variable'),
-    ('m = %{:b => fn(v: string): integer do 1 end}\nIO.puts(inspect(Map.get(m, :c, fn v -> 0 end).("a")))','a lambda as the default of Map.get, whose parameter is a bare variable'),
     ('l: list[fn[integer, integer]] = [fn x -> x + 1 end] ++ [fn(x: integer): integer do x end]\nIO.puts(inspect(length(l)))','a list of lambdas before ++, which takes no type from the binding'),
     ('IO.puts(Integer.to_string(length(List.update_at([], 0, fn v -> v + 1 end))))','a call on an empty list given to length, which expects nothing of its argument'),
     ('IO.puts(inspect(max(hd([]), 1)))','a call on an empty list before the argument that settles its type variable'),

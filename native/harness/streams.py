@@ -710,7 +710,7 @@ RUNS=[('defmodule Main do\n\n  def main() do\nst = Stream.map([1, 2, 3], fn x ->
  ('defmodule Main do\n  def main() do\nIO.inspect(Enum.to_list(Stream.take_every(1..10, -1)))\n  end\nend\n',
   2,
   b'',
-  b'<stdin>:3:25: nth must be a nonnegative integer\n  at Main.main (<stdin>:3)\n'),
+  b'<stdin>:3:25: no function clause matching in Stream.take_every/2\n  at Main.main (<stdin>:3)\n'),
  ('defmodule Main do\n'
   '  def main() do\n'
   'IO.inspect(Enum.to_list(Stream.drop_every(1..10, 0)))\n'
@@ -724,7 +724,7 @@ RUNS=[('defmodule Main do\n\n  def main() do\nst = Stream.map([1, 2, 3], fn x ->
  ('defmodule Main do\n  def main() do\nIO.inspect(Enum.to_list(Stream.drop_every(1..10, -1)))\n  end\nend\n',
   2,
   b'',
-  b'<stdin>:3:25: nth must be a nonnegative integer\n  at Main.main (<stdin>:3)\n'),
+  b'<stdin>:3:25: no function clause matching in Stream.drop_every/2\n  at Main.main (<stdin>:3)\n'),
  ('defmodule Main do\n'
   '  def main() do\n'
   'IO.inspect(Enum.to_list(Stream.map_every(1..10, 0, &(&1 * 10))))\n'
@@ -738,7 +738,7 @@ RUNS=[('defmodule Main do\n\n  def main() do\nst = Stream.map([1, 2, 3], fn x ->
  ('defmodule Main do\n  def main() do\nIO.inspect(Enum.to_list(Stream.map_every(1..10, -3, &(&1 * 10))))\n  end\nend\n',
   2,
   b'',
-  b'<stdin>:3:25: nth must be a nonnegative integer\n  at Main.main (<stdin>:3)\n'),
+  b'<stdin>:3:25: no function clause matching in Stream.map_every/3\n  at Main.main (<stdin>:3)\n'),
  ('defmodule Main do\n'
   '  def main() do\n'
   'IO.inspect(Enum.to_list(Stream.chunk_every(1..10, 3, 2)))\n'

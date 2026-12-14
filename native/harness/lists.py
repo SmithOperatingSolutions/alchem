@@ -634,7 +634,7 @@ RUNS=[('defmodule Main do\n'
   b', [4, 1, 3, 3, 3, 2]}\n{4, 4}\n{4, 4}\n{1, 1}\n{3, 3}\n{3, 3}\n{3, 3}\n{2, 2}\n[{4, 4}, {4, 4}, {1, 1}, {3, 3}, '
   b'{3, 3}, {3, 3}, {2, 2}]\n4\n4\n1\n3\n3\n3\n2\n[[4, 4], [1], [3, 3, 3], [2]]\n4\n4\n1\n3\n3\n3\n2\n[4, 1, 3, 2]\n{'
   b'[{3, 4}], [{1, 2}]}\n[[{1, 2}, {3, 2}], [{4, 5}]]\n[1, 4, 7, 10]\n[4, 10, 18]\n{[2, 4, 6], 6}\n',
-  b'<stdin>:22:16: nth must be a nonnegative integer\n  at Main.main (<stdin>:22)\n')]
+  b'<stdin>:22:16: no function clause matching in Enum.take_every/2\n  at Main.main (<stdin>:22)\n')]
 # programs the pinned compiler rejects
 REJECTS=['defmodule Main do\n  def main() do\n    IO.inspect(%{[1] => 2})\n  end\nend\n',
  'defmodule Main do\n  def main() do\n    m: map[list[integer], integer] = %{}\n    IO.inspect(m)\n  end\nend\n',

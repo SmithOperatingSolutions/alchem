@@ -157,21 +157,23 @@ Functions of one name with different numbers of parameters are different functio
 
 | Operation | Contract |
 | --- | --- |
-| `prepend(xs, value)` | Return a list with `value` before all `xs` elements, leaving `xs` unchanged; the element type must match |
-| `concat(xs, ys)` | Return a fresh list containing both lists in order; their element types must match |
-| `map(xs, callback)` | Call `fn[T,R]` once per element in order and return `list[R]` |
-| `filter(xs, predicate)` | Call `fn[T,boolean]` once per element in order; retain true elements in their original order |
-| `reduce(xs, initial, callback)` | Left-fold using `fn[A,T,A]`, calling `(accumulator, element)` in order; return `initial` unchanged for an empty list |
+| `[value \| xs]` | Return a list with `value` before all `xs` elements, leaving `xs` unchanged; the element type must match |
+| `Enum.concat(xs, ys)`, `xs ++ ys` | Return a fresh list containing both lists in order; their element types must match |
+| `Enum.map(xs, callback)` | Call `fn[T,R]` once per element in order and return `list[R]` |
+| `Enum.filter(xs, predicate)` | Call `fn[T,boolean]` once per element in order; retain true elements in their original order |
+| `Enum.reduce(xs, initial, callback)` | Left-fold using `fn[T,A,A]`, calling `(element, accumulator)` in order, as Elixir's; return `initial` unchanged for an empty list |
+
+The first language's bare `prepend`, `concat`, `map`, `filter`, `reduce`, `put`, `get` and `has_key` are no functions of Elixir: each is refused where it is called, with the call to write instead. A module's own function of one of these names, an imported one (`import Enum, only: [map: 2]`) and a variable of the name are as any other.
 
 ```elixir
 def double(n: integer): integer do return n*2 end
 def positive(n: integer): boolean do return n>0 end
-def sum(acc: integer,n: integer): integer do return acc+n end
+def sum(n: integer,acc: integer): integer do return acc+n end
 ```
 
-Inside `main`, `[-1,0,1,2] |> map(&double) |> filter(&positive) |> reduce(0,&sum)` evaluates to 6. Callback arguments and results are checked exactly. Empty inputs do not call callbacks. Typed callbacks supply context for empty list literals, e.g. `map([],&double)`. `prepend([],1)` can infer its element type; ambiguous `concat([],[])` still needs an annotated context.
+Inside `main`, `[-1,0,1,2] |> Enum.map(&double) |> Enum.filter(&positive) |> Enum.reduce(0,&sum)` evaluates to 6. Callback arguments and results are checked exactly. Empty inputs do not call callbacks. Typed callbacks supply context for empty list literals, e.g. `Enum.map([],&double)`. `[1 | []]` can infer its element type; ambiguous `Enum.concat([],[])` still needs an annotated context.
 
-Arguments follow normal eager, left-to-right evaluation before the operation. Callback failures preserve their source location and stop execution. Operations never mutate inputs. Costs with the current backend: `prepend` is amortized O(1) when a list is grown one element at a time, so building a list by repeated `prepend` is linear overall; a second `prepend` onto a list that has already been extended copies it once (O(n)) and is then cheap again. Taking a tail with `[head | tail]` or `List.drop`, and `List.take`, are O(1) and share storage with the original. Indexing and `length` are O(1). `concat` is O(n+m), and `map`/`filter`/`reduce` visit the input once, excluding callback costs. A `reduce` or `Enum.reduce` that builds a map or set updates one map in place, instead of copying a path of it for every element, when its function only looks things up in the accumulator and returns it unchanged or with one `put`, `Map.put`, `Map.put_new`, `Map.update` or `MapSet.put`, and makes no function that mentions it; the map it starts from is not changed, and any other function gets the ordinary copying behaviour. Sharing is never observable: no operation changes a list another binding or process can see. A short list taken from a long one keeps the long one's storage alive until it is no longer referenced.
+Arguments follow normal eager, left-to-right evaluation before the operation. Callback failures preserve their source location and stop execution. Operations never mutate inputs. Costs with the current backend: `[value | xs]` is amortized O(1) when a list is grown one element at a time, so building a list by repeated `[value | xs]` is linear overall; a second `[value | xs]` onto a list that has already been extended copies it once (O(n)) and is then cheap again. Taking a tail with `[head | tail]` or `List.drop`, and `List.take`, are O(1) and share storage with the original. Indexing and `length` are O(1). `Enum.concat` is O(n+m), and `Enum.map`/`Enum.filter`/`Enum.reduce` visit the input once, excluding callback costs. An `Enum.reduce` that builds a map or set updates one map in place, instead of copying a path of it for every element, when its function only looks things up in the accumulator and returns it unchanged or with one `Map.put`, `Map.put_new`, `Map.update` or `MapSet.put`, and makes no function that mentions it; the map it starts from is not changed, and any other function gets the ordinary copying behaviour. Sharing is never observable: no operation changes a list another binding or process can see. A short list taken from a long one keeps the long one's storage alive until it is no longer referenced.
 
 ## List and map operations
 
@@ -229,23 +231,23 @@ Standard input is shared by all processes, and reads are serialized. A read wait
 
 ```elixir
 data = %{"count" => 3,"zero" => 0}
-changed = data |> put("count",4)
+changed = data |> Map.put("count",4)
 assert(data["count"] == 3 and changed["count"] == 4)
-assert(has_key(data,"zero"))
-assert(get(data,"absent",7) == 7)
+assert(Map.has_key?(data,"zero"))
+assert(Map.get(data,"absent",7) == 7)
 ```
 
 | Operation | Contract |
 | --- | --- |
 | `m[key]` | Return the value; a missing key reports `map key not found` at the indexing location and exits 1 |
-| `has_key(m,key)` | Return whether the key exists, independently of its value |
-| `get(m,key,fallback)` | Return the value if present, otherwise the fallback; the fallback is eagerly evaluated even when the key exists |
-| `put(m,key,value)` | Insert or replace a key in a new map; the original is unchanged |
+| `Map.has_key?(m,key)` | Return whether the key exists, independently of its value |
+| `Map.get(m,key,fallback)` | Return the value if present, otherwise the fallback; the fallback is eagerly evaluated even when the key exists |
+| `Map.put(m,key,value)` | Insert or replace a key in a new map; the original is unchanged |
 | `length(m)` | Return the number of entries |
 
 Every operation checks exact key/value types. Literal construction evaluates each key followed by its value, in source order. Duplicate literal keys are rejected at compile time. When evaluated dynamic key expressions collide, the later entry wins. Map equality is structural and independent of insertion order, subject to the restriction against function-containing equality. Map traversal returns sorted snapshots as described below; raw map storage has no user-visible iteration order. Indexed assignment, mutable updates and collection-valued keys remain unsupported.
 
-Maps are persistent hash tries: `put` copies only the few nodes on the path to the changed key and shares the rest with the original, so it costs O(log n) rather than copying the map, and the original stays valid. Lookup and `has_key` are O(log n) with a small constant; `length` is O(1). Nested immutable values share storage. List `map`/`filter`/`reduce` operate on lists, not on maps.
+Maps are persistent hash tries: `Map.put` copies only the few nodes on the path to the changed key and shares the rest with the original, so it costs O(log n) rather than copying the map, and the original stays valid. Lookup and `Map.has_key?` are O(log n) with a small constant; `length` is O(1). Nested immutable values share storage. `Enum.map`, `Enum.filter` and `Enum.reduce` over a map visit its `{key, value}` entries.
 
 ## Map patterns and guards
 
@@ -268,7 +270,7 @@ Anonymous functions use explicit parameter and return types, consistent with nam
 
 ```elixir
 factor = 3
-tripled = map([1,2],fn(n: integer): integer do
+tripled = Enum.map([1,2],fn(n: integer): integer do
   return n*factor
 end)
 assert(tripled == [3,6])
@@ -286,7 +288,7 @@ end
 
 Within `main`, `adder(2)(3)` evaluates to 5. Zero-argument closures are supported, for example `(fn(): integer do return 7 end)()`. Closure bodies execute only when called; construction itself does not execute the body. Errors inside a closure report the failed operation's Alchem source location.
 
-Postfix invocation accepts any function-valued expression, checks exact arity/types, evaluates the callee once before arguments, and evaluates arguments left to right. It supports returned, indexed and parenthesized values. Direct named calls retain declared-function precedence; `(callback)(value)` explicitly invokes the lexical binding when a declared function shares the same name. Pipe targets remain named calls; inline closures can be passed as callback arguments, e.g. `xs |> map(fn(n: integer): integer do return n+1 end)`.
+Postfix invocation accepts any function-valued expression, checks exact arity/types, evaluates the callee once before arguments, and evaluates arguments left to right. It supports returned, indexed and parenthesized values. Direct named calls retain declared-function precedence; `(callback)(value)` explicitly invokes the lexical binding when a declared function shares the same name. Pipe targets remain named calls; inline closures can be passed as callback arguments, e.g. `xs |> Enum.map(fn(n: integer): integer do return n+1 end)`.
 
 ## Deterministic map traversal and deletion
 
@@ -312,7 +314,7 @@ assert(length(data) == 2 and length(changed) == 1)
 
 Traversal returns a newly allocated list snapshot, including for empty maps. Keys/entries/values remain aligned; nested immutable values may share storage. Deleting a key leaves the original untouched and shares everything it can with it; deleting an absent key returns the same map. Empty map literals still require an expected map type before traversal.
 
-The lists compose with existing operations, for example `m |> Map.entries() |> filter(predicate)` or `m |> Map.values() |> reduce(initial,callback)`. Function-containing values remain excluded from equality, even though such maps can be traversed and deleted. Builtin references such as `&Map.keys` are unsupported; wrap the call in a typed closure when a callback is needed.
+The lists compose with existing operations, for example `m |> Map.entries() |> Enum.filter(predicate)` or `m |> Map.values() |> Enum.reduce(initial,callback)`. Function-containing values remain excluded from equality, even though such maps can be traversed and deleted. Builtin references such as `&Map.keys` are unsupported; wrap the call in a typed closure when a callback is needed.
 
 The current backend sorts an O(n) key slice, so traversal is O(n log n) with O(n) extra storage, excluding key-comparison costs. Values/entries allocate an additional O(n) result. Deletion is O(log n). `Map.merge` costs O(m log n) for m updates. Traversal results are snapshots, not lazy iterators or mutable views. Key placement uses a hash seeded randomly per run, so traversal goes through the sorted snapshot rather than exposing internal order.
 

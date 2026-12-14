@@ -98,21 +98,6 @@ alx> ceil(2.1)
 3
 ```
 
-### concat
-
-```
-concat(list[a], list[a]) -> list[a]
-```
-
-Joins two lists. The ++ operator does the same.
-
-```elixir
-alx> concat([1], [2, 3])
-[1, 2, 3]
-alx> [1] ++ [2, 3]
-[1, 2, 3]
-```
-
 ### div
 
 ```
@@ -128,19 +113,6 @@ alx> div(-7, 2)
 -3
 ```
 
-### filter
-
-```
-filter(list[a], fn[a,boolean]) -> list[a]
-```
-
-Keeps the list elements for which the function returns true. See also Enum.filter.
-
-```elixir
-alx> filter([1, 2, 3], fn(n: integer): boolean do n > 1 end)
-[2, 3]
-```
-
 ### floor
 
 ```
@@ -152,32 +124,6 @@ Rounds a float down to an integer.
 ```elixir
 alx> floor(2.9)
 2
-```
-
-### get
-
-```
-get(map[k,v], k, v) -> v
-```
-
-Returns the value for the key, or the default when it is absent.
-
-```elixir
-alx> get(%{"a" => 1}, "z", 0)
-0
-```
-
-### has_key
-
-```
-has_key(map[k,v], k) -> boolean
-```
-
-Reports whether the map has the key. Map.has_key? does the same.
-
-```elixir
-alx> has_key(%{"a" => 1}, "a")
-true
 ```
 
 ### hd
@@ -404,19 +350,6 @@ alx> length(%{"a" => 1})
 1
 ```
 
-### map
-
-```
-map(list[a], fn[a,b]) -> list[b]
-```
-
-Applies a named or annotated function to each element of a list. Enum.map also accepts inferred functions and any enumerable.
-
-```elixir
-alx> map([1, 2, 3], fn(n: integer): integer do n * 2 end)
-[2, 4, 6]
-```
-
 ### map_size
 
 ```
@@ -460,32 +393,6 @@ alx> min(3, 9)
 3
 ```
 
-### prepend
-
-```
-prepend(list[a], a) -> list[a]
-```
-
-Returns the list with the value added at the front, in constant time.
-
-```elixir
-alx> prepend([2, 3], 1)
-[1, 2, 3]
-```
-
-### put
-
-```
-put(map[k,v], k, v) -> map[k,v]
-```
-
-Returns the map with the key set to the value. Map.put does the same.
-
-```elixir
-alx> put(%{"x" => 1}, "y", 2)
-%{"x" => 1, "y" => 2}
-```
-
 ### raise
 
 ```
@@ -498,19 +405,6 @@ Fails the current process with a message, or with an exception declared by defex
 ```elixir
 alx> try do raise("boom") rescue message -> message end
 "boom"
-```
-
-### reduce
-
-```
-reduce(list[a], b, fn[b,a,b]) -> b
-```
-
-Folds a list; the function takes the accumulator first, then the element. Enum.reduce takes them the other way round.
-
-```elixir
-alx> reduce([1, 2, 3], 0, fn(acc: integer, n: integer): integer do acc + n end)
-6
 ```
 
 ### rem
@@ -858,7 +752,7 @@ Splits into chunks under the control of a state. The step function takes an elem
 alx> Enum.chunk_while([1, 2, 6, 7, 20], Enum.take([0], 0), fn n, run ->
 ...>   case run do
 ...>     [last | _] when n - last > 1 -> {some(Enum.reverse(run)), [n]}
-...>     _ -> {none, prepend(run, n)}
+...>     _ -> {none, [n | run]}
 ...>   end
 ...> end, fn run -> if run == [] do none else some(Enum.reverse(run)) end end)
 [[1, 2], [6, 7], [20]]

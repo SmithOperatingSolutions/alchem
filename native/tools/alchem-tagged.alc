@@ -1350,7 +1350,8 @@ defmodule AlchemTagged do
   # the type of what is looked in and the key's: AlchemTyping.fetch_noted):
   # Kernel._fetch_ and Kernel._fetch_keyed, as long names, given one more
   # argument, the function that writes the failure as Elixir's KeyError
-  # says it.
+  # says it; Enum.fetch!(list, index), Kernel._fetch_at, given the function
+  # that writes it as Elixir's Enum.OutOfBoundsError says it.
   def fetch_edits(text: string, starts: map[integer, integer], noted: list[tuple[string, integer, integer, string, integer]], module: string, tables: list[Declared]): list[Edit] do
     Enum.flat_map(noted, fn {_, line, column, how, _} -> fetch_edit(text, offset(text, starts, line, column), String.split(how, "\u{1E}"), module, tables) end)
   end
@@ -1361,17 +1362,22 @@ defmodule AlchemTagged do
     keyed = AlchemLexer.starts?(text, at, "Keyword.fetch!(")
     updated = AlchemLexer.starts?(text, at, "Map.update!(")
     replaced = AlchemLexer.starts?(text, at, "Map.replace!(")
-    size = if mapped do 10 else if updated do 11 else if replaced do 12 else 14 end end end
-    close = if at < 0 or not (length(said) in [3, 4]) or not (mapped or keyed or updated or replaced) do -1 else closing(text, at + size + 1, 1) end
+    indexed = AlchemLexer.starts?(text, at, "Enum.fetch!(")
+    size = if mapped do 10 else if updated or indexed do 11 else if replaced do 12 else 14 end end end
+    close = if at < 0 or not (length(said) in [3, 4]) or not (mapped or keyed or updated or replaced or indexed) do -1 else closing(text, at + size + 1, 1) end
     if close < 1 do [] else
       # (A fourth part: the text of what was looked in, of a map whose keys
       # are of several types or a keyword list whose values are; the
       # function's types are those it is given to.)
-      writes = if length(said) == 4 do "fn m__, k__ -> Kernel._key_text(" <> (if mapped do "Kernel._key_shown(k__)" else "inspect(k__)" end) <> ", " <> Enum.at(said, 3, "") <> ") end" else key_said(compiled_type(held, module, tables), compiled_type(key, module, tables)) end
+      writes = if indexed do index_said(compiled_type(held, module, tables)) else if length(said) == 4 do "fn m__, k__ -> Kernel._key_text(" <> (if mapped do "Kernel._key_shown(k__)" else "inspect(k__)" end) <> ", " <> Enum.at(said, 3, "") <> ") end" else key_said(compiled_type(held, module, tables), compiled_type(key, module, tables)) end end
       # (Written after what closes a wrap of the key that ends where the
       # call does, Kernel._key_switch(...): edit_order.)
-      [%Edit{start: at, stop: at + size, text: if mapped do "Kernel._fetch_" else if updated do "Kernel._update_" else if replaced do "Kernel._replace_" else "Kernel._fetch_keyed" end end end}, %Edit{start: close - 1, stop: close - 1, text: ", " <> writes}]
+      [%Edit{start: at, stop: at + size, text: if mapped do "Kernel._fetch_" else if updated do "Kernel._update_" else if replaced do "Kernel._replace_" else if indexed do "Kernel._fetch_at" else "Kernel._fetch_keyed" end end end end}, %Edit{start: close - 1, stop: close - 1, text: ", " <> writes}]
     end
+  end
+  # The function that writes the position a list has not, and the list.
+  def index_said(held: string): string do
+    "fn(l__: " <> held <> ", i__: integer): string do \"out of bounds error at position \" <> Integer.to_string(i__) <> \" when traversing enumerable \" <> inspect(l__) end"
   end
   # The function that writes what a key was not found in.
   def key_said(held: string, key: string): string do

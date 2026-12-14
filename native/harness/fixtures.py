@@ -1019,6 +1019,31 @@ def verify(compiler, part=None):
             _, done = program('field-dotted', 'defmodule M do\n  def main() do\n    v = %{run: fn x -> x + 1 end}\n    IO.inspect(v.run.(3))\n  end\nend\n', ['run'], None)
             assert (done.returncode, done.stdout) == (0, '4\n'), ('field-dotted', done.stdout, done.stderr)
 
+        def refused_builtins():
+            # The first language's bare built-ins are no functions of Elixir
+            # (undefined function when compiled): each is refused where it
+            # is called, with Elixir's function to write. A module's own
+            # function of the name, an imported one and a variable of the
+            # name are as they were.
+            cases = [('get', '    IO.inspect(get(%{7 => 1}, 100, 2))\n', 'm.alc:3:16: get/3 is no function of Elixir: write Map.get(map, key, default)'),
+                     ('put', '    IO.inspect(put(%{}, :a, 1))\n', 'm.alc:3:16: put/3 is no function of Elixir: write Map.put(map, key, value)'),
+                     ('has_key', '    IO.inspect(has_key(%{a: 1}, :a))\n', 'm.alc:3:16: has_key/2 is no function of Elixir: write Map.has_key?(map, key)'),
+                     ('map', '    IO.inspect(map([1, 2], fn(x: integer): integer do x + 1 end))\n', 'm.alc:3:16: map/2 is no function of Elixir: write Enum.map(enumerable, fun)'),
+                     ('filter', '    IO.inspect(filter([1, 2], fn(x: integer): boolean do x > 1 end))\n', 'm.alc:3:16: filter/2 is no function of Elixir: write Enum.filter(enumerable, fun)'),
+                     ('reduce', '    IO.inspect(reduce([1, 2], 0, fn(a: integer, x: integer): integer do a + x end))\n', 'm.alc:3:16: reduce/3 is no function of Elixir: write Enum.reduce(enumerable, acc, fn element, acc -> ... end), whose function takes the element first'),
+                     ('prepend', '    IO.inspect(prepend([2], 1))\n', 'm.alc:3:16: prepend/2 is no function of Elixir: write [value | list]'),
+                     ('concat', '    IO.inspect(concat([1], [2]))\n', 'm.alc:3:16: concat/2 is no function of Elixir: write Enum.concat(left, right) or left ++ right'),
+                     ('piped', '    [1, 2] |> map(fn(x: integer): integer do x end) |> IO.inspect()\n', 'm.alc:3:15: map/2 is no function of Elixir: write Enum.map(enumerable, fun)')]
+            for name, body, text in cases:
+                _, done = program('refused-builtin-' + name, 'defmodule M do\n  def main() do\n' + body + '  end\nend\n', ['check'], None)
+                assert done.returncode != 0 and text in done.stdout + done.stderr, (name, done.stdout, done.stderr)
+            own = 'defmodule M do\n  def get(m, k, d), do: {:own, Map.get(m, k, d)}\n  def map(x), do: x * 2\n  def main() do\n    IO.inspect(get(%{1 => 2}, 1, 0))\n    IO.inspect(map(21))\n    map = %{a: 1}\n    IO.inspect(map)\n  end\nend\n'
+            _, done = program('builtin-own', own, ['run'], None)
+            assert (done.returncode, done.stdout) == (0, '{:own, 2}\n42\n%{a: 1}\n'), ('builtin-own', done.stdout, done.stderr)
+            imported = 'defmodule M do\n  import Enum, only: [map: 2, filter: 2, reduce: 3]\n  def main() do\n    IO.inspect(map([1, 2], fn x -> x * 2 end))\n    IO.inspect(filter([1, 2, 3], fn x -> x > 1 end))\n    IO.inspect(reduce([1, 2, 3], 0, fn x, acc -> x + acc end))\n  end\nend\n'
+            _, done = program('builtin-imported', imported, ['run'], None)
+            assert (done.returncode, done.stdout) == (0, '[2, 4]\n[2, 3]\n6\n'), ('builtin-imported', done.stdout, done.stderr)
+
         def refused_raised():
             # A bare rescue arm's name is the exception (Kernel.Raised) where
             # the arm gives it out; where the try's body gives a value of
@@ -1382,7 +1407,7 @@ def verify(compiler, part=None):
         ran += [(lambda i=i: tests(i, True)) for i in range(len(parts) if counts and every else 0)]
         ran += [lambda: elixir(True)] if compares and counts and every else []
         checked = [(lambda path=path: check(path)) for path in alone]
-        checked += [references, held, kept, kept_guards, kept_fitting, kept_functions, kept_forms, kept_spelled, kept_typed, kept_with, settled, kept_keyword_blocks, refused_logic, refused_keys, refused_tested, refused_not_lists, refused_indexed, refused_raised, refused_fetch_mixed, together, regexes, flunk_marks, fetched, kv]
+        checked += [references, held, kept, kept_guards, kept_fitting, kept_functions, kept_forms, kept_spelled, kept_typed, kept_with, settled, kept_keyword_blocks, refused_logic, refused_keys, refused_tested, refused_not_lists, refused_indexed, refused_builtins, refused_raised, refused_fetch_mixed, together, regexes, flunk_marks, fetched, kv]
         checked += [refused_tuples]
         checked += [refused_apart, refused_defaults, refused_calendar]
         checked += [refused_unwritten, refused_signed, refused_asked]
