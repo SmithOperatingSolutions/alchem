@@ -38,7 +38,7 @@ TWO = 'defmodule Two do\n  import "lib/greet.alc"\n  import "lib/other.alc"\n\n 
 OTHER = 'defmodule Other do\n  def name(): string do\n    "other"\n  end\n\n  def count(items: list[a]): integer do\n    length(items)\n  end\nend\n'
 
 
-LATE = 'defmodule Late do\n  def main() do\n    if(1 > 0, do: :ran)\n    IO.puts("late")\n  end\nend\n'
+LATE = 'defmodule Late do\n  def main() do\n    c1__ = "s"\n    IO.inspect(Enum.map([%{x: 2}], &(&1.x + byte_size(c1__))))\n    IO.puts("late")\n  end\nend\n'
 
 
 def sized(body, header='Content-Length: %d'):
@@ -261,8 +261,10 @@ def verify(compiler):
                 assert mine == pinned, (name, k, mine, pinned)
             assert len(seen[2]) == len(answers), (name, len(seen[2]), len(answers), seen[2][len(answers):], answers[len(seen[2]):])
             count += len(answers)
-        # What only the compiler refuses (here if called with brackets as
-        # a statement, a gap that stands in for whatever such gap is left)
+        # What only the compiler refuses (here a name that ends in __, c1__,
+        # read in a capture the front end writes as a function whose
+        # argument it names so: a gap that stands in for whatever such gap
+        # is left)
         # is a diagnostic once the
         # document is as its file is, and none while it is not: the
         # compiler reads files (spec/alchem-commands.md).
