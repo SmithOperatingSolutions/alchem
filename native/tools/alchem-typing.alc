@@ -3519,13 +3519,23 @@ defmodule AlchemTyping do
     if absent and a in ["atom", "option[atom]"] and (plain_or?(b) or b == "boolean") do "Kernel._other" else
       if false_left and concrete?(b) and b != "void" and b != "boolean" do "Kernel._other" else
         if plain_or?(a) and a != "atom" and concrete?(b) and b != "void" do "Kernel._kept_else" else
-          if a == "atom" and b == "atom" and not absent do "Kernel._or_atom" else (if held_type(a) != none and a == b do "Kernel._or_flat" else "" end) end
+          if a == "atom" and b == "atom" and not absent do "Kernel._or_atom" else
+            # (Of an atom, or one that may be nil, and a boolean: an atom;
+            # and a string or a number: one of a switch's values.)
+            if (a == "atom" or a == "option[atom]") and b in ["boolean", "string", "integer", "float"] do (if a == "atom" do "Kernel._or_atom_" else "Kernel._or_atom_held_" end) <> b else
+              if held_type(a) != none and a == b do "Kernel._or_flat" else "" end
+            end
+          end
         end
       end
     end
   end
   def or_result(made: string, a: string, b: string): string do
-    if made == "Kernel._kept_else" or made == "Kernel._or_flat" do a else (if made == "Kernel._or_atom" do "atom" else b end) end
+    if made == "Kernel._kept_else" or made == "Kernel._or_flat" do a else
+      if made == "Kernel._or_atom" or made == "Kernel._or_atom_boolean" or made == "Kernel._or_atom_held_boolean" do "atom" else
+        if String.starts_with?(made, "Kernel._or_atom_") do "Binary.switch" else b end
+      end
+    end
   end
   # The compiler is given the function: of the two, the operator a comma
   # (-77), where both are run; of a and fn -> b end where b may not be.
@@ -3603,10 +3613,16 @@ defmodule AlchemTyping do
             # nil then, as Elixir's, and b not run.)
             if inner == "Binary.switch" do some(and_switch(c, e, u, named, param, f2)) else
             if inner == "boolean" and u != "boolean" and u != "option[boolean]" do some(fail(e, "&& of a value that may be false or nil and a value that is no boolean gives false, nil or that value; write it as a case")) else
-            made = if inner == "boolean" do (if flat do "Kernel._and_truth_flat" else "Kernel._and_truth" end) else if inner == "atom" do (if flat do "Kernel._and_atom_flat" else "Kernel._and_atom_else" end) else (if flat do "Kernel._and_flat" else "Kernel._and_else" end) end end
+            # (a an atom that may be nil, false too: of b an atom, the atom
+            # false; of a boolean, a string or a number, as and_nil gives.)
+            held_atom = inner == "atom" and u != "atom" and u != "option[atom]"
+            {atom_made, atom_typ} = if held_atom do atom_and_made(u, true) else {"", ""} end
+            if held_atom and atom_made == "" do some(fail(e, atom_and_said(u))) else
+            made = if held_atom do atom_made else if inner == "boolean" do (if flat do "Kernel._and_truth_flat" else "Kernel._and_truth" end) else if inner == "atom" do (if flat do "Kernel._and_atom_flat" else "Kernel._and_atom_else" end) else (if flat do "Kernel._and_flat" else "Kernel._and_else" end) end end end
             if lazy(c, e, made, "&&", param) and renamed(c, g(e, "Right"), named, param) do
-              some(typed(if flat do u else "option[" <> u <> "]" end, f2))
+              some(typed(if held_atom do atom_typ else (if flat do u else "option[" <> u <> "]" end) end, f2))
             else none end
+            end
             end
             end
         end
@@ -3650,23 +3666,42 @@ defmodule AlchemTyping do
       end
     end
   end
-  # a && b where a is an atom that may be nil and b a value of another
-  # type: nil, or b (Kernel._and_nil).
+  # a && b where a is an atom, which may be nil or false, and b a value of
+  # another type: nil, false or b, as Elixir gives them. Of a boolean, a
+  # boolean that may be nil (Kernel._and_atom_boolean); of a string or a
+  # number, one of a switch's values (Kernel._and_atom_integer and the
+  # others); b of another type is refused with its place.
   def and_nil(c: Ctx, e: AlchemJson.J, scope: map[string, string], f: Flow): option[result[tuple[string, Flow], tuple[string, string]]] do
     case quietly(c, g(e, "Right"), scope, "", f) do
       none -> none
       some(b) ->
         if not concrete?(b) or b == "void" or b == "atom" or held_type(b) != none do none else
-          case ex(c, g(e, "Left"), scope, "", false, f) do
-            error(s) -> some(error(s))
-            ok({_, f1}) ->
-              case ex(c, g(e, "Right"), scope, "", false, f1) do
+          case atom_and_made(b, false) do
+            {"", _} -> some(fail(e, atom_and_said(b)))
+            {made, typ} ->
+              case ex(c, g(e, "Left"), scope, "", false, f) do
                 error(s) -> some(error(s))
-                ok({u, f2}) -> if lazy(c, e, "Kernel._and_nil", "&&", "") do some(typed("option[" <> u <> "]", f2)) else none end
+                ok({_, f1}) ->
+                  case ex(c, g(e, "Right"), scope, "", false, f1) do
+                    error(s) -> some(error(s))
+                    ok({_, f2}) -> if lazy(c, e, made, "&&", "") do some(typed(typ, f2)) else none end
+                  end
               end
           end
         end
     end
+  end
+  # The library's function that gives a && b of an atom, or of an atom that
+  # may be nil (held), and b of type b, with the type it gives: "" where
+  # there is none.
+  def atom_and_made(b: string, held: boolean): tuple[string, string] do
+    lead = if held do "Kernel._and_atom_held_" else "Kernel._and_atom_" end
+    if b == "boolean" do {lead <> "boolean", "option[boolean]"} else
+      if b in ["string", "integer", "float"] do {lead <> b, "option[Binary.switch]"} else {"", ""} end
+    end
+  end
+  def atom_and_said(b: string): string do
+    "&& of an atom, which may be false or nil, and a value of type " <> b <> " gives false, nil or that value; write it as a case: false -> ..., nil -> ..., _ -> ..."
   end
   # a && b where a is never nil or false: b.
   def and_then(c: Ctx, e: AlchemJson.J, scope: map[string, string], f: Flow): option[result[tuple[string, Flow], tuple[string, string]]] do
