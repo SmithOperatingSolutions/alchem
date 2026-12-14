@@ -482,6 +482,10 @@ defmodule AlchemTyping do
     # Whether the walk learns a function's result, whose tails of other
     # shapes are passed over for a union (shapes_seen); not an fn's.
     shaping: boolean = false
+    # Whether the function walked is a predicate given to one of Elixir's
+    # functions that test what it gives by truthiness (truthy_scope): its
+    # tails may give any value that stands as a condition.
+    truthy: boolean = false
   end
 
   def at(e: AlchemJson.J, message: string): tuple[string, string] do
@@ -2093,7 +2097,7 @@ defmodule AlchemTyping do
             # uses it: the value (present).
             # (And true and false where an atom is, as Elixir's are atoms:
             # the atom, Kernel._boolean_atom; a list of them, each.)
-            if (t == "option[" <> want <> "]" and present(c, e, "Kernel._present")) or (want == "option[" <> t <> "]" and present(c, e, "some")) or (want == "atom" and t == "boolean" and not Map.has_key?(scope, "#exact") and present(c, e, "Kernel._boolean_atom")) or (want == "list[atom]" and t == "list[boolean]" and not Map.has_key?(scope, "#exact") and present(c, e, "Kernel._boolean_atoms")) or maybe_switch(c, e, t, want) or switches_of(c, e, t, want) or present_switch(c, e, t, want) or plain_switch(c, e, t, want) do ok({want, next}) else
+            if (t == "option[" <> want <> "]" and present(c, e, "Kernel._present")) or (want == "option[" <> t <> "]" and present(c, e, "some")) or (want == "atom" and t == "boolean" and not Map.has_key?(scope, "#exact") and present(c, e, "Kernel._boolean_atom")) or (want == "list[atom]" and t == "list[boolean]" and not Map.has_key?(scope, "#exact") and present(c, e, "Kernel._boolean_atoms")) or maybe_switch(c, e, t, want) or switches_of(c, e, t, want) or present_switch(c, e, t, want) or plain_switch(c, e, t, want) or truthy_function(c, e, t, want, scope) do ok({want, next}) else
             # A union that holds a value of the type found is what the
             # value is made, as Elixir takes 5 where a timeout is expected.
             case plain_variant(c, want, t) do
@@ -2585,7 +2589,7 @@ defmodule AlchemTyping do
       "capture" -> written_function(c, e, scope, want, f)
       "funcref" -> reference(c, e, scope, want, f)
       "struct" -> struct_literal(c, e, scope, want, f)
-      "call" -> flattened(c, e, scope, want, st, f)
+      "call" -> flattened(c, e, truthy_scope(c, e, scope), want, st, f)
       "for" -> comprehension(c, e, scope, want, st, f)
       "unmatched" -> unmatched(c, e, scope, want, st, f)
       "sigil" -> sigil(c, e, scope, want, f)
@@ -4705,9 +4709,12 @@ defmodule AlchemTyping do
               ok({local, now}) ->
                 guard = g(arm, "Guard")
                 if null?(arm, "Pattern") do
-                  case ex(c, guard, local, "boolean", false, now) do
+                  # (A filter of another type, as Elixir's: whether its
+                  # value is truthy, truthy_made.)
+                  truthy = truthy_typed?(c, quietly(c, guard, local, "", now))
+                  case ex(c, guard, local, if truthy do "" else "boolean" end, false, now) do
                     error(s) -> error(s)
-                    ok({_, next}) -> ok({nil_filtered(c, guard, local, if i > 0 do Enum.at(clauses, i - 1, AlchemJson.J.null) else AlchemJson.J.null end), next})
+                    ok({t, next}) -> if truthy and not truthy_made(c, guard, t) do error(at(guard, "a for's filter is of type " <> t <> ", which is no condition")) else ok({nil_filtered(c, guard, local, if i > 0 do Enum.at(clauses, i - 1, AlchemJson.J.null) else AlchemJson.J.null end), next}) end
                   end
                 else
                   case gathered_ex(c, guard, local, "", now) do
@@ -5844,7 +5851,7 @@ defmodule AlchemTyping do
           # ends: a result, as a function's whose result is learned.)
           # (Only where both are there: {:ok, value} alone is a tuple.)
           tagged = result == "" and not Map.has_key?(scope, "#tuple-result") and tail_tags(body) == "tagged" and both_tails?(c, body, local, f)
-          inner = %Flow{f | yielding: false, yield: "", inferring: true, infer: if tagged do "result[?,?]" else result end, shaping: false}
+          inner = %Flow{f | yielding: false, yield: "", inferring: true, infer: if tagged do "result[?,?]" else result end, shaping: false, truthy: result == "boolean" and Map.has_key?(scope, "#truthy@" <> spot(e))}
           # Where every way out of the function raises it never returns a
           # value, and its result type does not matter.
           walked = case block(c, body, local, "?", inner) do
@@ -6426,12 +6433,13 @@ defmodule AlchemTyping do
         case open do
           some(i) -> fail(arg, "cannot infer the type of parameter " <> Integer.to_string(i + 1) <> " of this function; write fn(name: type): type do ... end")
           none ->
-            expected = if resolved?(result, vars, b) do instantiate(result, vars, b) else "" end
+            expected = if resolved?(result, vars, b) and not Map.has_key?(scope, "#open-result") do instantiate(result, vars, b) else "" end
             # (A function expected to give a tuple, Agent.get_and_update's
             # {reply, state}: {:ok, x} and {:error, y} are tuples there,
             # not a result: lambda.)
             {head, _} = split(result)
-            lambda(c, arg, if head == "tuple" do Map.put(scope, "#tuple-result", "1") else Map.delete(scope, "#tuple-result") end, Enum.map(parts, fn part -> instantiate(part, vars, b) end), expected, f)
+            closed = Map.delete(scope, "#open-result")
+            lambda(c, arg, if head == "tuple" do Map.put(closed, "#tuple-result", "1") else Map.delete(closed, "#tuple-result") end, Enum.map(parts, fn part -> instantiate(part, vars, b) end), expected, f)
         end
     end
   end
@@ -9438,7 +9446,13 @@ defmodule AlchemTyping do
             kind = tx(arg, "Kind")
             written_arg = Enum.at(args, i, nojson())
             referenced = tx(written_arg, "Kind") == "funcref" and kind == "capture"
-            got = if referenced do maybe_reference(c, written_arg, tx(written_arg, "Name"), lambda_argument(c, arg, scope, param, vars, b, now)) else
+            # (A reference where a predicate is taken: what it gives tested
+            # around it, truthy_function, not within the function made of it.)
+            # (Its result open there, so that one of another type is
+            # found and tested so.)
+            truthy_ref = referenced and Map.has_key?(scope, "#truthy@" <> spot(written_arg))
+            plain_scope = Map.delete(scope, "#truthy@" <> spot(written_arg))
+            got = if referenced do maybe_reference(c, written_arg, tx(written_arg, "Name"), lambda_argument(c, arg, if truthy_ref do Map.put(plain_scope, "#open-result", "") else plain_scope end, param, vars, b, now)) else
             if kind == "lambda" or kind == "capture" do lambda_argument(c, arg, scope, param, vars, b, now) else
               chosen = chosen_reference(c, arg, param, vars, b)
               expected00 = if resolved?(param, vars, b) do instantiate(param, vars, b) else emptied(c, chosen, args, entry, scope, vars, b, now) end
@@ -9477,15 +9491,19 @@ defmodule AlchemTyping do
                 case unify(param, message_read(c, arg, t, param, vars, b), vars, b) do
                   some(b1) -> ok({b1, next})
                   none ->
-                    # (&f/1 of a function of a number, given integers or
-                    # floats: the function of them, number_reference.)
-                    case number_reference(c, arg, t, instantiate(param, vars, b)) do
-                      some(adapted) ->
-                        case unify(param, adapted, vars, b) do
-                          some(b1) -> ok({b1, next})
+                    case (if referenced and truthy_function(c, written_arg, t, instantiate(param, vars, b), scope) do unify(param, instantiate(param, vars, b), vars, b) else none end) do
+                      some(b1) -> ok({b1, next})
+                      none ->
+                        # (&f/1 of a function of a number, given integers or
+                        # floats: the function of them, number_reference.)
+                        case number_reference(c, arg, t, instantiate(param, vars, b)) do
+                          some(adapted) ->
+                            case unify(param, adapted, vars, b) do
+                              some(b1) -> ok({b1, next})
+                              none -> error(at(arg, "argument type mismatch for " <> entry.name <> ": expected " <> instantiate(param, vars, b) <> ", found " <> t <> to_list_hint(instantiate(param, vars, b), t)))
+                            end
                           none -> error(at(arg, "argument type mismatch for " <> entry.name <> ": expected " <> instantiate(param, vars, b) <> ", found " <> t <> to_list_hint(instantiate(param, vars, b), t)))
                         end
-                      none -> error(at(arg, "argument type mismatch for " <> entry.name <> ": expected " <> instantiate(param, vars, b) <> ", found " <> t <> to_list_hint(instantiate(param, vars, b), t)))
                     end
                 end
             end
@@ -13086,7 +13104,8 @@ defmodule AlchemTyping do
   # out are made some(v) once it is known (spec: arms of T and option[T]).
   def widened_infer(c: Ctx, e: AlchemJson.J, scope: map[string, string], f: Flow): string do
     t = f.infer
-    if t == "" or not concrete?(t) or t == "atom" or String.starts_with?(t, "option[") or String.starts_with?(t, "result[") do t else
+    # (Not a predicate's, whose tails give whether they are truthy.)
+    if t == "" or not concrete?(t) or t == "atom" or String.starts_with?(t, "option[") or String.starts_with?(t, "result[") or (f.truthy and t == "boolean") do t else
       nothing: list[Note] = []
       scratch = held(Agent.start(fn -> nothing end))
       tried = one(%Ctx{c | notes: scratch}, e, scope, "", %Flow{f | inferring: false, infer: ""})
@@ -13151,11 +13170,16 @@ defmodule AlchemTyping do
           widened = kind == "return" and result == "?" and expected != "" and expected != f.infer
           if not widened and shapes_seen(c, s, e, result, scope, f) do ok({true, scope, f}) else
           # Integer.parse matched as Elixir's result, {n, rest} or :error.
-          wanted = nil_wanted(c, kind, e, statement_want(s, kind, e, expected), scope, f)
+          wanted0 = nil_wanted(c, kind, e, statement_want(s, kind, e, expected), scope, f)
+          # (What a predicate gives, of a type that stands as a condition:
+          # whether it is truthy, truthy_made.)
+          truthy = kind == "return" and f.truthy and wanted0 == "boolean" and truthy_typed?(c, quietly(c, e, scope, "", f))
+          wanted = if truthy do "" else wanted0 end
           # Only the expression a branch ends with adds to the hint.
           case ex(c, e, tail_scope(kind, e, scope), wanted, kind == "call", %Flow{f | hint_for: if kind == "yield" do spot(e) <> ":" <> tx(e, "Name") else "" end}) do
             error(stop) -> error(stop)
-            ok({typ0, entered}) ->
+            ok({typ1, entered}) ->
+              typ0 = if truthy and truthy_made(c, e, typ1) do "boolean" else typ1 end
               typ = bind_gathered(c, s, kind, e, unfetched(c, e, typ0, statement_patterns(s, kind)))
               next = %Flow{entered | hint_for: f.hint_for}
               case kind do
@@ -13349,17 +13373,17 @@ defmodule AlchemTyping do
   end
   # Shapes a union is wanted for: one at least an atom or a tuple of a tag,
   # and not only {:ok, _} and {:error, _} (a result).
-  def literal_shapes?(shapes: list[string]): boolean do
-    tagged = Enum.filter(shapes, fn s -> tag_shape?(s) end)
-    results = Enum.filter(shapes, fn s -> result_shape?(s) end)
-    numbers = length(shapes) >= 2 and Enum.all?(shapes, fn sh -> plain_shape?(sh) end)
-    maybe = length(shapes) == 2 and "nil" in shapes and length(tagged) == 0
   # Atoms, among them nil, true and false, which are atoms as Elixir's
   # are: an atom, no union (:ok here and nil there, false and :yes).
   def atoms_shapes?(shapes: list[string]): boolean do
     atomic = fn(sh: string): boolean do String.starts_with?(sh, ":") or sh == "atom" end
     Enum.all?(shapes, fn sh -> atomic.(sh) or sh == "nil" or sh == "boolean" end) and Enum.any?(shapes, atomic)
   end
+  def literal_shapes?(shapes: list[string]): boolean do
+    tagged = Enum.filter(shapes, fn s -> tag_shape?(s) end)
+    results = Enum.filter(shapes, fn s -> result_shape?(s) end)
+    numbers = length(shapes) >= 2 and Enum.all?(shapes, fn sh -> plain_shape?(sh) end)
+    maybe = length(shapes) == 2 and "nil" in shapes and length(tagged) == 0
     numbers or maybe or (tagged != [] and length(results) < length(shapes))
   end
   # Shapes that are each a tuple of a tag and values of the same types,
@@ -13446,22 +13470,62 @@ defmodule AlchemTyping do
   # other value true. false for a type that is none of these.
   def truthy_made(c: Ctx, x: AlchemJson.J, typ: string): boolean do
     if typ == "boolean" do true else
-      if typ == "Binary.switch" do present(c, x, "Kernel._switch_truthy") else
-        if typ == "option[Binary.switch]" do present(c, x, "Kernel._switch_held") else
-          if typ == "option[boolean]" do present(c, x, "Kernel._truthy_boolean") else
-            if typ == "option[atom]" do present(c, x, "Kernel._truthy_atom") else
-            if typ == message_type() do present(c, x, "AlchemMessages.truthy__") else
-            if held_type(typ) != none do present(c, x, "Kernel._truthy") else
-              if typ == "atom" do present(c, x, "Kernel._atom_truthy") else
-                plain_or?(typ) and not holed?(typ) and not falsy_union?(c, typ) and present(c, x, "Kernel._valued")
-              end
+      made = truthy_name(c, typ)
+      made != "" and present(c, x, made)
+    end
+  end
+  # The library's function that gives whether a value of typ, no boolean,
+  # stands as a condition (truthy_made); "" for none.
+  def truthy_name(c: Ctx, typ: string): string do
+    if typ == "Binary.switch" do "Kernel._switch_truthy" else
+      if typ == "option[Binary.switch]" do "Kernel._switch_held" else
+        if typ == "option[boolean]" do "Kernel._truthy_boolean" else
+          if typ == "option[atom]" do "Kernel._truthy_atom" else
+          if typ == message_type() do "AlchemMessages.truthy__" else
+          if held_type(typ) != none do "Kernel._truthy" else
+            if typ == "atom" do "Kernel._atom_truthy" else
+              if plain_or?(typ) and not holed?(typ) and not falsy_union?(c, typ) do "Kernel._valued" else "" end
             end
-            end
-            end
+          end
+          end
           end
         end
       end
     end
+  end
+  def truthy_typed?(c: Ctx, typ: option[string]): boolean do
+    case typ do
+      some(t) -> t != "boolean" and t != "void" and truthy_name(c, t) != ""
+      none -> false
+    end
+  end
+  # Elixir's functions that take a predicate test what it gives by
+  # truthiness, nil and false falsy and any other value truthy: the
+  # function given there, by its place (#truthy@), may give any value that
+  # stands as a condition (lambda, statement_checked; truthy_function of
+  # one given by name).
+  def truthy_scope(c: Ctx, e: AlchemJson.J, scope: map[string, string]): map[string, string] do
+    args = its(e, "Args")
+    n = tx(e, "Name")
+    if args == [] or Map.has_key?(c.functions, n) or not ((n <> "/" <> Integer.to_string(length(args))) in predicate_taking()) do scope else Map.put(scope, "#truthy@" <> spot(List.last(args, e)), "") end
+  end
+  # A function given by name or by reference where a predicate is taken
+  # (truthy_scope), whose result stands as a condition: given to the
+  # compiler as fn truthy__ -> whether its result is truthy end.
+  def truthy_function(c: Ctx, e: AlchemJson.J, t: string, want: string, scope: map[string, string]): boolean do
+    case {fn_parts(t), fn_parts(want)} do
+      {some({[p], r}), some({[q], "boolean"})} ->
+        made = truthy_name(c, r)
+        # (A reference, &f/1, as the call of the function it names.)
+        called = if tx(e, "Kind") == "funcref" do String.replace(tx(e, "Name"), "__dot__", ".") else "\u{1D}." end
+        Map.has_key?(scope, "#truthy@" <> spot(e)) and p == q and r != "boolean" and r != "void" and made != "" and present(c, e, "\u{1C}fn truthy__ -> " <> made <> "(" <> called <> "(truthy__)) end")
+      _ -> false
+    end
+  end
+  def predicate_taking(): list[string] do
+    ["Enum.all?/2", "Enum.any?/2", "Enum.count/2", "Enum.filter/2", "Enum.reject/2", "Enum.find/2", "Enum.find/3", "Enum.find_index/2", "Enum.take_while/2", "Enum.drop_while/2", "Enum.split_while/2", "Enum.split_with/2",
+     "Stream.filter/2", "Stream.reject/2", "Stream.take_while/2", "Stream.drop_while/2",
+     "Map.filter/2", "Map.reject/2", "Keyword.filter/2", "Keyword.reject/2", "MapSet.filter/2", "MapSet.reject/2"]
   end
   # Whether a value of typ, a union, may be nil or false: one of its
   # variants is nil, false, a boolean or an atom. Such a value is no
