@@ -5755,7 +5755,11 @@ defmodule AlchemTyping do
               # A body no way out of which gives a value, a receive no
               # message is sent for: it never returns, as one that raises.
               if returns and after.infer == "" and result == "" do never_returning(c, e, body, local, params, inner, f) else
-              if not returns or after.infer == "" do fail(e, "every path of this function must produce a value") else typed("fn[" <> Enum.join(params ++ [if tagged do filled_result(after.infer) else after.infer end], ",") <> "]", back(f, after)) end
+              if not returns or after.infer == "" do fail(e, "every path of this function must produce a value") else
+                made = params ++ [if tagged do filled_result(after.infer) else after.infer end]
+                refutable_noted(c, e, written, made)
+                typed("fn[" <> Enum.join(made, ",") <> "]", back(f, after))
+              end
               end
           end
           end
@@ -5763,6 +5767,27 @@ defmodule AlchemTyping do
     end
   end
 
+  # fn {:ok, a}, b -> ... end: a function of several parameters and one
+  # clause whose patterns can fail is given the compiler as a case of its
+  # parameters, its types written, which fails for what the clause does
+  # not take as Elixir's FunctionClauseError does (-99,
+  # AlchemTagged.refutable_lambda_edits). Its parameters' types are still
+  # learned from the patterns. (Of one parameter, AlchemLexer.claused.)
+  def refutable_noted(c: Ctx, e: AlchemJson.J, written: list[AlchemJson.J], types: list[string]): boolean do
+    if c.gathering or tx(e, "Kind") != "lambda" or length(written) < 2 or not Enum.any?(written, fn p -> not null?(p, "Pattern") and refutable_pattern?(g(p, "Pattern")) end) or not Enum.all?(types, fn t -> concrete?(t) end) do false else
+      note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), Enum.join(types, "\u{1E}"), -99))
+    end
+  end
+  # A pattern that does not take every value of its type: any but a name,
+  # _ and a tuple of those.
+  def refutable_pattern?(j: AlchemJson.J): boolean do
+    case tx(j, "Kind") do
+      "name" -> false
+      "wildcard" -> false
+      "tuple" -> Enum.any?(its(j, "Children"), fn k -> refutable_pattern?(k) end)
+      _ -> true
+    end
+  end
   # Whether a function's body, walked as one of a result, gives both of
   # its types: an {:ok, value} and an {:error, reason}.
   def both_tails?(c: Ctx, body: list[AlchemJson.J], local: map[string, string], f: Flow): boolean do
