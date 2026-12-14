@@ -1513,7 +1513,7 @@ defmodule AlchemModules do
     if at < 0 do line else
       stop = fn_close(line, at + 3, 1)
       inner = if stop < 0 do "" else String.slice(line, at + 3, stop - at - 3) end
-      clauses = top_split(inner, ";")
+      clauses = clause_split(inner)
       several = stop > 0 and length(clauses) >= 2 and Enum.all?(clauses, fn cl -> String.contains?(cl, "->") end)
       if not several do line_fn(line, at + 3) else
         arity = header_arity(head_of(hd(clauses)))
@@ -1554,6 +1554,29 @@ defmodule AlchemModules do
     end
   end
   # A text's parts at sep outside brackets and strings.
+  # The clauses of an fn written on one line, parted at each ; outside
+  # brackets, strings and the blocks within: a case's arms, fn x -> case x
+  # do 0 -> :a; _ -> :b end end, are one clause.
+  def clause_split(s: string): list[string] do
+    {parts, current, _, _, word} = Enum.reduce(String.graphemes(s), {[], "", 0, false, ""}, fn ch, {done, cur, depth, quoted, word} ->
+      if quoted do {done, cur <> ch, depth, ch != "\"", ""} else
+        lettered = ch == "_" or (ch >= "a" and ch <= "z") or (ch >= "A" and ch <= "Z") or (ch >= "0" and ch <= "9")
+        if lettered do {done, cur <> ch, depth, false, word <> ch} else
+          # A word just ended: do (not do:) and fn open a block, end closes one.
+          d0 = if (word == "do" and ch != ":") or word == "fn" do depth + 1 else (if word == "end" do depth - 1 else depth end) end
+          if ch == "\"" do {done, cur <> ch, d0, true, ""} else
+            if ch in ["(", "[", "{"] do {done, cur <> ch, d0 + 1, false, ""} else
+              if ch in [")", "]", "}"] do {done, cur <> ch, d0 - 1, false, ""} else
+                if ch == ";" and d0 == 0 do {done ++ [cur], "", d0, false, ""} else {done, cur <> ch, d0, false, ""} end
+              end
+            end
+          end
+        end
+      end
+    end)
+    _ = word
+    parts ++ [current]
+  end
   def top_split(s: string, sep: string): list[string] do
     {parts, current, _, _} = Enum.reduce(String.graphemes(s), {[], "", 0, false}, fn ch, {done, cur, depth, quoted} ->
       if quoted do {done, cur <> ch, depth, ch != "\""} else

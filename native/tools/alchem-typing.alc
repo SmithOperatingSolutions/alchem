@@ -4402,7 +4402,7 @@ defmodule AlchemTyping do
   def value(c: Ctx, e: AlchemJson.J, scope: map[string, string], want: string, f: Flow): result[tuple[string, Flow], tuple[string, string]] do
     # (A branch that ends in IO.puts gives Elixir's :ok: ok_finals.)
     body = ok_finals(c, its(e, "Body"), "yield")
-    inner = %Flow{f | yielding: true, yield: want, hinting: true, hint: "", hint_for: ""}
+    inner = %Flow{f | yielding: true, yield: if want == "" do error_first_fetch(c, e, scope, f) else want end, hinting: true, hint: "", hint_for: ""}
     case block(c, body, scope, "void", inner) do
       error(s) -> error(remark(s, f, false))
       ok({complete, after}) ->
@@ -4411,6 +4411,32 @@ defmodule AlchemTyping do
           if tx(first, "Kind") == "if" and its(first, "Else") == [] do fail(e, "an if used as a value needs an else") else fail(e, "every branch of an if or case used as a value must end in a value") end
         else typed(after.yield, %Flow{f | thrown: after.thrown}) end
     end
+  end
+
+  # An if or a case used as a value whose first way out is :error and whose
+  # others are fetches ({:ok, value} or :error, as Map.fetch gives): the
+  # fetch's type for every way out, as where the fetch comes first; "" for
+  # any other.
+  def error_first_fetch(c: Ctx, e: AlchemJson.J, scope: map[string, string], f: Flow): string do
+    node = List.last(its(e, "Body"), nojson())
+    tails = if tx(node, "Kind") == "if" or tx(node, "Kind") == "case" do arm_tails(node) else [] end
+    fetches = Enum.filter(tails, fn t -> fetch_tail?(t) end)
+    if tails == [] or fetches == [] or not error_tail?(hd(tails)) or not Enum.all?(tails, fn t -> fetch_tail?(t) or error_tail?(t) end) do "" else
+      nothing: list[Note] = []
+      scratch = held(Agent.start(fn -> nothing end))
+      tried = one(%Ctx{c | notes: scratch}, hd(fetches), scope, "", f)
+      Agent.stop(scratch)
+      case tried do
+        ok({found, _}) -> if String.starts_with?(found, "Binary.fetched[") do found else "" end
+        error(_) -> ""
+      end
+    end
+  end
+  def fetch_tail?(t: AlchemJson.J): boolean do
+    tx(t, "Kind") == "call" and fetch?(tx(t, "Name"))
+  end
+  def error_tail?(t: AlchemJson.J): boolean do
+    tx(t, "Kind") == "literal" and tx(g(t, "Value"), "Kind") == "atom" and (tx(g(t, "Value"), "Text") == "error" or tx(g(t, "Value"), "Text") == ":error")
   end
 
   def with_kind(s: AlchemJson.J, kind: string): AlchemJson.J do AlchemJson.put(s, "Kind", AlchemJson.str(kind)) end

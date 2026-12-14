@@ -5527,11 +5527,39 @@ defmodule AlchemTagged do
             stop = case last do
               {o, k} -> if o < 0 do opened else token_stop(text, o, k) end
             end
-            failing = if kind == "case" do "unmatched__ -> raise(\"no case clause matching: \" <> inspect(unmatched__))" else "unmatched__ -> raise(\"no function clause matching in anonymous fn/1\")" end
+            # A case of pN__ is an fn's clauses as AlchemLexer.claused
+            # writes them: what none takes is the fn's FunctionClauseError.
+            arity = if kind == "fn" do 1 else fn_arity(Enum.map(Enum.drop(following, 1), fn {_, k} -> k end)) end
+            within = AlchemLexer.enclosing(Enum.map(Enum.filter(tokens, fn {o, _} -> o < at end), fn {_, k} -> k end))
+            failing = if arity == 0 do "unmatched__ -> raise(\"no case clause matching: \" <> inspect(unmatched__))" else "unmatched__ -> raise(\"no function clause matching in anonymous fn/" <> Integer.to_string(arity) <> within <> "\")" end
             [%Edit{start: stop, stop: stop, text: " " <> failing}]
           end
         end
       end)
+    end
+  end
+  # How many parameters the fn has whose clauses a case of p1__, or of the
+  # tuple {p1__, p2__, ...}, is (AlchemLexer.claused; a1__, ... of
+  # AlchemModules.line_fns and clause_fns); 0 for any other case.
+  def fn_arity(subject: list[AlchemLexer.Token]): integer do
+    case subject do
+      [t | rest] ->
+        if t.kind == "identifier" and (t.text == "p1__" or t.text == "a1__") do 1 else
+          if t.kind == "{" do parameters_named(rest, 1) else 0 end
+        end
+      [] -> 0
+    end
+  end
+  def parameters_named(tokens: list[AlchemLexer.Token], i: integer): integer do
+    case tokens do
+      [t | rest] ->
+        if t.kind == "identifier" and (t.text == "p" <> Integer.to_string(i) <> "__" or t.text == "a" <> Integer.to_string(i) <> "__") do
+          case rest do
+            [n | more] -> if n.kind == "," do parameters_named(more, i + 1) else (if n.kind == "}" do i else 0 end) end
+            [] -> 0
+          end
+        else 0 end
+      [] -> 0
     end
   end
   # From the receive on: where its do ends and where its end begins, by do
@@ -6376,7 +6404,8 @@ defmodule AlchemTagged do
     case arm_end(tree, tokens, line, column) do
       some(stop) ->
         body_end = last_token_end(text, tokens, arrow + 2, stop)
-        [%Edit{start: at, stop: arrow + 2, text: header}, %Edit{start: body_end, stop: body_end, text: " _ -> raise(\"no clause matches the binary\") end"}]
+        within = AlchemLexer.enclosing(Enum.map(Enum.filter(tokens, fn {o, _} -> o < at end), fn {_, k} -> k end))
+        [%Edit{start: at, stop: arrow + 2, text: header}, %Edit{start: body_end, stop: body_end, text: " _ -> raise(\"no function clause matching in anonymous fn/1" <> within <> "\") end"}]
       none -> []
     end
   end
