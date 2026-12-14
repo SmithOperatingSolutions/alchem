@@ -1339,7 +1339,124 @@ defmodule AlchemLexer do
   # Elixir's operators that are atoms when written after a colon, the
   # longest first.
   def operator_atoms(): list[string] do
-    ["===", "!==", "&&&", "|||", "^^^", "<<<", ">>>", "~~~", ">=", "=<", "==", "/=", "<=", "!=", "&&", "||", "<>", "++", "--", "|>", "=~", "..", "<-", "\\\\", "+", "-", "*", "/", "<", ">", "!", "^", "@", "&", "|"]
+    ["===", "!==", "&&&", "|||", "^^^", "<<<", ">>>", "~~~", ">=", "=<", "==", "/=", "<=", "!=", "&&", "||", "<>", "++", "--", "|>", "=~", "..", "<-", "->", "\\\\", "+", "-", "*", "/", "<", ">", "!", "^", "@", "&", "|"]
+  end
+
+  # A definition written with do: and ended by a ; before another on its
+  # line, def h(n), do: n - 1; def main() ..., or by its module's end,
+  # defmodule M do def f, do: 1 end: written as do ... end on the same line,
+  # which the compiler reads (it reads a do: to the line's end).
+  # A do: whose value opens a block of its own (do, fn) is left as it is.
+  def semicolon_defined(text: string): string do
+    if not String.contains?(text, "do:") or not (String.contains?(text, ";") or Regex.match?(~r/do: [^\n]* end\b/, text)) do text else
+      case scan(text) do
+        error(_) -> text
+        ok({tokens, _}) ->
+          nothing: list[tuple[integer, integer]] = [{1, 0}]
+          {_, lines} = Enum.reduce(String.split(text, "\n"), {0, nothing}, fn line, {reached, sofar} ->
+            next = reached + byte_size(line) + 1
+            {next, [{length(sofar) + 1, next} | sofar]}
+          end)
+          firsts = Map.new(lines)
+          none_yet: list[tuple[integer, integer, string]] = []
+          case semicolon_edits(text, firsts, tokens, none_yet) do
+            [] -> text
+            edits -> default_applied(text, Enum.sort_by(edits, fn {start, _, _} -> start end), 0, "")
+          end
+      end
+    end
+  end
+  def semicolon_edits(text: string, firsts: map[integer, integer], tokens: list[Token], found: list[tuple[integer, integer, string]]): list[tuple[integer, integer, string]] do
+    case tokens do
+      [] -> found
+      [d | rest] ->
+        if d.kind == "identifier" and d.text in ["def", "defp", "defmacro", "defmacrop"] do
+          case semicolon_do(rest, d.line, 0) do
+            some({comma, colon, semi}) ->
+              at_comma = place_of(text, Map.get(firsts, comma.line, 0), comma.column)
+              at_colon = place_of(text, Map.get(firsts, colon.line, 0), colon.column) + 1
+              at_semi = place_of(text, Map.get(firsts, semi.line, 0), semi.column)
+              closing = if semi.kind == ";" do " end" else "end " end
+              semicolon_edits(text, firsts, rest, [{at_comma, at_colon, " do"}, {at_semi, at_semi, closing} | found])
+            none -> semicolon_edits(text, firsts, rest, found)
+          end
+        else
+          semicolon_edits(text, firsts, rest, found)
+        end
+    end
+  end
+  # The , and : of a head's do: and the ; that ends its value before a def
+  # on the same line, at no depth of brackets; none where the value opens a
+  # block, the line ends first, or there is no such do:.
+  def semicolon_do(tokens: list[Token], line: integer, depth: integer): option[tuple[Token, Token, Token]] do
+    case tokens do
+      [t, k, c | rest] ->
+        if t.line != line do none else
+          if depth == 0 and t.kind == "," and k.kind == "identifier" and k.text == "do" and c.kind == ":" do semicolon_end(rest, t, c, line, 0) else
+            if t.kind in ["(", "[", "{"] do semicolon_do([k, c | rest], line, depth + 1) else
+              if t.kind in [")", "]", "}"] do semicolon_do([k, c | rest], line, depth - 1) else
+                if t.kind == ";" or (t.kind == "identifier" and t.text == "do") do none else semicolon_do([k, c | rest], line, depth) end
+              end
+            end
+          end
+        end
+      _ -> none
+    end
+  end
+  def semicolon_end(tokens: list[Token], comma: Token, colon: Token, line: integer, depth: integer): option[tuple[Token, Token, Token]] do
+    case tokens do
+      [t, n | rest] ->
+        if t.line != line do none else
+          # (A module's end on the line, defmodule M do def f, do: 1 end,
+          # ends the value as a ; does.)
+          if depth == 0 and t.kind == "identifier" and t.text == "end" do some({comma, colon, t}) else
+          if t.kind == "identifier" and (t.text == "do" or t.text == "fn" or t.text == "end") do none else
+            if depth == 0 and t.kind == ";" do
+              if n.line == line and n.kind == "identifier" and n.text in ["def", "defp", "defmacro", "defmacrop"] do some({comma, colon, t}) else none end
+            else
+              if t.kind in ["(", "[", "{"] do semicolon_end([n | rest], comma, colon, line, depth + 1) else
+                if t.kind in [")", "]", "}"] do semicolon_end([n | rest], comma, colon, line, depth - 1) else semicolon_end([n | rest], comma, colon, line, depth) end
+              end
+            end
+          end
+          end
+        end
+      _ -> none
+    end
+  end
+
+  # Atoms the compiler does not read as they are written, the words :do,
+  # :end and :fn and the operators (:-, :==, :->), which Elixir reads
+  # without quotes: written between them, :"do" and :"-", which the compiler
+  # reads as the same atoms. A text with none is left as it is unscanned.
+  def atoms_quoted(text: string): string do
+    marks = [":do", ":end", ":fn", ":-", ":+", ":*", ":/", ":=", ":!", ":<", ":>", ":&", ":|", ":^", ":@", ":\\", ":.", ":~"]
+    if not Enum.any?(marks, fn m -> String.contains?(text, m) end) do text else
+      case scan(text) do
+        error(_) -> text
+        ok({tokens, _}) ->
+          nothing: list[tuple[integer, integer]] = [{1, 0}]
+          {_, lines} = Enum.reduce(String.split(text, "\n"), {0, nothing}, fn line, {reached, sofar} ->
+            next = reached + byte_size(line) + 1
+            {next, [{length(sofar) + 1, next} | sofar]}
+          end)
+          firsts = Map.new(lines)
+          words = ["do", "end", "fn"] ++ operator_atoms()
+          edits = Enum.flat_map(tokens, fn t ->
+            if t.kind != "atom" or not (t.text in words) do [] else
+              at = place_of(text, Map.get(firsts, t.line, 0), t.column)
+              written = at + 1 + byte_size(t.text)
+              if byte(text, at) != 58 or written > byte_size(text) or part(text, at + 1, written) != t.text do [] else
+                [{at, written, ":\"" <> String.replace(t.text, "\\", "\\\\") <> "\""}]
+              end
+            end
+          end)
+          case edits do
+            [] -> text
+            _ -> default_applied(text, edits, 0, "")
+          end
+      end
+    end
   end
   def rest(at: At, r: integer, size: integer, two: string): result[At, string] do
     s = at.s
