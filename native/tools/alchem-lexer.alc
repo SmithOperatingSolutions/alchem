@@ -1677,6 +1677,66 @@ defmodule AlchemLexer do
       end
     end
   end
+  # A field of what a call or a bracketed expression gives, its function
+  # called, hd(fs).run.(x) or (m).run.(x), which the compiler reads only
+  # bracketed: (hd(fs).run).(x). A text with none is left as it is
+  # unscanned.
+  def fields_called(text: string): string do
+    if not Regex.match?(~r/\)\.[a-z_][A-Za-z0-9_?!]*\.\(/, text) do text else
+      case scan(text) do
+        error(_) -> text
+        ok({tokens, _}) ->
+          nothing: list[tuple[integer, integer]] = [{1, 0}]
+          {_, lines} = Enum.reduce(String.split(text, "\n"), {0, nothing}, fn line, {reached, sofar} ->
+            next = reached + byte_size(line) + 1
+            {next, [{length(sofar) + 1, next} | sofar]}
+          end)
+          firsts = Map.new(lines)
+          placed = Enum.map(tokens, fn t -> {place_of(text, Map.get(firsts, t.line, 0), t.column), t} end)
+          none_found: list[tuple[integer, integer, string]] = []
+          none_behind: list[tuple[integer, Token]] = []
+          edits = called_fields(placed, none_behind, none_found)
+          case edits do
+            [] -> text
+            _ -> default_applied(text, Enum.sort_by(edits, fn {from, _, _} -> from end), 0, "")
+          end
+      end
+    end
+  end
+  # The edits of fields_called: at each ) . name. ( written together, a
+  # bracket before what the ) closes (the call's name too) and one after
+  # the name.
+  def called_fields(rest: list[tuple[integer, Token]], behind: list[tuple[integer, Token]], found: list[tuple[integer, integer, string]]): list[tuple[integer, integer, string]] do
+    case rest do
+      [{at, t}, {dot_at, dot_t}, {name_at, name_t}, {open_at, open_t} | _] ->
+        called = t.kind == ")" and dot_t.kind == "." and dot_at == at + 1 and name_t.kind == "identifier" and name_at == at + 2 and String.ends_with?(name_t.text, ".") and not String.contains?(String.trim_trailing(name_t.text, "."), ".") and open_t.kind == "(" and open_at == name_at + byte_size(name_t.text)
+        more = if not called do none_edits() else
+          case opening_of(behind, 1) do
+            some({o, before}) ->
+              b = case before do
+                [{b0, word} | _] -> if word.kind == "identifier" and b0 + byte_size(word.text) == o do b0 else o end
+                [] -> o
+              end
+              stop = name_at + byte_size(name_t.text) - 1
+              [{b, b, "("}, {stop, stop, ")"}]
+            none -> none_edits()
+          end
+        end
+        called_fields(tl(rest), [{at, t} | behind], found ++ more)
+      _ -> found
+    end
+  end
+  # Where the bracket opens that the one closed at depth 1 before the
+  # tokens, last first, closes, and the tokens before it; none for none.
+  def opening_of(behind: list[tuple[integer, Token]], depth: integer): option[tuple[integer, list[tuple[integer, Token]]]] do
+    case behind do
+      [] -> none
+      [{o, t} | rest] ->
+        if t.kind in [")", "]", "}"] do opening_of(rest, depth + 1) else
+          if t.kind in ["(", "[", "{", "%{"] do (if depth == 1 do some({o, rest}) else opening_of(rest, depth - 1) end) else opening_of(rest, depth) end
+        end
+    end
+  end
   # The places of the names beyond ASCII that are keys, é: 1: each before
   # a colon, after the bracket or comma of a list, a map, a tuple or a
   # call's arguments, but those of a function's head (def f(wörter: ...),

@@ -2463,9 +2463,12 @@ defmodule AlchemTagged do
   def record_call_edits(text: string, starts: map[integer, integer], tree: AlchemJson.J, exprs: list[tuple[integer, integer, string, integer, integer, integer, integer]], noted: list[tuple[string, integer, integer, string, integer]]): list[Edit] do
     Enum.flat_map(Enum.uniq(noted), fn {_, line, column, made, _} ->
       at = offset(text, starts, line, column)
+      # (A call an operator takes as its left side, Map.get(r, :f).(x) or
+      # Map.get(r, :n) + 1, is no expression of its own: it ends at its
+      # closing bracket.)
       ended = case Enum.find(exprs, fn {l, c, k, _, _, _, _} -> l == line and c == column and k == "call" end) do
         some({_, _, _, l1, c1, l2, c2}) -> trimmed_end(text, offset(text, starts, l1, c1), if l2 == 0 do byte_size(text) else offset(text, starts, l2, c2) end)
-        none -> -1
+        none -> if at < 0 or AlchemLexer.index_of(text, at, 40) < 0 do -1 else closing(text, AlchemLexer.index_of(text, at, 40) + 1, 1) end
       end
       parts = String.split(made, ":", [parts: 2])
       what = Enum.at(parts, 0, "")
@@ -2481,7 +2484,8 @@ defmodule AlchemTagged do
       if at < 0 or ended <= at do [] else
         if what == "keys" do [%Edit{start: at, stop: ended, text: "[:" <> Enum.join(String.split(key, ","), ", :") <> "]"}] else
           if what == "has" do [%Edit{start: at, stop: ended, text: key}] else
-            if what == "get" and a0 > at and a0_end > a0 do [%Edit{start: at, stop: a0, text: "("}, %Edit{start: a0_end, stop: ended, text: ")." <> key}] else
+            # (Bracketed whole, as what follows may call it, ((r).f).(x).)
+            if what == "get" and a0 > at and a0_end > a0 do [%Edit{start: at, stop: a0, text: "(("}, %Edit{start: a0_end, stop: ended, text: ")." <> key <> ")"}] else
             # (Piped into, value |> Map.get(:name): (value).name.)
             piped = String.ends_with?(String.trim_trailing(AlchemLexer.part(text, max(at - 80, 0), at)), "|>")
             if what == "get" and piped do

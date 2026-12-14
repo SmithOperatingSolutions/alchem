@@ -1811,6 +1811,54 @@ defmodule AlchemTyping do
       ok({ts, next}) -> lambda_given(c, g(e, "Left"), scope, ts, next)
     end
   end
+  # (if c, do: fn x -> x + 1 end, else: &(&1 * 2)).(1) or (hd(fs)).(2):
+  # the call of what an expression gives whose functions are typed by
+  # nothing else, as a function written where it is called: what it is
+  # given first, then the expression where a function of those types is
+  # expected. The functions written in it are given the compiler with
+  # their types (#invoked, invoked_noted).
+  def callee_invoked(c: Ctx, e: AlchemJson.J, scope: map[string, string], f: Flow): result[tuple[string, Flow], tuple[string, string]] do
+    start: result[tuple[list[string], Flow], tuple[string, string]] = ok({[], f})
+    given = Enum.reduce(its(e, "Args"), start, fn a, sofar ->
+      case sofar do
+        error(s) -> error(s)
+        ok({ts, now}) ->
+          case ex(c, a, scope, "", false, now) do
+            error(s) -> error(s)
+            ok({t, next}) -> ok({ts ++ [t], next})
+          end
+      end
+    end)
+    case given do
+      error(s) -> error(s)
+      ok({ts, next}) ->
+        left = g(e, "Left")
+        case ex(c, left, Map.put(scope, "#invoked", ""), "fn[" <> Enum.join(ts ++ ["?"], ",") <> "]", false, next) do
+          error(s) -> error(s)
+          ok({t, after}) ->
+            case fn_parts(opened_fn(c, left, t)) do
+              none -> fail(e, "expression is not callable")
+              some({params, result}) -> if length(params) != length(ts) do fail(e, "wrong function argument count") else typed(result, after) end
+            end
+        end
+    end
+  end
+  # A function written without types in an expression called where it
+  # stands (callee_invoked): the compiler is given its types, an fn's
+  # (-13) and a capture's (-80).
+  def invoked_noted(c: Ctx, e: AlchemJson.J, scope: map[string, string], made: result[tuple[string, Flow], tuple[string, string]]): boolean do
+    case made do
+      ok({t, _}) ->
+        lambda = tx(e, "Kind") == "lambda" and Enum.any?(its(e, "Params"), fn q -> tx(q, "Type") == "" end)
+        if not Map.has_key?(scope, "#invoked") or not (lambda or tx(e, "Kind") == "capture") do false else
+          case fn_parts(t) do
+            some({params, result}) -> if Enum.all?(params ++ [result], fn x -> concrete?(x) end) do note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), Enum.join(params ++ [result], "\u{1E}"), if lambda do -13 else -80 end)) else false end
+            none -> false
+          end
+        end
+      error(_) -> false
+    end
+  end
   def lambda_given(c: Ctx, lam: AlchemJson.J, scope: map[string, string], ts: list[string], f: Flow): result[tuple[string, Flow], tuple[string, string]] do
     case ex(c, lam, scope, "fn[" <> Enum.join(ts ++ ["?"], ",") <> "]", false, f) do
       error(s) -> error(s)
@@ -2511,6 +2559,7 @@ defmodule AlchemTyping do
           none -> in_plain(c, e, scope, f)
         end
       "invoke" -> if truth(g(e, "Left"), "Undotted") do fail(g(e, "Left"), "a function a field holds is called with a dot, as Elixir calls it: v.run.(x), where v.run(x) calls a function of a module") else if tx(g(e, "Left"), "Kind") == "lambda" and length(its(g(e, "Left"), "Params")) == length(its(e, "Args")) and Enum.any?(its(g(e, "Left"), "Params"), fn q -> tx(q, "Type") == "" end) do lambda_invoked(c, e, scope, f) else
+        if tx(g(e, "Left"), "Kind") != "name" and quietly(c, g(e, "Left"), scope, "", f) == none do callee_invoked(c, e, scope, f) else
         case ex(c, g(e, "Left"), scope, "", false, f) do
           error(s) -> error(s)
           ok({callee0, next}) ->
@@ -2525,6 +2574,7 @@ defmodule AlchemTyping do
                   end
                 end
             end
+        end
         end
         end end
       "value" -> value(c, e, scope, want, f)
@@ -5568,7 +5618,10 @@ defmodule AlchemTyping do
             end
           end
         end
-      some({params, result}) -> lambda(c, e, scope, params, result, f)
+      some({params, result}) ->
+        made = lambda(c, e, scope, params, result, f)
+        invoked_noted(c, e, scope, made)
+        made
     end
   end
 
@@ -6481,7 +6534,7 @@ defmodule AlchemTyping do
       some({ps, result}) -> typed("fn[" <> Enum.join(ps ++ [result], ",") <> "]", f)
       none ->
         rewritten = builtin_reference(c, e)
-        if not Map.has_key?(c.functions, n) and tx(rewritten, "Kind") == "capture" do maybe_reference(c, e, n, ex(c, rewritten, scope, want, false, f)) else
+        if not Map.has_key?(c.functions, n) and tx(rewritten, "Kind") == "capture" do reference_noted(c, e, n, Map.has_key?(scope, "#invoked"), maybe_reference(c, e, n, ex(c, rewritten, scope, want, false, f))) else
           case Map.get(c.functions, n) do
             none -> tested_reference(c, e, n, want, f)
             some(fun0) ->
@@ -6524,6 +6577,21 @@ defmodule AlchemTyping do
     end
   end
 
+  # A reference to a function of the library typed where nothing else
+  # tells the compiler its types, (&String.upcase/1).(x): it is given the
+  # function that calls it, its types written (-78).
+  def reference_noted(c: Ctx, e: AlchemJson.J, n: string, told: boolean, made: result[tuple[string, Flow], tuple[string, string]]): result[tuple[string, Flow], tuple[string, string]] do
+    case made do
+      ok({t, _}) -> if told and concrete?(t) and reference_typed(c, e, n, t) do made else made end
+      error(_) -> made
+    end
+  end
+  def reference_typed(c: Ctx, e: AlchemJson.J, n: string, t: string): boolean do
+    case fn_parts(t) do
+      some({ps, r}) -> note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), Enum.join([n, Enum.join(Enum.map(ps, fn p -> "=" <> p end), "\u{1D}"), r], "\u{1E}"), -78))
+      none -> false
+    end
+  end
   # &f/1 of a function whose types are not all known yet: the function type
   # expected gives its parameters theirs (params:NAME), and its result, once
   # learned, is the reference's.
@@ -12916,7 +12984,25 @@ defmodule AlchemTyping do
   end
   # name.(args): a call of the name, or an invoke of it.
   def invoked?(j: AlchemJson.J, name: string): boolean do
-    if tx(j, "Kind") == "call" do tx(j, "Name") == name else tx(j, "Kind") == "invoke" and tx(g(j, "Left"), "Kind") == "name" and tx(g(j, "Left"), "Name") == name end
+    if tx(j, "Kind") == "call" do tx(j, "Name") == name else tx(j, "Kind") == "invoke" and yields_name?(g(j, "Left"), name) end
+  end
+  # Whether what an expression gives may be what the name holds: the name,
+  # or an if, unless, case or cond one of whose ways out ends in it,
+  # (if c, do: f, else: g).(1) calling f.
+  def yields_name?(j: AlchemJson.J, name: string): boolean do
+    case tx(j, "Kind") do
+      "name" -> tx(j, "Name") == name
+      "value" -> ends_in_name?(its(j, "Body"), name)
+      "if" -> ends_in_name?(its(j, "Then"), name) or ends_in_name?(its(j, "Else"), name)
+      "case" -> Enum.any?(its(j, "Arms"), fn arm -> ends_in_name?(its(arm, "Body"), name) end)
+      _ -> false
+    end
+  end
+  def ends_in_name?(body: list[AlchemJson.J], name: string): boolean do
+    if body == [] do false else
+      last = List.last(body, nojson())
+      if tx(last, "Kind") in ["if", "case", "value"] or null?(last, "Expr") do yields_name?(last, name) else yields_name?(g(last, "Expr"), name) end
+    end
   end
 
   # A way out of a function whose result is being learned, giving a value
