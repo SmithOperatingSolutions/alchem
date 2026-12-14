@@ -32,7 +32,7 @@ ROOT = Path(__file__).resolve().parents[1]
 # The most programs that may be listed as differing from Elixir, and the
 # most that may be held to alchem's own answer.
 LISTED = 4
-OWN = 90
+OWN = 86
 # Why a listed program differs: wrong (a value Elixir does not give, or one
 # where Elixir fails: to mend), refused (Elixir gives a value and alchem
 # refuses the program: to mend), message (both fail, and alchem says

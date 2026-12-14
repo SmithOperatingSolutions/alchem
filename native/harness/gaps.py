@@ -56,7 +56,7 @@ DIFFERENCES=ROOT/'harness/gaps-differences.tsv'
 # compiler refuses, and a refused program is asked of Elixir as written,
 # which with its types is no Elixir program.)
 LISTED=197
-OWN=647
+OWN=644
 # Why a listed program differs. Each is wrong (a value Elixir does not give,
 # or one where Elixir fails: to mend), refused (Elixir gives a value and the
 # compiler refuses the program: to mend), message (both fail, and the
