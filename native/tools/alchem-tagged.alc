@@ -2463,9 +2463,12 @@ defmodule AlchemTagged do
   def record_call_edits(text: string, starts: map[integer, integer], tree: AlchemJson.J, exprs: list[tuple[integer, integer, string, integer, integer, integer, integer]], noted: list[tuple[string, integer, integer, string, integer]]): list[Edit] do
     Enum.flat_map(Enum.uniq(noted), fn {_, line, column, made, _} ->
       at = offset(text, starts, line, column)
+      # (A call an operator takes as its left side, Map.get(r, :f).(x) or
+      # Map.get(r, :n) + 1, is no expression of its own: it ends at its
+      # closing bracket.)
       ended = case Enum.find(exprs, fn {l, c, k, _, _, _, _} -> l == line and c == column and k == "call" end) do
         some({_, _, _, l1, c1, l2, c2}) -> trimmed_end(text, offset(text, starts, l1, c1), if l2 == 0 do byte_size(text) else offset(text, starts, l2, c2) end)
-        none -> -1
+        none -> if at < 0 or AlchemLexer.index_of(text, at, 40) < 0 do -1 else closing(text, AlchemLexer.index_of(text, at, 40) + 1, 1) end
       end
       parts = String.split(made, ":", [parts: 2])
       what = Enum.at(parts, 0, "")
@@ -2481,7 +2484,8 @@ defmodule AlchemTagged do
       if at < 0 or ended <= at do [] else
         if what == "keys" do [%Edit{start: at, stop: ended, text: "[:" <> Enum.join(String.split(key, ","), ", :") <> "]"}] else
           if what == "has" do [%Edit{start: at, stop: ended, text: key}] else
-            if what == "get" and a0 > at and a0_end > a0 do [%Edit{start: at, stop: a0, text: "("}, %Edit{start: a0_end, stop: ended, text: ")." <> key}] else
+            # (Bracketed whole, as what follows may call it, ((r).f).(x).)
+            if what == "get" and a0 > at and a0_end > a0 do [%Edit{start: at, stop: a0, text: "(("}, %Edit{start: a0_end, stop: ended, text: ")." <> key <> ")"}] else
             # (Piped into, value |> Map.get(:name): (value).name.)
             piped = String.ends_with?(String.trim_trailing(AlchemLexer.part(text, max(at - 80, 0), at)), "|>")
             if what == "get" and piped do
@@ -2917,7 +2921,10 @@ defmodule AlchemTagged do
                 if fields == -9 do field_edits(text, at, constructor, module, tables) else
                   if fields == -10 or fields == -11 do test_edits(text, at, constructor, fields == -11) else
                     if fields == -12 do typed_call_edits(text, at, compiled_type(constructor, module, tables)) else
-                      if fields == -13 do typed_lambda_edits(text, at, Enum.map(String.split(constructor, "\u{1E}"), fn typ -> compiled_type(typ, module, tables) end)) else
+                      # (A function of several parameters whose patterns can
+                      # fail is written by its own, -99, which writes its
+                      # types: a -13 of it too is left.)
+                      if fields == -13 or fields == -99 do (if fields == -99 do refutable_lambda_edits(text, at, Enum.map(String.split(constructor, "\u{1E}"), fn typ -> compiled_type(typ, module, tables) end)) else (if Enum.any?(here, fn {_, l2, c2, _, f2} -> f2 == -99 and l2 == line and c2 == column end) do [] else typed_lambda_edits(text, at, Enum.map(String.split(constructor, "\u{1E}"), fn typ -> compiled_type(typ, module, tables) end)) end) end) else
                         if fields == -16 do child_map_edits(text, at, constructor) else
                           if fields == -64 do rescued_edits(text, at, constructor) else
                           if fields == -49 do rename_edits(text, at, constructor) else
@@ -5335,6 +5342,35 @@ defmodule AlchemTagged do
           sure = AlchemLexer.byte(text, ps) == 123 and AlchemLexer.byte(text, spaces_end(text, ps + 1)) != 58
           [%Edit{start: at, stop: ps, text: "fn(" <> written <> "): " <> List.last(types, "") <> " do case " <> held <> " do "}, %Edit{start: ending, stop: ending, text: (if sure do "" else "_ -> raise(\"no function clause matching\") " end) <> "end "}]
         end
+    end
+  end
+  # fn {:ok, a}, b -> body end, of several parameters and one clause whose
+  # patterns can fail (AlchemTyping.refutable_noted, -99): given the
+  # compiler as fn(fnN_1__: A, fnN_2__: B): R do case {fnN_1__, fnN_2__}
+  # do {{:ok, a}, b} -> body _ -> raise(...) end end, each pattern where it
+  # is written, whose last arm fails as Elixir's FunctionClauseError,
+  # named by the fn's arity and the function it is in.
+  def refutable_lambda_edits(text: string, at: integer, types: list[string]): list[Edit] do
+    arrow = if at >= 0 and AlchemLexer.starts?(text, at, "fn") do AlchemLexer.find(text, at, "->") else -1 end
+    head = if arrow < 0 do "" else AlchemLexer.part(text, at + 2, arrow) end
+    parts = if arrow < 0 do [] else top_parts(text, at + 2, arrow) end
+    ending = if arrow < 0 do -1 else fn_end(text, at + 2, 1) end
+    fits = arrow > at + 2 and not String.contains?(head, "\n") and not Regex.match?(~r/\bwhen\b/, head) and not String.contains?(head, "<<") and length(parts) >= 2 and length(parts) == length(types) - 1 and ending > arrow
+    if not fits do [] else
+      {first, _} = hd(parts)
+      {_, last} = List.last(parts, {0, 0})
+      start = spaces_end(text, first)
+      stop = spaced_end(text, start, last)
+      names = Enum.map(Enum.with_index(parts), fn {_, i} -> "fn" <> Integer.to_string(at) <> "_" <> Integer.to_string(i + 1) <> "__" end)
+      written = Enum.join(Enum.map(Enum.zip(names, types), fn {n, t} -> n <> ": " <> t end), ", ")
+      within = case AlchemLexer.scan(AlchemLexer.part(text, 0, at)) do
+        ok({tokens, _}) -> AlchemLexer.enclosing(tokens)
+        error(_) -> ""
+      end
+      failing = "_ -> raise(\"no function clause matching in anonymous fn/" <> Integer.to_string(length(parts)) <> within <> "\") "
+      [%Edit{start: at, stop: start, text: "fn(" <> written <> "): " <> List.last(types, "") <> " do case {" <> Enum.join(names, ", ") <> "} do {"},
+       %Edit{start: stop, stop: stop, text: "}"},
+       %Edit{start: ending, stop: ending, text: failing <> "end "}]
     end
   end
   # Where the end of the fn (or block) opened before at is: fn and a do

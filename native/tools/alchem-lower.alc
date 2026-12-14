@@ -240,13 +240,21 @@ defmodule AlchemLower do
       if tx(p, "Type") == "" and present?(pattern) and tx(pattern, "Kind") == "literal" and not absent and not truth(p, "Told") do tx(g(pattern, "Value"), "Kind") else tx(p, "Type") end
     end)
   end
+  # The same in a group of clauses: where one clause writes an atom for a
+  # parameter, def f(:ok), the true and false another writes there are
+  # atoms too, as Elixir's are, def f(true): one function over atoms.
+  def group_types(clause: AlchemJson.J, group: list[AlchemJson.J]): list[string] do
+    Enum.map(Enum.with_index(clause_types(clause)), fn {t, k} ->
+      if t == "boolean" and Enum.any?(group, fn other -> Enum.at(clause_types(other), k, "") == "atom" end) do "atom" else t end
+    end)
+  end
 
-  def next_form?(types: list[string], clause: AlchemJson.J): boolean do
-    declared = clause_types(clause)
+  def next_form?(types: list[string], clause: AlchemJson.J, group: list[AlchemJson.J]): boolean do
+    declared = group_types(clause, group)
     length(declared) == length(types) and Enum.any?(Enum.zip(declared, types), fn {t, before} -> t != "" and before != "" and t != before end)
   end
-  def declared(types: list[string], clause: AlchemJson.J): list[string] do
-    given = clause_types(clause)
+  def declared(types: list[string], clause: AlchemJson.J, group: list[AlchemJson.J]): list[string] do
+    given = group_types(clause, group)
     if length(given) != length(types) do given else Enum.map(Enum.zip(given, types), fn {t, before} -> if before != "" do before else t end end) end
   end
 
@@ -255,7 +263,7 @@ defmodule AlchemLower do
     empty: list[AlchemJson.J] = []
     done: list[list[AlchemJson.J]] = []
     {out, current, _} = Enum.reduce(group, {done, empty, nothing}, fn clause, {sofar, form, types} ->
-      if next_form?(types, clause) do {sofar ++ [form], [clause], declared(nothing, clause)} else {sofar, form ++ [clause], declared(types, clause)} end
+      if next_form?(types, clause, group) do {sofar ++ [form], [clause], declared(nothing, clause, group)} else {sofar, form ++ [clause], declared(types, clause, group)} end
     end)
     out ++ [current]
   end
@@ -272,7 +280,7 @@ defmodule AlchemLower do
       if found != "" do {types, returns, found} else
         if truth(clause, "Private") != truth(first, "Private") do {types, returns, at(clause, "clauses of " <> name <> " must all be def or all be defp")} else
           if length(its(clause, "Params")) != length(types) do {types, returns, at(clause, "clauses of " <> name <> " must have the same number of parameters")} else
-            {next, clash} = Enum.reduce(Enum.with_index(Enum.zip(its(clause, "Params"), clause_types(clause))), {types, ""}, fn {{p, t}, i}, {sofar, wrong} ->
+            {next, clash} = Enum.reduce(Enum.with_index(Enum.zip(its(clause, "Params"), group_types(clause, form))), {types, ""}, fn {{p, t}, i}, {sofar, wrong} ->
               before = Enum.at(sofar, i, "")
               if wrong != "" do {sofar, wrong} else
                 if t != "" and before != "" and t != before do {sofar, at(p, "parameter " <> Integer.to_string(i + 1) <> " of " <> name <> " is " <> before <> " in one clause and " <> t <> " in another")} else
@@ -813,7 +821,7 @@ defmodule AlchemLower do
     column = at_column(first)
     docs = Enum.filter(Enum.map(form, fn c -> tx(c, "Doc") end), fn d -> d != "" end)
     types = Enum.reduce(form, Enum.map(its(first, "Params"), fn _ -> "" end), fn clause, sofar ->
-      Enum.map(Enum.zip(sofar, clause_types(clause)), fn {before, t} -> if before == "" do t else before end end)
+      Enum.map(Enum.zip(sofar, group_types(clause, form)), fn {before, t} -> if before == "" do t else before end end)
     end)
     returns = case Enum.filter(Enum.map(form, fn c -> tx(c, "Type") end), fn t -> t != "void" end) do
       [t | _] -> t
