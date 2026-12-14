@@ -21,6 +21,33 @@ def packed_ranges():
     return len(ranges),bytes(packed)+b'\0'*3
 
 
+def atom_tables(asm):
+    """The tables of Elixir's identifiers (spec/atom-ranges.json, made by
+    scripts/generate-atom-ranges.py) in the places the inspection of atoms
+    reads them."""
+    table=json.loads((ROOT/'spec/atom-ranges.json').read_text())
+    def lines(directive,values,width=8):
+        return '\n'.join(f' {directive} '+','.join(map(str,values[i:i+width])) for i in range(0,len(values),width))
+    ranges=bytearray();previous=-1
+    for first,last,kind,index in table['identifier']:
+        assert previous<first<=last<=0x10ffff and last-first<(1<<15) and 1<=kind<=3 and 0<=index<64,(first,last)
+        ranges.extend((first|(last-first)<<21|kind<<36|index<<38).to_bytes(6,'little'));previous=last
+    # Lookup reads eight bytes per entry.
+    ranges+=b'\0'*2
+    ccc=[]
+    for first,last,value in table['ccc']:
+        assert 0<value<256 and first<=last<=0x10ffff
+        ccc+=[first,last<<8|value]
+    pairs=[x|a<<21|b<<42 for x,a,b in table['pairs']]
+    assert pairs==sorted(pairs,key=lambda v:v&0x1fffff)
+    for name,value in (('ATOM_ID_COUNT',len(table['identifier'])),('ATOM_CCC_COUNT',len(table['ccc'])),('ATOM_PAIR_COUNT',len(pairs)),
+                       ('# ATOM_SET_DATA',lines('.quad',table['scriptsets'],4)),('# ATOM_PAIR_DATA',lines('.quad',pairs,4)),
+                       ('# ATOM_CCC_DATA',lines('.long',ccc)),('# ATOM_ID_DATA',lines('.byte',list(ranges),32))):
+        assert name in asm,name
+        asm=asm.replace(name,str(value))
+    return asm
+
+
 def assemble(asm):
     return assemble_sites(asm)[0]
 
@@ -64,8 +91,9 @@ def generate():
     asm=(ROOT/'spec/integer-parse-x86_64.s').read_text()
     assert 'PRINT_RANGE_COUNT' in asm and '# PRINT_DATA' in asm
     asm=asm.replace('PRINT_RANGE_COUNT',str(count)).replace('# PRINT_DATA','\n'.join(' .byte '+','.join(map(str,packed[i:i+32])) for i in range(0,len(packed),32)))
+    asm=atom_tables(asm)
     raw,found=assemble_sites(asm)
-    return module_text('NativeParseData','ip',raw,'Generated from spec/integer-parse-x86_64.s and spec/print-ranges.json.','generated Integer.parse runtime',found),len(raw)
+    return module_text('NativeParseData','ip',raw,'Generated from spec/integer-parse-x86_64.s, spec/print-ranges.json and spec/atom-ranges.json.','generated Integer.parse runtime',found),len(raw)
 
 
 if __name__=='__main__':
