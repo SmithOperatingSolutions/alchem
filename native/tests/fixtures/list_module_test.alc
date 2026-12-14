@@ -117,11 +117,57 @@ defmodule ListModuleTest do
       assert(List.range(4, 1) == [])
     end
 
-    test "flatten joins the lists of a list, one level" do
+    test "flatten takes out every level of lists, as deep as they go" do
       none_yet: list[list[integer]] = []
       assert(List.flatten([[1, 2], [3], [4, 5]]) == [1, 2, 3, 4, 5])
-      assert(List.flatten([[[1]], [[2, 3]]]) == [[1], [2, 3]])
+      assert(List.flatten([[[1]], [[2, 3]]]) == [1, 2, 3])
+      assert(List.flatten([[[[5]]], [[[6, 7]], [[8]]]]) == [5, 6, 7, 8])
+      assert(List.flatten([[[[[9]]]], [[[[10, 11]]]]]) == [9, 10, 11])
       assert(List.flatten(none_yet) == [])
+      deep: list[list[list[integer]]] = [[[1, 2]], [[3]]]
+      assert(Enum.sum(List.flatten(deep)) == 6)
+      assert(length(List.flatten(deep)) == 3)
+    end
+
+    test "flatten of a list of values that are no lists gives them as they are" do
+      assert(List.flatten([1, 2, 3]) == [1, 2, 3])
+      assert(List.flatten(["a", "b"]) == ["a", "b"])
+      empty: list[integer] = []
+      assert(List.flatten(empty) == [])
+    end
+
+    test "flatten passes over the empty lists at every level" do
+      assert(List.flatten([[], [1], []]) == [1])
+      assert(List.flatten([[[]], [[1], []], []]) == [1])
+      assert(List.flatten([[[[]]], [[[2]], []], [[]]]) == [2])
+      nothing: list[list[list[integer]]] = [[[]], [[], []]]
+      assert(List.flatten(nothing) == [])
+    end
+
+    test "flatten leaves lists inside strings, tuples and maps as they are" do
+      assert(List.flatten([[["ab"]], [["c", "d"]]]) == ["ab", "c", "d"])
+      assert(List.flatten([[{1, [2]}], [{3, [4, 5]}]]) == [{1, [2]}, {3, [4, 5]}])
+      assert(List.flatten([[[%{a: [1]}]], [[%{a: [2, 3]}]]]) == [%{a: [1]}, %{a: [2, 3]}])
+    end
+
+    test "flatten with a tail puts the tail after the values, not flattened again" do
+      assert(List.flatten([[1], [2]], [3, 4]) == [1, 2, 3, 4])
+      assert(List.flatten([[[1]], [[2]]], [3]) == [1, 2, 3])
+      assert(List.flatten([[[[1]]], [[[2], [3]]]], [4, 5]) == [1, 2, 3, 4, 5])
+      assert(List.flatten([1, 2], [3]) == [1, 2, 3])
+      assert(List.flatten([[], []], [7]) == [7])
+      none_after: list[integer] = []
+      assert(List.flatten([[[6]]], none_after) == [6])
+      assert(List.flatten([[["a"]], [["b"]]], ["c"]) == ["a", "b", "c"])
+    end
+
+    test "flatten piped, captured and inside a function" do
+      assert(([[[1]], [[2, 3]]] |> List.flatten()) == [1, 2, 3])
+      assert(Enum.map([[[[1]], [[2]]], [[[3]]]], &List.flatten/1) == [[1, 2], [3]])
+      assert(Enum.map([[[1]], [[2, 3]]], fn l -> List.flatten(l) end) == [[1], [2, 3]])
+      assert(Enum.flat_map([[[1]], [[2, 3]]], fn l -> l end) == [[1], [2, 3]])
+      assert(Enum.flat_map_reduce([[[1]], [[2]]], 0, fn l, acc -> {l, acc + 1} end) == {[[1], [2]], 2})
+      assert(Enum.flat_map_reduce(Stream.map([[[1]], [[2]]], fn x -> x end), 0, fn l, acc -> {l, acc + 1} end) == {[[1], [2]], 2})
     end
 
     test "zip pairs two lists as far as the shorter" do
@@ -284,6 +330,9 @@ defmodule ListModuleTest do
         empty: list[integer] = []
         assert(List.flatten([left, right]) == left ++ right)
         assert(List.flatten([left, empty, right, empty]) == left ++ right)
+        assert(List.flatten([[left], [empty, right]]) == left ++ right)
+        assert(List.flatten([[[left]], [[right]]], left) == left ++ right ++ left)
+        assert(List.flatten(left, right) == left ++ right)
         assert(List.foldl(left, 0, fn n, acc -> acc + n end) == List.foldr(left, 0, fn n, acc -> acc + n end))
         assert(List.foldl(left, empty, fn n, acc -> [n | acc] end) == List.reverse(left))
         assert(List.foldr(left, empty, fn n, acc -> [n | acc] end) == left)

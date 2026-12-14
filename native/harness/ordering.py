@@ -73,7 +73,7 @@ REJECTS=['defmodule M do\n  def main() do\nIO.inspect(Enum.sort([some(1), none])
 
 # The most programs that may be listed as differing from Elixir, and the
 # most that may be held to the compiler's own answer.
-LISTED = 96
+LISTED = 95
 OWN = 527
 # Why a listed program differs (as harness/written.py tells them).
 CAUSES = {
@@ -82,7 +82,6 @@ CAUSES = {
     'rescue-message': ('wrong', 'a rescued name is the failure\'s message, so "rescued " <> x of an Enum.max([]) prints; Elixir\'s x is the Enum.EmptyError and <> raises'),
     'term-order': ('refused', 'values the compiler gives no order (maps, sets, ranges, regexes, tuples of maps, an integer beside a string or a float) are refused where they are sorted or compared; Elixir orders every term'),
     'fallback-type': ('refused', 'Enum.max(%{3 => 1, 1 => 2}, fn -> 0 end), whose fallback is of another type than the elements, is refused; Elixir gives the greatest'),
-    'range-in-list': ('refused', 'List.flatten([1..3]) is refused; Elixir gives [1..3]'),
     'compiler-alone': ('documented', 'the gate gives the compiler the program alone: an inspected value too long for a line is written on one, and Enum.sort([]), Enum.sort(%{}) and sorts of streams of tuples are refused, where alchem, whose front end types them first, gives what Elixir gives'),
 }
 

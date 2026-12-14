@@ -2425,13 +2425,16 @@ alx> List.first!([1, 2])
 
 ```
 List.flatten(list[list[a]]) -> list[a]
+List.flatten(list[list[a]], list[a]) -> list[a]
 ```
 
-Concatenates a list of lists, one level deep.
+Takes out every level of lists, however deep: a list of lists of lists of integers gives a list of integers, and a list of integers itself. With a tail, puts it after the values as it is.
 
 ```elixir
 alx> List.flatten([[1], [2, 3]])
 [1, 2, 3]
+alx> List.flatten([[[1]], [[2, 3]]], [4])
+[1, 2, 3, 4]
 ```
 
 ### List.foldl

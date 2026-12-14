@@ -254,6 +254,61 @@ defmodule NativeGenerics do
   # plan: the function's table index (3 bytes), then what the call's own
   # expected type settles of its variables, as a substitution.
   def nu_call(source: bytes, env: bytes, table: bytes, depth: integer, parsed: bytes, plan: bytes): bytes do
+    flat = nu_flat(source,table,parsed,nc_cursor(plan,0))
+    if Enum.count(flat) == 1 do b[] else if Enum.count(flat) == 0 do nu_call_given(source,env,table,depth,parsed,plan) else
+      nu_call_given(source,env,table,depth,nc_slice(flat,3,Enum.count(flat)),Enum.concat(nc_slice(flat,0,3),nc_slice(plan,3,Enum.count(plan))))
+    end end
+  end
+  # List.flatten takes out every level of lists, and a value's word does not
+  # say whether it is a list: the type of the call's list does. A list
+  # nested other than two deep, list[list[list[integer]]] or list[integer],
+  # is given to the library's List._deep (List._flatten with a tail) with
+  # the number of levels its values lie under (2 and 0 there) after the
+  # arguments, as a list of lists of those values, which is what the
+  # library's code takes it for: the call is the target (3 bytes) and the
+  # packet. b[] for any other call, which is compiled as it is: two deep is
+  # List.flatten's own (_deep of 1), and so is a list whose values' type is
+  # not known yet, or is a type variable that may stand for a list. b[0]
+  # for values that may be nil or a list, of which Elixir's keeps each nil
+  # and takes the values out of the lists beside it: refused, as the
+  # library takes out lists alone.
+  def nu_flat(source: bytes, table: bytes, parsed: bytes, target: integer): bytes do
+    count = nc_arg_count(parsed)
+    owner = nc_owner(table,target)
+    home = nc_slice(source,nc_meta(table,owner,0),nc_meta(table,owner,3))
+    named = nt_same(nc_slice(source,nc_meta(table,target,0),nc_meta(table,target,3)),b[102,108,97,116,116,101,110])
+    listed = if named == 0 do 0 else if count == 1 do nt_same(home,b[65,108,99,104,127,109,76,105,115,116,49]) else if count == 2 do nt_same(home,b[65,108,99,104,127,109,76,105,115,116,50]) else 0 end end end
+    kind = if named*listed == 0 do b[] else nc_arg_kind(parsed,0) end
+    levels = nu_levels(kind)
+    inner = nu_innermost(kind)
+    settled = if levels < 0 do 0 else if levels == 1 do 0 else if nu_holes(kind,0) == 1 do 0 else
+      if (nt_tag(inner)-11)*(nt_tag(inner)-30) == 0 do 0 else if levels == 0 and nt_tag(inner) == 16 do 0 else 1 end end
+    end end end
+    helper = if settled == 0 do -1 else
+      if count == 1 do sg_library(source,table,b[65,108,99,104,127,109,76,105,115,116,50],b[95,100,101,101,112]) else sg_library(source,table,b[65,108,99,104,127,109,76,105,115,116,51],b[95,102,108,97,116,116,101,110]) end
+    end
+    nils = if levels < 0 do 0 else if nt_tag(inner) != 4 do 0 else if nt_tag(nt_child(inner,0)) == 7 do 1 else 0 end end end
+    if nils == 1 do b[0] else if helper < 0 do b[] else Enum.concat(nc_u24(helper),nu_flat_packet(parsed,inner,levels)) end end
+  end
+  # The packet of such a call: the list as a list of lists of its values
+  # (inner), and the levels, an integer, after the arguments.
+  def nu_flat_packet(parsed: bytes, inner: bytes, levels: integer): bytes do
+    count = nc_arg_count(parsed)
+    types = nc_arg_types(parsed)
+    kinds = nc_join(nt_cell(Enum.concat(b[7,7],inner)),nc_slice(types,nt_skip(types,0,1),nt_skip(types,0,count)),Enum.concat(nt_cell(b[0]),nt_cell(Enum.concat(nw_marks(parsed),b[0]))))
+    code = nc_join(nc_arg_code(parsed),Enum.concat(b[184],nc_u32(levels)),b[80])
+    nc_arg_packet(nc_pos(parsed),count+1,kinds,code)
+  end
+  # The levels of lists the values of a list lie under: 0 for a list of
+  # values that are no lists, -1 for a type that is no list.
+  def nu_levels(kind: bytes): integer do
+    if nt_tag(kind) != 7 do -1 else if nt_tag(nt_child(kind,0)) != 7 do 0 else 1+nu_levels(nt_child(kind,0)) end end
+  end
+  # The type of the values inside every level of lists.
+  def nu_innermost(kind: bytes): bytes do
+    if nt_tag(kind) != 7 do kind else nu_innermost(nt_child(kind,0)) end
+  end
+  def nu_call_given(source: bytes, env: bytes, table: bytes, depth: integer, parsed: bytes, plan: bytes): bytes do
     # A lambda's result may settle the parameter types of a later one.
     if nf_has_pending(parsed,0) == 0 do nu_call_typed(source,env,table,depth,parsed,plan) else
       nu_call_typed(source,env,table,depth,sg_ordered(source,env,table,Enum.concat(b[depth,sg_strict_target(source,table,nc_cursor(plan,0))],nj_cells(source,table,nc_cursor(plan,0))),parsed,Enum.concat(b[0,0,0],nc_slice(plan,3,Enum.count(plan)))),plan)
