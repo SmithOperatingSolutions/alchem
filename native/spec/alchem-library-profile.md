@@ -321,7 +321,11 @@ underscore.
 
 The pinned language keeps `prepend`, `concat`, `map`, `filter`, `reduce`,
 `put`, `get` and `has_key` from before its modules (`library/Kernel.alc`).
-As upstream has them:
+They are no functions of Elixir: `alchem` refuses a call of one where it
+stands, naming Elixir's function to write (`Map.get(map, key, default)`,
+`Enum.map(enumerable, fun)`, `[value | list]`, ...), unless the module
+defines a function of the name or imports one. The compiler alone, which
+the gates give programs to directly, still takes them, as upstream has them:
 
 - `reduce(list, start, f)` gives `f` the accumulator first and the element
   second, the reverse of `Enum.reduce`. It was passed on as it stood and

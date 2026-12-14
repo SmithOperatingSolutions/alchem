@@ -715,7 +715,7 @@ See also: alchem syntax option-result, alchem syntax with
 list[T]: immutable, written [1, 2, 3].
 
 - An empty list needs a type from an annotation or its use: xs: list[integer] = [].
-- [head | tail] is a pattern; build with prepend(list, value), ++ or Enum.
+- [head | tail] is a pattern; build with [value | list], ++ or Enum.
 - Enum.at(list, index) reads a position from 0 and returns an option; a list is not indexed with [ ], as Elixir's Access indexes no list.
 - length(list), hd(list), tl(list). The Enum module works on every enumerable; List has positional updates.
 
@@ -724,7 +724,7 @@ Example: building and reading lists
 ```elixir
 numbers = [3, 1, 2]
 assert(Enum.at(numbers, 0) == 3 and length(numbers) == 3)
-assert(prepend(numbers, 0) == [0, 3, 1, 2])
+assert([0 | numbers] == [0, 3, 1, 2])
 assert(Enum.sort(numbers) == [1, 2, 3])
 assert(Enum.at(numbers, 9) == none)
 nested: list[list[integer]] = [[], [1, 2]]
