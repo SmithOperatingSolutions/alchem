@@ -12774,6 +12774,29 @@ defmodule AlchemTyping do
     if kind == "return" and tx(e, "Kind") == "lambda" do Map.put(scope, "#tail-fn", "") else scope end
   end
   def statement(c: Ctx, s0: AlchemJson.J, last: boolean, scope: map[string, string], result: string, f0: Flow): result[tuple[boolean, map[string, string], Flow], tuple[string, string]] do
+    case arms_fetch_mixed(s0) do
+      some(stop) -> error(mark(stop, f0))
+      none -> statement_checked(c, s0, last, scope, result, f0)
+    end
+  end
+  # An if's or a case's arms that end, one in an option written some(v) or
+  # none, another in a fetch's {:ok, value} or :error (Base.decode64,
+  # Map.fetch): Elixir gives v or nil there and keeps the fetch's as it is,
+  # so neither is made the other (fetch_given would make :error nil);
+  # refused at the fetch, as one list or map holding both is (fetch_mixed).
+  def arms_fetch_mixed(s: AlchemJson.J): option[tuple[string, string]] do
+    node = if tx(s, "Kind") in ["if", "case"] do s else g(s, "Expr") end
+    if not (tx(node, "Kind") in ["if", "case"]) do none else
+      tails = arm_tails(node)
+      written = Enum.any?(tails, fn t -> option_pattern?(AlchemJson.put(t, "Kind", AlchemJson.str(if tx(t, "Kind") == "call" do "variant" else tx(t, "Kind") end))) end)
+      case Enum.find(tails, fn t -> tx(t, "Kind") == "call" and fetch?(tx(t, "Name")) end) do
+        some(fetched) ->
+          if written do some(at(fetched, "an option, a value or nil in Elixir, beside {:ok, value} or :error, what a fetch gives, in the arms of one if or case: Elixir keeps the two apart; write one shape for both, {:ok, value} and :error, or the value and nil")) else none end
+        none -> none
+      end
+    end
+  end
+  def statement_checked(c: Ctx, s0: AlchemJson.J, last: boolean, scope: map[string, string], result: string, f0: Flow): result[tuple[boolean, map[string, string], Flow], tuple[string, string]] do
     f = switch_inferred(c, s0, last, scope, result, f0)
     s = hd(outputs([s0]))
     kind = tx(s, "Kind")
