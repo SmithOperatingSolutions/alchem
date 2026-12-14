@@ -1003,6 +1003,21 @@ def verify(compiler, part=None):
                 assert done.returncode != 0 and text in done.stdout + done.stderr, (name, done.stdout, done.stderr)
             _, done = program('elem-tuple', 'defmodule M do\n  def main() do\n    t = {:ok, 5}\n    IO.inspect(elem(t, 1))\n    IO.inspect(put_elem(t, 0, :error))\n  end\nend\n', ['run'], None)
             assert (done.returncode, done.stdout) == (0, '5\n{:error, 5}\n'), ('elem-tuple', done.stdout, done.stderr)
+            # A function a field holds is called with a dot, v.run.(3), as
+            # Elixir's: v.run(3) calls a function run of the module v names,
+            # and of a map Elixir raises ArgumentError (add a dot). Refused
+            # with its place; the dotted call is as it was.
+            dotted = 'a function a field holds is called with a dot, as Elixir calls it: v.run.(x), where v.run(x) calls a function of a module'
+            head = 'defmodule Op do\n  defstruct run: nil\nend\n\ndefmodule M do\n  def main() do\n'
+            cases = [('field_map', '    v = %{run: fn x -> x + 1 end}\n    IO.inspect(v.run(3))\n', f'm.alc:8:16: {dotted}')]
+            for name, body, text in cases:
+                _, done = program('refused-' + name, head + body + '  end\nend\n', ['check'], None)
+                assert done.returncode != 0 and text in done.stdout + done.stderr, (name, done.stdout, done.stderr)
+            typed = 'defmodule M do\n  struct Op do\n    run: fn[integer, integer]\n  end\n  def mk(): Op do %Op{run: fn x -> x + 1 end} end\n  def main() do\n    v = mk()\n    IO.inspect(v.run(3))\n  end\nend\n'
+            _, done = program('refused-field_struct', typed, ['check'], None)
+            assert done.returncode != 0 and f'm.alc:8:16: {dotted}' in done.stdout + done.stderr, ('field_struct', done.stdout, done.stderr)
+            _, done = program('field-dotted', 'defmodule M do\n  def main() do\n    v = %{run: fn x -> x + 1 end}\n    IO.inspect(v.run.(3))\n  end\nend\n', ['run'], None)
+            assert (done.returncode, done.stdout) == (0, '4\n'), ('field-dotted', done.stdout, done.stderr)
 
         def refused_raised():
             # A bare rescue arm's name is the exception (Kernel.Raised) where

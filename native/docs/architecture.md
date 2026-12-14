@@ -3,11 +3,12 @@
 `native/` holds a compiler for Alchem written in Alchem, the library it
 compiles into a program, and `alchem`, the command line people install. A
 program is compiled from its source straight to an executable of its target:
-there is no Go, no C compiler, no assembler and no linker in the path, and
-the compiler runs with an empty `PATH`.
+there is no other compiler, no assembler and no linker in the path, and
+the compiler runs with an empty `PATH`. It is built by the release of
+itself that `pinned-compiler.json` names ([self-hosting](self-hosting.md)).
 
 This is the map. Each part has a file in `spec/` that says exactly what it
-does and where it still differs from the Go compiler of this repository.
+does and where it still differs from Elixir.
 
 ## The parts
 
@@ -15,9 +16,9 @@ does and where it still differs from the Go compiler of this repository.
 | --- | --- | --- |
 | The compiler | `implementations/alchem/native-*.alc` | Reads one source from standard input and writes an executable to standard output |
 | The library | `library/*.alc` | `Enum`, `String`, `File`, `Process`, `TLS` and the rest, written in Alchem and compiled into a program that uses them |
-| The front end | `tools/alchem-lexer.alc`, `alchem-parse.alc`, `alchem-check.alc`, `alchem-typing.alc`, `alchem-format.alc`, `alchem-tagged.alc`, `alchem-genserver.alc` | A second reading of a source file that gives the tokens, the tree, the formatter and the messages of the Go front end, and gives the compiler `@type` unions and tagged tuples as the sum types and constructors they stand for, and a module that uses GenServer or Supervisor with the code that runs its callbacks |
+| The front end | `tools/alchem-lexer.alc`, `alchem-parse.alc`, `alchem-check.alc`, `alchem-typing.alc`, `alchem-format.alc`, `alchem-tagged.alc`, `alchem-genserver.alc` | A second reading of a source file that gives the tokens, the tree, the formatter and the messages, and gives the compiler `@type` unions and tagged tuples as the sum types and constructors they stand for, and a module that uses GenServer or Supervisor with the code that runs its callbacks |
 | The commands | `tools/alchem.alc` with `alchem-bundle.alc`, `alchem-fetch.alc`, `alchem-guide.alc`, `alchem-lsp.alc`, `alchem-alx.alc` | `alchem`: one program that holds the bundler, the front end and the compiler |
-| The gates | `harness/*.py`, `scripts/verify-quick.py`, `scripts/verify-darwin.py` | Programs with the Go compiler's output, status and failure trace recorded, run against the compiler |
+| The gates | `harness/*.py`, `scripts/verify-quick.py`, `scripts/verify-darwin.py` | Programs with Elixir's output and status recorded where they are Elixir programs, and `alchem`'s own elsewhere, run against the compiler |
 
 ## The compiler
 
@@ -132,10 +133,13 @@ it for the four targets.
 
 ## Verification
 
-The Go compiler of this repository is the reference. A gate holds programs
-with what the Go compiler's program printed, its status and its failure
-trace recorded, and requires the same of the native compiler's program;
-where the two are known to differ, the spec of that part says so and why.
+Elixir is the reference. A gate holds programs with what Elixir printed and
+the status it ended with, recorded from Elixir (or from a copy of the
+program with its types taken away), and requires the same of the native
+compiler's program; a program that is no Elixir program is held to the
+answer `alchem` recorded for it. Where the two are known to differ, a list
+beside the gate says so and why, and the list only shrinks
+([testing](testing.md)).
 
 - `scripts/verify-quick.py` builds the compiler from the pinned release,
   requires that it makes itself again (see
@@ -144,31 +148,15 @@ where the two are known to differ, the spec of that part says so and why.
 - `scripts/verify-darwin.py` runs the gates on macOS with the compiler for
   macOS; CI runs the Windows compiler on Windows and the ARM64 one on
   ARM64 and under emulation.
-- `scripts/upstream-examples.py` runs every example of the syntax and
-  library references through both compilers.
 
 Python runs the builds and the gates. It is not part of compiling a
 program.
 
-## What Go and Rust are still for
+## What else is needed
 
-Building the compiler and `alchem`, and compiling a program, need neither.
-
-- **Go** is needed to run some of the gates, because what the language
-  already did is still compared with the Go compiler of the release their
-  `go.mod` files name: the programs in `scripts/pinned-*` print its lexer's,
-  parser's, formatter's and module loader's results, and several gates run
-  the Go `alchem` beside the native one. That reference is frozen at the
-  GenServer release (#250): it no longer moves. What the language gains
-  from there is the native compiler's alone, and real Elixir is what its
-  behaviour is checked against (fixtures whose output Elixir printed,
-  `harness/elixir_parity.py`). The checker's tables
-  (`spec/check-data.tsv`), the library's namespaces
-  (`spec/library-facts.json`) and the documentation the commands print and
-  `docs/` holds (`spec/guide.json`) are written here by hand; they were
-  taken from the Go compiler once.
-- **Rust** is needed only for the seed: the first stage made from the
-  source by the Go frontend (`adapters/alchem`) and a Rust backend
-  (`implementations/rust`), as it was before there was a released
-  compiler. The nightly run of CI makes it and requires that the compiler
-  from the seed is, byte for byte, the one from the pinned release.
+Building the compiler and `alchem`, and compiling a program, need nothing
+but a released compiler. The checker's tables (`spec/check-data.tsv`), the
+library's namespaces (`spec/library-facts.json`) and the documentation the
+commands print and `docs/` holds (`spec/guide.json`) are written here by
+hand. The release tools, `tools/packaging` and `tools/provenance`, are
+Alchem programs.

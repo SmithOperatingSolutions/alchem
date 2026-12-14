@@ -14,7 +14,7 @@ Alchem is experimental and has no long-term support branches. Fixes go into the 
 
 In scope:
 
-- The compiler and CLI, including the Go toolchain it downloads (`compiler/toolchain.go` checks each download against recorded SHA-256 sums).
+- The compiler and CLI, `alchem`, which compiles programs itself and downloads no toolchain.
 - The runtime embedded in compiled programs: processes, supervision, the `TCP`, `UDP`, `HTTP`, `WebSocket`, `Crypto` and `File` libraries, and connections between nodes (TLS 1.3 with a cookie proof).
 - The release workflow and the archives it publishes.
 

@@ -2499,7 +2499,7 @@ defmodule AlchemTyping do
           some(done) -> done
           none -> in_plain(c, e, scope, f)
         end
-      "invoke" -> if tx(g(e, "Left"), "Kind") == "lambda" and length(its(g(e, "Left"), "Params")) == length(its(e, "Args")) and Enum.any?(its(g(e, "Left"), "Params"), fn q -> tx(q, "Type") == "" end) do lambda_invoked(c, e, scope, f) else
+      "invoke" -> if truth(g(e, "Left"), "Undotted") do fail(g(e, "Left"), "a function a field holds is called with a dot, as Elixir calls it: v.run.(x), where v.run(x) calls a function of a module") else if tx(g(e, "Left"), "Kind") == "lambda" and length(its(g(e, "Left"), "Params")) == length(its(e, "Args")) and Enum.any?(its(g(e, "Left"), "Params"), fn q -> tx(q, "Type") == "" end) do lambda_invoked(c, e, scope, f) else
         case ex(c, g(e, "Left"), scope, "", false, f) do
           error(s) -> error(s)
           ok({callee0, next}) ->
@@ -2515,7 +2515,7 @@ defmodule AlchemTyping do
                 end
             end
         end
-        end
+        end end
       "value" -> value(c, e, scope, want, f)
       "closure" -> closure(c, e, scope, f)
       "lambda" -> written_function(c, e, scope, want, f)
@@ -14297,11 +14297,11 @@ defmodule AlchemTyping do
     none_named: map[string, list[string]] = %{}
     # A name given its types somewhere types every call given it: the walk
     # is made again knowing them, until it learns no more.
-    {first, made} = walked(t, program, none_named, false)
+    {first, made} = walked(t, program, none_named, false, false)
     learned = learned_names(made, none_named)
     settled = map_size(learned) == 0 and not (elem(first, 0) == "found" and String.contains?(elem(first, 1), "cannot infer"))
     known0 = if settled do learned else gathered(t, program, learned, 24) end
-    {again0, notes0} = if settled do {first, made} else walked(t, program, known0, false) end
+    {again0, notes0} = if settled do {first, made} else walked(t, program, known0, false, false) end
     # A program that sends nothing, as one whose process only waits: its
     # messages are of one shape no send makes, so each arm of a receive
     # takes none, and the walks are made again knowing it.
@@ -14310,7 +14310,7 @@ defmodule AlchemTyping do
     stuck = String.contains?(elem(again0, 1), "cannot infer what receive takes") or (String.contains?(elem(again0, 1), "cannot infer") and not Enum.any?(Map.keys(known0), fn k -> String.starts_with?(k, "message:") end) and names_in?(program, ["__receive"]))
     unsent = elem(again0, 0) == "found" and stuck and not Map.has_key?(known0, "message:__unsent/0")
     known = if unsent do gathered(t, program, Map.put(known0, "message:__unsent/0", none_strings()), 24) else known0 end
-    {again, notes} = if unsent do walked(t, program, known, false) else {again0, notes0} end
+    {again, notes} = if unsent do walked(t, program, known, false, false) else {again0, notes0} end
     {again, Enum.filter(notes, fn n ->
       case n do
         Note.tagged(_, _, _, _, _) -> true
@@ -14388,11 +14388,11 @@ defmodule AlchemTyping do
     end)
   end
 
-  def walked(lib: Tables, program: AlchemJson.J, names: map[string, list[string]], gathering: boolean): tuple[tuple[string, string], list[Note]] do
+  def walked(lib: Tables, program: AlchemJson.J, names: map[string, list[string]], gathering: boolean, backward: boolean): tuple[tuple[string, string], list[Note]] do
     nothing: list[Note] = []
     holder = held(Agent.start(fn -> nothing end))
     AlchemJson.mark("walk<")
-    said = outcome(lib, program, holder, names, gathering)
+    said = outcome(lib, program, holder, names, gathering, backward)
     AlchemJson.mark("walk>")
     made = Agent.get(holder, fn held -> held end)
     Agent.stop(holder)
@@ -14458,7 +14458,13 @@ defmodule AlchemTyping do
   # The names the program gives types to, learned by walks that go on past
   # a call of a name not known yet, until a walk learns no more.
   def gathered(lib: Tables, program: AlchemJson.J, names: map[string, list[string]], left: integer): map[string, list[string]] do
-    {_, made} = walked(lib, program, names, true)
+    # The walks that gather go from the first function to the last and
+    # back in turn (the first forward, as the walk before them, so that
+    # what a call gives first is what stands, as before), each knowing what
+    # it has learned so far (outcome): a chain of calls, each function
+    # calling the one before or after it, is learned in a walk or two, not
+    # a walk a link.
+    {_, made} = walked(lib, program, names, true, rem(left, 2) == 1)
     all_learned = learned_names(made, names)
     # A record this walk learned stood, where it was written, as a map of
     # atoms to integers (record_mapping), and a function given it was noted
@@ -14481,7 +14487,19 @@ defmodule AlchemTyping do
     end
   end
 
-  def outcome(t: Tables, program: AlchemJson.J, holder: agent[list[Note]], names: map[string, list[string]], gathering: boolean): tuple[string, string] do
+  # What a walk that gathers has learned when a function's walk ends: its
+  # notes learned, and the function as they type it (its result among them,
+  # for the functions after it that call it).
+  # (Only the notes made since the last: seen of them, the newest first.)
+  def walk_learned(w: Ctx, program: AlchemJson.J, fun0: AlchemJson.J, seen: integer): tuple[Ctx, integer] do
+    count = Agent.get(w.notes, fn held -> length(held) end)
+    fresh = Agent.get(w.notes, fn held -> Enum.take(held, count - seen) end)
+    names = learned_names(fresh, w.names)
+    now = inferred(fun0, arg_unions(program, fun0, names))
+    {%Ctx{w | names: names, functions: Map.put(w.functions, tx(now, "Name"), now)}, count}
+  end
+
+  def outcome(t: Tables, program: AlchemJson.J, holder: agent[list[Note]], names: map[string, list[string]], gathering: boolean, backward: boolean): tuple[string, string] do
     functions = Enum.map(its(program, "Functions"), fn fun -> inferred(fun, arg_unions(program, fun, names)) end)
     named = reserved_type(program)
     # A module that takes a retiring library module's name (Replaced) is
@@ -14516,13 +14534,23 @@ defmodule AlchemTyping do
                   start: result[integer, tuple[string, string]] = ok(0)
                   # Every function is walked, the first that fails saying
                   # why: what a later one names is learned all the same.
-                  walked = Enum.reduce(made, start, fn fun, sofar ->
-                    case sofar do
+                  # A walk that gathers knows, for each function, what the
+                  # ones walked before it in this walk learned.
+                  order = if backward do Enum.reverse(made) else made end
+                  {walked, _, _} = Enum.reduce(order, {start, walking, 0}, fn fun0, {sofar, w0, seen} ->
+                    # (Its parameters as the walk knows them now.)
+                    fun = if gathering do inferred(fun0, arg_unions(program, fun0, w0.names)) else fun0 end
+                    w = if gathering do %Ctx{w0 | functions: Map.put(w0.functions, tx(fun, "Name"), fun)} else w0 end
+                    r = case sofar do
                       error(stop) ->
-                        function(walking, fun)
+                        function(w, fun)
                         error(stop)
-                      ok(_) -> function(walking, fun)
+                      ok(_) -> function(w, fun)
                     end
+                    if gathering do
+                      {w1, count} = walk_learned(w, program, fun0, seen)
+                      {r, w1, count}
+                    else {r, w, seen} end
                   end)
                   # What was made a variant, kept for the one that asked.
                   kept = Enum.filter(Agent.get(notes, fn held -> held end), fn n ->

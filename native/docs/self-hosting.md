@@ -87,29 +87,18 @@ from; they are not the `alchem` people install.
 `alchem` holds the compiler as a module, compiled from the same source by
 the compiler that builds it (`scripts/build-alchem.py`). The workflow
 *Release* builds it for the four targets from the pinned compiler, with
-neither Go nor Rust, and runs each on a machine of its own target before
+nothing else installed, and runs each on a machine of its own target before
 publishing ([releasing](../../docs/releasing.md)).
 
-## The seed
+## Where the first compiler came from
 
-Before there was a release, A0 was made from the source by the Go
-compiler's frontend (`adapters/alchem`) and a backend written in Rust
-(`implementations/rust`). That path is kept so that the first stage can
-still be made without a released compiler:
-
-```sh
-mise install go rust python && mise run fetch && mise run fetch:seed
-python3 scripts/verify-quick.py --seed
-```
-
-The nightly run of CI makes the compiler from the seed and requires that
-it is, byte for byte, the one made from the pinned release. Nothing else
-uses Rust, and a build uses neither Go nor Rust.
+The first releases were made before the compiler could build itself, by a
+compiler written in another language. That path is gone: the compiler is
+built only by a release of itself, and the
+newest three releases of the compiler are kept for it.
 
 ## What is not self-hosted yet
 
-- **The gates** compare against the Go compiler, so running them needs Go
-  ([architecture](architecture.md#what-go-and-rust-are-still-for)).
 - **The builds and the gates are run by Python** (`scripts/`, `harness/`).
   Python does not take part in compiling: it puts the compiler's source
   together, starts the stages and compares their bytes.
