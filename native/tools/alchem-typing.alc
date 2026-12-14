@@ -2541,8 +2541,14 @@ defmodule AlchemTyping do
           error(s) -> error(s)
           ok({t, next}) ->
             w = if tx(e, "Op") == "not" do "boolean" else if t == "float" do "float" else "integer" end end
-            # (!x of any value, as Elixir's: false unless x is nil or false.)
+            # (not x of an atom, or of a switch's value: of the boolean it
+            # may be, else Elixir's ArgumentError (Kernel._not_left); of a
+            # value of another type that error. In a guard not x passes
+            # where x is false.)
+            spelled = w == "boolean" and not truthy_op?(e) and t != "boolean" and concrete?(t) and t != "void" and not String.starts_with?(t, "option[")
+            if spelled do (if present(c, g(e, "Left"), not_made(c, t)) do typed(w, next) else typed(w, next) end) else
             if t != w do (if w == "boolean" and truthy_op?(e) and truthy_made(c, g(e, "Left"), t) do typed(w, next) else fail(e, if w == "boolean" and falsy_union?(c, t) do falsy_text("!", t) else "unary " <> tx(e, "Op") <> " requires " <> w end) end) else typed(w, next) end
+            end
         end
       "binary" -> binary(c, e, scope, f)
       "index" -> index(c, e, scope, f)
@@ -3509,8 +3515,78 @@ defmodule AlchemTyping do
     case quietly(c, g(e, "Left"), scope, "", f) do
       none -> none
       some(a) ->
-        if a == "boolean" do logic_switch(c, e, scope, f) else
-          if a == "option[boolean]" do none else some(fail(e, "expected a boolean on left-side of \"" <> tx(e, "Op") <> "\", found " <> a)) end
+        if a == "boolean" do (if c.guarding do guard_right(c, e, scope, f) else logic_switch(c, e, scope, f) end) else
+          if a == "option[boolean]" do none else
+            if concrete?(a) and a != "void" do some(other_logic(c, e, a, scope, f)) else some(fail(e, "expected a boolean on left-side of \"" <> tx(e, "Op") <> "\", found " <> a)) end
+          end
+        end
+    end
+  end
+  # a and b and a or b whose a is no boolean, as Elixir's: an atom or a
+  # switch's value is the boolean it may be, and any other raises
+  # BadBooleanError with its text (Kernel._boolean_left, _bad_boolean);
+  # b is then what it is beside a boolean. In a guard, where a raise is
+  # the clause not taken, a passes where it is true (Kernel._true_atom),
+  # a or b runs b where a is false (Kernel._guard_or_atom), and b passes
+  # where it is true (guard_right).
+  def other_logic(c: Ctx, e: AlchemJson.J, a: string, scope: map[string, string], f: Flow): result[tuple[string, Flow], tuple[string, string]] do
+    left = g(e, "Left")
+    op = tx(e, "Op")
+    case ex(c, left, scope, "", false, f) do
+      error(s) -> error(s)
+      ok({_, f1}) ->
+        kind = if a == "atom" do "atom" else (if a == "Binary.switch" do "switch" else "" end) end
+        if c.guarding do
+          if op == "or" do lazy(c, e, if kind == "" do "Kernel._guard_or_never" else "Kernel._guard_or_" <> kind end, "||", "") else
+            present(c, left, if kind == "" do "\u{1C}(fn(v__: \u{18}" <> a <> "\u{18}): boolean do false end).\u{1D}" else "Kernel._true_" <> kind end)
+          end
+          case guard_side(c, g(e, "Right"), scope, f1) do
+            error(s) -> error(s)
+            ok({_, f2}) -> typed("boolean", f2)
+          end
+        else
+          present(c, left, if kind == "" do "\u{1C}(fn(v__: \u{18}" <> a <> "\u{18}): boolean do Kernel._bad_boolean(\"" <> op <> "\", inspect(v__)) end).\u{1D}" else "\u{1C}Kernel._boolean_left" <> (if kind == "switch" do "_switch" else "" end) <> "(\u{1D}, \"" <> op <> "\")" end)
+          # (What follows is what a boolean there gives.)
+          ex(c, AlchemJson.put(e, "Left", boolean_at(left)), scope, "", false, f1)
+        end
+    end
+  end
+  # What not of a value of type t is given: the boolean it is, or in a
+  # guard whether it is other than false (not of it passes where it is).
+  def not_made(c: Ctx, t: string): string do
+    kind = if t == "atom" do "atom" else (if t == "Binary.switch" do "switch" else "" end) end
+    if c.guarding do (if kind == "" do "\u{1C}(fn(v__: \u{18}" <> t <> "\u{18}): boolean do true end).\u{1D}" else "Kernel._not_false_" <> kind end) else
+      if kind == "" do "\u{1C}(fn(v__: \u{18}" <> t <> "\u{18}): boolean do Kernel._not_bad() end).\u{1D}" else "Kernel._not_left" <> (if kind == "switch" do "_switch" else "" end) end
+    end
+  end
+  # A literal true where e stands, which the checker takes for a boolean.
+  def boolean_at(e: AlchemJson.J): AlchemJson.J do
+    AlchemJson.put(AlchemJson.put(AlchemJson.put(AlchemJson.put(e, "Kind", AlchemJson.str("literal")), "Value", AlchemJson.J.object([{"Kind", AlchemJson.str("boolean")}, {"Boolean", AlchemJson.J.truth(true)}])), "Left", AlchemJson.J.null), "Right", AlchemJson.J.null)
+  end
+  # A boolean's and or or in a guard whose right side is no boolean: the
+  # guard passes where it is true.
+  def guard_right(c: Ctx, e: AlchemJson.J, scope: map[string, string], f: Flow): option[result[tuple[string, Flow], tuple[string, string]]] do
+    if quietly(c, g(e, "Right"), scope, "", f) == some("boolean") do none else
+      case ex(c, g(e, "Left"), scope, "boolean", false, f) do
+        error(s) -> some(error(s))
+        ok({_, f1}) ->
+          case guard_side(c, g(e, "Right"), scope, f1) do
+            error(s) -> some(error(s))
+            ok({_, f2}) -> some(typed("boolean", f2))
+          end
+      end
+    end
+  end
+  # A side of and or or in a guard: a boolean, or a value that passes
+  # where it is true (an atom or a switch's value that is true).
+  def guard_side(c: Ctx, side: AlchemJson.J, scope: map[string, string], f: Flow): result[tuple[string, Flow], tuple[string, string]] do
+    case ex(c, side, scope, "", false, f) do
+      error(s) -> error(s)
+      ok({t, f1}) ->
+        if t == "boolean" do ok({t, f1}) else
+          if t == "atom" or t == "Binary.switch" do (if present(c, side, if t == "atom" do "Kernel._true_atom" else "Kernel._true_switch" end) do typed("boolean", f1) else typed("boolean", f1) end) else
+            if concrete?(t) and t != "void" do (if present(c, side, "\u{1C}(fn(v__: \u{18}" <> t <> "\u{18}): boolean do false end).\u{1D}") do typed("boolean", f1) else typed("boolean", f1) end) else fail(side, "a guard's and and or take values whose type is known") end
+          end
         end
     end
   end

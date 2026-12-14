@@ -18,7 +18,9 @@ binds an if or case whose branch ends in IO.puts (Elixir's :ok) or an if
 without an else (Elixir's nil where it is not run), one that
 calls tuple_size, a string with an escape Elixir reads as its
 character or with a line break, and an if, !, && or || of a value that
-is not a boolean, which Elixir takes as true unless nil or false; one whose
+is not a boolean, which Elixir takes as true unless nil or false, and an
+and, or or not of one, which Elixir raises for unless it is an atom that
+is true or false; one whose
 length is of no list is refused where it was, as Elixir's length takes a
 list alone; one that gives a range, a set, a stream or a map where a list
 is asked says too that Enum.to_list makes the list; one that indexes a
@@ -176,6 +178,12 @@ def verify(compiler):
             # A condition, !, && or || of a value that is not a boolean,
             # which Elixir takes as true unless nil or false: taken, or the
             # text refused for what follows.
+            departed += 1
+        elif held[key] and (seen[key] == '' or re.match(r'm\.alc:\d+:\d+: ', seen[key])) and re.search(r': expected a boolean on left-side of "(and|or)", found [^ ]+$', held[key]):
+            # and and or of a value that is not a boolean on the left,
+            # which Elixir compiles and raises BadBooleanError for (an atom
+            # being the boolean it may be): taken, or the text refused for
+            # what follows.
             departed += 1
         elif held[key] and (seen[key] == '' or re.match(r'm\.alc:\d+:\d+: ', seen[key])) and ': a default value is a constant: ' in held[key]:
             # A default that is no constant, a call or a function: worked

@@ -883,12 +883,11 @@ def verify(compiler, part=None):
             assert done.returncode == 0 and (work / 'm.alc').read_text() == KEPT_KEYWORD_BLOCKS, (done, (work / 'm.alc').read_text())
 
         def refused_logic():
-            # || and && in a guard are refused as Elixir refuses them, and or
-            # and and take a boolean on the left, as Elixir's do.
+            # || and && in a guard are refused as Elixir refuses them. (or
+            # and and of a value of another type on the left compile and
+            # raise BadBooleanError, as Elixir's: tests/elixir/logic_non_booleans.)
             cases = [('guard_or', 'defmodule M do\n  def f(x) when x > 1 || x < -1, do: 1\n  def f(_), do: 0\n  def main() do\n    IO.inspect(f(3))\n  end\nend\n', 'm.alc:2:23: unsupported syntax: invalid expression in guard, || is not allowed in guards'),
                      ('guard_and', 'defmodule M do\n  def main() do\n    case 3 do\n      x when x > 1 && x < 9 -> IO.puts("in")\n      _ -> IO.puts("out")\n    end\n  end\nend\n', 'm.alc:4:20: unsupported syntax: invalid expression in guard, && is not allowed in guards'),
-                     ('strict_and', 'defmodule M do\n  def main() do\n    IO.inspect(1 and true)\n  end\nend\n', 'm.alc:3:18: expected a boolean on left-side of "and", found integer'),
-                     ('strict_not', 'defmodule M do\n  def main() do\n    IO.inspect(not 1)\n  end\nend\n', 'm.alc:3:16: unary not requires boolean'),
                      # A with on one line takes its else: as arms in
                      # brackets, as Elixir's does.
                      ('with_else_bare', 'defmodule M do\n  def main() do\n    IO.inspect(with {:ok, v} <- {:ok, 1}, do: v, else: 0)\n  end\nend\n', 'm.alc:3:56: unsupported syntax: the else: of a with written on one line is its arms in brackets, else: (pattern -> value)')]
