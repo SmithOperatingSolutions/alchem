@@ -597,6 +597,31 @@ ins_string:
  mov [r14-488],rax
 2:
  ret
+# The text of the atom at RDI between quote marks, as Macro.inspect_atom
+# escapes it (Code.Identifier.escape): as ins_string, but every character
+# is looked at and none makes it be written as bytes.
+ins_atom_string:
+ push rdi
+ mov rsi,rdi
+ mov rcx,[rsi]
+ add rsi,8
+ xor edi,edi
+ xor r11d,r11d
+ call ins_quote_atom
+ lea rax,[r12+r11+8]
+ cmp rax,r13
+ jbe 1f
+ call ins_more
+1:
+ mov rsi,[rsp]
+ mov rcx,[rsi]
+ add rsi,8
+ mov edi,1
+ mov r11,r12
+ call ins_quote_atom
+ mov r12,r11
+ pop rsi
+ ret
 ins_bool:
  lea rsi,[rip+ins_true]
  mov ecx,4
@@ -1139,7 +1164,7 @@ ins_atom:
  pop rax
  pop rdi
  test eax,eax
- jnz ins_string
+ jnz ins_atom_string
  lea rsi,[rdi+8]
  mov rcx,[rdi]
  jmp ins_text
@@ -1160,7 +1185,7 @@ ins_key:
  call ins_text
  jmp 2f
 1:
- call ins_string
+ call ins_atom_string
 2:
  lea rsi,[rip+ins_colon]
  mov ecx,2
@@ -1168,8 +1193,9 @@ ins_key:
 # What Elixir makes of an atom whose text is the RCX bytes at RSI: EAX 0
 # written as it is after a colon (an identifier, or an operator), 1 quoted
 # after a colon, 2 a module (Elixir.Foo.Bar written Foo.Bar), 3 nil, true
-# and false, written alone, 4 Elixir, written alone but quoted as a key.
-# Bytes above 127 count as letters. Only EAX changes.
+# and false, written alone, 4 written alone but quoted as a key: Elixir,
+# and the modules Elixir.Elixir and Elixir.Elixir.Foo, which keep their
+# prefix. Only EAX changes.
 ins_atom_kind:
  push rdi
  push rdx
@@ -1197,6 +1223,27 @@ ins_atom_kind:
  jz 3f
  call ins_atom_alias
  add eax,1
+ cmp eax,2
+ jne 9f
+ cmp rcx,13
+ jb 9f
+ lea rdi,[rip+ins_atom_elixir+1]
+ xor r8d,r8d
+ins_atom_twice:
+ movzx r9d,byte ptr [rsi+r8+7]
+ movzx edx,byte ptr [rdi+r8]
+ cmp r9d,edx
+ jne 9f
+ inc r8
+ cmp r8,6
+ jb ins_atom_twice
+ cmp rcx,13
+ je ins_atom_whole
+ movzx r9d,byte ptr [rsi+13]
+ cmp r9d,46
+ jne 9f
+ins_atom_whole:
+ mov eax,4
  jmp 9f
 3:
  call ins_atom_identifier
@@ -1311,57 +1358,570 @@ ins_atom_alias:
 8:
  xor eax,eax
  ret
-# EAX 1 when the RCX bytes at RSI are an identifier: a letter or _, then
-# letters, digits, _ and @, and at the end a ? or ! if any. R8 and R9 are
-# used.
+# EAX 1 when the RCX bytes at RSI are written after a colon as they are,
+# as Elixir's tokenizer of identifiers (String.Tokenizer) and
+# Macro.classify_atom after it decide: a letter or _, then letters, digits,
+# _ and @, and a ? or ! only as the last. One that begins with a capital,
+# or holds an @, is an atom Elixir does not call by its name, and is written
+# as it is too. Outside ASCII the characters are those of Elixir's tables
+# (ins_id_ranges, spec/atom-ranges.json), and µ, taken for μ; their scripts
+# (ins_id_sets) must have one in common, or else each run of them between
+# two _ must, in the text in normalization form C. An identifier outside
+# ASCII that is not in that form, or holds a µ, is quoted, unless it begins
+# with a capital or holds an @. Only EAX changes.
+#
+# Flags in R11D: 1 ASCII so far, 2 an @, 4 not in normalization form C, 8
+# an identifier (not a capital first); RBX the scripts in common.
 ins_atom_identifier:
+ push rbx
+ push rcx
+ push rdx
+ push rsi
+ push rdi
+ push r8
+ push r9
+ push r10
+ push r11
+ push rbp
  test rcx,rcx
- jz 8f
- xor r8d,r8d
- movzx eax,byte ptr [rsi]
- cmp eax,128
- jae 4f
+ jz ins_aid_quoted
+ call ip_decode
+ mov r11d,9
+ mov rbx,1
+ mov edx,eax
+ sub edx,97
+ cmp edx,25
+ jbe ins_aid_next
+ mov r11d,1
+ mov edx,eax
+ sub edx,65
+ cmp edx,25
+ jbe ins_aid_next
+ mov r11d,9
+ mov rbx,-1
  cmp eax,95
- je 4f
- mov r9d,eax
- or r9d,32
- sub r9d,97
- cmp r9d,25
- jbe 4f
- jmp 8f
-4:
- inc r8
- cmp r8,rcx
- jae 7f
- movzx eax,byte ptr [rsi+r8]
+ je ins_aid_next
  cmp eax,128
- jae 4b
- cmp eax,95
- je 4b
- cmp eax,64
- je 4b
- mov r9d,eax
- or r9d,32
- sub r9d,97
- cmp r9d,25
- jbe 4b
- mov r9d,eax
- sub r9d,48
- cmp r9d,9
- jbe 4b
- lea r9,[r8+1]
- cmp r9,rcx
- jne 8f
- cmp eax,63
- je 7f
+ jb ins_aid_quoted
+ cmp r8d,1
+ je ins_aid_quoted
+ mov r11d,12
+ cmp eax,181
+ je ins_aid_next
+ call ins_id_class
+ mov rbx,r9
+ mov r11d,8
+ cmp edx,1
+ je ins_aid_next
+ xor r11d,r11d
+ cmp edx,2
+ jne ins_aid_quoted
+ins_aid_next:
+ add rsi,r8
+ sub rcx,r8
+ins_aid_loop:
+ test rcx,rcx
+ jz ins_aid_whole
+ call ip_decode
  cmp eax,33
- je 7f
- jmp 8f
-7:
+ je ins_aid_last
+ cmp eax,63
+ je ins_aid_last
+ cmp eax,64
+ jne ins_aid_letter
+ or r11d,2
+ jmp ins_aid_next
+ins_aid_letter:
+ mov edx,eax
+ or edx,32
+ sub edx,97
+ cmp edx,25
+ ja ins_aid_digit
+ and rbx,1
+ jmp ins_aid_next
+ins_aid_digit:
+ cmp eax,95
+ je ins_aid_next
+ mov edx,eax
+ sub edx,48
+ cmp edx,9
+ jbe ins_aid_next
+ cmp eax,128
+ jb ins_aid_quoted
+ cmp r8d,1
+ je ins_aid_quoted
+ and r11d,14
+ cmp eax,181
+ jne ins_aid_class
+ or r11d,4
+ jmp ins_aid_next
+ins_aid_class:
+ call ins_id_class
+ test edx,edx
+ jz ins_aid_quoted
+ and rbx,r9
+ jmp ins_aid_next
+# A ? or ! ends it: it is the last byte, or the atom is quoted.
+ins_aid_last:
+ cmp rcx,1
+ jne ins_aid_quoted
+ins_aid_whole:
+ test r11d,1
+ jnz ins_aid_plain
+# Outside ASCII: the text in normalization form C, below the stack, its
+# end at RBP-8 (an atom of Elixir has 255 characters at most; one of more
+# than 1024 bytes is quoted). Each byte gives 1.5 code points at most
+# (scripts/generate-atom-ranges.py), held in 4 bytes each.
+ mov rcx,[rsp+64]
+ cmp rcx,1024
+ ja ins_aid_quoted
+ mov rsi,[rsp+48]
+ mov rax,rcx
+ shl rax,3
+ add rax,16
+ and rax,-16
+ mov rbp,rsp
+ sub rsp,rax
+ mov rdi,rsp
+ins_nfc_decompose:
+ test rcx,rcx
+ jz ins_nfc_decomposed
+ call ip_decode
+ add rsi,r8
+ sub rcx,r8
+ cmp eax,181
+ jne ins_nfc_decompose_one
+ mov eax,956
+ins_nfc_decompose_one:
+ call ins_decompose
+ jmp ins_nfc_decompose
+# The canonical order: a combining mark goes before those of a greater
+# class that precede it, back to the character of class 0 before them.
+ins_nfc_decomposed:
+ mov [rbp-8],rdi
+ mov rsi,rsp
+ lea rdi,[rsi+4]
+ins_nfc_order:
+ cmp rdi,[rbp-8]
+ jae ins_nfc_ordered
+ mov eax,[rdi]
+ call ins_ccc
+ test edx,edx
+ jz ins_nfc_order_next
+ mov ecx,edx
+ mov eax,[rdi-4]
+ call ins_ccc
+ cmp edx,ecx
+ jbe ins_nfc_order_next
+ mov eax,[rdi]
+ mov edx,[rdi-4]
+ mov [rdi-4],eax
+ mov [rdi],edx
+ sub rdi,4
+ cmp rdi,rsi
+ ja ins_nfc_order
+ins_nfc_order_next:
+ add rdi,4
+ jmp ins_nfc_order
+# Composed again, in place, as Unicode's algorithm does: each character
+# that is not blocked from the last starter (by one of class 0, or of a
+# class not below its own, between them) and makes a primary composite
+# with it takes the starter's place. R9 the starter, or 0 before there is
+# one; R10D the class of the last character kept, 256 when the first is
+# not a starter; RCX what is read, RDI where it is written.
+ins_nfc_ordered:
+ mov eax,[rsi]
+ call ins_ccc
+ mov r9,rsi
+ xor r10d,r10d
+ test edx,edx
+ jz ins_nfc_first
+ xor r9d,r9d
+ mov r10d,256
+ins_nfc_first:
+ lea rdi,[rsi+4]
+ lea rcx,[rsi+4]
+ins_nfc_compose:
+ cmp rcx,[rbp-8]
+ jae ins_nfc_composed
+ mov eax,[rcx]
+ call ins_ccc
+ test r9,r9
+ jz ins_nfc_keep
+ cmp r10d,edx
+ jb ins_nfc_try
+ test r10d,r10d
+ jnz ins_nfc_keep
+ins_nfc_try:
+ push rdx
+ mov edx,eax
+ mov eax,[r9]
+ call ins_compose
+ pop rdx
+ test eax,eax
+ jz ins_nfc_reread
+ mov [r9],eax
+ add rcx,4
+ jmp ins_nfc_compose
+ins_nfc_reread:
+ mov eax,[rcx]
+ins_nfc_keep:
+ test edx,edx
+ jnz ins_nfc_kept
+ mov r9,rdi
+ins_nfc_kept:
+ mov r10d,edx
+ mov [rdi],eax
+ add rdi,4
+ add rcx,4
+ jmp ins_nfc_compose
+# The same as the text (µ taken for μ), or not in normalization form C.
+ins_nfc_composed:
+ mov [rbp-8],rdi
+ mov rsi,[rbp+48]
+ mov rcx,[rbp+64]
+ mov rdi,rsp
+ins_nfc_compare:
+ test rcx,rcx
+ jz ins_nfc_compared
+ call ip_decode
+ add rsi,r8
+ sub rcx,r8
+ cmp eax,181
+ jne ins_nfc_compare_one
+ mov eax,956
+ins_nfc_compare_one:
+ cmp rdi,[rbp-8]
+ jae ins_nfc_differs
+ cmp eax,[rdi]
+ jne ins_nfc_differs
+ add rdi,4
+ jmp ins_nfc_compare
+ins_nfc_compared:
+ cmp rdi,[rbp-8]
+ je ins_nfc_scripts
+ins_nfc_differs:
+ or r11d,4
+# No script in common: each run between two _ of the composed text must
+# have one (ASCII letters are Latin, other characters out of the tables in
+# every script).
+ins_nfc_scripts:
+ test rbx,rbx
+ jnz ins_nfc_done
+ mov rdi,rsp
+ mov rbx,-1
+ins_chunk:
+ cmp rdi,[rbp-8]
+ jae ins_chunk_end
+ mov eax,[rdi]
+ add rdi,4
+ cmp eax,95
+ jne ins_chunk_scripts
+ test rbx,rbx
+ jz ins_nfc_quoted
+ mov rbx,-1
+ jmp ins_chunk
+ins_chunk_scripts:
+ mov r9d,1
+ mov edx,eax
+ or edx,32
+ sub edx,97
+ cmp edx,25
+ jbe ins_chunk_and
+ mov r9,-1
+ cmp eax,128
+ jb ins_chunk_and
+ call ins_id_class
+ test edx,edx
+ jnz ins_chunk_and
+ mov r9,-1
+ins_chunk_and:
+ and rbx,r9
+ jmp ins_chunk
+ins_chunk_end:
+ test rbx,rbx
+ jz ins_nfc_quoted
+ins_nfc_done:
+ mov rsp,rbp
+ test r11d,8
+ jz ins_aid_plain
+ test r11d,2
+ jnz ins_aid_plain
+ test r11d,4
+ jnz ins_aid_quoted
+ins_aid_plain:
  mov eax,1
- ret
-8:
+ jmp ins_aid_done
+ins_nfc_quoted:
+ mov rsp,rbp
+ins_aid_quoted:
  xor eax,eax
+ins_aid_done:
+ pop rbp
+ pop r11
+ pop r10
+ pop r9
+ pop r8
+ pop rdi
+ pop rsi
+ pop rdx
+ pop rcx
+ pop rbx
+ ret
+# The canonical decomposition of the character EAX written at RDI, 4 bytes
+# a code point, and RDI after it: a Hangul syllable's as Unicode computes
+# it, any other's by the composites of ins_composites, the first of each pair
+# taken apart again. EAX, EDX and R9 change.
+ins_decompose:
+ push rcx
+ push r10
+ mov ecx,eax
+ sub ecx,44032
+ cmp ecx,11172
+ jae ins_decompose_pairs
+ mov eax,ecx
+ xor edx,edx
+ mov r9d,588
+ div r9d
+ add eax,4352
+ mov [rdi],eax
+ mov eax,edx
+ xor edx,edx
+ mov r9d,28
+ div r9d
+ add eax,4449
+ mov [rdi+4],eax
+ add rdi,8
+ test edx,edx
+ jz ins_decompose_done
+ add edx,4519
+ mov [rdi],edx
+ add rdi,4
+ jmp ins_decompose_done
+ins_decompose_pairs:
+ xor r10d,r10d
+ins_decompose_more:
+ call ins_pair_of
+ test edx,edx
+ jz ins_decompose_first
+ push r9
+ inc r10d
+ mov eax,edx
+ jmp ins_decompose_more
+ins_decompose_first:
+ mov [rdi],eax
+ add rdi,4
+ins_decompose_seconds:
+ test r10d,r10d
+ jz ins_decompose_done
+ pop r9
+ mov [rdi],r9d
+ add rdi,4
+ dec r10d
+ jmp ins_decompose_seconds
+ins_decompose_done:
+ pop r10
+ pop rcx
+ ret
+# EAX the primary composite of the characters EAX and EDX, or 0: a Hangul
+# syllable as Unicode computes it, any other from ins_composites. Only EAX
+# changes.
+ins_compose:
+ push rcx
+ push rdi
+ push r9
+ push r10
+ mov ecx,eax
+ sub ecx,4352
+ cmp ecx,19
+ jae ins_compose_lv
+ mov r9d,edx
+ sub r9d,4449
+ cmp r9d,21
+ jae ins_compose_none
+ imul ecx,ecx,21
+ add ecx,r9d
+ imul ecx,ecx,28
+ lea eax,[rcx+44032]
+ jmp ins_compose_done
+ins_compose_lv:
+ mov ecx,eax
+ sub ecx,44032
+ cmp ecx,11172
+ jae ins_compose_pairs
+ push rax
+ push rdx
+ mov eax,ecx
+ xor edx,edx
+ mov r9d,28
+ div r9d
+ mov r10d,edx
+ pop rdx
+ pop rax
+ test r10d,r10d
+ jnz ins_compose_none
+ mov r9d,edx
+ sub r9d,4520
+ cmp r9d,27
+ jae ins_compose_none
+ lea eax,[rax+r9+1]
+ jmp ins_compose_done
+ins_compose_pairs:
+ mov ecx,edx
+ shl rcx,21
+ or rcx,rax
+ lea r9,[rip+ins_composites]
+ mov r10d,ATOM_PAIR_COUNT
+ins_compose_scan:
+ mov rdi,[r9]
+ shr rdi,21
+ cmp rdi,rcx
+ je ins_compose_found
+ add r9,8
+ dec r10d
+ jnz ins_compose_scan
+ins_compose_none:
+ xor eax,eax
+ jmp ins_compose_done
+ins_compose_found:
+ mov eax,[r9]
+ and eax,2097151
+ins_compose_done:
+ pop r10
+ pop r9
+ pop rdi
+ pop rcx
+ ret
+# EDX and R9D the two characters the primary composite EAX is made of, or
+# EDX 0: a binary search of ins_composites, eight bytes each, composite21 |
+# first21 << 21 | second21 << 42, in the order of the composites.
+ins_pair_of:
+ push rcx
+ push rdi
+ push r8
+ push r10
+ lea rdi,[rip+ins_composites]
+ xor r8d,r8d
+ mov r10d,ATOM_PAIR_COUNT
+ins_pair_search:
+ cmp r8d,r10d
+ jae ins_pair_none
+ lea ecx,[r8+r10]
+ shr ecx,1
+ mov rdx,rcx
+ shl rdx,3
+ mov rdx,[rdi+rdx]
+ mov r9d,edx
+ and r9d,2097151
+ cmp eax,r9d
+ jb ins_pair_smaller
+ ja ins_pair_bigger
+ mov r9,rdx
+ shr r9,42
+ shr rdx,21
+ and edx,2097151
+ jmp ins_pair_done
+ins_pair_smaller:
+ mov r10d,ecx
+ jmp ins_pair_search
+ins_pair_bigger:
+ lea r8d,[rcx+1]
+ jmp ins_pair_search
+ins_pair_none:
+ xor edx,edx
+ins_pair_done:
+ pop r10
+ pop r8
+ pop rdi
+ pop rcx
+ ret
+# EDX the canonical combining class of the character EAX: ins_ccc_ranges,
+# eight bytes each, the first code point and last << 8 | class, in order.
+# Only EDX changes.
+ins_ccc:
+ push rcx
+ push r9
+ push r10
+ lea r9,[rip+ins_ccc_ranges]
+ mov r10d,ATOM_CCC_COUNT
+ins_ccc_loop:
+ mov edx,[r9]
+ cmp eax,edx
+ jb ins_ccc_none
+ mov edx,[r9+4]
+ mov ecx,edx
+ shr ecx,8
+ cmp eax,ecx
+ jbe ins_ccc_found
+ add r9,8
+ dec r10d
+ jnz ins_ccc_loop
+ins_ccc_none:
+ xor edx,edx
+ jmp ins_ccc_done
+ins_ccc_found:
+ and edx,255
+ins_ccc_done:
+ pop r10
+ pop r9
+ pop rcx
+ ret
+# EDX what the character EAX is in Elixir's tables of identifiers (1 it may
+# begin one, 2 a capital that may, 3 it may only follow one, 0 none of
+# these) and R9 its scripts, a set of ins_id_sets: a binary search of
+# ins_id_ranges, six bytes each, first21 | (last-first)15 << 21 | class2 <<
+# 36 | set6 << 38, in order. Only EDX and R9 change.
+ins_id_class:
+ push rcx
+ push rdi
+ push r8
+ push r10
+ push rbp
+ lea rbp,[rip+ins_id_ranges]
+ xor r8d,r8d
+ mov r10d,ATOM_ID_COUNT
+ins_id_search:
+ cmp r8d,r10d
+ jae ins_id_none
+ lea edi,[r8+r10]
+ shr edi,1
+ lea rcx,[rdi+rdi*2]
+ add rcx,rcx
+ mov rdx,[rbp+rcx]
+ mov ecx,edx
+ and ecx,2097151
+ cmp eax,ecx
+ jb ins_id_smaller
+ mov r9,rdx
+ shr r9,21
+ and r9d,32767
+ add ecx,r9d
+ cmp eax,ecx
+ ja ins_id_bigger
+ shr rdx,36
+ mov r9d,edx
+ shr r9d,2
+ and r9d,63
+ shl r9d,3
+ lea rcx,[rip+ins_id_sets]
+ mov r9,[rcx+r9]
+ and edx,3
+ jmp ins_id_done
+ins_id_smaller:
+ mov r10d,edi
+ jmp ins_id_search
+ins_id_bigger:
+ lea r8d,[rdi+1]
+ jmp ins_id_search
+ins_id_none:
+ xor edx,edx
+ xor r9d,r9d
+ins_id_done:
+ pop rbp
+ pop r10
+ pop r8
+ pop rdi
+ pop rcx
  ret
 # A list of a union's values (declared with @type, its name ":"), each
 # {:tag, value} with a tag written as a name, is written as a keyword list,
@@ -2521,6 +3081,18 @@ ins_atom_operators:
  .byte 1, 46
  .byte 0
 ins_colon: .ascii ": "
+# Elixir's identifiers (spec/atom-ranges.json): their sets of scripts, the
+# ranges of the characters they may hold, the canonical combining classes
+# and the primary composites (ins_id_class, ins_ccc, ins_pair_of).
+ .balign 8
+ins_id_sets:
+# ATOM_SET_DATA
+ins_composites:
+# ATOM_PAIR_DATA
+ins_ccc_ranges:
+# ATOM_CCC_DATA
+ins_id_ranges:
+# ATOM_ID_DATA
 ins_utc: .ascii "Etc/UTC"
 ins_letters: .ascii "DTNU"
 ins_datetime: .ascii "#DateTime<"
@@ -2572,6 +3144,14 @@ ins_quote:
  mov rdx,[r14-456]
  push rdx
  put 34
+ jmp ins_quote_loop
+# An atom's text: no count, and what String.printable? refuses escaped,
+# \0 and \x01 for the control characters without a letter, \x80 to \x9F,
+# \x{FFFE} and \x{FFFF}, and \xFF for a byte that is not UTF-8.
+ins_quote_atom:
+ mov rdx,-1
+ push rdx
+ put 34
 ins_quote_loop:
  test rcx,rcx
  jz ins_quote_done
@@ -2590,6 +3170,14 @@ ins_quote_loop:
  cmp eax,127
  jb ins_quote_plain
  je ins_quote_delete
+ cmp r8d,1
+ je ins_quote_invalid
+ cmp eax,160
+ jb ins_quote_hex
+ mov edx,eax
+ sub edx,65534
+ cmp edx,1
+ jbe ins_quote_wide
  call ins_invisible
  test edx,edx
  jnz ins_quote_unicode
@@ -2627,12 +3215,39 @@ ins_quote_control:
  mov edx,101
  cmp eax,27
  je ins_quote_letter
+ mov edx,48
+ test eax,eax
+ jz ins_quote_letter
+ cmp eax,7
+ jb ins_quote_hex
+ cmp eax,13
+ ja ins_quote_hex
  lea edx,[rax-7]
  lea r9,[rip+ip_escapes]
  movzx edx,byte ptr [r9+rdx]
 ins_quote_letter:
  put 92
  put dl
+ jmp ins_quote_next
+ins_quote_invalid:
+ movzx eax,byte ptr [rsi]
+ins_quote_hex:
+ mov r10d,eax
+ put 92
+ put 120
+ shl r10d,24
+ mov r9d,2
+ call ins_hex
+ jmp ins_quote_next
+ins_quote_wide:
+ mov r10d,eax
+ put 92
+ put 120
+ put 123
+ shl r10d,16
+ mov r9d,4
+ call ins_hex
+ put 125
  jmp ins_quote_next
 ins_quote_unicode:
  mov r10d,eax

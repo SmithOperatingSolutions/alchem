@@ -1,0 +1,190 @@
+defmodule AtomQuotingTest do
+  # How inspect writes an atom, as Elixir's Macro.inspect_atom does: after a
+  # colon as it is when it reads back as that atom, else between quote
+  # marks with its other characters escaped; as a key, with the colon after.
+  # Each expected text is what Elixir 1.20 writes.
+
+  def shown(text), do: inspect(String.to_atom(text))
+
+  def key(text), do: inspect([{String.to_atom(text), 1}])
+
+  describe "ASCII" do
+    test "names, with ? or ! at the end and @ anywhere but first" do
+      assert(shown("ok") == ":ok")
+      assert(shown("snake_case_2") == ":snake_case_2")
+      assert(shown("_") == ":_")
+      assert(shown("_1") == ":_1")
+      assert(shown("valid?") == ":valid?")
+      assert(shown("save!") == ":save!")
+      assert(shown("a@b") == ":a@b")
+      assert(shown("node@host") == ":node@host")
+      assert(shown("Upper") == ":Upper")
+      assert(shown("Upper!") == ":Upper!")
+    end
+
+    test "anything else is quoted" do
+      assert(shown("") == ":\"\"")
+      assert(shown("a b") == ":\"a b\"")
+      assert(shown("1a") == ":\"1a\"")
+      assert(shown("@a") == ":\"@a\"")
+      assert(shown("a?b") == ":\"a?b\"")
+      assert(shown("a??") == ":\"a??\"")
+      assert(shown("a-b") == ":\"a-b\"")
+      assert(shown("a.b") == ":\"a.b\"")
+    end
+
+    test "nil, true and false alone, and as keys with the colon after" do
+      assert(inspect(nil) == "nil")
+      assert(inspect(true) == "true")
+      assert(shown("false") == "false")
+      assert(shown("nil") == "nil")
+      assert(key("nil") == "[nil: 1]")
+      assert(key("true") == "[true: 1]")
+    end
+  end
+
+  describe "operators" do
+    test "those that read back are written after a colon" do
+      assert(shown("+") == ":+")
+      assert(shown("->") == ":->")
+      assert(shown("&&&") == ":&&&")
+      assert(shown("<<>>") == ":<<>>")
+      assert(shown("%{}") == ":%{}")
+      assert(shown("..//") == ":..//")
+      assert(shown("\\\\") == ":\\\\")
+      assert(shown("@") == ":@")
+    end
+
+    test "::, the deprecated ^^^, ~~~ and <|>, and what is no operator, are quoted" do
+      assert(shown("::") == ":\"::\"")
+      assert(shown("^^^") == ":\"^^^\"")
+      assert(shown("~~~") == ":\"~~~\"")
+      assert(shown("<|>") == ":\"<|>\"")
+      assert(shown("//") == ":\"//\"")
+      assert(shown("=>") == ":\"=>\"")
+      assert(shown("+++-") == ":\"+++-\"")
+    end
+
+    test "as keys" do
+      assert(key("+") == "[+: 1]")
+      assert(key("::") == "[\"::\": 1]")
+    end
+  end
+
+  describe "modules" do
+    test "without their Elixir. prefix, but Elixir.Elixir keeps it" do
+      assert(shown("Elixir.Foo") == "Foo")
+      assert(shown("Elixir.Foo.Bar_2") == "Foo.Bar_2")
+      assert(shown("Elixir") == "Elixir")
+      assert(shown("Elixir.Elixir") == "Elixir.Elixir")
+      assert(shown("Elixir.Elixir.Foo") == "Elixir.Elixir.Foo")
+      assert(shown("Elixir.ElixirFoo") == "ElixirFoo")
+    end
+
+    test "what is no module is quoted" do
+      assert(shown("Elixir.foo") == ":\"Elixir.foo\"")
+      assert(shown("Elixir.") == ":\"Elixir.\"")
+      assert(shown("Elixir.Foo.") == ":\"Elixir.Foo.\"")
+      assert(shown("Elixir.Foo bar") == ":\"Elixir.Foo bar\"")
+    end
+
+    test "Elixir is quoted as a key; a module's atom makes no keyword list" do
+      assert(key("Elixir") == "[\"Elixir\": 1]")
+      assert(key("Elixir.Foo") == "[{Foo, 1}]")
+      assert(inspect(%{String.to_atom("Elixir.Foo") => 1}) == "%{Foo => 1}")
+    end
+  end
+
+  describe "beyond ASCII" do
+    test "letters of one script" do
+      assert(shown("é") == ":é")
+      assert(shown("über?") == ":über?")
+      assert(shown("Ärger") == ":Ärger")
+      assert(shown("αβγ") == ":αβγ")
+      assert(shown("日本語") == ":日本語")
+      assert(shown("привет_мир") == ":привет_мир")
+      assert(shown("한국어") == ":한국어")
+      assert(shown("straße") == ":straße")
+    end
+
+    test "scripts mixed in one run are quoted, unless _ parts them" do
+      assert(shown("ωmega") == ":\"ωmega\"")
+      assert(shown("Ωmega") == ":\"Ωmega\"")
+      assert(shown("aа") == ":\"aа\"")
+      assert(shown("a_α") == ":a_α")
+      assert(shown("α_a") == ":α_a")
+      assert(shown("日本_test") == ":日本_test")
+    end
+
+    test "characters Elixir's identifiers leave out are quoted" do
+      assert(shown("👍") == ":\"👍\"")
+      assert(shown("👍🏽z") == ":\"👍🏽z\"")
+      assert(shown("z👍") == ":\"z👍\"")
+      assert(shown("µ") == ":\"µ\"")
+      assert(shown("aµ") == ":\"aµ\"")
+      assert(inspect(List.to_atom([0x4E12])) == ":\"丒\"")
+      assert(inspect(List.to_atom([0x20000])) == ":\"𠀀\"")
+    end
+
+    test "an identifier not in normalization form C is quoted" do
+      assert(inspect(List.to_atom([?e, 0x301])) == ":\"e\u0301\"")
+      assert(inspect(List.to_atom([0x301, ?e])) == ":\"\u0301e\"")
+      assert(inspect(List.to_atom([0x1100, 0x1161])) == ":\"\u1100\u1161\"")
+      assert(inspect(List.to_atom([0xAC00, 0x11A8])) == ":\"\uAC00\u11A8\"")
+      assert(inspect(List.to_atom([0xAC01])) == ":\uAC01")
+      assert(inspect(List.to_atom([?a, 0x301, 0x323])) == ":\"a\u0301\u0323\"")
+      assert(inspect(List.to_atom([0x212B])) == ":\"\u212B\"")
+      assert(inspect(List.to_atom([0xC5])) == ":Å")
+    end
+
+    test "but written as it is when it begins with a capital or holds an @" do
+      assert(inspect(List.to_atom([?E, 0x306, 0x3C9])) == ":E\u0306\u03C9")
+      assert(inspect(List.to_atom([?e, 0x306, ?@, 0x3C9])) == ":e\u0306@\u03C9")
+      assert(inspect(List.to_atom([?e, 0x306, 0x3C9])) == ":\"e\u0306\u03C9\"")
+      assert(shown("Aµ") == ":Aµ")
+    end
+
+    test "as keys" do
+      assert(key("über") == "[über: 1]")
+      assert(key("ωmega") == "[\"ωmega\": 1]")
+      assert(inspect(%{String.to_atom("日本") => 1}) == "%{日本: 1}")
+      assert(inspect(%{String.to_atom("👍") => 1}) == "%{\"👍\": 1}")
+    end
+  end
+
+  describe "escapes" do
+    test "quote marks, backslashes and the start of an interpolation" do
+      assert(shown("say \"hi\"") == ":\"say \\\"hi\\\"\"")
+      assert(shown("back\\slash") == ":\"back\\\\slash\"")
+      assert(shown("\#{x}") == ":\"\\\#{x}\"")
+      assert(shown("#") == ":\"#\"")
+    end
+
+    test "control characters, with their letter or in hexadecimal" do
+      assert(inspect(List.to_atom([1])) == ":\"\\x01\"")
+      assert(inspect(List.to_atom([0])) == ":\"\\0\"")
+      assert(shown("nul\0") == ":\"nul\\0\"")
+      assert(shown("tab\tnew\nline") == ":\"tab\\tnew\\nline\"")
+      assert(shown("\a\b\e\f\r\v") == ":\"\\a\\b\\e\\f\\r\\v\"")
+      assert(inspect(List.to_atom([31, 127])) == ":\"\\x1F\\d\"")
+      assert(inspect(List.to_atom([0x80, 0x9F])) == ":\"\\x80\\x9F\"")
+    end
+
+    test "invisible characters as \\u, the noncharacters as \\x{}, others as they are" do
+      assert(inspect(List.to_atom([0xA0])) == ":\"\\u00A0\"")
+      assert(inspect(List.to_atom([?x, 0x200D, ?y])) == ":\"x\\u200Dy\"")
+      assert(inspect(List.to_atom([0xFEFF])) == ":\"\\uFEFF\"")
+      assert(inspect(List.to_atom([0xFFFE, 0xFFFF])) == ":\"\\x{FFFE}\\x{FFFF}\"")
+      assert(inspect(List.to_atom([0xAD])) == ":\"\u00AD\"")
+      assert(inspect(List.to_atom([0x10FFFF])) == ":\"\u{10FFFF}\"")
+    end
+
+    test "as keys, and inside tuples, lists and maps" do
+      assert(key("\x01") == "[\"\\x01\": 1]")
+      assert(inspect({String.to_atom("a b"), String.to_atom("a\tb")}) == "{:\"a b\", :\"a\\tb\"}")
+      assert(inspect([:"x y", :+, :"::"]) == "[:\"x y\", :+, :\"::\"]")
+      assert(inspect(%{"a b": 1}) == "%{\"a b\": 1}")
+      assert(inspect([a: 1, "b c": 2, "d\"e": 3]) == "[a: 1, \"b c\": 2, \"d\\\"e\": 3]")
+    end
+  end
+end
