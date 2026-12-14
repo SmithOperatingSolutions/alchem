@@ -364,23 +364,326 @@
     ErlangMath._add(ErlangMath._add({y, 0.0}, t), ErlangMath._muld({0.6931471805599453, 2.3190468138462996e-17}, Float.from_integer(k)))
   end
 
-#: exp/1 needs _ok/1 _exp_dd/1 _round/1
-  def exp(x: float): float do
-    if x > 709.782712893384 do raise("bad argument in arithmetic expression") else
-      if x < -745.1332191019412 do 0.0 else ErlangMath._ok(ErlangMath._round(ErlangMath._exp_dd({x, 0.0}))) end
+# The functions of the C library Erlang's :math calls, as glibc 2.39 has
+# them on x86-64 with FMA, where Elixir runs on Linux, so that each gives
+# the same bits as Elixir's (docs/provenance.md, "Code of others"): exp
+# and log are ports of Arm's optimized-routines (math/exp.c, math/log.c and
+# their tables, the same code as glibc's); expm1, log1p, sinh, cosh, tanh,
+# asinh, acosh, atanh, erf and erfc are fdlibm's (Copyright (C) 1993 by Sun
+# Microsystems, Inc. All rights reserved. Developed at SunSoft, a Sun
+# Microsystems, Inc. business. Permission to use, copy, modify, and
+# distribute this software is freely granted, provided that this notice is
+# preserved.), their polynomials worked out in the order glibc's are.
+# Where glibc's compiler fused a multiplication into the addition after it
+# (an FMA, in the files glibc builds for FMA: exp, log, expm1 and log1p),
+# _fma does the same, rounding once.
+
+# a * b + c rounded once (Boldo and Melquiond's emulation of an FMA: the
+# product exact, the sum of the two small parts rounded to odd, then the
+# whole rounded to nearest). Exact as long as the product's error is no
+# subnormal and nothing is near overflow, which holds where it is used.
+#: _fma/3 needs _tp/2 _ts/2 _bits/1 _float/1
+  def _fma(a: float, b: float, c: float): float do
+    {uh, ul} = ErlangMath._tp(a, b)
+    {th, tl} = ErlangMath._ts(c, uh)
+    {s, e} = ErlangMath._ts(tl, ul)
+    odd = e == 0.0 or (ErlangMath._bits(s) &&& 1) == 1
+    v = if odd do s else ErlangMath._float(if (s > 0.0) == (e > 0.0) do ErlangMath._bits(s) + 1 else ErlangMath._bits(s) - 1 end) end
+    th + v
+  end
+# x with its high 32 bits h (signed, or the 32 bits as an unsigned number).
+#: _with_hi/2 needs _bits/1 _float/1
+  def _with_hi(x: float, h: integer): float do
+    hs = if (h &&& 2147483648) != 0 do (h &&& 4294967295) - 4294967296 else h &&& 4294967295 end
+    ErlangMath._float((hs <<< 32) ||| (ErlangMath._bits(x) &&& 4294967295))
+  end
+# exp's table: 2^(j/128) as a tail and the bits of a scale, less j << 45.
+#: _exp_tails/0
+  def _exp_tails(): list[integer] do
+    [0, 4367149474599452526, -4868004084858692515, -4859280119576434991,
+     4363093389540324883, -4860564323061625094, 4350749156061923425,
+     4364168240100004761, 4366128403083131757, 4363624214708482044,
+     4341116261916187857, -4870076522866643445, -4857881712154133234,
+     -4877256630102726059, -4858881367677209578, 4359717415120819631,
+     -4863857816615152824, -4859630355816238531, 4362731899485115327,
+     -4857455882053489882, 4367063335334195040, -4859410923963139939,
+     4362421515177083789, 4359618604155798653, 4365834109879625876,
+     4361558225371547773, 4359562691856033778, -4857492308587640738,
+     4360319936817113905, -4882709470952570886, 4362641697437125300,
+     4354440509323660175, 4360414030434708406, 4361245865020257356,
+     4363949802402347082, -4862018976549545212, -4858738662784151448,
+     -4856841960950780530, -4867878926798276910, -4856823124960863467,
+     4361066948569222253, -4858519367427004022, -4874962362796897957,
+     -4864964451502548453, 4342424336897059857, 4365789078613288175,
+     4354643160121541497, 4365113450260533808, 4356828907110576048,
+     4364865165386375287, -4859502521842818162, -4861672301267803319,
+     -4865894452217038753, -4862178651875353354, 4364890759862540174,
+     4358244976955136773, 4364097860734309385, 4338311716453074666,
+     4365169902980743221, -4860258889723447649, -4860452975632495192,
+     -4862669920490755666, -4858312122400614312, 4347962289735735652,
+     -4858341730713460184, -4870059510540748414, -4871936092595705362,
+     -4863645441585018799, -4866104880896786737, -4861936742874514000,
+     -4862171044651866486, 4364160436192007379, -4865239048860621539,
+     4365374511615819883, 4352143969406577749, -4861457929465508030,
+     -4858423338550479052, -4863783675556659426, -4858024654332078226,
+     4364178698342926848, 4363345029737015988, -4871286895867992065,
+     4358348108421357380, -4858529541450220157, -4873552611666813399,
+     -4869477542650660519, -4858747092350994006, -4862257653857481141,
+     4355455812241575463, 4354367543587795899, -4861700651175763357,
+     4362612029712904661, -4858896013081134315, 4364212552380330450,
+     4360726356711135923, -4863078573502718540, 4362891239881388935,
+     -4859248142566958598, -4875775683326071110, -4859203616861915584,
+     -4870406652589927628, -4858839866725070283, 4356388038631218637,
+     -4858893633017702228, 4355946959017544883, 4363674894410448276,
+     4360857247493478828, 4351547817417644647, 4352565403421120872,
+     -4863735759665056302, -4859474856892171665, -4859368956010059447,
+     4356286533989107623, -4863164539274780145, 4363524392198705836,
+     4360674496013757259, -4863090309766824417, -4861307347717911095,
+     4356306869484685523, 4360546482996998769, -4859393813814996496,
+     -4860036451210660739, 4363640302291525640, 4360658257139329842,
+     4362409866909812206, -4859885672053611539, 4357102052301720989,
+     4346824392926350473]
+  end
+#: _exp_scales/0
+  def _exp_scales(): list[integer] do
+    [4607182418800017408, 4607171688528556853, 4607161091040444513,
+     4607150627056680837, 4607140297302181236, 4607130102505797342,
+     4607120043400338376, 4607110120722592643, 4607100335213349135,
+     4607090687617419255, 4607081178683658658, 4607071809164989211,
+     4607062579818421073, 4607053491405074892, 4607044544690204128,
+     4607035740443217489, 4607027079437701499, 4607018562451443178,
+     4607010190266452853, 4607001963668987092, 4606993883449571754,
+     4606985950403025181, 4606978165328481494, 4606970529029414038,
+     4606963042313658936, 4606955705993438783, 4606948520885386461,
+     4606941487810569089, 4606934607594512097, 4606927881067223440,
+     4606921309063217931, 4606914892421541718, 4606908631985796885,
+     4606902528604166193, 4606896583129437951, 4606890796419031025,
+     4606885169335019979, 4606879702744160358, 4606874397517914103,
+     4606869254532475109, 4606864274668794914, 4606859458812608540,
+     4606854807854460458, 4606850322689730711, 4606846004218661165,
+     4606841853346381911, 4606837870982937808, 4606834058043315166,
+     4606830415447468583, 4606826944120347917, 4606823644991925415,
+     4606820518997222978, 4606817567076339586, 4606814790174478863,
+     4606812189241976794, 4606809765234329597, 4606807519112221737,
+     4606805451841554103, 4606803564393472328, 4606801857744395273,
+     4606800332876043653, 4606798990775468832, 4606797832435081765,
+     4606796858852682099, 4606796071031487437, 4606795469980162751,
+     4606795056712849967, 4606794832249197700, 4606794797614391156,
+     4606794953839182196, 4606795301959919561, 4606795843018579263,
+     4606796578062795143, 4606797508145889586, 4606798634326904418,
+     4606799957670631954, 4606801479247646227, 4606803200134334381,
+     4606805121412928237, 4606807244171536025, 4606809569504174299,
+     4606812098510800012, 4606814832297342774, 4606817771975737286,
+     4606820918663955941, 4606824273486041615, 4606827837572140624,
+     4606831612058535866, 4606835598087680144, 4606839796808229667,
+     4606844209375077733, 4606848836949388595, 4606853680698631517,
+     4606858741796615000, 4606864021423521215, 4606869520765940602,
+     4606875241016906669, 4606881183375930982, 4606887349049038331,
+     4606893739248802106, 4606900355194379847, 4606907198111549002,
+     4606914269232742866, 4606921569797086729, 4606929101050434204,
+     4606936864245403770, 4606944860641415499, 4606953091504727989,
+     4606961558108475497, 4606970261732705274, 4606979203664415100,
+     4606988385197591026, 4606997807633245319, 4607007472279454616,
+     4607017380451398277, 4607027533471396960, 4607037932668951391,
+     4607048579380781353, 4607059474950864886, 4607070620730477699,
+     4607082018078232794, 4607093668360120305, 4607105572949547559,
+     4607117733227379351, 4607130150581978432, 4607142826409246228,
+     4607155762112663768, 4607168959103332849]
+  end
+# e to the power x (optimized-routines' exp): 2^(k/128) from the table
+# times e^r, r what is left, by its polynomial; inf past the largest float,
+# 0.0 below the smallest.
+#: _gexp/1 needs _bits/1 _float/1 _fma/3 _inf/0 _exp_tails/0 _exp_scales/0 _gexp_special/3 Enum.at/3
+  def _gexp(x: float): float do
+    abstop = (ErlangMath._bits(x) >>> 52) &&& 2047
+    if abstop < 969 do 1.0 + x else
+      if abstop >= 1033 do (if x < 0.0 do 0.0 else ErlangMath._inf() end) else
+        kd0 = ErlangMath._fma(184.6649652337873, x, 6755399441055744.0)
+        k = ErlangMath._bits(kd0) - 4843621399236968448
+        kd = kd0 - 6755399441055744.0
+        r = ErlangMath._fma(kd, -1.2864023111638346e-14, ErlangMath._fma(kd, -0.005415212348111709, x))
+        j = k &&& 127
+        tail = ErlangMath._float(Enum.at(ErlangMath._exp_tails(), j, 0))
+        t1 = Enum.at(ErlangMath._exp_scales(), j, 0)
+        r2 = r * r
+        tmp = ErlangMath._fma(r2 * r2, ErlangMath._fma(r, 0.008333335853059549, 0.0416666808410674), ErlangMath._fma(r2, ErlangMath._fma(r, 0.16666666666665886, 0.49999999999996786), tail + r))
+        if abstop >= 1032 do ErlangMath._gexp_special(tmp, t1, k) else
+          scale = ErlangMath._float(t1 + k * 35184372088832)
+          ErlangMath._fma(scale, tmp, scale)
+        end
+      end
     end
   end
-#: log/1 needs _ok/1 _log_dd/1 _round/1
+# Where the result may overflow (k >= 0) or be subnormal (k < 0): the scale
+# moved into range first.
+#: _gexp_special/3 needs _float/1 _fma/3
+  def _gexp_special(tmp: float, t1: integer, k: integer): float do
+    if k >= 0 do
+      scale = ErlangMath._float((t1 - 4544132024016830464) + k * 35184372088832)
+      5.486124068793689e303 * ErlangMath._fma(scale, tmp, scale)
+    else
+      scale = ErlangMath._float((t1 + k * 35184372088832) + 4602678819172646912)
+      p = scale * tmp
+      y = scale + p
+      if y < 1.0 do
+        hi = 1.0 + y
+        lo = ((1.0 - hi) + y) + ((scale - y) + p)
+        y2 = (hi + lo) - 1.0
+        2.2250738585072014e-308 * (if y2 == 0.0 do 0.0 else y2 end)
+      else 2.2250738585072014e-308 * y end
+    end
+  end
+# log's table: 1/c and log(c) for 128 c between 0.7 and 1.4, as bits.
+#: _log_invc/0
+  def _log_invc(): list[integer] do
+    [4609210952320081567, 4609174151535323423, 4609137762941711776,
+     4609101780076432509, 4609066195948516561, 4609031003647708346,
+     4608996196778918435, 4608961770493910745, 4608927715981993156,
+     4608894029497490452, 4608860704429464652, 4608827733622991951,
+     4608795113711964382, 4608762837695273592, 4608730900845713031,
+     4608699297346055123, 4608668021725560723, 4608637069496305027,
+     4608606436072799711, 4608576115407380183, 4608546104468711488,
+     4608516395921613768, 4608486988337653130, 4608457874380981300,
+     4608429050692185355, 4608400513723603028, 4608372259037676634,
+     4608344281559988475, 4608316577295561905, 4608289143243931279,
+     4608261974399864041, 4608235066966982955, 4608208418496699064,
+     4608182024348356610, 4608155880746416668, 4608129984310884066,
+     4608104331790373952, 4608078919386516260, 4608053745083813193,
+     4608028803162061200, 4608004092140582977, 4607979607715064273,
+     4607955348240203050, 4607931308525231019, 4607907488200963376,
+     4607883882914095605, 4607860489364257727, 4607837304735659453,
+     4607814327318677563, 4607791553269285046, 4607768980718633266,
+     4607746606204386459, 4607724427722704907, 4607702441940444521,
+     4607680648182201980, 4607659041870259945, 4607637621113100982,
+     4607616384371159229, 4607595329002388662, 4607574451424080346,
+     4607553751206027229, 4607533225893614156, 4607512871202519514,
+     4607492687924081969, 4607472672061011119, 4607452821607836595,
+     4607433134784028622, 4607413609963496737, 4607394244387313690,
+     4607375037409146577, 4607355985284043577, 4607337087808759775,
+     4607318342423685371, 4607299746773962521, 4607281300320876844,
+     4607263000134495376, 4607244845192359337, 4607226833383535273,
+     4607208962367583048, 4607191232174928277, 4607147371718441498,
+     4607078088715659892, 4607009867155216686, 4606942683337764301,
+     4606876514109166567, 4606811335652258219, 4606747126592769179,
+     4606683865489775029, 4606621530588224086, 4606560103363492760,
+     4606499562142339331, 4606439889401765070, 4606381066660273821,
+     4606323074200710349, 4606265896982771970, 4606209516050516077,
+     4606153914748590084, 4606099078592044940, 4606044990914488127,
+     4605991636799559361, 4605939000208149032, 4605887068574268972,
+     4605835828034898059, 4605785262199222346, 4605735360665939838,
+     4605686108857056674, 4605637494364657831, 4605589505339650955,
+     4605542130267147047, 4605495355974611665, 4605449172481162267,
+     4605403567997038992, 4605358530648067631, 4605314051900459893,
+     4605270121620391992, 4605226727711920870, 4605183861247170461,
+     4605141513151447164, 4605099672569037582, 4605058332693305339,
+     4605017483302377992, 4604977115906260565, 4604937222866862688,
+     4604897794226955049, 4604858822028998061, 4604820300194325954,
+     4604782219042948695, 4604744573281243916]
+  end
+#: _log_logc/0
+  def _log_logc(): list[integer] do
+    [-4623001644594458624, -4623103421223993344, -4623204626469888000,
+     -4623305265525524480, -4623405345371293696, -4623504873091497984,
+     -4623603854631464960, -4623702291801485312, -4623800198040436736,
+     -4623897572561891328, -4623994423069792256, -4624090759183681536,
+     -4624186579721687040, -4624281894387867648, -4624376706469822464,
+     -4624471022728323072, -4624564849163466752, -4624658189065416704,
+     -4624751046222612480, -4624843429099472896, -4624935337201788928,
+     -4625026783432208384, -4625117762759182336, -4625219759858323456,
+     -4625399907168571392, -4625579154273718272, -4625757511248924672,
+     -4625934992642936832, -4626111606611931136, -4626287355298770944,
+     -4626462254034776064, -4626636310817026048, -4626809525216571392,
+     -4626981911345106944, -4627153478089166848, -4627324232080703488,
+     -4627494179410006016, -4627663330115162112, -4627831682652217344,
+     -4627999260573982720, -4628166059363127296, -4628332093779070976,
+     -4628497360864804864, -4628661882092060672, -4628825646262845440,
+     -4628988669709762560, -4629150961896939520, -4629312529226752000,
+     -4629473370604888064, -4629633500104974336, -4629885419494080512,
+     -4630202856870232064, -4630518899208011776, -4630833569720655872,
+     -4631146854008004608, -4631458794144497664, -4631769394161991680,
+     -4632078653278388224, -4632386587106738176, -4632693225620537344,
+     -4632998552948056064, -4633302583234355200, -4633605358374002688,
+     -4633906845220462592, -4634210147985391616, -4634808141119799296,
+     -4635403665815568384, -4635996730543652864, -4636587378960318464,
+     -4637175591025082368, -4637761442254848000, -4638344900229382144,
+     -4639144394989273088, -4640301971095257088, -4641454871361257472,
+     -4642603205003706368, -4644282710821896192, -4646561198544125952,
+     -4649946807895588864, -4656717575967473664, 4571135975984463872,
+     4577869718869573632, 4581232448741998592, 4583432697401638912,
+     4585140340856520704, 4586223922483150848, 4587299414251962368,
+     4588366935595909120, 4589297319838007296, 4589823285785337856,
+     4590345449255731200, 4590863851743330304, 4591378546364645376,
+     4591889600642572288, 4592397044266393600, 4592900944725221376,
+     4593401352421269504, 4593784960540819456, 4594031733641490432,
+     4594276827212165120, 4594520269598838784, 4594762074469634048,
+     4595002262718939136, 4595240868508725248, 4595477899084623872,
+     4595713382617092096, 4595947338221678592, 4596179783459962880,
+     4596410735360753664, 4596640220181168128, 4596868249655824384,
+     4597094845431726080, 4597320030710423552, 4597543812985176064,
+     4597766208615342080, 4597987244934402048, 4598191076868601856,
+     4598300254877765632, 4598408778231476224, 4598516648831078400,
+     4598623877854349312, 4598730472393834496, 4598836437669079040,
+     4598941785460615168, 4599046522653597696, 4599150651412060160,
+     4599254183977103360, 4599357121047289856]
+  end
+# The natural logarithm of a positive x (optimized-routines' log): near 1 a
+# polynomial of x - 1; elsewhere x is 2^k z, z near c of the table, and log
+# is k ln 2 + log(c) + log1p(z/c - 1).
+#: _glog/1 needs _bits/1 _float/1 _fma/3 _log_invc/0 _log_logc/0 _glog_near/1 Enum.at/3
+  def _glog(x: float): float do
+    if x == 1.0 do 0.0 else
+      ix0 = ErlangMath._bits(x)
+      if ix0 >= 4606619468846596096 and ix0 < 4607473789381378048 do ErlangMath._glog_near(x) else
+        ix = if ix0 < 4503599627370496 do ErlangMath._bits(x * 4503599627370496.0) - 234187180623265792 else ix0 end
+        tmp = ix - 4604367669032910848
+        i = (tmp >>> 45) &&& 127
+        k = tmp >>> 52
+        z = ErlangMath._float(ix - (tmp &&& -4503599627370496))
+        invc = ErlangMath._float(Enum.at(ErlangMath._log_invc(), i, 0))
+        logc = ErlangMath._float(Enum.at(ErlangMath._log_logc(), i, 0))
+        r = ErlangMath._fma(z, invc, -1.0)
+        kd = Float.from_integer(k)
+        w = ErlangMath._fma(kd, 0.6931471805598903, logc)
+        hi = w + r
+        lo = ErlangMath._fma(kd, 5.497923018708371e-14, (w - hi) + r)
+        r2 = r * r
+        p = ErlangMath._fma(r2, ErlangMath._fma(r, -0.16667054827627667, 0.20000304511814496), ErlangMath._fma(r, -0.2499999999622955, 0.33333333331825593))
+        ErlangMath._fma(r * r2, p, ErlangMath._fma(r2, -0.5000000000000001, lo)) + hi
+      end
+    end
+  end
+#: _glog_near/1 needs _fma/3
+  def _glog_near(x: float): float do
+    r = x - 1.0
+    r2 = r * r
+    r3 = r * r2
+    i3 = ErlangMath._fma(r3, -0.08328363062289341, ErlangMath._fma(r2, 0.09181994006195467, ErlangMath._fma(r, -0.10000486757818193, 0.11110712032936046)))
+    i2 = ErlangMath._fma(r3, i3, ErlangMath._fma(r2, -0.12499997863982555, ErlangMath._fma(r, 0.14285715076560868, -0.16666666669929706)))
+    i1 = ErlangMath._fma(r3, i2, ErlangMath._fma(r2, 0.19999999999320328, ErlangMath._fma(r, -0.24999999999998432, 0.3333333333333352)))
+    w = r * 134217728.0
+    rhi = (r + w) - w
+    rlo = r - rhi
+    q = rhi * rhi
+    hi = ErlangMath._fma(q, -0.5, r)
+    lo = ErlangMath._fma(-0.5 * rlo, rhi + r, ErlangMath._fma(q, -0.5, r - hi))
+    ErlangMath._fma(r3, i1, lo) + hi
+  end
+
+#: exp/1 needs _ok/1 _gexp/1
+  def exp(x: float): float do
+    ErlangMath._ok(ErlangMath._gexp(x))
+  end
+#: log/1 needs _glog/1
   def log(x: float): float do
-    if x <= 0.0 do raise("bad argument in arithmetic expression") else ErlangMath._ok(ErlangMath._round(ErlangMath._log_dd({x, 0.0}))) end
+    if x <= 0.0 do raise("bad argument in arithmetic expression") else ErlangMath._glog(x) end
   end
 #: log2/1 needs _ok/1 _log_dd/1 _mul/2 _round/1
   def log2(x: float): float do
     if x <= 0.0 do raise("bad argument in arithmetic expression") else ErlangMath._ok(ErlangMath._round(ErlangMath._mul(ErlangMath._log_dd({x, 0.0}), {1.4426950408889634, 2.0355273740931033e-17}))) end
   end
-# log10 as the C library has it (fdlibm's e_log10 around log): x as m
+# log10 as the C library has it (fdlibm's e_log10 around glibc's log): x as m
 # times 2 to the power k, then k log10 2 in two parts and log m over ln 10.
-#: log10/1 needs _ok/1 _bits/1 _float/1 _log_dd/1 _round/1
+#: log10/1 needs _ok/1 _bits/1 _float/1 _glog/1
   def log10(x: float): float do
     if x <= 0.0 do raise("bad argument in arithmetic expression") else
       small = x < 2.2250738585072014e-308
@@ -391,7 +694,7 @@
       i = if k < 0 do 1 else 0 end
       m = ErlangMath._float((((hx &&& 1048575) ||| ((1023 - i) <<< 20)) <<< 32) ||| (b &&& 4294967295))
       y = Float.from_integer(k + i)
-      z = y * 3.69423907715893078616e-13 + 4.34294481903251816668e-01 * ErlangMath._round(ErlangMath._log_dd({m, 0.0}))
+      z = y * 3.69423907715893078616e-13 + 4.34294481903251816668e-01 * ErlangMath._glog(m)
       ErlangMath._ok(z + y * 3.01029995663611771306e-01)
     end
   end
@@ -554,109 +857,279 @@
     end
   end
 
-# The hyperbolic functions, from e^x.
-#: sinh/1 needs _ok/1 _exp_dd/1 _div/2 _sub/2 _round/1
-  def sinh(x: float): float do
-    ax = if x < 0.0 do 0.0 - x else x end
-    if ax < 1.0e-150 do x else
-      if ax > 709.0 do
-        v = ErlangMath._round(ErlangMath._exp_dd({ax - 0.6931471805599453, -2.3190468138462996e-17}))
-        ErlangMath._ok(if x < 0.0 do 0.0 - v else v end)
+# e^x - 1 (fdlibm's expm1): x less k ln 2, then a rational function of
+# what is left.
+#: _gexpm1/1 needs _hi/1 _fma/3 _inf/0 _gexpm1_r/3
+  def _gexpm1(x: float): float do
+    hx = ErlangMath._hi(x) &&& 2147483647
+    if hx >= 1078159482 and x < 0.0 do -1.0 else
+    if hx >= 1082535490 and x > 709.782712893384 do ErlangMath._inf() else
+    if hx < 1016070144 do x else
+    if hx <= 1071001154 do ErlangMath._gexpm1_r(x, 0, 0.0) else
+      {k, hi, lo} = if hx < 1072734898 do
+        (if x >= 0.0 do {1, x - 0.6931471803691238, 1.9082149292705877e-10} else {-1, x + 0.6931471803691238, -1.9082149292705877e-10} end)
       else
-        e = ErlangMath._exp_dd({x, 0.0})
-        d = ErlangMath._sub(e, ErlangMath._div({1.0, 0.0}, e))
-        ErlangMath._round({elem(d, 0) * 0.5, elem(d, 1) * 0.5})
+        k0 = trunc(ErlangMath._fma(1.4426950408889634, x, if x >= 0.0 do 0.5 else -0.5 end))
+        t = Float.from_integer(k0)
+        {k0, ErlangMath._fma(0.0 - t, 0.6931471803691238, x), t * 1.9082149292705877e-10}
+      end
+      xr = hi - lo
+      ErlangMath._gexpm1_r(xr, k, (hi - xr) - lo)
+    end
+    end
+    end
+    end
+  end
+#: _gexpm1_r/3 needs _fma/3 _hi/1 _with_hi/2
+  def _gexpm1_r(x: float, k: integer, c: float): float do
+    hfx = 0.5 * x
+    hxs = x * hfx
+    r1a = ErlangMath._fma(hxs, -0.03333333333333313, 1.0)
+    h2 = hxs * hxs
+    r2 = ErlangMath._fma(hxs, -7.93650757867488e-5, 0.0015873015872548146)
+    h4 = h2 * h2
+    r3 = ErlangMath._fma(hxs, -2.0109921818362437e-7, 4.008217827329362e-6)
+    r1 = ErlangMath._fma(h4, r3, ErlangMath._fma(h2, r2, r1a))
+    t = ErlangMath._fma(0.0 - r1, hfx, 3.0)
+    e = hxs * ((r1 - t) / ErlangMath._fma(0.0 - x, t, 6.0))
+    if k == 0 do x - ErlangMath._fma(x, e, 0.0 - hxs) else
+      e2 = ErlangMath._fma(x, e - c, 0.0 - c) - hxs
+      if k == -1 do ErlangMath._fma(0.5, x - e2, -0.5) else
+      if k == 1 do (if x < -0.25 do -2.0 * (e2 - (x + 0.5)) else ErlangMath._fma(2.0, x - e2, 1.0) end) else
+      if k <= -2 or k > 56 do
+        y = 1.0 - (e2 - x)
+        ErlangMath._with_hi(y, ErlangMath._hi(y) + k * 1048576) - 1.0
+      else
+        if k < 20 do
+          y = ErlangMath._with_hi(1.0, 1072693248 - (2097152 >>> k)) - (e2 - x)
+          ErlangMath._with_hi(y, ErlangMath._hi(y) + k * 1048576)
+        else
+          y = (x - (e2 + ErlangMath._with_hi(1.0, (1023 - k) * 1048576))) + 1.0
+          ErlangMath._with_hi(y, ErlangMath._hi(y) + k * 1048576)
+        end
+      end
+      end
       end
     end
   end
-#: cosh/1 needs _ok/1 _exp_dd/1 _div/2 _add/2 _round/1
+# log(1 + x) (fdlibm's log1p), for x above -1: 1 + x as 2^k u, u near 1,
+# and a correction c for the rounding of 1 + x.
+#: _glog1p/1 needs _hi/1 _fma/3 _with_hi/2 _glog1p_f/4
+  def _glog1p(x: float): float do
+    hx = ErlangMath._hi(x)
+    ax = hx &&& 2147483647
+    if hx < 1071284858 and ax < 1042284544 do (if ax < 1016070144 do x else ErlangMath._fma(0.0 - x * x, 0.5, x) end) else
+    if hx < 1071284858 and (hx > 0 or hx <= -1076707645) do ErlangMath._glog1p_f(x, 0, 0.0, 1) else
+      {u, c} = if hx < 1128267776 do
+        u1 = 1.0 + x
+        k1 = (ErlangMath._hi(u1) >>> 20) - 1023
+        {u1, (if k1 > 0 do 1.0 - (u1 - x) else x - (u1 - 1.0) end) / u1}
+      else {x, 0.0} end
+      hu0 = ErlangMath._hi(u)
+      k = (hu0 >>> 20) - 1023
+      hu = hu0 &&& 1048575
+      if hu < 434334 do ErlangMath._glog1p_f(ErlangMath._with_hi(u, hu ||| 1072693248) - 1.0, k, c, hu) else
+        ErlangMath._glog1p_f(ErlangMath._with_hi(u, hu ||| 1071644672) - 1.0, k + 1, c, (1048576 - hu) >>> 2)
+      end
+    end
+    end
+  end
+#: _glog1p_f/4 needs _fma/3
+  def _glog1p_f(f: float, k: integer, c: float, hu: integer): float do
+    hfsq = (0.5 * f) * f
+    kd = Float.from_integer(k)
+    if hu == 0 do
+      if f == 0.0 do (if k == 0 do 0.0 else ErlangMath._fma(kd, 0.6931471803691238, ErlangMath._fma(kd, 1.9082149292705877e-10, c)) end) else
+        r = hfsq * ErlangMath._fma(-0.6666666666666666, f, 1.0)
+        if k == 0 do f - r else ErlangMath._fma(kd, 0.6931471803691238, 0.0 - ((r - ErlangMath._fma(kd, 1.9082149292705877e-10, c)) - f)) end
+      end
+    else
+      s = f / (2.0 + f)
+      z = s * s
+      z2 = z * z
+      z4 = z2 * z2
+      z6 = z4 * z2
+      r = ErlangMath._fma(z6, ErlangMath._fma(z, 0.14798198605116586, 0.15313837699209373), ErlangMath._fma(z4, ErlangMath._fma(z, 0.1818357216161805, 0.22222198432149784), ErlangMath._fma(z, 0.6666666666666735, z2 * ErlangMath._fma(z, 0.2857142874366239, 0.3999999999940942))))
+      m = s * (hfsq + r)
+      if k == 0 do f - (hfsq - m) else ErlangMath._fma(kd, 0.6931471803691238, 0.0 - ((hfsq - (m + ErlangMath._fma(kd, 1.9082149292705877e-10, c))) - f)) end
+    end
+  end
+
+# The hyperbolic functions (fdlibm's), of expm1, exp, log1p and log.
+#: sinh/1 needs _ok/1 _hi/1 _bits/1 _gexp/1 _gexpm1/1 _inf/0
+  def sinh(x: float): float do
+    ix = ErlangMath._hi(x) &&& 2147483647
+    h = if x < 0.0 do -0.5 else 0.5 end
+    ax = if x < 0.0 do 0.0 - x else x end
+    if ix < 1077280768 do
+      if ix < 1043333120 do x else
+        t = ErlangMath._gexpm1(ax)
+        if ix < 1072693248 do h * (2.0 * t - t * t / (t + 1.0)) else h * (t + t / (t + 1.0)) end
+      end
+    else
+      if ix < 1082535490 do ErlangMath._ok(h * ErlangMath._gexp(ax)) else
+        if ix < 1082536910 or (ix == 1082536910 and (ErlangMath._bits(x) &&& 4294967295) <= 2411329661) do
+          w = ErlangMath._gexp(0.5 * ax)
+          ErlangMath._ok((h * w) * w)
+        else ErlangMath._ok(ErlangMath._inf()) end
+      end
+    end
+  end
+#: cosh/1 needs _ok/1 _hi/1 _bits/1 _gexp/1 _gexpm1/1 _inf/0
   def cosh(x: float): float do
+    ix = ErlangMath._hi(x) &&& 2147483647
     ax = if x < 0.0 do 0.0 - x else x end
-    if ax > 709.0 do ErlangMath._ok(ErlangMath._round(ErlangMath._exp_dd({ax - 0.6931471805599453, -2.3190468138462996e-17}))) else
-      e = ErlangMath._exp_dd({ax, 0.0})
-      d = ErlangMath._add(e, ErlangMath._div({1.0, 0.0}, e))
-      ErlangMath._round({elem(d, 0) * 0.5, elem(d, 1) * 0.5})
+    if ix < 1077280768 do
+      if ix < 1071001155 do
+        if ix < 1015021568 do 1.0 else
+          t = ErlangMath._gexpm1(ax)
+          w = 1.0 + t
+          1.0 + (t * t) / (w + w)
+        end
+      else
+        t = ErlangMath._gexp(ax)
+        0.5 * t + 0.5 / t
+      end
+    else
+      if ix < 1082535490 do ErlangMath._ok(0.5 * ErlangMath._gexp(ax)) else
+        if ErlangMath._bits(ax) <= 4649460627574225021 do
+          w = ErlangMath._gexp(0.5 * ax)
+          ErlangMath._ok((0.5 * w) * w)
+        else ErlangMath._ok(ErlangMath._inf()) end
+      end
     end
   end
-#: tanh/1 needs _exp_dd/1 _div/2 _sub/2 _add/2 _round/1
+#: tanh/1 needs _hi/1 _gexpm1/1
   def tanh(x: float): float do
+    ix = ErlangMath._hi(x) &&& 2147483647
     ax = if x < 0.0 do 0.0 - x else x end
-    if ax < 1.0e-150 do x else
-      if ax > 22.0 do (if x < 0.0 do -1.0 else 1.0 end) else
-        e2 = ErlangMath._exp_dd({2.0 * x, 0.0})
-        ErlangMath._round(ErlangMath._div(ErlangMath._sub(e2, {1.0, 0.0}), ErlangMath._add(e2, {1.0, 0.0})))
+    if ix < 1015021568 do x * (1.0 + x) else
+      z = if ix >= 1077280768 do 1.0 else
+        if ix >= 1072693248 do 1.0 - 2.0 / (ErlangMath._gexpm1(2.0 * ax) + 2.0) else
+          t = ErlangMath._gexpm1(-2.0 * ax)
+          (0.0 - t) / (t + 2.0)
+        end
       end
+      if x < 0.0 do 0.0 - z else z end
     end
   end
-#: asinh/1 needs _log_dd/1 _sqrt_dd/1 _tp/2 _add/2 _muld/2 _round/1
+#: asinh/1 needs _hi/1 _glog/1 _glog1p/1
   def asinh(x: float): float do
+    ix = ErlangMath._hi(x) &&& 2147483647
     ax = if x < 0.0 do 0.0 - x else x end
-    v = if ax < 1.0e-150 do ax else
-      if ax > 1.0e150 do ErlangMath._round(ErlangMath._add(ErlangMath._log_dd({ax, 0.0}), {0.6931471805599453, 2.3190468138462996e-17})) else
-        ErlangMath._round(ErlangMath._log_dd(ErlangMath._add({ax, 0.0}, ErlangMath._sqrt_dd(ErlangMath._add(ErlangMath._tp(ax, ax), {1.0, 0.0})))))
+    if ix < 1043333120 do x else
+      w = if ix > 1102053376 do ErlangMath._glog(ax) + 0.6931471805599453 else
+        if ix > 1073741824 do ErlangMath._glog(2.0 * ax + 1.0 / (Float._sqrt(ax * ax + 1.0) + ax)) else
+          t = ax * ax
+          ErlangMath._glog1p(ax + t / (1.0 + Float._sqrt(1.0 + t)))
+        end
       end
+      if x < 0.0 do 0.0 - w else w end
     end
-    if x < 0.0 do 0.0 - v else v end
   end
-#: acosh/1 needs _log_dd/1 _sqrt_dd/1 _tp/2 _add/2 _sub/2 _round/1
+#: acosh/1 needs _bits/1 _glog/1 _glog1p/1
   def acosh(x: float): float do
     if x < 1.0 do raise("bad argument in arithmetic expression") else
-      if x > 1.0e150 do ErlangMath._round(ErlangMath._add(ErlangMath._log_dd({x, 0.0}), {0.6931471805599453, 2.3190468138462996e-17})) else
-        ErlangMath._round(ErlangMath._log_dd(ErlangMath._add({x, 0.0}, ErlangMath._sqrt_dd(ErlangMath._sub(ErlangMath._tp(x, x), {1.0, 0.0})))))
+      if x == 1.0 do 0.0 else
+        if x > 2.0 do
+          if ErlangMath._bits(x) >= 4733283208366391296 do ErlangMath._glog(x) + 0.6931471805599453 else ErlangMath._glog(2.0 * x - 1.0 / (x + Float._sqrt(x * x - 1.0))) end
+        else
+          t = x - 1.0
+          ErlangMath._glog1p(t + Float._sqrt(2.0 * t + t * t))
+        end
       end
     end
   end
-#: atanh/1 needs _log_dd/1 _div/2 _round/1
+#: atanh/1 needs _glog1p/1
   def atanh(x: float): float do
     if x >= 1.0 or x <= -1.0 do raise("bad argument in arithmetic expression") else
-      if x < 1.0e-150 and x > -1.0e-150 do x else
-        l = ErlangMath._log_dd(ErlangMath._div({1.0 + x, (1.0 - (1.0 + x)) + x}, {1.0 - x, (1.0 - (1.0 - x)) - x}))
-        ErlangMath._round({elem(l, 0) * 0.5, elem(l, 1) * 0.5})
+      xa = if x < 0.0 do 0.0 - x else x end
+      if xa < 3.725290298461914e-9 do x else
+        t = if xa < 0.5 do
+          t2 = xa + xa
+          0.5 * ErlangMath._glog1p(t2 + t2 * xa / (1.0 - xa))
+        else 0.5 * ErlangMath._glog1p((xa + xa) / (1.0 - xa)) end
+        if x < 0.0 do 0.0 - t else t end
       end
     end
   end
 
-# erf by its series, and erfc beyond 3 by its continued fraction.
-#: _erf_series/5 needs _mul/2 _divd/2 _add/2 _erf_series/5
-  def _erf_series(term: tuple[float, float], x2: tuple[float, float], sum: tuple[float, float], n: integer, left: integer): tuple[float, float] do
-    if left == 0 do sum else
-      t = ErlangMath._divd(ErlangMath._mul(term, x2), 0.0 - Float.from_integer(n))
-      ErlangMath._erf_series(t, x2, ErlangMath._add(sum, ErlangMath._divd(t, Float.from_integer(2 * n + 1))), n + 1, left - 1)
+# erf and erfc (fdlibm's): rational functions on four intervals, and beyond
+# them exp(-x^2) times one.
+#: _erf_small/1
+  def _erf_small(x: float): float do
+    z = x * x
+    z2 = z * z
+    z4 = z2 * z2
+    r = (0.12837916709551256 + z * -0.3250421072470015 + z2 * (-0.02848174957559851 + z * -0.005770270296489442)) + z4 * -2.3763016656650163e-5
+    s = (1.0 + z * 0.39791722395915535 + z2 * (0.0650222499887673 + z * 0.005081306281875766)) + z4 * (0.00013249473800432164 + z * -3.960228278775368e-6)
+    r / s
+  end
+#: _erf_mid/1
+  def _erf_mid(x: float): tuple[float, float] do
+    s = (if x < 0.0 do 0.0 - x else x end) - 1.0
+    s2 = s * s
+    s4 = s2 * s2
+    s6 = s4 * s2
+    p = ((-0.0023621185607526594 + s * 0.41485611868374833) + s2 * (-0.3722078760357013 + s * 0.31834661990116175) + s4 * (-0.11089469428239668 + s * 0.035478304325618236)) + s6 * -0.002166375594868791
+    q = ((1.0 + s * 0.10642088040084423) + s2 * (0.540397917702171 + s * 0.07182865441419627) + s4 * (0.12617121980876164 + s * 0.01363708391202905)) + s6 * 0.011984499846799107
+    {p, q}
+  end
+#: _erf_tail/2 needs _lo0/1 _gexp/1
+  def _erf_tail(x: float, near: boolean): float do
+    s = 1.0 / (x * x)
+    s2 = s * s
+    s4 = s2 * s2
+    s6 = s4 * s2
+    {r, q} = if near do
+      {((-0.009864944034847148 + s * -0.6938585727071818) + s2 * (-10.558626225323291 + s * -62.375332450326006) + s4 * (-162.39666946257347 + s * -184.60509290671104)) + s6 * (-81.2874355063066 + s * -9.814329344169145),
+       (((1.0 + s * 19.651271667439257) + s2 * (137.65775414351904 + s * 434.56587747522923) + s4 * (645.3872717332679 + s * 429.00814002756783)) + s6 * (108.63500554177944 + s * 6.570249770319282)) + (s4 * s4) * -0.0604244152148581}
+    else
+      {((-0.0098649429247001 + s * -0.799283237680523) + s2 * (-17.757954917754752 + s * -160.63638485582192) + s4 * (-637.5664433683896 + s * -1025.0951316110772)) + s6 * -483.5191916086514,
+       ((1.0 + s * 30.33806074348246) + s2 * (325.7925129965739 + s * 1536.729586084437) + s4 * (3199.8582195085955 + s * 2553.0504064331644)) + s6 * (474.52854120695537 + s * -22.44095244658582)}
     end
+    z = ErlangMath._lo0(x)
+    ErlangMath._gexp((0.0 - z) * z - 0.5625) * ErlangMath._gexp((z - x) * (z + x) + r / q)
   end
-#: _erf_dd/1 needs _erf_series/5 _tp/2 _mul/2
-  def _erf_dd(x: float): tuple[float, float] do
-    s = ErlangMath._erf_series({x, 0.0}, ErlangMath._tp(x, x), {x, 0.0}, 1, 60 + trunc(x * x * 4.0))
-    ErlangMath._mul(s, {1.1283791670955126, 1.533545961316588e-17})
-  end
-#: _cf/3 needs _add/2 _div/2 _cf/3
-  def _cf(x: float, k: integer, f: tuple[float, float]): tuple[float, float] do
-    if k == 0 do f else ErlangMath._cf(x, k - 1, ErlangMath._add({x, 0.0}, ErlangMath._div({Float.from_integer(k) * 0.5, 0.0}, f))) end
-  end
-#: _erfc_dd/1 needs _cf/3 _exp_dd/1 _tp/2 _div/2 _mul/2
-  def _erfc_dd(x: float): tuple[float, float] do
-    q = ErlangMath._tp(x, x)
-    e = ErlangMath._exp_dd({0.0 - elem(q, 0), 0.0 - elem(q, 1)})
-    k = if x < 4.0 do 400 else if x < 8.0 do 200 else 80 end end
-    ErlangMath._mul(ErlangMath._div(e, ErlangMath._cf(x, k, {x, 0.0})), {0.5641895835477563, 7.66772980658294e-18})
-  end
-#: erf/1 needs _erf_dd/1 _erfc_dd/1 _sub/2 _round/1 _muld/2
+#: erf/1 needs _hi/1 _erf_small/1 _erf_mid/1 _erf_tail/2
   def erf(x: float): float do
-    ax = if x < 0.0 do 0.0 - x else x end
-    v = if ax < 1.0e-150 do ErlangMath._round(ErlangMath._muld({1.1283791670955126, 1.533545961316588e-17}, ax)) else
-      if ax > 6.0 do 1.0 else
-        if ax < 3.0 do ErlangMath._round(ErlangMath._erf_dd(ax)) else ErlangMath._round(ErlangMath._sub({1.0, 0.0}, ErlangMath._erfc_dd(ax))) end
+    ix = ErlangMath._hi(x) &&& 2147483647
+    if ix < 1072365568 do
+      if ix < 1043333120 do (if ix < 8388608 do 0.0625 * (16.0 * x + 2.0540666735282014 * x) else x + 0.1283791670955126 * x end) else x + x * ErlangMath._erf_small(x) end
+    else
+      if ix < 1072955392 do
+        {p, q} = ErlangMath._erf_mid(x)
+        if x >= 0.0 do 0.8450629115104675 + p / q else -0.8450629115104675 - p / q end
+      else
+        if ix >= 1075314688 do (if x >= 0.0 do 1.0 else -1.0 end) else
+          ax = if x < 0.0 do 0.0 - x else x end
+          r = ErlangMath._erf_tail(ax, ix < 1074191214)
+          if x >= 0.0 do 1.0 - r / ax else r / ax - 1.0 end
+        end
       end
     end
-    if x < 0.0 do 0.0 - v else v end
   end
-#: erfc/1 needs _erf_dd/1 _erfc_dd/1 _sub/2 _add/2 _round/1
+#: erfc/1 needs _hi/1 _erf_small/1 _erf_mid/1 _erf_tail/2
   def erfc(x: float): float do
-    if x > 27.3 do 0.0 else
-      if x < -6.0 do 2.0 else
-        if x < 3.0 and x > -3.0 do ErlangMath._round(ErlangMath._sub({1.0, 0.0}, ErlangMath._erf_dd(x))) else
-          if x > 0.0 do ErlangMath._round(ErlangMath._erfc_dd(x)) else ErlangMath._round(ErlangMath._sub({2.0, 0.0}, ErlangMath._erfc_dd(0.0 - x))) end
-        end
+    hx = ErlangMath._hi(x)
+    ix = hx &&& 2147483647
+    if ix < 1072365568 do
+      if ix < 1013972992 do 1.0 - x else
+        y = ErlangMath._erf_small(x)
+        if hx < 1070596096 do 1.0 - (x + x * y) else 0.5 - (x * y + (x - 0.5)) end
+      end
+    else
+      if ix < 1072955392 do
+        {p, q} = ErlangMath._erf_mid(x)
+        if x >= 0.0 do 0.15493708848953247 - p / q else 1.0 + (0.8450629115104675 + p / q) end
+      else
+        if ix < 1077673984 do
+          if x < 0.0 and ix >= 1075314688 do 2.0 else
+            ax = if x < 0.0 do 0.0 - x else x end
+            r = ErlangMath._erf_tail(ax, ix < 1074191213)
+            if x > 0.0 do r / ax else 2.0 - r / ax end
+          end
+        else (if x > 0.0 do 0.0 else 2.0 end) end
       end
     end
   end
