@@ -350,6 +350,9 @@ defmodule AlchemTyping do
   type Note do
     needs(of: string, variable: string)
     reads(of: string, variable: string)
+    # That a function flattens lists of its variable (List.flatten of a
+    # list of lists of it), which must then stand for no list.
+    flattens(of: string, variable: string)
     taken(caller: string, callee: string, source: string, names: list[string], types: list[string], at: AlchemJson.J)
     # An atom or a tuple that starts with one, at line and column of the
     # file source, made the variant the constructor names, as the compiler
@@ -430,15 +433,43 @@ defmodule AlchemTyping do
         _ -> no_uses
       end
     end)
+    flats = Enum.uniq(Enum.flat_map(notes, fn n ->
+      case n do
+        Note.flattens(of, v) -> [{of, v}]
+        _ -> none_yet
+      end
+    end))
     equal = pushed(needs, uses)
     wrong = unmet(c, notes, equal, fn callee, v, typ -> if comparable?(c, typ) do "" else callee <> " needs equality for " <> v <> ", which " <> typ <> " does not support" end end)
     if elem(wrong, 0) != "clean" do wrong else
       read = pushed(reads, uses)
-      unmet(c, notes, read, fn callee, v, typ ->
+      unread_wrong = unmet(c, notes, read, fn callee, v, typ ->
         blocked = unread(c, subst(typ, Map.new(Enum.map(tvars(typ, none_strings()), fn n -> {n, "integer"} end))))
         if blocked == "" do "" else callee <> " reads " <> v <> " from JSON, and " <> typ <> " cannot be read: " <> blocked <> " has no JSON form" end
       end)
+      if elem(unread_wrong, 0) != "clean" do unread_wrong else
+        # A function that flattens lists of a variable, given lists for it:
+        # Elixir's List.flatten takes the values out of those too, so it
+        # gives other values than its type says (write a type).
+        unmet(c, notes, pushed_bare(flats, uses), fn callee, v, typ ->
+          if list_elem(typ) == none and not list_held?(c, typ) and not String.starts_with?(typ, "option[list[") do "" else
+            given = if list_elem(typ) == none do ", whose values may be lists" else "" end
+            callee <> " flattens lists of " <> v <> ", and " <> v <> " is " <> typ <> " here" <> given <> ": Elixir's List.flatten takes the values out of those lists too, which " <> callee <> "'s type does not say; write in its type every level of lists it is given (list[list[list[" <> v <> "]]] for lists of lists of lists)"
+          end
+        end)
+      end
     end
+  end
+  # The requirements of List.flatten pushed up through generic callers: only
+  # where the callee's variable stands for a variable of the caller, as
+  # flatten takes no values out of a tuple or a map that holds lists.
+  def pushed_bare(held: list[tuple[string, string]], uses: list[tuple[string, string, list[tuple[string, string]]]]): list[tuple[string, string]] do
+    more = Enum.reduce(uses, held, fn {caller, callee, pairs}, known ->
+      Enum.reduce(pairs, known, fn {name, typ}, sofar ->
+        if not ({callee, name} in sofar) or not tvar?(typ) or {caller, typ} in sofar do sofar else [{caller, typ} | sofar] end
+      end)
+    end)
+    if length(more) == length(held) do held else pushed_bare(more, uses) end
   end
 
   def unmet(c: Ctx, notes: list[Note], wanted: list[tuple[string, string]], says: fn[string, string, string, string]): tuple[string, string] do
@@ -9784,6 +9815,9 @@ defmodule AlchemTyping do
     case got do
       ok({t, _}) ->
         inner = flat_innermost(t)
+        # (Lists of lists of a variable of the function: what it stands for
+        # must be no list, required.)
+        if i == 0 and tvar?(inner) and list_elem(t) != some(inner) do note(c, Note.flattens(c.current, inner)) end
         if i == 0 and String.starts_with?(inner, "option[list[") do error(at(arg, "List.flatten of lists that hold nil beside lists, " <> t <> ": Elixir's keeps each nil and takes the values out of the lists beside it, which Alchem's does not; write [] where nil stands")) else
           if i == 0 and list_held?(c, inner) do error(at(arg, "List.flatten of " <> t <> ", whose values may be lists: Elixir's takes the values out of those lists too, which Alchem's does not; make each value a list first (a case of what it may be) and flatten that")) else got end
         end

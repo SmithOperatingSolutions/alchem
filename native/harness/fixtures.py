@@ -980,6 +980,20 @@ def verify(compiler, part=None):
             _, done = program('refused-flatten_union', 'defmodule M do\n  @type t :: integer | list(integer)\n  @spec f() :: [t]\n  def f(), do: [1, [2, 3]]\n  def main() do\n    IO.inspect(List.flatten(f()))\n  end\nend\n', ['check'], None)
             said = "m.alc:6:29: List.flatten of list[M.t], whose values may be lists: Elixir's takes the values out of those lists too, which Alchem's does not; make each value a list first (a case of what it may be) and flatten that"
             assert done.returncode != 0 and said in done.stdout + done.stderr, ('flatten_union', done.stdout, done.stderr)
+            # Nor is a function that flattens lists of a variable given lists
+            # for it, directly, by a generic caller or by reference: Elixir's
+            # flatten takes those values out too, which its type does not
+            # say. Written with every level, or given no lists, it runs.
+            flat = 'defmodule M do\n  def flat(xs: list[list[a]]): list[a] do\n    List.flatten(xs)\n  end\n  def again(ys: list[list[b]]): list[b] do\n    flat(ys)\n  end\n  def main() do\n    CALL\n  end\nend\n'
+            said = ": Elixir's List.flatten takes the values out of those lists too, which flat's type does not say; write in its type every level of lists it is given (list[list[list[a]]] for lists of lists of lists)"
+            cases = [('flatten_generic', 'IO.inspect(flat([[[1]], [[2]]]))', 'm.alc:9:16: flat flattens lists of a, and a is list[integer] here' + said),
+                     ('flatten_generic_caller', 'IO.inspect(again([[[1]], [[2]]]))', 'm.alc:9:16: again flattens lists of b, and b is list[integer] here' + said.replace("flat's", "again's").replace('[[[a]]]', '[[[b]]]')),
+                     ('flatten_generic_reference', 'g: fn[list[list[list[integer]]], list[list[integer]]] = &flat/1', 'm.alc:9:61: flat flattens lists of a, and a is list[integer] here' + said)]
+            for name, call, said in cases:
+                _, done = program('refused-' + name, flat.replace('CALL', call), ['check'], None)
+                assert done.returncode != 0 and said in done.stdout + done.stderr, (name, done.stdout, done.stderr)
+            _, done = program('flatten_generic_flat', flat.replace('CALL', 'IO.inspect({flat([[1], [2, 3]]), again([[:a], []])})'), ['run'], None)
+            assert done.returncode == 0 and done.stdout == '{[1, 2, 3], [:a]}\n', ('flatten_generic_flat', done.stdout, done.stderr)
 
         def refused_atom_names():
             # A name beyond ASCII Elixir does not read, of two scripts or of
