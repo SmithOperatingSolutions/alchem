@@ -19,7 +19,7 @@ Alchem is a statically typed, Elixir-inspired language compiled to native execut
 - `alchem agent-guide [--json]`: Print the guide for coding agents: commands, topics, modules and how to learn more.
 - `alchem agent-install [--scope project|user] [--dir path] [--force] [--json] <agent> | --list`: Install a short instruction file that points a coding agent at agent-guide.
 - `alchem docs [--check] [--dir path]`: Write the generated reference files; --check fails if they are out of date.
-- `alchem version [--json]`: Print the compiler's version and the Go toolchain builds use.
+- `alchem version [--json]`: Print the compiler's version.
 
 ## Looking things up
 

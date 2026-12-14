@@ -14,13 +14,8 @@ alchem build [options] <entry.alc>
 | --- | --- | --- |
 | `--json` | emit structured compile diagnostics |  |
 | `--locked` | fail instead of updating alchem.lock |  |
-| `--max-call-depth` | nested Alchem calls allowed per process | `100000` |
 | `--o` | output executable |  |
-| `--race` | enable Go race detection in generated executable |  |
-| `--shutdown-timeout` | runtime shutdown deadline | `2s` |
-| `--target` | target GOOS/GOARCH |  |
-| `--timeout` | build deadline | `2m0s` |
-| `--trace` | include Alchem runtime frames | `true` |
+| `--target` | target os/arch: the system alchem runs on, the one it builds for |  |
 
 ## alchem run
 
@@ -33,10 +28,6 @@ alchem run [options] <entry.alc> [-- arguments]
 | Option | Meaning | Default |
 | --- | --- | --- |
 | `--locked` | fail instead of updating alchem.lock |  |
-| `--max-call-depth` | nested Alchem calls allowed per process | `100000` |
-| `--race` | enable Go race detection in the program |  |
-| `--shutdown-timeout` | runtime shutdown deadline | `2s` |
-| `--timeout` | build deadline | `2m0s` |
 
 ## alchem alx
 
@@ -181,7 +172,7 @@ alchem docs [--check] [--dir path]
 
 ## alchem version
 
-Print the compiler's version and the Go toolchain builds use.
+Print the compiler's version.
 
 ```
 alchem version [--json]

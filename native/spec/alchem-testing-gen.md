@@ -297,8 +297,8 @@ where the entry's arena grows past 2 GB.
 - **`build`** of a file with no `def main` gives the pinned `FILE:1:1:
   missing main/0`; otherwise it writes the executable to `-o OUT`, or beside the working
   directory under the file's name without `.alc`. `-target` must be
-  `linux/amd64`; `-json`, `-race`, `-trace`, `-timeout`,
-  `-shutdown-timeout` and `-max-call-depth` are read and change nothing.
+  the system the compiler runs on; `-json` gives a refusal as JSON, and no
+  other flag is taken.
 - **`check`** builds and throws the executable away (a test file is built
   as the program it is; a module with no `main` as the import of a program
   that does nothing, named by a path relative to the work directory, since
