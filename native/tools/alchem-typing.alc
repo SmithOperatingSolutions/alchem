@@ -8053,14 +8053,27 @@ defmodule AlchemTyping do
               # several types: write a type.)
               if n in reshaped_calls() or (n in ["Map.put", "Map.put_new"] and length(args) == 3 and key != "" and field == none) do some(reshaped(e, n, d, "a map whose values are of several types")) else
               # (Map.update! and Map.replace! of a key the record has not:
-              # Elixir's KeyError, every argument evaluated; Map.replace,
-              # the record as it is.)
-              if field == none and key != "" and length(args) == 3 and n == "Map.update!" do some(fail(e, "Map.update! of a key the map has not, :" <> key <> ", always raises KeyError: its keys are " <> Enum.join(Enum.map(d.fields, fn fd -> fd.name end), ", "))) else
-              if field == none and key != "" and length(args) == 3 and n in ["Map.replace!", "Map.replace"] do
-                case ex(c, Enum.at(args, 2, nojson()), scope, "", false, next) do
+              # Elixir's KeyError, every argument evaluated, the function
+              # Map.update! is given never called; Map.replace, the record
+              # as it is.)
+              if field == none and key != "" and length(args) == 3 and n in ["Map.replace!", "Map.replace", "Map.update!"] do
+                # (The function, never called, takes the type of one of
+                # the record's fields its body types with, as one given to
+                # update a field would.)
+                given = Enum.at(args, 2, nojson())
+                fitting = if n != "Map.update!" do none else Enum.find(d.fields, fn fd -> quietly(c, given, scope, "fn[" <> fd.type <> "," <> fd.type <> "]", next) != none end) end
+                case ex(c, given, scope, case fitting do
+                  some(fd) -> "fn[" <> fd.type <> "," <> fd.type <> "]"
+                  none -> ""
+                end, false, next) do
                   error(s) -> some(error(s))
                   ok({_, after}) ->
-                    here.((if n == "Map.replace" do "kept:" else "raised:" end) <> key <> ":" <> rec)
+                    # (The function given the field's type for the
+                    # compiler, of the field it fits: AlchemTagged.)
+                    case fitting do
+                      some(fd) -> here.("unupdated:" <> key <> ":" <> rec <> ":" <> AlchemTagged.record_field(fd.name))
+                      none -> here.((if n == "Map.replace" do "kept:" else "raised:" end) <> key <> ":" <> rec)
+                    end
                     some(typed(t, after))
                 end
               else
@@ -8157,7 +8170,6 @@ defmodule AlchemTyping do
                       end
                   end
                 end
-              end
               end
               end
               end
