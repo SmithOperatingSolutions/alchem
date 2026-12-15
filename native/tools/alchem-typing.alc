@@ -2791,7 +2791,12 @@ defmodule AlchemTyping do
   # of values of several types: as a map of such values is (-54 value).
   def mixed_list_noted(c: Ctx, e: AlchemJson.J, scope: map[string, string], f: Flow): boolean do
     given = its(e, "Args")
-    shapes0 = Enum.uniq(Enum.map(given, fn v -> shape_of(c, v, scope, f) end))
+    # (Of fewer than two values, or with a tail, it is none: their shapes,
+    # each a value typed again, are not asked. Each value's shape is asked
+    # once.)
+    if length(given) < 2 or not null?(e, "Right") do false else
+    each = Enum.map(given, fn v -> shape_of(c, v, scope, f) end)
+    shapes0 = Enum.uniq(each)
     # (Atoms among plain values are of the type atom, as in listed_noted;
     # values of several plain types, [-3, "hi", :ok], a union of them.)
     plains = ["integer", "float", "string", "boolean"]
@@ -2801,9 +2806,9 @@ defmodule AlchemTyping do
     # (Values of one type among nils, [1, nil, 3]: an option of it, as
     # nil_listed has them, not a union that happens to hold both.)
     nils = Enum.any?(given, fn v -> nil_literal?(v) end)
-    rest_shapes = Enum.uniq(Enum.map(Enum.filter(given, fn v -> not nil_literal?(v) end), fn v -> shape_of(c, v, scope, f) end))
+    rest_shapes = Enum.uniq(Enum.flat_map(Enum.zip(given, each), fn {v, sh} -> if nil_literal?(v) do [] else [sh] end end))
     optional = nils and length(rest_shapes) == 1 and hd(rest_shapes) in ["integer", "float", "string", "boolean"]
-    if optional or length(given) < 2 or not null?(e, "Right") or "" in shapes or length(shapes) < 2 or list_typed?(c, e, scope, f) do false else
+    if optional or "" in shapes or length(shapes) < 2 or list_typed?(c, e, scope, f) do false else
       case declared_holding(c, given, scope, f) do
         some(held) -> note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), "value\u{1F}list\u{1F}=list[" <> held <> "]", -54))
         none ->
@@ -2811,6 +2816,7 @@ defmodule AlchemTyping do
             note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), "value\u{1F}list\u{1F}\u{1E}" <> Enum.join(shapes, " | "), -54))
           end
       end
+    end
     end
   end
   def list_typed?(c: Ctx, e: AlchemJson.J, scope: map[string, string], f: Flow): boolean do
