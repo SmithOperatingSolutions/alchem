@@ -11869,6 +11869,11 @@ defmodule AlchemTyping do
         # (Of its own key, atoms:, under a union and a type variable a later
         # call may note, 1 here: those stand over it, inferred.)
         if atoms or atom_lists do note(c, Note.named("atoms:" <> key, [if atoms do "atom" else "list[atom]" end])) else
+        # (Functions of one arity, fn -> 1 end here and fn -> "s" end there:
+        # a function whose types where they differ are type variables,
+        # fn[f1_0], fn_joined.)
+        joined_fn = fn_joined(given, i)
+        if joined_fn != "" do note(c, Note.named("union:" <> key, [joined_fn])) else
         if told_noted(c, fun, i, key, given) do true else
         # (Replies that are not all plain values, a list here and a tuple
         # there: of a union of them, written into the module: probe_noted.)
@@ -11880,7 +11885,20 @@ defmodule AlchemTyping do
         end
         end
         end
+        end
     end
+    end
+  end
+  # Function types of one arity given to the parameter i: the type whose
+  # positions where they differ are type variables of their own (fn[f1_0]
+  # for fn[integer] and fn[string]); "" where they are not such.
+  def fn_joined(given: list[string], i: integer): string do
+    parts = Enum.map(given, fn t -> split(t) end)
+    arities = Enum.uniq(Enum.map(parts, fn {_, args} -> length(args) end))
+    if length(given) < 2 or Enum.any?(parts, fn {head, _} -> head != "fn" end) or length(arities) != 1 or not Enum.all?(given, fn t -> concrete?(t) end) do "" else
+      count = hd(arities)
+      columns = Enum.map(Enum.to_list(0..(count - 1)), fn j -> Enum.uniq(Enum.map(parts, fn {_, args} -> Enum.at(args, j, "") end)) end)
+      "fn[" <> Enum.join(Enum.map(Enum.with_index(columns), fn {col, j} -> if length(col) == 1 do hd(col) else "f" <> Integer.to_string(i + 1) <> "_" <> Integer.to_string(j) end end), ",") <> "]"
     end
   end
   # A parameter a clause's literal typed (def kind(""), a string) of a
@@ -12401,7 +12419,13 @@ defmodule AlchemTyping do
       # (An fn given where an earlier call typed the function it takes:
       # typed as that one, fn _ -> {:error, :never} end of a result.)
       given_want = if tx(a, "Kind") == "lambda" and String.starts_with?(tx(p, "Type"), "fn[") do tx(p, "Type") else "" end
-      case ex(c, a, Map.put(scope, "#guess-fn", ""), given_want, false, f) do
+      # (Or, where it is not of that type, fn -> "s" end where another
+      # call gave fn -> 1 end: of its own, which mixed_noted joins.)
+      typed = case ex(c, a, Map.put(scope, "#guess-fn", ""), given_want, false, f) do
+        error(s) -> if given_want == "" do error(s) else ex(c, a, Map.put(scope, "#guess-fn", ""), "", false, f) end
+        made -> made
+      end
+      case typed do
         ok({t, _}) ->
           if told_given(c, fun, a, i, t) do true else
           # (A parameter only an empty list typed, params-empty: of what
