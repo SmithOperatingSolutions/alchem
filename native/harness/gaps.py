@@ -55,7 +55,7 @@ DIFFERENCES=ROOT/'harness/gaps-differences.tsv'
 # function an integer where its written type asks a function, which the
 # compiler refuses, and a refused program is asked of Elixir as written,
 # which with its types is no Elixir program.)
-LISTED=197
+LISTED=196
 OWN=644
 # Why a listed program differs. Each is wrong (a value Elixir does not give,
 # or one where Elixir fails: to mend), refused (Elixir gives a value and the
@@ -63,8 +63,6 @@ OWN=644
 # compiler's program says something else: to mend) or documented (a spec or
 # docs/elixir-parity.md records it).
 CAUSES={
-    # Wrong values: the compiler's program gives a value Elixir does not, or one where Elixir fails.
-    'rescue-message':('wrong','a rescue arm that is a name alone, m ->, binds the failure\'s message; Elixir\'s binds the exception'),
     'shift-64-bit':('documented','a shift whose result does not fit 64 bits fails with integer overflow, as + and * do; Elixir\'s integer grows (docs/elixir-parity.md)'),
     # Refused: Elixir gives a value and the program is not compiled.
     'unreachable-arm':('refused','a case arm no value reaches (after _, or a second arm of one value) is refused, "unreachable case branch"; Elixir warns and runs'),

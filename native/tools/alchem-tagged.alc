@@ -177,6 +177,11 @@ defmodule AlchemTagged do
       applied(text, Enum.sort_by(taken ++ declared, fn e -> edit_order(e) end))
     end
   end
+  # A message binding uses a guard so the compiler leaves it as text.
+  def message_guard(text: string, at: integer): list[Edit] do
+    arrow = arrow_at(text, at)
+    if AlchemLexer.starts?(text, arrow, "->") do [%Edit{start: arrow, stop: arrow, text: " when true "}] else [] end
+  end
   # A rescue arm's name made Elixir's exception of the failure (-64,
   # AlchemTyping.rescued_branch): the arm takes the message as name__r and
   # binds the name where its body starts, to the library's exception of
@@ -200,7 +205,7 @@ defmodule AlchemTagged do
       first = if alone do skip_blank(text, line_end + 1) else skip_blank(text, after) end
       made = rescued_made(own)
       # (A comment before the body: bound where the arrow is.)
-      [%Edit{start: at, stop: stop, text: own <> "__r"},
+      [%Edit{start: at, stop: stop, text: own <> "__r when true"},
        if AlchemLexer.byte(text, first) == 35 do %Edit{start: after, stop: after, text: " " <> made} else %Edit{start: first, stop: first, text: made <> "; "} end]
     end
   end
@@ -3025,7 +3030,7 @@ defmodule AlchemTagged do
     here0 = Enum.filter(noted, fn {_, line, column, _, _} -> not ({line, column} in used) end)
     # (A rescued name the arm binds again under its own name (-64 with the
     # arm's name for it) is renamed by that edit alone, not also by -49.)
-    rescued_at = Enum.flat_map(here0, fn {_, line, column, _, fields} -> if fields == -64 do [{line, column}] else [] end end)
+    rescued_at = Enum.flat_map(here0, fn {_, line, column, name, fields} -> if fields == -64 and name != "" do [{line, column}] else [] end end)
     here = Enum.filter(here0, fn {_, line, column, _, fields} -> fields != -49 or not ({line, column} in rescued_at) end)
     values = Enum.flat_map(Enum.uniq(here), fn {_, line, column, constructor, fields} -> if fields < 0 do [] else value_edits(text, offset(text, starts, line, column), constructor, fields) end end)
     calls = Enum.flat_map(Enum.uniq(here), fn {_, line, column, constructor, fields} -> if fields == -1 do served_edits(text, starts, exprs, offset(text, starts, line, column), constructor) else [] end end)
@@ -3079,7 +3084,7 @@ defmodule AlchemTagged do
                       # types: a -13 of it too is left.)
                       if fields == -13 or fields == -99 do (if fields == -99 do refutable_lambda_edits(text, at, Enum.map(String.split(constructor, "\u{1E}"), fn typ -> compiled_type(typ, module, tables) end)) else (if Enum.any?(here, fn {_, l2, c2, _, f2} -> f2 == -99 and l2 == line and c2 == column end) do [] else typed_lambda_edits(text, at, Enum.map(String.split(constructor, "\u{1E}"), fn typ -> compiled_type(typ, module, tables) end)) end) end) else
                         if fields == -16 do child_map_edits(text, at, constructor) else
-                          if fields == -64 do rescued_edits(text, at, constructor) else
+                          if fields == -64 do if constructor == "" do message_guard(text, at) else rescued_edits(text, at, constructor) end else
                           if fields == -49 do rename_edits(text, at, constructor) else
                             if fields == -52 do inferred_edits(text, at, constructor, module, tables) else [] end
                           end

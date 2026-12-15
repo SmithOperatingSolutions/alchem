@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Streams and lazy ranges (spec/alchem-sets-streams.md): every program runs as the pinned compiler runs it.
+"""Streams and lazy ranges (spec/alchem-sets-streams.md): the pinned programs, with sort_by's effect order recorded from Elixir.
 
 A program that fails ends with status 1, as Elixir's scripts do, where the
 reference's ended with 2 (elixir_forms.ended)."""
@@ -650,7 +650,7 @@ RUNS=[('defmodule Main do\n\n  def main() do\nst = Stream.map([1, 2, 3], fn x ->
   '  end\n'
   'end\n',
   0,
-  b'made 1\nmade 2\nmade 3\nf 1\nf 2\nf 3\n[3, 2, 1]\n',
+  b'made 1\nf 1\nmade 2\nf 2\nmade 3\nf 3\n[3, 2, 1]\n',
   b''),
  ('defmodule Main do\n'
   '  def main() do\n'
@@ -1208,7 +1208,7 @@ def verify(compiler):
         for source in REJECTS:
             result=subprocess.run([str(compiler)],input=source.encode(),capture_output=True,env={'PATH':''},timeout=60)
             assert (result.returncode,result.stdout)==(65,b''),(source,result.returncode)
-    print(f'PASS streams: {len(RUNS)} programs run as the pinned compiler runs them, {len(REJECTS)} rejected; the stream type, Stream, Enum reading streams and ranges as they give, the order of effects, resources, failures and their traces, for and in, File.stream!, long streams in constant memory')
+    print(f'PASS streams: {len(RUNS)} programs matched their recorded answers, {len(REJECTS)} rejected; the stream type, Stream, Enum reading streams and ranges as they give, the order of effects, resources, failures and their traces, for and in, File.stream!, long streams in constant memory')
 
 
 if __name__=='__main__':verify(Path(sys.argv[1]).resolve())

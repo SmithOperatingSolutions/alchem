@@ -539,18 +539,71 @@
       none -> raise("out of bounds error")
     end
   end
-# o_sort sorts by g, "x is less than y", with the pinned runtime's stable
-# sort (Go's slices.SortStableFunc: insertion sort over blocks of 20, then
-# SymMerge), which the compiler has as machine code that sorts a copy in
-# place (Enum.o_stable): g is called with the same pairs in the same order,
-# so a g that is no order (a sorter that is not one, floats with NaN) gives
-# the same list. For sort/2 one element is less than another when the other
-# may not come before it, and the sorter is asked as the pinned comparison
-# asks it.
-#: sort/2 needs o_sort/2
-  def sort(items: list[a], f: fn[a, a, boolean]): list[a] do
-    Enum.o_sort(items, fn x, y -> if f(y, x) do f(x, y) and false else true end end)
+# As in lists:sort/2, the first comparison chooses the direction of
+# every run. Keep the current run backwards and hold one item aside to
+# begin the next. Compare while reading so stream effects stay in order.
+#: sort/2 needs reduce/3
+  def sort(items: stream[a], f: fn[a, a, boolean]): list[a] do
+    start: tuple[list[a], list[list[a]], option[a], boolean] = {[], [], none, true}
+    state = Enum.reduce(items, start, fn z, acc ->
+      o_insert(z, elem(acc, 0), elem(acc, 1), elem(acc, 2), elem(acc, 3), f)
+    end)
+    o_finish(state, f)
   end
+  defp o_insert(z: a, run: list[a], runs: list[list[a]], pending: option[a], up: boolean, f: fn[a, a, boolean]): tuple[list[a], list[list[a]], option[a], boolean] do
+    case run do
+      [] -> {[z], runs, pending, up}
+      [x] -> {[z, x], runs, pending, f(x, z)}
+      [y, x | rest] ->
+        if f(y, z) == up do {[z | run], runs, pending, up} else
+          if f(x, z) == up do {[y, z, x | rest], runs, pending, up} else
+            if rest == [] do {[y, x, z], runs, pending, up} else
+              case pending do
+                none -> {run, runs, some(z), up}
+                some(v) -> {if f(v, z) == up do [z, v] else [v, z] end, [run | runs], none, up}
+              end
+            end
+          end
+        end
+    end
+  end
+  defp o_finish(state: tuple[list[a], list[list[a]], option[a], boolean], f: fn[a, a, boolean]): list[a] do
+    runs = [elem(state, 0) | elem(state, 1)]
+    all = case elem(state, 2) do
+      none -> runs
+      some(v) -> [[v] | runs]
+    end
+    merged: list[list[a]] = []
+    o_pass(all, merged, true, elem(state, 3), f)
+  end
+# Each pass reverses both the order of the runs and their contents.
+# Always ask about the earlier run first, including on a backwards pass.
+  defp o_pass(runs: list[list[a]], done: list[list[a]], swapped: boolean, backwards: boolean, f: fn[a, a, boolean]): list[a] do
+    empty: list[list[a]] = []
+    case runs do
+      [] -> o_pass(done, empty, not swapped, not backwards, f)
+      [run] ->
+        if done == [] do if backwards do Enum.reverse(run) else run end else
+          o_pass([Enum.reverse(run) | done], empty, not swapped, not backwards, f)
+        end
+      [a1, a2 | rest] ->
+        out: list[a] = []
+        both = if swapped do o_merge(a2, a1, out, backwards, f) else o_merge(a1, a2, out, backwards, f) end
+        o_pass(rest, [both | done], swapped, backwards, f)
+    end
+  end
+  defp o_merge(left: list[a], right: list[a], out: list[a], backwards: boolean, f: fn[a, a, boolean]): list[a] do
+    case left do
+      [] -> Enum.reverse(right) ++ out
+      [x | xs] ->
+        case right do
+          [] -> Enum.reverse(left) ++ out
+          [y | ys] ->
+            if f(x, y) == backwards do o_merge(left, ys, [y | out], backwards, f) else o_merge(xs, right, [x | out], backwards, f) end
+        end
+    end
+  end
+# The built-in orders use the compiler's stable sort with a strict comparison.
 #: o_sort/2 needs reduce/3 Kernel._carrying/2
   def o_sort(items: list[a], g: fn[a, a, boolean]): list[a] do Enum.o_stable(items, g) end
   def o_least(s: stream[a], l: fn[a, a, boolean]): option[a] do
@@ -1013,14 +1066,29 @@
   def into(items: map[k, v], target: map[j, w], f: fn[tuple[k, v], tuple[j, w]]): map[j, w] do
     Enum.into(Map.to_list(items), target, f)
   end
-#: max/3 needs o_sort/2
+# A range's last element may fall short of its written bound. For a
+# nonempty range Elixir asks the sorter once, even for a single element.
+#: o_endpoint/2 needs Range._low/1 Range._high/1
+  def o_endpoint(r: Range, f: fn[integer, integer, boolean]): integer do
+    last = if r.step > 0 do Range._high(r) else Range._low(r) end
+    if f(r.first, last) do r.first else last end
+  end
+#: max/3 needs Range.size/1 o_endpoint/2 o_sort/2
+  def max(r: Range, f: fn[integer, integer, boolean], empty: fn[integer]): integer do
+    if Range.size(r) == 0 do empty() else Enum.o_endpoint(r, f) end
+  end
+#: max/3 form 3 needs o_sort/2
   def max(items: stream[a], f: fn[a, a, boolean], empty: fn[a]): a do
     case Enum.o_least(items, fn x, y -> not f(y, x) end) do
       some(x) -> x
       none -> empty()
     end
   end
-#: min/3 needs max/3
+#: min/3 needs Range.size/1 o_endpoint/2 o_sort/2
+  def min(r: Range, f: fn[integer, integer, boolean], empty: fn[integer]): integer do
+    if Range.size(r) == 0 do empty() else Enum.o_endpoint(r, f) end
+  end
+#: min/3 form 3 needs max/3
   def min(items: stream[a], f: fn[a, a, boolean], empty: fn[a]): a do Enum.max(items, f, empty) end
 #: zip/1 needs Kernel._zipped/1
   def zip(lists: list[list[a]]): list[Binary.Zipped__tagged[a]] do
@@ -1046,6 +1114,14 @@
 # a map, a set, a range or a stream as the list of its elements, which is
 # when the pinned function too reads everything before it compares; the
 # forms over a stream are the functions that compare while they read.
+#: o_pairs/2 needs o_sort/2 reduce/3
+  def o_pairs(i: stream[a], f: fn[a, b]): list[tuple[b, a]] do
+    start: list[tuple[b, a]] = []
+    Enum.reverse(Enum.reduce(i, start, fn x, acc -> [{f(x), x} | acc] end))
+  end
+  def o_sorted(pairs: list[tuple[b, a]], less: fn[b, b, boolean]): list[a] do
+    Enum.map(Enum.o_sort(pairs, fn x, y -> less(elem(x, 0), elem(y, 0)) end), fn p -> elem(p, 1) end)
+  end
 #: o_keys/3 needs o_sort/2
   def o_keys(i: list[a], k: list[b], l: fn[b, b, boolean]): list[a] do
     n = length(i)
@@ -1099,9 +1175,17 @@
     l: fn[ord, ord, boolean] = Enum.o_dir(o, fn x, y -> x < y end)
     Enum.o_sort(i, l)
   end
-#: max/2 needs o_sort/2
+#: max/2 needs Range.size/1 o_endpoint/2 o_sort/2
+  def max(r: Range, f: fn[integer, integer, boolean]): integer do
+    if Range.size(r) == 0 do raise("empty error") else Enum.o_endpoint(r, f) end
+  end
+#: max/2 form 5 needs o_sort/2
   def max(i: stream[a], f: fn[a, a, boolean]): a do Enum.o_first(i, fn x, y -> not f(y, x) end) end
-#: min/2 needs o_sort/2
+#: min/2 needs Range.size/1 o_endpoint/2 o_sort/2
+  def min(r: Range, f: fn[integer, integer, boolean]): integer do
+    if Range.size(r) == 0 do raise("empty error") else Enum.o_endpoint(r, f) end
+  end
+#: min/2 form 5 needs o_sort/2
   def min(i: stream[a], f: fn[a, a, boolean]): a do Enum.o_first(i, fn x, y -> not f(y, x) end) end
 #: max/2 form 2 needs o_sort/2
   def max(i: stream[ord], e: fn[ord]): ord do
@@ -1117,7 +1201,11 @@
       none -> e()
     end
   end
-#: sort_by/2 needs o_keys/3
+#: sort_by/2 needs o_pairs/2
+  def sort_by(i: stream[a], f: fn[a, ord]): list[a] do
+    Enum.o_sorted(Enum.o_pairs(i, f), fn x, y -> x < y end)
+  end
+#: sort_by/2 form 2 needs o_keys/3
   def sort_by(i: list[a], f: fn[a, ord]): list[a] do Enum.o_keys(i, Enum.map(i, f), fn x, y -> x < y end) end
 #: max_by/2 needs o_keys/3
   def max_by(i: stream[a], f: fn[a, ord]): a do Enum.o_by(i, f, fn x, y -> y < x end) end
@@ -1138,14 +1226,18 @@
       none -> raise("empty error")
     end
   end
-#: sort_by/3 needs sort/2
+#: sort_by/3 needs sort/2 o_pairs/2
+  def sort_by(i: stream[a], f: fn[a, b], o: fn[b, b, boolean]): list[a] do
+    Enum.map(Enum.sort(Enum.o_pairs(i, f), fn x, y -> o(elem(x, 0), elem(y, 0)) end), fn x -> elem(x, 1) end)
+  end
+#: sort_by/3 form 3 needs sort/2
   def sort_by(i: list[a], f: fn[a, b], o: fn[b, b, boolean]): list[a] do
     Enum.map(Enum.sort(Enum.map(i, fn x -> {f(x), x} end), fn x, y -> o(elem(x, 0), elem(y, 0)) end), fn x -> elem(x, 1) end)
   end
-#: sort_by/3 form 2 needs o_keys/3
-  def sort_by(i: list[a], f: fn[a, ord], o: atom): list[a] do
+#: sort_by/3 form 2 needs o_pairs/2
+  def sort_by(i: stream[a], f: fn[a, ord], o: atom): list[a] do
     l: fn[ord, ord, boolean] = Enum.o_dir(o, fn x, y -> x < y end)
-    Enum.o_keys(i, Enum.map(i, f), l)
+    Enum.o_sorted(Enum.o_pairs(i, f), l)
   end
 #: max_by/3 needs o_sort/2
   def max_by(i: stream[a], f: fn[a, b], s: fn[b, b, boolean]): a do
@@ -1170,6 +1262,15 @@
   def max(i: list[ord]): ord do Enum.o_first(i, fn x, y -> y < x end) end
 #: min/1 form 2 needs min/1
   def min(i: list[ord]): ord do Enum.o_first(i, fn x, y -> x < y end) end
+#: sort/2 form 3 needs sort/2 Stream.map/2
+  def sort(i: list[a], f: fn[a, a, boolean]): list[a] do
+    Enum.sort(Stream.map(i, fn x -> x end), f)
+  end
+#: sort_by/3 form 4 needs o_keys/3
+  def sort_by(i: list[a], f: fn[a, ord], o: atom): list[a] do
+    l: fn[ord, ord, boolean] = Enum.o_dir(o, fn x, y -> x < y end)
+    Enum.o_keys(i, Enum.map(i, f), l)
+  end
 #: max/2 form 3 needs max/2
   def max(i: list[a], f: fn[a, a, boolean]): a do Enum.o_first(i, fn x, y -> not f(y, x) end) end
 #: min/2 form 3 needs min/2

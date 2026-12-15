@@ -7161,7 +7161,8 @@ defmodule AlchemTyping do
     # was. An exception of the program's the arm takes is given an arm of
     # its own before it, which makes it the library's exception of its
     # module and message: own_rescued.)
-    if Map.get(marked, name <> "#rescued", "") != "1" or not AlchemJson.null?(g(arm, "Guard")) or tx(g(arm, "Pattern"), "Kind") == "in" or Enum.any?(calls_within(g(arm, "Body")), fn call -> tx(call, "Name") == "reraise" end) do marked else
+    if Map.get(marked, name <> "#rescued", "") != "1" or not AlchemJson.null?(g(arm, "Guard")) or tx(g(arm, "Pattern"), "Kind") == "in" do marked else
+      reraised = Enum.any?(calls_within(g(arm, "Body")), fn call -> tx(call, "Name") == "reraise" end)
       trial = Map.put(Map.put(branch, name, "Kernel.Raised"), name <> "#rescued", "2")
       nothing: list[Note] = []
       scratch = held(Agent.start(fn -> nothing end))
@@ -7175,9 +7176,10 @@ defmodule AlchemTyping do
         error(_) -> if now.yield == "" do walked else block(%Ctx{c | notes: scratch}, prepared(its(arm, "Body"), st), trial, "void", %Flow{now | yield: ""}) end
       end
       Agent.stop(scratch)
+      # A guard keeps the raw message for a reraise or a body that takes
+      # text. An unguarded name now asks the compiler for the exception.
       case apart do
-        error(_) -> marked
-        ok(_) ->
+        ok(_) when not reraised ->
           # (With the arm's own name for it where it shadows one bound before,
           # #355.)
           own = case Map.get(branch, name <> "#name") do
@@ -7186,6 +7188,9 @@ defmodule AlchemTyping do
           end
           note(c, Note.tagged(current_source(c), num(pj, "Line"), num(pj, "Column"), own, -64))
           trial
+        _ ->
+          note(c, Note.tagged(current_source(c), num(pj, "Line"), num(pj, "Column"), "", -64))
+          marked
       end
     end
   end

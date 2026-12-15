@@ -6490,7 +6490,7 @@ COVER=[({'lib/extra.alc': 'defmodule Extra do\n  def twice(n: integer): integer 
                     '      div(10, n)\n'
                     '    rescue\n'
                     '      "division by zero" -> -1\n'
-                    '      m ->\n'
+                    '      m when true ->\n'
                     '        String.length(m)\n'
                     '    after\n'
                     '      IO.write("")\n'
@@ -7026,6 +7026,18 @@ OWN=[(own(['x = String.length("abc") + 297','y = b[1, x]','IO.puts(Integer.to_st
      # 128 values, the most a b[...] of values takes, the last no byte.
      (own(['x = String.length("abc")','y = b['+', '.join(['x']*127)+', x + 253]','IO.puts(Integer.to_string(Enum.count(y)))']),2,b'',b'<stdin>:4:11: byte must be between 0 and 255\n  at M.main (<stdin>:4)\n'),
      (own(['x = String.length("abc")','y = b['+', '.join(['x']*127)+', x + 252]','IO.puts(Integer.to_string(Enum.count(y)))']),0,b'128\n',b'')]
+
+
+# These pinned programs test the raw message of a failure. Keep the
+# guarded form in RUNS too, which windows-examples.py reads directly.
+def messages(program):
+    source,status,out,err=program
+    source=source.replace('rescue\n      m ->','rescue\n      m when true ->').replace('rescue m ->','rescue m when true ->')
+    return source,status,out,err
+
+
+RUNS=list(map(messages,RUNS))
+OWN=list(map(messages,OWN))
 
 
 def ranges(lines):
