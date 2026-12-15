@@ -746,7 +746,7 @@ alx> Enum.chunk_every([5, 6, 7, 8], 3, 1)
 Enum.chunk_while(enum[a], s, fn[a,s,tuple[option[c],s]], fn[s,option[c]]) -> list[c]
 ```
 
-Splits into chunks under the control of a state. The step function takes an element and the state and returns {emit, next_state}, where emit is some(chunk) to produce a chunk or none; the last function may produce one more chunk from the final state.
+The step function takes an item and the state. Return {:cont, chunk, state} to emit a chunk, {:cont, state} to continue or {:halt, state} to stop. The final function runs once, even after a halt, and returns either :cont tuple. Alchem also accepts {some(chunk), state} or {none, state} with a final function returning some(chunk) or none.
 
 ```elixir
 alx> Enum.chunk_while([1, 2, 6, 7, 20], Enum.take([0], 0), fn n, run ->
