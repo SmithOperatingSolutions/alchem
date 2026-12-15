@@ -48,7 +48,7 @@ REFUSED = 'refused: '
 # written with Elixir's functions, showing differences of causes listed
 # already, chunk-while and ansi-format-text. The messages mended beside
 # them struck 56.)
-LISTED = 109
+LISTED = 96
 # Why a listed case differs, and what the difference is. Each is wrong (a
 # value Elixir does not give, or one where Elixir fails: to mend), message
 # (both fail, and alchem's failure says something else: to mend) or
