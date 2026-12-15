@@ -640,16 +640,15 @@ RUNS=[('defmodule P do\n'
   'end\n',
   0,
   b'cannot cycle over an empty enumerable\nthe list is empty\nthe list is empty\nthe list is empty\nthe list is empty\nduplicate needs a count betwee'
-  b'n 0 and 67108864\nString.normalize takes :nfc, :nfd, :nfkc or :nfkd\nString.splitter needs patterns that are not empty\nthe case mode is :defau'
-  b'lt, :ascii, :greek or :turkic, not :other\nthe case mode is :default, :ascii, :greek or :turkic, not :other\nthe case mode is :default, :ascii'
-  b', :greek or :turkic, not :other\nduplicate needs a nonnegative count and a result under 1 GiB\nerrors were found at the given arguments:\n\n  * '
-  b'2nd argument: not an integer in the range 2 through 36\n\nerrors were found at the given arguments:\n\n  * 2nd argument: not an integer in the r'
-  b'ange 2 through 36\n\n"zz" is not an integer\n"zz" is not an integer\n"" is not an integer\n"9223372036854775808" is not an integer\n"a\\tb\xc3\xa9\\"" is '
-  b'not an integer\n"x" is not a float\nno failure\nerrors were found at the given arguments:\n\n  * 2nd argument: not an integer in the range 2 thro'
-  b'ugh 36\n\nerrors were found at the given arguments:\n\n  * 2nd argument: not an integer in the range 2 through 36\n\nerrors were found at the give'
-  b'n arguments:\n\n  * 2nd argument: not an integer in the range 2 through 36\n\nerrors were found at the given arguments:\n\n  * 2nd argument: not a'
-  b'n integer in the range 2 through 36\n\nno function clause matching in Integer.digits/2\nno function clause matching in Integer.undigits/2\ndigit'
-  b' out of range for the base\ndigit out of range for the base\ninteger overflow\n',
+  b'n 0 and 67108864\nString.normalize takes :nfc, :nfd, :nfkc or :nfkd\nString.splitter needs patterns that are not empty\nno failure\nno function '
+  b'clause matching in String.upcase/2\nno function clause matching in String.downcase/2\nduplicate needs a nonnegative count and a result under 1'
+  b' GiB\nerrors were found at the given arguments:\n\n  * 2nd argument: not an integer in the range 2 through 36\n\nerrors were found at the given a'
+  b'rguments:\n\n  * 2nd argument: not an integer in the range 2 through 36\n\n"zz" is not an integer\n"zz" is not an integer\n"" is not an integer\n"9'
+  b'223372036854775808" is not an integer\n"a\\tb\xc3\xa9\\"" is not an integer\n"x" is not a float\nno failure\nerrors were found at the given arguments:\n\n'
+  b'  * 2nd argument: not an integer in the range 2 through 36\n\nerrors were found at the given arguments:\n\n  * 2nd argument: not an integer in t'
+  b'he range 2 through 36\n\nerrors were found at the given arguments:\n\n  * 2nd argument: not an integer in the range 2 through 36\n\nerrors were fo'
+  b'und at the given arguments:\n\n  * 2nd argument: not an integer in the range 2 through 36\n\nno function clause matching in Integer.digits/2\nno '
+  b'function clause matching in Integer.undigits/2\ndigit out of range for the base\ndigit out of range for the base\ninteger overflow\n',
   b''),
  ('defmodule P do\n'
   '  def p0(): integer do\n'
