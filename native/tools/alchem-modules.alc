@@ -14,7 +14,14 @@ defmodule AlchemModules do
   # to the end that closes it (do and fn open one, end closes it). A text
   # that does not scan is read by its lines.
   def spans(text: string): list[tuple[string, integer, integer]] do
-    case AlchemLexer.scan(text) do
+    spans_scanned(text, AlchemLexer.scan(text))
+  end
+  # (kept: what scan gave of a text before, used where it is this text.)
+  def spans_kept(text: string, kept: AlchemLexer.Scanned): list[tuple[string, integer, integer]] do
+    spans_scanned(text, elem(AlchemLexer.scan_kept(text, kept), 0))
+  end
+  def spans_scanned(text: string, scanned: result[tuple[list[AlchemLexer.Token], list[AlchemLexer.Comment]], string]): list[tuple[string, integer, integer]] do
+    case scanned do
       error(_) -> line_spans(text)
       ok({tokens, _}) ->
         lines = String.split(text, "\n")
@@ -398,14 +405,19 @@ defmodule AlchemModules do
   # only those of a function that binds the name (name =, name <-, or a
   # parameter) are. A call some(...), an atom, a key, a field and a def's
   # name are left as they are.
-  def options_renamed(text: string, script: boolean): string do
-    if not String.contains?(text, "some") and not String.contains?(text, "none") do text else
-      case AlchemLexer.scan(text) do
+  def options_renamed(text: string, script: boolean): string do elem(options_renamed_kept(text, script, AlchemLexer.unscanned()), 0) end
+  # (kept: what scan gave of a text before, used where it is this
+  # text: AlchemLexer.scan_kept.)
+  def options_renamed_kept(text: string, script: boolean, kept: AlchemLexer.Scanned): tuple[string, AlchemLexer.Scanned] do
+    if not String.contains?(text, "some") and not String.contains?(text, "none") do {text, kept} else
+      {scanned, now} = AlchemLexer.scan_kept(text, kept)
+      made = case scanned do
         error(_) -> text
         ok({tokens, _}) ->
           places = option_places(tokens, script)
           if places == [] do text else option_edited(text, places, "s0me", "n0ne") end
       end
+      {made, now}
     end
   end
   # The tokens of some and none to rename, by line and column.
@@ -526,7 +538,9 @@ defmodule AlchemModules do
     end
   end
   def read(path: string, given: fn[string, result[string, string]]): result[string, string] do
-    read_file = fn(p: string): result[string, string] do
+    # (Each with what the lexer found of it where the last step that lexed
+    # it left it as it is: AlchemLexer.Scanned.)
+    read_file = fn(p: string): result[tuple[string, AlchemLexer.Scanned], string] do
       case given.(p) do
         ok(as_written) ->
           # (Elixir's dbg, first: as the file is written, AlchemDbg.)
@@ -550,19 +564,24 @@ defmodule AlchemModules do
               # before a def on its line is do ... end;: semicolon_defined.)
               # (A field of what a call gives, its function called,
               # hd(fs).run.(x), is bracketed: AlchemLexer.fields_called.)
-              text = options_renamed(native_text(AlchemLexer.fields_called(AlchemLexer.atoms_quoted(AlchemLexer.semicolon_defined(AlchemLexer.nil_elsed(AlchemLexer.formed(receives_bracketed(text0))))))), String.ends_with?(p, ".exs"))
+              # (Each step given what the one before lexed, kept.)
+              {text1, kept1} = AlchemLexer.formed_kept(receives_bracketed(text0), AlchemLexer.unscanned())
+              {text2, kept2} = AlchemLexer.nil_elsed_kept(text1, kept1)
+              {text3, kept3} = AlchemLexer.semicolon_defined_kept(text2, kept2)
+              {text4, kept4} = AlchemLexer.atoms_quoted_kept(text3, kept3)
+              {text, kept} = options_renamed_kept(native_text(AlchemLexer.fields_called(text4)), String.ends_with?(p, ".exs"), kept4)
               extra = imported_dotted(text, p, given)
-              ok(agent_used(operated(ported(siblings_imported(if String.ends_with?(p, ".exs") do tailed(mains_renamed(dotted_with(nested(expanded(text)), extra))) else dotted_with(nested(expanded(text)), extra) end, Path.dirname(p), given)))))
+              ok({agent_used(operated(ported(siblings_imported(if String.ends_with?(p, ".exs") do tailed(mains_renamed(dotted_with(nested(expanded(text)), extra))) else dotted_with(nested(expanded(text)), extra) end, Path.dirname(p), given)))), kept})
             error(why) -> error(why)
           end
         error(why) -> error(why)
       end
     end
     case read_file.(path) do
-      ok(text) ->
+      ok({text, kept}) ->
         if String.ends_with?(path, ".exs") and script?(text) do ok(scripted(text)) else
         # (Its spans found once for both.)
-        all = spans(text)
+        all = spans_kept(text, kept)
         if not several_of?(all, text) and not called_of?(all, text) do ok(text) else
           base = List.last(String.split(path, "/"), path)
           case unit_of(all, text, primary_of(all, text), true, base) do
@@ -575,9 +594,9 @@ defmodule AlchemModules do
         {file, name} = within(path)
         if file == "" do error(why) else
           case read_file.(file) do
-            ok(text) ->
+            ok({text, kept}) ->
               base = List.last(String.split(file, "/"), file)
-              all = spans(text)
+              all = spans_kept(text, kept)
               case (if several_of?(all, text) do unit_of(all, text, name, false, base) else none end) do
                 some(made) -> ok(made)
                 none -> error(why)

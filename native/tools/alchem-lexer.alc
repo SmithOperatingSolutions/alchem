@@ -551,6 +551,26 @@ defmodule AlchemLexer do
   # --- the scan ---------------------------------------------------------------
 
   # The tokens and comments of a text, or "line:column: message".
+  # A text and what scan gives of it (known: whether it was lexed), kept
+  # from one step of reading a file to the next (AlchemModules.read): a
+  # step given the text that was lexed uses what was found, and one given
+  # another text lexes it.
+  struct Scanned do
+    text: string
+    known: boolean
+    found: result[tuple[list[Token], list[Comment]], string]
+  end
+  def unscanned(): Scanned do
+    nothing: result[tuple[list[Token], list[Comment]], string] = error("")
+    %Scanned{text: "", known: false, found: nothing}
+  end
+  # What scan gives of the text, and what is kept of it after.
+  def scan_kept(text: string, kept: Scanned): tuple[result[tuple[list[Token], list[Comment]], string], Scanned] do
+    if kept.known and kept.text == text do {kept.found, kept} else
+      found = scan(text)
+      {found, %Scanned{text: text, known: true, found: found}}
+    end
+  end
   def scan(source: string): result[tuple[list[Token], list[Comment]], string] do
     case step(%At{s: source, n: byte_size(source), i: 0, line: 1, col: 1, tokens: [], comments: []}) do
       error(wrong) -> error(wrong)
@@ -890,12 +910,16 @@ defmodule AlchemLexer do
   # scans the text it is given: here the text is scanned once for those
   # that leave it so, and one that writes it anew gives it to the rest as
   # they stand alone.
-  def formed(text: string): string do
+  def formed(text: string): string do elem(formed_kept(text, unscanned()), 0) end
+  # (kept: what scan gave of a text before, used where it is this
+  # text: scan_kept.)
+  def formed_kept(text: string, kept: Scanned): tuple[string, Scanned] do
     defaults = String.contains?(text, "\\\\")
     brackets = bracketed_head?(text)
     clauses = clause_led?(text)
-    if not defaults and not brackets and not clauses do text else
-      case scan(text) do
+    if not defaults and not brackets and not clauses do {text, kept} else
+      {scanned, now} = scan_kept(text, kept)
+      made = case scanned do
         # (None of the three touches a text that does not scan.)
         error(_) -> text
         ok({tokens, _}) ->
@@ -907,6 +931,7 @@ defmodule AlchemLexer do
             end
           end
       end
+      {made, now}
     end
   end
   def default_applied(text: string, edits: list[tuple[integer, integer, string]], done: integer, made: string): string do
@@ -1232,12 +1257,17 @@ defmodule AlchemLexer do
   # that is taken so itself. Elsewhere, a statement, it is left as it is.
   # One written on one line with do:, if c, do: v, is given , else: nil
   # after its value where its value is taken so.
-  def nil_elsed(text: string): string do
-    if not Regex.match?(~r/\b(if|unless)\b[^\n]*\bdo(\s|:|$)/, text) do text else
-      case scan(text) do
+  def nil_elsed(text: string): string do elem(nil_elsed_kept(text, unscanned()), 0) end
+  # (kept: what scan gave of a text before, used where it is this
+  # text: scan_kept.)
+  def nil_elsed_kept(text: string, kept: Scanned): tuple[string, Scanned] do
+    if not Regex.match?(~r/\b(if|unless)\b[^\n]*\bdo(\s|:|$)/, text) do {text, kept} else
+      {scanned, now} = scan_kept(text, kept)
+      made = case scanned do
         error(_) -> text
         ok({tokens, comments}) -> nil_elsed_of(text, tokens, comments)
       end
+      {made, now}
     end
   end
   def nil_elsed_of(text: string, tokens: list[Token], comments: list[Comment]): string do
@@ -1597,9 +1627,13 @@ defmodule AlchemLexer do
   # defmodule M do def f, do: 1 end: written as do ... end on the same line,
   # which the compiler reads (it reads a do: to the line's end).
   # A do: whose value opens a block of its own (do, fn) is left as it is.
-  def semicolon_defined(text: string): string do
-    if not String.contains?(text, "do:") or not (String.contains?(text, ";") or Regex.match?(~r/do: [^\n]* end\b/, text)) do text else
-      case scan(text) do
+  def semicolon_defined(text: string): string do elem(semicolon_defined_kept(text, unscanned()), 0) end
+  # (kept: what scan gave of a text before, used where it is this
+  # text: scan_kept.)
+  def semicolon_defined_kept(text: string, kept: Scanned): tuple[string, Scanned] do
+    if not String.contains?(text, "do:") or not (String.contains?(text, ";") or Regex.match?(~r/do: [^\n]* end\b/, text)) do {text, kept} else
+      {scanned, now} = scan_kept(text, kept)
+      made = case scanned do
         error(_) -> text
         ok({tokens, _}) ->
           nothing: list[tuple[integer, integer]] = [{1, 0}]
@@ -1614,6 +1648,7 @@ defmodule AlchemLexer do
             edits -> default_applied(text, Enum.sort_by(edits, fn {start, _, _} -> start end), 0, "")
           end
       end
+      {made, now}
     end
   end
   def semicolon_edits(text: string, firsts: map[integer, integer], tokens: list[Token], found: list[tuple[integer, integer, string]]): list[tuple[integer, integer, string]] do
@@ -1683,7 +1718,10 @@ defmodule AlchemLexer do
   # ASCII, :é and é:, and a key that is an operator, +:, which the lexer
   # reads (key_end) as the string it stands for: written "é": and
   # "+":, with the name as Elixir reads it (identifier_read).
-  def atoms_quoted(text: string): string do
+  def atoms_quoted(text: string): string do elem(atoms_quoted_kept(text, unscanned()), 0) end
+  # (kept: what scan gave of a text before, used where it is this
+  # text: scan_kept.)
+  def atoms_quoted_kept(text: string, kept: Scanned): tuple[string, Scanned] do
     # (Each run beyond ASCII, with the character before it, is asked: the
     # whole text normalized took seconds of a long file.)
     plain = ascii?(text)
@@ -1692,8 +1730,9 @@ defmodule AlchemLexer do
     # colon_marked? and at_marked?, not by a pattern tried at every byte.
     # A character beyond ASCII before a colon, or after one, is only in a
     # text that is not plain.)
-    if not (respelled or colon_marked?(text, 0, byte_size(text)) or at_marked?(text, 0, byte_size(text)) or (not plain and Regex.match?(~r/:[^\x00-\x7F]|[^\x00-\x7F][A-Za-z0-9_@]*[?!]?:\s/, text))) do text else
-      case scan(text) do
+    if not (respelled or colon_marked?(text, 0, byte_size(text)) or at_marked?(text, 0, byte_size(text)) or (not plain and Regex.match?(~r/:[^\x00-\x7F]|[^\x00-\x7F][A-Za-z0-9_@]*[?!]?:\s/, text))) do {text, kept} else
+      {scanned, now} = scan_kept(text, kept)
+      made = case scanned do
         error(_) -> text
         ok({tokens, _}) ->
           nothing: list[tuple[integer, integer]] = [{1, 0}]
@@ -1748,6 +1787,7 @@ defmodule AlchemLexer do
             _ -> default_applied(text, edits, 0, "")
           end
       end
+      {made, now}
     end
   end
   # Whether a colon of the text from i is one of the atoms the compiler
