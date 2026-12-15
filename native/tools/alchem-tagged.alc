@@ -3478,7 +3478,7 @@ defmodule AlchemTagged do
       if close < 0 do [] else
         Enum.flat_map(argument_spans(text, at + 2, close), fn {s, _} ->
           stop = name_end(text, s)
-          if stop > s and AlchemLexer.byte(text, stop) == 58 and AlchemLexer.byte(text, stop + 1) != 58 do [%Edit{start: s, stop: stop + 1, text: ":" <> AlchemLexer.part(text, s, stop) <> " =>"}] else [] end
+          if stop > s and AlchemLexer.byte(text, stop) == 58 and AlchemLexer.byte(text, stop + 1) != 58 do [%Edit{start: s, stop: stop + 1, text: key_atom(AlchemLexer.part(text, s, stop)) <> " =>"}] else [] end
         end)
       end
     end
@@ -3553,9 +3553,9 @@ defmodule AlchemTagged do
     # record_field, which the checker gives after U+001F.)
     quoted = dot >= 0 and AlchemLexer.byte(text, dot + 1) == 34
     stop_name = if quoted do string_end(text, dot + 1) else dot + 1 + byte_size(name) end
-    atom = if quoted do record_atom(name) else ":" <> name end
+    atom = if quoted do record_atom(name) else key_atom(name) end
     if dot < 0 or stop_name < 0 or (not quoted and AlchemLexer.part(text, dot + 1, stop_name) != name) do [] else
-      if String.starts_with?(held, "\u{1F}") do (if quoted do [%Edit{start: dot + 1, stop: stop_name, text: String.trim_leading(held, "\u{1F}")}] else [] end) else
+      if String.starts_with?(held, "\u{1F}") do [%Edit{start: dot + 1, stop: stop_name, text: String.trim_leading(held, "\u{1F}")}] else
       # (Of a map that may be nil, around the Kernel._present( of it;
       # else in brackets of its own, within any wrap of the whole read,
       # to_string(m.key): edit_order.)
@@ -4401,12 +4401,17 @@ defmodule AlchemTagged do
   def map_key_edit(m: map[integer, tuple[string, string, integer]], e: tuple[integer, integer]): Edit do
     {k, _} = e
     {_, raw, at} = item(m, k)
-    %Edit{start: at, stop: at + byte_size(raw) + 1, text: ":" <> raw <> " =>"}
+    %Edit{start: at, stop: at + byte_size(raw) + 1, text: key_atom(raw) <> " =>"}
+  end
+  # A key written name: as its atom; a word of the language in quotes,
+  # :"do", as the compiler takes it.
+  def key_atom(raw: string): string do
+    if raw in ["do", "end", "fn", "when", "and", "or", "not", "in", "after", "else", "catch", "rescue"] do ":\"" <> raw <> "\"" else ":" <> raw end
   end
   def pair_edits(m: map[integer, tuple[string, string, integer]], e: tuple[integer, integer], before: string, behind: string): list[Edit] do
     {k, ends} = e
     {_, raw, at} = item(m, k)
-    [%Edit{start: at, stop: at + byte_size(raw) + 1, text: before <> "{:" <> raw <> ","}, %Edit{start: ends, stop: ends, text: "}" <> behind}]
+    [%Edit{start: at, stop: at + byte_size(raw) + 1, text: before <> "{" <> key_atom(raw) <> ","}, %Edit{start: ends, stop: ends, text: "}" <> behind}]
   end
   def listed_edits(m: map[integer, tuple[string, string, integer]], es: list[tuple[integer, integer]]): list[Edit] do
     last = length(es) - 1
