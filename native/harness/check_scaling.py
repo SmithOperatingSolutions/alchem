@@ -28,6 +28,16 @@ passes and the formatter: twice the functions took four times as long, so
 eight times would take sixty-four), and 32,000 take less than 4 GiB (2
 now; the arena was used up before).
 
+It also takes DEEP, values within values: a list nested eight deep, two
+lists in each; inspect of inspect twelve deep; fourteen comparisons
+joined by and. The checker types a value quietly to choose how to type it
+where it stands, and each level typed what it holds three or four times
+over (a list's values for its numbers, its shapes and its options, each
+quietly, then where they stand; inspect's argument three times quietly;
+the left side of and twice): the checks took 94 s, more than five
+minutes and 43 s of the processor. Each is typed quietly once now: the
+three take less than a second, and DEEP_SECONDS at the most.
+
 The time is what the processor spent on the command, not the clock's: the
 gates run side by side, and a clock would measure the others too.
 """
@@ -64,11 +74,34 @@ NESTED = (
     'end\n')
 
 
-def measured(compiler, counts, nested=False):
+def deep():
+    """DEEP: a list nested eight deep, inspect twelve deep and fourteen
+    comparisons joined by and, each in a function of its own."""
+    listed = '1'
+    for _ in range(8):
+        listed = f'[{listed}, {listed}]'
+    shown = 'x'
+    for _ in range(12):
+        shown = f'inspect({shown})'
+    joined = ' and '.join(f'(x > {i})' for i in range(14))
+    return ('defmodule Deep do\n'
+            f'  def listed(): string do\n    inspect({listed})\n  end\n\n'
+            f'  def shown(x: integer): string do\n    {shown}\n  end\n\n'
+            f'  def joined(x: integer): boolean do\n    {joined}\n  end\n\n'
+            '  def main() do\n    IO.puts(listed())\n    IO.puts(shown(1))\n    IO.puts(inspect(joined(3)))\n  end\nend\n')
+
+
+# The most of the processor's seconds DEEP's check may take (less than a
+# second now, more than seven minutes before).
+DEEP_SECONDS = 8
+
+
+def measured(compiler, counts, nested=False, deeply=False):
     """alchem built by the compiler, over the module of each count: fmt
     --check finds nothing and check takes it; with nested, the nested lists
-    are checked first and the first module is run. For each count, (the
-    processor's seconds of its check, the most memory in bytes)."""
+    are checked first and the first module is run; with deeply, DEEP is
+    checked too, its seconds as 'deep'. For each count, (the processor's
+    seconds of its check, the most memory in bytes)."""
     spec = spec_from_file_location('build_alchem', ROOT / 'scripts/build-alchem.py')
     builder = module_from_spec(spec)
     spec.loader.exec_module(builder)
@@ -97,6 +130,11 @@ def measured(compiler, counts, nested=False):
             status, said, seconds, memory = run('check', file.name)
             assert (status, said) == (0, b''), (count, 'check', status, said[:200])
             taken[count] = (seconds, memory)
+        if deeply:
+            (Path(top) / 'deep.alc').write_text(deep())
+            status, said, seconds, memory = run('check', 'deep.alc')
+            assert (status, said) == (0, b''), ('check of DEEP', status, said[:200])
+            taken['deep'] = (seconds, memory)
         if nested:
             status, said, _, _ = run('run', f'many{counts[0]}.alc')
             assert (status, said) == (0, b'%d\n' % (1 + sum(range(counts[0])))), ('run', status, said[:200])
@@ -109,11 +147,12 @@ def verify(compiler):
 
 
 def growth(compiler):
-    taken = measured(compiler, [4000, 32000])
-    (small, _), (large, memory) = taken[4000], taken[32000]
+    taken = measured(compiler, [4000, 32000], deeply=True)
+    (small, _), (large, memory), (deeper, _) = taken[4000], taken[32000], taken['deep']
     assert large < 24 * small + 2, f'32,000 functions took {large:.1f} s of the processor and 4,000 {small:.1f} s: more than twenty-four times'
     assert memory < 4 << 30, f'32,000 functions took {memory >> 20} MiB'
-    print(f'PASS check growth: alchem fmt and check of 4,000 and 32,000 functions with notes and @doc; check {small:.1f} s and {large:.1f} s of the processor, {memory >> 20} MiB')
+    assert deeper < DEEP_SECONDS, f'values within values (DEEP) took {deeper:.1f} s of the processor, {DEEP_SECONDS} s at the most: a level types what it holds more than once'
+    print(f'PASS check growth: alchem fmt and check of 4,000 and 32,000 functions with notes and @doc; check {small:.1f} s and {large:.1f} s of the processor, {memory >> 20} MiB; values within values {deeper:.1f} s')
 
 
 if __name__ == '__main__':
