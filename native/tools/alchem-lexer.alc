@@ -163,10 +163,16 @@ defmodule AlchemLexer do
       if atom_start?(c) or digit?(c) or c == 64 or (c >= 128 and not space?(c)) do atom_name_run(s, i + size) else i end
     end
   end
-  # (A byte at a time, no list of them made: a whole file is asked.)
+  # (No list of the bytes made: a whole file is asked. Eight bytes at a
+  # time while eight are left, their high bits asked at once, then a byte
+  # at a time.)
   def ascii?(text: string): boolean do ascii_from?(text, 0, byte_size(text)) end
   def ascii_from?(text: string, i: integer, n: integer): boolean do
-    if i >= n do true else (if byte(text, i) >= 128 do false else ascii_from?(text, i + 1, n) end) end
+    if i + 8 <= n do
+      if (Sys.peek(Sys.addr(text) + i) &&& -9187201950435737472) != 0 do false else ascii_from?(text, i + 8, n) end
+    else
+      if i >= n do true else (if byte(text, i) >= 128 do false else ascii_from?(text, i + 1, n) end) end
+    end
   end
   # A name beyond ASCII as Elixir reads it: the micro sign taken for mu,
   # then in normalization form C; and only one Elixir writes after a colon
@@ -1659,11 +1665,15 @@ defmodule AlchemLexer do
   # reads (key_end) as the string it stands for: written "é": and
   # "+":, with the name as Elixir reads it (identifier_read).
   def atoms_quoted(text: string): string do
-    marks = [":do", ":end", ":fn", ":-", ":+", ":*", ":/", ":=", ":!", ":<", ":>", ":&", ":|", ":^", ":@", ":\\", ":.", ":~", ":{", ":%"]
     # (Each run beyond ASCII, with the character before it, is asked: the
     # whole text normalized took seconds of a long file.)
-    respelled = not ascii?(text) and (String.contains?(text, "\u{B5}") or Enum.any?(Regex.scan(~r/[A-Za-z0-9_]?[^\x00-\x7F]+/u, text), fn found -> String.normalize(hd(found), :nfc) != hd(found) end))
-    if not (respelled or Enum.any?(marks, fn m -> String.contains?(text, m) end) or Regex.match?(~r/:[^\x00-\x7F]|[^\x00-\x7F][A-Za-z0-9_@]*[?!]?:\s/, text) or Regex.match?(~r/[A-Za-z0-9_]@|[-+*\/<>!^@&|=\\.%}~]:\s/, text)) do text else
+    plain = ascii?(text)
+    respelled = not plain and (String.contains?(text, "\u{B5}") or Enum.any?(Regex.scan(~r/[A-Za-z0-9_]?[^\x00-\x7F]+/u, text), fn found -> String.normalize(hd(found), :nfc) != hd(found) end))
+    # (What is asked of the colons and the @s is found from each of them,
+    # colon_marked? and at_marked?, not by a pattern tried at every byte.
+    # A character beyond ASCII before a colon, or after one, is only in a
+    # text that is not plain.)
+    if not (respelled or colon_marked?(text, 0, byte_size(text)) or at_marked?(text, 0, byte_size(text)) or (not plain and Regex.match?(~r/:[^\x00-\x7F]|[^\x00-\x7F][A-Za-z0-9_@]*[?!]?:\s/, text))) do text else
       case scan(text) do
         error(_) -> text
         ok({tokens, _}) ->
@@ -1719,6 +1729,32 @@ defmodule AlchemLexer do
             _ -> default_applied(text, edits, 0, "")
           end
       end
+    end
+  end
+  # Whether a colon of the text from i is one of the atoms the compiler
+  # reads only between quotes, :do, :end, :fn or a colon and a sign (:-,
+  # :{, :%), or stands between a sign and a space (+: x), as the pattern
+  # [-+*\/<>!^@&|=\\.%}~]:\s finds it: each colon looked at, found by the
+  # system's byte search.
+  def colon_marked?(text: string, i: integer, n: integer): boolean do
+    k = if i >= n do -1 else Sys.find(Sys.addr(text) + i, n - i, 58) end
+    if k < 0 do false else
+      at = i + k
+      c = byte(text, at + 1)
+      signed = c in [45, 43, 42, 47, 61, 33, 60, 62, 38, 124, 94, 64, 92, 46, 126, 123, 37]
+      worded = starts?(text, at + 1, "do") or starts?(text, at + 1, "end") or starts?(text, at + 1, "fn")
+      spaced = at >= 1 and c in [9, 10, 12, 13, 32] and byte(text, at - 1) in [45, 43, 42, 47, 60, 62, 33, 94, 64, 38, 124, 61, 92, 46, 37, 125, 126]
+      if signed or worded or spaced do true else colon_marked?(text, at + 1, n) end
+    end
+  end
+  # Whether an @ of the text from i follows a letter, a digit or _ (a@b),
+  # as the pattern [A-Za-z0-9_]@ finds it.
+  def at_marked?(text: string, i: integer, n: integer): boolean do
+    k = if i >= n do -1 else Sys.find(Sys.addr(text) + i, n - i, 64) end
+    if k < 0 do false else
+      at = i + k
+      c = byte(text, at - 1)
+      if at >= 1 and (ascii_letter?(c) or digit?(c) or c == 95) do true else at_marked?(text, at + 1, n) end
     end
   end
   # A field of what a call or a bracketed expression gives, its function
