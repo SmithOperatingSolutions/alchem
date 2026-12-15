@@ -3465,17 +3465,24 @@ defmodule AlchemTyping do
     if tx(e, "Op") != "or" do none else
     # (A boolean on the left and a plain value of another type: true or
     # the value.)
-    if quietly(c, left, scope, "", f) == some("boolean") do logic_switch(c, e, scope, f) else
-      nothing: list[Note] = []
-      scratch = held(Agent.start(fn -> nothing end))
-      first = one(%Ctx{c | notes: scratch}, left, scope, "", f)
-      absent = nil_literal?(left) or Enum.any?(Agent.get(scratch, fn made -> made end), fn n ->
+    # (The left side typed once, its notes kept apart, for both: whether it
+    # is a boolean, and else what it is and whether it is absent.)
+    nothing: list[Note] = []
+    saved = Agent.get_and_update(c.scratch, fn held -> {held, nothing} end)
+    first = one(%Ctx{c | notes: c.scratch}, left, scope, "", f)
+    made_notes = Agent.get(c.scratch, fn made -> made end)
+    Agent.update(c.scratch, fn _ -> saved end)
+    boolean_left = case first do
+      ok({t, _}) -> t == "boolean"
+      error(_) -> false
+    end
+    if boolean_left do logic_switch_given(c, e, scope, f, some("boolean")) else
+      absent = nil_literal?(left) or Enum.any?(made_notes, fn n ->
         case n do
           Note.tagged(_, l, k, _, fields) -> fields == -71 and l == num(left, "Line") and k == num(left, "Column")
           _ -> false
         end
       end)
-      Agent.stop(scratch)
       a = case first do
         ok({t, _}) -> t
         error(_) -> ""
@@ -3546,7 +3553,7 @@ defmodule AlchemTyping do
     case quietly(c, g(e, "Left"), scope, "", f) do
       none -> none
       some(a) ->
-        if a == "boolean" do (if c.guarding do guard_right(c, e, scope, f) else logic_switch(c, e, scope, f) end) else
+        if a == "boolean" do (if c.guarding do guard_right(c, e, scope, f) else logic_switch_given(c, e, scope, f, some(a)) end) else
           if a == "option[boolean]" do none else
             if concrete?(a) and a != "void" do some(other_logic(c, e, a, scope, f)) else some(fail(e, "expected a boolean on left-side of \"" <> tx(e, "Op") <> "\", found " <> a)) end
           end
@@ -3629,9 +3636,12 @@ defmodule AlchemTyping do
   # Elixir gives them (Binary.switch, Kernel._and_switch_string and the
   # others, b run only where it is the value).
   def logic_switch(c: Ctx, e: AlchemJson.J, scope: map[string, string], f: Flow): option[result[tuple[string, Flow], tuple[string, string]]] do
+    logic_switch_given(c, e, scope, f, quietly(c, g(e, "Left"), scope, "", f))
+  end
+  # (a: the left side typed quietly, where that is known already.)
+  def logic_switch_given(c: Ctx, e: AlchemJson.J, scope: map[string, string], f: Flow, a: option[string]): option[result[tuple[string, Flow], tuple[string, string]]] do
     left = g(e, "Left")
     right = g(e, "Right")
-    a = quietly(c, left, scope, "", f)
     b = case quietly(c, right, scope, "", f) do
       some(t) -> t
       none -> ""
@@ -3715,7 +3725,7 @@ defmodule AlchemTyping do
       if false_literal?(left) and quietly(c, g(e, "Right"), scope, "", f) != some("boolean") do and_kept(c, e, scope, "boolean", f) else
         if nil_literal?(left) do and_kept(c, e, scope, "atom", f) else
           if held_type(a) != none do and_held(c, e, a, scope, f) else
-            if a == "boolean" do logic_switch(c, e, scope, f) else
+            if a == "boolean" do logic_switch_given(c, e, scope, f, some("boolean")) else
             if a == "atom" do (case and_atom(c, e, scope, f) do
               some(done) -> some(done)
               none -> and_nil(c, e, scope, f)
