@@ -549,10 +549,20 @@ def sorted_differences(differ):
     to mend, not a value. Where alchem fails with integer overflow, an
     integer past 64 bits was made, which Elixir's integer holds and alchem
     fails on: the documented difference integer-64-bit, whether or not the
-    program prints it (an overflow is never another value)."""
+    program prints it (an overflow is never another value). So is a case
+    whose answer in Elixir holds an integer past 64 bits, which alchem never
+    makes: what it gives instead is what the overflow led to, as a try's
+    rescue that gives another value where Enum.sum or Enum.product went
+    past 64 bits."""
     said = [d for d in differ if all(str(text).startswith('"failed: ') for text in d[2:])]
-    said += [d for d in differ if d not in said and d[3] == '"failed: integer overflow"']
+    said += [d for d in differ if d not in said and (d[3] == '"failed: integer overflow"' or past_64_bits(d[2]))]
     return [d for d in differ if d not in said], said
+
+
+def past_64_bits(answer):
+    """Whether an answer holds an integer past 64 bits (not one within a
+    name or a float's digits)."""
+    return any(not -2 ** 63 <= int(n) <= 2 ** 63 - 1 for n in re.findall(r'(?<![\w.])-?\d+(?![\w.])', str(answer or '')))
 
 
 def sorted_examples():
@@ -560,7 +570,11 @@ def sorted_examples():
     grown = (2, [], '"18446744073709551616"', '"failed: integer overflow"')
     unprinted = (3, [], '"ok"', '"failed: integer overflow"')
     value = (4, [], '"true"', '"false"')
-    assert sorted_differences([told, grown, unprinted, value]) == ([value], [told, grown, unprinted])
+    rescued = (5, ['(try do', '  Enum.sum([9223372036854775807, 9223372036854775807])', 'rescue', '  _ -> 0', 'end)'], '"18446744073709551614"', '"0"')
+    held = (6, [], '"{-9223372036854775809, :a}"', '"{0, :a}"')
+    edge = (7, [], '"9223372036854775807"', '"-9223372036854775808"')
+    floated = (8, [], '"1.8446744073709552e19"', '"0.0"')
+    assert sorted_differences([told, grown, unprinted, value, rescued, held, edge, floated]) == ([value, edge, floated], [told, grown, unprinted, rescued, held])
     make = Make('nested', {})
     assert all('option[option[' not in make.type(4) for _ in range(2000))
     # Nor through a library signature's type variable: a function of a to
