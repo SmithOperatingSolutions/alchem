@@ -4563,12 +4563,11 @@ defmodule AlchemTyping do
   # nil, as Elixir's: Kernel._maybe_get, -69), and record[:name] of a map
   # written with atoms for keys, its field (-70) or nil for none (-71).
   def keyed_other?(c: Ctx, e: AlchemJson.J, collection: string): boolean do
-    reached = tx(AlchemParse.leftmost(g(e, "Left")), "Kind") in ["name", "call"]
     maybe = case held_type(collection) do
       some(x) -> map_parts(x) != none
       none -> false
     end
-    reached and (maybe or (String.starts_with?(collection, "AlchemRecords.") and literal_atom(g(e, "Right")) != ""))
+    maybe or (String.starts_with?(collection, "AlchemRecords.") and literal_atom(g(e, "Right")) != "")
   end
   def keyed_other(c: Ctx, e: AlchemJson.J, scope: map[string, string], collection: string, f: Flow): result[tuple[string, Flow], tuple[string, string]] do
     if String.starts_with?(collection, "AlchemRecords.") do
@@ -4601,11 +4600,11 @@ defmodule AlchemTyping do
       end
     end
   end
-  # map[key] of a map a name holds: the value, or nil for a key it does
-  # not have, as Elixir's; the compiler is given Map.get(map, key) (-68).
-  # Of any other map it is the value, and fails for no key.
+  # map[key]: the value, or nil for a key the map does not have, as
+  # Elixir's; the compiler is given Map.get(map, key) (-68). (Not of a
+  # map of values that may be nil, nor of functions.)
   def keyed_map(c: Ctx, e: AlchemJson.J, v: string, f: Flow): result[tuple[string, Flow], tuple[string, string]] do
-    if not (tx(AlchemParse.leftmost(g(e, "Left")), "Kind") in ["name", "call"]) or String.starts_with?(v, "option[") or String.starts_with?(v, "fn[") do typed(v, f) else
+    if String.starts_with?(v, "option[") or String.starts_with?(v, "fn[") do typed(v, f) else
       note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), tx(e, "Kind"), -68))
       typed("option[" <> v <> "]", f)
     end
@@ -4640,6 +4639,8 @@ defmodule AlchemTyping do
           end
         else
         if keyed_other?(c, e, collection) do keyed_other(c, e, scope, collection, next) else
+        # (Nor is a struct: Elixir's Access takes none, UndefinedFunctionError.)
+        if tx(e, "Elem") != "1" and not String.starts_with?(collection, "AlchemRecords.") and struct_kind?(c, collection) do fail(e, "a struct is not indexed with [ ], as Elixir's Access takes no struct: read its field, s.name, or Map.get(s, key)") else
         case ex(c, right, scope, key, false, next) do
           error(s) -> error(s)
           ok({_, after}) ->
@@ -4666,6 +4667,7 @@ defmodule AlchemTyping do
                     end
                 end
             end
+        end
         end
         end
         end
@@ -7848,6 +7850,26 @@ defmodule AlchemTyping do
         end
     end
   end
+  def struct_kind?(c: Ctx, t: string): boolean do
+    case struct_named(c, t) do
+      some(d) -> d.kind == "struct"
+      none -> false
+    end
+  end
+  # Map.fetch! of a struct with a key it has not: Elixir's KeyError, of the
+  # key and the struct (-46, as of a record).
+  def struct_missing(c: Ctx, e: AlchemJson.J, t: string, key: string, f: Flow): option[result[tuple[string, Flow], tuple[string, string]]] do
+    if tx(e, "Name") != "Map.fetch!" or length(its(e, "Args")) != 2 or key == "" or key == "__struct__" or not concrete?(t) do none else
+      case struct_named(c, t) do
+        some(d) ->
+          if d.kind != "struct" or Enum.any?(d.fields, fn fd -> fd.name == key end) do none else
+            note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), "missing:" <> AlchemTagged.record_atom(key), -46))
+            some(typed("atom", f))
+          end
+        none -> none
+      end
+    end
+  end
   # Map.get, Map.put, Map.has_key? and Map.keys of a record (record_mapping)
   # with its key written: the field, the record with it replaced, whether
   # it is one, its keys (-46, for the compiler as the struct's).
@@ -7861,7 +7883,7 @@ defmodule AlchemTyping do
       case ex(c, first, scope, "", false, f) do
         ok({t, next}) ->
           case (if String.starts_with?(t, "AlchemRecords.") do struct_named(c, t) else none end) do
-            none -> none
+            none -> struct_missing(c, e, t, key, next)
             some(d) ->
               here = fn(made: string): boolean do note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), made, -46)) end
               field = Enum.find(d.fields, fn fd -> fd.name == key end)
@@ -7880,7 +7902,10 @@ defmodule AlchemTyping do
                   some(typed("boolean", next))
                 else
                   case field do
-                    none -> none
+                    # (Map.fetch! of a key the record has not: Elixir's
+                    # KeyError, of the key and the record, which is
+                    # evaluated; of the type the library's call gave.)
+                    none -> if n == "Map.fetch!" and length(args) == 2 and key != "" and here.("missing:" <> AlchemTagged.record_atom(key)) do some(typed("atom", next)) else none end
                     some(fd) ->
                       # (The key's field, AlchemTagged.record_field.)
                       field_name = AlchemTagged.record_field(key)

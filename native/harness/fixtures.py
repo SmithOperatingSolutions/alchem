@@ -1096,6 +1096,18 @@ def verify(compiler, part=None):
             for name, body, text in cases:
                 _, done = program('refused-' + name, 'defmodule M do\n  def main() do\n' + body + '  end\nend\n', ['check'], None)
                 assert done.returncode != 0 and text in done.stdout + done.stderr, (name, done.stdout, done.stderr)
+            # Nor is a struct (Elixir's Access takes none: UndefinedFunctionError
+            # when run): refused with its place and its field to read. A map
+            # written there, or what a call gives, is read with [ ] as a
+            # name's is: the Elixir program access_missing.
+            structed = 'a struct is not indexed with [ ], as Elixir\'s Access takes no struct: read its field, s.name, or Map.get(s, key)'
+            holder = 'defmodule Holder do\n  defstruct x: 1, y: "a"\nend\n\ndefmodule M do\n  def made(), do: %Holder{}\n  def main() do\n'
+            cases = [('struct_name', '    s = %Holder{}\n    IO.inspect(s[:x])\n', f'm.alc:9:17: {structed}'),
+                     ('struct_called', '    IO.inspect(made()[:y])\n', f'm.alc:8:22: {structed}'),
+                     ('struct_missing', '    s = %Holder{}\n    IO.inspect(s[:zz])\n', f'm.alc:9:17: {structed}')]
+            for name, body, text in cases:
+                _, done = program('refused-' + name, holder + body + '  end\nend\n', ['check'], None)
+                assert done.returncode != 0 and text in done.stdout + done.stderr, (name, done.stdout, done.stderr)
             _, done = program('elem-tuple', 'defmodule M do\n  def main() do\n    t = {:ok, 5}\n    IO.inspect(elem(t, 1))\n    IO.inspect(put_elem(t, 0, :error))\n  end\nend\n', ['run'], None)
             assert (done.returncode, done.stdout) == (0, '5\n{:error, 5}\n'), ('elem-tuple', done.stdout, done.stderr)
             # A function a field holds is called with a dot, v.run.(3), as
