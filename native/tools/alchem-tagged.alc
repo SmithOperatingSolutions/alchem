@@ -3486,9 +3486,17 @@ defmodule AlchemTagged do
     # (m.key of a name whose type is settled: Kernel._fetch_, whose failure
     # names the key and the map as Elixir's KeyError does; any other, the
     # index.)
-    if dot < 0 or AlchemLexer.part(text, dot + 1, dot + 1 + byte_size(name)) != name do [] else
-      if found < 0 or held == "" do [%Edit{start: dot, stop: dot + 1 + byte_size(name), text: "[:" <> name <> "]"}] else
-        [%Edit{start: at, stop: at, text: "Kernel._fetch_("}, %Edit{start: dot, stop: dot + 1 + byte_size(name), text: ", :" <> name <> ", " <> key_said(compiled_type(held, module, tables), "atom") <> ")"}]
+    # (A name written in quotes, m."a b": to its closing quote; the key
+    # its atom, :"a b", and of a record or struct its field,
+    # record_field, which the checker gives after U+001F.)
+    quoted = dot >= 0 and AlchemLexer.byte(text, dot + 1) == 34
+    stop_name = if quoted do string_end(text, dot + 1) else dot + 1 + byte_size(name) end
+    atom = if quoted do record_atom(name) else ":" <> name end
+    if dot < 0 or stop_name < 0 or (not quoted and AlchemLexer.part(text, dot + 1, stop_name) != name) do [] else
+      if String.starts_with?(held, "\u{1F}") do (if quoted do [%Edit{start: dot + 1, stop: stop_name, text: String.trim_leading(held, "\u{1F}")}] else [] end) else
+      if found < 0 or held == "" do [%Edit{start: dot, stop: stop_name, text: "[" <> atom <> "]"}] else
+        [%Edit{start: at, stop: at, text: "Kernel._fetch_("}, %Edit{start: dot, stop: stop_name, text: ", " <> atom <> ", " <> key_said(compiled_type(held, module, tables), "atom") <> ")"}]
+      end
       end
     end
   end

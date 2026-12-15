@@ -1103,6 +1103,12 @@ end
         if k == "." do
           p1 = adv(p)
           if peek(p1).kind == "(" do dot_paren(p1, e, count) else
+          # ((x)."a b": the field of a quoted name, at its dot.)
+          if quoted_field?(p1, peek(p)) do
+            with ok({field, p2}) <- quoted_field(p1, e, peek(p1)) do suffixes(p2, field, count + 1) else
+              error(why) -> error(why)
+            end
+          else
             with ok({name, p2}) <- expect(p1, "identifier", "") do
               # ((x).f.(2): a field of what an expression gives, its
               # function called, as x.f.(2) is.)
@@ -1114,6 +1120,7 @@ end
             else
               error(why) -> error(why)
             end
+          end
           end
         else
           if k == "(" do
@@ -1702,6 +1709,14 @@ end
       ok({set(e, [{"Kind", s("literal")}, {"Value", set(literal("boolean"), [{"Boolean", b(t.text == "true")}])}]), p})
     else if t.text == "nil" do ok({set(e, [{"Kind", s("literal")}, {"Value", set(literal("atom"), [{"Text", s("nil")}])}]), p}) else
       named = set(e, [{"Kind", s("name")}, {"Name", s(t.text)}])
+      # (m."a b": the field of a quoted name, the value at :"a b".)
+      if String.ends_with?(t.text, ".") and t.text != "." and not upper_first?(t.text) and quoted_field?(p, t) do
+        segments = String.split(String.trim_trailing(t.text, "."), ".")
+        case field_chain(set(named, [{"Name", s(hd(segments))}]), t, tl(segments)) do
+          ok(v) -> quoted_field(p, v, t)
+          error(why) -> error(why)
+        end
+      else
       if String.ends_with?(t.text, ".") and peek(p).kind == "(" and not new_line?(p) and not upper_first?(t.text) do
         segments = String.split(String.trim_trailing(t.text, "."), ".")
         # (f.(x): written back with its dot when formatting, as Elixir
@@ -1742,7 +1757,24 @@ end
           end
         end
       end
+      end
     end end
+  end
+  # A string written right after a name's dot or an expression's, m."a b":
+  # the name of a field.
+  def quoted_field?(p: P, dot: AlchemLexer.Token): boolean do
+    next = peek(p)
+    next.kind == "string" and next.line == dot.line and next.column == dot.column + String.length(dot.text) and not String.starts_with?(next.text, "\"\"\"")
+  end
+  # The field of a quoted name read from left, at the token at; what
+  # follows it read as any expression's (suffixes). Elixir's m."a b" is
+  # the value at :"a b"; a name made by interpolation is not one.
+  def quoted_field(p: P, left: AlchemJson.J, at: AlchemLexer.Token): result[tuple[AlchemJson.J, P], string] do
+    named = peek(p)
+    if String.contains?(named.text, "\#{") do error(problem(named.line, named.column, "a quoted field name is written without interpolation")) else
+      field = added(expr_of("field", at.line, at.column, [{"Left", left}, {"Name", s(unquote(named.text))}]), [{"Quoted", b(true)}])
+      ok({field, adv(p)})
+    end
   end
 
   def closure(p: P): result[tuple[AlchemJson.J, P], string] do
