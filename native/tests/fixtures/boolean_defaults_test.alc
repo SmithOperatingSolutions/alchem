@@ -1,0 +1,76 @@
+defmodule BooleanDefaultsTest do
+  @moduletag area: "maps"
+  # A map or a keyword list of booleans read with a default that is an
+  # atom: the boolean where the key is there, else the default, an atom
+  # either way, as Elixir's booleans are atoms. Each expectation is what
+  # Elixir 1.20 gives for the same test (tests/elixir/boolean_defaults, the
+  # same as a program).
+
+  def flags() do
+    %{a: true, b: false}
+  end
+
+  # The atom, after the message {:evaluated, tag}.
+  def sent(tag) do
+    send(self(), {:evaluated, tag})
+    tag
+  end
+
+  describe "Map.get with an atom for a default" do
+    test "a key that is there gives its boolean" do
+      assert(Map.get(flags(), :a, :unset) == true)
+      assert(Map.get(flags(), :b, :unset) == false)
+    end
+
+    test "a key that is not there gives the default" do
+      k = :c
+      assert(Map.get(flags(), k, :unset) == :unset)
+      assert(Map.get(%{"on" => true}, "gone", :none) == :none)
+    end
+
+    test "the default is evaluated, the key there or not" do
+      assert(Map.get(flags(), :a, sent(:there)) == true)
+      assert_received({:evaluated, :there})
+      assert(Map.get(flags(), :c, sent(:missing)) == :missing)
+      assert_received({:evaluated, :missing})
+    end
+
+    test "piped, and as a function" do
+      assert((flags() |> Map.get(:c, :unset)) == :unset)
+      assert(Enum.map([:a, :b, :c], &Map.get(flags(), &1, :unset)) == [true, false, :unset])
+    end
+
+    test "is false where false is there" do
+      assert(!Map.get(flags(), :b, :unset))
+      assert(is_boolean(Map.get(flags(), :b, :unset)))
+      refute(is_boolean(Map.get(flags(), :c, :unset)))
+    end
+  end
+
+  describe "Keyword.get with an atom for a default" do
+    test "there and not" do
+      options = [verbose: true, quiet: false]
+      assert(Keyword.get(options, :quiet, :unset) == false)
+      assert(Keyword.get(options, :color, :unset) == :unset)
+    end
+  end
+
+  describe "|| of a boolean that may be nil and an atom" do
+    test "the atom for nil and false, else true" do
+      m = flags()
+      k = :c
+      assert((m[k] || :unset) == :unset)
+      assert((m[:b] || :unset) == :unset)
+      assert((m[:a] || :unset) == true)
+      options = [quiet: false]
+      assert((options[:color] || :auto) == :auto)
+    end
+  end
+
+  describe "Map.get without a default" do
+    test "nil for a key that is not there" do
+      assert(Map.get(flags(), :c) == nil)
+      assert(Map.get(flags(), :b) == false)
+    end
+  end
+end

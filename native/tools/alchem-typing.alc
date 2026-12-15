@@ -2585,7 +2585,11 @@ defmodule AlchemTyping do
               some({d, types}) ->
                 if d.kind != "struct" do fail(e, "field access requires a struct, found " <> target) else
                   case Enum.find_index(d.fields, fn fd -> fd.name == tx(e, "Name") end) do
-                    some(i) -> typed(Enum.at(types, i, ""), next)
+                    some(i) ->
+                      # (m."a b": the field the key is, for the compiler,
+                      # AlchemTagged.field_edits.)
+                      if truth(e, "Quoted") do note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), tx(e, "Name") <> "\u{1E}" <> Integer.to_string(field_depth(e)) <> "\u{1E}\u{1F}" <> AlchemTagged.record_field(tx(e, "Name")), -9)) end
+                      typed(Enum.at(types, i, ""), next)
                     none -> if tx(e, "Name") == "__struct__" do struct_named(c, e, d, next) else fail(e, d.local <> " has no field " <> tx(e, "Name")) end
                   end
                 end
@@ -3636,6 +3640,9 @@ defmodule AlchemTyping do
   # none: the default where a is always nil (or the literal false), a where
   # it is never nil or false (b not run), and of atoms by whether a is nil.
   def or_made(a: string, b: string, absent: boolean, false_left: boolean): string do
+    # (A boolean that may be nil, flags[k] || :unset: b for nil and false,
+    # else true, an atom as Elixir's booleans are.)
+    if a == "option[boolean]" and b == "atom" and not absent do "Kernel._or_truth_atom" else
     if absent and a in ["atom", "option[atom]"] and (plain_or?(b) or b == "boolean") do "Kernel._other" else
       if false_left and concrete?(b) and b != "void" and b != "boolean" do "Kernel._other" else
         if plain_or?(a) and a != "atom" and concrete?(b) and b != "void" do "Kernel._kept_else" else
@@ -3648,6 +3655,7 @@ defmodule AlchemTyping do
           end
         end
       end
+    end
     end
   end
   def or_result(made: string, a: string, b: string): string do
@@ -7858,10 +7866,9 @@ defmodule AlchemTyping do
               here = fn(made: string): boolean do note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), made, -46)) end
               field = Enum.find(d.fields, fn fd -> fd.name == key end)
               # (map_size of a record: how many keys it has, which
-              # Kernel._record_size is given after it, -4 and -2.)
+              # Kernel._record_size is given after it.)
               if n == "map_size" and length(args) == 1 do
-                said_ok(c, e, "Kernel._record_size")
-                present(c, first, "\u{1A}, " <> Integer.to_string(length(d.fields)))
+                here.("size:" <> Integer.to_string(length(d.fields)))
                 some(typed("integer", next))
               else
               if n == "Map.keys" and length(args) == 1 do
@@ -7884,7 +7891,8 @@ defmodule AlchemTyping do
                       if n == "Map.get" and length(args) == 3 do
                         # (The key is the record's: its default is never given,
                         # so it may be of any type, Map.get(m, :on, :unset)
-                        # of a boolean field, as Elixir's.)
+                        # of a boolean field, as Elixir's; it is evaluated
+                        # all the same, AlchemTagged.record_call_edits.)
                         otherwise = Enum.at(args, 2, nojson())
                         case ex(c, otherwise, scope, if quietly(c, otherwise, scope, fd.type, next) == none do "" else fd.type end, false, next) do
                           error(s) -> some(error(s))
@@ -7899,11 +7907,19 @@ defmodule AlchemTyping do
                         some(typed(posix_named(c, e, "Map.fetch", "option[" <> fd.type <> "]"), next))
                       else
                       if n == "Map.update" and length(args) == 4 do
-                        case ex(c, Enum.at(args, 3, nojson()), scope, "fn[" <> fd.type <> "," <> fd.type <> "]", false, next) do
+                        # (The default, never put as the key is the
+                        # record's, is evaluated all the same: of any
+                        # type, as Map.get's.)
+                        otherwise = Enum.at(args, 2, nojson())
+                        case ex(c, otherwise, scope, if quietly(c, otherwise, scope, fd.type, next) == none do "" else fd.type end, false, next) do
                           error(s) -> some(error(s))
-                          ok({_, after}) ->
-                            here.("update:" <> field_name <> ":" <> String.slice(t, 14, String.length(t) - 14))
-                            some(typed(t, after))
+                          ok({_, defaulted}) ->
+                            case ex(c, Enum.at(args, 3, nojson()), scope, "fn[" <> fd.type <> "," <> fd.type <> "]", false, defaulted) do
+                              error(s) -> some(error(s))
+                              ok({_, after}) ->
+                                here.("update:" <> field_name <> ":" <> String.slice(t, 14, String.length(t) - 14))
+                                some(typed(t, after))
+                            end
                         end
                       else
                         if n == "Map.put" and length(args) == 3 do
@@ -8222,7 +8238,41 @@ defmodule AlchemTyping do
   def declared_call(c: Ctx, e: AlchemJson.J, scope: map[string, string], want: string, st: boolean, f: Flow): result[tuple[string, Flow], tuple[string, string]] do
     case record_call(c, e, scope, f) do
       some(made) -> made
-      none -> declared_plain_call(c, e, scope, want, st, f)
+      none ->
+        case atom_defaulted(c, e, scope, f) do
+          some(made) -> made
+          none -> declared_plain_call(c, e, scope, want, st, f)
+        end
+    end
+  end
+  # Map.get(flags, key, :unset) of a map of booleans, and Keyword.get of a
+  # keyword list of them, with a default that is an atom: the boolean
+  # there, else the default, an atom as Elixir's booleans are
+  # (Kernel._get_atom and Kernel._keyword_get_atom, -4).
+  def atom_defaulted(c: Ctx, e: AlchemJson.J, scope: map[string, string], f: Flow): option[result[tuple[string, Flow], tuple[string, string]]] do
+    name = tx(e, "Name")
+    args = its(e, "Args")
+    if not (name in ["Map.get", "Keyword.get"]) or length(args) != 3 or Map.has_key?(c.functions, name) do none else
+      holder = quietly(c, hd(args), scope, "", f)
+      key = case holder do
+        some(t) ->
+          if name == "Map.get" do (case map_parts(t) do
+            some({k, "boolean"}) -> k
+            _ -> ""
+          end) else (if t == "list[tuple[atom,boolean]]" do "atom" else "" end) end
+        none -> ""
+      end
+      if key == "" or not concrete?(key) or quietly(c, Enum.at(args, 2, nojson()), scope, "", f) != some("atom") do none else
+        case each(c, args, scope, [case holder do
+          some(t) -> t
+          none -> ""
+        end, key, "atom"], f) do
+          error(s) -> some(error(s))
+          ok({_, next}) ->
+            note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), if name == "Map.get" do "Kernel._get_atom" else "Kernel._keyword_get_atom" end, -4))
+            some(typed("atom", next))
+        end
+      end
     end
   end
   # String.replace(text, pattern, replacement, global: false) (-4,
@@ -9553,18 +9603,37 @@ defmodule AlchemTyping do
       typed("atom", f)
     end
   end
-  # Map.keys of a struct: its fields and :__struct__, as Elixir's (the
-  # compiler is given the list, -56).
+  # Map.keys of a struct: its fields and :__struct__, as Elixir's
+  # (struct_keys_noted), the struct already checked.
   def struct_keys(c: Ctx, e: AlchemJson.J, mt: string, f: Flow): result[tuple[string, Flow], tuple[string, string]] do
     case field_types(c, mt, 0) do
       some({d, _}) ->
         if d.kind != "struct" do fail(e, "Map.keys requires a map") else
-          listed = "[" <> Enum.join(Enum.map(d.fields, fn fd -> ":" <> fd.name end) ++ [":__struct__"], ", ") <> "]"
-          note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), tx(e, "Kind") <> "\u{1F}" <> listed, -56))
-          typed("list[atom]", f)
+          first = Enum.at(its(e, "Args"), 0, nojson())
+          if AlchemJson.null?(first) do fail(e, "Map.keys requires a map") else
+            struct_keys_noted(c, e, d, first)
+            typed("list[atom]", f)
+          end
         end
       none -> fail(e, "Map.keys requires a map")
     end
+  end
+  # Its fields and :__struct__: the compiler is given the struct, which is
+  # evaluated as Elixir evaluates every argument, and then the list,
+  # Kernel._other(struct, [...]) (-2), as what Map.keys is renamed to give
+  # (Kernel._shown_id, -4).
+  def struct_keys_listed(c: Ctx, e: AlchemJson.J, d: Decl, first: AlchemJson.J, scope: map[string, string], f: Flow): result[tuple[string, Flow], tuple[string, string]] do
+    case ex(c, first, scope, "", false, f) do
+      error(s) -> error(s)
+      ok({_, next}) ->
+        struct_keys_noted(c, e, d, first)
+        typed("list[atom]", next)
+    end
+  end
+  def struct_keys_noted(c: Ctx, e: AlchemJson.J, d: Decl, first: AlchemJson.J): boolean do
+    listed = "[" <> Enum.join(Enum.map(d.fields, fn fd -> ":" <> fd.name end) ++ [":__struct__"], ", ") <> "]"
+    present(c, first, "\u{1C}Kernel._other(\u{1D}, " <> listed <> ")")
+    note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), "Kernel._shown_id", -4))
   end
   # The atom a written key names, "" for another key.
   def written_key(k: AlchemJson.J): string do
@@ -9574,11 +9643,7 @@ defmodule AlchemTyping do
     first = hd(given)
     module = ":\"Elixir." <> String.replace(d.local, "__dot__", ".") <> "\""
     key = written_key(Enum.at(given, 1, nojson()))
-    if name == "Map.keys" do
-      listed = "[" <> Enum.join(Enum.map(d.fields, fn fd -> ":" <> fd.name end) ++ [":__struct__"], ", ") <> "]"
-      note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), tx(e, "Kind") <> "\u{1F}" <> listed, -56))
-      typed("list[atom]", f)
-    else
+    if name == "Map.keys" do struct_keys_listed(c, e, d, first, scope, f) else
       # (Map.get with a key that is not written: record_read.)
       if key == "" and name == "Map.get" and length(given) in [2, 3] do record_read(c, e, struct_type_of(c, first, scope, f), d, types, Enum.at(given, 1, nojson()), Enum.at(given, 2, nojson()), if length(given) == 3 do "get3" else "get" end, scope, f) else
       if key == "" do error(at(e, name <> " of a struct takes a written atom key")) else
@@ -9610,7 +9675,9 @@ defmodule AlchemTyping do
     value = if held == "" or key == "__struct__" do "atom" else held end
     # (Written as the compiler reads a map, keys with =>: the text is put in
     # after AlchemTagged.keyed_edits.)
-    as_map = if held == "" or key == "__struct__" do "%{:__struct__ => " <> module <> "}" else "%{:" <> key <> " => \u{1D}." <> key <> "}" end
+    # (A key it has not, or :__struct__: the struct is evaluated all the
+    # same, as Elixir evaluates every argument, Kernel._other.)
+    as_map = if held == "" or key == "__struct__" do "Kernel._other(\u{1D}, %{:__struct__ => " <> module <> "})" else "%{:" <> key <> " => \u{1D}." <> key <> "}" end
     defaulted = name == "Map.get" and length(given) == 3
     case ex(c, first, scope, "", false, f) do
       error(s) -> error(s)
