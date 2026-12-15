@@ -317,6 +317,16 @@ defmodule NativeTry do
       end
     end
   end
+  # A bare name gets Kernel._raised(message), the exception used by the
+  # front end. Guarded names and literal patterns still see the message.
+  def ty_raised(source: bytes, table: bytes): integer do
+    sg_library(source,table,b[65,108,99,104,127,109,75,101,114,110,101,108,49],b[95,114,97,105,115,101,100])
+  end
+  def ty_bare(source: bytes, start: integer, env: bytes, table: bytes): bytes do
+    id = ty_raised(source,table)
+    # Match the message (tag 2), then convert it before binding the name.
+    if id < 0 do b[] else wc_both(np_name(source,start,env,nc_return_kind(source,table,id)),Enum.concat(b[2,80],nc_passed(1,nc_call(id)))) end
+  end
   # The pattern of the arm at start and the type it matches. A rescue arm
   # may be name in Exception and the first catch arm name: type;
   # a rescue arm otherwise matches an exception by a struct pattern or the
@@ -333,8 +343,10 @@ defmodule NativeTry do
     if mode == 2 do wc_both(np_parse(source,start,env,table,given),given) else
       if mode == 0 do
         if named*nc_word(source,next,b[105,110]) == 1 do ty_named(source,start,env,ty_struct(source,nc_start(source,nc_end(source,next)),table,owner),ty_dotted_end(source,nc_end(source,next))) else
-          kind = if byte_at(source,start) != 37 do b[2] else ty_struct(source,nc_start(source,next),table,owner) end
-          wc_both(np_parse(source,start,env,table,kind),kind)
+          if named*nc_word(source,next,b[45,62])-nc_word(source,start,b[95]) == 1 do ty_bare(source,start,env,table) else
+            kind = if byte_at(source,start) != 37 do b[2] else ty_struct(source,nc_start(source,next),table,owner) end
+            wc_both(np_parse(source,start,env,table,kind),kind)
+          end
         end
       else
         if named == 1 do if byte_at(source,next) != 58 do ty_caught(source,start,env,table,given) else
@@ -412,7 +424,9 @@ defmodule NativeTry do
     slot = nc_cursor(plan,1)
     load = if mode == 2 do nc_slot(b[72,139,69],slot+1) else Enum.concat(nc_slot(b[72,139,69],slot),if typed == 1 do b[72,139,64,48] else b[72,139,64,56] end) end
     emitted = np_emit(source,np_env(parsed),table,np_tree(parsed),0)
-    inner = Enum.concat(load,emitted)
+    matched = wc_second(wc_first(parts))
+    convert = if mode+typed == 0 do nc_slice(matched,1,Enum.count(matched)) else b[] end
+    inner = nc_join(load,convert,emitted)
     tested = if typed == 0 do inner else nc_join(ty_same(slot,wc_second(wc_first(parts))),Enum.concat(b[132,192,15,132],nc_u32(Enum.count(inner))),inner) end
     check = if Enum.at(spec,2,0) == 0 do b[] else Enum.concat(nc_code(wc_first(wc_second(parts))),b[72,133,192,15,132]) end
     done = if mode == 2 do Enum.concat(b[143,133,112,255,255,255,89],nz_at(table,ty_past(line,1+Enum.at(spec,3,0)))) else ty_leave(table,plan) end

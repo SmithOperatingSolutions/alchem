@@ -32919,6 +32919,8 @@ def verify(compiler):
     with tempfile.TemporaryDirectory(prefix='alchem-speed-') as d:
         out=Path(d)/'out'
         for name,source,stdout in RUNS:
+            # These pinned programs exercise the raw failure message.
+            source=source.replace('rescue\n      e ->','rescue\n      e when true ->')
             stdout=elixir(stdout)
             result=subprocess.run([str(compiler)],input=source.encode(),capture_output=True,env={'PATH':''},timeout=300)
             assert (result.returncode,result.stderr)==(0,b''),(name,result.returncode,result.stderr)

@@ -216,6 +216,7 @@ def triggers(e):
     if e['module']=='Sys':return []
     if e['module']=='Kernel':
         assert not e.get('exact'),e['name']
+        if e['name']=='_raised':return [('word','_raised'),('word','rescue')]
         return [('word',e['name'])]
     return [('call',e['module'],e['name'],e['arity'] if e.get('exact') else None)]
 

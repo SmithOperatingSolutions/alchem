@@ -64,9 +64,8 @@ gone. `min` and `max` of two integers, booleans, strings or floats are still
 the compiler's own code, and fall back to the library entry for atoms, lists
 and tuples.
 
-Sorting is the pinned runtime's own algorithm, because its result shows
-whenever the comparison is no order: a sorter function that is not one, and
-floats with NaN. `Enum.o_stable(list, less)` and `Enum.o_unstable(list, less)`
+Built-in orders keep the pinned runtime's sorting algorithms, whose
+results are visible for floats with NaN. `Enum.o_stable(list, less)` and `Enum.o_unstable(list, less)`
 are compiler forms, for the library alone, that copy the list's elements
 side by side into the result's block, sort them there and spread them into
 its pairs (`alchem-lists.md`, which also has `Enum.o_room` and
@@ -79,16 +78,20 @@ assembly gcc made of it (`spec/sort-stable-x86_64.s`, 1,250 bytes, and
 `native-sort-data.alc` (`scripts/generate-sort-runtime.py`); a routine is
 placed in the one library function that uses it. They use no frame of their
 own and keep RBP and R12 to R15, so a failure in the function they call is
-traced as before. A sort takes one copy of the list, where the merge sort
-written in Alchem took a list per pass and the stable sort written in Alchem
-exhausted the arena near 2,000 elements.
+traced as before. The built-in sorts take one copy of the list. A custom
+sorter builds a list per merge pass.
 
-- `Enum.sort/1`, `sort/2` with a direction, `sort_by` and `List.keysort`
+- `Enum.sort/1`, `sort/2` with a direction, `sort_by` with a built-in order
+  and `List.keysort`
   sort stably by `less`; `:desc` turns `less` round, so equal elements keep
   their order in both directions. Keys are made once, in order, before
   anything is compared, and a wrong direction fails before any key is made.
-- `Enum.sort/2` and `sort_by/3` with a sorter ask it as the pinned comparison
-  does: `sorter(y, x)` first, and `sorter(x, y)` only when that was true.
+- With a sorter, `Enum.sort/2` and `sort_by/3` follow the comparison order
+  of Erlang's `lists:sort/2`. The first comparison chooses the direction of
+  the runs. Each merge pass reverses the runs and their order. The earlier
+  run supplies the first argument on both forward and backward passes.
+- With a sorter and a nonempty range, `max` and `min` compare its first and
+  last elements once, including when both are the same element.
 - `max`, `min`, `min_max` and the `_by` forms keep the first least element;
   the `_by` forms call the key function for both elements at every
   comparison, the new element first.
@@ -99,10 +102,9 @@ exhausted the arena near 2,000 elements.
 ## Enumerables
 
 Every ordered function takes a list, a map (its `{key, value}` pairs), a
-set, a range or a stream, as upstream. The forms that take a list (`sort`,
-`sort_by`, `min_max`, `min_max_by`) are given the others as the list of
-their elements (`alchem-sets-streams.md`), which is when the pinned function
-too reads everything before it compares or calls a key function. `max`,
+set, a range or a stream. A custom sorter compares as the stream is read.
+For `sort_by`, each item gets its key as it is read and comparisons start
+once the last key has been made. `max`,
 `min`, `max_by`, `min_by` and their forms with a sorter or a fallback are
 written over a stream and read it as the pinned runtime does: one element,
 then the comparison with the best so far, so that what a stream writes while

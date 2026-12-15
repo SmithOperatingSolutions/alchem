@@ -194,10 +194,12 @@ def programs():
     add('v = [[3, 1], [2, 9]]','IO.inspect(Enum.reduce(1..3000, 0, fn i, acc -> acc + hd(Enum.max(v)) end))')
     # failures in user functions under library calls, and inside try
     # failures of the library inside try
-    P.append('try do\n  e: list[integer] = []\n  IO.inspect(Enum.max(e))\nrescue\n  x -> IO.puts("rescued " <> x)\nend\nIO.inspect(Enum.sort([2, 1], :desc))')
-    P.append('e: list[integer] = []\nx = try do\n  Enum.sort(e, :sideways)\nrescue\n  m -> [String.length(m)]\nafter\n  IO.puts("after")\nend\nIO.inspect(x)\nIO.inspect(Enum.min(e))')
+    # Keep this program valid Elixir as written even when the compiler refuses
+    # concatenating an exception with a string (no type-erased twin then).
+    P.append('try do\n  e = Enum.take([0], 0)\n  IO.inspect(Enum.max(e))\nrescue\n  x -> IO.puts("rescued " <> x)\nend\nIO.inspect(Enum.sort([2, 1], :desc))')
+    P.append('e: list[integer] = []\nx = try do\n  Enum.sort(e, :sideways)\nrescue\n  m -> [String.length(m.message)]\nafter\n  IO.puts("after")\nend\nIO.inspect(x)\nIO.inspect(Enum.min(e))')
     P.append('defmodule M do\n  def low(e: list[float]): float do\n    try do\n      Enum.min(e)\n    after\n      IO.puts("left")\n    end\n  end\n  def main() do\n    IO.inspect(low([2.5, 1.5]))\n    IO.inspect(low([]))\n  end\nend\n')
-    P.append('defmodule M do\n  def main() do\n    e: list[integer] = []\n    r = try do\n      Enum.map([1], fn y -> y + Enum.max(e) end)\n    rescue\n      m -> raise("again: " <> m)\n    end\n    IO.inspect(r)\n  end\nend\n')
+    P.append('defmodule M do\n  def main() do\n    e: list[integer] = []\n    r = try do\n      Enum.map([1], fn y -> y + Enum.max(e) end)\n    rescue\n      m -> raise("again: " <> m.message)\n    end\n    IO.inspect(r)\n  end\nend\n')
     P.append('e: list[integer] = []\nIO.inspect(Enum.map([[1], e], fn l ->\n  try do\n    Enum.min_max(l)\n  rescue\n    m -> {0, 0}\n  end\nend))\nIO.inspect(Enum.sort_by([[1], e, [5]], fn l ->\n  try do\n    Enum.max(l)\n  rescue\n    m -> 3\n  end\nend, :desc))\nIO.inspect(Enum.max_by([[1], e, [5]], fn l -> Enum.max(l) end))')
     add('IO.inspect(Enum.sort_by([3, 1, 2], fn a -> if a == 1 do raise("key " <> to_string(a)) else a end end))')
     add('IO.inspect(Enum.sort_by([3, 1, 2], fn a ->','  10 / (a - 1)','end, :desc))')

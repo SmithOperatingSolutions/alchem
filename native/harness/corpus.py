@@ -34,7 +34,7 @@ import sys
 ROOT = Path(__file__).resolve().parents[1]
 # The most examples that may be listed as differing from Elixir, and the
 # most that may be held to the compiler's own answer.
-LISTED = 39
+LISTED = 38
 OWN = 278
 # Why a listed example differs: wrong (a value Elixir does not give, or one
 # where Elixir fails: to mend), refused (Elixir gives a value and the
@@ -42,7 +42,7 @@ OWN = 278
 # compiler says something else: to mend) or documented (a spec or
 # docs/elixir-parity.md records it).
 CAUSES = {
-    'compiler-alone': ('documented', 'the compiler alone gives the typed library\'s value (an option or a result unwrapped, the message of a rescued exception, length of a map); alchem run gives Elixir\'s answer'),
+    'compiler-alone': ('documented', 'the compiler alone gives the typed library\'s value (an option or a result unwrapped, length of a map); alchem run gives Elixir\'s answer'),
     'pinned-form': ('documented', 'written in the pinned language\'s form of the library (some/none for what a callback gives, a typed pid with its mailbox size, a node named by text, OptionParser\'s types as a map, a function given the list of a match\'s groups), which Elixir\'s library does not take: Elixir fails'),
     'time-zones': ('documented', 'Alchem holds a time zone database; Elixir has none of its own (Calendar.UTCOnlyTimeZoneDatabase) and fails'),
     'monotonic-origin': ('documented', 'the virtual machine\'s monotonic time starts at an arbitrary point, below zero here; Alchem\'s starts at zero'),

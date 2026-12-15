@@ -12,10 +12,13 @@ fails is the start of `spec/trace-x86_64.s`.
 - A `try` needs a `rescue`, a `catch` or an `after`. The sections come in the
   order rescue, catch, else, after, each at most once, and `rescue`, `catch`
   and `else` need at least one arm.
-- **rescue** arms match a failure: a string literal, a name or `_` (with an
-  optional guard) matches the message of any failure; `%Name{field: pattern}`
-  matches an exception of that type; the first arm may be `name in Name`,
-  which binds the exception. An arm that matches nothing passes the failure
+- **rescue** binds a bare name to the exception. The compiler calls
+  `Kernel._raised` with the failure message while the failure is current.
+  A string literal matches that message and a guarded name binds it.
+  The front end uses `when true` for an arm that needs the raw message,
+  including a body that uses its name as text. The wildcard `_` takes any
+  failure. Both `%Name{field: pattern}` and `name in Name` match a particular
+  exception type. An arm that matches nothing passes the failure
   on. Every failure has a message: that of `raise(message)`, the `message`
   field of an exception, or the reason of a runtime failure (`integer
   overflow`, `division by zero`, `pattern match failed`, `call depth
