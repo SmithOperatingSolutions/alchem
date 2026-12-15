@@ -1,0 +1,56 @@
+defmodule MailboxError do
+  defexception message: "mailbox"
+end
+
+defmodule AssertRaiseMailboxTest do
+  @moduletag area: "ExUnit"
+  # What the function given to assert_raise sends to the test's process
+  # stays in its mailbox once the function has raised, after what was there
+  # before, as ExUnit runs the function in the test's own process.
+
+  test "a message sent before the raise is received after it" do
+    assert_raise(MailboxError, fn ->
+      send(self(), :x)
+      raise MailboxError
+    end)
+    assert_received :x
+  end
+
+  test "with the message asserted, several messages in the order sent" do
+    assert_raise(MailboxError, "mailbox", fn ->
+      send(self(), {:one, 1})
+      send(self(), {:two, 2})
+      raise MailboxError
+    end)
+    assert_received {:one, 1}
+    assert_received {:two, 2}
+  end
+
+  test "after a message the test sent before" do
+    send(self(), :before)
+    assert_raise(ArgumentError, fn ->
+      send(self(), :inside)
+      raise ArgumentError, "no"
+    end)
+    assert_received :before
+    assert_received :inside
+  end
+
+  test "a failure of the runtime too" do
+    assert_raise(ArithmeticError, fn ->
+      send(self(), :divided)
+      div(1, length([]))
+    end)
+    assert_received :divided
+  end
+
+  test "a message the function received itself is gone" do
+    assert_raise(MailboxError, fn ->
+      send(self(), :taken)
+      receive do
+        :taken -> raise MailboxError
+      end
+    end)
+    refute_received :taken
+  end
+end

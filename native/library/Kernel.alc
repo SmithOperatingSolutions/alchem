@@ -2001,6 +2001,12 @@
   def _other(x: a, y: b): b do
     y
   end
+# A function of what x is, as it is (Map.update! of a key a record has
+# not, AlchemTagged.record_call_edits: never called).
+#: _fn_at/2
+  def _fn_at(x: a, f: fn[a, b]): fn[a, b] do
+    f
+  end
 # Map.get(record, :key, default) of a key the record has: the field, after
 # the default is evaluated as Elixir evaluates every argument
 # (AlchemTagged.record_call_edits).
@@ -2294,13 +2300,14 @@
     end
   end
 # And with a default of another plain type: the function given makes the
-# value or the default a switch's.
+# value or the default a switch's. (It is given after the key, the default
+# last, as Map.get takes it.)
 #: _either_default/4
-  def _either_default(m: a, k: b, d: c, f: fn[a, b, c, r]): r do
+  def _either_default(m: a, k: b, f: fn[a, b, c, r], d: c): r do
     f(m, k, d)
   end
 #: _keyed_default/4
-  def _keyed_default(m: a, k: atom, d: c, f: fn[a, atom, c, b]): b do
+  def _keyed_default(m: a, k: atom, f: fn[a, atom, c, b], d: c): b do
     f(m, k, d)
   end
 # a && b where a is never nil or false: b, run after a.
@@ -2959,13 +2966,36 @@
 # Whether a function fails, run in a process of its own; the failure; the
 # process's record, which holds the kind the failure carries. A failure
 # with an empty message fails too where it carries its kind (flunk("")).
-#: _raised_by/1 needs Testing._spawn/1 Testing._ran/1 Task._yield/2 Process._reason/1 _kind_of/2
+#: _raised_by/1 needs Testing._spawn/1 Task._yield/2 Process._reason/1 Process._g/0 _kind_of/2 _raised_run/2
   def _raised_by(f: fn[a]): tuple[boolean, string, integer] do
-    w: fn[integer] = fn(): integer do Testing._ran(f) end
+    q = Sys.peek(Process._g())
+    w: fn[integer] = fn(): integer do Kernel._raised_run(f, q) end
     t = Testing._spawn(w)
     k = Task._yield(t, -1)
     r = if k == 1 do "" else Process._reason(t) end
     {k != 1 or Sys.peek(t + 384) != 0 and Sys.peek(t + 392) != 0 and Kernel._kind_of(t, r) != "", r, t}
+  end
+# The function assert_raise runs, in a process of its own: what was sent
+# to that process and is still there once the function is over, raised or
+# not, goes on to the process q that asked, after what is there, as
+# Elixir's assert_raise runs the function in the test's own process.
+#: _raised_run/2 needs Testing._ran/1 _forwarded/3 _mailbox/1 Process._g/0
+  def _raised_run(f: fn[a], q: integer): integer do
+    try do
+      Testing._ran(f)
+    after
+      g = Process._g()
+      Kernel._mailbox(q)
+      Kernel._forwarded(g, Sys.peek(g), q)
+    end
+  end
+#: _forwarded/3 needs Process._pop/2 Process._deliver/3
+  def _forwarded(g: integer, p: integer, q: integer): integer do
+    if Sys.peek(p + 128) == 0 or Sys.peek(q + 376) == 1 do 0 else
+      Process._pop(g, p)
+      Process._deliver(g, q, Sys.peek(g + 184))
+      Kernel._forwarded(g, p, q)
+    end
   end
 # What the function writes to standard output goes to a file in memory
 # (memfd_create) that descriptor 1 names meanwhile. The record c: 1 once

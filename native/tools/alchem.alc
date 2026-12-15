@@ -504,8 +504,11 @@ defmodule AlchemCommand do
         module = Enum.join(Enum.drop(Enum.reverse(halves), 1) |> Enum.reverse(), ".")
         name = Enum.at(Enum.reverse(halves), 0, "")
         found = Enum.flat_map(bundled_files(bundle), fn path -> refused_at(path, module, name) end)
-        case found do
-          [place | _] -> place <> named
+        # (A test or a setup block is a function the compiler names
+        # test$N: where its module starts.)
+        tested = if found == [] and String.contains?(name, "$") do Enum.flat_map(bundled_files(bundle), fn path -> module_at(path, module) end) else [] end
+        case found ++ tested do
+          [place | _] -> place <> named <> (if found == [] do ", a test or setup block of the module" else "" end)
           [] -> named <> ", a function of the library"
         end
       end
@@ -527,6 +530,19 @@ defmodule AlchemCommand do
           some(from) ->
             numbered = Enum.drop(Enum.zip(lines, Enum.to_list(1..length(lines))), from)
             Enum.flat_map(numbered, fn {line, number} -> defined_at(path, line, number, name) end)
+        end
+    end
+  end
+  def module_at(path: string, module: string): list[string] do
+    case File.read(path) do
+      error(_) -> []
+      ok(text) ->
+        written = String.replace(module, "__dot__", ".")
+        last = List.last(String.split(written, "."), written)
+        lines = String.split(text, "\n")
+        case Enum.find_index(lines, fn line -> opens?(line, written, last) end) do
+          some(i) -> [AlchemGuide.shown(path) <> ":#{i + 1}:#{byte_size(Enum.at(lines, i, "")) - byte_size(String.trim_leading(Enum.at(lines, i, ""))) + 1}: "]
+          none -> []
         end
     end
   end

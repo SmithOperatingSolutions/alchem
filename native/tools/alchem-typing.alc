@@ -345,6 +345,9 @@ defmodule AlchemTyping do
     # Whether what is typed is a clause's guard, which takes no function
     # written for it (alike_value).
     guarding: boolean = false
+    # Whether a calendar function's result is typed as where the function
+    # writes no ok(...) or error(...) of Alchem's (arm_given).
+    unspelled: boolean = false
   end
 
   # What the walk notes of type variables as it goes (the checker's needs,
@@ -4760,7 +4763,7 @@ defmodule AlchemTyping do
   # key, a case of the key over its fields (types between U+0018, which
   # AlchemTagged writes as it names them): m[k] is Kernel._keyed_read(m, k,
   # function) (-60), Map.get Kernel._keyed_read or _keyed_default (-4, and
-  # the function after the last argument, -2 with U+001A). Values of other
+  # the function after the key, -2 with U+001A). Values of other
   # types are refused with what to write (write a type).
   def record_read(c: Ctx, e: AlchemJson.J, record: string, d: Decl, types: list[string], key: AlchemJson.J, default: AlchemJson.J, mode: string, scope: map[string, string], f: Flow): result[tuple[string, Flow], tuple[string, string]] do
     case ex(c, key, scope, "atom", false, f) do
@@ -4796,7 +4799,9 @@ defmodule AlchemTyping do
                 note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), tx(e, "Kind") <> "\u{1F}" <> made, -60))
               else
                 note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), if mode == "get3" do "Kernel._keyed_default" else "Kernel._keyed_read" end, -4))
-                present(c, List.last(its(e, "Args"), nojson()), "\u{1A}, " <> made)
+                # (After the key, before a default, which may be written
+                # anew where it stands.)
+                present(c, Enum.at(its(e, "Args"), 1, nojson()), "\u{1A}, " <> made)
               end
               typed(result, f2)
           end
@@ -4842,7 +4847,10 @@ defmodule AlchemTyping do
     # types gives one of them, as one bound to a name does: mixed_tails.)
     asked = if want == "" do mixed_tails(c, e, scope, f) else want end
     inner = %Flow{f | yielding: true, yield: if asked == "" do error_first_fetch(c, e, scope, f) else asked end, hinting: true, hint: "", hint_for: ""}
-    case block(c, body, scope, "void", inner) do
+    # (Where a type is expected of it, its arms are each made that type,
+    # not joined: arms_fetch_mixed.)
+    fitted = if want == "" do scope else Map.put(scope, "#fitted", spot(List.last(body, nojson()))) end
+    case block(c, body, fitted, "void", inner) do
       error(s) -> error(remark(s, f, false))
       ok({complete, after}) ->
         if not complete do
@@ -8045,14 +8053,27 @@ defmodule AlchemTyping do
               # several types: write a type.)
               if n in reshaped_calls() or (n in ["Map.put", "Map.put_new"] and length(args) == 3 and key != "" and field == none) do some(reshaped(e, n, d, "a map whose values are of several types")) else
               # (Map.update! and Map.replace! of a key the record has not:
-              # Elixir's KeyError, every argument evaluated; Map.replace,
-              # the record as it is.)
-              if field == none and key != "" and length(args) == 3 and n == "Map.update!" do some(fail(e, "Map.update! of a key the map has not, :" <> key <> ", always raises KeyError: its keys are " <> Enum.join(Enum.map(d.fields, fn fd -> fd.name end), ", "))) else
-              if field == none and key != "" and length(args) == 3 and n in ["Map.replace!", "Map.replace"] do
-                case ex(c, Enum.at(args, 2, nojson()), scope, "", false, next) do
+              # Elixir's KeyError, every argument evaluated, the function
+              # Map.update! is given never called; Map.replace, the record
+              # as it is.)
+              if field == none and key != "" and length(args) == 3 and n in ["Map.replace!", "Map.replace", "Map.update!"] do
+                # (The function, never called, takes the type of one of
+                # the record's fields its body types with, as one given to
+                # update a field would.)
+                given = Enum.at(args, 2, nojson())
+                fitting = if n != "Map.update!" do none else Enum.find(d.fields, fn fd -> quietly(c, given, scope, "fn[" <> fd.type <> "," <> fd.type <> "]", next) != none end) end
+                case ex(c, given, scope, case fitting do
+                  some(fd) -> "fn[" <> fd.type <> "," <> fd.type <> "]"
+                  none -> ""
+                end, false, next) do
                   error(s) -> some(error(s))
                   ok({_, after}) ->
-                    here.((if n == "Map.replace" do "kept:" else "raised:" end) <> key <> ":" <> rec)
+                    # (The function given the field's type for the
+                    # compiler, of the field it fits: AlchemTagged.)
+                    case fitting do
+                      some(fd) -> here.("unupdated:" <> key <> ":" <> rec <> ":" <> AlchemTagged.record_field(fd.name))
+                      none -> here.((if n == "Map.replace" do "kept:" else "raised:" end) <> key <> ":" <> rec)
+                    end
                     some(typed(t, after))
                 end
               else
@@ -8149,7 +8170,6 @@ defmodule AlchemTyping do
                       end
                   end
                 end
-              end
               end
               end
               end
@@ -8380,9 +8400,11 @@ defmodule AlchemTyping do
   # error(reason) anywhere: its parses and decodes are then the library's
   # results, as it was written for them.
   def result_spelling?(c: Ctx): boolean do
+    if c.unspelled do false else
     case Map.get(c.functions, c.current) do
       some(fun) -> spelled_within?(fun)
       none -> false
+    end
     end
   end
   def spelled_within?(j: AlchemJson.J): boolean do
@@ -8483,8 +8505,9 @@ defmodule AlchemTyping do
   # value that may be nil), the value or the default, which may be nil
   # (Kernel._get_maybe and _keyword_get_maybe, -4); of another plain type,
   # the value or the default as a switch's value (Kernel._either_default,
-  # -4, with the function that makes it after the last argument, -2 with
-  # U+001A, as of a record's Map.get).
+  # -4, with the function that makes it after the key, -2 with U+001A, as
+  # of a record's Map.get); of a switch's, the value as one, the default as
+  # it is.
   def other_defaulted(c: Ctx, e: AlchemJson.J, scope: map[string, string], f: Flow): option[result[tuple[string, Flow], tuple[string, string]]] do
     name = tx(e, "Name")
     args = its(e, "Args")
@@ -8506,27 +8529,42 @@ defmodule AlchemTyping do
       end) end
       default = Enum.at(args, 2, nojson())
       plain = ["integer", "float", "string", "atom", "boolean"]
-      if k == "" or not (v in plain) or not concrete?(holder) or quietly(c, default, scope, v, f) == some(v) do none else
+      # (What the default is where nothing is expected of it: one of
+      # another plain type, :d && "d", or a switch's value, true && "d", is
+      # not made the values' type, which it is not or may not be. A number
+      # is still made the other kind of number.)
+      own = case quietly(c, default, scope, "", f) do
+        some(t) -> t
+        none -> ""
+      end
+      numbers = ["integer", "float"]
+      switches = ["Binary.switch", "option[Binary.switch]"]
+      other_typed = (own in plain or own in switches) and own != v and not (own in numbers and v in numbers)
+      if k == "" or not (v in plain) or not concrete?(holder) or own == v or (not other_typed and quietly(c, default, scope, v, f) == some(v)) do none else
         maybe = "option[" <> v <> "]"
         if quietly(c, default, scope, maybe, f) == some(maybe) do
           made = if name == "Map.get" do "Kernel._get_maybe" else "Kernel._keyword_get_maybe" end
           note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), made, -4))
           some(plain_call(c, AlchemJson.put(e, "Name", AlchemJson.str(made)), scope, maybe, false, f))
         else
-          other = case quietly(c, default, scope, "", f) do
-            some(t) -> t
-            none -> ""
-          end
+          other = own
           based = fn(t: string): string do if t == "boolean" do "atom" else t end end
-          if not (other in plain) or based.(other) == based.(v) do none else
+          if not (other in plain or other in switches) or based.(other) == based.(v) do none else
             case each(c, args, scope, [holder, k, other], f) do
               error(s) -> some(error(s))
               ok({_, next}) ->
                 read = if name == "Map.get" do "Map.get" else "Keyword.get" end
-                switched = fn(t: string, x: string): string do "Binary.Switch__tagged.__" <> based.(t) <> "__1(" <> (if t == "boolean" do "Kernel._boolean_atom(" <> x <> ")" else x end) <> ")" end
+                # (A switch's value that may be nil, :d && "d", nil the atom.)
+                switched = fn(t: string, x: string): string do
+                  if t == "Binary.switch" do x else
+                    if t == "option[Binary.switch]" do "case " <> x <> " do some(s__) -> s__; _ -> Binary.Switch__tagged.__atom__1(:nil) end" else "Binary.Switch__tagged.__" <> based.(t) <> "__1(" <> (if t == "boolean" do "Kernel._boolean_atom(" <> x <> ")" else x end) <> ")" end
+                  end
+                end
                 made = "fn(r__: \u{18}" <> holder <> "\u{18}, k__: \u{18}" <> k <> "\u{18}, d__: \u{18}" <> other <> "\u{18}): \u{18}Binary.switch\u{18} do case " <> read <> "(r__, k__) do some(v__) -> " <> switched.(v, "v__") <> "; _ -> " <> switched.(other, "d__") <> " end end"
                 note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), "Kernel._either_default", -4))
-                present(c, default, "\u{1A}, " <> made)
+                # (Written after the key, not after the default, which may
+                # be written anew where it stands, if(c, do: a, else: b).)
+                present(c, Enum.at(args, 1, nojson()), "\u{1A}, " <> made)
                 some(typed("Binary.switch", next))
             end
           end
@@ -14003,26 +14041,113 @@ defmodule AlchemTyping do
     if kind == "return" and tx(e, "Kind") == "lambda" do Map.put(scope, "#tail-fn", "") else scope end
   end
   def statement(c: Ctx, s0: AlchemJson.J, last: boolean, scope: map[string, string], result: string, f0: Flow): result[tuple[boolean, map[string, string], Flow], tuple[string, string]] do
-    case arms_fetch_mixed(s0) do
+    # (An if or a case whose type is written, bound to a name of a type,
+    # ending a function of a result written or where a type is expected
+    # of it, is no join: each arm is made that type, an option given where
+    # a fetch's is expected or the other way.)
+    written = tx(s0, "Declared") != "" or (last and not (result in ["", "?", "void"])) or Map.get(scope, "#fitted", "") == spot(s0)
+    case (if written do none else arms_fetch_mixed(c, s0, scope, f0) end) do
       some(stop) -> error(mark(stop, f0))
       none -> statement_checked(c, s0, last, scope, result, f0)
     end
   end
-  # An if's or a case's arms that end, one in an option written some(v) or
-  # none, another in a fetch's {:ok, value} or :error (Base.decode64,
-  # Map.fetch): Elixir gives v or nil there and keeps the fetch's as it is,
-  # so neither is made the other (fetch_given would make :error nil);
-  # refused at the fetch, as one list or map holding both is (fetch_mixed).
-  def arms_fetch_mixed(s: AlchemJson.J): option[tuple[string, string]] do
+  # An if's or a case's arms (a with's, which is cases) joined, that end,
+  # one in Alchem's own form, another in what one of Elixir's functions gives:
+  # an option, some(v) or none, beside a fetch's {:ok, value} or :error
+  # (Base.decode64, Map.fetch), or ok(value) or error(text) beside a
+  # calendar function's {:error, reason} of an atom. Elixir gives v or nil
+  # for the one and keeps the other as it is, so neither is made the other
+  # (fetch_given would make :error nil, and a function that writes ok and
+  # error a calendar's reason its text): refused at the library's, as one
+  # list or map holding both is (fetch_mixed). What an arm gives is its
+  # type where it is known here, else what is written (a name an arm's
+  # pattern binds is not known here).
+  def arms_fetch_mixed(c: Ctx, s: AlchemJson.J, scope: map[string, string], f: Flow): option[tuple[string, string]] do
     node = if tx(s, "Kind") in ["if", "case"] do s else g(s, "Expr") end
     if not (tx(node, "Kind") in ["if", "case"]) do none else
-      tails = arm_tails(node)
-      written = Enum.any?(tails, fn t -> option_pattern?(AlchemJson.put(t, "Kind", AlchemJson.str(if tx(t, "Kind") == "call" do "variant" else tx(t, "Kind") end))) end)
-      case Enum.find(tails, fn t -> tx(t, "Kind") == "call" and fetch?(tx(t, "Name")) end) do
-        some(fetched) ->
-          if written do some(at(fetched, "an option, a value or nil in Elixir, beside {:ok, value} or :error, what a fetch gives, in the arms of one if or case: Elixir keeps the two apart; write one shape for both, {:ok, value} and :error, or the value and nil")) else none end
-        none -> none
+      tails = given_tails(node)
+      if length(tails) < 2 or not Enum.any?(tails, fn t -> library_within?(t, scope) end) do none else
+        spelling = result_spelling?(c)
+        first = Enum.map(tails, fn t -> arm_given(c, t, scope, f, spelling, "") end)
+        # (An arm whose type is not told where nothing is expected, a list
+        # of ok(...) and error(...) or of options, is typed as the arms
+        # beside it ask: an option of a fetch's value, or the calendar's
+        # result as the function's ok and error make it.)
+        asked = asked_beside(first)
+        kinds = Enum.map(Enum.zip(tails, first), fn {t, k} -> if elem(k, 0) == "" and asked != "" do elem(arm_given(c, t, scope, f, spelling, asked), 0) else elem(k, 0) end end)
+        case tail_given(tails, kinds, if "option" in kinds do "fetched" else "" end) do
+          some(fetched) -> some(at(fetched, "an option, a value or nil in Elixir, beside {:ok, value} or :error, what a fetch gives, in the arms of one if or case: Elixir keeps the two apart; write one shape for both, {:ok, value} and :error, or the value and nil"))
+          none ->
+            case tail_given(tails, kinds, if "own" in kinds do "calendar" else "" end) do
+              some(dated) -> some(at(dated, "Elixir's {:error, reason} of a calendar function, the reason an atom, beside Alchem's own ok(value) or error(text), in the arms of one if or case: Elixir keeps the atom; write one shape for both, {:error, reason} with an atom, or error(text) with the reason's text (Atom.to_string(reason))"))
+              none -> none
+            end
+        end
       end
+    end
+  end
+  # The tails of an if's or a case's arms, and of those of an if or a case
+  # an arm ends in written as a value, (with ... end).
+  def given_tails(node: AlchemJson.J): list[AlchemJson.J] do
+    Enum.flat_map(arm_tails(node), fn t ->
+      last = List.last(its(t, "Body"), nojson())
+      if tx(t, "Kind") == "value" and tx(last, "Kind") in ["if", "case"] do given_tails(last) else [t] end
+    end)
+  end
+  def asked_beside(kinds: list[tuple[string, string]]): string do
+    case Enum.find(kinds, fn k -> elem(k, 0) == "fetched" or elem(k, 0) == "calendar" end) do
+      some({kind, typ}) ->
+        {_, parts} = split(typ)
+        if kind == "fetched" do (if length(parts) == 1 do "option[" <> hd(parts) <> "]" else "" end) else typ end
+      none -> ""
+    end
+  end
+  def tail_given(tails: list[AlchemJson.J], kinds: list[string], kind: string): option[AlchemJson.J] do
+    case (if kind == "" do none else Enum.find_index(kinds, fn k -> k == kind end) end) do
+      some(i) -> some(Enum.at(tails, i, nojson()))
+      none -> none
+    end
+  end
+  # What an arm gives, typed where want is expected, and its type: "fetched"
+  # (a fetch's result), "option", "calendar" (a calendar function's result
+  # whose reason the function's ok and error made text: its type, typed as
+  # where none is written, holds an atom), "own" (a result of Alchem's
+  # own), or "".
+  def arm_given(c: Ctx, t: AlchemJson.J, scope: map[string, string], f: Flow, spelling: boolean, want: string): tuple[string, string] do
+    written = option_pattern?(AlchemJson.put(t, "Kind", AlchemJson.str(if tx(t, "Kind") == "call" do "variant" else tx(t, "Kind") end)))
+    case quietly(c, t, scope, want, f) do
+      some(typ) ->
+        {head, _} = split(typ)
+        if head == "Binary.fetched" do {"fetched", typ} else
+          if head == "option" do {"option", typ} else
+            if head != "result" or not spelling do {"", typ} else
+              case quietly(%Ctx{c | unspelled: true}, t, scope, want, f) do
+                some(plain) -> if plain != typ and String.ends_with?(plain, ",atom]") do {"calendar", typ} else {"own", typ} end
+                none -> {"own", typ}
+              end
+            end
+          end
+        end
+      none ->
+        if fetch_tail?(t) do {"fetched", ""} else
+          if written do {"option", ""} else
+            if spelling and tx(t, "Kind") == "call" and calendar?(tx(t, "Name")) do {"calendar", ""} else
+              if spelling and tx(t, "Kind") in ["call", "variant"] and tx(t, "Name") in ["ok", "error"] do {"own", ""} else {"", ""} end
+            end
+          end
+        end
+    end
+  end
+  # Whether an arm's value may be what one of Elixir's fetches or calendar
+  # functions gives: such a call within it, or a name holding a fetch's.
+  def library_within?(j: AlchemJson.J, scope: map[string, string]): boolean do
+    case j do
+      AlchemJson.J.list(items) -> Enum.any?(items, fn i -> library_within?(i, scope) end)
+      AlchemJson.J.object(fields) ->
+        kind = tx(j, "Kind")
+        here = if kind == "call" do fetch?(tx(j, "Name")) or calendar?(tx(j, "Name")) else kind == "name" and String.starts_with?(Map.get(scope, tx(j, "Name"), ""), "Binary.fetched[") end
+        if here do true else Enum.any?(fields, fn {_, v} -> library_within?(v, scope) end) end
+      _ -> false
     end
   end
   def statement_checked(c: Ctx, s0: AlchemJson.J, last: boolean, scope: map[string, string], result: string, f0: Flow): result[tuple[boolean, map[string, string], Flow], tuple[string, string]] do

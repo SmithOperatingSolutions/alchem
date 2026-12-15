@@ -1111,9 +1111,12 @@ def verify(compiler, part=None):
             # Map's functions that give a record (a map whose values are of
             # several types) or a struct other keys, or a list of its values,
             # give what Alchem has no one type for: refused with their place
-            # and what to write (write a type). So is Map.update! of a key a
-            # record has not, which always raises. Those that keep the keys
-            # are the Elixir program record_struct_maps.
+            # and what to write (write a type). So is the function given to
+            # Map.update! of a key a record has not, which is never called,
+            # where it fits none of the record's fields (written with its
+            # types, it is taken: Elixir's KeyError). Those that keep the
+            # keys are the Elixir program record_struct_maps, and
+            # update_missing_key the KeyError of a function that fits.
             reshaped = ', which Alchem gives no one type: read or replace the keys it has, m.key or %{m | key: value}, or write the map with values of one type'
             several = 'a map whose values are of several types, %{a: integer, b: string}, gives '
             spot = 'a struct, %{x: integer, y: string}, gives '
@@ -1121,12 +1124,14 @@ def verify(compiler, part=None):
                      ('record_put_new_key', '    r = %{a: 1, b: "s"}\n    IO.inspect(Map.put(r, :c, 2))\n', f'm.alc:9:16: Map.put of {several}a map of other keys{reshaped}'),
                      ('record_values', '    r = %{a: 1, b: "s"}\n    IO.inspect(Map.values(r))\n', f'm.alc:9:16: Map.values of {several}a list of values of several types{reshaped}'),
                      ('record_merge', '    r = %{a: 1, b: "s"}\n    IO.inspect(Map.merge(r, %{a: 5}))\n', f'm.alc:9:16: Map.merge of {several}a map of other keys{reshaped}'),
-                     ('record_update_missing', '    r = %{a: 1, b: "s"}\n    IO.inspect(Map.update!(r, :c, fn v -> v + 1 end))\n', 'm.alc:9:16: Map.update! of a key the map has not, :c, always raises KeyError: its keys are a, b'),
+                     ('record_update_unfitted', '    r = %{a: 1, b: "s"}\n    IO.inspect(Map.update!(r, :c, fn v -> v * 2.5 end))\n', 'm.alc:9:35: cannot infer the parameter types of this function here; write fn(name: type): type do ... end'),
                      ('struct_to_list', '    s = %Holder{}\n    IO.inspect(Map.to_list(s))\n', f'm.alc:9:16: Map.to_list of {spot}a list of values of several types{reshaped}'),
                      ('struct_put_key', '    s = %Holder{}\n    IO.inspect(Map.put(s, :z, 1))\n', f'm.alc:9:16: Map.put of {spot}a map of other keys{reshaped}')]
             for name, body, text in cases:
                 _, done = program('refused-' + name, holder + body + '  end\nend\n', ['check'], None)
                 assert done.returncode != 0 and text in done.stdout + done.stderr, (name, done.stdout, done.stderr)
+            _, done = program('record-update-typed', holder + '    r = %{a: 1, b: "s"}\n    IO.inspect(Map.update!(r, :c, fn(v: float): float do v * 2.5 end))\n  end\nend\n', ['run'], None)
+            assert done.returncode == 1 and 'key :c not found in:\n\n    %{a: 1, b: "s"}\n' in done.stderr, ('record-update-typed', done.stdout, done.stderr)
             _, done = program('elem-tuple', 'defmodule M do\n  def main() do\n    t = {:ok, 5}\n    IO.inspect(elem(t, 1))\n    IO.inspect(put_elem(t, 0, :error))\n  end\nend\n', ['run'], None)
             assert (done.returncode, done.stdout) == (0, '5\n{:error, 5}\n'), ('elem-tuple', done.stdout, done.stderr)
             # A function a field holds is called with a dot, v.run.(3), as
@@ -1203,10 +1208,45 @@ def verify(compiler, part=None):
                      ('fetch_bound', 'r = Map.fetch(%{a: 1}, :a)\n    IO.inspect([r, some(2)])', 'm.alc:4:20: ' + said + 'list'),
                      # (The arms of one case or if: :error printed as nil.)
                      ('fetch_arms', 'x = case System.argv() do\n      [] -> some("x")\n      _ -> Base.decode64("!!")\n    end\n    IO.inspect(x)', 'm.alc:5:12: ' + said[:-len('in one ')] + 'in the arms of one if or case'),
-                     ('fetch_if', 'y = if System.argv() == [], do: Map.fetch(%{a: 1}, :b), else: none\n    IO.inspect(y)', 'm.alc:3:37: ' + said[:-len('in one ')] + 'in the arms of one if or case')]
+                     ('fetch_if', 'y = if System.argv() == [], do: Map.fetch(%{a: 1}, :b), else: none\n    IO.inspect(y)', 'm.alc:3:37: ' + said[:-len('in one ')] + 'in the arms of one if or case'),
+                     # (Where the option or the fetch is no arm's call
+                     # itself but what an arm gives, a try's, a with's
+                     # within an arm, a name's: :error printed as nil, and
+                     # some(2) as {:ok, 2}.)
+                     ('fetch_tried', 'x = case System.argv() do\n      [_] -> try do\n          some(false)\n        rescue\n          _ -> none\n        end\n      _ -> Keyword.fetch([a: true], :b)\n    end\n    IO.inspect(x)', 'm.alc:9:12: ' + said[:-len('in one ')] + 'in the arms of one if or case'),
+                     ('fetch_within', 'IO.inspect(with [] <- System.argv() do\n        (with [] <- [] do\n          some("x")\n        else\n          _ -> none\n        end)\n      else\n        _ -> Keyword.fetch([a: "y"], :b)\n      end)', 'm.alc:10:14: ' + said[:-len('in one ')] + 'in the arms of one if or case'),
+                     ('fetch_bound_within', 'IO.inspect(with [x] <- System.argv() do\n        (with "" <- x do\n          some(x)\n        else\n          _ -> none\n        end)\n      else\n        _ -> Keyword.fetch([a: "y"], :b)\n      end)', 'm.alc:10:14: ' + said[:-len('in one ')] + 'in the arms of one if or case'),
+                     ('fetch_named', 'r = Map.fetch(%{a: 1}, :b)\n    IO.inspect(case System.argv() do\n      [] -> r\n      _ -> some(2)\n    end)', 'm.alc:5:13: ' + said[:-len('in one ')] + 'in the arms of one if or case')]
             for name, body, text in cases:
                 _, done = program('refused-' + name, 'defmodule M do\n  def main() do\n    ' + body + '\n  end\nend\n', ['check'], None)
                 assert done.returncode != 0 and text in done.stdout + done.stderr, (name, done.stdout, done.stderr)
+            # A calendar function's {:error, reason}, its reason an atom,
+            # beside Alchem's own ok(value) or error(text) in the arms of
+            # one if or case (or with): the reason was made its text,
+            # "invalid date: \"a\"" for :invalid_format. Refused where the
+            # calendar's result stands.
+            told = "Elixir's {:error, reason} of a calendar function, the reason an atom, beside Alchem's own ok(value) or error(text), in the arms of one if or case: Elixir keeps the atom; write one shape for both, {:error, reason} with an atom, or error(text) with the reason's text (Atom.to_string(reason))"
+            cases = [('calendar_after', 'IO.inspect(case System.argv() do\n      [_] -> error("none")\n      _ -> Date.from_iso8601("a")\n    end)', 'm.alc:5:12: ' + told),
+                     ('calendar_first', 'IO.inspect(case System.argv() do\n      [] -> Date.from_iso8601("a")\n      _ -> ok(~D[2024-01-01])\n    end)', 'm.alc:4:13: ' + told),
+                     ('calendar_listed', 'IO.inspect(case System.argv() do\n      [] -> Date.from_iso8601("a")\n      _ -> List.first!([error("abc"), ok(~D[2024-02-29])])\n    end)', 'm.alc:4:13: ' + told),
+                     ('calendar_if', 'x = if System.argv() == [], do: Time.from_iso8601("25:00:00"), else: error("no")\n    IO.inspect(x)', 'm.alc:3:37: ' + told),
+                     ('calendar_through', 'IO.inspect(case System.argv() do\n      [] -> hd(Enum.map(["a"], fn s -> Date.from_iso8601(s) end))\n      _ -> error("x")\n    end)', 'm.alc:4:13: ' + told),
+                     ('calendar_with', 'IO.inspect(with [] <- System.argv() do\n        NaiveDateTime.from_iso8601("x")\n      else\n        _ -> error("argument")\n      end)', 'm.alc:4:9: ' + told)]
+            for name, body, text in cases:
+                _, done = program('refused-' + name, 'defmodule M do\n  def main() do\n    ' + body + '\n  end\nend\n', ['check'], None)
+                assert done.returncode != 0 and text in done.stdout + done.stderr, (name, done.stdout, done.stderr)
+            # Where the type is written, of a name, of a function's result
+            # or of what an if or case is given to, each arm is made it (an
+            # option given where a fetch's result is expected, or the
+            # other way): no join, and taken.
+            arms = 'case System.argv() do\n      [] -> Map.fetch(%{a: 1}, :a)\n      _ -> none\n    end'
+            taken = [('fetch_declared', '  def main() do\n    x: option[integer] = ' + arms + '\n    IO.inspect(x)\n  end\n'),
+                     ('fetch_result', '  def pick(): option[integer] do\n    ' + arms + '\n  end\n\n  def main() do\n    IO.inspect(pick())\n  end\n'),
+                     ('fetch_given', '  def shown(x: option[integer]): string do\n    inspect(x)\n  end\n\n  def main() do\n    IO.puts(shown(' + arms + '))\n  end\n'),
+                     ('calendar_declared', '  def main() do\n    d: result[Date, string] = if System.argv() == [], do: Date.from_iso8601("a"), else: error("no")\n    IO.inspect(d)\n  end\n')]
+            for name, body in taken:
+                _, done = program('taken-' + name, 'defmodule M do\n' + body + 'end\n', ['check'], None)
+                assert done.returncode == 0, (name, done.stdout, done.stderr)
 
         def refused_unwritten():
             # JSON.encode! writes no tuple, range or set, alone or
