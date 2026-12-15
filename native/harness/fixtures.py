@@ -949,6 +949,15 @@ def verify(compiler, part=None):
                 _, done = program('refused-' + name, source, ['check'], None)
                 assert done.returncode != 0 and said in done.stdout + done.stderr, (name, done.stdout, done.stderr)
 
+        def refused_dotted():
+            # f.() calls the function a variable holds, never the module's
+            # function f, as Elixir's does: of no variable f, Elixir's
+            # undefined variable, refused with its place and what to write.
+            source = 'defmodule M do\n  def f(), do: 5\n  def main() do\n    IO.inspect(f.())\n  end\nend\n'
+            _, done = program('refused-dotted_module', source, ['check'], None)
+            said = 'm.alc:4:16: undefined variable f: f.(...) calls the function a variable holds; the module\'s function is called as f(...)'
+            assert done.returncode != 0 and said in done.stdout + done.stderr, ('dotted_module', done.stdout, done.stderr)
+
         def refused_not_lists():
             # List's functions take a list and Map.to_list a map, as
             # Elixir's do: anything else given to them is refused with its
@@ -1487,7 +1496,7 @@ def verify(compiler, part=None):
         ran += [(lambda i=i: tests(i, True)) for i in range(len(parts) if counts and every else 0)]
         ran += [lambda: elixir(True)] if compares and counts and every else []
         checked = [(lambda path=path: check(path)) for path in alone]
-        checked += [references, held, kept, kept_guards, kept_fitting, kept_functions, kept_forms, kept_spelled, kept_typed, kept_with, settled, kept_keyword_blocks, refused_logic, refused_keys, refused_tested, refused_not_lists, refused_indexed, refused_atom_names, refused_builtins, refused_raised, refused_fetch_mixed, together, regexes, flunk_marks, fetched, kv]
+        checked += [references, held, kept, kept_guards, kept_fitting, kept_functions, kept_forms, kept_spelled, kept_typed, kept_with, settled, kept_keyword_blocks, refused_logic, refused_keys, refused_tested, refused_dotted, refused_not_lists, refused_indexed, refused_atom_names, refused_builtins, refused_raised, refused_fetch_mixed, together, regexes, flunk_marks, fetched, kv]
         checked += [refused_tuples]
         checked += [refused_apart, refused_defaults, refused_calendar]
         checked += [refused_unwritten, refused_signed, refused_asked, refused_scripts]

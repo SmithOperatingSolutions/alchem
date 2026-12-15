@@ -7524,9 +7524,39 @@ defmodule AlchemTyping do
   end
 
   def call(c: Ctx, e: AlchemJson.J, scope: map[string, string], want: string, st: boolean, f: Flow): result[tuple[string, Flow], tuple[string, string]] do
-    case never_found(c, e, scope, f) do
-      some(done) -> done
-      none -> call_found(c, e, scope, want, st, f)
+    # (f.(x) of a name bound here: always the call of the function it
+    # holds, as Elixir calls it, though the module has a function f or f
+    # is one of the builtins.)
+    # (Of a name bound nowhere here, the module's function's: Elixir's
+    # undefined variable. The loader leaves f.(x) as written,
+    # AlchemCheck.resolve_names.)
+    n = tx(e, "Name")
+    dotted = truth(e, "Dotted") and bindable?(n)
+    if dotted and fn_parts(Map.get(scope, n, "")) != none do value_call(c, e, scope, f) else
+      if dotted and not Map.has_key?(scope, n) and Map.has_key?(c.functions, module_of_current(c) <> "." <> n) do fail(e, "undefined variable " <> n <> ": " <> n <> ".(...) calls the function a variable holds; the module's function is called as " <> n <> "(...)") else
+        case never_found(c, e, scope, f) do
+          some(done) -> done
+          none -> call_found(c, e, scope, want, st, f)
+        end
+      end
+    end
+  end
+  # The call of the function a name holds: of the variable it names here,
+  # renamed where it is bound again (-49, rebound), so that the compiler
+  # calls the one the name holds at this place.
+  def value_call(c: Ctx, e: AlchemJson.J, scope: map[string, string], f: Flow): result[tuple[string, Flow], tuple[string, string]] do
+    n = tx(e, "Name")
+    args = its(e, "Args")
+    renamed_use(c, e, scope, n)
+    case fn_parts(Map.get(scope, n, "")) do
+      none -> fail(e, "binding is not callable: " <> n)
+      some({ps, result}) ->
+        if length(ps) != length(args) do fail(e, "wrong callback argument count") else
+          case each(c, args, scope, ps, f) do
+            error(s) -> error(s)
+            ok({_, next}) -> typed(result, next)
+          end
+        end
     end
   end
   # An integer and a float: Elixir never finds one where it looks for the
@@ -11019,18 +11049,7 @@ defmodule AlchemTyping do
             none ->
               if first_builtin?(n) and not Map.has_key?(c.functions, n) and Map.get(scope, n, "") == "" do fail(e, first_builtin_refused(n, length(args))) else
               if builtin?(n) do builtin(c, e, scope, want, f) else
-                if Map.has_key?(scope, n) and not Map.has_key?(c.functions, n) do
-                  case fn_parts(Map.get(scope, n, "")) do
-                    none -> fail(e, "binding is not callable: " <> n)
-                    some({ps, result}) ->
-                      if length(ps) != length(args) do fail(e, "wrong callback argument count") else
-                        case each(c, args, scope, ps, f) do
-                          error(s) -> error(s)
-                          ok({_, next}) -> typed(result, next)
-                        end
-                      end
-                  end
-                else program_call(c, e, scope, want, f) end
+                if Map.has_key?(scope, n) and not Map.has_key?(c.functions, n) do value_call(c, e, scope, f) else program_call(c, e, scope, want, f) end
               end
               end
           end
