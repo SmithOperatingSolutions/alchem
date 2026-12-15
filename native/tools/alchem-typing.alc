@@ -332,6 +332,10 @@ defmodule AlchemTyping do
     declared: map[string, AlchemJson.J]
     implementations: map[string, list[AlchemJson.J]]
     notes: agent[list[Note]]
+    # The agent a value typed quietly notes in, its notes put aside while
+    # the value is typed and given back after (quietly): one for the walk,
+    # not one started and stopped for every value so typed.
+    scratch: agent[list[Note]]
     # The types of the registries and agents a program names (named notes
     # of a walk before), by kind:name, which a call given the name takes.
     names: map[string, list[string]]
@@ -2712,9 +2716,9 @@ defmodule AlchemTyping do
   end
   def quietly_list(c: Ctx, e: AlchemJson.J, scope: map[string, string], want: string, f: Flow): boolean do
     nothing: list[Note] = []
-    scratch = held(Agent.start(fn -> nothing end))
-    made = list(%Ctx{c | notes: scratch}, e, scope, want, f)
-    Agent.stop(scratch)
+    saved = Agent.get_and_update(c.scratch, fn held -> {held, nothing} end)
+    made = list(%Ctx{c | notes: c.scratch}, e, scope, want, f)
+    Agent.update(c.scratch, fn _ -> saved end)
     case made do
       ok(_) -> true
       error(_) -> false
@@ -2811,9 +2815,9 @@ defmodule AlchemTyping do
   end
   def list_typed?(c: Ctx, e: AlchemJson.J, scope: map[string, string], f: Flow): boolean do
     nothing: list[Note] = []
-    scratch = held(Agent.start(fn -> nothing end))
-    typed = list_items(%Ctx{c | notes: scratch}, e, scope, "", f)
-    Agent.stop(scratch)
+    saved = Agent.get_and_update(c.scratch, fn held -> {held, nothing} end)
+    typed = list_items(%Ctx{c | notes: c.scratch}, e, scope, "", f)
+    Agent.update(c.scratch, fn _ -> saved end)
     case typed do
       ok(_) -> true
       error(_) -> false
@@ -14041,9 +14045,9 @@ defmodule AlchemTyping do
   # typed again where it stands.
   def quietly(c: Ctx, e: AlchemJson.J, scope: map[string, string], want: string, f: Flow): option[string] do
     nothing: list[Note] = []
-    scratch = held(Agent.start(fn -> nothing end))
-    typed = one(%Ctx{c | notes: scratch}, e, scope, want, f)
-    Agent.stop(scratch)
+    saved = Agent.get_and_update(c.scratch, fn held -> {held, nothing} end)
+    typed = one(%Ctx{c | notes: c.scratch}, e, scope, want, f)
+    Agent.update(c.scratch, fn _ -> saved end)
     case typed do
       ok({t, _}) -> some(t)
       error(_) -> none
@@ -15761,7 +15765,8 @@ defmodule AlchemTyping do
               types = with_records(with_errors(struct_fields(messaged, names)), names)
               nothing: list[Note] = []
               notes = held(Agent.start(fn -> nothing end))
-              c = messages_compared(%Ctx{t: t, functions: Map.new(Enum.map(functions, fn fun -> {tx(fun, "Name"), fun} end)), types: types, variants: variants, vars: none_strings(), current: "", declared: declared, implementations: implementations, notes: notes, names: names, gathering: gathering})
+              scratch = held(Agent.start(fn -> nothing end))
+              c = messages_compared(%Ctx{t: t, functions: Map.new(Enum.map(functions, fn fun -> {tx(fun, "Name"), fun} end)), types: types, variants: variants, vars: none_strings(), current: "", declared: declared, implementations: implementations, notes: notes, scratch: scratch, names: names, gathering: gathering})
               messages_noted(c)
               records_noted(c)
               protocol_noted(c, program)
@@ -15772,6 +15777,7 @@ defmodule AlchemTyping do
               case given do
                 error(stop) ->
                   Agent.stop(notes)
+                  Agent.stop(scratch)
                   stop
                 ok(made) ->
                   walking = %Ctx{c | functions: Map.new(Enum.map(made, fn fun -> {tx(fun, "Name"), fun} end))}
@@ -15811,6 +15817,7 @@ defmodule AlchemTyping do
                     ok(_) -> required(walking)
                   end
                   Agent.stop(notes)
+                  Agent.stop(scratch)
                   wrong
               end
           end
