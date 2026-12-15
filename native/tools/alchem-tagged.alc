@@ -2537,8 +2537,13 @@ defmodule AlchemTagged do
   def record_atom(key: string): string do
     if record_named?(key) or key in ["true", "false", "nil"] or Regex.match?(~r/^[A-Z][A-Za-z0-9_]*$/, key) do ":" <> key else ":" <> AlchemLexer.go_quote(key) end
   end
-  # Map.get, put, has_key? and keys of a record (-46, AlchemTyping.record_call):
-  # (r).key, %{r | key: v}, its answer, its keys.
+  # Map.get, put, update, fetch, has_key?, keys and map_size of a record
+  # (-46, AlchemTyping.record_call): (r).key, %{r | key: v} and the like,
+  # written around the arguments, so that each is evaluated once and in
+  # its order, as Elixir evaluates every argument of a call before it:
+  # the default of Map.get and Map.update too, which the record's key
+  # never gives, and the record of has_key? and keys, whose answer is
+  # known.
   def record_call_edits(text: string, starts: map[integer, integer], tree: AlchemJson.J, exprs: list[tuple[integer, integer, string, integer, integer, integer, integer]], noted: list[tuple[string, integer, integer, string, integer]]): list[Edit] do
     Enum.flat_map(Enum.uniq(noted), fn {_, line, column, made, _} ->
       at = offset(text, starts, line, column)
@@ -2557,36 +2562,47 @@ defmodule AlchemTagged do
         none -> []
       end
       spans = Enum.map(args, fn a -> widest(text, starts, exprs, a) end)
-      {a0, a0_end} = Enum.at(spans, 0, {-1, -1})
-      {a2, a2_end} = Enum.at(spans, 2, {-1, -1})
-      {a3, a3_end} = Enum.at(spans, 3, {-1, -1})
+      # (Piped into, value |> Map.get(:name): the value is the first
+      # argument, from where the pipe starts to its bar.)
+      piped = at >= 0 and String.ends_with?(String.trim_trailing(AlchemLexer.part(text, max(at - 80, 0), at)), "|>")
+      from = if piped do piped_from(text, at) else -1 end
+      bar = if piped and from >= 0 do last_before(text, from, at, "|>", -1) else -1 end
+      first = if piped do (if from < 0 or bar < from do {-1, -1} else {from, trimmed_end(text, from, bar)} end) else Enum.at(spans, 0, {-1, -1}) end
+      span = fn(i: integer): tuple[integer, integer] do if i == 0 do first else Enum.at(spans, i, {-1, -1}) end end
+      named = String.split(key, ":")
+      k = hd(named)
+      record = "AlchemRecords." <> Enum.at(named, 1, "")
       if at < 0 or ended <= at do [] else
-        if what == "keys" do [%Edit{start: at, stop: ended, text: "[" <> Enum.join(Enum.map(String.split(key, "\u{1F}"), fn k -> record_atom(k) end), ", ") <> "]"}] else
-          if what == "has" do [%Edit{start: at, stop: ended, text: key}] else
-            # (Bracketed whole, as what follows may call it, ((r).f).(x).)
-            if what == "get" and a0 > at and a0_end > a0 do [%Edit{start: at, stop: a0, text: "(("}, %Edit{start: a0_end, stop: ended, text: ")." <> key <> ")"}] else
-            # (Piped into, value |> Map.get(:name): (value).name.)
-            piped = String.ends_with?(String.trim_trailing(AlchemLexer.part(text, max(at - 80, 0), at)), "|>")
-            if what == "get" and piped do
-              from = piped_from(text, at)
-              bar = last_before(text, from, at, "|>", -1)
-              if from < 0 or bar < from do [] else [%Edit{start: from, stop: from, text: "("}, %Edit{start: trimmed_end(text, from, bar), stop: ended, text: ")." <> key}] end
-            else
-            if what == "fetch" and a0 > at and a0_end > a0 do [%Edit{start: at, stop: a0, text: "some(("}, %Edit{start: a0_end, stop: ended, text: ")." <> key <> ")"}] else
-            if what == "update" and a0 > at and a3 > a0_end and a3_end > a3 do
-              named = String.split(key, ":")
-              k = hd(named)
-              [%Edit{start: at, stop: a0, text: "%AlchemRecords." <> Enum.at(named, 1, "") <> "{"}, %Edit{start: a0_end, stop: a3, text: " | " <> k <> ": then(" <> AlchemLexer.part(text, a0, a0_end) <> "." <> k <> ", "}, %Edit{start: a3_end, stop: ended, text: ")}"}]
-            else
-              if what == "put" and a0 > at and a2 > a0_end and a2_end > a2 do [%Edit{start: at, stop: a0, text: "%AlchemRecords." <> Enum.at(String.split(key, ":"), 1, "") <> "{"}, %Edit{start: a0_end, stop: a2, text: " | " <> hd(String.split(key, ":")) <> ": "}, %Edit{start: a2_end, stop: ended, text: "}"}] else [] end
-            end
-            end
-            end
-            end
-          end
+        case what do
+          "keys" -> kept_edits(text, at, ended, [span.(0)], ["Kernel._other(", ", [" <> Enum.join(Enum.map(String.split(key, "\u{1F}"), fn field -> record_atom(field) end), ", ") <> "])"])
+          "has" -> kept_edits(text, at, ended, [span.(0)], ["Kernel._other(", ", " <> key <> ")"])
+          "size" -> kept_edits(text, at, ended, [span.(0)], ["Kernel._record_size(", ", " <> key <> ")"])
+          # (Bracketed whole, as what follows may call it, ((r).f).(x); the
+          # default after the field is read, as reading it does nothing.)
+          "get" -> if length(args) == 3 do kept_edits(text, at, ended, [span.(0), span.(2)], ["Kernel._former((", ")." <> key <> ", ", ")"]) else kept_edits(text, at, ended, [span.(0)], ["((", ")." <> key <> ")"]) end
+          "fetch" -> kept_edits(text, at, ended, [span.(0)], ["some((", ")." <> key <> ")"])
+          "put" -> kept_edits(text, at, ended, [span.(0), span.(2)], ["%" <> record <> "{", " | " <> k <> ": ", "}"])
+          # (The record is evaluated once, then the default and the
+          # function, which is then called with the field.)
+          "update" -> kept_edits(text, at, ended, [span.(0), span.(2), span.(3)], ["then(", ", fn(updated__: " <> record <> "): " <> record <> " do %" <> record <> "{updated__ | " <> k <> ": then(updated__." <> k <> ", Kernel._other(", ", ", "))} end)"])
+          _ -> []
         end
       end
     end)
+  end
+  # A call written as texts around the spans of the arguments it keeps,
+  # in their order: the first text before the first span (where the call
+  # starts, or the piped value does), each next between two spans, the
+  # last from the last span to where the call ends. None where a span is
+  # not found or the spans are not in order.
+  def kept_edits(text: string, at: integer, ended: integer, kept: list[tuple[integer, integer]], texts: list[string]): list[Edit] do
+    in_order = Enum.all?(Enum.zip(kept, tl(kept ++ [{ended, ended}])), fn {{s, e}, {next, _}} -> s >= 0 and e > s and next >= e end)
+    if kept == [] or not in_order or length(texts) != length(kept) + 1 do [] else
+      {s0, _} = hd(kept)
+      head = if s0 > at do %Edit{start: at, stop: s0, text: hd(texts)} else %Edit{start: s0, stop: s0, text: hd(texts)} end
+      between = Enum.map(Enum.zip(Enum.zip(kept, tl(kept ++ [{ended, ended}])), tl(texts)), fn {{{_, e}, {next, _}}, written} -> %Edit{start: e, stop: next, text: written} end)
+      [head | between]
+    end
   end
   # A case over an option written as Elixir's (-43, AlchemTyping.option_arms):
   # nil or :error is none, {:ok, p} is some(p), and any other pattern after
@@ -2620,11 +2636,13 @@ defmodule AlchemTagged do
       end
     end)
   end
+  # The call written at a place. (Not the statement a call is, of the
+  # same kind and place, whose Expr is the call: a body's last, its value.)
   def call_at(j: AlchemJson.J, line: integer, column: integer): option[AlchemJson.J] do
     case j do
       AlchemJson.J.list(items) -> Enum.reduce(items, none, fn i, found -> if found != none do found else call_at(i, line, column) end end)
       AlchemJson.J.object(fields) ->
-        if text(j, "Kind") == "call" and number(j, "Line") == line and number(j, "Column") == column do some(j) else
+        if text(j, "Kind") == "call" and number(j, "Line") == line and number(j, "Column") == column and AlchemJson.null?(AlchemJson.get(j, "Expr")) do some(j) else
           Enum.reduce(fields, none, fn {_, v}, found -> if found != none do found else call_at(v, line, column) end end)
         end
       _ -> none

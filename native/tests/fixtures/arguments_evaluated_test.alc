@@ -1,0 +1,168 @@
+defmodule ArgumentsEvaluatedTest do
+  @moduletag area: "maps"
+  # A map's function given a record (a map written with atom keys) or a
+  # struct is written as a read of its field, an update of it or its known
+  # answer; Elixir evaluates every argument of a call, left to right and
+  # once, before the call, so here too: a default the record's key never
+  # gives is evaluated, and so is the record of Map.has_key? and Map.keys.
+  # Each expectation is what Elixir 1.20 gives for the same test
+  # (tests/elixir/arguments_evaluated, the same as a program).
+
+  defmodule Point do
+    defstruct x: 0, y: 0
+  end
+
+  def record() do
+    %{a: true, b: 1, s: "x"}
+  end
+
+  # (A record's map function as what a function gives.)
+  def b_of(r), do: Map.get(r, :b)
+
+  # The value, after the message {:evaluated, tag}.
+  def sent(tag, value) do
+    send(self(), {:evaluated, tag})
+    value
+  end
+
+  # The value, after raising where the tag says to.
+  def raised(tag, value) do
+    if tag != "" do
+      raise ArgumentError, "raised by #{tag}"
+    else
+      value
+    end
+  end
+
+  # The message an ArgumentError the function raises says, "none" for none.
+  def raised_by(f) do
+    try do
+      f.()
+      "none"
+    rescue
+      e in ArgumentError -> Exception.message(e)
+    end
+  end
+
+  describe "Map.get of a record's key with a default" do
+    test "the default is evaluated after the record" do
+      assert(Map.get(sent(:record, record()), :b, sent(:default, 0)) == 1)
+      assert_received({:evaluated, :record})
+      assert_received({:evaluated, :default})
+    end
+
+    test "a default of another type than the field's" do
+      assert(Map.get(sent(:record, record()), :a, sent(:default, :unset)) == true)
+      assert_received({:evaluated, :default})
+    end
+
+    test "piped" do
+      assert((sent(:record, record()) |> Map.get(:b, sent(:default, 0))) == 1)
+      assert_received({:evaluated, :record})
+      assert_received({:evaluated, :default})
+    end
+
+    test "a default that raises" do
+      assert(raised_by(fn -> Map.get(record(), :b, raised("the default", 0)) end) == "raised by the default")
+    end
+
+    test "a key the record has not: the record, then the default" do
+      assert(Map.get(sent(:record, record()), :zz, sent(:default, 0)) == 0)
+      assert_received({:evaluated, :record})
+      assert_received({:evaluated, :default})
+      assert(raised_by(fn -> Map.get(raised("the record", record()), :zz, 0) end) == "raised by the record")
+    end
+  end
+
+  describe "Map.has_key? and Map.keys of a record" do
+    test "the record is evaluated, though the answer is known" do
+      assert(Map.has_key?(sent(:has, record()), :b))
+      assert_received({:evaluated, :has})
+      refute(Map.has_key?(sent(:has_not, record()), :zz))
+      assert_received({:evaluated, :has_not})
+      assert(Enum.sort(Map.keys(sent(:keys, record()))) == [:a, :b, :s])
+      assert_received({:evaluated, :keys})
+    end
+
+    test "piped" do
+      assert(sent(:has, record()) |> Map.has_key?(:b))
+      assert_received({:evaluated, :has})
+      assert((sent(:keys, record()) |> Map.keys() |> Enum.sort()) == [:a, :b, :s])
+      assert_received({:evaluated, :keys})
+    end
+
+    test "a record that raises" do
+      assert(raised_by(fn -> Map.has_key?(raised("the record", record()), :b) end) == "raised by the record")
+      assert(raised_by(fn -> Map.keys(raised("the record", record())) end) == "raised by the record")
+    end
+  end
+
+  describe "Map.update of a record's key" do
+    test "the record once, then the default, then the function" do
+      assert(Map.update(sent(:record, record()), :b, sent(:default, 0), sent(:function, fn x -> x + 1 end)) == %{a: true, b: 2, s: "x"})
+      assert_received({:evaluated, :record})
+      assert_received({:evaluated, :default})
+      assert_received({:evaluated, :function})
+      refute_received({:evaluated, :record})
+    end
+
+    test "piped" do
+      assert((sent(:record, record()) |> Map.update(:b, sent(:default, 0), fn x -> x * 10 end)) == %{a: true, b: 10, s: "x"})
+      assert_received({:evaluated, :record})
+      assert_received({:evaluated, :default})
+      refute_received({:evaluated, :record})
+    end
+
+    test "a default that raises" do
+      assert(raised_by(fn -> Map.update(record(), :b, raised("the default", 0), fn x -> x + 1 end) end) == "raised by the default")
+    end
+  end
+
+  describe "other calls of a record, piped" do
+    test "put, fetch and map_size" do
+      assert((sent(:put, record()) |> Map.put(:s, sent(:value, "y"))) == %{a: true, b: 1, s: "y"})
+      assert_received({:evaluated, :put})
+      assert_received({:evaluated, :value})
+      assert((sent(:fetch, record()) |> Map.fetch(:s)) == {:ok, "x"})
+      assert_received({:evaluated, :fetch})
+      assert((sent(:size, record()) |> map_size()) == 3)
+      assert_received({:evaluated, :size})
+    end
+  end
+
+  describe "a record's call as what a function gives" do
+    test "of a def and of an fn" do
+      assert(b_of(record()) == 1)
+      f = fn -> Map.get(sent(:record, record()), :b, sent(:default, 0)) end
+      assert(f.() == 1)
+      assert_received({:evaluated, :record})
+      assert_received({:evaluated, :default})
+    end
+  end
+
+  describe "a struct" do
+    test "a key it has not, and :__struct__" do
+      assert(Map.get(sent(:missing, %Point{x: 1}), :zz) == nil)
+      assert_received({:evaluated, :missing})
+      assert(Map.get(sent(:defaulted, %Point{x: 1}), :zz, sent(:default, 0)) == 0)
+      assert_received({:evaluated, :defaulted})
+      assert_received({:evaluated, :default})
+      assert(Map.get(sent(:module, %Point{x: 1}), :__struct__) == Point)
+      assert_received({:evaluated, :module})
+      refute(Map.has_key?(sent(:has_not, %Point{x: 1}), :zz))
+      assert_received({:evaluated, :has_not})
+    end
+
+    test "Map.keys" do
+      assert(Enum.sort(Map.keys(sent(:keys, %Point{x: 1}))) == [:__struct__, :x, :y])
+      assert_received({:evaluated, :keys})
+      assert((sent(:piped, %Point{x: 1}) |> Map.keys() |> Enum.sort()) == [:__struct__, :x, :y])
+      assert_received({:evaluated, :piped})
+    end
+
+    test "a struct that raises" do
+      assert(raised_by(fn -> Map.get(raised("the struct", %Point{x: 1}), :zz, 0) end) == "raised by the struct")
+      assert(raised_by(fn -> Map.keys(raised("the struct", %Point{x: 1})) end) == "raised by the struct")
+    end
+  end
+end
