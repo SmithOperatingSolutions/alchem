@@ -883,14 +883,30 @@ def verify(compiler, part=None):
             assert done.returncode == 0 and (work / 'm.alc').read_text() == KEPT_KEYWORD_BLOCKS, (done, (work / 'm.alc').read_text())
 
         def refused_logic():
-            # || and && in a guard are refused as Elixir refuses them, and or
-            # and and take a boolean on the left, as Elixir's do.
+            # || and && in a guard are refused as Elixir refuses them. (or
+            # and and of a value of another type on the left compile and
+            # raise BadBooleanError, as Elixir's: tests/elixir/logic_non_booleans.)
             cases = [('guard_or', 'defmodule M do\n  def f(x) when x > 1 || x < -1, do: 1\n  def f(_), do: 0\n  def main() do\n    IO.inspect(f(3))\n  end\nend\n', 'm.alc:2:23: unsupported syntax: invalid expression in guard, || is not allowed in guards'),
                      ('guard_and', 'defmodule M do\n  def main() do\n    case 3 do\n      x when x > 1 && x < 9 -> IO.puts("in")\n      _ -> IO.puts("out")\n    end\n  end\nend\n', 'm.alc:4:20: unsupported syntax: invalid expression in guard, && is not allowed in guards'),
-                     ('strict_and', 'defmodule M do\n  def main() do\n    IO.inspect(1 and true)\n  end\nend\n', 'm.alc:3:18: expected a boolean on left-side of "and", found integer'),
-                     ('strict_not', 'defmodule M do\n  def main() do\n    IO.inspect(not 1)\n  end\nend\n', 'm.alc:3:16: unary not requires boolean')]
+                     # A with on one line takes its else: as arms in
+                     # brackets, as Elixir's does.
+                     ('with_else_bare', 'defmodule M do\n  def main() do\n    IO.inspect(with {:ok, v} <- {:ok, 1}, do: v, else: 0)\n  end\nend\n', 'm.alc:3:56: unsupported syntax: the else: of a with written on one line is its arms in brackets, else: (pattern -> value)')]
             for name, source, said in cases:
                 _, done = program('refused-' + name, source, ['check'], None)
+                assert done.returncode != 0 and said in done.stdout + done.stderr, (name, done.stdout, done.stderr)
+
+        def refused_scripts():
+            # A script's place is the file's own, on its first line too,
+            # where its statements are read as a module's main: with no
+            # module, and after the modules of one.
+            cases = [('script_first', 'x = [1, [2]]\nIO.inspect(x)\n', 'm.exs:1:9: expected integer, found list[integer]'),
+                     ('script_later', 'IO.puts("a")\nx = [1, [2]]\n', 'm.exs:2:9: expected integer, found list[integer]'),
+                     ('script_tail', 'defmodule M do\n  def f, do: 1\nend\nx = [1, [2]]\nIO.inspect(x)\n', 'm.exs:4:9: expected integer, found list[integer]')]
+            for name, source, said in cases:
+                work = base / 'work' / name
+                work.mkdir(parents=True)
+                (work / 'm.exs').write_text(source)
+                done = subprocess.run([str(alchem), 'm.exs'], capture_output=True, text=True, cwd=work, env=env, timeout=600)
                 assert done.returncode != 0 and said in done.stdout + done.stderr, (name, done.stdout, done.stderr)
 
         def refused_keys():
@@ -901,6 +917,10 @@ def verify(compiler, part=None):
                      ('keyword_update', keyed + '    IO.inspect(%{m | d: :f})\n', 'm.alc:4:22: a key written key: in an update of a map whose keys are of several types: write it :key => (spec/alchem-mixed-keys.md)'),
                      ('map_new', keyed + '    IO.inspect(Map.new(m, fn {k, v} -> {k, v} end))\n', 'm.alc:4:16: Map.new of a map whose keys are of several types is not taken yet (spec/alchem-mixed-keys.md)'),
                      ('set_keys', keyed + '    IO.inspect(MapSet.new(Map.keys(m)))\n', 'm.alc:4:16: MapSet.new of values of several types (integers, floats, strings, atoms or booleans together) is not taken: a set holds values of one type (spec/alchem-mixed-keys.md)'),
+                     # A map of values of several types read with a key
+                     # that is not written: the values of plain types
+                     # alone, as one read gives one type.
+                     ('record_variable_key', '    m = %{a: [1], b: "x"}\n    k = :a\n    IO.inspect(m[k])\n', "m.alc:5:17: a key that is not written reads a map whose values are of several types, list[integer], string: Alchem gives such a read one type, of the values' if they are of plain types; write the key, m[:key], or a case of the key"),
                      ('inspect_limit', keyed + '    IO.inspect(m, limit: 2)\n', 'm.alc:4:5: a map whose keys are of several types is inspected with no options, or with pretty:, width: and label:, in a map, list or tuple: found it in map[Binary.switch,atom] (spec/alchem-mixed-keys.md)')]
             for name, body, said in cases:
                 _, done = program('refused-' + name, 'defmodule M do\n  def main() do\n' + body + '  end\nend\n', ['check'], None)
@@ -980,6 +1000,20 @@ def verify(compiler, part=None):
             _, done = program('refused-flatten_union', 'defmodule M do\n  @type t :: integer | list(integer)\n  @spec f() :: [t]\n  def f(), do: [1, [2, 3]]\n  def main() do\n    IO.inspect(List.flatten(f()))\n  end\nend\n', ['check'], None)
             said = "m.alc:6:29: List.flatten of list[M.t], whose values may be lists: Elixir's takes the values out of those lists too, which Alchem's does not; make each value a list first (a case of what it may be) and flatten that"
             assert done.returncode != 0 and said in done.stdout + done.stderr, ('flatten_union', done.stdout, done.stderr)
+            # Nor is a function that flattens lists of a variable given lists
+            # for it, directly, by a generic caller or by reference: Elixir's
+            # flatten takes those values out too, which its type does not
+            # say. Written with every level, or given no lists, it runs.
+            flat = 'defmodule M do\n  def flat(xs: list[list[a]]): list[a] do\n    List.flatten(xs)\n  end\n  def again(ys: list[list[b]]): list[b] do\n    flat(ys)\n  end\n  def main() do\n    CALL\n  end\nend\n'
+            said = ": Elixir's List.flatten takes the values out of those lists too, which flat's type does not say; write in its type every level of lists it is given (list[list[list[a]]] for lists of lists of lists)"
+            cases = [('flatten_generic', 'IO.inspect(flat([[[1]], [[2]]]))', 'm.alc:9:16: flat flattens lists of a, and a is list[integer] here' + said),
+                     ('flatten_generic_caller', 'IO.inspect(again([[[1]], [[2]]]))', 'm.alc:9:16: again flattens lists of b, and b is list[integer] here' + said.replace("flat's", "again's").replace('list[a]]]', 'list[b]]]')),
+                     ('flatten_generic_reference', 'g: fn[list[list[list[integer]]], list[list[integer]]] = &flat/1', 'm.alc:9:61: flat flattens lists of a, and a is list[integer] here' + said)]
+            for name, call, said in cases:
+                _, done = program('refused-' + name, flat.replace('CALL', call), ['check'], None)
+                assert done.returncode != 0 and said in done.stdout + done.stderr, (name, done.stdout, done.stderr)
+            _, done = program('flatten_generic_flat', flat.replace('CALL', 'IO.inspect({flat([[1], [2, 3]]), again([[:a], []])})'), ['run'], None)
+            assert done.returncode == 0 and done.stdout == '{[1, 2, 3], [:a]}\n', ('flatten_generic_flat', done.stdout, done.stderr)
 
         def refused_atom_names():
             # A name beyond ASCII Elixir does not read, of two scripts or of
@@ -991,6 +1025,13 @@ def verify(compiler, part=None):
             cases = [('atom_scripts', 'IO.inspect(:a\u0431)', 'm.alc:3:16: unsupported syntax: invalid atom :a\u0431' + said + ':"a\u0431"'),
                      ('key_scripts', 'IO.inspect([a\u0431: 1])', 'm.alc:3:17: unsupported syntax: invalid key a\u0431' + said + '"a\u0431":'),
                      ('atom_subscript', 'IO.inspect(:x\u2081)', 'm.alc:3:16: unsupported syntax: invalid atom :x\u2081' + said + ':"x\u2081"')]
+            # So is a variable's or a function's name, which starts with no
+            # capital letter, and an alias, of ASCII alone, as Elixir's.
+            named = ': Elixir reads a name beyond ASCII only of the letters and marks Unicode allows in names, of one script, or each run between two _ of one'
+            cases += [('name_scripts', 'a\u0431 = 1', 'm.alc:3:5: unsupported syntax: invalid name a\u0431' + named),
+                      ('name_subscript', 'IO.inspect(x\u2081)', 'm.alc:3:16: unsupported syntax: invalid name x\u2081' + named),
+                      ('name_capital', '\u00c9a = 1', "m.alc:3:5: unsupported syntax: invalid name \u00c9a: a variable's or a function's name starts with no capital letter, as Elixir's does"),
+                      ('name_alias', 'IO.inspect(M\u00f3d.f())', "m.alc:3:16: unsupported syntax: invalid alias M\u00f3d: an alias is of ASCII letters, digits and _ alone, as Elixir's is")]
             for name, call, text in cases:
                 _, done = program('refused-' + name, f'defmodule M do\n  def main() do\n    {call}\n  end\nend\n', ['check'], None)
                 assert done.returncode != 0 and text in done.stdout + done.stderr, (name, done.stdout, done.stderr)
@@ -1449,7 +1490,7 @@ def verify(compiler, part=None):
         checked += [references, held, kept, kept_guards, kept_fitting, kept_functions, kept_forms, kept_spelled, kept_typed, kept_with, settled, kept_keyword_blocks, refused_logic, refused_keys, refused_tested, refused_not_lists, refused_indexed, refused_atom_names, refused_builtins, refused_raised, refused_fetch_mixed, together, regexes, flunk_marks, fetched, kv]
         checked += [refused_tuples]
         checked += [refused_apart, refused_defaults, refused_calendar]
-        checked += [refused_unwritten, refused_signed, refused_asked]
+        checked += [refused_unwritten, refused_signed, refused_asked, refused_scripts]
 
         # alchem fmt over the repository's own programs
         # (harness/formatted.py): each formatted in one pass that --check

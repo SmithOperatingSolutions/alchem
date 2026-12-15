@@ -14,7 +14,9 @@ PUNCT={43:4,45:5,42:6,40:7,41:8}
 
 
 def letter(value):
-    return 65<=value<=90 or 97<=value<=122 or value==95
+    # A byte beyond ASCII is of a name, as Elixir's names beyond ASCII are
+    # (NativeLexer.classify_ascii).
+    return 65<=value<=90 or 97<=value<=122 or value==95 or value>=128
 
 
 def token(data,cursor):
