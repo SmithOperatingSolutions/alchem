@@ -5865,7 +5865,7 @@ defmodule AlchemTyping do
           ok(n) -> n
           error(_) -> 0
         end
-        note(c, Note.tagged(current_source(c), line, column, "bound\u{1F}" <> typ, -52))
+        if bound != "" do note(c, Note.tagged(current_source(c), line, column, "bound\u{1F}" <> typ, -52)) end
         ok({typ, next})
     end
   end
@@ -13055,7 +13055,73 @@ defmodule AlchemTyping do
   # (written_function), in the scope under fn@LINE:COLUMN of the fn, with
   # where the name is bound.
   def fn_hinted(c: Ctx, s: AlchemJson.J, rest: list[AlchemJson.J], scope: map[string, string], f: Flow): map[string, string] do
-    fn_hinted_one(c, s, rest, held_fns_hinted(s, scope), f)
+    fns_hinted(c, s, rest, fn_hinted_one(c, s, rest, held_fns_hinted(s, scope), f), f)
+  end
+  # name = [fn x -> ... end, &abs/1] of functions without types, one of
+  # which is called later in the block, hd(name).(2.5), Enum.at(name, i).(x),
+  # Enum.map(name, fn g -> g.(x) end) or for g <- name: each takes the types
+  # of that call's arguments, as one bound to a name alone does (fn_hinted_one).
+  def fns_hinted(c: Ctx, s: AlchemJson.J, rest: list[AlchemJson.J], scope: map[string, string], f: Flow): map[string, string] do
+    e = g(s, "Expr")
+    pattern = g(s, "Pattern")
+    if tx(s, "Kind") != "bind" or tx(s, "Declared") != "" or tx(pattern, "Kind") != "name" or tx(e, "Kind") != "list" or its(e, "Args") == [] do scope else
+      elements = Enum.map(its(e, "Args"), fn a -> if tx(a, "Kind") == "funcref" do builtin_reference(c, a) else a end end)
+      counts = Enum.uniq(Enum.map(elements, fn a -> hinted_count(a) end))
+      if length(counts) != 1 or hd(counts) == 0 do scope else
+        case element_invoke(AlchemJson.J.list(rest), tx(pattern, "Name")) do
+          none -> scope
+          some(call) ->
+            types = Enum.map(its(call, "Args"), fn a -> shape_type(c, a, scope, f) end)
+            if "" in types or length(types) != hd(counts) or not Enum.all?(types, fn t -> concrete?(t) end) do scope else
+              # (The list's type is written where the name is bound, heldfn@,
+              # held_noted; no function's alone, called_function.)
+              Enum.reduce(elements, Map.put(scope, "heldfn@" <> spot(e), spot(pattern)), fn a, sofar -> Map.put(sofar, "fn@" <> spot(a), Enum.join(types, "\u{1F}") <> "\u{1E}") end)
+            end
+        end
+      end
+    end
+  end
+  # The first call of a value of the list a name holds: hd(name).(args),
+  # List.first, List.last or Enum.at of it; within an fn of one parameter
+  # given to Enum's or Stream's function of it, that parameter's; within a
+  # for over it, its pattern's.
+  def element_invoke(j: AlchemJson.J, name: string): option[AlchemJson.J] do
+    case first_node(j, fn n -> tx(n, "Kind") == "invoke" and element_of?(g(n, "Left"), name) end) do
+      some(call) -> some(call)
+      none ->
+        each = Enum.find(calls_within(j), fn call ->
+          args = its(call, "Args")
+          last = List.last(args, nojson())
+          (String.starts_with?(tx(call, "Name"), "Enum.") or String.starts_with?(tx(call, "Name"), "Stream.")) and length(args) == 2 and tx(hd(args), "Kind") == "name" and tx(hd(args), "Name") == name and tx(last, "Kind") == "lambda" and length(its(last, "Params")) == 1 and tx(hd(its(last, "Params")), "Name") != ""
+        end)
+        case each do
+          some(call) ->
+            last = List.last(its(call, "Args"), nojson())
+            first_invoke(g(last, "Body"), tx(hd(its(last, "Params")), "Name"))
+          none ->
+            over = first_node(j, fn n -> its(n, "Arms") != [] and Enum.any?(its(n, "Arms"), fn arm -> tx(g(arm, "Pattern"), "Kind") == "name" and tx(g(arm, "Guard"), "Kind") == "name" and tx(g(arm, "Guard"), "Name") == name end) end)
+            case over do
+              some(n) ->
+                case Enum.find(its(n, "Arms"), fn arm -> tx(g(arm, "Pattern"), "Kind") == "name" and tx(g(arm, "Guard"), "Kind") == "name" and tx(g(arm, "Guard"), "Name") == name end) do
+                  some(arm) -> first_invoke(n, tx(g(arm, "Pattern"), "Name"))
+                  none -> none
+                end
+              none -> none
+            end
+        end
+    end
+  end
+  def element_of?(j: AlchemJson.J, name: string): boolean do
+    args = its(j, "Args")
+    tx(j, "Kind") == "call" and tx(j, "Name") in ["hd", "Kernel.hd", "List.first", "List.last", "Enum.at", "Enum.fetch!"] and args != [] and tx(hd(args), "Kind") == "name" and tx(hd(args), "Name") == name
+  end
+  # The first node of j, in the order written, that is so.
+  def first_node(j: AlchemJson.J, so: fn[AlchemJson.J, boolean]): option[AlchemJson.J] do
+    case j do
+      AlchemJson.J.list(items) -> Enum.reduce(items, none, fn i, found -> if found != none do found else first_node(i, so) end end)
+      AlchemJson.J.object(fields) -> if tx(j, "Kind") != "" and so.(j) do some(j) else Enum.reduce(fields, none, fn {_, v}, found -> if found != none do found else first_node(v, so) end end) end
+      _ -> none
+    end
   end
   # name = [fn ... end, ...] or %{k => fn ... end} with functions of no
   # written types: under heldfn@LINE:COLUMN of the literal, where the name
