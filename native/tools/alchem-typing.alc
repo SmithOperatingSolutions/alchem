@@ -2289,31 +2289,41 @@ defmodule AlchemTyping do
     if length(kinds) < 2 do false else Enum.all?(kinds, fn k -> several_key?(k) end) end
   end
   def mixed_numbers(c: Ctx, e: AlchemJson.J, scope: map[string, string], want: string, f: Flow): string do
+    elem(mixed_numbers_known(c, e, scope, want, f), 0)
+  end
+  # The same, with each value typed quietly where that was done ([] where
+  # not), which listed_known asks again.
+  def mixed_numbers_known(c: Ctx, e: AlchemJson.J, scope: map[string, string], want: string, f: Flow): tuple[string, list[option[string]]] do
     items = its(e, "Args")
+    none_known: list[option[string]] = []
     # (And tuples whose places hold plain values of several types,
     # [{1, :a}, {"x", :b}]: one of them each, as Elixir's list holds them.
     # A nil among them makes the others optional instead, nil_listed.)
-    if want != "" or length(items) < 2 or not null?(e, "Right") or Enum.any?(items, fn i -> nil_literal?(i) end) do want else
-      kinds = Enum.uniq(Enum.map(items, fn i -> case quietly(c, i, scope, "", f) do
-        some(t) -> t
-        none -> ""
-      end end))
-      if Enum.sort(kinds) == ["float", "integer"] do "list[Binary.switch]" else
-        # (Tuples whose places hold an integer here and a float there:
-        # those places numbers of either kind, [{"a", 10}, {"b", 5.5}].)
-        parts = Enum.map(kinds, fn k ->
-          {head, args} = split(k)
-          if head == "tuple" do args else ["?"] end
+    if want != "" or length(items) < 2 or not null?(e, "Right") or Enum.any?(items, fn i -> nil_literal?(i) end) do {want, none_known} else
+      quiet = Enum.map(items, fn i -> quietly(c, i, scope, "", f) end)
+      {mixed_numbers_of(want, quiet), quiet}
+    end
+  end
+  def mixed_numbers_of(want: string, quiet: list[option[string]]): string do
+    kinds = Enum.uniq(Enum.map(quiet, fn q -> case q do
+      some(t) -> t
+      none -> ""
+    end end))
+    if Enum.sort(kinds) == ["float", "integer"] do "list[Binary.switch]" else
+      # (Tuples whose places hold an integer here and a float there:
+      # those places numbers of either kind, [{"a", 10}, {"b", 5.5}].)
+      parts = Enum.map(kinds, fn k ->
+        {head, args} = split(k)
+        if head == "tuple" do args else ["?"] end
+      end)
+      size = length(hd(parts ++ [[]]))
+      same = parts != [] and Enum.all?(parts, fn ps -> length(ps) == size and not ("?" in ps) end) and size > 0
+      if not same or length(kinds) < 2 do want else
+        places = Enum.map(Enum.to_list(0..(size - 1)), fn k ->
+          seen = Enum.uniq(Enum.map(parts, fn ps -> Enum.at(ps, k, "") end))
+          if length(seen) == 1 do hd(seen) else (if several_kinds?(seen) do "Binary.switch" else "" end) end
         end)
-        size = length(hd(parts ++ [[]]))
-        same = parts != [] and Enum.all?(parts, fn ps -> length(ps) == size and not ("?" in ps) end) and size > 0
-        if not same or length(kinds) < 2 do want else
-          places = Enum.map(Enum.to_list(0..(size - 1)), fn k ->
-            seen = Enum.uniq(Enum.map(parts, fn ps -> Enum.at(ps, k, "") end))
-            if length(seen) == 1 do hd(seen) else (if several_kinds?(seen) do "Binary.switch" else "" end) end
-          end)
-          if "" in places or not ("Binary.switch" in places) do want else "list[tuple[" <> Enum.join(places, ",") <> "]]" end
-        end
+        if "" in places or not ("Binary.switch" in places) do want else "list[tuple[" <> Enum.join(places, ",") <> "]]" end
       end
     end
   end
@@ -2513,7 +2523,7 @@ defmodule AlchemTyping do
     case tx(e, "Kind") do
       "literal" -> typed(tx(g(e, "Value"), "Kind"), f)
       "name" -> name(c, e, scope, want, st, f)
-      "list" -> held_noted(c, e, scope, list(c, e, guessing(scope, e), mixed_numbers(c, e, scope, mixed_keywords(c, e, scope, want, f), f), f))
+      "list" -> list_written(c, e, scope, want, f)
       "map" -> held_noted(c, e, scope, mapping(c, e, guessing(scope, e), want, f))
       "tuple" ->
         wanted = case tuple_elems(want) do
@@ -2691,7 +2701,20 @@ defmodule AlchemTyping do
     end
   end
 
+  # A list written: its values typed quietly once (mixed_numbers_known)
+  # for all that asks them with no type expected (mixed_list_noted,
+  # optional_items), which ask them of the same scope where the list is
+  # no function's held value (guessing).
+  def list_written(c: Ctx, e: AlchemJson.J, scope: map[string, string], want: string, f: Flow): result[tuple[string, Flow], tuple[string, string]] do
+    {numbered, known} = mixed_numbers_known(c, e, scope, mixed_keywords(c, e, scope, want, f), f)
+    shared = if Map.has_key?(scope, "heldfn@" <> spot(e)) do [] else known end
+    held_noted(c, e, scope, list_known(c, e, guessing(scope, e), numbered, f, shared))
+  end
   def list(c: Ctx, e: AlchemJson.J, scope: map[string, string], want: string, f: Flow): result[tuple[string, Flow], tuple[string, string]] do
+    list_known(c, e, scope, want, f, [])
+  end
+  # (known: each value typed quietly, where that was done: [] where not.)
+  def list_known(c: Ctx, e: AlchemJson.J, scope: map[string, string], want: string, f: Flow, known: list[option[string]]): result[tuple[string, Flow], tuple[string, string]] do
     given = case list_elem(want) do
       some(x) -> x
       none -> ""
@@ -2700,7 +2723,7 @@ defmodule AlchemTyping do
     hinted = if args == [] and given == "" do empty_bound(c, e, scope, f) else none end
     case hinted do
       some(made) -> made
-      none -> listed(c, e, scope, given, f)
+      none -> listed_known(c, e, scope, given, f, known)
     end
   end
   # A keyword list written with values of several types, [name: "x",
@@ -2725,9 +2748,20 @@ defmodule AlchemTyping do
     end
   end
   def listed(c: Ctx, e: AlchemJson.J, scope: map[string, string], given0: string, f: Flow): result[tuple[string, Flow], tuple[string, string]] do
-    given = if given0 == "" and (atoms_with_booleans?(c, its(e, "Args"), scope, f) or booleans_onto_atoms?(c, e, scope, f)) do "atom" else given0 end
-    case given == "" and not Map.has_key?(scope, "bound@" <> spot(e)) and mixed_list_noted(c, e, scope, f) do
-      _ -> list_items(c, e, scope, nil_listed(c, e, scope, given, f), f)
+    listed_known(c, e, scope, given0, f, [])
+  end
+  # (known: each value typed quietly, where that was done: [] where not.
+  # mixed_list_noted and optional_items ask the same of each value: it is
+  # asked once, where one of them is to.)
+  def listed_known(c: Ctx, e: AlchemJson.J, scope: map[string, string], given0: string, f: Flow, known: list[option[string]]): result[tuple[string, Flow], tuple[string, string]] do
+    items = its(e, "Args")
+    given = if given0 == "" and (atoms_with_booleans?(c, items, scope, f) or booleans_onto_atoms?(c, e, scope, f)) do "atom" else given0 end
+    noting = given == "" and not Map.has_key?(scope, "bound@" <> spot(e))
+    values = Enum.filter(items, fn a -> not nil_literal?(a) end)
+    asked = length(items) >= 2 and ((noting and null?(e, "Right")) or (given == "" and null?(e, "Tail") and (values == [] or length(values) == length(items))))
+    quiet = if known != [] or not asked do known else Enum.map(items, fn i -> quietly(c, i, scope, "", f) end) end
+    case noting and mixed_list_noted_known(c, e, scope, f, quiet) do
+      _ -> list_items(c, e, scope, nil_listed_known(c, e, scope, given, f, quiet), f)
     end
   end
   # [true, :a, nil] with no type expected: atoms, true and false (and nil),
@@ -2756,10 +2790,14 @@ defmodule AlchemTyping do
   # [1, nil, 3] with no type expected: values of one type among nils, as
   # Elixir writes a list of what may be missing, are a list of options.
   def nil_listed(c: Ctx, e: AlchemJson.J, scope: map[string, string], given: string, f: Flow): string do
+    nil_listed_known(c, e, scope, given, f, [])
+  end
+  # (known: each value typed quietly, where that was done: [] where not.)
+  def nil_listed_known(c: Ctx, e: AlchemJson.J, scope: map[string, string], given: string, f: Flow, known: list[option[string]]): string do
     items = its(e, "Args")
     values = Enum.filter(items, fn a -> not nil_literal?(a) end)
     if given != "" or not null?(e, "Tail") do given else
-    if values == [] or length(values) == length(items) do optional_items(c, items, scope, given, f) else
+    if values == [] or length(values) == length(items) do optional_items_known(c, items, scope, given, f, known) else
       case quietly(c, hd(values), scope, "", f) do
         some(t) -> if concrete?(t) and t != "atom" and not String.starts_with?(t, "option[") do "option[" <> t <> "]" else given end
         none -> given
@@ -2772,8 +2810,13 @@ defmodule AlchemTyping do
   # options (the plain ones made some(v)), not taken as plain (which
   # would fail on the nil).
   def optional_items(c: Ctx, items: list[AlchemJson.J], scope: map[string, string], given: string, f: Flow): string do
+    optional_items_known(c, items, scope, given, f, [])
+  end
+  # (known: each value typed quietly, where that was done: [] where not.)
+  def optional_items_known(c: Ctx, items: list[AlchemJson.J], scope: map[string, string], given: string, f: Flow, known: list[option[string]]): string do
     if length(items) < 2 do given else
-      types = Enum.map(items, fn a -> case quietly(c, a, scope, "", f) do
+      quiet = if length(known) == length(items) do known else Enum.map(items, fn a -> quietly(c, a, scope, "", f) end) end
+      types = Enum.map(quiet, fn q -> case q do
         some(t) -> t
         none -> ""
       end end)
@@ -2790,12 +2833,16 @@ defmodule AlchemTyping do
   # [5, :infinity] where no list type is expected and not bound to a name,
   # of values of several types: as a map of such values is (-54 value).
   def mixed_list_noted(c: Ctx, e: AlchemJson.J, scope: map[string, string], f: Flow): boolean do
+    mixed_list_noted_known(c, e, scope, f, [])
+  end
+  # (known: each value typed quietly, where that was done: [] where not.)
+  def mixed_list_noted_known(c: Ctx, e: AlchemJson.J, scope: map[string, string], f: Flow, known: list[option[string]]): boolean do
     given = its(e, "Args")
     # (Of fewer than two values, or with a tail, it is none: their shapes,
     # each a value typed again, are not asked. Each value's shape is asked
     # once.)
     if length(given) < 2 or not null?(e, "Right") do false else
-    each = Enum.map(given, fn v -> shape_of(c, v, scope, f) end)
+    each = if length(known) == length(given) do Enum.map(Enum.zip(given, known), fn {v, q} -> shape_given(c, v, scope, f, q) end) else Enum.map(given, fn v -> shape_of(c, v, scope, f) end) end
     shapes0 = Enum.uniq(each)
     # (Atoms among plain values are of the type atom, as in listed_noted;
     # values of several plain types, [-3, "hi", :ok], a union of them.)
@@ -14061,6 +14108,24 @@ defmodule AlchemTyping do
         typed = Enum.map(tl(parts), fn part -> shape_type(c, part, scope, f) end)
         if "" in typed do "" else "{" <> Enum.join([atom_text(first) | typed], ", ") <> "}" end
       else shape_type(c, e, scope, f) end
+    end
+  end
+  # As shape_of, given the value typed quietly (q), which shape_type asks.
+  def shape_given(c: Ctx, e: AlchemJson.J, scope: map[string, string], f: Flow, q: option[string]): string do
+    parts = its(e, "Args")
+    tag = atom_written(e)
+    if tx(e, "Kind") == "literal" and tag != "" and not String.starts_with?(tag, "Elixir.") do (if tag == "nil" do "nil" else atom_text(tag) end) else
+      first = if tx(e, "Kind") == "tuple" and parts != [] do atom_written(hd(parts)) else "" end
+      if first != "" and tx(hd(parts), "Kind") == "literal" and not String.starts_with?(first, "Elixir.") do
+        typed = Enum.map(tl(parts), fn part -> shape_type(c, part, scope, f) end)
+        if "" in typed do "" else "{" <> Enum.join([atom_text(first) | typed], ", ") <> "}" end
+      else shape_typed(q) end
+    end
+  end
+  def shape_typed(q: option[string]): string do
+    case q do
+      some(t) -> if holed?(t) or t == "void" do "" else t end
+      none -> ""
     end
   end
   def shape_type(c: Ctx, e: AlchemJson.J, scope: map[string, string], f: Flow): string do
