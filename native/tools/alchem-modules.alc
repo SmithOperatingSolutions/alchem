@@ -538,6 +538,15 @@ defmodule AlchemModules do
     end
   end
   def read(path: string, given: fn[string, result[string, string]]): result[string, string] do
+    case read_kept(path, given) do
+      ok({text, _}) -> ok(text)
+      error(why) -> error(why)
+    end
+  end
+  # As read, with what the lexer found of a text on the way, which is what
+  # it finds of the text read where that is the text it found it of
+  # (AlchemLexer.scan_kept): the checker's parser takes it.
+  def read_kept(path: string, given: fn[string, result[string, string]]): result[tuple[string, AlchemLexer.Scanned], string] do
     # (Each with what the lexer found of it where the last step that lexed
     # it left it as it is: AlchemLexer.Scanned.)
     read_file = fn(p: string): result[tuple[string, AlchemLexer.Scanned], string] do
@@ -578,15 +587,16 @@ defmodule AlchemModules do
       end
     end
     case read_file.(path) do
-      ok({text, kept}) ->
-        if String.ends_with?(path, ".exs") and script?(text) do ok(scripted(text)) else
+      ok({text, kept0}) ->
+        if String.ends_with?(path, ".exs") and script?(text) do ok({scripted(text), kept0}) else
         # (Its spans found once for both.)
-        all = spans_kept(text, kept)
-        if not several_of?(all, text) and not called_of?(all, text) do ok(text) else
+        {scanned, kept} = AlchemLexer.scan_kept(text, kept0)
+        all = spans_scanned(text, scanned)
+        if not several_of?(all, text) and not called_of?(all, text) do ok({text, kept}) else
           base = List.last(String.split(path, "/"), path)
           case unit_of(all, text, primary_of(all, text), true, base) do
-            some(made) -> ok(made)
-            none -> ok(text)
+            some(made) -> ok({made, kept})
+            none -> ok({text, kept})
           end
         end
         end
@@ -594,11 +604,12 @@ defmodule AlchemModules do
         {file, name} = within(path)
         if file == "" do error(why) else
           case read_file.(file) do
-            ok({text, kept}) ->
+            ok({text, kept0}) ->
               base = List.last(String.split(file, "/"), file)
-              all = spans_kept(text, kept)
+              {scanned, kept} = AlchemLexer.scan_kept(text, kept0)
+              all = spans_scanned(text, scanned)
               case (if several_of?(all, text) do unit_of(all, text, name, false, base) else none end) do
-                some(made) -> ok(made)
+                some(made) -> ok({made, kept})
                 none -> error(why)
               end
             error(_) -> error(why)
