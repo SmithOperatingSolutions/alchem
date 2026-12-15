@@ -8273,8 +8273,68 @@ defmodule AlchemTyping do
       none ->
         case atom_defaulted(c, e, scope, f) do
           some(made) -> made
-          none -> declared_plain_call(c, e, scope, want, st, f)
+          none ->
+            case other_defaulted(c, e, scope, f) do
+              some(made) -> made
+              none -> declared_plain_call(c, e, scope, want, st, f)
+            end
         end
+    end
+  end
+  # Map.get(m, key, default) and Keyword.get(list, key, default) with a
+  # default that is not of the values' type, as Elixir's: of nil (or a
+  # value that may be nil), the value or the default, which may be nil
+  # (Kernel._get_maybe and _keyword_get_maybe, -4); of another plain type,
+  # the value or the default as a switch's value (Kernel._either_default,
+  # -4, with the function that makes it after the last argument, -2 with
+  # U+001A, as of a record's Map.get).
+  def other_defaulted(c: Ctx, e: AlchemJson.J, scope: map[string, string], f: Flow): option[result[tuple[string, Flow], tuple[string, string]]] do
+    name = tx(e, "Name")
+    args = its(e, "Args")
+    if not (name in ["Map.get", "Keyword.get"]) or length(args) != 3 or Map.has_key?(c.functions, name) do none else
+      holder = case quietly(c, hd(args), scope, "", f) do
+        some(t) -> t
+        none -> ""
+      end
+      {k, v} = if name == "Map.get" do (case map_parts(holder) do
+        some(parts) -> parts
+        none -> {"", ""}
+      end) else (case list_elem(holder) do
+        some(x) ->
+          case tuple_elems(x) do
+            some([key, value]) -> if key == "atom" do {key, value} else {"", ""} end
+            _ -> {"", ""}
+          end
+        none -> {"", ""}
+      end) end
+      default = Enum.at(args, 2, nojson())
+      plain = ["integer", "float", "string", "atom", "boolean"]
+      if k == "" or not (v in plain) or not concrete?(holder) or quietly(c, default, scope, v, f) == some(v) do none else
+        maybe = "option[" <> v <> "]"
+        if quietly(c, default, scope, maybe, f) == some(maybe) do
+          made = if name == "Map.get" do "Kernel._get_maybe" else "Kernel._keyword_get_maybe" end
+          note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), made, -4))
+          some(plain_call(c, AlchemJson.put(e, "Name", AlchemJson.str(made)), scope, maybe, false, f))
+        else
+          other = case quietly(c, default, scope, "", f) do
+            some(t) -> t
+            none -> ""
+          end
+          based = fn(t: string): string do if t == "boolean" do "atom" else t end end
+          if not (other in plain) or based.(other) == based.(v) do none else
+            case each(c, args, scope, [holder, k, other], f) do
+              error(s) -> some(error(s))
+              ok({_, next}) ->
+                read = if name == "Map.get" do "Map.get" else "Keyword.get" end
+                switched = fn(t: string, x: string): string do "Binary.Switch__tagged.__" <> based.(t) <> "__1(" <> (if t == "boolean" do "Kernel._boolean_atom(" <> x <> ")" else x end) <> ")" end
+                made = "fn(r__: \u{18}" <> holder <> "\u{18}, k__: \u{18}" <> k <> "\u{18}, d__: \u{18}" <> other <> "\u{18}): \u{18}Binary.switch\u{18} do case " <> read <> "(r__, k__) do some(v__) -> " <> switched.(v, "v__") <> "; _ -> " <> switched.(other, "d__") <> " end end"
+                note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), "Kernel._either_default", -4))
+                present(c, default, "\u{1A}, " <> made)
+                some(typed("Binary.switch", next))
+            end
+          end
+        end
+      end
     end
   end
   # Map.get(flags, key, :unset) of a map of booleans, and Keyword.get of a
