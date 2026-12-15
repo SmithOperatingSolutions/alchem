@@ -3640,6 +3640,9 @@ defmodule AlchemTyping do
   # none: the default where a is always nil (or the literal false), a where
   # it is never nil or false (b not run), and of atoms by whether a is nil.
   def or_made(a: string, b: string, absent: boolean, false_left: boolean): string do
+    # (A boolean that may be nil, flags[k] || :unset: b for nil and false,
+    # else true, an atom as Elixir's booleans are.)
+    if a == "option[boolean]" and b == "atom" and not absent do "Kernel._or_truth_atom" else
     if absent and a in ["atom", "option[atom]"] and (plain_or?(b) or b == "boolean") do "Kernel._other" else
       if false_left and concrete?(b) and b != "void" and b != "boolean" do "Kernel._other" else
         if plain_or?(a) and a != "atom" and concrete?(b) and b != "void" do "Kernel._kept_else" else
@@ -3652,6 +3655,7 @@ defmodule AlchemTyping do
           end
         end
       end
+    end
     end
   end
   def or_result(made: string, a: string, b: string): string do
@@ -8234,7 +8238,41 @@ defmodule AlchemTyping do
   def declared_call(c: Ctx, e: AlchemJson.J, scope: map[string, string], want: string, st: boolean, f: Flow): result[tuple[string, Flow], tuple[string, string]] do
     case record_call(c, e, scope, f) do
       some(made) -> made
-      none -> declared_plain_call(c, e, scope, want, st, f)
+      none ->
+        case atom_defaulted(c, e, scope, f) do
+          some(made) -> made
+          none -> declared_plain_call(c, e, scope, want, st, f)
+        end
+    end
+  end
+  # Map.get(flags, key, :unset) of a map of booleans, and Keyword.get of a
+  # keyword list of them, with a default that is an atom: the boolean
+  # there, else the default, an atom as Elixir's booleans are
+  # (Kernel._get_atom and Kernel._keyword_get_atom, -4).
+  def atom_defaulted(c: Ctx, e: AlchemJson.J, scope: map[string, string], f: Flow): option[result[tuple[string, Flow], tuple[string, string]]] do
+    name = tx(e, "Name")
+    args = its(e, "Args")
+    if not (name in ["Map.get", "Keyword.get"]) or length(args) != 3 or Map.has_key?(c.functions, name) do none else
+      holder = quietly(c, hd(args), scope, "", f)
+      key = case holder do
+        some(t) ->
+          if name == "Map.get" do (case map_parts(t) do
+            some({k, "boolean"}) -> k
+            _ -> ""
+          end) else (if t == "list[tuple[atom,boolean]]" do "atom" else "" end) end
+        none -> ""
+      end
+      if key == "" or not concrete?(key) or quietly(c, Enum.at(args, 2, nojson()), scope, "", f) != some("atom") do none else
+        case each(c, args, scope, [case holder do
+          some(t) -> t
+          none -> ""
+        end, key, "atom"], f) do
+          error(s) -> some(error(s))
+          ok({_, next}) ->
+            note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), if name == "Map.get" do "Kernel._get_atom" else "Kernel._keyword_get_atom" end, -4))
+            some(typed("atom", next))
+        end
+      end
     end
   end
   # String.replace(text, pattern, replacement, global: false) (-4,
