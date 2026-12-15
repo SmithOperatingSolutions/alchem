@@ -452,11 +452,106 @@
 # The first match that starts at a character start from lo up to hi: its
 # start times 4294967296, plus where it stops, plus one. -1 for none. A
 # program that starts with a byte (c), and maybe a second (d), is tried
-# only where the text has them.
+# only where the text has them. One that starts otherwise but whose
+# matches can only start with one of up to three ASCII bytes (fs) is tried
+# at the start of the text and where the text has one of them.
   defp ff(o: bytes, t: bytes, lo: integer, hi: integer, from: integer, z: list[integer]): integer do
     pc = g3(o, 3)
     c = if Enum.at(o, pc, 0) == 1 do Enum.at(o, pc + 1, 0) else -1 end
-    fl(o, t, pc, lo, hi, from, z, c, if c >= 0 and Enum.at(o, pc + 2, 0) == 1 do Enum.at(o, pc + 3, 0) else -1 end)
+    s = if c >= 0 or Enum.count(t) - lo < 16 do 67108864 else fs(o, pc, 64) &&& 134217727 end
+    if (s >>> 24) >= 4 do
+      fl(o, t, pc, lo, hi, from, z, c, if c >= 0 and Enum.at(o, pc + 2, 0) == 1 do Enum.at(o, pc + 3, 0) else -1 end)
+    else
+      n = Enum.count(t)
+      r0 = if lo == 0 and hi >= 0 do (if not st(t, 0, from) do -1 else rx_run(o, t, pc, 0, 0, z, 1) end) else -1 end
+      if r0 >= 0 do r0 else
+        a = if lo == 0 do 1 else lo end
+        k = s >>> 24
+        sl(o, t, pc, hi, from, z, n, s, nf(t, a, n, s &&& 255, k >= 1), nf(t, a, n, (s >>> 8) &&& 255, k >= 2), nf(t, a, n, (s >>> 16) &&& 255, k >= 3))
+      end
+    end
+  end
+# The bytes a match of the program from pc can start with, as one number:
+# up to three bytes (bits 0 to 23) and their count (from bit 24), the
+# count 4 for any (a byte past ASCII, more than three, or an empty match);
+# times 134217728, the steps left of left (a path is followed no further
+# than that). A path that asks for the start of the text gives none: it
+# matches at the start alone, where the search tries anyway.
+  defp fs(p: bytes, pc: integer, left: integer): integer do
+    op = Enum.at(p, pc, 0)
+    l = left - 1
+    if left <= 0 do 67108864 else
+      cond do
+        op == 1 -> sa(0, Enum.at(p, pc + 1, 0)) + l * 134217728
+        op == 3 -> sa(sa(0, Enum.at(p, pc + 1, 0)), Enum.at(p, pc + 1, 0) - 32) + l * 134217728
+        op == 6 -> fc(p, pc + 4, g3(p, pc + 1), 0) + l * 134217728
+        op == 7 or op == 8 -> fu(p, pc + 4, pc + g3(p, pc + 1) - 8388608, l)
+        op == 9 -> fs(p, pc + g3(p, pc + 1) - 8388608, l)
+        op == 10 or op == 18 -> fs(p, pc + 4, l)
+        op == 13 -> l * 134217728
+        op == 11 or op == 12 or op == 14 or op == 15 or op == 16 -> fs(p, pc + 1, l)
+        op == 19 or op == 20 -> fu(p, pc + 1, pc + 1 + il(p, pc + 1), l)
+        op == 21 or op == 22 -> fu(p, pc + 4, pc + 4 + il(p, pc + 4), l)
+        true -> 67108864 + l * 134217728
+      end
+    end
+  end
+# The bytes of the paths from a and from b.
+  defp fu(p: bytes, a: integer, b: integer, left: integer): integer do
+    x = fs(p, a, left)
+    if ((x &&& 134217727) >>> 24) >= 4 do x else
+      y = fs(p, b, x >>> 27)
+      su(x &&& 134217727, y &&& 134217727) + (y >>> 27) * 134217728
+    end
+  end
+# The set w with the byte b.
+  defp sa(w: integer, b: integer): integer do
+    k = w >>> 24
+    if k >= 4 or b < 0 or b >= 128 do 67108864 else
+      if (k >= 1 and (w &&& 255) == b) or (k >= 2 and ((w >>> 8) &&& 255) == b) or (k >= 3 and ((w >>> 16) &&& 255) == b) do w else
+        if k == 3 do 67108864 else w + 16777216 + (if k == 0 do b else (if k == 1 do b * 256 else b * 65536 end) end) end
+      end
+    end
+  end
+# The set w with the bytes of the set v.
+  defp su(w: integer, v: integer): integer do
+    k = v >>> 24
+    if k >= 4 or (w >>> 24) >= 4 do 67108864 else
+      w1 = if k >= 1 do sa(w, v &&& 255) else w end
+      w2 = if k >= 2 do sa(w1, (v >>> 8) &&& 255) else w1 end
+      if k >= 3 do sa(w2, (v >>> 16) &&& 255) else w2 end
+    end
+  end
+# The set w with the characters of the n ranges of a class at q.
+  defp fc(p: bytes, q: integer, n: integer, w: integer): integer do
+    if n <= 0 or (w >>> 24) >= 4 do w else
+      lo = g3(p, q)
+      hi = g3(p, q + 3)
+      if hi >= 128 or hi - lo >= 3 do 67108864 else fc(p, q + 6, n - 1, fr(w, lo, hi)) end
+    end
+  end
+  defp fr(w: integer, lo: integer, hi: integer): integer do
+    if lo > hi or (w >>> 24) >= 4 do w else fr(sa(w, lo), lo + 1, hi) end
+  end
+# Where the byte b is first from a on (when on), n + 1 for nowhere.
+  defp nf(t: bytes, a: integer, n: integer, b: integer, on: boolean): integer do
+    if not on or a >= n do n + 1 else
+      i = Sys.find(Sys.addr(rx_as(t)) + a, n - a, b)
+      if i < 0 do n + 1 else a + i end
+    end
+  end
+# The search of ff where the matches start with one of the bytes of s:
+# p1, p2 and p3 where each is next.
+  defp sl(o: bytes, t: bytes, pc: integer, hi: integer, from: integer, z: list[integer], n: integer, s: integer, p1: integer, p2: integer, p3: integer): integer do
+    q0 = if p1 < p2 do p1 else p2 end
+    q = if p3 < q0 do p3 else q0 end
+    if q > hi or q >= n do -1 else
+      r = if not st(t, q, from) do -1 else rx_run(o, t, pc, q, 0, z, 1) end
+      if r >= 0 do q * 4294967296 + r else
+        k = s >>> 24
+        sl(o, t, pc, hi, from, z, n, s, if p1 == q do nf(t, q + 1, n, s &&& 255, k >= 1) else p1 end, if p2 == q do nf(t, q + 1, n, (s >>> 8) &&& 255, k >= 2) else p2 end, if p3 == q do nf(t, q + 1, n, (s >>> 16) &&& 255, k >= 3) else p3 end)
+      end
+    end
   end
   defp fl(o: bytes, t: bytes, pc: integer, lo: integer, hi: integer, from: integer, z: list[integer], c: integer, d: integer): integer do
     n = Enum.count(t)
