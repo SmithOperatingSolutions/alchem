@@ -158,7 +158,15 @@ defmodule AlchemCheck do
   # A file's text: the overlay's, or the file's.
   # A file of several modules reads as the one path names (AlchemModules).
   def source(path: string, overlay: map[string, string]): result[string, string] do
-    AlchemModules.read(path, fn(p: string): result[string, string] do
+    case source_kept(path, overlay) do
+      ok({text, _}) -> ok(text)
+      error(why) -> error(why)
+    end
+  end
+  # As source, with what the lexer found of the text on the way
+  # (AlchemModules.read_kept), which the parser takes.
+  def source_kept(path: string, overlay: map[string, string]): result[tuple[string, AlchemLexer.Scanned], string] do
+    AlchemModules.read_kept(path, fn(p: string): result[string, string] do
       case Map.get(overlay, p) do
         some(text) -> ok(text)
         none -> File.read_binary(p)
@@ -652,7 +660,7 @@ defmodule AlchemCheck do
         # there; what it imports is .alc.
         if not String.ends_with?(path, ".alc") and (given.done ++ given.active != [] or not File.regular?(path)) do error(plain(shown(path) <> ": source must have .alc extension")) else
           AlchemJson.mark("read<")
-          sourced = source(path, given.overlay)
+          sourced = source_kept(path, given.overlay)
           AlchemJson.mark("read>")
           case sourced do
             error(why) ->
@@ -661,10 +669,10 @@ defmodule AlchemCheck do
                 some([_, line, column, message]) -> error(diagnostic(path, String.to_integer(line), String.to_integer(column), message))
                 _ -> error(plain(shown(path) <> ": read source: open " <> shown(path) <> ": " <> unopened(why)))
               end
-            ok(text) ->
+            ok({text, kept}) ->
               if byte_size(text) > 1073740799 do error(plain(path <> ": read source: source exceeds 1073740799 bytes")) else
                 AlchemJson.mark("parse<")
-                parsed = AlchemParse.parse_module(text)
+                parsed = AlchemParse.parse_module_kept(text, kept)
                 AlchemJson.mark("parse>")
                 case parsed do
                   error(why) -> error(syntax_problem(path, why))

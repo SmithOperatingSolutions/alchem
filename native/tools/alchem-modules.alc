@@ -14,7 +14,14 @@ defmodule AlchemModules do
   # to the end that closes it (do and fn open one, end closes it). A text
   # that does not scan is read by its lines.
   def spans(text: string): list[tuple[string, integer, integer]] do
-    case AlchemLexer.scan(text) do
+    spans_scanned(text, AlchemLexer.scan(text))
+  end
+  # (kept: what scan gave of a text before, used where it is this text.)
+  def spans_kept(text: string, kept: AlchemLexer.Scanned): list[tuple[string, integer, integer]] do
+    spans_scanned(text, elem(AlchemLexer.scan_kept(text, kept), 0))
+  end
+  def spans_scanned(text: string, scanned: result[tuple[list[AlchemLexer.Token], list[AlchemLexer.Comment]], string]): list[tuple[string, integer, integer]] do
+    case scanned do
       error(_) -> line_spans(text)
       ok({tokens, _}) ->
         lines = String.split(text, "\n")
@@ -195,7 +202,10 @@ defmodule AlchemModules do
     Regex.match?(~r/^def main(\(|\s|,|$)/, trimmed)
   end
   def primary(text: string): string do
-    all = spans(text)
+    primary_of(spans(text), text)
+  end
+  # (all: the text's spans, found once for all that is asked of it.)
+  def primary_of(all: list[tuple[string, integer, integer]], text: string): string do
     lines = String.split(text, "\n")
     defining = Enum.find(all, fn {_, a, b} -> Enum.any?(Enum.slice(lines, a - 1, b - a + 1), fn l -> entry_line?(String.trim(l)) or String.contains?(l, " do def main() do") end) end)
     case defining do
@@ -220,7 +230,10 @@ defmodule AlchemModules do
   # The text of module name of a file of several, at path (the file's own,
   # or dir/file.alc/Name.alc), and none where the file has no such module.
   def unit(text: string, name: string, own: boolean, base: string): option[string] do
-    all = spans(text)
+    unit_of(spans(text), text, name, own, base)
+  end
+  # (all: the text's spans, found once for all that is asked of it.)
+  def unit_of(all: list[tuple[string, integer, integer]], text: string, name: string, own: boolean, base: string): option[string] do
     case Enum.find(all, fn {n, _, _} -> n == name end) do
       none -> none
       some({_, first, last}) ->
@@ -233,7 +246,7 @@ defmodule AlchemModules do
           _ -> []
         end
         body = Enum.join(if wrapped?(name) do mine else opened ++ Enum.drop(mine, 1) end, "\n")
-        main_name = primary(text)
+        main_name = primary_of(all, text)
         # (A name in a string or a comment names no module: dbg's place,
         # "[file:3: Outer.Inner.f/0]", in a module within Outer.)
         words = case AlchemLexer.scan(body) do
@@ -392,14 +405,19 @@ defmodule AlchemModules do
   # only those of a function that binds the name (name =, name <-, or a
   # parameter) are. A call some(...), an atom, a key, a field and a def's
   # name are left as they are.
-  def options_renamed(text: string, script: boolean): string do
-    if not String.contains?(text, "some") and not String.contains?(text, "none") do text else
-      case AlchemLexer.scan(text) do
+  def options_renamed(text: string, script: boolean): string do elem(options_renamed_kept(text, script, AlchemLexer.unscanned()), 0) end
+  # (kept: what scan gave of a text before, used where it is this
+  # text: AlchemLexer.scan_kept.)
+  def options_renamed_kept(text: string, script: boolean, kept: AlchemLexer.Scanned): tuple[string, AlchemLexer.Scanned] do
+    if not String.contains?(text, "some") and not String.contains?(text, "none") do {text, kept} else
+      {scanned, now} = AlchemLexer.scan_kept(text, kept)
+      made = case scanned do
         error(_) -> text
         ok({tokens, _}) ->
           places = option_places(tokens, script)
           if places == [] do text else option_edited(text, places, "s0me", "n0ne") end
       end
+      {made, now}
     end
   end
   # The tokens of some and none to rename, by line and column.
@@ -520,7 +538,18 @@ defmodule AlchemModules do
     end
   end
   def read(path: string, given: fn[string, result[string, string]]): result[string, string] do
-    read_file = fn(p: string): result[string, string] do
+    case read_kept(path, given) do
+      ok({text, _}) -> ok(text)
+      error(why) -> error(why)
+    end
+  end
+  # As read, with what the lexer found of a text on the way, which is what
+  # it finds of the text read where that is the text it found it of
+  # (AlchemLexer.scan_kept): the checker's parser takes it.
+  def read_kept(path: string, given: fn[string, result[string, string]]): result[tuple[string, AlchemLexer.Scanned], string] do
+    # (Each with what the lexer found of it where the last step that lexed
+    # it left it as it is: AlchemLexer.Scanned.)
+    read_file = fn(p: string): result[tuple[string, AlchemLexer.Scanned], string] do
       case given.(p) do
         ok(as_written) ->
           # (Elixir's dbg, first: as the file is written, AlchemDbg.)
@@ -544,24 +573,30 @@ defmodule AlchemModules do
               # before a def on its line is do ... end;: semicolon_defined.)
               # (A field of what a call gives, its function called,
               # hd(fs).run.(x), is bracketed: AlchemLexer.fields_called.)
-              text = options_renamed(native_text(AlchemLexer.fields_called(AlchemLexer.atoms_quoted(AlchemLexer.semicolon_defined(AlchemLexer.nil_elsed(AlchemLexer.formed(receives_bracketed(text0))))))), String.ends_with?(p, ".exs"))
+              # (Each step given what the one before lexed, kept.)
+              {text1, kept1} = AlchemLexer.formed_kept(receives_bracketed(text0), AlchemLexer.unscanned())
+              {text2, kept2} = AlchemLexer.nil_elsed_kept(text1, kept1)
+              {text3, kept3} = AlchemLexer.semicolon_defined_kept(text2, kept2)
+              {text4, kept4} = AlchemLexer.atoms_quoted_kept(text3, kept3)
+              {text, kept} = options_renamed_kept(native_text(AlchemLexer.fields_called(text4)), String.ends_with?(p, ".exs"), kept4)
               extra = imported_dotted(text, p, given)
-              ok(agent_used(operated(ported(siblings_imported(if String.ends_with?(p, ".exs") do tailed(mains_renamed(dotted_with(nested(expanded(text)), extra))) else dotted_with(nested(expanded(text)), extra) end, Path.dirname(p), given)))))
+              ok({agent_used(operated(ported(siblings_imported(if String.ends_with?(p, ".exs") do tailed(mains_renamed(dotted_with(nested(expanded(text)), extra))) else dotted_with(nested(expanded(text)), extra) end, Path.dirname(p), given)))), kept})
             error(why) -> error(why)
           end
         error(why) -> error(why)
       end
     end
     case read_file.(path) do
-      ok(text) ->
-        if String.ends_with?(path, ".exs") and script?(text) do ok(scripted(text)) else
+      ok({text, kept0}) ->
+        if String.ends_with?(path, ".exs") and script?(text) do ok({scripted(text), kept0}) else
         # (Its spans found once for both.)
-        all = spans(text)
-        if not several_of?(all, text) and not called_of?(all, text) do ok(text) else
+        {scanned, kept} = AlchemLexer.scan_kept(text, kept0)
+        all = spans_scanned(text, scanned)
+        if not several_of?(all, text) and not called_of?(all, text) do ok({text, kept}) else
           base = List.last(String.split(path, "/"), path)
-          case unit(text, primary(text), true, base) do
-            some(made) -> ok(made)
-            none -> ok(text)
+          case unit_of(all, text, primary_of(all, text), true, base) do
+            some(made) -> ok({made, kept})
+            none -> ok({text, kept})
           end
         end
         end
@@ -569,10 +604,12 @@ defmodule AlchemModules do
         {file, name} = within(path)
         if file == "" do error(why) else
           case read_file.(file) do
-            ok(text) ->
+            ok({text, kept0}) ->
               base = List.last(String.split(file, "/"), file)
-              case (if several?(text) do unit(text, name, false, base) else none end) do
-                some(made) -> ok(made)
+              {scanned, kept} = AlchemLexer.scan_kept(text, kept0)
+              all = spans_scanned(text, scanned)
+              case (if several_of?(all, text) do unit_of(all, text, name, false, base) else none end) do
+                some(made) -> ok({made, kept})
                 none -> error(why)
               end
             error(_) -> error(why)
@@ -1627,7 +1664,9 @@ defmodule AlchemModules do
       # (& &1, the function that gives its argument: written out, which the
       # call it is given to types, Enum.chunk_by(& &1). Not the end of
       # &(a && &1), whose && ends in an &.)
-      identities = Regex.replace(~r/(^|[^&])&\s*&1(\s*[),])/, signs, fn(found: list[string]): string do Enum.at(found, 1, "") <> "(fn id__ -> id__ end)" <> Enum.at(found, 2, "") end)
+      # (Only where &1 is written: the pattern starts with what any byte
+      # but & may be, and is tried at every byte of a text without it.)
+      identities = if not String.contains?(signs, "&1") do signs else Regex.replace(~r/(^|[^&])&\s*&1(\s*[),])/, signs, fn(found: list[string]): string do Enum.at(found, 1, "") <> "(fn id__ -> id__ end)" <> Enum.at(found, 2, "") end) end
       # (fn i -> if i > 2, do: i * 10 end: the if's missing else is nil, as
       # Elixir's, written out, Enum.find_value(list, fn ... end).)
       Regex.replace(~r/-> if ([^\n]*?), do: ([^\n]*?) end\)/, identities, fn(found: list[string]): string do
@@ -1812,10 +1851,14 @@ defmodule AlchemModules do
   def said(text: string): string do
     # (A file in a directory named as a file is, Up.alc/Main.alc, is said
     # as it is: within.)
-    placed = Regex.replace(~r/([^\n]*?\.(?:alc|exs))\/[A-Z][A-Za-z0-9_.]*\.alc:/, text, fn(found: list[string]): string do
-      [whole, file] = found
-      if File.dir?(String.trim_leading(file)) do whole else file <> ":" end
-    end)
+    # (Only a text with .alc/ or .exs/ in it has one: the pattern, which
+    # starts with a lazy run, is tried at every character of the others.)
+    placed = if not String.contains?(text, ".alc/") and not String.contains?(text, ".exs/") do text else
+      Regex.replace(~r/([^\n]*?\.(?:alc|exs))\/[A-Z][A-Za-z0-9_.]*\.alc:/, text, fn(found: list[string]): string do
+        [whole, file] = found
+        if File.dir?(String.trim_leading(file)) do whole else file <> ":" end
+      end)
+    end
     # (A variable named some or none, read under s0me or n0ne, is said as
     # written: options_renamed.)
     # (So is a script's main read as m4in: mains_renamed.)

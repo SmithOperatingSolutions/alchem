@@ -332,6 +332,10 @@ defmodule AlchemTyping do
     declared: map[string, AlchemJson.J]
     implementations: map[string, list[AlchemJson.J]]
     notes: agent[list[Note]]
+    # The agent a value typed quietly notes in, its notes put aside while
+    # the value is typed and given back after (quietly): one for the walk,
+    # not one started and stopped for every value so typed.
+    scratch: agent[list[Note]]
     # The types of the registries and agents a program names (named notes
     # of a walk before), by kind:name, which a call given the name takes.
     names: map[string, list[string]]
@@ -2285,31 +2289,41 @@ defmodule AlchemTyping do
     if length(kinds) < 2 do false else Enum.all?(kinds, fn k -> several_key?(k) end) end
   end
   def mixed_numbers(c: Ctx, e: AlchemJson.J, scope: map[string, string], want: string, f: Flow): string do
+    elem(mixed_numbers_known(c, e, scope, want, f), 0)
+  end
+  # The same, with each value typed quietly where that was done ([] where
+  # not), which listed_known asks again.
+  def mixed_numbers_known(c: Ctx, e: AlchemJson.J, scope: map[string, string], want: string, f: Flow): tuple[string, list[option[string]]] do
     items = its(e, "Args")
+    none_known: list[option[string]] = []
     # (And tuples whose places hold plain values of several types,
     # [{1, :a}, {"x", :b}]: one of them each, as Elixir's list holds them.
     # A nil among them makes the others optional instead, nil_listed.)
-    if want != "" or length(items) < 2 or not null?(e, "Right") or Enum.any?(items, fn i -> nil_literal?(i) end) do want else
-      kinds = Enum.uniq(Enum.map(items, fn i -> case quietly(c, i, scope, "", f) do
-        some(t) -> t
-        none -> ""
-      end end))
-      if Enum.sort(kinds) == ["float", "integer"] do "list[Binary.switch]" else
-        # (Tuples whose places hold an integer here and a float there:
-        # those places numbers of either kind, [{"a", 10}, {"b", 5.5}].)
-        parts = Enum.map(kinds, fn k ->
-          {head, args} = split(k)
-          if head == "tuple" do args else ["?"] end
+    if want != "" or length(items) < 2 or not null?(e, "Right") or Enum.any?(items, fn i -> nil_literal?(i) end) do {want, none_known} else
+      quiet = Enum.map(items, fn i -> quietly(c, i, scope, "", f) end)
+      {mixed_numbers_of(want, quiet), quiet}
+    end
+  end
+  def mixed_numbers_of(want: string, quiet: list[option[string]]): string do
+    kinds = Enum.uniq(Enum.map(quiet, fn q -> case q do
+      some(t) -> t
+      none -> ""
+    end end))
+    if Enum.sort(kinds) == ["float", "integer"] do "list[Binary.switch]" else
+      # (Tuples whose places hold an integer here and a float there:
+      # those places numbers of either kind, [{"a", 10}, {"b", 5.5}].)
+      parts = Enum.map(kinds, fn k ->
+        {head, args} = split(k)
+        if head == "tuple" do args else ["?"] end
+      end)
+      size = length(hd(parts ++ [[]]))
+      same = parts != [] and Enum.all?(parts, fn ps -> length(ps) == size and not ("?" in ps) end) and size > 0
+      if not same or length(kinds) < 2 do want else
+        places = Enum.map(Enum.to_list(0..(size - 1)), fn k ->
+          seen = Enum.uniq(Enum.map(parts, fn ps -> Enum.at(ps, k, "") end))
+          if length(seen) == 1 do hd(seen) else (if several_kinds?(seen) do "Binary.switch" else "" end) end
         end)
-        size = length(hd(parts ++ [[]]))
-        same = parts != [] and Enum.all?(parts, fn ps -> length(ps) == size and not ("?" in ps) end) and size > 0
-        if not same or length(kinds) < 2 do want else
-          places = Enum.map(Enum.to_list(0..(size - 1)), fn k ->
-            seen = Enum.uniq(Enum.map(parts, fn ps -> Enum.at(ps, k, "") end))
-            if length(seen) == 1 do hd(seen) else (if several_kinds?(seen) do "Binary.switch" else "" end) end
-          end)
-          if "" in places or not ("Binary.switch" in places) do want else "list[tuple[" <> Enum.join(places, ",") <> "]]" end
-        end
+        if "" in places or not ("Binary.switch" in places) do want else "list[tuple[" <> Enum.join(places, ",") <> "]]" end
       end
     end
   end
@@ -2509,7 +2523,7 @@ defmodule AlchemTyping do
     case tx(e, "Kind") do
       "literal" -> typed(tx(g(e, "Value"), "Kind"), f)
       "name" -> name(c, e, scope, want, st, f)
-      "list" -> held_noted(c, e, scope, list(c, e, guessing(scope, e), mixed_numbers(c, e, scope, mixed_keywords(c, e, scope, want, f), f), f))
+      "list" -> list_written(c, e, scope, want, f)
       "map" -> held_noted(c, e, scope, mapping(c, e, guessing(scope, e), want, f))
       "tuple" ->
         wanted = case tuple_elems(want) do
@@ -2687,7 +2701,20 @@ defmodule AlchemTyping do
     end
   end
 
+  # A list written: its values typed quietly once (mixed_numbers_known)
+  # for all that asks them with no type expected (mixed_list_noted,
+  # optional_items), which ask them of the same scope where the list is
+  # no function's held value (guessing).
+  def list_written(c: Ctx, e: AlchemJson.J, scope: map[string, string], want: string, f: Flow): result[tuple[string, Flow], tuple[string, string]] do
+    {numbered, known} = mixed_numbers_known(c, e, scope, mixed_keywords(c, e, scope, want, f), f)
+    shared = if Map.has_key?(scope, "heldfn@" <> spot(e)) do [] else known end
+    held_noted(c, e, scope, list_known(c, e, guessing(scope, e), numbered, f, shared))
+  end
   def list(c: Ctx, e: AlchemJson.J, scope: map[string, string], want: string, f: Flow): result[tuple[string, Flow], tuple[string, string]] do
+    list_known(c, e, scope, want, f, [])
+  end
+  # (known: each value typed quietly, where that was done: [] where not.)
+  def list_known(c: Ctx, e: AlchemJson.J, scope: map[string, string], want: string, f: Flow, known: list[option[string]]): result[tuple[string, Flow], tuple[string, string]] do
     given = case list_elem(want) do
       some(x) -> x
       none -> ""
@@ -2696,7 +2723,7 @@ defmodule AlchemTyping do
     hinted = if args == [] and given == "" do empty_bound(c, e, scope, f) else none end
     case hinted do
       some(made) -> made
-      none -> listed(c, e, scope, given, f)
+      none -> listed_known(c, e, scope, given, f, known)
     end
   end
   # A keyword list written with values of several types, [name: "x",
@@ -2712,18 +2739,29 @@ defmodule AlchemTyping do
   end
   def quietly_list(c: Ctx, e: AlchemJson.J, scope: map[string, string], want: string, f: Flow): boolean do
     nothing: list[Note] = []
-    scratch = held(Agent.start(fn -> nothing end))
-    made = list(%Ctx{c | notes: scratch}, e, scope, want, f)
-    Agent.stop(scratch)
+    saved = Agent.get_and_update(c.scratch, fn held -> {held, nothing} end)
+    made = list(%Ctx{c | notes: c.scratch}, e, scope, want, f)
+    Agent.update(c.scratch, fn _ -> saved end)
     case made do
       ok(_) -> true
       error(_) -> false
     end
   end
   def listed(c: Ctx, e: AlchemJson.J, scope: map[string, string], given0: string, f: Flow): result[tuple[string, Flow], tuple[string, string]] do
-    given = if given0 == "" and (atoms_with_booleans?(c, its(e, "Args"), scope, f) or booleans_onto_atoms?(c, e, scope, f)) do "atom" else given0 end
-    case given == "" and not Map.has_key?(scope, "bound@" <> spot(e)) and mixed_list_noted(c, e, scope, f) do
-      _ -> list_items(c, e, scope, nil_listed(c, e, scope, given, f), f)
+    listed_known(c, e, scope, given0, f, [])
+  end
+  # (known: each value typed quietly, where that was done: [] where not.
+  # mixed_list_noted and optional_items ask the same of each value: it is
+  # asked once, where one of them is to.)
+  def listed_known(c: Ctx, e: AlchemJson.J, scope: map[string, string], given0: string, f: Flow, known: list[option[string]]): result[tuple[string, Flow], tuple[string, string]] do
+    items = its(e, "Args")
+    given = if given0 == "" and (atoms_with_booleans?(c, items, scope, f) or booleans_onto_atoms?(c, e, scope, f)) do "atom" else given0 end
+    noting = given == "" and not Map.has_key?(scope, "bound@" <> spot(e))
+    values = Enum.filter(items, fn a -> not nil_literal?(a) end)
+    asked = length(items) >= 2 and ((noting and null?(e, "Right")) or (given == "" and null?(e, "Tail") and (values == [] or length(values) == length(items))))
+    quiet = if known != [] or not asked do known else Enum.map(items, fn i -> quietly(c, i, scope, "", f) end) end
+    case noting and mixed_list_noted_known(c, e, scope, f, quiet) do
+      _ -> list_items(c, e, scope, nil_listed_known(c, e, scope, given, f, quiet), f)
     end
   end
   # [true, :a, nil] with no type expected: atoms, true and false (and nil),
@@ -2752,10 +2790,14 @@ defmodule AlchemTyping do
   # [1, nil, 3] with no type expected: values of one type among nils, as
   # Elixir writes a list of what may be missing, are a list of options.
   def nil_listed(c: Ctx, e: AlchemJson.J, scope: map[string, string], given: string, f: Flow): string do
+    nil_listed_known(c, e, scope, given, f, [])
+  end
+  # (known: each value typed quietly, where that was done: [] where not.)
+  def nil_listed_known(c: Ctx, e: AlchemJson.J, scope: map[string, string], given: string, f: Flow, known: list[option[string]]): string do
     items = its(e, "Args")
     values = Enum.filter(items, fn a -> not nil_literal?(a) end)
     if given != "" or not null?(e, "Tail") do given else
-    if values == [] or length(values) == length(items) do optional_items(c, items, scope, given, f) else
+    if values == [] or length(values) == length(items) do optional_items_known(c, items, scope, given, f, known) else
       case quietly(c, hd(values), scope, "", f) do
         some(t) -> if concrete?(t) and t != "atom" and not String.starts_with?(t, "option[") do "option[" <> t <> "]" else given end
         none -> given
@@ -2768,8 +2810,13 @@ defmodule AlchemTyping do
   # options (the plain ones made some(v)), not taken as plain (which
   # would fail on the nil).
   def optional_items(c: Ctx, items: list[AlchemJson.J], scope: map[string, string], given: string, f: Flow): string do
+    optional_items_known(c, items, scope, given, f, [])
+  end
+  # (known: each value typed quietly, where that was done: [] where not.)
+  def optional_items_known(c: Ctx, items: list[AlchemJson.J], scope: map[string, string], given: string, f: Flow, known: list[option[string]]): string do
     if length(items) < 2 do given else
-      types = Enum.map(items, fn a -> case quietly(c, a, scope, "", f) do
+      quiet = if length(known) == length(items) do known else Enum.map(items, fn a -> quietly(c, a, scope, "", f) end) end
+      types = Enum.map(quiet, fn q -> case q do
         some(t) -> t
         none -> ""
       end end)
@@ -2786,8 +2833,17 @@ defmodule AlchemTyping do
   # [5, :infinity] where no list type is expected and not bound to a name,
   # of values of several types: as a map of such values is (-54 value).
   def mixed_list_noted(c: Ctx, e: AlchemJson.J, scope: map[string, string], f: Flow): boolean do
+    mixed_list_noted_known(c, e, scope, f, [])
+  end
+  # (known: each value typed quietly, where that was done: [] where not.)
+  def mixed_list_noted_known(c: Ctx, e: AlchemJson.J, scope: map[string, string], f: Flow, known: list[option[string]]): boolean do
     given = its(e, "Args")
-    shapes0 = Enum.uniq(Enum.map(given, fn v -> shape_of(c, v, scope, f) end))
+    # (Of fewer than two values, or with a tail, it is none: their shapes,
+    # each a value typed again, are not asked. Each value's shape is asked
+    # once.)
+    if length(given) < 2 or not null?(e, "Right") do false else
+    each = if length(known) == length(given) do Enum.map(Enum.zip(given, known), fn {v, q} -> shape_given(c, v, scope, f, q) end) else Enum.map(given, fn v -> shape_of(c, v, scope, f) end) end
+    shapes0 = Enum.uniq(each)
     # (Atoms among plain values are of the type atom, as in listed_noted;
     # values of several plain types, [-3, "hi", :ok], a union of them.)
     plains = ["integer", "float", "string", "boolean"]
@@ -2797,9 +2853,9 @@ defmodule AlchemTyping do
     # (Values of one type among nils, [1, nil, 3]: an option of it, as
     # nil_listed has them, not a union that happens to hold both.)
     nils = Enum.any?(given, fn v -> nil_literal?(v) end)
-    rest_shapes = Enum.uniq(Enum.map(Enum.filter(given, fn v -> not nil_literal?(v) end), fn v -> shape_of(c, v, scope, f) end))
+    rest_shapes = Enum.uniq(Enum.flat_map(Enum.zip(given, each), fn {v, sh} -> if nil_literal?(v) do [] else [sh] end end))
     optional = nils and length(rest_shapes) == 1 and hd(rest_shapes) in ["integer", "float", "string", "boolean"]
-    if optional or length(given) < 2 or not null?(e, "Right") or "" in shapes or length(shapes) < 2 or list_typed?(c, e, scope, f) do false else
+    if optional or "" in shapes or length(shapes) < 2 or list_typed?(c, e, scope, f) do false else
       case declared_holding(c, given, scope, f) do
         some(held) -> note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), "value\u{1F}list\u{1F}=list[" <> held <> "]", -54))
         none ->
@@ -2808,12 +2864,13 @@ defmodule AlchemTyping do
           end
       end
     end
+    end
   end
   def list_typed?(c: Ctx, e: AlchemJson.J, scope: map[string, string], f: Flow): boolean do
     nothing: list[Note] = []
-    scratch = held(Agent.start(fn -> nothing end))
-    typed = list_items(%Ctx{c | notes: scratch}, e, scope, "", f)
-    Agent.stop(scratch)
+    saved = Agent.get_and_update(c.scratch, fn held -> {held, nothing} end)
+    typed = list_items(%Ctx{c | notes: c.scratch}, e, scope, "", f)
+    Agent.update(c.scratch, fn _ -> saved end)
     case typed do
       ok(_) -> true
       error(_) -> false
@@ -3359,11 +3416,12 @@ defmodule AlchemTyping do
   end
   # inspect and IO.inspect of such a map: Elixir's text of it
   # (Kernel._keyed_shown, through Kernel._shown_with or _shown_said).
-  def keyed_shown?(c: Ctx, e: AlchemJson.J, scope: map[string, string], f: Flow): boolean do
+  # (Of what shown_type gives of the call.)
+  def keyed_given?(c: Ctx, e: AlchemJson.J, shown: option[string]): boolean do
     n = tx(e, "Name")
     args = its(e, "Args")
     if not (n == "inspect" or n == "IO.inspect") or args == [] or Map.has_key?(c.functions, n) do false else
-      case quietly(c, hd(args), scope, "", f) do
+      case shown do
         some(t) -> keyed_within?(t)
         none -> false
       end
@@ -3454,17 +3512,24 @@ defmodule AlchemTyping do
     if tx(e, "Op") != "or" do none else
     # (A boolean on the left and a plain value of another type: true or
     # the value.)
-    if quietly(c, left, scope, "", f) == some("boolean") do logic_switch(c, e, scope, f) else
-      nothing: list[Note] = []
-      scratch = held(Agent.start(fn -> nothing end))
-      first = one(%Ctx{c | notes: scratch}, left, scope, "", f)
-      absent = nil_literal?(left) or Enum.any?(Agent.get(scratch, fn made -> made end), fn n ->
+    # (The left side typed once, its notes kept apart, for both: whether it
+    # is a boolean, and else what it is and whether it is absent.)
+    nothing: list[Note] = []
+    saved = Agent.get_and_update(c.scratch, fn held -> {held, nothing} end)
+    first = one(%Ctx{c | notes: c.scratch}, left, scope, "", f)
+    made_notes = Agent.get(c.scratch, fn made -> made end)
+    Agent.update(c.scratch, fn _ -> saved end)
+    boolean_left = case first do
+      ok({t, _}) -> t == "boolean"
+      error(_) -> false
+    end
+    if boolean_left do logic_switch_given(c, e, scope, f, some("boolean")) else
+      absent = nil_literal?(left) or Enum.any?(made_notes, fn n ->
         case n do
           Note.tagged(_, l, k, _, fields) -> fields == -71 and l == num(left, "Line") and k == num(left, "Column")
           _ -> false
         end
       end)
-      Agent.stop(scratch)
       a = case first do
         ok({t, _}) -> t
         error(_) -> ""
@@ -3535,7 +3600,7 @@ defmodule AlchemTyping do
     case quietly(c, g(e, "Left"), scope, "", f) do
       none -> none
       some(a) ->
-        if a == "boolean" do (if c.guarding do guard_right(c, e, scope, f) else logic_switch(c, e, scope, f) end) else
+        if a == "boolean" do (if c.guarding do guard_right(c, e, scope, f) else logic_switch_given(c, e, scope, f, some(a)) end) else
           if a == "option[boolean]" do none else
             if concrete?(a) and a != "void" do some(other_logic(c, e, a, scope, f)) else some(fail(e, "expected a boolean on left-side of \"" <> tx(e, "Op") <> "\", found " <> a)) end
           end
@@ -3618,9 +3683,12 @@ defmodule AlchemTyping do
   # Elixir gives them (Binary.switch, Kernel._and_switch_string and the
   # others, b run only where it is the value).
   def logic_switch(c: Ctx, e: AlchemJson.J, scope: map[string, string], f: Flow): option[result[tuple[string, Flow], tuple[string, string]]] do
+    logic_switch_given(c, e, scope, f, quietly(c, g(e, "Left"), scope, "", f))
+  end
+  # (a: the left side typed quietly, where that is known already.)
+  def logic_switch_given(c: Ctx, e: AlchemJson.J, scope: map[string, string], f: Flow, a: option[string]): option[result[tuple[string, Flow], tuple[string, string]]] do
     left = g(e, "Left")
     right = g(e, "Right")
-    a = quietly(c, left, scope, "", f)
     b = case quietly(c, right, scope, "", f) do
       some(t) -> t
       none -> ""
@@ -3704,7 +3772,7 @@ defmodule AlchemTyping do
       if false_literal?(left) and quietly(c, g(e, "Right"), scope, "", f) != some("boolean") do and_kept(c, e, scope, "boolean", f) else
         if nil_literal?(left) do and_kept(c, e, scope, "atom", f) else
           if held_type(a) != none do and_held(c, e, a, scope, f) else
-            if a == "boolean" do logic_switch(c, e, scope, f) else
+            if a == "boolean" do logic_switch_given(c, e, scope, f, some("boolean")) else
             if a == "atom" do (case and_atom(c, e, scope, f) do
               some(done) -> some(done)
               none -> and_nil(c, e, scope, f)
@@ -7644,20 +7712,28 @@ defmodule AlchemTyping do
     if inspect_options(e) != [] do inspect_optioned(c, e, scope, f) else
     if device_shown?(c, e, scope, f) do call(c, device_shown(c, e), scope, want, st, f) else
     if tx(e, "Name") == "to_charlist" and length(its(e, "Args")) == 1 and not Map.has_key?(c.functions, "to_charlist") and note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), "String.to_charlist", -4)) do call(c, AlchemJson.put(e, "Name", AlchemJson.str("String.to_charlist")), scope, want, st, f) else
-    if port_opened?(c, e) do port_opened(c, e, scope, f) else
-    if version_shown?(c, e, scope, f) do version_shown(c, e, scope, want, st, f) else
+    if port_opened?(c, e) do port_opened(c, e, scope, f) else call_shown(c, e, scope, want, st, f, shown_type(c, e, scope, f)) end
+    end
+    end
+    end
+  end
+  # What inspect and IO.inspect are given, typed quietly once for all that
+  # asks it (version_given?, keyed_given?); none of another call.
+  def shown_type(c: Ctx, e: AlchemJson.J, scope: map[string, string], f: Flow): option[string] do
+    n = tx(e, "Name")
+    if not (n == "inspect" or n == "IO.inspect") or its(e, "Args") == [] or Map.has_key?(c.functions, n) do none else quietly(c, hd(its(e, "Args")), scope, "", f) end
+  end
+  # The rest of call_found, given what shown_type gives of the call.
+  def call_shown(c: Ctx, e: AlchemJson.J, scope: map[string, string], want: string, st: boolean, f: Flow, shown: option[string]): result[tuple[string, Flow], tuple[string, string]] do
+    if version_given?(c, e, shown) do version_shown(c, e, scope, want, st, f) else
     if alternate(c, e, scope, f) != "" do alternated(c, e, scope, want, st, f) else
     if maybe_shown(c, e, scope, f) != "" do calendar_call(c, e, scope, maybe_shown(c, e, scope, f), "string", [""], f) else
-    if not (length(its(e, "Args")) == 1 and (rescued_name?(hd(its(e, "Args")), scope) or rescued_struct?(hd(its(e, "Args")), scope))) and not keyed_shown?(c, e, scope, f) and referred(c, e) == "" do inspected(c, e, tx(e, "Name")) end
+    if not (length(its(e, "Args")) == 1 and (rescued_name?(hd(its(e, "Args")), scope) or rescued_struct?(hd(its(e, "Args")), scope))) and not keyed_given?(c, e, shown) and referred(c, e) == "" do inspected(c, e, tx(e, "Name")) end
     if (tx(e, "Name") in ["Map.fetch!", "Keyword.fetch!", "Enum.fetch!"] and length(its(e, "Args")) == 2) or (tx(e, "Name") in ["Map.update!", "Map.replace!"] and length(its(e, "Args")) == 3) do fetch_noted(c, e, scope, f) end
     case served(c, e, scope, f) do
       error(stop) -> error(stop)
       ok(some(rewritten)) -> call(c, rewritten, scope, want, st, f)
-      ok(none) -> declared_call(c, e, scope, want, st, f)
-    end
-    end
-    end
-    end
+      ok(none) -> declared_call(c, e, scope, want, st, f, shown)
     end
     end
     end
@@ -7718,10 +7794,11 @@ defmodule AlchemTyping do
   # inspect and IO.inspect of a value that holds a version or a
   # requirement: Elixir's text of them (Kernel._version_text; -34 with
   # "version" for IO.inspect, AlchemTagged.laid_edits).
-  def version_shown?(c: Ctx, e: AlchemJson.J, scope: map[string, string], f: Flow): boolean do
+  # (Of what shown_type gives of the call.)
+  def version_given?(c: Ctx, e: AlchemJson.J, shown: option[string]): boolean do
     n = tx(e, "Name")
     if not (n == "inspect" or n == "IO.inspect") or length(its(e, "Args")) != 1 or Map.has_key?(c.functions, n) do false else
-      case quietly(c, hd(its(e, "Args")), scope, "", f) do
+      case shown do
         some(t) -> String.contains?(t, "Version") or String.contains?(t, "map[boolean,") or String.contains?(t, "Kernel.Raised")
         none -> false
       end
@@ -8386,7 +8463,8 @@ defmodule AlchemTyping do
       end
     end
   end
-  def declared_call(c: Ctx, e: AlchemJson.J, scope: map[string, string], want: string, st: boolean, f: Flow): result[tuple[string, Flow], tuple[string, string]] do
+  # (shown: what shown_type gave of the call.)
+  def declared_call(c: Ctx, e: AlchemJson.J, scope: map[string, string], want: string, st: boolean, f: Flow, shown: option[string]): result[tuple[string, Flow], tuple[string, string]] do
     case record_call(c, e, scope, f) do
       some(made) -> made
       none ->
@@ -8395,7 +8473,7 @@ defmodule AlchemTyping do
           none ->
             case other_defaulted(c, e, scope, f) do
               some(made) -> made
-              none -> declared_plain_call(c, e, scope, want, st, f)
+              none -> declared_plain_call(c, e, scope, want, st, f, shown)
             end
         end
     end
@@ -8586,7 +8664,8 @@ defmodule AlchemTyping do
       end
     end
   end
-  def declared_plain_call(c: Ctx, e: AlchemJson.J, scope: map[string, string], want: string, st: boolean, f: Flow): result[tuple[string, Flow], tuple[string, string]] do
+  # (shown: what shown_type gave of the call.)
+  def declared_plain_call(c: Ctx, e: AlchemJson.J, scope: map[string, string], want: string, st: boolean, f: Flow, shown: option[string]): result[tuple[string, Flow], tuple[string, string]] do
     n = tx(e, "Name")
     if looked_first(c, e) != "" do looked_call(c, e, looked_first(c, e), scope, f) else
     if split_looked?(c, e, scope, f) do looked_call(c, e, "String.split_places", scope, f) else
@@ -8596,7 +8675,7 @@ defmodule AlchemTyping do
     if truthy != "" do truthy_call(c, e, truthy, scope, want, st, f) else
     if n == "String.replace" and length(its(e, "Args")) == 4 do replaced_call(c, e, scope, f) else
     union = if n == "Integer.parse" do "Binary.integer_parsed" else (if n == "Float.parse" do "Binary.float_parsed" else "" end) end
-    if keyed_shown?(c, e, scope, f) do keyed_inspect(c, e, scope, f) else
+    if keyed_given?(c, e, shown) do keyed_inspect(c, e, scope, f) else
     if referred(c, e) != "" do referred_inspect(c, e, scope, f) else
     if (n == "inspect" or n == "IO.inspect") and length(its(e, "Args")) == 1 and rescued_name?(hd(its(e, "Args")), scope) and not Map.has_key?(c.functions, n) do rescued_inspect(c, e, f) else
     if (n == "inspect" or n == "IO.inspect") and length(its(e, "Args")) == 1 and rescued_struct?(hd(its(e, "Args")), scope) and not Map.has_key?(c.functions, n) do rescued_shown(c, e, scope, f) else
@@ -14031,6 +14110,24 @@ defmodule AlchemTyping do
       else shape_type(c, e, scope, f) end
     end
   end
+  # As shape_of, given the value typed quietly (q), which shape_type asks.
+  def shape_given(c: Ctx, e: AlchemJson.J, scope: map[string, string], f: Flow, q: option[string]): string do
+    parts = its(e, "Args")
+    tag = atom_written(e)
+    if tx(e, "Kind") == "literal" and tag != "" and not String.starts_with?(tag, "Elixir.") do (if tag == "nil" do "nil" else atom_text(tag) end) else
+      first = if tx(e, "Kind") == "tuple" and parts != [] do atom_written(hd(parts)) else "" end
+      if first != "" and tx(hd(parts), "Kind") == "literal" and not String.starts_with?(first, "Elixir.") do
+        typed = Enum.map(tl(parts), fn part -> shape_type(c, part, scope, f) end)
+        if "" in typed do "" else "{" <> Enum.join([atom_text(first) | typed], ", ") <> "}" end
+      else shape_typed(q) end
+    end
+  end
+  def shape_typed(q: option[string]): string do
+    case q do
+      some(t) -> if holed?(t) or t == "void" do "" else t end
+      none -> ""
+    end
+  end
   def shape_type(c: Ctx, e: AlchemJson.J, scope: map[string, string], f: Flow): string do
     case quietly(c, e, scope, "", f) do
       some(t) -> if holed?(t) or t == "void" do "" else t end
@@ -14041,9 +14138,9 @@ defmodule AlchemTyping do
   # typed again where it stands.
   def quietly(c: Ctx, e: AlchemJson.J, scope: map[string, string], want: string, f: Flow): option[string] do
     nothing: list[Note] = []
-    scratch = held(Agent.start(fn -> nothing end))
-    typed = one(%Ctx{c | notes: scratch}, e, scope, want, f)
-    Agent.stop(scratch)
+    saved = Agent.get_and_update(c.scratch, fn held -> {held, nothing} end)
+    typed = one(%Ctx{c | notes: c.scratch}, e, scope, want, f)
+    Agent.update(c.scratch, fn _ -> saved end)
     case typed do
       ok({t, _}) -> some(t)
       error(_) -> none
@@ -15761,7 +15858,8 @@ defmodule AlchemTyping do
               types = with_records(with_errors(struct_fields(messaged, names)), names)
               nothing: list[Note] = []
               notes = held(Agent.start(fn -> nothing end))
-              c = messages_compared(%Ctx{t: t, functions: Map.new(Enum.map(functions, fn fun -> {tx(fun, "Name"), fun} end)), types: types, variants: variants, vars: none_strings(), current: "", declared: declared, implementations: implementations, notes: notes, names: names, gathering: gathering})
+              scratch = held(Agent.start(fn -> nothing end))
+              c = messages_compared(%Ctx{t: t, functions: Map.new(Enum.map(functions, fn fun -> {tx(fun, "Name"), fun} end)), types: types, variants: variants, vars: none_strings(), current: "", declared: declared, implementations: implementations, notes: notes, scratch: scratch, names: names, gathering: gathering})
               messages_noted(c)
               records_noted(c)
               protocol_noted(c, program)
@@ -15772,6 +15870,7 @@ defmodule AlchemTyping do
               case given do
                 error(stop) ->
                   Agent.stop(notes)
+                  Agent.stop(scratch)
                   stop
                 ok(made) ->
                   walking = %Ctx{c | functions: Map.new(Enum.map(made, fn fun -> {tx(fun, "Name"), fun} end))}
@@ -15811,6 +15910,7 @@ defmodule AlchemTyping do
                     ok(_) -> required(walking)
                   end
                   Agent.stop(notes)
+                  Agent.stop(scratch)
                   wrong
               end
           end
