@@ -3369,11 +3369,12 @@ defmodule AlchemTyping do
   end
   # inspect and IO.inspect of such a map: Elixir's text of it
   # (Kernel._keyed_shown, through Kernel._shown_with or _shown_said).
-  def keyed_shown?(c: Ctx, e: AlchemJson.J, scope: map[string, string], f: Flow): boolean do
+  # (Of what shown_type gives of the call.)
+  def keyed_given?(c: Ctx, e: AlchemJson.J, shown: option[string]): boolean do
     n = tx(e, "Name")
     args = its(e, "Args")
     if not (n == "inspect" or n == "IO.inspect") or args == [] or Map.has_key?(c.functions, n) do false else
-      case quietly(c, hd(args), scope, "", f) do
+      case shown do
         some(t) -> keyed_within?(t)
         none -> false
       end
@@ -7654,20 +7655,28 @@ defmodule AlchemTyping do
     if inspect_options(e) != [] do inspect_optioned(c, e, scope, f) else
     if device_shown?(c, e, scope, f) do call(c, device_shown(c, e), scope, want, st, f) else
     if tx(e, "Name") == "to_charlist" and length(its(e, "Args")) == 1 and not Map.has_key?(c.functions, "to_charlist") and note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), "String.to_charlist", -4)) do call(c, AlchemJson.put(e, "Name", AlchemJson.str("String.to_charlist")), scope, want, st, f) else
-    if port_opened?(c, e) do port_opened(c, e, scope, f) else
-    if version_shown?(c, e, scope, f) do version_shown(c, e, scope, want, st, f) else
+    if port_opened?(c, e) do port_opened(c, e, scope, f) else call_shown(c, e, scope, want, st, f, shown_type(c, e, scope, f)) end
+    end
+    end
+    end
+  end
+  # What inspect and IO.inspect are given, typed quietly once for all that
+  # asks it (version_given?, keyed_given?); none of another call.
+  def shown_type(c: Ctx, e: AlchemJson.J, scope: map[string, string], f: Flow): option[string] do
+    n = tx(e, "Name")
+    if not (n == "inspect" or n == "IO.inspect") or its(e, "Args") == [] or Map.has_key?(c.functions, n) do none else quietly(c, hd(its(e, "Args")), scope, "", f) end
+  end
+  # The rest of call_found, given what shown_type gives of the call.
+  def call_shown(c: Ctx, e: AlchemJson.J, scope: map[string, string], want: string, st: boolean, f: Flow, shown: option[string]): result[tuple[string, Flow], tuple[string, string]] do
+    if version_given?(c, e, shown) do version_shown(c, e, scope, want, st, f) else
     if alternate(c, e, scope, f) != "" do alternated(c, e, scope, want, st, f) else
     if maybe_shown(c, e, scope, f) != "" do calendar_call(c, e, scope, maybe_shown(c, e, scope, f), "string", [""], f) else
-    if not (length(its(e, "Args")) == 1 and (rescued_name?(hd(its(e, "Args")), scope) or rescued_struct?(hd(its(e, "Args")), scope))) and not keyed_shown?(c, e, scope, f) and referred(c, e) == "" do inspected(c, e, tx(e, "Name")) end
+    if not (length(its(e, "Args")) == 1 and (rescued_name?(hd(its(e, "Args")), scope) or rescued_struct?(hd(its(e, "Args")), scope))) and not keyed_given?(c, e, shown) and referred(c, e) == "" do inspected(c, e, tx(e, "Name")) end
     if (tx(e, "Name") in ["Map.fetch!", "Keyword.fetch!", "Enum.fetch!"] and length(its(e, "Args")) == 2) or (tx(e, "Name") in ["Map.update!", "Map.replace!"] and length(its(e, "Args")) == 3) do fetch_noted(c, e, scope, f) end
     case served(c, e, scope, f) do
       error(stop) -> error(stop)
       ok(some(rewritten)) -> call(c, rewritten, scope, want, st, f)
-      ok(none) -> declared_call(c, e, scope, want, st, f)
-    end
-    end
-    end
-    end
+      ok(none) -> declared_call(c, e, scope, want, st, f, shown)
     end
     end
     end
@@ -7728,10 +7737,11 @@ defmodule AlchemTyping do
   # inspect and IO.inspect of a value that holds a version or a
   # requirement: Elixir's text of them (Kernel._version_text; -34 with
   # "version" for IO.inspect, AlchemTagged.laid_edits).
-  def version_shown?(c: Ctx, e: AlchemJson.J, scope: map[string, string], f: Flow): boolean do
+  # (Of what shown_type gives of the call.)
+  def version_given?(c: Ctx, e: AlchemJson.J, shown: option[string]): boolean do
     n = tx(e, "Name")
     if not (n == "inspect" or n == "IO.inspect") or length(its(e, "Args")) != 1 or Map.has_key?(c.functions, n) do false else
-      case quietly(c, hd(its(e, "Args")), scope, "", f) do
+      case shown do
         some(t) -> String.contains?(t, "Version") or String.contains?(t, "map[boolean,") or String.contains?(t, "Kernel.Raised")
         none -> false
       end
@@ -8396,7 +8406,8 @@ defmodule AlchemTyping do
       end
     end
   end
-  def declared_call(c: Ctx, e: AlchemJson.J, scope: map[string, string], want: string, st: boolean, f: Flow): result[tuple[string, Flow], tuple[string, string]] do
+  # (shown: what shown_type gave of the call.)
+  def declared_call(c: Ctx, e: AlchemJson.J, scope: map[string, string], want: string, st: boolean, f: Flow, shown: option[string]): result[tuple[string, Flow], tuple[string, string]] do
     case record_call(c, e, scope, f) do
       some(made) -> made
       none ->
@@ -8405,7 +8416,7 @@ defmodule AlchemTyping do
           none ->
             case other_defaulted(c, e, scope, f) do
               some(made) -> made
-              none -> declared_plain_call(c, e, scope, want, st, f)
+              none -> declared_plain_call(c, e, scope, want, st, f, shown)
             end
         end
     end
@@ -8596,7 +8607,8 @@ defmodule AlchemTyping do
       end
     end
   end
-  def declared_plain_call(c: Ctx, e: AlchemJson.J, scope: map[string, string], want: string, st: boolean, f: Flow): result[tuple[string, Flow], tuple[string, string]] do
+  # (shown: what shown_type gave of the call.)
+  def declared_plain_call(c: Ctx, e: AlchemJson.J, scope: map[string, string], want: string, st: boolean, f: Flow, shown: option[string]): result[tuple[string, Flow], tuple[string, string]] do
     n = tx(e, "Name")
     if looked_first(c, e) != "" do looked_call(c, e, looked_first(c, e), scope, f) else
     if split_looked?(c, e, scope, f) do looked_call(c, e, "String.split_places", scope, f) else
@@ -8606,7 +8618,7 @@ defmodule AlchemTyping do
     if truthy != "" do truthy_call(c, e, truthy, scope, want, st, f) else
     if n == "String.replace" and length(its(e, "Args")) == 4 do replaced_call(c, e, scope, f) else
     union = if n == "Integer.parse" do "Binary.integer_parsed" else (if n == "Float.parse" do "Binary.float_parsed" else "" end) end
-    if keyed_shown?(c, e, scope, f) do keyed_inspect(c, e, scope, f) else
+    if keyed_given?(c, e, shown) do keyed_inspect(c, e, scope, f) else
     if referred(c, e) != "" do referred_inspect(c, e, scope, f) else
     if (n == "inspect" or n == "IO.inspect") and length(its(e, "Args")) == 1 and rescued_name?(hd(its(e, "Args")), scope) and not Map.has_key?(c.functions, n) do rescued_inspect(c, e, f) else
     if (n == "inspect" or n == "IO.inspect") and length(its(e, "Args")) == 1 and rescued_struct?(hd(its(e, "Args")), scope) and not Map.has_key?(c.functions, n) do rescued_shown(c, e, scope, f) else
