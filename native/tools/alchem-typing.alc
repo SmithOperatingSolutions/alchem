@@ -2122,6 +2122,11 @@ defmodule AlchemTyping do
       ok({t, next}) ->
         if t == "void" and not st do voided(c, e, next) else
           given = if want != "" and t != want do fetch_given(c, e, t, want) else "" end
+          # (A function that may be nil, called, List.first(fs).(x), where
+          # the call's arguments tell what it takes: the function, and for
+          # nil Elixir's BadFunctionError, Kernel._present_fn.)
+          called = if String.starts_with?(want, "fn[") and String.contains?(want, "?") and String.starts_with?(t, "option[fn[") and fills_hint?(String.slice(t, 7, String.length(t) - 8), want) do String.slice(t, 7, String.length(t) - 8) else "" end
+          if called != "" and given == "" and present(c, e, "Kernel._present_fn") do ok({called, next}) else
           if given != "" do ok({given, next}) else
           if want != "" and t != want and not fills_hint?(t, want) do
             # A value that may be nil where its value is wanted, as Elixir
@@ -2141,6 +2146,7 @@ defmodule AlchemTyping do
             end
             end
           else ok({t, next}) end
+          end
           end
         end
     end
@@ -5480,7 +5486,7 @@ defmodule AlchemTyping do
   # Elixir's exceptions of the runtime's failures, which a program rescues
   # by name without declaring them.
   def runtime_error?(kind: string): boolean do
-    kind in ["ArithmeticError", "ArgumentError", "BadBooleanError", "BadMapError", "KeyError", "MatchError", "CaseClauseError", "Enum.OutOfBoundsError", "Enum.EmptyError", "OptionParser.ParseError", "FunctionClauseError", "Protocol.UndefinedError", "RuntimeError", "ExUnit.AssertionError", "ErlangError", "URI.Error", "JSON.DecodeError"]
+    kind in ["ArithmeticError", "ArgumentError", "BadBooleanError", "BadFunctionError", "BadMapError", "KeyError", "MatchError", "CaseClauseError", "Enum.OutOfBoundsError", "Enum.EmptyError", "OptionParser.ParseError", "FunctionClauseError", "Protocol.UndefinedError", "RuntimeError", "ExUnit.AssertionError", "ErlangError", "URI.Error", "JSON.DecodeError"]
   end
   # Whether the program raises one of Elixir's exceptions itself: one of
   # those it is given a module of where it names it (AlchemParse.
@@ -13345,7 +13351,8 @@ defmodule AlchemTyping do
   # x == other or x != other: the other side's type, where it has one of no
   # hole (empty == Map.delete(%{"a" => 1}, "a")).
   # A function that may be nil, called (Enum.at(fns, 0).()): the function,
-  # nil failing as Elixir's call of nil fails (Kernel._present).
+  # nil failing as Elixir's call of nil fails (Kernel._present_fn,
+  # BadFunctionError).
   # A tuple that may be nil, indexed (elem(Enum.at(pairs, 1), 1)): the
   # tuple, nil failing as Elixir's elem of nil fails (Kernel._present).
   def opened_tuple(c: Ctx, left: AlchemJson.J, collection: string): string do
@@ -13356,7 +13363,7 @@ defmodule AlchemTyping do
   def opened_fn(c: Ctx, left: AlchemJson.J, callee: string): string do
     {head, inner} = split(callee)
     held = hd(inner ++ [""])
-    if head == "option" and fn_parts(held) != none and present(c, left, "Kernel._present") do held else callee end
+    if head == "option" and fn_parts(held) != none and present(c, left, "Kernel._present_fn") do held else callee end
   end
   # An empty map given to a read that says its key and a value it may give
   # (Map.pop_lazy(empty, "x", fn -> 7 end), Map.get(empty, "x", 0)): a map
