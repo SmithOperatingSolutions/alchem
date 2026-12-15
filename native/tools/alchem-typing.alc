@@ -1619,7 +1619,7 @@ defmodule AlchemTyping do
     if (Map.has_key?(scope, n) or builtin) and not generated?(n) and n != "_" do
       fresh = if Map.has_key?(scope, n) do n <> "__" <> Integer.to_string(num(j, "Line")) <> "_" <> Integer.to_string(num(j, "Column")) else n <> "__" end
       note(c, Note.tagged(current_source(c), num(j, "Line"), num(j, "Column"), n <> "\u{1E}" <> fresh, -49))
-      Map.put(Map.put(scope, n, t), n <> "#name", fresh)
+      Map.put(Map.put(Map.delete(scope, n <> "#calendar"), n, t), n <> "#name", fresh)
     else Map.put(scope, n, t) end
   end
   def renamed_use(c: Ctx, e: AlchemJson.J, scope: map[string, string], n: string): boolean do
@@ -2686,7 +2686,7 @@ defmodule AlchemTyping do
     case Map.get(scope, tx(e, "Name")) do
       some(t) ->
         renamed_use(c, e, scope, tx(e, "Name"))
-        typed(t, f)
+        typed(if c.unspelled do Map.get(scope, tx(e, "Name") <> "#calendar", t) else t end, f)
       none ->
         {ref, message} = constructor(c, tx(e, "Name"))
         if message != "" do fail(e, message) else
@@ -14139,16 +14139,30 @@ defmodule AlchemTyping do
     end
   end
   # Whether an arm's value may be what one of Elixir's fetches or calendar
-  # functions gives: such a call within it, or a name holding a fetch's.
+  # functions gives: such a call within it, or a name holding its result.
   def library_within?(j: AlchemJson.J, scope: map[string, string]): boolean do
     case j do
       AlchemJson.J.list(items) -> Enum.any?(items, fn i -> library_within?(i, scope) end)
       AlchemJson.J.object(fields) ->
         kind = tx(j, "Kind")
-        here = if kind == "call" do fetch?(tx(j, "Name")) or calendar?(tx(j, "Name")) else kind == "name" and String.starts_with?(Map.get(scope, tx(j, "Name"), ""), "Binary.fetched[") end
+        n = tx(j, "Name")
+        here = if kind == "call" do fetch?(n) or calendar?(n) else kind == "name" and (String.starts_with?(Map.get(scope, n, ""), "Binary.fetched[") or Map.has_key?(scope, n <> "#calendar")) end
         if here do true else Enum.any?(fields, fn {_, v} -> library_within?(v, scope) end) end
       _ -> false
     end
+  end
+  # Keep the type the binding would have without ok/error for arm_given.
+  # A written type already chooses the representation. Read the right hand
+  # side in the old scope, since the same name may be bound again.
+  def bound_calendar(c: Ctx, s: AlchemJson.J, typ: string, scope: map[string, string], bound: map[string, string], f: Flow): map[string, string] do
+    p = g(s, "Pattern")
+    e = g(s, "Expr")
+    if String.starts_with?(typ, "result[") and String.ends_with?(typ, ",string]") and tx(p, "Kind") == "name" and tx(s, "Declared") == "" and library_within?(e, scope) and result_spelling?(c) do
+      case quietly(%Ctx{c | unspelled: true}, e, scope, "", f) do
+        some(plain) -> if String.ends_with?(plain, ",atom]") do Map.put(bound, tx(p, "Name") <> "#calendar", plain) else bound end
+        none -> bound
+      end
+    else bound end
   end
   def statement_checked(c: Ctx, s0: AlchemJson.J, last: boolean, scope: map[string, string], result: string, f0: Flow): result[tuple[boolean, map[string, string], Flow], tuple[string, string]] do
     f = switch_inferred(c, s0, last, scope, result, f0)
@@ -14194,7 +14208,7 @@ defmodule AlchemTyping do
                     ok({_, bound}) ->
                       # A function's parameter is bound from arg$...: no binding written.
                       if not String.starts_with?(tx(g(s, "Expr"), "Name"), "arg$") do note_bits(c, g(s, "Pattern"), typ, scope, bound, -19) end
-                      ok({false, bound, next})
+                      ok({false, bound_calendar(c, s, typ, scope, bound, f), next})
                   end
                 "output" -> printed(c, s, typ, scope, next)
                 "assert" -> if bare_noted(c, s) and typ != "boolean" and not (typ == "option[boolean]" and present(c, e, "Kernel._present")) do error(at(s, "assert requires boolean or comparison")) else ok({false, scope, next}) end
