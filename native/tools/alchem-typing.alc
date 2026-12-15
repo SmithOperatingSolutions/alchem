@@ -8382,7 +8382,7 @@ defmodule AlchemTyping do
     if tilde_text?(c, e, scope, f) do tilde_text_call(c, e, scope, f) else
     if undigits_looked?(c, e, scope, f) do looked_call(c, e, if length(its(e, "Args")) == 1 do "Kernel._undigits_ten" else "Kernel._undigits" end, scope, f) else
     truthy = find_truthy(c, e, scope, f)
-    if truthy != "" do truthy_call(c, e, scope, want, st, f) else
+    if truthy != "" do truthy_call(c, e, truthy, scope, want, st, f) else
     if n == "String.replace" and length(its(e, "Args")) == 4 do replaced_call(c, e, scope, f) else
     union = if n == "Integer.parse" do "Binary.integer_parsed" else (if n == "Float.parse" do "Binary.float_parsed" else "" end) end
     if keyed_shown?(c, e, scope, f) do keyed_inspect(c, e, scope, f) else
@@ -8442,10 +8442,12 @@ defmodule AlchemTyping do
     note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), name, -4))
     plain_call(c, AlchemJson.put(e, "Name", AlchemJson.str(name)), scope, want, st, f)
   end
-  # Enum.find_value of a list with a function that gives a boolean: Elixir
-  # takes false as falsy and gives true, or nil or the default, where the
+  # Enum.find_value of a list or a map with a function that gives a boolean,
+  # or a boolean that may be nil (an if without an else): Elixir takes
+  # false as falsy and gives true, or nil or the default, where the
   # library's find_value asks a function of an option and held a false as
-  # some(false). Such a call goes to Kernel._find_truthy; the list's type, or
+  # some(false). Such a call goes to Kernel._find_truthy, or
+  # Kernel._find_some_truthy for the boolean that may be nil; that name, or
   # "" for any other call.
   def find_truthy(c: Ctx, e: AlchemJson.J, scope: map[string, string], f: Flow): string do
     args = its(e, "Args")
@@ -8455,10 +8457,21 @@ defmodule AlchemTyping do
         some(found) -> found
         none -> ""
       end
-      listed = String.starts_with?(t, "list[") and String.ends_with?(t, "]")
-      given = if listed do "fn[" <> binary_part(t, 5, byte_size(t) - 6) <> ",boolean]" else "" end
+      item = case list_elem(t) do
+        some(x) -> x
+        none ->
+          case map_parts(t) do
+            some({k, v}) -> "tuple[" <> k <> "," <> v <> "]"
+            none -> ""
+          end
+      end
       defaulted = count == 2 or truthy_typed(c, Enum.at(args, 1, nojson()), scope, "boolean", f)
-      if listed and defaulted and truthy_typed(c, Enum.at(args, count - 1, nojson()), scope, given, f) do t else "" end
+      given = List.last(args, nojson())
+      if item == "" or not defaulted do "" else
+        if truthy_typed(c, given, scope, "fn[" <> item <> ",boolean]", f) do "Kernel._find_truthy" else
+          if truthy_typed(c, given, scope, "fn[" <> item <> ",option[boolean]]", f) do "Kernel._find_some_truthy" else "" end
+        end
+      end
     end
   end
   def truthy_typed(c: Ctx, e: AlchemJson.J, scope: map[string, string], want: string, f: Flow): boolean do
@@ -8467,9 +8480,9 @@ defmodule AlchemTyping do
       none -> false
     end
   end
-  def truthy_call(c: Ctx, e: AlchemJson.J, scope: map[string, string], want: string, st: boolean, f: Flow): result[tuple[string, Flow], tuple[string, string]] do
-    note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), "Kernel._find_truthy", -4))
-    plain_call(c, AlchemJson.put(e, "Name", AlchemJson.str("Kernel._find_truthy")), scope, want, st, f)
+  def truthy_call(c: Ctx, e: AlchemJson.J, name: string, scope: map[string, string], want: string, st: boolean, f: Flow): result[tuple[string, Flow], tuple[string, string]] do
+    note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), name, -4))
+    plain_call(c, AlchemJson.put(e, "Name", AlchemJson.str(name)), scope, want, st, f)
   end
 
   # inspect and IO.inspect of a reference written to a function of another
