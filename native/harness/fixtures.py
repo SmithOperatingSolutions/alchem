@@ -1409,6 +1409,18 @@ def verify(compiler, part=None):
             done = subprocess.run([str(alchem), 'check', 'b.alc'], capture_output=True, text=True, cwd=work, env=fenv, timeout=600)
             assert done.returncode != 0 and f'{files}/broken.alc:3:' in done.stdout + done.stderr and 'E_COMPILE' not in done.stdout + done.stderr, done
 
+        def written_keys():
+            # A record's key that is no name is written by inspect and
+            # JSON.encode! as Elixir writes it ("a b": 1, Ab: 2.5, do: "d",
+            # "a\"b": [1]; {"a b":1}), in the order the map wrote its keys
+            # (Elixir's is the order its VM made the atoms, a documented
+            # difference; tests/elixir/record_quoted_keys reads the fields).
+            source = ('defmodule M do\n  def main() do\n    m = %{c: "x", "a b": 1}\n    IO.inspect(%{m | "a b": 2})\n    IO.puts(JSON.encode!(m))\n'
+                      '    o = %{"1x": :one, Ab: 2.5, do: "d", "a\\"b": [1], ok?: true}\n    IO.inspect(o)\n    IO.puts(JSON.encode!(o))\n  end\nend\n')
+            _, done = program('written_keys', source, ['run'], None)
+            expected = '%{c: "x", "a b": 2}\n{"c":"x","a b":1}\n%{"1x": :one, Ab: 2.5, do: "d", "a\\"b": [1], ok?: true}\n{"1x":"one","Ab":2.5,"do":"d","a\\"b":[1],"ok?":true}\n'
+            assert (done.returncode, done.stdout, done.stderr) == (0, expected, ''), done
+
         def flunk_marks():
             # A flunk's mark (Kernel.flunk) is the test's own: a later test
             # whose runtime failure has the flunk's text fails as that
@@ -1496,7 +1508,7 @@ def verify(compiler, part=None):
         ran += [(lambda i=i: tests(i, True)) for i in range(len(parts) if counts and every else 0)]
         ran += [lambda: elixir(True)] if compares and counts and every else []
         checked = [(lambda path=path: check(path)) for path in alone]
-        checked += [references, held, kept, kept_guards, kept_fitting, kept_functions, kept_forms, kept_spelled, kept_typed, kept_with, settled, kept_keyword_blocks, refused_logic, refused_keys, refused_tested, refused_dotted, refused_not_lists, refused_indexed, refused_atom_names, refused_builtins, refused_raised, refused_fetch_mixed, together, regexes, flunk_marks, fetched, kv]
+        checked += [references, held, kept, kept_guards, kept_fitting, kept_functions, kept_forms, kept_spelled, kept_typed, kept_with, settled, kept_keyword_blocks, refused_logic, refused_keys, refused_tested, refused_dotted, refused_not_lists, refused_indexed, refused_atom_names, refused_builtins, refused_raised, refused_fetch_mixed, together, regexes, flunk_marks, fetched, kv, written_keys]
         checked += [refused_tuples]
         checked += [refused_apart, refused_defaults, refused_calendar]
         checked += [refused_unwritten, refused_signed, refused_asked, refused_scripts]

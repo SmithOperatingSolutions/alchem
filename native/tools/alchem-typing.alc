@@ -2979,7 +2979,8 @@ defmodule AlchemTyping do
     Enum.join(Enum.map(String.graphemes(t), fn g -> if (g >= "a" and g <= "z") or (g >= "A" and g <= "Z") or (g >= "0" and g <= "9") do g else "_" end end), "")
   end
   # (A key's ? or ! is no part of a type's name: _q, _b.)
-  def record_name(keys: list[string]): string do "AlchemRecords.Map__" <> String.replace(String.replace(Enum.join(keys, "__"), "?", "_q"), "!", "_b") end
+  # (A key that is no name, "a b": of its field's name, AlchemTagged.record_field.)
+  def record_name(keys: list[string]): string do "AlchemRecords.Map__" <> String.replace(String.replace(Enum.join(Enum.map(keys, fn k -> AlchemTagged.record_field(k) end), "__"), "?", "_q"), "!", "_b") end
   # The records the program's maps make (record_mapping), as structs.
   def with_records(types: map[string, Decl], names: map[string, list[string]]): map[string, Decl] do
     Enum.reduce(Enum.filter(Enum.sort(Map.keys(names)), fn k -> String.starts_with?(k, "record:") or String.starts_with?(k, "recordv:") end), types, fn k, sofar ->
@@ -3012,7 +3013,7 @@ defmodule AlchemTyping do
   def records_noted(c: Ctx): boolean do
     records = Enum.filter(Map.values(c.types), fn d -> String.starts_with?(d.name, "AlchemRecords.") end)
     if records == [] do false else
-      written = Enum.map(Enum.sort_by(records, fn d -> d.name end), fn d -> Enum.join([d.local | Enum.map(d.fields, fn fd -> fd.name <> ":" <> fd.type end)], "\u{1F}") end)
+      written = Enum.map(Enum.sort_by(records, fn d -> d.name end), fn d -> Enum.join([d.local | Enum.map(d.fields, fn fd -> AlchemTagged.record_field(fd.name) <> ":" <> fd.type end)], "\u{1F}") end)
       note(c, Note.tagged("", 0, 0, Enum.join(written, "\u{1D}"), -45))
     end
   end
@@ -4726,8 +4727,8 @@ defmodule AlchemTyping do
   end
   # The arm of a field: its atom, then its value as the read gives it.
   def record_arm(name: string, t: string, module: string, base: string, switch: boolean, plain: boolean): string do
-    read = if name == "__struct__" do module else "r__." <> name end
-    atom = ":" <> (if AlchemLexer.compiler_name?(name) do name else AlchemLexer.go_quote(name) end)
+    read = if name == "__struct__" do module else "r__." <> AlchemTagged.record_field(name) end
+    atom = if name == "__struct__" do ":__struct__" else AlchemTagged.record_atom(name) end
     value = if plain do record_value(t, read, base, switch) else
       if held_type(t) != none do read else (if switch do record_value(t, read, base, true) else "some(" <> record_value(t, read, base, false) <> ")" end) end
     end
@@ -7858,7 +7859,7 @@ defmodule AlchemTyping do
                 some(typed("integer", next))
               else
               if n == "Map.keys" and length(args) == 1 do
-                here.("keys:" <> Enum.join(Enum.map(d.fields, fn fd -> fd.name end), ","))
+                here.("keys:" <> Enum.join(Enum.map(d.fields, fn fd -> fd.name end), "\u{1F}"))
                 some(typed("list[atom]", next))
               else
                 if n == "Map.has_key?" and length(args) == 2 and key != "" do
@@ -7868,8 +7869,10 @@ defmodule AlchemTyping do
                   case field do
                     none -> none
                     some(fd) ->
+                      # (The key's field, AlchemTagged.record_field.)
+                      field_name = AlchemTagged.record_field(key)
                       if (n == "Map.get" or n == "Map.fetch!") and length(args) == 2 do
-                        here.("get:" <> key)
+                        here.("get:" <> field_name)
                         some(typed(fd.type, next))
                       else
                       if n == "Map.get" and length(args) == 3 do
@@ -7880,19 +7883,19 @@ defmodule AlchemTyping do
                         case ex(c, otherwise, scope, if quietly(c, otherwise, scope, fd.type, next) == none do "" else fd.type end, false, next) do
                           error(s) -> some(error(s))
                           ok({_, after}) ->
-                            here.("get:" <> key)
+                            here.("get:" <> field_name)
                             some(typed(fd.type, after))
                         end
                       else
                       if n == "Map.fetch" and length(args) == 2 do
-                        here.("fetch:" <> key)
+                        here.("fetch:" <> field_name)
                         some(typed("option[" <> fd.type <> "]", next))
                       else
                       if n == "Map.update" and length(args) == 4 do
                         case ex(c, Enum.at(args, 3, nojson()), scope, "fn[" <> fd.type <> "," <> fd.type <> "]", false, next) do
                           error(s) -> some(error(s))
                           ok({_, after}) ->
-                            here.("update:" <> key <> ":" <> String.slice(t, 14, String.length(t) - 14))
+                            here.("update:" <> field_name <> ":" <> String.slice(t, 14, String.length(t) - 14))
                             some(typed(t, after))
                         end
                       else
@@ -7900,7 +7903,7 @@ defmodule AlchemTyping do
                           case ex(c, Enum.at(args, 2, nojson()), scope, fd.type, false, next) do
                             error(s) -> some(error(s))
                             ok({_, after}) ->
-                              here.("put:" <> key <> ":" <> String.slice(t, 14, String.length(t) - 14))
+                              here.("put:" <> field_name <> ":" <> String.slice(t, 14, String.length(t) - 14))
                               some(typed(t, after))
                           end
                         else none end
