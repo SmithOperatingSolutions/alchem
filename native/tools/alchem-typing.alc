@@ -6756,7 +6756,13 @@ defmodule AlchemTyping do
         case open do
           some(i) -> fail(arg, "cannot infer the type of parameter " <> Integer.to_string(i + 1) <> " of this function; write fn(name: type): type do ... end")
           none ->
-            expected = if resolved?(result, vars, b) and not Map.has_key?(scope, "#open-result") do instantiate(result, vars, b) else "" end
+            # A chunk callback knows the state before it knows the chunk.
+            # Its first {:cont, chunk, state} fills the open parameter.
+            expected = if result in ["Binary.chunk[c,s]", "Binary.chunk_end[c,s]"] and not Map.has_key?(b, "c") do
+              instantiate(result, vars, Map.put(b, "c", "?"))
+            else
+              if resolved?(result, vars, b) and not Map.has_key?(scope, "#open-result") do instantiate(result, vars, b) else "" end
+            end
             # (A function expected to give a tuple, Agent.get_and_update's
             # {reply, state}: {:ok, x} and {:error, y} are tuples there,
             # not a result: lambda.)
@@ -7065,7 +7071,7 @@ defmodule AlchemTyping do
               # Where a result with a side not known yet is inferred
               # (result_inferred): the side this value leaves open. So in a
               # try that ends such a function, whose arms give the sides.
-              if d.name == "result" and wh == "result" and holed?(want) and ((next.inferring and String.starts_with?(next.infer, "result[")) or (next.yielding and holed?(next.yield) and String.starts_with?(next.yield, "result["))) do typed(join(d.name, Enum.map(d.params, fn p -> Map.get(b, p, "?") end)), next) else
+              if d.name in ["result", "Binary.chunk", "Binary.chunk_end"] and wh == d.name and holed?(want) and ((next.inferring and String.starts_with?(next.infer, wh <> "[")) or (next.yielding and holed?(next.yield) and String.starts_with?(next.yield, wh <> "["))) do typed(join(d.name, Enum.map(d.params, fn p -> Map.get(b, p, "?") end)), next) else
               if st do typed(join(d.name, Enum.map(d.params, fn p -> Map.get(b, p, "tuple[]") end)), next) else
                 {_, message} = at(e, "cannot infer the type of " <> display(d, index) <> " here; annotate the binding it is assigned to")
                 # recordHint: what this constructor showed of its type,
@@ -9674,6 +9680,11 @@ defmodule AlchemTyping do
   # The arguments that tell the entries of an overloaded function apart.
   def overload(c: Ctx, e: AlchemJson.J, first: Lib, scope: map[string, string], f: Flow): result[Lib, tuple[string, string]] do
     entries = [first] ++ Enum.map(Map.get(c.t.overloads, first.key, none_strings()), fn k -> Map.get(c.t.libs, k, first) end)
+    if first.name == "Enum.chunk_while" do
+      if Enum.any?(Enum.drop(its(e, "Args"), 2), &chunk_callback?/1) do ok(List.last(entries, first)) else ok(first) end
+    else overload_by_arguments(c, e, first, entries, scope, f) end
+  end
+  def overload_by_arguments(c: Ctx, e: AlchemJson.J, first: Lib, entries: list[Lib], scope: map[string, string], f: Flow): result[Lib, tuple[string, string]] do
     args = its(e, "Args")
     telling = Enum.filter(Enum.with_index(first.params) |> Enum.map(fn {_, i} -> i end), fn i -> Enum.any?(tl(entries), fn entry -> Enum.at(entry.params, i, "") != Enum.at(first.params, i, "") end) end)
     nothing: map[integer, string] = %{}
@@ -10112,7 +10123,14 @@ defmodule AlchemTyping do
   def blocked_argument(c: Ctx, chosen: AlchemJson.J, expected: string, scope: map[string, string], f: Flow): string do
     if expected == "" and tx(chosen, "Kind") in ["case", "if", "cond", "try", "value"] do nil_wanted(c, "bind", chosen, "", scope, f) else expected end
   end
+  # A step or final callback returning a tagged tuple selects Elixir's
+  # protocol. The option pair and final option remain Alchem's own form.
+  def chunk_callback?(arg: AlchemJson.J): boolean do
+    tails = if tx(arg, "Kind") == "capture" do [g(arg, "Left")] else tail_exprs(finals(its(arg, "Body"), "return")) end
+    Enum.any?(tails, fn t -> tx(t, "Kind") == "tuple" and tail_tag(t) in ["cont", "halt"] end)
+  end
   def library_plain(c: Ctx, e: AlchemJson.J, entry: Lib, scope: map[string, string], want: string, f: Flow): result[tuple[string, Flow], tuple[string, string]] do
+    chunks = entry.key == "Enum.chunk_while/4#1"
     vars = entry.vars
     args = its(e, "Args")
     b00 = if want != "" and entry.result != "void" do
@@ -10220,7 +10238,12 @@ defmodule AlchemTyping do
               error(s) -> error(s)
               ok({t, next}) ->
                 case unify(param, flat_read(entry.name, i, message_read(c, arg, t, param, vars, b)), vars, b) do
-                  some(b1) -> ok({b1, next})
+                  some(b1) ->
+                    # A step that emits nothing leaves c for the final
+                    # callback. If neither emits, the list is always empty.
+                    if chunks and Map.get(b1, "c", "") == "?" do
+                      ok({if i == 2 do Map.delete(b1, "c") else Map.put(b1, "c", "atom") end, next})
+                    else ok({b1, next}) end
                   none ->
                     case (if referenced and truthy_function(c, written_arg, t, instantiate(param, vars, b), scope) do unify(param, instantiate(param, vars, b), vars, b) else none end) do
                       some(b1) -> ok({b1, next})
@@ -10266,7 +10289,7 @@ defmodule AlchemTyping do
           # (A capture given a reduce that starts from nil or empty: its
           # types too, which the start does not say to the compiler.)
           bare_start = entry.name in ["Enum.reduce", "Enum.reduce_while"] and tx(List.last(args, nojson()), "Kind") == "capture" and Enum.any?(args, fn a -> nil_literal?(a) or empty_literal?(a) end)
-          if b0 != b00 or b != b1 or filled or bare_start do settled_call(c, e, entry, args, b, result) end
+          if chunks or b0 != b00 or b != b1 or filled or bare_start do settled_call(c, e, entry, args, b, result) end
           if result == "void" do typed(result, next) else
             message = well_formed(c, result, c.vars)
             if message != "" do fail(e, message) else

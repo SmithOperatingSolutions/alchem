@@ -159,9 +159,8 @@ def variables(t):
 LIBRARY = ROOT / 'harness/program-library.json.xz'
 # What --elixir leaves out: functions whose difference from Elixir is
 # documented (docs/elixir-parity.md), which would fail every search.
-# Enum.chunk_while's functions give {some(chunk) or none, state} where
-# Elixir's give {:cont, chunk, state}, {:cont, state} or {:halt, state}
-# ("still different, to be done").
+# The pinned signatures generate only the Alchem option callbacks for
+# Enum.chunk_while. The tagged callbacks are covered in tests/elixir.
 DOCUMENTED = {'IO.ANSI.format', 'Enum.chunk_while'}
 
 

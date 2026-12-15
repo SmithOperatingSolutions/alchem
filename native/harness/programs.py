@@ -42,21 +42,13 @@ ROOT = Path(__file__).resolve().parents[1]
 CASES = ROOT / 'harness/programs.json.xz'
 DIFFERENCES = ROOT / 'harness/programs-differences.tsv'
 REFUSED = 'refused: '
-# The most cases that may be listed as differing from Elixir. (Two were
-# listed anew, 3406 and 5356: cases that called the first language's bare
-# built-ins were no Elixir programs, and became Elixir programs once
-# written with Elixir's functions, showing differences of causes listed
-# already, chunk-while and ansi-format-text. The messages mended beside
-# them struck 56.)
-LISTED = 96
+# The most cases that may be listed as differing from Elixir.
+LISTED = 93
 # Why a listed case differs, and what the difference is. Each is wrong (a
 # value Elixir does not give, or one where Elixir fails: to mend), message
 # (both fail, and alchem's failure says something else: to mend) or
 # documented (docs/elixir-parity.md records it).
 CAUSES = {
-    # Wrong values: alchem gives a value Elixir does not.
-    'chunk-while': ('wrong', "Enum.chunk_while's functions give {some(chunk) or none, state} and an option; Elixir's give {:cont, chunk, state}, {:cont, state} or {:halt, state}"),
-    # Wrong values: alchem gives a value where Elixir fails.
     # Both fail, and what alchem's failure says is its own.
     'message-arithmetic': ('message', 'a number past what the system holds is a panic of the runtime; Elixir says "a system limit has been reached"'),
     'message-calendar': ('message', "a date, time or zone that cannot be: Elixir's messages name the reason (cannot build date, reason: :invalid_date; cannot parse ... as date; Calendar.ISO's clause)"),

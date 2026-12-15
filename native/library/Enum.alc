@@ -1662,3 +1662,47 @@
         Enum.h_group(rest, tl(ks), t, if v == 0 do [k | ds] else ds end)
     end
   end
+
+#: chunk_while/4 form 3
+  def chunk_while(items: list[a], first: s, step: fn[a, s, Binary.Chunk__tagged[c, s]], last: fn[s, Binary.Chunk_end__tagged[c, s]]): list[c] do
+    chunks: list[c] = []
+    done = chunk_steps(items, first, step, chunks)
+    case last(elem(done, 1)) do
+      Binary.Chunk_end__tagged.cont__2(chunk, _) -> Enum.reverse([chunk | elem(done, 0)])
+      Binary.Chunk_end__tagged.cont__1(_) -> Enum.reverse(elem(done, 0))
+    end
+  end
+  defp chunk_steps(items: list[a], acc: s, step: fn[a, s, Binary.Chunk__tagged[c, s]], chunks: list[c]): tuple[list[c], s] do
+    case items do
+      [] -> {chunks, acc}
+      [x | rest] ->
+        case step(x, acc) do
+          Binary.Chunk__tagged.cont__1(state) -> chunk_steps(rest, state, step, chunks)
+          Binary.Chunk__tagged.cont__2(chunk, state) -> chunk_steps(rest, state, step, [chunk | chunks])
+          Binary.Chunk__tagged.halt__1(state) -> {chunks, state}
+        end
+    end
+  end
+#: chunk_while/4 form 4 needs chunk_while/4
+  def chunk_while(items: map[k, v], first: s, step: fn[tuple[k, v], s, Binary.Chunk__tagged[c, s]], last: fn[s, Binary.Chunk_end__tagged[c, s]]): list[c] do
+    Enum.chunk_while(Map.to_list(items), first, step, last)
+  end
+#: chunk_while/4 form 5
+  def chunk_while(items: stream[a], first: s, step: fn[a, s, Binary.Chunk__tagged[c, s]], last: fn[s, Binary.Chunk_end__tagged[c, s]]): list[c] do
+    chunks: list[c] = []
+    cell = some({chunks, first})
+    w = Stream.__run(items, fn it -> Stream.__until(it, fn x -> chunk_next(cell, step(x, elem(Stream.__get(cell), 1))) end) end)
+    done = Stream.__get(cell)
+    case last(elem(done, 1)) do
+      Binary.Chunk_end__tagged.cont__2(chunk, _) -> Enum.reverse([chunk | elem(done, 0)])
+      Binary.Chunk_end__tagged.cont__1(_) -> Enum.reverse(elem(done, 0))
+    end
+  end
+  defp chunk_next(cell: option[tuple[list[c], s]], moved: Binary.Chunk__tagged[c, s]): boolean do
+    chunks = elem(Stream.__get(cell), 0)
+    case moved do
+      Binary.Chunk__tagged.cont__1(state) -> Stream.__then(Stream.__put(cell, {chunks, state}), false)
+      Binary.Chunk__tagged.cont__2(chunk, state) -> Stream.__then(Stream.__put(cell, {[chunk | chunks], state}), false)
+      Binary.Chunk__tagged.halt__1(state) -> Stream.__then(Stream.__put(cell, {chunks, state}), true)
+    end
+  end

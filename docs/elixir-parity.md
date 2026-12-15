@@ -156,10 +156,10 @@ Where the first implementation, a compiler written in Go, and Elixir disagreed, 
 - A module's function takes a name of Kernel's only for its own number of arguments: `max(a, b)` beside the module's `max/3` is Kernel's `max/2`, and so `length`, `hd`, `tl`, `abs`, `div`, `rem`, `elem`, `put_elem`, `byte_size`, `tuple_size`, `to_string`, `inspect`, `round`, `trunc`, `floor`, `ceil`, `then`, `tap` and the type tests. The pinned compiler refused the call ("wrong argument count for Main.max").
 - `Map.update!` and `Map.replace!` of a key the map has not raise `KeyError` with Elixir's message, the key and the map, as `Map.fetch!` does, after every argument is evaluated, a map written with values of several types (`%{a: 1, b: "s"}`) too: the function `Map.update!` is given there, never called, takes the type of a field its body fits, and one that fits none is refused where it is written, to be written with its types.
 - `Enum.min_by`, `max_by` and `min_max_by` ask the key of each element once.
+- `Enum.chunk_while` accepts `{:cont, chunk, state}`, `{:cont, state}` and `{:halt, state}`. Its final function runs after exhaustion or a halt. Alchem also accepts its own option pairs with a final option.
 
 What is still different, to be done:
 
-- `Enum.chunk_while` takes functions that give `{some(chunk) or none, state}`; Elixir's give `{:cont, chunk, state}`, `{:cont, state}` or `{:halt, state}`.
 - A `Duration` holds its microseconds as an integer, without the precision Elixir keeps beside them.
 - `Enum.min_by` and `Enum.max_by` take no function for an empty enumerable (`Enum.min_by([], f, fn -> 0 end)`): refused with its place.
 - A map written with values of several plain types under keys of one (`%{"n" => 1.5, "s" => "t"}`) is refused with its place, unless the program also holds a list of several plain types; Elixir takes it.

@@ -221,10 +221,20 @@ def untyped(code):
     return NONE.sub('nil', code)
 
 
+def option_chunks(lines):
+    """The generator writes the Alchem-only option pair for chunk_while.
+    Erasing some/none would pass an untagged pair to Elixir."""
+    for line in lines:
+        _, call, arguments = line.partition('Enum.chunk_while(')
+        if call and re.search(r'\bfn\b.*?(?:->|\bdo)\s*\{(?:some\(|none,)', arguments, re.S):
+            return True
+    return False
+
+
 def twin(lines):
     """The Elixir text of a case's lines, or None for a case that names a
-    sum type."""
-    if any(SUM.search(line) for line in lines):
+    sum type or uses option callbacks for Enum.chunk_while."""
+    if any(SUM.search(line) for line in lines) or option_chunks(lines):
         return None
     made = [outside_strings(TYPED_BINDING.sub(r'\1 = ', line), untyped) for line in lines]
     text = '\n'.join(made)
@@ -301,7 +311,7 @@ def alchem_answers(made, alchem, programs):
 def why_only(lines, found):
     """Why a case is not an Elixir program, from what Elixir said of it."""
     if found is None:
-        return 'a sum type'
+        return 'a sum type' if any(SUM.search(line) for line in lines) else 'Enum.chunk_while with option callbacks'
     kind, said = found
     if kind == 'undefined':
         m = re.search(r'function (\S+) is undefined', said)
@@ -405,7 +415,8 @@ def main():
         for part in held['programs']:
             for number, lines in (part[0] if isinstance(part[0][0], list) else part):
                 if number == args.twin:
-                    print(twin(lines) if twin(lines) is not None else '# names a sum type: no Elixir program')
+                    text = twin(lines)
+                    print(text if text is not None else '# no Elixir program: ' + why_only(lines, None))
                     return 0
         raise SystemExit(f'no case {args.twin}')
     elixir_version()
