@@ -1025,7 +1025,7 @@ def verify(compiler, part=None):
             # many levels as both have, list[list[a1]], so said the same way.
             untyped = 'defmodule M do\n  def flat(xs), do: List.flatten(xs)\n\n  def main() do\n    IO.inspect(flat([[1], [2]]))\n    IO.inspect(flat([[[1]], [[2]]]))\n  end\nend\n'
             _, done = program('refused-flatten_untyped_depths', untyped, ['check'], None)
-            said_untyped = 'm.alc:6:16: flat flattens lists of a1, and a1 is list[integer] here' + said.replace('list[a]]]', 'list[a1]]]')
+            said_untyped = "m.alc:6:16: flat flattens lists of a1, and a1 is list[integer] here: Elixir's List.flatten takes the values out of those lists too, which flat's type does not say; write in its type every level of lists it is given (list[list[list[a1]]] for lists of lists of lists)"
             assert done.returncode != 0 and said_untyped in done.stdout + done.stderr, ('flatten_untyped_depths', done.stdout, done.stderr)
             _, done = program('flatten_generic_flat', flat.replace('CALL', 'IO.inspect({flat([[1], [2, 3]]), again([[:a], []])})'), ['run'], None)
             assert done.returncode == 0 and done.stdout == '{[1, 2, 3], [:a]}\n', ('flatten_generic_flat', done.stdout, done.stderr)
