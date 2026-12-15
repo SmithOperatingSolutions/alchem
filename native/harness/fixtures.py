@@ -1021,6 +1021,12 @@ def verify(compiler, part=None):
             for name, call, said in cases:
                 _, done = program('refused-' + name, flat.replace('CALL', call), ['check'], None)
                 assert done.returncode != 0 and said in done.stdout + done.stderr, (name, done.stdout, done.stderr)
+            # Nor one without types given lists nested to two depths: of as
+            # many levels as both have, list[list[a1]], so said the same way.
+            untyped = 'defmodule M do\n  def flat(xs), do: List.flatten(xs)\n\n  def main() do\n    IO.inspect(flat([[1], [2]]))\n    IO.inspect(flat([[[1]], [[2]]]))\n  end\nend\n'
+            _, done = program('refused-flatten_untyped_depths', untyped, ['check'], None)
+            said_untyped = 'm.alc:6:16: flat flattens lists of a1, and a1 is list[integer] here' + said.replace('list[a]]]', 'list[a1]]]')
+            assert done.returncode != 0 and said_untyped in done.stdout + done.stderr, ('flatten_untyped_depths', done.stdout, done.stderr)
             _, done = program('flatten_generic_flat', flat.replace('CALL', 'IO.inspect({flat([[1], [2, 3]]), again([[:a], []])})'), ['run'], None)
             assert done.returncode == 0 and done.stdout == '{[1, 2, 3], [:a]}\n', ('flatten_generic_flat', done.stdout, done.stderr)
 

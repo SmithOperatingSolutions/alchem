@@ -12005,10 +12005,19 @@ defmodule AlchemTyping do
       # (Or a list of plain values beside them: a list of anything, as
       # before, genericplain:.)
       if lists and not optional and Enum.any?(given, fn t -> String.starts_with?(t, "list[option[") end) do note(c, Note.named("genericplain:" <> key, ["list"])) end
+      # (Lists nested to different depths, [[1]] here and [[[1]]] there:
+      # of as many levels as they all have, list[list[a1]], so that a
+      # function flattening them says what to write, genericdeep:.)
+      depths = Enum.map(given, fn t -> list_depth(t) end)
+      if lists and not optional and length(Enum.uniq(depths)) > 1 and Enum.min(depths) >= 2 do note(c, Note.named("genericdeep:" <> key, [Integer.to_string(Enum.min(depths))])) end
       if lists do note(c, Note.named("genericlist:" <> key, ["list"])) else false end
       end
     end
     end
+  end
+  # How many lists a type is within one another, list[list[integer]] 2.
+  def list_depth(t: string): integer do
+    if String.starts_with?(t, "list[") do 1 + list_depth(String.slice(t, 5, String.length(t) - 6)) else 0 end
   end
   # A value given to a parameter whose values the function's clauses tell
   # apart by what they are (shape_told?): the parameter is of the
@@ -14938,7 +14947,7 @@ defmodule AlchemTyping do
         end
         typ = case (if nil_joined do none else Map.get(names, "union:" <> n <> ":" <> Integer.to_string(i)) end) do
           some([union]) -> union
-          _ -> if mixed do "a" <> Integer.to_string(i + 1) else (if Map.has_key?(names, "genericlist:" <> n <> ":" <> Integer.to_string(i)) do (if Map.has_key?(names, "genericoption:" <> n <> ":" <> Integer.to_string(i)) and not Map.has_key?(names, "genericplain:" <> n <> ":" <> Integer.to_string(i)) do "list[option[a" <> Integer.to_string(i + 1) <> "]]" else "list[a" <> Integer.to_string(i + 1) <> "]" end) else (case Map.get(names, "atoms:" <> n <> ":" <> Integer.to_string(i)) do
+          _ -> if mixed do "a" <> Integer.to_string(i + 1) else (if Map.has_key?(names, "genericlist:" <> n <> ":" <> Integer.to_string(i)) do (if Map.has_key?(names, "genericoption:" <> n <> ":" <> Integer.to_string(i)) and not Map.has_key?(names, "genericplain:" <> n <> ":" <> Integer.to_string(i)) do "list[option[a" <> Integer.to_string(i + 1) <> "]]" else deep_list(names, n, i) end) else (case Map.get(names, "atoms:" <> n <> ":" <> Integer.to_string(i)) do
             some([atoms]) -> atoms
             _ -> Enum.at(given, i, "")
           end) end) end
@@ -15328,6 +15337,19 @@ defmodule AlchemTyping do
         _ -> sofar
       end
     end)
+  end
+  # A list of anything given to the parameter i of the function n: as
+  # many levels of lists as genericdeep: says, list[a1] or list[list[a1]].
+  def deep_list(names: map[string, list[string]], n: string, i: integer): string do
+    depth = case Map.get(names, "genericdeep:" <> n <> ":" <> Integer.to_string(i)) do
+      some([d]) ->
+        case Integer.parse(d) do
+          ok(k) -> k
+          error(_) -> 1
+        end
+      _ -> 1
+    end
+    String.duplicate("list[", depth) <> "a" <> Integer.to_string(i + 1) <> String.duplicate("]", depth)
   end
   # A function not typed, called with nil (an atom) where another call gives
   # a value of a type, or a list of nil where another gives a list of
