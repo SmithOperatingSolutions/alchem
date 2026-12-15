@@ -4763,7 +4763,7 @@ defmodule AlchemTyping do
   # key, a case of the key over its fields (types between U+0018, which
   # AlchemTagged writes as it names them): m[k] is Kernel._keyed_read(m, k,
   # function) (-60), Map.get Kernel._keyed_read or _keyed_default (-4, and
-  # the function after the last argument, -2 with U+001A). Values of other
+  # the function after the key, -2 with U+001A). Values of other
   # types are refused with what to write (write a type).
   def record_read(c: Ctx, e: AlchemJson.J, record: string, d: Decl, types: list[string], key: AlchemJson.J, default: AlchemJson.J, mode: string, scope: map[string, string], f: Flow): result[tuple[string, Flow], tuple[string, string]] do
     case ex(c, key, scope, "atom", false, f) do
@@ -4799,7 +4799,9 @@ defmodule AlchemTyping do
                 note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), tx(e, "Kind") <> "\u{1F}" <> made, -60))
               else
                 note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), if mode == "get3" do "Kernel._keyed_default" else "Kernel._keyed_read" end, -4))
-                present(c, List.last(its(e, "Args"), nojson()), "\u{1A}, " <> made)
+                # (After the key, before a default, which may be written
+                # anew where it stands.)
+                present(c, Enum.at(its(e, "Args"), 1, nojson()), "\u{1A}, " <> made)
               end
               typed(result, f2)
           end
@@ -8491,8 +8493,9 @@ defmodule AlchemTyping do
   # value that may be nil), the value or the default, which may be nil
   # (Kernel._get_maybe and _keyword_get_maybe, -4); of another plain type,
   # the value or the default as a switch's value (Kernel._either_default,
-  # -4, with the function that makes it after the last argument, -2 with
-  # U+001A, as of a record's Map.get).
+  # -4, with the function that makes it after the key, -2 with U+001A, as
+  # of a record's Map.get); of a switch's, the value as one, the default as
+  # it is.
   def other_defaulted(c: Ctx, e: AlchemJson.J, scope: map[string, string], f: Flow): option[result[tuple[string, Flow], tuple[string, string]]] do
     name = tx(e, "Name")
     args = its(e, "Args")
@@ -8514,27 +8517,42 @@ defmodule AlchemTyping do
       end) end
       default = Enum.at(args, 2, nojson())
       plain = ["integer", "float", "string", "atom", "boolean"]
-      if k == "" or not (v in plain) or not concrete?(holder) or quietly(c, default, scope, v, f) == some(v) do none else
+      # (What the default is where nothing is expected of it: one of
+      # another plain type, :d && "d", or a switch's value, true && "d", is
+      # not made the values' type, which it is not or may not be. A number
+      # is still made the other kind of number.)
+      own = case quietly(c, default, scope, "", f) do
+        some(t) -> t
+        none -> ""
+      end
+      numbers = ["integer", "float"]
+      switches = ["Binary.switch", "option[Binary.switch]"]
+      other_typed = (own in plain or own in switches) and own != v and not (own in numbers and v in numbers)
+      if k == "" or not (v in plain) or not concrete?(holder) or own == v or (not other_typed and quietly(c, default, scope, v, f) == some(v)) do none else
         maybe = "option[" <> v <> "]"
         if quietly(c, default, scope, maybe, f) == some(maybe) do
           made = if name == "Map.get" do "Kernel._get_maybe" else "Kernel._keyword_get_maybe" end
           note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), made, -4))
           some(plain_call(c, AlchemJson.put(e, "Name", AlchemJson.str(made)), scope, maybe, false, f))
         else
-          other = case quietly(c, default, scope, "", f) do
-            some(t) -> t
-            none -> ""
-          end
+          other = own
           based = fn(t: string): string do if t == "boolean" do "atom" else t end end
-          if not (other in plain) or based.(other) == based.(v) do none else
+          if not (other in plain or other in switches) or based.(other) == based.(v) do none else
             case each(c, args, scope, [holder, k, other], f) do
               error(s) -> some(error(s))
               ok({_, next}) ->
                 read = if name == "Map.get" do "Map.get" else "Keyword.get" end
-                switched = fn(t: string, x: string): string do "Binary.Switch__tagged.__" <> based.(t) <> "__1(" <> (if t == "boolean" do "Kernel._boolean_atom(" <> x <> ")" else x end) <> ")" end
+                # (A switch's value that may be nil, :d && "d", nil the atom.)
+                switched = fn(t: string, x: string): string do
+                  if t == "Binary.switch" do x else
+                    if t == "option[Binary.switch]" do "case " <> x <> " do some(s__) -> s__; _ -> Binary.Switch__tagged.__atom__1(:nil) end" else "Binary.Switch__tagged.__" <> based.(t) <> "__1(" <> (if t == "boolean" do "Kernel._boolean_atom(" <> x <> ")" else x end) <> ")" end
+                  end
+                end
                 made = "fn(r__: \u{18}" <> holder <> "\u{18}, k__: \u{18}" <> k <> "\u{18}, d__: \u{18}" <> other <> "\u{18}): \u{18}Binary.switch\u{18} do case " <> read <> "(r__, k__) do some(v__) -> " <> switched.(v, "v__") <> "; _ -> " <> switched.(other, "d__") <> " end end"
                 note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), "Kernel._either_default", -4))
-                present(c, default, "\u{1A}, " <> made)
+                # (Written after the key, not after the default, which may
+                # be written anew where it stands, if(c, do: a, else: b).)
+                present(c, Enum.at(args, 1, nojson()), "\u{1A}, " <> made)
                 some(typed("Binary.switch", next))
             end
           end
