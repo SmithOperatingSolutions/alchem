@@ -609,7 +609,11 @@ defmodule AlchemLexer do
               if r == 37 and i + 1 < at.n and (upper?(elem(rune(s, i + 1), 0)) or starts?(s, i + 1, "__MODULE__{")) do
                 stop = name_end(s, i + 1, false)
                 ok(add(at, "%Name", part(s, i + 1, stop), line, col, stop, col + 1 + runes(s, i + 1, stop)))
-              else symbol(at, r, size) end
+              else
+                # (A name goes straight to words: no sign starts with a
+                # letter or _, so symbol and rest would pass it there.)
+                if letter?(r) or r == 95 do words(at, r, size) else symbol(at, r, size) end
+              end
             end
           end
         end
@@ -785,31 +789,46 @@ defmodule AlchemLexer do
     i = at.i
     line = at.line
     col = at.col
-    three = part(s, i, min(at.n, i + 3))
-    two = part(s, i, min(at.n, i + 2))
-    if i + 2 < at.n and three in ["&&&", "|||", "^^^", "<<<", ">>>", "~~~"] do ok(add(at, "operator", three, line, col, i + 3, col + 3)) else
-      paired = case two do
-        ".." -> ".."
-        "++" -> "++"
-        "--" -> "--"
-        "**" -> "**"
-        "//" -> "//"
-        "&&" -> "and"
-        "||" -> "or"
-        "<-" -> "<-"
-        "=~" -> "=~"
-        "<<" -> "<<"
-        ">>" -> ">>"
-        _ -> ""
-      end
-      if i + 1 < at.n and paired != "" do ok(add(at, "operator", paired, line, col, i + 2, col + 2)) else
-        if r == 33 and byte(s, i + 1) != 61 do ok(add(at, "operator", "not", line, col, i + 1, col + 1)) else
+    # (The sign told by its bytes, b1 and b2 after the first, -1 past the
+    # end: its text taken only once it is known.)
+    b1 = byte(s, i + 1)
+    b2 = byte(s, i + 2)
+    if r in [38, 124, 94, 60, 62, 126] and b1 == r and b2 == r do ok(add(at, "operator", part(s, i, i + 3), line, col, i + 3, col + 3)) else
+      paired = paired_sign(r, b1)
+      if paired != "" do ok(add(at, "operator", paired, line, col, i + 2, col + 2)) else
+        if r == 33 and b1 != 61 do ok(add(at, "operator", "not", line, col, i + 1, col + 1)) else
           if r == 46 do ok(add(at, ".", ".", line, col, i + 1, col + 1)) else
-            if two == "%{" do ok(add(at, "%{", "%{", line, col, i + 2, col + 2)) else
-              if two == "=>" do ok(add(at, "=>", "=>", line, col, i + 2, col + 2)) else
+            if r == 37 and b1 == 123 do ok(add(at, "%{", "%{", line, col, i + 2, col + 2)) else
+              if r == 61 and b1 == 62 do ok(add(at, "=>", "=>", line, col, i + 2, col + 2)) else
                 if r == 94 do ok(add(at, "^", "^", line, col, i + 1, col + 1)) else
                   if r == 38 do ok(add(at, "&", "&", line, col, i + 1, col + 1)) else
-                    if two == "\\\\" do ok(add(at, "\\\\", "\\\\", line, col, i + 2, col + 2)) else rest(at, r, size, two) end
+                    if r == 92 and b1 == 92 do ok(add(at, "\\\\", "\\\\", line, col, i + 2, col + 2)) else rest(at, r, size, part(s, i, min(at.n, i + 2))) end
+                  end
+                end
+              end
+            end
+          end
+        end
+      end
+    end
+  end
+
+  # The operator of two signs that starts with r, b1 after it ("" for
+  # none): .. ++ -- ** // && (and) || (or) <- =~ << >>.
+  def paired_sign(r: integer, b1: integer): string do
+    if r == 46 and b1 == 46 do ".." else
+      if r == 43 and b1 == 43 do "++" else
+        if r == 45 and b1 == 45 do "--" else
+          if r == 42 and b1 == 42 do "**" else
+            if r == 47 and b1 == 47 do "//" else
+              if r == 38 and b1 == 38 do "and" else
+                if r == 124 and b1 == 124 do "or" else
+                  if r == 60 and b1 == 45 do "<-" else
+                    if r == 61 and b1 == 126 do "=~" else
+                      if r == 60 and b1 == 60 do "<<" else
+                        if r == 62 and b1 == 62 do ">>" else "" end
+                      end
+                    end
                   end
                 end
               end
