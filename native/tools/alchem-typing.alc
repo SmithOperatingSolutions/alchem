@@ -7863,6 +7863,72 @@ defmodule AlchemTyping do
       none -> false
     end
   end
+  # Map functions of a struct with its key written (-46): Map.put,
+  # replace and replace! of a field it has, the struct with it replaced;
+  # Map.update and update! of a struct a name holds, the field given to
+  # the function; map_size, its fields and __struct__; Map.fetch! of a key
+  # it has not, KeyError (struct_missing). What gives a map of other keys
+  # is refused (reshaped).
+  def struct_call(c: Ctx, e: AlchemJson.J, t: string, key: string, scope: map[string, string], f: Flow): option[result[tuple[string, Flow], tuple[string, string]]] do
+    n = tx(e, "Name")
+    args = its(e, "Args")
+    found = if concrete?(t) and not String.starts_with?(t, "AlchemRecords.") do struct_named(c, t) else none end
+    case found do
+      none -> none
+      some(d) ->
+        field = Enum.find(d.fields, fn fd -> fd.name == key end)
+        here = fn(made: string): boolean do note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), made, -46)) end
+        first = hd(args)
+        named = if tx(first, "Kind") == "name" do tx(first, "Name") else "" end
+        if d.kind != "struct" do none else
+        if n == "Map.fetch!" do struct_missing(c, e, t, key, f) else
+        if n in reshaped_calls() or (n in ["Map.put", "Map.put_new"] and length(args) == 3 and key != "" and field == none) do some(reshaped(e, n, d, "a struct")) else
+        if n == "map_size" and length(args) == 1 do
+          here.("size:" <> Integer.to_string(length(d.fields) + 1))
+          some(typed("integer", f))
+        else
+          case field do
+            none -> none
+            some(fd) ->
+              field_name = AlchemTagged.record_field(key)
+              if n in ["Map.put", "Map.replace", "Map.replace!"] and length(args) == 3 do
+                case ex(c, Enum.at(args, 2, nojson()), scope, fd.type, false, f) do
+                  error(s) -> some(error(s))
+                  ok({_, after}) ->
+                    here.("sput:" <> field_name <> ":" <> t)
+                    some(typed(t, after))
+                end
+              else
+              if n == "Map.update!" and length(args) == 3 and named != "" do
+                case ex(c, Enum.at(args, 2, nojson()), scope, "fn[" <> fd.type <> "," <> fd.type <> "]", false, f) do
+                  error(s) -> some(error(s))
+                  ok({_, after}) ->
+                    here.("supdate!:" <> field_name <> ":" <> named <> ":" <> t)
+                    some(typed(t, after))
+                end
+              else
+              if n == "Map.update" and length(args) == 4 and named != "" do
+                otherwise = Enum.at(args, 2, nojson())
+                case ex(c, otherwise, scope, if quietly(c, otherwise, scope, fd.type, f) == none do "" else fd.type end, false, f) do
+                  error(s) -> some(error(s))
+                  ok({_, defaulted}) ->
+                    case ex(c, Enum.at(args, 3, nojson()), scope, "fn[" <> fd.type <> "," <> fd.type <> "]", false, defaulted) do
+                      error(s) -> some(error(s))
+                      ok({_, after}) ->
+                        here.("supdate:" <> field_name <> ":" <> named <> ":" <> t)
+                        some(typed(t, after))
+                    end
+                end
+              else none end
+              end
+              end
+          end
+        end
+        end
+        end
+        end
+    end
+  end
   # Map.fetch! of a struct with a key it has not: Elixir's KeyError, of the
   # key and the struct (-46, as of a record).
   def struct_missing(c: Ctx, e: AlchemJson.J, t: string, key: string, f: Flow): option[result[tuple[string, Flow], tuple[string, string]]] do
@@ -7886,14 +7952,40 @@ defmodule AlchemTyping do
     first = Enum.at(args, 0, nojson())
     key_j = Enum.at(args, 1, nojson())
     key = if tx(key_j, "Kind") == "literal" and tx(g(key_j, "Value"), "Kind") == "atom" do tx(g(key_j, "Value"), "Text") else "" end
-    if not (n in ["Map.get", "Map.put", "Map.has_key?", "Map.keys", "Map.fetch!", "Map.fetch", "Map.update", "map_size"]) or args == [] do none else
+    if not (n in ["Map.get", "Map.put", "Map.has_key?", "Map.keys", "Map.fetch!", "Map.fetch", "Map.update", "map_size"] or n in reshaped_calls() or n in ["Map.update!", "Map.replace", "Map.replace!", "Map.put_new"]) or args == [] or Map.has_key?(c.functions, n) do none else
       case ex(c, first, scope, "", false, f) do
         ok({t, next}) ->
           case (if String.starts_with?(t, "AlchemRecords.") do struct_named(c, t) else none end) do
-            none -> struct_missing(c, e, t, key, next)
+            none -> struct_call(c, e, t, key, scope, next)
             some(d) ->
               here = fn(made: string): boolean do note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), made, -46)) end
               field = Enum.find(d.fields, fn fd -> fd.name == key end)
+              rec = String.slice(t, 14, String.length(t) - 14)
+              # (What gives a map of other keys, or a list of values of
+              # several types: write a type.)
+              if n in reshaped_calls() or (n in ["Map.put", "Map.put_new"] and length(args) == 3 and key != "" and field == none) do some(reshaped(e, n, d, "a map whose values are of several types")) else
+              # (Map.update! and Map.replace! of a key the record has not:
+              # Elixir's KeyError, every argument evaluated; Map.replace,
+              # the record as it is.)
+              if field == none and key != "" and length(args) == 3 and n == "Map.update!" do some(fail(e, "Map.update! of a key the map has not, :" <> key <> ", always raises KeyError: its keys are " <> Enum.join(Enum.map(d.fields, fn fd -> fd.name end), ", "))) else
+              if field == none and key != "" and length(args) == 3 and n in ["Map.replace!", "Map.replace"] do
+                case ex(c, Enum.at(args, 2, nojson()), scope, "", false, next) do
+                  error(s) -> some(error(s))
+                  ok({_, after}) ->
+                    here.((if n == "Map.replace" do "kept:" else "raised:" end) <> key <> ":" <> rec)
+                    some(typed(t, after))
+                end
+              else
+              # (Map.put_new of a key it has: the record as it is, the value
+              # evaluated.)
+              if n == "Map.put_new" and length(args) == 3 and field != none do
+                case ex(c, Enum.at(args, 2, nojson()), scope, "", false, next) do
+                  error(s) -> some(error(s))
+                  ok({_, after}) ->
+                    here.("kept:" <> key <> ":" <> rec)
+                    some(typed(t, after))
+                end
+              else
               # (map_size of a record: how many keys it has, which
               # Kernel._record_size is given after it.)
               if n == "map_size" and length(args) == 1 do
@@ -7954,14 +8046,23 @@ defmodule AlchemTyping do
                             end
                         end
                       else
-                        if n == "Map.put" and length(args) == 3 do
+                        if (n == "Map.put" or n == "Map.replace" or n == "Map.replace!") and length(args) == 3 do
                           case ex(c, Enum.at(args, 2, nojson()), scope, fd.type, false, next) do
                             error(s) -> some(error(s))
                             ok({_, after}) ->
                               here.("put:" <> field_name <> ":" <> String.slice(t, 14, String.length(t) - 14))
                               some(typed(t, after))
                           end
+                        else
+                        if n == "Map.update!" and length(args) == 3 do
+                          case ex(c, Enum.at(args, 2, nojson()), scope, "fn[" <> fd.type <> "," <> fd.type <> "]", false, next) do
+                            error(s) -> some(error(s))
+                            ok({_, after}) ->
+                              here.("update!:" <> field_name <> ":" <> rec)
+                              some(typed(t, after))
+                          end
                         else none end
+                        end
                       end
                       end
                       end
@@ -7970,10 +8071,25 @@ defmodule AlchemTyping do
                 end
               end
               end
+              end
+              end
+              end
+              end
           end
         error(_) -> none
       end
     end
+  end
+  # The calls of a map that give a map of other keys, or a list of its
+  # values: of a record or a struct, whose keys and values' types are its
+  # own, no one type (write a type).
+  def reshaped_calls(): list[string] do
+    ["Map.delete", "Map.drop", "Map.take", "Map.pop", "Map.to_list", "Map.values", "Map.merge", "Map.filter", "Map.reject", "Map.split"]
+  end
+  def reshaped(e: AlchemJson.J, n: string, d: Decl, what: string): result[tuple[string, Flow], tuple[string, string]] do
+    listed = n in ["Map.to_list", "Map.values"]
+    shown = "%{" <> Enum.join(Enum.map(d.fields, fn fd -> fd.name <> ": " <> fd.type end), ", ") <> "}"
+    fail(e, n <> " of " <> what <> ", " <> shown <> ", gives " <> (if listed do "a list of values of several types" else "a map of other keys" end) <> ", which Alchem gives no one type: read or replace the keys it has, m.key or %{m | key: value}, or write the map with values of one type")
   end
   # Elixir's Integer.parse and Float.parse where their result is matched as
   # Elixir's, {n, rest} or :error (parsed_want): of that union, the compiler

@@ -1108,6 +1108,25 @@ def verify(compiler, part=None):
             for name, body, text in cases:
                 _, done = program('refused-' + name, holder + body + '  end\nend\n', ['check'], None)
                 assert done.returncode != 0 and text in done.stdout + done.stderr, (name, done.stdout, done.stderr)
+            # Map's functions that give a record (a map whose values are of
+            # several types) or a struct other keys, or a list of its values,
+            # give what Alchem has no one type for: refused with their place
+            # and what to write (write a type). So is Map.update! of a key a
+            # record has not, which always raises. Those that keep the keys
+            # are the Elixir program record_struct_maps.
+            reshaped = ', which Alchem gives no one type: read or replace the keys it has, m.key or %{m | key: value}, or write the map with values of one type'
+            several = 'a map whose values are of several types, %{a: integer, b: string}, gives '
+            spot = 'a struct, %{x: integer, y: string}, gives '
+            cases = [('record_delete', '    r = %{a: 1, b: "s"}\n    IO.inspect(Map.delete(r, :a))\n', f'm.alc:9:16: Map.delete of {several}a map of other keys{reshaped}'),
+                     ('record_put_new_key', '    r = %{a: 1, b: "s"}\n    IO.inspect(Map.put(r, :c, 2))\n', f'm.alc:9:16: Map.put of {several}a map of other keys{reshaped}'),
+                     ('record_values', '    r = %{a: 1, b: "s"}\n    IO.inspect(Map.values(r))\n', f'm.alc:9:16: Map.values of {several}a list of values of several types{reshaped}'),
+                     ('record_merge', '    r = %{a: 1, b: "s"}\n    IO.inspect(Map.merge(r, %{a: 5}))\n', f'm.alc:9:16: Map.merge of {several}a map of other keys{reshaped}'),
+                     ('record_update_missing', '    r = %{a: 1, b: "s"}\n    IO.inspect(Map.update!(r, :c, fn v -> v + 1 end))\n', 'm.alc:9:16: Map.update! of a key the map has not, :c, always raises KeyError: its keys are a, b'),
+                     ('struct_to_list', '    s = %Holder{}\n    IO.inspect(Map.to_list(s))\n', f'm.alc:9:16: Map.to_list of {spot}a list of values of several types{reshaped}'),
+                     ('struct_put_key', '    s = %Holder{}\n    IO.inspect(Map.put(s, :z, 1))\n', f'm.alc:9:16: Map.put of {spot}a map of other keys{reshaped}')]
+            for name, body, text in cases:
+                _, done = program('refused-' + name, holder + body + '  end\nend\n', ['check'], None)
+                assert done.returncode != 0 and text in done.stdout + done.stderr, (name, done.stdout, done.stderr)
             _, done = program('elem-tuple', 'defmodule M do\n  def main() do\n    t = {:ok, 5}\n    IO.inspect(elem(t, 1))\n    IO.inspect(put_elem(t, 0, :error))\n  end\nend\n', ['run'], None)
             assert (done.returncode, done.stdout) == (0, '5\n{:error, 5}\n'), ('elem-tuple', done.stdout, done.stderr)
             # A function a field holds is called with a dot, v.run.(3), as

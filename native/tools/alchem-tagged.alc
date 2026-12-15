@@ -1729,7 +1729,7 @@ defmodule AlchemTagged do
     # its end, as the gathering function places those of <<...>>.
     ending = trimmed_end(text, 0, byte_size(text)) - 3
     laid = laid_edits(text, starts, some(tree), Enum.filter(here, fn {_, _, _, _, fields} -> fields == -34 end), ending)
-    keyword_if_edits(text, starts, tree, exprs) ++ laid ++ fetch_edits(text, starts, Enum.filter(here, fn {_, _, _, how, fields} -> fields == -34 and String.starts_with?(how, "fetch\u{1E}") end), module, tables) ++ capture_edits(text, starts, tree, exprs, Enum.flat_map(here, fn {_, l, k, made, fields} -> if fields == -80 do [{l, k, Enum.map(String.split(made, "\u{1E}"), fn typ -> compiled_type(typ, module, tables) end)}] else [] end end)) ++ thunk_edits(text, starts, Enum.filter(here, fn {_, _, _, _, fields} -> fields == -40 or fields == -41 end), module, tables) ++ option_edits(text, starts, Enum.filter(here, fn {_, _, _, _, fields} -> fields == -43 end)) ++ record_edits(text, starts, Enum.filter(here, fn {_, _, _, _, fields} -> fields == -44 end)) ++ record_call_edits(text, starts, tree, exprs, Enum.filter(here, fn {_, _, _, _, fields} -> fields == -46 end)) ++ char_edits(text, starts) ++ listener_edits(text, starts, exprs, Enum.filter(here, fn {_, _, _, _, fields} -> fields == -47 end), module, tables) ++ with_else_edits(text, starts, tree, exprs, Enum.filter(here, fn {_, _, _, _, fields} -> fields == -48 end), module, tables) ++ logic_edits(text, starts, exprs, here) ++ renamed_edits(text, starts, Enum.filter(here, fn {_, _, _, _, fields} -> fields == -93 end)) ++ settled_edits(text, starts, exprs, Enum.filter(here, fn {_, _, _, _, fields} -> fields == -56 end)) ++ pattern_edits(text, starts, Enum.filter(here, fn {_, _, _, _, fields} -> fields == -58 end), module, tables) ++ posix_edits(text, starts, Enum.filter(here, fn {_, _, _, _, fields} -> fields == -59 end)) ++ zip_edits(text, starts, tree)
+    keyword_if_edits(text, starts, tree, exprs) ++ laid ++ fetch_edits(text, starts, Enum.filter(here, fn {_, _, _, how, fields} -> fields == -34 and String.starts_with?(how, "fetch\u{1E}") end), module, tables) ++ capture_edits(text, starts, tree, exprs, Enum.flat_map(here, fn {_, l, k, made, fields} -> if fields == -80 do [{l, k, Enum.map(String.split(made, "\u{1E}"), fn typ -> compiled_type(typ, module, tables) end)}] else [] end end)) ++ thunk_edits(text, starts, Enum.filter(here, fn {_, _, _, _, fields} -> fields == -40 or fields == -41 end), module, tables) ++ option_edits(text, starts, Enum.filter(here, fn {_, _, _, _, fields} -> fields == -43 end)) ++ record_edits(text, starts, Enum.filter(here, fn {_, _, _, _, fields} -> fields == -44 end)) ++ record_call_edits(text, starts, tree, exprs, Enum.filter(here, fn {_, _, _, _, fields} -> fields == -46 end), module) ++ char_edits(text, starts) ++ listener_edits(text, starts, exprs, Enum.filter(here, fn {_, _, _, _, fields} -> fields == -47 end), module, tables) ++ with_else_edits(text, starts, tree, exprs, Enum.filter(here, fn {_, _, _, _, fields} -> fields == -48 end), module, tables) ++ logic_edits(text, starts, exprs, here) ++ renamed_edits(text, starts, Enum.filter(here, fn {_, _, _, _, fields} -> fields == -93 end)) ++ settled_edits(text, starts, exprs, Enum.filter(here, fn {_, _, _, _, fields} -> fields == -56 end)) ++ pattern_edits(text, starts, Enum.filter(here, fn {_, _, _, _, fields} -> fields == -58 end), module, tables) ++ posix_edits(text, starts, Enum.filter(here, fn {_, _, _, _, fields} -> fields == -59 end)) ++ zip_edits(text, starts, tree)
   end
   # Enum.zip([a, b]) and the like, as AlchemLower.desugar_zips makes them:
   # the call's name, and the list's brackets left out.
@@ -2578,7 +2578,7 @@ defmodule AlchemTagged do
   # the default of Map.get and Map.update too, which the record's key
   # never gives, and the record of has_key? and keys, whose answer is
   # known.
-  def record_call_edits(text: string, starts: map[integer, integer], tree: AlchemJson.J, exprs: list[tuple[integer, integer, string, integer, integer, integer, integer]], noted: list[tuple[string, integer, integer, string, integer]]): list[Edit] do
+  def record_call_edits(text: string, starts: map[integer, integer], tree: AlchemJson.J, exprs: list[tuple[integer, integer, string, integer, integer, integer, integer]], noted: list[tuple[string, integer, integer, string, integer]], module: string): list[Edit] do
     Enum.flat_map(Enum.uniq(noted), fn {_, line, column, made, _} ->
       at = offset(text, starts, line, column)
       # (A call an operator takes as its left side, Map.get(r, :f).(x) or
@@ -2616,6 +2616,18 @@ defmodule AlchemTagged do
           "get" -> if length(args) == 3 do kept_edits(text, at, ended, [span.(0), span.(2)], ["Kernel._former((", ")." <> key <> ", ", ")"]) else kept_edits(text, at, ended, [span.(0)], ["((", ")." <> key <> ")"]) end
           "fetch" -> kept_edits(text, at, ended, [span.(0)], ["some((", ")." <> key <> ")"])
           "missing" -> kept_edits(text, at, ended, [span.(0)], ["Kernel._record_missing(inspect(", "), " <> key <> ")"])
+          # (Of a key the record has not: Map.replace, the record as it is,
+          # Map.update! and replace!, Elixir's KeyError of the key and the
+          # record, after every argument; Map.put_new of a key it has, the
+          # record as it is.)
+          "kept" -> kept_edits(text, at, ended, [span.(0), span.(2)], ["Kernel._former(", ", ", ")"])
+          "raised" -> kept_edits(text, at, ended, [span.(0), span.(2)], ["then(", ", fn(held__: " <> record <> "): " <> record <> " do Kernel._former(held__, Kernel._other(", ", Kernel._record_missing(inspect(held__), " <> record_atom(k) <> "))) end)"])
+          "update!" -> kept_edits(text, at, ended, [span.(0), span.(2)], ["then(", ", fn(updated__: " <> record <> "): " <> record <> " do %" <> record <> "{updated__ | " <> k <> ": then(updated__." <> k <> ", ", ")} end)"])
+          # (Of a struct: its update, %{s | key: value}, and of a struct a
+          # name holds, the function given its field.)
+          "sput" -> kept_edits(text, at, ended, [span.(0), span.(2)], ["%" <> struct_written(Enum.at(named, 1, ""), module) <> "{", " | " <> k <> ": ", "}"])
+          "supdate!" -> kept_edits(text, at, ended, [span.(0), span.(2)], ["%" <> struct_written(Enum.at(named, 2, ""), module) <> "{", " | " <> k <> ": then(" <> Enum.at(named, 1, "") <> "." <> k <> ", ", ")}"])
+          "supdate" -> kept_edits(text, at, ended, [span.(0), span.(2), span.(3)], ["%" <> struct_written(Enum.at(named, 2, ""), module) <> "{", " | " <> k <> ": then(" <> Enum.at(named, 1, "") <> "." <> k <> ", Kernel._other(", ", ", "))}"])
           "put" -> kept_edits(text, at, ended, [span.(0), span.(2)], ["%" <> record <> "{", " | " <> k <> ": ", "}"])
           # (The record is evaluated once, then the default and the
           # function, which is then called with the field.)
@@ -2624,6 +2636,11 @@ defmodule AlchemTagged do
         end
       end
     end)
+  end
+  # A struct's name as the compiler is given it within module: without the
+  # module's own name before it (as of %{s | x: 1}, struct_edits).
+  def struct_written(typ: string, module: string): string do
+    if String.starts_with?(typ, module <> ".") do String.slice(typ, byte_size(module) + 1, byte_size(typ) - byte_size(module) - 1) else typ end
   end
   # A call written as texts around the spans of the arguments it keeps,
   # in their order: the first text before the first span (where the call
