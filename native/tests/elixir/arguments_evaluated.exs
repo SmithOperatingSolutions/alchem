@@ -42,6 +42,9 @@ defmodule ArgumentsEvaluated do
     end
   end
 
+  # (A record's fields, which inspect would write in an order of the VM's.)
+  def shown(r), do: {r.a, r.b, r.s}
+
   # (A record's map function as what a function gives.)
   def b_of(r), do: Map.get(r, :b)
 
@@ -60,8 +63,8 @@ defmodule ArgumentsEvaluated do
     IO.inspect(Map.has_key?(said("map", m), :b))
     IO.inspect(Map.has_key?(said("map", m), :zz))
     IO.inspect(Enum.sort(Map.keys(said("map", m))))
-    IO.inspect(Map.update(said("map", m), :b, said("default", 0), said("fun", fn x -> x + 1 end)))
-    IO.inspect(Map.put(said("map", m), :b, said("value", 2)))
+    IO.inspect(shown(Map.update(said("map", m), :b, said("default", 0), said("fun", fn x -> x + 1 end))))
+    IO.inspect(shown(Map.put(said("map", m), :b, said("value", 2))))
     IO.inspect(Map.fetch(said("map", m), :b))
     IO.inspect(Map.fetch!(said("map", m), :b))
     IO.inspect(map_size(said("map", m)))
@@ -69,8 +72,8 @@ defmodule ArgumentsEvaluated do
     IO.inspect(said("map", m) |> Map.get(:b, said("default", 0)))
     IO.inspect(said("map", m) |> Map.has_key?(:b))
     IO.inspect(said("map", m) |> Map.keys() |> Enum.sort())
-    IO.inspect(said("map", m) |> Map.update(:b, said("default", 0), fn x -> x * 10 end))
-    IO.inspect(said("map", m) |> Map.put(:s, said("value", "y")))
+    IO.inspect(shown(said("map", m) |> Map.update(:b, said("default", 0), fn x -> x * 10 end)))
+    IO.inspect(shown(said("map", m) |> Map.put(:s, said("value", "y"))))
     IO.inspect(said("map", m) |> Map.fetch(:s))
     IO.inspect(said("map", m) |> map_size())
     IO.puts("-- struct, printed")
@@ -89,7 +92,7 @@ defmodule ArgumentsEvaluated do
     f = fn -> Map.get(said("map", m), :b, said("default", 0)) end
     IO.inspect(f.())
     g = fn r -> Map.update(said("map", r), :b, said("default", 0), fn x -> x - 1 end) end
-    IO.inspect(g.(m))
+    IO.inspect(shown(g.(m)))
     IO.puts("-- sent")
     _got = Map.get(sent("map", m), :b, sent("default", 0))
     _missing = Map.get(sent("map", m), :zz, sent("default", 0))
@@ -105,7 +108,7 @@ defmodule ArgumentsEvaluated do
     rescued(fn -> IO.inspect(Map.get(raised("the record", m), :b, 0)) end)
     rescued(fn -> IO.inspect(Map.has_key?(raised("the record", m), :b)) end)
     rescued(fn -> IO.inspect(Enum.sort(Map.keys(raised("the record", m)))) end)
-    rescued(fn -> IO.inspect(Map.update(m, :b, raised("the default", 0), fn x -> x + 1 end)) end)
+    rescued(fn -> IO.inspect(shown(Map.update(m, :b, raised("the default", 0), fn x -> x + 1 end))) end)
     rescued(fn -> IO.inspect(raised("the record", m) |> Map.has_key?(:b)) end)
     rescued(fn -> IO.inspect(Map.get(m, :zz, raised("the default", 0))) end)
     rescued(fn -> IO.inspect(Map.get(p, :x, raised("the default", 0))) end)
