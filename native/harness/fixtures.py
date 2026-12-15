@@ -1227,6 +1227,8 @@ def verify(compiler, part=None):
             # calendar's result stands.
             told = "Elixir's {:error, reason} of a calendar function, the reason an atom, beside Alchem's own ok(value) or error(text), in the arms of one if or case: Elixir keeps the atom; write one shape for both, {:error, reason} with an atom, or error(text) with the reason's text (Atom.to_string(reason))"
             cases = [('calendar_after', 'IO.inspect(case System.argv() do\n      [_] -> error("none")\n      _ -> Date.from_iso8601("a")\n    end)', 'm.alc:5:12: ' + told),
+                     ('calendar_named', 'd = Date.from_iso8601("a")\n    IO.inspect(case System.argv() do\n      [] -> d\n      _ -> error("none")\n    end)', 'm.alc:5:13: ' + told),
+                     ('calendar_alias', 't = Time.from_iso8601("x")\n    other = t\n    IO.inspect(if System.argv() == [], do: other, else: ok(~T[12:00:00]))', 'm.alc:5:44: ' + told),
                      ('calendar_first', 'IO.inspect(case System.argv() do\n      [] -> Date.from_iso8601("a")\n      _ -> ok(~D[2024-01-01])\n    end)', 'm.alc:4:13: ' + told),
                      ('calendar_listed', 'IO.inspect(case System.argv() do\n      [] -> Date.from_iso8601("a")\n      _ -> List.first!([error("abc"), ok(~D[2024-02-29])])\n    end)', 'm.alc:4:13: ' + told),
                      ('calendar_if', 'x = if System.argv() == [], do: Time.from_iso8601("25:00:00"), else: error("no")\n    IO.inspect(x)', 'm.alc:3:37: ' + told),
@@ -1241,6 +1243,9 @@ def verify(compiler, part=None):
             # other way): no join, and taken.
             arms = 'case System.argv() do\n      [] -> Map.fetch(%{a: 1}, :a)\n      _ -> none\n    end'
             taken = [('fetch_declared', '  def main() do\n    x: option[integer] = ' + arms + '\n    IO.inspect(x)\n  end\n'),
+                     ('calendar_named_declared', '  def main() do\n    d: result[Date, string] = Date.from_iso8601("a")\n    IO.inspect(if System.argv() == [], do: d, else: error("no"))\n  end\n'),
+                     ('calendar_rebound', '  def main() do\n    d = Date.from_iso8601("a")\n    IO.inspect(d)\n    d: result[Date, string] = Date.from_iso8601("b")\n    IO.inspect(if System.argv() == [], do: d, else: error("no"))\n  end\n'),
+                     ('calendar_named_join', '  def main() do\n    d = Date.from_iso8601("a")\n    x: result[Date, string] = if System.argv() == [], do: d, else: error("no")\n    IO.inspect(x)\n  end\n'),
                      ('fetch_result', '  def pick(): option[integer] do\n    ' + arms + '\n  end\n\n  def main() do\n    IO.inspect(pick())\n  end\n'),
                      ('fetch_given', '  def shown(x: option[integer]): string do\n    inspect(x)\n  end\n\n  def main() do\n    IO.puts(shown(' + arms + '))\n  end\n'),
                      ('calendar_declared', '  def main() do\n    d: result[Date, string] = if System.argv() == [], do: Date.from_iso8601("a"), else: error("no")\n    IO.inspect(d)\n  end\n')]
