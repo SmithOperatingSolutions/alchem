@@ -2128,7 +2128,9 @@ defmodule AlchemTyping do
             # uses it: the value (present).
             # (And true and false where an atom is, as Elixir's are atoms:
             # the atom, Kernel._boolean_atom; a list of them, each.)
-            if (t == "option[" <> want <> "]" and present(c, e, "Kernel._present")) or (want == "option[" <> t <> "]" and present(c, e, "some")) or (want == "atom" and t == "boolean" and not Map.has_key?(scope, "#exact") and present(c, e, "Kernel._boolean_atom")) or (want == "list[atom]" and t == "list[boolean]" and not Map.has_key?(scope, "#exact") and present(c, e, "Kernel._boolean_atoms")) or maybe_switch(c, e, t, want) or switches_of(c, e, t, want) or present_switch(c, e, t, want) or plain_switch(c, e, t, want) or truthy_function(c, e, t, want, scope) do ok({want, next}) else
+            # (An atom where a guard asks for a boolean, when x: the clause
+            # is taken where it is true alone, as Elixir's, Kernel._true_atom.)
+            if (t == "option[" <> want <> "]" and present(c, e, "Kernel._present")) or (want == "boolean" and t == "atom" and c.guarding and present(c, e, "Kernel._true_atom")) or (want == "option[" <> t <> "]" and present(c, e, "some")) or (want == "atom" and t == "boolean" and not Map.has_key?(scope, "#exact") and present(c, e, "Kernel._boolean_atom")) or (want == "list[atom]" and t == "list[boolean]" and not Map.has_key?(scope, "#exact") and present(c, e, "Kernel._boolean_atoms")) or maybe_switch(c, e, t, want) or switches_of(c, e, t, want) or present_switch(c, e, t, want) or plain_switch(c, e, t, want) or truthy_function(c, e, t, want, scope) do ok({want, next}) else
             # A union that holds a value of the type found is what the
             # value is made, as Elixir takes 5 where a timeout is expected.
             case plain_variant(c, want, t) do
@@ -11851,6 +11853,13 @@ defmodule AlchemTyping do
         # a map there, are of the program's messages: told_given. Lists
         # of different elements that they do not tell apart: a list of
         # anything, genericlist:.)
+        # (true here and :a there: an atom, as Elixir's booleans are; and
+        # a list of them, a list of atoms.)
+        atoms = Enum.all?(given, fn t -> t in ["boolean", "atom"] end)
+        atom_lists = Enum.all?(given, fn t -> t in ["list[boolean]", "list[atom]"] end)
+        # (Of its own key, atoms:, under a union and a type variable a later
+        # call may note, 1 here: those stand over it, inferred.)
+        if atoms or atom_lists do note(c, Note.named("atoms:" <> key, [if atoms do "atom" else "list[atom]" end])) else
         if told_noted(c, fun, i, key, given) do true else
         # (Replies that are not all plain values, a list here and a tuple
         # there: of a union of them, written into the module: probe_noted.)
@@ -11859,6 +11868,7 @@ defmodule AlchemTyping do
         numbers = Enum.all?(given, fn t -> t in ["integer", "float", "Binary.switch"] end)
         if replies or numbers do note(c, Note.named("union:" <> key, ["Binary.switch"])) else
           if answering do Enum.all?(given, fn t -> note(c, Note.named("replytype:" <> key <> "\u{1F}" <> t, [t])) end) else note(c, Note.named("generic:" <> key, ["a"])) end
+        end
         end
         end
     end
@@ -14828,7 +14838,10 @@ defmodule AlchemTyping do
         end
         typ = case (if nil_joined do none else Map.get(names, "union:" <> n <> ":" <> Integer.to_string(i)) end) do
           some([union]) -> union
-          _ -> if mixed do "a" <> Integer.to_string(i + 1) else (if Map.has_key?(names, "genericlist:" <> n <> ":" <> Integer.to_string(i)) do (if Map.has_key?(names, "genericoption:" <> n <> ":" <> Integer.to_string(i)) and not Map.has_key?(names, "genericplain:" <> n <> ":" <> Integer.to_string(i)) do "list[option[a" <> Integer.to_string(i + 1) <> "]]" else "list[a" <> Integer.to_string(i + 1) <> "]" end) else Enum.at(given, i, "") end) end
+          _ -> if mixed do "a" <> Integer.to_string(i + 1) else (if Map.has_key?(names, "genericlist:" <> n <> ":" <> Integer.to_string(i)) do (if Map.has_key?(names, "genericoption:" <> n <> ":" <> Integer.to_string(i)) and not Map.has_key?(names, "genericplain:" <> n <> ":" <> Integer.to_string(i)) do "list[option[a" <> Integer.to_string(i + 1) <> "]]" else "list[a" <> Integer.to_string(i + 1) <> "]" end) else (case Map.get(names, "atoms:" <> n <> ":" <> Integer.to_string(i)) do
+            some([atoms]) -> atoms
+            _ -> Enum.at(given, i, "")
+          end) end) end
         end
         # (A union the module declares of the clauses' shapes stands over
         # the atom a clause's :leaf gave it.)
