@@ -494,6 +494,7 @@ def client_cases():
     for group in ('prime256v1','secp384r1','secp521r1','X25519'):
         case(f'1.3 group {group}',dict(p256,groups=group),['tcp','A',root,'-','-'],FINE)
         case(f'1.2 group {group}',dict(rsa,groups=group,maxv=T12),['tcp','A',root,'-','-'],FINE)
+    case('https redirect keeps CA and signed query',dict(rsa,redirect=True),['http','A',root,'-','-'],'200 "hi\\n"')
     case('200000 bytes 1.3',dict(rsa,big=True),['big','A',root,'-','-'],'ok({}) | true | error("closed")')
     case('200000 bytes 1.2 cbc',dict(rsa,big=True,maxv=T12,ciphers='ECDHE-RSA-AES256-SHA'),['big','A',root,'-','-'],'ok({}) | true | error("closed")')
     case('200000 bytes 1.2 chacha',dict(rsa,big=True,maxv=T12,ciphers='ECDHE-RSA-CHACHA20-POLY1305'),['big','A',root,'-','-'],'ok({}) | true | error("closed")')
@@ -534,7 +535,7 @@ def client_cases():
     return cases
 
 
-def serving(directory,chain,key,minv=None,maxv=None,ciphers=None,suites=None,groups=None,plain=None,verify=None,silent=False,big=False):
+def serving(directory,chain,key,minv=None,maxv=None,ciphers=None,suites=None,groups=None,plain=None,verify=None,silent=False,big=False,redirect=False):
     """A server of Python's ssl module on a port of its own: the listening socket."""
     context=ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     context.load_cert_chain(str(directory/chain),str(directory/key))
@@ -577,7 +578,11 @@ def serving(directory,chain,key,minv=None,maxv=None,ciphers=None,suites=None,gro
                 return
             data=secured.recv(65536)
             while big and not data.endswith(b'\n'):data+=secured.recv(65536)
-            if data.startswith(b'GET '):secured.sendall(b'HTTP/1.1 200 OK\r\nContent-Length: 3\r\nConnection: close\r\n\r\nhi\n')
+            if redirect and data.startswith(b'GET /x '):
+                secured.sendall(b'HTTP/1.1 302 Found\r\nLocation: /asset?sig=a%2Bb%3D&name=x%2Fy\r\nContent-Length: 0\r\nConnection: close\r\n\r\n')
+            elif redirect and not data.startswith(b'GET /asset?sig=a%2Bb%3D&name=x%2Fy '):
+                secured.sendall(b'HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\nConnection: close\r\n\r\n')
+            elif data.startswith(b'GET '):secured.sendall(b'HTTP/1.1 200 OK\r\nContent-Length: 3\r\nConnection: close\r\n\r\nhi\n')
             else:secured.sendall(b'pong: '+data)
             try:secured.unwrap()
             except (ssl.SSLError,OSError):pass
