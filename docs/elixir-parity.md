@@ -162,10 +162,9 @@ Where the first implementation, a compiler written in Go, and Elixir disagreed, 
 - A field can be read directly after a struct update, including a numeric field such as `%{p | x: 1.5}.x`.
 - Helper modules in a test file can come before or after the test module.
 - An integer and a float never match in strict membership, deletion and map key lookups. A lookup such as `Enum.member?(Enum.reverse(numbers), 1)` evaluates its arguments even when the elements are floats. A stream is traversed on a miss.
+- A map with keys of one type can hold several plain value types. For `%{"n" => 1.5, "s" => "t"}`, Alchem infers a union of float and string for the values.
 
 What is still different, to be done:
-
-- A map written with values of several plain types under keys of one (`%{"n" => 1.5, "s" => "t"}`) is refused with its place, unless the program also holds a list of several plain types; Elixir takes it.
 
 - A `case`'s arm of a number pinned against one of the other kind (`^f` of a float over an integer) never matches; `^y = x` and `match?(^y, x)` of the two are refused with their place, where Elixir raises `MatchError` and gives `false`. `List.keyfind` and `List.keymember?` of a key of the other kind, which Elixir finds by value, are refused.
 - `assert_received` and `refute_received` bind none of their pattern's names after them, and their failure says less than ExUnit's (the mailbox, and what matched).
