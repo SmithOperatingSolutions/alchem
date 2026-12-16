@@ -134,6 +134,18 @@ what it took of the processors and the share of the library it ran, and
 holds every floor but that of TLS. The workflows' jobs start every server
 and hold that floor too.
 
+The TLS gate checks for curl with HTTP/2 and curve selection and for
+OpenSSL with TLS 1.3 KeyUpdate. On macOS it also looks for Homebrew
+`curl` and `openssl@3` under `/opt/homebrew` and `/usr/local`. It prints
+the selected paths or the missing capability. Both clients are required
+on GitHub Actions.
+
+For a local `gaps` timeout, the error names the numbered program in
+`harness/gaps-cases.json.xz` and its source size. Run the gate alone with
+`ALCHEM_GATE_THREADS=1` to isolate contention. The per-program timeout
+stays at 120 seconds. The macOS CI shards omit this Linux gate because
+large binaries also need signing on macOS.
+
 ### Where a check's time goes
 
 A gate's time is mostly `alchem check` and `alchem build` run thousands of

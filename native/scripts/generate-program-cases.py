@@ -29,8 +29,8 @@ the pinned command is an error: it is mended, not written down.
 case that is an Elixir program once its types are taken away (the twin of
 scripts/record-program-cases.py) is given to Elixir; it prints, smallest
 first, the cases ALCHEM prints otherwise than Elixir, and --keep writes
-each to DIR. It fails where a case gives another value than Elixir's, or
-fails where Elixir gives one, or the other way round; a case where both
+each to DIR. A different result or exception type fails the run, as does a case that
+fails where Elixir gives a value, or the other way round; a case where both
 fail and only the message differs, or an integer past 64 bits fails in
 alchem where Elixir's grows (a documented difference), is shown and does
 not fail it. What ALCHEM refuses is not compared, and neither is a case
@@ -437,7 +437,7 @@ class Make:
                 return lines
 
 
-def program(cases):
+def program(cases, kinds=False):
     """The program of [(number, lines)], and for each line the case it is of."""
     out = ['defmodule Cases do'] + PRELUDE.split('\n')
     of = {}
@@ -446,7 +446,8 @@ def program(cases):
         out += [f'  def c{number}(): string do'] + ['    ' + part for line in lines for part in line.split('\n')] + ['  end', '']
         for i in range(first, len(out)):
             of[i + 1] = number
-    out += ['  def shown(n: integer, f: fn[string]): tuple[] do', '    text = try do', '      f()', '    rescue', '      e -> "failed: " <> Exception.message(e)', '    end', '    IO.puts("#{n} " <> inspect(text))', '    {}', '  end', '', '  def main() do']
+    failure = '"failed: " <> ' + ('inspect(e.__struct__) <> ": " <> ' if kinds else '') + 'Exception.message(e)'
+    out += ['  def shown(n: integer, f: fn[string]): tuple[] do', '    text = try do', '      f()', '    rescue', '      e -> ' + failure, '    end', '    IO.puts("#{n} " <> inspect(text))', '    {}', '  end', '', '  def main() do']
     out += [f'    shown({number}, fn -> c{number}() end)' for number, _ in cases]
     out += ['    IO.puts("end")', '  end', 'end', '']
     return '\n'.join(out), of
@@ -467,12 +468,12 @@ def command(tool, verb, text, *more, timeout=300):
         return run.returncode, run.stdout, (run.stdout + run.stderr).replace(str(path), 'm.alc')
 
 
-def taken(pinned, cases, refused=None):
+def taken(pinned, cases, refused=None, kinds=False):
     """The cases the pinned compiler takes, and what it prints for each. Those
     its check refuses are added to refused, when given."""
     cases = list(cases)
     for _ in range(4 * len(cases)):
-        text, of = program(cases)
+        text, of = program(cases, kinds)
         status, _, said = command(pinned, 'check', text)
         if status == 0:
             break
@@ -485,7 +486,7 @@ def taken(pinned, cases, refused=None):
         cases = [c for c in cases if c[0] != number]
     if not cases:
         return [], {}
-    status, out, said = command(pinned, 'run', program(cases)[0])
+    status, out, said = command(pinned, 'run', program(cases, kinds)[0])
     if status == 0 and out.endswith('end\n'):
         # A case that makes a text of megabytes is about memory.
         # One that ends in a panic of the pinned runtime is a fault of it.
@@ -495,7 +496,7 @@ def taken(pinned, cases, refused=None):
         return [], {}
     # A case ends the program, or Go refuses what the check took.
     half = len(cases) // 2
-    (a, x), (b, y) = taken(pinned, cases[:half], refused), taken(pinned, cases[half:], refused)
+    (a, x), (b, y) = taken(pinned, cases[:half], refused, kinds), taken(pinned, cases[half:], refused, kinds)
     return a + b, {**x, **y}
 
 
@@ -536,9 +537,15 @@ def batches(pinned, count, seed, refused=None, kept=False):
     functions = library(None if kept else pinned)
     def one(k):
         make = Make(f'{seed}/{k}', functions)
-        return taken(pinned, [(k * BATCH + i, make.case()) for i in range(BATCH)], refused)
+        return taken(pinned, [(k * BATCH + i, make.case()) for i in range(BATCH)], refused, kinds=kept)
     with ThreadPoolExecutor(os.cpu_count() or 4) as pool:
         return list(pool.map(one, range((count + BATCH - 1) // BATCH)))
+
+
+def failure_kind(answer):
+    """Search failures carry the exception name before the message."""
+    match = re.match(r'"failed: ([A-Za-z0-9_.]+): ', answer or '')
+    return match[1] if match else None
 
 
 def sorted_differences(differ, recorder=None):
@@ -553,12 +560,12 @@ def sorted_differences(differ, recorder=None):
     makes: what it gives instead is what the overflow led to, as a try's
     rescue that gives another value where Enum.sum or Enum.product went
     past 64 bits."""
-    said = [d for d in differ if all(str(text).startswith('"failed: ') for text in d[2:])]
-    said += [d for d in differ if d not in said and (d[3] == '"failed: integer overflow"' or past_64_bits(d[2]))]
+    said = [d for d in differ if failure_kind(d[2]) and failure_kind(d[2]) == failure_kind(d[3])]
+    said += [d for d in differ if d not in said and (d[3] == '"failed: RuntimeError: integer overflow"' or (not failure_kind(d[2]) and past_64_bits(d[2])))]
     if recorder:
         candidates = [(n, lines) for n, lines, _, _ in differ if n not in {d[0] for d in said}
                       and re.search(r'Enum\.(?:sum|product)\b', '\n'.join(lines))]
-        replay = recorder.elixir_answers(candidates, replay=True)
+        replay = recorder.elixir_answers(candidates, replay=True, kinds=True)
         said += [d for d in differ if d not in said and replay.get(str(d[0])) == ('gave', d[3])]
     return [d for d in differ if d not in said], said
 
@@ -570,9 +577,12 @@ def past_64_bits(answer):
 
 
 def sorted_examples(recorder):
-    told = (1, [], '"failed: no match"', '"failed: no match of right hand side"')
-    grown = (2, [], '"18446744073709551616"', '"failed: integer overflow"')
-    unprinted = (3, [], '"ok"', '"failed: integer overflow"')
+    kind = (12, [], '"failed: ArgumentError: same"', '"failed: RuntimeError: same"')
+    zone = (13, [], '"failed: ArgumentError: cannot build datetime"', '"failed: RuntimeError: unknown time zone"')
+    assert sorted_differences([kind, zone]) == ([kind, zone], [])
+    told = (1, [], '"failed: MatchError: no match"', '"failed: MatchError: no match of right hand side"')
+    grown = (2, [], '"18446744073709551616"', '"failed: RuntimeError: integer overflow"')
+    unprinted = (3, [], '"ok"', '"failed: RuntimeError: integer overflow"')
     value = (4, [], '"true"', '"false"')
     rescued = (5, ['(try do', '  Enum.sum([9223372036854775807, 9223372036854775807])', 'rescue', '  _ -> 0', 'end)'], '"18446744073709551614"', '"0"')
     held = (6, [], '"{-9223372036854775809, :a}"', '"{0, :a}"')
@@ -611,11 +621,11 @@ def against_elixir(alchem, count, seed, keep=None):
     given = {n: text for _, answers in made for n, text in answers.items()}
     parts = [cases[i:i + 64] for i in range(0, len(cases), 64)]
     with ThreadPoolExecutor(max(1, (os.cpu_count() or 4) // 2)) as pool:
-        found = {n: f for part in pool.map(recorder.elixir_answers, parts) for n, f in part.items()}
+        found = {n: f for part in pool.map(lambda part: recorder.elixir_answers(part, kinds=True), parts) for n, f in part.items()}
     asked = [(n, lines) for n, lines in cases if found.get(str(n), ('', ''))[0] == 'gave']
     differ = sorted([(n, lines, found[str(n)][1], given.get(str(n))) for n, lines in asked if given.get(str(n)) != found[str(n)][1]], key=lambda d: sum(map(len, d[1])))
     wrong, said = sorted_differences(differ, recorder)
-    print(f'{len(cases)} of {count} cases are programs alchem takes; {len(asked)} of them are Elixir programs; {len(wrong)} give another value, and {len(said)} fail as Elixir does but say otherwise')
+    print(f'{len(cases)} of {count} cases are programs alchem takes; {len(asked)} of them are Elixir programs; {len(wrong)} give another value or exception type, and {len(said)} differ in wording or integer range')
     if len(cases) * 2 < count:
         raise SystemExit('fewer than half are programs: the generator or alchem is at fault')
     for n, lines, wanted, got in wrong + said:
@@ -625,7 +635,7 @@ def against_elixir(alchem, count, seed, keep=None):
         print('  alchem:', got)
         if keep:
             keep.mkdir(parents=True, exist_ok=True)
-            (keep / f'{seed}-{n}.alc').write_text(program([(n, lines)])[0])
+            (keep / f'{seed}-{n}.alc').write_text(program([(n, lines)], kinds=True)[0])
     return 1 if wrong else 0
 
 

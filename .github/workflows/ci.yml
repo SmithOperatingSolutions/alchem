@@ -45,15 +45,48 @@ jobs:
           cargo +stable clippy --locked --all-targets -- -D clippy::correctness -D clippy::suspicious
           cargo +stable test --locked
 
+  rust-security:
+    name: Playground Rust security
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: native/playground/emu
+          persist-credentials: false
+      # Default setup covers the other languages and blocks CodeQL uploads.
+      # Run the Rust bundle locally and keep the report with this run.
+      - name: Scan the emulator with CodeQL
+        working-directory: native/playground/emu
+        run: |
+          set -euo pipefail
+          rustup component add rust-src
+          curl -fsSL --retry 3 'https://github.com/github/codeql-action/releases/download/codeql-bundle-v2.27.7/codeql-bundle-rust-linux64.tar.zst' -o "$RUNNER_TEMP/rust.tar.zst"
+          echo "dd26c2b3ac35582b6001b67a55165fc335f9678ca01634bf050688d3f4ed5ed9  $RUNNER_TEMP/rust.tar.zst" | sha256sum --check
+          tar --zstd -xf "$RUNNER_TEMP/rust.tar.zst" -C "$RUNNER_TEMP"
+          cli="$RUNNER_TEMP/codeql/codeql"
+          db="$RUNNER_TEMP/rust-db"
+          "$cli" database create "$db" --language=rust --build-mode=none
+          "$cli" database analyze "$db" rust-security-extended.qls --format=sarif-latest --output="$RUNNER_TEMP/rust.sarif"
+          jq -e '(.runs | length) > 0 and all(.runs[]; (.tool.driver.rules | length) > 0 and (.results | length) == 0)' "$RUNNER_TEMP/rust.sarif"
+      - name: Keep the security report
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: rust-security
+          path: ${{ runner.temp }}/rust.sarif
+          if-no-files-found: error
+
   test:
     name: test
     if: always()
-    needs: [runners, emulator]
+    needs: [runners, emulator, rust-security]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - name: Require both checks to pass
+      - name: Require all checks to pass
         env:
           RUNNERS_RESULT: ${{ needs.runners.result }}
           EMULATOR_RESULT: ${{ needs.emulator.result }}
-        run: test "$RUNNERS_RESULT" = success && test "$EMULATOR_RESULT" = success
+          SECURITY_RESULT: ${{ needs.rust-security.result }}
+        run: test "$SECURITY_RESULT" = success && test "$RUNNERS_RESULT" = success && test "$EMULATOR_RESULT" = success

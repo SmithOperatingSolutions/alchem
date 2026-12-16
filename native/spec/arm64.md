@@ -101,9 +101,11 @@ values; X30 is the link register.
   body ends in `adc` or `sbb`, entered after logic or an addition) is
   reached with the carry in one sense, a subtraction's, on every path: a
   jump to it and the instruction before it turn ARM's C over when it is an
-  addition's (`mrs`, `eor`, `msr`). Both translations do this; the
-  compiler's finds such targets as their jumps are met and scans the
-  function once more when one of them is a loop's head.
+  addition's (`mrs`, `eor`, `msr`). Both translations do this. The
+  compiler records such targets in the entries for their jumps, sorts
+  the offsets and, if any were found, scans again with binary search.
+  This covers backward jumps without copying the targets into each
+  instruction's state in functions with thousands of clauses.
 - A system call goes through one routine (`x86_syscall`, scripts/x86-to-arm64.py)
   that moves x86-64's arguments to ARM64's, maps the call's number and keeps
   the registers x86-64 keeps. The collector holds it; the word at 0x400420
