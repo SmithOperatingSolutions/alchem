@@ -7731,7 +7731,8 @@ defmodule AlchemTyping do
     args = its(e, "Args")
     falsely = ["Enum.member?", "MapSet.member?", "Map.has_key?"]
     kept = ["List.delete", "Map.delete", "MapSet.delete"]
-    if not (name in falsely or name in kept or name == "Map.get") or Map.has_key?(c.functions, name) or truth(e, "Piped") or length(args) < 2 or length(args) > 3 or (length(args) == 3 and name != "Map.get") do none else
+    pairs = name in ["List.keyfind", "List.keymember?"]
+    if not (name in falsely or name in kept or name == "Map.get" or pairs) or Map.has_key?(c.functions, name) or truth(e, "Piped") or length(args) < 2 or length(args) > 3 or (length(args) == 3 and name != "Map.get") do none else
       first = hd(args)
       case {quietly(c, first, scope, "", f), quietly(c, Enum.at(args, 1, nojson()), scope, "", f)} do
         {some(holder), some(sought)} ->
@@ -7742,9 +7743,19 @@ defmodule AlchemTyping do
               none -> ""
             end
           end
-          if not kinds_apart?(within, sought) do none else
+          # Pair lookups compare keys by value, unlike membership.
+          key = if pairs do
+            case tuple_elems(within) do
+              some([k, _]) -> k
+              _ -> ""
+            end
+          else within end
+          if not kinds_apart?(key, sought) do none else
             valued = Enum.at(parts, 1, "")
             {helper, result} = cond do
+              pairs ->
+                suffix = if key == "integer" do "if" else "fi" end
+                if name == "List.keyfind" do {"Kernel._keyfind_" <> suffix, "option[" <> within <> "]"} else {"Kernel._keymember_" <> suffix, "boolean"} end
               head == "stream" -> {"Kernel._never_stream", "boolean"}
               name in falsely -> {"Kernel._never_member", "boolean"}
               name in kept -> {"Kernel._former", holder}
@@ -14357,6 +14368,12 @@ defmodule AlchemTyping do
                   # of its own at each place, as it takes no name bound
                   # twice where a rebinding is not named anew.)
                   if tx(g(s, "Pattern"), "Kind") == "wildcard" do note(c, Note.tagged(current_source(c), num(s, "Line"), num(s, "Column"), "_w" <> Integer.to_string(num(s, "Line")) <> "_" <> Integer.to_string(num(s, "Column")) <> "__", -4)) end
+                  # A pin of the other numeric kind fails at run time. Ask
+                  # for the binding's typed MatchError, including its term.
+                  pin = g(s, "Pattern")
+                  if tx(pin, "Kind") == "pin" and kinds_apart?(Map.get(scope, tx(pin, "Name"), ""), typ) do
+                    note(c, Note.tagged(current_source(c), num(pin, "Line"), num(pin, "Column"), "binding", -109))
+                  end
                   case pattern(c, bound_option(c, s, typ), typ, scope, scope) do
                     error(stop) -> error(mark(stop, next))
                     ok({_, bound}) ->
@@ -14952,13 +14969,7 @@ defmodule AlchemTyping do
   # compiler is given it as _ when false (-56), an arm no value takes.
   def unpinned(c: Ctx, s: AlchemJson.J, arm: AlchemJson.J, typ: string, scope: map[string, string]): AlchemJson.J do
     pj = g(arm, "Pattern")
-    # (Not the case match?(^f, x) is read as, which stands where the
-    # match? does: that is refused with its place, as before.)
-    made = case its(arm, "Body") do
-      [first | _] -> num(first, "Line") == num(s, "Line") and num(first, "Column") == num(s, "Column")
-      [] -> false
-    end
-    if tx(pj, "Kind") != "pin" or made or tx(s, "Name") != "" or not AlchemJson.null?(g(arm, "Guard")) or not kinds_apart?(Map.get(scope, tx(pj, "Name"), ""), typ) do arm else
+    if tx(pj, "Kind") != "pin" or tx(s, "Name") != "" or not AlchemJson.null?(g(arm, "Guard")) or not kinds_apart?(Map.get(scope, tx(pj, "Name"), ""), typ) do arm else
       note(c, Note.tagged(current_source(c), num(pj, "Line"), num(pj, "Column"), "pin\u{1F}_ when false", -56))
       never = expression("literal", pj, [{"Value", AlchemJson.put_all(AlchemParse.literal("boolean"), [{"Boolean", AlchemJson.bool(false)}])}])
       AlchemJson.put_all(arm, [{"Pattern", AlchemJson.put(pj, "Kind", AlchemJson.str("wildcard"))}, {"Guard", never}])

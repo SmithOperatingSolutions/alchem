@@ -238,7 +238,7 @@ defmodule AlchemTagged do
           end
           {calls, keyed} = lookup_edits(text, starts, lookups, Enum.uniq(scopes))
           {bindings, matched} = if ("MatchError" in words or kind == "binding") and not ("MatchError" in names) do
-            handlers = if kind != "" do [] else Enum.uniq(Enum.flat_map(units, fn unit -> handler_scopes(text, starts, unit, "MatchError") end)) end
+            handlers = if kind != "" and kind != "binding" do [] else Enum.uniq(Enum.flat_map(units, fn unit -> handler_scopes(text, starts, unit, "MatchError") end)) end
             # A call in the protected body can fail in another function.
             direct = Enum.flat_map(units, fn unit -> match_values(text, starts, unit, handlers, false) end)
             placed = if direct != [] do direct else
@@ -277,8 +277,15 @@ defmodule AlchemTagged do
               pat = AlchemLexer.part(source, a, b)
               take = " do " <> fresh <> " = " <> pat <> " -> " <> fresh
               name = handler_name(handlers, first, "MatchError")
-              fail = "; " <> fresh <> " -> raise(" <> name <> ", term: " <> fresh <> ", message: \"no match of right hand side value: \" <> inspect(" <> fresh <> ")) end"
-              [{name, [%Edit{start: first, stop: first, text: "case "}, %Edit{start: last, stop: last, text: take <> fail}]}]
+              failure = "raise(" <> name <> ", term: " <> fresh <> ", message: \"no match of right hand side value: \" <> inspect(" <> fresh <> ")) end"
+              if text(p, "Kind") == "pin" do
+                # A pin binds no names. Test it as a case arm, keeping
+                # the original value for both success and MatchError.
+                tail = " do " <> fresh <> " -> case " <> fresh <> " do " <> pat <> " -> " <> fresh <> "; _ -> " <> failure <> " end"
+                [{name, [%Edit{start: a, stop: b, text: "_"}, %Edit{start: first, stop: first, text: "case "}, %Edit{start: last, stop: last, text: tail}]}]
+              else
+                [{name, [%Edit{start: first, stop: first, text: "case "}, %Edit{start: last, stop: last, text: take <> "; " <> fresh <> " -> " <> failure}]}]
+              end
             end
           end
         end)
@@ -1973,7 +1980,7 @@ defmodule AlchemTagged do
     # its end, as the gathering function places those of <<...>>.
     ending = trimmed_end(text, 0, byte_size(text)) - 3
     laid = laid_edits(text, starts, some(tree), Enum.filter(here, fn {_, _, _, _, fields} -> fields == -34 end), ending)
-    keyword_if_edits(text, starts, tree, exprs) ++ laid ++ fetch_edits(text, starts, Enum.filter(here, fn {_, _, _, how, fields} -> fields == -34 and String.starts_with?(how, "fetch\u{1E}") end), module, tables) ++ capture_edits(text, starts, tree, exprs, Enum.flat_map(here, fn {_, l, k, made, fields} -> if fields == -80 do [{l, k, Enum.map(String.split(made, "\u{1E}"), fn typ -> compiled_type(typ, module, tables) end)}] else [] end end)) ++ thunk_edits(text, starts, Enum.filter(here, fn {_, _, _, _, fields} -> fields == -40 or fields == -41 end), module, tables) ++ option_edits(text, starts, Enum.filter(here, fn {_, _, _, _, fields} -> fields == -43 end)) ++ record_edits(text, starts, Enum.filter(here, fn {_, _, _, _, fields} -> fields == -44 end)) ++ record_call_edits(text, starts, tree, exprs, Enum.filter(here, fn {_, _, _, _, fields} -> fields == -46 end), module) ++ char_edits(text, starts) ++ listener_edits(text, starts, exprs, Enum.filter(here, fn {_, _, _, _, fields} -> fields == -47 end), module, tables) ++ with_else_edits(text, starts, tree, exprs, Enum.filter(here, fn {_, _, _, _, fields} -> fields == -48 end), module, tables) ++ logic_edits(text, starts, exprs, here) ++ renamed_edits(text, starts, Enum.filter(here, fn {_, _, _, _, fields} -> fields == -93 end)) ++ settled_edits(text, starts, exprs, Enum.filter(here, fn {_, _, _, _, fields} -> fields == -56 end)) ++ pattern_edits(text, starts, Enum.filter(here, fn {_, _, _, _, fields} -> fields == -58 end), module, tables) ++ posix_edits(text, starts, Enum.filter(here, fn {_, _, _, _, fields} -> fields == -59 end)) ++ zip_edits(text, starts, tree)
+    keyword_if_edits(text, starts, tree, exprs) ++ laid ++ fetch_edits(text, starts, Enum.filter(here, fn {_, _, _, how, fields} -> fields == -34 and String.starts_with?(how, "fetch\u{1E}") end), module, tables) ++ capture_edits(text, starts, tree, exprs, Enum.flat_map(here, fn {_, l, k, made, fields} -> if fields == -80 do [{l, k, Enum.map(String.split(made, "\u{1E}"), fn typ -> compiled_type(typ, module, tables) end)}] else [] end end)) ++ thunk_edits(text, starts, Enum.filter(here, fn {_, _, _, _, fields} -> fields == -40 or fields == -41 end), module, tables) ++ option_edits(text, starts, Enum.filter(here, fn {_, _, _, _, fields} -> fields == -43 end)) ++ record_edits(text, starts, Enum.filter(here, fn {_, _, _, _, fields} -> fields == -44 end)) ++ record_call_edits(text, starts, tree, exprs, Enum.filter(here, fn {_, _, _, _, fields} -> fields == -46 end), module) ++ char_edits(text, starts) ++ listener_edits(text, starts, exprs, Enum.filter(here, fn {_, _, _, _, fields} -> fields == -47 end), module, tables) ++ with_else_edits(text, starts, tree, exprs, Enum.filter(here, fn {_, _, _, _, fields} -> fields == -48 end), module, tables) ++ logic_edits(text, starts, exprs, here) ++ renamed_edits(text, starts, Enum.filter(here, fn {_, _, _, _, fields} -> fields == -93 end)) ++ settled_edits(text, starts, exprs, Enum.filter(here, fn {_, _, _, how, fields} -> fields == -56 and not String.starts_with?(how, "pin\u{1F}") end)) ++ pattern_edits(text, starts, Enum.filter(here, fn {_, _, _, _, fields} -> fields == -58 end), module, tables) ++ posix_edits(text, starts, Enum.filter(here, fn {_, _, _, _, fields} -> fields == -59 end)) ++ zip_edits(text, starts, tree)
   end
   # Enum.zip([a, b]) and the like, as AlchemLower.desugar_zips makes them:
   # the call's name, and the list's brackets left out.
@@ -3387,7 +3394,10 @@ defmodule AlchemTagged do
     # (opts[:key] is written anew whole, a name and an atom: before the
     # wraps, which stand around it.)
     keyed = keyed_edits(text, starts, exprs, Enum.filter(Enum.uniq(here), fn {_, _, _, _, fields} -> (fields <= -67 and fields >= -71) or fields == -60 end), module, tables)
-    all = declarations ++ kept ++ calls ++ modules ++ options ++ keyed ++ emptied_edits(text, starts, here) ++ port_edits(text, starts, here) ++ wraps ++ serving ++ impl_edits(text) ++ somed_edits(text, starts, here) ++ led_edits(text, starts, here)
+    # match? copies its pattern into a case. Give it the pin edit
+    # before that copy, so the two edits never overlap.
+    pins = settled_edits(text, starts, exprs, Enum.filter(here, fn {_, _, _, how, fields} -> fields == -56 and String.starts_with?(how, "pin\u{1F}") end))
+    all = pins ++ declarations ++ kept ++ calls ++ modules ++ options ++ keyed ++ emptied_edits(text, starts, here) ++ port_edits(text, starts, here) ++ wraps ++ serving ++ impl_edits(text) ++ somed_edits(text, starts, here) ++ led_edits(text, starts, here)
     outside = Enum.filter(all, fn e -> rescued_bind?(e) or not Enum.any?(settled, fn s -> e.start >= s.start and e.stop <= s.stop and not (e.start == s.start and e.stop == s.stop) and not closes_before?(e, s) and not wraps_settled?(e, s, all) end) end)
     # (%Name{...} written as the struct's whole name, which a function a
     # pattern is made into is given too.)
