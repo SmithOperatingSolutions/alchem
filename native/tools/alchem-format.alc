@@ -873,8 +873,11 @@ defmodule AlchemFormat do
     op = tx(e, "Op")
     shown = written_op(e)
     {lp, rp} = binary_least(e)
-    parts = chained(e, op)
-    breaks = chain_breaks(e, op)
+    # Comparisons are not associative. Keep (a == b) == c in two
+    # operands so fit_left retains the inner comparison's brackets.
+    comparison = precedence(op) == precedence("==")
+    parts = if comparison do [g(e, "Left"), g(e, "Right")] else chained(e, op) end
+    breaks = if comparison do [truth(e, "Broken")] else chain_breaks(e, op) end
     first_text = fit_left(hd(parts), n, used, lp)
     {text, _} = Enum.reduce(Enum.zip(tl(parts), breaks), {first_text, column_after(first_text, used)}, fn {part, broke}, {sofar, col} ->
       one = within(part, n + 1, rp)
@@ -1150,7 +1153,7 @@ defmodule AlchemFormat do
   # --- the module ---------------------------------------------------------------------
 
   def format(source: string): result[string, string] do
-    case AlchemParse.parse(source) do
+    case AlchemParse.parse_format(source) do
       ok(tree) ->
         blanks = blank_lines(source)
         ok(shebang_kept(source, module_text(kept_forms(spaced(marked(tree, broken_places(source)), blanks), String.split(source, "\n"), blanks))))
@@ -1333,7 +1336,8 @@ defmodule AlchemFormat do
           AlchemJson.J.object(fs) -> AlchemJson.J.object(fs ++ [{"OneLine", AlchemJson.bool(one)}, {"Joined", AlchemJson.bool(joined)}])
           other -> other
         end
-        [marked | forms_marked(rest, lines, blanks, key)]
+        nested = if present?(g(f, "Nested")) do AlchemJson.put(marked, "Nested", kept_forms(g(f, "Nested"), lines, blanks)) else marked end
+        [nested | forms_marked(rest, lines, blanks, key)]
     end
   end
   # The first line of what is written for a function: its line, or the
@@ -1622,7 +1626,8 @@ defmodule AlchemFormat do
         # (Functions written one after another stay so where each is a
         # line of its own; one of several lines has a blank line on each
         # side, as Elixir's formatter gives it.)
-        own = function_text(f, length(open1) + 1)
+        nested = g(f, "Nested")
+        own = if present?(nested) do "" else function_text(f, length(open1) + 1) end
         joined = if i == 0 do truth(f, "Joined") else truth(f, "Joined") and done != [] and one_line?(own) and ends_one_line?(hd(done)) end
         gap = if (i > 0 or before) and not joined do "\n" else "" end
         started = if block_name != implementing and block_name != "" do remarks(note(p, "impl:" <> block_name), 1) <> "  defimpl " <> tx(f, "Protocol") <> ", for: " <> written_type(f, "For") <> " do\n" else "" end
@@ -1630,7 +1635,12 @@ defmodule AlchemFormat do
         {described, open2} = open_describes(p, open1, Enum.drop(path, shared), [])
         d = length(open2) + 1 + inner
         lead = remarks(lines_of(f, "Comments"), d) <> docstring("doc", tx(f, "Doc"), d) <> impl_marks(p, i, 0, d) <> remarks(note(p, line_key("documented:", f)), d)
-        text = closed <> ended <> gap <> started <> described <> lead <> function_text(f, length(open2) + 1)
+        body = if present?(nested) do
+          Enum.map_join(String.split(module_text(nested), "\n"), "\n", fn line -> if line == "" do "" else indent(d) <> line end end)
+        else
+          if open1 == open2 do own else function_text(f, length(open2) + 1) end
+        end
+        text = closed <> ended <> gap <> started <> described <> lead <> body
         functions_text(p, rest, i + 1, before, open2, block_name, [text | done])
     end
   end

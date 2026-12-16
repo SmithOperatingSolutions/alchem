@@ -106,6 +106,7 @@ defmodule AlchemParse do
     capture: integer
     comments: list[AlchemLexer.Comment]
     keep: boolean
+    formatting: boolean = false
     tags: list[string]
     trying: integer
     source: string
@@ -1589,7 +1590,9 @@ end
           end
         end
       else
-        with ok({name, p1}) <- expect(p, "identifier", "") do
+        # Formatting keeps the operator reference that a build expands.
+        operator = p.formatting and next.kind == "operator" and ahead(p, 1).text == "/" and ahead(p, 2).kind == "integer"
+        with ok({name, p1}) <- expect(p, if operator do "operator" else "identifier" end, "") do
           ref = set(e, [{"Kind", s("funcref")}, {"Name", s(name.text)}])
           slash = peek(p1)
           if slash.kind == "operator" and slash.text == "/" and ahead(p1, 1).kind == "integer" do
@@ -1706,7 +1709,11 @@ end
       end
     else ok({named, p1}) end
   end
-  def name(p: P, t: AlchemLexer.Token, e: AlchemJson.J): result[tuple[AlchemJson.J, P], string] do
+  def name(given: P, token: AlchemLexer.Token, e: AlchemJson.J): result[tuple[AlchemJson.J, P], string] do
+    # Kernel.+(n) in a pipe is a call as written, before kernel_piped.
+    {p, t} = if given.formatting and token.text == "Kernel." and peek(given).kind == "operator" and ahead(given, 1).kind == "(" do
+      {adv(given), %AlchemLexer.Token{token | text: token.text <> peek(given).text}}
+    else {given, token} end
     if t.text == "true" or t.text == "false" do
       ok({set(e, [{"Kind", s("literal")}, {"Value", set(literal("boolean"), [{"Boolean", b(t.text == "true")}])}]), p})
     else if t.text == "nil" do ok({set(e, [{"Kind", s("literal")}, {"Value", set(literal("atom"), [{"Text", s("nil")}])}]), p}) else
@@ -3917,6 +3924,22 @@ end
     {found_doc, p0} = before(p, keyword)
     {doc, p1} = if after_doc do {[], note_as(p0, "documented:#{keyword.line}", found_doc)} else {found_doc, p0} end
     m0 = if doc != [] do %M{m | docs: [{length(m.types), m.made, doc} | m.docs]} else m end
+    if p1.formatting and keyword.text == "defmodule" do
+      # Keep the module at its place among the definitions. Its comments
+      # and attributes belong to its own program, with its own notes.
+      with ok(inner) <- descend(p1),
+           ok({child, after}) <- module_decl(%P{inner | noted: [], tags: []}, []) do
+        entry = added(function(keyword.line, keyword.column), [{"Nested", program(child, after)}])
+        outer = %P{after | depth: p1.depth, noted: p1.noted, tags: p1.tags}
+        declarations(outer, %M{m0 | functions: [entry | m0.functions], made: m0.made + 1}, false)
+      else
+        error(why) -> error(why)
+      end
+    else
+      declaration(p1, m0, keyword, doc)
+    end
+  end
+  def declaration(p1: P, m0: M, keyword: AlchemLexer.Token, doc: list[string]): result[tuple[M, P], string] do
     next = ahead(p1, 1)
     if keyword.text == "import" and next.kind == "string" do
       value = unquote(next.text)
@@ -4596,41 +4619,56 @@ end
     parse_state_kept(written, keep, AlchemLexer.unscanned())
   end
   def parse_state_kept(written: string, keep: boolean, kept: AlchemLexer.Scanned): result[tuple[AlchemJson.J, P], string] do
+    read_source(written, keep, kept, false)
+  end
+  def parse_format(source: string): result[AlchemJson.J, string] do
+    case read_source(source, true, AlchemLexer.unscanned(), true) do
+      ok({tree, _}) -> ok(tree)
+      error(why) -> error(why)
+    end
+  end
+  def read_source(written: string, keep: boolean, kept: AlchemLexer.Scanned, formatting: boolean): result[tuple[AlchemJson.J, P], string] do
     # (fn(x) -> ... end is read as fn x -> ... end: AlchemLexer.unbracketed.)
     source = AlchemLexer.unbracketed(written)
     if byte_size(source) > 1073740799 do error(problem(1, 1, "source exceeds 1073740799 bytes")) else
       case elem(AlchemLexer.scan_kept(source, kept), 0) do
         error(why) -> error(why)
         ok({tokens, comments}) ->
-          p = %P{rest: tokens, last: %AlchemLexer.Token{kind: "", text: "", line: 0, column: 0}, depth: 0, in_arm: false, probing: false, noted: [], carry: [], arm_column: 0, cond_arms: false, capture: -1, comments: comments, keep: keep, tags: [], trying: 0, source: if keep do source else "" end, own_match: String.contains?(source, "def match?("), starts: if keep do line_starts(source) else %{} end}
+          p = %P{rest: tokens, last: %AlchemLexer.Token{kind: "", text: "", line: 0, column: 0}, depth: 0, in_arm: false, probing: false, noted: [], carry: [], arm_column: 0, cond_arms: false, capture: -1, comments: comments, keep: keep, formatting: formatting, tags: [], trying: 0, source: if keep do source else "" end, own_match: String.contains?(source, "def match?("), starts: if keep do line_starts(source) else %{} end}
           {leading, p0} = before(p, peek(p))
-          with ok({_, p1}) <- expect(p0, "identifier", "defmodule"),
-               ok({module, p2}) <- expect(p1, "identifier", "") do
-            if module.text == "" or not upper_first?(module.text) do error(problem(module.line, module.column, "module must begin with uppercase letter")) else
-              with ok({_, p3}) <- expect(p2, "identifier", "do") do
-                m = %M{name: module.text, line: module.line, column: module.column, leading: leading, trailing: [], doctests: [], module_doc: "", protocols: [], macros: [], uses: [], group_tags: [], constants: [], types: [], requires: [], imports: [], import_positions: [], directives: [], specs: [], functions: [], made: 0, docs: [], docstrings: []}
-                with ok({m1, p4}) <- declarations(p3, m, false),
-                     ok(m2) <- documented(m1) do
-                  {trail, p5} = before(p4, peek(p4))
-                  with ok({_, p6}) <- expect(p5, "identifier", "end") do
-                    {trail2, p7} = before(p6, peek(p6))
-                    with ok({_, _}) <- expect(p7, "EOF", "") do ok({program(%M{m2 | trailing: m2.trailing ++ trail ++ trail2}, p7), p7}) else
-  error(why) -> error(why)
-end
-                  else
-                    error(why) -> error(why)
-                  end
-                else
-                  error(why) -> error(why)
-                end
-              else
-                error(why) -> error(why)
-              end
+          with ok({m, p1}) <- module_decl(p0, leading) do
+            {trail, p2} = before(p1, peek(p1))
+            with ok({_, _}) <- expect(p2, "EOF", "") do
+              ok({program(%M{m | trailing: m.trailing ++ trail}, p2), p2})
+            else
+              error(why) -> error(why)
             end
           else
             error(why) -> error(why)
           end
       end
+    end
+  end
+  def module_decl(p0: P, leading: list[string]): result[tuple[M, P], string] do
+    with ok({_, p1}) <- expect(p0, "identifier", "defmodule"),
+         ok({module, p2}) <- expect(p1, "identifier", "") do
+      if module.text == "" or not upper_first?(module.text) do error(problem(module.line, module.column, "module must begin with uppercase letter")) else
+        m = %M{name: module.text, line: module.line, column: module.column, leading: leading, trailing: [], doctests: [], module_doc: "", protocols: [], macros: [], uses: [], group_tags: [], constants: [], types: [], requires: [], imports: [], import_positions: [], directives: [], specs: [], functions: [], made: 0, docs: [], docstrings: []}
+        with ok({_, p3}) <- expect(p2, "identifier", "do"),
+             ok({m1, p4}) <- declarations(p3, m, false),
+             ok(m2) <- documented(m1) do
+          {trail, p5} = before(p4, peek(p4))
+          with ok({_, p6}) <- expect(p5, "identifier", "end") do
+            ok({%M{m2 | trailing: m2.trailing ++ trail}, p6})
+          else
+            error(why) -> error(why)
+          end
+        else
+          error(why) -> error(why)
+        end
+      end
+    else
+      error(why) -> error(why)
     end
   end
 
