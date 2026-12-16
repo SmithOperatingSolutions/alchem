@@ -4257,12 +4257,19 @@ defmodule AlchemTagged do
     guarded = if String.contains?(text, " when ") and String.contains?(text, "for") do keyed ++ for_when_edits(text, line_starts(text)) else keyed end
     ansi = if String.contains?(text, "IO.ANSI.format(") do guarded ++ ansi_edits(text, line_starts(text)) else guarded end
     durations = if String.contains?(text, "Duration.new!(") or String.contains?(text, ".shift(") do ansi ++ duration_edits(text, line_starts(text)) else ansi end
-    if String.contains?(text, "_receive") do durations ++ receive_edits(text, line_starts(text)) else durations end
+    if String.contains?(text, "_receive") do durations ++ receive_edits(text, line_starts(text), false) else durations end
   end
   # Elixir's assert_receive(pattern, timeout) and the like, on the program's
   # own mailbox (AlchemParse.own_receive): the receive they stand for, on
   # their line.
-  def receive_edits(text: string, starts: map[integer, integer]): list[Edit] do
+  # A successful assertion gives the selected message. Bind its pattern
+  # in the surrounding scope, leaving the guard on the receive alone.
+  def received_bindings(text: string): string do
+    if not String.contains?(text, "assert_received(") do text else
+      applied(text, Enum.reverse(receive_edits(text, line_starts(text), true)))
+    end
+  end
+  def receive_edits(text: string, starts: map[integer, integer], bindings: boolean): list[Edit] do
     case AlchemLexer.scan(text) do
       error(_) -> []
       ok({tokens, _}) ->
@@ -4270,7 +4277,28 @@ defmodule AlchemTagged do
         m = Map.new(Enum.map(Enum.with_index(items), fn {it, i} -> {i, it} end))
         places = Map.new(Enum.map(Enum.with_index(tokens), fn {k, i} -> {i, received_name(k.line, k.column)} end))
         calls = Enum.filter(Enum.to_list(0..(length(items) - 1)), fn i -> own_receive_at?(m, i) end)
-        Enum.flat_map(calls, fn i -> own_receive_edit(text, m, i, Map.get(places, i, "received_")) end)
+        Enum.flat_map(calls, fn i ->
+          if not bindings do own_receive_edit(text, m, i, Map.get(places, i, "received_")) else
+            {_, word, at} = item(m, i)
+            if word != "assert_received" or receive_valued?(text, at) do [] else
+              case receive_commas(m, i + 2, 0, []) do
+                none -> []
+                some({close, commas}) ->
+                  {_, _, from} = item(m, i + 2)
+                  stop = hd(commas ++ [close])
+                  pattern = Enum.take_while(Enum.drop(items, i + 2), fn {kind, w, pos} -> pos < stop and not (kind == "identifier" and w == "when") end)
+                  names = Enum.any?(Enum.with_index(pattern), fn {{k, w, _}, j} ->
+                    k == "identifier" and not (w in ["_", "nil", "true", "false"]) and elem(item(m, i + 1 + j), 0) != "^" and elem(item(m, i + 3 + j), 0) != ":"
+                  end)
+                  if not names do [] else
+                    {_, _, to} = item(m, i + 2 + length(pattern))
+                    pat = String.trim(AlchemLexer.part(text, from, to))
+                    [%Edit{start: at, stop: at, text: pat <> " = "}]
+                  end
+              end
+            end
+          end
+        end)
     end
   end
   def own_receive_at?(m: map[integer, tuple[string, string, integer]], i: integer): boolean do
@@ -4292,7 +4320,7 @@ defmodule AlchemTagged do
         # follows their pattern is the failure's message, as Elixir's.)
         now = String.ends_with?(word, "received")
         waits = if now do "0" else Enum.at(args, 1, "100") end
-        failure = Enum.at(args, if now do 1 else 2 end, if asserting do inspect("Assertion failed, no matching message after " <> waits <> "ms") else inspect("Unexpectedly received message") end)
+        problem = Enum.at(args, if now do 1 else 2 end, if asserting do inspect("Assertion failed, no matching message after " <> waits <> "ms") else inspect("Unexpectedly received message") end)
         # (The pattern stays where it is written, so that what the checker
         # notes of it stands where it did: the receive's head is padded to
         # the length of the name and its bracket.)
@@ -4309,8 +4337,19 @@ defmodule AlchemTagged do
         # (A value only where one is used: a call that starts its line is a
         # statement, and gives nothing, as AlchemParse.receive has it.)
         valued = receive_valued?(text, at)
-        tail = if valued do receive_tail(asserting, apart, held, waits, failure) else receive_tail_plain(asserting, waits, failure) end
-        binding = if valued do receive_binding(asserting, apart, held, at_when) else [] end
+        details = if not now do "" else
+          if asserting do
+            " <> \"\\n     mailbox: \" <> Kernel._waiting(AlchemMessages.Message__tagged.__after__0, fn v -> inspect(v) end)"
+          else " <> \"\\n     received: \" <> inspect(" <> held <> ")" end
+        end
+        failure = if now do problem <> " <> " <> inspect("\n     pattern: " <> pat) <> details else problem end
+        matched = now and not asserting
+        suffix = if matched and not apart do " = " <> held else "" end
+        # In a value position raise must supply the result type. Carry
+        # flunk's exception kind so a rescue still takes the assertion.
+        reason = if now and valued do "Kernel._carrying(\"ExUnit.AssertionError\", " <> failure <> ")" else failure end
+        tail = suffix <> (if valued do receive_tail(asserting, apart, held, waits, reason) else receive_tail_plain(asserting, waits, failure) end)
+        binding = receive_binding(matched or (valued and asserting), apart, held, at_when)
         if from - at < 11 or String.trim(pat) == "" do [] else [%Edit{start: at, stop: from, text: head}] ++ binding ++ [%Edit{start: pattern_end, stop: close + 1, text: tail}] end
     end
   end
