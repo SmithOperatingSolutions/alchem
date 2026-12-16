@@ -2422,15 +2422,22 @@ defmodule AlchemTagged do
     last = if plain do "Kernel._left(Kernel._send(Kernel._listener(l__), AlchemMessages.Message__tagged." <> made <> "))" else "false" end
     List.foldr(served, last, fn {m, t}, rest -> "if l__ == :\"Elixir." <> m <> "\" do Kernel._left(" <> m <> ".__send(" <> m <> ".__named(), " <> t <> "." <> made <> ")) else " <> rest <> " end" end)
   end
+  # Keep a capture from shadowing a name read in its body. Choose
+  # the prefix once for all the captures of the file.
+  def holder_prefix(text: string, prefix: string): string do
+    if Regex.match?(Regex.compile!(prefix <> "[0-9]+__"), text) do holder_prefix(text, prefix <> "_") else prefix end
+  end
   # A capture the compiler does not take, & &1 with no bracket or &1.field
   # within one: fn c1__ -> ... end, each &N its cN__, on its line.
   def capture_edits(text: string, starts: map[integer, integer], tree: AlchemJson.J, exprs: list[tuple[integer, integer, string, integer, integer, integer, integer]], typed: list[tuple[integer, integer, list[string]]]): list[Edit] do
-    Enum.flat_map(Enum.uniq_by(capture_nodes(tree), fn c -> {number(c, "Line"), number(c, "Column")} end), fn c ->
+    nodes = capture_nodes(tree)
+    prefix = if nodes == [] do "c" else holder_prefix(text, "c") end
+    Enum.flat_map(Enum.uniq_by(nodes, fn c -> {number(c, "Line"), number(c, "Column")} end), fn c ->
       types = case Enum.find(typed, fn {l, k, _} -> l == number(c, "Line") and k == number(c, "Column") end) do
         some({_, _, found}) -> found
         none -> []
       end
-      capture_edit(text, starts, exprs, c, types)
+      capture_edit(text, starts, exprs, c, types, prefix)
     end)
   end
   # (With the types the checker gave it, -80: fn(c1__: T): R do ... end,
@@ -2443,20 +2450,20 @@ defmodule AlchemTagged do
       "fn(" <> Enum.join(Enum.map(Enum.zip(names, types), fn {n, t} -> n <> ": " <> t end), ", ") <> "): " <> List.last(types, "") <> " do "
     end
   end
-  def capture_edit(text: string, starts: map[integer, integer], exprs: list[tuple[integer, integer, string, integer, integer, integer, integer]], c: AlchemJson.J, types: list[string]): list[Edit] do
+  def capture_edit(text: string, starts: map[integer, integer], exprs: list[tuple[integer, integer, string, integer, integer, integer, integer]], c: AlchemJson.J, types: list[string], prefix: string): list[Edit] do
       at = offset(text, starts, number(c, "Line"), number(c, "Column"))
       holders = Enum.map(holder_nodes(AlchemJson.get(c, "Left")), fn h -> {offset(text, starts, number(h, "Line"), number(h, "Column")), holder_number(h)} end)
       open = space_end(text, at + 1)
       bracketed = AlchemLexer.byte(text, open) == 40
       fielded = Enum.any?(holders, fn {o, n} -> AlchemLexer.byte(text, o + 1 + byte_size(n)) == 46 and AlchemLexer.byte(text, o + 2 + byte_size(n)) >= 97 end)
       count = AlchemJson.int_of(AlchemJson.get(AlchemJson.get(c, "Value"), "Integer"))
-      params = holder_params(max(count, 1))
+      params = holder_params(max(count, 1), prefix)
       # (Of one that holds a || b or a && b, which b may be given as a
       # function of its own, made(a, fn -> b end): a function written out,
       # as a placeholder stands in no function within the capture.)
       lazy = bracketed and (String.contains?(AlchemLexer.part(text, open, closing(text, open + 1, 1)), "&&") or String.contains?(AlchemLexer.part(text, open, closing(text, open + 1, 1)), "||"))
       if at < 0 or holders == [] or (bracketed and not fielded and not lazy and types == []) or Enum.any?(holders, fn {o, _} -> o < 0 end) do [] else
-        names = Enum.map(holders, fn {o, n} -> %Edit{start: o, stop: o + 1 + byte_size(n), text: "c" <> n <> "__"} end)
+        names = Enum.map(holders, fn {o, n} -> %Edit{start: o, stop: o + 1 + byte_size(n), text: prefix <> n <> "__"} end)
         if bracketed do
           close = closing(text, open + 1, 1) - 1
           if close < open do [] else [%Edit{start: at, stop: open + 1, text: capture_head(params, types) <> " "}, %Edit{start: close, stop: close + 1, text: " end"}] ++ names end
@@ -2478,8 +2485,8 @@ defmodule AlchemTagged do
     end
   end
   # c1__, ..., cN__.
-  def holder_params(n: integer): string do
-    if n <= 1 do "c1__" else holder_params(n - 1) <> ", c" <> Integer.to_string(n) <> "__" end
+  def holder_params(n: integer, prefix: string): string do
+    if n <= 1 do prefix <> "1__" else holder_params(n - 1, prefix) <> ", " <> prefix <> Integer.to_string(n) <> "__" end
   end
   # The number of a placeholder, &N: N.
   def holder_number(h: AlchemJson.J): string do
@@ -3270,11 +3277,15 @@ defmodule AlchemTagged do
       none ->
         at = offset(text, starts, line, column)
         # (An Erlang call, :timer.sleep(5), runs from its colon.)
+        # A keyword list without brackets ends at the call's closing
+        # bracket, where keyword_edits puts the closing square bracket.
+        if kind == "keywords" and at >= 0 do some({at, closing(text, at, 1) - 1}) else
         if kind == "index" and index_extent(text, at) != none do index_extent(text, at) else
         # (A name, a.total's a, is the name alone; a capture's argument,
         # &1, its & and its number, but not the argument of the function
         # made of a reference, &f/1, which stands where the reference does.)
         if at < 0 do none else some({at, if kind == "name" and AlchemLexer.byte(text, at) == 38 and AlchemLexer.byte(text, at + 1) >= 48 and AlchemLexer.byte(text, at + 1) <= 57 do name_end(text, at + 1) else if kind == "name" and AlchemLexer.byte(text, at) != 58 do token_end(text, at) else if AlchemLexer.byte(text, at) == 123 or AlchemLexer.byte(text, at) == 91 do bracket_end(text, at + 1, 1) else if (kind == "map" or kind == "struct") and AlchemLexer.byte(text, at) == 37 and brace_from(text, at) >= 0 do bracket_end(text, brace_from(text, at) + 1, 1) else called_end(text, if AlchemLexer.byte(text, at) == 58 do name_end(text, at + 1) else token_end(text, at) end) end end end end}) end end
+        end
     end
     extent = case extent0 do
       some({from, to}) ->
