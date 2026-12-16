@@ -1212,9 +1212,10 @@ alx> Enum.max(Enum.take([1], 0), fn -> 0 end)
 ```
 Enum.max_by(enum[a], fn[a,b]) -> a
 Enum.max_by(enum[a], fn[a,b], fn[b,b,boolean]) -> a
+Enum.max_by(enum[a], fn[a,b], fn[a]) -> a
 ```
 
-Returns the element for which the function's result is greatest.
+Returns the element for which the function's result is greatest. A zero-argument third function supplies the result only when the enumerable is empty.
 
 Requires: b has an order.
 
@@ -1265,9 +1266,10 @@ alx> Enum.min(Enum.take([1], 0), fn -> 0 end)
 ```
 Enum.min_by(enum[a], fn[a,b]) -> a
 Enum.min_by(enum[a], fn[a,b], fn[b,b,boolean]) -> a
+Enum.min_by(enum[a], fn[a,b], fn[a]) -> a
 ```
 
-Returns the element for which the function's result is least.
+Returns the element for which the function's result is least. A zero-argument third function supplies the result only when the enumerable is empty.
 
 Requires: b has an order.
 
