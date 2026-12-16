@@ -158,15 +158,16 @@ Where the first implementation, a compiler written in Go, and Elixir disagreed, 
 - `Enum.min_by`, `max_by` and `min_max_by` ask the key of each element once. A zero-argument third function passed to `Enum.min_by` or `Enum.max_by` runs only for an empty enumerable and returns a value of the element type.
 - `Enum.chunk_while` accepts `{:cont, chunk, state}`, `{:cont, state}` and `{:halt, state}`. Its final function runs after exhaustion or a halt. Alchem also accepts its own option pairs with a final option.
 - `alchem fmt` reads nested modules, operator references, pipes into Kernel operators and statements outside a module. The scripts in `native/tests/elixir` match the output of Elixir 1.20’s `Code.format_string!` with a final newline. Typed files keep their own formatting rules.
+- A `Duration` keeps its microseconds as `{count, precision}`, including trailing zeros in ISO 8601 text.
+- A field can be read directly after a struct update, including a numeric field such as `%{p | x: 1.5}.x`.
+- Helper modules in a test file can come before or after the test module.
+- An integer and a float never match in strict membership, deletion and map key lookups. A lookup such as `Enum.member?(Enum.reverse(numbers), 1)` evaluates its arguments even when the elements are floats. A stream is traversed on a miss.
 
 What is still different, to be done:
 
-- A `Duration` holds its microseconds as an integer, without the precision Elixir keeps beside them.
 - A map written with values of several plain types under keys of one (`%{"n" => 1.5, "s" => "t"}`) is refused with its place, unless the program also holds a list of several plain types; Elixir takes it.
 
-- A list, a map's keys or a set searched for a number of the other kind (`1 in [1.0, 2.0]`, `Enum.member?`, `List.delete`, `--`, `Map.get(%{1 => :a}, 1.0)`, `MapSet.member?`) never finds it, as Elixir's; where one of the call's arguments is itself a call (`Enum.member?(Enum.reverse(b), a)`) or a map written out, it is still refused with its place. A `case`'s arm of a number pinned against one of the other kind (`^f` of a float over an integer) never matches; `^y = x` and `match?(^y, x)` of the two are refused with their place, where Elixir raises `MatchError` and gives `false`. `List.keyfind` and `List.keymember?` of a key of the other kind, which Elixir finds by value, are refused.
-- A field read written straight after a struct's update, `%{p | x: 1.5}.x == 1.5`, of a field that is a number of either kind, is refused without a place; bound to a name first it is read.
-- A file of tests whose other modules stand before the module of tests is refused without a place by `alchem test`; after it they are taken.
+- A `case`'s arm of a number pinned against one of the other kind (`^f` of a float over an integer) never matches; `^y = x` and `match?(^y, x)` of the two are refused with their place, where Elixir raises `MatchError` and gives `false`. `List.keyfind` and `List.keymember?` of a key of the other kind, which Elixir finds by value, are refused.
 - `assert_received` and `refute_received` bind none of their pattern's names after them, and their failure says less than ExUnit's (the mailbox, and what matched).
 
 What the library says of a value it refuses (`invalid date: "..."`, `malformed URI "..."` and the like) is Alchem's own message, the value quoted as a string's text is.
