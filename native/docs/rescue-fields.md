@@ -1,10 +1,11 @@
 # Carrying fields through a rescue
 
-## Programs to keep
+## Reading a field
 
 In a typed arm, a declared exception already keeps its value. The
-`raised_options` program reads `e.code` and `e.where` in `e in Bad`. A
-runtime failure has a different path. This example prints
+`raised_options` program reads `e.code` and `e.where` in `e in Bad`. For
+a failed lookup or a failed match, the checker can infer the field types
+from the operation that raised. This example prints
 `{:b, %{a: 2}}` and `:error` in Elixir 1.20.
 
 ```elixir
@@ -29,7 +30,9 @@ Main.main()
 
 ```
 
-The value must survive leaving the rescue arm. This example prints
+## Matching a returned exception
+
+The value survives leaving the rescue arm. This example prints
 `7` and `{:b, %{a: 1}}` in Elixir 1.20.
 
 ```elixir
@@ -53,6 +56,7 @@ defmodule Main do
       {:error, %KeyError{key: key, term: term}} -> IO.inspect({key, term})
       _ -> IO.puts("ok")
     end
+    :ok
   end
 
   def main do
@@ -64,37 +68,40 @@ Main.main()
 
 ```
 
-Both programs still fail checking. Each field has a single type at its
-use here and should be inferred. A catch-all arm that returns a key
-that can be either a string or an integer needs a declared union or a
-case that distinguishes them.
+The final `:ok` gives `report` one return type. Each `IO.inspect` returns
+its argument, so without it the branches would return an integer, a tuple
+and an atom. The two examples run in
+[rescue_terms](../tests/elixir/rescue_terms.alc) and
+[rescue_returned](../tests/elixir/rescue_returned.alc).
 
-## Where values are lost
+## What is inferred
 
-* A raised struct reaches a typed arm as a value with its type
-  (see [try and exceptions](../spec/alchem-try.md)). When the arm
-  returns a general exception, AlchemTagged.raised_arm keeps the kind,
-  message and display text. The struct itself is lost.
-* A failed lookup has the collection and key in Kernel._fetch_ or
-  Kernel._fetch_keyed. Only the formatted error leaves the helper.
-* A failed binding can lose its right-hand side before the handler
-  starts. The message alone cannot recover the term.
+The checked command retries a file that asks for a field the ordinary
+exception cannot hold. The second walk checks a typed exception, using
+the same rules as a declared `defexception`. Its fields hold the values
+passed to the operation. The compiler and collector already know the
+types of the struct and the sum that carries it out of the arm.
 
-## Proposed change
+* `Map.fetch!` and `Keyword.fetch!` give a named `KeyError` arm the key
+  and the collection. The helper takes both arguments once, calls the
+  original lookup and uses the failure for its message.
+* For `{:ok, name} = call(...)` a named `MatchError` arm can read
+  the failed result as `term`. The call runs once on either path.
+* A bare arm returning `e` or `{:error, e}` can carry declared exceptions
+  and lookup failures to a case in the same module. Each exception
+  pattern selects one variant. Other failures use `Kernel.Raised`.
+  [rescue_saved](../tests/elixir/rescue_saved.alc) calls a function from
+  the saved map after a second failure. [rescue_nested](../tests/elixir/rescue_nested.alc)
+  checks argument evaluation and a nested handler.
 
-1. Carry the original value and its concrete type with the failure.
-   Reuse the raised-value path where it already exists. Give lookup
-   failures both the key and the collection. Save the failed binding's
-   value before entering the handler, without evaluating it again.
-2. Keep that payload alive in an escaped exception. Give the collector a
-   type describing its references. A raw stack address would outlive its
-   frame. A per-process last failure would change after a nested rescue.
-   Parsing display text loses function values, truncated data and types.
-3. Narrow by exception kind and payload type before exposing fields.
-   Use the same projection for field access and patterns. Preserve raw
-   message arms, rethrows, unmatched arms and after blocks. Check the
-   examples again with a second failure and a collection between raising
-   and matching. Include a function in a map and call it after rescue.
-4. Check all targets against the existing compiler first. If the compiler
-   changes its own output, follow the convergence and release procedure
-   in [the native build guide](../README.md) before moving the pin.
+## Limits
+
+One inferred field must have one type across the rewritten calls in a
+file. For incompatible keys or collections, separate the operations or
+give them one explicit type. Match the exception kind before reading
+fields of a returned exception. A general failure may have no key.
+
+This covers the checked source forms above. Arbitrary failed patterns,
+lookups and handlers in separate files, and payloads that require
+different types for the same field still need a more general representation.
+The standalone compiler keeps its existing runtime failure representation.
