@@ -34,6 +34,7 @@ import base64
 import hashlib
 import hmac
 import importlib.util
+import json
 import os
 import re
 import shutil
@@ -543,8 +544,10 @@ def serving(directory,chain,key,minv=None,maxv=None,ciphers=None,suites=None,gro
         if maxv:context.maximum_version=maxv
     if ciphers:context.set_ciphers(ciphers)
     if suites:
-        if not hasattr(context,'set_ciphersuites'):return None
-        context.set_ciphersuites(suites)
+        if hasattr(context,'set_ciphersuites'):
+            context.set_ciphersuites(suites)
+        elif [c['name'] for c in context.get_ciphers() if c['protocol']=='TLSv1.3'] != [suites]:
+            return None
     if groups:context.set_ecdh_curve(groups)
     if verify is not None:
         context.verify_mode=verify;context.load_verify_locations(str(directory/'root.crt'))
@@ -593,7 +596,7 @@ def serving(directory,chain,key,minv=None,maxv=None,ciphers=None,suites=None,gro
 
 
 def bounds(directory,seconds,more=None):
-    env=dict(PATH=os.environ.get('PATH','/usr/bin:/bin'),ALCHEM_SECONDS=str(seconds),ALCHEM_MEMORY='3G',TMPDIR=str(directory))
+    env=dict(TZ='UTC',PATH=os.environ.get('PATH','/usr/bin:/bin'),ALCHEM_SECONDS=str(seconds),ALCHEM_MEMORY='3G',TMPDIR=str(directory))
     # ALCHEM_LIBRARY_COVER: where the suites count the library's functions
     # the programs run (harness/library_coverage.py runs this gate so).
     for name in ('XDG_RUNTIME_DIR','DBUS_SESSION_BUS_ADDRESS','ALCHEM_LIBRARY_COVER'):
@@ -626,16 +629,31 @@ def said(text):
     return re.sub(r'current time \S+','current time NOW',re.sub(r'127\.0\.0\.1:\d+','ADDR',text.strip())).replace('\n',' | ')
 
 
+def dial(programs,directory,case):
+    name,server,arguments,env,expected=case
+    listener=serving(directory,**server)
+    if listener is None:return None
+    try:
+        address='127.0.0.1:%d'%listener.getsockname()[1]
+        return [said(ran(program,[address if x=='A' else x for x in arguments],directory,env)) for program in programs]
+    finally:listener.close()
+
+
 def clients(programs,directory):
     count=0;skipped=0
     def one(case):
-        name,server,arguments,env,expected=case
-        listener=serving(directory,**server)
-        if listener is None:return None
-        try:
-            address='127.0.0.1:%d'%listener.getsockname()[1]
-            return [said(ran(program,[address if x=='A' else x for x in arguments],directory,env)) for program in programs]
-        finally:listener.close()
+        name,server,_,_,_=case
+        if 'suites' not in server or hasattr(ssl.SSLContext,'set_ciphersuites'):
+            return dial(programs,directory,case)
+        # OpenSSL reads its defaults at startup. Isolate the policy in a
+        # fresh interpreter and verify the actual suites in serving().
+        with tempfile.TemporaryDirectory() as tmp:
+            config=Path(tmp)/'openssl.cnf'
+            config.write_text('openssl_conf = init\n[init]\nssl_conf = ssl\n[ssl]\nsystem_default = policy\n'
+                              '[policy]\nCiphersuites = '+server['suites']+'\n')
+            out=subprocess.check_output([sys.executable,__file__,'--suite',name,str(directory),*map(str,programs)],
+                                        env=dict(os.environ,OPENSSL_CONF=str(config)),timeout=90*len(programs))
+            return json.loads(out)
     cases=client_cases()
     with ThreadPoolExecutor(8) as pool:results=list(pool.map(one,cases))
     for (name,server,arguments,env,expected),got in zip(cases,results):
@@ -964,4 +982,8 @@ def verify(compiler):
 
     return skipped
 
-if __name__=='__main__':verify(Path(sys.argv[1]).resolve())
+if __name__=='__main__':
+    if sys.argv[1]=='--suite':
+        case=next(c for c in client_cases() if c[0]==sys.argv[2] and 'suites' in c[1])
+        print(json.dumps(dial([Path(p) for p in sys.argv[4:]],Path(sys.argv[3]),case)))
+    else:verify(Path(sys.argv[1]).resolve())
