@@ -166,10 +166,20 @@ def ran(alchem, base, env, path):
     return []
 
 
+def script_spacing(alchem, base, env):
+    """A blank line between modules and before the call, as mix format prints them."""
+    path = 'native/tests/elixir/bearings.exs'
+    work = laid(base, 'spacing', [path])
+    wanted = (work / path).read_text().replace('end\ndefmodule', 'end\n\ndefmodule').replace('end\nMain.main()', 'end\n\nMain.main()')
+    run = fmt(alchem, work, [path], env)
+    return [] if not run.returncode and (work / path).read_text() == wanted else [(path, 'script spacing')]
+
+
 def jobs(alchem, base, env, every):
     """What the gate fixtures runs side by side: each gives what failed."""
     made = [(lambda part=part: settled(alchem, base, env, part)) for part in range(PARTS)]
     made.append(lambda: still(alchem, base, env))
+    made.append(lambda: script_spacing(alchem, base, env))
     made += [(lambda path=path: ran(alchem, base, env, path)) for path in programs(every)]
     return made
 
