@@ -835,12 +835,12 @@ defmodule NativeX86Arm do
   def xa_placed(code: bytes, last: integer): bytes do
     big = if Enum.count(code) >= 262144 do 1 else 0 end
     head = Enum.concat(b[0,0,big],nc_u32(last))
-    first = xa_scan(code,0,Enum.count(code),Enum.count(code),head)
-    # Targets where the carry is live, found as their jumps were met: once
-    # more with all of them known (a loop's head is met before its jump).
-    marks = xa_marks(xa_scan_state(first),7)
-    scanned = if Enum.count(marks) == 0 do first else xa_scan(code,0,Enum.count(code),Enum.count(code),Enum.concat(head,marks)) end
-    list = xa_scan_list(scanned)
+    first = xa_scan_list(xa_scan(code,0,Enum.count(code),b[],head))
+    # Index jump targets where the carry is live before sizing the code
+    # again (a loop's head is met before its jump). Keeping them in the
+    # pending data would walk and copy every target at every instruction.
+    marks = xa_marks(first,0,a_div(Enum.count(first),16))
+    list = if Enum.count(marks) == 0 do first else xa_scan_list(xa_scan(code,0,Enum.count(code),marks,head)) end
     mp = nc_slice(xa_offsets(list,0,a_div(Enum.count(list),16),0),4,4+Enum.count(list))
     made = xa_emit(code,mp,0,a_div(Enum.count(mp),16),nc_slice(head,2,7))
     if Enum.count(made)-4*a_div(Enum.count(made),4) != 0 do b[] else made end
@@ -854,25 +854,25 @@ defmodule NativeX86Arm do
   def xa_scan_list(scan: bytes): bytes do nc_slice(scan,6+nc_read(scan,4),Enum.count(scan)) end
   def xa_scan_state(scan: bytes): bytes do nc_slice(scan,6,6+nc_read(scan,4)) end
   def xa_pack(p: integer, st: bytes, list: bytes): bytes do nc_join(nc_u32(p),nc_u16(Enum.count(st)),Enum.concat(st,list)) end
-  def xa_scan(code: bytes, p: integer, limit: integer, stop: integer, st: bytes): bytes do
+  def xa_scan(code: bytes, p: integer, limit: integer, marks: bytes, st: bytes): bytes do
     if limit-p > 256 do
-      left = xa_scan(code,p,p+nc_half(limit-p),stop,st)
-      right = xa_scan(code,nc_long(left,0),limit,stop,xa_scan_state(left))
+      left = xa_scan(code,p,p+nc_half(limit-p),marks,st)
+      right = xa_scan(code,nc_long(left,0),limit,marks,xa_scan_state(left))
       xa_pack(nc_long(right,0),xa_scan_state(right),Enum.concat(xa_scan_list(left),xa_scan_list(right)))
-    else xa_seq(code,p,limit,stop,st,b[]) end
+    else xa_seq(code,p,limit,marks,st,b[]) end
   end
   def xa_entry(p: integer, size: integer, flags: bytes, span: integer): bytes do nc_join(nc_u32(p),nc_u32(size),Enum.concat(flags,nc_u32(span))) end
-  def xa_seq(code: bytes, p: integer, limit: integer, stop: integer, st: bytes, acc: bytes): bytes do
-    if p >= limit do xa_pack(p,st,acc) else if p >= stop do xa_pack(p,st,acc) else
+  def xa_seq(code: bytes, p: integer, limit: integer, marks: bytes, st: bytes, acc: bytes): bytes do
+    if p >= limit do xa_pack(p,st,acc) else if p >= Enum.count(code) do xa_pack(p,st,acc) else
       data = xa_pending_at(st,p,7)
-      if data >= 0 do xa_seq(code,p+data,limit,stop,xa_unpend(st,p),Enum.concat(acc,xa_entry(p,data+xa_pad(data),b[0,0,0,1],data))) else
+      if data >= 0 do xa_seq(code,p+data,limit,marks,xa_unpend(st,p),Enum.concat(acc,xa_entry(p,data+xa_pad(data),b[0,0,0,1],data))) else
         rec = xd(code,p)
         n = xf(rec,0)
-        if n == 0 do xa_seq(code,p+1,limit,stop,st,Enum.concat(acc,xa_entry(p,4,b[0,0,0,2],1))) else
+        if n == 0 do xa_seq(code,p+1,limit,marks,st,Enum.concat(acc,xa_entry(p,4,b[0,0,0,2],1))) else
           op = xf(rec,1)
-          if op == 81 do xa_seq(code,p+n,limit,stop,st,Enum.concat(acc,xa_entry(p,xf(rec,9)+xa_pad(xf(rec,9)),b[0,0,0,3],n))) else
-            step = xa_step(code,p,stop,st,rec)
-            xa_seq(code,p+n,limit,stop,nc_slice(step,2,2+nc_read(step,0)),Enum.concat(acc,nc_slice(step,2+nc_read(step,0),Enum.count(step))))
+          if op == 81 do xa_seq(code,p+n,limit,marks,st,Enum.concat(acc,xa_entry(p,xf(rec,9)+xa_pad(xf(rec,9)),b[0,0,0,3],n))) else
+            step = xa_step(code,p,marks,st,rec)
+            xa_seq(code,p+n,limit,marks,nc_slice(step,2,2+nc_read(step,0)),Enum.concat(acc,nc_slice(step,2+nc_read(step,0),Enum.count(step))))
           end
         end
       end
@@ -880,33 +880,53 @@ defmodule NativeX86Arm do
   end
   # One instruction of pass 1: u16 the length of the state after it, that
   # state, its entry. A label (a jump's target) where the carry is read
-  # before it is set again is one where every path brings the carry in one
-  # sense, a subtraction's: such targets are kept in the state as regions
-  # of length 0xFFFFFFFF (xa_carried); a jump to one, or the instruction
+  # before it is set again expects a subtraction's carry.
+  # A jump to one, or the instruction
   # before one, that leaves it as an addition's turns ARM's C over (kind 4
   # before the instruction, 8 after it), and the target starts with pol 0.
-  def xa_step(code: bytes, p: integer, stop: integer, st: bytes, rec: bytes): bytes do
+  def xa_step(code: bytes, p: integer, marks: bytes, st: bytes, rec: bytes): bytes do
     n = xf(rec,0)
     op = xf(rec,1)
-    pol = if Enum.at(st,0,0) == 1 do (if xa_carried(st,p) == 1 do 0 else 1 end) else Enum.at(st,0,0) end
+    pol = if Enum.at(st,0,0) == 1 do (if xa_carried(marks,p) == 1 do 0 else 1 end) else Enum.at(st,0,0) end
     target = if (op-46)*(op-47)*(op-86) == 0 do p+n+xf(rec,9) else -1 end
-    before = if target >= 0 do (if pol == 1 do xa_carried(st,target) else 0 end) else 0 end
+    before = if target >= 0 do (if pol == 1 do xa_carried(marks,target) else 0 end) else 0 end
     inpol = if before == 1 do 0 else pol end
-    need = xa_need(code,p+n,stop,16)
+    need = xa_need(code,p+n,Enum.count(code),16)
     size = Enum.count(xa_insn(rec,b[],0,Enum.concat(b[inpol,need,Enum.at(st,1,0),Enum.at(st,2,0)],nc_slice(st,3,7))))
-    found = if target >= 0 do (if xa_carried(st,target) == 0 do xa_live_carry(code,target,stop,16) else 0 end) else 0 end
-    st2 = nc_join(b[xa_pol(rec,inpol),if op == 58 do 0 else if op == 59 do 1 else Enum.at(st,1,0) end end],nc_slice(st,2,Enum.count(st)),Enum.concat(if op == 80 do xa_region(code,p+n,xf(rec,9),nc_long(code,p+7)) else b[] end,if found == 1 do Enum.concat(nc_u32(target),nc_u32(4294967295)) else b[] end))
-    after = if Enum.at(st2,0,0) == 1 do xa_carried(st2,p+n) else 0 end
+    # On the first scan only, kind 16 records a live jump's target
+    # in place of its size. Any such entry guarantees a second scan.
+    found = if Enum.count(marks) == 0 do (if target >= 0 do xa_live_carry(code,target,Enum.count(code),16) else 0 end) else 0 end
+    st2 = nc_join(b[xa_pol(rec,inpol),if op == 58 do 0 else if op == 59 do 1 else Enum.at(st,1,0) end end],nc_slice(st,2,Enum.count(st)),if op == 80 do xa_region(code,p+n,xf(rec,9),nc_long(code,p+7)) else b[] end)
+    after = if Enum.at(st2,0,0) == 1 do xa_carried(marks,p+n) else 0 end
     st3 = if after == 1 do Enum.concat(b[0],nc_slice(st2,1,Enum.count(st2))) else st2 end
-    nc_join(nc_u16(Enum.count(st3)),st3,xa_entry(p,size+12*(before+after),b[inpol,need,Enum.at(st,1,0),4*before+8*after],n))
+    nc_join(nc_u16(Enum.count(st3)),st3,xa_entry(p,if found == 1 do target else size+12*(before+after) end,b[inpol,need,Enum.at(st,1,0),4*before+8*after+16*found],n))
   end
-  def xa_carried(st: bytes, p: integer): integer do xa_carried_at(st,p,7) end
-  def xa_carried_at(st: bytes, p: integer, at: integer): integer do
-    if at+8 > Enum.count(st) do 0 else if nc_long(st,at) == p do (if nc_long(st,at+4) == 4294967295 do 1 else xa_carried_at(st,p,at+8) end) else xa_carried_at(st,p,at+8) end end
+  # Sorted u32 offsets. Split the longer run around its middle so even
+  # thousands of jumps to the same label take logarithmic stack space.
+  def xa_marks(list: bytes, first: integer, stop: integer): bytes do
+    if first >= stop do b[] else if stop-first == 1 do
+      if Enum.at(list,16*first+11,0) == 16 do nc_slice(list,16*first+4,16*first+8) else b[] end
+    else
+      middle = first+nc_half(stop-first)
+      xa_merge(xa_marks(list,first,middle),xa_marks(list,middle,stop))
+    end end
   end
-  # The carried targets of a state, as they stand in it.
-  def xa_marks(st: bytes, at: integer): bytes do
-    if at+8 > Enum.count(st) do b[] else Enum.concat(if nc_long(st,at+4) == 4294967295 do nc_slice(st,at,at+8) else b[] end,xa_marks(st,at+8)) end
+  def xa_merge(left: bytes, right: bytes): bytes do
+    if Enum.count(left) < Enum.count(right) do xa_merge(right,left) else if Enum.count(right) == 0 do left else
+      middle = 4*a_div(Enum.count(left),8)
+      split = 4*xa_lower(right,nc_long(left,middle),0,a_div(Enum.count(right),4))
+      nc_join(xa_merge(nc_slice(left,0,middle),nc_slice(right,0,split)),nc_slice(left,middle,middle+4),xa_merge(nc_slice(left,middle+4,Enum.count(left)),nc_slice(right,split,Enum.count(right))))
+    end end
+  end
+  def xa_lower(marks: bytes, p: integer, first: integer, stop: integer): integer do
+    if first >= stop do first else
+      middle = first+nc_half(stop-first)
+      if nc_long(marks,4*middle) < p do xa_lower(marks,p,middle+1,stop) else xa_lower(marks,p,first,middle) end
+    end
+  end
+  def xa_carried(marks: bytes, p: integer): integer do
+    at = 4*xa_lower(marks,p,0,a_div(Enum.count(marks),4))
+    if at >= Enum.count(marks) do 0 else if nc_long(marks,at) == p do 1 else 0 end end
   end
   # mrs x22, nzcv; eor x22, x22, #0x20000000; msr nzcv, x22: C turned over.
   def xa_flip(): bytes do nc_join(a4(3577430550),a4(3529704150),a4(3575333398)) end
@@ -945,7 +965,7 @@ defmodule NativeX86Arm do
   # The length of the data region that starts at p, -1 for none; the state
   # without it. offset: where the regions start in st (7).
   def xa_pending_at(st: bytes, p: integer, at: integer): integer do
-    if at+8 > Enum.count(st) do -1 else if nc_long(st,at) == p do (if nc_long(st,at+4) == 4294967295 do xa_pending_at(st,p,at+8) else nc_long(st,at+4) end) else xa_pending_at(st,p,at+8) end end
+    if at+8 > Enum.count(st) do -1 else if nc_long(st,at) == p do nc_long(st,at+4) else xa_pending_at(st,p,at+8) end end
   end
   def xa_unpend(st: bytes, p: integer): bytes do Enum.concat(nc_slice(st,0,7),xa_unpend_at(st,p,7)) end
   def xa_unpend_at(st: bytes, p: integer, at: integer): bytes do
