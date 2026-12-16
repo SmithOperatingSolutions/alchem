@@ -248,9 +248,7 @@ defmodule AlchemTagged do
             modules = Enum.map(kinds, fn n -> "defmodule " <> n <> " do\n  defexception [:term, message: \"no match\"]\n" <> rescue_display(n, "MatchError") <> "end\n" end)
             {handler_edits(handlers, kinds, "MatchError") ++ Enum.flat_map(placed, fn {_, edits} -> edits end), Enum.join(modules, "")}
           else {[], ""} end
-          declared = Enum.flat_map(spans, fn {module, a, b} ->
-            if Enum.any?(tokens, fn k -> k.line >= a and k.line <= b and k.kind == "identifier" and k.text == "defexception" end) do [module] else [] end
-          end)
+          declared = exception_modules(spans, tokens)
           available = declared ++ (if keyed == "" do [] else ["KeyError"] end) ++ (if matched == "" do [] else ["MatchError"] end)
           escaped = if kind in ["", "lookup", "binding"] do [] else returned_fields(text, starts, spans, tokens, words, available) end
           if calls == [] and bindings == [] and escaped == [] do text else
@@ -361,10 +359,17 @@ defmodule AlchemTagged do
   def rescue_words(tokens: list[AlchemLexer.Token]): list[string] do
     Enum.map(tokens, fn k -> if k.kind == "atom" do ":" <> k.text else if k.kind == "string" do "" else k.text end end end)
   end
+  # A returned value has to cover every exception pattern the caller
+  # matches, including a declared exception beside a lookup failure.
+  def exception_modules(spans: list[tuple[string, integer, integer]], tokens: list[AlchemLexer.Token]): list[string] do
+    Enum.flat_map(spans, fn {module, a, b} ->
+      if Enum.any?(tokens, fn k -> k.line >= a and k.line <= b and k.kind == "identifier" and k.text == "defexception" end) do [module] else [] end
+    end)
+  end
   def returned_between(source: string, spans: list[tuple[string, integer, integer]], consumer: string, kind: string): tuple[string, string] do
     case {AlchemLexer.scan(source), AlchemLexer.scan(consumer)} do
       {ok({tokens, _}), ok({other, _})} ->
-        patterns = rescue_patterns(consumer, line_starts(consumer), other, rescue_words(other), [kind])
+        patterns = rescue_patterns(consumer, line_starts(consumer), other, rescue_words(other), [kind | exception_modules(spans, tokens)])
         holder = rescue_type(source <> consumer, "RescuedValue")
         {owner, _, _, edits} = rescue_arms(source, line_starts(source), spans, tokens, rescue_words(tokens), patterns, holder)
         if edits == [] do {source, consumer} else
