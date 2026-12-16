@@ -29,7 +29,7 @@ defmodule Main do
     end
 
     try do
-      IO.inspect(Keyword.validate!([k: 3], [size: 4]))
+      IO.inspect(Keyword.validate!([k: 3], size: 4))
     rescue
       e -> IO.inspect({e.__struct__, Exception.message(e)})
     end
