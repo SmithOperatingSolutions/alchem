@@ -43,7 +43,7 @@ CASES = ROOT / 'harness/programs.json.xz'
 DIFFERENCES = ROOT / 'harness/programs-differences.tsv'
 REFUSED = 'refused: '
 # The most cases that may be listed as differing from Elixir.
-LISTED = 93
+LISTED = 38
 # Why a listed case differs, and what the difference is. Each is wrong (a
 # value Elixir does not give, or one where Elixir fails: to mend), message
 # (both fail, and alchem's failure says something else: to mend) or
@@ -51,11 +51,7 @@ LISTED = 93
 CAUSES = {
     # Both fail, and what alchem's failure says is its own.
     'message-arithmetic': ('message', 'a number past what the system holds is a panic of the runtime; Elixir says "a system limit has been reached"'),
-    'message-calendar': ('message', "a date, time or zone that cannot be: Elixir's messages name the reason (cannot build date, reason: :invalid_date; cannot parse ... as date; Calendar.ISO's clause)"),
-    'message-erlang-argument': ('message', 'a text that is no number: Elixir\'s ArgumentError says "errors were found at the given arguments" and which'),
-    'message-function-clause': ('message', "an argument a function has no clause for: Elixir's FunctionClauseError names the function, alchem says what the argument must be"),
     'message-key-error': ('message', "a key not found: Elixir's KeyError shows the key and the map; alchem says \"map key not found\" for Map.fetch!, and writes a function in the map as #Function<>"),
-    'message-other': ('message', "other failures whose text is alchem's own: a digit out of its base, a precision out of 0..15, an empty list's first or last, a limit below one, JSON.encode!'s options"),
     'message-out-of-bounds': ('message', 'an index out of bounds: Elixir says the position and the enumerable, alchem "out of bounds error" alone'),
     # Recorded in docs/elixir-parity.md.
     'ansi-format-text': ('documented', 'IO.ANSI.format gives a string; Elixir chardata'),

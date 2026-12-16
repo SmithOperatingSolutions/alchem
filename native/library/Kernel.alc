@@ -744,6 +744,73 @@
       error(_) -> error(if byte_size(text) == 10 and Kernel._shaped(text, "dddd-dd-dd", 0) do :invalid_date else :invalid_format end)
     end
   end
+# Keep the arguments that determine the exception text at the call.
+#: _date_new!/3 needs Date.new/3 _carrying/2
+  def _date_new!(y: integer, m: integer, d: integer): Date do
+    case Date.new(y, m, d) do
+      ok(date) -> date
+      error(_) -> raise(Kernel._carrying("ArgumentError", "cannot build date, reason: :invalid_date"))
+    end
+  end
+#: _date_iso!/1 needs _date_iso/1 _carrying/2
+  def _date_iso!(text: string): Date do
+    case Kernel._date_iso(text) do
+      ok(date) -> date
+      error(reason) -> raise(Kernel._carrying("ArgumentError", "cannot parse " <> inspect(text) <> " as date, reason: " <> inspect(reason)))
+    end
+  end
+#: _zone!/2 needs DateTime.shift_zone/2 _carrying/2
+  def _zone!(date: DateTime, zone: string): DateTime do
+    case DateTime.shift_zone(date, zone) do
+      ok(value) -> value
+      error(_) -> raise(Kernel._carrying("ArgumentError", "cannot shift " <> inspect(date) <> " to " <> inspect(zone) <> " time zone, reason: :utc_only_time_zone_database"))
+    end
+  end
+#: _precision/1 needs _carrying/2
+  def _precision(n: integer): integer do
+    if n < 0 or n > 15 do raise(Kernel._carrying("ArgumentError", "precision " <> inspect(n) <> " is out of valid range of 0..15")) end
+    n
+  end
+#: _ceil/2 needs _precision/1
+  def _ceil(x: float, n: integer): float do
+    Float.ceil(x, Kernel._precision(n))
+  end
+#: _floor/2 needs _precision/1
+  def _floor(x: float, n: integer): float do
+    Float.floor(x, Kernel._precision(n))
+  end
+#: _round/2 needs _precision/1
+  def _round(x: float, n: integer): float do
+    Float.round(x, Kernel._precision(n))
+  end
+#: _first!/1 needs List.first!/1 _carrying/2
+  def _first!(xs: list[a]): a do
+    if xs == [] do raise(Kernel._carrying("ArgumentError", "attempted to get the first element of an empty list")) end
+    List.first!(xs)
+  end
+#: _last!/1 needs List.last!/1 _carrying/2
+  def _last!(xs: list[a]): a do
+    if xs == [] do raise(Kernel._carrying("ArgumentError", "attempted to get the last element of an empty list")) end
+    List.last!(xs)
+  end
+#: _part/3 needs Kernel.binary_part/3 _carrying/2
+  def _part(text: string, start: integer, count: integer): string do
+    if start < 0 or start > byte_size(text) or count < 0 - start or count > byte_size(text) - start do
+      which = if start < 0 or start > byte_size(text) do "2nd" else "3rd" end
+      raise(Kernel._carrying("ArgumentError", "errors were found at the given arguments:\n\n  * " <> which <> " argument: out of range\n"))
+    end
+    binary_part(text, start, count)
+  end
+#: _duplicate/2 needs _carrying/2
+  def _duplicate(text: string, n: integer): string do
+    if n < 0 do raise(Kernel._carrying("ArgumentError", "errors were found at the given arguments:\n\n  * 2nd argument: out of range\n")) end
+    String.duplicate(text, n)
+  end
+#: _copies/2 needs _carrying/2 List.duplicate/2
+  def _copies(x: a, n: integer): list[a] do
+    if n < 0 do raise(Kernel._carrying("FunctionClauseError", "no function clause matching in List.duplicate/2")) end
+    List.duplicate(x, n)
+  end
 #: _time_iso/1 needs Time.from_iso8601/1 _shaped/3
   def _time_iso(text: string): result[Time, atom] do
     case Time.from_iso8601(text) do
@@ -1104,7 +1171,17 @@
     Kernel._failed_in(Kernel._running(), m)
   end
 # The kind of the failure m of the process whose record is p (0: none).
-#: _failed_in/2 needs String.starts_with?/2 String.ends_with?/2 String.contains?/2 _argument?/1 _asserted?/1 _kind_of/2
+#: _clause_name/1
+  def _clause_name(m: string): string do
+    case m do
+      "a week starts on :monday, :tuesday, :wednesday, :thursday, :friday, :saturday or :sunday" -> "Calendar.ISO.day_of_week_offset/1"
+      "truncate takes :second, :millisecond or :microsecond" -> "Calendar.truncate/2"
+      "String.normalize takes :nfc, :nfd, :nfkc or :nfkd" -> "String.normalize/2"
+      "reverse_slice needs a nonnegative start and count" -> "Enum.reverse_slice/3"
+      _ -> ""
+    end
+  end
+#: _failed_in/2 needs _clause_name/1 String.starts_with?/2 String.ends_with?/2 String.contains?/2 _argument?/1 _asserted?/1 _kind_of/2
   def _failed_in(p: integer, m: string): string do
     carried = Kernel._kind_of(p, m)
     if carried != "" do carried else
@@ -1119,7 +1196,7 @@
               if String.starts_with?(m, "out of bounds error") do "Enum.OutOfBoundsError" else
                 if m == "empty error" do "Enum.EmptyError" else
                   if String.contains?(m, " error found!\n") or String.contains?(m, " errors found!\n") do "OptionParser.ParseError" else
-                    if String.starts_with?(m, "no function clause matching") do "FunctionClauseError" else
+                    if Kernel._clause_name(m) != "" or String.starts_with?(m, "no function clause matching") do "FunctionClauseError" else
                       if String.starts_with?(m, "protocol ") and String.contains?(m, " not implemented for ") do "Protocol.UndefinedError" else "RuntimeError" end
                     end
                     end
@@ -1284,11 +1361,12 @@
   end
 # Exception.message of a failure's message, as Elixir writes the message of
 # the runtime's failures; any other as it is.
-#: _exception/1 needs Kernel.binary_part/3 String.starts_with?/2 String.ends_with?/2 String.split/2 Enum.join/2 Enum.drop/2
+#: _exception/1 needs _clause_name/1 Kernel.binary_part/3 String.starts_with?/2 String.ends_with?/2 String.split/2 Enum.join/2 Enum.drop/2
   def _exception(m: string): string do
     given = "errors were found at the given arguments:\n\n  * 1st argument: "
     if String.starts_with?(m, "\u{2}") do binary_part(m, 1, byte_size(m) - 1) else
     if String.starts_with?(m, "\u{3}") do Enum.join(Enum.drop(String.split(m, "\u{3}"), 2), "\u{3}") else
+    if Kernel._clause_name(m) != "" do "no function clause matching in " <> Kernel._clause_name(m) else
     if m == "division by zero" or m == "integer power needs a nonnegative exponent" do "bad argument in arithmetic expression" else
       if String.ends_with?(m, " is not an integer") do given <> "not a textual representation of an integer\n" else
         if String.ends_with?(m, " is not a float") do given <> "not a textual representation of a float\n" else
@@ -1297,6 +1375,7 @@
           end
         end
       end
+    end
     end
     end
     end
