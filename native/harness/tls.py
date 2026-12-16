@@ -662,7 +662,10 @@ def clients(programs,directory):
     cases=client_cases()
     with ThreadPoolExecutor(8) as pool:results=list(pool.map(one,cases))
     for (name,server,arguments,env,expected),got in zip(cases,results):
-        if got is None:skipped+=1;continue
+        if got is None:
+            print(f'SKIP TLS server {name} with {ssl.OPENSSL_VERSION}')
+            skipped+=1
+            continue
         for which,text in zip(('native','pinned'),got):
             # (The native compiler writes options and results as Elixir's.)
             assert text==(options(expected) if which=='native' else expected),(name,which,text,expected)
@@ -857,11 +860,11 @@ def served(program,kind,directory,client,optional):
             seen.append(said(ran(client,arguments,directory)))
         if 'curl' in optional:
             for more in ([],['--tls-max','1.2','--http1.1'],['--http2'],['--tlsv1.3','--curves','P-384']):
-                seen.append('curl: '+tool(['curl','-sS','--max-time','20','--cacert',str(directory/'root.crt'),'--resolve',f'localhost:{port}:127.0.0.1',*more,f'https://localhost:{port}/curl']).strip())
+                seen.append('curl: '+tool([optional['curl'],'-sS','--max-time','20','--cacert',str(directory/'root.crt'),'--resolve',f'localhost:{port}:127.0.0.1',*more,f'https://localhost:{port}/curl']).strip())
         if 'openssl' in optional:
             # K asks the server for new keys (KeyUpdate) before the request goes; s_client answers it and so does the server.
             for more,keys in ((['-tls1_3'],b'K\n'),(['-tls1_3'],b'k\n'),(['-tls1_2'],b'')):
-                out=staged(['openssl','s_client','-connect',address,'-CAfile',str(directory/'root.crt'),'-servername','localhost',*more],[keys,b'GET /openssl HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n'])
+                out=staged([optional['openssl'],'s_client','-connect',address,'-CAfile',str(directory/'root.crt'),'-servername','localhost',*more],[keys,b'GET /openssl HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n'])
                 # s_client writes the verification again for each session ticket, which Go's server sends and this library's does not.
                 seen.append('openssl: '+' '.join(dict.fromkeys(re.findall(r'Verify return code: \d+ \(\w+\)|GET /openssl 0|KEYUPDATE',out))))
         process.stdin.close()
@@ -934,8 +937,39 @@ RUNS=[
 ]
 
 
+def supports_client(name,version):
+    if name=='openssl':
+        # s_client must support TLS 1.3 and interactive KeyUpdate.
+        return bool(re.match(r'OpenSSL (?:1\.1\.1|[2-9]\.)',version))
+    # Apple's SecureTransport curl lists HTTP2 but cannot set --curves.
+    return 'HTTP2' in version.split() and 'SecureTransport' not in version
+
+
+def external_clients():
+    """Prefer PATH. On macOS also try the keg-only Homebrew tools."""
+    clients={}
+    for name,formula in [('curl','curl'),('openssl','openssl@3')]:
+        paths=[shutil.which(name)]
+        if sys.platform=='darwin':
+            paths.extend(shutil.which(name,path=f'{root}/opt/{formula}/bin')
+                         for root in ('/opt/homebrew','/usr/local'))
+        for path in dict.fromkeys(filter(None,paths)):
+            version=tool([path,'--version' if name=='curl' else 'version'])
+            if supports_client(name,version):
+                clients[name]=path
+                print(f'TLS client {name}: {path}')
+                break
+        else:
+            why='curl with HTTP2 and --curves' if name=='curl' else 'OpenSSL s_client with TLS 1.3 and KeyUpdate'
+            message=f'TLS clients require {why}'
+            if os.environ.get('GITHUB_ACTIONS')=='true':
+                raise RuntimeError(message)
+            print('SKIP '+message)
+    return clients
+
+
 def verify(compiler):
-    optional=[name for name in ('curl','openssl') if shutil.which(name)]
+    optional=external_clients()
     with tempfile.TemporaryDirectory(prefix='alchem-tls-') as base:
         directory=Path(base)/'files';directory.mkdir(0o700);(directory/'certs').mkdir()
         for name,text in DATA.PEMS.items():(directory/name).write_text(text)
@@ -978,8 +1012,6 @@ def verify(compiler):
         for source in REJECTS:
             result=subprocess.run([str(compiler)],input=source.encode(),capture_output=True,env={'PATH':''},timeout=120)
             assert (result.returncode,result.stdout)==(65,b''),(source,result.returncode)
-    for name in ('curl','openssl'):
-        if name not in optional:print(f'SKIP the clients of {name}, which is not installed')
     if skipped:print(f'SKIP {skipped} servers this Python cannot set up')
     print(f'PASS tls: {len(want)} known answers ({len(TRUST)} certificate chains, {len(FILES)} pairs of files), {dialled} servers of Python\'s ssl dialled by a native client'
           f', {tunnelled} requests through the tunnel of a proxy, {lines} observations of native servers by Python\'s ssl{"".join(", "+name for name in optional)} and a native client'

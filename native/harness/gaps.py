@@ -135,7 +135,10 @@ def verify(compiler):
         def one(item):
             number,source=item
             n=str(number)
-            built=threads.run([str(compiler)],input=source.encode(),capture_output=True,env={'PATH':''},timeout=120)
+            try:
+                built=threads.run([str(compiler)],input=source.encode(),capture_output=True,env={'PATH':''},timeout=120)
+            except subprocess.TimeoutExpired as exc:
+                raise AssertionError(f'gaps case {number} ({len(source.encode())} bytes) took over {exc.timeout}s to compile') from exc
             if built.returncode!=0:
                 assert (built.returncode,built.stdout)==(65,b''),(source,built.returncode)
                 return None
@@ -149,7 +152,7 @@ def verify(compiler):
             out.unlink()
             assert run.stderr.decode('utf8','replace')==cases['stderr'].get(n,''),(source,run.stderr,cases['stderr'].get(n,''))
             return [run.returncode,run.stdout.decode('utf8','replace')]
-        with ThreadPoolExecutor(8) as pool:gave=list(pool.map(one,enumerate(cases['cases'])))
+        with ThreadPoolExecutor(min(8,threads.count())) as pool:gave=list(pool.map(one,enumerate(cases['cases'])))
         mended=[n for n in differing if gave[int(n)]==cases['answers'][n]]
         assert not mended,f'programs {mended[:8]} are listed as differing from Elixir and give its answers now: scripts/record-gaps-cases.py --probe strikes them (and LISTED comes down)'
         found=[(n,cases['cases'][n][:400],f"{cases['source'][str(n)]}: {wanted[str(n)]}"+(f' (listed: {differing[str(n)]})' if str(n) in differing else ''),got) for n,got in enumerate(gave) if got!=wanted[str(n)]]
