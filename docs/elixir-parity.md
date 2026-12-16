@@ -164,10 +164,7 @@ Where the first implementation, a compiler written in Go, and Elixir disagreed, 
 - An integer and a float never match in strict membership, deletion and map key lookups. A lookup such as `Enum.member?(Enum.reverse(numbers), 1)` evaluates its arguments even when the elements are floats. A stream is traversed on a miss.
 - A map with keys of one type can hold several plain value types. For `%{"n" => 1.5, "s" => "t"}`, Alchem infers a union of float and string for the values.
 - A pinned integer never matches a float, or vice versa. A case skips that arm, `match?(^y, x)` returns false and `^y = x` raises `MatchError` with the original value. Alchem’s two-argument `List.keyfind` and `List.keymember?` compare numeric pair keys by value, as Elixir’s three-argument forms do at position zero.
-
-What is still different, to be done:
-
-- `assert_received` and `refute_received` bind none of their pattern's names after them, and their failure says less than ExUnit's (the mailbox, and what matched).
+- A standalone `assert_received({:count, n} when n > 2)` binds `n` after the assertion. A failed assertion shows the pattern and up to the last ten waiting messages without removing them. A failed `refute_received` shows the pattern and the message that matched. A successful refutation leaves its pattern names unbound, as in Elixir.
 
 What the library says of a value it refuses (`invalid date: "..."`, `malformed URI "..."` and the like) is Alchem's own message, the value quoted as a string's text is.
 
