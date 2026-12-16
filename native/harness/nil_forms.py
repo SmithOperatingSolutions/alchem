@@ -41,12 +41,11 @@ import sys
 ROOT = Path(__file__).resolve().parents[1]
 # The most programs that may be listed as differing from Elixir, and the
 # most that may be held to the compiler's own answer.
-LISTED = 62
+LISTED = 60
 OWN = 688
 # Why a listed program differs (as harness/written.py tells them).
 CAUSES = {
     'compiler-alone': ('documented', 'the gate gives the compiler the program alone, and alchem, whose front end rewrites it first, gives what Elixir gives: a for of IO.write or Process.sleep gives [{}, {}] or [0, 0] where Elixir gives [:ok, :ok], Process.sleep(1) gives 0, and calls that give nothing are refused as statements'),
-    'for-statement': ('refused', 'for({a, _} <- l, do: IO.puts("x")) as a statement, in brackets, is a compile error with no place in alchem too; Elixir prints'),
 }
 
 
