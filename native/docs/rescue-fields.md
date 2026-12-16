@@ -56,7 +56,6 @@ defmodule Main do
       {:error, %KeyError{key: key, term: term}} -> IO.inspect({key, term})
       _ -> IO.puts("ok")
     end
-    :ok
   end
 
   def main do
@@ -68,9 +67,10 @@ Main.main()
 
 ```
 
-The final `:ok` gives `report` one return type. Each `IO.inspect` returns
-its argument, so without it the branches would return an integer, a tuple
-and an atom. The two examples run in
+Each `IO.inspect` returns its argument. Both callers discard the result
+of `report`, so its branches can print different types. When a caller
+uses the result, give every branch one return type, for example by
+ending `report` with `:ok`. The two examples run in
 [rescue_terms](../tests/elixir/rescue_terms.alc) and
 [rescue_returned](../tests/elixir/rescue_returned.alc).
 
@@ -85,23 +85,33 @@ types of the struct and the sum that carries it out of the arm.
 * `Map.fetch!` and `Keyword.fetch!` give a named `KeyError` arm the key
   and the collection. The helper takes both arguments once, calls the
   original lookup and uses the failure for its message.
-* For `{:ok, name} = call(...)` a named `MatchError` arm can read
-  the failed result as `term`. The call runs once on either path.
+* A named `MatchError` arm can read the right hand side of a failed
+  binding as `term`. The expression runs once on either path.
+  [rescue_bindings](../tests/elixir/rescue_bindings.alc) checks a
+  tuple pattern and a nonempty list pattern in independent arms.
 * A bare arm returning `e` or `{:error, e}` can carry declared exceptions
-  and lookup failures to a case in the same module. Each exception
+  and lookup failures to a case in the caller. Each exception
   pattern selects one variant. Other failures use `Kernel.Raised`.
   [rescue_saved](../tests/elixir/rescue_saved.alc) calls a function from
   the saved map after a second failure. [rescue_nested](../tests/elixir/rescue_nested.alc)
   checks argument evaluation and a nested handler.
 
-## Limits
+## Scope and types
 
-One inferred field must have one type across the rewritten calls in a
-file. For incompatible keys or collections, separate the operations or
-give them one explicit type. Match the exception kind before reading
-fields of a returned exception. A general failure may have no key.
+Independent handlers can infer different key, collection and matched
+value types. [rescue_shapes](../tests/elixir/rescue_shapes.alc) reads
+both atom and string keys and checks the public exception module.
+The failing operation can be in an import, as in
+[rescue_import](../tests/elixir/rescue_import.alc) and
+[rescue_match_import](../tests/elixir/rescue_match_import.alc).
+[rescue_transport](../tests/elixir/rescue_transport.alc) matches the
+fields of an exception returned from an imported module.
 
-This covers the checked source forms above. Arbitrary failed patterns,
-lookups and handlers in separate files, and payloads that require
-different types for the same field still need a more general representation.
+**Write a type.** If a single handler receives incompatible values for
+the same field, give the operations a common type or handle them in
+separate arms. Match the exception kind before reading fields of a
+returned exception. A general failure may have no key.
+
+The checked command infers an imported source when there is one
+candidate and a returned exception when there is one producing module.
 The standalone compiler keeps its existing runtime failure representation.

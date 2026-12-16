@@ -262,10 +262,32 @@ defmodule AlchemCheck do
           file = probe_file(source)
           text = file_text(file, overlay)
           typed = AlchemTagged.rescue_values(text, AlchemModules.spans(text), kind)
-          if typed == text do {found, made, noted, sources} else
+          # A lookup can live in an imported module. Its checked text
+          # must carry the declaration, so the importer sees the same
+          # exception type as the code that raises it.
+          changed = if typed != text do Map.put(overlay, file, typed) else
+            binding = kind == "MatchError" or (kind == "" and String.contains?(text, "MatchError"))
+            origins = Enum.uniq(Enum.flat_map(Map.to_list(sources), fn {path, src} ->
+              candidate = if kind != "" do String.contains?(src, "rescue") else
+                if binding do String.contains?(src, "=") else String.contains?(src, "Map.fetch!") or String.contains?(src, "Keyword.fetch!") end
+              end
+              if probe_file(path) != file and candidate do [probe_file(path)] else [] end
+            end))
+            case origins do
+              [path] ->
+                raw = file_text(path, overlay)
+                origin = AlchemTagged.rescue_values(raw, AlchemModules.spans(raw), if binding do "binding" else "lookup" end)
+                {producer, consumer} = if kind == "" do {origin, text} else
+                  AlchemTagged.returned_between(origin, AlchemModules.spans(origin), text, kind)
+                end
+                if producer == raw and consumer == text do overlay else Map.put(Map.put(overlay, path, producer), file, consumer) end
+              _ -> overlay
+            end
+          end
+          if changed == overlay do {found, made, noted, sources} else
             # A probe is speculative. Do not report places in generated
             # declarations when a single field type cannot be inferred.
-            tried = program_probed(entry, directory, analyzing, Map.put(overlay, file, typed), round + 1)
+            tried = program_probed(entry, directory, analyzing, changed, round + 1)
             if elem(tried, 0) == none do tried else {found, made, noted, sources} end
           end
         _ -> {found, made, noted, sources}

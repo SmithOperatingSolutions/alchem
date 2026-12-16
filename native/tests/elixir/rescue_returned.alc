@@ -18,7 +18,6 @@ defmodule Main do
       {:error, %KeyError{key: key, term: term}} -> IO.inspect({key, term})
       _ -> IO.puts("ok")
     end
-    :ok
   end
 
   def main do
