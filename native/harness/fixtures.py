@@ -1368,8 +1368,8 @@ def verify(compiler, part=None):
             assert (done.returncode, done.stdout) == (0, 'false\n'), done
             _, done = program('apart_key', 'defmodule M do\n  def main() do\n    b = 1.0\n    IO.inspect(Map.get(%{1 => :a}, b))\n  end\nend\n', ['run'], None)
             assert (done.returncode, done.stdout) == (0, 'nil\n'), done
-            _, done = program('refused-apart_pin', 'defmodule M do\n  def main() do\n    a = 1\n    y = 1.0\n    ^y = a\n    IO.inspect(y)\n  end\nend\n', ['check'], None)
-            assert done.returncode != 0 and 'm.alc:5:5: pinned binding "y" has type float, pattern requires integer' in done.stdout + done.stderr, done
+            _, done = program('apart_pin', 'defmodule M do\n  def main() do\n    a = 1\n    y = 1.0\n    ^y = a\n    IO.inspect(y)\n  end\nend\n', ['run'], None)
+            assert done.returncode != 0 and 'no match of right hand side value: 1' in done.stdout + done.stderr, done
             # Values of types that differ otherwise are never equal.
             _, done = program('differing', 'defmodule M do\n  def main() do\n    a = {1, 2}\n    b = {1, "x"}\n    c = 5\n    IO.inspect({a == b, a != b, c == "five"})\n  end\nend\n', ['run'], None)
             assert (done.returncode, done.stdout) == (0, '{false, true, false}\n'), done
