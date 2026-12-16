@@ -1184,15 +1184,24 @@ def verify(compiler, part=None):
             cases = [('raised_value', '    x = try do String.to_integer("zz") rescue e -> e end\n    IO.inspect(x)\n', 'm.alc:3:52: expected integer, found exception'),
                      ('raised_tagged', '    x = try do String.to_integer("zz") rescue e -> {:error, e} end\n    IO.inspect(x)\n', 'm.alc:3:52: expected integer, found tuple[atom,exception]'),
                      ('raised_text', '    x = try do "fine" rescue e -> e end\n    IO.inspect(x)\n', 'm.alc:3:35: expected string, found exception'),
-                     # A field besides its kind and message, read or matched
-                     # where the exception has left its arm: refused with
-                     # the arm that reads it.
+                     # Without a pattern narrowing the exception, the arm
+                     # can receive a failure with no key. The narrowed
+                     # form runs in tests/elixir/rescue_pattern.
+                     ('raised_mixed', '    try do\n      IO.inspect(Map.fetch!(%{a: 2}, :b))\n      IO.inspect(Map.fetch!(%{"hi" => 4}, "other"))\n    rescue\n      e in KeyError -> IO.inspect(e.key)\n    end\n', 'm.alc:7:35: cannot infer one type for rescued field key'),
                      ('raised_field', '    r = try do {:ok, Map.fetch!(%{a: 1}, :c)} rescue e -> {:error, e} end\n    case r do\n      {:error, e} -> IO.inspect(e.key)\n      {:ok, _} -> :ok\n    end\n', 'm.alc:5:33: an exception given out of its rescue arm holds its kind and message, not key; a field of the program\'s own exception is read where an arm takes it by its kind, rescue e in Kind -> e.key'),
-                     ('raised_kind', '    r = try do {:ok, Map.fetch!(%{a: 1}, :c)} rescue e -> {:error, e} end\n    case r do\n      {:error, e} -> IO.inspect(e.kind)\n      {:ok, _} -> :ok\n    end\n', 'm.alc:5:33: an exception given out of its rescue arm holds its kind and message, not kind'),
-                     ('raised_matched', '    r = try do {:ok, Map.fetch!(%{a: 1}, :c)} rescue e -> {:error, e} end\n    case r do\n      {:error, %KeyError{key: k}} -> IO.inspect(k)\n      {:ok, _} -> :ok\n    end\n', 'm.alc:5:16: an exception given out of its rescue arm holds its kind and message, not key')]
+                     ('raised_kind', '    r = try do {:ok, Map.fetch!(%{a: 1}, :c)} rescue e -> {:error, e} end\n    case r do\n      {:error, e} -> IO.inspect(e.kind)\n      {:ok, _} -> :ok\n    end\n', 'm.alc:5:33: an exception given out of its rescue arm holds its kind and message, not kind')]
             for name, body, text in cases:
                 _, done = program('refused-' + name, 'defmodule M do\n  def main() do\n' + body + '  end\nend\n', ['check'], None)
                 assert done.returncode != 0 and text in done.stdout + done.stderr, (name, done.stdout, done.stderr)
+
+            # IO.inspect returns the printed value. A caller that reads
+            # report's result needs one type across its branches.
+            report = (ROOT / 'tests/elixir/rescue_returned.alc').read_text()
+            used = report.replace('    report(0)', '    IO.inspect(report(0))')
+            _, done = program('refused-report-result', used, ['check'], None)
+            row, line = next((i, line) for i, line in enumerate(used.splitlines(), 1) if '{key, term}' in line)
+            place = f"m.alc:{row}:{line.index('{key, term}') + 1}: "
+            assert done.returncode != 0 and place + 'expected integer, found tuple' in done.stdout + done.stderr, (done.stdout, done.stderr)
 
         def refused_fetch_mixed():
             # An option (some/none: a value or nil in Elixir) beside a

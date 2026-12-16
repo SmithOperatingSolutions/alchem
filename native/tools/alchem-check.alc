@@ -243,6 +243,46 @@ defmodule AlchemCheck do
     {found, made, written}
   end
 
+  # Wrapping the pattern changes its width. Keep a type conflict in
+  # the body when the remainder of the line maps back byte for byte.
+  def rescue_conflict(file: string, message: string, before: string, after: string): option[Problem] do
+    case Regex.run(~r/^(.*):([0-9]+):([0-9]+): (expected .*)$/, message) do
+      some([_, path, row, col, why]) when path == file ->
+        rescue_line(diagnostic(path, String.to_integer(row), String.to_integer(col), why), before, after)
+      _ -> none
+    end
+  end
+  def rescue_line(problem: Problem, before: string, after: string): option[Problem] do
+    line = Enum.at(String.split(before, "\n"), problem.line - 1, "")
+    written = Enum.at(String.split(after, "\n"), problem.line - 1, "")
+    column = problem.column + byte_size(line) - byte_size(written)
+    if column < 1 or column > byte_size(line) do none else
+      suffix = AlchemLexer.part(line, column - 1, byte_size(line))
+      if not String.ends_with?(written, suffix) or not String.contains?(AlchemLexer.part(line, 0, column - 1), "->") do none else
+        some(diagnostic(problem.file, problem.line, column, problem.message <> "; give the case branches one result type or end the function with :ok"))
+      end
+    end
+  end
+  # Resolve competing imports from calls inside the protected body
+  # (or the subject of a case that receives an exception). A lookup
+  # elsewhere in the caller does not pick the exception's layout.
+  def rescue_origins(paths: list[string], overlay: map[string, string], text: string, returned: boolean): list[string] do
+    if length(paths) < 2 do paths else
+      case AlchemParse.parse_module(text) do
+        error(_) -> paths
+        ok(tree) ->
+          blocks = AlchemTagged.nodes_of(tree, if returned do "case" else "try" end)
+          calls = Enum.flat_map(blocks, fn block ->
+            AlchemTyping.calls_within(AlchemJson.get(block, if returned do "Expr" else "Then" end))
+          end)
+          Enum.filter(paths, fn path ->
+            Enum.any?(AlchemModules.spans(file_text(path, overlay)), fn {module, _, _} ->
+              Enum.any?(calls, fn call -> String.starts_with?(AlchemTagged.text(call, "Name"), module <> ".") end)
+            end)
+          end)
+      end
+    end
+  end
   # A program with a module that uses GenServer and leaves types of its
   # callbacks unwritten, as Elixir's are: the checker reads it as a probe
   # (AlchemGenServer.probe) and notes what it learns (-53); those types are
@@ -253,7 +293,54 @@ defmodule AlchemCheck do
     {found, made, noted, sources} = program_once(entry, directory, analyzing, overlay)
     probes = Enum.filter(noted, fn {_, _, _, _, k} -> k == -53 end)
     shapes = Enum.filter(noted, fn {_, _, _, _, k} -> k == -54 end)
-    if probes == [] and shapes == [] do {found, made, noted, sources} else
+    if probes == [] and shapes == [] do
+      # A field the ordinary rescue representation cannot hold. Probe
+      # the file again with the value retained as a typed exception.
+      request = if found == none do none else Enum.find(noted, fn {_, _, _, _, k} -> k == -109 end) end
+      case {found, request} do
+        {some(_), some({source, _, _, kind, _})} when round < 24 ->
+          file = probe_file(source)
+          text = file_text(file, overlay)
+          typed = AlchemTagged.rescue_values(text, AlchemModules.spans(text), kind)
+          # A lookup can live in an imported module. Its checked text
+          # must carry the declaration, so the importer sees the same
+          # exception type as the code that raises it.
+          changed = if typed != text do Map.put(overlay, file, typed) else
+            binding = kind == "MatchError" or (kind == "" and String.contains?(text, "MatchError"))
+            origins = Enum.uniq(Enum.flat_map(Map.to_list(sources), fn {path, src} ->
+              candidate = if kind != "" do String.contains?(src, "rescue") else
+                if binding do String.contains?(src, "=") else String.contains?(src, "Map.fetch!") or String.contains?(src, "Keyword.fetch!") end
+              end
+              if probe_file(path) != file and candidate do [probe_file(path)] else [] end
+            end))
+            case rescue_origins(origins, overlay, text, kind != "") do
+              [path] ->
+                raw = file_text(path, overlay)
+                origin = AlchemTagged.rescue_values(raw, AlchemModules.spans(raw), if binding do "binding" else "lookup" end)
+                {producer, consumer} = if kind == "" do {origin, text} else
+                  AlchemTagged.returned_between(origin, AlchemModules.spans(origin), text, kind)
+                end
+                if producer == raw and consumer == text do overlay else Map.put(Map.put(overlay, path, producer), file, consumer) end
+              _ -> overlay
+            end
+          end
+          if changed == overlay do {found, made, noted, sources} else
+            # A probe is speculative. Do not report places in generated
+            # declarations when a single field type cannot be inferred.
+            tried = program_probed(entry, directory, analyzing, changed, round + 1)
+            case {found, elem(tried, 0)} do
+              {_, none} -> tried
+              {_, some(problem)} when kind != "" ->
+                case rescue_conflict(file, problem.text, text, Map.get(changed, file, text)) do
+                  some(issue) -> {some(issue), made, noted, sources}
+                  none -> {found, made, noted, sources}
+                end
+              _ -> {found, made, noted, sources}
+            end
+          end
+        _ -> {found, made, noted, sources}
+      end
+    else
       # A probe's types first; the unions of shapes once none is left.
       # (Where the probe learns no more for want of a union, that union.)
       probed = if probes != [] do probe_overlay(probes, overlay) else overlay end

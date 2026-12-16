@@ -1282,7 +1282,9 @@ defmodule AlchemTyping do
   def rescued_pattern(c: Ctx, j: AlchemJson.J, p: Pat, d: Decl, typ: string, scope: map[string, string], outer: map[string, string]): result[tuple[Pat, map[string, string]], tuple[string, string]] do
     other = Enum.filter(p.labels, fn l -> l != "message" end)
     held = other != [] and Enum.any?(d.fields, fn fd -> fd.name == hd(other) end)
-    if other != [] do error(at(j, "an exception given out of its rescue arm holds its kind and message, not " <> hd(other) <> (if held do "; match it where an arm takes the exception by its kind, rescue e in " <> d.local <> " -> e." <> hd(other) else "" end))) else
+    if other != [] do
+      note(c, Note.tagged(current_source(c), num(j, "Line"), num(j, "Column"), d.local, -109))
+      error(at(j, "an exception given out of its rescue arm holds its kind and message, not " <> hd(other) <> (if held do "; match it where an arm takes the exception by its kind, rescue e in " <> d.local <> " -> e." <> hd(other) else "" end))) else
       atom = "Elixir." <> String.replace(d.local, "__dot__", ".")
       kind_j = AlchemJson.put_all(j, [{"Kind", AlchemJson.str("literal")}, {"Value", AlchemJson.put_all(AlchemParse.literal("atom"), [{"Text", AlchemJson.str(atom)}])}, {"Children", AlchemJson.J.list([])}, {"Labels", AlchemJson.J.list([])}, {"Name", AlchemJson.str("")}])
       made = AlchemJson.put_all(j, [{"Name", AlchemJson.str("Kernel.Raised")}, {"Labels", AlchemJson.J.list(Enum.map(["kind" | p.labels], fn l -> AlchemJson.str(l) end))}, {"Children", AlchemJson.J.list([kind_j | its(j, "Children")])}])
@@ -2617,7 +2619,11 @@ defmodule AlchemTyping do
                     none -> if tx(e, "Name") == "__struct__" do struct_named(c, e, d, next) else fail(e, d.local <> " has no field " <> tx(e, "Name")) end
                   end
                 end
-              none -> fail(e, "field access requires a struct, found " <> target)
+              none ->
+                if target == "string" and tx(e, "Name") in ["key", "term"] and rescued_name?(g(e, "Left"), scope) do
+                  note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), "", -109))
+                  fail(e, "cannot infer one type for rescued field " <> tx(e, "Name") <> "; use a named rescue arm and give the failing calls one key and collection type or one matched value type")
+                else fail(e, "field access requires a struct, found " <> target) end
             end
             end
             end
@@ -7779,7 +7785,19 @@ defmodule AlchemTyping do
     if version_given?(c, e, shown) do version_shown(c, e, scope, want, st, f) else
     if alternate(c, e, scope, f) != "" do alternated(c, e, scope, want, st, f) else
     if maybe_shown(c, e, scope, f) != "" do calendar_call(c, e, scope, maybe_shown(c, e, scope, f), "string", [""], f) else
-    if not (length(its(e, "Args")) == 1 and (rescued_name?(hd(its(e, "Args")), scope) or rescued_struct?(hd(its(e, "Args")), scope))) and not keyed_given?(c, e, shown) and referred(c, e) == "" do inspected(c, e, tx(e, "Name")) end
+    helper = case shown do
+      some(t) when length(its(e, "Args")) == 1 ->
+        module = exception_shown(t)
+        if (String.starts_with?(module, "KeyError") or String.starts_with?(module, "MatchError")) and Map.has_key?(c.functions, module <> ".__rescued_inspect__") do
+          module <> (if tx(e, "Name") == "inspect" do ".__rescued_inspect__" else ".__rescued_show__" end)
+        else "" end
+      _ -> ""
+    end
+    if helper != "" do
+      note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), helper, -4))
+    else
+      if not (length(its(e, "Args")) == 1 and (rescued_name?(hd(its(e, "Args")), scope) or rescued_struct?(hd(its(e, "Args")), scope))) and not keyed_given?(c, e, shown) and referred(c, e) == "" do inspected(c, e, tx(e, "Name")) end
+    end
     if (tx(e, "Name") in ["Map.fetch!", "Enum.fetch!"] and length(its(e, "Args")) == 2) or (tx(e, "Name") in ["Map.update!", "Map.replace!"] and length(its(e, "Args")) == 3) do fetch_noted(c, e, scope, f) end
     case served(c, e, scope, f) do
       error(stop) -> error(stop)
@@ -9991,7 +10009,10 @@ defmodule AlchemTyping do
     # (Read from a name, p.__struct__, the place it stands is the name's.)
     if tx(g(e, "Left"), "Kind") != "name" do fail(e, "__struct__ is read here from a name: bind the struct to one first") else
       # (A rescued exception, Kernel.Raised: the module of its kind.)
-      present(c, e, if d.local == "Kernel.Raised" or d.local == "Raised" do "\u{1C}" <> tx(g(e, "Left"), "Name") <> ".kind" else "\u{1C}:\"Elixir." <> String.replace(d.local, "__dot__", ".") <> "\"" end)
+      local = if d.exception and Map.has_key?(c.functions, d.local <> ".__rescued_inspect__") do
+        Enum.at(String.split(d.local, "__rescued_"), 0, d.local)
+      else d.local end
+      present(c, e, if d.local == "Kernel.Raised" or d.local == "Raised" do "\u{1C}" <> tx(g(e, "Left"), "Name") <> ".kind" else "\u{1C}:\"Elixir." <> String.replace(local, "__dot__", ".") <> "\"" end)
       typed("atom", f)
     end
   end
@@ -15414,6 +15435,32 @@ defmodule AlchemTyping do
     e = if AlchemJson.null?(g(last, "Expr")) do last else g(last, "Expr") end
     tx(e, "Kind") == "tuple" and its(e, "Args") == [] and tx(e, "Op") == ""
   end
+  def prints_tail?(body: list[AlchemJson.J]): boolean do
+    tail = List.last(body, nojson())
+    if tx(tail, "Kind") == "case" do
+      its(tail, "Arms") != [] and Enum.all?(its(tail, "Arms"), fn arm -> prints_tail?(its(arm, "Body")) end)
+    else
+      tx(tail, "Kind") == "output" or (tx(tail, "Kind") == "call" and tx(g(tail, "Expr"), "Name") in ["IO.inspect", "IO.puts"])
+    end
+  end
+  # IO.inspect returns the value it writes. A case ending a function
+  # can print different types if no caller uses that result. Only
+  # standalone calls, before another statement or in main, qualify.
+  def prints_only?(c: Ctx, fun: AlchemJson.J): boolean do
+    if not prints_tail?(its(fun, "Body")) do false else
+      name = tx(fun, "Name")
+      uses = Enum.flat_map(Map.values(c.functions), fn caller ->
+        body = its(caller, "Body")
+        statements = if tx(caller, "Name") == "main" do body else Enum.drop(body, -1) end
+        read = Enum.filter(calls_within(g(caller, "Body")), fn e -> tx(e, "Name") == name end)
+        refs = Enum.any?(AlchemTagged.nodes_of(g(caller, "Body"), "funcref"), fn e -> tx(e, "Name") == name end)
+        (if refs do [false] else [] end) ++ Enum.map(read, fn e ->
+          Enum.any?(statements, fn st -> tx(st, "Kind") == "call" and g(st, "Expr") == e end)
+        end)
+      end)
+      uses != [] and not (false in uses)
+    end
+  end
   def result_inferred(c: Ctx, fun: AlchemJson.J): result[integer, tuple[string, string]] do
     start: result[map[string, string], tuple[string, string]] = ok(none_map())
     params = Enum.reduce(its(fun, "Params"), start, fn p, sofar ->
@@ -15437,7 +15484,11 @@ defmodule AlchemTyping do
         # Strictly, even in a walk that learns names: a result is learned
         # only where the whole body types.
         case looping(c, fun, body, scope, block(%Ctx{c | gathering: false}, body, scope, "?", %Flow{clause_flow() | inferring: true, infer: if own_union != "" do own_union else (if tagged do "result[?,?]" else "" end) end, shaping: own_union == ""})) do
-          error(stop) -> error(located(tx(fun, "Source"), stop))
+          error(stop) ->
+            if prints_only?(c, fun) do
+              note(c, Note.named(result_key(fun), ["void"]))
+              if c.gathering do ok(0) else error(located(tx(fun, "Source"), stop)) end
+            else error(located(tx(fun, "Source"), stop)) end
           ok({_, after}) ->
             made = if tagged do filled_result(after.infer) else after.infer end
             # (A body of no value ends in the {} lambda_tail gives it.)

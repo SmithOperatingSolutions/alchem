@@ -215,6 +215,226 @@ defmodule AlchemTagged do
   def rescued_bind?(e: Edit): boolean do
     e.stop == e.start and String.contains?(e.text, " = Kernel._raised(")
   end
+  # On a second walk, give the compiler ordinary typed exceptions. The
+  # lookup arguments and the failed binding are parameters, so each runs
+  # once. The declaration learns the field types from the raise as for
+  # any defexception. No value is recovered from the printed message.
+  def rescue_values(text: string, spans: list[tuple[string, integer, integer]], kind: string): string do
+    if spans == [] do text else
+      case AlchemLexer.scan(text) do
+        error(_) -> text
+        ok({tokens, _}) ->
+          starts = line_starts(text)
+          names = Enum.map(spans, fn {name, _, _} -> name end)
+          words = rescue_words(tokens)
+          fetches = Enum.filter(tokens, fn k -> k.kind == "identifier" and k.text in ["Map.fetch!", "Keyword.fetch!"] end)
+          lookups = if ("KeyError" in words or kind == "lookup") and not ("KeyError" in names) do fetches else [] end
+          parts = String.split(text, "\n")
+          units = Enum.map(spans, fn {_, first, last} ->
+            String.duplicate("\n", first - 1) <> Enum.join(Enum.slice(parts, first - 1, last - first + 1), "\n")
+          end)
+          scopes = if length(lookups) < 2 or kind != "" do [] else
+            Enum.flat_map(units, fn unit -> handler_scopes(text, starts, unit, "KeyError") end)
+          end
+          {calls, keyed} = lookup_edits(text, starts, lookups, Enum.uniq(scopes))
+          {bindings, matched} = if ("MatchError" in words or kind == "binding") and not ("MatchError" in names) do
+            handlers = if kind != "" do [] else Enum.uniq(Enum.flat_map(units, fn unit -> handler_scopes(text, starts, unit, "MatchError") end)) end
+            # A call in the protected body can fail in another function.
+            direct = Enum.flat_map(units, fn unit -> match_values(text, starts, unit, handlers, false) end)
+            placed = if direct != [] do direct else
+              Enum.flat_map(units, fn unit -> match_values(text, starts, unit, handlers, true) end)
+            end
+            kinds = Enum.uniq(Enum.map(placed, fn {n, _} -> n end))
+            modules = Enum.map(kinds, fn n -> "defmodule " <> n <> " do\n  defexception [:term, message: \"no match\"]\n" <> rescue_display(n, "MatchError") <> "end\n" end)
+            {handler_edits(handlers, kinds, "MatchError") ++ Enum.flat_map(placed, fn {_, edits} -> edits end), Enum.join(modules, "")}
+          else {[], ""} end
+          declared = Enum.flat_map(spans, fn {module, a, b} ->
+            if Enum.any?(tokens, fn k -> k.line >= a and k.line <= b and k.kind == "identifier" and k.text == "defexception" end) do [module] else [] end
+          end)
+          available = declared ++ (if keyed == "" do [] else ["KeyError"] end) ++ (if matched == "" do [] else ["MatchError"] end)
+          escaped = if kind in ["", "lookup", "binding"] do [] else returned_fields(text, starts, spans, tokens, words, available) end
+          if calls == [] and bindings == [] and escaped == [] do text else
+            applied(text, Enum.sort_by(calls ++ bindings ++ escaped, fn e -> edit_order(e) end)) <> "\n" <> keyed <> matched
+          end
+      end
+    end
+  end
+  # Reuse the parser's expression extent, including operators, pipes and
+  # calls spanning lines. Keep the original binding and pass its value
+  # through a case. A pin or a nested pattern sees the original scope.
+  def match_values(source: string, starts: map[integer, integer], unit: string, handlers: list[tuple[integer, integer, string]], anywhere: boolean): list[tuple[string, list[Edit]]] do
+    case AlchemParse.parse_expressions(unit) do
+      error(_) -> []
+      ok({tree, _, exprs}) ->
+        fresh = rescue_type(source, "matched__")
+        protected = if anywhere do nodes_of(tree, "bind") else Enum.flat_map(nodes_of(tree, "try"), fn block ->
+          nodes_of(AlchemJson.get(block, "Then"), "bind")
+        end) end
+        Enum.flat_map(Enum.uniq(protected), fn binding ->
+          p = AlchemJson.get(binding, "Pattern")
+          if text(p, "Kind") in ["", "name", "wildcard"] or text(binding, "Declared") != "" do [] else
+            {a, b} = pattern_span(source, starts, p, 0)
+            {first, last} = widest(source, starts, exprs, AlchemJson.get(binding, "Expr"))
+            if a < 0 or b <= a or first <= b or last <= first or AlchemLexer.byte(source, skip_blank(source, b)) != 61 do [] else
+              pat = AlchemLexer.part(source, a, b)
+              take = " do " <> fresh <> " = " <> pat <> " -> " <> fresh
+              name = handler_name(handlers, first, "MatchError")
+              fail = "; " <> fresh <> " -> raise(" <> name <> ", term: " <> fresh <> ", message: \"no match of right hand side value: \" <> inspect(" <> fresh <> ")) end"
+              [{name, [%Edit{start: first, stop: first, text: "case "}, %Edit{start: last, stop: last, text: take <> fail}]}]
+            end
+          end
+        end)
+    end
+  end
+  # Each try that handles its own lookups constrains the types of that
+  # arm independently. A nested lookup belongs to the innermost handler.
+  def handler_scopes(source: string, starts: map[integer, integer], unit: string, kind: string): list[tuple[integer, integer, string]] do
+    case AlchemParse.parse_module(unit) do
+      error(_) -> []
+      ok(tree) ->
+        Enum.flat_map(nodes_of(tree, "try"), fn block ->
+          first = offset(source, starts, number(block, "Line"), number(block, "Column"))
+          Enum.flat_map(AlchemJson.items_of(AlchemJson.get(block, "Arms")), fn arm ->
+            p = AlchemJson.get(arm, "Pattern")
+            if text(p, "Kind") != "in" or text(p, "Type") != kind do [] else
+              place = offset(source, starts, number(p, "Line"), number(p, "Column"))
+              pos = skip_blank(source, skip_blank(source, place + byte_size(text(p, "Name"))) + 2)
+              if first < 0 or not AlchemLexer.starts?(source, pos, kind) do [] else
+                [{first, pos, rescue_type(source, kind <> "__rescued_" <> Integer.to_string(pos))}]
+              end
+            end
+          end)
+        end)
+    end
+  end
+  def handler_name(scopes: list[tuple[integer, integer, string]], pos: integer, default: string): string do
+    ordered = Enum.sort_by(scopes, fn {a, _, _} -> 0 - a end)
+    case Enum.find(ordered, fn {a, b, _} -> pos > a and pos < b end) do
+      some({_, _, n}) when length(scopes) > 1 -> n
+      _ -> default
+    end
+  end
+  def handler_edits(scopes: list[tuple[integer, integer, string]], kinds: list[string], kind: string): list[Edit] do
+    Enum.flat_map(scopes, fn {_, pos, name} ->
+      if name in kinds do [%Edit{start: pos, stop: pos + byte_size(kind), text: name}] else [] end
+    end)
+  end
+  def lookup_edits(source: string, starts: map[integer, integer], calls: list[AlchemLexer.Token], scopes: list[tuple[integer, integer, string]]): tuple[list[Edit], string] do
+    placed = Enum.map(calls, fn k ->
+      pos = offset(source, starts, k.line, k.column)
+      name = handler_name(scopes, pos, "KeyError")
+      {name, k.text, %Edit{start: pos, stop: pos + byte_size(k.text), text: name <> "." <> lookup_name(k.text)}}
+    end)
+    kinds = Enum.uniq(Enum.map(placed, fn {n, _, _} -> n end))
+    arms = handler_edits(scopes, kinds, "KeyError")
+    modules = Enum.map(kinds, fn n ->
+      functions = Enum.uniq(Enum.flat_map(placed, fn {name, f, _} -> if name == n do [f] else [] end end))
+      "defmodule " <> n <> " do\n  defexception [:key, :term, message: \"key nil not found\"]\n" <>
+        rescue_display(n, "KeyError") <> Enum.join(Enum.map(functions, fn f -> lookup_body(f, n) end), "") <> "end\n"
+    end)
+    {arms ++ Enum.map(placed, fn {_, _, e} -> e end), Enum.join(modules, "")}
+  end
+  # Keep the inferred layout private. The failure's text supplies
+  # Exception.message, while inspect writes the public exception fields.
+  def rescue_display(name: string, kind: string): string do
+    fields = if kind == "KeyError" do
+      "\"%KeyError{key: \" <> inspect(e.key) <> \", term: \" <> inspect(e.term) <> \", message: nil}\""
+    else "\"%MatchError{term: \" <> inspect(e.term) <> \"}\"" end
+    "  def __rescued_inspect__(e: " <> name <> "): string do\n    " <> fields <> "\n  end\n" <>
+    "  def __rescued_show__(e: " <> name <> "): " <> name <> " do\n    IO.puts(__rescued_inspect__(e))\n    e\n  end\n"
+  end
+  def lookup_name(f: string): string do if f == "Map.fetch!" do "lookup" else "keyword_lookup" end end
+  def lookup_body(f: string, name: string): string do
+    "  def " <> lookup_name(f) <> "(items, key) do\n    try do\n      " <> f <> "(items, key)\n    rescue\n      e when true -> raise(" <> name <> ", key: key, term: items, message: Exception.message(e))\n    end\n  end\n"
+  end
+  def rescue_type(text: string, name: string): string do
+    if String.contains?(text, name) do rescue_type(text, name <> "_") else name end
+  end
+  # A returned exception needs a closed sum of the structs the caller
+  # matches. The catch-all still carries the ordinary runtime exception.
+  def returned_fields(text: string, starts: map[integer, integer], spans: list[tuple[string, integer, integer]], tokens: list[AlchemLexer.Token], words: list[string], names: list[string]): list[Edit] do
+    patterns = rescue_patterns(text, starts, tokens, words, names)
+    holder = rescue_type(text, "RescuedValue")
+    {owner, first, last, edits} = rescue_arms(text, starts, spans, tokens, words, patterns, holder)
+    if edits == [] do [] else edits ++ wrap_patterns(patterns, holder, owner, first, last) end
+  end
+  def rescue_words(tokens: list[AlchemLexer.Token]): list[string] do
+    Enum.map(tokens, fn k -> if k.kind == "atom" do ":" <> k.text else if k.kind == "string" do "" else k.text end end end)
+  end
+  def returned_between(source: string, spans: list[tuple[string, integer, integer]], consumer: string, kind: string): tuple[string, string] do
+    case {AlchemLexer.scan(source), AlchemLexer.scan(consumer)} do
+      {ok({tokens, _}), ok({other, _})} ->
+        patterns = rescue_patterns(consumer, line_starts(consumer), other, rescue_words(other), [kind])
+        holder = rescue_type(source <> consumer, "RescuedValue")
+        {owner, _, _, edits} = rescue_arms(source, line_starts(source), spans, tokens, rescue_words(tokens), patterns, holder)
+        if edits == [] do {source, consumer} else
+          wrapped = wrap_patterns(patterns, holder, owner, -1, -1)
+          {applied(source, Enum.sort_by(edits, fn e -> edit_order(e) end)), applied(consumer, Enum.sort_by(wrapped, fn e -> edit_order(e) end))}
+        end
+      _ -> {source, consumer}
+    end
+  end
+  def wrap_patterns(patterns: list[tuple[string, integer, integer]], holder: string, owner: string, first: integer, last: integer): list[Edit] do
+    Enum.flat_map(patterns, fn {n, pos, stop} ->
+      prefix = if pos >= first and pos < last do holder else owner <> "." <> holder end
+      [%Edit{start: pos, stop: pos, text: prefix <> ".held_" <> n <> "("}, %Edit{start: stop, stop: stop, text: ")"}]
+    end)
+  end
+  def rescue_patterns(text: string, starts: map[integer, integer], tokens: list[AlchemLexer.Token], words: list[string], names: list[string]): list[tuple[string, integer, integer]] do
+    indexed = Enum.with_index(tokens)
+    Enum.flat_map(indexed, fn {k, i} ->
+      if k.kind != "%Name" do [] else
+        name = k.text
+        pos = offset(text, starts, k.line, k.column)
+        if not (name in names) or not AlchemLexer.starts?(text, pos, "%" <> name <> "{") do [] else
+          stop = closing(text, pos + byte_size(name) + 2, 1)
+          if stop < 0 do [] else
+            after = skip_blank(text, stop)
+            tupled = i >= 3 and Enum.slice(words, i - 3, 3) == ["{", ":error", ","] and AlchemLexer.byte(text, after) == 125
+            arrow = if tupled do skip_blank(text, after + 1) else after end
+            if AlchemLexer.starts?(text, arrow, "->") do [{name, pos, stop}] else [] end
+          end
+        end
+      end
+    end)
+  end
+  def rescue_arms(text: string, starts: map[integer, integer], spans: list[tuple[string, integer, integer]], tokens: list[AlchemLexer.Token], words: list[string], patterns: list[tuple[string, integer, integer]], holder: string): tuple[string, integer, integer, list[Edit]] do
+    indexed = Enum.with_index(tokens)
+    kinds = Enum.uniq(Enum.map(patterns, fn {n, _, _} -> n end))
+    if kinds == [] do {"", 0, 0, []} else
+      arms = Enum.flat_map(indexed, fn {k, i} ->
+        if k.kind != "identifier" or k.text != "rescue" do [] else
+          name = Enum.at(words, i + 1, "")
+          tupled = Enum.slice(words, i + 2, 6) == ["->", "{", ":error", ",", name, "}"]
+          plain = Enum.slice(words, i + 2, 2) == ["->", name]
+          next = Enum.at(words, i + (if tupled do 8 else 4 end), "")
+          if name == "_" or not (tupled or plain) or not (next in ["end", "after", "else", "catch"]) do [] else
+            head = Enum.at(tokens, i + 1, k)
+            pos = offset(text, starts, head.line, head.column)
+            last = Enum.at(tokens, i + (if tupled do 7 else 3 end), k)
+            stop = offset(text, starts, last.line, last.column) + byte_size(last.text)
+            parts = Enum.map(kinds ++ [""], fn n ->
+              take = if n == "" do name else name <> " in " <> n end
+              tag = if n == "" do "other" else "held_" <> n end
+              value = holder <> "." <> tag <> "(" <> name <> ")"
+              take <> " -> " <> (if tupled do "{:error, " <> value <> "}" else value end)
+            end)
+            [{k.line, %Edit{start: pos, stop: stop, text: Enum.join(parts, " ")}}]
+          end
+        end
+      end)
+      owners = Enum.filter(spans, fn {_, a, b} -> Enum.any?(arms, fn {l, _} -> l >= a and l <= b end) end)
+      case owners do
+        [{owner, first, last}] ->
+          at = offset(text, starts, last, 1)
+          variants = Enum.map(kinds, fn n -> "held_" <> n <> "(value: " <> n <> "." <> n <> ")" end)
+          decl = "  type " <> holder <> " do " <> Enum.join(variants, " ") <> " other(value: Kernel.Raised) end\n"
+          edits = [%Edit{start: at, stop: at, text: decl} | Enum.map(arms, fn {_, edit} -> edit end)]
+          {owner, offset(text, starts, first, 1), at, edits}
+        _ -> {"", 0, 0, []}
+      end
+    end
+  end
   def rescued_made(name: string): string do name <> " = Kernel._raised(" <> name <> "__r)" end
   # A default that builds structs, a: %Point{}: each by its whole name, as
   # the compiler knows it.
