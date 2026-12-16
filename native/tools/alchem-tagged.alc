@@ -1591,20 +1591,28 @@ defmodule AlchemTagged do
     held = Enum.at(said, 1, "")
     key = Enum.at(said, 2, "")
     mapped = AlchemLexer.starts?(text, at, "Map.fetch!(")
+    validate = AlchemLexer.starts?(text, at, "Keyword.validate!(")
     keyed = AlchemLexer.starts?(text, at, "Keyword.fetch!(")
     updated = AlchemLexer.starts?(text, at, "Map.update!(")
     replaced = AlchemLexer.starts?(text, at, "Map.replace!(")
     indexed = AlchemLexer.starts?(text, at, "Enum.fetch!(")
-    size = if mapped do 10 else if updated or indexed do 11 else if replaced do 12 else 14 end end end
-    close = if at < 0 or not (length(said) in [3, 4]) or not (mapped or keyed or updated or replaced or indexed) do -1 else closing(text, at + size + 1, 1) end
-    if close < 1 do [] else
-      # (A fourth part: the text of what was looked in, of a map whose keys
-      # are of several types or a keyword list whose values are; the
-      # function's types are those it is given to.)
-      writes = if indexed do index_said(compiled_type(held, module, tables)) else if length(said) == 4 do "fn m__, k__ -> Kernel._key_text(" <> (if mapped do "Kernel._key_shown(k__)" else "inspect(k__)" end) <> ", " <> Enum.at(said, 3, "") <> ") end" else key_said(compiled_type(held, module, tables), compiled_type(key, module, tables)) end end
-      # (Written after what closes a wrap of the key that ends where the
-      # call does, Kernel._key_switch(...): edit_order.)
-      [%Edit{start: at, stop: at + size, text: if mapped do "Kernel._fetch_" else if updated do "Kernel._update_" else if replaced do "Kernel._replace_" else if indexed do "Kernel._fetch_at" else "Kernel._fetch_keyed" end end end end}, %Edit{start: close - 1, stop: close - 1, text: ", " <> writes}]
+    size = if mapped do 10 else if updated or indexed do 11 else if replaced do 12 else if validate do 17 else 14 end end end end
+    close = if at < 0 or not (length(said) in [3, 4]) or not (mapped or keyed or updated or replaced or indexed or validate) do -1 else closing(text, at + size + 1, 1) end
+    cond do
+      close < 1 -> []
+      validate ->
+        writer = if length(said) == 4 do "fn m__ -> " <> Enum.at(said, 3, "") <> " end" else
+          "fn(m__: " <> compiled_type(held, module, tables) <> "): string do inspect(m__) end"
+        end
+        [%Edit{start: at, stop: at + size, text: "Kernel._validate_keyed"}, %Edit{start: close - 1, stop: close - 1, text: ", " <> writer}]
+      true ->
+        # (A fourth part: the text of what was looked in, of a map whose keys
+        # are of several types or a keyword list whose values are; the
+        # function's types are those it is given to.)
+        writes = if indexed do index_said(compiled_type(held, module, tables)) else if length(said) == 4 do "fn m__, k__ -> Kernel._key_text(" <> (if mapped do "Kernel._key_shown(k__)" else "inspect(k__)" end) <> ", " <> Enum.at(said, 3, "") <> ") end" else key_said(compiled_type(held, module, tables), compiled_type(key, module, tables)) end end
+        # (Written after what closes a wrap of the key that ends where the
+        # call does, Kernel._key_switch(...): edit_order.)
+        [%Edit{start: at, stop: at + size, text: if mapped do "Kernel._fetch_" else if updated do "Kernel._update_" else if replaced do "Kernel._replace_" else if indexed do "Kernel._fetch_at" else "Kernel._fetch_keyed" end end end end}, %Edit{start: close - 1, stop: close - 1, text: ", " <> writes}]
     end
   end
   # The function that writes the position a list has not, and the list.
