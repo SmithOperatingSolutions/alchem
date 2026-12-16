@@ -134,7 +134,7 @@ defmodule Recorder do
     end)
   end
 
-  def run(n, text, replay) do
+  def run(n, text, replay, kinds) do
     Process.delete(:overflow)
     made =
       try do
@@ -173,7 +173,9 @@ defmodule Recorder do
             {:gave, f.()}
           rescue
             e in UndefinedFunctionError -> {:undefined, Exception.message(e)}
-            e -> {:gave, "failed: " <> Exception.message(e)}
+            e ->
+              name = if kinds, do: Kernel.inspect(e.__struct__) <> ": ", else: ""
+              {:gave, "failed: " <> name <> Exception.message(e)}
           catch
             kind, value -> {:caught, Kernel.inspect({kind, value})}
           end
@@ -290,18 +292,18 @@ def twin(lines):
     return text
 
 
-def elixir_script(cases, replay=False):
+def elixir_script(cases, replay=False, kinds=False):
     """The script that prints, for each of [(number, lines)] that has a
     twin, its number and what Elixir makes of it."""
     out = [PRELUDE]
     for number, lines in cases:
         text = twin(lines)
         if text is not None:
-            out.append(f'Recorder.run({number}, {json.dumps(text, ensure_ascii=False)}, {str(replay).lower()})'.replace('#{', '\\#{'))
+            out.append(f'Recorder.run({number}, {json.dumps(text, ensure_ascii=False)}, {str(replay).lower()}, {str(kinds).lower()})'.replace('#{', '\\#{'))
     return '\n'.join(out) + '\n'
 
 
-def elixir_answers(cases, replay=False):
+def elixir_answers(cases, replay=False, kinds=False):
     """{number: ('gave', answer) | ('undefined' | 'refused', why)} of the
     cases Elixir was given. A case Elixir does not come back from (one that
     asks for more memory than there is) is found alone, and is refused."""
@@ -310,7 +312,7 @@ def elixir_answers(cases, replay=False):
         return {}
     with tempfile.TemporaryDirectory(prefix='alchem-record-') as top:
         path = Path(top) / 'cases.exs'
-        path.write_text(elixir_script(cases, replay))
+        path.write_text(elixir_script(cases, replay, kinds))
         try:
             run = subprocess.run(['bash', '-c', 'ulimit -v 16000000; exec elixir "$0"', str(path)], capture_output=True, text=True, errors='replace', timeout=300, cwd=top)
             out = run.stdout
@@ -326,7 +328,7 @@ def elixir_answers(cases, replay=False):
     if len(cases) == 1:
         return {wanted[0]: ('refused', 'Elixir does not come back from it')}
     half = len(cases) // 2
-    return {**elixir_answers(cases[:half], replay), **elixir_answers(cases[half:], replay)}
+    return {**elixir_answers(cases[:half], replay, kinds), **elixir_answers(cases[half:], replay, kinds)}
 
 
 def elixir_version():
