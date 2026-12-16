@@ -1194,6 +1194,15 @@ def verify(compiler, part=None):
                 _, done = program('refused-' + name, 'defmodule M do\n  def main() do\n' + body + '  end\nend\n', ['check'], None)
                 assert done.returncode != 0 and text in done.stdout + done.stderr, (name, done.stdout, done.stderr)
 
+            # IO.inspect returns the printed value. A caller that reads
+            # report's result needs one type across its branches.
+            report = (ROOT / 'tests/elixir/rescue_returned.alc').read_text()
+            used = report.replace('    report(0)', '    IO.inspect(report(0))')
+            _, done = program('refused-report-result', used, ['check'], None)
+            row, line = next((i, line) for i, line in enumerate(used.splitlines(), 1) if '{key, term}' in line)
+            place = f"m.alc:{row}:{line.index('{key, term}') + 1}: "
+            assert done.returncode != 0 and place + 'expected integer, found tuple' in done.stdout + done.stderr, (done.stdout, done.stderr)
+
         def refused_fetch_mixed():
             # An option (some/none: a value or nil in Elixir) beside a
             # fetch's {:ok, value} or :error in one list or one map's

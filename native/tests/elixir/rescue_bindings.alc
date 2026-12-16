@@ -17,7 +17,9 @@ defmodule Main do
       [head | tail] = Enum.take([1], 0)
       IO.inspect({head, tail})
     rescue
-      e in MatchError -> IO.inspect({e.__struct__, e.term})
+      e in MatchError ->
+        IO.puts(inspect(e))
+        IO.inspect({e.__struct__, e.term})
     end
     :ok
   end

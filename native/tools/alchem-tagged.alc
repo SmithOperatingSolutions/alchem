@@ -245,7 +245,7 @@ defmodule AlchemTagged do
               Enum.flat_map(units, fn unit -> match_values(text, starts, unit, handlers, true) end)
             end
             kinds = Enum.uniq(Enum.map(placed, fn {n, _} -> n end))
-            modules = Enum.map(kinds, fn n -> "defmodule " <> n <> " do\n  defexception [:term, message: \"no match\"]\n" <> rescue_marker(n, "MatchError") <> "end\n" end)
+            modules = Enum.map(kinds, fn n -> "defmodule " <> n <> " do\n  defexception [:term, message: \"no match\"]\n" <> rescue_display(n, "MatchError") <> "end\n" end)
             {handler_edits(handlers, kinds, "MatchError") ++ Enum.flat_map(placed, fn {_, edits} -> edits end), Enum.join(modules, "")}
           else {[], ""} end
           declared = Enum.flat_map(spans, fn {module, a, b} ->
@@ -330,14 +330,18 @@ defmodule AlchemTagged do
     modules = Enum.map(kinds, fn n ->
       functions = Enum.uniq(Enum.flat_map(placed, fn {name, f, _} -> if name == n do [f] else [] end end))
       "defmodule " <> n <> " do\n  defexception [:key, :term, message: \"key nil not found\"]\n" <>
-        rescue_marker(n, "KeyError") <> Enum.join(Enum.map(functions, fn f -> lookup_body(f, n) end), "") <> "end\n"
+        rescue_display(n, "KeyError") <> Enum.join(Enum.map(functions, fn f -> lookup_body(f, n) end), "") <> "end\n"
     end)
     {arms ++ Enum.map(placed, fn {_, _, e} -> e end), Enum.join(modules, "")}
   end
-  # Only a declaration made here has this marker. Its public module
-  # stays the same even when independent arms need distinct layouts.
-  def rescue_marker(name: string, kind: string): string do
-    if name == kind do "" else "  def __rescued_module__(), do: :\"Elixir." <> kind <> "\"\n" end
+  # Keep the inferred layout private. The failure's text supplies
+  # Exception.message, while inspect writes the public exception fields.
+  def rescue_display(name: string, kind: string): string do
+    fields = if kind == "KeyError" do
+      "\"%KeyError{key: \" <> inspect(e.key) <> \", term: \" <> inspect(e.term) <> \", message: nil}\""
+    else "\"%MatchError{term: \" <> inspect(e.term) <> \"}\"" end
+    "  def __rescued_inspect__(e: " <> name <> "): string do\n    " <> fields <> "\n  end\n" <>
+    "  def __rescued_show__(e: " <> name <> "): " <> name <> " do\n    IO.puts(__rescued_inspect__(e))\n    e\n  end\n"
   end
   def lookup_name(f: string): string do if f == "Map.fetch!" do "lookup" else "keyword_lookup" end end
   def lookup_body(f: string, name: string): string do

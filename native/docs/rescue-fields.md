@@ -100,7 +100,8 @@ types of the struct and the sum that carries it out of the arm.
 
 Independent handlers can infer different key, collection and matched
 value types. [rescue_shapes](../tests/elixir/rescue_shapes.alc) reads
-both atom and string keys and checks the public exception module.
+both atom and string keys and checks the public name in `inspect(e)`
+and `e.__struct__`.
 The failing operation can be in an import, as in
 [rescue_import](../tests/elixir/rescue_import.alc) and
 [rescue_match_import](../tests/elixir/rescue_match_import.alc).
@@ -112,6 +113,7 @@ the same field, give the operations a common type or handle them in
 separate arms. Match the exception kind before reading fields of a
 returned exception. A general failure may have no key.
 
-The checked command infers an imported source when there is one
-candidate and a returned exception when there is one producing module.
+When several imports perform lookups, the checked command uses calls
+in the protected body or the subject of a case to identify the producer.
+This requires one identifiable source for the field types.
 The standalone compiler keeps its existing runtime failure representation.
