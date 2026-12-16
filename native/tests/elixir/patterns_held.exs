@@ -1,5 +1,5 @@
 defmodule PatternsHeld do
-  def first([a: x]), do: x
+  def first(a: x), do: x
   def first(_), do: :none
 
   def era(d) do

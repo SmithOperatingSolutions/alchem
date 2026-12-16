@@ -463,6 +463,46 @@ defmodule AlchemModules do
       end
     end
   end
+  # Elixir omits the brackets of a final keyword pattern in a def.
+  # Restore them only in scripts. In .alc the colon introduces a type.
+  def script_patterns(text: string): string do
+    {scanned, _} = AlchemLexer.scan_kept(text, AlchemLexer.unscanned())
+    case scanned do
+      error(_) -> text
+      ok({tokens, _}) ->
+        spans = Enum.flat_map(option_heads(tokens), fn {_, opening, closing} ->
+          if opening < 0 or closing >= length(tokens) do [] else
+            keyword_start(tokens, opening + 1, closing, 0)
+          end
+        end)
+        if spans == [] do text else
+          nothing: list[tuple[integer, integer]] = [{1, 0}]
+          {_, lines} = Enum.reduce(String.split(text, "\n"), {0, nothing}, fn line, {reached, sofar} ->
+            next = reached + byte_size(line) + 1
+            {next, [{length(sofar) + 1, next} | sofar]}
+          end)
+          firsts = Map.new(lines)
+          places = Enum.map(spans, fn {i, mark} -> {AlchemLexer.default_place(text, firsts, Enum.at(tokens, i, hd(tokens))), mark} end)
+          AlchemLexer.elsed(text, places, 0, "")
+        end
+    end
+  end
+  def keyword_start(tokens: list[AlchemLexer.Token], i: integer, closing: integer, depth: integer): list[tuple[integer, string]] do
+    if i >= closing do [] else
+      k = Enum.at(tokens, i, hd(tokens))
+      colon = Enum.at(tokens, i + 1, k)
+      after = Enum.at(tokens, i + 2, k)
+      # A keyword has space after its colon. A bit segment has two
+      # adjacent colons, as in <<1, len::16, data::binary-size(len)>>.
+      key = colon.kind == ":" and (after.line > colon.line or after.column > colon.column + 1)
+      cond do
+        depth == 0 and key and k.kind == "identifier" and Enum.at(tokens, i - 1, k).kind in ["(", ","] -> [{i, "["}, {closing, "]"}]
+        k.kind in ["(", "[", "{", "%{", "<<"] -> keyword_start(tokens, i + 1, closing, depth + 1)
+        k.kind in [")", "]", "}", ">>"] -> keyword_start(tokens, i + 1, closing, depth - 1)
+        true -> keyword_start(tokens, i + 1, closing, depth)
+      end
+    end
+  end
   # Each def: the index of its def, and the first and last index of its
   # parameters' brackets (-1, -1 for none).
   def option_heads(tokens: list[AlchemLexer.Token]): list[tuple[integer, integer, integer]] do
@@ -1841,8 +1881,8 @@ defmodule AlchemModules do
         ok({done, next}) ->
           rest = Enum.slice(lines, next - 1, length(lines) - next + 1)
           tail = Enum.join(rest, "\n")
-          if script and String.trim(tail) != "" and not String.starts_with?(tail, "\n") do
-            ok(done <> "\n" <> tail)
+          if script and String.trim(tail) != "" do
+            ok(done <> "\n" <> Enum.join(Enum.drop_while(rest, fn l -> String.trim(l) == "" end), "\n"))
           else ok(done <> tail) end
       end
     end
