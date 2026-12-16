@@ -541,7 +541,7 @@ def batches(pinned, count, seed, refused=None, kept=False):
         return list(pool.map(one, range((count + BATCH - 1) // BATCH)))
 
 
-def sorted_differences(differ):
+def sorted_differences(differ, recorder=None):
     """(the cases that give another value, those shown and no failure of
     the run) of differ, each (number, lines, Elixir's answer, alchem's).
     Where both fail and only what they say differs, the case is a message
@@ -555,6 +555,11 @@ def sorted_differences(differ):
     past 64 bits."""
     said = [d for d in differ if all(str(text).startswith('"failed: ') for text in d[2:])]
     said += [d for d in differ if d not in said and (d[3] == '"failed: integer overflow"' or past_64_bits(d[2]))]
+    if recorder:
+        candidates = [(n, lines) for n, lines, _, _ in differ if n not in {d[0] for d in said}
+                      and re.search(r'Enum\.(?:sum|product)\b', '\n'.join(lines))]
+        replay = recorder.elixir_answers(candidates, replay=True)
+        said += [d for d in differ if d not in said and replay.get(str(d[0])) == ('gave', d[3])]
     return [d for d in differ if d not in said], said
 
 
@@ -564,7 +569,7 @@ def past_64_bits(answer):
     return any(not -2 ** 63 <= int(n) <= 2 ** 63 - 1 for n in re.findall(r'(?<![\w.])-?\d+(?![\w.])', str(answer or '')))
 
 
-def sorted_examples():
+def sorted_examples(recorder):
     told = (1, [], '"failed: no match"', '"failed: no match of right hand side"')
     grown = (2, [], '"18446744073709551616"', '"failed: integer overflow"')
     unprinted = (3, [], '"ok"', '"failed: integer overflow"')
@@ -574,6 +579,16 @@ def sorted_examples():
     edge = (7, [], '"9223372036854775807"', '"-9223372036854775808"')
     floated = (8, [], '"1.8446744073709552e19"', '"0.0"')
     assert sorted_differences([told, grown, unprinted, value, rescued, held, edge, floated]) == ([value, edge, floated], [told, grown, unprinted, rescued, held])
+    hidden = (9, ['inspect(try do rem(Enum.sum([9223372036854775807, 1]), 7) rescue _ -> 0 end)'], '"1"', '"0"')
+    wrong = (10, hidden[1], '"1"', '"2"')
+    safe = (11, ['inspect(try do rem(Enum.product([3, 4]), 7) rescue _ -> 0 end)'], '"5"', '"0"')
+    assert sorted_differences([hidden, wrong, safe], recorder) == ([wrong, safe], [hidden])
+    # The option return annotation converts a fetch even through tap.
+    tapped = 'inspect(apply_to(5, fn(v1: integer): option[integer] do (Enum.fetch([-1], v1) |> tap(fn _ -> nil end)) end))'
+    plain = tapped.replace('fn(v1: integer): option[integer] do', 'fn v1 ->')
+    direct = 'inspect(apply_to(0, fn(v1: integer): option[integer] do Enum.fetch([-1], v1) end))'
+    answers = recorder.elixir_answers([(12, [tapped]), (13, [plain]), (14, [direct])])
+    assert answers == {'12': ('gave', '"nil"'), '13': ('gave', '":error"'), '14': ('gave', '"-1"')}, answers
     make = Make('nested', {})
     assert all('option[option[' not in make.type(4) for _ in range(2000))
     # Nor through a library signature's type variable: a function of a to
@@ -590,7 +605,7 @@ def against_elixir(alchem, count, seed, keep=None):
     recorder = module_from_spec(spec)
     spec.loader.exec_module(recorder)
     recorder.elixir_version()
-    sorted_examples()
+    sorted_examples(recorder)
     made = batches(alchem, count, seed, kept=True)
     cases = [case for part, _ in made for case in part]
     given = {n: text for _, answers in made for n, text in answers.items()}
@@ -599,7 +614,7 @@ def against_elixir(alchem, count, seed, keep=None):
         found = {n: f for part in pool.map(recorder.elixir_answers, parts) for n, f in part.items()}
     asked = [(n, lines) for n, lines in cases if found.get(str(n), ('', ''))[0] == 'gave']
     differ = sorted([(n, lines, found[str(n)][1], given.get(str(n))) for n, lines in asked if given.get(str(n)) != found[str(n)][1]], key=lambda d: sum(map(len, d[1])))
-    wrong, said = sorted_differences(differ)
+    wrong, said = sorted_differences(differ, recorder)
     print(f'{len(cases)} of {count} cases are programs alchem takes; {len(asked)} of them are Elixir programs; {len(wrong)} give another value, and {len(said)} fail as Elixir does but say otherwise')
     if len(cases) * 2 < count:
         raise SystemExit('fewer than half are programs: the generator or alchem is at fault')

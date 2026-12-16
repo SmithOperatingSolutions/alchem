@@ -443,7 +443,7 @@ defmodule AlchemCommand do
             error(code) -> error(name <> ": open " <> name <> ": " <> reason(code))
             ok(text) ->
               if byte_size(text) > 1073740799 do error(name <> ": source exceeds 1073740799 bytes") else
-                case AlchemModules.each(text, fn(s: string): result[string, string] do AlchemFormat.format(s) end) do
+                case AlchemModules.format_file(text, name) do
                   error(why) -> error(name <> ":" <> why)
                   ok(formatted) -> fmt_texts(rest, if formatted == text do changed else changed ++ [{name, formatted}] end)
                 end
@@ -682,39 +682,20 @@ defmodule AlchemCommand do
   end
   def native_part(image: bytes, from: integer, to: integer): bytes do Enum.slice(image, from, to - from) end
 
-  # What the compiler is given of a bundle, with the problem the front end
-  # finds: the atoms and tuples the checker made variants, and the types
-  # declared with @type, as the constructors and sum types they stand for
-  # (AlchemTagged); where the callbacks of a module that uses GenServer
-  # are written without types, its files bundled with the types learned
-  # for them (AlchemCheck.load_typed).
-  def given_bundle(file: string, locked: boolean, origin: string, bundle: string): tuple[option[AlchemCheck.Problem], string] do
-    AlchemJson.mark("check<")
-    {found, made, written} = AlchemCheck.load_typed(origin, File.cwd!())
-    AlchemJson.mark("check>")
-    if found != none do {found, bundle} else
-      typed = if map_size(written) == 0 do bundle else written_bundle(file, locked, written, bundle) end
-      AlchemJson.mark("rewritten<")
-      tagged_bundle = AlchemTagged.bundle_rewritten(typed, made)
-      AlchemJson.mark("rewritten>")
-      {found, tagged_bundle}
-    end
-  end
-  def written_bundle(file: string, locked: boolean, written: map[string, string], bundle: string): string do
-    made = Bundler.bundle_read(file, locked, fn(p: string): result[string, string] do AlchemModules.read(p, fn(q: string): result[string, string] do AlchemCheck.written_or_read(q, written) end) end)
-    if elem(made, 0) == 0 do elem(made, 1) else bundle end
-  end
-
   # The bundle of a file, each package the bundler finds in no cache
   # fetched (AlchemFetch) and the file bundled again; a package that cannot
   # be fetched is said where the bundler says it is missing.
   def fetched_bundle(file: string, locked: boolean, tries: integer): tuple[integer, string] do
-    bundled = Bundler.bundle_read(file, locked, fn(p: string): result[string, string] do AlchemModules.read(p, fn(q: string): result[string, string] do File.read(q) end) end)
+    empty: map[string, string] = %{}
+    bundle_sources(file, locked, tries, empty)
+  end
+  def bundle_sources(file: string, locked: boolean, tries: integer, sources: map[string, string]): tuple[integer, string] do
+    bundled = Bundler.bundle_read(file, locked, fn(p: string): result[string, string] do AlchemCheck.bundle_source(p, sources) end)
     missing = if elem(bundled, 0) == 0 or tries >= 64 do none else Regex.run(~r/: fetch ([^@ ]+)@([^ :]+): not in the package cache$/, String.trim_trailing(elem(bundled, 1), "\n")) end
     case missing do
       some([_, path, version]) ->
         case AlchemFetch.package(path, version) do
-          ok(_) -> fetched_bundle(file, locked, tries + 1)
+          ok(_) -> bundle_sources(file, locked, tries + 1, sources)
           error(why) -> {elem(bundled, 0), String.replace(elem(bundled, 1), "not in the package cache", why)}
         end
       _ -> bundled
@@ -732,20 +713,23 @@ defmodule AlchemCommand do
   end
 
   def build_from(file: string, out: string, locked: boolean, origin: string): string do
+    AlchemJson.mark("check<")
+    {found, made, sources} = AlchemCheck.load_typed(origin, File.cwd!())
+    AlchemJson.mark("check>")
+    # A test driver can differ from its source. Only reuse modules at
+    # their original paths. Remote packages are read by the bundler.
     AlchemJson.mark("bundle<")
-    bundled = fetched_bundle(file, locked, 0)
+    bundled = bundle_sources(file, locked, 0, sources)
     AlchemJson.mark("bundle>")
     if elem(bundled, 0) != 0 do
-      case AlchemCheck.load(origin, File.cwd!()) do
+      case found do
         some(problem) -> AlchemModules.said(problem.text)
         none -> elem(bundled, 1)
       end
     else
-      # The front end says what is a program: what it refuses is not given
-      # to the compiler, which may take it. The atoms and tuples it made
-      # variants, and the types declared with @type, are given to the
-      # compiler as the constructors and sum types they stand for.
-      {found, given} = given_bundle(file, locked, origin, elem(bundled, 1))
+      AlchemJson.mark("rewritten<")
+      given = if found == none do AlchemTagged.bundle_rewritten(elem(bundled, 1), made) else elem(bundled, 1) end
+      AlchemJson.mark("rewritten>")
       source = rx_ab(AlchemModules.headed(given))
       if found != none do said(found) else
       if Enum.count(source) > 1073740799 do "E_RUNTIME_INPUT: input exceeds byte limit" else

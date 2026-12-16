@@ -565,7 +565,7 @@ RUNS=[('defmodule Main do\n'
   b'd"\n    ]\n  }\n]\n"2024-01-02T10:11:12Z"\n5\n{:error, "#Function<> cannot be written as JSON"}\n{:error, "#Function<> cannot be written as JSO'
   b'N"}\n{:error, "#Regexp<> cannot be written as JSON"}\n{:ok, "\\"x\\""}\n[null,2.0,"\xc3\xa9",{"a":false,"b":1}]\n[null,[1]]\n"\xc3\xa9 ok \xe2'
   b'\x82\xac"\n{"node":[{"node":["leaf",1,"leaf"]},2,"leaf"]}\ntrue\ntrue\ntruefalse"atom"-5null\n',
-  b'<stdin>:58:13: JSON.encode! takes pretty:\n  at Main.main (<stdin>:58)\n',
+  b'<stdin>:58:13: expected a function, got: [ugly: true]\n  at Main.main (<stdin>:58)\n',
   {},
   b''),
  ('defmodule Main do\n'
@@ -1008,7 +1008,7 @@ RUNS=[('defmodule Main do\n'
  ('defmodule Main do\n  def main() do\n    IO.puts("before")\n    IO.puts(inspect(JSON.encode!(1, [pretty: true, ugly: false])))\n  end\nend\n',
   2,
   b'before\n',
-  b'<stdin>:4:21: JSON.encode! takes pretty:\n  at Main.main (<stdin>:4)\n',
+  b'<stdin>:4:21: expected a function, got: [pretty: true, ugly: false]\n  at Main.main (<stdin>:4)\n',
   {},
   b''),
  ('defmodule Main do\n  def main() do\n    IO.puts("before")\n    IO.puts(inspect(JSON.encode!(~r/a/)))\n  end\nend\n',

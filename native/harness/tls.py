@@ -34,6 +34,7 @@ import base64
 import hashlib
 import hmac
 import importlib.util
+import json
 import os
 import re
 import shutil
@@ -493,6 +494,7 @@ def client_cases():
     for group in ('prime256v1','secp384r1','secp521r1','X25519'):
         case(f'1.3 group {group}',dict(p256,groups=group),['tcp','A',root,'-','-'],FINE)
         case(f'1.2 group {group}',dict(rsa,groups=group,maxv=T12),['tcp','A',root,'-','-'],FINE)
+    case('https redirect keeps CA and signed query',dict(rsa,redirect=True),['http','A',root,'-','-'],'200 "hi\\n"')
     case('200000 bytes 1.3',dict(rsa,big=True),['big','A',root,'-','-'],'ok({}) | true | error("closed")')
     case('200000 bytes 1.2 cbc',dict(rsa,big=True,maxv=T12,ciphers='ECDHE-RSA-AES256-SHA'),['big','A',root,'-','-'],'ok({}) | true | error("closed")')
     case('200000 bytes 1.2 chacha',dict(rsa,big=True,maxv=T12,ciphers='ECDHE-RSA-CHACHA20-POLY1305'),['big','A',root,'-','-'],'ok({}) | true | error("closed")')
@@ -533,7 +535,7 @@ def client_cases():
     return cases
 
 
-def serving(directory,chain,key,minv=None,maxv=None,ciphers=None,suites=None,groups=None,plain=None,verify=None,silent=False,big=False):
+def serving(directory,chain,key,minv=None,maxv=None,ciphers=None,suites=None,groups=None,plain=None,verify=None,silent=False,big=False,redirect=False):
     """A server of Python's ssl module on a port of its own: the listening socket."""
     context=ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     context.load_cert_chain(str(directory/chain),str(directory/key))
@@ -543,8 +545,10 @@ def serving(directory,chain,key,minv=None,maxv=None,ciphers=None,suites=None,gro
         if maxv:context.maximum_version=maxv
     if ciphers:context.set_ciphers(ciphers)
     if suites:
-        if not hasattr(context,'set_ciphersuites'):return None
-        context.set_ciphersuites(suites)
+        if hasattr(context,'set_ciphersuites'):
+            context.set_ciphersuites(suites)
+        elif [c['name'] for c in context.get_ciphers() if c['protocol']=='TLSv1.3'] != [suites]:
+            return None
     if groups:context.set_ecdh_curve(groups)
     if verify is not None:
         context.verify_mode=verify;context.load_verify_locations(str(directory/'root.crt'))
@@ -574,7 +578,11 @@ def serving(directory,chain,key,minv=None,maxv=None,ciphers=None,suites=None,gro
                 return
             data=secured.recv(65536)
             while big and not data.endswith(b'\n'):data+=secured.recv(65536)
-            if data.startswith(b'GET '):secured.sendall(b'HTTP/1.1 200 OK\r\nContent-Length: 3\r\nConnection: close\r\n\r\nhi\n')
+            if redirect and data.startswith(b'GET /x '):
+                secured.sendall(b'HTTP/1.1 302 Found\r\nLocation: /asset?sig=a%2Bb%3D&name=x%2Fy\r\nContent-Length: 0\r\nConnection: close\r\n\r\n')
+            elif redirect and not data.startswith(b'GET /asset?sig=a%2Bb%3D&name=x%2Fy '):
+                secured.sendall(b'HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\nConnection: close\r\n\r\n')
+            elif data.startswith(b'GET '):secured.sendall(b'HTTP/1.1 200 OK\r\nContent-Length: 3\r\nConnection: close\r\n\r\nhi\n')
             else:secured.sendall(b'pong: '+data)
             try:secured.unwrap()
             except (ssl.SSLError,OSError):pass
@@ -593,7 +601,7 @@ def serving(directory,chain,key,minv=None,maxv=None,ciphers=None,suites=None,gro
 
 
 def bounds(directory,seconds,more=None):
-    env=dict(PATH=os.environ.get('PATH','/usr/bin:/bin'),ALCHEM_SECONDS=str(seconds),ALCHEM_MEMORY='3G',TMPDIR=str(directory))
+    env=dict(TZ='UTC',PATH=os.environ.get('PATH','/usr/bin:/bin'),ALCHEM_SECONDS=str(seconds),ALCHEM_MEMORY='3G',TMPDIR=str(directory))
     # ALCHEM_LIBRARY_COVER: where the suites count the library's functions
     # the programs run (harness/library_coverage.py runs this gate so).
     for name in ('XDG_RUNTIME_DIR','DBUS_SESSION_BUS_ADDRESS','ALCHEM_LIBRARY_COVER'):
@@ -626,16 +634,31 @@ def said(text):
     return re.sub(r'current time \S+','current time NOW',re.sub(r'127\.0\.0\.1:\d+','ADDR',text.strip())).replace('\n',' | ')
 
 
+def dial(programs,directory,case):
+    name,server,arguments,env,expected=case
+    listener=serving(directory,**server)
+    if listener is None:return None
+    try:
+        address='127.0.0.1:%d'%listener.getsockname()[1]
+        return [said(ran(program,[address if x=='A' else x for x in arguments],directory,env)) for program in programs]
+    finally:listener.close()
+
+
 def clients(programs,directory):
     count=0;skipped=0
     def one(case):
-        name,server,arguments,env,expected=case
-        listener=serving(directory,**server)
-        if listener is None:return None
-        try:
-            address='127.0.0.1:%d'%listener.getsockname()[1]
-            return [said(ran(program,[address if x=='A' else x for x in arguments],directory,env)) for program in programs]
-        finally:listener.close()
+        name,server,_,_,_=case
+        if 'suites' not in server or hasattr(ssl.SSLContext,'set_ciphersuites'):
+            return dial(programs,directory,case)
+        # OpenSSL reads its defaults at startup. Isolate the policy in a
+        # fresh interpreter and verify the actual suites in serving().
+        with tempfile.TemporaryDirectory() as tmp:
+            config=Path(tmp)/'openssl.cnf'
+            config.write_text('openssl_conf = init\n[init]\nssl_conf = ssl\n[ssl]\nsystem_default = policy\n'
+                              '[policy]\nCiphersuites = '+server['suites']+'\n')
+            out=subprocess.check_output([sys.executable,__file__,'--suite',name,str(directory),*map(str,programs)],
+                                        env=dict(os.environ,OPENSSL_CONF=str(config)),timeout=90*len(programs))
+            return json.loads(out)
     cases=client_cases()
     with ThreadPoolExecutor(8) as pool:results=list(pool.map(one,cases))
     for (name,server,arguments,env,expected),got in zip(cases,results):
@@ -964,4 +987,8 @@ def verify(compiler):
 
     return skipped
 
-if __name__=='__main__':verify(Path(sys.argv[1]).resolve())
+if __name__=='__main__':
+    if sys.argv[1]=='--suite':
+        case=next(c for c in client_cases() if c[0]==sys.argv[2] and 'suites' in c[1])
+        print(json.dumps(dial([Path(p) for p in sys.argv[4:]],Path(sys.argv[3]),case)))
+    else:verify(Path(sys.argv[1]).resolve())

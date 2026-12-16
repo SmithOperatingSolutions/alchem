@@ -5,6 +5,7 @@ answers the gate holds alchem to.
     record-program-cases.py ALCHEM            write the answers
     record-program-cases.py ALCHEM --check    the answers written are these
     record-program-cases.py ALCHEM --probe    strike the differences alchem no longer has
+    record-program-cases.py ALCHEM --probe-held   strike matches against the held Elixir answers
     record-program-cases.py --elixir          what is written as Elixir's is what Elixir gives (no alchem)
     record-program-cases.py --twin N          print case N as Elixir runs it
 
@@ -86,6 +87,18 @@ defmodule Cases do
   defmacro error(x), do: quote(do: {:error, unquote(x)})
   defmacro some(x), do: x
 
+  # Only a fetch, possibly passed through tap, has a tag to unwrap.
+  defmacro fetch_option(expr) do
+    if fetched?(expr), do: quote(do: Cases.unfetch(unquote(expr))), else: expr
+  end
+
+  defp fetched?({:|>, _, [left, {:tap, _, [_]}]}), do: fetched?(left)
+  defp fetched?({{:., _, [{:__aliases__, _, [name]}, :fetch]}, _, [_, _]}), do: name in [:Enum, :Map, :Keyword]
+  defp fetched?(_), do: false
+
+  def unfetch({:ok, value}), do: value
+  def unfetch(:error), do: nil
+
   def fact(0), do: 1
   def fact(n), do: if(n < 0, do: 0 - n, else: n * fact(n - 1))
   def pair(a, b), do: {b, a}
@@ -108,12 +121,36 @@ defmodule Recorder do
 
   # A case is compiled alone: one Elixir refuses does not take the others
   # with it. What it gives is told from why it could not be run.
-  def run(n, text) do
+  # During a search only, replay a differing case with checked arithmetic
+  # inside each reduction. A rescue can hide an overflow from the output.
+  def bounded(op, xs) do
+    Enum.reduce(xs, if(op == :sum, do: 0, else: 1), fn x, acc ->
+      v = if op == :sum, do: acc + x, else: acc * x
+      if is_integer(v) and v not in -9223372036854775808..9223372036854775807 do
+        Process.put(:overflow, true)
+        raise ArithmeticError
+      end
+      v
+    end)
+  end
+
+  def run(n, text, replay) do
+    Process.delete(:overflow)
     made =
       try do
         case undefined(Code.string_to_quoted!(text)) do
           nil ->
-            {f, _} = Code.eval_string("fn -> (\n" <> text <> "\n) end", [], __ENV__)
+            {f, _} = if replay do
+              tree = Code.string_to_quoted!(text)
+              checked = Macro.postwalk(tree, fn
+                {{:., _, [{:__aliases__, _, [:Enum]}, op]}, _, [xs]} when op in [:sum, :product] ->
+                  quote do: Recorder.bounded(unquote(op), unquote(xs))
+                node -> node
+              end)
+              Code.eval_quoted(quote(do: fn -> unquote(checked) end), [], __ENV__)
+            else
+              Code.eval_string("fn -> (\n" <> text <> "\n) end", [], __ENV__)
+            end
             {:ok, f}
 
           name ->
@@ -148,7 +185,11 @@ defmodule Recorder do
           end
       end
 
-    IO.puts("#{n} " <> answer)
+    if replay and !Process.get(:overflow) do
+      IO.puts("#{n} refused no overflow")
+    else
+      IO.puts("#{n} " <> answer)
+    end
   end
 
   defp one_line(text), do: text |> String.split("\n") |> hd()
@@ -216,7 +257,15 @@ def outside_strings(text, change):
 
 
 def untyped(code):
-    code = TYPED_FN.sub(lambda m: 'fn ' + ', '.join(p.split(':')[0] for p in m.group(1).split(', ') if p) + ' -> ', code)
+    def callback(m):
+        names = ', '.join(p.split(':')[0] for p in m.group(1).split(', ') if p)
+        # A written option return asks for the value or nil. Leave
+        # untyped fetches tagged, even when the same callback takes one.
+        body = code[m.end():]
+        convert = '): option[' in m.group() and re.match(r'\(?(?:Enum|Map|Keyword)\.fetch\(', body)
+        return 'fn ' + names + ' -> ' + ('Cases.fetch_option ' if convert else '')
+
+    code = TYPED_FN.sub(callback, code)
     code = SOME_ARM.sub(r'\1\2 when \2 != nil ->', code)
     return NONE.sub('nil', code)
 
@@ -241,18 +290,18 @@ def twin(lines):
     return text
 
 
-def elixir_script(cases):
+def elixir_script(cases, replay=False):
     """The script that prints, for each of [(number, lines)] that has a
     twin, its number and what Elixir makes of it."""
     out = [PRELUDE]
     for number, lines in cases:
         text = twin(lines)
         if text is not None:
-            out.append(f'Recorder.run({number}, {json.dumps(text, ensure_ascii=False)})'.replace('#{', '\\#{'))
+            out.append(f'Recorder.run({number}, {json.dumps(text, ensure_ascii=False)}, {str(replay).lower()})'.replace('#{', '\\#{'))
     return '\n'.join(out) + '\n'
 
 
-def elixir_answers(cases):
+def elixir_answers(cases, replay=False):
     """{number: ('gave', answer) | ('undefined' | 'refused', why)} of the
     cases Elixir was given. A case Elixir does not come back from (one that
     asks for more memory than there is) is found alone, and is refused."""
@@ -261,7 +310,7 @@ def elixir_answers(cases):
         return {}
     with tempfile.TemporaryDirectory(prefix='alchem-record-') as top:
         path = Path(top) / 'cases.exs'
-        path.write_text(elixir_script(cases))
+        path.write_text(elixir_script(cases, replay))
         try:
             run = subprocess.run(['bash', '-c', 'ulimit -v 16000000; exec elixir "$0"', str(path)], capture_output=True, text=True, errors='replace', timeout=300, cwd=top)
             out = run.stdout
@@ -277,7 +326,7 @@ def elixir_answers(cases):
     if len(cases) == 1:
         return {wanted[0]: ('refused', 'Elixir does not come back from it')}
     half = len(cases) // 2
-    return {**elixir_answers(cases[:half]), **elixir_answers(cases[half:])}
+    return {**elixir_answers(cases[:half], replay), **elixir_answers(cases[half:], replay)}
 
 
 def elixir_version():
@@ -380,6 +429,37 @@ def recorded(alchem, probe=False, propose=None):
     return {'programs': programs, 'answers': answers, 'source': source, 'only': only, 'differing': differing, 'refused': refused}, listed
 
 
+def probe_held(alchem):
+    """Run every case against the recorded answers. Keep Elixir answers fixed.
+    On hosts without a working virtual memory limit, this avoids asking
+    Elixir to allocate lists larger than the machine can hold."""
+    held = json.loads(lzma.decompress(CASES.read_bytes()))
+    made = load('program_cases', ROOT / 'scripts/generate-program-cases.py')
+    given = alchem_answers(made, alchem, held['programs'])
+    listed = differences()
+    assert set(given) == set(held['answers'])
+    assert set(listed) == set(held['differing'])
+    changed = []
+    for n, answer in given.items():
+        if n in held['refused']:
+            expected = REFUSED + held['refused'][n]
+        else:
+            expected = held['differing'].get(n, held['answers'][n])
+        if answer == expected:
+            continue
+        if n in listed and held['source'][n] == 'elixir' and answer == held['answers'][n]:
+            del listed[n]
+            del held['differing'][n]
+        elif n in held['only'] and expected.startswith('"failed: ') and answer.startswith('"failed: '):
+            print(f'{n} Alchem-only failure: {expected} -> {answer}')
+            held['answers'][n] = answer
+        else:
+            changed.append((n, expected, answer))
+    if changed:
+        raise SystemExit(f'{len(changed)} other answers changed: {str(changed[:5])[:1200]}')
+    return held, listed
+
+
 def elixir_alone():
     """What programs.json.xz holds as Elixir's is what Elixir gives, and
     what it holds as no Elixir program is none: (held, the cases asked,
@@ -406,6 +486,7 @@ def main():
     parser.add_argument('alchem', type=Path, nargs='?')
     parser.add_argument('--check', action='store_true')
     parser.add_argument('--probe', action='store_true')
+    parser.add_argument('--probe-held', action='store_true')
     parser.add_argument('--elixir', action='store_true')
     parser.add_argument('--twin', type=int)
     parser.add_argument('--survey', type=Path, help='write what differs, unlisted, to this file, and no answers')
@@ -419,7 +500,10 @@ def main():
                     print(text if text is not None else '# no Elixir program: ' + why_only(lines, None))
                     return 0
         raise SystemExit(f'no case {args.twin}')
-    elixir_version()
+    if args.probe_held and (args.elixir or args.survey or args.probe):
+        parser.error('--probe-held takes no other recording mode')
+    if not args.probe_held:
+        elixir_version()
     if args.elixir:
         held, asked, wrong = elixir_alone()
         if wrong:
@@ -434,7 +518,7 @@ def main():
         args.survey.write_text(json.dumps({'unlisted': unlisted, 'only': held['only'], 'source': held['source']}, ensure_ascii=False))
         print(f'{len(unlisted)} unlisted differences; {sum(s == "elixir" for s in held["source"].values())} of {len(held["source"])} cases are Elixir programs')
         return 0
-    held, listed = recorded(args.alchem.resolve(), probe=args.probe)
+    held, listed = probe_held(args.alchem.resolve()) if args.probe_held else recorded(args.alchem.resolve(), probe=args.probe)
     if args.check:
         now = json.loads(lzma.decompress(CASES.read_bytes()))
         if now != json.loads(json.dumps(held)):

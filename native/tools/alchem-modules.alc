@@ -1,6 +1,7 @@
 defmodule AlchemModules do
   import "alchem-lexer.alc"
   import "alchem-dbg.alc"
+  import "alchem-format.alc"
   # Elixir's files of several modules. Each top-level defmodule of a file
   # is a unit of its own: the file's path reads as the module that defines
   # main (else the first), and dir/file.alc/Name.alc as module Name. A
@@ -1809,9 +1810,15 @@ defmodule AlchemModules do
   end
   # f of each module of a file of several, the lines between them as they
   # are (fmt); f of a file of one. A problem's line is the file's.
-  def each(text: string, f: fn[string, result[string, string]]): result[string, string] do
+  def format_file(text: string, path: string): result[string, string] do
     all = spans(text)
-    if length(all) < 2 and not called?(text) do f.(text) else
+    script = String.ends_with?(path, ".exs")
+    # Leave a for that defines modules as written, like the other code
+    # between modules. Expanding it here would duplicate its body.
+    generated = script and length(all) == 1 and expanded(text) != text
+    if length(all) < 2 and not called_of?(all, text) and not generated do
+      AlchemFormat.format_input(text, script and all == [], script)
+    else
       lines = String.split(text, "\n")
       start: result[tuple[string, integer], string] = ok({"", 1})
       made = Enum.reduce(all, start, fn {name, first, last}, sofar ->
@@ -1821,8 +1828,10 @@ defmodule AlchemModules do
             gap = Enum.join(Enum.map(Enum.slice(lines, next - 1, first - next), fn l -> l <> "\n" end), "")
             block = Enum.join(Enum.slice(lines, first - 1, last - first + 1), "\n") <> "\n"
             # (A top-level protocol or implementation stays as written.)
-            case (if wrapped?(name) do ok(block) else f.(block) end) do
-              ok(formatted) -> ok({done <> gap <> formatted, last + 1})
+            case (if wrapped?(name) do ok(block) else AlchemFormat.format_input(block, false, script) end) do
+              ok(formatted) ->
+                between = if script and String.trim(gap) == "" do (if done == "" do "" else "\n" end) else gap end
+                ok({done <> between <> formatted, last + 1})
               error(why) -> error(moved(why, first - 1))
             end
         end
@@ -1831,7 +1840,10 @@ defmodule AlchemModules do
         error(why) -> error(why)
         ok({done, next}) ->
           rest = Enum.slice(lines, next - 1, length(lines) - next + 1)
-          ok(done <> Enum.join(rest, "\n"))
+          tail = Enum.join(rest, "\n")
+          if script and String.trim(tail) != "" and not String.starts_with?(tail, "\n") do
+            ok(done <> "\n" <> tail)
+          else ok(done <> tail) end
       end
     end
   end

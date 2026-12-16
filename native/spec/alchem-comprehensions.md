@@ -45,6 +45,8 @@ rejected as upstream rejects it.
 `for pattern <- enumerable, filter, ... do body end`, the one-line form
 `for ..., do: expression` and its form in parentheses `for(..., do: expression)`.
 
+- When the result is discarded, the body still runs for every match.
+  This includes calls such as `IO.puts` in a parenthesized comprehension.
 - A generator's enumerable is a list, a range (the list of its integers) or a
   map (its entries as `{key, value}` in key order). Several generators nest,
   the later ones seeing the earlier bindings and being evaluated again for

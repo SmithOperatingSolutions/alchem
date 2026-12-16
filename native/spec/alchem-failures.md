@@ -223,8 +223,11 @@ compiler rejects.
   **variant of a sum type by its name** (`Shape.dot`, `Shape.circle(1)`,
   `P.Shape.dot`) may be the last statement of a block only.
   `Process.self(n)` as a statement has no type to take and is rejected.
+- **A discarded list or tuple** can contain a call made for its effect
+  (`nx_discarded`). `Agent.update` gives `:ok` even when its result goes
+  into a list or tuple, as it does when bound or inspected.
 - **A call that gives no value** may only be a statement: `refute`,
-  `flunk`, `on_exit`, `assert_raise`, `Agent.update`, `File.rm!`,
+  `flunk`, `on_exit`, `assert_raise`, `File.rm!`,
   `File.write!`, `Gen.check`, `IO.puts(:stderr, text)`, `Logger.debug`,
   `info`, `warning`, `error`, `log`, `configure` and `metadata(list)`,
   `System.collect_garbage` and `System.put_env` are written in Alchem and

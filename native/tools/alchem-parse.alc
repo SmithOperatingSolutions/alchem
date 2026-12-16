@@ -1499,7 +1499,12 @@ end
           ok({set(e, [{"Kind", s("literal")}, {"Value", set(literal("atom"), [{"Text", s(atom_text(t.text))}])}]), adv(p)})
         end
       "string" -> ok({set(e, [{"Kind", s("literal")}, {"Value", set(literal("string"), [{"Text", s(unquote(t.text))}])}, {"Heredoc", s(heredoc_of(p, t))}]), adv(p)})
-      "identifier" -> name(adv(p), t, e)
+      "identifier" ->
+        # Keep b[...] adjacent. A single index b[i] has the same spelling.
+        open = ahead(p, 1)
+        if p.formatting and t.text == "b" and open.kind == "[" and open.line == t.line and open.column == t.column + 1 do
+          sequence(adv_n(p, 2), open, set(e, [{"Kind", s("bytes")}]), "]")
+        else name(adv(p), t, e) end
       _ -> error(problem(t.line, t.column, "expected expression, found " <> quoted(t.text)))
     end
   end
@@ -4619,15 +4624,15 @@ end
     parse_state_kept(written, keep, AlchemLexer.unscanned())
   end
   def parse_state_kept(written: string, keep: boolean, kept: AlchemLexer.Scanned): result[tuple[AlchemJson.J, P], string] do
-    read_source(written, keep, kept, false)
+    read_source(written, keep, kept, false, false)
   end
-  def parse_format(source: string): result[AlchemJson.J, string] do
-    case read_source(source, true, AlchemLexer.unscanned(), true) do
+  def parse_format(source: string, script: boolean): result[AlchemJson.J, string] do
+    case read_source(source, true, AlchemLexer.unscanned(), true, script) do
       ok({tree, _}) -> ok(tree)
       error(why) -> error(why)
     end
   end
-  def read_source(written: string, keep: boolean, kept: AlchemLexer.Scanned, formatting: boolean): result[tuple[AlchemJson.J, P], string] do
+  def read_source(written: string, keep: boolean, kept: AlchemLexer.Scanned, formatting: boolean, script: boolean): result[tuple[AlchemJson.J, P], string] do
     # (fn(x) -> ... end is read as fn x -> ... end: AlchemLexer.unbracketed.)
     source = AlchemLexer.unbracketed(written)
     if byte_size(source) > 1073740799 do error(problem(1, 1, "source exceeds 1073740799 bytes")) else
@@ -4635,16 +4640,25 @@ end
         error(why) -> error(why)
         ok({tokens, comments}) ->
           p = %P{rest: tokens, last: %AlchemLexer.Token{kind: "", text: "", line: 0, column: 0}, depth: 0, in_arm: false, probing: false, noted: [], carry: [], arm_column: 0, cond_arms: false, capture: -1, comments: comments, keep: keep, formatting: formatting, tags: [], trying: 0, source: if keep do source else "" end, own_match: String.contains?(source, "def match?("), starts: if keep do line_starts(source) else %{} end}
-          {leading, p0} = before(p, peek(p))
-          with ok({m, p1}) <- module_decl(p0, leading) do
-            {trail, p2} = before(p1, peek(p1))
-            with ok({_, _}) <- expect(p2, "EOF", "") do
-              ok({program(%M{m | trailing: m.trailing ++ trail}, p2), p2})
+          if script do
+            with ok({body, after}) <- block(p, false),
+                 ok({_, _}) <- expect(after, "EOF", "") do
+              ok({made(body), after})
             else
               error(why) -> error(why)
             end
           else
-            error(why) -> error(why)
+            {leading, p0} = before(p, peek(p))
+            with ok({m, p1}) <- module_decl(p0, leading) do
+              {trail, p2} = before(p1, peek(p1))
+              with ok({_, _}) <- expect(p2, "EOF", "") do
+                ok({program(%M{m | trailing: m.trailing ++ trail}, p2), p2})
+              else
+                error(why) -> error(why)
+              end
+            else
+              error(why) -> error(why)
+            end
           end
       end
     end

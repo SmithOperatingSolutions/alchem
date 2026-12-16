@@ -22,9 +22,11 @@ makes, and the same two as JSON.
 
     commands.py COMPILER
     commands.py --windows ALCHEM
+    commands.py --record-windows ALCHEM
 
 With --windows nothing is built: the scenes are run by the alchem given and
-held to what alchem.exe gave on Windows when recorded (WINDOWS)."""
+held to what alchem.exe gave on Windows when recorded (WINDOWS).
+Use --record-windows on Windows to regenerate those answers."""
 from pathlib import Path
 import json
 import lzma
@@ -361,15 +363,39 @@ def unmeant(known):
 WINDOWS=Path(__file__).resolve().parent/'commands-windows.json.xz'
 
 
+def windows_answers(alchem):
+    """Run exactly the recorded scenes, including the files they leave."""
+    known=cases()
+    assert not unmeant(known),unmeant(known)
+    answers={}
+    for recorded in known:
+        name,files,lines=recorded['name'],recorded['files'],recorded['lines']
+        runs,left=scene(alchem,files,lines)
+        assert len(runs)==len(lines) and name not in answers,name
+        assert not any(BARE in text for run in runs for text in run[1:]),name
+        answers[name]={'runs':runs,'left':left}
+    return answers
+
+
+def record_windows(alchem):
+    if os.name!='nt':
+        raise SystemExit('--record-windows requires Windows and its native alchem.exe')
+    answers=windows_answers(alchem)
+    packed=lzma.compress(json.dumps(answers,sort_keys=True).encode(),preset=9)
+    WINDOWS.write_bytes(packed)
+    print(f'Wrote {WINDOWS.name} from {len(answers)} scenes')
+
+
 def windows(alchem):
     """The scenes run by alchem.exe on Windows give what WINDOWS holds."""
-    assert not unmeant(cases()),('departures that are a program alchem could not compile',unmeant(cases()))
     held=json.loads(lzma.decompress(WINDOWS.read_bytes()))
+    answers=windows_answers(alchem)
+    assert answers.keys()==held.keys(),answers.keys() ^ held.keys()
     count=0
     for recorded in cases():
-        name,files,lines=recorded['name'],recorded['files'],recorded['lines']
-        assert name in held,('no Windows answers are recorded for the scene',name)
-        ours,kept=scene(alchem,files,lines)
+        name,lines=recorded['name'],recorded['lines']
+        ours,kept=answers[name]['runs'],answers[name]['left']
+        assert len(held[name]['runs'])==len(lines),name
         for arguments,seen,expected in zip(lines,ours,held[name]['runs']):
             assert seen==expected,(name,arguments,seen,expected)
             count+=1
@@ -580,6 +606,9 @@ def placed(alchem):
         if os.name!='nt':
             os.symlink(root/'plain',root/'link.alc',target_is_directory=True);named.append('link.alc')
         env=dict(surroundings(root/'home'),ALCHEM_CACHE=str(root/'cache'))
+        trace=subprocess.run([str(alchem),'check',str(Path('plain')/'x.alc')],cwd=root,
+                             env=dict(env,ALCHEM_TIMES='1'),capture_output=True,text=True,timeout=600)
+        assert trace.returncode==0 and trace.stderr.count('T reuse ')>=2,trace.stderr
         def ran(name,*arguments):
             run=subprocess.run([str(alchem),*arguments],capture_output=True,text=True,cwd=root,env=env,timeout=600)
             there=str(Path(name));said=lambda text:re.sub(r'Finished in [0-9.]+ seconds|Randomized with seed [0-9]+','',text.replace(there+os.sep,'D'+os.sep))
@@ -648,4 +677,5 @@ def scripts(alchem):
 
 if __name__=='__main__':
     if sys.argv[1]=='--windows':windows(Path(sys.argv[2]).resolve())
+    elif sys.argv[1]=='--record-windows':record_windows(Path(sys.argv[2]).resolve())
     else:verify(Path(sys.argv[1]).resolve())

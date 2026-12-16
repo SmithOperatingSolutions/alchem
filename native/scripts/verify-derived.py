@@ -83,7 +83,7 @@ RECORDED = {
     'elixir-cases': 'harness/elixir_parity.py (what Elixir prints for the library reference\'s examples; the Elixir job checks it)',
     'changed-cases': 'harness/changed.py (programs of tests/fixtures and examples, changed at random; scripts/record-changed-cases.py then records what Elixir gives for them, and the Elixir job checks that)',
     'case-special': 'spec/case-special.json (Unicode\'s special casing, as the Python that runs it has it; Elixir\'s agrees, harness/string_case.py)',
-    'commands-windows': 'harness/commands.py --windows (what alchem.exe printed and wrote in each scene on Windows, written by commands.py --against --record in the Windows job while the pinned Windows command still gave the same)',
+    'commands-windows': 'harness/commands.py --record-windows ALCHEM.EXE (what alchem.exe printed and wrote in each scene on Windows)',
     'windows-reference': 'scripts/windows-examples.py reference --held (what the native Windows programs printed that print otherwise than on Linux, written by reference --record in the Windows job while the pinned compiler\'s Windows programs still printed the same)',
     'command-cases': 'harness/commands.py (what alchem\'s command line says, recorded from the alchem the current tree builds)',
     'corpus-cases': 'harness/corpus.py and scripts/verify-darwin.py (what Elixir gives for the examples of the references; scripts/record-held-cases.py corpus)',

@@ -34,6 +34,7 @@ from concurrent.futures import ThreadPoolExecutor
 from importlib.util import module_from_spec, spec_from_file_location
 import json
 import lzma
+import re
 from pathlib import Path
 import sys
 import tempfile
@@ -43,21 +44,15 @@ CASES = ROOT / 'harness/programs.json.xz'
 DIFFERENCES = ROOT / 'harness/programs-differences.tsv'
 REFUSED = 'refused: '
 # The most cases that may be listed as differing from Elixir.
-LISTED = 93
+LISTED = 35
 # Why a listed case differs, and what the difference is. Each is wrong (a
 # value Elixir does not give, or one where Elixir fails: to mend), message
 # (both fail, and alchem's failure says something else: to mend) or
 # documented (docs/elixir-parity.md records it).
 CAUSES = {
-    # Both fail, and what alchem's failure says is its own.
-    'message-arithmetic': ('message', 'a number past what the system holds is a panic of the runtime; Elixir says "a system limit has been reached"'),
-    'message-calendar': ('message', "a date, time or zone that cannot be: Elixir's messages name the reason (cannot build date, reason: :invalid_date; cannot parse ... as date; Calendar.ISO's clause)"),
-    'message-erlang-argument': ('message', 'a text that is no number: Elixir\'s ArgumentError says "errors were found at the given arguments" and which'),
-    'message-function-clause': ('message', "an argument a function has no clause for: Elixir's FunctionClauseError names the function, alchem says what the argument must be"),
-    'message-key-error': ('message', "a key not found: Elixir's KeyError shows the key and the map; alchem says \"map key not found\" for Map.fetch!, and writes a function in the map as #Function<>"),
-    'message-other': ('message', "other failures whose text is alchem's own: a digit out of its base, a precision out of 0..15, an empty list's first or last, a limit below one, JSON.encode!'s options"),
-    'message-out-of-bounds': ('message', 'an index out of bounds: Elixir says the position and the enumerable, alchem "out of bounds error" alone'),
     # Recorded in docs/elixir-parity.md.
+    'atom-key-order': ('documented', "the order of two atom keys in a KeyError follows the VM's atom table in Elixir"),
+    'function-identity': ('documented', "a function in a KeyError has no BEAM module or function number"),
     'ansi-format-text': ('documented', 'IO.ANSI.format gives a string; Elixir chardata'),
     'integer-64-bit': ('documented', "an integer is 64 bits, and arithmetic past them fails; Elixir's integers grow"),
     'parse-beside-own-result': ('documented', "Integer.parse and Float.parse give {:error, message} in a function that writes Alchem's own ok(...) or error(...); :error elsewhere, as Elixir's"),
@@ -100,6 +95,17 @@ def held():
     assert len(differing) <= LISTED, (len(differing), LISTED)
     assert set(differing) == set(cases['differing']), 'the differences listed are not those recorded'
     assert all(cases['source'][n] == 'elixir' and cases['differing'][n] != cases['answers'][n] for n in differing), 'a difference listed that is none'
+    for n, cause in differing.items():
+        wanted, actual = cases['answers'][n], cases['differing'][n]
+        if cause == 'function-identity':
+            assert re.sub(r'#Function<\d+\.\d+/\d+ in :erl_eval\.expr/6>', '#Function<>', wanted) == actual, n
+        if cause == 'atom-key-order':
+            # The three held maps have two entries. Only their order can change.
+            start, sep, body = wanted.partition(r'not found in:\n\n    %{')
+            assert sep and body.endswith(r'}\n"'), n
+            pairs = body[:-4]
+            assert any(start + sep + pairs[m.end():] + ', ' + pairs[:m.start()] + body[-4:] == actual
+                       for m in re.finditer(r', (?=\w+: )', pairs)), n
     assert set(cases['refused']) <= set(numbers)
     assert all(n in differing or cases['answers'][n].startswith('"failed: ' if cases['source'][n] == 'elixir' else REFUSED) for n in cases['refused']), 'a case refused where Elixir gives a value, and not listed'
     return cases, differing

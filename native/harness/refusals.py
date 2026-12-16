@@ -109,6 +109,19 @@ def verify(compiler):
         alchem = Path(top) / 'alchem'
         builder.build(compiler, alchem, builder.platform_of(compiler).startswith('darwin/'))
         seen = all_of(alchem, texts)
+        # In these three programs one callback supplies the input type
+        # of the next. Check the results as well as acceptance.
+        composed = {
+            'b64be2b0': '6\n',
+            '64c35173': 'say 1\nsay 2\n3\n{~c"\\r\\n", 13, 10}\n"31"\n["ccc", "bb", "a"]\n[{1, "a"}, {2, "b"}]\n"a"\n"bb"\n["11", "12"]\n[3, 3]\n2\n1\n',
+            'b2891012': 'true\nfalse\n"2!"\n["bb", "a"]\n["ccc", "bb", "a"]\n"a"\n6\n',
+        }
+        accepted = {k for k in texts if k[:8] in composed}
+        assert len(accepted) == len(composed)
+        for key in accepted:
+            (Path(top) / 'composed.alc').write_text(texts[key])
+            result = subprocess.run([str(alchem), 'run', 'composed.alc'], cwd=top, capture_output=True, text=True, timeout=60)
+            assert (result.returncode, result.stdout) == (0, composed[key[:8]]), result
     unsaid = departed = 0
     loose = {hashlib.sha256(text.encode()).hexdigest() for text in LOOSE}
     for key, text in texts.items():
@@ -124,6 +137,9 @@ def verify(compiler):
         elif held[key] and seen[key] == '' and re.search(r': Enum\.(sort|min|max|min_max) needs values with an order .*, which option\[(integer|float)\] does not have$', held[key]):
             # Numbers among nils, ordered: taken, as Elixir orders every
             # number before nil (Kernel._nil_min and the like).
+            departed += 1
+        elif key in accepted and 'cannot infer the type of parameter 1' in held[key]:
+            assert seen[key] == '', (text, seen[key])
             departed += 1
         elif key in loose:
             # Some of these are programs.

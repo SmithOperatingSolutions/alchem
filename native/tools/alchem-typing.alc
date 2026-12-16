@@ -7115,14 +7115,41 @@ defmodule AlchemTyping do
       end
   end
   def arguments(c: Ctx, args: list[AlchemJson.J], scope: map[string, string], params: list[string], vars: list[string], b0: map[string, string], what: string, f: Flow): result[tuple[map[string, string], Flow], tuple[string, string]] do
-    start: result[tuple[map[string, string], Flow], tuple[string, string]] = ok({b0, f})
-    Enum.reduce(Enum.zip(args, params), start, fn {arg, param}, sofar ->
+    # A later argument can give the input type of a callback, as x
+    # does in twice(fn n -> n + 1 end, x). Read only its type here.
+    # The ordinary walk below still checks every argument in order.
+    pairs = Enum.zip(args, params)
+    missing = if vars == [] or not Map.has_key?(c.functions, what) do none_strings() else
+      Enum.flat_map(pairs, fn {arg, param} ->
+        if tx(arg, "Kind") in ["lambda", "capture"] do
+          case fn_parts(param) do
+            some({parts, _}) -> Enum.filter(parts, fn part -> part in vars and not Map.has_key?(b0, part) end)
+            none -> []
+          end
+        else [] end
+      end)
+    end
+    hints = if missing == [] do b0 else
+      Enum.reduce(pairs, b0, fn {arg, param}, found ->
+        if param in missing and not Map.has_key?(found, param) do
+          case quietly(c, arg, scope, "", f) do
+            some(t) -> if concrete?(t) do Map.put(found, param, t) else found end
+            none -> found
+          end
+        else found end
+      end)
+    end
+    start: result[tuple[map[string, string], Flow], tuple[string, string]] = ok({hints, f})
+    Enum.reduce(pairs, start, fn {arg, param}, sofar ->
       case sofar do
         error(s) -> error(s)
         ok({b, now}) ->
           expected = if resolved?(param, vars, b) do instantiate(param, vars, b) else (if untyped_named?(c, arg) do instantiate(param, vars, b) else optional_listed(c, arg, param, scope, now) end) end
           kind = tx(arg, "Kind")
           got = if kind == "lambda" or kind == "capture" do lambda_argument(c, arg, scope, param, vars, b, now) else ex(c, chosen_reference(c, arg, param, vars, b), scope, expected, false, now) end
+          if hints != b0 and kind in ["lambda", "capture"] do
+            invoked_noted(c, arg, Map.put(scope, "#invoked", ""), got)
+          end
           case got do
             error(s) -> error(s)
             ok({t, next}) ->
@@ -7753,7 +7780,7 @@ defmodule AlchemTyping do
     if alternate(c, e, scope, f) != "" do alternated(c, e, scope, want, st, f) else
     if maybe_shown(c, e, scope, f) != "" do calendar_call(c, e, scope, maybe_shown(c, e, scope, f), "string", [""], f) else
     if not (length(its(e, "Args")) == 1 and (rescued_name?(hd(its(e, "Args")), scope) or rescued_struct?(hd(its(e, "Args")), scope))) and not keyed_given?(c, e, shown) and referred(c, e) == "" do inspected(c, e, tx(e, "Name")) end
-    if (tx(e, "Name") in ["Map.fetch!", "Keyword.fetch!", "Enum.fetch!"] and length(its(e, "Args")) == 2) or (tx(e, "Name") in ["Map.update!", "Map.replace!"] and length(its(e, "Args")) == 3) do fetch_noted(c, e, scope, f) end
+    if (tx(e, "Name") in ["Map.fetch!", "Enum.fetch!"] and length(its(e, "Args")) == 2) or (tx(e, "Name") in ["Map.update!", "Map.replace!"] and length(its(e, "Args")) == 3) do fetch_noted(c, e, scope, f) end
     case served(c, e, scope, f) do
       error(stop) -> error(stop)
       ok(some(rewritten)) -> call(c, rewritten, scope, want, st, f)
@@ -10140,6 +10167,21 @@ defmodule AlchemTyping do
     Enum.any?(tails, fn t -> tx(t, "Kind") == "tuple" and tail_tag(t) in ["cont", "halt"] end)
   end
   def library_plain(c: Ctx, e: AlchemJson.J, entry: Lib, scope: map[string, string], want: string, f: Flow): result[tuple[string, Flow], tuple[string, string]] do
+    helper = case entry.key do
+      "Date.new!/3" -> "_date_new!"
+      "Date.from_iso8601!/1" -> "_date_iso!"
+      "DateTime.shift_zone!/2" -> "_zone!"
+      "Float.round/2" -> "_round"
+      "Float.ceil/2" -> "_ceil"
+      "Float.floor/2" -> "_floor"
+      "List.first!/1" -> "_first!"
+      "List.last!/1" -> "_last!"
+      "binary_part/3" -> "_part"
+      "String.duplicate/2" -> "_duplicate"
+      "List.duplicate/2" -> "_copies"
+      _ -> ""
+    end
+    if helper != "" do said_ok(c, e, "Kernel." <> helper) end
     chunks = entry.key == "Enum.chunk_while/4#1"
     vars = entry.vars
     args = its(e, "Args")
@@ -10293,6 +10335,9 @@ defmodule AlchemTyping do
         problem = library_problem(c, entry, b)
         if problem != "" do fail(e, problem) else
           result = instantiate(entry.result, vars, b)
+          # A keyword list may be empty or hold a callback whose type
+          # comes from the result. Write its KeyError once that type is known.
+          if entry.name == "Keyword.fetch!" do fetch_typed(c, e, instantiate(hd(entry.params), vars, b), "atom") end
           # An empty accumulator typed by its function (emptied): the
           # compiler is given the function's types too.
           filled = tx(List.last(args, nojson()), "Kind") == "lambda" and Enum.any?(Enum.with_index(args), fn {a, i} -> Enum.at(entry.params, i, "") in vars and ((tx(a, "Kind") == "list" and its(a, "Args") == []) or (tx(a, "Kind") == "map" and its(a, "Keys") == [])) end)
@@ -12277,8 +12322,64 @@ defmodule AlchemTyping do
   # A call of a function whose parameters were inferred from another call,
   # given arguments of other types: those parameters are learned to be type
   # variables (generic:NAME:INDEX), as a function written generic is.
+  # A parameter and the argument and result positions of a callback.
+  # Use the names the generalization below and fn_joined give them.
+  def call_columns(types: list[string]): list[tuple[string, string]] do
+    Enum.flat_map(Enum.with_index(types), fn {t, i} ->
+      index = Integer.to_string(i + 1)
+      {head, args} = split(t)
+      if head == "fn" do
+        Enum.map(Enum.with_index(args), fn {part, j} -> {"f" <> index <> "_" <> Integer.to_string(j), part} end)
+      else [{"a" <> index, t}] end
+    end)
+  end
+  # Positions equal in the first call can share a variable until a call
+  # separates them. Each split adds a key, so gathered walks again.
+  def separated(c: Ctx, fun: AlchemJson.J, args: list[AlchemJson.J], scope: map[string, string], f: Flow): boolean do
+    name = tx(fun, "Name")
+    first = Map.get(c.names, "params:" <> name, none_strings())
+    if not c.gathering or length(first) < 2 or length(first) != length(args) or Map.has_key?(scope, "#columns") do false else
+      columns = call_columns(first)
+      if length(Enum.uniq(Enum.map(columns, fn {_, t} -> t end))) == length(columns) do false else
+        local = Map.put(Map.put(scope, "#columns", ""), "#guess-fn", "")
+        types = Enum.map(args, fn arg ->
+          case quietly(c, arg, local, "", f) do
+            some(t) -> t
+            none -> ""
+          end
+        end)
+        now = Map.new(call_columns(types))
+        Enum.each(columns, fn {a, t} ->
+          left = Map.get(now, a, "")
+          if concrete?(left) do
+            Enum.each(columns, fn {b, u} ->
+              right = Map.get(now, b, "")
+              if t == u and a != b and left != right and concrete?(right) do
+                note(c, Note.named("apart:" <> name <> ":" <> a <> ":" <> b, ["yes"]))
+              end
+            end)
+          end
+        end)
+        true
+      end
+    end
+  end
+  def shared_params(params: list[AlchemJson.J], name: string, first: list[string], names: map[string, list[string]]): list[AlchemJson.J] do
+    if length(first) < 2 or not Enum.any?(params, fn p -> truth(p, "Inferred") and tvars(tx(p, "Type"), none_strings()) != [] end) do params else
+      vars = Enum.flat_map(params, fn p -> if truth(p, "Inferred") do tvars(tx(p, "Type"), none_strings()) else [] end end)
+      columns = Enum.filter(call_columns(first), fn {v, t} -> v in vars and concrete?(t) end)
+      bindings = Enum.reduce(columns, none_map(), fn {a, t}, found ->
+        case Enum.find(columns, fn {b, u} -> u == t and not Map.has_key?(names, "apart:" <> name <> ":" <> a <> ":" <> b) end) do
+          some({b, _}) -> Map.put(found, a, b)
+          none -> found
+        end
+      end)
+      Enum.map(params, fn p -> if truth(p, "Inferred") do AlchemJson.put(p, "Type", AlchemJson.str(subst(tx(p, "Type"), bindings))) else p end end)
+    end
+  end
   def generic_noted(c: Ctx, fun: AlchemJson.J, args: list[AlchemJson.J], scope: map[string, string], f: Flow): boolean do
     if not Enum.any?(Enum.with_index(its(fun, "Params")), fn {p, i} -> truth(p, "Inferred") or literal_told?(fun, p, i) end) do false else
+      separated(c, fun, args, scope, f)
       Enum.each(Enum.with_index(Enum.zip(args, its(fun, "Params"))), fn {{a, p}, i} -> generic_arg(c, fun, a, p, i, scope, f) end)
       true
     end
@@ -15505,7 +15606,7 @@ defmodule AlchemTyping do
     if not untyped?(fun) and not over_atom do fun else
       n = tx(fun, "Name")
       given = Map.get(names, "params:" <> n, Map.get(names, "params-empty:" <> n, Map.get(names, "params-weak:" <> n, none_strings())))
-      params = Enum.map(Enum.with_index(its(fun, "Params")), fn {p, i} ->
+      separate = Enum.map(Enum.with_index(its(fun, "Params")), fn {p, i} ->
         # Calls that gave it arguments of different types: a type variable.
         mixed = Map.has_key?(names, "generic:" <> n <> ":" <> Integer.to_string(i))
         # (Of a union its module declares, where one holds them: mixed_noted.)
@@ -15527,6 +15628,7 @@ defmodule AlchemTyping do
         over = (tx(p, "Type") == "atom" and (String.ends_with?(typ, "_arg") or String.ends_with?(typ, "_result"))) or (typ == message_type() and literal_told?(fun, p, i))
         if (tx(p, "Type") != "" and not over) or typ == "" do p else with_field(AlchemJson.put(p, "Type", AlchemJson.str(typ)), "Inferred", AlchemJson.bool(true)) end
       end)
+      params = shared_params(separate, n, given, names)
       result = case Map.get(names, result_key(AlchemJson.put(fun, "Params", AlchemJson.J.list(params)))) do
         some([r]) -> if tx(fun, "Type") == "void" do r else "" end
         _ -> ""
