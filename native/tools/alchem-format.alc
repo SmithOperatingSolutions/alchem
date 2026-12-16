@@ -384,6 +384,11 @@ defmodule AlchemFormat do
         compare = precedence("in")
         operator = if tx(e, "Op") == "not" do " not in " else " in " end
         within(g(e, "Left"), n, compare + 1) <> operator <> within(g(e, "Right"), n, compare + 1)
+      "matched" ->
+        chosen = first(its(e, "Body"))
+        arm = first(its(chosen, "Arms"))
+        guard = if present?(g(arm, "Guard")) do " when " <> expr(g(arm, "Guard"), n) else "" end
+        "match?(" <> pattern(g(arm, "Pattern")) <> guard <> ", " <> expr(g(chosen, "Expr"), n) <> ")"
       "value" -> trim_suffix(trim_prefix(block(its(e, "Body"), n), indent(n)), "\n")
       "closure" -> "fn(" <> params(its(e, "Params")) <> "): " <> written_type(e, "ReturnType") <> " do\n" <> block(its(e, "Body"), n + 1) <> indent(n) <> "end"
       _ -> ""
@@ -1058,12 +1063,13 @@ defmodule AlchemFormat do
       "with" ->
         clauses = Enum.map(its(s, "Arms"), fn arm -> clause_remarks(lines_of(arm, "Comments"), pad <> "     ") <> pattern(g(arm, "Pattern")) <> with_guard(arm, n) <> " <- " <> expr(g(arm, "Guard"), n) end)
         otherwise = if its(s, "Else") != [] do pad <> "else\n" <> format_arms(its(first(its(s, "Else")), "Arms"), n + 1) else "" end
-        # with ..., do: value stays as it is written, as Elixir's formatter
-        # keeps it.
-        if tx(s, "Declared") == "do:" and its(s, "Else") == [] do
-          pad <> "with " <> join(clauses ++ ["do: " <> trim_space(block(its(s, "Then"), 0))], (if length(clauses) > 1 do ",\n" <> pad <> "     " else ", " end)) <> "\n"
-        else
-          pad <> "with " <> join(clauses, ",\n" <> pad <> "     ") <> " do\n" <> block(its(s, "Then"), n + 1) <> otherwise <> pad <> "end\n"
+        short = tx(s, "Declared") == "do:" and its(s, "Else") == []
+        parts = if short do clauses ++ ["do: " <> trim_space(block(its(s, "Then"), 0))] else clauses end
+        line = join(parts, ", ")
+        together = truth(s, "Together") and not String.contains?(line, "\n") and fits?(pad <> "with " <> line <> (if short do "" else " do" end), 0)
+        separator = if together or length(clauses) == 1 do ", " else ",\n" <> pad <> "     " end
+        if short do pad <> "with " <> join(parts, separator) <> "\n" else
+          pad <> "with " <> join(parts, separator) <> " do\n" <> block(its(s, "Then"), n + 1) <> otherwise <> pad <> "end\n"
         end
       "case" -> pad <> "case " <> e <> " do\n" <> format_arms(its(s, "Arms"), n + 1) <> pad <> "end\n"
       "receive_block" ->
@@ -1154,14 +1160,15 @@ defmodule AlchemFormat do
   # --- the module ---------------------------------------------------------------------
 
   def format(source: string): result[string, string] do
-    format_source(source, false)
+    format_input(source, false, false)
   end
-  def format_source(source: string, script: boolean): result[string, string] do
-    case AlchemParse.parse_format(source, script) do
+  # A script may contain ordinary modules, each parsed on its own.
+  def format_input(source: string, body_only: boolean, script: boolean): result[string, string] do
+    case AlchemParse.parse_format(source, body_only) do
       ok(tree) ->
         blanks = blank_lines(source)
-        forms = kept_forms(spaced(marked(tree, broken_places(source)), blanks), String.split(source, "\n"), blanks)
-        ok(shebang_kept(source, if script do block(AlchemJson.items_of(forms), 0) else module_text(forms) end))
+        forms = kept_forms(spaced(marked(tree, broken_places(source)), blanks), String.split(source, "\n"), blanks, script)
+        ok(shebang_kept(source, if body_only do block(AlchemJson.items_of(forms), 0) else module_text(forms) end))
       error(why) -> error(why)
     end
   end
@@ -1302,21 +1309,50 @@ defmodule AlchemFormat do
     end
   end
 
+  def grouped_digits(digits: string): string do
+    size = byte_size(digits)
+    if size <= 3 do digits else grouped_digits(binary_part(digits, 0, size - 3)) <> "_" <> binary_part(digits, size - 3, 3) end
+  end
+  # Group decimal integers of six digits or more. A spelling the parser
+  # retained (a character, a base or explicit separators) takes precedence.
+  def script_form(j: AlchemJson.J): AlchemJson.J do
+    kind = tx(j, "Kind")
+    if kind == "integer" and tx(j, "Text") == "" do
+      number = number_text(g(j, "Integer"))
+      sign = if String.starts_with?(number, "-") do "-" else "" end
+      digits = binary_part(number, byte_size(sign), byte_size(number) - byte_size(sign))
+      if byte_size(digits) < 6 do j else AlchemJson.put(j, "Text", AlchemJson.str(sign <> grouped_digits(digits))) end
+    else
+      if kind == "with" do
+        arms = its(j, "Arms")
+        line = AlchemJson.int_of(g(j, "Line"))
+        together = Enum.all?(arms, fn a -> AlchemJson.int_of(g(g(a, "Pattern"), "Line")) == line end)
+        case j do
+          AlchemJson.J.object(fields) -> AlchemJson.J.object(fields ++ [{"Together", AlchemJson.bool(together)}])
+          _ -> j
+        end
+      else
+        # The parser retains the name on a case made from match?.
+        if kind == "value" and tx(j, "Name") == "match?" do AlchemJson.put(j, "Kind", AlchemJson.str("matched")) else j end
+      end
+    end
+  end
   # Elixir's formatter keeps a function written def f(x), do: value as it
   # is written, and functions written one after another with no blank line
   # between them so: what the source says of each function (OneLine,
   # Joined), which the parser's tree does not hold.
-  def kept_forms(j: AlchemJson.J, lines: list[string], blanks: map[integer, boolean]): AlchemJson.J do
+  def kept_forms(j: AlchemJson.J, lines: list[string], blanks: map[integer, boolean], script: boolean): AlchemJson.J do
     case j do
-      AlchemJson.J.list(items) -> AlchemJson.J.list(Enum.map(items, fn i -> kept_forms(i, lines, blanks) end))
+      AlchemJson.J.list(items) -> AlchemJson.J.list(Enum.map(items, fn i -> kept_forms(i, lines, blanks, script) end))
       AlchemJson.J.object(fields) ->
-        AlchemJson.J.object(Enum.map(fields, fn {k, v} ->
-          if k == "Functions" do {k, AlchemJson.J.list(forms_marked(AlchemJson.items_of(v), lines, blanks, ""))} else {k, kept_forms(v, lines, blanks)} end
+        marked = AlchemJson.J.object(Enum.map(fields, fn {k, v} ->
+          if k == "Functions" do {k, AlchemJson.J.list(forms_marked(AlchemJson.items_of(v), lines, blanks, "", script))} else {k, kept_forms(v, lines, blanks, script)} end
         end))
+        if script do script_form(marked) else marked end
       _ -> j
     end
   end
-  def forms_marked(functions: list[AlchemJson.J], lines: list[string], blanks: map[integer, boolean], last: string): list[AlchemJson.J] do
+  def forms_marked(functions: list[AlchemJson.J], lines: list[string], blanks: map[integer, boolean], last: string, script: boolean): list[AlchemJson.J] do
     case functions do
       [] -> []
       [f | rest] ->
@@ -1336,13 +1372,18 @@ defmodule AlchemFormat do
         # (Below the attributes above it, @impl and @spec: one written right
         # under the function before it stays so, as mix format keeps it.)
         over = String.trim(Enum.at(lines, top - 2, ""))
-        joined = if last == "" do plain and lone and top > 1 and not blank_above?(blanks, top) else last == key and top > 1 and not blank_above?(blanks, top) and plain and not String.starts_with?(over, "@") and over != "" and over != "end" end
+        # A multi-line definition follows a directive after a blank
+        # line. Its attributes stay with the definition.
+        close = not script or one or top < line
+        joined = if last == "" do close and plain and lone and top > 1 and not blank_above?(blanks, top) else last == key and top > 1 and not blank_above?(blanks, top) and plain and not String.starts_with?(over, "@") and over != "" and over != "end" end
         marked = case f do
           AlchemJson.J.object(fs) -> AlchemJson.J.object(fs ++ [{"OneLine", AlchemJson.bool(one)}, {"Joined", AlchemJson.bool(joined)}])
           other -> other
         end
-        nested = if present?(g(f, "Nested")) do AlchemJson.put(marked, "Nested", kept_forms(g(f, "Nested"), lines, blanks)) else marked end
-        [nested | forms_marked(rest, lines, blanks, key)]
+        nested = if script do kept_forms(marked, lines, blanks, true) else
+          if present?(g(f, "Nested")) do AlchemJson.put(marked, "Nested", kept_forms(g(f, "Nested"), lines, blanks, false)) else marked end
+        end
+        [nested | forms_marked(rest, lines, blanks, key, script)]
     end
   end
   # The first line of what is written for a function: its line, or the

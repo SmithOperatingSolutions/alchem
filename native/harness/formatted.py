@@ -169,9 +169,23 @@ def ran(alchem, base, env, path):
 def script_spacing(alchem, base, env):
     """A blank line between modules and before the call, as mix format prints them."""
     path = 'native/tests/elixir/bearings.exs'
-    work = laid(base, 'spacing', [path])
+    init = 'native/tests/elixir/init_only.exs'
+    calendar = 'native/tests/elixir/calendar.exs'
+    bound = 'native/tests/elixir/bound_results.exs'
+    scripts = [path, init, calendar, bound]
+    work = laid(base, 'spacing', scripts)
+    original = (work / init).read_text()
+    (work / init).write_text('\n\n' + original)
     wanted = (work / path).read_text().replace('end\ndefmodule', 'end\n\ndefmodule').replace('end\nMain.main()', 'end\n\nMain.main()')
-    run = fmt(alchem, work, [path], env)
+    run = fmt(alchem, work, scripts, env)
+    if 'Time.new(1, 2, 3, 500_000)' not in (work / calendar).read_text():
+        return [(calendar, 'decimal digit groups')]
+    if 'match?({:ok, _}, r)' not in (work / bound).read_text():
+        return [(bound, 'match? written as a case')]
+    if 'with {:ok, a} <- sign(x), {:ok, b} <- sign(y) do' not in (work / bound).read_text():
+        return [(bound, 'short with clauses')]
+    if (work / init).read_text() != original.replace('use GenServer\n', 'use GenServer\n\n'):
+        return [(init, 'space before the first function')]
     return [] if not run.returncode and (work / path).read_text() == wanted else [(path, 'script spacing')]
 
 
