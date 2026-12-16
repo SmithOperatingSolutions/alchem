@@ -87,6 +87,18 @@ defmodule Cases do
   defmacro error(x), do: quote(do: {:error, unquote(x)})
   defmacro some(x), do: x
 
+  # Only a fetch, possibly passed through tap, has a tag to unwrap.
+  defmacro fetch_option(expr) do
+    if fetched?(expr), do: quote(do: Cases.unfetch(unquote(expr))), else: expr
+  end
+
+  defp fetched?({:|>, _, [left, {:tap, _, [_]}]}), do: fetched?(left)
+  defp fetched?({{:., _, [{:__aliases__, _, [name]}, :fetch]}, _, [_, _]}), do: name in [:Enum, :Map, :Keyword]
+  defp fetched?(_), do: false
+
+  def unfetch({:ok, value}), do: value
+  def unfetch(:error), do: nil
+
   def fact(0), do: 1
   def fact(n), do: if(n < 0, do: 0 - n, else: n * fact(n - 1))
   def pair(a, b), do: {b, a}
@@ -245,7 +257,15 @@ def outside_strings(text, change):
 
 
 def untyped(code):
-    code = TYPED_FN.sub(lambda m: 'fn ' + ', '.join(p.split(':')[0] for p in m.group(1).split(', ') if p) + ' -> ', code)
+    def callback(m):
+        names = ', '.join(p.split(':')[0] for p in m.group(1).split(', ') if p)
+        # A written option return asks for the value or nil. Leave
+        # untyped fetches tagged, even when the same callback takes one.
+        body = code[m.end():]
+        convert = '): option[' in m.group() and re.match(r'\(?(?:Enum|Map|Keyword)\.fetch\(', body)
+        return 'fn ' + names + ' -> ' + ('Cases.fetch_option ' if convert else '')
+
+    code = TYPED_FN.sub(callback, code)
     code = SOME_ARM.sub(r'\1\2 when \2 != nil ->', code)
     return NONE.sub('nil', code)
 

@@ -583,6 +583,12 @@ def sorted_examples(recorder):
     wrong = (10, hidden[1], '"1"', '"2"')
     safe = (11, ['inspect(try do rem(Enum.product([3, 4]), 7) rescue _ -> 0 end)'], '"5"', '"0"')
     assert sorted_differences([hidden, wrong, safe], recorder) == ([wrong, safe], [hidden])
+    # The option return annotation converts a fetch even through tap.
+    tapped = 'inspect(apply_to(5, fn(v1: integer): option[integer] do (Enum.fetch([-1], v1) |> tap(fn _ -> nil end)) end))'
+    plain = tapped.replace('fn(v1: integer): option[integer] do', 'fn v1 ->')
+    direct = 'inspect(apply_to(0, fn(v1: integer): option[integer] do Enum.fetch([-1], v1) end))'
+    answers = recorder.elixir_answers([(12, [tapped]), (13, [plain]), (14, [direct])])
+    assert answers == {'12': ('gave', '"nil"'), '13': ('gave', '":error"'), '14': ('gave', '"-1"')}, answers
     make = Make('nested', {})
     assert all('option[option[' not in make.type(4) for _ in range(2000))
     # Nor through a library signature's type variable: a function of a to
