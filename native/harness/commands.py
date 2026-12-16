@@ -606,6 +606,9 @@ def placed(alchem):
         if os.name!='nt':
             os.symlink(root/'plain',root/'link.alc',target_is_directory=True);named.append('link.alc')
         env=dict(surroundings(root/'home'),ALCHEM_CACHE=str(root/'cache'))
+        trace=subprocess.run([str(alchem),'check',str(Path('plain')/'x.alc')],cwd=root,
+                             env=dict(env,ALCHEM_TIMES='1'),capture_output=True,text=True,timeout=600)
+        assert trace.returncode==0 and trace.stderr.count('T reuse ')>=2,trace.stderr
         def ran(name,*arguments):
             run=subprocess.run([str(alchem),*arguments],capture_output=True,text=True,cwd=root,env=env,timeout=600)
             there=str(Path(name));said=lambda text:re.sub(r'Finished in [0-9.]+ seconds|Randomized with seed [0-9]+','',text.replace(there+os.sep,'D'+os.sep))
