@@ -1363,15 +1363,13 @@ def verify(compiler, part=None):
             # other kind: never found, as Elixir's.
             _, done = program('apart_found', 'defmodule M do\n  def main() do\n    a = 1\n    b = [1.0, 2.0]\n    m = %{1 => :a}\n    f = 1.0\n    IO.inspect({a in b, Enum.member?(b, a), List.delete(b, a), b -- [a], Map.get(m, f), Map.has_key?(m, f), Map.get(m, f, :none)})\n  end\nend\n', ['run'], None)
             assert (done.returncode, done.stdout) == (0, '{false, false, [1.0, 2.0], [1.0, 2.0], nil, false, :none}\n'), done
-            # (Of names and literals; a call among the arguments, which
-            # would not be worked out, is refused with its place, and so
-            # is a number pinned against one of the other kind in a match.)
-            cases = [('apart_in', 'a = 1\n    b = [1.0, 2.0]\n    IO.inspect(Enum.member?(Enum.reverse(b), a))', 'm.alc:5:46: expected float, found integer'),
-                     ('apart_key', 'b = 1.0\n    IO.inspect(Map.get(%{1 => :a}, b))', 'm.alc:4:36: expected integer, found float'),
-                     ('apart_pin', 'a = 1\n    y = 1.0\n    ^y = a\n    IO.inspect(y)', 'm.alc:5:5: pinned binding "y" has type float, pattern requires integer')]
-            for name, lines, said in cases:
-                _, done = program('refused-' + name, f'defmodule M do\n  def main() do\n    {lines}\n  end\nend\n', ['check'], None)
-                assert done.returncode != 0 and said in done.stdout + done.stderr, (name, done.stdout, done.stderr)
+            # Computed collections and literal maps follow the same rule.
+            _, done = program('apart_in', 'defmodule M do\n  def main() do\n    a = 1\n    b = [1.0, 2.0]\n    IO.inspect(Enum.member?(Enum.reverse(b), a))\n  end\nend\n', ['run'], None)
+            assert (done.returncode, done.stdout) == (0, 'false\n'), done
+            _, done = program('apart_key', 'defmodule M do\n  def main() do\n    b = 1.0\n    IO.inspect(Map.get(%{1 => :a}, b))\n  end\nend\n', ['run'], None)
+            assert (done.returncode, done.stdout) == (0, 'nil\n'), done
+            _, done = program('refused-apart_pin', 'defmodule M do\n  def main() do\n    a = 1\n    y = 1.0\n    ^y = a\n    IO.inspect(y)\n  end\nend\n', ['check'], None)
+            assert done.returncode != 0 and 'm.alc:5:5: pinned binding "y" has type float, pattern requires integer' in done.stdout + done.stderr, done
             # Values of types that differ otherwise are never equal.
             _, done = program('differing', 'defmodule M do\n  def main() do\n    a = {1, 2}\n    b = {1, "x"}\n    c = 5\n    IO.inspect({a == b, a != b, c == "five"})\n  end\nend\n', ['run'], None)
             assert (done.returncode, done.stdout) == (0, '{false, true, false}\n'), done
