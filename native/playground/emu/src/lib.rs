@@ -20,6 +20,7 @@ pub struct Machine {
     pub kernel: Kernel,
     pub message: String,
     pub seed: u64,
+    taken: Vec<u8>,
 }
 
 pub enum Outcome {
@@ -30,7 +31,7 @@ pub enum Outcome {
 
 impl Default for Machine {
     fn default() -> Self {
-        Machine { cpu: Cpu::default(), mem: Memory::default(), kernel: Kernel::default(), message: String::new(), seed: 1 }
+        Machine { cpu: Cpu::default(), mem: Memory::default(), kernel: Kernel::default(), message: String::new(), seed: 1, taken: Vec::new() }
     }
 }
 
@@ -78,7 +79,7 @@ impl Machine {
 
 // The page's side: plain functions over the module's memory.
 
-fn text(ptr: *const u8, len: usize) -> String {
+unsafe fn text(ptr: *const u8, len: usize) -> String {
     String::from_utf8_lossy(unsafe { std::slice::from_raw_parts(ptr, len) }).into_owned()
 }
 
@@ -90,8 +91,10 @@ pub extern "C" fn emu_alloc(len: usize) -> *mut u8 {
     p
 }
 
+/// # Safety
+/// Pass the live allocation from emu_alloc with its original length exactly once.
 #[no_mangle]
-pub extern "C" fn emu_free(ptr: *mut u8, len: usize) {
+pub unsafe extern "C" fn emu_free(ptr: *mut u8, len: usize) {
     unsafe { drop(Vec::from_raw_parts(ptr, len.max(1), len.max(1))) };
 }
 
@@ -100,32 +103,43 @@ pub extern "C" fn emu_new() -> *mut Machine {
     Box::into_raw(Box::default())
 }
 
+/// # Safety
+/// Pass a live Machine with exclusive access for the call.
+/// Each input must be non-null and readable for its length, separate from the machine.
 #[no_mangle]
-pub extern "C" fn emu_file(m: *mut Machine, path: *const u8, path_len: usize, data: *const u8, data_len: usize, mode: u32) {
+pub unsafe extern "C" fn emu_file(m: *mut Machine, path: *const u8, path_len: usize, data: *const u8, data_len: usize, mode: u32) {
     let m = unsafe { &mut *m };
     let bytes = unsafe { std::slice::from_raw_parts(data, data_len) }.to_vec();
-    m.kernel.add_file(&text(path, path_len), bytes, mode);
+    m.kernel.add_file(&unsafe { text(path, path_len) }, bytes, mode);
 }
 
+/// # Safety
+/// Pass a live Machine with exclusive access for the call.
+/// Each input must be non-null and readable for its length, separate from the machine.
 #[no_mangle]
-pub extern "C" fn emu_stdin(m: *mut Machine, data: *const u8, len: usize) {
+pub unsafe extern "C" fn emu_stdin(m: *mut Machine, data: *const u8, len: usize) {
     let m = unsafe { &mut *m };
     m.kernel.stdin = unsafe { std::slice::from_raw_parts(data, len) }.to_vec();
 }
 
+/// # Safety
+/// Pass a live Machine with exclusive access for the call.
 #[no_mangle]
-pub extern "C" fn emu_time(m: *mut Machine, seconds: f64) {
+pub unsafe extern "C" fn emu_time(m: *mut Machine, seconds: f64) {
     let m = unsafe { &mut *m };
     m.kernel.time_ns = (seconds * 1e9) as u64;
 }
 
 /// Starts path with arguments separated by zero bytes; 0 when it started.
+/// # Safety
+/// Pass a live Machine with exclusive access for the call.
+/// Each input must be non-null and readable for its length, separate from the machine.
 #[no_mangle]
-pub extern "C" fn emu_start(m: *mut Machine, path: *const u8, path_len: usize, args: *const u8, args_len: usize) -> i32 {
+pub unsafe extern "C" fn emu_start(m: *mut Machine, path: *const u8, path_len: usize, args: *const u8, args_len: usize) -> i32 {
     let m = unsafe { &mut *m };
-    let argv: Vec<String> = text(args, args_len).split('\0').filter(|s| !s.is_empty()).map(String::from).collect();
+    let argv: Vec<String> = unsafe { text(args, args_len) }.split('\0').filter(|s| !s.is_empty()).map(String::from).collect();
     let env = vec!["HOME=/home".to_string(), "PATH=/bin".to_string(), "ALCHEM_CACHE=/tmp/cache".to_string()];
-    match m.start(&text(path, path_len), &argv, &env) {
+    match m.start(&unsafe { text(path, path_len) }, &argv, &env) {
         Ok(()) => 0,
         Err(why) => {
             m.message = why;
@@ -136,8 +150,10 @@ pub extern "C" fn emu_start(m: *mut Machine, path: *const u8, path_len: usize, a
 
 /// Runs for about budget instructions: -1 while the program goes on, its
 /// status when it has ended, -2 when it failed (emu_message says why).
+/// # Safety
+/// Pass a live Machine with exclusive access for the call.
 #[no_mangle]
-pub extern "C" fn emu_run(m: *mut Machine, budget: u32) -> i32 {
+pub unsafe extern "C" fn emu_run(m: *mut Machine, budget: u32) -> i32 {
     let m = unsafe { &mut *m };
     match m.run(budget as u64) {
         Outcome::Running => -1,
@@ -146,13 +162,12 @@ pub extern "C" fn emu_run(m: *mut Machine, budget: u32) -> i32 {
     }
 }
 
-// What a program wrote (0 standard output, 1 standard error, 2 the message
-// of a failure, 3 the file named by the last emu_read), as a pointer to its
-// length (4 bytes) and then its bytes, taken from the machine.
-static mut TAKEN: Vec<u8> = Vec::new();
-
+/// Output, error or failure message with a four-byte length prefix.
+/// # Safety
+/// Pass a live Machine with exclusive access for the call.
+/// Copy the result before the next machine call.
 #[no_mangle]
-pub extern "C" fn emu_take(m: *mut Machine, which: u32) -> *const u8 {
+pub unsafe extern "C" fn emu_take(m: *mut Machine, which: u32) -> *const u8 {
     let m = unsafe { &mut *m };
     let bytes = match which {
         0 => std::mem::take(&mut m.kernel.stdout),
@@ -161,19 +176,20 @@ pub extern "C" fn emu_take(m: *mut Machine, which: u32) -> *const u8 {
     };
     let mut out = (bytes.len() as u32).to_le_bytes().to_vec();
     out.extend(bytes);
-    unsafe {
-        TAKEN = out;
-        #[allow(static_mut_refs)]
-        TAKEN.as_ptr()
-    }
+    m.taken = out;
+    m.taken.as_ptr()
 }
 
 /// A file of the machine's, as emu_take gives bytes; its length is
 /// 0xffffffff when there is no such file.
+/// # Safety
+/// Pass a live Machine with exclusive access for the call.
+/// Each input must be non-null and readable for its length, separate from the machine.
+/// Copy the result before the next machine call.
 #[no_mangle]
-pub extern "C" fn emu_read(m: *mut Machine, path: *const u8, path_len: usize) -> *const u8 {
+pub unsafe extern "C" fn emu_read(m: *mut Machine, path: *const u8, path_len: usize) -> *const u8 {
     let m = unsafe { &mut *m };
-    let out = match m.kernel.files.get(&text(path, path_len)) {
+    let out = match m.kernel.files.get(&unsafe { text(path, path_len) }) {
         Some(bytes) => {
             let mut out = (bytes.len() as u32).to_le_bytes().to_vec();
             out.extend(bytes);
@@ -181,15 +197,34 @@ pub extern "C" fn emu_read(m: *mut Machine, path: *const u8, path_len: usize) ->
         }
         None => u32::MAX.to_le_bytes().to_vec(),
     };
-    unsafe {
-        TAKEN = out;
-        #[allow(static_mut_refs)]
-        TAKEN.as_ptr()
-    }
+    m.taken = out;
+    m.taken.as_ptr()
 }
 
+/// # Safety
+/// Pass a live Machine with exclusive access for the call.
 #[no_mangle]
-pub extern "C" fn emu_steps(m: *mut Machine) -> f64 {
+pub unsafe extern "C" fn emu_steps(m: *mut Machine) -> f64 {
     let m = unsafe { &*m };
     m.cpu.steps as f64
+}
+
+#[test]
+fn worker_buffers() {
+    let mut machine = Machine::default();
+    let path = b"/work/input";
+    unsafe {
+        let empty = emu_alloc(0);
+        emu_free(empty, 0);
+        let data = emu_alloc(1);
+        *data = 42;
+        emu_file(&mut machine, path.as_ptr(), path.len(), data, 1, 0o644);
+        emu_free(data, 1);
+        let file = emu_read(&mut machine, path.as_ptr(), path.len());
+        assert_eq!(std::slice::from_raw_parts(file, 5), &[1, 0, 0, 0, 42]);
+        machine.kernel.stdout.push(7);
+        let out = emu_take(&mut machine, 0);
+        assert_eq!(std::slice::from_raw_parts(out, 5), &[1, 0, 0, 0, 7]);
+        assert!(machine.kernel.stdout.is_empty());
+    }
 }
