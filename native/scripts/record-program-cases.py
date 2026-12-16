@@ -108,12 +108,36 @@ defmodule Recorder do
 
   # A case is compiled alone: one Elixir refuses does not take the others
   # with it. What it gives is told from why it could not be run.
-  def run(n, text) do
+  # During a search only, replay a differing case with checked arithmetic
+  # inside each reduction. A rescue can hide an overflow from the output.
+  def bounded(op, xs) do
+    Enum.reduce(xs, if(op == :sum, do: 0, else: 1), fn x, acc ->
+      v = if op == :sum, do: acc + x, else: acc * x
+      if is_integer(v) and v not in -9223372036854775808..9223372036854775807 do
+        Process.put(:overflow, true)
+        raise ArithmeticError
+      end
+      v
+    end)
+  end
+
+  def run(n, text, replay) do
+    Process.delete(:overflow)
     made =
       try do
         case undefined(Code.string_to_quoted!(text)) do
           nil ->
-            {f, _} = Code.eval_string("fn -> (\n" <> text <> "\n) end", [], __ENV__)
+            {f, _} = if replay do
+              tree = Code.string_to_quoted!(text)
+              checked = Macro.postwalk(tree, fn
+                {{:., _, [{:__aliases__, _, [:Enum]}, op]}, _, [xs]} when op in [:sum, :product] ->
+                  quote do: Recorder.bounded(unquote(op), unquote(xs))
+                node -> node
+              end)
+              Code.eval_quoted(quote(do: fn -> unquote(checked) end), [], __ENV__)
+            else
+              Code.eval_string("fn -> (\n" <> text <> "\n) end", [], __ENV__)
+            end
             {:ok, f}
 
           name ->
@@ -148,7 +172,11 @@ defmodule Recorder do
           end
       end
 
-    IO.puts("#{n} " <> answer)
+    if replay and !Process.get(:overflow) do
+      IO.puts("#{n} refused no overflow")
+    else
+      IO.puts("#{n} " <> answer)
+    end
   end
 
   defp one_line(text), do: text |> String.split("\n") |> hd()
@@ -241,18 +269,18 @@ def twin(lines):
     return text
 
 
-def elixir_script(cases):
+def elixir_script(cases, replay=False):
     """The script that prints, for each of [(number, lines)] that has a
     twin, its number and what Elixir makes of it."""
     out = [PRELUDE]
     for number, lines in cases:
         text = twin(lines)
         if text is not None:
-            out.append(f'Recorder.run({number}, {json.dumps(text, ensure_ascii=False)})'.replace('#{', '\\#{'))
+            out.append(f'Recorder.run({number}, {json.dumps(text, ensure_ascii=False)}, {str(replay).lower()})'.replace('#{', '\\#{'))
     return '\n'.join(out) + '\n'
 
 
-def elixir_answers(cases):
+def elixir_answers(cases, replay=False):
     """{number: ('gave', answer) | ('undefined' | 'refused', why)} of the
     cases Elixir was given. A case Elixir does not come back from (one that
     asks for more memory than there is) is found alone, and is refused."""
@@ -261,7 +289,7 @@ def elixir_answers(cases):
         return {}
     with tempfile.TemporaryDirectory(prefix='alchem-record-') as top:
         path = Path(top) / 'cases.exs'
-        path.write_text(elixir_script(cases))
+        path.write_text(elixir_script(cases, replay))
         try:
             run = subprocess.run(['bash', '-c', 'ulimit -v 16000000; exec elixir "$0"', str(path)], capture_output=True, text=True, errors='replace', timeout=300, cwd=top)
             out = run.stdout
@@ -277,7 +305,7 @@ def elixir_answers(cases):
     if len(cases) == 1:
         return {wanted[0]: ('refused', 'Elixir does not come back from it')}
     half = len(cases) // 2
-    return {**elixir_answers(cases[:half]), **elixir_answers(cases[half:])}
+    return {**elixir_answers(cases[:half], replay), **elixir_answers(cases[half:], replay)}
 
 
 def elixir_version():
