@@ -173,6 +173,22 @@ def script_spacing(alchem, base, env):
     calendar = 'native/tests/elixir/calendar.exs'
     bound = 'native/tests/elixir/bound_results.exs'
     spellings = {
+        'assertions_in_programs': 'may call.\n  import ExUnit.Assertions',
+        'bitwise_operators': '(1 <<< 2) |> bor(1)',
+        'capture_bodies': '&((&1 * 2) |> ap2(4)',
+        'child_maps': 'Supervisor.start_child(sup, %{\n           id: :later',
+        'comment_after_if': """# a comment on the if's line\n    if n > 0""",
+        'conversion_edges': 'for s <- [\n          "42",',
+        'fetched_arms': 'found =\n      with ',
+        'flatten_levels': 'List.flatten(x)\n\n  @type item',
+        'float_pow': '2_973_813_180.218462',
+        'math_bits': '), limit: :infinity)',
+        'rescued_values': 'IO.inspect([\n      try do',
+        'specs_heads': 'def size(:large), do: 10\n\n  @spec',
+        'streams': 'end, max_concurrency: 3, timeout: 1000)',
+        'string_escapes': '"first\nsecond #{n + 1}\nthird"',
+        'sweep_matrix': 'for row <- a,\n        do:\n          for(',
+        'tagged_unions': '@typep shade ::\n           :light',
         'enum': '7 not in numbers',
         'called_expressions': 'IO.inspect(if(c, do: f, else: g).(1))',
         'patterns_held': 'def first(a: x), do: x',

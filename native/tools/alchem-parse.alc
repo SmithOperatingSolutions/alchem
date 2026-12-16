@@ -107,6 +107,7 @@ defmodule AlchemParse do
     comments: list[AlchemLexer.Comment]
     keep: boolean
     formatting: boolean = false
+    script_format: boolean = false
     tags: list[string]
     trying: integer
     source: string
@@ -232,7 +233,12 @@ defmodule AlchemParse do
   def remarks(p: P, t: AlchemLexer.Token): tuple[list[AlchemJson.J], P] do
     if p.probing do {[], p} else
       {texts, after_it} = before(p, t)
-      {if p.keep do Enum.map(texts, fn c -> set(statement(t.line, t.column), [{"Kind", s("comment")}, {"Name", s(c)}]) end) else [] end, after_it}
+      if p.script_format do
+        taken = Enum.take(p.comments, length(texts))
+        {Enum.map(taken, fn c -> added(statement(c.line, c.column), [{"Kind", s("comment")}, {"Name", s(c.text)}, {"SourceComment", AlchemJson.bool(true)}]) end), after_it}
+      else
+        {if p.keep do Enum.map(texts, fn c -> set(statement(t.line, t.column), [{"Kind", s("comment")}, {"Name", s(c)}]) end) else [] end, after_it}
+      end
     end
   end
 
@@ -1977,12 +1983,15 @@ end
       ok({args, held}) -> ok({expr_of("template", t.line, t.column, [{"Args", made(args)}]), %P{p | capture: held.capture, exprs: held.exprs}})
     end
   end
-  def template_text(t: AlchemLexer.Token, raw: string, from: integer, to: integer, done: list[AlchemJson.J]): result[list[AlchemJson.J], string] do
+  def template_text(keep: boolean, t: AlchemLexer.Token, raw: string, from: integer, to: integer, done: list[AlchemJson.J]): result[list[AlchemJson.J], string] do
     if from == to do ok(done) else
       written = "\"" <> binary_part(raw, from, to - from) <> "\""
       plain = AlchemLexer.unescape(written)
       if AlchemLexer.quoted?(plain) do
-        ok([expr_of("literal", t.line, t.column, [{"Op", s("text")}, {"Value", set(literal("string"), [{"Text", s(unquote(plain))}])}]) | done])
+        part = expr_of("literal", t.line, t.column, [{"Op", s("text")}, {"Value", set(literal("string"), [{"Text", s(unquote(plain))}])}])
+        # The lexer retains physical newlines inside an interpolated string.
+        kept = if keep and String.contains?(written, "\n") do added(part, [{"WrittenPart", s(binary_part(raw, from, to - from))}]) else part end
+        ok([kept | done])
       else
         case AlchemLexer.string_problem(written) do
           "" -> error(problem(t.line, t.column, "invalid string: invalid syntax"))
@@ -1993,7 +2002,7 @@ end
   end
   def template_parts(p: P, t: AlchemLexer.Token, raw: string, i: integer, start: integer, done: list[AlchemJson.J]): result[tuple[list[AlchemJson.J], P], string] do
     if i >= byte_size(raw) - 1 do
-      case template_text(t, raw, start, byte_size(raw) - 1, done) do
+      case template_text(p.script_format, t, raw, start, byte_size(raw) - 1, done) do
         ok(all) -> ok({Enum.reverse(all), p})
         error(why) -> error(why)
       end
@@ -2001,7 +2010,7 @@ end
       c = AlchemLexer.byte(raw, i)
       if c == 92 do template_parts(p, t, raw, i + 2, start, done) else
         if c != 35 or AlchemLexer.byte(raw, i + 1) != 123 do template_parts(p, t, raw, i + 1, start, done) else
-          with ok(with_text) <- template_text(t, raw, start, i, done) do
+          with ok(with_text) <- template_text(p.script_format, t, raw, start, i, done) do
             {stop, _} = AlchemLexer.interpolation_end(raw, i)
             case AlchemLexer.scan(binary_part(raw, i + 2, stop - i - 2)) do
               error(why) -> error(problem(t.line, t.column, "interpolation: " <> why))
@@ -3971,7 +3980,10 @@ end
       # library's are there without it.)
       if keyword.text == "require" and next.kind == "identifier" and upper_first?(next.text) do declarations(module_path_past(adv_n(p1, 2)), %M{m0 | directives: m0.directives ++ [directive_j("require", next, AlchemJson.J.null)]}, false) else
       if keyword.text == "import" and next.kind == "identifier" and upper_first?(next.text) do
-        with ok({p2, options}) <- module_import(p1, keyword, next) do declarations(p2, %M{m0 | directives: m0.directives ++ [added(directive_j("import", next, options), [{"Spec", s(import_spec(adv(p1), p2, next))}])]}, false) else
+        with ok({p2, options}) <- module_import(p1, keyword, next) do
+          {after_import, mod} = if p1.script_format do attach(p2, m0, doc, "directive:#{next.line}") else {p2, m0} end
+          declarations(after_import, %M{mod | directives: mod.directives ++ [added(directive_j("import", next, options), [{"Spec", s(import_spec(adv(p1), p2, next))}])]}, false)
+        else
           error(why) -> error(why)
         end
       else
@@ -4640,22 +4652,22 @@ end
     parse_state_kept(written, keep, AlchemLexer.unscanned())
   end
   def parse_state_kept(written: string, keep: boolean, kept: AlchemLexer.Scanned): result[tuple[AlchemJson.J, P], string] do
-    read_source(written, keep, kept, false, false)
+    read_source(written, keep, kept, false, false, false)
   end
-  def parse_format(source: string, script: boolean): result[AlchemJson.J, string] do
-    case read_source(source, true, AlchemLexer.unscanned(), true, script) do
+  def parse_format(source: string, script: boolean, script_format: boolean): result[AlchemJson.J, string] do
+    case read_source(source, true, AlchemLexer.unscanned(), true, script, script_format) do
       ok({tree, _}) -> ok(tree)
       error(why) -> error(why)
     end
   end
-  def read_source(written: string, keep: boolean, kept: AlchemLexer.Scanned, formatting: boolean, script: boolean): result[tuple[AlchemJson.J, P], string] do
+  def read_source(written: string, keep: boolean, kept: AlchemLexer.Scanned, formatting: boolean, script: boolean, script_format: boolean): result[tuple[AlchemJson.J, P], string] do
     # (fn(x) -> ... end is read as fn x -> ... end: AlchemLexer.unbracketed.)
     source = AlchemLexer.unbracketed(written)
     if byte_size(source) > 1073740799 do error(problem(1, 1, "source exceeds 1073740799 bytes")) else
       case elem(AlchemLexer.scan_kept(source, kept), 0) do
         error(why) -> error(why)
         ok({tokens, comments}) ->
-          p = %P{rest: tokens, last: %AlchemLexer.Token{kind: "", text: "", line: 0, column: 0}, depth: 0, in_arm: false, probing: false, noted: [], carry: [], arm_column: 0, cond_arms: false, capture: -1, comments: comments, keep: keep, formatting: formatting, tags: [], trying: 0, source: if keep do source else "" end, own_match: String.contains?(source, "def match?("), starts: if keep do line_starts(source) else %{} end}
+          p = %P{rest: tokens, last: %AlchemLexer.Token{kind: "", text: "", line: 0, column: 0}, depth: 0, in_arm: false, probing: false, noted: [], carry: [], arm_column: 0, cond_arms: false, capture: -1, comments: comments, keep: keep, formatting: formatting, script_format: script_format, tags: [], trying: 0, source: if keep do source else "" end, own_match: String.contains?(source, "def match?("), starts: if keep do line_starts(source) else %{} end}
           if script do
             with ok({body, after}) <- block(p, false),
                  ok({_, _}) <- expect(after, "EOF", "") do
