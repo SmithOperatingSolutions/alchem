@@ -172,12 +172,41 @@ def script_spacing(alchem, base, env):
     init = 'native/tests/elixir/init_only.exs'
     calendar = 'native/tests/elixir/calendar.exs'
     bound = 'native/tests/elixir/bound_results.exs'
-    scripts = [path, init, calendar, bound]
+    spellings = {
+        'enum': '7 not in numbers',
+        'called_expressions': 'IO.inspect(if(c, do: f, else: g).(1))',
+        'patterns_held': 'def first(a: x), do: x',
+        'sigil_patterns': '~w(one two) -> :words',
+        'with_keyword_operators': 'else: (_ -> :err)',
+        'sweep_results': '&match?({:ok, _}, &1)',
+        'wrapped_heads': 'def joined(\n        first,',
+        'keyword_bodies': 'def twice(n),\n    do: n * 2',
+        'guarded_forms': '@derive JSON.Encoder\n  defstruct',
+        'sweep_rename': 'scores = [\n      %Score',
+        'sweep_bank': 'balance: 0\n  def open(',
+        'keyword_blocks': '(case x do',
+        'with_guards': 'def short(x), do: with(n when n > 1 <- x, do: n + 1)',
+        'sweep_users': 'do:\n      users\n      |> Enum.group_by',
+        'bitwise_shifts': '1 <<< (by - 1)',
+        'atoms': 'IO.inspect({true, [x: false]})',
+        'atom_quoting': r'"esc\e"',
+        'quoted_fields': 'keywords.else + keywords.when + keywords."a-b"',
+        'one_line_module': 'def main(), do: IO.puts("one line")',
+        'negative_floats': 'IO.inspect(-2.0e1)',
+        'collections': '"piped" |> IO.puts()',
+        'number_brackets': '1..(x + 2)',
+        'literals': '0755, 1_000.5, -0x10',
+    }
+    scripts = [path, init, calendar, bound] + [f'native/tests/elixir/{stem}.exs' for stem in spellings]
     work = laid(base, 'spacing', scripts)
     original = (work / init).read_text()
     (work / init).write_text('\n\n' + original)
     wanted = (work / path).read_text().replace('end\ndefmodule', 'end\n\ndefmodule').replace('end\nMain.main()', 'end\n\nMain.main()')
     run = fmt(alchem, work, scripts, env)
+    for stem, spelling in spellings.items():
+        source = f'native/tests/elixir/{stem}.exs'
+        if spelling not in (work / source).read_text():
+            return [(source, spelling)]
     if 'Time.new(1, 2, 3, 500_000)' not in (work / calendar).read_text():
         return [(calendar, 'decimal digit groups')]
     if 'match?({:ok, _}, r)' not in (work / bound).read_text():

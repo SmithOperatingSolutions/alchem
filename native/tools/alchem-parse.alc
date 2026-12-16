@@ -716,7 +716,7 @@ defmodule AlchemParse do
           end))}, {"Tail", nul()}])
         end
       end
-      ok({made_pat, p})
+      ok({if p.keep do added(made_pat, [{"PatternSigil", s(t.text)}]) else made_pat end, p})
     end
   end
   # ~D, ~T, ~N and ~U as patterns, as Elixir takes them: the struct each
@@ -2478,8 +2478,24 @@ end
   end
 
   def with_statement(p: P, t: AlchemLexer.Token, st: AlchemJson.J): result[tuple[AlchemJson.J, P], string] do
-    case with_clauses(p, []) do
-      ok({clauses, p1}) -> if keyword_ahead?(p1, "do") do with_keyword(p1, clauses, st) else with_block(p1, clauses, t, st) end
+    # A with used as the body of a keyword definition is written
+    # with(pattern <- value, do: body) by Elixir's formatter.
+    o = peek(p)
+    bracketed = o.kind == "(" and o.line == t.line and o.column == t.column + byte_size(t.text)
+    case with_clauses(if bracketed do adv(p) else p end, []) do
+      ok({clauses, p1}) ->
+        if bracketed do
+          if not keyword_ahead?(p1, "do") do error(problem(peek(p1).line, peek(p1).column, "expected , do: after with clauses")) else
+            with ok({body, p2}) <- with_keyword(p1, clauses, st),
+                 ok({_, p3}) <- expect(p2, ")", "") do
+              ok({body, p3})
+            else
+              error(why) -> error(why)
+            end
+          end
+        else
+          if keyword_ahead?(p1, "do") do with_keyword(p1, clauses, st) else with_block(p1, clauses, t, st) end
+        end
       error(why) -> error(why)
     end
   end
