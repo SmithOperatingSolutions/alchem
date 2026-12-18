@@ -3,8 +3,9 @@
 Alchem orders integers, floats, strings, booleans and atoms, and
 lists and tuples built from them. Two empty tuples compare equal.
 Options, results, maps, structs, sum types, ranges and functions have
-no order. The operators `<`, `<=`, `>` and `>=` use
-the same order for two operands of one concrete type as the library does in `Enum.sort/1`, `sort/2` with `:asc` or `:desc`, `max`, `min`,
+no order. The operators `<`, `<=`, `>` and `>=` take two operands of one
+concrete type. Their order is the one used by `Enum.sort/1`, `sort/2`
+with `:asc` or `:desc`, `max`, `min`,
 `min_max`, `sort_by`, `max_by`, `min_by`, `min_max_by`, `List.keysort` and
 `min`/`max` of two values. A call whose type has no order is rejected
 (`Enum.sort needs values with an order ...`); natively, as every compile

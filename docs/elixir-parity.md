@@ -23,7 +23,7 @@ Status: **done** (implemented and covered by a fixture), **partial**, **todo**, 
 | `{:cont, acc}` / `{:halt, acc}` (`Enum.reduce_while`) | `cont(acc)` / `halt(acc)`, of type `step[T]` |
 | `{:halt, acc}` vs `{[items], acc}` (`Stream.transform`, `Stream.resource`, `Stream.unfold`) | `none` to stop, `some({items, acc})` to continue |
 | truthiness | booleans, and a value that may be `nil` (`if x do`, `x \|\| default`); `find_value` takes a function returning `option` |
-| any term is comparable and orderable | equality and ordering are checked per type; functions are neither |
+| any term is comparable and orderable | ordering operators compare two values of the same ordered type, including booleans, lists and tuples, just as `Enum.sort` does. Functions have neither equality nor order |
 | options as keyword lists and atoms (`Enum.sort(list, :desc)`) | pass a function (`Enum.sort(list, &(&1 >= &2))`) |
 | protocols (`Enumerable`, `String.Chars`, `Inspect`) | built in: lists, maps, sets, ranges and streams are enumerable; `inspect` works on every type |
 
