@@ -40,7 +40,7 @@ def verify(compiler):
         root=Path(directory)
         for number,(helpers,body,status) in enumerate(cases):
             verify_program('defmodule M do '+helpers+'def main() do '+body+' end end',compiler,root,('boolean',number),status)
-        invalid=['x=false and 1\nSystem.halt(0)','x=true or []\nSystem.halt(0)','x=none or false\nSystem.halt(0)','a=String.contains?([],\"x\")\nSystem.halt(0)','a=String.starts_with?(\"x\",1)\nSystem.halt(0)','a=String.ends_with?(\"x\")\nSystem.halt(0)','System.halt(true)','a=true+1\nSystem.halt(0)','if 1 do System.halt(0) else System.halt(1) end','a=not 1\nSystem.halt(0)','a=true < false\nSystem.halt(0)','a=true == 1\nSystem.halt(0)','a=Enum.empty?("x")\nSystem.halt(0)','a=Enum.empty?([],1)\nSystem.halt(0)','a=if true do true else 1 end\nSystem.halt(0)','a=1 < 2 < 3\nSystem.halt(0)']
+        invalid=['x=false and 1\nSystem.halt(0)','x=true or []\nSystem.halt(0)','x=none or false\nSystem.halt(0)','a=String.contains?([],\"x\")\nSystem.halt(0)','a=String.starts_with?(\"x\",1)\nSystem.halt(0)','a=String.ends_with?(\"x\")\nSystem.halt(0)','System.halt(true)','a=true+1\nSystem.halt(0)','if 1 do System.halt(0) else System.halt(1) end','a=not 1\nSystem.halt(0)','a=true < 1\nSystem.halt(0)','a=true == 1\nSystem.halt(0)','a=Enum.empty?("x")\nSystem.halt(0)','a=Enum.empty?([],1)\nSystem.halt(0)','a=if true do true else 1 end\nSystem.halt(0)','a=1 < 2 < 3\nSystem.halt(0)']
         for body in invalid:
             result=subprocess.run([str(compiler)],input=native_bytes(('defmodule M do def main() do '+body+' end end').encode()),capture_output=True,env={'PATH':''},timeout=120)
             assert result.returncode==65 and not result.stdout,('boolean rejection',body,result.returncode,result.stderr)

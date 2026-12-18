@@ -31,7 +31,7 @@ CASES=[
 ]
 REJECTIONS=[
     ('f = &inc/1\nx = f == f','functions'),('x = [&inc/1] == [&inc/1]','functions in a list'),('h = %Holder{f: &inc/1}\nx = h == h','a struct holding a function'),
-    ('x = {1, 2} == {1, "a"}','tuples of different types'),('x = {1, 2} < {1, 3}','ordering of tuples'),('x = [1, 2] <= [1, 3]','ordering of lists'),
+    ('x = {1, 2} == {1, "a"}','tuples of different types'),('x = {1, 2} < {1, "a"}','ordering tuples of different types'),('x = [1, 2] <= ["a"]','ordering lists of different types'),
     ('x = mk("a") == Tree.leaf','a struct and a sum value'),('x = [1] == ["a"]','lists of different types'),('x = mk("a") > mk("b")','ordering of structs'),
 ]
 
