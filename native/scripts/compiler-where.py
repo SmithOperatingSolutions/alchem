@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Where the compiler ends on a text it neither takes nor refuses.
 
-    compiler-where.py COMPILER FILE... [--built FILE]
+    compiler-where.py COMPILER FILE... [--built FILE] [--seconds N]
 
 The compiler is not traced: on a failure of its own (nearly always a
 position that is -1, of something that was not found, written into a
@@ -36,6 +36,7 @@ def main():
     parser.add_argument('compiler', type=Path)
     parser.add_argument('files', nargs='+', type=Path)
     parser.add_argument('--built', type=Path)
+    parser.add_argument('--seconds', type=int, default=3600, help='time limit per input')
     args = parser.parse_args()
     spec = importlib.util.spec_from_file_location('compiler_reach', ROOT / 'scripts/compiler-reach.py')
     reach = importlib.util.module_from_spec(spec)
@@ -69,7 +70,11 @@ def main():
                 args.built.chmod(0o700)
         traced.chmod(0o700)
         for file in args.files:
-            done = subprocess.run([str(traced)], input=file.read_bytes(), capture_output=True, env={'PATH': ''}, timeout=3600)
+            try:
+                done = subprocess.run([str(traced)], input=file.read_bytes(), capture_output=True, env={'PATH': ''}, timeout=args.seconds)
+            except subprocess.TimeoutExpired:
+                print(f'{file}: traced compiler timed out after {args.seconds} s')
+                continue
             said = done.stderr.decode(errors='replace')
             if done.returncode in (0, 65):
                 print(f'{file}: {"taken" if done.returncode == 0 else "refused"}')
