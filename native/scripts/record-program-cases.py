@@ -134,7 +134,21 @@ defmodule Recorder do
     end)
   end
 
-  def run(n, text, replay, kinds) do
+  # The shell's virtual memory limit is not enforced on every host.
+  # Isolate each evaluation so one oversized list cannot take its batch
+  # with it. A missing answer for a case held to Elixir still fails CI.
+  def run(n, text, replay, kinds, words \\ 16777216) do
+    limit = %{size: words, kill: true, error_logger: false}
+    {pid, ref} = :erlang.spawn_opt(fn -> evaluate(n, text, replay, kinds) end,
+      [:monitor, {:max_heap_size, limit}])
+    receive do
+      {:DOWN, ^ref, :process, ^pid, :normal} -> :ok
+      {:DOWN, ^ref, :process, ^pid, :killed} -> IO.puts("#{n} refused Elixir heap limit")
+      {:DOWN, ^ref, :process, ^pid, reason} -> exit(reason)
+    end
+  end
+
+  defp evaluate(n, text, replay, kinds) do
     Process.delete(:overflow)
     made =
       try do
