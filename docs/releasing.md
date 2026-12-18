@@ -30,11 +30,10 @@ The releases up to v0.3.11 are of an earlier `alchem` written in Go, for six tar
 The tap and the bucket are `Formula/alchem.rb` and `bucket/alchem.json` in this repository, so they move to a new release by pull request:
 
 ```bash
-gh release download v0.4.2 -p checksums.txt
-alchem run tools/packaging/packaging.alc --version v0.4.2 --checksums checksums.txt
+alchem run tools/packaging/packaging.alc --version v0.4.2
 ```
 
-The tool, an Alchem program, rewrites both files from the release's `checksums.txt`. The same pull request moves the `alchem` that `mise.toml` pins for working in this repository (`"github:SmithOperatingSolutions/alchem" = "0.4.2"`). The Packaging workflow checks the pull request by installing from them. Scoop can also find a newer release on its own through the manifest's `checkver` and `autoupdate`.
+The tool fetches `checksums.txt` from the GitHub release and rewrites both files. Pass `--checksums path/to/checksums.txt` to use a local copy. The same pull request moves the `alchem` that `mise.toml` pins for working in this repository (`"github:SmithOperatingSolutions/alchem" = "0.4.2"`). The Packaging workflow checks the pull request by installing from them. Scoop can also find a newer release on its own through the manifest's `checkver` and `autoupdate`.
 
 ## Signing
 

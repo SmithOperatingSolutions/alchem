@@ -599,6 +599,12 @@ def sorted_examples(recorder):
     direct = 'inspect(apply_to(0, fn(v1: integer): option[integer] do Enum.fetch([-1], v1) end))'
     answers = recorder.elixir_answers([(12, [tapped]), (13, [plain]), (14, [direct])])
     assert answers == {'12': ('gave', '"nil"'), '13': ('gave', '":error"'), '14': ('gave', '"-1"')}, answers
+    # Case 586 doubles a count before List.duplicate. Exercise the same
+    # path with a smaller list and heap so a broken guard is safe to test.
+    limited = 'inspect(length("abc" |> List.duplicate(twice(100000))))'
+    check = recorder.PRELUDE + f'\nRecorder.run(15, {json.dumps(limited)}, false, false, 100000)\nRecorder.run(16, "inspect(42)", false, false)\n'
+    result = subprocess.run(['elixir', '-e', 'Code.eval_string(IO.read(:stdio, :eof))'], input=check, text=True, capture_output=True, timeout=60)
+    assert result.stdout.splitlines() == ['15 refused Elixir heap limit', '16 gave "42"'], (result.stdout, result.stderr[-500:])
     make = Make('nested', {})
     assert all('option[option[' not in make.type(4) for _ in range(2000))
     # Nor through a library signature's type variable: a function of a to

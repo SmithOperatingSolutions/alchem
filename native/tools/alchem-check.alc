@@ -283,6 +283,26 @@ defmodule AlchemCheck do
       end
     end
   end
+  # Several imported modules can raise different KeyErrors. Keep each
+  # declaration with its producer and change just its caller's rescue arm.
+  def lookup_imports(paths: list[string], file: string, text: string, overlay: map[string, string]): map[string, string] do
+    case AlchemLexer.scan(text) do
+      error(_) -> overlay
+      ok({tokens, _}) ->
+        starts = AlchemTagged.line_starts(text)
+        scopes = Enum.uniq(AlchemTagged.handler_scopes(text, starts, text, "KeyError"))
+        files = Enum.map(paths, fn path -> {path, file_text(path, overlay)} end)
+        modules = Enum.flat_map(files, fn {_, raw} -> Enum.map(AlchemModules.spans(raw), fn {m, _, _} -> m end) end)
+        targets = AlchemTagged.lookup_targets(text, starts, tokens, scopes, modules)
+        if map_size(targets) != length(paths) do overlay else
+          changed = Enum.reduce(files, overlay, fn {path, raw}, sofar ->
+            Map.put(sofar, path, AlchemTagged.rescue_routed(raw, AlchemModules.spans(raw), "lookup", targets))
+          end)
+          edits = AlchemTagged.handler_edits(scopes, Map.values(targets), "KeyError")
+          Map.put(changed, file, AlchemTagged.applied(text, Enum.sort_by(edits, fn e -> AlchemTagged.edit_order(e) end)))
+        end
+    end
+  end
   # A program with a module that uses GenServer and leaves types of its
   # callbacks unwritten, as Elixir's are: the checker reads it as a probe
   # (AlchemGenServer.probe) and notes what it learns (-53); those types are
@@ -300,7 +320,9 @@ defmodule AlchemCheck do
       case {found, request} do
         {some(_), some({source, _, _, kind, _})} when round < 24 ->
           file = probe_file(source)
-          text = file_text(file, overlay)
+          raw_file = file_text(file, overlay)
+          # Match the module in which the first walk checked a script.
+          text = if String.ends_with?(file, ".exs") and AlchemModules.script?(raw_file) do AlchemModules.scripted(raw_file) else raw_file end
           typed = AlchemTagged.rescue_values(text, AlchemModules.spans(text), kind)
           # A lookup can live in an imported module. Its checked text
           # must carry the declaration, so the importer sees the same
@@ -321,6 +343,7 @@ defmodule AlchemCheck do
                   AlchemTagged.returned_between(origin, AlchemModules.spans(origin), text, kind)
                 end
                 if producer == raw and consumer == text do overlay else Map.put(Map.put(overlay, path, producer), file, consumer) end
+              paths when length(paths) > 1 and kind == "" and not binding -> lookup_imports(paths, file, text, overlay)
               _ -> overlay
             end
           end

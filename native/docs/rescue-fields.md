@@ -98,6 +98,10 @@ types of the struct and the sum that carries it out of the arm.
 
 ## Scope and types
 
+A top-level script uses the same rules as a function body.
+[rescue_script](../tests/elixir/rescue_script.exs) reads both a missing
+key and the value that failed to match.
+
 Independent handlers can infer different key, collection and matched
 value types. [rescue_shapes](../tests/elixir/rescue_shapes.alc) reads
 both atom and string keys and checks the public name in `inspect(e)`
@@ -115,5 +119,7 @@ returned exception. A general failure may have no key.
 
 When several imports perform lookups, the checked command uses calls
 in the protected body or the subject of a case to identify the producer.
-This requires one identifiable source for the field types.
+Each handler needs one identifiable source for its field types.
+[rescue_stores](../tests/elixir/rescue_stores.alc) uses separate handlers
+for lookups from two modules, one with string keys and one with atom keys.
 The standalone compiler keeps its existing runtime failure representation.
