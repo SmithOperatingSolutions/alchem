@@ -231,9 +231,14 @@
     if i >= byte_size(s) do i else
       b = Sys.byte(Sys.addr(s) + i)
       if b == 34 do IO._vend(s, IO._string_end(s, i + 1), depth) else
-        if b == 91 or b == 123 or b == 40 do IO._vend(s, i + 1, depth + 1) else
-          if b == 93 or b == 125 or b == 41 do (if depth == 0 do i else IO._vend(s, i + 1, depth - 1) end) else
-            if depth == 0 and (b == 44 or (b == 32 and Sys.byte(Sys.addr(s) + i + 1) == 61 and Sys.byte(Sys.addr(s) + i + 2) == 62)) do i else IO._vend(s, i + 1, depth) end
+        # A binary's commas belong to the binary even in a nested value.
+        if b == 60 and i + 1 < byte_size(s) and Sys.byte(Sys.addr(s) + i + 1) == 60 do IO._vend(s, i + 2, depth + 1) else
+          if b == 62 and i + 1 < byte_size(s) and Sys.byte(Sys.addr(s) + i + 1) == 62 do (if depth == 0 do i else IO._vend(s, i + 2, depth - 1) end) else
+            if b == 91 or b == 123 or b == 40 do IO._vend(s, i + 1, depth + 1) else
+              if b == 93 or b == 125 or b == 41 do (if depth == 0 do i else IO._vend(s, i + 1, depth - 1) end) else
+                if depth == 0 and (b == 44 or (b == 32 and Sys.byte(Sys.addr(s) + i + 1) == 61 and Sys.byte(Sys.addr(s) + i + 2) == 62)) do i else IO._vend(s, i + 1, depth) end
+              end
+            end
           end
         end
       end
@@ -261,15 +266,17 @@
 #: _opening/2 needs _name_end/2
   def _opening(s: string, a: integer): tuple[integer, boolean] do
     b = Sys.byte(Sys.addr(s) + a)
-    if b == 91 or b == 123 do {1, false} else
-      if b == 37 do
-        n = IO._name_end(s, a + 1)
-        if n < byte_size(s) and Sys.byte(Sys.addr(s) + n) == 123 do {n + 1 - a, false} else {0, false} end
-      else
-        if (b >= 97 and b <= 122) or (b >= 65 and b <= 90) do
-          n = IO._name_end(s, a)
-          if n < byte_size(s) and Sys.byte(Sys.addr(s) + n) == 40 do {n + 1 - a, true} else {0, false} end
-        else {0, false} end
+    if b == 60 and a + 1 < byte_size(s) and Sys.byte(Sys.addr(s) + a + 1) == 60 do {2, false} else
+      if b == 91 or b == 123 do {1, false} else
+        if b == 37 do
+          n = IO._name_end(s, a + 1)
+          if n < byte_size(s) and Sys.byte(Sys.addr(s) + n) == 123 do {n + 1 - a, false} else {0, false} end
+        else
+          if (b >= 97 and b <= 122) or (b >= 65 and b <= 90) do
+            n = IO._name_end(s, a)
+            if n < byte_size(s) and Sys.byte(Sys.addr(s) + n) == 40 do {n + 1 - a, true} else {0, false} end
+          else {0, false} end
+        end
       end
     end
   end
@@ -320,7 +327,8 @@
         {k1, acc1} = IO._lay(s, a + o, e - 1, k + o, i, [binary_part(s, a, o) | acc], w)
         {k1 + 1, [")" | acc1]}
       else
-        items = IO._items(s, a + o, e - 1, [])
+        close = if Sys.byte(Sys.addr(s) + a) == 60 do 2 else 1 end
+        items = IO._items(s, a + o, e - close, [])
         if items == [] do {k + (e - a), [binary_part(s, a, e - a) | acc]} else
           flex = o == 1 and Sys.byte(Sys.addr(s) + a) == 123 or Enum.all?(items, fn {x, y} -> IO._simple?(s, x, y) end)
           IO._lay_items(s, items, a, o, e, k, i, acc, flex, w)
@@ -332,8 +340,9 @@
   def _lay_items(s: string, items: list[tuple[integer, integer]], a: integer, o: integer, e: integer, k: integer, i: integer, acc: list[string], flex: boolean, w: integer): tuple[integer, list[string]] do
     left = binary_part(s, a, o)
     if flex do
-      {k1, acc1} = IO._flexed(s, items, true, k + o, i + 1, e, [left | acc], w)
-      {k1 + 1, [binary_part(s, e - 1, 1) | acc1]}
+      close = if left == "<<" do 2 else 1 end
+      {k1, acc1} = IO._flexed(s, items, true, k + o, i + close, e, [left | acc], w)
+      {k1 + close, [binary_part(s, e - close, close) | acc1]}
     else
       {_, acc1} = IO._strict(s, items, true, i + 2, e, [left | acc], w)
       {i + 1, [binary_part(s, e - 1, 1) | ["\n" <> String.duplicate(" ", i) | acc1]]}
@@ -348,7 +357,8 @@
       [] -> {k, acc}
       [{x, y} | rest] ->
         # what follows it to the next break: its comma, or the closing bracket
-        fits = k + 1 + (y - x) + 1 <= unused
+        following = if rest == [] do e - y else 1 end
+        fits = k + 1 + (y - x) + following <= unused
         {k0, acc0} = if first do {k, acc} else (if fits do {k + 1, [" " | acc]} else {i, ["\n" <> String.duplicate(" ", i) | acc]} end) end
         {k1, acc1} = IO._lay_item(s, x, y, k0, i, acc0, unused)
         if rest == [] do {k1, acc1} else IO._flexed(s, rest, false, k1 + 1, i, e, ["," | acc1], unused) end
