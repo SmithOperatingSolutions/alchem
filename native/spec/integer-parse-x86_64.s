@@ -2629,6 +2629,25 @@ ins_struct:
  call ins_count
  jmp ins_text
 0:
+# URI.parse keeps the raw authority. URI.new and a relative path have
+# none. Elixir omits just that nil field from inspection. Remember its
+# address so skipping it spends neither a field nor a comma.
+ xor eax,eax
+ cmp dword ptr [rdx],0x49525503
+ jne 2f
+ cmp byte ptr [rdx+4],8
+ jne 2f
+ mov rax,[rdi+16]
+ test rax,rax
+ jz 3f
+ cmp rax,0x400000
+ je 3f
+ xor eax,eax
+ jmp 2f
+3:
+ lea rax,[rdi+16]
+2:
+ push rax
  push rdi
  push rdx
  mov al,37
@@ -2649,6 +2668,17 @@ ins_struct:
  push rcx
  push rsi
 1:
+ mov rax,[rsp+24]
+ cmp rax,[rsp+16]
+ jne 4f
+ mov rsi,[rsp]
+ call ins_count
+ add rsi,rcx
+ call ins_next
+ mov [rsp],rsi
+ add qword ptr [rsp+16],8
+ dec qword ptr [rsp+8]
+4:
  call ins_spend
  test eax,eax
  jz 8f
@@ -2676,6 +2706,7 @@ ins_struct:
 8:
  add rsp,24
 9:
+ add rsp,8
  mov al,125
  jmp ins_char
 # The library's Duration (37) as Elixir writes it: %Duration{hour: 2}, of

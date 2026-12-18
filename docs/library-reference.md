@@ -9530,7 +9530,7 @@ alx> URI.new!("https://a.com/x?q=1").path
 URI.parse(string) -> URI
 ```
 
-Splits text into a URI struct as Elixir's parse does, without checking it: scheme (lowered), userinfo, host, port, path, query and fragment. Parts the text lacks are none; a scheme URI.default_port knows gets that port where none is given.
+Splits text into a URI struct as Elixir's parse does, without checking it: scheme (lowered), raw authority, userinfo, host, port, path, query and fragment. Parts the text lacks are none; a scheme URI.default_port knows gets that port where none is given.
 
 ```elixir
 alx> uri = URI.parse("https://ada@example.com:8443/a/b?q=1#top")
