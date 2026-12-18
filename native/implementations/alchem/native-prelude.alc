@@ -232,19 +232,21 @@ defmodule NativePrelude do
   def ny_some(index: bytes, state: bytes, at: integer, count: integer): integer do
     if count == 0 do 0 else if Enum.at(state,nc_read(index,at),0) == 1 do 1 else ny_some(index,state,at+2,count-1) end end
   end
-  # One byte per entry from first up to stop, 1 when it is appended: it is
-  # marked or one of its extras is set, and all of its homes are set.
-  def ny_chosen(index: bytes, state: bytes, first: integer, stop: integer): bytes do
-    if first >= stop do b[] else
-      if stop-first == 1 do
-        record = nc_cursor(index,256)+first*17
-        homes = nc_cursor(index,record+11)
-        extras = nc_cursor(index,record+14)
-        if Enum.at(state,first,0)+ny_some(index,state,extras+2,nc_read(index,extras)) == 0 do b[0] else b[ny_all(index,state,homes+2,nc_read(index,homes))] end
-      else
-        middle = first+nc_half(stop-first)
-        Enum.concat(ny_chosen(index,state,first,middle),ny_chosen(index,state,middle,stop))
-      end
+  # Most entries keep their mark. Visit just the sorted u16 entry numbers
+  # with extra or home flags, copying the runs between them as slices.
+  def ny_chosen(index: bytes, state: bytes, ids: bytes, first: integer, stop: integer): bytes do
+    if first == stop do
+      start = if first == 0 do 0 else nc_read(ids,first-2)+1 end
+      limit = if stop == Enum.count(ids) do nc_read(index,262) else nc_read(ids,stop) end
+      nc_slice(state,start,limit)
+    else
+      middle = first+2*nc_half(nc_half(stop-first))
+      id = nc_read(ids,middle)
+      record = nc_cursor(index,256)+id*17
+      homes = nc_cursor(index,record+11)
+      extras = nc_cursor(index,record+14)
+      mark = if Enum.at(state,id,0)+ny_some(index,state,extras+2,nc_read(index,extras)) == 0 do 0 else ny_all(index,state,homes+2,nc_read(index,homes)) end
+      nc_join(ny_chosen(index,state,ids,first,middle),b[mark],ny_chosen(index,state,ids,middle+2,stop))
     end
   end
   def ny_any(chosen: bytes, first: integer, stop: integer): integer do
@@ -350,7 +352,8 @@ defmodule NativePrelude do
     hinted = nc_join(read,sg_hints(source),nn_hinted(source))
     state = nc_slice(ny_pick(hinted,index,nc_zeros(count+nc_read(index,266)+4),0,Enum.count(hinted)),0,count+nc_read(index,266))
     # The first flag is native_compile: a compiler entry gets no library.
-    modules = if Enum.at(state,count,0) == 1 do b[] else ny_groups(index,Enum.concat(ny_chosen(index,state,0,count),state),ny_tables(),0,nc_read(index,264)) end
+    ids = ny_conditional()
+    modules = if Enum.at(state,count,0) == 1 do b[] else ny_groups(index,Enum.concat(ny_chosen(index,state,ids,0,Enum.count(ids)),state),ny_tables(),0,nc_read(index,264)) end
     if Enum.count(modules) == 0 do b[] else Enum.concat(b[10],modules) end
   end
   def ny_digits(value: integer): bytes do

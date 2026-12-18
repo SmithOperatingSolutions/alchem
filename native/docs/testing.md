@@ -402,9 +402,10 @@ Every night `.github/workflows/search.yml` runs, with the date as the seed,
 made from the library's signatures (`harness/program-library.json.xz`) and
 the forms of the language, a hundred to a program, each held to what
 Elixir prints for its twin (the program with its types taken away). A case
-alchem gives another value for fails the run; one where both fail with
-another message, or where an integer passes 64 bits (a documented
-difference), is shown and not failed. The job's fuzzing step
+where alchem gives another value or raises a different exception type
+fails the run. A wording difference within the same exception type or
+a documented 64-bit integer difference is reported without failing the run.
+The job's fuzzing step
 (`fuzz-compiler.py`, below) runs beside it.
 
 ## Fuzzing
@@ -436,4 +437,6 @@ It builds, in a few seconds, the compiler that is traced (its source with a
 function `native_traced`: `spec/alchem-failures.md`, "Bytes"), gives it the
 text, and prints the reason and the functions that led there, each with its
 file and line in `implementations/alchem`. The nightly job does so for
-every case that failed and keeps what it printed with the cases.
+every case that failed and keeps what it printed with the cases. It uses
+`--seconds 120` so a hung input gets a timeout report and tracing can
+continue with the next case.

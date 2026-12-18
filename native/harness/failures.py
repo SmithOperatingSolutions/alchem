@@ -328,11 +328,10 @@ RUNS=[('defmodule P do\n'
   b"no failure\na range's step cannot be 0\ninteger power needs a nonnegative exponent\nout of bounds error\nexpected limit to be greater than 0, got: 0\nexpe"
   b'cted limit to be greater than 0, got: 0\nempty error\nempty error\nempty error\nempty error\nempty error\nreverse_slice needs a nonnegative start and c'
   b'ount\nreverse_slice needs a nonnegative start and count\nslice needs a nonnegative amount\nslice needs a nonnegative amount\nslice needs a nonne'
-  b'gative amount\nslice needs a nonnegative amount\nno failure\nEnum.chunk_every takes a list to pad the last chunk '
-  b'with, or :discard\nfunction :other.compare/2 is undefined (module :other is not available)\nfunction :other.compare/2 is undefined (module :other is not available)\nno function clause matching in Stream.take_every/2\n'
+  b'gative amount\nslice needs a nonnegative amount\nno failure\nprotocol Enumerable not implemented for Atom\n\nGot value:\n\n    :other\n\nfunction :other.compare/2 is undefined (module :other is not available)\nfunction :other.compare/2 is undefined (module :other is not available)\nno function clause matching in Stream.take_every/2\n'
   b'no function clause matching in Enum.take_every/2\nno function clause matching in Enum.drop_every/2\nno function clause matching in Stream.drop_every/2\nchunk_every needs a positive count and'
-  b' step\nchunk_every needs a positive count and step\nchunk_every needs a positive count and step\nchunk_every needs a positive count and step\nch'
-  b'unk_every needs a positive count and step\n',
+  b' step\nchunk_every needs a positive count and step\nno function clause matching in Enum.chunk_every/4\n'
+  b'no function clause matching in Enum.chunk_every/4\nno function clause matching in Enum.chunk_every/4\n',
   b''),
  ('defmodule P do\n'
   '  def p0(): integer do\n'

@@ -285,7 +285,7 @@
   end
 #: chunk_every/3
   def chunk_every(items: list[a], count: integer, step: integer): list[list[a]] do
-    if count < 1 or step < 1 do raise("chunk_every needs a positive count and step") end
+    if count < 1 or step < 1 do raise("no function clause matching in Enum.chunk_every/4") end
     start: list[list[a]] = Enum.o_room(div(length(items), step) + 1)
     chunks(items, count, step, 0, start)
   end
@@ -545,7 +545,7 @@
 # As in lists:sort/2, the first comparison chooses the direction of
 # every run. Keep the current run backwards and hold one item aside to
 # begin the next. Compare while reading so stream effects stay in order.
-#: sort/2 needs reduce/3
+#: sort/2 exact needs reduce/3
   def sort(items: stream[a], f: fn[a, a, boolean]): list[a] do
     start: tuple[list[a], list[list[a]], option[a], boolean] = {[], [], none, true}
     state = Enum.reduce(items, start, fn z, acc ->
@@ -607,8 +607,9 @@
     end
   end
 # The built-in orders use the compiler's stable sort with a strict comparison.
-#: o_sort/2 needs reduce/3 Kernel._carrying/2
+#: o_sort/2
   def o_sort(items: list[a], g: fn[a, a, boolean]): list[a] do Enum.o_stable(items, g) end
+#: o_least/2 needs reduce/3
   def o_least(s: stream[a], l: fn[a, a, boolean]): option[a] do
     start: option[a] = none
     Enum.reduce(s, start, fn x, b ->
@@ -626,6 +627,7 @@
   end
 # An order that is neither :asc nor :desc is, to Elixir, a module to
 # compare with: one it has not, and never asked of fewer than two elements.
+#: o_dir/2 needs Kernel._carrying/2
   def o_dir(o: atom, l: fn[a, a, boolean]): fn[a, a, boolean] do
     if o == :asc do l else
       if o == :desc do fn x, y -> l(y, x) end else
@@ -1035,11 +1037,14 @@
   end
 #: chunk_every/4 form 2 needs chunk_every/3
   def chunk_every(items: list[a], count: integer, step: integer, pad: atom): list[list[a]] do
-    if pad != :discard do raise("Enum.chunk_every takes a list to pad the last chunk with, or :discard") end
     c = Enum.chunk_every(items, count, step)
     n = length(c) - 1
     if n < 0 do c else
-      if length(hd(Enum.drop(c, n))) < count do Enum.take(c, n) else c end
+      # Elixir only enumerates the padding for a partial last chunk.
+      if length(hd(Enum.drop(c, n))) < count do
+        if pad != :discard do raise("protocol Enumerable not implemented for Atom\n\nGot value:\n\n    " <> inspect(pad) <> "\n") end
+        Enum.take(c, n)
+      else c end
     end
   end
 #: chunk_every/4 form 3 needs chunk_every/4
@@ -1076,22 +1081,22 @@
     last = if r.step > 0 do Range._high(r) else Range._low(r) end
     if f(r.first, last) do r.first else last end
   end
-#: max/3 needs Range.size/1 o_endpoint/2 o_sort/2
+#: max/3 exact needs Range.size/1 o_endpoint/2 o_least/2
   def max(r: Range, f: fn[integer, integer, boolean], empty: fn[integer]): integer do
     if Range.size(r) == 0 do empty() else Enum.o_endpoint(r, f) end
   end
-#: max/3 form 3 needs o_sort/2
+#: max/3 form 3 exact needs o_least/2
   def max(items: stream[a], f: fn[a, a, boolean], empty: fn[a]): a do
     case Enum.o_least(items, fn x, y -> not f(y, x) end) do
       some(x) -> x
       none -> empty()
     end
   end
-#: min/3 needs Range.size/1 o_endpoint/2 o_sort/2
+#: min/3 exact needs Range.size/1 o_endpoint/2 o_least/2
   def min(r: Range, f: fn[integer, integer, boolean], empty: fn[integer]): integer do
     if Range.size(r) == 0 do empty() else Enum.o_endpoint(r, f) end
   end
-#: min/3 form 3 needs max/3
+#: min/3 form 3 exact needs max/3
   def min(items: stream[a], f: fn[a, a, boolean], empty: fn[a]): a do Enum.max(items, f, empty) end
 #: zip/1 needs Kernel._zipped/1
   def zip(lists: list[list[a]]): list[Binary.Zipped__tagged[a]] do
@@ -1133,6 +1138,7 @@
   end
 # The element whose key comes first by l, the first of those with one key;
 # the key is asked of each element once, as Elixir's min_by and max_by ask.
+#: o_best_by/3 needs reduce/3
   def o_best_by(i: stream[a], f: fn[a, b], l: fn[b, b, boolean]): option[tuple[b, a]] do
     start: option[tuple[b, a]] = none
     Enum.reduce(i, start, fn x, held ->
@@ -1154,7 +1160,7 @@
     g: fn[ord, ord, boolean] = fn x, y -> y < x end
     Enum.reverse(Enum.o_unstable(Enum.reverse(i), g))
   end
-#: sort/1
+#: sort/1 exact
 # Integers and strings that are equal are the same, so the order the
 # stable sort would leave them in is the one any sort leaves: they go
 # through the unstable one, which asks less often.
@@ -1162,61 +1168,61 @@
     g: fn[integer, integer, boolean] = fn x, y -> x < y end
     Enum.o_unstable(i, g)
   end
-#: sort/1 form 2
+#: sort/1 form 2 exact
   def sort(i: list[string]): list[string] do
     g: fn[string, string, boolean] = fn x, y -> x < y end
     Enum.o_unstable(i, g)
   end
-#: sort/1 form 3 needs o_sort/2
+#: sort/1 form 3 exact needs o_sort/2
   def sort(i: list[ord]): list[ord] do Enum.o_sort(i, fn x, y -> x < y end) end
-#: max/1 needs o_sort/2
+#: max/1 exact needs o_least/2
   def max(i: stream[ord]): ord do Enum.o_first(i, fn x, y -> y < x end) end
-#: min/1 needs o_sort/2
+#: min/1 exact needs o_least/2
   def min(i: stream[ord]): ord do Enum.o_first(i, fn x, y -> x < y end) end
-#: min_max/1 needs o_sort/2
+#: min_max/1 needs o_least/2
   def min_max(i: list[ord]): tuple[ord, ord] do {Enum.o_first(i, fn x, y -> x < y end), Enum.o_first(i, fn x, y -> y < x end)} end
-#: sort/2 form 2 needs o_sort/2
+#: sort/2 form 2 exact needs o_sort/2 o_dir/2
   def sort(i: list[ord], o: atom): list[ord] do
     l: fn[ord, ord, boolean] = Enum.o_dir(o, fn x, y -> x < y end)
     Enum.o_sort(i, l)
   end
-#: max/2 needs Range.size/1 o_endpoint/2 o_sort/2
+#: max/2 exact needs Range.size/1 o_endpoint/2 o_least/2
   def max(r: Range, f: fn[integer, integer, boolean]): integer do
     if Range.size(r) == 0 do raise("empty error") else Enum.o_endpoint(r, f) end
   end
-#: max/2 form 5 needs o_sort/2
+#: max/2 form 5 exact needs o_least/2
   def max(i: stream[a], f: fn[a, a, boolean]): a do Enum.o_first(i, fn x, y -> not f(y, x) end) end
-#: min/2 needs Range.size/1 o_endpoint/2 o_sort/2
+#: min/2 exact needs Range.size/1 o_endpoint/2 o_least/2
   def min(r: Range, f: fn[integer, integer, boolean]): integer do
     if Range.size(r) == 0 do raise("empty error") else Enum.o_endpoint(r, f) end
   end
-#: min/2 form 5 needs o_sort/2
+#: min/2 form 5 exact needs o_least/2
   def min(i: stream[a], f: fn[a, a, boolean]): a do Enum.o_first(i, fn x, y -> not f(y, x) end) end
-#: max/2 form 2 needs o_sort/2
+#: max/2 form 2 exact needs o_least/2
   def max(i: stream[ord], e: fn[ord]): ord do
     case Enum.o_least(i, fn x, y -> y < x end) do
       some(x) -> x
       none -> e()
     end
   end
-#: min/2 form 2 needs o_sort/2
+#: min/2 form 2 exact needs o_least/2
   def min(i: stream[ord], e: fn[ord]): ord do
     case Enum.o_least(i, fn x, y -> x < y end) do
       some(x) -> x
       none -> e()
     end
   end
-#: sort_by/2 needs o_pairs/2
+#: sort_by/2 exact needs o_pairs/2
   def sort_by(i: stream[a], f: fn[a, ord]): list[a] do
     Enum.o_sorted(Enum.o_pairs(i, f), fn x, y -> x < y end)
   end
-#: sort_by/2 form 2 needs o_keys/3
+#: sort_by/2 form 2 exact needs o_keys/3 o_dir/2
   def sort_by(i: list[a], f: fn[a, ord]): list[a] do Enum.o_keys(i, Enum.map(i, f), fn x, y -> x < y end) end
-#: max_by/2 needs o_keys/3
+#: max_by/2 exact needs o_best_by/3
   def max_by(i: stream[a], f: fn[a, ord]): a do Enum.o_by(i, f, fn x, y -> y < x end) end
-#: min_by/2 needs o_keys/3
+#: min_by/2 exact needs o_best_by/3
   def min_by(i: stream[a], f: fn[a, ord]): a do Enum.o_by(i, f, fn x, y -> x < y end) end
-#: min_max_by/2 needs o_keys/3
+#: min_max_by/2 needs reduce/3
   def min_max_by(i: stream[a], f: fn[a, ord]): tuple[a, a] do
     start: option[tuple[tuple[ord, a], tuple[ord, a]]] = none
     best = Enum.reduce(i, start, fn x, held ->
@@ -1231,20 +1237,20 @@
       none -> raise("empty error")
     end
   end
-#: sort_by/3 needs sort/2 o_pairs/2
+#: sort_by/3 exact needs sort/2 o_pairs/2
   def sort_by(i: stream[a], f: fn[a, b], o: fn[b, b, boolean]): list[a] do
     Enum.map(Enum.sort(Enum.o_pairs(i, f), fn x, y -> o(elem(x, 0), elem(y, 0)) end), fn x -> elem(x, 1) end)
   end
-#: sort_by/3 form 3 needs sort/2
+#: sort_by/3 form 3 exact needs sort/2
   def sort_by(i: list[a], f: fn[a, b], o: fn[b, b, boolean]): list[a] do
     Enum.map(Enum.sort(Enum.map(i, fn x -> {f(x), x} end), fn x, y -> o(elem(x, 0), elem(y, 0)) end), fn x -> elem(x, 1) end)
   end
-#: sort_by/3 form 2 needs o_pairs/2
+#: sort_by/3 form 2 exact needs o_pairs/2 o_dir/2
   def sort_by(i: stream[a], f: fn[a, ord], o: atom): list[a] do
     l: fn[ord, ord, boolean] = Enum.o_dir(o, fn x, y -> x < y end)
     Enum.o_sorted(Enum.o_pairs(i, f), l)
   end
-#: max_by/3 needs o_sort/2
+#: max_by/3 exact needs reduce/3
   def max_by(i: stream[a], f: fn[a, b], s: fn[b, b, boolean]): a do
     start: option[tuple[b, a]] = none
     best = Enum.reduce(i, start, fn x, held ->
@@ -1259,40 +1265,40 @@
       none -> raise("empty error")
     end
   end
-#: min_by/3 needs max_by/3
+#: min_by/3 exact needs max_by/3
   def min_by(i: stream[a], f: fn[a, b], s: fn[b, b, boolean]): a do Enum.max_by(i, f, s) end
 # The same over a list as it is, for a reference such as &Enum.max/1, whose
 # argument is not made a stream.
-#: max/1 form 2 needs max/1
+#: max/1 form 2 exact needs max/1
   def max(i: list[ord]): ord do Enum.o_first(i, fn x, y -> y < x end) end
-#: min/1 form 2 needs min/1
+#: min/1 form 2 exact needs min/1
   def min(i: list[ord]): ord do Enum.o_first(i, fn x, y -> x < y end) end
-#: sort/2 form 3 needs sort/2 Stream.map/2
+#: sort/2 form 3 exact needs sort/2 Stream.map/2
   def sort(i: list[a], f: fn[a, a, boolean]): list[a] do
     Enum.sort(Stream.map(i, fn x -> x end), f)
   end
-#: sort_by/3 form 4 needs o_keys/3
+#: sort_by/3 form 4 exact needs o_keys/3 o_dir/2
   def sort_by(i: list[a], f: fn[a, ord], o: atom): list[a] do
     l: fn[ord, ord, boolean] = Enum.o_dir(o, fn x, y -> x < y end)
     Enum.o_keys(i, Enum.map(i, f), l)
   end
-#: max/2 form 3 needs max/2
+#: max/2 form 3 exact needs max/2
   def max(i: list[a], f: fn[a, a, boolean]): a do Enum.o_first(i, fn x, y -> not f(y, x) end) end
-#: min/2 form 3 needs min/2
+#: min/2 form 3 exact needs min/2
   def min(i: list[a], f: fn[a, a, boolean]): a do Enum.o_first(i, fn x, y -> not f(y, x) end) end
-#: max/2 form 4 needs max/2
+#: max/2 form 4 exact needs max/2
   def max(i: list[ord], e: fn[ord]): ord do if length(i) == 0 do e() else Enum.o_first(i, fn x, y -> y < x end) end end
-#: min/2 form 4 needs min/2
+#: min/2 form 4 exact needs min/2
   def min(i: list[ord], e: fn[ord]): ord do if length(i) == 0 do e() else Enum.o_first(i, fn x, y -> x < y end) end end
-#: max/3 form 2 needs max/3
+#: max/3 form 2 exact needs max/3
   def max(i: list[a], f: fn[a, a, boolean], e: fn[a]): a do if length(i) == 0 do e() else Enum.o_first(i, fn x, y -> not f(y, x) end) end end
-#: min/3 form 2 needs min/3
+#: min/3 form 2 exact needs min/3
   def min(i: list[a], f: fn[a, a, boolean], e: fn[a]): a do if length(i) == 0 do e() else Enum.o_first(i, fn x, y -> not f(y, x) end) end end
-#: max_by/2 form 2 needs max_by/2
+#: max_by/2 form 2 exact needs max_by/2
   def max_by(i: list[a], f: fn[a, ord]): a do Enum.o_by(i, f, fn x, y -> y < x end) end
-#: min_by/2 form 2 needs min_by/2
+#: min_by/2 form 2 exact needs min_by/2
   def min_by(i: list[a], f: fn[a, ord]): a do Enum.o_by(i, f, fn x, y -> x < y end) end
-#: max_by/3 form 2 needs max_by/3
+#: max_by/3 form 2 exact needs max_by/3
   def max_by(i: list[a], f: fn[a, b], s: fn[b, b, boolean]): a do
     start: option[tuple[b, a]] = none
     best = Enum.reduce(i, start, fn x, held ->
@@ -1307,30 +1313,30 @@
       none -> raise("empty error")
     end
   end
-#: max_by/3 form 3 needs o_keys/3
+#: max_by/3 form 3 exact needs o_best_by/3
   def max_by(i: stream[a], f: fn[a, ord], empty: fn[a]): a do
     case Enum.o_best_by(i, f, fn x, y -> y < x end) do
       some(h) -> elem(h, 1)
       none -> empty()
     end
   end
-#: max_by/3 form 4 needs o_keys/3
+#: max_by/3 form 4 exact needs o_best_by/3
   def max_by(i: list[a], f: fn[a, ord], empty: fn[a]): a do
     case Enum.o_best_by(i, f, fn x, y -> y < x end) do
       some(h) -> elem(h, 1)
       none -> empty()
     end
   end
-#: min_by/3 form 2 needs max_by/3
+#: min_by/3 form 2 exact needs max_by/3
   def min_by(i: list[a], f: fn[a, b], s: fn[b, b, boolean]): a do Enum.max_by(i, f, s) end
-#: min_by/3 form 3 needs o_keys/3
+#: min_by/3 form 3 exact needs o_best_by/3
   def min_by(i: stream[a], f: fn[a, ord], empty: fn[a]): a do
     case Enum.o_best_by(i, f, fn x, y -> x < y end) do
       some(h) -> elem(h, 1)
       none -> empty()
     end
   end
-#: min_by/3 form 4 needs o_keys/3
+#: min_by/3 form 4 exact needs o_best_by/3
   def min_by(i: list[a], f: fn[a, ord], empty: fn[a]): a do
     case Enum.o_best_by(i, f, fn x, y -> x < y end) do
       some(h) -> elem(h, 1)

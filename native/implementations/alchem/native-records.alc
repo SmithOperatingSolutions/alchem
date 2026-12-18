@@ -402,8 +402,9 @@ defmodule NativeRecords do
     field = nc_slice(found,7,Enum.count(found))
     wanted = nu_apply(nc_kind(field),nc_slice(spec,13+nc_cursor(spec,3),Enum.count(spec)))
     # A value that is one call gets the field's type as what the call is expected to give, as a binding's declared type is.
-    called = if Enum.count(found) == 0 do -1 else if nu_open(wanted,0)+nu_holes(wanted,0) > 0 do -1 else nw_last_call(source,begin) end end
-    value = if Enum.count(found) == 0 do b[] else nc_expression(source,begin,if called >= 0 do nw_expect(env,called,wanted) else nf_expecting(source,env,begin,wanted) end,table,depth+1) end
+    missing = if begin < 0 do 1 else if Enum.count(found) == 0 do 1 else 0 end end
+    called = if missing == 1 do -1 else if nu_open(wanted,0)+nu_holes(wanted,0) > 0 do -1 else nw_last_call(source,begin) end end
+    value = if missing == 1 do b[] else nc_expression(source,begin,if called >= 0 do nw_expect(env,called,wanted) else nf_expecting(source,env,begin,wanted) end,table,depth+1) end
     if nc_word(source,pos,b[125]) == 1 do
       if nc_pos(last) < 0 do b[] else nd_given_run(nc_pos(last),1,nc_kind(last),nc_code(last)) end
     else
@@ -499,14 +500,20 @@ defmodule NativeRecords do
   # parentheses of its fields alone: a sum type of thousands of variants is
   # walked to one of them without reading every declaration before it.
   def nv_next(source: bytes, pos: integer): integer do
-    stop = nc_end(source,nc_start(source,pos))
-    if stop < 0 do -1 else if nc_word(source,stop,b[40]) == 1 do nv_close(source,nc_end(source,nc_start(source,stop)),1) else stop end end
+    # A missing close can leave the walk at the end of the source.
+    # There is no variant there, even if the scanner can skip a byte.
+    start = nc_start(source,pos)
+    if start >= Enum.count(source) do -1 else
+      stop = nc_end(source,start)
+      if stop <= start do -1 else if nc_word(source,stop,b[40]) == 1 do nv_close(source,nc_end(source,nc_start(source,stop)),1) else stop end end
+    end
   end
-  # The position after the bracket that closes depth open ones, from pos.
+  # A field list cannot cross the end of the type declaration. Otherwise
+  # an unrelated bracket later in the module can look like its close.
   def nv_close(source: bytes, pos: integer, depth: integer): integer do
     start = nc_start(source,pos)
     value = byte_at(source,start)
-    if start < 0 do -1 else if start >= Enum.count(source) do -1 else if nc_end(source,start) < 0 do -1 else
+    if start < 0 do -1 else if start >= Enum.count(source) do -1 else if nc_word(source,start,b[101,110,100]) == 1 do -1 else
       if (value-40)*(value-91)*(value-123) == 0 do nv_close(source,nc_end(source,start),depth+1) else
         if (value-41)*(value-93)*(value-125) != 0 do nv_close(source,nc_end(source,start),depth) else
           if depth <= 1 do nc_end(source,start) else nv_close(source,nc_end(source,start),depth-1) end

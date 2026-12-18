@@ -410,6 +410,8 @@ def generate():
     out.append(f'  # The pairs behind the codes from 128 up of the packed library text.\n  def ny_pairs(): bytes do {literal(table)} end\n  # The symbol behind each number of the packed text, the commonest first.\n  def ny_order(): bytes do {literal(order)} end\n')
     out.append('  # What marks each library function, what it needs and where its text is (scripts/generate-prelude.py).\n')
     out.extend(held('ny_index',bytes(blob)))
+    # Only these entries can change their mark after the text has been read.
+    out.extend(held('ny_conditional',b''.join(u16(e['id']) for e in ordered if e['homes'] or e['extras'])))
     text=('defmodule NativePreludeData do\n  # Generated from library/*.alc by scripts/generate-prelude.py.\n'+''.join(out)+
           '  # Native smoke test; generated library source.\n  def main() do System.halt(0) end\nend\n')
     return text,len(found)
