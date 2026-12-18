@@ -220,6 +220,10 @@ defmodule AlchemTagged do
   # once. The declaration learns the field types from the raise as for
   # any defexception. No value is recovered from the printed message.
   def rescue_values(text: string, spans: list[tuple[string, integer, integer]], kind: string): string do
+    empty: map[string, string] = %{}
+    rescue_routed(text, spans, kind, empty)
+  end
+  def rescue_routed(text: string, spans: list[tuple[string, integer, integer]], kind: string, routes: map[string, string]): string do
     if spans == [] do text else
       case AlchemLexer.scan(text) do
         error(_) -> text
@@ -234,9 +238,10 @@ defmodule AlchemTagged do
             String.duplicate("\n", first - 1) <> Enum.join(Enum.slice(parts, first - 1, last - first + 1), "\n")
           end)
           scopes = if length(lookups) < 2 or kind != "" do [] else
-            Enum.flat_map(units, fn unit -> handler_scopes(text, starts, unit, "KeyError") end)
+            Enum.uniq(Enum.flat_map(units, fn unit -> handler_scopes(text, starts, unit, "KeyError") end))
           end
-          {calls, keyed} = lookup_edits(text, starts, lookups, Enum.uniq(scopes))
+          targets = if length(scopes) > 1 do lookup_targets(text, starts, tokens, scopes, names) else routes end
+          {calls, keyed} = lookup_edits(text, starts, lookups, scopes, spans, targets)
           {bindings, matched} = if ("MatchError" in words or kind == "binding") and not ("MatchError" in names) do
             handlers = if kind != "" and kind != "binding" do [] else Enum.uniq(Enum.flat_map(units, fn unit -> handler_scopes(text, starts, unit, "MatchError") end)) end
             # A call in the protected body can fail in another function.
@@ -324,10 +329,29 @@ defmodule AlchemTagged do
       if name in kinds do [%Edit{start: pos, stop: pos + byte_size(kind), text: name}] else [] end
     end)
   end
-  def lookup_edits(source: string, starts: map[integer, integer], calls: list[AlchemLexer.Token], scopes: list[tuple[integer, integer, string]]): tuple[list[Edit], string] do
+  # One named producer per handler. Resolve only unambiguous routes:
+  # a module called under two handlers cannot pick a private layout.
+  def lookup_targets(source: string, starts: map[integer, integer], tokens: list[AlchemLexer.Token], scopes: list[tuple[integer, integer, string]], names: list[string]): map[string, string] do
+    pairs = Enum.uniq(Enum.flat_map(tokens, fn k ->
+      if k.kind != "identifier" or not String.contains?(k.text, ".") do [] else
+        module = hd(String.split(k.text, "."))
+        target = handler_name(scopes, offset(source, starts, k.line, k.column), "")
+        if target != "" and module in names do [{module, target}] else [] end
+      end
+    end))
+    Map.new(Enum.filter(pairs, fn {module, target} ->
+      not Enum.any?(pairs, fn {m, t} -> (m == module and t != target) or (t == target and m != module) end)
+    end))
+  end
+  def lookup_edits(source: string, starts: map[integer, integer], calls: list[AlchemLexer.Token], scopes: list[tuple[integer, integer, string]], spans: list[tuple[string, integer, integer]], targets: map[string, string]): tuple[list[Edit], string] do
     placed = Enum.map(calls, fn k ->
       pos = offset(source, starts, k.line, k.column)
-      name = handler_name(scopes, pos, "KeyError")
+      owner = Enum.find(spans, fn {_, first, last} -> first <= k.line and last >= k.line end)
+      default = case owner do
+        some({module, _, _}) -> Map.get(targets, module, "KeyError")
+        none -> "KeyError"
+      end
+      name = handler_name(scopes, pos, default)
       {name, k.text, %Edit{start: pos, stop: pos + byte_size(k.text), text: name <> "." <> lookup_name(k.text)}}
     end)
     kinds = Enum.uniq(Enum.map(placed, fn {n, _, _} -> n end))
