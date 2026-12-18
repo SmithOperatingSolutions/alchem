@@ -9,6 +9,8 @@ defmodule Main do
     IO.inspect(String.pad_leading("a", 6, "xé"))
     IO.inspect(String.pad_leading("abc", 2, "é"))
     IO.inspect(String.pad_leading("a", 3, "-"))
+    IO.inspect(String.pad_leading("🇺🇸🇨🇦🇬", 5, "\xff"))
+    IO.inspect(String.pad_trailing("a", 4, "x\xff"))
     fill = "ü"
     IO.inspect(String.pad_trailing("a", 3, fill))
   end

@@ -1,11 +1,11 @@
 # The order of values
 
-The pinned language orders integers, floats, strings, booleans and atoms, and
-lists and tuples of one or more parts built from them (`Orderable` in its
-checker). Options, results, maps, structs, sum types, ranges, functions and
-the empty tuple have no order. The operators `<`, `<=`, `>` and `>=` take
-only integers, floats, strings and atoms; the wider order belongs to the
-library: `Enum.sort/1`, `sort/2` with `:asc` or `:desc`, `max`, `min`,
+Alchem orders integers, floats, strings, booleans and atoms, and
+lists and tuples built from them. Two empty tuples compare equal.
+Options, results, maps, structs, sum types, ranges and functions have
+no order. The operators `<`, `<=`, `>` and `>=` take two operands of one
+concrete type. Their order is the one used by `Enum.sort/1`, `sort/2`
+with `:asc` or `:desc`, `max`, `min`,
 `min_max`, `sort_by`, `max_by`, `min_by`, `min_max_by`, `List.keysort` and
 `min`/`max` of two values. A call whose type has no order is rejected
 (`Enum.sort needs values with an order ...`); natively, as every compile
@@ -51,9 +51,9 @@ variables, else the call does not compile (and a name with several forms
 tries its next form). Inside such a function `<`, `<=`, `>` and `>=` on
 values of an ordered variable, or of a list or tuple built from them, are the
 three-way comparison tested against 0: `x < y` is `less(x, y)`, `x <= y` is
-`not less(y, x)`. A program's own functions get none of this: there `<` on a
-type variable, a tuple, a list or a boolean is rejected, as the pinned
-compiler rejects it, whatever the variable is called.
+`not less(y, x)`. In a program's own functions a type variable
+has no order, whatever its name. A concrete tuple or list compares by
+the same three-way comparison, including in a sorter callback.
 
 ## The library
 

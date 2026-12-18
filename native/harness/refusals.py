@@ -141,6 +141,12 @@ def verify(compiler):
         elif key in accepted and 'cannot infer the type of parameter 1' in held[key]:
             assert seen[key] == '', (text, seen[key])
             departed += 1
+        elif held[key].endswith(': ordering requires integers, floats, strings or atoms'):
+            # Lists, tuples and booleans now have operators. An unordered
+            # operand is still refused at the same operator, naming its type.
+            place = held[key].split(': ordering requires')[0]
+            assert seen[key].startswith(place + ': ordering requires values with an order, found '), (text, seen[key])
+            departed += 1
         elif key in loose:
             # Some of these are programs.
             assert seen[key] == held[key], (text, seen[key], held[key])
