@@ -5959,7 +5959,7 @@ defmodule AlchemTyping do
   def called_function(c: Ctx, e: AlchemJson.J, scope: map[string, string], hint: string, f: Flow): result[tuple[string, Flow], tuple[string, string]] do
     [types, bound] = String.split(hint, "\u{1E}")
     place = String.split(bound, ":")
-    case lambda(c, e, scope, String.split(types, "\u{1F}"), "", f) do
+    case lambda(c, e, scope, String.split(types, "\u{1F}"), Map.get(scope, "chunk@" <> spot(e), ""), f) do
       error(s) -> error(s)
       ok({typ, next}) ->
         line = case Integer.parse(Enum.at(place, 0, "")) do
@@ -6651,8 +6651,9 @@ defmodule AlchemTyping do
   def emptied(c: Ctx, arg: AlchemJson.J, args: list[AlchemJson.J], entry: Lib, scope: map[string, string], vars: list[string], b: map[string, string], f: Flow): string do
     kind = tx(arg, "Kind")
     empty = (kind == "list" and its(arg, "Args") == []) or (kind == "map" and its(arg, "Keys") == [] and AlchemJson.null?(g(arg, "Left")))
-    reducer = List.last(args, nojson())
-    fn_param = List.last(entry.params, "")
+    chunk = entry.key == "Enum.chunk_while/4#1"
+    reducer = if chunk do Enum.at(args, 2, nojson()) else List.last(args, nojson()) end
+    fn_param = if chunk do Enum.at(entry.params, 2, "") else List.last(entry.params, "") end
     if empty and tx(reducer, "Kind") == "funcref" do captured_empty(c, reducer, fn_param, vars, b, f) else
     if not empty or tx(reducer, "Kind") != "lambda" or length(its(reducer, "Params")) != 2 do "" else
       element = case fn_parts(fn_param) do
@@ -6673,7 +6674,17 @@ defmodule AlchemTyping do
       made = if AlchemJson.null?(g(last, "Expr")) do last else g(last, "Expr") end
       case bound do
         none -> ""
-        some(inner) -> made_type(c, made, acc_name, inner, f)
+        some(inner) ->
+          if chunk do
+            # {:cont, state}, {:cont, chunk, state} and {:halt, state}
+            # all carry the next accumulator in the last position.
+            tails = tail_exprs(finals(its(reducer, "Body"), "return"))
+            Enum.reduce(tails, "", fn t, known ->
+              if known == "" and tx(t, "Kind") == "tuple" and tail_tag(t) in ["cont", "halt"] do
+                made_type(c, List.last(its(t, "Args"), nojson()), acc_name, inner, f)
+              else known end
+            end)
+          else made_type(c, made, acc_name, inner, f) end
       end
     end
     end
@@ -9746,7 +9757,9 @@ defmodule AlchemTyping do
   def overload(c: Ctx, e: AlchemJson.J, first: Lib, scope: map[string, string], f: Flow): result[Lib, tuple[string, string]] do
     entries = [first] ++ Enum.map(Map.get(c.t.overloads, first.key, none_strings()), fn k -> Map.get(c.t.libs, k, first) end)
     if first.name == "Enum.chunk_while" do
-      if Enum.any?(Enum.drop(its(e, "Args"), 2), &chunk_callback?/1) do ok(List.last(entries, first)) else ok(first) end
+      if Enum.any?(Enum.drop(its(e, "Args"), 2), fn a ->
+        chunk_callback?(a) or (tx(a, "Kind") == "name" and chunk_function?(Map.get(scope, tx(a, "Name"), "")))
+      end) do ok(List.last(entries, first)) else ok(first) end
     else overload_by_arguments(c, e, first, entries, scope, f) end
   end
   def overload_by_arguments(c: Ctx, e: AlchemJson.J, first: Lib, entries: list[Lib], scope: map[string, string], f: Flow): result[Lib, tuple[string, string]] do
@@ -10193,6 +10206,12 @@ defmodule AlchemTyping do
   end
   # A step or final callback returning a tagged tuple selects Elixir's
   # protocol. The option pair and final option remain Alchem's own form.
+  def chunk_function?(typ: string): boolean do
+    case fn_parts(typ) do
+      some({_, result}) -> elem(split(result), 0) in ["Binary.chunk", "Binary.chunk_end"]
+      none -> false
+    end
+  end
   def chunk_callback?(arg: AlchemJson.J): boolean do
     tails = if tx(arg, "Kind") == "capture" do [g(arg, "Left")] else tail_exprs(finals(its(arg, "Body"), "return")) end
     Enum.any?(tails, fn t -> tx(t, "Kind") == "tuple" and tail_tag(t) in ["cont", "halt"] end)
@@ -10299,6 +10318,7 @@ defmodule AlchemTyping do
               # typed as it is where a list of lists of the values it
               # gives is not what it is, flat_read.)
               expected = if entry.name == "List.flatten" and i == 0 and expected3 != "" and not empty_literal?(chosen) and quietly(c, chosen, scope, expected3, now) == none and quietly(c, chosen, scope, "", now) != none do "" else expected3 end
+              if chunks and i == 1 and empty_literal?(chosen) and expected != "" do witnessed(c, chosen, expected) end
               # ({:ok, value} an accumulator starts from, of a result
               # (tuple_started): the tuple, given to the library's function
               # that makes it a result of that reason.)
@@ -13776,6 +13796,36 @@ defmodule AlchemTyping do
   # (A capture, &(&1 * 2) or &String.upcase/1 of the library, is hinted as
   # an fn of as many parameters: the capture the reference is read as has
   # its place, spot.)
+  # A step that never emits a chunk learns its output type from the
+  # final callback. Check the pair together as inline functions in a
+  # scratch walk. Only carry the inferred signature to the binding.
+  def chunk_hint(c: Ctx, call: AlchemJson.J, body: list[AlchemJson.J], pattern: AlchemJson.J, e: AlchemJson.J, scope: map[string, string], f: Flow): map[string, string] do
+    args = its(call, "Args")
+    callbacks = Enum.map(Enum.drop(args, 2), fn a ->
+      case Enum.find(body, fn s -> tx(s, "Kind") == "bind" and tx(g(s, "Pattern"), "Kind") == "name" and passed_whole?(a, tx(g(s, "Pattern"), "Name")) end) do
+        some(s) -> if untyped_lambda?(g(s, "Expr")) do g(s, "Expr") else a end
+        none -> a
+      end
+    end)
+    trial = AlchemJson.put(call, "Args", AlchemJson.J.list(Enum.take(args, 2) ++ callbacks))
+    nothing: list[Note] = []
+    saved = Agent.get_and_update(c.scratch, fn old -> {old, nothing} end)
+    tried = one(%Ctx{c | notes: c.scratch}, trial, scope, "", f)
+    notes = Agent.get_and_update(c.scratch, fn made -> {made, saved} end)
+    case tried do
+      error(_) -> scope
+      ok(_) ->
+        Enum.reduce(notes, scope, fn n, acc ->
+          case n do
+            Note.tagged(_, line, col, parts, -13) when line == num(e, "Line") and col == num(e, "Column") ->
+              signature = String.split(parts, "\u{1E}")
+              hint = Enum.join(Enum.take(signature, length(signature) - 1), "\u{1F}") <> "\u{1E}" <> spot(pattern)
+              Map.put(Map.put(acc, "fn@" <> spot(e), hint), "chunk@" <> spot(e), List.last(signature, ""))
+            _ -> acc
+          end
+        end)
+    end
+  end
   def fn_hinted_one(c: Ctx, s: AlchemJson.J, rest: list[AlchemJson.J], scope: map[string, string], f: Flow): map[string, string] do
     e0 = g(s, "Expr")
     e = if tx(e0, "Kind") == "funcref" do builtin_reference(c, e0) else e0 end
@@ -13797,16 +13847,25 @@ defmodule AlchemTyping do
         none ->
           # (Or given whole to Enum's function of a list, Enum.map(list, f):
           # each value its parameter, and a reduce's accumulator its second.)
-          given = Enum.find(calls_within(AlchemJson.J.list(rest)), fn call -> String.starts_with?(tx(call, "Name"), "Enum.") and length(its(call, "Args")) >= 2 and passed_whole?(List.last(its(call, "Args"), nojson()), tx(pattern, "Name")) end)
+          given = Enum.find(calls_within(AlchemJson.J.list(rest)), fn call ->
+            args = its(call, "Args")
+            if tx(call, "Name") == "Enum.chunk_while" do
+              length(args) == 4 and Enum.any?(Enum.drop(args, 2), fn a -> passed_whole?(a, tx(pattern, "Name")) end)
+            else
+              String.starts_with?(tx(call, "Name"), "Enum.") and length(args) >= 2 and passed_whole?(List.last(args, nojson()), tx(pattern, "Name"))
+            end
+          end)
           case given do
             some(call) ->
-              each = case element(shape_type(c, hd(its(call, "Args")), scope, f)) do
-                some(t) -> t
-                none -> ""
+              if tx(call, "Name") == "Enum.chunk_while" do chunk_hint(c, call, [s | rest], pattern, e, scope, f) else
+                each = case element(shape_type(c, hd(its(call, "Args")), scope, f)) do
+                  some(t) -> t
+                  none -> ""
+                end
+                acc = if length(its(call, "Args")) == 3 do shape_type(c, Enum.at(its(call, "Args"), 1, nojson()), scope, f) else "" end
+                types = if count == 1 do [each] else (if count == 2 and acc != "" do [each, acc] else [""] end) end
+                if "" in types do scope else Map.put(scope, "fn@" <> spot(e), Enum.join(types, "\u{1F}") <> "\u{1E}" <> spot(pattern)) end
               end
-              acc = if length(its(call, "Args")) == 3 do shape_type(c, Enum.at(its(call, "Args"), 1, nojson()), scope, f) else "" end
-              types = if count == 1 do [each] else (if count == 2 and acc != "" do [each, acc] else [""] end) end
-              if "" in types do scope else Map.put(scope, "fn@" <> spot(e), Enum.join(types, "\u{1F}") <> "\u{1E}" <> spot(pattern)) end
             none -> scope
           end
       end
