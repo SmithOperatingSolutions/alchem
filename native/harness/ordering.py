@@ -67,7 +67,7 @@ RUNS=[('defmodule M do\n'
   b'[]\n',
   b'<stdin>:6:6: empty error\n  at M.main (<stdin>:5)\n')]
 REJECTS=['defmodule M do\n  def main() do\nIO.inspect(Enum.sort([some(1), none]))\n  end\nend\n',
- 'defmodule M do\n  def main() do\nIO.inspect({1, %{a: 2}} < {1, %{a: 3}})\n  end\nend\n',
+ 'defmodule M do\n  def main() do\nIO.inspect({1, %{1 => 2}} < {1, %{1 => 3}})\n  end\nend\n',
  'defmodule M do\n  def less(x: t, y: t): boolean do\n    x < y\n  end\n  def main() do\nIO.inspect(less(1, 2))\n  end\nend\n']
 
 
