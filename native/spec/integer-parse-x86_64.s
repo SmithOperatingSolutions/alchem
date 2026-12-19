@@ -762,18 +762,10 @@ ins_option:
  je ins_absent
  test rdi,rdi
  jz ins_absent
-# (It counts toward the limit as it did written some(x).)
- push rdi
- push rdx
- call ins_spend
- pop rsi
- pop rdi
- test eax,eax
- jz 1f
+# (It does not count toward the limit: the value does, as Elixir's.)
+ mov rsi,rdx
  mov rdi,[rdi+8]
  jmp ins
-1:
- ret
 ins_close:
  mov al,41
  jmp ins_char
@@ -917,6 +909,17 @@ ins_calendar:
  repe cmpsb
  jne ins_zoned
 1:
+# A year of more than four digits has no sigil: Elixir writes the call
+# that makes the date, Date.new!(10000, 1, 1), and a NaiveDateTime with
+# its microseconds as the pair, and a DateTime as #DateTime<day clockZ>.
+ cmp qword ptr [rsp],31
+ je 5f
+ mov rdi,[rsp+8]
+ mov rax,[rdi+8]
+ add rax,9999
+ cmp rax,19998
+ ja ins_far
+5:
  mov al,126
  call ins_char
  mov rax,[rsp]
@@ -944,6 +947,76 @@ ins_calendar:
 3:
  add rsp,16
  mov al,93
+ jmp ins_char
+ins_far:
+ cmp qword ptr [rsp],33
+ je ins_far_utc
+ lea rsi,[rip+ins_date_new]
+ mov ecx,10
+ cmp qword ptr [rsp],30
+ je 1f
+ lea rsi,[rip+ins_naive_new]
+ mov ecx,19
+1:
+ call ins_text
+ mov ecx,3
+ cmp qword ptr [rsp],30
+ je 2f
+ mov ecx,6
+2:
+ push rcx
+3:
+ add qword ptr [rsp+16],8
+ mov rdi,[rsp+16]
+ mov rdi,[rdi]
+ call ins_int
+ dec qword ptr [rsp]
+ jz 4f
+ lea rsi,[rip+ins_comma]
+ mov ecx,2
+ call ins_text
+ jmp 3b
+4:
+ pop rcx
+ cmp qword ptr [rsp],30
+ je 6f
+ lea rsi,[rip+ins_comma]
+ mov ecx,2
+ call ins_text
+ mov al,123
+ call ins_char
+ mov rdi,[rsp+8]
+ mov rdi,[rdi+8]
+ mov rdi,[rdi+8]
+ call ins_int
+ lea rsi,[rip+ins_comma]
+ mov ecx,2
+ call ins_text
+ mov rdi,[rsp+8]
+ mov rdi,[rdi+8]
+ mov rdi,[rdi+16]
+ call ins_int
+ mov al,125
+ call ins_char
+6:
+ add rsp,16
+ mov al,41
+ jmp ins_char
+ins_far_utc:
+ lea rsi,[rip+ins_datetime]
+ mov ecx,10
+ call ins_text
+ mov rdi,[rsp+8]
+ call ins_day
+ mov al,32
+ call ins_char
+ mov rdi,[rsp+8]
+ add rdi,24
+ call ins_clock
+ mov al,90
+ call ins_char
+ add rsp,16
+ mov al,62
  jmp ins_char
 ins_zoned:
  lea rsi,[rip+ins_datetime]
@@ -2629,24 +2702,63 @@ ins_struct:
  call ins_count
  jmp ins_text
 0:
-# URI.parse keeps the raw authority. URI.new and a relative path have
-# none. Elixir omits just that nil field from inspection. Remember its
-# address so skipping it spends neither a field nor a comma.
+# A requirement of the library is written as the call that makes it,
+# Version.parse_requirement!("~> 1.2"), its source as it stands.
+ cmp byte ptr [rdx],19
+ jne 7f
+ push rdi
+ push rdx
+ lea rsi,[rdx+1]
+ lea rdi,[rip+ins_requirement_name]
+ mov ecx,19
+ repe cmpsb
+ pop rdx
+ pop rdi
+ je ins_requirement
+7:
+# The fields Elixir leaves out of a library struct, a bit each by the
+# field's index: a URI's authority that is nil (URI.parse keeps the raw
+# authority; URI.new and a relative path have none), a Version's pre that
+# is empty and its build that is nil. A field left out spends neither the
+# limit nor a comma.
  xor eax,eax
  cmp dword ptr [rdx],0x49525503
  jne 2f
  cmp byte ptr [rdx+4],8
- jne 2f
- mov rax,[rdi+16]
- test rax,rax
+ jne 4f
+ mov rcx,[rdi+16]
+ test rcx,rcx
  jz 3f
- cmp rax,0x400000
- je 3f
- xor eax,eax
- jmp 2f
+ cmp rcx,0x400000
+ jne 4f
 3:
- lea rax,[rdi+16]
+ mov eax,2
+ jmp 4f
 2:
+ cmp dword ptr [rdx],0x72655607
+ jne 4f
+ cmp dword ptr [rdx+4],0x6e6f6973
+ jne 4f
+ cmp byte ptr [rdx+8],5
+ jne 4f
+ mov rcx,[rdi+32]
+ mov rcx,[rcx]
+ test rcx,rcx
+ jnz 5f
+ mov eax,8
+5:
+ mov rcx,[rdi+40]
+ test rcx,rcx
+ jz 6f
+ cmp rcx,0x400000
+ jne 4f
+6:
+ add eax,16
+4:
+# On the stack from here: the fields' names and nodes, the count left,
+# where the next field is, whether one was written, and the mask.
+ push rax
+ xor eax,eax
  push rax
  push rdi
  push rdx
@@ -2668,17 +2780,28 @@ ins_struct:
  push rcx
  push rsi
 1:
- mov rax,[rsp+24]
- cmp rax,[rsp+16]
- jne 4f
+ mov rax,[rsp+32]
+ mov rcx,rax
+ shr rcx,1
+ mov [rsp+32],rcx
+ and eax,1
+ test eax,eax
+ jz 4f
  mov rsi,[rsp]
  call ins_count
  add rsi,rcx
  call ins_next
  mov [rsp],rsi
- add qword ptr [rsp+16],8
- dec qword ptr [rsp+8]
+ jmp 7f
 4:
+ cmp qword ptr [rsp+24],0
+ je 5f
+ lea rsi,[rip+ins_comma]
+ mov ecx,2
+ call ins_text
+5:
+ mov eax,1
+ mov [rsp+24],rax
  call ins_spend
  test eax,eax
  jz 8f
@@ -2696,23 +2819,35 @@ ins_struct:
  mov rsi,[rsp]
  call ins_next
  mov [rsp],rsi
+7:
  add qword ptr [rsp+16],8
  dec qword ptr [rsp+8]
- jz 8f
- lea rsi,[rip+ins_comma]
- mov ecx,2
- call ins_text
- jmp 1b
+ jnz 1b
 8:
  add rsp,24
 9:
- add rsp,8
+ add rsp,16
  mov al,125
  jmp ins_char
+ins_requirement:
+ push rdi
+ lea rsi,[rip+ins_requirement_call]
+ mov ecx,28
+ call ins_text
+ pop rdi
+ mov rsi,[rdi+8]
+ mov rcx,[rsi]
+ add rsi,8
+ call ins_text
+ lea rsi,[rip+ins_requirement_end]
+ mov ecx,2
+ jmp ins_text
 # The library's Duration (37) as Elixir writes it: %Duration{hour: 2}, of
 # its seven whole amounts after the struct's count only those that are not
 # zero, then the microseconds, the address of the pair {value, precision},
 # unless both are 0: %Duration{microsecond: {5, 3}}.
+# Each amount written spends the limit as a
+# field does, and the pair's two numbers as a tuple's.
 ins_duration:
  add rdi,8
  push rdi
@@ -2737,18 +2872,21 @@ ins_duration:
  mov [rsp+16],rsi
  jmp 4f
 2:
- cmp qword ptr [rsp+8],0
- je 3f
  push rsi
  push rcx
+ cmp qword ptr [rsp+24],0
+ je 3f
  lea rsi,[rip+ins_comma]
  mov ecx,2
  call ins_text
- pop rcx
- pop rsi
 3:
  mov eax,1
- mov [rsp+8],rax
+ mov [rsp+24],rax
+ call ins_spend
+ pop rcx
+ pop rsi
+ test eax,eax
+ jz 8f
  call ins_text
  mov [rsp+16],rsi
  lea rsi,[rip+ins_colon]
@@ -2772,6 +2910,9 @@ ins_duration:
  mov ecx,2
  call ins_text
 5:
+ call ins_spend
+ test eax,eax
+ jz 8f
  mov rsi,[rsp+16]
  movzx ecx,byte ptr [rsi]
  inc rsi
@@ -2781,6 +2922,9 @@ ins_duration:
  call ins_text
  mov al,123
  call ins_char
+ call ins_spend
+ test eax,eax
+ jz 6f
  mov rdi,[rsp+24]
  mov rdi,[rdi]
  mov rdi,[rdi+8]
@@ -2788,10 +2932,14 @@ ins_duration:
  lea rsi,[rip+ins_comma]
  mov ecx,2
  call ins_text
+ call ins_spend
+ test eax,eax
+ jz 6f
  mov rdi,[rsp+24]
  mov rdi,[rdi]
  mov rdi,[rdi+16]
  call ins_int
+6:
  mov al,125
  call ins_char
 8:
@@ -2961,9 +3109,8 @@ ins_alone:
  pop rdx
  pop rdi
  call ins_count
- add rdi,16
- mov r8d,1
- jmp ins_seq
+ mov rdi,[rdi+16]
+ jmp ins
 # JSON's first variant, null, is nil; any other is the value it holds,
 # behind the variant's name, written as that value is, so that it counts
 # toward a limit only as the value does. RDI is the value, RSI the
@@ -3127,6 +3274,11 @@ ins_id_ranges:
 ins_utc: .ascii "Etc/UTC"
 ins_letters: .ascii "DTNU"
 ins_datetime: .ascii "#DateTime<"
+ins_date_new: .ascii "Date.new!("
+ins_naive_new: .ascii "NaiveDateTime.new!("
+ins_requirement_name: .ascii "Version.Requirement"
+ins_requirement_call: .ascii "Version.parse_requirement!(\""
+ins_requirement_end: .ascii "\")"
 ins_dots: .ascii ".."
 ins_ellipsis: .ascii "..."
 ins_infinity: .ascii "infinity"
