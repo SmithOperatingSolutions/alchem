@@ -90,6 +90,10 @@ defmodule Main do
     end)
     show(fn ->
       l = ["a"]
+      inspect(String.to_float(Enum.at(l, 3)))
+    end)
+    show(fn ->
+      l = ["a"]
       inspect(String.trim(Enum.at(l, 3)))
     end)
     show(fn ->
@@ -124,14 +128,14 @@ defmodule Main do
       l = ["a"]
       inspect(String.slice(Enum.at(l, 3), 0..1))
     end)
-    show(fn ->
-      l = ["a"]
-      inspect(String.at(Enum.at(l, 3), 0))
-    end)
     :ok
   end
 
   def str_text_at_2() do
+    show(fn ->
+      l = ["a"]
+      inspect(String.at(Enum.at(l, 3), 0))
+    end)
     show(fn ->
       l = ["a"]
       inspect(String.reverse(Enum.at(l, 3)))
@@ -208,14 +212,14 @@ defmodule Main do
       l = ["a"]
       inspect(String.trim_trailing(Enum.at(l, 3)))
     end)
-    show(fn ->
-      l = ["a"]
-      inspect("#{Enum.at(l, 3)}")
-    end)
     :ok
   end
 
   def str_text_at_3() do
+    show(fn ->
+      l = ["a"]
+      inspect("#{Enum.at(l, 3)}")
+    end)
     show(fn ->
       l = ["a"]
       inspect("a#{Enum.at(l, 3)}b")
@@ -266,11 +270,11 @@ defmodule Main do
     end)
     show(fn ->
       l = ["a"]
-      inspect(Enum.map_join(["a", "b"], Enum.at(l, 3), fn x -> x end))
+      inspect(Enum.map_join([Enum.at(l, 3), "a"], ",", fn x -> x end))
     end)
     show(fn ->
       l = ["a"]
-      inspect(Atom.to_string(String.to_atom(Enum.at(l, 3))))
+      inspect(Enum.map_join(["a", "b"], Enum.at(l, 3), fn x -> x end))
     end)
     show(fn ->
       l = ["a"]
@@ -290,11 +294,19 @@ defmodule Main do
   def str_text_present() do
     show(fn ->
       l = ["a"]
-      inspect(String.slice(Enum.at(l, 0), 0, 1))
+      inspect(byte_size(Enum.at(l, 0)))
     end)
     show(fn ->
       l = ["a"]
-      inspect(Path.extname(Enum.at(l, 0)))
+      inspect(String.normalize(Enum.at(l, 0), :nfc))
+    end)
+    show(fn ->
+      l = ["a"]
+      inspect(Enum.map_join([Enum.at(l, 0), "a"], ",", fn x -> x end))
+    end)
+    show(fn ->
+      l = ["a"]
+      inspect(Enum.map_join(["a", "b"], Enum.at(l, 0), fn x -> x end))
     end)
     :ok
   end

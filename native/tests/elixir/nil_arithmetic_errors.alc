@@ -46,6 +46,10 @@ defmodule Main do
     end)
     show(fn ->
       l = [1.5]
+      inspect(-Enum.at(l, 3))
+    end)
+    show(fn ->
+      l = [1.5]
       inspect(abs(Enum.at(l, 3)))
     end)
     show(fn ->
@@ -66,10 +70,6 @@ defmodule Main do
     end)
     show(fn ->
       l = [1.5]
-      inspect(trunc(Enum.at(l, 3)))
-    end)
-    show(fn ->
-      l = [1.5]
       inspect(Enum.at(l, 3) ** 2)
     end)
     show(fn ->
@@ -83,10 +83,6 @@ defmodule Main do
     show(fn ->
       l = [1.5]
       inspect("#{Enum.at(l, 3)}")
-    end)
-    show(fn ->
-      l = [1.5]
-      inspect(to_string(Enum.at(l, 3)))
     end)
     show(fn ->
       l = [1.5]
@@ -120,22 +116,18 @@ defmodule Main do
       l = [1.5]
       inspect(Enum.at(l, 3) || 0.0)
     end)
+    show(fn ->
+      l = [1.5]
+      inspect((Enum.at(l, 3) || 0.0) + 1.0)
+    end)
     :ok
   end
 
   def float_arithmetic_at_2() do
     show(fn ->
       l = [1.5]
-      inspect((Enum.at(l, 3) || 0.0) + 1.0)
-    end)
-    show(fn ->
-      l = [1.5]
       inspect(case Enum.at(l, 3) do x when x > 1.0 -> :big
         _ -> :small end)
-    end)
-    show(fn ->
-      l = [1.5]
-      inspect(Enum.at(l, 3) |> Float.round(1))
     end)
     show(fn ->
       l = [1.5]
@@ -151,11 +143,7 @@ defmodule Main do
   def float_arithmetic_present() do
     show(fn ->
       l = [1.5]
-      inspect(Enum.at(l, 0) / 2)
-    end)
-    show(fn ->
-      l = [1.5]
-      inspect(Enum.at(l, 0) + 1)
+      inspect(is_number(Enum.at(l, 0)))
     end)
     :ok
   end

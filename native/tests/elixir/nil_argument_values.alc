@@ -7,10 +7,47 @@ defmodule Main do
     end
   end
 
-  def int_collection_at() do
+  def int_collection_at_1() do
     show(fn ->
       l = [1, 2]
       inspect([Enum.at(l, 5)])
+    end)
+    show(fn ->
+      l = [1, 2]
+      inspect(Enum.at(l, 5) in 1..3)
+    end)
+    show(fn ->
+      l = [1, 2]
+      inspect(Enum.member?(1..3, Enum.at(l, 5)))
+    end)
+    show(fn ->
+      l = [1, 2]
+      inspect(Map.get(%{1 => "x"}, Enum.at(l, 5), "d"))
+    end)
+    show(fn ->
+      l = [1, 2]
+      inspect(Map.has_key?(%{1 => 2}, Enum.at(l, 5)))
+    end)
+    show(fn ->
+      l = [1, 2]
+      inspect(Map.delete(%{1 => 2}, Enum.at(l, 5)))
+    end)
+    show(fn ->
+      l = [1, 2]
+      inspect(Map.fetch(%{1 => 2}, Enum.at(l, 5)))
+    end)
+    show(fn ->
+      l = [1, 2]
+      m2 = %{1 => 2}
+      inspect(m2[Enum.at(l, 5)])
+    end)
+    show(fn ->
+      l = [1, 2]
+      inspect(Enum.at(l, 5) + length([1, 2]))
+    end)
+    show(fn ->
+      l = [1, 2]
+      inspect(Enum.at(l, 5) * String.length("ab") + 1)
     end)
     show(fn ->
       l = [1, 2]
@@ -30,11 +67,19 @@ defmodule Main do
     end)
     show(fn ->
       l = [1, 2]
-      inspect(Enum.sum([Enum.at(l, 5), 1]))
+      inspect(Enum.join([Enum.at(l, 5), 1], ","))
     end)
     show(fn ->
       l = [1, 2]
-      inspect(Enum.join([Enum.at(l, 5), 1], ","))
+      inspect(Enum.map_join([Enum.at(l, 5), 1], ",", fn x -> x end))
+    end)
+    show(fn ->
+      l = [1, 2]
+      inspect(Enum.member?([1], Enum.at(l, 5)))
+    end)
+    show(fn ->
+      l = [1, 2]
+      inspect(Enum.at(l, 5) in [1, 2])
     end)
     show(fn ->
       l = [1, 2]
@@ -44,6 +89,10 @@ defmodule Main do
       l = [1, 2]
       inspect(Enum.drop([1, 2], Enum.at(l, 5)))
     end)
+    :ok
+  end
+
+  def int_collection_at_2() do
     show(fn ->
       l = [1, 2]
       inspect(Enum.at([1, 2], Enum.at(l, 5)))
@@ -55,6 +104,10 @@ defmodule Main do
     show(fn ->
       l = [1, 2]
       inspect(List.duplicate(0, Enum.at(l, 5)))
+    end)
+    show(fn ->
+      l = [1, 2]
+      inspect(List.delete([1, 2], Enum.at(l, 5)))
     end)
     show(fn ->
       l = [1, 2]
@@ -71,6 +124,14 @@ defmodule Main do
     show(fn ->
       l = [1, 2]
       inspect(Enum.sort([Enum.at(l, 5), 1, nil, 3]))
+    end)
+    show(fn ->
+      l = [1, 2]
+      inspect(Map.get(%{1 => 2}, Enum.at(l, 5)))
+    end)
+    show(fn ->
+      l = [1, 2]
+      inspect(Map.fetch!(%{1 => 2}, Enum.at(l, 5)))
     end)
     show(fn ->
       l = [1, 2]
@@ -91,6 +152,14 @@ defmodule Main do
     end)
     show(fn ->
       l = [1, 2]
+      inspect(with x when x + 1 > 2 <- Enum.at(l, 5) do
+        :big
+        else
+        _ -> :small
+        end)
+    end)
+    show(fn ->
+      l = [1, 2]
       inspect(case Enum.at(l, 5) do 1 -> :one
         _ -> :other end)
     end)
@@ -101,8 +170,8 @@ defmodule Main do
     end)
     show(fn ->
       l = [1, 2]
-      inspect(case Enum.at(l, 5) do x when is_integer(x) -> :int
-        _ -> :other end)
+      inspect(case Enum.at(l, 5) do x when x == nil -> :none
+        _ -> :some end)
     end)
     show(fn ->
       l = [1, 2]
@@ -124,7 +193,7 @@ defmodule Main do
   def int_call_at() do
     show(fn ->
       l = [1, 2]
-      inspect(Enum.at(l, 5) |> Integer.to_string())
+      inspect(then(Enum.at(l, 5), fn x -> x + 1 end))
     end)
     :ok
   end
@@ -132,8 +201,8 @@ defmodule Main do
   def int_match_idx() do
     show(fn ->
       m = %{"a" => 1}
-      inspect(case m["b"] do x when x > 1 -> :big
-        _ -> :small end)
+      inspect(case m["b"] do nil -> :none
+        x -> x end)
     end)
     :ok
   end
@@ -141,8 +210,8 @@ defmodule Main do
   def int_match_get() do
     show(fn ->
       m = %{"a" => 1}
-      inspect(case Map.get(m, "b") do x when x > 1 -> :big
-        _ -> :small end)
+      inspect(case Map.get(m, "b") do nil -> :none
+        x -> x end)
     end)
     :ok
   end
@@ -150,8 +219,8 @@ defmodule Main do
   def int_match_kw() do
     show(fn ->
       kw = [a: 1]
-      inspect(case kw[:b] do x when x > 1 -> :big
-        _ -> :small end)
+      inspect(case kw[:b] do nil -> :none
+        x -> x end)
     end)
     :ok
   end
@@ -159,8 +228,8 @@ defmodule Main do
   def int_match_kwget() do
     show(fn ->
       kw = [a: 1]
-      inspect(case Keyword.get(kw, :b) do x when x > 1 -> :big
-        _ -> :small end)
+      inspect(case Keyword.get(kw, :b) do nil -> :none
+        x -> x end)
     end)
     :ok
   end
@@ -168,8 +237,8 @@ defmodule Main do
   def int_match_find() do
     show(fn ->
       l = [1, 2]
-      inspect(case Enum.find(l, fn x -> x > 5 end) do x when x > 1 -> :big
-        _ -> :small end)
+      inspect(case Enum.find(l, fn x -> x > 5 end) do nil -> :none
+        x -> x end)
     end)
     :ok
   end
@@ -177,16 +246,48 @@ defmodule Main do
   def int_match_first() do
     show(fn ->
       l = [1, 2]
-      inspect(case List.first(Enum.drop(l, 5)) do x when x > 1 -> :big
-        _ -> :small end)
+      inspect(case List.first(Enum.drop(l, 5)) do nil -> :none
+        x -> x end)
     end)
     :ok
   end
 
-  def atom_atom_at() do
+  def atom_atom_at_1() do
     show(fn ->
       l = [:a]
       inspect(Atom.to_string(Enum.at(l, 3)))
+    end)
+    show(fn ->
+      l = [:a]
+      inspect(Keyword.delete([a: 1], Enum.at(l, 3)))
+    end)
+    show(fn ->
+      l = [:a]
+      inspect(Keyword.has_key?([a: 1], Enum.at(l, 3)))
+    end)
+    show(fn ->
+      l = [:a]
+      inspect(Keyword.pop([a: 1], Enum.at(l, 3)))
+    end)
+    show(fn ->
+      l = [:a]
+      inspect(Map.get(%{a: 1, nil: 2}, Enum.at(l, 3)))
+    end)
+    show(fn ->
+      l = [:a]
+      inspect(Map.has_key?(%{a: 1}, Enum.at(l, 3)))
+    end)
+    show(fn ->
+      l = [:a]
+      inspect(Map.delete(%{a: 1}, Enum.at(l, 3)))
+    end)
+    show(fn ->
+      l = [:a]
+      inspect(Enum.map_join([Enum.at(l, 3), :b], ",", fn x -> x end))
+    end)
+    show(fn ->
+      l = [:a]
+      inspect(Enum.join([Enum.at(l, 3), :b], ","))
     end)
     show(fn ->
       l = [:a]
@@ -194,11 +295,11 @@ defmodule Main do
     end)
     show(fn ->
       l = [:a]
-      inspect(Enum.at(l, 3) == :a)
+      inspect(Enum.at(l, 3) != :a)
     end)
     show(fn ->
       l = [:a]
-      inspect(Enum.at(l, 3) != :a)
+      inspect(is_atom(Enum.at(l, 3)))
     end)
     show(fn ->
       l = [:a]
@@ -220,19 +321,35 @@ defmodule Main do
     end)
     show(fn ->
       l = [:a]
+      inspect(Map.get(%{a: 1}, Enum.at(l, 3)))
+    end)
+    show(fn ->
+      l = [:a]
+      inspect(Map.fetch!(%{a: 1}, Enum.at(l, 3)))
+    end)
+    show(fn ->
+      l = [:a]
       inspect([Enum.at(l, 3)])
     end)
     show(fn ->
       l = [:a]
       inspect([Enum.at(l, 3), :b])
     end)
+    :ok
+  end
+
+  def atom_atom_at_2() do
     show(fn ->
       l = [:a]
       inspect({Enum.at(l, 3), :b})
     end)
     show(fn ->
       l = [:a]
-      inspect(Enum.join([Enum.at(l, 3), :b], ","))
+      inspect(Enum.at(l, 3) in [:a, :b])
+    end)
+    show(fn ->
+      l = [:a]
+      inspect(Enum.member?([:a], Enum.at(l, 3)))
     end)
     show(fn ->
       l = [:a]
@@ -275,18 +392,86 @@ defmodule Main do
       g0 = Enum.at(l, 3)
       inspect([g0] |> length())
     end)
-    show(fn ->
-      l = [fn x -> x + 1 end]
-      g0 = Enum.at(l, 3)
-      inspect(Enum.sort_by([1], g0))
-    end)
     :ok
   end
 
   def int_collection_present() do
     show(fn ->
       l = [1, 2]
-      inspect(Enum.sum([Enum.at(l, 0), 1]))
+      inspect(Enum.at(l, 0) in 1..3)
+    end)
+    show(fn ->
+      l = [1, 2]
+      inspect(Enum.member?(1..3, Enum.at(l, 0)))
+    end)
+    show(fn ->
+      l = [1, 2]
+      inspect(Map.get(%{1 => "x"}, Enum.at(l, 0), "d"))
+    end)
+    show(fn ->
+      l = [1, 2]
+      inspect(Map.has_key?(%{1 => 2}, Enum.at(l, 0)))
+    end)
+    show(fn ->
+      l = [1, 2]
+      inspect(Map.delete(%{1 => 2}, Enum.at(l, 0)))
+    end)
+    show(fn ->
+      l = [1, 2]
+      inspect(Map.fetch(%{1 => 2}, Enum.at(l, 0)))
+    end)
+    show(fn ->
+      l = [1, 2]
+      m2 = %{1 => 2}
+      inspect(m2[Enum.at(l, 0)])
+    end)
+    show(fn ->
+      l = [1, 2]
+      inspect(Enum.at(l, 0) + length([1, 2]))
+    end)
+    show(fn ->
+      l = [1, 2]
+      inspect(Enum.at(l, 0) * String.length("ab") + 1)
+    end)
+    show(fn ->
+      l = [1, 2]
+      inspect([0] ++ [Enum.at(l, 0)])
+    end)
+    show(fn ->
+      l = [1, 2]
+      inspect(Enum.map_join([Enum.at(l, 0), 1], ",", fn x -> x end))
+    end)
+    show(fn ->
+      l = [1, 2]
+      inspect(Enum.member?([1], Enum.at(l, 0)))
+    end)
+    show(fn ->
+      l = [1, 2]
+      inspect(Enum.at(l, 0) in [1, 2])
+    end)
+    show(fn ->
+      l = [1, 2]
+      inspect(Map.put(%{"x" => 1}, "k", Enum.at(l, 0)))
+    end)
+    show(fn ->
+      l = [1, 2]
+      inspect(List.delete([1, 2], Enum.at(l, 0)))
+    end)
+    show(fn ->
+      l = [1, 2]
+      inspect(Map.get(%{1 => 2}, Enum.at(l, 0)))
+    end)
+    show(fn ->
+      l = [1, 2]
+      inspect(Map.fetch!(%{1 => 2}, Enum.at(l, 0)))
+    end)
+    show(fn ->
+      l = [1, 2]
+      inspect(Enum.sum(Enum.map([1], fn _ -> Enum.at(l, 0) end)))
+    end)
+    show(fn ->
+      l = [1, 2]
+      inspect(Map.get(%{"a" => 1}, "b", Enum.at(l, 0)))
     end)
     :ok
   end
@@ -294,8 +479,11 @@ defmodule Main do
   def int_match_present() do
     show(fn ->
       l = [1, 2]
-      {a, b} = {Enum.at(l, 0), 2}
-      inspect(a + b)
+      inspect(with x when x + 1 > 2 <- Enum.at(l, 0) do
+        :big
+        else
+        _ -> :small
+        end)
     end)
     :ok
   end
@@ -303,13 +491,50 @@ defmodule Main do
   def atom_presentom_present() do
     show(fn ->
       l = [:a]
-      inspect(Enum.at(l, 0) === nil)
+      inspect(Keyword.has_key?([a: 1], Enum.at(l, 0)))
+    end)
+    show(fn ->
+      l = [:a]
+      inspect(Map.get(%{a: 1, nil: 2}, Enum.at(l, 0)))
+    end)
+    show(fn ->
+      l = [:a]
+      inspect(Map.has_key?(%{a: 1}, Enum.at(l, 0)))
+    end)
+    show(fn ->
+      l = [:a]
+      inspect(Map.delete(%{a: 1}, Enum.at(l, 0)))
+    end)
+    show(fn ->
+      l = [:a]
+      inspect(Enum.map_join([Enum.at(l, 0), :b], ",", fn x -> x end))
+    end)
+    show(fn ->
+      l = [:a]
+      inspect(Map.get(%{a: 1}, Enum.at(l, 0)))
+    end)
+    show(fn ->
+      l = [:a]
+      inspect(Map.fetch!(%{a: 1}, Enum.at(l, 0)))
+    end)
+    show(fn ->
+      l = [:a]
+      inspect(Enum.at(l, 0) in [:a, :b])
+    end)
+    show(fn ->
+      l = [:a]
+      inspect(Enum.member?([:a], Enum.at(l, 0)))
+    end)
+    show(fn ->
+      l = [:a]
+      inspect(Enum.at(l, 0) == :nil)
     end)
     :ok
   end
 
   def main() do
-    int_collection_at()
+    int_collection_at_1()
+    int_collection_at_2()
     int_match_at()
     int_call_at()
     int_match_idx()
@@ -318,7 +543,8 @@ defmodule Main do
     int_match_kwget()
     int_match_find()
     int_match_first()
-    atom_atom_at()
+    atom_atom_at_1()
+    atom_atom_at_2()
     fn_call_at()
     int_collection_present()
     int_match_present()
