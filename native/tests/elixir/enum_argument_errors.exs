@@ -1,504 +1,192 @@
 defmodule Main do
+  def show(f) do
+    try do
+      IO.puts(f.())
+    rescue
+      e -> IO.inspect({e.__struct__, Exception.message(e)})
+    end
+  end
+
   def chunks() do
-    try do
-      IO.inspect(Enum.chunk_every([1, 2, 3], 0))
-    rescue
-      e -> IO.inspect({e.__struct__, Exception.message(e)})
-    end
+    show(fn -> inspect(Enum.chunk_every([1, 2, 3], 0), pretty: true) end)
 
-    try do
-      IO.inspect(Enum.chunk_every([1, 2, 3], 2, 0))
-    rescue
-      e -> IO.inspect({e.__struct__, Exception.message(e)})
-    end
+    show(fn -> inspect(Enum.chunk_every([1, 2, 3], 2, 0), pretty: true) end)
 
-    try do
-      IO.inspect(Enum.chunk_every([1, 2, 3], -1, 1, :discard))
-    rescue
-      e -> IO.inspect({e.__struct__, Exception.message(e)})
-    end
+    show(fn -> inspect(Enum.chunk_every([1, 2, 3], -1, 1, :discard), pretty: true) end)
 
-    try do
-      IO.inspect(Enum.chunk_every([1, 2, 3], 0, 2, [0]))
-    rescue
-      e -> IO.inspect({e.__struct__, Exception.message(e)})
-    end
+    show(fn -> inspect(Enum.chunk_every([1, 2, 3], 0, 2, [0]), pretty: true) end)
 
-    try do
-      IO.inspect(Enum.chunk_every(1..5, 0))
-    rescue
-      e -> IO.inspect({e.__struct__, Exception.message(e)})
-    end
+    show(fn -> inspect(Enum.chunk_every(1..5, 0), pretty: true) end)
 
-    try do
-      IO.inspect(Enum.chunk_every(1..5, 2, 0))
-    rescue
-      e -> IO.inspect({e.__struct__, Exception.message(e)})
-    end
+    show(fn -> inspect(Enum.chunk_every(1..5, 2, 0), pretty: true) end)
 
-    try do
-      IO.inspect(Enum.chunk_every(1..5, 0, 2, [0]))
-    rescue
-      e -> IO.inspect({e.__struct__, Exception.message(e)})
-    end
+    show(fn -> inspect(Enum.chunk_every(1..5, 0, 2, [0]), pretty: true) end)
 
-    try do
-      IO.inspect(Enum.chunk_every(1..5, 2, 2, [0]))
-    rescue
-      e -> IO.inspect({e.__struct__, Exception.message(e)})
-    end
+    show(fn -> inspect(Enum.chunk_every(1..5, 2, 2, [0]), pretty: true) end)
 
-    try do
-      IO.inspect(Enum.chunk_every(Stream.map([1], fn x -> x end), 2, 0))
-    rescue
-      e -> IO.inspect({e.__struct__, Exception.message(e)})
-    end
+    show(fn -> inspect(Enum.chunk_every(Stream.map([1], fn x -> x end), 2, 0), pretty: true) end)
 
-    try do
-      IO.inspect(Enum.chunk_every(Stream.map([1, 2, 3], fn x -> x end), 2))
-    rescue
-      e -> IO.inspect({e.__struct__, Exception.message(e)})
-    end
+    show(fn -> inspect(Enum.chunk_every(Stream.map([1, 2, 3], fn x -> x end), 2), pretty: true) end)
 
-    try do
-      IO.inspect(Enum.chunk_every(MapSet.new([1]), 0))
-    rescue
-      e -> IO.inspect({e.__struct__, Exception.message(e)})
-    end
+    show(fn -> inspect(Enum.chunk_every(MapSet.new([1]), 0), pretty: true) end)
 
-    try do
-      IO.inspect(Enum.chunk_every(%{a: 1}, 0))
-    rescue
-      e -> IO.inspect({e.__struct__, Exception.message(e)})
-    end
+    show(fn -> inspect(Enum.chunk_every(%{a: 1}, 0), pretty: true) end)
 
-    try do
-      IO.inspect(Enum.chunk_every([], 0))
-    rescue
-      e -> IO.inspect({e.__struct__, Exception.message(e)})
-    end
+    show(fn -> inspect(Enum.chunk_every([], 0), pretty: true) end)
 
-    try do
-      IO.inspect(Enum.chunk_every(1..0//1, 0))
-    rescue
-      e -> IO.inspect({e.__struct__, Exception.message(e)})
-    end
+    show(fn -> inspect(Enum.chunk_every(1..0//1, 0), pretty: true) end)
 
-    try do
-      IO.inspect(Enum.chunk_every(%{}, 0))
-    rescue
-      e -> IO.inspect({e.__struct__, Exception.message(e)})
-    end
+    show(fn -> inspect(Enum.chunk_every(%{}, 0), pretty: true) end)
 
     :ok
   end
 
   def steps() do
-    try do
-      IO.inspect(Enum.map_every([1, 2], -1, fn x -> x end))
-    rescue
-      e -> IO.inspect({e.__struct__, Exception.message(e)})
-    end
+    show(fn -> inspect(Enum.map_every([1, 2], -1, fn x -> x end), pretty: true) end)
 
-    try do
-      IO.inspect(Enum.take_every([1, 2], -1))
-    rescue
-      e -> IO.inspect({e.__struct__, Exception.message(e)})
-    end
+    show(fn -> inspect(Enum.take_every([1, 2], -1), pretty: true) end)
 
-    try do
-      IO.inspect(Enum.drop_every([1, 2], -1))
-    rescue
-      e -> IO.inspect({e.__struct__, Exception.message(e)})
-    end
+    show(fn -> inspect(Enum.drop_every([1, 2], -1), pretty: true) end)
 
-    try do
-      IO.inspect(Enum.take_random([1, 2], -1))
-    rescue
-      e -> IO.inspect({e.__struct__, Exception.message(e)})
-    end
+    show(fn -> inspect(Enum.take_random([1, 2], -1), pretty: true) end)
 
-    try do
-      IO.inspect(Enum.take_random(1..3, -1))
-    rescue
-      e -> IO.inspect({e.__struct__, Exception.message(e)})
-    end
+    show(fn -> inspect(Enum.take_random(1..3, -1), pretty: true) end)
 
-    try do
-      IO.inspect(Enum.take_random(%{a: 1}, -1))
-    rescue
-      e -> IO.inspect({e.__struct__, Exception.message(e)})
-    end
+    show(fn -> inspect(Enum.take_random(%{a: 1}, -1), pretty: true) end)
 
-    try do
-      IO.inspect(Enum.take_random([1, 2], 0))
-    rescue
-      e -> IO.inspect({e.__struct__, Exception.message(e)})
-    end
+    show(fn -> inspect(Enum.take_random([1, 2], 0), pretty: true) end)
 
-    try do
-      IO.inspect(Enum.map_every([], -1, fn x -> x end))
-    rescue
-      e -> IO.inspect({e.__struct__, Exception.message(e)})
-    end
+    show(fn -> inspect(Enum.map_every([], -1, fn x -> x end), pretty: true) end)
 
-    try do
-      IO.inspect(Enum.take_every([], -1))
-    rescue
-      e -> IO.inspect({e.__struct__, Exception.message(e)})
-    end
+    show(fn -> inspect(Enum.take_every([], -1), pretty: true) end)
 
-    try do
-      IO.inspect(Enum.drop_every([], -1))
-    rescue
-      e -> IO.inspect({e.__struct__, Exception.message(e)})
-    end
+    show(fn -> inspect(Enum.drop_every([], -1), pretty: true) end)
 
-    try do
-      IO.inspect(Enum.drop_every(%{}, -1))
-    rescue
-      e -> IO.inspect({e.__struct__, Exception.message(e)})
-    end
+    show(fn -> inspect(Enum.drop_every(%{}, -1), pretty: true) end)
 
-    try do
-      IO.inspect(Enum.drop_every(%{a: 1}, -1))
-    rescue
-      e -> IO.inspect({e.__struct__, Exception.message(e)})
-    end
+    show(fn -> inspect(Enum.drop_every(%{a: 1}, -1), pretty: true) end)
 
-    try do
-      IO.inspect(Enum.drop_every(1..0//1, -1))
-    rescue
-      e -> IO.inspect({e.__struct__, Exception.message(e)})
-    end
+    show(fn -> inspect(Enum.drop_every(1..0//1, -1), pretty: true) end)
 
-    try do
-      IO.inspect(Enum.drop_every(1..3, -1))
-    rescue
-      e -> IO.inspect({e.__struct__, Exception.message(e)})
-    end
+    show(fn -> inspect(Enum.drop_every(1..3, -1), pretty: true) end)
 
-    try do
-      IO.inspect(Enum.take_every(1..3, -1))
-    rescue
-      e -> IO.inspect({e.__struct__, Exception.message(e)})
-    end
+    show(fn -> inspect(Enum.take_every(1..3, -1), pretty: true) end)
 
-    try do
-      IO.inspect(Enum.map_every(1..3, -1, fn x -> x end))
-    rescue
-      e -> IO.inspect({e.__struct__, Exception.message(e)})
-    end
+    show(fn -> inspect(Enum.map_every(1..3, -1, fn x -> x end), pretty: true) end)
 
-    try do
-      IO.inspect(Enum.drop_every(Stream.map([1], fn x -> x end), -1))
-    rescue
-      e -> IO.inspect({e.__struct__, Exception.message(e)})
-    end
+    show(fn -> inspect(Enum.drop_every(Stream.map([1], fn x -> x end), -1), pretty: true) end)
 
-    try do
-      IO.inspect(Enum.take_every(MapSet.new([1]), -1))
-    rescue
-      e -> IO.inspect({e.__struct__, Exception.message(e)})
-    end
+    show(fn -> inspect(Enum.take_every(MapSet.new([1]), -1), pretty: true) end)
 
-    try do
-      IO.inspect(Enum.drop_every(1..5, 2))
-    rescue
-      e -> IO.inspect({e.__struct__, Exception.message(e)})
-    end
+    show(fn -> inspect(Enum.drop_every(1..5, 2), pretty: true) end)
 
-    try do
-      IO.inspect(Enum.take_every(1..5, 2))
-    rescue
-      e -> IO.inspect({e.__struct__, Exception.message(e)})
-    end
+    show(fn -> inspect(Enum.take_every(1..5, 2), pretty: true) end)
 
-    try do
-      IO.inspect(Enum.map_every(1..5, 2, fn x -> x * 10 end))
-    rescue
-      e -> IO.inspect({e.__struct__, Exception.message(e)})
-    end
+    show(fn -> inspect(Enum.map_every(1..5, 2, fn x -> x * 10 end), pretty: true) end)
 
-    try do
-      IO.inspect(Enum.take_random([], -1))
-    rescue
-      e -> IO.inspect({e.__struct__, Exception.message(e)})
-    end
+    show(fn -> inspect(Enum.take_random([], -1), pretty: true) end)
 
-    try do
-      IO.inspect(Enum.take_random(Stream.map([1], fn x -> x end), -1))
-    rescue
-      e -> IO.inspect({e.__struct__, Exception.message(e)})
-    end
+    show(fn -> inspect(Enum.take_random(Stream.map([1], fn x -> x end), -1), pretty: true) end)
 
     :ok
   end
 
   def slices() do
-    try do
-      IO.inspect(Enum.reverse_slice([1, 2, 3], -1, 2))
-    rescue
-      e -> IO.inspect({e.__struct__, Exception.message(e)})
-    end
+    show(fn -> inspect(Enum.reverse_slice([1, 2, 3], -1, 2), pretty: true) end)
 
-    try do
-      IO.inspect(Enum.reverse_slice([1, 2, 3], 1, -2))
-    rescue
-      e -> IO.inspect({e.__struct__, Exception.message(e)})
-    end
+    show(fn -> inspect(Enum.reverse_slice([1, 2, 3], 1, -2), pretty: true) end)
 
-    try do
-      IO.inspect(Enum.slice([1, 2, 3], 1, -1))
-    rescue
-      e -> IO.inspect({e.__struct__, Exception.message(e)})
-    end
+    show(fn -> inspect(Enum.slice([1, 2, 3], 1, -1), pretty: true) end)
 
-    try do
-      IO.inspect(Enum.slice(%{a: 1}, 0, -1))
-    rescue
-      e -> IO.inspect({e.__struct__, Exception.message(e)})
-    end
+    show(fn -> inspect(Enum.slice(%{a: 1}, 0, -1), pretty: true) end)
 
-    try do
-      IO.inspect(Enum.slice(1..5, 0, -1))
-    rescue
-      e -> IO.inspect({e.__struct__, Exception.message(e)})
-    end
+    show(fn -> inspect(Enum.slice(1..5, 0, -1), pretty: true) end)
 
-    try do
-      IO.inspect(Enum.slice(Stream.map([1], fn x -> x end), 0, -1))
-    rescue
-      e -> IO.inspect({e.__struct__, Exception.message(e)})
-    end
+    show(fn -> inspect(Enum.slice(Stream.map([1], fn x -> x end), 0, -1), pretty: true) end)
 
-    try do
-      IO.inspect(Enum.slice(MapSet.new([1]), 0, -1))
-    rescue
-      e -> IO.inspect({e.__struct__, Exception.message(e)})
-    end
+    show(fn -> inspect(Enum.slice(MapSet.new([1]), 0, -1), pretty: true) end)
 
-    try do
-      IO.inspect(Enum.slice([1, 2, 3], 2..0//-2))
-    rescue
-      e -> IO.inspect({e.__struct__, Exception.message(e)})
-    end
+    show(fn -> inspect(Enum.slice([1, 2, 3], 2..0//-2), pretty: true) end)
 
-    try do
-      IO.inspect(Enum.slide([1, 2, 3, 4], -6, 1))
-    rescue
-      e -> IO.inspect({e.__struct__, Exception.message(e)})
-    end
+    show(fn -> inspect(Enum.slide([1, 2, 3, 4], -6, 1), pretty: true) end)
 
-    try do
-      IO.inspect(Enum.slide([1, 2, 3, 4], 1, 3))
-    rescue
-      e -> IO.inspect({e.__struct__, Exception.message(e)})
-    end
+    show(fn -> inspect(Enum.slide([1, 2, 3, 4], 1, 3), pretty: true) end)
 
-    try do
-      IO.inspect(Enum.reverse_slice([], -1, 2))
-    rescue
-      e -> IO.inspect({e.__struct__, Exception.message(e)})
-    end
+    show(fn -> inspect(Enum.reverse_slice([], -1, 2), pretty: true) end)
 
-    try do
-      IO.inspect(Enum.reverse_slice(1..3, -1, 2))
-    rescue
-      e -> IO.inspect({e.__struct__, Exception.message(e)})
-    end
+    show(fn -> inspect(Enum.reverse_slice(1..3, -1, 2), pretty: true) end)
 
-    try do
-      IO.inspect(Enum.slice([], 1, -1))
-    rescue
-      e -> IO.inspect({e.__struct__, Exception.message(e)})
-    end
+    show(fn -> inspect(Enum.slice([], 1, -1), pretty: true) end)
 
-    try do
-      IO.inspect(Enum.slice(1..3, 2..0//-2))
-    rescue
-      e -> IO.inspect({e.__struct__, Exception.message(e)})
-    end
+    show(fn -> inspect(Enum.slice(1..3, 2..0//-2), pretty: true) end)
 
     :ok
   end
 
   def empties() do
-    try do
-      IO.inspect(Enum.reduce([], fn x, acc -> x + acc end))
-    rescue
-      e -> IO.inspect({e.__struct__, Exception.message(e)})
-    end
+    show(fn -> inspect(Enum.reduce([], fn x, acc -> x + acc end), pretty: true) end)
 
-    try do
-      IO.inspect(Enum.reduce(1..0//1, fn x, acc -> x + acc end))
-    rescue
-      e -> IO.inspect({e.__struct__, Exception.message(e)})
-    end
+    show(fn -> inspect(Enum.reduce(1..0//1, fn x, acc -> x + acc end), pretty: true) end)
 
-    try do
-      IO.inspect(Enum.max([]))
-    rescue
-      e -> IO.inspect({e.__struct__, Exception.message(e)})
-    end
+    show(fn -> inspect(Enum.max([]), pretty: true) end)
 
-    try do
-      IO.inspect(Enum.min([]))
-    rescue
-      e -> IO.inspect({e.__struct__, Exception.message(e)})
-    end
+    show(fn -> inspect(Enum.min([]), pretty: true) end)
 
-    try do
-      IO.inspect(Enum.max(1..0//1))
-    rescue
-      e -> IO.inspect({e.__struct__, Exception.message(e)})
-    end
+    show(fn -> inspect(Enum.max(1..0//1), pretty: true) end)
 
-    try do
-      IO.inspect(Enum.min_max([]))
-    rescue
-      e -> IO.inspect({e.__struct__, Exception.message(e)})
-    end
+    show(fn -> inspect(Enum.min_max([]), pretty: true) end)
 
-    try do
-      IO.inspect(Enum.max_by([], fn x -> x end))
-    rescue
-      e -> IO.inspect({e.__struct__, Exception.message(e)})
-    end
+    show(fn -> inspect(Enum.max_by([], fn x -> x end), pretty: true) end)
 
-    try do
-      IO.inspect(Enum.min_by([], fn x -> x end))
-    rescue
-      e -> IO.inspect({e.__struct__, Exception.message(e)})
-    end
+    show(fn -> inspect(Enum.min_by([], fn x -> x end), pretty: true) end)
 
-    try do
-      IO.inspect(Enum.min_max_by([], fn x -> x end))
-    rescue
-      e -> IO.inspect({e.__struct__, Exception.message(e)})
-    end
+    show(fn -> inspect(Enum.min_max_by([], fn x -> x end), pretty: true) end)
 
-    try do
-      IO.inspect(Enum.max([], fn a, b -> a >= b end))
-    rescue
-      e -> IO.inspect({e.__struct__, Exception.message(e)})
-    end
+    show(fn -> inspect(Enum.max([], fn a, b -> a >= b end), pretty: true) end)
 
-    try do
-      IO.inspect(Enum.min([], fn a, b -> a <= b end))
-    rescue
-      e -> IO.inspect({e.__struct__, Exception.message(e)})
-    end
+    show(fn -> inspect(Enum.min([], fn a, b -> a <= b end), pretty: true) end)
 
-    try do
-      IO.inspect(Enum.max(1..0//1, fn a, b -> a >= b end))
-    rescue
-      e -> IO.inspect({e.__struct__, Exception.message(e)})
-    end
+    show(fn -> inspect(Enum.max(1..0//1, fn a, b -> a >= b end), pretty: true) end)
 
-    try do
-      IO.inspect(Enum.min(1..0//1, fn a, b -> a <= b end))
-    rescue
-      e -> IO.inspect({e.__struct__, Exception.message(e)})
-    end
+    show(fn -> inspect(Enum.min(1..0//1, fn a, b -> a <= b end), pretty: true) end)
 
-    try do
-      IO.inspect(Enum.random([]))
-    rescue
-      e -> IO.inspect({e.__struct__, Exception.message(e)})
-    end
+    show(fn -> inspect(Enum.random([]), pretty: true) end)
 
-    try do
-      IO.inspect(Enum.random(1..0//1))
-    rescue
-      e -> IO.inspect({e.__struct__, Exception.message(e)})
-    end
+    show(fn -> inspect(Enum.random(1..0//1), pretty: true) end)
 
     :ok
   end
 
   def bounds() do
-    try do
-      IO.inspect(Enum.fetch!([], 0))
-    rescue
-      e -> IO.inspect({e.__struct__, Exception.message(e)})
-    end
+    show(fn -> inspect(Enum.fetch!([], 0), pretty: true) end)
 
-    try do
-      IO.inspect(Enum.fetch!([1, 2], 5))
-    rescue
-      e -> IO.inspect({e.__struct__, Exception.message(e)})
-    end
+    show(fn -> inspect(Enum.fetch!([1, 2], 5), pretty: true) end)
 
-    try do
-      IO.inspect(Enum.fetch!([1, 2], -5))
-    rescue
-      e -> IO.inspect({e.__struct__, Exception.message(e)})
-    end
+    show(fn -> inspect(Enum.fetch!([1, 2], -5), pretty: true) end)
 
-    try do
-      IO.inspect(Enum.fetch!(1..3, 7))
-    rescue
-      e -> IO.inspect({e.__struct__, Exception.message(e)})
-    end
+    show(fn -> inspect(Enum.fetch!(1..3, 7), pretty: true) end)
 
-    try do
-      IO.inspect(Enum.fetch!(%{a: 1}, 7))
-    rescue
-      e -> IO.inspect({e.__struct__, Exception.message(e)})
-    end
+    show(fn -> inspect(Enum.fetch!(%{a: 1}, 7), pretty: true) end)
 
-    try do
-      IO.inspect(Enum.fetch!(MapSet.new([1]), 7))
-    rescue
-      e -> IO.inspect({e.__struct__, Exception.message(e)})
-    end
+    show(fn -> inspect(Enum.fetch!(MapSet.new([1]), 7), pretty: true) end)
 
-    try do
-      IO.inspect(Enum.count_until([1, 2], 0))
-    rescue
-      e -> IO.inspect({e.__struct__, Exception.message(e)})
-    end
+    show(fn -> inspect(Enum.count_until([1, 2], 0), pretty: true) end)
 
-    try do
-      IO.inspect(Enum.count_until([1, 2], -1))
-    rescue
-      e -> IO.inspect({e.__struct__, Exception.message(e)})
-    end
+    show(fn -> inspect(Enum.count_until([1, 2], -1), pretty: true) end)
 
-    try do
-      IO.inspect(Enum.count_until([1, 2], fn x -> x > 0 end, 0))
-    rescue
-      e -> IO.inspect({e.__struct__, Exception.message(e)})
-    end
+    show(fn -> inspect(Enum.count_until([1, 2], fn x -> x > 0 end, 0), pretty: true) end)
 
-    try do
-      IO.inspect(Enum.count_until(1..5, 0))
-    rescue
-      e -> IO.inspect({e.__struct__, Exception.message(e)})
-    end
+    show(fn -> inspect(Enum.count_until(1..5, 0), pretty: true) end)
 
     :ok
   end
 
   def orders() do
-    try do
-      IO.inspect(Enum.sort([3, 1, 2], :other))
-    rescue
-      e -> IO.inspect({e.__struct__, Exception.message(e)})
-    end
+    show(fn -> inspect(Enum.sort([3, 1, 2], :other), pretty: true) end)
 
-    try do
-      IO.inspect(Enum.sort([3], :other))
-    rescue
-      e -> IO.inspect({e.__struct__, Exception.message(e)})
-    end
+    show(fn -> inspect(Enum.sort([3], :other), pretty: true) end)
 
-    try do
-      IO.inspect(Enum.sort_by([3, 1, 2], fn x -> x end, :other))
-    rescue
-      e -> IO.inspect({e.__struct__, Exception.message(e)})
-    end
+    show(fn -> inspect(Enum.sort_by([3, 1, 2], fn x -> x end, :other), pretty: true) end)
 
     :ok
   end

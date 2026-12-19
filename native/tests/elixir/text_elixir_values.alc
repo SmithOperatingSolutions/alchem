@@ -1,349 +1,155 @@
 defmodule Main do
+  def show(f) do
+    try do
+      IO.puts(f.())
+    rescue
+      e -> IO.inspect({e.__struct__, Exception.message(e)})
+    end
+  end
+
   def nil_as_text() do
-    try do
-      IO.inspect(to_string(nil))
-    rescue
-      e -> IO.inspect({e.__struct__, Exception.message(e)})
-    end
+    show(fn -> inspect(to_string(nil), pretty: true) end)
 
-    try do
-      IO.inspect(to_string(nil))
-    rescue
-      e -> IO.inspect({e.__struct__, Exception.message(e)})
-    end
+    show(fn -> inspect(to_string(nil), pretty: true) end)
 
-    try do
+    show(fn ->
       x = nil
-      IO.inspect(to_string(x))
-    rescue
-      e -> IO.inspect({e.__struct__, Exception.message(e)})
-    end
+      inspect(to_string(x), pretty: true)
+    end)
 
-    try do
+    show(fn ->
       x = nil
-      IO.inspect("#{x}")
-    rescue
-      e -> IO.inspect({e.__struct__, Exception.message(e)})
-    end
+      inspect("#{x}", pretty: true)
+    end)
 
-    try do
+    show(fn ->
       x = nil
-      IO.inspect("a#{x}b")
-    rescue
-      e -> IO.inspect({e.__struct__, Exception.message(e)})
-    end
+      inspect("a#{x}b", pretty: true)
+    end)
 
-    try do
+    show(fn ->
       m = %{a: nil}
-      IO.inspect(to_string(m.a))
-    rescue
-      e -> IO.inspect({e.__struct__, Exception.message(e)})
-    end
+      inspect(to_string(m.a), pretty: true)
+    end)
 
-    try do
+    show(fn ->
       m = %{a: nil}
-      IO.inspect("#{m.a}")
-    rescue
-      e -> IO.inspect({e.__struct__, Exception.message(e)})
-    end
+      inspect("#{m.a}", pretty: true)
+    end)
 
-    try do
-      IO.inspect(Kernel.to_string(nil))
-    rescue
-      e -> IO.inspect({e.__struct__, Exception.message(e)})
-    end
+    show(fn -> inspect(Kernel.to_string(nil), pretty: true) end)
 
-    try do
-      IO.inspect(nil |> to_string())
-    rescue
-      e -> IO.inspect({e.__struct__, Exception.message(e)})
-    end
+    show(fn -> inspect(nil |> to_string(), pretty: true) end)
 
-    try do
-      IO.inspect(inspect(to_string(nil)))
-    rescue
-      e -> IO.inspect({e.__struct__, Exception.message(e)})
-    end
+    show(fn -> inspect(inspect(to_string(nil)), pretty: true) end)
 
-    try do
-      IO.inspect(IO.puts(nil))
-    rescue
-      e -> IO.inspect({e.__struct__, Exception.message(e)})
-    end
+    show(fn -> inspect(IO.puts(nil), pretty: true) end)
 
-    try do
-      IO.inspect(IO.puts(to_string(nil)))
-    rescue
-      e -> IO.inspect({e.__struct__, Exception.message(e)})
-    end
+    show(fn -> inspect(IO.puts(to_string(nil)), pretty: true) end)
 
-    try do
-      IO.inspect(IO.puts(nil))
-    rescue
-      e -> IO.inspect({e.__struct__, Exception.message(e)})
-    end
+    show(fn -> inspect(IO.puts(nil), pretty: true) end)
 
-    try do
-      IO.inspect(IO.iodata_to_binary([to_string(nil), "a"]))
-    rescue
-      e -> IO.inspect({e.__struct__, Exception.message(e)})
-    end
+    show(fn -> inspect(IO.iodata_to_binary([to_string(nil), "a"]), pretty: true) end)
 
-    try do
-      IO.inspect(Enum.join([nil, nil], "-"))
-    rescue
-      e -> IO.inspect({e.__struct__, Exception.message(e)})
-    end
+    show(fn -> inspect(Enum.join([nil, nil], "-"), pretty: true) end)
 
-    try do
-      IO.inspect(Enum.map([nil, :a, true], &to_string/1))
-    rescue
-      e -> IO.inspect({e.__struct__, Exception.message(e)})
-    end
+    show(fn -> inspect(Enum.map([nil, :a, true], &to_string/1), pretty: true) end)
 
-    try do
-      IO.inspect(String.length(to_string(nil)))
-    rescue
-      e -> IO.inspect({e.__struct__, Exception.message(e)})
-    end
+    show(fn -> inspect(String.length(to_string(nil)), pretty: true) end)
 
-    try do
-      IO.inspect(to_string(nil) == "")
-    rescue
-      e -> IO.inspect({e.__struct__, Exception.message(e)})
-    end
+    show(fn -> inspect(to_string(nil) == "", pretty: true) end)
 
-    try do
-      IO.inspect(to_string(nil) <> "x")
-    rescue
-      e -> IO.inspect({e.__struct__, Exception.message(e)})
-    end
+    show(fn -> inspect(to_string(nil) <> "x", pretty: true) end)
 
-    try do
-      IO.inspect(String.pad_leading(to_string(nil), 3, "*"))
-    rescue
-      e -> IO.inspect({e.__struct__, Exception.message(e)})
-    end
+    show(fn -> inspect(String.pad_leading(to_string(nil), 3, "*"), pretty: true) end)
 
-    try do
+    show(fn ->
       x = if 1 > 2, do: :a
-      IO.inspect("[#{x}]")
-    rescue
-      e -> IO.inspect({e.__struct__, Exception.message(e)})
-    end
+      inspect("[#{x}]", pretty: true)
+    end)
 
-    try do
+    show(fn ->
       f = fn -> nil end
-      IO.inspect(to_string(f.()))
-    rescue
-      e -> IO.inspect({e.__struct__, Exception.message(e)})
-    end
+      inspect(to_string(f.()), pretty: true)
+    end)
 
-    try do
+    show(fn ->
       f = fn -> nil end
-      IO.inspect("#{f.()}")
-    rescue
-      e -> IO.inspect({e.__struct__, Exception.message(e)})
-    end
+      inspect("#{f.()}", pretty: true)
+    end)
 
-    try do
+    show(fn ->
       {a, b} = {nil, 1}
-      IO.inspect("#{a}#{b}")
-    rescue
-      e -> IO.inspect({e.__struct__, Exception.message(e)})
-    end
+      inspect("#{a}#{b}", pretty: true)
+    end)
 
-    try do
-      IO.inspect(
-        case nil do
-          x -> to_string(x)
-        end
-      )
-    rescue
-      e -> IO.inspect({e.__struct__, Exception.message(e)})
-    end
+    show(fn -> inspect(case nil do x -> to_string(x) end, pretty: true) end)
 
-    try do
-      IO.inspect(to_string(nil && 1))
-    rescue
-      e -> IO.inspect({e.__struct__, Exception.message(e)})
-    end
+    show(fn -> inspect(to_string(nil && 1), pretty: true) end)
 
-    try do
-      IO.inspect(Integer.to_string(5) <> to_string(nil))
-    rescue
-      e -> IO.inspect({e.__struct__, Exception.message(e)})
-    end
+    show(fn -> inspect(Integer.to_string(5) <> to_string(nil), pretty: true) end)
 
     :ok
   end
 
   def queries_and_patterns() do
-    try do
-      IO.inspect(URI.query_decoder("a=%zz") |> Enum.to_list())
-    rescue
-      e -> IO.inspect({e.__struct__, Exception.message(e)})
-    end
+    show(fn -> inspect(URI.query_decoder("a=%zz") |> Enum.to_list(), pretty: true) end)
 
-    try do
-      IO.inspect(URI.query_decoder("a=%zz+b&c=%41%4") |> Enum.to_list())
-    rescue
-      e -> IO.inspect({e.__struct__, Exception.message(e)})
-    end
+    show(fn -> inspect(URI.query_decoder("a=%zz+b&c=%41%4") |> Enum.to_list(), pretty: true) end)
 
-    try do
-      IO.inspect(URI.query_decoder("a=1&&b=%2") |> Enum.to_list())
-    rescue
-      e -> IO.inspect({e.__struct__, Exception.message(e)})
-    end
+    show(fn -> inspect(URI.query_decoder("a=1&&b=%2") |> Enum.to_list(), pretty: true) end)
 
-    try do
-      IO.inspect(URI.query_decoder("%zz=1&x=%") |> Enum.to_list())
-    rescue
-      e -> IO.inspect({e.__struct__, Exception.message(e)})
-    end
+    show(fn -> inspect(URI.query_decoder("%zz=1&x=%") |> Enum.to_list(), pretty: true) end)
 
-    try do
-      IO.inspect(URI.decode_query("a=%zz+b&c=%41%4"))
-    rescue
-      e -> IO.inspect({e.__struct__, Exception.message(e)})
-    end
+    show(fn -> inspect(URI.decode_query("a=%zz+b&c=%41%4"), pretty: true) end)
 
-    try do
-      IO.inspect(Regex.replace(~r/a/, "bab", "\\g{9}"))
-    rescue
-      e -> IO.inspect({e.__struct__, Exception.message(e)})
-    end
+    show(fn -> inspect(Regex.replace(~r/a/, "bab", "\\g{9}"), pretty: true) end)
 
-    try do
-      IO.inspect(Regex.replace(~r/a/, "bab", "\\g{n}"))
-    rescue
-      e -> IO.inspect({e.__struct__, Exception.message(e)})
-    end
+    show(fn -> inspect(Regex.replace(~r/a/, "bab", "\\g{n}"), pretty: true) end)
 
-    try do
-      IO.inspect(Regex.replace(~r/(a)/, "bab", "[\\g{1}]"))
-    rescue
-      e -> IO.inspect({e.__struct__, Exception.message(e)})
-    end
+    show(fn -> inspect(Regex.replace(~r/(a)/, "bab", "[\\g{1}]"), pretty: true) end)
 
-    try do
-      IO.inspect(Regex.replace(~r/(a)/, "bab", "[\\g{1}\\g{0}\\1]"))
-    rescue
-      e -> IO.inspect({e.__struct__, Exception.message(e)})
-    end
+    show(fn -> inspect(Regex.replace(~r/(a)/, "bab", "[\\g{1}\\g{0}\\1]"), pretty: true) end)
 
-    try do
-      IO.inspect(Regex.replace(~r/(a)/, "bab", "[\\g{1"))
-    rescue
-      e -> IO.inspect({e.__struct__, Exception.message(e)})
-    end
+    show(fn -> inspect(Regex.replace(~r/(a)/, "bab", "[\\g{1"), pretty: true) end)
 
-    try do
-      IO.inspect(Regex.replace(~r/(a)/, "bab", "[\\g{}]"))
-    rescue
-      e -> IO.inspect({e.__struct__, Exception.message(e)})
-    end
+    show(fn -> inspect(Regex.replace(~r/(a)/, "bab", "[\\g{}]"), pretty: true) end)
 
-    try do
-      IO.inspect(Regex.replace(~r/(?<n>a)/, "bab", "[\\g{n}]"))
-    rescue
-      e -> IO.inspect({e.__struct__, Exception.message(e)})
-    end
+    show(fn -> inspect(Regex.replace(~r/(?<n>a)/, "bab", "[\\g{n}]"), pretty: true) end)
 
-    try do
-      IO.inspect(Regex.replace(~r/(a)/, "bab", "[\\\\g{1}]"))
-    rescue
-      e -> IO.inspect({e.__struct__, Exception.message(e)})
-    end
+    show(fn -> inspect(Regex.replace(~r/(a)/, "bab", "[\\\\g{1}]"), pretty: true) end)
 
-    try do
-      IO.inspect(String.replace("bab", ~r/(a)/, "[\\g{1}]"))
-    rescue
-      e -> IO.inspect({e.__struct__, Exception.message(e)})
-    end
+    show(fn -> inspect(String.replace("bab", ~r/(a)/, "[\\g{1}]"), pretty: true) end)
 
-    try do
-      IO.inspect(Regex.compile!("(?<1n>a)"))
-    rescue
-      e -> IO.inspect({e.__struct__, Exception.message(e)})
-    end
+    show(fn -> inspect(Regex.compile!("(?<1n>a)"), pretty: true) end)
 
-    try do
-      IO.inspect(Regex.compile!("(?<n>a)(?<n>b)"))
-    rescue
-      e -> IO.inspect({e.__struct__, Exception.message(e)})
-    end
+    show(fn -> inspect(Regex.compile!("(?<n>a)(?<n>b)"), pretty: true) end)
 
-    try do
-      IO.inspect(Regex.compile!("(?P<n>a)(?P<n>b)"))
-    rescue
-      e -> IO.inspect({e.__struct__, Exception.message(e)})
-    end
+    show(fn -> inspect(Regex.compile!("(?P<n>a)(?P<n>b)"), pretty: true) end)
 
-    try do
-      IO.inspect(Regex.replace(~r/a/, "bab", "x\\\\y"))
-    rescue
-      e -> IO.inspect({e.__struct__, Exception.message(e)})
-    end
+    show(fn -> inspect(Regex.replace(~r/a/, "bab", "x\\\\y"), pretty: true) end)
 
-    try do
-      IO.inspect(Regex.replace(~r/(a)/, "bab", "x\\\\1y"))
-    rescue
-      e -> IO.inspect({e.__struct__, Exception.message(e)})
-    end
+    show(fn -> inspect(Regex.replace(~r/(a)/, "bab", "x\\\\1y"), pretty: true) end)
 
-    try do
-      IO.inspect(Regex.replace(~r/(a)/, "bab", "x\\\\\\1y"))
-    rescue
-      e -> IO.inspect({e.__struct__, Exception.message(e)})
-    end
+    show(fn -> inspect(Regex.replace(~r/(a)/, "bab", "x\\\\\\1y"), pretty: true) end)
 
-    try do
-      IO.inspect(Regex.replace(~r/(a)/, "bab", "$1"))
-    rescue
-      e -> IO.inspect({e.__struct__, Exception.message(e)})
-    end
+    show(fn -> inspect(Regex.replace(~r/(a)/, "bab", "$1"), pretty: true) end)
 
-    try do
-      IO.inspect(Regex.replace(~r/(a)/, "bab", "${1}"))
-    rescue
-      e -> IO.inspect({e.__struct__, Exception.message(e)})
-    end
+    show(fn -> inspect(Regex.replace(~r/(a)/, "bab", "${1}"), pretty: true) end)
 
-    try do
-      IO.inspect(URI.decode_query("a=1&&b=2"))
-    rescue
-      e -> IO.inspect({e.__struct__, Exception.message(e)})
-    end
+    show(fn -> inspect(URI.decode_query("a=1&&b=2"), pretty: true) end)
 
-    try do
-      IO.inspect(URI.decode_query("&a=1&"))
-    rescue
-      e -> IO.inspect({e.__struct__, Exception.message(e)})
-    end
+    show(fn -> inspect(URI.decode_query("&a=1&"), pretty: true) end)
 
-    try do
-      IO.inspect(URI.query_decoder("&") |> Enum.to_list())
-    rescue
-      e -> IO.inspect({e.__struct__, Exception.message(e)})
-    end
+    show(fn -> inspect(URI.query_decoder("&") |> Enum.to_list(), pretty: true) end)
 
-    try do
-      IO.inspect(URI.query_decoder("&a") |> Enum.to_list())
-    rescue
-      e -> IO.inspect({e.__struct__, Exception.message(e)})
-    end
+    show(fn -> inspect(URI.query_decoder("&a") |> Enum.to_list(), pretty: true) end)
 
     :ok
   end
 
   def durations() do
-    try do
-      IO.inspect(Duration.from_iso8601("P-9223372036854775808Y"))
-    rescue
-      e -> IO.inspect({e.__struct__, Exception.message(e)})
-    end
+    show(fn -> inspect(Duration.from_iso8601("P-9223372036854775808Y"), pretty: true) end)
 
     :ok
   end
