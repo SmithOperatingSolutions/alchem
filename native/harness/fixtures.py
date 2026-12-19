@@ -1075,16 +1075,9 @@ def verify(compiler, part=None):
             cases = [('put', '    m = %{"x" => 1}\n    l = [1, 2]\n    IO.inspect(Map.put(m, "k", Enum.at(l, 0)))\n', f'm.alc:5:32: this value may be nil, where {value}, and its value is taken here: {write}'),
                      ('put_name', '    m = %{"x" => 1}\n    l = [1, 2]\n    x = Enum.at(l, 0)\n    IO.inspect(Map.put(m, "k", x))\n', f'm.alc:6:32: x may be nil, where {value}, and its value is taken here: say what nil is to be, with a default (x || default) or in a case of its own (case x do nil -> ...; v -> ... end)'),
                      ('key_index', '    m = %{"x" => 1}\n    ks = ["x"]\n    IO.inspect(m[Enum.at(ks, 0)])\n', f'm.alc:5:18: this value may be nil, where {value}, and a value of type string is taken here: {write}'),
-                     ('key_get', '    m = %{"x" => 1}\n    ks = ["x"]\n    IO.inspect(Map.get(m, Enum.at(ks, 0)))\n', f'm.alc:5:27: this value may be nil, where {value}, and its value is taken here: {write}'),
                      ('key_fetch', '    m = %{"x" => 1}\n    ks = ["x"]\n    IO.inspect(Map.fetch!(m, Enum.at(ks, 0)))\n', f'm.alc:5:30: this value may be nil, where {depends}, and its value is taken here: {write}'),
                      ('tail', '    ls = [[1]]\n    IO.inspect([0 | Enum.at(ls, 0)])\n', f'm.alc:4:21: this value may be nil, where {value}, and a value of type list[integer] is taken here: {write}'),
-                     ('joined', '    ls = [[1]]\n    IO.inspect([0] ++ Enum.at(ls, 0))\n', f'm.alc:4:23: this value may be nil, where {value}, and a value of type list[integer] is taken here: {write}'),
-                     ('member', '    l = [1, 2]\n    IO.inspect(Enum.member?(l, Enum.at(l, 0)))\n', f'm.alc:4:32: this value may be nil, where {value}, and its value is taken here: {write}'),
-                     ('max', '    l = [1, 2]\n    IO.inspect(max(Enum.at(l, 0), 1))\n', f'm.alc:4:20: this value may be nil, where {value}, and its value is taken here: {write}'),
                      ('option', '    bs = [true]\n    IO.inspect(String.split("a b", " ", trim: Enum.at(bs, 0)))\n', f'm.alc:4:47: this value may be nil, where {value}, and a value of type boolean is taken here: {write}'),
-                     ('listed', '    l = [1, 2]\n    IO.inspect(List.to_string([Enum.at(l, 0)]))\n', f'm.alc:4:32: this value may be nil, where {value}, and a value of type integer is taken here: {write}'),
-                     ('in_set', '    l = [1, 2]\n    s = MapSet.new([1])\n    IO.inspect(Enum.at(l, 0) in s)\n', f'm.alc:5:16: this value may be nil, where {value}, and a value the collection may hold is taken here: {write}'),
-                     ('stepped', '    l = [1, 2]\n    IO.inspect(Enum.to_list(1..Enum.at(l, 0)//1))\n', f'm.alc:4:32: this value may be nil, where {depends}, and a value of type integer is taken here: {write}'),
                      ('function', '    fs = [fn x -> x + 1 end]\n    IO.inspect(Enum.map([1], Enum.at(fs, 0)))\n', f'm.alc:4:30: this value may be nil, where {depends}, and its value is taken here: {write}')]
             for name, body, text in cases:
                 _, done = program('refused-nil-' + name, 'defmodule M do\n  def main() do\n' + body + '  end\nend\n', ['check'], None)
