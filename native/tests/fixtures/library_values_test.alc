@@ -1,0 +1,125 @@
+defmodule LibraryValuesTest do
+  @moduletag area: "Library"
+
+  # Where Elixir's answer is a number of more than 64 bits, or a text or a
+  # list past what the runtime makes, the call fails: it never gives a number
+  # that wrapped around or a date that is not the one asked for. What Elixir
+  # gives where the answer fits is held in tests/elixir/*_elixir_values.
+
+  describe "the calendar past 64 bits" do
+    test "a date so far that its days do not fit fails with integer overflow" do
+      far = 9223372036854775807
+      assert_raise("integer overflow", fn -> Date.add(~D[2024-01-01], far) end)
+      assert_raise("integer overflow", fn -> NaiveDateTime.add(~N[2024-01-01 00:00:00], far, :day) end)
+      assert_raise("integer overflow", fn -> DateTime.add(~U[2024-01-01 00:00:00Z], far, :day) end)
+      assert_raise("integer overflow", fn -> Date.shift(~D[2024-01-31], [year: far]) end)
+      assert_raise("integer overflow", fn -> Date.shift(~D[2024-01-31], [month: far]) end)
+      assert_raise("integer overflow", fn -> Date.shift(~D[2024-01-31], [week: far]) end)
+      assert_raise("integer overflow", fn -> NaiveDateTime.shift(~N[2024-01-31 00:00:00], [year: far]) end)
+      assert_raise("integer overflow", fn -> DateTime.shift(~U[2024-01-31 00:00:00Z], [day: far]) end)
+      assert_raise("integer overflow", fn -> Date.from_gregorian_days(far) end)
+    end
+
+    test "an amount of time of any size is added where the date fits" do
+      far = 9223372036854775807
+      assert(NaiveDateTime.add(~N[2024-01-01 00:00:00], far) == NaiveDateTime.new!(292277026650, 12, 5, 15, 30, 7))
+      assert(NaiveDateTime.add(~N[2024-01-01 00:00:00], far, :microsecond).year == 294301)
+      assert(NaiveDateTime.add(~N[2024-01-01 00:00:00], 5000000, :day) == NaiveDateTime.new!(15713, 7, 15, 0, 0, 0))
+      assert(DateTime.add(~U[2024-01-01 00:00:00Z], -5000000, :day).year == -11666)
+      assert(Time.add(~T[10:00:00], far, :hour) == ~T[17:00:00])
+      assert(Time.add(~T[10:00:00], -9223372036854775807, :hour) == ~T[03:00:00])
+      assert(Time.shift(~T[10:00:00], [hour: far]) == ~T[17:00:00])
+    end
+
+    test "a difference that does not fit in its unit fails, and one that does is given" do
+      early = NaiveDateTime.new!(-9999, 1, 1, 0, 0, 0)
+      late = NaiveDateTime.new!(9999, 12, 31, 23, 59, 59)
+      assert(NaiveDateTime.diff(late, early) == 631107417599)
+      assert(NaiveDateTime.diff(late, early, :microsecond) == 631107417599000000)
+      assert_raise("integer overflow", fn -> NaiveDateTime.diff(late, early, :nanosecond) end)
+      assert(Date.diff(Date.new!(2000000000, 2, 29), ~D[2024-01-01]) == 730484260808)
+      assert(NaiveDateTime.compare(NaiveDateTime.new!(2000000000, 1, 1, 0, 0, 0), ~N[2024-01-01 00:00:00]) == :gt)
+    end
+  end
+
+  describe "numbers of the library past 64 bits" do
+    test "Duration's sums and products fail" do
+      most = Duration.new!([year: 9223372036854775807])
+      assert_raise("integer overflow", fn -> Duration.add(Duration.new!([year: 1]), most) end)
+      assert_raise("integer overflow", fn -> Duration.subtract(Duration.new!([year: -2]), most) end)
+      assert_raise("integer overflow", fn -> Duration.multiply(Duration.new!([year: 2]), 9223372036854775807) end)
+      assert_raise("integer overflow", fn -> Duration.negate(Duration.new!([hour: -9223372036854775807 - 1])) end)
+      assert_raise("integer overflow", fn -> Duration.from_iso8601("P9223372036854775808Y") end)
+      assert(Duration.from_iso8601("P-9223372036854775808Y") == ok(Duration.new!([year: -9223372036854775807 - 1])))
+      assert(Duration.add(Duration.new!([year: 1]), Duration.new!([year: 9223372036854775806])) == most)
+    end
+
+    test "a range moved or counted past them fails" do
+      assert_raise("integer overflow", fn -> Range.shift(1..5, 9223372036854775807) end)
+      assert_raise("integer overflow", fn -> Range.size(-9223372036854775807..9223372036854775807) end)
+      assert(Range.shift(1..5, 9223372036854775802) == 9223372036854775803..9223372036854775807)
+    end
+
+    test "an index and digits past them fail" do
+      assert_raise("integer overflow", fn -> Enum.with_index([:a, :b], 9223372036854775807) end)
+      assert(Enum.with_index([:a, :b], 9223372036854775806) == [{:a, 9223372036854775806}, {:b, 9223372036854775807}])
+      assert_raise("integer overflow", fn -> String.to_integer("9223372036854775808") end)
+      assert_raise("integer overflow", fn -> String.to_integer("-9223372036854775809") end)
+      assert_raise("integer overflow", fn -> String.to_integer("8000000000000000", 16) end)
+      assert(String.to_integer("-9223372036854775808") == -9223372036854775807 - 1)
+      assert(String.to_integer("7fffffffffffffff", 16) == 9223372036854775807)
+      assert_raise(ArgumentError, fn -> String.to_integer("12x") end)
+      assert_raise("integer overflow", fn -> Integer.parse("9223372036854775808") end)
+      assert(Integer.parse("-9223372036854775808rest") == {-9223372036854775807 - 1, "rest"})
+    end
+  end
+
+  describe "texts and lists past what is made" do
+    test "String.duplicate is Elixir's SystemLimitError at 2**61 bytes, and bounded below it" do
+      count = 2305843009213693951
+      assert_raise(SystemLimitError, "a system limit has been reached", fn -> String.duplicate("a", count) end)
+      assert_raise(SystemLimitError, "a system limit has been reached", fn -> String.duplicate("ab", 1152921504606846975) end)
+      assert_raise(SystemLimitError, "a system limit has been reached", fn -> String.duplicate("abc", 9223372036854775807) end)
+      assert_raise("duplicate needs a nonnegative count and a result under 1 GiB", fn -> String.duplicate("a", count - 1) end)
+      assert_raise("duplicate needs a nonnegative count and a result under 1 GiB", fn -> String.duplicate("ab", 1152921504606846974) end)
+      assert(String.duplicate("", 9223372036854775807) == "")
+    end
+
+    test "padding is so too" do
+      wide = 9223372036854775807
+      assert_raise(SystemLimitError, "a system limit has been reached", fn -> String.pad_leading("abc", wide) end)
+      assert_raise(SystemLimitError, "a system limit has been reached", fn -> String.pad_trailing("abc", wide, "xy") end)
+      assert_raise("padding needs a result under 4 GiB", fn -> String.pad_leading("abc", 1000000000000) end)
+      assert_raise("padding needs a result under 4 GiB", fn -> String.pad_trailing("abc", wide - wide + 4294967296) end)
+      assert_raise("duplicate needs a nonnegative count and a result under 1 GiB", fn -> String.pad_trailing("abc", 4000000000, "xy") end)
+      assert(String.pad_leading("abc", 7, "xy") == "xyxyabc")
+      assert(String.pad_trailing("abc", 8, "xyz") == "abcxyzxy")
+    end
+
+    test "List.duplicate is bounded, and an atom is of 255 characters at most" do
+      assert_raise("duplicate needs a count between 0 and 67108864", fn -> List.duplicate(1, 67108865) end)
+      assert_raise(SystemLimitError, "a system limit has been reached", fn -> String.to_atom(String.duplicate("a", 256)) end)
+      assert_raise(SystemLimitError, "a system limit has been reached", fn -> List.to_atom(List.duplicate(97, 256)) end)
+      assert(Atom.to_string(String.to_atom(String.duplicate("é", 255))) == String.duplicate("é", 255))
+    end
+  end
+
+  describe "what is refused where it is written" do
+    test "nil is no text but nothing" do
+      nothing = nil
+      assert(to_string(nothing) == "")
+      assert("a#{nothing}b" == "ab")
+      assert(Enum.join([nil, nil], "-") == "-")
+      assert(Atom.to_string(nil) == "nil")
+      assert(inspect(nil) == "nil")
+    end
+
+    test "a step of 0 is an ArgumentError when the range is made" do
+      step = 0
+      assert_raise(ArgumentError, "ranges (first..last//step) expect both sides to be integers and the step to be a non-zero integer, got: 1..5//0", fn -> Enum.to_list(1..5//step) end)
+      first = 3
+      assert_raise(ArgumentError, "ranges (first..last//step) expect both sides to be integers and the step to be a non-zero integer, got: 3..-5//0", fn -> first..-5//step end)
+      assert(Enum.to_list(1..5//(step + 2)) == [1, 3, 5])
+    end
+  end
+end
