@@ -28,7 +28,9 @@ defmodule Main do
 
     show(fn -> inspect(Stream.drop_every([1, 2], -1) |> Enum.to_list(), pretty: true) end)
 
-    show(fn -> inspect(Stream.map_every([1, 2], -1, fn x -> x end) |> Enum.to_list(), pretty: true) end)
+    show(fn ->
+      inspect(Stream.map_every([1, 2], -1, fn x -> x end) |> Enum.to_list(), pretty: true)
+    end)
 
     show(fn -> inspect(Stream.drop_every([], -1) |> Enum.to_list(), pretty: true) end)
 
@@ -50,7 +52,9 @@ defmodule Main do
 
     show(fn -> inspect(Stream.cycle(%{}) |> Enum.take(1), pretty: true) end)
 
-    show(fn -> inspect(Stream.cycle([]) |> Stream.map(fn x -> x end) |> Enum.take(1), pretty: true) end)
+    show(fn ->
+      inspect(Stream.cycle([]) |> Stream.map(fn x -> x end) |> Enum.take(1), pretty: true)
+    end)
 
     show(fn -> inspect(Stream.cycle([1, 2]) |> Enum.take(3), pretty: true) end)
 

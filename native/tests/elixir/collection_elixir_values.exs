@@ -22,7 +22,9 @@ defmodule Main do
 
     show(fn -> inspect(Enum.slice([1, 2, 3], -9_223_372_036_854_775_808..0//1), pretty: true) end)
 
-    show(fn -> inspect(Enum.slice([1, 2, 3], -9_223_372_036_854_775_808..-2//1), pretty: true) end)
+    show(fn ->
+      inspect(Enum.slice([1, 2, 3], -9_223_372_036_854_775_808..-2//1), pretty: true)
+    end)
 
     show(fn -> inspect(Enum.slice([1, 2, 3], -9_223_372_036_854_775_808..5//2), pretty: true) end)
 
@@ -48,15 +50,21 @@ defmodule Main do
 
     show(fn -> inspect(Enum.slice(10..1//-3, -9_223_372_036_854_775_808..0//1), pretty: true) end)
 
-    show(fn -> inspect(Enum.slice(10..1//-3, -9_223_372_036_854_775_808..-2//1), pretty: true) end)
+    show(fn ->
+      inspect(Enum.slice(10..1//-3, -9_223_372_036_854_775_808..-2//1), pretty: true)
+    end)
 
-    show(fn -> inspect(Enum.slice(10..1//-3, -9_223_372_036_854_775_808..-1//2), pretty: true) end)
+    show(fn ->
+      inspect(Enum.slice(10..1//-3, -9_223_372_036_854_775_808..-1//2), pretty: true)
+    end)
 
     show(fn -> inspect(Enum.slice(MapSet.new([1, 2, 3]), -4, 2), pretty: true) end)
 
     show(fn -> inspect(Enum.slice(MapSet.new([1, 2, 3]), -5, 2), pretty: true) end)
 
-    show(fn -> inspect(Enum.slice(MapSet.new([1, 2, 3]), -9_223_372_036_854_775_808, 2), pretty: true) end)
+    show(fn ->
+      inspect(Enum.slice(MapSet.new([1, 2, 3]), -9_223_372_036_854_775_808, 2), pretty: true)
+    end)
 
     show(fn -> inspect(Enum.slice(MapSet.new([1, 2, 3]), -4..0//1), pretty: true) end)
 
@@ -64,43 +72,94 @@ defmodule Main do
 
     show(fn -> inspect(Enum.slice(MapSet.new([1, 2, 3]), -4..-1//2), pretty: true) end)
 
-    show(fn -> inspect(Enum.slice(MapSet.new([1, 2, 3]), -9_223_372_036_854_775_808..2//1), pretty: true) end)
+    show(fn ->
+      inspect(Enum.slice(MapSet.new([1, 2, 3]), -9_223_372_036_854_775_808..2//1), pretty: true)
+    end)
 
-    show(fn -> inspect(Enum.slice( MapSet.new([1, 2, 3]), -9_223_372_036_854_775_808..9_223_372_036_854_775_807//1 ), pretty: true) end)
+    show(fn ->
+      inspect(
+        Enum.slice(
+          MapSet.new([1, 2, 3]),
+          -9_223_372_036_854_775_808..9_223_372_036_854_775_807//1
+        ), pretty: true)
+    end)
 
     show(fn -> inspect(Enum.slice([a: 1, b: 2, c: 3], -4, 1), pretty: true) end)
 
     show(fn -> inspect(Enum.slice([a: 1, b: 2, c: 3], -5, 1), pretty: true) end)
 
-    show(fn -> inspect(Enum.slice([a: 1, b: 2, c: 3], -9_223_372_036_854_775_808, 1), pretty: true) end)
+    show(fn ->
+      inspect(Enum.slice([a: 1, b: 2, c: 3], -9_223_372_036_854_775_808, 1), pretty: true)
+    end)
 
-    show(fn -> inspect(Enum.slice([a: 1, b: 2, c: 3], -9_223_372_036_854_775_808, 9_223_372_036_854_775_807), pretty: true) end)
+    show(fn ->
+      inspect(
+        Enum.slice([a: 1, b: 2, c: 3], -9_223_372_036_854_775_808, 9_223_372_036_854_775_807),
+        pretty: true
+      )
+    end)
 
     show(fn -> inspect(Enum.slice([a: 1, b: 2, c: 3], -4..-1//1), pretty: true) end)
 
     show(fn -> inspect(Enum.slice([a: 1, b: 2, c: 3], -4..-1//2), pretty: true) end)
 
-    show(fn -> inspect(Enum.slice([a: 1, b: 2, c: 3], -9_223_372_036_854_775_808..1//1), pretty: true) end)
+    show(fn ->
+      inspect(Enum.slice([a: 1, b: 2, c: 3], -9_223_372_036_854_775_808..1//1), pretty: true)
+    end)
 
-    show(fn -> inspect(Enum.slice([a: 1, b: 2, c: 3], -9_223_372_036_854_775_808..5//1), pretty: true) end)
+    show(fn ->
+      inspect(Enum.slice([a: 1, b: 2, c: 3], -9_223_372_036_854_775_808..5//1), pretty: true)
+    end)
 
-    show(fn -> inspect(Enum.slice([a: 1, b: 2, c: 3], -9_223_372_036_854_775_808..5//2), pretty: true) end)
+    show(fn ->
+      inspect(Enum.slice([a: 1, b: 2, c: 3], -9_223_372_036_854_775_808..5//2), pretty: true)
+    end)
 
-    show(fn -> inspect(Enum.slice(Stream.map([1, 2, 3], fn x -> x end), -4, 9_223_372_036_854_775_807), pretty: true) end)
+    show(fn ->
+      inspect(Enum.slice(Stream.map([1, 2, 3], fn x -> x end), -4, 9_223_372_036_854_775_807),
+        pretty: true
+      )
+    end)
 
-    show(fn -> inspect(Enum.slice(Stream.map([1, 2, 3], fn x -> x end), -5, 9_223_372_036_854_775_807), pretty: true) end)
+    show(fn ->
+      inspect(Enum.slice(Stream.map([1, 2, 3], fn x -> x end), -5, 9_223_372_036_854_775_807),
+        pretty: true
+      )
+    end)
 
-    show(fn -> inspect(Enum.slice(Stream.map([1, 2, 3], fn x -> x end), -9_223_372_036_854_775_808, 5), pretty: true) end)
+    show(fn ->
+      inspect(Enum.slice(Stream.map([1, 2, 3], fn x -> x end), -9_223_372_036_854_775_808, 5),
+        pretty: true
+      )
+    end)
 
-    show(fn -> inspect(Enum.slice(Stream.map([1, 2, 3], fn x -> x end), -4..2//1), pretty: true) end)
+    show(fn ->
+      inspect(Enum.slice(Stream.map([1, 2, 3], fn x -> x end), -4..2//1), pretty: true)
+    end)
 
-    show(fn -> inspect(Enum.slice(Stream.map([1, 2, 3], fn x -> x end), -4..9_223_372_036_854_775_807//1), pretty: true) end)
+    show(fn ->
+      inspect(Enum.slice(Stream.map([1, 2, 3], fn x -> x end), -4..9_223_372_036_854_775_807//1),
+        pretty: true
+      )
+    end)
 
-    show(fn -> inspect(Enum.slice(Stream.map([1, 2, 3], fn x -> x end), -9_223_372_036_854_775_808..0//1), pretty: true) end)
+    show(fn ->
+      inspect(Enum.slice(Stream.map([1, 2, 3], fn x -> x end), -9_223_372_036_854_775_808..0//1),
+        pretty: true
+      )
+    end)
 
-    show(fn -> inspect(Enum.slice(Stream.map([1, 2, 3], fn x -> x end), -9_223_372_036_854_775_808..-2//1), pretty: true) end)
+    show(fn ->
+      inspect(Enum.slice(Stream.map([1, 2, 3], fn x -> x end), -9_223_372_036_854_775_808..-2//1),
+        pretty: true
+      )
+    end)
 
-    show(fn -> inspect(Enum.slice(Stream.map([1, 2, 3], fn x -> x end), -9_223_372_036_854_775_808..-1//2), pretty: true) end)
+    show(fn ->
+      inspect(Enum.slice(Stream.map([1, 2, 3], fn x -> x end), -9_223_372_036_854_775_808..-1//2),
+        pretty: true
+      )
+    end)
 
     show(fn -> inspect(String.slice("abc", -1, 9_223_372_036_854_775_807), pretty: true) end)
 
@@ -120,11 +179,19 @@ defmodule Main do
 
     show(fn -> inspect(String.slice("abc", -9_223_372_036_854_775_808..-1//2), pretty: true) end)
 
-    show(fn -> inspect(String.slice("héllo wörld", -9_223_372_036_854_775_808, 9_223_372_036_854_775_807), pretty: true) end)
+    show(fn ->
+      inspect(String.slice("héllo wörld", -9_223_372_036_854_775_808, 9_223_372_036_854_775_807),
+        pretty: true
+      )
+    end)
 
-    show(fn -> inspect(String.slice("héllo wörld", -9_223_372_036_854_775_808..2//1), pretty: true) end)
+    show(fn ->
+      inspect(String.slice("héllo wörld", -9_223_372_036_854_775_808..2//1), pretty: true)
+    end)
 
-    show(fn -> inspect(String.slice("héllo wörld", -9_223_372_036_854_775_808..5//1), pretty: true) end)
+    show(fn ->
+      inspect(String.slice("héllo wörld", -9_223_372_036_854_775_808..5//1), pretty: true)
+    end)
 
     show(fn -> inspect(String.slice("👍🏽z", -3, 2), pretty: true) end)
 
@@ -134,7 +201,11 @@ defmodule Main do
 
     show(fn -> inspect(String.slice("👍🏽z", -5, 9_223_372_036_854_775_807), pretty: true) end)
 
-    show(fn -> inspect(String.slice("👍🏽z", -9_223_372_036_854_775_808, 9_223_372_036_854_775_807), pretty: true) end)
+    show(fn ->
+      inspect(String.slice("👍🏽z", -9_223_372_036_854_775_808, 9_223_372_036_854_775_807),
+        pretty: true
+      )
+    end)
 
     show(fn -> inspect(String.slice("👍🏽z", -3..-1//1), pretty: true) end)
 
@@ -152,19 +223,31 @@ defmodule Main do
   end
 
   def limits() do
-    show(fn -> inspect(Enum.slice([1, 2, 3], -9_223_372_036_854_775_808..9_223_372_036_854_775_807), pretty: true) end)
+    show(fn ->
+      inspect(Enum.slice([1, 2, 3], -9_223_372_036_854_775_808..9_223_372_036_854_775_807),
+        pretty: true
+      )
+    end)
 
     show(fn -> inspect(Version.parse("9223372036854775807.0.0"), pretty: true) end)
 
     show(fn -> inspect(Version.parse("1.0.0-9223372036854775808"), pretty: true) end)
 
-    show(fn -> inspect(Version.compare("1.0.0-9223372036854775808", "1.0.0-9223372036854775807"), pretty: true) end)
+    show(fn ->
+      inspect(Version.compare("1.0.0-9223372036854775808", "1.0.0-9223372036854775807"),
+        pretty: true
+      )
+    end)
 
     show(fn -> inspect(Version.match?("2.0.0", "~> 9223372036854775807.0"), pretty: true) end)
 
     show(fn -> inspect(Version.match?("2.0.0", "~> 1.9223372036854775807"), pretty: true) end)
 
-    show(fn -> inspect(Version.match?("1.9223372036854775807.5", "~> 1.9223372036854775807.0"), pretty: true) end)
+    show(fn ->
+      inspect(Version.match?("1.9223372036854775807.5", "~> 1.9223372036854775807.0"),
+        pretty: true
+      )
+    end)
 
     show(fn -> inspect(String.slice("abc", 1, 9_223_372_036_854_775_807), pretty: true) end)
 
@@ -172,7 +255,11 @@ defmodule Main do
 
     show(fn -> inspect(String.slice("abc", -9_223_372_036_854_775_808, 2), pretty: true) end)
 
-    show(fn -> inspect(String.slice("abc", -9_223_372_036_854_775_808..9_223_372_036_854_775_807), pretty: true) end)
+    show(fn ->
+      inspect(String.slice("abc", -9_223_372_036_854_775_808..9_223_372_036_854_775_807),
+        pretty: true
+      )
+    end)
 
     show(fn -> inspect(String.duplicate("abc", 9_223_372_036_854_775_807), pretty: true) end)
 

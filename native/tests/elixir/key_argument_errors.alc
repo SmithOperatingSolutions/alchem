@@ -26,7 +26,9 @@ defmodule Main do
 
     show(fn -> inspect(%{"a" => 255} |> Map.fetch!("b"), pretty: true) end)
 
-    show(fn -> inspect(%{a: 1} |> Map.put(:c, 2) |> Map.delete(:c) |> Map.fetch!(:b), pretty: true) end)
+    show(fn ->
+      inspect(%{a: 1} |> Map.put(:c, 2) |> Map.delete(:c) |> Map.fetch!(:b), pretty: true)
+    end)
 
     show(fn -> inspect(Map.fetch!(%{{1, "a"} => 1}, {2, "b"}), pretty: true) end)
 
@@ -72,7 +74,12 @@ defmodule Main do
   def keywords() do
     show(fn -> inspect(Keyword.fetch!([a: 1], :b), pretty: true) end)
 
-    show(fn -> inspect(Keyword.fetch!(Keyword.update!([{:nfc, ["x\ty\n", "#{1 + 1}z"]}], :a, fn v -> v end), :b), pretty: true) end)
+    show(fn ->
+      inspect(
+        Keyword.fetch!(Keyword.update!([{:nfc, ["x\ty\n", "#{1 + 1}z"]}], :a, fn v -> v end), :b),
+        pretty: true
+      )
+    end)
 
     show(fn -> inspect(Keyword.fetch!([a: 1, a: 2], :b), pretty: true) end)
 
@@ -90,7 +97,9 @@ defmodule Main do
 
     show(fn -> inspect(Keyword.replace!([a: 1], :b, 2), pretty: true) end)
 
-    show(fn -> inspect(Keyword.replace!([a: 1, c: "x"] |> Keyword.delete(:c), :b, 2), pretty: true) end)
+    show(fn ->
+      inspect(Keyword.replace!([a: 1, c: "x"] |> Keyword.delete(:c), :b, 2), pretty: true)
+    end)
 
     show(fn -> inspect(Keyword.pop!([a: 1], :b), pretty: true) end)
 

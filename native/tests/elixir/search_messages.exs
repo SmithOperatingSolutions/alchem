@@ -8,13 +8,13 @@ defmodule Main do
   end
 
   def read do
-    inspect(Enum.fetch!([], ([2] |> Enum.find(-7, fn _ -> false end))))
+    inspect(Enum.fetch!([], [2] |> Enum.find(-7, fn _ -> false end)))
   end
 
   def main do
     show(fn -> inspect(List.to_float([100, -1]), pretty: true) end)
 
-    show(fn -> inspect(List.to_integer([1000, 9223372036854775807]), pretty: true) end)
+    show(fn -> inspect(List.to_integer([1000, 9_223_372_036_854_775_807]), pretty: true) end)
 
     show(fn -> inspect(List.to_integer([-1], 16), pretty: true) end)
 

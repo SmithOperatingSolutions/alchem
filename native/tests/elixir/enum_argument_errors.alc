@@ -26,7 +26,9 @@ defmodule Main do
 
     show(fn -> inspect(Enum.chunk_every(Stream.map([1], fn x -> x end), 2, 0), pretty: true) end)
 
-    show(fn -> inspect(Enum.chunk_every(Stream.map([1, 2, 3], fn x -> x end), 2), pretty: true) end)
+    show(fn ->
+      inspect(Enum.chunk_every(Stream.map([1, 2, 3], fn x -> x end), 2), pretty: true)
+    end)
 
     show(fn -> inspect(Enum.chunk_every(MapSet.new([1]), 0), pretty: true) end)
 

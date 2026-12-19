@@ -83,7 +83,14 @@ defmodule Main do
       inspect("#{a}#{b}", pretty: true)
     end)
 
-    show(fn -> inspect(case nil do x -> to_string(x) end, pretty: true) end)
+    show(fn ->
+      inspect(
+        case nil do
+          x -> to_string(x)
+        end,
+        pretty: true
+      )
+    end)
 
     show(fn -> inspect(to_string(nil && 1), pretty: true) end)
 

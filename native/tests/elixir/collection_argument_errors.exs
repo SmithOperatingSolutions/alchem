@@ -24,7 +24,7 @@ defmodule Main do
 
     show(fn -> inspect(List.to_string([55296]), pretty: true) end)
 
-    show(fn -> inspect(List.to_string([1114112]), pretty: true) end)
+    show(fn -> inspect(List.to_string([1_114_112]), pretty: true) end)
 
     show(fn -> inspect(List.to_string([-1]), pretty: true) end)
 
@@ -84,7 +84,7 @@ defmodule Main do
 
     show(fn -> inspect(Keyword.validate!([a: 1, c: 3], [:b]), pretty: true) end)
 
-    show(fn -> inspect(Keyword.validate!([a: 1, c: 3], [b: 2]), pretty: true) end)
+    show(fn -> inspect(Keyword.validate!([a: 1, c: 3], b: 2), pretty: true) end)
 
     :ok
   end
@@ -130,7 +130,7 @@ defmodule Main do
     end)
 
     show(fn ->
-      x = 1114112
+      x = 1_114_112
       inspect(<<x::utf8>>, pretty: true)
     end)
 
@@ -198,7 +198,13 @@ defmodule Main do
 
     show(fn ->
       x = 5
-      inspect(cond do x == 1 -> 2 end, pretty: true)
+
+      inspect(
+        cond do
+          x == 1 -> 2
+        end,
+        pretty: true
+      )
     end)
 
     :ok
