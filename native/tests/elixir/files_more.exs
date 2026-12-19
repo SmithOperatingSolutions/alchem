@@ -11,7 +11,7 @@ defmodule Main do
     IO.inspect(File.read(path))
     IO.inspect(File.write(path, "x", [:exclusive]))
     {:ok, stat} = File.stat(path)
-    IO.inspect({stat.size, stat.type, stat.access, stat.mtime > 0})
+    IO.inspect({stat.size, stat.type, stat.access, stat.mtime > {{2000, 1, 1}, {0, 0, 0}}})
     IO.inspect(File.chmod(path, 0o600))
     link = Path.join(dir, "alchem_files_link.txt")
     File.rm(link)
