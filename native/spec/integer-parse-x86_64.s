@@ -2577,7 +2577,11 @@ ins_map:
  push qword ptr [r14-496]
  mov qword ptr [r14-496],0
 # A map whose keys are atoms, none a module's, is written as Elixir writes
-# it, %{a: 1} (EDX 2).
+# it, %{a: 1} (EDX 2), and so one whose keys are booleans, which are atoms
+# to Elixir, %{true: 1} (EDX 3).
+ mov edx,3
+ cmp byte ptr [rsi+2],3
+ je 1f
  mov edx,1
  cmp byte ptr [rsi+2],22
  jne 1f
@@ -2610,8 +2614,8 @@ ins_set:
  call ins_char
  jmp ins_close
 # The entries of the map at RDI in the order of their keys, by the node at
-# RSI (the value's follows it): key => value with EDX 1, the key alone
-# with 0. A map is a leaf, its count and its keys and values, or with bit
+# RSI (the value's follows it): key => value with EDX 1, key: value with 2
+# (atoms) and 3 (booleans), the key alone with 0. A map is a leaf, its count and its keys and values, or with bit
 # 62 of its first word a branch: the count of its children at +8 and, 16
 # bytes each from +16, a key and a child (spec/memory-x86_64.s). The word
 # at R14-496 counts the entries written, for the commas between them.
@@ -2647,10 +2651,22 @@ ins_tree_entry:
  inc qword ptr [r14-496]
  mov rdi,[rsp+24]
  mov rdi,[rdi]
+ cmp qword ptr [rsp],3
+ je ins_tree_truth
  cmp qword ptr [rsp],2
  jne ins_tree_arrow
  mov rsi,rdi
  call ins_key
+ jmp ins_tree_value
+ins_tree_truth:
+ lea rsi,[rip+ins_true_key]
+ mov ecx,6
+ test rdi,rdi
+ jnz ins_tree_truth_said
+ lea rsi,[rip+ins_false_key]
+ mov ecx,7
+ins_tree_truth_said:
+ call ins_text
  jmp ins_tree_value
 ins_tree_arrow:
  mov rsi,[rsp+8]

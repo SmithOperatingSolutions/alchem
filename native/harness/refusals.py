@@ -27,7 +27,9 @@ is asked says too that Enum.to_list makes the list; one that indexes a
 list or a tuple with [ ] is refused there, as Elixir's Access indexes
 neither; one that
 sorts or takes the least or greatest of numbers among nils is taken, as
-Elixir orders every number before nil. Nothing is refused with
+Elixir orders every number before nil; one with a regular expression whose
+group has a name Elixir refuses (one given twice, one that starts with a
+digit) is refused at that pattern. Nothing is refused with
 the one message alone.
 
     refusals.py --record PINNED   write refusals.json.xz from the pinned command line
@@ -226,6 +228,11 @@ def verify(compiler):
             # A list or a tuple is not indexed with [ ], as Elixir's Access
             # indexes neither: refused at the index, before what the pinned
             # command found wrong with the element.
+            departed += 1
+        elif held[key] and ': invalid regular expression: ' in held[key] and re.search(r': invalid regular expression: (two named subpatterns have the same name|subpattern name must start with a non-digit)', seen[key]):
+            # A group's name that Elixir refuses and the engine here would
+            # take is refused where its pattern is written, before what the
+            # pinned command found wrong with a later one.
             departed += 1
         elif held[key] and started(text):
             departed += 1

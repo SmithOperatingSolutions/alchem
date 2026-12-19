@@ -2550,7 +2550,11 @@ defmodule AlchemTyping do
               case ex(c, part, scope, "", false, now) do
                 error(s) -> error(s)
                 ok({t, next}) ->
-                  if t in ["string", "integer", "float", "boolean", "atom"] do ok({"string", next}) else
+                  # (An atom's text is nothing for nil, as Elixir's: Kernel._atom_text.)
+                  # nil written out there is nothing to write, and no text the
+                  # compiler takes: refused where it stands.
+                  if nil_literal?(part) do fail(part, "nil in an interpolation writes nothing, as Elixir's does: leave it out") else
+                  if t in ["string", "integer", "float", "boolean"] or (t == "atom" and present(c, part, "Kernel._atom_text")) do ok({"string", next}) else
                     # A value that may be nil writes nothing for nil, as Elixir's.
                     shown = option_shown(t)
                     # (What was read: the text, or eof for :eof.)
@@ -2559,6 +2563,7 @@ defmodule AlchemTyping do
                     if shown != "" and present(c, part, shown) do ok({"string", next}) else fail(part, "interpolation requires a string, integer, float, boolean or atom, found " <> t) end
                     end
                     end
+                  end
                   end
               end
           end
@@ -2632,9 +2637,18 @@ defmodule AlchemTyping do
         end
       "range" ->
         bounds = [g(e, "Left"), g(e, "Right")] ++ its(e, "Args")
+        # A step written as 0 is refused where it stands, as Elixir refuses
+        # it; one that is not written out is asked when the range is made,
+        # Elixir's ArgumentError of a step of 0 (Kernel._stepped).
+        step = List.last(bounds, nojson())
+        written = tx(step, "Kind") == "literal" and tx(g(step, "Value"), "Kind") == "integer"
+        if length(bounds) == 3 and written and num(g(step, "Value"), "Integer") == 0 do fail(step, "ranges (first..last//step) expect the step to be a non-zero integer, got: 0") else
         case each(c, bounds, scope, Enum.map(bounds, fn _ -> "integer" end), f) do
           error(s) -> error(s)
-          ok({_, next}) -> typed(if want == "stream[integer]" do want else "Range" end, next)
+          ok({_, next}) ->
+            if length(bounds) == 3 and not written and not (tx(step, "Kind") == "unary" and tx(step, "Op") == "-" and tx(g(step, "Left"), "Kind") == "literal") do present(c, step, "\u{1C}Kernel._step(" <> bound_written(g(e, "Left")) <> ", " <> bound_written(g(e, "Right")) <> ", \u{1D})") end
+            typed(if want == "stream[integer]" do want else "Range" end, next)
+        end
         end
       "in" ->
         case in_settled(c, e, scope, f) do
@@ -6272,14 +6286,17 @@ defmodule AlchemTyping do
   end
   # Enum.join of values that may be nil: the text of each, nothing for
   # nil, as Elixir joins them (Kernel._shown_all_TYPE).
-  def joined_shown(c: Ctx, arg: AlchemJson.J, name: string, t: string): string do
+  def joined_shown(c: Ctx, arg: AlchemJson.J, name: string, t: string, count: integer): string do
     inner = case list_elem(t) do
       some(x) -> held_type(x)
       none -> none
     end
     case inner do
       some(x) -> if name == "Enum.join" and x in ["string", "integer", "float", "atom", "boolean"] and present(c, arg, "Kernel._shown_all_" <> x) do "list[string]" else t end
-      none -> t
+      # (Atoms joined with a text between them: nothing for nil among
+      # them, Kernel._atoms_text. Without one the library's Enum.join of
+      # atoms writes them so.)
+      none -> if name == "Enum.join" and count == 2 and t == "list[atom]" and present(c, arg, "Kernel._atoms_text") do "list[string]" else t end
     end
   end
   def empty_default(c: Ctx, arg: AlchemJson.J, name: string): string do
@@ -6314,7 +6331,7 @@ defmodule AlchemTyping do
   # Only where nothing else gave it a type: what was made of it stands.
   def empty_retry(c: Ctx, arg: AlchemJson.J, args: list[AlchemJson.J], name: string, scope: map[string, string], expected: string, f: Flow, made: result[tuple[string, Flow], tuple[string, string]]): result[tuple[string, Flow], tuple[string, string]] do
     case made do
-      ok({t, next}) -> ok({joined_shown(c, arg, name, t), next})
+      ok({t, next}) -> ok({joined_shown(c, arg, name, t, length(args)), next})
       error(stop) ->
         # (Not where the branches of an if or case may yet say what it
         # holds, or a function given with it does.)
@@ -7450,10 +7467,20 @@ defmodule AlchemTyping do
       # (A value that may be nil writes an empty line for nil, as Elixir's.)
       if not expanded and shown_given(c, e, typ) do ok({false, scope, next}) else
       if typ in ["integer", "float", "atom", "boolean"] and not expanded do
-        note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), "to_string\u{1E}" <> tx(e, "Kind"), -2))
+        note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), (if typ == "atom" do "Kernel._atom_text" else "to_string" end) <> "\u{1E}" <> tx(e, "Kind"), -2))
         ok({false, scope, next})
       else error(at(s, "IO.puts requires a string")) end
       end
+    end
+  end
+  # A bound of a range as it is written, where that is a number or a name,
+  # which may be read again; 0 for any other.
+  def bound_written(e: AlchemJson.J): string do
+    case tx(e, "Kind") do
+      "literal" -> if tx(g(e, "Value"), "Kind") == "integer" do Integer.to_string(num(g(e, "Value"), "Integer")) else "0" end
+      "name" -> tx(e, "Name")
+      "unary" -> if tx(e, "Op") == "-" and tx(g(e, "Left"), "Kind") == "literal" and tx(g(g(e, "Left"), "Value"), "Kind") == "integer" do "-" <> Integer.to_string(num(g(g(e, "Left"), "Value"), "Integer")) else "0" end
+      _ -> "0"
     end
   end
   # A struct by its name, or one Elixir's defstruct declares in the module
@@ -7788,7 +7815,7 @@ defmodule AlchemTyping do
   def call_found(c: Ctx, e: AlchemJson.J, scope: map[string, string], want: string, st: boolean, f: Flow): result[tuple[string, Flow], tuple[string, string]] do
     # (IO.inspect of a rescue arm's name is written as the exception, rescued_inspect.)
     if inspect_options(e) != [] do inspect_optioned(c, e, scope, f) else
-    if device_shown?(c, e, scope, f) do call(c, device_shown(c, e), scope, want, st, f) else
+    if device_shown?(c, e, scope, f) do call(c, device_shown(c, e, quietly(c, List.last(its(e, "Args"), nojson()), scope, "", f) == some("atom")), scope, want, st, f) else
     if tx(e, "Name") == "to_charlist" and length(its(e, "Args")) == 1 and not Map.has_key?(c.functions, "to_charlist") and note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), "String.to_charlist", -4)) do call(c, AlchemJson.put(e, "Name", AlchemJson.str("String.to_charlist")), scope, want, st, f) else
     if port_opened?(c, e) do port_opened(c, e, scope, f) else call_shown(c, e, scope, want, st, f, shown_type(c, e, scope, f)) end
     end
@@ -7937,7 +7964,9 @@ defmodule AlchemTyping do
   def maybe_shown(c: Ctx, e: AlchemJson.J, scope: map[string, string], f: Flow): string do
     if tx(e, "Name") != "to_string" or length(its(e, "Args")) != 1 or Map.has_key?(c.functions, "to_string") do "" else
       case quietly(c, hd(its(e, "Args")), scope, "", f) do
-        some(t) -> if t == "Version" do "Version.to_string" else option_shown(t) end
+        # (Of an atom Kernel._atom_text, nothing for nil; not where the
+        # call is the one device_shown makes, which has written it.)
+        some(t) -> if t == "Version" do "Version.to_string" else if t == "atom" do (if tx(e, "Device") == "1" do "" else "Kernel._atom_text" end) else option_shown(t) end end
         none -> ""
       end
     end
@@ -7954,11 +7983,12 @@ defmodule AlchemTyping do
       end
     end
   end
-  def device_shown(c: Ctx, e: AlchemJson.J): AlchemJson.J do
+  def device_shown(c: Ctx, e: AlchemJson.J, atom: boolean): AlchemJson.J do
     args = its(e, "Args")
     value = List.last(args, nojson())
-    present(c, value, "to_string")
-    AlchemJson.put(e, "Args", AlchemJson.J.list([hd(args), expression("call", value, [{"Name", AlchemJson.str("to_string")}, {"Args", AlchemJson.J.list([value])}])]))
+    # (An atom's text is nothing for nil: Kernel._atom_text.)
+    present(c, value, if atom do "Kernel._atom_text" else "to_string" end)
+    AlchemJson.put(e, "Args", AlchemJson.J.list([hd(args), expression("call", value, [{"Name", AlchemJson.str("to_string")}, {"Device", AlchemJson.str("1")}, {"Args", AlchemJson.J.list([value])}])]))
   end
   # inspect and IO.inspect with Elixir's options written out, label:,
   # width:, limit:, printable_limit: and pretty:, several or one (and
@@ -8716,7 +8746,12 @@ defmodule AlchemTyping do
         # replaces it with U+FFFD. Keep its bytes with String.pad_fill.
         written = tx(g(padding, "Value"), "Text")
         filled = length(args) == 2 or (tx(padding, "Kind") == "literal" and tx(g(padding, "Value"), "Kind") == "string" and written != "" and String.valid?(written) and byte_size(written) == String.length(written))
-        if n in ["String.pad_leading", "String.pad_trailing"] and length(args) in [2, 3] and not (plain and tx(value, "Kind") == "integer" and num(value, "Integer") >= 0 and num(value, "Integer") < 281474976710656 and filled) do n <> "_counted" else "" end
+        if n in ["String.pad_leading", "String.pad_trailing"] and length(args) in [2, 3] and not (plain and tx(value, "Kind") == "integer" and num(value, "Integer") >= 0 and num(value, "Integer") < 1073741824 and filled) do n <> "_counted" else
+        # String.slice(text, start, count) of a start or a count that is
+        # not a small number written out: Elixir's of a start before the
+        # text and of a count past it (String.slice_counted).
+        if n == "String.slice" and length(args) == 3 and not (plain and tx(value, "Kind") == "integer" and num(value, "Integer") >= 0 and tx(padding, "Kind") == "literal" and tx(g(padding, "Value"), "Kind") == "integer" and num(g(padding, "Value"), "Integer") >= 0 and num(g(padding, "Value"), "Integer") < 1073741824) do "String.slice_counted" else "" end
+        end
       end
     end
   end
@@ -8724,7 +8759,7 @@ defmodule AlchemTyping do
     counted = helper == "String.count_places"
     split = helper == "String.split_places"
     digits = helper in ["Kernel._undigits", "Kernel._undigits_ten"]
-    wanted = if digits do Enum.take(["list[integer]", "integer"], length(its(e, "Args"))) else (if counted or split do ["string", "string"] else Enum.take(["string", "integer", "string"], length(its(e, "Args"))) end) end
+    wanted = if digits do Enum.take(["list[integer]", "integer"], length(its(e, "Args"))) else (if counted or split do ["string", "string"] else (if helper == "String.slice_counted" do ["string", "integer", "integer"] else Enum.take(["string", "integer", "string"], length(its(e, "Args"))) end) end) end
     case each(c, its(e, "Args"), scope, wanted, f) do
       error(s) -> error(s)
       ok({_, next}) ->
@@ -10228,6 +10263,10 @@ defmodule AlchemTyping do
       "binary_part/3" -> "_part"
       "String.duplicate/2" -> "_duplicate"
       "List.duplicate/2" -> "_copies"
+      "String.to_integer/1" -> "_to_integer"
+      "String.to_integer/2" -> "_to_integer"
+      "String.to_atom/1" -> "_to_atom"
+      "Enum.slice/3" -> "_slice"
       _ -> ""
     end
     if helper != "" do said_ok(c, e, "Kernel." <> helper) end
@@ -10387,7 +10426,8 @@ defmodule AlchemTyping do
           result = instantiate(entry.result, vars, b)
           # A keyword list may be empty or hold a callback whose type
           # comes from the result. Write its KeyError once that type is known.
-          if entry.name in ["Keyword.fetch!", "Keyword.validate!", "Keyword.pop!", "Keyword.replace!", "Keyword.update!"] do fetch_typed(c, e, instantiate(hd(entry.params), vars, b), "atom") end
+          if entry.name in ["Keyword.fetch!", "Keyword.validate!", "Keyword.pop!", "Keyword.replace!", "Keyword.update!", "Keyword.get_and_update!"] do fetch_typed(c, e, instantiate(hd(entry.params), vars, b), "atom") end
+          if entry.name == "Map.get_and_update!" do fetch_typed(c, e, instantiate(hd(entry.params), vars, b), instantiate(Enum.at(entry.params, 1, ""), vars, b)) end
           # An empty accumulator typed by its function (emptied): the
           # compiler is given the function's types too.
           filled = tx(List.last(args, nojson()), "Kind") == "lambda" and Enum.any?(Enum.with_index(args), fn {a, i} -> Enum.at(entry.params, i, "") in vars and ((tx(a, "Kind") == "list" and its(a, "Args") == []) or (tx(a, "Kind") == "map" and its(a, "Keys") == [])) end)

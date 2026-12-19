@@ -17,7 +17,7 @@
     z = Date.da(d, "")
     Calendar.cf([d.year, d.month, d.day, d.hour, d.minute, d.second, elem(d.microsecond, 0), elem(d.microsecond, 1)], [f, Date.df(d, ""), (if z == "" do "UTC" else z end), "7"])
   end
-#: cf/2 needs Date.cm/2 Kernel._carrying/2
+#: cf/2 needs Date.cm/2 Date.quarter_of_year/1 Kernel._carrying/2
 # cf: seven fields and the precision of the microseconds (the eighth)
 # formatted with the %-directives of the first text; the
 # other three are the offset and the abbreviation of the zone and what the
@@ -28,15 +28,23 @@
 # texts that are looked through are cut from one text: after the four
 # given come the letters of the 23 directives, the flags and the digits, an
 # empty text after each. The numbers are the fields of the moment without
-# its microseconds, then those, what the value has, its day number and the
-# precision of the microseconds.
+# its microseconds, as they are, then those, what the value has, nothing and
+# the precision of the microseconds. zj: the day number of the date, which
+# must be one for the directives that ask for it (j, u, a, A), as Elixir's;
+# what is left of it in sevens, from 0.
   def cf(f: list[integer], z: list[string]): string do
-    t = Date.cm([o(f, 0), o(f, 1), o(f, 2), o(f, 3), o(f, 4), o(f, 5), o(f, 6)], -o(f, 6))
+    t = [o(f, 0), o(f, 1), o(f, 2), o(f, 3), o(f, 4), o(f, 5), 0]
     p = String.split(hd(z), "%")
-    hd(p)<>zw(p, 1, t ++ [o(f, 6), String.to_integer(Enum.at(z, 3, "")), Date.cv(t, 0), o(f, 7)], z ++ String.split("Y,y,m,d,j,q,u,H,I,M,S,a,A,b,B,p,P,z,Z,x,X,f,c,,-,0,_,,0,1,2,3,4,5,6,7,8,9,", ","))
+    hd(p)<>zw(p, 1, t ++ [o(f, 6), String.to_integer(Enum.at(z, 3, "")), 0, o(f, 7)], z ++ String.split("Y,y,m,d,j,q,u,H,I,M,S,a,A,b,B,p,P,z,Z,x,X,f,c,,-,0,_,,0,1,2,3,4,5,6,7,8,9,", ","))
   end
   defp o(f: list[integer], i: integer): integer do
     Enum.at(f, i, 0)
+  end
+  defp zj(f: list[integer], p: integer): integer do
+    Date.cv([o(f, 0), o(f, 1), o(f, 2), 0, 0, 0, 0], p)
+  end
+  defp zy(f: list[integer]): integer do
+    (zj(f, 2)%7+7)%7
   end
 # zc: text without the start c it is known to have.
   defp zc(p: string, c: string): string do
@@ -77,7 +85,7 @@
     e = String.to_integer(String.slice("11111112222111122441223", k, 1))
     w0 = if e<4 and (if e == 3 do o(f, 8)<3 else o(f, 8)/e%2 == 0 end) do zm(k, f, o(f, 8)) else "" end
     cond do
-      k<11 -> String.pad_leading(Integer.to_string(zv(k, f)), (if a == "-" do 0 else if w<0 do String.to_integer(String.slice("02223112222", k, 1)) else w end end), if a == "_" do " " else "0" end)
+      k<11 -> (if k == 0 and o(f, 0)<0 do "-" else "" end)<>String.pad_leading(Integer.to_string(if k == 0 do abs(o(f, 0)) else zv(k, f) end), (if a == "-" do 0 else if w<0 do String.to_integer(String.slice("42223112222", k, 1)) else w end end), if a == "_" do " " else "0" end)
       k<19 -> String.pad_leading(zx(k, f, z), (if a == "-" do 0 else w end), " ")
       k == 19 -> zd(f)
       k == 20 -> zt(f)
@@ -102,9 +110,9 @@
       1 -> o(f, 0)%100
       2 -> o(f, 1)
       3 -> o(f, 2)
-      4 -> Date.cj(o(f, 9), 0)
-      5 -> (o(f, 1)-1)/3+1
-      6 -> (o(f, 9)+2)%7+1
+      4 -> Date.cj(zj(f, 0), 0)
+      5 -> Date.quarter_of_year(%Date{year: o(f, 0), month: o(f, 1), day: o(f, 2)})
+      6 -> zy(f)+1
       7 -> o(f, 3)
       8 -> (o(f, 3)+11)%12+1
       9 -> o(f, 4)
@@ -113,12 +121,17 @@
   end
 # zx: the text of directive k: a A b B p P z Z.
   defp zx(k: integer, f: list[integer], z: list[string]): string do
-    j = Enum.at(String.split("Monday,Tuesday,Wednesday,Thursday,Friday,Saturday,Sunday,January,February,March,April,May,June,July,August,September,October,November,December,AM,PM,am,pm", ","), (if k<13 do (o(f, 9)+2)%7 else if k<15 do o(f, 1)+6 else k*2-11+o(f, 3)/12 end end), "")
+    j = Enum.at(String.split("Monday,Tuesday,Wednesday,Thursday,Friday,Saturday,Sunday,January,February,March,April,May,June,July,August,September,October,November,December,AM,PM,am,pm", ","), (if k<13 do zy(f) else if k<15 do zb(o(f, 1))+6 else k*2-11+(if o(f, 3)<12 do 0 else 1 end) end end), "")
     cond do
       k>16 -> Enum.at(z, k-16, "")
       k<15 and k%2 == 1 -> String.slice(j, 0, 3)
       true -> j
     end
+  end
+# zb: a month that has a name; Elixir takes the name from a tuple.
+  defp zb(m: integer): integer do
+    if m<1 or m>12 do raise(Kernel._carrying("ArgumentError", "errors were found at the given arguments:\n\n  * 1st argument: out of range\n")) end
+    m
   end
 # zd: the date as %x writes it. zt: the time as %X writes it.
   defp zd(f: list[integer]): string do

@@ -60,9 +60,9 @@ RUNS=[
   '  end\n'
   'end\n',
   0,
-  b'%P{x: 1, name: <<97, 10, 34, 195, 169, 1>>}\n[Shape.circle(1), Shape.rect(2, 3), Shape.dot]\nTree.node(Tree.leaf, 5, Tree.node(Tree.leaf, 6, T'
-  b'ree.leaf))\n%Box{v: some("s")}\n{1, "a", true, [1, 2], %{"a" => [], "k" => [some(-5), none]}}\n[ok(1), error("bad")]\n#Function<>\n{}\n%{-1 => {0,'
-  b' 0}, 1 => {2, 3}}%{false => 2, true => 1}\n[]""-9223372036854775808\n{1, "two"}\n5\n6\n[1, 2]\n2\n%{}\nfalse\n',
+  b'%P{x: 1, name: <<97, 10, 34, 195, 169, 1>>}\n[Shape.circle(1), Shape.rect(2, 3), Shape.dot]\nTree.node(Tree.leaf, 5, Tree.node(Tree.leaf, 6, Tree.leaf))'
+  b'\n%Box{v: "s"}\n{1, "a", true, [1, 2], %{"a" => [], "k" => [-5, nil]}}\n[ok: 1, error: "bad"]\n#Function<>\n{}\n%{-1 => {0, 0}, 1 => {2, 3}}%{false: 2, true'
+  b': 1}\n[]""-9223372036854775808\n{1, "two"}\n5\n6\n[1, 2]\n2\n%{}\nfalse\n',
   b''),
  ('defmodule M do\n  def main() do\nIO.puts("a\\u0001b\\u00e9\\u{1F600}\\u{1F601}\\u{41}")\n  end\nend\n',
   0,

@@ -1263,19 +1263,18 @@ RUNS=[('defmodule P do\n'
   '  end\n'
   'end\n',
   0,
-  b'expected a failure containing "zzz", but the function returned\nassertion failed\nassertion failed\nassertion failed\nassertion failed\nassertion failed\nth'
-  b'e amount to add is out of range\nthe number of days to add is out of range\nthe amount to add is out of range\nunsupported time unit. Expected :day, :hou'
-  b'r, :minute, :second, :millisecond, :microsecond, :nanosecond, or a positive integer, got :other\nunsupported time unit. Expected :hour, :minute, :secon'
-  b'd, :millisecond, :microsecond, :nanosecond, or a positive integer, got :other\nunsupported time unit. Expected :day, :hour, :minute, :second, :millisec'
-  b'ond, :microsecond, :nanosecond, or a positive integer, got :other\nunsupported time unit. Expected :day, :hour, :minute, :second, :millisecond, :micros'
-  b'econd, :nanosecond, or a positive integer, got :other\ntruncate takes :second, :millisecond or :microsecond\ntruncate takes :second, :millisecond or :mi'
-  b'crosecond\nboth dates must have matching calendar and the step must be a non-zero integer, got: ~D[2026-01-01], ~D[2026-01-02], 0\na week starts on :mon'
-  b'day, :tuesday, :wednesday, :thursday, :friday, :saturday or :sunday\na week starts on :monday, :tuesday, :wednesday, :thursday, :friday, :saturday or :'
-  b'sunday\nunknown unit :other. Expected :year, :month, :week, :day, :hour, :minute, :second, :microsecond\ncannot build date, reason: :invalid_date\ncannot'
-  b' build time, reason: :invalid_time\ncannot build naive datetime, reason: :invalid_date\ncannot parse "x" as date, reason: :invalid_format\ncannot parse "'
-  b'x" as time, reason: :invalid_format\ncannot parse "x" as naive datetime, reason: :invalid_format\ninvalid Unix time 999999999999999\ncannot shift ~U[2026'
-  b'-01-01 00:00:00Z] to "Mars/Olympus" time zone, reason: :utc_only_time_zone_database\ninvalid strftime format: %\nkey :hour not found in:\n\n    ~D[2026-01'
-  b'-01]\n\nkey :year not found in:\n\n    ~T[00:00:00]\n\n',
+  b'expected a failure containing "zzz", but the function returned\nassertion failed\nassertion failed\nassertion failed\nassertion failed\nassertion failed\nno'
+  b' failure\nno failure\nno failure\nunsupported time unit. Expected :day, :hour, :minute, :second, :millisecond, :microsecond, :nanosecond, or a positive i'
+  b'nteger, got :other\nunsupported time unit. Expected :hour, :minute, :second, :millisecond, :microsecond, :nanosecond, or a positive integer, got :other'
+  b'\nunsupported time unit. Expected :day, :hour, :minute, :second, :millisecond, :microsecond, :nanosecond, or a positive integer, got :other\nunsupported'
+  b' time unit. Expected :day, :hour, :minute, :second, :millisecond, :microsecond, :nanosecond, or a positive integer, got :other\ntruncate takes :second,'
+  b' :millisecond or :microsecond\ntruncate takes :second, :millisecond or :microsecond\nboth dates must have matching calendar and the step must be a non-z'
+  b'ero integer, got: ~D[2026-01-01], ~D[2026-01-02], 0\na week starts on :monday, :tuesday, :wednesday, :thursday, :friday, :saturday or :sunday\na week st'
+  b'arts on :monday, :tuesday, :wednesday, :thursday, :friday, :saturday or :sunday\nunknown unit :other. Expected :year, :month, :week, :day, :hour, :minu'
+  b'te, :second, :microsecond\ncannot build date, reason: :invalid_date\ncannot build time, reason: :invalid_time\ncannot build naive datetime, reason: :inva'
+  b'lid_date\ncannot parse "x" as date, reason: :invalid_format\ncannot parse "x" as time, reason: :invalid_format\ncannot parse "x" as naive datetime, reaso'
+  b'n: :invalid_format\ninvalid Unix time 999999999999999\ncannot shift ~U[2026-01-01 00:00:00Z] to "Mars/Olympus" time zone, reason: :utc_only_time_zone_da'
+  b'tabase\ninvalid strftime format: %\nkey :hour not found in:\n\n    ~D[2026-01-01]\n\nkey :year not found in:\n\n    ~T[00:00:00]\n\n',
   b''),
  ('defmodule P do\n'
   '  def p0(): integer do\n'
@@ -1583,14 +1582,14 @@ RUNS=[('defmodule P do\n'
   'end\n',
   0,
   b'invalid strftime format: %Q\ncannot shift date by time scale unit. Expected :year, :month, :week, :day\ncannot shift time by date scale unit. Expected :'
-  b'hour, :minute, :second, :microsecond\nthe duration is out of range\nno failure\nno failure\ninvalid version: "x"\ninvalid requirement: "x"\ninvalid requirem'
-  b'ent: "~> x"\ninvalid requirement: ">= 1.0.0 and"\ninvalid requirement: "== 1.x"\ninvalid version: "x"\nno failure\ninvalid version: "x"\ninvalid version: "y'
-  b'"\npath must start with "/", got: "c"\nno failure\nOptionParser.parse takes strict: or switches:, not both\nthe type of :a is :boolean, :string, :integer,'
-  b' :float, :count or :keep\nOptionParser.parse takes strict:, switches: and aliases:\nkey :b not found\nunknown option :other; DynamicSupervisor.start_link'
-  b' takes max_restarts:, max_seconds: and max_children:\nmax_children: cannot be negative\nCrypto.hash: the algorithms are :md5, :sha1, :sha224, :sha256, :'
-  b'sha384 and :sha512, not :other\nCrypto.hmac: the algorithms are :md5, :sha1, :sha224, :sha256, :sha384 and :sha512, not :other\nCrypto.pbkdf2 takes from'
-  b' 1 to 100000000 iterations\nCrypto.pbkdf2 gives a key of 1 to 1024 bytes\nCrypto.pbkdf2 gives a key of 1 to 1024 bytes\nCrypto.pbkdf2: the algorithms are'
-  b' :md5, :sha1, :sha224, :sha256, :sha384 and :sha512, not :other\nno failure\n',
+  b'hour, :minute, :second, :microsecond\nno failure\nno failure\nno failure\ninvalid version: "x"\ninvalid requirement: "x"\ninvalid requirement: "~> x"\ninvali'
+  b'd requirement: ">= 1.0.0 and"\ninvalid requirement: "== 1.x"\ninvalid version: "x"\nno failure\ninvalid version: "x"\ninvalid version: "y"\npath must start '
+  b'with "/", got: "c"\nno failure\nOptionParser.parse takes strict: or switches:, not both\nthe type of :a is :boolean, :string, :integer, :float, :count or'
+  b' :keep\nOptionParser.parse takes strict:, switches: and aliases:\nkey :b not found\nunknown option :other; DynamicSupervisor.start_link takes max_restart'
+  b's:, max_seconds: and max_children:\nmax_children: cannot be negative\nCrypto.hash: the algorithms are :md5, :sha1, :sha224, :sha256, :sha384 and :sha512'
+  b', not :other\nCrypto.hmac: the algorithms are :md5, :sha1, :sha224, :sha256, :sha384 and :sha512, not :other\nCrypto.pbkdf2 takes from 1 to 100000000 it'
+  b'erations\nCrypto.pbkdf2 gives a key of 1 to 1024 bytes\nCrypto.pbkdf2 gives a key of 1 to 1024 bytes\nCrypto.pbkdf2: the algorithms are :md5, :sha1, :sha'
+  b'224, :sha256, :sha384 and :sha512, not :other\nno failure\n',
   b''),
  ('defmodule P do\n'
   '  def p0(): integer do\n'
@@ -3143,9 +3142,9 @@ RUNS=[('defmodule P do\n'
   '  end\n'
   'end\n',
   0,
-  b'255\n255\n"\xc3\xbf" is not an integer\n"\\n" is not an integer\n"-1000000000000000000000000000000000000000000000000000000000000000"\n"-FF"\n'
-  b'"Z"\n[-1, -2, -3]\n64\n[0]\n0\n0\n9223372036854775807\ninteger overflow\ninteger overflow\n[]\n[]\n[2, 3]\n[]\n[2, 3]\n[]\n""\npanic: runtime er'
-  b'ror: slice bounds out of range [:-9223372036854775808]\n""\n"\xc3\xa9ll"\n"bc"\n""\n""\n"ac"\n"abc"\n',
+  b'255\n255\n"\xc3\xbf" is not an integer\n"\\n" is not an integer\n"-1000000000000000000000000000000000000000000000000000000000000000"\n"-FF"\n"Z"\n[-1, -2, -3]\n64\n[0'
+  b']\n0\n0\n9223372036854775807\ninteger overflow\ninteger overflow\n[]\n[]\n[2, 3]\n[]\n[2, 3]\n[]\n""\npanic: runtime error: slice bounds out of range [:-9223372036'
+  b'854775808]\n""\n"\xc3\xa9ll"\n"bc"\n"ab"\n""\n"ac"\n"abc"\n',
   b''),
  ('defmodule P do\n'
   '  def p0(): integer do\n'
@@ -4383,9 +4382,9 @@ RUNS=[('defmodule P do\n'
   '  end\n'
   'end\n',
   0,
-  b'0\n4\ntrue\nfalse\ntrue\ntrue\nfalse\nfalse\ntrue\ntrue\ntrue\nfalse\nfalse\n{1..3, 4..5}\n{1..5, 6..5//1}\n{1..0//1, 1..5}\n{5..4//-1, 3..1//-1}\n{1..4//3, 7..10//3}\n'
-  b'{5..4//1, 2..1//1}\nranges (first..last//step) expect both sides to be integers and the step to be a non-zero integer, got: 1..2//0\n1..2\n2..1//-1\n5..1/'
-  b'/-2\n[1, 3, 5]\n[5, 4, 3, 2, 1]\n3..7\n2..-9223372036854775808//1\n[]\n[1, 3]\n[1, 2, 3, 4]\n',
+  b'0\n4\ntrue\nfalse\ntrue\ntrue\nfalse\nfalse\ntrue\ntrue\ntrue\nfalse\ninteger overflow\n{1..3, 4..5}\n{1..5, 6..5//1}\n{1..0//1, 1..5}\n{5..4//-1, 3..1//-1}\n{1..4//3,'
+  b' 7..10//3}\n{5..4//1, 2..1//1}\nranges (first..last//step) expect both sides to be integers and the step to be a non-zero integer, got: 1..2//0\n1..2\n2..'
+  b'1//-1\n5..1//-2\n[1, 3, 5]\n[5, 4, 3, 2, 1]\n3..7\ninteger overflow\n[]\n[1, 3]\n[1, 2, 3, 4]\n',
   b''),
  ('defmodule P do\n'
   '  def p0(): integer do\n'
@@ -4896,10 +4895,10 @@ RUNS=[('defmodule P do\n'
   '  end\n'
   'end\n',
   0,
-  b'[3]\n[{3, 9223372036854775807}, {1, -9223372036854775808}, {2, -9223372036854775807}]\npanic: runtime error: slice bounds out of range [:-9223'
-  b'372036854775808]\n[1, 3, 2]\npanic: runtime error: slice bounds out of range [:-9223372036854775808]\n"bc"\nbinary_part: the part is outside the'
-  b' string\n"xyzab"\n"\xc3\xa9\xc3\xa9\xc3\xa9ab"\npanic: strings: Repeat output length overflow\n""\npanic: strings: negative Repeat count\n[3, 1]'
-  b'\n[3, 1, 2]\n[3, 2]\n[1]\n[1, 2]\n[3]\n[{3, -9223372036854775808}, {1, -9223372036854775807}, {2, -9223372036854775806}]\n',
+  b'[3]\ninteger overflow\npanic: runtime error: slice bounds out of range [:-9223372036854775808]\n[1, 3, 2]\npanic: runtime error: slice bounds out of range'
+  b' [:-9223372036854775808]\n"bc"\nbinary_part: the part is outside the string\n"xyzab"\n"\xc3\xa9\xc3\xa9\xc3\xa9ab"\npanic: strings: Repeat output length overflow\n""\npanic: s'
+  b'trings: negative Repeat count\n[3, 1]\n[3, 1, 2]\n[3, 2]\n[1]\n[1, 2]\n[3]\n[{3, -9223372036854775808}, {1, -9223372036854775807}, {2, -9223372036854775806}]'
+  b'\n',
   b''),
  ('defmodule P do\n'
   '  def main() do\n'

@@ -189,21 +189,10 @@
       error(_) -> error("malformed URI " <> Sys.q(text))
     end
   end
-#: decode_query/1 needs decode_www_form/1
+# The pairs query_decoder gives, the last of a key standing.
+#: decode_query/1 needs query_decoder/1
   def decode_query(query: string): map[string, string] do
-    Enum.reduce(String.split(query, "&"), %{}, fn part, fields ->
-      if part == "" do fields else
-        pieces = String.split(part, "=")
-        Map.put(fields, uri_field(hd(pieces)), uri_field(Enum.join(tl(pieces), "=")))
-      end
-    end)
-  end
-# A key or value decoded, as written when it cannot be.
-  defp uri_field(text: string): string do
-    case URI.decode_www_form(text) do
-      ok(decoded) -> decoded
-      error(_) -> text
-    end
+    Enum.reduce(URI.query_decoder(query), %{}, fn pair, fields -> Map.put(fields, elem(pair, 0), elem(pair, 1)) end)
   end
 #: encode/1 needs uri_quote/1
   def encode(text: string): string do
@@ -805,16 +794,18 @@
 # leaves it.
 #: query_decoder/1 needs qd_part/1 Enum.join/2
   def query_decoder(query: string): list[tuple[string, string]] do
-    Enum.map(Enum.filter(String.split(query, "&"), fn part -> part != "" end), fn part ->
+    # (An empty part between two & is a pair of empty texts, as Elixir's;
+    # nothing follows the last &.)
+    parts = String.split(query, "&")
+    Enum.map((if List.last(parts, "") == "" do Enum.drop(parts, -1) else parts end), fn part ->
       cut = String.split(part, "=")
       {URI.qd_part(Enum.at(cut, 0, "")), URI.qd_part(Enum.join(Enum.drop(cut, 1), "="))}
     end)
   end
-#: qd_part/1 needs decode_www_form/1
+# A key or a value decoded; a % that starts no byte stays as it is written,
+# as Elixir's.
+#: qd_part/1 needs Kernel._uri_decoded_www_form/1
   def qd_part(text: string): string do
-    case URI.decode_www_form(text) do
-      ok(v) -> v
-      error(_) -> ""
-    end
+    Kernel._uri_decoded_www_form(text)
   end
 

@@ -70,23 +70,66 @@
 # as x does, and are otherwise kept: after the program, the source as
 # written, the options in the order of Elixir's opts list (codes), the
 # source's length in three bytes and the count of the options.
-#: rx_with/3 needs rx_compile/1 rx_refused/1 rx_known/2 rx_flags/2 rx_has/2 rx_body/2 rx_flagged/2 rx_kept/3
+#: rx_with/3 needs rx_compile/1 rx_refused/1 rx_known/2 rx_flags/2 rx_has/2 rx_body/2 rx_flagged/2 rx_kept/3 rx_gn/3
   def rx_with(source: string, letters: string, codes: bytes): result[regex, string] do
     l = rx_ab(letters)
     kn = Regex.rx_known(l, 0)
-    if kn == 0 do Regex.rx_refused(letters) else
+    if kn == 0 do Regex.rx_refused("invalid option: " <> letters) else
       fl = Regex.rx_flags(l, 0)
       xx = Regex.rx_has(l, 0)
       bo = Regex.rx_body(source, xx)
       pa = Regex.rx_flagged(fl, bo)
       ma = Regex.rx_compile(pa)
-      Regex.rx_kept(ma, source, codes)
+      # (What the engine refuses it says in its own words; a name of a group
+      # that it takes and Elixir does not is refused after.)
+      gn = Regex.rx_gn(source, 0, [""])
+      case Regex.rx_kept(ma, source, codes) do
+        ok(r) -> if gn != "" do Regex.rx_refused(gn) else ok(r) end
+        error(why) -> error(why)
+      end
     end
   end
-# Options Regex.compile does not take.
+# Options Regex.compile does not take, or a group's name it does not.
 #: rx_refused/1
-  def rx_refused(letters: string): result[regex, string] do
-    error("invalid option: " <> letters)
+  def rx_refused(why: string): result[regex, string] do
+    error(why)
+  end
+# What Elixir refuses a named group of the pattern from i on for, in its
+# words, "" for none: a name that starts with a digit, and one given twice
+# (seen holds those before), which the engine here would take. A backslash
+# escapes, a character class holds no group, and (?<= and (?<! are no names.
+#: rx_gn/3 needs rx_gn/3 rx_ge/2
+  def rx_gn(t: string, i: integer, seen: list[string]): string do
+    a = Sys.addr(t)
+    n = byte_size(t)
+    b = if i < n do Sys.byte(a + i) else 0 end
+    p = if i + 2 < n and Sys.byte(a + i + 2) == 80 do i + 3 else i + 2 end
+    s = if b == 40 and i + 1 < n and Sys.byte(a + i + 1) == 63 and p < n and Sys.byte(a + p) == 60 do p + 1 else -1 end
+    c = if s >= 0 and s < n do Sys.byte(a + s) else 61 end
+    e = if s < 0 do 0 else Regex.rx_ge(t, s) end
+    if i >= n do "" else
+      if b == 92 do Regex.rx_gn(t, i + 2, seen) else
+        if b == 91 do Regex.rx_gn(t, Regex.rx_ge(t, 0 - i - 2), seen) else
+          if s < 0 or c == 61 or c == 33 do Regex.rx_gn(t, i + 1, seen) else
+            if c >= 48 and c <= 57 do "subpattern name must start with a non-digit at position " <> Integer.to_string(s + 1) else
+              if Sys.text(a + s, e - s) in seen do "two named subpatterns have the same name (PCRE2_DUPNAMES not set) at position " <> Integer.to_string(e + 1) else Regex.rx_gn(t, e, [Sys.text(a + s, e - s) | seen]) end
+            end
+          end
+        end
+      end
+    end
+  end
+# Where the name that starts at i ends; given 0 - i - 1, where the
+# character class whose first character stands at i ends, past its ].
+#: rx_ge/2 needs rx_ge/2
+  def rx_ge(t: string, i: integer): integer do
+    a = Sys.addr(t)
+    n = byte_size(t)
+    j = 0 - i - 1
+    b = if i >= 0 and i < n do Sys.byte(a + i) else 0 end
+    if i >= 0 do (if (b >= 48 and b <= 57) or (b >= 65 and b <= 90) or (b >= 97 and b <= 122) or b == 95 do Regex.rx_ge(t, i + 1) else i end) else
+      if j >= n do n else if Sys.byte(a + j) == 92 do Regex.rx_ge(t, 0 - (j + 2) - 1) else if Sys.byte(a + j) == 93 do j + 1 else Regex.rx_ge(t, 0 - (j + 1) - 1) end end end
+    end
   end
 # The pattern's text: as written, or as x leaves it.
 #: rx_body/2 needs rx_x/6
@@ -770,13 +813,26 @@
   defp digits(r: bytes, i: integer): integer do
     if digit(r, i) do digits(r, i + 1) else i end
   end
-# \1 written as ${1}: the pieces of the replacement from i, those
-# before `last` being done.
+# A replacement as Elixir reads it, written for the engine here: \1 as
+# ${1}, and so \g{1}; two backslashes as one; a dollar sign, which is no
+# more to Elixir, as $$. The pieces from i, those before `last` being
+# done. \g{ before what is no number and } fails as Elixir's does (the
+# kinds of the two failures are read from their messages, Kernel._failed_in:
+# what matches a regex is in every program that holds one, and names
+# nothing of another module).
   defp refs(r: bytes, i: integer, last: integer, done: list[string]): list[string] do
-    if i >= Enum.count(r) do done ++ [Regex.rx_sl(r, last * 4294967296 + i)] else
-      if Enum.at(r, i, 0) == 92 and digit(r, i + 1) do
-        refs(r, digits(r, i + 1), digits(r, i + 1), done ++ [Regex.rx_sl(r, last * 4294967296 + i), "${", Regex.rx_sl(r, (i + 1) * 4294967296 + digits(r, i + 1)), "}"])
-      else refs(r, i + 1, last, done) end
+    b = Enum.at(r, i, 0)
+    c = Enum.at(r, i + 1, 0)
+    e = digits(r, i + 3)
+    cond do
+      i >= Enum.count(r) -> done ++ [Regex.rx_sl(r, last * 4294967296 + i)]
+      b == 36 -> refs(r, i + 1, i + 1, done ++ [Regex.rx_sl(r, last * 4294967296 + i), "$$"])
+      b == 92 and c == 92 -> refs(r, i + 2, i + 2, done ++ [Regex.rx_sl(r, last * 4294967296 + i), "\\"])
+      b == 92 and c == 103 and Enum.at(r, i + 2, 0) == 123 and Enum.at(r, e, 0) != 125 -> raise("no match of right hand side value:\n\n    {" <> (if e == i + 3 do "[]" else "~c" <> inspect(Regex.rx_sl(r, (i + 3) * 4294967296 + e)) end) <> ", " <> inspect(Regex.rx_sl(r, e * 4294967296 + Enum.count(r))) <> "}\n")
+      b == 92 and c == 103 and Enum.at(r, i + 2, 0) == 123 and e == i + 3 -> raise("errors were found at the given arguments:\n\n  * 1st argument: not a textual representation of an integer\n")
+      b == 92 and c == 103 and Enum.at(r, i + 2, 0) == 123 -> refs(r, e + 1, e + 1, done ++ [Regex.rx_sl(r, last * 4294967296 + i), "${", Regex.rx_sl(r, (i + 3) * 4294967296 + e), "}"])
+      b == 92 and digit(r, i + 1) -> refs(r, digits(r, i + 1), digits(r, i + 1), done ++ [Regex.rx_sl(r, last * 4294967296 + i), "${", Regex.rx_sl(r, (i + 1) * 4294967296 + digits(r, i + 1)), "}"])
+      true -> refs(r, i + 1, last, done)
     end
   end
   defp dollar(r: bytes, i: integer): integer do
