@@ -3,13 +3,10 @@
   def size(range: Range): integer do
     Range._size(range.first, range.last, range.step)
   end
-# How many integers first..last//step holds: (last - first) / step + 1.
-#: _size/3 needs _plus/2 _minus/2
+# How many integers first..last//step holds: one more than its steps.
+#: _size/3 needs _steps/3
   def _size(first: integer, last: integer, step: integer): integer do
-    if (step > 0 and last < first) or (step < 0 and last > first) do 0 else
-      d = Range._minus(last, first)
-      Range._plus(if step == -1 do Range._minus(0, d) else div(d, step) end, 1)
-    end
+    if (step > 0 and last < first) or (step < 0 and last > first) do 0 else Range._steps(first, last, step) + 1 end
   end
 # Sums, differences and products of a range's numbers are plain 64-bit
 # arithmetic: one that does not fit fails with integer overflow, where
@@ -26,19 +23,106 @@
   def _times(a: integer, b: integer): integer do
     a * b
   end
+# A range may span more than an integer counts:
+# -9223372036854775808..9223372036854775807 holds 2**64 integers. Its
+# elements, its bounds and what it holds are found from first, last and
+# step without a sum that leaves 64 bits; only its size fails where the
+# size itself does not fit.
+# Whether hi is m or more above lo, for m of 0 or more.
+#: _span/3
+  def _span(lo: integer, hi: integer, m: integer): boolean do
+    if lo >= 0 or hi < 0 do hi - lo >= m else -1 - lo >= m - 1 - hi end
+  end
+# How many whole steps of s, 2 or more, fit between lo and hi.
+#: _fit/3
+  def _fit(lo: integer, hi: integer, s: integer): integer do
+    if lo >= 0 or hi < 0 do div(hi - lo, s) else
+      a = -1 - lo
+      div(a, s) + div(hi, s) + (if rem(a, s) >= s - 1 - rem(hi, s) do 1 else 0 end)
+    end
+  end
+# The steps from the first element of a range that holds any to its last:
+# one fewer than its size.
+#: _steps/3 needs _fit/3 _plus/2
+  def _steps(first: integer, last: integer, step: integer): integer do
+    lo = min(first, last)
+    hi = max(first, last)
+    if step == 1 or step == -1 do
+      (if lo >= 0 or hi < 0 do hi - lo else Range._plus(Range._plus(-1 - lo, hi), 1) end)
+    else
+      if step == -9223372036854775807 - 1 do
+        (if lo < 0 and hi >= 0 and -1 - lo >= 9223372036854775807 - hi do 1 else 0 end)
+      else Range._fit(lo, hi, abs(step)) end
+    end
+  end
+# Whether a range that holds any has an element at index i, 0 or more.
+#: _has/4 needs _span/3 _steps/3
+  def _has(first: integer, last: integer, step: integer, i: integer): boolean do
+    if step == 1 or step == -1 do Range._span(min(first, last), max(first, last), i) else i <= Range._steps(first, last, step) end
+  end
+# The element i steps after first, for an index the range has.
+#: _nth/3 needs _nth/3
+  def _nth(first: integer, step: integer, i: integer): integer do
+    if i == 0 do first else
+      if step == -9223372036854775807 - 1 do first + step else
+        if step < 0 do -1 - Range._nth(-1 - first, 0 - step, i) else
+          if first >= 0 do first + i * step else
+            j = min(i, div(-1 - first, step))
+            v = first + j * step
+            if j == i do v else (v + step) + (i - j - 1) * step end
+          end
+        end
+      end
+    end
+  end
+# The last element of a range that holds any, which may fall short of its
+# written bound.
+#: _end/3 needs _steps/3 _nth/3
+  def _end(first: integer, last: integer, step: integer): integer do
+    if step == 1 or step == -1 do last else Range._nth(first, step, Range._steps(first, last, step)) end
+  end
+# The element at an index, counted from the end where it is below zero.
+#: _at/2 needs _has/4 _nth/3 _end/3
+  def _at(range: Range, i: integer): option[integer] do
+    if (range.step > 0 and range.last < range.first) or (range.step < 0 and range.last > range.first) do none else
+      if not Range._has(range.first, range.last, range.step, if i < 0 do -1 - i else i end) do none else
+        if i >= 0 do some(Range._nth(range.first, range.step, i)) else
+          if i == -1 do some(Range._end(range.first, range.last, range.step)) else
+            if range.step == -9223372036854775807 - 1 do some(range.first) else
+              some(Range._nth(Range._end(range.first, range.last, range.step), 0 - range.step, -1 - i))
+            end
+          end
+        end
+      end
+    end
+  end
+# The k elements that end at e, s apart, before acc.
+#: _back/4 needs _back/4
+  def _back(e: integer, s: integer, k: integer, acc: list[integer]): list[integer] do
+    if k <= 0 do acc else
+      if k == 1 do [e | acc] else Range._back(e - s, s, k - 1, [e | acc]) end
+    end
+  end
 # The least and the greatest integer of a range that holds any.
-#: _low/1 needs _size/3 _plus/2 _times/2
+#: _low/1 needs _end/3
   def _low(range: Range): integer do
-    min(range.first, Range._plus(range.first, Range._times(Range._plus(Range._size(range.first, range.last, range.step), -1), range.step)))
+    min(range.first, Range._end(range.first, range.last, range.step))
   end
-#: _high/1 needs _size/3 _plus/2 _times/2
+#: _high/1 needs _end/3
   def _high(range: Range): integer do
-    max(range.first, Range._plus(range.first, Range._times(Range._plus(Range._size(range.first, range.last, range.step), -1), range.step)))
+    max(range.first, Range._end(range.first, range.last, range.step))
   end
-#: _holds/2 needs _size/3 _low/1 _high/1 _minus/2
+#: _mod/2
+  def _mod(n: integer, s: integer): integer do
+    if rem(n, s) < 0 do rem(n, s) + s else rem(n, s) end
+  end
+#: _holds/2 needs _low/1 _high/1 _mod/2
   def _holds(range: Range, n: integer): boolean do
-    Range._size(range.first, range.last, range.step) != 0 and n >= Range._low(range) and n <= Range._high(range) and
-      (range.step == 1 or range.step == -1 or rem(Range._minus(n, range.first), range.step) == 0)
+    if (range.step > 0 and range.last < range.first) or (range.step < 0 and range.last > range.first) do false else
+      n >= Range._low(range) and n <= Range._high(range) and
+        (range.step == 1 or range.step == -1 or
+          (if range.step == -9223372036854775807 - 1 do n == range.first or n == Range._low(range) else Range._mod(n, abs(range.step)) == Range._mod(range.first, abs(range.step)) end))
+    end
   end
 # Whether no integer from i on, by step up to last, is in other.
 #: _apart/4 needs _holds/2
@@ -51,9 +135,10 @@
       end
     end
   end
-#: to_list/1
+#: to_list/1 needs size/1 _back/4 _end/3
   def to_list(range: Range): list[integer] do
-    Enum.take(range, Enum.count(range))
+    empty: list[integer] = []
+    if Range.size(range) == 0 do empty else Range._back(Range._end(range.first, range.last, range.step), range.step, Range.size(range), empty) end
   end
 # Counting down where last is below first, as Elixir's does.
 #: new/2

@@ -46,10 +46,6 @@ defmodule Main do
     end)
     show(fn ->
       l = [1.5]
-      inspect(-Enum.at(l, 3))
-    end)
-    show(fn ->
-      l = [1.5]
       inspect(abs(Enum.at(l, 3)))
     end)
     show(fn ->

@@ -123,37 +123,111 @@
       error(e) -> raise("could not list " <> p <> ": " <> e)
     end
   end
+# Elixir's %File.Stat{}, its thirteen fields in its order. The times are
+# Erlang's {{year, month, day}, {hour, minute, second}}, of universal time
+# as Elixir gives them unless time: :local asks for the system's zone. (A
+# struct's field is of one type: time: :posix, whose times are integers, is
+# refused where it is written, and fails where it is not.)
 #: struct File.Stat
   struct File.Stat do
     size: integer
     type: atom
     access: atom
-    mtime: integer
+    atime: tuple[tuple[integer, integer, integer], tuple[integer, integer, integer]]
+    mtime: tuple[tuple[integer, integer, integer], tuple[integer, integer, integer]]
+    ctime: tuple[tuple[integer, integer, integer], tuple[integer, integer, integer]]
     mode: integer
+    links: integer
+    major_device: integer
+    minor_device: integer
+    inode: integer
+    uid: integer
+    gid: integer
   end
-#: stat/1 needs info/1 Sys.stat/2 Sys.why/3
+#: stat/1 needs _info/2 Sys.stat/2 Sys.why/3
   def stat(p: string): result[File.Stat, string] do
     r = Sys.stat(p, 1)
-    if r < 0 do error(Sys.why("stat", p, r)) else ok(File.info(p)) end
+    if r < 0 do error(Sys.why("stat", p, r)) else ok(File._info(p, 0)) end
   end
-#: lstat/1 needs info/1 Sys.stat/2 Sys.why/3
+#: lstat/1 needs _info/2 Sys.stat/2 Sys.why/3
   def lstat(p: string): result[File.Stat, string] do
     r = Sys.stat(p, 0)
-    if r < 0 do error(Sys.why("lstat", p, r)) else ok(File.info(p)) end
+    if r < 0 do error(Sys.why("lstat", p, r)) else ok(File._info(p, 0)) end
   end
-# What the stat record says of p, and whether the program can open it to
-# read and to write (a directory: list it, and has a write bit).
-#: info/1 needs Sys.kind/0 Sys.open/3 Sys.stat/2 Sys.state/0
-  def info(p: string): File.Stat do
+# With options, of which Elixir has one: time: :universal, :local or
+# :posix. Any other is Elixir's :badarg.
+#: stat/2 needs _info/2 _timed/1 Sys.stat/2 Sys.why/3
+  def stat(p: string, o: list[tuple[atom, atom]]): result[File.Stat, string] do
+    z = File._timed(o)
+    r = if z < 0 do 0 else Sys.stat(p, 1) end
+    if z < 0 do error("badarg") else if r < 0 do error(Sys.why("stat", p, r)) else ok(File._info(p, z)) end end
+  end
+#: lstat/2 needs _info/2 _timed/1 Sys.stat/2 Sys.why/3
+  def lstat(p: string, o: list[tuple[atom, atom]]): result[File.Stat, string] do
+    z = File._timed(o)
+    r = if z < 0 do 0 else Sys.stat(p, 0) end
+    if z < 0 do error("badarg") else if r < 0 do error(Sys.why("lstat", p, r)) else ok(File._info(p, z)) end end
+  end
+# What the options ask of the times: 0 universal, 1 local, -1 neither.
+#: _timed/1 needs Keyword.get/3 Kernel._carrying/2
+  def _timed(o: list[tuple[atom, atom]]): integer do
+    t = Keyword.get(o, :time, :universal)
+    if t == :posix do raise(Kernel._carrying("ArgumentError", "File.stat with time: :posix gives times that are integers, where a File.Stat's are {{year, month, day}, {hour, minute, second}}: read the times as they are")) end
+    if t == :universal do 0 else if t == :local do 1 else -1 end end
+  end
+# Seconds since 1970 as Erlang's date and time, and back: the days of the
+# calendar as Elixir's Calendar.ISO counts them.
+#: _erl/1 needs Integer.floor_div/2
+  def _erl(t: integer): tuple[tuple[integer, integer, integer], tuple[integer, integer, integer]] do
+    d = Integer.floor_div(t, 86400)
+    r = t - d * 86400
+    z = d + 719468
+    era = Integer.floor_div(z, 146097)
+    doe = z - era * 146097
+    yoe = div(doe - div(doe, 1460) + div(doe, 36524) - div(doe, 146096), 365)
+    doy = doe - (365 * yoe + div(yoe, 4) - div(yoe, 100))
+    mp = div(5 * doy + 2, 153)
+    m = if mp < 10 do mp + 3 else mp - 9 end
+    {{yoe + era * 400 + (if m <= 2 do 1 else 0 end), m, doy - div(153 * mp + 2, 5) + 1}, {div(r, 3600), rem(div(r, 60), 60), rem(r, 60)}}
+  end
+#: _unix/1 needs Integer.floor_div/2
+  def _unix(e: tuple[tuple[integer, integer, integer], tuple[integer, integer, integer]]): integer do
+    {{y0, m, d}, {h, mi, sec}} = e
+    y = if m <= 2 do y0 - 1 else y0 end
+    era = Integer.floor_div(y, 400)
+    yoe = y - era * 400
+    doy = div(153 * (if m > 2 do m - 3 else m + 9 end) + 2, 5) + d - 1
+    (era * 146097 + yoe * 365 + div(yoe, 4) - div(yoe, 100) + doy - 719468) * 86400 + h * 3600 + mi * 60 + sec
+  end
+#: _zoned/2 needs _erl/1 Date.dl/2 Enum.at/3
+  def _zoned(t: integer, z: integer): tuple[tuple[integer, integer, integer], tuple[integer, integer, integer]] do
+    if z == 0 do File._erl(t) else File._erl(t + Enum.at(Date.dl(t, 0), 1, 0)) end
+  end
+# What the stat record says of p (its fields as Linux x86-64 lays them out,
+# which every system's record is made into), and whether the program can
+# open it to read and to write (a directory: list it, and has a write bit).
+# z 1 gives the times in the system's zone.
+#: _info/2 needs _erl/1 _zoned/2 Sys.kind/0 Sys.open/3 Sys.stat/2 Sys.state/0
+  def _info(p: string, z: integer): File.Stat do
     a = Sys.state() + 1024
     k = Sys.kind()
     n = Sys.peek(a + 48)
-    t = Sys.peek(a + 88)
-    m = rem(Sys.peek(a + 24), 512)
+    ta = Sys.peek(a + 72)
+    tm = Sys.peek(a + 88)
+    tc = Sys.peek(a + 104)
+    m = rem(Sys.peek(a + 24), 4294967296)
+    u = rem(div(Sys.peek(a + 24), 4294967296), 4294967296)
+    g = rem(Sys.peek(a + 32), 4294967296)
+    l = Sys.peek(a + 16)
+    dev = Sys.peek(a)
+    rdev = Sys.peek(a + 40)
+    ino = Sys.peek(a + 8)
     r = info_open(p, if k == 4 do 0x10000 else 0 end)
     w = if k == 4 do Sys.stat(p, 1) == 0 and rem(div(Sys.peek(a + 24), 2), 2) + rem(div(Sys.peek(a + 24), 16), 2) + rem(div(Sys.peek(a + 24), 128), 2) > 0 else info_open(p, 1) end
-    %File.Stat{size: n, type: if k == 10 do :symlink else if k == 4 do :directory else if k == 8 do :regular else :other end end end,
-      access: if r and w do :read_write else if r do :read else if w do :write else :none end end end, mtime: t, mode: m}
+    %File.Stat{size: n, type: if k == 10 do :symlink else if k == 4 do :directory else if k == 8 do :regular else if k == 2 or k == 6 do :device else :other end end end end,
+      access: if r and w do :read_write else if r do :read else if w do :write else :none end end end,
+      atime: File._zoned(ta, z), mtime: File._zoned(tm, z), ctime: File._zoned(tc, z),
+      mode: m, links: l, major_device: dev, minor_device: rdev, inode: ino, uid: if u < 0 do u + 4294967296 else u end, gid: g}
   end
 # A directory (f 65536) is read to its end, as os.ReadDir reads it.
   defp info_open(p: string, f: integer): boolean do
@@ -544,18 +618,33 @@
       error(e) -> raise(e)
     end
   end
-#: stat!/1 needs stat/1
+# stat! and lstat! fail as Elixir's File.Error, with its message.
+#: stat!/1 needs stat/1 _reason_text/1 Kernel._carrying/2 Sys.q/1
   def stat!(p: string): File.Stat do
     case File.stat(p) do
       ok(s) -> s
-      error(e) -> raise(e)
+      error(e) -> raise(Kernel._carrying("File.Error", "could not read file stats " <> Sys.q(p) <> ": " <> File._reason_text(e)))
     end
   end
-#: lstat!/1 needs lstat/1
+#: lstat!/1 needs lstat/1 _reason_text/1 Kernel._carrying/2 Sys.q/1
   def lstat!(p: string): File.Stat do
     case File.lstat(p) do
       ok(s) -> s
-      error(e) -> raise(e)
+      error(e) -> raise(Kernel._carrying("File.Error", "could not read file stats " <> Sys.q(p) <> ": " <> File._reason_text(e)))
+    end
+  end
+#: stat!/2 needs stat/2 _reason_text/1 Kernel._carrying/2 Sys.q/1
+  def stat!(p: string, o: list[tuple[atom, atom]]): File.Stat do
+    case File.stat(p, o) do
+      ok(s) -> s
+      error(e) -> raise(Kernel._carrying("File.Error", "could not read file stats " <> Sys.q(p) <> ": " <> File._reason_text(e)))
+    end
+  end
+#: lstat!/2 needs lstat/2 _reason_text/1 Kernel._carrying/2 Sys.q/1
+  def lstat!(p: string, o: list[tuple[atom, atom]]): File.Stat do
+    case File.lstat(p, o) do
+      ok(s) -> s
+      error(e) -> raise(Kernel._carrying("File.Error", "could not read file stats " <> Sys.q(p) <> ": " <> File._reason_text(e)))
     end
   end
 #: mkdir!/1 needs mkdir/1
@@ -630,15 +719,15 @@
   end
 # What a File.Stat holds that can be set: the permission bits, and the time
 # of the last change (the last access too), as os.Chtimes sets them.
-#: write_stat/2 needs chmod/2 Sys.at/5 Sys.done/3 Sys.state/0
+#: write_stat/2 needs chmod/2 _unix/1 Sys.at/5 Sys.done/3 Sys.state/0
   def write_stat(p: string, s: File.Stat): result[tuple[], string] do
-    case File.chmod(p, s.mode) do
+    case File.chmod(p, rem(s.mode, 4096)) do
       error(e) -> error(e)
       ok(_) ->
         t = Sys.state() + 512
-        Sys.poke(t, s.mtime)
+        Sys.poke(t, File._unix(s.mtime))
         Sys.poke(t + 8, 0)
-        Sys.poke(t + 16, s.mtime)
+        Sys.poke(t + 16, File._unix(s.mtime))
         Sys.poke(t + 24, 0)
         Sys.done(Sys.at(280, -100, p, t, 0), "chtimes", p)
     end
@@ -658,8 +747,11 @@
     parts = String.split(reason, ": ")
     said = Enum.at(parts, length(parts) - 1, reason)
     if said == "closed" do :terminated else
+      # (An option File.stat does not take.)
+      if said == "badarg" do :badarg else
       if String.starts_with?(said, "file exceeds") do :efbig else
       if String.ends_with?(said, "not valid UTF-8") do :einval else File._posix_part(File._posix_at(said, 1), reason) end
+      end
       end
     end
   end

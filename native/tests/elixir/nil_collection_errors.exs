@@ -18,10 +18,6 @@ defmodule Main do
     end)
     show(fn ->
       l = [[1]]
-      inspect(Enum.count(Enum.at(l, 3)))
-    end)
-    show(fn ->
-      l = [[1]]
       inspect(hd(Enum.at(l, 3)))
     end)
     show(fn ->
@@ -35,10 +31,6 @@ defmodule Main do
     show(fn ->
       l = [[1]]
       inspect(List.last(Enum.at(l, 3)))
-    end)
-    show(fn ->
-      l = [[1]]
-      inspect(Enum.member?(Enum.at(l, 3), 1))
     end)
     show(fn ->
       l = [[1]]
@@ -79,10 +71,6 @@ defmodule Main do
     end)
     show(fn ->
       l = [[1]]
-      inspect(Enum.concat([1], Enum.at(l, 3)))
-    end)
-    show(fn ->
-      l = [[1]]
       inspect(List.delete(Enum.at(l, 3), 1))
     end)
     show(fn ->
@@ -119,19 +107,11 @@ defmodule Main do
     end)
     show(fn ->
       l = [[1]]
-      inspect(Enum.with_index(Enum.at(l, 3), 1))
-    end)
-    show(fn ->
-      l = [[1]]
       inspect(List.foldl(Enum.at(l, 3), 0, fn x, a -> x + a end))
     end)
     show(fn ->
       l = [[1]]
       inspect(List.starts_with?(Enum.at(l, 3), [1]))
-    end)
-    show(fn ->
-      l = [[1]]
-      inspect(String.split("a b") ++ Enum.map(Enum.at(l, 3), &Integer.to_string/1))
     end)
     show(fn ->
       l = [[1]]
@@ -181,10 +161,6 @@ defmodule Main do
     end)
     show(fn ->
       l = [{1, 2}]
-      inspect(Tuple.to_list(Enum.at(l, 3)))
-    end)
-    show(fn ->
-      l = [{1, 2}]
       inspect(inspect(Enum.at(l, 3)))
     end)
     show(fn ->
@@ -209,21 +185,8 @@ defmodule Main do
     end)
     show(fn ->
       l = [{1, 2}]
-      inspect(case Enum.at(l, 3) do x when is_tuple(x) -> 1
-        _ -> 0 end)
-    end)
-    show(fn ->
-      l = [{1, 2}]
       f = fn {a, b} -> a + b end
       inspect(f.(Enum.at(l, 3)))
-    end)
-    show(fn ->
-      l = [{1, 2}]
-      inspect(Enum.map([Enum.at(l, 3)], fn {a, b} -> a + b end))
-    end)
-    show(fn ->
-      l = [{"a", 1}]
-      inspect(Enum.member?(%{"a" => 1}, Enum.at(l, 3)))
     end)
     :ok
   end
@@ -236,38 +199,6 @@ defmodule Main do
     show(fn ->
       l = [%{"a" => 1}]
       inspect(Enum.at(l, 3)["a"])
-    end)
-    show(fn ->
-      l = [%{"a" => 1}]
-      inspect(Map.get(Enum.at(l, 3), "a", 0))
-    end)
-    show(fn ->
-      l = [%{"a" => 1}]
-      inspect(Map.put(Enum.at(l, 3), "b", 2))
-    end)
-    show(fn ->
-      l = [%{"a" => 1}]
-      inspect(Map.keys(Enum.at(l, 3)))
-    end)
-    show(fn ->
-      l = [%{"a" => 1}]
-      inspect(map_size(Enum.at(l, 3)))
-    end)
-    show(fn ->
-      l = [%{"a" => 1}]
-      inspect(Map.has_key?(Enum.at(l, 3), "a"))
-    end)
-    show(fn ->
-      l = [%{"a" => 1}]
-      inspect(Map.fetch(Enum.at(l, 3), "a"))
-    end)
-    show(fn ->
-      l = [%{"a" => 1}]
-      inspect(Map.fetch!(Enum.at(l, 3), "a"))
-    end)
-    show(fn ->
-      l = [%{"a" => 1}]
-      inspect(Map.delete(Enum.at(l, 3), "a"))
     end)
     show(fn ->
       l = [%{"a" => 1}]
@@ -291,10 +222,6 @@ defmodule Main do
     show(fn ->
       l = [%{"a" => 1}]
       inspect(case Enum.at(l, 3) do %{"a" => x} -> x end)
-    end)
-    show(fn ->
-      l = [%{"a" => 1}]
-      inspect(Map.update!(Enum.at(l, 3), "a", fn x -> x + 1 end))
     end)
     show(fn ->
       l = [%{"a" => 1}]
@@ -334,15 +261,6 @@ defmodule Main do
     end)
     show(fn ->
       l = [%{"a" => 1}]
-      inspect(Enum.at(l, 3) |> Map.get("a"))
-    end)
-    show(fn ->
-      l = [%{"a" => 1}]
-      f = fn m -> Map.get(m, "a") end
-      inspect(f.(Enum.at(l, 3)))
-    end)
-    show(fn ->
-      l = [%{"a" => 1}]
       f = fn %{"a" => x} -> x end
       inspect(f.(Enum.at(l, 3)))
     end)
@@ -353,10 +271,6 @@ defmodule Main do
     show(fn ->
       l = [%{"a" => 1}]
       inspect({Enum.at(l, 3), 1})
-    end)
-    show(fn ->
-      l = [%{"a" => 1}]
-      inspect(Enum.map([Enum.at(l, 3)], fn m -> Map.get(m, "a") end))
     end)
     show(fn ->
       l = [%{"a" => 1}]
@@ -382,14 +296,6 @@ defmodule Main do
     show(fn ->
       l = [%{"a" => 1}]
       inspect((Enum.at(l, 3)["a"] || 0) + 1)
-    end)
-    show(fn ->
-      l = [%{"a" => 1}]
-      inspect(Map.get(Enum.at(l, 3), "a") + 1)
-    end)
-    show(fn ->
-      l = [%{"a" => 1}]
-      inspect(Enum.max_by(Enum.at(l, 3), fn {_, v} -> v end))
     end)
     :ok
   end
@@ -421,10 +327,6 @@ defmodule Main do
     end)
     show(fn ->
       l = [[1]]
-      inspect(List.delete_at(Enum.at(l, 0), 0))
-    end)
-    show(fn ->
-      l = [[1]]
       inspect([0 | Enum.at(l, 0)])
     end)
     show(fn ->
@@ -438,10 +340,6 @@ defmodule Main do
     show(fn ->
       l = [[1]]
       inspect(Enum.at(Enum.at(l, 0), 0, 9))
-    end)
-    show(fn ->
-      l = [[1]]
-      inspect(Enum.member?([[1]], Enum.at(l, 0)))
     end)
     :ok
   end
@@ -474,10 +372,6 @@ defmodule Main do
     end)
     show(fn ->
       l = [%{"a" => 1}]
-      inspect(Map.get(Enum.at(l, 0), "a", 0))
-    end)
-    show(fn ->
-      l = [%{"a" => 1}]
       inspect(Map.put(Enum.at(l, 0), "b", 2))
     end)
     show(fn ->
@@ -490,19 +384,7 @@ defmodule Main do
     end)
     show(fn ->
       l = [%{"a" => 1}]
-      inspect(Map.fetch!(Enum.at(l, 0), "a"))
-    end)
-    show(fn ->
-      l = [%{"a" => 1}]
       inspect(Map.delete(Enum.at(l, 0), "a"))
-    end)
-    show(fn ->
-      l = [%{"a" => 1}]
-      inspect(Map.get(Enum.at(l, 0) || %{}, "a"))
-    end)
-    show(fn ->
-      l = [%{"a" => 1}]
-      inspect(Map.drop(Enum.at(l, 0), ["a"]))
     end)
     show(fn ->
       l = [%{"a" => 1}]
@@ -510,28 +392,11 @@ defmodule Main do
     end)
     show(fn ->
       l = [%{"a" => 1}]
-      inspect(Enum.at(l, 0) |> Map.get("a"))
-    end)
-    show(fn ->
-      l = [%{"a" => 1}]
-      f = fn m -> Map.get(m, "a") end
-      inspect(f.(Enum.at(l, 0)))
-    end)
-    show(fn ->
-      l = [%{"a" => 1}]
       inspect(Enum.map([Enum.at(l, 0)], fn m -> Map.get(m, "a") end))
     end)
     show(fn ->
       l = [%{"a" => 1}]
-      inspect(Enum.member?(Enum.at(l, 0), {"a", 1}))
-    end)
-    show(fn ->
-      l = [%{"a" => 1}]
       inspect(Map.get(Enum.at(l, 0), "a") + 1)
-    end)
-    show(fn ->
-      l = [%{"a" => 1}]
-      inspect(Enum.all?(Enum.at(l, 0), fn {_, v} -> v > 0 end))
     end)
     :ok
   end

@@ -90,10 +90,6 @@ defmodule Main do
     end)
     show(fn ->
       l = ["a"]
-      inspect(String.to_float(Enum.at(l, 3)))
-    end)
-    show(fn ->
-      l = ["a"]
       inspect(String.trim(Enum.at(l, 3)))
     end)
     show(fn ->

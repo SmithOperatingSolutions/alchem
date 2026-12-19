@@ -6120,11 +6120,11 @@ alx> Date.quarter_of_year(~D[2026-05-01])
 ### Date.range
 
 ```
-Date.range(Date, Date) -> stream[Date]
-Date.range(Date, Date, integer) -> stream[Date]
+Date.range(Date, Date) -> Date.Range
+Date.range(Date, Date, integer) -> Date.Range
 ```
 
-The dates from one to another, inclusive, a day apart or a given number of days; backwards when the last is earlier.
+The dates from one to another, inclusive, a day apart or a given number of days; backwards when the last is earlier. A %Date.Range{} with first, last and step, as Elixir's: it is written as the call that makes it, and Enum, Stream, for and in take it as the dates it holds.
 
 ```elixir
 alx> Date.range(~D[2026-01-30], ~D[2026-02-01]) |> Enum.to_list()
@@ -7941,6 +7941,7 @@ Enum.take([""], 0)
 
 ```
 File.lstat(string) -> result[File.Stat,atom]
+File.lstat(string, [time: atom]) -> result[File.Stat,atom]
 ```
 
 Like File.stat, describing a symbolic link itself rather than what it points to.
@@ -7955,6 +7956,7 @@ true
 
 ```
 File.lstat!(string) -> File.Stat
+File.lstat!(string, [time: atom]) -> File.Stat
 ```
 
 File.lstat that fails when the path cannot be read.
@@ -8308,9 +8310,10 @@ false
 
 ```
 File.stat(string) -> result[File.Stat,atom]
+File.stat(string, [time: atom]) -> result[File.Stat,atom]
 ```
 
-What is known about a file: its size in bytes, type (:regular, :directory, :symlink or :other), the access this program has (:read, :write, :read_write or :none), when it last changed in seconds since 1970, and its permission bits.
+What is known about a file, as Elixir's %File.Stat{}: its size in bytes, type (:regular, :directory, :symlink, :device or :other), the access this program has (:read, :write, :read_write or :none), atime, mtime and ctime as {{year, month, day}, {hour, minute, second}} of universal time (time: :local gives the system's zone; time: :posix is refused, a field being of one type), mode with its type bits, links, major_device, minor_device, inode, uid and gid.
 
 ```elixir
 alx> path = Path.join(System.tmp_dir!(), "file_doc.txt")
@@ -8325,6 +8328,7 @@ alx> {stat.size, stat.type}
 
 ```
 File.stat!(string) -> File.Stat
+File.stat!(string, [time: atom]) -> File.Stat
 ```
 
 File.stat that fails when the path cannot be read.
@@ -8439,10 +8443,10 @@ Sets what a File.Stat holds that can be set: the permission bits, and the time o
 ```elixir
 alx> File.write!("doc_write_stat.txt", "a")
 alx> stat = File.stat!("doc_write_stat.txt")
-alx> File.write_stat("doc_write_stat.txt", %File.Stat{stat | mtime: 1700000000})
+alx> File.write_stat("doc_write_stat.txt", %File.Stat{stat | mtime: {{2023, 11, 14}, {22, 13, 20}}})
 ok({})
 alx> File.stat!("doc_write_stat.txt").mtime
-1700000000
+{{2023, 11, 14}, {22, 13, 20}}
 ```
 
 ### File.write_stat!

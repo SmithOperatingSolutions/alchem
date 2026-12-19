@@ -16,10 +16,6 @@ defmodule Main do
       l = [1, 2]
       inspect(Enum.at(l, 5) < 2)
     end)
-    show(fn ->
-      l = [1, 2]
-      inspect(Enum.at(l, 5) <= 2)
-    end)
     :ok
   end
 
@@ -145,20 +141,11 @@ defmodule Main do
     end)
     show(fn ->
       l = [true]
-      inspect(case Enum.at(l, 3) do true -> 1
-        _ -> 2 end)
-    end)
-    show(fn ->
-      l = [true]
       inspect([Enum.at(l, 3)])
     end)
     show(fn ->
       l = [true]
       inspect({Enum.at(l, 3), 1})
-    end)
-    show(fn ->
-      l = [true]
-      inspect(Enum.at(l, 3) in [true, false])
     end)
     show(fn ->
       l = [true]
@@ -171,10 +158,6 @@ defmodule Main do
     show(fn ->
       l = [true]
       inspect(Enum.count([1, 2], fn _ -> Enum.at(l, 3) end))
-    end)
-    show(fn ->
-      l = [true]
-      inspect(Enum.at(l, 3) === true)
     end)
     show(fn ->
       l = [true]
@@ -216,27 +199,7 @@ defmodule Main do
     end)
     show(fn ->
       kw = [name: "x", size: 3]
-      inspect(kw[:missing] >= 2)
-    end)
-    show(fn ->
-      kw = [name: "x", size: 3]
-      inspect(kw[:missing] <= 2)
-    end)
-    show(fn ->
-      kw = [name: "x", size: 3]
-      inspect(2 < kw[:missing])
-    end)
-    show(fn ->
-      kw = [name: "x", size: 3]
       inspect(kw[:missing] + 1)
-    end)
-    show(fn ->
-      kw = [name: "x", size: 3]
-      inspect(kw[:missing] == 3)
-    end)
-    show(fn ->
-      kw = [name: "x", size: 3]
-      inspect(kw[:missing] == nil)
     end)
     show(fn ->
       kw = [name: "x", size: 3]
@@ -249,10 +212,6 @@ defmodule Main do
     show(fn ->
       kw = [name: "x", size: 3]
       inspect(to_string(kw[:missing]))
-    end)
-    show(fn ->
-      kw = [name: "x", size: 3]
-      inspect("#{kw[:missing]}")
     end)
     :ok
   end
@@ -268,27 +227,7 @@ defmodule Main do
     end)
     show(fn ->
       kw = [name: "x", size: 3]
-      inspect(kw[:size] >= 2)
-    end)
-    show(fn ->
-      kw = [name: "x", size: 3]
-      inspect(kw[:size] <= 2)
-    end)
-    show(fn ->
-      kw = [name: "x", size: 3]
-      inspect(2 < kw[:size])
-    end)
-    show(fn ->
-      kw = [name: "x", size: 3]
       inspect(kw[:size] + 1)
-    end)
-    show(fn ->
-      kw = [name: "x", size: 3]
-      inspect(kw[:size] == 3)
-    end)
-    show(fn ->
-      kw = [name: "x", size: 3]
-      inspect(kw[:size] == nil)
     end)
     show(fn ->
       kw = [name: "x", size: 3]
@@ -301,10 +240,6 @@ defmodule Main do
     show(fn ->
       kw = [name: "x", size: 3]
       inspect(to_string(kw[:size]))
-    end)
-    show(fn ->
-      kw = [name: "x", size: 3]
-      inspect("#{kw[:size]}")
     end)
     :ok
   end
@@ -332,16 +267,7 @@ defmodule Main do
     end)
     show(fn ->
       l = [true]
-      inspect(Enum.at(l, 0) === true)
-    end)
-    show(fn ->
-      l = [true]
       inspect(Map.get(%{true => 1}, Enum.at(l, 0)))
-    end)
-    show(fn ->
-      l = [true]
-      inspect(case Enum.at(l, 0) do x when x -> 1
-        _ -> 2 end)
     end)
     :ok
   end

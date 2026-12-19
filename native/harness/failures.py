@@ -4382,7 +4382,7 @@ RUNS=[('defmodule P do\n'
   '  end\n'
   'end\n',
   0,
-  b'0\n4\ntrue\nfalse\ntrue\ntrue\nfalse\nfalse\ntrue\ntrue\ntrue\nfalse\ninteger overflow\n{1..3, 4..5}\n{1..5, 6..5//1}\n{1..0//1, 1..5}\n{5..4//-1, 3..1//-1}\n{1..4//3,'
+  b'0\n4\ntrue\nfalse\ntrue\ntrue\nfalse\nfalse\ntrue\ntrue\ntrue\nfalse\nfalse\n{1..3, 4..5}\n{1..5, 6..5//1}\n{1..0//1, 1..5}\n{5..4//-1, 3..1//-1}\n{1..4//3,'
   b' 7..10//3}\n{5..4//1, 2..1//1}\nranges (first..last//step) expect both sides to be integers and the step to be a non-zero integer, got: 1..2//0\n1..2\n2..'
   b'1//-1\n5..1//-2\n[1, 3, 5]\n[5, 4, 3, 2, 1]\n3..7\ninteger overflow\n[]\n[1, 3]\n[1, 2, 3, 4]\n',
   b''),

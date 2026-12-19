@@ -38,13 +38,11 @@ REASONS = {
     'typed': 'A function returns one type',
     'ansi': '`IO.ANSI.format` gives a string',
     'clock': 'the BEAM\'s monotonic clock may start below zero',
-    'stat': '`stat` and `write_stat` hold size, type, access, mtime and mode',
     'a list': '`query_decoder` (a list)',
 }
 
 # Examples that differ from Elixir by design, by name, and why.
 DEPARTURES = {
-    'File/File.write_stat/1': 'stat',
     'URI/URI.query_decoder/1': 'a list',
     'System/System.monotonic_time/1': 'clock',
     'Node/Node.disconnect/1': 'typed',
