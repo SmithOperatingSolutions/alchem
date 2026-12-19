@@ -445,9 +445,16 @@ class Make:
 # the size the runtime makes: Elixir's integer grows there, and its text and
 # list as far as memory goes (docs/elixir-parity.md).
 RANGE_FAILURES = ('integer overflow', 'float out of integer range', 'duplicate needs a nonnegative count and a result under 1 GiB', 'duplicate needs a count between 0 and 67108864', 'padding needs a result under 4 GiB')
+# What nil fails with where Elixir keeps it as a value and the type here
+# holds none (Map.put(map, key, nil) into a map of plain values, [h | nil],
+# list ++ nil): the documented difference of docs/elixir-parity.md, as the
+# checker gives it (tools/alchem-typing.alc, nil_kept).
+NIL_KEPT = "nil where a value is taken: Elixir's result for nil here has no plain type"
+KNOWN_FAILURES = RANGE_FAILURES + (NIL_KEPT,)
 # For range_failed: a rescue of a case hands what it rescued to this, which
-# fails again with a failure of the 64-bit range and lets any other be.
-PROBE = '  def ranged__(m: string): tuple[] do\n    if m in [' + ', '.join(json.dumps(m) for m in RANGE_FAILURES) + '] do raise(m) end\n    {}\n  end\n'
+# fails again with a failure of the 64-bit range, or of a nil kept, and
+# lets any other be.
+PROBE = '  def ranged__(m: string): tuple[] do\n    if m in [' + ', '.join(json.dumps(m) for m in KNOWN_FAILURES) + '] do raise(m) end\n    {}\n  end\n'
 RESCUE_ANY = re.compile(r'\brescue(\s+)_\s*->')
 
 
@@ -636,7 +643,7 @@ def range_failed(alchem, differ):
     took it and gave another value, and where it came before the failure
     Elixir reports. A case that is no program so, or ends otherwise, is not
     among them."""
-    wanted = {json.dumps(f'failed: RuntimeError: {m}') for m in RANGE_FAILURES}
+    wanted = {json.dumps(f'failed: RuntimeError: {m}') for m in KNOWN_FAILURES}
     def one(d):
         status, out, _ = command(alchem, 'run', program([(d[0], d[1])], kinds=True, probed=True)[0])
         return status == 0 and out.endswith('end\n') and answers(out).get(str(d[0])) in wanted
@@ -662,6 +669,9 @@ def sorted_differences(differ, recorder=None, alchem=None):
     another value unless its answers alone say otherwise."""
     said = [d for d in differ if failure_kind(d[2]) and failure_kind(d[2]) == failure_kind(d[3])]
     said += [d for d in differ if d not in said and (d[3] == '"failed: RuntimeError: integer overflow"' or (not failure_kind(d[2]) and past_64_bits(d[2])))]
+    # (And a nil Elixir keeps as a value where the type here holds none:
+    # the documented difference, whatever Elixir gives.)
+    said += [d for d in differ if d not in said and d[3] == json.dumps(f'failed: RuntimeError: {NIL_KEPT}')]
     if recorder:
         candidates = [(n, lines) for n, lines, _, _ in differ if n not in {d[0] for d in said}
                       and re.search(r'Enum\.(?:sum|product)\b', '\n'.join(lines))]
@@ -692,6 +702,8 @@ def sorted_examples(recorder, alchem=None):
     edge = (7, [], '"9223372036854775807"', '"-9223372036854775808"')
     floated = (8, [], '"1.8446744073709552e19"', '"0.0"')
     assert sorted_differences([told, grown, unprinted, value, rescued, held, edge, floated]) == ([value, edge, floated], [told, grown, unprinted, rescued, held])
+    kept = (14, ['inspect(Map.put(%{"a" => 1}, "b", Enum.at([1], 5)))'], '"%{\\"a\\" => 1, \\"b\\" => nil}"', json.dumps(f'failed: RuntimeError: {NIL_KEPT}'))
+    assert sorted_differences([kept, value]) == ([value], [kept])
     hidden = (9, ['inspect(try do rem(Enum.sum([9223372036854775807, 1]), 7) rescue _ -> 0 end)'], '"1"', '"0"')
     wrong = (10, hidden[1], '"1"', '"2"')
     safe = (11, ['inspect(try do rem(Enum.product([3, 4]), 7) rescue _ -> 0 end)'], '"5"', '"0"')
@@ -724,9 +736,11 @@ def sorted_examples(recorder, alchem=None):
         # and a float past what an integer holds, made one:
         whole = (30, ['inspect(trunc(1.0e30) == String.to_integer("x"))'],
                  '"failed: ArgumentError: not an integer"', '"failed: RuntimeError: float out of integer range"')
-        examples = [taken, nested, before, days, text, copies, padded, whole, other, small, kinds]
-        assert range_failed(alchem, examples) == {20, 21, 22, 23, 27, 28, 29, 30}, range_failed(alchem, examples)
-        assert sorted_differences(examples, recorder, alchem) == ([other, small, kinds], [before, days, taken, nested, text, copies, padded, whole]), [d[0] for d in sorted_differences(examples, recorder, alchem)[1]]
+        # and a nil kept where the type holds none, which a rescue took:
+        stored = (31, ['inspect((try do\n      map_size(Map.put(%{"a" => 1}, "b", Enum.at([1], 5)))\n    rescue\n      _ -> 0\n    end))'], '"2"', '"0"')
+        examples = [taken, nested, before, days, text, copies, padded, whole, stored, other, small, kinds]
+        assert range_failed(alchem, examples) == {20, 21, 22, 23, 27, 28, 29, 30, 31}, range_failed(alchem, examples)
+        assert sorted_differences(examples, recorder, alchem) == ([other, small, kinds], [before, days, taken, nested, text, copies, padded, whole, stored]), [d[0] for d in sorted_differences(examples, recorder, alchem)[1]]
         # Without the command the answers alone are read, as before.
         assert sorted_differences([taken, text, other]) == ([taken, text, other], [])
         # The rescues of a program are as they were unless it is probed.

@@ -1654,7 +1654,7 @@ defmodule AlchemTagged do
         # call does, Kernel._key_switch(...): edit_order.)
         # (get_and_update! keeps its name, which another edit may change:
         # its function of four takes the writer, as Kernel._get_pop_strict's.)
-        renamed = if elem(more, 1) > 18 do [] else [%Edit{start: at, stop: at + size, text: if elem(more, 1) > 0 do elem(more, 0) else if mapped do "Kernel._fetch_" else if updated do "Kernel._update_" else if replaced do "Kernel._replace_" else if indexed do "Kernel._fetch_at" else "Kernel._fetch_keyed" end end end end end}] end
+        renamed = if elem(more, 1) > 18 do [] else [%Edit{start: at, stop: at + size, text: if elem(more, 1) > 0 do elem(more, 0) else if mapped do (if String.starts_with?(key, "option[") do "Kernel._fetch_maybe" else "Kernel._fetch_" end) else if updated do "Kernel._update_" else if replaced do "Kernel._replace_" else if indexed do "Kernel._fetch_at" else "Kernel._fetch_keyed" end end end end end}] end
         renamed ++ [%Edit{start: close - 1, stop: close - 1, text: ", " <> writes}]
     end
   end
@@ -2040,11 +2040,16 @@ defmodule AlchemTagged do
   # opts[:key] over a keyword list (-67, AlchemTyping.index):
   # Keyword.get(opts, :key).
   def keyed_edits(text: string, starts: map[integer, integer], exprs: list[tuple[integer, integer, string, integer, integer, integer, integer]], noted: list[tuple[string, integer, integer, string, integer]], module: string, tables: list[Declared]): list[Edit] do
-    made = Enum.map(Enum.uniq(noted), fn {_, line, column, held, fields} ->
+    # (m[key] with a key that may be nil, -112, AlchemTyping.nil_keyed:
+    # Kernel._nil_get of the two, in place of the Map.get noted with it.)
+    kept = Enum.filter(Enum.uniq(noted), fn {_, line, column, _, fields} -> fields != -68 or not Enum.any?(noted, fn {_, l, k, _, other} -> other == -112 and l == line and k == column end) end)
+    made = Enum.map(kept, fn {_, line, column, held, fields} ->
       # (The kind, then for -60 the function the key is read with.)
       kind = hd(String.split(held, "\u{1F}"))
       case extent_of(text, starts, exprs, kind, Integer.to_string(line), Integer.to_string(column)) do
-        some({from, to}) ->
+        some({from0, to0}) ->
+          # (Of one written in brackets, (m[k]): within them.)
+          {from, to} = unbracketed_whole(text, kind, from0, to0)
           bracket = bracket_before(text, to - 2, 0)
           if bracket < 0 or AlchemLexer.byte(text, to - 1) != 93 do [] else
             if fields == -60 do [%Edit{start: from, stop: from, text: "Kernel._keyed_read("}, %Edit{start: bracket, stop: bracket + 1, text: ", "}, %Edit{start: to - 1, stop: to, text: ", " <> typed_template(Enum.at(String.split(held, "\u{1F}"), 1, ""), module, tables) <> ")"}] else keyed_made(text, from, bracket, to, fields) end
@@ -2128,7 +2133,7 @@ defmodule AlchemTagged do
   def keyed_made(text: string, from: integer, bracket: integer, to: integer, fields: integer): list[Edit] do
     if fields == -71 do [%Edit{start: from, stop: from, text: "Kernel._nothing("}, %Edit{start: bracket, stop: to, text: ")"}] else
       if fields == -70 do [%Edit{start: bracket, stop: to, text: "." <> record_field(written_atom(String.trim(AlchemLexer.part(text, bracket + 1, to - 1))))}] else
-        name = if fields == -67 do "Keyword.get(" else if fields == -68 do "Map.get(" else "Kernel._maybe_get(" end end
+        name = if fields == -112 do "Kernel._nil_get(" else if fields == -67 do "Keyword.get(" else if fields == -68 do "Map.get(" else "Kernel._maybe_get(" end end end
         [%Edit{start: from, stop: from, text: name}, %Edit{start: bracket, stop: bracket + 1, text: ", "}, %Edit{start: to - 1, stop: to, text: ")"}]
       end
     end
@@ -3428,7 +3433,7 @@ defmodule AlchemTagged do
     end)
     # (opts[:key] is written anew whole, a name and an atom: before the
     # wraps, which stand around it.)
-    keyed = keyed_edits(text, starts, exprs, Enum.filter(Enum.uniq(here), fn {_, _, _, _, fields} -> (fields <= -67 and fields >= -71) or fields == -60 end), module, tables)
+    keyed = keyed_edits(text, starts, exprs, Enum.filter(Enum.uniq(here), fn {_, _, _, _, fields} -> (fields <= -67 and fields >= -71) or fields == -60 or fields == -112 end), module, tables)
     # match? copies its pattern into a case. Give it the pin edit
     # before that copy, so the two edits never overlap.
     pins = settled_edits(text, starts, exprs, Enum.filter(here, fn {_, _, _, how, fields} -> fields == -56 and String.starts_with?(how, "pin\u{1F}") end))
@@ -3489,6 +3494,8 @@ defmodule AlchemTagged do
     if not String.starts_with?(constructor, "\u{1B}") do constructor else
       case String.split(constructor, "\u{1B}") do
         [_, left, right, body] -> "(fn(l0__: " <> compiled_type(left, module, tables) <> ", r0__: " <> compiled_type(right, module, tables) <> "): boolean do " <> body
+        # (With the type of what it gives, where that is no boolean.)
+        [_, left, right, given, body] -> "(fn(l0__: " <> compiled_type(left, module, tables) <> ", r0__: " <> compiled_type(right, module, tables) <> "): " <> compiled_type(given, module, tables) <> " do " <> body
         _ -> constructor
       end
     end
@@ -3545,7 +3552,7 @@ defmodule AlchemTagged do
   # function of its two sides, Kernel._number_add(x , 2) with the operator
   # a comma, is not given the brackets as its one argument.
   def unbracketed_whole(text: string, kind: string, from: integer, to: integer): tuple[integer, integer] do
-    if (kind == "binary" or kind == "in") and to > from + 1 and AlchemLexer.byte(text, from) == 40 and bracket_end(text, from + 1, 1) == to do
+    if (kind == "binary" or kind == "in" or kind == "index") and to > from + 1 and AlchemLexer.byte(text, from) == 40 and bracket_end(text, from + 1, 1) == to do
       {inner, stop} = trimmed(text, from + 1, to - 1)
       unbracketed_whole(text, kind, inner, stop)
     else {from, to} end
@@ -5973,7 +5980,7 @@ defmodule AlchemTagged do
     head = if arrow < 0 do "" else AlchemLexer.part(text, at + 2, arrow) end
     parts = if arrow < 0 do [] else top_parts(text, at + 2, arrow) end
     ending = if arrow < 0 do -1 else fn_end(text, at + 2, 1) end
-    fits = arrow > at + 2 and not String.contains?(head, "\n") and not Regex.match?(~r/\bwhen\b/, head) and not String.contains?(head, "<<") and length(parts) >= 2 and length(parts) == length(types) - 1 and ending > arrow
+    fits = arrow > at + 2 and not String.contains?(head, "\n") and not Regex.match?(~r/\bwhen\b/, head) and not String.contains?(head, "<<") and length(parts) >= 1 and length(parts) == length(types) - 1 and ending > arrow
     if not fits do [] else
       {first, _} = hd(parts)
       {_, last} = List.last(parts, {0, 0})
