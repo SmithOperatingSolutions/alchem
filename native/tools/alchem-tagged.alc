@@ -2197,7 +2197,9 @@ defmodule AlchemTagged do
   def or_else_spans(text: string, starts: map[integer, integer], exprs: list[tuple[integer, integer, string, integer, integer, integer, integer]], here: list[tuple[string, integer, integer, string, integer]]): list[tuple[integer, list[Edit]]] do
     Enum.flat_map(Enum.uniq(Enum.filter(here, fn {_, _, _, _, fields} -> fields == -51 end)), fn {_, line, column, kind, _} ->
       case chained_extent(text, starts, exprs, kind, line, column, "||") do
-        some({from, to}) ->
+        some({from0, to0}) ->
+          # (Of one written in brackets, (a || b): within them.)
+          {from, to} = unbracketed_whole(text, kind, from0, to0)
           op = top_operator(text, from, to, 0)
           # (What wraps the whole of it, to_string of it where it is
           # written out, is written with it: around_or?.)
@@ -2267,7 +2269,10 @@ defmodule AlchemTagged do
       case String.split(made, "\u{1E}") do
         [name, kind, op, param] ->
           case chained_extent(text, starts, exprs, kind, line, column, op) do
-            some({from, to}) -> [{to, lazy_made(text, from, to, name, op, param, Enum.map(Enum.filter(Enum.uniq(here), fn {_, l, c, _, fields} -> fields == -2 and l == line and c == column end), fn {_, _, _, wrap, _} -> hd(String.split(wrap, "\u{1E}")) end))}]
+            some({from0, to0}) ->
+              # (Of one written in brackets, (a && b): within them.)
+              {from, to} = unbracketed_whole(text, kind, from0, to0)
+              [{to, lazy_made(text, from, to, name, op, param, Enum.map(Enum.filter(Enum.uniq(here), fn {_, l, c, _, fields} -> fields == -2 and l == line and c == column end), fn {_, _, _, wrap, _} -> hd(String.split(wrap, "\u{1E}")) end))}]
             none -> []
           end
         _ -> []
@@ -3540,7 +3545,7 @@ defmodule AlchemTagged do
   # function of its two sides, Kernel._number_add(x , 2) with the operator
   # a comma, is not given the brackets as its one argument.
   def unbracketed_whole(text: string, kind: string, from: integer, to: integer): tuple[integer, integer] do
-    if kind == "binary" and to > from + 1 and AlchemLexer.byte(text, from) == 40 and bracket_end(text, from + 1, 1) == to do
+    if (kind == "binary" or kind == "in") and to > from + 1 and AlchemLexer.byte(text, from) == 40 and bracket_end(text, from + 1, 1) == to do
       {inner, stop} = trimmed(text, from + 1, to - 1)
       unbracketed_whole(text, kind, inner, stop)
     else {from, to} end
@@ -3592,7 +3597,11 @@ defmodule AlchemTagged do
         if constructor == "Supervisor.sup_extra" do extra_edits(text, from, to) else
           # (A call of the library's that gives nothing, where its value is
           # read, is run in a function of its own: Kernel._done gives :ok.)
-          if constructor == "Kernel._done" do [%Edit{start: from, stop: from, text: "Kernel._done(fn -> "}, %Edit{start: to, stop: to, text: " end)"}] else
+          # (So a guard that may fail for nil, within Kernel._guarded.)
+          # (What closes it knows where it was opened: a wrap of the
+          # guard's last operand closes within it, nested.)
+          if constructor == "Kernel._guarded" do [%Edit{start: from, stop: from, text: constructor <> "(fn -> "}, %Edit{start: to, stop: to, text: " end)", opened: from}] else
+          if constructor == "Kernel._done" do [%Edit{start: from, stop: from, text: constructor <> "(fn -> "}, %Edit{start: to, stop: to, text: " end)"}] else
           # (An Erlang call's name is written anew where it starts
           # (erlang_edits), so it is piped into the function.)
           if to > from and constructor == "Kernel._slept" and AlchemLexer.byte(text, from) == 58 do [%Edit{start: to, stop: to, text: " |> Kernel._slept()"}] else
@@ -3610,6 +3619,7 @@ defmodule AlchemTagged do
               if to > from and piped do [%Edit{start: to, stop: to, text: " |> " <> constructor <> "()"}] else
                 if to > from do [%Edit{start: from, stop: from, text: constructor <> "("}, %Edit{start: to, stop: to, text: ")", opened: from}] else [] end
               end
+          end
           end
           end
           end
@@ -3909,21 +3919,28 @@ defmodule AlchemTagged do
   # value || default given as a function of the two (-77,
   # AlchemTyping.or_value): the operator, || or or, a comma.
   def or_comma_edits(text: string, at: integer): list[Edit] do
-    case Enum.find(["||", "or ", "<=", ">=", "==", "!=", "+", "-", "*", "/", "<", ">"], fn op -> AlchemLexer.starts?(text, at, op) end) do
+    case Enum.find(["||", "or ", "in ", "<=", ">=", "==", "!=", "+", "-", "*", "/", "<", ">"], fn op -> AlchemLexer.starts?(text, at, op) end) do
       some(op) -> [%Edit{start: at, stop: at + byte_size(String.trim(op)), text: ","}]
       none -> []
     end
   end
   # t.right.value where t.right may be nil (-76, the depth of t.right):
   # Kernel._present(t.right).value, which fails for nil as Elixir's does.
-  def present_field_edits(text: string, at: integer, depth: string): list[Edit] do
+  def present_field_edits(text: string, at: integer, noted: string): list[Edit] do
+    # (The depth, then the function the value is given through and what
+    # it is given besides, as wrap_edits writes it.)
+    [depth | through] = String.split(noted, "\u{1E}")
+    {named, more} = case String.split(Enum.at(through, 0, "Kernel._present"), "\u{1D}") do
+      [n, m] -> {n, ", \"" <> m <> "\""}
+      _ -> {Enum.at(through, 0, "Kernel._present"), ""}
+    end
     # (Of a call's result, T.put(t, 2).l.v, noted at its l: from the
     # call's start, to the dot after so many reads.)
     called = AlchemLexer.byte(text, at - 1) == 46 and AlchemLexer.byte(text, at - 2) == 41
     from = if called do chain_back(text, at - 2, 0) else at end
     stop = name_end(text, at)
     dot = nth_dot(text, at, stop, String.to_integer(depth) + (if called do 0 else 1 end))
-    if dot < 0 do [] else [%Edit{start: from, stop: from, text: "Kernel._present("}, %Edit{start: dot, stop: dot, text: ")"}] end
+    if dot < 0 do [] else [%Edit{start: from, stop: from, text: named <> "("}, %Edit{start: dot, stop: dot, text: more <> ")"}] end
   end
   def nth_dot(text: string, at: integer, stop: integer, n: integer): integer do
     if at >= stop do -1 else
@@ -5263,7 +5280,10 @@ defmodule AlchemTagged do
   # The bracket that closes a wrap of what stands before a settled edit,
   # written where that edit starts: not within it.
   def closes_before?(e: Edit, s: Edit): boolean do
-    e.start == e.stop and s.stop > s.start and e.start == s.start and e.text == ")"
+    # (So what ends a function the value is run in, Kernel._done(fn -> ...
+    # end), and one given a thing more, Kernel._nil_in(x, "..."): the
+    # options of IO.inspect(Enum.each(...), limit: 5) start where it ends.)
+    e.start == e.stop and s.stop > s.start and e.start == s.start and (e.text == ")" or e.text == " end)" or (String.starts_with?(e.text, ", \"") and String.ends_with?(e.text, "\")")))
   end
   # (And a wrap of the settled value itself, or of what it starts, the
   # to_string( and ) of IO.puts(is_integer(3)): written around it, where
@@ -5527,7 +5547,9 @@ defmodule AlchemTagged do
     # whole read that starts where it does, to_string(m.key).)
     # The message writer of Keyword.validate! follows the closing ] that
     # keyword_edits adds at the same position for trailing defaults.
-    (if e.stop == e.start do (if e.after_keywords or e.text == "Kernel._fetched(" or e.text == "(Kernel._fetch_(" or e.text == " }" or e.text == " })" or e.text == "  end" or String.starts_with?(e.text, "  else ") or String.starts_with?(e.text, ", fn keyed_shown1 ->") or String.starts_with?(e.text, ", fn m__, k__ ->") or String.contains?(e.text, "_ -> raise(\"no function clause matches the binary\")") or String.starts_with?(e.text, " unmatched__ -> raise(") do 1 else (if e.text == ") " or e.text == "Kernel._fetch_(" do 3 else (if String.contains?(e.text, " = Kernel._raised(") do 4 else 2 end) end) end) else 0 end) - 4 * e.start
+    # (What ends a function given one thing more, , "more"), within what
+    # closes a wrap around it: Float.from_integer(Kernel._nil_in(x, "...")).)
+    (if e.stop == e.start do (if e.after_keywords or e.text == "Kernel._fetched(" or e.text == "(Kernel._fetch_(" or e.text == " }" or e.text == " })" or e.text == "  end" or String.starts_with?(e.text, "  else ") or String.starts_with?(e.text, ", fn keyed_shown1 ->") or String.starts_with?(e.text, ", fn m__, k__ ->") or String.starts_with?(e.text, ", fn(m__: ") or String.contains?(e.text, "_ -> raise(\"no function clause matches the binary\")") or String.starts_with?(e.text, " unmatched__ -> raise(") do 1 else (if e.text == ") " or e.text == "Kernel._fetch_(" or (String.starts_with?(e.text, ", \"") and String.ends_with?(e.text, "\")")) do 3 else (if String.contains?(e.text, " = Kernel._raised(") do 4 else 2 end) end) end) else 0 end) - 4 * e.start
   end
   def applied(text: string, edits: list[Edit]): string do
     # (An edit within the bytes another replaces is of text that goes: none,

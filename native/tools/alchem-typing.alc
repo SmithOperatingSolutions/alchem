@@ -78,6 +78,7 @@ defmodule AlchemTyping do
     simple: map[string, tuple[list[string], string]]
     builtin: list[Decl]
     arities: map[string, list[string]]
+    nils: map[string, list[string]]
   end
 
   def items(field: string): list[string] do
@@ -163,7 +164,15 @@ defmodule AlchemTyping do
         Map.put(sofar, name, Map.get(sofar, name, none_strings()) ++ [arity])
       end
     end)
-    %Tables{libs: libs, overloads: overloads, simple: simple, builtin: builtin, arities: arities}
+    # What Elixir does with nil given as each argument of a function of
+    # its library (spec/nil-uses.tsv): nil_uses.
+    nils = Map.new(Enum.flat_map(rows, fn row ->
+      case row do
+        ["N", key, uses] -> [{key, String.split(uses, "\u{1E}")}]
+        _ -> []
+      end
+    end))
+    %Tables{libs: libs, overloads: overloads, simple: simple, builtin: builtin, arities: arities, nils: nils}
   end
 
   # ---- Types as text (compiler/ast/types.go) ----
@@ -2128,7 +2137,8 @@ defmodule AlchemTyping do
     if want == "Supervisor.option" and tx(e, "Kind") == "list" do extra_arguments(c, e, scope, f) else
     case kind_of(c, e, scope, option_spelled(e, want), st, f) do
       error(stop) -> error(carry(stop, f.thrown))
-      ok({t, next}) ->
+      ok({t0, next}) ->
+        t = nil_forced(c, e, scope, t0)
         if t == "void" and not st do voided(c, e, next) else
           given = if want != "" and t != want do fetch_given(c, e, t, want) else "" end
           # (A function that may be nil, called, List.first(fs).(x), where
@@ -2144,7 +2154,12 @@ defmodule AlchemTyping do
             # the atom, Kernel._boolean_atom; a list of them, each.)
             # (An atom where a guard asks for a boolean, when x: the clause
             # is taken where it is true alone, as Elixir's, Kernel._true_atom.)
-            if (t == "option[" <> want <> "]" and present(c, e, "Kernel._present")) or (want == "boolean" and t == "atom" and c.guarding and present(c, e, "Kernel._true_atom")) or (want == "option[" <> t <> "]" and present(c, e, "some")) or (want == "atom" and t == "boolean" and not Map.has_key?(scope, "#exact") and present(c, e, "Kernel._boolean_atom")) or (want == "list[atom]" and t == "list[boolean]" and not Map.has_key?(scope, "#exact") and present(c, e, "Kernel._boolean_atoms")) or maybe_switch(c, e, t, want) or switches_of(c, e, t, want) or present_switch(c, e, t, want) or plain_switch(c, e, t, want) or truthy_function(c, e, t, want, scope) do ok({want, next}) else
+            # (Compared, it is taken as it is: compared_maybe.)
+            if t == "option[" <> want <> "]" and nil_use(scope, e) == "C" do ok({t, next}) else
+            # (Not where the forms of an overloaded function are tried,
+            # #exact: the form that fits says it.)
+            if t == "option[" <> want <> "]" and not Map.has_key?(scope, "#exact") and nil_refused(c, e, scope, want) != "" do fail(e, nil_refused(c, e, scope, want)) else
+            if (t == "option[" <> want <> "]" and present_used(c, e, scope, want)) or (want == "boolean" and t == "atom" and c.guarding and present(c, e, "Kernel._true_atom")) or (want == "option[" <> t <> "]" and present(c, e, "some")) or (want == "atom" and t == "boolean" and not Map.has_key?(scope, "#exact") and present(c, e, "Kernel._boolean_atom")) or (want == "list[atom]" and t == "list[boolean]" and not Map.has_key?(scope, "#exact") and present(c, e, "Kernel._boolean_atoms")) or maybe_switch_used(c, e, t, want, nil_use(scope, e)) or switches_of(c, e, t, want) or present_switch(c, e, t, want) or plain_switch(c, e, t, want) or truthy_function(c, e, t, want, scope) do ok({want, next}) else
             # A union that holds a value of the type found is what the
             # value is made, as Elixir takes 5 where a timeout is expected.
             case plain_variant(c, want, t) do
@@ -2152,6 +2167,8 @@ defmodule AlchemTyping do
                 note_plain(c, e, d, index, tx(e, "Kind"))
                 ok({want, next})
               none -> if message_taken(c, e, t, want, none_strings(), none_map(), tx(e, "Kind") == "name") != none do ok({want, next}) else fail(e, mismatch(c, shaped_given(c, e, want, t), want, t)) end
+            end
+            end
             end
             end
           else ok({t, next}) end
@@ -2227,6 +2244,209 @@ defmodule AlchemTyping do
       none -> false
     end
   end
+  # ---- A value that may be nil, used ----
+  #
+  # Elixir has no value that may be nil apart from nil itself: each
+  # operation and each function of its library does with nil what it does,
+  # gives a value or raises an exception of its own. Where the checker
+  # finds a value that may be nil given where its value is taken, the
+  # compiler is given what Elixir does there: the value, and for nil
+  # Elixir's exception (Kernel._nil_in), the atom nil where an atom is
+  # taken (Kernel._nil_atom), or the operation written out for both
+  # (compared_maybe). What Elixir does with nil as an argument of a
+  # function of its library is read from Elixir (spec/nil-uses.tsv, the
+  # table's nils), and noted in the scope for the call's arguments at
+  # "#nil" (nil_uses): each argument's place and kind, then its use. A use
+  # Elixir answers with a value the types here cannot hold is refused,
+  # with what to write (nil_refused). Where a type is written, a
+  # parameter's, a binding's or a result's, the program says the value is
+  # there, which Elixir has no way to say: nil fails there with
+  # "expected a value, got: nil" (Kernel._present).
+  def nil_mark(e: AlchemJson.J): string do spot(e) <> ":" <> tx(e, "Kind") end
+  # The scope for the arguments of the call e: with what Elixir does with
+  # nil as each, for a function of Elixir's library; with none of another.
+  def nil_uses(c: Ctx, e: AlchemJson.J, scope: map[string, string]): map[string, string] do
+    n = tx(e, "Name")
+    args = its(e, "Args")
+    forced = Map.get(scope, "#nil!", "") == nil_call(e)
+    # (text =~ pattern is Kernel.=~/2, read as String.match?.)
+    # (Erlang's function written, :timer.sleep, read as Elixir's: its own.)
+    key = if tx(e, "Op") == "=~" do "Kernel.=~/2" else (if tx(e, "Erlang") != "" do tx(e, "Erlang") else (if String.contains?(n, ".") do n else "Kernel." <> n end) end) <> "/" <> Integer.to_string(length(args)) end
+    uses = if args == [] or Map.has_key?(c.functions, n) or Map.has_key?(c.functions, module_of_current(c) <> "." <> n) do none else Map.get(c.t.nils, key) end
+    # (A segment of <<...>>, as the binary is lowered: Elixir says which
+    # segment was nil, and of what type it was to be.)
+    if num(e, "Segment") > 0 do nil_used(scope, hd(args), segment_use(num(e, "Segment"), if n == "Binary.Part.float" do "float" else (if n == "Binary.Part.text" do "binary" else "integer" end) end)) else
+    case uses do
+      none -> if Map.has_key?(scope, "#nil") do Map.delete(scope, "#nil") else scope end
+      some(each_use) -> Map.put(scope, "#nil", Enum.join(Enum.map(Enum.zip(args, each_use), fn {a, u} -> nil_mark(a) <> "\u{1F}" <> (if forced do "!" else "" end) <> u end), "\u{1E}"))
+    end
+    end
+  end
+  # A call by its place, name and arguments, as nil_again says which call
+  # it tries again.
+  def nil_call(e: AlchemJson.J): string do
+    nil_mark(e) <> ":" <> tx(e, "Name") <> "/" <> Integer.to_string(length(its(e, "Args")))
+  end
+  # A call of Elixir's library the checker does not take, where an
+  # argument may be nil: tried again with each such argument given as its
+  # value ("#nil!" in the scope names the call; its uses then start with
+  # "!", which ex_typed takes the value for). Where that is taken, the
+  # argument that may be nil was what stood in the way: where Elixir
+  # raises for nil there, the call is typed so, with Elixir's exception
+  # for nil; where Elixir gives a value, it is refused with what to
+  # write, in place of a type mismatch that names option[...].
+  def nil_again(c: Ctx, e: AlchemJson.J, scope: map[string, string], want: string, st: boolean, f: Flow, done: result[tuple[string, Flow], tuple[string, string]]): result[tuple[string, Flow], tuple[string, string]] do
+    if not Map.has_key?(scope, "#nil") or Map.get(scope, "#nil!", "") == nil_call(e) do done else
+      maybe = Enum.filter(its(e, "Args"), fn a -> nil_use(scope, a) != "" and nil_use(scope, a) != "C" and maybe_typed?(c, a, scope, f) end)
+      if maybe == [] or Enum.any?(maybe, fn a -> maybe_struct?(c, a, scope, f) end) do done else
+        again = Map.put(scope, "#nil!", nil_call(e))
+        if quietly(c, e, again, want, f) == none do done else
+          case Enum.find(maybe, fn a -> elem(nil_raised(nil_use(scope, a)), 0) == "" end) do
+            some(a) -> fail(a, nil_refused_as(a, nil_use(scope, a), "its value"))
+            none -> call(c, e, again, want, st, f)
+          end
+        end
+      end
+    end
+  end
+  def maybe_typed?(c: Ctx, a: AlchemJson.J, scope: map[string, string], f: Flow): boolean do
+    case quietly(c, a, scope, "", f) do
+      some(t) -> held_type(t) != none
+      none -> false
+    end
+  end
+  # (A struct that may be nil given to one of Map's functions, which the
+  # compiler is given as the struct's own update, is left refused.)
+  def maybe_struct?(c: Ctx, a: AlchemJson.J, scope: map[string, string], f: Flow): boolean do
+    case quietly(c, a, scope, "", f) do
+      some(t) ->
+        case held_type(t) do
+          some(x) -> struct_kind?(c, x)
+          none -> false
+        end
+      none -> false
+    end
+  end
+  def segment_use(segment: integer, type: string): string do
+    "RArgumentError construction of binary failed: segment " <> Integer.to_string(segment) <> " of type '" <> type <> "': expected " <> (if type == "float" do "a float or an integer" else (if type == "integer" do "an integer" else "a binary" end) end) <> " but got: nil"
+  end
+  # The scope for the values written in the list or tuple e, where it is
+  # an argument Elixir's function takes: Elixir keeps a nil among them as
+  # a value, which a list or a tuple of the type taken here does not
+  # hold, so one that may be nil is refused there (nil_refused).
+  def nil_within(scope: map[string, string], e: AlchemJson.J): map[string, string] do
+    if nil_use(scope, e) == "" do scope else Map.put(scope, "#nil", Enum.join(Enum.map(its(e, "Args"), fn a -> nil_mark(a) <> "\u{1F}=" end), "\u{1E}")) end
+  end
+  # The scope with the use the one value e is put to (an operand's).
+  def nil_used(scope: map[string, string], e: AlchemJson.J, use: string): map[string, string] do
+    Map.put(scope, "#nil", nil_mark(e) <> "\u{1F}" <> use)
+  end
+  # The use noted for the value e: "" for none.
+  def nil_use(scope: map[string, string], e: AlchemJson.J): string do
+    String.trim_leading(nil_use_noted(scope, e), "!")
+  end
+  # (As it is noted: with ! before it where the call is tried again with
+  # the value, nil_again.)
+  def nil_use_noted(scope: map[string, string], e: AlchemJson.J): string do
+    case Map.get(scope, "#nil") do
+      none -> ""
+      some(noted) ->
+        place = nil_mark(e) <> "\u{1F}"
+        case Enum.find(String.split(noted, "\u{1E}"), fn m -> String.starts_with?(m, place) end) do
+          some(m) -> binary_part(m, byte_size(place), byte_size(m) - byte_size(place))
+          none -> ""
+        end
+    end
+  end
+  # The value of e, of type t, where its call is tried again with it
+  # (nil_again): what it holds, for nil what Elixir raises there.
+  def nil_forced(c: Ctx, e: AlchemJson.J, scope: map[string, string], t: string): string do
+    if not String.starts_with?(t, "option[") or not Map.has_key?(scope, "#nil!") or not String.starts_with?(nil_use_noted(scope, e), "!") do t else
+      use = nil_use(scope, e)
+      present(c, e, if elem(nil_raised(use), 0) != "" do nil_in(use) else "Kernel._present" end)
+      String.slice(t, 7, String.length(t) - 8)
+    end
+  end
+  # The exception a use says Elixir raises for nil, its kind and its
+  # message as a string is written: {"", ""} for a use that is none.
+  def nil_raised(use: string): tuple[string, string] do
+    rest = if use == "" do "" else binary_part(use, 1, byte_size(use) - 1) end
+    letter = if use == "" do "" else binary_part(use, 0, 1) end
+    case letter do
+      "F" -> {"FunctionClauseError", "no function clause matching in " <> rest}
+      "E" -> {"Protocol.UndefinedError", "protocol Enumerable not implemented for Atom\\n\\nGot value:\\n\\n    nil\\n"}
+      "G" -> {"ArgumentError", "errors were found at the given arguments:\\n\\n  * " <> rest}
+      "A" -> {"ArithmeticError", "bad argument in arithmetic expression"}
+      "M" -> {"BadMapError", "expected a map, got:\\n\\n    nil\\n"}
+      "R" ->
+        case String.split(rest, " ", [parts: 2]) do
+          [kind, message] -> {kind, message}
+          _ -> {"", ""}
+        end
+      _ -> {"", ""}
+    end
+  end
+  # The function the compiler is given the value through for a use that
+  # raises (Kernel._nil_in with the kind and the message, written after
+  # \u{1D}: AlchemTagged.wrap_edits).
+  def nil_in(use: string): string do
+    {kind, message} = nil_raised(use)
+    "Kernel._nil_in\u{1D}" <> kind <> "\", \"" <> String.replace(String.replace(message, "\"", "\\\""), "\u{23}{", "\\\u{23}{")
+  end
+  # A value that may be nil given where its value is wanted, e of type
+  # option[want]: the value as its use takes it.
+  def present_used(c: Ctx, e: AlchemJson.J, scope: map[string, string], want: string): boolean do
+    use = nil_use(scope, e)
+    if want == "atom" and elem(nil_raised(use), 0) == "" do present(c, e, "Kernel._nil_atom") else
+    # (when x, of a boolean that may be nil: the clause is taken where
+    # it is true alone, as Elixir's.)
+    if c.guarding and want == "boolean" and use == "" do present(c, e, "Kernel._nil_false") else
+    # (What is written, IO.write's: nothing for nil, as Elixir writes.)
+    if use == "T" and option_shown("option[" <> want <> "]") != "" do present(c, e, option_shown("option[" <> want <> "]")) else
+      if elem(nil_raised(use), 0) != "" do present(c, e, nil_in(use)) else present(c, e, "Kernel._present") end
+    end
+    end
+    end
+  end
+  # Why a value that may be nil is not taken where e stands, "" where it
+  # is: Elixir's function gives a value for nil there, or does one thing
+  # or another by its other arguments.
+  def nil_refused(c: Ctx, e: AlchemJson.J, scope: map[string, string], want: string): string do
+    use = nil_use(scope, e)
+    if want == "atom" or (use != "=" and use != "?" and not (use == "T" and option_shown("option[" <> want <> "]") == "")) do "" else nil_refused_as(e, use, "a value of type " <> want) end
+  end
+  def nil_refused_as(e: AlchemJson.J, use: string, taken: string): string do
+    named = if tx(e, "Kind") == "name" do tx(e, "Name") else "value" end
+    (if tx(e, "Kind") == "name" do tx(e, "Name") else "this value" end) <> " may be nil, where " <> (if use == "?" do "what Elixir does with nil depends on the other values given" else "Elixir takes nil as a value of its own and gives a result for it" end) <> ", and " <> taken <> " is taken here: say what nil is to be, with a default (" <> named <> " || default) or in a case of its own (case " <> named <> " do nil -> ...; v -> ... end)"
+  end
+  # A clause's guard. Where it reckons with a value that may be nil,
+  # x + 1 > 2, Elixir's guard fails for nil, as a guard fails wherever
+  # what it reckons raises, and the next clause is tried: the compiler is
+  # given the guard within a function that gives false where it fails
+  # (Kernel._guarded; written around it by AlchemTagged.wrap_edits).
+  def guard_ex(c: Ctx, guard: AlchemJson.J, branch: map[string, string], f: Flow): result[tuple[string, Flow], tuple[string, string]] do
+    maybe = Enum.filter(Map.keys(branch), fn k -> String.starts_with?(Map.get(branch, k, ""), "option[") end)
+    asked = maybe != [] and names_in?(guard, maybe)
+    before = if asked do Agent.get(c.notes, fn held -> length(held) end) else 0 end
+    done = ex(%Ctx{c | guarding: true}, guard, branch, "boolean", false, f)
+    case done do
+      error(_) -> done
+      ok(_) ->
+        if asked and guard_fails?(c, before) do present(c, guard, "Kernel._guarded") end
+        done
+    end
+  end
+  # Whether what was noted since so many notes were held gives a value
+  # that fails for nil.
+  def guard_fails?(c: Ctx, before: integer): boolean do
+    noted = Agent.get(c.notes, fn held -> Enum.take(held, length(held) - before) end)
+    Enum.any?(noted, fn n ->
+      case n do
+        Note.tagged(_, _, _, text, code) -> (code == -2 or code == -76) and String.contains?(text, "Kernel._nil_in\u{1D}")
+        _ -> false
+      end
+    end)
+  end
   # The compiler is given the value an option holds, through f (-2).
   def present(c: Ctx, e: AlchemJson.J, f: string): boolean do
     # (A field read that starts where others do, x.l of x.l.v: how many
@@ -2251,11 +2471,11 @@ defmodule AlchemTyping do
   # A list, map, set, stream, range or tuple that may be nil, where one is
   # gone through, counted or matched: the value, which fails for nil as
   # Elixir's functions do (Kernel._present).
-  def unwrapped_many(c: Ctx, e: AlchemJson.J, t: string): string do
+  def unwrapped_many(c: Ctx, e: AlchemJson.J, t: string, use: string): string do
     case held_type(t) do
       some(x) ->
         many = element(x) != none or tuple_elems(x) != none
-        if many and present(c, e, "Kernel._present") do x else t end
+        if many and present(c, e, if elem(nil_raised(use), 0) != "" do nil_in(use) else "Kernel._present" end) do x else t end
       none -> t
     end
   end
@@ -2263,24 +2483,38 @@ defmodule AlchemTyping do
   # pattern: the value, as Elixir's match of it.)
   def bind_gathered(c: Ctx, s: AlchemJson.J, kind: string, e: AlchemJson.J, t: string): string do
     shape = tx(g(s, "Pattern"), "Kind")
-    if kind == "bind" and (shape == "list" or shape == "tuple") and not ok_tuple?(g(s, "Pattern")) do unwrapped_many(c, e, t) else t end
+    if kind == "bind" and (shape == "list" or shape == "tuple") and not ok_tuple?(g(s, "Pattern")) do unwrapped_many(c, e, t, "RMatchError no match of right hand side value:\\n\\n    nil\\n") else
+      # (A map or a struct that may be nil, matched by a map's or a
+      # struct's pattern: so too.)
+      # (And a value matched by a value written, 1 = x.)
+      if kind == "bind" and not String.starts_with?(tx(e, "Name"), "arg$") and (shape == "map" or shape == "struct" or (shape == "literal" and literal_atom(g(s, "Pattern")) != "nil")) and held_type(t) != none and present(c, e, nil_in("RMatchError no match of right hand side value:\\n\\n    nil\\n")) do String.slice(t, 7, String.length(t) - 8) else t end
+    end
   end
+  # (What is gone through where it may be nil: Elixir's function's use of
+  # nil there, and where none is noted the Enumerable protocol's, which
+  # nil does not have, as a for's.)
   def gathered_ex(c: Ctx, e: AlchemJson.J, scope: map[string, string], want: string, f: Flow): result[tuple[string, Flow], tuple[string, string]] do
     case ex(c, e, scope, want, false, f) do
       error(s) -> error(s)
-      ok({t, next}) -> ok({unwrapped_many(c, e, t), next})
+      ok({t, next}) ->
+        use = nil_use(scope, e)
+        many = case held_type(t) do
+          some(x) -> element(x) != none or tuple_elems(x) != none
+          none -> false
+        end
+        if many and (use == "=" or use == "?") do fail(e, nil_refused(c, e, scope, String.slice(t, 7, String.length(t) - 8))) else ok({unwrapped_many(c, e, t, if use == "" do "E" else use end), next}) end
     end
   end
   # A value that may be nil where a number is negated or a field is
   # read: the value, which fails for nil as Elixir's does.
-  def present_ex(c: Ctx, e: AlchemJson.J, scope: map[string, string], unwrap: boolean, f: Flow): result[tuple[string, Flow], tuple[string, string]] do
+  def present_ex(c: Ctx, e: AlchemJson.J, scope: map[string, string], unwrap: boolean, use: string, f: Flow): result[tuple[string, Flow], tuple[string, string]] do
     case ex(c, e, scope, "", false, f) do
       error(s) -> error(s)
       ok({t, next}) ->
         case held_type(t) do
           # (A field of a field, t.right.value: the first one's value,
           # which starts where the whole does, by how deep it is, -76.)
-          some(x) -> if unwrap and (if tx(e, "Kind") == "field" do note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), Integer.to_string(field_depth(e)), -76)) else present(c, e, "Kernel._present") end) do ok({x, next}) else ok({t, next}) end
+          some(x) -> if unwrap and (if tx(e, "Kind") == "field" do note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), Integer.to_string(field_depth(e)) <> "\u{1E}" <> nil_in(use), -76)) else present(c, e, nil_in(use)) end) do ok({x, next}) else ok({t, next}) end
           none -> ok({t, next})
         end
     end
@@ -2363,15 +2597,16 @@ defmodule AlchemTyping do
       none -> false
     end
   end
-  def maybe_switch(c: Ctx, e: AlchemJson.J, t: string, want: string): boolean do
-    t == "option[Binary.switch]" and want in ["string", "integer", "float", "boolean", "atom"] and present(c, e, "Kernel._present") and present(c, e, "Kernel._switch_" <> want)
+  # (For nil, what the value's use says Elixir raises there.)
+  def maybe_switch_used(c: Ctx, e: AlchemJson.J, t: string, want: string, use: string): boolean do
+    t == "option[Binary.switch]" and want in ["string", "integer", "float", "boolean", "atom"] and present(c, e, if elem(nil_raised(use), 0) != "" do nil_in(use) else "Kernel._present" end) and present(c, e, "Kernel._switch_" <> want)
   end
   # Why length does not take a value of this type, "" where it does:
   # Elixir's length takes a list alone, and raises ArgumentError for a
   # tuple or a map, whose sizes are tuple_size's and map_size's. (Of a
   # message: the list it may be, which fails when run for any other.)
   def uncountable(c: Ctx, e: AlchemJson.J, t0: string): string do
-    t = message_built(c, e, unwrapped_many(c, e, t0), ["list"])
+    t = message_built(c, e, unwrapped_many(c, e, t0, "G1st argument: not a list\\n"), ["list"])
     if list_elem(t) != none do "" else
       if tuple_elems(t) != none do "length requires a list, found " <> t <> ": a tuple's size is tuple_size(tuple)" else
         if map_parts(t) != none or String.starts_with?(t, "AlchemRecords.") do "length requires a list, found " <> t <> ": a map's size is map_size(map)" else
@@ -2536,7 +2771,7 @@ defmodule AlchemTyping do
           none -> none_strings()
         end
         args = its(e, "Args")
-        made = case each(c, args, guessing(scope, e), Enum.map(Enum.with_index(args), fn {_, i} -> Enum.at(wanted, i, "") end), f) do
+        made = case each(c, args, guessing(if wanted == [] do scope else nil_within(scope, e) end, e), Enum.map(Enum.with_index(args), fn {_, i} -> Enum.at(wanted, i, "") end), f) do
           error(s) -> error(s)
           ok({ts, next}) -> typed("tuple[" <> Enum.join(ts, ",") <> "]", next)
         end
@@ -2569,7 +2804,7 @@ defmodule AlchemTyping do
           end
         end)
       "unary" ->
-        case present_ex(c, g(e, "Left"), scope, tx(e, "Op") == "-", f) do
+        case present_ex(c, g(e, "Left"), scope, tx(e, "Op") == "-", "A", f) do
           error(s) -> error(s)
           ok({t, next}) ->
             w = if tx(e, "Op") == "not" do "boolean" else if t == "float" do "float" else "integer" end end
@@ -2593,7 +2828,7 @@ defmodule AlchemTyping do
           some(t) -> held_type(t) != none
           none -> false
         end
-        case present_ex(c, g(e, "Left"), scope, true, f) do
+        case present_ex(c, g(e, "Left"), scope, true, "M", f) do
           error(s) -> error(s)
           ok({target, next}) ->
             map_field = case map_parts(target) do
@@ -2643,7 +2878,9 @@ defmodule AlchemTyping do
         step = List.last(bounds, nojson())
         written = tx(step, "Kind") == "literal" and tx(g(step, "Value"), "Kind") == "integer"
         if length(bounds) == 3 and written and num(g(step, "Value"), "Integer") == 0 do fail(step, "ranges (first..last//step) expect the step to be a non-zero integer, got: 0") else
-        case each(c, bounds, scope, Enum.map(bounds, fn _ -> "integer" end), f) do
+        # (A bound that may be nil: Elixir's Range.new takes integers alone;
+        # with a step its message names all three, so nil is refused there.)
+        case each(c, bounds, Map.put(scope, "#nil", Enum.join(Enum.map(bounds, fn b -> nil_mark(b) <> "\u{1F}" <> (if length(bounds) == 3 do "?" else "FRange.new/2" end) end), "\u{1E}")), Enum.map(bounds, fn _ -> "integer" end), f) do
           error(s) -> error(s)
           ok({_, next}) ->
             if length(bounds) == 3 and not written and not (tx(step, "Kind") == "unary" and tx(step, "Op") == "-" and tx(g(step, "Left"), "Kind") == "literal") do present(c, step, "\u{1C}Kernel._step(" <> bound_written(g(e, "Left")) <> ", " <> bound_written(g(e, "Right")) <> ", \u{1D})") end
@@ -2728,7 +2965,8 @@ defmodule AlchemTyping do
   # for all that asks them with no type expected (mixed_list_noted,
   # optional_items), which ask them of the same scope where the list is
   # no function's held value (guessing).
-  def list_written(c: Ctx, e: AlchemJson.J, scope: map[string, string], want: string, f: Flow): result[tuple[string, Flow], tuple[string, string]] do
+  def list_written(c: Ctx, e: AlchemJson.J, scope0: map[string, string], want: string, f: Flow): result[tuple[string, Flow], tuple[string, string]] do
+    scope = if want == "" do scope0 else nil_within(scope0, e) end
     {numbered, known} = mixed_numbers_known(c, e, scope, mixed_keywords(c, e, scope, want, f), f)
     shared = if Map.has_key?(scope, "heldfn@" <> spot(e)) do [] else known end
     held_noted(c, e, scope, list_known(c, e, guessing(scope, e), numbered, f, shared))
@@ -2935,7 +3173,9 @@ defmodule AlchemTyping do
         ok({elem, next}) ->
           t = "list[" <> elem <> "]"
           if null?(e, "Right") do typed(t, next) else
-            case ex(c, g(e, "Right"), scope, t, false, next) do
+            # ([x | nil] is a list that ends in nil to Elixir, which no
+            # type here holds: a tail that may be nil is refused.)
+            case ex(c, g(e, "Right"), nil_used(scope, g(e, "Right"), "="), t, false, next) do
               error(s) -> error(s)
               ok({_, after}) -> typed(t, after)
             end
@@ -2964,7 +3204,13 @@ defmodule AlchemTyping do
   def updating(c: Ctx, e: AlchemJson.J, scope: map[string, string], want: string, f: Flow): result[tuple[string, Flow], tuple[string, string]] do
     case ex(c, g(e, "Left"), scope, if map_parts(want) != none do want else "" end, false, f) do
       error(s) -> error(s)
-      ok({t, f1}) ->
+      ok({t0, f1}) ->
+        # (Of a map that may be nil: the map, and for nil Elixir's
+        # BadMapError.)
+        t = case held_type(t0) do
+          some(x) -> if map_parts(x) != none and present(c, g(e, "Left"), nil_in("M")) do x else t0 end
+          none -> t0
+        end
         case map_parts(t) do
           none -> if struct_named(c, t) != none do struct_updating(c, e, t, scope, want, f) else fail(e, "%{map | ...} updates a map, found " <> t) end
           some({key, value}) ->
@@ -4366,6 +4612,30 @@ defmodule AlchemTyping do
     end
   end
   def binary_plain(c: Ctx, e: AlchemJson.J, scope: map[string, string], f: Flow): result[tuple[string, Flow], tuple[string, string]] do
+    if nil_before?(c, e, scope, f) do nil_before(c, e, scope, f) else binary_sides(c, e, scope, f) end
+  end
+  # nil == x and nil != x where x may be nil: nil is none, as in x == nil.
+  def nil_before?(c: Ctx, e: AlchemJson.J, scope: map[string, string], f: Flow): boolean do
+    if not (tx(e, "Op") in ["==", "!="]) or not nil_literal?(g(e, "Left")) or nil_literal?(g(e, "Right")) do false else
+      case quietly(c, g(e, "Right"), scope, "", f) do
+        some(t) -> held_type(t) != none
+        none -> false
+      end
+    end
+  end
+  def nil_before(c: Ctx, e: AlchemJson.J, scope: map[string, string], f: Flow): result[tuple[string, Flow], tuple[string, string]] do
+    case ex(c, g(e, "Right"), scope, "", false, f) do
+      error(s) -> error(s)
+      ok({t, next}) ->
+        # (true == whether x is nil, the compiler taking no none before a
+        # value: nil written as true, x within Kernel._absent.)
+        note(c, Note.tagged(current_source(c), num(g(e, "Left"), "Line"), num(g(e, "Left"), "Column"), "true", 0))
+        if t == "option[atom]" do present(c, g(e, "Right"), "Kernel._nil_none") end
+        present(c, g(e, "Right"), "Kernel._absent")
+        typed("boolean", next)
+    end
+  end
+  def binary_sides(c: Ctx, e: AlchemJson.J, scope: map[string, string], f: Flow): result[tuple[string, Flow], tuple[string, string]] do
     left = g(e, "Left")
     right = g(e, "Right")
     empty_left = (tx(left, "Kind") == "list" or tx(left, "Kind") == "map") and its(left, "Args") == []
@@ -4414,7 +4684,13 @@ defmodule AlchemTyping do
           if nil_right do note(c, Note.tagged(current_source(c), num(right, "Line"), num(right, "Column"), "none", 0)) end
           # (A value of nils only that may be nil: the nil it holds is nil.)
           if nil_right and a1 == "option[atom]" do present(c, left, "Kernel._nil_none") end
-          sided = if nil_right do ok({a1, next}) else right_side(c, right, scope, a, numeric, next) end
+          # (The right side, where it may be nil, as the operator takes
+          # nil there, operand_use; a <> b <> c is one binary of three
+          # segments to Elixir, counted for its message.)
+          segment = if op0 == "<>" do segment_of(scope, e) + segments(left) else 1 end
+          right_scope0 = nil_used(scope, right, if num(right, "Segment") > 0 do segment_use(num(right, "Segment"), "binary") else operand_use(op0, false, segment + 1) end)
+          right_scope = if op0 == "<>" and tx(right, "Kind") == "binary" and tx(right, "Op") == "<>" do Map.put(right_scope0, "#seg", nil_mark(right) <> "\u{1F}" <> Integer.to_string(segment)) else right_scope0 end
+          sided = if nil_right do ok({a1, next}) else right_side(c, right, right_scope, a, numeric, next) end
           case sided do
             error(s) ->
               # GenServer.whereis(M) == server, a value that may be nil
@@ -4446,11 +4722,11 @@ defmodule AlchemTyping do
             ok({b, after}) ->
               if held != none do
                 if op0 == "or" and truthy_op?(e) do or_held(c, e, left, right, a1) else
-                  if (op0 == "or" or op0 == "and") and a1 == "option[boolean]" do present(c, left, "Kernel._boolean_" <> op0) else present_plain(c, left, a1) end
+                  if (op0 == "or" or op0 == "and") and a1 == "option[boolean]" do present(c, left, "Kernel._boolean_" <> op0) else left_present(c, e, left, a1, scope) end
                 end
               end
               # (x || default over two values that may be nil is the first's.)
-              ok({if held != none and op0 == "or" and truthy_op?(e) do "?or" <> a else a end, b, after})
+              ok({if held != none and op0 == "or" and truthy_op?(e) do "?or" <> a else (if held != none and a1 != "option[Binary.switch]" and op0 in ["<", ">", "<=", ">="] do "?nil" <> a else a end) end, b, after})
           end
       end
     end
@@ -4460,9 +4736,17 @@ defmodule AlchemTyping do
         op = tx(e, "Op")
         if a00 == "?differ" do typed("boolean", next) else
         if String.starts_with?(a00, "?or") do (if String.slice(a00, 3, String.length(a00) - 3) != b00 do fail(e, "operands must have the same type") else typed(b00, next) end) else
+        # A value that may be nil compared with <, >, <= or >=: Elixir
+        # orders nil among the values (compared_maybe).
+        if String.starts_with?(a00, "?nil") or (op in ["<", ">", "<=", ">="] and held_type(b00) != none) do compared_maybe(c, e, a00, b00, next) else
+        # a and b, a or b where b is a boolean that may be nil: b where
+        # it is reached, nil too, as Elixir's (logic_maybe).
+        if (op == "and" or op == "or") and a00 == "boolean" and b00 == "option[boolean]" do logic_maybe(c, e, next) else
+        # value == x where x may be nil: the value as one that may be.
+        if (op == "==" or op == "!=") and b00 == "option[" <> a00 <> "]" and compare?(c, a00) and present(c, left, "some") do typed("boolean", next) else
         # A value that may be nil on the right, as on the left.
         b0 = case (if op == "==" or op == "!=" or op == "or" do none else held_type(b00) end) do
-          some(inner) -> if inner == a00 and present(c, right, "Kernel._present") do inner else b00 end
+          some(inner) -> if inner == a00 and operand_present(c, right, b00, operand_use(op, false, 2)) do inner else b00 end
           # (A message on the right: the value of the left's type it may be.)
           none -> if op == "==" or op == "!=" do b00 else message_read(c, right, b00, a00, none_strings(), none_map()) end
         end
@@ -4496,6 +4780,127 @@ defmodule AlchemTyping do
         end
         end
         end
+        end
+        end
+        end
+    end
+  end
+  # true and nil is nil and false or nil is nil, to Elixir: a and b where
+  # b may be nil is a boolean that may be nil, b where a lets it be
+  # reached (Kernel._and_maybe and _or_maybe, given b as a function, -92).
+  def logic_maybe(c: Ctx, e: AlchemJson.J, f: Flow): result[tuple[string, Flow], tuple[string, string]] do
+    lazy(c, e, "Kernel._" <> tx(e, "Op") <> "_maybe", if tx(e, "Op") == "and" do "&&" else "||" end, "")
+    typed("option[boolean]", f)
+  end
+  # What Elixir's operator does with nil on its left or its right (a use,
+  # nil_raised): arithmetic raises ArithmeticError, ** and the lists'
+  # operators their own, and <> says which segment of the binary it
+  # builds was nil. A comparison takes nil as a value ("C": the operand
+  # is left as it is, for compared_maybe), and so do == and !=, and and
+  # and or on their right (logic_maybe); [1] ++ nil is a list that ends
+  # in nil, which no type here holds.
+  def operand_use(op: string, left: boolean, segment: integer): string do
+    if op in ["+", "-", "*", "/", "%"] do "A" else
+    if op == "**" do "FKernel.**/2" else
+    if op == "<>" do segment_use(segment, "binary") else
+    if op == "--" or (op == "++" and left) do "RArgumentError argument error" else
+    if op in ["<", ">", "<=", ">=", "==", "!=", "and", "or"] do "C" else
+    if op == "++" do "=" else "" end
+    end
+    end
+    end
+    end
+    end
+  end
+  # a <> b <> c is one binary of three segments to Elixir, which says
+  # which of them was no binary. How many segments stand before those of
+  # the <> at e: none, or as many as the <> it is the right side of noted
+  # for it ("#seg" in the scope); and how many an operand is.
+  def segment_of(scope: map[string, string], e: AlchemJson.J): integer do
+    case Map.get(scope, "#seg") do
+      none -> 0
+      some(noted) ->
+        place = nil_mark(e) <> "\u{1F}"
+        if not String.starts_with?(noted, place) do 0 else
+          case Integer.parse(binary_part(noted, byte_size(place), byte_size(noted) - byte_size(place))) do
+            ok(n) -> n
+            error(_) -> 0
+          end
+        end
+    end
+  end
+  def segments(e: AlchemJson.J): integer do
+    if tx(e, "Kind") == "binary" and tx(e, "Op") == "<>" do segments(g(e, "Left")) + segments(g(e, "Right")) else 1 end
+  end
+  # The left side of the operator at e, which may be nil. (Compared, it
+  # is left as it is: compared_maybe.)
+  def left_present(c: Ctx, e: AlchemJson.J, left: AlchemJson.J, a: string, scope: map[string, string]): boolean do
+    op = tx(e, "Op")
+    segment = if op == "<>" do segment_of(scope, e) + 1 else 1 end
+    if op in ["<", ">", "<=", ">="] do true else operand_present(c, left, a, if num(left, "Segment") > 0 do segment_use(num(left, "Segment"), "binary") else operand_use(op, true, segment) end) end
+  end
+  # An operand that may be nil, of type a: its value, and for nil what
+  # the operator's use says (a switch's value is made its value by
+  # maybe_side).
+  def operand_present(c: Ctx, side: AlchemJson.J, a: string, use: string): boolean do
+    if a == "option[Binary.switch]" do true else
+      if elem(nil_raised(use), 0) != "" do present(c, side, nil_in(use)) else present(c, side, "Kernel._present") end
+    end
+  end
+  def truth_text(truth: boolean): string do
+    if truth do "true" else "false" end
+  end
+  # a < b, a > b, a <= b and a >= b where one or both may be nil. Elixir
+  # orders any two values: nil is an atom, above every number and below
+  # every string, list and tuple; among atoms by its name, and so among
+  # true and false, which are atoms. The compiler is given a function of
+  # the two written for their types (the operator a comma, -77, as
+  # alike_value's), which compares the values where both are there and
+  # gives what Elixir's order says where one is nil.
+  def compared_maybe(c: Ctx, e: AlchemJson.J, a00: string, b00: string, f: Flow): result[tuple[string, Flow], tuple[string, string]] do
+    op = tx(e, "Op")
+    left_maybe = String.starts_with?(a00, "?nil")
+    a = if left_maybe do String.slice(a00, 4, String.length(a00) - 4) else a00 end
+    right_maybe = held_type(b00) != none
+    b = case held_type(b00) do
+      some(inner) -> inner
+      none -> b00
+    end
+    numbers = a in ["integer", "float"] and b in ["integer", "float"]
+    if a != b and not numbers do fail(e, "operands must have the same type") else
+    if not orderable?(a) do fail(e, "ordering requires values with an order, found " <> a) else
+      # What the operator gives of nil and a value, of a value and nil,
+      # and of nil and nil.
+      above = numbers
+      nil_first = if above do op in [">", ">="] else op in ["<", "<="] end
+      nil_second = not nil_first
+      both = op in ["<=", ">="]
+      # (An integer beside a float is compared as a float.)
+      l0 = if left_maybe do "Kernel._present(l0__)" else "l0__" end
+      r0 = if right_maybe do "Kernel._present(r0__)" else "r0__" end
+      l = if numbers and a == "integer" and b == "float" do "Float.from_integer(" <> l0 <> ")" else l0 end
+      r = if numbers and a == "float" and b == "integer" do "Float.from_integer(" <> r0 <> ")" else r0 end
+      body = if a == "atom" do
+        (if left_maybe do "Kernel._nil_atom(l0__)" else "l0__" end) <> " " <> op <> " " <> (if right_maybe do "Kernel._nil_atom(r0__)" else "r0__" end)
+      else
+        if a == "boolean" do
+          (if left_maybe do "Kernel._nil_rank(l0__)" else "Kernel._nil_rank(some(l0__))" end) <> " " <> op <> " " <> (if right_maybe do "Kernel._nil_rank(r0__)" else "Kernel._nil_rank(some(r0__))" end)
+        else
+          if left_maybe and right_maybe do
+            "if Kernel._absent(l0__) do (if Kernel._absent(r0__) do " <> truth_text(both) <> " else " <> truth_text(nil_first) <> " end) else (if Kernel._absent(r0__) do " <> truth_text(nil_second) <> " else " <> l <> " " <> op <> " " <> r <> " end) end"
+          else
+            if left_maybe do
+              "if Kernel._absent(l0__) do " <> truth_text(nil_first) <> " else " <> l <> " " <> op <> " " <> r <> " end"
+            else
+              "if Kernel._absent(r0__) do " <> truth_text(nil_second) <> " else " <> l <> " " <> op <> " " <> r <> " end"
+            end
+          end
+        end
+      end
+      present(c, e, "\u{1B}" <> (if left_maybe do "option[" <> a <> "]" else a end) <> "\u{1B}" <> b00 <> "\u{1B}" <> body <> " end).")
+      note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), op, -77))
+      typed("boolean", f)
+    end
     end
   end
   # == or != of two values whose types differ only in which of their
@@ -4557,12 +4962,25 @@ defmodule AlchemTyping do
               some(t) -> kinds_apart?(member, t)
               none -> false
             end) and note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), "in\u{1F}false", -56)) do typed("boolean", next) else
-            case ex(c, g(e, "Left"), scope, member, false, next) do
+            # (A value that may be nil: nil is in no collection of its
+            # values, in_maybe.)
+            case ex(c, g(e, "Left"), nil_used(scope, g(e, "Left"), "C"), member, false, next) do
               error(s) -> error(s)
-              ok({_, after}) -> if not compare?(c, member) do fail(e, "in requires elements that support equality") else typed("boolean", after) end
+              ok({found, after}) -> if not compare?(c, member) do fail(e, "in requires elements that support equality") else (if found == "option[" <> member <> "]" do in_maybe(c, e, collection, after) else typed("boolean", after) end) end
             end
             end
         end
+    end
+  end
+  # x in list where x may be nil and the list holds values: false for
+  # nil, as Elixir finds no nil there; else whether the value is in it
+  # (Kernel._nil_member of the two, the operator a comma, -77). In a map,
+  # a set or a range it is refused, with what to write.
+  def in_maybe(c: Ctx, e: AlchemJson.J, collection: string, f: Flow): result[tuple[string, Flow], tuple[string, string]] do
+    if list_elem(collection) == none do fail(g(e, "Left"), nil_refused_as(g(e, "Left"), "=", "a value the collection may hold")) else
+      present(c, e, "Kernel._nil_member")
+      note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), "in", -77))
+      typed("boolean", f)
     end
   end
   # name in [nil, false] and the like, a written list of literals one of
@@ -4745,7 +5163,9 @@ defmodule AlchemTyping do
         if keyed_other?(c, e, collection) do keyed_other(c, e, scope, collection, next) else
         # (Nor is a struct: Elixir's Access takes none, UndefinedFunctionError.)
         if tx(e, "Elem") != "1" and not String.starts_with?(collection, "AlchemRecords.") and struct_kind?(c, collection) do fail(e, "a struct is not indexed with [ ], as Elixir's Access takes no struct: read its field, s.name, or Map.get(s, key)") else
-        case ex(c, right, scope, key, false, next) do
+        # (m[key] where the key may be nil is nil to Elixir, where no key
+        # of this type is nil: refused, with what to write.)
+        case ex(c, right, nil_used(scope, right, "="), key, false, next) do
           error(s) -> error(s)
           ok({_, after}) ->
             # (m[1] of a map whose keys are of several types: the key's string.)
@@ -5679,9 +6099,14 @@ defmodule AlchemTyping do
       ok(done) -> ok(done)
       error(s) ->
         if not numeric do error(s) else
-          case ex(c, right, scope, "", false, f) do
-            ok({b, after}) -> if b == "integer" or b == "float" do ok({b, after}) else error(s) end
-            error(_) -> error(s)
+          # (A number of the other kind that may be nil: as it is where
+          # it is compared, its value where it is reckoned with.)
+          case quietly(c, right, scope, "", f) do
+            some(b) ->
+              if b == "integer" or b == "float" or (nil_use(scope, right) == "C" and (b == "option[integer]" or b == "option[float]")) do ex(c, right, scope, "", false, f) else
+                if b == "option[integer]" or b == "option[float]" do ex(c, right, scope, String.slice(b, 7, String.length(b) - 8), false, f) else error(s) end
+              end
+            none -> error(s)
           end
         end
     end
@@ -5840,7 +6265,7 @@ defmodule AlchemTyping do
                       both_rescued(c, arm, arms)
                       own_rescued(c, arm, arms, branch0, branch, st, now)
                       guard = g(arm, "Guard")
-                      guarded: result[tuple[string, Flow], tuple[string, string]] = if AlchemJson.null?(guard) do ok({"boolean", f}) else ex(%Ctx{c | guarding: true}, guard, branch, "boolean", false, f) end
+                      guarded: result[tuple[string, Flow], tuple[string, string]] = if AlchemJson.null?(guard) do ok({"boolean", f}) else guard_ex(c, guard, branch, f) end
                       case guarded do
                         error(stop) -> error(stop)
                         ok({_, watched}) ->
@@ -7713,7 +8138,7 @@ defmodule AlchemTyping do
     end
   end
 
-  def call(c: Ctx, e: AlchemJson.J, scope: map[string, string], want: string, st: boolean, f: Flow): result[tuple[string, Flow], tuple[string, string]] do
+  def call(c: Ctx, e: AlchemJson.J, scope0: map[string, string], want: string, st: boolean, f: Flow): result[tuple[string, Flow], tuple[string, string]] do
     # (f.(x) of a name bound here: always the call of the function it
     # holds, as Elixir calls it, though the module has a function f or f
     # is one of the builtins.)
@@ -7722,11 +8147,17 @@ defmodule AlchemTyping do
     # AlchemCheck.resolve_names.)
     n = tx(e, "Name")
     dotted = truth(e, "Dotted") and bindable?(n)
-    if dotted and fn_parts(Map.get(scope, n, "")) != none do value_call(c, e, scope, f) else
+    if dotted and (fn_parts(Map.get(scope0, n, "")) != none or maybe_fn?(Map.get(scope0, n, ""))) do value_call(c, e, scope0, f) else
+    scope = nil_uses(c, e, scope0)
       if dotted and not Map.has_key?(scope, n) and Map.has_key?(c.functions, module_of_current(c) <> "." <> n) do fail(e, "undefined variable " <> n <> ": " <> n <> ".(...) calls the function a variable holds; the module's function is called as " <> n <> "(...)") else
         case never_found(c, e, scope, f) do
           some(done) -> done
-          none -> call_found(c, e, scope, want, st, f)
+          none ->
+            found = call_found(c, e, scope, want, st, f)
+            case found do
+              ok(_) -> found
+              error(_) -> nil_again(c, e, scope, want, st, f, found)
+            end
         end
       end
     end
@@ -7738,7 +8169,11 @@ defmodule AlchemTyping do
     n = tx(e, "Name")
     args = its(e, "Args")
     renamed_use(c, e, scope, n)
-    case fn_parts(Map.get(scope, n, "")) do
+    # (f.(x) of a function that may be nil: the function, and for nil
+    # Elixir's BadFunctionError, Kernel._present_fn around the name.)
+    bound = Map.get(scope, n, "")
+    callee = if maybe_fn?(bound) and note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), "Kernel._present_fn\u{1E}name", -2)) do String.slice(bound, 7, String.length(bound) - 8) else bound end
+    case fn_parts(callee) do
       none -> fail(e, "binding is not callable: " <> n)
       some({ps, result}) ->
         if length(ps) != length(args) do fail(e, "wrong callback argument count") else
@@ -7747,6 +8182,12 @@ defmodule AlchemTyping do
             ok({_, next}) -> typed(result, next)
           end
         end
+    end
+  end
+  def maybe_fn?(t: string): boolean do
+    case held_type(t) do
+      some(x) -> fn_parts(x) != none
+      none -> false
     end
   end
   # An integer and a float: Elixir never finds one where it looks for the
@@ -7846,11 +8287,17 @@ defmodule AlchemTyping do
     else
       if not (length(its(e, "Args")) == 1 and (rescued_name?(hd(its(e, "Args")), scope) or rescued_struct?(hd(its(e, "Args")), scope))) and not keyed_given?(c, e, shown) and referred(c, e) == "" do inspected(c, e, tx(e, "Name")) end
     end
-    if (tx(e, "Name") in ["Map.fetch!", "Enum.fetch!", "Map.pop!"] and length(its(e, "Args")) == 2) or (tx(e, "Name") in ["Map.update!", "Map.replace!"] and length(its(e, "Args")) == 3) do fetch_noted(c, e, scope, f) end
+    fetching = (tx(e, "Name") in ["Map.fetch!", "Enum.fetch!", "Map.pop!"] and length(its(e, "Args")) == 2) or (tx(e, "Name") in ["Map.update!", "Map.replace!"] and length(its(e, "Args")) == 3)
+    # (A key that may be nil: Elixir's message for nil names the map,
+    # which is not known here, so it is refused with what to write.)
+    sought = Enum.at(its(e, "Args"), 1, nojson())
+    if fetching and tx(e, "Name") != "Enum.fetch!" and nil_use(scope, sought) == "?" and maybe_typed?(c, sought, scope, f) do fail(sought, nil_refused_as(sought, "?", "a key")) else
+    if fetching do fetch_noted(c, e, scope, f) end
     case served(c, e, scope, f) do
       error(stop) -> error(stop)
       ok(some(rewritten)) -> call(c, rewritten, scope, want, st, f)
       ok(none) -> declared_call(c, e, scope, want, st, f, shown)
+    end
     end
     end
     end
@@ -10536,7 +10983,9 @@ defmodule AlchemTyping do
     case one(c, m, scope, "", f) do
       ok({typ, _}) ->
         {key, held} = message_shape(m, typ)
-        note(c, Note.named(sent_key(c, key, held), held))
+        # (Not a value whose type is not known yet, a struct's field no
+        # value has been given: it is learned in a later walk.)
+        if typ != "" and not ("" in held) do note(c, Note.named(sent_key(c, key, held), held)) end
         error(stop)
       error(_) -> error(stop)
     end
@@ -10553,7 +11002,7 @@ defmodule AlchemTyping do
               {key, held} = message_shape(m, typ)
               # (One tag sent holding other types elsewhere is another
               # variant: sent_key.)
-              note(c, Note.named(sent_key(c, key, held), held))
+              if typ != "" and not ("" in held) do note(c, Note.named(sent_key(c, key, held), held)) end
               note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), "Kernel._send", -4))
               if Map.has_key?(c.types, message_type()) do
                 case ex_typed(c, m, scope, message_type(), false, f1) do
@@ -10999,8 +11448,8 @@ defmodule AlchemTyping do
       some(t) -> if t == "Binary.switch" or t == "option[Binary.switch]" do (if op == "<>" do "string" else "integer" end) else t end
       none -> ""
     end
-    if maybe_switch(c, left, a, wanted) do wanted else
-      present(c, left, "Kernel._present")
+    if maybe_switch_used(c, left, a, wanted, operand_use(op, true, 1)) do wanted else
+      operand_present(c, left, "option[x]", operand_use(op, true, 1))
       "Binary.switch"
     end
   end
@@ -14133,7 +14582,7 @@ defmodule AlchemTyping do
   def opened_tuple(c: Ctx, left: AlchemJson.J, collection: string): string do
     {head, inner} = split(collection)
     held = hd(inner ++ [""])
-    if head == "option" and tuple_elems(held) != none and present(c, left, "Kernel._present") do held else collection end
+    if head == "option" and tuple_elems(held) != none and present(c, left, nil_in("G2nd argument: not a tuple\\n")) do held else collection end
   end
   def opened_fn(c: Ctx, left: AlchemJson.J, callee: string): string do
     {head, inner} = split(callee)
@@ -14910,7 +15359,11 @@ defmodule AlchemTyping do
     pats = Enum.map(arms, fn a -> g(a, "Pattern") end)
     nil_style = Enum.any?(pats, fn p -> literal_atom(p) == "nil" end)
     ok_style = Enum.any?(pats, fn p -> literal_atom(p) == "error" or ok_tuple?(p) end)
-    if not String.starts_with?(typ, "option[") or tx(s, "Name") == "receive" or not (nil_style or ok_style) do arms else
+    # (With no arm for nil, a pattern of the value, 1, [h | _] or {a, b},
+    # is of the value still, as Elixir matches it: nil goes to an arm
+    # that takes anything, or to none, CaseClauseError.)
+    value_style = not nil_style and not ok_style and tx(s, "Name") == "" and tx(s, "With") == "" and Enum.any?(pats, fn p -> valued_pattern?(p) end)
+    if not String.starts_with?(typ, "option[") or tx(s, "Name") == "receive" or not (nil_style or ok_style or value_style) do arms else
       # A value or nil that may itself be {:ok, x}: its patterns are of the
       # value, as Elixir matches them, not Map.fetch's spelling.
       held = tag_held?(typ) and not fetch_spelled?(c, s, pats)
@@ -14928,7 +15381,7 @@ defmodule AlchemTyping do
             AlchemJson.put(arm, "Pattern", AlchemJson.put_all(p, [{"Kind", AlchemJson.str("variant")}, {"Name", AlchemJson.str("some")}, {"Children", AlchemJson.J.list([inner])}]))
           else
             # (A name takes the whole value, nil too, where no nil arm is before it.)
-            if (nil_style and tx(p, "Kind") != "wildcard") or (held and not (tx(p, "Kind") in ["wildcard", "name"])) do
+            if (nil_style and tx(p, "Kind") != "wildcard") or (held and not (tx(p, "Kind") in ["wildcard", "name"])) or (value_style and valued_pattern?(p)) do
               here.("some")
               AlchemJson.put(arm, "Pattern", AlchemJson.put_all(p, [{"Kind", AlchemJson.str("variant")}, {"Name", AlchemJson.str("some")}, {"Children", AlchemJson.J.list([p])}]))
             else arm end
@@ -14936,6 +15389,9 @@ defmodule AlchemTyping do
         end
       end)
     end
+  end
+  def valued_pattern?(p: AlchemJson.J): boolean do
+    tx(p, "Kind") in ["literal", "list", "tuple", "map", "struct"] and literal_atom(p) != "nil"
   end
   # Whether a case's or a binding's option is spelled as Elixir's fetch
   # functions give it, {:ok, value} or :error: the call itself, a name bound
@@ -15126,7 +15582,7 @@ defmodule AlchemTyping do
                       if not made do note_bits(c, pj, typ, scope, branch, if clauses do -18 else -17 end) end
                       with_bits_noted(c, s, pj, typ, scope, branch)
                       guard = g(arm, "Guard")
-                      guarded = case (if AlchemJson.null?(guard) do ok({"boolean", flow}) else ex(%Ctx{c | guarding: true}, guard, branch, "boolean", false, flow) end) do
+                      guarded = case (if AlchemJson.null?(guard) do ok({"boolean", flow}) else guard_ex(c, guard, branch, flow) end) do
                         error(stop) -> error(mark(stop, flow))
                         ok({_, f1}) -> ok(f1)
                       end

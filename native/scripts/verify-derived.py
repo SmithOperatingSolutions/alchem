@@ -80,6 +80,7 @@ KEPT = {
 # by hand when the reference moves, and compared with every build meanwhile.
 RECORDED = {
     'elixir-programs': 'harness/elixir_programs.py (what Elixir prints for the programs of tests/elixir; the Elixir job checks it)',
+    'nil-uses': 'spec/nil-uses.tsv (what Elixir does with nil given as each argument of its library\'s functions, which generate-check-data.py packs for the checker; the Elixir job checks it, generate-nil-uses.py --check)',
     'elixir-cases': 'harness/elixir_parity.py (what Elixir prints for the library reference\'s examples; the Elixir job checks it)',
     'changed-cases': 'harness/changed.py (programs of tests/fixtures and examples, changed at random; scripts/record-changed-cases.py then records what Elixir gives for them, and the Elixir job checks that)',
     'case-special': 'spec/case-special.json (Unicode\'s special casing, as the Python that runs it has it; Elixir\'s agrees, harness/string_case.py)',

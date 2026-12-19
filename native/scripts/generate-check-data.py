@@ -24,6 +24,7 @@ HEADER = '''defmodule AlchemCheckData do
   #   O key further-keys
   #   S name params result
   #   T kind name local params fields variants (name\\u{1D}field:type...)
+  #   N key uses (spec/nil-uses.tsv, packed: packed_use)
 '''
 
 
@@ -40,8 +41,50 @@ def records():
     return out
 
 
+CLAUSE = 'FunctionClauseError no function clause matching in '
+ENUMERABLE = 'Protocol.UndefinedError protocol Enumerable not implemented for Atom\\n\\nGot value:\\n\\n    nil\\n'
+ARGUMENT = 'ArgumentError errors were found at the given arguments:\\n\\n  * '
+ARITHMETIC = 'ArithmeticError bad argument in arithmetic expression'
+BAD_MAP = 'BadMapError expected a map, got:\\n\\n    nil\\n'
+
+
+def packed_use(use):
+    """A use of spec/nil-uses.tsv as the checker reads it (AlchemTyping.
+    nil_raised): the common exceptions by a letter, any other after R."""
+    # (Raised but where another argument is empty or zero: raised, to the
+    # checker; docs/elixir-parity.md says so.)
+    use = use.removeprefix('~')
+    if use in ('=', '?'):
+        return use
+    if use == '""':
+        return 'T'
+    if use.startswith(CLAUSE):
+        return 'F' + use[len(CLAUSE):]
+    if use == ENUMERABLE:
+        return 'E'
+    if use.startswith(ARGUMENT):
+        return 'G' + use[len(ARGUMENT):]
+    if use == ARITHMETIC:
+        return 'A'
+    if use == BAD_MAP:
+        return 'M'
+    return 'R' + use
+
+
+def nil_uses():
+    """The records of spec/nil-uses.tsv: what Elixir does with nil given as
+    each argument of a function."""
+    out = []
+    for line in (ROOT / 'spec/nil-uses.tsv').read_text().split('\n'):
+        if not line or line.startswith('#'):
+            continue
+        key, uses = line.split('\t')
+        out.append('N\x1f' + key + '\x1f' + '\x1e'.join(packed_use(use) for use in uses.split(' | ')))
+    return out
+
+
 def main():
-    lines = records()
+    lines = records() + nil_uses()
     text = HEADER + '  def records(): string do\n    ' + guide.literal('\n'.join(lines)) + '\n  end\nend\n'
     (ROOT / 'tools/alchem-check-data.alc').write_text(text)
     print(f'wrote tools/alchem-check-data.alc: {len(lines)} records')
