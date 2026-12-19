@@ -668,7 +668,7 @@
     current = Map.get(m0, key)
     case f(current) do
       :pop -> {current, Map.delete(m0, key)}
-      _ -> raise("the given function must return a two-element tuple or :pop")
+      other -> raise("the given function must return a two-element tuple or :pop, got: " <> inspect(other))
     end
   end
 #: _get_pop_strict/3
@@ -678,7 +678,7 @@
       some(value) ->
         case f(value) do
           :pop -> {value, Map.delete(m0, key)}
-          _ -> raise("the given function must return a two-element tuple or :pop")
+          other -> raise("the given function must return a two-element tuple or :pop, got: " <> inspect(other))
         end
     end
   end
@@ -758,8 +758,8 @@
       Date.from_iso8601!(text)
     rescue
       _ ->
-        reason = if byte_size(text) == 10 and Kernel._shaped(text, "dddd-dd-dd", 0) do :invalid_date else :invalid_format end
-        raise(Kernel._carrying("ArgumentError", "cannot parse " <> inspect(text) <> " as date, reason: " <> inspect(reason)))
+        reason = if byte_size(text) == 10 and Kernel._shaped(text, "dddd-dd-dd", 0) do ":invalid_date" else ":invalid_format" end
+        raise(Kernel._carrying("ArgumentError", "cannot parse " <> inspect(text) <> " as date, reason: " <> reason))
     end
   end
 #: _zone!/2 needs DateTime.shift_zone!/2 _carrying/2
@@ -815,12 +815,17 @@
     if n < 0 do raise(Kernel._carrying("FunctionClauseError", "no function clause matching in List.duplicate/2")) end
     List.duplicate(x, n)
   end
-#: _time_iso/1 needs Time.from_iso8601/1 _shaped/3
+#: _time_iso/1 needs Time.from_iso8601/1 _time_reason/1
   def _time_iso(text: string): result[Time, atom] do
     case Time.from_iso8601(text) do
       ok(t) -> ok(t)
-      error(_) -> error(if Kernel._shaped(text, "dd:dd:dd", 0) do :invalid_time else :invalid_format end)
+      error(_) -> error(Kernel._time_reason(text))
     end
+  end
+# Why a text is no time: what it names, or how it is written.
+#: _time_reason/1 needs _shaped/3
+  def _time_reason(text: string): atom do
+    if Kernel._shaped(text, "dd:dd:dd", 0) or Kernel._shaped(text, "Tdd:dd:dd", 0) do :invalid_time else :invalid_format end
   end
 # Why a text is no date and time: its date, its time, or how it is written.
 #: _naive_reason/1 needs Date.from_iso8601/1 _shaped/3 Kernel.binary_part/3
@@ -1190,6 +1195,7 @@
       "truncate takes :second, :millisecond or :microsecond" -> "Calendar.truncate/2"
       "String.normalize takes :nfc, :nfd, :nfkc or :nfkd" -> "String.normalize/2"
       "slice needs a nonnegative amount" -> "Enum.slice/3"
+      "slice bounds must be nonnegative" -> "String.slice/3"
       "reverse_slice needs a nonnegative start and count" -> "Enum.reverse_slice/3"
       _ -> if String.starts_with?(m, "String.chunk takes :valid or :printable, not :") do "String.chunk/2" else "" end
     end
@@ -1199,6 +1205,7 @@
     carried = Kernel._kind_of(p, m)
     if carried != "" do carried else
     if m == "panic: strings: negative Repeat count" do "SystemLimitError" else
+    if m == "no cond clause matched" do "CondClauseError" else
     if Kernel._asserted?(m) do "ExUnit.AssertionError" else
     if m == "division by zero" or m == "integer power needs a nonnegative exponent" or m == "bad argument in arithmetic expression" do "ArithmeticError" else
     if String.starts_with?(m, "expected a boolean on left-side of ") do "BadBooleanError" else
@@ -1222,6 +1229,7 @@
         end
       end
       end
+    end
     end
     end
     end
@@ -1378,6 +1386,27 @@
     if not Map.has_key?(m0, key) do raise(said(m0, key)) end
     Map.put(m0, key, value)
   end
+# Map.pop!, and Keyword's pop!, replace! and update!, written so too.
+#: _pop_/3 needs Map.pop!/2
+  def _pop_(m0: map[k, v], key: k, said: fn[map[k, v], k, string]): tuple[v, map[k, v]] do
+    if not Map.has_key?(m0, key) do raise(said(m0, key)) end
+    Map.pop!(m0, key)
+  end
+#: _pop_keyed/3 needs Keyword.has_key?/2 Keyword.pop!/2
+  def _pop_keyed(l: list[tuple[atom, v]], key: atom, said: fn[list[tuple[atom, v]], atom, string]): tuple[v, list[tuple[atom, v]]] do
+    if not Keyword.has_key?(l, key) do raise(said(l, key)) end
+    Keyword.pop!(l, key)
+  end
+#: _replace_keyed/4 needs Keyword.has_key?/2 Keyword.replace!/3
+  def _replace_keyed(l: list[tuple[atom, v]], key: atom, value: v, said: fn[list[tuple[atom, v]], atom, string]): list[tuple[atom, v]] do
+    if not Keyword.has_key?(l, key) do raise(said(l, key)) end
+    Keyword.replace!(l, key, value)
+  end
+#: _update_keyed/4 needs Keyword.has_key?/2 Keyword.update!/3
+  def _update_keyed(l: list[tuple[atom, v]], key: atom, f: fn[v, v], said: fn[list[tuple[atom, v]], atom, string]): list[tuple[atom, v]] do
+    if not Keyword.has_key?(l, key) do raise(said(l, key)) end
+    Keyword.update!(l, key, f)
+  end
 # Map.get(struct, key, default) of a key the struct has not
 # (AlchemTyping.struct_defaulted): the default.
 #: _third/3
@@ -1398,6 +1427,7 @@
     if String.starts_with?(m, "\u{2}") do binary_part(m, 1, byte_size(m) - 1) else
     if String.starts_with?(m, "\u{3}") do Enum.join(Enum.drop(String.split(m, "\u{3}"), 2), "\u{3}") else
     if m == "panic: strings: negative Repeat count" do "a system limit has been reached" else
+    if m == "no cond clause matched" do "no cond clause evaluated to a truthy value" else
     if Kernel._clause_name(m) != "" do "no function clause matching in " <> Kernel._clause_name(m) else
     if m == "division by zero" or m == "integer power needs a nonnegative exponent" do "bad argument in arithmetic expression" else
       if String.ends_with?(m, " is not an integer") do given <> "not a textual representation of an integer\n" else
@@ -1407,6 +1437,7 @@
           end
         end
       end
+    end
     end
     end
     end

@@ -758,11 +758,11 @@ RUNS=[('defmodule Main do\n\n  def main() do\nst = Stream.map([1, 2, 3], fn x ->
  ('defmodule Main do\n  def main() do\nIO.inspect(Enum.to_list(Stream.chunk_every(1..10, 0)))\n  end\nend\n',
   2,
   b'',
-  b'<stdin>:3:25: chunk_every needs a positive count and step\n  at Main.main (<stdin>:3)\n'),
+  b'<stdin>:3:25: no function clause matching in Stream.chunk_every/4\n  at Main.main (<stdin>:3)\n'),
  ('defmodule Main do\n  def main() do\nIO.inspect(Enum.to_list(Stream.chunk_every(1..10, 2, 0)))\n  end\nend\n',
   2,
   b'',
-  b'<stdin>:3:25: chunk_every needs a positive count and step\n  at Main.main (<stdin>:3)\n'),
+  b'<stdin>:3:25: no function clause matching in Stream.chunk_every/4\n  at Main.main (<stdin>:3)\n'),
  ('defmodule Main do\n'
   '  def main() do\n'
   'x: list[integer] = []\n'
@@ -845,9 +845,9 @@ RUNS=[('defmodule Main do\n\n  def main() do\nst = Stream.map([1, 2, 3], fn x ->
   'IO.inspect(Enum.to_list(Stream.duplicate(1, -2)))\n'
   '  end\n'
   'end\n',
-  0,
-  b'["ab", "ab", "ab"]\n[]\n[]\n',
-  b''),
+  2,
+  b'["ab", "ab", "ab"]\n[]\n',
+  b'<stdin>:5:25: no function clause matching in Stream.duplicate/2\n  at Main.main (<stdin>:5)\n'),
  ('defmodule Main do\n'
   '  def main() do\n'
   'IO.inspect(Enum.to_list(Stream.intersperse(4..6, 0)))\n'
@@ -948,11 +948,11 @@ RUNS=[('defmodule Main do\n\n  def main() do\nst = Stream.map([1, 2, 3], fn x ->
  ('defmodule Main do\n  def main() do\nIO.inspect(Enum.take(Stream.interval(-1), 3))\n  end\nend\n',
   2,
   b'',
-  b'<stdin>:3:22: sleep duration must be nonnegative\n  at Main.main (<stdin>:3)\n'),
+  b'<stdin>:3:22: no function clause matching in Stream.interval/1\n  at Main.main (<stdin>:3)\n'),
  ('defmodule Main do\n  def main() do\nIO.inspect(Enum.to_list(Stream.timer(-1)))\n  end\nend\n',
   2,
   b'',
-  b'<stdin>:3:25: sleep duration must be nonnegative\n  at Main.main (<stdin>:3)\n'),
+  b'<stdin>:3:25: no function clause matching in Stream.timer/1\n  at Main.main (<stdin>:3)\n'),
  ('defmodule Main do\n'
   '  def main() do\n'
   'c = Stream.resource(fn -> IO.puts("open")\n'
