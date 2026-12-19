@@ -130,9 +130,10 @@ Also, as upstream:
   of 0 still means 1 or -1. A range record has a fifth word: where its dots
   stand when a step was written and was 0, else 0 (`nn_range_emit`,
   `nk_range`); the making of the stream reads it (`zf_stepped`).
-- `Range.size`, `Range.disjoint?`, `Range.split` and `Range.shift` follow
-  the pinned runtime's arithmetic, which wraps around in 64 bits
-  (`Range.size(0..9223372036854775807)` is the least integer), and
+- `Range.size`, `Range.disjoint?`, `Range.split` and `Range.shift` are plain
+  64-bit arithmetic: one whose answer does not fit fails with `integer
+  overflow` (`Range.size(0..9223372036854775807)`), where the pinned
+  runtime's wrapped around, and
   `disjoint?` walks the smaller range and compares bounds only past 65536
   integers, as there: it was a membership test per integer over lists and
   did not finish for a million.

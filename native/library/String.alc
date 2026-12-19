@@ -32,22 +32,42 @@
 # String.pad_leading and pad_trailing to a count that is not written out,
 # or with a text to pad with that is not: a count below zero, or "" to pad
 # with, is the FunctionClauseError of Elixir's function of three.
-#: pad_leading_counted/2 needs Kernel._carrying/2
+#: pad_leading_counted/2 needs Kernel._carrying/2 pad_room/2
   def pad_leading_counted(text: string, count: integer): string do
     if count < 0 do raise(Kernel._carrying("FunctionClauseError", "no function clause matching in String.pad_leading/3")) end
-    if count >= 281474976710656 do raise(Kernel._carrying("SystemLimitError", "a system limit has been reached")) end
-    String.pad_leading(text, count)
+    String.pad_leading(text, String.pad_room(text, count))
+  end
+# The count a text is padded to, where there is room for the padding:
+# Elixir's SystemLimitError where it has it (Kernel._duplicate_limit), and
+# under 4 GiB of spaces, where Elixir pads as far as there is memory.
+#: pad_room/2 needs Kernel._duplicate_limit/2
+  def pad_room(text: string, count: integer): integer do
+    if count >= 4294967296 do
+      Kernel._duplicate_limit(1, count - String.length(text))
+      raise("padding needs a result under 4 GiB")
+    end
+    count
+  end
+#: slice_counted/3
+# String.slice(text, start, count), where alchem checks the program: a
+# start before the first character is the first, as Elixir's, and a count
+# past the end ends there, where the runtime's routine gives nothing or
+# fails.
+  def slice_counted(text: string, start: integer, count: integer): string do
+    if count < 0 do raise("slice bounds must be nonnegative") end
+    n = if start < 0 or count > byte_size(text) do String.length(text) else 0 end
+    s = if start < 0 do max(start + n, 0) else start end
+    String.slice(text, s, min(count, byte_size(text)))
   end
 #: pad_leading_counted/3 needs Kernel._carrying/2 pad_fill/3
   def pad_leading_counted(text: string, count: integer, by0: string): string do
     if count < 0 or by0 == "" do raise(Kernel._carrying("FunctionClauseError", "no function clause matching in String.pad_leading/3")) end
     String.pad_fill(text, count, by0) <> text
   end
-#: pad_trailing_counted/2 needs Kernel._carrying/2
+#: pad_trailing_counted/2 needs Kernel._carrying/2 pad_room/2
   def pad_trailing_counted(text: string, count: integer): string do
     if count < 0 do raise(Kernel._carrying("FunctionClauseError", "no function clause matching in String.pad_trailing/3")) end
-    if count >= 281474976710656 do raise(Kernel._carrying("SystemLimitError", "a system limit has been reached")) end
-    String.pad_trailing(text, count)
+    String.pad_trailing(text, String.pad_room(text, count))
   end
 #: pad_trailing_counted/3 needs Kernel._carrying/2 pad_fill/3
   def pad_trailing_counted(text: string, count: integer, by0: string): string do
@@ -57,15 +77,15 @@
 # What pads text to count graphemes with by0, as Elixir's: the graphemes
 # of by0 repeated, each counting as one and kept as its bytes (a byte that
 # is no UTF-8 is a grapheme of its own), where the runtime's routine pads
-# with runes and writes such a byte as U+FFFD.
-#: pad_fill/3 needs graphemes/1 List.duplicate/2 List.flatten/1 Kernel._carrying/2
+# with runes and writes such a byte as U+FFFD. The whole of by0 is
+# repeated as String.duplicate repeats it, with its limits, and the
+# graphemes of what is left follow.
+#: pad_fill/3 needs graphemes/1 Kernel._duplicate/2
   def pad_fill(text: string, count: integer, by0: string): string do
     missing = count - String.length(text)
     if missing <= 0 do "" else
-      # The flattened list needs a cell for each missing grapheme.
-      if missing > 67108864 do raise(Kernel._carrying("SystemLimitError", "a system limit has been reached")) end
       parts = String.graphemes(by0)
-      Enum.join(Enum.take(List.flatten(List.duplicate(parts, div(missing, length(parts)) + 1)), missing))
+      Kernel._duplicate(by0, div(missing, length(parts))) <> Enum.join(Enum.take(parts, rem(missing, length(parts))))
     end
   end
 #: count_places/2 needs graphemes/1
@@ -161,7 +181,7 @@
     end
   end
 #: codepoints/1 needs Sys.rune/2
-# The characters as Go decodes them, a byte that starts none as U+FFFD.
+# The characters, and a byte that starts none as it is, as Elixir's.
   def codepoints(text: string): list[string] do
     start: list[string] = Enum.o_room(byte_size(text))
     Enum.o_turn(pieces(Sys.addr(text), byte_size(text), start))
@@ -170,7 +190,7 @@
     if n == 0 do done else
       v = Sys.rune(a, n)
       w = if v == 0 do 1 else div(v, 2097152) end
-      pieces(a + w, n - w, [if v == 0 or v == 2162685 do "\uFFFD" else Sys.text(a, w) end | done])
+      pieces(a + w, n - w, [Sys.text(a, w) | done])
     end
   end
 #: split_at/2 needs graphemes/1
@@ -595,7 +615,10 @@
       if fits do ri_more(p, left, k + 1, need, low, high) else k end
     end
   end
-#: to_charlist/1 needs Sys.rune/2
+#: to_charlist/1 needs Sys.rune/2 Kernel._carrying/2
+# Bytes that are no character are Elixir's UnicodeConversionError, which
+# shows the text from them on and says incomplete where they start a
+# character the text ends in.
   def to_charlist(s: string): list[integer] do
     start: list[integer] = []
     Enum.reverse(tc_run(Sys.addr(s), byte_size(s), start))
@@ -603,9 +626,16 @@
   defp tc_run(a: integer, n: integer, done: list[integer]): list[integer] do
     if n == 0 do done else
       v = Sys.rune(a, n)
-      w = if v == 0 do 1 else div(v, 2097152) end
-      tc_run(a + w, n - w, [if v == 0 do 65533 else rem(v, 2097152) end | done])
+      if v == 0 or v == 2162685 do raise(Kernel._carrying("UnicodeConversionError", (if tc_cut(a, n) do "incomplete" else "invalid" end) <> " encoding starting at " <> inspect(Sys.text(a, n)))) end
+      tc_run(a + div(v, 2097152), n - div(v, 2097152), [rem(v, 2097152) | done])
     end
+  end
+  # Whether the n bytes at a start a character of more bytes than are left.
+  defp tc_cut(a: integer, n: integer): boolean do
+    b = Sys.byte(a)
+    c = if n > 1 do Sys.byte(a + 1) else 128 end
+    need = if b >= 192 and b <= 223 do 2 else if b >= 224 and b <= 239 do 3 else if b >= 240 and b <= 247 do 4 else 0 end end end
+    n < need and (n == 1 or (c >= 128 and c <= 191 and (n == 2 or (Sys.byte(a + 2) >= 128 and Sys.byte(a + 2) <= 191))))
   end
 # String.normalize: generated by scripts/generate-normalization.py from the pinned runtime's tables (Unicode 17.0.0); do not edit below.
 #: normalize/2 needs Sys.rune/2 Sys.pad/0 Sys.push/2 Sys.got/0 Enum.sort_by/2 Enum.reverse/1

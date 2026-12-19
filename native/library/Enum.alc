@@ -192,12 +192,11 @@
     Enum.o_turn(Enum.reduce(items, start, fn x, acc -> [{x, length(acc)} | acc] end))
   end
 #: with_index/2
-# The index wraps around in 64 bits, as the pinned runtime's does.
   def with_index(items: list[a], offset: integer): list[tuple[a, integer]] do
     start: list[tuple[a, integer]] = Enum.o_room(length(items))
     Enum.o_turn(Enum.reduce(items, start, fn x, acc ->
       i = length(acc)
-      [{x, if offset > 9223372036854775807 - i do (i - 9223372036854775807 - 1) + (offset - 9223372036854775807 - 1) else i + offset end} | acc]
+      [{x, i + offset} | acc]
     end))
   end
 #: zip/2
@@ -961,10 +960,9 @@
   def reverse(items: map[k, v]): list[tuple[k, v]] do
     Enum.reverse(Map.to_list(items))
   end
-#: slice/3
+#: slice/3 needs Kernel._slice/3
   def slice(items: map[k, v], start: integer, count: integer): list[tuple[k, v]] do
-    if count < 0 do raise("slice needs a nonnegative amount") end
-    Enum.slice(Map.to_list(items), start, count)
+    Kernel._slice(Map.to_list(items), start, count)
   end
 #: fetch/2
   def fetch(items: map[k, v], index: integer): option[tuple[k, v]] do
@@ -1010,7 +1008,8 @@
   def slice(items: list[a], r: Range): list[a] do
     if r.step < 0 and not (r.step == -1 and r.first > r.last) do raise(Kernel._carrying("ArgumentError", "Enum.slice/2 does not accept ranges with negative steps, got: #{r.first}..#{r.last}//#{r.step}")) end
     n = length(items)
-    f = if r.first < 0 do r.first + n else r.first end
+    # (A first before the start is the start, as Elixir's.)
+    f = if r.first < 0 do Kernel.max(r.first + n, 0) else r.first end
     l = if r.last < 0 do r.last + n else r.last end
     s = if r.step == -1 do 1 else r.step end
     if s < 0 or f < 0 or f >= n or l < f do Enum.take(items, 0) else
@@ -1422,8 +1421,9 @@
   def join(i: list[atom], s: string): string do Enum.join(Enum.map(i, fn x -> "#{x}" end), s) end
 #: map_join/3 form 5
   def map_join(i: list[a], s: string, f: fn[a, atom]): string do Enum.join(Enum.map(i, fn x -> "#{f(x)}" end), s) end
-#: join/1 form 4
-  def join(i: list[atom]): string do Enum.join(Enum.map(i, fn x -> "#{x}" end), "") end
+# (An atom's text is nothing for nil, as Elixir's: Kernel._atom_text.)
+#: join/1 form 4 needs Kernel._atom_text/1
+  def join(i: list[atom]): string do Enum.join(Enum.map(i, fn x -> Kernel._atom_text(x) end), "") end
 #: map_join/2 form 6 needs map_join/2
   def map_join(i: map[k, v], f: fn[tuple[k, v], string]): string do Enum.map_join(Map.to_list(i), f) end
 #: map_join/3 form 6 needs map_join/3
@@ -1608,10 +1608,10 @@
   def sum(s: stream[integer]): integer do
     Enum.reduce(s, 0, fn x, total -> total + x end)
   end
-#: slice/3 form 2 needs Stream.take/2 Stream.drop/2
+#: slice/3 form 2 needs Stream.take/2 Stream.drop/2 Kernel._slice/3
   def slice(s: stream[a], start: integer, count: integer): list[a] do
     if count < 0 do raise("slice needs a nonnegative amount") end
-    if start < 0 do Enum.slice(Stream.__list(s), start, count) else Stream.__list(Stream.take(Stream.drop(s, start), count)) end
+    if start < 0 do Kernel._slice(Stream.__list(s), start, count) else Stream.__list(Stream.take(Stream.drop(s, start), count)) end
   end
 #: zip_reduce/4 form 3 needs reduce/3 Stream.zip/2
   def zip_reduce(left: stream[a], right: stream[b], acc: c, f: fn[a, b, c, c]): c do

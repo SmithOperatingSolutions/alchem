@@ -1,5 +1,5 @@
-# Date: calendar dates, and what the date and time modules share, after
-# Go's time package as the pinned runtime uses it.
+# Date: calendar dates, and what the date and time modules share: the
+# calendar as Elixir's Calendar.ISO counts it.
 #
 # Every byte of a library function costs the compiler's source, which has a
 # size limit, more than two, and a name that is not a common word costs a
@@ -57,13 +57,13 @@
 # needs these. What reads ISO 8601 text is a second entry, cr/2, in the
 # same module, for the few functions that need it.
 #
-# A moment is what Go's time.Time holds, so that fields out of their ranges
-# normalize as time.Date normalizes them, and a moment out of the 584
-# thousand million years a Time has comes out as it does there: the
-# seconds since 1 March of the year -292277022400, a uint64 that is kept in
-# an int64, and the microseconds of the second. Day numbers count from that
-# day too. Fields travel as lists: [year, month, day], [hour, minute,
-# second, microsecond] or the seven.
+# A moment is a day number, the days since 1 March of the year
+# -292277022400, and the microseconds of its day, in plain 64-bit
+# arithmetic: a moment whose days do not fit fails with integer overflow,
+# where Elixir's integers grow, and none comes back around. Fields travel
+# as lists: [year, month, day], [hour, minute, second, microsecond] or the
+# seven. A date is asked whether it is one where Elixir asks (yv), and
+# taken as it is written where Elixir takes it so.
 #
 # Time zones are read from the system's zone files by the entry dz/2 at
 # the end of this file. Without a file the zones known are UTC and those
@@ -74,60 +74,58 @@
 #: cm/2 needs Kernel._carrying/2 Integer.floor_div/2
 # cm: the seven fields b microseconds later, in range.
   def cm(f: list[integer], b: integer): list[integer] do
-    zm(f, 0, 0, b)
+    zm(zn(f), 0, 0, b)
   end
-# zm: the seven fields n months, p days and b microseconds later: time.Date,
-# which counts from any month and day, and Time.Add, which stops at the
-# ends of an int64 of seconds since the year 1.
+# yv: the day number of a date, which must be one: Elixir asks how many
+# days the month has, which no clause tells of a month that is none, and
+# refuses a day the month has not. zn: fields whose date is one.
+  defp yv(y: integer, m: integer, d: integer): integer do
+    if d<1 or d>cl(y, m) do raise(Kernel._carrying("ArgumentError", "invalid date: "<>zu([y, m, d]))) end
+    yj(y, m, d)
+  end
+  defp zn(f: list[integer]): list[integer] do
+    if yv(o(f, 0), o(f, 1), o(f, 2)) == 0 do f else f end
+  end
+# zm: the seven fields n months, p days and b microseconds later. A month
+# past the twelfth is one of a later year and a day past the month's last
+# one of a later month; the sums are plain 64-bit sums, so a moment whose
+# count of days does not fit them fails with integer overflow.
   defp zm(f: list[integer], n: integer, p: integer, b: integer): list[integer] do
-    if yf(f) and ys(n, 0, 0) and yb(p, b) do
-      r = l(f)+b
-      w(yj(o(f, 0), o(f, 1)+n, o(f, 2)+p)+yo(r), yg(r)/1000000, g(r, 1000000))
-    else ym(f, n, p, b) end
+    r = l(f)+yg(b)
+    w(yj(o(f, 0), o(f, 1)+n, o(f, 2)+p)+yo(b)+yo(r), yg(r)/1000000, yg(r)%1000000)
   end
-# The fields of this library's own range are moved in plain arithmetic.
-# ys: whether three numbers are within 2**31 of zero. yf: whether seven
-# fields are. yb: whether days are within 2**40 and microseconds within
-# 2**60. yj: the day number za gives for such a year, month and day.
-# yh: the microseconds of a time of day. yd: the Date of a day number. yn:
-# the NaiveDateTime, yt: the DateTime of a day number and r microseconds.
-# yc: e days and r microseconds within what a Go Duration holds.
-  defp ys(a: integer, b: integer, c: integer): boolean do
-    a> -2147483648 and a<2147483648 and b> -2147483648 and b<2147483648 and c> -2147483648 and c<2147483648
-  end
-  defp yf(f: list[integer]): boolean do
-    case f do
-      [y, m, d, h, i, s, c] -> ys(y, m, d) and ys(h, i, s) and ys(c, 0, 0)
-      _ -> false
-    end
-  end
-  defp yb(p: integer, b: integer): boolean do
-    p> -1099511627776 and p<1099511627776 and b> -1152921504606846976 and b<1152921504606846976
-  end
+# yj: the day number of a year, any month and any day: the days since 1
+# March of the year -292277022400, counted in spans of 400 years from a
+# year t that starts in March. yh: the microseconds of a time of day. yd:
+# the Date of a day number. yn: the NaiveDateTime, yt: the DateTime of a
+# day number and r microseconds.
   defp yj(y: integer, m: integer, d: integer): integer do
-    a = if m>0 and m<13 do 0 else (m-1)/12-(if (m-1)%12<0 do 1 else 0 end) end
+    a = v(m-1, 12)
     n = m-a*12
     e = if n<3 do 1 else 0 end
     t = y+a-e+292277022400
-    t/100*146097/4+1461*(t%100)/4+(153*(n+12*e)-457)/5+d-1
+    c = v(t, 400)
+    h = t-c*400
+    c*146097+h*365+h/4-h/100+(153*(n+12*e)-457)/5+d-1
   end
 # yo: r microseconds in whole days, rounded down. yg: what is left of r.
   defp yo(r: integer): integer do
     r/86400000000-(if r%86400000000<0 do 1 else 0 end)
   end
   defp yg(r: integer): integer do
-    r-yo(r)*86400000000
+    g(r, 86400000000)
   end
   defp yh(h: integer, i: integer, s: integer, u: integer): integer do
     ((h*60+i)*60+s)*1000000+u
   end
   defp yd(n: integer): Date do
-    a = n%146097
+    c = v(n, 146097)
+    a = n-c*146097
     y = (a-a/1460+a/36524-a/146096)/365
     i = a-(365*y+y/4-y/100)
     p = (5*i+2)/153
     m = if p<10 do p+3 else p-9 end
-    %Date{year: y+n/146097*400-292277022400+(if m<3 do 1 else 0 end), month: m, day: i-(153*p+2)/5+1}
+    %Date{year: y+c*400-292277022400+(if m<3 do 1 else 0 end), month: m, day: i-(153*p+2)/5+1}
   end
   defp yn(n: integer, r: integer): NaiveDateTime do
     d = yd(n)
@@ -138,19 +136,6 @@
     d = yd(n)
     c = r/1000000
     %DateTime{year: d.year, month: d.month, day: d.day, hour: c/3600, minute: c/60%60, second: c%60, microsecond: {r%1000000, 6}, time_zone: "Etc/UTC", utc_offset: 0}
-  end
-  defp yc(e: integer, r: integer): integer do
-    cond do
-      e>200000 -> 9223372036854775
-      e< -200000 -> -9223372036854775
-      true -> max(min(e*86400000000+r, 9223372036854775), -9223372036854775)
-    end
-  end
-  defp ym(f: list[integer], n: integer, p: integer, b: integer): list[integer] do
-    u = g(l(f), 1000000)+b
-    e = x(zs(f, n, p), -9223371966606163200)
-    s = x(e, v(u, 1000000))
-    zy(x((if (s>e) == (u>999999) do s else if u>0 do 9223372036854775807 else -9223372036854775807 end end), 9223371966606163200), g(u, 1000000))
   end
 # o: a field. A list is not taken apart by a pattern where that happens
 # often: a pattern copies what follows each element.
@@ -166,118 +151,92 @@
     if a%b<0 do a/b-1 else a/b end
   end
   defp g(a: integer, b: integer): integer do
-    a-v(a, b)*b
+    if a%b<0 do a%b+b else a%b end
   end
-# x: a sum as Go's int64 gives it, modulo 2**64. k: such a product a * n
-# for a positive n.
-  defp x(a: integer, b: integer): integer do
-    m = -9223372036854775807-1
-    cond do
-      a>0 and b>0 and a>9223372036854775807-b -> a+m+(b+m)
-      a<0 and b<0 and a<m-b -> a-m+(b-m)
-      true -> a+b
-    end
-  end
-  defp k(a: integer, n: integer): integer do
-    if n == 0 do 0 else
-      h = k(x(a, a), n/2)
-      if n%2 == 1 do x(h, a) else h end
-    end
-  end
-# za: the day number of a year, any month and any day, as Go's
-# dateToAbsDays counts it: in centuries and years of a year t that starts
-# in March, which for a year before the first is 2**64 more, and 2**64 is
-# 184467440737095516 hundreds and 16; the days of the centuries are a
-# fourth of a product modulo 2**64.
-  defp za(y: integer, m: integer, d: integer): integer do
-    n = g(m-1, 12)+1
-    e = if n<3 do 1 else 0 end
-    t = y+v(m-1, 12)-e+292277022400
-    h = if t<0 do t+16 else t end
-    p = k(v(h, 100)+(if t<0 do 184467440737095516 else 0 end), 146097)
-    x((if p<0 do v(p, 4)+4611686018427387904 else p/4 end), 1461*g(h, 100)/4+(153*(n+12*e)-457)/5+d-1)
-  end
-# zs: the seconds of seven fields n months and p days on. ze: those of
-# fields since the year 1, which is how moments are ordered.
-  defp zs(f: list[integer], n: integer, p: integer): integer do
-    if yf(f) and ys(n, 0, 0) and yb(p, 0) do x(ye(f, n, p), 9223371966606163200) else yw(f, n, p) end
-  end
-# ye: the seconds since the year 1 of such fields.
-  defp ye(f: list[integer], n: integer, p: integer): integer do
-    (yj(o(f, 0), o(f, 1)+n, o(f, 2)+p)+yo(l(f))-106751990354238)*86400+yg(l(f))/1000000
-  end
-  defp yw(f: list[integer], n: integer, p: integer): integer do
-    x(k(za(o(f, 0), o(f, 1)+n, o(f, 2)+p+v(l(f), 86400000000)), 86400), g(v(l(f), 1000000), 86400))
-  end
-  defp ze(f: list[integer]): integer do
-    if yf(f) do ye(f, 0, 0) else x(zs(f, 0, 0), -9223371966606163200) end
-  end
-# zn: the day number of seconds s, which are 2**64 more if below 0, and
-# 2**64 is 213503982334601 days and 25216 seconds.
-  defp zn(s: integer): integer do
-    if s<0 do 213503982334601+v(s+25216, 86400) else s/86400 end
-  end
-# zy: the seven fields of seconds s and u microseconds.
-  defp zy(s: integer, u: integer): list[integer] do
-    w(zn(s), (if s<0 do g(s+25216, 86400) else s%86400 end), u)
+# yk: the seconds since 1970 of seven fields.
+  defp yk(f: list[integer]): integer do
+    (cv(f, 0)-106751991073400)*86400+yg(l(f))/1000000
   end
 # w: the seven fields of a day number, c seconds and u microseconds.
   defp w(n: integer, c: integer, u: integer): list[integer] do
     d = yd(n)
     [d.year, d.month, d.day, c/3600, c/60%60, c%60, u]
   end
-# cy: the fields p days later, as Time.AddDate moves them. cv: the day
-# number of fields and p more. zq: the fields of a Date. cn: its day number
-# and p more. cd: the Date p days later.
+# cy: the fields p days later. cv: the day number of fields and p more.
+# zq: the fields of a Date. cn: its day number and p more. cd: the Date p
+# days later.
   def cy(f: list[integer], p: integer): list[integer] do
-    zm(f, 0, p, 0)
+    zm(zn(f), 0, p, 0)
   end
   def cv(f: list[integer], p: integer): integer do
-    if yf(f) do yj(o(f, 0), o(f, 1), o(f, 2))+yo(l(f))+p else zn(zs(f, 0, 0))+p end
+    yv(o(f, 0), o(f, 1), o(f, 2))+yo(l(f))+p
   end
   defp zq(d: Date): list[integer] do
     [d.year, d.month, d.day, 0, 0, 0, 0]
   end
   def cn(d: Date, p: integer): integer do
-    if ys(d.year, d.month, d.day) do yj(d.year, d.month, d.day)+p else cv(zq(d), p) end
+    yv(d.year, d.month, d.day)+p
   end
   def cd(d: Date, p: integer): Date do
-    if ys(d.year, d.month, d.day) and yb(p, 0) do yd(yj(d.year, d.month, d.day)+p) else
-      f = zm(zq(d), 0, p, 0)
-      %Date{year: o(f, 0), month: o(f, 1), day: o(f, 2)}
-    end
+    yd(ye(d.year, d.month, d.day)+p)
+  end
+# ye: the day number Elixir counts of a date it does not ask about (where
+# days are added to one): yj's of a date that is one, and of any other
+# what the same sum gives of its month and day as they are.
+  defp ye(y: integer, m: integer, d: integer): integer do
+    t = (if m<3 do y-1 else y end)+292277022400
+    c = v(t, 400)
+    h = t-c*400
+    c*146097+h*365+h/4-h/100+(153*(if m>2 do m-3 else m+9 end)+2)/5+d-1
   end
 # cj: the day of the year of day number n + p, from 1.
   def cj(n: integer, p: integer): integer do
-    q = n+p
-    if q>=0 and q<281474976710656 do q-yj(yd(q).year, 1, 0) else q-za(o(w(q, 0, 0), 0), 1, 0) end
+    n+p-yj(yd(n+p).year, 1, 0)
   end
-# zl: the day of the month of the day before the same day of the next
-# month. cl: the days of a month, which is that of its first day.
-  defp zl(f: list[integer]): integer do
-    o(zm(f, 1, -1, 0), 2)
-  end
+# cl: the days of a month.
   def cl(y: integer, m: integer): integer do
-    if m>0 and m<13 and ys(y, 0, 0) do (if m == 2 do (if y%4 == 0 and (y%100 != 0 or y%400 == 0) do 29 else 28 end) else 30+(m+m/8)%2 end) else zl([y, m, 1, 0, 0, 0, 0]) end
+    if m<1 or m>12 do raise(Kernel._carrying("FunctionClauseError", "no function clause matching in Calendar.ISO.days_in_month/2")) end
+    if m == 2 do (if y%4 == 0 and (y%100 != 0 or y%400 == 0) do 29 else 28 end) else 30+(m+m/8)%2 end
   end
 # cb: whether a date and a time of day do not exist. zx: whether field i
 # is not from a to b.
   def cb(d: list[integer], t: list[integer]): boolean do
-    zx(d, 0, -9999, 9999) or zx(d, 1, 1, 12) or zx(d, 2, 1, cl(o(d, 0), o(d, 1))) or zx(t, 0, 0, 23) or zx(t, 1, 0, 59) or zx(t, 2, 0, 59) or zx(t, 3, 0, 999999)
+    zx(d, 1, 1, 12) or zx(d, 2, 1, cl(o(d, 0), o(d, 1))) or zx(t, 0, 0, 23) or zx(t, 1, 0, 59) or zx(t, 2, 0, 59) or zx(t, 3, 0, 999999)
   end
   defp zx(f: list[integer], i: integer, a: integer, b: integer): boolean do
     o(f, i)<a or o(f, i)>b
   end
-# cf: the microseconds from b to a, kept within what a Go Duration holds.
+# cf: the microseconds from b to a. ec: their order, -1, 0 or 1, which
+# moments further apart than 64 bits of microseconds have too.
   def cf(a: list[integer], b: list[integer]): integer do
-    p = ze(a)
-    c = ze(b)
-    e = v(p, 86400)-v(c, 86400)
-    cond do
-      e>200000 -> 9223372036854775
-      e< -200000 -> -9223372036854775
-      true -> max(min(e*86400000000+(g(p, 86400)-g(c, 86400))*1000000+g(l(a), 1000000)-g(l(b), 1000000), 9223372036854775), -9223372036854775)
+    (cv(a, 0)-cv(b, 0))*86400000000+yg(l(a))-yg(l(b))
+  end
+  def ec(a: list[integer], b: list[integer]): integer do
+    e = cv(a, 0)-cv(b, 0)
+    r = yg(l(a))-yg(l(b))
+    if e>0 or (e == 0 and r>0) do 1 else if e<0 or r<0 do -1 else 0 end end
+  end
+# ea: a difference in a unit of time, of [the days from one moment to
+# another, the microseconds of the day of the later, those of the earlier,
+# k]. Elixir counts each moment of a NaiveDateTime in the unit and
+# subtracts (k is 0), and the microseconds between two DateTimes in the
+# unit, rounded down (k is 1); whole seconds then make minutes, hours and
+# days towards zero.
+  def ea(q: list[integer], u: atom): integer do
+    p = case u do
+      :day -> 1000000
+      :hour -> 1000000
+      :minute -> 1000000
+      :second -> 1000000
+      :millisecond -> 1000
+      :microsecond -> 1
+      :nanosecond -> 1
+      _ -> raise(Kernel._carrying("ArgumentError", "unsupported time unit. Expected :day, :hour, :minute, :second, :millisecond, :microsecond, :nanosecond, or a positive integer, got "<>inspect(u)))
     end
+    t = if o(q, 3) == 0 do v(o(q, 1), p)-v(o(q, 2), p) else v(o(q, 1)-o(q, 2), p) end
+    k = if u == :day do 86400 else if u == :hour do 3600 else if u == :minute do 60 else 1 end end end
+    s = o(q, 0)*(86400000000/p/k)+v(t, k)+(if (o(q, 0)<0 or (o(q, 0) == 0 and t<0)) and t%k != 0 do 1 else 0 end)
+    if u == :nanosecond do s*1000 else s end
   end
 # dy: the DateTime in UTC of s seconds since 1970, for seconds of the years
 # -9999 to 9999, and u microseconds.
@@ -286,9 +245,14 @@
     e = if c<0 do 1 else 0 end
     yt(106751991073400+s/86400-e, (c+e*86400)*1000000+u)
   end
-# ci: the microseconds from Date b to Date a, as cf.
+# ci: the days from Date b to Date a.
   def ci(a: Date, b: Date): integer do
-    if ys(a.year, a.month, a.day) and ys(b.year, b.month, b.day) do yc(yj(a.year, a.month, a.day)-yj(b.year, b.month, b.day), 0) else cf(zq(a), zq(b)) end
+    yv(a.year, a.month, a.day)-yv(b.year, b.month, b.day)
+  end
+# ey: the order of two Dates, -1, 0 or 1, by their fields as they are.
+  def ey(a: Date, b: Date): integer do
+    c = if a.year != b.year do a.year-b.year else if a.month != b.month do a.month-b.month else a.day-b.day end end
+    if c>0 do 1 else if c<0 do -1 else 0 end end
   end
 # co: the order of two numbers.
   def co(a: integer, b: integer): atom do
@@ -322,36 +286,41 @@
       _ -> raise("truncate takes :second, :millisecond or :microsecond")
     end
   end
-# cs: the microseconds n of a unit move a moment by; the pinned runtime
-# multiplies microseconds by 1000 in a 64-bit Duration. ce: those of n
-# units of p nanoseconds each.
-  def cs(n: integer, u: atom): integer do
-    p = 86400000000/cp(86400000000, u)
-    if n>4611686018427387904/p or n< -4611686018427387904/p do raise("the amount to add is out of range") end
-    v(k(n*p, 1000), 1000)
+# cs: what n of a unit move a moment by, as [whole days, the microseconds
+# left], so that an amount of many days is no count of microseconds that
+# does not fit 64 bits.
+  def cs(n: integer, u: atom): list[integer] do
+    q = cp(86400000000, u)
+    [v(n, q), g(n, q)*(86400000000/q)]
   end
-  def ce(n: integer, p: integer): integer do
-    if n>1099511627776 or n< -1099511627776 do raise("the amount to add is out of range") end
-    if p == 1000000000 and n> -9000000000 and n<9000000000 do n*1000000 else v(k(n, p), 1000) end
-  end
-# ch: a wall clock moved by the eight amounts of a duration, as the pinned
-# runtime moves it: to the first p of the month n months on, then to the
-# day of the month it had or the last day that month has, then by the
-# weeks and days, then by the time units. zf: whether one of the amounts
-# is out of range.
+# ch: a wall clock moved by the eight amounts of a duration, as Elixir
+# moves it: by the months (em), then by the weeks, the days and the time
+# units. em: fields n months on, at the day of the month they had or the
+# last day that month has; none of it asks whether the date is one. ev:
+# what the time units of the eight amounts move a moment by, as cs gives
+# it.
   def ch(f: list[integer], b: list[integer]): list[integer] do
-    if zf(b, 0) do raise("the duration is out of range") end
-    t = cm(f, 0)
-    n = o(b, 0)*12+o(b, 1)
-    p = zm(t, n, 1-o(t, 2), 0)
-    cm(cy((if n == 0 do t else cy(p, min(o(t, 2), zl(p))-1) end), o(b, 2)*7+o(b, 3)), v(x(x(k(o(b, 4), 3600000000000), k(o(b, 5), 60000000000)), x(k(o(b, 6), 1000000000), k(o(b, 7), 1000))), 1000))
+    c = ev(b, 0)
+    zm(zn(em(f, o(b, 0)*12+o(b, 1))), 0, o(b, 2)*7+o(b, 3)+o(c, 0), o(c, 1))
   end
-  defp zf(b: list[integer], i: integer): boolean do
-    i<8 and (o(b, i)>1099511627776 or o(b, i)< -1099511627776 or zf(b, i+1))
+  def em(f: list[integer], n: integer): list[integer] do
+    if n == 0 do f else
+      a = v(o(f, 1)-1+n, 12)
+      m = o(f, 1)+n-a*12
+      [o(f, 0)+a, m, min(o(f, 2), cl(o(f, 0)+a, m))]++Enum.drop(f, 3)
+    end
   end
-# cz: Go's %0pd.
+  def ev(b: list[integer], z: integer): list[integer] do
+    h = cs(o(b, 4), :hour)
+    i = cs(o(b, 5), :minute)
+    s = cs(o(b, 6), :second)
+    r = o(h, 1)+o(i, 1)+o(s, 1)+yg(o(b, 7))
+    [o(h, 0)+o(i, 0)+o(s, 0)+yo(o(b, 7))+yo(r), yg(r)]
+  end
+# cz: a number in p digits at least, a minus before those of one below 0,
+# as Elixir pads it.
   def cz(n: integer, p: integer): string do
-    if n<0 do "-"<>String.pad_leading(Integer.to_string(-n), p-1, "0") else String.pad_leading(Integer.to_string(n), p, "0") end
+    if n<0 do "-"<>String.pad_leading(Integer.to_string(-n), p, "0") else String.pad_leading(Integer.to_string(n), p, "0") end
   end
 # ct: three fields as YYYY-MM-DD; five as HH:MM:SS and the fraction, the
 # last two being the microseconds and how many of their digits are written;
@@ -390,6 +359,13 @@
     if n>16 do Sys.poke(q+16, c) end
     t
   end
+# ex: fields as ct writes them, when their time of day is one: Elixir
+# writes no other.
+  def ex(f: list[integer], p: string): string do
+    n = length(f)-5
+    if zx(f, n, 0, 23) or zx(f, n+1, 0, 59) or zx(f, n+2, 0, 59) or zx(f, n+3, 0, 999999) or zx(f, n+4, 0, 6) do raise(Kernel._carrying("FunctionClauseError", "no function clause matching in Calendar.ISO.time_to_iodata/5")) end
+    ct(f, p)
+  end
 # zh: the fraction of microseconds u of precision q: the first q characters
 # of u in six digits or more, as the pinned runtime writes them, after a
 # point; nothing for none.
@@ -408,15 +384,9 @@
 # ck: a time of day b microseconds later, around midnight. cg: the
 # microseconds from one time of day to another.
   def ck(t: Time, b: integer): Time do
-    u = elem(t.microsecond, 0)
-    if ys(t.hour, t.minute, t.second) and ys(u, 0, 0) and yb(0, b) do
-      r = g(yh(t.hour, t.minute, t.second, u)+b, 86400000000)
-      c = r/1000000
-      %Time{hour: c/3600, minute: c/60%60, second: c%60, microsecond: {r%1000000, elem(t.microsecond, 1)}}
-    else
-      f = cm([1970, 1, 1, t.hour, t.minute, t.second, u], b)
-      %Time{hour: o(f, 3), minute: o(f, 4), second: o(f, 5), microsecond: {o(f, 6), elem(t.microsecond, 1)}}
-    end
+    r = yg(yh(t.hour, t.minute, t.second, elem(t.microsecond, 0))+yg(b))
+    c = r/1000000
+    %Time{hour: c/3600, minute: c/60%60, second: c%60, microsecond: {r%1000000, elem(t.microsecond, 1)}}
   end
   def cg(a: Time, b: Time): integer do
     (((a.hour-b.hour)*60+a.minute-b.minute)*60+a.second-b.second)*1000000+elem(a.microsecond, 0)-elem(b.microsecond, 0)
@@ -444,17 +414,21 @@
   end
   def dd(s: string, z: integer): integer do
     a = Sys.addr(s)
-    c = Sys.find(a, byte_size(s), 46)
+    p = Sys.find(a, byte_size(s), 46)
+    c = if p < 0 do Sys.find(a, byte_size(s), 44) else p end
     if c < 0 do z else min(zk(a, c+1, byte_size(s), 0), 6) end
   end
   defp zk(a: integer, i: integer, n: integer, c: integer): integer do
     if i >= n do c else if Sys.byte(a+i) >= 48 and Sys.byte(a+i) <= 57 do zk(a, i+1, n, c+1) else c end end
   end
-# r: the seven fields of a NaiveDateTime, as they are. cw: they b
+# r and er: the seven fields of a NaiveDateTime, as they are. cw: they b
 # microseconds later. ca: the NaiveDateTime of seven fields b microseconds
-# later. cq: the microseconds from b to a. cx: one as text.
+# later. cx: one as text.
   defp r(n: NaiveDateTime): list[integer] do
     [n.year, n.month, n.day, n.hour, n.minute, n.second, elem(n.microsecond, 0)]
+  end
+  def er(n: NaiveDateTime, z: integer): list[integer] do
+    r(n)
   end
   def cw(n: NaiveDateTime, b: integer): list[integer] do
     cm(r(n), b)
@@ -463,26 +437,17 @@
     t = cm(f, b)
     %NaiveDateTime{year: o(t, 0), month: o(t, 1), day: o(t, 2), hour: o(t, 3), minute: o(t, 4), second: o(t, 5), microsecond: {o(t, 6), 6}}
   end
-  def cq(a: NaiveDateTime, b: NaiveDateTime): integer do
-    if yv(a) and yv(b) do
-      p = yh(a.hour, a.minute, a.second, elem(a.microsecond, 0))
-      c = yh(b.hour, b.minute, b.second, elem(b.microsecond, 0))
-      yc(yj(a.year, a.month, a.day)+yo(p)-yj(b.year, b.month, b.day)-yo(c), yg(p)-yg(c))
-    else cf(r(a), r(b)) end
+# eb: [the days from b to a, the microseconds of the day of a, those of b,
+# 0], for ea. eu: a NaiveDateTime moved by what cs gives.
+  def eb(a: NaiveDateTime, b: NaiveDateTime): list[integer] do
+    [yv(a.year, a.month, a.day)-yv(b.year, b.month, b.day), yh(a.hour, a.minute, a.second, elem(a.microsecond, 0)), yh(b.hour, b.minute, b.second, elem(b.microsecond, 0)), 0]
   end
-# yv: whether the fields of a NaiveDateTime are within 2**31 of zero. cu:
-# one b microseconds later.
-  defp yv(n: NaiveDateTime): boolean do
-    ys(n.year, n.month, n.day) and ys(n.hour, n.minute, n.second) and ys(elem(n.microsecond, 0), 0, 0)
-  end
-  def cu(n: NaiveDateTime, b: integer): NaiveDateTime do
-    if yv(n) and yb(0, b) do
-      p = yh(n.hour, n.minute, n.second, elem(n.microsecond, 0))+b
-      yn(yj(n.year, n.month, n.day)+yo(p), yg(p))
-    else ca(cm(r(n), 0), b) end
+  def eu(n: NaiveDateTime, c: list[integer]): NaiveDateTime do
+    p = yh(n.hour, n.minute, n.second, elem(n.microsecond, 0))+o(c, 1)
+    yn(yv(n.year, n.month, n.day)+o(c, 0)+yo(p), yg(p))
   end
   def cx(n: NaiveDateTime, p: string): string do
-    ct([n.year, n.month, n.day, n.hour, n.minute, n.second, elem(n.microsecond, 0), elem(n.microsecond, 1)], p)
+    ex([n.year, n.month, n.day, n.hour, n.minute, n.second, elem(n.microsecond, 0), elem(n.microsecond, 1)], p)
   end
 # dv: the abbreviation of a zone after the text b, "" for a zone that is
 # not known. An offset of whole hours is its own abbreviation.
@@ -502,23 +467,15 @@
     end
   end
 # dr: the fields in UTC of the moment a DateTime names, its wall clock less
-# its offset, b microseconds later. dg: the microseconds from b to a. du:
-# its seconds since 1970 and p more.
+# its offset, b microseconds later. du: its seconds since 1970 and p more.
   def dr(d: DateTime, b: integer): list[integer] do
-    cm([d.year, d.month, d.day, d.hour, d.minute, d.second, elem(d.microsecond, 0)], b+ce(-d.utc_offset, 1000000000))
+    zm(zn([d.year, d.month, d.day, d.hour, d.minute, d.second, elem(d.microsecond, 0)-d.utc_offset*1000000]), 0, yo(b), yg(b))
   end
-  def dg(a: DateTime, b: DateTime): integer do
-    if yz(a) and yz(b) do
-      p = yu(a)
-      c = yu(b)
-      yc(yj(a.year, a.month, a.day)+yo(p)-yj(b.year, b.month, b.day)-yo(c), yg(p)-yg(c))
-    else cf(dr(a, 0), dr(b, 0)) end
-  end
-# yz: whether the fields and the offset of a DateTime are within 2**31 of
-# zero. yu: the microseconds of its time of day in UTC. dq: it b
-# microseconds later.
-  defp yz(d: DateTime): boolean do
-    ys(d.year, d.month, d.day) and ys(d.hour, d.minute, d.second) and ys(elem(d.microsecond, 0), d.utc_offset, 0)
+# ed: [the days from b to a, the microseconds of the day in UTC of a, those
+# of b, 1], for ea. yu: the microseconds of the time of day in UTC of a
+# DateTime.
+  def ed(a: DateTime, b: DateTime): list[integer] do
+    [yv(a.year, a.month, a.day)-yv(b.year, b.month, b.day), yu(a), yu(b), 1]
   end
   defp yu(d: DateTime): integer do
     yh(d.hour, d.minute, d.second, elem(d.microsecond, 0))-d.utc_offset*1000000
@@ -527,10 +484,10 @@
 # date; dm: the seconds of a date and time; dc and dx: the date and time
 # (naive, or in UTC) a count of seconds names, with six digits of nothing.
   def db(d: Date, z: integer): integer do
-    yj(d.year, d.month, d.day)-yj(0, 1, 1)
+    yv(d.year, d.month, d.day)-yj(0, 1, 1)
   end
   def dm(n: NaiveDateTime, z: integer): integer do
-    (yj(n.year, n.month, n.day)-yj(0, 1, 1))*86400+(n.hour*60+n.minute)*60+n.second
+    (yv(n.year, n.month, n.day)-yj(0, 1, 1))*86400+(n.hour*60+n.minute)*60+n.second
   end
   def dc(s: integer, z: integer): NaiveDateTime do
     k = s/86400-(if s%86400<0 do 1 else 0 end)
@@ -541,7 +498,7 @@
     yt(k+yj(0, 1, 1), (s-k*86400)*1000000)
   end
   def du(d: DateTime, p: integer): integer do
-    if yz(d) and yb(p, 0) do (yj(d.year, d.month, d.day)+yo(yu(d))-106751991073400)*86400+yg(yu(d))/1000000+p else x(zs(dr(d, 0), 0, 0), p-9223372028741760000) end
+    (yv(d.year, d.month, d.day)+yo(yu(d))-106751991073400)*86400+yg(yu(d))/1000000+p
   end
 # df: an offset from UTC as +HH:MM, with p between. dt: a DateTime as text
 # up to its Z or offset.
@@ -550,12 +507,20 @@
     (if d.utc_offset<0 do "-" else "+" end)<>cz(a/3600, 2)<>p<>cz(a%3600/60, 2)
   end
   def dt(d: DateTime, p: string): string do
-    ct([d.year, d.month, d.day, d.hour, d.minute, d.second, elem(d.microsecond, 0), elem(d.microsecond, 1)], p)<>(if d.utc_offset == 0 and d.time_zone == "Etc/UTC" do "Z" else df(d, ":") end)
+    ex([d.year, d.month, d.day, d.hour, d.minute, d.second, elem(d.microsecond, 0), elem(d.microsecond, 1)], p)<>(if d.utc_offset == 0 and d.time_zone == "Etc/UTC" do "Z" else df(d, ":") end)
   end
 #: cr/2 needs cri/2
 # cr: the fields ISO 8601 text writes, [] if it is not valid. A date may
 # start with - for a year before 1 (-0005-03-01), as Elixir's does.
   def cr(s: string, n: integer): list[integer] do
+    # (A time may start with T. A time, and a date and time without a
+    # zone, may end in Z or an offset, which Elixir reads and leaves out.)
+    t = if n == 1 and byte_size(s) > 1 and Sys.byte(Sys.addr(s)) == 84 do binary_part(s, 1, byte_size(s) - 1) else s end
+    f = crj(t, n)
+    w = if f != [] or n == 0 or n == 3 do f else crj((if n == 1 do "2000-01-01T" else "" end) <> t, 3) end
+    if f != [] or w == [] do f else (if n == 1 do Enum.slice(w, 3, 4) else Enum.take(w, 7) end) end
+  end
+  defp crj(s: string, n: integer): list[integer] do
     if n != 1 and byte_size(s) > 1 and Sys.byte(Sys.addr(s)) == 45 do
       case Date.cri(binary_part(s, 1, byte_size(s) - 1), n) do
         [y | r] -> [0 - y | r]
@@ -564,11 +529,10 @@
     else Date.cri(s, n) end
   end
 #: cri/2 needs cm/2
-# cri: the fields of text with no sign, as Go's time.Parse reads it. Kind 0
-# is YYYY-MM-DD, 1 is HH:MM:SS, 2 is both with a T or spaces between, 3 is
-# that and Z or +HH:MM, with the offset in seconds as the eighth field. One
-# digit will do for the hour, a comma may start the fraction, and digits
-# past the sixth are dropped.
+# cri: the fields of text with no sign. Kind 0 is YYYY-MM-DD, 1 is
+# HH:MM:SS, 2 is both with a T or spaces between, 3 is that and Z or an
+# offset (+HH:MM, +HHMM or +HH), in seconds as the eighth field. A comma
+# may start the fraction, and digits past the sixth are dropped.
   def cri(s: string, n: integer): list[integer] do
     a = Sys.addr(s)
     b = byte_size(s)
@@ -612,7 +576,7 @@
     end
   end
   defp yro(h: integer, m: integer, s: integer): list[integer] do
-    if h<0 or h>24 or m<0 or m>60 do [] else [(h*60+m)*60*s] end
+    if h<0 or h>23 or m<0 or m>59 or (s<0 and h+m == 0) do [] else [(h*60+m)*60*s] end
   end
   defp yrk(a: list[integer], b: list[integer]): list[integer] do
     if a == [] or b == [] do [] else a ++ b end
@@ -626,17 +590,9 @@
           [d, t] -> zb(d, t, n)
           _ -> []
         end
+        # (One space may stand for the T.)
         p = String.split(s, " ")
-        if a != [] or length(p)<2 do a else zb(hd(p), hd(zo(tl(p))), n) end
-    end
-  end
-# zo: what follows a run of spaces: an empty piece per further space, then
-# the rest, which must be the last piece.
-  defp zo(p: list[string]): list[string] do
-    cond do
-      length(p) == 1 -> p
-      hd(p) == "" -> zo(tl(p))
-      true -> [":"]
+        if a != [] or length(p) != 2 do a else zb(hd(p), Enum.at(p, 1, ""), n) end
     end
   end
 # zb: a date and what follows it.
@@ -666,7 +622,7 @@
   defp q(s: string): list[integer] do
     case String.split(s, ":") do
       [a, b, c] ->
-        h = max(j(a, 1), j(a, 2))
+        h = j(a, 2)
         m = j(b, 2)
         p = String.split(c, ".")
         t = if length(p) == 1 do String.split(c, ",") else p end
@@ -691,7 +647,7 @@
     if n<16 do j(s, n)>=0 else j(String.slice(s, 0, 15), 15)>=0 and zg(String.slice(s, 15, n)) end
   end
 # zz: a time of day and Z or an offset. zv: they with an offset from UTC of
-# up to 24:60, which Go accepts.
+# up to 23:59.
   defp zz(b: string): list[integer] do
     case String.split(b, "Z") do
       [c, ""] -> zv(q(c), 0, 0, 1)
@@ -699,8 +655,10 @@
         p = String.split(b, "+")
         case (if length(p) == 2 do p else String.split(b, "-") end) do
           [c, d] ->
+            # (+HH:MM, +HHMM or +HH, as Elixir reads an offset.)
             case String.split(d, ":") do
               [h, m] -> zv(q(c), j(h, 2), j(m, 2), if length(p) == 2 do 1 else -1 end)
+              [h] -> if byte_size(h) == 4 do zv(q(c), j(binary_part(h, 0, 2), 2), j(binary_part(h, 2, 2), 2), if length(p) == 2 do 1 else -1 end) else zv(q(c), j(h, 2), 0, if length(p) == 2 do 1 else -1 end) end
               _ -> []
             end
           _ -> []
@@ -708,11 +666,11 @@
     end
   end
   defp zv(t: list[integer], h: integer, m: integer, s: integer): list[integer] do
-    if t == [] or h<0 or h>24 or m<0 or m>60 do [] else t ++ [(h*60+m)*60*s] end
+    if t == [] or h<0 or h>23 or m<0 or m>59 or (s<0 and h+m == 0) do [] else t ++ [(h*60+m)*60*s] end
   end
 #: new/3 needs cm/2
   def new(y: integer, m: integer, d: integer): result[Date, string] do
-    if y< -9999 or y>9999 or m<1 or m>12 or d<1 or d>Date.cl(y, m) do error("invalid date") else ok(%Date{year: y, month: m, day: d}) end
+    if m<1 or m>12 or d<1 or d>Date.cl(y, m) do error("invalid date") else ok(%Date{year: y, month: m, day: d}) end
   end
 #: new!/3 needs new/3 Kernel._carrying/2
   def new!(y: integer, m: integer, d: integer): Date do
@@ -744,25 +702,23 @@
     Date.ct([d.year, d.month, d.day], "")
   end
 #: diff/2 needs cm/2
-# The pinned runtime subtracts in a Go Duration, which holds 106751 days.
   def diff(a: Date, b: Date): integer do
-    ci(a, b)/86400000000
+    ci(a, b)
   end
 #: compare/2 needs cm/2
   def compare(a: Date, b: Date): atom do
-    co(ci(a, b), 0)
+    co(ey(a, b), 0)
   end
 #: before?/2 needs cm/2
   def before?(a: Date, b: Date): boolean do
-    ci(a, b)<0
+    ey(a, b)<0
   end
 #: after?/2 needs cm/2
   def after?(a: Date, b: Date): boolean do
-    ci(a, b)>0
+    ey(a, b)>0
   end
 #: add/2 needs cm/2
   def add(d: Date, n: integer): Date do
-    if n>10000000 or n< -10000000 do raise("the number of days to add is out of range") end
     cd(d, n)
   end
 #: day_of_week/2 needs cm/2
@@ -779,11 +735,11 @@
       :sunday -> 3
       _ -> raise("a week starts on :monday, :tuesday, :wednesday, :thursday, :friday, :saturday or :sunday")
     end
-    cn(d, p)%7+1
+    (cn(d, p)%7+7)%7+1
   end
 #: day_of_week/1 needs cm/2
   def day_of_week(d: Date): integer do
-    Date.cn(d, 2)%7+1
+    (Date.cn(d, 2)%7+7)%7+1
   end
 #: beginning_of_week/2 needs day_of_week/2
   def beginning_of_week(d: Date, s: atom): Date do
@@ -813,8 +769,9 @@
   def leap_year?(d: Date): boolean do
     d.year%4 == 0 and (d.year%100 != 0 or d.year%400 == 0)
   end
-#: quarter_of_year/1
+#: quarter_of_year/1 needs Kernel._carrying/2
   def quarter_of_year(d: Date): integer do
+    if d.month<1 or d.month>12 or d.day<1 or d.day>31 do raise(Kernel._carrying("FunctionClauseError", "no function clause matching in Calendar.ISO.quarter_of_year/3")) end
     (d.month-1)/3+1
   end
 #: beginning_of_month/1
@@ -829,7 +786,7 @@
 # The ISO 8601 week: the one of the year its Thursday falls in.
   def week_of_year(d: Date): integer do
     n = Date.cn(d, 0)
-    (Date.cj(n, 3-(n+2)%7)+6)/7
+    (Date.cj(n, 3-((n+2)%7+7)%7)+6)/7
   end
 #: range/3 needs cm/2 Stream.map/2 Kernel._carrying/2
 # A stream of the days, each made when it is asked for.
@@ -845,8 +802,9 @@
 #: shift/2 needs cm/2
   def shift(d: Date, b: Duration): Date do
     if b.hour != 0 or b.minute != 0 or b.second != 0 or elem(b.microsecond, 0) != 0 do raise("cannot shift date by time scale unit. Expected :year, :month, :week, :day") end
-    f = ch(zq(d), [b.year, b.month, b.week, b.day, 0, 0, 0, 0])
-    %Date{year: o(f, 0), month: o(f, 1), day: o(f, 2)}
+    f = em(zq(d), b.year*12+b.month)
+    a = %Date{year: o(f, 0), month: o(f, 1), day: o(f, 2)}
+    if b.week*7+b.day == 0 do a else cd(a, b.week*7+b.day) end
   end
 #: shift/2 form 2 needs shift/2 Duration.new!/1 Atom.to_string/1
 # As Elixir's: the units as a keyword list, as Duration.new! takes them, but
@@ -894,13 +852,13 @@
 # it; for a zone that is not known, in UTC with "" for the zone. dk: that,
 # or in UTC.
   def di(f: list[integer], n: string): DateTime do
-    if (n == "UTC" or n == "Etc/UTC") and yf(f) do
+    if n == "UTC" or n == "Etc/UTC" do
       r = l(f)
       yt(yj(o(f, 0), o(f, 1), o(f, 2))+yo(r), yg(r))
     else yi(f, n) end
   end
   defp yi(f: list[integer], n: string): DateTime do
-    z = dz(n, x(zs(f, 0, 0), -9223372028741760000))
+    z = dz(n, yk(f))
     c = o(z, 1)
     t = cm(f, c*1000000)
     %DateTime{year: o(t, 0), month: o(t, 1), day: o(t, 2), hour: o(t, 3), minute: o(t, 4), second: o(t, 5), microsecond: {o(t, 6), 6}, time_zone: if o(z, 0) == 0 do "" else if n == "UTC" do "Etc/UTC" else n end end, utc_offset: c}
@@ -909,17 +867,17 @@
     d = di(f, n)
     if d.time_zone == "" do di(f, "UTC") else d end
   end
-# dq: a DateTime b microseconds later.
-  def dq(d: DateTime, b: integer): DateTime do
-    if d.time_zone == "Etc/UTC" and yz(d) and yb(0, b) do
-      p = yu(d)+b
-      yt(yj(d.year, d.month, d.day)+yo(p), yg(p))
-    else dk(dr(d, b), d.time_zone) end
+# eq: a DateTime moved by what cs gives.
+  def eq(d: DateTime, c: list[integer]): DateTime do
+    if d.time_zone == "Etc/UTC" do
+      p = yu(d)+o(c, 1)
+      yt(yv(d.year, d.month, d.day)+o(c, 0)+yo(p), yg(p))
+    else dk(cy(dr(d, o(c, 1)), o(c, 0)), d.time_zone) end
   end
 # da: the abbreviation its zone has at the moment of a DateTime, after the
 # text b; "" for a zone that is not known.
   def da(d: DateTime, b: string): string do
-    z = dz(d.time_zone, x(zs(dr(d, 0), 0, 0), -9223372028741760000))
+    z = dz(d.time_zone, yk(dr(d, 0)))
     if o(z, 0) == 0 do "" else b<>Sys.text(o(z, 4), o(z, 5)) end
   end
 # dn: the moment that seven fields are the wall clock of in zone n, as
@@ -928,28 +886,30 @@
 # the moment that gives. So a time the clocks skipped moves on by the gap
 # and one they repeated is its first. dw: the wall clock of fields in UTC.
   def dn(f: list[integer], n: string): list[integer] do
-    u = x(zs(f, 0, 0), -9223372028741760000)
+    u = yk(f)
     z = dz(n, u)
     c = o(z, 1)
     e = if c != 0 and (u-c<o(z, 2) or u-c >= o(z, 3)) do o(dz(n, u-c), 1) else c end
     cm(f, -e*1000000)
   end
   def dw(f: list[integer], n: string): list[integer] do
-    cm(f, o(dz(n, x(zs(f, 0, 0), -9223372028741760000)), 1)*1000000)
+    cm(f, o(dz(n, yk(f)), 1)*1000000)
   end
-# ds: a DateTime moved by the eight amounts of a duration as the pinned
-# runtime moves it: years, months, weeks and days on the wall clock of its
-# zone, each step through time.Date; the rest as elapsed time; and what
-# comes of it in the zone, or in UTC when the zone is not known.
+# ds: a DateTime moved by the eight amounts of a duration: years, months,
+# weeks and days on the wall clock of its zone; the rest as elapsed time;
+# and what comes of it in the zone, or in UTC when the zone is not known.
   def ds(d: DateTime, b: list[integer]): DateTime do
-    if zf(b, 0) do raise("the duration is out of range") end
+    if d.time_zone == "Etc/UTC" do di(ch([d.year, d.month, d.day, d.hour, d.minute, d.second, elem(d.microsecond, 0)], b), "UTC") else ez(d, b) end
+  end
+  defp ez(d: DateTime, b: list[integer]): DateTime do
     n = if o(dz(d.time_zone, 0), 0) == 0 do "UTC" else d.time_zone end
     m = o(b, 0)*12+o(b, 1)
     t = dw(dr(d, 0), n)
     p = dw(dn(zm(t, m, 1-o(t, 2), 0), n), n)
     q = if m == 0 do t else dw(dn(cy(p, min(o(t, 2), o(dw(dn(zm(p, 1, -1, 0), n), n), 2))-1), n), n) end
     a = dw(dn(cy(q, o(b, 2)*7+o(b, 3)), n), n)
-    dk(cm(dn(a, n), v(x(x(k(o(b, 4), 3600000000000), k(o(b, 5), 60000000000)), x(k(o(b, 6), 1000000000), k(o(b, 7), 1000))), 1000)), d.time_zone)
+    c = ev(b, 0)
+    dk(zm(dn(a, n), 0, o(c, 0), o(c, 1)), d.time_zone)
   end
 # The record of zone n, read now if it was not yet; 0 when no file has it.
   defp tzf(n: string): integer do

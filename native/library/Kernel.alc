@@ -565,14 +565,14 @@
     end
   end
 # A switch's value as an interpolation or to_argv writes it.
-#: _switch_shown/1
+#: _switch_shown/1 needs _atom_text/1
   def _switch_shown(v: Binary.Switch__tagged): string do
     case v do
       Binary.Switch__tagged.__string__1(x) -> x
       Binary.Switch__tagged.__integer__1(x) -> "#{x}"
       Binary.Switch__tagged.__float__1(x) -> "#{x}"
       Binary.Switch__tagged.__boolean__1(x) -> "#{x}"
-      Binary.Switch__tagged.__atom__1(x) -> "#{x}"
+      Binary.Switch__tagged.__atom__1(x) -> Kernel._atom_text(x)
     end
   end
 # The same of a switch that may not be there (opts[:name]): nothing for nil.
@@ -805,10 +805,57 @@
     end
     binary_part(text, start, count)
   end
-#: _duplicate/2 needs _carrying/2
+#: _duplicate/2 needs _carrying/2 _duplicate_limit/2
   def _duplicate(text: string, n: integer): string do
     if n < 0 do raise(Kernel._carrying("ArgumentError", "errors were found at the given arguments:\n\n  * 2nd argument: out of range\n")) end
+    Kernel._duplicate_limit(byte_size(text), n)
     String.duplicate(text, n)
+  end
+# Elixir's limit of a binary, 2**61 bytes counted with one more copy: n
+# copies of size bytes at it are its SystemLimitError. Below it Elixir
+# makes the text if there is memory for it, and the runtime one under 1 GiB.
+#: _duplicate_limit/2 needs _carrying/2
+  def _duplicate_limit(size: integer, n: integer): integer do
+    if size > 0 and n >= div(2305843009213693951 + size, size) - 1 do raise(Kernel._carrying("SystemLimitError", "a system limit has been reached")) end
+    n
+  end
+# first..last//step of a step that is not written out: a step of 0 is
+# Elixir's ArgumentError, where the runtime makes a range of it.
+#: _step/3 needs _carrying/2
+  def _step(first: integer, last: integer, step: integer): integer do
+    if step == 0 do raise(Kernel._carrying("ArgumentError", "ranges (first..last//step) expect both sides to be integers and the step to be a non-zero integer, got: #{first}..#{last}//0")) end
+    step
+  end
+# Enum.slice(enumerable, start, count), where alchem checks the program: a
+# start before the first element is the first, as Elixir's, where the
+# runtime's routine gives nothing; a count past the end ends there.
+#: _slice/3 needs Enum.slice/3
+  def _slice(items: list[a], start: integer, count: integer): list[a] do
+    if count < 0 do raise("slice needs a nonnegative amount") end
+    n = length(items)
+    s = if start < 0 do max(start + n, 0) else start end
+    if s >= n do Enum.take(items, 0) else Enum.slice(items, s, min(count, n - s)) end
+  end
+# (Of a map and of a stream, the library's own Enum.slice of each, which
+# asks this of the list.)
+#: _slice/3 form 2 needs Enum.slice/3
+  def _slice(items: map[k, v], start: integer, count: integer): list[tuple[k, v]] do
+    Enum.slice(items, start, count)
+  end
+#: _slice/3 form 3 needs Enum.slice/3
+  def _slice(s: stream[a], start: integer, count: integer): list[a] do
+    Enum.slice(s, start, count)
+  end
+#: _slice/3 form 4 needs Range.size/1 Enum.to_list/1
+  def _slice(r: Range, start: integer, count: integer): list[integer] do
+    if count < 0 do raise("slice needs a nonnegative amount") end
+    n = Range.size(r)
+    s = if start < 0 do max(start + n, 0) else start end
+    if s >= n or count == 0 do Enum.take([0], 0) else Enum.to_list((r.first + s * r.step)..(r.first + (s + min(count, n - s) - 1) * r.step)//r.step) end
+  end
+#: _slice/3 form 5 needs _slice/3 MapSet.to_list/1
+  def _slice(items: set[a], start: integer, count: integer): list[a] do
+    Kernel._slice(MapSet.to_list(items), start, count)
   end
 #: _copies/2 needs _carrying/2 List.duplicate/2
   def _copies(x: a, n: integer): list[a] do
@@ -823,14 +870,34 @@
     end
   end
 # Why a text is no time: what it names, or how it is written.
-#: _time_reason/1 needs _shaped/3
+#: _time_reason/1 needs _shaped/3 _iso_tail/2
   def _time_reason(text: string): atom do
-    if Kernel._shaped(text, "dd:dd:dd", 0) or Kernel._shaped(text, "Tdd:dd:dd", 0) do :invalid_time else :invalid_format end
+    if (Kernel._shaped(text, "dd:dd:dd", 0) and Kernel._iso_tail(text, 8)) or (Kernel._shaped(text, "Tdd:dd:dd", 0) and Kernel._iso_tail(text, 9)) do :invalid_time else :invalid_format end
+  end
+# Whether what follows the seconds of an ISO 8601 time, from i on, is
+# written as Elixir reads it: a fraction or none, then nothing, Z or an
+# offset, +HH:MM, +HHMM or +HH, of 23:59 at most and not -00:00. Any other
+# is no time for how it is written, whatever it names.
+#: _iso_tail/2 needs _digits_end/3 _shaped/3 Kernel.binary_part/3
+  def _iso_tail(text: string, i: integer): boolean do
+    n = byte_size(text)
+    c = if i < n do binary_part(text, i, 1) else "" end
+    f = if c == "." or c == "," do Kernel._digits_end(text, i + 1, 10) else i end
+    rest = binary_part(text, f, n - f)
+    sign = if rest == "" do "" else binary_part(rest, 0, 1) end
+    body = if rest == "" do "" else binary_part(rest, 1, byte_size(rest) - 1) end
+    shaped = (byte_size(body) == 5 and Kernel._shaped(body, "dd:dd", 0)) or (byte_size(body) == 4 and Kernel._shaped(body, "dddd", 0)) or (byte_size(body) == 2 and Kernel._shaped(body, "dd", 0))
+    cond do
+      (c == "." or c == ",") and f == i + 1 -> false
+      rest == "" or rest == "Z" -> true
+      not (sign == "+" or sign == "-") or not shaped -> false
+      true -> binary_part(body, 0, 2) < "24" and (byte_size(body) == 2 or binary_part(body, byte_size(body) - 2, 2) < "60") and not (sign == "-" and String.replace(body, ":", "") in ["00", "0000"])
+    end
   end
 # Why a text is no date and time: its date, its time, or how it is written.
-#: _naive_reason/1 needs Date.from_iso8601/1 _shaped/3 Kernel.binary_part/3
+#: _naive_reason/1 needs Date.from_iso8601/1 _shaped/3 _iso_tail/2 Kernel.binary_part/3
   def _naive_reason(text: string): atom do
-    if not (Kernel._shaped(text, "dddd-dd-ddTdd:dd:dd", 0) or Kernel._shaped(text, "dddd-dd-dd dd:dd:dd", 0)) do :invalid_format else
+    if not ((Kernel._shaped(text, "dddd-dd-ddTdd:dd:dd", 0) or Kernel._shaped(text, "dddd-dd-dd dd:dd:dd", 0)) and Kernel._iso_tail(text, 19)) do :invalid_format else
       case Date.from_iso8601(binary_part(text, 0, 10)) do
         ok(_) -> :invalid_time
         error(_) -> :invalid_date
@@ -1212,7 +1279,7 @@
       if m == "the list is empty" or m == "argument error" or String.ends_with?(m, " is not an integer") or String.ends_with?(m, " is not a float") or Kernel._argument?(m) do "ArgumentError" else
         if m == "map key not found" or (String.starts_with?(m, "key ") and (String.ends_with?(m, " not found") or String.contains?(m, " not found in:\n\n"))) do "KeyError" else
           if String.starts_with?(m, "expected a map, got: ") do "BadMapError" else
-          if m == "pattern match failed" do "MatchError" else
+          if m == "pattern match failed" or String.starts_with?(m, "no match of right hand side value:\n\n    ") do "MatchError" else
             if String.starts_with?(m, "no case clause matching: ") do "CaseClauseError" else
               if String.starts_with?(m, "out of bounds error") do "Enum.OutOfBoundsError" else
                 if m == "empty error" do "Enum.EmptyError" else
@@ -1381,10 +1448,10 @@
       none -> raise(said(m0, key))
     end
   end
-#: _replace_/4
+#: _replace_/4 needs Map.replace!/3
   def _replace_(m0: map[k, v], key: k, value: v, said: fn[map[k, v], k, string]): map[k, v] do
     if not Map.has_key?(m0, key) do raise(said(m0, key)) end
-    Map.put(m0, key, value)
+    Map.replace!(m0, key, value)
   end
 # Map.pop!, and Keyword's pop!, replace! and update!, written so too.
 #: _pop_/3 needs Map.pop!/2
@@ -1406,6 +1473,13 @@
   def _update_keyed(l: list[tuple[atom, v]], key: atom, f: fn[v, v], said: fn[list[tuple[atom, v]], atom, string]): list[tuple[atom, v]] do
     if not Keyword.has_key?(l, key) do raise(said(l, key)) end
     Keyword.update!(l, key, f)
+  end
+# Map.get_and_update! whose function gives :pop, written so too; the other
+# form, and Keyword's, are get_and_update!/4 of their modules.
+#: _get_pop_strict/4 needs _get_pop_strict/3
+  def _get_pop_strict(m0: map[k, v], key: k, f: fn[v, atom], said: fn[map[k, v], k, string]): tuple[v, map[k, v]] do
+    if not Map.has_key?(m0, key) do raise(said(m0, key)) end
+    Kernel._get_pop_strict(m0, key, f)
   end
 # Map.get(struct, key, default) of a key the struct has not
 # (AlchemTyping.struct_defaulted): the default.
@@ -2286,9 +2360,9 @@
     IO.puts("#{v}")
     :ok
   end
-#: _puts_atom/1
+#: _puts_atom/1 needs _atom_text/1
   def _puts_atom(v: atom): atom do
-    IO.puts("#{v}")
+    IO.puts(Kernel._atom_text(v))
     :ok
   end
 #: _puts_boolean/1
@@ -2768,12 +2842,23 @@
       none -> ""
     end
   end
-#: _atom_shown/1 needs Atom.to_string/1
+#: _atom_shown/1 needs _atom_text/1
   def _atom_shown(x: option[atom]): string do
     case x do
-      some(v) -> Atom.to_string(v)
+      some(v) -> Kernel._atom_text(v)
       none -> ""
     end
+  end
+# to_string, "#{x}" and IO.puts of an atom: its text, and nothing for nil,
+# as Elixir's String.Chars writes it (Atom.to_string(nil) is "nil").
+#: _atom_text/1 needs Atom.to_string/1
+  def _atom_text(a: atom): string do
+    if Atom.to_string(a) == "nil" do "" else Atom.to_string(a) end
+  end
+# Enum.join of atoms: the text of each so.
+#: _atoms_text/1 needs _atom_text/1 Enum.map/2
+  def _atoms_text(l: list[atom]): list[string] do
+    Enum.map(l, fn x -> Kernel._atom_text(x) end)
   end
 #: _boolean_shown/1
   def _boolean_shown(x: option[boolean]): string do
@@ -2961,7 +3046,7 @@
   def _integer_text(text: string): Binary.Integer_parsed__tagged do
     Kernel._integer_parse(text, 10)
   end
-#: _integer_parse/2 needs _digits_end/3 _digits_value/5 Kernel.binary_part/3 _carrying/2
+#: _integer_parse/2 needs _digits_end/3 _digits_value/5 _digits_down/5 Kernel.binary_part/3 _carrying/2
   def _integer_parse(text: string, base: integer): Binary.Integer_parsed__tagged do
     if base < 2 or base > 36 do raise(Kernel._carrying("ArgumentError", "invalid base " <> Integer.to_string(base))) end
     size = byte_size(text)
@@ -2969,8 +3054,8 @@
     signed = if first == "-" or first == "+" do 1 else 0 end
     stop = Kernel._digits_end(text, signed, base)
     if stop == signed do Binary.Integer_parsed__tagged.error__0 else
-      value = Kernel._digits_value(text, signed, stop, base, 0)
-      n = if first == "-" do 0 - value else value end
+      # (Counted down below zero, where one more number fits than above.)
+      n = if first == "-" do Kernel._digits_down(text, signed, stop, base, 0) else Kernel._digits_value(text, signed, stop, base, 0) end
       Binary.Integer_parsed__tagged.__tuple_integer_string___1({n, binary_part(text, stop, size - stop)})
     end
   end
@@ -2981,6 +3066,33 @@
 #: _digits_value/5 needs _digits_value/5 _digit_value/1 Kernel.binary_part/3
   def _digits_value(text: string, at: integer, stop: integer, base: integer, sum: integer): integer do
     if at >= stop do sum else Kernel._digits_value(text, at + 1, stop, base, sum * base + Kernel._digit_value(binary_part(text, at, 1))) end
+  end
+#: _digits_down/5 needs _digits_down/5 _digit_value/1 Kernel.binary_part/3
+  def _digits_down(text: string, at: integer, stop: integer, base: integer, sum: integer): integer do
+    if at >= stop do sum else Kernel._digits_down(text, at + 1, stop, base, sum * base - Kernel._digit_value(binary_part(text, at, 1))) end
+  end
+# String.to_integer of digits that are no integer of 64 bits fails with
+# integer overflow, where Elixir's integers grow; any other text is the
+# runtime's failure, Elixir's ArgumentError.
+#: _to_integer/1 needs _to_integer/2
+  def _to_integer(text: string): integer do
+    Kernel._to_integer(text, 10)
+  end
+#: _to_integer/2 needs _digits_end/3 _digits_value/5 _digits_down/5 Kernel.binary_part/3
+  def _to_integer(text: string, base: integer): integer do
+    size = byte_size(text)
+    first = if size > 0 do binary_part(text, 0, 1) else "" end
+    signed = if first == "-" or first == "+" do 1 else 0 end
+    if base >= 2 and base <= 36 and size > signed and Kernel._digits_end(text, signed, base) == size do
+      if first == "-" do Kernel._digits_down(text, signed, size, base, 0) else Kernel._digits_value(text, signed, size, base, 0) end
+    else String.to_integer(text, base) end
+  end
+# String.to_atom of more than 255 characters is Elixir's SystemLimitError:
+# its virtual machine makes no longer atom.
+#: _to_atom/1 needs _carrying/2
+  def _to_atom(text: string): atom do
+    if byte_size(text) > 255 and String.length(text) > 255 do raise(Kernel._carrying("SystemLimitError", "a system limit has been reached")) end
+    String.to_atom(text)
   end
 #: _digit_value/1 needs _digit_from/2
   def _digit_value(c: string): integer do

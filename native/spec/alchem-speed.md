@@ -71,9 +71,12 @@ has the comparison with Go: 68 million texts, 12 million parses).
   (`zm`, `zs`, `ze`, `cv`, `cl`, `cj`) take the plain way themselves for
   such fields, so `shift`, `strftime`, zones and `Time` gain too.
   Text of the usual shape is written into a fresh string eight bytes at a
-  time and read from its bytes; any other shape (a one-digit hour, a comma,
-  more than six digits of a fraction, a year past 9999, anything invalid)
-  goes the way that was there.
+  time and read from its bytes; any other shape (a comma, more than six
+  digits of a fraction, a year past 9999, anything invalid) goes the way
+  that was there. (Since then the way that was there is gone: every moment
+  is a day number and the microseconds of its day in plain arithmetic, as
+  Elixir's calendar counts it, and one whose days do not fit 64 bits fails
+  with `integer overflow`; library/Date.alc.)
 - **`String.split/1`** walks the text once (Go's `strings.Fields`); it
   replaced each of 24 white space characters by a space, one pass each.
 - **`String.split/2` and `String.replace/3`** (`spec/library-x86_64.s`)

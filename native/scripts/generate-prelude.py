@@ -200,7 +200,7 @@ def assemble(found):
 # What compiles a regular expression as a program runs: wanted only where a
 # program does (by its needs), not wherever it holds one.
 COMPILING={'rx_compile','compile','compile!','rx_sigil','rx_with','rx_refused','rx_known','rx_flags','rx_has','rx_body','rx_x',
-           'rx_flagged','rx_kept','rx_tail','rx_rev','rx_letters','rx_bad'}
+           'rx_flagged','rx_kept','rx_tail','rx_rev','rx_letters','rx_bad','rx_gn','rx_ge'}
 
 
 def triggers(e):

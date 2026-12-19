@@ -440,10 +440,11 @@ class Make:
                 return lines
 
 
-# What alchem's failures say where a value leaves its integer's 64 bits,
-# or an amount of days or of time what its clock counts in them: Elixir's
-# integer grows there (docs/elixir-parity.md).
-RANGE_FAILURES = ('integer overflow', 'the amount to add is out of range', 'the number of days to add is out of range', 'the duration is out of range')
+# What alchem's failures say where a value leaves its integer's 64 bits (the
+# calendar's counts of days and of time among them), or a text or a list
+# the size the runtime makes: Elixir's integer grows there, and its text and
+# list as far as memory goes (docs/elixir-parity.md).
+RANGE_FAILURES = ('integer overflow', 'float out of integer range', 'duplicate needs a nonnegative count and a result under 1 GiB', 'duplicate needs a count between 0 and 67108864', 'padding needs a result under 4 GiB')
 # For range_failed: a rescue of a case hands what it rescued to this, which
 # fails again with a failure of the 64-bit range and lets any other be.
 PROBE = '  def ranged__(m: string): tuple[] do\n    if m in [' + ', '.join(json.dumps(m) for m in RANGE_FAILURES) + '] do raise(m) end\n    {}\n  end\n'
@@ -703,21 +704,31 @@ def sorted_examples(recorder, alchem=None):
         nested = (21, ['inspect((try do (try do rem(Integer.pow(7, 1000), 5) rescue _ -> 3 end) rescue _ -> 2 end))'], '"1"', '"3"')
         # an amount of time or of days out of range before the failure
         # Elixir reports:
-        before = (22, ['inspect(NaiveDateTime.before?(NaiveDateTime.add(~N[2026-01-05 13:04:05], 9223372036854775807), NaiveDateTime.from_iso8601!("x")))'],
-                  '"failed: ArgumentError: cannot parse \\"x\\" as naive datetime, reason: :invalid_format"', '"failed: RuntimeError: the amount to add is out of range"')
+        before = (22, ['inspect(NaiveDateTime.before?(NaiveDateTime.add(~N[2026-01-05 13:04:05], 9223372036854775807, :day), NaiveDateTime.from_iso8601!("x")))'],
+                  '"failed: ArgumentError: cannot parse \\"x\\" as naive datetime, reason: :invalid_format"', '"failed: RuntimeError: integer overflow"')
         days = (23, ['inspect(Date.add(~D[2024-02-29], 9223372036854775807) == Date.from_iso8601!("x"))'],
-                '"failed: ArgumentError: cannot parse \\"x\\" as date, reason: :invalid_format"', '"failed: RuntimeError: the number of days to add is out of range"')
+                '"failed: ArgumentError: cannot parse \\"x\\" as date, reason: :invalid_format"', '"failed: RuntimeError: integer overflow"')
+        # and a text, a list and a padding past what the runtime makes:
+        text = (27, ['inspect(byte_size(String.duplicate("ab", 1073741824)) == String.to_integer("x"))'],
+                '"failed: ArgumentError: not an integer"', '"failed: RuntimeError: duplicate needs a nonnegative count and a result under 1 GiB"')
+        copies = (28, ['inspect(length(List.duplicate(1, 67108865)) == String.to_integer("x"))'],
+                  '"failed: ArgumentError: not an integer"', '"failed: RuntimeError: duplicate needs a count between 0 and 67108864"')
+        padded = (29, ['inspect(byte_size(String.pad_leading("a", 4294967296)) == String.to_integer("x"))'],
+                  '"failed: ArgumentError: not an integer"', '"failed: RuntimeError: padding needs a result under 4 GiB"')
         # But another value where nothing left the range stays one: with a
         # rescue that took another failure, with no rescue, and where the
         # two fail differently for another reason.
         other = (24, ['inspect((try do\n      String.to_integer("x")\n    rescue\n      _ -> 7\n    end))'], '"7"', '"8"')
         small = (25, ['inspect((-7 * 3))'], '"-21"', '"21"')
         kinds = (26, ['inspect(String.to_integer("x"))'], '"failed: ArgumentError: not an integer"', '"failed: RuntimeError: not an integer"')
-        examples = [taken, nested, before, days, other, small, kinds]
-        assert range_failed(alchem, examples) == {20, 21, 22, 23}, range_failed(alchem, examples)
-        assert sorted_differences(examples, recorder, alchem) == ([other, small, kinds], [taken, nested, before, days])
+        # and a float past what an integer holds, made one:
+        whole = (30, ['inspect(trunc(1.0e30) == String.to_integer("x"))'],
+                 '"failed: ArgumentError: not an integer"', '"failed: RuntimeError: float out of integer range"')
+        examples = [taken, nested, before, days, text, copies, padded, whole, other, small, kinds]
+        assert range_failed(alchem, examples) == {20, 21, 22, 23, 27, 28, 29, 30}, range_failed(alchem, examples)
+        assert sorted_differences(examples, recorder, alchem) == ([other, small, kinds], [before, days, taken, nested, text, copies, padded, whole]), [d[0] for d in sorted_differences(examples, recorder, alchem)[1]]
         # Without the command the answers alone are read, as before.
-        assert sorted_differences([taken, before, other]) == ([taken, before, other], [])
+        assert sorted_differences([taken, text, other]) == ([taken, text, other], [])
         # The rescues of a program are as they were unless it is probed.
         assert 'ranged__' not in program([(20, taken[1])], kinds=True)[0] and program([(20, taken[1])], kinds=True, probed=True)[0].count('ranged__(Exception.message(e__))') == 1
     # The option return annotation converts a fetch even through tap.
