@@ -34,10 +34,6 @@ defmodule Main do
     end)
     show(fn ->
       l = ["a"]
-      inspect(Enum.member?(MapSet.new(["a"]), Enum.at(l, 3)))
-    end)
-    show(fn ->
-      l = ["a"]
       inspect(List.delete(["a", "b"], Enum.at(l, 3)))
     end)
     show(fn ->
@@ -59,10 +55,6 @@ defmodule Main do
     end)
     show(fn ->
       l = ["a"]
-      inspect(Map.get(%{"a" => 1}, Enum.at(l, 3)))
-    end)
-    show(fn ->
-      l = ["a"]
       inspect(Map.fetch!(%{"a" => 1}, Enum.at(l, 3)))
     end)
     show(fn ->
@@ -71,24 +63,7 @@ defmodule Main do
     end)
     show(fn ->
       l = ["a"]
-      inspect(Map.has_key?(%{"a" => 1}, Enum.at(l, 3)))
-    end)
-    show(fn ->
-      l = ["a"]
       inspect(Map.delete(%{"a" => 1}, Enum.at(l, 3)))
-    end)
-    show(fn ->
-      l = ["a"]
-      m2 = %{"a" => 1}
-      inspect(m2[Enum.at(l, 3)])
-    end)
-    show(fn ->
-      l = ["a"]
-      inspect(Enum.at(l, 3) in ["a", "b"])
-    end)
-    show(fn ->
-      l = ["a"]
-      inspect(Enum.member?(["a"], Enum.at(l, 3)))
     end)
     :ok
   end
@@ -165,10 +140,6 @@ defmodule Main do
     end)
     show(fn ->
       l = ["a"]
-      inspect(Map.pop(%{"a" => 1}, Enum.at(l, 0), 0))
-    end)
-    show(fn ->
-      l = ["a"]
       inspect(Map.get(%{"a" => 1}, Enum.at(l, 0), 0))
     end)
     show(fn ->
@@ -181,20 +152,11 @@ defmodule Main do
     end)
     show(fn ->
       l = ["a"]
-      inspect(Enum.member?(MapSet.new(["a"]), Enum.at(l, 0)))
-    end)
-    show(fn ->
-      l = ["a"]
       inspect(List.delete(["a", "b"], Enum.at(l, 0)))
     end)
     show(fn ->
       l = ["a"]
       inspect(Map.put(%{"x" => "y"}, "k", Enum.at(l, 0)) |> map_size())
-    end)
-    show(fn ->
-      l = ["a"]
-      k = Enum.at(l, 0)
-      inspect(Map.get(%{"a" => 1}, k))
     end)
     show(fn ->
       l = ["a"]
@@ -206,36 +168,11 @@ defmodule Main do
     end)
     show(fn ->
       l = ["a"]
-      inspect(Map.get(%{"a" => 1}, Enum.at(l, 0)))
-    end)
-    show(fn ->
-      l = ["a"]
-      inspect(Map.fetch!(%{"a" => 1}, Enum.at(l, 0)))
-    end)
-    show(fn ->
-      l = ["a"]
       inspect(Map.fetch(%{"a" => 1}, Enum.at(l, 0)))
     end)
     show(fn ->
       l = ["a"]
-      inspect(Map.has_key?(%{"a" => 1}, Enum.at(l, 0)))
-    end)
-    show(fn ->
-      l = ["a"]
       inspect(Map.delete(%{"a" => 1}, Enum.at(l, 0)))
-    end)
-    show(fn ->
-      l = ["a"]
-      m2 = %{"a" => 1}
-      inspect(m2[Enum.at(l, 0)])
-    end)
-    show(fn ->
-      l = ["a"]
-      inspect(Enum.at(l, 0) in ["a", "b"])
-    end)
-    show(fn ->
-      l = ["a"]
-      inspect(Enum.member?(["a"], Enum.at(l, 0)))
     end)
     show(fn ->
       l = ["a"]

@@ -71,7 +71,7 @@ RUNS=[('defmodule T do\n'
   'IO.puts(inspect({here.type, here.access}))\n'
   'File.write!("a", "12345")\n'
   'ok(sa) = File.stat("a")\n'
-  'IO.puts(inspect({sa.size, sa.type, sa.access, sa.mode, sa.mtime > 1700000000}))\n'
+  'IO.puts(inspect({sa.size, sa.type, sa.access, sa.mode, sa.mtime > {{2023, 11, 14}, {22, 13, 20}}}))\n'
   'IO.puts(inspect(File.ln("a","b")))\n'
   'IO.puts(inspect(File.ln("a","b")))\n'
   'IO.puts(inspect(File.ln("zz","c")))\n'
@@ -99,17 +99,17 @@ RUNS=[('defmodule T do\n'
   'ok(dn) = File.stat("/dev/null")\n'
   'IO.puts(inspect({dn.size, dn.type, dn.access}))\n'
   'ok(st) = File.stat("s")\n'
-  'IO.puts(inspect(%File.Stat{st | mtime: 7}))\n'
+  'IO.puts(inspect(%File.Stat{st | mtime: {{1970, 1, 1}, {0, 0, 7}}}.mtime))\n'
   'IO.puts(inspect(File.ls(".")))\n'
   '  end\n'
   'end\n',
   b'',
   1,
   0,
-  b'{:directory, :read_write}\n{5, :regular, :read_write, 420, true}\nok({})\nerror("eexist")\nerror("enoent")\nok({})\nerror("eexist")\nok({})\n{1,'
-  b' :symlink, :read_write, 511}\n{5, :regular, :read_write, 420}\n{7, :symlink, :none, 511}\nerror("enoent")\nok({})\n384\nok({})\n493\nok({})\n{292'
-  b', :read}\nerror("enoent")\nerror("chmod a/b: not a directory")\n{0, :other, :read_write}\n%File.Stat{size: 5, type: :regular, access: :read, mti'
-  b'me: 7, mode: 292}\nok(["a", "b", "s", "t"])\n',
+  b'{:directory, :read_write}\n{5, :regular, :read_write, 33188, true}\nok({})\nerror("eexist")\nerror("enoent")\nok({})\nerror("eexist")\nok({})\n{1,'
+  b' :symlink, :read_write, 41471}\n{5, :regular, :read_write, 33188}\n{7, :symlink, :none, 41471}\nerror("enoent")\nok({})\n33152\nok({})\n33261\nok({})\n{33060'
+  b', :read}\nerror("enoent")\nerror("chmod a/b: not a directory")\n{0, :device, :read_write}\n{{1970, 1, 1}, {0, 0, '
+  b'7}}\nok(["a", "b", "s", "t"])\n',
   b''),
  ('defmodule T do\n'
   '  def main() do\n'
@@ -937,8 +937,8 @@ RUNS=[('defmodule T do\n'
   b'error("open f: permission denied")\nerror("open f: permission denied")\nerror("open f: permission denied")\nerror("eacces")\nerror("eacces")\nerr'
   b'or("open f: permission denied")\nerror("open d/e/z: permission denied")\nerror("open d/e/t: permission denied")\nerror("mkdir d/e/m: permission'
   b' denied")\nerror("mkdir d/e/m: permission denied")\nerror("remove d/e/x: permission denied")\nerror("rename d/e/x d/x: permission denied")\nerro'
-  b'r("eacces")\nerror("eacces")\nerror("eacces")\nerror("eacces")\nerror("unlinkat ./d/e/x: permission denied")\nok(["e"])\n{:none, 0}\n{:director'
-  b'y, :none, 0}\nerror("open d/e: permission denied")\nfalse\nerror("eacces")\n[]\nerror("openfdat ./d/e: permission denied")\n',
+  b'r("eacces")\nerror("eacces")\nerror("eacces")\nerror("eacces")\nerror("unlinkat ./d/e/x: permission denied")\nok(["e"])\n{:none, 32768}\n{:director'
+  b'y, :none, 16384}\nerror("open d/e: permission denied")\nfalse\nerror("eacces")\n[]\nerror("openfdat ./d/e: permission denied")\n',
   b'<stdin>:37:17: could not run ./f: fork/exec ./f: permission denied\n  at T.main (<stdin>:37)\n'),
  ('defmodule T do\n'
   '  def main() do\n'

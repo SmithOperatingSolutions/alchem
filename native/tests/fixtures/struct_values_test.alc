@@ -1,0 +1,114 @@
+defmodule StructValuesTest do
+  @moduletag area: "Library"
+
+  # What Elixir cannot record of the library's structs and of ranges past
+  # 64 bits: the fields of a File.Stat that depend on the machine, the
+  # times a stat is written with, and the failures of answers that do not
+  # fit an integer. What Elixir gives is held in tests/elixir/date_ranges,
+  # file_stats, range_bounds, maybe_values and rescued_structs.
+
+  def fresh(name: string): string do
+    top = Path.join(System.tmp_dir!(), "struct_values_test_" <> name)
+    File.rm_rf(top)
+    File.mkdir_p(top)
+    top
+  end
+
+  describe "File.Stat" do
+    test "the mode holds the type bits and the permission bits" do
+      top = fresh("mode")
+      path = Path.join(top, "f.txt")
+      File.write!(path, "abc")
+      assert(File.chmod(path, 0o640) == :ok)
+      stat = File.stat!(path)
+      assert(Bitwise.band(stat.mode, 0o170000) == 0o100000)
+      assert(Bitwise.band(File.stat!(top).mode, 0o170000) == 0o040000)
+      assert(Bitwise.band(stat.mode, 0o777) == 0o640)
+      File.rm_rf(top)
+    end
+
+    test "links counts the names of a file, and the owner and the inode are the system's" do
+      top = fresh("links")
+      path = Path.join(top, "a.txt")
+      File.write!(path, "abc")
+      stat = File.stat!(path)
+      assert(stat.links == 1)
+      assert(stat.minor_device == 0)
+      assert(stat.uid >= 0 and stat.gid >= 0 and stat.inode >= 0 and stat.major_device >= 0)
+      assert(File.ln(path, Path.join(top, "b.txt")) == :ok)
+      assert(File.stat!(path).links == 2)
+      assert(File.stat!(Path.join(top, "b.txt")).inode == stat.inode)
+      File.rm_rf(top)
+    end
+
+    test "a time written is the time read, before 1970 too" do
+      top = fresh("times")
+      path = Path.join(top, "t.txt")
+      File.write!(path, "abc")
+      stat = File.stat!(path)
+      Enum.each([{{2023, 11, 14}, {22, 13, 20}}, {{2000, 2, 29}, {23, 59, 59}}, {{1970, 1, 1}, {0, 0, 0}}, {{1969, 12, 31}, {23, 59, 59}}, {{2038, 1, 19}, {3, 14, 8}}], fn at ->
+        assert(File.write_stat(path, %File.Stat{stat | mtime: at}) == :ok)
+        assert(File.stat!(path).mtime == at)
+      end)
+      File.rm_rf(top)
+    end
+
+    test "local times are the universal ones moved by whole minutes" do
+      top = fresh("local")
+      path = Path.join(top, "l.txt")
+      File.write!(path, "abc")
+      universal = NaiveDateTime.from_erl!(File.stat!(path, time: :universal).mtime)
+      local = NaiveDateTime.from_erl!(File.stat!(path, time: :local).mtime)
+      apart = NaiveDateTime.diff(local, universal)
+      assert(rem(apart, 60) == 0 and abs(apart) <= 14 * 3600)
+      assert(File.lstat!(path, time: :local).mtime == File.stat!(path, time: :local).mtime)
+      File.rm_rf(top)
+    end
+
+    test "an option that is none of Elixir's is :badarg, and :posix where it is computed fails" do
+      top = fresh("options")
+      path = Path.join(top, "o.txt")
+      File.write!(path, "abc")
+      assert(File.stat(path, time: :neither) == {:error, :badarg})
+      assert(File.lstat(path, time: :neither) == {:error, :badarg})
+      asked = Enum.at([:posix], 0, :universal)
+      assert_raise(ArgumentError, fn -> File.stat(path, time: asked) end)
+      File.rm_rf(top)
+    end
+  end
+
+  describe "ranges past 64 bits" do
+    test "a size or a sum that does not fit fails with integer overflow" do
+      whole = -9223372036854775808..9223372036854775807
+      assert_raise("integer overflow", fn -> Range.size(whole) end)
+      assert_raise("integer overflow", fn -> Enum.count(whole) end)
+      assert_raise("integer overflow", fn -> Enum.count(0..9223372036854775807) end)
+      assert_raise("integer overflow", fn -> Enum.sum(1..9223372036854775807) end)
+      assert_raise("integer overflow", fn -> Enum.sum(1..100000000000) end)
+    end
+
+    test "the elements of such a range are found from its bounds" do
+      whole = -9223372036854775808..9223372036854775807
+      assert(Enum.at(whole, 9223372036854775807) == -1)
+      assert(Enum.at(whole, -9223372036854775807) == 1)
+      assert(Enum.fetch(whole, -1) == {:ok, 9223372036854775807})
+      assert(Enum.take(whole, -3) == [9223372036854775805, 9223372036854775806, 9223372036854775807])
+      assert(Enum.slice(whole, -2, 5) == [9223372036854775806, 9223372036854775807])
+      least = -9223372036854775807 - 1
+      assert(Enum.min_max(least..9223372036854775807//5) == {least, 9223372036854775807})
+      assert(Enum.member?(whole, 0) and Enum.member?(whole, least))
+      assert(Enum.count(least..9223372036854775807//3) == 6148914691236517206)
+      assert(not Enum.empty?(whole))
+    end
+
+    test "a step of the least integer holds one or two elements" do
+      down = 9223372036854775807..-9223372036854775808//-9223372036854775808
+      assert(Enum.to_list(down) == [9223372036854775807, -1])
+      assert(Enum.count(down) == 2)
+      assert(Enum.at(down, -2) == 9223372036854775807)
+      assert(Enum.member?(down, -1) and not Enum.member?(down, 0))
+      least = -9223372036854775807 - 1
+      assert(Enum.to_list(5..0//least) == [5])
+    end
+  end
+end

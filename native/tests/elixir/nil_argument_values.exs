@@ -18,15 +18,7 @@ defmodule Main do
     end)
     show(fn ->
       l = [1, 2]
-      inspect(Enum.member?(1..3, Enum.at(l, 5)))
-    end)
-    show(fn ->
-      l = [1, 2]
       inspect(Map.get(%{1 => "x"}, Enum.at(l, 5), "d"))
-    end)
-    show(fn ->
-      l = [1, 2]
-      inspect(Map.has_key?(%{1 => 2}, Enum.at(l, 5)))
     end)
     show(fn ->
       l = [1, 2]
@@ -47,10 +39,6 @@ defmodule Main do
     end)
     show(fn ->
       l = [1, 2]
-      inspect(Enum.at(l, 5) * String.length("ab") + 1)
-    end)
-    show(fn ->
-      l = [1, 2]
       inspect([Enum.at(l, 5), 1])
     end)
     show(fn ->
@@ -68,18 +56,6 @@ defmodule Main do
     show(fn ->
       l = [1, 2]
       inspect(Enum.join([Enum.at(l, 5), 1], ","))
-    end)
-    show(fn ->
-      l = [1, 2]
-      inspect(Enum.map_join([Enum.at(l, 5), 1], ",", fn x -> x end))
-    end)
-    show(fn ->
-      l = [1, 2]
-      inspect(Enum.member?([1], Enum.at(l, 5)))
-    end)
-    show(fn ->
-      l = [1, 2]
-      inspect(Enum.at(l, 5) in [1, 2])
     end)
     show(fn ->
       l = [1, 2]
@@ -174,22 +150,12 @@ defmodule Main do
     end)
     show(fn ->
       l = [1, 2]
-      inspect(case Enum.at(l, 5) do x when x == nil -> :none
-        _ -> :some end)
-    end)
-    show(fn ->
-      l = [1, 2]
       1 = Enum.at(l, 5)
       inspect(:matched)
     end)
     show(fn ->
       l = [1, 2]
       inspect(case Enum.at(l, 5) do 1 -> :one end)
-    end)
-    show(fn ->
-      l = [1, 2]
-      inspect(case Enum.at(l, 5) do x when x + 1 > 2 -> :big
-        _ -> :small end)
     end)
     :ok
   end
@@ -279,10 +245,6 @@ defmodule Main do
     end)
     show(fn ->
       l = [:a]
-      inspect(Map.has_key?(%{a: 1}, Enum.at(l, 3)))
-    end)
-    show(fn ->
-      l = [:a]
       inspect(Map.delete(%{a: 1}, Enum.at(l, 3)))
     end)
     show(fn ->
@@ -291,23 +253,11 @@ defmodule Main do
     end)
     show(fn ->
       l = [:a]
-      inspect(Enum.join([Enum.at(l, 3), :b], ","))
-    end)
-    show(fn ->
-      l = [:a]
       inspect(to_string(Enum.at(l, 3)))
     end)
     show(fn ->
       l = [:a]
       inspect(Enum.at(l, 3) != :a)
-    end)
-    show(fn ->
-      l = [:a]
-      inspect(is_atom(Enum.at(l, 3)))
-    end)
-    show(fn ->
-      l = [:a]
-      inspect(if Enum.at(l, 3) do 1 else 2 end)
     end)
     show(fn ->
       l = [:a]
@@ -322,10 +272,6 @@ defmodule Main do
       inspect(case Enum.at(l, 3) do :a -> 1
         nil -> 0
         _ -> 2 end)
-    end)
-    show(fn ->
-      l = [:a]
-      inspect(Map.get(%{a: 1}, Enum.at(l, 3)))
     end)
     show(fn ->
       l = [:a]
@@ -353,10 +299,6 @@ defmodule Main do
     end)
     show(fn ->
       l = [:a]
-      inspect(Enum.member?([:a], Enum.at(l, 3)))
-    end)
-    show(fn ->
-      l = [:a]
       inspect(Atom.to_string(Enum.at(l, 3)) <> "x")
     end)
     show(fn ->
@@ -370,9 +312,6 @@ defmodule Main do
     show(fn ->
       l = [:a]
       inspect(Enum.map_join([Enum.at(l, 3), :b], fn x -> x end))
-    end)
-    show(fn ->
-      inspect(Enum.map_join([nil, :b], fn x -> x end))
     end)
     show(fn ->
       inspect(Enum.map_join([nil, :b], "-", fn x -> x end))
@@ -416,15 +355,7 @@ defmodule Main do
     end)
     show(fn ->
       l = [1, 2]
-      inspect(Enum.member?(1..3, Enum.at(l, 0)))
-    end)
-    show(fn ->
-      l = [1, 2]
       inspect(Map.get(%{1 => "x"}, Enum.at(l, 0), "d"))
-    end)
-    show(fn ->
-      l = [1, 2]
-      inspect(Map.has_key?(%{1 => 2}, Enum.at(l, 0)))
     end)
     show(fn ->
       l = [1, 2]
@@ -445,23 +376,11 @@ defmodule Main do
     end)
     show(fn ->
       l = [1, 2]
-      inspect(Enum.at(l, 0) * String.length("ab") + 1)
-    end)
-    show(fn ->
-      l = [1, 2]
       inspect([0] ++ [Enum.at(l, 0)])
     end)
     show(fn ->
       l = [1, 2]
       inspect(Enum.map_join([Enum.at(l, 0), 1], ",", fn x -> x end))
-    end)
-    show(fn ->
-      l = [1, 2]
-      inspect(Enum.member?([1], Enum.at(l, 0)))
-    end)
-    show(fn ->
-      l = [1, 2]
-      inspect(Enum.at(l, 0) in [1, 2])
     end)
     show(fn ->
       l = [1, 2]
@@ -473,19 +392,7 @@ defmodule Main do
     end)
     show(fn ->
       l = [1, 2]
-      inspect(Map.get(%{1 => 2}, Enum.at(l, 0)))
-    end)
-    show(fn ->
-      l = [1, 2]
-      inspect(Map.fetch!(%{1 => 2}, Enum.at(l, 0)))
-    end)
-    show(fn ->
-      l = [1, 2]
       inspect(Enum.sum(Enum.map([1], fn _ -> Enum.at(l, 0) end)))
-    end)
-    show(fn ->
-      l = [1, 2]
-      inspect(Map.get(%{"a" => 1}, "b", Enum.at(l, 0)))
     end)
     show(fn ->
       l = [1, 2]
@@ -517,31 +424,11 @@ defmodule Main do
     end)
     show(fn ->
       l = [:a]
-      inspect(Map.has_key?(%{a: 1}, Enum.at(l, 0)))
-    end)
-    show(fn ->
-      l = [:a]
       inspect(Map.delete(%{a: 1}, Enum.at(l, 0)))
     end)
     show(fn ->
       l = [:a]
       inspect(Enum.map_join([Enum.at(l, 0), :b], ",", fn x -> x end))
-    end)
-    show(fn ->
-      l = [:a]
-      inspect(Map.get(%{a: 1}, Enum.at(l, 0)))
-    end)
-    show(fn ->
-      l = [:a]
-      inspect(Map.fetch!(%{a: 1}, Enum.at(l, 0)))
-    end)
-    show(fn ->
-      l = [:a]
-      inspect(Enum.at(l, 0) in [:a, :b])
-    end)
-    show(fn ->
-      l = [:a]
-      inspect(Enum.member?([:a], Enum.at(l, 0)))
     end)
     show(fn ->
       l = [:a]

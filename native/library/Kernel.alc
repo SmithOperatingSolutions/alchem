@@ -846,12 +846,20 @@
   def _slice(s: stream[a], start: integer, count: integer): list[a] do
     Enum.slice(s, start, count)
   end
-#: _slice/3 form 4 needs Range.size/1 Enum.to_list/1
+# (Of a range, from its bounds: the elements asked for and no others.)
+#: _slice/3 form 4 needs _slice/3 Range._at/2 Range._back/4 Range._end/3 Range._steps/3 Range._has/4 Range._nth/3
   def _slice(r: Range, start: integer, count: integer): list[integer] do
     if count < 0 do raise("slice needs a nonnegative amount") end
-    n = Range.size(r)
-    s = if start < 0 do max(start + n, 0) else start end
-    if s >= n or count == 0 do Enum.take([0], 0) else Enum.to_list((r.first + s * r.step)..(r.first + (s + min(count, n - s) - 1) * r.step)//r.step) end
+    empty: list[integer] = []
+    if count == 0 do empty else
+      case Range._at(r, start) do
+        none -> (if start < 0 do Kernel._slice(r, 0, count) else empty end)
+        some(v) ->
+          if Range._has(v, r.last, r.step, count - 1) do Range._back(Range._nth(v, r.step, count - 1), r.step, count, empty) else
+            Range._back(Range._end(r.first, r.last, r.step), r.step, Range._steps(v, r.last, r.step) + 1, empty)
+          end
+      end
+    end
   end
 #: _slice/3 form 5 needs _slice/3 MapSet.to_list/1
   def _slice(items: set[a], start: integer, count: integer): list[a] do
@@ -1033,14 +1041,22 @@
 #: _raised_fields/2 needs String.starts_with?/2 Kernel.binary_part/3 IO._string_end/2 _unescaped/3 _raised_held/2
   def _raised_fields(kind: string, rest: string): string do
     plain = "%" <> kind <> "{" <> rest
-    if not (kind in ["KeyError", "CaseClauseError", "FunctionClauseError", "Enum.OutOfBoundsError", "Version.InvalidVersionError", "Version.InvalidRequirementError", "URI.Error"]) or not String.starts_with?(rest, "message: \"") do plain else
+    if not (kind in ["KeyError", "CaseClauseError", "FunctionClauseError", "Enum.OutOfBoundsError", "Version.InvalidVersionError", "Version.InvalidRequirementError", "URI.Error", "MatchError", "WithClauseError", "BadMapError", "BadFunctionError", "BadBooleanError", "CondClauseError", "Protocol.UndefinedError", "System.EnvError"]) or not String.starts_with?(rest, "message: \"") do plain else
       body = binary_part(rest, 9, byte_size(rest) - 9)
       e = IO._string_end(body, 1)
       held = Kernel._raised_held(kind, Kernel._unescaped(binary_part(body, 1, e - 2), 0, ""))
+      # (Elixir's CondClauseError has no field.)
+      if kind == "CondClauseError" do "%CondClauseError{" <> binary_part(body, e, byte_size(body) - e) else
       if held == "" do plain else "%" <> kind <> "{" <> held <> binary_part(body, e, byte_size(body) - e) end
+      end
     end
   end
-#: _raised_held/2 needs String.split/3 String.starts_with?/2 String.ends_with?/2 String.replace/3 Kernel.binary_part/3 _last_split/2
+# term: and the value a message gives after lead, as Elixir lays it out.
+#: _raised_term/2 needs String.starts_with?/2 String.ends_with?/2 String.replace/3 Kernel.binary_part/3
+  def _raised_term(m: string, lead: string): string do
+    if String.starts_with?(m, lead) and String.ends_with?(m, "\n") do "term: " <> String.replace(binary_part(m, byte_size(lead), byte_size(m) - byte_size(lead) - 1), "\n    ", "\n") else "" end
+  end
+#: _raised_held/2 needs _raised_term/2 String.split/3 String.starts_with?/2 String.ends_with?/2 String.replace/3 Kernel.binary_part/3 _last_split/2
   def _raised_held(kind: string, m: string): string do
     case kind do
       "KeyError" ->
@@ -1051,6 +1067,28 @@
       "CaseClauseError" ->
         lead = "no case clause matching:\n\n    "
         if String.starts_with?(m, lead) and String.ends_with?(m, "\n") do "term: " <> String.replace(binary_part(m, byte_size(lead), byte_size(m) - byte_size(lead) - 1), "\n    ", "\n") else "" end
+      "MatchError" -> Kernel._raised_term(m, "no match of right hand side value:\n\n    ")
+      "WithClauseError" -> Kernel._raised_term(m, "no with clause matching:\n\n    ")
+      "BadMapError" -> Kernel._raised_term(m, "expected a map, got:\n\n    ")
+      "BadFunctionError" -> if String.starts_with?(m, "expected a function, got: ") do "term: " <> binary_part(m, 26, byte_size(m) - 26) else "" end
+      "BadBooleanError" ->
+        case String.split(m, "\", got:\n\n    ", [parts: 2]) do
+          [op, t] -> if String.starts_with?(op, "expected a boolean on left-side of \"") and String.ends_with?(t, "\n") do "term: " <> binary_part(t, 0, byte_size(t) - 1) <> ", operator: :" <> binary_part(op, 36, byte_size(op) - 36) else "" end
+          _ -> ""
+        end
+      "Protocol.UndefinedError" ->
+        case String.split(m, "\n\nGot value:\n\n    ", [parts: 2]) do
+          [head, v] ->
+            case String.split(head, " not implemented for ", [parts: 2]) do
+              [named, _] -> if String.starts_with?(named, "protocol ") and String.ends_with?(v, "\n") do "protocol: " <> binary_part(named, 9, byte_size(named) - 9) <> ", value: " <> String.replace(binary_part(v, 0, byte_size(v) - 1), "\n    ", "\n") <> ", description: \"\"" else "" end
+              _ -> ""
+            end
+          _ -> ""
+        end
+      "System.EnvError" ->
+        lead = "could not fetch environment variable "
+        tail = " because it is not set"
+        if String.starts_with?(m, lead) and String.ends_with?(m, tail) do "env: " <> binary_part(m, byte_size(lead), byte_size(m) - byte_size(lead) - byte_size(tail)) else "" end
       "Enum.OutOfBoundsError" ->
         case String.split(m, " when traversing enumerable ", [parts: 2]) do
           [at, held] -> if String.starts_with?(at, "out of bounds error at position ") do "enumerable: " <> held <> ", index: " <> binary_part(at, 32, byte_size(at) - 32) <> ", message: nil" else "" end
@@ -1107,9 +1145,9 @@
 # inspect of what a rescue arm's name holds, as Elixir writes the exception
 # (AlchemTyping.rescued_inspect): %RuntimeError{message: "boom"}, or the
 # exception of a failure of the runtime; and IO.inspect of it.
-#: _rescued_inspect/1 needs _failed/1 _exception/1
+#: _rescued_inspect/1 needs _failed/1 _exception/1 _raised_fields/2
   def _rescued_inspect(m: string): string do
-    "%" <> Kernel._failed(m) <> "{message: " <> inspect(Kernel._exception(m)) <> "}"
+    Kernel._raised_fields(Kernel._failed(m), "message: " <> inspect(Kernel._exception(m)) <> "}")
   end
 #: _rescued_show/1 needs _rescued_inspect/1
   def _rescued_show(m: string): string do
@@ -1583,6 +1621,80 @@
       some(x) -> Map.get(m0, x, d)
       none -> d
     end
+  end
+# A range of dates where an enumerable is taken (AlchemTyping.dates_given):
+# the stream of its days.
+#: _date_range/2 needs Date.made/2
+  def _date_range(a: Date, b: Date): Date.Range do
+    Date.made(a, b)
+  end
+#: _date_range/3 needs Date.made/3
+  def _date_range(a: Date, b: Date, s: integer): Date.Range do
+    Date.made(a, b, s)
+  end
+#: _date_stream/1 needs Date.range/2 Date.range/3 Date.compare/2
+  def _date_stream(r: Date.Range): stream[Date] do
+    if r.step == 1 and Date.compare(r.first, r.last) != :gt do Date.range(r.first, r.last) else Date.range(r.first, r.last, r.step) end
+  end
+# A default that may be nil where the values are plain
+# (AlchemTyping.nil_default): the value, or the default as it is.
+#: _get_or/3
+  def _get_or(m0: map[k, v], key: k, d: option[v]): option[v] do
+    if Map.has_key?(m0, key) do Map.get(m0, key) else d end
+  end
+#: _keyword_or/3 needs Keyword.has_key?/2 Keyword.get/2
+  def _keyword_or(l: list[tuple[atom, v]], key: atom, d: option[v]): option[v] do
+    if Keyword.has_key?(l, key) do Keyword.get(l, key) else d end
+  end
+#: _at_or/3 needs Enum.at/2
+  def _at_or(l: list[a], i: integer, d: option[a]): option[a] do
+    case Enum.at(l, i) do
+      some(x) -> some(x)
+      none -> d
+    end
+  end
+#: _find_or/3 needs Enum.find/2
+  def _find_or(l: list[a], d: option[a], f: fn[a, boolean]): option[a] do
+    case Enum.find(l, f) do
+      some(x) -> some(x)
+      none -> d
+    end
+  end
+#: _first_or/2
+  def _first_or(l: list[a], d: option[a]): option[a] do
+    if l == [] do d else List.first(l) end
+  end
+#: _last_or/2
+  def _last_or(l: list[a], d: option[a]): option[a] do
+    if l == [] do d else List.last(l) end
+  end
+# Keys of which one may be nil, where no key of the map is
+# (AlchemTyping.nil_default): nil is none of them. Of atoms nil is the
+# atom it is, a key the map may have.
+#: _nil_take/2 needs _nil_keys/1 Map.take/2
+  def _nil_take(m0: map[k, v], keys: list[option[k]]): map[k, v] do
+    Map.take(m0, Kernel._nil_keys(keys))
+  end
+#: _nil_drop/2 needs _nil_keys/1 Map.drop/2
+  def _nil_drop(m0: map[k, v], keys: list[option[k]]): map[k, v] do
+    Map.drop(m0, Kernel._nil_keys(keys))
+  end
+#: _nil_keys/1 needs Enum.flat_map/2
+  def _nil_keys(keys: list[option[k]]): list[k] do
+    Enum.flat_map(keys, fn key ->
+      case key do
+        some(x) -> [x]
+        none -> []
+      end
+    end)
+  end
+#: _nil_take_atoms/2 needs _nil_atom/1 Map.take/2 Enum.map/2
+  def _nil_take_atoms(m0: map[atom, v], keys: list[option[atom]]): map[atom, v] do
+    Map.take(m0, Enum.map(keys, fn key -> Kernel._nil_atom(key) end))
+  end
+#: _nil_drop_atoms/2 needs _nil_atom/1 Map.drop/2 Enum.map/2
+  def _nil_drop_atoms(m0: map[atom, v], keys: list[option[atom]]): map[atom, v] do
+    Map.drop(m0, Enum.map(keys, fn key -> Kernel._nil_atom(key) end))
   end
 #: _nil_has_key/2
   def _nil_has_key(m0: map[k, v], key: option[k]): boolean do

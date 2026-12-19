@@ -1086,11 +1086,11 @@ def verify(compiler, part=None):
             assert (done.returncode, done.stdout, done.stderr) == (0, wanted, ''), done
             # Refused where they stand, with what to write: an operator
             # given a name that is always nil, which Elixir compiles and
-            # fails on when it runs, and a with whose guarded clause has
-            # its value on the line of its do.
+            # fails on when it runs; and File.stat asked for time: :posix,
+            # whose times are of another type than a File.Stat's here.
             refused = [('always', '    x = nil\n    IO.inspect(x + 1)\n', 'm.alc:4:16: x is always nil here, and nil + a value raises ArithmeticError in Elixir: give it a value, or leave the operation out where it is nil (case x do nil -> ...; v -> ... end)'),
                        ('ordered', '    x = nil\n    IO.inspect(x > 1)\n', 'm.alc:4:16: x is always nil here, and nil compared with > is ordered as the atom it is in Elixir, above every number and below every string, list and tuple: write the result, or compare a value'),
-                       ('with_inline', '    y = 5\n    r = with x when x > 1 <- y do x else _ -> 0 end\n    IO.inspect(r)\n', 'm.alc:4:9: a with whose clause has a guard takes its value on the lines after do, or as , do: value: write what follows do on a line of its own')]
+                       ('posix_stat', '    IO.inspect(File.stat!("m.alc", time: :posix).size)\n', 'm.alc:3:16: time: :posix gives a File.Stat whose times are integers, where a struct\'s field is of one type')]
             for name, text, said in refused:
                 _, done = program('refused-nil-' + name, 'defmodule M do\n  def main() do\n' + text + '  end\nend\n', ['check'], None)
                 assert done.returncode != 0 and said in done.stdout + done.stderr, (name, done.stdout, done.stderr)

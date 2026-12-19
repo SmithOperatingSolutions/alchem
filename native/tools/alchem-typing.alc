@@ -2144,7 +2144,7 @@ defmodule AlchemTyping do
           # (A function that may be nil, called, List.first(fs).(x), where
           # the call's arguments tell what it takes: the function, and for
           # nil Elixir's BadFunctionError, Kernel._present_fn.)
-          called = if String.starts_with?(want, "fn[") and String.contains?(want, "?") and String.starts_with?(t, "option[fn[") and fills_hint?(String.slice(t, 7, String.length(t) - 8), want) do String.slice(t, 7, String.length(t) - 8) else "" end
+          called = if String.starts_with?(want, "fn[") and String.starts_with?(t, "option[fn[") and (not String.contains?(want, "?") or fills_hint?(String.slice(t, 7, String.length(t) - 8), want)) do String.slice(t, 7, String.length(t) - 8) else "" end
           if called != "" and given == "" and present(c, e, "Kernel._present_fn") do ok({called, next}) else
           if given != "" do ok({given, next}) else
           if want != "" and t != want and not fills_hint?(t, want) do
@@ -2505,6 +2505,28 @@ defmodule AlchemTyping do
     end)
   end
   # The compiler is given the value an option holds, through f (-2).
+  # A range of dates, %Date.Range{}, given where another type is taken, an
+  # enumerable's: the stream of its days (Kernel._date_stream). Where a
+  # value of any type or the range itself is taken, it stays what it is.
+  def dated(c: Ctx, e: AlchemJson.J, t: string): string do
+    if t == "Date.Range" and present(c, e, "Kernel._date_stream") do "stream[Date]" else t end
+  end
+  def dates_given(c: Ctx, arg: AlchemJson.J, t: string, param: string, vars: list[string], b: map[string, string]): string do
+    if t != "Date.Range" or unify(param, t, vars, b) != none do t else
+      if present(c, arg, "Kernel._date_stream") do "stream[Date]" else t end
+    end
+  end
+  # A function that may be nil (fs[:name], List.first(fs)) given where a
+  # function is taken: the function, and for nil Elixir's BadFunctionError
+  # (Kernel._present_fn), raised before the call it is given to runs.
+  def fn_given(c: Ctx, arg: AlchemJson.J, t: string, param: string, vars: list[string], b: map[string, string]): option[map[string, string]] do
+    if not (String.starts_with?(t, "option[fn[") and String.starts_with?(param, "fn[")) do none else
+      case unify(param, String.slice(t, 7, String.length(t) - 8), vars, b) do
+        some(b1) -> if present(c, arg, "Kernel._present_fn") do some(b1) else none end
+        none -> none
+      end
+    end
+  end
   def present(c: Ctx, e: AlchemJson.J, f: string): boolean do
     # (A field read that starts where others do, x.l of x.l.v: how many
     # reads deep, which AlchemTagged.wrap_edits finds it by.)
@@ -5066,7 +5088,8 @@ defmodule AlchemTyping do
   def in_plain(c: Ctx, e: AlchemJson.J, scope: map[string, string], f: Flow): result[tuple[string, Flow], tuple[string, string]] do
     case ex(c, g(e, "Right"), scope, "", false, f) do
       error(s) -> error(s)
-      ok({collection, next}) ->
+      ok({collection0, next}) ->
+        collection = dated(c, g(e, "Right"), collection0)
         # A map whose keys are of several types is given as its pairs,
         # as Enum.member? is (keyed_read).
         if several_keyed?(collection) do present(c, g(e, "Right"), "Kernel._keyed_list") end
@@ -5244,12 +5267,12 @@ defmodule AlchemTyping do
   # as it is: keyed_map.)
   def indexed_whole?(collection: string): boolean do
     case map_parts(collection) do
-      some({_, v}) -> String.starts_with?(v, "option[") or String.starts_with?(v, "fn[")
+      some({_, v}) -> String.starts_with?(v, "option[")
       none -> false
     end
   end
   def keyed_map(c: Ctx, e: AlchemJson.J, v: string, f: Flow): result[tuple[string, Flow], tuple[string, string]] do
-    if String.starts_with?(v, "option[") or String.starts_with?(v, "fn[") do typed(v, f) else
+    if String.starts_with?(v, "option[") do typed(v, f) else
       note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), tx(e, "Kind"), -68))
       typed("option[" <> v <> "]", f)
     end
@@ -5611,7 +5634,8 @@ defmodule AlchemTyping do
                 else
                   case gathered_ex(c, guard, local, "", now) do
                     error(s) -> error(s)
-                    ok({source, next}) ->
+                    ok({source0, next}) ->
+                      source = dated(c, guard, source0)
                       # (A map whose keys are of several types: its pairs.)
                       if several_keyed?(source) do present(c, guard, "Kernel._keyed_list") end
                       case element(source) do
@@ -7738,10 +7762,15 @@ defmodule AlchemTyping do
           end
           case got do
             error(s) -> error(s)
-            ok({t, next}) ->
+            ok({t0, next}) ->
+              t = dates_given(c, arg, t0, param, vars, b)
               case unify(param, message_read(c, arg, t, param, vars, b), vars, b) do
                 some(b1) -> ok({b1, next})
-                none -> error(at(arg, "argument type mismatch for " <> what <> ": expected " <> instantiate(param, vars, b) <> ", found " <> t))
+                none ->
+                  case fn_given(c, arg, t, param, vars, b) do
+                    some(b1) -> ok({b1, next})
+                    none -> error(at(arg, "argument type mismatch for " <> what <> ": expected " <> instantiate(param, vars, b) <> ", found " <> t))
+                  end
               end
           end
       end
@@ -8280,12 +8309,103 @@ defmodule AlchemTyping do
         case never_found(c, e, scope, f) do
           some(done) -> done
           none ->
-            found = call_found(c, e, scope, want, st, f)
-            case found do
-              ok(_) -> found
-              error(_) -> nil_again(c, e, scope, want, st, f, found)
+            # (Date.range gives Elixir's %Date.Range{}: the compiler is given
+            # the library's function that makes one, where Date.range itself
+            # is the stream of the days to a program the checker has not read.)
+            if tx(e, "Name") == "Date.range" and length(its(e, "Args")) in [2, 3] and not Map.has_key?(c.functions, "Date.range") do note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), "Kernel._date_range", -4)) end
+            if posix_stat?(e) do fail(e, "time: :posix gives a File.Stat whose times are integers, where a struct's field is of one type and these are Erlang's {{year, month, day}, {hour, minute, second}}: leave the option out, and where the seconds are needed write NaiveDateTime.diff(NaiveDateTime.from_erl!(stat.mtime), ~N[1970-01-01 00:00:00])") else
+            case nil_default(c, e, scope0, want, st, f) do
+              some(done) -> done
+              none ->
+                found = call_found(c, e, scope, want, st, f)
+                case found do
+                  ok(_) -> found
+                  error(_) -> nil_again(c, e, scope, want, st, f, found)
+                end
+            end
             end
         end
+      end
+    end
+  end
+  # File.stat and its like asked for time: :posix where it is written.
+  def posix_stat?(e: AlchemJson.J): boolean do
+    if not (tx(e, "Name") in ["File.stat", "File.stat!", "File.lstat", "File.lstat!"]) or length(its(e, "Args")) != 2 do false else
+      Enum.any?(its(List.last(its(e, "Args"), e), "Args"), fn pair ->
+        case its(pair, "Args") ++ its(pair, "Children") do
+          [k, v] -> literal_atom(k) == "time" and literal_atom(v) == "posix"
+          _ -> false
+        end
+      end)
+    end
+  end
+  # A default that may be nil, Map.get(map, key, Enum.at(list, 5)), where
+  # the values are plain: Elixir gives the value or the default, nil with
+  # it, which is a value that may be nil. So are the keys Map.take and
+  # Map.drop are given where one of them may be nil: nil is no key of a
+  # map of plain keys. Each is the library's function that takes it so:
+  # the argument's index, what its type starts with, and the function.
+  def nil_given(key: string, atoms: boolean): tuple[integer, string, string] do
+    case key do
+      "Map.get/3" -> {2, "option[", "Kernel._get_or"}
+      "Keyword.get/3" -> {2, "option[", "Kernel._keyword_or"}
+      "Enum.at/3" -> {2, "option[", "Kernel._at_or"}
+      "Enum.find/3" -> {1, "option[", "Kernel._find_or"}
+      "List.first/2" -> {1, "option[", "Kernel._first_or"}
+      "List.last/2" -> {1, "option[", "Kernel._last_or"}
+      "Map.take/2" -> {1, "list[option[", if atoms do "Kernel._nil_take_atoms" else "Kernel._nil_take" end}
+      "Map.drop/2" -> {1, "list[option[", if atoms do "Kernel._nil_drop_atoms" else "Kernel._nil_drop" end}
+      _ -> {-1, "", ""}
+    end
+  end
+  def nil_default(c: Ctx, e: AlchemJson.J, scope: map[string, string], want: string, st: boolean, f: Flow): option[result[tuple[string, Flow], tuple[string, string]]] do
+    n = tx(e, "Name")
+    args = its(e, "Args")
+    key = n <> "/" <> Integer.to_string(length(args))
+    {i, _, _} = nil_given(key, false)
+    if i < 0 or Map.has_key?(c.functions, n) or Map.has_key?(c.functions, module_of_current(c) <> "." <> n) do none else
+      d = Enum.at(args, i, nojson())
+      case quietly(c, d, scope, "", f) do
+        none -> none
+        some(t) ->
+          {_, prefix, made} = nil_given(key, t == "list[option[atom]]")
+          if not String.starts_with?(t, prefix) or t == "option[atom]" do none else
+            # (The value is the call's without its default, of that type.)
+            short = if prefix == "option[" do AlchemJson.put(e, "Args", AlchemJson.J.list(List.delete_at(args, i))) else hd(args) end
+            # (Of plain values alone: where the values may be nil
+            # themselves the default is one of them.)
+            held = case quietly(c, hd(args), scope, "", f) do
+              some(m) ->
+                case map_parts(m) do
+                  some({k, v}) -> if prefix == "option[" do (if n == "Map.get" do v else "" end) else k end
+                  none ->
+                    case list_elem(m) do
+                      some(x) ->
+                        if n != "Keyword.get" do (if n == "Map.get" or prefix != "option[" do "" else x end) else
+                          case tuple_elems(x) do
+                            some(["atom", v]) -> v
+                            _ -> ""
+                          end
+                        end
+                      none -> ""
+                    end
+                end
+              none -> ""
+            end
+            fits = held != "" and t == prefix <> held <> (if prefix == "option[" do "]" else "]]" end) and (prefix != "option[" or quietly(c, short, scope, "", f) == some(t))
+            if not fits do none else
+              case ex(c, short, scope, "", false, f) do
+                error(stop) -> some(error(stop))
+                ok({m, next}) ->
+                  case ex(c, d, scope, "", false, next) do
+                    error(stop) -> some(error(stop))
+                    ok({_, after}) ->
+                      note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), made, -4))
+                      some(typed(m, after))
+                  end
+              end
+            end
+          end
       end
     end
   end
@@ -10898,7 +11018,7 @@ defmodule AlchemTyping do
             case empty_retry(c, arg, args, entry.name, scope, expected, now, gathered_ex(c, arg, scope, expected, now)) do
               error(s) -> error(s)
               ok({t0, next}) ->
-                t = message_built(c, arg, t0, ["list", "map", "set", "range"])
+                t = dated(c, arg, message_built(c, arg, t0, ["list", "map", "set", "range"]))
                 case element(t) do
                   none -> error(at(arg, entry.name <> " expects a list, map, set, stream or range here, found " <> t))
                   some(member) ->
@@ -10960,7 +11080,8 @@ defmodule AlchemTyping do
             got = if entry.name == "List.flatten" do flat_given(c, arg, i, got0) else got0 end
             case got do
               error(s) -> error(s)
-              ok({t, next}) ->
+              ok({t0, next}) ->
+                t = dates_given(c, arg, t0, param, vars, b)
                 case unify(param, flat_read(entry.name, i, message_read(c, arg, t, param, vars, b)), vars, b) do
                   some(b1) ->
                     # A step that emits nothing leaves c for the final
@@ -10980,7 +11101,11 @@ defmodule AlchemTyping do
                               some(b1) -> ok({b1, next})
                               none -> error(at(arg, "argument type mismatch for " <> entry.name <> ": expected " <> instantiate(param, vars, b) <> ", found " <> t <> to_list_hint(instantiate(param, vars, b), t)))
                             end
-                          none -> error(at(arg, "argument type mismatch for " <> entry.name <> ": expected " <> instantiate(param, vars, b) <> ", found " <> t <> to_list_hint(instantiate(param, vars, b), t)))
+                          none ->
+                            case fn_given(c, arg, t, param, vars, b) do
+                              some(b1) -> ok({b1, next})
+                              none -> error(at(arg, "argument type mismatch for " <> entry.name <> ": expected " <> instantiate(param, vars, b) <> ", found " <> t <> to_list_hint(instantiate(param, vars, b), t)))
+                            end
                         end
                     end
                 end
@@ -15677,10 +15802,6 @@ defmodule AlchemTyping do
     end
   end
   def case_statement(c: Ctx, s: AlchemJson.J, typ: string, scope: map[string, string], result: string, f: Flow): result[tuple[boolean, map[string, string], Flow], tuple[string, string]] do
-    # (A with of a guarded clause with its value on the line of its do.)
-    if tx(s, "With") == "inline" do error(at(s, "a with whose clause has a guard takes its value on the lines after do, or as , do: value: write what follows do on a line of its own")) else case_statement_of(c, s, typ, scope, result, f) end
-  end
-  def case_statement_of(c: Ctx, s: AlchemJson.J, typ: string, scope: map[string, string], result: string, f: Flow): result[tuple[boolean, map[string, string], Flow], tuple[string, string]] do
     otherwise = tx(s, "Name") == "with-else"
     if tx(s, "Name") == "receive" and typ == message_type() do after_atoms_noted(c, s) end
     # (Arms written as Elixir's over an option: option_arms.)

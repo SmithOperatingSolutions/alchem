@@ -2425,6 +2425,8 @@ ins_items:
 1:
  cmp eax,22
  je 3f
+ cmp eax,14
+ je ins_switch_items
  cmp eax,3
  jne 5f
  mov r9d,1
@@ -2483,6 +2485,137 @@ ins_items:
 5:
  xor r8d,r8d
  jmp ins_pairs
+# A list of {key, value} tuples whose keys are of several types (a union
+# without a name, each variant one value written alone) is a keyword list
+# where every key is an atom, true and false among them, and none a
+# module's: [a: 1, true: 2]. RSI is the tuple's node, RDX its body, RDI the
+# items, 16 bytes apart, RCX how many; anything else is written as items.
+ins_switch_items:
+ test rcx,rcx
+ jnz 1f
+ xor r8d,r8d
+ jmp ins_pairs
+1:
+ push rsi
+ push rcx
+ lea rsi,[rdx+1]
+ cmp byte ptr [rsi+2],35
+ jne 1f
+ mov rsi,[rsi+8]
+1:
+ lea rax,[rsi+3]
+ cmp word ptr [rsi],0
+ jne 1f
+ lea rax,[rsi+7]
+1:
+ mov rsi,rax
+ call ins_count
+ lea r8,[rsi+rcx]
+ pop rcx
+ pop rsi
+ push rdi
+ push rcx
+ push rsi
+2:
+ mov rsi,[rdi]
+ mov rsi,[rsi+8]
+ call ins_switch_key
+ test eax,eax
+ jz 7f
+ add rdi,16
+ dec rcx
+ jnz 2b
+ pop rsi
+ pop rcx
+ pop rdi
+ movzx eax,word ptr [rdx+1]
+ lea rsi,[rdx+rax+1]
+ push r8
+ push rdi
+ push rcx
+ push rsi
+6:
+ call ins_spend
+ test eax,eax
+ jz 9f
+ mov rsi,[rsp+16]
+ mov rsi,[rsi]
+ mov rsi,[rsi+8]
+ mov r8,[rsp+24]
+ call ins_switch_key
+ cmp eax,2
+ je 3f
+ mov rsi,[rsi+16]
+ call ins_key
+ jmp 4f
+3:
+ mov rax,[rsi+16]
+ lea rsi,[rip+ins_true_key]
+ mov ecx,6
+ test rax,rax
+ jnz 3f
+ lea rsi,[rip+ins_false_key]
+ mov ecx,7
+3:
+ call ins_text
+4:
+ mov rdi,[rsp+16]
+ mov rdi,[rdi]
+ mov rdi,[rdi+16]
+ mov rsi,[rsp]
+ call ins
+ add qword ptr [rsp+16],16
+ dec qword ptr [rsp+8]
+ jz 9f
+ lea rsi,[rip+ins_comma]
+ mov ecx,2
+ call ins_text
+ jmp 6b
+9:
+ add rsp,32
+ ret
+7:
+ pop rsi
+ pop rcx
+ pop rdi
+ xor r8d,r8d
+ jmp ins_pairs
+# EAX 1 when the union value at RSI (its variants' count at R8) is an atom
+# that is no module's, 2 when it is true or false, 0 for any other. R9, R10
+# and R11 are used.
+ins_switch_key:
+ mov r9,[rsi+8]
+ test r9,r9
+ js 8f
+ call ins_sum_record
+ cmp byte ptr [rax],0
+ jne 8f
+ cmp byte ptr [rax+1],1
+ jne 8f
+ movzx r10d,byte ptr [rax+4]
+ cmp r10d,35
+ jne 1f
+ mov r10,[rax+10]
+ movzx r10d,byte ptr [r10+2]
+1:
+ cmp r10d,3
+ je 2f
+ cmp r10d,22
+ jne 8f
+ push rsi
+ mov rsi,[rsi+16]
+ call ins_prefixed
+ pop rsi
+ test eax,eax
+ jnz 8f
+ mov eax,1
+ ret
+2:
+ mov eax,2
+ ret
+8:
+ xor eax,eax
+ ret
 # A list of results is written as a keyword list, as Elixir writes
 # [ok: 1, error: "bad"]: each {:ok, value} or {:error, reason} as its tag,
 # a key, and its value. RSI is the result's node, RDI the items, 16 bytes
@@ -2732,6 +2865,18 @@ ins_struct:
  pop rdi
  je ins_requirement
 7:
+# A range of dates is written as the call that makes it, as Elixir writes
+# it: Date.range(~D[2024-01-01], ~D[2024-01-03]), with a step that is not 1
+# after them.
+ cmp byte ptr [rdx],10
+ jne 7f
+ cmp dword ptr [rdx+1],0x65746144
+ jne 7f
+ cmp dword ptr [rdx+5],0x6e61522e
+ jne 7f
+ cmp word ptr [rdx+9],0x6567
+ je ins_date_range
+7:
 # The fields Elixir leaves out of a library struct, a bit each by the
 # field's index: a URI's authority that is nil (URI.parse keeps the raw
 # authority; URI.new and a relative path have none), a Version's pre that
@@ -2858,6 +3003,43 @@ ins_requirement:
  lea rsi,[rip+ins_requirement_end]
  mov ecx,2
  jmp ins_text
+# Its first and last dates are its first two fields, of one node, and its
+# step the third.
+ins_date_range:
+ push rdi
+ lea rsi,[rdx+11]
+ call ins_count
+ call ins_count
+ add rsi,rcx
+ push rsi
+ lea rsi,[rip+ins_date_range_call]
+ mov ecx,11
+ call ins_text
+ mov rdi,[rsp+8]
+ mov rdi,[rdi+8]
+ mov rsi,[rsp]
+ call ins
+ lea rsi,[rip+ins_comma]
+ mov ecx,2
+ call ins_text
+ mov rdi,[rsp+8]
+ mov rdi,[rdi+16]
+ mov rsi,[rsp]
+ call ins
+ pop rsi
+ pop rdi
+ mov rdi,[rdi+24]
+ cmp rdi,1
+ je 1f
+ push rdi
+ lea rsi,[rip+ins_comma]
+ mov ecx,2
+ call ins_text
+ pop rdi
+ call ins_int
+1:
+ mov al,41
+ jmp ins_char
 # The library's Duration (37) as Elixir writes it: %Duration{hour: 2}, of
 # its seven whole amounts after the struct's count only those that are not
 # zero, then the microseconds, the address of the pair {value, precision},
@@ -3292,6 +3474,7 @@ ins_letters: .ascii "DTNU"
 ins_datetime: .ascii "#DateTime<"
 ins_date_new: .ascii "Date.new!("
 ins_naive_new: .ascii "NaiveDateTime.new!("
+ins_date_range_call: .ascii "Date.range("
 ins_requirement_name: .ascii "Version.Requirement"
 ins_requirement_call: .ascii "Version.parse_requirement!(\""
 ins_requirement_end: .ascii "\")"
