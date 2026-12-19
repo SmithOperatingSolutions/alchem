@@ -886,14 +886,13 @@
       error(_) -> Binary.Fetched__tagged.error__0
     end
   end
-# inspect's text of a version or a requirement as Elixir writes them: a
-# version without the pre-release and the build it does not have, a
-# requirement as the call that makes it; and of a map whose keys are true
-# and false, which Elixir writes as it writes atoms, %{false: 1, true: 2}.
-#: _version_text/1 needs String.replace/3 _requirement_text/1 _raised_texts/1
+# inspect's text where the runtime's is not yet Elixir's (a version and a
+# requirement are: spec/integer-parse-x86_64.s, ins_struct): of a map whose
+# keys are true and false, which Elixir writes as it writes atoms,
+# %{false: 1, true: 2}, and of a rescued exception (_raised_texts).
+#: _version_text/1 needs String.replace/3 _raised_texts/1
   def _version_text(s: string): string do
-    keyed = String.replace(String.replace(s, "false => ", "false: "), "true => ", "true: ")
-    Kernel._raised_texts(Kernel._requirement_text(String.replace(String.replace(keyed, ", pre: []", ""), ", build: nil", "")))
+    Kernel._raised_texts(String.replace(String.replace(s, "false => ", "false: "), "true => ", "true: "))
   end
 # A failure rescued as a name whose value leaves the arm, as Elixir's
 # exception of it: the module of its kind, as e.__struct__, and its
@@ -959,13 +958,15 @@
   end
 # The struct of a rescued exception of the runtime whose kind has fields
 # besides its message, as Elixir writes it: KeyError's key and term,
-# CaseClauseError's term and FunctionClauseError's module, function and
-# arity, read back from the message the runtime gave (rest: message:
+# CaseClauseError's term, FunctionClauseError's module, function and
+# arity, Enum.OutOfBoundsError's enumerable and index, the version or
+# requirement of Version's two and URI.Error's action, reason and part,
+# read back from the message the runtime gave (rest: message:
 # "..."} and what follows, as inspect wrote it). Any other as it is.
 #: _raised_fields/2 needs String.starts_with?/2 Kernel.binary_part/3 IO._string_end/2 _unescaped/3 _raised_held/2
   def _raised_fields(kind: string, rest: string): string do
     plain = "%" <> kind <> "{" <> rest
-    if not (kind in ["KeyError", "CaseClauseError", "FunctionClauseError"]) or not String.starts_with?(rest, "message: \"") do plain else
+    if not (kind in ["KeyError", "CaseClauseError", "FunctionClauseError", "Enum.OutOfBoundsError", "Version.InvalidVersionError", "Version.InvalidRequirementError", "URI.Error"]) or not String.starts_with?(rest, "message: \"") do plain else
       body = binary_part(rest, 9, byte_size(rest) - 9)
       e = IO._string_end(body, 1)
       held = Kernel._raised_held(kind, Kernel._unescaped(binary_part(body, 1, e - 2), 0, ""))
@@ -983,6 +984,22 @@
       "CaseClauseError" ->
         lead = "no case clause matching:\n\n    "
         if String.starts_with?(m, lead) and String.ends_with?(m, "\n") do "term: " <> String.replace(binary_part(m, byte_size(lead), byte_size(m) - byte_size(lead) - 1), "\n    ", "\n") else "" end
+      "Enum.OutOfBoundsError" ->
+        case String.split(m, " when traversing enumerable ", [parts: 2]) do
+          [at, held] -> if String.starts_with?(at, "out of bounds error at position ") do "enumerable: " <> held <> ", index: " <> binary_part(at, 32, byte_size(at) - 32) <> ", message: nil" else "" end
+          _ -> ""
+        end
+      "Version.InvalidVersionError" -> if String.starts_with?(m, "invalid version: ") do "version: " <> binary_part(m, 17, byte_size(m) - 17) else "" end
+      "Version.InvalidRequirementError" -> if String.starts_with?(m, "invalid requirement: ") do "requirement: " <> binary_part(m, 21, byte_size(m) - 21) else "" end
+      "URI.Error" ->
+        case String.split(m, " due to reason ", [parts: 2]) do
+          [did, why] ->
+            case String.split(why, ": ", [parts: 2]) do
+              [reason, part] -> if String.starts_with?(did, "cannot ") do "action: :" <> binary_part(did, 7, byte_size(did) - 7) <> ", reason: :" <> reason <> ", part: " <> part else "" end
+              _ -> ""
+            end
+          _ -> ""
+        end
       _ ->
         lead = "no function clause matching in "
         if not String.starts_with?(m, lead) do "" else
@@ -1013,15 +1030,6 @@
         n = Sys.byte(Sys.addr(s) + i + 1)
         Kernel._unescaped(s, i + 2, done <> (if n == 110 do "\n" else (if n == 116 do "\t" else binary_part(s, i + 1, 1) end) end))
       else Kernel._unescaped(s, i + 1, done <> binary_part(s, i, 1)) end
-    end
-  end
-#: _requirement_text/1 needs _requirement_text/1 IO._string_end/2 Kernel.binary_part/3 Enum.join/2
-  def _requirement_text(s: string): string do
-    parts = String.split(s, "%Version.Requirement{source: ")
-    if tl(parts) == [] do s else
-      rest = Enum.join(tl(parts), "%Version.Requirement{source: ")
-      e = IO._string_end(rest, 1)
-      hd(parts) <> "Version.parse_requirement!(" <> binary_part(rest, 0, e) <> ")" <> Kernel._requirement_text(binary_part(rest, e + 1, byte_size(rest) - e - 1))
     end
   end
 # Elixir's Process.sleep gives :ok (AlchemTyping.slept).

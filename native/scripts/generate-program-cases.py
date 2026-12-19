@@ -33,8 +33,11 @@ each to DIR. A different result or exception type fails the run, as does a case 
 fails where Elixir gives a value, or the other way round; a case where both
 fail and only the message differs, or an integer past 64 bits fails in
 alchem where Elixir's grows (a documented difference), is shown and does
-not fail it. What ALCHEM refuses is not compared, and neither is a case
-that is no Elixir program.
+not fail it: each differing case is run once more with alchem, its rescues
+letting a failure of the 64-bit range through, so that such a failure is
+found where it was raised, whether it ended the case, was rescued, or came
+before the failure Elixir reports. What ALCHEM refuses is not compared,
+and neither is a case that is no Elixir program.
 
 The answers the gate holds the cases to are not the pinned compiler's:
 scripts/record-program-cases.py records them afterwards, from Elixir where
@@ -437,9 +440,23 @@ class Make:
                 return lines
 
 
-def program(cases, kinds=False):
-    """The program of [(number, lines)], and for each line the case it is of."""
-    out = ['defmodule Cases do'] + PRELUDE.split('\n')
+# What alchem's failures say where a value leaves its integer's 64 bits,
+# or an amount of days or of time what its clock counts in them: Elixir's
+# integer grows there (docs/elixir-parity.md).
+RANGE_FAILURES = ('integer overflow', 'the amount to add is out of range', 'the number of days to add is out of range', 'the duration is out of range')
+# For range_failed: a rescue of a case hands what it rescued to this, which
+# fails again with a failure of the 64-bit range and lets any other be.
+PROBE = '  def ranged__(m: string): tuple[] do\n    if m in [' + ', '.join(json.dumps(m) for m in RANGE_FAILURES) + '] do raise(m) end\n    {}\n  end\n'
+RESCUE_ANY = re.compile(r'\brescue(\s+)_\s*->')
+
+
+def program(cases, kinds=False, probed=False):
+    """The program of [(number, lines)], and for each line the case it is of.
+    probed: with each rescue of a case letting a failure of the 64-bit
+    range through (range_failed)."""
+    if probed:
+        cases = [(number, [RESCUE_ANY.sub(r'rescue\1e__ ->\1ranged__(Exception.message(e__))\1', line) for line in lines]) for number, lines in cases]
+    out = ['defmodule Cases do'] + (PRELUDE + (PROBE if probed else '')).split('\n')
     of = {}
     for number, lines in cases:
         first = len(out)
@@ -470,7 +487,12 @@ def command(tool, verb, text, *more, timeout=300):
 
 def taken(pinned, cases, refused=None, kinds=False):
     """The cases the pinned compiler takes, and what it prints for each. Those
-    its check refuses are added to refused, when given."""
+    its check refuses are added to refused, when given. A refusal that names
+    no line of a case (one without a place, or at a line of no case) is
+    found by halves, as a case that ends the program is: the one case it is
+    of is refused, and the others of its hundred are kept. They were all
+    left out before, a hundred at a time, which is what moved the share of
+    cases that are programs from seed to seed."""
     cases = list(cases)
     for _ in range(4 * len(cases)):
         text, of = program(cases, kinds)
@@ -480,7 +502,13 @@ def taken(pinned, cases, refused=None, kinds=False):
         m = re.search(r'm\.alc:(\d+):', said)
         number = of.get(int(m.group(1))) if m else None
         if number is None:
-            return [], {}
+            if len(cases) == 1:
+                if refused is not None:
+                    refused.extend(cases)
+                return [], {}
+            half = len(cases) // 2
+            (a, x), (b, y) = taken(pinned, cases[:half], refused, kinds), taken(pinned, cases[half:], refused, kinds)
+            return a + b, {**x, **y}
         if refused is not None:
             refused.extend(c for c in cases if c[0] == number)
         cases = [c for c in cases if c[0] != number]
@@ -533,6 +561,56 @@ def refusal(alchem, pinned, case):
     return case[0], case[1], f'status {wanted[0]}: {wanted[2].strip()[:300]}', f'status {got[0]}: {got[2].strip()[:300]}'
 
 
+# The share of the cases made that must be programs. Six in ten are, seed
+# after seed, now that a refusal without a place costs one case and not its
+# hundred; a generator that has stopped making programs, or a command that
+# has stopped taking them, gives next to none. The bound stands well under
+# what a seed gives, so that it tells the two apart and no seed trips it.
+ENOUGH = 3
+
+
+def enough(programs, count, who):
+    """Ends the run where too few of the count cases made are programs."""
+    if programs * ENOUGH < count:
+        raise SystemExit(f'{programs} of {count} cases are programs, fewer than one in {ENOUGH}: the generator or {who} is at fault')
+
+
+def taken_examples():
+    """taken with a command that stands for the compiler: its check refuses
+    the text POISON without naming a line, and a line that holds REFUSED by
+    that line; its run answers each case with its number."""
+    tool = ('#!/usr/bin/env python3\nimport re, sys\ntext = open(sys.argv[-1]).read()\nlines = text.split("\\n")\n'
+            'if "POISON" in text:\n    print("E_COMPILE: invalid or unsupported program"); sys.exit(1)\n'
+            'named = [i + 1 for i, line in enumerate(lines) if "REFUSED" in line]\n'
+            'if named:\n    print(f"{sys.argv[-1]}:{named[0]}:5: refused"); sys.exit(1)\n'
+            'if sys.argv[1] == "run":\n    print("\\n".join(f"{n} \\"c{n}\\"" for n in re.findall(r"shown\\((\\d+), fn", text)) + "\\nend")\n')
+    with tempfile.TemporaryDirectory(prefix='alchem-programs-tool-') as top:
+        path = Path(top) / 'tool'
+        path.write_text(tool)
+        path.chmod(0o700)
+        cases = [(n, ['"POISON"' if n in (3, 90) else '"REFUSED"' if n == 50 else f'"{n}"']) for n in range(100)]
+        refused = []
+        kept, answered = taken(path, cases, refused)
+        # The two cases without a place and the one with a line are refused,
+        # each alone; the other 97 are kept and answered.
+        assert sorted(c[0] for c in refused) == [3, 50, 90], sorted(c[0] for c in refused)
+        assert [c[0] for c in kept] == [n for n in range(100) if n not in (3, 50, 90)], len(kept)
+        assert answered == {str(n): f'"c{n}"' for n, _ in kept}
+        assert taken(path, [(1, ['"POISON"'])]) == ([], {})
+    # The bound: what the seeds give passes, a generator that makes next to
+    # nothing does not, and the share that tripped the old bound of a half
+    # (1,498 of 3,000) passes.
+    for programs in (3000, 1803, 1498, 1000):
+        enough(programs, 3000, 'alchem')
+    for programs in (999, 100, 0):
+        try:
+            enough(programs, 3000, 'alchem')
+        except SystemExit as stopped:
+            assert 'fewer than one in 3' in str(stopped)
+        else:
+            raise AssertionError(programs)
+
+
 def batches(pinned, count, seed, refused=None, kept=False):
     functions = library(None if kept else pinned)
     def one(k):
@@ -548,7 +626,24 @@ def failure_kind(answer):
     return match[1] if match else None
 
 
-def sorted_differences(differ, recorder=None):
+def range_failed(alchem, differ):
+    """The numbers of the cases of differ, each (number, lines, ...), in
+    whose run alchem raised a failure of the 64-bit range (RANGE_FAILURES):
+    each case is run alone, as the program of the search but that a rescue
+    of the case raises such a failure again, so that it ends the case
+    wherever it was raised: where it ended the case before, where a rescue
+    took it and gave another value, and where it came before the failure
+    Elixir reports. A case that is no program so, or ends otherwise, is not
+    among them."""
+    wanted = {json.dumps(f'failed: RuntimeError: {m}') for m in RANGE_FAILURES}
+    def one(d):
+        status, out, _ = command(alchem, 'run', program([(d[0], d[1])], kinds=True, probed=True)[0])
+        return status == 0 and out.endswith('end\n') and answers(out).get(str(d[0])) in wanted
+    with ThreadPoolExecutor(os.cpu_count() or 4) as pool:
+        return {d[0] for d, found in zip(differ, pool.map(one, differ)) if found}
+
+
+def sorted_differences(differ, recorder=None, alchem=None):
     """(the cases that give another value, those shown and no failure of
     the run) of differ, each (number, lines, Elixir's answer, alchem's).
     Where both fail and only what they say differs, the case is a message
@@ -559,7 +654,11 @@ def sorted_differences(differ, recorder=None):
     whose answer in Elixir holds an integer past 64 bits, which alchem never
     makes: what it gives instead is what the overflow led to, as a try's
     rescue that gives another value where Enum.sum or Enum.product went
-    past 64 bits."""
+    past 64 bits. With alchem, the command, the cause is looked for and
+    not read from the answers: a case in whose run alchem raised a failure
+    of the 64-bit range (range_failed) is that difference, whatever the
+    two answers are; one in whose run it raised none is not, and stays
+    another value unless its answers alone say otherwise."""
     said = [d for d in differ if failure_kind(d[2]) and failure_kind(d[2]) == failure_kind(d[3])]
     said += [d for d in differ if d not in said and (d[3] == '"failed: RuntimeError: integer overflow"' or (not failure_kind(d[2]) and past_64_bits(d[2])))]
     if recorder:
@@ -567,6 +666,9 @@ def sorted_differences(differ, recorder=None):
                       and re.search(r'Enum\.(?:sum|product)\b', '\n'.join(lines))]
         replay = recorder.elixir_answers(candidates, replay=True, kinds=True)
         said += [d for d in differ if d not in said and replay.get(str(d[0])) == ('gave', d[3])]
+    if alchem:
+        ranged = range_failed(alchem, [d for d in differ if d not in said])
+        said += [d for d in differ if d not in said and d[0] in ranged]
     return [d for d in differ if d not in said], said
 
 
@@ -576,7 +678,7 @@ def past_64_bits(answer):
     return any(not -2 ** 63 <= int(n) <= 2 ** 63 - 1 for n in re.findall(r'(?<![\w.])-?\d+(?![\w.])', str(answer or '')))
 
 
-def sorted_examples(recorder):
+def sorted_examples(recorder, alchem=None):
     kind = (12, [], '"failed: ArgumentError: same"', '"failed: RuntimeError: same"')
     zone = (13, [], '"failed: ArgumentError: cannot build datetime"', '"failed: RuntimeError: unknown time zone"')
     assert sorted_differences([kind, zone]) == ([kind, zone], [])
@@ -593,6 +695,31 @@ def sorted_examples(recorder):
     wrong = (10, hidden[1], '"1"', '"2"')
     safe = (11, ['inspect(try do rem(Enum.product([3, 4]), 7) rescue _ -> 0 end)'], '"5"', '"0"')
     assert sorted_differences([hidden, wrong, safe], recorder) == ([wrong, safe], [hidden])
+    if alchem:
+        # A failure of the 64-bit range is found where alchem raised it. One
+        # a rescue took, of which neither answer shows a thing:
+        taken = (20, ['inspect((try do\n      (-7 * 9223372036854775807)\n    rescue\n      _ -> Integer.gcd(-7, 5)\n    end) > 0)'], '"false"', '"true"')
+        # one inside another rescue, and written on one line:
+        nested = (21, ['inspect((try do (try do rem(Integer.pow(7, 1000), 5) rescue _ -> 3 end) rescue _ -> 2 end))'], '"1"', '"3"')
+        # an amount of time or of days out of range before the failure
+        # Elixir reports:
+        before = (22, ['inspect(NaiveDateTime.before?(NaiveDateTime.add(~N[2026-01-05 13:04:05], 9223372036854775807), NaiveDateTime.from_iso8601!("x")))'],
+                  '"failed: ArgumentError: cannot parse \\"x\\" as naive datetime, reason: :invalid_format"', '"failed: RuntimeError: the amount to add is out of range"')
+        days = (23, ['inspect(Date.add(~D[2024-02-29], 9223372036854775807) == Date.from_iso8601!("x"))'],
+                '"failed: ArgumentError: cannot parse \\"x\\" as date, reason: :invalid_format"', '"failed: RuntimeError: the number of days to add is out of range"')
+        # But another value where nothing left the range stays one: with a
+        # rescue that took another failure, with no rescue, and where the
+        # two fail differently for another reason.
+        other = (24, ['inspect((try do\n      String.to_integer("x")\n    rescue\n      _ -> 7\n    end))'], '"7"', '"8"')
+        small = (25, ['inspect((-7 * 3))'], '"-21"', '"21"')
+        kinds = (26, ['inspect(String.to_integer("x"))'], '"failed: ArgumentError: not an integer"', '"failed: RuntimeError: not an integer"')
+        examples = [taken, nested, before, days, other, small, kinds]
+        assert range_failed(alchem, examples) == {20, 21, 22, 23}, range_failed(alchem, examples)
+        assert sorted_differences(examples, recorder, alchem) == ([other, small, kinds], [taken, nested, before, days])
+        # Without the command the answers alone are read, as before.
+        assert sorted_differences([taken, before, other]) == ([taken, before, other], [])
+        # The rescues of a program are as they were unless it is probed.
+        assert 'ranged__' not in program([(20, taken[1])], kinds=True)[0] and program([(20, taken[1])], kinds=True, probed=True)[0].count('ranged__(Exception.message(e__))') == 1
     # The option return annotation converts a fetch even through tap.
     tapped = 'inspect(apply_to(5, fn(v1: integer): option[integer] do (Enum.fetch([-1], v1) |> tap(fn _ -> nil end)) end))'
     plain = tapped.replace('fn(v1: integer): option[integer] do', 'fn v1 ->')
@@ -621,7 +748,8 @@ def against_elixir(alchem, count, seed, keep=None):
     recorder = module_from_spec(spec)
     spec.loader.exec_module(recorder)
     recorder.elixir_version()
-    sorted_examples(recorder)
+    sorted_examples(recorder, alchem)
+    taken_examples()
     made = batches(alchem, count, seed, kept=True)
     cases = [case for part, _ in made for case in part]
     given = {n: text for _, answers in made for n, text in answers.items()}
@@ -630,10 +758,9 @@ def against_elixir(alchem, count, seed, keep=None):
         found = {n: f for part in pool.map(lambda part: recorder.elixir_answers(part, kinds=True), parts) for n, f in part.items()}
     asked = [(n, lines) for n, lines in cases if found.get(str(n), ('', ''))[0] == 'gave']
     differ = sorted([(n, lines, found[str(n)][1], given.get(str(n))) for n, lines in asked if given.get(str(n)) != found[str(n)][1]], key=lambda d: sum(map(len, d[1])))
-    wrong, said = sorted_differences(differ, recorder)
+    wrong, said = sorted_differences(differ, recorder, alchem)
     print(f'{len(cases)} of {count} cases are programs alchem takes; {len(asked)} of them are Elixir programs; {len(wrong)} give another value or exception type, and {len(said)} differ in wording or integer range')
-    if len(cases) * 2 < count:
-        raise SystemExit('fewer than half are programs: the generator or alchem is at fault')
+    enough(len(cases), count, 'alchem')
     for n, lines, wanted, got in wrong + said:
         print(f'--- {n}')
         print('\n'.join(lines))
@@ -668,8 +795,7 @@ def main():
         print(f'{total} of {count} cases are programs; {len(found)} differ')
         print(f'{len(refused)} cases are refused by the pinned check; {len(told)} of them are refused otherwise')
         found += told
-        if total * 2 < count:
-            raise SystemExit('fewer than half are programs: the generator or the pinned command is at fault')
+        enough(total, count, 'the pinned command')
         found.sort(key=lambda d: sum(map(len, d[1])))
         for n, lines, wanted, got in found:
             print(f'--- {n}')
@@ -683,8 +809,7 @@ def main():
     alchem, count = Path(args.write[0]).resolve(), int(args.write[1])
     made = [m for m in batches(pinned, count, args.seed) if m[0]]
     total = sum(len(cases) for cases, _ in made)
-    if total * 2 < count:
-        raise SystemExit('fewer than half are programs: the generator or the pinned command is at fault')
+    enough(total, count, 'the pinned command')
     with ThreadPoolExecutor(os.cpu_count() or 4) as pool:
         found = [d for part in pool.map(lambda m: differing(alchem, *m), made) for d in part]
     wrong = [d for d in found if 'E_COMPILE' not in (d[3] or '')]

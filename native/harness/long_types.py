@@ -36,8 +36,9 @@ def source(v):
 
 # What inspect writes of a value is how the program writes it, as far as
 # Elixir's limit goes: 200 elements of collections (struct fields, tuple
-# parts, list elements, a variant's fields, an option's value), one budget
-# for the whole value, then ... for the rest.
+# parts, list elements, a variant's fields), one budget for the whole
+# value, then ... for the rest. A value that may be nil is written as the
+# value alone and counts as it does, as Elixir's.
 def shown(v,budget=None):
     left=[200] if budget is None else budget
     def items(values,each=lambda x:shown(x,left)):
@@ -52,7 +53,7 @@ def shown(v,budget=None):
         # whole: one element of what holds it, whatever the limit has left
         return charlists('['+', '.join(str(x) for x in v)+']')
     if isinstance(v,list):return '['+items(v)+']'
-    if v[0]=='some':return 'some('+items([v[1]])+')'
+    if v[0]=='some':return 'some('+shown(v[1],left)+')'
     if v[0]=='tuple':return '{'+items(v[1])+'}'
     if v[0]=='struct':return '%'+v[1]+'{'+items(v[2],lambda f:f'{f[0]}: {shown(f[1],left)}')+'}'
     return v[1]+'.'+v[2]+('('+items(v[3])+')' if v[3] else '')

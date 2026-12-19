@@ -397,6 +397,39 @@ def optioned(value):
     return value
 
 
+FAR_DATE = re.compile(r'Date\.new!\((-?\d+), (-?\d+), (-?\d+)\)')
+FAR_NAIVE = re.compile(r'NaiveDateTime\.new!\((-?\d+), (-?\d+), (-?\d+), (-?\d+), (-?\d+), (-?\d+), \{(-?\d+), (-?\d+)\}\)')
+FAR_UTC = re.compile(r'#DateTime<(-?\d{5,}-[^<> ]+ [^<> ]+Z)>')
+
+
+def padded(value, width):
+    """An integer in at least width characters, zeros after its sign, as
+    the reference wrote the fields of a date (Go's %0Nd)."""
+    return ('-' if value < 0 else '') + str(abs(value)).rjust(width - (value < 0), '0')
+
+
+def sigiled(text):
+    """What alchem prints, str or bytes, with its dates of a year of more
+    than four digits written as the reference wrote them, in a sigil. Elixir
+    has no sigil for such a year, and inspect writes what Elixir does: the
+    call that makes the date, Date.new!(10000, 1, 1) and
+    NaiveDateTime.new!(10000, 1, 1, 0, 0, 0, {0, 0}), and a UTC DateTime as
+    #DateTime<10000-01-01 00:00:00Z>. A gate that holds the reference's
+    text of dates moved that far (harness/speed.py) compares it with this.
+    The microseconds were written as the first precision characters, six at
+    most, of the value in six digits."""
+    if isinstance(text, bytes):
+        return sigiled(text.decode('utf-8', 'surrogateescape')).encode('utf-8', 'surrogateescape')
+    def day(year, month, date):
+        return f'{padded(year, 5 if year < 0 else 4)}-{padded(month, 2)}-{padded(date, 2)}'
+    def naive(found):
+        year, month, date, hour, minute, second, value, precision = map(int, found.groups())
+        fraction = '.' + padded(value, 6)[:min(precision, 6)] if precision > 0 else ''
+        return f'~N[{day(year, month, date)} {padded(hour, 2)}:{padded(minute, 2)}:{padded(second, 2)}{fraction}]'
+    text = FAR_DATE.sub(lambda found: '~D[' + day(*map(int, found.groups())) + ']', text)
+    return FAR_UTC.sub(lambda found: '~U[' + found.group(1) + ']', FAR_NAIVE.sub(naive, text))
+
+
 def elixir(text):
     """The reference's text, str or bytes, as Elixir writes its values."""
     if isinstance(text, bytes):
