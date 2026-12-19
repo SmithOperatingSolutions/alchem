@@ -167,9 +167,33 @@ LIBRARY = ROOT / 'harness/program-library.json.xz'
 DOCUMENTED = {'IO.ANSI.format', 'Enum.chunk_while'}
 
 
-def library(pinned):
+ASKED = r'''
+for line <- IO.stream(:stdio, :line) do
+  [full, arity] = String.split(String.trim(line), " ")
+  {name, modules} = List.pop_at(String.split(full, "."), -1)
+  module = if hd(modules) =~ ~r/^:/, do: String.to_atom(String.trim_leading(Enum.join(modules, "."), ":")), else: Module.concat(modules)
+  Code.ensure_loaded(module)
+  {name, arity} = {String.to_atom(name), String.to_integer(arity)}
+  unless function_exported?(module, name, arity) or macro_exported?(module, name, arity), do: IO.puts(line)
+end
+'''
+
+
+def own(functions):
+    """Those of the functions (name, parameter types, result type) Elixir
+    has not, by name and number of arguments, as Elixir itself says: the
+    library's own (Date.week_of_year/1, List.take/2, String.contains/2).
+    A case that calls one is no Elixir program, and inside a rescue it
+    would give Elixir's fallback and alchem the function's answer."""
+    asked = sorted({f'{full} {len(parameters)}' for full, parameters, _ in functions if '.' in full})
+    said = subprocess.run(['elixir', '-e', ASKED], input='\n'.join(asked) + '\n', capture_output=True, text=True, check=True).stdout.split('\n')
+    return {tuple(line.split()) for line in said if line.strip()}
+
+
+def library(pinned, elixir=False):
     """[(name, parameter types, result type)] of the functions used: from
-    the pinned command, or from LIBRARY where pinned is None."""
+    the pinned command, or from LIBRARY where pinned is None; with elixir,
+    without those Elixir has not (own)."""
     if pinned is None:
         modules = json.loads(lzma.decompress(LIBRARY.read_bytes()))
     else:
@@ -185,6 +209,9 @@ def library(pinned):
                 m = re.fullmatch(r'[^(]*\((.*)\) -> (.*)', signature)
                 if m and 'pid' not in signature and 'generator' not in signature and 'pattern' not in signature:
                     found.append((full, split_types(m.group(1)), m.group(2).strip()))
+    if elixir:
+        left = own(found)
+        found = [f for f in found if (f[0], str(len(f[1]))) not in left]
     return found
 
 
@@ -620,7 +647,7 @@ def taken_examples():
 
 
 def batches(pinned, count, seed, refused=None, kept=False):
-    functions = library(None if kept else pinned)
+    functions = library(None if kept else pinned, elixir=kept)
     def one(k):
         make = Make(f'{seed}/{k}', functions)
         return taken(pinned, [(k * BATCH + i, make.case()) for i in range(BATCH)], refused, kinds=kept)
@@ -775,6 +802,10 @@ def against_elixir(alchem, count, seed, keep=None):
     recorder.elixir_version()
     sorted_examples(recorder, alchem)
     taken_examples()
+    # Elixir has Date.add/2 and no Date.week_of_year/1, List.take/2 or
+    # one-argument DateTime.from_naive!.
+    probe = [('Date.add', ['Date', 'integer'], 'Date'), ('Date.week_of_year', ['Date'], 'integer'), ('List.take', ['list[a]', 'integer'], 'list[a]'), ('DateTime.from_naive!', ['NaiveDateTime'], 'DateTime'), ('String.contains?', ['string', 'string'], 'boolean')]
+    assert own(probe) == {('Date.week_of_year', '1'), ('List.take', '2'), ('DateTime.from_naive!', '1')}, own(probe)
     made = batches(alchem, count, seed, kept=True)
     cases = [case for part, _ in made for case in part]
     given = {n: text for _, answers in made for n, text in answers.items()}

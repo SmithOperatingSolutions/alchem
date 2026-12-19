@@ -7,6 +7,8 @@ defmodule PathJoin do
     IO.inspect(Path.expand(Path.join("/a/b", "../c")))
     IO.inspect(Path.dirname(Path.join("a/..", "b")))
     IO.inspect(Path.split(Path.join("a/.", "b")))
+    empty = Enum.drop([""], 1)
+    IO.inspect(try do Path.join(empty) rescue e in FunctionClauseError -> Exception.message(e) end)
   end
 end
 
