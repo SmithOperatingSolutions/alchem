@@ -1062,6 +1062,39 @@ def verify(compiler, part=None):
             _, done = program('atom_names', written, ['run'], None)
             assert (done.returncode, done.stdout, done.stderr) == (0, '{:\u00e9, :a@b, :<<>>, :"<|>", [\u00e9: 1, +: 2, a@b: 3, <<>>: 4, "::": 5, \u00e9?: 6]}\n', ''), done
 
+        def kept_nil():
+            # A value that may be nil given where Elixir keeps nil as a
+            # value of its own, which the type here does not hold (a map of
+            # plain values, a list's tail, a list written with it where
+            # plain values are taken): the program compiles, as it did, and
+            # gives what Elixir gives where the value is there; where it is
+            # nil it fails with one text, which docs/elixir-parity.md gives.
+            # (Where Elixir raises for nil, or looks for nil as a key or a
+            # member, the program does the same: the Elixir programs nil_*.)
+            kept = 'nil where a value is taken: Elixir\'s result for nil here has no plain type'
+            cases = [('put', 'Map.put(%{"x" => 1}, "k", Enum.at(l, at))', '%{"k" => 1, "x" => 1}'),
+                     ('tail', '[0 | Enum.at([l], at)]', '[0, 1, 2]'),
+                     ('joined', '[0] ++ Enum.at([l], at)', '[0, 1, 2]'),
+                     ('listed', 'List.to_string([Enum.at([97], at)])', '"a"'),
+                     ('option', 'String.split("a  b", " ", trim: Enum.at([true], at))', '["a", "b"]')]
+            body = '  def at(n: integer): integer do\n    n\n  end\n  def main() do\n    l = [1, 2]\n'
+            for name, text, _ in cases:
+                for at in ('at(0)', 'at(5)'):
+                    body += '    try do\n      IO.inspect(' + text.replace('at)', at + ')') + ')\n    rescue\n      e -> IO.inspect({e.__struct__, Exception.message(e)})\n    end\n'
+            wanted = ''.join(there + '\n{RuntimeError,\n "' + kept.replace("\\'", "'") + '"}\n' for _, _, there in cases)
+            _, done = program('kept-nil', 'defmodule M do\n' + body + '  end\nend\n', ['run'], None)
+            assert (done.returncode, done.stdout, done.stderr) == (0, wanted, ''), done
+            # Refused where they stand, with what to write: an operator
+            # given a name that is always nil, which Elixir compiles and
+            # fails on when it runs, and a with whose guarded clause has
+            # its value on the line of its do.
+            refused = [('always', '    x = nil\n    IO.inspect(x + 1)\n', 'm.alc:4:16: x is always nil here, and nil + a value raises ArithmeticError in Elixir: give it a value, or leave the operation out where it is nil (case x do nil -> ...; v -> ... end)'),
+                       ('ordered', '    x = nil\n    IO.inspect(x > 1)\n', 'm.alc:4:16: x is always nil here, and nil compared with > is ordered as the atom it is in Elixir, above every number and below every string, list and tuple: write the result, or compare a value'),
+                       ('with_inline', '    y = 5\n    r = with x when x > 1 <- y do x else _ -> 0 end\n    IO.inspect(r)\n', 'm.alc:4:9: a with whose clause has a guard takes its value on the lines after do, or as , do: value: write what follows do on a line of its own')]
+            for name, text, said in refused:
+                _, done = program('refused-nil-' + name, 'defmodule M do\n  def main() do\n' + text + '  end\nend\n', ['check'], None)
+                assert done.returncode != 0 and said in done.stdout + done.stderr, (name, done.stdout, done.stderr)
+
         def refused_indexed():
             # A list is not indexed with [ ], as Elixir's Access indexes
             # none (ArgumentError when run): refused with its place and
@@ -1597,7 +1630,7 @@ def verify(compiler, part=None):
         ran += [(lambda i=i: tests(i, True)) for i in range(len(parts) if counts and every else 0)]
         ran += [lambda: elixir(True)] if compares and counts and every else []
         checked = [(lambda path=path: check(path)) for path in alone]
-        checked += [references, held, kept, kept_guards, kept_fitting, kept_functions, kept_forms, kept_spelled, kept_typed, kept_with, settled, kept_keyword_blocks, refused_logic, refused_keys, refused_tested, refused_dotted, refused_not_lists, refused_indexed, refused_atom_names, refused_builtins, refused_raised, refused_fetch_mixed, together, regexes, flunk_marks, fetched, kv, written_keys]
+        checked += [references, held, kept, kept_guards, kept_fitting, kept_functions, kept_forms, kept_spelled, kept_typed, kept_with, settled, kept_keyword_blocks, refused_logic, refused_keys, refused_tested, refused_dotted, refused_not_lists, refused_indexed, kept_nil, refused_atom_names, refused_builtins, refused_raised, refused_fetch_mixed, together, regexes, flunk_marks, fetched, kv, written_keys]
         checked += [refused_tuples]
         checked += [refused_apart, refused_defaults, refused_calendar]
         checked += [refused_unwritten, refused_signed, refused_asked, refused_scripts]

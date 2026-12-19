@@ -709,8 +709,19 @@ defmodule AlchemLower do
           end
           [AlchemJson.put_all(AlchemParse.arm(), [{"Pattern", AlchemJson.put_all(AlchemParse.pattern(at_line(guard), at_column(guard)), [{"Kind", AlchemJson.J.text("name")}, {"Name", AlchemJson.J.text(name)}])}, {"Body", list_of(miss)}])]
         end
-        [st("case", at_line(s), at_column(s), [{"Expr", guard}, {"Arms", list_of([going | missed])}])]
+        # (Noted as a with's: its pattern is not a case's arm written for
+        # a value that may be nil, AlchemTyping.option_arms.)
+        [AlchemParse.added(st("case", at_line(s), at_column(s), [{"Expr", guard}, {"Arms", list_of([going | missed])}]), [{"With", AlchemJson.J.text(if with_inline?(s) do "inline" else "1" end)}])]
     end
+  end
+
+  # A with whose clause has a guard and whose value stands on the line of
+  # its do, with x when x > 1 <- y do x end: the checker refuses it where
+  # it stands, with what to write (AlchemTyping.case_statement).
+  def with_inline?(s: AlchemJson.J): boolean do
+    guarded = Enum.any?(its(s, "Arms"), fn arm -> not AlchemJson.null?(g(arm, "Class")) end)
+    body = its(s, "Then")
+    guarded and tx(s, "Declared") != "do:" and body != [] and at_line(hd(body)) == at_line(g(List.last(its(s, "Arms"), s), "Pattern"))
   end
 
   # --- each expression of a function, changed: walkFunction's reach ------------------------
@@ -1019,7 +1030,9 @@ defmodule AlchemLower do
       variant = if Enum.any?(items, fn i -> i == "float" end) do "float" else
         if Enum.any?(items, fn i -> i in ["binary", "bytes", "bits", "bitstring"] end) or (Enum.at(kinds, k, "") == "" and literal_text) do "text" else "int" end
       end
-      ex("call", line, column, [{"Name", AlchemJson.J.text("Binary.Part." <> variant)}, {"Args", list_of([value])}])
+      # (Which segment it is, for what Elixir says of one that is nil:
+      # AlchemTyping.nil_uses.)
+      AlchemParse.added(ex("call", line, column, [{"Name", AlchemJson.J.text("Binary.Part." <> variant)}, {"Args", list_of([value])}]), [{"Segment", AlchemJson.int(k + 1)}])
     end)
     sizes = ex("list", line, column, [{"Args", list_of(its(e, "Keys"))}])
     nothing = ex("list", line, column, [{"Args", list_of([])}])
@@ -1028,7 +1041,7 @@ defmodule AlchemLower do
   def plain_bits(e: AlchemJson.J, kinds: list[string], line: integer, column: integer): AlchemJson.J do
     nothing: list[AlchemJson.J] = []
     {parts, bytes} = Enum.reduce(Enum.with_index(its(e, "Args")), {nothing, nothing}, fn {value, k}, {sofar, pending} ->
-      bits_segment(value, Enum.at(kinds, k, ""), sofar, pending, line, column)
+      bits_segment(value, Enum.at(kinds, k, ""), sofar, pending, line, column, k + 1)
     end)
     all0 = bits_flush(parts, bytes, line, column)
     # (One segment of type binary alone, <<x::binary>>: joined to nothing, so
@@ -1041,15 +1054,17 @@ defmodule AlchemLower do
     end
   end
   # A string segment ends the bytes before it; an integer one is a byte.
-  def bits_segment(value: AlchemJson.J, kind: string, sofar: list[AlchemJson.J], pending: list[AlchemJson.J], line: integer, column: integer): tuple[list[AlchemJson.J], list[AlchemJson.J]] do
+  # (Each noted with which segment it is, for what Elixir says of one
+  # that is nil: AlchemTyping.nil_uses, operand_use.)
+  def bits_segment(value: AlchemJson.J, kind: string, sofar: list[AlchemJson.J], pending: list[AlchemJson.J], line: integer, column: integer, segment: integer): tuple[list[AlchemJson.J], list[AlchemJson.J]] do
     nothing: list[AlchemJson.J] = []
     literal = tx(value, "Kind") == "literal"
     string = kind == "binary" or (literal and tx(g(value, "Value"), "Kind") == "string") or tx(value, "Kind") == "template"
     number = literal and tx(g(value, "Value"), "Kind") == "integer"
     byte = if number do integer_at(Bitwise.band(AlchemJson.int_of(g(g(value, "Value"), "Integer")), 255), line, column) else
-      ex("call", line, column, [{"Name", AlchemJson.J.text("Bitwise.band")}, {"Args", list_of([value, integer_at(255, line, column)])}])
+      AlchemParse.added(ex("call", line, column, [{"Name", AlchemJson.J.text("Bitwise.band")}, {"Args", list_of([value, integer_at(255, line, column)])}]), [{"Segment", AlchemJson.int(segment)}])
     end
-    if string do {bits_flush(sofar, pending, line, column) ++ [value], nothing} else {sofar, pending ++ [byte]} end
+    if string do {bits_flush(sofar, pending, line, column) ++ [if literal or tx(value, "Kind") == "template" do value else AlchemParse.added(value, [{"Segment", AlchemJson.int(segment)}]) end], nothing} else {sofar, pending ++ [byte]} end
   end
   def bits_flush(parts: list[AlchemJson.J], bytes: list[AlchemJson.J], line: integer, column: integer): list[AlchemJson.J] do
     if bytes == [] do parts else
