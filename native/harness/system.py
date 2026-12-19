@@ -42,7 +42,7 @@ RUNS=[('defmodule T do\n'
   1,
   2,
   b'',
-  b'<stdin>:3:17: could not read x: open x: no such file or directory\n  at T.main (<stdin>:3)\n'),
+  b'<stdin>:3:17: could not read file "x": no such file or directory\n  at T.main (<stdin>:3)\n'),
  ('defmodule T do\n'
   '  def main() do\n'
   'IO.puts(inspect(File.mkdir_p("d/e/f")))\n'
@@ -264,7 +264,7 @@ RUNS=[('defmodule T do\n'
   1,
   2,
   b'',
-  b'<stdin>:3:17: could not stream zz: no such file or directory\n  at T.main (<stdin>:3)\n'),
+  b'<stdin>:3:17: could not stream "zz": no such file or directory\n  at T.main (<stdin>:3)\n'),
  ('defmodule T do\n  def main() do\nIO.puts(inspect(File.stream!("w", 0) |> Enum.to_list()))\n  end\nend\n',
   b'',
   1,

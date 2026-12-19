@@ -1649,7 +1649,10 @@ defmodule AlchemTagged do
         # (A fourth part: the text of what was looked in, of a map whose keys
         # are of several types or a keyword list whose values are; the
         # function's types are those it is given to.)
-        writes = if indexed do index_said(compiled_type(held, module, tables)) else if length(said) == 4 do "fn m__, k__ -> Kernel._key_text(" <> (if mapped do "Kernel._key_shown(k__)" else "inspect(k__)" end) <> ", " <> Enum.at(said, 3, "") <> ") end" else key_said(compiled_type(held, module, tables), compiled_type(key, module, tables)) end end
+        # (Of a range of dates a name holds, which the function is given
+        # as the stream of its dates: the range itself is written, as
+        # Elixir's message writes it, Date.range(first, last).)
+        writes = if indexed and held == "Date.Range" do index_said_of(compiled_type("stream[Date]", module, tables), AlchemLexer.part(text, at + size + 1, variable_end(text, at + size + 1))) else if indexed do index_said(compiled_type(held, module, tables)) else if length(said) == 4 do "fn m__, k__ -> Kernel._key_text(" <> (if mapped do "Kernel._key_shown(k__)" else "inspect(k__)" end) <> ", " <> Enum.at(said, 3, "") <> ") end" else key_said(compiled_type(held, module, tables), compiled_type(key, module, tables)) end end end
         # (Written after what closes a wrap of the key that ends where the
         # call does, Kernel._key_switch(...): edit_order.)
         # (get_and_update! keeps its name, which another edit may change:
@@ -1662,6 +1665,12 @@ defmodule AlchemTagged do
   def index_said(held: string): string do
     shown = if String.contains?(held, "Version") do "Kernel._version_text(inspect(l__))" else "inspect(l__)" end
     "fn(l__: " <> held <> ", i__: integer): string do \"out of bounds error at position \" <> Integer.to_string(i__) <> \" when traversing enumerable \" <> " <> shown <> " end"
+  end
+  def index_said_of(held: string, name: string): string do
+    # (What is no name written first, a range piped in: as it was said.)
+    if not Regex.match?(~r/^[a-z_][A-Za-z0-9_]*$/, name) do "fn(l__: " <> held <> ", i__: integer): string do \"out of bounds error\" end" else
+      "fn(l__: " <> held <> ", i__: integer): string do \"out of bounds error at position \" <> Integer.to_string(i__) <> \" when traversing enumerable \" <> inspect(" <> name <> ") end"
+    end
   end
   # The function that writes what a key was not found in.
   def key_said(held: string, key: string): string do
@@ -2347,9 +2356,18 @@ defmodule AlchemTagged do
             # operator's: from its name to the bracket that closes it.)
             none ->
               at = offset(text, starts, line, column)
+              # (x in list of a chain it starts, x in list or y: to the
+              # chain's first and or or, chain_extent.)
+              if kind == "in" and at >= 0 and chain_extent(text, starts, exprs, "binary", at, at + 2) != none do
+                case chain_extent(text, starts, exprs, "binary", at, at + 2) do
+                  some({from, to}) -> [%Edit{start: from, stop: to, text: value}]
+                  none -> []
+                end
+              else
               # (A pinned name, ^f, that never matches: to its name's end.)
               if kind == "pin" and at >= 0 and AlchemLexer.byte(text, at) == 94 do [%Edit{start: at, stop: variable_end(text, at + 1), text: value}] else
               if kind != "call" or at < 0 or AlchemLexer.byte(text, at) == 58 do [] else [%Edit{start: at, stop: called_end(text, token_end(text, at)), text: value}] end
+              end
               end
           end
         # (With where its right side is: a comparison that starts where
@@ -2377,8 +2395,10 @@ defmodule AlchemTagged do
     case extent_of(text, starts, exprs, kind, Integer.to_string(line), Integer.to_string(column)) do
       some(found) -> some(found)
       none ->
-        at = offset(text, starts, line, column)
-        past = offset(text, starts, right_line, right_column)
+        chain_extent(text, starts, exprs, kind, offset(text, starts, line, column), offset(text, starts, right_line, right_column))
+    end
+  end
+  def chain_extent(text: string, starts: map[integer, integer], exprs: list[tuple[integer, integer, string, integer, integer, integer, integer]], kind: string, at: integer, past: integer): option[tuple[integer, integer]] do
         holding = Enum.filter(Enum.flat_map(exprs, fn {el, ec, ek, _, _, _, _} -> if ek == kind do (case extent_of(text, starts, exprs, ek, Integer.to_string(el), Integer.to_string(ec)) do
           some(span) -> [span]
           none -> []
@@ -2386,10 +2406,15 @@ defmodule AlchemTagged do
         case Enum.sort_by(holding, fn {from, to} -> to - from end) do
           [{from, to} | _] ->
             ends = Enum.filter([first_logic(text, past, to, 0, "||", "or"), first_logic(text, past, to, 0, "&&", "and")], fn n -> n >= 0 end)
-            if kind != "binary" or at < 0 or past < at do none else some({from, trimmed_end(text, from, Enum.min([to | ends]))}) end
+            cut = trimmed_end(text, from, Enum.min([to | ends]))
+            if kind != "binary" or at < 0 or past < at do none else some({chain_start(text, from, cut), cut}) end
           [] -> none
         end
-    end
+  end
+  # (A chain in brackets starts at its bracket, (x == y and z): what is
+  # taken of it starts past a bracket that closes after it ends.)
+  def chain_start(text: string, from: integer, cut: integer): integer do
+    if AlchemLexer.byte(text, from) == 40 and from < cut and bracket_end(text, from + 1, 1) > cut do chain_start(text, skip_blank(text, from + 1), cut) else from end
   end
   # The last || in text from at to to outside brackets and strings; -1.
   def top_operator(text: string, at: integer, to: integer, depth: integer): integer do
@@ -3480,7 +3505,7 @@ defmodule AlchemTagged do
     # (A for's pattern = name <- list, paired: last, so a struct written
     # where the pattern starts stands within its bracket.)
     paired = Enum.flat_map(Enum.uniq(here), fn {_, line, column, _, fields} -> if fields == -87 do paired_generator_edits(text, offset(text, starts, line, column)) else [] end end)
-    applied(text, Enum.sort_by(shut ++ held ++ again ++ statements ++ opened ++ attribute_edits(text, written) ++ paired, fn e -> edit_order(e) end))
+    applied(text, Enum.sort_by(shut ++ held ++ again ++ opened ++ attribute_edits(text, written) ++ paired ++ statements, fn e -> edit_order(e) end))
   end
 
   # ---- Values of a type a union holds ----
@@ -3574,11 +3599,16 @@ defmodule AlchemTagged do
         # A keyword list without brackets ends at the call's closing
         # bracket, where keyword_edits puts the closing square bracket.
         if kind == "keywords" and at >= 0 do some({at, closing(text, at, 1) - 1}) else
+        # (The two sides of an operator that starts where the chain it is
+        # the left of does, x in r and y, which the parser lists under the
+        # chain: from the chain's start to its first and or or.)
+        if String.starts_with?(constructor, "(fn(l0__: ") and at >= 0 and chain_extent(text, starts, exprs, "binary", at, at + 2) != none do chain_extent(text, starts, exprs, "binary", at, at + 2) else
         if kind == "index" and index_extent(text, at) != none do index_extent(text, at) else
         # (A name, a.total's a, is the name alone; a capture's argument,
         # &1, its & and its number, but not the argument of the function
         # made of a reference, &f/1, which stands where the reference does.)
         if at < 0 do none else some({at, if kind == "name" and AlchemLexer.byte(text, at) == 38 and AlchemLexer.byte(text, at + 1) >= 48 and AlchemLexer.byte(text, at + 1) <= 57 do name_end(text, at + 1) else if kind == "name" and AlchemLexer.byte(text, at) != 58 do token_end(text, at) else if AlchemLexer.byte(text, at) == 123 or AlchemLexer.byte(text, at) == 91 do bracket_end(text, at + 1, 1) else if (kind == "map" or kind == "struct") and AlchemLexer.byte(text, at) == 37 and brace_from(text, at) >= 0 do bracket_end(text, brace_from(text, at) + 1, 1) else called_end(text, if AlchemLexer.byte(text, at) == 58 do name_end(text, at + 1) else token_end(text, at) end) end end end end}) end end
+        end
         end
     end
     extent = case extent0 do
@@ -3926,7 +3956,7 @@ defmodule AlchemTagged do
   # value || default given as a function of the two (-77,
   # AlchemTyping.or_value): the operator, || or or, a comma.
   def or_comma_edits(text: string, at: integer): list[Edit] do
-    case Enum.find(["||", "or ", "in ", "<=", ">=", "==", "!=", "+", "-", "*", "/", "<", ">"], fn op -> AlchemLexer.starts?(text, at, op) end) do
+    case Enum.find(["not in ", "||", "or ", "in ", "<=", ">=", "==", "!=", "+", "-", "*", "/", "<", ">"], fn op -> AlchemLexer.starts?(text, at, op) end) do
       some(op) -> [%Edit{start: at, stop: at + byte_size(String.trim(op)), text: ","}]
       none -> []
     end
@@ -5539,6 +5569,13 @@ defmodule AlchemTagged do
   # to, Kernel._fetched(, is made first: a variant the result is made of
   # then stands around it; so is the end of a clause made a case, which a
   # bracket that closes the clause's value then stands before.)
+  # The name a statement is bound to (-66), _s5_7 = : before whatever
+  # else is written where the statement starts, m.key's Kernel._fetch_(
+  # too (the statements are the last of the edits, so the last made of
+  # those of one place).
+  def statement_name?(text: string): boolean do
+    String.starts_with?(text, "_s") and String.ends_with?(text, " = ") and Regex.match?(~r/^_s[0-9]+_[0-9]+ = $/, text)
+  end
   def edit_order(e: Edit): integer do
     # (A capture's end, written after a wrap of its body, some(...)  end;
     # so a with ..., do: value's, keyword_with_edits.)
@@ -5558,7 +5595,7 @@ defmodule AlchemTagged do
     # keyword_edits adds at the same position for trailing defaults.
     # (What ends a function given one thing more, , "more"), within what
     # closes a wrap around it: Float.from_integer(Kernel._nil_in(x, "...")).)
-    (if e.stop == e.start do (if e.after_keywords or e.text == "Kernel._fetched(" or e.text == "(Kernel._fetch_(" or e.text == " }" or e.text == " })" or e.text == "  end" or String.starts_with?(e.text, "  else ") or String.starts_with?(e.text, ", fn keyed_shown1 ->") or String.starts_with?(e.text, ", fn m__, k__ ->") or String.starts_with?(e.text, ", fn(m__: ") or String.contains?(e.text, "_ -> raise(\"no function clause matches the binary\")") or String.starts_with?(e.text, " unmatched__ -> raise(") do 1 else (if e.text == ") " or e.text == "Kernel._fetch_(" or (String.starts_with?(e.text, ", \"") and String.ends_with?(e.text, "\")")) do 3 else (if String.contains?(e.text, " = Kernel._raised(") do 4 else 2 end) end) end) else 0 end) - 4 * e.start
+    (if e.stop == e.start do (if e.after_keywords or e.text == "Kernel._fetched(" or e.text == "(Kernel._fetch_(" or e.text == " }" or e.text == " })" or e.text == "  end" or String.starts_with?(e.text, "  else ") or String.starts_with?(e.text, ", fn keyed_shown1 ->") or String.starts_with?(e.text, ", fn m__, k__ ->") or String.starts_with?(e.text, ", fn(m__: ") or String.contains?(e.text, "_ -> raise(\"no function clause matches the binary\")") or String.starts_with?(e.text, " unmatched__ -> raise(") do 1 else (if e.text == ") " or e.text == "Kernel._fetch_(" or statement_name?(e.text) or (String.starts_with?(e.text, ", \"") and String.ends_with?(e.text, "\")")) do 3 else (if String.contains?(e.text, " = Kernel._raised(") do 4 else 2 end) end) end) else 0 end) - 4 * e.start
   end
   def applied(text: string, edits: list[Edit]): string do
     # (An edit within the bytes another replaces is of text that goes: none,
