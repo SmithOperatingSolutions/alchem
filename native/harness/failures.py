@@ -325,13 +325,15 @@ RUNS=[('defmodule P do\n'
   '  end\n'
   'end\n',
   0,
-  b"no failure\na range's step cannot be 0\ninteger power needs a nonnegative exponent\nout of bounds error\nexpected limit to be greater than 0, got: 0\nexpe"
-  b'cted limit to be greater than 0, got: 0\nempty error\nempty error\nempty error\nempty error\nempty error\nreverse_slice needs a nonnegative start and c'
-  b'ount\nreverse_slice needs a nonnegative start and count\nslice needs a nonnegative amount\nslice needs a nonnegative amount\nslice needs a nonne'
-  b'gative amount\nslice needs a nonnegative amount\nno failure\nprotocol Enumerable not implemented for Atom\n\nGot value:\n\n    :other\n\nfunction :other.compare/2 is undefined (module :other is not available)\nfunction :other.compare/2 is undefined (module :other is not available)\nno function clause matching in Stream.take_every/2\n'
-  b'no function clause matching in Enum.take_every/2\nno function clause matching in Enum.drop_every/2\nno function clause matching in Stream.drop_every/2\nchunk_every needs a positive count and'
-  b' step\nchunk_every needs a positive count and step\nno function clause matching in Enum.chunk_every/4\n'
-  b'no function clause matching in Enum.chunk_every/4\nno function clause matching in Enum.chunk_every/4\n',
+  b'no failure\nranges (first..last//step) expect both sides to be integers and the step to be a non-zero integer, got: 1..5//0\ninteger power needs a nonne'
+  b'gative exponent\nout of bounds error\nexpected limit to be greater than 0, got: 0\nexpected limit to be greater than 0, got: 0\nempty error\nempty error\nem'
+  b'pty error\nempty error\nempty error\nreverse_slice needs a nonnegative start and count\nreverse_slice needs a nonnegative start and count\nslice needs a no'
+  b'nnegative amount\nslice needs a nonnegative amount\nslice needs a nonnegative amount\nslice needs a nonnegative amount\nno failure\nprotocol Enumerable not'
+  b' implemented for Atom\n\nGot value:\n\n    :other\n\nfunction :other.compare/2 is undefined (module :other is not available)\nfunction :other.compare/2 is un'
+  b'defined (module :other is not available)\nno function clause matching in Stream.take_every/2\nno function clause matching in Enum.take_every/2\nno functi'
+  b'on clause matching in Enum.drop_every/2\nno function clause matching in Stream.drop_every/2\nno function clause matching in Stream.chunk_every/4\nno func'
+  b'tion clause matching in Stream.chunk_every/4\nno function clause matching in Enum.chunk_every/4\nno function clause matching in Enum.chunk_every/4\nno fu'
+  b'nction clause matching in Enum.chunk_every/4\n',
   b''),
  ('defmodule P do\n'
   '  def p0(): integer do\n'
@@ -638,16 +640,16 @@ RUNS=[('defmodule P do\n'
   '  end\n'
   'end\n',
   0,
-  b'cannot cycle over an empty enumerable\nthe list is empty\nthe list is empty\nthe list is empty\nthe list is empty\nduplicate needs a count betwee'
-  b'n 0 and 67108864\nString.normalize takes :nfc, :nfd, :nfkc or :nfkd\nString.splitter needs patterns that are not empty\nno failure\nno function '
-  b'clause matching in String.upcase/2\nno function clause matching in String.downcase/2\nduplicate needs a nonnegative count and a result under 1'
-  b' GiB\nerrors were found at the given arguments:\n\n  * 2nd argument: not an integer in the range 2 through 36\n\nerrors were found at the given a'
-  b'rguments:\n\n  * 2nd argument: not an integer in the range 2 through 36\n\n"zz" is not an integer\n"zz" is not an integer\n"" is not an integer\n"9'
-  b'223372036854775808" is not an integer\n"a\\tb\xc3\xa9\\"" is not an integer\n"x" is not a float\nno failure\nerrors were found at the given arguments:\n\n'
-  b'  * 2nd argument: not an integer in the range 2 through 36\n\nerrors were found at the given arguments:\n\n  * 2nd argument: not an integer in t'
-  b'he range 2 through 36\n\nerrors were found at the given arguments:\n\n  * 2nd argument: not an integer in the range 2 through 36\n\nerrors were fo'
-  b'und at the given arguments:\n\n  * 2nd argument: not an integer in the range 2 through 36\n\nno function clause matching in Integer.digits/2\nno '
-  b'function clause matching in Integer.undigits/2\ndigit out of range for the base\ndigit out of range for the base\ninteger overflow\n',
+  b'cannot cycle over an empty enumerable\nthe list is empty\nthe list is empty\nthe list is empty\nthe list is empty\nduplicate needs a count between 0 and 67'
+  b'108864\nString.normalize takes :nfc, :nfd, :nfkc or :nfkd\nerrors were found at the given arguments:\n\n  * 1st argument: not a valid pattern\n\nno failure\n'
+  b'no function clause matching in String.upcase/2\nno function clause matching in String.downcase/2\nduplicate needs a nonnegative count and a result under'
+  b' 1 GiB\nerrors were found at the given arguments:\n\n  * 2nd argument: not an integer in the range 2 through 36\n\nerrors were found at the given arguments'
+  b':\n\n  * 2nd argument: not an integer in the range 2 through 36\n\n"zz" is not an integer\n"zz" is not an integer\n"" is not an integer\n"9223372036854775808'
+  b'" is not an integer\n"a\\tb\xc3\xa9\\"" is not an integer\n"x" is not a float\nno failure\nerrors were found at the given arguments:\n\n  * 2nd argument: not an int'
+  b'eger in the range 2 through 36\n\nerrors were found at the given arguments:\n\n  * 2nd argument: not an integer in the range 2 through 36\n\nerrors were fou'
+  b'nd at the given arguments:\n\n  * 2nd argument: not an integer in the range 2 through 36\n\nerrors were found at the given arguments:\n\n  * 2nd argument: n'
+  b'ot an integer in the range 2 through 36\n\nno function clause matching in Integer.digits/2\nno function clause matching in Integer.undigits/2\ndigit out o'
+  b'f range for the base\ndigit out of range for the base\ninteger overflow\n',
   b''),
  ('defmodule P do\n'
   '  def p0(): integer do\n'
@@ -1261,8 +1263,19 @@ RUNS=[('defmodule P do\n'
   '  end\n'
   'end\n',
   0,
-  b'expected a failure containing "zzz", but the function returned\nassertion failed\nassertion failed\nassertion failed\nassertion failed\nassertion'
-  b' failed\nthe amount to add is out of range\nthe number of days to add is out of range\nthe amount to add is out of range\nunsupported time unit. Expected :day, :hour, :minute, :second, :millisecond, :microsecond, :nanosecond, or a positive integer, got :other\nunsupported time unit. Expected :hour, :minute, :second, :millisecond, :microsecond, :nanosecond, or a positive integer, got :other\nunsupported time unit. Expected :day, :hour, :minute, :second, :millisecond, :microsecond, :nanosecond, or a positive integer, got :other\nunsupported time unit. Expected :day, :hour, :minute, :second, :millisecond, :microsecond, :nanosecond, or a positive integer, got :other\ntruncate takes :second, :millisecond or :microsecond\ntruncate takes :second, :millisecond or :microsecond\nDate.range needs a step other than 0\na week starts on :monday, :tuesday, :wednesday, :thursday, :friday, :saturday or :sunday\na week starts on :monday, :tuesday, :wednesday, :thursday, :friday, :saturday or :sunday\nunknown unit :other. Expected :year, :month, :week, :day, :hour, :minute, :second, :microsecond\ninvalid date\ninvalid time\ninvalid date or time\ninvalid date: "x"\ninvalid time: "x"\ninvalid date and time: "x"\nthe Unix time is outside years -9999 to 9999\nunknown time zone "Mars/Olympus"\nstrftime format ends in the middle of a directive\nstrftime: %H needs a value with a time\nstrftime: %Y needs a value with a date\n',
+  b'expected a failure containing "zzz", but the function returned\nassertion failed\nassertion failed\nassertion failed\nassertion failed\nassertion failed\nth'
+  b'e amount to add is out of range\nthe number of days to add is out of range\nthe amount to add is out of range\nunsupported time unit. Expected :day, :hou'
+  b'r, :minute, :second, :millisecond, :microsecond, :nanosecond, or a positive integer, got :other\nunsupported time unit. Expected :hour, :minute, :secon'
+  b'd, :millisecond, :microsecond, :nanosecond, or a positive integer, got :other\nunsupported time unit. Expected :day, :hour, :minute, :second, :millisec'
+  b'ond, :microsecond, :nanosecond, or a positive integer, got :other\nunsupported time unit. Expected :day, :hour, :minute, :second, :millisecond, :micros'
+  b'econd, :nanosecond, or a positive integer, got :other\ntruncate takes :second, :millisecond or :microsecond\ntruncate takes :second, :millisecond or :mi'
+  b'crosecond\nboth dates must have matching calendar and the step must be a non-zero integer, got: ~D[2026-01-01], ~D[2026-01-02], 0\na week starts on :mon'
+  b'day, :tuesday, :wednesday, :thursday, :friday, :saturday or :sunday\na week starts on :monday, :tuesday, :wednesday, :thursday, :friday, :saturday or :'
+  b'sunday\nunknown unit :other. Expected :year, :month, :week, :day, :hour, :minute, :second, :microsecond\ncannot build date, reason: :invalid_date\ncannot'
+  b' build time, reason: :invalid_time\ncannot build naive datetime, reason: :invalid_date\ncannot parse "x" as date, reason: :invalid_format\ncannot parse "'
+  b'x" as time, reason: :invalid_format\ncannot parse "x" as naive datetime, reason: :invalid_format\ninvalid Unix time 999999999999999\ncannot shift ~U[2026'
+  b'-01-01 00:00:00Z] to "Mars/Olympus" time zone, reason: :utc_only_time_zone_database\ninvalid strftime format: %\nkey :hour not found in:\n\n    ~D[2026-01'
+  b'-01]\n\nkey :year not found in:\n\n    ~T[00:00:00]\n\n',
   b''),
  ('defmodule P do\n'
   '  def p0(): integer do\n'
@@ -1569,16 +1582,15 @@ RUNS=[('defmodule P do\n'
   '  end\n'
   'end\n',
   0,
-  b'strftime: unknown directive %Q\ncannot shift date by time scale unit. Expected :year, :month, :week, :day\ncannot shift time by date scale unit. Expected :hour, :minute, :second, :microsecond'
-  b'\nthe duration is out of range\nno failure\nno failure\ninvalid version: "x"\ninvalid requirement: "x"\ninvalid requirement: "~> x"\n'
-  b'invalid requirement: ">= 1.0.0 and"\ninvalid requirement: "== 1.x"\ninvalid version: "x"\nno failure\ninvalid version: "x"\ninva'
-  b'lid version: "y"\npath must start with \"/\", got: \"c\"\nno failure\nOptionParser.parse takes strict: or switches:, not both\nthe type '
-  b'of :a is :boolean, :string, :integer, :float, :count or :keep\nOptionParser.parse takes strict:, switches: and aliases:\nkey :b not found\nunkn'
-  b'own option :other; DynamicSupervisor.start_link takes max_restarts:, max_seconds: and max_children:\nmax_children: cannot be negative\nCrypto.'
-  b'hash: the algorithms are :md5, :sha1, :sha224, :sha256, :sha384 and :sha512, not :other\nCrypto.hmac: the algorithms are :md5, :sha1, :sha224, :s'
-  b'ha256, :sha384 and :sha512, not :other\nCrypto.pbkdf2 takes from 1 to 100000000 iterations\nCrypto.pbkdf2 gives a key of 1 to 1024 bytes\nCrypt'
-  b'o.pbkdf2 gives a key of 1 to 1024 bytes\nCrypto.pbkdf2: the algorithms are :md5, :sha1, :sha224, :sha256, :sha384 and :sha512, not :other\n'
-  b'no failure\n',
+  b'invalid strftime format: %Q\ncannot shift date by time scale unit. Expected :year, :month, :week, :day\ncannot shift time by date scale unit. Expected :'
+  b'hour, :minute, :second, :microsecond\nthe duration is out of range\nno failure\nno failure\ninvalid version: "x"\ninvalid requirement: "x"\ninvalid requirem'
+  b'ent: "~> x"\ninvalid requirement: ">= 1.0.0 and"\ninvalid requirement: "== 1.x"\ninvalid version: "x"\nno failure\ninvalid version: "x"\ninvalid version: "y'
+  b'"\npath must start with "/", got: "c"\nno failure\nOptionParser.parse takes strict: or switches:, not both\nthe type of :a is :boolean, :string, :integer,'
+  b' :float, :count or :keep\nOptionParser.parse takes strict:, switches: and aliases:\nkey :b not found\nunknown option :other; DynamicSupervisor.start_link'
+  b' takes max_restarts:, max_seconds: and max_children:\nmax_children: cannot be negative\nCrypto.hash: the algorithms are :md5, :sha1, :sha224, :sha256, :'
+  b'sha384 and :sha512, not :other\nCrypto.hmac: the algorithms are :md5, :sha1, :sha224, :sha256, :sha384 and :sha512, not :other\nCrypto.pbkdf2 takes from'
+  b' 1 to 100000000 iterations\nCrypto.pbkdf2 gives a key of 1 to 1024 bytes\nCrypto.pbkdf2 gives a key of 1 to 1024 bytes\nCrypto.pbkdf2: the algorithms are'
+  b' :md5, :sha1, :sha224, :sha256, :sha384 and :sha512, not :other\nno failure\n',
   b''),
  ('defmodule P do\n'
   '  def p0(): integer do\n'
@@ -4371,9 +4383,9 @@ RUNS=[('defmodule P do\n'
   '  end\n'
   'end\n',
   0,
-  b'0\n4\ntrue\nfalse\ntrue\ntrue\nfalse\nfalse\ntrue\ntrue\ntrue\nfalse\nfalse\n{1..3, 4..5}\n{1..5, 6..5//1}\n{1..0//1, 1..5}\n{5..4//-1, 3..1//-1}\n{1..4//3, 7.'
-  b".10//3}\n{5..4//1, 2..1//1}\na range's step cannot be 0\n1..2\n2..1//-1\n5..1//-2\n[1, 3, 5]\n[5, 4, 3, 2, 1]\n3..7\n2..-9223372036854775808//1\n[]\n[1, 3]\n"
-  b'[1, 2, 3, 4]\n',
+  b'0\n4\ntrue\nfalse\ntrue\ntrue\nfalse\nfalse\ntrue\ntrue\ntrue\nfalse\nfalse\n{1..3, 4..5}\n{1..5, 6..5//1}\n{1..0//1, 1..5}\n{5..4//-1, 3..1//-1}\n{1..4//3, 7..10//3}\n'
+  b'{5..4//1, 2..1//1}\nranges (first..last//step) expect both sides to be integers and the step to be a non-zero integer, got: 1..2//0\n1..2\n2..1//-1\n5..1/'
+  b'/-2\n[1, 3, 5]\n[5, 4, 3, 2, 1]\n3..7\n2..-9223372036854775808//1\n[]\n[1, 3]\n[1, 2, 3, 4]\n',
   b''),
  ('defmodule P do\n'
   '  def p0(): integer do\n'
@@ -5112,8 +5124,8 @@ RUNS=[('defmodule P do\n'
   '  end\n'
   'end\n',
   2,
-  b'String.splitter needs patterns that are not empty\n',
-  b'<stdin>:9:5: String.splitter needs patterns that are not empty\n  at P.main (<stdin>:9)\n'),
+  b'errors were found at the given arguments:\n\n  * 1st argument: not a valid pattern\n\n',
+  b'<stdin>:9:5: errors were found at the given arguments:\n\n  * 1st argument: not a valid pattern\n\n  at P.main (<stdin>:9)\n'),
  ('defmodule P do\n'
   '  def main() do\n'
   '    IO.puts(try do\n'
@@ -5414,8 +5426,8 @@ RUNS=[('defmodule P do\n'
   '  end\n'
   'end\n',
   2,
-  b"a range's step cannot be 0\n",
-  b"<stdin>:9:9: a range's step cannot be 0\n  at P.main (<stdin>:9)\n"),
+  b'ranges (first..last//step) expect both sides to be integers and the step to be a non-zero integer, got: 1..2//0\n',
+  b'<stdin>:9:9: ranges (first..last//step) expect both sides to be integers and the step to be a non-zero integer, got: 1..2//0\n  at P.main (<stdin>:9)\n'),
  ('defmodule P do\n'
   '  def f(s: stream[integer]): list[integer] do Enum.to_list(s) end\n'
   '  def g(n: integer): stream[integer] do\n'

@@ -601,7 +601,7 @@ RUNS=[('defmodule T do\n'
   'end\n',
   2,
   b'',
-  b'<stdin>:21:32: unknown time zone "Mars/Olympus"\n  at Main.main (<stdin>:21)\n',
+  b'<stdin>:21:32: cannot shift ~U[2026-01-05 12:00:00Z] to "Mars/Olympus" time zone, reason: :utc_only_time_zone_database\n  at Main.main (<stdin>:21)\n',
   {'ZONEINFO': 'zi'},
   b'')]
 # programs the pinned compiler rejects

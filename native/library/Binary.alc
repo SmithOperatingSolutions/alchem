@@ -362,16 +362,18 @@
   end
 # The string the segments make of the parts (each segment but a literal
 # takes the next part): Elixir's <<...>> as a value.
-#: build/4 needs _build/7 from_list/1 Enum.reverse/1
+#: build/4 needs _build/8 from_list/1 Enum.reverse/1
   def build(parts: list[Binary.Part], spec: list[integer], texts: list[string], sizes: list[integer]): string do
     none_yet: list[integer] = []
-    {bytes, bits, count} = Binary._build(parts, spec, texts, sizes, none_yet, 0, 0)
+    {bytes, bits, count} = Binary._build(parts, spec, texts, sizes, none_yet, 0, 0, div(length(spec), 5))
     if count != 0 do raise("a binary is a whole number of bytes: <<...>> made " <> Integer.to_string(count) <> " bits more") end
     Binary.from_list(Enum.reverse(bytes))
   end
-# The bytes so far (last first), and the bits not yet a byte and how many.
-#: _build/7 needs _put_bits/3 _put_text/4 _width/7 _swapped/2 _utf_bytes/3 _narrow/1 _mask/2 Enum.at/3 Kernel.binary_part/3
-  def _build(parts: list[Binary.Part], spec: list[integer], texts: list[string], sizes: list[integer], bytes: list[integer], bits: integer, count: integer): tuple[list[integer], integer, integer] do
+# The bytes so far (last first), and the bits not yet a byte and how many;
+# total is how many segments there are, for the number of the one a value
+# does not fit, which fails as Elixir's construction does.
+#: _build/8 needs _put_bits/3 _put_text/4 _width/7 _swapped/2 _utf_bytes/3 _narrow/1 _mask/2 Enum.at/3 Kernel.binary_part/3 Kernel._carrying/2
+  def _build(parts: list[Binary.Part], spec: list[integer], texts: list[string], sizes: list[integer], bytes: list[integer], bits: integer, count: integer, total: integer): tuple[list[integer], integer, integer] do
     case spec do
       [kind, size, unit, flags, extra | rest] ->
         if kind == 6 or kind == 7 do
@@ -379,13 +381,17 @@
             n = Binary._width(0, size, unit, 0, sizes, [], texts)
             Binary._put_bits(if (flags &&& 2) == 2 do Binary._swapped(Binary._mask(extra, n), n) else extra end, n, {bytes, bits, count})
           end
-          Binary._build(parts, rest, texts, sizes, b1, v1, c1)
+          Binary._build(parts, rest, texts, sizes, b1, v1, c1, total)
         else
           case parts do
             [part | more] ->
               made = case part do
                 Binary.Part.int(v) ->
-                  if kind >= 3 and kind <= 5 do Binary._put_text(Binary._utf_bytes(v, kind, flags), bytes, bits, count) else
+                  if kind >= 3 and kind <= 5 do
+                    u = Enum.at(["utf8", "utf16", "utf32"], kind - 3, "")
+                    if v < 0 or v > 1114111 or (v >= 55296 and v <= 57343) do raise(Kernel._carrying("ArgumentError", "construction of binary failed: segment #{total - div(length(rest), 5)} of type '#{u}': expected a non-negative integer encodable as #{u} but got: #{v}")) end
+                    Binary._put_text(Binary._utf_bytes(v, kind, flags), bytes, bits, count)
+                  else
                     n = Binary._width(0, size, unit, 0, sizes, [], texts)
                     masked = Binary._mask(v, n)
                     Binary._put_bits(if (flags &&& 2) == 2 do Binary._swapped(masked, n) else masked end, n, {bytes, bits, count})
@@ -396,11 +402,11 @@
                   Binary._put_bits(if (flags &&& 2) == 2 do Binary._swapped(raw, n) else raw end, n, {bytes, bits, count})
                 Binary.Part.text(s) ->
                   n = if size == -1 do 8 * byte_size(s) else Binary._width(2, size, unit, 0, sizes, [], texts) end
-                  if n > 8 * byte_size(s) do raise("a binary segment's size is more than the string has") end
+                  if n > 8 * byte_size(s) do raise(Kernel._carrying("ArgumentError", "construction of binary failed: segment #{total - div(length(rest), 5)} of type 'binary': the value " <> inspect(s) <> " is shorter than the size of the segment")) end
                   Binary._put_text(binary_part(s, 0, n >>> 3), bytes, bits, count)
               end
               {b1, v1, c1} = made
-              Binary._build(more, rest, texts, sizes, b1, v1, c1)
+              Binary._build(more, rest, texts, sizes, b1, v1, c1, total)
             [] -> {bytes, bits, count}
           end
         end
@@ -445,7 +451,6 @@
 # The bytes of a code point in UTF-8 (kind 3), UTF-16 (4) or UTF-32 (5).
 #: _utf_bytes/3 needs from_list/1 _unit_bytes/3 Enum.flat_map/2
   def _utf_bytes(c: integer, kind: integer, flags: integer): string do
-    if c < 0 or c > 1114111 or (c >= 55296 and c <= 57343) do raise("not a code point: " <> Integer.to_string(c)) end
     little = (flags &&& 2) == 2
     if kind == 3 do
       if c < 128 do Binary.from_list([c]) else

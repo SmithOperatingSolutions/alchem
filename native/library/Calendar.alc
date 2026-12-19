@@ -17,7 +17,7 @@
     z = Date.da(d, "")
     Calendar.cf([d.year, d.month, d.day, d.hour, d.minute, d.second, elem(d.microsecond, 0), elem(d.microsecond, 1)], [f, Date.df(d, ""), (if z == "" do "UTC" else z end), "7"])
   end
-#: cf/2 needs Date.cm/2 Kernel.binary_part/3
+#: cf/2 needs Date.cm/2 Kernel._carrying/2
 # cf: seven fields and the precision of the microseconds (the eighth)
 # formatted with the %-directives of the first text; the
 # other three are the offset and the abbreviation of the zone and what the
@@ -62,25 +62,20 @@
     k = zl(r, z, 4, 27)
     cond do
       i>=length(p) -> ""
-      r == "" and i+1 == length(p) -> raise("strftime format ends in the middle of a directive")
+      r == "" and i+1 == length(p) -> raise(Kernel._carrying("ArgumentError", "invalid strftime format: %"))
       r == "" -> "%"<>Enum.at(p, i+1, "")<>zw(p, i+2, f, z)
-      k == 27 -> raise("strftime: unknown directive %"<>zb(binary_part(r, 0, 1)))
+      k == 27 -> raise(Kernel._carrying("ArgumentError", "invalid strftime format: %"<>String.slice(r, 0, 1)))
       true -> zo(k-4, f, z, a, if n == "" do -1 else String.to_integer(n) end)<>zc(r, Enum.at(z, k, ""))<>zw(p, i+1, f, z)
     end
   end
-# zb: a byte as Go's string(byte) writes it: itself, or from 128 on the
-# character of that number, which is two bytes. Text starts with one of the
-# bytes 194 to 244 if not below 128, and n is how far past 194 it is.
-  defp zb(c: string): string do
-    n = length(Enum.filter(["\xC3", "\xC4", "\xC5", "\xC6", "\xC7", "\xC8", "\xC9", "\xCA", "\xCB", "\xCC", "\xCD", "\xCE", "\xCF", "\xD0", "\xD1", "\xD2", "\xD3", "\xD4", "\xD5", "\xD6", "\xD7", "\xD8", "\xD9", "\xDA", "\xDB", "\xDC", "\xDD", "\xDE", "\xDF", "\xE0", "\xE1", "\xE2", "\xE3", "\xE4", "\xE5", "\xE6", "\xE7", "\xE8", "\xE9", "\xEA", "\xEB", "\xEC", "\xED", "\xEE", "\xEF", "\xF0", "\xF1", "\xF2", "\xF3", "\xF4"], fn a -> c>=a end))
-    if c<"\x80" do c else "\xC3"<>Enum.at(["\x82", "\x83", "\x84", "\x85", "\x86", "\x87", "\x88", "\x89", "\x8A", "\x8B", "\x8C", "\x8D", "\x8E", "\x8F", "\x90", "\x91", "\x92", "\x93", "\x94", "\x95", "\x96", "\x97", "\x98", "\x99", "\x9A", "\x9B", "\x9C", "\x9D", "\x9E", "\x9F", "\xA0", "\xA1", "\xA2", "\xA3", "\xA4", "\xA5", "\xA6", "\xA7", "\xA8", "\xA9", "\xAA", "\xAB", "\xAC", "\xAD", "\xAE", "\xAF", "\xB0", "\xB1", "\xB2", "\xB3", "\xB4"], n, "") end
-  end
 # zo: directive k with its flag a and width w: one of 11 numbers, of 8
 # texts or of 4 that take no padding. e is what the value must have: 1 a
-# date, 2 a time, 4 a zone, 3 a date and a time.
+# date, 2 a time, 4 a zone, 3 a date and a time. A value without a zone
+# writes nothing for it, as Elixir's; one without the date or the time
+# fails as Elixir's does (zm).
   defp zo(k: integer, f: list[integer], z: list[string], a: string, w: integer): string do
     e = String.to_integer(String.slice("11111112222111122441223", k, 1))
-    if (if e == 3 do o(f, 8)<3 else o(f, 8)/e%2 == 0 end) do raise("strftime: %"<>Enum.at(z, k+4, "")<>" needs a value with a "<>Enum.at(String.split("date,time,date and time,time zone", ","), e-1, "")) end
+    w0 = if e<4 and (if e == 3 do o(f, 8)<3 else o(f, 8)/e%2 == 0 end) do zm(k, f, o(f, 8)) else "" end
     cond do
       k<11 -> String.pad_leading(Integer.to_string(zv(k, f)), (if a == "-" do 0 else if w<0 do String.to_integer(String.slice("02223112222", k, 1)) else w end end), if a == "_" do " " else "0" end)
       k<19 -> String.pad_leading(zx(k, f, z), (if a == "-" do 0 else w end), " ")
@@ -89,6 +84,16 @@
       k == 21 -> if o(f, 10)<=0 do "0" else String.slice(Date.ct([0, 0, 0, o(f, 7), o(f, 10)], ""), 9, 9) end
       true -> zd(f)<>" "<>zt(f)
     end
+  end
+# zm: Elixir's failure of directive k for a value h that is a date alone (1)
+# or a time alone (2): the key its struct has not, or for a time the
+# function of Date none of whose clauses takes it.
+  defp zm(k: integer, f: list[integer], h: integer): string do
+    c = Enum.at(String.split(",,,,year/1,quarter_of_year/1,week/2,,,,,week/2,week/2", ","), k, "")
+    if h == 2 and c != "" do raise(Kernel._carrying("FunctionClauseError", "no function clause matching in Date." <> (if c == "quarter_of_year/1" do "" else "day_of_" end) <> c)) end
+    key = if k == 22 and h == 2 do "year" else Enum.at(String.split("year,year,month,day,,,,hour,hour,minute,second,,,month,month,hour,hour,,,year,hour,microsecond,hour", ","), k, "") end
+    v = if h == 2 do inspect(%Time{hour: o(f, 3), minute: o(f, 4), second: o(f, 5), microsecond: {o(f, 7), o(f, 10)}}) else inspect(%Date{year: o(f, 0), month: o(f, 1), day: o(f, 2)}) end
+    raise(Kernel._carrying("KeyError", "key :" <> key <> " not found in:\n\n    " <> v <> "\n"))
   end
 # zv: the number of directive k: Y y m d j q u H I M S.
   defp zv(k: integer, f: list[integer]): integer do
