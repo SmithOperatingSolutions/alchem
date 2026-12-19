@@ -487,7 +487,12 @@ def command(tool, verb, text, *more, timeout=300):
 
 def taken(pinned, cases, refused=None, kinds=False):
     """The cases the pinned compiler takes, and what it prints for each. Those
-    its check refuses are added to refused, when given."""
+    its check refuses are added to refused, when given. A refusal that names
+    no line of a case (one without a place, or at a line of no case) is
+    found by halves, as a case that ends the program is: the one case it is
+    of is refused, and the others of its hundred are kept. They were all
+    left out before, a hundred at a time, which is what moved the share of
+    cases that are programs from seed to seed."""
     cases = list(cases)
     for _ in range(4 * len(cases)):
         text, of = program(cases, kinds)
@@ -497,7 +502,13 @@ def taken(pinned, cases, refused=None, kinds=False):
         m = re.search(r'm\.alc:(\d+):', said)
         number = of.get(int(m.group(1))) if m else None
         if number is None:
-            return [], {}
+            if len(cases) == 1:
+                if refused is not None:
+                    refused.extend(cases)
+                return [], {}
+            half = len(cases) // 2
+            (a, x), (b, y) = taken(pinned, cases[:half], refused, kinds), taken(pinned, cases[half:], refused, kinds)
+            return a + b, {**x, **y}
         if refused is not None:
             refused.extend(c for c in cases if c[0] == number)
         cases = [c for c in cases if c[0] != number]
@@ -548,6 +559,56 @@ def refusal(alchem, pinned, case):
     if (got[0], got[2]) == (wanted[0], wanted[2]):
         return None
     return case[0], case[1], f'status {wanted[0]}: {wanted[2].strip()[:300]}', f'status {got[0]}: {got[2].strip()[:300]}'
+
+
+# The share of the cases made that must be programs. Six in ten are, seed
+# after seed, now that a refusal without a place costs one case and not its
+# hundred; a generator that has stopped making programs, or a command that
+# has stopped taking them, gives next to none. The bound stands well under
+# what a seed gives, so that it tells the two apart and no seed trips it.
+ENOUGH = 3
+
+
+def enough(programs, count, who):
+    """Ends the run where too few of the count cases made are programs."""
+    if programs * ENOUGH < count:
+        raise SystemExit(f'{programs} of {count} cases are programs, fewer than one in {ENOUGH}: the generator or {who} is at fault')
+
+
+def taken_examples():
+    """taken with a command that stands for the compiler: its check refuses
+    the text POISON without naming a line, and a line that holds REFUSED by
+    that line; its run answers each case with its number."""
+    tool = ('#!/usr/bin/env python3\nimport re, sys\ntext = open(sys.argv[-1]).read()\nlines = text.split("\\n")\n'
+            'if "POISON" in text:\n    print("E_COMPILE: invalid or unsupported program"); sys.exit(1)\n'
+            'named = [i + 1 for i, line in enumerate(lines) if "REFUSED" in line]\n'
+            'if named:\n    print(f"{sys.argv[-1]}:{named[0]}:5: refused"); sys.exit(1)\n'
+            'if sys.argv[1] == "run":\n    print("\\n".join(f"{n} \\"c{n}\\"" for n in re.findall(r"shown\\((\\d+), fn", text)) + "\\nend")\n')
+    with tempfile.TemporaryDirectory(prefix='alchem-programs-tool-') as top:
+        path = Path(top) / 'tool'
+        path.write_text(tool)
+        path.chmod(0o700)
+        cases = [(n, ['"POISON"' if n in (3, 90) else '"REFUSED"' if n == 50 else f'"{n}"']) for n in range(100)]
+        refused = []
+        kept, answered = taken(path, cases, refused)
+        # The two cases without a place and the one with a line are refused,
+        # each alone; the other 97 are kept and answered.
+        assert sorted(c[0] for c in refused) == [3, 50, 90], sorted(c[0] for c in refused)
+        assert [c[0] for c in kept] == [n for n in range(100) if n not in (3, 50, 90)], len(kept)
+        assert answered == {str(n): f'"c{n}"' for n, _ in kept}
+        assert taken(path, [(1, ['"POISON"'])]) == ([], {})
+    # The bound: what the seeds give passes, a generator that makes next to
+    # nothing does not, and the share that tripped the old bound of a half
+    # (1,498 of 3,000) passes.
+    for programs in (3000, 1803, 1498, 1000):
+        enough(programs, 3000, 'alchem')
+    for programs in (999, 100, 0):
+        try:
+            enough(programs, 3000, 'alchem')
+        except SystemExit as stopped:
+            assert 'fewer than one in 3' in str(stopped)
+        else:
+            raise AssertionError(programs)
 
 
 def batches(pinned, count, seed, refused=None, kept=False):
@@ -688,6 +749,7 @@ def against_elixir(alchem, count, seed, keep=None):
     spec.loader.exec_module(recorder)
     recorder.elixir_version()
     sorted_examples(recorder, alchem)
+    taken_examples()
     made = batches(alchem, count, seed, kept=True)
     cases = [case for part, _ in made for case in part]
     given = {n: text for _, answers in made for n, text in answers.items()}
@@ -698,8 +760,7 @@ def against_elixir(alchem, count, seed, keep=None):
     differ = sorted([(n, lines, found[str(n)][1], given.get(str(n))) for n, lines in asked if given.get(str(n)) != found[str(n)][1]], key=lambda d: sum(map(len, d[1])))
     wrong, said = sorted_differences(differ, recorder, alchem)
     print(f'{len(cases)} of {count} cases are programs alchem takes; {len(asked)} of them are Elixir programs; {len(wrong)} give another value or exception type, and {len(said)} differ in wording or integer range')
-    if len(cases) * 2 < count:
-        raise SystemExit('fewer than half are programs: the generator or alchem is at fault')
+    enough(len(cases), count, 'alchem')
     for n, lines, wanted, got in wrong + said:
         print(f'--- {n}')
         print('\n'.join(lines))
@@ -734,8 +795,7 @@ def main():
         print(f'{total} of {count} cases are programs; {len(found)} differ')
         print(f'{len(refused)} cases are refused by the pinned check; {len(told)} of them are refused otherwise')
         found += told
-        if total * 2 < count:
-            raise SystemExit('fewer than half are programs: the generator or the pinned command is at fault')
+        enough(total, count, 'the pinned command')
         found.sort(key=lambda d: sum(map(len, d[1])))
         for n, lines, wanted, got in found:
             print(f'--- {n}')
@@ -749,8 +809,7 @@ def main():
     alchem, count = Path(args.write[0]).resolve(), int(args.write[1])
     made = [m for m in batches(pinned, count, args.seed) if m[0]]
     total = sum(len(cases) for cases, _ in made)
-    if total * 2 < count:
-        raise SystemExit('fewer than half are programs: the generator or the pinned command is at fault')
+    enough(total, count, 'the pinned command')
     with ThreadPoolExecutor(os.cpu_count() or 4) as pool:
         found = [d for part in pool.map(lambda m: differing(alchem, *m), made) for d in part]
     wrong = [d for d in found if 'E_COMPILE' not in (d[3] or '')]
