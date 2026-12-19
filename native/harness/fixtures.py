@@ -1062,6 +1062,39 @@ def verify(compiler, part=None):
             _, done = program('atom_names', written, ['run'], None)
             assert (done.returncode, done.stdout, done.stderr) == (0, '{:\u00e9, :a@b, :<<>>, :"<|>", [\u00e9: 1, +: 2, a@b: 3, <<>>: 4, "::": 5, \u00e9?: 6]}\n', ''), done
 
+        def refused_nil():
+            # A value that may be nil given where Elixir takes nil as a
+            # value of its own, which the types here have no place for (a
+            # map of plain values, a key, a list's tail), or where what
+            # Elixir does depends on the other arguments: refused where it
+            # stands, with what to write. Where Elixir raises for nil the
+            # program raises the same: the Elixir programs nil_*.
+            value = 'Elixir takes nil as a value of its own and gives a result for it'
+            depends = 'what Elixir does with nil depends on the other values given'
+            write = 'say what nil is to be, with a default (value || default) or in a case of its own (case value do nil -> ...; v -> ... end)'
+            cases = [('put', '    m = %{"x" => 1}\n    l = [1, 2]\n    IO.inspect(Map.put(m, "k", Enum.at(l, 0)))\n', f'm.alc:5:32: this value may be nil, where {value}, and its value is taken here: {write}'),
+                     ('put_name', '    m = %{"x" => 1}\n    l = [1, 2]\n    x = Enum.at(l, 0)\n    IO.inspect(Map.put(m, "k", x))\n', f'm.alc:6:32: x may be nil, where {value}, and its value is taken here: say what nil is to be, with a default (x || default) or in a case of its own (case x do nil -> ...; v -> ... end)'),
+                     ('key_index', '    m = %{"x" => 1}\n    ks = ["x"]\n    IO.inspect(m[Enum.at(ks, 0)])\n', f'm.alc:5:18: this value may be nil, where {value}, and a value of type string is taken here: {write}'),
+                     ('key_get', '    m = %{"x" => 1}\n    ks = ["x"]\n    IO.inspect(Map.get(m, Enum.at(ks, 0)))\n', f'm.alc:5:27: this value may be nil, where {value}, and its value is taken here: {write}'),
+                     ('key_fetch', '    m = %{"x" => 1}\n    ks = ["x"]\n    IO.inspect(Map.fetch!(m, Enum.at(ks, 0)))\n', f'm.alc:5:30: this value may be nil, where {depends}, and its value is taken here: {write}'),
+                     ('tail', '    ls = [[1]]\n    IO.inspect([0 | Enum.at(ls, 0)])\n', f'm.alc:4:21: this value may be nil, where {value}, and a value of type list[integer] is taken here: {write}'),
+                     ('joined', '    ls = [[1]]\n    IO.inspect([0] ++ Enum.at(ls, 0))\n', f'm.alc:4:23: this value may be nil, where {value}, and a value of type list[integer] is taken here: {write}'),
+                     ('member', '    l = [1, 2]\n    IO.inspect(Enum.member?(l, Enum.at(l, 0)))\n', f'm.alc:4:32: this value may be nil, where {value}, and its value is taken here: {write}'),
+                     ('max', '    l = [1, 2]\n    IO.inspect(max(Enum.at(l, 0), 1))\n', f'm.alc:4:20: this value may be nil, where {value}, and its value is taken here: {write}'),
+                     ('option', '    bs = [true]\n    IO.inspect(String.split("a b", " ", trim: Enum.at(bs, 0)))\n', f'm.alc:4:47: this value may be nil, where {value}, and a value of type boolean is taken here: {write}'),
+                     ('listed', '    l = [1, 2]\n    IO.inspect(List.to_string([Enum.at(l, 0)]))\n', f'm.alc:4:32: this value may be nil, where {value}, and a value of type integer is taken here: {write}'),
+                     ('in_set', '    l = [1, 2]\n    s = MapSet.new([1])\n    IO.inspect(Enum.at(l, 0) in s)\n', f'm.alc:5:16: this value may be nil, where {value}, and a value the collection may hold is taken here: {write}'),
+                     ('stepped', '    l = [1, 2]\n    IO.inspect(Enum.to_list(1..Enum.at(l, 0)//1))\n', f'm.alc:4:32: this value may be nil, where {depends}, and a value of type integer is taken here: {write}'),
+                     ('function', '    fs = [fn x -> x + 1 end]\n    IO.inspect(Enum.map([1], Enum.at(fs, 0)))\n', f'm.alc:4:30: this value may be nil, where {depends}, and its value is taken here: {write}')]
+            for name, body, text in cases:
+                _, done = program('refused-nil-' + name, 'defmodule M do\n  def main() do\n' + body + '  end\nend\n', ['check'], None)
+                assert done.returncode != 0 and text in done.stdout + done.stderr, (name, done.stdout, done.stderr)
+            # What is written says what nil is to be: taken.
+            written = ('    m = %{"x" => 1}\n    l = [1, 2]\n    IO.inspect(Map.put(m, "k", Enum.at(l, 5) || 0))\n'
+                       '    IO.inspect(case Enum.at(l, 5) do\n      nil -> m\n      v -> Map.put(m, "k", v)\n    end)\n')
+            _, done = program('taken-nil', 'defmodule M do\n  def main() do\n' + written + '  end\nend\n', ['run'], None)
+            assert (done.returncode, done.stdout, done.stderr) == (0, '%{"k" => 0, "x" => 1}\n%{"x" => 1}\n', ''), done
+
         def refused_indexed():
             # A list is not indexed with [ ], as Elixir's Access indexes
             # none (ArgumentError when run): refused with its place and
@@ -1597,7 +1630,7 @@ def verify(compiler, part=None):
         ran += [(lambda i=i: tests(i, True)) for i in range(len(parts) if counts and every else 0)]
         ran += [lambda: elixir(True)] if compares and counts and every else []
         checked = [(lambda path=path: check(path)) for path in alone]
-        checked += [references, held, kept, kept_guards, kept_fitting, kept_functions, kept_forms, kept_spelled, kept_typed, kept_with, settled, kept_keyword_blocks, refused_logic, refused_keys, refused_tested, refused_dotted, refused_not_lists, refused_indexed, refused_atom_names, refused_builtins, refused_raised, refused_fetch_mixed, together, regexes, flunk_marks, fetched, kv, written_keys]
+        checked += [references, held, kept, kept_guards, kept_fitting, kept_functions, kept_forms, kept_spelled, kept_typed, kept_with, settled, kept_keyword_blocks, refused_logic, refused_keys, refused_tested, refused_dotted, refused_not_lists, refused_indexed, refused_nil, refused_atom_names, refused_builtins, refused_raised, refused_fetch_mixed, together, regexes, flunk_marks, fetched, kv, written_keys]
         checked += [refused_tuples]
         checked += [refused_apart, refused_defaults, refused_calendar]
         checked += [refused_unwritten, refused_signed, refused_asked, refused_scripts]
