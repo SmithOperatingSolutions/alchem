@@ -190,6 +190,11 @@ defmodule Main do
     end)
     show(fn ->
       l = [true]
+      inspect(case Enum.at(l, 3) do x when x -> 1
+        _ -> 2 end)
+    end)
+    show(fn ->
+      l = [true]
       true = Enum.at(l, 3)
       inspect(:matched)
     end)
@@ -332,6 +337,11 @@ defmodule Main do
     show(fn ->
       l = [true]
       inspect(Map.get(%{true => 1}, Enum.at(l, 0)))
+    end)
+    show(fn ->
+      l = [true]
+      inspect(case Enum.at(l, 0) do x when x -> 1
+        _ -> 2 end)
     end)
     :ok
   end

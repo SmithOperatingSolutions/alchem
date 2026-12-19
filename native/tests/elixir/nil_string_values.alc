@@ -102,6 +102,10 @@ defmodule Main do
       l = ["a"]
       inspect(MapSet.member?(MapSet.new(["a"]), Enum.at(l, 3)))
     end)
+    show(fn ->
+      l = ["a"]
+      inspect(Enum.map_join([Enum.at(l, 3), "a"], fn x -> x end))
+    end)
     :ok
   end
 
@@ -248,6 +252,10 @@ defmodule Main do
     show(fn ->
       l = ["a"]
       inspect(Map.get(%{"a" => "x"}, "z", Enum.at(l, 0)))
+    end)
+    show(fn ->
+      l = ["a"]
+      inspect(Enum.map_join([Enum.at(l, 0), "a"], fn x -> x end))
     end)
     :ok
   end

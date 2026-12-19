@@ -221,6 +221,10 @@ defmodule Main do
       l = [{1, 2}]
       inspect(Enum.map([Enum.at(l, 3)], fn {a, b} -> a + b end))
     end)
+    show(fn ->
+      l = [{"a", 1}]
+      inspect(Enum.member?(%{"a" => 1}, Enum.at(l, 3)))
+    end)
     :ok
   end
 
@@ -455,6 +459,10 @@ defmodule Main do
     show(fn ->
       l = [{1, 2}]
       inspect(Enum.map([Enum.at(l, 0)], fn {a, b} -> a + b end))
+    end)
+    show(fn ->
+      l = [{"a", 1}]
+      inspect(Enum.member?(%{"a" => 1}, Enum.at(l, 0)))
     end)
     :ok
   end
