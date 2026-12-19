@@ -13,7 +13,15 @@ on its own the check with alchem as it is released. alchem run NAME.alc
 must print the same on
 standard output and end with the same status, and so must alchem NAME.exs,
 the program as Elixir writes it, but for those of WRITTEN, which still need
-what their entry there says. The modules a program
+what their entry there says.
+
+Most of the programs are written once: NAME.exs is NAME.alc, byte for
+byte, followed by the one call of its main (twin). alchem reads such a
+script as the module it holds, so the two runs compiled one text twice,
+and the second was a third of the gate's time. Such a program is run as
+Elixir writes it, NAME.exs, which is every line of NAME.alc and the call;
+the nightly and requested runs (ALCHEM_EVERY_GATE) run NAME.alc as well,
+as every run does for a program whose two texts differ. The modules a program
 imports (Alchem's files hold one module each) are in the directory NAME,
 copied beside it. What the language gains is
 tested here, against Elixir: the Go compiler, whose reference is frozen,
@@ -22,6 +30,7 @@ is not asked.
 from importlib.util import module_from_spec, spec_from_file_location
 from pathlib import Path
 import os
+import re
 import shlex
 import shutil
 import subprocess
@@ -46,12 +55,34 @@ WRITTEN = {
 }
 
 
-def compared(alchem, base, env=None, only=None):
+# What follows NAME.alc's text in the NAME.exs of a program written once:
+# the one call of its main.
+CALLED = re.compile(r'\n*[A-Z][A-Za-z0-9_.]*\.main\(\)\n*')
+
+
+def twin(program):
+    """Whether NAME.exs is NAME.alc followed by the one call of its main,
+    and runs as Elixir writes it (not of WRITTEN): one text, which alchem
+    reads as the same module either way."""
+    written = program.read_text().rstrip('\n')
+    script = program.with_suffix('.exs').read_text()
+    return program.stem not in WRITTEN and script.startswith(written) and CALLED.fullmatch(script[len(written):]) is not None
+
+
+def both():
+    """Whether a program written once is run as Alchem writes it too: in
+    the nightly and requested runs, which run every gate."""
+    return os.environ.get('ALCHEM_EVERY_GATE') == '1'
+
+
+def compared(alchem, base, env=None, only=None, twice=None):
     """Every program of tests/elixir (or those named in only) run with
     alchem in a directory of its own under base, side by side
     (harness/threads.py), env the environment (None: this one's): what
     failed, in the order of the programs' names, as (what, what it printed
-    and its status, what Elixir printed and its)."""
+    and its status, what Elixir printed and its). A program written once
+    (twin) is run as Elixir writes it alone, unless twice (None: both())."""
+    twice = both() if twice is None else twice
     programs = sorted(PROGRAMS.glob('*.alc'))
     assert programs, 'tests/elixir holds no program'
     assert set(WRITTEN) <= {p.stem for p in programs}, sorted(set(WRITTEN) - {p.stem for p in programs})
@@ -73,9 +104,10 @@ def compared(alchem, base, env=None, only=None):
         # program that writes there (path_wildcard) and its twin, or its
         # formatted copy, run side by side would meet in one.
         alone = dict(env if env is not None else os.environ, TMPDIR=str(work))
-        done = subprocess.run([str(alchem), 'run', program.name], cwd=work, capture_output=True, timeout=300, input=given, env=alone)
-        if (done.stdout, done.returncode) != (expected, status):
-            failed.append((program.name, done.stdout.decode(errors='replace'), done.returncode, done.stderr.decode(errors='replace')[-2000:], expected.decode(errors='replace'), status))
+        if twice or not twin(program):
+            done = subprocess.run([str(alchem), 'run', program.name], cwd=work, capture_output=True, timeout=300, input=given, env=alone)
+            if (done.stdout, done.returncode) != (expected, status):
+                failed.append((program.name, done.stdout.decode(errors='replace'), done.returncode, done.stderr.decode(errors='replace')[-2000:], expected.decode(errors='replace'), status))
         script = program.with_suffix('.exs')
         shutil.copy(script, work / script.name)
         alone_script = work / 'script-tmp'
@@ -95,16 +127,22 @@ def compared(alchem, base, env=None, only=None):
 def said():
     """What a run in which none failed shows."""
     programs = sorted(PROGRAMS.glob('*.alc'))
-    return f'{len(programs)} programs of tests/elixir print what Elixir prints for them, and end as it does; {len(programs) - len(WRITTEN)} as Elixir writes them'
+    once = 0 if both() else sum(1 for p in programs if twin(p))
+    return f'{len(programs)} programs of tests/elixir print what Elixir prints for them, and end as it does; {len(programs) - len(WRITTEN)} as Elixir writes them' + (f', {once} of them one text for both, run so' if once else '')
 
 
 def examples():
     """What fails, tried with a stand-in alchem: a program and its script
     that print what Elixir printed pass; one that prints other fails, as
-    does its script; and a script of WRITTEN that prints what Elixir
-    printed fails, to be taken out of WRITTEN."""
-    plain = next(p.stem for p in sorted(PROGRAMS.glob('*.alc')) if p.stem not in WRITTEN)
+    does its script; a script of WRITTEN that prints what Elixir printed
+    fails, to be taken out of WRITTEN; and a program written once is run
+    as Elixir writes it, and as Alchem writes it too where both are asked."""
+    programs = sorted(PROGRAMS.glob('*.alc'))
+    plain = next(p.stem for p in programs if p.stem not in WRITTEN and not twin(p))
+    once = next(p.stem for p in programs if twin(p))
     written = sorted(WRITTEN)[0]
+    assert not any(twin(PROGRAMS / f'{stem}.alc') for stem in WRITTEN)
+    assert CALLED.fullmatch('\n\nMain.main()\n') and CALLED.fullmatch('\nA.B.main()') and not CALLED.fullmatch('\nMain.main()\nMain.main()\n') and not CALLED.fullmatch('\nIO.puts(1)\nMain.main()\n') and not CALLED.fullmatch('')
 
     def answer(stem):
         status = int((PROGRAMS / f'{stem}.status').read_text()) if (PROGRAMS / f'{stem}.status').exists() else 0
@@ -112,13 +150,15 @@ def examples():
 
     with tempfile.TemporaryDirectory(prefix='alchem-elixir-programs-examples-') as top:
         fake = Path(top) / 'alchem'
-        fake.write_text(f'#!/bin/sh\ncase "$(basename "$PWD")" in {answer(plain)} {answer(written)} esac\necho other\n')
+        fake.write_text(f'#!/bin/sh\ncase "$(basename "$PWD")" in {answer(plain)} {answer(once)} {answer(written)} esac\necho other\n')
         fake.chmod(0o755)
-        failed = [f[0] for f in compared(fake, Path(top) / 'right', only={plain, written})]
+        failed = [f[0] for f in compared(fake, Path(top) / 'right', only={plain, once, written}, twice=False)]
         assert failed == [f'{written}.exs'], failed
         fake.write_text('#!/bin/sh\necho other\n')
-        failed = [f[0] for f in compared(fake, Path(top) / 'wrong', only={plain, written})]
-        assert sorted(failed) == sorted([f'{plain}.alc', f'{plain}.exs', f'{written}.alc']), failed
+        failed = [f[0] for f in compared(fake, Path(top) / 'wrong', only={plain, once, written}, twice=False)]
+        assert sorted(failed) == sorted([f'{plain}.alc', f'{plain}.exs', f'{once}.exs', f'{written}.alc']), failed
+        failed = [f[0] for f in compared(fake, Path(top) / 'wrong-both', only={plain, once, written}, twice=True)]
+        assert sorted(failed) == sorted([f'{plain}.alc', f'{plain}.exs', f'{once}.alc', f'{once}.exs', f'{written}.alc']), failed
 
 
 def verify(compiler):

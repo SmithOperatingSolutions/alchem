@@ -1144,20 +1144,20 @@ RUNS=[('defmodule Main do\n\n  def main() do\nst = Stream.map([1, 2, 3], fn x ->
  ('defmodule Main do\n  def main() do\n    m = File.stream!("/nonexistent/zz")\n    IO.puts("made")\n    IO.inspect(Enum.take(m, 1))\n  end\nend\n',
   2,
   b'made\n',
-  b'<stdin>:3:9: could not stream /nonexistent/zz: no such file or directory\n  at Main.main (<stdin>:5)\n'),
+  b'<stdin>:3:9: could not stream "/nonexistent/zz": no such file or directory\n  at Main.main (<stdin>:5)\n'),
  ('defmodule Main do\n  def main() do\nm = File.stream!("/nonexistent/zz")\nIO.inspect(Enum.to_list(m))\n  end\nend\n',
   2,
   b'',
-  b'<stdin>:3:5: could not stream /nonexistent/zz: no such file or directory\n  at Main.main (<stdin>:4)\n'),
+  b'<stdin>:3:5: could not stream "/nonexistent/zz": no such file or directory\n  at Main.main (<stdin>:4)\n'),
  ('defmodule Main do\n  def main() do\nIO.inspect(Enum.to_list(File.stream!("/nonexistent/zz")))\n  end\nend\n',
   2,
   b'',
-  b'<stdin>:3:25: could not stream /nonexistent/zz: no such file or directory\n  at Main.main (<stdin>:3)\n'),
+  b'<stdin>:3:25: could not stream "/nonexistent/zz": no such file or directory\n  at Main.main (<stdin>:3)\n'),
  ('defmodule Main do\n  def main() do\nm = File.stream!("/nonexistent/zz")\nIO.puts("made")\n  end\nend\n', 0, b'made\n', b''),
  ('defmodule Main do\n  def main() do\nIO.inspect(Enum.take(File.stream!("/nonexistent/zz"), 1))\n  end\nend\n',
   2,
   b'',
-  b'<stdin>:3:22: could not stream /nonexistent/zz: no such file or directory\n  at Main.main (<stdin>:3)\n')]
+  b'<stdin>:3:22: could not stream "/nonexistent/zz": no such file or directory\n  at Main.main (<stdin>:3)\n')]
 
 # programs the pinned compiler rejects
 REJECTS=['defmodule Main do\n  def total(xs: list[integer]): integer do Enum.sum(xs) end\n  def main() do\nIO.inspect(total(1..3))\n  end\nend\n',

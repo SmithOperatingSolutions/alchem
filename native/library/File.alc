@@ -30,25 +30,25 @@
   def rmdir(p: string): result[tuple[], string] do
     if Sys.stat(p, 0) == 0 and Sys.kind() != 4 do error("rmdir " <> p <> ": not a directory") else File.remove(p) end
   end
-#: rm!/1 needs rm/1
+#: rm!/1 needs rm/1 _could_not/3
   def rm!(p: string): tuple[] do
     case File.rm(p) do
       ok(_) -> {}
-      error(e) -> raise(e)
+      error(e) -> raise(File._could_not("remove file", p, e))
     end
   end
-#: write!/2
+#: write!/2 needs _could_not/3
   def write!(p: string, t: string): tuple[] do
     case File.write(p, t) do
       ok(_) -> {}
-      error(e) -> raise(e)
+      error(e) -> raise(File._could_not("write to file", p, e))
     end
   end
-#: read!/1
+#: read!/1 needs _could_not/3
   def read!(p: string): string do
     case File.read(p) do
       ok(t) -> t
-      error(e) -> raise("could not read " <> p <> ": " <> e)
+      error(e) -> raise(File._could_not("read file", p, e))
     end
   end
 #: read_binary/1 needs Sys.fail/3 Sys.got/0 Sys.load/1 Sys.open/3 Sys.pad/0
@@ -61,11 +61,11 @@
       if r < 0 do error(Sys.fail("read", p, r)) else if Sys.peek(s + 64) > 1073741824 do error("file exceeds 1073741824 bytes") else ok(Sys.got()) end end
     end
   end
-#: read_binary!/1 needs read_binary/1
+#: read_binary!/1 needs read_binary/1 _could_not/3
   def read_binary!(p: string): string do
     case File.read_binary(p) do
       ok(t) -> t
-      error(e) -> raise("could not read " <> p <> ": " <> e)
+      error(e) -> raise(File._could_not("read file", p, e))
     end
   end
 #: mkdir/1 needs Sys.at/5 Sys.done/3
@@ -116,11 +116,11 @@
   def list(p: string): result[list[string], string] do
     File.ls(p)
   end
-#: ls!/1 needs ls/1
+#: ls!/1 needs ls/1 _could_not/3
   def ls!(p: string): list[string] do
     case File.ls(p) do
       ok(n) -> n
-      error(e) -> raise("could not list " <> p <> ": " <> e)
+      error(e) -> raise(File._could_not("list directory", p, e))
     end
   end
 # Elixir's %File.Stat{}, its thirteen fields in its order. The times are
@@ -292,11 +292,11 @@
       end
     end
   end
-#: cwd!/0 needs cwd/0
+#: cwd!/0 needs cwd/0 _reason_text/1 Kernel._carrying/2
   def cwd!(): string do
     case File.cwd() do
       ok(d) -> d
-      error(e) -> raise("could not read the working directory: " <> e)
+      error(e) -> raise(Kernel._carrying("File.Error", "could not get current working directory: " <> File._reason_text(e)))
     end
   end
 #: cp/2 needs Sys.done/3 Sys.fail/3 Sys.open/3 Sys.put/3 Sys.state/0
@@ -479,28 +479,28 @@
       end
     end
   end
-#: stream_text/2 needs Sys.got/0 Sys.load/1 Sys.open/3 Sys.pad/0
+#: stream_text/2 needs Sys.got/0 Sys.load/1 Sys.open/3 Sys.pad/0 Sys.q/1 Kernel._carrying/2
   def stream_text(p: string, place: integer): string do
     fd = Sys.open(p, 0, 0)
     Sys.pad()
     r = if fd < 0 do 0 else Sys.load(fd) end
-    if fd < 0 do Stream.__fail(place, "could not stream " <> p <> ": " <> Sys.errno(0 - fd)) end
+    if fd < 0 do Stream.__fail(place, Kernel._carrying("File.Error", "could not stream " <> Sys.q(p) <> ": " <> Sys.errno(0 - fd))) end
     Sys.call(3, fd)
-    if r < 0 do Stream.__fail(place, "could not read " <> p <> ": " <> Sys.errno(0 - r)) end
+    if r < 0 do Stream.__fail(place, Kernel._carrying("File.Error", "could not stream " <> Sys.q(p) <> ": " <> Sys.errno(0 - r))) end
     Sys.got()
   end
-# The rest of Elixir's File. A function that ends in ! fails with the text
-# the one without it gives as its error.
+# The rest of Elixir's File. A function that ends in ! fails as Elixir's
+# does, with its File.Error and message (_could_not).
 #: cd/1 needs Sys.done/3 Sys.z/1
   def cd(p: string): result[tuple[], string] do
     z = Sys.z(p)
     Sys.done(if z == 0 do -22 else Sys.call(80, z) end, "chdir", p)
   end
-#: cd!/1 needs cd/1
+#: cd!/1 needs cd/1 _could_not/3
   def cd!(p: string): tuple[] do
     case File.cd(p) do
       ok(_) -> {}
-      error(e) -> raise(e)
+      error(e) -> raise(File._could_not("set current working directory to", p, e))
     end
   end
 # Go's os.Chown: Windows has no owners to change.
@@ -509,11 +509,11 @@
     z = Sys.z(p)
     if Sys.windows() == 1 do error("chown " <> p <> ": not supported by windows") else Sys.done(if z == 0 do -22 else Sys.call(260, -100, z, u, -1, 0) end, "chown", p) end
   end
-#: chown!/2 needs chown/2
+#: chown!/2 needs chown/2 _could_not/3
   def chown!(p: string, u: integer): tuple[] do
     case File.chown(p, u) do
       ok(_) -> {}
-      error(e) -> raise(e)
+      error(e) -> raise(File._could_not("change owner for", p, e))
     end
   end
 #: chgrp/2 needs Sys.done/3 Sys.z/1
@@ -521,18 +521,18 @@
     z = Sys.z(p)
     if Sys.windows() == 1 do error("chown " <> p <> ": not supported by windows") else Sys.done(if z == 0 do -22 else Sys.call(260, -100, z, -1, g, 0) end, "chown", p) end
   end
-#: chgrp!/2 needs chgrp/2
+#: chgrp!/2 needs chgrp/2 _could_not/3
   def chgrp!(p: string, g: integer): tuple[] do
     case File.chgrp(p, g) do
       ok(_) -> {}
-      error(e) -> raise(e)
+      error(e) -> raise(File._could_not("change group for", p, e))
     end
   end
-#: chmod!/2 needs chmod/2
+#: chmod!/2 needs chmod/2 _could_not/3
   def chmod!(p: string, m: integer): tuple[] do
     case File.chmod(p, m) do
       ok(_) -> {}
-      error(e) -> raise(e)
+      error(e) -> raise(File._could_not("change mode for", p, e))
     end
   end
 # The bytes copied, as Elixir's copy gives them; with a count, at most that
@@ -570,6 +570,18 @@
       error(e) -> raise(Kernel._carrying("File.CopyError", "could not copy from " <> Sys.q(a) <> " to " <> Sys.q(b) <> ": " <> File._reason_text(e)))
     end
   end
+# What a function that ends in ! fails with, as Elixir's File.Error says
+# it: could not read file "path": the system's reason; and of two paths
+# its File.CopyError, File.RenameError and File.LinkError: could not copy
+# from "a" to "b": the reason (a link from the new name to the one there).
+#: _could_not/3 needs _reason_text/1 Kernel._carrying/2 Sys.q/1
+  def _could_not(what: string, p: string, e: string): string do
+    Kernel._carrying("File.Error", "could not " <> what <> " " <> Sys.q(p) <> ": " <> File._reason_text(e))
+  end
+#: _could_not/5 needs _reason_text/1 Kernel._carrying/2 Sys.q/1
+  def _could_not(kind: string, what: string, a: string, b: string, e: string): string do
+    Kernel._carrying(kind, "could not " <> what <> " from " <> Sys.q(a) <> " to " <> Sys.q(b) <> ": " <> File._reason_text(e))
+  end
 # The system's text of a failure's reason: what follows its last colon, or
 # for a POSIX name (enoent) the system's text of it.
 #: _reason_text/1 needs String.split/2 Enum.at/3 _posix_text/2
@@ -590,32 +602,32 @@
       error(e) -> raise(e)
     end
   end
-#: cp!/2 needs cp/2
+#: cp!/2 needs cp/2 _could_not/5
   def cp!(a: string, b: string): tuple[] do
     case File.cp(a, b) do
       ok(_) -> {}
-      error(e) -> raise(e)
+      error(e) -> raise(File._could_not("File.CopyError", "copy", a, b, e))
     end
   end
-#: cp_r!/2 needs cp_r/2
+#: cp_r!/2 needs cp_r/2 _could_not/5
   def cp_r!(a: string, b: string): list[string] do
     case File.cp_r(a, b) do
       ok(l) -> l
-      error(e) -> raise(e)
+      error(e) -> raise(File._could_not("File.CopyError", "copy recursively", a, b, e))
     end
   end
-#: ln!/2 needs ln/2
+#: ln!/2 needs ln/2 _could_not/5
   def ln!(a: string, b: string): tuple[] do
     case File.ln(a, b) do
       ok(_) -> {}
-      error(e) -> raise(e)
+      error(e) -> raise(File._could_not("File.LinkError", "create hard link", b, a, e))
     end
   end
-#: ln_s!/2 needs ln_s/2
+#: ln_s!/2 needs ln_s/2 _could_not/5
   def ln_s!(a: string, b: string): tuple[] do
     case File.ln_s(a, b) do
       ok(_) -> {}
-      error(e) -> raise(e)
+      error(e) -> raise(File._could_not("File.LinkError", "create symlink", b, a, e))
     end
   end
 # stat! and lstat! fail as Elixir's File.Error, with its message.
@@ -647,18 +659,18 @@
       error(e) -> raise(Kernel._carrying("File.Error", "could not read file stats " <> Sys.q(p) <> ": " <> File._reason_text(e)))
     end
   end
-#: mkdir!/1 needs mkdir/1
+#: mkdir!/1 needs mkdir/1 _could_not/3
   def mkdir!(p: string): tuple[] do
     case File.mkdir(p) do
       ok(_) -> {}
-      error(e) -> raise(e)
+      error(e) -> raise(File._could_not("make directory", p, e))
     end
   end
-#: mkdir_p!/1 needs mkdir_p/1
+#: mkdir_p!/1 needs mkdir_p/1 _could_not/3
   def mkdir_p!(p: string): tuple[] do
     case File.mkdir_p(p) do
       ok(_) -> {}
-      error(e) -> raise(e)
+      error(e) -> raise(File._could_not("make directory (with -p)", p, e))
     end
   end
 #: open!/2 needs open/2 _reason_text/1 Kernel._carrying/2 Sys.q/1
@@ -668,11 +680,11 @@
       error(e) -> raise(Kernel._carrying("File.Error", "could not open " <> Sys.q(p) <> ": " <> File._reason_text(e)))
     end
   end
-#: open!/3 needs open/3
+#: open!/3 needs open/3 _could_not/3
   def open!(p: string, m: list[atom], f: fn[file, a]): a do
     case File.open(p, m, f) do
       ok(v) -> v
-      error(e) -> raise(e)
+      error(e) -> raise(File._could_not("open", p, e))
     end
   end
 #: read_link/1 needs Sys.fail/3 Sys.state/0 Sys.z/1
@@ -682,39 +694,39 @@
     r = if z == 0 do -22 else Sys.call(267, -100, z, m, 12288) end
     if r < 0 do error(Sys.fail("readlink", p, r)) else ok(Sys.text(m, r)) end
   end
-#: read_link!/1 needs read_link/1
+#: read_link!/1 needs read_link/1 _could_not/3
   def read_link!(p: string): string do
     case File.read_link(p) do
       ok(s) -> s
-      error(e) -> raise(e)
+      error(e) -> raise(File._could_not("read link", p, e))
     end
   end
-#: rename!/2 needs rename/2
+#: rename!/2 needs rename/2 _could_not/5
   def rename!(a: string, b: string): tuple[] do
     case File.rename(a, b) do
       ok(_) -> {}
-      error(e) -> raise(e)
+      error(e) -> raise(File._could_not("File.RenameError", "rename", a, b, e))
     end
   end
-#: rmdir!/1 needs rmdir/1
+#: rmdir!/1 needs rmdir/1 _could_not/3
   def rmdir!(p: string): tuple[] do
     case File.rmdir(p) do
       ok(_) -> {}
-      error(e) -> raise(e)
+      error(e) -> raise(File._could_not("remove directory", p, e))
     end
   end
-#: rm_rf!/1 needs rm_rf/1
+#: rm_rf!/1 needs rm_rf/1 _could_not/3
   def rm_rf!(p: string): list[string] do
     case File.rm_rf(p) do
       ok(l) -> l
-      error(e) -> raise(e)
+      error(e) -> raise(File._could_not("remove files and directories recursively from", p, e))
     end
   end
-#: touch!/1 needs touch/1
+#: touch!/1 needs touch/1 _could_not/3
   def touch!(p: string): tuple[] do
     case File.touch(p) do
       ok(_) -> {}
-      error(e) -> raise(e)
+      error(e) -> raise(File._could_not("touch", p, e))
     end
   end
 # What a File.Stat holds that can be set: the permission bits, and the time
@@ -732,11 +744,11 @@
         Sys.done(Sys.at(280, -100, p, t, 0), "chtimes", p)
     end
   end
-#: write_stat!/2 needs write_stat/2
+#: write_stat!/2 needs write_stat/2 _could_not/3
   def write_stat!(p: string, s: File.Stat): tuple[] do
     case File.write_stat(p, s) do
       ok(_) -> {}
-      error(e) -> raise(e)
+      error(e) -> raise(File._could_not("write file stats", p, e))
     end
   end
 # Elixir's reason for a failed file operation, the POSIX error as an atom

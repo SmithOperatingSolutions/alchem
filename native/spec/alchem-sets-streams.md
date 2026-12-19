@@ -130,7 +130,7 @@ position in the frame at RBP-152 and `spec/trace-x86_64.s` skips frames of
 modules named `Alchem...`). Two things are added here for streams, which
 fail when they are read, not where they are made, while upstream names
 where they were made (`cannot cycle over an empty enumerable`, `sleep
-duration must be nonnegative`, `could not stream PATH`, `Stream.into:
+duration must be nonnegative`, `could not stream "PATH"`, `Stream.into:
 closed`): `Stream.__where()` reads the position the caller of a library
 function noted, and `Stream.__fail(place, message)` passes it to the trace
 routine with bit 31 set, which the routine takes as the place to name

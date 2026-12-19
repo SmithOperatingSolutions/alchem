@@ -147,23 +147,35 @@ def compress(texts):
     # counted and replaced by the interpreter's own loops (bytes.replace
     # takes the pairs from the left, none overlapping, as a loop would).
     coded=[bytes(alias.get(b,b) for b in t) for t in texts]
-    # The pairs of each text are counted once, and again only for the texts
-    # a replacement changes.
-    each=[collections.Counter(zip(t,t[1:])) for t in coded]
+    # The pairs are counted once. A replacement changes only the pairs at
+    # the places it is made: those of the pair itself and of the symbols
+    # beside it go, and those of the new symbol with its neighbours come
+    # (a neighbour that is itself the pair replaced is the new symbol).
     counts=collections.Counter()
-    for found in each:counts.update(found)
+    for t in coded:counts.update(zip(t,t[1:]))
     while len(table)<127:
         if not counts:break
         best=max(sorted(counts),key=counts.get)
         if counts[best]<4:break
         code=128+len(table);table.append(best)
-        pair=bytes(best)
+        pair=bytes(best);first,second=best
         for i,t in enumerate(coded):
-            if pair in t:
-                coded[i]=t.replace(pair,bytes([code]))
-                counts.subtract(each[i])
-                each[i]=collections.Counter(zip(coded[i],coded[i][1:]))
-                counts.update(each[i])
+            if pair not in t:continue
+            parts=t.split(pair)
+            last=len(parts)-2
+            for j in range(last+1):
+                before,after=parts[j],parts[j+1]
+                counts[best]-=1
+                if before:
+                    counts[(before[-1],first)]-=1
+                    counts[(before[-1],code)]+=1
+                elif j:
+                    counts[(second,first)]-=1
+                    counts[(code,code)]+=1
+                if after:
+                    counts[(second,after[0])]-=1
+                    counts[(code,after[0])]+=1
+            coded[i]=bytes([code]).join(parts)
     # A byte of the compiler's source costs by its decimal digits, so the
     # symbols are numbered by how often they occur: the commonest ten are
     # one digit. order gives the symbol behind each number.
