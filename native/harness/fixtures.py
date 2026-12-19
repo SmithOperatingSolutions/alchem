@@ -1236,6 +1236,37 @@ def verify(compiler, part=None):
             place = f"m.alc:{row}:{line.index('{key, term}') + 1}: "
             assert done.returncode != 0 and place + 'expected integer, found tuple' in done.stdout + done.stderr, (done.stdout, done.stderr)
 
+        def refused_fetch_apart():
+            # A fetch's {:ok, value} or :error compared with a value that
+            # may be nil (==, !=, in, a pin, an argument a function takes as
+            # it took another): one was made the other, so that
+            # Map.fetch(m, "zz") == Enum.at(l, 5) was true (:error made
+            # nil), where Elixir's is false. Those that are never equal are
+            # false (tests/elixir/fetch_apart); where the value may be
+            # :error or a tuple, or the two stand within tuples or lists,
+            # the comparison is refused where it stands. So is == of a
+            # fetch's or a parse's result, or a result, and an atom or a
+            # tuple a name holds, which were never equal for their types
+            # alone, though {:ok, 1} == Map.fetch(%{a: 1}, :a).
+            said = " of {:ok, value} or :error, what a fetch gives, and a value that may be nil: Elixir keeps the two apart (nil is not :error, and a value is not {:ok, value}); compare the fetch's result with {:ok, value} or :error, or take it apart with case"
+            both = 'x = Map.fetch(%{"a" => 1}, "zz")\n    y = Enum.at([1], 5)\n    '
+            cases = [('apart_within', both + 'IO.inspect({x, 1} == {y, 1})', 'm.alc:5:23: ==' + said),
+                     ('apart_atoms', 'IO.inspect(Map.fetch(%{"a" => :x}, "zz") != Enum.at([:error], 0))', 'm.alc:3:46: !=' + said),
+                     ('apart_listed', both + 'IO.inspect([x] == [y])', 'm.alc:5:20: ==' + said),
+                     ('apart_in', 'x = Enum.at([:error], 0)\n    y = Map.fetch(%{a: 1}, :b)\n    IO.inspect(x in [y])', 'm.alc:5:18: in' + said),
+                     ('apart_member', both + 'IO.inspect(Enum.member?([y], x))', 'm.alc:5:34: an argument of Enum.member?' + said),
+                     ('apart_member_call', 'IO.inspect(Enum.member?([Enum.at([1], 5)], Map.fetch(%{"a" => 1}, "zz")))', 'm.alc:3:48: an argument of Enum.member?' + said),
+                     ('apart_deleted', both + 'IO.inspect(List.delete([x], y))', 'm.alc:5:33: an argument of List.delete' + said),
+                     ('apart_pinned', both + 'IO.inspect(case x do\n      ^y -> 1\n      _ -> 2\n    end)', 'm.alc:6:7: pinned binding "y" has type option[integer], pattern requires Binary.fetched[integer]'),
+                     ('apart_tuple', 'x = {:ok, 1}\n    y = Map.fetch(%{a: 1}, :a)\n    IO.inspect(x == y)', 'm.alc:5:21: expected tuple[atom,integer], found Binary.fetched[integer]'),
+                     ('apart_atom', 'x = :error\n    y = Map.fetch(%{a: 1}, :b)\n    IO.inspect(y != x)', 'm.alc:5:21: expected Binary.fetched[integer], found atom'),
+                     ('apart_result', 'x = {:error, :enoent}\n    y = File.read("/nonexistent/zz")\n    IO.inspect(x == y)', 'm.alc:5:21: expected tuple[atom,atom], found result[string,atom]'),
+                     ('apart_parsed', 'x = :error\n    y = Integer.parse("z")\n    IO.inspect(x == y)', 'm.alc:5:21: expected atom, found Binary.integer_parsed'),
+                     ('apart_nested_boolean', 'x = {true, 1}\n    y = {:true, 1}\n    IO.inspect(y == x)', 'm.alc:5:21: expected tuple[atom,integer], found tuple[boolean,integer]')]
+            for name, body, text in cases:
+                _, done = program('refused-' + name, 'defmodule M do\n  def main() do\n    ' + body + '\n  end\nend\n', ['check'], None)
+                assert done.returncode != 0 and text in done.stdout + done.stderr, (name, done.stdout, done.stderr)
+
         def refused_fetch_mixed():
             # An option (some/none: a value or nil in Elixir) beside a
             # fetch's {:ok, value} or :error in one list or one map's
@@ -1630,7 +1661,7 @@ def verify(compiler, part=None):
         ran += [(lambda i=i: tests(i, True)) for i in range(len(parts) if counts and every else 0)]
         ran += [lambda: elixir(True)] if compares and counts and every else []
         checked = [(lambda path=path: check(path)) for path in alone]
-        checked += [references, held, kept, kept_guards, kept_fitting, kept_functions, kept_forms, kept_spelled, kept_typed, kept_with, settled, kept_keyword_blocks, refused_logic, refused_keys, refused_tested, refused_dotted, refused_not_lists, refused_indexed, kept_nil, refused_atom_names, refused_builtins, refused_raised, refused_fetch_mixed, together, regexes, flunk_marks, fetched, kv, written_keys]
+        checked += [references, held, kept, kept_guards, kept_fitting, kept_functions, kept_forms, kept_spelled, kept_typed, kept_with, settled, kept_keyword_blocks, refused_logic, refused_keys, refused_tested, refused_dotted, refused_not_lists, refused_indexed, kept_nil, refused_atom_names, refused_builtins, refused_raised, refused_fetch_mixed, refused_fetch_apart, together, regexes, flunk_marks, fetched, kv, written_keys]
         checked += [refused_tuples]
         checked += [refused_apart, refused_defaults, refused_calendar]
         checked += [refused_unwritten, refused_signed, refused_asked, refused_scripts]
