@@ -9,7 +9,7 @@ Functions here report an expected failure with `result` or an absent value with 
 | Function | Result |
 | --- | --- |
 | `String.length(text)` | `integer`: number of Unicode code points |
-| `String.slice(text, start, count)` | `string` of up to `count` characters from zero-based `start`; shorter or empty when the string ends first; a negative `start` counts from the end, and a negative `count` fails with `slice bounds must be nonnegative` |
+| `String.slice(text, start, count)` | `string` of up to `count` characters from zero-based `start`; shorter or empty when the string ends first; a negative `start` counts from the end, and a negative `count` fails as Elixir's does, `FunctionClauseError` (`no function clause matching in String.slice/3`; uncaught, the program prints `slice bounds must be nonnegative`) |
 | `String.contains(text, part)`, `String.starts_with(text, prefix)`, `String.ends_with(text, suffix)` | `boolean` |
 | `String.split(text, separator)` | `list[string]`, including empty pieces; at the empty separator, between the graphemes with an empty text at each end, as Elixir's (through `alchem`; the compiler alone fails with `separator must not be empty`) |
 | `String.join(parts, separator)` | `string` |
