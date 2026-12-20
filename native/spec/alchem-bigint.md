@@ -50,8 +50,11 @@ operands it is raised before anything is made:
 
 ## Time
 
-Multiplying and dividing take time by the product of the two sizes, and
-reading and writing digits by the square of the size. On one machine, for
+For comparable sizes of at least 48 limbs on the longer side, multiplication
+uses Karatsuba. Each split replaces four half-size products with three.
+A single limb takes one pass. Uneven products and long division take time
+by the product of the sizes. Reading and writing decimal digits still take
+time by the square of the size. Before Karatsuba, on one machine, for
 numbers of 10,000 digits, beside Elixir:
 
 | | Alchem | Elixir |
@@ -68,9 +71,12 @@ A value may come from anyone, so:
   and raise `ArgumentError` past that, unless `max_digits:` allows more.
   The zeros a number starts with are not counted. Elixir reads any number
   of digits.
-- Writing has no limit, as a value that is held has to be writable and
-  `inspect` takes no options of this kind: a program that writes values
-  of a size it does not choose asks `BigInt.bit_length` first.
+- `BigInt.to_string(a)` writes every digit. With `max_digits:` it raises
+  `ArgumentError` past the given number of digits, excluding the sign.
+  A lower bound from the bit count rules out oversized inputs before
+  conversion. The exact decimal length decides close cases.
+- `inspect` writes `#BigInt<...>` above 512 limbs (15,360 bits), including
+  inside collections. This bounds the cost of each implicit inspection.
 - Nothing takes the same time whatever the numbers are. It is not for the
   keys of cryptography.
 
@@ -98,7 +104,7 @@ operator is a BigInt, as it does for a number that is an integer or a float
 Maps and `MapSet` compare BigInt keys by numeric value with `BigInt._cmp`,
 including BigInts inside tuple keys. Equal values share one entry.
 
-`inspect` writes a BigInt as the integer it is wherever it stands, in a
+Up to 15,360 bits, `inspect` writes a BigInt as the integer it is in a
 list, a tuple, a map or a struct: the runtime of inspect
 (`spec/integer-parse-x86_64.s`, `ins_bigint`) knows the type by its name,
 which no type of a program can have, and makes the digits of a `big` from

@@ -188,6 +188,11 @@ defmodule Main do
     part5()
     part6()
     part7()
+    x = two_to(6150)
+    y = two_to(6101)
+    IO.inspect((x - 1) * (y + 3) == two_to(12251) + 3 * x - y - 3)
+    IO.inspect(-x * y == -two_to(12251))
+    IO.inspect((x + 1) * (x - 1) == two_to(12300) - 1)
   end
 end
 

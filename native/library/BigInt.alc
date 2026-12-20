@@ -18,11 +18,11 @@
 # (Bitwise.alc). Every number on the way fits 64 bits: a limb times a limb
 # and two carries is below 2**60.
 #
-# Every loop over the limbs is a call in tail position, so a number of the
-# largest size takes no more of the stack than a small one.
+# Loops over the limbs are tail calls. Karatsuba splits comparable
+# operands in half at each level, taking logarithmic stack space.
 #
-# Multiplying, dividing, reading digits and writing them take time by the
-# square of the size. Nothing here takes the same time whatever the
+# Long division and reading and writing digits still take quadratic
+# time. Nothing here takes the same time whatever the
 # numbers are, so it is not for the keys of cryptography.
 #: struct BigInt
   type BigInt do
@@ -322,12 +322,35 @@
         BigInt._mscale(xs, f, v >>> 30, [v &&& 1073741823 | acc])
     end
   end
-# The product of two sizes, a limb of the shorter at a time: acc is what
-# is above the limbs written so far, as long as a.
-#: _mmul/2 needs _mrows/4 _zeros/2
+# Split comparable sizes at the same limb. Karatsuba needs three products:
+# (al + ah)(bl + bh) - low - high gives both cross terms together.
+#: _mmul/2 needs _mmul/2 _mscale/4 _mrows/4 _zeros/2 _trim/1 Enum.take/2 _mdrop/2 _madd/4 _msub/4
   def _mmul(a: list[integer], b: list[integer]): list[integer] do
-    if length(a) < length(b) do BigInt._mrows(b, a, BigInt._zeros(length(b), []), []) else BigInt._mrows(a, b, BigInt._zeros(length(a), []), []) end
+    if length(a) < length(b) do BigInt._mmul(b, a) else
+      case b do
+        [] -> []
+        [f] -> BigInt._mscale(a, f, 0, [])
+        _ ->
+          n = length(a) >>> 1
+          if n < 24 or length(b) <= n do
+            BigInt._mrows(a, b, BigInt._zeros(length(a), []), [])
+          else
+            al = BigInt._trim(Enum.take(a, n))
+            bl = BigInt._trim(Enum.take(b, n))
+            ah = BigInt._mdrop(a, n)
+            bh = BigInt._mdrop(b, n)
+            low = BigInt._mmul(al, bl)
+            high = BigInt._mmul(ah, bh)
+            both = BigInt._mmul(BigInt._madd(al, ah, 0, []), BigInt._madd(bl, bh, 0, []))
+            middle = BigInt._msub(BigInt._msub(both, high, 0, []), low, 0, [])
+            upper = BigInt._madd(middle, BigInt._zeros(n, high), 0, [])
+            BigInt._madd(low, BigInt._zeros(n, upper), 0, [])
+          end
+      end
+    end
   end
+# For short or uneven inputs, one limb of b at a time. acc holds what
+# is above the limbs written so far, as long as a.
 #: _mrows/4 needs _mrows/4 _mrow/5 _onto/2 _trim/1
   def _mrows(a: list[integer], b: list[integer], acc: list[integer], out: list[integer]): list[integer] do
     case b do
@@ -590,6 +613,21 @@
       BigInt.small(v) -> Integer.to_string(v)
       BigInt.big(negative, l) -> (if negative do "-" else "" end) <> BigInt._digits(Enum.reverse(l), [])
     end
+  end
+# 30102 / 100000 is below log10(2). Refuse values already known to
+# exceed the budget before making any digits. Check the boundary exactly.
+#: to_string/2 needs _allowed/2 bit_length/1 to_string/1 _too_long/1
+  def to_string(a: BigInt, options: list[tuple[atom, integer]]): string do
+    allowed = BigInt._allowed(options, 1262593)
+    if allowed <= 1262593 and (BigInt.bit_length(a) - 1) * 30102 >= allowed * 100000 do BigInt._too_long(allowed) end
+    text = BigInt.to_string(a)
+    sign = if Sys.byte(Sys.addr(text)) == 45 do 1 else 0 end
+    if byte_size(text) - sign > allowed do BigInt._too_long(allowed) end
+    text
+  end
+#: _too_long/1 needs Kernel._carrying/2
+  def _too_long(allowed: integer): atom do
+    raise(Kernel._carrying("ArgumentError", "BigInt writes at most " <> Integer.to_string(allowed) <> " digits"))
   end
 #: _digits/2 needs _digits/2 _mshort/4
   def _digits(l: list[integer], parts: list[string]): string do
