@@ -785,6 +785,22 @@ def generated():
     return count
 
 
+# The library directly, so the compiler loads the BigInt prelude even
+# when the command that normally lowers these calls is built separately.
+RUNS.append(("""defmodule Main do
+  def main() do
+    n = BigInt.from_string("123456789012345678901234567890123456789")
+    d = BigInt.from_string("98765432109876543210")
+    q = BigInt.div(n, d)
+    r = BigInt.rem(n, d)
+    IO.puts(BigInt.to_string(q))
+    IO.puts(BigInt.to_string(r))
+    IO.puts(BigInt.to_string(BigInt.add(BigInt.multiply(q, d), r)))
+  end
+end
+""", 0, b'1249999988609375000\n15297067891529706789\n123456789012345678901234567890123456789\n', b''))
+
+
 def verify(compiler):
     count=generated()
     with tempfile.TemporaryDirectory(prefix='alchem-library-') as d:
