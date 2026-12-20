@@ -795,7 +795,7 @@ def verify(compiler, part=None):
     with tempfile.TemporaryDirectory(prefix='alchem-fixtures-') as top:
         base = Path(top).resolve()
         alchem = base / 'alchem'
-        builder.build(compiler, alchem, builder.platform_of(compiler).startswith('darwin/'))
+        target = builder.platform_of(compiler)
         env = {'PATH': '/usr/bin:/bin', 'HOME': str(base)}
         # The test files, the programs of tests/programs and the tests of
         # examples/kv run once, with the alchem whose library counts the
@@ -804,8 +804,13 @@ def verify(compiler, part=None):
         # with Linux x86-64's system calls: elsewhere alchem itself runs
         # them and nothing is counted. In the nightly and requested runs
         # alchem as it is released runs the test files as well.
-        counts = part != 'checks' and sys.platform == 'linux' and builder.platform_of(compiler) == 'linux/amd64'
+        counts = part != 'checks' and sys.platform == 'linux' and target == 'linux/amd64'
         every = os.environ.get('ALCHEM_EVERY_GATE') == '1'
+        # In a pull request the Linux x64 suites use only the counting
+        # command. The checks gate and the nightly second pass use both
+        # the ordinary command and its own environment.
+        if part != 'suites' or not counts or every:
+            builder.build(compiler, alchem, target.startswith('darwin/'))
         if counts:
             library_coverage.examples()
             library_coverage.module_examples()

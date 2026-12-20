@@ -34,13 +34,15 @@ def verify(compiler):
     rng=random.Random(171124)
     data_sets=[[],[0],[-(1<<63),(1<<63)-1,1000,-1000],[42]*128]
     data_sets += [[rng.randrange(-(1<<63),(1<<63)) for _ in range(rng.randrange(12))] for _ in range(20)]
+    # Compile the checks for one input together. Each has its own scope
+    # and failure status. verify_program still builds every program twice.
     for values in data_sets:
+        cases=[]
         source=integer_list(values)
         for index in [-100,-1,0,1,100,-(1<<63),(1<<63)-1]:
             normal=index+len(values) if index<0 else index
             expected=values[normal] if 0<=normal<len(values) else 999
-            body=f'if Enum.at({source},{index},999) == {expected} do System.halt(0) else System.halt(1) end'
-            valid.append(('',body,0))
+            cases.append(f'Enum.at({source},{index},999) == {expected}')
         operations=[(f'Enum.reverse({source})',values[::-1]),(f'Enum.concat({source},[-1000,1000])',values+[-1000,1000])]
         for count in [-(1<<63),-2,0,2,(1<<63)-1]:
             take=values[:count] if count>=0 else values[max(0,len(values)+count):]
@@ -55,7 +57,10 @@ def verify(compiler):
             checks=[f'Enum.count(value) == {len(expected)}']
             for i in set([0,len(expected)//2,len(expected)-1]):
                 if i>=0 and i<len(expected):checks.append(f'Enum.at(value,{i},0) == {expected[i]}')
-            valid.append(('',f'value: list[integer] = {expression}\nif '+ ' and '.join(checks)+' do System.halt(0) else System.halt(1) end',0))
+            cases.append(f'value: list[integer] = {expression}\n'+' and '.join(checks))
+        helpers=''.join(f'def check{i}(): boolean do {case} end\n' for i,case in enumerate(cases,1))
+        body=''.join(f'if not check{i}() do System.halt({i}) end\n' for i in range(1,len(cases)+1))
+        valid.append((helpers,body+'System.halt(0)',0))
     with tempfile.TemporaryDirectory(prefix='alchem-collections-') as d:
         root=Path(d)
         for number,(helpers,body,status) in enumerate(valid):

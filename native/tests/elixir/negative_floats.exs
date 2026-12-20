@@ -12,6 +12,9 @@ defmodule Main do
     IO.inspect(-(2.0e1))
     x = -6.02e23
     IO.inspect(x * -1.0e-23)
+    IO.inspect(-(-x))
+    a = 42
+    IO.inspect(-(-a))
     IO.inspect([1.0E2, -1.5E-3, 2.5E+3, 1_0.0E1])
     IO.inspect({-6.02E23, 1.0E-2 + 1})
   end
