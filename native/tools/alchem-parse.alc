@@ -1026,13 +1026,19 @@ end
       %P{p | exprs: [{line_of(left), column_of(left), "field", first.line, first.column, after.line, after.column} | p.exprs]}
     end
   end
+  # Keep the extent of an operand before a later operator consumes it.
+  # Rewriting a unary operator as a call needs the end of its whole
+  # argument, even when the argument itself starts with an operator.
+  def expression_span(p: P, e: AlchemJson.J, first: AlchemLexer.Token): P do
+    after = peek(p)
+    %P{p | exprs: [{line_of(e), column_of(e), text(e, "Kind"), first.line, first.column, after.line, after.column} | p.exprs]}
+  end
   def expr_at(given: P, min: integer): result[tuple[AlchemJson.J, P], string] do
     first = peek(given)
     with ok(p) <- descend(given),
          ok({left, p0}) <- primary(p),
          ok({e, p2}) <- links(field_kept(p0, left, first), min, left, false, 0, first) do
-      next = peek(p2)
-      ok({e, %P{ascend(p2, given.depth) | exprs: [{line_of(e), column_of(e), text(e, "Kind"), first.line, first.column, next.line, next.column} | p2.exprs]}})
+      ok({e, expression_span(ascend(p2, given.depth), e, first)})
     else
       error(why) -> error(why)
     end
@@ -1075,8 +1081,7 @@ end
                     # it is placed where an operator after it uses it as
                     # its left side: n + 1 of n + 1 > 2, AlchemTagged.)
                     made = binary_of(p, t, left, right)
-                    after = peek(p2)
-                    kept = if first.line > 0 do %P{p2 | exprs: [{line_of(made), column_of(made), text(made, "Kind"), first.line, first.column, after.line, after.column} | p2.exprs]} else p2 end
+                    kept = if first.line > 0 do expression_span(p2, made, first) else p2 end
                     links(kept, min, made, compared or prec == 3, count + 1, first)
                   end
                 end
@@ -1460,7 +1465,8 @@ end
         with ok({v, p1}) <- primary(p) do
           made = set(e, [{"Kind", s("unary")}, {"Op", s(t.text)}, {"Left", v}])
           spelled = op_spelling(p, t)
-          ok({if spelled == "" do made else added(made, [{"Spelled", s(spelled)}]) end, p1})
+          kept = if next.kind == "(" do p1 else expression_span(p1, v, next) end
+          ok({if spelled == "" do made else added(made, [{"Spelled", s(spelled)}]) end, kept})
         else
           error(why) -> error(why)
         end
