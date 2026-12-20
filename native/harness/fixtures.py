@@ -1114,8 +1114,6 @@ def verify(compiler, part=None):
                      ('big_compared', '    IO.inspect(a < "5")\n', 'm.alc:5:18: < of a BigInt takes a BigInt or an integer on its other side, found string'),
                      ('big_divided', '    IO.inspect(a / 2)\n', "m.alc:5:18: / of a BigInt: Elixir's / gives a float, which holds few numbers past 64 bits as they are; write div(a, b) for the quotient"),
                      ('big_power', '    IO.inspect(2 ** a)\n', 'm.alc:5:21: the power of ** is an integer, found BigInt: BigInt.to_integer gives the integer a BigInt is'),
-                     ('big_key', '    IO.inspect(%{a => 1})\n', 'm.alc:5:16: map keys must be integers, floats, strings, booleans, atoms or tuples of them; a BigInt is no key yet: BigInt.to_string of it is one'),
-                     ('big_member', '    IO.inspect(MapSet.new([a]))\n', 'm.alc:5:16: MapSet.new needs keys that are integers, floats, strings, booleans, atoms or tuples of them, found BigInt; a BigInt is no key yet: BigInt.to_string of it is one'),
                      ('big_literal', '    x: integer = 100000000000000000000\n    IO.inspect(x + a)\n', 'm.alc:5:18: integer outside signed 64-bit range: an integer is 64 bits; give the value the type BigInt'),
                      ('big_pattern', '    IO.inspect(case a do\n      100000000000000000000 -> 1\n      _ -> 2\n    end)\n', 'm.alc:6:7: an integer past 64 bits is no pattern: bind a name and compare it with =='),
                      ('big_hex', '    IO.inspect(a + 0xFFFFFFFFFFFFFFFFFFFF)\n', 'm.alc:5:20: unsupported syntax: integer outside signed 64-bit range')]

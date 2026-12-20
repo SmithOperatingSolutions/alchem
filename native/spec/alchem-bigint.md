@@ -95,6 +95,9 @@ operator is a BigInt, as it does for a number that is an integer or a float
 | an integer written past 64 bits (decimal) | `BigInt.from_string("...")`, a BigInt whatever is expected |
 | an integer written as a pattern over a BigInt | `BigInt.small(n)` |
 
+Maps and `MapSet` compare BigInt keys by numeric value with `BigInt._cmp`,
+including BigInts inside tuple keys. Equal values share one entry.
+
 `inspect` writes a BigInt as the integer it is wherever it stands, in a
 list, a tuple, a map or a struct: the runtime of inspect
 (`spec/integer-parse-x86_64.s`, `ins_bigint`) knows the type by its name,
@@ -118,8 +121,6 @@ Each with its place and what to write (`harness/fixtures.py`,
   the power of `**`, a side of `<<<` (`BigInt.to_integer`,
   `BigInt.shift_left`);
 - a float or any other type on the other side of an operator, and `/`;
-- a BigInt as a key of a map or a member of a `MapSet`: the runtime's keys
-  are plain values and tuples of them;
 - an integer written past 64 bits where an integer is expected, as a
   pattern, or in another base than ten;
 - a module of a program named `BigInt`.
