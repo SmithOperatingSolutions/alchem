@@ -12,6 +12,12 @@ Sort every place it parts from Elixir into one of three, and say which:
 
 Real programs drive the work. Do not invent batches of programs to hunt for gaps, and when a gap resists a few attempts, propose moving it to "write a type".
 
+## Formatter correctness
+
+Follow the [formatter checks](native/docs/testing.md#formatter-checks). A
+formatted program must remain valid, keep its meaning and settle in one pass.
+Test the original spelling independently and cover flat and wrapped layouts.
+
 ## Zero attribution
 
 Nothing produced in this repository may identify an AI assistant as its author or source.

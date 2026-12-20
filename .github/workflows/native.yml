@@ -62,8 +62,11 @@ jobs:
       run: ${{ steps.look.outputs.run }}
       platforms: ${{ steps.look.outputs.platforms }}
       recordings: ${{ steps.look.outputs.recordings }}
+      formatter: ${{ steps.look.outputs.formatter }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
       - id: look
         env:
           GH_TOKEN: ${{ github.token }}
@@ -85,6 +88,18 @@ jobs:
             platforms=$(bash .github/scripts/platform-changes.sh native "$REPO" "$NUMBER")
             recordings=$(python3 .github/scripts/elixir-recordings.py "$REPO" "$NUMBER")
           fi
+          # Check the complete corpus when the formatter, its parser,
+          # their inputs or the checks themselves change. An unavailable
+          # base also selects the full check.
+          formatter=true
+          if [[ "$EVENT" == pull_request ]] && git diff --quiet HEAD^1 HEAD -- \
+              native/tools native/tests/elixir native/harness/formatted.py \
+              native/harness/check_format.py native/harness/front_end.py \
+              native/scripts/format-tree-dump.alc native/scripts/format-trees.exs \
+              native/scripts/generate-elixir-programs.py .github/workflows/native.yml; then
+            formatter=false
+          fi
+          echo "formatter=$formatter" >> "$GITHUB_OUTPUT"
           echo "run=$run" >> "$GITHUB_OUTPUT"
           echo "platforms=$platforms" >> "$GITHUB_OUTPUT"
           echo "recordings=$recordings" >> "$GITHUB_OUTPUT"
@@ -246,6 +261,41 @@ jobs:
           # request: between them they must run every one.
           python3 scripts/gates-covered.py
           python3 scripts/verify-quick.py --jobs 4 --shard "${{ matrix.shard }}"
+
+  formatter:
+    name: Formatter round trips
+    needs: verified
+    if: needs.verified.outputs.run == '' && needs.verified.outputs.formatter == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: bash
+        working-directory: native
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: jdx/mise-action@ea69a564b0fc6275e517b0f8e00bb1c5cb3cbedd # v5.6.1
+        with:
+          working_directory: native
+          cache: false
+          # No other compiler is asked; Elixir comes from setup-beam.
+          install_args: python
+      - uses: erlef/setup-beam@54075bcc5e249e4758d363f27d099f55d843f124 # v1.24.1
+        with:
+          # The versions of mise.toml.
+          otp-version: '29.1.3'
+          elixir-version: '1.20.5'
+          version-type: strict
+      - name: Compiler
+        # The native compiler from the pinned release (A2) and its alchem
+        # command.
+        run: |
+          python3 scripts/verify-quick.py --build-only
+          python3 scripts/build-alchem.py --compiler build/dev/A2 --output build/dev/alchem
+      - name: Compare formatted syntax trees, output and exit status
+        # On scheduled and manual runs fixtures already executes the
+        # entire corpus with Alchem. Also check the scripts with Elixir.
+        run: python3 harness/check_format.py build/dev/alchem ${{ github.event_name != 'pull_request' && '--trees-and-elixir' || '' }}
 
   derived:
     # Every file made from other files is what its generator makes of them
@@ -675,7 +725,7 @@ jobs:
     # does not need them: the inputs are recorded as verified, by an
     # artifact named for their key, which native-verified.sh looks for.
     name: Record as verified
-    needs: [verified, native, without-go, derived, elixir, windows-compiler, macos-compiler, macos, windows]
+    needs: [verified, native, without-go, formatter, derived, elixir, windows-compiler, macos-compiler, macos, windows]
     if: ${{ !cancelled() && needs.verified.outputs.run == '' && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5

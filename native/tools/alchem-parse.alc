@@ -991,8 +991,11 @@ end
 
   def precedence(t: AlchemLexer.Token): integer do
     # (An atom, :and or :+, is no operator.)
-    if t.kind == "atom" do -1 else
-    case t.text do
+    if t.kind == "atom" do -1 else operator_precedence(t.text) end
+  end
+  # Parsing and printing must agree on both precedence and associativity.
+  def operator_precedence(op: string): integer do
+    case op do
       "or" -> 1
       "|||" -> 1
       "and" -> 2
@@ -1012,7 +1015,9 @@ end
           if other in ["<>", "++", "--", ".."] do 6 else -1 end
         end
     end
-    end
+  end
+  def right_precedence(op: string, prec: integer): integer do
+    if op == "**" do prec else prec + 1 end
   end
 
   # A field read of what an expression gives, Pt.make().x or
@@ -1054,7 +1059,7 @@ end
         if prec == 3 and compared do error(problem(t.line, t.column, "chained comparisons are unsupported")) else
           {stage_notes, p0} = if t.text == "|>" do notes(p, t) else {[], p} end
           p1 = if negated do adv_n(p0, 2) else adv(p0) end
-          next = if t.text == "**" do prec else prec + 1 end
+          next = right_precedence(t.text, prec)
           with ok({right, p2}) <- expr_at(p1, next) do
             line = t.line
             col = t.column
@@ -1268,7 +1273,10 @@ end
             if t.kind == "(" do
               with ok({v, p1}) <- expr_at(adv(p), 0),
                    ok({_, p2}) <- expect(p1, ")", "") do
-                ok({v, p2})
+                # Elixir and Alchem associate powers and list operators
+                # differently. Preserve explicit groups on those edges.
+                grouped = p.formatting and (text(v, "Kind") == "range" or (text(v, "Kind") == "binary" and text(v, "Op") in ["**", "++", "--"]))
+                ok({if grouped do added(v, [{"Grouped", b(true)}]) else v end, p2})
               else
                 error(why) -> error(why)
               end

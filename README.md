@@ -222,6 +222,8 @@ CI builds the compiler from its pinned release and runs its gates on Linux (x86-
 
 Define behavior and acceptance criteria; write failing tests first; implement the smallest change; run unit, integration and regression tests; review correctness, security and performance before committing. Document limitations and avoid claiming BEAM-equivalent isolation: processes share one address space and cannot recover from all fatal runtime failures.
 
+A formatter change must preserve validity and meaning and settle in one pass. Check the parsed structure and run formatted programs against their expected output and exit status. Cover both flat and multiline layouts. See the [formatter checks](native/docs/testing.md#formatter-checks).
+
 See [architecture](docs/architecture.md), [language specification](docs/language-spec.md), and [roadmap](docs/roadmap.md).
 
 ## License

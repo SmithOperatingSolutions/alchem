@@ -36,6 +36,7 @@ native/build/dev/alchem test native/tests/fixtures
 - Each change comes with tests. Language and library behaviour goes in `native/tests/elixir`: the program as Alchem writes it (`NAME.alc`), as Elixir writes it (`NAME.exs`), and what Elixir prints (`NAME.stdout`, recorded by `native/scripts/generate-elixir-programs.py`). What Elixir has no form for goes in `native/tests/programs` or `native/tests/fixtures`.
 - Library functions carry a description and examples (`alx>` lines), and the tests run the examples. Their documentation is in `native/spec/guide.json` and their signatures in `native/spec/check-data.tsv`; after changing them, run `python3 native/scripts/generate-guide-data.py` and `python3 native/scripts/generate-check-data.py`, rebuild `native/build/dev/alchem`, and run `native/build/dev/alchem docs` to regenerate the reference pages.
 - Write documentation and examples in your own words. `alchem run tools/provenance/provenance.alc --elixir <checkout>` checks that nothing is copied from Elixir's documentation; see [docs/provenance.md](docs/provenance.md).
+- For formatter changes, follow the [formatter checks](native/docs/testing.md#formatter-checks). Reproduce the failure with a real program. Test the compiler on the original spelling independently of the formatted version. Use the parser's precedence and associativity rules, and preserve operator spelling and grouping through line breaks.
 - Keep one topic per pull request, and describe what changed and why.
 
 ## License

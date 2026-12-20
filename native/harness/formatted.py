@@ -40,7 +40,8 @@ STEP = 54
 # And these every time: programs whose text alchem fmt writes anew where
 # a mistake of its would change what they mean (brackets it takes away
 # before an operator, a sign after a call written without brackets).
-ALWAYS = ('bare_operators', 'negative_floats', 'tilde_text', 'one_line_module', 'word_and_operator_atoms', 'mixed_keys_more',
+ALWAYS = ('operator_groups', 'unary_chain', 'bigint_bitwise', 'bitwise_operators', 'capture_bodies',
+          'bare_operators', 'negative_floats', 'tilde_text', 'one_line_module', 'word_and_operator_atoms', 'mixed_keys_more',
           'module_names', 'dbg_calls', 'higher_fns', 'sweep_math', 'atoms', 'supervisor_restarts')
 
 
@@ -174,6 +175,8 @@ def script_spacing(alchem, base, env):
     bound = 'native/tests/elixir/bound_results.exs'
     spellings = {
         'assertions_in_programs': 'may call.\n  import ExUnit.Assertions',
+        'unary_chain': '~~~(~~~a), ~~~(~~~a), ~~~(~~~a)',
+        'operator_groups': '{-(-a), ~~~(~~~a), -(~~~a), ~~~(-a), ~~~(-1)}',
         'bitwise_operators': '(1 <<< 2) |> bor(1)',
         'capture_bodies': '&((&1 * 2) |> ap2(4)',
         'child_maps': 'Supervisor.start_child(sup, %{\n           id: :later',
