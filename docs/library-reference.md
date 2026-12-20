@@ -763,6 +763,20 @@ alx> BigInt.compare(BigInt.new(2) ** 64, BigInt.new(2) ** 65)
 :lt
 ```
 
+### BigInt.digits
+
+```
+BigInt.digits(BigInt) -> list[integer]
+BigInt.digits(BigInt, integer) -> list[integer]
+```
+
+The signed digits of a value, most significant first, in base ten or the given base of at least two.
+
+```elixir
+alx> BigInt.digits(BigInt.new(-31), 16)
+[-1, -15]
+```
+
 ### BigInt.div
 
 ```
@@ -1133,6 +1147,20 @@ alx> BigInt.to_string(BigInt.new(2) ** 64)
 "18446744073709551616"
 alx> "#{BigInt.new(-3) * 9223372036854775807}"
 "-27670116110564327421"
+```
+
+### BigInt.undigits
+
+```
+BigInt.undigits(list[integer]) -> BigInt
+BigInt.undigits(list[integer], integer) -> BigInt
+```
+
+Builds a BigInt from signed digits in base ten or the given base of at least two. An empty list gives zero.
+
+```elixir
+alx> BigInt.undigits([15, 15], 16)
+255
 ```
 
 ## Enum
