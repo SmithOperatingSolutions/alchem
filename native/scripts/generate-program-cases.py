@@ -471,7 +471,7 @@ class Make:
 # calendar's counts of days and of time among them), or a text or a list
 # the size the runtime makes: Elixir's integer grows there, and its text and
 # list as far as memory goes (docs/elixir-parity.md).
-RANGE_FAILURES = ('integer overflow', 'float out of integer range', 'duplicate needs a nonnegative count and a result under 1 GiB', 'duplicate needs a count between 0 and 67108864', 'padding needs a result under 4 GiB')
+RANGE_FAILURES = ('integer overflow: an integer is 64 bits; give the value the type BigInt', 'float out of integer range', 'duplicate needs a nonnegative count and a result under 1 GiB', 'duplicate needs a count between 0 and 67108864', 'padding needs a result under 4 GiB')
 # What nil fails with where Elixir keeps it as a value and the type here
 # holds none (Map.put(map, key, nil) into a map of plain values, [h | nil],
 # list ++ nil): the documented difference of docs/elixir-parity.md, as the
@@ -695,7 +695,7 @@ def sorted_differences(differ, recorder=None, alchem=None):
     two answers are; one in whose run it raised none is not, and stays
     another value unless its answers alone say otherwise."""
     said = [d for d in differ if failure_kind(d[2]) and failure_kind(d[2]) == failure_kind(d[3])]
-    said += [d for d in differ if d not in said and (d[3] == '"failed: RuntimeError: integer overflow"' or (not failure_kind(d[2]) and past_64_bits(d[2])))]
+    said += [d for d in differ if d not in said and (d[3] == '"failed: RuntimeError: integer overflow: an integer is 64 bits; give the value the type BigInt"' or (not failure_kind(d[2]) and past_64_bits(d[2])))]
     # (And a nil Elixir keeps as a value where the type here holds none:
     # the documented difference, whatever Elixir gives.)
     said += [d for d in differ if d not in said and d[3] == json.dumps(f'failed: RuntimeError: {NIL_KEPT}')]
@@ -721,8 +721,8 @@ def sorted_examples(recorder, alchem=None):
     zone = (13, [], '"failed: ArgumentError: cannot build datetime"', '"failed: RuntimeError: unknown time zone"')
     assert sorted_differences([kind, zone]) == ([kind, zone], [])
     told = (1, [], '"failed: MatchError: no match"', '"failed: MatchError: no match of right hand side"')
-    grown = (2, [], '"18446744073709551616"', '"failed: RuntimeError: integer overflow"')
-    unprinted = (3, [], '"ok"', '"failed: RuntimeError: integer overflow"')
+    grown = (2, [], '"18446744073709551616"', '"failed: RuntimeError: integer overflow: an integer is 64 bits; give the value the type BigInt"')
+    unprinted = (3, [], '"ok"', '"failed: RuntimeError: integer overflow: an integer is 64 bits; give the value the type BigInt"')
     value = (4, [], '"true"', '"false"')
     rescued = (5, ['(try do', '  Enum.sum([9223372036854775807, 9223372036854775807])', 'rescue', '  _ -> 0', 'end)'], '"18446744073709551614"', '"0"')
     held = (6, [], '"{-9223372036854775809, :a}"', '"{0, :a}"')
@@ -744,9 +744,9 @@ def sorted_examples(recorder, alchem=None):
         # an amount of time or of days out of range before the failure
         # Elixir reports:
         before = (22, ['inspect(NaiveDateTime.before?(NaiveDateTime.add(~N[2026-01-05 13:04:05], 9223372036854775807, :day), NaiveDateTime.from_iso8601!("x")))'],
-                  '"failed: ArgumentError: cannot parse \\"x\\" as naive datetime, reason: :invalid_format"', '"failed: RuntimeError: integer overflow"')
+                  '"failed: ArgumentError: cannot parse \\"x\\" as naive datetime, reason: :invalid_format"', '"failed: RuntimeError: integer overflow: an integer is 64 bits; give the value the type BigInt"')
         days = (23, ['inspect(Date.add(~D[2024-02-29], 9223372036854775807) == Date.from_iso8601!("x"))'],
-                '"failed: ArgumentError: cannot parse \\"x\\" as date, reason: :invalid_format"', '"failed: RuntimeError: integer overflow"')
+                '"failed: ArgumentError: cannot parse \\"x\\" as date, reason: :invalid_format"', '"failed: RuntimeError: integer overflow: an integer is 64 bits; give the value the type BigInt"')
         # and a text, a list and a padding past what the runtime makes:
         text = (27, ['inspect(byte_size(String.duplicate("ab", 1073741824)) == String.to_integer("x"))'],
                 '"failed: ArgumentError: not an integer"', '"failed: RuntimeError: duplicate needs a nonnegative count and a result under 1 GiB"')

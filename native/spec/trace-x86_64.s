@@ -539,8 +539,8 @@ tr_reasons:
  .ascii "call depth exceeded"
  .quad 37
  .ascii "exit status must be between 0 and 255"
- .quad 16
- .ascii "integer overflow"
+ .quad 71
+ .ascii "integer overflow: an integer is 64 bits; give the value the type BigInt"
  .quad 16
  .ascii "division by zero"
  .quad 42

@@ -683,9 +683,9 @@ RUNS=[('defmodule T do\n'
   '  end\n'
   'end\n',
   0,
-  b'rescued: division by zero\nrescued: integer overflow\nrescued: the list is empty\nrescued: out of bound'
+  b'rescued: division by zero\nrescued: integer overflow: an integer is 64 bits; give the value the type BigInt\nrescued: the list is empty\nrescued: out of bound'
   b's error\nrescued: pattern match failed\nrescued: integer power needs a nonnegative exponent\nrescued: d'
-  b'ivision by zero\nrescued: seven\nrescued: assertion failed\nrescued: integer overflow\nrescued: map key '
+  b'ivision by zero\nrescued: seven\nrescued: assertion failed\nrescued: integer overflow: an integer is 64 bits; give the value the type BigInt\nrescued: map key '
   b'not found\nrescued: list index out of bounds\nrescued: call depth exceeded\n13\n',
   b''),
  ('defmodule T do\n'

@@ -37,7 +37,7 @@ def verify(compiler):
             body=f'IO.write(Enum.join(Enum.map(Integer.digits({value},{base}),&text),","))\nSystem.halt(0)'
             cases.append((helper,body,','.join(map(str,digits)).encode(),0))
         digits=[int(c) for c in str(abs(value))]
-        cases.append(('',f'IO.write(Integer.to_string(Integer.undigits(['+','.join(map(str,digits))+'])))\nSystem.halt(0)',b'<stdin>:1:57: integer overflow\n  at M.main (<stdin>:1)\n' if value==-(1<<63) else str(abs(value)).encode(),2 if value==-(1<<63) else 0))
+        cases.append(('',f'IO.write(Integer.to_string(Integer.undigits(['+','.join(map(str,digits))+'])))\nSystem.halt(0)',b'<stdin>:1:57: integer overflow: an integer is 64 bits; give the value the type BigInt\n  at M.main (<stdin>:1)\n' if value==-(1<<63) else str(abs(value)).encode(),2 if value==-(1<<63) else 0))
     cases += [
         ('', 'IO.write(String.duplicate("é中",3))\nSystem.halt(0)',('é中'*3).encode(),0),
         ('', 'IO.write(String.duplicate("",9223372036854775807))\nSystem.halt(0)',b'',0),
@@ -50,7 +50,7 @@ def verify(compiler):
         ('', 'IO.write("a\\x00b")\nIO.puts("end")\nSystem.stop(0)',b'a\0bend\n',0),
     ]
     # Failures of the library's machine code end the program at the call, as the pinned runtime ends it.
-    errors=[('Integer.to_string(1,1)','errors were found at the given arguments:\n\n  * 2nd argument: not an integer in the range 2 through 36\n'),('Integer.to_string(1,37)','errors were found at the given arguments:\n\n  * 2nd argument: not an integer in the range 2 through 36\n'),('Integer.digits(1,0)','no function clause matching in Integer.digits/2'),('Integer.undigits([10])','digit out of range for the base'),('Integer.undigits([-10])','digit out of range for the base'),('Integer.undigits([1],1)','no function clause matching in Integer.undigits/2'),('Integer.undigits([9,9,9,9,9,9,9,9,9,9,9,9,9,9,9,9,9,9,9,9])','integer overflow'),
+    errors=[('Integer.to_string(1,1)','errors were found at the given arguments:\n\n  * 2nd argument: not an integer in the range 2 through 36\n'),('Integer.to_string(1,37)','errors were found at the given arguments:\n\n  * 2nd argument: not an integer in the range 2 through 36\n'),('Integer.digits(1,0)','no function clause matching in Integer.digits/2'),('Integer.undigits([10])','digit out of range for the base'),('Integer.undigits([-10])','digit out of range for the base'),('Integer.undigits([1],1)','no function clause matching in Integer.undigits/2'),('Integer.undigits([9,9,9,9,9,9,9,9,9,9,9,9,9,9,9,9,9,9,9,9])','integer overflow: an integer is 64 bits; give the value the type BigInt'),
             ('String.duplicate("x",-1)','duplicate needs a nonnegative count and a result under 1 GiB'),('String.duplicate("xx",536870913)','duplicate needs a nonnegative count and a result under 1 GiB')]
     cases += [('',f'value={expression}\nSystem.halt(0)',f'<stdin>:1:36: {reason}\n  at M.main (<stdin>:1)\n'.encode(),2) for expression,reason in errors]
     # A product past 64 bits is a panic of the pinned runtime, which names no place.
