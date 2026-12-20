@@ -294,17 +294,7 @@ defmodule AlchemParse do
 
   # An integer literal's value: decimal digits, perhaps with underscores, or
   # 0x, 0o or 0b and digits in that base; none outside 64 signed bits.
-  # Whether an integer that does not fit 64 bits is written in decimal
-  # digits (and _ between them): such a literal is a BigInt's
-  # (AlchemTyping.big_written), where one of another base is refused.
-  def big_digits?(written: string): boolean do
-    written != "" and Enum.all?(String.to_charlist(written), fn code -> (code >= 48 and code <= 57) or code == 95 end)
-  end
-  def parse_integer(given: string): option[integer] do
-    negative = String.starts_with?(given, "-")
-    written = if negative do binary_part(given, 1, byte_size(given) - 1) else given end
-    # ?a, Elixir's character code, as its digits.
-    body = AlchemLexer.int_text(written)
+  def integer_parts(body: string): tuple[integer, string] do
     prefix = if byte_size(body) > 2 and String.starts_with?(body, "0") do binary_part(body, 1, 1) else "" end
     base = case prefix do
       "x" -> 16
@@ -313,6 +303,19 @@ defmodule AlchemParse do
       _ -> 10
     end
     digits = String.replace(if base == 10 do body else binary_part(body, 2, byte_size(body) - 2) end, "_", "")
+    {base, digits}
+  end
+  # Overflow is distinct from a digit invalid in the literal's base.
+  def big_digits?(written: string): boolean do
+    {base, digits} = integer_parts(written)
+    digits != "" and Enum.all?(String.to_charlist(digits), fn code -> digit_value(code) < base end)
+  end
+  def parse_integer(given: string): option[integer] do
+    negative = String.starts_with?(given, "-")
+    written = if negative do binary_part(given, 1, byte_size(given) - 1) else given end
+    # ?a, Elixir's character code, as its digits.
+    body = AlchemLexer.int_text(written)
+    {base, digits} = integer_parts(body)
     if digits == "" do none else accumulate(digits, 0, base, 0, negative) end
   end
   # The value so far is negative for a negative literal, so that the least
