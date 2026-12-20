@@ -93,12 +93,13 @@ operator is a BigInt, as it does for a number that is an integer or a float
 | `a < b`, `<=`, `>`, `>=` | `BigInt.lt(a, b)`, `le`, `gt`, `ge` |
 | `a == b`, `a != b` | themselves: a number is held one way |
 | `Float.from_integer(a)`, `:erlang.float(a)` | `BigInt.to_float(a)` rounds to nearest, ties to even |
+| `Integer.undigits(ds)` or `Integer.undigits(ds, base)` where a BigInt is expected | `BigInt.undigits` with the same arguments |
 | `trunc(x)` where a BigInt is expected | `BigInt.from_float(x)` truncates toward zero |
 | `a ** n` | `BigInt.pow(a, n)`, n an integer |
 | `a <<< n`, `a >>> n` | `BigInt.shift_left(a, n)`, `shift_right`, n an integer |
 | `&&&`, `&#124;&#124;&#124;`, `^^^`, `~~~` and their Bitwise functions | combine 30-bit limbs with sign extension |
 | `-a` | `BigInt.negate(a)` |
-| `div`, `rem`, `abs`, `max`, `min`, `to_string`, `Integer.to_string`, `Integer.pow`, `Integer.gcd` | the function of that name of `BigInt` |
+| `div`, `rem`, `abs`, `max`, `min`, `to_string`, `Integer.to_string`, `Integer.pow`, `Integer.gcd`, `Integer.digits` | the function of that name of `BigInt` |
 | `Enum.sum`, `product`, `sort`, `max`, `min`, `join` of a list of them | `BigInt.sum` and the rest |
 | `"#{a}"`, `IO.puts(a)` | `BigInt.to_string(a)` |
 | an integer where a BigInt is expected, or beside one in an operator | `BigInt.new(n)` |
