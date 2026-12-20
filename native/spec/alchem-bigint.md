@@ -128,8 +128,9 @@ Elixir gives it in a `@spec` and is the same text for both.
 
 The operator is chosen by its sides alone: `a * b` of two integers is
 64-bit arithmetic even where its result is given to a BigInt, and fails
-past 64 bits with `integer overflow: an integer is 64 bits; give the value
-the type BigInt`.
+past 64 bits with `integer overflow: use a BigInt operand for results outside 64-bit range`.
+Use `BigInt.new(a) * b` or `a * BigInt.new(b)` to widen the multiplication.
+With `BigInt.new(a * b)`, the product must already fit in 64 bits.
 
 ## What is refused
 

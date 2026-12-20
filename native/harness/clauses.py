@@ -266,7 +266,7 @@ RUNS=[('defmodule Example do\n'
   'end\n',
   2,
   b'2432902008176640000\n',
-  b'<stdin>:4:7: integer overflow: an integer is 64 bits; give the value the type BigInt\n  at Example.fact (<stdin>:4)\n  at Example.fact (<stdin>:4)\n  at Example.fact '
+  b'<stdin>:4:7: integer overflow: use a BigInt operand for results outside 64-bit range\n  at Example.fact (<stdin>:4)\n  at Example.fact (<stdin>:4)\n  at Example.fact '
   b'(<stdin>:4)\n  at Example.fact (<stdin>:4)\n  at Example.fact (<stdin>:4)\n  at Example.fact (<stdin>:4)\n  at E'
   b'xample.fact (<stdin>:4)\n  at Example.fact (<stdin>:4)\n  at Example.fact (<stdin>:4)\n  at Example.fact (<stdi'
   b'n>:4)\n  at Example.main (<stdin>:8)\n'),
@@ -512,7 +512,7 @@ RUNS=[('defmodule Example do\n'
   'end\n',
   2,
   b'',
-  b'<stdin>:4:33: integer overflow: an integer is 64 bits; give the value the type BigInt\n  at Example.main (<stdin>:4)\n'),
+  b'<stdin>:4:33: integer overflow: use a BigInt operand for results outside 64-bit range\n  at Example.main (<stdin>:4)\n'),
  ('defmodule Example do\n'
   '  def f(0, b: integer): integer do b end\n'
   '  def f(n: integer, b: integer \\\\ 5) do n + b end\n'
