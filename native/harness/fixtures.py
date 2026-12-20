@@ -1113,7 +1113,6 @@ def verify(compiler, part=None):
             cases = [('big_index', '    IO.inspect(Enum.at([1, 2, 3], a))\n', 'm.alc:5:35: expected integer, found BigInt' + fits),
                      ('big_count', '    IO.inspect(String.duplicate("x", a))\n', 'm.alc:5:38: expected integer, found BigInt' + fits),
                      ('big_bound', '    x: integer = a\n    IO.inspect(x)\n', 'm.alc:5:18: expected integer, found BigInt' + fits),
-                     ('big_shifted', '    IO.inspect(a <<< 3)\n', 'm.alc:5:16: expected integer, found BigInt' + fits),
                      ('big_float', '    IO.inspect(a + 1.5)\n', 'm.alc:5:18: + of a BigInt takes a BigInt or an integer on its other side, found float'),
                      ('big_float_left', '    IO.inspect(2.0 * a)\n', 'm.alc:5:20: * of a BigInt takes a BigInt or an integer on its other side, found float'),
                      ('big_compared', '    IO.inspect(a < "5")\n', 'm.alc:5:18: < of a BigInt takes a BigInt or an integer on its other side, found string'),

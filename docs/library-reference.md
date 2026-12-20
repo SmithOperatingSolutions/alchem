@@ -683,6 +683,58 @@ alx> BigInt.add(BigInt.new(9223372036854775807), BigInt.new(1))
 9223372036854775808
 ```
 
+### BigInt.band
+
+```
+BigInt.band(BigInt, BigInt) -> BigInt
+```
+
+Bitwise and with sign extension, as Bitwise.band.
+
+```elixir
+alx> BigInt.band(BigInt.new(12), BigInt.new(10))
+8
+```
+
+### BigInt.bnot
+
+```
+BigInt.bnot(BigInt) -> BigInt
+```
+
+Bitwise complement with sign extension, as Bitwise.bnot.
+
+```elixir
+alx> BigInt.bnot(BigInt.new(12))
+-13
+```
+
+### BigInt.bor
+
+```
+BigInt.bor(BigInt, BigInt) -> BigInt
+```
+
+Bitwise or with sign extension, as Bitwise.bor.
+
+```elixir
+alx> BigInt.bor(BigInt.new(12), BigInt.new(10))
+14
+```
+
+### BigInt.bxor
+
+```
+BigInt.bxor(BigInt, BigInt) -> BigInt
+```
+
+Bitwise exclusive or with sign extension, as Bitwise.bxor.
+
+```elixir
+alx> BigInt.bxor(BigInt.new(12), BigInt.new(10))
+6
+```
+
 ### BigInt.bit_length
 
 ```
