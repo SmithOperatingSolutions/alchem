@@ -649,7 +649,7 @@ RUNS=[('defmodule P do\n'
   b'eger in the range 2 through 36\n\nerrors were found at the given arguments:\n\n  * 2nd argument: not an integer in the range 2 through 36\n\nerrors were fou'
   b'nd at the given arguments:\n\n  * 2nd argument: not an integer in the range 2 through 36\n\nerrors were found at the given arguments:\n\n  * 2nd argument: n'
   b'ot an integer in the range 2 through 36\n\nno function clause matching in Integer.digits/2\nno function clause matching in Integer.undigits/2\ndigit out o'
-  b'f range for the base\ndigit out of range for the base\ninteger overflow: an integer is 64 bits; give the value the type BigInt\n',
+  b'f range for the base\ndigit out of range for the base\ninteger overflow: use a BigInt operand for results outside 64-bit range\n',
   b''),
  ('defmodule P do\n'
   '  def p0(): integer do\n'
@@ -1898,8 +1898,8 @@ RUNS=[('defmodule P do\n'
   0,
   b'no function clause matching in String.parts_to_index/1\nno failure\nno failure\nseparator must not be empty\nslice bounds mus'
   b't be nonnegative\nslice bounds must be nonnegative\nslice bounds must be nonnegative\nno failure\nmap key not found\ndivision by zero\ndivisio'
-  b'n by zero\ndivision by zero\ninteger overflow: an integer is 64 bits; give the value the type BigInt\ninteger overflow: an integer is 64 bits; give the value the type BigInt\nfloat out of integer range\nfloat out of integer range\nfloat out of integer '
-  b'range\nfloat out of integer range\ndivision by zero\ndivision by zero\ninteger overflow: an integer is 64 bits; give the value the type BigInt\ninteger overflow: an integer is 64 bits; give the value the type BigInt\ninteger overflow: an integer is 64 bits; give the value the type BigInt\ninteger overflow: an integer is 64 bits; give the value the type BigInt\nb'
+  b'n by zero\ndivision by zero\ninteger overflow: use a BigInt operand for results outside 64-bit range\ninteger overflow: use a BigInt operand for results outside 64-bit range\nfloat out of integer range\nfloat out of integer range\nfloat out of integer '
+  b'range\nfloat out of integer range\ndivision by zero\ndivision by zero\ninteger overflow: use a BigInt operand for results outside 64-bit range\ninteger overflow: use a BigInt operand for results outside 64-bit range\ninteger overflow: use a BigInt operand for results outside 64-bit range\ninteger overflow: use a BigInt operand for results outside 64-bit range\nb'
   b'oom\nno failure\nno failure\nno failure\nno failure\nno failure\n',
   b''),
  ('defmodule P do\n'
@@ -3143,7 +3143,7 @@ RUNS=[('defmodule P do\n'
   'end\n',
   0,
   b'255\n255\n"\xc3\xbf" is not an integer\n"\\n" is not an integer\n"-1000000000000000000000000000000000000000000000000000000000000000"\n"-FF"\n"Z"\n[-1, -2, -3]\n64\n[0'
-  b']\n0\n0\n9223372036854775807\ninteger overflow: an integer is 64 bits; give the value the type BigInt\ninteger overflow: an integer is 64 bits; give the value the type BigInt\n[]\n[]\n[2, 3]\n[]\n[2, 3]\n[]\n""\npanic: runtime error: slice bounds out of range [:-9223372036'
+  b']\n0\n0\n9223372036854775807\ninteger overflow: use a BigInt operand for results outside 64-bit range\ninteger overflow: use a BigInt operand for results outside 64-bit range\n[]\n[]\n[2, 3]\n[]\n[2, 3]\n[]\n""\npanic: runtime error: slice bounds out of range [:-9223372036'
   b'854775808]\n""\n"\xc3\xa9ll"\n"bc"\n"ab"\n""\n"ac"\n"abc"\n',
   b''),
  ('defmodule P do\n'
@@ -4384,7 +4384,7 @@ RUNS=[('defmodule P do\n'
   0,
   b'0\n4\ntrue\nfalse\ntrue\ntrue\nfalse\nfalse\ntrue\ntrue\ntrue\nfalse\nfalse\n{1..3, 4..5}\n{1..5, 6..5//1}\n{1..0//1, 1..5}\n{5..4//-1, 3..1//-1}\n{1..4//3,'
   b' 7..10//3}\n{5..4//1, 2..1//1}\nranges (first..last//step) expect both sides to be integers and the step to be a non-zero integer, got: 1..2//0\n1..2\n2..'
-  b'1//-1\n5..1//-2\n[1, 3, 5]\n[5, 4, 3, 2, 1]\n3..7\ninteger overflow: an integer is 64 bits; give the value the type BigInt\n[]\n[1, 3]\n[1, 2, 3, 4]\n',
+  b'1//-1\n5..1//-2\n[1, 3, 5]\n[5, 4, 3, 2, 1]\n3..7\ninteger overflow: use a BigInt operand for results outside 64-bit range\n[]\n[1, 3]\n[1, 2, 3, 4]\n',
   b''),
  ('defmodule P do\n'
   '  def p0(): integer do\n'
@@ -4895,7 +4895,7 @@ RUNS=[('defmodule P do\n'
   '  end\n'
   'end\n',
   0,
-  b'[3]\ninteger overflow: an integer is 64 bits; give the value the type BigInt\npanic: runtime error: slice bounds out of range [:-9223372036854775808]\n[1, 3, 2]\npanic: runtime error: slice bounds out of range'
+  b'[3]\ninteger overflow: use a BigInt operand for results outside 64-bit range\npanic: runtime error: slice bounds out of range [:-9223372036854775808]\n[1, 3, 2]\npanic: runtime error: slice bounds out of range'
   b' [:-9223372036854775808]\n"bc"\nbinary_part: the part is outside the string\n"xyzab"\n"\xc3\xa9\xc3\xa9\xc3\xa9ab"\npanic: strings: Repeat output length overflow\n""\npanic: s'
   b'trings: negative Repeat count\n[3, 1]\n[3, 1, 2]\n[3, 2]\n[1]\n[1, 2]\n[3]\n[{3, -9223372036854775808}, {1, -9223372036854775807}, {2, -9223372036854775806}]'
   b'\n',
@@ -5063,8 +5063,8 @@ RUNS=[('defmodule P do\n'
   '  end\n'
   'end\n',
   2,
-  b'integer overflow: an integer is 64 bits; give the value the type BigInt\n',
-  b'<stdin>:9:5: integer overflow: an integer is 64 bits; give the value the type BigInt\n  at P.main (<stdin>:9)\n'),
+  b'integer overflow: use a BigInt operand for results outside 64-bit range\n',
+  b'<stdin>:9:5: integer overflow: use a BigInt operand for results outside 64-bit range\n  at P.main (<stdin>:9)\n'),
  ('defmodule P do\n'
   '  def main() do\n'
   '    IO.puts(try do\n'

@@ -540,7 +540,7 @@ tr_reasons:
  .quad 37
  .ascii "exit status must be between 0 and 255"
  .quad 71
- .ascii "integer overflow: an integer is 64 bits; give the value the type BigInt"
+ .ascii "integer overflow: use a BigInt operand for results outside 64-bit range"
  .quad 16
  .ascii "division by zero"
  .quad 42

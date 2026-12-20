@@ -1349,7 +1349,7 @@ RUNS=[# case
   'end\n',
   2,
   b'',
-  b'<stdin>:5:13: integer overflow: an integer is 64 bits; give the value the type BigInt\n  at M.loop (<stdin>:4)\n  at M.main (<stdin>:9)\n'),
+  b'<stdin>:5:13: integer overflow: use a BigInt operand for results outside 64-bit range\n  at M.loop (<stdin>:4)\n  at M.main (<stdin>:9)\n'),
  # argfail
  ('defmodule M do\n'
   '  def loop(n: integer, a: integer, b: integer, c: integer, d: integer, e: integer, f: integer, g: integer): integer do\n'

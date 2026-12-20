@@ -35,7 +35,7 @@ that spells its length twice (`nc_literal_emit`, `nc_text_emit`,
 | 83 | `no function clause matching in Integer.digits/2`, Elixir's `FunctionClauseError` | `Integer.digits/2` |
 | 93 | `no function clause matching in Integer.undigits/2`, Elixir's `FunctionClauseError` | `Integer.undigits/2` |
 | 84 | `digit out of range for the base` | `Integer.undigits` |
-| 85 | `integer overflow: an integer is 64 bits; give the value the type BigInt` | `Integer.undigits` |
+| 85 | `integer overflow: use a BigInt operand for results outside 64-bit range` | `Integer.undigits` |
 | 86 | `separator must not be empty` | `String.split/2` |
 | 87 | `slice bounds must be nonnegative`, to a `rescue` Elixir's `FunctionClauseError`, `no function clause matching in String.slice/3` | `String.slice/3` with a negative count |
 | 88 | `input line exceeds 1048576 bytes` | `IO.read_line` |
