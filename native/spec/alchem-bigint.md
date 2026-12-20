@@ -101,7 +101,8 @@ operator is a BigInt, as it does for a number that is an integer or a float
 | `"#{a}"`, `IO.puts(a)` | `BigInt.to_string(a)` |
 | an integer where a BigInt is expected, or beside one in an operator | `BigInt.new(n)` |
 | an integer written past 64 bits (decimal) | `BigInt.from_string("...")`, a BigInt whatever is expected |
-| an integer written as a pattern over a BigInt | `BigInt.small(n)` |
+| a binary, octal or hexadecimal integer past 64 bits | `BigInt.big(sign, limbs)` from its digits |
+| an integer written as a pattern over a BigInt | `BigInt.small(n)` or `BigInt.big(sign, limbs)` |
 
 Maps and `MapSet` compare BigInt keys by numeric value with `BigInt._cmp`,
 including BigInts inside tuple keys. Equal values share one entry.
@@ -129,8 +130,7 @@ Each with its place and what to write (`harness/fixtures.py`,
   the power of `**`, a shift count (`BigInt.to_integer`,
   `BigInt.shift_left`);
 - a float or any other type on the other side of an operator, and `/`;
-- an integer written past 64 bits where an integer is expected, as a
-  pattern, or in another base than ten;
+- an integer written past 64 bits where a signed 64-bit integer is expected;
 - a module of a program named `BigInt`.
 
 ## Tests

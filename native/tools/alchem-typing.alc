@@ -1420,10 +1420,16 @@ defmodule AlchemTyping do
           note(c, Note.tagged(current_source(c), num(j, "Line"), num(j, "Column"), word <> "\u{1E}:" <> word, -49))
           ok({raw(AlchemJson.put(j, "Value", AlchemJson.put_all(AlchemParse.literal("atom"), [{"Text", AlchemJson.str(word)}]))), scope})
         else
-          # (An integer over a BigInt: the small value it is, -102. One
-          # written past 64 bits has no pattern: it is compared with ==.)
+          # A large literal pattern needs its canonical limbs at compile time.
           if p.vkind == "integer" and typ == "BigInt" and note(c, Note.tagged(current_source(c), num(j, "Line"), num(j, "Column"), "", -102)) do ok({p, scope}) else
-          if p.vkind == "bigint" do error(at(j, "an integer past 64 bits is no pattern: bind a name and compare it with ==")) else
+          if p.vkind == "bigint" and typ == "BigInt" do
+            case big_constant(tx(g(j, "Value"), "Text")) do
+              none -> error(at(j, "a system limit has been reached"))
+              some(made) ->
+                note(c, Note.tagged(current_source(c), num(j, "Line"), num(j, "Column"), made, -100))
+                ok({p, scope})
+            end
+          else
           if p.vkind != typ do error(at(j, "pattern type does not match " <> typ)) else ok({p, scope}) end
           end
           end
@@ -2710,9 +2716,51 @@ defmodule AlchemTyping do
   # (-100); where an integer is expected it is refused, with what to write.
   def big_written(c: Ctx, e: AlchemJson.J, want: string, f: Flow): result[tuple[string, Flow], tuple[string, string]] do
     if want == "integer" do fail(e, "integer outside signed 64-bit range: an integer is 64 bits; give the value the type BigInt") else
-      note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), String.replace(tx(g(e, "Value"), "Text"), "_", ""), -100))
-      typed("BigInt", f)
+      written = tx(g(e, "Value"), "Text")
+      digits = String.replace(written, "_", "")
+      {base, _} = AlchemParse.integer_parts(String.trim_leading(digits, "-"))
+      made = if base == 10 do some("BigInt.from_string(\"" <> digits <> "\", [{:max_digits, 1262593}])") else big_constant(written) end
+      case made do
+        none -> fail(e, "a system limit has been reached")
+        some(code) ->
+          note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), code, -100))
+          typed("BigInt", f)
+      end
     end
+  end
+  # Binary, octal and hex digits pack directly into 30-bit limbs.
+  def big_constant(written: string): option[string] do
+    negative = String.starts_with?(written, "-")
+    {base, digits} = AlchemParse.integer_parts(String.trim_leading(written, "-"))
+    if base == 10 do
+      try do
+        case BigInt.from_string(digits, [{:max_digits, 1262593}]) do
+          BigInt.big(_, limbs) -> some(big_pattern(negative, limbs))
+          BigInt.small(_) -> none
+        end
+      rescue
+        _ -> none
+      end
+    else
+      width = if base == 16 do 4 else if base == 8 do 3 else 1 end end
+      body = String.trim_leading(digits, "0")
+      if byte_size(body) * width > 4194240 do none else
+        some(big_pattern(negative, packed_digits(body, byte_size(body) - 1, width, 0, 0, [])))
+      end
+    end
+  end
+  def packed_digits(body: string, at: integer, width: integer, bits: integer, word: integer, acc: list[integer]): list[integer] do
+    if at < 0 do Enum.reverse(if word == 0 do acc else [word | acc] end) else
+      next = word ||| (AlchemParse.digit_value(Sys.byte(Sys.addr(body) + at)) <<< bits)
+      if bits + width >= 30 do
+        packed_digits(body, at - 1, width, bits + width - 30, next >>> 30, [next &&& 1073741823 | acc])
+      else
+        packed_digits(body, at - 1, width, bits + width, next, acc)
+      end
+    end
+  end
+  def big_pattern(negative: boolean, limbs: list[integer]): string do
+    "BigInt.big(" <> inspect(negative) <> ", [" <> Enum.join(Enum.map(limbs, fn v -> Integer.to_string(v) end), ",") <> "])"
   end
   # The type of an operator's side, without a message: a literal past 64
   # bits is a BigInt whatever is expected of it.
