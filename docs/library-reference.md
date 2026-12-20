@@ -820,6 +820,19 @@ alx> BigInt.from_string("00042") == BigInt.new(42)
 true
 ```
 
+### BigInt.gcd
+
+```
+BigInt.gcd(BigInt, BigInt) -> BigInt
+```
+
+The nonnegative greatest common divisor of two integers. Two zeros give zero.
+
+```elixir
+alx> BigInt.gcd(BigInt.new(-48), BigInt.new(18))
+6
+```
+
 ### BigInt.ge
 
 ```
