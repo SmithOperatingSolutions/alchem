@@ -225,6 +225,8 @@ def triggers(e):
     an entry's line: only a call with its number of arguments mentions it
     (IO.puts of two, beside the compiler's own)."""
     if e.get('struct'):return [('raw',text) for text in sorted({e['module'],e['name'].split('.')[-1],*e.get('also',[])})]
+    # The map comparator calls BigInt._cmp without a source-level call.
+    if e['module']=='BigInt' and e['name']=='_cmp':return [('raw','BigInt')]
     if e['module']=='Sys':return []
     if e['module']=='Kernel':
         assert not e.get('exact'),e['name']

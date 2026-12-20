@@ -38,25 +38,33 @@ defmodule NativeOrdering do
       if od_orderable(nt_child(kind,index),inside) == 0 do 0 else od_orderable_items(kind,inside,index+1) end
     end
   end
+  # The two key registers are the arguments of BigInt._cmp/2.
+  def od_big(source: bytes, table: bytes): bytes do
+    home = ny_module(source,table,b[65,108,99,104,127,109,66,105,103,73,110,116,50],Enum.concat(nc_u24(0),nc_u24(nc_records(Enum.count(table)))))
+    target = if home < 0 do -1 else nc_index_find(source,table,Enum.concat(nc_index_key(table,0,4,home,0),b[95,99,109,112]),0) end
+    if target < 0 do b[] else nc_call(target) end
+  end
   # The three-way comparison of two values of an ordered type.
-  def od_code(kind: bytes, vars: bytes): bytes do
+  def od_code(source: bytes, table: bytes, kind: bytes, vars: bytes): bytes do
     tag = nt_tag(kind)
     if (tag-0)*(tag-3) == 0 do od_int() else if (tag-2)*(tag-22) == 0 do od_text() else if tag == 24 do od_float() else
-      if tag == 7 do od_list(od_code(nt_child(kind,0),vars)) else
+      if tag == 7 do od_list(od_code(source,table,nt_child(kind,0),vars)) else
         if tag == 5 do
           # Two empty tuples always compare equal.
-          if nt_count(kind) == 0 do b[49,192] else od_fields(kind,vars,0) end
+          if nt_count(kind) == 0 do b[49,192] else od_fields(source,table,kind,vars,0) end
         else
-          if tag == 16 do od_variable(nc_slice(kind,2,Enum.count(kind)),vars) else b[] end
+          if tag == 16 do od_variable(nc_slice(kind,2,Enum.count(kind)),vars) else
+            if nn_big(source,table,kind) == 1 do od_big(source,table) else b[] end
+          end
         end
       end
     end end end
   end
   # A tuple: the first part that differs decides.
-  def od_fields(kind: bytes, vars: bytes, index: integer): bytes do
+  def od_fields(source: bytes, table: bytes, kind: bytes, vars: bytes, index: integer): bytes do
     place = nc_u32(8+index*8)
-    child = od_code(nt_child(kind,index),vars)
-    rest = if index+1 >= nt_count(kind) do b[] else od_fields(kind,vars,index+1) end
+    child = od_code(source,table,nt_child(kind,index),vars)
+    rest = if index+1 >= nt_count(kind) do b[] else od_fields(source,table,kind,vars,index+1) end
     if Enum.count(child) == 0 do b[] else
       if index+1 >= nt_count(kind) do nc_join(nc_join(b[72,139,191],place,b[72,139,182]),place,child) else
         if Enum.count(rest) == 0 do b[] else
@@ -90,13 +98,13 @@ defmodule NativeOrdering do
   def od_comparator(source: bytes, table: bytes, kind: bytes, vars: bytes): bytes do
     tag = nt_tag(kind)
     if (tag-5)*(tag-7) != 0 do nq_comparator(source,table,kind,vars) else
-      if nu_open(kind,0) == 0 do od_static(nq_code(source,table,kind,b[]),od_code(kind,b[])) else od_closure(source,table,kind,vars) end
+      if nu_open(kind,0) == 0 do od_static(nq_code(source,table,kind,b[]),od_code(source,table,kind,b[])) else od_closure(source,table,kind,vars) end
     end
   end
   # The code that leaves in R8 twice the address of the comparator of a tuple
   # of key types, for the map routines (spec/collections-x86_64.s).
-  def od_keyed(kind: bytes): bytes do
-    made = od_static(nq_code(b[],b[],kind,b[]),od_code(kind,b[]))
+  def od_keyed(source: bytes, table: bytes, kind: bytes): bytes do
+    made = od_static(nq_code(source,table,kind,b[]),od_code(source,table,kind,b[]))
     if Enum.count(made) == 0 do b[] else nc_join(nc_slice(made,0,Enum.count(made)-7),b[76,141,5],Enum.concat(nc_slice(made,Enum.count(made)-4,Enum.count(made)),b[77,1,192])) end
   end
   def od_static(same: bytes, order: bytes): bytes do
@@ -113,7 +121,7 @@ defmodule NativeOrdering do
   def od_closure(source: bytes, table: bytes, kind: bytes, vars: bytes): bytes do
     inner = nq_inner(vars,0,3)
     same = nq_code(source,table,kind,inner)
-    order = od_code(kind,inner)
+    order = od_code(source,table,kind,inner)
     if nq_array(vars) == 1 do b[] else if Enum.count(same)*Enum.count(order) == 0 do b[] else
       nf_code(3,nq_held(vars,0),nc_join(nc_join(b[73,255,199,72,139,125,248,72,139,117,240,72,139,85,232],Enum.concat(b[72,133,210],nq_jnz(Enum.count(same)+8)),same),Enum.concat(b[15,182,192],nq_jmp(Enum.count(order))),order))
     end end
@@ -125,7 +133,7 @@ defmodule NativeOrdering do
     env = nc_slice(plan,1,Enum.count(plan))
     kind = nt_merge(nc_kind(left),nc_kind(right))
     inside = od_library(source,table,nc_cursor(env,0))
-    code = if od_orderable(kind,inside) == 0 do b[] else od_code(kind,nu_vars(env,3)) end
+    code = if od_orderable(kind,inside) == 0 do b[] else od_code(source,table,kind,nu_vars(env,3)) end
     if Enum.count(code) == 0 do b[] else
       nc_value(nc_pos(right),nc_join(nc_join(nc_code(left),b[80],nc_code(right)),Enum.concat(b[72,137,198,95],code),b[72,133,192,15,Enum.at(plan,0,0),192,15,182,192]),b[3])
     end
