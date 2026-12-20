@@ -1420,7 +1420,13 @@ defmodule AlchemTyping do
           note(c, Note.tagged(current_source(c), num(j, "Line"), num(j, "Column"), word <> "\u{1E}:" <> word, -49))
           ok({raw(AlchemJson.put(j, "Value", AlchemJson.put_all(AlchemParse.literal("atom"), [{"Text", AlchemJson.str(word)}]))), scope})
         else
+          # (An integer over a BigInt: the small value it is, -102. One
+          # written past 64 bits has no pattern: it is compared with ==.)
+          if p.vkind == "integer" and typ == "BigInt" and note(c, Note.tagged(current_source(c), num(j, "Line"), num(j, "Column"), "", -102)) do ok({p, scope}) else
+          if p.vkind == "bigint" do error(at(j, "an integer past 64 bits is no pattern: bind a name and compare it with ==")) else
           if p.vkind != typ do error(at(j, "pattern type does not match " <> typ)) else ok({p, scope}) end
+          end
+          end
         end
       "list" ->
         case list_elem(typ) do
@@ -2186,7 +2192,7 @@ defmodule AlchemTyping do
             # (A key or a member looked for, where nil is none of them:
             # the function's own that takes nil so, nil_keyed.)
             if t == "option[" <> want <> "]" and want != "atom" and String.starts_with?(nil_use(scope, e), "K") and nil_keyed(c, nil_use(scope, e)) do ok({want, next}) else
-            if (t == "option[" <> want <> "]" and present_used(c, e, scope, want)) or (want == "boolean" and t == "atom" and c.guarding and present(c, e, "Kernel._true_atom")) or (want == "option[" <> t <> "]" and held(c, e, t)) or (want == "atom" and t == "boolean" and not Map.has_key?(scope, "#exact") and present(c, e, "Kernel._boolean_atom")) or (want == "list[atom]" and t == "list[boolean]" and not Map.has_key?(scope, "#exact") and present(c, e, "Kernel._boolean_atoms")) or (nil_use(scope, e) != "C" and maybe_switch_used(c, e, t, want, nil_use(scope, e))) or switches_of(c, e, t, want) or present_switch(c, e, t, want) or plain_switch(c, e, t, want) or truthy_function(c, e, t, want, scope) do ok({want, next}) else
+            if (t == "option[" <> want <> "]" and present_used(c, e, scope, want)) or (want == "boolean" and t == "atom" and c.guarding and present(c, e, "Kernel._true_atom")) or (want == "option[" <> t <> "]" and held(c, e, t)) or (want == "atom" and t == "boolean" and not Map.has_key?(scope, "#exact") and present(c, e, "Kernel._boolean_atom")) or (want == "list[atom]" and t == "list[boolean]" and not Map.has_key?(scope, "#exact") and present(c, e, "Kernel._boolean_atoms")) or (nil_use(scope, e) != "C" and maybe_switch_used(c, e, t, want, nil_use(scope, e))) or switches_of(c, e, t, want) or present_switch(c, e, t, want) or plain_switch(c, e, t, want) or big_given(c, e, t, want) or truthy_function(c, e, t, want, scope) do ok({want, next}) else
             # A union that holds a value of the type found is what the
             # value is made, as Elixir takes 5 where a timeout is expected.
             case plain_variant(c, want, t) do
@@ -2686,6 +2692,111 @@ defmodule AlchemTyping do
   # plain types is taken: the value, which fails for nil, as one of them.
   # A plain value where one of several plain types is wanted (nil_wanted):
   # that union's, as it is.
+  # An integer where a BigInt is taken: the BigInt it is (BigInt.new).
+  def big_given(c: Ctx, e: AlchemJson.J, t: string, want: string): boolean do
+    want == "BigInt" and t == "integer" and present(c, e, "BigInt.new")
+  end
+  # An integer written past 64 bits, which the parser keeps as its digits.
+  def big_literal?(e: AlchemJson.J): boolean do
+    tx(e, "Kind") == "literal" and tx(g(e, "Value"), "Kind") == "bigint"
+  end
+  # Such a literal is a BigInt, read from its digits where it stands
+  # (-100); where an integer is expected it is refused, with what to write.
+  def big_written(c: Ctx, e: AlchemJson.J, want: string, f: Flow): result[tuple[string, Flow], tuple[string, string]] do
+    if want == "integer" do fail(e, "integer outside signed 64-bit range: an integer is 64 bits; give the value the type BigInt") else
+      note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), String.replace(tx(g(e, "Value"), "Text"), "_", ""), -100))
+      typed("BigInt", f)
+    end
+  end
+  # The type of an operator's side, without a message: a literal past 64
+  # bits is a BigInt whatever is expected of it.
+  def big_side(c: Ctx, e: AlchemJson.J, scope: map[string, string], f: Flow): option[string] do
+    if big_literal?(e) do some("BigInt") else quietly(c, e, scope, "", f) end
+  end
+  # Arithmetic and comparison where a side is a BigInt: the library's
+  # function of the two, each a BigInt (BigInt.add and the others; the
+  # operator a comma, -77), as arithmetic of a float is chosen by its
+  # sides' types. An integer on the other side is the BigInt it is, so
+  # the result is a BigInt; == and != compare the two values as they
+  # are, a number being written one way. / gives a float in Elixir, which
+  # holds few numbers of this size: refused, with div to write.
+  def big_value(c: Ctx, e: AlchemJson.J, scope: map[string, string], f: Flow, a: option[string], b: option[string]): option[result[tuple[string, Flow], tuple[string, string]]] do
+    op = tx(e, "Op")
+    names = [{"+", "add"}, {"-", "subtract"}, {"*", "multiply"}, {"<", "lt"}, {">", "gt"}, {"<=", "le"}, {">=", "ge"}]
+    sides = [some("BigInt"), some("integer")]
+    if a == none or b == none do none else
+    if not (a in sides and b in sides) do some(fail(e, op <> " of a BigInt takes a BigInt or an integer on its other side, found " <> big_other(a, b))) else
+    if op == "/" do some(fail(e, "/ of a BigInt: Elixir's / gives a float, which holds few numbers past 64 bits as they are; write div(a, b) for the quotient")) else
+      case ex(c, g(e, "Left"), scope, "BigInt", false, f) do
+        error(s) -> some(error(s))
+        ok({_, f1}) ->
+          case ex(c, g(e, "Right"), scope, "BigInt", false, f1) do
+            error(s) -> some(error(s))
+            ok({_, f2}) ->
+              case Enum.find(names, fn {o, _} -> o == op end) do
+                none -> some(typed("boolean", f2))
+                some({_, named}) ->
+                  present(c, e, "BigInt." <> named)
+                  note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), op, -77))
+                  some(typed(if op in ["+", "-", "*"] do "BigInt" else "boolean" end, f2))
+              end
+          end
+      end
+    end
+    end
+    end
+  end
+  def big_other(a: option[string], b: option[string]): string do
+    case (if a == some("BigInt") do b else a end) do
+      some(t) -> t
+      none -> "another value"
+    end
+  end
+  # a ** n of a BigInt: BigInt.pow of the two, n an integer.
+  def big_power(c: Ctx, e: AlchemJson.J, scope: map[string, string], f: Flow): option[result[tuple[string, Flow], tuple[string, string]]] do
+    if tx(e, "Op") != "**" do none else
+      if big_side(c, g(e, "Left"), scope, f) != some("BigInt") do (if big_side(c, g(e, "Right"), scope, f) == some("BigInt") do some(fail(g(e, "Right"), "the power of ** is an integer, found BigInt: BigInt.to_integer gives the integer a BigInt is")) else none end) else
+        case ex(c, g(e, "Left"), scope, "BigInt", false, f) do
+          error(s) -> some(error(s))
+          ok({_, f1}) ->
+            case ex(c, g(e, "Right"), scope, "integer", false, f1) do
+              error(s) -> some(error(s))
+              ok({_, f2}) ->
+                present(c, e, "BigInt.pow")
+                note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), "**", -77))
+                some(typed("BigInt", f2))
+            end
+        end
+      end
+    end
+  end
+  # -x of a BigInt: BigInt.negate of it (-101, the minus written as the
+  # function, and its bracket closed after x).
+  def big_negated(c: Ctx, e: AlchemJson.J, f: Flow): result[tuple[string, Flow], tuple[string, string]] do
+    note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), "BigInt.negate(", -101))
+    present(c, g(e, "Left"), "\u{1A})")
+    typed("BigInt", f)
+  end
+  # A function of integers called with a BigInt: the BigInt's own, which
+  # takes an integer beside it as the BigInt it is. "" for any other call.
+  def big_call(c: Ctx, e: AlchemJson.J, scope: map[string, string], f: Flow): string do
+    n = tx(e, "Name")
+    args = its(e, "Args")
+    table = [{"div", 2, "BigInt.div"}, {"rem", 2, "BigInt.rem"}, {"abs", 1, "BigInt.abs"}, {"max", 2, "BigInt.max"}, {"min", 2, "BigInt.min"}, {"to_string", 1, "BigInt.to_string"},
+      {"Kernel.div", 2, "BigInt.div"}, {"Kernel.rem", 2, "BigInt.rem"}, {"Kernel.abs", 1, "BigInt.abs"}, {"Kernel.max", 2, "BigInt.max"}, {"Kernel.min", 2, "BigInt.min"}, {"Kernel.to_string", 1, "BigInt.to_string"},
+      {"Integer.to_string", 1, "BigInt.to_string"}, {"Integer.pow", 2, "BigInt.pow"},
+      {"Enum.sum", 1, "BigInt.sum"}, {"Enum.product", 1, "BigInt.product"}, {"Enum.sort", 1, "BigInt.sort"}, {"Enum.sort", 2, "BigInt.sort"}, {"Enum.max", 1, "BigInt.max"}, {"Enum.min", 1, "BigInt.min"},
+      {"Enum.join", 1, "BigInt.join"}, {"Enum.join", 2, "BigInt.join"}]
+    case Enum.find(table, fn {name, arity, _} -> name == n and arity == length(args) end) do
+      none -> ""
+      some({_, _, made}) ->
+        if Map.has_key?(c.functions, n) do "" else
+          taken = if n == "Integer.pow" or String.starts_with?(n, "Enum.") do Enum.take(args, 1) else args end
+          wanted = if String.starts_with?(n, "Enum.") do some("list[BigInt]") else some("BigInt") end
+          if Enum.any?(taken, fn arg -> big_side(c, arg, scope, f) == wanted end) do made else "" end
+        end
+    end
+  end
   def plain_switch(c: Ctx, e: AlchemJson.J, t: string, want: string): boolean do
     want == "Binary.switch" and t in ["string", "integer", "float", "boolean", "atom"] and present(c, e, "Binary.Switch__tagged.__" <> t <> "__1")
   end
@@ -2779,8 +2890,16 @@ defmodule AlchemTyping do
     end
     case shaped do
       some(text) -> "expected " <> want <> ", found " <> text
-      none -> "expected " <> want <> ", found " <> raised_named(t) <> tagged_hint(c, want, t) <> to_list_hint(want, t)
+      none -> "expected " <> want <> ", found " <> raised_named(t) <> tagged_hint(c, want, t) <> to_list_hint(want, t) <> big_hint(want, t)
     end
+  end
+  # A BigInt as a key: what to write for one.
+  def big_key(t: string): string do
+    if t == "BigInt" or String.contains?(t, "BigInt,") or String.contains?(t, "BigInt]") do "; a BigInt is no key yet: BigInt.to_string of it is one" else "" end
+  end
+  # A BigInt where an integer is taken: what gives the integer it is.
+  def big_hint(want: string, t: string): string do
+    if want == "integer" and t == "BigInt" do ": an integer is 64 bits, and BigInt.to_integer gives the one a BigInt is, where it fits them" else "" end
   end
   # A rescued exception (the library's Kernel.Raised: rescued_branch) as
   # the type the program knows it by.
@@ -2877,7 +2996,7 @@ defmodule AlchemTyping do
   end
   def kind_of_written(c: Ctx, e: AlchemJson.J, scope: map[string, string], want: string, st: boolean, f: Flow): result[tuple[string, Flow], tuple[string, string]] do
     case tx(e, "Kind") do
-      "literal" -> typed(tx(g(e, "Value"), "Kind"), f)
+      "literal" -> if big_literal?(e) do big_written(c, e, want, f) else typed(tx(g(e, "Value"), "Kind"), f) end
       "name" -> name(c, e, scope, want, st, f)
       "list" -> list_written(c, e, scope, want, f)
       "map" -> held_noted(c, e, scope, mapping(c, e, guessing(scope, e), want, f))
@@ -2909,7 +3028,7 @@ defmodule AlchemTyping do
                     # A value that may be nil writes nothing for nil, as Elixir's.
                     shown = option_shown(t)
                     # (What was read: the text, or eof for :eof.)
-                    if (t == "Binary.read" and present(c, part, "Kernel._read_shown")) or (t == "Version" and present(c, part, "Version.to_string")) do ok({"string", next}) else
+                    if (t == "Binary.read" and present(c, part, "Kernel._read_shown")) or (t == "Version" and present(c, part, "Version.to_string")) or (t == "BigInt" and present(c, part, "BigInt.to_string")) do ok({"string", next}) else
                     if (t == "Binary.switch" and present(c, part, "Kernel._switch_shown")) or (numbers_union?(c, t) and present(c, part, "inspect")) do ok({"string", next}) else
                     if shown != "" and present(c, part, shown) do ok({"string", next}) else fail(part, "interpolation requires a string, integer, float, boolean or atom, found " <> t) end
                     end
@@ -2923,6 +3042,7 @@ defmodule AlchemTyping do
         case present_ex(c, g(e, "Left"), scope, tx(e, "Op") == "-", "A", f) do
           error(s) -> error(s)
           ok({t, next}) ->
+            if tx(e, "Op") == "-" and t == "BigInt" do big_negated(c, e, next) else
             w = if tx(e, "Op") == "not" do "boolean" else if t == "float" do "float" else "integer" end end
             # (not x of an atom, or of a switch's value: of the boolean it
             # may be, else Elixir's ArgumentError (Kernel._not_left); of a
@@ -2931,6 +3051,7 @@ defmodule AlchemTyping do
             spelled = w == "boolean" and not truthy_op?(e) and t != "boolean" and concrete?(t) and t != "void" and not String.starts_with?(t, "option[")
             if spelled do (if present(c, g(e, "Left"), not_made(c, t)) do typed(w, next) else typed(w, next) end) else
             if t != w do (if w == "boolean" and truthy_op?(e) and truthy_made(c, g(e, "Left"), t) do typed(w, next) else fail(e, if w == "boolean" and falsy_union?(c, t) do falsy_text("!", t) else "unary " <> tx(e, "Op") <> " requires " <> w end) end) else typed(w, next) end
+            end
             end
         end
       "binary" -> binary(c, e, scope, f)
@@ -3563,7 +3684,7 @@ defmodule AlchemTyping do
             case ex(c, k, scope, key, false, now) do
               error(s) -> error(s)
               ok({kt, next}) ->
-                if not key_type?(kt) do error(at(e, "map keys must be integers, floats, strings, booleans, atoms or tuples of them")) else
+                if not key_type?(kt) do error(at(e, "map keys must be integers, floats, strings, booleans, atoms or tuples of them" <> big_key(kt))) else
                   key1 = if key == "" do kt else key end
                   literal = tx(k, "Kind") == "literal"
                   if literal and literal_key(g(k, "Value")) in seen do error(at(e, "duplicate literal map key")) else
@@ -4322,12 +4443,13 @@ defmodule AlchemTyping do
   def number_value(c: Ctx, e: AlchemJson.J, scope: map[string, string], f: Flow): option[result[tuple[string, Flow], tuple[string, string]]] do
     names = [{"+", "add"}, {"-", "sub"}, {"*", "mul"}, {"/", "div"}, {"<", "lt"}, {">", "gt"}, {"<=", "le"}, {">=", "ge"}, {"==", "eq"}, {"!=", "ne"}]
     case Enum.find(names, fn {op, _} -> op == tx(e, "Op") end) do
-      none -> none
+      none -> big_power(c, e, scope, f)
       some({op, named}) ->
         left = g(e, "Left")
         right = g(e, "Right")
-        a = quietly(c, left, scope, "", f)
-        b = quietly(c, right, scope, "", f)
+        a = big_side(c, left, scope, f)
+        b = big_side(c, right, scope, f)
+        if a == some("BigInt") or b == some("BigInt") do big_value(c, e, scope, f, a, b) else
         numbers = [some("Binary.switch"), some("integer"), some("float")]
         # (With a float on the other side: a float, as Elixir's, the number
         # made one, Kernel._number_float.)
@@ -4360,6 +4482,7 @@ defmodule AlchemTyping do
                   some(typed(if op in ["+", "-", "*"] do "Binary.switch" else (if op == "/" do "float" else "boolean" end) end, f2))
               end
           end
+        end
         end
         end
     end
@@ -8348,7 +8471,7 @@ defmodule AlchemTyping do
       error(stop) -> error(stop)
       ok({t, next}) ->
         if want == "" or want == t do ok({t, next}) else
-          if plain_switch(c, e, t, want) do ok({want, next}) else fail(e, mismatch(c, e, want, t)) end
+          if plain_switch(c, e, t, want) or big_given(c, e, t, want) do ok({want, next}) else fail(e, mismatch(c, e, want, t)) end
         end
     end
   end
@@ -8415,12 +8538,14 @@ defmodule AlchemTyping do
   # Elixir's chardata, a list of strings or of characters, joined.
   def shown_given(c: Ctx, e: AlchemJson.J, typ: string): boolean do
     if typ == "Binary.switch" do present(c, e, "Kernel._switch_shown") else
+      if typ == "BigInt" do present(c, e, "BigInt.to_string") else
       if option_shown(typ) != "" do present(c, e, option_shown(typ)) else
         if numbers_union?(c, typ) do present(c, e, "inspect") else
           if typ == "list[string]" do present(c, e, "IO.chardata_to_string") else
             if typ == "list[integer]" do present(c, e, "List.to_string") else false end
           end
         end
+      end
       end
     end
   end
@@ -9927,6 +10052,7 @@ defmodule AlchemTyping do
   # (shown: what shown_type gave of the call.)
   def declared_plain_call(c: Ctx, e: AlchemJson.J, scope: map[string, string], want: string, st: boolean, f: Flow, shown: option[string]): result[tuple[string, Flow], tuple[string, string]] do
     n = tx(e, "Name")
+    if big_call(c, e, scope, f) != "" do renamed_call(c, e, big_call(c, e, scope, f), scope, want, st, f) else
     if looked_first(c, e) != "" do looked_call(c, e, looked_first(c, e), scope, f) else
     if split_looked?(c, e, scope, f) do looked_call(c, e, "String.split_places", scope, f) else
     if tilde_text?(c, e, scope, f) do tilde_text_call(c, e, scope, f) else
@@ -9956,6 +10082,7 @@ defmodule AlchemTyping do
         error(s) -> error(s)
         ok({chosen, next}) -> plain_call(c, chosen, scope, want, st, next)
       end
+    end
     end
     end
     end
@@ -12497,7 +12624,7 @@ defmodule AlchemTyping do
                 some(v) -> entry.name <> " needs strings, integers, floats or booleans, found " <> Map.get(b, v, "")
                 none ->
                   case keys do
-                    some(v) -> entry.name <> " needs keys that are integers, floats, strings, booleans, atoms or tuples of them, found " <> Map.get(b, v, "")
+                    some(v) -> entry.name <> " needs keys that are integers, floats, strings, booleans, atoms or tuples of them, found " <> Map.get(b, v, "") <> big_key(Map.get(b, v, ""))
                     none ->
                       case nums do
                         some(v) -> entry.name <> " needs integers or floats, found " <> Map.get(b, v, "")
@@ -16518,7 +16645,7 @@ defmodule AlchemTyping do
 
   def reserved?(name: string): boolean do
     name in ["IO", "List", "Map", "Process", "Supervisor", "Server", "String", "Integer", "Float", "File", "System", "Time",
-             "Kernel", "Enum", "Stream", "MapSet", "Path", "Base", "Binary", "Bitwise", "Regex", "Task", "Agent", "Function", "JSON", "Date", "DateTime", "NaiveDateTime", "Calendar", "URI", "Version", "Duration", "Logger", "OptionParser", "Atom", "Keyword", "Port", "Node", "Registry", "DynamicSupervisor", "TCP", "HTTP", "Task.Supervisor", "TCP.Event", "UDP", "UDP.Event", "Gen", "IO.ANSI", "Port.Info", "File.Stat", "Version.Requirement", "PortEvent", "Range", "WebSocket", "WebSocket.Event", "Markup.Value", "Markup.Parts", "Binary.Part", "Exception", "ErlangMath", "NIF", "Crypto", "Markup", "DiskStore", "GenServer"]
+             "Kernel", "Enum", "Stream", "MapSet", "Path", "Base", "Binary", "Bitwise", "Regex", "Task", "Agent", "Function", "JSON", "Date", "DateTime", "NaiveDateTime", "Calendar", "URI", "Version", "Duration", "Logger", "OptionParser", "Atom", "Keyword", "Port", "Node", "Registry", "DynamicSupervisor", "TCP", "HTTP", "Task.Supervisor", "TCP.Event", "UDP", "UDP.Event", "Gen", "IO.ANSI", "Port.Info", "File.Stat", "Version.Requirement", "PortEvent", "Range", "WebSocket", "WebSocket.Event", "Markup.Value", "Markup.Parts", "Binary.Part", "Exception", "ErlangMath", "NIF", "Crypto", "Markup", "DiskStore", "GenServer", "BigInt"]
   end
 
   # The checks of each declaration after all are known.

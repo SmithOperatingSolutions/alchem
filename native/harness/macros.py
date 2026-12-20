@@ -4307,7 +4307,7 @@ RUNS=[({'main.alc': 'defmodule T do\n'
                'end\n'},
   2,
   b'',
-  b'@/main.alc:116:16: integer overflow\n  at T.main (@/main.alc:116)\n'),
+  b'@/main.alc:116:16: integer overflow: an integer is 64 bits; give the value the type BigInt\n  at T.main (@/main.alc:116)\n'),
  ({'main.alc': 'defmodule T do\n'
                '  def f(x: integer): integer do\n'
                '    report(x)\n'

@@ -75,7 +75,7 @@ FLOOR = 969
 # machine's Python cannot set up are passed over (harness/tls.py); the
 # others none. FLOOR is two tenths below the share, for the same reasons.
 MODULE_FLOORS = {
-    'ANSI': 1000, 'Agent': 967, 'Atom': 1000, 'Base': 1000, 'Binary': 896,
+    'ANSI': 1000, 'Agent': 967, 'Atom': 1000, 'Base': 1000, 'BigInt': 1000, 'Binary': 896,
     'Calendar': 1000, 'Crypto': 1000, 'Date': 1000, 'DateTime': 1000,
     'DiskStore': 970, 'Duration': 1000, 'DynamicSupervisor': 977, 'Enum': 996,
     'ErlangMath': 980, 'File': 1000, 'Function': 1000, 'Gen': 1000,

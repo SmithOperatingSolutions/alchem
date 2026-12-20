@@ -4,7 +4,7 @@
 
 Every library function with its signatures, a description and examples; `alchem doc <Module>` and `alchem doc <Module.function>` print the same text. `enum[T]` means any enumerable of `T`: a list, a stream or range, a set, or a map, whose elements are its `tuple[K,V]` entries in key order. Lowercase single names are type variables. Every example is compiled and run by the test suite.
 
-**Core**: [Kernel](#kernel), [Atom](#atom), [Function](#function), [Bitwise](#bitwise), [IO.ANSI](#io.ansi)
+**Core**: [Kernel](#kernel), [Atom](#atom), [Function](#function), [Bitwise](#bitwise), [BigInt](#bigint), [IO.ANSI](#io.ansi)
 
 **Collections**: [Enum](#enum), [Stream](#stream), [List](#list), [Map](#map), [Keyword](#keyword), [MapSet](#mapset), [Range](#range)
 
@@ -651,6 +651,396 @@ Bitwise exclusive or.
 ```elixir
 alx> Bitwise.bxor(12, 10)
 6
+```
+
+## BigInt
+
+Integers past 64 bits. A value of the type BigInt grows as Elixir's integers do, up to Elixir's own limit of 4,194,240 bits, and the operators + - * div rem ** and the comparisons work on it as on an integer; an integer beside one, or where one is expected, is made a BigInt. Not for cryptographic keys: nothing here takes the same time whatever the numbers are.
+
+### BigInt.abs
+
+```
+BigInt.abs(BigInt) -> BigInt
+```
+
+The size of a value: what abs is of a BigInt.
+
+```elixir
+alx> BigInt.abs(BigInt.new(-2) ** 65)
+36893488147419103232
+```
+
+### BigInt.add
+
+```
+BigInt.add(BigInt, BigInt) -> BigInt
+```
+
+The sum of two values: what + is of a BigInt.
+
+```elixir
+alx> BigInt.add(BigInt.new(9223372036854775807), BigInt.new(1))
+9223372036854775808
+```
+
+### BigInt.bit_length
+
+```
+BigInt.bit_length(BigInt) -> integer
+```
+
+How many bits the size of a value takes, whatever its sign: 0 for 0. A way to refuse a value before its digits are written.
+
+```elixir
+alx> BigInt.bit_length(BigInt.new(2) ** 100)
+101
+alx> BigInt.bit_length(BigInt.new(-255))
+8
+```
+
+### BigInt.compare
+
+```
+BigInt.compare(BigInt, BigInt) -> atom
+```
+
+:lt, :eq or :gt. The operators < <= > >= order two BigInts by it, and == and != compare them, a number being held one way.
+
+```elixir
+alx> BigInt.compare(BigInt.new(2) ** 64, BigInt.new(2) ** 65)
+:lt
+```
+
+### BigInt.div
+
+```
+BigInt.div(BigInt, BigInt) -> BigInt
+```
+
+The quotient, toward zero as Elixir's div: what div is of a BigInt. By zero it raises ArithmeticError.
+
+```elixir
+alx> BigInt.div(BigInt.new(-10) ** 21, BigInt.new(7))
+-142857142857142857142
+```
+
+### BigInt.fits?
+
+```
+BigInt.fits?(BigInt) -> boolean
+```
+
+Whether a value fits an integer of 64 bits.
+
+```elixir
+alx> BigInt.fits?(BigInt.new(2) ** 63 - 1)
+true
+alx> BigInt.fits?(BigInt.new(2) ** 63)
+false
+```
+
+### BigInt.from_string
+
+```
+BigInt.from_string(string) -> BigInt
+BigInt.from_string(string, max_digits: integer) -> BigInt
+```
+
+Reads a whole text as String.to_integer does: digits after an optional + or -, and ArgumentError for any other text. Reading takes time by the square of the digits, so more than 4,300 of them (not counting leading zeros) raise ArgumentError unless max_digits: allows more; a number past the limit of 4,194,240 bits raises SystemLimitError.
+
+```elixir
+alx> BigInt.from_string("-123456789012345678901234567890")
+-123456789012345678901234567890
+alx> BigInt.from_string("00042") == BigInt.new(42)
+true
+```
+
+### BigInt.ge
+
+```
+BigInt.ge(BigInt, BigInt) -> boolean
+```
+
+Whether the first is not below the second: what >= is of a BigInt.
+
+```elixir
+alx> BigInt.ge(BigInt.new(0), BigInt.new(2) ** 64)
+false
+```
+
+### BigInt.gt
+
+```
+BigInt.gt(BigInt, BigInt) -> boolean
+```
+
+Whether the first is above the second: what > is of a BigInt.
+
+```elixir
+alx> BigInt.gt(BigInt.new(2) ** 64, BigInt.new(9223372036854775807))
+true
+```
+
+### BigInt.join
+
+```
+BigInt.join(list[BigInt]) -> string
+BigInt.join(list[BigInt], string) -> string
+```
+
+The digits of each value of a list, one after another, with a text between them where one is given: what Enum.join is of BigInts.
+
+```elixir
+alx> Enum.join([BigInt.new(2) ** 64, BigInt.new(7)], " and ")
+"18446744073709551616 and 7"
+```
+
+### BigInt.le
+
+```
+BigInt.le(BigInt, BigInt) -> boolean
+```
+
+Whether the first is not above the second: what <= is of a BigInt.
+
+```elixir
+alx> BigInt.le(BigInt.new(2) ** 64, BigInt.new(2) ** 64)
+true
+```
+
+### BigInt.lt
+
+```
+BigInt.lt(BigInt, BigInt) -> boolean
+```
+
+Whether the first is below the second: what < is of a BigInt.
+
+```elixir
+alx> BigInt.lt(BigInt.new(-2) ** 65, BigInt.new(0))
+true
+```
+
+### BigInt.max
+
+```
+BigInt.max(BigInt, BigInt) -> BigInt
+BigInt.max(list[BigInt]) -> BigInt
+```
+
+The larger of two values, or the largest of a list: what max and Enum.max are of BigInts. Of an empty list it raises Enum.EmptyError.
+
+```elixir
+alx> BigInt.max(BigInt.new(2) ** 64, BigInt.new(5))
+18446744073709551616
+alx> Enum.max([BigInt.new(2) ** 64, BigInt.new(2) ** 70, BigInt.new(1)])
+1180591620717411303424
+```
+
+### BigInt.min
+
+```
+BigInt.min(BigInt, BigInt) -> BigInt
+BigInt.min(list[BigInt]) -> BigInt
+```
+
+The smaller of two values, or the smallest of a list: what min and Enum.min are of BigInts. Of an empty list it raises Enum.EmptyError.
+
+```elixir
+alx> BigInt.min(BigInt.new(-2) ** 65, BigInt.new(5))
+-36893488147419103232
+```
+
+### BigInt.multiply
+
+```
+BigInt.multiply(BigInt, BigInt) -> BigInt
+```
+
+The product of two values: what * is of a BigInt. A product past the limit raises SystemLimitError before it is made.
+
+```elixir
+alx> BigInt.multiply(BigInt.new(4294967296), BigInt.new(4294967296))
+18446744073709551616
+```
+
+### BigInt.negate
+
+```
+BigInt.negate(BigInt) -> BigInt
+```
+
+The value with the other sign: what unary - is of a BigInt.
+
+```elixir
+alx> BigInt.negate(BigInt.new(-9223372036854775807) - 1)
+9223372036854775808
+```
+
+### BigInt.new
+
+```
+BigInt.new(integer) -> BigInt
+```
+
+The BigInt an integer is. An integer where a BigInt is expected, or beside one in an operator, is made one without it.
+
+```elixir
+alx> BigInt.new(9223372036854775807) + 1
+9223372036854775808
+alx> BigInt.new(2) ** 100
+1267650600228229401496703205376
+```
+
+### BigInt.parse
+
+```
+BigInt.parse(string) -> {BigInt, string} | :error
+BigInt.parse(string, max_digits: integer) -> {BigInt, string} | :error
+```
+
+Reads the integer a text starts with, as Integer.parse does: {value, rest}, or :error where it starts with none. The digits allowed are from_string's.
+
+```elixir
+alx> BigInt.parse("18446744073709551616 bytes")
+{18446744073709551616, " bytes"}
+alx> BigInt.parse("bytes")
+:error
+```
+
+### BigInt.pow
+
+```
+BigInt.pow(BigInt, integer) -> BigInt
+```
+
+A value to an integer power: what ** and Integer.pow are of a BigInt. A power below zero raises ArithmeticError, and one past the limit SystemLimitError.
+
+```elixir
+alx> BigInt.pow(BigInt.new(3), 50)
+717897987691852588770249
+```
+
+### BigInt.product
+
+```
+BigInt.product(list[BigInt]) -> BigInt
+```
+
+The product of a list, 1 for an empty one: what Enum.product is of BigInts.
+
+```elixir
+alx> BigInt.product(Enum.map(1..25, &BigInt.new/1))
+15511210043330985984000000
+```
+
+### BigInt.rem
+
+```
+BigInt.rem(BigInt, BigInt) -> BigInt
+```
+
+What div leaves, with the sign of the first: what rem is of a BigInt. By zero it raises ArithmeticError.
+
+```elixir
+alx> BigInt.rem(BigInt.new(-10) ** 21, BigInt.new(7))
+-6
+```
+
+### BigInt.shift_left
+
+```
+BigInt.shift_left(BigInt, integer) -> BigInt
+```
+
+The value times 2 to the power of a count, as Elixir's <<<; a count below zero shifts to the right. A result past the limit raises SystemLimitError.
+
+```elixir
+alx> BigInt.shift_left(BigInt.new(1), 100)
+1267650600228229401496703205376
+```
+
+### BigInt.shift_right
+
+```
+BigInt.shift_right(BigInt, integer) -> BigInt
+```
+
+The value over 2 to the power of a count, toward the lower integer as Elixir's >>>; a count below zero shifts to the left.
+
+```elixir
+alx> BigInt.shift_right(BigInt.new(2) ** 100, 90)
+1024
+alx> BigInt.shift_right(BigInt.new(-2) ** 65 - 1, 64)
+-3
+```
+
+### BigInt.sort
+
+```
+BigInt.sort(list[BigInt]) -> list[BigInt]
+BigInt.sort(list[BigInt], atom) -> list[BigInt]
+```
+
+A list in order, the lowest first, or the highest first with :desc: what Enum.sort is of BigInts.
+
+```elixir
+alx> Enum.sort([BigInt.new(2) ** 64, BigInt.new(3), BigInt.new(-2) ** 65])
+[-36893488147419103232, 3, 18446744073709551616]
+```
+
+### BigInt.subtract
+
+```
+BigInt.subtract(BigInt, BigInt) -> BigInt
+```
+
+The difference of two values: what - is of a BigInt.
+
+```elixir
+alx> BigInt.subtract(BigInt.new(-9223372036854775807), BigInt.new(2))
+-9223372036854775809
+```
+
+### BigInt.sum
+
+```
+BigInt.sum(list[BigInt]) -> BigInt
+```
+
+The sum of a list, 0 for an empty one: what Enum.sum is of BigInts.
+
+```elixir
+alx> Enum.sum([BigInt.new(2) ** 64, BigInt.new(2) ** 64, BigInt.new(-1)])
+36893488147419103231
+```
+
+### BigInt.to_integer
+
+```
+BigInt.to_integer(BigInt) -> integer
+```
+
+The integer a value is, where it fits 64 bits; one that does not raises ArgumentError.
+
+```elixir
+alx> BigInt.to_integer(BigInt.new(2) ** 62) + 1
+4611686018427387905
+```
+
+### BigInt.to_string
+
+```
+BigInt.to_string(BigInt) -> string
+```
+
+The digits of a value. to_string, an interpolation and IO.puts write a BigInt so too, and inspect writes it as an integer wherever it stands. Writing takes time by the square of the digits.
+
+```elixir
+alx> BigInt.to_string(BigInt.new(2) ** 64)
+"18446744073709551616"
+alx> "#{BigInt.new(-3) * 9223372036854775807}"
+"-27670116110564327421"
 ```
 
 ## Enum

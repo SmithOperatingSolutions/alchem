@@ -1,0 +1,206 @@
+defmodule BigintAccount do
+  defstruct name: "", balance: BigInt.new(0)
+end
+
+defmodule BigintOperatorsTest do
+  @moduletag area: "BigInt"
+  # The operators of a value whose type is BigInt: each is the BigInt
+  # function of its sides, chosen by their types, as arithmetic of a float
+  # is. What the functions give is held to Elixir's answers in
+  # bigint_values_test.alc, and the operators' own output in the programs
+  # tests/elixir/bigint_operators and bigint_random.
+
+  def big(n: integer): BigInt do
+    n
+  end
+
+  def two_to(n: integer): BigInt do
+    big(2) ** n
+  end
+
+  def factorial(n: integer): BigInt do
+    if n == 0 do 1 else n * factorial(n - 1) end
+  end
+
+  def sign(n: BigInt): string do
+    case n do
+      0 -> "zero"
+      1 -> "one"
+      -1 -> "minus one"
+      _ -> if n < 0 do "negative" else "positive" end
+    end
+  end
+
+  @spec halved(BigInt.t()) :: integer()
+  def halved(0), do: 0
+  def halved(n), do: 1 + halved(div(n, 2))
+
+  def doubled(n: BigInt, times: integer): BigInt do
+    if times == 0 do n else doubled(n + n, times - 1) end
+  end
+
+  describe "arithmetic" do
+    test "+ - * are the functions of the two sides" do
+      a = two_to(70)
+      b = two_to(64) - 1
+      assert a + b == BigInt.add(a, b)
+      assert a - b == BigInt.subtract(a, b)
+      assert a * b == BigInt.multiply(a, b)
+      assert b - a == BigInt.negate(a - b)
+      assert to_string(a + b) == "1199038364791120855039"
+      assert to_string(a * b) == "21778071482940061660475383254915754229760"
+    end
+
+    test "an integer on either side is the BigInt it is, and the result a BigInt" do
+      a = two_to(64)
+      assert a + 1 == BigInt.add(a, BigInt.new(1))
+      assert 1 + a == a + 1
+      assert a - 1 == BigInt.subtract(a, BigInt.new(1))
+      assert 1 - a == BigInt.negate(a - 1)
+      assert a * 3 == a + a + a
+      assert 3 * a == a * 3
+      n = 9223372036854775807
+      assert to_string(big(n) + n) == "18446744073709551614"
+      assert to_string(n * big(n)) == "85070591730234615847396907784232501249"
+      assert BigInt.fits?(a - a + 5)
+    end
+
+    test "div and rem go toward zero, and by zero raise Elixir's ArithmeticError" do
+      a = two_to(100) + 7
+      assert div(a, 10) == BigInt.div(a, BigInt.new(10))
+      assert rem(a, 10) == BigInt.rem(a, BigInt.new(10))
+      assert to_string(div(-a, 10)) == "-126765060022822940149670320538"
+      assert to_string(rem(-a, 10)) == "-3"
+      assert to_string(rem(a, -10)) == "3"
+      assert div(7, a) == big(0)
+      assert rem(7, a) == big(7)
+      assert div(a, 10) * 10 + rem(a, 10) == a
+      assert_raise(ArithmeticError, "bad argument in arithmetic expression", fn -> div(a, 0) end)
+      assert_raise(ArithmeticError, "bad argument in arithmetic expression", fn -> rem(a, big(0)) end)
+    end
+
+    test "** takes an integer power" do
+      assert big(2) ** 64 == two_to(64)
+      assert to_string(big(3) ** 100) == "515377520732011331036461129765621272702107522001"
+      assert big(-2) ** 63 == big(-9223372036854775807 - 1)
+      assert BigInt.fits?(big(-2) ** 63)
+      refute BigInt.fits?(big(2) ** 63)
+      assert big(7) ** 0 == big(1)
+      assert Integer.pow(big(10), 30) == big(10) ** 30
+      assert_raise(ArithmeticError, "bad argument in arithmetic expression", fn -> big(2) ** -1 end)
+      assert_raise(SystemLimitError, "a system limit has been reached", fn -> big(2) ** 4194240 end)
+    end
+
+    test "unary minus, abs, max and min" do
+      a = two_to(64)
+      assert -a == BigInt.negate(a)
+      negated = -a
+      assert -negated == a
+      assert -(a * 2) + a == -a
+      assert abs(-a) == a
+      assert abs(big(-9223372036854775807 - 1)) == two_to(63)
+      assert max(a, 5) == a
+      assert min(a, 5) == big(5)
+      assert max(-a, a - 1) == a - 1
+    end
+  end
+
+  describe "comparison" do
+    test "< <= > >= order numbers, small and big alike" do
+      a = two_to(64)
+      assert a > 5 and 5 < a and a >= a and a <= a
+      assert -a < 5 and -a < -5 and not (a < a)
+      assert a + 1 > a and a - 1 < a
+      assert two_to(63) > 9223372036854775807
+      assert -two_to(63) - 1 < -9223372036854775807 - 1
+      assert two_to(200) > two_to(199) and -two_to(200) < -two_to(199)
+    end
+
+    test "== and != compare numbers, an integer beside a BigInt too" do
+      a = two_to(64)
+      assert a == 18446744073709551616
+      assert 18446744073709551616 == a
+      assert a != 18446744073709551615
+      assert a - a == 0
+      assert 0 == a - a
+      assert big(5) == 5 and 5 == big(5) and big(5) != 6
+      assert a === two_to(32) * two_to(32)
+    end
+
+    test "sorts, and finds the largest and the smallest, of a list" do
+      values = [two_to(70), big(3), -two_to(70), two_to(63), big(-9), big(0)]
+      assert Enum.sort(values) == [-two_to(70), big(-9), big(0), big(3), two_to(63), two_to(70)]
+      assert Enum.sort(values, :desc) == Enum.reverse(Enum.sort(values))
+      assert Enum.sort(values, :asc) == Enum.sort(values)
+      assert Enum.max(values) == two_to(70)
+      assert Enum.min(values) == -two_to(70)
+      assert Enum.sum(values) == two_to(63) - 6
+      assert Enum.product([big(2), two_to(70), big(-1)]) == -two_to(71)
+      empty: list[BigInt] = []
+      assert Enum.sort(empty) == empty
+      assert Enum.sum(empty) == big(0)
+      assert_raise(Enum.EmptyError, fn -> Enum.max(empty) end)
+      assert_raise(Enum.EmptyError, fn -> Enum.min(empty) end)
+    end
+  end
+
+  describe "an integer written" do
+    test "past 64 bits is a BigInt" do
+      a = 340282366920938463463374607431768211456
+      assert a == two_to(128)
+      assert -340282366920938463463374607431768211456 == -a
+      assert 1_000_000_000_000_000_000_000 == big(10) ** 21
+      assert a + 1 == 340282366920938463463374607431768211457
+      assert to_string(123456789012345678901234567890) == "123456789012345678901234567890"
+    end
+
+    test "where a BigInt is expected is one" do
+      a: BigInt = 5
+      values: list[BigInt] = [1, -2, 18446744073709551616]
+      assert a == big(5)
+      assert values == [big(1), big(-2), two_to(64)]
+      assert doubled(1, 100) == two_to(100)
+      assert doubled(-3, 64) == -3 * two_to(64)
+      assert factorial(25) == BigInt.product(Enum.map(1..25, fn n -> big(n) end))
+    end
+
+    test "as a pattern takes the BigInt of that number" do
+      assert sign(big(0)) == "zero"
+      assert sign(two_to(64) - two_to(64)) == "zero"
+      assert sign(two_to(64) - two_to(64) + 1) == "one"
+      assert sign(big(-1)) == "minus one"
+      assert sign(two_to(64)) == "positive"
+      assert sign(-two_to(64)) == "negative"
+      assert halved(two_to(64)) == 65
+      assert halved(0) == 0
+    end
+  end
+
+  describe "the text of a value" do
+    test "is its digits: to_string, Integer.to_string, an interpolation and IO.puts" do
+      a = two_to(64)
+      assert to_string(a) == "18446744073709551616"
+      assert Integer.to_string(-a) == "-18446744073709551616"
+      assert "#{a} and #{-a} and #{a - a}" == "18446744073709551616 and -18446744073709551616 and 0"
+      assert Enum.join([a, big(1), -a], ", ") == "18446744073709551616, 1, -18446744073709551616"
+      assert Enum.join([a, big(1), -a]) == "184467440737095516161-18446744073709551616"
+      assert Enum.map([a, big(7)], fn v -> "#{v}" end) == ["18446744073709551616", "7"]
+    end
+
+    test "is what inspect writes, alone and inside lists, tuples and maps" do
+      a = two_to(64)
+      assert inspect(a) == "18446744073709551616"
+      assert inspect(-a) == "-18446744073709551616"
+      assert inspect(big(5)) == "5"
+      assert inspect([a, big(1), -a]) == "[18446744073709551616, 1, -18446744073709551616]"
+      assert inspect({a, "text", big(7)}) == "{18446744073709551616, \"text\", 7}"
+      assert inspect(%{"k" => a}) == "%{\"k\" => 18446744073709551616}"
+      assert inspect(%{k: [a], n: {big(1), -a}}) == "%{k: [18446744073709551616], n: {1, -18446744073709551616}}"
+      assert inspect([[two_to(90)], [two_to(120), big(0)]]) == "[[1237940039285380274899124224], [1329227995784915872903807060280344576, 0]]"
+      assert inspect(%BigintAccount{name: "savings", balance: a}) == "%BigintAccount{name: \"savings\", balance: 18446744073709551616}"
+      assert inspect(factorial(30)) == "265252859812191058636308480000000"
+      assert inspect(two_to(1000)) == BigInt.to_string(two_to(1000))
+      assert inspect(-two_to(4000) + 1) == BigInt.to_string(-two_to(4000) + 1)
+    end
+  end
+end

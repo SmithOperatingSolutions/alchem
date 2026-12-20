@@ -1267,7 +1267,7 @@ defmodule AlchemTagged do
 
   # Whether a text may write a type as Elixir spells it.
   def elixir_spelled?(text: string): boolean do
-    Enum.any?(["integer()", "float()", "boolean()", "atom()", "String.t()", "binary()", "module()", ": list(", "[list(", ", list("], fn spelling -> String.contains?(text, spelling) end)
+    Enum.any?(["integer()", "float()", "boolean()", "atom()", "String.t()", "BigInt.t()", "binary()", "module()", ": list(", "[list(", ", list("], fn spelling -> String.contains?(text, spelling) end)
   end
 
   def declared(tree: AlchemJson.J): Declared do
@@ -3452,6 +3452,9 @@ defmodule AlchemTagged do
                 if fields == -81 do updated_edits(text, at) else
                 if fields == -78 do number_reference_edits(text, at, constructor, module, tables) else
                 if fields == -77 do or_comma_edits(text, at) else
+                if fields == -100 do big_literal_edits(text, at, constructor) else
+                if fields == -101 do big_minus_edits(text, at, constructor) else
+                if fields == -102 do big_small_edits(text, at) else
                 if fields == -76 do present_field_edits(text, at, constructor) else
                 if fields == -9 do field_edits(text, at, field_start(text, starts, exprs, line, column), constructor, module, tables) else
                   if fields == -10 or fields == -11 do test_edits(text, at, constructor, fields == -11) else
@@ -3464,6 +3467,9 @@ defmodule AlchemTagged do
                           if fields == -64 do if constructor == "" do message_guard(text, at) else rescued_edits(text, at, constructor) end else
                           if fields == -49 do rename_edits(text, at, constructor) else
                             if fields == -52 do inferred_edits(text, at, constructor, module, tables) else [] end
+                          end
+                          end
+                          end
                           end
                           end
                           end
@@ -4026,10 +4032,38 @@ defmodule AlchemTagged do
       _ -> []
     end
   end
+  # An integer written past 64 bits (-100, AlchemTyping.big_written): the
+  # BigInt its digits are, read where it stands.
+  def big_literal_edits(text: string, at: integer, digits: string): list[Edit] do
+    from = if AlchemLexer.byte(text, at) == 45 do spaces_end(text, at + 1) else at end
+    stop = big_digits_end(text, from)
+    if at < 0 or stop == from do [] else [%Edit{start: at, stop: stop, text: "BigInt.from_string(\"" <> digits <> "\", [{:max_digits, 1262593}])"}] end
+  end
+  def big_digits_end(text: string, at: integer): integer do
+    b = AlchemLexer.byte(text, at)
+    if (b >= 48 and b <= 57) or b == 95 do big_digits_end(text, at + 1) else at end
+  end
+  # An integer written as a pattern over a BigInt (-102): the small value
+  # it is.
+  def big_small_edits(text: string, at: integer): list[Edit] do
+    from = if AlchemLexer.byte(text, at) == 45 do spaces_end(text, at + 1) else at end
+    stop = big_word_end(text, from)
+    # (One edit, so that a type written after the pattern stands after it.)
+    if at < 0 or stop == from do [] else [%Edit{start: at, stop: stop, text: "BigInt.small(" <> AlchemLexer.part(text, at, stop) <> ")"}] end
+  end
+  def big_word_end(text: string, at: integer): integer do
+    b = AlchemLexer.byte(text, at)
+    if (b >= 48 and b <= 57) or b == 95 or (b >= 65 and b <= 90) or (b >= 97 and b <= 122) do big_word_end(text, at + 1) else at end
+  end
+  # -x of a BigInt (-101, AlchemTyping.big_negated): the minus is the
+  # function that negates, which the operand's end closes.
+  def big_minus_edits(text: string, at: integer, made: string): list[Edit] do
+    if at < 0 or AlchemLexer.byte(text, at) != 45 do [] else [%Edit{start: at, stop: at + 1, text: made}] end
+  end
   # value || default given as a function of the two (-77,
   # AlchemTyping.or_value): the operator, || or or, a comma.
   def or_comma_edits(text: string, at: integer): list[Edit] do
-    case Enum.find(["not in ", "||", "or ", "in ", "<=", ">=", "==", "!=", "+", "-", "*", "/", "<", ">"], fn op -> AlchemLexer.starts?(text, at, op) end) do
+    case Enum.find(["not in ", "||", "or ", "in ", "<=", ">=", "==", "!=", "+", "-", "**", "*", "/", "<", ">"], fn op -> AlchemLexer.starts?(text, at, op) end) do
       some(op) -> [%Edit{start: at, stop: at + byte_size(String.trim(op)), text: ","}]
       none -> []
     end

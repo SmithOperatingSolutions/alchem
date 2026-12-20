@@ -786,7 +786,7 @@ def verify(compiler, part=None):
     # The type matrices are what their generator writes from its table: a
     # cell changes there, not in a module.
     # So are the modules of the library's forms (generate-library-variants).
-    for generator in ('generate-type-matrices.py', 'generate-library-variants.py'):
+    for generator in ('generate-type-matrices.py', 'generate-library-variants.py', 'generate-bigint-tests.py'):
         stale = subprocess.run(['python3', str(ROOT / 'scripts' / generator), '--check'], capture_output=True, text=True)
         assert stale.returncode == 0, stale.stdout + stale.stderr
     spec = spec_from_file_location('build_alchem', ROOT / 'scripts/build-alchem.py')
@@ -1094,6 +1094,37 @@ def verify(compiler, part=None):
             for name, text, said in refused:
                 _, done = program('refused-nil-' + name, 'defmodule M do\n  def main() do\n' + text + '  end\nend\n', ['check'], None)
                 assert done.returncode != 0 and said in done.stdout + done.stderr, (name, done.stdout, done.stderr)
+
+        def refused_big():
+            # A BigInt where it is not taken: refused with its place and
+            # what to write. An integer is 64 bits, so a BigInt is none
+            # where an index, a count or a power is asked; it meets a
+            # BigInt or an integer in an operator, never a float; / gives
+            # a float in Elixir; it is no key of a map or member of a set
+            # yet; and an integer written past 64 bits is one only where
+            # no integer is expected, and is no pattern.
+            head = 'defmodule M do\n  def big(n: integer): BigInt do n end\n  def main() do\n    a = big(5)\n'
+            fits = ': an integer is 64 bits, and BigInt.to_integer gives the one a BigInt is, where it fits them'
+            cases = [('big_index', '    IO.inspect(Enum.at([1, 2, 3], a))\n', 'm.alc:5:35: expected integer, found BigInt' + fits),
+                     ('big_count', '    IO.inspect(String.duplicate("x", a))\n', 'm.alc:5:38: expected integer, found BigInt' + fits),
+                     ('big_bound', '    x: integer = a\n    IO.inspect(x)\n', 'm.alc:5:18: expected integer, found BigInt' + fits),
+                     ('big_shifted', '    IO.inspect(a <<< 3)\n', 'm.alc:5:16: expected integer, found BigInt' + fits),
+                     ('big_float', '    IO.inspect(a + 1.5)\n', 'm.alc:5:18: + of a BigInt takes a BigInt or an integer on its other side, found float'),
+                     ('big_float_left', '    IO.inspect(2.0 * a)\n', 'm.alc:5:20: * of a BigInt takes a BigInt or an integer on its other side, found float'),
+                     ('big_compared', '    IO.inspect(a < "5")\n', 'm.alc:5:18: < of a BigInt takes a BigInt or an integer on its other side, found string'),
+                     ('big_divided', '    IO.inspect(a / 2)\n', "m.alc:5:18: / of a BigInt: Elixir's / gives a float, which holds few numbers past 64 bits as they are; write div(a, b) for the quotient"),
+                     ('big_power', '    IO.inspect(2 ** a)\n', 'm.alc:5:21: the power of ** is an integer, found BigInt: BigInt.to_integer gives the integer a BigInt is'),
+                     ('big_key', '    IO.inspect(%{a => 1})\n', 'm.alc:5:16: map keys must be integers, floats, strings, booleans, atoms or tuples of them; a BigInt is no key yet: BigInt.to_string of it is one'),
+                     ('big_member', '    IO.inspect(MapSet.new([a]))\n', 'm.alc:5:16: MapSet.new needs keys that are integers, floats, strings, booleans, atoms or tuples of them, found BigInt; a BigInt is no key yet: BigInt.to_string of it is one'),
+                     ('big_literal', '    x: integer = 100000000000000000000\n    IO.inspect(x + a)\n', 'm.alc:5:18: integer outside signed 64-bit range: an integer is 64 bits; give the value the type BigInt'),
+                     ('big_pattern', '    IO.inspect(case a do\n      100000000000000000000 -> 1\n      _ -> 2\n    end)\n', 'm.alc:6:7: an integer past 64 bits is no pattern: bind a name and compare it with =='),
+                     ('big_hex', '    IO.inspect(a + 0xFFFFFFFFFFFFFFFFFFFF)\n', 'm.alc:5:20: unsupported syntax: integer outside signed 64-bit range')]
+            for name, body, text in cases:
+                _, done = program('refused-' + name, head + body + '  end\nend\n', ['check'], None)
+                assert done.returncode != 0 and text in done.stdout + done.stderr, (name, done.stdout, done.stderr)
+            # A module of a program may not take the library's name.
+            _, done = program('refused-big_module', 'defmodule BigInt do\n  def main() do\n    IO.puts("mine")\n  end\nend\n', ['check'], None)
+            assert done.returncode != 0 and 'reserved module name BigInt' in done.stdout + done.stderr, (done.stdout, done.stderr)
 
         def refused_indexed():
             # A list is not indexed with [ ], as Elixir's Access indexes
@@ -1702,7 +1733,7 @@ def verify(compiler, part=None):
         ran += [(lambda i=i: tests(i, True)) for i in range(len(parts) if counts and every else 0)]
         ran += [lambda: elixir(True)] if compares and counts and every else []
         checked = [(lambda path=path: check(path)) for path in alone]
-        checked += [references, held, kept, kept_guards, kept_fitting, kept_functions, kept_forms, kept_spelled, kept_typed, kept_with, settled, kept_keyword_blocks, refused_logic, refused_keys, refused_tested, refused_dotted, refused_not_lists, refused_indexed, kept_nil, refused_atom_names, refused_builtins, refused_raised, refused_fetch_mixed, refused_fetch_apart, together, regexes, flunk_marks, fetched, kv, written_keys]
+        checked += [references, held, kept, kept_guards, kept_fitting, kept_functions, kept_forms, kept_spelled, kept_typed, kept_with, settled, kept_keyword_blocks, refused_logic, refused_keys, refused_tested, refused_dotted, refused_not_lists, refused_indexed, refused_big, kept_nil, refused_atom_names, refused_builtins, refused_raised, refused_fetch_mixed, refused_fetch_apart, together, regexes, flunk_marks, fetched, kv, written_keys]
         checked += [refused_tuples]
         checked += [refused_apart, refused_defaults, refused_calendar]
         checked += [refused_unwritten, refused_signed, refused_asked, refused_scripts]
