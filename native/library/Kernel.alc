@@ -1529,6 +1529,110 @@
   def _third(held: a, key: b, default: c): c do
     default
   end
+# A field of Elixir's exception of a failure rescued as m, besides its
+# message (AlchemTyping.raised_field). A failure carries its kind and its
+# message, and these fields are told from the two, as inspect of the
+# exception tells them (_raised_held): the path, the action and the
+# reason of File.Error, the two paths of File.CopyError, File.RenameError
+# and File.LinkError, System.EnvError's variable, the offset of
+# JSON.DecodeError, the index of Enum.OutOfBoundsError, the module, the
+# function and the arity of FunctionClauseError, the term of BadMapError
+# (nil: a value of another type is no map when compiling), the operator
+# of BadBooleanError, the protocol of Protocol.UndefinedError, a Version
+# error's text and the parts of URI.Error. A field the exception of that
+# kind has not fails as Elixir's read of it does, with KeyError.
+#: _field_missing/2 needs _rescued_inspect/1 _carrying/2
+  def _field_missing(m: string, field: string): string do
+    Kernel._carrying("KeyError", "key :" <> field <> " not found in:\n\n    " <> Kernel._rescued_inspect(m) <> "\n")
+  end
+# The texts written between quote marks in a message, in their order.
+#: _quoted_in/3 needs _quoted_in/3 IO._string_end/2 _unescaped/3 Kernel.binary_part/3
+  def _quoted_in(s: string, i: integer, done: list[string]): list[string] do
+    if i >= byte_size(s) do done else
+      if Sys.byte(Sys.addr(s) + i) != 34 do Kernel._quoted_in(s, i + 1, done) else
+        e = IO._string_end(s, i + 1)
+        Kernel._quoted_in(s, e, done ++ [Kernel._unescaped(binary_part(s, i + 1, e - i - 2), 0, "")])
+      end
+    end
+  end
+# What stands between two texts of a message; "" where they are not there.
+#: _between/3 needs String.split/3
+  def _between(s: string, lead: string, tail: string): string do
+    case String.split(s, lead, [parts: 2]) do
+      [_, rest] ->
+        case String.split(rest, tail, [parts: 2]) do
+          [found, _] -> found
+          _ -> ""
+        end
+      _ -> ""
+    end
+  end
+#: _field_string/2 needs _failed/1 _exception/1 _field_missing/2 _quoted_in/3 _between/3 Enum.at/3 String.contains?/2
+  def _field_string(m: string, field: string): string do
+    kind = Kernel._failed(m)
+    text = Kernel._exception(m)
+    quoted = Kernel._quoted_in(text, 0, [])
+    two = kind in ["File.CopyError", "File.RenameError", "File.LinkError"]
+    place = if (kind == "File.Error" and field == "path") or (kind == "System.EnvError" and field == "env") or (kind == "Version.InvalidVersionError" and field == "version") or (kind == "Version.InvalidRequirementError" and field == "requirement") or (kind == "URI.Error" and field == "part") or (two and field in ["source", "new"]) do 0 else
+      if two and field in ["destination", "existing"] do 1 else -1 end
+    end
+    named = (kind in ["File.CopyError", "File.RenameError"] and field in ["source", "destination"]) or (kind == "File.LinkError" and field in ["new", "existing"]) or not two
+    if place >= 0 and named and place < length(quoted) do Enum.at(quoted, place, "") else
+      if field == "action" and kind == "File.Error" and String.contains?(text, "could not ") do (if quoted == [] do Kernel._between(text, "could not ", ": ") else Kernel._between(text, "could not ", " \"") end) else
+        if field == "action" and two do Kernel._between(text, "could not ", " from \"") else raise(Kernel._field_missing(m, field)) end
+      end
+    end
+  end
+# The POSIX name of the system's text of a reason, as File's functions
+# name it.
+#: _reason_named/2 needs _reason_named/2 File._posix_name/1
+  def _reason_named(text: string, n: integer): atom do
+    if n > 133 do :unknown else
+      if Sys.errno(n) == text do File._posix_name(n) else Kernel._reason_named(text, n + 1) end
+    end
+  end
+#: _field_atom/2 needs _failed/1 _exception/1 _field_missing/2 _between/3 _reason_named/2 String.split/2 String.starts_with?/2 Enum.join/2 Enum.drop/2 List.last/2 Kernel.binary_part/3
+  def _field_atom(m: string, field: string): atom do
+    kind = Kernel._failed(m)
+    text = Kernel._exception(m)
+    if field == "reason" and kind in ["File.Error", "File.CopyError", "File.RenameError", "File.LinkError"] do Kernel._reason_named(List.last(String.split(text, ": "), ""), 1) else
+      if kind == "URI.Error" and field == "action" do String.to_atom(Kernel._between(text, "cannot ", " due to reason ")) else
+        if kind == "URI.Error" and field == "reason" do String.to_atom(Kernel._between(text, " due to reason ", ": ")) else
+          if kind == "BadMapError" and field == "term" do :nil else
+          if kind == "BadBooleanError" and field == "operator" do String.to_atom(Kernel._between(text, "left-side of \"", "\"")) else
+          if kind == "Protocol.UndefinedError" and field == "protocol" do String.to_atom("Elixir." <> Kernel._between(text, "protocol ", " not implemented for ")) else
+            if kind == "FunctionClauseError" and field in ["module", "function"] and String.starts_with?(text, "no function clause matching in ") do
+              named = binary_part(text, 31, byte_size(text) - 31)
+              within = List.last(String.split(named, " in "), named)
+              parts = String.split(hd(String.split(within, "/")), ".")
+              anonymous = String.starts_with?(named, "anonymous fn/")
+              if field == "module" do String.to_atom("Elixir." <> Enum.join(Enum.drop(parts, -1), ".")) else
+                if anonymous do String.to_atom("-" <> List.last(parts, "") <> "/" <> List.last(String.split(within, "/"), "0") <> "-fun-0-") else String.to_atom(List.last(parts, "")) end
+              end
+            else raise(Kernel._field_missing(m, field)) end
+          end
+          end
+          end
+        end
+      end
+    end
+  end
+#: _field_integer/2 needs _failed/1 _exception/1 _field_missing/2 String.split/2 String.starts_with?/2 List.last/2 Kernel.binary_part/3
+  def _field_integer(m: string, field: string): integer do
+    kind = Kernel._failed(m)
+    text = Kernel._exception(m)
+    digits = if kind == "JSON.DecodeError" and field == "offset" do List.last(String.split(text, "(byte offset) "), "") else
+      if kind == "Enum.OutOfBoundsError" and field == "index" and String.starts_with?(text, "out of bounds error at position ") do hd(String.split(binary_part(text, 32, byte_size(text) - 32), " ")) else
+        if kind == "FunctionClauseError" and field == "arity" and String.starts_with?(text, "no function clause matching in anonymous fn/") do hd(String.split(binary_part(text, 44, byte_size(text) - 44), " ")) else
+          if kind == "FunctionClauseError" and field == "arity" and String.starts_with?(text, "no function clause matching in ") do List.last(String.split(text, "/"), "") else "" end
+        end
+      end
+    end
+    case Integer.parse(digits) do
+      ok(n) -> n
+      error(_) -> raise(Kernel._field_missing(m, field))
+    end
+  end
 # e.__struct__ of a failure rescued as e (AlchemTyping.rescued_module): the
 # module of Elixir's exception of it.
 #: _failed_module/1 needs _failed/1
@@ -1876,6 +1980,12 @@
       some(v) -> if v == :nil do none else some(v) end
       none -> none
     end
+  end
+# An atom where one that may be nil is taken: nil the atom is the nil of
+# a value that is not there, as Elixir has one nil.
+#: _held_atom/1
+  def _held_atom(x: atom): option[atom] do
+    if x == :nil do none else some(x) end
   end
 #: _truthy_atom/1
   def _truthy_atom(x: option[atom]): boolean do

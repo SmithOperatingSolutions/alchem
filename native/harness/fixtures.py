@@ -1222,7 +1222,18 @@ def verify(compiler, part=None):
                      # form runs in tests/elixir/rescue_pattern.
                      ('raised_mixed', '    try do\n      IO.inspect(Map.fetch!(%{a: 2}, :b))\n      IO.inspect(Map.fetch!(%{"hi" => 4}, "other"))\n    rescue\n      e in KeyError -> IO.inspect(e.key)\n    end\n', 'm.alc:7:35: cannot infer one type for rescued field key'),
                      ('raised_field', '    r = try do {:ok, Map.fetch!(%{a: 1}, :c)} rescue e -> {:error, e} end\n    case r do\n      {:error, e} -> IO.inspect(e.key)\n      {:ok, _} -> :ok\n    end\n', 'm.alc:5:33: an exception given out of its rescue arm holds its kind and message, not key; a field of the program\'s own exception is read where an arm takes it by its kind, rescue e in Kind -> e.key'),
-                     ('raised_kind', '    r = try do {:ok, Map.fetch!(%{a: 1}, :c)} rescue e -> {:error, e} end\n    case r do\n      {:error, e} -> IO.inspect(e.kind)\n      {:ok, _} -> :ok\n    end\n', 'm.alc:5:33: an exception given out of its rescue arm holds its kind and message, not kind')]
+                     ('raised_kind', '    r = try do {:ok, Map.fetch!(%{a: 1}, :c)} rescue e -> {:error, e} end\n    case r do\n      {:error, e} -> IO.inspect(e.kind)\n      {:ok, _} -> :ok\n    end\n', 'm.alc:5:33: an exception given out of its rescue arm holds its kind and message, not kind'),
+                     # A field of Elixir's exception that is told from the
+                     # failure's kind and message is read
+                     # (tests/elixir/raised_fields); one that is a value
+                     # of the program's or is not in the message, and one
+                     # another kind's exception has, is refused where it
+                     # is read, as is one whose type differs from kind to
+                     # kind in an arm that takes any.
+                     ('field_other_kind', '    IO.inspect(try do\n      File.read!("/nonexistent/zz")\n    rescue\n      e in File.Error -> e.source\n    end)\n', "m.alc:6:26: a failure carries its kind and its message, and the field source of Elixir's exception is not told from them"),
+                     ('field_data', '    IO.inspect(try do\n      JSON.decode!("[1, x]")\n      ""\n    rescue\n      e in JSON.DecodeError -> e.data\n    end)\n', "m.alc:7:32: a failure carries its kind and its message, and the field data of Elixir's exception is not told from them"),
+                     ('field_enumerable', '    IO.inspect(try do\n      Enum.fetch!([1, 2], 5)\n    rescue\n      e in Enum.OutOfBoundsError -> length(e.enumerable)\n    end)\n', "m.alc:6:44: a failure carries its kind and its message, and the field enumerable of Elixir's exception is not told from them"),
+                     ('field_action_bare', '    IO.inspect(try do\n      File.read!("/nonexistent/zz")\n    rescue\n      e -> e.action\n    end)\n', "m.alc:6:12: the field action is of another type in each of Elixir's exceptions that have it")]
             for name, body, text in cases:
                 _, done = program('refused-' + name, 'defmodule M do\n  def main() do\n' + body + '  end\nend\n', ['check'], None)
                 assert done.returncode != 0 and text in done.stdout + done.stderr, (name, done.stdout, done.stderr)
@@ -1244,10 +1255,11 @@ def verify(compiler, part=None):
             # nil), where Elixir's is false. Those that are never equal are
             # false (tests/elixir/fetch_apart); where the value may be
             # :error or a tuple, or the two stand within tuples or lists,
-            # the comparison is refused where it stands. So is == of a
-            # fetch's or a parse's result, or a result, and an atom or a
-            # tuple a name holds, which were never equal for their types
-            # alone, though {:ok, 1} == Map.fetch(%{a: 1}, :a).
+            # the comparison is refused where it stands. == of a fetch's
+            # or a parse's result, or a result, and an atom or a tuple,
+            # written there or held by a name, on either side, has one
+            # answer (tests/elixir/shapes_compared); it is refused only
+            # where the types leave the answer open.
             said = " of {:ok, value} or :error, what a fetch gives, and a value that may be nil: Elixir keeps the two apart (nil is not :error, and a value is not {:ok, value}); compare the fetch's result with {:ok, value} or :error, or take it apart with case"
             both = 'x = Map.fetch(%{"a" => 1}, "zz")\n    y = Enum.at([1], 5)\n    '
             cases = [('apart_within', both + 'IO.inspect({x, 1} == {y, 1})', 'm.alc:5:23: ==' + said),
@@ -1258,10 +1270,13 @@ def verify(compiler, part=None):
                      ('apart_member_call', 'IO.inspect(Enum.member?([Enum.at([1], 5)], Map.fetch(%{"a" => 1}, "zz")))', 'm.alc:3:48: an argument of Enum.member?' + said),
                      ('apart_deleted', both + 'IO.inspect(List.delete([x], y))', 'm.alc:5:33: an argument of List.delete' + said),
                      ('apart_pinned', both + 'IO.inspect(case x do\n      ^y -> 1\n      _ -> 2\n    end)', 'm.alc:6:7: pinned binding "y" has type option[integer], pattern requires Binary.fetched[integer]'),
-                     ('apart_tuple', 'x = {:ok, 1}\n    y = Map.fetch(%{a: 1}, :a)\n    IO.inspect(x == y)', 'm.alc:5:21: expected tuple[atom,integer], found Binary.fetched[integer]'),
-                     ('apart_atom', 'x = :error\n    y = Map.fetch(%{a: 1}, :b)\n    IO.inspect(y != x)', 'm.alc:5:21: expected Binary.fetched[integer], found atom'),
-                     ('apart_result', 'x = {:error, :enoent}\n    y = File.read("/nonexistent/zz")\n    IO.inspect(x == y)', 'm.alc:5:21: expected tuple[atom,atom], found result[string,atom]'),
-                     ('apart_parsed', 'x = :error\n    y = Integer.parse("z")\n    IO.inspect(x == y)', 'm.alc:5:21: expected atom, found Binary.integer_parsed'),
+                     # (An atom or a tuple a name holds and a fetch's, a
+                     # parse's or a file function's result have one answer,
+                     # which tests/elixir/shapes_compared holds to Elixir's;
+                     # not where the types leave it open: a number here an
+                     # integer and there a float, a list that may be empty.)
+                     ('apart_numbers', 'x = {:ok, 1}\n    y = Map.fetch(%{a: 1.0}, :a)\n    IO.inspect(x == y)', 'm.alc:5:21: expected tuple[atom,integer], found Binary.fetched[float]'),
+                     ('apart_lists', 'x = {:ok, []}\n    y = File.rm_rf("/nonexistent/zz")\n    IO.inspect(x == y)', 'm.alc:5:21: expected tuple[atom,list[integer]], found Binary.file_tree'),
                      ('apart_nested_boolean', 'x = {true, 1}\n    y = {:true, 1}\n    IO.inspect(y == x)', 'm.alc:5:21: expected tuple[atom,integer], found tuple[boolean,integer]')]
             for name, body, text in cases:
                 _, done = program('refused-' + name, 'defmodule M do\n  def main() do\n    ' + body + '\n  end\nend\n', ['check'], None)
@@ -1289,7 +1304,33 @@ def verify(compiler, part=None):
                      ('fetch_tried', 'x = case System.argv() do\n      [_] -> try do\n          some(false)\n        rescue\n          _ -> none\n        end\n      _ -> Keyword.fetch([a: true], :b)\n    end\n    IO.inspect(x)', 'm.alc:9:12: ' + said[:-len('in one ')] + 'in the arms of one if or case'),
                      ('fetch_within', 'IO.inspect(with [] <- System.argv() do\n        (with [] <- [] do\n          some("x")\n        else\n          _ -> none\n        end)\n      else\n        _ -> Keyword.fetch([a: "y"], :b)\n      end)', 'm.alc:10:14: ' + said[:-len('in one ')] + 'in the arms of one if or case'),
                      ('fetch_bound_within', 'IO.inspect(with [x] <- System.argv() do\n        (with "" <- x do\n          some(x)\n        else\n          _ -> none\n        end)\n      else\n        _ -> Keyword.fetch([a: "y"], :b)\n      end)', 'm.alc:10:14: ' + said[:-len('in one ')] + 'in the arms of one if or case'),
-                     ('fetch_named', 'r = Map.fetch(%{a: 1}, :b)\n    IO.inspect(case System.argv() do\n      [] -> r\n      _ -> some(2)\n    end)', 'm.alc:5:13: ' + said[:-len('in one ')] + 'in the arms of one if or case')]
+                     ('fetch_named', 'r = Map.fetch(%{a: 1}, :b)\n    IO.inspect(case System.argv() do\n      [] -> r\n      _ -> some(2)\n    end)', 'm.alc:5:13: ' + said[:-len('in one ')] + 'in the arms of one if or case'),
+                     # (An option that is no call's nor a name's but what a
+                     # case, an if, a cond or a try written there gives,
+                     # all its arms none; one within a tuple or a list; what
+                     # a try's body and its arm give; an argument a
+                     # function takes as it took another, and what a
+                     # function given gives beside what it is given: none
+                     # was made :error, [{:ok, ""}, :error] for Elixir's
+                     # [{:ok, ""}, nil], and a fetch's {:ok, 1} made 1.)
+                     ('mixed_case_none', 'IO.inspect([Base.url_decode64(""), (case {10, true} do\n      {0, _} -> none\n      {_, _} -> none\n    end)])', 'm.alc:3:41: ' + said + 'list'),
+                     ('mixed_rescued', 'IO.inspect(try do\n      raise "x"\n    rescue\n      _ -> [Base.hex_decode32("42"), Base.url_decode64(""), (if System.argv() == [] do none else none end)]\n    end)', 'm.alc:6:62: ' + said + 'list'),
+                     ('mixed_if_none', 'x = Base.url_decode64("")\n    IO.inspect([x, (if System.argv() == [] do none else none end)])', 'm.alc:4:21: ' + said + 'list'),
+                     ('mixed_try_none', 'IO.inspect([Base.url_decode64(""), (try do\n      none\n    rescue\n      _ -> none\n    end)])', 'm.alc:3:41: ' + said + 'list'),
+                     ('mixed_cond_none', 'IO.inspect([Base.url_decode64(""), (cond do\n      System.argv() == [] -> none\n      true -> some("a")\n    end)])', 'm.alc:3:41: ' + said + 'list'),
+                     ('mixed_valued', 'IO.inspect(%{a: Base.url_decode64(""), b: (case System.argv() do\n      [] -> none\n      _ -> none\n    end)})', 'm.alc:3:48: ' + said + "map's values"),
+                     ('mixed_within_tuple', 'IO.inspect([{Base.url_decode64(""), 1}, {none, 1}])', 'm.alc:3:45: ' + said + 'list'),
+                     ('mixed_within_list', 'IO.inspect([[Base.url_decode64("")], [(if System.argv() == [] do none else none end)]])', 'm.alc:3:42: ' + said + 'list'),
+                     ('mixed_joined', 'IO.inspect([Map.fetch(%{a: 1}, :a)] ++ [(if System.argv() == [] do none else none end)])', 'm.alc:3:46: ' + said + 'list'),
+                     ('mixed_try_arms', 'IO.inspect(try do\n      none\n    rescue\n      _ -> Base.url_decode64("")\n    end)', 'm.alc:6:12: ' + said[:-len('in one ')] + 'in the arms of one if or case'),
+                     ('mixed_try_body', 'IO.inspect(try do\n      Base.url_decode64("")\n    rescue\n      _ -> Enum.at(["a"], 5)\n    end)', 'm.alc:4:7: ' + said[:-len('in one ')] + 'in the arms of one if or case'),
+                     ('mixed_put', 'IO.inspect(Map.put(%{a: Map.fetch(%{a: 1}, :a)}, :b, none))', 'm.alc:3:58: ' + said[:-len('one ')] + 'the arguments of Map.put'),
+                     ('mixed_inserted', 'IO.inspect(List.insert_at([Map.fetch(%{a: 1}, :a)], 0, none))', 'm.alc:3:60: ' + said[:-len('one ')] + 'the arguments of List.insert_at'),
+                     ('mixed_default', 'IO.inspect(Enum.at([Map.fetch(%{a: 1}, :a)], 3, none))', 'm.alc:3:53: ' + said[:-len('one ')] + 'the arguments of Enum.at'),
+                     ('mixed_got', 'IO.inspect(Map.get(%{a: Map.fetch(%{a: 1}, :a)}, :b, none))', 'm.alc:3:58: ' + said[:-len('one ')] + 'the arguments of Map.get'),
+                     ('mixed_reduced', 'IO.inspect(Enum.reduce([1], Map.fetch(%{a: 1}, :a), fn _, _ -> none end))', 'm.alc:3:68: ' + said[:-len('one ')] + 'what a function given gives and what it is given'),
+                     ('mixed_reduced_fetch', 'IO.inspect(Enum.reduce([1], Enum.at([1], 5), fn _, _ -> Map.fetch(%{a: 1}, :a) end))', 'm.alc:3:61: ' + said[:-len('one ')] + 'what a function given gives and what it is given'),
+                     ('mixed_lambda', 'IO.inspect(Enum.map([1, 2], fn x -> if x > 1 do Base.url_decode64("") else none end end))', 'm.alc:3:53: ' + said[:-len('in one ')] + 'in the arms of one if or case')]
             for name, body, text in cases:
                 _, done = program('refused-' + name, 'defmodule M do\n  def main() do\n    ' + body + '\n  end\nend\n', ['check'], None)
                 assert done.returncode != 0 and text in done.stdout + done.stderr, (name, done.stdout, done.stderr)
@@ -1433,7 +1474,7 @@ def verify(compiler, part=None):
             _, done = program('apart_key', 'defmodule M do\n  def main() do\n    b = 1.0\n    IO.inspect(Map.get(%{1 => :a}, b))\n  end\nend\n', ['run'], None)
             assert (done.returncode, done.stdout) == (0, 'nil\n'), done
             _, done = program('apart_pin', 'defmodule M do\n  def main() do\n    a = 1\n    y = 1.0\n    ^y = a\n    IO.inspect(y)\n  end\nend\n', ['run'], None)
-            assert done.returncode != 0 and 'no match of right hand side value: 1' in done.stdout + done.stderr, done
+            assert done.returncode != 0 and 'no match of right hand side value:\n\n    1\n' in done.stdout + done.stderr, done
             # Values of types that differ otherwise are never equal.
             _, done = program('differing', 'defmodule M do\n  def main() do\n    a = {1, 2}\n    b = {1, "x"}\n    c = 5\n    IO.inspect({a == b, a != b, c == "five"})\n  end\nend\n', ['run'], None)
             assert (done.returncode, done.stdout) == (0, '{false, true, false}\n'), done

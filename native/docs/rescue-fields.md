@@ -74,6 +74,64 @@ ending `report` with `:ok`. The two examples run in
 [rescue_terms](../tests/elixir/rescue_terms.alc) and
 [rescue_returned](../tests/elixir/rescue_returned.alc).
 
+## Fields told from the message
+
+A failure carries its kind and its message, nothing more. The fields of
+Elixir's exceptions that those two tell are read from them where the
+field is read. This example prints
+`{:enoent, "/nonexistent/zz", "read file"}`, `4` and
+`{String, :slice, 3}` in Elixir 1.20.
+
+```elixir
+defmodule Main do
+  def main do
+    try do
+      File.read!("/nonexistent/zz")
+    rescue
+      e in File.Error -> IO.inspect({e.reason, e.path, e.action})
+    end
+
+    try do
+      JSON.decode!("[1, x]")
+    rescue
+      e in JSON.DecodeError -> IO.inspect(e.offset)
+    end
+
+    try do
+      String.slice("abc", -7, -7)
+    rescue
+      e in FunctionClauseError -> IO.inspect({e.module, e.function, e.arity})
+    end
+  end
+end
+
+Main.main()
+
+```
+
+They are `reason`, `path` and `action` of `File.Error`; `reason`,
+`source`, `destination` and `action` of `File.CopyError` and
+`File.RenameError`; `reason`, `existing`, `new` and `action` of
+`File.LinkError`; `env` of `System.EnvError`; `offset` of
+`JSON.DecodeError`; `index` of `Enum.OutOfBoundsError`; `module`,
+`function` and `arity` of `FunctionClauseError`; `term` of `BadMapError`,
+which is `nil` (a value of another type is no map when compiling);
+`operator` of `BadBooleanError`; `protocol` of `Protocol.UndefinedError`;
+`version` and `requirement` of the `Version` errors; `action`, `reason`
+and `part` of `URI.Error`. [raised_fields](../tests/elixir/raised_fields.alc)
+reads each.
+
+A bare arm reads a field whose type is the same in every exception that
+has it (`e.reason`, an atom). `action` is a string in `File.Error` and
+an atom in `URI.Error`: read it in a named arm. A field the rescued
+exception has not fails as Elixir's read does, with `KeyError`.
+
+**Write a type.** A field that is a value of the program's, or that the
+message does not hold, is not carried: `data` of `JSON.DecodeError`,
+`enumerable` of `Enum.OutOfBoundsError`, `term` of `WithClauseError`.
+Reading one is refused where it is read. Keep the value in a name before
+the call that fails.
+
 ## What is inferred
 
 The checked command retries a file that asks for a field the ordinary
@@ -89,6 +147,11 @@ types of the struct and the sum that carries it out of the arm.
   binding as `term`. The expression runs once on either path.
   [rescue_bindings](../tests/elixir/rescue_bindings.alc) checks a
   tuple pattern and a nonempty list pattern in independent arms.
+* A named `CaseClauseError` arm can read the value no arm of a `case`
+  took as `term`. The case is given one more arm, which takes the value
+  and raises with it; a case whose last arm takes any value is left as
+  it is. [raised_fields](../tests/elixir/raised_fields.alc) reads an
+  integer's, a tuple's, a list's and a map's.
 * A bare arm returning `e` or `{:error, e}` can carry declared exceptions
   and lookup failures to a case in the caller. Each exception
   pattern selects one variant. Other failures use `Kernel.Raised`.
