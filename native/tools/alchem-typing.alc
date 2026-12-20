@@ -2570,7 +2570,13 @@ defmodule AlchemTyping do
     # (A field read that starts where others do, x.l of x.l.v: how many
     # reads deep, which AlchemTagged.wrap_edits finds it by.)
     deep = if tx(e, "Kind") == "field" and field_depth(e) > 1 do "\u{1F}" <> Integer.to_string(field_depth(e)) else "" end
-    note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), f <> "\u{1E}" <> tx(e, "Kind") <> deep, -2))
+    # A lowered Bitwise call still occupies an operator in the source.
+    kind = case tx(e, "Spelled") do
+      "~~~" -> "unary"
+      op when op in ["<<<", ">>>", "&&&", "|||", "^^^"] -> "binary"
+      _ -> tx(e, "Kind")
+    end
+    note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), f <> "\u{1E}" <> kind <> deep, -2))
     true
   end
   # The library's function that gives the text of a value that may be nil,
@@ -2784,6 +2790,8 @@ defmodule AlchemTyping do
     args = its(e, "Args")
     table = [{"div", 2, "BigInt.div"}, {"rem", 2, "BigInt.rem"}, {"abs", 1, "BigInt.abs"}, {"max", 2, "BigInt.max"}, {"min", 2, "BigInt.min"}, {"to_string", 1, "BigInt.to_string"},
       {"Kernel.div", 2, "BigInt.div"}, {"Kernel.rem", 2, "BigInt.rem"}, {"Kernel.abs", 1, "BigInt.abs"}, {"Kernel.max", 2, "BigInt.max"}, {"Kernel.min", 2, "BigInt.min"}, {"Kernel.to_string", 1, "BigInt.to_string"},
+      {"Bitwise.bsl", 2, "BigInt.shift_left"}, {"Bitwise.bsr", 2, "BigInt.shift_right"},
+      {"Bitwise.band", 2, "BigInt.band"}, {"Bitwise.bor", 2, "BigInt.bor"}, {"Bitwise.bxor", 2, "BigInt.bxor"}, {"Bitwise.bnot", 1, "BigInt.bnot"},
       {"Integer.to_string", 1, "BigInt.to_string"}, {"Integer.pow", 2, "BigInt.pow"},
       {"Enum.sum", 1, "BigInt.sum"}, {"Enum.product", 1, "BigInt.product"}, {"Enum.sort", 1, "BigInt.sort"}, {"Enum.sort", 2, "BigInt.sort"}, {"Enum.max", 1, "BigInt.max"}, {"Enum.min", 1, "BigInt.min"},
       {"Enum.join", 1, "BigInt.join"}, {"Enum.join", 2, "BigInt.join"}]
@@ -10132,7 +10140,18 @@ defmodule AlchemTyping do
     end
   end
   def renamed_call(c: Ctx, e: AlchemJson.J, name: string, scope: map[string, string], want: string, st: boolean, f: Flow): result[tuple[string, Flow], tuple[string, string]] do
-    note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), name, -4))
+    op = tx(e, "Spelled")
+    if not (op in ["<<<", ">>>", "&&&", "|||", "^^^", "~~~"]) do
+      note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), name, -4))
+    else
+      if op == "~~~" do
+        note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), name <> "(", -101))
+        present(c, hd(its(e, "Args")), "\u{1A})")
+      else
+        present(c, e, name)
+        note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), op, -77))
+      end
+    end
     plain_call(c, AlchemJson.put(e, "Name", AlchemJson.str(name)), scope, want, st, f)
   end
   # Enum.find_value of a list or a map with a function that gives a boolean,
@@ -12871,10 +12890,20 @@ defmodule AlchemTyping do
     end
   end
   # The compiler is given the whole name of each (-4).
-  def imported_notes(program: AlchemJson.J): list[Note] do
+  def imported_notes(program: AlchemJson.J, notes: list[Note]): list[Note] do
     Enum.flat_map(its(program, "Functions"), fn fun ->
       if tx(fun, "ImportedFrom") == "" do [] else
-        Enum.flat_map(calls_within(g(fun, "Body")), fn call -> if tx(call, "Imported") == "1" do [Note.tagged(tx(fun, "Source"), num(call, "Line"), num(call, "Column"), tx(call, "Name"), -4)] else [] end end)
+        Enum.flat_map(calls_within(g(fun, "Body")), fn call -> if tx(call, "Imported") == "1" do
+          # A typed rewrite such as Bitwise.band to BigInt.band already
+          # supplies the full name at this position.
+          renamed = Enum.any?(notes, fn n ->
+            case n do
+              Note.tagged(file, line, col, _, -4) -> file == tx(fun, "Source") and line == num(call, "Line") and col == num(call, "Column")
+              _ -> false
+            end
+          end)
+          if renamed do [] else [Note.tagged(tx(fun, "Source"), num(call, "Line"), num(call, "Column"), tx(call, "Name"), -4)] end
+        else [] end end)
       end
     end)
   end
@@ -17460,7 +17489,7 @@ defmodule AlchemTyping do
         Note.served(_, _, _, _, _) -> true
         _ -> false
       end
-    end) ++ imported_notes(program) ++ probe_noted(program, known) ++ settled_shapes(shapes_noted(program, known), empty_noted(again), known) ++ heads_noted(program, known) ++ empty_noted(again)}
+    end) ++ imported_notes(program, notes) ++ probe_noted(program, known) ++ settled_shapes(shapes_noted(program, known), empty_noted(again), known) ++ heads_noted(program, known) ++ empty_noted(again)}
   end
 
   # The unions of shapes without those of a function whose parameter only

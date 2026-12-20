@@ -93,6 +93,8 @@ operator is a BigInt, as it does for a number that is an integer or a float
 | `a < b`, `<=`, `>`, `>=` | `BigInt.lt(a, b)`, `le`, `gt`, `ge` |
 | `a == b`, `a != b` | themselves: a number is held one way |
 | `a ** n` | `BigInt.pow(a, n)`, n an integer |
+| `a <<< n`, `a >>> n` | `BigInt.shift_left(a, n)`, `shift_right`, n an integer |
+| `&&&`, `&#124;&#124;&#124;`, `^^^`, `~~~` and their Bitwise functions | combine 30-bit limbs with sign extension |
 | `-a` | `BigInt.negate(a)` |
 | `div`, `rem`, `abs`, `max`, `min`, `to_string`, `Integer.to_string`, `Integer.pow` | the function of that name of `BigInt` |
 | `Enum.sum`, `product`, `sort`, `max`, `min`, `join` of a list of them | `BigInt.sum` and the rest |
@@ -124,7 +126,7 @@ Each with its place and what to write (`harness/fixtures.py`,
 `refused_big`):
 
 - a BigInt where an integer is asked: an index, a count, a range's bound,
-  the power of `**`, a side of `<<<` (`BigInt.to_integer`,
+  the power of `**`, a shift count (`BigInt.to_integer`,
   `BigInt.shift_left`);
 - a float or any other type on the other side of an operator, and `/`;
 - an integer written past 64 bits where an integer is expected, as a
