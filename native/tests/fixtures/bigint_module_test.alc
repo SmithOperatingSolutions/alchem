@@ -1,0 +1,113 @@
+defmodule BigintModuleTest do
+  @moduletag area: "BigInt"
+  # BigInt: what the type is beside its arithmetic, which
+  # bigint_values_test.alc holds to Elixir's answers row by row, and its
+  # operators, which bigint_operators_test.alc holds. The
+  # failures and their messages here are Elixir 1.20.5's for the same
+  # operation on its own integers; the limit on digits read is Alchem's.
+
+  def big(text: string): BigInt do
+    BigInt.from_string(text)
+  end
+
+  def shape(a: BigInt): string do
+    case a do
+      BigInt.small(v) -> "small " <> Integer.to_string(v)
+      BigInt.big(negative, limbs) -> "big " <> inspect(negative) <> " " <> inspect(limbs)
+    end
+  end
+
+  describe "a value" do
+    test "made from an integer is that integer" do
+      assert BigInt.new(0) == BigInt.small(0)
+      assert BigInt.new(-7) == BigInt.small(-7)
+      assert BigInt.to_integer(BigInt.new(9223372036854775807)) == 9223372036854775807
+      assert BigInt.to_integer(BigInt.new(-9223372036854775807 - 1)) == -9223372036854775807 - 1
+      assert BigInt.to_string(BigInt.new(-9223372036854775807 - 1)) == "-9223372036854775808"
+    end
+
+    test "is small wherever it fits 64 bits, and big only past them" do
+      assert shape(big("9223372036854775807")) == "small 9223372036854775807"
+      assert shape(big("9223372036854775808")) == "big false [0, 0, 8]"
+      assert shape(big("-9223372036854775808")) == "small -9223372036854775808"
+      assert shape(big("-9223372036854775809")) == "big true [1, 0, 8]"
+      assert shape(big("1237940039285380274899124224")) == "big false [0, 0, 0, 1]"
+      assert shape(big("-1237940039285380274899124223")) == "big true [1073741823, 1073741823, 1073741823]"
+      assert BigInt.fits?(big("-9223372036854775808"))
+      refute BigInt.fits?(big("9223372036854775808"))
+    end
+
+    test "is ordered against another, a big value past every small one on the side of its sign" do
+      low = big("-18446744073709551616")
+      high = big("18446744073709551616")
+      five = BigInt.new(5)
+      assert BigInt.compare(low, five) == :lt and BigInt.compare(high, five) == :gt and BigInt.compare(five, five) == :eq
+      assert BigInt.lt(low, five) and BigInt.lt(five, high) and not BigInt.lt(high, high)
+      assert BigInt.le(high, high) and BigInt.le(low, high) and not BigInt.le(high, five)
+      assert BigInt.gt(high, five) and BigInt.gt(five, low) and not BigInt.gt(low, low)
+      assert BigInt.ge(low, low) and BigInt.ge(high, low) and not BigInt.ge(five, high)
+      assert BigInt.max(low, five) == five and BigInt.max(high, five) == high
+      assert BigInt.min(low, five) == low and BigInt.min(high, five) == five
+    end
+
+    test "is taken apart by its variants" do
+      small = case BigInt.add(BigInt.new(40), BigInt.new(2)) do
+        BigInt.small(v) -> v
+        BigInt.big(_, _) -> -1
+      end
+      assert small == 42
+      limbs = case big("18446744073709551616") do
+        BigInt.small(_) -> []
+        BigInt.big(false, found) -> found
+        BigInt.big(true, _) -> []
+      end
+      assert limbs == [0, 0, 16]
+    end
+  end
+
+  describe "the digits read" do
+    test "4,300 are read, and one more is refused unless max_digits: allows it" do
+      text = String.duplicate("7", 4300)
+      assert BigInt.to_string(BigInt.from_string(text)) == text
+      assert BigInt.to_string(BigInt.from_string("-" <> text)) == "-" <> text
+      assert_raise(ArgumentError, "BigInt reads at most 4300 digits, got 4301: max_digits: allows more", fn -> BigInt.from_string(text <> "7") end)
+      assert_raise(ArgumentError, "BigInt reads at most 4300 digits, got 4301: max_digits: allows more", fn -> BigInt.parse("+" <> text <> "7 and the rest") end)
+      assert BigInt.to_string(BigInt.from_string(text <> "7", max_digits: 4301)) == text <> "7"
+      assert_raise(ArgumentError, "BigInt reads at most 10 digits, got 11: max_digits: allows more", fn -> BigInt.from_string("12345678901", max_digits: 10) end)
+      assert BigInt.from_string("1234567890", max_digits: 10) == BigInt.new(1234567890)
+    end
+
+    test "do not count the zeros a number starts with" do
+      text = String.duplicate("7", 4300)
+      assert BigInt.to_string(BigInt.from_string(String.duplicate("0", 20000) <> text)) == text
+      assert BigInt.from_string(String.duplicate("0", 20000)) == BigInt.new(0)
+      assert BigInt.from_string("-" <> String.duplicate("0", 5000) <> "42") == BigInt.new(-42)
+    end
+
+    test "are told apart from the text after them by parse" do
+      {value, rest} = case BigInt.parse("340282366920938463463374607431768211456 bytes") do
+        {n, more} -> {n, more}
+        :error -> {BigInt.new(0), "no number"}
+      end
+      assert value == big("340282366920938463463374607431768211456")
+      assert rest == " bytes"
+      assert BigInt.parse("bytes") == :error
+      assert BigInt.parse("12", max_digits: 2) == {BigInt.new(12), ""}
+    end
+
+    test "take max_digits: alone, of 1 or more" do
+      assert_raise(ArgumentError, "max_digits: must be 1 or more, got: 0", fn -> BigInt.from_string("5", max_digits: 0) end)
+      assert_raise(ArgumentError, "unknown option :base given to BigInt, which takes max_digits:", fn -> BigInt.from_string("5", base: 16) end)
+      assert_raise(ArgumentError, "unknown option :base given to BigInt, which takes max_digits:", fn -> BigInt.parse("5", base: 16) end)
+    end
+
+    test "a hostile text of a million digits is refused at once" do
+      text = String.duplicate("9", 1000000)
+      started = System.monotonic_time(:millisecond)
+      assert_raise(ArgumentError, "BigInt reads at most 4300 digits, got 1000000: max_digits: allows more", fn -> BigInt.from_string(text) end)
+      assert_raise(ArgumentError, "BigInt reads at most 4300 digits, got 1000000: max_digits: allows more", fn -> BigInt.parse(text <> " and more") end)
+      assert System.monotonic_time(:millisecond) - started < 2000
+    end
+  end
+
+end

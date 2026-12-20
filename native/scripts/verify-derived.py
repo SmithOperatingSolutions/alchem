@@ -93,6 +93,7 @@ RECORDED = {
     'gaps-cases': 'harness/gaps.py (the programs it adds to; scripts/record-gaps-cases.py then records what Elixir gives for them, and the Elixir job checks that)',
     'type-matrices': 'tests/fixtures/type_*matrix*_test.alc, written from scripts/type-matrices.tsv (what Elixir gives for each cell; harness/fixtures.py checks the modules are as written)',
     'library-variants': 'tests/fixtures/enum_map_variants_test.alc and enum_stream_variants_test.alc, written from scripts/library-variants.tsv (what Elixir gives for each expression; harness/fixtures.py checks the modules are as written)',
+    'bigint-tests': 'tests/fixtures/bigint_values_test.alc, written from scripts/bigint-tests.tsv (what Elixir gives for each operation on its integers; harness/fixtures.py checks the module is as written, and the Elixir job that the table is what Elixir gives, generate-bigint-tests.py --check --elixir)',
     'grapheme-cases': 'harness/graphemes.py and harness/string_graphemes.py (where Elixir ends each grapheme of their texts; the Elixir job checks it)',
     'atom-ranges': 'spec/atom-ranges.json (the identifiers of Elixir\'s tokenizer and Erlang\'s normalization data, read from the Elixir that runs it: made again by hand when the reference moves; tests/elixir/atom_quoting holds what Elixir writes for them)',
     'grapheme-ranges': 'spec/grapheme-ranges.json (the grapheme classes of Unicode\'s own data files, which are not kept here; their digests are)',
