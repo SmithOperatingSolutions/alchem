@@ -176,6 +176,7 @@ def script_spacing(alchem, base, env):
     spellings = {
         'assertions_in_programs': 'may call.\n  import ExUnit.Assertions',
         'unary_chain': '~~~(~~~a), ~~~(~~~a), ~~~(~~~a)',
+        'atom_truthiness': '!!x',
         'operator_groups': '{-(-a), ~~~(~~~a), -(~~~a), ~~~(-a), ~~~(-1)}',
         'bitwise_operators': '(1 <<< 2) |> bor(1)',
         'capture_bodies': '&((&1 * 2) |> ap2(4)',
