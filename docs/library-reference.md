@@ -791,6 +791,19 @@ alx> BigInt.fits?(BigInt.new(2) ** 63)
 false
 ```
 
+### BigInt.from_float
+
+```
+BigInt.from_float(float) -> BigInt
+```
+
+Truncates a finite float toward zero, preserving every integer bit.
+
+```elixir
+alx> BigInt.from_float(-3.75)
+-3
+```
+
 ### BigInt.from_string
 
 ```
@@ -1065,6 +1078,19 @@ The sum of a list, 0 for an empty one: what Enum.sum is of BigInts.
 ```elixir
 alx> Enum.sum([BigInt.new(2) ** 64, BigInt.new(2) ** 64, BigInt.new(-1)])
 36893488147419103231
+```
+
+### BigInt.to_float
+
+```
+BigInt.to_float(BigInt) -> float
+```
+
+Rounds to the nearest float, with ties to even. Raises ArgumentError if the result would be infinite.
+
+```elixir
+alx> BigInt.to_float(BigInt.new(3))
+3.0
 ```
 
 ### BigInt.to_integer

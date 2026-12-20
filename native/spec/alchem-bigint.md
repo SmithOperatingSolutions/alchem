@@ -92,6 +92,8 @@ operator is a BigInt, as it does for a number that is an integer or a float
 | `a + b`, `a - b`, `a * b` | `BigInt.add(a, b)`, `subtract`, `multiply` |
 | `a < b`, `<=`, `>`, `>=` | `BigInt.lt(a, b)`, `le`, `gt`, `ge` |
 | `a == b`, `a != b` | themselves: a number is held one way |
+| `Float.from_integer(a)`, `:erlang.float(a)` | `BigInt.to_float(a)` rounds to nearest, ties to even |
+| `trunc(x)` where a BigInt is expected | `BigInt.from_float(x)` truncates toward zero |
 | `a ** n` | `BigInt.pow(a, n)`, n an integer |
 | `a <<< n`, `a >>> n` | `BigInt.shift_left(a, n)`, `shift_right`, n an integer |
 | `&&&`, `&#124;&#124;&#124;`, `^^^`, `~~~` and their Bitwise functions | combine 30-bit limbs with sign extension |

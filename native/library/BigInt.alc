@@ -39,6 +39,45 @@
   def new(n: integer): BigInt do
     BigInt.small(n)
   end
+# An IEEE 754 binary64 has 53 significant bits including the leading one.
+# Keep the exact remainder until rounding, including a carry into the exponent.
+#: to_float/1 needs abs/1 bit_length/1 shift_right/2 shift_left/2 to_integer/1 subtract/2 _cmp/2 _float_limit/0 ErlangMath._float/1
+  def to_float(a: BigInt): float do
+    case a do
+      BigInt.small(v) -> Float.from_integer(v)
+      BigInt.big(negative, _) ->
+        m = BigInt.abs(a)
+        n = BigInt.bit_length(m)
+        if n > 1024 do BigInt._float_limit() else
+          top = BigInt.shift_right(m, n - 53)
+          rest = BigInt.subtract(m, BigInt.shift_left(top, n - 53))
+          side = BigInt._cmp(rest, BigInt.shift_left(BigInt.small(1), n - 54))
+          q = BigInt.to_integer(top)
+          up = if side > 0 or (side == 0 and (q &&& 1) == 1) do 1 else 0 end
+          bits = ((n + 1021) <<< 52) + q + up
+          if bits >= 9218868437227405312 do BigInt._float_limit() else
+            ErlangMath._float(if negative do bits ||| (-9223372036854775807 - 1) else bits end)
+          end
+        end
+    end
+  end
+#: _float_limit/0 needs Kernel._carrying/2
+  def _float_limit(): float do
+    raise(Kernel._carrying("ArgumentError", "errors were found at the given arguments:\n\n  * 1st argument: not a number\n"))
+  end
+# Restore the leading bit and scale the unsigned magnitude before negating,
+# so a fraction of either sign is discarded toward zero.
+#: from_float/1 needs ErlangMath._bits/1 shift_left/2 negate/1 _bad/0
+  def from_float(x: float): BigInt do
+    bits = ErlangMath._bits(x)
+    exponent = (bits >>> 52) &&& 2047
+    if exponent == 2047 do BigInt._bad() else
+      if exponent < 1023 do BigInt.small(0) else
+        m = BigInt.shift_left(BigInt.small((bits &&& 4503599627370495) + 4503599627370496), exponent - 1075)
+        if bits < 0 do BigInt.negate(m) else m end
+      end
+    end
+  end
 # The integer a value is, where it is one of 64 bits; any other is an
 # ArgumentError that names it (by its size, past a thousand bits: its
 # digits take time to write).
