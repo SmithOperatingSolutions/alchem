@@ -10,6 +10,15 @@ defmodule BigintModuleTest do
     BigInt.from_string(text)
   end
 
+  def two_to(n: integer): BigInt do
+    BigInt.shift_left(BigInt.new(1), n)
+  end
+
+  # The largest value there is: 4,194,240 bits, all set.
+  def largest(): BigInt do
+    BigInt.add(BigInt.subtract(two_to(4194239), BigInt.new(1)), two_to(4194239))
+  end
+
   def shape(a: BigInt): string do
     case a do
       BigInt.small(v) -> "small " <> Integer.to_string(v)
@@ -37,6 +46,38 @@ defmodule BigintModuleTest do
       refute BigInt.fits?(big("9223372036854775808"))
     end
 
+    test "that came back within 64 bits is small again" do
+      past = BigInt.add(BigInt.new(9223372036854775807), BigInt.new(1))
+      assert shape(past) == "big false [0, 0, 8]"
+      assert shape(BigInt.subtract(past, BigInt.new(1))) == "small 9223372036854775807"
+      assert shape(BigInt.negate(past)) == "small -9223372036854775808"
+      assert shape(BigInt.negate(BigInt.negate(past))) == "big false [0, 0, 8]"
+      assert shape(BigInt.abs(BigInt.new(-9223372036854775807 - 1))) == "big false [0, 0, 8]"
+      assert shape(BigInt.div(BigInt.multiply(past, past), past)) == "big false [0, 0, 8]"
+      assert shape(BigInt.div(BigInt.multiply(past, past), BigInt.multiply(past, BigInt.new(2)))) == "small 4611686018427387904"
+      assert shape(BigInt.rem(BigInt.multiply(past, past), BigInt.new(1000))) == "small 864"
+      assert shape(BigInt.shift_right(two_to(200), 138)) == "small 4611686018427387904"
+      assert shape(BigInt.div(BigInt.new(-9223372036854775807 - 1), BigInt.new(-1))) == "big false [0, 0, 8]"
+      assert shape(BigInt.rem(BigInt.new(-9223372036854775807 - 1), BigInt.new(-1))) == "small 0"
+      assert shape(BigInt.multiply(BigInt.new(-4294967296), BigInt.new(2147483648))) == "small -9223372036854775808"
+      assert shape(BigInt.multiply(BigInt.new(4294967296), BigInt.new(2147483648))) == "big false [0, 0, 8]"
+    end
+
+    test "is the same as another of the same number, however each was made" do
+      a = BigInt.pow(BigInt.new(2), 100)
+      b = two_to(100)
+      c = big("1267650600228229401496703205376")
+      d = BigInt.multiply(two_to(50), two_to(50))
+      e = BigInt.subtract(BigInt.add(a, BigInt.new(1)), BigInt.new(1))
+      assert a == b and b == c and c == d and d == e
+      assert a != BigInt.add(a, BigInt.new(1))
+      assert a != BigInt.negate(a)
+      assert Enum.uniq([a, b, c, d, e, BigInt.negate(a)]) == [a, BigInt.negate(a)]
+      assert Enum.member?([BigInt.new(1), c], d)
+      assert BigInt.subtract(a, b) == BigInt.new(0)
+      assert BigInt.new(5) == BigInt.div(BigInt.multiply(a, BigInt.new(5)), b)
+    end
+
     test "is ordered against another, a big value past every small one on the side of its sign" do
       low = big("-18446744073709551616")
       high = big("18446744073709551616")
@@ -62,6 +103,84 @@ defmodule BigintModuleTest do
         BigInt.big(true, _) -> []
       end
       assert limbs == [0, 0, 16]
+    end
+
+    test "that fits no integer has to_integer say so" do
+      assert_raise(ArgumentError, "BigInt.to_integer: 9223372036854775808 does not fit an integer of 64 bits", fn -> BigInt.to_integer(two_to(63)) end)
+      assert_raise(ArgumentError, "BigInt.to_integer: -18446744073709551616 does not fit an integer of 64 bits", fn -> BigInt.to_integer(BigInt.negate(two_to(64))) end)
+      assert_raise(ArgumentError, "BigInt.to_integer: a value of 4194240 bits does not fit an integer of 64 bits", fn -> BigInt.to_integer(largest()) end)
+      assert BigInt.to_integer(BigInt.negate(two_to(63))) == -9223372036854775807 - 1
+    end
+  end
+
+  describe "the limit, Elixir's: 4,194,240 bits" do
+    test "a value of that many bits is made, and one of a bit more is Elixir's SystemLimitError" do
+      assert BigInt.bit_length(two_to(4194239)) == 4194240
+      assert_raise(SystemLimitError, "a system limit has been reached", fn -> two_to(4194240) end)
+      assert BigInt.bit_length(largest()) == 4194240
+      assert_raise(SystemLimitError, "a system limit has been reached", fn -> BigInt.add(largest(), BigInt.new(1)) end)
+      assert BigInt.bit_length(BigInt.negate(largest())) == 4194240
+      assert_raise(SystemLimitError, "a system limit has been reached", fn -> BigInt.subtract(BigInt.negate(largest()), BigInt.new(1)) end)
+      assert_raise(SystemLimitError, "a system limit has been reached", fn -> BigInt.subtract(largest(), BigInt.new(-1)) end)
+    end
+
+    test "values of that size are added, compared and shifted without more of the stack" do
+      assert BigInt.subtract(largest(), largest()) == BigInt.new(0)
+      assert BigInt.add(largest(), BigInt.negate(two_to(4194239))) == BigInt.subtract(two_to(4194239), BigInt.new(1))
+      assert BigInt.compare(largest(), two_to(4194239)) == :gt
+      assert BigInt.compare(BigInt.negate(largest()), two_to(4194239)) == :lt
+      assert BigInt.max(largest(), two_to(4194239)) == largest()
+      assert BigInt.to_string(BigInt.shift_right(largest(), 4194176)) == "18446744073709551615"
+      assert BigInt.to_string(BigInt.shift_right(BigInt.negate(largest()), 4194176)) == "-18446744073709551616"
+      assert BigInt.to_string(BigInt.div(largest(), two_to(4194200))) == "1099511627775"
+      assert BigInt.to_string(BigInt.rem(two_to(4194239), BigInt.new(1000000007))) == BigInt.to_string(BigInt.rem(BigInt.multiply(two_to(4194200), two_to(39)), BigInt.new(1000000007)))
+    end
+
+    test "a product past it is refused before it is made, and one that reaches it is made" do
+      high = two_to(4194200)
+      assert BigInt.bit_length(BigInt.multiply(high, two_to(39))) == 4194240
+      assert_raise(SystemLimitError, "a system limit has been reached", fn -> BigInt.multiply(high, two_to(40)) end)
+      assert_raise(SystemLimitError, "a system limit has been reached", fn -> BigInt.multiply(two_to(2097120), two_to(2097120)) end)
+      ones = BigInt.subtract(high, BigInt.new(1))
+      assert BigInt.bit_length(BigInt.multiply(ones, BigInt.subtract(two_to(40), BigInt.new(1)))) == 4194240
+      assert_raise(SystemLimitError, "a system limit has been reached", fn -> BigInt.multiply(ones, BigInt.subtract(two_to(41), BigInt.new(1))) end)
+      assert BigInt.multiply(largest(), BigInt.new(0)) == BigInt.new(0)
+      assert BigInt.multiply(largest(), BigInt.new(-1)) == BigInt.negate(largest())
+      assert_raise(SystemLimitError, "a system limit has been reached", fn -> BigInt.multiply(largest(), BigInt.new(2)) end)
+    end
+
+    test "a power past it is refused before it is made" do
+      assert_raise(SystemLimitError, "a system limit has been reached", fn -> BigInt.pow(BigInt.new(2), 4194240) end)
+      assert_raise(SystemLimitError, "a system limit has been reached", fn -> BigInt.pow(BigInt.new(-2), 4194240) end)
+      assert_raise(SystemLimitError, "a system limit has been reached", fn -> BigInt.pow(BigInt.new(3), 2700000) end)
+      assert_raise(SystemLimitError, "a system limit has been reached", fn -> BigInt.pow(BigInt.new(7), 1500000) end)
+      assert_raise(SystemLimitError, "a system limit has been reached", fn -> BigInt.pow(two_to(65536), 64) end)
+      assert_raise(SystemLimitError, "a system limit has been reached", fn -> BigInt.pow(BigInt.new(2), 9223372036854775807) end)
+      assert_raise(SystemLimitError, "a system limit has been reached", fn -> BigInt.pow(two_to(200), 9223372036854775807) end)
+      assert BigInt.bit_length(BigInt.pow(BigInt.new(2), 100000)) == 100001
+      assert BigInt.pow(BigInt.new(1), 9223372036854775807) == BigInt.new(1)
+      assert BigInt.pow(BigInt.new(-1), 9223372036854775807) == BigInt.new(-1)
+      assert BigInt.pow(BigInt.new(-1), 9223372036854775806) == BigInt.new(1)
+      assert BigInt.pow(BigInt.new(0), 9223372036854775807) == BigInt.new(0)
+    end
+
+    test "a shift past it is refused before it is made, and any other count is taken" do
+      assert_raise(SystemLimitError, "a system limit has been reached", fn -> BigInt.shift_left(BigInt.new(1), 4194240) end)
+      assert_raise(SystemLimitError, "a system limit has been reached", fn -> BigInt.shift_left(BigInt.new(-1), 9223372036854775807) end)
+      assert_raise(SystemLimitError, "a system limit has been reached", fn -> BigInt.shift_right(BigInt.new(1), -9223372036854775807 - 1) end)
+      assert BigInt.bit_length(BigInt.shift_right(two_to(100), -4194139)) == 4194240
+      assert_raise(SystemLimitError, "a system limit has been reached", fn -> BigInt.shift_right(two_to(100), -4194140) end)
+      assert BigInt.shift_left(BigInt.new(0), 9223372036854775807) == BigInt.new(0)
+      assert BigInt.shift_right(two_to(4194239), 9223372036854775807) == BigInt.new(0)
+      assert BigInt.shift_right(BigInt.negate(two_to(4194239)), 9223372036854775807) == BigInt.new(-1)
+      assert BigInt.shift_left(two_to(4194239), -9223372036854775807 - 1) == BigInt.new(0)
+      assert BigInt.shift_right(BigInt.new(-1), 5) == BigInt.new(-1)
+    end
+
+    test "more digits than its largest value has are refused whatever is allowed" do
+      text = String.duplicate("9", 1262594)
+      assert_raise(SystemLimitError, "a system limit has been reached", fn -> BigInt.from_string(text, max_digits: 2000000) end)
+      assert_raise(SystemLimitError, "a system limit has been reached", fn -> BigInt.parse("-" <> text <> "!", max_digits: 2000000) end)
     end
   end
 

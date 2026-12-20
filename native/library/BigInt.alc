@@ -102,6 +102,10 @@
   def _limit(): BigInt do
     raise(Kernel._carrying("SystemLimitError", "a system limit has been reached"))
   end
+#: _bad/0 needs Kernel._carrying/2
+  def _bad(): BigInt do
+    raise(Kernel._carrying("ArithmeticError", "bad argument in arithmetic expression"))
+  end
 # acc, its elements turned around, before tail.
 #: _onto/2 needs _onto/2
   def _onto(acc: list[integer], tail: list[integer]): list[integer] do
@@ -135,6 +139,11 @@
 #: _mbits/1 needs _top/1 _width/2
   def _mbits(l: list[integer]): integer do
     if length(l) == 0 do 0 else (length(l) - 1) * 30 + BigInt._width(BigInt._top(l), 0) end
+  end
+# 2 to the power s, s from 0 to 29.
+#: _two/2 needs _two/2
+  def _two(s: integer, made: integer): integer do
+    if s <= 0 do made else BigInt._two(s - 1, made * 2) end
   end
 # The sum of two sizes and a carry.
 #: _madd/4 needs _madd/4 _mcarry/3
@@ -379,10 +388,194 @@
         BigInt._mshort(xs, d, cur - q * d, if q == 0 and length(out) == 0 do out else [q | out] end)
     end
   end
+# The quotient and what is left of two sizes, b not zero. A divisor of
+# several limbs is brought to have its highest bit set, so that the first
+# guess of each limb of the quotient, from the two highest limbs of what
+# is left and the highest of the divisor, is at most two too high (Knuth,
+# The Art of Computer Programming 2, 4.3.1, theorem B).
+#: _mdivmod/2 needs _mcmp/2 _mshort/4 _width/2 _top/1 _two/2 _mscale/4 _mlong/6 _munscale/2
+  def _mdivmod(a: list[integer], b: list[integer]): tuple[list[integer], list[integer]] do
+    if BigInt._mcmp(a, b) < 0 do {[], a} else
+      if length(b) == 1 do
+        {q, r} = BigInt._mshort(Enum.reverse(a), BigInt._top(b), 0, [])
+        {q, if r == 0 do [] else [r] end}
+      else
+        s = 30 - BigInt._width(BigInt._top(b), 0)
+        f = BigInt._two(s, 1)
+        bn = BigInt._mscale(b, f, 0, [])
+        {q, r} = BigInt._mlong(Enum.reverse(BigInt._mscale(a, f, 0, [])), bn, length(bn), BigInt._top(bn), [], [])
+        {q, BigInt._munscale(r, f)}
+      end
+    end
+  end
+#: _munscale/2 needs _mshort/4
+  def _munscale(r: list[integer], f: integer): list[integer] do
+    if f == 1 do r else
+      {q, _} = BigInt._mshort(Enum.reverse(r), f, 0, [])
+      q
+    end
+  end
+# l: the limbs of the dividend still to take, the highest first. r: what
+# is left so far, below b. out: the quotient so far.
+#: _mlong/6 needs _mlong/6 _mfit/3
+  def _mlong(l: list[integer], b: list[integer], n: integer, top: integer, r: list[integer], out: list[integer]): tuple[list[integer], list[integer]] do
+    case l do
+      [] -> {out, r}
+      [x | xs] ->
+        r1 = if x == 0 and length(r) == 0 do r else [x | r] end
+        if length(r1) < n do BigInt._mlong(xs, b, n, top, r1, if length(out) == 0 do out else [0 | out] end) else
+          num = if length(r1) > n do Enum.at(r1, n, 0) * 1073741824 + Enum.at(r1, n - 1, 0) else Enum.at(r1, n - 1, 0) end
+          guess = Kernel.div(num, top)
+          {q, r2} = BigInt._mfit(r1, b, if guess > 1073741823 do 1073741823 else guess end)
+          BigInt._mlong(xs, b, n, top, r2, if q == 0 and length(out) == 0 do out else [q | out] end)
+        end
+    end
+  end
+# The limb q of the quotient that fits, from a guess not too low, and r
+# less b times it.
+#: _mfit/3 needs _mscale/4 _mdown/4
+  def _mfit(r: list[integer], b: list[integer], q: integer): tuple[integer, list[integer]] do
+    if q == 0 do {0, r} else BigInt._mdown(r, b, q, BigInt._mscale(b, q, 0, [])) end
+  end
+#: _mdown/4 needs _mdown/4 _mcmp/2 _msub/4
+  def _mdown(r: list[integer], b: list[integer], q: integer, p: list[integer]): tuple[integer, list[integer]] do
+    if BigInt._mcmp(p, r) > 0 do BigInt._mdown(r, b, q - 1, BigInt._msub(p, b, 0, [])) else {q, BigInt._msub(r, p, 0, [])} end
+  end
+# div(a, b), toward zero as Elixir's: the sign is that of the two
+# together. By zero it is Elixir's ArithmeticError.
+#: div/2 needs _bad/0 negate/1 _div/2 _quo/3
+  def div(a: BigInt, b: BigInt): BigInt do
+    case b do
+      BigInt.small(y) ->
+        if y == 0 do BigInt._bad() else
+          if y == -1 do BigInt.negate(a) else
+            case a do
+              BigInt.small(x) -> BigInt.small(BigInt._quo(x, y, 0))
+              _ -> BigInt._div(a, b)
+            end
+          end
+        end
+      _ -> BigInt._div(a, b)
+    end
+  end
+#: _div/2 needs _mdivmod/2 _limbs/1 _neg/1 _norm/2
+  def _div(a: BigInt, b: BigInt): BigInt do
+    {q, _} = BigInt._mdivmod(BigInt._limbs(a), BigInt._limbs(b))
+    BigInt._norm(BigInt._neg(a) != BigInt._neg(b), q)
+  end
+# rem(a, b): what div leaves, with the sign of a.
+#: rem/2 needs _bad/0 _rem/2 _quo/3
+  def rem(a: BigInt, b: BigInt): BigInt do
+    case b do
+      BigInt.small(y) ->
+        if y == 0 do BigInt._bad() else
+          if y == -1 do BigInt.small(0) else
+            case a do
+              BigInt.small(x) -> BigInt.small(x - BigInt._quo(x, y, 0) * y)
+              _ -> BigInt._rem(a, b)
+            end
+          end
+        end
+      _ -> BigInt._rem(a, b)
+    end
+  end
+#: _rem/2 needs _mdivmod/2 _limbs/1 _neg/1 _norm/2
+  def _rem(a: BigInt, b: BigInt): BigInt do
+    {_, r} = BigInt._mdivmod(BigInt._limbs(a), BigInt._limbs(b))
+    BigInt._norm(BigInt._neg(a), r)
+  end
 # The integers' own div, where this file's div is not meant.
 #: _quo/3
   def _quo(x: integer, y: integer, unused: integer): integer do
     Kernel.div(x, y)
+  end
+# a ** n. Below zero n is the ArithmeticError an integer's power has. A
+# power past the limit is refused before anything is made, from n times
+# the logarithm of a, taken a little low (_log): a power that is past the
+# limit by less than that is made first, and refused then.
+#: pow/2 needs _bad/0 _limit/0 _limbs/1 _log/1 _pow/3
+  def pow(a: BigInt, n: integer): BigInt do
+    if n < 0 do BigInt._bad() else
+      if n == 0 do BigInt.small(1) else
+        if a == BigInt.small(0) or a == BigInt.small(1) do a else
+          if a == BigInt.small(-1) do (if (n &&& 1) == 1 do a else BigInt.small(1) end) else
+            if n > 4194240 or ((n * BigInt._log(BigInt._limbs(a))) >>> 16) + 1 > 4194240 do BigInt._limit() else BigInt._pow(a, n, BigInt.small(1)) end
+          end
+        end
+      end
+    end
+  end
+# The logarithm to the base 2 of a size of two or more, in 65536ths and
+# never too high: the bits below its highest, and the logarithm of its 30
+# highest bits as a number from 1 to 2, a bit of it from each squaring.
+#: _log/1 needs _mbits/1 _top/1 _width/2 _two/2 _log_bits/3
+  def _log(l: list[integer]): integer do
+    w = BigInt._width(BigInt._top(l), 0)
+    below = if length(l) < 2 do 0 else Enum.at(l, length(l) - 2, 0) >>> w end
+    fraction = BigInt._log_bits(BigInt._top(l) * BigInt._two(30 - w, 1) + below, 16, 0)
+    (BigInt._mbits(l) - 1) * 65536 + (if fraction < 4 do 0 else fraction - 4 end)
+  end
+# x: a number from 1 to 2, in 2**29ths.
+#: _log_bits/3 needs _log_bits/3
+  def _log_bits(x: integer, left: integer, made: integer): integer do
+    if left == 0 do made else
+      squared = (x * x) >>> 29
+      if squared >= 1073741824 do BigInt._log_bits(squared >>> 1, left - 1, made * 2 + 1) else BigInt._log_bits(squared, left - 1, made * 2) end
+    end
+  end
+#: _pow/3 needs _pow/3 multiply/2
+  def _pow(a: BigInt, n: integer, made: BigInt): BigInt do
+    next = if (n &&& 1) == 1 do BigInt.multiply(made, a) else made end
+    if n <= 1 do next else BigInt._pow(BigInt.multiply(a, a), n >>> 1, next) end
+  end
+# a <<< n: a times 2 to the power n. Below zero n shifts to the right.
+#: shift_left/2 needs shift_right/2 _limit/0 _limbs/1 _neg/1 _mbits/1 _norm/2 _zeros/2 _mscale/4 _two/2 _by30/2
+  def shift_left(a: BigInt, n: integer): BigInt do
+    if n < 0 do BigInt.shift_right(a, if n < -4194304 do 4194304 else 0 - n end) else
+      m = BigInt._limbs(a)
+      if length(m) == 0 or n == 0 do a else
+        if n > 4194240 or BigInt._mbits(m) + n > 4194240 do BigInt._limit() else
+          BigInt._norm(BigInt._neg(a), BigInt._zeros(BigInt._by30(n, 0), BigInt._mscale(m, BigInt._two(n - 30 * BigInt._by30(n, 0), 1), 0, [])))
+        end
+      end
+    end
+  end
+# n over 30, without the remainder.
+#: _by30/2 needs _quo/3
+  def _by30(n: integer, unused: integer): integer do
+    BigInt._quo(n, 30, 0)
+  end
+# a >>> n: a over 2 to the power n, toward the lower integer, as Elixir's:
+# below zero that is one less (a + 1) over it, less one.
+#: shift_right/2 needs shift_left/2 _limbs/1 _neg/1 _norm/2 _mshr/2 _msub/4 _madd/4
+  def shift_right(a: BigInt, n: integer): BigInt do
+    if n < 0 do BigInt.shift_left(a, if n < -4194304 do 4194304 else 0 - n end) else
+      case a do
+        BigInt.small(v) -> BigInt.small(if n >= 63 do (if v < 0 do -1 else 0 end) else v >>> n end)
+        BigInt.big(negative, m) ->
+          if negative do BigInt._norm(true, BigInt._madd(BigInt._mshr(BigInt._msub(m, [1], 0, []), n), [1], 0, [])) else BigInt._norm(false, BigInt._mshr(m, n)) end
+      end
+    end
+  end
+#: _mshr/2 needs _mbits/1 _mdrop/2 _mshort/4 _two/2 _by30/2
+  def _mshr(m: list[integer], n: integer): list[integer] do
+    if n >= BigInt._mbits(m) do [] else
+      d = BigInt._mdrop(m, BigInt._by30(n, 0))
+      s = n - 30 * BigInt._by30(n, 0)
+      if s == 0 do d else
+        {q, _} = BigInt._mshort(Enum.reverse(d), BigInt._two(s, 1), 0, [])
+        q
+      end
+    end
+  end
+#: _mdrop/2 needs _mdrop/2
+  def _mdrop(m: list[integer], n: integer): list[integer] do
+    if n <= 0 do m else
+      case m do
+        [] -> m
+        [_ | t] -> BigInt._mdrop(t, n - 1)
+      end
+    end
   end
 # How many bits the size of a value takes: 0 of 0, 64 of 2**63.
 #: bit_length/1 needs _mbits/1 _limbs/1

@@ -267,12 +267,63 @@ end
 '''
 
 
+def module_steps(table):
+    """The module with what the second step of the type adds: division,
+    powers, shifts and texts."""
+    text = module(table)
+    more = '''
+  describe "two values divided" do
+    test "div, toward zero, and by zero Elixir's ArithmeticError" do
+      Enum.each(pairs(), fn {a, b, _, _, _, quotient, _, _} ->
+        assert {a, b, said(fn -> BigInt.div(big(a), big(b)) end)} == {a, b, quotient}
+      end)
+    end
+
+    test "rem, with the sign of the first" do
+      Enum.each(pairs(), fn {a, b, _, _, _, _, left, _} ->
+        assert {a, b, said(fn -> BigInt.rem(big(a), big(b)) end)} == {a, b, left}
+      end)
+    end
+  end
+
+  describe "a value and an integer" do
+    test "a power, and below zero Elixir's ArithmeticError" do
+      Enum.each(powers(), fn {a, n, power} ->
+        assert {a, n, said(fn -> BigInt.pow(big(a), String.to_integer(n)) end)} == {a, n, power}
+      end)
+    end
+
+    test "shifted to the left and to the right, a count below zero the other way" do
+      Enum.each(shifts(), fn {a, n, left, right} ->
+        assert {a, n, BigInt.to_string(BigInt.shift_left(big(a), String.to_integer(n)))} == {a, n, left}
+        assert {a, n, BigInt.to_string(BigInt.shift_right(big(a), String.to_integer(n)))} == {a, n, right}
+      end)
+    end
+  end
+
+  describe "a text" do
+    test "read whole, as String.to_integer reads it" do
+      Enum.each(texts(), fn {text, whole, _} ->
+        assert {text, said(fn -> BigInt.from_string(text) end)} == {text, whole}
+      end)
+    end
+
+    test "read from its start, as Integer.parse reads it" do
+      Enum.each(texts(), fn {text, _, start} -> assert {text, parsed(text)} == {text, start} end)
+    end
+  end
+end
+'''
+    assert text.endswith('end\n')
+    return text[:-len('end\n')] + more
+
+
 def main():
     args = sys.argv[1:]
     if '--record' in args:
         TABLE.write_text(elixir_says())
     table = TABLE.read_text()
-    made = module(table)
+    made = module_steps(table)
     if '--check' in args:
         if MODULE.read_text() != made:
             raise SystemExit(f'{MODULE.relative_to(ROOT)} is not what scripts/generate-bigint-tests.py writes from its table')
