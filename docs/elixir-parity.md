@@ -158,7 +158,7 @@ Where the first implementation, a compiler written in Go, and Elixir disagreed, 
 - `Enum.min_by`, `max_by` and `min_max_by` ask the key of each element once. A zero-argument third function passed to `Enum.min_by` or `Enum.max_by` runs only for an empty enumerable and returns a value of the element type.
 - `Enum.chunk_while` accepts `{:cont, chunk, state}`, `{:cont, state}` and `{:halt, state}`. A callback bound to a name can take its parameter and result types from the call. Its final function runs after exhaustion or a halt. Alchem also accepts its own option pairs with a final option.
 - `alchem fmt` reads nested modules, operator references, pipes into Kernel operators and statements outside a module. The scripts in `native/tests/elixir` match the output of Elixir 1.20’s `Code.format_string!` with a final newline. Typed files keep their own formatting rules.
-- A `Duration` keeps its microseconds as `{count, precision}`, including trailing zeros in ISO 8601 text.
+- Each field of a `Duration` holds a signed 64-bit integer. Parsing or arithmetic past that limit raises an integer overflow error. A `Duration` keeps its microseconds as `{count, precision}`, including trailing zeros in ISO 8601 text.
 - A field can be read directly after a struct update, including a numeric field such as `%{p | x: 1.5}.x`.
 - Helper modules in a test file can come before or after the test module.
 - An integer and a float never match in strict membership, deletion and map key lookups. A lookup such as `Enum.member?(Enum.reverse(numbers), 1)` evaluates its arguments even when the elements are floats. A stream is traversed on a miss.
