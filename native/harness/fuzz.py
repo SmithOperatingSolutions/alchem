@@ -53,8 +53,10 @@ def verify(compiler):
     spec.loader.exec_module(fuzz)
     kept = json.loads(CASES.read_text())
     for case in kept:
-        wrong, _ = fuzz.compiled(str(compiler), case['text'].encode('latin-1'), 120, 2 << 30)
+        wrong, executable = fuzz.compiled(str(compiler), case['text'].encode('latin-1'), 120, 2 << 30)
         assert wrong is None, (case['what'], wrong)
+        if case.get('refuse'):
+            assert executable is None, case['what']
     # A case with its text mended ("fixed") is refused in about the time the
     # mended text takes to compile: a ratio, so that a slow runner does not
     # fail it. The open bracket of the first such case took thirty times as
