@@ -107,6 +107,13 @@ operator is a BigInt, as it does for a number that is an integer or a float
 | a binary, octal or hexadecimal integer past 64 bits | `BigInt.big(sign, limbs)` from its digits |
 | an integer written as a pattern over a BigInt | `BigInt.small(n)` or `BigInt.big(sign, limbs)` |
 
+A BigInt endpoint or step selects `BigInt.range`. The result stores the
+first and last values and the nonzero step. As for dates, the checker gives
+enumerable functions a stream. Each traversal starts from the first value.
+`Range.size` and `Enum.count` return the count as a BigInt. Membership
+compares bounds and residues, even if the distance between the bounds
+would exceed the size limit.
+
 Maps and `MapSet` compare BigInt keys by numeric value with `BigInt._cmp`,
 including BigInts inside tuple keys. Equal values share one entry.
 
@@ -129,7 +136,7 @@ the type BigInt`.
 Each with its place and what to write (`harness/fixtures.py`,
 `refused_big`):
 
-- a BigInt where an integer is asked: an index, a count, a range's bound,
+- a BigInt where an integer is asked: an index, a count,
   the power of `**`, a shift count (`BigInt.to_integer`,
   `BigInt.shift_left`);
 - a float or any other type on the other side of an operator, and `/`;

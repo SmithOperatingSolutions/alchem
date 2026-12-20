@@ -912,3 +912,98 @@
       [x | rest] -> BigInt._strings(rest, [BigInt.to_string(x) | made])
     end
   end
+#: struct BigInt.Range also BigInt.range _big_stream
+  struct BigInt.Range do
+    first: BigInt
+    last: BigInt
+    step: BigInt
+  end
+#: range/2 needs range/3 gt/2
+  def range(a: BigInt, b: BigInt): BigInt.Range do
+    BigInt.range(a, b, BigInt.small(if BigInt.gt(a, b) do -1 else 1 end))
+  end
+#: range/3 needs to_string/1 Kernel._carrying/2
+  def range(a: BigInt, b: BigInt, step: BigInt): BigInt.Range do
+    if step == BigInt.small(0) do
+      raise(Kernel._carrying("ArgumentError", "ranges (first..last//step) expect both sides to be integers and the step to be a non-zero integer, got: " <> BigInt.to_string(a) <> ".." <> BigInt.to_string(b) <> "//0"))
+    end
+    %BigInt.Range{first: a, last: b, step: step}
+  end
+#: _inside/2 needs _neg/1 le/2
+  def _inside(r: BigInt.Range, n: BigInt): boolean do
+    if BigInt._neg(r.step) do BigInt.le(r.last, n) and BigInt.le(n, r.first) else BigInt.le(r.first, n) and BigInt.le(n, r.last) end
+  end
+# Compare residues instead of subtracting potentially opposite extremes.
+#: member?/2 needs _inside/2 _residue/2 abs/1
+  def member?(r: BigInt.Range, n: BigInt): boolean do
+    step = BigInt.abs(r.step)
+    BigInt._inside(r, n) and BigInt._residue(r.first, step) == BigInt._residue(n, step)
+  end
+#: _residue/2 needs rem/2 _neg/1 add/2
+  def _residue(n: BigInt, s: BigInt): BigInt do
+    v = BigInt.rem(n, s)
+    if BigInt._neg(v) do BigInt.add(v, s) else v end
+  end
+# Across zero the distance itself may overflow even when the count fits.
+# Divide each magnitude first and combine the remainders for the carry.
+#: range_size/1 needs _inside/2 _neg/1 abs/1 add/2 subtract/2 div/2 rem/2 ge/2
+  def range_size(r: BigInt.Range): BigInt do
+    if not BigInt._inside(r, r.first) do BigInt.small(0) else
+      s = BigInt.abs(r.step)
+      if BigInt._neg(r.first) == BigInt._neg(r.last) do
+        BigInt.add(BigInt.div(BigInt.abs(BigInt.subtract(r.last, r.first)), s), BigInt.small(1))
+      else
+        a = BigInt.abs(r.first)
+        b = BigInt.abs(r.last)
+        extra = if BigInt.ge(BigInt.rem(a, s), BigInt.subtract(s, BigInt.rem(b, s))) do 2 else 1 end
+        BigInt.add(BigInt.add(BigInt.div(a, s), BigInt.div(b, s)), BigInt.small(extra))
+      end
+    end
+  end
+# Sum the arithmetic progression through its last reachable value.
+#: _range_sum/1 needs range_size/1 abs/1 _residue/2 _neg/1 subtract/2 add/2 multiply/2 div/2 rem/2
+  def _range_sum(r: BigInt.Range): BigInt do
+    count = BigInt.range_size(r)
+    cond do
+      count == BigInt.small(0) -> count
+      count == BigInt.small(1) -> r.first
+      true ->
+        s = BigInt.abs(r.step)
+        a = BigInt._residue(r.first, s)
+        b = BigInt._residue(r.last, s)
+        last = if BigInt._neg(r.step) do
+          BigInt.add(r.last, BigInt._residue(BigInt.subtract(a, b), s))
+        else
+          BigInt.subtract(r.last, BigInt._residue(BigInt.subtract(b, a), s))
+        end
+        pair = BigInt.add(r.first, last)
+        two = BigInt.small(2)
+        if BigInt.rem(count, two) == BigInt.small(0) do
+          BigInt.multiply(BigInt.div(count, two), pair)
+        else
+          BigInt.multiply(count, BigInt.div(pair, two))
+        end
+    end
+  end
+# A step past the largest representable magnitude is also past the end.
+#: _following/2 needs add/2 _inside/2
+  def _following(r: BigInt.Range, n: BigInt): option[BigInt] do
+    if n == r.last do none else
+      try do
+        next = BigInt.add(n, r.step)
+        if BigInt._inside(r, next) do some(next) else none end
+      rescue
+        _ -> none
+      end
+    end
+  end
+#: _values/1 needs Stream.unfold/2 _inside/2 _following/2
+  def _values(r: BigInt.Range): stream[BigInt] do
+    start: option[BigInt] = if BigInt._inside(r, r.first) do some(r.first) else none end
+    Stream.unfold(start, fn state ->
+      case state do
+        some(n) -> some({n, BigInt._following(r, n)})
+        none -> none
+      end
+    end)
+  end

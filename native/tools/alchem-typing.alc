@@ -2548,12 +2548,12 @@ defmodule AlchemTyping do
   # enumerable's: the stream of its days (Kernel._date_stream). Where a
   # value of any type or the range itself is taken, it stays what it is.
   def dated(c: Ctx, e: AlchemJson.J, t: string): string do
-    if t == "Date.Range" and present(c, e, "Kernel._date_stream") do "stream[Date]" else t end
+    if t == "BigInt.Range" and present(c, e, "Kernel._big_stream") do "stream[BigInt]" else
+      if t == "Date.Range" and present(c, e, "Kernel._date_stream") do "stream[Date]" else t end
+    end
   end
   def dates_given(c: Ctx, arg: AlchemJson.J, t: string, param: string, vars: list[string], b: map[string, string]): string do
-    if t != "Date.Range" or unify(param, t, vars, b) != none do t else
-      if present(c, arg, "Kernel._date_stream") do "stream[Date]" else t end
-    end
+    if not (t in ["Date.Range", "BigInt.Range"]) or unify(param, t, vars, b) != none do t else dated(c, arg, t) end
   end
   # A function that may be nil (fs[:name], List.first(fs)) given where a
   # function is taken: the function, and for nil Elixir's BadFunctionError
@@ -2836,11 +2836,19 @@ defmodule AlchemTyping do
   def big_call(c: Ctx, e: AlchemJson.J, scope: map[string, string], f: Flow): string do
     n = tx(e, "Name")
     args = its(e, "Args")
+    ranges = [{"Range.size", 1, "BigInt.range_size"}, {"Range.to_list", 1, "Enum.to_list"}, {"Enum.count", 1, "BigInt.range_size"},
+      {"Enum.member?", 2, "BigInt.member?"}, {"Enum.sum", 1, "Kernel._big_sum"}, {"Enum.product", 1, "Kernel._big_product"}]
+    range_call = Enum.find(ranges, fn {name, arity, _} -> name == n and arity == length(args) end)
+    if range_call != none and not Map.has_key?(c.functions, n) and big_side(c, hd(args), scope, f) == some("BigInt.Range") do
+      some({_, _, target}) = range_call
+      target
+    else
     table = [{"div", 2, "BigInt.div"}, {"rem", 2, "BigInt.rem"}, {"abs", 1, "BigInt.abs"}, {"max", 2, "BigInt.max"}, {"min", 2, "BigInt.min"}, {"to_string", 1, "BigInt.to_string"},
       {"Kernel.div", 2, "BigInt.div"}, {"Kernel.rem", 2, "BigInt.rem"}, {"Kernel.abs", 1, "BigInt.abs"}, {"Kernel.max", 2, "BigInt.max"}, {"Kernel.min", 2, "BigInt.min"}, {"Kernel.to_string", 1, "BigInt.to_string"},
       {"Bitwise.bsl", 2, "BigInt.shift_left"}, {"Bitwise.bsr", 2, "BigInt.shift_right"},
       {"Bitwise.band", 2, "BigInt.band"}, {"Bitwise.bor", 2, "BigInt.bor"}, {"Bitwise.bxor", 2, "BigInt.bxor"}, {"Bitwise.bnot", 1, "BigInt.bnot"},
       {"Float.from_integer", 1, "BigInt.to_float"}, {"Integer.to_string", 1, "BigInt.to_string"}, {"Integer.pow", 2, "BigInt.pow"}, {"Integer.gcd", 2, "BigInt.gcd"},
+      {"Range.new", 2, "BigInt.range"}, {"Range.new", 3, "BigInt.range"},
       {"Integer.digits", 1, "BigInt.digits"}, {"Integer.digits", 2, "BigInt.digits"},
       {"Enum.sum", 1, "BigInt.sum"}, {"Enum.product", 1, "BigInt.product"}, {"Enum.sort", 1, "BigInt.sort"}, {"Enum.sort", 2, "BigInt.sort"}, {"Enum.max", 1, "BigInt.max"}, {"Enum.min", 1, "BigInt.min"},
       {"Enum.join", 1, "BigInt.join"}, {"Enum.join", 2, "BigInt.join"}]
@@ -2852,6 +2860,7 @@ defmodule AlchemTyping do
           wanted = if String.starts_with?(n, "Enum.") do some("list[BigInt]") else some("BigInt") end
           if Enum.any?(taken, fn arg -> big_side(c, arg, scope, f) == wanted end) do made else "" end
         end
+    end
     end
   end
   def plain_switch(c: Ctx, e: AlchemJson.J, t: string, want: string): boolean do
@@ -3176,6 +3185,15 @@ defmodule AlchemTyping do
         step = List.last(bounds, nojson())
         written = tx(step, "Kind") == "literal" and tx(g(step, "Value"), "Kind") == "integer"
         if length(bounds) == 3 and written and num(g(step, "Value"), "Integer") == 0 do fail(step, "ranges (first..last//step) expect the step to be a non-zero integer, got: 0") else
+        if Enum.any?(bounds, fn bound -> big_side(c, bound, scope, f) == some("BigInt") end) do
+          case each(c, bounds, scope, Enum.map(bounds, fn _ -> "BigInt" end), f) do
+            error(s) -> error(s)
+            ok({_, next}) ->
+              present(c, e, "BigInt.range")
+              note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), if length(bounds) == 3 do "..//" else ".." end, -77))
+              typed("BigInt.Range", next)
+          end
+        else
         # (A bound that may be nil: Elixir's Range.new takes integers alone;
         # with a step its message names all three: nil_kept there.)
         case each(c, bounds, Map.put(scope, "#nil", Enum.join(Enum.map(bounds, fn b -> nil_mark(b) <> "\u{1F}" <> (if length(bounds) == 3 do "?" else "FRange.new/2" end) end), "\u{1E}")), Enum.map(bounds, fn _ -> "integer" end), f) do
@@ -3183,6 +3201,7 @@ defmodule AlchemTyping do
           ok({_, next}) ->
             if length(bounds) == 3 and not written and not (tx(step, "Kind") == "unary" and tx(step, "Op") == "-" and tx(g(step, "Left"), "Kind") == "literal") do present(c, step, "\u{1C}Kernel._step(" <> bound_written(g(e, "Left")) <> ", " <> bound_written(g(e, "Right")) <> ", \u{1D})") end
             typed(if want == "stream[integer]" do want else "Range" end, next)
+        end
         end
         end
       "in" ->
@@ -5534,6 +5553,15 @@ defmodule AlchemTyping do
     case ex(c, g(e, "Right"), scope, "", false, f) do
       error(s) -> error(s)
       ok({collection0, next}) ->
+        if collection0 == "BigInt.Range" do
+          case ex(c, g(e, "Left"), scope, "BigInt", false, next) do
+            error(s) -> error(s)
+            ok({_, after}) ->
+              present(c, e, "\u{1B}BigInt\u{1B}BigInt.Range\u{1B}" <> (if tx(e, "Op") == "not" do "not " else "" end) <> "BigInt.member?(r0__, l0__) end).")
+              note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), "in", -77))
+              typed("boolean", after)
+          end
+        else
         collection = dated(c, g(e, "Right"), collection0)
         # A map whose keys are of several types is given as its pairs,
         # as Enum.member? is (keyed_read).
@@ -5561,6 +5589,7 @@ defmodule AlchemTyping do
             end
             end
         end
+    end
     end
   end
   # x in collection where x may be nil and the collection holds values:
