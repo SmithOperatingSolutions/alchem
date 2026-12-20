@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Writes tests/fixtures/bigint_values_test.alc: BigInt's arithmetic, held to
-what Elixir's integers give.
+what Elixir's integers give; and tests/elixir/bigint_random.alc and .exs, the
+table's random pairs as a program of the operators, whose answer
+scripts/generate-elixir-programs.py records from Elixir.
 
     scripts/generate-bigint-tests.py             write the module from the table
     scripts/generate-bigint-tests.py --check     fail where the module on disk is
@@ -37,6 +39,7 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[1]
 TABLE = ROOT / 'scripts/bigint-tests.tsv'
 MODULE = ROOT / 'tests/fixtures/bigint_values_test.alc'
+PROGRAM = ROOT / 'tests/elixir/bigint_random.alc'
 
 EDGES = [
     0, 1, -1, 2**30 - 1, 2**30, -(2**30), 2**31 + 5, 2**60 - 1, -(2**60), 2**62,
@@ -318,20 +321,64 @@ end
     return text[:-len('end\n')] + more
 
 
+def program(table):
+    """tests/elixir/bigint_random: the table's random pairs, written as
+    literals and taken through the operators themselves, by Elixir and by
+    alchem alike."""
+    rows = [line.split('\t') for line in table.split('\n') if line.startswith('pair\t')][len(EDGES) ** 2:]
+    listed = ',\n'.join(f'      {{{row[1]}, {row[2]}}}' for row in rows)
+    return f'''defmodule Main do
+  # Random pairs of a fixed seed (scripts/generate-bigint-tests.py, which
+  # writes this file), each an integer literal of any size where a
+  # BigInt.t() is expected, through every operator.
+
+  @spec pairs() :: [{{BigInt.t(), BigInt.t()}}]
+  def pairs() do
+    [
+{listed}
+    ]
+  end
+
+  @spec said(BigInt.t(), BigInt.t()) :: :ok
+  def said(a, b) do
+    IO.puts("#{{a}} and #{{b}}: #{{a + b}} #{{a - b}} #{{a * b}} #{{-a}} #{{abs(b)}} #{{max(a, b)}} #{{min(a, b)}}")
+    IO.puts("  #{{a < b}} #{{a <= b}} #{{a == b}} #{{a != b}} #{{a >= b}} #{{a > b}} #{{a ** 2 - b ** 3}}")
+
+    if b == 0 do
+      IO.puts("  by zero")
+    else
+      IO.puts("  #{{div(a, b)}} #{{rem(a, b)}} #{{div(a, b) * b + rem(a, b) == a}}")
+    end
+
+    :ok
+  end
+
+  def main() do
+    Enum.each(pairs(), fn {{a, b}} -> said(a, b) end)
+  end
+end
+'''
+
+
 def main():
     args = sys.argv[1:]
     if '--record' in args:
         TABLE.write_text(elixir_says())
     table = TABLE.read_text()
     made = module_steps(table)
+    pair = program(table)
+    twins = {PROGRAM: pair, PROGRAM.with_suffix('.exs'): pair + '\nMain.main()\n'}
     if '--check' in args:
-        if MODULE.read_text() != made:
-            raise SystemExit(f'{MODULE.relative_to(ROOT)} is not what scripts/generate-bigint-tests.py writes from its table')
+        for path, text in [(MODULE, made)] + list(twins.items()):
+            if not path.exists() or path.read_text() != text:
+                raise SystemExit(f'{path.relative_to(ROOT)} is not what scripts/generate-bigint-tests.py writes from its table')
         if '--elixir' in args and elixir_says() != table:
             raise SystemExit(f'{TABLE.relative_to(ROOT)} is not what Elixir gives: run scripts/generate-bigint-tests.py --record')
         print(f'checked {len(table.splitlines())} rows of BigInt against {"Elixir and " if "--elixir" in args else ""}the module')
         return
     MODULE.write_text(made)
+    for path, text in twins.items():
+        path.write_text(text)
     print(f'wrote {MODULE.relative_to(ROOT)}: {len(table.splitlines())} rows')
 
 

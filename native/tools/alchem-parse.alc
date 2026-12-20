@@ -294,6 +294,12 @@ defmodule AlchemParse do
 
   # An integer literal's value: decimal digits, perhaps with underscores, or
   # 0x, 0o or 0b and digits in that base; none outside 64 signed bits.
+  # Whether an integer that does not fit 64 bits is written in decimal
+  # digits (and _ between them): such a literal is a BigInt's
+  # (AlchemTyping.big_written), where one of another base is refused.
+  def big_digits?(written: string): boolean do
+    written != "" and Enum.all?(String.to_charlist(written), fn code -> (code >= 48 and code <= 57) or code == 95 end)
+  end
   def parse_integer(given: string): option[integer] do
     negative = String.starts_with?(given, "-")
     written = if negative do binary_part(given, 1, byte_size(given) - 1) else given end
@@ -573,7 +579,7 @@ defmodule AlchemParse do
   end
   def elixir_types(): list[tuple[string, string]] do
     [{"integer", "integer"}, {"non_neg_integer", "integer"}, {"pos_integer", "integer"}, {"neg_integer", "integer"},
-      {"float", "float"}, {"boolean", "boolean"}, {"atom", "atom"}, {"module", "atom"}, {"String.t", "string"}, {"binary", "string"},
+      {"float", "float"}, {"boolean", "boolean"}, {"atom", "atom"}, {"module", "atom"}, {"String.t", "string"}, {"binary", "string"}, {"BigInt.t", "BigInt"},
       # A process of Elixir's messages, and what Process.monitor gives.
       {"pid", "pid[tuple[]]"}, {"reference", "integer"}]
   end
@@ -1435,7 +1441,7 @@ end
     next = peek(p)
     if t.text == "-" and next.kind == "integer" do
       case parse_integer("-" <> next.text) do
-        none -> error(problem(t.line, t.column, "integer outside signed 64-bit range"))
+        none -> if big_digits?(next.text) do ok({set(e, [{"Kind", s("literal")}, {"Value", set(literal("bigint"), [{"Text", s("-" <> next.text)}])}]), adv(p)}) else error(problem(t.line, t.column, "integer outside signed 64-bit range")) end
         # -?a keeps its spelling, as the literal does.
         some(v) -> ok({set(e, [{"Kind", s("literal")}, {"Value", set(literal("integer"), [{"Integer", n(v)}, {"Text", s(if String.starts_with?(next.text, "?") do "-" <> next.text else "" end)}])}]), adv(p)})
       end
@@ -1489,7 +1495,7 @@ end
       "{" -> sequence(adv(p), t, set(e, [{"Kind", s("tuple")}]), "}")
       "integer" ->
         case parse_integer(t.text) do
-          none -> error(problem(t.line, t.column, "integer outside signed 64-bit range"))
+          none -> if big_digits?(t.text) do ok({set(e, [{"Kind", s("literal")}, {"Value", set(literal("bigint"), [{"Text", s(t.text)}])}]), adv(p)}) else error(problem(t.line, t.column, "integer outside signed 64-bit range")) end
           some(v) ->
             spelled = String.starts_with?(t.text, "?") or String.contains?(t.text, "_") or String.contains?(t.text, "x") or String.contains?(t.text, "o") or String.contains?(t.text, "b")
             ok({set(e, [{"Kind", s("literal")}, {"Value", set(literal("integer"), [{"Integer", n(v)}, {"Text", s(if spelled do t.text else "" end)}])}]), adv(p)})

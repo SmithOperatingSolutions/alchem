@@ -343,6 +343,104 @@ ins_text:
  jnz 1b
 2:
  ret
+# A value of the library's BigInt (ins_sum) is written as the integer it
+# is. small(value) is that value. Of big(negative, limbs), limbs of 30 bits
+# with the lowest first, the digits are made nine at a time: the limbs are
+# copied above the text, past the room their digits can take (ten bytes a
+# limb), and divided by 10**9 there until none is left, each remainder
+# written from the end of that room down; the digits are then moved to
+# where the text ends, without the zeros they start with.
+ins_bigint:
+ cmp qword ptr [rdi+8],0
+ jne 1f
+ mov rdi,[rdi+16]
+ jmp ins_int
+1:
+ cmp qword ptr [rdi+16],0
+ je 1f
+ push rdi
+ mov al,45
+ call ins_char
+ pop rdi
+1:
+ mov r8,[rdi+24]
+ mov r9,[r8]
+ mov rax,r9
+ shl rax,4
+ add rax,r9
+ add rax,r9
+ lea rax,[rax+r12+40]
+ cmp rax,r13
+ jbe 1f
+ call ins_more
+1:
+ mov r10,r9
+ shl r10,3
+ add r10,r9
+ add r10,r9
+ lea r10,[r10+r12+16]
+ mov rcx,r9
+ lea rdx,[r8+8]
+ mov rsi,r10
+2:
+ mov rax,[rdx]
+ mov [rsi],rax
+ add rdx,16
+ add rsi,8
+ dec rcx
+ jnz 2b
+ mov r8,rsi
+ mov rsi,r10
+4:
+ cmp r8,r10
+ je 7f
+ cmp qword ptr [r8-8],0
+ jne 5f
+ sub r8,8
+ jmp 4b
+5:
+ xor edx,edx
+ mov r9,r8
+ mov ecx,1000000000
+6:
+ sub r9,8
+ mov rax,rdx
+ shl rax,30
+ mov r11,[r9]
+ add rax,r11
+ xor edx,edx
+ div rcx
+ mov [r9],rax
+ cmp r9,r10
+ jne 6b
+ mov rax,rdx
+ mov r9d,9
+ mov ecx,10
+8:
+ xor edx,edx
+ div rcx
+ add dl,48
+ dec rsi
+ mov [rsi],dl
+ dec r9d
+ jnz 8b
+ jmp 4b
+7:
+ cmp byte ptr [rsi],48
+ jne 9f
+ inc rsi
+ jmp 7b
+9:
+ mov rcx,r10
+ sub rcx,rsi
+1:
+ mov al,[rsi]
+ mov [r12],al
+ inc rsi
+ inc r12
+ dec rcx
+ jnz 1b
+ ret
 ins_char:
  push rax
  lea rax,[r12+9]
@@ -3158,6 +3256,19 @@ ins_absent:
  push rdx
  mov rsi,rdx
  call ins_count
+# The library's BigInt, by its name (no type of a program has a library
+# module's name), is written as the integer it is.
+ cmp ecx,6
+ jne 7f
+ cmp dword ptr [rsi],0x49676942
+ jne 7f
+ movzx eax,word ptr [rsi+4]
+ cmp eax,0x746e
+ jne 7f
+ pop rdx
+ pop rdi
+ jmp ins_bigint
+7:
 # A type without a name here (step) has its variants written alone, and so
 # does a union declared with @type, whose name is ":", and JSON (ins_json).
  test ecx,ecx
