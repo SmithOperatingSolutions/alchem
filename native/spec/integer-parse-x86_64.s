@@ -356,6 +356,17 @@ ins_bigint:
  mov rdi,[rdi+16]
  jmp ins_int
 1:
+ # Bound quadratic conversion during inspection, even in a collection.
+ # More than 512 limbs means more than 15,360 bits.
+ mov r8,[rdi+24]
+ cmp qword ptr [r8],512
+ jbe 1f
+ lea rsi,[rip+2f]
+ mov ecx,12
+ jmp ins_text
+2:
+ .ascii "#BigInt<...>"
+1:
  cmp qword ptr [rdi+16],0
  je 1f
  push rdi

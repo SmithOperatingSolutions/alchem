@@ -1032,9 +1032,10 @@ alx> BigInt.to_integer(BigInt.new(2) ** 62) + 1
 
 ```
 BigInt.to_string(BigInt) -> string
+BigInt.to_string(BigInt, max_digits: integer) -> string
 ```
 
-The digits of a value. to_string, an interpolation and IO.puts write a BigInt so too, and inspect writes it as an integer wherever it stands. Writing takes time by the square of the digits.
+The decimal digits of a value. max_digits: raises ArgumentError if more digits are needed, excluding the sign. Without it, conversion is exact, as it is in an interpolation or IO.puts. Writing takes time by the square of the digits. inspect shows #BigInt<...> above 15,360 bits.
 
 ```elixir
 alx> BigInt.to_string(BigInt.new(2) ** 64)
