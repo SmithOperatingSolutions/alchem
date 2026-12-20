@@ -929,6 +929,19 @@ alx> Enum.max([BigInt.new(2) ** 64, BigInt.new(2) ** 70, BigInt.new(1)])
 1180591620717411303424
 ```
 
+### BigInt.member?
+
+```
+BigInt.member?(BigInt.Range, BigInt) -> boolean
+```
+
+Whether the range contains a number. Checks the bounds and step without enumerating.
+
+```elixir
+alx> BigInt.member?(BigInt.range(BigInt.new(1), BigInt.new(3)), BigInt.new(2))
+true
+```
+
 ### BigInt.min
 
 ```
@@ -1024,6 +1037,33 @@ The product of a list, 1 for an empty one: what Enum.product is of BigInts.
 ```elixir
 alx> BigInt.product(Enum.map(1..25, &BigInt.new/1))
 15511210043330985984000000
+```
+
+### BigInt.range
+
+```
+BigInt.range(BigInt, BigInt) -> BigInt.Range
+BigInt.range(BigInt, BigInt, BigInt) -> BigInt.Range
+```
+
+An inclusive range of BigInts. The default step is one ascending or minus one descending. An explicit step must be nonzero. Enum reads values on demand.
+
+```elixir
+alx> Enum.take(BigInt.range(BigInt.new(1), BigInt.new(10) ** 30), 3)
+[1, 2, 3]
+```
+
+### BigInt.range_size
+
+```
+BigInt.range_size(BigInt.Range) -> BigInt
+```
+
+The number of elements as a BigInt, calculated from the endpoints and step.
+
+```elixir
+alx> BigInt.range_size(BigInt.range(BigInt.new(1), BigInt.new(5)))
+5
 ```
 
 ### BigInt.rem
