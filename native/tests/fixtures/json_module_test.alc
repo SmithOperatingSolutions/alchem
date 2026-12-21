@@ -1,6 +1,48 @@
 defmodule JsonModuleTest do
   @moduletag area: "JSON"
 
+  struct Priced do
+    id: BigInt
+    total: float
+    count: integer
+  end
+
+  test "an integer outside 64 bits is JSON.bigint, and one that fits is JSON.integer" do
+    kinds = fn text ->
+      case JSON.decode!(text) do
+        JSON.integer(n) -> "integer " <> Integer.to_string(n)
+        JSON.bigint(n) -> "bigint " <> BigInt.to_string(n)
+        JSON.float(x) -> "float " <> Float.to_string(x)
+        _ -> "other"
+      end
+    end
+    assert kinds.("9223372036854775807") == "integer 9223372036854775807"
+    assert kinds.("9223372036854775808") == "bigint 9223372036854775808"
+    assert kinds.("-9223372036854775808") == "integer -9223372036854775808"
+    assert kinds.("-9223372036854775809") == "bigint -9223372036854775809"
+    assert kinds.("1.0e30") == "float 1.0e30"
+    assert JSON.decode!("18446744073709551616") == JSON.bigint(BigInt.new(2) ** 64)
+    assert JSON.encode!(JSON.bigint(BigInt.new(2) ** 64)) == "18446744073709551616"
+    assert JSON.encode!(JSON.list([JSON.bigint(BigInt.new(-2) ** 65)]), pretty: true) == "[\n  -36893488147419103232\n]"
+  end
+
+  test "decode_as reads an integer of any size into a BigInt" do
+    a: result[BigInt, string] = JSON.decode_as("18446744073709551616")
+    b: result[BigInt, string] = JSON.decode_as("-7")
+    assert a == {:ok, BigInt.new(2) ** 64}
+    assert b == {:ok, BigInt.new(-7)}
+    c: result[list[BigInt], string] = JSON.decode_as("[1, 340282366920938463463374607431768211456]")
+    assert c == {:ok, [BigInt.new(1), BigInt.new(2) ** 128]}
+    d: result[BigInt, string] = JSON.decode_as("\"7\"")
+    assert d == {:error, "expected an integer, found a string"}
+    e: result[integer, string] = JSON.decode_as("9223372036854775808")
+    assert e == {:error, "expected an integer, found an integer outside 64 bits"}
+    f: result[float, string] = JSON.decode_as("9223372036854775808")
+    assert f == {:ok, 9223372036854775808.0}
+    g: result[Priced, string] = JSON.decode_as("{\"id\": 18446744073709551616, \"total\": 2, \"count\": 3}")
+    assert g == {:ok, %Priced{id: BigInt.new(2) ** 64, total: 2.0, count: 3}}
+  end
+
   test "BigInt encoding preserves all digits even beyond the inspect limit" do
     n = BigInt.shift_left(BigInt.new(1), 16000)
     digits = BigInt.to_string(n)
@@ -16,9 +58,8 @@ defmodule JsonModuleTest do
       assert(JSON.decode("\"\\u00e9\"") == ok(JSON.string("é")))
     end
 
-    test "decode reads a number with an exponent, or too large for an integer, as a float" do
+    test "decode reads a number with an exponent as a float" do
       assert(JSON.decode("1e2") == ok(JSON.float(100.0)))
-      assert(JSON.decode("9223372036854775808") == ok(JSON.float(9.223372036854776e18)))
     end
 
     test "decode gives the reason text is not JSON" do

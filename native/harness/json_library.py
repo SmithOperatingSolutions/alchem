@@ -3,8 +3,8 @@
 is read as Elixir's JSON.decode reads it and a decoded value is written as
 Elixir's term (runs 1 to 11, 13 and 14 print what the native compiler
 prints, each string the programs hold decoded as Elixir 1.20.5 decodes
-it, and those programs Elixir runs printing what it prints, but for an
-integer past 64 bits; text that is not UTF-8 is no longer written in runs
+it, and those programs Elixir runs printing what it prints; text that is
+not UTF-8 is no longer written in runs
 1, 2 and 8, as Elixir refuses it), that a map
 whose keys are tuples is not written, as in Elixir (the first run), a
 date or time is written as its ISO 8601 text, as Elixir's JSON writes it,
@@ -194,8 +194,8 @@ RUNS=[('defmodule Main do\n'
   'end\n',
   2,
   b'"\xc3\xa9 ok \xe2\x82\xac"\n"\xc3\xa9 ok \x7f \xe2\x80\xa9"\n{:error, {:invalid_byte, 1, 255}}\n{:error, {:unexpected_sequence, 0, "1.0e999"}}\n{'
-  b':error, {:unexpected_sequence, 0, "-1.0e999"}}\n{:ok, 0.0}\n{:ok, [9223372036854775807, 9.223372036854776e18, -9223372036854775808, -9.22337203685'
-  b'4776e18, 0, 0.0, -0.0, 100.0, 1500.0]}\n',
+  b':error, {:unexpected_sequence, 0, "-1.0e999"}}\n{:ok, 0.0}\n{:ok, [9223372036854775807, 9223372036854775808, -9223372036854775808, -9223372036'
+  b'854775809, 0, 0.0, -0.0, 100.0, 1500.0]}\n',
   b'<stdin>:10:33: unexpected sequence "1.0e999" at position (byte offset) 0\n  at Main.main (<stdin>:10)\n',
   {},
   b''),
@@ -225,7 +225,7 @@ RUNS=[('defmodule Main do\n'
   b'_byte, 1, 120}}\n{:error, {:invalid_byte, 2, 9}}\n{:ok, ["\\d"]}\n{:error, {:invalid_byte, 1, 1}}\n{:error, {:invalid_byte, 3, 32}}\n{:error, {:un'
   b'expected_end, 3}}\n{:error, {:unexpected_end, 1}}\n{:error, {:unexpected_end, 1}}\n{:error, {:invalid_byte, 4, 108}}\n{:error, {:invalid_byte, 4'
   b', 102}}\n{:error, {:invalid_byte, 2, 82}}\n{:error, {:invalid_byte, 0, 78}}\n{:ok, "\xc3\xa9\\n/"}\n{:ok, [1, 2, 3]}\n{:ok, %{"a" => 1, "b" => ['
-  b']}}\n{:ok, 7}\n{:error, {:invalid_byte, 0, 11}}\n{:error, {:unexpected_sequence, 18, "\\\\ude00"}}\n{:ok, 1.2345678901234568e29}\n{:ok, 0.001}\n'
+  b']}}\n{:ok, 7}\n{:error, {:invalid_byte, 0, 11}}\n{:error, {:unexpected_sequence, 18, "\\\\ude00"}}\n{:ok, 123456789012345678901234567890}\n{:ok, 0.001}\n'
   b'{:ok, -0.0}\n{:error, {:unexpected_sequence, 0, "1.0e400"}}\n{:error, {:unexpected_sequence, 0, "-1.0e400"}}\n{:ok, 5.0e-324}\n{:ok, 5.0e-324}\n{'
   b':ok, 0.0}\n{:error, {:invalid_byte, 1, 48}}\n{:error, {:invalid_byte, 2, 49}}\n{:ok, 1.0}\n{:ok, 100}\n{:ok, [[[[[[[[]]]]]]]]}\n{:ok, %{"" => %{""'
   b' => %{}}}}\n{:ok, <<0, 31, 127, 194, 128, 239, 191, 191>>}\n',
@@ -457,7 +457,7 @@ RUNS=[('defmodule Main do\n'
   '  end\n'
   'end\n',
   2,
-  b'{:error, {:invalid_byte, 1, 255}}\n{:ok, [9223372036854775807, 9.223372036854776e18, -9223372036854775808, -9.223372036854776e18, 0, 0.0, -0.0, 1'
+  b'{:error, {:invalid_byte, 1, 255}}\n{:ok, [9223372036854775807, 9223372036854775808, -9223372036854775808, -9223372036854775809, 0, 0.0, -0.0, 1'
   b'00.0, 1500.0]}\n{:error, {:invalid_byte, 20, 32}}\n{:error, {:invalid_byte, 3, 10}}\n{:error, {:invalid_byte, 3, 120}}\n{:error, {:invalid_byte,'
   b' 3, 32}}\n{:error, {:invalid_byte, 3, 96}}\n{:error, {:invalid_byte, 3, 255}}\n{:error, {:invalid_byte, 3, 195}}\n{:error, {:invalid_byte, 3, 10'
   b'}}\n{:error, {:unexpected_end, 5}}\n{:error, {:unexpected_sequence, 2, "\\\\u12G4"}}\n{:error, {:unexpected_sequence, 2, "\\\\u 123"}}\n{:error,'
@@ -669,7 +669,7 @@ RUNS=[('defmodule Main do\n'
   b'lse}\n{\n  "k y": "a",\n  "\xc3\xa9": false\n}\ntrue\n{:ok, %{"1" => 123456789.25, "b1e999" => %{"" => [%{}, %{"k y" => nil}]}, "\xc3\xa9" => 1.0e'
   b'300}}\n{"1":123456789.25,"b1e999":{"":[{},{"k y":null}]},"\xc3\xa9":1.0e300}\n{\n  "1": 123456789.25,\n  "b1e999": {\n    "": [\n      {},\n     '
   b' {\n        "k y": null\n      }\n    ]\n  },\n  "\xc3\xa9": 1.0e300\n}\ntrue\n{:error, {:unexpected_end, 51}}\n{:ok, [%{}, [3.0, %{}]]}\n[{},[3'
-  b'.0,{}]]\n[\n  {},\n  [\n    3.0,\n    {}\n  ]\n]\ntrue\n{:ok, 1.2345678901234567e19}\n1.2345678901234567e19\n1.2345678901234567e19\ntrue\n{:error'
+  b'.0,{}]]\n[\n  {},\n  [\n    3.0,\n    {}\n  ]\n]\ntrue\n{:ok, 12345678901234567890}\n12345678901234567890\n12345678901234567890\ntrue\n{:error'
   b', {:unexpected_end, 19}}\n{:ok, 1.0e21}\n1.0e21\n1.0e21\ntrue\n{:error, {:invalid_byte, 1, 50}}\n{:error, {:invalid_byte, 1, 34}}\n{:ok, -2.5e-'
   b'7}\n-2.5e-7\n-2.5e-7\ntrue\n{:error, {:invalid_byte, 34, 108}}\n{:error, {:invalid_byte, 2, 93}}\n{:error, {:invalid_byte, 2, 114}}\n{:error, {'
   b':unexpected_end, 2}}\n{:error, {:invalid_byte, 0, 92}}\n{:error, {:invalid_byte, 1, 195}}\n{:error, {:unexpected_end, 3}}\n{:error, {:unexpected'
@@ -690,9 +690,9 @@ RUNS=[('defmodule Main do\n'
   b'te, 1, 110}}\n{:error, {:invalid_byte, 13, 58}}\n{:error, {:unexpected_end, 0}}\n{:ok, ["\\u2028 \\"q\\"\\\\", %{"a" => %{"b" => %{"10" => true,'
   b' "\xc3\xa9" => "\\u2028 \\"q\\"\\\\"}, "\xc3\xa9" => ""}}, %{}]}\n["\xe2\x80\xa8 \\"q\\"\\\\",{"a":{"b":{"10":true,"\xc3\xa9":"\xe2\x80\xa8 \\"'
   b'q\\"\\\\"},"\xc3\xa9":""}},{}]\n[\n  "\xe2\x80\xa8 \\"q\\"\\\\",\n  {\n    "a": {\n      "b": {\n        "10": true,\n        "\xc3\xa9": "'
-  b'\xe2\x80\xa8 \\"q\\"\\\\"\n      },\n      "\xc3\xa9": ""\n    }\n  },\n  {}\n]\ntrue\n{:ok, [%{"a" => "a", "\xc3\xa9" => 1.2345678901234567e19},'
-  b' "\\u2028 \\"q\\"\\\\"]}\n[{"a":"a","\xc3\xa9":1.2345678901234567e19},"\xe2\x80\xa8 \\"q\\"\\\\"]\n[\n  {\n    "a": "a",\n    "\xc3\xa9": 1.234'
-  b'5678901234567e19\n  },\n  "\xe2\x80\xa8 \\"q\\"\\\\"\n]\ntrue\n{:ok, %{"k t" => %{}}}\n{"k t":{}}\n{\n  "k t": {}\n}\ntrue\n{:ok, %{"k y" =>'
+  b'\xe2\x80\xa8 \\"q\\"\\\\"\n      },\n      "\xc3\xa9": ""\n    }\n  },\n  {}\n]\ntrue\n{:ok, [%{"a" => "a", "\xc3\xa9" => 12345678901234567890},'
+  b' "\\u2028 \\"q\\"\\\\"]}\n[{"a":"a","\xc3\xa9":12345678901234567890},"\xe2\x80\xa8 \\"q\\"\\\\"]\n[\n  {\n    "a": "a",\n    "\xc3\xa9": 12345'
+  b'678901234567890\n  },\n  "\xe2\x80\xa8 \\"q\\"\\\\"\n]\ntrue\n{:ok, %{"k t" => %{}}}\n{"k t":{}}\n{\n  "k t": {}\n}\ntrue\n{:ok, %{"k y" =>'
   b' "\xc3\xa9"}}\n{"k y":"\xc3\xa9"}\n{\n  "k y": "\xc3\xa9"\n}\ntrue\n{:error, {:invalid_byte, 15, 226}}\n{:ok, [false, [[]]]}\n[false,[[]]]\n[\n '
   b' false,\n  [\n    []\n  ]\n]\ntrue\n{:ok, ""}\n""\n""\ntrue\n{:error, {:invalid_byte, 36, 92}}\n{:error, {:unexpected_end, 73}}\n{:ok, <<0, 31, '
   b'60, 62, 38>>}\n"\\u0000\\u001F<>&"\n"\\u0000\\u001F<>&"\ntrue\n{:error, {:invalid_byte, 29, 58}}\n{:ok, -2.5}\n-2.5\n-2.5\ntrue\n{:error, {:inval'
@@ -708,14 +708,14 @@ RUNS=[('defmodule Main do\n'
   b'  }\n  }\n}\ntrue\n{:ok, false}\nfalse\nfalse\ntrue\n{:error, {:invalid_byte, 12, 169}}\n{:ok, [%{"1" => %{"a" => 0, "\xc3\xa9" => []}, "a" => '
   b'[%{"a" => -2.5e-7, "k y" => 1.5}], "\xc3\xa9" => %{"1" => %{"" => 123456789.25}, "\xc3\xa9" => %{"\xc3\xa9" => -0.0}}}, [%{"10" => "\\u2028 \\"q'
   b'\\"\\\\", "b" => 0, "\xc3\xa9" => %{"1" => true}}, %{"" => [1.0e300, nil, 123456789.25], "10" => ["\xc3\xa9", 123456789.25, <<0, 31, 60, 62, 38'
-  b'>>], "b" => %{}}, [%{"1" => 1.2345678901234567e19, "k y" => -1}, true, %{}]]]}\n[{"1":{"a":0,"\xc3\xa9":[]},"a":[{"a":-2.5e-7,"k y":1.5}],"'
+  b'>>], "b" => %{}}, [%{"1" => 12345678901234567890, "k y" => -1}, true, %{}]]]}\n[{"1":{"a":0,"\xc3\xa9":[]},"a":[{"a":-2.5e-7,"k y":1.5}],"'
   b'\xc3\xa9":{"1":{"":123456789.25},"\xc3\xa9":{"\xc3\xa9":-0.0}}},[{"10":"\xe2\x80\xa8 \\"q\\"\\\\","b":0,"\xc3\xa9":{"1":true}},{"":[1.0e300,null,'
-  b'123456789.25],"10":["\xc3\xa9",123456789.25,"\\u0000\\u001F<>&"],"b":{}},[{"1":1.2345678901234567e19,"k y":-1},true,{}]]]\n[\n  {\n    "1": {\n '
+  b'123456789.25],"10":["\xc3\xa9",123456789.25,"\\u0000\\u001F<>&"],"b":{}},[{"1":12345678901234567890,"k y":-1},true,{}]]]\n[\n  {\n    "1": {\n '
   b'     "a": 0,\n      "\xc3\xa9": []\n    },\n    "a": [\n      {\n        "a": -2.5e-7,\n        "k y": 1.5\n      }\n    ],\n    "\xc3\xa9": {\n  '
   b'    "1": {\n        "": 123456789.25\n      },\n      "\xc3\xa9": {\n        "\xc3\xa9": -0.0\n      }\n    }\n  },\n  [\n    {\n      "10": "'
   b'\xe2\x80\xa8 \\"q\\"\\\\",\n      "b": 0,\n      "\xc3\xa9": {\n        "1": true\n      }\n    },\n    {\n      "": [\n        1.0e300,\n      '
   b'  null,\n        123456789.25\n      ],\n      "10": [\n        "\xc3\xa9",\n        123456789.25,\n        "\\u0000\\u001F<>&"\n      ],\n     '
-  b' "b": {}\n    },\n    [\n      {\n        "1": 1.2345678901234567e19,\n        "k y": -1\n      },\n      true,\n      {}\n    ]\n  ]\n]\ntrue\n{'
+  b' "b": {}\n    },\n    [\n      {\n        "1": 12345678901234567890,\n        "k y": -1\n      },\n      true,\n      {}\n    ]\n  ]\n]\ntrue\n{'
   b':error, {:invalid_byte, 27, 50}}\n{:error, {:invalid_byte, 0, 226}}\n{:error, {:invalid_byte, 74, 34}}\n{:error, {:invalid_byte, 0, 92}}\n{:erro'
   b'r, {:invalid_byte, 6, 113}}\n{:error, {:unexpected_end, 3}}\n{:error, {:invalid_byte, 3, 34}}\n{:error, {:invalid_byte, 2, 93}}\n{:error, {:unex'
   b'pected_end, 10}}\n{:ok, "\\u2028 \\"q\\"\\\\"}\n"\xe2\x80\xa8 \\"q\\"\\\\"\n"\xe2\x80\xa8 \\"q\\"\\\\"\ntrue\n{:error, {:invalid_byte, 3, 92}}\n{'
