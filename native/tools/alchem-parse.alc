@@ -993,31 +993,40 @@ end
     # (An atom, :and or :+, is no operator.)
     if t.kind == "atom" do -1 else operator_precedence(t.text) end
   end
-  # Parsing and printing must agree on both precedence and associativity.
+  # Elixir's table of its binary operators, loosest first: parsing and
+  # printing must agree on both precedence and associativity.
   def operator_precedence(op: string): integer do
     case op do
       "or" -> 1
       "|||" -> 1
       "and" -> 2
       "&&&" -> 2
-      "|>" -> 4
-      "<<<" -> 4
-      ">>>" -> 4
-      "^^^" -> 5
-      "+" -> 7
-      "-" -> 7
-      "*" -> 8
-      "/" -> 8
-      "%" -> 8
-      "**" -> 9
+      "|>" -> 5
+      "<<<" -> 5
+      ">>>" -> 5
+      "in" -> 6
+      "^^^" -> 7
+      "+" -> 9
+      "-" -> 9
+      "*" -> 10
+      "/" -> 10
+      "%" -> 10
+      "**" -> 11
       other ->
-        if other in ["==", "!=", "===", "!==", "<", "<=", ">", ">=", "in", "=~"] do 3 else
-          if other in ["<>", "++", "--", ".."] do 6 else -1 end
+        if other in ["==", "!=", "===", "!==", "=~"] do 3 else
+          if other in ["<", "<=", ">", ">="] do 4 else
+            if other in ["<>", "++", "--", ".."] do 8 else -1 end
+          end
         end
     end
   end
-  def right_precedence(op: string, prec: integer): integer do
-    if op == "**" do prec else prec + 1 end
+  # <>, ++, -- and .. group from the right, a -- b -- c being
+  # a -- (b -- c); every other operator from the left, ** among them. A
+  # chain of <> alone or of ++ alone gives the same either way, and is held
+  # from the left, first operand innermost.
+  def groups_right?(op: string): boolean do op in ["<>", "++", "--", ".."] end
+  def regroups?(op: string, next: string): boolean do
+    groups_right?(op) and groups_right?(next) and (op in ["--", ".."] or next != op)
   end
 
   # A field read of what an expression gives, Pt.make().x or
@@ -1042,63 +1051,92 @@ end
     first = peek(given)
     with ok(p) <- descend(given),
          ok({left, p0}) <- primary(p),
-         ok({e, p2}) <- links(field_kept(p0, left, first), min, left, false, 0, first) do
+         ok({e, p2}) <- links(field_kept(p0, left, first), min, left, ahead(given, 1), 0, first) do
       ok({e, expression_span(ascend(p2, given.depth), e, first)})
     else
       error(why) -> error(why)
     end
   end
-  def links(p: P, min: integer, left: AlchemJson.J, compared: boolean, count: integer, first: AlchemLexer.Token): result[tuple[AlchemJson.J, P], string] do
+  # The operators after left, of the precedence min and above, and their
+  # right sides. first is the token left starts at, and second the one
+  # after it.
+  def links(p: P, min: integer, left: AlchemJson.J, second: AlchemLexer.Token, count: integer, first: AlchemLexer.Token): result[tuple[AlchemJson.J, P], string] do
     t = peek(p)
     # x not in collection is the negation of x in collection, and binds as
     # in does.
     negated = t.kind == "identifier" and t.text == "not" and ahead(p, 1).kind == "identifier" and ahead(p, 1).text == "in"
-    prec = if negated do 3 else precedence(t) end
+    prec = if negated do operator_precedence("in") else precedence(t) end
     if prec < min or (t.text == "-" and new_line?(p)) do ok({left, p}) else
       if count >= 1024 do error(chain_limit(t)) else
-        if prec == 3 and compared do error(problem(t.line, t.column, "chained comparisons are unsupported")) else
-          {stage_notes, p0} = if t.text == "|>" do notes(p, t) else {[], p} end
-          p1 = if negated do adv_n(p0, 2) else adv(p0) end
-          next = right_precedence(t.text, prec)
-          with ok({right, p2}) <- expr_at(p1, next) do
-            line = t.line
-            col = t.column
-            if t.text == ".." do
-              ranged = expr_of("range", line, col, [{"Left", left}, {"Right", right}])
-              step = peek(p2)
-              if step.kind == "operator" and step.text == "//" do
-                with ok({by, p3}) <- expr_at(adv(p2), 7) do links(p3, min, set(ranged, [{"Args", AlchemJson.J.list([by])}]), compared, count + 1, first) else
-  error(why) -> error(why)
-end
-              else links(p2, min, ranged, compared, count + 1, first) end
-            else
-              if t.text == "=~" do links(p2, min, expr_of("call", line, col, [{"Name", s("String.match?")}, {"Op", s("=~")}, {"Args", AlchemJson.J.list([left, right])}]), true, count + 1, first) else
-                if negated do links(p2, min, expr_of("in", line, col, [{"Op", s("not")}, {"Left", left}, {"Right", right}]), true, count + 1, first) else
-                if t.text == "in" do links(p2, min, expr_of("in", line, col, [{"Left", left}, {"Right", right}]), true, count + 1, first) else
-                  if t.text == "|>" do
-                    if text(right, "Kind") != "call" do error(problem(line, col, "pipe target must be a function call")) else
-                      piped = set(right, [{"Pipe", b(true)}, {"Args", AlchemJson.J.list([left | items(right, "Args")])}] ++ if stage_notes == [] do [] else [{"Comments", strs(stage_notes)}] end)
-                      links(p2, min, piped, compared, count + 1, first)
-                    end
-                  else
-                    # (Kept with where it runs, from the expression's start
-                    # to what follows it, so that what is written around
-                    # it is placed where an operator after it uses it as
-                    # its left side: n + 1 of n + 1 > 2, AlchemTagged.)
-                    made = binary_of(p, t, left, right)
-                    kept = if first.line > 0 do expression_span(p2, made, first) else p2 end
-                    links(kept, min, made, compared or prec == 3, count + 1, first)
-                  end
+        {stage_notes, p0} = if t.text == "|>" do notes(p, t) else {[], p} end
+        p1 = if negated do adv_n(p0, 2) else adv(p0) end
+        with ok({right, p2}) <- right_side(p1, t.text, prec) do
+          line = t.line
+          col = t.column
+          if t.text == ".." do
+            ranged = expr_of("range", line, col, [{"Left", left}, {"Right", right}])
+            step = peek(p2)
+            if step.kind == "operator" and step.text == "//" do
+              with ok({by, p3}) <- expr_at(adv(p2), prec) do links(p3, min, set(ranged, [{"Args", AlchemJson.J.list([by])}]), second, count + 1, first) else
+                error(why) -> error(why)
+              end
+            else links(p2, min, ranged, second, count + 1, first) end
+          else
+            if t.text == "=~" do links(p2, min, expr_of("call", line, col, [{"Name", s("String.match?")}, {"Op", s("=~")}, {"Args", AlchemJson.J.list([left, right])}]), second, count + 1, first) else
+              if negated or t.text == "in" do
+                # (a not in b in c is not ((a in b) in c) in Elixir, which
+                # reads as neither of what it could mean.)
+                if count > 0 and not negated and text(left, "Kind") == "in" and text(left, "Op") == "not" do error(problem(line, col, "an in after a not in needs brackets: (a not in b) in c, or not ((a in b) in c)")) else
+                {made, start} = membership(left, right, t, negated, first, second)
+                links(if start.line > 0 do expression_span(p2, made, start) else p2 end, min, denied(left, made, start, first), second, count + 1, first)
                 end
+              else
+                if t.text == "|>" do
+                  if text(right, "Kind") != "call" or get(right, "Pipe") == b(true) or text(right, "Op") == "=~" do error(problem(line, col, "pipe target must be a function call")) else
+                    piped = set(right, [{"Pipe", b(true)}, {"Args", AlchemJson.J.list([left | items(right, "Args")])}] ++ if stage_notes == [] do [] else [{"Comments", strs(stage_notes)}] end)
+                    links(p2, min, piped, second, count + 1, first)
+                  end
+                else
+                  # (Kept with where it runs, from the expression's start
+                  # to what follows it, so that what is written around
+                  # it is placed where an operator after it uses it as
+                  # its left side: n + 1 of n + 1 > 2, AlchemTagged.)
+                  made = binary_of(p, t, left, right)
+                  kept = if first.line > 0 do expression_span(p2, made, first) else p2 end
+                  links(kept, min, made, second, count + 1, first)
                 end
               end
             end
-          else
-            error(why) -> error(why)
           end
+        else
+          error(why) -> error(why)
         end
       end
     end
+  end
+  # What stands at the right of the operator op: what binds tighter, and,
+  # where the next operator groups with op from the right, all that chain.
+  def right_side(p: P, op: string, prec: integer): result[tuple[AlchemJson.J, P], string] do
+    case expr_at(p, prec + 1) do
+      ok({right, p1}) -> if peek(p1).kind == "operator" and regroups?(op, peek(p1).text) do links(p1, prec, right, ahead(p, 1), 0, peek(p)) else ok({right, p1}) end
+      error(why) -> error(why)
+    end
+  end
+  # left in right, or not in it, and the token it starts at. not a in b and
+  # !a in b are the negation of a in b, as Elixir reads them, and (not a)
+  # in b, in brackets, is not: there it starts after the not.
+  def membership(left: AlchemJson.J, right: AlchemJson.J, t: AlchemLexer.Token, negated: boolean, first: AlchemLexer.Token, second: AlchemLexer.Token): tuple[AlchemJson.J, AlchemLexer.Token] do
+    if negated do {expr_of("in", t.line, t.column, [{"Op", s("not")}, {"Left", left}, {"Right", right}]), first} else
+      if denies?(left, first) do {expr_of("in", t.line, t.column, [{"Left", get(left, "Left")}, {"Right", right}]), second} else
+        {expr_of("in", t.line, t.column, [{"Left", left}, {"Right", right}]), first}
+      end
+    end
+  end
+  def denies?(left: AlchemJson.J, first: AlchemLexer.Token): boolean do
+    text(left, "Kind") == "unary" and text(left, "Op") == "not" and line_of(left) == first.line and column_of(left) == first.column
+  end
+  def denied(left: AlchemJson.J, made: AlchemJson.J, start: AlchemLexer.Token, first: AlchemLexer.Token): AlchemJson.J do
+    if start.line != first.line or start.column != first.column do set(left, [{"Left", made}]) else made end
   end
 
   def primary(given: P): result[tuple[AlchemJson.J, P], string] do
@@ -1273,13 +1311,14 @@ end
             if t.kind == "(" do
               with ok({v, p1}) <- expr_at(adv(p), 0),
                    ok({_, p2}) <- expect(p1, ")", "") do
-                # Elixir and Alchem associate powers and list operators
-                # differently. Preserve explicit groups on those edges.
+                # The brackets an operator was written in, which the
+                # formatter keeps where Elixir's does.
                 # Boolean prefixes also keep their spelling (!!x or !(!x)).
                 grouped = p.formatting and (text(v, "Kind") == "range" or
                   (text(v, "Kind") == "binary" and text(v, "Op") in ["**", "++", "--"]) or
                   (text(v, "Kind") == "unary" and text(v, "Op") == "not"))
-                ok({if grouped do added(v, [{"Grouped", b(true)}]) else v end, p2})
+                bracketed = if p.formatting and text(v, "Kind") in ["binary", "in", "range", "call"] do added(v, [{"Bracketed", b(true)}]) else v end
+                ok({if grouped do added(bracketed, [{"Grouped", b(true)}]) else bracketed end, p2})
               else
                 error(why) -> error(why)
               end
@@ -2269,7 +2308,7 @@ end
         next = peek(p1)
         if next.kind == "operator" and precedence(next) >= 0 and not (next.text == "-" and new_line?(p1)) do
           block_value = expr_of("value", t.line, t.column, [{"Body", AlchemJson.J.list([made])}])
-          with ok({whole, p2}) <- links(p1, 0, block_value, false, 0, %AlchemLexer.Token{kind: "", text: "", line: 0, column: 0}),
+          with ok({whole, p2}) <- links(p1, 0, block_value, %AlchemLexer.Token{kind: "", text: "", line: 0, column: 0}, 0, %AlchemLexer.Token{kind: "", text: "", line: 0, column: 0}),
                ok(called) <- call_statement(statement(t.line, t.column), whole) do
             ok({called, p2})
           else

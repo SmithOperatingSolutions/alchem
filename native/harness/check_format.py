@@ -58,7 +58,7 @@ def normalized(node):
     out = {}
     for k, v in node.items():
         if k in ('Leading', 'Trailing', 'Spelling', 'PatternSigil', 'Signed',
-                 'Grouped', 'Dotted', 'Piped', 'Quoted', 'Output'):
+                 'Grouped', 'Bracketed', 'Dotted', 'Piped', 'Quoted', 'Output'):
             continue
         if k == 'Name' and ((kind == 'value' and name == 'match?') or kind == 'wildcard'):
             v = ''
@@ -93,6 +93,78 @@ def alchem_trees(alchem, compiler, base):
         for source, copy in zip(before, after):
             assert program(source) == program(copy), f'formatting changed the syntax tree of {source}'
     print(f'{len(paths)} formatted Alchem programs retain their syntax trees', flush=True)
+
+
+BINARY = ('||', '|||', 'or', '&&', '&&&', 'and', '==', '!=', '=~', '===', '!==', '<', '>', '<=', '>=',
+          '<<<', '>>>', '|>', 'in', 'not in', '^^^', '++', '--', '<>', '..', '+', '-', '*', '/', '**')
+UNARY = ('-', '!', 'not ', '~~~')
+# What only binds tighter than a pipe can stand at its right, and there a
+# call must.
+TIGHTER = ('in', 'not in', '^^^', '++', '--', '<>', '..', '+', '-', '*', '/', '**')
+
+
+def operator_cases():
+    """Every pair of binary operators, in both orders, and every unary
+    one before and after each: a() + b() * c(), -a() ** b()."""
+    cases = [f'a() {x} b() {y} c()' for x in BINARY for y in BINARY
+             if not (x == '|>' and y in TIGHTER) and (x, y) != ('not in', 'in')]
+    for x in BINARY:
+        for u in UNARY:
+            cases.append(f'{u}a() {x} b()')
+            if x != '|>':
+                cases.append(f'a() {x} {u}b()')
+        cases += [f'@a {x} b()', f'a.f {x} b()', f'&(&1.f {x} b())']
+    cases += [f'{u}{v}a()' for u in UNARY for v in UNARY if (u, v) != ('-', '-')]
+    return cases
+
+
+def written(e):
+    """An Alchem expression as Elixir's quoted form nests it."""
+    kind, left, right, args = e['Kind'], e.get('Left'), e.get('Right'), e.get('Args') or []
+    if e.get('Pipe'):
+        return ['|>', written(args[0]), written({**e, 'Pipe': False, 'Args': args[1:]})]
+    if kind == 'call' and e.get('Op') == '=~':
+        return ['=~', *map(written, args)]
+    if kind == 'in':
+        inside = ['in', written(left), written(right)]
+        return ['not', inside] if e.get('Op') == 'not' else inside
+    if kind == 'range':
+        return ['..', written(left), written(right)]
+    if kind == 'capture':
+        return ['&', written(left)]
+    if kind in ('binary', 'unary'):
+        return joined([e.get('Spelled') or e['Op'], *map(written, [left, right] if kind == 'binary' else [left])])
+    assert kind in ('call', 'name', 'constant', 'field') and not args, e
+    return e['Name']
+
+
+def joined(tree):
+    """a ++ b ++ c gives the same from the left, as Alchem holds it, and
+    from the right, as Elixir does: every tree as Elixir's."""
+    if tree[0] in ('++', '<>') and isinstance(tree[1], list) and tree[1][0] == tree[0]:
+        op, (_, first, second), last = tree
+        return joined([op, first, joined([op, second, last])])
+    return tree
+
+
+def operator_table(compiler, base):
+    builder = runpy.run_path(str(ROOT / 'scripts/build-alchem.py'))
+    dump = base / 'operators-dump'
+    builder['build_tool'](compiler, ROOT / 'scripts/format-tree-dump.alc', dump)
+    cases = operator_cases()
+    program = base / 'operators.alc'
+    program.write_text('defmodule Main do\n  @a 1\n' + ''.join(
+        f'  def f{i} do\n    {case}\n  end\n' for i, case in enumerate(cases)) + 'end\n')
+    raw = json.loads(front_end.lines(dump, [program])[str(program)].decode())
+    ours = [written(f['Body'][0]['Expr']) for f in raw[1]['Functions']]
+    (base / 'operators.txt').write_text('\n'.join(cases))
+    done = subprocess.run(['elixir', ROOT / 'scripts/operator-trees.exs', base / 'operators.txt'],
+                          check=True, timeout=300, capture_output=True, text=True)
+    theirs = [json.loads(line) for line in done.stdout.splitlines()]
+    assert len(ours) == len(theirs) == len(cases)
+    different = [(c, a, e) for c, a, e in zip(cases, ours, theirs) if a != e]
+    assert not different, different
+    print(f'{len(cases)} pairs of operators group as Elixir groups them', flush=True)
 
 
 def elixir_scripts(alchem, base):
@@ -140,6 +212,7 @@ def main():
     alchem = args.alchem.resolve()
     with tempfile.TemporaryDirectory(prefix='alchem-format-') as d:
         base = Path(d)
+        operator_table(args.compiler.resolve(), base)
         elixir_scripts(alchem, base)
         alchem_trees(alchem, args.compiler.resolve(), base)
         if not args.trees_and_elixir:
