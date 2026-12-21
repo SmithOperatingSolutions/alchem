@@ -13351,9 +13351,8 @@ Like Task.Supervisor.async, but not linked to the caller: a task that fails is s
 alx> {:ok, tasks} = Task.Supervisor.start_link()
 alx> Task.yield(Task.Supervisor.async_nolink(tasks, fn -> 1 end), 1000)
 {:ok, 1}
-alx> failed = Task.yield(Task.Supervisor.async_nolink(tasks, fn -> div(1, 0) end), 1000)
-alx> match?({:exit, _}, failed)
-true
+alx> Task.yield(Task.Supervisor.async_nolink(tasks, fn -> exit(:shutdown) end), 1000)
+{:exit, :shutdown}
 ```
 
 ### Task.Supervisor.async_stream
@@ -13386,7 +13385,7 @@ Like Task.Supervisor.async_stream, with tasks not linked to the caller: a task t
 
 ```elixir
 alx> {:ok, sup} = Task.Supervisor.start_link()
-alx> Task.Supervisor.async_stream_nolink(sup, [1, 0], fn n -> div(10, n) end) |> Enum.map(fn
+alx> Task.Supervisor.async_stream_nolink(sup, [1, 0], fn(n: integer): integer do div(10, n) end) |> Enum.map(fn
 ...>   {:ok, v} -> v
 ...>   {:exit, _} -> :failed
 ...> end)
