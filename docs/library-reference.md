@@ -10413,8 +10413,10 @@ A number no other call in the program gives, each larger than the one before. Wi
 ```elixir
 alx> System.unique_integer([:positive]) > 0
 true
-alx> System.unique_integer() < System.unique_integer()
+alx> System.unique_integer([:monotonic]) < System.unique_integer([:monotonic])
 true
+alx> System.unique_integer() == System.unique_integer()
+false
 ```
 
 ### System.user_home
