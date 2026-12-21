@@ -319,6 +319,9 @@ From `native` after building the compiler and command, with Elixir available:
 python3 harness/check_format.py build/dev/alchem --compiler build/dev/A2
 ```
 
+- The `front_end` gate checks all 3,004 recorded inputs. For inputs that
+  format to identical bytes it runs one independent second pass on those
+  bytes. Every original tree is compared with the resulting tree.
 - The `fixtures` gate formats the repository programs and requires
   `alchem fmt --check` to accept the first pass. It runs the mandatory
   examples plus one in 54 paired programs on ordinary pull requests and
