@@ -13,8 +13,8 @@
 # The paths: native/, the workflow and its scripts, the toolchain file
 # (mise.toml at the root), and what the native jobs read outside native/ (the
 # Windows job's examples/testing, the files harness/commands.py `tree`
-# reads, and the library reference and the parity notes harness/elixir_parity.py
-# reads).
+# reads, and the pages harness/check_docs.py and harness/elixir_parity.py
+# read: docs/ and the pages at the root).
 set -uo pipefail
 
 PATHS=(
@@ -24,8 +24,10 @@ PATHS=(
   mise.toml
   examples
   benchmarks/alchem/suite/processes.alc
-  docs/library-reference.md
-  docs/elixir-parity.md
+  docs
+  README.md
+  CONTRIBUTING.md
+  AGENTS.md
 )
 
 case "${1:-}" in
