@@ -8890,7 +8890,7 @@ true
 File.list(string) -> result[list[string],atom]
 ```
 
-The names in a directory, sorted: {:ok, names}, or {:error, reason}. Same as File.ls.
+The names in a directory, sorted (Elixir gives them in the order the system does): {:ok, names}, or {:error, reason}. Same as File.ls.
 
 ```elixir
 alx> File.mkdir_p("doc_list")
@@ -8971,15 +8971,16 @@ alx> File.read_link!("doc_ln_s_bang")
 File.ls(string) -> result[list[string],atom]
 ```
 
-The names in a directory, sorted: {:ok, names}, or {:error, reason}.
+The names in a directory, sorted (Elixir gives them in the order the system does): {:ok, names}, or {:error, reason}.
 
 ```elixir
 alx> File.mkdir_p("doc_ls")
 :ok
 alx> File.write!("doc_ls/b.txt", "")
 alx> File.write!("doc_ls/a.txt", "")
-alx> File.ls("doc_ls")
-{:ok, ["a.txt", "b.txt"]}
+alx> {:ok, names} = File.ls("doc_ls")
+alx> Enum.sort(names)
+["a.txt", "b.txt"]
 alx> File.ls("doc_ls_missing")
 {:error, :enoent}
 ```
@@ -8990,12 +8991,12 @@ alx> File.ls("doc_ls_missing")
 File.ls!(string) -> list[string]
 ```
 
-The names in a directory, sorted; raises File.Error when it cannot be read.
+The names in a directory, sorted (Elixir gives them in the order the system does); raises File.Error when it cannot be read.
 
 ```elixir
 alx> File.mkdir_p!("doc_ls_bang/sub")
 alx> File.write!("doc_ls_bang/a.txt", "")
-alx> File.ls!("doc_ls_bang")
+alx> Enum.sort(File.ls!("doc_ls_bang"))
 ["a.txt", "sub"]
 ```
 
