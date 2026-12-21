@@ -120,18 +120,19 @@ def digest(line, path):
 DUMPS = ('lexer-dump', 'parser-dump', 'format-dump', 'module-dump')
 
 
-def built(compiler, base, tools):
+def built(compiler, base, tools, *, command=True):
     """alchem and the dumps of tools (of DUMPS and loaded-dump), built by
     the compiler in base: alchem first, its build changing the working
     directory, which a bundle names files by, then the dumps at once."""
     spec = spec_from_file_location('build_alchem', ROOT / 'scripts/build-alchem.py')
     builder = module_from_spec(spec)
     spec.loader.exec_module(builder)
-    builder.build(compiler, base / 'alchem', builder.platform_of(compiler).startswith('darwin/'))
+    if command:
+        builder.build(compiler, base / 'alchem', builder.platform_of(compiler).startswith('darwin/'))
     with ThreadPoolExecutor(5) as pool:
         for done in [pool.submit(builder.build_tool, compiler, ROOT / 'scripts' / (name + '.alc'), base / name) for name in tools]:
             done.result()
-    return base / 'alchem'
+    return base / 'alchem' if command else None
 
 
 def dumped(base, paths, names=DUMPS):
@@ -302,10 +303,14 @@ def verify(compiler, part=None):
     held = cases()
     with tempfile.TemporaryDirectory(prefix='alchem-front-end-') as top:
         base = Path(top)
-        # alchem and the dumps: the four of the texts' part, the loader's for
-        # the check's (part: 'texts', 'check' or, with none, both).
-        alchem = built(compiler, base, [name for name in DUMPS if part != 'check'] + (['loaded-dump'] if part != 'texts' else []))
+        # The standalone dump tools read the texts. Only check needs the CLI.
+        tools = list(DUMPS) if part != 'check' else []
+        if part != 'texts':
+            tools.append('loaded-dump')
+        alchem = built(compiler, base, tools, command=part != 'texts')
         if part != 'check':
+            if part == 'texts':
+                assert not (base / 'alchem').exists(), 'the text dumps never run the command'
             paths = []
             for k, case in enumerate(held):
                 path = base / 'texts' / f'{k:05d}.alc'
@@ -322,15 +327,23 @@ def verify(compiler, part=None):
                 refused += case['refused']
             # The formatter keeps every program: what it writes parses to the
             # same program (canonical), and formatting that again changes nothing.
+            # Several spellings can give exactly the same bytes. Parse and
+            # format those bytes once more, comparing every original tree
+            # separately. Both dumps depend only on the file contents.
             again = []
+            by_text = {}
             for path in paths:
                 text = formatted_text(formats.get(str(path)))
                 if text is not None:
-                    once = base / 'formatted' / path.name
-                    once.parent.mkdir(exist_ok=True)
-                    once.write_text(text, encoding='utf8', errors='surrogateescape')
-                    again.append((path, once))
-            twice = [once for _, once in again]
+                    if text not in by_text:
+                        once = base / 'formatted' / path.name
+                        once.parent.mkdir(exist_ok=True)
+                        once.write_text(text, encoding='utf8', errors='surrogateescape')
+                        by_text[text] = once
+                    again.append((path, by_text[text]))
+            twice = list(by_text.values())
+            # Every distinct result needs one independent second pass.
+            assert len(twice) == len({path.read_bytes() for path in twice})
             trees2, formats2 = dumped(base, twice, ('parser-dump', 'format-dump'))
             unkept = []
             for path, once in again:
@@ -342,6 +355,7 @@ def verify(compiler, part=None):
                     unkept.append(('second format', path.name))
             assert not unkept, ('formatting changes these programs or does not settle', unkept[:20], len(unkept))
             kept = len(again)
+            print(f'{kept} formatted inputs, {len(twice)} distinct second passes')
         if part != 'texts':
             # The program the loader gives the checker, for every text the
             # loader is followed to its end for here: the recorded one, byte for

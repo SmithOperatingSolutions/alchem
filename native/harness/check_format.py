@@ -1,0 +1,156 @@
+"""Full formatter checks for front-end changes and scheduled builds.
+
+Run from native with python3 harness/check_format.py build/dev/alchem.
+The nightly fixtures gate already runs all the formatted Alchem programs.
+"""
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+import argparse
+import json
+import re
+import runpy
+import shutil
+import subprocess
+import tempfile
+
+import formatted
+import front_end
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+MAILBOX = ('assert_receive', 'refute_receive', 'assert_received', 'refute_received')
+
+
+def mailbox_pattern(pattern):
+    # An assertion binds the matched message to a generated local.
+    if pattern['Kind'] == 'as' and re.fullmatch(r'received_\d+_\d+', pattern['Children'][-1]['Name']):
+        pattern = pattern['Children'][0]
+    if pattern['Kind'] == 'literal':
+        return ['literal', pattern['Value']]
+    if pattern['Kind'] == 'tuple':
+        return ['tuple', [mailbox_pattern(p) for p in pattern.get('Children') or pattern.get('Args') or []]]
+    if pattern['Kind'] in ('wildcard', 'name'):
+        return ['name', pattern['Name'] or '_']
+    return normalized(pattern)
+
+
+def normalized(node):
+    """Discard layout, keeping operators, literal values and operand order."""
+    if isinstance(node, list):
+        return [normalized(x) for x in node]
+    if not isinstance(node, dict):
+        return node
+    kind = node.get('Kind')
+    name = node.get('Name')
+    expr = node.get('Expr') or {}
+    # Bare calls become bracketed. The parser expands bracketed mailbox
+    # assertions into receive blocks and IO.puts into output statements.
+    if kind == 'output':
+        return ['output', normalized(expr)]
+    if kind == 'call' and expr.get('Name') == 'IO.puts' and len(expr['Args']) == 1:
+        return ['output', normalized(expr['Args'][0])]
+    if kind == 'call' and expr.get('Name') in MAILBOX:
+        return [expr['Name'], mailbox_pattern(expr['Args'][0]), normalized(expr['Args'][1:])]
+    if kind == 'receive_block' and node.get('Declared') in MAILBOX:
+        pattern = node['Arms'][0]['Pattern']
+        return [node['Declared'], mailbox_pattern(pattern), normalized(node.get('Then') or [])]
+    out = {}
+    for k, v in node.items():
+        if k in ('Leading', 'Trailing', 'Spelling', 'PatternSigil', 'Signed',
+                 'Grouped', 'Dotted', 'Piped', 'Quoted', 'Output'):
+            continue
+        if k == 'Name' and ((kind == 'value' and name == 'match?') or kind == 'wildcard'):
+            v = ''
+        if k == 'Declared' and v == 'do:':
+            v = ''
+        if k == 'Op' and v == '=~' and name == 'String.match?':
+            v = ''
+        out[k] = normalized(v)
+    return out
+
+
+def alchem_trees(alchem, compiler, base):
+    builder = runpy.run_path(str(ROOT / 'scripts/build-alchem.py'))
+    dump = base / 'format-tree-dump'
+    builder['build_tool'](compiler, ROOT / 'scripts/format-tree-dump.alc', dump)
+    paths = [path for path in formatted.corpus() if path.endswith('.alc')]
+    work = formatted.laid(base, 'trees', paths)
+    done = formatted.fmt(alchem, work, paths, None)
+    if done.returncode:
+        raise SystemExit(done.stdout + done.stderr)
+    # Keep the dumps bounded even for a large source tree.
+    for i in range(0, len(paths), 24):
+        batch = paths[i:i + 24]
+        before = [formatted.REPOSITORY / path for path in batch]
+        after = [work / path for path in batch]
+        trees = front_end.lines(dump, before + after)
+
+        def program(path):
+            raw = json.loads(trees[str(path)].decode('utf8', 'surrogateescape'))
+            return normalized(front_end.canonical(raw[1:]))
+
+        for source, copy in zip(before, after):
+            assert program(source) == program(copy), f'formatting changed the syntax tree of {source}'
+    print(f'{len(paths)} formatted Alchem programs retain their syntax trees', flush=True)
+
+
+def elixir_scripts(alchem, base):
+    original = ROOT / 'tests/elixir'
+    copies = base / 'scripts'
+    copies.mkdir()
+    scripts = sorted(original.glob('*.exs'))
+    assert scripts
+    for script in scripts:
+        shutil.copy(script, copies)
+        given = script.with_suffix('.stdin')
+        if given.exists():
+            shutil.copy(given, copies)
+    names = [s.name for s in scripts]
+    for check in (False, True):
+        done = formatted.fmt(alchem, copies, names, None, check)
+        if done.returncode:
+            raise SystemExit(done.stdout + done.stderr)
+    subprocess.run(['elixir', ROOT / 'scripts/format-trees.exs', original, copies],
+                   check=True, timeout=300)
+    recorder = runpy.run_path(str(ROOT / 'scripts/generate-elixir-programs.py'))
+
+    def compare(script):
+        if script.read_bytes() == (copies / script.name).read_bytes():
+            return None
+        actual = recorder['answer']('elixir', copies / script.name)
+        # Compare on the same host. The independent Elixir recording
+        # job checks the originals against the pinned Linux results.
+        expected = recorder['answer']('elixir', script)
+        if actual != expected:
+            return (script.name, recorder['differs'](expected, actual))
+
+    with ThreadPoolExecutor(4) as pool:
+        errors = [failure for failure in pool.map(compare, scripts) if failure]
+    assert not errors, errors
+    print(f'{len(scripts)} formatted scripts retain their Elixir trees, output and exit status', flush=True)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('alchem', type=Path)
+    parser.add_argument('--compiler', type=Path, default=Path('build/dev/A2'))
+    parser.add_argument('--trees-and-elixir', action='store_true')
+    args = parser.parse_args()
+    alchem = args.alchem.resolve()
+    with tempfile.TemporaryDirectory(prefix='alchem-format-') as d:
+        base = Path(d)
+        elixir_scripts(alchem, base)
+        alchem_trees(alchem, args.compiler.resolve(), base)
+        if not args.trees_and_elixir:
+            paths = formatted.programs(True)
+            with ThreadPoolExecutor(4) as pool:
+                errors = [failure for result in pool.map(
+                    lambda path: formatted.ran(alchem, base, None, path), paths)
+                          for failure in result]
+            assert not errors, errors
+            print(f'{len(paths)} formatted programs checked against recorded answers with Alchem')
+
+
+if __name__ == '__main__':
+    main()

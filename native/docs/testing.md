@@ -304,15 +304,42 @@ none of whose lines ran (`spec/alchem-testing-gen.md`). The aim is to
 reach every function with a test, so that the native compiler needs no
 other implementation to be trusted.
 
-`alchem fmt` is held to the repository's own programs by the gate
-`fixtures` (`harness/formatted.py`): every `.alc` file and Elixir script
-of `tests/elixir`, `tests/fixtures`, `tests/programs`, the examples and
-the benchmarks is formatted, and `alchem fmt --check` must accept what
-one pass wrote; a program of `tests/elixir`, formatted, must still print
-what Elixir prints for it, one in 54 of them on a pull request and every
-one in the nightly and requested runs. `harness/formatted-known.tsv`
-lists the programs that fail one of these, each with which and why; a
-program listed must still fail so, so the list only shrinks.
+### Formatter checks
+
+A change to parsing or formatting must keep programs valid, preserve their
+meaning and settle in one pass. Start with a real failing program. Run it
+before and after formatting, with matching output and exit status. Check
+both flat and wrapped expressions, including operands beside operators,
+calls, captures and ranges. Keep regression programs in the corpus. Put
+especially sensitive examples in `ALWAYS` in `harness/formatted.py`.
+
+From `native` after building the compiler and command, with Elixir available:
+
+```sh
+python3 harness/check_format.py build/dev/alchem --compiler build/dev/A2
+```
+
+- The `front_end` gate checks all 3,004 recorded inputs. For inputs that
+  format to identical bytes it runs one independent second pass on those
+  bytes. Every original tree is compared with the resulting tree.
+- The `fixtures` gate formats the repository programs and requires
+  `alchem fmt --check` to accept the first pass. It runs the mandatory
+  examples plus one in 54 paired programs on ordinary pull requests and
+  all of them on nightly and manual runs. The historical exception list
+  in `harness/formatted-known.tsv` may only shrink.
+- The **Formatter round trips** job runs for changes to the front end,
+  paired programs, formatter checks or native workflow, and on nightly
+  and manual runs. It compares Alchem trees before and after formatting
+  the corpus and uses Elixir's parser independently on every paired script.
+  Position and spelling metadata and equivalent parser expansions are
+  normalized. Keep operator spellings that change behaviour distinct.
+- On these pull requests the job also runs the full set of formatted
+  programs supported by Alchem against the recorded answers. On nightly
+  and manual runs `fixtures` performs that work. Elixir executes each
+  changed script both ways on the same host. The separate Elixir job
+  checks the originals against their recordings.
+
+### Library coverage
 
 How much of the library the suites run is measured by the gate `suites`
 (`harness/library_coverage.py`), which holds the

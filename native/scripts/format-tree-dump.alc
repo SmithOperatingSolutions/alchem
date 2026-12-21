@@ -1,0 +1,31 @@
+defmodule FormatTrees do
+  import "../tools/alchem-parse.alc"
+  import "../tools/alchem-modules.alc"
+  import "../tools/alchem-json.alc"
+
+  # Parse the same top-level modules as format_file. Protocols and
+  # implementations pass through verbatim, so compare their source.
+  def tree(source: string): AlchemJson.J do
+    case AlchemParse.parse_format(source, false, false) do
+      ok(value) -> value
+      error(why) -> raise(why)
+    end
+  end
+
+  def main() do
+    Enum.each(System.argv(), fn path ->
+      ok(source) = File.read(path)
+      spans = AlchemModules.spans(source)
+      lines = String.split(source, "\n")
+      trees = if length(spans) < 2 and not AlchemModules.called_of?(spans, source) do
+        [tree(source)]
+      else
+        Enum.map(spans, fn {name, start, last} ->
+          block = Enum.join(Enum.slice(lines, start - 1, last - start + 1), "\n") <> "\n"
+          if AlchemModules.wrapped?(name) do AlchemJson.J.text(block) else tree(block) end
+        end)
+      end
+      IO.puts(AlchemJson.encode(AlchemJson.J.list([AlchemJson.J.text(path) | trees])))
+    end)
+  end
+end
