@@ -12,7 +12,9 @@ docs/testing.md#documentation-checks states the standard these hold.
   discover   every function, topic, command and page can be found from an
              index, and every reference to one leads somewhere
   claims     each statement of spec/doc-claims.json is on the page it
-             names, and its program gives the answer written beside it
+             names, and its program gives the answer written beside it;
+             a new or changed sentence of the built-in documentation
+             comes with one
 
 --only NAME runs one of them; --page PATH looks at one written page.
 """
@@ -32,12 +34,14 @@ ROOT = Path(__file__).resolve().parents[1]
 REPOSITORY = ROOT.parent
 GUIDE = ROOT / 'spec/guide.json'
 CLAIMS = ROOT / 'spec/doc-claims.json'
+UNBACKED_LIST = ROOT / 'spec/doc-unbacked.json'
 
 # The most examples that may be marked as not run (fragment), and the most
-# statements of the syntax topics that no program of spec/doc-claims.json
-# backs. Both only come down.
+# sentences of the built-in documentation that no program of
+# spec/doc-claims.json wholly backs, which spec/doc-unbacked.json lists. Both only
+# come down.
 FRAGMENTS = 1
-UNBACKED = 42
+UNBACKED = 1945
 
 # The pages alchem docs writes: their text is spec/guide.json's, checked
 # there.
@@ -558,7 +562,7 @@ def discover(alchem, data=None, texts=None, known=None, findable=None, bare_allo
         texts = {page: (REPOSITORY / page).read_text() for page in pages()}
         # The standard gives the numbers these checks hold.
         standard = squeezed(texts['native/docs/testing.md'])
-        for said in (f'the most fragments there may be ({FRAGMENTS})', f'the most functions with no example ({NO_EXAMPLE})', f'how many have none yet ({UNBACKED})'):
+        for said in (f'the most fragments there may be ({FRAGMENTS})', f'the most functions with no example ({NO_EXAMPLE})', f'have none yet ({UNBACKED})'):
             if said not in standard:
                 problems.append(f'native/docs/testing.md does not say {said!r}, which is what harness/check_docs.py holds')
     index = asked(alchem, ['syntax'])[1]
@@ -624,11 +628,84 @@ def squeezed(text):
     return ' '.join(text.split())
 
 
+def sentences(text):
+    """(start, end) of each sentence of a squeezed text. One ends at a full
+    stop before a space: a name may end in ! or ?."""
+    found, start = [], 0
+    for end in [m.end() for m in re.finditer(r'(?<![. ])\.(?= )', text)] + [len(text)]:
+        if text[start:end].strip():
+            found.append((start + (text[start:start + 1] == ' '), end))
+        start = end
+    return found
+
+
 def statements(data):
-    """(page, text) of each statement a claim is to back: the notes of the
-    syntax topics and the differences from Elixir."""
+    """(page, text) of what a claim can back: the notes of the syntax
+    topics, the descriptions alchem doc gives of modules and functions, and
+    the differences from Elixir."""
     found = [(f'syntax {topic[0]}', note) for topic in data['topics'] for note in topic[3]]
+    found += [(f'doc {module[0]}', module[2]) for module in data['modules']]
+    found += [(f'doc {function[0]}', function[4]) for function in data['functions']]
     return found + [('guide', line) for line in data['differences']]
+
+
+SENDS_ON = re.compile(r'See (also )?alchem (syntax|doc) \S+\.?')
+
+
+def unbacked(data, claimed):
+    """{page: its sentences with words that no phrase of a claim holds}. A
+    claim vouches for the words of its phrase, not for the ones around
+    them. (A sentence that only sends the reader on is not one: discover
+    follows it.)"""
+    bound = {}
+    for claim in claimed:
+        for page, phrases in claim.get('pages', {}).items():
+            bound.setdefault(page, []).extend(squeezed(phrase) for phrase in phrases)
+    found = {}
+    for page, text in statements(data):
+        text = squeezed(text)
+        words = {i for i, c in enumerate(text) if c.isalnum()}
+        for phrase in bound.get(page, []):
+            for m in re.finditer(re.escape(phrase), text) if phrase else ():
+                words -= set(range(m.start(), m.end()))
+        for start, end in sentences(text):
+            if not words.isdisjoint(range(start, end)) and not SENDS_ON.fullmatch(text[start:end]):
+                found.setdefault(page, []).append(text[start:end])
+    return found
+
+
+def held():
+    return json.loads(CLAIMS.read_text())
+
+
+def listed_unbacked():
+    return json.loads(UNBACKED_LIST.read_text())
+
+
+def unbacked_problems(data, claimed, known, allowed=None):
+    """The sentences no claim backs are the ones listed: another is new, or
+    its words changed, and comes with a program."""
+    allowed = UNBACKED if allowed is None else allowed
+    found = unbacked(data, claimed)
+    problems = []
+    for page in sorted(set(found) | set(known)):
+        now, then = found.get(page, []), known.get(page, [])
+        problems += [f'{page}: {text!r} is new or changed, and no claim of spec/doc-claims.json holds all of it: run the program it describes and add it as a claim' for text in now if text not in then]
+        problems += [f'{page}: {text!r} is listed in spec/doc-unbacked.json, and is gone or has a claim: strike it (--strike)' for text in then if text not in now]
+    count = sum(len(texts) for texts in known.values())
+    if count > allowed:
+        problems.append(f'{count} sentences are not held by a claim and UNBACKED allows {allowed}: back each new one with a program')
+    return problems
+
+
+def strike():
+    """Take out of the list the sentences that are gone or have a claim. It
+    adds none."""
+    found = unbacked(guide(), held())
+    kept = {page: [text for text in texts if text in found.get(page, [])] for page, texts in listed_unbacked().items()}
+    kept = {page: texts for page, texts in kept.items() if texts}
+    UNBACKED_LIST.write_text(json.dumps(kept, indent=1, ensure_ascii=False) + '\n')
+    return sum(len(texts) for texts in kept.values())
 
 
 def claim_problems(alchem, claim, data, said=None):
@@ -679,24 +756,18 @@ def elixir_problems(claim):
     return []
 
 
-def claims(alchem, data=None, listed=None, elixir=False, allowed=None):
-    """What the claims find wrong, and the statements none of them backs."""
+def claims(alchem, data=None, listed=None, known=None, elixir=False, allowed=None):
+    """What the claims find wrong, and how many sentences none of them backs."""
     data = data or guide()
-    listed = json.loads(CLAIMS.read_text()) if listed is None else listed
+    listed = held() if listed is None else listed
+    known = listed_unbacked() if known is None else known
     said = {'help': asked(alchem, ['help'])[1], 'guide': asked(alchem, ['agent-guide'])[1]}
     with ThreadPoolExecutor(os.cpu_count() or 4) as pool:
         problems = [problem for found in pool.map(lambda claim: claim_problems(alchem, claim, data, said), listed) for problem in found]
         if elixir:
             problems += [problem for found in pool.map(elixir_problems, [c for c in listed if c.get('elixir')]) for problem in found]
-    bound = {}
-    for claim in listed:
-        for page, phrases in claim.get('pages', {}).items():
-            bound.setdefault(page, []).extend(squeezed(phrase) for phrase in phrases)
-    unbacked = [f'{page}: {text}' for page, text in statements(data) if not any(phrase in squeezed(text) for phrase in bound.get(page, []))]
-    allowed = UNBACKED if allowed is None else allowed
-    if len(unbacked) > allowed:
-        problems.append(f'{len(unbacked)} statements of the syntax topics and the differences have no claim of spec/doc-claims.json behind them, and UNBACKED allows {allowed}: back each new one with a program')
-    return problems, unbacked
+    problems += unbacked_problems(data, listed, known, allowed)
+    return problems, sum(len(texts) for texts in known.values())
 
 
 def main():
@@ -705,8 +776,11 @@ def main():
     parser.add_argument('--only', choices=('examples', 'commands', 'discover', 'claims'))
     parser.add_argument('--page')
     parser.add_argument('--elixir', action='store_true', help='also give Elixir the claims and scripts that are Elixir programs')
-    parser.add_argument('--unbacked', action='store_true', help='list the statements no claim backs')
+    parser.add_argument('--strike', action='store_true', help='take the sentences that are gone or have a claim out of spec/doc-unbacked.json, and check nothing')
     args = parser.parse_args()
+    if args.strike:
+        print(f'{strike()} sentences not held by a claim; set UNBACKED and docs/testing.md to it')
+        return
     alchem = args.alchem.resolve()
     failed = []
     if args.only in (None, 'examples'):
@@ -723,13 +797,12 @@ def main():
         data = guide()
         print(f'discover: {len(data["topics"])} topics, {len(data["modules"])} modules and {len(data["functions"])} functions listed by their indexes, {len(pages())} pages linked, {len(FINDABLE)} features named where a reader starts; {len(problems)} wrong', flush=True)
     if args.only in (None, 'claims') and not args.page:
-        problems, unbacked = claims(alchem, elixir=args.elixir)
+        problems, left = claims(alchem, elixir=args.elixir)
         failed += problems
-        listed = json.loads(CLAIMS.read_text())
-        print(f'claims: {len(listed)} statements held by a program each{", " + str(sum(1 for c in listed if c.get("elixir"))) + " of them by Elixir too" if args.elixir else ""}; {len(unbacked)} statements of the topics not backed yet (at most {UNBACKED}); {len(problems)} wrong', flush=True)
-        if args.unbacked:
-            for line in unbacked:
-                print('UNBACKED ' + line)
+        listed = held()
+        by_elixir = f', {sum(1 for c in listed if c.get("elixir"))} of them by Elixir too' if args.elixir else ''
+        total = sum(len(sentences(squeezed(text))) for _, text in statements(guide()))
+        print(f'claims: {len(listed)} statements held by a program each{by_elixir}; {left} of the {total} sentences of the built-in documentation are not wholly held by one (at most {UNBACKED}); {len(problems)} wrong', flush=True)
     for line in failed:
         print('FAIL ' + line)
     sys.exit(1 if failed else 0)

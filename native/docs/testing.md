@@ -388,13 +388,19 @@ python3 harness/check_docs_test.py build/dev/alchem
   what the program prints, the refusal, or the failure. A phrase that
   leaves its page fails, and so does a program that stops giving its
   answer, naming the pages to correct. A claim marked `elixir` is given
-  to Elixir too, which must print the same. Each note of a syntax topic
-  and each difference from Elixir is to have one: `UNBACKED` is how
-  many have none yet (42) and only comes down, so a new statement comes
-  with its program.
+  to Elixir too, which must print the same.
+- **New sentences.** A claim holds the words of its phrase and no
+  others. `spec/doc-unbacked.json` lists the sentences of the syntax
+  topics, of the `alchem doc` descriptions and of the differences from
+  Elixir that claims do not wholly hold: so many have none yet (1945),
+  or one for a part. The list and `UNBACKED` only come down. A sentence
+  that is new, or whose words change, is not on the list and fails
+  until claims hold all of it, so what is written from now on comes with
+  its program. `check_docs.py build/dev/alchem --strike` takes out the
+  sentences that are gone or held, and adds none.
 - `harness/check_docs_test.py` gives each check a seeded defect, which
   it must report: a wrong value, an undocumented flag, a missing entry,
-  a broken link, a phrase that left its page.
+  a broken link, a phrase that left its page, a sentence with no program.
 - The **Documentation** job runs both on every pull request that runs
   the gates, since a change to the compiler, the library or the tools
   can make a page stale, and by itself on a pull request that changes
@@ -402,7 +408,10 @@ python3 harness/check_docs_test.py build/dev/alchem
   `elixir_parity` holds the library's examples to Elixir's recorded
   answers, and `commands` holds what the commands print to its
   recording.
-- No check reads the prose between the claims. Say only what you ran.
+- A listed sentence is not checked: nothing says when a change to
+  behaviour makes it wrong, nor when a page leaves out what a change
+  added. The written pages' prose has no list. Say only what you ran,
+  and read the pages of what you change.
 
 After a change to `spec/guide.json`, run `python3
 scripts/generate-guide-data.py`, rebuild `build/dev/alchem`, and run

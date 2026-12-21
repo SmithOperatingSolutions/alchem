@@ -156,33 +156,82 @@ def discover(alchem):
 
 
 def claims(alchem):
-    data = docs.guide()
-    listed = [{'claim': 'nil is a value', 'pages': {'syntax values': ['nil is a value, as in Elixir']},
+    listed = [{'claim': 'nil is a value', 'pages': {'syntax values': ['nil is a value, as in Elixir'], 'doc Map.get': ['The value of a key, or nil when the key is absent']},
                'program': 'IO.inspect(Map.get(%{"a" => 1}, "z"))\n', 'prints': 'nil\n', 'elixir': True}]
-    unbacked = len(docs.statements(data)) - 1
-    assert docs.claims(alchem, data, listed, allowed=unbacked)[0] == []
+    data = {'topics': [['values', 'Basics', 'Values.', ['nil is a value, as in Elixir. A float has a point.'], [], []]],
+            'functions': [['Map.get', 'Map', ['Map.get(map[k,v], k) -> option[v]'], [], 'The value of a key, or nil when the key is absent. The map is not changed.', '']],
+            'modules': [['Map', 'Collections', 'Maps from keys to values.']], 'differences': []}
+    known = {'syntax values': ['A float has a point.'], 'doc Map.get': ['The map is not changed.'], 'doc Map': ['Maps from keys to values.']}
+
+    def found(claim=None, table=None, listing=None, **more):
+        return docs.claims(alchem, table or data, listed if claim is None else [claim], known=known if listing is None else listing, **dict({'allowed': 3}, **more))[0]
 
     def seeded(**change):
-        return docs.claims(alchem, data, [dict(listed[0], **change)], allowed=unbacked)[0]
+        return found(dict(listed[0], **change))
 
+    assert found() == [], found()
     # The page no longer says it; the page is none.
     assert has(seeded(pages={'syntax values': ['There is no nil']}), "syntax values no longer says 'There is no nil'")
-    assert has(seeded(pages={'syntax nowhere': ['nil is a value']}), 'syntax nowhere is no page') or has(seeded(pages={'syntax nowhere': ['nil is a value']}), 'no longer says')
+    assert has(seeded(pages={'syntax nowhere': ['nil is a value']}), 'syntax nowhere')
     assert has(seeded(pages={}), 'names no page')
     # The program no longer gives the answer.
     assert has(seeded(prints='none\n'), "prints 'nil\\n', not 'none\\n'")
     assert has(seeded(program='IO.inspect(1 < "a")\n'), 'status 1')
-    assert has(docs.claims(alchem, data, [{'claim': 'refused', 'pages': listed[0]['pages'], 'program': 'x = 1\n', 'refused': 'never'}], allowed=unbacked)[0], 'is to be refused')
-    assert has(docs.claims(alchem, data, [{'claim': 'fails', 'pages': listed[0]['pages'], 'program': 'x = 1\n', 'fails': 'never'}], allowed=unbacked)[0], 'is to fail')
-    assert docs.claims(alchem, data, [{'claim': 'fails', 'pages': listed[0]['pages'], 'program': 'x = div(1, 0)\n', 'fails': 'division by zero'}], allowed=unbacked)[0] == []
-    # A statement no claim backs, past the most allowed.
-    assert has(docs.claims(alchem, data, listed, allowed=unbacked - 1)[0], 'have no claim of spec/doc-claims.json behind them')
+    pages = listed[0]['pages']
+    assert has(found({'claim': 'refused', 'pages': pages, 'program': 'x = 1\n', 'refused': 'never'}), 'is to be refused')
+    assert has(found({'claim': 'fails', 'pages': pages, 'program': 'x = 1\n', 'fails': 'never'}), 'is to fail')
+    assert found({'claim': 'fails', 'pages': pages, 'program': 'x = div(1, 0)\n', 'fails': 'division by zero'}) == []
+
+    # A sentence no claim touches and the list does not hold: a new one, or
+    # one whose words changed, beside a claimed one, in the description of
+    # a function and in that of a module. The claim's own sentence does not
+    # vouch for the ones around it.
+    def edited(change):
+        table = copy.deepcopy(data)
+        change(table)
+        return found(table=table)
+
+    problems = edited(lambda t: t['topics'][0][3].__setitem__(0, 'nil is a value, as in Elixir. There is no nil. A float has a point.'))
+    assert has(problems, "syntax values: 'There is no nil.' is new or changed"), problems
+    problems = edited(lambda t: t['functions'][0].__setitem__(4, 'The value of a key, or nil when the key is absent. The map is changed.'))
+    assert has(problems, "doc Map.get: 'The map is changed.' is new or changed"), problems
+    assert has(problems, "doc Map.get: 'The map is not changed.' is listed"), problems
+    problems = edited(lambda t: t['modules'][0].__setitem__(2, 'Maps from strings.'))
+    assert has(problems, "doc Map: 'Maps from strings.' is new or changed"), problems
+    # A claim holds the words of its phrase, not the rest of the sentence.
+    problems = edited(lambda t: t['topics'][0][3].__setitem__(0, 'There is a none, though nil is a value, as in Elixir. A float has a point.'))
+    assert has(problems, "syntax values: 'There is a none, though nil is a value, as in Elixir.' is new or changed"), problems
+    # A sentence that only sends the reader on is held by the references.
+    assert edited(lambda t: t['topics'][0][3].append('See alchem doc Map.')) == []
+    # A difference from Elixir is one too.
+    assert has(edited(lambda t: t['differences'].append('Nothing is as in Elixir.')), "guide: 'Nothing is as in Elixir.' is new or changed")
+    # A sentence with a claim is struck from the list, and the list is no
+    # longer than allowed.
+    problems = found(listing=dict(known, **{'syntax values': ['A float has a point.', 'nil is a value, as in Elixir.']}), allowed=4)
+    assert has(problems, "syntax values: 'nil is a value, as in Elixir.' is listed"), problems
+    assert has(found(allowed=2), '3 sentences are not held by a claim and UNBACKED allows 2'), found(allowed=2)
+    # The pages as they stand: each finding this standard began with, put
+    # back, is reported.
+    guide = docs.guide()
+    assert docs.unbacked_problems(guide, docs.held(), docs.listed_unbacked()) == []
+    table = copy.deepcopy(guide)
+    notes = [t for t in table['topics'] if t[0] == 'values'][0][3]
+    notes[:] = [note.replace('nil is a value, as in Elixir', 'There is no nil') for note in notes]
+    assert has(docs.unbacked_problems(table, docs.held(), docs.listed_unbacked()), "syntax values: 'There is no nil: ")
+    for page, said in (('values', 'There is no nil.'), ('operators', '&& and || take booleans.')):
+        table = copy.deepcopy(guide)
+        [t for t in table['topics'] if t[0] == page][0][3].append(said)
+        assert has(docs.unbacked_problems(table, docs.held(), docs.listed_unbacked()), f'syntax {page}: {said!r} is new or changed')
+    table = copy.deepcopy(guide)
+    [f for f in table['functions'] if f[0] == 'JSON.encode'][0][4] = 'Writes any value as JSON.'
+    assert has(docs.unbacked_problems(table, docs.held(), docs.listed_unbacked()), "doc JSON.encode: 'Writes any value as JSON.' is new or changed")
+
     # Elixir answers a claim marked as its program too.
     if shutil.which('elixir'):
-        assert docs.claims(alchem, data, listed, elixir=True, allowed=unbacked)[0] == []
+        assert found(elixir=True) == []
         other = dict(listed[0], program='IO.inspect(7 % 2)\n', prints='1\n')
-        assert has(docs.claims(alchem, data, [other], elixir=True, allowed=unbacked)[0], 'Elixir gives status 1')
-        assert docs.claims(alchem, data, [other], allowed=unbacked)[0] == []
+        assert has(found(other, elixir=True), 'Elixir gives status 1')
+        assert found(other) == []
 
 
 def main():
