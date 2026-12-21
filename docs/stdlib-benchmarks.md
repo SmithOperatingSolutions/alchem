@@ -1,6 +1,6 @@
 # Standard library benchmarks
 
-> **History.** This suite was run by the harness of the first implementation, a compiler written in Go, beside Go baselines; the harness and the Go programs were removed with it. The commands below no longer run.
+> **History.** This suite was run by the harness of the first implementation, a compiler written in Go, beside Go baselines; the harness, the Go programs and `benchmarks/baseline.json` were removed with it. The commands below no longer run; the text is as it was written.
 
 The standard library suite measures 193 operations across `Enum`, `Stream`, `Map`, `MapSet`, `List`, `String`, `Regex`, `Integer`, `Float`, `JSON`, the calendar types, `for`, `try`, `with`, processes, `Server`, `Agent` and `Task`. Every case exists three times: in Alchem, in Elixir as the baseline, and in hand-written Go as the ceiling. The whole-program workloads described in [benchmarks](benchmarks.md) are run by the same command.
 

@@ -27,8 +27,9 @@ by its x86-64 registers. `check.sh`
 stops at once on emulated x86-64 rather than report failures that are not
 the change's (`ALCHEM_CHECK_EMULATED=1` runs it anyway).
 
-`scripts/check.sh` runs what the pull request jobs *x86-64* and *Derived
-files* of `.github/workflows/native.yml` run, with their settings:
+`scripts/check.sh` runs what the pull request jobs *Gates without Go or
+Rust* (the x86-64 gates, in two parts) and *Derived files* of
+`.github/workflows/native.yml` run, with their settings:
 
 1. the fixpoint from the pinned release (A1 = A2) and the gates
    (`verify-quick.py --jobs 4`, 14 GiB a gate), which compare with answers
@@ -47,9 +48,9 @@ container. A change to `check.sh` or to those jobs is made to both.
 | ARM64 | pull requests | CI runs `verify-quick.py arm64` on an ARM64 runner; on a Mac, `bash scripts/verify-arm64.sh` runs the ARM64 compiler's gates in a native ARM64 container |
 | macOS ARM64, 4 parts | pull requests | `python3 scripts/verify-darwin.py build/dev/alchem-compiler-macos` on a Mac, after building it ([README](../README.md#macos-arm64)) |
 | Windows x64 | pull requests | on Windows only ([spec/windows.md](../spec/windows.md)) |
-| Gates without Go or Rust | pull requests | the quick gates, with no `go`, `cargo` or `rustc` on the path (below) |
-| Fuzzing | nightly, on request; the gate `fuzz` on pull requests | `fuzz-compiler.py build/dev/A2 COUNT --seed S` (`.github/workflows/search.yml`) |
-| Random search | nightly, on request | `generate-program-cases.py build/dev/alchem --elixir COUNT --seed S` (`.github/workflows/search.yml`) |
+| Gates without Go or Rust, 2 parts | pull requests | the gates on x86-64: `bash scripts/check.sh` |
+| Random search: Take or refuse | nightly, on request; the gate `fuzz` on pull requests | `fuzz-compiler.py build/dev/A2 COUNT --seed S` (`.github/workflows/search.yml`) |
+| Random search: Search | nightly, on request | `generate-program-cases.py build/dev/alchem --elixir COUNT --seed S` (`.github/workflows/search.yml`) |
 
 A pull request whose inputs passed these jobs before is not checked again
 (`.github/scripts/native-verified.sh`).
@@ -276,7 +277,7 @@ gate's share of the processors; a gate run alone takes every processor.
 `harness/` reaches the gates that import it, at any depth, and a file of
 `harness/` or a folder of `tests/` the gates that name it. A change to the
 compiler, the library, the tools or anything else reaches every gate, and
-then all are run. A pull request runs them all, but for the four [run
+then all are run. A pull request runs them all, but for the five [run
 where their files changed](#gates-run-where-their-files-changed).
 
 ## Emulation

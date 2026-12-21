@@ -3,14 +3,33 @@
 Tests live in files whose names end in `_test.alc`. A test file is a module with `test` blocks in place of `main`; it imports the modules it tests.
 
 ```elixir
+# cart.alc
+defmodule Cart do
+  def total(prices: list[integer]): integer do
+    Enum.sum(prices)
+  end
+
+  def discount(amount: integer, percent: integer): integer do
+    if percent < 0 or percent > 100 do
+      raise "percent must be between 0 and 100"
+    end
+
+    amount - div(amount * percent, 100)
+  end
+end
+
 defmodule CartTest do
-  import "../lib/cart.alc"
+  import "cart.alc"
+
+  def basket(): list[integer] do
+    [600, 950]
+  end
 
   setup do
     File.mkdir_p("tmp")
   end
 
-  test "totals price times quantity" do
+  test "totals the prices" do
     assert(Cart.total(basket()) == 1550)
   end
 
@@ -42,7 +61,7 @@ alchem test --seed 230331 --cover --cover-min 80 examples/testing
 - `describe "name" do ... end` groups tests, and describes nest up to 16 deep. A test is reported under every describe around it: `test discount at the limits rejects a percentage out of range`.
 - `setup_all do ... end` runs once before the file's tests; see Context below.
 - `setup do ... end` runs before each test it applies to: every test in the file when written at the top level, and every test inside the describe that contains it, however deeply nested. Setups run outermost first, then in the order written. A setup that fails fails the test.
-- A test file may also define ordinary functions, as helpers. It cannot define `main`.
+- A test file may also define ordinary functions, as helpers. It cannot define `main` (`a module with tests cannot define main; the test runner is the entry point`).
 
 Each test runs in its own process, so a failure in one cannot affect the next, and a test that runs longer than `--timeout` (30 seconds by default) is stopped and reported. Tests in a file run one after another.
 
@@ -51,16 +70,24 @@ Each test runs in its own process, so a failure in one cannot affect the next, a
 A setup block's last expression is the context it provides. The setup blocks and tests beneath it receive that context by naming a parameter, a pattern after `setup`, or after the test's name and a comma:
 
 ```elixir
-setup_all do
-  Database.connect()
-end
+defmodule UsersTest do
+  struct Context do
+    store: map[integer, string]
+    user: integer
+  end
 
-setup connection do
-  %Context{connection: connection, user: insert_user(connection)}
-end
+  setup_all do
+    %{1 => "ada"}
+  end
 
-test "finds the user", %Context{connection: connection, user: user} do
-  assert(Users.find(connection, user.id) == some(user))
+  setup store do
+    %Context{store: Map.put(store, 2, "bob"), user: 2}
+  end
+
+  test "finds the user", %Context{store: store, user: user} do
+    assert(Map.get(store, user) == "bob")
+    assert(Map.get(store, 1) == "ada")
+  end
 end
 ```
 
@@ -72,21 +99,29 @@ end
 ## Tags
 
 ```elixir
-@moduletag "unit"
+defmodule CatalogueTest do
+  @moduletag "unit"
 
-@tag "slow"
-test "imports the whole catalogue" do ... end
+  @tag "slow"
+  test "imports the whole catalogue" do
+    assert(Enum.count(1..1000) == 1000)
+  end
 
-@tag "db"
-describe "persistence" do ... end
+  @tag "db"
+  describe "persistence" do
+    test "keeps what it stored" do
+      assert(Map.get(%{1 => "tea"}, 1) == "tea")
+    end
+  end
+
+  @tag kind: :db, owner: "ada"
+  test "stores an order" do
+    assert(Map.put(%{}, 1, "tea") == %{1 => "tea"})
+  end
+end
 ```
 
-`@tag` marks the test or describe that follows, a describe passing its tags to everything inside it, `@describetag` marks the describe that follows, and `@moduletag` marks every test in the file. A tag is a name, `"slow"` or `:slow`, or names with values:
-
-```elixir
-@tag kind: :db, owner: "ada"
-test "stores an order" do ... end
-```
+`@tag` marks the test or describe that follows, a describe passing its tags to everything inside it, `@describetag` marks the describe that follows, and `@moduletag` marks every test in the file. A tag is a name, `"slow"` or `:slow`, or names with values, as `kind: :db, owner: "ada"` above.
 
 `--tag slow,db` runs only tests carrying one of those tags and `--exclude slow` leaves them out. A name alone matches the tag with any value, and `name:value` only that value: `--tag kind:db`. A test tagged `skip`, or `skip: "reason"`, does not run unless `--tag skip` asks for it. `@tag timeout: 500` gives one test its own time limit in milliseconds, and `timeout: :infinity` none.
 
@@ -109,7 +144,7 @@ end
 Generators come from the `Gen` module: `integer` with or without bounds, `positive_integer`, `float`, `boolean`, `string` of a kind of character, `list_of`, `map_of`, `tuple`, `member_of`, `one_of`, `constant`, and `map`, `filter`, `bind` and `resize` to build others; `Gen.sample(generator, n)` shows what one makes. A generator may use what the ones before it bound, and a condition among them drops the values that fail it. Values grow with each run: 100 runs unless `max_runs:` or `ALCHEM_PROPERTY_RUNS` says otherwise. They come from the test seed, so `alchem test --seed N` repeats a failure, which reports the shrunk value:
 
 ```
-property failed after 4 of 100 runs; smallest failing value, after 31 shrinking steps:
+property failed after 8 of 100 runs; smallest failing value, after 37 shrinking steps:
 {[0, 0, 0], 5}
 assertion failed
 ```
@@ -119,23 +154,32 @@ assertion failed
 `doctest Module` in a test file turns the examples in that module's documentation into tests. Documentation is the `@doc` string above a function; an example is a line starting with `alx>`, continued by lines starting with `...>`, followed by the value it should equal:
 
 ```elixir
-@doc """
-Doubles a number.
+# calc.alc
+defmodule Calc do
+  @doc """
+  Doubles a number.
 
-    alx> Calc.double(4)
-    8
-    alx> n = Calc.double(1)
-    alx> Calc.double(n)
-    4
-"""
-def double(n: integer): integer do
-  n * 2
+      alx> Calc.double(4)
+      8
+      alx> n = Calc.double(1)
+      alx> Calc.double(n)
+      4
+  """
+  def double(n: integer): integer do
+    n * 2
+  end
+end
+
+defmodule CalcTest do
+  import "calc.alc"
+
+  doctest Calc
 end
 ```
 
 Comments are not documentation: an `alx>` line in a `#` comment is not run. `alchem doc calc.alc` prints a file's documentation, and the examples the compiler shows for its own library (`alchem doc Enum.map`) are checked the same way.
 
-Each documented function becomes one test, `doctest Calc.double/1`, in which the examples run in order and share their bindings. An example with no result line is simply run. Calls must be qualified, as from any other module, and the module must be imported by the test file. The expected value is compared with `==`, so it must be of a type that supports equality.
+Each documented function becomes one test, `test doctest Calc.double/1`, in which the examples run in order and share their bindings. An example with no result line is simply run. Calls must be qualified, as from any other module, and the module must be imported by the test file. The expected value is compared with `==`, so it must be of a type that supports equality.
 
 ## Assertions
 
@@ -143,7 +187,7 @@ Each documented function becomes one test, `doctest Calc.double/1`, in which the
 | --- | --- |
 | `assert(condition)` | the condition is true |
 | `refute(condition)` | the condition is false |
-| `assert_raise(text, fn -> ... end)` | the function fails with a reason containing `text` |
+| `assert_raise(text, fn -> ... end)` | the function fails with a reason containing `text`; `assert_raise(ArithmeticError, fn -> ... end)` names the exception instead, as ExUnit's |
 | `assert_in_delta(a, b, delta)` | two floats differ by at most `delta` |
 | `flunk(message)` | never; fails with the message |
 | `assert_receive(self, pattern)` | a message matching the pattern is in the test's own mailbox or arrives within the wait; a third argument sets the wait in milliseconds and a fourth replaces the first line of the failure |
@@ -155,7 +199,7 @@ Two helpers work with any assertion. `capture_io(fn -> ... end)` runs the functi
 ```
   1) test worker reports (WorkerTest)
      worker_test.alc:12:5: no message matching the pattern arrived within 100ms
-          pattern: {^wanted, n} when (n > 3)
+          pattern: {^wanted, n} when n > 3
           pinned:  wanted = "b"
           mailbox: {"a", 1}, {"a", 2}
 ```
@@ -165,12 +209,25 @@ Unlike ExUnit, the process is named, because a mailbox has a type; a name the pa
 A test may call `Process.self` to get a mailbox for `assert_receive`:
 
 ```elixir
-test "worker replies" do
-  me: pid[string] = Process.self(4)
-  on_exit(fn -> File.rm!("worker.log") end)
-  Worker.start(me)
-  assert_receive(me, "ready")
-  assert(capture_io(fn -> Worker.report() end) == "1 job\n")
+defmodule WorkerTest do
+  def start(parent: pid[string]): pid[string] do
+    Process.spawn(
+      fn(_self: pid[string]): integer do
+        File.write!("worker.log", "started")
+        Process.send(parent, "ready", 100)
+        0
+      end,
+      1
+    )
+  end
+
+  test "worker replies" do
+    me: pid[string] = Process.self(4)
+    on_exit(fn -> File.rm!("worker.log") end)
+    start(me)
+    assert_receive(me, "ready")
+    assert(capture_io(fn -> IO.puts("1 job") end) == "1 job\n")
+  end
 end
 ```
 
@@ -188,7 +245,7 @@ In a test file a failed `assert` reports the expression, and for a comparison bo
 
 ## Seeds
 
-Test files run in a random order, and so do the tests inside each. Every run ends by printing `Randomized with seed N`. Passing `--seed N` repeats that run exactly: the same order, and the same values from `Enum.random`, `Enum.shuffle` and `Enum.take_random`, which are seeded from it. A failure that depends on order or on a random value can therefore be reproduced from the seed its run printed.
+Test files run in a random order, and so do the tests inside each. Every run ends by printing `Randomized with seed N`. Passing `--seed N` repeats that run's order and the values its properties generate, so a failure that depends on order or on a generated value can be reproduced from the seed its run printed. The values of `Enum.random`, `Enum.shuffle` and `Enum.take_random` are not repeated: they are seeded afresh in each run.
 
 ## Options
 
@@ -201,9 +258,10 @@ Test files run in a random order, and so do the tests inside each. Every run end
 | `--trace` | print each test with its duration instead of a dot |
 | `--max-failures N` | stop each test file after `N` failures; the tests not run are counted as skipped |
 | `--timeout d` | the limit for one test, such as `5s` |
-| `--jobs N` | compile and run `N` test files at once; one per processor by default, and `1` runs them one at a time. The output is in the same order either way. With `--trace` or `--max-failures`, whose output and stop follow that order, the files run one at a time |
+| `--jobs N` | accepted for the commands that pass it; the test files run one after another whatever `N` is, and the output is in the same order |
 | `--receive-timeout d` | how long `assert_receive` and `refute_receive` wait when a test gives no timeout; `100ms` by default |
 | `--cover` | report line coverage |
+| `--cover-functions` | report coverage and, for each file, how many of its functions ran and the names of those that did not |
 | `--cover-min P` | with `--cover`, fail when total coverage is below `P` percent |
 
 The command exits with status 1 when a test fails, a test file does not compile, or coverage is below the minimum.
@@ -219,7 +277,7 @@ Percentage | File
 -----------|--------------------------
      75.0% | Total
 
-examples/testing/lib/cart.alc: lines not run: 31, 36-37
+examples/testing/lib/cart.alc: lines not run: 32, 37-38
 ```
 
 Only files imported by a test file appear: a module no test imports is not in the report at all, rather than at 0%. The test files themselves are not counted. A line counts as run when any statement starting on it ran, so one line holding an `if` with both branches is covered by either branch.

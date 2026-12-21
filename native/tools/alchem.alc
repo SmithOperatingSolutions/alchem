@@ -46,10 +46,9 @@ defmodule AlchemCommand do
   # whatever the signal (System.cmd gives -1 for each); -jobs is read and
   # the files run one after another, which prints the same.
   #
-  # Not in the pinned command at all: -cover-functions (the usage keeps the
-  # pinned command's text) is -cover with, after its table, how many
-  # functions of each file ran and those none of whose lines ran
-  # (function_report).
+  # Not in the pinned command at all: -cover-functions is -cover with,
+  # after its table, how many functions of each file ran and those none of
+  # whose lines ran (function_report).
 
   struct Settings do
     cover: boolean
@@ -71,19 +70,15 @@ defmodule AlchemCommand do
     rest: list[string]
   end
 
+  # What alchem test -h prints: the command's entry in the guide's table,
+  # which also names the flags read here (known).
   def usage(): string do
-    "Usage of test:\n" <>
-    "  -cover\n    \treport line coverage of the code under test\n" <>
-    "  -cover-min float\n    \tfail if total coverage is below this percentage\n" <>
-    "  -exclude string\n    \tleave out tests carrying one of these comma-separated tags\n" <>
-    "  -jobs int\n    \ttest files compiled and run at once; 0 means one per processor\n" <>
-    "  -max-failures int\n    \tstop a test file after this many failures\n" <>
-    "  -only string\n    \trun only tests whose name or module contains this text\n" <>
-    "  -receive-timeout duration\n    \thow long assert_receive and refute_receive wait by default (default 100ms)\n" <>
-    "  -seed uint\n    \tseed for test order and random values; 0 picks one\n" <>
-    "  -tag string\n    \trun only tests carrying one of these comma-separated tags\n" <>
-    "  -timeout duration\n    \tdeadline for one fixture, or one test (default 30s)\n" <>
-    "  -trace\n    \tprint each test with its duration\n"
+    AlchemGuide.help("test")
+  end
+
+  # The flags the usage names, and -child, which alchem test gives itself.
+  def known(): list[tuple[string, string]] do
+    AlchemGuide.flags_of("test") ++ [{"child", "string"}]
   end
 
   def defaults(): Settings do
@@ -238,7 +233,8 @@ defmodule AlchemCommand do
               name = hd(parts)
               valued = length(parts) > 1
               value = Enum.join(tl(parts), "=")
-              if name == "cover" or name == "cover-functions" or name == "trace" do
+              kinds = Enum.filter(known(), fn {flag, _} -> flag == name end)
+              if kinds != [] and elem(hd(kinds), 1) == "" do
                 if not valued do flags(rest, switch(s, name, true)) else
                   case truth(value) do
                     ok(on) -> flags(rest, switch(s, name, on))
@@ -246,7 +242,7 @@ defmodule AlchemCommand do
                   end
                 end
               else
-                if not (name in ["cover-min", "exclude", "jobs", "max-failures", "only", "receive-timeout", "seed", "tag", "timeout", "child"]) do
+                if kinds == [] do
                   if name == "help" or name == "h" do failed(s, "help") else failed(s, "flag provided but not defined: -" <> name) end
                 else
                   if not valued and rest == [] do failed(s, "flag needs an argument: -" <> name) else
@@ -1756,6 +1752,14 @@ defmodule AlchemCommand do
     end
   end
 
+  # alchem lsp: the server, once -h or a flag it does not take is answered
+  # as every command answers one.
+  def lsp_command(args: list[string]): integer do
+    nothing: map[string, string] = %{}
+    {status, _, _} = AlchemGuide.parsed("lsp", args, nothing)
+    if status >= 0 do status else AlchemLsp.run(fn(path: string): string do check_problem(path, false) end) end
+  end
+
   # build, run, check and new once their flags are read as the pinned
   # command reads them: a flag it does not take, a value that is not of its
   # kind and -h print what it prints, with its status.
@@ -1783,13 +1787,22 @@ defmodule AlchemCommand do
       ["new" | rest] -> flagged("new", rest)
       ["alx" | rest] -> alx_command(rest)
       ["fmt" | rest] -> fmt_command(rest)
-      ["lsp" | _] -> AlchemLsp.run(fn(path: string): string do check_problem(path, false) end)
+      ["lsp" | rest] -> lsp_command(rest)
       [] -> complain(String.trim_trailing(AlchemGuide.usage(), "\n"), 2)
       ["--version" | _] -> AlchemGuide.run("version", [])
       [command | rest] ->
         if command in ["help", "-h", "--help"] do
-          IO.write(AlchemGuide.usage())
-          0
+          # alchem help COMMAND is what COMMAND -h prints.
+          case rest do
+            [name] ->
+              if AlchemGuide.command?(name) do
+                IO.write(AlchemGuide.help(name))
+                0
+              else complain("unknown command: " <> name <> "\n\n" <> String.trim_trailing(AlchemGuide.usage(), "\n"), 2) end
+            _ ->
+              IO.write(AlchemGuide.usage())
+              0
+          end
         else
           if AlchemGuide.documents?(command) do AlchemGuide.run(command, rest) else
             # The pinned command's other commands are not in this one yet.

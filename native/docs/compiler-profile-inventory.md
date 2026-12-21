@@ -1,6 +1,6 @@
 # Self-hosting profile closure inventory
 
-> **History.** Written while Go and Rust still made the seed; the seed is gone.
+> **History.** Written in November 2026, while Go and Rust still made the seed; the seed is gone. The sizes, counts, bounds and hashes below are those of that time: the compiler's source is now about 3.9 MB ([architecture](architecture.md)).
 
 The current assembled compiler distribution is 89,611 UTF-8 bytes and 305
 functions including native_compile and the compatibility main. The pinned

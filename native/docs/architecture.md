@@ -24,7 +24,7 @@ does and where it still differs from Elixir.
 
 The compiler's source is the files of `implementations/alchem` put together
 into one module by `scripts/bootstrap-alchem-compiler.py` (`source_text`):
-about 2.9 MB and 4,000 functions. The compiler compiles from the source
+about 3.9 MB and 4,700 functions. The compiler compiles from the source
 bytes as it reads them. It keeps no syntax tree: each function is parsed,
 checked and turned into machine code in one pass, and the image is laid out
 when every function is known.
@@ -79,9 +79,7 @@ The library reaches the system through a handful of primitives, the module
 with its arguments, the address of a string, reads and writes of memory
 ([spec/alchem-system.md](../spec/alchem-system.md)). Files, directories,
 the environment, external programs, sockets and time are written in Alchem
-over them (`library/File.alc`, `System.alc`, `TCP.alc`, `Sys.alc`),
-following the Go runtime call by call so that results and error texts are
-the same.
+over them (`library/File.alc`, `System.alc`, `TCP.alc`, `Sys.alc`).
 
 The library is one for every system. A function that must differ has a
 branch for the system, and a program carries only the branches of the
@@ -100,7 +98,7 @@ functions it uses.
   operations the compiler gives the library
   ([spec/alchem-processes.md](../spec/alchem-processes.md)). A program that
   uses none of the process modules holds none of this.
-- **Failures as the Go runtime reports them**: the status, the message and
+- **Failures with their place**: the status, the message and
   the trace with each frame's file and line
   ([spec/alchem-failures.md](../spec/alchem-failures.md),
   [spec/alchem-traces.md](../spec/alchem-traces.md)).
@@ -116,9 +114,9 @@ project of files into that source and gives a person the messages:
 1. **The bundler** follows the imports of the entry file and writes every
    module once, with a header that says which file each line came from, so
    a failing program names its file and line. Packages are fetched and
-   locked without Go ([spec/alchem-modules.md](../spec/alchem-modules.md)).
-2. **The front end** reads each file as the Go front end does: its lexer's
-   tokens, its parser's tree, the checker's messages with line and column
+   locked by `alchem` itself ([spec/alchem-modules.md](../spec/alchem-modules.md)).
+2. **The front end** reads each file: the lexer's tokens, the parser's
+   tree, the checker's messages with line and column
    ([spec/alchem-front-end.md](../spec/alchem-front-end.md)). `alchem check`,
    `alchem fmt` and the language server are built on it.
 3. **The compiler** is inside `alchem` as an ordinary module, the same

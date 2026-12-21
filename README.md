@@ -6,7 +6,7 @@ Alchem is experimental. A typical Elixir program compiles as it is written; wher
 
 Alchem explores expressive functional syntax, message-passing concurrency and OTP-inspired supervision. Its compiler is written in Alchem and makes executables itself, with no other toolchain ([native/](native/README.md)); it is checked against Elixir's answers. It is not Elixir or a BEAM implementation.
 
-**Status:** Experimental working compiler. Supports typed functions and closures, collections, immutable bindings, arithmetic/booleans, conditionals and guarded pattern matching, list operations and maps, pipes, output, assertions, multi-file modules, typed processes with bounded mailboxes, supervision trees, pin patterns, `List`/`Map`/`String` operations, integer conversion, a clock, and formatting/diagnostic tooling.
+**Status:** Experimental working compiler. Supports typed functions and closures, collections, immutable values, arithmetic/booleans, conditionals and guarded pattern matching, list operations and maps, pipes, output, assertions, multi-file modules, typed processes with bounded mailboxes, supervision trees, pin patterns, `List`/`Map`/`String` operations, integer conversion, a clock, and formatting/diagnostic tooling.
 
 ## Install
 
@@ -24,7 +24,7 @@ irm https://raw.githubusercontent.com/SmithOperatingSolutions/alchem/main/instal
 
 The scripts install the latest release, after checking it against the release's checksums, into `~/.local/bin` or `%LOCALAPPDATA%\Programs\alchem`; `ALCHEM_VERSION` and `ALCHEM_INSTALL_DIR` choose another release or place.
 
-A release is for Linux on x64 and ARM64, macOS on Apple silicon and Windows on x64 (on ARM64 the x64 program is installed, which Windows runs). The installed `alchem` compiles programs itself: it needs no Go and downloads nothing. The releases up to v0.3.11 are of the `alchem` written in Go, which also ran on macOS on Intel; `ALCHEM_VERSION=v0.3.11` installs the last of them. `extern`, which bound a function to a Go function, is out of the language ([what replaces it](docs/interop.md)).
+A release is for Linux on x64 and ARM64, macOS on Apple silicon and Windows on x64 (on ARM64 the x64 program is installed, which Windows runs). The installed `alchem` compiles programs itself, with no other toolchain. The releases up to v0.3.11 are of an earlier implementation with an earlier form of the language, which also ran on macOS on Intel; `ALCHEM_VERSION=v0.3.11` installs the last of them. `extern` is out of the language ([what replaces it](docs/interop.md)).
 
 With Homebrew, this repository is a tap:
 
@@ -53,6 +53,10 @@ defmodule Hello do
 end
 ```
 
+```output
+Hello from Alchem!
+```
+
 Run `alchem build examples/hello.alc`, then execute `./hello` (Windows: `hello.exe`). Run the test files of a directory with `alchem test DIR` (`native/build/dev/alchem test native/tests/fixtures` runs the compiler's own).
 
 ## Expressions and functions
@@ -73,7 +77,7 @@ defmodule Example do
 end
 ```
 
-Arithmetic uses checked signed 64-bit integers. Overflow and division by zero fail at runtime. See the language specification for precedence, scopes, explicit return types and limitations.
+Arithmetic uses checked signed 64-bit integers. Overflow and division by zero fail at runtime; the library type `BigInt` holds integers past 64 bits. See the [language specification](docs/language-spec.md) for precedence, scopes, explicit return types and limitations.
 
 ## Collections and patterns
 
@@ -94,7 +98,7 @@ defmodule Data do
 end
 ```
 
-Build the example with `alchem build examples/collections.alc`, then run `./collections`. Lists are homogeneous; tuples have fixed typed positions. Equality compares nested collections structurally. Known runtime failures report Alchem source locations, for example `program.alc:12:8: list index out of bounds`.
+Build the example with `alchem build examples/collections.alc`, then run `./collections`. A list has one element type (`[1, 2.5]` is a list of numbers); tuples have fixed typed positions. A list is not indexed with `[ ]`: `Enum.at(list, index)` reads a position. Equality compares nested collections structurally. Known runtime failures report Alchem source locations, for example `program.alc:12:8: division by zero`.
 
 ## Collection operations and maps
 
@@ -163,13 +167,21 @@ Strings, numbers, files, environment, time and the typed request/reply `Server` 
 ## Enum, Stream and tests
 
 ```elixir
+File.write!("access.log", "GET /\n\nGET /about\n")
+
 File.stream!("access.log")
 |> Stream.map(&String.trim(&1))
 |> Stream.reject(&(&1 == ""))
 |> Stream.chunk_every(1000)
 |> Enum.each(fn batch -> IO.puts("#{Enum.count(batch)} lines") end)
 
+orders = [%{customer: "ada", total: 5}, %{customer: "bo", total: 7}, %{customer: "ada", total: 3}]
 totals = orders |> Enum.group_by(& &1.customer, & &1.total) |> Enum.map(fn {name, amounts} -> {name, Enum.sum(amounts)} end)
+assert(totals == [{"ada", 8}, {"bo", 7}])
+```
+
+```output
+2 lines
 ```
 
 `Enum` works on lists, maps, sets, ranges and streams; `Stream` is lazy, so the file above is read a thousand lines at a time. Anonymous functions and `&` captures take their types from where they are used. The library also has `Map`, `MapSet`, `String`, `Regex`, `Task`, `Agent`, `JSON` and more: see the [standard library](docs/stdlib.md), the generated [reference](docs/library-reference.md) and the [Elixir parity](docs/elixir-parity.md) notes.
@@ -187,13 +199,13 @@ The compiler documents itself: `alchem syntax <topic>` explains a construct with
 `examples/system` imports a typed echo worker, sends immutable messages through a bounded mailbox, and shuts down its supervisor tree:
 
 ```sh
-alchem check examples/system
+alchem check examples/system/main.alc
 alchem fmt --check examples/system
-alchem build -o system examples/system
+alchem build -o system examples/system/main.alc
 ./system
 ```
 
-See [modules](docs/modules.md), [processes and fault tolerance](docs/runtime.md), and [developer tooling](docs/tooling.md) for complete APIs and explicit ownership/lifecycle contracts. The CLI supports output/target selection, build/shutdown deadlines, structured diagnostics, tracing, and race-enabled builds. Processes share one address space; cancellation is cooperative and does not imply BEAM isolation.
+See [modules](docs/modules.md), [processes and fault tolerance](docs/runtime.md), and [developer tooling](docs/tooling.md) for complete APIs and explicit ownership/lifecycle contracts. `alchem build` takes `-o` for the output file and `--locked` to keep `alchem.lock` as it is, and `alchem check --json` gives structured diagnostics; each release builds programs for the system it runs on. Processes share one address space; cancellation is cooperative and does not imply BEAM isolation.
 
 ## Architecture
 
@@ -205,14 +217,14 @@ The compiler and the `alchem` command are written in Alchem (`native/`). The com
 
 All six original milestones are complete:
 
-1. **M1: Hello World:** Go CLI, lexer, parser, semantic checks, codegen, build, end-to-end tests.
+1. **M1: Hello World:** command line, lexer, parser, semantic checks, codegen, build, end-to-end tests.
 2. **M2: Language:** modules, functions, immutable bindings, pipes, pattern matching, collections and diagnostics.
-3. **M3: Concurrency:** goroutine-backed processes, process IDs, independent mailboxes, spawn/send/receive, ownership semantics.
+3. **M3: Concurrency:** processes, process IDs, independent mailboxes, spawn/send/receive, ownership semantics.
 4. **M4: Fault tolerance:** actors, supervision, monitors, links, restart policies and graceful shutdown.
-5. **M5: Cross-platform:** Windows, Linux and macOS on AMD64 and ARM64, each built and run natively in CI.
-6. **M6: Benchmarks:** process creation, throughput, memory, startup, binary size and restart latency compared with equivalent Go and Elixir programs.
+5. **M5: Cross-platform:** Linux on x86-64 and ARM64, macOS on ARM64 and Windows on x86-64, each built and run natively in CI.
+6. **M6: Benchmarks:** process creation, throughput, memory, startup, binary size and restart latency, measured beside equivalent Elixir programs.
 
-Since then: constant-time `prepend`, maps with logarithmic updates, string operations, a clock and program input (arguments, standard input and reading files). Planned next: richer output and faster map updates. See the [roadmap](docs/roadmap.md) for the list and [benchmarks](docs/benchmarks.md) for current measurements.
+Since then: Elixir's library and test files, `nil` and Elixir's truthiness, exceptions as structs, `BigInt`, releases with install scripts, and the compiler rewritten in Alchem, building itself. What is left of Elixir is listed in [Elixir parity](docs/elixir-parity.md). See the [roadmap](docs/roadmap.md) for the record and [benchmarks](docs/benchmarks.md) for the measurements of the first implementation.
 
 ## Platform validation
 

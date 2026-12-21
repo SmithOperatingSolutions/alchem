@@ -1,17 +1,16 @@
 # Core modules on the self-hosted build
 
-> **History.** Written while Go and Rust still made the seed; the seed is gone, and the compiler builds itself from its pinned previous release.
+> **History.** Written in November 2026, while Go and Rust still made the seed; the seed is gone, and the compiler builds itself from its pinned previous release. The build of the core tools below is still what `scripts/build-native.sh` runs. The library table is as it stood then: [Elixir parity](../../docs/elixir-parity.md) says what the library has now.
 
 The standard build now compiles every existing Alchem-written compiler component
 with A3, rather than rebuilding the arithmetic compiler through the host frontend.
-Go/Rust still create the initial seed and provide independent reference checks.
 Python assembles single-file inputs, schedules builds and publishes artifacts;
 lexing, parsing, decimal conversion, code generation, ELF construction and the
 resulting tools' stdin/stdout handling execute as native Alchem code.
 
 ```sh
 bash scripts/build-native.sh
-# After the initial bootstrap, rebuild just the core tools:
+# After that, rebuild just the core tools:
 python3 scripts/build-core-modules.py --compiler build/native/alchem-compiler
 printf '6*7' | build/native/core/alchem-expression   # writes 42, no newline
 printf '6*7' | build/native/alchem-arithmetic > /tmp/answer
@@ -75,7 +74,8 @@ full-width integer formatting, hashes/modes, repeated publication equality and
 failed-build preservation. harness/enum_library.py checks the new native Enum
 operations against Python, including empty/extreme counts, unchanged inputs,
 invalid types/arity and allocation exhaustion, on all three generated stages.
-The complete command remains bash scripts/verify-local.sh --with-source.
+The command that ran them all, scripts/verify-local.sh, is gone, and they are
+no gates of scripts/verify-quick.py.
 
 Pinned grapheme support inherits the reference's approximate pictographic classes
 and omitted Indic-conjunct rules. It is runtime compatibility, not full UAX#29

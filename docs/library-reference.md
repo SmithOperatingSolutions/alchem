@@ -4,7 +4,7 @@
 
 Every library function with its signatures, a description and examples; `alchem doc <Module>` and `alchem doc <Module.function>` print the same text. `enum[T]` means any enumerable of `T`: a list, a stream or range, a set, or a map, whose elements are its `tuple[K,V]` entries in key order. Lowercase single names are type variables. Every example is compiled and run by the test suite.
 
-**Core**: [Kernel](#kernel), [Atom](#atom), [Function](#function), [Bitwise](#bitwise), [BigInt](#bigint), [IO.ANSI](#io.ansi)
+**Core**: [Kernel](#kernel), [Atom](#atom), [Function](#function), [Bitwise](#bitwise), [BigInt](#bigint), [IO.ANSI](#ioansi)
 
 **Collections**: [Enum](#enum), [Stream](#stream), [List](#list), [Map](#map), [Keyword](#keyword), [MapSet](#mapset), [Range](#range)
 
@@ -12,9 +12,9 @@ Every library function with its signatures, a description and examples; `alchem 
 
 **Dates and times**: [Date](#date), [Time](#time), [NaiveDateTime](#naivedatetime), [DateTime](#datetime), [Calendar](#calendar), [Duration](#duration)
 
-**Files and system**: [File](#file), [Path](#path), [IO](#io), [System](#system), [OptionParser](#optionparser), [Logger](#logger), [:math](#:math), [Port](#port), [DiskStore](#diskstore), [NIF](#nif)
+**Files and system**: [File](#file), [Path](#path), [IO](#io), [System](#system), [OptionParser](#optionparser), [Logger](#logger), [:math](#math), [Port](#port), [DiskStore](#diskstore), [NIF](#nif)
 
-**Concurrency**: [Process](#process), [Node](#node), [Supervisor](#supervisor), [GenServer](#genserver), [Server](#server), [Task](#task), [Task.Supervisor](#task.supervisor), [Agent](#agent), [Registry](#registry), [DynamicSupervisor](#dynamicsupervisor)
+**Concurrency**: [Process](#process), [Node](#node), [Supervisor](#supervisor), [GenServer](#genserver), [Server](#server), [Task](#task), [Task.Supervisor](#tasksupervisor), [Agent](#agent), [Registry](#registry), [DynamicSupervisor](#dynamicsupervisor)
 
 **Testing**: [Testing](#testing), [Gen](#gen)
 
@@ -22,7 +22,7 @@ Every library function with its signatures, a description and examples; `alchem 
 
 ## Kernel
 
-Functions called without a module name: arithmetic helpers, list head and tail, conversion to text, and inspect. A module that defines a function of the same name reaches the builtin as Kernel.name, as in Kernel.div(n, 2).
+Functions called without a module name: arithmetic helpers, list head and tail, sizes, the tests of a type (is_integer and the rest), conversion to text, inspect, and raise, throw and exit. A module that defines a function of the same name reaches the builtin as Kernel.name, as in Kernel.div(n, 2).
 
 ### abs
 
@@ -30,7 +30,7 @@ Functions called without a module name: arithmetic helpers, list head and tail, 
 abs(a) -> a
 ```
 
-The absolute value of an integer or float.
+The absolute value of an integer, a float or a BigInt. Of the lowest integer of 64 bits it fails with "integer overflow: use a BigInt operand for results outside 64-bit range".
 
 Requires: a is an integer or float.
 
@@ -39,6 +39,8 @@ alx> abs(-3)
 3
 alx> abs(-2.5)
 2.5
+alx> abs(BigInt.new(-2) ** 65)
+36893488147419103232
 ```
 
 ### binary_part
@@ -54,22 +56,6 @@ alx> binary_part("hello", 1, 3)
 "ell"
 alx> binary_part("hello", 5, -2)
 "lo"
-```
-
-### exit
-
-```
-exit(atom)
-exit(tuple[atom,integer])
-exit(tuple[atom,atom])
-exit(integer)
-exit(string)
-```
-
-Ends the running process with the reason, as Elixir's exit/1: :normal and :shutdown as its function returning would, and the program when it is main; {:shutdown, n} as :shutdown, ending the program with status n when it is main, as Elixir's halt; {:shutdown, reason} as :shutdown; another reason as a failure that nothing rescues or catches, which its links and monitors see, ending the program with status 1.
-
-```elixir
-alx> spawn(fn -> exit(:normal) end)
 ```
 
 ### byte_size
@@ -91,7 +77,7 @@ alx> byte_size("héllo")
 ceil(float) -> integer
 ```
 
-Rounds a float up to an integer.
+Rounds a float up to an integer. An integer is refused, and a float past 64 bits fails with "float out of integer range".
 
 ```elixir
 alx> ceil(2.1)
@@ -104,13 +90,44 @@ alx> ceil(2.1)
 div(integer, integer) -> integer
 ```
 
-Integer division, truncating toward zero. Fails on division by zero.
+Integer division, truncating toward zero. Division by zero raises ArithmeticError. Of BigInts the quotient is a BigInt.
 
 ```elixir
 alx> div(7, 2)
 3
 alx> div(-7, 2)
 -3
+alx> div(BigInt.new(10) ** 20, 3)
+33333333333333333333
+```
+
+### elem
+
+```
+elem(tuple, integer) -> a
+```
+
+The value at a position of a tuple, counting from 0. A position the tuple does not have fails with tuple index out of bounds.
+
+```elixir
+alx> elem({1, "a"}, 1)
+"a"
+```
+
+### exit
+
+```
+exit(atom)
+exit(tuple[atom,integer])
+exit(tuple[atom,atom])
+exit(integer)
+exit(string)
+```
+
+Ends the running process with the reason, as Elixir's exit/1: :normal and :shutdown as its function returning would, and the program when it is main; {:shutdown, n} as :shutdown, ending the program with status n when it is main, as Elixir's halt; {:shutdown, reason} as :shutdown; another reason as a failure that nothing rescues or catches, which its links and monitors see, ending the program with status 1.
+
+```elixir
+alx> spawn(fn -> exit(:normal) end)
 ```
 
 ### floor
@@ -119,7 +136,7 @@ alx> div(-7, 2)
 floor(float) -> integer
 ```
 
-Rounds a float down to an integer.
+Rounds a float down to an integer. An integer is refused, and a float past 64 bits fails with "float out of integer range".
 
 ```elixir
 alx> floor(2.9)
@@ -132,7 +149,7 @@ alx> floor(2.9)
 hd(list[a]) -> a
 ```
 
-The first element of a list; fails on an empty list.
+The first element of a list; of an empty list it raises ArgumentError.
 
 ```elixir
 alx> hd([1, 2, 3])
@@ -147,11 +164,13 @@ inspect(a, list[tuple[atom,atom]]) -> string
 inspect(a, list[tuple[atom,integer]]) -> string
 ```
 
-Any value as text in source form, for diagnostics. As Elixir's, it writes 200 elements of collections (nested ones count too) before ... stands for the rest, and 4,096 characters of a string before <> ...; inspect(value, [limit: n, printable_limit: n]) sets them, and [limit: :infinity] or [printable_limit: :infinity] lifts them.
+Any value as text in source form, for diagnostics, as Elixir writes it: a value that may be nil is the value or nil, and a fetch {:ok, value} or :error. As Elixir's, it writes 200 elements of collections (nested ones count too) before ... stands for the rest, and 4,096 characters of a string before <> ...; inspect(value, [limit: n, printable_limit: n]) sets them, and [limit: :infinity] or [printable_limit: :infinity] lifts them. The other options are pretty: true with width: n, which breaks the text over lines, charlists: :as_lists, which writes a list of integers as a list, base: :hex, :octal or :binary for integers, and binaries: :as_binaries for the bytes of a string. A BigInt above 15,360 bits is written #BigInt<...>; BigInt.to_string writes every digit.
 
 ```elixir
-alx> inspect([some(1), none])
-"[some(1), none]"
+alx> inspect([Map.get(%{"a" => 1}, "a"), Map.get(%{"a" => 1}, "b")])
+"[1, nil]"
+alx> inspect(Map.fetch(%{"a" => 1}, "a"))
+"{:ok, 1}"
 alx> inspect({"a", 1.5})
 "{\"a\", 1.5}"
 alx> inspect([1, 2, 3], [limit: 2])
@@ -162,6 +181,14 @@ alx> inspect(Enum.to_list(1..300)) |> String.ends_with?("200, ...]")
 true
 alx> inspect(Enum.to_list(1..300), [limit: :infinity]) |> String.ends_with?("300]")
 true
+alx> inspect([104, 105])
+"~c\"hi\""
+alx> inspect([104, 105], [charlists: :as_lists])
+"[104, 105]"
+alx> inspect(255, [base: :hex])
+"0xFF"
+alx> inspect(BigInt.new(2) ** 20000)
+"#BigInt<...>"
 ```
 
 ### is_atom
@@ -216,6 +243,21 @@ alx> is_boolean(true)
 true
 ```
 
+### is_exception
+
+```
+is_exception(a) -> boolean
+```
+
+Whether a value is an exception.
+
+```elixir
+alx> is_exception(%RuntimeError{message: "boom"})
+true
+alx> is_exception("boom")
+false
+```
+
 ### is_float
 
 ```
@@ -238,6 +280,8 @@ is_function(a) -> boolean
 Whether the value is a function, in an expression or a guard. A value's type is settled where it is written, so the answer is too; a union whose variants differ in it (an atom beside a string) is tested in a case, x when is_function(x) -> ..., and is_nil of an atom compares it with nil.
 
 ```elixir
+alx> is_function(&String.length/1)
+true
 alx> is_function(5)
 false
 ```
@@ -287,11 +331,15 @@ true
 is_nil(a) -> boolean
 ```
 
-Whether the value is the atom nil, in an expression or a guard. A value's type is settled where it is written, so the answer is too; a union whose variants differ in it (an atom beside a string) is tested in a case, x when is_nil(x) -> ..., and is_nil of an atom compares it with nil.
+Whether the value is nil, in an expression or a guard: of a value that may be nil, such as what Map.get or Enum.at gives, whether it is; of an atom, whether it is the atom nil; of any other value, false.
 
 ```elixir
 alx> is_nil(nil)
 true
+alx> is_nil(Map.get(%{"a" => 1}, "b"))
+true
+alx> is_nil(Map.get(%{"a" => 1}, "a"))
+false
 ```
 
 ### is_number
@@ -316,7 +364,24 @@ is_pid(a) -> boolean
 Whether the value is a process: a pid, task, agent, server, supervisor or registry, in an expression or a guard. A value's type is settled where it is written, so the answer is too; a union whose variants differ in it (an atom beside a string) is tested in a case, x when is_pid(x) -> ..., and is_nil of an atom compares it with nil.
 
 ```elixir
+alx> is_pid(self())
+true
 alx> is_pid(5)
+false
+```
+
+### is_struct
+
+```
+is_struct(a) -> boolean
+```
+
+Whether a value is a struct, a library one such as a Date or one a program declares; a map is not one.
+
+```elixir
+alx> is_struct(~D[2024-01-01])
+true
+alx> is_struct(%{a: 1})
 false
 ```
 
@@ -336,18 +401,16 @@ true
 ### length
 
 ```
-length(tuple) -> integer
 length(list[a]) -> integer
-length(map[k,v]) -> integer
 ```
 
-The number of elements of a list, entries of a map, or positions of a tuple.
+The number of elements of a list. As in Elixir, a map or a tuple is refused: a map's size is map_size(map), a tuple's tuple_size(tuple), and a string's String.length(string).
 
 ```elixir
 alx> length([1, 2, 3])
 3
-alx> length(%{"a" => 1})
-1
+alx> length([])
+0
 ```
 
 ### map_size
@@ -369,13 +432,17 @@ alx> map_size(%{"a" => 1, "b" => 2})
 max(a, a) -> a
 ```
 
-The greater of two integers, floats or strings.
+The greater of two values of one type, by Elixir's order: integers, floats, BigInts, strings, atoms, lists or tuples. An integer beside a float is refused.
 
 Requires: a has an order.
 
 ```elixir
 alx> max(3, 9)
 9
+alx> max("apple", "pear")
+"pear"
+alx> max(BigInt.new(2) ** 64, 5)
+18446744073709551616
 ```
 
 ### min
@@ -384,13 +451,28 @@ alx> max(3, 9)
 min(a, a) -> a
 ```
 
-The lesser of two integers, floats or strings.
+The lesser of two values of one type, by Elixir's order: integers, floats, BigInts, strings, atoms, lists or tuples. An integer beside a float is refused.
 
 Requires: a has an order.
 
 ```elixir
 alx> min(3, 9)
 3
+alx> min(2.5, 1.5)
+1.5
+```
+
+### put_elem
+
+```
+put_elem(tuple, integer, a) -> tuple
+```
+
+A copy of a tuple with the value at one position replaced, counting from 0.
+
+```elixir
+alx> put_elem({1, "a"}, 0, 9)
+{9, "a"}
 ```
 
 ### raise
@@ -398,13 +480,38 @@ alx> min(3, 9)
 ```
 raise(string)
 raise(Exception)
+raise(Module)
+raise(Module, string)
+raise(Module, list[tuple[atom,a]])
 ```
 
-Fails the current process with a message, or with an exception declared by defexception, whose message field is the message. try/rescue can catch it: e in Name binds the exception.
+Fails the current process with an exception: a struct with its kind, its message and its fields. raise(message) raises %RuntimeError{message: message}. raise(Name), raise(Name, message) and raise(Name, field: value) raise an exception of that kind, one of Elixir's (ArgumentError, ArithmeticError) or one declared by defexception, as raise(%Name{...}) does. In try/rescue, e in RuntimeError takes that kind and binds the struct, so e.message is its message; an arm with a name alone takes every kind, and an exception of no arm goes on failing. A failure of the runtime or the library is rescued the same way, by Elixir's kind (ArithmeticError, ArgumentError, KeyError).
 
 ```elixir
-alx> try do raise("boom") rescue message -> message end
-"boom"
+alx> try do
+...>   raise("boom")
+...> rescue
+...>   e in RuntimeError -> e
+...> end
+%RuntimeError{message: "boom"}
+alx> try do
+...>   raise(ArgumentError, "not a size")
+...> rescue
+...>   e in ArgumentError -> e.message
+...> end
+"not a size"
+alx> try do
+...>   raise(ArgumentError)
+...> rescue
+...>   e -> e
+...> end
+%ArgumentError{message: "argument error"}
+alx> try do
+...>   div(1, 0)
+...> rescue
+...>   e in ArithmeticError -> e.message
+...> end
+"bad argument in arithmetic expression"
 ```
 
 ### rem
@@ -413,7 +520,7 @@ alx> try do raise("boom") rescue message -> message end
 rem(integer, integer) -> integer
 ```
 
-The remainder of integer division, with the sign of the dividend.
+The remainder of integer division, with the sign of the dividend. By zero it raises ArithmeticError. Of BigInts the remainder is a BigInt.
 
 ```elixir
 alx> rem(7, 2)
@@ -428,11 +535,13 @@ alx> rem(-7, 2)
 round(float) -> integer
 ```
 
-Rounds a float to the nearest integer, halves away from zero.
+Rounds a float to the nearest integer, halves away from zero. An integer is refused, and a float past 64 bits fails with "float out of integer range".
 
 ```elixir
 alx> round(2.5)
 3
+alx> round(-2.5)
+-3
 ```
 
 ### self
@@ -457,8 +566,12 @@ tap(a, fn[a,b]) -> a
 Calls the function with the value for its effect and returns the value. Useful in a pipeline.
 
 ```elixir
-alx> tap(5, fn n -> IO.write(Integer.to_string(n)) end)
-5
+alx> tap([1, 2], fn list -> IO.puts(length(list)) end)
+2
+[1, 2]
+alx> [3, 1, 2] |> Enum.sort() |> tap(fn sorted -> IO.inspect(sorted) end) |> Enum.sum()
+[1, 2, 3]
+6
 ```
 
 ### then
@@ -498,7 +611,7 @@ alx> try do
 tl(list[a]) -> list[a]
 ```
 
-The list without its first element; fails on an empty list.
+The list without its first element; of an empty list it raises ArgumentError.
 
 ```elixir
 alx> tl([1, 2, 3])
@@ -511,15 +624,19 @@ alx> tl([1, 2, 3])
 to_string(a) -> string
 ```
 
-A string, integer, float or boolean as text. Interpolation "#{value}" does the same.
+A string, integer, float, boolean, atom or BigInt as text; nil is "". Interpolation "#{value}" does the same. Another value (a list, a tuple, a date) is refused: its module's to_string or inspect writes it.
 
-Requires: a is a string, integer, float or boolean.
+Requires: a is a string, a number, a boolean or an atom.
 
 ```elixir
 alx> to_string(42)
 "42"
 alx> to_string(true)
 "true"
+alx> to_string(:ready)
+"ready"
+alx> to_string(BigInt.new(2) ** 64)
+"18446744073709551616"
 ```
 
 ### trunc
@@ -528,11 +645,27 @@ alx> to_string(true)
 trunc(float) -> integer
 ```
 
-Drops the fractional part of a float.
+Drops the fractional part of a float. An integer is refused. A float past 64 bits fails with "float out of integer range", unless a BigInt is expected, which takes every digit.
 
 ```elixir
 alx> trunc(-2.9)
 -2
+alx> wide: BigInt = trunc(1.0e20)
+alx> wide
+100000000000000000000
+```
+
+### tuple_size
+
+```
+tuple_size(tuple) -> integer
+```
+
+The number of positions of a tuple.
+
+```elixir
+alx> tuple_size({1, "a", :b})
+3
 ```
 
 ## Atom
@@ -573,18 +706,21 @@ alx> Enum.map([1, 2], &Function.identity(&1))
 
 ## Bitwise
 
-Bitwise operations on integers.
+Bitwise operations on integers and BigInts. The operators &&&, |||, ^^^, ~~~, <<< and >>> are these functions. Of integers the result is 64 bits, and a shift past them fails with "integer overflow: use a BigInt operand for results outside 64-bit range"; of a BigInt it is a BigInt.
 
 ### Bitwise.band
 
 ```
 Bitwise.band(integer, integer) -> integer
+Bitwise.band(BigInt, BigInt) -> BigInt
 ```
 
-Bitwise and.
+Bitwise and, of two integers or, with the sign extended, of two BigInts.
 
 ```elixir
 alx> Bitwise.band(12, 10)
+8
+alx> Bitwise.band(BigInt.new(2) ** 70 + 12, 10)
 8
 ```
 
@@ -592,70 +728,87 @@ alx> Bitwise.band(12, 10)
 
 ```
 Bitwise.bnot(integer) -> integer
+Bitwise.bnot(BigInt) -> BigInt
 ```
 
-Bitwise complement.
+Bitwise complement, of an integer or a BigInt.
 
 ```elixir
 alx> Bitwise.bnot(0)
 -1
+alx> Bitwise.bnot(BigInt.new(2) ** 70)
+-1180591620717411303425
 ```
 
 ### Bitwise.bor
 
 ```
 Bitwise.bor(integer, integer) -> integer
+Bitwise.bor(BigInt, BigInt) -> BigInt
 ```
 
-Bitwise or.
+Bitwise or, of two integers or, with the sign extended, of two BigInts.
 
 ```elixir
 alx> Bitwise.bor(12, 10)
 14
+alx> Bitwise.bor(BigInt.new(2) ** 70 + 12, 10)
+1180591620717411303438
 ```
 
 ### Bitwise.bsl
 
 ```
 Bitwise.bsl(integer, integer) -> integer
+Bitwise.bsl(BigInt, integer) -> BigInt
 ```
 
-Shifts left by a number of bits.
+Shifts left by a number of bits; a count below zero shifts right. Of an integer, a result past 64 bits fails with "integer overflow: use a BigInt operand for results outside 64-bit range", where Elixir's integer grows; of a BigInt the result is a BigInt.
 
 ```elixir
 alx> Bitwise.bsl(1, 4)
 16
+alx> Bitwise.bsl(BigInt.new(1), 64)
+18446744073709551616
 ```
 
 ### Bitwise.bsr
 
 ```
 Bitwise.bsr(integer, integer) -> integer
+Bitwise.bsr(BigInt, integer) -> BigInt
 ```
 
-Shifts right by a number of bits, keeping the sign.
+Shifts right by a number of bits, keeping the sign; a count below zero shifts left. Takes a BigInt too.
 
 ```elixir
 alx> Bitwise.bsr(16, 2)
 4
+alx> Bitwise.bsr(-16, 2)
+-4
+alx> Bitwise.bsr(BigInt.new(2) ** 80, 70)
+1024
 ```
 
 ### Bitwise.bxor
 
 ```
 Bitwise.bxor(integer, integer) -> integer
+Bitwise.bxor(BigInt, BigInt) -> BigInt
 ```
 
-Bitwise exclusive or.
+Bitwise exclusive or, of two integers or, with the sign extended, of two BigInts.
 
 ```elixir
 alx> Bitwise.bxor(12, 10)
 6
+alx> Bitwise.bxor(BigInt.new(2) ** 70 + 12, 10)
+1180591620717411303430
 ```
 
 ## BigInt
 
-Integers past 64 bits. A value of the type BigInt grows as Elixir's integers do, up to Elixir's own limit of 4,194,240 bits, and the operators + - * div rem ** and the comparisons work on it as on an integer; an integer beside one, or where one is expected, is made a BigInt. Not for cryptographic keys: nothing here takes the same time whatever the numbers are.
+Integers past 64 bits. A value of the type BigInt grows as Elixir's integers do, up to Elixir's own limit of 4,194,240 bits, and the operators + - * div rem **, the comparisons and the bitwise operators work on it as on an integer; an integer beside one, or where one is expected, is made a BigInt, and an integer written past 64 bits, in any base, is one. Arithmetic of two integers stays 64 bits and fails past them with "integer overflow: use a BigInt operand for results outside 64-bit range". a..b of BigInts is a BigInt.Range, and a BigInt keys a map, is a member of a MapSet and is written by JSON.encode!. Not for cryptographic keys: nothing here takes the same time whatever the numbers are.
 
 ### BigInt.abs
 
@@ -696,6 +849,21 @@ alx> BigInt.band(BigInt.new(12), BigInt.new(10))
 8
 ```
 
+### BigInt.bit_length
+
+```
+BigInt.bit_length(BigInt) -> integer
+```
+
+How many bits the size of a value takes, whatever its sign: 0 for 0. A way to refuse a value before its digits are written.
+
+```elixir
+alx> BigInt.bit_length(BigInt.new(2) ** 100)
+101
+alx> BigInt.bit_length(BigInt.new(-255))
+8
+```
+
 ### BigInt.bnot
 
 ```
@@ -733,21 +901,6 @@ Bitwise exclusive or with sign extension, as Bitwise.bxor.
 ```elixir
 alx> BigInt.bxor(BigInt.new(12), BigInt.new(10))
 6
-```
-
-### BigInt.bit_length
-
-```
-BigInt.bit_length(BigInt) -> integer
-```
-
-How many bits the size of a value takes, whatever its sign: 0 for 0. A way to refuse a value before its digits are written.
-
-```elixir
-alx> BigInt.bit_length(BigInt.new(2) ** 100)
-101
-alx> BigInt.bit_length(BigInt.new(-255))
-8
 ```
 
 ### BigInt.compare
@@ -816,6 +969,8 @@ Truncates a finite float toward zero, preserving every integer bit.
 ```elixir
 alx> BigInt.from_float(-3.75)
 -3
+alx> BigInt.from_float(1.0e20)
+100000000000000000000
 ```
 
 ### BigInt.from_string
@@ -883,6 +1038,8 @@ BigInt.join(list[BigInt], string) -> string
 The digits of each value of a list, one after another, with a text between them where one is given: what Enum.join is of BigInts.
 
 ```elixir
+alx> BigInt.join([BigInt.new(2) ** 64, BigInt.new(7)], " and ")
+"18446744073709551616 and 7"
 alx> Enum.join([BigInt.new(2) ** 64, BigInt.new(7)], " and ")
 "18446744073709551616 and 7"
 ```
@@ -925,6 +1082,8 @@ The larger of two values, or the largest of a list: what max and Enum.max are of
 ```elixir
 alx> BigInt.max(BigInt.new(2) ** 64, BigInt.new(5))
 18446744073709551616
+alx> BigInt.max([BigInt.new(2) ** 64, BigInt.new(2) ** 70, BigInt.new(1)])
+1180591620717411303424
 alx> Enum.max([BigInt.new(2) ** 64, BigInt.new(2) ** 70, BigInt.new(1)])
 1180591620717411303424
 ```
@@ -938,8 +1097,10 @@ BigInt.member?(BigInt.Range, BigInt) -> boolean
 Whether the range contains a number. Checks the bounds and step without enumerating.
 
 ```elixir
-alx> BigInt.member?(BigInt.range(BigInt.new(1), BigInt.new(3)), BigInt.new(2))
+alx> BigInt.member?(BigInt.range(BigInt.new(1), BigInt.new(2) ** 80, BigInt.new(2)), BigInt.new(2) ** 80 - 1)
 true
+alx> BigInt.new(4) in BigInt.range(BigInt.new(1), BigInt.new(2) ** 80, BigInt.new(2))
+false
 ```
 
 ### BigInt.min
@@ -954,6 +1115,8 @@ The smaller of two values, or the smallest of a list: what min and Enum.min are 
 ```elixir
 alx> BigInt.min(BigInt.new(-2) ** 65, BigInt.new(5))
 -36893488147419103232
+alx> BigInt.min([BigInt.new(2) ** 64, BigInt.new(1)])
+1
 ```
 
 ### BigInt.multiply
@@ -988,13 +1151,17 @@ alx> BigInt.negate(BigInt.new(-9223372036854775807) - 1)
 BigInt.new(integer) -> BigInt
 ```
 
-The BigInt an integer is. An integer where a BigInt is expected, or beside one in an operator, is made one without it.
+The BigInt an integer is. An integer where a BigInt is expected, or beside one in an operator, is made one without it, and an integer written past 64 bits is one.
 
 ```elixir
 alx> BigInt.new(9223372036854775807) + 1
 9223372036854775808
 alx> BigInt.new(2) ** 100
 1267650600228229401496703205376
+alx> 18446744073709551616 + 1
+18446744073709551617
+alx> 0xFFFFFFFFFFFFFFFFFFFF
+1208925819614629174706175
 ```
 
 ### BigInt.parse
@@ -1051,6 +1218,10 @@ An inclusive range of BigInts. The default step is one ascending or minus one de
 ```elixir
 alx> Enum.take(BigInt.range(BigInt.new(1), BigInt.new(10) ** 30), 3)
 [1, 2, 3]
+alx> BigInt.range(BigInt.new(10) ** 30, BigInt.new(1), BigInt.new(-5))
+%BigInt.Range{first: 1000000000000000000000000000000, last: 1, step: -5}
+alx> 1..(BigInt.new(2) ** 64)
+%BigInt.Range{first: 1, last: 18446744073709551616, step: 1}
 ```
 
 ### BigInt.range_size
@@ -1062,8 +1233,10 @@ BigInt.range_size(BigInt.Range) -> BigInt
 The number of elements as a BigInt, calculated from the endpoints and step.
 
 ```elixir
-alx> BigInt.range_size(BigInt.range(BigInt.new(1), BigInt.new(5)))
-5
+alx> BigInt.range_size(BigInt.range(BigInt.new(1), BigInt.new(2) ** 80))
+1208925819614629174706176
+alx> BigInt.range_size(BigInt.range(BigInt.new(1), BigInt.new(10), BigInt.new(3)))
+4
 ```
 
 ### BigInt.rem
@@ -1117,8 +1290,10 @@ BigInt.sort(list[BigInt], atom) -> list[BigInt]
 A list in order, the lowest first, or the highest first with :desc: what Enum.sort is of BigInts.
 
 ```elixir
-alx> Enum.sort([BigInt.new(2) ** 64, BigInt.new(3), BigInt.new(-2) ** 65])
+alx> BigInt.sort([BigInt.new(2) ** 64, BigInt.new(3), BigInt.new(-2) ** 65])
 [-36893488147419103232, 3, 18446744073709551616]
+alx> Enum.sort([BigInt.new(2) ** 64, BigInt.new(3), BigInt.new(-2) ** 65], :desc)
+[18446744073709551616, 3, -36893488147419103232]
 ```
 
 ### BigInt.subtract
@@ -1143,6 +1318,8 @@ BigInt.sum(list[BigInt]) -> BigInt
 The sum of a list, 0 for an empty one: what Enum.sum is of BigInts.
 
 ```elixir
+alx> BigInt.sum([BigInt.new(2) ** 64, BigInt.new(2) ** 64, BigInt.new(-1)])
+36893488147419103231
 alx> Enum.sum([BigInt.new(2) ** 64, BigInt.new(2) ** 64, BigInt.new(-1)])
 36893488147419103231
 ```
@@ -1156,8 +1333,10 @@ BigInt.to_float(BigInt) -> float
 Rounds to the nearest float, with ties to even. Raises ArgumentError if the result would be infinite.
 
 ```elixir
-alx> BigInt.to_float(BigInt.new(3))
-3.0
+alx> BigInt.to_float(BigInt.new(2) ** 80)
+1.2089258196146292e24
+alx> BigInt.to_float(BigInt.new(9007199254740993))
+9007199254740992.0
 ```
 
 ### BigInt.to_integer
@@ -1171,6 +1350,12 @@ The integer a value is, where it fits 64 bits; one that does not raises Argument
 ```elixir
 alx> BigInt.to_integer(BigInt.new(2) ** 62) + 1
 4611686018427387905
+alx> try do
+...>   BigInt.to_integer(BigInt.new(2) ** 64)
+...> rescue
+...>   e in ArgumentError -> e.message
+...> end
+"BigInt.to_integer: 18446744073709551616 does not fit an integer of 64 bits"
 ```
 
 ### BigInt.to_string
@@ -1196,11 +1381,13 @@ BigInt.undigits(list[integer]) -> BigInt
 BigInt.undigits(list[integer], integer) -> BigInt
 ```
 
-Builds a BigInt from signed digits in base ten or the given base of at least two. An empty list gives zero.
+Builds a BigInt from signed digits in base ten or the given base of at least two. An empty list gives zero, and a digit the base does not have raises ArgumentError.
 
 ```elixir
 alx> BigInt.undigits([15, 15], 16)
 255
+alx> BigInt.undigits([1, 8, 4, 4, 6, 7, 4, 4, 0, 7, 3, 7, 0, 9, 5, 5, 1, 6, 1, 6])
+18446744073709551616
 ```
 
 ## Enum
@@ -1246,13 +1433,15 @@ Enum.at(enum[a], integer, a) -> a
 Enum.at(enum[a], integer) -> option[a]
 ```
 
-Returns the element at a zero-based index as an option, or the given default. Negative indexes count from the end.
+Returns the element at a zero-based index, or nil when there is none; with a default, the default instead of nil. Negative indexes count from the end.
 
 ```elixir
 alx> Enum.at([10, 20, 30], 1)
-some(20)
+20
 alx> Enum.at([10, 20, 30], -1)
-some(30)
+30
+alx> Enum.at([10, 20, 30], 9)
+nil
 alx> Enum.at([10, 20, 30], 9, 0)
 0
 ```
@@ -1281,30 +1470,36 @@ Enum.chunk_every(enum[a], integer, integer, atom) -> list[list[a]]
 Enum.chunk_every(enum[a], integer, integer, enum[a]) -> list[list[a]]
 ```
 
-Splits into lists of count elements; with a step, a new chunk starts every step elements. The elements behind the last full chunk make a shorter last one, as in Elixir.
+Splits into lists of count elements; with a step, a new chunk starts every step elements. The elements behind the last full chunk make a shorter last one, as in Elixir; :discard drops it, and a leftover enumerable fills it up.
 
 ```elixir
-alx> Enum.chunk_every([10, 20, 30, 40, 50], 2)
-[[10, 20], [30, 40], [50]]
-alx> Enum.chunk_every([5, 6, 7, 8], 3, 1)
-[[5, 6, 7], [6, 7, 8], [7, 8]]
+alx> Enum.chunk_every([100, 200, 300, 400, 500], 2)
+[[100, 200], [300, 400], [500]]
+alx> Enum.chunk_every([100, 200, 300, 400], 3, 1)
+[[100, 200, 300], [200, 300, 400], [300, 400]]
+alx> Enum.chunk_every([100, 200, 300, 400], 3, 1, :discard)
+[[100, 200, 300], [200, 300, 400]]
+alx> Enum.chunk_every([100, 200, 300, 400, 500], 3, 3, [0, 0])
+[[100, 200, 300], [400, 500, 0]]
 ```
 
 ### Enum.chunk_while
 
 ```
+Enum.chunk_while(enum[a], s, fn[a,s,{:cont, c, s} | {:cont, s} | {:halt, s}], fn[s,{:cont, c, s} | {:cont, s}]) -> list[c]
 Enum.chunk_while(enum[a], s, fn[a,s,tuple[option[c],s]], fn[s,option[c]]) -> list[c]
 ```
 
-The step function takes an item and the state. Return {:cont, chunk, state} to emit a chunk, {:cont, state} to continue or {:halt, state} to stop. The final function runs once, even after a halt, and returns either :cont tuple. Alchem also accepts {some(chunk), state} or {none, state} with a final function returning some(chunk) or none.
+Splits into chunks under the control of a state. The step function takes an element and the state, and gives {:cont, chunk, state} to emit a chunk, {:cont, state} to go on or {:halt, state} to stop. The final function runs once on the last state, even after a halt, and gives {:cont, chunk, state} or {:cont, state}. Alchem also takes {some(chunk), state} or {none, state} from the step function, with a final function that gives some(chunk) or none.
 
 ```elixir
-alx> Enum.chunk_while([1, 2, 6, 7, 20], Enum.take([0], 0), fn n, run ->
-...>   case run do
-...>     [last | _] when n - last > 1 -> {some(Enum.reverse(run)), [n]}
-...>     _ -> {none, [n | run]}
+alx> Enum.chunk_while([1, 2, 6, 7, 20], [], fn n, run ->
+...>   if run != [] and n - hd(run) > 1 do
+...>     {:cont, Enum.reverse(run), [n]}
+...>   else
+...>     {:cont, [n | run]}
 ...>   end
-...> end, fn run -> if run == [] do none else some(Enum.reverse(run)) end end)
+...> end, fn run -> {:cont, Enum.reverse(run), []} end)
 [[1, 2], [6, 7], [20]]
 ```
 
@@ -1430,13 +1625,14 @@ alx> Enum.drop_while([1, 2, 3, 1], &(&1 < 3))
 ### Enum.each
 
 ```
-Enum.each(enum[a], fn[a,b])
+Enum.each(enum[a], fn[a,b]) -> :ok
 ```
 
-Calls the function with each element, for its effect.
+Calls the function with each element, for its effect, and gives :ok.
 
 ```elixir
 alx> Enum.each(["a", "b"], fn text -> IO.write(text) end)
+ab:ok
 ```
 
 ### Enum.empty?
@@ -1460,13 +1656,15 @@ true
 Enum.fetch(enum[a], integer) -> {:ok, a} | :error
 ```
 
-The element at an index, {:ok, element}, or :error when there is none, as Elixir's.
+The element at an index, {:ok, element}, or :error when there is none, as Elixir's. Negative indexes count from the end.
 
 ```elixir
 alx> Enum.fetch([10, 20], 1)
-some(20)
+{:ok, 20}
+alx> Enum.fetch([10, 20], -1)
+{:ok, 20}
 alx> Enum.fetch([10, 20], 5)
-none
+:error
 ```
 
 ### Enum.fetch!
@@ -1475,11 +1673,17 @@ none
 Enum.fetch!(enum[a], integer) -> a
 ```
 
-Returns the element at an index, failing when it is out of bounds.
+Returns the element at an index, raising Enum.OutOfBoundsError when there is none. Negative indexes count from the end.
 
 ```elixir
 alx> Enum.fetch!([10, 20], 0)
 10
+alx> try do
+...>   Enum.fetch!([10, 20], 5)
+...> rescue
+...>   Enum.OutOfBoundsError -> -1
+...> end
+-1
 ```
 
 ### Enum.filter
@@ -1502,11 +1706,13 @@ Enum.find(enum[a], a, fn[a,boolean]) -> a
 Enum.find(enum[a], fn[a,boolean]) -> option[a]
 ```
 
-Returns the first element satisfying the function, as an option or with a default.
+Returns the first element satisfying the function, or nil when none does; with a default, the default instead of nil.
 
 ```elixir
 alx> Enum.find([1, 2, 3], &(&1 > 1))
-some(2)
+2
+alx> Enum.find([1, 2, 3], &(&1 > 5))
+nil
 alx> Enum.find([1, 2, 3], 0, &(&1 > 5))
 0
 ```
@@ -1517,11 +1723,13 @@ alx> Enum.find([1, 2, 3], 0, &(&1 > 5))
 Enum.find_index(enum[a], fn[a,boolean]) -> option[integer]
 ```
 
-Returns the index of the first element satisfying the function.
+Returns the index of the first element satisfying the function, or nil when none does.
 
 ```elixir
 alx> Enum.find_index(["a", "b"], &(&1 == "b"))
-some(1)
+1
+alx> Enum.find_index(["a", "b"], &(&1 == "z"))
+nil
 ```
 
 ### Enum.find_value
@@ -1531,12 +1739,14 @@ Enum.find_value(enum[a], b, fn[a,option[b]]) -> b
 Enum.find_value(enum[a], fn[a,option[b]]) -> option[b]
 ```
 
-Returns the first some(...) the function produces, or with a default, the value inside it or the default when there is none.
+Returns the first value the function gives that is neither nil nor false, or nil when there is none; with a default, the default instead of nil.
 
 ```elixir
-alx> Enum.find_value([1, 2, 3], fn n -> if n > 1, do: some(n * 10), else: none end)
-some(20)
-alx> Enum.find_value([1, 3], 0, fn n -> if rem(n, 2) == 0, do: some(n), else: none end)
+alx> Enum.find_value([1, 2, 3], fn n -> if n > 1, do: n * 10 end)
+20
+alx> Enum.find_value([1, 3], fn n -> if rem(n, 2) == 0, do: n end)
+nil
+alx> Enum.find_value([1, 3], 0, fn n -> if rem(n, 2) == 0, do: n end)
 0
 ```
 
@@ -1656,15 +1866,17 @@ Enum.join(enum[a]) -> string
 Enum.join(enum[a], string) -> string
 ```
 
-Joins strings, integers, floats or booleans into a string, with an optional separator.
+Joins strings, integers, floats, booleans or atoms into a string, with an optional separator. nil writes nothing, and a BigInt all its digits.
 
-Requires: a is a string, integer, float or boolean.
+Requires: a is a string, a number, a boolean, an atom or nil.
 
 ```elixir
 alx> Enum.join([1, 2, 3], ", ")
 "1, 2, 3"
 alx> Enum.join(["a", "b"])
 "ab"
+alx> Enum.join([:a, :b], "-")
+"a-b"
 ```
 
 ### Enum.map
@@ -1746,13 +1958,15 @@ Enum.max(enum[a], fn[a,a,boolean]) -> a
 Enum.max(enum[a], fn[a,a,boolean], fn[a]) -> a
 ```
 
-Returns the greatest element. On an empty enumerable it fails, or returns what the given function returns.
+Returns the greatest element. A two-argument function, when given, takes the place of >= in choosing between two elements. On an empty enumerable it raises Enum.EmptyError, or returns what the given zero-argument function returns.
 
 Requires: a has an order.
 
 ```elixir
 alx> Enum.max([3, 9, 2])
 9
+alx> Enum.max(["pear", "fig"], fn a, b -> String.length(a) >= String.length(b) end)
+"pear"
 alx> Enum.max(Enum.take([1], 0), fn -> 0 end)
 0
 ```
@@ -1765,13 +1979,15 @@ Enum.max_by(enum[a], fn[a,b], fn[b,b,boolean]) -> a
 Enum.max_by(enum[a], fn[a,b], fn[a]) -> a
 ```
 
-Returns the element for which the function's result is greatest. A zero-argument third function supplies the result only when the enumerable is empty.
+Returns the element for which the function's result is greatest. A two-argument third function compares the results in place of >=. A zero-argument third function supplies the result only when the enumerable is empty, which otherwise raises Enum.EmptyError.
 
 Requires: b has an order.
 
 ```elixir
 alx> Enum.max_by(["a", "ccc", "bb"], &String.length(&1))
 "ccc"
+alx> Enum.max_by(Enum.take(["a"], 0), &String.length(&1), fn -> "none" end)
+"none"
 ```
 
 ### Enum.member?
@@ -1800,13 +2016,15 @@ Enum.min(enum[a], fn[a,a,boolean]) -> a
 Enum.min(enum[a], fn[a,a,boolean], fn[a]) -> a
 ```
 
-Returns the least element. On an empty enumerable it fails, or returns what the given function returns.
+Returns the least element. A two-argument function, when given, takes the place of <= in choosing between two elements. On an empty enumerable it raises Enum.EmptyError, or returns what the given zero-argument function returns.
 
 Requires: a has an order.
 
 ```elixir
 alx> Enum.min([3, 9, 2])
 2
+alx> Enum.min(["pear", "fig"], fn a, b -> String.length(a) <= String.length(b) end)
+"fig"
 alx> Enum.min(Enum.take([1], 0), fn -> 0 end)
 0
 ```
@@ -1819,13 +2037,15 @@ Enum.min_by(enum[a], fn[a,b], fn[b,b,boolean]) -> a
 Enum.min_by(enum[a], fn[a,b], fn[a]) -> a
 ```
 
-Returns the element for which the function's result is least. A zero-argument third function supplies the result only when the enumerable is empty.
+Returns the element for which the function's result is least. A two-argument third function compares the results in place of <=. A zero-argument third function supplies the result only when the enumerable is empty, which otherwise raises Enum.EmptyError.
 
 Requires: b has an order.
 
 ```elixir
 alx> Enum.min_by(["ccc", "a", "bb"], &String.length(&1))
 "a"
+alx> Enum.min_by(Enum.take(["a"], 0), &String.length(&1), fn -> "none" end)
+"none"
 ```
 
 ### Enum.min_max
@@ -1834,7 +2054,7 @@ alx> Enum.min_by(["ccc", "a", "bb"], &String.length(&1))
 Enum.min_max(enum[a]) -> tuple[a,a]
 ```
 
-Returns the least and greatest elements as a tuple.
+Returns the least and greatest elements as a tuple; raises Enum.EmptyError on an empty enumerable.
 
 Requires: a has an order.
 
@@ -1849,7 +2069,7 @@ alx> Enum.min_max([3, 9, 2])
 Enum.min_max_by(enum[a], fn[a,b]) -> tuple[a,a]
 ```
 
-Returns the elements with the least and greatest function results.
+Returns the elements with the least and greatest function results; raises Enum.EmptyError on an empty enumerable.
 
 Requires: b has an order.
 
@@ -1864,13 +2084,15 @@ alx> Enum.min_max_by(["ccc", "a", "bb"], &String.length(&1))
 Enum.product(enum[a]) -> a
 ```
 
-Multiplies integers or floats.
+Multiplies integers or floats. BigInt elements give a BigInt.
 
 Requires: a is an integer or float.
 
 ```elixir
 alx> Enum.product([2, 3, 4])
 24
+alx> Enum.product([18446744073709551616, 2])
+36893488147419103232
 ```
 
 ### Enum.product_by
@@ -1894,7 +2116,7 @@ alx> Enum.product_by([1, 2, 3], &(&1 + 1))
 Enum.random(enum[a]) -> a
 ```
 
-Returns a random element; fails on an empty enumerable. Seeded by ALCHEM_SEED.
+Returns a random element; raises Enum.EmptyError on an empty enumerable. The source is seeded afresh in each run: ALCHEM_SEED does not repeat its values.
 
 ```elixir
 alx> Enum.random([7, 7, 7])
@@ -1908,7 +2130,7 @@ Enum.reduce(enum[a], fn[a,a,a]) -> a
 Enum.reduce(enum[a], b, fn[a,b,b]) -> b
 ```
 
-Folds the elements into one value. The function takes the element first, then the accumulator; without an initial value the first element starts.
+Folds the elements into one value. The function takes the element first, then the accumulator; without an initial value the first element starts, and an empty enumerable raises Enum.EmptyError.
 
 ```elixir
 alx> Enum.reduce([1, 2, 3], 0, fn n, acc -> acc + n end)
@@ -1923,10 +2145,12 @@ alx> Enum.reduce([1, 2, 3], &(&1 * &2))
 Enum.reduce_while(enum[a], b, fn[a,b,step[b]]) -> b
 ```
 
-Folds until the function returns halt(acc); cont(acc) continues.
+Folds until the function gives {:halt, acc}; {:cont, acc} continues, as Elixir's. Alchem's halt(acc) and cont(acc) are taken too.
 
 ```elixir
-alx> Enum.reduce_while(1..100, 0, fn n, acc -> if acc > 5 do halt(acc) else cont(acc + n) end end)
+alx> Enum.reduce_while(1..100, 0, fn n, acc ->
+...>   if acc > 5, do: {:halt, acc}, else: {:cont, acc + n}
+...> end)
 6
 ```
 
@@ -1984,8 +2208,8 @@ Returns every intermediate result of a fold.
 ```elixir
 alx> Enum.scan([1, 2, 3, 4], &(&1 + &2))
 [1, 3, 6, 10]
-alx> Enum.scan([1, 2], 10, &(&1 + &2))
-[11, 13]
+alx> Enum.scan([100, 200], 1000, &(&1 + &2))
+[1100, 1300]
 ```
 
 ### Enum.shuffle
@@ -1994,7 +2218,7 @@ alx> Enum.scan([1, 2], 10, &(&1 + &2))
 Enum.shuffle(enum[a]) -> list[a]
 ```
 
-Returns the elements in random order. Seeded by ALCHEM_SEED.
+Returns the elements in random order. The source is seeded afresh in each run: ALCHEM_SEED does not repeat its values.
 
 ```elixir
 alx> Enum.sort(Enum.shuffle([3, 1, 2]))
@@ -2008,15 +2232,17 @@ Enum.slice(enum[a], Range) -> list[a]
 Enum.slice(enum[a], integer, integer) -> list[a]
 ```
 
-Returns count elements starting at an index, or the elements at a range of indexes; a negative index counts from the end.
+Returns count elements starting at an index, or the elements at a range of indexes; a negative index counts from the end. A start before the first element takes from the first, and a count past the end stops there.
 
 ```elixir
-alx> Enum.slice([10, 20, 30, 40, 50], 1, 3)
-[20, 30, 40]
-alx> Enum.slice([10, 20, 30, 40, 50], -2, 2)
-[40, 50]
-alx> Enum.slice([10, 20, 30, 40, 50], 1..-2)
-[20, 30, 40]
+alx> Enum.slice([100, 200, 300, 400, 500], 1, 3)
+[200, 300, 400]
+alx> Enum.slice([100, 200, 300, 400, 500], -2, 2)
+[400, 500]
+alx> Enum.slice([100, 200, 300, 400, 500], 1..-2//1)
+[200, 300, 400]
+alx> Enum.slice([100, 200, 300, 400, 500], 0..-1//2)
+[100, 300, 500]
 ```
 
 ### Enum.slide
@@ -2040,15 +2266,17 @@ Enum.sort(enum[a], atom) -> list[a]
 Enum.sort(enum[a], fn[a,a,boolean]) -> list[a]
 ```
 
-Sorts ascending, or by a function saying whether its first argument may come before its second.
+Sorts ascending, or by :asc or :desc, or by a function saying whether its first argument may come before its second.
 
 Requires: a has an order.
 
 ```elixir
 alx> Enum.sort([3, 1, 2])
 [1, 2, 3]
-alx> Enum.sort([3, 1, 2], &(&1 >= &2))
+alx> Enum.sort([3, 1, 2], :desc)
 [3, 2, 1]
+alx> Enum.sort(["pear", "fig", "apple"], &(String.length(&1) <= String.length(&2)))
+["fig", "pear", "apple"]
 ```
 
 ### Enum.sort_by
@@ -2059,13 +2287,15 @@ Enum.sort_by(enum[a], fn[a,b], atom) -> list[a]
 Enum.sort_by(enum[a], fn[a,b], fn[b,b,boolean]) -> list[a]
 ```
 
-Sorts by the function's result, optionally with a sorter for those results.
+Sorts by the function's result, optionally with :asc or :desc, or a sorter for those results. Elements with equal results keep their order.
 
 Requires: b has an order.
 
 ```elixir
 alx> Enum.sort_by(["ccc", "a", "bb"], &String.length(&1))
 ["a", "bb", "ccc"]
+alx> Enum.sort_by(["ccc", "a", "bb"], &String.length(&1), :desc)
+["ccc", "bb", "a"]
 alx> Enum.sort_by(["ccc", "a", "bb"], &String.length(&1), &(&1 >= &2))
 ["ccc", "bb", "a"]
 ```
@@ -2076,10 +2306,12 @@ alx> Enum.sort_by(["ccc", "a", "bb"], &String.length(&1), &(&1 >= &2))
 Enum.split(enum[a], integer) -> tuple[list[a],list[a]]
 ```
 
-Splits into the first count elements and the rest.
+Splits into the first count elements and the rest; a negative count is counted from the end.
 
 ```elixir
 alx> Enum.split([1, 2, 3], 2)
+{[1, 2], [3]}
+alx> Enum.split([1, 2, 3], -1)
 {[1, 2], [3]}
 ```
 
@@ -2115,7 +2347,7 @@ alx> Enum.split_with([1, 2, 3, 4], &(rem(&1, 2) == 0))
 Enum.sum(enum[a]) -> a
 ```
 
-Adds integers or floats.
+Adds integers or floats. BigInt elements, and a range with BigInt bounds, give a BigInt.
 
 Requires: a is an integer or float.
 
@@ -2124,6 +2356,8 @@ alx> Enum.sum(1..100)
 5050
 alx> Enum.sum([1.5, 2.5])
 4.0
+alx> Enum.sum(18446744073709551616..18446744073709551618)
+55340232221128654851
 ```
 
 ### Enum.sum_by
@@ -2175,7 +2409,7 @@ alx> Enum.take_every([1, 2, 3, 4, 5], 2)
 Enum.take_random(enum[a], integer) -> list[a]
 ```
 
-Takes count random elements. Seeded by ALCHEM_SEED.
+Takes count random elements, or all of them in random order when there are fewer. The source is seeded afresh in each run: ALCHEM_SEED does not repeat its values.
 
 ```elixir
 alx> length(Enum.take_random([1, 2, 3, 4], 2))
@@ -2208,6 +2442,8 @@ alx> Enum.to_list(1..3)
 [1, 2, 3]
 alx> Enum.to_list(%{"a" => 1})
 [{"a", 1}]
+alx> Enum.to_list(18446744073709551616..18446744073709551618)
+[18446744073709551616, 18446744073709551617, 18446744073709551618]
 ```
 
 ### Enum.uniq
@@ -2261,27 +2497,31 @@ Enum.with_index(enum[a], fn[a,integer,b]) -> list[b]
 Enum.with_index(enum[a], integer) -> list[tuple[a,integer]]
 ```
 
-Pairs each element with its index, optionally starting from an offset.
+Pairs each element with its index, optionally starting from an offset; a function, when given, makes the result from the element and its index.
 
 ```elixir
 alx> Enum.with_index(["a", "b"])
 [{"a", 0}, {"b", 1}]
 alx> Enum.with_index(["a"], 5)
 [{"a", 5}]
+alx> Enum.with_index(["a", "b"], fn text, index -> "#{index}:#{text}" end)
+["0:a", "1:b"]
 ```
 
 ### Enum.zip
 
 ```
-Enum.zip(enum[list[a]]) -> list[list[a]]
+Enum.zip(enum[list[a]]) -> list[tuple]
 Enum.zip(enum[a], enum[b]) -> list[tuple[a,b]]
 ```
 
-Pairs elements of two enumerables, stopping at the shorter.
+Pairs elements of two enumerables, stopping at the shorter. Given one list of lists, gives the tuples of their elements at each position, as Elixir's; of an empty list, [].
 
 ```elixir
 alx> Enum.zip([1, 2, 3], ["a", "b"])
 [{1, "a"}, {2, "b"}]
+alx> Enum.zip([[1, 2], [3, 4], [5, 6]])
+[{1, 3, 5}, {2, 4, 6}]
 ```
 
 ### Enum.zip_reduce
@@ -2304,11 +2544,13 @@ Enum.zip_with(enum[a], enum[b], fn[a,b,c]) -> list[c]
 Enum.zip_with(enum[list[a]], fn[list[a],b]) -> list[b]
 ```
 
-Combines paired elements of two enumerables with the function.
+Combines paired elements of two enumerables with the function; given one list of lists, the function takes the list of their elements at each position.
 
 ```elixir
 alx> Enum.zip_with([1, 2], [10, 20], &(&1 + &2))
 [11, 22]
+alx> Enum.zip_with([[1, 2], [10, 20], [100, 200]], fn row -> Enum.sum(row) end)
+[111, 222]
 ```
 
 ## Stream
@@ -2337,13 +2579,15 @@ Stream.chunk_every(enum[a], integer) -> stream[list[a]]
 Stream.chunk_every(enum[a], integer, integer) -> stream[list[a]]
 ```
 
-Lazily splits into lists of count elements, optionally starting one every step elements.
+Lazily splits into lists of count elements, optionally starting one every step elements. The elements behind the last full chunk make a shorter last one.
 
 ```elixir
-alx> Stream.chunk_every(11..18, 3) |> Enum.to_list()
-[[11, 12, 13], [14, 15, 16], [17, 18]]
+alx> Stream.chunk_every(1001..1008, 3) |> Enum.to_list()
+[[1001, 1002, 1003], [1004, 1005, 1006], [1007, 1008]]
 alx> Stream.from_index() |> Stream.chunk_every(2) |> Enum.take(2)
 [[0, 1], [2, 3]]
+alx> Stream.chunk_every([100, 200, 300, 400], 2, 1) |> Enum.take(2)
+[[100, 200], [200, 300]]
 ```
 
 ### Stream.chunk_while
@@ -2352,7 +2596,7 @@ alx> Stream.from_index() |> Stream.chunk_every(2) |> Enum.take(2)
 Stream.chunk_while(enum[a], s, fn[a,s,tuple[option[c],s]], fn[s,option[c]]) -> stream[c]
 ```
 
-Lazily splits into chunks under the control of a state; see Enum.chunk_while.
+Lazily splits into chunks under the control of a state. The step function takes an element and the state, and gives {some(chunk), state} to emit a chunk or {none, state} to go on; the final function gives some(chunk) or none for the last state. The :cont and :halt tuples Enum.chunk_while takes are not taken here.
 
 ```elixir
 alx> Stream.chunk_while(1..7, 0, fn n, total ->
@@ -2371,8 +2615,10 @@ Stream.concat(enum[a], enum[a]) -> stream[a]
 Lazily joins two enumerables, or a list of lists.
 
 ```elixir
-alx> Stream.concat([7, 8], 9..10) |> Enum.to_list()
-[7, 8, 9, 10]
+alx> Stream.concat([100, 200], 300..302) |> Enum.to_list()
+[100, 200, 300, 301, 302]
+alx> Stream.concat([[1], [2, 3]]) |> Enum.to_list()
+[1, 2, 3]
 ```
 
 ### Stream.cycle
@@ -2381,7 +2627,7 @@ alx> Stream.concat([7, 8], 9..10) |> Enum.to_list()
 Stream.cycle(enum[a]) -> stream[a]
 ```
 
-Repeats an enumerable forever.
+Repeats an enumerable forever; an empty one raises ArgumentError.
 
 ```elixir
 alx> Stream.cycle([1, 2]) |> Enum.take(5)
@@ -2424,11 +2670,13 @@ alx> Stream.dedup_by([1, 3, 2], &rem(&1, 2)) |> Enum.to_list()
 Stream.drop(enum[a], integer) -> stream[a]
 ```
 
-Lazily drops the first count elements.
+Lazily drops the first count elements, or the last when count is negative.
 
 ```elixir
 alx> Stream.drop(1..5, 3) |> Enum.to_list()
 [4, 5]
+alx> Stream.drop(1..5, -2) |> Enum.to_list()
+[1, 2, 3]
 ```
 
 ### Stream.drop_every
@@ -2480,7 +2728,7 @@ Calls the function with each element as it passes through, leaving the elements 
 
 ```elixir
 alx> Stream.each([1, 2], fn n -> IO.write(Integer.to_string(n)) end) |> Enum.to_list()
-[1, 2]
+12[1, 2]
 ```
 
 ### Stream.filter
@@ -2562,13 +2810,13 @@ Writes each element to a file opened with File.open as the stream is consumed, a
 
 ```elixir
 alx> path = Path.join(System.tmp_dir!(), "stream_into_doc.txt")
-alx> ok(f) = File.open(path, [:write])
+alx> {:ok, f} = File.open(path, [:write])
 alx> Stream.into(["a\n", "b\n"], f) |> Enum.count()
 2
 alx> File.close(f)
 :ok
 alx> File.read(path)
-ok("a\nb\n")
+{:ok, "a\nb\n"}
 ```
 
 ### Stream.iterate
@@ -2657,7 +2905,7 @@ alx> Stream.repeatedly(fn -> "x" end) |> Enum.take(2)
 Stream.resource(fn[s], fn[s,option[tuple[list[a],s]]], fn[s,b]) -> stream[a]
 ```
 
-Builds a stream from a start function, a next function returning some({items, state}) or none, and a cleanup function that always runs.
+Builds a stream from a start function, a next function returning some({items, state}) or none, and a cleanup function that always runs, even when the stream is left early. Elixir's {items, state} and {:halt, state} are not taken.
 
 ```elixir
 alx> counter = Stream.resource(fn -> 3 end, fn n -> if n == 0 do none else some({[n], n - 1}) end end, fn _ -> 0 end)
@@ -2668,13 +2916,14 @@ alx> Enum.to_list(counter)
 ### Stream.run
 
 ```
-Stream.run(enum[a])
+Stream.run(enum[a]) -> :ok
 ```
 
-Consumes a stream for its effects.
+Consumes a stream for its effects, and gives :ok.
 
 ```elixir
 alx> Stream.run(Stream.each(1..2, fn n -> IO.write(Integer.to_string(n)) end))
+12:ok
 ```
 
 ### Stream.scan
@@ -2689,6 +2938,8 @@ Lazily emits every intermediate result of a fold.
 ```elixir
 alx> Stream.scan(1..4, &(&1 + &2)) |> Enum.to_list()
 [1, 3, 6, 10]
+alx> Stream.scan([100, 200], 1000, &(&1 + &2)) |> Enum.to_list()
+[1100, 1300]
 ```
 
 ### Stream.take
@@ -2697,11 +2948,13 @@ alx> Stream.scan(1..4, &(&1 + &2)) |> Enum.to_list()
 Stream.take(enum[a], integer) -> stream[a]
 ```
 
-Lazily takes the first count elements.
+Lazily takes the first count elements, or the last when count is negative.
 
 ```elixir
 alx> Stream.take(Stream.cycle([1]), 3) |> Enum.to_list()
 [1, 1, 1]
+alx> Stream.take(1..5, -2) |> Enum.to_list()
+[4, 5]
 ```
 
 ### Stream.take_every
@@ -2749,7 +3002,7 @@ alx> Stream.timer(1) |> Enum.to_list()
 Stream.transform(enum[a], s, fn[a,s,option[tuple[list[b],s]]]) -> stream[b]
 ```
 
-Maps with state: the function returns some({items, state}) to emit and continue, or none to stop.
+Maps with state: the function returns some({items, state}) to emit and continue, or none to stop. Elixir's {items, state} and {:halt, state} are not taken.
 
 ```elixir
 alx> Stream.transform(1..10, 0, fn n, total -> if total + n > 6 do none else some({[total + n], total + n}) end end) |> Enum.to_list()
@@ -2762,10 +3015,10 @@ alx> Stream.transform(1..10, 0, fn n, total -> if total + n > 6 do none else som
 Stream.unfold(s, fn[s,option[tuple[a,s]]]) -> stream[a]
 ```
 
-Generates values from a state: the function returns some({value, next_state}), or none to stop.
+Generates values from a state: the function returns {value, next_state}, or nil to stop, as Elixir's. Alchem's some({value, next_state}) and none are taken too.
 
 ```elixir
-alx> Stream.unfold(1, fn n -> if n > 20 do none else some({n, n * 3}) end end) |> Enum.to_list()
+alx> Stream.unfold(1, fn n -> if n > 20, do: nil, else: {n, n * 3} end) |> Enum.to_list()
 [1, 3, 9]
 ```
 
@@ -2806,11 +3059,13 @@ Stream.with_index(enum[a]) -> stream[tuple[a,integer]]
 Stream.with_index(enum[a], integer) -> stream[tuple[a,integer]]
 ```
 
-Lazily pairs each element with its index.
+Lazily pairs each element with its index, optionally starting from an offset.
 
 ```elixir
 alx> Stream.with_index(["a", "b"]) |> Enum.to_list()
 [{"a", 0}, {"b", 1}]
+alx> Stream.with_index(["a", "b"], 10) |> Enum.to_list()
+[{"a", 10}, {"b", 11}]
 ```
 
 ### Stream.zip
@@ -2836,13 +3091,13 @@ Stream.zip_with(enum[a], enum[b], fn[a,b,c]) -> stream[c]
 Lazily combines paired elements with the function.
 
 ```elixir
-alx> Stream.zip_with(1..3, Stream.cycle([10]), &(&1 + &2)) |> Enum.to_list()
-[11, 12, 13]
+alx> Stream.zip_with(1..3, Stream.cycle([100]), &(&1 * &2)) |> Enum.to_list()
+[100, 200, 300]
 ```
 
 ## List
 
-Operations specific to lists, such as positional updates.
+Operations specific to lists: positional updates, lists of pairs keyed by their first element, and lists of code points.
 
 ### List.ascii_printable?
 
@@ -2878,7 +3133,7 @@ true
 ### List.delete
 
 ```
-List.delete(enum[a], a) -> list[a]
+List.delete(list[a], a) -> list[a]
 ```
 
 Removes the first occurrence of a value.
@@ -2893,10 +3148,10 @@ alx> List.delete([1, 2, 1], 1)
 ### List.delete_at
 
 ```
-List.delete_at(enum[a], integer) -> list[a]
+List.delete_at(list[a], integer) -> list[a]
 ```
 
-Removes the element at an index; negative indexes count from the end.
+Removes the element at an index; negative indexes count from the end, and an index past the end leaves the list as it is.
 
 ```elixir
 alx> List.delete_at([1, 2, 3], -1)
@@ -2909,7 +3164,7 @@ alx> List.delete_at([1, 2, 3], -1)
 List.drop(list[a], integer) -> list[a]
 ```
 
-Drops the first count elements, sharing storage with the original.
+Drops the first count elements, sharing storage with the original. A negative count fails: Enum.drop takes one.
 
 ```elixir
 alx> List.drop([1, 2, 3], 2)
@@ -2932,7 +3187,7 @@ alx> List.duplicate("a", 3)
 ### List.ends_with?
 
 ```
-List.ends_with?(enum[a], enum[a]) -> boolean
+List.ends_with?(list[a], list[a]) -> boolean
 ```
 
 Reports whether the list ends with the given elements.
@@ -2951,11 +3206,13 @@ List.first(list[a], a) -> a
 List.first(list[a]) -> option[a]
 ```
 
-The first element as an option, or the default for an empty list.
+The first element, or nil for an empty list; with a default, the default instead of nil.
 
 ```elixir
 alx> List.first([1, 2])
-some(1)
+1
+alx> List.first(Enum.take([1], 0))
+nil
 alx> List.first(Enum.take([1], 0), 0)
 0
 ```
@@ -2966,7 +3223,7 @@ alx> List.first(Enum.take([1], 0), 0)
 List.first!(list[a]) -> a
 ```
 
-The first element; fails on an empty list.
+The first element; raises ArgumentError on an empty list.
 
 ```elixir
 alx> List.first!([1, 2])
@@ -2992,7 +3249,7 @@ alx> List.flatten([[[1]], [[2, 3]]], [4])
 ### List.foldl
 
 ```
-List.foldl(enum[a], b, fn[a,b,b]) -> b
+List.foldl(list[a], b, fn[a,b,b]) -> b
 ```
 
 Folds from the left; the function takes the element, then the accumulator.
@@ -3005,7 +3262,7 @@ alx> List.foldl([1, 2, 3], "", fn n, acc -> acc <> Integer.to_string(n) end)
 ### List.foldr
 
 ```
-List.foldr(enum[a], b, fn[a,b,b]) -> b
+List.foldr(list[a], b, fn[a,b,b]) -> b
 ```
 
 Folds from the right.
@@ -3018,10 +3275,10 @@ alx> List.foldr([1, 2, 3], "", fn n, acc -> acc <> Integer.to_string(n) end)
 ### List.insert_at
 
 ```
-List.insert_at(enum[a], integer, a) -> list[a]
+List.insert_at(list[a], integer, a) -> list[a]
 ```
 
-Inserts a value at an index; -1 appends.
+Inserts a value at an index; a negative index counts from the end, so -1 appends, and an index past the end appends too.
 
 ```elixir
 alx> List.insert_at([1, 3], 1, 2)
@@ -3051,15 +3308,15 @@ alx> List.keydelete([{"red", 4}, {"blue", 5}, {"red", 6}], "red")
 List.keyfind(list[tuple[k,v]], k) -> option[tuple[k,v]]
 ```
 
-The first pair whose key, its first element, equals the given one. The List.key functions treat a list of pairs as a table keyed on the first element, as Elixir's do at position 0.
+The first pair whose key, its first element, equals the given one, or nil when there is none. The List.key functions treat a list of pairs as a table keyed on the first element, as Elixir's do at position 0.
 
 Requires: k supports equality.
 
 ```elixir
 alx> List.keyfind([{"a", 1}, {"b", 2}], "b")
-some({"b", 2})
+{"b", 2}
 alx> List.keyfind([{"a", 1}], "z")
-none
+nil
 ```
 
 ### List.keyfind!
@@ -3068,7 +3325,7 @@ none
 List.keyfind!(list[tuple[k,v]], k) -> tuple[k,v]
 ```
 
-The first pair whose key is the one given; fails when there is none.
+The first pair whose key is the one given; raises KeyError when there is none.
 
 Requires: k supports equality.
 
@@ -3143,13 +3400,15 @@ alx> List.keystore([{"a", 1}], "c", {"c", 3})
 List.keytake(list[tuple[k,v]], k) -> option[tuple[tuple[k,v],list[tuple[k,v]]]]
 ```
 
-The first pair with the key and the list without it, or none.
+The first pair with the key and the list without it, or nil when no pair has the key.
 
 Requires: k supports equality.
 
 ```elixir
 alx> List.keytake([{"a", 1}, {"b", 2}], "a")
-some({{"a", 1}, [{"b", 2}]})
+{{"a", 1}, [{"b", 2}]}
+alx> List.keytake([{"a", 1}, {"b", 2}], "z")
+nil
 ```
 
 ### List.last
@@ -3159,11 +3418,15 @@ List.last(list[a], a) -> a
 List.last(list[a]) -> option[a]
 ```
 
-The last element as an option, or the default for an empty list.
+The last element, or nil for an empty list; with a default, the default instead of nil.
 
 ```elixir
 alx> List.last([1, 2])
-some(2)
+2
+alx> List.last(Enum.take([1], 0))
+nil
+alx> List.last(Enum.take([1], 0), 0)
+0
 ```
 
 ### List.last!
@@ -3172,7 +3435,7 @@ some(2)
 List.last!(list[a]) -> a
 ```
 
-The last element; fails on an empty list.
+The last element; raises ArgumentError on an empty list.
 
 ```elixir
 alx> List.last!([1, 2])
@@ -3197,14 +3460,16 @@ alx> List.myers_difference([1, 2, 3, 4], [1, 4, 5])
 ### List.pop_at
 
 ```
-List.pop_at(enum[a], integer) -> tuple[option[a],list[a]]
+List.pop_at(list[a], integer) -> tuple[option[a],list[a]]
 ```
 
-Removes the element at an index, returning it as an option with the remaining list.
+Removes the element at an index, returning it with the remaining list; nil and the list as it is when there is no such element. Negative indexes count from the end.
 
 ```elixir
 alx> List.pop_at([1, 2, 3], 1)
-{some(2), [1, 3]}
+{2, [1, 3]}
+alx> List.pop_at([1, 2, 3], 9)
+{nil, [1, 2, 3]}
 ```
 
 ### List.range
@@ -3223,10 +3488,10 @@ alx> List.range(1, 4)
 ### List.replace_at
 
 ```
-List.replace_at(enum[a], integer, a) -> list[a]
+List.replace_at(list[a], integer, a) -> list[a]
 ```
 
-Replaces the element at an index.
+Replaces the element at an index; negative indexes count from the end, and an index past the end leaves the list as it is.
 
 ```elixir
 alx> List.replace_at([4, 5, 6], 1, 0)
@@ -3262,7 +3527,7 @@ alx> List.sort([3, 1, 2])
 ### List.starts_with?
 
 ```
-List.starts_with?(enum[a], enum[a]) -> boolean
+List.starts_with?(list[a], list[a]) -> boolean
 ```
 
 Reports whether the list starts with the given elements.
@@ -3280,7 +3545,7 @@ true
 List.take(list[a], integer) -> list[a]
 ```
 
-Takes the first count elements, sharing storage with the original.
+Takes the first count elements, sharing storage with the original. A negative count fails: Enum.take takes one.
 
 ```elixir
 alx> List.take([1, 2, 3], 2)
@@ -3310,7 +3575,7 @@ A list of code points, as it is.
 
 ```elixir
 alx> List.to_charlist([97, 98])
-[97, 98]
+~c"ab"
 ```
 
 ### List.to_float
@@ -3358,10 +3623,10 @@ alx> List.to_string([104, 233])
 ### List.update_at
 
 ```
-List.update_at(enum[a], integer, fn[a,a]) -> list[a]
+List.update_at(list[a], integer, fn[a,a]) -> list[a]
 ```
 
-Applies the function to the element at an index.
+Applies the function to the element at an index; negative indexes count from the end, and an index past the end leaves the list as it is.
 
 ```elixir
 alx> List.update_at([4, 5, 6], 0, &(&1 * 10))
@@ -3371,20 +3636,22 @@ alx> List.update_at([4, 5, 6], 0, &(&1 * 10))
 ### List.zip
 
 ```
-List.zip(list[list[a]]) -> list[list[a]]
+List.zip(list[list[a]]) -> list[tuple]
 List.zip(list[a], list[b]) -> list[tuple[a,b]]
 ```
 
-Pairs the elements of two lists.
+Pairs the elements of two lists. Given one list of lists, gives the tuples of their elements at each position, stopping at the shortest, as Elixir's; of an empty list, [].
 
 ```elixir
 alx> List.zip([1, 2], ["a", "b"])
 [{1, "a"}, {2, "b"}]
+alx> List.zip([[1, 2], [3, 4], [5, 6]])
+[{1, 3, 5}, {2, 4, 6}]
 ```
 
 ## Map
 
-Immutable maps with integer, string or boolean keys.
+Immutable maps. The keys of one map are of one type: integers (BigInt too), floats, strings, booleans, atoms or tuples of them. Keys are kept, listed and written in ascending order.
 
 ### Map.delete
 
@@ -3450,7 +3717,9 @@ The value for a key, {:ok, value}, or :error when the map has none, as Elixir's.
 
 ```elixir
 alx> Map.fetch(%{"a" => 1}, "a")
-some(1)
+{:ok, 1}
+alx> Map.fetch(%{"a" => 1}, "z")
+:error
 ```
 
 ### Map.fetch!
@@ -3459,7 +3728,7 @@ some(1)
 Map.fetch!(map[k,v], k) -> v
 ```
 
-The value for a key; fails when it is absent.
+The value for a key; raises KeyError when it is absent.
 
 ```elixir
 alx> Map.fetch!(%{"a" => 1}, "a")
@@ -3503,11 +3772,13 @@ Map.get(map[k,v], k, v) -> v
 Map.get(map[k,v], k) -> option[v]
 ```
 
-The value for a key as an option, or the default when it is absent.
+The value for a key, or nil when the map has none; with a default, the default instead of nil.
 
 ```elixir
 alx> Map.get(%{"a" => 1}, "a")
-some(1)
+1
+alx> Map.get(%{"a" => 1}, "z")
+nil
 alx> Map.get(%{"a" => 1}, "z", 0)
 0
 ```
@@ -3516,26 +3787,34 @@ alx> Map.get(%{"a" => 1}, "z", 0)
 
 ```
 Map.get_and_update(map[k,v], k, fn[option[v],tuple[r,option[v]]]) -> tuple[r,map[k,v]]
+Map.get_and_update(map[k,v], k, fn[option[v],:pop]) -> tuple[option[v],map[k,v]]
 ```
 
-Passes the value under a key, or none, to the function, which returns what to give back and the new value, or none to remove the key; the result is that and the updated map.
+Passes the value under a key, or nil, to the function, which gives {what to give back, the new value}, or :pop to remove the key and give back its value, as Elixir's; the result is that and the updated map. Alchem's none as the new value removes the key too.
 
 ```elixir
-alx> Map.get_and_update(%{"a" => 1}, "a", fn current -> {current, some(5)} end)
-{some(1), %{"a" => 5}}
+alx> Map.get_and_update(%{"a" => 1}, "a", fn current -> {current, 5} end)
+{1, %{"a" => 5}}
+alx> Map.get_and_update(%{"a" => 1}, "z", fn current -> {current, 5} end)
+{nil, %{"a" => 1, "z" => 5}}
+alx> Map.get_and_update(%{"a" => 1}, "a", fn _ -> :pop end)
+{1, %{}}
 ```
 
 ### Map.get_and_update!
 
 ```
 Map.get_and_update!(map[k,v], k, fn[v,tuple[r,option[v]]]) -> tuple[r,map[k,v]]
+Map.get_and_update!(map[k,v], k, fn[v,:pop]) -> tuple[v,map[k,v]]
 ```
 
-Map.get_and_update for a key that must be there; the function is given its value.
+Map.get_and_update for a key that must be there, raising KeyError when it is not; the function is given its value and gives {what to give back, some(new value)}, or :pop to remove the key and give back its value.
 
 ```elixir
 alx> Map.get_and_update!(%{"a" => 1}, "a", fn v -> {v, some(v + 1)} end)
 {1, %{"a" => 2}}
+alx> Map.get_and_update!(%{"a" => 1}, "a", fn _ -> :pop end)
+{1, %{}}
 ```
 
 ### Map.get_lazy
@@ -3633,11 +3912,15 @@ Map.pop(map[k,v], k, v) -> tuple[v,map[k,v]]
 Map.pop(map[k,v], k) -> tuple[option[v],map[k,v]]
 ```
 
-Removes a key, returning its value (an option, or the default) with the remaining map.
+Removes a key, returning its value with the remaining map; for a key that is absent, nil (or the given default) and the map as it is.
 
 ```elixir
-alx> Map.pop(%{"a" => 1}, "a")
-{some(1), Map.delete(%{"a" => 1}, "a")}
+alx> Map.pop(%{"a" => 1, "b" => 2}, "a")
+{1, %{"b" => 2}}
+alx> Map.pop(%{"a" => 1}, "z")
+{nil, %{"a" => 1}}
+alx> Map.pop(%{"a" => 1}, "z", 0)
+{0, %{"a" => 1}}
 ```
 
 ### Map.pop!
@@ -3646,7 +3929,7 @@ alx> Map.pop(%{"a" => 1}, "a")
 Map.pop!(map[k,v], k) -> tuple[v,map[k,v]]
 ```
 
-The value under a key and the map without it; fails when the key is absent.
+The value under a key and the map without it; raises KeyError when the key is absent.
 
 ```elixir
 alx> Map.pop!(%{"a" => 1, "b" => 2}, "a")
@@ -3677,6 +3960,8 @@ Returns the map with the key set to the value.
 ```elixir
 alx> Map.put(%{"x" => 1}, "y", 2)
 %{"x" => 1, "y" => 2}
+alx> Map.put(%{18446744073709551616 => "big"}, 18446744073709551617, "bigger")
+%{18446744073709551616 => "big", 18446744073709551617 => "bigger"}
 ```
 
 ### Map.put_new
@@ -3739,7 +4024,7 @@ alx> Map.replace(%{"a" => 1}, "z", 9)
 Map.replace!(map[k,v], k, v) -> map[k,v]
 ```
 
-Sets the key; fails when it is absent.
+Sets the key; raises KeyError when it is absent.
 
 ```elixir
 alx> Map.replace!(%{"a" => 1}, "a", 9)
@@ -3803,7 +4088,7 @@ alx> Map.take(%{"a" => 1, "b" => 2}, ["a", "z"])
 ### Map.to_list
 
 ```
-Map.to_list(enum[tuple[k,v]]) -> list[tuple[k,v]]
+Map.to_list(map[k,v]) -> list[tuple[k,v]]
 ```
 
 The {key, value} pairs in ascending key order.
@@ -3824,6 +4109,8 @@ Applies the function to the key's value, or sets the default when the key is abs
 ```elixir
 alx> Map.update(%{"a" => 1}, "a", 0, &(&1 + 1))
 %{"a" => 2}
+alx> Map.update(%{"a" => 1}, "z", 0, &(&1 + 1))
+%{"a" => 1, "z" => 0}
 ```
 
 ### Map.update!
@@ -3832,7 +4119,7 @@ alx> Map.update(%{"a" => 1}, "a", 0, &(&1 + 1))
 Map.update!(map[k,v], k, fn[v,v]) -> map[k,v]
 ```
 
-Applies the function to the key's value; fails when it is absent.
+Applies the function to the key's value; raises KeyError when it is absent.
 
 ```elixir
 alx> Map.update!(%{"a" => 1}, "a", &(&1 * 5))
@@ -3922,7 +4209,9 @@ The value of the first pair with the key, {:ok, value}, or :error, as Elixir's.
 
 ```elixir
 alx> Keyword.fetch([a: 1], :a)
-some(1)
+{:ok, 1}
+alx> Keyword.fetch([a: 1], :z)
+:error
 ```
 
 ### Keyword.fetch!
@@ -3931,7 +4220,7 @@ some(1)
 Keyword.fetch!(list[tuple[atom,v]], atom) -> v
 ```
 
-The value of the first pair with the key; fails when it is absent.
+The value of the first pair with the key; raises KeyError when it is absent.
 
 ```elixir
 alx> Keyword.fetch!([a: 1], :a)
@@ -3971,11 +4260,13 @@ Keyword.get(list[tuple[atom,v]], atom, v) -> v
 Keyword.get(list[tuple[atom,v]], atom) -> option[v]
 ```
 
-The value of the first pair with the key, as an option or with a default.
+The value of the first pair with the key, or nil when no pair has it; with a default, the default instead of nil.
 
 ```elixir
 alx> Keyword.get([a: 1, b: 2], :b)
-some(2)
+2
+alx> Keyword.get([a: 1], :z)
+nil
 alx> Keyword.get([a: 1], :z, 0)
 0
 ```
@@ -3986,11 +4277,13 @@ alx> Keyword.get([a: 1], :z, 0)
 Keyword.get_and_update(list[tuple[atom,v]], atom, fn[option[v],tuple[r,option[v]]]) -> tuple[r,list[tuple[atom,v]]]
 ```
 
-Passes the first value under the key, or none, to the function, which returns what to give back and the new value, or none to remove that pair. The new value takes the place of the key's pairs, or goes first.
+Passes the first value under the key, or nil, to the function, which gives {what to give back, the new value}; none as the new value removes the key. The new value takes the place of the key's pairs, or goes first.
 
 ```elixir
-alx> Keyword.get_and_update([a: 1, b: 2], :a, fn current -> {current, some(5)} end)
-{some(1), [a: 5, b: 2]}
+alx> Keyword.get_and_update([a: 1, b: 2], :a, fn current -> {current, 5} end)
+{1, [a: 5, b: 2]}
+alx> Keyword.get_and_update([a: 1], :z, fn current -> {current, 5} end)
+{nil, [z: 5, a: 1]}
 ```
 
 ### Keyword.get_and_update!
@@ -3999,7 +4292,7 @@ alx> Keyword.get_and_update([a: 1, b: 2], :a, fn current -> {current, some(5)} e
 Keyword.get_and_update!(list[tuple[atom,v]], atom, fn[v,tuple[r,option[v]]]) -> tuple[r,list[tuple[atom,v]]]
 ```
 
-Keyword.get_and_update for a key that must be there; the function is given its value.
+Keyword.get_and_update for a key that must be there, raising KeyError when it is not; the function is given its value and gives {what to give back, some(new value)}, or none as the new value to remove the key.
 
 ```elixir
 alx> Keyword.get_and_update!([a: 1, b: 2], :a, fn v -> {v, some(v * 10)} end)
@@ -4110,14 +4403,19 @@ alx> Keyword.new([1, 2], fn x -> {:n, x} end)
 ### Keyword.pop
 
 ```
+Keyword.pop(list[tuple[atom,v]], atom, v) -> tuple[v,list[tuple[atom,v]]]
 Keyword.pop(list[tuple[atom,v]], atom) -> tuple[option[v],list[tuple[atom,v]]]
 ```
 
-The first value under the key, as an option, with the list without that key.
+The first value under the key, or nil (or the given default) when no pair has it, with the list without that key.
 
 ```elixir
-alx> Keyword.pop([a: 1, b: 2], :a)
-{some(1), [b: 2]}
+alx> Keyword.pop([a: 1, b: 2, a: 3], :a)
+{1, [b: 2]}
+alx> Keyword.pop([a: 1], :z)
+{nil, [a: 1]}
+alx> Keyword.pop([a: 1], :z, 0)
+{0, [a: 1]}
 ```
 
 ### Keyword.pop!
@@ -4126,7 +4424,7 @@ alx> Keyword.pop([a: 1, b: 2], :a)
 Keyword.pop!(list[tuple[atom,v]], atom) -> tuple[v,list[tuple[atom,v]]]
 ```
 
-The first value under the key and the list without the key; fails when it is absent.
+The first value under the key and the list without the key; raises KeyError when it is absent.
 
 ```elixir
 alx> Keyword.pop!([a: 1, b: 2, a: 3], :a)
@@ -4140,11 +4438,13 @@ Keyword.pop_first(list[tuple[atom,v]], atom, v) -> tuple[v,list[tuple[atom,v]]]
 Keyword.pop_first(list[tuple[atom,v]], atom) -> tuple[option[v],list[tuple[atom,v]]]
 ```
 
-The first value under the key, as an option or with a default, and the list without that pair only.
+The first value under the key, or nil (or the given default) when no pair has it, and the list without that pair only.
 
 ```elixir
 alx> Keyword.pop_first([a: 1, b: 2, a: 3], :a)
-{some(1), [b: 2, a: 3]}
+{1, [b: 2, a: 3]}
+alx> Keyword.pop_first([a: 1], :z)
+{nil, [a: 1]}
 alx> Keyword.pop_first([a: 1], :z, 0)
 {0, [a: 1]}
 ```
@@ -4250,7 +4550,7 @@ alx> Keyword.replace([a: 1], :z, 9)
 Keyword.replace!(list[tuple[atom,v]], atom, v) -> list[tuple[atom,v]]
 ```
 
-Keyword.replace that fails when the key is absent.
+Keyword.replace that raises KeyError when the key is absent.
 
 ```elixir
 alx> Keyword.replace!([a: 1, b: 2], :b, 9)
@@ -4356,7 +4656,7 @@ alx> Keyword.update([a: 1], :b, 0, &(&1 + 1))
 Keyword.update!(list[tuple[atom,v]], atom, fn[v,v]) -> list[tuple[atom,v]]
 ```
 
-Applies the function to the first value under the key, dropping the other pairs with it; fails when the key is absent.
+Applies the function to the first value under the key, dropping the other pairs with it; raises KeyError when the key is absent.
 
 ```elixir
 alx> Keyword.update!([a: 1, b: 2, a: 3], :a, fn v -> v * 2 end)
@@ -4370,13 +4670,13 @@ Keyword.validate(list[tuple[atom,v]], list[atom]) -> result[list[tuple[atom,v]],
 Keyword.validate(list[tuple[atom,v]], list[tuple[atom,v]]) -> result[list[tuple[atom,v]],list[atom]]
 ```
 
-Checks that a keyword list has only the allowed keys: ok(list), after the defaults of the allowed keys it lacks (the last first), or error(the unknown keys, the last first). The allowed keys are given as a keyword list of defaults, or as a list of names; a key given twice must be allowed twice.
+Checks that a keyword list has only the allowed keys: {:ok, list}, the list after the defaults of the allowed keys it lacks (the last first), or {:error, keys}, the unknown keys (the last first). The allowed keys are given as a keyword list of defaults, or as a list of names; a key given twice must be allowed twice.
 
 ```elixir
 alx> Keyword.validate([a: 1], [a: 0, b: 2])
-ok([b: 2, a: 1])
+{:ok, [b: 2, a: 1]}
 alx> Keyword.validate([c: 1, d: 2], [:a, :b])
-error([:d, :c])
+{:error, [:d, :c]}
 ```
 
 ### Keyword.validate!
@@ -4386,7 +4686,7 @@ Keyword.validate!(list[tuple[atom,v]], list[atom]) -> list[tuple[atom,v]]
 Keyword.validate!(list[tuple[atom,v]], list[tuple[atom,v]]) -> list[tuple[atom,v]]
 ```
 
-Keyword.validate that fails on unknown keys, naming them and the allowed keys.
+Keyword.validate that gives the list itself, and raises ArgumentError on unknown keys, naming them and the allowed keys.
 
 ```elixir
 alx> Keyword.validate!([a: 1], [a: 0, b: 2])
@@ -4408,7 +4708,7 @@ alx> Keyword.values([x: 4, y: 5])
 
 ## MapSet
 
-Immutable sets of integers, strings or booleans; the type is set[T].
+Immutable sets; the type is set[T]. The members of one set are of one type: integers (BigInt too), floats, strings, booleans, atoms or tuples of them. inspect writes a set as MapSet.new([...]), its members in ascending order.
 
 ### MapSet.delete
 
@@ -4516,10 +4816,12 @@ Builds a set from an enumerable, optionally transforming each element. With no a
 Requires: a is a map key type; b is a map key type.
 
 ```elixir
-alx> MapSet.new([3, 1, 3]) |> MapSet.to_list()
-[1, 3]
-alx> MapSet.new(["a", "bb"], &String.length(&1)) |> MapSet.to_list()
-[1, 2]
+alx> MapSet.new([3, 1, 3])
+MapSet.new([1, 3])
+alx> MapSet.new(["a", "bb"], &String.length(&1))
+MapSet.new([1, 2])
+alx> MapSet.new([18446744073709551616, 5, 18446744073709551616])
+MapSet.new([5, 18446744073709551616])
 ```
 
 ### MapSet.put
@@ -4569,13 +4871,13 @@ alx> MapSet.size(MapSet.new([1, 1, 2]))
 MapSet.split_with(set[a], fn[a,boolean]) -> tuple[set[a],set[a]]
 ```
 
-Partitions the set by the function.
+Partitions the set by the function: the members for which it returns true, and the others.
 
 Requires: a has an order.
 
 ```elixir
-alx> MapSet.split_with(MapSet.new(1..3), &(&1 == 2)) == {MapSet.new([2]), MapSet.new([1, 3])}
-true
+alx> MapSet.split_with(MapSet.new(1..3), &(&1 == 2))
+{MapSet.new([2]), MapSet.new([1, 3])}
 ```
 
 ### MapSet.subset?
@@ -4607,7 +4909,7 @@ alx> MapSet.symmetric_difference(MapSet.new([3, 4]), MapSet.new([4, 5])) |> MapS
 ### MapSet.to_list
 
 ```
-MapSet.to_list(enum[a]) -> list[a]
+MapSet.to_list(set[a]) -> list[a]
 ```
 
 The elements in ascending order.
@@ -4640,13 +4942,15 @@ UTF-8 strings. Lengths and positions count characters: a letter and the marks on
 String.at(string, integer) -> option[string]
 ```
 
-The character at a zero-based position as an option; negative positions count from the end.
+The character at a zero-based position, or nil when the string has none there; negative positions count from the end.
 
 ```elixir
 alx> String.at("héllo", 1)
-some("é")
+"é"
+alx> String.at("abc", -1)
+"c"
 alx> String.at("abc", 9)
-none
+nil
 ```
 
 ### String.bag_distance
@@ -4686,11 +4990,13 @@ String.capitalize(string) -> string
 String.capitalize(string, atom) -> string
 ```
 
-Upper-cases the first character and lower-cases the rest.
+Upper-cases the first character and lower-cases the rest. With :ascii only the letters a to z change; :greek and :turkic follow those languages, as Elixir's.
 
 ```elixir
 alx> String.capitalize("hELLO")
 "Hello"
+alx> String.capitalize("élan", :ascii)
+"élan"
 ```
 
 ### String.chunk
@@ -4770,11 +5076,13 @@ String.downcase(string) -> string
 String.downcase(string, atom) -> string
 ```
 
-Lower-cases the string.
+Lower-cases the string. With :ascii only the letters a to z change; :greek and :turkic follow those languages, as Elixir's.
 
 ```elixir
 alx> String.downcase("HeLLo")
 "hello"
+alx> String.downcase("ÀB", :ascii)
+"Àb"
 ```
 
 ### String.duplicate
@@ -4838,13 +5146,13 @@ true
 String.first(string) -> option[string]
 ```
 
-The first character as an option.
+The first character, or nil for an empty string.
 
 ```elixir
 alx> String.first("abc")
-some("a")
+"a"
 alx> String.first("")
-none
+nil
 ```
 
 ### String.graphemes
@@ -4892,11 +5200,13 @@ alx> String.join(["a", "b"], "-")
 String.last(string) -> option[string]
 ```
 
-The last character as an option.
+The last character, or nil for an empty string.
 
 ```elixir
 alx> String.last("abc")
-some("c")
+"c"
+alx> String.last("")
+nil
 ```
 
 ### String.length
@@ -4944,11 +5254,13 @@ alx> String.myers_difference("abc", "adc")
 String.next_codepoint(string) -> option[tuple[string,string]]
 ```
 
-Splits off the first character, or none for an empty string.
+Splits off the first code point: {it, the rest}, or nil for an empty string.
 
 ```elixir
 alx> String.next_codepoint("abc")
-some({"a", "bc"})
+{"a", "bc"}
+alx> String.next_codepoint("")
+nil
 ```
 
 ### String.next_grapheme
@@ -4957,11 +5269,13 @@ some({"a", "bc"})
 String.next_grapheme(string) -> option[tuple[string,string]]
 ```
 
-Splits off the first grapheme cluster, or none for an empty string.
+Splits off the first grapheme cluster: {it, the rest}, or nil for an empty string.
 
 ```elixir
 alx> String.next_grapheme("e\u0301x")
-some({"é", "x"})
+{"é", "x"}
+alx> String.next_grapheme("")
+nil
 ```
 
 ### String.next_grapheme_size
@@ -4970,11 +5284,13 @@ some({"é", "x"})
 String.next_grapheme_size(string) -> option[tuple[integer,string]]
 ```
 
-The bytes of the first grapheme and the rest of the string, or none for an empty one.
+The bytes of the first grapheme and the rest of the string, or nil for an empty one.
 
 ```elixir
 alx> String.next_grapheme_size("éx")
-some({2, "x"})
+{2, "x"}
+alx> String.next_grapheme_size("")
+nil
 ```
 
 ### String.normalize
@@ -5041,15 +5357,20 @@ true
 
 ```
 String.replace(string, string, string) -> string
+String.replace(string, regex, string) -> string
+String.replace(string, regex, fn[string,string]) -> string
+String.replace(string, regex, fn[list[string],string]) -> string
 ```
 
-Replaces every occurrence of a text, or every match of a regular expression.
+Replaces every occurrence of a text, or every match of a regular expression. For a regular expression \\1 in the replacement inserts a group, and the replacement may be a function, as Regex.replace takes one.
 
 ```elixir
 alx> String.replace("a-b-c", "-", "+")
 "a+b+c"
 alx> String.replace("a1b22c", ~r/\d+/, "#")
 "a#b#c"
+alx> String.replace("a1b22c", ~r/\d+/, fn digits -> "<" <> digits <> ">" end)
+"a<1>b<22>c"
 ```
 
 ### String.replace_invalid
@@ -5140,10 +5461,10 @@ String.slice(string, Range) -> string
 String.slice(string, integer, integer) -> string
 ```
 
-The substring of a length starting at a zero-based position, or at a range of positions, counted in characters; a negative position counts from the end, and one before the start of the string gives "". A negative length fails.
+The substring of a length starting at a zero-based position, or at a range of positions, counted in characters; a negative position counts from the end, and one before the start of the string is the start. A position past the end gives "". A negative length raises FunctionClauseError.
 
 ```elixir
-alx> String.slice("hello world", 6..-1)
+alx> String.slice("hello world", 6..-1//1)
 "world"
 alx> String.slice("alchemy", 2, 4)
 "chem"
@@ -5151,6 +5472,10 @@ alx> String.slice("héllo", 1, 9)
 "éllo"
 alx> String.slice("héllo", -3, 2)
 "ll"
+alx> String.slice("héllo", -9, 2)
+"hé"
+alx> String.slice("héllo", 9, 2)
+""
 ```
 
 ### String.split
@@ -5158,13 +5483,15 @@ alx> String.slice("héllo", -3, 2)
 ```
 String.split(string) -> list[string]
 String.split(string, string) -> list[string]
+String.split(string, list[string]) -> list[string]
+String.split(string, regex) -> list[string]
 String.split(string, regex, list[tuple[atom,boolean]]) -> list[string]
 String.split(string, regex, list[tuple[atom,integer]]) -> list[string]
 String.split(string, string, list[tuple[atom,boolean]]) -> list[string]
 String.split(string, string, list[tuple[atom,integer]]) -> list[string]
 ```
 
-Splits on whitespace, on a separator, or wherever a regular expression matches. [parts: n] stops after n pieces, the last holding the rest; [trim: true] leaves out empty pieces.
+Splits on whitespace, on a separator, on any of a list of separators, or wherever a regular expression matches. [parts: n] stops after n pieces, the last holding the rest; [trim: true] leaves out empty pieces. One of the two options is given at a time.
 
 ```elixir
 alx> String.split("k=v=w", "=", [parts: 2])
@@ -5176,6 +5503,8 @@ alx> String.split(" a  b ")
 alx> String.split("a,b,,c", ",")
 ["a", "b", "", "c"]
 alx> String.split("a, b;c", ~r/[,;]\s*/)
+["a", "b", "c"]
+alx> String.split("a,b;c", [",", ";"])
 ["a", "b", "c"]
 ```
 
@@ -5261,13 +5590,26 @@ alx> String.to_charlist("hé")
 [104, 233]
 ```
 
+### String.to_existing_atom
+
+```
+String.to_existing_atom(string) -> atom
+```
+
+The atom a text names, as String.to_atom gives it.
+
+```elixir
+alx> String.to_existing_atom("ok")
+:ok
+```
+
 ### String.to_float
 
 ```
 String.to_float(string) -> float
 ```
 
-Parses a float; fails when the text is not one. Float.parse returns a result instead.
+Parses a float; raises ArgumentError when the whole text is not one, as for digits without a point. Float.parse gives {value, rest} or :error instead.
 
 ```elixir
 alx> String.to_float("2.5")
@@ -5281,7 +5623,7 @@ String.to_integer(string) -> integer
 String.to_integer(string, integer) -> integer
 ```
 
-Parses an integer, optionally in a base; fails when the text is not one. Integer.parse returns a result instead.
+Parses an integer, optionally in a base from 2 to 36; raises ArgumentError when the whole text is not one. Digits of an integer past 64 bits fail with "integer overflow: use a BigInt operand for results outside 64-bit range"; BigInt.from_string reads them. Integer.parse gives {value, rest} or :error instead.
 
 ```elixir
 alx> String.to_integer("42")
@@ -5341,11 +5683,15 @@ String.upcase(string) -> string
 String.upcase(string, atom) -> string
 ```
 
-Upper-cases the string.
+Upper-cases the string. With :ascii only the letters a to z change; :greek and :turkic follow those languages, as Elixir's.
 
 ```elixir
 alx> String.upcase("hello")
 "HELLO"
+alx> String.upcase("straße")
+"STRASSE"
+alx> String.upcase("àb", :ascii)
+"àB"
 ```
 
 ### String.valid?
@@ -5373,9 +5719,13 @@ Regex.compile(string, string) -> result[regex,string]
 Regex.compile(string, list[atom]) -> result[regex,string]
 ```
 
-Compiles a pattern from text, returning an error for an invalid one, with options given as letters ("i", "m", "s", "x", "U", "u", "f") or as atoms ([:caseless, :multiline]). A ~r/.../ literal is checked at compile time instead.
+Compiles a pattern from text: {:ok, regex}, or {:error, message} for an invalid one, the message a text. Options are given as letters ("i", "m", "s", "x", "U", "u", "f") or as atoms ([:caseless, :multiline]). A ~r/.../ literal is checked at compile time instead.
 
 ```elixir
+alx> Regex.compile("a+", "i")
+{:ok, ~r/a+/i}
+alx> match?({:error, _}, Regex.compile("a("))
+true
 alx> case Regex.compile("a+", "i") do
 ...>   {:ok, pattern} -> Regex.match?(pattern, "cAAt")
 ...>   {:error, _} -> false
@@ -5391,7 +5741,7 @@ Regex.compile!(string, string) -> regex
 Regex.compile!(string, list[atom]) -> regex
 ```
 
-Compiles a pattern from text, with options as Regex.compile takes them; fails on an invalid one.
+Compiles a pattern from text, with options as Regex.compile takes them; raises Regex.CompileError on an invalid one.
 
 ```elixir
 alx> Regex.compile!("ab", [:caseless])
@@ -5432,11 +5782,13 @@ true
 Regex.named_captures(regex, string) -> option[map[string,string]]
 ```
 
-The named groups of the first match, as a map.
+The named groups of the first match, as a map, or nil when there is no match.
 
 ```elixir
-alx> Regex.named_captures(~r/(?P<key>\w+)=(?P<value>\w+)/, "a=1")
-some(%{"key" => "a", "value" => "1"})
+alx> Regex.named_captures(~r/(?<key>\w+)=(?<value>\w+)/, "a=1")
+%{"key" => "a", "value" => "1"}
+alx> Regex.named_captures(~r/(?<key>\w+)=(?<value>\w+)/, "nothing")
+nil
 ```
 
 ### Regex.names
@@ -5490,13 +5842,13 @@ alx> Regex.replace(~r/(\w)=(\d)/, "a=1 b=2", fn(found: list[string]): string do 
 Regex.run(regex, string) -> option[list[string]]
 ```
 
-The first match followed by its groups, or none.
+The first match followed by its groups, or nil when there is none. A group that took no part in the match is "".
 
 ```elixir
 alx> Regex.run(~r/(\w+)@(\w+)/, "mail joe@example now")
-some(["joe@example", "joe", "example"])
+["joe@example", "joe", "example"]
 alx> Regex.run(~r/x/, "abc")
-none
+nil
 ```
 
 ### Regex.scan
@@ -5542,7 +5894,7 @@ alx> Regex.split(~r/\s*,\s*/, "a , b,c")
 
 ## Integer
 
-Integer parsing, formatting and number theory.
+Integer parsing, formatting and number theory. An integer is 64 bits, and a result outside them fails with "integer overflow: use a BigInt operand for results outside 64-bit range"; Integer.gcd, Integer.pow, Integer.digits and Integer.to_string take a BigInt too, and BigInt has the rest.
 
 ### Integer.ceil_div
 
@@ -5550,11 +5902,13 @@ Integer parsing, formatting and number theory.
 Integer.ceil_div(integer, integer) -> integer
 ```
 
-Integer division rounding toward positive infinity.
+Integer division rounding toward positive infinity. By zero it raises ArithmeticError.
 
 ```elixir
 alx> Integer.ceil_div(7, 2)
 4
+alx> Integer.ceil_div(-7, 2)
+-3
 ```
 
 ### Integer.digits
@@ -5562,9 +5916,11 @@ alx> Integer.ceil_div(7, 2)
 ```
 Integer.digits(integer) -> list[integer]
 Integer.digits(integer, integer) -> list[integer]
+Integer.digits(BigInt) -> list[integer]
+Integer.digits(BigInt, integer) -> list[integer]
 ```
 
-The digits of an integer, optionally in a base, the most significant first. The digits of a negative integer are negative.
+The digits of an integer or a BigInt, optionally in a base of at least 2, the most significant first. The digits of a negative integer are negative.
 
 ```elixir
 alx> Integer.digits(123)
@@ -5573,6 +5929,8 @@ alx> Integer.digits(5, 2)
 [1, 0, 1]
 alx> Integer.digits(-12)
 [-1, -2]
+alx> Integer.digits(BigInt.new(2) ** 64)
+[1, 8, 4, 4, 6, 7, 4, 4, 0, 7, 3, 7, 0, 9, 5, 5, 1, 6, 1, 6]
 ```
 
 ### Integer.extended_gcd
@@ -5594,7 +5952,7 @@ alx> Integer.extended_gcd(99, 78)
 Integer.floor_div(integer, integer) -> integer
 ```
 
-Integer division rounding toward negative infinity.
+Integer division rounding toward negative infinity. By zero it raises ArithmeticError.
 
 ```elixir
 alx> Integer.floor_div(-7, 2)
@@ -5605,13 +5963,18 @@ alx> Integer.floor_div(-7, 2)
 
 ```
 Integer.gcd(integer, integer) -> integer
+Integer.gcd(BigInt, BigInt) -> BigInt
 ```
 
-The greatest common divisor.
+The greatest common divisor, never negative; of two zeros, 0. Of a BigInt and an integer or a BigInt it is a BigInt.
 
 ```elixir
 alx> Integer.gcd(12, 18)
 6
+alx> Integer.gcd(-12, 18)
+6
+alx> Integer.gcd(BigInt.new(2) ** 80, 12)
+4
 ```
 
 ### Integer.is_even
@@ -5646,11 +6009,13 @@ false
 Integer.mod(integer, integer) -> integer
 ```
 
-The modulo, with the sign of the divisor.
+The modulo, with the sign of the divisor. By zero it raises ArithmeticError.
 
 ```elixir
 alx> Integer.mod(-7, 3)
 2
+alx> Integer.mod(7, -3)
+-2
 ```
 
 ### Integer.parse
@@ -5660,31 +6025,36 @@ Integer.parse(string) -> {integer, string} | :error
 Integer.parse(string, integer) -> {integer, string} | :error
 ```
 
-Parses the integer a text starts with, optionally in a base, as Elixir's: {value, rest}, or :error. Matched as ok(value) or error(reason), in a function that writes those, it is the whole text or a reason.
+Parses the integer a text starts with, optionally in a base from 2 to 36, as Elixir's: {value, rest}, or :error where it starts with none. Digits of an integer past 64 bits fail with "integer overflow: use a BigInt operand for results outside 64-bit range"; BigInt.parse reads them. Matched as ok(value) or error(reason), in a function that writes those, it is the whole text or a reason.
 
 ```elixir
-alx> Integer.parse("42")
-ok(42)
+alx> Integer.parse("42 apples")
+{42, " apples"}
 alx> Integer.parse("ff", 16)
-ok(255)
-alx> case Integer.parse("4x") do
-...>   ok(_) -> "number"
-...>   error(_) -> "not a number"
+{255, ""}
+alx> Integer.parse("apples")
+:error
+alx> case Integer.parse("12px") do
+...>   {n, rest} -> {n * 2, rest}
+...>   :error -> {0, ""}
 ...> end
-"not a number"
+{24, "px"}
 ```
 
 ### Integer.pow
 
 ```
 Integer.pow(integer, integer) -> integer
+Integer.pow(BigInt, integer) -> BigInt
 ```
 
-Raises an integer to a non-negative power.
+Raises an integer to a non-negative power; a power below zero raises ArithmeticError. A result past 64 bits fails with "integer overflow: use a BigInt operand for results outside 64-bit range": of a BigInt the result is a BigInt.
 
 ```elixir
 alx> Integer.pow(2, 10)
 1024
+alx> Integer.pow(BigInt.new(2), 100)
+1267650600228229401496703205376
 ```
 
 ### Integer.to_string
@@ -5692,15 +6062,20 @@ alx> Integer.pow(2, 10)
 ```
 Integer.to_string(integer) -> string
 Integer.to_string(integer, integer) -> string
+Integer.to_string(BigInt) -> string
 ```
 
-The integer as text, optionally in a base.
+The integer as text, optionally in a base from 2 to 36, its letters in upper case. A BigInt is written in base ten.
 
 ```elixir
 alx> Integer.to_string(255)
 "255"
 alx> Integer.to_string(255, 16)
 "FF"
+alx> Integer.to_string(-5, 2)
+"-101"
+alx> Integer.to_string(BigInt.new(2) ** 64)
+"18446744073709551616"
 ```
 
 ### Integer.undigits
@@ -5710,13 +6085,16 @@ Integer.undigits(list[integer]) -> integer
 Integer.undigits(list[integer], integer) -> integer
 ```
 
-Builds an integer from its digits, optionally in a base. A digit is smaller than the base and may be negative, so that it takes back what Integer.digits gives for any integer.
+Builds an integer from its digits, optionally in a base. A digit is smaller than the base and may be negative, so that it takes back what Integer.digits gives for any integer; another digit raises ArgumentError. Where the result is given the type BigInt it is one, of any size; an integer past 64 bits fails with "integer overflow: use a BigInt operand for results outside 64-bit range".
 
 ```elixir
 alx> Integer.undigits([1, 2, 3])
 123
 alx> Integer.undigits([1, 0, 1], 2)
 5
+alx> wide: BigInt = Integer.undigits([1, 8, 4, 4, 6, 7, 4, 4, 0, 7, 3, 7, 0, 9, 5, 5, 1, 6, 1, 6])
+alx> wide
+18446744073709551616
 ```
 
 ## Float
@@ -5730,7 +6108,7 @@ Float.ceil(float) -> float
 Float.ceil(float, integer) -> float
 ```
 
-Rounds up, optionally keeping a number of decimal places. Rounding works on the exact value of the float, so 3.7, which is stored as slightly more than 3.7, rounds up to 3.8.
+Rounds up, optionally keeping from 0 to 15 decimal places. Rounding works on the exact value of the float, so 3.7, which is stored as slightly more than 3.7, rounds up to 3.8.
 
 ```elixir
 alx> Float.ceil(2.11, 1)
@@ -5750,7 +6128,7 @@ Float.floor(float) -> float
 Float.floor(float, integer) -> float
 ```
 
-Rounds down, optionally keeping a number of decimal places, working on the exact value of the float: 0.3 is stored as slightly less than 0.3.
+Rounds down, optionally keeping from 0 to 15 decimal places, working on the exact value of the float: 0.3 is stored as slightly less than 0.3.
 
 ```elixir
 alx> Float.floor(2.19, 1)
@@ -5763,13 +6141,16 @@ alx> Float.floor(0.3, 1)
 
 ```
 Float.from_integer(integer) -> float
+Float.from_integer(BigInt) -> float
 ```
 
-Converts an integer to a float.
+Converts an integer or a BigInt to the nearest float. A BigInt past the largest float raises ArgumentError.
 
 ```elixir
 alx> Float.from_integer(3)
 3.0
+alx> Float.from_integer(BigInt.new(2) ** 80)
+1.2089258196146292e24
 ```
 
 ### Float.max_finite
@@ -5781,8 +6162,8 @@ Float.max_finite() -> float
 The largest finite float.
 
 ```elixir
-alx> Float.max_finite() > 1.0e308
-true
+alx> Float.max_finite()
+1.7976931348623157e308
 ```
 
 ### Float.min_finite
@@ -5794,8 +6175,8 @@ Float.min_finite() -> float
 The most negative finite float.
 
 ```elixir
-alx> Float.min_finite() < -1.0e308
-true
+alx> Float.min_finite()
+-1.7976931348623157e308
 ```
 
 ### Float.parse
@@ -5804,11 +6185,17 @@ true
 Float.parse(string) -> {float, string} | :error
 ```
 
-Parses the float a text starts with, as Elixir's: {value, rest}, or :error. Matched as ok(value) or error(reason), in a function that writes those, it is the whole text or a reason.
+Parses the float a text starts with, as Elixir's: {value, rest}, or :error where it starts with none. Digits without a point are a float too. Matched as ok(value) or error(reason), in a function that writes those, it is the whole text or a reason.
 
 ```elixir
 alx> Float.parse("2.5")
-ok(2.5)
+{2.5, ""}
+alx> Float.parse("2.5kg")
+{2.5, "kg"}
+alx> Float.parse("7")
+{7.0, ""}
+alx> Float.parse("kg")
+:error
 ```
 
 ### Float.pow
@@ -5844,7 +6231,7 @@ Float.round(float) -> float
 Float.round(float, integer) -> float
 ```
 
-Rounds to the nearest value, optionally keeping a number of decimal places; halves round away from zero. It works on the exact value of the float: 1.15 is stored as slightly less than 1.15.
+Rounds to the nearest value, optionally keeping from 0 to 15 decimal places; halves round away from zero. It works on the exact value of the float: 1.15 is stored as slightly less than 1.15.
 
 ```elixir
 alx> Float.round(3.14159, 2)
@@ -5861,7 +6248,7 @@ alx> Float.round(1.15, 1)
 Float.to_string(float) -> string
 ```
 
-The float as the shortest text that reads back as the same value, in exponent form when that is shorter or the value is at least 2**53, as in Elixir. Interpolation and to_string do the same; inspect keeps plain digits up to 1.0e16.
+The float as the shortest text that reads back as the same value, in exponent form when that is shorter or the value is at least 2**53, as in Elixir. Interpolation and to_string do the same; inspect keeps plain digits below 1.0e16.
 
 ```elixir
 alx> Float.to_string(2.5)
@@ -5885,28 +6272,31 @@ Base.decode16(string) -> {:ok, string} | :error
 Base.decode16(string, list[tuple[atom,atom]]) -> {:ok, string} | :error
 ```
 
-Decodes hexadecimal text, {:ok, text} or :error when it is invalid, as Elixir's: upper-case letters unless case: :lower or :mixed is given, as Elixir's.
+Decodes hexadecimal text: {:ok, text}, or :error when it is invalid, as Elixir's. Letters are upper case unless case: :lower or :mixed is given.
 
 ```elixir
 alx> Base.decode16("6869")
-some("hi")
+{:ok, "hi"}
 alx> Base.decode16("ff")
-none
+:error
 alx> Base.decode16("ff", [case: :lower])
-some(<<255>>)
+{:ok, <<255>>}
 ```
 
 ### Base.decode16!
 
 ```
 Base.decode16!(string) -> string
+Base.decode16!(string, list[tuple[atom,atom]]) -> string
 ```
 
-Decodes hexadecimal text; fails when it is invalid.
+Decodes hexadecimal text, with the options of Base.decode16; raises ArgumentError when it is invalid.
 
 ```elixir
 alx> Base.decode16!("6869")
 "hi"
+alx> Base.decode16!("6a6b", [case: :lower])
+"jk"
 ```
 
 ### Base.decode32
@@ -5917,20 +6307,26 @@ Base.decode32(string, list[tuple[atom,atom]]) -> {:ok, string} | :error
 Base.decode32(string, list[tuple[atom,boolean]]) -> {:ok, string} | :error
 ```
 
-Decodes base 32 text: {:ok, text}, or :error when it is invalid, as Elixir's.
+Decodes base 32 text: {:ok, text}, or :error when it is invalid, as Elixir's. case: :lower or :mixed takes lower-case letters, and padding: false text without its = signs.
 
 ```elixir
-alx> Base.decode32(Base.encode32("hi"))
-some("hi")
+alx> Base.decode32("NBUQ====")
+{:ok, "hi"}
+alx> Base.decode32("nbuq", [case: :lower, padding: false])
+{:ok, "hi"}
+alx> Base.decode32("NBUQ")
+:error
 ```
 
 ### Base.decode32!
 
 ```
 Base.decode32!(string) -> string
+Base.decode32!(string, list[tuple[atom,atom]]) -> string
+Base.decode32!(string, list[tuple[atom,boolean]]) -> string
 ```
 
-Decodes base 32 text; fails when it is invalid.
+Decodes base 32 text, with the options of Base.decode32; raises ArgumentError when it is invalid.
 
 ```elixir
 alx> Base.decode32!(Base.encode32("hi"))
@@ -5945,22 +6341,33 @@ Base.decode64(string, list[tuple[atom,atom]]) -> {:ok, string} | :error
 Base.decode64(string, list[tuple[atom,boolean]]) -> {:ok, string} | :error
 ```
 
-Decodes base 64 text: {:ok, text}, or :error when it is invalid, as Elixir's.
+Decodes base 64 text: {:ok, text}, or :error when it is invalid, as Elixir's. padding: false takes text without its = signs, and ignore: :whitespace passes over spaces and line ends.
 
 ```elixir
 alx> Base.decode64("aGk=")
-some("hi")
+{:ok, "hi"}
 alx> Base.decode64("!")
-none
+:error
+alx> Base.decode64("aGk", [padding: false])
+{:ok, "hi"}
+alx> Base.decode64("aG\nk=", [ignore: :whitespace])
+{:ok, "hi"}
+alx> case Base.decode64("aGk=") do
+...>   {:ok, text} -> text
+...>   :error -> "not base 64"
+...> end
+"hi"
 ```
 
 ### Base.decode64!
 
 ```
 Base.decode64!(string) -> string
+Base.decode64!(string, list[tuple[atom,atom]]) -> string
+Base.decode64!(string, list[tuple[atom,boolean]]) -> string
 ```
 
-Decodes base 64 text; fails when it is invalid.
+Decodes base 64 text, with the options of Base.decode64; raises ArgumentError when it is invalid.
 
 ```elixir
 alx> Base.decode64!("aGk=")
@@ -5974,11 +6381,15 @@ Base.encode16(string) -> string
 Base.encode16(string, list[tuple[atom,atom]]) -> string
 ```
 
-Encodes bytes as hexadecimal text.
+Encodes bytes as hexadecimal text, in upper-case letters unless case: :lower is given.
 
 ```elixir
-alx> String.downcase(Base.encode16("hi"))
+alx> Base.encode16("hi")
 "6869"
+alx> Base.encode16(<<255, 10>>)
+"FF0A"
+alx> Base.encode16(<<255, 10>>, [case: :lower])
+"ff0a"
 ```
 
 ### Base.encode32
@@ -5989,11 +6400,13 @@ Base.encode32(string, list[tuple[atom,atom]]) -> string
 Base.encode32(string, list[tuple[atom,boolean]]) -> string
 ```
 
-Encodes bytes as base 32 text.
+Encodes bytes as base 32 text. case: :lower writes lower-case letters and padding: false leaves out the = signs.
 
 ```elixir
 alx> Base.encode32("hi")
 "NBUQ===="
+alx> Base.encode32("hi", [padding: false])
+"NBUQ"
 ```
 
 ### Base.encode64
@@ -6004,11 +6417,13 @@ Base.encode64(string, list[tuple[atom,atom]]) -> string
 Base.encode64(string, list[tuple[atom,boolean]]) -> string
 ```
 
-Encodes bytes as base 64 text.
+Encodes bytes as base 64 text. padding: false leaves out the = signs.
 
 ```elixir
 alx> Base.encode64("hi")
 "aGk="
+alx> Base.encode64("hi", [padding: false])
+"aGk"
 ```
 
 ### Base.hex_decode32
@@ -6019,20 +6434,24 @@ Base.hex_decode32(string, list[tuple[atom,atom]]) -> {:ok, string} | :error
 Base.hex_decode32(string, list[tuple[atom,boolean]]) -> {:ok, string} | :error
 ```
 
-Decodes base 32 with the extended hexadecimal alphabet: {:ok, text}, or :error when the text is not valid.
+Decodes base 32 with the extended hexadecimal alphabet: {:ok, text}, or :error when the text is not valid. Options as for Base.decode32.
 
 ```elixir
 alx> Base.hex_decode32("CO======")
-some("f")
+{:ok, "f"}
+alx> Base.hex_decode32("!")
+:error
 ```
 
 ### Base.hex_decode32!
 
 ```
 Base.hex_decode32!(string) -> string
+Base.hex_decode32!(string, list[tuple[atom,atom]]) -> string
+Base.hex_decode32!(string, list[tuple[atom,boolean]]) -> string
 ```
 
-Base.hex_decode32 that fails on text that is not valid.
+Base.hex_decode32 that raises ArgumentError on text that is not valid.
 
 ```elixir
 alx> Base.hex_decode32!("CPNMU===")
@@ -6079,20 +6498,24 @@ Base.url_decode64(string, list[tuple[atom,atom]]) -> {:ok, string} | :error
 Base.url_decode64(string, list[tuple[atom,boolean]]) -> {:ok, string} | :error
 ```
 
-Decodes URL-safe base 64 text: {:ok, text}, or :error when it is invalid.
+Decodes URL-safe base 64 text, which has - and _ where base 64 has + and /: {:ok, text}, or :error when it is invalid. Options as for Base.decode64.
 
 ```elixir
-alx> Base.url_decode64(Base.url_encode64("hi?"))
-some("hi?")
+alx> Base.url_decode64("aGk_")
+{:ok, "hi?"}
+alx> Base.url_decode64("aGk/")
+:error
 ```
 
 ### Base.url_decode64!
 
 ```
 Base.url_decode64!(string) -> string
+Base.url_decode64!(string, list[tuple[atom,atom]]) -> string
+Base.url_decode64!(string, list[tuple[atom,boolean]]) -> string
 ```
 
-Decodes URL-safe base 64 text; fails when it is invalid.
+Decodes URL-safe base 64 text, with the options of Base.decode64; raises ArgumentError when it is invalid.
 
 ```elixir
 alx> Base.url_decode64!(Base.url_encode64("hi?"))
@@ -6107,11 +6530,15 @@ Base.url_encode64(string, list[tuple[atom,atom]]) -> string
 Base.url_encode64(string, list[tuple[atom,boolean]]) -> string
 ```
 
-Encodes bytes as base 64 text using the URL-safe alphabet.
+Encodes bytes as base 64 text using the URL-safe alphabet: - and _ where base 64 has + and /. padding: false leaves out the = signs.
 
 ```elixir
-alx> Base.url_encode64("hi")
-"aGk="
+alx> Base.url_encode64(<<255, 254>>)
+"__4="
+alx> Base.encode64(<<255, 254>>)
+"//4="
+alx> Base.url_encode64("hi", [padding: false])
+"aGk"
 ```
 
 ### Base.url_valid64?
@@ -6162,7 +6589,7 @@ Reports whether text is base 32 that Base.decode32 decodes, with the same option
 ```elixir
 alx> Base.valid32?("MZXW6===")
 true
-alx> Base.valid32?("mzxw6", [case: :lower, padding: :false])
+alx> Base.valid32?("mzxw6", [case: :lower, padding: false])
 true
 ```
 
@@ -6262,8 +6689,10 @@ Binary.to_list(string) -> list[integer]
 The bytes of a string as a list of numbers from 0 to 255.
 
 ```elixir
-alx> Binary.to_list("hi")
-[104, 105]
+alx> Binary.to_list(<<1, 2, 250>>)
+[1, 2, 250]
+alx> Binary.to_list("é")
+[195, 169]
 alx> Binary.to_list("")
 []
 ```
@@ -6278,18 +6707,26 @@ Converts between JSON text, the builtin JSON type and declared types.
 JSON.decode(string) -> result[JSON,JSON.decode_error_reason]
 ```
 
-Parses JSON text as Elixir's JSON.decode does into the JSON type, whose constructors are JSON.null, JSON.boolean, JSON.integer, JSON.float, JSON.string, JSON.list and JSON.object, and which inspect writes as Elixir's terms. Text that is not JSON gives Elixir's reason: {:unexpected_end, offset}, {:invalid_byte, offset, byte}, {:unexpected_sequence, offset, bytes} or {:integer_too_large, digits}.
+Parses JSON text as Elixir's JSON.decode does into the JSON type, whose constructors are JSON.null, JSON.boolean, JSON.integer, JSON.float, JSON.string, JSON.list and JSON.object, and which inspect writes as Elixir's terms: {:ok, value}, or {:error, reason}. Text that is not JSON gives Elixir's reason: {:unexpected_end, offset}, {:invalid_byte, offset, byte}, {:unexpected_sequence, offset, bytes} or {:integer_too_large, digits}. An integer outside 64 bits is read as the nearest float, where Elixir has the integer.
 
 ```elixir
 alx> JSON.decode("[1, true]")
 {:ok, [1, true]}
 alx> JSON.decode("[1,x]")
 {:error, {:invalid_byte, 3, 120}}
+alx> JSON.decode("18446744073709551616")
+{:ok, 1.8446744073709552e19}
 alx> case JSON.decode("{") do
-...>   ok(_) -> "valid"
-...>   error(_) -> "invalid"
+...>   {:ok, _} -> "valid"
+...>   {:error, {:unexpected_end, at}} -> "ends at #{at}"
+...>   {:error, _} -> "invalid"
 ...> end
-"invalid"
+"ends at 1"
+alx> case JSON.decode!("{\"a\": [1, null]}") do
+...>   JSON.object(members) -> Map.keys(members)
+...>   _ -> []
+...> end
+["a"]
 ```
 
 ### JSON.decode!
@@ -6298,11 +6735,17 @@ alx> case JSON.decode("{") do
 JSON.decode!(string) -> JSON
 ```
 
-Parses JSON text; raises JSON.DecodeError with Elixir's message when it is not JSON.
+Parses JSON text into the JSON type, as JSON.decode does; raises JSON.DecodeError with Elixir's message when it is not JSON.
 
 ```elixir
 alx> JSON.decode!("{\"a\": null}")
 %{"a" => nil}
+alx> try do
+...>   inspect(JSON.decode!("[1,"))
+...> rescue
+...>   e in JSON.DecodeError -> e.message
+...> end
+"unexpected end of JSON binary at position (byte offset) 3"
 ```
 
 ### JSON.decode_as
@@ -6317,13 +6760,13 @@ Reads JSON as the type the result is annotated with, from text or from a JSON va
 ```elixir
 alx> prices: result[map[string, list[integer]], string] = JSON.decode_as("{\"pen\": [3, 4]}")
 alx> prices
-ok(%{"pen" => [3, 4]})
+{:ok, %{"pen" => [3, 4]}}
 alx> pair: result[tuple[string, option[float]], string] = JSON.decode_as(JSON.decode!("[\"x\", null]"))
 alx> pair
-ok({"x", none})
+{:ok, {"x", nil}}
 alx> wrong: result[map[string, list[integer]], string] = JSON.decode_as("{\"pen\": [3, \"four\"]}")
 alx> wrong
-error("pen[1]: expected an integer, found a string")
+{:error, "pen[1]: expected an integer, found a string"}
 ```
 
 ### JSON.encode
@@ -6332,13 +6775,19 @@ error("pen[1]: expected an integer, found a string")
 JSON.encode(a) -> result[string,string]
 ```
 
-Writes any value as JSON: ok(text), or error(reason) for a value with no JSON form, such as an infinite float. Structs become objects by field name, maps objects with their keys as text, lists, sets and tuples arrays, atoms strings, none null and some(x) x; a variant without fields becomes its name and one with fields {"name": [fields]}. JSON.encode! takes the same values, and [pretty: true] indents the result.
+Writes a value as JSON: {:ok, text}, or {:error, reason} for a value with no JSON form, such as a map with a tuple for a key. Structs become objects by field name, maps objects with their keys as text, lists arrays, atoms strings, nil null, and dates and times their ISO 8601 text; a variant without fields becomes its name and one with fields {"name": [fields]}. A BigInt is written as a number with every digit, and as the text of its digits where it is a map's key. A tuple, a range, a set or a keyword list is refused when the program is compiled, as Elixir's raises Protocol.UndefinedError for one: write the list or the map (Tuple.to_list, Enum.to_list, MapSet.to_list, Map.new). JSON.encode! takes the same values, and [pretty: true] indents the result.
 
 ```elixir
 alx> JSON.encode(%{"a" => [1, 2]})
-ok("{\"a\":[1,2]}")
-alx> JSON.encode!({:ok, some(1.5)})
-"[\"ok\",1.5]"
+{:ok, "{\"a\":[1,2]}"}
+alx> JSON.encode(%{"state" => :ready})
+{:ok, "{\"state\":\"ready\"}"}
+alx> JSON.encode(BigInt.new(2) ** 80)
+{:ok, "1208925819614629174706176"}
+alx> JSON.encode(%{BigInt.new(2) ** 80 => true})
+{:ok, "{\"1208925819614629174706176\":true}"}
+alx> JSON.encode!(Tuple.to_list({1, 2}))
+"[1,2]"
 ```
 
 ### JSON.encode!
@@ -6349,16 +6798,22 @@ JSON.encode!(JSON) -> string
 JSON.encode!(a, list[tuple[atom,boolean]]) -> string
 ```
 
-Writes a JSON value as text, with object keys in ascending order.
+Writes a value as JSON text: the values JSON.encode takes, a BigInt as a number with every digit, or a value of the JSON type. Where JSON.encode gives an error it raises. The keys of a map of one value type are in ascending order, and the fields of a struct in the order it declares them. [pretty: true] indents the result by two spaces.
 
 ```elixir
+alx> JSON.encode!(%{"b" => [1, 2], "a" => []})
+"{\"a\":[],\"b\":[1,2]}"
+alx> JSON.encode!(BigInt.new(2) ** 64)
+"18446744073709551616"
+alx> JSON.encode!(%{"b" => [1], "a" => []}, [pretty: true])
+"{\n  \"a\": [],\n  \"b\": [\n    1\n  ]\n}"
 alx> JSON.encode!(JSON.object(%{"name" => JSON.string("al"), "tags" => JSON.list([JSON.integer(1)])}))
 "{\"name\":\"al\",\"tags\":[1]}"
 ```
 
 ## Date
 
-Calendar dates, written ~D[2026-01-05].
+Calendar dates of any year, written ~D[2026-01-05]; Date.range gives the dates from one to another.
 
 ### Date.add
 
@@ -6366,11 +6821,13 @@ Calendar dates, written ~D[2026-01-05].
 Date.add(Date, integer) -> Date
 ```
 
-Adds a number of days, which may be negative.
+Adds a number of days, which may be negative. No year is too far, as in Elixir: a date past the year 9999 is written Date.new!(10000, 1, 1).
 
 ```elixir
 alx> Date.add(~D[2026-02-27], 2)
 ~D[2026-03-01]
+alx> Date.add(~D[9999-12-31], 1)
+Date.new!(10000, 1, 1)
 ```
 
 ### Date.after?
@@ -6419,11 +6876,13 @@ Date.beginning_of_week(Date) -> Date
 Date.beginning_of_week(Date, atom) -> Date
 ```
 
-The Monday on or before the date.
+The first day of the date's week: the Monday on or before it, or, given the day the week starts on (:sunday or another day's name), that day on or before it.
 
 ```elixir
 alx> Date.beginning_of_week(~D[2026-03-18])
 ~D[2026-03-16]
+alx> Date.beginning_of_week(~D[2026-03-18], :sunday)
+~D[2026-03-15]
 ```
 
 ### Date.compare
@@ -6459,11 +6918,13 @@ Date.day_of_week(Date) -> integer
 Date.day_of_week(Date, atom) -> integer
 ```
 
-The day of the week, from 1 for Monday to 7 for Sunday.
+The day of the week, from 1 for Monday to 7 for Sunday; given the day the week starts on, :sunday or another day's name, from 1 for that day.
 
 ```elixir
 alx> Date.day_of_week(~D[2026-03-18])
 3
+alx> Date.day_of_week(~D[2026-03-18], :sunday)
+4
 ```
 
 ### Date.day_of_year
@@ -6525,11 +6986,13 @@ Date.end_of_week(Date) -> Date
 Date.end_of_week(Date, atom) -> Date
 ```
 
-The Sunday on or after the date.
+The last day of the date's week: the Sunday on or after it, or, given the day the week starts on (:sunday or another day's name), the day before the next one.
 
 ```elixir
 alx> Date.end_of_week(~D[2026-03-18])
 ~D[2026-03-22]
+alx> Date.end_of_week(~D[2026-03-18], :sunday)
+~D[2026-03-21]
 ```
 
 ### Date.from_erl
@@ -6538,11 +7001,13 @@ alx> Date.end_of_week(~D[2026-03-18])
 Date.from_erl(tuple[integer,integer,integer]) -> result[Date,atom]
 ```
 
-The date of an Erlang {year, month, day}, or an error for one that is no date. The reason is an atom, as Elixir's (:invalid_format, :invalid_date, :invalid_time, :invalid_unix_time, :invalid_duration, :time_zone_not_found); matched as error(text), in a function that writes ok(...) or error(...), it is the library's message.
+The date of an Erlang {year, month, day}: {:ok, date}, or {:error, :invalid_date} for one that is no date. Where the program uses the reason as a string, it is the library's message instead.
 
 ```elixir
 alx> Date.from_erl({2024, 2, 29})
-ok(~D[2024-02-29])
+{:ok, ~D[2024-02-29]}
+alx> Date.from_erl({2023, 2, 29})
+{:error, :invalid_date}
 ```
 
 ### Date.from_erl!
@@ -6551,7 +7016,7 @@ ok(~D[2024-02-29])
 Date.from_erl!(tuple[integer,integer,integer]) -> Date
 ```
 
-Date.from_erl that fails on one that is no date.
+Date.from_erl that gives the date, and raises ArgumentError on one that is no date.
 
 ```elixir
 alx> Date.from_erl!({2024, 2, 29})
@@ -6577,11 +7042,15 @@ alx> Date.from_gregorian_days(739310)
 Date.from_iso8601(string) -> result[Date,atom]
 ```
 
-Parses YYYY-MM-DD text, returning ok(date) or error(reason). The reason is an atom, as Elixir's (:invalid_format, :invalid_date, :invalid_time, :invalid_unix_time, :invalid_duration, :time_zone_not_found); matched as error(text), in a function that writes ok(...) or error(...), it is the library's message.
+Parses YYYY-MM-DD text: {:ok, date}, or {:error, :invalid_format} for text that is not written so and {:error, :invalid_date} for a date that does not exist. Where the program uses the reason as a string, it is the library's message instead.
 
 ```elixir
 alx> Date.from_iso8601("2026-03-18")
-ok(~D[2026-03-18])
+{:ok, ~D[2026-03-18]}
+alx> Date.from_iso8601("2026-02-30")
+{:error, :invalid_date}
+alx> Date.from_iso8601("18 March")
+{:error, :invalid_format}
 ```
 
 ### Date.from_iso8601!
@@ -6590,7 +7059,7 @@ ok(~D[2026-03-18])
 Date.from_iso8601!(string) -> Date
 ```
 
-Parses YYYY-MM-DD text; fails when it is invalid.
+Parses YYYY-MM-DD text; raises ArgumentError when it is invalid.
 
 ```elixir
 alx> Date.from_iso8601!("2026-03-18")
@@ -6629,16 +7098,13 @@ alx> Date.months_in_year(~D[2024-02-29])
 Date.new(integer, integer, integer) -> result[Date,atom]
 ```
 
-Builds a date from year, month and day, returning an error for a date that does not exist. The reason is an atom, as Elixir's (:invalid_format, :invalid_date, :invalid_time, :invalid_unix_time, :invalid_duration, :time_zone_not_found); matched as error(text), in a function that writes ok(...) or error(...), it is the library's message.
+Builds a date from year, month and day, of any year: {:ok, date}, or {:error, :invalid_date} for a date that does not exist. Where the program uses the reason as a string, it is the library's message instead.
 
 ```elixir
 alx> Date.new(2026, 3, 18)
-ok(~D[2026-03-18])
-alx> case Date.new(2026, 2, 30) do
-...>   ok(_) -> "valid"
-...>   error(_) -> "invalid"
-...> end
-"invalid"
+{:ok, ~D[2026-03-18]}
+alx> Date.new(2026, 2, 30)
+{:error, :invalid_date}
 ```
 
 ### Date.new!
@@ -6647,7 +7113,7 @@ alx> case Date.new(2026, 2, 30) do
 Date.new!(integer, integer, integer) -> Date
 ```
 
-Builds a date from year, month and day; fails for a date that does not exist.
+Builds a date from year, month and day; raises ArgumentError for a date that does not exist.
 
 ```elixir
 alx> Date.new!(2026, 3, 18)
@@ -6674,27 +7140,32 @@ Date.range(Date, Date) -> Date.Range
 Date.range(Date, Date, integer) -> Date.Range
 ```
 
-The dates from one to another, inclusive, a day apart or a given number of days; backwards when the last is earlier. A %Date.Range{} with first, last and step, as Elixir's: it is written as the call that makes it, and Enum, Stream, for and in take it as the dates it holds.
+The dates from one to another, inclusive, a day apart or a given number of days; backwards when the last is earlier and no step is given. A %Date.Range{} with first, last and step, as Elixir's: it is written as the call that makes it, and Enum, Stream, for and in take it as the dates it holds. A step of zero raises ArgumentError.
 
 ```elixir
+alx> Date.range(~D[2026-01-30], ~D[2026-02-01])
+Date.range(~D[2026-01-30], ~D[2026-02-01])
 alx> Date.range(~D[2026-01-30], ~D[2026-02-01]) |> Enum.to_list()
 [~D[2026-01-30], ~D[2026-01-31], ~D[2026-02-01]]
 alx> Date.range(~D[2026-01-01], ~D[2026-01-31], 7) |> Enum.count()
 5
+alx> ~D[2026-01-15] in Date.range(~D[2026-01-01], ~D[2026-01-31])
+true
 ```
 
 ### Date.shift
 
 ```
 Date.shift(Date, Duration) -> Date
+Date.shift(Date, list[tuple[atom,integer]]) -> Date
 ```
 
-Moves a date by a duration of years, months, weeks and days. A month is added on the calendar: the day is kept, or becomes the last day the new month has. A duration with time units fails.
+Moves a date by a duration of years, months, weeks and days, given as a Duration or as a keyword list such as month: 1. A month is added on the calendar: the day is kept, or becomes the last day the new month has. A duration with time units raises ArgumentError.
 
 ```elixir
-alx> Date.shift(~D[2026-01-31], Duration.months(1))
+alx> Date.shift(~D[2026-01-31], month: 1)
 ~D[2026-02-28]
-alx> Date.shift(~D[2024-02-29], Duration.add(Duration.years(1), Duration.days(1)))
+alx> Date.shift(~D[2024-02-29], Duration.new!(year: 1, day: 1))
 ~D[2025-03-01]
 ```
 
@@ -6802,11 +7273,15 @@ Time.add(Time, integer) -> Time
 Time.add(Time, integer, atom) -> Time
 ```
 
-Adds a number of seconds, wrapping around midnight.
+Adds an amount of time, in seconds or in the unit given (:hour, :minute, :second, :millisecond, :microsecond or :nanosecond), wrapping around midnight. The amount may be negative.
 
 ```elixir
 alx> Time.add(~T[23:59:30], 45)
 ~T[00:00:15]
+alx> Time.add(~T[23:59:30], 1, :hour)
+~T[00:59:30]
+alx> Time.add(~T[10:00:00], 500, :millisecond)
+~T[10:00:00.500]
 ```
 
 ### Time.after?
@@ -6855,11 +7330,13 @@ Time.diff(Time, Time) -> integer
 Time.diff(Time, Time, atom) -> integer
 ```
 
-The number of seconds from the second time to the first.
+The time from the second time to the first, in seconds or in the unit given (:hour, :minute, :second, :millisecond, :microsecond or :nanosecond), as a whole number, as Elixir gives it.
 
 ```elixir
 alx> Time.diff(~T[10:01:00], ~T[10:00:00])
 60
+alx> Time.diff(~T[10:01:00], ~T[10:00:00], :millisecond)
+60000
 ```
 
 ### Time.from_erl
@@ -6869,13 +7346,15 @@ Time.from_erl(tuple[integer,integer,integer]) -> result[Time,atom]
 Time.from_erl(tuple[integer,integer,integer], tuple[integer,integer]) -> result[Time,atom]
 ```
 
-The time of an Erlang {hour, minute, second}, with no fraction or the microseconds given, or an error for one that is no time. The reason is an atom, as Elixir's (:invalid_format, :invalid_date, :invalid_time, :invalid_unix_time, :invalid_duration, :time_zone_not_found); matched as error(text), in a function that writes ok(...) or error(...), it is the library's message.
+The time of an Erlang {hour, minute, second}, with no fraction or the {microseconds, precision} given: {:ok, time}, or {:error, :invalid_time} for one that is no time. Where the program uses the reason as a string, it is the library's message instead.
 
 ```elixir
 alx> Time.from_erl({13, 4, 5})
-ok(~T[13:04:05])
+{:ok, ~T[13:04:05]}
 alx> Time.from_erl({13, 4, 5}, {5000, 3})
-ok(~T[13:04:05.005])
+{:ok, ~T[13:04:05.005]}
+alx> Time.from_erl({25, 4, 5})
+{:error, :invalid_time}
 ```
 
 ### Time.from_erl!
@@ -6884,7 +7363,7 @@ ok(~T[13:04:05.005])
 Time.from_erl!(tuple[integer,integer,integer]) -> Time
 ```
 
-Time.from_erl that fails on one that is no time.
+Time.from_erl that gives the time, and raises ArgumentError on one that is no time.
 
 ```elixir
 alx> Time.from_erl!({13, 4, 5})
@@ -6897,11 +7376,17 @@ alx> Time.from_erl!({13, 4, 5})
 Time.from_iso8601(string) -> result[Time,atom]
 ```
 
-Parses HH:MM:SS text, returning ok(time) or error(reason). The reason is an atom, as Elixir's (:invalid_format, :invalid_date, :invalid_time, :invalid_unix_time, :invalid_duration, :time_zone_not_found); matched as error(text), in a function that writes ok(...) or error(...), it is the library's message.
+Parses HH:MM:SS text, with a fraction of a second when it has one: {:ok, time}, or {:error, :invalid_format} for text that is not written so and {:error, :invalid_time} for a time that does not exist. Where the program uses the reason as a string, it is the library's message instead.
 
 ```elixir
 alx> Time.from_iso8601("13:04:05")
-ok(~T[13:04:05])
+{:ok, ~T[13:04:05]}
+alx> Time.from_iso8601("13:04:05.250")
+{:ok, ~T[13:04:05.250]}
+alx> Time.from_iso8601("25:04:05")
+{:error, :invalid_time}
+alx> Time.from_iso8601("1 pm")
+{:error, :invalid_format}
 ```
 
 ### Time.from_iso8601!
@@ -6910,7 +7395,7 @@ ok(~T[13:04:05])
 Time.from_iso8601!(string) -> Time
 ```
 
-Parses HH:MM:SS text; fails when it is invalid.
+Parses HH:MM:SS text; raises ArgumentError when it is invalid.
 
 ```elixir
 alx> Time.from_iso8601!("13:04:05")
@@ -6924,7 +7409,7 @@ Time.from_seconds_after_midnight(integer) -> Time
 Time.from_seconds_after_midnight(integer, tuple[integer,integer]) -> Time
 ```
 
-The time of day a count of seconds after midnight names, around the clock, with no fraction or the microseconds given.
+The time of day a count of seconds after midnight names, around the clock, with no fraction or the {microseconds, precision} given.
 
 ```elixir
 alx> Time.from_seconds_after_midnight(3600)
@@ -6954,15 +7439,15 @@ Time.new(integer, integer, integer) -> result[Time,atom]
 Time.new(integer, integer, integer, integer) -> result[Time,atom]
 ```
 
-Builds a time from hour, minute, second and optionally microsecond, returning an error when out of range. A microsecond given has all six digits of precision, as in Elixir. The reason is an atom, as Elixir's (:invalid_format, :invalid_date, :invalid_time, :invalid_unix_time, :invalid_duration, :time_zone_not_found); matched as error(text), in a function that writes ok(...) or error(...), it is the library's message.
+Builds a time from hour, minute, second and optionally microsecond: {:ok, time}, or {:error, :invalid_time} when one is out of range. A microsecond given has all six digits of precision, as in Elixir. Where the program uses the reason as a string, it is the library's message instead.
 
 ```elixir
 alx> Time.new(13, 4, 5)
-ok(~T[13:04:05])
+{:ok, ~T[13:04:05]}
 alx> Time.new(13, 4, 5, 500)
-ok(~T[13:04:05.000500])
-alx> ~T[13:04:05.25].microsecond
-{250000, 2}
+{:ok, ~T[13:04:05.000500]}
+alx> Time.new(24, 0, 0)
+{:error, :invalid_time}
 ```
 
 ### Time.new!
@@ -6971,7 +7456,7 @@ alx> ~T[13:04:05.25].microsecond
 Time.new!(integer, integer, integer) -> Time
 ```
 
-Builds a time from hour, minute and second; fails when out of range.
+Builds a time from hour, minute and second; raises ArgumentError when one is out of range.
 
 ```elixir
 alx> Time.new!(13, 4, 5)
@@ -6995,13 +7480,16 @@ true
 
 ```
 Time.shift(Time, Duration) -> Time
+Time.shift(Time, list[tuple[atom,integer]]) -> Time
 ```
 
-Moves a time of day by a duration of hours, minutes, seconds and microseconds, wrapping around midnight. A duration with date units fails.
+Moves a time of day by a duration of hours, minutes, seconds and microseconds, given as a Duration or as a keyword list such as minute: 45, wrapping around midnight. A duration with date units raises ArgumentError.
 
 ```elixir
-alx> Time.shift(~T[23:30:00], Duration.minutes(45))
+alx> Time.shift(~T[23:30:00], minute: 45)
 ~T[00:15:00]
+alx> Time.shift(~T[23:30:00], Duration.hours(-1))
+~T[22:30:00]
 ```
 
 ### Time.to_erl
@@ -7023,11 +7511,13 @@ alx> Time.to_erl(~T[13:04:05.5])
 Time.to_iso8601(Time) -> string
 ```
 
-The time as HH:MM:SS text.
+The time as HH:MM:SS text, with the fraction of a second it has.
 
 ```elixir
 alx> Time.to_iso8601(~T[13:04:05])
 "13:04:05"
+alx> Time.to_iso8601(~T[13:04:05.250])
+"13:04:05.250"
 ```
 
 ### Time.to_seconds_after_midnight
@@ -7049,7 +7539,7 @@ alx> Time.to_seconds_after_midnight(~T[13:04:05.5])
 Time.to_string(Time) -> string
 ```
 
-The time as HH:MM:SS text.
+The time as HH:MM:SS text, with the fraction of a second it has.
 
 ```elixir
 alx> Time.to_string(~T[13:04:05])
@@ -7062,11 +7552,13 @@ alx> Time.to_string(~T[13:04:05])
 Time.truncate(Time, atom) -> Time
 ```
 
-Drops precision: :second keeps no fraction, :millisecond thousandths, and the precision goes down with it, as Elixir's.
+Drops precision: :second keeps no fraction, :millisecond thousandths and :microsecond millionths, and the precision goes down with it, never up, as Elixir's.
 
 ```elixir
 alx> Time.truncate(~T[10:00:00.123456], :millisecond)
 ~T[10:00:00.123]
+alx> Time.truncate(~T[10:00:00.123456], :second)
+~T[10:00:00]
 ```
 
 ### Time.utc_now
@@ -7094,11 +7586,13 @@ NaiveDateTime.add(NaiveDateTime, integer) -> NaiveDateTime
 NaiveDateTime.add(NaiveDateTime, integer, atom) -> NaiveDateTime
 ```
 
-Adds a number of seconds.
+Adds an amount of time, in seconds or in the unit given (:day, :hour, :minute, :second, :millisecond, :microsecond or :nanosecond). The amount may be negative.
 
 ```elixir
 alx> NaiveDateTime.add(~N[2026-01-05 23:59:59], 2)
 ~N[2026-01-06 00:00:01]
+alx> NaiveDateTime.add(~N[2026-01-05 23:59:59], 2, :day)
+~N[2026-01-07 23:59:59]
 ```
 
 ### NaiveDateTime.after?
@@ -7160,11 +7654,13 @@ NaiveDateTime.diff(NaiveDateTime, NaiveDateTime) -> integer
 NaiveDateTime.diff(NaiveDateTime, NaiveDateTime, atom) -> integer
 ```
 
-The number of seconds from the second to the first.
+The time from the second to the first, in seconds or in the unit given (:day, :hour, :minute, :second, :millisecond, :microsecond or :nanosecond), as a whole number, as Elixir gives it.
 
 ```elixir
 alx> NaiveDateTime.diff(~N[2026-01-06 00:00:00], ~N[2026-01-05 00:00:00])
 86400
+alx> NaiveDateTime.diff(~N[2026-01-06 00:00:00], ~N[2026-01-05 00:00:00], :hour)
+24
 ```
 
 ### NaiveDateTime.end_of_day
@@ -7188,11 +7684,13 @@ alx> NaiveDateTime.end_of_day(~N[2024-02-29 13:04:05])
 NaiveDateTime.from_erl(tuple[tuple[integer,integer,integer],tuple[integer,integer,integer]]) -> result[NaiveDateTime,atom]
 ```
 
-The date and time of an Erlang {{year, month, day}, {hour, minute, second}}, or an error. The reason is an atom, as Elixir's (:invalid_format, :invalid_date, :invalid_time, :invalid_unix_time, :invalid_duration, :time_zone_not_found); matched as error(text), in a function that writes ok(...) or error(...), it is the library's message.
+The date and time of an Erlang {{year, month, day}, {hour, minute, second}}: {:ok, value}, or {:error, reason} for one that is none, :invalid_date for a date that does not exist. Where the program uses the reason as a string, it is the library's message instead.
 
 ```elixir
 alx> NaiveDateTime.from_erl({{2024, 2, 29}, {13, 4, 5}})
-ok(~N[2024-02-29 13:04:05])
+{:ok, ~N[2024-02-29 13:04:05]}
+alx> NaiveDateTime.from_erl({{2023, 2, 29}, {13, 4, 5}})
+{:error, :invalid_date}
 ```
 
 ### NaiveDateTime.from_erl!
@@ -7201,7 +7699,7 @@ ok(~N[2024-02-29 13:04:05])
 NaiveDateTime.from_erl!(tuple[tuple[integer,integer,integer],tuple[integer,integer,integer]]) -> NaiveDateTime
 ```
 
-NaiveDateTime.from_erl that fails on one that is no date and time.
+NaiveDateTime.from_erl that gives the value, and raises ArgumentError on one that is no date and time.
 
 ```elixir
 alx> NaiveDateTime.from_erl!({{2024, 2, 29}, {13, 4, 5}})
@@ -7228,11 +7726,15 @@ alx> NaiveDateTime.from_gregorian_seconds(63876000000)
 NaiveDateTime.from_iso8601(string) -> result[NaiveDateTime,atom]
 ```
 
-Parses date and time text, returning ok(value) or error(reason). The reason is an atom, as Elixir's (:invalid_format, :invalid_date, :invalid_time, :invalid_unix_time, :invalid_duration, :time_zone_not_found); matched as error(text), in a function that writes ok(...) or error(...), it is the library's message.
+Parses date and time text, the two apart by T or a space: {:ok, value}, or {:error, reason}, the reason :invalid_format, :invalid_date or :invalid_time. A zone offset after the time is passed over. Where the program uses the reason as a string, it is the library's message instead.
 
 ```elixir
 alx> NaiveDateTime.from_iso8601("2026-01-05T13:04:05")
-ok(~N[2026-01-05 13:04:05])
+{:ok, ~N[2026-01-05 13:04:05]}
+alx> NaiveDateTime.from_iso8601("2026-01-05")
+{:error, :invalid_format}
+alx> NaiveDateTime.from_iso8601("2026-02-30 13:04:05")
+{:error, :invalid_date}
 ```
 
 ### NaiveDateTime.from_iso8601!
@@ -7241,7 +7743,7 @@ ok(~N[2026-01-05 13:04:05])
 NaiveDateTime.from_iso8601!(string) -> NaiveDateTime
 ```
 
-Parses date and time text; fails when it is invalid.
+Parses date and time text; raises ArgumentError when it is invalid.
 
 ```elixir
 alx> NaiveDateTime.from_iso8601!("2026-01-05 13:04:05")
@@ -7255,13 +7757,15 @@ NaiveDateTime.new(Date, Time) -> result[NaiveDateTime,atom]
 NaiveDateTime.new(integer, integer, integer, integer, integer, integer) -> result[NaiveDateTime,atom]
 ```
 
-Builds from a date and a time, or from year, month, day, hour, minute and second. The reason is an atom, as Elixir's (:invalid_format, :invalid_date, :invalid_time, :invalid_unix_time, :invalid_duration, :time_zone_not_found); matched as error(text), in a function that writes ok(...) or error(...), it is the library's message.
+Builds from a date and a time, or from year, month, day, hour, minute and second: {:ok, value}, or {:error, :invalid_date} or {:error, :invalid_time} for numbers that are none. Where the program uses the reason as a string, it is the library's message instead.
 
 ```elixir
 alx> NaiveDateTime.new(~D[2026-01-05], ~T[13:04:05])
-ok(~N[2026-01-05 13:04:05])
+{:ok, ~N[2026-01-05 13:04:05]}
 alx> NaiveDateTime.new(2026, 1, 5, 13, 4, 5)
-ok(~N[2026-01-05 13:04:05])
+{:ok, ~N[2026-01-05 13:04:05]}
+alx> NaiveDateTime.new(2026, 2, 30, 13, 4, 5)
+{:error, :invalid_date}
 ```
 
 ### NaiveDateTime.new!
@@ -7271,7 +7775,7 @@ NaiveDateTime.new!(Date, Time) -> NaiveDateTime
 NaiveDateTime.new!(integer, integer, integer, integer, integer, integer) -> NaiveDateTime
 ```
 
-Builds from a date and a time, or from six numbers; fails when invalid.
+Builds from a date and a time, or from six numbers; raises ArgumentError when they are invalid.
 
 ```elixir
 alx> NaiveDateTime.new!(~D[2026-01-05], ~T[13:04:05])
@@ -7282,13 +7786,16 @@ alx> NaiveDateTime.new!(~D[2026-01-05], ~T[13:04:05])
 
 ```
 NaiveDateTime.shift(NaiveDateTime, Duration) -> NaiveDateTime
+NaiveDateTime.shift(NaiveDateTime, list[tuple[atom,integer]]) -> NaiveDateTime
 ```
 
-Moves a date and time by a duration: the calendar units first, then the time units.
+Moves a date and time by a duration, given as a Duration or as a keyword list such as month: 1, hour: 3: the calendar units first, then the time units.
 
 ```elixir
-alx> NaiveDateTime.shift(~N[2026-01-31 22:00:00], Duration.add(Duration.months(1), Duration.hours(3)))
+alx> NaiveDateTime.shift(~N[2026-01-31 22:00:00], month: 1, hour: 3)
 ~N[2026-03-01 01:00:00]
+alx> NaiveDateTime.shift(~N[2026-01-31 22:00:00], Duration.days(-1))
+~N[2026-01-30 22:00:00]
 ```
 
 ### NaiveDateTime.to_date
@@ -7336,7 +7843,7 @@ alx> NaiveDateTime.to_gregorian_seconds(~N[2024-02-29 13:04:05.123])
 NaiveDateTime.to_iso8601(NaiveDateTime) -> string
 ```
 
-The value as YYYY-MM-DDTHH:MM:SS text.
+The value as YYYY-MM-DDTHH:MM:SS text, with the fraction of a second it has.
 
 ```elixir
 alx> NaiveDateTime.to_iso8601(~N[2026-01-05 13:04:05])
@@ -7349,7 +7856,7 @@ alx> NaiveDateTime.to_iso8601(~N[2026-01-05 13:04:05])
 NaiveDateTime.to_string(NaiveDateTime) -> string
 ```
 
-The value as YYYY-MM-DD HH:MM:SS text.
+The value as YYYY-MM-DD HH:MM:SS text, with the fraction of a second it has.
 
 ```elixir
 alx> NaiveDateTime.to_string(~N[2026-01-05 13:04:05])
@@ -7406,11 +7913,13 @@ DateTime.add(DateTime, integer) -> DateTime
 DateTime.add(DateTime, integer, atom) -> DateTime
 ```
 
-Adds a number of seconds.
+Adds an amount of time, in seconds or in the unit given (:day, :hour, :minute, :second, :millisecond, :microsecond or :nanosecond). The amount may be negative.
 
 ```elixir
 alx> DateTime.add(~U[2026-01-05T23:59:59Z], 2)
 ~U[2026-01-06 00:00:01Z]
+alx> DateTime.add(~U[2026-01-05T23:59:59Z], 2, :hour)
+~U[2026-01-06 01:59:59Z]
 ```
 
 ### DateTime.after?
@@ -7459,11 +7968,13 @@ DateTime.diff(DateTime, DateTime) -> integer
 DateTime.diff(DateTime, DateTime, atom) -> integer
 ```
 
-The number of seconds from the second to the first.
+The time from the second to the first, in seconds or in the unit given (:day, :hour, :minute, :second, :millisecond, :microsecond or :nanosecond), as a whole number, as Elixir gives it.
 
 ```elixir
 alx> DateTime.diff(~U[2026-01-05T00:01:00Z], ~U[2026-01-05T00:00:00Z])
 60
+alx> DateTime.diff(~U[2026-01-06T00:00:00Z], ~U[2026-01-05T00:00:00Z], :hour)
+24
 ```
 
 ### DateTime.from_gregorian_seconds
@@ -7490,7 +8001,9 @@ Parses text with a zone offset, returning the moment in UTC with the offset in s
 
 ```elixir
 alx> DateTime.from_iso8601("2026-01-05T13:04:05+02:00")
-ok({~U[2026-01-05 11:04:05Z], 7200})
+{:ok, ~U[2026-01-05 11:04:05Z], 7200}
+alx> DateTime.from_iso8601("2026-01-05T13:04:05")
+{:error, :missing_offset}
 ```
 
 ### DateTime.from_naive
@@ -7499,14 +8012,14 @@ ok({~U[2026-01-05 11:04:05Z], 7200})
 DateTime.from_naive(NaiveDateTime, string) -> result[DateTime,atom]
 ```
 
-Reads a date and time as the wall clock of a time zone. A time the clocks skipped moves forward by the gap, and one they repeated takes its first occurrence. The reason is an atom, as Elixir's (:invalid_format, :invalid_date, :invalid_time, :invalid_unix_time, :invalid_duration, :time_zone_not_found); matched as error(text), in a function that writes ok(...) or error(...), it is the library's message.
+Reads a date and time as the wall clock of a time zone: {:ok, datetime}, or {:error, :time_zone_not_found} for a name the zone database, which is built into the program, does not hold. A time the clocks skipped moves forward by the gap, and one they repeated takes its first occurrence. Where the program uses the reason as a string, it is the library's message instead.
 
 ```elixir
-alx> case DateTime.from_naive(~N[2026-01-05 13:00:00], "Europe/Paris") do
-...>   ok(paris) -> DateTime.to_unix(paris) == DateTime.to_unix(~U[2026-01-05T12:00:00Z])
-...>   error(_) -> false
-...> end
-true
+alx> {:ok, paris} = DateTime.from_naive(~N[2026-01-05 13:00:00], "Europe/Paris")
+alx> DateTime.to_iso8601(paris)
+"2026-01-05T13:00:00+01:00"
+alx> DateTime.from_naive(~N[2026-01-05 13:00:00], "Mars/Olympus")
+{:error, :time_zone_not_found}
 ```
 
 ### DateTime.from_naive!
@@ -7516,7 +8029,7 @@ DateTime.from_naive!(NaiveDateTime) -> DateTime
 DateTime.from_naive!(NaiveDateTime, string) -> DateTime
 ```
 
-Interprets a naive date and time as UTC, or as the wall clock of the zone given; fails where DateTime.from_naive gives an error.
+Interprets a naive date and time as UTC, or as the wall clock of the zone given; raises ArgumentError where DateTime.from_naive gives an error.
 
 ```elixir
 alx> DateTime.from_naive!(~N[2026-01-05 13:04:05])
@@ -7531,11 +8044,13 @@ alx> DateTime.from_naive!(~N[2026-01-05 13:04:05], "Etc/UTC")
 DateTime.from_unix(integer) -> result[DateTime,atom]
 ```
 
-The moment a number of seconds after the Unix epoch. The reason is an atom, as Elixir's (:invalid_format, :invalid_date, :invalid_time, :invalid_unix_time, :invalid_duration, :time_zone_not_found); matched as error(text), in a function that writes ok(...) or error(...), it is the library's message.
+The moment a number of seconds after the Unix epoch, or before it for a negative one: {:ok, datetime}, or {:error, :invalid_unix_time} for a moment outside the years -9999 to 9999. Where the program uses the reason as a string, it is the library's message instead.
 
 ```elixir
 alx> DateTime.from_unix(86400)
-ok(~U[1970-01-02 00:00:00Z])
+{:ok, ~U[1970-01-02 00:00:00Z]}
+alx> DateTime.from_unix(253402300800)
+{:error, :invalid_unix_time}
 ```
 
 ### DateTime.from_unix!
@@ -7544,7 +8059,7 @@ ok(~U[1970-01-02 00:00:00Z])
 DateTime.from_unix!(integer) -> DateTime
 ```
 
-The moment a number of seconds after the Unix epoch; fails when out of range.
+The moment a number of seconds after the Unix epoch; raises ArgumentError when it is out of range.
 
 ```elixir
 alx> DateTime.from_unix!(0)
@@ -7558,11 +8073,16 @@ DateTime.new(Date, Time) -> result[DateTime,atom]
 DateTime.new(Date, Time, string) -> result[DateTime,atom]
 ```
 
-A date and a time of day in UTC, or as the wall clock of the zone given; an error for an unknown zone or a date and time that is none. The reason is an atom, as Elixir's (:invalid_format, :invalid_date, :invalid_time, :invalid_unix_time, :invalid_duration, :time_zone_not_found); matched as error(text), in a function that writes ok(...) or error(...), it is the library's message.
+A date and a time of day in UTC, or as the wall clock of the zone given: {:ok, datetime}, or {:error, :time_zone_not_found} for an unknown zone. Where the program uses the reason as a string, it is the library's message instead.
 
 ```elixir
 alx> DateTime.new(~D[2024-02-29], ~T[13:04:05])
-ok(~U[2024-02-29 13:04:05Z])
+{:ok, ~U[2024-02-29 13:04:05Z]}
+alx> {:ok, tokyo} = DateTime.new(~D[2024-02-29], ~T[13:04:05], "Asia/Tokyo")
+alx> DateTime.to_iso8601(tokyo)
+"2024-02-29T13:04:05+09:00"
+alx> DateTime.new(~D[2024-02-29], ~T[13:04:05], "Mars/Olympus")
+{:error, :time_zone_not_found}
 ```
 
 ### DateTime.new!
@@ -7572,7 +8092,7 @@ DateTime.new!(Date, Time) -> DateTime
 DateTime.new!(Date, Time, string) -> DateTime
 ```
 
-DateTime.new that fails where it gives an error.
+DateTime.new that gives the DateTime, and raises ArgumentError where it gives an error.
 
 ```elixir
 alx> DateTime.new!(~D[2024-02-29], ~T[13:04:05])
@@ -7585,14 +8105,14 @@ alx> DateTime.new!(~D[2024-02-29], ~T[13:04:05])
 DateTime.now(string) -> result[DateTime,atom]
 ```
 
-The current moment in a time zone. The reason is an atom, as Elixir's (:invalid_format, :invalid_date, :invalid_time, :invalid_unix_time, :invalid_duration, :time_zone_not_found); matched as error(text), in a function that writes ok(...) or error(...), it is the library's message.
+The current moment in a time zone: {:ok, datetime}, or {:error, :time_zone_not_found} for an unknown zone. Where the program uses the reason as a string, it is the library's message instead.
 
 ```elixir
-alx> case DateTime.now("Asia/Tokyo") do
-...>   ok(now) -> now.utc_offset
-...>   error(_) -> 0
-...> end
+alx> {:ok, now} = DateTime.now("Asia/Tokyo")
+alx> now.utc_offset
 32400
+alx> DateTime.now("Mars/Olympus")
+{:error, :time_zone_not_found}
 ```
 
 ### DateTime.now!
@@ -7601,7 +8121,7 @@ alx> case DateTime.now("Asia/Tokyo") do
 DateTime.now!(string) -> DateTime
 ```
 
-DateTime.now that fails on an unknown zone.
+DateTime.now that gives the DateTime, and raises ArgumentError on an unknown zone.
 
 ```elixir
 alx> DateTime.now!("Etc/UTC").time_zone
@@ -7612,12 +8132,13 @@ alx> DateTime.now!("Etc/UTC").time_zone
 
 ```
 DateTime.shift(DateTime, Duration) -> DateTime
+DateTime.shift(DateTime, list[tuple[atom,integer]]) -> DateTime
 ```
 
-Moves a DateTime by a duration, staying in its time zone: calendar units move its wall clock, so a day later is the same time of day across a clock change, and time units are elapsed time.
+Moves a DateTime by a duration, given as a Duration or as a keyword list such as month: 1, staying in its time zone: calendar units move its wall clock, so a day later is the same time of day across a clock change, and time units are elapsed time.
 
 ```elixir
-alx> DateTime.shift(~U[2026-01-31T12:00:00Z], Duration.months(1))
+alx> DateTime.shift(~U[2026-01-31T12:00:00Z], month: 1)
 ~U[2026-02-28 12:00:00Z]
 alx> paris = DateTime.shift_zone!(~U[2026-03-28T11:00:00Z], "Europe/Paris")
 alx> DateTime.to_iso8601(DateTime.shift(paris, Duration.days(1)))
@@ -7632,16 +8153,14 @@ alx> DateTime.to_iso8601(DateTime.shift(paris, Duration.hours(24)))
 DateTime.shift_zone(DateTime, string) -> result[DateTime,atom]
 ```
 
-The same moment as the wall clock of another time zone shows it, by its name in the zone database, which is built into the program. An unknown name is an error. The reason is an atom, as Elixir's (:invalid_format, :invalid_date, :invalid_time, :invalid_unix_time, :invalid_duration, :time_zone_not_found); matched as error(text), in a function that writes ok(...) or error(...), it is the library's message.
+The same moment as the wall clock of another time zone shows it, by its name in the zone database, which is built into the program: {:ok, datetime}, or {:error, :time_zone_not_found} for an unknown name. Where the program uses the reason as a string, it is the library's message instead.
 
 ```elixir
-alx> case DateTime.shift_zone(~U[2026-01-05T12:00:00Z], "Europe/Paris") do
-...>   ok(paris) -> DateTime.to_string(paris)
-...>   error(reason) -> reason
-...> end
+alx> {:ok, paris} = DateTime.shift_zone(~U[2026-01-05T12:00:00Z], "Europe/Paris")
+alx> DateTime.to_string(paris)
 "2026-01-05 13:00:00+01:00 CET Europe/Paris"
 alx> DateTime.shift_zone(~U[2026-01-05T12:00:00Z], "Mars/Olympus")
-error("unknown time zone \"Mars/Olympus\"")
+{:error, :time_zone_not_found}
 ```
 
 ### DateTime.shift_zone!
@@ -7650,7 +8169,7 @@ error("unknown time zone \"Mars/Olympus\"")
 DateTime.shift_zone!(DateTime, string) -> DateTime
 ```
 
-The same moment in another time zone; fails on an unknown zone name. The time_zone and utc_offset fields say where it is.
+The same moment in another time zone; raises ArgumentError on an unknown zone name. The time_zone and utc_offset fields say where it is.
 
 ```elixir
 alx> new_york = DateTime.shift_zone!(~U[2026-07-04T16:00:00Z], "America/New_York")
@@ -7727,6 +8246,8 @@ The value as text, ending in Z in UTC; in another zone, with the offset, the zon
 ```elixir
 alx> DateTime.to_string(~U[2026-01-05T13:04:05Z])
 "2026-01-05 13:04:05Z"
+alx> DateTime.to_string(DateTime.shift_zone!(~U[2026-01-05T13:04:05Z], "Asia/Tokyo"))
+"2026-01-05 22:04:05+09:00 JST Asia/Tokyo"
 ```
 
 ### DateTime.to_time
@@ -7774,7 +8295,7 @@ alx> DateTime.truncate(~U[2026-01-01T10:00:00.5Z], :second)
 DateTime.utc_now() -> DateTime
 ```
 
-The current moment.
+The current moment, in UTC.
 
 ```elixir
 alx> DateTime.after?(DateTime.utc_now(), ~U[2020-01-01T00:00:00Z])
@@ -7808,7 +8329,7 @@ alx> Calendar.strftime(~N[2026-03-05 09:04:05], "%j %q %u %a %b %%")
 
 ## Duration
 
-An amount of time per unit, for shifting dates and times: Duration.months(1), Duration.add(...).
+An amount of time per unit, for shifting dates and times: Duration.months(1), Duration.new!(month: 1, day: 10), Duration.add(...). Each unit holds a signed 64-bit integer: arithmetic or parsing past it raises, where Elixir's grows.
 
 ### Duration.add
 
@@ -7816,11 +8337,11 @@ An amount of time per unit, for shifting dates and times: Duration.months(1), Du
 Duration.add(Duration, Duration) -> Duration
 ```
 
-Adds two durations unit by unit. Nothing is carried from one unit to another.
+Adds two durations unit by unit. Nothing is carried from one unit to another. A sum past a signed 64-bit integer raises: integer overflow: a Duration field must fit in a signed 64-bit integer.
 
 ```elixir
-alx> Duration.add(Duration.months(1), Duration.days(10)) |> Duration.to_iso8601()
-"P1M10D"
+alx> Duration.add(Duration.months(1), Duration.days(10))
+%Duration{month: 1, day: 10}
 ```
 
 ### Duration.days
@@ -7832,8 +8353,8 @@ Duration.days(integer) -> Duration
 A duration of that many days; the other units are zero.
 
 ```elixir
-alx> Duration.days(3).day
-3
+alx> Duration.days(3)
+%Duration{day: 3}
 ```
 
 ### Duration.from_iso8601
@@ -7842,16 +8363,13 @@ alx> Duration.days(3).day
 Duration.from_iso8601(string) -> result[Duration,atom]
 ```
 
-Parses an ISO 8601 duration such as P1Y2M3DT4H5M6S. The reason is an atom, as Elixir's (:invalid_format, :invalid_date, :invalid_time, :invalid_unix_time, :invalid_duration, :time_zone_not_found); matched as error(text), in a function that writes ok(...) or error(...), it is the library's message.
+Parses an ISO 8601 duration such as P1Y2M3DT4H5M6S: {:ok, duration}, or {:error, :invalid_duration} for text that is none. Where the program uses the reason as a string, it is the library's message instead. An amount past a signed 64-bit integer raises, where Elixir's grows.
 
 ```elixir
 alx> Duration.from_iso8601("P2Y1M4DT3H7M1.5S")
-ok(%Duration{year: 2, month: 1, day: 4, hour: 3, minute: 7, second: 1, microsecond: {500000, 1}})
-alx> case Duration.from_iso8601("soon") do
-...>   ok(_) -> "valid"
-...>   error(_) -> "invalid"
-...> end
-"invalid"
+{:ok, %Duration{year: 2, month: 1, day: 4, hour: 3, minute: 7, second: 1, microsecond: {500000, 1}}}
+alx> Duration.from_iso8601("soon")
+{:error, :invalid_duration}
 ```
 
 ### Duration.from_iso8601!
@@ -7860,11 +8378,11 @@ alx> case Duration.from_iso8601("soon") do
 Duration.from_iso8601!(string) -> Duration
 ```
 
-Duration.from_iso8601 that fails on text that is no duration.
+Duration.from_iso8601 that gives the duration, and raises ArgumentError on text that is no duration.
 
 ```elixir
-alx> Duration.to_string(Duration.from_iso8601!("P1DT2H"))
-"1d 2h"
+alx> Duration.from_iso8601!("P1DT2H")
+%Duration{day: 1, hour: 2}
 ```
 
 ### Duration.hours
@@ -7886,7 +8404,7 @@ alx> Duration.hours(3).hour
 Duration.microseconds(integer) -> Duration
 ```
 
-A duration of that many microseconds; the other units are zero.
+A duration of that many microseconds, held as {count, 6}, the count with its precision; the other units are zero.
 
 ```elixir
 alx> Duration.microseconds(3).microsecond
@@ -7925,11 +8443,11 @@ alx> Duration.months(3).month
 Duration.multiply(Duration, integer) -> Duration
 ```
 
-Multiplies every unit.
+Multiplies every unit. A product past a signed 64-bit integer raises.
 
 ```elixir
-alx> Duration.multiply(Duration.hours(2), 3).hour
-6
+alx> Duration.multiply(Duration.new!(hour: 2, minute: 30), 3)
+%Duration{hour: 6, minute: 90}
 ```
 
 ### Duration.negate
@@ -7951,11 +8469,11 @@ alx> Date.shift(~D[2026-03-31], Duration.negate(Duration.months(1)))
 Duration.new!(list[tuple[atom,integer]]) -> Duration
 ```
 
-A duration from a keyword list of year:, month:, week:, day:, hour:, minute:, second: and microsecond:.
+A duration from a keyword list of year:, month:, week:, day:, hour:, minute:, second: and microsecond:, the last a {count, precision} with a precision of 0 to 6 digits. Another unit, or a microsecond: that is a plain number, raises ArgumentError.
 
 ```elixir
-alx> Duration.new!([hour: 2, minute: 30]).minute
-30
+alx> Duration.new!(hour: 2, minute: 30)
+%Duration{hour: 2, minute: 30}
 alx> Duration.new!(second: 1, microsecond: {500000, 1}) |> Duration.to_iso8601()
 "PT1.5S"
 ```
@@ -7982,8 +8500,8 @@ Duration.subtract(Duration, Duration) -> Duration
 Subtracts the second duration from the first, unit by unit.
 
 ```elixir
-alx> Duration.subtract(Duration.days(10), Duration.days(3)).day
-7
+alx> Duration.subtract(Duration.days(10), Duration.new!(day: 3, hour: 1))
+%Duration{day: 7, hour: -1}
 ```
 
 ### Duration.to_iso8601
@@ -8007,7 +8525,7 @@ alx> Duration.to_iso8601(Duration.days(0))
 Duration.to_string(Duration) -> string
 ```
 
-Writes a duration as Elixir does: each unit that is not zero with its short name (a, mo, wk, d, h, min, s), apart by spaces; 0s for none.
+Writes a duration as Elixir does: each unit that is not zero with its short name (a, mo, wk, d, h, min, s), apart by spaces; 0s for none. Elixir's options are not taken.
 
 ```elixir
 alx> Duration.to_string(Duration.new!([hour: 1, minute: 30]))
@@ -8044,7 +8562,7 @@ alx> Duration.years(3).year
 
 ## File
 
-Reading, writing and managing files; File.stream! reads lazily.
+Reading, writing and managing files; File.stream! reads lazily. As in Elixir, a function gives :ok or {:ok, value}, or {:error, reason} with the POSIX error as an atom, such as :enoent for a path that is not there, and its ! form gives the value itself and raises File.Error, or File.CopyError, File.RenameError or File.LinkError from copying, renaming and linking.
 
 ### File.append
 
@@ -8052,15 +8570,15 @@ Reading, writing and managing files; File.stream! reads lazily.
 File.append(string, string) -> :ok | {:error, atom}
 ```
 
-Appends text, or any bytes, to a file, creating it when missing.
+Appends text, or any bytes, to a file, creating it when missing: :ok, or {:error, reason}.
 
 ```elixir
 alx> File.write("doc_append.txt", "a")
-ok({})
+:ok
 alx> File.append("doc_append.txt", "b")
-ok({})
+:ok
 alx> File.read("doc_append.txt")
-ok("ab")
+{:ok, "ab"}
 ```
 
 ### File.cd
@@ -8072,22 +8590,26 @@ File.cd(string) -> :ok | {:error, atom}
 Makes a directory the program's working directory.
 
 ```elixir
-alx> File.cd(".")
-ok({})
+alx> File.mkdir!("doc_cd")
+alx> File.cd("doc_cd")
+:ok
+alx> Path.basename(File.cwd!())
+"doc_cd"
+alx> File.cd("no_such_dir")
+{:error, :enoent}
 ```
 
 ### File.cd!
 
 ```
-File.cd!(string)
+File.cd!(string) -> :ok
 ```
 
-File.cd that fails when the directory cannot be entered.
+File.cd that raises File.Error when the directory cannot be entered.
 
 ```elixir
 alx> File.cd!(".")
-alx> File.exists?(".")
-true
+:ok
 ```
 
 ### File.chgrp
@@ -8096,28 +8618,28 @@ true
 File.chgrp(string, integer) -> :ok | {:error, atom}
 ```
 
-Gives a file to the group of the number; Windows has no groups to change.
+Gives a file to the group of the number: :ok, or {:error, reason}, :eperm where the program may not. Windows has no groups to change.
 
 ```elixir
-alx> case File.chgrp("doc_chgrp_missing", 0) do
-...>   ok(_) -> "changed"
-...>   error(_) -> "refused"
-...> end
-"refused"
+alx> File.write!("doc_chgrp.txt", "x")
+alx> File.chgrp("doc_chgrp.txt", File.stat!("doc_chgrp.txt").gid)
+:ok
+alx> File.chgrp("doc_chgrp_missing", 0)
+{:error, :enoent}
 ```
 
 ### File.chgrp!
 
 ```
-File.chgrp!(string, integer)
+File.chgrp!(string, integer) -> :ok
 ```
 
-File.chgrp that fails when the group cannot be changed.
+File.chgrp that raises File.Error when the group cannot be changed.
 
 ```elixir
 alx> File.write!("doc_chgrp_bang.txt", "x")
-alx> File.exists?("doc_chgrp_bang.txt")
-true
+alx> File.chgrp!("doc_chgrp_bang.txt", File.stat!("doc_chgrp_bang.txt").gid)
+:ok
 ```
 
 ### File.chmod
@@ -8129,29 +8651,27 @@ File.chmod(string, integer) -> :ok | {:error, atom}
 Sets a file's permission bits, written in octal as 0o644.
 
 ```elixir
-alx> path = Path.join(System.tmp_dir!(), "file_doc.txt")
-alx> File.write(path, "z")
-ok({})
-alx> File.chmod(path, 0o600)
-ok({})
-alx> ok(stat) = File.stat(path)
-alx> stat.access in [:read_write, :read]
-true
+alx> File.write!("doc_chmod.txt", "z")
+alx> File.chmod("doc_chmod.txt", 0o600)
+:ok
+alx> Integer.to_string(File.stat!("doc_chmod.txt").mode, 8)
+"100600"
+alx> File.chmod("doc_chmod_missing", 0o600)
+{:error, :enoent}
 ```
 
 ### File.chmod!
 
 ```
-File.chmod!(string, integer)
+File.chmod!(string, integer) -> :ok
 ```
 
-File.chmod that fails when the mode cannot be set.
+File.chmod that raises File.Error when the mode cannot be set.
 
 ```elixir
 alx> File.write!("doc_chmod_bang.txt", "x")
 alx> File.chmod!("doc_chmod_bang.txt", 0o644)
-alx> File.exists?("doc_chmod_bang.txt")
-true
+:ok
 ```
 
 ### File.chown
@@ -8160,41 +8680,40 @@ true
 File.chown(string, integer) -> :ok | {:error, atom}
 ```
 
-Gives a file to the user of the number; Windows has no owners to change.
+Gives a file to the user of the number: :ok, or {:error, reason}, :eperm where the program may not. Windows has no owners to change.
 
 ```elixir
-alx> case File.chown("doc_chown_missing", 0) do
-...>   ok(_) -> "changed"
-...>   error(_) -> "refused"
-...> end
-"refused"
+alx> File.write!("doc_chown.txt", "x")
+alx> File.chown("doc_chown.txt", File.stat!("doc_chown.txt").uid)
+:ok
+alx> File.chown("doc_chown_missing", 0)
+{:error, :enoent}
 ```
 
 ### File.chown!
 
 ```
-File.chown!(string, integer)
+File.chown!(string, integer) -> :ok
 ```
 
-File.chown that fails when the owner cannot be changed.
+File.chown that raises File.Error when the owner cannot be changed.
 
 ```elixir
 alx> File.write!("doc_chown_bang.txt", "x")
-alx> File.exists?("doc_chown_bang.txt")
-true
+alx> File.chown!("doc_chown_bang.txt", File.stat!("doc_chown_bang.txt").uid)
+:ok
 ```
 
 ### File.close
 
 ```
-File.close(file) -> atom
+File.close(file) -> :ok
 ```
 
 Closes a file opened with File.open, and gives :ok as Elixir's does, whether it was open or closed already.
 
 ```elixir
-alx> path = Path.join(System.tmp_dir!(), "file_doc.txt")
-alx> ok(f) = File.open(path, [:write])
+alx> {:ok, f} = File.open("doc_close.txt", [:write])
 alx> File.close(f)
 :ok
 alx> File.close(f)
@@ -8208,14 +8727,14 @@ File.copy(string, string) -> result[integer,atom]
 File.copy(string, string, integer) -> result[integer,atom]
 ```
 
-Copies a file's bytes, or at most a count of them, and gives how many it copied.
+Copies a file's bytes, or at most a count of them: {:ok, count} with how many it copied, or {:error, reason}.
 
 ```elixir
 alx> File.write!("doc_copy.txt", "hello")
 alx> File.copy("doc_copy.txt", "doc_copy_to.txt")
-ok(5)
+{:ok, 5}
 alx> File.copy("doc_copy.txt", "doc_copy_3.txt", 3)
-ok(3)
+{:ok, 3}
 alx> File.read!("doc_copy_3.txt")
 "hel"
 ```
@@ -8227,7 +8746,7 @@ File.copy!(string, string) -> integer
 File.copy!(string, string, integer) -> integer
 ```
 
-File.copy that fails when it cannot copy.
+File.copy that gives the count, and raises File.CopyError when it cannot copy.
 
 ```elixir
 alx> File.write!("doc_copy_bang.txt", "hello")
@@ -8241,12 +8760,12 @@ alx> File.copy!("doc_copy_bang.txt", "doc_copy_bang_to.txt")
 File.cp(string, string) -> :ok | {:error, atom}
 ```
 
-Copies a file.
+Copies a file: :ok, or {:error, reason}; a directory is {:error, :eisdir}, and File.cp_r copies one.
 
 ```elixir
 alx> File.write!("doc_cp.txt", "data")
 alx> File.cp("doc_cp.txt", "doc_cp_copy.txt")
-ok({})
+:ok
 alx> File.read!("doc_cp_copy.txt")
 "data"
 ```
@@ -8254,14 +8773,15 @@ alx> File.read!("doc_cp_copy.txt")
 ### File.cp!
 
 ```
-File.cp!(string, string)
+File.cp!(string, string) -> :ok
 ```
 
-File.cp that fails when it cannot copy.
+File.cp that raises File.CopyError when it cannot copy.
 
 ```elixir
 alx> File.write!("doc_cp_bang.txt", "a")
 alx> File.cp!("doc_cp_bang.txt", "doc_cp_bang_to.txt")
+:ok
 alx> File.read!("doc_cp_bang_to.txt")
 "a"
 ```
@@ -8269,24 +8789,20 @@ alx> File.read!("doc_cp_bang_to.txt")
 ### File.cp_r
 
 ```
-File.cp_r(string, string) -> result[list[string],atom]
+File.cp_r(string, string) -> {:ok, list[string]} | {:error, atom, string}
 ```
 
-Copies a file, or a directory and everything in it, and returns the paths written.
+Copies a file, or a directory and everything in it: {:ok, paths} with the paths written, the last written first, or as Elixir's {:error, reason, path} with the path that could not be copied.
 
 ```elixir
-alx> from = Path.join(System.tmp_dir!(), "cp_r_doc")
-alx> File.rm_rf(from)
-alx> File.mkdir_p(from)
-alx> File.write(Path.join(from, "a.txt"), "a")
-ok({})
-alx> to = from <> "_copy"
-alx> File.rm_rf(to)
-alx> ok(written) = File.cp_r(from, to)
-alx> length(written)
-2
-alx> File.read(Path.join(to, "a.txt"))
-ok("a")
+alx> File.mkdir_p!("doc_cp_r/sub")
+alx> File.write!("doc_cp_r/sub/a.txt", "a")
+alx> File.cp_r("doc_cp_r", "doc_cp_r_copy")
+{:ok, ["doc_cp_r_copy/sub/a.txt", "doc_cp_r_copy/sub", "doc_cp_r_copy"]}
+alx> File.read("doc_cp_r_copy/sub/a.txt")
+{:ok, "a"}
+alx> File.cp_r("doc_cp_r_missing", "doc_cp_r_other")
+{:error, :enoent, "doc_cp_r_missing"}
 ```
 
 ### File.cp_r!
@@ -8295,7 +8811,7 @@ ok("a")
 File.cp_r!(string, string) -> list[string]
 ```
 
-File.cp_r that fails when it cannot copy, and gives the paths written.
+File.cp_r that gives the paths written, and raises File.CopyError when it cannot copy.
 
 ```elixir
 alx> File.write!("doc_cp_r_bang.txt", "a")
@@ -8309,10 +8825,10 @@ alx> File.cp_r!("doc_cp_r_bang.txt", "doc_cp_r_bang_to.txt")
 File.cwd() -> result[string,atom]
 ```
 
-The working directory, as a result.
+The working directory: {:ok, path}, or {:error, reason}.
 
 ```elixir
-alx> File.cwd() == ok(File.cwd!())
+alx> File.cwd() == {:ok, File.cwd!()}
 true
 ```
 
@@ -8322,7 +8838,7 @@ true
 File.cwd!() -> string
 ```
 
-The working directory; fails when it cannot be determined.
+The working directory; raises File.Error when it cannot be determined.
 
 ```elixir
 alx> String.length(File.cwd!()) > 0
@@ -8374,14 +8890,14 @@ true
 File.list(string) -> result[list[string],atom]
 ```
 
-The names in a directory, sorted. Same as File.ls.
+The names in a directory, sorted: {:ok, names}, or {:error, reason}. Same as File.ls.
 
 ```elixir
 alx> File.mkdir_p("doc_list")
-ok({})
+:ok
 alx> File.write!("doc_list/a.txt", "")
 alx> File.list("doc_list")
-ok(["a.txt"])
+{:ok, ["a.txt"]}
 ```
 
 ### File.ln
@@ -8390,32 +8906,28 @@ ok(["a.txt"])
 File.ln(string, string) -> :ok | {:error, atom}
 ```
 
-Makes a hard link: a second name for the same file.
+Makes a hard link, a second name for the same file, at the second path: :ok, or {:error, reason}.
 
 ```elixir
-alx> path = Path.join(System.tmp_dir!(), "file_doc.txt")
-alx> File.write(path, "x")
-ok({})
-alx> link = path <> ".hard"
-alx> File.rm(link)
-alx> File.ln(path, link)
-ok({})
-alx> File.read(link)
-ok("x")
+alx> File.write!("doc_ln.txt", "x")
+alx> File.ln("doc_ln.txt", "doc_ln_link.txt")
+:ok
+alx> File.read("doc_ln_link.txt")
+{:ok, "x"}
 ```
 
 ### File.ln!
 
 ```
-File.ln!(string, string)
+File.ln!(string, string) -> :ok
 ```
 
-File.ln that fails when the link cannot be made.
+File.ln that raises File.LinkError when the link cannot be made.
 
 ```elixir
 alx> File.write!("doc_ln_bang.txt", "a")
-alx> File.rm_rf("doc_ln_bang_link.txt")
 alx> File.ln!("doc_ln_bang.txt", "doc_ln_bang_link.txt")
+:ok
 alx> File.read!("doc_ln_bang_link.txt")
 "a"
 ```
@@ -8426,32 +8938,29 @@ alx> File.read!("doc_ln_bang_link.txt")
 File.ln_s(string, string) -> :ok | {:error, atom}
 ```
 
-Makes a symbolic link to a path.
+Makes a symbolic link to a path, at the second path: :ok, or {:error, reason}, :eexist where the second path is taken.
 
 ```elixir
-alx> path = Path.join(System.tmp_dir!(), "file_doc.txt")
-alx> File.write(path, "y")
-ok({})
-alx> link = path <> ".soft"
-alx> File.rm(link)
-alx> case File.ln_s(path, link) do
-...>   ok(_) -> File.read(link)
-...>   error(_) -> ok("y")
-...> end
-ok("y")
+alx> File.write!("doc_ln_s.txt", "y")
+alx> File.ln_s("doc_ln_s.txt", "doc_ln_s_link")
+:ok
+alx> File.read("doc_ln_s_link")
+{:ok, "y"}
+alx> File.ln_s("doc_ln_s.txt", "doc_ln_s_link")
+{:error, :eexist}
 ```
 
 ### File.ln_s!
 
 ```
-File.ln_s!(string, string)
+File.ln_s!(string, string) -> :ok
 ```
 
-File.ln_s that fails when the link cannot be made.
+File.ln_s that raises File.LinkError when the link cannot be made.
 
 ```elixir
-alx> File.rm_rf("doc_ln_s_bang")
 alx> File.ln_s!("doc_ln_s_target.txt", "doc_ln_s_bang")
+:ok
 alx> File.read_link!("doc_ln_s_bang")
 "doc_ln_s_target.txt"
 ```
@@ -8462,14 +8971,17 @@ alx> File.read_link!("doc_ln_s_bang")
 File.ls(string) -> result[list[string],atom]
 ```
 
-The names in a directory, sorted.
+The names in a directory, sorted: {:ok, names}, or {:error, reason}.
 
 ```elixir
 alx> File.mkdir_p("doc_ls")
-ok({})
+:ok
+alx> File.write!("doc_ls/b.txt", "")
 alx> File.write!("doc_ls/a.txt", "")
 alx> File.ls("doc_ls")
-ok(["a.txt"])
+{:ok, ["a.txt", "b.txt"]}
+alx> File.ls("doc_ls_missing")
+{:error, :enoent}
 ```
 
 ### File.ls!
@@ -8478,13 +8990,13 @@ ok(["a.txt"])
 File.ls!(string) -> list[string]
 ```
 
-The names in a directory, sorted; fails when it cannot be read.
+The names in a directory, sorted; raises File.Error when it cannot be read.
 
 ```elixir
-alx> File.mkdir_p("doc_ls_bang")
-ok({})
+alx> File.mkdir_p!("doc_ls_bang/sub")
+alx> File.write!("doc_ls_bang/a.txt", "")
 alx> File.ls!("doc_ls_bang")
-Enum.take([""], 0)
+["a.txt", "sub"]
 ```
 
 ### File.lstat
@@ -8497,9 +9009,13 @@ File.lstat(string, [time: atom]) -> result[File.Stat,atom]
 Like File.stat, describing a symbolic link itself rather than what it points to.
 
 ```elixir
-alx> ok(stat) = File.lstat(System.tmp_dir!())
-alx> stat.type in [:directory, :symlink]
-true
+alx> File.write!("doc_lstat.txt", "abc")
+alx> File.ln_s!("doc_lstat.txt", "doc_lstat_link")
+alx> {:ok, stat} = File.lstat("doc_lstat_link")
+alx> stat.type
+:symlink
+alx> File.stat!("doc_lstat_link").type
+:regular
 ```
 
 ### File.lstat!
@@ -8509,7 +9025,7 @@ File.lstat!(string) -> File.Stat
 File.lstat!(string, [time: atom]) -> File.Stat
 ```
 
-File.lstat that fails when the path cannot be read.
+File.lstat that gives the File.Stat, and raises File.Error when the path cannot be read.
 
 ```elixir
 alx> File.write!("doc_lstat_bang.txt", "abc")
@@ -8523,26 +9039,30 @@ alx> File.lstat!("doc_lstat_bang.txt").type
 File.mkdir(string) -> :ok | {:error, atom}
 ```
 
-Creates a directory whose parent exists.
+Creates a directory whose parent exists: :ok, or {:error, reason}, :eexist when the path is there already and :enoent when the parent is not.
 
 ```elixir
 alx> File.mkdir("doc_mkdir")
-ok({})
+:ok
 alx> File.dir?("doc_mkdir")
 true
+alx> File.mkdir("doc_mkdir")
+{:error, :eexist}
+alx> File.mkdir("doc_mkdir_a/b")
+{:error, :enoent}
 ```
 
 ### File.mkdir!
 
 ```
-File.mkdir!(string)
+File.mkdir!(string) -> :ok
 ```
 
-File.mkdir that fails when the directory cannot be made.
+File.mkdir that raises File.Error when the directory cannot be made.
 
 ```elixir
-alx> File.rm_rf("doc_mkdir_bang")
 alx> File.mkdir!("doc_mkdir_bang")
+:ok
 alx> File.dir?("doc_mkdir_bang")
 true
 ```
@@ -8553,23 +9073,24 @@ true
 File.mkdir_p(string) -> :ok | {:error, atom}
 ```
 
-Creates a directory and any missing parents; succeeds when it already exists.
+Creates a directory and any missing parents: :ok, also when it already exists, or {:error, reason}.
 
 ```elixir
 alx> File.mkdir_p("doc_mkdir_p/a/b")
-ok({})
+:ok
 ```
 
 ### File.mkdir_p!
 
 ```
-File.mkdir_p!(string)
+File.mkdir_p!(string) -> :ok
 ```
 
-File.mkdir_p that fails when the directory cannot be made.
+File.mkdir_p that raises File.Error when the directory cannot be made.
 
 ```elixir
 alx> File.mkdir_p!("doc_mkdir_p_bang/a/b")
+:ok
 alx> File.dir?("doc_mkdir_p_bang/a/b")
 true
 ```
@@ -8581,22 +9102,18 @@ File.open(string, list[atom]) -> result[file,atom]
 File.open(string, list[atom], fn[file,a]) -> result[a,atom]
 ```
 
-Opens a file with modes: :read (the default), :write (from empty), :append, :exclusive (only a new file), with :utf8 and :binary accepted. The file belongs to the process that opened it and closes when it ends. Given a function, the file is passed to it and closed afterwards, and the result is the function's.
+Opens a file with modes: :read (the default), :write (from empty), :append, :exclusive (only a new file), with :utf8 and :binary accepted: {:ok, file}, or {:error, reason}. The file belongs to the process that opened it and closes when it ends. Given a function, the file is passed to it and closed afterwards, and the result is {:ok, what the function gives}.
 
 ```elixir
-alx> path = Path.join(System.tmp_dir!(), "file_doc.txt")
-alx> ok(f) = File.open(path, [:write])
+alx> {:ok, f} = File.open("doc_open.txt", [:write])
 alx> IO.puts(f, "line")
 :ok
 alx> File.close(f)
 :ok
-alx> File.open(path, [:read], fn file -> IO.read(file, :line) end)
-ok(some("line\n"))
-alx> case File.open(Path.join(System.tmp_dir!(), "no/such/dir/x"), [:read]) do
-...>   ok(_) -> "opened"
-...>   error(reason) -> reason
-...> end
-"enoent"
+alx> File.open("doc_open.txt", [:read], fn file -> IO.read(file, :line) end)
+{:ok, "line\n"}
+alx> File.open("no/such/dir/x", [:read])
+{:error, :enoent}
 ```
 
 ### File.open!
@@ -8606,12 +9123,12 @@ File.open!(string, list[atom]) -> file
 File.open!(string, list[atom], fn[file,a]) -> a
 ```
 
-File.open that fails when the file cannot be opened: the file, or what the function gives.
+File.open that raises File.Error when the file cannot be opened: the file, or what the function gives.
 
 ```elixir
 alx> File.write!("doc_open_bang.txt", "one")
 alx> File.open!("doc_open_bang.txt", [:read], fn file -> IO.read(file, :line) end)
-some("one")
+"one"
 ```
 
 ### File.read
@@ -8620,17 +9137,14 @@ some("one")
 File.read(string) -> result[string,atom]
 ```
 
-Reads a whole file of text, returning ok(contents) or error(reason), the reason the POSIX error as an atom, as in Elixir (:enoent for a file that is not there); a file whose bytes are not UTF-8 is error(:einval), and File.read_binary reads it.
+Reads a whole file of text: {:ok, contents}, or {:error, reason}, the reason the POSIX error as an atom, as in Elixir (:enoent for a file that is not there); a file whose bytes are not UTF-8 is {:error, :einval}, and File.read_binary reads it.
 
 ```elixir
 alx> File.write!("doc_read.txt", "hello")
 alx> File.read("doc_read.txt")
-ok("hello")
-alx> case File.read("no_such_file.txt") do
-...>   ok(text) -> text
-...>   error(_) -> "missing"
-...> end
-"missing"
+{:ok, "hello"}
+alx> File.read("no_such_file.txt")
+{:error, :enoent}
 ```
 
 ### File.read!
@@ -8639,7 +9153,7 @@ alx> case File.read("no_such_file.txt") do
 File.read!(string) -> string
 ```
 
-Reads a whole file; fails when it cannot be read.
+Reads a whole file of text; raises File.Error when it cannot be read.
 
 ```elixir
 alx> File.write!("doc_read_bang.txt", "hello")
@@ -8658,9 +9172,9 @@ Reads a whole file as the bytes it holds, whether or not they are text: an image
 ```elixir
 alx> File.write!("doc_read_binary.bin", "a\x00\xff")
 alx> File.read_binary("doc_read_binary.bin")
-ok(<<97, 0, 255>>)
+{:ok, <<97, 0, 255>>}
 alx> File.read("doc_read_binary.bin")
-error(:einval)
+{:error, :einval}
 ```
 
 ### File.read_binary!
@@ -8669,7 +9183,7 @@ error(:einval)
 File.read_binary!(string) -> string
 ```
 
-Reads a whole file as the bytes it holds; fails when it cannot be read.
+Reads a whole file as the bytes it holds; raises File.Error when it cannot be read.
 
 ```elixir
 alx> File.write!("doc_read_binary_bang.bin", "\xfe\xff")
@@ -8683,14 +9197,16 @@ alx> byte_size(File.read_binary!("doc_read_binary_bang.bin"))
 File.read_link(string) -> result[string,atom]
 ```
 
-The path a symbolic link holds.
+The path a symbolic link holds: {:ok, path}, or {:error, reason}, :einval for a path that is no link.
 
 ```elixir
-alx> File.rm_rf("doc_read_link")
 alx> File.ln_s("doc_read_link_target.txt", "doc_read_link")
-ok({})
+:ok
 alx> File.read_link("doc_read_link")
-ok("doc_read_link_target.txt")
+{:ok, "doc_read_link_target.txt"}
+alx> File.write!("doc_read_link.txt", "")
+alx> File.read_link("doc_read_link.txt")
+{:error, :einval}
 ```
 
 ### File.read_link!
@@ -8699,10 +9215,9 @@ ok("doc_read_link_target.txt")
 File.read_link!(string) -> string
 ```
 
-File.read_link that fails when the path is no link.
+File.read_link that gives the path, and raises File.Error when the path is no link.
 
 ```elixir
-alx> File.rm_rf("doc_read_link_bang")
 alx> File.ln_s!("doc_read_link_bang_target.txt", "doc_read_link_bang")
 alx> File.read_link!("doc_read_link_bang")
 "doc_read_link_bang_target.txt"
@@ -8727,12 +9242,12 @@ false
 File.remove(string) -> :ok | {:error, atom}
 ```
 
-Deletes a file. Same as File.rm.
+Deletes a file: :ok, or {:error, reason}. Same as File.rm.
 
 ```elixir
 alx> File.write!("doc_remove.txt", "")
 alx> File.remove("doc_remove.txt")
-ok({})
+:ok
 ```
 
 ### File.rename
@@ -8741,12 +9256,12 @@ ok({})
 File.rename(string, string) -> :ok | {:error, atom}
 ```
 
-Renames or moves a file or directory.
+Renames or moves a file or directory: :ok, or {:error, reason}.
 
 ```elixir
 alx> File.write!("doc_rename.txt", "x")
 alx> File.rename("doc_rename.txt", "doc_renamed.txt")
-ok({})
+:ok
 alx> File.exists?("doc_rename.txt")
 false
 ```
@@ -8754,14 +9269,15 @@ false
 ### File.rename!
 
 ```
-File.rename!(string, string)
+File.rename!(string, string) -> :ok
 ```
 
-File.rename that fails when it cannot move the path.
+File.rename that raises File.RenameError when it cannot move the path.
 
 ```elixir
 alx> File.write!("doc_rename_bang.txt", "a")
 alx> File.rename!("doc_rename_bang.txt", "doc_rename_bang_to.txt")
+:ok
 alx> File.exists?("doc_rename_bang_to.txt")
 true
 ```
@@ -8772,44 +9288,45 @@ true
 File.rm(string) -> :ok | {:error, atom}
 ```
 
-Deletes a file.
+Deletes a file: :ok, or {:error, reason}, :enoent for a file that is not there. A directory is refused, and File.rmdir or File.rm_rf deletes one.
 
 ```elixir
 alx> File.write!("doc_rm.txt", "")
 alx> File.rm("doc_rm.txt")
-ok({})
-alx> File.exists?("doc_rm.txt")
-false
+:ok
+alx> File.rm("doc_rm.txt")
+{:error, :enoent}
 ```
 
 ### File.rm!
 
 ```
-File.rm!(string)
+File.rm!(string) -> :ok
 ```
 
-Deletes a file; fails when it cannot be deleted.
+Deletes a file; raises File.Error when it cannot be deleted.
 
 ```elixir
 alx> File.write!("doc_rm_bang.txt", "")
 alx> File.rm!("doc_rm_bang.txt")
+:ok
 ```
 
 ### File.rm_rf
 
 ```
-File.rm_rf(string) -> result[list[string],atom]
+File.rm_rf(string) -> {:ok, list[string]} | {:error, atom, string}
 ```
 
-Deletes a file or a directory with everything in it, and gives the paths it removed, the path first; none when the path does not exist.
+Deletes a file or a directory with everything in it: {:ok, paths} with the paths it removed, the path first, and none when the path does not exist; or as Elixir's {:error, reason, path} with the path that could not be removed.
 
 ```elixir
 alx> File.mkdir_p("doc_rm_rf/a")
-ok({})
+:ok
 alx> File.rm_rf("doc_rm_rf")
-ok(["doc_rm_rf", "doc_rm_rf/a"])
+{:ok, ["doc_rm_rf", "doc_rm_rf/a"]}
 alx> File.rm_rf("doc_rm_rf")
-ok([])
+{:ok, []}
 ```
 
 ### File.rm_rf!
@@ -8818,7 +9335,7 @@ ok([])
 File.rm_rf!(string) -> list[string]
 ```
 
-File.rm_rf that fails when it cannot delete, and gives the paths it removed.
+File.rm_rf that gives the paths it removed, and raises File.Error when it cannot delete.
 
 ```elixir
 alx> File.mkdir_p!("doc_rm_rf_bang/a")
@@ -8832,26 +9349,30 @@ alx> File.rm_rf!("doc_rm_rf_bang")
 File.rmdir(string) -> :ok | {:error, atom}
 ```
 
-Deletes an empty directory; a file is not one.
+Deletes an empty directory: :ok, or {:error, reason}; a file is not one, {:error, :enotdir}.
 
 ```elixir
 alx> File.mkdir("doc_rmdir")
-ok({})
+:ok
 alx> File.rmdir("doc_rmdir")
-ok({})
+:ok
+alx> File.write!("doc_rmdir.txt", "")
+alx> File.rmdir("doc_rmdir.txt")
+{:error, :enotdir}
 ```
 
 ### File.rmdir!
 
 ```
-File.rmdir!(string)
+File.rmdir!(string) -> :ok
 ```
 
-File.rmdir that fails when the path is no empty directory.
+File.rmdir that raises File.Error when the path is no empty directory.
 
 ```elixir
 alx> File.mkdir_p!("doc_rmdir_bang")
 alx> File.rmdir!("doc_rmdir_bang")
+:ok
 alx> File.dir?("doc_rmdir_bang")
 false
 ```
@@ -8863,15 +9384,21 @@ File.stat(string) -> result[File.Stat,atom]
 File.stat(string, [time: atom]) -> result[File.Stat,atom]
 ```
 
-What is known about a file, as Elixir's %File.Stat{}: its size in bytes, type (:regular, :directory, :symlink, :device or :other), the access this program has (:read, :write, :read_write or :none), atime, mtime and ctime as {{year, month, day}, {hour, minute, second}} of universal time (time: :local gives the system's zone; time: :posix is refused, a field being of one type), mode with its type bits, links, major_device, minor_device, inode, uid and gid.
+What is known about a file, {:ok, stat} or {:error, reason}, the stat Elixir's %File.Stat{} of 13 fields: its size in bytes, type (:regular, :directory, :symlink, :device or :other), the access this program has (:read, :write, :read_write or :none), atime, mtime and ctime as {{year, month, day}, {hour, minute, second}} of universal time (time: :local gives the system's zone; time: :posix is refused, a field being of one type), mode with its type bits, links, major_device, minor_device, inode, uid and gid.
 
 ```elixir
-alx> path = Path.join(System.tmp_dir!(), "file_doc.txt")
-alx> File.write(path, "12345")
-ok({})
-alx> ok(stat) = File.stat(path)
-alx> {stat.size, stat.type}
-{5, :regular}
+alx> File.write!("doc_stat.txt", "12345")
+alx> File.chmod!("doc_stat.txt", 0o644)
+alx> {:ok, stat} = File.stat("doc_stat.txt")
+alx> {stat.size, stat.type, stat.access, stat.links}
+{5, :regular, :read_write, 1}
+alx> Integer.to_string(stat.mode, 8)
+"100644"
+alx> File.write_stat!("doc_stat.txt", %File.Stat{stat | mtime: {{2023, 11, 14}, {22, 13, 20}}})
+alx> File.stat!("doc_stat.txt").mtime
+{{2023, 11, 14}, {22, 13, 20}}
+alx> File.stat("doc_stat_missing.txt")
+{:error, :enoent}
 ```
 
 ### File.stat!
@@ -8881,7 +9408,7 @@ File.stat!(string) -> File.Stat
 File.stat!(string, [time: atom]) -> File.Stat
 ```
 
-File.stat that fails when the path cannot be read.
+File.stat that gives the File.Stat, and raises File.Error when the path cannot be read.
 
 ```elixir
 alx> File.write!("doc_stat_bang.txt", "abc")
@@ -8896,14 +9423,16 @@ File.stream!(string) -> stream[string]
 File.stream!(string, integer) -> stream[string]
 ```
 
-A lazy stream of a file's lines, each keeping its line ending; with a size, of chunks of that many bytes. The file is read as the stream is consumed and closed when it ends.
+A lazy stream of a file's lines, each keeping its line ending; with a size, of chunks of that many bytes. The file is opened when the stream is first read, read as the stream is consumed and closed when it ends; a file that cannot be opened raises File.Error then.
 
 ```elixir
 alx> File.write!("doc_stream.txt", "one\ntwo\nthree\n")
+alx> File.stream!("doc_stream.txt") |> Enum.to_list()
+["one\n", "two\n", "three\n"]
 alx> File.stream!("doc_stream.txt") |> Stream.map(&String.trim(&1)) |> Enum.take(2)
 ["one", "two"]
-alx> File.stream!("doc_stream.txt", 4) |> Enum.take(1)
-["one\n"]
+alx> File.stream!("doc_stream.txt", 4) |> Enum.take(2)
+["one\n", "two\n"]
 ```
 
 ### File.sync
@@ -8913,16 +9442,16 @@ File.sync(file) -> :ok | {:error, atom}
 File.sync(string) -> :ok | {:error, atom}
 ```
 
-Has the system write what it holds of a file, given its path or the open file, to the disk before returning, so that the contents survive a loss of power; given the path of a directory, the names in it, which makes a File.rename into it last. A write alone is kept by the system for a while.
+Has the system write what it holds of a file, given its path or the open file, to the disk before returning, so that the contents survive a loss of power; given the path of a directory, the names in it, which makes a File.rename into it last. A write alone is kept by the system for a while. :ok, or {:error, reason}.
 
 ```elixir
 alx> File.write!("doc_sync.txt", "kept")
 alx> File.sync("doc_sync.txt")
-ok({})
+:ok
 alx> File.sync(".")
-ok({})
+:ok
 alx> File.open("doc_sync.txt", [:write], fn file -> File.sync(file) end)
-ok(ok({}))
+{:ok, :ok}
 ```
 
 ### File.touch
@@ -8931,11 +9460,11 @@ ok(ok({}))
 File.touch(string) -> :ok | {:error, atom}
 ```
 
-Creates an empty file, or updates the modification time of an existing one.
+Creates an empty file, or updates the modification time of an existing one: :ok, or {:error, reason}.
 
 ```elixir
 alx> File.touch("doc_touch.txt")
-ok({})
+:ok
 alx> File.exists?("doc_touch.txt")
 true
 ```
@@ -8943,13 +9472,14 @@ true
 ### File.touch!
 
 ```
-File.touch!(string)
+File.touch!(string) -> :ok
 ```
 
-File.touch that fails when it cannot make or touch the file.
+File.touch that raises File.Error when it cannot make or touch the file.
 
 ```elixir
 alx> File.touch!("doc_touch_bang.txt")
+:ok
 alx> File.regular?("doc_touch_bang.txt")
 true
 ```
@@ -8961,23 +9491,32 @@ File.write(string, string) -> :ok | {:error, atom}
 File.write(string, string, list[atom]) -> :ok | {:error, atom}
 ```
 
-Writes text, or any bytes, to a file, replacing its contents.
+Writes text, or any bytes, to a file, replacing its contents: :ok, or {:error, reason}. With modes, [:append] adds to the end of the file and [:exclusive] writes only a file that is not there yet.
 
 ```elixir
 alx> File.write("doc_write.txt", "hello")
-ok({})
+:ok
+alx> File.write("doc_write.txt", " again", [:append])
+:ok
+alx> File.read!("doc_write.txt")
+"hello again"
+alx> File.write("doc_write.txt", "new", [:exclusive])
+{:error, :eexist}
+alx> File.write("no_such_dir/doc_write.txt", "hello")
+{:error, :enoent}
 ```
 
 ### File.write!
 
 ```
-File.write!(string, string)
+File.write!(string, string) -> :ok
 ```
 
-Writes text to a file; fails when it cannot be written.
+Writes text, or any bytes, to a file, replacing its contents; raises File.Error when it cannot be written.
 
 ```elixir
 alx> File.write!("doc_write_bang.txt", "hello")
+:ok
 alx> File.read!("doc_write_bang.txt")
 "hello"
 ```
@@ -8988,13 +9527,13 @@ alx> File.read!("doc_write_bang.txt")
 File.write_stat(string, File.Stat) -> :ok | {:error, atom}
 ```
 
-Sets what a File.Stat holds that can be set: the permission bits, and the time of the last change.
+Sets what a File.Stat holds that can be set, the permission bits and the time of the last change: :ok, or {:error, reason}.
 
 ```elixir
 alx> File.write!("doc_write_stat.txt", "a")
 alx> stat = File.stat!("doc_write_stat.txt")
 alx> File.write_stat("doc_write_stat.txt", %File.Stat{stat | mtime: {{2023, 11, 14}, {22, 13, 20}}})
-ok({})
+:ok
 alx> File.stat!("doc_write_stat.txt").mtime
 {{2023, 11, 14}, {22, 13, 20}}
 ```
@@ -9002,16 +9541,15 @@ alx> File.stat!("doc_write_stat.txt").mtime
 ### File.write_stat!
 
 ```
-File.write_stat!(string, File.Stat)
+File.write_stat!(string, File.Stat) -> :ok
 ```
 
-File.write_stat that fails when it cannot set them.
+File.write_stat that raises File.Error when it cannot set them.
 
 ```elixir
 alx> File.write!("doc_write_stat_bang.txt", "a")
 alx> File.write_stat!("doc_write_stat_bang.txt", File.stat!("doc_write_stat_bang.txt"))
-alx> File.exists?("doc_write_stat_bang.txt")
-true
+:ok
 ```
 
 ## Path
@@ -9081,12 +9619,14 @@ true
 Path.extname(string) -> string
 ```
 
-The extension of the last component, with its dot; none for a name that only starts with one.
+The extension of the last component, with its dot; "" for a name that has none or only starts with a dot.
 
 ```elixir
 alx> Path.extname("main.alc")
 ".alc"
 alx> Path.extname("README")
+""
+alx> Path.extname(".bashrc")
 ""
 ```
 
@@ -9185,9 +9725,9 @@ A relative path cleaned of . and .., when it stays inside the directory it is re
 
 ```elixir
 alx> Path.safe_relative("a/../b")
-some("b")
+{:ok, "b"}
 alx> Path.safe_relative("../etc")
-none
+:error
 ```
 
 ### Path.split
@@ -9201,6 +9741,8 @@ The components of a path.
 ```elixir
 alx> Path.split("src/app/main.alc")
 ["src", "app", "main.alc"]
+alx> Path.split("/usr/lib")
+["/", "usr", "lib"]
 ```
 
 ### Path.type
@@ -9228,11 +9770,16 @@ Path.wildcard(string, list[tuple[atom, boolean]]) -> list[string]
 The existing paths matching a pattern, sorted: ? is one character, * any run of them within a name, ** any depth of directories, [a-c] one of a set and {a,b} one of several texts. A name that starts with a dot is matched only by a part written with it in full, unless match_dot: true is given.
 
 ```elixir
-alx> File.mkdir_p("doc_wildcard")
-ok({})
+alx> File.mkdir_p!("doc_wildcard/sub")
 alx> File.write!("doc_wildcard/a.txt", "")
+alx> File.write!("doc_wildcard/b.md", "")
+alx> File.write!("doc_wildcard/sub/c.txt", "")
 alx> Path.wildcard("doc_wildcard/*.txt")
 ["doc_wildcard/a.txt"]
+alx> Path.wildcard("doc_wildcard/**/*.txt")
+["doc_wildcard/a.txt", "doc_wildcard/sub/c.txt"]
+alx> Path.wildcard("doc_wildcard/*.{txt,md}")
+["doc_wildcard/a.txt", "doc_wildcard/b.md"]
 ```
 
 ## IO
@@ -9242,43 +9789,46 @@ Standard input, output and error.
 ### IO.binread
 
 ```
-IO.binread(integer) -> option[string]
-IO.binread(file, integer) -> option[string]
-IO.binread(atom) -> option[string]
-IO.binread(atom, integer) -> option[string]
-IO.binread(atom, atom) -> option[string]
-IO.binread(file, atom) -> option[string]
+IO.binread(integer) -> string | :eof
+IO.binread(file, integer) -> string | :eof
+IO.binread(atom) -> string | :eof
+IO.binread(atom, integer) -> string | :eof
+IO.binread(atom, atom) -> string | :eof
+IO.binread(file, atom) -> string | :eof
 ```
 
-Reads that many bytes, or with :line or :eof a line or the rest, from standard input (:stdio) or from a file opened with File.open: in a program the bytes or :eof at the end, as IO.read's result is.
+Reads that many bytes, or with :line or :eof a line or the rest, from standard input (:stdio) or from a file opened with File.open: the bytes, or :eof at the end, as IO.read's result is.
 
 ```elixir
-alx> ok(f) = File.open(Path.join(System.tmp_dir!(), "io_binread_doc.txt"), [:write])
-alx> IO.write(f, "bytes")
-:ok
-alx> File.close(f)
-:ok
-alx> File.open(Path.join(System.tmp_dir!(), "io_binread_doc.txt"), [:read], fn file -> IO.binread(file, 3) end)
-ok(some("byt"))
+alx> File.write!("doc_binread.txt", "bytes")
+alx> File.open("doc_binread.txt", [:read], fn file -> {IO.binread(file, 3), IO.binread(file, :eof), IO.binread(file, 3)} end)
+{:ok, {"byt", "es", :eof}}
 ```
 
 ### IO.binwrite
 
 ```
-IO.binwrite(string)
-IO.binwrite(atom, string)
-IO.binwrite(file, string) -> atom
+IO.binwrite(string) -> :ok
+IO.binwrite(atom, string) -> :ok
+IO.binwrite(file, string) -> :ok
 ```
 
-Writes the bytes of a string as they are, to standard output, to :stdio or :stderr, or to a file: what IO.write does, whose strings are bytes too.
+Writes the bytes of a string as they are, to standard output, to :stdio or :stderr, or to a file, and gives :ok: what IO.write does, whose strings are bytes too.
+
+```elixir
+alx> IO.binwrite(<<104, 105, 10>>)
+hi
+:ok
+```
 
 ### IO.chardata_to_string
 
 ```
 IO.chardata_to_string(list[string]) -> string
+IO.chardata_to_string(string) -> string
 ```
 
-The strings of a list joined into one.
+The strings of a list joined into one; a string is given back as it is. A list that holds integers or other lists is refused.
 
 ```elixir
 alx> IO.chardata_to_string(["a", "b"])
@@ -9288,12 +9838,12 @@ alx> IO.chardata_to_string(["a", "b"])
 ### IO.getn
 
 ```
-IO.getn(string) -> option[string]
-IO.getn(string, integer) -> option[string]
-IO.getn(atom, string, integer) -> option[string]
+IO.getn(string) -> string | :eof
+IO.getn(string, integer) -> string | :eof
+IO.getn(atom, string, integer) -> string | :eof
 ```
 
-Writes a prompt and reads that many characters from standard input, one where no count is given: in a program the characters or :eof at the end, as IO.read's result is.
+Writes a prompt and reads that many characters from standard input, one where no count is given: the characters, fewer when the input ends first, or :eof at the end, as IO.read's result is.
 
 ### IO.gets
 
@@ -9313,15 +9863,21 @@ IO.inspect(a, list[tuple[atom,string]]) -> a
 IO.inspect(a, list[tuple[atom,integer]]) -> a
 ```
 
-Writes any value to standard output in source form and returns it, so it can sit in a pipeline. It takes inspect's limit: and printable_limit:, or label: "name", which writes name: before the value.
+Writes any value to standard output in source form and returns it, so it can sit in a pipeline. It takes inspect's options, limit:, printable_limit:, width:, base:, charlists: and pretty:, and label: "name", which writes name: before the value.
 
 ```elixir
 alx> [1, 2] |> IO.inspect() |> length()
+[1, 2]
 2
-alx> [1, 2, 3] |> IO.inspect([label: "xs"]) |> length()
+alx> [1, 2, 3] |> IO.inspect(label: "xs") |> length()
+xs: [1, 2, 3]
 3
-alx> [1, 2, 3] |> IO.inspect([limit: 2]) |> length()
+alx> [1, 2, 3] |> IO.inspect(limit: 2) |> length()
+[1, 2, ...]
 3
+alx> IO.inspect(255, base: :hex)
+0xFF
+255
 ```
 
 ### IO.iodata_length
@@ -9330,7 +9886,7 @@ alx> [1, 2, 3] |> IO.inspect([limit: 2]) |> length()
 IO.iodata_length(list[string]) -> integer
 ```
 
-The bytes the strings of a list hold together.
+The bytes the strings of a list hold together. A list that holds integers or other lists is refused.
 
 ```elixir
 alx> IO.iodata_length(["ab", "c"])
@@ -9343,7 +9899,7 @@ alx> IO.iodata_length(["ab", "c"])
 IO.iodata_to_binary(list[string]) -> string
 ```
 
-The strings of a list joined into one.
+The strings of a list joined into one. A list that holds integers or other lists is refused.
 
 ```elixir
 alx> IO.iodata_to_binary(["ab", "c"])
@@ -9353,40 +9909,44 @@ alx> IO.iodata_to_binary(["ab", "c"])
 ### IO.puts
 
 ```
-IO.puts(string)
-IO.puts(atom, string)
-IO.puts(file, string) -> atom
+IO.puts(string) -> :ok
+IO.puts(atom, string) -> :ok
+IO.puts(file, string) -> :ok
 ```
 
-Writes a string to standard output, or to the device given first, :stdio or :stderr, followed by a newline. Interpolate other values: IO.puts("total: #{n}").
+Writes a string to standard output, or to the device given first, :stdio, :stderr or a file opened with File.open, followed by a newline, and gives :ok. A number, an atom or a list of strings is written as its text; interpolate other values: IO.puts("total: #{n}").
 
 ```elixir
 alx> IO.puts("hello")
+hello
+:ok
 alx> IO.puts("total: #{1 + 2}")
+total: 3
+:ok
+alx> IO.puts(42)
+42
+:ok
 alx> IO.puts(:stderr, "to standard error")
+:ok
 ```
 
 ### IO.read
 
 ```
-IO.read(atom) -> option[string]
-IO.read(integer) -> option[string]
-IO.read(atom, atom) -> option[string]
-IO.read(file, atom) -> option[string]
-IO.read(file, integer) -> option[string]
-IO.read(atom, integer) -> option[string]
+IO.read(atom) -> string | :eof
+IO.read(integer) -> string | :eof
+IO.read(atom, atom) -> string | :eof
+IO.read(file, atom) -> string | :eof
+IO.read(file, integer) -> string | :eof
+IO.read(atom, integer) -> string | :eof
 ```
 
 Reads standard input: :line gives the next line with its newline, :eof the rest of the input, a number that many characters. In a program the result is Elixir's, the text or :eof at the end, used as IO.gets's is; matched as some(text) or none, or where an option[string] is expected, it is the library's option. Given :stdio first it reads standard input, and given a file opened with File.open, that file.
 
 ```elixir
-alx> ok(f) = File.open(Path.join(System.tmp_dir!(), "io_read_doc.txt"), [:write])
-alx> IO.write(f, "one\ntwo\n")
-:ok
-alx> File.close(f)
-:ok
-alx> File.open(Path.join(System.tmp_dir!(), "io_read_doc.txt"), [:read], fn file -> {IO.read(file, :line), IO.read(file, 2), IO.read(file, :eof)} end)
-ok({some("one\n"), some("tw"), some("o\n")})
+alx> File.write!("doc_read.txt", "one\ntwo\n")
+alx> File.open("doc_read.txt", [:read], fn file -> {IO.read(file, :line), IO.read(file, 2), IO.read(file, :eof), IO.read(file, :line)} end)
+{:ok, {"one\n", "tw", "o\n", :eof}}
 ```
 
 ### IO.read_all
@@ -9403,7 +9963,7 @@ Reads all of standard input.
 IO.read_line() -> option[string]
 ```
 
-Reads one line from standard input without its line ending; none at end of input.
+Reads one line from standard input without its line ending; nil at the end of the input.
 
 ### IO.stream
 
@@ -9416,27 +9976,30 @@ A lazy stream of the lines of standard input, each keeping its line ending.
 ### IO.warn
 
 ```
-IO.warn(string)
+IO.warn(string) -> :ok
 ```
 
-Writes a line to standard error.
+Writes a line to standard error, the text alone, and gives :ok.
 
 ```elixir
 alx> IO.warn("careful")
+:ok
 ```
 
 ### IO.write
 
 ```
-IO.write(string)
-IO.write(file, string) -> atom
-IO.write(atom, string)
+IO.write(string) -> :ok
+IO.write(file, string) -> :ok
+IO.write(atom, string) -> :ok
 ```
 
-Writes a string to standard output without a newline, or to the device given first, :stdio or :stderr, or a file.
+Writes a string to standard output without a newline, or to the device given first, :stdio or :stderr, or a file, and gives :ok.
 
 ```elixir
-alx> IO.write("no newline")
+alx> IO.write("one line\n")
+one line
+:ok
 ```
 
 ## System
@@ -9456,6 +10019,19 @@ alx> length(System.argv()) >= 0
 true
 ```
 
+### System.at_exit
+
+```
+System.at_exit(fun: fn[integer, a]) -> :ok
+```
+
+Gives a function (and returns :ok) the program runs as it ends: after main returns, with 0, or after it fails, with 1. The last function given runs first; none runs after System.halt or System.stop.
+
+```elixir
+alx> System.at_exit(fn status -> IO.puts("bye #{status}") end)
+:ok
+```
+
 ### System.cmd
 
 ```
@@ -9463,11 +10039,13 @@ System.cmd(string, enum[string]) -> tuple[string,integer]
 System.cmd(string, enum[string], list[tuple[atom,string]]) -> tuple[string,integer]
 ```
 
-Runs a program with arguments and returns what it wrote to standard output with its exit status. The options are cd: for its directory, env: for a variable as NAME=value, and stderr_to_stdout: "true" to have what it wrote to standard error too.
+Runs a program with arguments and returns what it wrote to standard output with its exit status. The options are cd: for its directory, env: for a variable as NAME=value, and stderr_to_stdout: "true" to have what it wrote to standard error too. A program that cannot be started raises.
 
 ```elixir
 alx> System.cmd("echo", ["hello"])
 {"hello\n", 0}
+alx> System.cmd("sh", ["-c", "echo $GREETING; exit 3"], env: "GREETING=hi")
+{"hi\n", 3}
 ```
 
 ### System.collect_garbage
@@ -9504,13 +10082,15 @@ alx> System.compiled_endianness()
 System.convert_time_unit(integer, atom, atom) -> integer
 ```
 
-Converts an amount of time between units, rounding down.
+Converts an amount of time between units, :second, :millisecond, :microsecond, :nanosecond or :native (nanoseconds), rounding down.
 
 ```elixir
 alx> System.convert_time_unit(2, :second, :millisecond)
 2000
 alx> System.convert_time_unit(1500, :millisecond, :second)
 1
+alx> System.convert_time_unit(-1500, :millisecond, :second)
+-2
 ```
 
 ### System.cwd!
@@ -9529,16 +10109,17 @@ true
 ### System.delete_env
 
 ```
-System.delete_env(string)
+System.delete_env(string) -> :ok
 ```
 
-Removes an environment variable.
+Removes an environment variable, and gives :ok.
 
 ```elixir
 alx> System.put_env("DOC_DELETE_ENV", "1")
 alx> System.delete_env("DOC_DELETE_ENV")
+:ok
 alx> System.get_env("DOC_DELETE_ENV")
-none
+nil
 ```
 
 ### System.endianness
@@ -9560,11 +10141,11 @@ alx> System.endianness()
 System.env(string) -> option[string]
 ```
 
-The value of an environment variable. Same as System.get_env.
+The value of an environment variable, or nil when it is not set. Same as System.get_env.
 
 ```elixir
 alx> System.env("ALCHEM_NO_SUCH_VARIABLE")
-none
+nil
 ```
 
 ### System.fetch_env
@@ -9578,7 +10159,9 @@ The value of an environment variable, {:ok, value}, or :error when it is not set
 ```elixir
 alx> System.put_env("DOC_FETCH_ENV", "1")
 alx> System.fetch_env("DOC_FETCH_ENV")
-some("1")
+{:ok, "1"}
+alx> System.fetch_env("ALCHEM_NO_SUCH_VARIABLE")
+:error
 ```
 
 ### System.fetch_env!
@@ -9587,7 +10170,7 @@ some("1")
 System.fetch_env!(string) -> string
 ```
 
-The value of an environment variable; fails when it is not set.
+The value of an environment variable; raises System.EnvError when it is not set.
 
 ```elixir
 alx> System.put_env("DOC_FETCH_ENV_BANG", "1")
@@ -9601,11 +10184,13 @@ alx> System.fetch_env!("DOC_FETCH_ENV_BANG")
 System.find_executable(string) -> option[string]
 ```
 
-The full path of a program on PATH.
+The full path of a program on PATH, or nil when there is none by that name.
 
 ```elixir
+alx> System.find_executable("sh") != nil
+true
 alx> System.find_executable("alchem-no-such-program")
-none
+nil
 ```
 
 ### System.get_env
@@ -9615,12 +10200,14 @@ System.get_env(string) -> option[string]
 System.get_env(string, string) -> string
 ```
 
-The value of an environment variable as an option, or the default when it is unset.
+The value of an environment variable: nil when it is not set, or the default when one is given.
 
 ```elixir
 alx> System.put_env("ALCHEM_DOC_GET", "1")
 alx> System.get_env("ALCHEM_DOC_GET")
-some("1")
+"1"
+alx> System.get_env("ALCHEM_NO_SUCH_VARIABLE")
+nil
 alx> System.get_env("ALCHEM_NO_SUCH_VARIABLE", "fallback")
 "fallback"
 ```
@@ -9656,7 +10243,7 @@ System.monotonic_time() -> integer
 System.monotonic_time(atom) -> integer
 ```
 
-A clock that only moves forward, for measuring: in nanoseconds, or in a unit, :second, :millisecond, :microsecond or :nanosecond.
+A clock that only moves forward, for measuring: in nanoseconds, or in a unit, :second, :millisecond, :microsecond, :nanosecond or :native.
 
 ```elixir
 alx> System.monotonic_time(:millisecond) >= 0
@@ -9693,15 +10280,44 @@ true
 ### System.put_env
 
 ```
-System.put_env(string, string)
+System.put_env(string, string) -> :ok
 ```
 
-Sets an environment variable for this program and the commands it runs.
+Sets an environment variable for this program and the commands it runs, and gives :ok.
 
 ```elixir
 alx> System.put_env("ALCHEM_DOC_PUT", "on")
-alx> System.get_env("ALCHEM_DOC_PUT", "")
+:ok
+alx> System.get_env("ALCHEM_DOC_PUT")
 "on"
+alx> System.shell("echo $ALCHEM_DOC_PUT")
+{"on\n", 0}
+```
+
+### System.schedulers
+
+```
+System.schedulers() -> integer
+```
+
+The number of schedulers: 1, as the processes of a program run as coroutines of one thread.
+
+```elixir
+alx> System.schedulers() >= 1
+true
+```
+
+### System.schedulers_online
+
+```
+System.schedulers_online() -> integer
+```
+
+The number of schedulers online: 1, as for System.schedulers.
+
+```elixir
+alx> System.schedulers_online() >= 1
+true
 ```
 
 ### System.shell
@@ -9713,8 +10329,8 @@ System.shell(string) -> tuple[string,integer]
 Runs a command line through the system's shell (sh -c, or cmd /c on Windows): what it wrote to standard output and its exit status.
 
 ```elixir
-alx> System.shell("exit 3")
-{"", 3}
+alx> System.shell("echo hi; exit 3")
+{"hi\n", 3}
 ```
 
 ### System.stop
@@ -9765,10 +10381,10 @@ true
 System.tmp_dir() -> option[string]
 ```
 
-A directory for temporary files.
+A directory for temporary files, or nil when there is none.
 
 ```elixir
-alx> System.tmp_dir() != none
+alx> System.tmp_dir() != nil
 true
 ```
 
@@ -9785,16 +10401,32 @@ alx> System.tmp_dir!() != ""
 true
 ```
 
+### System.unique_integer
+
+```
+System.unique_integer() -> integer
+System.unique_integer(modifiers: list[atom]) -> integer
+```
+
+A number no other call in the program gives, each larger than the one before. With :positive it is above zero, else below; :monotonic is taken too, and any other modifier is refused.
+
+```elixir
+alx> System.unique_integer([:positive]) > 0
+true
+alx> System.unique_integer() < System.unique_integer()
+true
+```
+
 ### System.user_home
 
 ```
 System.user_home() -> option[string]
 ```
 
-The user's home directory.
+The user's home directory, or nil when there is none.
 
 ```elixir
-alx> System.user_home() != none
+alx> System.user_home() != nil
 true
 ```
 
@@ -9811,62 +10443,9 @@ alx> String.length(System.user_home!()) > 0
 true
 ```
 
-### System.at_exit
-
-```
-System.at_exit(fun: fn[integer, a]) -> atom
-```
-
-Gives a function (and returns :ok) the program runs as it ends: after main returns, with 0, or after it fails, with 1. The last function given runs first; none runs after System.halt or System.stop.
-
-```elixir
-alx> System.at_exit(fn status -> IO.puts("bye #{status}") end)
-:ok
-```
-
-### System.schedulers
-
-```
-System.schedulers() -> integer
-```
-
-The number of schedulers: 1, as the processes of a program run as coroutines of one thread.
-
-```elixir
-alx> System.schedulers() >= 1
-true
-```
-
-### System.schedulers_online
-
-```
-System.schedulers_online() -> integer
-```
-
-The number of schedulers online: 1, as for System.schedulers.
-
-```elixir
-alx> System.schedulers_online() >= 1
-true
-```
-
-### System.unique_integer
-
-```
-System.unique_integer() -> integer
-System.unique_integer(modifiers: list[atom]) -> integer
-```
-
-A number no other call in the program gives, each larger than the one before. With :positive it is above zero, else below; :monotonic is taken too, and any other modifier is refused.
-
-```elixir
-alx> System.unique_integer([:positive]) > 0
-true
-```
-
 ## URI
 
-Percent-encoding and query strings.
+Addresses: the URI struct that URI.parse and URI.new read and URI.to_string writes, merging and appending to one, percent-encoding and query strings.
 
 ### URI.append_path
 
@@ -9947,7 +10526,7 @@ Decodes percent-encoding, as Elixir's: an escape that is not one stays as it is 
 
 ```elixir
 alx> URI.decode("a%20b")
-ok("a b")
+"a b"
 alx> case URI.decode("%zz") do
 ...>   ok(_) -> "valid"
 ...>   error(_) -> "malformed"
@@ -9978,7 +10557,7 @@ Decodes a form value, where + is a space.
 
 ```elixir
 alx> URI.decode_www_form("a+b%26c")
-ok("a b&c")
+"a b&c"
 ```
 
 ### URI.default_port
@@ -9987,13 +10566,13 @@ ok("a b&c")
 URI.default_port(string) -> option[integer]
 ```
 
-The port a scheme has when none is given, or none for a scheme Elixir knows no port of.
+The port a scheme has when none is given, or nil for a scheme Elixir knows no port of.
 
 ```elixir
 alx> URI.default_port("https")
-some(443)
+443
 alx> URI.default_port("gopher")
-none
+nil
 ```
 
 ### URI.encode
@@ -10055,14 +10634,14 @@ alx> URI.to_string(URI.merge("http://a.com/x/y", "../z?q=1"))
 URI.new(string) -> result[URI,string]
 ```
 
-Reads text as Elixir's URI.new does, by RFC 3986 as Erlang's :uri_string.parse reads it: the URI, or an error giving the character, the IPv6 address or the port that is not one.
+Reads text as Elixir's URI.new does, by RFC 3986 as Erlang's :uri_string.parse reads it: {:ok, uri}, or {:error, part} giving the character, the IPv6 address or the port that is not one.
 
 ```elixir
-alx> case URI.new("http://example.com/a b") do
-...>   ok(_) -> "valid"
-...>   error(_) -> "malformed"
-...> end
-"malformed"
+alx> URI.new("http://example.com/a b")
+{:error, " "}
+alx> {:ok, uri} = URI.new("https://example.com/a?b=1")
+alx> {uri.host, uri.path, uri.query}
+{"example.com", "/a", "b=1"}
 ```
 
 ### URI.new!
@@ -10076,6 +10655,12 @@ URI.new that raises URI.Error on text that is not a URI.
 ```elixir
 alx> URI.new!("https://a.com/x?q=1").path
 "/x"
+alx> try do
+...>   URI.new!("http://example.com/a b").path
+...> rescue
+...>   e in URI.Error -> "not a URI"
+...> end
+"not a URI"
 ```
 
 ### URI.parse
@@ -10084,18 +10669,18 @@ alx> URI.new!("https://a.com/x?q=1").path
 URI.parse(string) -> URI
 ```
 
-Splits text into a URI struct as Elixir's parse does, without checking it: scheme (lowered), raw authority, userinfo, host, port, path, query and fragment. Parts the text lacks are none; a scheme URI.default_port knows gets that port where none is given.
+Splits text into a URI struct as Elixir's parse does, without checking it: scheme (lowered), raw authority, userinfo, host, port, path, query and fragment. A part the text lacks is nil; a scheme URI.default_port knows gets that port where none is given.
 
 ```elixir
 alx> uri = URI.parse("https://ada@example.com:8443/a/b?q=1#top")
 alx> {uri.scheme, uri.userinfo, uri.host, uri.port}
-{some("https"), some("ada"), some("example.com"), some(8443)}
+{"https", "ada", "example.com", 8443}
 alx> {uri.path, uri.query, uri.fragment}
-{some("/a/b"), some("q=1"), some("top")}
+{"/a/b", "q=1", "top"}
 alx> URI.parse("http://example.com").port
-some(80)
-alx> URI.parse("/only/a/path").host
-none
+80
+alx> URI.parse("/only/a/path")
+%URI{scheme: nil, userinfo: nil, host: nil, port: nil, path: "/only/a/path", query: nil, fragment: nil}
 ```
 
 ### URI.query_decoder
@@ -10123,13 +10708,13 @@ Writes a URI struct as text, as Elixir's to_string does, leaving out the port UR
 alx> URI.to_string(URI.parse("https://example.com:443/a?b=1"))
 "https://example.com/a?b=1"
 alx> uri = URI.parse("http://example.com/a")
-alx> URI.to_string(%URI{uri | path: some("/b"), query: some("page=2")})
+alx> URI.to_string(%URI{uri | path: "/b", query: "page=2"})
 "http://example.com/b?page=2"
 ```
 
 ## Version
 
-Parsing and comparing semantic versions. Moving to a package: this builtin is dropped in v0.4.0. Import github.com/SmithOperatingSolutions/alchem-packages@v0.2.0/version/version.alc, which has the same functions and types.
+Parsing and comparing semantic versions. Moving to a package: the builtin is to be dropped (announced for v0.4.0, and still in the library). Import github.com/SmithOperatingSolutions/alchem-packages@v0.2.0/version/version.alc, which has the same functions and types.
 
 ### Version.compare
 
@@ -10138,7 +10723,7 @@ Version.compare(string, string) -> atom
 Version.compare(Version, Version) -> atom
 ```
 
-Returns :lt, :eq or :gt as the first version is lower than, equal to or higher than the second. A pre-release is lower than its release. Fails on an invalid version.
+Returns :lt, :eq or :gt as the first version is lower than, equal to or higher than the second. A pre-release is lower than its release, and build metadata is not compared. Raises Version.InvalidVersionError on an invalid version.
 
 ```elixir
 alx> Version.compare("1.9.0", "1.10.0")
@@ -10160,7 +10745,7 @@ Version.compile_requirement(Version.Requirement) -> Version.Requirement
 Elixir's compile_requirement: the requirement, which is matched as it is.
 
 ```elixir
-alx> ok(req) = Version.parse_requirement("~> 2.0")
+alx> req = Version.parse_requirement!("~> 2.0")
 alx> Version.match?("2.4.0", Version.compile_requirement(req))
 true
 ```
@@ -10175,7 +10760,7 @@ Version.match?(Version, Version.Requirement) -> boolean
 Version.match?(string, string, list[tuple[atom,boolean]]) -> boolean
 ```
 
-Reports whether a version meets a requirement: comparisons with ==, !=, >, >=, <, <= and ~>, joined by and and or. ~> 2.1 allows 2.1 and later within 2; ~> 2.1.3 allows 2.1.3 and later within 2.1. Fails on an invalid version or requirement.
+Reports whether a version meets a requirement: comparisons with ==, !=, >, >=, <, <= and ~>, joined by and and or. ~> 2.1 allows 2.1 and later within 2; ~> 2.1.3 allows 2.1.3 and later within 2.1. [allow_pre: false] keeps a pre-release from meeting a requirement that names none. Raises Version.InvalidVersionError on an invalid version and Version.InvalidRequirementError on an invalid requirement.
 
 ```elixir
 alx> Version.match?("2.3.1", "~> 2.1")
@@ -10203,17 +10788,18 @@ Version.parse(string) -> {:ok, Version} | :error
 Parses a semantic version into a Version struct, with its pre-release identifiers and build metadata. As Elixir's: {:ok, version} or :error. Matched as ok(version) or error(text), it is the library's result.
 
 ```elixir
-alx> ok(v) = Version.parse("2.10.3")
-alx> {v.major, v.minor, v.patch}
-{2, 10, 3}
-alx> ok(pre) = Version.parse("1.0.0-rc.1+build5")
-alx> {pre.pre, pre.build}
-{["rc", "1"], some("build5")}
+alx> Version.parse("2.10.3")
+{:ok, %Version{major: 2, minor: 10, patch: 3}}
+alx> Version.parse("1.2")
+:error
+alx> {:ok, pre} = Version.parse("1.0.0-rc.1+build5")
+alx> {pre.major, pre.pre, pre.build}
+{1, ["rc", 1], "build5"}
 alx> case Version.parse("1.2") do
-...>   ok(_) -> "valid"
-...>   error(reason) -> reason
+...>   {:ok, _} -> "valid"
+...>   :error -> "invalid"
 ...> end
-"invalid version \"1.2\""
+"invalid"
 ```
 
 ### Version.parse!
@@ -10222,7 +10808,7 @@ alx> case Version.parse("1.2") do
 Version.parse!(string) -> Version
 ```
 
-Parses a semantic version into a Version struct, failing when it is not one.
+Parses a semantic version into a Version struct; raises Version.InvalidVersionError when it is not one.
 
 ```elixir
 alx> Version.parse!("1.2.3").minor
@@ -10232,20 +10818,17 @@ alx> Version.parse!("1.2.3").minor
 ### Version.parse_requirement
 
 ```
-Version.parse_requirement(string) -> result[Version.Requirement,string]
+Version.parse_requirement(string) -> {:ok, Version.Requirement} | :error
 ```
 
-Checks a requirement once, giving a Version.Requirement to match versions against.
+Checks a requirement once, giving a Version.Requirement to match versions against. As Elixir's: {:ok, requirement} or :error.
 
 ```elixir
-alx> ok(req) = Version.parse_requirement("~> 2.0")
+alx> {:ok, req} = Version.parse_requirement("~> 2.0")
 alx> Version.match?("2.4.0", req)
 true
-alx> case Version.parse_requirement("bogus") do
-...>   ok(_) -> "valid"
-...>   error(_) -> "invalid"
-...> end
-"invalid"
+alx> Version.parse_requirement("bogus")
+:error
 ```
 
 ### Version.parse_requirement!
@@ -10254,7 +10837,7 @@ alx> case Version.parse_requirement("bogus") do
 Version.parse_requirement!(string) -> Version.Requirement
 ```
 
-Like Version.parse_requirement, failing on an invalid requirement.
+Like Version.parse_requirement; raises Version.InvalidRequirementError on an invalid requirement.
 
 ```elixir
 alx> Version.match?("1.0.0", Version.parse_requirement!(">= 1.0.0"))
@@ -10276,7 +10859,7 @@ alx> Version.to_string(%Version{major: 2, minor: 0, patch: 1, pre: ["beta", "2"]
 
 ## OptionParser
 
-Reads command-line switches into a map. Moving to a package: this builtin is dropped in v0.4.0. Import github.com/SmithOperatingSolutions/alchem-packages@v0.2.0/option_parser/option_parser.alc, which has the same functions and takes the arguments as a list.
+Reads command-line switches: as Elixir's OptionParser does, with strict: or switches: and aliases:, into a keyword list of typed values, or in the library's older form into a map of text. Also kept as a package: github.com/SmithOperatingSolutions/alchem-packages@v0.2.0/option_parser/option_parser.alc has the same functions and takes the arguments as a list.
 
 ### OptionParser.parse
 
@@ -10286,14 +10869,18 @@ OptionParser.parse(enum[string], map[string,string], map[string,string]) -> tupl
 OptionParser.parse(enum[string], list[tuple[atom,list[tuple[atom,atom]]]]) -> tuple[list[tuple[atom,string]],list[string],list[tuple[string,option[string]]]]
 ```
 
-Reads switches from command-line arguments. The second argument maps each switch to its type: boolean, string, integer, float or count; a third maps one-letter aliases to switch names. It returns the values as text by name, the arguments that are not switches, and the switches that are unknown or have a value of the wrong type. Written as Elixir's, with strict: or switches: and aliases:, a program gets each value of the type its switch has, true or false, an integer, a float or a string, in a keyword list; such a value is the string, number or boolean it is used as, and Keyword.get with a default gives a value of the default's type. --name=value and --name value both work, --no-name sets a boolean to false, dashes in a name become underscores, and -- ends the switches.
+Reads switches from command-line arguments. Written as Elixir's, with strict: or switches: and aliases:, it gives {switches, arguments, invalid}: each value of the type its switch has (:boolean, :integer, :float, :string, :count, :keep), true or false, an integer, a float or a string, in a keyword list, then the arguments that are not switches, then the switches that are unknown or have a value of the wrong type; such a value is the string, number or boolean it is used as, and Keyword.get with a default gives a value of the default's type. In the library's older form the second argument is a map from each switch to its type, boolean, string, integer, float or count, and a third maps one-letter aliases to switch names: the values come back as text by name, in a map. --name=value and --name value both work, --no-name sets a boolean to false, dashes in a name become underscores, and -- ends the switches.
 
 ```elixir
-alx> {options, files, invalid} = OptionParser.parse(["--verbose", "--jobs=4", "a.txt", "--dry-run", "--color", "red", "b.txt"], %{"verbose" => "boolean", "jobs" => "integer", "dry_run" => "boolean"})
+alx> OptionParser.parse(["--jobs", "4", "-v", "--no-color", "a.txt"], strict: [jobs: :integer, verbose: :boolean, color: :boolean], aliases: [v: :verbose])
+{[jobs: 4, verbose: true, color: false], ["a.txt"], []}
+alx> OptionParser.parse(["--jobs", "many", "--", "--verbose"], strict: [jobs: :integer, verbose: :boolean])
+{[], ["--verbose"], [{"--jobs", "many"}]}
+alx> {options, files, invalid} = OptionParser.parse(["--verbose", "--jobs=4", "a.txt", "--dry-run", "--color"], %{"verbose" => "boolean", "jobs" => "integer", "dry_run" => "boolean"})
 alx> options
 %{"dry_run" => "true", "jobs" => "4", "verbose" => "true"}
 alx> files
-["a.txt", "red", "b.txt"]
+["a.txt"]
 alx> invalid
 [{"--color", ""}]
 alx> {short, _, _} = OptionParser.parse(["-v", "-v", "--no-color", "-n", "x"], %{"verbose" => "count", "color" => "boolean", "name" => "string"}, %{"v" => "verbose", "n" => "name"})
@@ -10307,7 +10894,12 @@ alx> short
 OptionParser.parse!(enum[string], list[tuple[atom,list[tuple[atom,atom]]]]) -> tuple[list[tuple[atom,string]],list[string]]
 ```
 
-As OptionParser.parse with strict: or switches:, giving the switches and the other arguments only: a switch that is unknown or has a value of the wrong type fails with an OptionParser.ParseError whose message lists what was wrong and the switches strict: allows, as Elixir's does.
+As OptionParser.parse with strict: or switches:, giving {switches, arguments} only: a switch that is unknown or has a value of the wrong type raises an OptionParser.ParseError whose message lists what was wrong and the switches strict: allows, as Elixir's does.
+
+```elixir
+alx> OptionParser.parse!(["--jobs", "4", "a.txt"], strict: [jobs: :integer])
+{[jobs: 4], ["a.txt"]}
+```
 
 ### OptionParser.parse_head
 
@@ -10318,8 +10910,8 @@ OptionParser.parse_head(enum[string], list[tuple[atom,list[tuple[atom,atom]]]]) 
 Like OptionParser.parse with options, stopping at the first argument that is not a switch.
 
 ```elixir
-alx> OptionParser.parse_head(["--x", "1", "cmd", "--y"], [strict: [x: :integer]])
-{[x: "1"], ["cmd", "--y"], []}
+alx> OptionParser.parse_head(["--x", "1", "cmd", "--y"], strict: [x: :integer])
+{[x: 1], ["cmd", "--y"], []}
 ```
 
 ### OptionParser.parse_head!
@@ -10329,6 +10921,11 @@ OptionParser.parse_head!(enum[string], list[tuple[atom,list[tuple[atom,atom]]]])
 ```
 
 As OptionParser.parse!, stopping at the first argument that is not a switch.
+
+```elixir
+alx> OptionParser.parse_head!(["--x", "1", "cmd", "--y"], strict: [x: :integer])
+{[x: 1], ["cmd", "--y"]}
+```
 
 ### OptionParser.split
 
@@ -10347,18 +10944,23 @@ alx> OptionParser.split("a 'b c' \"d e\"")
 
 ```
 OptionParser.to_argv(list[tuple[atom,string]]) -> list[string]
+OptionParser.to_argv(list[tuple[atom,a]], [switches: list[tuple[atom,atom]]]) -> list[string]
 ```
 
-Writes switches back as arguments: --name value. In the native compiler, as Elixir's, true and false are written --name and --no-name, and with switches: a :count as many times.
+Writes switches back as arguments: --name value, an underscore in a name written as a dash. As Elixir's, true and false are written --name and --no-name and a number as its digits, and with switches: a :count is written that many times.
 
 ```elixir
-alx> OptionParser.to_argv([name: "ada", jobs: "3"])
+alx> OptionParser.to_argv(name: "ada", jobs: "3")
 ["--name", "ada", "--jobs", "3"]
+alx> OptionParser.to_argv(dry_run: true, color: false, jobs: 3)
+["--dry-run", "--no-color", "--jobs", "3"]
+alx> OptionParser.to_argv([verbose: 2], switches: [verbose: :count])
+["--verbose", "--verbose"]
 ```
 
 ## Logger
 
-Leveled messages on standard output, after an empty line, as Elixir's console writes them.
+Leveled messages on standard output, after an empty line, as Elixir's console writes them: the time, the level and the text. Logger.configure sets the lowest level written, the format and the metadata shown, and Logger.add_handler sends the messages to a function.
 
 ### Logger.add_handler
 
@@ -10369,14 +10971,34 @@ Logger.add_handler(atom, fn[atom,string,list[tuple[atom,string]],b]) -> boolean
 Sends every message that passes the level, with its level and metadata, to a function as well as to the console; false when the name is taken. :console names the console itself, which remove_handler can turn off.
 
 ```elixir
-alx> me: pid[string] = Process.self(4)
-alx> Logger.add_handler(:doc_handler, fn level, text, _ -> Process.send(me, to_string(level) <> " " <> text, 100) end)
+alx> Logger.remove_handler(:console)
+true
+alx> Logger.add_handler(:doc_handler, fn level, text, _ -> IO.puts("#{level}: #{text}") end)
 true
 alx> Logger.error("handled")
-alx> Process.receive(me, 1000)
-{true, "error handled"}
+error: handled
+:ok
+alx> Logger.add_handler(:doc_handler, fn _, _, _ -> :ok end)
+false
 alx> Logger.remove_handler(:doc_handler)
 true
+```
+
+### Logger.alert
+
+```
+Logger.alert(string) -> :ok
+Logger.alert(fn[string]) -> :ok
+Logger.alert(string, list[tuple[atom,string]]) -> :ok
+```
+
+Writes an alert, a message to act on at once, to standard output, as Elixir's level :alert. The message may be a function that gives the text, called only when the level lets the message through, and a keyword list after the text is metadata of this message. Gives :ok.
+
+```elixir
+alx> Logger.configure(format: "[$level] $message")
+alx> Logger.alert("disk failing")
+[alert] disk failing
+:ok
 ```
 
 ### Logger.compare_levels
@@ -10385,71 +11007,129 @@ true
 Logger.compare_levels(atom, atom) -> atom
 ```
 
-Orders two of Elixir's levels of a log message, from :debug up to :emergency.
+Orders two of Elixir's levels of a log message, from :debug up to :emergency: :lt, :eq or :gt. Another atom raises.
 
 ```elixir
 alx> Logger.compare_levels(:debug, :info)
 :lt
 alx> Logger.compare_levels(:error, :error)
 :eq
+alx> Logger.compare_levels(:emergency, :alert)
+:gt
 ```
 
 ### Logger.configure
 
 ```
-Logger.configure(string)
-Logger.configure(list[tuple[atom,string]])
+Logger.configure(string) -> :ok
+Logger.configure(list[tuple[atom,string]]) -> :ok
+Logger.configure(list[tuple[atom,atom]]) -> :ok
 ```
 
-Sets the lowest level that is written: debug, info, warning, error or none. It starts at debug, or at what the ALCHEM_LOG_LEVEL environment variable names.
+Sets the lowest level that is written: debug, info, notice, warning, error, critical, alert, emergency or none, as text or, as Elixir's, level: :warning. It starts at debug, or at what the ALCHEM_LOG_LEVEL environment variable names. In the keyword list, format: is how a message is written, a text with $time, $date, $level, $metadata and $message in it, and metadata: the keys $metadata shows, their names in one text with commas between, or all. Another level or option raises.
 
 ```elixir
 alx> Logger.configure("warning")
+:ok
 alx> Logger.level()
-"warning"
-alx> Logger.configure("debug")
+:warning
+alx> Logger.configure(level: :error)
+:ok
+alx> Logger.level()
+:error
+alx> Logger.configure(format: "$level: $message ($metadata)", metadata: "request_id")
+:ok
+alx> Logger.error("refused", request_id: "r1")
+error: refused (request_id=r1 )
+:ok
+```
+
+### Logger.critical
+
+```
+Logger.critical(string) -> :ok
+Logger.critical(fn[string]) -> :ok
+Logger.critical(string, list[tuple[atom,string]]) -> :ok
+```
+
+Writes a critical message to standard output, as Elixir's level :critical. The message may be a function that gives the text, called only when the level lets the message through, and a keyword list after the text is metadata of this message. Gives :ok.
+
+```elixir
+alx> Logger.configure(format: "[$level] $message")
+alx> Logger.critical("disk full")
+[critical] disk full
+:ok
 ```
 
 ### Logger.debug
 
 ```
-Logger.debug(string)
-Logger.debug(fn[string])
-Logger.debug(string, list[tuple[atom,string]])
+Logger.debug(string) -> :ok
+Logger.debug(fn[string]) -> :ok
+Logger.debug(string, list[tuple[atom,string]]) -> :ok
 ```
 
-Writes a debug message to standard output, when the level allows it.
+Writes a debug message to standard output, when the level allows it. The message may be a function that gives the text, called only when the level lets the message through, and a keyword list after the text is metadata of this message. Gives :ok.
 
 ```elixir
+alx> Logger.configure(format: "[$level] $message")
 alx> Logger.debug("cache miss")
+[debug] cache miss
+:ok
+alx> Logger.configure(level: :info)
+alx> Logger.debug(fn -> "not asked for" end)
+:ok
+```
+
+### Logger.emergency
+
+```
+Logger.emergency(string) -> :ok
+Logger.emergency(fn[string]) -> :ok
+Logger.emergency(string, list[tuple[atom,string]]) -> :ok
+```
+
+Writes an emergency, when the system is unusable, to standard output, as Elixir's level :emergency. The message may be a function that gives the text, called only when the level lets the message through, and a keyword list after the text is metadata of this message. Gives :ok.
+
+```elixir
+alx> Logger.configure(format: "[$level] $message")
+alx> Logger.emergency("disk gone")
+[emergency] disk gone
+:ok
 ```
 
 ### Logger.error
 
 ```
-Logger.error(string)
-Logger.error(fn[string])
-Logger.error(string, list[tuple[atom,string]])
+Logger.error(string) -> :ok
+Logger.error(fn[string]) -> :ok
+Logger.error(string, list[tuple[atom,string]]) -> :ok
 ```
 
-Writes an error message to standard output.
+Writes an error message to standard output. The message may be a function that gives the text, called only when the level lets the message through, and a keyword list after the text is metadata of this message. Gives :ok.
 
 ```elixir
+alx> Logger.configure(format: "[$level] $message")
 alx> Logger.error("connection lost")
+[error] connection lost
+:ok
 ```
 
 ### Logger.info
 
 ```
-Logger.info(string)
-Logger.info(fn[string])
-Logger.info(string, list[tuple[atom,string]])
+Logger.info(string) -> :ok
+Logger.info(fn[string]) -> :ok
+Logger.info(string, list[tuple[atom,string]]) -> :ok
 ```
 
-Writes an informational message to standard output as time, level and text.
+Writes an informational message to standard output, as time, level and text unless Logger.configure set another format. The message may be a function that gives the text, called only when the level lets the message through, and a keyword list after the text is metadata of this message. Gives :ok.
 
 ```elixir
+alx> Logger.configure(format: "[$level] $message")
 alx> Logger.info("listening on 8080")
+[info] listening on 8080
+:ok
 ```
 
 ### Logger.level
@@ -10458,40 +11138,66 @@ alx> Logger.info("listening on 8080")
 Logger.level() -> atom
 ```
 
-The lowest level that is currently written, an atom as in Elixir.
+The lowest level that is currently written, an atom as in Elixir, or :none when nothing is.
 
 ```elixir
+alx> Logger.level()
+:debug
 alx> Logger.configure("info")
 alx> Logger.level()
 :info
-alx> Logger.configure("debug")
 ```
 
 ### Logger.log
 
 ```
-Logger.log(atom, string)
+Logger.log(atom, string) -> :ok
 ```
 
-Logs a message at a level given as :debug, :info, :warning or :error.
+Logs a message at a level given as an atom, any of Elixir's eight from :debug to :emergency; another atom raises.
 
 ```elixir
-alx> Logger.log(:debug, "from the docs")
+alx> Logger.configure(format: "[$level] $message")
+alx> Logger.log(:notice, "from the docs")
+[notice] from the docs
+:ok
 ```
 
 ### Logger.metadata
 
 ```
-Logger.metadata(list[tuple[atom,string]])
+Logger.metadata(list[tuple[atom,string]]) -> :ok
 Logger.metadata() -> list[tuple[atom,string]]
 ```
 
 Adds name: value pairs to the calling process's metadata, which goes with every message it logs; without arguments, the metadata so far.
 
 ```elixir
-alx> Logger.metadata([request_id: "r1"])
-alx> Logger.metadata()
-[request_id: "r1"]
+alx> Logger.metadata(request_id: "r1")
+:ok
+alx> Logger.metadata(user: "ada")
+:ok
+alx> Keyword.get(Logger.metadata(), :request_id)
+"r1"
+alx> length(Logger.metadata())
+2
+```
+
+### Logger.notice
+
+```
+Logger.notice(string) -> :ok
+Logger.notice(fn[string]) -> :ok
+Logger.notice(string, list[tuple[atom,string]]) -> :ok
+```
+
+Writes a notice, a normal but significant event, to standard output, as Elixir's level :notice. The message may be a function that gives the text, called only when the level lets the message through, and a keyword list after the text is metadata of this message. Gives :ok.
+
+```elixir
+alx> Logger.configure(format: "[$level] $message")
+alx> Logger.notice("disk almost full")
+[notice] disk almost full
+:ok
 ```
 
 ### Logger.remove_handler
@@ -10510,124 +11216,198 @@ false
 ### Logger.warning
 
 ```
-Logger.warning(string)
-Logger.warning(fn[string])
-Logger.warning(string, list[tuple[atom,string]])
+Logger.warning(string) -> :ok
+Logger.warning(fn[string]) -> :ok
+Logger.warning(string, list[tuple[atom,string]]) -> :ok
 ```
 
-Writes a warning to standard output.
+Writes a warning to standard output. The message may be a function that gives the text, called only when the level lets the message through, and a keyword list after the text is metadata of this message. Gives :ok.
 
 ```elixir
+alx> Logger.configure(format: "[$level] $message")
 alx> Logger.warning("retrying")
-```
-
-### Logger.notice
-
-```
-Logger.notice(string)
-Logger.notice(fn[string])
-Logger.notice(string, list[tuple[atom,string]])
-```
-
-Writes a notice, a normal but significant event, to standard output, as Elixir's level :notice.
-
-```elixir
-alx> Logger.notice("disk almost full")
-```
-
-### Logger.critical
-
-```
-Logger.critical(string)
-Logger.critical(fn[string])
-Logger.critical(string, list[tuple[atom,string]])
-```
-
-Writes a critical message to standard output, as Elixir's level :critical.
-
-```elixir
-alx> Logger.critical("disk almost full")
-```
-
-### Logger.alert
-
-```
-Logger.alert(string)
-Logger.alert(fn[string])
-Logger.alert(string, list[tuple[atom,string]])
-```
-
-Writes an alert, a message to act on at once, to standard output, as Elixir's level :alert.
-
-```elixir
-alx> Logger.alert("disk almost full")
-```
-
-### Logger.emergency
-
-```
-Logger.emergency(string)
-Logger.emergency(fn[string])
-Logger.emergency(string, list[tuple[atom,string]])
-```
-
-Writes an emergency, when the system is unusable, to standard output, as Elixir's level :emergency.
-
-```elixir
-alx> Logger.emergency("disk almost full")
+[warning] retrying
+:ok
 ```
 
 ## :math
 
-Erlang's math functions, called as :math.sqrt(x): each result the float nearest the true value, as Erlang's, or within one unit in the last place of it for the hyperbolic functions and erf; a result that is not a number, or infinite, raises. An integer is taken where a float is.
+Erlang's math functions, called as :math.sqrt(x): each result the float nearest the true value, as Erlang's, or within one unit in the last place of it for the hyperbolic functions and erf; a result that is not a number, or infinite, raises ArithmeticError. An integer is taken where a float is; a BigInt is not, and BigInt.to_float makes a float of one.
 
-### :math.pi
+### :math.acos
 
 ```
-:math.pi() -> float
+:math.acos(x: float) -> float
+:math.acos(x: integer) -> float
 ```
 
-Pi.
+The arccosine, in radians; outside -1 to 1 raises.
 
 ```elixir
-alx> :math.pi()
-3.141592653589793
+alx> :math.acos(1)
+0.0
+alx> :math.acos(0)
+1.5707963267948966
 ```
 
-### :math.tau
+### :math.acosh
 
 ```
-:math.tau() -> float
+:math.acosh(x: float) -> float
+:math.acosh(x: integer) -> float
 ```
 
-Two times pi.
-
-### :math.sqrt
-
-```
-:math.sqrt(x: float) -> float
-:math.sqrt(x: integer) -> float
-```
-
-The square root; a negative number raises.
+The inverse hyperbolic cosine; below 1 raises.
 
 ```elixir
-alx> :math.sqrt(2)
-1.4142135623730951
+alx> :math.acosh(1)
+0.0
 ```
 
-### :math.pow
+### :math.asin
 
 ```
-:math.pow(x: float, y: float) -> float
-:math.pow(x: integer, y: integer) -> float
+:math.asin(x: float) -> float
+:math.asin(x: integer) -> float
 ```
 
-x to the power y, worked out to the nearest float; a negative x takes a whole y only.
+The arcsine, in radians; outside -1 to 1 raises.
 
 ```elixir
-alx> :math.pow(2, 10)
-1024.0
+alx> :math.asin(1)
+1.5707963267948966
+```
+
+### :math.asinh
+
+```
+:math.asinh(x: float) -> float
+:math.asinh(x: integer) -> float
+```
+
+The inverse hyperbolic sine.
+
+```elixir
+alx> :math.asinh(1)
+0.881373587019543
+```
+
+### :math.atan
+
+```
+:math.atan(x: float) -> float
+:math.atan(x: integer) -> float
+```
+
+The arctangent, in radians.
+
+```elixir
+alx> :math.atan(1)
+0.7853981633974483
+```
+
+### :math.atan2
+
+```
+:math.atan2(y: float, x: float) -> float
+:math.atan2(y: integer, x: integer) -> float
+```
+
+The angle of the point (x, y) from the x axis, in radians, between -pi and pi; y is given first, as Erlang's.
+
+```elixir
+alx> :math.atan2(1, 1)
+0.7853981633974483
+alx> :math.atan2(1, 0)
+1.5707963267948966
+```
+
+### :math.atanh
+
+```
+:math.atanh(x: float) -> float
+:math.atanh(x: integer) -> float
+```
+
+The inverse hyperbolic tangent; outside -1 to 1 raises.
+
+```elixir
+alx> :math.atanh(0.5)
+0.5493061443340548
+```
+
+### :math.ceil
+
+```
+:math.ceil(x: float) -> float
+:math.ceil(x: integer) -> float
+```
+
+The smallest whole number not below x, as a float.
+
+```elixir
+alx> :math.ceil(2.5)
+3.0
+alx> :math.ceil(2)
+2.0
+```
+
+### :math.cos
+
+```
+:math.cos(x: float) -> float
+:math.cos(x: integer) -> float
+```
+
+The cosine of an angle in radians.
+
+```elixir
+alx> :math.cos(0)
+1.0
+alx> :math.cos(1)
+0.5403023058681398
+```
+
+### :math.cosh
+
+```
+:math.cosh(x: float) -> float
+:math.cosh(x: integer) -> float
+```
+
+The hyperbolic cosine.
+
+```elixir
+alx> :math.cosh(1)
+1.5430806348152437
+```
+
+### :math.erf
+
+```
+:math.erf(x: float) -> float
+:math.erf(x: integer) -> float
+```
+
+The error function.
+
+```elixir
+alx> :math.erf(1)
+0.8427007929497149
+```
+
+### :math.erfc
+
+```
+:math.erfc(x: float) -> float
+:math.erfc(x: integer) -> float
+```
+
+The complementary error function, 1 - erf(x).
+
+```elixir
+alx> :math.erfc(1)
+0.15729920705028513
 ```
 
 ### :math.exp
@@ -10644,6 +11424,38 @@ alx> :math.exp(1)
 2.718281828459045
 ```
 
+### :math.floor
+
+```
+:math.floor(x: float) -> float
+:math.floor(x: integer) -> float
+```
+
+The largest whole number not above x, as a float.
+
+```elixir
+alx> :math.floor(2.5)
+2.0
+alx> :math.floor(-2.5)
+-3.0
+```
+
+### :math.fmod
+
+```
+:math.fmod(x: float, y: float) -> float
+:math.fmod(x: integer, y: integer) -> float
+```
+
+The remainder of x divided by y, exactly, with the sign of x; a zero y raises.
+
+```elixir
+alx> :math.fmod(5.5, 2)
+1.5
+alx> :math.fmod(-5.5, 2)
+-1.5
+```
+
 ### :math.log
 
 ```
@@ -10658,15 +11470,6 @@ alx> :math.log(10)
 2.302585092994046
 ```
 
-### :math.log2
-
-```
-:math.log2(x: float) -> float
-:math.log2(x: integer) -> float
-```
-
-The logarithm to base 2.
-
 ### :math.log10
 
 ```
@@ -10679,6 +11482,49 @@ The logarithm to base 10.
 ```elixir
 alx> :math.log10(1000)
 3.0
+```
+
+### :math.log2
+
+```
+:math.log2(x: float) -> float
+:math.log2(x: integer) -> float
+```
+
+The logarithm to base 2.
+
+```elixir
+alx> :math.log2(8)
+3.0
+```
+
+### :math.pi
+
+```
+:math.pi() -> float
+```
+
+Pi.
+
+```elixir
+alx> :math.pi()
+3.141592653589793
+```
+
+### :math.pow
+
+```
+:math.pow(x: float, y: float) -> float
+:math.pow(x: integer, y: integer) -> float
+```
+
+x to the power y, worked out to the nearest float; a negative x takes a whole y only, and zero to a power below zero raises.
+
+```elixir
+alx> :math.pow(2, 10)
+1024.0
+alx> :math.pow(2, 0.5)
+1.4142135623730951
 ```
 
 ### :math.sin
@@ -10695,14 +11541,33 @@ alx> :math.sin(0.0)
 0.0
 ```
 
-### :math.cos
+### :math.sinh
 
 ```
-:math.cos(x: float) -> float
-:math.cos(x: integer) -> float
+:math.sinh(x: float) -> float
+:math.sinh(x: integer) -> float
 ```
 
-The cosine of an angle in radians.
+The hyperbolic sine.
+
+```elixir
+alx> :math.sinh(1)
+1.1752011936438014
+```
+
+### :math.sqrt
+
+```
+:math.sqrt(x: float) -> float
+:math.sqrt(x: integer) -> float
+```
+
+The square root; a negative number raises.
+
+```elixir
+alx> :math.sqrt(2)
+1.4142135623730951
+```
 
 ### :math.tan
 
@@ -10713,64 +11578,10 @@ The cosine of an angle in radians.
 
 The tangent of an angle in radians.
 
-### :math.asin
-
-```
-:math.asin(x: float) -> float
-:math.asin(x: integer) -> float
-```
-
-The arcsine, in radians; outside -1 to 1 raises.
-
-### :math.acos
-
-```
-:math.acos(x: float) -> float
-:math.acos(x: integer) -> float
-```
-
-The arccosine, in radians; outside -1 to 1 raises.
-
-### :math.atan
-
-```
-:math.atan(x: float) -> float
-:math.atan(x: integer) -> float
-```
-
-The arctangent, in radians.
-
-### :math.atan2
-
-```
-:math.atan2(x: float, y: float) -> float
-:math.atan2(x: integer, y: integer) -> float
-```
-
-The angle of the point (x, y) from the x axis, in radians, given y and x.
-
 ```elixir
-alx> :math.atan2(1, 1)
-0.7853981633974483
+alx> :math.tan(1)
+1.5574077246549023
 ```
-
-### :math.sinh
-
-```
-:math.sinh(x: float) -> float
-:math.sinh(x: integer) -> float
-```
-
-The hyperbolic sine.
-
-### :math.cosh
-
-```
-:math.cosh(x: float) -> float
-:math.cosh(x: integer) -> float
-```
-
-The hyperbolic cosine.
 
 ### :math.tanh
 
@@ -10781,86 +11592,27 @@ The hyperbolic cosine.
 
 The hyperbolic tangent.
 
-### :math.asinh
-
-```
-:math.asinh(x: float) -> float
-:math.asinh(x: integer) -> float
+```elixir
+alx> :math.tanh(1)
+0.7615941559557649
 ```
 
-The inverse hyperbolic sine.
-
-### :math.acosh
+### :math.tau
 
 ```
-:math.acosh(x: float) -> float
-:math.acosh(x: integer) -> float
+:math.tau() -> float
 ```
 
-The inverse hyperbolic cosine; below 1 raises.
-
-### :math.atanh
-
-```
-:math.atanh(x: float) -> float
-:math.atanh(x: integer) -> float
-```
-
-The inverse hyperbolic tangent; outside -1 to 1 raises.
-
-### :math.erf
-
-```
-:math.erf(x: float) -> float
-:math.erf(x: integer) -> float
-```
-
-The error function.
-
-### :math.erfc
-
-```
-:math.erfc(x: float) -> float
-:math.erfc(x: integer) -> float
-```
-
-The complementary error function, 1 - erf(x).
-
-### :math.floor
-
-```
-:math.floor(x: float) -> float
-:math.floor(x: integer) -> float
-```
-
-The largest whole number not above x, as a float.
-
-### :math.ceil
-
-```
-:math.ceil(x: float) -> float
-:math.ceil(x: integer) -> float
-```
-
-The smallest whole number not below x, as a float.
-
-### :math.fmod
-
-```
-:math.fmod(x: float, y: float) -> float
-:math.fmod(x: integer, y: integer) -> float
-```
-
-The remainder of x divided by y, exactly, with the sign of x; a zero y raises.
+Two times pi.
 
 ```elixir
-alx> :math.fmod(5.5, 2)
-1.5
+alx> :math.tau()
+6.283185307179586
 ```
 
 ## Port
 
-Runs an external program and exchanges text with it: its output arrives as messages, a line at a time.
+Runs an external program and exchanges text with it. Opened with the library's Port.open(program, arguments, owner), its output arrives as PortEvent messages, a line at a time; opened as Elixir's Port.open({:spawn, command}, options), as {port, {:data, data}} messages.
 
 ### Port.close
 
@@ -10872,11 +11624,11 @@ Closes the program's standard input, so a program that reads to the end can fini
 
 ```elixir
 alx> me: pid[PortEvent] = Process.self(8)
-alx> case Port.open("cat", Enum.take([""], 0), me) do
-...>   ok(echo) -> {Port.close(echo), Port.close(echo)}
-...>   error(_) -> {false, false}
-...> end
-{true, false}
+alx> {:ok, echo} = Port.open("cat", [], me)
+alx> Port.close(echo)
+true
+alx> Port.close(echo)
+false
 alx> assert_receive(me, PortEvent.exit(0), 5000)
 ```
 
@@ -10890,12 +11642,15 @@ Writes text to the program's standard input; false once the port is closed or th
 
 ```elixir
 alx> me: pid[PortEvent] = Process.self(8)
-alx> case Port.open("cat", Enum.take([""], 0), me) do
-...>   ok(echo) -> Port.command(echo, "hello\n") and Port.close(echo)
-...>   error(_) -> false
-...> end
+alx> {:ok, echo} = Port.open("cat", [], me)
+alx> Port.command(echo, "hello\n")
 true
-alx> assert_receive(me, PortEvent.data("hello"), 5000)
+alx> Process.receive(me, 5000)
+{true, PortEvent.data("hello")}
+alx> Port.close(echo)
+true
+alx> Port.command(echo, "again\n")
+false
 ```
 
 ### Port.info
@@ -10904,16 +11659,19 @@ alx> assert_receive(me, PortEvent.data("hello"), 5000)
 Port.info(port) -> option[Port.Info]
 ```
 
-What is known about a port's running program: its name, operating system process id and the bytes written to and read from it; none once it has ended.
+What is known about a port's running program, a %Port.Info{}: its name, its operating system process id os_pid, and the bytes written to it and read from it, input and output; nil once it has ended.
 
 ```elixir
 alx> me: pid[PortEvent] = Process.self(8)
-alx> ok(port) = Port.open("cat", [], me)
-alx> some(info) = Port.info(port)
-alx> info.name
-"cat"
+alx> {:ok, port} = Port.open("cat", [], me)
+alx> info = Port.info(port)
+alx> {info.name, info.input, info.os_pid == Port.os_pid(port)}
+{"cat", 0, true}
 alx> Port.close(port)
 true
+alx> assert_receive(me, PortEvent.exit(0), 5000)
+alx> Port.info(port)
+nil
 ```
 
 ### Port.kill
@@ -10926,11 +11684,11 @@ Ends the program and waits briefly until it has gone; false when it had already 
 
 ```elixir
 alx> me: pid[PortEvent] = Process.self(8)
-alx> case Port.open("cat", Enum.take([""], 0), me) do
-...>   ok(waiting) -> {Port.kill(waiting), Port.kill(waiting)}
-...>   error(_) -> {false, false}
-...> end
-{true, false}
+alx> {:ok, waiting} = Port.open("cat", [], me)
+alx> Port.kill(waiting)
+true
+alx> Port.kill(waiting)
+false
 alx> assert_receive(me, PortEvent.exit(_), 5000)
 ```
 
@@ -10944,7 +11702,7 @@ Sends the program's exit status to another process too, as PortEvent.exit, when 
 
 ```elixir
 alx> me: pid[PortEvent] = Process.self(8)
-alx> ok(port) = Port.open("true", [], me)
+alx> {:ok, port} = Port.open("true", [], me)
 alx> Process.receive(me, 5000)
 {true, PortEvent.exit(0)}
 alx> Port.monitor(port, me)
@@ -10957,31 +11715,36 @@ false
 Port.open(string, enum[string], pid[PortEvent]) -> result[port,string]
 Port.open(string, enum[string], pid[PortEvent], list[tuple[atom,atom]]) -> result[port,string]
 Port.open(string, enum[string], pid[PortEvent], list[tuple[atom,integer]]) -> result[port,string]
+Port.open({:spawn, string}, list) -> port
+Port.open({:spawn_executable, string}, list) -> port
 ```
 
-Starts an external program with arguments. Each line it writes, to standard output or standard error, is sent to the owner as PortEvent.data(text), and PortEvent.exit(status) follows when it ends. The result is an error when the program cannot be started.
+Starts an external program with arguments: {:ok, port}, or {:error, text} when the program cannot be started. Each line it writes, to standard output or standard error, is sent to the owner as PortEvent.data(text), without its line ending, and PortEvent.exit(status) follows when it ends. The options are mode: :binary for the output as it comes in place of lines, stderr: :discard or :inherit for what it writes to standard error (:merge, with the output, is the default), and packet: 1, 2 or 4 for messages behind a length of that many bytes, both ways. Written as Elixir's, Port.open({:spawn, command}, options) or {:spawn_executable, path} with :binary, :exit_status, :stderr_to_stdout, args: and packet:, it gives the port, and the output comes to the caller as {port, {:data, data}} and the end as {port, {:exit_status, status}}.
 
 ```elixir
 alx> me: pid[PortEvent] = Process.self(16)
-alx> case Port.open("sort", Enum.take([""], 0), me) do
-...>   ok(sorter) ->
-...>     Port.command(sorter, "pear\napple\n")
-...>     Port.close(sorter)
-...>   error(_) -> false
-...> end
+alx> {:ok, sorter} = Port.open("sort", [], me)
+alx> Port.command(sorter, "pear\napple\n")
 true
-alx> assert_receive(me, PortEvent.data(first), 5000)
-alx> first
-"apple"
-alx> assert_receive(me, PortEvent.data("pear"), 5000)
-alx> assert_receive(me, PortEvent.exit(status), 5000)
-alx> status
-0
-alx> case Port.open("alchem-no-such-program", Enum.take([""], 0), me) do
-...>   ok(_) -> "started"
-...>   error(_) -> "not found"
+alx> Port.close(sorter)
+true
+alx> Process.receive(me, 5000)
+{true, PortEvent.data("apple")}
+alx> Process.receive(me, 5000)
+{true, PortEvent.data("pear")}
+alx> Process.receive(me, 5000)
+{true, PortEvent.exit(0)}
+alx> match?({:error, _}, Port.open("alchem-no-such-program", [], me))
+true
+alx> port = Port.open({:spawn, "echo hello"}, [:binary, :exit_status])
+alx> receive do
+...>   {^port, {:data, data}} -> data
 ...> end
-"not found"
+"hello\n"
+alx> receive do
+...>   {^port, {:exit_status, status}} -> status
+...> end
+0
 ```
 
 ### Port.os_pid
@@ -10994,16 +11757,16 @@ The operating system's process identifier of the program.
 
 ```elixir
 alx> me: pid[PortEvent] = Process.self(8)
-alx> case Port.open("cat", Enum.take([""], 0), me) do
-...>   ok(echo) -> Port.os_pid(echo) > 0 and Port.close(echo)
-...>   error(_) -> false
-...> end
+alx> {:ok, echo} = Port.open("cat", [], me)
+alx> Port.os_pid(echo) > 0
+true
+alx> Port.close(echo)
 true
 ```
 
 ## Process
 
-Lightweight processes with typed mailboxes, links and monitors.
+Lightweight processes with typed mailboxes, links, monitors, timers and registered names.
 
 ### Process.alive
 
@@ -11039,7 +11802,7 @@ true
 Process.await(pid[t], integer) -> tuple[boolean,string]
 ```
 
-Waits up to the given milliseconds for a process and everything it started to end, returning whether it did and its exit reason.
+Waits up to the given milliseconds for a process and everything it started to end, returning whether it did and its exit reason: "normal" for a function that returned 0, "exit:n" for another status, "shutdown" for a process that was stopped, or the message it failed with. {false, ""} when the wait ran out.
 
 ```elixir
 alx> worker: pid[integer] = Process.spawn(fn(self: pid[integer]): integer do 0 end, 1)
@@ -11103,15 +11866,18 @@ true
 
 ```
 Process.demonitor(pid[t], integer) -> boolean
+Process.demonitor(integer) -> boolean
 ```
 
-Cancels a monitor and discards its notification if already queued.
+Cancels a monitor and discards its notification if already queued; false when there was none to cancel. Given the reference alone, as Elixir writes it, it cancels the monitor of a process started with spawn, whose {:DOWN, ...} message then does not come, and gives true.
 
 ```elixir
 alx> worker: pid[integer] = Process.spawn(fn(self: pid[integer]): integer do Process.sleep(60000) end, 1)
 alx> reference = Process.monitor(worker)
 alx> Process.demonitor(worker, reference)
 true
+alx> Process.demonitor(worker, reference)
+false
 alx> Process.stop(worker)
 true
 ```
@@ -11128,6 +11894,40 @@ Waits up to the given milliseconds for a monitor or link notification: {arrived,
 alx> {arrived, _, _, _} = Process.event(1)
 alx> arrived
 false
+```
+
+### Process.exit
+
+```
+Process.exit(pid[tuple[]], atom) -> boolean
+```
+
+Sends a process started by spawn an exit signal with a reason and gives true, as Elixir's does: :kill ends it whatever it traps.
+
+```elixir
+alx> worker = spawn(fn -> receive do
+...>   :never -> :ok
+...> end end)
+alx> Process.exit(worker, :kill)
+true
+alx> Process.sleep(50)
+alx> Process.alive?(worker)
+false
+```
+
+### Process.flag
+
+```
+Process.flag(atom, boolean) -> boolean
+```
+
+Sets a flag of the current process and gives the value it had: Process.flag(:trap_exit, true) makes exit signals arrive as messages.
+
+```elixir
+alx> Process.flag(:trap_exit, true)
+false
+alx> Process.flag(:trap_exit, false)
+true
 ```
 
 ### Process.id
@@ -11150,7 +11950,7 @@ true
 Process.link(pid[t]) -> boolean
 ```
 
-Links the current process with another: when either fails, the other is stopped too unless it traps exits.
+Links the current process with another: when either fails or is stopped, the other is stopped too unless it traps exits. false when the other process has already ended: if it failed or was stopped, the caller is stopped too, unless it traps exits.
 
 ```elixir
 alx> Process.trap_exits(true)
@@ -11182,7 +11982,7 @@ alx> Process.loop(1, fn(n: integer): tuple[boolean, integer] do {n < 100, n * 2}
 Process.monitor(pid[t]) -> integer
 ```
 
-Asks to be notified once when the process ends, returning a reference. Process.event receives the notification.
+Asks to be notified once when the process ends, returning a reference. Process.event receives the notification of a typed process. For a process started with spawn the notification is Elixir's message, {:DOWN, reference, :process, pid, reason}, taken with receive.
 
 ```elixir
 alx> worker: pid[integer] = Process.spawn(fn(self: pid[integer]): integer do 0 end, 1)
@@ -11190,6 +11990,14 @@ alx> reference = Process.monitor(worker)
 alx> {arrived, noticed, _, reason} = Process.event(1000)
 alx> arrived and noticed == reference and reason == "normal"
 true
+alx> pid = spawn(fn -> :ok end)
+alx> ref = Process.monitor(pid)
+alx> receive do
+...>   {:DOWN, ^ref, :process, _, reason} -> reason
+...> after
+...>   1000 -> :timeout
+...> end
+:normal
 ```
 
 ### Process.receive
@@ -11310,7 +12118,7 @@ Pauses the current process for a number of milliseconds. It gives :ok, as Elixir
 
 ```elixir
 alx> Process.sleep(1)
-0
+:ok
 ```
 
 ### Process.spawn
@@ -11400,7 +12208,7 @@ false
 Process.whereis(atom) -> option[pid[a]]
 ```
 
-Finds a process of this node by name. The message type comes from the annotation and must be the one the name was registered with.
+Finds a process of this node by name, or gives nil. The message type comes from the annotation and must be the one the name was registered with.
 
 ```elixir
 alx> me: pid[integer] = Process.self(4)
@@ -11408,17 +12216,14 @@ alx> Process.register(me, :doc_whereis)
 true
 alx> found: option[pid[integer]] = Process.whereis(:doc_whereis)
 alx> case found do
-...>   some(named) -> Process.send(named, 7, 100)
-...>   none -> false
+...>   nil -> false
+...>   named -> Process.send(named, 7, 100)
 ...> end
 true
 alx> assert_receive(me, 7)
 alx> other: option[pid[string]] = Process.whereis(:doc_whereis)
-alx> case other do
-...>   some(_) -> "found"
-...>   none -> "registered for another type"
-...> end
-"registered for another type"
+alx> other
+nil
 ```
 
 ## Node
@@ -11431,7 +12236,7 @@ Connects this program to others so that their processes can exchange messages, w
 Node.address() -> string
 ```
 
-The address this node listens at, with the port that was picked.
+The address this node listens at, with the port that was picked, or "" before Node.start.
 
 ```elixir
 alx> Node.start("docs", "127.0.0.1:0", "secret")
@@ -11446,14 +12251,14 @@ Node.call(string, atom, a) -> result[b,string]
 Node.call(string, atom, a, integer) -> result[b,string]
 ```
 
-Runs a function a node serves and returns its result: ok(value), or error(reason) when it failed, nothing is served under the name, or no answer came within 5 seconds or the given milliseconds. The result's type comes from the annotation.
+Runs a function a node serves and returns its result: {:ok, value}, or {:error, reason} when it failed, nothing is served under the name, or no answer came within 5 seconds or the given milliseconds. The result's type comes from the annotation.
 
 ```elixir
 alx> Node.serve(:square_doc, fn(n: integer): integer do n * n end)
 true
 alx> squared: result[integer, string] = Node.call(Node.self(), :square_doc, 7)
 alx> squared
-ok(49)
+{:ok, 49}
 ```
 
 ### Node.cast
@@ -11479,13 +12284,13 @@ Node.connect(string, list[tuple[atom,boolean]]) -> result[string,string]
 Node.connect(string, list[tuple[atom,integer]]) -> result[string,string]
 ```
 
-Connects to the node listening at an address and returns its name. Both nodes must have the same cookie. Messages to its processes are then copied over the connection. With reconnect: true the connection is kept: when it is lost it is made again, a second later at first and up to 30 seconds apart while that keeps failing, until the program ends. With reconnect: n it is given up after n failed attempts in a row, which Node.monitor_nodes reports as "noreconnect" and the node's name.
+Connects to the node listening at an address: {:ok, name}, its name, or {:error, reason}. This program must be a node, and both nodes must have the same cookie. Messages to its processes are then copied over the connection. With reconnect: true the connection is kept: when it is lost it is made again, a second later at first and up to 30 seconds apart while that keeps failing, until the program ends. With reconnect: n it is given up after n failed attempts in a row, which Node.monitor_nodes reports as "noreconnect" and the node's name.
 
 ```elixir
 alx> Node.start("docs", "127.0.0.1:0", "secret")
 alx> case Node.connect("127.0.0.1:1") do
-...>   ok(name) -> name
-...>   error(_) -> "not reachable"
+...>   {:ok, name} -> name
+...>   {:error, _} -> "not reachable"
 ...> end
 "not reachable"
 ```
@@ -11512,8 +12317,8 @@ Node.list() -> list[string]
 The names of the nodes this one is connected to, in order.
 
 ```elixir
-alx> length(Node.list())
-0
+alx> Node.list()
+[]
 ```
 
 ### Node.monitor
@@ -11542,9 +12347,10 @@ Subscribes the calling process to an event, read with Process.event, for every c
 ```elixir
 alx> Node.start("docs", "127.0.0.1:0", "secret")
 alx> reference = Node.monitor_nodes()
-alx> {arrived, _, _, _} = Process.event(10)
-alx> arrived or reference == 0
-false
+alx> reference > 0
+true
+alx> Process.event(10)
+{false, 0, 0, ""}
 ```
 
 ### Node.register_global
@@ -11583,11 +12389,13 @@ alx> Node.self()
 Node.serve(atom, fn[a,b]) -> boolean
 ```
 
-Offers a function to other nodes under a name, for Node.call and Node.cast: each call runs it in a process of its own, and a failure is returned to the caller as error(reason). Its argument and result must be able to cross between nodes.
+Offers a function to other nodes under a name, for Node.call and Node.cast: each call runs it in a process of its own, and a failure is returned to the caller as {:error, reason}. false when the name is already served. Its argument and result must be able to cross between nodes.
 
 ```elixir
 alx> Node.serve(:twice_doc, fn(n: integer): integer do n * 2 end)
 true
+alx> Node.serve(:twice_doc, fn(n: integer): integer do n * 3 end)
+false
 ```
 
 ### Node.start
@@ -11598,16 +12406,17 @@ Node.start(string, string, string) -> result[tuple[],string]
 Node.start(string, string, string, list[tuple[atom,boolean]]) -> result[tuple[],string]
 ```
 
-Makes this program a node: it listens at the address for other nodes, under a name, and accepts those that know the same cookie. Port 0 picks a free port. With two arguments the cookie comes from the ALCHEM_COOKIE environment variable. Connections are encrypted; a fourth argument, [encrypted: false], turns that off for a trusted network, and only nodes with the same setting connect. A program becomes a node once.
+Makes this program a node: it listens at the address for other nodes, under a name, and accepts those that know the same cookie. It gives {:ok, {}}, or {:error, reason}. Port 0 picks a free port. With two arguments the cookie comes from the ALCHEM_COOKIE environment variable. Connections are encrypted; a fourth argument, [encrypted: false], turns that off for a trusted network, and only nodes with the same setting connect. A program becomes a node once.
 
 ```elixir
-alx> started = Node.start("docs", "127.0.0.1:0", "secret")
-alx> started == ok({}) or started == error("this program is already a node")
-true
+alx> Node.start("docs", "127.0.0.1:0", "secret")
+{:ok, {}}
 alx> Node.self()
 "docs"
+alx> Node.start("docs", "127.0.0.1:0", "secret")
+{:error, "this program is already a node"}
 alx> Node.start("docs", "127.0.0.1:0", "secret", [loud: true])
-error("unknown option :loud; Node.start takes encrypted:")
+{:error, "unknown option :loud; Node.start takes encrypted:"}
 ```
 
 ### Node.stream
@@ -11616,16 +12425,16 @@ error("unknown option :loud; Node.start takes encrypted:")
 Node.stream(string, atom) -> result[stream[a],string]
 ```
 
-Finds a stream another node has published and returns one that pulls from it, a chunk at a time, as it is consumed. The element type comes from the annotation and must be the one published. An endless stream can be read from; a reader that stops early pulls no more. Reading fails if the other node stops answering.
+Finds a stream another node has published and returns one that pulls from it, a chunk at a time, as it is consumed: {:ok, stream}, or {:error, reason}. The element type comes from the annotation and must be the one published. An endless stream can be read from; a reader that stops early pulls no more. Reading fails if the other node stops answering.
 
 ```elixir
 alx> Node.start("docs", "127.0.0.1:0", "secret")
 alx> squares: result[stream[integer], string] = Node.stream("elsewhere", :doc_squares)
 alx> case squares do
-...>   ok(found) -> Enum.take(found, 3)
-...>   error(_) -> Enum.take([0], 0)
+...>   {:ok, _} -> "found"
+...>   {:error, reason} -> reason
 ...> end
-Enum.take([0], 0)
+"not connected to node elsewhere"
 ```
 
 ### Node.whereis
@@ -11635,16 +12444,13 @@ Node.whereis(string, atom) -> option[pid[a]]
 Node.whereis(string, atom, integer) -> option[pid[a]]
 ```
 
-Finds a process another node has registered under a name, waiting up to 5 seconds or the given milliseconds. The message type comes from the annotation and must be the type the name was registered with. The handle can be sent to and put in messages; receiving, monitoring and linking need a process of this node.
+Finds a process another node has registered under a name, waiting up to 5 seconds or the given milliseconds; nil when the node is not connected or has none. The message type comes from the annotation and must be the type the name was registered with. The handle can be sent to and put in messages; receiving, monitoring and linking need a process of this node.
 
 ```elixir
 alx> Node.start("docs", "127.0.0.1:0", "secret")
 alx> found: option[pid[string]] = Node.whereis("elsewhere", :logger, 100)
-alx> case found do
-...>   some(logger) -> Process.send(logger, "hello", 100)
-...>   none -> false
-...> end
-false
+alx> found
+nil
 ```
 
 ### Node.whereis_global
@@ -11653,7 +12459,7 @@ false
 Node.whereis_global(atom) -> option[pid[a]]
 ```
 
-Finds a process registered under a name on this node or any connected one. The message type comes from the annotation.
+Finds a process registered under a name on this node or any connected one, or gives nil. The message type comes from the annotation.
 
 ```elixir
 alx> me: pid[string] = Process.self(4)
@@ -11661,15 +12467,17 @@ alx> Node.register_global(me, :global_find_doc)
 true
 alx> found: option[pid[string]] = Node.whereis_global(:global_find_doc)
 alx> case found do
-...>   some(_) -> "found"
-...>   none -> "missing"
+...>   nil -> false
+...>   named -> Process.send(named, "hello", 100)
 ...> end
-"found"
+true
+alx> Process.receive(me, 100)
+{true, "hello"}
 ```
 
 ## Supervisor
 
-Restarts child processes according to a strategy.
+Starts child processes and restarts them according to a strategy. Elixir's supervisor is Supervisor.start_link over child specs, or a module that says use Supervisor; the classic typed one is Supervisor.start over {name, policy, function} children.
 
 ### Supervisor.alive
 
@@ -11710,7 +12518,7 @@ true
 Supervisor.child(supervisor[t], string) -> pid[t]
 ```
 
-The current pid of a named child, for sending it messages.
+The current pid of a named child of a classic supervisor, for sending it messages. A name no child has fails.
 
 ```elixir
 alx> group = Supervisor.start("one_for_one", 3, 1000, [{"worker", "permanent", fn(self: pid[integer]): integer do Process.sleep(60000) end}], 4)
@@ -11727,6 +12535,12 @@ Supervisor.child_spec(Supervisor.child_spec, id: atom) -> Supervisor.child_spec
 ```
 
 The child spec with the options given changed: id, restart (:permanent, :transient or :temporary), shutdown (milliseconds, :brutal_kill or :infinity) and type. The child may be written {Module, arg}.
+
+```elixir
+alx> spec = Supervisor.child_spec({Agent, fn -> 0 end}, id: :counter, restart: :transient)
+alx> {spec.id, spec.restart}
+{:counter, :transient}
+```
 
 ### Supervisor.children
 
@@ -11748,17 +12562,38 @@ true
 
 ```
 Supervisor.count_children(Supervisor.supervisor) -> map[atom,integer]
+Supervisor.count_children(atom) -> map[atom,integer]
 ```
 
-How many children the supervisor has: %{specs: n, active: n, supervisors: n, workers: n}.
+How many children the supervisor, given by its value or its name, has: %{specs: n, active: n, supervisors: n, workers: n}.
+
+```elixir
+alx> {:ok, sup} = Supervisor.start_link([{Agent, fn -> 0 end}], strategy: :one_for_one)
+alx> counts = Supervisor.count_children(sup)
+alx> {counts.specs, counts.active, counts.workers, counts.supervisors}
+{1, 1, 1, 0}
+```
 
 ### Supervisor.delete_child
 
 ```
 Supervisor.delete_child(Supervisor.supervisor, atom) -> Supervisor.done
+Supervisor.delete_child(atom, atom) -> Supervisor.done
 ```
 
 Takes away the spec of a child that is not running: :ok, {:error, :running} or {:error, :not_found}.
+
+```elixir
+alx> {:ok, sup} = Supervisor.start_link([{Agent, fn -> 0 end}], strategy: :one_for_one)
+alx> Supervisor.delete_child(sup, Agent)
+{:error, :running}
+alx> Supervisor.terminate_child(sup, Agent)
+:ok
+alx> Supervisor.delete_child(sup, Agent)
+:ok
+alx> Supervisor.delete_child(sup, Agent)
+{:error, :not_found}
+```
 
 ### Supervisor.init
 
@@ -11772,9 +12607,23 @@ What the init of a module that uses Supervisor returns: its children and the opt
 
 ```
 Supervisor.restart_child(Supervisor.supervisor, atom) -> GenServer.on_start[pid[tuple[]]]
+Supervisor.restart_child(atom, atom) -> GenServer.on_start[pid[tuple[]]]
 ```
 
 Starts again a child that was terminated: {:ok, pid}, {:error, :running} or {:error, :not_found}.
+
+```elixir
+alx> {:ok, sup} = Supervisor.start_link([{Agent, fn -> 0 end}], strategy: :one_for_one)
+alx> Supervisor.restart_child(sup, Agent)
+{:error, :running}
+alx> Supervisor.terminate_child(sup, Agent)
+:ok
+alx> {:ok, _} = Supervisor.restart_child(sup, Agent)
+alx> Supervisor.count_children(sup).active
+1
+alx> Supervisor.restart_child(sup, :nobody)
+{:error, :not_found}
+```
 
 ### Supervisor.restarts
 
@@ -11803,11 +12652,12 @@ A child for Supervisor.start that runs a server under a name: the child register
 ```elixir
 alx> tree = Supervisor.start("one_for_one", 3, 1000, [Supervisor.server(:doc_total, "permanent", 0, fn(total: integer, n: integer): tuple[integer, integer] do {total + n, total + n} end)], 1)
 alx> found: option[server[integer, integer]] = Server.whereis(:doc_total)
-alx> case found do
-...>   some(total) -> Server.call(total, 5, 1000)
-...>   none -> error("not found")
+alx> answer: result[integer, string] = case found do
+...>   nil -> {:error, "not found"}
+...>   total -> Server.call(total, 5, 1000)
 ...> end
-ok(5)
+alx> answer
+{:ok, 5}
 alx> Supervisor.stop(tree, 1000)
 true
 ```
@@ -11832,14 +12682,27 @@ true
 
 ```
 Supervisor.start_child(Supervisor.supervisor, Supervisor.child_spec) -> GenServer.on_start[pid[tuple[]]]
+Supervisor.start_child(atom, Supervisor.child_spec) -> GenServer.on_start[pid[tuple[]]]
 ```
 
-Adds a child and starts it: {:ok, pid}, {:error, {:already_started, pid}} when one with its id is running, {:error, :already_present} when its spec is there, or the child's own start error. The child may be written {Module, arg}.
+Adds a child to the supervisor, given by its value or its name, and starts it: {:ok, pid}, {:error, {:already_started, pid}} when one with its id is running, {:error, :already_present} when its spec is there, or the child's own start error. The child may be written {Module, arg}.
+
+```elixir
+alx> {:ok, sup} = Supervisor.start_link([], strategy: :one_for_one)
+alx> {:ok, _} = Supervisor.start_child(sup, {Agent, fn -> 0 end})
+alx> Supervisor.count_children(sup).active
+1
+alx> Supervisor.terminate_child(sup, Agent)
+:ok
+alx> Supervisor.start_child(sup, {Agent, fn -> 0 end})
+{:error, :already_present}
+```
 
 ### Supervisor.start_link
 
 ```
 Supervisor.start_link(list[Supervisor.child_spec], strategy: atom) -> GenServer.on_start[Supervisor.supervisor]
+Supervisor.start_link(Module, a) -> GenServer.on_start[Supervisor.supervisor]
 Supervisor.start_link(Module, a, name: Module) -> GenServer.on_start[Supervisor.supervisor]
 Supervisor.start_link(string, integer, integer, list[tuple[string,string,fn[pid[t],integer]]], integer) -> supervisor[t]
 ```
@@ -11847,6 +12710,11 @@ Supervisor.start_link(string, integer, integer, list[tuple[string,string,fn[pid[
 Starts a supervisor, linked to the caller, as Elixir's does: the children given, with the options strategy (:one_for_one, :one_for_all or :rest_for_one), max_restarts, max_seconds and name, or the children a module that uses Supervisor gives from its init. Returns {:ok, supervisor}, or {:error, reason} when a child fails to start. With five arguments it is the classic supervisor: Supervisor.start, linked to the process starting it.
 
 ```elixir
+alx> {:ok, sup} = Supervisor.start_link([{Agent, fn -> 0 end}], strategy: :one_for_one)
+alx> Supervisor.count_children(sup).active
+1
+alx> Supervisor.stop(sup)
+:ok
 alx> group = Supervisor.start_link("one_for_one", 3, 1000, [{"worker", "permanent", fn(self: pid[integer]): integer do Process.sleep(60000) end}], 4)
 alx> Supervisor.stop(group, 1000)
 true
@@ -11858,12 +12726,18 @@ true
 Supervisor.stop(Supervisor.supervisor) -> atom
 Supervisor.stop(Supervisor.supervisor, GenServer.reason) -> atom
 Supervisor.stop(Supervisor.supervisor, GenServer.reason, integer) -> atom
+Supervisor.stop(atom) -> atom
+Supervisor.stop(atom, GenServer.reason) -> atom
+Supervisor.stop(atom, GenServer.reason, integer) -> atom
 Supervisor.stop(supervisor[t], integer) -> boolean
 ```
 
 Stops the children, the last started first, then the supervisor, and returns :ok; the supervisor may be given by its name. Given a classic supervisor and milliseconds, it waits that long and returns false when the wait ran out.
 
 ```elixir
+alx> {:ok, sup} = Supervisor.start_link([{Agent, fn -> 0 end}], strategy: :one_for_one)
+alx> Supervisor.stop(sup)
+:ok
 alx> group = Supervisor.start("one_for_one", 3, 1000, [{"worker", "permanent", fn(self: pid[integer]): integer do Process.sleep(60000) end}], 4)
 alx> Supervisor.stop(group, 1000)
 true
@@ -11873,17 +12747,35 @@ true
 
 ```
 Supervisor.terminate_child(Supervisor.supervisor, atom) -> Supervisor.done
+Supervisor.terminate_child(atom, atom) -> Supervisor.done
 ```
 
 Stops the child with that id, keeping its spec unless it is temporary: :ok or {:error, :not_found}.
+
+```elixir
+alx> {:ok, sup} = Supervisor.start_link([{Agent, fn -> 0 end}], strategy: :one_for_one)
+alx> Supervisor.terminate_child(sup, Agent)
+:ok
+alx> Supervisor.count_children(sup).active
+0
+alx> Supervisor.terminate_child(sup, :nobody)
+{:error, :not_found}
+```
 
 ### Supervisor.which_children
 
 ```
 Supervisor.which_children(Supervisor.supervisor) -> list[tuple[atom,Supervisor.child,atom,list[atom]]]
+Supervisor.which_children(atom) -> list[tuple[atom,Supervisor.child,atom,list[atom]]]
 ```
 
 Each child as {id, child, type, modules}, the last started first: child is its pid, or :undefined when it is not running.
+
+```elixir
+alx> {:ok, sup} = Supervisor.start_link([{Agent, fn -> 0 end}], strategy: :one_for_one)
+alx> Enum.map(Supervisor.which_children(sup), fn {id, _, type, modules} -> {id, type, modules} end)
+[{Agent, :worker, [Agent]}]
+```
 
 ## GenServer
 
@@ -11948,7 +12840,7 @@ Stops the server with the reason, :normal unless given, after its terminate has 
 GenServer.whereis(Module) -> option[Module.server]
 ```
 
-The server registered under the module's name, if one is running.
+The server registered under the module's name, or nil when none is running.
 
 ## Server
 
@@ -11993,12 +12885,12 @@ true
 Server.call(server[q,r], q, integer) -> result[r,string]
 ```
 
-Sends a request and waits up to the given milliseconds for the reply: ok(reply), or error("timeout"), error("server is not running") or error("server stopped: reason").
+Sends a request and waits up to the given milliseconds for the reply: {:ok, reply}, or {:error, "timeout"}, {:error, "server is not running"} or {:error, "server stopped: reason"}.
 
 ```elixir
 alx> counter = Server.start(0, fn(total: integer, amount: integer): tuple[integer, integer] do {total + amount, total + amount} end)
 alx> Server.call(counter, 5, 1000)
-ok(5)
+{:ok, 5}
 alx> Server.stop(counter)
 true
 ```
@@ -12016,7 +12908,7 @@ alx> counter = Server.start(0, fn(total: integer, amount: integer): tuple[intege
 alx> Server.cast(counter, 5)
 true
 alx> Server.call(counter, 0, 1000)
-ok(5)
+{:ok, 5}
 alx> Server.stop(counter)
 true
 ```
@@ -12037,9 +12929,9 @@ alx> loader = Server.start([], fn(steps: list[string], step: string): tuple[list
 ...>   {steps ++ [step], steps ++ [step]}
 ...> end)
 alx> Server.call(loader, "start", 1000)
-ok(["start"])
+{:ok, ["start"]}
 alx> Server.call(loader, "check", 1000)
-ok(["start", "load", "check"])
+{:ok, ["start", "load", "check"]}
 alx> Server.stop(loader)
 true
 ```
@@ -12059,7 +12951,7 @@ alx> Process.send(inbox, 7, 1000)
 true
 alx> Process.sleep(50)
 alx> Server.call(log, "checked", 1000)
-ok(["got 7", "checked"])
+{:ok, ["got 7", "checked"]}
 alx> Server.stop(log)
 true
 ```
@@ -12079,7 +12971,7 @@ alx> Server.monitor(log, worker, fn reason -> "worker ended: " <> reason end)
 true
 alx> Process.sleep(50)
 alx> Server.call(log, "checked", 1000)
-ok(["checked", "worker ended: normal"])
+{:ok, ["checked", "worker ended: normal"]}
 alx> Server.stop(log)
 true
 ```
@@ -12140,7 +13032,7 @@ alx> Server.cast(counter, 3)
 true
 alx> Process.sleep(50)
 alx> Server.call(counter, 0, 1000)
-ok(6)
+{:ok, 6}
 alx> Server.stop(counter)
 true
 ```
@@ -12159,7 +13051,7 @@ alx> Server.send_after(counter, 5, 10) > 0
 true
 alx> Process.sleep(100)
 alx> Server.call(counter, 0, 1000)
-ok(5)
+{:ok, 5}
 alx> Server.stop(counter)
 true
 ```
@@ -12175,9 +13067,9 @@ Starts a process owning a state. The handler takes the state and a request and r
 ```elixir
 alx> counter = Server.start(0, fn(total: integer, amount: integer): tuple[integer, integer] do {total + amount, total + amount} end)
 alx> Server.call(counter, 5, 1000)
-ok(5)
+{:ok, 5}
 alx> Server.call(counter, 2, 1000)
-ok(7)
+{:ok, 7}
 alx> Server.stop(counter)
 true
 ```
@@ -12193,7 +13085,7 @@ Like Server.start, restarting the server with its initial state when the handler
 ```elixir
 alx> counter = Server.start_supervised(0, fn(total: integer, amount: integer): tuple[integer, integer] do {total + amount, total + amount} end, 3, 1000)
 alx> Server.call(counter, 5, 1000)
-ok(5)
+{:ok, 5}
 alx> Server.restarts(counter)
 0
 alx> Server.stop(counter)
@@ -12206,12 +13098,14 @@ true
 Server.stop(server[q,r]) -> boolean
 ```
 
-Asks the server to shut down.
+Asks the server to shut down; false when it had already stopped.
 
 ```elixir
 alx> counter = Server.start(0, fn(total: integer, amount: integer): tuple[integer, integer] do {total + amount, total + amount} end)
 alx> Server.stop(counter)
 true
+alx> Server.stop(counter)
+false
 ```
 
 ### Server.whereis
@@ -12220,24 +13114,22 @@ true
 Server.whereis(atom) -> option[server[q,r]]
 ```
 
-Finds a server by name. The request and reply types come from the annotation; a name registered for other types, or for a process, is not found.
+Finds a server by name, or gives nil. The request and reply types come from the annotation; a name registered for other types, or for a process, is not found.
 
 ```elixir
 alx> counter = Server.start(0, fn(total: integer, amount: integer): tuple[integer, integer] do {total + amount, total + amount} end)
 alx> Server.register(counter, :doc_named)
 true
 alx> found: option[server[integer, integer]] = Server.whereis(:doc_named)
-alx> case found do
-...>   some(named) -> Server.call(named, 4, 1000)
-...>   none -> error("missing")
+alx> answer: result[integer, string] = case found do
+...>   nil -> {:error, "missing"}
+...>   named -> Server.call(named, 4, 1000)
 ...> end
-ok(4)
+alx> answer
+{:ok, 4}
 alx> other: option[server[string, string]] = Server.whereis(:doc_named)
-alx> case other do
-...>   some(_) -> "found"
-...>   none -> "not found"
-...> end
-"not found"
+alx> other
+nil
 alx> Server.stop(counter)
 true
 ```
@@ -12268,7 +13160,7 @@ Task.async_stream(enum[a], fn[a,b], list[tuple[atom,Supervisor.option]]) -> stre
 Task.async_stream(enum[a], fn[a,b], integer) -> stream[Task.yield_result[b]]
 ```
 
-Runs the function over each element, each in a task of its own and at most max_concurrency: of them at a time (16 by default), and gives {:ok, result} for each in the order of the elements, as Elixir's does. A task that fails ends the caller, to which its tasks are linked; one that takes longer than timeout: (5000 milliseconds by default) ends the stream. An integer in place of the options is the concurrency, with no timeout.
+Runs the function over each element, each in a task of its own and at most max_concurrency: of them at a time (16 by default), and gives {:ok, result} for each in the order of the elements, as Elixir's does. A task that fails ends the caller, to which its tasks are linked, and so does one that takes longer than timeout: (5000 milliseconds by default). An integer in place of the options is the concurrency, with no timeout. ordered: is not taken.
 
 ```elixir
 alx> Task.async_stream([1, 2, 3], fn n -> n * n end) |> Enum.map(fn {:ok, v} -> v end)
@@ -12284,7 +13176,7 @@ Task.await(task[a]) -> a
 Task.await(task[a], integer) -> a
 ```
 
-Waits for a task's result, for 5 seconds or the given milliseconds. Fails the caller when the task failed or the time ran out.
+Waits for a task's result, for 5 seconds or the given milliseconds. Fails the caller when the task failed or the time ran out ("task timed out").
 
 ```elixir
 alx> Task.await(Task.async(fn -> "done" end), 1000)
@@ -12303,6 +13195,20 @@ Waits for every task, returning the results in order.
 ```elixir
 alx> Task.await_many([Task.async(fn -> 1 end), Task.async(fn -> 2 end)])
 [1, 2]
+```
+
+### Task.child_spec
+
+```
+Task.child_spec(fn[a]) -> Supervisor.child_spec
+```
+
+The child a supervisor's children write {Task, fun}: a temporary child that runs the function, linked to the supervisor, and is removed once it ends.
+
+```elixir
+alx> spec = Task.child_spec(fn -> :done end)
+alx> {spec.id, spec.restart}
+{Task, :temporary}
 ```
 
 ### Task.completed
@@ -12327,8 +13233,12 @@ Task.ignore(task[a]) -> Task.yield_result[a]
 Unlinks the task from the caller, which no longer awaits it, and lets it run on: {:ok, value} or {:exit, reason} for a task that is already over, nil for one still running.
 
 ```elixir
-alx> Task.ignore(Task.async(fn -> Process.sleep(100) end))
+alx> Task.ignore(Task.async(fn -> Process.sleep(60000) end))
 nil
+alx> done = Task.async(fn -> 5 end)
+alx> Process.sleep(50)
+alx> Task.ignore(done)
+{:ok, 5}
 ```
 
 ### Task.shutdown
@@ -12409,14 +13319,6 @@ alx> Enum.map(Task.yield_many(tasks, 100), fn {_, result} -> result end)
 [{:ok, 1}, nil]
 ```
 
-### Task.child_spec
-
-```
-Task.child_spec(fn[a]) -> Supervisor.child_spec
-```
-
-The child a supervisor's children write {Task, fun}: a temporary child that runs the function, linked to the supervisor, and is removed once it ends.
-
 ## Task.Supervisor
 
 Runs tasks as temporary children of a supervisor: a task supervisor is a dynamic_supervisor, so DynamicSupervisor's functions apply to it too.
@@ -12449,6 +13351,9 @@ Like Task.Supervisor.async, but not linked to the caller: a task that fails is s
 alx> {:ok, tasks} = Task.Supervisor.start_link()
 alx> Task.yield(Task.Supervisor.async_nolink(tasks, fn -> 1 end), 1000)
 {:ok, 1}
+alx> failed = Task.yield(Task.Supervisor.async_nolink(tasks, fn -> div(1, 0) end), 1000)
+alx> match?({:exit, _}, failed)
+true
 ```
 
 ### Task.Supervisor.async_stream
@@ -12481,8 +13386,11 @@ Like Task.Supervisor.async_stream, with tasks not linked to the caller: a task t
 
 ```elixir
 alx> {:ok, sup} = Task.Supervisor.start_link()
-alx> Task.Supervisor.async_stream_nolink(sup, [1, 2], fn n -> n * 10 end) |> Enum.map(fn {:ok, v} -> v end)
-[10, 20]
+alx> Task.Supervisor.async_stream_nolink(sup, [1, 0], fn n -> div(10, n) end) |> Enum.map(fn
+...>   {:ok, v} -> v
+...>   {:exit, _} -> :failed
+...> end)
+[10, :failed]
 ```
 
 ### Task.Supervisor.child_spec
@@ -12509,8 +13417,9 @@ The processes of the tasks running under the supervisor.
 
 ```elixir
 alx> {:ok, tasks} = Task.Supervisor.start_link()
-alx> Task.Supervisor.children(tasks)
-[]
+alx> {:ok, pid} = Task.Supervisor.start_child(tasks, fn -> Process.sleep(60000) end)
+alx> Task.Supervisor.children(tasks) == [pid]
+true
 ```
 
 ### Task.Supervisor.start_child
@@ -12524,7 +13433,7 @@ Runs the function as a task under the supervisor that nobody awaits: {:ok, pid},
 
 ```elixir
 alx> {:ok, tasks} = Task.Supervisor.start_link(max_children: 1)
-alx> {:ok, _} = Task.Supervisor.start_child(tasks, fn -> Process.sleep(1000) end)
+alx> {:ok, _} = Task.Supervisor.start_child(tasks, fn -> Process.sleep(60000) end)
 alx> Task.Supervisor.start_child(tasks, fn -> 1 end)
 {:error, :max_children}
 ```
@@ -12592,6 +13501,12 @@ Agent.child_spec(fn[s]) -> Supervisor.child_spec
 ```
 
 The child a supervisor's children write {Agent, fun}: an agent whose state the function gives, started with Agent.start_link and started again if it fails.
+
+```elixir
+alx> spec = Agent.child_spec(fn -> 0 end)
+alx> {spec.id, spec.restart}
+{Agent, :permanent}
+```
 
 ### Agent.get
 
@@ -12695,6 +13610,7 @@ Replaces the state with the function's result, waiting until it is done: :ok.
 ```elixir
 alx> {:ok, counter} = Agent.start(fn -> 0 end)
 alx> Agent.update(counter, fn n -> n + 5 end)
+:ok
 alx> Agent.get(counter, fn n -> n end)
 5
 alx> Agent.stop(counter)
@@ -12707,21 +13623,24 @@ alx> Agent.stop(counter)
 Agent.whereis(atom) -> option[agent[s]]
 ```
 
-Finds an agent by name. The state's type comes from the annotation; a name registered for another type is not found.
+Finds an agent by name, or gives nil. The state's type comes from the annotation; a name registered for another type is not found.
 
 ```elixir
 alx> Agent.start(fn -> 3 end, [name: :doc_found])
 alx> found: option[agent[integer]] = Agent.whereis(:doc_found)
 alx> case found do
-...>   some(agent) -> Agent.get(agent, fn n -> n end)
-...>   none -> 0
+...>   nil -> 0
+...>   agent -> Agent.get(agent, fn n -> n end)
 ...> end
 3
+alx> missing: option[agent[integer]] = Agent.whereis(:doc_nobody)
+alx> missing
+nil
 ```
 
 ## Testing
 
-Assertions for test files, called without a module name.
+ExUnit's assertions for test files, called without a module name.
 
 ### assert
 
@@ -12729,7 +13648,7 @@ Assertions for test files, called without a module name.
 assert(boolean)
 ```
 
-Fails the test, or the program, when the condition is false. A failed comparison reports both sides.
+Fails the test, or the program, when the condition is false. The condition is a boolean or a comparison, and no message is taken after it. In a test a failure reports the code, and both sides of a comparison.
 
 ```elixir
 alx> assert(1 + 1 == 2)
@@ -12742,7 +13661,7 @@ alx> assert("a" in ["a", "b"])
 assert_in_delta(float, float, float)
 ```
 
-Fails unless two floats differ by at most the delta.
+Fails unless two floats differ by at most the delta, reporting both and the delta.
 
 ```elixir
 alx> assert_in_delta(0.1 + 0.2, 0.3, 0.0001)
@@ -12752,12 +13671,16 @@ alx> assert_in_delta(0.1 + 0.2, 0.3, 0.0001)
 
 ```
 assert_raise(string, fn[a])
+assert_raise(Module, fn[a])
+assert_raise(Module, string, fn[a])
 ```
 
-Fails unless the function raises with a message containing the text.
+Fails unless the function raises. Given a text, the failure's message must contain it. Given an exception's module, as Elixir writes it, the exception must be of that kind; with a text after the module its message must be that text exactly. It gives no value.
 
 ```elixir
 alx> assert_raise("division by zero", fn -> div(1, 0) end)
+alx> assert_raise(ArithmeticError, fn -> div(1, 0) end)
+alx> assert_raise(ArgumentError, "not a number", fn -> raise(ArgumentError, "not a number") end)
 ```
 
 ### assert_receive
@@ -12766,9 +13689,12 @@ alx> assert_raise("division by zero", fn -> div(1, 0) end)
 assert_receive(pid[t], pattern)
 assert_receive(pid[t], pattern, integer)
 assert_receive(pid[t], pattern, integer, string)
+assert_receive(pattern)
+assert_receive(pattern, integer)
+assert_receive(pattern, integer, string)
 ```
 
-A statement that takes the first message in the current process's mailbox matching a pattern, waiting for one to arrive: 100 milliseconds unless --receive-timeout or a third argument says otherwise. Other messages stay in the mailbox in their order. Names in the pattern are bound for the rest of the test, ^name compares with an existing binding, and when adds a guard. A failure shows the pattern, the values of pinned names and the last ten messages in the mailbox; a fourth argument replaces its first line.
+A statement that takes the first message in the current process's mailbox matching a pattern, waiting for one to arrive: 100 milliseconds unless --receive-timeout or an argument after the pattern says otherwise. Other messages stay in the mailbox in their order. Given the pid of a typed mailbox, names in the pattern are bound for the rest of the test, ^name compares with an existing binding, and when adds a guard. Without a pid, as Elixir writes it, it reads the messages send gave the process, and where its value is used it is the message taken. A failure shows the pattern, the values of pinned names and the last ten messages in the mailbox; a last argument of text replaces its first line.
 
 ```elixir
 alx> me: pid[tuple[string, integer]] = Process.self(8)
@@ -12789,9 +13715,11 @@ alx> count
 ```
 assert_received(pid[t], pattern)
 assert_received(pid[t], pattern, string)
+assert_received(pattern)
+assert_received(pattern, string)
 ```
 
-Like assert_receive, but looks only at messages that have already arrived and does not wait. An argument after the pattern replaces the first line of the failure.
+Like assert_receive, but looks only at messages that have already arrived and does not wait. An argument after the pattern replaces the first line of the failure. Without a pid, as Elixir writes it, it reads the messages send gave the process.
 
 ```elixir
 alx> me: pid[integer] = Process.self(4)
@@ -12800,6 +13728,10 @@ true
 alx> assert_received(me, n when n > 5)
 alx> n
 7
+alx> send(self(), {:count, 3})
+alx> assert_received({:count, total} when total > 2)
+alx> total
+3
 ```
 
 ### capture_io
@@ -12833,7 +13765,7 @@ alx> assert_raise("not reached", fn -> flunk("not reached") end)
 on_exit(fn[a])
 ```
 
-Registers a function to run when the current test ends, whether it passed or failed; several run last first. A failure in one fails the test.
+Registers a function to run when the current test ends, whether it passed or failed; several run last first. A failure in one fails the test. Outside a test the function is not run.
 
 ```elixir
 alx> File.write!("doc_on_exit.txt", "temporary")
@@ -12848,7 +13780,7 @@ true
 refute(boolean)
 ```
 
-Fails when the condition is true.
+Fails when the condition, a boolean, is true. No message is taken after it.
 
 ```elixir
 alx> refute(1 > 2)
@@ -12860,9 +13792,12 @@ alx> refute(1 > 2)
 refute_receive(pid[t], pattern)
 refute_receive(pid[t], pattern, integer)
 refute_receive(pid[t], pattern, integer, string)
+refute_receive(pattern)
+refute_receive(pattern, integer)
+refute_receive(pattern, integer, string)
 ```
 
-A statement that fails if a message matching the pattern is in the current process's mailbox, or arrives within the wait. Use _ for any message. The arguments after the pattern are those of assert_receive.
+A statement that fails if a message matching the pattern is in the current process's mailbox, or arrives within the wait. Use _ for any message. The arguments are those of assert_receive, with or without a pid. A failure shows the pattern and the message that matched.
 
 ```elixir
 alx> me: pid[string] = Process.self(4)
@@ -12878,9 +13813,11 @@ alx> refute_receive(me, _, 10)
 ```
 refute_received(pid[t], pattern)
 refute_received(pid[t], pattern, string)
+refute_received(pattern)
+refute_received(pattern, string)
 ```
 
-Like refute_receive, but looks only at messages that have already arrived and does not wait.
+Like refute_receive, but looks only at messages that have already arrived and does not wait. The arguments are those of assert_received, with or without a pid.
 
 ```elixir
 alx> me: pid[integer] = Process.self(4)
@@ -12942,8 +13879,8 @@ Gen.constant(a) -> generator[a]
 Always the same value.
 
 ```elixir
-alx> Gen.sample(Gen.constant(7), 3)
-[7, 7, 7]
+alx> Gen.sample(Gen.constant(:ready), 3)
+[:ready, :ready, :ready]
 ```
 
 ### Gen.filter
@@ -13234,7 +14171,7 @@ alx> Markup.to_string(~h"<p>#{name}</p>")
 
 ## TCP
 
-TCP connections: listen, accept, connect, send and receive text. Calls that wait take milliseconds (negative waits indefinitely) and give error("timeout") or error("closed"); a process waiting in one still stops when asked. A socket belongs to the process that opened it and closes when that process ends.
+TCP connections: listen, accept, connect, send and receive text. Calls that can fail give {:ok, value} or {:error, reason}; those that wait take milliseconds (negative waits indefinitely) and give {:error, "timeout"} or {:error, "closed"}; a process waiting in one still stops when asked. A socket belongs to the process that opened it and closes when that process ends.
 
 ### TCP.accept
 
@@ -13242,13 +14179,13 @@ TCP connections: listen, accept, connect, send and receive text. Calls that wait
 TCP.accept(socket, integer) -> result[socket,string]
 ```
 
-Waits up to the given milliseconds for a connection to a listening socket.
+Waits up to the given milliseconds for a connection to a listening socket: {:ok, socket}, or {:error, "timeout"}.
 
 ```elixir
-alx> ok(listener) = TCP.listen("127.0.0.1:0")
+alx> {:ok, listener} = TCP.listen("127.0.0.1:0")
 alx> case TCP.accept(listener, 10) do
-...>   ok(_) -> "connected"
-...>   error(reason) -> reason
+...>   {:ok, _} -> "connected"
+...>   {:error, reason} -> reason
 ...> end
 "timeout"
 ```
@@ -13262,7 +14199,7 @@ TCP.address(socket) -> string
 The local address of a socket, host:port.
 
 ```elixir
-alx> ok(listener) = TCP.listen("127.0.0.1:0")
+alx> {:ok, listener} = TCP.listen("127.0.0.1:0")
 alx> String.contains?(TCP.address(listener), ":")
 true
 ```
@@ -13276,7 +14213,7 @@ TCP.close(socket) -> boolean
 Closes a listener or connection; false when it was already closed. Sockets are also closed when the program ends.
 
 ```elixir
-alx> ok(listener) = TCP.listen("127.0.0.1:0")
+alx> {:ok, listener} = TCP.listen("127.0.0.1:0")
 alx> TCP.close(listener)
 true
 alx> TCP.close(listener)
@@ -13290,20 +14227,20 @@ TCP.connect(string, integer) -> result[socket,string]
 TCP.connect(string, integer, list[tuple[atom,atom]]) -> result[socket,string]
 ```
 
-Connects to an address, waiting up to the given milliseconds.
+Connects to an address, waiting up to the given milliseconds: {:ok, socket}, or {:error, reason}. The options are those of TCP.setopts that are atoms, active: and packet:, set on the new connection.
 
 ```elixir
-alx> ok(listener) = TCP.listen("127.0.0.1:0")
+alx> {:ok, listener} = TCP.listen("127.0.0.1:0")
 alx> server = Task.async(fn ->
-...>   ok(client) = TCP.accept(listener, 1000)
-...>   ok(line) = TCP.recv_line(client, 1000)
+...>   {:ok, client} = TCP.accept(listener, 1000)
+...>   {:ok, line} = TCP.recv_line(client, 1000)
 ...>   TCP.send(client, String.upcase(line) <> "\n")
 ...> end)
-alx> ok(conn) = TCP.connect(TCP.address(listener), 1000)
+alx> {:ok, conn} = TCP.connect(TCP.address(listener), 1000)
 alx> TCP.send(conn, "hi\n")
-ok({})
+{:ok, {}}
 alx> TCP.recv_line(conn, 1000)
-ok("HI")
+{:ok, "HI"}
 ```
 
 ### TCP.connect_tls
@@ -13316,10 +14253,10 @@ TCP.connect_tls(string, integer, list[tuple[atom,string]]) -> result[socket,stri
 Connects to an address and makes the TLS handshake, both within the given milliseconds; the socket is then used as any other, and what it sends and receives is encrypted. The certificate must be for the host of the address and from an authority the system trusts. Options, as text: ca_file: a PEM file of certificates to trust instead, insecure: "true" to trust any, and server_name: the name the certificate must be for.
 
 ```elixir
-alx> ok(server) = HTTP.serve("127.0.0.1:0", fn _ -> HTTP.text(200, "plain") end)
+alx> {:ok, server} = HTTP.serve("127.0.0.1:0", fn _ -> HTTP.text(200, "plain") end)
 alx> case TCP.connect_tls(HTTP.address(server), 1000) do
-...>   ok(_) -> "encrypted"
-...>   error(_) -> "not a TLS server"
+...>   {:ok, _} -> "encrypted"
+...>   {:error, _} -> "not a TLS server"
 ...> end
 "not a TLS server"
 ```
@@ -13333,7 +14270,7 @@ TCP.controlling_process(socket, pid[a]) -> boolean
 Hands a socket to another process, whose end then closes it instead of the opener's.
 
 ```elixir
-alx> ok(listener) = TCP.listen("127.0.0.1:0")
+alx> {:ok, listener} = TCP.listen("127.0.0.1:0")
 alx> keeper: pid[integer] = Process.spawn(fn(self: pid[integer]): integer do
 ...>   Process.receive(self, 60000)
 ...>   0
@@ -13349,10 +14286,10 @@ TCP.listen(string) -> result[socket,string]
 TCP.listen(string, list[tuple[atom,atom]]) -> result[socket,string]
 ```
 
-Listens on an address, host:port; port 0 picks a free one, which TCP.address reports.
+Listens on an address, host:port: {:ok, socket}, or {:error, reason}. Port 0 picks a free one, which TCP.address reports. The options, active: true, :once or false and packet: :raw or :line, are set on each connection it accepts.
 
 ```elixir
-alx> ok(listener) = TCP.listen("127.0.0.1:0")
+alx> {:ok, listener} = TCP.listen("127.0.0.1:0")
 alx> String.starts_with?(TCP.address(listener), "127.0.0.1:")
 true
 ```
@@ -13363,12 +14300,12 @@ true
 TCP.peer(socket) -> option[string]
 ```
 
-The address of the other end of a connection; none for a listener.
+The address of the other end of a connection; nil for a listener.
 
 ```elixir
-alx> ok(listener) = TCP.listen("127.0.0.1:0")
+alx> {:ok, listener} = TCP.listen("127.0.0.1:0")
 alx> TCP.peer(listener)
-none
+nil
 ```
 
 ### TCP.recv
@@ -13377,22 +14314,22 @@ none
 TCP.recv(socket, integer, integer) -> result[string,string]
 ```
 
-Reads exactly the given number of bytes, or with 0 whatever has arrived once anything has, waiting up to the given milliseconds. error("closed") once the other end has closed.
+Reads exactly the given number of bytes, or with 0 whatever has arrived once anything has, waiting up to the given milliseconds: {:ok, text}. {:error, "closed"} once the other end has closed.
 
 ```elixir
-alx> ok(listener) = TCP.listen("127.0.0.1:0")
+alx> {:ok, listener} = TCP.listen("127.0.0.1:0")
 alx> server = Task.async(fn ->
-...>   ok(client) = TCP.accept(listener, 1000)
-...>   ok(line) = TCP.recv_line(client, 1000)
+...>   {:ok, client} = TCP.accept(listener, 1000)
+...>   {:ok, line} = TCP.recv_line(client, 1000)
 ...>   TCP.send(client, String.upcase(line) <> "\n")
 ...> end)
-alx> ok(conn) = TCP.connect(TCP.address(listener), 1000)
+alx> {:ok, conn} = TCP.connect(TCP.address(listener), 1000)
 alx> TCP.send(conn, "xy\n")
-ok({})
+{:ok, {}}
 alx> TCP.recv(conn, 0, 1000)
-ok("XY\n")
+{:ok, "XY\n"}
 alx> TCP.recv(conn, 0, 1000)
-error("closed")
+{:error, "closed"}
 ```
 
 ### TCP.recv_line
@@ -13401,20 +14338,20 @@ error("closed")
 TCP.recv_line(socket, integer) -> result[string,string]
 ```
 
-Reads a line, without its newline or a carriage return before it, waiting up to the given milliseconds.
+Reads a line, without its newline or a carriage return before it, waiting up to the given milliseconds: {:ok, line}, or {:error, reason}.
 
 ```elixir
-alx> ok(listener) = TCP.listen("127.0.0.1:0")
+alx> {:ok, listener} = TCP.listen("127.0.0.1:0")
 alx> server = Task.async(fn ->
-...>   ok(client) = TCP.accept(listener, 1000)
-...>   ok(line) = TCP.recv_line(client, 1000)
+...>   {:ok, client} = TCP.accept(listener, 1000)
+...>   {:ok, line} = TCP.recv_line(client, 1000)
 ...>   TCP.send(client, String.upcase(line) <> "\n")
 ...> end)
-alx> ok(conn) = TCP.connect(TCP.address(listener), 1000)
+alx> {:ok, conn} = TCP.connect(TCP.address(listener), 1000)
 alx> TCP.send(conn, "line\r\n")
-ok({})
+{:ok, {}}
 alx> TCP.recv_line(conn, 1000)
-ok("LINE")
+{:ok, "LINE"}
 ```
 
 ### TCP.send
@@ -13423,20 +14360,20 @@ ok("LINE")
 TCP.send(socket, string) -> result[tuple[],string]
 ```
 
-Writes text to a connection.
+Writes text to a connection: {:ok, {}}, or {:error, reason}, as {:error, "closed"} for a socket this program has closed.
 
 ```elixir
-alx> ok(listener) = TCP.listen("127.0.0.1:0")
+alx> {:ok, listener} = TCP.listen("127.0.0.1:0")
 alx> server = Task.async(fn ->
-...>   ok(client) = TCP.accept(listener, 1000)
-...>   ok(line) = TCP.recv_line(client, 1000)
+...>   {:ok, client} = TCP.accept(listener, 1000)
+...>   {:ok, line} = TCP.recv_line(client, 1000)
 ...>   TCP.send(client, String.upcase(line) <> "\n")
 ...> end)
-alx> ok(conn) = TCP.connect(TCP.address(listener), 1000)
+alx> {:ok, conn} = TCP.connect(TCP.address(listener), 1000)
 alx> TCP.send(conn, "abc\n")
-ok({})
+{:ok, {}}
 alx> TCP.recv(conn, 4, 1000)
-ok("ABC\n")
+{:ok, "ABC\n"}
 ```
 
 ### TCP.setopts
@@ -13446,25 +14383,25 @@ TCP.setopts(socket, list[tuple[atom,atom]]) -> result[tuple[],string]
 TCP.setopts(socket, list[tuple[atom,integer]]) -> result[tuple[],string]
 ```
 
-Sets socket options. active: :true sends every packet to the controlling process as TCP.Event.data(text), then TCP.Event.closed or TCP.Event.error(reason); active: :once sends one and makes the socket passive again; active: n sends n; active: :false stops, and the sending has stopped when setopts returns: a read is taken at once. The values are atoms: :true and :false, not the booleans. The controlling process is the one given to controlling_process, or the opener, and its messages must be TCP.Event. packet: :raw (the default) delivers what has arrived, packet: :line a line with its newline, and packet: 1, 2 or 4 a packet with a length header of that many bytes, which TCP.send adds. TCP.recv with length 0 reads one packet.
+Sets socket options: {:ok, {}}, or {:error, reason}. active: true sends every packet to the controlling process as TCP.Event.data(text), then TCP.Event.closed or TCP.Event.error(reason); active: :once sends one and makes the socket passive again; active: n sends n; active: false stops, and the sending has stopped when setopts returns: a read is taken at once. The controlling process is the one given to controlling_process, or the opener, and its messages must be TCP.Event. packet: :raw (the default) delivers what has arrived, packet: :line a line with its newline, and packet: 1, 2 or 4 a packet with a length header of that many bytes, which TCP.send adds. TCP.recv with length 0 reads one packet.
 
 ```elixir
-alx> ok(listener) = TCP.listen("127.0.0.1:0")
+alx> {:ok, listener} = TCP.listen("127.0.0.1:0")
 alx> server = Task.async(fn ->
-...>   ok(client) = TCP.accept(listener, 1000)
-...>   ok(line) = TCP.recv_line(client, 1000)
+...>   {:ok, client} = TCP.accept(listener, 1000)
+...>   {:ok, line} = TCP.recv_line(client, 1000)
 ...>   TCP.send(client, String.upcase(line) <> "\n")
 ...> end)
-alx> ok(conn) = TCP.connect(TCP.address(listener), 1000)
+alx> {:ok, conn} = TCP.connect(TCP.address(listener), 1000)
 alx> me: pid[TCP.Event] = Process.self(8)
 alx> TCP.setopts(conn, [active: :once])
-ok({})
+{:ok, {}}
 alx> TCP.send(conn, "hi\n")
-ok({})
+{:ok, {}}
 alx> Process.receive(me, 1000)
 {true, TCP.Event.data("HI\n")}
 alx> TCP.setopts(conn, [packet: 4])
-ok({})
+{:ok, {}}
 ```
 
 ### TCP.shutdown
@@ -13473,22 +14410,22 @@ ok({})
 TCP.shutdown(socket, atom) -> result[tuple[],string]
 ```
 
-Closes one direction of a connection: :write tells the other end there is no more to read, :read stops reading, :read_write closes it.
+Closes one direction of a connection: :write tells the other end there is no more to read, :read stops reading, :read_write closes it. {:ok, {}}, or {:error, reason}.
 
 ```elixir
-alx> ok(listener) = TCP.listen("127.0.0.1:0")
+alx> {:ok, listener} = TCP.listen("127.0.0.1:0")
 alx> server = Task.async(fn ->
-...>   ok(client) = TCP.accept(listener, 1000)
-...>   ok(line) = TCP.recv_line(client, 1000)
+...>   {:ok, client} = TCP.accept(listener, 1000)
+...>   {:ok, line} = TCP.recv_line(client, 1000)
 ...>   TCP.send(client, String.upcase(line) <> "\n")
 ...> end)
-alx> ok(conn) = TCP.connect(TCP.address(listener), 1000)
+alx> {:ok, conn} = TCP.connect(TCP.address(listener), 1000)
 alx> TCP.send(conn, "bye\n")
-ok({})
+{:ok, {}}
 alx> TCP.shutdown(conn, :write)
-ok({})
+{:ok, {}}
 alx> TCP.recv_line(conn, 1000)
-ok("BYE")
+{:ok, "BYE"}
 ```
 
 ## UDP
@@ -13504,7 +14441,7 @@ UDP.address(socket) -> string
 The local address of a UDP socket, host:port.
 
 ```elixir
-alx> ok(socket) = UDP.open("127.0.0.1:0")
+alx> {:ok, socket} = UDP.open("127.0.0.1:0")
 alx> String.contains?(UDP.address(socket), ":")
 true
 ```
@@ -13518,7 +14455,7 @@ UDP.close(socket) -> boolean
 Closes a UDP socket; false when it was already closed.
 
 ```elixir
-alx> ok(socket) = UDP.open("127.0.0.1:0")
+alx> {:ok, socket} = UDP.open("127.0.0.1:0")
 alx> UDP.close(socket)
 true
 alx> UDP.close(socket)
@@ -13534,7 +14471,7 @@ UDP.controlling_process(socket, pid[a]) -> boolean
 Hands a UDP socket to another process, which then receives its events and whose end closes it.
 
 ```elixir
-alx> ok(socket) = UDP.open("127.0.0.1:0")
+alx> {:ok, socket} = UDP.open("127.0.0.1:0")
 alx> keeper: pid[UDP.Event] = Process.spawn(fn(self: pid[UDP.Event]): integer do
 ...>   Process.receive(self, 60000)
 ...>   0
@@ -13549,10 +14486,10 @@ true
 UDP.open(string) -> result[socket,string]
 ```
 
-Opens a UDP socket on an address, host:port; port 0 picks a free one, which UDP.address reports.
+Opens a UDP socket on an address, host:port: {:ok, socket}, or {:error, reason}. Port 0 picks a free one, which UDP.address reports.
 
 ```elixir
-alx> ok(socket) = UDP.open("127.0.0.1:0")
+alx> {:ok, socket} = UDP.open("127.0.0.1:0")
 alx> String.starts_with?(UDP.address(socket), "127.0.0.1:")
 true
 ```
@@ -13563,12 +14500,12 @@ true
 UDP.recv(socket, integer) -> result[tuple[string,string],string]
 ```
 
-Waits up to the given milliseconds for a datagram: ok({from, text}), or error("timeout").
+Waits up to the given milliseconds for a datagram: {:ok, {from, text}}, from being the sender's address, or {:error, "timeout"}.
 
 ```elixir
-alx> ok(socket) = UDP.open("127.0.0.1:0")
+alx> {:ok, socket} = UDP.open("127.0.0.1:0")
 alx> UDP.recv(socket, 10)
-error("timeout")
+{:error, "timeout"}
 ```
 
 ### UDP.send
@@ -13577,16 +14514,16 @@ error("timeout")
 UDP.send(socket, string, string) -> result[tuple[],string]
 ```
 
-Sends a datagram to an address.
+Sends a datagram to an address: {:ok, {}}, or {:error, reason}.
 
 ```elixir
-alx> ok(a) = UDP.open("127.0.0.1:0")
-alx> ok(b) = UDP.open("127.0.0.1:0")
+alx> {:ok, a} = UDP.open("127.0.0.1:0")
+alx> {:ok, b} = UDP.open("127.0.0.1:0")
 alx> UDP.send(a, UDP.address(b), "ping")
-ok({})
+{:ok, {}}
 alx> case UDP.recv(b, 1000) do
-...>   ok({_, text}) -> text
-...>   error(reason) -> reason
+...>   {:ok, {_, text}} -> text
+...>   {:error, reason} -> reason
 ...> end
 "ping"
 ```
@@ -13598,15 +14535,15 @@ UDP.setopts(socket, list[tuple[atom,atom]]) -> result[tuple[],string]
 UDP.setopts(socket, list[tuple[atom,integer]]) -> result[tuple[],string]
 ```
 
-active: :true, :once, :false or a number sends datagrams to the controlling process as UDP.Event.datagram(from, text), as TCP.setopts does for TCP.
+active: true, :once, false or a number sends datagrams to the controlling process as UDP.Event.datagram(from, text), as TCP.setopts does for TCP: {:ok, {}}, or {:error, reason} when the controlling process's messages are not UDP.Event.
 
 ```elixir
 alx> me: pid[UDP.Event] = Process.self(8)
-alx> ok(socket) = UDP.open("127.0.0.1:0")
+alx> {:ok, socket} = UDP.open("127.0.0.1:0")
 alx> UDP.setopts(socket, [active: :once])
-ok({})
+{:ok, {}}
 alx> UDP.send(socket, UDP.address(socket), "self")
-ok({})
+{:ok, {}}
 alx> case Process.receive(me, 1000) do
 ...>   {true, UDP.Event.datagram(_, text)} -> text
 ...>   _ -> "nothing"
@@ -13627,7 +14564,7 @@ HTTP.address(http_server) -> string
 The address a server listens on, host:port, with the port chosen when it was 0.
 
 ```elixir
-alx> ok(server) = HTTP.serve("127.0.0.1:0", fn request ->
+alx> {:ok, server} = HTTP.serve("127.0.0.1:0", fn request ->
 ...>   HTTP.text(200, request.method <> " " <> request.path <> " " <> request.body)
 ...> end)
 alx> String.starts_with?(HTTP.address(server), "127.0.0.1:")
@@ -13643,7 +14580,7 @@ HTTP.await(http_server, integer) -> boolean
 Waits up to the given milliseconds (negative waits indefinitely) for a server to stop; a program that only serves ends main with HTTP.await(server, -1).
 
 ```elixir
-alx> ok(server) = HTTP.serve("127.0.0.1:0", fn request ->
+alx> {:ok, server} = HTTP.serve("127.0.0.1:0", fn request ->
 ...>   HTTP.text(200, request.method <> " " <> request.path <> " " <> request.body)
 ...> end)
 alx> HTTP.await(server, 10)
@@ -13659,8 +14596,8 @@ HTTP.chunked(integer, list[tuple[string,string]], enum[string]) -> HTTP.Response
 A response whose body is sent as the enumerable gives it, each piece as soon as it is made: a server can stream a large or slow body without holding it whole.
 
 ```elixir
-alx> ok(server) = HTTP.serve("127.0.0.1:0", fn _ -> HTTP.chunked(200, [], Stream.map(1..3, fn n -> to_string(n) end)) end)
-alx> ok(response) = HTTP.get("http://" <> HTTP.address(server))
+alx> {:ok, server} = HTTP.serve("127.0.0.1:0", fn _ -> HTTP.chunked(200, [], Stream.map(1..3, fn n -> to_string(n) end)) end)
+alx> {:ok, response} = HTTP.get("http://" <> HTTP.address(server))
 alx> response.body
 "123"
 ```
@@ -13672,14 +14609,14 @@ HTTP.get(string) -> result[HTTP.Response,string]
 HTTP.get(string, list[tuple[string,string]]) -> result[HTTP.Response,string]
 ```
 
-Sends a GET request, with optional headers, waiting up to 30 seconds. A response with any status is ok; error is for a request that got no response.
+Sends a GET request, with optional headers, waiting up to 30 seconds. A response with any status is {:ok, response}; {:error, reason} is for a request that got no response.
 
 ```elixir
-alx> ok(server) = HTTP.serve("127.0.0.1:0", fn request ->
+alx> {:ok, server} = HTTP.serve("127.0.0.1:0", fn request ->
 ...>   HTTP.text(200, request.method <> " " <> request.path <> " " <> request.body)
 ...> end)
 alx> base = "http://" <> HTTP.address(server)
-alx> ok(response) = HTTP.get(base <> "/a", [{"accept", "text/plain"}])
+alx> {:ok, response} = HTTP.get(base <> "/a", [{"accept", "text/plain"}])
 alx> response.body
 "GET /a "
 ```
@@ -13690,11 +14627,13 @@ alx> response.body
 HTTP.header(list[tuple[string,string]], string) -> option[string]
 ```
 
-The first value of a header, by name in any case.
+The first value of a header, by name in any case, or nil when there is none.
 
 ```elixir
 alx> HTTP.header([{"content-type", "text/plain"}], "Content-Type")
-some("text/plain")
+"text/plain"
+alx> HTTP.header([{"content-type", "text/plain"}], "accept")
+nil
 ```
 
 ### HTTP.json
@@ -13716,14 +14655,16 @@ alx> HTTP.json(200, JSON.object(%{"ok" => JSON.boolean(true)})).body
 HTTP.match(HTTP.Request, string, string) -> option[map[string,string]]
 ```
 
-Matches a request against a method (or "*") and a path pattern, whose segments may be :name for one segment or *name for the rest: some of the parameters, or none.
+Matches a request against a method (or "*") and a path pattern, whose segments may be :name for one segment or *name for the rest: a map of the parameters, or nil.
 
 ```elixir
 alx> request = %HTTP.Request{method: "GET", path: "/users/7", query: "", headers: [], body: ""}
 alx> HTTP.match(request, "GET", "/users/:id")
-some(%{"id" => "7"})
+%{"id" => "7"}
 alx> HTTP.match(request, "GET", "/posts/:id")
-none
+nil
+alx> HTTP.match(request, "*", "/*rest")
+%{"rest" => "users/7"}
 ```
 
 ### HTTP.post
@@ -13732,14 +14673,14 @@ none
 HTTP.post(string, string, list[tuple[string,string]]) -> result[HTTP.Response,string]
 ```
 
-Sends a POST request with a body and headers.
+Sends a POST request with a body and headers: {:ok, response}, or {:error, reason}, as HTTP.get.
 
 ```elixir
-alx> ok(server) = HTTP.serve("127.0.0.1:0", fn request ->
+alx> {:ok, server} = HTTP.serve("127.0.0.1:0", fn request ->
 ...>   HTTP.text(200, request.method <> " " <> request.path <> " " <> request.body)
 ...> end)
 alx> base = "http://" <> HTTP.address(server)
-alx> ok(response) = HTTP.post(base <> "/items", "apple", [{"content-type", "text/plain"}])
+alx> {:ok, response} = HTTP.post(base <> "/items", "apple", [{"content-type", "text/plain"}])
 alx> response.body
 "POST /items apple"
 ```
@@ -13767,22 +14708,22 @@ HTTP.request(string, string, list[tuple[string,string]], string, integer) -> res
 HTTP.request(string, string, list[tuple[string,string]], string, list[tuple[atom,string]]) -> result[HTTP.Response,string]
 ```
 
-Sends a request with any method, headers and body, waiting up to 30 seconds or the given milliseconds; error("timeout") when no response came in time. Options may take the place of the milliseconds: timeout: (as text), ca_file: a PEM file of certificates to trust, insecure: "true" to trust any, stream: "true" for the body as chunks, as HTTP.stream gives it, and redirect: "false" to return a redirect as it came, with its status and location header, instead of following it.
+Sends a request with any method, headers and body, waiting up to 30 seconds or the given milliseconds: {:ok, response}, or {:error, reason}, {:error, "timeout"} when no response came in time. Options may take the place of the milliseconds: timeout: (as text), ca_file: a PEM file of certificates to trust, insecure: "true" to trust any, stream: "true" for the body as chunks, as HTTP.stream gives it, and redirect: "false" to return a redirect as it came, with its status and location header, instead of following it.
 
 ```elixir
-alx> ok(server) = HTTP.serve("127.0.0.1:0", fn request ->
+alx> {:ok, server} = HTTP.serve("127.0.0.1:0", fn request ->
 ...>   HTTP.text(200, request.method <> " " <> request.path <> " " <> request.body)
 ...> end)
 alx> base = "http://" <> HTTP.address(server)
-alx> ok(response) = HTTP.request("PUT", base <> "/x", [], "v")
+alx> {:ok, response} = HTTP.request("PUT", base <> "/x", [], "v")
 alx> response.body
 "PUT /x v"
-alx> ok(kept) = HTTP.request("GET", base <> "/x", [], "", [redirect: "false"])
+alx> {:ok, kept} = HTTP.request("GET", base <> "/x", [], "", [redirect: "false"])
 alx> kept.status
 200
 alx> case HTTP.request("GET", "http://127.0.0.1:1/", [], "", 1000) do
-...>   ok(_) -> "answered"
-...>   error(_) -> "no response"
+...>   {:ok, _} -> "answered"
+...>   {:error, _} -> "no response"
 ...> end
 "no response"
 ```
@@ -13811,14 +14752,14 @@ HTTP.serve(string, fn[HTTP.Request,HTTP.Response]) -> result[http_server,string]
 HTTP.serve(string, fn[HTTP.Request,HTTP.Response], list[tuple[atom,integer]]) -> result[http_server,string]
 ```
 
-Serves HTTP on an address, host:port. Each request runs the handler in a process of its own; a handler that fails answers 500. The server stops when HTTP.stop is called or the program ends. A third argument sets limits: read_timeout:, write_timeout:, idle_timeout: (how long a kept-alive connection waits for its next request) and header_timeout: in milliseconds, max_header_bytes:, max_body_bytes: (64 MB by default; larger requests get 413), keep_alive: 0 to close each connection after one request, and compress: 1 to send bodies of 1 KB or more with gzip to clients that accept it, leaving streamed bodies, images and other media, and responses the handler encoded itself as they are.
+Serves HTTP on an address, host:port: {:ok, server}, or {:error, reason}. Each request runs the handler in a process of its own; a handler that fails answers 500. The server stops when HTTP.stop is called or the program ends. A third argument sets limits: read_timeout:, write_timeout:, idle_timeout: (how long a kept-alive connection waits for its next request) and header_timeout: in milliseconds, max_header_bytes:, max_body_bytes: (64 MB by default; larger requests get 413), keep_alive: 0 to close each connection after one request, and compress: 1 to send bodies of 1 KB or more with gzip to clients that accept it, leaving streamed bodies, images and other media, and responses the handler encoded itself as they are.
 
 ```elixir
-alx> ok(server) = HTTP.serve("127.0.0.1:0", fn request ->
+alx> {:ok, server} = HTTP.serve("127.0.0.1:0", fn request ->
 ...>   HTTP.text(200, request.method <> " " <> request.path <> " " <> request.body)
 ...> end)
 alx> base = "http://" <> HTTP.address(server)
-alx> ok(response) = HTTP.get(base <> "/hello")
+alx> {:ok, response} = HTTP.get(base <> "/hello")
 alx> {response.status, response.body}
 {200, "GET /hello "}
 alx> HTTP.stop(server)
@@ -13836,8 +14777,8 @@ Serves HTTPS with a certificate and key read from PEM files, given as [certfile:
 
 ```elixir
 alx> case HTTP.serve_tls("127.0.0.1:0", fn _ -> HTTP.text(200, "secure") end, [certfile: "missing.pem", keyfile: "missing.pem"]) do
-...>   ok(_) -> "serving"
-...>   error(_) -> "no certificate"
+...>   {:ok, _} -> "serving"
+...>   {:error, _} -> "no certificate"
 ...> end
 "no certificate"
 ```
@@ -13848,10 +14789,10 @@ alx> case HTTP.serve_tls("127.0.0.1:0", fn _ -> HTTP.text(200, "secure") end, [c
 HTTP.stop(http_server) -> boolean
 ```
 
-Stops a server and closes its connections.
+Stops a server and closes its connections; false when it had already been stopped.
 
 ```elixir
-alx> ok(server) = HTTP.serve("127.0.0.1:0", fn request ->
+alx> {:ok, server} = HTTP.serve("127.0.0.1:0", fn request ->
 ...>   HTTP.text(200, request.method <> " " <> request.path <> " " <> request.body)
 ...> end)
 alx> HTTP.stop(server)
@@ -13866,14 +14807,14 @@ true
 HTTP.stream(string, string, list[tuple[string,string]], string) -> result[HTTP.Response,string]
 ```
 
-Sends a request and returns once the head of the response has come, with the body as some(stream) in chunks, read as it arrives: for long or endless responses. HTTP.read reads it whole.
+Sends a request and returns once the head of the response has come: {:ok, response}, its body empty and its chunks a stream of the body, read as it arrives, for long or endless responses. HTTP.read reads it whole.
 
 ```elixir
-alx> ok(server) = HTTP.serve("127.0.0.1:0", fn request ->
+alx> {:ok, server} = HTTP.serve("127.0.0.1:0", fn request ->
 ...>   HTTP.text(200, request.method <> " " <> request.path <> " " <> request.body)
 ...> end)
 alx> base = "http://" <> HTTP.address(server)
-alx> ok(response) = HTTP.stream("GET", base <> "/s", [], "")
+alx> {:ok, response} = HTTP.stream("GET", base <> "/s", [], "")
 alx> HTTP.read(response)
 "GET /s "
 ```
@@ -13884,19 +14825,19 @@ alx> HTTP.read(response)
 HTTP.take_over(HTTP.Request) -> result[socket,string]
 ```
 
-Called by an HTTP.serve handler, gives it the connection of its request as a TCP socket, for a protocol that begins as HTTP and goes on as something else, as a WebSocket does. The server writes nothing more to the connection, the response the handler returns afterwards is not sent, and what the client sent after the request is what the socket reads first. The socket belongs to the handler's process and closes when it ends, unless TCP.controlling_process hands it on.
+Called by an HTTP.serve handler, gives it the connection of its request as a TCP socket, {:ok, socket}, for a protocol that begins as HTTP and goes on as something else, as a WebSocket does. The server writes nothing more to the connection, the response the handler returns afterwards is not sent, and what the client sent after the request is what the socket reads first. The socket belongs to the handler's process and closes when it ends, unless TCP.controlling_process hands it on. Called by another process it gives {:error, reason}.
 
 ```elixir
-alx> ok(server) = HTTP.serve("127.0.0.1:0", fn request ->
+alx> {:ok, server} = HTTP.serve("127.0.0.1:0", fn request ->
 ...>   case HTTP.take_over(request) do
-...>     ok(conn) ->
+...>     {:ok, conn} ->
 ...>       TCP.send(conn, "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nhi")
 ...>       TCP.close(conn)
 ...>       HTTP.text(200, "")
-...>     error(reason) -> HTTP.text(500, reason)
+...>     {:error, reason} -> HTTP.text(500, reason)
 ...>   end
 ...> end)
-alx> ok(reply) = HTTP.get("http://" <> HTTP.address(server) <> "/")
+alx> {:ok, reply} = HTTP.get("http://" <> HTTP.address(server) <> "/")
 alx> reply.body
 "hi"
 ```
@@ -13928,8 +14869,8 @@ IO.ANSI.black() -> string
 The escape sequence for black.
 
 ```elixir
-alx> String.starts_with?(IO.ANSI.black(), "\e[")
-true
+alx> IO.ANSI.black()
+"\e[30m"
 ```
 
 ### IO.ANSI.black_background
@@ -13941,8 +14882,8 @@ IO.ANSI.black_background() -> string
 The escape sequence for black background.
 
 ```elixir
-alx> String.starts_with?(IO.ANSI.black_background(), "\e[")
-true
+alx> IO.ANSI.black_background()
+"\e[40m"
 ```
 
 ### IO.ANSI.blink_off
@@ -13954,8 +14895,8 @@ IO.ANSI.blink_off() -> string
 The escape sequence for blink off.
 
 ```elixir
-alx> String.starts_with?(IO.ANSI.blink_off(), "\e[")
-true
+alx> IO.ANSI.blink_off()
+"\e[25m"
 ```
 
 ### IO.ANSI.blink_rapid
@@ -13967,8 +14908,8 @@ IO.ANSI.blink_rapid() -> string
 The escape sequence for blink rapid.
 
 ```elixir
-alx> String.starts_with?(IO.ANSI.blink_rapid(), "\e[")
-true
+alx> IO.ANSI.blink_rapid()
+"\e[6m"
 ```
 
 ### IO.ANSI.blink_slow
@@ -13980,8 +14921,8 @@ IO.ANSI.blink_slow() -> string
 The escape sequence for blink slow.
 
 ```elixir
-alx> String.starts_with?(IO.ANSI.blink_slow(), "\e[")
-true
+alx> IO.ANSI.blink_slow()
+"\e[5m"
 ```
 
 ### IO.ANSI.blue
@@ -13993,8 +14934,8 @@ IO.ANSI.blue() -> string
 The escape sequence for blue.
 
 ```elixir
-alx> String.starts_with?(IO.ANSI.blue(), "\e[")
-true
+alx> IO.ANSI.blue()
+"\e[34m"
 ```
 
 ### IO.ANSI.blue_background
@@ -14006,8 +14947,8 @@ IO.ANSI.blue_background() -> string
 The escape sequence for blue background.
 
 ```elixir
-alx> String.starts_with?(IO.ANSI.blue_background(), "\e[")
-true
+alx> IO.ANSI.blue_background()
+"\e[44m"
 ```
 
 ### IO.ANSI.bright
@@ -14019,8 +14960,8 @@ IO.ANSI.bright() -> string
 The escape sequence for bright.
 
 ```elixir
-alx> String.starts_with?(IO.ANSI.bright(), "\e[")
-true
+alx> IO.ANSI.bright()
+"\e[1m"
 ```
 
 ### IO.ANSI.clear
@@ -14055,7 +14996,7 @@ alx> IO.ANSI.clear_line()
 IO.ANSI.color(integer) -> string
 ```
 
-The sequence for one of the 256 terminal colors.
+The sequence for one of the 256 terminal colors, from 0 to 255.
 
 ```elixir
 alx> IO.ANSI.color(208)
@@ -14068,7 +15009,7 @@ alx> IO.ANSI.color(208)
 IO.ANSI.color_background(integer) -> string
 ```
 
-The sequence for one of the 256 terminal colors as the background.
+The sequence for one of the 256 terminal colors, from 0 to 255, as the background.
 
 ```elixir
 alx> IO.ANSI.color_background(17)
@@ -14084,8 +15025,8 @@ IO.ANSI.conceal() -> string
 The escape sequence for conceal.
 
 ```elixir
-alx> String.starts_with?(IO.ANSI.conceal(), "\e[")
-true
+alx> IO.ANSI.conceal()
+"\e[8m"
 ```
 
 ### IO.ANSI.crossed_out
@@ -14097,8 +15038,8 @@ IO.ANSI.crossed_out() -> string
 The escape sequence for crossed out.
 
 ```elixir
-alx> String.starts_with?(IO.ANSI.crossed_out(), "\e[")
-true
+alx> IO.ANSI.crossed_out()
+"\e[9m"
 ```
 
 ### IO.ANSI.cursor
@@ -14175,8 +15116,8 @@ IO.ANSI.cyan() -> string
 The escape sequence for cyan.
 
 ```elixir
-alx> String.starts_with?(IO.ANSI.cyan(), "\e[")
-true
+alx> IO.ANSI.cyan()
+"\e[36m"
 ```
 
 ### IO.ANSI.cyan_background
@@ -14188,8 +15129,8 @@ IO.ANSI.cyan_background() -> string
 The escape sequence for cyan background.
 
 ```elixir
-alx> String.starts_with?(IO.ANSI.cyan_background(), "\e[")
-true
+alx> IO.ANSI.cyan_background()
+"\e[46m"
 ```
 
 ### IO.ANSI.default_background
@@ -14201,8 +15142,8 @@ IO.ANSI.default_background() -> string
 The escape sequence for default background.
 
 ```elixir
-alx> String.starts_with?(IO.ANSI.default_background(), "\e[")
-true
+alx> IO.ANSI.default_background()
+"\e[49m"
 ```
 
 ### IO.ANSI.default_color
@@ -14214,8 +15155,8 @@ IO.ANSI.default_color() -> string
 The escape sequence for default color.
 
 ```elixir
-alx> String.starts_with?(IO.ANSI.default_color(), "\e[")
-true
+alx> IO.ANSI.default_color()
+"\e[39m"
 ```
 
 ### IO.ANSI.enabled?
@@ -14227,7 +15168,7 @@ IO.ANSI.enabled?() -> boolean
 Reports whether standard output is a terminal that shows escape sequences: not when it is redirected, when TERM is dumb or NO_COLOR is set.
 
 ```elixir
-alx> IO.ANSI.enabled?() or not IO.ANSI.enabled?()
+alx> is_boolean(IO.ANSI.enabled?())
 true
 ```
 
@@ -14240,8 +15181,8 @@ IO.ANSI.encircled() -> string
 The escape sequence for encircled.
 
 ```elixir
-alx> String.starts_with?(IO.ANSI.encircled(), "\e[")
-true
+alx> IO.ANSI.encircled()
+"\e[52m"
 ```
 
 ### IO.ANSI.faint
@@ -14253,8 +15194,8 @@ IO.ANSI.faint() -> string
 The escape sequence for faint.
 
 ```elixir
-alx> String.starts_with?(IO.ANSI.faint(), "\e[")
-true
+alx> IO.ANSI.faint()
+"\e[2m"
 ```
 
 ### IO.ANSI.font_1
@@ -14266,8 +15207,8 @@ IO.ANSI.font_1() -> string
 The escape sequence for font 1.
 
 ```elixir
-alx> String.starts_with?(IO.ANSI.font_1(), "\e[")
-true
+alx> IO.ANSI.font_1()
+"\e[11m"
 ```
 
 ### IO.ANSI.font_2
@@ -14279,8 +15220,8 @@ IO.ANSI.font_2() -> string
 The escape sequence for font 2.
 
 ```elixir
-alx> String.starts_with?(IO.ANSI.font_2(), "\e[")
-true
+alx> IO.ANSI.font_2()
+"\e[12m"
 ```
 
 ### IO.ANSI.font_3
@@ -14292,8 +15233,8 @@ IO.ANSI.font_3() -> string
 The escape sequence for font 3.
 
 ```elixir
-alx> String.starts_with?(IO.ANSI.font_3(), "\e[")
-true
+alx> IO.ANSI.font_3()
+"\e[13m"
 ```
 
 ### IO.ANSI.font_4
@@ -14305,8 +15246,8 @@ IO.ANSI.font_4() -> string
 The escape sequence for font 4.
 
 ```elixir
-alx> String.starts_with?(IO.ANSI.font_4(), "\e[")
-true
+alx> IO.ANSI.font_4()
+"\e[14m"
 ```
 
 ### IO.ANSI.font_5
@@ -14318,8 +15259,8 @@ IO.ANSI.font_5() -> string
 The escape sequence for font 5.
 
 ```elixir
-alx> String.starts_with?(IO.ANSI.font_5(), "\e[")
-true
+alx> IO.ANSI.font_5()
+"\e[15m"
 ```
 
 ### IO.ANSI.font_6
@@ -14331,8 +15272,8 @@ IO.ANSI.font_6() -> string
 The escape sequence for font 6.
 
 ```elixir
-alx> String.starts_with?(IO.ANSI.font_6(), "\e[")
-true
+alx> IO.ANSI.font_6()
+"\e[16m"
 ```
 
 ### IO.ANSI.font_7
@@ -14344,8 +15285,8 @@ IO.ANSI.font_7() -> string
 The escape sequence for font 7.
 
 ```elixir
-alx> String.starts_with?(IO.ANSI.font_7(), "\e[")
-true
+alx> IO.ANSI.font_7()
+"\e[17m"
 ```
 
 ### IO.ANSI.font_8
@@ -14357,8 +15298,8 @@ IO.ANSI.font_8() -> string
 The escape sequence for font 8.
 
 ```elixir
-alx> String.starts_with?(IO.ANSI.font_8(), "\e[")
-true
+alx> IO.ANSI.font_8()
+"\e[18m"
 ```
 
 ### IO.ANSI.font_9
@@ -14370,8 +15311,8 @@ IO.ANSI.font_9() -> string
 The escape sequence for font 9.
 
 ```elixir
-alx> String.starts_with?(IO.ANSI.font_9(), "\e[")
-true
+alx> IO.ANSI.font_9()
+"\e[19m"
 ```
 
 ### IO.ANSI.format
@@ -14398,8 +15339,8 @@ IO.ANSI.framed() -> string
 The escape sequence for framed.
 
 ```elixir
-alx> String.starts_with?(IO.ANSI.framed(), "\e[")
-true
+alx> IO.ANSI.framed()
+"\e[51m"
 ```
 
 ### IO.ANSI.green
@@ -14411,8 +15352,8 @@ IO.ANSI.green() -> string
 The escape sequence for green.
 
 ```elixir
-alx> String.starts_with?(IO.ANSI.green(), "\e[")
-true
+alx> IO.ANSI.green()
+"\e[32m"
 ```
 
 ### IO.ANSI.green_background
@@ -14424,8 +15365,8 @@ IO.ANSI.green_background() -> string
 The escape sequence for green background.
 
 ```elixir
-alx> String.starts_with?(IO.ANSI.green_background(), "\e[")
-true
+alx> IO.ANSI.green_background()
+"\e[42m"
 ```
 
 ### IO.ANSI.home
@@ -14450,8 +15391,8 @@ IO.ANSI.inverse() -> string
 The escape sequence for inverse.
 
 ```elixir
-alx> String.starts_with?(IO.ANSI.inverse(), "\e[")
-true
+alx> IO.ANSI.inverse()
+"\e[7m"
 ```
 
 ### IO.ANSI.inverse_off
@@ -14463,8 +15404,8 @@ IO.ANSI.inverse_off() -> string
 The escape sequence for inverse off.
 
 ```elixir
-alx> String.starts_with?(IO.ANSI.inverse_off(), "\e[")
-true
+alx> IO.ANSI.inverse_off()
+"\e[27m"
 ```
 
 ### IO.ANSI.italic
@@ -14476,8 +15417,8 @@ IO.ANSI.italic() -> string
 The escape sequence for italic.
 
 ```elixir
-alx> String.starts_with?(IO.ANSI.italic(), "\e[")
-true
+alx> IO.ANSI.italic()
+"\e[3m"
 ```
 
 ### IO.ANSI.light_black
@@ -14489,8 +15430,8 @@ IO.ANSI.light_black() -> string
 The escape sequence for light black.
 
 ```elixir
-alx> String.starts_with?(IO.ANSI.light_black(), "\e[")
-true
+alx> IO.ANSI.light_black()
+"\e[90m"
 ```
 
 ### IO.ANSI.light_black_background
@@ -14502,8 +15443,8 @@ IO.ANSI.light_black_background() -> string
 The escape sequence for light black background.
 
 ```elixir
-alx> String.starts_with?(IO.ANSI.light_black_background(), "\e[")
-true
+alx> IO.ANSI.light_black_background()
+"\e[100m"
 ```
 
 ### IO.ANSI.light_blue
@@ -14515,8 +15456,8 @@ IO.ANSI.light_blue() -> string
 The escape sequence for light blue.
 
 ```elixir
-alx> String.starts_with?(IO.ANSI.light_blue(), "\e[")
-true
+alx> IO.ANSI.light_blue()
+"\e[94m"
 ```
 
 ### IO.ANSI.light_blue_background
@@ -14528,8 +15469,8 @@ IO.ANSI.light_blue_background() -> string
 The escape sequence for light blue background.
 
 ```elixir
-alx> String.starts_with?(IO.ANSI.light_blue_background(), "\e[")
-true
+alx> IO.ANSI.light_blue_background()
+"\e[104m"
 ```
 
 ### IO.ANSI.light_cyan
@@ -14541,8 +15482,8 @@ IO.ANSI.light_cyan() -> string
 The escape sequence for light cyan.
 
 ```elixir
-alx> String.starts_with?(IO.ANSI.light_cyan(), "\e[")
-true
+alx> IO.ANSI.light_cyan()
+"\e[96m"
 ```
 
 ### IO.ANSI.light_cyan_background
@@ -14554,8 +15495,8 @@ IO.ANSI.light_cyan_background() -> string
 The escape sequence for light cyan background.
 
 ```elixir
-alx> String.starts_with?(IO.ANSI.light_cyan_background(), "\e[")
-true
+alx> IO.ANSI.light_cyan_background()
+"\e[106m"
 ```
 
 ### IO.ANSI.light_green
@@ -14567,8 +15508,8 @@ IO.ANSI.light_green() -> string
 The escape sequence for light green.
 
 ```elixir
-alx> String.starts_with?(IO.ANSI.light_green(), "\e[")
-true
+alx> IO.ANSI.light_green()
+"\e[92m"
 ```
 
 ### IO.ANSI.light_green_background
@@ -14580,8 +15521,8 @@ IO.ANSI.light_green_background() -> string
 The escape sequence for light green background.
 
 ```elixir
-alx> String.starts_with?(IO.ANSI.light_green_background(), "\e[")
-true
+alx> IO.ANSI.light_green_background()
+"\e[102m"
 ```
 
 ### IO.ANSI.light_magenta
@@ -14593,8 +15534,8 @@ IO.ANSI.light_magenta() -> string
 The escape sequence for light magenta.
 
 ```elixir
-alx> String.starts_with?(IO.ANSI.light_magenta(), "\e[")
-true
+alx> IO.ANSI.light_magenta()
+"\e[95m"
 ```
 
 ### IO.ANSI.light_magenta_background
@@ -14606,8 +15547,8 @@ IO.ANSI.light_magenta_background() -> string
 The escape sequence for light magenta background.
 
 ```elixir
-alx> String.starts_with?(IO.ANSI.light_magenta_background(), "\e[")
-true
+alx> IO.ANSI.light_magenta_background()
+"\e[105m"
 ```
 
 ### IO.ANSI.light_red
@@ -14619,8 +15560,8 @@ IO.ANSI.light_red() -> string
 The escape sequence for light red.
 
 ```elixir
-alx> String.starts_with?(IO.ANSI.light_red(), "\e[")
-true
+alx> IO.ANSI.light_red()
+"\e[91m"
 ```
 
 ### IO.ANSI.light_red_background
@@ -14632,8 +15573,8 @@ IO.ANSI.light_red_background() -> string
 The escape sequence for light red background.
 
 ```elixir
-alx> String.starts_with?(IO.ANSI.light_red_background(), "\e[")
-true
+alx> IO.ANSI.light_red_background()
+"\e[101m"
 ```
 
 ### IO.ANSI.light_white
@@ -14645,8 +15586,8 @@ IO.ANSI.light_white() -> string
 The escape sequence for light white.
 
 ```elixir
-alx> String.starts_with?(IO.ANSI.light_white(), "\e[")
-true
+alx> IO.ANSI.light_white()
+"\e[97m"
 ```
 
 ### IO.ANSI.light_white_background
@@ -14658,8 +15599,8 @@ IO.ANSI.light_white_background() -> string
 The escape sequence for light white background.
 
 ```elixir
-alx> String.starts_with?(IO.ANSI.light_white_background(), "\e[")
-true
+alx> IO.ANSI.light_white_background()
+"\e[107m"
 ```
 
 ### IO.ANSI.light_yellow
@@ -14671,8 +15612,8 @@ IO.ANSI.light_yellow() -> string
 The escape sequence for light yellow.
 
 ```elixir
-alx> String.starts_with?(IO.ANSI.light_yellow(), "\e[")
-true
+alx> IO.ANSI.light_yellow()
+"\e[93m"
 ```
 
 ### IO.ANSI.light_yellow_background
@@ -14684,8 +15625,8 @@ IO.ANSI.light_yellow_background() -> string
 The escape sequence for light yellow background.
 
 ```elixir
-alx> String.starts_with?(IO.ANSI.light_yellow_background(), "\e[")
-true
+alx> IO.ANSI.light_yellow_background()
+"\e[103m"
 ```
 
 ### IO.ANSI.magenta
@@ -14697,8 +15638,8 @@ IO.ANSI.magenta() -> string
 The escape sequence for magenta.
 
 ```elixir
-alx> String.starts_with?(IO.ANSI.magenta(), "\e[")
-true
+alx> IO.ANSI.magenta()
+"\e[35m"
 ```
 
 ### IO.ANSI.magenta_background
@@ -14710,8 +15651,8 @@ IO.ANSI.magenta_background() -> string
 The escape sequence for magenta background.
 
 ```elixir
-alx> String.starts_with?(IO.ANSI.magenta_background(), "\e[")
-true
+alx> IO.ANSI.magenta_background()
+"\e[45m"
 ```
 
 ### IO.ANSI.no_underline
@@ -14723,8 +15664,8 @@ IO.ANSI.no_underline() -> string
 The escape sequence for no underline.
 
 ```elixir
-alx> String.starts_with?(IO.ANSI.no_underline(), "\e[")
-true
+alx> IO.ANSI.no_underline()
+"\e[24m"
 ```
 
 ### IO.ANSI.normal
@@ -14736,8 +15677,8 @@ IO.ANSI.normal() -> string
 The escape sequence for normal.
 
 ```elixir
-alx> String.starts_with?(IO.ANSI.normal(), "\e[")
-true
+alx> IO.ANSI.normal()
+"\e[22m"
 ```
 
 ### IO.ANSI.not_crossed_out
@@ -14749,8 +15690,8 @@ IO.ANSI.not_crossed_out() -> string
 The escape sequence for not crossed out.
 
 ```elixir
-alx> String.starts_with?(IO.ANSI.not_crossed_out(), "\e[")
-true
+alx> IO.ANSI.not_crossed_out()
+"\e[29m"
 ```
 
 ### IO.ANSI.not_framed_encircled
@@ -14762,8 +15703,8 @@ IO.ANSI.not_framed_encircled() -> string
 The escape sequence for not framed encircled.
 
 ```elixir
-alx> String.starts_with?(IO.ANSI.not_framed_encircled(), "\e[")
-true
+alx> IO.ANSI.not_framed_encircled()
+"\e[54m"
 ```
 
 ### IO.ANSI.not_italic
@@ -14775,8 +15716,8 @@ IO.ANSI.not_italic() -> string
 The escape sequence for not italic.
 
 ```elixir
-alx> String.starts_with?(IO.ANSI.not_italic(), "\e[")
-true
+alx> IO.ANSI.not_italic()
+"\e[23m"
 ```
 
 ### IO.ANSI.not_overlined
@@ -14788,8 +15729,8 @@ IO.ANSI.not_overlined() -> string
 The escape sequence for not overlined.
 
 ```elixir
-alx> String.starts_with?(IO.ANSI.not_overlined(), "\e[")
-true
+alx> IO.ANSI.not_overlined()
+"\e[55m"
 ```
 
 ### IO.ANSI.overlined
@@ -14801,8 +15742,8 @@ IO.ANSI.overlined() -> string
 The escape sequence for overlined.
 
 ```elixir
-alx> String.starts_with?(IO.ANSI.overlined(), "\e[")
-true
+alx> IO.ANSI.overlined()
+"\e[53m"
 ```
 
 ### IO.ANSI.primary_font
@@ -14814,8 +15755,8 @@ IO.ANSI.primary_font() -> string
 The escape sequence for primary font.
 
 ```elixir
-alx> String.starts_with?(IO.ANSI.primary_font(), "\e[")
-true
+alx> IO.ANSI.primary_font()
+"\e[10m"
 ```
 
 ### IO.ANSI.red
@@ -14827,8 +15768,8 @@ IO.ANSI.red() -> string
 The escape sequence for red.
 
 ```elixir
-alx> String.starts_with?(IO.ANSI.red(), "\e[")
-true
+alx> IO.ANSI.red()
+"\e[31m"
 ```
 
 ### IO.ANSI.red_background
@@ -14840,8 +15781,8 @@ IO.ANSI.red_background() -> string
 The escape sequence for red background.
 
 ```elixir
-alx> String.starts_with?(IO.ANSI.red_background(), "\e[")
-true
+alx> IO.ANSI.red_background()
+"\e[41m"
 ```
 
 ### IO.ANSI.reset
@@ -14853,8 +15794,8 @@ IO.ANSI.reset() -> string
 The escape sequence for reset.
 
 ```elixir
-alx> String.starts_with?(IO.ANSI.reset(), "\e[")
-true
+alx> IO.ANSI.reset()
+"\e[0m"
 ```
 
 ### IO.ANSI.reveal
@@ -14866,8 +15807,8 @@ IO.ANSI.reveal() -> string
 The escape sequence for reveal.
 
 ```elixir
-alx> String.starts_with?(IO.ANSI.reveal(), "\e[")
-true
+alx> IO.ANSI.reveal()
+"\e[28m"
 ```
 
 ### IO.ANSI.reverse
@@ -14879,8 +15820,8 @@ IO.ANSI.reverse() -> string
 The escape sequence for reverse.
 
 ```elixir
-alx> String.starts_with?(IO.ANSI.reverse(), "\e[")
-true
+alx> IO.ANSI.reverse()
+"\e[7m"
 ```
 
 ### IO.ANSI.reverse_off
@@ -14892,8 +15833,8 @@ IO.ANSI.reverse_off() -> string
 The escape sequence for reverse off.
 
 ```elixir
-alx> String.starts_with?(IO.ANSI.reverse_off(), "\e[")
-true
+alx> IO.ANSI.reverse_off()
+"\e[27m"
 ```
 
 ### IO.ANSI.underline
@@ -14905,8 +15846,8 @@ IO.ANSI.underline() -> string
 The escape sequence for underline.
 
 ```elixir
-alx> String.starts_with?(IO.ANSI.underline(), "\e[")
-true
+alx> IO.ANSI.underline()
+"\e[4m"
 ```
 
 ### IO.ANSI.white
@@ -14918,8 +15859,8 @@ IO.ANSI.white() -> string
 The escape sequence for white.
 
 ```elixir
-alx> String.starts_with?(IO.ANSI.white(), "\e[")
-true
+alx> IO.ANSI.white()
+"\e[37m"
 ```
 
 ### IO.ANSI.white_background
@@ -14931,8 +15872,8 @@ IO.ANSI.white_background() -> string
 The escape sequence for white background.
 
 ```elixir
-alx> String.starts_with?(IO.ANSI.white_background(), "\e[")
-true
+alx> IO.ANSI.white_background()
+"\e[47m"
 ```
 
 ### IO.ANSI.yellow
@@ -14944,8 +15885,8 @@ IO.ANSI.yellow() -> string
 The escape sequence for yellow.
 
 ```elixir
-alx> String.starts_with?(IO.ANSI.yellow(), "\e[")
-true
+alx> IO.ANSI.yellow()
+"\e[33m"
 ```
 
 ### IO.ANSI.yellow_background
@@ -14957,13 +15898,13 @@ IO.ANSI.yellow_background() -> string
 The escape sequence for yellow background.
 
 ```elixir
-alx> String.starts_with?(IO.ANSI.yellow_background(), "\e[")
-true
+alx> IO.ANSI.yellow_background()
+"\e[43m"
 ```
 
 ## Range
 
-Ranges of integers, first..last//step: a Range struct with first, last and step, and an enumerable of its integers. A range written where a stream is expected is that stream.
+Ranges of integers, first..last//step: a Range struct with first, last and step, and an enumerable of its integers. A range written where a stream is expected is that stream. A bound or step that is a BigInt makes a BigInt.Range, which Enum, in, Range.size and Range.to_list take as they take a Range, and inspect writes as a struct of its three fields.
 
 ### Range.disjoint?
 
@@ -14985,15 +15926,21 @@ false
 ```
 Range.new(integer, integer) -> Range
 Range.new(integer, integer, integer) -> Range
+Range.new(BigInt, BigInt) -> BigInt.Range
+Range.new(BigInt, BigInt, BigInt) -> BigInt.Range
 ```
 
-The range from first to last, a step of 1 apart (down, as Elixir's, where last is below first), or of a given step.
+The range from first to last, a step of 1 apart (down, as Elixir's, where last is below first), or of a given step; a step of 0 raises ArgumentError. A BigInt among the arguments makes a BigInt.Range.
 
 ```elixir
 alx> Range.new(1, 3)
 1..3
+alx> Range.new(3, 1)
+3..1//-1
 alx> Range.new(0, 10, 5) |> Enum.to_list()
 [0, 5, 10]
+alx> Range.new(18446744073709551616, 18446744073709551618) |> Enum.to_list()
+[18446744073709551616, 18446744073709551617, 18446744073709551618]
 ```
 
 ### Range.shift
@@ -15013,9 +15960,10 @@ alx> Range.shift(1..3, 2)
 
 ```
 Range.size(Range) -> integer
+Range.size(BigInt.Range) -> BigInt
 ```
 
-How many integers a range holds.
+How many integers a range holds; a BigInt for a range of BigInt bounds.
 
 ```elixir
 alx> Range.size(1..10)
@@ -15024,6 +15972,8 @@ alx> Range.size(1..10//4)
 3
 alx> Range.size(1..0//1)
 0
+alx> Range.size(1..36893488147419103232)
+36893488147419103232
 ```
 
 ### Range.split
@@ -15037,12 +15987,15 @@ Splits a range after a number of its integers, or before the last of them for a 
 ```elixir
 alx> Range.split(1..10, 3)
 {1..3, 4..10}
+alx> Range.split(1..10, -3)
+{1..7, 8..10}
 ```
 
 ### Range.to_list
 
 ```
 Range.to_list(Range) -> list[integer]
+Range.to_list(BigInt.Range) -> list[BigInt]
 ```
 
 The integers of a range, in order.
@@ -15092,11 +16045,15 @@ alx> Registry.count(Rooms)
 ### Registry.count_match
 
 ```
+Registry.count_match(registry[k,v], k, pattern) -> integer
+Registry.count_match(registry[k,v], k, pattern, list[guard]) -> integer
 Registry.count_match(registry[k,v], k, fn[v,boolean]) -> integer
+Registry.count_match(atom, k, pattern) -> integer
+Registry.count_match(atom, k, pattern, list[guard]) -> integer
 Registry.count_match(atom, k, fn[v,boolean]) -> integer
 ```
 
-How many entries under a key have values that pass the test (a function, where Elixir takes a match pattern).
+How many entries under a key have values that match. The pattern is Elixir's match pattern: a value, :_ for any, a tuple such as {:a, :_}, or :"$1" with guards that are comparisons, [{:>, :"$1", 5}]. A function that tests the value is taken in its place.
 
 Requires: k is a map key type.
 
@@ -15104,7 +16061,13 @@ Requires: k is a map key type.
 alx> {:ok, _} = Registry.start_link(keys: :duplicate, name: Rooms)
 alx> {:ok, _} = Registry.register(Rooms, "lobby", 1)
 alx> {:ok, _} = Registry.register(Rooms, "lobby", 7)
+alx> Registry.count_match(Rooms, "lobby", :_)
+2
+alx> Registry.count_match(Rooms, "lobby", 7)
+1
 alx> Registry.count_match(Rooms, "lobby", :"$1", [{:>, :"$1", 5}])
+1
+alx> Registry.count_match(Rooms, "lobby", fn(value: integer): boolean do value < 5 end)
 1
 ```
 
@@ -15161,8 +16124,11 @@ Requires: k is a map key type.
 
 ```elixir
 alx> {:ok, _} = Registry.start_link(keys: :duplicate, name: Rooms)
-alx> {:ok, _} = Registry.register(Rooms, "lobby", 1)
-alx> Registry.dispatch(Rooms, "lobby", fn entries -> Enum.each(entries, fn {_, value} -> IO.inspect(value) end) end)
+alx> {:ok, _} = Registry.register(Rooms, "lobby", "ada")
+alx> Registry.dispatch(Rooms, "lobby", fn entries -> Enum.each(entries, fn {_, name} -> IO.puts("to " <> name) end) end)
+to ada
+:ok
+alx> Registry.dispatch(Rooms, "empty", fn _ -> IO.puts("not called") end)
 :ok
 ```
 
@@ -15222,20 +16188,26 @@ alx> Enum.map(Registry.lookup(Rooms, "lobby"), fn {_, value} -> value end)
 ### Registry.match
 
 ```
+Registry.match(registry[k,v], k, pattern) -> list[tuple[pid[tuple[]],v]]
+Registry.match(registry[k,v], k, pattern, list[guard]) -> list[tuple[pid[tuple[]],v]]
 Registry.match(registry[k,v], k, fn[v,boolean]) -> list[tuple[pid[tuple[]],v]]
+Registry.match(atom, k, pattern) -> list[tuple[pid[tuple[]],v]]
+Registry.match(atom, k, pattern, list[guard]) -> list[tuple[pid[tuple[]],v]]
 Registry.match(atom, k, fn[v,boolean]) -> list[tuple[pid[tuple[]],v]]
 ```
 
-The entries under a key whose values pass the test, as {pid, value} (a function, where Elixir takes a match pattern).
+The entries under a key whose values match, as {pid, value}. The pattern is Elixir's match pattern: a value, :_ for any, a tuple such as {:a, :_}, or :"$1" with guards that are comparisons, [{:>, :"$1", 5}]. A function that tests the value is taken in its place.
 
 Requires: k is a map key type.
 
 ```elixir
 alx> {:ok, _} = Registry.start_link(keys: :duplicate, name: Rooms)
-alx> {:ok, _} = Registry.register(Rooms, "lobby", 1)
-alx> {:ok, _} = Registry.register(Rooms, "lobby", 7)
-alx> Enum.map(Registry.match(Rooms, "lobby", :"$1", [{:>, :"$1", 5}]), fn {_, n} -> n end)
-[7]
+alx> {:ok, _} = Registry.register(Rooms, "lobby", 300)
+alx> {:ok, _} = Registry.register(Rooms, "lobby", 700)
+alx> Enum.map(Registry.match(Rooms, "lobby", :"$1", [{:>, :"$1", 500}]), fn {_, n} -> n end)
+[700]
+alx> Enum.map(Registry.match(Rooms, "lobby", 300), fn {_, n} -> n end)
+[300]
 ```
 
 ### Registry.meta
@@ -15373,11 +16345,15 @@ alx> Registry.lookup(Names, :alpha)
 ### Registry.unregister_match
 
 ```
+Registry.unregister_match(registry[k,v], k, pattern) -> atom
+Registry.unregister_match(registry[k,v], k, pattern, list[guard]) -> atom
 Registry.unregister_match(registry[k,v], k, fn[v,boolean]) -> atom
+Registry.unregister_match(atom, k, pattern) -> atom
+Registry.unregister_match(atom, k, pattern, list[guard]) -> atom
 Registry.unregister_match(atom, k, fn[v,boolean]) -> atom
 ```
 
-Removes the calling process's entries under a key whose values pass the test: :ok.
+Removes the calling process's entries under a key whose values match: :ok. The pattern is Elixir's match pattern: a value, :_ for any, a tuple such as {:a, :_}, or :"$1" with guards that are comparisons, [{:>, :"$1", 5}]. A function that tests the value is taken in its place.
 
 Requires: k is a map key type.
 
@@ -15431,7 +16407,7 @@ alx> Registry.values(Rooms, "lobby", self())
 
 ## DynamicSupervisor
 
-A supervisor that starts children while it runs, of any message type, and restarts the ones that fail.
+A supervisor that starts children while it runs, of any message type, and restarts the ones that fail. Elixir's is started with strategy: or a module that says use DynamicSupervisor, and its children are child specs such as {Module, arg}; the classic one is started with no options or numbers alone, and its children are functions.
 
 ### DynamicSupervisor.alive
 
@@ -15439,7 +16415,7 @@ A supervisor that starts children while it runs, of any message type, and restar
 DynamicSupervisor.alive(dynamic_supervisor) -> boolean
 ```
 
-Reports whether the supervisor is running.
+Reports whether a classic supervisor is running.
 
 ```elixir
 alx> sup = DynamicSupervisor.start_link()
@@ -15451,14 +16427,19 @@ true
 
 ```
 DynamicSupervisor.count_children(Supervisor.supervisor) -> map[atom,integer]
+DynamicSupervisor.count_children(atom) -> map[atom,integer]
 DynamicSupervisor.count_children(dynamic_supervisor) -> integer
 ```
 
-Given Elixir's supervisor, %{specs: n, active: n, supervisors: n, workers: n}. How many children are running.
+How many children there are. Elixir's supervisor, given by its value or its name, gives %{specs: n, active: n, supervisors: n, workers: n}; a classic one gives the number running.
 
 ```elixir
-alx> sup = DynamicSupervisor.start_link()
+alx> {:ok, sup} = DynamicSupervisor.start_link(strategy: :one_for_one)
+alx> {:ok, _} = DynamicSupervisor.start_child(sup, {Agent, fn -> 0 end})
 alx> DynamicSupervisor.count_children(sup)
+%{active: 1, specs: 1, supervisors: 0, workers: 1}
+alx> classic = DynamicSupervisor.start_link()
+alx> DynamicSupervisor.count_children(classic)
 0
 ```
 
@@ -15476,11 +16457,11 @@ What the init of a module that uses DynamicSupervisor returns: the options strat
 DynamicSupervisor.restarts(dynamic_supervisor) -> integer
 ```
 
-How many times children have been restarted.
+How many times a classic supervisor has restarted children.
 
 ```elixir
 alx> sup = DynamicSupervisor.start_link()
-alx> ok(worker) = DynamicSupervisor.start_child(sup, fn(self: pid[string]): integer do
+alx> {:ok, worker} = DynamicSupervisor.start_child(sup, fn(self: pid[string]): integer do
 ...>   Process.crash("boom")
 ...> end)
 alx> Process.sleep(50)
@@ -15492,25 +16473,30 @@ true
 
 ```
 DynamicSupervisor.start_child(Supervisor.supervisor, Supervisor.child_spec) -> GenServer.on_start[pid[tuple[]]]
+DynamicSupervisor.start_child(atom, Supervisor.child_spec) -> GenServer.on_start[pid[tuple[]]]
 DynamicSupervisor.start_child(dynamic_supervisor, fn[pid[a],integer]) -> result[pid[a],string]
 DynamicSupervisor.start_child(dynamic_supervisor, fn[pid[a],integer], atom) -> result[pid[a],string]
 ```
 
-Given Elixir's supervisor and a child ({Module, arg}), starts it: {:ok, pid}, {:error, :max_children}, or the child's own start error. Starts a process under the supervisor and returns its pid. The restart is :permanent (restarted whenever it ends, the default), :transient (restarted when it fails) or :temporary (never restarted). A restarted child is a new process with a new pid.
+Starts a child under the supervisor. Elixir's supervisor, given by its value or its name, takes a child spec such as {Module, arg}: {:ok, pid}, {:error, :max_children}, or the child's own start error. A classic one takes a function, which receives its own pid: {:ok, pid}, or {:error, reason}, as {:error, "max_children"}. Its restart is :permanent (restarted whenever it ends, the default), :transient (restarted when it fails) or :temporary (never restarted). A restarted child is a new process with a new pid.
 
 ```elixir
-alx> sup = DynamicSupervisor.start_link()
-alx> ok(worker) = DynamicSupervisor.start_child(sup, fn(self: pid[string]): integer do
+alx> {:ok, sup} = DynamicSupervisor.start_link(strategy: :one_for_one, max_children: 1)
+alx> {:ok, _} = DynamicSupervisor.start_child(sup, {Agent, fn -> 0 end})
+alx> DynamicSupervisor.start_child(sup, {Agent, fn -> 0 end})
+{:error, :max_children}
+alx> classic = DynamicSupervisor.start_link()
+alx> {:ok, worker} = DynamicSupervisor.start_child(classic, fn(self: pid[string]): integer do
 ...>   Process.receive(self, 60000)
 ...>   0
 ...> end)
-alx> DynamicSupervisor.count_children(sup)
+alx> DynamicSupervisor.count_children(classic)
 1
-alx> ok(once) = DynamicSupervisor.start_child(sup, fn(self: pid[string]): integer do 0 end, :temporary)
+alx> {:ok, once} = DynamicSupervisor.start_child(classic, fn(self: pid[string]): integer do 0 end, :temporary)
 alx> Process.await(once, 1000)
 {true, "normal"}
 alx> Process.sleep(20)
-alx> DynamicSupervisor.count_children(sup)
+alx> DynamicSupervisor.count_children(classic)
 1
 ```
 
@@ -15518,16 +16504,20 @@ alx> DynamicSupervisor.count_children(sup)
 
 ```
 DynamicSupervisor.start_link(strategy: atom) -> GenServer.on_start[Supervisor.supervisor]
+DynamicSupervisor.start_link(Module, a) -> GenServer.on_start[Supervisor.supervisor]
 DynamicSupervisor.start_link(Module, a, name: Module) -> GenServer.on_start[Supervisor.supervisor]
 DynamicSupervisor.start_link() -> dynamic_supervisor
 DynamicSupervisor.start_link(list[tuple[atom,integer]]) -> dynamic_supervisor
 ```
 
-Given options (strategy, max_children, max_restarts, max_seconds, name) or a module that uses DynamicSupervisor and its init argument, Elixir's: {:ok, supervisor}, a supervisor with no children yet. Starts a supervisor with no children. It gives up, stopping its children, after more than max_restarts restarts within max_seconds: 3 within 5 unless the options say otherwise. With max_children: it runs at most that many children at once, and start_child returns error("max_children") beyond them.
+Starts a supervisor with no children. Given strategy: or name: among its options (strategy, max_children, max_restarts, max_seconds, name), or a module that uses DynamicSupervisor and its init argument, it is Elixir's: {:ok, supervisor}. Given no options, or numbers alone (max_children:, max_restarts:, max_seconds:), it is the classic one, and gives the supervisor itself. Either gives up, stopping its children, after more than max_restarts restarts within max_seconds: 3 within 5 unless the options say otherwise. With max_children: it runs at most that many children at once, and start_child refuses those beyond them.
 
 ```elixir
-alx> sup = DynamicSupervisor.start_link()
-alx> DynamicSupervisor.count_children(sup)
+alx> {:ok, sup} = DynamicSupervisor.start_link(strategy: :one_for_one)
+alx> DynamicSupervisor.count_children(sup).active
+0
+alx> classic = DynamicSupervisor.start_link()
+alx> DynamicSupervisor.count_children(classic)
 0
 alx> strict = DynamicSupervisor.start_link([max_restarts: 1, max_seconds: 10])
 alx> DynamicSupervisor.alive(strict)
@@ -15540,13 +16530,13 @@ true
 DynamicSupervisor.start_server(dynamic_supervisor, s, fn[s,q,tuple[s,r]]) -> result[server[q,r],string]
 ```
 
-Starts a server under the supervisor. The server restarts itself after a handler failure, within the supervisor's limits, so its handle stays good; it stops when the supervisor stops.
+Starts a server under a classic supervisor: {:ok, server}, or {:error, reason}. The server restarts itself after a handler failure, within the supervisor's limits, so its handle stays good; it stops when the supervisor stops.
 
 ```elixir
 alx> sup = DynamicSupervisor.start_link()
-alx> ok(counter) = DynamicSupervisor.start_server(sup, 0, fn(total: integer, amount: integer): tuple[integer, integer] do {total + amount, total + amount} end)
+alx> {:ok, counter} = DynamicSupervisor.start_server(sup, 0, fn(total: integer, amount: integer): tuple[integer, integer] do {total + amount, total + amount} end)
 alx> Server.call(counter, 2, 1000)
-ok(2)
+{:ok, 2}
 alx> DynamicSupervisor.stop(sup)
 true
 alx> Server.alive(counter)
@@ -15557,16 +16547,20 @@ false
 
 ```
 DynamicSupervisor.stop(Supervisor.supervisor) -> atom
+DynamicSupervisor.stop(atom) -> atom
 DynamicSupervisor.stop(dynamic_supervisor) -> boolean
 ```
 
-Given Elixir's supervisor, stops its children and it, returning :ok. Stops the supervisor and its children, waiting up to five seconds; true when they ended.
+Stops the supervisor and its children. Elixir's supervisor, given by its value or its name, gives :ok; a classic one waits up to five seconds and gives true when they ended.
 
 ```elixir
-alx> sup = DynamicSupervisor.start_link()
+alx> {:ok, sup} = DynamicSupervisor.start_link(strategy: :one_for_one)
 alx> DynamicSupervisor.stop(sup)
+:ok
+alx> classic = DynamicSupervisor.start_link()
+alx> DynamicSupervisor.stop(classic)
 true
-alx> DynamicSupervisor.alive(sup)
+alx> DynamicSupervisor.alive(classic)
 false
 ```
 
@@ -15574,22 +16568,29 @@ false
 
 ```
 DynamicSupervisor.terminate_child(Supervisor.supervisor, pid[tuple[]]) -> Supervisor.done
+DynamicSupervisor.terminate_child(atom, pid[tuple[]]) -> Supervisor.done
 DynamicSupervisor.terminate_child(dynamic_supervisor, pid[a]) -> boolean
 ```
 
-Given Elixir's supervisor and a child's pid, stops and removes it: :ok or {:error, :not_found}. Stops a child and forgets it, so it is not restarted; false when the pid is not a child.
+Stops a child and forgets it, so it is not restarted. Elixir's supervisor, given by its value or its name, gives :ok, or {:error, :not_found} when the pid is not a child; a classic one gives true, or false.
 
 ```elixir
-alx> sup = DynamicSupervisor.start_link()
-alx> ok(worker) = DynamicSupervisor.start_child(sup, fn(self: pid[string]): integer do
+alx> {:ok, sup} = DynamicSupervisor.start_link(strategy: :one_for_one)
+alx> {:ok, child} = DynamicSupervisor.start_child(sup, {Agent, fn -> 0 end})
+alx> DynamicSupervisor.terminate_child(sup, child)
+:ok
+alx> DynamicSupervisor.terminate_child(sup, child)
+{:error, :not_found}
+alx> classic = DynamicSupervisor.start_link()
+alx> {:ok, worker} = DynamicSupervisor.start_child(classic, fn(self: pid[string]): integer do
 ...>   Process.receive(self, 60000)
 ...>   0
 ...> end)
-alx> DynamicSupervisor.terminate_child(sup, worker)
+alx> DynamicSupervisor.terminate_child(classic, worker)
 true
-alx> DynamicSupervisor.count_children(sup)
+alx> DynamicSupervisor.count_children(classic)
 0
-alx> DynamicSupervisor.terminate_child(sup, worker)
+alx> DynamicSupervisor.terminate_child(classic, worker)
 false
 ```
 
@@ -15597,24 +16598,29 @@ false
 
 ```
 DynamicSupervisor.which_children(Supervisor.supervisor) -> list[tuple[atom,Supervisor.child,atom,list[atom]]]
+DynamicSupervisor.which_children(atom) -> list[tuple[atom,Supervisor.child,atom,list[atom]]]
 DynamicSupervisor.which_children(dynamic_supervisor) -> list[integer]
 ```
 
-Given Elixir's supervisor, each child as {:undefined, pid, type, modules}. The process ids of the running children, in the order they were started.
+The children that are running. Elixir's supervisor, given by its value or its name, gives each as {:undefined, pid, type, modules}; a classic one gives their process ids, in the order they were started.
 
 ```elixir
-alx> sup = DynamicSupervisor.start_link()
-alx> ok(worker) = DynamicSupervisor.start_child(sup, fn(self: pid[string]): integer do
+alx> {:ok, sup} = DynamicSupervisor.start_link(strategy: :one_for_one)
+alx> {:ok, _} = DynamicSupervisor.start_child(sup, {Agent, fn -> 0 end})
+alx> Enum.map(DynamicSupervisor.which_children(sup), fn {id, _, type, modules} -> {id, type, modules} end)
+[{:undefined, :worker, [Agent]}]
+alx> classic = DynamicSupervisor.start_link()
+alx> {:ok, worker} = DynamicSupervisor.start_child(classic, fn(self: pid[string]): integer do
 ...>   Process.receive(self, 60000)
 ...>   0
 ...> end)
-alx> DynamicSupervisor.which_children(sup) == [Process.id(worker)]
+alx> DynamicSupervisor.which_children(classic) == [Process.id(worker)]
 true
 ```
 
 ## DiskStore
 
-A table of text under text keys, kept in one file so that it outlasts the program: a write is on the disk when it returns, keys are read in order by range or prefix, and any process may use it. Moving to a package: this builtin is dropped in v0.4.0. Import github.com/SmithOperatingSolutions/alchem-packages@v0.1.0/disk_store/disk_store.alc, which has the same functions under the same names; a program that imports it uses the package's, and its store type is DiskStore.Store.
+A table of text under text keys, kept in one file so that it outlasts the program: a write is on the disk when it returns, keys are read in order by range or prefix, and any process may use it. A write gives {:ok, {}}, or {:error, text}. Also kept as a package: github.com/SmithOperatingSolutions/alchem-packages@v0.1.0/disk_store/disk_store.alc has the same functions under the same names; a program that imports it uses the package's, and its store type is DiskStore.Store.
 
 ### DiskStore.close
 
@@ -15622,19 +16628,16 @@ A table of text under text keys, kept in one file so that it outlasts the progra
 DiskStore.close(disk_store) -> boolean
 ```
 
-Closes a store once the writes under way are on the disk; false when it was closed already. A closed store refuses writes with error("closed"), and reading one fails.
+Closes a store once the writes under way are on the disk; false when it was closed already. A closed store refuses writes with {:error, "closed"}, and reading one raises.
 
 ```elixir
-alx> path = Path.join(System.tmp_dir!(), "store_doc_" <> Base.encode16(Crypto.strong_rand_bytes(6)))
-alx> ok(store) = DiskStore.open(path)
+alx> {:ok, store} = DiskStore.open("doc.store")
 alx> DiskStore.close(store)
 true
 alx> DiskStore.close(store)
 false
 alx> DiskStore.put(store, "k", "v")
-error("closed")
-alx> File.rm(path)
-ok({})
+{:error, "closed"}
 ```
 
 ### DiskStore.commit
@@ -15643,21 +16646,18 @@ ok({})
 DiskStore.commit(disk_store, list[tuple[string,string]], list[string]) -> result[tuple[],string]
 ```
 
-Makes several changes as one: the {key, value} pairs are stored and the listed keys removed, and after a crash either all of it is there or none.
+Makes several changes as one: the {key, value} pairs are stored and the listed keys removed, and after a crash either all of it is there or none. {:ok, {}}, or {:error, text}.
 
 ```elixir
-alx> path = Path.join(System.tmp_dir!(), "store_doc_" <> Base.encode16(Crypto.strong_rand_bytes(6)))
-alx> ok(store) = DiskStore.open(path)
+alx> {:ok, store} = DiskStore.open("doc.store")
 alx> DiskStore.put(store, "cart:7", "pen")
-ok({})
+{:ok, {}}
 alx> DiskStore.commit(store, [{"order:1", "pen"}, {"stock:pen", "4"}], ["cart:7"])
-ok({})
+{:ok, {}}
 alx> DiskStore.keys(store)
 ["order:1", "stock:pen"]
 alx> DiskStore.close(store)
 true
-alx> File.rm(path)
-ok({})
 ```
 
 ### DiskStore.compact
@@ -15666,23 +16666,20 @@ ok({})
 DiskStore.compact(disk_store) -> result[tuple[],string]
 ```
 
-Writes the file afresh with only what the store holds now, dropping the record of earlier values. A store does this by itself when its file has grown well past what it holds, so calling it is seldom needed.
+Writes the file afresh with only what the store holds now, dropping the record of earlier values. A store does this by itself when its file has grown well past what it holds, so calling it is seldom needed. {:ok, {}}, or {:error, text}.
 
 ```elixir
-alx> path = Path.join(System.tmp_dir!(), "store_doc_" <> Base.encode16(Crypto.strong_rand_bytes(6)))
-alx> ok(store) = DiskStore.open(path)
+alx> {:ok, store} = DiskStore.open("doc.store")
 alx> DiskStore.put(store, "k", "old")
-ok({})
+{:ok, {}}
 alx> DiskStore.put(store, "k", "new")
-ok({})
+{:ok, {}}
 alx> DiskStore.compact(store)
-ok({})
+{:ok, {}}
 alx> DiskStore.get(store, "k")
-some("new")
+"new"
 alx> DiskStore.close(store)
 true
-alx> File.rm(path)
-ok({})
 ```
 
 ### DiskStore.delete
@@ -15691,21 +16688,18 @@ ok({})
 DiskStore.delete(disk_store, string) -> result[tuple[],string]
 ```
 
-Removes a key; a key that holds nothing is left as it is.
+Removes a key; a key that holds nothing is left as it is. {:ok, {}}, or {:error, text}.
 
 ```elixir
-alx> path = Path.join(System.tmp_dir!(), "store_doc_" <> Base.encode16(Crypto.strong_rand_bytes(6)))
-alx> ok(store) = DiskStore.open(path)
+alx> {:ok, store} = DiskStore.open("doc.store")
 alx> DiskStore.put(store, "k", "v")
-ok({})
+{:ok, {}}
 alx> DiskStore.delete(store, "k")
-ok({})
+{:ok, {}}
 alx> DiskStore.get(store, "k")
-none
+nil
 alx> DiskStore.close(store)
 true
-alx> File.rm(path)
-ok({})
 ```
 
 ### DiskStore.get
@@ -15714,17 +16708,18 @@ ok({})
 DiskStore.get(disk_store, string) -> option[string]
 ```
 
-The value under a key, or none.
+The value under a key, or nil.
 
 ```elixir
-alx> path = Path.join(System.tmp_dir!(), "store_doc_" <> Base.encode16(Crypto.strong_rand_bytes(6)))
-alx> ok(store) = DiskStore.open(path)
+alx> {:ok, store} = DiskStore.open("doc.store")
+alx> DiskStore.put(store, "k", "v")
+{:ok, {}}
+alx> DiskStore.get(store, "k")
+"v"
 alx> DiskStore.get(store, "missing")
-none
+nil
 alx> DiskStore.close(store)
 true
-alx> File.rm(path)
-ok({})
 ```
 
 ### DiskStore.has_key?
@@ -15736,16 +16731,13 @@ DiskStore.has_key?(disk_store, string) -> boolean
 Reports whether a key holds a value.
 
 ```elixir
-alx> path = Path.join(System.tmp_dir!(), "store_doc_" <> Base.encode16(Crypto.strong_rand_bytes(6)))
-alx> ok(store) = DiskStore.open(path)
+alx> {:ok, store} = DiskStore.open("doc.store")
 alx> DiskStore.put(store, "k", "")
-ok({})
+{:ok, {}}
 alx> {DiskStore.has_key?(store, "k"), DiskStore.has_key?(store, "other")}
 {true, false}
 alx> DiskStore.close(store)
 true
-alx> File.rm(path)
-ok({})
 ```
 
 ### DiskStore.keys
@@ -15757,16 +16749,13 @@ DiskStore.keys(disk_store) -> list[string]
 Every key, in order.
 
 ```elixir
-alx> path = Path.join(System.tmp_dir!(), "store_doc_" <> Base.encode16(Crypto.strong_rand_bytes(6)))
-alx> ok(store) = DiskStore.open(path)
+alx> {:ok, store} = DiskStore.open("doc.store")
 alx> DiskStore.commit(store, [{"b", "2"}, {"a", "1"}], [])
-ok({})
+{:ok, {}}
 alx> DiskStore.keys(store)
 ["a", "b"]
 alx> DiskStore.close(store)
 true
-alx> File.rm(path)
-ok({})
 ```
 
 ### DiskStore.open
@@ -15775,22 +16764,22 @@ ok({})
 DiskStore.open(string) -> result[disk_store,string]
 ```
 
-Opens the store in a file, making the file when there is none. What a crash cut short at the end of the file is dropped. Opening a path that is already open gives the same store, and one program opens a given file at a time. A file that is something else is an error. Every key and value is also held in memory, where reads are answered, so a store suits data that fits there. Values of other types are kept as text: JSON.encode! writes one and JSON.decode_as reads it back.
+Opens the store in a file, making the file when there is none: {:ok, store}, or {:error, text}. What a crash cut short at the end of the file is dropped. Opening a path that is already open gives the same store, and one program opens a given file at a time. A file that is something else is an error. Every key and value is also held in memory, where reads are answered, so a store suits data that fits there. Values of other types are kept as text: JSON.encode! writes one and JSON.decode_as reads it back.
 
 ```elixir
-alx> path = Path.join(System.tmp_dir!(), "store_doc_" <> Base.encode16(Crypto.strong_rand_bytes(6)))
-alx> ok(store) = DiskStore.open(path)
+alx> {:ok, store} = DiskStore.open("doc.store")
 alx> DiskStore.put(store, "greeting", "hello")
-ok({})
+{:ok, {}}
 alx> DiskStore.close(store)
 true
-alx> ok(again) = DiskStore.open(path)
+alx> {:ok, again} = DiskStore.open("doc.store")
 alx> DiskStore.get(again, "greeting")
-some("hello")
+"hello"
 alx> DiskStore.close(again)
 true
-alx> File.rm(path)
-ok({})
+alx> File.write!("doc_other.txt", "not a store, only text")
+alx> DiskStore.open("doc_other.txt")
+{:error, "doc_other.txt is not a store"}
 ```
 
 ### DiskStore.prefix
@@ -15802,16 +16791,13 @@ DiskStore.prefix(disk_store, string) -> list[tuple[string,string]]
 The {key, value} pairs whose keys begin with a prefix, in key order: with keys written as kind:id, everything of one kind.
 
 ```elixir
-alx> path = Path.join(System.tmp_dir!(), "store_doc_" <> Base.encode16(Crypto.strong_rand_bytes(6)))
-alx> ok(store) = DiskStore.open(path)
+alx> {:ok, store} = DiskStore.open("doc.store")
 alx> DiskStore.commit(store, [{"user:1", "al"}, {"user:2", "bo"}, {"visit:1", "x"}], [])
-ok({})
+{:ok, {}}
 alx> DiskStore.prefix(store, "user:")
 [{"user:1", "al"}, {"user:2", "bo"}]
 alx> DiskStore.close(store)
 true
-alx> File.rm(path)
-ok({})
 ```
 
 ### DiskStore.put
@@ -15820,19 +16806,16 @@ ok({})
 DiskStore.put(disk_store, string, string) -> result[tuple[],string]
 ```
 
-Stores a value under a key, replacing what the key held, and returns when the change is on the disk.
+Stores a value under a key, replacing what the key held, and returns when the change is on the disk: {:ok, {}}, or {:error, text}, "closed" for a closed store.
 
 ```elixir
-alx> path = Path.join(System.tmp_dir!(), "store_doc_" <> Base.encode16(Crypto.strong_rand_bytes(6)))
-alx> ok(store) = DiskStore.open(path)
+alx> {:ok, store} = DiskStore.open("doc.store")
 alx> DiskStore.put(store, "user:1", "al")
-ok({})
+{:ok, {}}
 alx> DiskStore.get(store, "user:1")
-some("al")
+"al"
 alx> DiskStore.close(store)
 true
-alx> File.rm(path)
-ok({})
 ```
 
 ### DiskStore.range
@@ -15844,16 +16827,13 @@ DiskStore.range(disk_store, string, string) -> list[tuple[string,string]]
 The {key, value} pairs whose keys are at or after the first key and before the second, in key order.
 
 ```elixir
-alx> path = Path.join(System.tmp_dir!(), "store_doc_" <> Base.encode16(Crypto.strong_rand_bytes(6)))
-alx> ok(store) = DiskStore.open(path)
+alx> {:ok, store} = DiskStore.open("doc.store")
 alx> DiskStore.commit(store, [{"a", "1"}, {"b", "2"}, {"c", "3"}], [])
-ok({})
+{:ok, {}}
 alx> DiskStore.range(store, "a", "c")
 [{"a", "1"}, {"b", "2"}]
 alx> DiskStore.close(store)
 true
-alx> File.rm(path)
-ok({})
 ```
 
 ### DiskStore.size
@@ -15865,16 +16845,13 @@ DiskStore.size(disk_store) -> integer
 The number of keys.
 
 ```elixir
-alx> path = Path.join(System.tmp_dir!(), "store_doc_" <> Base.encode16(Crypto.strong_rand_bytes(6)))
-alx> ok(store) = DiskStore.open(path)
+alx> {:ok, store} = DiskStore.open("doc.store")
 alx> DiskStore.put(store, "k", "v")
-ok({})
+{:ok, {}}
 alx> DiskStore.size(store)
 1
 alx> DiskStore.close(store)
 true
-alx> File.rm(path)
-ok({})
 ```
 
 ### DiskStore.update
@@ -15883,30 +16860,28 @@ ok({})
 DiskStore.update(disk_store, string, fn[option[string],option[string]]) -> result[option[string],string]
 ```
 
-Changes one key by a function of what it holds, none when it holds nothing: the function gives some(value) to store or none to remove the key, and no other write to the store comes between its reading and its writing. The result is what the function gave. The function must not itself write to the store, which waits for it.
+Changes one key by a function of what it holds, nil when it holds nothing: the function gives the value to store, or nil to remove the key, and no other write to the store comes between its reading and its writing. The result is {:ok, what the function gave}, or {:error, text}. The function must not itself write to the store, which waits for it.
 
 ```elixir
-alx> path = Path.join(System.tmp_dir!(), "store_doc_" <> Base.encode16(Crypto.strong_rand_bytes(6)))
-alx> ok(store) = DiskStore.open(path)
+alx> {:ok, store} = DiskStore.open("doc.store")
 alx> count = fn(held: option[string]): option[string] do
-...>   case held do
-...>     some(n) -> some(Integer.to_string(String.to_integer(n) + 1))
-...>     none -> some("1")
-...>   end
+...>   if held == nil do "1" else Integer.to_string(String.to_integer(held) + 1) end
 ...> end
 alx> DiskStore.update(store, "visits", count)
-ok(some("1"))
+{:ok, "1"}
 alx> DiskStore.update(store, "visits", count)
-ok(some("2"))
+{:ok, "2"}
+alx> DiskStore.update(store, "visits", fn _ -> nil end)
+{:ok, nil}
+alx> DiskStore.has_key?(store, "visits")
+false
 alx> DiskStore.close(store)
 true
-alx> File.rm(path)
-ok({})
 ```
 
 ## WebSocket
 
-Moving to a package: this builtin is dropped in v0.4.0. Import github.com/SmithOperatingSolutions/alchem-packages@v0.2.0/websocket/websocket.alc, which has the same functions; its socket is the type WebSocket.Socket. WebSockets, RFC 6455: a handler of HTTP.serve upgrades its request into a socket, and WebSocket.connect opens one to a server. Messages are text or binary; pings and the closing handshake are answered without the program's help. Calls that wait take milliseconds and give error("timeout") or error("closed"). A socket belongs to the process that made it and closes when that process ends, so a handler that upgrades either keeps the socket or hands it on with controlling_process.
+Moving to a package: the builtin is to be dropped (it was announced for v0.4.0 and is still in the library). Import github.com/SmithOperatingSolutions/alchem-packages@v0.2.0/websocket/websocket.alc, which has the same functions; its socket is the type WebSocket.Socket. WebSockets, RFC 6455: a handler of HTTP.serve upgrades its request into a socket, and WebSocket.connect opens one to a server. Messages are text or binary; pings and the closing handshake are answered without the program's help. Calls that wait take milliseconds and give {:error, "timeout"} or {:error, "closed"}. A socket belongs to the process that made it and closes when that process ends, so a handler that upgrades either keeps the socket or hands it on with controlling_process.
 
 ### WebSocket.close
 
@@ -15918,28 +16893,28 @@ WebSocket.close(websocket, integer, string) -> boolean
 Closes with code 1000, or with a code from 3000 to 4999 and a reason of at most 123 bytes, waiting up to a second for the other end to answer. false when the socket was already closed or another process is closing it: of several processes closing a socket at once, one gets true.
 
 ```elixir
-alx> ok(server) = HTTP.serve("127.0.0.1:0", fn request ->
+alx> {:ok, server} = HTTP.serve("127.0.0.1:0", fn request ->
 ...>   case WebSocket.upgrade(request) do
-...>     ok(ws) ->
+...>     {:ok, ws} ->
 ...>       answered: result[tuple[], string] = case WebSocket.recv(ws, 5000) do
-...>         ok(WebSocket.Event.text(text)) -> WebSocket.send(ws, String.upcase(text))
-...>         ok(WebSocket.Event.binary(data)) -> WebSocket.send_binary(ws, data)
-...>         _ -> ok({})
+...>         {:ok, WebSocket.Event.text(text)} -> WebSocket.send(ws, String.upcase(text))
+...>         {:ok, WebSocket.Event.binary(data)} -> WebSocket.send_binary(ws, data)
+...>         _ -> {:ok, {}}
 ...>       end
-...>       if answered == ok({}) do
+...>       if answered == {:ok, {}} do
 ...>         WebSocket.recv(ws, 5000)
 ...>       end
 ...>       HTTP.text(200, "")
-...>     error(reason) -> HTTP.text(400, reason)
+...>     {:error, reason} -> HTTP.text(400, reason)
 ...>   end
 ...> end)
-alx> ok(ws) = WebSocket.connect("ws://" <> HTTP.address(server) <> "/echo", 1000)
+alx> {:ok, ws} = WebSocket.connect("ws://" <> HTTP.address(server) <> "/echo", 1000)
 alx> WebSocket.close(ws)
 true
 alx> WebSocket.close(ws)
 false
 alx> WebSocket.send(ws, "late")
-error("closed")
+{:error, "closed"}
 ```
 
 ### WebSocket.compressed?
@@ -15951,15 +16926,15 @@ WebSocket.compressed?(websocket) -> boolean
 Reports whether the handshake agreed to compress messages: the server upgraded with compress: and the client offered it.
 
 ```elixir
-alx> ok(server) = HTTP.serve("127.0.0.1:0", fn request ->
-...>   ok(socket) = WebSocket.upgrade(request, [compress: true])
+alx> {:ok, server} = HTTP.serve("127.0.0.1:0", fn request ->
+...>   {:ok, socket} = WebSocket.upgrade(request, [compress: true])
 ...>   WebSocket.recv(socket, 1000)
 ...>   HTTP.text(200, "")
 ...> end)
-alx> ok(ws) = WebSocket.connect("ws://" <> HTTP.address(server), 1000, [compress: "true"])
+alx> {:ok, ws} = WebSocket.connect("ws://" <> HTTP.address(server), 1000, [compress: "true"])
 alx> WebSocket.compressed?(ws)
 true
-alx> ok(plain) = WebSocket.connect("ws://" <> HTTP.address(server), 1000)
+alx> {:ok, plain} = WebSocket.connect("ws://" <> HTTP.address(server), 1000)
 alx> WebSocket.compressed?(plain)
 false
 ```
@@ -15972,32 +16947,32 @@ WebSocket.connect(string, integer, list[tuple[atom,string]]) -> result[websocket
 WebSocket.connect(string, integer, list[tuple[atom,string]], list[tuple[string,string]]) -> result[websocket,string]
 ```
 
-Opens a WebSocket to a ws:// or wss:// address, waiting up to the given milliseconds for the connection and the handshake. Options, as text: ca_file: a PEM file of certificates to trust, insecure: "true" to trust any, origin: the Origin header to send, and compress: "true" to offer permessage-deflate, which is used when the server accepts it. A list of {name, value} headers after the options is sent with the handshake, such as a Cookie or Authorization; the headers the handshake sets itself are refused.
+Opens a WebSocket to a ws:// or wss:// address, waiting up to the given milliseconds for the connection and the handshake: {:ok, socket}, or {:error, reason}. Options, as text: ca_file: a PEM file of certificates to trust, insecure: "true" to trust any, origin: the Origin header to send, and compress: "true" to offer permessage-deflate, which is used when the server accepts it. A list of {name, value} headers after the options is sent with the handshake, such as a Cookie or Authorization; the headers the handshake sets itself are refused.
 
 ```elixir
-alx> ok(server) = HTTP.serve("127.0.0.1:0", fn request ->
+alx> {:ok, server} = HTTP.serve("127.0.0.1:0", fn request ->
 ...>   case WebSocket.upgrade(request) do
-...>     ok(ws) ->
+...>     {:ok, ws} ->
 ...>       answered: result[tuple[], string] = case WebSocket.recv(ws, 5000) do
-...>         ok(WebSocket.Event.text(text)) -> WebSocket.send(ws, String.upcase(text))
-...>         ok(WebSocket.Event.binary(data)) -> WebSocket.send_binary(ws, data)
-...>         _ -> ok({})
+...>         {:ok, WebSocket.Event.text(text)} -> WebSocket.send(ws, String.upcase(text))
+...>         {:ok, WebSocket.Event.binary(data)} -> WebSocket.send_binary(ws, data)
+...>         _ -> {:ok, {}}
 ...>       end
-...>       if answered == ok({}) do
+...>       if answered == {:ok, {}} do
 ...>         WebSocket.recv(ws, 5000)
 ...>       end
 ...>       HTTP.text(200, "")
-...>     error(reason) -> HTTP.text(400, reason)
+...>     {:error, reason} -> HTTP.text(400, reason)
 ...>   end
 ...> end)
-alx> ok(ws) = WebSocket.connect("ws://" <> HTTP.address(server) <> "/echo", 1000)
+alx> {:ok, ws} = WebSocket.connect("ws://" <> HTTP.address(server) <> "/echo", 1000)
 alx> WebSocket.send(ws, "hi")
-ok({})
+{:ok, {}}
 alx> WebSocket.recv(ws, 1000)
-ok(WebSocket.Event.text("HI"))
+{:ok, WebSocket.Event.text("HI")}
 alx> case WebSocket.connect("http://" <> HTTP.address(server), 1000) do
-...>   ok(_) -> "connected"
-...>   error(reason) -> reason
+...>   {:ok, _} -> "connected"
+...>   {:error, reason} -> reason
 ...> end
 "a WebSocket address starts with ws:// or wss://"
 ```
@@ -16011,22 +16986,22 @@ WebSocket.controlling_process(websocket, pid[a]) -> boolean
 Hands a socket to another process, whose end then closes it and to which an active socket sends its events.
 
 ```elixir
-alx> ok(server) = HTTP.serve("127.0.0.1:0", fn request ->
+alx> {:ok, server} = HTTP.serve("127.0.0.1:0", fn request ->
 ...>   case WebSocket.upgrade(request) do
-...>     ok(ws) ->
+...>     {:ok, ws} ->
 ...>       answered: result[tuple[], string] = case WebSocket.recv(ws, 5000) do
-...>         ok(WebSocket.Event.text(text)) -> WebSocket.send(ws, String.upcase(text))
-...>         ok(WebSocket.Event.binary(data)) -> WebSocket.send_binary(ws, data)
-...>         _ -> ok({})
+...>         {:ok, WebSocket.Event.text(text)} -> WebSocket.send(ws, String.upcase(text))
+...>         {:ok, WebSocket.Event.binary(data)} -> WebSocket.send_binary(ws, data)
+...>         _ -> {:ok, {}}
 ...>       end
-...>       if answered == ok({}) do
+...>       if answered == {:ok, {}} do
 ...>         WebSocket.recv(ws, 5000)
 ...>       end
 ...>       HTTP.text(200, "")
-...>     error(reason) -> HTTP.text(400, reason)
+...>     {:error, reason} -> HTTP.text(400, reason)
 ...>   end
 ...> end)
-alx> ok(ws) = WebSocket.connect("ws://" <> HTTP.address(server) <> "/echo", 1000)
+alx> {:ok, ws} = WebSocket.connect("ws://" <> HTTP.address(server) <> "/echo", 1000)
 alx> keeper: pid[WebSocket.Event] = Process.spawn(fn(self: pid[WebSocket.Event]): integer do
 ...>   Process.receive(self, 60000)
 ...>   0
@@ -16044,22 +17019,22 @@ WebSocket.peer(websocket) -> string
 The address of the other end, host:port.
 
 ```elixir
-alx> ok(server) = HTTP.serve("127.0.0.1:0", fn request ->
+alx> {:ok, server} = HTTP.serve("127.0.0.1:0", fn request ->
 ...>   case WebSocket.upgrade(request) do
-...>     ok(ws) ->
+...>     {:ok, ws} ->
 ...>       answered: result[tuple[], string] = case WebSocket.recv(ws, 5000) do
-...>         ok(WebSocket.Event.text(text)) -> WebSocket.send(ws, String.upcase(text))
-...>         ok(WebSocket.Event.binary(data)) -> WebSocket.send_binary(ws, data)
-...>         _ -> ok({})
+...>         {:ok, WebSocket.Event.text(text)} -> WebSocket.send(ws, String.upcase(text))
+...>         {:ok, WebSocket.Event.binary(data)} -> WebSocket.send_binary(ws, data)
+...>         _ -> {:ok, {}}
 ...>       end
-...>       if answered == ok({}) do
+...>       if answered == {:ok, {}} do
 ...>         WebSocket.recv(ws, 5000)
 ...>       end
 ...>       HTTP.text(200, "")
-...>     error(reason) -> HTTP.text(400, reason)
+...>     {:error, reason} -> HTTP.text(400, reason)
 ...>   end
 ...> end)
-alx> ok(ws) = WebSocket.connect("ws://" <> HTTP.address(server) <> "/echo", 1000)
+alx> {:ok, ws} = WebSocket.connect("ws://" <> HTTP.address(server) <> "/echo", 1000)
 alx> String.starts_with?(WebSocket.peer(ws), "127.0.0.1:")
 true
 ```
@@ -16070,37 +17045,37 @@ true
 WebSocket.recv(websocket, integer) -> result[WebSocket.Event,string]
 ```
 
-Waits up to the given milliseconds for the next event: a text or binary message, WebSocket.Event.closed(code, reason) when the other end closes, or WebSocket.Event.error(reason) when the connection fails. After the last event it is error("closed").
+Waits up to the given milliseconds for the next event: {:ok, event}, a text or binary message, WebSocket.Event.closed(code, reason) when the other end closes, or WebSocket.Event.error(reason) when the connection fails. After the last event it is {:error, "closed"}.
 
 ```elixir
-alx> ok(server) = HTTP.serve("127.0.0.1:0", fn request ->
+alx> {:ok, server} = HTTP.serve("127.0.0.1:0", fn request ->
 ...>   case WebSocket.upgrade(request) do
-...>     ok(ws) ->
+...>     {:ok, ws} ->
 ...>       answered: result[tuple[], string] = case WebSocket.recv(ws, 5000) do
-...>         ok(WebSocket.Event.text(text)) -> WebSocket.send(ws, String.upcase(text))
-...>         ok(WebSocket.Event.binary(data)) -> WebSocket.send_binary(ws, data)
-...>         _ -> ok({})
+...>         {:ok, WebSocket.Event.text(text)} -> WebSocket.send(ws, String.upcase(text))
+...>         {:ok, WebSocket.Event.binary(data)} -> WebSocket.send_binary(ws, data)
+...>         _ -> {:ok, {}}
 ...>       end
-...>       if answered == ok({}) do
+...>       if answered == {:ok, {}} do
 ...>         WebSocket.recv(ws, 5000)
 ...>       end
 ...>       HTTP.text(200, "")
-...>     error(reason) -> HTTP.text(400, reason)
+...>     {:error, reason} -> HTTP.text(400, reason)
 ...>   end
 ...> end)
-alx> ok(ws) = WebSocket.connect("ws://" <> HTTP.address(server) <> "/echo", 1000)
+alx> {:ok, ws} = WebSocket.connect("ws://" <> HTTP.address(server) <> "/echo", 1000)
 alx> WebSocket.recv(ws, 10)
-error("timeout")
+{:error, "timeout"}
 alx> WebSocket.send(ws, "x")
-ok({})
+{:ok, {}}
 alx> WebSocket.recv(ws, 1000)
-ok(WebSocket.Event.text("X"))
+{:ok, WebSocket.Event.text("X")}
 alx> WebSocket.close(ws)
 true
 alx> WebSocket.recv(ws, 1000)
-ok(WebSocket.Event.closed(1000, ""))
+{:ok, WebSocket.Event.closed(1000, "")}
 alx> WebSocket.recv(ws, 1000)
-error("closed")
+{:error, "closed"}
 ```
 
 ### WebSocket.send
@@ -16109,29 +17084,29 @@ error("closed")
 WebSocket.send(websocket, string) -> result[tuple[],string]
 ```
 
-Sends a text message.
+Sends a text message: {:ok, {}}, or {:error, "closed"}.
 
 ```elixir
-alx> ok(server) = HTTP.serve("127.0.0.1:0", fn request ->
+alx> {:ok, server} = HTTP.serve("127.0.0.1:0", fn request ->
 ...>   case WebSocket.upgrade(request) do
-...>     ok(ws) ->
+...>     {:ok, ws} ->
 ...>       answered: result[tuple[], string] = case WebSocket.recv(ws, 5000) do
-...>         ok(WebSocket.Event.text(text)) -> WebSocket.send(ws, String.upcase(text))
-...>         ok(WebSocket.Event.binary(data)) -> WebSocket.send_binary(ws, data)
-...>         _ -> ok({})
+...>         {:ok, WebSocket.Event.text(text)} -> WebSocket.send(ws, String.upcase(text))
+...>         {:ok, WebSocket.Event.binary(data)} -> WebSocket.send_binary(ws, data)
+...>         _ -> {:ok, {}}
 ...>       end
-...>       if answered == ok({}) do
+...>       if answered == {:ok, {}} do
 ...>         WebSocket.recv(ws, 5000)
 ...>       end
 ...>       HTTP.text(200, "")
-...>     error(reason) -> HTTP.text(400, reason)
+...>     {:error, reason} -> HTTP.text(400, reason)
 ...>   end
 ...> end)
-alx> ok(ws) = WebSocket.connect("ws://" <> HTTP.address(server) <> "/echo", 1000)
+alx> {:ok, ws} = WebSocket.connect("ws://" <> HTTP.address(server) <> "/echo", 1000)
 alx> WebSocket.send(ws, "abc")
-ok({})
+{:ok, {}}
 alx> WebSocket.recv(ws, 1000)
-ok(WebSocket.Event.text("ABC"))
+{:ok, WebSocket.Event.text("ABC")}
 ```
 
 ### WebSocket.send_binary
@@ -16140,29 +17115,29 @@ ok(WebSocket.Event.text("ABC"))
 WebSocket.send_binary(websocket, string) -> result[tuple[],string]
 ```
 
-Sends a binary message: any bytes, which arrive as WebSocket.Event.binary.
+Sends a binary message: any bytes, which arrive as WebSocket.Event.binary. {:ok, {}}, or {:error, "closed"}.
 
 ```elixir
-alx> ok(server) = HTTP.serve("127.0.0.1:0", fn request ->
+alx> {:ok, server} = HTTP.serve("127.0.0.1:0", fn request ->
 ...>   case WebSocket.upgrade(request) do
-...>     ok(ws) ->
+...>     {:ok, ws} ->
 ...>       answered: result[tuple[], string] = case WebSocket.recv(ws, 5000) do
-...>         ok(WebSocket.Event.text(text)) -> WebSocket.send(ws, String.upcase(text))
-...>         ok(WebSocket.Event.binary(data)) -> WebSocket.send_binary(ws, data)
-...>         _ -> ok({})
+...>         {:ok, WebSocket.Event.text(text)} -> WebSocket.send(ws, String.upcase(text))
+...>         {:ok, WebSocket.Event.binary(data)} -> WebSocket.send_binary(ws, data)
+...>         _ -> {:ok, {}}
 ...>       end
-...>       if answered == ok({}) do
+...>       if answered == {:ok, {}} do
 ...>         WebSocket.recv(ws, 5000)
 ...>       end
 ...>       HTTP.text(200, "")
-...>     error(reason) -> HTTP.text(400, reason)
+...>     {:error, reason} -> HTTP.text(400, reason)
 ...>   end
 ...> end)
-alx> ok(ws) = WebSocket.connect("ws://" <> HTTP.address(server) <> "/echo", 1000)
+alx> {:ok, ws} = WebSocket.connect("ws://" <> HTTP.address(server) <> "/echo", 1000)
 alx> WebSocket.send_binary(ws, "\x01\xff")
-ok({})
+{:ok, {}}
 alx> WebSocket.recv(ws, 1000)
-ok(WebSocket.Event.binary(<<1, 255>>))
+{:ok, WebSocket.Event.binary(<<1, 255>>)}
 ```
 
 ### WebSocket.setopts
@@ -16171,30 +17146,30 @@ ok(WebSocket.Event.binary(<<1, 255>>))
 WebSocket.setopts(websocket, list[tuple[atom,atom]]) -> result[tuple[],string]
 ```
 
-active: :true sends every event to the controlling process as a WebSocket.Event message, active: :once sends one, and active: :false stops, the sending having stopped when setopts returns. The controlling process is the one given to controlling_process, or the socket's maker, and its messages must be WebSocket.Event.
+active: true sends every event to the controlling process as a WebSocket.Event message, active: :once sends one, and active: false stops, the sending having stopped when setopts returns: {:ok, {}}, or {:error, reason}. The controlling process is the one given to controlling_process, or the socket's maker, and its messages must be WebSocket.Event.
 
 ```elixir
-alx> ok(server) = HTTP.serve("127.0.0.1:0", fn request ->
+alx> {:ok, server} = HTTP.serve("127.0.0.1:0", fn request ->
 ...>   case WebSocket.upgrade(request) do
-...>     ok(ws) ->
+...>     {:ok, ws} ->
 ...>       answered: result[tuple[], string] = case WebSocket.recv(ws, 5000) do
-...>         ok(WebSocket.Event.text(text)) -> WebSocket.send(ws, String.upcase(text))
-...>         ok(WebSocket.Event.binary(data)) -> WebSocket.send_binary(ws, data)
-...>         _ -> ok({})
+...>         {:ok, WebSocket.Event.text(text)} -> WebSocket.send(ws, String.upcase(text))
+...>         {:ok, WebSocket.Event.binary(data)} -> WebSocket.send_binary(ws, data)
+...>         _ -> {:ok, {}}
 ...>       end
-...>       if answered == ok({}) do
+...>       if answered == {:ok, {}} do
 ...>         WebSocket.recv(ws, 5000)
 ...>       end
 ...>       HTTP.text(200, "")
-...>     error(reason) -> HTTP.text(400, reason)
+...>     {:error, reason} -> HTTP.text(400, reason)
 ...>   end
 ...> end)
-alx> ok(ws) = WebSocket.connect("ws://" <> HTTP.address(server) <> "/echo", 1000)
+alx> {:ok, ws} = WebSocket.connect("ws://" <> HTTP.address(server) <> "/echo", 1000)
 alx> me: pid[WebSocket.Event] = Process.self(8)
 alx> WebSocket.setopts(ws, [active: :once])
-ok({})
+{:ok, {}}
 alx> WebSocket.send(ws, "hi")
-ok({})
+{:ok, {}}
 alx> Process.receive(me, 1000)
 {true, WebSocket.Event.text("HI")}
 ```
@@ -16207,30 +17182,30 @@ WebSocket.upgrade(HTTP.Request, list[tuple[atom,boolean]]) -> result[websocket,s
 WebSocket.upgrade(HTTP.Request, list[tuple[atom,integer]]) -> result[websocket,string]
 ```
 
-Called by an HTTP.serve handler, answers its request with the WebSocket handshake and returns the socket. The response the handler returns afterwards is not sent. A request that is not a WebSocket handshake is error("not a WebSocket request: ..."), and the handler answers it as it likes. [max_message_bytes: n] bounds incoming messages (16 MB by default); a larger one closes the socket with code 1009. [compress: true], or compress: 1 beside max_message_bytes:, accepts permessage-deflate (RFC 7692) from a client that offers it, as browsers do: messages of 256 bytes or more are then sent compressed, each on its own, and the limit of a message applies to what it expands to. Check HTTP.header(request, "origin") before upgrading when only your own pages should connect.
+Called by an HTTP.serve handler, answers its request with the WebSocket handshake and returns the socket: {:ok, socket}. The response the handler returns afterwards is not sent. A request that is not a WebSocket handshake is {:error, "not a WebSocket request: ..."}, and the handler answers it as it likes. [max_message_bytes: n] bounds incoming messages (16 MB by default); a larger one closes the socket with code 1009. [compress: true], or compress: 1 beside max_message_bytes:, accepts permessage-deflate (RFC 7692) from a client that offers it, as browsers do: messages of 256 bytes or more are then sent compressed, each on its own, and the limit of a message applies to what it expands to. Check HTTP.header(request.headers, "origin") before upgrading when only your own pages should connect.
 
 ```elixir
-alx> ok(server) = HTTP.serve("127.0.0.1:0", fn request ->
+alx> {:ok, server} = HTTP.serve("127.0.0.1:0", fn request ->
 ...>   case WebSocket.upgrade(request) do
-...>     ok(ws) ->
+...>     {:ok, ws} ->
 ...>       answered: result[tuple[], string] = case WebSocket.recv(ws, 5000) do
-...>         ok(WebSocket.Event.text(text)) -> WebSocket.send(ws, String.upcase(text))
-...>         ok(WebSocket.Event.binary(data)) -> WebSocket.send_binary(ws, data)
-...>         _ -> ok({})
+...>         {:ok, WebSocket.Event.text(text)} -> WebSocket.send(ws, String.upcase(text))
+...>         {:ok, WebSocket.Event.binary(data)} -> WebSocket.send_binary(ws, data)
+...>         _ -> {:ok, {}}
 ...>       end
-...>       if answered == ok({}) do
+...>       if answered == {:ok, {}} do
 ...>         WebSocket.recv(ws, 5000)
 ...>       end
 ...>       HTTP.text(200, "")
-...>     error(reason) -> HTTP.text(400, reason)
+...>     {:error, reason} -> HTTP.text(400, reason)
 ...>   end
 ...> end)
-alx> ok(ws) = WebSocket.connect("ws://" <> HTTP.address(server) <> "/echo", 1000)
+alx> {:ok, ws} = WebSocket.connect("ws://" <> HTTP.address(server) <> "/echo", 1000)
 alx> WebSocket.send(ws, "hello")
-ok({})
+{:ok, {}}
 alx> WebSocket.recv(ws, 1000)
-ok(WebSocket.Event.text("HELLO"))
-alx> ok(plain) = HTTP.get("http://" <> HTTP.address(server) <> "/echo")
+{:ok, WebSocket.Event.text("HELLO")}
+alx> {:ok, plain} = HTTP.get("http://" <> HTTP.address(server) <> "/echo")
 alx> {plain.status, plain.body}
 {400, "not a WebSocket request: no upgrade to websocket"}
 ```
@@ -16274,7 +17249,7 @@ Crypto.hash_password(string) -> string
 Crypto.hash_password(string, list[tuple[atom,integer]]) -> string
 ```
 
-What to store in place of a password: its PBKDF2-HMAC-SHA256 key under a fresh random salt, written with the salt and the count of iterations as $pbkdf2-sha256$i=600000$salt$key, so that Crypto.verify_password needs nothing else. The same password gives a different result each time. [iterations: n] sets the count, 600,000 by default; passwords stored with an older count still verify. Moving to a package: this builtin is dropped in v0.4.0. Import github.com/SmithOperatingSolutions/alchem-packages@v0.1.0/password/password.alc and call Password.hash, which reads and writes the same stored text.
+What to store in place of a password: its PBKDF2-HMAC-SHA256 key under a fresh random salt, written with the salt and the count of iterations as $pbkdf2-sha256$i=600000$salt$key, so that Crypto.verify_password needs nothing else. The same password gives a different result each time. [iterations: n] sets the count, 600,000 by default; passwords stored with an older count still verify. Moving to a package: the builtin is to be dropped (announced for v0.4.0, and still in the library). Import github.com/SmithOperatingSolutions/alchem-packages@v0.1.0/password/password.alc and call Password.hash, which reads and writes the same stored text.
 
 ```elixir
 alx> stored = Crypto.hash_password("correct horse", [iterations: 1000])
@@ -16348,7 +17323,7 @@ false
 Crypto.verify_password(string, string) -> boolean
 ```
 
-Reports whether a password is the one Crypto.hash_password made a stored value from. Text that is not such a value matches no password. Moving to a package: this builtin is dropped in v0.4.0. Import github.com/SmithOperatingSolutions/alchem-packages@v0.1.0/password/password.alc and call Password.verify, which reads and writes the same stored text.
+Reports whether a password is the one Crypto.hash_password made a stored value from. Text that is not such a value matches no password. Moving to a package: the builtin is to be dropped (announced for v0.4.0, and still in the library). Import github.com/SmithOperatingSolutions/alchem-packages@v0.1.0/password/password.alc and call Password.verify, which reads and writes the same stored text.
 
 ```elixir
 alx> stored = Crypto.hash_password("correct horse", [iterations: 1000])
@@ -16362,6 +17337,71 @@ false
 
 Native functions: a module's functions that a library of C, or of anything with the C calling convention, defines. The module loads the library, and each native function is a @spec with a def after it whose body is NIF.error; the library is written against alchem_nif.h. Erlang's :erlang.load_nif and :erlang.nif_error are NIF.load and NIF.error, so a module written for Elixir is taken as it is. In a module that uses NIF, use NIF, windows: ..., macos: ..., linux: ... names a library of the system's, @native names a C function, and a @spec of C's types (NIF.i32(), NIF.pointer(), NIF.wide()) is its type; a function of such a @spec with a body of the program's is one C may call back, through NIF.callback(&name/arity).
 
+### NIF.address
+
+```
+NIF.address(NIF.Buffer) -> integer
+```
+
+Where a buffer's bytes are, for a struct that points to them, such as a Windows window class's name; good for as long as the program holds the buffer.
+
+```elixir
+alx> buffer = NIF.buffer_from("abc")
+alx> NIF.address(buffer) != 0
+true
+alx> NIF.bytes(NIF.address(buffer), 3)
+"abc"
+```
+
+### NIF.buffer
+
+```
+NIF.buffer(integer) -> NIF.Buffer
+```
+
+Memory of a number of zero bytes for a function of a system's library to write, such as a struct it fills: passed where the function's @spec writes NIF.buffer(), and read with NIF.read. A size below zero raises.
+
+```elixir
+alx> NIF.read(NIF.buffer(4))
+<<0, 0, 0, 0>>
+```
+
+### NIF.buffer_from
+
+```
+NIF.buffer_from(string) -> NIF.Buffer
+```
+
+A buffer that holds a copy of a binary's bytes, for a function of a system's library to read and write in place, such as an array qsort sorts; NIF.read gives what it holds after.
+
+```elixir
+alx> buffer = NIF.buffer_from(<<3, 1, 2>>)
+alx> NIF.read(buffer)
+<<3, 1, 2>>
+```
+
+### NIF.bytes
+
+```
+NIF.bytes(integer, integer) -> string
+```
+
+The bytes at an address a function of a system's library gave (a NIF.pointer()), as many as asked for. An address that is not the function's to give is a crash.
+
+```elixir
+alx> buffer = NIF.buffer_from("hello")
+alx> NIF.bytes(NIF.address(buffer), 3)
+"hel"
+```
+
+### NIF.callback
+
+```
+NIF.callback(fn) -> integer
+```
+
+The pointer C takes for a callback: NIF.callback(&Module.name/arity), from any module, of a function of a module that uses NIF whose @spec writes C's types and whose body is the program's. C may call it on the program's thread during a native call (qsort's comparator, a window procedure) or from a thread of its own, when the program runs it next. A program makes at most 2008.
+
 ### NIF.error
 
 ```
@@ -16373,27 +17413,16 @@ The body of a native function, in a def that follows the function's @spec: the c
 ### NIF.load
 
 ```
-NIF.load(string) -> Binary.nif_loaded
-NIF.load(string, integer) -> Binary.nif_loaded
+NIF.load(string) -> :ok | {:error, {atom, string}}
+NIF.load(string, integer) -> :ok | {:error, {atom, string}}
 ```
 
 Loads the library of native functions at a path, written without the system's suffix (.so), and gives :ok, or {:error, {:load_failed, text}} where it cannot be loaded and {:error, {:bad_lib, text}} where it was not made with alchem_nif.h. A native function of a module whose library did not load fails when it is called, with the text. :erlang.load_nif(path, 0) is the same; the second argument is passed over. A program that loads a library needs the system's C library where it runs.
 
-### NIF.wait
-
+```elixir
+alx> match?({:error, {:load_failed, _}}, NIF.load("./no_such_library"))
+true
 ```
-NIF.wait(NIF.Resource) -> atom
-```
-
-Waits until a signal a library made (alchem_new_signal) is notified, from any thread of the library's, and gives :ok; the other processes run meanwhile. Notifies that came since the last wait are one. The library keeps what happened, which a native function gives the program after the wait.
-
-### NIF.buffer
-
-```
-NIF.buffer(integer) -> NIF.Buffer
-```
-
-Memory of a number of zero bytes for a function of a system's library to write, such as a struct it fills: passed where the function's @spec writes NIF.buffer(), and read with NIF.read.
 
 ### NIF.read
 
@@ -16403,21 +17432,10 @@ NIF.read(NIF.Buffer) -> string
 
 The bytes a buffer holds now, as a binary, which Elixir's bit syntax takes apart.
 
-### NIF.bytes
-
+```elixir
+alx> NIF.read(NIF.buffer_from("abc"))
+"abc"
 ```
-NIF.bytes(integer, integer) -> string
-```
-
-The bytes at an address a function of a system's library gave (a NIF.pointer()), as many as asked for. An address that is not the function's to give is a crash.
-
-### NIF.callback
-
-```
-NIF.callback(fn) -> integer
-```
-
-The pointer C takes for a callback: NIF.callback(&Module.name/arity), from any module, of a function of a module that uses NIF whose @spec writes C's types and whose body is the program's. C may call it on the program's thread during a native call (qsort's comparator, a window procedure) or from a thread of its own, when the program runs it next. A program makes at most 2008.
 
 ### NIF.string
 
@@ -16427,21 +17445,21 @@ NIF.string(integer) -> string
 
 The C string at an address a function of a system's library gave: its bytes up to the first zero byte. "" for the address 0.
 
-### NIF.buffer_from
-
-```
-NIF.buffer_from(string) -> NIF.Buffer
-```
-
-A buffer that holds a copy of a binary's bytes, for a function of a system's library to read and write in place, such as an array qsort sorts; NIF.read gives what it holds after.
-
-### NIF.address
-
-```
-NIF.address(NIF.Buffer) -> integer
+```elixir
+alx> buffer = NIF.buffer_from("hello\0world")
+alx> NIF.string(NIF.address(buffer))
+"hello"
+alx> NIF.string(0)
+""
 ```
 
-Where a buffer's bytes are, for a struct that points to them, such as a Windows window class's name; good for as long as the program holds the buffer.
+### NIF.wait
+
+```
+NIF.wait(NIF.Resource) -> atom
+```
+
+Waits until a signal a library made (alchem_new_signal) is notified, from any thread of the library's, and gives :ok; the other processes run meanwhile. Notifies that came since the last wait are one. The library keeps what happened, which a native function gives the program after the wait.
 
 ### NIF.wide_buffer
 
@@ -16450,3 +17468,8 @@ NIF.wide_buffer(string) -> NIF.Buffer
 ```
 
 A buffer of a string in UTF-16 with zero units after it, as Windows' functions and structs take one.
+
+```elixir
+alx> binary_part(NIF.read(NIF.wide_buffer("hi")), 0, 6)
+<<104, 0, 105, 0, 0, 0>>
+```

@@ -1,10 +1,18 @@
 # Multi-file modules
 
-An executable starts at one `.alc` entry file or a directory containing `main.alc`. Each file defines one module. The entry module supplies the only `main/0`; imported files contain typed functions and may not define `main`.
+An executable starts at one `.alc` entry file. A file usually defines one module. The entry module supplies the only `main/0`; imported files contain typed functions and may not define `main` (`imported modules cannot define main`).
 
 ```elixir
+# math.alc
+defmodule Math do
+  def double(n: integer): integer do
+    n * 2
+  end
+end
+
 defmodule Application do
   import "math.alc"
+
   def main() do
     value = Math.double(3)
     assert(value == 6)
@@ -12,13 +20,13 @@ defmodule Application do
 end
 ```
 
-The example import must declare `defmodule Math` in `math.alc`; filenames do not rename modules. A file may hold several modules, as Elixir's files do, and importing it gives all of them, those named in several parts (`defmodule Tui.Canvas`) and those defined within another (`Shop.Item`) included. Imports may stand anywhere among a module's declarations, usually after `@moduledoc`, and resolve relative to the importing file, including `../` paths. Imports are not transitive: a file names every module it uses. Imports introduce a module namespace, not unqualified function names. Qualified calls and `&Module.function` references require a direct import; transitively loaded modules are not implicitly visible. Functions in the same module may use unqualified calls/references and forward or recursive calls. Functions declared with `def` are public; `defp` functions are private to their module.
+The example import must declare `defmodule Math` in `math.alc`; filenames do not rename modules. A file may hold several modules, as Elixir's files do, and importing it gives all of them, those named in several parts (`defmodule Tui.Canvas`) and those defined within another (`Shop.Item`) included. Imports may stand anywhere among a module's declarations, usually after `@moduledoc`, and resolve relative to the importing file, including `../` paths. Imports are not transitive: a file names every module it uses. Imports introduce a module namespace, not unqualified function names. Qualified calls and `&Module.function` references require a direct import; transitively loaded modules are not implicitly visible (`module Deep is not imported`). Functions in the same module may use unqualified calls/references and forward or recursive calls. Functions declared with `def` are public; `defp` functions are private to their module.
 
-Loading canonicalizes absolute paths, sorts dependency visits, loads shared dependencies once, and rejects missing/invalid files, import cycles, duplicate module names, duplicate functions and imported entry points. Builtin module names `IO`, `List`, `Map`, `String`, `Integer`, `Float`, `File`, `System`, `Time`, `Process`, `Supervisor` and `Server` are reserved, for modules and for type names. The entire reachable graph is type-checked before an executable is written. Semantic errors identify the defining file; import errors retain the import chain. Unreachable files outside the graph are not compiled.
+Loading canonicalizes absolute paths, sorts dependency visits, loads shared dependencies once, and rejects missing/invalid files, import cycles, duplicate module names, duplicate functions and imported entry points. The library's module names, such as `IO`, `List`, `Map`, `String`, `Integer`, `Float`, `File`, `System`, `Time`, `Process`, `Supervisor`, `Server`, `Enum` and `Date`, are reserved (`reserved module name String`), except for the modules that are moving to packages, below. The entire reachable graph is type-checked before an executable is written. Semantic errors identify the defining file; import errors retain the import chain. Unreachable files outside the graph are not compiled.
 
 Each function keeps its source file for runtime errors and frames. The compiler writes the executable itself, with the runtime it carries: building a project downloads no runtime and needs no other toolchain. Output is staged beside its destination and replaced only after successful compilation.
 
-Run `alchem check examples/system`, `alchem build -o system examples/system`, then `./system` (`system.exe` on Windows). The example imports a typed actor worker and uses supervision, immutable messages and orderly shutdown.
+Run `alchem check examples/system/main.alc`, `alchem build -o system examples/system/main.alc`, then `./system` (`system.exe` on Windows). The example imports a typed actor worker and uses supervision, immutable messages and orderly shutdown.
 
 ## Module contents
 
@@ -28,13 +36,13 @@ After its imports a module may declare, in any order, `struct` and `type` declar
 
 An import may name a file inside a versioned package instead of a relative path:
 
-```elixir
+```elixir fragment
 import "github.com/example/mathlib@v1.2.0/lib/math.alc"
 ```
 
 The text before `@` is the package path, the version is an exact tag, and the rest is the file inside the package. `alchem` fetches packages itself, with no Go installed, by the Go module proxy protocol: they come from the configured `GOPROXY` (`https://proxy.golang.org` by default), are verified against the Go checksum database, are kept in alchem's own cache (a package already in the Go module cache is taken from there), and honour `GOPRIVATE` and related settings for private hosts. A package needs no `go.mod`.
 
-Files inside a package import each other with ordinary relative paths, which may not leave the package directory. One program may use only one version of a package; two different versions are the compile error `conflicting versions`. `alchem check` and `alchem build` contact the network only when a program has remote imports or `require` lines whose modules are not already cached.
+Files inside a package import each other with ordinary relative paths, which may not leave the package directory. One program may use only one version of a package; two different versions are the compile error `conflicting versions`. `alchem check`, `alchem build` and `alchem run` contact the network only when a program has remote imports whose packages are not already cached.
 
 ### Private repositories
 
@@ -46,18 +54,15 @@ export ALCHEM_PRIVATE='github.com/owner/*,git.example.com'
 
 A matching package is fetched with git from its own host, using the credentials git already has, and nothing about it (its name included) is sent to the public Go proxy or checksum database. The patterns are added to Go's `GOPRIVATE`, which works as well when it is already set. Without either, a private package fails at the checksum lookup, and the error says which pattern to set.
 
-### Documentation and programs of a package
+### Documentation of a package
 
-The commands that take a file take a package path too, written as an import writes it:
+`alchem doc` takes a package path, written as an import writes it:
 
 ```sh
 alchem doc github.com/example/mathlib@v1.2.0/lib/math.alc
-alchem run github.com/example/mathlib@v1.2.0/tools/table.alc -- 12
-alchem build github.com/example/mathlib@v1.2.0/tools/table.alc
-alchem check github.com/example/mathlib@v1.2.0/lib/math.alc
 ```
 
-`doc` shows the file's `@moduledoc`, `@doc` and `@typedoc` text. `run`, `build` and `check` treat the file as the entry: its imports stay inside its package, the executable `build` makes goes in the current directory, and no lock file is kept, since the version asked for fixes the content.
+It shows the file's `@moduledoc`, `@doc` and `@typedoc` text. `run`, `build` and `check` take a file of the project and read a package path as a local path: to run a program a package carries, import its module from a file of your own.
 
 Inside a project, `alchem doc Math`, `alchem doc Math.double` and `alchem doc --search text` also cover the project's own `.alc` files and the packages they import, each result naming the file it came from. A package is read from the module cache only, so it appears once a `check`, `build` or `run` has fetched it; looking something up never contacts the network. When the project imports a module that takes the place of a library module of the same name, such as `DiskStore` or `WebSocket` from a package, these show the imported module, since that is the one the program is built with; outside such a project they show the library's.
 
@@ -71,9 +76,9 @@ In any module, this names the oldest Alchem release the file works with. An olde
 
 ### Library modules that are moving to packages
 
-The library keeps what a package could not build for itself: the language's own types, processes, files, the network, JSON and the like. Modules that need none of that are moving to [alchem-packages](https://github.com/SmithOperatingSolutions/alchem-packages), where they are released on their own schedule:
+The library keeps what a package could not build for itself: the language's own types, processes, files, the network, JSON and the like. Modules that need none of that are moving to [alchem-packages](https://github.com/SmithOperatingSolutions/alchem-packages), where they are released on their own schedule. The builtins were announced to go in v0.4.0 and are still in the library:
 
-| Builtin, until v0.4.0 | Package file | Module |
+| Builtin | Package file | Module |
 | --- | --- | --- |
 | `DiskStore` | `disk_store/disk_store.alc` | `DiskStore`, same functions; the type is `DiskStore.Store` |
 | `Crypto.hash_password`, `Crypto.verify_password` | `password/password.alc` | `Password.hash`, `Password.verify` |
@@ -91,14 +96,14 @@ The WebSocket package differs from the builtin in three ways, each because it is
 
 What made these packages possible is in the library for any package to use: `HTTP.take_over` gives a handler its request's connection as a TCP socket, `TCP.connect_tls` opens an encrypted one, and a function may be [defined for arguments of several types](language-spec.md#functions-for-arguments-of-several-types).
 
-A module may name its functions `put`, `get`, `has_key`, `length`, `map`, `filter`, `reduce`, `prepend` and `concat`, which bare calls otherwise give to the oldest builtins. Inside such a module a bare call means its own function, and the builtin is written `Map.put`, `Enum.map` and so on.
+A module may name its functions `put`, `get`, `has_key`, `map`, `filter`, `reduce`, `prepend` and `concat`. Inside such a module a bare call means its own function; without one a bare call is refused, since the library's are written `Map.put`, `Enum.map` and so on (`map/2 is no function of Elixir: write Enum.map(enumerable, fun)`).
 
 ## Lock file
 
 A program that uses remote packages gets an `alchem.lock` beside its entry file. It records the content hash of each remote package. Commit it.
 
 - A remote package whose fetched content differs from its locked hash fails with `module@version does not match alchem.lock`.
-- New entries are added, and entries no longer used are removed, whenever `check` or `build` runs.
-- `--locked` on `check` or `build` writes nothing and fails if the lock lacks an entry the program needs. Use it in CI.
+- New entries are added, and entries no longer used are removed, whenever `check`, `build` or `run` runs; a program with no remote import left has its lock file removed.
+- `--locked` on `check`, `build` or `run` writes nothing and fails if the lock lacks an entry the program needs (`alchem.lock has no entry for module@version; run without --locked to update it`). Use it in CI.
 
 The lock pins content, not just versions, so it also protects packages from hosts outside the Go checksum database (`GONOSUMDB`, `GOPRIVATE`).

@@ -6,7 +6,7 @@ Thank you for helping with Alchem. Issues and pull requests are welcome.
 
 For a bug, open an issue with the program, the command, what you expected and what happened, and the output of `alchem version`. For a larger change, such as new syntax or a new library module, open an issue first so the design can be agreed before the work.
 
-[docs/architecture.md](docs/architecture.md) explains how the compiler is put together, and [docs/roadmap.md](docs/roadmap.md) lists what is planned.
+[docs/architecture.md](docs/architecture.md) explains how the compiler is put together, [docs/roadmap.md](docs/roadmap.md) is the record of what was done, and [docs/elixir-parity.md](docs/elixir-parity.md) lists what is left. [AGENTS.md](AGENTS.md) is the short form of this page for coding agents.
 
 ## Development
 
@@ -18,8 +18,7 @@ cd native && python3 scripts/verify-quick.py
 
 [native/docs/testing.md](native/docs/testing.md) says which check to run where.
 
-The reference pages under `docs/` are written by the native compiler's
-`alchem docs` from `native/spec/guide.json`, and its `commands` gate checks
+The reference pages under `docs/` are written by `alchem docs` from `native/spec/guide.json`, and its `commands` gate checks
 them:
 
 ```bash

@@ -33,7 +33,7 @@ cannot establish a generated-code advantage: the executable contents are equal.
 The compile timings also reflect different JSON implementations and allocation
 patterns, not just Go versus Rust.
 
-Reproduce from repository root after toolchain/dependency setup:
+The measurements were reproduced at that revision with these commands; `implementations/go`, `implementations/rust` and `scripts/benchmark-local.py` have since been removed, so they no longer run:
 
 ```sh
 mkdir -p /tmp/alchem-native-bench
@@ -46,6 +46,6 @@ The script requires Linux/Python, `cc` for the RSS helper, and the prebuilt
 compiler paths. It validates native exit results and equality of emitted bytes.
 It does not measure compiler build time or in-process instruction throughput.
 
-Self-hosting performance has not been measured. The Alchem-written arithmetic
-frontend is now testable, but an Alchem-written compiler/output writer and A2/A3
-self-rebuilds are still missing. See [the readiness gates and protocol](self-hosting-benchmarks.md).
+At that date self-hosting performance had not been measured. The Alchem-written arithmetic
+frontend was testable, but an Alchem-written compiler/output writer and A2/A3
+self-rebuilds were still missing. See [the readiness gates and protocol](self-hosting-benchmarks.md).

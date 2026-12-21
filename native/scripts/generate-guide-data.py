@@ -7,8 +7,10 @@ normal builds.
     generate-guide-data.py [--check]
     generate-guide-data.py --from PINNED
 
-spec/guide.json is written by hand: the commands with their flags and
-usage, the differences from Elixir, the syntax topics, the library's
+spec/guide.json is written by hand: the commands with their usage and
+their flags (name, default, summary, and the kind of value one takes:
+string, int, uint, float, duration, or none for a flag that is on or off),
+the differences from Elixir, the syntax topics, the library's
 modules and functions with their documentation, the examples each group of
 modules is introduced with, the agents agent-install knows, and the texts
 of the first program, the skill and the note of a generated file. It was
@@ -86,9 +88,18 @@ def collected(pinned):
 
     guide = json.loads(said('agent-guide', '--json')[0])
     guide_text = said('agent-guide')[0]
-    commands = [(c['name'], c['usage'], c['summary'],
-                 [(f['name'], f.get('default', ''), f['summary']) for f in c.get('flags', [])],
-                 said(c['name'], '-h')[1]) for c in guide['commands']]
+    def kinds(usage):
+        found = {}
+        for line in usage.split('\n'):
+            if line.startswith('  -'):
+                words = line.strip().split(' ')
+                found[words[0].lstrip('-')] = words[1] if len(words) > 1 else ''
+        return found
+    commands = []
+    for c in guide['commands']:
+        kind = kinds(said(c['name'], '-h')[1])
+        commands.append((c['name'], c['usage'], c['summary'],
+                         [(f['name'], f.get('default', ''), f['summary'], kind.get(f['name'], '')) for f in c.get('flags', [])]))
     topics = [(t['name'], t['group'], t['summary'], t['notes'] or [], t.get('see') or [],
                [(e['title'], e['source']) for e in t['examples'] or []]) for t in json.loads(said('syntax', '--json')[0])]
     modules, functions, groups = [], [], []
@@ -141,10 +152,25 @@ def collected(pinned):
     }
 
 
+def usage(name, line, summary, flags):
+    """What a command prints for -h, for alchem help NAME and after a flag
+    it does not take: how it is called, what it does and its flags, each
+    with the kind of value it takes and its default. The flags a command
+    reads are the ones written here (flags_of in tools/alchem-guide.alc)."""
+    text = f'usage: {line}\n\n{summary}\n'
+    if flags:
+        text += '\noptions:\n'
+    for flag, default, said, kind in flags:
+        shown = f'"{default}"' if kind == 'string' else default
+        text += f'  -{flag}' + (f' {kind}' if kind else '') + f'\n    \t{said}' + (f' (default {shown})' if default else '') + '\n'
+    return text
+
+
 def data(source):
     """The tables of the module, from what spec/guide.json holds."""
     tables = {
-        'commands': table(source['commands']),
+        'commands': table([(name, line, summary, [flag[:3] for flag in flags], usage(name, line, summary, flags))
+                           for name, line, summary, flags in source['commands']]),
         'differences': table([(line,) for line in source['differences']]),
         'topics': table(source['topics']),
         'modules': table(source['modules']),

@@ -49,7 +49,11 @@ READS=[[],['help'],['-h'],['--help'],['nope'],['help','syntax'],
     ['doc','--group','text'],['doc','--group','files-and-system'],['doc','--group','Files and system','--json'],['doc','--group','nope'],['doc','--group','text','Enum'],['doc','--search','split'],['doc','--search','split','--json'],['doc','--search','zzzq'],['doc','--search','zzzq','--json'],['doc','--search',' '],['doc','--search','<'],['doc','--search','case'],['doc','--search','ENUM.MAP'],['doc','a','b'],['doc','-h'],['doc','Enum','--json'],['doc','-search'],['doc','-group=text'],
     ['agent-guide'],['agent-guide','--json'],['agent-guide','x'],['agent-guide','-h'],['agent-guide','-json=x'],
     ['agent-install','--list'],['agent-install','--list','--json'],['agent-install'],['agent-install','nope'],['agent-install','a','b'],['agent-install','--scope','zz','claude'],['agent-install','--scope','user','cursor'],['agent-install','-h'],
-    ['docs','-h'],['docs','-zz'],['version','x'],['version','-h'],['version','-zz']]
+    ['docs','-h'],['docs','-zz'],['version','x'],['version','-h'],['version','-zz'],
+    # alchem help COMMAND is what COMMAND -h prints, of every command; the
+    # commands that read their own arguments answer -h and a flag of none
+    # as the rest do.
+    ['help','fmt'],['help','test'],['help','nope'],['help','fmt','x'],['fmt','-h'],['fmt','-zz'],['test','-h'],['test','-zz'],['test','-cover-functions'],['lsp','-h'],['lsp','-zz'],['alx','-h']]
 BLOCK='<!-- BEGIN alchem agent guide -->\nold text\n<!-- END alchem agent guide -->\n'
 # The flags of build, run, check and new, and what each says before it
 # builds anything: no command line here needs a compiler to answer.
@@ -418,13 +422,14 @@ READ_FLAGS={'build':{'json','locked','o','target'},'run':{'locked'}}
 
 def help_true():
     """What spec/guide.json says of the commands that is not so: a flag of
-    build or run that alchem does not read, or a word of the Go toolchain."""
+    build or run that alchem does not read, or a word of the Go toolchain.
+    (harness/check_docs.py asks alchem itself for every command and flag.)"""
     guide=json.loads((ROOT/'spec/guide.json').read_text())
     wrong=[]
-    for name,usage,summary,flags,said in guide['commands']:
+    for name,usage,summary,flags in guide['commands']:
         if name in READ_FLAGS and {f[0] for f in flags}!=READ_FLAGS[name]:
             wrong.append(f'{name} lists {sorted(f[0] for f in flags)}, reads {sorted(READ_FLAGS[name])}')
-        for text in [summary,said]+[f[2] for f in flags]:
+        for text in [usage,summary]+[f[2] for f in flags]:
             if ' Go ' in f' {text} ' or 'GOOS' in text or 'Go toolchain' in text:
                 wrong.append(f'{name}: {text.strip()[:80]}')
     return wrong

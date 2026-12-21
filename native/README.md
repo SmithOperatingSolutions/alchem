@@ -2,7 +2,7 @@
 
 A compiler for Alchem written in Alchem. It builds native executables for
 Linux x86-64 and Windows x64, and for Linux ARM64 and macOS by translating
-each function, without Go, a C compiler or LLVM in the compilation path. It compiles itself: the
+each function, with no C compiler, assembler, linker or LLVM in the compilation path. It compiles itself: the
 compiler it builds from its own source builds the same bytes again
 (A1 = A2 = A3). Alchem is self-hosted: the compiler is built by its previous release.
 
@@ -13,7 +13,7 @@ from Elixir, the gates' lists and `docs/elixir-parity.md` say so and why.
 ## Build and run
 
 Requires Linux x86-64 and Python 3 ([mise](https://mise.jdx.dev) installs
-the one of the repository's `mise.toml`), and neither Go nor Rust. From this directory:
+the one of the repository's `mise.toml`), and nothing else. From this directory:
 
 ```sh
 mise install python
@@ -52,7 +52,7 @@ steps:
 
 1. Merge what gives the compiler the new thing, in source the pinned
    compiler still compiles. Run *Native compiler release* on `main` with
-   the next tag (`native-compiler-2`) and `publish` set.
+   the next tag (`native-compiler-6` after `native-compiler-5`) and `publish` set.
 2. In the change that uses the new thing, set `release` in
    `pinned-compiler.json` to that tag and `sha256` to the sums of the
    release's `SHA256SUMS`.
@@ -147,8 +147,7 @@ bash scripts/linux-container.sh python3 scripts/verify-derived.py --write   # re
 ```
 
 Some gates need ptrace permission for fault injection and register
-measurements; a skip is not a pass. Neither a build nor the gates need Go or
-Rust.
+measurements; a skip is not a pass.
 
 ## Documents
 
@@ -157,6 +156,13 @@ Rust.
   processes, every profile of the language, and the differences that remain.
 - [Benchmarks](docs/benchmarks.md) and [self-hosting
   measurements](docs/self-hosting-benchmarks.md).
+- Design notes: [carrying fields through a rescue](docs/rescue-fields.md)
+  and [inferring shared parameter types](docs/shared-type-variables.md).
+- Records of the early native work, each under a note of its date:
+  [core modules](docs/core-modules.md), [the profile
+  inventory](docs/compiler-profile-inventory.md), [the experiment
+  matrix](docs/experiment-matrix.md) and [the frontend
+  boundaries](docs/frontend-boundaries.md).
 
 ## License
 
