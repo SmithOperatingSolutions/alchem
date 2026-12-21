@@ -15,5 +15,8 @@ Follow [CONTRIBUTING.md](CONTRIBUTING.md) and the
   `native/scripts/generate-elixir-programs.py`.
 - Apply the [formatter standard](native/docs/testing.md#formatter-checks) to
   parsing and formatting changes. Test the original and formatted program.
+- Apply the [documentation standard](native/docs/testing.md#documentation-checks)
+  to any change of behaviour, help text or pages. Run the program a
+  sentence describes before writing the sentence.
 - Run the relevant checks in [the testing guide](native/docs/testing.md).
   Report which checks passed, failed, or were skipped.

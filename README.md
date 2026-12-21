@@ -236,6 +236,8 @@ Define behavior and acceptance criteria; write failing tests first; implement th
 
 A formatter change must preserve validity and meaning and settle in one pass. Check the parsed structure and run formatted programs against their expected output and exit status. Cover both flat and multiline layouts. See the [formatter checks](native/docs/testing.md#formatter-checks).
 
+Documentation must say what `alchem` does. A change to behaviour updates its explanation in the same pull request; every example is run, the help is checked against the commands and flags `alchem` takes, and a statement of the syntax topics comes with the program that shows it. See the [documentation checks](native/docs/testing.md#documentation-checks).
+
 See [architecture](docs/architecture.md), [language specification](docs/language-spec.md), and [roadmap](docs/roadmap.md).
 
 ## License

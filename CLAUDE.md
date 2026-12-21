@@ -18,6 +18,13 @@ Follow the [formatter checks](native/docs/testing.md#formatter-checks). A
 formatted program must remain valid, keep its meaning and settle in one pass.
 Test the original spelling independently and cover flat and wrapped layouts.
 
+## Documentation correctness
+
+Follow the [documentation checks](native/docs/testing.md#documentation-checks). A
+change to behaviour changes its explanation in the same pull request. Every
+example runs, the help names what the command takes, and a statement comes
+with the program that shows it.
+
 ## Zero attribution
 
 Nothing produced in this repository may identify an AI assistant as its author or source.
