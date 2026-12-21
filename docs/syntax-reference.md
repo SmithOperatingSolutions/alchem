@@ -22,10 +22,11 @@ One section per topic of `alchem syntax`. Every example is compiled and run by t
 
 ## program
 
-A file holds a module, or several as Elixir's do; the entry module has a main function.
+A .alc file holds a module, or several as Elixir's do, and the entry module has a main function; a .exs file is an Elixir script.
 
 - Each top-level defmodule has an uppercase name; the modules of one file name each other freely, and the file runs as the one that defines main.
-- The entry module has exactly one main/0; imported modules have none.
+- A program's entry module defines main/0, which alchem run and alchem build start from; without one they report missing main/0.
+- A file ending in .exs is a script, as Elixir runs one: its statements run from the top, after any modules it defines, with no main. alchem file.exs runs it, and alchem fmt formats it.
 - alchem build main.alc compiles to a native executable; alchem check only reports errors.
 - The whole file is type-checked before anything runs, including unused functions.
 
@@ -43,18 +44,30 @@ defmodule Hello do
 end
 ```
 
+Example: a script
+
+```elixir
+defmodule Greeter do
+  def greeting(name), do: "hello, #{name}"
+end
+
+IO.puts(Greeter.greeting("world"))
+```
+
 See also: alchem syntax functions, alchem syntax modules, alchem syntax tests
 
 ## values
 
-Integers, floats, booleans and strings.
+Integers, floats, booleans, nil and strings.
 
-- integer is signed 64-bit and overflow fails at run time; float is 64-bit. A value given the type BigInt is an integer of any size: BigInt.new(2) ** 100, total: BigInt = 0.
+- integer is signed 64-bit and a result outside it fails at run time with integer overflow; float is 64-bit.
+- A value given the type BigInt is an integer of any size: BigInt.new(2) ** 100, total: BigInt = 0. An integer literal too large for 64 bits, in any base, is a BigInt. See alchem doc BigInt.
 - The operands choose the arithmetic. With two integers, total: BigInt = a * b checks the product in 64 bits before converting it. Use BigInt.new(a) * b to multiply with BigInt.
 - A float literal needs digits on both sides of the point: 1.0, not 1.
 - An integer meets a float as a float, as in Elixir: 1 + 1.5 is 2.5, and 7 / 2 is 3.5. div(7, 2) is the integer quotient; round and trunc give integers back.
 - A float in interpolation or to_string is its shortest text, in exponent form when that is shorter: 1000.0 is "1.0e3" and 1250.0 is "1250.0". inspect keeps plain digits.
-- There is no nil: use option and result. Atoms are a type of their own (see atoms).
+- nil is a value, as in Elixir: a key a map lacks, a search that finds nothing and an if without else whose condition fails give nil. is_nil(value) and value == nil test for it.
+- true, false and nil are atoms, as in Elixir: true == :true. A value that may be nil has the type option[T] (see option-result).
 
 Example: literals
 
@@ -63,48 +76,71 @@ count = 42
 price = 9.5
 ready = true
 name = "ada"
+missing = nil
 assert(count + 1 == 43)
 assert(price * 2.0 == 19.0)
 assert(ready and name == "ada")
-assert(Float.from_integer(count) + 0.5 == 42.5)
+assert(count + 0.5 == 42.5)
+assert(is_nil(missing) and is_atom(ready))
 ```
 
-See also: alchem syntax operators, alchem syntax strings, alchem syntax option-result
+Example: integers past 64 bits
+
+```elixir
+big = BigInt.new(2) ** 100
+assert(inspect(big) == "1267650600228229401496703205376")
+total: BigInt = 9223372036854775807
+assert(total + 1 == 9223372036854775808)
+assert(0xFFFFFFFFFFFFFFFFFF == BigInt.new(2) ** 72 - 1)
+```
+
+See also: alchem syntax operators, alchem syntax strings, alchem syntax option-result, alchem syntax atoms, alchem doc BigInt
 
 ## bindings
 
-name = expression binds a name once; bindings are immutable.
+name = expression binds a name; binding it again gives it a new value.
 
-- A name cannot be rebound or shadowed in the same function: pick a new name.
-- An annotation gives the type where the value alone does not: xs: list[integer] = [].
-- Bindings made inside a branch do not escape it.
+- A name may be bound again, as in Elixir: count = count + 1 gives count a new value from there on. A value itself never changes.
+- An annotation states a type: total: BigInt = 0, missing: option[integer] = nil. An empty list or map with no annotation takes its type from how it is used.
+- A name bound inside a branch is not seen after it; the branch's value is what leaves it.
 - The left side may be a pattern (see patterns).
 
 Example: bindings and annotations
 
 ```elixir
 total = 2 + 3 * 4
-doubled = total * 2
+total = total * 2
 empty: list[string] = []
-missing: option[integer] = none
-assert(doubled == 28)
+missing: option[integer] = nil
+assert(total == 28)
 assert(length(empty) == 0)
-assert(missing == none)
+assert(missing == nil)
+label = if total > 20 do
+  size = "large"
+  size
+else
+  "small"
+end
+assert(label == "large")
 ```
 
 See also: alchem syntax patterns, alchem syntax values
 
 ## operators
 
-Arithmetic, comparison, boolean, string and list operators.
+Arithmetic, comparison, boolean, string, list and bitwise operators.
 
 - Arithmetic: + - * on numbers, an integer with a float giving a float; / always gives a float, as Elixir's; div is the integer quotient; % and rem are integer remainder; ** is power.
-- Comparison: == != < <= > >=. == compares lists, tuples, maps, structs and sum types structurally.
-- Boolean: and, or, not (also && || !); operands must be booleans.
-- Strings: <> concatenates; text =~ ~r/pattern/ tests a regular expression.
+- ** groups from the right, 2 ** 3 ** 2 being 2 ** 9, where Elixir groups it from the left: write the parentheses.
+- Comparison: == != < <= > >=, and === and !==, which tell 1 from 1.0. == compares lists, tuples, maps, structs and sum types structurally. The two sides of < <= > >= are numbers, or values of one type.
+- and, or and not take a boolean on the left, as Elixir's do, and raise BadBooleanError for another value.
+- &&, || and ! take any value, as Elixir's do: nil and false count as false and every other value as true. a || b is a when a counts as true, else b; a && b is a when a counts as false, else b. if, unless and cond test their conditions the same way.
+- Strings: <> concatenates; text =~ ~r/pattern/ tests a regular expression, and text =~ "part" tests whether the text contains a part.
 - Lists: ++ concatenates, -- removes, value in enumerable tests membership and value not in enumerable its absence.
 - first..last is an inclusive range; first..last//step sets the step.
 - |> passes the left value as the first argument of the call on the right.
+- Bitwise: &&&, |||, <<<, >>> and ~~~ work on integers with no import, and Bitwise.bxor is exclusive or.
+- With a BigInt operand, + - * div rem ** the comparisons and the bitwise operators work on integers of any size, and an integer beside a BigInt is made one.
 
 Example: operators
 
@@ -112,26 +148,52 @@ Example: operators
 assert(div(7, 2) == 3 and 7 % 2 == 1 and 7 / 2 == 3.5)
 assert(2 ** 10 == 1024)
 assert(7.0 / 2.0 == 3.5)
+assert(1 == 1.0 and 1 !== 1.0)
 assert("al" <> "chem" == "alchem")
 assert([1, 2] ++ [3] == [1, 2, 3])
 assert([1, 2, 3, 2] -- [2] == [1, 3, 2])
 assert(2 in [1, 2, 3] and 5 not in 1..3)
 assert("order 42" =~ ~r/\d+/)
 assert({1, "a"} == {1, "a"})
+assert((5 &&& 3) == 1 and (1 <<< 4) == 16)
 ```
 
-See also: alchem syntax pipes, alchem syntax ranges, alchem syntax strings
+Example: any value as a condition
+
+```elixir
+name = nil
+shown = name || "anonymous"
+assert(shown == "anonymous")
+assert((1 && "yes") == "yes")
+assert(!nil and !false and !!0)
+size = if shown, do: String.length(shown), else: 0
+assert(size == 9)
+```
+
+Example: BigInt operands
+
+```elixir
+big = BigInt.new(2) ** 64
+assert(big + 1 == 18446744073709551617)
+assert(rem(big, 1000) == 616 and div(big, big) == 1)
+assert(big > 9223372036854775807)
+assert((big >>> 60) == 16 and (big &&& 1) == 0)
+```
+
+See also: alchem syntax pipes, alchem syntax ranges, alchem syntax strings, alchem syntax values, alchem doc BigInt
 
 ## strings
 
 UTF-8 text with interpolation, heredocs and the String module.
 
-- "#{expression}" interpolates a string, integer, float or boolean; write \#{ for the literal characters.
+- "#{expression}" interpolates a string, integer, BigInt, float, boolean or atom, and writes nothing for a value that is nil; write \#{ for the literal characters.
 - Escapes, as Elixir's: \n, \t, \r, \e (escape), \s (space), \a, \b, \d (delete), \f, \v, \0, \\, \", \xHH for a byte, and \uHHHH or \u{H...} for a Unicode code point, as in "caf\u{e9}"; a backslash before any other character stands for that character. A string may be written over several lines.
 - A heredoc starts with """ at the end of a line and ends at the next line that begins with """; the indentation of the closing quotes is removed from every line. What follows the closing quotes continues the expression, so a heredoc can be an argument, closed with """).
 - A heredoc has escapes and #{...} interpolation, as a string does; ~S""" starts one that is taken literally, as documentation with examples usually is.
-- inspect(value) renders any value as text; to_string renders the four primitive types.
+- inspect(value) renders any value as Elixir writes it; to_string renders a string, a number, a boolean or an atom.
 - <<104, 105>> is a string of the bytes written, as in Elixir: each integer gives its low byte, and a string joins as it is, a literal or any string written value::binary. inspect writes a string that is not printable text so, <<97, 0, 255>>.
+- A pattern <<first, rest::binary>> takes a string apart by bytes.
+- inspect writes a list of printable code points as a charlist, ~c"hi", as Elixir does: [104, 105] and ~c"hi" are the same list.
 
 Example: interpolation and concatenation
 
@@ -142,6 +204,7 @@ line = "#{name} is #{age}"
 assert(line == "ada is 36")
 assert(String.upcase(name) <> "!" == "ADA!")
 assert(inspect([1, 2]) == "[1, 2]")
+assert("#{:ok} #{1.5} #{true}" == "ok 1.5 true")
 ```
 
 Example: heredoc
@@ -162,6 +225,8 @@ assert(<<104, 105>> == "hi")
 assert(<<name::binary, 0>> == "hi\x00")
 assert(<<256 + 33>> == "!")
 assert(inspect(<<97, 0>>) == "<<97, 0>>")
+<<first, rest::binary>> = name
+assert(first == 104 and rest == "i")
 ```
 
 See also: alchem syntax sigils, alchem doc String, alchem doc Regex
@@ -204,18 +269,19 @@ See also: alchem syntax doctests, alchem syntax strings
 
 ## functions
 
-def name(parameter: type): result do ... end.
+def name(parameter: type): result do ... end; the types may be left out where the uses give them.
 
-- Parameters carry types; the result type follows the parentheses and may be left out when a first clause or the body fixes it.
+- A parameter may carry a type, and the result type follows the parentheses: def area(width: float, height: float): float. Where they are left out, as Elixir writes a function, the types come from the body and the calls.
 - The last expression is the result; return value leaves early.
 - defp defines a function private to its module.
-- A function that returns nothing omits the result type.
-- Names may end in ? or !. Recursion is the loop; Process.loop and Enum cover the rest.
-- A function may be named put, get, has_key, length, map, filter, reduce, prepend or concat, as library functions are. In the module that defines it a bare call then means that function, and the builtin is written Map.put, Enum.map and so on; in other modules it is called Module.put and the bare name keeps its meaning.
-- &name refers to a named function as a value.
-- name: type \\ value gives a trailing parameter a default, which a call may leave out. The value is a constant: literals, lists, tuples and maps of them, none, some(...), ok(...) or error(...).
+- A function whose last expression is IO.puts or another call with no value of its own gives :ok.
+- Names may end in ? or !. Recursion is the loop; Enum and Stream cover the rest.
+- A function may have the name of a Kernel function such as length. In its module a bare call then means that function, and Kernel.length is the builtin.
+- &name/arity refers to a named function as a value; &name does too where one arity is defined.
+- name \\ value gives a trailing parameter a default, which a call may leave out. The value is a constant: literals, lists, tuples and maps of them, none, some(...), ok(...) or error(...).
 - Definitions of one name with different numbers of parameters are different functions: size/1 and size/2. A call takes the one its number of arguments fits.
 - A function may also be defined for arguments of different types: def show(n: integer) and def show(text: string) are two forms of show/1, each with its own body and result type, and a call takes the first form its arguments fit. A reference, &show/1, is the form the expected function type names.
+- One line: def name(parameters), do: expression.
 
 Example: definitions and calls
 
@@ -232,6 +298,8 @@ defmodule Example do
     "non-negative"
   end
 
+  def shout(text), do: String.upcase(text) <> "!"
+
   defp double(n: integer): integer do
     n * 2
   end
@@ -239,7 +307,8 @@ defmodule Example do
   def main() do
     assert(area(2.0, 3.0) == 6.0)
     assert(sign(-1) == "negative")
-    assert(Enum.map([1, 2], &double) == [2, 4])
+    assert(shout("hi") == "HI!")
+    assert(Enum.map([1, 2], &double/1) == [2, 4])
   end
 end
 ```
@@ -270,7 +339,7 @@ Several definitions of one function, chosen by pattern and guard.
 - The first clause gives the types; later clauses may leave them out.
 - when adds a guard, a boolean expression over the parameters.
 - Clauses of one function must be adjacent and have the same number of parameters; a definition with another number of parameters is another function, as in Elixir: area/1 and area/2.
-- Together the clauses must cover every input: end with a catch-all when guards leave gaps.
+- A call that no clause takes fails when it runs, with no function clause matching, as Elixir's FunctionClauseError says; end with a catch-all where every input must be answered.
 
 Example: pattern-matching clauses
 
@@ -309,13 +378,13 @@ See also: alchem syntax patterns, alchem syntax functions
 
 fn x -> body end, captures with &, and closures.
 
-- fn x, y -> body end takes its types from where it is used: an argument, an annotated binding or a return.
-- Where nothing gives the types, annotate: fn(x: integer): integer do x + 1 end.
-- &(&1 + &2) and &String.length(&1) are short forms; &name refers to a named function.
+- fn x, y -> body end takes its types from where it is used: an argument, an annotated binding, a return, or its own calls.
+- The types may be written: fn(x: integer): integer do x + 1 end.
+- &(&1 + &2) and &String.length(&1) are short forms; &name/arity refers to a named function and &Module.name/arity to a library function.
 - A parameter may be a pattern: fn {key, value} -> ... end.
-- With clauses on the lines after fn, each pattern -> body with an optional guard, the function takes one argument and tries them in order; match a tuple for several values.
-- A function value is called like a function, f(1), or as in Elixir, f.(1). Its type is fn[argument, ..., result].
-- Functions capture the bindings around them, which never change.
+- With clauses on the lines after fn, each pattern -> body with an optional guard, the function tries them in order, and a value no clause takes raises FunctionClauseError.
+- A function value is called with a dot, f.(1), as in Elixir; f(1) calls it too where no function of that name is defined. Its type is fn[argument, ..., result].
+- A function captures the values of the names around it as they are when it is made.
 
 Example: function values
 
@@ -364,7 +433,7 @@ Lowercase type names are type variables.
 - A function is generic in the type variables of its parameters; each call picks the types.
 - Inside the function a type variable's values can be passed, stored, returned and compared, but not used in arithmetic.
 - Structs and sum types take parameters in brackets: struct Pair[a, b], type Tree[t].
-- A misspelled type name is therefore read as a type variable and reported where the value is first used.
+- A misspelled type name is therefore read as a type variable, and a mistake shows only where a value of it is used as some other type.
 
 Example: a generic function and type
 
@@ -401,10 +470,11 @@ See also: alchem syntax functions, alchem syntax structs, alchem syntax sum-type
 
 if condition do ... else ... end, as a statement or a value.
 
-- The condition must be a boolean; there is no truthiness.
-- As a value both branches must end in the same type, and else is required.
+- The condition is any value, as in Elixir: nil and false take the else branch and every other value, 0 and "" too, the first.
+- As a value, an if bound to a name or ending a function may leave out else, and is nil when the condition fails. Inside a larger expression, such as a call's argument, write the else.
+- The branches may end in different types where the if is bound to a name; a function with a written result type gives that type from both.
 - There is no else if: nest, or use cond.
-- unless condition do ... end runs its body when the condition is false; it may have an else and be used as a value.
+- unless condition do ... end runs its body when the condition fails; it may have an else and be used as a value.
 - On one line: if condition, do: value, else: value, and the same for unless.
 
 Example: statement and value
@@ -418,6 +488,9 @@ if count > 2 do
 else
   IO.puts("few")
 end
+found = Enum.find([1, 2, 3], fn n -> n > 5 end)
+shown = if found do "found" else "nothing" end
+assert(shown == "nothing")
 ```
 
 Example: unless
@@ -438,6 +511,8 @@ n = 1
 noun = if n == 1, do: "item", else: "items"
 assert(noun == "item")
 if n > 0, do: IO.puts("positive")
+extra = if n > 5, do: "more"
+assert(extra == nil)
 ```
 
 See also: alchem syntax cond, alchem syntax case
@@ -448,8 +523,8 @@ Matches a value against patterns, with optional guards.
 
 - Arms are pattern -> body, tried in order; _ matches anything.
 - when adds a guard to an arm.
-- A case over a sum type, option or result must cover every variant or end in a catch-all.
-- As a value every arm must end in the same type.
+- A value no arm takes fails when it runs, with no case clause matching, as Elixir's CaseClauseError says: end with a catch-all where every value must be answered.
+- The arms may end in different types where the case is bound to a name.
 
 Example: matching lists, tuples and results
 
@@ -468,10 +543,15 @@ defmodule Example do
     assert(describe([7]) == "one: 7")
     assert(describe([-1, 2]) == "starts negative")
     parsed = case Integer.parse("42") do
-      ok(n) -> n
-      error(_) -> 0
+      {n, ""} -> n
+      _ -> 0
     end
     assert(parsed == 42)
+    read = case File.read("no-such-file") do
+      {:ok, text} -> text
+      {:error, reason} -> "failed: #{reason}"
+    end
+    assert(read == "failed: enoent")
   end
 end
 ```
@@ -482,7 +562,7 @@ See also: alchem syntax patterns, alchem syntax sum-types, alchem syntax option-
 
 Runs the first branch whose condition is true.
 
-- Arms are condition -> body; end with true -> for the default.
+- Arms are condition -> body; the first whose condition is neither nil nor false runs. End with true -> for the default.
 - Without a default, a cond in which nothing is true fails with no cond clause matched.
 
 Example: cond as a value
@@ -503,10 +583,11 @@ See also: alchem syntax if, alchem syntax case
 
 Destructuring in bindings, case arms, function parameters, fn parameters, with and for.
 
-- Tuples {a, b}; lists [], [a, b], [head | tail]; maps %{"key" => value}; structs %Name{field: value}; sum variants Shape.circle(r); some(x), none, ok(x), error(e).
+- Tuples {a, b}; lists [], [a, b], [head | tail]; maps %{"key" => value} and %{name: value}; structs %Name{field: value}; sum variants Shape.circle(r); {:ok, x}, {:error, e}, :error and nil; strings "prefix" <> rest and <<byte, rest::binary>>.
 - Literals match themselves; _ ignores; ^name matches the value of an existing binding instead of binding.
 - A map or struct pattern matches when the listed keys or fields match; others are ignored.
 - A binding whose pattern does not match fails with pattern match failed.
+- Alchem's own some(x), none, ok(x) and error(e) are patterns too: some(x) takes a value that is not nil and none takes nil, and ok(x) and error(e) take {:ok, x} and {:error, e}.
 
 Example: destructuring
 
@@ -526,6 +607,10 @@ found = case %{"count" => 4} do
   _ -> 0
 end
 assert(found == 4)
+{:ok, value} = Map.fetch(%{"a" => 1}, "a")
+assert(value == 1)
+"order-" <> number = "order-42"
+assert(number == "42")
 ```
 
 See also: alchem syntax case, alchem syntax clauses, alchem syntax with, alchem syntax for
@@ -534,7 +619,7 @@ See also: alchem syntax case, alchem syntax clauses, alchem syntax with, alchem 
 
 value |> function(arguments) passes the value as the first argument.
 
-- Each step is a call; the piped value becomes its first argument.
+- Each step is a call written with its parentheses; the piped value becomes its first argument.
 - then(value, fn) pipes into a function value; tap(value, fn) runs an effect and passes the value on.
 
 Example: a pipeline
@@ -555,27 +640,55 @@ See also: alchem doc Enum, alchem doc Stream
 Chains pattern matches, stopping at the first that fails.
 
 - Each clause is pattern <- expression; bindings are visible to later clauses and the body.
-- Without else, the first value that does not match becomes the result, so error(reason) and none pass straight through.
-- With else, that value is matched against the else arms.
+- Without else, the first value that does not match becomes the result, so {:error, reason}, :error and nil pass straight through. It must fit the type the body gives: a with in a function typed result[T, E], or whose body ends in a call of the same kind, needs no else.
+- With else, that value is matched against the else arms, and one no arm takes fails with no with clause matching.
 
 Example: chaining results
 
 ```elixir
 defmodule Example do
+  def number(text: string): result[integer, string] do
+    case Integer.parse(text) do
+      {n, ""} -> {:ok, n}
+      _ -> {:error, "bad number: " <> text}
+    end
+  end
+
   def parse_point(text: string): result[tuple[integer, integer], string] do
     with [left, right] <- String.split(text, ","),
-         ok(x) <- Integer.parse(left),
-         ok(y) <- Integer.parse(right) do
-      ok({x, y})
+         {:ok, x} <- number(left),
+         {:ok, y} <- number(right) do
+      {:ok, {x, y}}
     else
-      error(reason) -> error("bad number: #{reason}")
-      parts -> error("expected 2 parts, got #{length(parts)}")
+      {:error, reason} -> {:error, reason}
+      parts -> {:error, "expected 2 parts, got #{length(parts)}"}
     end
   end
 
   def main() do
-    assert(parse_point("3,4") == ok({3, 4}))
-    assert(parse_point("3") == error("expected 2 parts, got 1"))
+    assert(parse_point("3,4") == {:ok, {3, 4}})
+    assert(parse_point("3") == {:error, "expected 2 parts, got 1"})
+    assert(parse_point("3,x") == {:error, "bad number: x"})
+  end
+end
+```
+
+Example: without else
+
+```elixir
+defmodule Example do
+  def both(first: string, second: string): result[string, atom] do
+    with {:ok, a} <- File.read(first),
+         {:ok, b} <- File.read(second) do
+      {:ok, a <> b}
+    end
+  end
+
+  def main() do
+    File.write!("a.txt", "one ")
+    File.write!("b.txt", "two")
+    assert(both("a.txt", "b.txt") == {:ok, "one two"})
+    assert(both("a.txt", "missing.txt") == {:error, :enoent})
   end
 end
 ```
@@ -589,7 +702,7 @@ Comprehensions: generators and filters producing a list.
 - for pattern <- enumerable, filter, do: expression — or a do ... end block.
 - Several generators nest; later ones see earlier bindings.
 - Elements that do not match a generator's pattern are skipped.
-- Without an option the result is a list. A body that ends in IO.puts or another call with no value gives :ok for each element, as Elixir's does, but where a list of {} is asked for (list[tuple[]]). One option may follow the generators and filters.
+- Without an option the result is a list. A body that ends in IO.puts or another call with no value of its own gives :ok for each element, as Elixir's does. One option may follow the generators and filters.
 - into: collectable adds the values to a map (from {key, value} tuples), a set, a list or a string; an empty %{} or [] takes its type from the values.
 - uniq: true drops values already produced.
 - reduce: initial takes a do block of accumulator -> body arms; the body's value is the next accumulator and the last one is the result. An empty initial value such as %{} needs a type from an annotation.
@@ -603,7 +716,7 @@ pairs = for x <- [1, 2, 3], y <- [1, 2, 3], x < y do
   {x, y}
 end
 assert(pairs == [{1, 2}, {1, 3}, {2, 3}])
-present = for some(n) <- [some(1), none, some(3)], do: n
+present = for {:ok, n} <- [{:ok, 1}, :error, {:ok, 3}], do: n
 assert(present == [1, 3])
 ```
 
@@ -630,13 +743,16 @@ See also: alchem syntax ranges, alchem syntax patterns, alchem doc Enum
 
 try / rescue / catch / else / after, raise, throw and defexception.
 
-- raise(message) fails the current process with a message; every runtime failure has one.
-- defexception Name do message: string ... end declares an exception, a struct with a message field; raise(%Name{...}) raises it.
-- rescue arms match a failure: e in Name binds the exception, %Name{field: x} matches its fields, and a string literal or a name matches the message of any failure.
+- raise "message" raises a RuntimeError with that message, and raise ArgumentError, "message" an exception of the kind named, as in Elixir. An exception is a struct with a message and its kind's own fields.
+- A runtime failure raises Elixir's exception for it: ArithmeticError, KeyError, MatchError, FunctionClauseError, File.Error and the rest. One that nothing rescues ends the program with status 1, its message and where it was raised.
+- rescue arms match by kind: e in KeyError binds the exception, whose fields are read as e.key and e.message, and Exception.message(e) is its message. A bare name takes any exception, and KeyError alone takes that kind without binding it.
+- defexception [:id, message: "not found"] in a module of its own declares an exception as Elixir does, raised with raise NotFound, id: 7. Inside a module, defexception Name do message: string ... end declares one with typed fields, raised with raise(%Name{...}) and matched with %Name{field: x}.
+- A string literal as a rescue arm matches a failure with that message.
+- A try bound to a name gives one type: its body and its rescue arms end in values of the same type, such as {:ok, value} and {:error, reason}.
 - throw(value) unwinds to the nearest catch arm that takes the value's type; the type comes from the throws in the body, from the arm's pattern, or from value: Type ->.
 - else arms match the body's value when nothing was raised or thrown; a failure in an else arm is not rescued by the same try.
 - after runs on every way out; its value is discarded. return cannot be used inside try.
-- Prefer result and option for expected failures; try is for the unexpected, and throw for leaving a loop early.
+- Prefer {:ok, value} and {:error, reason} for expected failures; try is for the unexpected, and throw for leaving a loop early.
 
 Example: rescuing a failure
 
@@ -644,24 +760,30 @@ Example: rescuing a failure
 defmodule Example do
   def safe_div(a: integer, b: integer): result[integer, string] do
     try do
-      ok(div(a, b))
+      {:ok, div(a, b)}
     rescue
-      "division by zero" -> error("cannot divide by zero")
-      message -> error(message)
+      ArithmeticError -> {:error, "cannot divide by zero"}
     after
       IO.puts("divided")
     end
   end
 
   def main() do
-    assert(safe_div(6, 3) == ok(2))
-    assert(safe_div(1, 0) == error("cannot divide by zero"))
+    assert(safe_div(6, 3) == {:ok, 2})
+    assert(safe_div(1, 0) == {:error, "cannot divide by zero"})
     message = try do
-      raise("boom")
+      raise "boom"
     rescue
-      text -> text
+      e in RuntimeError -> e.message
     end
     assert(message == "boom")
+    key = try do
+      Map.fetch!(%{a: 1}, :b)
+      :found
+    rescue
+      e in KeyError -> e.key
+    end
+    assert(key == :b)
   end
 end
 ```
@@ -701,10 +823,29 @@ defmodule Example do
     rescue
       _ -> 0
     else
-      ok(n) -> n
-      error(_) -> -1
+      {n, _} -> n
+      :error -> -1
     end
     assert(parsed == 12)
+  end
+end
+```
+
+Example: an exception as Elixir declares one
+
+```elixir
+defmodule NotFound do
+  defexception [:id, message: "not found"]
+end
+
+defmodule Example do
+  def main() do
+    found = try do
+      raise NotFound, id: 7
+    rescue
+      e in NotFound -> {e.id, e.message}
+    end
+    assert(found == {7, "not found"})
   end
 end
 ```
@@ -715,9 +856,9 @@ See also: alchem syntax option-result, alchem syntax with
 
 list[T]: immutable, written [1, 2, 3].
 
-- An empty list needs a type from an annotation or its use: xs: list[integer] = [].
+- A list's elements are of one type; integers and floats together make a list of numbers, [1, 2.5]. A list of several types bound to a name, such as [1, "a"], is refused: give its elements one type, a tuple or a sum type.
 - [head | tail] is a pattern; build with [value | list], ++ or Enum.
-- Enum.at(list, index) reads a position from 0 and returns an option; a list is not indexed with [ ], as Elixir's Access indexes no list.
+- Enum.at(list, index) reads a position from 0 and gives nil past the end; a list is not indexed with [ ], as Elixir's Access indexes no list.
 - length(list), hd(list), tl(list). The Enum module works on every enumerable; List has positional updates.
 
 Example: building and reading lists
@@ -727,9 +868,10 @@ numbers = [3, 1, 2]
 assert(Enum.at(numbers, 0) == 3 and length(numbers) == 3)
 assert([0 | numbers] == [0, 3, 1, 2])
 assert(Enum.sort(numbers) == [1, 2, 3])
-assert(Enum.at(numbers, 9) == none)
-nested: list[list[integer]] = [[], [1, 2]]
+assert(Enum.at(numbers, 9) == nil)
+nested = [[], [1, 2]]
 assert(Enum.at(Enum.at(nested, 1), 0) == 1)
+assert(hd(numbers) == 3 and tl(numbers) == [1, 2])
 ```
 
 See also: alchem syntax for, alchem syntax patterns, alchem doc Enum, alchem doc List
@@ -738,8 +880,9 @@ See also: alchem syntax for, alchem syntax patterns, alchem doc Enum, alchem doc
 
 tuple[A, B]: a fixed group of values, written {a, b}.
 
-- Positions have their own types; read with tuple[index] using a literal index, or destructure.
-- {} is the empty tuple, the value of a function that returns nothing useful.
+- Positions have their own types; read one with elem(tuple, index), counting from 0, or destructure. A tuple is not indexed with [ ].
+- tuple_size(tuple) is the number of positions and put_elem(tuple, index, value) a copy with one replaced.
+- {} is the empty tuple.
 
 Example: tuples
 
@@ -753,7 +896,9 @@ defmodule Example do
     {low, high} = min_max([3, 9, 2])
     assert(low == 2 and high == 9)
     pair = {"a", 1}
-    assert(pair[0] == "a" and pair[1] == 1)
+    assert(elem(pair, 0) == "a" and elem(pair, 1) == 1)
+    assert(tuple_size(pair) == 2)
+    assert(put_elem(pair, 1, 2) == {"a", 2})
   end
 end
 ```
@@ -764,13 +909,14 @@ See also: alchem syntax patterns, alchem syntax structs
 
 map[K, V]: immutable, written %{key => value}, or %{key: value} for atom keys.
 
-- Keys are integers, floats, strings, booleans, atoms or tuples of them; all keys share one type and all values another.
-- Where the keys are atoms, %{name: value} is %{:name => value}, map.name is the value at :name (failing when it is absent), and %{name: pattern} matches it (in the native compiler).
-- %{map | key => value} and %{map | name: value} replace the values of keys the map has, failing when one is absent, as Map.replace! does (in the native compiler).
-- map[key] fails when the key is absent; Map.get returns an option, or a default with a third argument.
+- Keys are integers, BigInts, floats, strings, booleans, atoms or tuples of them. The keys of one map are usually of one type; integers, floats, strings, atoms and booleans may be mixed.
+- A BigInt key is found by its value, and an integer key is the same key as the BigInt of that value. See alchem doc BigInt.
+- Where the keys are atoms, %{name: value} is %{:name => value}, and the values may be of different types, as a record's are. map.name is the value at :name, and %{name: pattern} matches it. A key the map lacks raises KeyError, or is refused where the compiler knows the map's keys.
+- %{map | key => value} and %{map | name: value} replace the values of keys the map has, and raise KeyError when one is absent, as Map.replace! does.
+- map[key] is nil when the key is absent, as in Elixir. Map.get does the same, or gives the default written as a third argument; Map.fetch gives {:ok, value} or :error, and Map.fetch! raises KeyError.
 - Map.put, Map.delete, Map.update and friends return a new map; the original is unchanged.
 - Maps enumerate as {key, value} tuples in ascending key order.
-- An empty map needs a type: counts: map[string, integer] = %{}.
+- An empty map, %{}, takes its types from how it is used, or from an annotation: counts: map[string, integer] = %{}.
 
 Example: reading and updating maps
 
@@ -778,8 +924,9 @@ Example: reading and updating maps
 stock = %{"apple" => 3, "pear" => 0}
 more = Map.put(stock, "fig", 7)
 assert(stock["apple"] == 3 and map_size(more) == 3)
-assert(Map.get(stock, "kiwi") == none)
+assert(stock["kiwi"] == nil and Map.get(stock, "kiwi") == nil)
 assert(Map.get(stock, "kiwi", 0) == 0)
+assert(Map.fetch(stock, "apple") == {:ok, 3} and Map.fetch(stock, "kiwi") == :error)
 assert(Map.update(stock, "apple", 1, &(&1 + 1))["apple"] == 4)
 names = Enum.map(stock, fn {name, _} -> name end)
 assert(names == ["apple", "pear"])
@@ -787,16 +934,38 @@ counts: map[string, integer] = %{}
 assert(map_size(counts) == 0)
 ```
 
-See also: alchem syntax structs, alchem doc Map, alchem doc MapSet
+Example: atom keys
+
+```elixir
+user = %{name: "ada", age: 36}
+assert(user.name == "ada" and user[:age] == 36)
+older = %{user | age: 37}
+assert(older.age == 37 and user.age == 36)
+%{name: name} = user
+assert(name == "ada")
+```
+
+Example: BigInt keys
+
+```elixir
+big = BigInt.new(2) ** 70
+seen = %{big => "large", BigInt.new(1) => "one"}
+assert(seen[big] == "large")
+assert(seen[1180591620717411303424] == "large")
+assert(Map.keys(seen) == [1, big])
+```
+
+See also: alchem syntax structs, alchem doc Map, alchem doc MapSet, alchem doc BigInt
 
 ## structs
 
-struct Name do field: type ... end: a named record.
+struct Name do field: type ... end, or Elixir's defstruct: a named record.
 
 - Declared inside a module. A field may have a default, field: type = value, which %Name{...} fills in when it leaves the field out; every other field must be given, and %Name{} gives every field its default.
 - value.field reads; %Name{value | field: new} copies with fields replaced.
 - %Name{field: pattern} is a pattern; unlisted fields are ignored.
 - From another module the type is Module.Name and the literal %Module.Name{...}.
+- A module may declare its own struct as Elixir does, defstruct [:name, age: 0]: the struct has the module's name, %User{...}, and a field with no default is nil until given.
 
 Example: declare, build, update, match
 
@@ -825,6 +994,25 @@ defmodule Example do
 end
 ```
 
+Example: defstruct
+
+```elixir
+defmodule User do
+  defstruct [:name, age: 0]
+end
+
+defmodule Example do
+  def main() do
+    user = %User{name: "ada"}
+    assert(user.age == 0)
+    older = %User{user | age: 37}
+    assert(older.age == 37 and older.name == "ada")
+    assert(%User{}.name == nil)
+    assert(inspect(user) == "%User{name: \"ada\", age: 0}")
+  end
+end
+```
+
 See also: alchem syntax sum-types, alchem syntax generics, alchem syntax patterns
 
 ## sum-types
@@ -832,9 +1020,9 @@ See also: alchem syntax sum-types, alchem syntax generics, alchem syntax pattern
 type Name do variant(fields) ... end: a value that is one of several shapes.
 
 - Build with Name.variant(arguments), or Name.variant for one without fields; the same forms are patterns.
-- A case or set of clauses over a sum type must cover every variant or include a catch-all.
+- A case over a sum type that leaves a variant out fails with no case clause matching when that variant arrives: cover every variant or end in a catch-all.
 - Sum types may be recursive and take type parameters: type Tree[t].
-- Use a sum type where Elixir would use atoms or tagged tuples; @type writes one as Elixir does.
+- Use a sum type for a fixed set of shapes the compiler should know; @type writes one as Elixir does, from atoms and tagged tuples (see tagged-unions).
 
 Example: variants and matching
 
@@ -870,14 +1058,14 @@ See also: alchem syntax case, alchem syntax structs, alchem syntax option-result
 @type name :: :atom | {:tag, type} | type: a sum type written as Elixir writes a union.
 
 - Each atom, and each tuple that starts with an atom, is a variant; the rest of the tuple are its fields. A tag may come with tuples of different sizes.
-- Where the type is expected, :read and {:add, 5} build its values; against a value of the type they are patterns, and a case must cover every one or end in a catch-all.
+- Where the type is expected, :read and {:add, 5} build its values; against a value of the type they are patterns.
 - Elsewhere they stay an atom and a tuple: give a binding the type, name: request = {:add, 5}.
 - A type listed among them, as in non_neg_integer | :infinity or atom | String.t() | {:shutdown, reason}, holds any value of that type: where the union is expected, 5 and "disk full" are its values. Listing atom takes in the atoms listed beside it.
 - A case picks such a value out as Elixir does, with a guard: n when is_integer(n) -> (is_binary, is_atom, is_float and is_boolean likewise), also on a name within a tuple, {:error, reason} when is_atom(reason) ->, or with a literal of the type, such as 5; a function clause may be guarded so too.
 - Function clauses match them as Elixir's do: def handle(:read, total: integer) beside def handle({:add, n}: request, total: integer); one clause names the type.
 - inspect writes the values as Elixir does. The name may be written request or request(); @typep and @opaque declare the same way.
 - @type count :: integer, with one other type, makes count stand for it within the module.
-- Where a result is expected, {:ok, value} and {:error, reason} are ok(value) and error(reason), and match them.
+- {:ok, value} and {:error, reason} are the values of a result[T, E], which ok(value) and error(reason) also write.
 
 Example: a union of tagged tuples
 
@@ -929,22 +1117,24 @@ See also: alchem syntax sum-types, alchem syntax atoms, alchem syntax option-res
 
 ## option-result
 
-option[T] is some(value) or none; result[T, E] is ok(value) or error(reason).
+option[T] is a T or nil; result[T, E] is {:ok, value} or {:error, reason}.
 
-- These replace nil and {:ok, value} / {:error, reason} tuples.
-- Library functions return option for an absent value and result for an expected failure; names ending in ! fail instead.
-- Take them apart with case, with, or a pattern in for.
-- none, or ok(1) alone, needs a type from an annotation, parameter or return type.
+- option[T] is the type of a value that may be nil: what Map.get, Enum.at, Enum.find and the like give. Alchem's own some(value) writes a value that is there and none writes nil, and both are patterns: some(5) == 5 and none == nil.
+- result[T, E] is the type of {:ok, value} or {:error, reason}, as File.read gives. ok(value) and error(reason) write the same two values and match them.
+- A fetch gives {:ok, value} or :error, as Elixir's does: Map.fetch, Enum.fetch, Keyword.fetch. Integer.parse and Float.parse give {value, rest} or :error.
+- Names ending in ! give the value itself and raise instead: Map.fetch!, File.read!.
+- A value that may be nil is used as Elixir uses nil: value || default supplies a default, is_nil and a case arm for nil tell it apart, and arithmetic on nil raises ArithmeticError.
+- Write the types where a function means to give one of them: def find(id: integer): option[string], def load(path: string): result[string, atom].
 
 Example: returning and matching
 
 ```elixir
 defmodule Example do
   def halve(n: integer): result[integer, string] do
-    if n % 2 == 0 do
-      ok(div(n, 2))
+    if rem(n, 2) == 0 do
+      {:ok, div(n, 2)}
     else
-      error("#{n} is odd")
+      {:error, "#{n} is odd"}
     end
   end
 
@@ -953,9 +1143,33 @@ defmodule Example do
   end
 
   def main() do
-    assert(halve(10) == ok(5))
-    assert(halve(3) == error("3 is odd"))
+    assert(halve(10) == {:ok, 5})
+    assert(halve(3) == {:error, "3 is odd"})
+    assert(first_even([1, 4]) == 4 and first_even([1, 3]) == nil)
     label = case first_even([1, 3]) do
+      nil -> "none found"
+      n -> "found #{n}"
+    end
+    assert(label == "none found")
+    assert((first_even([1, 3]) || 0) == 0)
+  end
+end
+```
+
+Example: Alchem's own forms
+
+```elixir
+defmodule Example do
+  def halve(n: integer): result[integer, string] do
+    if rem(n, 2) == 0 do ok(div(n, 2)) else error("#{n} is odd") end
+  end
+
+  def main() do
+    assert(halve(10) == ok(5) and halve(10) == {:ok, 5})
+    present: option[integer] = some(5)
+    absent: option[integer] = none
+    assert(present == 5 and absent == nil)
+    label = case Map.get(%{"a" => 1}, "z") do
       some(n) -> "found #{n}"
       none -> "none found"
     end
@@ -964,17 +1178,17 @@ defmodule Example do
 end
 ```
 
-See also: alchem syntax case, alchem syntax with, alchem syntax try
+See also: alchem syntax case, alchem syntax with, alchem syntax try, alchem syntax values, alchem syntax patterns
 
 ## atoms
 
 :name is an atom; [name: value] is a keyword list.
 
-- An atom is a name used as a value, of type atom. Atoms compare, sort, match in patterns, key maps and interpolate as their name.
+- An atom is a name used as a value, of type atom. Atoms compare, sort, match in patterns, key maps and interpolate as their name. true, false and nil are atoms.
 - A colon starts an atom unless it follows a name or a closing bracket, where it introduces a type or a value: write a space before :name.
-- Any atom fits the type atom, so a case over atoms needs a catch-all. For a fixed set of alternatives the compiler should check, use a sum type, such as @type color :: :red | :green.
-- Library functions do not return {:ok, value} tuples: they return option and result, which {:ok, value} and {:error, reason} build and match where one is expected.
-- [name: value, other: value] is a keyword list, a list[tuple[atom, T]] whose values share one type. It keeps its order and may repeat a key; the Keyword module reads and changes it.
+- Any atom fits the type atom. For a fixed set of alternatives the compiler should know, use a sum type, such as @type color :: :red | :green.
+- Library functions give Elixir's atoms and tuples: :ok, :error, {:ok, value}, {:error, :enoent}.
+- [name: value, other: value] is a keyword list, a list of {atom, value} tuples. It keeps its order and may repeat a key; the Keyword module reads and changes it, and list[:name] reads the first value of a key, or nil.
 - A call may end with options written without brackets, as Elixir's do: f(x, name: value) passes the keyword list [name: value].
 
 Example: atoms and a keyword list
@@ -995,7 +1209,8 @@ defmodule Example do
     counts = %{:red => 1, :blue => 2}
     assert(counts[:blue] == 2)
     options = [verbose: true, color: false]
-    assert(Keyword.get(options, :verbose) == some(true))
+    assert(Keyword.get(options, :verbose) == true)
+    assert(options[:color] == false and options[:missing] == nil)
     assert(Keyword.put(options, :color, true) == [color: true, verbose: true])
     assert(options == [{:verbose, true}, {:color, false}])
   end
@@ -1009,22 +1224,26 @@ See also: alchem syntax sum-types, alchem syntax option-result, alchem syntax ma
 first..last: the integers from first to last inclusive.
 
 - Counts down when first > last; first..last//step sets the step.
-- A range is a Range struct, with first, last and step, and an enumerable of its integers: use it with Enum, Stream, for and in, and the Range functions. Written where a stream[integer] is expected, it is that stream.
+- A range is a Range struct, with first, last and step, and an enumerable of its integers: use it with Enum, Stream, for and in, and the Range functions. Counting, summing and membership are answered from its bounds, however long it is.
+- A range whose bounds are BigInts is a BigInt.Range, enumerated and tested for membership the same way.
 
 Example: ranges
 
 ```elixir
 assert(Enum.to_list(1..4) == [1, 2, 3, 4])
-assert(Enum.to_list(3..1) == [3, 2, 1])
+assert(Enum.to_list(3..1//-1) == [3, 2, 1])
 assert(Enum.to_list(0..10//5) == [0, 5, 10])
 assert(Enum.sum(1..100) == 5050)
 assert(3 in 1..5)
 r = 1..10//3
 assert(r.step == 3 and Range.size(r) == 4)
-assert(Enum.slice([1, 2, 3, 4, 5], 1..-2) == [2, 3, 4])
+assert(Enum.slice([1, 2, 3, 4, 5], 1..-2//1) == [2, 3, 4])
+big = BigInt.new(2) ** 64
+assert(Enum.to_list(big..(big + 1)) == [18446744073709551616, 18446744073709551617])
+assert((big + 1) in big..(big + 5))
 ```
 
-See also: alchem syntax streams, alchem syntax for, alchem doc Enum
+See also: alchem syntax streams, alchem syntax for, alchem doc Enum, alchem doc Range, alchem doc BigInt
 
 ## streams
 
@@ -1034,7 +1253,6 @@ stream[T]: a lazy sequence, consumed by Enum.
 - Streams may be infinite: Stream.iterate, Stream.cycle, Stream.from_index, Stream.repeatedly, Stream.unfold.
 - File.stream!(path) reads a file lazily by line, or by chunks of bytes with a size; IO.stream() reads standard input.
 - Stream.chunk_every(n) batches a stream for processing in chunks.
-- Streams cannot be compared or sent to a process.
 
 Example: lazy pipelines
 
@@ -1060,7 +1278,7 @@ See also: alchem syntax ranges, alchem doc Stream, alchem doc Enum, alchem doc F
 - Delimiters may be / | " ' ( ) [ ] { } < >. ~s, ~c and ~w read escapes as a string does (\n, \t, \d, \xHH, \u{H...}; a backslash before any other character gives that character); ~S, ~C, ~W and ~r keep their text as written, but for a backslash before the closing delimiter.
 - ~s, ~c, ~w and ~r interpolate #{expression}, and \#{ is no interpolation; ~S, ~C and ~W never do. A ~r that interpolates is compiled when it runs rather than checked at compile time.
 - String.replace and String.split accept a ~r in place of the text to look for.
-- ~c(text) is the code points of the text as a list of integers; there are no charlists. ~w(a b)a gives atoms and ~w(a b)c charlists; ~W is ~w without escapes or interpolation.
+- ~c(text) is a charlist, the code points of the text as a list of integers, which inspect writes back as ~c"text". ~w(a b)a gives atoms and ~w(a b)c charlists; ~W is ~w without escapes or interpolation.
 - ~h is an HTML template: it builds Markup, escaping every value it interpolates (see alchem syntax templates); ~H does not interpolate.
 - Any other letter is a sigil the program defines: ~x(text)mods calls sigil_x(text, "mods"), a function taking two strings. A lower-case one interpolates.
 
@@ -1151,9 +1369,9 @@ See also: alchem syntax program, alchem syntax packages, alchem syntax functions
 A package is a tagged repository of .alc files, imported by host path and version.
 
 - import "github.com/owner/repo@v1.2.0/lib/math.alc" names the repository, an exact tag, and a file inside it. Files of a package import each other with relative paths, which cannot leave the package.
-- alchem doc, run, build and check take the same path: alchem doc github.com/owner/repo@v1.2.0/lib/math.alc shows a file's documentation, and alchem run github.com/owner/repo@v1.2.0/tools/dev.alc -- arguments runs a program the package carries.
+- alchem doc takes the same path: alchem doc github.com/owner/repo@v1.2.0/lib/math.alc shows a file's documentation. alchem run, build and check take a file of the project, not a package path.
 - Inside a project, alchem doc Module, alchem doc Module.function and alchem doc --search text also cover the project's own files and the packages they import, once those have been fetched by a check or a build.
-- alchem.lock beside the entry file records the content of each package; commit it, and pass --locked in CI. A program run straight from a package keeps no lock file.
+- alchem.lock beside the entry file records the content of each package; commit it, and pass --locked in CI.
 - For a private repository set ALCHEM_PRIVATE to comma-separated patterns such as github.com/owner/*: matching packages are fetched with git from their own host, using the credentials git already has, and nothing about them is sent to the public Go proxy or checksum database.
 - require "alchem" "v0.4.0" in a file names the oldest Alchem release it works with; an older compiler reports that instead of an error about something it does not know. Releases before v0.3.8 do not know the line itself.
 - One program uses one version of a package; two are the compile error conflicting versions.
@@ -1192,7 +1410,7 @@ See also: alchem syntax modules, alchem syntax comments
 ~h"..." and ~h"""...""" are HTML templates that escape what they interpolate.
 
 - A template's own text is HTML as written. Each #{...} value is escaped by its type: a string is escaped, Markup (such as another template) goes in as it is, integers, floats and atoms are written as text, and a list of Markup is joined.
-- The result is a Markup value; Markup.to_string gives its text. Markup.raw makes Markup from trusted text, and Markup.escape escapes a string.
+- The result is a Markup value; Markup.to_string gives its text. Markup.raw makes Markup from trusted text, and Markup.escape gives a string with its HTML characters escaped.
 - Markup.parts takes a template's Markup apart into its fixed text and its values, for a library that sends the fixed text once and then only the values that change.
 - Quote attribute values, href="#{url}": escaping makes a value safe inside quotes. It does not check what a URL points to.
 - Any other type in #{...}, such as a boolean or a map, is a compile error; convert it to a string first.
@@ -1394,15 +1612,30 @@ See also: alchem syntax processes, alchem doc Node, alchem doc Process
 
 ## processes
 
-Lightweight processes with typed mailboxes.
+Lightweight processes that exchange messages, as Elixir's do, or with typed mailboxes.
 
+- spawn(fn -> ... end) starts a process and gives its pid, self() is the current process, send(pid, message) delivers a message, and receive do pattern -> ... after milliseconds -> ... end takes one, as in Elixir.
 - pid[T] is a process whose mailbox carries T. Process.spawn(function, capacity) starts one; the function receives its own pid and returns an exit status.
 - Process.self(capacity) is the current process; annotate it to fix the message type.
 - Process.send(pid, message, timeout_ms) and Process.receive(self, timeout_ms) -> {arrived, message}.
-- For state, prefer a module that uses GenServer (see genserver), Server (request/reply), Agent (shared state) or Task (one result) over raw processes.
+- For state, prefer a module that uses GenServer (see genserver), Agent (shared state) or Task (one result) over raw processes; Server is a lighter typed request and reply process.
+- Task.async and Task.await run a function beside the caller and take its result; Task.async_stream gives {:ok, result} for each element, as Elixir's does.
 - Supervisor restarts failed children; Process.monitor and Process.link observe failures.
 
-Example: send and receive
+Example: send and receive, as Elixir writes them
+
+```elixir
+parent = self()
+spawn(fn -> send(parent, {:greeting, "hello"}) end)
+answer = receive do
+  {:greeting, text} -> String.upcase(text)
+after
+  1000 -> "nothing arrived"
+end
+assert(answer == "HELLO")
+```
+
+Example: a typed mailbox
 
 ```elixir
 parent: pid[string] = Process.self(8)
@@ -1415,7 +1648,7 @@ Process.send(worker, "hello", 1000)
 assert(Process.receive(parent, 1000) == {true, "HELLO"})
 ```
 
-Example: tasks and a server
+Example: tasks, an agent and a server
 
 ```elixir
 defmodule Example do
@@ -1432,11 +1665,16 @@ defmodule Example do
   end
 
   def main() do
-    squares = Task.async_stream(1..4, fn n -> n * n end) |> Enum.to_list()
+    squares = Task.async_stream(1..4, fn n -> n * n end) |> Enum.map(fn {:ok, square} -> square end)
     assert(squares == [1, 4, 9, 16])
+    task = Task.async(fn -> 6 * 7 end)
+    assert(Task.await(task) == 42)
+    {:ok, tally} = Agent.start_link(fn -> 0 end)
+    Agent.update(tally, &(&1 + 1))
+    assert(Agent.get(tally, & &1) == 1)
     counter = Server.start(0, &handle)
-    assert(Server.call(counter, Request.add(5), 1000) == ok(5))
-    assert(Server.call(counter, Request.read, 1000) == ok(5))
+    assert(Server.call(counter, Request.add(5), 1000) == {:ok, 5})
+    assert(Server.call(counter, Request.read, 1000) == {:ok, 5})
     Server.stop(counter)
   end
 end
@@ -1556,11 +1794,12 @@ See also: alchem syntax processes, alchem syntax genserver, alchem doc Superviso
 Test files end in _test.alc and are run by alchem test.
 
 - test "name" do ... end defines a test; describe "group" do ... end groups tests and may nest.
-- assert, refute, assert_raise, assert_in_delta and flunk are the assertions; a failed comparison shows both sides.
-- on_exit(fn -> ... end) runs when the test ends, passed or failed; capture_io(fn -> ... end) returns what was printed; assert_receive(self, pattern) takes the first matching message from the test's own mailbox and binds the pattern's names; refute_receive(self, pattern) fails if one arrives. Both accept a when guard, a timeout in milliseconds and a failure message; assert_received and refute_received do not wait.
+- assert, refute, assert_raise, assert_in_delta and flunk are the assertions; a failed comparison shows both sides. assert_raise takes an exception, assert_raise(ArithmeticError, fn -> ... end), with its message as a second argument when that is to match too, or a message alone.
+- on_exit(fn -> ... end) runs when the test ends, passed or failed; capture_io(fn -> ... end) returns what was printed; assert_receive pattern passes when a matching message is in the test's own mailbox, or arrives in time, and refute_receive pattern fails if one does, as ExUnit's do. Both accept a when guard, a timeout in milliseconds and a failure message; assert_received and refute_received do not wait.
+- For a typed mailbox, me: pid[T] = Process.self(n), the same assertions take it first, assert_receive(me, pattern), and the names in the pattern are bound for the rest of the test.
 - setup do ... end runs before each test in its describe; setup_all once per file. A setup that ends in a struct passes it to tests written test "name", context do.
 - @tag "slow" or @tag :slow marks the next test, @describetag the next describe and @moduletag the file; a tag may have a value, @tag kind: :db, owner: "ada". Run with --tag or --exclude, by name (kind) or by name and value (kind:db). @tag timeout: 500 gives one test its own limit in milliseconds, or :infinity; @tag :skip or skip: "reason" skips.
-- alchem test --seed N repeats an order; --only text, --trace, --max-failures N, --cover and --cover-min P are the other flags.
+- alchem test --seed N repeats an order; alchem help test lists the other flags, among them --only text, --trace, --max-failures N, --cover, --cover-functions and --cover-min P.
 - Test files are compiled and run in parallel, one per processor; --jobs 1 runs them one at a time. Their output is printed in the same order either way.
 
 Example: a test file
@@ -1582,14 +1821,20 @@ defmodule CartTest do
 
     describe "empty carts" do
       test "total nothing" do
-        assert(Enum.sum(Enum.take([1], 0)) == 0)
+        assert(Enum.sum([]) == 0)
       end
     end
   end
 
   @tag "slow"
   test "division by zero is reported" do
-    assert_raise("division by zero", fn -> 1 / 0 end)
+    assert_raise(ArithmeticError, fn -> div(1, 0) end)
+  end
+
+  test "messages and output" do
+    send(self(), {:done, 3})
+    assert_receive {:done, 3}
+    assert(capture_io(fn -> IO.puts("printed") end) == "printed\n")
   end
 end
 ```
@@ -1651,7 +1896,7 @@ defmodule Price do
       55
   """
   def with_tax(net: integer, percent: integer): integer do
-    net + net * percent / 100
+    net + div(net * percent, 100)
   end
 end
 

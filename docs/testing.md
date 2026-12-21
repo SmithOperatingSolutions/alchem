@@ -25,7 +25,7 @@ Each executable runs with its temporary build directory as cwd, a 30-second exec
 
 Stdout and stderr are captured independently. An optional `.stderr` file checks stderr exactly. Successful fixtures without this file require empty stderr. Expected failing assertion fixtures without it must contain `assertion failed` on stderr; a failure gives its Alchem location. Ordinary `.stdout` checks never include stderr.
 
-Assertions accept typed boolean expressions, including comparisons, bindings and function calls. Test blocks remain deferred.
+Assertions accept typed boolean expressions, including comparisons, bindings and function calls. `test` blocks go in `*_test.alc` files; see [testing Alchem programs](unit-testing.md).
 
 ## What the gates check
 

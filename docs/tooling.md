@@ -3,16 +3,16 @@
 Flags precede entry paths. `alchem <command> --help` describes that command.
 
 ```sh
-alchem check examples/system
-alchem check --json examples/system
+alchem check examples/system/main.alc
+alchem check --json examples/system/main.alc
 alchem fmt --check examples/system
 alchem fmt examples/system
-alchem build -o system examples/system
-alchem build --json examples/system
-alchem test --timeout 10s native/tests/fixtures
+alchem build -o system examples/system/main.alc
+alchem build --json examples/system/main.alc
+alchem test --timeout 10s examples/testing
 ```
 
-`alchem build` builds for the system it runs on: `--target` takes that system's `os/arch` alone, as an installed compiler for each system is released. `alchem check` reports compile errors without building, so its entry may also be a library: a module without `main` that other files import. `alchem build` and `alchem run` need a `main`. `alchem run` passes an interrupt or a request to terminate on to the program it started and waits for it, so ending `alchem run` ends the program; one that has not gone five seconds later is killed.
+The entry of `check`, `build` and `run` is one `.alc` file; a directory is refused (`source must have .alc extension`). `alchem build` builds for the system it runs on: `--target` takes that system's `os/arch` alone, as an installed compiler for each system is released. `alchem check` reports compile errors without building, so its entry may also be a library: a module without `main` that other files import. `alchem build` and `alchem run` need a `main` (`missing main/0`). `alchem run` passes an interrupt or a request to terminate on to the program it started and waits for it, so ending `alchem run` ends the program; one that has not gone five seconds later is killed.
 
 `alchem fmt` rewrites files into one layout: two-space indentation, one declaration group after another, and long collections split one item per line. Strings and sigils written as heredocs (`"""`, `~S"""`, `~s"""` and other sigil letters) stay heredocs, their lines indented to the code around them; whatever follows a heredoc in the same expression stays on the line of its closing quotes. A one-line sigil keeps the delimiters it was written with.
 
@@ -34,7 +34,7 @@ alchem doc --search chunk          # search functions, modules and topics
 alchem doc lib/cart.alc            # the @moduledoc and @doc text of a file
 ```
 
-`--json` gives structured output for each, `syntax --all` prints every topic and `doc --all Module` every function in full. Every example of the library reference is run by the `elixir_parity` gate (`native/harness/elixir_parity.py`) and compared with what Elixir prints for it.
+`--json` gives structured output for `agent-guide`, `syntax` and `doc`, `syntax --all` prints every topic and `doc --all Module` every function in full. Every example of the library reference is run by the `elixir_parity` gate (`native/harness/elixir_parity.py`) and compared with what Elixir prints for it.
 
 `alchem agent-install <agent>` writes a short instruction file that tells a coding agent what Alchem is and to run `alchem agent-guide`; the file holds no reference material, so it does not go stale. Agents: `claude`, `cursor`, `windsurf`, `cline`, `copilot` and `agents` (`AGENTS.md`); `--list` shows the path each uses. `--scope user` installs for every project where the agent supports it, `--dir` chooses the directory, and `--force` replaces a file that has been edited. `AGENTS.md` and the Copilot instructions belong to the project, so only a marked block inside them is written and refreshed.
 
@@ -53,7 +53,7 @@ Where the documentation lives:
 
 ## Creating and running a project
 
-`alchem new my_app` creates `my_app/` with `main.alc`, a library module in `lib/my_app.alc` whose documentation examples are doctests, a test in `test/my_app_test.alc`, a `.gitignore` and a README. `alchem run main.alc -- arguments` builds the program into a temporary directory and runs it, passing input, output and the exit status through; it takes the build options except `-o`.
+`alchem new my_app` creates `my_app/` with `main.alc`, a library module in `lib/my_app.alc` whose documentation examples are doctests, a test in `test/my_app_test.alc`, a `.gitignore` and a README. `alchem run main.alc -- arguments` builds the program and runs it, passing input, output and the exit status through; the `--` may be left out. Of the build options it takes `--locked`.
 
 ```sh
 alchem new my_app
@@ -66,7 +66,7 @@ alchem test test
 
 A program whose first line is `#!/usr/bin/env alchem` runs as a script: `chmod +x hello.alc`, then `./hello.alc Ada`. The system runs `alchem hello.alc Ada` for that line, and `alchem FILE arguments` runs the file as `alchem run` does, with every argument after the file the program's own, `-h` and `--` too. The file may have any name, `hello` as well as `hello.alc`; the files it imports end in `.alc`. A script is a program like any other: it has its module and `main`, and `run`, `build`, `test`, `fmt` and the language server take it as it is, keeping the `#!` line as written. On Windows, where a file has no `#!` line to be run by, `alchem hello.alc Ada` runs it the same way.
 
-`alchem run` and `alchem FILE` keep each program they build in the cache (`~/Library/Caches/alchem` on macOS, `$XDG_CACHE_HOME/alchem` or `~/.cache/alchem` on Linux, `%LocalAppData%\alchem` on Windows, or `$ALCHEM_CACHE`), named by a digest of the program with everything it imports, the alchem that built it and its target. A program run again unchanged starts without being compiled again, in a few milliseconds where building takes about half a second. One program is kept for each file, the last one built.
+`alchem run` and `alchem FILE` keep each program they build in the cache (`~/Library/Caches/alchem` on macOS, `$XDG_CACHE_HOME/alchem` or `~/.cache/alchem` on Linux, `%LocalAppData%\alchem` on Windows, or `$ALCHEM_CACHE`), named by a digest of the program with everything it imports, the alchem that built it and its target. A program run again unchanged starts without being compiled again, in a few milliseconds where building takes a few tenths of a second. One program is kept for each file, the last one built.
 
 ## The interactive shell
 
@@ -121,29 +121,29 @@ Other editors start it the same way: the command is `alchem lsp` and the files a
 
 `check` resolves imports and checks every reachable function without running source. Positioned compile errors include the defining file, one-based line/column and a message. `--json` on build/check writes a structured diagnostic object to stderr (`file`, `line`, `column`, `message`); non-source errors may have no position. Syntax/import chains and semantic errors remain available as human-readable errors without that flag.
 
-`fmt` accepts multiple files/directories, recursively finds `.alc` files, and skips `.git`/`artifacts`. It parses all input before writing any file, so a syntax error leaves the batch untouched. Each file is replaced through a same-directory temporary file with its existing permissions. Symlinks/nonregular files are rejected. `--check` reports out-of-date files, writes nothing and exits 1. Canonical formatting is deterministic and idempotent across the implemented grammar, with two-space indentation. Operators get parentheses only where precedence needs them (`a - (b - c)`, `(a + b) * c`), and a `case`, `rescue` or `fn` arm that is one short expression stays on the line of its pattern. Formatting never changes what a program means: its syntax tree is the same before and after. Call and index targets are never wrapped: statements have no terminator, so an added leading parenthesis would attach to the preceding statement. Pipes and imports are retained. Formatting does not require imports to exist or type-check. Comments and documentation attributes are kept.
+`fmt` accepts multiple files/directories, recursively finds `.alc` files, and skips `.git`/`artifacts`. An Elixir script named by its path, `alchem fmt script.exs`, is formatted too; a directory's `.exs` files are left alone. It parses all input before writing any file, so a syntax error leaves the batch untouched. Each file is replaced through a same-directory temporary file with its existing permissions. Symlinks/nonregular files are rejected (`formatter requires a regular file`). `--check` names the out-of-date files, writes nothing and exits 1. Canonical formatting is deterministic and idempotent across the implemented grammar, with two-space indentation. Operators get parentheses only where precedence needs them (`a - (b - c)`, `(a + b) * c`), and a `case`, `rescue` or `fn` arm that is one short expression stays on the line of its pattern. Formatting never changes what a program means: its syntax tree is the same before and after. Call and index targets are never wrapped: statements have no terminator, so an added leading parenthesis would attach to the preceding statement. Pipes and imports are retained. Formatting does not require imports to exist or type-check. Comments and documentation attributes are kept.
 
 Build options:
 
 | Option | Default/meaning |
 | --- | --- |
-| `-o path` | Explicit executable path; otherwise derive from the resolved entry basename (so `build .` uses the directory name) and append `.exe` on Windows; entries with no usable name require `-o` |
-| `--target os/arch` | The system to build for; `alchem` builds for the system it runs on alone, and names it when another is asked |
+| `-o path` | Explicit executable path; otherwise the entry's name without `.alc`, in the current directory, with `.exe` on Windows |
+| `--target os/arch` | The system to build for; `alchem` builds for the system it runs on alone, and names it when another is asked (`the self-hosted compiler builds linux/amd64 alone, not windows/amd64`) |
 | `--locked` | Fail instead of updating `alchem.lock` |
-| `--json` | Structured compile diagnostics on stderr |
+| `--json` | Structured compile diagnostics on stderr, for `build` and `check` |
 
 
-Source limits: each `.alc` file may be at most 1 MiB, grammar nesting (expressions, patterns, types and blocks) at most 256 levels, and a single operator or postfix chain at most 1024 operations. One import graph may contain at most 1024 modules. Exceeding a limit is a compile diagnostic for `check`, `fmt` and `build` alike.
+Source limits: grammar nesting (expressions, patterns, types and blocks) at most 256 levels (`nesting exceeds 256 levels`), and a single operator or postfix chain at most 1024 operations (`expression chains more than 1024 operations`). Exceeding a limit is a compile diagnostic.
 
-`test --timeout` configures each fixture's execution deadline (default 30 seconds); its context also cancels builds and execution on interruption. Stream bounds, exact stdout/stderr checks and explicit exit-code metadata are retained. Fixture deadline and the compiled program's shutdown deadline are separate budgets.
+`test --timeout` sets the deadline of one test, or of one output fixture (default 30 seconds).
 
 
 ## No toolchain to install
 
 `alchem` compiles programs itself: it needs no other compiler and downloads no toolchain. Compiled programs are self-contained native executables: running one needs neither Alchem nor anything else installed.
 
-`check` and `build` accept `--locked`, which fails instead of updating `alchem.lock`; see [modules](modules.md).
+`check`, `build` and `run` accept `--locked`, which fails instead of updating `alchem.lock`; see [modules](modules.md).
 
 ## Tests
 
-`alchem test path...` runs `*_test.alc` files with `--seed`, `--only`, `--trace`, `--max-failures`, `--timeout`, `--cover` and `--cover-min`; see [testing Alchem programs](unit-testing.md). A directory that holds no test files is run as output fixtures.
+`alchem test path...` runs `*_test.alc` files with `--seed`, `--only`, `--tag`, `--exclude`, `--trace`, `--max-failures`, `--timeout`, `--receive-timeout`, `--jobs`, `--cover`, `--cover-functions` and `--cover-min`; see [testing Alchem programs](unit-testing.md). A directory that holds no test files is run as output fixtures.

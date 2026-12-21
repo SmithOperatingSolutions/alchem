@@ -60,6 +60,8 @@ This is the record of the milestones as they were reached. Alchem was first a co
 
 ## Since the milestones
 
+The milestones' own records, as they were written, are [progress](progress.md) and the [integration acceptance](integration-acceptance.md).
+
 Completed after M1 to M6, each with tests and documentation:
 
 - [x] Seven measured optimization rounds: lock-free cancellation checks and sends, shared immutable messages, a ring-buffer mailbox, trimmed process and call bookkeeping, inlinable checked arithmetic and named callbacks, and constant-time `prepend`.
@@ -73,7 +75,7 @@ Completed after M1 to M6, each with tests and documentation:
 
 ## Next
 
-Planned and not started, in intended order. Each item names what "done" means.
+Planned after the milestones, in the order intended, and done but for the one item left unchecked. Each item names what "done" means.
 
 ### 1. Program output
 
@@ -123,7 +125,7 @@ Ratios on the hosted runner at v0.3.0 are 1.7 for processes, 1.5 for messaging, 
 
 ## Working locally
 
-A development machine needs the Python and Elixir of the repository's `mise.toml`; neither Go nor Rust. From `native/`:
+A development machine needs the Python and Elixir of the repository's `mise.toml`, and nothing else. From `native/`:
 
 ```sh
 python3 scripts/verify-quick.py --build-only   # the compiler from its pinned release, A1 == A2

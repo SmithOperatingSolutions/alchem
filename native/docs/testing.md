@@ -27,8 +27,9 @@ by its x86-64 registers. `check.sh`
 stops at once on emulated x86-64 rather than report failures that are not
 the change's (`ALCHEM_CHECK_EMULATED=1` runs it anyway).
 
-`scripts/check.sh` runs what the pull request jobs *x86-64* and *Derived
-files* of `.github/workflows/native.yml` run, with their settings:
+`scripts/check.sh` runs what the pull request jobs *Gates without Go or
+Rust* (the x86-64 gates, in two parts) and *Derived files* of
+`.github/workflows/native.yml` run, with their settings:
 
 1. the fixpoint from the pinned release (A1 = A2) and the gates
    (`verify-quick.py --jobs 4`, 14 GiB a gate), which compare with answers
@@ -47,9 +48,10 @@ container. A change to `check.sh` or to those jobs is made to both.
 | ARM64 | pull requests | CI runs `verify-quick.py arm64` on an ARM64 runner; on a Mac, `bash scripts/verify-arm64.sh` runs the ARM64 compiler's gates in a native ARM64 container |
 | macOS ARM64, 4 parts | pull requests | `python3 scripts/verify-darwin.py build/dev/alchem-compiler-macos` on a Mac, after building it ([README](../README.md#macos-arm64)) |
 | Windows x64 | pull requests | on Windows only ([spec/windows.md](../spec/windows.md)) |
-| Gates without Go or Rust | pull requests | the quick gates, with no `go`, `cargo` or `rustc` on the path (below) |
-| Fuzzing | nightly, on request; the gate `fuzz` on pull requests | `fuzz-compiler.py build/dev/A2 COUNT --seed S` (`.github/workflows/search.yml`) |
-| Random search | nightly, on request | `generate-program-cases.py build/dev/alchem --elixir COUNT --seed S` (`.github/workflows/search.yml`) |
+| Gates without Go or Rust, 2 parts | pull requests | the gates on x86-64: `bash scripts/check.sh` |
+| Documentation | pull requests, also those that change pages alone | `python3 harness/check_docs.py build/dev/alchem --elixir` ([documentation checks](#documentation-checks)) |
+| Random search: Take or refuse | nightly, on request; the gate `fuzz` on pull requests | `fuzz-compiler.py build/dev/A2 COUNT --seed S` (`.github/workflows/search.yml`) |
+| Random search: Search | nightly, on request | `generate-program-cases.py build/dev/alchem --elixir COUNT --seed S` (`.github/workflows/search.yml`) |
 
 A pull request whose inputs passed these jobs before is not checked again
 (`.github/scripts/native-verified.sh`).
@@ -276,7 +278,7 @@ gate's share of the processors; a gate run alone takes every processor.
 `harness/` reaches the gates that import it, at any depth, and a file of
 `harness/` or a folder of `tests/` the gates that name it. A change to the
 compiler, the library, the tools or anything else reaches every gate, and
-then all are run. A pull request runs them all, but for the four [run
+then all are run. A pull request runs them all, but for the five [run
 where their files changed](#gates-run-where-their-files-changed).
 
 ## Emulation
@@ -338,6 +340,85 @@ python3 harness/check_format.py build/dev/alchem --compiler build/dev/A2
   and manual runs `fixtures` performs that work. Elixir executes each
   changed script both ways on the same host. The separate Elixir job
   checks the originals against their recordings.
+
+### Documentation checks
+
+What the documentation says must be what `alchem` does. A change to
+behaviour changes its explanation in the same pull request: the command
+help, the `alchem syntax` topic, the `alchem doc` entry and the written
+pages that describe it. Run the program a sentence describes before
+writing the sentence, and put the program beside it: as an example, or
+as a claim.
+
+From `native` after building the compiler and command, with Elixir available:
+
+```sh
+python3 harness/check_docs.py build/dev/alchem --elixir
+python3 harness/check_docs_test.py build/dev/alchem
+```
+
+- **Examples.** Every example of `spec/guide.json` (the syntax topics,
+  the library's functions and groups, the first program) and every
+  `elixir` block of the written pages is built and run. A value shown
+  under an `alx>` line is what the expression prints. A block is run as
+  what it is: a program, a test file, statements, definitions, or a
+  script; a line `# name.alc` puts the module under it in a file of its
+  own, and an `output` block straight after a block is what it prints.
+  `elixir refused` marks a block the compiler must refuse, with the
+  message of each `# refused:` line in it, and `elixir fragment` one
+  that is not run. `FRAGMENTS` is the most fragments there may be (1)
+  and `NO_EXAMPLE` the most functions with no example (18); both only
+  come down.
+- **Command help.** The commands of `spec/guide.json` are one table:
+  each command's usage, what `-h` and `alchem help COMMAND` print, the
+  command reference and the flags it reads all come from it. The check
+  asks `alchem` itself. Every flag any command names, and the ones
+  `alchem` took once, are given to every command: the flags a command
+  takes are the ones its help names, both ways. Each command is given a
+  `.alc` file and a `.exs` file, and takes the kinds its help names.
+- **Finding things.** Every topic, module and function is listed by its
+  index, and every library function of `spec/check-data.tsv` has an
+  entry (`UNDOCUMENTED` names the few that are the compiler's own, each
+  with why). Every `alchem syntax NAME`, `alchem doc NAME`, see-also
+  name, link and anchor leads somewhere, every page is reached from
+  `README.md`, and each feature of `FINDABLE` (BigInt, nil, `.exs`,
+  rescue) is named on the pages where a reader starts looking for it.
+- **Claims.** `spec/doc-claims.json` holds statements the pages make.
+  Each has the phrase as its page says it and a program that shows it:
+  what the program prints, the refusal, or the failure. A phrase that
+  leaves its page fails, and so does a program that stops giving its
+  answer, naming the pages to correct. A claim marked `elixir` is given
+  to Elixir too, which must print the same.
+- **New sentences.** A claim holds the words of its phrase and no
+  others. `spec/doc-unbacked.json` lists the sentences of the syntax
+  topics, of the `alchem doc` descriptions and of the differences from
+  Elixir that claims do not wholly hold: so many have none yet (1945),
+  or one for a part. The list and `UNBACKED` only come down. A sentence
+  that is new, or whose words change, is not on the list and fails
+  until claims hold all of it, so what is written from now on comes with
+  its program. `check_docs.py build/dev/alchem --strike` takes out the
+  sentences that are gone or held, and adds none.
+- `harness/check_docs_test.py` gives each check a seeded defect, which
+  it must report: a wrong value, an undocumented flag, a missing entry,
+  a broken link, a phrase that left its page, a sentence with no program.
+- The **Documentation** job runs both on every pull request that runs
+  the gates, since a change to the compiler, the library or the tools
+  can make a page stale, and by itself on a pull request that changes
+  pages alone. They take about six processor-minutes. The gate
+  `elixir_parity` holds the library's examples to Elixir's recorded
+  answers, and `commands` holds what the commands print to its
+  recording.
+- A listed sentence is not checked: nothing says when a change to
+  behaviour makes it wrong, nor when a page leaves out what a change
+  added. The written pages' prose has no list. Say only what you ran,
+  and read the pages of what you change.
+
+After a change to `spec/guide.json`, run `python3
+scripts/generate-guide-data.py`, rebuild `build/dev/alchem`, and run
+`build/dev/alchem docs --dir ../docs`. New library examples need
+`python3 scripts/generate-elixir-cases.py`, and text the commands print
+needs `python3 scripts/generate-command-cases.py build/dev/alchem` and,
+on Windows, `python harness/commands.py --record-windows alchem.exe`.
 
 ### Library coverage
 

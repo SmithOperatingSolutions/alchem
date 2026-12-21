@@ -75,6 +75,11 @@ def main():
         now = elixir_parity.recorded()
         if now != held:
             changed = [k for k in set(now['cases']) | set(made) if now['cases'].get(k) != made.get(k)]
+            # Which examples, and both answers: one that differs on another
+            # machine alone is found by what it printed there.
+            names = {elixir_parity.key(entries): name for name, entries in cases}
+            for k in sorted(changed, key=lambda k: names.get(k, '')):
+                print(f'{names.get(k, "an example the reference no longer has")}: recorded {str(now["cases"].get(k))[:300]}, printed {str(made.get(k))[:300]}')
             sys.exit(f'FAIL {elixir_parity.CASES.relative_to(ROOT)} is not what Elixir {version} prints: {len(changed)} examples differ (run scripts/generate-elixir-cases.py)')
         print(f'PASS {elixir_parity.CASES.relative_to(ROOT)}: what Elixir {version} prints for {len(made)} examples, {ran} of which it runs')
         return

@@ -4,7 +4,7 @@
 
 ## alchem build
 
-Compile a program to a native executable. The entry may be a file of a package, written as an import writes it.
+Compile a program to a native executable, named after the entry file unless -o names it.
 
 ```
 alchem build [options] <entry.alc>
@@ -19,7 +19,7 @@ alchem build [options] <entry.alc>
 
 ## alchem run
 
-Build a program and run it with the arguments that follow. The entry may be a file of a package: host/owner/repo@v1.2.3/tools/name.alc.
+Build a program and run it with the arguments that follow.
 
 ```
 alchem run [options] <entry.alc> [-- arguments]
@@ -55,7 +55,7 @@ alchem new <directory>
 
 ## alchem check
 
-Report compile errors without building.
+Report compile errors without building. A module without main is checked too.
 
 ```
 alchem check [options] <entry.alc>
@@ -68,7 +68,7 @@ alchem check [options] <entry.alc>
 
 ## alchem fmt
 
-Format .alc files in place.
+Format .alc files in place, and Elixir scripts (.exs) named on the command line. A directory stands for the .alc files under it.
 
 ```
 alchem fmt [--check] <path>...
@@ -80,7 +80,7 @@ alchem fmt [--check] <path>...
 
 ## alchem test
 
-Run *_test.alc files, with seeds, tags and coverage.
+Run the tests of *_test.alc files, with seeds, tags and coverage. A directory stands for the test files under it; one that holds programs with the output each is to print, and no test file, is run as fixtures.
 
 ```
 alchem test [options] <path>...
@@ -89,6 +89,7 @@ alchem test [options] <path>...
 | Option | Meaning | Default |
 | --- | --- | --- |
 | `--cover` | report line coverage of the code under test |  |
+| `--cover-functions` | report coverage, then how many functions of each file ran and the ones no line of which ran |  |
 | `--cover-min` | fail if total coverage is below this percentage |  |
 | `--exclude` | leave out tests carrying one of these comma-separated tags |  |
 | `--jobs` | test files compiled and run at once; 0 means one per processor |  |
@@ -172,7 +173,7 @@ alchem docs [--check] [--dir path]
 
 ## alchem version
 
-Print the compiler's version.
+Print the compiler's version, as alchem --version does.
 
 ```
 alchem version [--json]

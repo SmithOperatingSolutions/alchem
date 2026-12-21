@@ -1,6 +1,6 @@
 # Benchmarks
 
-> **History.** These figures were measured by the harness of the first implementation, a compiler written in Go, against its Go baselines; the harness and the Go programs were removed with it. The Alchem and Elixir programs remain in `benchmarks/alchem` and `benchmarks/elixir`, with nothing that runs them yet.
+> **History.** These figures were measured by the harness of the first implementation, a compiler written in Go, against its Go baselines; the harness and the Go programs were removed with it. The Alchem and Elixir programs remain in `benchmarks/alchem` and `benchmarks/elixir`, with nothing that runs them yet. The commands below no longer run, and the Benchmarks workflow is gone; the text is as it was written.
 
 Alchem programs are measured next to equivalent Go and Elixir programs. Sources live in `benchmarks/`: `alchem/*.alc`, `go/*/main.go` and `elixir/*.exs` implement the same seven workloads, and `harness` builds, runs and reports them.
 
@@ -53,7 +53,7 @@ Memory budget: **512 MiB obtained from the operating system for 100,000 simultan
 
 ## Recorded results
 
-Recorded by the Benchmarks workflow on a GitHub-hosted runner at commit `09d477c`. Shared virtual hardware makes these indicative, not authoritative; rerun the harness or the workflow to compare.
+Recorded by the Benchmarks workflow on a GitHub-hosted runner at commit `09d477c`. Shared virtual hardware makes these indicative, not authoritative.
 
 ## Environment
 
@@ -112,7 +112,7 @@ The Benchmarks workflow was run again at commit `067f942`, after five of the six
 
 In this run Alchem was ahead of Elixir on every workload, including per round trip and memory for 100,000 processes, which it had trailed on in the first recording. Elixir's own figures were slower here than on the first runner, so part of that change is the machine. Against Go on the same runner, Alchem was about 1.5 times per process, 1.7 times per round trip and 2.8 times on `compute`; round 6 was not yet included.
 
-## Current hosted-runner results
+## Hosted-runner results at v0.3.0
 
 The Benchmarks workflow at commit `3f075a7` (v0.3.0), on a GitHub-hosted runner (AMD EPYC 9V74, 4 logical CPUs, Go 1.27.4, Elixir 1.20.5 on OTP 29, medians of 7 runs). This is the reference comparison. The runner is a different machine from the recordings below, so compare the three implementations within this section rather than across sections.
 

@@ -31,8 +31,11 @@ on:
       - 'mise.toml'
       - 'examples/**'
       - 'benchmarks/alchem/suite/processes.alc'
-      - 'docs/library-reference.md'
-      - 'docs/elixir-parity.md'
+      # The pages the Documentation job reads.
+      - 'docs/**'
+      - 'README.md'
+      - 'CONTRIBUTING.md'
+      - 'AGENTS.md'
   schedule:
     - cron: '41 6 * * *'
   workflow_dispatch:
@@ -63,6 +66,7 @@ jobs:
       platforms: ${{ steps.look.outputs.platforms }}
       recordings: ${{ steps.look.outputs.recordings }}
       formatter: ${{ steps.look.outputs.formatter }}
+      gates: ${{ steps.look.outputs.gates }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -99,11 +103,24 @@ jobs:
               native/scripts/generate-elixir-programs.py .github/workflows/native.yml; then
             formatter=false
           fi
+          # A pull request that changes written pages alone changes nothing
+          # a gate reads: the Documentation job checks it, and the gates
+          # are not run. The pages alchem docs writes are the compiler's
+          # text, which the gates read.
+          gates=true
+          if [[ "$EVENT" == pull_request ]] && git diff --quiet HEAD^1 HEAD -- \
+              native .github mise.toml examples benchmarks \
+              docs/agent-guide.md docs/cli-reference.md docs/library-reference.md \
+              docs/syntax-reference.md docs/elixir-parity.md; then
+            gates=false
+          fi
+          echo "gates=$gates" >> "$GITHUB_OUTPUT"
           echo "formatter=$formatter" >> "$GITHUB_OUTPUT"
           echo "run=$run" >> "$GITHUB_OUTPUT"
           echo "platforms=$platforms" >> "$GITHUB_OUTPUT"
           echo "recordings=$recordings" >> "$GITHUB_OUTPUT"
           echo "macOS and Windows run: $platforms" >> "$GITHUB_STEP_SUMMARY"
+          echo "The gates run: $gates" >> "$GITHUB_STEP_SUMMARY"
           echo "The recordings of Elixir's answers checked: ${recordings:-none}" >> "$GITHUB_STEP_SUMMARY"
           if [[ -n "$run" ]]; then
             echo "The native jobs' inputs ($key) passed in $run: they are not checked again." >> "$GITHUB_STEP_SUMMARY"
@@ -114,7 +131,7 @@ jobs:
   native:
     name: ${{ matrix.name }}
     needs: verified
-    if: needs.verified.outputs.run == ''
+    if: needs.verified.outputs.run == '' && needs.verified.outputs.gates == 'true'
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 90
     strategy:
@@ -176,7 +193,7 @@ jobs:
     # never built, against the answers the pinned compiler gave, recorded.
     name: Gates without Go or Rust (${{ matrix.shard }})
     needs: verified
-    if: needs.verified.outputs.run == ''
+    if: needs.verified.outputs.run == '' && needs.verified.outputs.gates == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     strategy:
@@ -265,7 +282,7 @@ jobs:
   formatter:
     name: Formatter round trips
     needs: verified
-    if: needs.verified.outputs.run == '' && needs.verified.outputs.formatter == 'true'
+    if: needs.verified.outputs.run == '' && needs.verified.outputs.gates == 'true' && needs.verified.outputs.formatter == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     defaults:
@@ -297,13 +314,57 @@ jobs:
         # entire corpus with Alchem. Also check the scripts with Elixir.
         run: python3 harness/check_format.py build/dev/alchem ${{ github.event_name != 'pull_request' && '--trees-and-elixir' || '' }}
 
+  documentation:
+    # What the documentation says is what alchem does
+    # (native/docs/testing.md#documentation-checks): every example of the
+    # built-in documentation and of the written pages is run, the help is
+    # held to the commands and flags alchem takes, every function, topic
+    # and page is found from an index, and each claim of
+    # native/spec/doc-claims.json is on its page and backed by its
+    # program, Elixir running the ones that are its programs too. A change
+    # to the compiler, the library or the tools can make a page stale, so
+    # this runs wherever the gates do, and where pages alone change.
+    name: Documentation
+    needs: verified
+    if: needs.verified.outputs.run == ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+        working-directory: native
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: jdx/mise-action@ea69a564b0fc6275e517b0f8e00bb1c5cb3cbedd # v5.6.1
+        with:
+          working_directory: native
+          cache: false
+          # No other compiler is asked; Elixir comes from setup-beam.
+          install_args: python
+      - uses: erlef/setup-beam@54075bcc5e249e4758d363f27d099f55d843f124 # v1.24.1
+        with:
+          # The versions of mise.toml.
+          otp-version: '29.1.3'
+          elixir-version: '1.20.5'
+          version-type: strict
+      - name: Compiler
+        # The native compiler from the pinned release (A2) and its alchem
+        # command.
+        run: |
+          python3 scripts/verify-quick.py --build-only
+          python3 scripts/build-alchem.py --compiler build/dev/A2 --output build/dev/alchem
+      - name: The checks report seeded defects
+        run: python3 harness/check_docs_test.py build/dev/alchem
+      - name: Examples, command help, indexes and claims
+        run: python3 harness/check_docs.py build/dev/alchem --elixir
+
   derived:
     # Every file made from other files is what its generator makes of them
     # (native/scripts/verify-derived.py), with the assemblers and the C
     # compiler of the development container, the same wherever it runs.
     name: Derived files
     needs: verified
-    if: needs.verified.outputs.run == ''
+    if: needs.verified.outputs.run == '' && needs.verified.outputs.gates == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     defaults:
@@ -333,7 +394,7 @@ jobs:
     # library reference's examples. The gate itself needs no Elixir.
     name: Elixir's answers
     needs: verified
-    if: needs.verified.outputs.run == ''
+    if: needs.verified.outputs.run == '' && needs.verified.outputs.gates == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     defaults:
@@ -395,7 +456,7 @@ jobs:
     # gates.
     name: Compiler for Windows
     needs: verified
-    if: needs.verified.outputs.run == '' && needs.verified.outputs.platforms == 'true'
+    if: needs.verified.outputs.run == '' && needs.verified.outputs.gates == 'true' && needs.verified.outputs.platforms == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     defaults:
@@ -443,7 +504,7 @@ jobs:
     # are Linux x86-64 programs, so it is built here, beside the gates.
     name: Compiler for macOS
     needs: verified
-    if: needs.verified.outputs.run == '' && needs.verified.outputs.platforms == 'true'
+    if: needs.verified.outputs.run == '' && needs.verified.outputs.gates == 'true' && needs.verified.outputs.platforms == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     defaults:
@@ -725,8 +786,10 @@ jobs:
     # does not need them: the inputs are recorded as verified, by an
     # artifact named for their key, which native-verified.sh looks for.
     name: Record as verified
-    needs: [verified, native, without-go, formatter, derived, elixir, windows-compiler, macos-compiler, macos, windows]
-    if: ${{ !cancelled() && needs.verified.outputs.run == '' && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') }}
+    needs: [verified, native, without-go, formatter, documentation, derived, elixir, windows-compiler, macos-compiler, macos, windows]
+    # (Not where the gates were left out, for a change to pages alone: the
+    # key covers what they read, and they did not read it.)
+    if: ${{ !cancelled() && needs.verified.outputs.run == '' && needs.verified.outputs.gates == 'true' && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:

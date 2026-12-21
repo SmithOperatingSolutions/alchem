@@ -27,7 +27,11 @@ defmodule Main do
 end
 
 Main.main()
+```
 
+```output
+{:b, %{a: 2}}
+:error
 ```
 
 ## Matching a returned exception
@@ -64,7 +68,11 @@ defmodule Main do
   end
 end
 Main.main()
+```
 
+```output
+7
+{:b, %{a: 1}}
 ```
 
 Each `IO.inspect` returns its argument. Both callers discard the result
@@ -106,7 +114,12 @@ defmodule Main do
 end
 
 Main.main()
+```
 
+```output
+{:enoent, "/nonexistent/zz", "read file"}
+4
+{String, :slice, 3}
 ```
 
 They are `reason`, `path` and `action` of `File.Error`; `reason`,

@@ -1,7 +1,7 @@
 # Build and run the self-hosted Alchem compiler
 
 Requires Linux x86-64 and [mise](https://mise.jdx.dev), which installs the
-Python of the repository's mise.toml. A build needs neither Go nor Rust:
+Python of the repository's mise.toml. A build needs nothing else:
 
 ```sh
 mise install python
@@ -28,10 +28,11 @@ echo "$?"  # 42
 ```
 
 The saved compiler is written/built in Alchem and runs with an empty PATH. It
-supports typed integers/bytes/strings/booleans and nested structural types,
-general lists/maps, named callbacks, library operations and native ELF output. See
-[the bounded profile](../spec/alchem-source-profile.md). It is self-hosted for
-that profile, not compatible with all production Alchem features.
+reads one source, with no imports, and writes a native ELF executable; a
+program it refuses gets one message ([the source
+profile](../spec/alchem-source-profile.md)). `alchem` (below) is what takes a
+project as people write it: it bundles the files, checks them with the front
+end, which names the place of an error, and calls the compiler.
 
 Programs split across files use `import "path.alc"`; bundle them first, since
 the compiler itself opens no files (see [modules](../spec/alchem-modules.md)):
@@ -46,9 +47,10 @@ an existing executable matters. Direct redirection can truncate on source error.
 
 ## The `alchem` command
 
-The build also makes `build/native/alchem`: the pinned command line's `test`,
-`run`, `build`, `check` and `new` in one executable that holds the bundler and
-the compiler and calls them, so no other program needs to be in `PATH`
+The build also makes `build/native/alchem`: the command line (`test`, `run`,
+`build`, `check`, `fmt`, `new` and the rest) in one executable that holds the
+bundler, the front end and the compiler and calls them, so no other program
+needs to be in `PATH`
 (see [the commands](../spec/alchem-testing-gen.md)):
 
 ```sh
@@ -71,8 +73,8 @@ cmp build/native/alchem-compiler /tmp/rebuilt
 
 No other compiler, Python or linker is needed for that rebuild.
 compiler-source.alc is the exact assembled distribution; self-host.json records
-source/bootstrap/stage hashes. The builder also retains alchem-compiler-bootstrap
-(A0). Individual publication files are atomic; failed rebuild checks preserve the
+the hashes of the source, of A0 and of each stage. The builder also keeps A0,
+the pinned release's compiler, as alchem-compiler-bootstrap. Individual publication files are atomic; failed rebuild checks preserve the
 previous publication.
 
 ## Verify and measure
@@ -90,11 +92,12 @@ Pass name filters to narrow it (`mise run verify:quick -- maps graphemes`;
 what its CI checks, with CI's settings; [testing](testing.md) says what each
 check covers and where it runs.
 
-The gates check native profiles, A1/A2/A3, the generated programs' correctness
-and rejections and measured arena limits. Ptrace/strace permission
+The gates hold the compiler to Elixir's recorded answers, and to its own where
+a program is no Elixir program, and check refusals and memory limits. Ptrace/strace permission
 is needed for fault injection and register measurements; skips are not passes.
 See [the initial baseline](self-hosting-benchmarks.md).
 
-Try examples/alchem-collections-demo.alc for signed integer/string lists,
-map/filter/reduce, sorted map entries and library output. Native byte buffers
-use bytes/b[...]; ordinary list[integer] values now preserve all64 bits.
+Try examples/alchem-collections-demo.alc for integer and string lists,
+`Enum.map`, `Enum.filter` and `Enum.reduce`, sorted map keys and library
+output. The compiler's own byte buffers are written `b[...]`, as in the byte
+demo above: a form the compiler alone takes, not `alchem`.
