@@ -50,6 +50,19 @@ defmodule AlchemCheck do
     # open (tools/alchem-lsp.alc).
     overlay: map[string, string]
     sources: map[string, string]
+    # The files parsed on the rounds before: the text and its tree.
+    parsed: map[string, tuple[string, AlchemJson.J]]
+  end
+  # What a round of a program makes that the next takes as it is
+  # (program_probed): the library's tables, and each file's tree while its
+  # text is the same.
+  struct Kept do
+    tables: option[AlchemTyping.Tables]
+    parsed: map[string, tuple[string, AlchemJson.J]]
+  end
+  def nothing_kept(): Kept do
+    none_parsed: map[string, tuple[string, AlchemJson.J]] = %{}
+    %Kept{tables: none, parsed: none_parsed}
   end
 
   # Paths are kept with / and a drive's letter (C:/...) where there is one,
@@ -379,12 +392,12 @@ defmodule AlchemCheck do
   # (AlchemTyping.outcome_noted), which stands where it is taken, or where
   # inference only said that it found no type.
   def program_specced(entry: string, directory: string, analyzing: boolean, overlay: map[string, string]): tuple[option[Problem], option[AlchemJson.J], list[tuple[string, integer, integer, string, integer]], map[string, string]] do
-    inferred = program_probed(entry, directory, analyzing, overlay, 0)
+    inferred = program_probed(entry, directory, analyzing, overlay, 0, nothing_kept())
     case elem(inferred, 0) do
       none -> inferred
       some(problem) ->
         if not analyzing or not Enum.any?(Map.values(elem(inferred, 3)), fn text -> String.contains?(text, "@spec ") end) do inferred else
-          specced = program_probed(entry, directory, analyzing, Map.put(overlay, specs_first(), ""), 0)
+          specced = program_probed(entry, directory, analyzing, Map.put(overlay, specs_first(), ""), 0, nothing_kept())
           unlearned = String.contains?(problem.text, "cannot infer") or String.contains?(problem.text, "requires an expected")
           if elem(specced, 0) == none or unlearned do specced else inferred end
         end
@@ -392,14 +405,31 @@ defmodule AlchemCheck do
   end
   # The overlay's mark that @specs are taken first, no file's path.
   def specs_first(): string do "\u{0}specs" end
+  # The empty values given a type together, a line each
+  # (AlchemTyping.guesses_checked), and the mark that they are given theirs
+  # one a round.
+  def guessed_together(): string do "\u{0}guessed" end
+  def guessed_singly(): string do "\u{0}singly" end
   # A program with a module that uses GenServer and leaves types of its
   # callbacks unwritten, as Elixir's are: the checker reads it as a probe
   # (AlchemGenServer.probe) and notes what it learns (-53); those types are
   # written into the files' texts, which are read again, until none is
   # left unwritten. Where the probe learns no more, the problem is the
   # type left unwritten.
-  def program_probed(entry: string, directory: string, analyzing: boolean, overlay: map[string, string], round: integer): tuple[option[Problem], option[AlchemJson.J], list[tuple[string, integer, integer, string, integer]], map[string, string]] do
-    {found, made, noted, sources} = program_once(entry, directory, analyzing, overlay)
+  def program_probed(entry: string, directory: string, analyzing: boolean, overlay: map[string, string], round: integer, before: Kept): tuple[option[Problem], option[AlchemJson.J], list[tuple[string, integer, integer, string, integer]], map[string, string]] do
+    {{found, made, noted0, sources}, kept} = program_once(entry, directory, analyzing, overlay, before)
+    later = Enum.sort_by(Enum.flat_map(noted0, fn {s, l, c, text, k} ->
+      case String.split(text, "\u{1F}", [parts: 2]) do
+        [index, note] when k == -115 -> [{String.to_integer(index), {s, l, c, note, -54}}]
+        _ -> []
+      end
+    end), fn {index, _} -> index end)
+    noted = Enum.filter(noted0, fn {_, _, _, _, k} -> k != -115 end)
+    program_learned(entry, directory, analyzing, overlay, round, kept, {found, made, noted, sources}, Enum.map(later, fn {_, one} -> one end))
+  end
+  # What a round ends in, or the next one, with what this one noted.
+  def program_learned(entry: string, directory: string, analyzing: boolean, overlay: map[string, string], round: integer, kept: Kept, once: tuple[option[Problem], option[AlchemJson.J], list[tuple[string, integer, integer, string, integer]], map[string, string]], later: list[tuple[string, integer, integer, string, integer]]): tuple[option[Problem], option[AlchemJson.J], list[tuple[string, integer, integer, string, integer]], map[string, string]] do
+    {found, made, noted, sources} = once
     probes = Enum.filter(noted, fn {_, _, _, _, k} -> k == -53 end)
     shapes = Enum.filter(noted, fn {_, _, _, _, k} -> k == -54 end)
     if probes == [] and shapes == [] do
@@ -441,7 +471,7 @@ defmodule AlchemCheck do
           if changed == overlay do {found, made, noted, sources} else
             # A probe is speculative. Do not report places in generated
             # declarations when a single field type cannot be inferred.
-            tried = program_probed(entry, directory, analyzing, changed, round + 1)
+            tried = program_probed(entry, directory, analyzing, changed, round + 1, kept)
             case {found, elem(tried, 0)} do
               {_, none} -> tried
               {_, some(problem)} when kind != "" ->
@@ -460,7 +490,20 @@ defmodule AlchemCheck do
       probed = if probes != [] do probe_overlay(probes, overlay) else overlay end
       written = if probes != [] and probed != overlay do probed else shapes_overlay(shapes, overlay) end
       if round >= 24 or written == overlay do {if probes == [] do found else some(unwritten_problem(probes, overlay, found)) end, made, Enum.filter(noted, fn {_, _, _, _, k} -> k != -53 and k != -54 end), sources} else
-        program_probed(entry, directory, analyzing, written, round + 1)
+        # (Where the round ended in an empty value nothing types, the
+        # others there are of them too.)
+        # (Not where what was written first was the unions functions take.)
+        heads = Enum.any?(shapes, fn {_, _, _, note, _} -> String.starts_with?(note, "param\u{1F}") or String.starts_with?(note, "item\u{1F}") end)
+        {all, names} = if later == [] or probes != [] or heads or Map.has_key?(overlay, guessed_singly()) do {written, none_strings()} else later_overlay(later, overlay, written) end
+        together = Map.has_key?(overlay, guessed_together())
+        if names == [] do program_probed(entry, directory, analyzing, written, round + 1, kept) else
+          said = if together do String.split(Map.get(overlay, guessed_together(), ""), "\n") ++ names else names end
+          tried = program_probed(entry, directory, analyzing, Map.put(all, guessed_together(), Enum.join(said, "\n")), round + 1, kept)
+          # (Where the program is refused, or one of them had its type of
+          # another, guesses_checked: again from here, one a round.)
+          sure = elem(tried, 0) == none and not Enum.any?(elem(tried, 2), fn {_, _, _, _, k} -> k == -116 end)
+          if together or sure do tried else program_probed(entry, directory, analyzing, Map.put(written, guessed_singly(), ""), round + 1, kept) end
+        end
       end
     end
   end
@@ -497,6 +540,88 @@ defmodule AlchemCheck do
     end)
   end
   def none_strings(): list[string] do [] end
+  # The texts with each of the empty values given a type (shapes_overlay)
+  # one after another, as rounds of their own would write them, from the
+  # texts the round read (overlay) and those with what else it learned
+  # (written); and the names of the functions that give them their types. A
+  # value is found again by how many like it stand before it in the file.
+  # None are written where one is not.
+  def later_overlay(later: list[tuple[string, integer, integer, string, integer]], overlay: map[string, string], written: map[string, string]): tuple[map[string, string], list[string]] do
+    start: tuple[map[string, string], list[string], boolean] = {written, none_strings(), true}
+    {texts, names, all} = Enum.reduce(later, start, fn {unit_path, line, column, note, k}, {sofar, named, fine} ->
+      if not fine do {sofar, named, fine} else
+        file = probe_file(unit_path)
+        from = read_text(file, overlay)
+        to = read_text(file, sofar)
+        what = if String.contains?(note, "\u{1F}list\u{1F}") do "[]" else "%{}" end
+        from_line = text_place(from, unit_path, line)
+        {now_line, now_column} = place_moved(from, from_line, column - header_shift(from, unit_path, from_line, line, overlay), to, what)
+        if now_line < 1 do {sofar, named, false} else
+          noted_line = note_line(to, unit_path, now_line)
+          next = shapes_overlay([{unit_path, noted_line, now_column + header_shift(to, unit_path, now_line, noted_line, sofar), note, k}], sofar)
+          owner = case Enum.find(AlchemModules.spans(to), fn {_, a, b} -> now_line >= a and now_line <= b end) do
+            some({m, _, _}) -> m
+            none -> ""
+          end
+          if next == sofar do {sofar, named, false} else {next, named ++ [owner <> ".__typed_" <> Integer.to_string(now_line) <> "_" <> Integer.to_string(now_column)], true} end
+        end
+      end
+    end)
+    if all do {texts, names} else {written, none_strings()} end
+  end
+  # Where the empty value what at a place of from stands in to, which has
+  # types written in: {line, column}, {0, 0} where it is not found.
+  def place_moved(from: string, line: integer, column: integer, to: string, what: string): tuple[integer, integer] do
+    at = AlchemTagged.offset(from, AlchemTagged.line_starts(from), line, column)
+    if at < 0 or not AlchemLexer.starts?(from, at, what) do {0, 0} else
+      moved = nth_empty(to, what, empties_before(from, what, 0, at, 0), 0)
+      if moved < 0 do {0, 0} else
+        before = AlchemLexer.part(to, 0, moved)
+        last = List.last(String.split(before, "\n"), "")
+        {length(String.split(before, "\n")), length(String.codepoints(last)) + 1}
+      end
+    end
+  end
+  # How many of what stand from at on before stop (not of a type, tuple[]),
+  # and where the nth from at on is.
+  def empties_before(text: string, what: string, at: integer, stop: integer, count: integer): integer do
+    next = AlchemLexer.index_of(text, at, AlchemLexer.byte(what, 0))
+    if next < 0 or next >= stop do count else empties_before(text, what, next + 1, stop, if empty_at?(text, next, what) do count + 1 else count end) end
+  end
+  def nth_empty(text: string, what: string, n: integer, at: integer): integer do
+    next = AlchemLexer.index_of(text, at, AlchemLexer.byte(what, 0))
+    if next < 0 do -1 else
+      if not empty_at?(text, next, what) do nth_empty(text, what, n, next + 1) else
+        if n == 0 do next else nth_empty(text, what, n - 1, next + 1) end
+      end
+    end
+  end
+  def empty_at?(text: string, at: integer, what: string): boolean do
+    before = if at == 0 do 32 else AlchemLexer.byte(text, at - 1) end
+    named = before == 95 or (before >= 48 and before <= 57) or (before >= 65 and before <= 90) or (before >= 97 and before <= 122)
+    AlchemLexer.starts?(text, at, what) and not named
+  end
+  # A file's text as the checker's places are in it.
+  # (A script's statements are a module's once read, Main: the union
+  # is written into the text read so, which is read as it is again.)
+  def read_text(file: string, overlay: map[string, string]): string do
+    dotted = imported_dotted(file, overlay)
+    raw = AlchemLexer.outside_texts(file_text(file, overlay), fn(t: string): string do AlchemModules.dotted_with(AlchemModules.nested(t), dotted) end)
+    AlchemModules.marked(if not String.ends_with?(file, ".exs") or AlchemModules.expanded(raw) != raw do raw else
+      if AlchemModules.script?(raw) do AlchemModules.scripted(raw) else AlchemModules.tailed(raw) end
+    end)
+  end
+  # The line of the text a note's is, in the module it is of; and back.
+  def text_place(text: string, unit_path: string, line: integer): integer do
+    AlchemModules.text_line(text, module_named(text, unit_path), line)
+  end
+  def note_line(text: string, unit_path: string, at_line: integer): integer do
+    at_line - AlchemModules.text_line(text, module_named(text, unit_path), 0)
+  end
+  def module_named(text: string, unit_path: string): string do
+    named_unit = elem(AlchemModules.within(kept(unit_path)), 1)
+    if named_unit == "" do AlchemModules.primary(text) else named_unit end
+  end
   # The texts of the files with the unions of shapes the checker learned
   # written in (AlchemTagged.shape_typed), the last in a file first: a
   # union's line moves those after it.
@@ -511,16 +636,8 @@ defmodule AlchemCheck do
     unshared: map[string, string] = %{}
     {written, _, _} = Enum.reduce(ordered, {overlay, none_strings(), unshared}, fn {unit_path, line, column, note, _}, {sofar, named, shared} ->
       file = probe_file(unit_path)
-      # (A script's statements are a module's once read, Main: the union
-      # is written into the text read so, which is read as it is again.)
-      dotted = imported_dotted(file, sofar)
-      raw = AlchemLexer.outside_texts(file_text(file, sofar), fn(t: string): string do AlchemModules.dotted_with(AlchemModules.nested(t), dotted) end)
-      text = AlchemModules.marked(if not String.ends_with?(file, ".exs") or AlchemModules.expanded(raw) != raw do raw else
-        if AlchemModules.script?(raw) do AlchemModules.scripted(raw) else AlchemModules.tailed(raw) end
-      end)
-      # (The line of the text the note's is, in the module it is of.)
-      named_unit = elem(AlchemModules.within(kept(unit_path)), 1)
-      at_line = AlchemModules.text_line(text, if named_unit == "" do AlchemModules.primary(text) else named_unit end, line)
+      text = read_text(file, sofar)
+      at_line = text_place(text, unit_path, line)
       case String.split(note, "\u{1F}") do
         [kind, base, union0] ->
           spans = AlchemModules.spans(text)
@@ -659,7 +776,7 @@ defmodule AlchemCheck do
     end
   end
 
-  def program_once(entry: string, directory: string, analyzing: boolean, overlay: map[string, string]): tuple[option[Problem], option[AlchemJson.J], list[tuple[string, integer, integer, string, integer]], map[string, string]] do
+  def program_once(entry: string, directory: string, analyzing: boolean, overlay: map[string, string], kept: Kept): tuple[tuple[option[Problem], option[AlchemJson.J], list[tuple[string, integer, integer, string, integer]], map[string, string]], Kept] do
     absolute = clean(if rooted?(kept(entry)) do kept(entry) else kept(directory) <> "/" <> kept(entry) end)
     path = case File.stat(absolute) do
       ok(info) -> if info.type == :directory do clean(absolute <> "/main.alc") else absolute end
@@ -670,17 +787,18 @@ defmodule AlchemCheck do
     none_read: list[Unit] = []
     nothing_made: option[AlchemJson.J] = none
     none_tagged: list[tuple[string, integer, integer, string, integer]] = []
-    case visit(path, %Loaded{names: names, active: nothing, done: nothing, remote: false, order: none_read, overlay: overlay, sources: names}) do
+    case visit(path, %Loaded{names: names, active: nothing, done: nothing, remote: false, order: none_read, overlay: overlay, sources: names, parsed: kept.parsed}) do
       ok(read) ->
-        if read.remote do {none, nothing_made, none_tagged, names} else
+        if read.remote do {{none, nothing_made, none_tagged, names}, kept} else
           case expanded(read) do
-            error(problem) -> {some(problem), nothing_made, none_tagged, names}
+            error(problem) -> {{some(problem), nothing_made, none_tagged, names}, kept}
             ok(loaded) ->
-              {found, made, noted} = made_of(loaded, path, analyzing)
-              {found, made, noted, read.sources}
+              tables = if not analyzing or kept.tables != none do kept.tables else some(AlchemTyping.tables()) end
+              {found, made, noted} = made_of(loaded, path, analyzing, tables)
+              {{found, made, noted, read.sources}, %Kept{tables: tables, parsed: read.parsed}}
           end
         end
-      error(problem) -> {some(problem), nothing_made, none_tagged, names}
+      error(problem) -> {{some(problem), nothing_made, none_tagged, names}, kept}
     end
   end
 
@@ -704,8 +822,8 @@ defmodule AlchemCheck do
   # it was to give a type to is refused first, for want of a call. The
   # program is then walked again with that file last, and what is said of
   # those that call it stands. (files: how many more may be put last.)
-  def callers_first(made: AlchemJson.J, files: integer): tuple[option[string], list[AlchemTyping.Note]] do
-    {said, notes} = AlchemTyping.problem_tagged(made)
+  def callers_first(made: AlchemJson.J, tables: option[AlchemTyping.Tables], files: integer): tuple[option[string], list[AlchemTyping.Note]] do
+    {said, notes} = AlchemTyping.problem_tagged(made, tables)
     refused = case said do
       some(message) -> uncalled_in(message)
       none -> ""
@@ -713,7 +831,7 @@ defmodule AlchemCheck do
     functions = its(made, "Functions")
     {own, others} = Enum.split_with(functions, fn f -> tx(f, "Source") == refused end)
     if refused == "" or files < 1 or own == [] or others == [] do {said, notes} else
-      {again, noted} = callers_first(AlchemJson.put(made, "Functions", AlchemJson.J.list(others ++ own)), files - 1)
+      {again, noted} = callers_first(AlchemJson.put(made, "Functions", AlchemJson.J.list(others ++ own)), tables, files - 1)
       case again do
         # (Another type not found may be for want of the same call.)
         some(message) when uncalled_in(message) == "" and not String.contains?(message, "cannot infer") -> {again, noted}
@@ -732,7 +850,7 @@ defmodule AlchemCheck do
     end
   end
 
-  def made_of(loaded: Loaded, path: string, analyzing: boolean): tuple[option[Problem], option[AlchemJson.J], list[tuple[string, integer, integer, string, integer]]] do
+  def made_of(loaded: Loaded, path: string, analyzing: boolean, tables: option[AlchemTyping.Tables]): tuple[option[Problem], option[AlchemJson.J], list[tuple[string, integer, integer, string, integer]]] do
     nothing_made: option[AlchemJson.J] = none
     none_tagged: list[tuple[string, integer, integer, string, integer]] = []
     case merged(loaded, path) do
@@ -746,13 +864,17 @@ defmodule AlchemCheck do
         end
         if outside != none do {outside, nothing_made, none_tagged} else
           assembled_first = assembled(loaded, path)
-          made = if Map.has_key?(loaded.overlay, specs_first()) do AlchemTyping.with_field(assembled_first, "SpecsFirst", AlchemJson.bool(true)) else assembled_first end
+          made0 = if Map.has_key?(loaded.overlay, specs_first()) do AlchemTyping.with_field(assembled_first, "SpecsFirst", AlchemJson.bool(true)) else assembled_first end
+          made = case Map.get(loaded.overlay, guessed_together()) do
+            some(names) -> AlchemTyping.with_field(made0, "Guesses", AlchemJson.strings(String.split(names, "\n")))
+            none -> made0
+          end
           {found, tagged} = if analyzing do
             renamed = Enum.map(loaded.order, fn u -> {u, elem(AlchemLower.separate_arities(u.tree), 0)} end)
             first = AlchemAnalyze.problem(Enum.map(renamed, fn {u, functions} -> {shown(u.path), u.tree, functions} end), shown(path))
             # Then the walk over the bodies (AlchemTyping).
             {analyzed, noted} = if first != "" do {first, none_tagged} else
-              {said, notes} = callers_first(made, 8)
+              {said, notes} = callers_first(made, tables, 8)
               places = Enum.flat_map(notes, fn n ->
                 case n do
                   AlchemTyping.Note.tagged(source, line, column, constructor, fields) -> [{source, line, column, constructor, fields}]
@@ -908,21 +1030,29 @@ defmodule AlchemCheck do
               end
             ok({text, kept}) ->
               if byte_size(text) > 1073740799 do error(plain(path <> ": read source: source exceeds 1073740799 bytes")) else
-                AlchemJson.mark("parse<")
-                parsed = AlchemParse.parse_module_kept(text, kept)
-                AlchemJson.mark("parse>")
-                case parsed do
-                  error(why) -> error(syntax_problem(path, why))
-                  ok(tree) ->
-                    lowered = AlchemLower.problem(tree)
-                    if lowered != "" do error(syntax_problem(path, lowered)) else
-                      # A use GenServer is expanded where the module is read,
-                      # as the pinned lowering expands it.
-                      served = case AlchemGenServer.expanded_probing(tree) do
-                        ok(made) -> made
-                        error(_) -> tree
-                      end
-                      declared(path, served, %Loaded{given | sources: Map.put(given.sources, path, text)})
+                known = case Map.get(given.parsed, path) do
+                  some({before, tree}) when before == text -> some(tree)
+                  _ -> none
+                end
+                case known do
+                  some(tree) -> declared(path, tree, %Loaded{given | sources: Map.put(given.sources, path, text)})
+                  none ->
+                    AlchemJson.mark("parse<")
+                    parsed = AlchemParse.parse_module_kept(text, kept)
+                    AlchemJson.mark("parse>")
+                    case parsed do
+                      error(why) -> error(syntax_problem(path, why))
+                      ok(tree) ->
+                        lowered = AlchemLower.problem(tree)
+                        if lowered != "" do error(syntax_problem(path, lowered)) else
+                          # A use GenServer is expanded where the module is read,
+                          # as the pinned lowering expands it.
+                          served = case AlchemGenServer.expanded_probing(tree) do
+                            ok(made) -> made
+                            error(_) -> tree
+                          end
+                          declared(path, served, %Loaded{given | sources: Map.put(given.sources, path, text), parsed: Map.put(given.parsed, path, {text, served})})
+                        end
                     end
                 end
               end

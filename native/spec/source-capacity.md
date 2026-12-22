@@ -496,6 +496,21 @@ that asks the same of it: the same expression, names in scope, type wanted
 and flow. `check_scaling` checks 18 forms of 10 and of 20 terms (`terms`):
 0.3 s and 1.0 s, where 8 terms took 17.5 s.
 
+A program whose text leaves out a type the checker has to write in (the
+union a function gives, an empty list nothing types) is read in rounds
+(`AlchemCheck.program_probed`): what a round learns is written into the
+texts, and the program is read again. A round settles all that is known at
+its end. An empty list or map nothing types ends the walk of its function;
+each was given its type on a round of its own, and a test file of 174 lines
+was read 18 times. Its function is walked again with the type and the next
+one looked for (`AlchemTyping.empties_of`), so all of them are settled on
+one round. Whether another of them would have told the type is asked once
+the program is right: each is left without its type in turn, all else known
+(`guesses_checked`). Where one then has another type, or the program is
+refused, they are settled one a round from there, as before. The library's
+tables, and the tree of a file whose text did not change, are kept from
+round to round.
+
 A pass of `AlchemLower.lowered` goes through every statement and
 expression of a module and makes each again, an object of some thirty
 fields, and there were ten. Six rewrite one kind of statement each
