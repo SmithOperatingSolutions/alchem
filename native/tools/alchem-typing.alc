@@ -14495,8 +14495,12 @@ defmodule AlchemTyping do
   # A call's types of a function's parameters, and which of them nil gave
   # (nil-param:NAME:INDEX), so that another call's value joins it.
   def params_noted(c: Ctx, name: string, args: list[AlchemJson.J], ts: list[string], weak: boolean): boolean do
-    Enum.each(Enum.with_index(args), fn {a, k} -> if nil_handed?(c, a) do note(c, Note.named("nil-param:" <> name <> ":" <> Integer.to_string(k), ["nil"])) end end)
+    nils_noted(c, name, args)
     note(c, Note.named((if weak do "params-weak:" else "params:" end) <> name, ts))
+  end
+  def nils_noted(c: Ctx, name: string, args: list[AlchemJson.J]): boolean do
+    Enum.each(Enum.with_index(args), fn {a, k} -> if nil_handed?(c, a) do note(c, Note.named("nil-param:" <> name <> ":" <> Integer.to_string(k), ["nil"])) end end)
+    true
   end
   def keyword_noted(c: Ctx, key: string, given: list[string]): boolean do
     if Enum.all?(given, fn t -> keyword_plain?(t) end) do note(c, Note.named("union:" <> key, ["list[tuple[atom,Binary.switch]]"])) else false end
@@ -14803,7 +14807,10 @@ defmodule AlchemTyping do
           unsettled = t == "atom" and tx(a, "Kind") != "literal"
           if tx(p, "Type") == "option[" <> t <> "]" or ((nil_literal?(a) or unsettled) and String.starts_with?(tx(p, "Type"), "option[")) do false else
           if t != tx(p, "Type") and concrete?(t) and guessed do
-            note(c, Note.named("params:" <> tx(fun, "Name"), Enum.map(Enum.with_index(its(fun, "Params")), fn {q, k} -> if k == i do t else tx(q, "Type") end end)))
+            # (Of a value where nil was given: one that may be nil.)
+            nilled = Map.has_key?(c.names, "nil-param:" <> tx(fun, "Name") <> ":" <> Integer.to_string(i))
+            joined = if nilled and tx(p, "Type") == "atom" do param_joined("atom", t) else t end
+            note(c, Note.named("params:" <> tx(fun, "Name"), Enum.map(Enum.with_index(its(fun, "Params")), fn {q, k} -> if k == i do joined else tx(q, "Type") end end)))
           else
             # (An atom, a value so far only nil, where a clause takes nil:
             # nothing said of the parameter.)
@@ -14924,17 +14931,22 @@ defmodule AlchemTyping do
     mapped = tx(a, "Kind") == "map" and its(a, "Keys") == [] and null?(a, "Left")
     listed or mapped
   end
+  # MapSet.new(), a set of nothing yet.
+  def empty_set?(a: AlchemJson.J): boolean do tx(a, "Kind") == "call" and tx(a, "Name") == "MapSet.new" and its(a, "Args") == [] end
   # [] given to a parameter nothing gives a type: where no other call
   # does either, a list of atoms, which holds nothing all the same (and %{}
   # a map of atoms to integers)
   # (params-empty:NAME, which inferred takes where there is no params:NAME).
   def empty_noted(c: Ctx, e: AlchemJson.J, fun: AlchemJson.J, filled: list[string]): boolean do
-    made = Enum.map(Enum.zip(filled, its(e, "Args")), fn {t, a} -> if t != "" or not empty_literal?(a) do t else if tx(a, "Kind") == "list" do "list[atom]" else "map[atom,integer]" end end end)
-    if not ("" in made) do note(c, Note.named("params-empty:" <> tx(fun, "Name"), made)) end
+    made = Enum.map(Enum.zip(filled, its(e, "Args")), fn {t, a} -> if t != "" or not (empty_literal?(a) or empty_set?(a)) do t else if empty_set?(a) do "set[integer]" else if tx(a, "Kind") == "list" do "list[atom]" else "map[atom,integer]" end end end end)
+    if not ("" in made) do
+      note(c, Note.named("params-empty:" <> tx(fun, "Name"), made))
+      nils_noted(c, tx(fun, "Name"), its(e, "Args"))
+    end
     true
   end
   def started_empty(c: Ctx, a: AlchemJson.J, p: AlchemJson.J, ts: list[string], now: Flow, s: tuple[string, string]): result[tuple[list[string], Flow], tuple[string, string]] do
-    if tx(p, "Type") == "" and (empty_literal?(a) or empty_call(c, a) != none) do ok({ts ++ [""], now}) else error(s) end
+    if tx(p, "Type") == "" and (empty_literal?(a) or empty_set?(a) or empty_call(c, a) != none) do ok({ts ++ [""], now}) else error(s) end
   end
   # A call of a function that gives an empty list or map and nothing else,
   # def new, do: %{}: as the empty value itself where it is given to a
@@ -14970,7 +14982,8 @@ defmodule AlchemTyping do
           probed = String.ends_with?(tx(fun, "Name"), "__start") or String.ends_with?(tx(fun, "Name"), "__start_via")
           filled = Enum.map(Enum.with_index(ts), fn {t, i} ->
             if t != "" do t else
-              found = started_type(within, forms, i, ts, next)
+              own = started_type(within, forms, i, ts, next)
+              found = if own != "" do own else started_through(c, passed_on_to(within, forms, i, ts, next), [tx(fun, "Name") <> ":" <> Integer.to_string(i)], next) end
               empty_arg = Enum.at(its(e, "Args"), i, nojson())
               if found == "" and probed and empty_literal?(empty_arg) do (if tx(empty_arg, "Kind") == "map" do "map[GenServerProbe,GenServerProbe]" else "list[GenServerProbe]" end) else found end
             end
@@ -15000,6 +15013,46 @@ defmodule AlchemTyping do
     else
       Enum.map(merged, fn arm -> {if length(params) != 1 do its(g(arm, "Pattern"), "Children") else [g(arm, "Pattern")] end, g(arm, "Body")} end)
     end
+  end
+  # A parameter its function only gives to others, def scan([h | t], acc, p),
+  # do: str(t, acc, p): of the type the first of those that uses it makes it
+  # (started_type), each parameter asked once.
+  def started_through(c: Ctx, pending: list[tuple[string, integer, list[string]]], done: list[string], f: Flow): string do
+    case pending do
+      [] -> ""
+      [{name, i, ts} | rest] ->
+        key = name <> ":" <> Integer.to_string(i)
+        case (if key in done do none else Map.get(c.functions, name) end) do
+          none -> started_through(c, rest, done, f)
+          some(fun) ->
+            within = %Ctx{c | current: name}
+            forms = started_forms(fun)
+            found = started_type(within, forms, i, ts, f)
+            if found != "" do found else started_through(c, rest ++ passed_on_to(within, forms, i, ts, f), [key | done], f) end
+        end
+    end
+  end
+  # The functions of the program, not typed yet, that are given a parameter
+  # as it is: each with its place there and the types of what else the call
+  # gives, "" for one not known.
+  def passed_on_to(c: Ctx, forms: list[tuple[list[AlchemJson.J], AlchemJson.J]], i: integer, ts: list[string], f: Flow): list[tuple[string, integer, list[string]]] do
+    Enum.flat_map(forms, fn {patterns, body} ->
+      own = Enum.at(patterns, i, nojson())
+      if tx(own, "Kind") != "name" do [] else
+        inner = Enum.reduce(Enum.zip(patterns, ts), none_map(), fn {p, t}, scope -> started_bound(c, p, t, scope) end)
+        Enum.flat_map(calls_within(body), fn call ->
+          args = its(call, "Args")
+          case Enum.find_index(args, fn a -> passed_whole?(a, tx(own, "Name")) end) do
+            none -> []
+            some(k) ->
+              case Map.get(c.functions, tx(call, "Name")) do
+                some(fun) -> if not untyped?(fun) or length(its(fun, "Params")) != length(args) do [] else [{tx(call, "Name"), k, Enum.map(Enum.with_index(args), fn {a, n} -> if n == k do "" else shape_type(c, a, inner, f) end end)}] end
+                none -> []
+              end
+          end
+        end)
+      end
+    end)
   end
   # The type the first clause that uses the parameter gives it, the names
   # its other parameters' patterns bind of the types the call gives.
@@ -16071,6 +16124,10 @@ defmodule AlchemTyping do
     end
   end
   def use_type_written(c: Ctx, j: AlchemJson.J, name: string, scope: map[string, string], f: Flow, args: list[AlchemJson.J], kind: string): string do
+    if kind == "call" and tx(j, "Name") in ["MapSet.put", "MapSet.delete", "MapSet.member?"] and length(args) == 2 and named_use?(hd(args), name) do
+      member = shape_type(c, Enum.at(args, 1, nojson()), scope, f)
+      if member == "" do "" else "set[" <> member <> "]" end
+    else
     if kind == "call" and tx(j, "Name") in ["Map.put", "Map.put_new", "Map.update", "Map.update!"] and length(args) >= 3 and named_use?(hd(args), name) do
       k = shape_type(c, Enum.at(args, 1, nojson()), scope, f)
       v = if k == "" do "" else map_value_type(c, Enum.at(args, 2, nojson()), name, k, scope, f) end
@@ -16086,6 +16143,7 @@ defmodule AlchemTyping do
           end
         end
       end
+    end
     end
   end
   # The type of the value put in the map: where it is made from the map
