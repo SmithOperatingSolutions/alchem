@@ -16679,12 +16679,13 @@ defmodule AlchemTyping do
     # (A call of the function itself, or of one that ends in calls of it in
     # turn, is no shape of its own; of a function whose result a walk
     # learned, one kept apart, as what it gives may be made a union.)
-    callee = if tx(e, "Kind") == "call" do Map.get(c.functions, tx(e, "Name")) else none end
+    given = followed_call(c, e)
+    callee = if tx(given, "Kind") == "call" do Map.get(c.functions, tx(given, "Name")) else none end
     case callee do
       some(fun) ->
-        if result_written?(fun) and not turning_call?(c, e) do plain_tail_seen(c, e, scope, f) else
+        if result_written?(fun) and not turning_call?(c, given) do plain_tail_seen(c, e, scope, f) else
           here = shape_type(c, e, scope, f)
-          if here != "" and tx(fun, "Type") != "void" and not turning_call?(c, e) do note(c, Note.named("tailshape:" <> c.current <> "\u{1F}" <> tx(fun, "Name") <> "\u{1F}" <> here, [here])) end
+          if here != "" and tx(fun, "Type") != "void" and not turning_call?(c, given) do note(c, Note.named("tailshape:" <> c.current <> "\u{1F}" <> tx(fun, "Name") <> "\u{1F}" <> here, [here])) end
           paired = String.starts_with?(f.infer, "result[") and (String.starts_with?(here, "tuple[atom,") or String.starts_with?(here, "result[")) and concrete?(here)
           apart = f.shaping and here != "" and here != f.infer and (paired or (concrete?(f.infer) and not String.starts_with?(f.infer, "result["))) and not (f.infer == "option[" <> here <> "]" or here == "option[" <> f.infer <> "]")
           # (Its arguments still say what the function called takes.)
@@ -16918,7 +16919,7 @@ defmodule AlchemTyping do
       paired = results_joined(functions, shaped, given, group_of)
       if made == [] do paired else
         callers = Enum.reduce(Map.to_list(groups), none_seen, fn {id, funs}, sofar ->
-          Enum.reduce(Enum.uniq(Enum.flat_map(funs, fn fun -> Enum.flat_map(tail_exprs(returns_of(outputs(its(fun, "Body")))), fn e -> if tx(e, "Kind") == "call" and tx(fun, "Type") == "void" do [group_of.(tx(e, "Name"))] else [] end end) end)), sofar, fn callee, more ->
+          Enum.reduce(Enum.uniq(Enum.flat_map(funs, fn fun -> Enum.flat_map(tail_exprs(followed_body(fun)), fn e -> if tx(e, "Kind") == "call" and tx(fun, "Type") == "void" do [group_of.(tx(e, "Name"))] else [] end end) end)), sofar, fn callee, more ->
             if callee == id do more else Map.put(more, callee, [id | Map.get(more, callee, none_strings())]) end
           end)
         end)
@@ -18078,7 +18079,68 @@ defmodule AlchemTyping do
       turning = Map.has_key?(around, name)
       if Map.has_key?(all_read, name) or (Map.has_key?(run, name) and not turning) do sofar else Map.put(sofar, name, turning) end
     end)
-    {unread, nil_turns(functions, around), turns_of(functions, around)}
+    # (What a function gives of another through a name, r = b(n), is no call
+    # it ends in, but of the type that one gives all the same.)
+    named = Enum.reduce(functions, ending, fn fun, sofar ->
+      Enum.reduce(named_ends(fun), sofar, fn callee, more -> if callee == tx(fun, "Name") do more else Map.put(more, tx(fun, "Name"), [callee | Map.get(more, tx(fun, "Name"), none_strings())]) end end)
+    end)
+    given = if named == ending do around else tail_cycles(named) end
+    {unread, nil_turns(functions, around), turns_of(functions, given)}
+  end
+  # The functions called whose value a function ends in by a name.
+  def named_ends(fun: AlchemJson.J): list[string] do
+    body = returns_of(outputs(its(fun, "Body")))
+    if not Enum.any?(tail_exprs(body), fn e -> tx(e, "Kind") == "name" end) do [] else
+      plain = Enum.map(tail_exprs(body), fn e -> spot(e) <> tx(e, "Kind") end)
+      Enum.flat_map(tail_exprs(names_followed(body, none_calls())), fn e -> if tx(e, "Kind") == "call" and not ((spot(e) <> "call") in plain) do [tx(e, "Name")] else [] end end)
+    end
+  end
+  def none_calls(): map[string, AlchemJson.J] do
+    nothing: map[string, AlchemJson.J] = %{}
+    nothing
+  end
+  # A body whose ways out that are a name bound to a call, r = b(n) and
+  # then r, are that call, where the name stands (calls: those bound so).
+  def names_followed(body: list[AlchemJson.J], calls: map[string, AlchemJson.J]): list[AlchemJson.J] do
+    if body == [] do body else
+      known = Enum.reduce(Enum.drop(body, -1), calls, fn s, sofar ->
+        if tx(s, "Kind") != "bind" do sofar else
+          left = Enum.reduce(pattern_names(g(s, "Pattern")), sofar, fn n, more -> Map.delete(more, n) end)
+          if tx(g(s, "Pattern"), "Kind") == "name" and tx(g(s, "Expr"), "Kind") == "call" do Map.put(left, tx(g(s, "Pattern"), "Name"), g(s, "Expr")) else left end
+        end
+      end)
+      last = List.last(body, nojson())
+      made = case tx(last, "Kind") do
+        "return" ->
+          e = g(last, "Expr")
+          case (if tx(e, "Kind") == "name" do Map.get(known, tx(e, "Name")) else none end) do
+            some(call) -> AlchemJson.put(last, "Expr", AlchemJson.put_all(call, [{"Line", g(e, "Line")}, {"Column", g(e, "Column")}]))
+            none -> last
+          end
+        "if" -> AlchemJson.put(AlchemJson.put(last, "Then", AlchemJson.J.list(names_followed(its(last, "Then"), known))), "Else", AlchemJson.J.list(names_followed(its(last, "Else"), known)))
+        "case" -> AlchemJson.put(last, "Arms", AlchemJson.J.list(Enum.map(its(last, "Arms"), fn arm ->
+          inner = Enum.reduce(pattern_names(g(arm, "Pattern")), known, fn n, more -> Map.delete(more, n) end)
+          AlchemJson.put(arm, "Body", AlchemJson.J.list(names_followed(its(arm, "Body"), inner)))
+        end)))
+        _ -> last
+      end
+      Enum.drop(body, -1) ++ [made]
+    end
+  end
+  # A function's ways out, a name bound to a call as that call.
+  def followed_body(fun: AlchemJson.J): list[AlchemJson.J] do names_followed(returns_of(outputs(its(fun, "Body"))), none_calls()) end
+  # The call a way out of the function walked gives the value of.
+  def followed_call(c: Ctx, e: AlchemJson.J): AlchemJson.J do
+    if tx(e, "Kind") != "name" do e else
+      case Map.get(c.functions, c.current) do
+        some(fun) ->
+          case Enum.find(tail_exprs(followed_body(fun)), fn x -> tx(x, "Kind") == "call" and spot(x) == spot(e) end) do
+            some(call) -> call
+            none -> e
+          end
+        none -> e
+      end
+    end
   end
   # Of the functions that end in calls of each other in turn, what is
   # written of all of them (Turn).
@@ -18094,7 +18156,7 @@ defmodule AlchemTyping do
               some(turn) -> turn
               none -> %Turn{first: tx(fun, "Name"), members: members, tagged: true, oks: false, errors: false, outside: false}
             end
-            body = returns_of(outputs(its(fun, "Body")))
+            body = followed_body(fun)
             ends = tail_exprs(body)
             Map.put(sofar, key, %Turn{was |
               tagged: was.tagged and tail_tags(body) != "plain",
@@ -18148,7 +18210,7 @@ defmodule AlchemTyping do
       none -> ""
     end
     if turned != "" do turned else
-      ends = tail_exprs(body)
+      ends = tail_exprs(names_followed(body, none_calls()))
       unions = Enum.uniq(Enum.flat_map(ends, fn e ->
         case (if tx(e, "Kind") == "call" do Map.get(c.functions, tx(e, "Name")) else none end) do
           some(callee) -> if tx(callee, "Type") != "void" and not turning_call?(c, e) and (union_type?(c, tx(callee, "Type")) or String.starts_with?(tx(callee, "Type"), "result[")) do [tx(callee, "Type")] else [] end
@@ -18463,7 +18525,7 @@ defmodule AlchemTyping do
   # Whether a function ends in a call of another whose type is not known
   # yet, and which does not end in a call of it in turn.
   def awaited_end?(c: Ctx, fun: AlchemJson.J): boolean do
-    Enum.any?(tail_exprs(returns_of(outputs(its(fun, "Body")))), fn x ->
+    Enum.any?(tail_exprs(followed_body(fun)), fn x ->
       case (if tx(x, "Kind") == "call" and tx(x, "Name") != tx(fun, "Name") and not turns_with?(c, tx(x, "Name")) do Map.get(c.functions, tx(x, "Name")) else none end) do
         some(callee) -> tx(callee, "Type") == "void" and not truth(callee, "Settled")
         none -> false
