@@ -322,7 +322,8 @@ python3 harness/check_format.py build/dev/alchem --compiler build/dev/A2
 
 - The `front_end` gate checks all 3,004 recorded inputs. For inputs that
   format to identical bytes it runs one independent second pass on those
-  bytes. Every original tree is compared with the resulting tree.
+  bytes, and compares every original tree with the resulting tree: for one
+  in four of them on pull requests, and for all on nightly and manual runs.
 - The `fixtures` gate formats a sample of the repository programs on pull
   requests, one in eight, and requires `alchem fmt --check` to accept the
   first pass; it runs one in 54 of the paired programs formatted. On
