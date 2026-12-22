@@ -1,4 +1,5 @@
 defmodule AlchemFormat do
+  import "alchem-same.alc"
   import "alchem-lexer.alc"
   import "alchem-json.alc"
   import "alchem-parse.alc"
@@ -214,7 +215,7 @@ defmodule AlchemFormat do
   # receive, for), after which an operator would read as a new expression:
   # (if c do [a] else [] end) ++ rest. (One called, with(..., do: a), has them.)
   def block_operand?(s: AlchemJson.J): boolean do
-    if truth(s, "Called") do false else
+    if truth(s, "Called") or (truth(s, "Parens") and tx(s, "Declared") == "do:") do false else
     if tx(s, "Declared") == "do:" do true else tx(s, "Kind") in ["if", "case", "cond", "with", "try", "receive", "for"] end
     end
   end
@@ -223,7 +224,10 @@ defmodule AlchemFormat do
   def binding(e: AlchemJson.J): integer do
     kind = tx(e, "Kind")
     cond do
-      kind == "assign" -> 0
+      truth(e, "Headed") and not piped?(e) -> 100
+      kind == "literal" and String.starts_with?(literal(g(e, "Value")), "-") -> 99
+      # (&(&1 + 1) takes the operator after it into the capture.)
+      kind == "assign" or kind == "capture" or kind == "funcref" -> 0
       kind == "unary" -> precedence("**") + 1
       kind == "binary" or (kind == "call" and tx(e, "Op") == "=~") -> precedence(tx(e, "Op"))
       kind == "in" -> precedence("in")
@@ -285,8 +289,10 @@ defmodule AlchemFormat do
     end
   end
   def captured(inner: AlchemJson.J, n: integer): string do
-    text = expr(inner, n)
     kind = tx(inner, "Kind")
+    called = kind == "call" and not piped?(inner) and not (tx(inner, "Op") in ["do", "=~", "form", "bare"])
+    flat = expr(inner, n)
+    text = if called and many_lines?(flat) and Enum.any?(its(inner, "Args"), fn a -> piped?(a) end) do broken_call(inner, n) else flat end
     if (kind == "call" and not piped?(inner) and not (tx(inner, "Op") in ["do", "=~", "form"]) and not String.starts_with?(tx(inner, "Name"), "&")) or kind in ["tuple", "list", "map", "struct", "bits", "template", "literal", "sigil", "matched"] or bracketed_block?(inner) do "&" <> text else
       if kind in ["name", "field", "index"] or (kind == "call" and String.starts_with?(tx(inner, "Name"), "&")) do "& " <> text else "&(" <> text <> ")" end
     end
@@ -317,8 +323,20 @@ defmodule AlchemFormat do
 
   def expr(e: AlchemJson.J, n: integer): string do
     if AlchemJson.null?(e) do "" else
-      if tx(e, "Heredoc") != "" do heredoc(tx(e, "Heredoc"), n) else expr_kind(e, n) end
+      if tx(e, "Heredoc") != "" do heredoc(tx(e, "Heredoc"), n) else
+        if truth(e, "Headed") and not piped?(e) do in_brackets(expr_kind(e, n)) else expr_kind(e, n) end
+      end
     end
+  end
+  # What a dot follows. An fn and a constant keep their brackets, (@size).x:
+  # end.x and @size.x are read as names.
+  def dotted_base(e: AlchemJson.J, n: integer): string do
+    if tx(e, "Kind") in ["lambda", "closure", "constant"] do "(" <> expr(e, n) <> ")" else within(e, n, 100) end
+  end
+  # A block in brackets, its lines a column in, as mix format writes it
+  # where a call without brackets takes it.
+  def in_brackets(text: string): string do
+    "(" <> (if shiftable?(text) do String.replace(text, "\n", "\n ") else text end) <> ")"
   end
 
   def expr_kind(e: AlchemJson.J, n: integer): string do
@@ -328,7 +346,7 @@ defmodule AlchemFormat do
       "constant" -> "@" <> tx(e, "Name")
       "template" -> template(e, n)
       "funcref" -> if tx(e, "Op") != "" do "&" <> tx(e, "Name") <> "/" <> tx(e, "Op") else "&" <> tx(e, "Name") end
-      "field" -> within(g(e, "Left"), n, 100) <> "." <> (if truth(e, "Quoted") and not AlchemParse.member_name?(tx(e, "Name")) do quote_text(tx(e, "Name")) else tx(e, "Name") end)
+      "field" -> dotted_base(g(e, "Left"), n) <> "." <> (if truth(e, "Quoted") and not AlchemParse.member_name?(tx(e, "Name")) do quote_text(tx(e, "Name")) else tx(e, "Name") end)
       "struct" ->
         labels = lines_of(e, "Labels")
         args = Enum.map(Enum.with_index(args_of(e, n)), fn {a, k} -> if k < length(labels) do Enum.at(labels, k, "") <> ": " <> a else a end end)
@@ -348,7 +366,10 @@ defmodule AlchemFormat do
       "bits" ->
         kinds = lines_of(e, "Labels")
         sized = Enum.map(its(e, "Keys"), fn k -> expr(k, n) end)
-        parts = Enum.map(Enum.with_index(args_of(e, n)), fn {a, k} -> if Enum.at(kinds, k, "") == "" do a else a <> "::" <> segment_label(Enum.at(kinds, k, ""), sized) end end)
+        parts = Enum.map(Enum.with_index(args_of(e, n)), fn {given, k} ->
+          # (<<~ is an operator, and <<< too.)
+          a = if k == 0 and (String.starts_with?(given, "~") or String.starts_with?(given, "<")) do "(" <> given <> ")" else given end
+          if Enum.at(kinds, k, "") == "" do a else a <> "::" <> segment_label(Enum.at(kinds, k, ""), sized) end end)
         if truth(e, "Broken") do spread("<<", parts, ">>", n) else "<<" <> join(parts, ", ") <> ">>" end
       "map" ->
         base = if present?(g(e, "Left")) do expr(g(e, "Left"), n) <> " | " else "" end
@@ -387,7 +408,7 @@ defmodule AlchemFormat do
         within(g(e, "Left"), n, side_least(e, g(e, "Left"), false)) <> ".." <> within(g(e, "Right"), n, side_least(e, g(e, "Right"), true)) <> step
       "in" ->
         operator = if tx(e, "Op") == "not" do " not in " else " in " end
-        within(g(e, "Left"), n, side_least(e, g(e, "Left"), false)) <> operator <> within(g(e, "Right"), n, side_least(e, g(e, "Right"), true))
+        (if block_left?(g(e, "Left")) do expr(g(e, "Left"), n) else within(g(e, "Left"), n, side_least(e, g(e, "Left"), false)) end) <> operator <> within(g(e, "Right"), n, side_least(e, g(e, "Right"), true))
       "matched" ->
         chosen = first(its(e, "Body"))
         arm = first(its(chosen, "Arms"))
@@ -425,7 +446,7 @@ defmodule AlchemFormat do
   def below?(e: AlchemJson.J): boolean do
     held = first(its(e, "Body"))
     cond do
-      bracketed_block?(e) -> true
+      bracketed_block?(e) or (truth(e, "Headed") and not piped?(e)) -> true
       tx(e, "Kind") == "value" or tx(e, "Kind") == "try" -> keyed_form?(held) and many_lines?(keyed_form(held, 0))
       tx(e, "Kind") == "for" -> tx(held, "Name") == "do:" and below?(g(first(its(held, "Then")), "Expr"))
       true -> false
@@ -531,8 +552,10 @@ defmodule AlchemFormat do
         content = binary_part(quoted, 1, byte_size(quoted) - 2)
         if tx(part, "WrittenPart") != "" do tx(part, "WrittenPart") else content end
       else
-        # The interpolation itself fits on one line.
-        "\#{" <> one_line(expr(part, n)) <> "}"
+        # The interpolation itself fits on one line, or stays as it is
+        # written: a case do ... end on one has a ; between its arms.
+        shown = expr(part, n)
+        "\#{" <> (if many_lines?(shown) and tx(part, "HoleText") != "" do tx(part, "HoleText") else one_line(shown) end) <> "}"
       end
       end
     end)
@@ -1062,7 +1085,14 @@ defmodule AlchemFormat do
     apart = if under == "" do op == "in" and not right and tx(side, "Kind") == "unary" and truth(side, "Grouped") else
       if truth(e, "ScriptOps") do script_brackets?(e, op, side, under, right, grouped) else typed_brackets?(op, side, under, right, grouped) end
     end
-    if apart do 100 else 1 end
+    # (1..n of "a" <> (1..n) <> "b", the right side of what the parser holds
+    # from the left and Elixir from the right.)
+    if apart or (truth(side, "Followed") and under == "..") do 100 else
+      # (1 + case n do ... end: a block after an operator is its right side
+      # alone, and a form of do: there has nothing after it, or its
+      # brackets: stood.)
+      if right and truth(e, "ScriptOps") and tx(side, "Kind") == "value" and not bracketed_block?(side) do 0 else 1 end
+    end
   end
   def typed_brackets?(op: string, side: AlchemJson.J, under: string, right: boolean, grouped: boolean): boolean do
     mine = precedence(op)
@@ -1230,7 +1260,14 @@ defmodule AlchemFormat do
   # A value whose lines may be moved: no string of many lines in it, whose
   # text would move with them.
   def shiftable?(text: string): boolean do
-    not String.contains?(text, "\"\"\"") and not String.contains?(text, "'''")
+    not String.contains?(text, "\"\"\"") and not String.contains?(text, "'''") and not Enum.any?(String.split(text, "\n"), fn line -> odd_quotes?(line, 0, false) end)
+  end
+  # Whether a line starts or ends within a string, whose lines are its text.
+  def odd_quotes?(line: string, i: integer, odd: boolean): boolean do
+    c = AlchemLexer.byte(line, i)
+    if c < 0 do odd else
+      if c == 92 or c == 63 do odd_quotes?(line, i + 2, odd) else odd_quotes?(line, i + 1, if c == 34 do not odd else odd end) end
+    end
   end
   # An if or unless of one line as a keyword's value: in brackets, which
   # Elixir needs there to tell its keywords from the keyword's. (A with of
@@ -1347,7 +1384,7 @@ defmodule AlchemFormat do
       "with" ->
         clauses = Enum.map(its(s, "Arms"), fn arm -> clause_remarks(lines_of(arm, "Comments"), pad <> "     ") <> pattern(g(arm, "Pattern")) <> with_guard(arm, n) <> (if truth(arm, "Bound") do " = " else " <- " end) <> expr(g(arm, "Guard"), n) end)
         otherwise = if its(s, "Else") != [] do pad <> "else\n" <> format_arms(its(first(its(s, "Else")), "Arms"), n + 1) else "" end
-        short = tx(s, "Declared") == "do:" and (its(s, "Else") == [] or present?(g(s, "Together")))
+        short = tx(s, "Declared") == "do:" and (its(s, "Else") == [] or present?(g(s, "Together")) or truth(s, "Called"))
         extra = if short and its(s, "Else") != [] do
           arms = trim_space(format_arms(its(first(its(s, "Else")), "Arms"), 0))
           if many_lines?(arms) do
@@ -1435,7 +1472,7 @@ defmodule AlchemFormat do
   def inline?(arm: AlchemJson.J, head: string, m: integer): boolean do
     body = its(arm, "Body")
     text = block(body, m)
-    short?(body, text) and String.length(head) + 1 + String.length(trim_space(text)) <= 98
+    short?(body, text) and not many_lines?(head) and String.length(head) + 1 + String.length(trim_space(text)) <= 98
   end
   def arm_head(arm: AlchemJson.J, n: integer): string do
     guard = if present?(g(arm, "Guard")) do " when " <> expr(g(arm, "Guard"), n) else "" end
@@ -1472,9 +1509,209 @@ defmodule AlchemFormat do
         blanks = blank_lines(source)
         marked_tree = marked(tree, broken_places(source))
         marked_script = if script do script_order(marked_tree) else marked_tree end
-        forms = kept_forms(spaced(marked_script, blanks), String.split(source, "\n"), blanks, script)
-        ok(shebang_kept(source, if body_only do block(AlchemJson.items_of(forms), 0) else module_text(forms) end))
+        forms = stood(kept_forms(spaced(marked_script, blanks), String.split(source, "\n"), blanks, script), free())
+        written = shebang_kept(source, if body_only do block(AlchemJson.items_of(forms), 0) else module_text(forms) end)
+        if written == source do ok(written) else kept_program(source, tree, written, body_only, script) end
       error(why) -> error(why)
+    end
+  end
+  # What is to be written, where it reads as the program that was read; else
+  # the first place it would not, and nothing is written.
+  def kept_program(source: string, tree: AlchemJson.J, written: string, body_only: boolean, script: boolean): result[string, string] do
+    case AlchemParse.parse_format(written, body_only, script) do
+      ok(made) ->
+        {line, column} = AlchemSame.parted(tree, made)
+        {loose_line, _} = if line == 0 do AlchemSame.loose(made) else {0, 0} end
+        cond do
+          line > 0 -> error(Integer.to_string(line) <> ":" <> Integer.to_string(column) <> ": left as it is: written anew this would mean something else, a fault of alchem fmt")
+          loose_line > 0 -> error(function_above(source, written, loose_line) <> ":1: left as it is: written anew something in this would mean something else to Elixir, a fault of alchem fmt")
+          true -> ok(written)
+        end
+      error(why) ->
+        [line | said] = String.split(why, ":", [parts: 3])
+        error(function_above(source, written, String.to_integer(line)) <> ":1: left as it is: written anew something in this would not parse (" <> String.trim(List.last(said, "")) <> "), a fault of alchem fmt")
+    end
+  end
+  # The line, in the source, of the function a line of what is written is in.
+  def function_above(source: string, written: string, line: integer): string do
+    Integer.to_string(head_line(source, heads(Enum.take(String.split(written, "\n"), line))))
+  end
+  # How many functions and tests lines begin, and the line of the n-th of a
+  # text, 1 for none.
+  def heads(lines: list[string]): integer do Enum.count(lines, fn line -> head?(line) end) end
+  def head?(line: string): boolean do
+    word = hd(String.split(String.trim_leading(line) <> " ", " "))
+    word in ["def", "defp", "defmacro", "defmacrop", "test", "setup", "setup_all"]
+  end
+  def head_line(text: string, n: integer): integer do
+    found = Enum.filter(Enum.with_index(String.split(text, "\n")), fn {line, _} -> head?(line) end)
+    if n == 0 do 1 else
+      case Enum.at(found, n - 1) do
+        some({_, i}) -> i + 1
+        none -> 1
+      end
+    end
+  end
+
+  # --- where a form without brackets stands ----------------------------------
+
+  # if c, do: a and the other calls written without brackets read what
+  # follows them, a comma, else: or do, as their own. Where one stands
+  # within another form it is written with its brackets, if(c, do: a), and
+  # one that ends in end stands in brackets where a call without brackets
+  # takes it, (case n do ... end), as mix format writes both. Before
+  # anything is written each node is marked by where it stands:
+  #
+  #   free    a statement, the last value of a body, what a \#{...} holds:
+  #           nothing follows that a form could take
+  #   given   an argument, an element, an operand before its operator
+  #   headed  what a form without brackets takes: if HERE, do: HERE
+  #   alone   the one argument of a call, f(HERE), whose bracket ends a form
+  #   single  that of a call without brackets, raise HERE
+  #
+  # Called and Parens: a form of do: written with its brackets. Headed: one
+  # of do ... end written in them.
+  def free(): integer do 0 end
+  def given(): integer do 1 end
+  def headed(): integer do 2 end
+  def alone(): integer do 3 end
+  def single(): integer do 4 end
+  def stood(j: AlchemJson.J, at: integer): AlchemJson.J do
+    case j do
+      AlchemJson.J.list(items) -> AlchemJson.J.list(Enum.map(items, fn i -> stood(i, at) end))
+      AlchemJson.J.object(fields) ->
+        cond do
+          has_field?(fields, "Expr") -> statement_stood(j)
+          has_field?(fields, "Op") and has_field?(fields, "Args") -> expression_stood(j, at)
+          has_field?(fields, "Default") -> changed(j, "Default", fn v -> stood(v, given()) end)
+          # (A function: a value after do: stands in a form without
+          # brackets, a default in the function's.)
+          has_field?(fields, "OneLine") and has_field?(fields, "Body") ->
+            headed_by = changed(j, "Params", fn v -> stood(v, given()) end)
+            made = changed(headed_by, "Body", fn v -> value_stood(v, truth(j, "OneLine"), headed()) end)
+            # (A default of several lines has each parameter on its own.)
+            if wide_head?(made) do AlchemParse.added(made, [{"WrappedHead", AlchemJson.bool(true)}, {"SplitDo", AlchemJson.bool(truth(j, "OneLine"))}]) else made end
+          true -> AlchemJson.J.object(Enum.map(fields, fn {k, v} -> {k, stood(v, free())} end))
+        end
+      _ -> j
+    end
+  end
+  # Whether a function's head has a default of several lines.
+  def wide_head?(f: AlchemJson.J): boolean do
+    Enum.any?(its(f, "Params"), fn p -> present?(g(p, "Default")) and many_lines?(expr(g(p, "Default"), 0)) end)
+  end
+  def has_field?(fields: list[tuple[string, AlchemJson.J]], key: string): boolean do Enum.any?(fields, fn {k, _} -> k == key end) end
+  # A node with one of its fields as f makes it.
+  def changed(j: AlchemJson.J, key: string, f: fn[AlchemJson.J, AlchemJson.J]): AlchemJson.J do
+    held = g(j, key)
+    if AlchemJson.null?(held) do j else AlchemJson.put(j, key, f.(held)) end
+  end
+  # What stands before an operator, which a form without brackets would take
+  # as its own.
+  def before_operator(at: integer): integer do if at == free() do given() else at end end
+  def statement_stood(s: AlchemJson.J): AlchemJson.J do
+    case tx(s, "Kind") do
+      "bind" -> changed(s, "Expr", fn e -> stood(e, free()) end)
+      "call" -> changed(s, "Expr", fn e -> stood(e, free()) end)
+      "yield" -> changed(s, "Expr", fn e -> stood(e, free()) end)
+      "return" -> changed(s, "Expr", fn e -> stood(e, free()) end)
+      "assert" -> changed(s, "Expr", fn e -> stood(e, if tx(s, "Name") == "bare" do single() else alone() end) end)
+      "output" -> changed(s, "Expr", fn e -> stood(e, alone()) end)
+      "comment" -> s
+      "blank" -> s
+      _ -> form_stood(s, free())
+    end
+  end
+  # The value of do: and of the other keywords of a form, one statement; or
+  # the statements of a do ... end block.
+  def value_stood(body: AlchemJson.J, keyed: boolean, at: integer): AlchemJson.J do
+    items = AlchemJson.items_of(body)
+    if not keyed or length(items) != 1 or not (tx(first(items), "Kind") in ["call", "yield", "bind"]) do stood(body, free()) else
+      AlchemJson.J.list([changed(first(items), "Expr", fn e -> stood(e, at) end)])
+    end
+  end
+  # A form, as a statement and as the value it gives (at: where it stands).
+  def form_stood(s: AlchemJson.J, at: integer): AlchemJson.J do
+    kind = tx(s, "Kind")
+    keyed = keyed?(s)
+    called = keyed and (at != free() or truth(s, "Called") or truth(s, "Parens"))
+    within = if called do given() else headed() end
+    marks = if not called do [] else [{"Called", AlchemJson.bool(true)}] ++ (if kind == "if" do [{"Parens", AlchemJson.bool(true)}] else [] end) end
+    held = if marks == [] do s else AlchemParse.added(s, marks) end
+    asked = changed(held, "Expr", fn e -> stood(e, if truth(s, "Parens") do given() else within end) end)
+    armed = changed(asked, "Arms", fn arms -> AlchemJson.J.list(Enum.map(AlchemJson.items_of(arms), fn arm -> arm_stood(arm, if kind in ["with", "check", "for"] do within else headed() end) end)) end)
+    # (A with of do: and else: is written do ... else ... end in a typed
+    # file.)
+    lined = keyed and not (kind == "with" and not called and its(s, "Else") != [] and not present?(g(s, "Together")))
+    valued = changed(armed, "Then", fn v -> value_stood(v, lined, within) end)
+    changed(valued, "Else", fn v -> value_stood(v, lined, within) end)
+  end
+  def keyed?(s: AlchemJson.J): boolean do tx(s, "Declared") == "do:" or tx(s, "Name") == "do:" end
+  # An arm: what a clause takes its value from, or the condition of a cond's.
+  def arm_stood(arm: AlchemJson.J, at: integer): AlchemJson.J do
+    case arm do
+      AlchemJson.J.object(fields) ->
+        AlchemJson.J.object(Enum.map(fields, fn {k, v} -> {k, if k == "Guard" do stood(v, at) else (if k == "Pattern" do v else stood(v, free()) end) end} end))
+      _ -> arm
+    end
+  end
+  def expression_stood(e: AlchemJson.J, stands: integer): AlchemJson.J do
+    kind = tx(e, "Kind")
+    # (Of an argument that stands alone, an operand does not.)
+    formed = kind in ["value", "try", "for"] or (kind == "call" and kept_bare?(e))
+    keyed_form = formed and (kind == "call" or keyed?(first(its(e, "Body"))))
+    at = if stands == alone() do (if keyed_form do free() else given() end) else (if stands == single() do (if keyed_form do free() else headed() end) else stands end) end
+    each = fn(where: integer): fn[AlchemJson.J, AlchemJson.J] do fn(v: AlchemJson.J): AlchemJson.J do stood(v, where) end end
+    cond do
+      kind in ["literal", "name", "constant", "funcref"] -> e
+      kind == "value" and bracketed_block?(e) -> changed(e, "Body", each.(free()))
+      kind in ["value", "try", "for"] ->
+        s = first(its(e, "Body"))
+        keyed = keyed?(s) or tx(s, "Declared") == "do:"
+        called = keyed and (at != free() or truth(e, "Parens"))
+        made = AlchemJson.put(e, "Body", AlchemJson.J.list([form_stood(s, if called do given() else free() end)]))
+        optioned = changed(made, "Args", each.(if called do given() else headed() end))
+        if kind == "for" and called do AlchemParse.added(optioned, [{"Parens", AlchemJson.bool(true)}]) else
+          if keyed or at != headed() do optioned else AlchemParse.added(optioned, [{"Headed", AlchemJson.bool(true)}]) end
+        end
+      kind in ["binary", "in", "range"] ->
+        led = changed(e, "Left", fn v -> followed(tx(e, "Op"), stood(v, before_operator(at))) end)
+        changed(changed(led, "Right", each.(if its(e, "Args") == [] do at else before_operator(at) end)), "Args", each.(at))
+      kind == "unary" or kind == "assign" -> changed(changed(e, "Left", each.(at)), "Right", each.(at))
+      kind == "capture" or kind == "template" or kind == "sigil" -> changed(changed(e, "Left", each.(free())), "Args", each.(free()))
+      kind in ["field", "index", "invoke"] -> changed(changed(changed(e, "Left", each.(headed())), "Right", each.(given())), "Args", each.(if length(its(e, "Args")) == 1 do alone() else given() end))
+      kind == "lambda" or kind == "closure" -> changed(changed(e, "Params", each.(given())), "Body", each.(free()))
+      kind == "call" -> call_stood(e, at)
+      true ->
+        lefts = changed(changed(e, "Left", each.(given())), "Right", each.(given()))
+        changed(changed(lefts, "Args", each.(given())), "Keys", each.(given()))
+    end
+  end
+  # The left side of an operator that groups from the right, itself of one:
+  # its own right side stands before what follows.
+  def followed(op: string, left: AlchemJson.J): AlchemJson.J do
+    right = g(left, "Right")
+    if tx(left, "Kind") == "binary" and truth(left, "Grouped") == false and AlchemParse.groups_right?(op) and AlchemParse.groups_right?(tx(left, "Op")) and tx(right, "Kind") == "range" do
+      AlchemJson.put(left, "Right", AlchemParse.added(right, [{"Followed", AlchemJson.bool(true)}]))
+    else left end
+  end
+  def call_stood(e: AlchemJson.J, at: integer): AlchemJson.J do
+    args = its(e, "Args")
+    bare = kept_bare?(e) and at == free()
+    sole = length(if truth(e, "Pipe") do tl(args) else args end) == 1
+    each = if bare do (if sole do single() else headed() end) else (if sole do alone() else given() end) end
+    led = if args == [] do [] else
+      if truth(e, "Pipe") or tx(e, "Op") == "form" do [stood(first(args), before_operator(at)) | Enum.map(tl(args), fn a -> stood(a, each) end)] else
+        if tx(e, "Op") == "=~" and length(args) == 2 do [stood(first(args), before_operator(at)), stood(first(tl(args)), at)] else Enum.map(args, fn a -> stood(a, each) end) end
+      end
+    end
+    placed = changed(e, "Args", fn _ -> AlchemJson.J.list(led) end)
+    formed = tx(e, "Op") == "form"
+    held = if formed do AlchemJson.put(placed, "Body", AlchemJson.J.list([form_stood(first(its(e, "Body")), given())])) else changed(placed, "Body", fn v -> stood(v, free()) end) end
+    blocked = (formed and not keyed?(first(its(e, "Body")))) or tx(e, "Op") == "do"
+    marks = (if kept_bare?(e) and not bare do [{"Op", AlchemJson.str("")}] else [] end) ++ (if blocked and at == headed() do [{"Headed", AlchemJson.bool(true)}] else [] end)
+    if marks == [] do held else
+      if kept_bare?(e) and not bare do AlchemJson.put(held, "Op", AlchemJson.str("")) else AlchemParse.added(held, marks) end
     end
   end
 
@@ -1812,16 +2049,20 @@ defmodule AlchemFormat do
       [f | rest] ->
         line = AlchemJson.int_of(AlchemJson.get(f, "Line"))
         key = "group:" <> tx(f, "Group") <> "/" <> tx(f, "Protocol") <> "/" <> tx(f, "For")
-        source = if script do String.trim(Enum.at(lines, line - 1, "")) else "" end
-        wrapped = script and String.ends_with?(source, "(") and not String.ends_with?(source, "do: (") and its(f, "Params") != []
+        wide = script or wide_head?(f)
+        source = if wide do String.trim(Enum.at(lines, line - 1, "")) else "" end
+        wrapped = wide and String.ends_with?(source, "(") and not String.ends_with?(source, "do: (") and its(f, "Params") != []
         # A wrapped head closes at the indentation of def's argument.
         # The comma before a keyword body can be on that line.
-        below = if wrapped do Enum.find(Enum.drop(lines, line), "", fn l -> String.starts_with?(String.trim(l), ")") end) else source end
+        # (Not that of a default of several lines, further in.)
+        written_head = Enum.at(lines, line - 1, "")
+        closes = String.duplicate(" ", String.length(written_head) - String.length(String.trim_leading(written_head)) + String.length(hd(String.split(source, " "))) + 1) <> ")"
+        below = if wrapped do Enum.find(Enum.drop(lines, line), Enum.find(Enum.drop(lines, line), "", fn l -> String.starts_with?(String.trim(l), ")") end), fn l -> String.starts_with?(l, closes) end) else source end
         next = if script do String.trim(Enum.at(lines, line, "")) else "" end
         guard_below = script and String.starts_with?(next, "when ")
-        split = script and ((String.ends_with?(below, ",") and (wrapped or String.starts_with?(next, "do:"))) or
+        split = wide and ((String.ends_with?(below, ",") and (wrapped or String.starts_with?(next, "do:"))) or
           (guard_below and String.ends_with?(next, ",") and String.starts_with?(String.trim(Enum.at(lines, line + 1, "")), "do:")))
-        one = tx(f, "Test") == "" and (one_line_def?(lines, line) or split or (script and Regex.match?(~r/^defmodule\s+\S+\s+do\s+defp?\s.*?,\s*do:/, source)))
+        one = tx(f, "Test") == "" and (one_line_def?(lines, line) or split or (wrapped and truth(f, "KeywordBody")) or (script and Regex.match?(~r/^defmodule\s+\S+\s+do\s+defp?\s.*?,\s*do:/, source)))
         # (Not one with a doc or a comment above it: the blank line, where
         # there is one, is above them.)
         plain = tx(f, "Doc") == "" and lines_of(f, "Comments") == []
@@ -2229,7 +2470,8 @@ defmodule AlchemFormat do
               entries = Enum.map(its(pat, "Children"), fn child -> margin <> "    " <> pattern(child) end)
               "{\n" <> join(entries, ",\n") <> "\n" <> margin <> "  }"
             else params([param]) end
-            margin <> "  " <> part
+            # (A default of several lines, each under its parameter.)
+            margin <> "  " <> (if many_lines?(part) and present?(g(param, "Default")) and shiftable?(part) do String.replace(part, "\n", "\n" <> margin <> "  ") else part end)
           end)
           "(\n" <> join(items, ",\n") <> "\n" <> margin <> ")"
         true -> "(" <> params(its(f, "Params")) <> ")"
