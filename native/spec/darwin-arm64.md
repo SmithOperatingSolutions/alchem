@@ -100,6 +100,8 @@ table (`DARWIN_CALLS`: the number, the function, how it converts) and gives
   options of SOL_SOCKET, TCP and IPV6_V6ONLY, the flags of send and recv;
   every socket gets SO_NOSIGPIPE, as Linux's sends ask with MSG_NOSIGNAL.
 
+`flock` (73) takes what Linux's takes and is called as it is.
+
 The words dyld binds are those of `DARWIN_IMPORTS`, which the collector's
 module gives the Mach-O writer (`gd_import_count`, `gd_import_data`). The
 entry's own calls (the arena, the stack, exit) call libSystem directly

@@ -1464,7 +1464,7 @@ DARWIN_IMPORTS = ['_exit', '_mmap', '_write', '_read', '_close', '_munmap', '_mp
                   '_shutdown', '_setsockopt', '_getsockopt', '_getsockname', '_getpeername', '_mkdirat',
                   '_unlinkat', '_readlinkat', '_fchmodat', '_utimensat', '_faccessat', '_fchownat',
                   '_dlopen', '_dlsym', '_dlerror', '_pthread_jit_write_protect_np', '_sys_icache_invalidate', '_select',
-                  '_sysconf']
+                  '_sysconf', '_flock']
 
 
 def darwin_head():
@@ -1485,7 +1485,7 @@ DARWIN_CALLS = [
     (43, '_accept', 'accept'), (44, '_sendto', 'sendto'), (45, '_recvfrom', 'recvfrom'), (48, '_shutdown', 'plain'),
     (49, '_bind', 'sain'), (50, '_listen', 'plain'), (51, '_getsockname', 'saout'), (52, '_getpeername', 'saout'),
     (54, '_setsockopt', 'sockopt'), (55, '_getsockopt', 'getsockopt'), (57, '_fork', 'plain'), (59, '_execve', 'plain'),
-    (60, '_exit', 'plain'), (61, '_wait4', 'wait4'), (62, '_kill', 'kill'), (72, '_fcntl', 'fcntl'),
+    (60, '_exit', 'plain'), (61, '_wait4', 'wait4'), (62, '_kill', 'kill'), (72, '_fcntl', 'fcntl'), (73, '_flock', 'plain'),
     (74, '_fcntl', 'fullsync'), (75, '_fsync', 'plain'), (77, '_ftruncate', 'plain'), (79, '_getcwd', 'getcwd'), (80, '_chdir', 'plain'),
     (82, '_rename', 'plain'), (83, '_mkdir', 'plain'), (84, '_rmdir', 'plain'), (86, '_link', 'plain'),
     (87, '_unlink', 'plain'), (88, '_symlink', 'plain'), (89, '_readlink', 'plain'), (90, '_chmod', 'plain'),

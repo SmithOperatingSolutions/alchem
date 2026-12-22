@@ -966,6 +966,20 @@ static i64 sys_memfd(void) {
   return new_fd(h);
 }
 
+/* turn (pseudo call 1000109): the file at path, made where there is none,
+   open for this program alone until it closes it, and deleted then:
+   -EAGAIN while another program has it. Windows closes it when the program
+   ends, however it ends. */
+static i64 sys_turn(i64 path) {
+  if (!path || !wide((const char *)path, wpath1)) return -ENOENT;
+  /* GENERIC_READ|WRITE, shared with none, OPEN_ALWAYS, NORMAL, DELETE_ON_CLOSE. */
+  u64 h = imp_CreateFileW(wpath1, 0xC0000000, 0, 0, 4, 0x80 | 0x04000000, 0);
+  if (h != (u64)-1) return new_fd(h);
+  i64 r = fail();
+  /* ERROR_SHARING_VIOLATION: another has it. */
+  return last_error == 32 ? -11 : r;
+}
+
 /* --- Duplicates ----------------------------------------------------- */
 
 /* The descriptor's handle duplicated, in *out; -errno or 0. */
@@ -2216,6 +2230,7 @@ i64 layer_call(unsigned char *c) {
   case 1000102: return full_path(ARG(c, 0));
   case 1000103: return temp_dir();
   case 1000108: return processor_count();
+  case 1000109: return sys_turn(ARG(c, 0));
   case 1000105: return local_lookup(ARG(c, 0), ARG(c, 1));
   case 1000107: return sys_resolve(ARG(c, 0), ARG(c, 1), ARG(c, 2));
   case 1000104: return sys_spawn(ARG(c, 0), ARG(c, 1), ARG(c, 2), ARG(c, 3), ARG(c, 4), ARG(c, 5));

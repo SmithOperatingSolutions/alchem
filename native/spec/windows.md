@@ -235,6 +235,11 @@ branch never taken.
 - **Directories.** `File.cwd` is `GetCurrentDirectoryW` with `/` (no
   `PWD`), `System.user_home` is `USERPROFILE`, `System.tmp_dir` is
   `GetTempPathW` without its last `\` (pseudo call 1000103).
+- **A file one program has** (pseudo call 1000109, `sys_turn`), by which
+  programs take turns to write `alchem.lock` where Linux and macOS have
+  `flock`: `CreateFileW` with no sharing, `OPEN_ALWAYS` and
+  `FILE_FLAG_DELETE_ON_CLOSE`, `-EAGAIN` while another program has it open.
+  Windows closes it, and so deletes it, when that program ends.
 - **Processors.** `alchem test`'s default `-jobs` is `GetSystemInfo`'s
   processor count (pseudo call 1000108), where Linux reads
   `sched_getaffinity` and macOS `sysconf(_SC_NPROCESSORS_ONLN)` (the

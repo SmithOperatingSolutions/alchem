@@ -1,0 +1,56 @@
+defmodule AlchemTurn do
+  # The right to write a file, which one program at a time has: a lock the
+  # system keeps, and gives back when the program that has it ends, however
+  # it ends. So none is ever left behind, and none is ever taken away from a
+  # program that is only slow. (Bundler, tools/alchem-bundle.alc, writes
+  # alchem.lock with it.)
+  #
+  # On Linux and macOS it is a flock of the file itself, made empty where
+  # there is none. The one who has it puts another file in that one's place
+  # by a rename, so whoever gets it next has that of a file no longer there,
+  # sees so (there?), and asks for that of the file that is. On Windows,
+  # where a file that is open is not replaced, it is a file beside it that
+  # only one program can have open, and that goes when it is closed (pseudo
+  # call 1000109, spec/windows.md).
+
+  # The right to write the file at place, asked for once: a descriptor, -11
+  # where another program has it, or the error where it cannot be asked for.
+  # beside is the file of Windows. (A file system that has no such lock gives
+  # another error: it is then had, as by one program alone.)
+  def asked(place: string, beside: string): integer do
+    if Sys.windows() == 1 do Sys.call(1000109, Sys.z(beside)) else
+      fd = opened(place)
+      if fd < 0 do fd else held(fd, Sys.call(73, fd, 6), place) end
+    end
+  end
+  def held(fd: integer, locked: integer, place: string): integer do
+    had = if locked == -11 do false else if locked < 0 do true else there?(fd, place) end end
+    if had do fd else
+      Sys.call(3, fd)
+      -11
+    end
+  end
+
+  # Given back: closed.
+  def given_back(fd: integer): integer do Sys.call(3, fd) end
+
+  # Why it could not be asked for.
+  def why(place: string, fd: integer): string do Sys.why("open", place, fd) end
+
+  # The file open, made where there is none; to read alone where it may not
+  # be written, which its folder may still replace.
+  def opened(place: string): integer do
+    fd = Sys.open(place, 66, 420)
+    if fd == -13 or fd == -30 do Sys.open(place, 0, 0) else fd end
+  end
+
+  # Whether the file open as fd is the one at place: its device and number.
+  def there?(fd: integer, place: string): boolean do
+    record = Sys.state() + 1024
+    got = Sys.call(5, fd, record)
+    device = Sys.peek(record)
+    number = Sys.peek(record + 8)
+    named = Sys.stat(place, 1)
+    got == 0 and named == 0 and Sys.peek(record) == device and Sys.peek(record + 8) == number
+  end
+end
