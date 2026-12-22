@@ -11,9 +11,11 @@ are written there, none written for this check. Of each:
             for it recorded (harness/elixir_programs.py): formatted, it
             still prints that and ends with the same status.
 
-settled is checked of every program wherever the gate fixtures runs
-(harness/fixtures.py), the programs formatted a part at a time by one
-alchem; ran of one program in STEP there and of those of ALWAYS, and of
+settled is checked wherever the gate fixtures runs (harness/fixtures.py),
+the programs formatted a part at a time by one alchem: every program in the
+nightly and requested runs, and on a pull request one of the two texts of
+each program of tests/elixir written once (elixir_programs.twin: NAME.exs is
+NAME.alc and the call of its main), NAME.alc and NAME.exs by turns; ran of one program in STEP there and of those of ALWAYS, and of
 every one in the nightly and requested runs (ALCHEM_EVERY_GATE), since a
 program compiled and run takes some forty times what formatting it takes.
 
@@ -80,12 +82,23 @@ def laid(base, name, paths):
     return work
 
 
-def settled(alchem, base, env, part):
+def once(every):
+    """The programs settled is checked of (every: all of them)."""
+    if every:
+        return corpus()
+    left = set()
+    for k, path in enumerate(sorted(elixir_programs.PROGRAMS.glob('*.alc'))):
+        if elixir_programs.twin(path):
+            left.add(path.with_suffix('.alc' if k % 2 else '.exs').relative_to(REPOSITORY).as_posix())
+    return [path for path in corpus() if path not in left]
+
+
+def settled(alchem, base, env, part, every=True):
     """Part part of PARTS of the programs not listed as refused or
     unsettled: formatted together by one alchem and then checked by one;
     where either fails, each alone, to name those that fail. What failed."""
     listed = known()
-    paths = [path for path in corpus() if listed.get(path, ('', ''))[0] not in ('refused', 'unsettled')][part::PARTS]
+    paths = [path for path in once(every) if listed.get(path, ('', ''))[0] not in ('refused', 'unsettled')][part::PARTS]
     work = laid(base, f'settled-{part}', paths)
     done = fmt(alchem, work, paths, env)
     # (A program that one pass leaves as it is, --check accepts: those it
@@ -125,7 +138,7 @@ def still(alchem, base, env):
 
 def programs(every):
     """The programs of tests/elixir run formatted: every one, or one in
-    STEP of them as Alchem writes them, those of ALWAYS as both write them, and those listed as differing."""
+    STEP of them as Alchem writes them, those of ALWAYS (as both write them, or as Elixir does where the two are one text), and those listed as differing."""
     stems = sorted(path.stem for path in elixir_programs.PROGRAMS.glob('*.alc'))
     listed = known()
     chosen = []
@@ -135,7 +148,7 @@ def programs(every):
             kind = listed.get(path, ('', ''))[0]
             if kind in ('refused', 'unsettled') or (suffix == '.exs' and stem in elixir_programs.WRITTEN):
                 continue
-            if every or kind == 'differs' or (k % STEP == 0 and suffix == '.alc') or stem in ALWAYS:
+            if every or kind == 'differs' or (k % STEP == 0 and suffix == '.alc') or (stem in ALWAYS and (suffix == '.exs' or not elixir_programs.twin(elixir_programs.PROGRAMS / f'{stem}.alc'))):
                 chosen.append(path)
     return chosen
 
@@ -240,7 +253,7 @@ def script_spacing(alchem, base, env):
 
 def jobs(alchem, base, env, every):
     """What the gate fixtures runs side by side: each gives what failed."""
-    made = [(lambda part=part: settled(alchem, base, env, part)) for part in range(PARTS)]
+    made = [(lambda part=part: settled(alchem, base, env, part, every)) for part in range(PARTS)]
     made.append(lambda: still(alchem, base, env))
     made.append(lambda: script_spacing(alchem, base, env))
     made += [(lambda path=path: ran(alchem, base, env, path)) for path in programs(every)]
@@ -250,6 +263,6 @@ def jobs(alchem, base, env, every):
 def said(every):
     listed = known()
     kinds = [kind for kind, _ in listed.values()]
-    return (f'alchem fmt: {len(corpus()) - kinds.count("refused") - kinds.count("unsettled")} programs formatted in one pass that --check accepts '
+    return (f'alchem fmt: {len(once(every)) - kinds.count("refused") - kinds.count("unsettled")} programs formatted in one pass that --check accepts '
             f'({kinds.count("refused")} listed as refused, {kinds.count("unsettled")} as unsettled), {len(programs(every)) - kinds.count("differs")} of tests/elixir print what Elixir prints once formatted '
             f'({kinds.count("differs")} listed as differing)')

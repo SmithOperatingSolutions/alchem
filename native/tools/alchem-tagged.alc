@@ -3439,7 +3439,7 @@ defmodule AlchemTagged do
       some(t) -> floated_edits(text, starts, t, exprs, Enum.filter(here, fn {_, _, _, _, fields} -> fields == -33 end))
       none -> []
     end
-    wraps = Enum.flat_map(Enum.sort_by(Enum.reverse(wrapped) ++ floated, fn edits -> wrap_reach(edits) end), fn edits -> branch_closed(edits, ends) end)
+    wraps = Enum.flat_map(Enum.sort_by(Enum.reverse(wrapped) ++ floated, fn edits -> wrap_reach(edits) end), fn edits -> unread_closed(branch_closed(edits, ends)) end)
     # A module's name written as a value is its atom (-4), and a child
     # written {Module, arg} or Module where a child spec is expected is
     # Module.child_spec(arg) (-5). Each comes before a wrap that starts
@@ -3535,7 +3535,8 @@ defmodule AlchemTagged do
     # before that copy, so the two edits never overlap.
     pins = settled_edits(text, starts, exprs, Enum.filter(here, fn {_, _, _, how, fields} -> fields == -56 and String.starts_with?(how, "pin\u{1F}") end))
     all = pins ++ declarations ++ kept ++ calls ++ modules ++ options ++ keyed ++ emptied_edits(text, starts, here) ++ port_edits(text, starts, here) ++ wraps ++ serving ++ impl_edits(text) ++ somed_edits(text, starts, here) ++ led_edits(text, starts, here)
-    outside = Enum.filter(all, fn e -> rescued_bind?(e) or not Enum.any?(settled, fn s -> e.start >= s.start and e.stop <= s.stop and not (e.start == s.start and e.stop == s.stop) and not closes_before?(e, s) and not wraps_settled?(e, s, all) end) end)
+    unread_shut = Enum.flat_map(wrapped, fn edits -> if Enum.any?(edits, fn e -> e.text == "Kernel._to_ok(" end) do Enum.map(Enum.filter(edits, fn e -> String.trim(e.text) == ")" end), fn e -> e.start end) else [] end end)
+    outside = Enum.filter(all, fn e -> rescued_bind?(e) or around_unread?(e, unread_shut, settled) or not Enum.any?(settled, fn s -> e.start >= s.start and e.stop <= s.stop and not (e.start == s.start and e.stop == s.stop) and not closes_before?(e, s) and not wraps_settled?(e, s, all) end) end)
     # (%Name{...} written as the struct's whole name, which a function a
     # pattern is made into is given too.)
     structs = structs_of(text, starts, tree, here, module, tables)
@@ -3558,9 +3559,10 @@ defmodule AlchemTagged do
     # made of it, not within it.)
     # (Nor a wrap's opening where a record's %{ is written anew: it stands
     # before it, some(%AlchemRecords...{. Nor where a struct's update is
-    # given its name, %{p | x: 1} as %Pt{p | x: 1}: Kernel._number_add(
+    # given its name, %{p | x: 1} as %Pt{p | x: 1}, or IO.inspect the name
+    # of the module's own (laid_edits): Kernel._number_add(
     # of %{p | x: 3}.x + 1.)
-    taken = Enum.filter(outside, fn e -> rescued_bind?(e) or not Enum.any?(receiving, fn r -> r.stop > r.start and e.start >= r.start and e.stop <= r.stop and not closes_before?(e, r) and not (e.start == e.stop and e.start == r.start and (String.starts_with?(r.text, "%AlchemRecords.") or String.starts_with?(r.text, "Kernel._fetch_") or (String.ends_with?(r.text, "__v") and String.ends_with?(e.text, "(") and r.stop - r.start + 3 == byte_size(r.text)) or (r.stop == r.start + 2 and String.starts_with?(r.text, "%") and String.ends_with?(r.text, "{")))) and not (r.text == "none" and e.start == e.stop and e.start == r.stop) and not (e.start == e.stop and e.start == r.stop and String.ends_with?(e.text, "(")) and not held_edge?(text, e, r) end) end)
+    taken = Enum.filter(outside, fn e -> rescued_bind?(e) or around_unread?(e, unread_shut, receiving) or not Enum.any?(receiving, fn r -> r.stop > r.start and e.start >= r.start and e.stop <= r.stop and not closes_before?(e, r) and not (e.start == e.stop and e.start == r.start and (String.starts_with?(r.text, "%AlchemRecords.") or String.starts_with?(r.text, "Kernel._fetch_") or (String.starts_with?(r.text, "inspect__") and String.ends_with?(e.text, "(")) or (String.ends_with?(r.text, "__v") and String.ends_with?(e.text, "(") and r.stop - r.start + 3 == byte_size(r.text)) or (r.stop == r.start + 2 and String.starts_with?(r.text, "%") and String.ends_with?(r.text, "{")))) and not (r.text == "none" and e.start == e.stop and e.start == r.stop) and not (e.start == e.stop and e.start == r.stop and (String.ends_with?(e.text, "(") or String.ends_with?(e.text, "(fn -> "))) and not held_edge?(text, e, r) end) end)
     # A bare call's brackets cover nothing.
     # (A with ..., do: value is given its do and end alone, so the value
     # and its clauses keep what is made of them.)
@@ -3671,6 +3673,9 @@ defmodule AlchemTagged do
         # A keyword list without brackets ends at the call's closing
         # bracket, where keyword_edits puts the closing square bracket.
         if kind == "keywords" and at >= 0 do some({at, closing(text, at, 1) - 1}) else
+        # (<<...>> as a value nothing reads runs to its >>; a pattern's,
+        # <<n, _::binary>> = s, is told otherwise.)
+        if at >= 0 and String.starts_with?(constructor, "Kernel._to_ok") and AlchemLexer.starts?(text, at, "<<") and shifts_end(text, at + 2, 0) > at do some({at, shifts_end(text, at + 2, 0) + 2}) else
         # (The two sides of an operator that starts where the chain it is
         # the left of does, x in r and y, which the parser lists under the
         # chain: from the chain's start to its first and or or.)
@@ -3685,6 +3690,7 @@ defmodule AlchemTagged do
         if at < 0 do none else some({at, if kind == "name" and AlchemLexer.byte(text, at) == 38 and AlchemLexer.byte(text, at + 1) >= 48 and AlchemLexer.byte(text, at + 1) <= 57 do name_end(text, at + 1) else if kind == "name" and AlchemLexer.byte(text, at) != 58 do token_end(text, at) else if AlchemLexer.byte(text, at) == 123 or AlchemLexer.byte(text, at) == 91 do bracket_end(text, at + 1, 1) else if (kind == "map" or kind == "struct") and AlchemLexer.byte(text, at) == 37 and brace_from(text, at) >= 0 do bracket_end(text, brace_from(text, at) + 1, 1) else called_end(text, if AlchemLexer.byte(text, at) == 58 do name_end(text, at + 1) else written_end(text, at) end) end end end end}) end
         end
         end end
+        end
         end
         end
     end
@@ -5682,6 +5688,20 @@ defmodule AlchemTagged do
         [%Edit{start: from, stop: from + byte_size(name) + 1, text: "defp attr__" <> name <> "(): list[tuple[atom, Binary.Switch__tagged]] do"}, %Edit{start: stop, stop: stop, text: " end"}] ++ Enum.map(uses, fn at -> %Edit{start: at, stop: at + byte_size(name) + 1, text: "attr__" <> name <> "()"} end)
       end)
     end
+  end
+  # What gives :ok for a value nothing reads (AlchemTyping.dropped_made)
+  # stands around all that is made of the value: its two brackets (shut: the
+  # places of the second) are kept where the value is written anew, but not
+  # where what they stand in is.
+  # (The second stands before all else written where the value ends, the arm
+  # for what no arm takes and the end of a case: marked as branch_closed's.)
+  def unread_closed(edits: list[Edit]): list[Edit] do
+    if not Enum.any?(edits, fn e -> e.text == "Kernel._to_ok(" end) do edits else
+      Enum.map(edits, fn e -> if e.text == ")" do %Edit{e | text: ") "} else e end end)
+    end
+  end
+  def around_unread?(e: Edit, shut: list[integer], made: list[Edit]): boolean do
+    e.start == e.stop and (e.text == "Kernel._to_ok(" or (String.trim(e.text) == ")" and e.start in shut)) and not Enum.any?(made, fn r -> e.start > r.start and e.start < r.stop end)
   end
   def attribute_uses(text: string, word: string, at: integer, own: integer, done: list[integer]): list[integer] do
     found = AlchemLexer.find(text, at, word)
