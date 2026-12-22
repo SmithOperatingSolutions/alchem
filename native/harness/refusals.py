@@ -234,6 +234,11 @@ def verify(compiler):
             # take is refused where its pattern is written, before what the
             # pinned command found wrong with a later one.
             departed += 1
+        elif held[key] and '[1] ++ 2..3' in text:
+            # ++ and .. bind alike and group from the right, as Elixir's: the
+            # range is what the list is joined to.
+            departed += 1
+            assert seen[key].endswith(': expected list[integer], found Range: Enum.to_list makes a list of it'), (text, seen[key])
         elif held[key] and started(text):
             departed += 1
             assert re.match(r'm\.alc:\d+:\d+: ', seen[key]), (text, seen[key])

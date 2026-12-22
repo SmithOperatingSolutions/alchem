@@ -974,7 +974,7 @@ def verify(compiler, part=None):
                      ('receive_lists', sent % ('[1]', '["s"]') + waits % '[x | _]', 'm.alc:6:7: a list pattern here takes any of the 2 types of list the program sends'),
                      ('receive_tuples', sent % ('{1, 2}', '{1, "s"}') + waits % '{_, x}', 'm.alc:6:7: a tuple pattern here takes one of the tuples of 2 places the program has'),
                      ('stream_tested', '    IO.inspect(is_map(Stream.map([1], fn x -> x end)))\n', 'm.alc:3:16: is_map of a stream is not known here'),
-                     ('task_tested', '    IO.inspect(is_pid(Task.async(fn -> 1 end)))\n', 'm.alc:3:16: is_pid of a task is not known here'),
+                     ('task_tested', '    IO.inspect(Enum.map([Task.async(fn -> 1 end)], fn t -> is_pid(t) end))\n', 'm.alc:3:60: is_pid of a task is not known here'),
                      ('not_in_in', '    IO.inspect(1 not in [2] in [true])\n', 'brackets')]
             for name, body, said in cases:
                 _, done = program('refused-' + name, 'defmodule M do\n  def main() do\n' + body + '  end\nend\n', ['check'], None)

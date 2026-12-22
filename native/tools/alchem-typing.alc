@@ -15013,6 +15013,11 @@ defmodule AlchemTyping do
           if tvar?(typ) do unknown_tested(e, n <> "(" <> arg_text(arg) <> ")", n) else
           # (A decoded value is what its text said: tested as it stands.)
           if typ == "JSON" and json_test?(n) and said_ok(c, e, "Kernel._json_" <> n) do typed("boolean", f1) else
+          made_task = if head == "task" and n in ["is_map", "is_struct", "is_pid"] do task_made(c, arg) else "" end
+          if made_task != "" do
+            note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), if (n == "is_pid") == (made_task == "pid") do "true" else "false" end, -10))
+            typed("boolean", f1)
+          else
           if stream_test?(n, head) do fail(e, stream_tested(n, head)) else
           if head == "option" do maybe_tested(c, e, n, typ, f1) else
           if n == "is_nil" and (typ == "atom" or atoms) do
@@ -15034,9 +15039,55 @@ defmodule AlchemTyping do
           end
           end
           end
+          end
         end
         end
     end
+    end
+  end
+  # What Elixir's value of a task is where the function shows what made it:
+  # "struct" of Task.async's, "pid" of the {:ok, pid} of Task.start's, by the
+  # call given or by every binding of the name given; "" where it does not.
+  def task_made(c: Ctx, arg: AlchemJson.J): string do
+    if tx(arg, "Kind") == "call" do task_call(tx(arg, "Name")) else
+      case Map.get(c.functions, c.current) do
+        some(fun) when tx(arg, "Kind") == "name" ->
+          made = Enum.uniq(name_makers(fun, tx(arg, "Name")))
+          if length(made) == 1 do hd(made) else "" end
+        _ -> ""
+      end
+    end
+  end
+  def task_call(name: string): string do
+    if name in ["Task.async", "Task.completed", "Task.Supervisor.async", "Task.Supervisor.async_nolink"] do "struct" else
+      if name in ["Task.start", "Task.start_link", "Task.Supervisor.start_child"] do "pid" else "" end
+    end
+  end
+  def name_makers(j: AlchemJson.J, name: string): list[string] do
+    case j do
+      AlchemJson.J.list(items) -> Enum.flat_map(items, fn i -> name_makers(i, name) end)
+      AlchemJson.J.object(fields) ->
+        inner = Enum.flat_map(fields, fn {_, v} -> name_makers(v, name) end)
+        kind = tx(j, "Kind")
+        by = task_call(tx(g(j, "Expr"), "Name"))
+        patterns = if kind == "bind" do [g(j, "Pattern")] else (if kind == "case" do Enum.map(its(j, "Arms"), fn a -> g(a, "Pattern") end) else none_json() end) end
+        here = Enum.flat_map(patterns, fn p ->
+          if tx(p, "Kind") == "name" and tx(p, "Name") == name do [if by == "struct" do by else "" end] else
+            held = ok_tuple?(p) and tx(Enum.at(its(p, "Children"), 1, nojson()), "Name") == name
+            if held do [if by == "pid" do by else "" end] else (if binds_name?(p, name) do [""] else none_strings() end) end
+          end
+        end)
+        params = Enum.any?(its(j, "Params"), fn p -> tx(p, "Name") == name end)
+        here ++ (if params do ["" | inner] else inner end)
+      _ -> none_strings()
+    end
+  end
+  # Whether a pattern binds the name anywhere in it.
+  def binds_name?(j: AlchemJson.J, name: string): boolean do
+    case j do
+      AlchemJson.J.list(items) -> Enum.any?(items, fn i -> binds_name?(i, name) end)
+      AlchemJson.J.object(fields) -> (tx(j, "Kind") == "name" and tx(j, "Name") == name) or Enum.any?(fields, fn {_, v} -> binds_name?(v, name) end)
+      _ -> false
     end
   end
   # The types that are structs in Elixir: those a module declares, and a

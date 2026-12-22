@@ -20,7 +20,7 @@ trace) and 98 it rejects.
 | `to_string`, `"#{x}"`, `Float.to_string` | the shortest digits that read back as the value, in exponent form when that is strictly shorter or the value is at least 2**53: `1000.0` is `1.0e3`, `1250.0` is `1250.0`; `+Inf`, `-Inf`, `NaN` |
 | `inspect`, `IO.inspect` | plain digits from 1 up to 1.0e16, otherwise as `to_string`; `NaN` is `NaN.0`, as the pinned compiler writes it |
 | `round` `trunc` `ceil` `floor` | float to integer; `round` takes halves away from zero. A result outside 64 bits, or `NaN`, ends the program with `float out of integer range` |
-| `abs` `min` `max` | of floats as of integers; `abs(-0.0)` is `-0.0` and `min(0.0, -0.0)` is `0.0`, as the pinned functions give them |
+| `abs` `min` `max` | of floats as of integers; `abs(-0.0)` is `0.0` and `min(0.0, -0.0)` is `0.0` |
 | `assert_in_delta(a, b, delta)` | ends the program with `assertion failed` and the three values when `a` and `b` are more than `delta` apart |
 | `Float.from_integer` | the nearest float |
 | `Float.parse`, `String.to_float` | Go's `strconv.ParseFloat`: decimal and hexadecimal (`0x1p-2`) text, underscores as Go allows them, any number of digits, correctly rounded. Infinity, `NaN` and text too large are refused: `error("\"x\" is not a float")`, and `String.to_float` ends the program with that message |
