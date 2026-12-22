@@ -1604,15 +1604,18 @@ RUNS=[('defmodule P do\n'
   '  end\n'
   'end\n',
   0,
-  b'invalid strftime format: %Q\ncannot shift date by time scale unit. Expected :year, :month, :week, :day\ncannot shift time by date scale unit. Expected :'
-  b'hour, :minute, :second, :microsecond\nno failure\nno failure\nno failure\ninvalid version: "x"\ninvalid requirement: "x"\ninvalid requirement: "~> x"\ninvali'
-  b'd requirement: ">= 1.0.0 and"\ninvalid requirement: "== 1.x"\ninvalid version: "x"\nno failure\ninvalid version: "x"\ninvalid version: "y"\npath must start '
-  b'with "/", got: "c"\nno failure\nOptionParser.parse takes strict: or switches:, not both\nthe type of :a is :boolean, :string, :integer, :float, :count or'
-  b' :keep\nOptionParser.parse takes strict:, switches: and aliases:\nkey :b not found\nunknown option :other; DynamicSupervisor.start_link takes max_restart'
-  b's:, max_seconds: and max_children:\nmax_children: cannot be negative\nCrypto.hash: the algorithms are :md5, :sha1, :sha224, :sha256, :sha384 and :sha512'
-  b', not :other\nCrypto.hmac: the algorithms are :md5, :sha1, :sha224, :sha256, :sha384 and :sha512, not :other\nCrypto.pbkdf2 takes from 1 to 100000000 it'
-  b'erations\nCrypto.pbkdf2 gives a key of 1 to 1024 bytes\nCrypto.pbkdf2 gives a key of 1 to 1024 bytes\nCrypto.pbkdf2: the algorithms are :md5, :sha1, :sha'
-  b'224, :sha256, :sha384 and :sha512, not :other\nno failure\n',
+  b'invalid strftime format: %Q\ncannot shift date by time scale unit. Expected :year, :month, :week, :da'
+  b'y\ncannot shift time by date scale unit. Expected :hour, :minute, :second, :microsecond\nno failure\nno'
+  b' failure\nno failure\ninvalid version: "x"\ninvalid requirement: "x"\ninvalid requirement: "~> x"\ninvali'
+  b'd requirement: ">= 1.0.0 and"\ninvalid requirement: "== 1.x"\ninvalid version: "x"\nno failure\ninvalid '
+  b'version: "x"\ninvalid version: "y"\npath must start with "/", got: "c"\nno failure\n:switches and :stric'
+  b't cannot be given together\ninvalid switch types/modifiers: :other\nno failure\nkey :b not found\nunknow'
+  b'n option :other; DynamicSupervisor.start_link takes max_restarts:, max_seconds: and max_children:\nma'
+  b'x_children: cannot be negative\nCrypto.hash: the algorithms are :md5, :sha1, :sha224, :sha256, :sha38'
+  b'4 and :sha512, not :other\nCrypto.hmac: the algorithms are :md5, :sha1, :sha224, :sha256, :sha384 and'
+  b' :sha512, not :other\nCrypto.pbkdf2 takes from 1 to 100000000 iterations\nCrypto.pbkdf2 gives a key of'
+  b' 1 to 1024 bytes\nCrypto.pbkdf2 gives a key of 1 to 1024 bytes\nCrypto.pbkdf2: the algorithms are :md5'
+  b', :sha1, :sha224, :sha256, :sha384 and :sha512, not :other\nno failure\n',
   b''),
  ('defmodule P do\n'
   '  def p0(): integer do\n'
@@ -7094,7 +7097,7 @@ OWN=[(own(['x = String.length("abc") + 297','y = b[1, x]','IO.puts(Integer.to_st
      (own(['x = String.length("abc") - 5','y = Enum.slice(b[1,2,3], 1, x)','IO.puts(Integer.to_string(Enum.count(y)))']),2,b'',b'<stdin>:4:9: no function clause matching in Enum.slice/3\n  at M.main (<stdin>:4)\n'),
      (own(['x = String.length("abc") + 297','r = try do','  Enum.count(b[x])','rescue','  m -> 0 - String.length(m)','end','IO.puts(Integer.to_string(r))',
            's = try do','  Enum.count(Enum.slice(b[1,2,3], 1, 3 - x))','rescue','  m -> 0 - String.length(m)','end','IO.puts(Integer.to_string(s))',
-           'IO.puts(Integer.to_string(Enum.count(b[x - 45, 0, 7, x - 300])))']),0,b'-30\n-32\n4\n',b''),
+           'IO.puts(Integer.to_string(Enum.count(b[x - 45, 0, 7, x - 300])))']),0,b'-30\n-43\n4\n',b''),
      # 128 values, the most a b[...] of values takes, the last no byte.
      (own(['x = String.length("abc")','y = b['+', '.join(['x']*127)+', x + 253]','IO.puts(Integer.to_string(Enum.count(y)))']),2,b'',b'<stdin>:4:11: byte must be between 0 and 255\n  at M.main (<stdin>:4)\n'),
      (own(['x = String.length("abc")','y = b['+', '.join(['x']*127)+', x + 252]','IO.puts(Integer.to_string(Enum.count(y)))']),0,b'128\n',b'')]

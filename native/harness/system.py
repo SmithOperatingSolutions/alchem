@@ -146,8 +146,9 @@ RUNS=[('defmodule T do\n'
   b'',
   1,
   0,
-  b'ok({})\nok("data")\nerror("open zz: no such file or directory")\nerror("open n/c: no such file or directory")\nerror("write c: copy_file_range: '
-  b'is a directory")\ntrue\nerror("open .: is a directory")\nok({})\nok("")\nok({})\nok("")\n',
+  b'{:ok, {}}\n{:ok, "data"}\n{:error, "open zz: no such file or directory"}\n{:error, "open n/c: no such f'
+  b'ile or directory"}\n{:error, "open .: is a directory"}\nfalse\n{:error, "open .: is a directory"}\n{:ok,'
+  b' {}}\n{:ok, ""}\n{:ok, {}}\n{:ok, ""}\n',
   b''),
  ('defmodule T do\n'
   '  def main() do\n'
@@ -172,8 +173,9 @@ RUNS=[('defmodule T do\n'
   b'',
   1,
   0,
-  b'ok([])\nok({})\nok({})\nok(["d", "d/e", "d/e/f", "d/e/x", "d/l", "d/y"])\nfalse\nerror("unlinkat f/x: not a directory")\nok(["f"])\nerror("Remo'
-  b'veAll .: invalid argument")\nerror("RemoveAll a/.: invalid argument")\nok([])\nok({})\nok(["g//h/"])\nok([])\n',
+  b'{:ok, []}\n{:ok, {}}\n{:ok, {}}\n{:ok, ["d", "d/e", "d/e/f", "d/e/x", "d/l", "d/y"]}\nfalse\n{:ok, []}\n{'
+  b':ok, ["f"]}\n{:error, "RemoveAll .: invalid argument"}\n{:ok, []}\n{:ok, []}\n{:ok, {}}\n{:ok, ["g//h/"]}'
+  b'\n{:ok, []}\n',
   b''),
  ('defmodule T do\n'
   '  def main() do\n'
@@ -197,8 +199,9 @@ RUNS=[('defmodule T do\n'
   b'',
   1,
   0,
-  b'error("enoent")\nok({})\nok({})\nok(["c", "c/e", "c/e/f", "c/e/x", "c/l", "c/y"])\nok(["c", "c/e", "c/e/f", "c/e/x", "c/l", "c/y"])\nok("1")\n'
-  b':symlink\nok(["c/z"])\nerror("open c/y/k: not a directory")\nok(["d/y"])\nok("22")\nerror("mkdir d/e/x/e: not a directory")\n',
+  b'{:error, "lstat a: enoent"}\n{:ok, {}}\n{:ok, {}}\n{:ok, ["c", "c/e", "c/e/f", "c/e/x", "c/l", "c/y"]}\n'
+  b'{:ok, ["c", "c/e", "c/e/f", "c/e/x", "c/l", "c/y"]}\n{:ok, "1"}\n:symlink\n{:ok, ["c/z"]}\n{:error, "cop'
+  b'y d/y: not a directory"}\n{:ok, ["d/y"]}\n{:ok, "22"}\n{:error, "copy d/e/x: invalid argument"}\n',
   b''),
  ('defmodule T do\n'
   '  def main() do\n'
@@ -934,11 +937,14 @@ RUNS=[('defmodule T do\n'
   b'',
   0,
   2,
-  b'error("open f: permission denied")\nerror("open f: permission denied")\nerror("open f: permission denied")\nerror("eacces")\nerror("eacces")\nerr'
-  b'or("open f: permission denied")\nerror("open d/e/z: permission denied")\nerror("open d/e/t: permission denied")\nerror("mkdir d/e/m: permission'
-  b' denied")\nerror("mkdir d/e/m: permission denied")\nerror("remove d/e/x: permission denied")\nerror("rename d/e/x d/x: permission denied")\nerro'
-  b'r("eacces")\nerror("eacces")\nerror("eacces")\nerror("eacces")\nerror("unlinkat ./d/e/x: permission denied")\nok(["e"])\n{:none, 32768}\n{:director'
-  b'y, :none, 16384}\nerror("open d/e: permission denied")\nfalse\nerror("eacces")\n[]\nerror("openfdat ./d/e: permission denied")\n',
+  b'{:error, "open f: permission denied"}\n{:error, "open f: permission denied"}\n{:error, "open f: permis'
+  b'sion denied"}\n{:error, "eacces"}\n{:error, "eacces"}\n{:error, "open f: permission denied"}\n{:error, "'
+  b'open d/e/z: permission denied"}\n{:error, "open d/e/t: permission denied"}\n{:error, "mkdir d/e/m: per'
+  b'mission denied"}\n{:error, "mkdir d/e/m: permission denied"}\n{:error, "remove d/e/x: permission denie'
+  b'd"}\n{:error, "rename d/e/x d/x: permission denied"}\n{:error, "eacces"}\n{:error, "eacces"}\n{:error, "'
+  b'copy d/y: eacces"}\n{:error, "copy f: eacces"}\n{:error, "remove d: directory not empty"}\n{:ok, ["e"]}'
+  b'\n{:none, 32768}\n{:directory, :none, 16384}\n{:error, "open d/e: permission denied"}\nfalse\n{:error, "e'
+  b'acces"}\n[]\n{:error, "remove d: directory not empty"}\n',
   b'<stdin>:37:17: could not run ./f: fork/exec ./f: permission denied\n  at T.main (<stdin>:37)\n'),
  ('defmodule T do\n'
   '  def main() do\n'

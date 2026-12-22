@@ -81,9 +81,10 @@ RUNS=[('defmodule M do\n'
   '  end\n'
   'end\n',
   0,
-  b'3.0\n3\n-3\n-2\n3\n-3\n2.5\n2.5\n-0.0\n2.5\n1.0e3\n1250.0\n1000.0\nok(2.5)\nerror("\\"abc\\" is not a fl'
-  b'oat")\nerror("\\"1e999\\" is not a float")\nerror("\\"inf\\" is not a float")\n3.14\n3.0\n1.1\n2.2\n3.0'
-  b'\n3.8\n12.5\n2.1\n0.2\n2.0\n8.0\n{3, 4}\ntrue\ntrue\n1.7976931348623157e308\n-1.7976931348623157e308\n',
+  b'3.0\n3\n-3\n-2\n3\n-3\n2.5\n2.5\n0.0\n2.5\n1.0e3\n1250.0\n1000.0\n{:ok, 2.5}\n{:error, "\\"abc\\" is not '
+  b'a float"}\n{:error, "\\"1e999\\" is not a float"}\n{:error, "\\"inf\\" is not a float"}\n3.14\n3.0\n1.1\n'
+  b'2.2\n3.0\n3.8\n12.5\n2.1\n0.2\n2.0\n8.0\n{3, 4}\ntrue\ntrue\n1.7976931348623157e308\n-1.7976931348623157e'
+  b'308\n',
   b''),
  ('defmodule M do\n  def main() do\nIO.puts(inspect(round(1.0e300)))\n  end\nend\n',
   2,

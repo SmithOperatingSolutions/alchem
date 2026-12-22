@@ -9890,6 +9890,78 @@ defmodule AlchemTyping do
       end
     end
   end
+  # Whether a call in such a function gives the library's result: not where
+  # it is used as Elixir's value is, given to inspect, matched with {:ok, x}
+  # or :error or compared with one, itself or by the name it is bound to.
+  # (One ok(...) or error(...) of another call does not change it.)
+  def library_spelled?(c: Ctx, e: AlchemJson.J): boolean do
+    if not result_spelling?(c) do false else
+      case Map.get(c.functions, c.current) do
+        some(fun) ->
+          use = used_as(fun, num(e, "Line"), num(e, "Column"), tx(e, "Name"))
+          if String.starts_with?(use, "name:") do
+            uses = name_used(fun, String.slice(use, 5, 200))
+            "library" in uses or not ("elixir" in uses)
+          else use != "elixir" end
+        none -> true
+      end
+    end
+  end
+  # What the call at a place is used as: elixir, library, name: and the name
+  # it is bound to, open where the call stands alone in a node, and "" where
+  # it is not within j.
+  def used_as(j: AlchemJson.J, line: integer, column: integer, name: string): string do
+    case j do
+      AlchemJson.J.list(items) -> Enum.reduce(items, "", fn i, found -> if found != "" do found else used_as(i, line, column, name) end end)
+      AlchemJson.J.object(fields) ->
+        if tx(j, "Kind") == "call" and tx(j, "Name") == name and num(j, "Line") == line and num(j, "Column") == column do "open" else
+          within = Enum.reduce(fields, "", fn {_, v}, found -> if found != "" do found else used_as(v, line, column, name) end end)
+          if within != "open" do within else node_use(j) end
+        end
+      _ -> ""
+    end
+  end
+  def node_use(j: AlchemJson.J): string do
+    kind = tx(j, "Kind")
+    if kind == "call" and tx(j, "Name") in ["inspect", "IO.inspect", "Kernel.inspect"] do "elixir" else
+    if kind == "binary" and tx(j, "Op") in ["==", "!=", "===", "!=="] do (if spelled_within?(j) do "library" else "elixir" end) else
+    if kind in ["tuple", "list", "map"] do "open" else
+    if kind == "bind" do pattern_use(g(j, "Pattern")) else
+    if kind != "case" do "library" else
+      said = Enum.map(its(j, "Arms"), fn a -> pattern_use(g(a, "Pattern")) end)
+      if "library" in said do "library" else (if "elixir" in said do "elixir" else "library" end) end
+    end
+    end
+    end
+    end
+    end
+  end
+  def pattern_use(p: AlchemJson.J): string do
+    if result_spelled?(p) or spelled_within?(p) do "library" else
+      if literal_atom(p) in ["ok", "error"] or result_tuple?(p) do "elixir" else
+        if tx(p, "Kind") == "name" do "name:" <> tx(p, "Name") else "library" end
+      end
+    end
+  end
+  # What a name is used as, wherever it is.
+  def name_used(j: AlchemJson.J, name: string): list[string] do
+    case j do
+      AlchemJson.J.list(items) -> Enum.flat_map(items, fn i -> name_used(i, name) end)
+      AlchemJson.J.object(fields) ->
+        given = Enum.any?(fields, fn {_, v} -> named_alone?(v, name) end)
+        said = if given do node_use(j) else "" end
+        rest = Enum.flat_map(fields, fn {_, v} -> name_used(v, name) end)
+        if said in ["elixir", "library"] and tx(j, "Kind") in ["call", "binary", "case", "bind"] do [said | rest] else rest end
+      _ -> none_strings()
+    end
+  end
+  def named_alone?(j: AlchemJson.J, name: string): boolean do
+    case j do
+      AlchemJson.J.list(items) -> Enum.any?(items, fn i -> named_alone?(i, name) end)
+      AlchemJson.J.object(_) -> tx(j, "Kind") == "name" and tx(j, "Name") == name
+      _ -> false
+    end
+  end
   # {:ok, n} or {:error, reason} as a pattern: the result's too.
   def result_tuple?(p: AlchemJson.J): boolean do
     if tx(p, "Kind") != "tuple" or length(its(p, "Children")) != 2 do false else literal_atom(hd(its(p, "Children"))) in ["ok", "error"] end
@@ -10197,11 +10269,11 @@ defmodule AlchemTyping do
     if switch_default(c, e, scope, f) != "" do switch_got(c, e, scope, switch_default(c, e, scope, f), want, st, f) else
     if n == "IO.gets" and (length(its(e, "Args")) == 1 or length(its(e, "Args")) == 2) and not Map.has_key?(c.functions, n) and (want == "" or want == "string" or want == "Binary.read") do gets_call(c, e, scope, want, f) else
     {made, given, params} = calendar_made(e)
-    if made != "" and (want == "" or want == given) and not Map.has_key?(c.functions, n) and not result_spelling?(c) do calendar_call(c, e, scope, made, given, params, f) else
+    if made != "" and (want == "" or want == given) and not Map.has_key?(c.functions, n) and not library_spelled?(c, e) do calendar_call(c, e, scope, made, given, params, f) else
     # (And where its value is shown as it is, inspect(URI.decode(s)), in a
     # function that writes ok and error of other values: Elixir's value is
     # what is shown, shown_call?.)
-    elixir = (union != "" or n == "URI.decode" or n == "URI.decode_www_form") and not Map.has_key?(c.functions, n) and want == "" and (not result_spelling?(c) or shown_call?(c, e))
+    elixir = (union != "" or n == "URI.decode" or n == "URI.decode_www_form") and not Map.has_key?(c.functions, n) and want == "" and (not library_spelled?(c, e) or shown_call?(c, e))
     if union != "" and (want == union or elixir) do parsed_call(c, e, scope, union, f) else
     if union == "" and (elixir or ((n == "URI.decode" or n == "URI.decode_www_form") and want == "string")) do decoded_call(c, e, scope, f) else
     tuple = (n == "elem" or n == "put_elem") and not Map.has_key?(c.functions, n) and Map.get(scope, n, "") == ""
@@ -12260,7 +12332,7 @@ defmodule AlchemTyping do
       note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), "_read", -59))
       "Binary.read"
     else
-    if calendar?(name) and head == "result" and Enum.at(parts, 1, "") == "string" and not result_spelling?(c) do
+    if calendar?(name) and head == "result" and Enum.at(parts, 1, "") == "string" and not library_spelled?(c, e) do
       note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), "_calendar", -59))
       "result[" <> hd(parts) <> ",atom]"
     else
@@ -12273,14 +12345,14 @@ defmodule AlchemTyping do
     # (A send, a socket's options and the like give :ok, as Elixir's do;
     # where the function writes Alchem's ok(...) and error(...) they give
     # the library's result.)
-    if result == "result[tuple[],string]" and hd(String.split(name, ".")) in ["TCP", "UDP", "WebSocket", "Node", "DiskStore"] and not result_spelling?(c) do
+    if result == "result[tuple[],string]" and hd(String.split(name, ".")) in ["TCP", "UDP", "WebSocket", "Node", "DiskStore"] and not library_spelled?(c, e) do
       note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), "_sent", -59))
       "Binary.sent"
     else
     if not String.starts_with?(name, "File.") or head != "result" or Enum.at(parts, 1, "") != "string" do result else
     # (rm_rf and cp_r fail with the file as well, {:error, reason, file},
     # where the function does not write Alchem's ok(...) and error(...).)
-    if name in ["File.rm_rf", "File.cp_r"] and not result_spelling?(c) do
+    if name in ["File.rm_rf", "File.cp_r"] and not library_spelled?(c, e) do
       note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), "_" <> String.replace_prefix(name, "File.", ""), -59))
       "Binary.file_tree"
     else

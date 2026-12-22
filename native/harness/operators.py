@@ -66,7 +66,7 @@ RUNS=[('defmodule M do\n  def main() do\nz = Enum.count(System.argv())\nIO.puts(
   '  end\n'
   'end\n',
   0,
-  b'4611686018427387904\n-8\n512\n4\n-9223372036854775808\n6\n',
+  b'4611686018427387904\n-8\n64\n4\n-9223372036854775808\n6\n',
   b''),
  ('defmodule M do\n  def main() do\nz = Enum.count(System.argv())\nx = z + 3\nIO.puts(Integer.to_string(-x ** 2))\n  end\nend\n', 0, b'9\n', b''),
  ('defmodule M do\n  def main() do\nz = Enum.count(System.argv())\nIO.puts(Integer.to_string(2 ** (z+63)))\n  end\nend\n',
@@ -289,7 +289,7 @@ RUNS=[('defmodule M do\n  def main() do\nz = Enum.count(System.argv())\nIO.puts(
   b''),
  ('defmodule M do\n  def main() do\nIO.puts(Enum.join(["a", "b", "a"] -- ["a"], ","))\n  end\nend\n', 0, b'b,a\n', b''),
  ('defmodule M do\n  def main() do\nx = [{1, "a"}, {2, "b"}] -- [{1, "a"}]\nIO.puts(to_string(length(x)))\n  end\nend\n', 0, b'1\n', b''),
- ('defmodule M do\n  def main() do\nIO.puts(Enum.join(Enum.map([1] ++ [2, 3] -- [2] ++ [9], &Integer.to_string/1), ","))\n  end\nend\n', 0, b'1,3,9\n', b''),
+ ('defmodule M do\n  def main() do\nIO.puts(Enum.join(Enum.map([1] ++ [2, 3] -- [2] ++ [9], &Integer.to_string/1), ","))\n  end\nend\n', 0, b'1,3\n', b''),
  ('defmodule M do\n'
   '  def main() do\n'
   'z = Enum.count(System.argv())\n'

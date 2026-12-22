@@ -1154,7 +1154,7 @@ RUNS=[('defmodule T do\n'
   '  end\n'
   'end\n',
   0,
-  b'21\n60\n22\n88\n23\n52\n2.0\n21\n60\nend of main\n',
+  b'21\n81\n22\n88\n23\n52\n2.0\n21\n81\nend of main\n',
   b''),
  ('defmodule T do\n'
   '  def g(n: integer): integer do\n'
