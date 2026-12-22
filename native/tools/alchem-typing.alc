@@ -15168,7 +15168,9 @@ defmodule AlchemTyping do
               if tx(own, "Kind") != "name" do [] else
                 inner = Enum.reduce(Enum.zip(patterns, ts), none_map(), fn {p, t}, scope -> started_bound(within, p, t, scope) end)
                 named = tx(own, "Name")
-                Enum.map(lists_onto(body, named), fn e -> {name, e, inner} end)
+                put_here = lists_onto(body, named)
+                known = if put_here == [] do inner else Map.delete(names_known(within, body, inner, f), named) end
+                Enum.map(put_here, fn e -> {name, e, known} end)
               end
             end)
             made ++ put_onto(c, rest ++ given_on_to(within, started_forms(fun), i, ts, f), [key | done], f)
@@ -15198,7 +15200,9 @@ defmodule AlchemTyping do
           within = %Ctx{c | current: name}
           Enum.flat_map(started_forms(at_fun), fn {patterns, body} ->
             own = Enum.at(patterns, k, nojson())
-            inner = Enum.reduce(Enum.zip(patterns, types), none_map(), fn {q, t}, scope -> started_bound(within, q, t, scope) end)
+            clause = Enum.reduce(Enum.zip(patterns, types), none_map(), fn {q, t}, scope -> started_bound(within, q, t, scope) end)
+            known = names_known(within, body, clause, f)
+            inner = if tx(own, "Name") == "" do known else Map.delete(known, tx(own, "Name")) end
             Enum.flat_map(calls_within(body), fn call ->
               Enum.flat_map(Enum.with_index(its(call, "Args")), fn {a, n} ->
                 if passed_whole?(a, tx(own, "Name")) or not ((tx(call, "Name") <> ":" <> Integer.to_string(n)) in keys) do [] else
@@ -16346,17 +16350,41 @@ defmodule AlchemTyping do
         if found != "" do found else first_used(c, rest, name, bound_after(c, i, name, scope, f), f) end
     end
   end
+  # The names a pattern binds, {v, rest} = value(l), of the types its value
+  # says; as before where that is not typed.
+  def pattern_scope(c: Ctx, pattern: AlchemJson.J, value: AlchemJson.J, scope: map[string, string], f: Flow): map[string, string] do
+    t = shape_type(c, value, scope, f)
+    if not concrete?(t) do scope else Map.merge(scope, started_bound(c, pattern, t, scope)) end
+  end
+  # The names known within a body beside those of scope: what its binds and
+  # the arms of its cases bind, of the types their values are of.
+  def names_known(c: Ctx, j: AlchemJson.J, scope: map[string, string], f: Flow): map[string, string] do
+    case j do
+      AlchemJson.J.list(items) -> Enum.reduce(items, scope, fn i, sofar -> names_known(c, i, sofar, f) end)
+      AlchemJson.J.object(fields) ->
+        kind = tx(j, "Kind")
+        if kind == "lambda" do scope else
+          here = if kind == "bind" do pattern_scope(c, g(j, "Pattern"), g(j, "Expr"), scope, f) else
+            if kind == "case" and not String.starts_with?(tx(j, "Name"), "receive") do Enum.reduce(its(j, "Arms"), scope, fn arm, sofar -> pattern_scope(c, g(arm, "Pattern"), g(j, "Expr"), sofar, f) end) else scope end
+          end
+          Enum.reduce(fields, here, fn {_, v}, sofar -> names_known(c, v, sofar, f) end)
+        end
+      _ -> scope
+    end
+  end
   # A statement that binds a name a value of a type of no hole, x = expr
   # not using the name looked for: that name, for the statements after it
   # (Map.delete(single, "a") == empty, single bound after empty).
   def bound_after(c: Ctx, s: AlchemJson.J, name: string, scope: map[string, string], f: Flow): map[string, string] do
     pattern = g(s, "Pattern")
     value = g(s, "Expr")
+    if tx(pattern, "Kind") in ["tuple", "list", "as", "map"] and not AlchemJson.null?(value) and not (name in pattern_names(pattern)) do pattern_scope(c, pattern, value, scope, f) else
     if tx(pattern, "Kind") != "name" or tx(pattern, "Name") == "" or tx(pattern, "Name") == name or AlchemJson.null?(value) or names_in?(value, [name]) do scope else
       case ex(c, value, scope, "", false, f) do
         ok({t, _}) -> if concrete?(t) do Map.put(scope, tx(pattern, "Name"), t) else scope end
         error(_) -> scope
       end
+    end
     end
   end
   def use_type(c: Ctx, j: AlchemJson.J, name: string, scope: map[string, string], f: Flow): string do
@@ -17135,7 +17163,7 @@ defmodule AlchemTyping do
         all = Map.get(shaped, id, none_strings()) ++ Enum.map(Map.get(called, id, none_strings()), fn entry -> List.last(String.split(entry, "\u{1F}"), "") end)
         shapes_union(Enum.uniq(all)) != "" and not shapes_held?(unions, all) and Enum.all?(Map.get(groups, id, none_json()), fn fun -> tx(fun, "Type") == "void" and local_name(fun) != "main" and tx(fun, "Test") == "" end)
       end)
-      paired = results_joined(functions, shaped, given, group_of)
+      paired = results_joined(functions, shaped, given, group_of) ++ builds_joined(functions, shaped, given, group_of)
       if made == [] do paired else
         callers = Enum.reduce(Map.to_list(groups), none_seen, fn {id, funs}, sofar ->
           Enum.reduce(Enum.uniq(Enum.flat_map(funs, fn fun -> Enum.flat_map(tail_exprs(followed_body(fun)), fn e -> if tx(e, "Kind") == "call" and tx(fun, "Type") == "void" do [group_of.(tx(e, "Name"))] else [] end end) end)), sofar, fn callee, more ->
@@ -17216,6 +17244,44 @@ defmodule AlchemTyping do
           {done ++ members, made ++ Enum.map(members, fn m ->
             at_fun = Map.get(by_name, m, nojson())
             Note.tagged(tx(at_fun, "Source"), num(at_fun, "Line"), num(at_fun, "Column"), "result\u{1F}" <> List.last(String.split(m, "."), "") <> "\u{1F}=" <> whole, -54)
+          end)}
+        end
+      end
+    end)
+    notes
+  end
+  # Functions linked by the calls they end in, no cycle, each of which gives
+  # a tuple, a list or a map of the same build and one of them parts of
+  # other types than another: one type that holds what each gives, noted at
+  # each, as results_joined notes a result.
+  def builds_joined(functions: list[AlchemJson.J], shaped: map[string, list[string]], given: map[string, list[string]], group_of: fn[string, string]): list[Note] do
+    by_name = Map.new(Enum.map(functions, fn fun -> {tx(fun, "Name"), fun} end))
+    none_linked: map[string, list[string]] = %{}
+    own_of = fn(name: string): list[string] do Map.get(shaped, group_of.(name), none_strings()) end
+    built = fn(name: string): boolean do Map.has_key?(by_name, name) and Enum.all?(own_of.(name), fn sh -> same_built?(sh, sh) end) end
+    links = Enum.reduce(Map.to_list(given), none_linked, fn {name, entries}, sofar ->
+      Enum.reduce(entries, sofar, fn entry, more ->
+        [callee, typ] = String.split(entry, "\u{1F}")
+        if not built.(name) or not built.(callee) or not same_built?(typ, typ) do more else
+          once = Map.put(more, name, [callee | Map.get(more, name, none_strings())])
+          Map.put(once, callee, [name | Map.get(once, callee, none_strings())])
+        end
+      end)
+    end)
+    start: tuple[list[string], list[Note]] = {[], []}
+    {_, notes} = Enum.reduce(Map.keys(links), start, fn seed, {done, made} ->
+      if seed in done do {done, made} else
+        # (Those that end in calls of each other in turn give one type.)
+        reached = linked([seed], links, none_strings())
+        groups = Enum.uniq(Enum.map(reached, fn m -> group_of.(m) end))
+        members = Enum.filter(Map.keys(by_name), fn m -> group_of.(m) in groups end)
+        shapes = shapes_merged(Enum.uniq(Enum.flat_map(groups, fn m -> own_of.(m) end)))
+        told = Enum.uniq(Enum.flat_map(reached, fn m -> Enum.map(Map.get(given, m, none_strings()), fn entry -> List.last(String.split(entry, "\u{1F}"), "") end) end))
+        open = Enum.all?(members, fn m -> tx(Map.get(by_name, m, nojson()), "Type") == "void" end)
+        if length(shapes) != 1 or String.starts_with?(hd(shapes), "{") or not open or told == [hd(shapes)] do {done ++ reached, made} else
+          {done ++ reached, made ++ Enum.map(members, fn m ->
+            at_fun = Map.get(by_name, m, nojson())
+            Note.tagged(tx(at_fun, "Source"), num(at_fun, "Line"), num(at_fun, "Column"), "result\u{1F}" <> List.last(String.split(m, "."), "") <> "\u{1F}=" <> hd(shapes), -54)
           end)}
         end
       end
@@ -17326,7 +17392,7 @@ defmodule AlchemTyping do
     apart = Enum.filter(shapes, fn sh -> String.starts_with?(sh, "{:") end)
     twice = length(Enum.uniq(Enum.map(apart, fn sh -> shape_tag(sh) <> "/" <> Integer.to_string(length(shape_fields(sh))) end))) < length(apart)
     # (Tuples, lists or maps whose parts are of several types: one type.)
-    if length(given) > 1 and length(shapes) == 1 and same_built?(hd(shapes), hd(shapes)) and not (hd(shapes) in given) do "=" <> hd(shapes) else
+    if length(given) > 1 and length(shapes) == 1 and same_built?(hd(shapes), hd(shapes)) and Enum.any?(given, fn sh -> unmarked(sh) != hd(shapes) end) do "=" <> hd(shapes) else
     if twice or (shapes == given and length(Enum.uniq(tupled)) == 1) do "" else
     if length(shapes) < length(given) and Enum.all?(shapes, fn sh -> result_shape?(sh) or String.starts_with?(sh, "result[") end) and Enum.any?(shapes, fn sh -> String.starts_with?(sh, "{:error, ") end) do
       # ({:error, reason} of reasons of several plain types: a result.)
@@ -17360,7 +17426,16 @@ defmodule AlchemTyping do
   # Shapes with those of one tag and as many values made one, each value of
   # a type that holds what either gives (field_joined); as they are where
   # none does.
-  def shapes_merged(shapes: list[string]): list[string] do
+  def shapes_merged(given: list[string]): list[string] do
+    # (A tag beside a value of another type in the same place, {:none, r}
+    # and {n, r}: an atom there, one of the values the place holds.)
+    plain_led = Enum.uniq(Enum.flat_map(given, fn sh ->
+      {head, parts} = split(sh)
+      if head == "tuple" and parts != [] and hd(parts) in ["integer", "float", "string", "boolean", "Binary.switch"] do [length(parts)] else [] end
+    end))
+    shapes = if plain_led == [] do given else
+      Enum.uniq(Enum.map(given, fn sh -> if String.starts_with?(sh, "{:") and (length(shape_fields(sh)) + 1) in plain_led do "tuple[" <> Enum.join(["atom" | shape_fields(sh)], ",") <> "]" else sh end end))
+    end
     merged = Enum.reduce(shapes, none_strings(), fn sh, done ->
       if not String.starts_with?(sh, "{:") do
         case Enum.find(done, fn other -> not String.starts_with?(other, "{:") and same_built?(other, sh) and field_joined(other, sh) != "" end) do
