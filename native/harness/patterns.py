@@ -58,9 +58,9 @@ CASES=[
      b'3\nz441\n47\n5\n10\n',b'',0),
     # A value that does not match stops the program with status 1 (the
     # reference's 2, elixir_forms.ended).
-    ('IO.puts("before")\nIO.puts(Integer.to_string(pick(none)))',b'before\n',b'<stdin>:7:2: pattern match failed\n  at M.pick (<stdin>:7)\n  at M.main (<stdin>:19)\n',2),
-    ('{1, y} = {2, 5}\nIO.puts(Integer.to_string(y))',b'',b'<stdin>:18:24: pattern match failed\n  at M.main (<stdin>:18)\n',2),
-    ('IO.puts(Integer.to_string(Enum.sum(Enum.map([some(1), none], fn some(v) -> v end))))',b'',b'<stdin>:18:88: pattern match failed\n  at M.main <closure> (<stdin>:18)\n  at M.main (<stdin>:18)\n',2),
+    ('IO.puts("before")\nIO.puts(Integer.to_string(pick(none)))',b'before\n',b'<stdin>:7:2: no match of right hand side value:\n\n    nil\n\n  at M.pick (<stdin>:7)\n  at M.main (<stdin>:19)\n',2),
+    ('{1, y} = {2, 5}\nIO.puts(Integer.to_string(y))',b'',b'<stdin>:18:24: no match of right hand side value:\n\n    {2, 5}\n\n  at M.main (<stdin>:18)\n',2),
+    ('IO.puts(Integer.to_string(Enum.sum(Enum.map([some(1), none], fn some(v) -> v end))))',b'',b'<stdin>:18:88: no match of right hand side value:\n\n    nil\n\n  at M.main <closure> (<stdin>:18)\n  at M.main (<stdin>:18)\n',2),
 ]
 # Rejected natively and by the pinned compiler.
 REJECTIONS=[

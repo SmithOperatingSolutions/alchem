@@ -247,8 +247,7 @@ RUNS=[('defmodule T do\n'
   'end\n',
   2,
   b'',
-  b'<stdin>:3:9: no else clause of this try matched\n  at T.main <closure> (<stdin>:11)\n  at T.main (<std'
-  b'in>:13)\n'),
+  b'<stdin>:3:9: no try clause matching:\n\n    3\n\n  at T.main <closure> (<stdin>:11)\n  at T.main (<stdin>:13)\n'),
  ('defmodule T do\n'
   '  def g(n: integer): integer do\n'
   '    raise("g")\n'
@@ -683,12 +682,7 @@ RUNS=[('defmodule T do\n'
   '  end\n'
   'end\n',
   0,
-  b'rescued: bad argument in arithmetic expression\nrescued: integer overflow: use a BigInt operand for r'
-  b'esults outside 64-bit range\nrescued: errors were found at the given arguments:\n\n  * 1st argument: no'
-  b't a nonempty list\n\nrescued: out of bounds error\nrescued: pattern match failed\nrescued: bad argument '
-  b'in arithmetic expression\nrescued: bad argument in arithmetic expression\nrescued: seven\nrescued: asse'
-  b'rtion failed\nrescued: integer overflow: use a BigInt operand for results outside 64-bit range\nrescue'
-  b'd: map key not found\nrescued: list index out of bounds\nrescued: call depth exceeded\n13\n',
+  b'rescued: bad argument in arithmetic expression\nrescued: integer overflow: use a BigInt operand for results outside 64-bit range\nrescued: errors were found at the given arguments:\n\n  * 1st argument: not a nonempty list\n\nrescued: out of bounds error\nrescued: no match of right hand side value:\n\n    {1, 4}\n\nrescued: bad argument in arithmetic expression\nrescued: bad argument in arithmetic expression\nrescued: seven\nrescued: assertion failed\nrescued: integer overflow: use a BigInt operand for results outside 64-bit range\nrescued: map key not found\nrescued: list index out of bounds\nrescued: call depth exceeded\n13\n',
   b''),
  ('defmodule T do\n'
   '  def step(n: integer): integer do\n'
@@ -1885,8 +1879,7 @@ RUNS=[('defmodule T do\n'
   'end\n',
   2,
   b'body\nc after 1\n10\nbody\nc after 3\n',
-  b'<stdin>:3:5: no else clause of this try matched\n  at T.c <closure> (<stdin>:10)\n  at T.c (<stdin>:12'
-  b')\n  at T.main (<stdin>:15)\n'),
+  b'<stdin>:3:5: no try clause matching:\n\n    3\n\n  at T.c <closure> (<stdin>:10)\n  at T.c (<stdin>:12)\n  at T.main (<stdin>:15)\n'),
  ('defmodule T do\n'
   '  def c(n: integer): integer do\n'
   '    try do\n'

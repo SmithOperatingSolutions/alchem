@@ -1396,10 +1396,7 @@ RUNS=[# case
   'end\n',
   2,
   b'',
-  b'<stdin>:5:7: pattern match failed\n'
-  b'  at M.loop (<stdin>:5)\n'
-  b'  at M.outer (<stdin>:12)\n'
-  b'  at M.main (<stdin>:15)\n'),
+  b'<stdin>:5:7: no match of right hand side value:\n\n    [1000001]\n\n  at M.loop (<stdin>:5)\n  at M.outer (<stdin>:12)\n  at M.main (<stdin>:15)\n'),
  # failclause
  ('defmodule M do\n'
   '  def loop([], acc: integer): integer do acc end\n'

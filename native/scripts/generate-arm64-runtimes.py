@@ -16,7 +16,7 @@ sys.path.insert(0, str(ROOT / 'scripts'))
 import arm64_runtime  # noqa: E402
 
 # (generator, the blob names of the sources it assembles, in order)
-RUNTIMES = [('trace-runtime', ['tr']), ('float-runtime', ['fl']), ('crypto-runtime', ['kr']), ('tls-runtime', ['tq']),
+RUNTIMES = [('trace-runtime', ['tr', 'tb']), ('float-runtime', ['fl']), ('crypto-runtime', ['kr']), ('tls-runtime', ['tq']),
             ('parse-runtime', ['ip']), ('file-read-runtime', ['fr']), ('case-runtime', ['cm']), ('grapheme-runtime', ['ng'])]
 
 
