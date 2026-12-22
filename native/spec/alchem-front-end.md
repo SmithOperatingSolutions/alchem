@@ -82,11 +82,36 @@ What was written is then read again (`AlchemFormat.kept_program`).
 `AlchemSame.parted` (`tools/alchem-same.alc`) gives the first place where the
 two trees are not of one program, all that is only layout or spelling aside,
 and `AlchemSame.loose` where the text holds a form whose end Elixir finds
-elsewhere, though the parser here reads it as it was meant. Either is said
-with its place, and nothing is written. `harness/check_format.py` formats
-every form within every other (`harness/nested_forms.py`), compares
-Elixir's trees before and after, and holds that each that would lose its
-tree without brackets would have been refused.
+elsewhere, though the parser here reads it as it was meant.
+`AlchemSame.missing` then compares what no tree holds: the comments and the
+names, those of a script in their order, for the tree of a module has not the
+order of a `use` and the attributes beside it.
+Each is said with its place, and nothing is written.
+
+The parser makes one form of another for the checker, which this comparison
+would not see where both texts are read alike. So what formats a program is
+given each as it was written, and a change of the spelling is a change of
+the program (`AlchemSame.told`):
+
+| Written | The checker is given | The formatter is given |
+| --- | --- | --- |
+| `a =~ b` | the call `String.match?(a, b)`, marked `=~` | the operator |
+| `x \|> IO.puts()`, `x \|> assert()` | the output of `x`, the assertion of it, marked `Piped` | the pipe |
+| `match?(p, x)` | a `case` of two arms, named `match?` | that, written by its name |
+| `~w(a b)`, `~s(a)` and the like as a pattern | the list, the string | that and its text (`PatternSigil`) |
+| `f.(x)` | the call of `f`, marked `Dotted` | the same mark |
+| `'abc'` as an expression | the list | its text (`WrittenLiteral`) |
+| `a and b`, `a && b` | one operator | that and its spelling (`Spelled`) |
+| `String.t()` in a type | the type `string` | that and its text (`TypeWritten` and its kin) |
+
+`a ++ b ++ c` is held from the left and is Elixir's `a ++ (b ++ c)`:
+`AlchemSame.chain` compares the operands as Elixir groups them.
+
+`harness/check_format.py` formats every form within every other and each of
+these alone (`harness/nested_forms.py`), and programs of forms several deep
+made from their numbers (`harness/random_forms.py`), compares Elixir's trees
+before and after, and holds that a second pass changes nothing and that each
+that would lose its tree without brackets would have been refused.
 
 ## What is said of a refused program: `tools/alchem-check.alc`
 

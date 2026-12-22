@@ -155,6 +155,60 @@ HEADS = {
 UNREAD = {('capture', 'capt'), ('captureop', 'capt')}
 
 
+# Statements the parser reads for the checker as something else than they
+# are, or that ended elsewhere than Elixir ends them: each stays what it is.
+ALONE = [
+    'n =~ cond do\n n -> c\n true -> l\nend', 'case n do\n 1 -> l\n _ -> c\nend =~ c', 'String.match?(n, c)',
+    'assert first_line_of_the_answer(n, c) =~ "a text that is long enough to stand on a line of its own"',
+    'n |> assert()', 'n |> f() |> assert()', 'n |> IO.puts()', 'n |> refute()', 'assert n', 'assert(n)',
+    'match?(1, n)', 'x = match?({:ok, _}, n)', 'Enum.filter(l, &match?({:ok, _}, &1))', 'assert match?(^c, n)',
+    'case n do\n ~w(a b) -> 1\n ~s(abc) -> 2\n "a" <> b -> b\nend', '[?a, 97, 0x61, 1_000, 1.0e3]',
+    'n && c || l', 'n and c or l', 'not n and !c', 'x = !:k', '(n\n!c)', '(n\n-c)', '(n\nc)',
+    'n <> (n..c//n)', 'n + (1..c//2)', 'n..(1..2)//3', 'n..1..2//3', '(1..2//3)..n', 'if n..(n..n//n)//n, do: n',
+    '(n <> c) <> l', 'n <> (c <> l)', '(n ++ (c ++ l)) ++ n', 'n ++ (c ++ l) ++ n', '(n -- c) -- l', '&(&1 <> "!") <> "?"',
+    'raise g ("#{n}"), k: n', 'g ([]), k: n', 'g (n), 1', 'g (n).a', 'g (n)[0]', 'g (g n, 1), 2', 'g (n + 1) * 2',
+    'spawn fn -> n end', 'g fn -> n end, 1', 'g &f/1', 'g & &1, 1', 'g nil', 'g true, 1', 'g not n', 'g @x', "g 'a'", 'g [1], 2',
+    '(n).(1)', 'n.(1).(2)', 'n.a.(1)', '(n.a).(1)', 'n.(1)', 'n(1)', '-(1)[n]', '-1[n]', '(-1)[n]', '-(-1)',
+    '-case n do 1 -> 1; _ -> 2 end + 5', '-(case n do 1 -> 1; _ -> 2 end) + 5', 'not if n do c else l end and c',
+    '-try do n rescue _ -> 0 end * 2', '-(try do n rescue _ -> 0 end) * 2', '!for x <- l do x end == l', '2 * -case n do 1 -> 1 end + 1',
+    '"a#{(l\n-n)}b"', '"a#{fn -> l\n[n] end}b"', '"a#{if n do\nl\n-n end}b"', '"a#{n\n|> f()}b"',
+    # (What mix format knows to take no brackets, short and too long.)
+    'assert_receive {:DOWN, ^n, :process, _, :killed}', 'refute_received ^n', 'g ^n', r'x = "\d \e \u00e9 \x41"',
+    'assert_receive n', 'assert_receive {:ok, _}, 100', 'assert_received n', 'refute_receive :x', 'refute_received n, "m"',
+    'assert_raise A, fn -> n end', 'x = assert_raise A, "m", fn -> n end', 'f(assert_raise A, fn -> n end)', 'assert_raise A, fn ->\nn\nc\nend',
+    'assert_in_delta 1, 2, 3', 'reraise n, c, l', 'alias M.N', 'alias M, as: N', 'import M, only: [f: 1]', 'require M', 'use M, a: 1',
+    'assert_raise ArgumentError, "a message that is quite long for the line it stands on, too long", fn -> n end',
+    'raise ArgumentError, message: "a message that is quite long for the line it stands on, too long for it all, really"',
+    'raise "a message that is quite long for the line it stands on, too long for it all, really" <> n <> "and more of it"',
+    'import M, only: [aaaaaaaaaaaaaaaaaaaaaaaaaa: 1, bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb: 2, ccccccccccccccccccc: 3]',
+    'fn\n 1 -> cond do\n l[n] -> n\n true -> c\n end\nend', 'g(1, %{\na: 1\n}, k: n)',
+]
+# And those alchem fmt does not take, whose name alone would be a statement
+# and the rest another.
+UNTAKEN = ['@x [1]', '@doc false', 'n.g c', 'n when c', 'M."f"(1)', 'alias M.{N, O}']
+
+
+# Modules whose declarations and comments stand in an order of their own:
+# each keeps its Elixir tree and its comments, or is left as it is.
+ORDERED = [
+    'defmodule M do\n  @moduledoc false\n\n  use Mix.Task\n\n  def f(x), do: x\nend\n',
+    'defmodule M do\n  use Mix.Task\n\n  @shortdoc "a"\n  @recursive true\n\n  @moduledoc """\n  text\n  """\n\n  def f(x), do: x\nend\n',
+    'defmodule A do\n  @moduledoc false\n  @limit 3\n\n  @doc false\n  def limit(), do: @limit\n\n  def main(), do: IO.inspect(limit())\nend\n',
+    'defmodule T do\n  use ExUnit.Case\n  @moduletag :a\n\n  @tag :slow\n  @tag timeout: 50, kind: :b\n  test "a" do\n    assert 1 == 1\n  end\nend\n',
+    'defmodule T do\n  use ExUnit.Case\n\n  describe "d" do\n    @describetag :x\n    @tag "y"\n    test "a" do\n      assert 1 == 1\n    end\n  end\nend\n',
+    'defmodule M do\n  @moduledoc "a \\d \\e"\n\n  @doc "b \\d+ and \\\\d"\n  def f(x), do: x\nend\n',
+    'defmodule M do\n  @doc false\n  @deprecated "no"\n  def f(x), do: x\nend\n',
+    'defmodule M do\n  @doc "a"\n  @doc since: "1.0"\n  @spec f(any) :: any\n  def f(x), do: x\nend\n',
+    'defmodule M do\n  def f(x) do\n    [\n      1,\n      # two\n      2\n    ]\n    |> g(x)\n  end\nend\n',
+    'defmodule M do\n  def f(x) do\n    if x == 1 or\n         # two\n         x == 2 do\n      3\n    end\n  end\nend\n',
+    '# one\ndefmodule M do\n  # two\n  @a 1\n  # three\n  def f(x), do: x + @a # four\n  # five\nend\n# six\n',
+]
+
+
+def alone(statement):
+    return f'defmodule M do\n  def go(n, c, l) do\n    {statement}\n  end\nend\n'
+
+
 def cases(brackets=True):
     """Each as a file: its name and its text; without the brackets of (X)
     where they are asked away."""
@@ -168,4 +222,6 @@ def cases(brackets=True):
     for outer, place in HEADS.items():
         for inner, form in INNER.items():
             found[f'{outer}__{inner}'] = f'defmodule M do\n  {within(place, form)}\n  def go(n), do: n\nend\n'
+    if brackets:
+        found.update({f'alone__{number}': alone(statement) for number, statement in enumerate(ALONE)})
     return found

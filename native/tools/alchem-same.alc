@@ -1,5 +1,6 @@
 defmodule AlchemSame do
   import "alchem-json.alc"
+  import "alchem-lexer.alc"
   import "alchem-parse.alc"
   # Whether two trees of AlchemParse.parse_format are of one program: what
   # alchem fmt asks of what it wrote before it writes it. Where they part is
@@ -12,12 +13,12 @@ defmodule AlchemSame do
 
   # What a text was read from, not what it says.
   def layout(): map[string, boolean] do
-    names = ["Line", "Column", "Closing", "Comments", "Notes", "Leading", "Trailing", "Spelling", "Spelled", "PatternSigil", "Signed", "Grouped", "Bracketed", "Dotted", "Piped", "Quoted", "Output",
-      "Parens", "Called", "Bare", "Delimiter", "Heredoc", "WrittenHole", "WrittenPart", "WrittenLiteral", "InBrackets", "Closed", "Crowded", "KeywordBody", "HoleText", "SourceComment", "Together", "Written"]
+    names = ["Line", "Column", "Closing", "Comments", "Notes", "Leading", "Trailing", "Spelling", "Signed", "Grouped", "Bracketed", "Piped", "Quoted", "Output",
+      "Parens", "Called", "Delimiter", "Heredoc", "WrittenHole", "WrittenPart", "InBrackets", "Closed", "Crowded", "KeywordBody", "HoleText", "SourceComment", "Together"]
     Map.new(Enum.map(names, fn name -> {name, true} end))
   end
   def layout?(names: map[string, boolean], key: string): boolean do
-    Map.has_key?(names, key) or String.ends_with?(key, "Line") or String.ends_with?(key, "Column") or String.ends_with?(key, "Written")
+    Map.has_key?(names, key) or String.ends_with?(key, "Line") or String.ends_with?(key, "Column")
   end
 
   # --- what Elixir would read otherwise ----------------------------------------
@@ -65,7 +66,7 @@ defmodule AlchemSame do
       kind == "call" and args != [] ->
         bare = tx(j, "Op") == "bare"
         if truth(j, "Pipe") and open_before(hd(args), "|>") != {0, 0} do open_before(hd(args), "|>") else
-        given = if truth(j, "Pipe") or tx(j, "Op") == "=~" do tl(args) else args end
+        given = if truth(j, "Pipe") do tl(args) else args end
         # (Of several arguments, the last with none of its own either.)
         if bare do bare_parts(if length(given) > 1 do given ++ [AlchemJson.J.null] else given end) else (if length(given) < 2 do {0, 0} else first_of(given, fn(a: AlchemJson.J): tuple[integer, integer] do open_end(a) end) end) end
         end
@@ -170,6 +171,51 @@ defmodule AlchemSame do
     end
   end
 
+  # --- what no tree holds --------------------------------------------------------
+
+  # Where the first comment of a text stands that another does not have, and
+  # the first name that does not stand there: of a script, whose names keep
+  # their order, a use after what it stood before too, which the parser gives
+  # alike. {0, 0} for none. (Alchem's own declarations are put in groups.)
+  def missing(before: string, after: string, script: boolean): tuple[integer, integer] do
+    case AlchemLexer.scan(before) do
+      ok({given, remarks}) ->
+        case AlchemLexer.scan(after) do
+          ok({made, kept}) ->
+            said = fn(all: list[AlchemLexer.Comment]): list[tuple[string, integer, integer]] do Enum.map(all, fn c -> {String.trim(String.trim_leading(c.text, "#")), c.line, c.column} end) end
+            comment = unlike(ordered(said.(remarks), script), ordered(said.(kept), script))
+            if comment != {0, 0} do comment else unlike(ordered(words(given), script), ordered(words(made), script)) end
+          error(_) -> {0, 0}
+        end
+      error(_) -> {0, 0}
+    end
+  end
+  def ordered(all: list[tuple[string, integer, integer]], script: boolean): list[tuple[string, integer, integer]] do
+    if script do all else Enum.sort(all) end
+  end
+  def unlike(a: list[tuple[string, integer, integer]], b: list[tuple[string, integer, integer]]): tuple[integer, integer] do
+    case a do
+      [] -> {0, 0}
+      [{text, line, column} | rest] ->
+        case b do
+          [{other, _, _} | more] -> if text == other do unlike(rest, more) else {line, column} end
+          [] -> {line, column}
+        end
+    end
+  end
+  # The names of a text in their order, a.b as the two it holds (it may be
+  # (a).b), but for those fmt writes otherwise: do and end and the parts
+  # between them, a not in, and a key, whose quotes may go, as those of m."a" do.
+  def words(tokens: list[AlchemLexer.Token]): list[tuple[string, integer, integer]] do
+    gone = %AlchemLexer.Token{kind: "EOF", text: "", line: 0, column: 0}
+    Enum.flat_map(Enum.zip(Enum.zip([gone | tokens], tokens), tl(tokens) ++ [gone]), fn {{prev, t}, next} ->
+      plain = t.kind in ["identifier", "%Name"] and not (t.text in ["do", "end", "else", "rescue", "catch", "after", "not", "in", "true", "false", "nil"]) and next.kind != ":"
+      quoted = t.kind == "string" and (prev.kind == "." or (prev.kind == "identifier" and String.ends_with?(prev.text, ".")))
+      named = if plain do t.text else (if quoted do AlchemParse.unquote(t.text) else "" end) end
+      Enum.map(Enum.filter(String.split(named, "."), fn part -> part != "" end), fn part -> {part, t.line, t.column} end)
+    end)
+  end
+
   # --- one program ---------------------------------------------------------------
 
   # Where the first part of before that after does not have stands, its line
@@ -186,8 +232,10 @@ defmodule AlchemSame do
             # (What is written in more than one way: AlchemSame.statement and
             # those after it. Most nodes are none of these.)
             other = AlchemJson.text_of(AlchemJson.first_named(made, "Kind"))
+            if kind == "binary" and other == "binary" and tx(a, "Op") in ["<>", "++"] and tx(a, "Op") == tx(b, "Op") do lists(chain(a, tx(a, "Op")), chain(b, tx(a, "Op")), place(a, at), names) else
             if kind == other and not (kind in ["call", "unary", "literal", "receive_block", "integer", "float", "bigint", "atom", "boolean"]) do fields(given, made, b, place(a, at), names) else
               objects(denied(statement(a)), denied(statement(b)), at, names)
+            end
             end
           _ -> if empty?(a) and empty?(b) do {0, 0} else place(a, at) end
         end
@@ -306,11 +354,27 @@ defmodule AlchemSame do
   def told(kind: string, key: string, v: AlchemJson.J): AlchemJson.J do
     case v do
       AlchemJson.J.text(t) ->
-        spelled = (key in ["Declared", "Name"] and t == "do:") or (key == "Op" and t in ["keywords", "bare", "=~"]) or (key == "Name" and (kind == "wildcard" or (kind == "value" and t == "match?") or (kind in ["output", "assert"] and t == "bare")))
+        spelled = (key in ["Declared", "Name"] and t == "do:") or (key == "Op" and t in ["keywords", "bare"]) or (key == "Name" and (kind == "wildcard" or (kind in ["output", "assert"] and t == "bare")))
+        # (What is kept as it was written, a charlist's heredoc or a type of
+        # several lines: its text, wherever its lines stand; and a type,
+        # whose blanks are the formatter's, String.t() as that and not the
+        # string the checker is given.)
+        kept = key == "WrittenLiteral" or key == "Written"
+        typed = key != "Written" and String.ends_with?(key, "Written")
         # (A name the parser makes of a place.)
-        if spelled do AlchemJson.str("") else (if String.contains?(t, "$") do AlchemJson.str(Regex.replace(~r/\$[0-9]+_[0-9]+/, t, "$P")) else v end) end
-      _ -> v
+        if spelled do AlchemJson.str("") else if typed do AlchemJson.str(Regex.replace(~r/\s/, t, "")) else if kept do AlchemJson.str(Enum.join(Enum.map(String.split(t, "\n"), fn line -> String.trim(line) end), "\n")) else (if String.contains?(t, "$") do AlchemJson.str(Regex.replace(~r/\$[0-9]+_[0-9]+/, t, "$P")) else v end) end end end
+      # (f.(1) is not f(1); in x.f.(1) the dot can only be the call's.)
+      _ -> if key == "Dotted" and kind != "call" do AlchemJson.J.null else v end
     end
+  end
+  # The operands of a chain of <> or of ++, as Elixir groups them, from the
+  # right: a ++ b ++ c, which the parser holds from the left, and a ++ (b ++
+  # c) have the same, and (a ++ b) ++ c others.
+  def chain(e: AlchemJson.J, op: string): list[AlchemJson.J] do
+    if tx(e, "Kind") == "binary" and tx(e, "Op") == op do led(AlchemJson.get(e, "Left"), op, chain(AlchemJson.get(e, "Right"), op)) else [e] end
+  end
+  def led(e: AlchemJson.J, op: string, after: list[AlchemJson.J]): list[AlchemJson.J] do
+    if tx(e, "Kind") == "binary" and tx(e, "Op") == op and not truth(e, "Bracketed") do led(AlchemJson.get(e, "Left"), op, [AlchemJson.get(e, "Right") | after]) else [e | after] end
   end
   # A body without its comments, and the statements of one that is a block
   # in brackets, fn n -> (a = n; a) end.
@@ -333,7 +397,7 @@ defmodule AlchemSame do
       items = AlchemJson.items_of(AlchemJson.get(held, "Body"))
       named = tx(held, "Name")
       args = AlchemJson.items_of(AlchemJson.get(held, "Args"))
-      if tx(held, "Kind") == "value" and named != "block" and length(items) == 1 and tx(hd(items), "Kind") in ["if", "case", "cond", "with", "receive", "receive_block", "for", "try"] do hd(items) else
+      if tx(held, "Kind") == "value" and not (named in ["block", "match?"]) and length(items) == 1 and tx(hd(items), "Kind") in ["if", "case", "cond", "with", "receive", "receive_block", "for", "try"] do hd(items) else
         # ((a = n), a binding in brackets.)
         if tx(held, "Kind") == "assign" do AlchemJson.put_all(j, [{"Kind", AlchemJson.str("bind")}, {"Pattern", AlchemJson.get(held, "Left")}, {"Name", AlchemJson.get(AlchemJson.get(held, "Left"), "Name")}, {"Expr", AlchemJson.get(held, "Right")}]) else
         if tx(held, "Kind") == "call" and named in ["IO.puts", "assert"] and length(args) == 1 do

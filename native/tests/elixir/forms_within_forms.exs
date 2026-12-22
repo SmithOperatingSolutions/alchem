@@ -31,6 +31,37 @@ defmodule FormsWithinForms do
     IO.puts(r)
     IO.inspect(given(1))
     IO.inspect(1 - (case joined(2) do [] -> 5; _ -> 6 end) - 1)
+    IO.inspect({taken(1), taken(2), denied(1), denied(2), halved(4), halved(0)})
+    IO.inspect(given (1 + 1), 7)
+    IO.inspect(Enum.map [1, 2], fn x -> x + 1 end)
+    IO.inspect(match?({:ok, _}, {:ok, 1}) == !:never)
+  end
+
+  # A - and a not before a form of do ... end, which are of all that goes on
+  # after its end as well.
+  def taken(n) do
+    -case n do
+      1 -> 1
+      _ -> 2
+    end + 5
+  end
+
+  def denied(n) do
+    not if n > 1 do
+      true
+    else
+      false
+    end or n > 5
+  end
+
+  def halved(n) do
+    x = 10 - -try do
+      div(8, n)
+    rescue
+      _ -> 1
+    end * 2
+
+    x
   end
 
   def joined(n), do: (for x <- 1..n, x > 1, do: (if x > 2, do: x * 2, else: x))
