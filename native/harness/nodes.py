@@ -743,8 +743,8 @@ GROUPS=[('the pinned testdata/nodes, encrypted',
   'client.alc',
   [],
   0,
-  b'ok(49)\nerror("division by zero")\n"worker found"\nfalse\nok(true)\n{true, "linked: victim crashed"}\ntrue\ntrue\nok(["one"])\ntrue\nfalse\ntru'
-  b'e\ntrue\nok(9)\n',
+  b'ok(49)\nerror("bad argument in arithmetic expression")\n"worker found"\nfalse\nok(true)\n{true, "linked: '
+  b'victim crashed"}\ntrue\ntrue\nok(["one"])\ntrue\nfalse\ntrue\ntrue\nok(9)\n',
   b'',
   b'true\n',
   b'',
@@ -837,8 +837,8 @@ GROUPS=[('the pinned testdata/nodes, encrypted',
   'client.alc',
   [],
   0,
-  b'ok(49)\nerror("division by zero")\n"worker found"\nfalse\nok(true)\n{true, "linked: victim crashed"}\ntrue\ntrue\nok(["one"])\ntrue\nfalse\ntru'
-  b'e\ntrue\nok(9)\n',
+  b'ok(49)\nerror("bad argument in arithmetic expression")\n"worker found"\nfalse\nok(true)\n{true, "linked: '
+  b'victim crashed"}\ntrue\ntrue\nok(["one"])\ntrue\nfalse\ntrue\ntrue\nok(9)\n',
   b'',
   b'true\n',
   b'',

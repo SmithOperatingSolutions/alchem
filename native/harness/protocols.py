@@ -393,8 +393,8 @@ RUNS=[({'main.alc': 'defmodule T do\n'
                'end\n'},
   2,
   b'',
-  b'@/main.alc:54:35: division by zero\n  at T.describe$Describe$6 (@/main.alc:54)\n  at T.main (@/main.al'
-  b'c:88)\n'),
+  b'@/main.alc:54:35: bad argument in arithmetic expression\n  at T.describe$Describe$6 (@/main.alc:54)\n '
+  b' at T.main (@/main.alc:88)\n'),
  ({'main.alc': 'defmodule T do\n'
                '  struct Circle do\n'
                '    radius: float\n'
@@ -1204,8 +1204,8 @@ RUNS=[({'main.alc': 'defmodule T do\n'
                'end\n'},
   2,
   b'',
-  b'@/main.alc:97:10: the list is empty\n  at T.depth$Tree$14 (@/main.alc:97)\n  at T.main (@/main.alc:101'
-  b')\n'),
+  b'@/main.alc:97:10: errors were found at the given arguments:\n\n  * 1st argument: not a nonempty list\n\n'
+  b'  at T.depth$Tree$14 (@/main.alc:97)\n  at T.main (@/main.alc:101)\n'),
  ({'main.alc': 'defmodule T do\n'
                '  struct Circle do\n'
                '    radius: float\n'
@@ -1688,7 +1688,7 @@ RUNS=[({'main.alc': 'defmodule T do\n'
                'end\n'},
   2,
   b'c strings\ngeo list\ngeo int 10\npoint 3\ngeo listc string\ngeo int 2geo list\nc stringc string\n',
-  b'@/b.alc:15:21: division by zero\n  at Geo.name$Named$1 (@/b.alc:15)\n  at Main.main (@/main.alc:31)\n'),
+  b'@/b.alc:15:21: bad argument in arithmetic expression\n  at Geo.name$Named$1 (@/b.alc:15)\n  at Main.main (@/main.alc:31)\n'),
  ({'main.alc': 'defmodule T do\n'
                '  defprotocol Count do\n'
                '    def deep(value): integer\n'

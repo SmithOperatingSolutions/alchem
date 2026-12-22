@@ -142,7 +142,7 @@ RUNS=[({'main.alc': 'defmodule T do\n'
                'end\n'},
   2,
   b'',
-  b'@/main.alc:4:28: division by zero\n  at T.main (@/main.alc:4)\n'),
+  b'@/main.alc:4:28: bad argument in arithmetic expression\n  at T.main (@/main.alc:4)\n'),
  ({'main.alc': 'defmodule T do\n'
                '  def main() do\n'
                '    x = 0\n'
@@ -156,7 +156,7 @@ RUNS=[({'main.alc': 'defmodule T do\n'
                'end\n'},
   2,
   b'',
-  b'@/main.alc:4:23: the list is empty\n  at T.main (@/main.alc:4)\n'),
+  b'@/main.alc:4:23: errors were found at the given arguments:\n\n  * 1st argument: not a nonempty list\n\n  at T.main (@/main.alc:4)\n'),
  ({'main.alc': 'defmodule T do\n'
                '  def main() do\n'
                '    a = ~h"b#{1}"\n'

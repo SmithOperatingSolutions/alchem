@@ -1331,10 +1331,8 @@ RUNS=[# case
   'end\n',
   2,
   b'',
-  b'<stdin>:4:13: division by zero\n'
-  b'  at M.loop (<stdin>:4)\n'
-  b'  at M.run (<stdin>:8)\n'
-  b'  at M.main (<stdin>:12)\n'),
+  b'<stdin>:4:13: bad argument in arithmetic expression\n  at M.loop (<stdin>:4)\n  at M.run (<stdin>:8)\n '
+  b' at M.main (<stdin>:12)\n'),
  # overflow
  ('defmodule M do\n'
   '  def loop(n: integer, acc: integer): integer do\n'
@@ -1365,7 +1363,7 @@ RUNS=[# case
   'end\n',
   2,
   b'13\n',
-  b'<stdin>:10:62: division by zero\n  at M.main (<stdin>:10)\n'),
+  b'<stdin>:10:62: bad argument in arithmetic expression\n  at M.main (<stdin>:10)\n'),
  # fmtloop
  ('defmodule M do\n'
   '  def loop(n: integer, acc: integer): integer do\n'

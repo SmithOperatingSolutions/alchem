@@ -472,7 +472,7 @@ RUNS=[('defmodule Example do\n'
   'end\n',
   2,
   b'',
-  b'<stdin>:4:33: division by zero\n  at Example.main (<stdin>:4)\n'),
+  b'<stdin>:4:33: bad argument in arithmetic expression\n  at Example.main (<stdin>:4)\n'),
  ('defmodule Example do\n'
   '  @k 5\n'
   '  def f(a: integer, b: boolean \\\\ true and false): boolean do b end\n'
@@ -531,7 +531,7 @@ RUNS=[('defmodule Example do\n'
   'end\n',
   2,
   b'1\n',
-  b'<stdin>:2:38: division by zero\n  at Example.f (<stdin>:2)\n  at Example.main (<stdin>:6)\n'),
+  b'<stdin>:2:38: bad argument in arithmetic expression\n  at Example.f (<stdin>:2)\n  at Example.main (<stdin>:6)\n'),
  ('defmodule Example do\n'
   '  def f(n: integer): integer do\n'
   '    g(n)\n'
@@ -546,8 +546,8 @@ RUNS=[('defmodule Example do\n'
   'end\n',
   2,
   b'1\n',
-  b'<stdin>:6:29: division by zero\n  at Example.g (<stdin>:5)\n  at Example.f (<stdin>:3)\n  at Example.main (<std'
-  b'in>:10)\n'),
+  b'<stdin>:6:29: bad argument in arithmetic expression\n  at Example.g (<stdin>:5)\n  at Example.f (<stdi'
+  b'n>:3)\n  at Example.main (<stdin>:10)\n'),
  ('defmodule Example do\n'
   '  def pick(items: list[t], fallback: option[t] \\\\ none): option[t] do\n'
   '    case items do\n'
@@ -695,7 +695,7 @@ RUNS=[('defmodule Example do\n'
   'end\n',
   2,
   b'zero\n0\n1\n',
-  b'<stdin>:9:15: division by zero\n  at Example.g (<stdin>:2)\n  at Example.main (<stdin>:18)\n'),
+  b'<stdin>:9:15: bad argument in arithmetic expression\n  at Example.g (<stdin>:2)\n  at Example.main (<stdin>:18)\n'),
  ('defmodule Example do\n'
   '  def g(n: integer):\n'
   '      integer when 10 / (n - 1) > 1 do\n'
@@ -718,7 +718,7 @@ RUNS=[('defmodule Example do\n'
   'end\n',
   2,
   b'1\n',
-  b'<stdin>:3:23: division by zero\n  at Example.g (<stdin>:2)\n  at Example.main (<stdin>:18)\n'),
+  b'<stdin>:3:23: bad argument in arithmetic expression\n  at Example.g (<stdin>:2)\n  at Example.main (<stdin>:18)\n'),
  ('defmodule Example do\n'
   '  def h(a: integer, b: integer \\\\ 10 / 0): integer do\n'
   '    a + b\n'
@@ -731,7 +731,7 @@ RUNS=[('defmodule Example do\n'
   'end\n',
   2,
   b'',
-  b'<stdin>:7:13: division by zero\n  at Example.main (<stdin>:6)\n'),
+  b'<stdin>:7:13: bad argument in arithmetic expression\n  at Example.main (<stdin>:6)\n'),
  ('defmodule Example do\n'
   '  def h(a: integer, b: integer \\\\ 10 / 0): integer do\n'
   '    a + b\n'
@@ -743,7 +743,7 @@ RUNS=[('defmodule Example do\n'
   'end\n',
   2,
   b'',
-  b'<stdin>:6:17: division by zero\n  at Example.main (<stdin>:6)\n'),
+  b'<stdin>:6:17: bad argument in arithmetic expression\n  at Example.main (<stdin>:6)\n'),
  ('defmodule Example do\n'
   '  def h(a: integer, b: integer \\\\ 10 / 0): integer do\n'
   '    a + b\n'
@@ -755,7 +755,7 @@ RUNS=[('defmodule Example do\n'
   'end\n',
   2,
   b'',
-  b'<stdin>:6:17: division by zero\n  at Example.main (<stdin>:6)\n'),
+  b'<stdin>:6:17: bad argument in arithmetic expression\n  at Example.main (<stdin>:6)\n'),
  ('defmodule Example do\n'
   '  def f(n: integer): integer do\n'
   '    return n + 1\n'
@@ -910,8 +910,8 @@ RUNS=[('defmodule Example do\n'
   'end\n',
   2,
   b'',
-  b'<stdin>:4:16: division by zero\n  at Example.f (<stdin>:4)\n  at Example.f (<stdin>:6)\n  at Example.f (<stdin>'
-  b':6)\n  at Example.f (<stdin>:6)\n  at Example.main (<stdin>:8)\n'),
+  b'<stdin>:4:16: bad argument in arithmetic expression\n  at Example.f (<stdin>:4)\n  at Example.f (<stdi'
+  b'n>:6)\n  at Example.f (<stdin>:6)\n  at Example.f (<stdin>:6)\n  at Example.main (<stdin>:8)\n'),
  ('defmodule Example do\n'
   '  def first(items: list[t], fallback: t): t do\n'
   '    case items do\n'
@@ -1510,7 +1510,7 @@ RUNS=[('defmodule Example do\n'
   'end\n',
   2,
   b'103\n',
-  b'<stdin>:3:14: division by zero\n  at Example.f (<stdin>:3)\n  at Example.main (<stdin>:10)\n'),
+  b'<stdin>:3:14: bad argument in arithmetic expression\n  at Example.f (<stdin>:3)\n  at Example.main (<stdin>:10)\n'),
  ('defmodule Example do\n'
   '  def f(_: integer, 0): integer do 0 end\n'
   '  def f(a, _: integer) do a end\n'
@@ -1620,7 +1620,7 @@ RUNS=[('defmodule Example do\n'
   'end\n',
   2,
   b'7\n',
-  b'<stdin>:4:8: division by zero\n  at Example.half#2 (<stdin>:4)\n  at Example.main (<stdin>:8)\n'),
+  b'<stdin>:4:8: bad argument in arithmetic expression\n  at Example.half#2 (<stdin>:4)\n  at Example.main (<stdin>:8)\n'),
  ('defmodule Example do\n'
   '  def first(items: list[t]): option[t] do\n'
   '    case items do\n'
@@ -2079,9 +2079,9 @@ RUNS=[('defmodule Example do\n'
   'end\n',
   2,
   b'',
-  b'<stdin>:3:27: division by zero\n  at Example.b (<stdin>:3)\n  at Example.c (<stdin>:8)\n  at Example.b (<stdin>'
-  b':7)\n  at Example.c (<stdin>:8)\n  at Example.b (<stdin>:7)\n  at Example.a (<stdin>:2)\n  at Example.main (<std'
-  b'in>:9)\n'),
+  b'<stdin>:3:27: bad argument in arithmetic expression\n  at Example.b (<stdin>:3)\n  at Example.c (<stdi'
+  b'n>:8)\n  at Example.b (<stdin>:7)\n  at Example.c (<stdin>:8)\n  at Example.b (<stdin>:7)\n  at Example.'
+  b'a (<stdin>:2)\n  at Example.main (<stdin>:9)\n'),
  # A name of Kernel's with another number of arguments than the module's
  # function takes is Kernel's, as in Elixir (max of two beside max/3).
  ('defmodule Example do\n'

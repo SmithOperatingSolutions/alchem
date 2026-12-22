@@ -352,8 +352,8 @@ RUNS=[('defmodule Main do\n'
  ('defmodule Main do\n  def main() do\n    IO.puts("before")\n    Gen.check(Gen.integer(), fn n -> div(100, n) end)\n  end\nend\n',
   2,
   b'before\n',
-  b'<stdin>:4:5: property failed after 1 of 100 runs; smallest failing value, after 0 shrinking steps:\n0\ndivision by zero\n  at Main.main (<stdin'
-  b'>:4)\n',
+  b'<stdin>:4:5: property failed after 1 of 100 runs; smallest failing value, after 0 shrinking steps:\n0'
+  b'\nbad argument in arithmetic expression\n  at Main.main (<stdin>:4)\n',
   {'ALCHEM_SEED': '5'},
   b''),
  ('defmodule Main do\n  def main() do\n    IO.puts("before")\n    Gen.check(Gen.float(), fn x -> assert(x > -0.25) end)\n  end\nend\n',
@@ -593,7 +593,7 @@ RUNS=[('defmodule Main do\n'
   '    end\n'
   '  end\n'
   '  def main() do\n'
-  '    IO.puts(trial("division by zero", fn -> div(1, 0) end))\n'
+  '    IO.puts(trial("bad argument in arithmetic expression", fn -> div(1, 0) end))\n'
   '    IO.puts(trial("zzz", fn -> div(1, 0) end))\n'
   '    IO.puts(trial("zzz", fn -> 5 end))\n'
   '    IO.puts(trial("", fn -> fail(1, "anything") end))\n'
@@ -638,16 +638,18 @@ RUNS=[('defmodule Main do\n'
   '  end\n'
   'end\n',
   2,
-  b'passed\nexpected a failure containing "zzz", got "division by zero"\nexpected a failure containing "zzz", but the function returned\npassed\nexp'
-  b'ected a failure containing "no", got "multi\\nline \\"q\\""\nexpected a failure containing "no", but the function returned\nexpected a failure co'
-  b'ntaining "", but the function returned\npassed\nexpected a failure containing "x", got "bad thing"\nexpected a failure containing "x", got "the'
-  b' list is empty"\npassed\npassed\n"hello\\n"\n""\n"ainner\\n\\n{1, \\"x\\"}\\n"\n300001\nbefore the failure\nrescued division by zero\nlost?\n',
+  b'passed\nexpected a failure containing "zzz", got "bad argument in arithmetic expression"\nexpected a f'
+  b'ailure containing "zzz", but the function returned\npassed\nexpected a failure containing "no", got "m'
+  b'ulti\\nline \\"q\\""\nexpected a failure containing "no", but the function returned\nexpected a failure c'
+  b'ontaining "", but the function returned\npassed\nexpected a failure containing "x", got "bad thing"\nex'
+  b'pected a failure containing "x", got "the list is empty"\npassed\npassed\n"hello\\n"\n""\n"ainner\\n\\n{1'
+  b', \\"x\\"}\\n"\n300001\nbefore the failure\nrescued bad argument in arithmetic expression\nlost?\n',
   b'<stdin>:63:7: the end\n  at Main.main <closure> (<stdin>:63)\n  at Main.main (<stdin>:61)\n',
   {},
   b''),
  ('defmodule Main do\n'
   '  def main() do\n'
-  '    assert_raise("division by zero", fn -> div(1, 0) end)\n'
+  '    assert_raise("bad argument in arithmetic expression", fn -> div(1, 0) end)\n'
   '    IO.puts(inspect(capture_io(fn -> IO.puts("hello") end)))\n'
   '    assert_raise("not reached", fn -> flunk("not reached") end)\n'
   '    File.write!("doc_on_exit.txt", "temporary")\n'
@@ -666,7 +668,7 @@ RUNS=[('defmodule Main do\n'
  ('defmodule Main do\n  def main() do\n    IO.puts("before")\n    assert_raise("overflow", fn -> div(1, 0) end)\n  end\nend\n',
   2,
   b'before\n',
-  b'<stdin>:4:5: expected a failure containing "overflow", got "division by zero"\n  at Main.main (<stdin>:4)\n',
+  b'<stdin>:4:5: expected a failure containing "overflow", got "bad argument in arithmetic expression"\n  at Main.main (<stdin>:4)\n',
   {},
   b''),
  ('defmodule Main do\n  def main() do\n    IO.puts("before")\n    assert_raise("anything", fn -> 1 end)\n  end\nend\n',

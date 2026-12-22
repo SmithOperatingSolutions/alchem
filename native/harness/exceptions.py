@@ -683,10 +683,12 @@ RUNS=[('defmodule T do\n'
   '  end\n'
   'end\n',
   0,
-  b'rescued: division by zero\nrescued: integer overflow: use a BigInt operand for results outside 64-bit range\nrescued: the list is empty\nrescued: out of bound'
-  b's error\nrescued: pattern match failed\nrescued: integer power needs a nonnegative exponent\nrescued: d'
-  b'ivision by zero\nrescued: seven\nrescued: assertion failed\nrescued: integer overflow: use a BigInt operand for results outside 64-bit range\nrescued: map key '
-  b'not found\nrescued: list index out of bounds\nrescued: call depth exceeded\n13\n',
+  b'rescued: bad argument in arithmetic expression\nrescued: integer overflow: use a BigInt operand for r'
+  b'esults outside 64-bit range\nrescued: errors were found at the given arguments:\n\n  * 1st argument: no'
+  b't a nonempty list\n\nrescued: out of bounds error\nrescued: pattern match failed\nrescued: bad argument '
+  b'in arithmetic expression\nrescued: bad argument in arithmetic expression\nrescued: seven\nrescued: asse'
+  b'rtion failed\nrescued: integer overflow: use a BigInt operand for results outside 64-bit range\nrescue'
+  b'd: map key not found\nrescued: list index out of bounds\nrescued: call depth exceeded\n13\n',
   b''),
  ('defmodule T do\n'
   '  def step(n: integer): integer do\n'

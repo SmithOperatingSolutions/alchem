@@ -222,7 +222,7 @@ RUNS=[({'main.alc': 'defmodule T do\n  struct Box[a] do\n    v: a\n    w: list[t
                'end\n'},
   2,
   b'4\n4\n',
-  b'@/main.alc:9:12: the list is empty\n  at T.main <closure> (@/main.alc:9)\n  at T.main (@/main.alc:8)\n'),
+  b'@/main.alc:9:12: errors were found at the given arguments:\n\n  * 1st argument: not a nonempty list\n\n  at T.main <closure> (@/main.alc:9)\n  at T.main (@/main.alc:8)\n'),
  ({'main.alc': 'defmodule T do\n'
                '  def main() do\n'
                '    x = 1\n'
@@ -235,7 +235,7 @@ RUNS=[({'main.alc': 'defmodule T do\n  struct Box[a] do\n    v: a\n    w: list[t
                'end\n'},
   2,
   b'',
-  b'@/main.alc:5:12: the list is empty\n  at T.main <closure> (@/main.alc:5)\n  at T.main (@/main.alc:4)\n'),
+  b'@/main.alc:5:12: errors were found at the given arguments:\n\n  * 1st argument: not a nonempty list\n\n  at T.main <closure> (@/main.alc:5)\n  at T.main (@/main.alc:4)\n'),
  ({'main.alc': 'defmodule T do\n'
                '  type V do\n'
                '    list(items: list[integer])\n'
@@ -330,7 +330,7 @@ RUNS=[({'main.alc': 'defmodule T do\n  struct Box[a] do\n    v: a\n    w: list[t
                'end\n'},
   2,
   b'3\n4\ns\n',
-  b'@/main.alc:11:18: the list is empty\n  at T.main (@/main.alc:11)\n'),
+  b'@/main.alc:11:18: errors were found at the given arguments:\n\n  * 1st argument: not a nonempty list\n\n  at T.main (@/main.alc:11)\n'),
  ({'main.alc': 'defmodule T do\n'
                '  def f(x: integer): integer do\n'
                '    x + 1\n'
@@ -395,8 +395,8 @@ RUNS=[({'main.alc': 'defmodule T do\n  struct Box[a] do\n    v: a\n    w: list[t
                'end\n'},
   2,
   b'["zero", "negative", "positive"]\n[6, 0]\n',
-  b'@/main.alc:19:19: division by zero\n  at T.main <closure> (@/main.alc:19)\n  at T.apply (@/main.alc:3)'
-  b'\n  at T.main (@/main.alc:17)\n'),
+  b'@/main.alc:19:19: bad argument in arithmetic expression\n  at T.main <closure> (@/main.alc:19)\n  at T'
+  b'.apply (@/main.alc:3)\n  at T.main (@/main.alc:17)\n'),
  ({'main.alc': 'defmodule T do\n'
                '  type V do\n'
                '    text(text: string)\n'

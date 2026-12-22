@@ -766,7 +766,7 @@ FLUNK_MARK = '''defmodule FlunkMarkTest do
   def two(), do: 2
 
   test "a flunk with a runtime failure's text" do
-    assert_raise(ExUnit.AssertionError, fn -> flunk("division by zero") end)
+    assert_raise(ExUnit.AssertionError, fn -> flunk("bad argument in arithmetic expression") end)
   end
 
   test "the runtime failure itself, in another test" do

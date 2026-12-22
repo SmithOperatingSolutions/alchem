@@ -38,11 +38,11 @@ RUNS=[('defmodule M do\n'
  ('defmodule M do\n  def main() do\nx = 1.0\nIO.puts(to_string(x / 0.0))\n  end\nend\n',
   2,
   b'',
-  b'<stdin>:4:21: division by zero\n  at M.main (<stdin>:4)\n'),
+  b'<stdin>:4:21: bad argument in arithmetic expression\n  at M.main (<stdin>:4)\n'),
  ('defmodule M do\n  def main() do\nx = 0.0\ny = 0.0\nIO.puts(to_string(x / y))\n  end\nend\n',
   2,
   b'',
-  b'<stdin>:5:21: division by zero\n  at M.main (<stdin>:5)\n'),
+  b'<stdin>:5:21: bad argument in arithmetic expression\n  at M.main (<stdin>:5)\n'),
  ('defmodule M do\n'
   '  def main() do\n'
   'IO.puts(inspect(Float.from_integer(3)))\n'
@@ -96,7 +96,7 @@ RUNS=[('defmodule M do\n'
  ('defmodule M do\n  def main() do\nx = 0.0\nIO.puts(inspect(floor(x / x * 1.0)))\n  end\nend\n',
   2,
   b'',
-  b'<stdin>:4:25: division by zero\n  at M.main (<stdin>:4)\n'),
+  b'<stdin>:4:25: bad argument in arithmetic expression\n  at M.main (<stdin>:4)\n'),
  ('defmodule M do\n  def main() do\nIO.puts(inspect(Float.round(1.5, 16)))\n  end\nend\n',
   2,
   b'',
@@ -122,11 +122,11 @@ RUNS=[('defmodule M do\n'
   'end\n',
   2,
   b'2.5\n1000.0\n',
-  b'<stdin>:5:17: "inf" is not a float\n  at M.main (<stdin>:5)\n'),
+  b'<stdin>:5:17: errors were found at the given arguments:\n\n  * 1st argument: not a textual representation of a float\n\n  at M.main (<stdin>:5)\n'),
  ('defmodule M do\n  def main() do\nIO.puts(inspect(String.to_float("x\\ty")))\n  end\nend\n',
   2,
   b'',
-  b'<stdin>:3:17: "x\\ty" is not a float\n  at M.main (<stdin>:3)\n'),
+  b'<stdin>:3:17: errors were found at the given arguments:\n\n  * 1st argument: not a textual representation of a float\n\n  at M.main (<stdin>:3)\n'),
  ('defmodule M do\n'
   '  def to_fahrenheit(celsius: float): float do\n'
   '    celsius * 1.8 + 32.0\n'
@@ -271,7 +271,7 @@ RUNS=[('defmodule M do\n'
  ('defmodule M do\n  def main() do\nx = 0.0\nIO.puts(inspect(ceil(x / x)))\n  end\nend\n',
   2,
   b'',
-  b'<stdin>:4:24: division by zero\n  at M.main (<stdin>:4)\n'),
+  b'<stdin>:4:24: bad argument in arithmetic expression\n  at M.main (<stdin>:4)\n'),
  ('defmodule M do\n'
   '  def main() do\n'
   'IO.puts(inspect(round(9.2e18)))\n'
@@ -338,11 +338,11 @@ RUNS=[('defmodule M do\n'
  ('defmodule M do\n  def main() do\nIO.puts(inspect(String.to_float("nan")))\n  end\nend\n',
   2,
   b'',
-  b'<stdin>:3:17: "nan" is not a float\n  at M.main (<stdin>:3)\n'),
+  b'<stdin>:3:17: errors were found at the given arguments:\n\n  * 1st argument: not a textual representation of a float\n\n  at M.main (<stdin>:3)\n'),
  ('defmodule M do\n  def main() do\nIO.puts(inspect(String.to_float("1e999")))\n  end\nend\n',
   2,
   b'',
-  b'<stdin>:3:17: "1e999" is not a float\n  at M.main (<stdin>:3)\n'),
+  b'<stdin>:3:17: errors were found at the given arguments:\n\n  * 1st argument: not a textual representation of a float\n\n  at M.main (<stdin>:3)\n'),
  ('defmodule M do\n'
   '  def main() do\n'
   'a = 2.5\n'
@@ -765,7 +765,7 @@ RUNS=[('defmodule M do\n'
   'end\n',
   2,
   b'',
-  b'<stdin>:4:9: division by zero\n  at M.main (<stdin>:4)\n'),
+  b'<stdin>:4:9: bad argument in arithmetic expression\n  at M.main (<stdin>:4)\n'),
  ('defmodule M do\n'
   '  def main() do\n'
   'z = 0.0\n'
@@ -852,7 +852,7 @@ RUNS=[('defmodule M do\n'
   'end\n',
   2,
   b'true\ntrue\nfalse\n',
-  b'<stdin>:12:28: division by zero\n  at M.main (<stdin>:12)\n'),
+  b'<stdin>:12:28: bad argument in arithmetic expression\n  at M.main (<stdin>:12)\n'),
  ('defmodule M do\n  def mean(values: list[float]): float do\n    Enum.sum(values) / Float.from_integer(length(values))\n  end\n  def variance(values: list[float]): float do\n    m = mean(values)\n    Enum.sum(Enum.map(values, fn v -> (v - m) * (v - m) end)) / Float.from_integer(length(values))\n  end\n  def sqrt(x: float): float do x ** 0.5 end\n  def fact(n: integer): float do\n    if n <= 1 do 1.0 else Float.from_integer(n) * fact(n - 1) end\n  end\n  def newton(x: float, guess: float, steps: integer): float do\n    if steps == 0 do guess else newton(x, (guess + x / guess) / 2.0, steps - 1) end\n  end\n  def main() do\n    data = [2.0, 4.0, 4.0, 4.0, 5.0, 5.0, 7.0, 9.0]\n    IO.puts("mean #{mean(data)} variance #{variance(data)} sd #{sqrt(variance(data))}")\n    IO.puts(inspect(fact(20)))\n    IO.puts(inspect(fact(25)))\n    IO.puts(inspect(fact(170)))\n    IO.puts(inspect(fact(171)))\n    IO.puts(inspect(newton(2.0, 1.0, 20)))\n    IO.puts(inspect(Float.round(newton(2.0, 1.0, 20), 5)))\n    IO.puts(inspect(Enum.map(1..5, fn n -> 1.0 / Float.from_integer(n) end)))\n    IO.puts(inspect(Enum.reduce(1..100, 0.0, fn n, acc -> acc + 0.1 * Float.from_integer(n) end)))\n    c = 100.0\n    IO.puts("#{c}C is #{c * 9.0 / 5.0 + 32.0}F")\n    IO.puts(inspect(3.0e8 * 3.0e8))\n    IO.puts(inspect(6.02214076e23))\n    IO.puts(inspect(1.0 / 3.0))\n    IO.puts(inspect(2.0 / 3.0))\n    IO.puts(inspect(10.0 / 4.0))\n    IO.puts(inspect(1.0e21))\n    IO.puts(to_string(1.0e21))\n    IO.puts(to_string(123456789012345680.0))\n    IO.puts(inspect(123456789012345680.0))\n    IO.puts(to_string(0.00001))\n    IO.puts(to_string(0.0001))\n  end\nend\n',
   1,
   b'mean 5.0 variance 4.0 sd 2.0\n2.43290200817664e18\n1.5511210043330986e25\n7.257415615307994e306\n',
@@ -866,7 +866,7 @@ RUNS=[('defmodule M do\n'
   'end\n',
   2,
   b'0.25\n',
-  b'<stdin>:2:43: division by zero\n  at M.div (<stdin>:2)\n  at M.main (<stdin>:5)\n'),
+  b'<stdin>:2:43: bad argument in arithmetic expression\n  at M.div (<stdin>:2)\n  at M.main (<stdin>:5)\n'),
  ('defmodule M do\n'
   '  def f(x: float): integer do\n'
   '    y = x * 2.0\n'
@@ -884,7 +884,7 @@ RUNS=[('defmodule M do\n'
  ('defmodule M do\n  def main() do\nx = -0.0\nIO.puts(inspect(1.0 / x))\n  end\nend\n',
   2,
   b'',
-  b'<stdin>:4:21: division by zero\n  at M.main (<stdin>:4)\n'),
+  b'<stdin>:4:21: bad argument in arithmetic expression\n  at M.main (<stdin>:4)\n'),
  ('defmodule M do\n'
   '  def main() do\n'
   'IO.puts(inspect(1.5 |> Float.round()))\n'
@@ -930,7 +930,7 @@ RUNS=[('defmodule M do\n'
   '    end\n'
   '  end\n'
   '  def safe_div(a: float, b: float): result[float, string] do\n'
-  '    if b == 0.0 do error("division by zero") else ok(a / b) end\n'
+  '    if b == 0.0 do error("bad argument in arithmetic expression") else ok(a / b) end\n'
   '  end\n'
   '  def first(items: list[float]): option[float] do\n'
   '    case items do\n'
@@ -963,8 +963,8 @@ RUNS=[('defmodule M do\n'
   '  end\n'
   'end\n',
   0,
-  b'negativezerozerosmalllarge\nok(0.25)\nerror("division by zero")\nsome(1.5)\nnone\n7.0\nok 3.0\n4.0\n0.12'
-  b'5\n',
+  b'negativezerozerosmalllarge\nok(0.25)\nerror("bad argument in arithmetic expression")\nsome(1.5)\nnone\n7.'
+  b'0\nok 3.0\n4.0\n0.125\n',
   b''),
  ('defmodule M do\n'
   '  def apply(f: fn[float, float], x: float): float do f(x) end\n'
