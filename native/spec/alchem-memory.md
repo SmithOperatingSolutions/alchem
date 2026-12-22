@@ -488,7 +488,8 @@ compared; 26 functions of a program with tasks loop now.
   zero, only in a function that calls itself by name ("Frames"): there
   frames stand one on the other. Two functions that call each other in
   turn, each holding a large value it no longer needs, still keep all of
-  them: which functions reach themselves through others is not known where
+  them, unless the calls are in return position, where one frame takes the
+  other's place (`alchem-tail-calls.md`): which functions reach themselves through others is not known where
   a function is compiled (one pass, a function at a time), and clearing in
   every function costs every call (nine stores at an entry: 31% on
   `fib(38)` when it was tried there, 3% on the compiler's own build when
@@ -515,7 +516,9 @@ compared; 26 functions of a program with tasks loop now.
   struct or tuple that another function adds to (`f(push(w, x), n - 1)`),
   or that is read whole between appends; `elem(acc, 0) <> x`; a
   binding rebound in a row of statements (`s = s <> a` then `s = s <> b`:
-  each is one copy, there is no loop); an `Enum.reduce` given a named
+  each is one copy, there is no loop); a parameter handed on to another
+  function of a cycle of tail calls (`even(n - 1, acc <> x)` in `odd`); an
+  `Enum.reduce` given a named
   function or a `fn(...): type do`; `Enum.reduce_while`, `List.foldl` and
   the like. They are correct and take time with the square of the length,
   as all appends did.

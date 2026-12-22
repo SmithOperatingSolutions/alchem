@@ -2074,7 +2074,7 @@ RUNS=[('defmodule Example do\n'
   '    x: integer\n'
   '  end\n'
   '  def b(n: integer) do c(n) end\n'
-  '  def c(n: integer): integer do b(n - 1) end\n'
+  '  def c(n: integer): integer do 0 + b(n - 1) end\n'
   '  def main() do IO.puts(inspect(a(2))) end\n'
   'end\n',
   2,

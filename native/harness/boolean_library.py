@@ -20,7 +20,7 @@ def verify(compiler):
             cases.append(('',f'predicate={a} {op} {b}\nif predicate do System.halt(42) else System.halt(7) end',expected))
     for data in ['[]','[0]','[0,255]']:
         cases.append(('',f'value=Enum.empty?({data})\nif value do System.halt(42) else System.halt(7) end',42 if data=='[]' else 7))
-    cases += [('def forever(): string do forever() end ','found=String.contains?("",forever())\nSystem.halt(0)',2),('def ready?(): boolean do true end ','if ready?() do System.halt(42) else System.halt(1) end',42),('def pick(a: boolean,b: integer,c: list[integer],d: string,e: boolean,f: integer): boolean do if a do e else b < f end end ','if pick(true,1,[0],"x",false,2) do System.halt(7) else System.halt(42) end',42)]
+    cases += [('def forever(): string do forever() <> "" end ','found=String.contains?("",forever())\nSystem.halt(0)',2),('def ready?(): boolean do true end ','if ready?() do System.halt(42) else System.halt(1) end',42),('def pick(a: boolean,b: integer,c: list[integer],d: string,e: boolean,f: integer): boolean do if a do e else b < f end end ','if pick(true,1,[0],"x",false,2) do System.halt(7) else System.halt(42) end',42)]
     for op in ['and','or']:
         for a in [False,True]:
             for b in [False,True]:
@@ -29,7 +29,7 @@ def verify(compiler):
     for expression,status in [('true or false and false',42),('(true or false) and false',7),('not false and true',42),('1 < 2 and 3 > 2',42)]:
         cases.append(('',f'if {expression} do System.halt(42) else System.halt(7) end',status))
     for expression,status in [('true or forever()',42),('false and forever()',7),('false or forever()',2),('true and forever()',2)]:
-        cases.append(('def forever(): boolean do forever() end ',f'if {expression} do System.halt(42) else System.halt(7) end',status))
+        cases.append(('def forever(): boolean do not forever() end ',f'if {expression} do System.halt(42) else System.halt(7) end',status))
     texts=[b'',b'a',b'aaaa',b'ababa',b'abcabc','é中😀'.encode(),b'\0\xff']
     pairs=[(a,b) for a in texts for b in texts]+[(bytes(rng.randrange(256) for _ in range(rng.randrange(40))),bytes(rng.randrange(256) for _ in range(rng.randrange(8)))) for _ in range(48)]
     for a,b in pairs:
