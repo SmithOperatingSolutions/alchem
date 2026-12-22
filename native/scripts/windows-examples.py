@@ -505,6 +505,12 @@ def named(text, source):
     return text
 
 
+def parted(got, want):
+    """The lines a recorded text and what was printed do not share."""
+    import difflib
+    return [line[:400] for line in difflib.ndiff(want.split('\n'), got.decode('utf8', 'replace').split('\n')) if line[:2] in ('- ', '+ ')]
+
+
 def held(directory, compiler, runner, recording):
     """reference without the pinned compiler: each program, built by the
     Windows compiler and run in a directory of its own, prints what the
@@ -548,7 +554,7 @@ def held(directory, compiler, runner, recording):
                 got = (got[0], paths_sorted(got[1]), got[2])
             want = recorded[name]
             if [got[0], got[1].decode('utf8', 'replace'), got[2].decode('utf8', 'replace')] != want:
-                failed.append((name, f'status {got[0]}, wanted {want[0]}; output {got[1][:200]!r}, wanted {want[1][:200]!r}; errors {got[2][:200]!r}, wanted {want[2][:200]!r}'))
+                failed.append((name, f'status {got[0]}, wanted {want[0]}; output {parted(got[1], want[1])}; errors {parted(got[2], want[2])}'))
     for name, why in failed:
         print(f'FAIL {name}: {why}')
     print(f'{len(names) - timed - len(failed)} of {len(names) - timed} print what harness/windows-reference.json holds ({timed} a matter of timing, REFERENCE_TIMING)')

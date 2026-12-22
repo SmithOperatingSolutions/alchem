@@ -29,6 +29,7 @@ is not asked.
 """
 from importlib.util import module_from_spec, spec_from_file_location
 from pathlib import Path
+import difflib
 import os
 import re
 import shlex
@@ -181,6 +182,16 @@ def examples():
         assert sorted(failed) == sorted([f'{plain}.alc', f'{plain}.exs', f'{once}.alc', f'{once}.exs', f'{written}.alc']), failed
 
 
+def parted(failure):
+    """A failure of compared with the first lines the program printed
+    otherwise, not all of them: a job's log keeps its end alone."""
+    if len(failure) != 6:
+        return failure
+    name, printed, status, errors, expected, wanted = failure
+    lines = list(difflib.ndiff(expected.split('\n'), printed.split('\n')))
+    return (name, [line[:300] for line in lines if line[:2] in ('- ', '+ ')][:20], status, errors[-500:], wanted)
+
+
 def verify(compiler):
     """The gate, as it was before the suites ran these programs (they now
     run in the gate suites, harness/fixtures.py, with the alchem that counts
@@ -194,7 +205,7 @@ def verify(compiler):
         alchem = base / 'alchem'
         builder.build(compiler, alchem, builder.platform_of(compiler).startswith('darwin/'))
         failed = compared(alchem, base)
-    assert not failed, failed
+    assert not failed, [parted(f) for f in failed]
     print('PASS elixir_programs: ' + said())
 
 
