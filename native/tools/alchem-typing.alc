@@ -4507,7 +4507,12 @@ defmodule AlchemTyping do
   # raises BadBooleanError for any other, and warns where it always
   # will); one that may be nil raises it for nil (Kernel._boolean_or).
   def strict_logic(c: Ctx, e: AlchemJson.J, scope: map[string, string], f: Flow): option[result[tuple[string, Flow], tuple[string, string]]] do
-    case quietly(c, g(e, "Left"), scope, "", f) do
+    left = g(e, "Left")
+    # (A chain, a and b and c: each of its sides asked, not the chain, whose
+    # own left side would be asked again for each that follows it.)
+    sides = logic_sides(left)
+    chained = length(sides) > 1 and Enum.all?(sides, fn side -> quietly(c, side, scope, "", f) == some("boolean") end)
+    case (if chained do some("boolean") else quietly(c, left, scope, "", f) end) do
       none -> none
       some(a) ->
         if a == "boolean" do (if c.guarding do guard_right(c, e, scope, f) else logic_switch_given(c, e, scope, f, some(a)) end) else
@@ -4516,6 +4521,10 @@ defmodule AlchemTyping do
           end
         end
     end
+  end
+  # The sides of a chain of and and or, from the left; e alone for any other.
+  def logic_sides(e: AlchemJson.J): list[AlchemJson.J] do
+    if tx(e, "Kind") != "binary" or not (tx(e, "Op") in ["and", "or"]) or truthy_op?(e) do [e] else logic_sides(g(e, "Left")) ++ logic_sides(g(e, "Right")) end
   end
   # a and b and a or b whose a is no boolean, as Elixir's: an atom or a
   # switch's value is the boolean it may be, and any other raises
@@ -12113,10 +12122,11 @@ defmodule AlchemTyping do
     end
   end
   # An if, a case or a try whose ways out are functions of no written types,
-  # given where param takes a function whose parameters are known: the type
-  # each has there, its result open; "" for any other.
+  # given where param takes a function whose parameters are known and whose
+  # result is not: the type each has there, its result open; "" for any
+  # other.
   def open_function(arg: AlchemJson.J, param: string, vars: list[string], b: map[string, string]): string do
-    if not (tx(arg, "Kind") in ["value", "try"]) or not String.starts_with?(param, "fn[") do "" else
+    if not (tx(arg, "Kind") in ["value", "try"]) or not String.starts_with?(param, "fn[") or resolved?(param, vars, b) do "" else
       case fn_parts(param) do
         some({parts, _}) -> if function_tails(arg) == [] or not Enum.all?(parts, fn p -> resolved?(p, vars, b) end) do "" else "fn[" <> Enum.join(Enum.map(parts, fn p -> instantiate(p, vars, b) end) ++ ["?"], ",") <> "]" end
         none -> ""

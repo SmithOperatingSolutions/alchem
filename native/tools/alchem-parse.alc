@@ -115,6 +115,12 @@ defmodule AlchemParse do
     # is not read for (matched).
     own_match: boolean = false
     starts: map[integer, integer]
+    # The text, where a string of it with \#{...} stands on several lines or
+    # is a sigil, so that what is written within those has its own places
+    # ("" where it has none such); and the places of the \#{...} of the string
+    # being read: its offset, line and column (hole_places).
+    whole: string = ""
+    holes: list[tuple[integer, integer, integer]] = []
     # Each type read, where it starts and ends (line and column of its first
     # token, and of the end of its last), with what it was read as: the
     # compiler is given the ones it reads otherwise (AlchemTagged).
@@ -236,8 +242,19 @@ defmodule AlchemParse do
   def ends?(p: P): boolean do
     t = peek(p)
     if t.kind == "EOF" or t.text == "end" or t.text == "else" or (p.parened and t.kind == ")") do true else
-      p.trying > 0 and t.kind == "identifier" and t.text in ["rescue", "catch", "after"] and ahead(p, 1).kind != "=" and ahead(p, 1).kind != ":"
+      p.trying > 0 and t.kind == "identifier" and t.text in ["rescue", "catch", "after"] and ahead(p, 1).kind != "=" and ahead(p, 1).kind != ":" and (t.text != "after" or rem(p.trying, own_parts()) != 0 or opens_part?(p))
     end
+  end
+  # What trying counts a function's body as, which may have a rescue, a catch
+  # and an after of its own, beside the tries around a statement.
+  def own_parts(): integer do 1000 end
+  # Whether after opens the last part of a function: a statement follows it.
+  # (Alchem's own programs have a variable named after: if c do after else
+  # -1 end, after + 1.)
+  def opens_part?(p: P): boolean do
+    next = ahead(p, 1)
+    signed = next.text == "-" and ahead(p, 2).line == next.line and ahead(p, 2).column == next.column + 1
+    signed or next.text in ["<<", "not"] or next.kind in ["integer", "float", "string", "template", "atom", "sigil", "charlist", "%Name", "%", "(", "[", "{", "%{", "@", "&", "!", "^"] or (next.kind == "identifier" and not (next.text in ["end", "else", "do", "and", "or", "in", "when"]))
   end
 
   # The comments written before a token.
@@ -939,10 +956,26 @@ end
         end
     end
   end
+  # Whether an arrow stands in the statement these tokens begin, outside what
+  # its brackets and blocks hold.
+  def arrow_ahead?(rest: list[AlchemLexer.Token], prev: AlchemLexer.Token, open: list[string]): boolean do
+    case rest do
+      [t | more] ->
+        next = if more == [] do t else hd(more) end
+        if t.kind == "->" and open == [] do true else
+          ended = open == [] and (t.kind in [";", ")", "]", "}"] or (t.kind == "identifier" and t.text == "end" and next.kind != ":"))
+          below = open == [] and t.line > prev.line and AlchemLexer.begins?(prev, t, next)
+          if t.kind == "EOF" or ended or below do false else arrow_ahead?(more, t, open_after(open, prev, t, next)) end
+        end
+      [] -> false
+    end
+  end
   def arm_start?(given: P): boolean do
     p = %P{given | probing: true}
     if p.cond_arms do
-      case expr_at(p, 0) do
+      # (Read as an expression only where its arrow is there: a cond within
+      # a cond's arm is read once, not twice for each that holds it.)
+      case (if arrow_ahead?(p.rest, peek(p), []) do expr_at(p, 0) else error("") end) do
         error(_) -> false
         ok({_, p1}) -> peek(p1).kind == "->"
       end
@@ -2213,7 +2246,7 @@ end
   def template(p: P, t: AlchemLexer.Token): result[tuple[AlchemJson.J, P], string] do
     raw = t.text
     # (A placeholder &1 within it counts for the capture it stands in.)
-    case template_parts(p, t, raw, 1, 1, AlchemLexer.runes(raw, 0, 1), []) do
+    case template_parts(%P{p | holes: hole_places(p, t, raw)}, t, raw, 1, 1, AlchemLexer.runes(raw, 0, 1), []) do
       error(why) -> error(why)
       ok({args, held}) -> ok({expr_of("template", t.line, t.column, [{"Args", made(args)}]), %P{p | capture: held.capture, exprs: held.exprs}})
     end
@@ -2253,21 +2286,22 @@ end
               ok({tokens, _}) ->
                 opened = seen + AlchemLexer.runes(raw, start, i + 2)
                 offset = t.column + opened - 1
-                here = if p.spanned do hole_place(p, t, raw, i + 2) else {0, 0} end
-                moved = if elem(here, 0) == 0 do Enum.map(tokens, fn k -> %AlchemLexer.Token{k | line: t.line, column: k.column + offset} end) else
-                  Enum.map(tokens, fn k -> if k.line == 1 do %AlchemLexer.Token{k | line: elem(here, 0), column: k.column + elem(here, 1) - 1} else %AlchemLexer.Token{k | line: k.line + elem(here, 0) - 1} end end)
+                {from, line, column} = case p.holes do
+                  [found | _] -> found
+                  [] -> {-1, 0, 0}
                 end
-                inner = %P{p | spanned: elem(here, 0) > 0, rest: moved, last: %AlchemLexer.Token{kind: "", text: "", line: 0, column: 0}, comments: [], in_arm: false, cond_arms: false, trying: 0, probing: false, keep: false, tags: [], noted: [], carry: [], source: if elem(here, 0) > 0 do p.source else "" end}
-                with ok({value0, p1}) <- hole_value(inner, Enum.map(Enum.zip(moved, tokens), fn {k, written} -> %AlchemLexer.Token{k | line: written.line} end)),
+                known = from >= 0
+                moved = if known do hole_tokens(p.whole, from, line, column) else Enum.map(tokens, fn k -> %AlchemLexer.Token{k | line: t.line, column: k.column + offset} end) end
+                inner = %P{p | spanned: p.spanned and known, holes: [], whole: if known do p.whole else "" end, rest: moved, last: %AlchemLexer.Token{kind: "", text: "", line: 0, column: 0}, comments: [], in_arm: false, cond_arms: false, trying: 0, probing: false, keep: false, tags: [], noted: [], carry: []}
+                with ok({value0, p1}) <- hole_value(inner, if known do moved else Enum.map(Enum.zip(moved, tokens), fn {k, written} -> %AlchemLexer.Token{k | line: written.line} end) end),
                      ok({_, _}) <- expect(p1, "EOF", "") do
                   # (Statements within it stay as they are written, and are
                   # told apart where their places are not known.)
                   value = if not p.formatting or not holds_block?(value0) do value0 else added(value0, [{"WrittenHole", s(binary_part(raw, i + 2, stop - i - 2))}]) end
                   # (Where what is within it runs is kept, as of any
-                  # expression, where the string is on one line and so
-                  # its places are those of the text.)
-                  kept = if String.contains?(raw, "\n") do p.exprs else p1.exprs end
-                  template_parts(%P{p | capture: p1.capture, exprs: kept}, t, raw, stop + 1, stop + 1, opened + AlchemLexer.runes(raw, i + 2, stop + 1), [value | with_text])
+                  # expression, where its places are those of the text.)
+                  kept = if String.contains?(raw, "\n") and not known do p.exprs else p1.exprs end
+                  template_parts(%P{p | capture: p1.capture, exprs: kept, holes: if known do tl(p.holes) else [] end}, t, raw, stop + 1, stop + 1, opened + AlchemLexer.runes(raw, i + 2, stop + 1), [value | with_text])
                 else
                   error(why) -> error(why)
                 end
@@ -2290,7 +2324,7 @@ end
   # What a \#{...} holds: an expression, or statements, the last one's value.
   def hole_value(p: P, lined: list[AlchemLexer.Token]): result[tuple[AlchemJson.J, P], string] do
     # (What parts statements is where their lines end.)
-    told = if p.spanned do p else %P{p | rest: lined} end
+    told = %P{p | rest: lined}
     case expr_at(if p.formatting do told else p end, 0) do
       error(why) -> error(why)
       ok({value, p1}) ->
@@ -2319,16 +2353,68 @@ end
       end
     end
   end
-  # Where the text at i of a string's token stands in the source, line and
-  # column; {0, 0} where the token's text is not what is written there, a
-  # heredoc's or a sigil's.
-  def hole_place(p: P, t: AlchemLexer.Token, raw: string, i: integer): tuple[integer, integer] do
-    at = AlchemLexer.line_offset(p.source, p.starts, t.line, t.column)
-    if at < 0 or at + byte_size(raw) > byte_size(p.source) or AlchemLexer.part(p.source, at, at + byte_size(raw)) != raw do {0, 0} else
-      before = String.split(binary_part(raw, 0, i), "\n")
-      last = List.last(before, "")
-      {t.line + length(before) - 1, if length(before) == 1 do t.column + String.length(last) else String.length(last) + 1 end}
+  # Where each \#{...} of a string's token stands in the text: the offset,
+  # line and column of what is within it. [] for a string of one line, whose
+  # places are counted from its own, where they are not asked for (spanned),
+  # and where the text is not at hand.
+  def hole_places(p: P, t: AlchemLexer.Token, raw: string): list[tuple[integer, integer, integer]] do
+    nothing: list[tuple[integer, integer, integer]] = []
+    at = if p.whole == "" do -1 else AlchemLexer.line_offset(p.whole, p.starts, t.line, t.column) end
+    if at < 0 do nothing else
+      as_written = at + byte_size(raw) <= byte_size(p.whole) and AlchemLexer.part(p.whole, at, at + byte_size(raw)) == raw
+      if as_written and not p.spanned and not String.contains?(raw, "\n") do nothing else
+        Enum.reverse(holes_from(p.whole, at + 1, t.line, t.column + 1, hole_count(raw, 1, 0), []))
+      end
     end
+  end
+  def hole_count(raw: string, i: integer, n: integer): integer do
+    c = AlchemLexer.byte(raw, i)
+    if c < 0 do n else
+      if c == 92 do hole_count(raw, i + 2, n) else
+        if c != 35 or AlchemLexer.byte(raw, i + 1) != 123 do hole_count(raw, i + 1, n) else
+          {stop, wrong} = AlchemLexer.interpolation_end(raw, i)
+          if wrong != "" do n else hole_count(raw, stop + 1, n + 1) end
+        end
+      end
+    end
+  end
+  def holes_from(text: string, i: integer, line: integer, column: integer, left: integer, done: list[tuple[integer, integer, integer]]): list[tuple[integer, integer, integer]] do
+    c = AlchemLexer.byte(text, i)
+    if left == 0 or c < 0 do done else
+      if c == 35 and AlchemLexer.byte(text, i + 1) == 123 do
+        {stop, wrong} = AlchemLexer.interpolation_end(text, i)
+        if wrong != "" do done else
+          {below, over} = passed(text, i + 2, stop, line, column + 2)
+          holes_from(text, stop, below, over, left - 1, [{i + 2, line, column + 2} | done])
+        end
+      else
+        # (An escape is of two characters, the second a line's end too.)
+        size = if c == 92 do 2 else 1 end
+        {below, over} = passed(text, i, i + size, line, column)
+        holes_from(text, i + size, below, over, left, done)
+      end
+    end
+  end
+  # The line and column after the text from i to stop.
+  def passed(text: string, i: integer, stop: integer, line: integer, column: integer): tuple[integer, integer] do
+    c = AlchemLexer.byte(text, i)
+    if i >= stop or c < 0 do {line, column} else
+      if c == 10 do passed(text, i + 1, stop, line + 1, 1) else passed(text, i + 1, stop, line, if c >= 128 and c < 192 do column else column + 1 end) end
+    end
+  end
+  # What the lexer finds within a \#{...} that starts there, each where it
+  # stands in the text.
+  def hole_tokens(text: string, from: integer, line: integer, column: integer): list[AlchemLexer.Token] do
+    {stop, _} = AlchemLexer.interpolation_end(text, from - 2)
+    case AlchemLexer.scan(AlchemLexer.part(text, from, stop)) do
+      error(_) -> []
+      ok({tokens, _}) -> Enum.map(tokens, fn k -> if k.line == 1 do %AlchemLexer.Token{k | line: line, column: k.column + column - 1} else %AlchemLexer.Token{k | line: k.line + line - 1} end end)
+    end
+  end
+  # Whether a string of several lines, a heredoc or a sigil with \#{...} is
+  # among what the lexer found.
+  def placed_holes?(tokens: list[AlchemLexer.Token]): boolean do
+    Enum.any?(tokens, fn k -> (k.kind == "sigil" or (k.kind == "template" and (String.contains?(k.text, "\n") or String.contains?(k.text, "\\n")))) and String.contains?(k.text, "\#{") end)
   end
 
   # A lower-case sigil's text with #{...} made into a template, as a
@@ -2340,11 +2426,13 @@ end
     end
   end
   def literal_part(text: string): string do
-    String.replace(String.replace(String.replace(String.replace(String.replace(text, "\\", "\\\\"), "\"", "\\\""), "\n", "\\n"), "\r", "\\r"), "\t", "\\t")
+    plain = String.replace(String.replace(String.replace(String.replace(String.replace(text, "\\", "\\\\"), "\"", "\\\""), "\n", "\\n"), "\r", "\\r"), "\t", "\\t")
+    # (\#{ holds nothing.)
+    if String.contains?(plain, "\#{") do String.replace(plain, "\#{", "\\\#{") else plain end
   end
   def sigil_raw(t: AlchemLexer.Token, body: string, i: integer, start: integer, done: list[string]): result[list[string], string] do
     if i + 1 >= byte_size(body) do ok([literal_part(binary_part(body, start, byte_size(body) - start)) | done]) else
-      if AlchemLexer.byte(body, i) != 35 or AlchemLexer.byte(body, i + 1) != 123 do sigil_raw(t, body, i + 1, start, done) else
+      if AlchemLexer.byte(body, i) != 35 or AlchemLexer.byte(body, i + 1) != 123 do sigil_raw(t, body, if AlchemLexer.byte(body, i) == 92 do i + 2 else i + 1 end, start, done) else
         {stop, wrong} = AlchemLexer.interpolation_end(body, i)
         if wrong != "" do error(problem(t.line, t.column, "sigil interpolation: " <> wrong)) else
           sigil_raw(t, body, stop + 1, stop + 1, [binary_part(body, i, stop + 1 - i), literal_part(binary_part(body, start, i - start)) | done])
@@ -3378,7 +3466,7 @@ end
     with ok({rescue_arms, p2}) <- rescued,
          ok({caught, p3}) <- handlers_of(p2, "catch", rescue_arms),
          ok({all_arms, p4}) <- handlers_of(p3, "else", caught) do
-      p5 = %P{p4 | trying: p4.trying - 1}
+      p5 = %P{p4 | trying: p4.trying - (if rem(p4.trying, own_parts()) == 0 do own_parts() else 1 end)}
       aftered = if peek(p5).text == "after" do block(adv(p5), false) else ok({[], p5}) end
       with ok({after_body, p6}) <- aftered do
         handles = Enum.any?(all_arms, fn a -> text(a, "Kind") != "else" end)
@@ -3747,7 +3835,7 @@ end
   # function as a try's. What handles it is the function's Rescued.
   def rescued_block(f: AlchemJson.J, guard: AlchemJson.J, p6: P): result[tuple[AlchemJson.J, P], string] do
     with ok({opened, p7}) <- expect(p6, "identifier", "do"),
-         ok({body, p8}) <- block(%P{p7 | trying: p7.trying + 1}, false) do
+         ok({body, p8}) <- block(%P{p7 | trying: p7.trying + own_parts()}, false) do
       begun = set(f, [{"Guard", guard}, {"Body", made(body)}])
       if peek(p8).text in ["rescue", "catch", "else", "after"] do
         with ok({handled, p9}) <- try_parts(p8, opened, body) do
@@ -3756,7 +3844,7 @@ end
           error(why) -> error(why)
         end
       else
-        with ok({_, p9}) <- expect(%P{p8 | trying: p8.trying - 1}, "identifier", "end") do ok({begun, p9}) else
+        with ok({_, p9}) <- expect(%P{p8 | trying: p8.trying - own_parts()}, "identifier", "end") do ok({begun, p9}) else
           error(why) -> error(why)
         end
       end
@@ -5330,7 +5418,7 @@ end
   # or a setup; or a script's statements, up to its next module.
   def unit(kind: string, tokens: list[AlchemLexer.Token], source: string, starts: map[integer, integer]): result[AlchemJson.J, string] do
     first = hd(tokens)
-    p = %P{rest: tokens, last: %AlchemLexer.Token{kind: "", text: "", line: 0, column: 0}, depth: 0, in_arm: false, probing: false, noted: [], carry: [], arm_column: 0, cond_arms: false, capture: -1, comments: [], keep: true, formatting: true, script_format: false, tags: [], trying: 0, source: source, own_match: false, starts: starts, spanned: true}
+    p = %P{rest: tokens, last: %AlchemLexer.Token{kind: "", text: "", line: 0, column: 0}, depth: 0, in_arm: false, probing: false, noted: [], carry: [], arm_column: 0, cond_arms: false, capture: -1, comments: [], whole: source, keep: true, formatting: true, script_format: false, tags: [], trying: 0, source: source, own_match: false, starts: starts, spanned: true}
     read = if kind == "def" do function_decl(p) else
       with ok({body, p1}) <- (if kind == "test" do block(past_do(p), false) else script_statements(p, []) end) do ok({obj([{"Body", made(body)}]), p1}) else
         error(why) -> error(why)
@@ -5429,7 +5517,9 @@ end
       case elem(AlchemLexer.scan_kept(source, kept), 0) do
         error(why) -> error(why)
         ok({tokens, comments}) ->
-          p = %P{rest: tokens, last: %AlchemLexer.Token{kind: "", text: "", line: 0, column: 0}, depth: 0, in_arm: false, probing: false, noted: [], carry: [], arm_column: 0, cond_arms: false, capture: -1, comments: comments, keep: keep, formatting: formatting, script_format: script_format, tags: [], trying: 0, source: if keep do source else "" end, own_match: String.contains?(source, "def match?("), starts: if keep do AlchemLexer.line_starts(source) else %{} end}
+          # (The formatter writes a string from its own text.)
+          placed = not keep and placed_holes?(tokens)
+          p = %P{rest: tokens, last: %AlchemLexer.Token{kind: "", text: "", line: 0, column: 0}, depth: 0, in_arm: false, probing: false, noted: [], carry: [], arm_column: 0, cond_arms: false, capture: -1, comments: comments, keep: keep, formatting: formatting, script_format: script_format, tags: [], trying: 0, source: if keep do source else "" end, own_match: String.contains?(source, "def match?("), starts: if keep or placed do AlchemLexer.line_starts(source) else %{} end, whole: if placed do source else "" end}
           if script do
             with ok({body, after}) <- block(p, false),
                  ok({_, _}) <- expect(after, "EOF", "") do

@@ -4975,7 +4975,34 @@ defmodule AlchemTagged do
     open_col = String.length(List.last(before, "")) + 1
     close_col = String.length(List.last(upto, "")) + 1
     if line == length(before) and column < open_col do column else
-      if line == length(upto) and column >= close_col do open_col + String.length(joined) + column - close_col else open_col end
+      if line == length(upto) and column >= close_col do open_col + String.length(joined) + column - close_col else
+        # (Within a \#{...}: as far into the one line as what is before it is.)
+        open_col + joined_before(AlchemLexer.part(text, at, stop), line - length(before), if line == length(before) do column - open_col else column - 1 end)
+      end
+    end
+  end
+  # How far into the one line a literal is put on what stands so many lines
+  # and characters into it stands; 0 for what is in no \#{...} of it.
+  def joined_before(written: string, lines: integer, over: integer): integer do
+    letter = if AlchemLexer.byte(written, 0) == 126 do AlchemLexer.byte(written, 1) else 0 end
+    begun = if lines == 0 do 0 else nth_line(written, 0, lines) end
+    stop = begun + byte_size(String.slice(AlchemLexer.part(written, begun, byte_size(written)), 0, over))
+    if letter == 83 or letter == 67 do 0 else joined_length(written, 0, 0, (if letter == 119 or letter == 87 do 1 else 0 end) + (if letter >= 65 and letter <= 90 do 2 else 0 end), stop, 0) end
+  end
+  def joined_length(s: string, i: integer, depth: integer, kind: integer, stop: integer, n: integer): integer do
+    if i >= stop or i >= byte_size(s) do (if depth > 0 do n else 0 end) else
+      {next, deeper, piece} = joined_step(s, i, depth, kind)
+      c = AlchemLexer.byte(s, i)
+      joined_length(s, next, deeper, kind, stop, n + if c >= 128 and c < 192 do 0 else (if byte_size(piece) == 1 do 1 else String.length(piece) end) end)
+    end
+  end
+  # Where a text's line of a number after its first starts.
+  def nth_line(text: string, at: integer, lines: integer): integer do
+    if lines == 0 do at else
+      case AlchemLexer.index_of(text, at, 10) do
+        -1 -> at
+        found -> nth_line(text, found + 1, lines - 1)
+      end
     end
   end
   def entry(m: map[integer, tuple[string, string, integer]], start: integer, ends: integer, acc: list[tuple[integer, integer]]): list[tuple[integer, integer]] do
@@ -5270,8 +5297,24 @@ defmodule AlchemTagged do
           end
         end
       end
-      if made == "" do [] else [%Edit{start: at, stop: stop + 1 + byte_size(mods), text: made}] end
+      ends = stop + 1 + byte_size(mods)
+      if made == "" do [] else
+        if Enum.any?(parts, fn {k, _} -> k == :hole end) do around_holes(made, parts, at, ends) else [%Edit{start: at, stop: ends, text: made}] end
+      end
     end
+  end
+  # A sigil written anew around each \#{...} it holds, which stays as it is,
+  # so that what the checker noted within one is moved with it.
+  def around_holes(made: string, parts: list[tuple[atom, string]], at: integer, ends: integer): list[Edit] do
+    nothing: list[Edit] = []
+    opened = AlchemLexer.index_of(made, 0, 34) + 1
+    {done, {from, _}, {cut, _}} = Enum.reduce(parts, {nothing, {at, at + 3}, {0, opened}}, fn {k, s}, {edits, {start, i}, {taken, j}} ->
+      size = byte_size(s)
+      if k == :hole do {[%Edit{start: start, stop: i, text: AlchemLexer.part(made, taken, j)} | edits], {i + size, i + size}, {j + size, j + size}} else
+        {edits, {start, i + size}, {taken, j + byte_size(sigil_quoted(sigil_read(s, 0, "")))}}
+      end
+    end)
+    Enum.filter([%Edit{start: from, stop: ends, text: AlchemLexer.part(made, cut, byte_size(made))} | done], fn e -> e.start != e.stop or e.text != "" end)
   end
   # Whether what follows at is what follows a pattern: -> or when (a case
   # or fn clause), <- (with, for) or = (a match), so that the sigil before

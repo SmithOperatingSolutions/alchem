@@ -387,16 +387,40 @@ defmodule AlchemPlaced do
       kind == "lambda" or kind == "closure" -> function(c, e)
       kind == "capture" -> if block_within?(e) do %Out{same(c, e) | wrong: said(e, "block expressions are not allowed inside the capture operator &")} else within(c, e, g(e, "Left")) end
       lazy?(e) -> lazy(c, e)
-      kind in ["template", "sigil"] and unplaced?(e) -> %Out{same(c, e) | wrong: said(e, "an assignment or a block of statements in a \#{...} of a heredoc or a sigil is not taken: write it as a statement of its own before this one")}
+      kind == "sigil" and lines_within(c, from_of(c, e), to_of(c, e)) > 0 -> sigil_below(c, e)
+      kind == "template" and lines_within(c, from_of(c, e), to_of(c, e)) > 0 -> strict(c, e, held_in(e))
       mixed?(e) -> mixed(c, e)
       true -> strict(c, e, parts_of(c, e))
     end
   end
 
-  # Whether a text holds what is written anew where its places are not known.
-  def unplaced?(e: AlchemJson.J): boolean do
-    held = if tx(e, "Kind") == "sigil" do its(g(e, "Left"), "Args") else its(e, "Args") end
-    Enum.any?(held, fn p -> tx(p, "Op") != "text" and not spanned?(p) and written_anew?(p) end)
+  # A sigil of several lines: ~s is the string it stands for (strung).
+  def sigil_below(c: Source, e: AlchemJson.J): Out do
+    out = strict(c, e, parts_of(c, e))
+    if out.steps == [] do out else
+      if tx(e, "Name") != "s" do %Out{same(c, e) | wrong: said(e, "an assignment in a \#{...} of a sigil of several lines is not taken: write it as a statement of its own before this one")} else
+        text = AlchemJson.put_all(e, [{"Kind", AlchemJson.str("template")}, {"Args", g(g(e, "Left"), "Args")}])
+        strict(c, text, held_in(text))
+      end
+    end
+  end
+  def held_in(text: AlchemJson.J): list[AlchemJson.J] do Enum.filter(its(text, "Args"), fn p -> tx(p, "Op") != "text" end) end
+  # A string of several lines something is taken out of: on one line, its
+  # line ends escapes, and the lines it stood on told in its last \#{...}.
+  def strung(c: Source, e: AlchemJson.J, parts: list[Part]): list[Piece] do
+    from = from_of(c, e)
+    ends = Enum.map(parts, fn q -> q.to end) ++ [from]
+    below = Enum.concat(Enum.map(Enum.zip([from | ends], Enum.map(parts, fn q -> q.from end) ++ [to_of(c, e)]), fn {a, b} -> blank(a, b) end))
+    {made, _} = Enum.reduce(its(e, "Args"), {[], parts}, fn piece, {done, left} ->
+      if tx(piece, "Op") == "text" or left == [] do {done ++ put(from, inner_text(tx(g(piece, "Value"), "Text"))), left} else
+        {done ++ put(from, "\#{") ++ hd(left).out.made ++ (if tl(left) == [] do below else [] end) ++ put(from, "}"), tl(left)}
+      end
+    end)
+    put(from, "\"") ++ made ++ put(from, "\"")
+  end
+  def inner_text(text: string): string do
+    written = quoted(text)
+    String.slice(written, 1, String.length(written) - 2)
   end
   # An expression whose parts are all evaluated, one after another. No part
   # sees a name another binds; and what comes before one that is taken out
@@ -418,8 +442,11 @@ defmodule AlchemPlaced do
           {q.out.steps ++ [step(q.from, q.to, put(q.from, name <> " = ") ++ q.out.made)], %Part{q | out: %Out{q.out | made: put(q.from, name)}}}
         end
       end)
-      %Out{steps: saved ++ Enum.flat_map(made, fn {steps, _} -> steps end), made: joined(from_of(c, e), to_of(c, e), Enum.map(made, fn {_, q} -> q end)), changed: true, binds: Enum.uniq(Enum.flat_map(parts, fn q -> q.out.binds end))}
+      %Out{steps: saved ++ Enum.flat_map(made, fn {steps, _} -> steps end), made: whole_of(c, e, Enum.map(made, fn {_, q} -> q end), last >= 0 or saved != []), changed: true, binds: Enum.uniq(Enum.flat_map(parts, fn q -> q.out.binds end))}
     end
+  end
+  def whole_of(c: Source, e: AlchemJson.J, parts: list[Part], taken_out: boolean): list[Piece] do
+    if taken_out and tx(e, "Kind") == "template" and lines_within(c, from_of(c, e), to_of(c, e)) > 0 do strung(c, e, parts) else joined(from_of(c, e), to_of(c, e), parts) end
   end
   # An fn of several lines before what is taken out: on one line, its line
   # ends before what follows it, which stays on its own.
@@ -734,14 +761,15 @@ defmodule AlchemPlaced do
     name = fresh(value)
     written = String.trim(AlchemLexer.part(c.text, from_of(c, s), ends))
     told = "match (=) failed" <> (if String.contains?(written, "\n") do "" else "\ncode:  " <> written end) <> "\nright: "
-    quoted = String.replace(AlchemLexer.go_quote(told), "\#{", "\\\#{")
-    message = String.slice(quoted, 0, String.length(quoted) - 1) <> "\#{inspect(" <> name <> ")}\""
+    message = String.trim_trailing(quoted(told), "\"") <> "\#{inspect(" <> name <> ")}\""
     pattern = Enum.map(copy(at, until(c, at, begun)), fn p -> %Piece{p | flat: true} end)
     tried = put(begun, "case " <> name <> " do ") ++ pattern ++ put(begun, " -> :ok; _ -> flunk(" <> message <> ") end")
     bound = if bound_names(pat) == [] do [] else put(begun, "; ") ++ pattern ++ put(begun, " = " <> name) end
     held = [step(begun, ends, put(begun, name <> " = ") ++ out.made)]
     %Out{steps: out.steps ++ held, made: blank(from_of(c, s), begun) ++ tried ++ bound ++ blank(ends, to_of(c, s)), changed: true, binds: Enum.uniq(out.binds ++ bound_names(pat))}
   end
+  # A text as a string of a program, no \#{ of it an interpolation.
+  def quoted(text: string): string do String.replace(AlchemLexer.go_quote(text), "\#{", "\\\#{") end
   # Where a pattern from at ends whose = stands before begun.
   def until(c: Source, at: integer, begun: integer): integer do
     held = String.trim_trailing(AlchemLexer.part(c.text, at, begun))
@@ -1297,6 +1325,10 @@ defmodule AlchemPlaced do
     nothing: list[tuple[integer, integer, string]] = []
     wanted = units(tokens)
     quoted = Enum.filter(tokens, fn k -> k.kind == "charlist" or (k.kind in ["template", "sigil"] and String.contains?(k.text, "'")) end)
+    # (fn(x) -> ... end is read as fn x -> ... end, its brackets blanks:
+    # AlchemLexer.unbracketed.)
+    plain = if wanted != [] and AlchemLexer.bracketed_head?(text) do AlchemLexer.unbracketed_of(text, tokens) else text end
+    if plain != text do pieces_of_plain(plain) else
     if wanted == [] and quoted == [] do nothing else
       starts = AlchemLexer.line_starts(text)
       c = %Source{text: text, starts: starts, comments: remarked(text, starts, comments), from: 0, to: byte_size(text)}
@@ -1307,6 +1339,13 @@ defmodule AlchemPlaced do
         placed_fixes = Map.new(Enum.map(fixes, fn {from, to, anew} -> {from, {to, anew}} end))
         Enum.flat_map(Enum.concat(all) ++ copy(reached, byte_size(text)), fn p -> written(text, p, placed_fixes) end)
       end
+    end
+    end
+  end
+  def pieces_of_plain(text: string): list[tuple[integer, integer, string]] do
+    case AlchemLexer.scan(text) do
+      error(_) -> []
+      ok({tokens, comments}) -> pieces_of(text, tokens, comments)
     end
   end
   # A charlist token at at as it is written now, and those in each \#{...} of
@@ -1357,7 +1396,7 @@ defmodule AlchemPlaced do
   def written(text: string, p: Piece, fixes: map[integer, tuple[integer, string]]): list[tuple[integer, integer, string]] do
     if p.from == p.to do [{p.from, p.to, p.text}] else
       if p.blank do [{p.from, p.to, if p.flat do "" else String.duplicate("\n", length(String.split(AlchemLexer.part(text, p.from, p.to), "\n")) - 1) end}] else
-        if map_size(fixes) > 0 do Enum.reverse(fixed(text, p.from, p.from, p.to, fixes, [])) else
+        if map_size(fixes) > 0 and not p.flat do Enum.reverse(fixed(text, p.from, p.from, p.to, fixes, [])) else
           whole = AlchemLexer.part(text, p.from, p.to)
           [{p.from, p.to, if p.flat do one_line(whole) else whole end}]
         end
@@ -1406,7 +1445,7 @@ defmodule AlchemPlaced do
         none -> []
         some(k) ->
           at = AlchemLexer.line_offset(c.text, c.starts, k.line, k.column) + byte_size(k.text)
-          [{at, at, put(at, " @native_refused__ " <> AlchemLexer.go_quote("\u{1}" <> why) <> ";")}]
+          [{at, at, put(at, " @native_refused__ " <> quoted("\u{1}" <> why) <> ";")}]
       end
     end
   end

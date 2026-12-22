@@ -5,6 +5,7 @@ defmodule WrittenAsElixir do
     charlists("b")
     chardata([1, 2, 3])
     mixed()
+    within_texts(2, Enum.at([7], 0))
     given(1)
     parted(2)
   end
@@ -36,6 +37,39 @@ defmodule WrittenAsElixir do
     [72, 105] |> to_string() |> String.upcase() |> IO.puts()
     IO.inspect(Enum.map([[97], [98, 99]], &to_string/1))
     r = try do: "#{[-1]}", rescue: (e -> Exception.message(e))
+    IO.puts(r)
+  end
+
+  # What stands in a #{...} of a text over several lines and of a sigil.
+  def within_texts(n, o) do
+    IO.puts("""
+    é #{o || 5} \#{no} #{for x <- [104, 105], do: x}
+      #{total = n * 2} #{case o do
+      nil -> 0
+      m -> m + n
+    end}
+    """)
+
+    IO.puts(total)
+
+    IO.puts("a \"é\" #{o == nil}
+  b #{o || 1} #{first = n + 1}")
+
+    IO.puts(first)
+    IO.puts(~s(é "q" #{o || 5} \#{no} #{[104, 105]} #{(k = n; k * 3)}))
+    IO.inspect({~c(é\n#{o || 5}#{o == nil}), ~w(a#{o || 5} b), k})
+    at = Enum.count([1])
+
+    r =
+      try do
+        """
+        line
+        #{div(n, at - 1)}
+        """
+      rescue
+        e in ArithmeticError -> e.message
+      end
+
     IO.puts(r)
   end
 
