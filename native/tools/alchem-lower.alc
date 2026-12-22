@@ -851,7 +851,7 @@ defmodule AlchemLower do
     # (AlchemTyping.case_statement).
     last = List.last(form, first)
     match = AlchemJson.put_all(AlchemParse.statement(line, column), [{"Kind", AlchemJson.J.text("case")}, {"Name", AlchemJson.J.text("clauses:" <> Integer.to_string(at_line(last)) <> ":" <> Integer.to_string(at_column(last)))}, {"Expr", subject}, {"Arms", AlchemJson.J.list(arms)}])
-    AlchemParse.added(AlchemParse.function(line, column), (if AlchemJson.null?(g(first, "InferredType")) do [] else [{"InferredType", g(first, "InferredType")}] end) ++ [{"Name", AlchemJson.J.text(tx(first, "Name"))}, {"Type", AlchemJson.J.text(returns)},
+    AlchemParse.added(AlchemParse.function(line, column), (if AlchemJson.null?(g(first, "InferredType")) do [] else [{"InferredType", g(first, "InferredType")}] end) ++ Enum.flat_map(["Specced", "SpecFull"], fn k -> if AlchemJson.null?(g(first, k)) do [] else [{k, g(first, k)}] end end) ++ [{"Name", AlchemJson.J.text(tx(first, "Name"))}, {"Type", AlchemJson.J.text(returns)},
       {"Private", g(first, "Private")}, {"Doc", AlchemJson.J.text(Enum.at(docs, 0, ""))}, {"Comments", g(first, "Comments")},
       # (An implementation's, defimpl's function of untyped parameters, stays one.)
       {"Protocol", g(first, "Protocol")}, {"ProtocolFunction", g(first, "ProtocolFunction")}, {"For", g(first, "For")},
@@ -1137,6 +1137,16 @@ defmodule AlchemLower do
       end
     end
   end
+  # What a @spec says in full, but a union of shapes, which is written into
+  # the module as it is.
+  def q_spec(n: Names, f: AlchemJson.J): list[tuple[string, AlchemJson.J]] do
+    if AlchemJson.null?(g(f, "SpecFull")) do [] else
+      [{"SpecFull", AlchemJson.J.list(Enum.map(its(f, "SpecFull"), fn j ->
+        t = AlchemJson.text_of(j)
+        if t == "" or String.starts_with?(t, "|") do j else AlchemJson.J.text(q_type(n, AlchemParse.spec_type(t))) end
+      end))}]
+    end
+  end
   def q_params(n: Names, list: AlchemJson.J): AlchemJson.J do
     case list do
       AlchemJson.J.list(items) -> AlchemJson.J.list(Enum.map(items, fn p -> AlchemJson.put(p, "Type", AlchemJson.J.text(q_type(n, tx(p, "Type")))) end))
@@ -1203,7 +1213,7 @@ defmodule AlchemLower do
     end)
     functions = q_map(g(tree, "Functions"), fn f ->
       params = q_map(q_params(n, g(f, "Params")), fn p -> AlchemJson.put(p, "Pattern", q_pattern(n, g(p, "Pattern"))) end)
-      AlchemJson.put_all(f, [{"Params", params}, {"Type", AlchemJson.J.text(q_type(n, tx(f, "Type")))}, {"Guard", q_expr(n, g(f, "Guard"))}, {"Body", q_block(n, g(f, "Body"))}])
+      AlchemJson.put_all(f, [{"Params", params}, {"Type", AlchemJson.J.text(q_type(n, tx(f, "Type")))}, {"Guard", q_expr(n, g(f, "Guard"))}, {"Body", q_block(n, g(f, "Body"))}] ++ q_spec(n, f))
     end)
     AlchemJson.put_all(tree, [{"Types", types}, {"Functions", functions}])
   end
@@ -1229,7 +1239,7 @@ defmodule AlchemLower do
     end)
     functions = q_map(g(tree, "Functions"), fn f ->
       params = q_map(q_params(n, g(f, "Params")), fn p -> AlchemJson.put(p, "Pattern", q_pattern(n, g(p, "Pattern"))) end)
-      AlchemJson.put_all(f, [{"Params", params}, {"Type", AlchemJson.J.text(q_type(n, tx(f, "Type")))}, {"Guard", q_expr(n, g(f, "Guard"))}, {"Body", q_block(n, g(f, "Body"))}])
+      AlchemJson.put_all(f, [{"Params", params}, {"Type", AlchemJson.J.text(q_type(n, tx(f, "Type")))}, {"Guard", q_expr(n, g(f, "Guard"))}, {"Body", q_block(n, g(f, "Body"))}] ++ q_spec(n, f))
     end)
     AlchemJson.put_all(tree, [{"Types", types}, {"Functions", functions}])
   end

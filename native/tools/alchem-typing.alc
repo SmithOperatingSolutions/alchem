@@ -11807,7 +11807,11 @@ defmodule AlchemTyping do
     maybe_numbers = entry.name in ["Enum.sum", "Enum.product"] and length(given) == 1 and quietly(c, hd(given), scope, "", f) in [some("list[option[integer]]"), some("list[option[float]]")]
     # (to_string of Elixir's value of one of several plain types: its text,
     # as interpolation gives it, Kernel._switch_shown.)
-    shown_switch = entry.name in ["to_string", "Kernel.to_string"] and length(given) == 1 and quietly(c, hd(given), scope, "", f) == some("Binary.switch")
+    shown = if entry.name in ["to_string", "Kernel.to_string"] and length(given) == 1 do quietly(c, hd(given), scope, "", f) else none end
+    shown_switch = shown == some("Binary.switch")
+    # (Of a list of characters, or of strings: their text, joined.)
+    joined = if shown == some("list[integer]") do "List.to_string" else if shown == some("list[string]") do "IO.chardata_to_string" else "" end end
+    if joined != "" do renamed_call(c, e, joined, scope, want, false, f) else
     # (&to_string/1 and &to_string(&1) so: the function that gives that
     # text called in its place, -4, of the capture's own argument.)
     captured = shown_switch and tx(hd(given), "Kind") == "name" and String.starts_with?(tx(hd(given), "Name"), "&")
@@ -11828,6 +11832,7 @@ defmodule AlchemTyping do
         ok({t, next}) -> typed(String.slice(t, 12, String.length(t) - 14), next)
       end
     else library_plain(c, e, entry, scope, want, f) end
+    end
     end
     end
     end
@@ -18817,7 +18822,60 @@ defmodule AlchemTyping do
 
   # What the walk ends in: {"found", message}, {"skip", message} where it
   # stops, or {"clean", ""}.
+  # (Where the program is refused and nothing is left to be learned of it,
+  # a @spec says what inference does not: it is walked again with what
+  # each says in full, specs_used, and that stands where it is taken.)
   def outcome_noted(written: AlchemJson.J): tuple[tuple[string, string], list[Note]] do
+    {said, notes} = outcome_inferred(written)
+    learning = Enum.any?(notes, fn n ->
+      case n do
+        Note.tagged(_, _, _, _, fields) -> fields == -53 or fields == -54
+        _ -> false
+      end
+    end)
+    if elem(said, 0) != "found" or learning do {said, notes} else
+      unions = spec_unions(written)
+      if unions != [] do {said, notes ++ unions} else
+        specced = specs_used(written)
+        if specced == written do {said, notes} else
+          {again, renoted} = outcome_inferred(specced)
+          unlearned = String.contains?(elem(said, 1), "cannot infer") or String.contains?(elem(said, 1), "requires an expected")
+          if elem(again, 0) != "found" or unlearned do {again, renoted} else {said, notes} end
+        end
+      end
+    end
+  end
+  def spec_said(fun: AlchemJson.J): list[string] do Enum.map(its(fun, "SpecFull"), fn j -> AlchemJson.text_of(j) end) end
+  # The program with the functions whose types are not written given those
+  # their @specs say.
+  def specs_used(program: AlchemJson.J): AlchemJson.J do
+    if not Enum.any?(its(program, "Functions"), fn fun -> spec_said(fun) != [] end) do program else
+      AlchemJson.put(program, "Functions", AlchemJson.J.list(Enum.map(its(program, "Functions"), fn fun ->
+        said = spec_said(fun)
+        if said == [] do fun else
+          params = Enum.map(Enum.zip(its(fun, "Params"), said), fn {p, t} -> if tx(p, "Type") != "" or t == "" or String.starts_with?(t, "|") do p else with_field(AlchemJson.put(p, "Type", AlchemJson.str(spec_held(t))), "Inferred", AlchemJson.bool(true)) end end)
+          result = List.last(said, "")
+          typed = AlchemJson.put(fun, "Params", AlchemJson.J.list(params))
+          if tx(fun, "Type") != "void" or result == "" or String.starts_with?(result, "|") do typed else
+            with_field(with_field(AlchemJson.put(typed, "Type", AlchemJson.str(spec_held(result))), "InferredType", AlchemJson.bool(true)), "Specced", AlchemJson.bool(true))
+          end
+        end
+      end)))
+    end
+  end
+  def spec_held(t: string): string do AlchemParse.spec_type(t) end
+  # The unions of tuples of a tag that @specs say functions give or take,
+  # of those not typed: written into their modules as shapes_noted's are.
+  def spec_unions(program: AlchemJson.J): list[Note] do
+    Enum.flat_map(its(program, "Functions"), fn fun ->
+      said = spec_said(fun)
+      name = List.last(String.split(tx(fun, "Name"), "."), "")
+      result = List.last(said, "")
+      union = fn(t: string): string do String.slice(t, 1, String.length(t)) end
+      if String.starts_with?(result, "|") and tx(fun, "Type") == "void" do [Note.tagged(tx(fun, "Source"), num(fun, "Line"), num(fun, "Column"), "result\u{1F}" <> name <> "\u{1F}" <> union.(result), -54)] else [] end
+    end)
+  end
+  def outcome_inferred(written: AlchemJson.J): tuple[tuple[string, string], list[Note]] do
     AlchemJson.mark("tables<")
     # (The library's tables are read once for all the walks.)
     t = tables()
