@@ -290,10 +290,12 @@ defmodule AlchemFormat do
   end
   def captured(inner: AlchemJson.J, n: integer): string do
     kind = tx(inner, "Kind")
+    # (&with(a <- &1, do: a), a form with its own.)
+    formed = kind in ["value", "for", "try"] and keyed?(first(its(inner, "Body"))) and (truth(first(its(inner, "Body")), "Called") or truth(first(its(inner, "Body")), "Parens"))
     called = kind == "call" and not piped?(inner) and not (tx(inner, "Op") in ["do", "=~", "form", "bare"])
     flat = expr(inner, n)
     text = if called and many_lines?(flat) and Enum.any?(its(inner, "Args"), fn a -> piped?(a) end) do broken_call(inner, n) else flat end
-    if (kind == "call" and not piped?(inner) and not (tx(inner, "Op") in ["do", "=~", "form"]) and not String.starts_with?(tx(inner, "Name"), "&")) or kind in ["tuple", "list", "map", "struct", "bits", "template", "literal", "sigil", "matched"] or bracketed_block?(inner) do "&" <> text else
+    if (kind == "call" and not piped?(inner) and not (tx(inner, "Op") in ["do", "=~", "form"]) and not String.starts_with?(tx(inner, "Name"), "&")) or kind in ["tuple", "list", "map", "struct", "bits", "template", "literal", "sigil", "matched"] or bracketed_block?(inner) or formed do "&" <> text else
       if kind in ["name", "field", "index"] or (kind == "call" and String.starts_with?(tx(inner, "Name"), "&")) do "& " <> text else "&(" <> text <> ")" end
     end
   end
@@ -1294,7 +1296,8 @@ defmodule AlchemFormat do
   # try, receive or for of several lines.
   def bound_text(left: string, e: string, n: integer): string do
     lines = String.split(e, "\n")
-    opened = hd(String.split(hd(lines), " "))
+    # (if(c) do ... end too, written with its brackets.)
+    opened = hd(String.split(hd(String.split(hd(lines), " ")), "("))
     if many_lines?(e) and String.ends_with?(hd(lines), " do") and opened in ["case", "cond", "if", "unless", "with", "try", "receive", "for"] do
       moved = Enum.map(tl(lines), fn line -> if line == "" do line else "  " <> line end end)
       left <> " =\n" <> indent(n + 1) <> Enum.join([hd(lines) | moved], "\n") <> "\n"

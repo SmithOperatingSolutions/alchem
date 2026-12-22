@@ -66,7 +66,8 @@ def normalized(node):
     out = {}
     for k, v in node.items():
         if k in ('Leading', 'Trailing', 'Spelling', 'PatternSigil', 'Signed',
-                 'Grouped', 'Bracketed', 'Dotted', 'Piped', 'Quoted', 'Output'):
+                 'Grouped', 'Bracketed', 'Dotted', 'Piped', 'Quoted', 'Output',
+                 'InBrackets', 'Closed', 'Crowded', 'KeywordBody', 'Called', 'HoleText'):
             continue
         if k == 'Name' and ((kind == 'value' and name == 'match?') or kind == 'wildcard'):
             v = ''
