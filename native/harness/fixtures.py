@@ -1609,12 +1609,14 @@ def verify(compiler, part=None):
         def kept_texts():
             # What a string holds is printed as it is written, whatever code
             # it reads as: every line of the programs of tests/elixir, in a
-            # raw heredoc of a file that is imported, and one in forty of
-            # them in a heredoc and in a string over many lines, whose
+            # raw heredoc of a file that is imported (one in five of them on
+            # a pull request, every one in the nightly and requested runs),
+            # and one in forty of those in a heredoc and in a string over many lines, whose
             # escapes take the compiler much longer to read.
             lines = list(dict.fromkeys(line.rstrip() for path in sorted((ROOT / 'tests/elixir').glob('*.exs')) for line in path.read_text().split('\n')))
             lines = [line for line in lines if line and '"""' not in line and all(c >= ' ' or c == '\t' for c in line)]
             assert len(lines) > 10000, len(lines)
+            lines = lines if every else lines[::5]
             plain = [line.replace('\\', '\\\\').replace('#{', '\\#{') for line in lines]
             nl = '\n'
             module = ('defmodule Held do\n  def raw() do\n    ~S"""\n' + nl.join('    ' + line for line in lines) + '\n    """\n  end\n\n  def plain() do\n    """\n'
