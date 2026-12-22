@@ -395,6 +395,8 @@ defmodule AlchemPlaced do
         out = expression(c, g(e, "Left"))
         rights = if kind == "index" do [part_of(c, g(e, "Right"), expression(c, g(e, "Right")))] else [] end
         if not out.changed do strict(c, e, parts_of(c, e)) else strict_parts(c, e, [in_brackets(part_of(c, g(e, "Left"), out)) | rights]) end
+      # (-case ... end + 5, whose - is of all of it: brackets around it.)
+      kind == "unary" and taken?(c, g(e, "Left")) -> strict_parts(c, e, [in_brackets(part_of(c, g(e, "Left"), expression(c, g(e, "Left"))))])
       kind == "in" and block_first?(c, e) -> strict_parts(c, e, [in_brackets(part_of(c, g(e, "Left"), expression(c, g(e, "Left")))), part_of(c, g(e, "Right"), expression(c, g(e, "Right")))])
       true -> strict(c, e, parts_of(c, e))
     end
@@ -413,6 +415,22 @@ defmodule AlchemPlaced do
     left = g(e, "Left")
     held = its(left, "Body")
     tx(left, "Kind") == "value" and tx(left, "Name") == "" and held != [] and not keyed?(hd(held)) and AlchemLexer.byte(c.text, from_of(c, e)) != 40
+  end
+  # Whether what a prefix stands before is an operator whose left side
+  # starts with a block without brackets (AlchemParse.prefixed).
+  def taken?(c: Source, e: AlchemJson.J): boolean do
+    kind = tx(e, "Kind")
+    spanned?(e) and AlchemLexer.byte(c.text, from_of(c, e)) != 40 and (kind in ["binary", "in", "range"] or (kind == "call" and truth(e, "Pipe"))) and blocked?(e)
+  end
+  def blocked?(e: AlchemJson.J): boolean do
+    kind = tx(e, "Kind")
+    cond do
+      kind in ["value", "try", "for"] -> tx(e, "Name") == ""
+      kind == "call" and tx(e, "Op") == "do" -> true
+      kind == "call" and truth(e, "Pipe") -> blocked?(hd(its(e, "Args")))
+      kind in ["binary", "in", "range"] -> blocked?(g(e, "Left"))
+      true -> false
+    end
   end
   def in_brackets(q: Part): Part do
     out = q.out
@@ -1308,7 +1326,8 @@ defmodule AlchemPlaced do
     if prev.kind == "." or prev.kind == "&" do w else
       if k.text in ["if", "unless", "case", "cond", "with", "for", "try", "receive", "def", "defp", "test", "setup", "setup_all"] do
         formed = %Walk{w | frames: [%Frame{top | form: k.text} | under]}
-        if k.text in ["if", "unless", "case"] and (prev.text == "|>" or (prev.kind == "(" and next.text == "do")) do marked(formed) else formed end
+        # (And one a - or a not stands before: taken?.)
+        if (k.text in ["if", "unless", "case"] and (prev.text == "|>" or (prev.kind == "(" and next.text == "do"))) or prev.text in ["-", "not", "~~~"] do marked(formed) else formed end
       else
         if k.text == "do" and top.kind == "fn" and top.head do headed(w) else
         if k.text == "do" do opened_by(%Walk{w | frames: [%Frame{top | form: if top.form == "" do "" else "done" end} | under]}, %Frame{kind: "do", word: top.form}) else

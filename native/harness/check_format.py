@@ -17,6 +17,7 @@ import textwrap
 import formatted
 import front_end
 import nested_forms
+import random_forms
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -218,7 +219,9 @@ def elixir_scripts(alchem, base):
 
 # How many of the forms within forms alchem fmt writes as mix format does,
 # to the byte: only ever grows. Of the others the layout alone differs.
-NESTED_AS_MIX = 3470
+NESTED_AS_MIX = 3964
+# How many of the programs of random_forms.py stand beside them.
+RANDOM_FORMS = 600
 
 
 def nested(alchem, compiler, base):
@@ -226,7 +229,7 @@ def nested(alchem, compiler, base):
     a second pass changes nothing, and what Elixir would read otherwise
     without its brackets alchem fmt would not have written."""
     folders = {name: base / 'nested' / name for name in ('given', 'made', 'typed', 'bare')}
-    texts, bare = nested_forms.cases(), nested_forms.cases(False)
+    texts, bare = nested_forms.cases() | random_forms.cases(RANDOM_FORMS), nested_forms.cases(False)
     for name, folder in folders.items():
         folder.mkdir(parents=True)
         for case, text in (bare if name == 'bare' else texts).items():
@@ -248,6 +251,12 @@ def nested(alchem, compiler, base):
         assert not wrong, (name, len(wrong), wrong[:40])
     as_mix = sum(1 for said in read('made').values() if said == 'mix')
     assert as_mix >= NESTED_AS_MIX, as_mix
+    for number, statement in enumerate(nested_forms.UNTAKEN):
+        path = base / f'untaken-{number}.exs'
+        path.write_text(nested_forms.alone(statement))
+        done = subprocess.run([str(alchem), 'fmt', path.name], cwd=base, capture_output=True, text=True, timeout=60)
+        assert done.returncode == 1 and 'expected a new line or ; before' in done.stdout + done.stderr, (statement, done)
+        assert path.read_text() == nested_forms.alone(statement), statement
     # The guard of alchem fmt (tools/alchem-same.alc), asked of each case
     # with the brackets of its inner form taken away.
     builder = runpy.run_path(str(ROOT / 'scripts/build-alchem.py'))

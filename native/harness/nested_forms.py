@@ -155,6 +155,34 @@ HEADS = {
 UNREAD = {('capture', 'capt'), ('captureop', 'capt')}
 
 
+# Statements the parser reads for the checker as something else than they
+# are, or that ended elsewhere than Elixir ends them: each stays what it is.
+ALONE = [
+    'n =~ cond do\n n -> c\n true -> l\nend', 'case n do\n 1 -> l\n _ -> c\nend =~ c', 'String.match?(n, c)',
+    'assert first_line_of_the_answer(n, c) =~ "a text that is long enough to stand on a line of its own"',
+    'n |> assert()', 'n |> f() |> assert()', 'n |> IO.puts()', 'n |> refute()', 'assert n', 'assert(n)',
+    'match?(1, n)', 'x = match?({:ok, _}, n)', 'Enum.filter(l, &match?({:ok, _}, &1))', 'assert match?(^c, n)',
+    'case n do\n ~w(a b) -> 1\n ~s(abc) -> 2\n "a" <> b -> b\nend', '[?a, 97, 0x61, 1_000, 1.0e3]',
+    'n && c || l', 'n and c or l', 'not n and !c', 'x = !:k', '(n\n!c)', '(n\n-c)', '(n\nc)',
+    'n <> (n..c//n)', 'n + (1..c//2)', 'n..(1..2)//3', 'n..1..2//3', '(1..2//3)..n', 'if n..(n..n//n)//n, do: n',
+    '(n <> c) <> l', 'n <> (c <> l)', '(n ++ (c ++ l)) ++ n', 'n ++ (c ++ l) ++ n', '(n -- c) -- l', '&(&1 <> "!") <> "?"',
+    'raise g ("#{n}"), k: n', 'g ([]), k: n', 'g (n), 1', 'g (n).a', 'g (n)[0]', 'g (g n, 1), 2', 'g (n + 1) * 2',
+    'spawn fn -> n end', 'g fn -> n end, 1', 'g &f/1', 'g & &1, 1', 'g nil', 'g true, 1', 'g not n', 'g @x', "g 'a'", 'g [1], 2',
+    '(n).(1)', 'n.(1).(2)', 'n.a.(1)', '(n.a).(1)', 'n.(1)', 'n(1)', '-(1)[n]', '-1[n]', '(-1)[n]', '-(-1)',
+    '-case n do 1 -> 1; _ -> 2 end + 5', '-(case n do 1 -> 1; _ -> 2 end) + 5', 'not if n do c else l end and c',
+    '-try do n rescue _ -> 0 end * 2', '-(try do n rescue _ -> 0 end) * 2', '!for x <- l do x end == l', '2 * -case n do 1 -> 1 end + 1',
+    '"a#{(l\n-n)}b"', '"a#{fn -> l\n[n] end}b"', '"a#{if n do\nl\n-n end}b"', '"a#{n\n|> f()}b"',
+    'fn\n 1 -> cond do\n l[n] -> n\n true -> c\n end\nend', 'g(1, %{\na: 1\n}, k: n)',
+]
+# And those alchem fmt does not take, whose name alone would be a statement
+# and the rest another.
+UNTAKEN = ['@x [1]', '@doc false', 'n.g c', 'n when c', 'M."f"(1)', 'alias M.{N, O}']
+
+
+def alone(statement):
+    return f'defmodule M do\n  def go(n, c, l) do\n    {statement}\n  end\nend\n'
+
+
 def cases(brackets=True):
     """Each as a file: its name and its text; without the brackets of (X)
     where they are asked away."""
@@ -168,4 +196,6 @@ def cases(brackets=True):
     for outer, place in HEADS.items():
         for inner, form in INNER.items():
             found[f'{outer}__{inner}'] = f'defmodule M do\n  {within(place, form)}\n  def go(n), do: n\nend\n'
+    if brackets:
+        found.update({f'alone__{number}': alone(statement) for number, statement in enumerate(ALONE)})
     return found

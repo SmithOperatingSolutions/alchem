@@ -120,8 +120,6 @@ defmodule AlchemParse do
     # ("" where it has none such); and the places of the \#{...} of the string
     # being read: its offset, line and column (hole_places).
     whole: string = ""
-    # Whether a \#{...} of several lines is read as if it stood on one.
-    flattened: boolean = false
     holes: list[tuple[integer, integer, integer]] = []
     # Each type read, where it starts and ends (line and column of its first
     # token, and of the end of its last), with what it was read as: the
@@ -207,32 +205,43 @@ defmodule AlchemParse do
     signed = next.kind == "operator" and ((next.text == "-" and ahead(p, 1).line == next.line and ahead(p, 1).column == next.column + 1) or next.text == "~~~" or (next.text == "not" and ahead(p, 1).text != "in"))
     # (A bracket after a space that an operator follows starts the
     # argument: f (a + b) * c is f((a + b) * c).)
-    bracketed = next.kind == "(" and bracket_starts?(tl(p.rest), 1)
+    # (And one that holds such a call itself: f (g a, b), c.)
+    given = if next.kind == "(" do adv(p) else p end
+    bracketed = next.kind == "(" and bracket_starts?(tl(p.rest), 1, peek(given).kind == "identifier" and bare_call?(adv(given), peek(given)))
     # (So does a binary written as bytes: assert <<255>> == x.)
-    starts = asserted or signed or bracketed or next.kind in ["string", "template", "integer", "float", "atom", "%Name", "%{", "sigil", "{"] or (next.kind == "operator" and next.text == "<<") or (next.kind == "identifier" and not (next.text in words))
+    # (And a function, a capture, a constant, not x, true, false and nil:
+    # spawn fn -> 1 end, where the name alone was one statement and the
+    # function the next.)
+    after = ahead(p, 1)
+    # (Enum.map l, f: a module's function, whose name may be a type's too.)
+    named = List.last(String.split(t.text, "."), t.text)
+    remote = named != t.text and upper_first?(t.text) and not upper_first?(named)
+    worded = (next.kind == "identifier" and (next.text in ["fn", "true", "false", "nil"] or (next.text == "not" and after.text != "in")) and after.kind != ":") or next.kind in ["&", "@", "charlist"] or ((p.formatting or remote) and next.kind == "[")
+    starts = asserted or signed or bracketed or worded or next.kind in ["string", "template", "integer", "float", "atom", "%Name", "%{", "sigil", "{"] or (next.kind == "operator" and next.text == "<<") or (next.kind == "identifier" and not (next.text in words))
     # f [1] is a call and f[1] an access: a space follows the name.
     spaced = next.column > t.column + String.length(t.text)
-    not new_line?(p) and next.line == t.line and spaced and starts and not (t.text in words) and not p.probing and t.text != "_" and not String.starts_with?(t.text, "_") and AlchemTypeNames.variable?(String.replace(List.last(String.split(t.text, "."), t.text), "?", "")) == true and not (next.kind == "identifier" and ahead(p, 1).kind == "->")
+    not new_line?(p) and next.line == t.line and spaced and starts and not (t.text in words) and not p.probing and t.text != "_" and not String.starts_with?(t.text, "_") and (remote or AlchemTypeNames.variable?(String.replace(named, "?", "")) == true) and not (next.kind == "identifier" and next.text != "fn" and ahead(p, 1).kind == "->")
   end
   # Whether the bracket that opens before rest, after a name and a space,
   # starts what the name is called with, as Elixir reads f (a + b) * c:
   # what it holds is one expression, with no comma of its own, and an
-  # operator of two sides follows on its line the bracket that closes it.
-  # (f (a, b) and f (a) are the call written with a space, as before.)
-  def bracket_starts?(rest: list[AlchemLexer.Token], depth: integer): boolean do
+  # operator of two sides follows on its line the bracket that closes it,
+  # or a comma, a dot or an index: f (a), b is f(a, b), and f (a).b
+  # f(a.b). (f (a, b) and f (a) are the call written with a space.)
+  def bracket_starts?(rest: list[AlchemLexer.Token], depth: integer, listed: boolean): boolean do
     case rest do
       [] -> false
       [t | more] ->
-        if t.kind in ["(", "[", "{", "%{", "<<"] do bracket_starts?(more, depth + 1) else
+        if t.kind in ["(", "[", "{", "%{", "<<"] do bracket_starts?(more, depth + 1, listed) else
           if t.kind in [")", "]", "}", ">>"] do
-            if depth > 1 do bracket_starts?(more, depth - 1) else
+            if depth > 1 do bracket_starts?(more, depth - 1, listed) else
               case more do
-                [after | _] -> t.kind == ")" and after.line == t.line and (precedence(after) > 0 or after.text in ["||", "&&"])
+                [after | _] -> t.kind == ")" and after.line == t.line and (precedence(after) > 0 or after.text in ["||", "&&"] or after.kind == "," or (after.kind in [".", "["] and after.column == t.column + 1))
                 [] -> false
               end
             end
           else
-            if t.kind == "EOF" or (t.kind == "," and depth == 1) do false else bracket_starts?(more, depth) end
+            if t.kind == "EOF" or (t.kind == "," and depth == 1 and not listed) do false else bracket_starts?(more, depth, listed) end
           end
         end
     end
@@ -1150,7 +1159,9 @@ end
           line = t.line
           col = t.column
           if t.text == ".." do
-            ranged = expr_of("range", line, col, [{"Left", left}, {"Right", right}])
+            # (a..b..c//d is (a..(b..c))//d, the step the outer's.)
+            outer = p.formatting and text(right, "Kind") == "range" and items(right, "Args") != [] and get(right, "Bracketed") != b(true)
+            ranged = if outer do expr_of("range", line, col, [{"Left", left}, {"Right", set(right, [{"Args", nul()}])}, {"Args", get(right, "Args")}]) else expr_of("range", line, col, [{"Left", left}, {"Right", right}]) end
             step = peek(p2)
             if step.kind == "operator" and step.text == "//" do
               with ok({by, p3}) <- expr_at(adv(p2), prec) do links(p3, min, spanned(p3, set(ranged, [{"Args", AlchemJson.J.list([by])}]), first), second, count + 1, first) else
@@ -1158,7 +1169,10 @@ end
               end
             else links(p2, min, spanned(p2, ranged, first), second, count + 1, first) end
           else
-            if t.text == "=~" do links(p2, min, spanned(p2, expr_of("call", line, col, [{"Name", s("String.match?")}, {"Op", s("=~")}, {"Args", AlchemJson.J.list([left, right])}]), first), second, count + 1, first) else
+            # (The checker is given the call =~ is of a regex; what formats it
+            # the operator, which is not String.match?.)
+            matching = if p.formatting do expr_of("binary", line, col, [{"Op", s("=~")}, {"Left", left}, {"Right", right}]) else expr_of("call", line, col, [{"Name", s("String.match?")}, {"Op", s("=~")}, {"Args", AlchemJson.J.list([left, right])}]) end
+            if t.text == "=~" do links(p2, min, spanned(p2, matching, first), second, count + 1, first) else
               if negated or t.text == "in" do
                 # (a not in b in c is not ((a in b) in c) in Elixir, which
                 # reads as neither of what it could mean.)
@@ -1267,7 +1281,7 @@ end
   # formatting so that it is written back with its dot.
   def dot_paren(p: P, e: AlchemJson.J, count: integer): result[tuple[AlchemJson.J, P], string] do
     # (&1.(x), what a placeholder holds called: written back with its dot.)
-    if text(e, "Kind") == "name" and not String.contains?(text(e, "Name"), ".") do suffixes(p, if p.formatting and String.starts_with?(text(e, "Name"), "&") do added(e, [{"Dotted", b(true)}]) else e end, count + 1) else
+    if text(e, "Kind") == "name" and not String.contains?(text(e, "Name"), ".") do suffixes(p, if p.formatting do added(e, [{"Dotted", b(true)}]) else e end, count + 1) else
       t = peek(p)
       with ok({args, p1}) <- call_arguments(adv(p)) do
         made = expr_of("invoke", t.line, t.column, [{"Left", e}, {"Args", AlchemJson.J.list(args)}])
@@ -1279,7 +1293,9 @@ end
   end
   def suffixes(p: P, e: AlchemJson.J, count: integer): result[tuple[AlchemJson.J, P], string] do
     k = peek(p).kind
-    if not (k == "." or ((k == "[" or k == "(") and not new_line?(p))) do ok({e, p}) else
+    # (@x [1] gives x a value: no index, which stands against its name.)
+    given = p.formatting and k == "[" and p.last.kind == "identifier" and peek(p).column > p.last.column + String.length(p.last.text)
+    if given or not (k == "." or ((k == "[" or k == "(") and not new_line?(p))) do ok({e, p}) else
       if count >= 1024 do error(chain_limit(peek(p))) else
         if k == "." do
           p1 = adv(p)
@@ -1543,7 +1559,7 @@ end
       pat = get(e, "Left")
       ok(spanned_as(p, set(statement(line_of(e), column_of(e)), [{"Pattern", pat}, {"Kind", s("bind")}, {"Name", get(pat, "Name")}, {"Expr", get(e, "Right")}]), e))
     else
-      case call_statement(statement(line_of(e), column_of(e)), e) do
+      case call_statement(p.formatting, statement(line_of(e), column_of(e)), e) do
         ok(st) -> ok(spanned_as(p, st, e))
         error(why) -> error(why)
       end
@@ -1704,14 +1720,16 @@ end
 
   def unary(p: P, t: AlchemLexer.Token, e: AlchemJson.J): result[tuple[AlchemJson.J, P], string] do
     next = peek(p)
-    if t.text == "-" and next.kind == "integer" do
+    # (-1[n] is -(1[n]).)
+    based = ahead(p, 1).kind == "[" and ahead(p, 1).line == next.line and ahead(p, 1).column == next.column + String.length(next.text)
+    if t.text == "-" and next.kind == "integer" and not based do
       case parse_integer("-" <> next.text) do
         none -> if big_digits?(next.text) do ok({set(e, [{"Kind", s("literal")}, {"Value", set(literal("bigint"), [{"Text", s("-" <> next.text)}])}]), adv(p)}) else error(problem(t.line, t.column, "integer outside signed 64-bit range")) end
         # -?a keeps its spelling, as the literal does.
         some(v) -> ok({set(e, [{"Kind", s("literal")}, {"Value", set(literal("integer"), [{"Integer", n(v)}, {"Text", s(if String.starts_with?(next.text, "?") do "-" <> next.text else "" end)}])}]), adv(p)})
       end
     else
-      if t.text == "-" and next.kind == "float" do
+      if t.text == "-" and next.kind == "float" and not based do
         if not float_held?(next.text) do error(problem(next.line, next.column, "float outside 64-bit range")) else with ok({v, p1}) <- atom(p) do
           # The spelling the formatter keeps (1.0e3) is the negative one's.
           ok({set(v, [{"Value", spelled_float(p, set(literal("float"), [{"Float", AlchemJson.J.number(float_json(next.text, true))}]), "-" <> next.text)}, {"Line", n(t.line)}, {"Column", n(t.column)}]), p1})
@@ -1719,7 +1737,7 @@ end
           error(why) -> error(why)
         end end
       else
-        with ok({v, p1}) <- primary(p) do
+        with ok({v, p1}) <- prefixed(p, next) do
           made = set(e, [{"Kind", s("unary")}, {"Op", s(t.text)}, {"Left", v}])
           spelled = op_spelling(p, t)
           kept = if next.kind == "(" do p1 else expression_span(p1, v, next) end
@@ -1728,6 +1746,19 @@ end
           error(why) -> error(why)
         end
       end
+    end
+  end
+
+  # What a - or a not stands before, from the token at next: as tight as it
+  # can be, but for a form of do ... end without brackets, which takes the
+  # operators after its end as well, as Elixir reads one there: -case n do
+  # ... end + 5 is -(case n do ... end + 5).
+  def prefixed(p: P, next: AlchemLexer.Token): result[tuple[AlchemJson.J, P], string] do
+    with ok({v, p1}) <- primary(p) do
+      blocked = p1.last.kind == "identifier" and p1.last.text == "end" and next.kind == "identifier" and next.text != "fn"
+      if blocked do links(p1, 0, v, ahead(p, 1), 0, next) else ok({v, p1}) end
+    else
+      error(why) -> error(why)
     end
   end
 
@@ -2350,7 +2381,7 @@ end
       error(why) -> error(why)
       ok({value, p1}) ->
         if not p.formatting do ok({value, p1}) else
-        if peek(p1).kind == "EOF" do (if p.spanned or peek(p1).line == peek(told).line do ok({value, p1}) else expr_at(%P{p | flattened: true}, 0) end) else
+        if peek(p1).kind == "EOF" do ok({value, p1}) else
           first = peek(p)
           with ok({body, p2}) <- hole_statements(told, []) do
             ok({spanned(p2, expr_of("value", first.line, first.column, [{"Name", s("block")}, {"Body", AlchemJson.J.list(body)}]), first), p2})
@@ -2612,7 +2643,8 @@ end
 
   # A statement made of an expression: a call, or the output or assertion
   # of its one argument.
-  def call_statement(st: AlchemJson.J, e: AlchemJson.J): result[AlchemJson.J, string] do
+  # (What formats a program keeps x |> assert() a pipe.)
+  def call_statement(formatting: boolean, st: AlchemJson.J, e: AlchemJson.J): result[AlchemJson.J, string] do
     base = set(st, [{"Expr", e}, {"Kind", s("call")}])
     if text(e, "Kind") != "call" do ok(base) else
       kind = if text(e, "Name") == "assert" do "assert" else if text(e, "Name") == "IO.puts" and length(items(e, "Args")) != 2 do "output" else "call" end end
@@ -2622,7 +2654,7 @@ end
           # x |> IO.puts() is Piped: the statement starts with its value
           # (AlchemTyping.printed; a macro's copy of it is not, AlchemMacros.place_block).
           made = set(base, [{"Kind", s(kind)}, {"Expr", hd(items(e, "Args"))}] ++ (if text(e, "Op") == "bare" do [{"Name", s("bare")}] else [] end))
-          ok(if truth_of(e, "Pipe") do added(made, [{"Piped", b(true)}]) else made end)
+          if not truth_of(e, "Pipe") do ok(made) else ok(if formatting do base else added(made, [{"Piped", b(true)}]) end) end
         end
       end
     end
@@ -2665,12 +2697,23 @@ end
       {above, p1} = remarks(p, t)
       with ok({st, p2}) <- one_statement(p1, t) do
         # a = 1; b = 2: the ; ends the statement before it.
-        statements(if peek(p2).kind == ";" do adv(p2) else p2 end, arm, done ++ above ++ [st])
+        if beside?(p2) and not ends?(p2) and not (arm and arm_start?(p2)) do error(apart_problem(peek(p2))) else statements(if peek(p2).kind == ";" do adv(p2) else p2 end, arm, done ++ above ++ [st]) end
       else
         error(why) -> error(why)
       end
     end
   end
+
+  # Whether what follows a statement that ends in a name stands on its line
+  # with no ; between them: Elixir takes it for what the name is given (m.f
+  # x, @doc false), and what formats a program does not write it as two
+  # statements. (n = 1 return n, which Elixir does not take, is two.)
+  def beside?(p: P): boolean do
+    t = peek(p)
+    starts = t.kind in ["string", "template", "integer", "float", "atom", "sigil", "charlist", "%Name", "%{", "{", "[", "(", "@", "&"] or (t.kind == "identifier" and t.text != "return")
+    p.formatting and not p.spanned and starts and p.last.kind == "identifier" and not (p.last.text in ["end", "true", "false", "nil"]) and not new_line?(p)
+  end
+  def apart_problem(t: AlchemLexer.Token): string do problem(t.line, t.column, "expected a new line or ; before " <> quoted(t.text)) end
 
   # A block statement an operator goes on from, as Elixir reads one:
   # if c do [a] else [] end ++ rest, or case ... end <> text, is that
@@ -2687,7 +2730,7 @@ end
           block_value = spanned(p1, expr_of("value", t.line, t.column, [{"Body", AlchemJson.J.list([made])}]), t)
           with ok({read, p0}) <- suffixes(p1, block_value, 0),
                ok({whole, p2}) <- links(p0, 0, spanned(p0, read, t), %AlchemLexer.Token{kind: "", text: "", line: 0, column: 0}, 0, if p.spanned do t else %AlchemLexer.Token{kind: "", text: "", line: 0, column: 0} end),
-               ok(called) <- call_statement(statement(t.line, t.column), whole) do
+               ok(called) <- call_statement(p.formatting, statement(t.line, t.column), whole) do
             ok({called, p2})
           else
             error(why) -> error(why)
@@ -2736,7 +2779,7 @@ end
                 if text(done_e, "Op") == "do" and (text(done_e, "Name") == "IO.puts" or text(done_e, "Name") == "assert") do
                   error(problem(t.line, t.column, "only a macro takes a do ... end block, and " <> text(done_e, "Name") <> " is not one"))
                 else
-                  case call_statement(st, done_e) do
+                  case call_statement(p.formatting, st, done_e) do
                     ok(made_st) -> ok({made_st, p2})
                     error(why) -> error(why)
                   end
@@ -2868,7 +2911,7 @@ end
   def line_of_pattern(pat: AlchemJson.J): integer do AlchemJson.int_of(get(pat, "Line")) end
   def column_of_pattern(pat: AlchemJson.J): integer do AlchemJson.int_of(get(pat, "Column")) end
   def placed_statement(line: integer, column: integer, e: AlchemJson.J): AlchemJson.J do
-    case call_statement(statement(line, column), e) do
+    case call_statement(false, statement(line, column), e) do
       ok(made_st) -> made_st
       error(_) -> statement(line, column)
     end
@@ -2879,7 +2922,7 @@ end
     own_statement(t, expr_of("call", t.line, t.column, [{"Name", s("IO.write")}, {"Args", AlchemJson.J.list([expr_of("literal", t.line, t.column, [{"Value", set(literal("string"), [{"Text", s("")}])}])])}]))
   end
   def own_statement(t: AlchemLexer.Token, e: AlchemJson.J): AlchemJson.J do
-    case call_statement(statement(t.line, t.column), e) do
+    case call_statement(false, statement(t.line, t.column), e) do
       ok(made_st) -> made_st
       error(_) -> statement(t.line, t.column)
     end
@@ -2951,7 +2994,8 @@ end
   end
   def cond_arms(p: P, done: list[AlchemJson.J]): result[tuple[list[AlchemJson.J], P], string] do
     if peek(p).text == "end" or peek(p).kind == "EOF" or (p.parened and peek(p).kind == ")") do ok({done, p}) else
-      {above, p0} = notes(%P{p | cond_arms: false}, peek(p))
+      # (A condition n[1] -> is no name and the arm [1] -> of the case around.)
+      {above, p0} = notes(%P{p | cond_arms: false, in_arm: false}, peek(p))
       column = peek(p0).column
       with ok({condition, p1}) <- expr_at(p0, 0),
            ok({_, p2}) <- expect(p1, "->", ""),
@@ -3068,7 +3112,7 @@ end
     if bracketed and p.formatting and not p.spanned do added(st, [{"Closed", b(true)}]) else st end
   end
   def crowded(p: P, done: list[AlchemJson.J], arm: AlchemJson.J): AlchemJson.J do
-    if done != [] and p.formatting and not p.spanned and not p.flattened and p.last.kind != ";" and not new_line?(p) do added(arm, [{"Crowded", b(true)}]) else arm end
+    if done != [] and p.formatting and not p.spanned and p.last.kind != ";" and not new_line?(p) do added(arm, [{"Crowded", b(true)}]) else arm end
   end
   def if_parts(p: P, t: AlchemLexer.Token, st: AlchemJson.J, from: P, bracketed: boolean): result[tuple[AlchemJson.J, P], string] do
     base = set(st, [{"Kind", s("if")}, {"Name", s(if t.text == "unless" do "unless" else "" end)}])
@@ -5469,7 +5513,9 @@ end
   def script_statements(p: P, done: list[AlchemJson.J]): result[tuple[list[AlchemJson.J], P], string] do
     t = peek(p)
     if t.kind == "EOF" or (t.kind == "identifier" and t.text == "defmodule") do ok({done, p}) else
-      with ok({st, p1}) <- one_statement(p, t) do script_statements(if peek(p1).kind == ";" do adv(p1) else p1 end, done ++ [st]) else
+      with ok({st, p1}) <- one_statement(p, t) do
+        if beside?(p1) do error(apart_problem(peek(p1))) else script_statements(if peek(p1).kind == ";" do adv(p1) else p1 end, done ++ [st]) end
+      else
         error(why) -> error(why)
       end
     end
