@@ -2254,8 +2254,27 @@ defmodule AlchemTyping do
     end
   end
 
+  # The type an option holds, where the values max, min or abs is given are
+  # each of it; "" for any other call.
+  def plain_compared(c: Ctx, e: AlchemJson.J, want: string, scope: map[string, string], f: Flow): string do
+    if tx(e, "Kind") != "call" or not (tx(e, "Name") in ["max", "min", "abs", "Kernel.max", "Kernel.min", "Kernel.abs"]) do "" else
+      inner = String.slice(want, 7, String.length(want) - 8)
+      if concrete?(inner) and Enum.all?(its(e, "Args"), fn a -> quietly(c, a, scope, "", f) == some(inner) end) do inner else "" end
+    end
+  end
   def ex_typed(c: Ctx, e: AlchemJson.J, scope: map[string, string], want: string, st: boolean, f: Flow): result[tuple[string, Flow], tuple[string, string]] do
     if want == "Supervisor.option" and tx(e, "Kind") == "list" do extra_arguments(c, e, scope, f) else
+    # (max, min and abs of plain values where one that may be nil is
+    # expected: of those values, and what they give made some(v).)
+    compared = if String.starts_with?(want, "option[") and not Map.has_key?(c.functions, tx(e, "Name")) do plain_compared(c, e, want, scope, f) else "" end
+    if compared != "" do
+      case kind_of(c, e, scope, compared, st, f) do
+        error(stop) -> error(carry(stop, f.thrown))
+        ok({_, next}) ->
+          held(c, e, compared)
+          ok({want, next})
+      end
+    else
     case kind_of(c, e, scope, option_spelled(e, want), st, f) do
       error(stop) ->
         # (A call that is not typed where a value that may be nil is
@@ -2311,6 +2330,7 @@ defmodule AlchemTyping do
           end
           end
         end
+    end
     end
     end
   end
