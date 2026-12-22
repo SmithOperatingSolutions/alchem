@@ -948,8 +948,10 @@ def verify(compiler, part=None):
                        'm.alc:3:20: && of a value that may be false or nil and a value that is no boolean gives false, nil or that value; write it as a case'),
                       ('or_message', 'defmodule M do\n  def f() do\n    receive do\n      x -> x || :none\n    end\n  end\n  def main() do\n    send(self(), false)\n    IO.inspect(f())\n  end\nend\n',
                        'm.alc:4:14: || of a AlchemMessages.message' + depends),
-                      ('if_mixed', 'defmodule M do\n  def f(l) do\n    Enum.map(l, fn x -> if x do 1 else 0 end end)\n  end\n  def main() do\n    IO.inspect(f([1, "a", false]))\n  end\nend\n',
-                       'm.alc:3:25: if of a M.list_value' + depends)]
+                      # (Of numbers, texts and booleans alone, [1, "a", false],
+                      # each is told as it runs: cycle_accumulators.alc.)
+                      ('if_mixed', 'defmodule M do\n  def f(l) do\n    Enum.map(l, fn x -> if x do 1 else 0 end end)\n  end\n  def main() do\n    IO.inspect(f([1, {:a, 2}, false]))\n  end\nend\n',
+                       'm.alc:3:25: if of a (integer | {:a, integer} | boolean)' + depends)]
             for name, source, said in cases:
                 _, done = program('refused-' + name, source, ['check'], None)
                 assert done.returncode != 0 and said in done.stdout + done.stderr, (name, done.stdout, done.stderr)
@@ -1511,7 +1513,7 @@ def verify(compiler, part=None):
             # (A function of untyped parameters that calls give lists of
             # different elements compares none of them as never equal.)
             _, done = program('refused-apart_each', 'defmodule M do\n  def same(x, y) do\n    if x == y do 1 else 2 end\n  end\n  def main() do\n    IO.inspect({same([1, 2.0], [1.0, 2]), same([1, 2.0], [1, 2])})\n  end\nend\n', ['check'], None)
-            assert done.returncode != 0 and 'm.alc:3:13: expected list[Binary.switch], found list[a2]' in done.stdout + done.stderr, done
+            assert done.returncode != 0 and 'm.alc:3:13: expected list[Binary.switch], found list[the type each call gives]; write the type of the parameter it is given' in done.stdout + done.stderr, done
             # A list, a map's keys or a set searched for a number of the
             # other kind: never found, as Elixir's.
             _, done = program('apart_found', 'defmodule M do\n  def main() do\n    a = 1\n    b = [1.0, 2.0]\n    m = %{1 => :a}\n    f = 1.0\n    IO.inspect({a in b, Enum.member?(b, a), List.delete(b, a), b -- [a], Map.get(m, f), Map.has_key?(m, f), Map.get(m, f, :none)})\n  end\nend\n', ['run'], None)

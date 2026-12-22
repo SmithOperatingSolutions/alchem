@@ -31,6 +31,9 @@ defmodule CycleAccumulators do
   def named([h | t], acc), do: mixed(t, ["#{h}" | acc])
   def named([], acc), do: mixed([], acc)
 
+  # Plain values of several types, each tested as it is.
+  def flags(l), do: Enum.map(l, fn x -> if x, do: 1, else: 0 end)
+
   # A list written of numbers and atoms, read by functions that end in calls
   # of each other.
   @spec expr([atom() | integer()]) :: {integer(), [atom() | integer()]}
@@ -132,6 +135,7 @@ defmodule CycleAccumulators do
     IO.inspect({range([], nil, nil), range([4, 1, 6], nil, nil)})
     IO.inspect(Enum.map(adders([1, 2, 7], []), fn f -> f.(100) end))
     IO.inspect(mixed([1, 2, 3, 1], []))
+    IO.inspect(flags([1, "a", false, :b, 0]))
     IO.inspect(expr([1, :+, :open, 2, :+, 3, :close]))
     IO.inspect(parse(~c"7"))
     IO.inspect(parse(~c"[[],[6,2]]"))

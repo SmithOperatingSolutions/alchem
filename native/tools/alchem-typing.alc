@@ -2310,11 +2310,18 @@ defmodule AlchemTyping do
   # A tuple or a list a call or a name gives, parts of which are of another
   # type than wanted and may be made it, {[v], rest} where {v, rest} is
   # wanted and v a union that holds [v]: taken apart and put together so
-  # (-2). Not one written there, whose parts are typed as they are wanted.
+  # (-2). Not one written there, whose parts are typed as they are wanted,
+  # nor where a form of a function is picked by its arguments' types.
   def parts_made(c: Ctx, e: AlchemJson.J, t: string, want: string): boolean do
     if tx(e, "Kind") in ["tuple", "list", "map", "literal"] or not same_built?(t, want) or String.starts_with?(t, "map[") or not concrete?(t) or not concrete?(want) do false else
       made = part_made(c, t, want, "t__", 0)
-      made != "" and present(c, e, "\u{1C}(fn(t__: \u{18}" <> t <> "\u{18}): \u{18}" <> want <> "\u{18} do " <> made <> " end).\u{1D}")
+      # (One of several plain types is taken for one of them only where the
+      # @spec of the function walked says so of what it gives.)
+      said = case Map.get(c.functions, c.current) do
+        some(fun) -> truth(fun, "Specced") and tx(fun, "Type") == want
+        none -> false
+      end
+      made != "" and (said or not String.contains?(made, "Kernel._switch_")) and present(c, e, "\u{1C}(fn(t__: \u{18}" <> t <> "\u{18}): \u{18}" <> want <> "\u{18} do " <> made <> " end).\u{1D}")
     end
   end
   # What makes x, of type t, one of type want, as the compiler is given it;
@@ -2418,7 +2425,7 @@ defmodule AlchemTyping do
               some({d, index}) ->
                 note_plain(c, e, d, index, tx(e, "Kind"))
                 ok({want, next})
-              none -> if parts_made(c, e, t, want) or message_taken(c, e, t, want, none_strings(), none_map(), tx(e, "Kind") == "name") != none do ok({want, next}) else fail(e, mismatch(c, shaped_given(c, e, want, t), want, t)) end
+              none -> if (not Map.has_key?(scope, "#exact") and parts_made(c, e, t, want)) or message_taken(c, e, t, want, none_strings(), none_map(), tx(e, "Kind") == "name") != none do ok({want, next}) else fail(e, mismatch(c, shaped_given(c, e, want, t), want, t)) end
             end
             end
             end
@@ -19761,9 +19768,12 @@ defmodule AlchemTyping do
   # parameter as what it is.
   def types_said(program: AlchemJson.J, names: map[string, list[string]], message: string): string do
     functions = its(program, "Functions")
-    last_line = fn(source: string): integer do Enum.reduce(functions, 0, fn fun, most -> if tx(fun, "Source") == source do max(most, num(fun, "Line")) else most end end) end
-    # (Those stand after the functions of their module.)
-    made = Enum.filter(its(program, "Types"), fn d -> truth(d, "Tagged") and Regex.match?(~r/_(result|item|arg|value)_*$/, tx(d, "Name")) and String.contains?(message, tx(d, "Name")) and num(d, "Line") > last_line.(tx(d, "Source")) end)
+    # (Those stand after the functions of their module, but for those the
+    # checker writes there too, __typed_LINE_COLUMN.)
+    last_line = fn(module: string): integer do
+      Enum.reduce(functions, 0, fn fun, most -> if tx(fun, "Module") == module and not String.starts_with?(local_name(fun), "__typed_") do max(most, num(fun, "Line")) else most end end)
+    end
+    made = Enum.filter(its(program, "Types"), fn d -> truth(d, "Tagged") and Regex.match?(~r/_(result|item|arg|value)_*$/, tx(d, "Name")) and String.contains?(message, tx(d, "Name")) and num(d, "Line") > last_line.(Enum.join(Enum.drop(String.split(tx(d, "Name"), "."), -1), ".")) end)
     shaped = Enum.reduce(made, message, fn d, sofar -> String.replace(sofar, tx(d, "Name"), "(" <> Enum.join(Enum.map(its(d, "Variants"), fn v -> variant_said(v) end), " | ") <> ")") end)
     variable = Regex.match?(~r/(expected|found|match|matches) [^:]*\b[af][0-9]+(_[0-9]+)?\b/, shaped) and not Regex.match?(~r/type variable/, shaped)
     if not variable do shaped else
