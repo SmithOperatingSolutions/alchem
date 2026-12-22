@@ -96,10 +96,12 @@ defmodule AlchemFormat do
     join(Enum.map(lines, fn line -> trim_spaces_end("# " <> line) <> "\n" <> pad end), "")
   end
 
-  # @doc text at the depth: as a heredoc, but a text that does not end its
-  # line, which was written as a string, stays a string, as Elixir's
-  # formatter keeps it.
-  def docstring(attribute: string, text: string, depth: integer): string do
+  # @doc text at the depth: as it was written where it is a heredoc or a
+  # sigil, as Elixir's formatter keeps it (@doc ~s and ~S), and else as a
+  # heredoc, but a text that does not end its line, which was written as a
+  # string, stays a string.
+  def docstring(attribute: string, text: string, written: string, depth: integer): string do
+    if text != "" and written != "" do indent(depth) <> "@" <> attribute <> " " <> heredoc(written, depth) <> "\n" else
     if text == "" do "" else
       if String.contains?(text, "\"\"\"") or not String.ends_with?(text, "\n") do indent(depth) <> "@" <> attribute <> " " <> String.replace(quote_text(text), "\#{", "\\\#{") <> "\n" else
         opener = if String.contains?(text, "\\") or String.contains?(text, "\#{") do "~S\"\"\"" else "\"\"\"" end
@@ -108,6 +110,7 @@ defmodule AlchemFormat do
         body = join(Enum.map(split(trim_suffix(text, "\n"), "\n"), fn line -> (if line == "" do "" else indent(depth) <> line end) <> "\n" end), "")
         indent(depth) <> "@" <> attribute <> " " <> opener <> "\n" <> body <> indent(depth) <> "\"\"\"\n"
       end
+    end
     end
   end
 
@@ -1740,7 +1743,7 @@ defmodule AlchemFormat do
     end
   end
   def module_text(p: AlchemJson.J): string do
-    head = remarks(lines_of(p, "Leading"), 0) <> "defmodule " <> tx(p, "Module") <> " do\n" <> remarks(note(p, "moduledoc"), 1) <> docstring("moduledoc", tx(p, "ModuleDoc"), 1)
+    head = remarks(lines_of(p, "Leading"), 0) <> "defmodule " <> tx(p, "Module") <> " do\n" <> remarks(note(p, "moduledoc"), 1) <> docstring("moduledoc", tx(p, "ModuleDoc"), tx(p, "ModuleDocWritten"), 1)
     imports = Enum.map(lines_of(p, "Imports"), fn path -> remarks(note(p, "import:" <> path), 1) <> "  import " <> quote_text(path) <> "\n" end)
     uses = Enum.map(its(p, "Uses"), fn use ->
       options = Enum.map(Enum.zip(lines_of(use, "Names"), its(use, "Values")), fn {name, value} -> ", " <> name <> ": " <> expr(value, 1) end)
@@ -1772,7 +1775,7 @@ defmodule AlchemFormat do
   end
 
   def type_text(p: AlchemJson.J, decl: AlchemJson.J): string do
-    lead = remarks(lines_of(decl, "Comments"), 1) <> docstring("typedoc", tx(decl, "Doc"), 1) <> remarks(note(p, line_key("documented:", decl)), 1)
+    lead = remarks(lines_of(decl, "Comments"), 1) <> docstring("typedoc", tx(decl, "Doc"), tx(decl, "DocWritten"), 1) <> remarks(note(p, line_key("documented:", decl)), 1)
     if tx(decl, "Kind") == "extern" do
       keyword = if truth(decl, "Shared") do "  extern shared type " else "  extern type " end
       lead <> keyword <> tx(decl, "Local") <> " = " <> quote_text(tx(decl, "Extern")) <> "\n"
@@ -1935,7 +1938,7 @@ defmodule AlchemFormat do
         inner = if block_name != "" do 1 else 0 end
         {described, open2} = open_describes(p, open1, Enum.drop(path, shared), [])
         d = length(open2) + 1 + inner
-        lead = Enum.map_join(its(f, "AboveTypes"), "", fn decl -> type_text(p, decl) end) <> remarks(lines_of(f, "Comments"), d) <> docstring("doc", tx(f, "Doc"), d) <> impl_marks(p, i, 0, d) <> remarks(note(p, line_key("documented:", f)), d)
+        lead = Enum.map_join(its(f, "AboveTypes"), "", fn decl -> type_text(p, decl) end) <> remarks(lines_of(f, "Comments"), d) <> docstring("doc", tx(f, "Doc"), tx(f, "DocWritten"), d) <> impl_marks(p, i, 0, d) <> remarks(note(p, line_key("documented:", f)), d)
         body = if present?(nested) do
           Enum.map_join(String.split(module_text(nested), "\n"), "\n", fn line -> if line == "" do "" else indent(d) <> line end end)
         else
