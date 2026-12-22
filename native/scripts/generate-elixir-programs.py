@@ -10,7 +10,8 @@ and NAME.exs, the same program as Elixir writes it. Elixir runs NAME.exs in
 an empty directory of its own, twice; what it prints on standard output is
 written to NAME.stdout, and a status other than 0 to NAME.status. A program
 whose output is not the same both times is refused: nothing compared may
-depend on the moment. With --check nothing is written: it ends 1 when a
+depend on the moment. So is one Elixir does not compile, unless
+harness/elixir_programs.py names it (REFUSED). With --check nothing is written: it ends 1 when a
 recording is not what this Elixir prints.
 
 The programs run in parallel. Without --check, a program is skipped when
@@ -32,6 +33,8 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[1]
 PROGRAMS = ROOT / 'tests/elixir'
 CACHE = ROOT / 'build/elixir-programs.json'
+sys.path.insert(0, str(ROOT / 'harness'))
+import elixir_programs
 
 
 def answer(elixir, script):
@@ -96,6 +99,9 @@ def main():
     unsteady = [f'{script.name} prints otherwise each time it is run: {differs(first, second)}' for script, first, second in results if first != second]
     if unsteady:
         raise SystemExit('\n'.join(unsteady))
+    never = elixir_programs.unrun({script.stem: first for script, first, _ in results})
+    if never:
+        raise SystemExit(f'Elixir does not run {", ".join(never)}: nothing is printed and the status is not 0')
     for script, first, _ in results:
         stdout, status = first
         recorded = recorded_of(script)

@@ -708,15 +708,28 @@ defmodule AlchemCommand do
     end
   end
 
-  def build_from(file: string, out: string, locked: boolean, origin: string): string do
+  # The bundle of a program with what the checker says of it. The checker
+  # reads packages from the cache and the bundler fetches those that are not
+  # there, so a program with one is checked once it is fetched (again): one
+  # the checker did not follow to its end is never compiled (#607).
+  def checked_bundle(file: string, locked: boolean, origin: string, again: boolean): tuple[tuple[integer, string], option[AlchemCheck.Problem], list[tuple[string, integer, integer, string, integer]]] do
     AlchemJson.mark("check<")
-    {found, made, sources} = AlchemCheck.load_typed(origin, File.cwd!())
+    {found, made, sources, followed} = AlchemCheck.load_typed(origin, File.cwd!())
     AlchemJson.mark("check>")
     # A test driver can differ from its source. Only reuse modules at
     # their original paths. Remote packages are read by the bundler.
     AlchemJson.mark("bundle<")
     bundled = bundle_sources(file, locked, 0, sources)
     AlchemJson.mark("bundle>")
+    if followed or elem(bundled, 0) != 0 do {bundled, found, made} else
+      if again do checked_bundle(file, locked, origin, false) else
+        {{1, AlchemGuide.shown(Path.expand(origin)) <> ": a package it imports is no longer in the package cache; run the command again"}, found, made}
+      end
+    end
+  end
+
+  def build_from(file: string, out: string, locked: boolean, origin: string): string do
+    {bundled, found, made} = checked_bundle(file, locked, origin, true)
     if elem(bundled, 0) != 0 do
       case found do
         some(problem) -> AlchemModules.said(problem.text)

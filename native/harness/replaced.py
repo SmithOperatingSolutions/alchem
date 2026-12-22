@@ -13,6 +13,10 @@ cannot have (nc_ours), so a program's module of any name beginning with
 Alchem is the program's: the last program has one named as the library's
 module of types was (issue #102).
 
+A program with such a module and its type is checked as any other (CHECKED):
+its library results are Elixir's, and what is wrong in it is said where it
+is.
+
     replaced.py --record PINNED   write replaced-cases.json from the pinned command line
 """
 from importlib.util import module_from_spec, spec_from_file_location
@@ -71,6 +75,20 @@ PROGRAMS = [
     }) for call in ('Sys.call(39, 0, 0, 0, 0, 0, 0)', 'Sys.peek(4194304)', 'HTTP._k()', 'TLS._hex("00")', 'Process._g()')],
 ]
 
+# For each of the four names, a module with a type of that name beside a main
+# that takes the library's tagged results, and one whose main is wrong.
+OWN = ['Version', 'OptionParser', 'DiskStore', 'WebSocket']
+
+
+def checked(name):
+    module = f'defmodule {name} do\n  struct {name} do\n    held: integer\n  end\n\n  def made(): {name} do %{name}{{held: 4}} end\nend\n'
+    main = f'defmodule Main do\n  import "own.alc"\n\n  def main() do\n    {{:ok, agent}} = Agent.start(fn -> {name}.made().held end)\n    IO.inspect(%s)\n  end\nend\n'
+    return [({'own.alc': module, 'main.alc': main % 'Agent.get(agent, fn n -> {n, Integer.parse("12x"), Date.from_iso8601("a")} end)'}, [0, '{4, {12, "x"}, {:error, :invalid_format}}\n', '']),
+            ({'own.alc': module, 'main.alc': main % 'String.length(Agent.get(agent, fn n -> n end))'}, [1, '', 'main.alc:6:55: expected string, found integer\n'])]
+
+
+CHECKED = [(name, files, gives) for name in OWN for files, gives in checked(name)]
+
 
 def run(command, files, pinned=False):
     """[status, output, message] of `command run main.alc` among the files."""
@@ -102,7 +120,10 @@ def verify(compiler):
         for (name, files), expected in zip(PROGRAMS, held):
             seen = run(alchem, files)
             assert seen == optioned(expected['gives']), (name, seen, expected['gives'])
-    print(f'replaced: {len(held)} programs give what the pinned command gives')
+        for name, files, gives in CHECKED:
+            seen = run(alchem, files)
+            assert seen == gives, (name, files['main.alc'], seen, gives)
+    print(f'replaced: {len(held)} programs give what the pinned command gives, and {len(CHECKED)} with a type of the name are checked')
 
 
 if __name__ == '__main__':

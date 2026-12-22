@@ -54,6 +54,20 @@ WRITTEN = {
     'values': 'two parameters of an untyped function compared with ==, given values of different types (same(1, nil))',
 }
 
+# The programs Elixir does not compile, and why: alchem must refuse them, at
+# a place in them. Any other recording of a failure that printed nothing is
+# a program that was never run, which every refusal of alchem's would match
+# (collection_elixir_values was one, for the 170 values it compares).
+REFUSED = {
+    'undefined_calls': 'a call of a function that no module has, in a function that is not called',
+}
+
+
+def unrun(answers):
+    """The programs of answers, name to (output, status), that ended before
+    they printed anything and are not of REFUSED."""
+    return sorted(name for name, (stdout, status) in answers.items() if status and not stdout and name not in REFUSED)
+
 
 # What follows NAME.alc's text in the NAME.exs of a program written once:
 # the one call of its main.
@@ -87,6 +101,8 @@ def compared(alchem, base, env=None, only=None, twice=None):
     assert programs, 'tests/elixir holds no program'
     assert set(WRITTEN) <= {p.stem for p in programs}, sorted(set(WRITTEN) - {p.stem for p in programs})
     programs = [p for p in programs if only is None or p.stem in only]
+    never = unrun({p.stem: (p.with_suffix('.stdout').read_bytes(), int(p.with_suffix('.status').read_text())) for p in programs if p.with_suffix('.status').exists()})
+    assert not never, f'{", ".join(never)}: Elixir did not run the program recorded; run it with elixir and see why'
     work_top = Path(base) / 'elixir-programs'
 
     def one(program):
@@ -116,6 +132,8 @@ def compared(alchem, base, env=None, only=None, twice=None):
         same = (ran.stdout, ran.returncode) == (expected, status)
         if program.stem in WRITTEN and same:
             failed.append((script.name, f'runs as Elixir writes it now: take {program.stem} out of WRITTEN'))
+        elif program.stem in REFUSED and (b'E_COMPILE' in ran.stderr or not re.search(rb'\.exs:\d+:\d+: ', ran.stderr)):
+            failed.append((script.name, 'is not refused at a place in it', ran.stderr.decode(errors='replace')[-2000:]))
         elif program.stem not in WRITTEN and not same:
             failed.append((script.name, ran.stdout.decode(errors='replace'), ran.returncode, ran.stderr.decode(errors='replace')[-2000:], expected.decode(errors='replace'), status))
         return failed
@@ -135,13 +153,15 @@ def examples():
     """What fails, tried with a stand-in alchem: a program and its script
     that print what Elixir printed pass; one that prints other fails, as
     does its script; a script of WRITTEN that prints what Elixir printed
-    fails, to be taken out of WRITTEN; and a program written once is run
-    as Elixir writes it, and as Alchem writes it too where both are asked."""
+    fails, to be taken out of WRITTEN; a program written once is run
+    as Elixir writes it, and as Alchem writes it too where both are asked;
+    and a recording of a program that never ran is found (unrun)."""
     programs = sorted(PROGRAMS.glob('*.alc'))
     plain = next(p.stem for p in programs if p.stem not in WRITTEN and not twin(p))
     once = next(p.stem for p in programs if twin(p))
     written = sorted(WRITTEN)[0]
     assert not any(twin(PROGRAMS / f'{stem}.alc') for stem in WRITTEN)
+    assert unrun({'a': (b'', 1), 'b': (b'x', 1), 'c': (b'', 0), sorted(REFUSED)[0]: (b'', 1)}) == ['a']
     assert CALLED.fullmatch('\n\nMain.main()\n') and CALLED.fullmatch('\nA.B.main()') and not CALLED.fullmatch('\nMain.main()\nMain.main()\n') and not CALLED.fullmatch('\nIO.puts(1)\nMain.main()\n') and not CALLED.fullmatch('')
 
     def answer(stem):
