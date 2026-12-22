@@ -139,11 +139,6 @@ defmodule Main do
     IO.inspect({is_bitstring(v), is_exception(v), is_integer(v), is_list(v), is_map(v)})
     IO.inspect({is_nil(v), is_number(v), is_pid(v), is_struct(v), is_tuple(v)})
 
-    v = Task.completed(1)
-    IO.inspect({is_atom(v), is_binary(v), is_boolean(v), is_float(v), is_function(v)})
-    IO.inspect({is_bitstring(v), is_exception(v), is_integer(v), is_list(v), is_map(v)})
-    IO.inspect({is_nil(v), is_number(v), is_pid(v), is_struct(v), is_tuple(v)})
-
     v =
       340_282_366_920_938_463_463_374_607_431_768_211_456..340_282_366_920_938_463_463_374_607_431_768_211_456
 
@@ -259,8 +254,6 @@ defmodule Main do
       x when is_struct(x) -> IO.puts("yes")
       _ -> IO.puts("no")
     end
-
-    v = Task.completed(1)
 
     case v do
       x when is_pid(x) -> IO.puts("yes")

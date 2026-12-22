@@ -11949,11 +11949,7 @@ defmodule AlchemTyping do
       ok({typ, f1}) ->
         {head, parts} = split(typ)
         if head != "fn" or length(parts) != 1 do fail(body, n <> " takes a function of no parameters, fn -> ... end; found " <> typ) else
-          # Where the program traps exits, a spawn_link's end comes as a
-          # message {:EXIT, pid, reason} (-38, Kernel._spawn_trapped).
-          trapped = n == "spawn_link" and Map.has_key?(c.names, "message:EXIT/2")
-          note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), if trapped do "Kernel._spawn_trapped" else "Kernel._" <> n end, -4))
-          if trapped do note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), "", -38)) end
+          note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), "Kernel._" <> n, -4))
           typed("pid[tuple[]]", f1)
         end
     end
@@ -13189,6 +13185,10 @@ defmodule AlchemTyping do
     if n == "Process.monitor" and m == "tuple[]" do
       note(c, Note.named("message:DOWN/4", ["integer", "atom", "pid[tuple[]]", "atom"]))
       note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), "", -35))
+    end
+    # (link and unlink of such a process give true, as Elixir's do.)
+    if (n == "Process.link" or n == "Process.unlink") and m == "tuple[]" do
+      note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), if n == "Process.link" do "Kernel._linked" else "Kernel._unlinked" end, -4))
     end
     true
   end
@@ -14846,7 +14846,7 @@ defmodule AlchemTyping do
           if tvar?(typ) do unknown_tested(e, n <> "(" <> arg_text(arg) <> ")", n) else
           # (A decoded value is what its text said: tested as it stands.)
           if typ == "JSON" and json_test?(n) and said_ok(c, e, "Kernel._json_" <> n) do typed("boolean", f1) else
-          if stream_test?(n, head) do fail(e, stream_tested(n)) else
+          if stream_test?(n, head) do fail(e, stream_tested(n, head)) else
           if head == "option" do maybe_tested(c, e, n, typ, f1) else
           if n == "is_nil" and (typ == "atom" or atoms) do
             note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), "", -11))
@@ -14875,18 +14875,19 @@ defmodule AlchemTyping do
   # The types that are structs in Elixir: those a module declares, and a
   # set, a pattern and a task, which are types of their own here.
   def built_struct?(c: Ctx, head: string): boolean do
-    head in ["set", "regex", "task"] or struct_type?(c, head)
+    head in ["set", "regex"] or struct_type?(c, head)
   end
   def json_test?(n: string): boolean do
     n in ["is_integer", "is_float", "is_number", "is_binary", "is_bitstring", "is_boolean", "is_atom", "is_nil", "is_list", "is_map"]
   end
   # A stream is a struct or a function in Elixir by which function made it
-  # (Stream.map, Stream.iterate), which its type does not say.
+  # (Stream.map, Stream.iterate), which its type does not say; a task is a
+  # struct of Task.async's and a pid of Task.start's.
   def stream_test?(n: string, head: string): boolean do
-    head == "stream" and n in ["is_map", "is_struct", "is_function"]
+    (head == "stream" and n in ["is_map", "is_struct", "is_function"]) or (head == "task" and n in ["is_map", "is_struct", "is_pid"])
   end
-  def stream_tested(n: string): string do
-    n <> " of a stream is not known here: Elixir's streams are structs or functions by the function that made them, Stream.map or Stream.iterate; take the values with Enum.to_list, or leave the test out"
+  def stream_tested(n: string, head: string): string do
+    if head == "task" do n <> " of a task is not known here: Elixir's Task.async gives a struct and its Task.start a pid, both of the type task here; leave the test out" else n <> " of a stream is not known here: Elixir's streams are structs or functions by the function that made them, Stream.map or Stream.iterate; take the values with Enum.to_list, or leave the test out" end
   end
   # Whether every value of a type passes a test, a type that says so by
   # itself (a value of another passes it never).
@@ -14969,7 +14970,7 @@ defmodule AlchemTyping do
       typed("boolean", f)
     else
     if union do fail(e, n <> " of an " <> typ <> " depends on its variant; test it in a case: x when " <> n <> "(x) -> ...") else
-    if stream_test?(n, head) do fail(e, stream_tested(n)) else
+    if stream_test?(n, head) do fail(e, stream_tested(n, head)) else
     if decoded != "" and said_ok(c, e, decoded) do typed("boolean", f) else
     if made == "" do note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), "false", -10)) else note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), made, -4)) end
     typed("boolean", f)

@@ -144,7 +144,7 @@
   end
 #: _new/2 needs _take/2
   def _new(g: integer, h: integer): integer do
-    p = Process._take(g, 400)
+    p = Process._take(g, 408)
     if h == 0 do
       n = Sys.peek(g + 24) + 1
       Sys.poke(g + 24, n)
@@ -444,7 +444,7 @@
   end
 # The links of p: one that traps exits gets an event, another is stopped
 # when p did not end well.
-#: _fl/4 needs _fells/1 _cancel/4 _event/5 _lcut/2
+#: _fl/4 needs _fells/1 _cancel/4 _linked_end/4 _lcut/2
   def _fl(g: integer, p: integer, r: integer, f: integer): integer do
     x = Sys.peek(p + 224)
     if x == 0 do 0 else
@@ -452,7 +452,7 @@
       Process._lcut(g, Sys.peek(x + 16))
       Process._lcut(g, x)
       if Sys.peek(o + 376) == 0 do
-        if Sys.peek(o + 312) == 1 do Process._event(g, o, 0, Sys.peek(p + 40), r) else
+        if Sys.peek(o + 312) == 1 do Process._linked_end(g, o, p, r) else
           if Process._fells(r) == 1 do
             s: string = Process.__any(r)
             Process._cancel(g, o, Process.__word("linked: " <> s), f)
@@ -460,6 +460,21 @@
         end
       end
       Process._fl(g, p, r, f)
+    end
+  end
+# Process o, which traps exits, is linked to p, which ended for the reason r:
+# a message where o's word 400 holds the function that makes it one of the
+# program's (Elixir's {:EXIT, pid, reason}, Kernel._trapping), sent by a
+# process of its own, since a mailbox may be full; else an event.
+#: _linked_end/4 needs _event/5 _g/0 _go/2 _send/4
+  def _linked_end(g: integer, o: integer, p: integer, r: integer): integer do
+    m = Sys.peek(o + 400)
+    if m == 0 do Process._event(g, o, 0, Sys.peek(p + 40), r) else
+      make: fn[pid[tuple[]], string, integer] = Process.__any(m)
+      from: pid[tuple[]] = %pid{at: p}
+      why: string = Process.__any(r)
+      v: fn[integer] = fn(): integer do Process._send(Process._g(), o, make(from, why), -1) end
+      Process._go(g, Process.__word(v))
     end
   end
 # Process p is over, with the reason r and the failure text f (0: none).
@@ -741,12 +756,12 @@
       if ms == 0 do 0 else Process._join(g, Sys.peek(g), q, Process._due(g, ms)) end
     end
   end
-#: _link/3 needs _fells/1 _cancel/4 _event/5 _lhas/4 _pair/3
+#: _link/3 needs _fells/1 _cancel/4 _linked_end/4 _lhas/4 _pair/3
   def _link(g: integer, c: integer, q: integer): integer do
     if q == c do 0 else
       if Sys.peek(q + 376) == 1 do
         r = Sys.peek(q + 160)
-        if Sys.peek(c + 312) == 1 do Process._event(g, c, 0, Sys.peek(q + 40), r) else
+        if Sys.peek(c + 312) == 1 do Process._linked_end(g, c, q, r) else
           if Process._fells(r) == 1 do
             s: string = Process.__any(r)
             Process._cancel(g, c, Process.__word("linked: " <> s), Sys.peek(q + 168))
@@ -1083,6 +1098,18 @@
     Process._cancel(g, q, Process.__word("shutdown"), 0)
     ok
   end
+# The same for the reason why, which reaches a caller that traps exits
+# through their link, as any end of a process linked to it does.
+#: _halt_as/2 needs _cancel/4 _check/1 _g/0 _halt/1
+  def _halt_as(q: integer, why: string): boolean do
+    g = Process._g()
+    Process._check(g)
+    if Sys.peek(Sys.peek(g) + 312) != 1 do Process._halt(q) else
+      ok = Sys.peek(q + 56) + Sys.peek(q + 376) == 0
+      Process._cancel(g, q, Process.__word(why), 0)
+      ok
+    end
+  end
 #: _reason/1
   def _reason(q: integer): string do
     Process.__any(Sys.peek(q + 160))
@@ -1375,11 +1402,11 @@
     if h.at == Sys.peek(g) do raise("cannot await self") end
     if Process._joined(g, h.at, ms) == 1 do {true, Process.__any(Sys.peek(h.at + 160))} else {false, ""} end
   end
-#: stop/1 needs _halt/1 _home/1
+#: stop/1 needs _halt_as/2 _home/1
   def stop(h: pid[t]): boolean do
     if Process.__word(h) == 0 or h.at == 0 do raise("invalid or foreign PID") end
     Process._home(h.at)
-    Process._halt(h.at)
+    Process._halt_as(h.at, "shutdown")
   end
 #: crash/1
   def crash(r: string): integer do
@@ -1399,6 +1426,19 @@
         Process._push(g, c + 216, n, q, 0)
       end
       n
+    end
+  end
+# The caller's monitor of the reference n, whatever it watches, is let go:
+# no event comes of it (one that came already stays).
+#: _unwatch/1 needs _drop/3 _g/0 _has/2
+  def _unwatch(n: integer): integer do
+    g = Process._g()
+    c = Sys.peek(g)
+    x = Process._has(c + 216, n)
+    if x == 0 do 0 else
+      q = Sys.peek(x + 16)
+      Process._drop(g, c + 216, n)
+      Process._drop(g, q + 208, n)
     end
   end
 #: demonitor/2 needs _check/1 _drop/3 _far/3 _g/0 _has/2 _unevent/5

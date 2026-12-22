@@ -1872,29 +1872,28 @@ defmodule AlchemTagged do
     key = Enum.at(AlchemJson.items_of(AlchemJson.get(first, "Args")), 0, AlchemJson.J.null)
     text(options, "Kind") == "list" and length(items) == 1 and text(AlchemJson.get(key, "Value"), "Text") == "label"
   end
-  # Elixir's Process.flag(:trap_exit, v) (-37): Process.trap_exits(v); and
-  # where the program traps exits a spawn_link (-38, named
-  # Kernel._spawn_trapped by its -4) is given the function that makes the
-  # message {:EXIT, pid, reason} of the program's messages.
+  # Elixir's Process.flag(:trap_exit, v) (-37): Kernel._trapping(v, the
+  # function that makes {:EXIT, pid, reason} one of the program's messages);
+  # Process.exit in such a program (-38, named Kernel._exit_trapped by its
+  # -4) is given that function too.
   def trap_edits(text: string, starts: map[integer, integer], tree: AlchemJson.J, exprs: list[tuple[integer, integer, string, integer, integer, integer, integer]], noted: list[tuple[string, integer, integer, string, integer]]): list[Edit] do
     message = "AlchemMessages.Message__tagged"
     Enum.flat_map(noted, fn {_, line, column, _, fields} ->
       at = offset(text, starts, line, column)
-      if fields == -37 do
-        case found_named(tree, line, column, "Process.flag") do
-          some(call) ->
-            value = Enum.at(AlchemJson.items_of(AlchemJson.get(call, "Args")), 1, AlchemJson.J.null)
-            from = offset(text, starts, number(value, "Line"), number(value, "Column"))
-            if at < 0 or from < at do [] else [%Edit{start: at, stop: from, text: "Process.trap_exits("}] end
-          none -> []
-        end
-      else
-        ended = case Enum.find(exprs, fn {l, c, k, _, _, _, _} -> l == line and c == column and k == "call" end) do
-          some({_, _, _, l1, c1, l2, c2}) -> trimmed_end(text, offset(text, starts, l1, c1), if l2 == 0 do byte_size(text) else offset(text, starts, l2, c2) end)
-          none -> -1
-        end
-        if ended < 1 or AlchemLexer.byte(text, ended - 1) != 41 do [] else
-          [%Edit{start: ended - 1, stop: ended - 1, text: ", fn(p__: pid[tuple[]], why__: atom): " <> message <> " do " <> message <> "." <> variant_name("EXIT", 2) <> "(p__, why__) end"}]
+      ended = case Enum.find(exprs, fn {l, c, k, _, _, _, _} -> l == line and c == column and k == "call" end) do
+        some({_, _, _, l1, c1, l2, c2}) -> trimmed_end(text, offset(text, starts, l1, c1), if l2 == 0 do byte_size(text) else offset(text, starts, l2, c2) end)
+        none -> -1
+      end
+      made = %Edit{start: ended - 1, stop: ended - 1, text: ", fn(p__: pid[tuple[]], why__: atom): " <> message <> " do " <> message <> "." <> variant_name("EXIT", 2) <> "(p__, why__) end"}
+      if at < 0 or ended < 1 or AlchemLexer.byte(text, ended - 1) != 41 do [] else
+        if fields != -37 do [made] else
+          case found_named(tree, line, column, "Process.flag") do
+            some(call) ->
+              value = Enum.at(AlchemJson.items_of(AlchemJson.get(call, "Args")), 1, AlchemJson.J.null)
+              from = offset(text, starts, number(value, "Line"), number(value, "Column"))
+              if from < at do [] else [%Edit{start: at, stop: from, text: "Kernel._trapping("}, made] end
+            none -> []
+          end
         end
       end
     end)

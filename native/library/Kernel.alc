@@ -174,9 +174,10 @@
   end
 # Process.demonitor(ref), as Elixir's: the monitor's message does not come.
 # The references let go are kept in the state block's word 136.
-#: _demonitor/1 needs Sys.state/0 _refs/1
+#: _demonitor/1 needs Process._unwatch/1 Sys.state/0 _refs/1
   def _demonitor(ref: integer): boolean do
     s = Sys.state()
+    Process._unwatch(ref)
     Sys.poke(s + 136, Process.__word([ref | Kernel._refs(Sys.peek(s + 136))]))
     true
   end
@@ -188,19 +189,31 @@
   def _refs(w: integer): list[integer] do
     if w == 0 do [] else Process.__any(w) end
   end
-# spawn_link where the caller traps exits, as Elixir's: once the process
-# has ended, a {:EXIT, pid, reason} message to the caller while it traps
-# exits, exited making it of the program's messages. (An end it does not
-# trap stops the caller, as links do.)
-#: _spawn_trapped/2 needs _spawned/2 _self/0 _send/2 _spawn/1 _traps/1 Process.await/2
-  def _spawn_trapped(f: fn[a], exited: fn[pid[tuple[]], atom, m]): pid[tuple[]] do
-    me = Kernel._self()
-    p = Kernel._spawned(f, true)
-    Kernel._spawn(fn ->
-      {_, why} = Process.await(p, -1)
-      if Kernel._traps(me) do Kernel._send(me, exited(p, String.to_atom(why))) end
-    end)
-    p
+# Process.flag(:trap_exit, v), as Elixir's: a process linked to the caller
+# that ends is then a {:EXIT, pid, reason} message to it, exited making it
+# of the program's messages (Process._linked_end).
+#: _trapping/2 needs Process.trap_exits/1 _running/0
+  def _trapping(v: boolean, exited: fn[pid[tuple[]], atom, m]): boolean do
+    before = Process.trap_exits(v)
+    Sys.poke(Kernel._running() + 400, Process.__word(exited))
+    before
+  end
+# Process.link(pid) of a process of Elixir's messages, as Elixir's: true;
+# of one that is over, an ErlangError, or its {:EXIT, pid, :noproc} where the
+# caller traps exits.
+#: _linked/1 needs Process.link/1 Process.alive/1 Process._g/0 Process._linked_end/4 Kernel._carrying/2 _running/0
+  def _linked(p: pid[tuple[]]): boolean do
+    if Process.alive(p) do Process.link(p) or true else
+      if Sys.peek(Kernel._running() + 312) != 1 do raise(Kernel._carrying("ErlangError", "Erlang error: :noproc")) end
+      Process._linked_end(Process._g(), Kernel._running(), p.at, Process.__word("noproc"))
+      true
+    end
+  end
+# Process.unlink(pid), as Elixir's: true, linked or not.
+#: _unlinked/1 needs Process.unlink/1
+  def _unlinked(p: pid[tuple[]]): boolean do
+    Process.unlink(p)
+    true
   end
 # Elixir's Process.exit(pid, reason) where the program traps exits: a
 # process that traps them is sent {:EXIT, from, reason} (exited making it
@@ -467,7 +480,7 @@
 #: _switch_type/2 needs _switch_type/2 _switch_in/2
   def _switch_type(o: list[tuple[atom, list[tuple[atom, atom]]]], name: atom): atom do
     if o == [] do :none else
-      found = if elem(hd(o), 0) == :aliases do :none else Kernel._switch_in(elem(hd(o), 1), name) end
+      found = if elem(hd(o), 0) in [:strict, :switches] do Kernel._switch_in(elem(hd(o), 1), name) else :none end
       if found == :none do Kernel._switch_type(tl(o), name) else found end
     end
   end
@@ -742,7 +755,7 @@
   def _switch_options(o: list[tuple[atom, list[tuple[atom, atom]]]]): integer do
     if Enum.any?(o, fn e -> elem(e, 0) == :strict end) and Enum.any?(o, fn e -> elem(e, 0) == :switches end) do raise(Kernel._carrying("ArgumentError", ":switches and :strict cannot be given together")) end
     Enum.each(o, fn e ->
-      if elem(e, 0) != :aliases do
+      if elem(e, 0) in [:strict, :switches] do
         Enum.each(elem(e, 1), fn q -> if not (elem(q, 1) in [:boolean, :string, :integer, :float, :count, :keep]) do raise(Kernel._carrying("ArgumentError", "invalid switch types/modifiers: " <> inspect(elem(q, 1)))) end end)
       end
     end)
