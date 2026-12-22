@@ -117,6 +117,8 @@ def digest(line, path):
     return hashlib.sha256(line.replace(json.dumps(str(path)).encode(), b'"FILE"', 1)).hexdigest()
 
 
+# Of the formatted texts, one in SECOND is formatted again on a pull request.
+SECOND = 4
 DUMPS = ('lexer-dump', 'parser-dump', 'format-dump', 'module-dump')
 
 
@@ -341,9 +343,15 @@ def verify(compiler, part=None):
                         once.write_text(text, encoding='utf8', errors='surrogateescape')
                         by_text[text] = once
                     again.append((path, by_text[text]))
-            twice = list(by_text.values())
-            # Every distinct result needs one independent second pass.
-            assert len(twice) == len({path.read_bytes() for path in twice})
+            # Every distinct result needs one independent second pass: all of
+            # them in the nightly and requested runs, and one in SECOND on a
+            # pull request, where the job "Formatter round trips"
+            # (harness/check_format.py) formats every program twice.
+            distinct = list(by_text.values())
+            assert len(distinct) == len({path.read_bytes() for path in distinct})
+            twice = distinct if os.environ.get('ALCHEM_EVERY_GATE') else distinct[::SECOND]
+            looked_at = set(twice)
+            again = [(path, once) for path, once in again if once in looked_at]
             trees2, formats2 = dumped(base, twice, ('parser-dump', 'format-dump'))
             unkept = []
             for path, once in again:
