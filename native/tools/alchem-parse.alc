@@ -4411,7 +4411,7 @@ end
   def spec_through(p: P, depth: integer, line: integer, before: string): P do
     t = peek(p)
     if t.kind == "EOF" or (depth == 0 and t.line > line and before != "::") do p else
-      opened = if t.text in ["(", "[", "{", "<<"] do 1 else if t.text in [")", "]", "}", ">>"] do -1 else 0 end end
+      opened = if t.text in ["(", "[", "{", "<<", "%{"] do 1 else if t.text in [")", "]", "}", ">>"] do -1 else 0 end end
       spec_through(adv(p), depth + opened, t.line, if t.kind == ":" and before == ":" do "::" else t.kind end)
     end
   end
@@ -4423,7 +4423,184 @@ end
     params = if ahead(p, 1).kind == "(" do spec_params(adv_n(p, 2), []) else {[], p} end
     {types, after} = params
     result = if peek(after).kind == ":" and ahead(after, 1).kind == ":" do spec_one(adv_n(after, 2), ["EOF"]) else "" end
-    obj([{"Name", s(name.text)}, {"Params", made_strs(types)}, {"Result", s(result)}, {"Line", n(name.line)}])
+    obj([{"Name", s(name.text)}, {"Params", made_strs(types)}, {"Result", s(result)}, {"Line", n(name.line)},
+      # What it says in Elixir's words of types: used where inference finds
+      # none (AlchemTyping.specs_used).
+      {"FullParams", made_strs(if ahead(p, 1).kind == "(" do spec_written(adv_n(p, 2), []) else [] end)}, {"FullResult", s(if peek(after).kind == ":" and ahead(after, 1).kind == ":" do spec_result(adv_n(after, 2)) else "" end)}])
+  end
+  # The types of a @spec's parameters, name :: type or a type alone, each as
+  # spec_union has it, "" for one that is not told.
+  def spec_written(p: P, done: list[string]): list[string] do
+    if peek(p).kind == ")" or peek(p).kind == "EOF" do done else
+      at = if peek(p).kind == "identifier" and ahead(p, 1).kind == ":" and ahead(p, 2).kind == ":" do adv_n(p, 3) else p end
+      {typ, after} = spec_union(at, [])
+      past = spec_skip(p, 0)
+      told = if peek(after).kind in [",", ")"] and peek(after).line == peek(past).line and peek(after).column == peek(past).column do typ else "" end
+      if peek(past).kind == "," do spec_written(adv(past), done ++ [told]) else done ++ [told] end
+    end
+  end
+  def spec_result(p: P): string do
+    {typ, after} = spec_union(p, [])
+    next = peek(after)
+    if next.kind == "EOF" or next.line > after.last.line or next.text == "when" do typ else "" end
+  end
+  # A type of a @spec, or several with | between them: the type that holds
+  # each. One that is a union of tuples of a tag is said by its shapes, "|"
+  # and them; an atom and a tuple of a tag alone by its own, :ok and
+  # {:ok, integer}. "" where it says no one type (any(), map()).
+  def spec_union(p: P, done: list[string]): tuple[string, P] do
+    {one, p1} = spec_term(p)
+    if one == "" do {"", p1} else
+      if peek(p1).text == "|" do spec_union(adv(p1), done ++ [one]) else {spec_joined(done ++ [one]), p1} end
+    end
+  end
+  def spec_joined(given: list[string]): string do
+    shapes = Enum.uniq(given)
+    others = Enum.filter(shapes, fn sh -> sh != "nil" end)
+    types = Enum.uniq(Enum.map(others, fn sh -> spec_type(sh) end))
+    tagged = Enum.any?(others, fn sh -> String.starts_with?(sh, "{") end)
+    ok_side = Enum.filter(shapes, fn sh -> String.starts_with?(sh, "{:ok, ") and spec_single?(sh) end)
+    error_side = Enum.filter(shapes, fn sh -> String.starts_with?(sh, "{:error, ") and spec_single?(sh) end)
+    if length(shapes) == 1 do hd(shapes) else
+    if Enum.any?(shapes, fn sh -> String.starts_with?(sh, "|") end) do "" else
+    if length(shapes) == 2 and length(ok_side) == 1 and length(error_side) == 1 do "result[" <> spec_second(hd(ok_side)) <> "," <> spec_second(hd(error_side)) <> "]" else
+    if tagged do "|" <> Enum.join(shapes, " | ") else
+    if length(types) == 1 do (if length(others) == length(shapes) do hd(types) else (if hd(types) == "atom" do "atom" else "option[" <> hd(types) <> "]" end) end) else
+    if length(others) < length(shapes) do "" else
+    if Enum.all?(types, fn t -> t in ["atom", "boolean"] end) do "atom" else
+    if Enum.all?(types, fn t -> t in ["integer", "float", "string", "boolean", "atom", "Binary.switch"] end) do "Binary.switch" else "" end
+    end
+    end
+    end
+    end
+    end
+    end
+    end
+  end
+  # Whether a shape is a tag and one value.
+  def spec_single?(sh: string): boolean do length(elem(AlchemTypeNames.split_type("tuple[" <> spec_second(sh) <> "]"), 1)) == 1 end
+  def spec_second(sh: string): string do
+    at = AlchemLexer.index_of(sh, 0, 44)
+    AlchemLexer.part(sh, at + 2, byte_size(sh) - 1)
+  end
+  # The type of a shape: atom of :ok, tuple[atom,integer] of {:ok, integer}.
+  def spec_type(sh: string): string do
+    if String.starts_with?(sh, "|") do "" else
+      if String.starts_with?(sh, ":") or sh == "nil" do "atom" else
+        if not String.starts_with?(sh, "{") do sh else
+          "tuple[atom," <> String.replace(spec_second(sh), ", ", ",") <> "]"
+        end
+      end
+    end
+  end
+  # Types with a comma between them to the token that closes them, each a
+  # whole type; [""] where one is not told.
+  def spec_items(p: P, close: string, done: list[string]): tuple[list[string], P] do
+    if peek(p).text == close do {done, adv(p)} else
+      if peek(p).text == "..." do spec_items(adv(p), close, done) else
+        {one, p1} = spec_union(p, [])
+        if one == "" or String.starts_with?(one, "|") do {[""], p1} else
+          if peek(p1).kind == "," do spec_items(adv(p1), close, done ++ [one]) else
+            if peek(p1).text == close do {done ++ [one], adv(p1)} else {[""], p1} end
+          end
+        end
+      end
+    end
+  end
+  def spec_term(p: P): tuple[string, P] do
+    t = peek(p)
+    p1 = adv(p)
+    case t.kind do
+      "atom" -> {":" <> t.text, p1}
+      "integer" -> {"integer", if peek(p1).text == ".." do adv_n(p1, 2) else p1 end}
+      "{" ->
+        {found, p2} = spec_items(p1, "}", [])
+        types = Enum.map(found, fn sh -> spec_type(sh) end)
+        if "" in types or found == [] do {"", p2} else
+          if String.starts_with?(hd(found), ":") and length(found) > 1 do {"{" <> Enum.join([hd(found) | tl(types)], ", ") <> "}", p2} else {"tuple[" <> Enum.join(types, ",") <> "]", p2} end
+        end
+      "[" ->
+        keyed = peek(p1).kind == "identifier" and ahead(p1, 1).kind == ":"
+        {found, p2} = if keyed do {[""], p1} else spec_items(p1, "]", []) end
+        if length(found) != 1 or hd(found) == "" do {"", p2} else {"list[" <> spec_type(hd(found)) <> "]", p2} end
+      "%{" -> spec_map(p1)
+      "(" -> spec_function(p1, [])
+      "identifier" -> spec_named(p, t, p1)
+      _ -> {"", p1}
+    end
+  end
+  # %{key => value} of one pair of types; %{name: type}, a record's.
+  def spec_map(p: P): tuple[string, P] do
+    if peek(p).kind == "identifier" and ahead(p, 1).kind == ":" do {"", p} else
+      wrapped = peek(p).text in ["optional", "required"] and ahead(p, 1).kind == "("
+      {key, p1} = spec_union(if wrapped do adv_n(p, 2) else p end, [])
+      p2 = if wrapped and peek(p1).kind == ")" do adv(p1) else p1 end
+      if key == "" or peek(p2).text != "=>" do {"", p2} else
+        {value, p3} = spec_union(adv(p2), [])
+        if value == "" or String.starts_with?(value, "|") or String.starts_with?(key, "|") or peek(p3).kind != "}" do {"", p3} else {"map[" <> spec_type(key) <> "," <> spec_type(value) <> "]", adv(p3)} end
+      end
+    end
+  end
+  # (integer(), integer() -> integer()), or a type in parentheses.
+  def spec_function(p: P, done: list[string]): tuple[string, P] do
+    if peek(p).text == "->" do
+      {result, p1} = spec_union(adv(p), [])
+      if result == "" or String.starts_with?(result, "|") or peek(p1).kind != ")" do {"", p1} else {"fn[" <> Enum.join(done ++ [spec_type(result)], ",") <> "]", adv(p1)} end
+    else
+      {one, p1} = spec_union(p, [])
+      if one == "" do {"", p1} else
+        if done == [] and peek(p1).kind == ")" do {one, adv(p1)} else
+          if String.starts_with?(one, "|") do {"", p1} else
+            if peek(p1).kind == "," do spec_function(adv(p1), done ++ [spec_type(one)]) else
+              if peek(p1).text == "->" do spec_function(p1, done ++ [spec_type(one)]) else {"", p1} end
+            end
+          end
+        end
+      end
+    end
+  end
+  def spec_named(p: P, t: AlchemLexer.Token, p1: P): tuple[string, P] do
+    called = peek(p1).kind == "("
+    empty = called and ahead(p1, 1).kind == ")"
+    past = if empty do adv_n(p1, 2) else p1 end
+    if t.text == "nil" do {"nil", p1} else
+    if t.text in ["true", "false"] do {"boolean", p1} else
+    if empty or not called do
+      told = case t.text do
+        "number" -> "Binary.switch"
+        "charlist" -> "list[integer]"
+        "byte" -> "integer"
+        "char" -> "integer"
+        "arity" -> "integer"
+        "Range.t" -> "Range"
+        _ -> ""
+      end
+      if told != "" do {told, past} else
+        if t.text in spec_vague() do {"", past} else
+          case type_name(p) do
+            ok({typ, p2}) -> {typ, p2}
+            error(_) -> {"", past}
+          end
+        end
+      end
+    else
+      {found, p2} = spec_items(adv(p1), ")", [])
+      held = if length(found) == 1 do spec_type(hd(found)) else "" end
+      made = case t.text do
+        "list" -> "list[" <> held <> "]"
+        "nonempty_list" -> "list[" <> held <> "]"
+        "keyword" -> "list[tuple[atom," <> held <> "]]"
+        "MapSet.t" -> "set[" <> held <> "]"
+        _ -> ""
+      end
+      {if held == "" do "" else made end, p2}
+    end
+    end
+    end
+  end
+  # Elixir's types that name no one type here.
+  def spec_vague(): list[string] do
+    ["number", "charlist", "byte", "char", "arity", "any", "term", "map", "list", "keyword", "tuple", "struct", "fun", "function", "iodata", "iolist", "bitstring", "timeout", "node", "port", "identifier", "mfa", "no_return", "none", "nonempty_list", "maybe_improper_list", "nonempty_maybe_improper_list", "nonempty_charlist", "nonempty_binary", "nonempty_bitstring", "as_boolean", "MapSet.t", "Enumerable.t", "Access.t", "Exception.t", "Range.t"]
   end
   def spec_params(p: P, done: list[string]): tuple[list[string], P] do
     if peek(p).kind == ")" do {done, adv(p)} else
@@ -4435,7 +4612,7 @@ end
   # One type where a following token is one of ends, "" otherwise.
   def spec_one(p: P, ends: list[string]): string do
     case type_name(p) do
-      ok({typ, p1}) -> if peek(p1).kind in ends or (ends == ["EOF"] and (peek(p1).line > peek(p).line or peek(p1).kind == "EOF")) do typ else "" end
+      ok({typ, p1}) -> if peek(p1).kind in ends or (ends == ["EOF"] and (peek(p1).line > peek(p).line or peek(p1).kind == "EOF")) do (if Enum.any?(String.split(String.replace(String.replace(typ, "[", ","), "]", ","), ","), fn w -> (w in spec_vague() and w != "list") or String.starts_with?(w, "AlchemRecords.") end) do "" else typ end) else "" end
       error(_) -> ""
     end
   end
@@ -4443,7 +4620,7 @@ end
   def spec_skip(p: P, depth: integer): P do
     t = peek(p)
     if t.kind == "EOF" or (depth == 0 and t.kind in [",", ")"]) do p else
-      opened = if t.text in ["(", "[", "{", "<<"] do 1 else if t.text in [")", "]", "}", ">>"] do -1 else 0 end end
+      opened = if t.text in ["(", "[", "{", "<<", "%{"] do 1 else if t.text in [")", "]", "}", ">>"] do -1 else 0 end end
       spec_skip(adv(p), depth + opened)
     end
   end
@@ -4463,8 +4640,10 @@ end
     types = Enum.map(items(sp, "Params"), fn j -> AlchemJson.text_of(j) end)
     params = Enum.map(Enum.zip(items(f, "Params"), types), fn {q, typ} -> if text(q, "Type") == "" and typ != "" do added(q, [{"Type", s(typ)}, {"Inferred", b(true)}]) else q end end)
     result = text(sp, "Result")
-    typed = if result != "" and text(f, "Type") in ["", "void"] do [{"Type", s(result)}, {"InferredType", b(true)}] else [] end
-    added(f, [{"Params", AlchemJson.J.list(params)}] ++ typed)
+    typed = if result != "" and text(f, "Type") in ["", "void"] do [{"Type", s(result)}, {"InferredType", b(true)}, {"Specced", b(true)}] else [] end
+    said = Enum.map(items(sp, "FullParams"), fn j -> AlchemJson.text_of(j) end) ++ [text(sp, "FullResult")]
+    full = if Enum.any?(said, fn w -> w != "" end) do [{"SpecFull", made_strs(said)}] else [] end
+    added(f, [{"Params", AlchemJson.J.list(params)}] ++ typed ++ full)
   end
   def spec_mark(p: P, m: M, doc: list[string], keyword: AlchemLexer.Token): result[tuple[M, P], string] do
     {above, p1, m1} = above_mark(p, m, doc, keyword)
@@ -4630,8 +4809,10 @@ end
   end
   # One alternative read: a tag listed again with as many values is
   # refused, and one listed with another size is another variant.
-  def tagged_alternative(p: P, decl: AlchemJson.J, attribute: string, name: string, done: list[AlchemJson.J], at: AlchemLexer.Token, tag: string, fields: list[AlchemJson.J]): result[tuple[AlchemJson.J, P], string] do
+  def tagged_alternative(p: P, decl: AlchemJson.J, attribute: string, name: string, done: list[AlchemJson.J], at: AlchemLexer.Token, spelled: string, fields: list[AlchemJson.J]): result[tuple[AlchemJson.J, P], string] do
     arity = length(fields)
+    # (:end, a word of the language, by its name, as a value's is.)
+    tag = if p.keep do spelled else atom_text(spelled) end
     same = Enum.filter(done, fn v -> text(v, "Tag") == tag end)
     if Enum.any?(same, fn v -> length(items(v, "Fields")) == arity end) do
       written = if arity == 0 do ":" <> tag else "{:" <> tag <> String.duplicate(", _", arity) <> "}" end

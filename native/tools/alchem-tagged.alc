@@ -39,10 +39,10 @@ defmodule AlchemTagged do
       # (And the default a head of the function's clauses gives.)
       ["param", typ, given] ->
         stop = param_end(text, at, 0)
-        if at < 0 or stop < 0 do [] else [%Edit{start: stop, stop: stop, text: ": " <> compiled_type(typ, module, tables) <> " \\\\ " <> given}] end
+        if at < 0 or stop < 0 do [] else [%Edit{start: stop, stop: stop, text: unnamed(text, at, stop) <> ": " <> compiled_type(typ, module, tables) <> " \\\\ " <> given}] end
       ["default", given] ->
         stop = param_end(text, at, 0)
-        if at < 0 or stop < 0 do [] else [%Edit{start: stop, stop: stop, text: " \\\\ " <> given}] end
+        if at < 0 or stop < 0 do [] else [%Edit{start: stop, stop: stop, text: unnamed(text, at, stop) <> " \\\\ " <> given}] end
       ["result", typ] ->
         # (A protocol's function is placed at its def.)
         open = name_end(text, if AlchemLexer.starts?(text, at, "def ") do at + 4 else at end)
@@ -57,6 +57,8 @@ defmodule AlchemTagged do
       _ -> []
     end
   end
+  # What makes _ a name, _d__, as only a named parameter has a default.
+  def unnamed(text: string, at: integer, stop: integer): string do if AlchemLexer.part(text, at, stop) == "_" do "d__" else "" end end
   # The functions of no value ("void"): each gives {}, written after its
   # head and before its end. The text's tokens are read once and walked with
   # the functions, in their order.
@@ -118,7 +120,12 @@ defmodule AlchemTagged do
   # (AlchemGenServer.probe_types): each parameter's after its pattern, and
   # the unions they name on lines of their own before the module's last
   # line, last.
-  def probe_typed(text: string, written: list[tuple[integer, integer, string]], unions: list[string], last: integer): string do
+  def probe_typed(given: string, written: list[tuple[integer, integer, string]], unions: list[string], last: integer): string do
+    text = coded(given)
+    made = probe_placed(text, written, unions, last)
+    if made == text do given else made end
+  end
+  def probe_placed(text: string, written: list[tuple[integer, integer, string]], unions: list[string], last: integer): string do
     starts = line_starts(text)
     edits = Enum.flat_map(written, fn {line, column, typ} ->
       at = offset(text, starts, line, column)
@@ -140,9 +147,16 @@ defmodule AlchemTagged do
   # its own before the module's last line, last, and the type where it is
   # taken, after the parameters of the function at at (result) or after
   # the name bound at at (list, a list of it).
-  def shape_typed(text: string, line: integer, column: integer, kind: string, name: string, union: string, last: integer): string do
+  # (Its characters' codes written with a quote or a bracket as numbers:
+  # coded.)
+  def shape_typed(given: string, line: integer, column: integer, kind: string, name: string, union: string, last: integer): string do
+    text = coded(given)
+    made = shape_placed(text, line, column, kind, name, union, last)
+    if made == text do given else made end
+  end
+  def shape_placed(text: string, line: integer, column: integer, kind: string, name: string, union: string, last: integer): string do
     if kind == "value" do value_typed(text, line, column, name, union, last) else
-      if kind == "param" do param_typed(text, name, union, last) else shape_bound(text, line, column, kind, name, union, last) end
+      if kind == "param" or kind == "item" do param_typed(text, name, union, last) else shape_bound(text, line, column, kind, name, union, last) end
     end
   end
   # A map written where no type is expected (value): given to a function
@@ -167,8 +181,9 @@ defmodule AlchemTagged do
       applied(text, [%Edit{start: ending, stop: ending, text: made}, %Edit{start: closed, stop: closed, text: ")"}, %Edit{start: at, stop: at, text: helper <> "("}])
     end
   end
-  # The union of the shapes a function's clauses take (param): its @type
-  # alone, which types the parameter where the function is called.
+  # The union of the shapes a function's clauses take (param), or of those
+  # put onto a list it is given (item): its @type alone, which types the
+  # parameter where the function is called.
   def param_typed(text: string, name: string, union: string, last: integer): string do
     ending = if last < 1 do -1 else offset(text, line_starts(text), last, 1) end
     if ending < 0 do text else applied(text, [%Edit{start: ending, stop: ending, text: "  @type " <> name <> " :: " <> union <> "\n"}]) end
@@ -3590,7 +3605,7 @@ defmodule AlchemTagged do
     # given its name, %{p | x: 1} as %Pt{p | x: 1}, or IO.inspect the name
     # of the module's own (laid_edits): Kernel._number_add(
     # of %{p | x: 3}.x + 1.)
-    taken = Enum.filter(outside, fn e -> rescued_bind?(e) or around_unread?(e, unread_shut, receiving) or not Enum.any?(receiving, fn r -> r.stop > r.start and e.start >= r.start and e.stop <= r.stop and not closes_before?(e, r) and not (e.start == e.stop and e.start == r.start and (String.starts_with?(r.text, "%AlchemRecords.") or String.starts_with?(r.text, "Kernel._fetch_") or (String.starts_with?(r.text, "inspect__") and String.ends_with?(e.text, "(")) or (String.ends_with?(r.text, "__v") and String.ends_with?(e.text, "(") and r.stop - r.start + 3 == byte_size(r.text)) or (r.stop == r.start + 2 and String.starts_with?(r.text, "%") and String.ends_with?(r.text, "{")))) and not (r.text == "none" and e.start == e.stop and e.start == r.stop) and not (e.start == e.stop and e.start == r.stop and (String.ends_with?(e.text, "(") or String.ends_with?(e.text, "(fn -> "))) and not held_edge?(text, e, r) end) end)
+    taken = Enum.filter(outside, fn e -> rescued_bind?(e) or around_unread?(e, unread_shut, receiving) or not Enum.any?(receiving, fn r -> r.stop > r.start and e.start >= r.start and e.stop <= r.stop and not closes_before?(e, r) and not beside_code?(text, e, r) and not (e.start == e.stop and e.start == r.start and (String.starts_with?(r.text, "%AlchemRecords.") or String.starts_with?(r.text, "Kernel._fetch_") or (String.starts_with?(r.text, "inspect__") and String.ends_with?(e.text, "(")) or (String.ends_with?(r.text, "__v") and String.ends_with?(e.text, "(") and r.stop - r.start + 3 == byte_size(r.text)) or (r.stop == r.start + 2 and String.starts_with?(r.text, "%") and String.ends_with?(r.text, "{")))) and not (r.text == "none" and e.start == e.stop and e.start == r.stop) and not (e.start == e.stop and e.start == r.stop and (String.ends_with?(e.text, "(") or String.ends_with?(e.text, "(fn -> "))) and not held_edge?(text, e, r) end) end)
     # A bare call's brackets cover nothing.
     # (A with ..., do: value is given its do and end alone, so the value
     # and its clauses keep what is made of them.)
@@ -3715,7 +3730,7 @@ defmodule AlchemTagged do
         # (A pattern <<...>> or "a" <> rest, and pattern = name.)
         if at >= 0 and kind == "bits" do some({at, pattern_end(text, at, true)}) else
         if at >= 0 and kind == "as" do some({at, pattern_end(text, spaces_end(text, AlchemLexer.index_of(text, pattern_end(text, at, true), 61) + 1), true)}) else
-        if at < 0 do none else some({at, if kind == "name" and AlchemLexer.byte(text, at) == 38 and AlchemLexer.byte(text, at + 1) >= 48 and AlchemLexer.byte(text, at + 1) <= 57 do name_end(text, at + 1) else if kind == "name" and AlchemLexer.byte(text, at) != 58 do token_end(text, at) else if AlchemLexer.byte(text, at) == 123 or AlchemLexer.byte(text, at) == 91 do bracket_end(text, at + 1, 1) else if (kind == "map" or kind == "struct") and AlchemLexer.byte(text, at) == 37 and brace_from(text, at) >= 0 do bracket_end(text, brace_from(text, at) + 1, 1) else called_end(text, if AlchemLexer.byte(text, at) == 58 do name_end(text, at + 1) else written_end(text, at) end) end end end end}) end
+        if at < 0 do none else some({at, if kind == "name" and AlchemLexer.byte(text, at) == 38 and AlchemLexer.byte(text, at + 1) >= 48 and AlchemLexer.byte(text, at + 1) <= 57 do name_end(text, at + 1) else if kind == "name" and AlchemLexer.byte(text, at) != 58 do token_end(text, at) else if AlchemLexer.byte(text, at) == 123 or AlchemLexer.byte(text, at) == 91 do bracket_end(text, at + 1, 1) else if (kind == "map" or kind == "struct") and AlchemLexer.byte(text, at) == 37 and brace_from(text, at) >= 0 do bracket_end(text, brace_from(text, at) + 1, 1) else called_end(text, if AlchemLexer.byte(text, at) == 58 do atom_end(text, at) else written_end(text, at) end) end end end end}) end
         end
         end end
         end
@@ -3833,7 +3848,7 @@ defmodule AlchemTagged do
   def token_end(text: string, at: integer): integer do
     b = AlchemLexer.byte(text, at)
     if b == 34 do string_end(text, at) else
-      if b == 58 do name_end(text, at + 1) else
+      if b == 58 do atom_end(text, at) else
         if b == 45 do name_end(text, at + 1) else name_end(text, at) end
       end
     end
@@ -5488,6 +5503,11 @@ defmodule AlchemTagged do
   # (And a wrap of the settled value itself, or of what it starts, the
   # to_string( and ) of IO.puts(is_integer(3)): written around it, where
   # it opens where the value starts and closes where it ends or later.)
+  # What is written where a character's code, ?0, starts or ends, some(c -
+  # ?0) or some(?0): around it, not within it.
+  def beside_code?(text: string, e: Edit, r: Edit): boolean do
+    e.start == e.stop and (e.start == r.start or e.start == r.stop) and AlchemLexer.byte(text, r.start) == 63
+  end
   def wraps_settled?(e: Edit, s: Edit, all: list[Edit]): boolean do
     if s.stop <= s.start or not (opens_at?(e, s.start) or closes_at?(e, s.stop)) do false else
       Enum.any?(all, fn x -> opens_at?(x, s.start) end) and Enum.any?(all, fn x -> closes_after?(x, s.stop) end)
@@ -5895,7 +5915,7 @@ defmodule AlchemTagged do
     # (%{name: type, ...}, a record's type, is bracketed too.)
     stop = if b == 123 do closing(text, start + 1, 1) else
       if b == 37 and AlchemLexer.byte(text, start + 1) == 123 do closing(text, start + 2, 1) else
-        if b == 58 do name_end(text, start + 1) else type_end(text, start) end
+        if b == 58 do atom_end(text, start) else type_end(text, start) end
       end
     end
     after = spaces_end(text, stop)
@@ -5977,17 +5997,21 @@ defmodule AlchemTagged do
     end
   end
 
+  # The end of the atom at at, :name or :"end", one written in quotes.
+  def atom_end(text: string, at: integer): integer do
+    if AlchemLexer.byte(text, at + 1) == 34 do string_end(text, at + 1) else name_end(text, at + 1) end
+  end
   # An atom or a tuple that starts with one, at at, as the constructor:
   # :read is Name.read; {:add, 5} is Name.add(5), its braces made
   # parentheses; {:add} is Name.add.
   def value_edits(text: string, at: integer, constructor: string, fields: integer): list[Edit] do
     b = AlchemLexer.byte(text, at)
     if at < 0 do [] else
-      if b == 58 do [%Edit{start: at, stop: name_end(text, at + 1), text: constructor}] else
+      if b == 58 do [%Edit{start: at, stop: atom_end(text, at), text: constructor}] else
         if at + 3 <= byte_size(text) and AlchemLexer.part(text, at, at + 3) == "nil" and name_end(text, at) == at + 3 do [%Edit{start: at, stop: at + 3, text: constructor}] else
         if b != 123 do [] else
           tag = spaces_end(text, at + 1)
-          after = spaces_end(text, name_end(text, tag + 1))
+          after = spaces_end(text, atom_end(text, tag))
           if AlchemLexer.byte(text, tag) != 58 do [] else
             if fields == 0 do
               close = spaces_end(text, after)
@@ -6543,11 +6567,53 @@ defmodule AlchemTagged do
     if untouched?(bundle, made) do bundle else
       case bundle_files(bundle) do
         none -> bundle
-        some(files) ->
+        some(given) ->
+          files = Enum.map(given, fn {path, text} -> {path, coded(text)} end)
           changed = rewritten(files, made)
-          if changed == files do bundle else bundle_of(changed) end
+          if changed == given do bundle else bundle_of(Enum.map(changed, fn {path, text} -> {path, uncoded(text)} end)) end
       end
     end
+  end
+  # The text with ?" and ?( and the like, a character's code written with a
+  # quote or a bracket, written as that number: what is written anew here
+  # reads a text's quotes and brackets, of which those are none. ?{ and ?},
+  # whose numbers are longer than they, are given a character of Unicode's
+  # private use in the brace's place until all is written (uncoded), which
+  # the lexer reads as the brace (AlchemLexer.char_code): each column stands
+  # as it was.
+  def coded(text: string): string do
+    if not coded_from?(text, 0) do text else AlchemLexer.outside_texts(text, fn(code: string): string do code_numbered(code) end) end
+  end
+  # Whether such a character is written from at on, in the code or a text.
+  def coded_from?(text: string, at: integer): boolean do
+    found = AlchemLexer.index_of(text, at, 63)
+    if found < 0 do false else
+      next = AlchemLexer.byte(text, found + 1)
+      b = if next == 92 do AlchemLexer.byte(text, found + 2) else next end
+      if b in [34, 40, 41, 91, 93, 123, 125] and not name_byte?(AlchemLexer.byte(text, found - 1)) do true else coded_from?(text, found + 1) end
+    end
+  end
+  # A byte a name may end in, so that a ? after it is the name's.
+  def name_byte?(b: integer): boolean do
+    (b >= 48 and b <= 57) or (b >= 65 and b <= 90) or (b >= 97 and b <= 122) or b == 95 or b == 63 or b == 33 or b >= 128
+  end
+  def uncoded(text: string): string do
+    if not String.contains?(text, "?\u{E07B}") and not String.contains?(text, "?\u{E07D}") do text else String.replace(String.replace(text, "?\u{E07B}", "123"), "?\u{E07D}", "125") end
+  end
+  def code_numbered(code: string): string do
+    parts = String.split(code, "?")
+    {pieces, _} = Enum.reduce(tl(parts), {[hd(parts)], hd(parts)}, fn piece, {done, before} ->
+      # (No end of a name, empty?(x).)
+      named = name_byte?(AlchemLexer.byte(before, byte_size(before) - 1))
+      at = if String.starts_with?(piece, "\\") do 1 else 0 end
+      b = AlchemLexer.byte(piece, at)
+      made = if named or not (b in [34, 40, 41, 91, 93, 123, 125]) do "?" <> piece else
+        rest = AlchemLexer.part(piece, at + 1, byte_size(piece))
+        (if b == 123 or b == 125 do String.duplicate(" ", at) <> "?" <> (if b == 123 do "\u{E07B}" else "\u{E07D}" end) else String.duplicate(" ", at) <> Integer.to_string(b) end) <> rest
+      end
+      {[made | done], piece}
+    end)
+    Enum.join(Enum.reverse(pieces), "")
   end
   # The files of a bundle, path and text; none for a text that is not one.
   def bundle_files(bundle: string): option[list[tuple[string, string]]] do

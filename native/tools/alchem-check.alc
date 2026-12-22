@@ -232,7 +232,7 @@ defmodule AlchemCheck do
   end
 
   def program_noted(entry: string, directory: string, analyzing: boolean, overlay: map[string, string]): tuple[option[Problem], option[AlchemJson.J], list[tuple[string, integer, integer, string, integer]]] do
-    {found, made, noted, _} = program_probed(entry, directory, analyzing, overlay, 0)
+    {found, made, noted, _} = program_specced(entry, directory, analyzing, overlay)
     {found, made, noted}
   end
   # Keep each module as parsed on the last walk, including inferred
@@ -243,7 +243,7 @@ defmodule AlchemCheck do
   # (Each file read is among the texts, so there are none only there.)
   def load_typed(entry: string, directory: string): tuple[option[Problem], list[tuple[string, integer, integer, string, integer]], map[string, string], boolean] do
     nothing: map[string, string] = %{}
-    {found, _, made, written} = program_probed(entry, directory, true, nothing, 0)
+    {found, _, made, written} = program_specced(entry, directory, true, nothing)
     {found, made, written, found != none or map_size(written) > 0}
   end
 
@@ -307,6 +307,24 @@ defmodule AlchemCheck do
         end
     end
   end
+  # A program that inference refuses and whose text has a @spec: read again
+  # from the start with what each @spec says given to the functions first
+  # (AlchemTyping.outcome_noted), which stands where it is taken, or where
+  # inference only said that it found no type.
+  def program_specced(entry: string, directory: string, analyzing: boolean, overlay: map[string, string]): tuple[option[Problem], option[AlchemJson.J], list[tuple[string, integer, integer, string, integer]], map[string, string]] do
+    inferred = program_probed(entry, directory, analyzing, overlay, 0)
+    case elem(inferred, 0) do
+      none -> inferred
+      some(problem) ->
+        if not analyzing or not Enum.any?(Map.values(elem(inferred, 3)), fn text -> String.contains?(text, "@spec ") end) do inferred else
+          specced = program_probed(entry, directory, analyzing, Map.put(overlay, specs_first(), ""), 0)
+          unlearned = String.contains?(problem.text, "cannot infer") or String.contains?(problem.text, "requires an expected")
+          if elem(specced, 0) == none or unlearned do specced else inferred end
+        end
+    end
+  end
+  # The overlay's mark that @specs are taken first, no file's path.
+  def specs_first(): string do "\u{0}specs" end
   # A program with a module that uses GenServer and leaves types of its
   # callbacks unwritten, as Elixir's are: the checker reads it as a probe
   # (AlchemGenServer.probe) and notes what it learns (-53); those types are
@@ -414,9 +432,13 @@ defmodule AlchemCheck do
   def shapes_overlay(shapes: list[tuple[string, integer, integer, string, integer]], overlay: map[string, string]): map[string, string] do
     # (The unions of the shapes functions' clauses take first, alone: a
     # list of those shapes is then a list of one of them.)
-    heads = Enum.filter(Enum.uniq(shapes), fn {_, _, _, note, _} -> String.starts_with?(note, "param\u{1F}") end)
+    heads = Enum.filter(Enum.uniq(shapes), fn {_, _, _, note, _} -> String.starts_with?(note, "param\u{1F}") or String.starts_with?(note, "item\u{1F}") end)
     ordered = Enum.sort_by(if heads != [] do heads else Enum.uniq(shapes) end, fn {_, line, _, _, _} -> 0 - line end)
-    {written, _} = Enum.reduce(ordered, {overlay, none_strings()}, fn {unit_path, line, column, note, _}, {sofar, named} ->
+    # (Results of functions of one module that are the same union are one
+    # type: the first written, which those after it take, made: by the
+    # module's file and last line, and the union.)
+    unshared: map[string, string] = %{}
+    {written, _, _} = Enum.reduce(ordered, {overlay, none_strings(), unshared}, fn {unit_path, line, column, note, _}, {sofar, named, shared} ->
       file = probe_file(unit_path)
       # (A script's statements are a module's once read, Main: the union
       # is written into the text read so, which is read as it is again.)
@@ -434,7 +456,12 @@ defmodule AlchemCheck do
           end
           name = fresh_type(base <> (if kind == "result" do "_result" else (if kind == "value" do "_value" else (if kind == "param" do "_arg" else "_item" end) end) end), text, named)
           # (A union that holds itself, @self: by the name it is given.)
-          union = String.replace(union0, "@self", name)
+          owned = file <> "\u{1F}" <> (case Enum.find(spans, fn {_, a, b} -> line >= a and line <= b end) do
+            some({m, _, _}) -> m
+            none -> ""
+          end) <> "\u{1F}" <> union0
+          same = if kind == "result" and not String.starts_with?(union0, "=") and not String.contains?(union0, "@self") do Map.get(shared, owned, "") else "" end
+          union = if same != "" do "=" <> same else String.replace(union0, "@self", name) end
           # (In a file of several modules the union of a list or a map is
           # kept in a module of its own, after the others: a module the
           # list's calls may take it too, which could not name the list's.)
@@ -457,8 +484,8 @@ defmodule AlchemCheck do
               end
             end
           end
-          if typed == text do {sofar, named} else {Map.put(sofar, file, typed), [name | named]} end
-        _ -> {sofar, named}
+          if typed == text do {sofar, named, shared} else {Map.put(sofar, file, typed), [name | named], if kind == "result" and same == "" do Map.put(shared, owned, name) else shared end} end
+        _ -> {sofar, named, shared}
       end
     end)
     written
@@ -606,7 +633,8 @@ defmodule AlchemCheck do
       none ->
         outside = if analyzing do extern_problem(loaded.order) else none end
         if outside != none do {outside, nothing_made, none_tagged} else
-          made = assembled(loaded, path)
+          assembled_first = assembled(loaded, path)
+          made = if Map.has_key?(loaded.overlay, specs_first()) do AlchemTyping.with_field(assembled_first, "SpecsFirst", AlchemJson.bool(true)) else assembled_first end
           {found, tagged} = if analyzing do
             renamed = Enum.map(loaded.order, fn u -> {u, elem(AlchemLower.separate_arities(u.tree), 0)} end)
             first = AlchemAnalyze.problem(Enum.map(renamed, fn {u, functions} -> {shown(u.path), u.tree, functions} end), shown(path))
