@@ -359,6 +359,8 @@ defmodule AlchemTyping do
     # Whether a calendar function's result is typed as where the function
     # writes no ok(...) or error(...) of Alchem's (arm_given).
     unspelled: boolean = false
+    # The functions whose result nothing reads (unread_results).
+    unread: map[string, boolean]
   end
 
   # What the walk notes of type variables as it goes (the checker's needs,
@@ -17378,7 +17380,8 @@ defmodule AlchemTyping do
                 written = if rtype == "tuple[]" do "" else ", " <> String.replace(rtype, "tuple[]", "atom") end
                 error(at(List.last(its(fun, "Body"), fun), "this function ends in what gives :ok, as Elixir's does, and " <> rtype <> " asks for the empty tuple: write atom for what it gives" <> written <> ", or end it with {}"))
               else
-                case block(c, body, scope, rtype, clause_flow()) do
+                unread = rtype == "atom" and truth(fun, "InferredType") and Map.has_key?(c.names, "unread:" <> result_key(fun))
+                case block(c, body, scope, rtype, %Flow{clause_flow() | dropped: unread}) do
                   error(stop) -> error(stop)
                   ok({returns, _}) -> if rtype != "void" and not returns do error(at(fun, "function " <> AlchemLexer.go_quote(tx(fun, "Name")) <> " must return on every path")) else ok(0) end
                 end
@@ -17486,6 +17489,80 @@ defmodule AlchemTyping do
   # IO.inspect returns the value it writes. A case ending a function
   # can print different types if no caller uses that result. Only
   # standalone calls, before another statement or in main, qualify.
+  # The functions the program calls whose result nothing reads: each call a
+  # statement of its own, or the last of what nothing reads itself (main, a
+  # test, a function given to Enum.each, the function, or another such).
+  # Found in one walk of the program.
+  def unread_results(functions: list[AlchemJson.J]): map[string, boolean] do
+    none_used: list[tuple[string, string, string]] = []
+    uses = Enum.reduce(functions, none_used, fn fun, sofar ->
+      name = tx(fun, "Name")
+      last = if name == "main" or tx(fun, "Test") != "" do "free" else "tail" end
+      Enum.reduce(uses_of(its(fun, "Body"), last, []), sofar, fn {callee, how}, found -> [{callee, how, name} | found] end)
+    end)
+    own: map[string, boolean] = %{}
+    called = Enum.reduce(uses, own, fn {callee, _, caller}, sofar -> if callee == caller do sofar else Map.put(sofar, callee, true) end end)
+    read = Enum.reduce(uses, own, fn {callee, how, _}, sofar -> if how == "read" do Map.put(sofar, callee, true) else sofar end end)
+    none_ending: map[string, list[string]] = %{}
+    ending = Enum.reduce(uses, none_ending, fn {callee, how, caller}, sofar -> if how == "tail" and callee != caller do Map.put(sofar, caller, [callee | Map.get(sofar, caller, none_strings())]) else sofar end end)
+    # (What a function whose result is read ends in a call of is read; one
+    # nothing calls, or whose types are written, gives what it says.)
+    first = Enum.flat_map(functions, fn fun ->
+      name = tx(fun, "Name")
+      kept = not inferable?(fun) or tx(fun, "Type") != "void" or not Map.has_key?(called, name)
+      if name != "main" and tx(fun, "Test") == "" and (kept or Map.has_key?(read, name)) do [name] else [] end
+    end)
+    all_read = read_through(first ++ Map.keys(read), ending, own)
+    Enum.reduce(Map.keys(called), own, fn name, sofar -> if Map.has_key?(all_read, name) do sofar else Map.put(sofar, name, true) end end)
+  end
+  def read_through(pending: list[string], ending: map[string, list[string]], done: map[string, boolean]): map[string, boolean] do
+    case pending do
+      [] -> done
+      [name | rest] -> if Map.has_key?(done, name) do read_through(rest, ending, done) else read_through(Map.get(ending, name, none_strings()) ++ rest, ending, Map.put(done, name, true)) end
+    end
+  end
+  # The calls within statements, each with how what it gives is used: read,
+  # free (nothing reads it), or tail, the value of the last of them (last:
+  # how that is used).
+  def uses_of(body: list[AlchemJson.J], last: string, found: list[tuple[string, string]]): list[tuple[string, string]] do
+    count = length(body)
+    {_, uses} = Enum.reduce(body, {1, found}, fn st, {i, sofar} ->
+      how = if i == count do last else "free" end
+      made = case tx(st, "Kind") do
+        "if" -> uses_of(its(st, "Else"), how, uses_of(its(st, "Then"), how, uses_in(g(st, "Expr"), "read", sofar)))
+        "case" -> Enum.reduce(its(st, "Arms"), uses_in(g(st, "Expr"), "read", sofar), fn arm, more -> uses_of(its(arm, "Body"), how, more) end)
+        "call" -> uses_in(g(st, "Expr"), how, sofar)
+        _ -> uses_in(g(st, "Expr"), "read", sofar)
+      end
+      {i + 1, made}
+    end)
+    uses
+  end
+  def uses_in(e: AlchemJson.J, how: string, found: list[tuple[string, string]]): list[tuple[string, string]] do
+    case e do
+      AlchemJson.J.list(items) -> Enum.reduce(items, found, fn i, sofar -> uses_in(i, "read", sofar) end)
+      AlchemJson.J.object(fields) ->
+        kind = tx(e, "Kind")
+        if kind == "lambda" do uses_of(its(e, "Body"), "read", found) else
+        if kind == "value" do uses_of(its(e, "Body"), how, found) else
+          if kind == "try" do
+            st = hd(its(e, "Body") ++ [nojson()])
+            tried = uses_of(its(st, "Else"), "free", uses_of(its(st, "Then"), how, found))
+            Enum.reduce(its(st, "Arms"), tried, fn arm, sofar -> uses_of(its(arm, "Body"), how, sofar) end)
+          else
+            named = if kind == "call" or kind == "funcref" do [{tx(e, "Name"), if kind == "call" do how else "read" end} | found] else found end
+            each = kind == "call" and tx(e, "Name") == "Enum.each"
+            Enum.reduce(fields, named, fn {_, v}, sofar ->
+              if not each do uses_in(v, "read", sofar) else
+                Enum.reduce(AlchemJson.items_of(v), sofar, fn a, more -> if tx(a, "Kind") == "lambda" do uses_of(its(a, "Body"), "free", more) else uses_in(a, "read", more) end end)
+              end
+            end)
+          end
+        end
+        end
+      _ -> found
+    end
+  end
   def prints_only?(c: Ctx, fun: AlchemJson.J): boolean do
     if not prints_tail?(its(fun, "Body")) do false else
       name = tx(fun, "Name")
@@ -17521,16 +17598,28 @@ defmodule AlchemTyping do
         # (Every way out a shape of the union a parameter is, a tree's
         # insert giving {:node, ...}: of that union.)
         own_union = tree_result(c, fun, body)
+        # (Of arms of several types that nothing reads: :ok for each,
+        # dropped_made, as of a function given to Enum.each.)
+        unread = Map.has_key?(c.unread, tx(fun, "Name")) and several_ends?(body)
         # Strictly, even in a walk that learns names: a result is learned
         # only where the whole body types.
-        case looping(c, fun, body, scope, block(%Ctx{c | gathering: false}, body, scope, "?", %Flow{clause_flow() | inferring: true, infer: if own_union != "" do own_union else (if tagged do "result[?,?]" else "" end) end, shaping: own_union == ""})) do
+        case looping(c, fun, body, scope, block(%Ctx{c | gathering: false}, body, scope, "?", %Flow{clause_flow() | inferring: true, infer: if own_union != "" do own_union else (if tagged do "result[?,?]" else "" end) end, shaping: own_union == "" and not unread})) do
           error(stop) ->
+            if unread and unread_noted(c, fun) do
+              if c.gathering do ok(0) else error(located(tx(fun, "Source"), stop)) end
+            else
             if prints_only?(c, fun) do
               note(c, Note.named(result_key(fun), ["void"]))
               if c.gathering do ok(0) else error(located(tx(fun, "Source"), stop)) end
             else error(located(tx(fun, "Source"), stop)) end
+            end
           ok({_, after}) ->
             made = if tagged do filled_result(after.infer) else after.infer end
+            simple = made in ["", "atom", "void", "tuple[]", "integer", "string", "float", "boolean"]
+            if not simple and unread do
+              unread_noted(c, fun)
+              if c.gathering do ok(0) else error(located(tx(fun, "Source"), at(fun, "cannot infer the result of " <> local_name(fun) <> " yet"))) end
+            else
             # (A body of no value ends in the {} lambda_tail gives it.)
             # (Not an atom a reduce from nil gives while what its function
             # gives is not known yet: a later walk learns it.)
@@ -17561,8 +17650,19 @@ defmodule AlchemTyping do
             told = if concrete?(made) and made != "atom" and made != "void" and made != "tuple[]" and not String.starts_with?(made, "option[") and nil_received?(its(fun, "Body")) do "option[" <> made <> "]" else made end
             if not (made == "atom" and nil_reduced?(body)) and not (made == "" and receive_tail?(its(fun, "Body"))) do note(c, Note.named(result_key(fun), [if not kept and (told == "" or told == "tuple[]" or told == "void") do "void" else told end])) end
             if c.gathering do ok(0) else error(located(tx(fun, "Source"), at(fun, "cannot infer the result of " <> local_name(fun) <> " yet"))) end
+            end
         end
     end
+  end
+  # Whether a body ends in more than one value: the arms of an if or a case,
+  # or of a try.
+  def several_ends?(body: list[AlchemJson.J]): boolean do
+    tails = tail_exprs(body)
+    length(tails) >= 2 or Enum.any?(tails, fn t -> tx(t, "Kind") == "try" end)
+  end
+  def unread_noted(c: Ctx, fun: AlchemJson.J): boolean do
+    note(c, Note.named(result_key(fun), ["atom"]))
+    note(c, Note.named("unread:" <> result_key(fun), ["atom"]))
   end
 
   # The type of a body that ends in + - or * with an integer or a float
@@ -18229,7 +18329,7 @@ defmodule AlchemTyping do
               nothing: list[Note] = []
               notes = held(Agent.start(fn -> nothing end))
               scratch = held(Agent.start(fn -> nothing end))
-              c = messages_compared(%Ctx{t: t, functions: Map.new(Enum.map(functions, fn fun -> {tx(fun, "Name"), fun} end)), types: types, variants: variants, vars: none_strings(), current: "", declared: declared, implementations: implementations, notes: notes, scratch: scratch, names: names, gathering: gathering})
+              c = messages_compared(%Ctx{t: t, functions: Map.new(Enum.map(functions, fn fun -> {tx(fun, "Name"), fun} end)), types: types, variants: variants, vars: none_strings(), current: "", declared: declared, implementations: implementations, notes: notes, scratch: scratch, names: names, gathering: gathering, unread: unread_results(its(program, "Functions"))})
               messages_noted(c)
               records_noted(c)
               protocol_noted(c, program)
