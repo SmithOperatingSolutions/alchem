@@ -69,7 +69,20 @@ def function(name, text, source):
     made = plain if pic == data else f'if nc_pic() == 1 do {expression(name, pic, source)} else {plain} end'
     if darwin != pic:
         made = f'if nc_darwin() == 1 do {expression(name, darwin, source)} else {made} end'
-    return f'  def {name}(): bytes do {made} end'
+    words = ''.join(f'\n  def {word}_arm(): integer do {number(text, label)} end' for word, label in WORDS.get(name, ()))
+    return f'  def {name}(): bytes do {made} end' + words
+
+
+# Places in a runtime the compiler reads: (its function's name, the label).
+WORDS = {'ip_blob_arm': (('ip_head', 'ip_tables'), ('ip_ranges_end', 'ip_identifiers'))}
+
+
+def number(text, label):
+    """Where label stands in each version of the runtime, as function has them."""
+    plain, pic, darwin = (arm64_runtime.assemble_with_symbols(text, defines)[1][label]
+                          for defines in (('ARM',), ('ARM', 'PIC'), ('ARM', 'PIC', 'DARWIN')))
+    made = str(plain) if pic == plain else f'if nc_pic() == 1 do {pic} else {plain} end'
+    return made if darwin == pic else f'if nc_darwin() == 1 do {darwin} else {made} end'
 
 
 def main():

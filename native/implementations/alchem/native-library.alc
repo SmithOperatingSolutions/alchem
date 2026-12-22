@@ -54,11 +54,16 @@ defmodule NativeLibrary do
   # Shared runtimes after the user functions: Integer.parse (also String.to_integer),
   # the file runtime, String case mapping, then the grapheme runtime. Earlier unused
   # slots stay empty.
-  def na_shared(source: bytes, functions: integer, trace: bytes): bytes do
+  # built: the program's own functions, which may call inspect's routine
+  # though the source does not mention it: for the message of a match that
+  # can fail (ni_matched).
+  def na_shared(source: bytes, functions: integer, trace: bytes, built: bytes): bytes do
     size = Enum.count(source)
     limit = nc_slot_limit()
     seen = na_seen(source,nc_zeros(17),0,size)
-    parse = if functions >= limit do b[] else if na_parsing(source,size,seen) > 0 do xa_runtime(ip_blob(),ip_blob_arm()) else b[] end end
+    reads = na_parsing(source,size,seen)
+    shown = if functions >= limit do 0 else if ni_mentions(source,0,size) == 1 do 1 else if nz_seek(built,nc_call(functions),0,Enum.count(built)) >= 0 do 1 else 0 end end end
+    parse = if functions >= limit do b[] else if reads+shown == 0 do b[] else na_printing(if na_beyond(source,0,size) == 1 do 2 else if reads > 0 do 1 else 0 end end) end end
     file = if functions+1 >= limit do b[] else if na_filing(seen) > 0 do xa_runtime(fr_blob(),fr_blob_arm()) else b[] end end
     case_map = if functions+2 >= limit do b[] else if na_casing(seen) > 0 do xa_runtime(cm_blob(),cm_blob_arm()) else b[] end end
     clusters = if functions+3 >= limit do b[] else if na_graphemes(seen) > 0 do xa_runtime(ng_blob(),ng_blob_arm()) else b[] end end
@@ -113,7 +118,35 @@ defmodule NativeLibrary do
     end
   end
   def na_parsing(source: bytes, size: integer, seen: bytes): integer do
-    Enum.at(seen,11,0)+ni_mentions(source,0,size)+Enum.at(seen,0,0)+ne_quoting(source,size)
+    Enum.at(seen,11,0)+Enum.at(seen,0,0)+ne_quoting(source,size)
+  end
+  # The routine of Integer.parse and inspect with the tables the program can
+  # need, which stand last in it (spec/integer-parse-x86_64.s): 2 all, 1
+  # without those of atoms that are not ASCII, 0 without those that quote
+  # what is no integer too. The counts at their head are 0 for what is not
+  # there.
+  def na_printing(tables: integer): bytes do
+    if nc_arm() == 0 do na_cut(ip_blob(),ip_head(),ip_ranges_end(),tables) else xa_raw(na_cut(ip_blob_arm(),ip_head_arm(),ip_ranges_end_arm(),tables)) end
+  end
+  def na_cut(blob: bytes, head: integer, stop: integer, tables: integer): bytes do
+    if tables == 2 do blob else if tables == 1 do nc_join(nc_slice(blob,0,head+4),nc_zeros(12),nc_slice(blob,head+16,stop)) else Enum.concat(nc_slice(blob,0,head),nc_zeros(16)) end end
+  end
+  # 1 when an atom of the program may hold a character beyond ASCII: its
+  # text has one, or it makes atoms of text (to_atom) or takes values as they
+  # come from elsewhere (the library's __cast: JSON, C, another node).
+  def na_beyond(source: bytes, first: integer, stop: integer): integer do
+    if stop-first > 64 do
+      middle = first+nc_half(stop-first)
+      if na_beyond(source,first,middle) == 1 do 1 else na_beyond(source,middle,stop) end
+    else na_beyond_scan(source,first,stop) end
+  end
+  def na_beyond_scan(source: bytes, pos: integer, stop: integer): integer do
+    value = byte_at(source,pos)
+    if pos >= stop do 0 else if value >= 128 do 1 else
+      if (value-116)*(value-95) != 0 do na_beyond_scan(source,pos+1,stop) else
+        if nc_word_at(source,pos,b[116,111,95,97,116,111,109],0)+nc_word_at(source,pos,b[95,95,99,97,115,116],0) > 0 do 1 else na_beyond_scan(source,pos+1,stop) end
+      end
+    end end
   end
   def na_filing(seen: bytes): integer do
     Enum.at(seen,12,0)+Enum.at(seen,13,0)+Enum.at(seen,14,0)+Enum.at(seen,15,0)+Enum.at(seen,16,0)

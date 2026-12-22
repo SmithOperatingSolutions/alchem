@@ -2,6 +2,8 @@
 # Integer.parse(string[,base]) subroutine, emitted once per program as an extra
 # function-table entry. RSI base, RDI string record, RDX 1 when the base was
 # given (the error then names it) or 2 for String.to_integer (failure exits73);
+# 4 inspect (ins_entry), 5 the message of a match that failed and 6 a text
+# of inspect laid out in lines (ins_message);
 # RAX returns ok(i64) or error(string).
 # Semantics follow Go strconv.ParseInt; the error quotes like strconv.Quote.
 .intel_syntax noprefix
@@ -44,6 +46,7 @@
 .endm
  cmp rdx,4
  je ins_entry
+ ja ins_message
  sub rsp,32
  mov [rsp],rsi
  mov [rsp+8],rdi
@@ -230,6 +233,7 @@ ins_entry:
  mov rsi,rbx
 1:
  call ins
+ins_finish:
  mov rax,[r14-1536+224]
  mov rdx,r12
  sub rdx,rax
@@ -239,6 +243,595 @@ ins_entry:
  and r12,-8
  gm_release
  pop rbx
+ ret
+# RDX 5: the message of a match that failed, as Elixir writes it: one of
+# ins_leads by its number in R8, a line of nothing, the value in RDI by the
+# node at RSI as inspect writes it, laid out at 80 columns and set in by
+# four, and a line break. RDX 6: the text in RDI, one inspect wrote, laid out
+# at RSI columns (none where it is negative) and set in by R8.
+ins_message:
+ cmp rdx,5
+ jne 1f
+ push r8
+ xor r8d,r8d
+ call ins_entry
+ pop rdx
+ mov rdi,rax
+ mov esi,80
+ mov r8d,4
+ jmp 2f
+1:
+ mov rdx,-1
+2:
+ push rbx
+ push rbp
+ push rdi
+ push rsi
+ push r8
+ push rdx
+ gm_reserve r12+4096
+ lea rax,[r12+16]
+ cmp rax,r13
+ ja ip_arena_error
+ mov [r14-1536+224],r12
+ add r12,8
+ mov rdx,[rsp]
+ test rdx,rdx
+ js 4f
+ lea rsi,[rip+ins_leads]
+3:
+ movzx ecx,byte ptr [rsi]
+ inc rsi
+ test rdx,rdx
+ jz 3f
+ add rsi,rcx
+ dec rdx
+ jmp 3b
+3:
+ call ins_text
+ lea rsi,[rip+ins_lead_end]
+ mov ecx,6
+ call ins_text
+4:
+# The width stands at R14-456 from here (inspect is done), a text without
+# lines to break at 2**62, and RBX is where the text ends.
+ mov rsi,[rsp+24]
+ mov rdx,[rsi]
+ add rsi,8
+ add rdx,rsi
+ mov rbx,rdx
+ mov r8,[rsp+8]
+ mov r9,r8
+ mov rax,[rsp+16]
+ test rax,rax
+ jns 5f
+ mov eax,1
+ shl rax,62
+5:
+ add rax,r8
+ mov [r14-456],rax
+ call lay
+ mov rdx,[rsp]
+ test rdx,rdx
+ js 6f
+ mov al,10
+ call ins_char
+6:
+ add rsp,32
+ pop rbp
+ jmp ins_finish
+# One value of the text, from RSI to RDX, from column R8 on, its own lines
+# set in by R9: as Elixir's inspect lays it out (IO.laid_out was this in
+# Alchem). A container that fits stays on its line; one of simple values,
+# and a tuple, fills its lines, the next going on one column in; any other
+# puts each value on a line of its own, two columns in, and its closing
+# bracket on a line after them. RAX is the column it ends at. Below RBP: the
+# value, its end, the column, the indent, the length of its opening, that of
+# its closing, its values' indent, whether they fill lines, and the value
+# after the one being written.
+lay:
+ cmp rsp,[r14-8]
+ jb ins_deep
+ push rbp
+ mov rbp,rsp
+ sub rsp,80
+ mov [rbp-8],rsi
+ mov [rbp-16],rdx
+ mov [rbp-24],r8
+ mov [rbp-32],r9
+ call lay_opening
+ mov [rbp-40],rax
+ test rax,rax
+ jz lay_whole
+ mov rcx,[rbp-16]
+ sub rcx,[rbp-8]
+ add rcx,[rbp-24]
+ cmp rcx,[r14-456]
+ jle lay_whole
+ test edx,edx
+ jz lay_container
+# A call, MapSet.new([...]): its argument laid out behind it.
+ mov rsi,[rbp-8]
+ mov rcx,rax
+ call ins_text
+ mov rdx,[rbp-16]
+ dec rdx
+ mov r8,[rbp-24]
+ add r8,[rbp-40]
+ mov r9,[rbp-32]
+ call lay
+ push rax
+ mov al,41
+ call ins_char
+ pop rax
+ inc rax
+ jmp lay_done
+lay_whole:
+ mov rsi,[rbp-8]
+ mov rcx,[rbp-16]
+ sub rcx,rsi
+ mov rax,[rbp-24]
+ add rax,rcx
+ push rax
+ call ins_text
+ pop rax
+lay_done:
+ mov rsp,rbp
+ pop rbp
+ ret
+lay_container:
+ mov rsi,[rbp-8]
+ mov ecx,1
+ cmp byte ptr [rsi],60
+ jne 1f
+ mov ecx,2
+1:
+ mov [rbp-48],rcx
+ xor r8d,r8d
+ cmp qword ptr [rbp-40],1
+ jne 1f
+ cmp byte ptr [rsi],123
+ jne 1f
+ mov r8d,1
+1:
+ mov [rbp-64],r8
+ add rsi,rax
+ call lay_blank
+ mov rax,[rbp-16]
+ sub rax,[rbp-48]
+ cmp rsi,rax
+ jae lay_whole
+ mov [rbp-72],rsi
+# Whether every value is simple: a word, or a container with nothing in it,
+# no other container, call or pair.
+ test r8d,r8d
+ jnz 4f
+2:
+ push rsi
+ call lay_opening
+ test rax,rax
+ jz 1f
+ mov rsi,[rsp]
+ add rsi,rax
+ movzx eax,byte ptr [rsi]
+ test edx,edx
+ jz 5f
+ cmp eax,91
+ jne 3f
+ movzx eax,byte ptr [rsi+1]
+5:
+ cmp eax,93
+ je 1f
+ cmp eax,125
+ je 1f
+ cmp eax,62
+ jne 3f
+1:
+ mov rsi,[rsp]
+ call lay_keyed
+ test rax,rax
+ jnz 3f
+ mov rsi,[rsp]
+ xor ecx,ecx
+ call lay_end
+ mov [rsp],rsi
+ cmp byte ptr [rsi],32
+ je 3f
+ pop rsi
+ inc rsi
+ call lay_blank
+ mov rax,[rbp-16]
+ sub rax,[rbp-48]
+ cmp rsi,rax
+ jb 2b
+ mov qword ptr [rbp-64],1
+ jmp 4f
+3:
+ pop rsi
+4:
+ mov rax,[rbp-32]
+ mov rcx,2
+ cmp qword ptr [rbp-64],0
+ je 5f
+ mov rcx,[rbp-48]
+5:
+ add rax,rcx
+ mov [rbp-56],rax
+ mov rsi,[rbp-8]
+ mov rcx,[rbp-40]
+ add [rbp-24],rcx
+ call ins_text
+ mov r8d,1
+lay_next:
+# The value from RBP-72 up to R10, the next one from there on; R8 is 1 for
+# the first.
+ mov rsi,[rbp-72]
+ xor ecx,ecx
+ call lay_end
+ cmp byte ptr [rsi],32
+ jne 1f
+ cmp byte ptr [rsi+1],61
+ jne 1f
+ add rsi,4
+ xor ecx,ecx
+ call lay_end
+1:
+ mov r10,rsi
+ inc rsi
+ call lay_blank
+ mov r9,[rbp-72]
+ mov [rbp-72],rsi
+ mov rax,[rbp-16]
+ sub rax,[rbp-48]
+ xor r11d,r11d
+ cmp rsi,rax
+ jb 2f
+ mov r11d,1
+2:
+ mov [rbp-80],r11
+ cmp qword ptr [rbp-64],0
+ je 5f
+ test r8d,r8d
+ jnz 6f
+# What follows it to the next place a line may break: its comma, or the
+# closing bracket.
+ mov eax,1
+ test r11d,r11d
+ jz 3f
+ mov rax,[rbp-16]
+ sub rax,r10
+3:
+ add rax,r10
+ sub rax,r9
+ add rax,[rbp-24]
+ inc rax
+ cmp rax,[r14-456]
+ jg 5f
+ mov al,32
+ call ins_char
+ inc qword ptr [rbp-24]
+ jmp 6f
+5:
+ mov rcx,[rbp-56]
+ mov [rbp-24],rcx
+ call lay_line
+6:
+# A keyword's name: value, or a key => value pair, or a value.
+ push r10
+ push r9
+ mov rsi,r9
+ call lay_keyed
+ pop rsi
+ mov r8,[rbp-24]
+ test rax,rax
+ jz 7f
+ add r8,rax
+ push r8
+ mov rcx,rax
+ call ins_text
+ pop r8
+ jmp 8f
+7:
+ push rsi
+ xor ecx,ecx
+ call lay_end
+ mov rdx,rsi
+ pop rsi
+ cmp rdx,[rsp]
+ jae 8f
+ push rdx
+ mov r9,[rbp-56]
+ call lay
+ lea r8,[rax+4]
+ push r8
+ lea rsi,[rip+ins_arrow]
+ mov ecx,4
+ call ins_text
+ pop r8
+ pop rsi
+ add rsi,4
+8:
+ pop rdx
+ mov r9,[rbp-56]
+ call lay
+ mov [rbp-24],rax
+ cmp qword ptr [rbp-80],0
+ jne 9f
+ mov al,44
+ call ins_char
+ inc qword ptr [rbp-24]
+ xor r8d,r8d
+ jmp lay_next
+9:
+ cmp qword ptr [rbp-64],0
+ jne 1f
+ mov rcx,[rbp-32]
+ mov [rbp-24],rcx
+ call lay_line
+1:
+ mov rcx,[rbp-48]
+ mov rsi,[rbp-16]
+ sub rsi,rcx
+ add rcx,[rbp-24]
+ push rcx
+ mov rcx,[rbp-48]
+ call ins_text
+ pop rax
+ jmp lay_done
+# A line break and RCX spaces. RAX, RCX and R11 are used.
+lay_line:
+ mov al,10
+1:
+ call ins_char
+ mov al,32
+ dec rcx
+ jns 1b
+ ret
+# RSI past a space it is at.
+lay_blank:
+ cmp byte ptr [rsi],32
+ jne 1f
+ inc rsi
+1:
+ ret
+# RSI past the string whose first character it is at, or past what the byte
+# in EDI closes. RAX is used.
+lay_string:
+ mov edi,34
+lay_until:
+ cmp rsi,rbx
+ jae 2f
+ movzx eax,byte ptr [rsi]
+ inc rsi
+ cmp eax,edi
+ je 2f
+ cmp eax,92
+ jne lay_until
+ inc rsi
+ jmp lay_until
+2:
+ ret
+# RSI where the value it is at ends, at depth ECX 0: a comma, a closing
+# bracket or " => " (a map's key) ends it, none of them inside a string or a
+# regular expression. RAX, RCX, RDX and RDI are used.
+lay_end:
+ cmp rsi,rbx
+ jae 9f
+ movzx eax,byte ptr [rsi]
+ cmp eax,34
+ jne 1f
+ inc rsi
+ call lay_string
+ jmp lay_end
+1:
+ movzx edx,byte ptr [rsi+1]
+ cmp eax,126
+ jne 1f
+ cmp edx,114
+ jne 7f
+ cmp byte ptr [rsi+2],47
+ jne 7f
+ add rsi,3
+ mov edi,47
+ call lay_until
+ jmp lay_end
+1:
+ cmp eax,60
+ jne 2f
+ cmp edx,60
+ jne 7f
+ inc rsi
+ jmp 6f
+2:
+ cmp eax,62
+ jne 3f
+ cmp edx,62
+ jne 7f
+ test ecx,ecx
+ jz 9f
+ inc rsi
+ jmp 5f
+3:
+ cmp eax,91
+ je 6f
+ cmp eax,123
+ je 6f
+ cmp eax,40
+ je 6f
+ cmp eax,93
+ je 4f
+ cmp eax,125
+ je 4f
+ cmp eax,41
+ je 4f
+ test ecx,ecx
+ jnz 7f
+ cmp eax,44
+ je 9f
+ cmp eax,32
+ jne 7f
+ cmp edx,61
+ jne 7f
+ cmp byte ptr [rsi+2],62
+ je 9f
+ jmp 7f
+4:
+ test ecx,ecx
+ jz 9f
+5:
+ dec ecx
+ jmp 7f
+6:
+ inc ecx
+7:
+ inc rsi
+ jmp lay_end
+9:
+ ret
+# RAX the length of what opens the value at RSI: <<, an open bracket, %{ or
+# %Name{, or the head of a call, name( (EDX 1); 0 for none. A range of dates,
+# Date.range(first, last), is one word to Elixir, which breaks no line
+# within it. RSI and RCX are used.
+lay_opening:
+ xor edx,edx
+ movzx eax,byte ptr [rsi]
+ cmp eax,60
+ jne 1f
+ cmp byte ptr [rsi+1],60
+ jne 8f
+ mov eax,2
+ ret
+1:
+ cmp eax,91
+ je 7f
+ cmp eax,123
+ je 7f
+ mov rcx,rsi
+ cmp eax,37
+ jne 2f
+ inc rsi
+ call lay_name
+ cmp byte ptr [rsi],123
+ jne 8f
+ jmp 6f
+2:
+ or eax,32
+ sub eax,97
+ cmp eax,25
+ ja 8f
+ call lay_name
+ cmp byte ptr [rsi],40
+ jne 8f
+ mov rax,rsi
+ sub rax,rcx
+ cmp rax,10
+ jne 3f
+ cmp dword ptr [rcx],0x65746144
+ jne 3f
+ cmp dword ptr [rcx+4],0x6e61722e
+ je 8f
+3:
+ mov edx,1
+6:
+ mov rax,rsi
+ sub rax,rcx
+ inc rax
+ ret
+7:
+ mov eax,1
+ ret
+8:
+ xor eax,eax
+ ret
+# RSI past the letters, digits, _ and . it is at. RAX is used.
+lay_name:
+ cmp rsi,rbx
+ jae 1f
+ movzx eax,byte ptr [rsi]
+ inc rsi
+ cmp eax,95
+ je lay_name
+ cmp eax,46
+ je lay_name
+ sub eax,48
+ cmp eax,9
+ jbe lay_name
+ add eax,48
+ or eax,32
+ sub eax,97
+ cmp eax,25
+ jbe lay_name
+ dec rsi
+1:
+ ret
+# RAX the length of a keyword's key at RSI with its ": ", 0 for none: a name
+# (which may hold characters beyond ASCII, as no value written bare begins
+# with one), a string, or an operator. RSI, RDI, RCX, RDX, R8 and R9 are used.
+lay_keyed:
+ mov rcx,rsi
+ cmp byte ptr [rsi],34
+ jne 1f
+ inc rsi
+ call lay_string
+ jmp 4f
+1:
+ cmp rsi,rbx
+ jae 5f
+ movzx eax,byte ptr [rsi]
+ cmp eax,128
+ jae 2f
+ cmp eax,95
+ je 2f
+ mov edx,eax
+ or edx,32
+ sub edx,97
+ cmp edx,25
+ jbe 2f
+ cmp rsi,rcx
+ je 3f
+ cmp eax,33
+ je 2f
+ cmp eax,63
+ je 2f
+ cmp eax,64
+ je 2f
+ sub eax,48
+ cmp eax,9
+ ja 4f
+2:
+ inc rsi
+ jmp 1b
+# The first byte is no letter: an operator, of four bytes at most.
+3:
+ xor ecx,ecx
+6:
+ inc ecx
+ cmp ecx,5
+ je 5f
+ lea rax,[rsi+rcx]
+ cmp rax,rbx
+ jae 5f
+ cmp byte ptr [rax],58
+ jne 6b
+ cmp byte ptr [rax+1],32
+ jne 5f
+ lea rdi,[rip+ins_atom_operators]
+ call ins_atom_in
+ test eax,eax
+ jz 5f
+ lea eax,[rcx+2]
+ ret
+4:
+ cmp byte ptr [rsi],58
+ jne 5f
+ cmp byte ptr [rsi+1],32
+ jne 5f
+ mov rax,rsi
+ sub rax,rcx
+ add rax,2
+ ret
+5:
+ xor eax,eax
  ret
 # RAX is where the text has to reach, with its 8 bytes: more room. Keeps
 # every register but RAX and R11.
@@ -1978,7 +2571,9 @@ ins_compose_pairs:
  shl rcx,21
  or rcx,rax
  lea r9,[rip+ins_composites]
- mov r10d,ATOM_PAIR_COUNT
+ mov r10d,[rip+ins_pair_count]
+ test r10d,r10d
+ jz ins_compose_none
 ins_compose_scan:
  mov rdi,[r9]
  shr rdi,21
@@ -2009,7 +2604,7 @@ ins_pair_of:
  push r10
  lea rdi,[rip+ins_composites]
  xor r8d,r8d
- mov r10d,ATOM_PAIR_COUNT
+ mov r10d,[rip+ins_pair_count]
 ins_pair_search:
  cmp r8d,r10d
  jae ins_pair_none
@@ -2050,7 +2645,9 @@ ins_ccc:
  push r9
  push r10
  lea r9,[rip+ins_ccc_ranges]
- mov r10d,ATOM_CCC_COUNT
+ mov r10d,[rip+ins_ccc_count]
+ test r10d,r10d
+ jz ins_ccc_none
 ins_ccc_loop:
  mov edx,[r9]
  cmp eax,edx
@@ -2086,7 +2683,7 @@ ins_id_class:
  push rbp
  lea rbp,[rip+ins_id_ranges]
  xor r8d,r8d
- mov r10d,ATOM_ID_COUNT
+ mov r10d,[rip+ins_id_count]
 ins_id_search:
  cmp r8d,r10d
  jae ins_id_none
@@ -3488,18 +4085,18 @@ ins_atom_operators:
  .byte 4, 60, 60, 62, 62
  .byte 1, 46
  .byte 0
-# Elixir's identifiers (spec/atom-ranges.json): their sets of scripts, the
-# ranges of the characters they may hold, the canonical combining classes
-# and the primary composites (ins_id_class, ins_ccc, ins_pair_of).
- .balign 8
-ins_id_sets:
-# ATOM_SET_DATA
-ins_composites:
-# ATOM_PAIR_DATA
-ins_ccc_ranges:
-# ATOM_CCC_DATA
-ins_id_ranges:
-# ATOM_ID_DATA
+ins_leads:
+ .byte 34
+ .ascii "no match of right hand side value:"
+ .byte 24
+ .ascii "no case clause matching:"
+ .byte 24
+ .ascii "no with clause matching:"
+ .byte 23
+ .ascii "no try clause matching:"
+ .byte 20
+ .ascii "expected a map, got:"
+ins_lead_end: .byte 10, 10, 32, 32, 32, 32
 ins_utc: .ascii "Etc/UTC"
 ins_letters: .ascii "DTNU"
 ins_datetime: .ascii "#DateTime<"
@@ -4034,7 +4631,9 @@ ip_invalid:
 ip_print:
  push rcx
  lea r9,[rip+ip_ranges]
- mov r10d,PRINT_RANGE_COUNT
+ mov r10d,[rip+ip_range_count]
+ test r10d,r10d
+ jz ip_print_no
 ip_print_loop:
  mov rdx,[r9]
  mov ecx,edx
@@ -4063,5 +4662,31 @@ ip_suffix:
  .ascii " is not an integer"
 ip_base_text:
  .ascii " in base "
+# The tables stand last, so that a program that cannot need them goes
+# without (native-library.alc, na_printing): the ranges of printable
+# characters, which only the error of Integer.parse reads, and Elixir's
+# identifiers, which only an atom that is not ASCII needs. The head says how
+# many entries each has: none in a program whose copy ends behind the head,
+# where every such atom would be quoted.
+ .balign 8
+ip_tables:
+ip_range_count: .long PRINT_RANGE_COUNT
+ins_id_count: .long ATOM_ID_COUNT
+ins_ccc_count: .long ATOM_CCC_COUNT
+ins_pair_count: .long ATOM_PAIR_COUNT
 ip_ranges:
 # PRINT_DATA
+ .balign 8
+ip_identifiers:
+# Elixir's identifiers (spec/atom-ranges.json): their sets of scripts, the
+# ranges of the characters they may hold, the canonical combining classes
+# and the primary composites (ins_id_class, ins_ccc, ins_pair_of).
+ .balign 8
+ins_id_sets:
+# ATOM_SET_DATA
+ins_composites:
+# ATOM_PAIR_DATA
+ins_ccc_ranges:
+# ATOM_CCC_DATA
+ins_id_ranges:
+# ATOM_ID_DATA
