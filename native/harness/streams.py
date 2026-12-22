@@ -114,7 +114,7 @@ RUNS=[('defmodule Main do\n\n  def main() do\nst = Stream.map([1, 2, 3], fn x ->
   0,
   b'[3, 2, 1]\n',
   b''),
- ('defmodule Main do\n\n  def main() do\nIO.inspect(Enum.to_list(Stream.zip([[1, 2], [3, 4]])))\n  end\nend\n', 0, b'[[1, 3], [2, 4]]\n', b''),
+ ('defmodule Main do\n\n  def main() do\nIO.inspect(Enum.to_list(Stream.zip([[1, 2], [3, 4]])))\n  end\nend\n', 0, b'[{1, 3}, {2, 4}]\n', b''),
  ('defmodule Main do\n\n  def main() do\nIO.inspect(Enum.take(Stream.interval(1), 2))\n  end\nend\n', 0, b'[0, 1]\n', b''),
  ('defmodule Main do\n\n  def main() do\nIO.inspect(Enum.to_list(Stream.timer(1)))\n  end\nend\n', 0, b'[0]\n', b''),
  ('defmodule Main do\n\n  def main() do\nEnum.each(Stream.map([1, 2], fn x -> x + 1 end), fn x -> IO.puts("#{x}") end)\n  end\nend\n', 0, b'2\n3\n', b''),
@@ -888,7 +888,7 @@ RUNS=[('defmodule Main do\n\n  def main() do\nst = Stream.map([1, 2, 3], fn x ->
   '  end\n'
   'end\n',
   0,
-  b'[{0, "a"}, {1, "b"}]\n[{1, 4}]\n[[1, 3, 5], [2, 4, 6]]\n[[1, 3]]\n~c"\\v\\f\\r"\n',
+  b'[{0, "a"}, {1, "b"}]\n[{1, 4}]\n[{1, 3, 5}, {2, 4, 6}]\n[{1, 3}]\n~c"\\v\\f\\r"\n',
   b''),
  ('defmodule Main do\n  def main() do\nx: list[list[integer]] = []\nIO.inspect(Enum.to_list(Stream.zip(x)))\n  end\nend\n', 0, b'[]\n', b''),
  ('defmodule Main do\n'

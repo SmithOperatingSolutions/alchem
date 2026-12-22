@@ -49,13 +49,14 @@ RUNS=[('defmodule Main do\n'
   '  end\n'
   'end\n',
   2,
-  b'info||hello||$x $ $ $leve $metadat $messag\nwarning||w1||$x $ $ $leve $metadat $messag\nwarning|b=2 a=9 b=x |w2||$'
-  b'x $ $ $leve $metadat $messag\nwarning|b=2 a=9 |lazy||$x $ $ $leve $metadat $messag\nerror|b=2 a=9 |e||$x $ $ $leve'
-  b' $metadat $messag\n[c: "3", b: "2", a: "9"]debug\ntrue\nH debug d[c: "3", b: "2", a: "9", z: "q"]\ndebug|b=2 a=9 |d|'
-  b'|$x $ $ $leve $metadat $messag\nH debug d1[]\ndebug||d1||$x $ $ $leve $metadat $messag\nH debug d2[c: "3", b: "2", '
-  b'a: "9"]\ndebug|b=2 a=9 |d2||$x $ $ $leve $metadat $messag\n{false, true, false}\nH error quiet[]\n{true, false, true'
-  b', false}\nerror||yes||$x $ $ $leve $metadat $messag\nc=3 b=2 a=9 k=v i\nc=3 b=2 a=9 plain\ntrim\n\n[error] > m\nnon'
-  b'e\n',
+  b'info||hello||$x $ $ $leve $metadat $messag\nwarning|a=9 b=2 |w1||$x $ $ $leve $metadat $messag\nwarnin'
+  b'g|a=9 b=x |w2||$x $ $ $leve $metadat $messag\nwarning|a=9 b=2 |lazy||$x $ $ $leve $metadat $messag\ner'
+  b'ror|a=9 b=2 |e||$x $ $ $leve $metadat $messag\n[a: "9", b: "2", c: "3"]debug\ntrue\nH debug d[a: "9", b'
+  b': "2", c: "3", z: "q"]\ndebug|a=9 b=2 |d||$x $ $ $leve $metadat $messag\nH debug d1[a: "9", b: "2", c:'
+  b' "3"]\ndebug|a=9 b=2 |d1||$x $ $ $leve $metadat $messag\nH debug d2[a: "9", b: "2", c: "3"]\ndebug|a=9 '
+  b'b=2 |d2||$x $ $ $leve $metadat $messag\n{false, true, false}\nH error quiet[a: "9", b: "2", c: "3"]\n{t'
+  b'rue, false, true, false}\nerror|a=9 b=2 |yes||$x $ $ $leve $metadat $messag\na=9 b=2 c=3 k=v i\na=9 b=2'
+  b' c=3 plain\na=9 b=2 c=3 trim\n\n[error] c=3 > m\nnone\n',
   b'<stdin>:35:5: Logger.configure takes level:, format: and metadata:\n  at Main.main (<stdin>:35)\n',
   {},
   b''),
@@ -90,9 +91,9 @@ RUNS=[('defmodule Main do\n'
   '  end\n'
   'end\n',
   2,
-  b'info in task before\ninfo who=task n=1 in task\ninfo one text in task\n[who: "task", n: "1"]\ninfo who=main main aft'
-  b'er\n[who: "main"]\ntrue\nerror handled\n{true, "error handled"}\nwarning from another process\n1\n{true, "warning f'
-  b'rom another process"}\ntrue\n',
+  b'info in task before\ninfo n=1 who=task in task\ninfo n=1 who=task one text in task\n[n: "1", who: "task'
+  b'"]\ninfo who=main main after\n[who: "main"]\ntrue\nerror who=main handled\n{true, "error handled"}\nwarni'
+  b'ng from another process\n1\n{true, "warning from another process"}\ntrue\n',
   b'<stdin>:28:24: lazy failure\n  at Main.main <closure> (<stdin>:28)\n  at Main.main (<stdin>:28)\n',
   {},
   b''),
@@ -143,9 +144,10 @@ RUNS=[('defmodule Main do\n'
   '  end\n'
   'end\n',
   0,
-  b'true\nfalse\nhandler: :info first []\ninfo first\nhandler: :info second [who: "main", why: "test", n: "2"]\ninfo '
-  b'who=main second\nhandler: :warning third [who: "main", why: "test"]\nwarning who=main third\nhandler: :debug fourth'
-  b' [who: "main", why: "test"]\ndebug who=main fourth\nhandler: :error kept []\nerror kept\ntrue\nerror after\n',
+  b'true\nfalse\nhandler: :info first [who: "main", why: "test"]\ninfo who=main first\nhandler: :info second'
+  b' [n: "2", who: "main", why: "test"]\ninfo who=main second\nhandler: :warning third [who: "main", why: '
+  b'"test"]\nwarning who=main third\nhandler: :debug fourth [who: "main", why: "test"]\ndebug who=main four'
+  b'th\nhandler: :error kept [who: "main", why: "test"]\nerror who=main kept\ntrue\nerror who=main after\n',
   b'',
   {},
   b''),
@@ -272,10 +274,10 @@ RUNS=[('defmodule Main do\n'
   '  end\n'
   'end\n',
   0,
-  b'info m\ninfo p\ninfo q\ninfo a=1 a=5 m\ninfo a=1 p\ninfo q\ninfo a=1 b=2 a=5 m\ninfo a=1 b=2 p\ninfo q\ninfo a=1 '
-  b'b=2 c= d=4 a=5 m\ninfo a=1 b=2 c= p\ninfo q\ninfo a=1 b=2 c= d=4 a=5 m\ninfo a=1 b=2 c= p\ninfo q\ninfo a=1 c= a=5'
-  b' m\ninfo a=1 c= p\ninfo q\ninfo m\ninfo p\ninfo q\ninfo a=1 b=2 a=5 m\ninfo a=1 b=2 p\ninfo q\ninfo m\ninfo p\ninfo'
-  b' q\n',
+  b'info m\ninfo p\ninfo q\ninfo a=5 m\ninfo a=1 p\ninfo a=1 q\ninfo b=2 a=5 m\ninfo b=2 a=1 p\ninfo b=2 a=1 '
+  b'q\ninfo a=5 b=2 c= d=4 m\ninfo a=1 b=2 c= p\ninfo a=1 b=2 c= q\ninfo a=5 b=2 c= d=4 m\ninfo a=1 b=2 c= p'
+  b'\ninfo a=1 b=2 c= q\ninfo a=5 c= m\ninfo a=1 c= p\ninfo a=1 c= q\ninfo m\ninfo p\ninfo q\ninfo a=5 b=2 m'
+  b'\ninfo a=1 b=2 p\ninfo a=1 b=2 q\ninfo m\ninfo p\ninfo q\n',
   b'',
   {},
   b''),

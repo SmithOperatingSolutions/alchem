@@ -642,8 +642,9 @@ RUNS=[('defmodule Main do\n'
   b'ailure containing "zzz", but the function returned\npassed\nexpected a failure containing "no", got "m'
   b'ulti\\nline \\"q\\""\nexpected a failure containing "no", but the function returned\nexpected a failure c'
   b'ontaining "", but the function returned\npassed\nexpected a failure containing "x", got "bad thing"\nex'
-  b'pected a failure containing "x", got "the list is empty"\npassed\npassed\n"hello\\n"\n""\n"ainner\\n\\n{1'
-  b', \\"x\\"}\\n"\n300001\nbefore the failure\nrescued bad argument in arithmetic expression\nlost?\n',
+  b'pected a failure containing "x", got "errors were found at the given arguments:\\n\\n  * 1st argument:'
+  b' not a nonempty list\\n"\npassed\npassed\n"hello\\n"\n""\n"ainner\\n\\n{1, \\"x\\"}\\n"\n300001\nbefore t'
+  b'he failure\nrescued bad argument in arithmetic expression\nlost?\n',
   b'<stdin>:63:7: the end\n  at Main.main <closure> (<stdin>:63)\n  at Main.main (<stdin>:61)\n',
   {},
   b''),
@@ -691,7 +692,7 @@ RUNS=[('defmodule Main do\n'
  ('defmodule Main do\n'
   '  def main() do\n'
   '    assert_raise("boom", fn -> raise("boom 1") end)\n'
-  '    assert_raise("division", fn -> 1 / (1 - 1) end)\n'
+  '    assert_raise("arithmetic", fn -> 1 / (1 - 1) end)\n'
   '    assert_raise("uncaught", fn ->\n'
   '      if 2 > 1 do throw("x") end\n'
   '      1\n'
