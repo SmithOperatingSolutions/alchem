@@ -18857,8 +18857,8 @@ defmodule AlchemTyping do
     order = tails_ordered(Enum.map(Map.keys(ending), fn name -> {name, false} end), ending, none_seen, none_strings())
     start: tuple[map[string, boolean], map[string, list[string]]] = {none_seen, none_ending}
     {_, around} = Enum.reduce(order, start, fn name, {done, found} ->
-      members = tails_joining([name], back, done, none_strings())
-      {Enum.reduce(members, done, fn m, more -> Map.put(more, m, true) end), if length(members) < 2 do found else Enum.reduce(members, found, fn m, more -> Map.put(more, m, members) end) end}
+      {members, joined} = tails_joining([name], back, done, none_strings())
+      {joined, if length(members) < 2 do found else Enum.reduce(members, found, fn m, more -> Map.put(more, m, members) end) end}
     end)
     around
   end
@@ -18869,23 +18869,28 @@ defmodule AlchemTyping do
       [{name, true} | rest] -> tails_ordered(rest, ending, seen, [name | order])
       [{name, _} | rest] ->
         if Map.has_key?(seen, name) do tails_ordered(rest, ending, seen, order) else
-          tails_ordered(Enum.map(Map.get(ending, name, none_strings()), fn callee -> {callee, false} end) ++ [{name, true} | rest], ending, Map.put(seen, name, true), order)
+          tails_ordered(Enum.reduce(Enum.reverse(Map.get(ending, name, none_strings())), [{name, true} | rest], fn callee, more -> [{callee, false} | more] end), ending, Map.put(seen, name, true), order)
         end
     end
   end
-  # Those not done yet that lead to one of pending.
-  def tails_joining(pending: list[string], back: map[string, list[string]], done: map[string, boolean], found: list[string]): list[string] do
+  # Those not done yet that lead to one of pending, and all done then.
+  def tails_joining(pending: list[string], back: map[string, list[string]], done: map[string, boolean], found: list[string]): tuple[list[string], map[string, boolean]] do
     case pending do
-      [] -> found
+      [] -> {found, done}
       [name | rest] ->
-        if Map.has_key?(done, name) do tails_joining(rest, back, done, found) else tails_joining(Map.get(back, name, none_strings()) ++ rest, back, Map.put(done, name, true), [name | found]) end
+        if Map.has_key?(done, name) do tails_joining(rest, back, done, found) else tails_joining(put_before(Map.get(back, name, none_strings()), rest), back, Map.put(done, name, true), [name | found]) end
     end
   end
   def read_through(pending: list[string], ending: map[string, list[string]], done: map[string, boolean]): map[string, boolean] do
     case pending do
       [] -> done
-      [name | rest] -> if Map.has_key?(done, name) do read_through(rest, ending, done) else read_through(Map.get(ending, name, none_strings()) ++ rest, ending, Map.put(done, name, true)) end
+      [name | rest] -> if Map.has_key?(done, name) do read_through(rest, ending, done) else read_through(put_before(Map.get(ending, name, none_strings()), rest), ending, Map.put(done, name, true)) end
     end
+  end
+  # names ++ rest, one put before rest at a time: ++ copies rest, which here
+  # is every function still to be looked at, and most have no names.
+  def put_before(names: list[string], rest: list[string]): list[string] do
+    Enum.reduce(Enum.reverse(names), rest, fn name, more -> [name | more] end)
   end
   # The calls within statements, each with how what it gives is used: read,
   # free (nothing reads it), spawned (the last call of what a process runs,

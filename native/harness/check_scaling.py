@@ -32,7 +32,7 @@ lines took over a minute, and alchem fmt of 4,000 strings in a list 15 s.
 growth (the gate check_growth, harness/check_growth.py, which runs where
 the front end or the compiler changed and in the nightly and requested
 runs) takes the module of 4,000 functions and one of 32,000: eight times
-the functions take less than twenty-four times the processor's time (lists
+the functions take less than twelve times the processor's time (lists
 were searched and copied for every function, in the parser, the checker's
 passes and the formatter: twice the functions took four times as long, so
 eight times would take sixty-four), and 32,000 take less than 4 GiB (2
@@ -208,7 +208,9 @@ def verify(compiler):
 def growth(compiler):
     taken = measured(compiler, [4000, 32000], deeply=True)
     (small, _), (large, memory), (deeper, _) = taken[4000], taken[32000], taken['deep']
-    assert large < 24 * small + 2, f'32,000 functions took {large:.1f} s of the processor and 4,000 {small:.1f} s: more than twenty-four times'
+    # (Eight times the functions take eight to ten times as long. A step that
+    # copied what was left to do for every function made it sixteen.)
+    assert large < 12 * small + 2, f'32,000 functions took {large:.1f} s of the processor and 4,000 {small:.1f} s: more than twelve times'
     assert memory < 4 << 30, f'32,000 functions took {memory >> 20} MiB'
     assert deeper < DEEP_SECONDS, f'values within values (DEEP) took {deeper:.1f} s of the processor, {DEEP_SECONDS} s at the most: a level types what it holds more than once'
     print(f'PASS check growth: alchem fmt and check of 4,000 and 32,000 functions with notes and @doc; check {small:.1f} s and {large:.1f} s of the processor, {memory >> 20} MiB; values within values {deeper:.1f} s')
