@@ -1,6 +1,7 @@
 defmodule Main do
   # What each file function gives where it cannot do its work, and what the
-  # functions that raise say.
+  # functions that raise say. (Not a file written, or a directory made, with a
+  # / after a file's name, nor a link to "": Linux and macOS answer otherwise.)
   def part_1 do
     File.mkdir_p!("full/sub")
     File.mkdir!("dir")
@@ -24,7 +25,6 @@ defmodule Main do
     IO.inspect(File.read("dir/"))
     IO.inspect(File.write("no/x", "z"))
     IO.inspect(File.write("file/x", "z"))
-    IO.inspect(File.write("file/", "z"))
     IO.inspect(File.write("dir", "z"))
     IO.inspect(File.write("full", "z"))
     IO.inspect(File.write("", "z"))
@@ -62,7 +62,6 @@ defmodule Main do
     IO.inspect(File.mkdir("no/x"))
     IO.inspect(File.mkdir("file"))
     IO.inspect(File.mkdir("file/x"))
-    IO.inspect(File.mkdir("file/"))
     IO.inspect(File.mkdir("dir"))
   end
 
@@ -380,10 +379,8 @@ defmodule Main do
   def part_7 do
     IO.inspect(File.ln("loop/x", "new"))
     IO.inspect(File.ln("dir/", "new"))
-    IO.inspect(File.ln_s("", "new"))
     IO.inspect(File.write("no/x", "z", [:append]))
     IO.inspect(File.write("file/x", "z", [:append]))
-    IO.inspect(File.write("file/", "z", [:append]))
     IO.inspect(File.write("dir", "z", [:append]))
     IO.inspect(File.write("full", "z", [:append]))
     IO.inspect(File.write("", "z", [:append]))
