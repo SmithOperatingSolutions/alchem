@@ -416,7 +416,11 @@ defmodule AlchemCheck do
     # list of those shapes is then a list of one of them.)
     heads = Enum.filter(Enum.uniq(shapes), fn {_, _, _, note, _} -> String.starts_with?(note, "param\u{1F}") or String.starts_with?(note, "item\u{1F}") end)
     ordered = Enum.sort_by(if heads != [] do heads else Enum.uniq(shapes) end, fn {_, line, _, _, _} -> 0 - line end)
-    {written, _} = Enum.reduce(ordered, {overlay, none_strings()}, fn {unit_path, line, column, note, _}, {sofar, named} ->
+    # (Results of functions of one module that are the same union are one
+    # type: the first written, which those after it take, made: by the
+    # module's file and last line, and the union.)
+    unshared: map[string, string] = %{}
+    {written, _, _} = Enum.reduce(ordered, {overlay, none_strings(), unshared}, fn {unit_path, line, column, note, _}, {sofar, named, shared} ->
       file = probe_file(unit_path)
       # (A script's statements are a module's once read, Main: the union
       # is written into the text read so, which is read as it is again.)
@@ -434,7 +438,12 @@ defmodule AlchemCheck do
           end
           name = fresh_type(base <> (if kind == "result" do "_result" else (if kind == "value" do "_value" else (if kind == "param" do "_arg" else "_item" end) end) end), text, named)
           # (A union that holds itself, @self: by the name it is given.)
-          union = String.replace(union0, "@self", name)
+          owned = file <> "\u{1F}" <> (case Enum.find(spans, fn {_, a, b} -> line >= a and line <= b end) do
+            some({m, _, _}) -> m
+            none -> ""
+          end) <> "\u{1F}" <> union0
+          same = if kind == "result" and not String.starts_with?(union0, "=") and not String.contains?(union0, "@self") do Map.get(shared, owned, "") else "" end
+          union = if same != "" do "=" <> same else String.replace(union0, "@self", name) end
           # (In a file of several modules the union of a list or a map is
           # kept in a module of its own, after the others: a module the
           # list's calls may take it too, which could not name the list's.)
@@ -457,8 +466,8 @@ defmodule AlchemCheck do
               end
             end
           end
-          if typed == text do {sofar, named} else {Map.put(sofar, file, typed), [name | named]} end
-        _ -> {sofar, named}
+          if typed == text do {sofar, named, shared} else {Map.put(sofar, file, typed), [name | named], if kind == "result" and same == "" do Map.put(shared, owned, name) else shared end} end
+        _ -> {sofar, named, shared}
       end
     end)
     written
