@@ -52,7 +52,32 @@ Set `ALCHEM_PRIVATE` to comma-separated patterns naming private hosts or owners:
 export ALCHEM_PRIVATE='github.com/owner/*,git.example.com'
 ```
 
-A matching package is fetched with git from its own host, using the credentials git already has, and nothing about it (its name included) is sent to the public Go proxy or checksum database. The patterns are added to Go's `GOPRIVATE`, which works as well when it is already set. Without either, a private package fails at the checksum lookup, and the error says which pattern to set.
+A matching package is fetched with git from its own host, using the credentials git already has, and nothing about it (its name included) is sent to the public Go proxy or checksum database. The patterns are added to Go's `GOPRIVATE`, which works as well when it is already set. Without either, the index and the database are asked about the package by name. They do not have it, so it is then fetched as the next section says, and what `alchem` prints names the pattern to set.
+
+### Packages the index does not have
+
+A public version may be missing from the index, or not be there yet. Where the index and its checksum database both answer plainly that they do not have it (404 or 410), `alchem` fetches it with git from its own host, as it does a private one, and says so once on standard error:
+
+```
+github.com/example/mathlib v1.2.0 is not in the public index. It was fetched from its own host, without the index's check. alchem.lock now holds it to this content. If it is private, set ALCHEM_PRIVATE=github.com/example/*: the index is then not asked about it.
+```
+
+The first download is taken as it is, and its content hash goes into `alchem.lock`. Every later download has to match that, with `--locked` too, so commit the lock. The hash is made as the index makes it: when the index has the version later, nothing changes.
+
+Only that answer counts, and it takes both. These stay errors:
+
+- Where the checksum database has the version, its hash decides, wherever the content came from.
+- Where the index has the version and its checksum database says it does not, nothing is taken unchecked.
+- A hash that differs, a signature or proof that does not hold, an answer that makes no sense, any other status, and a server that cannot be reached or does not answer are errors.
+- `GOPROXY` decides who is asked and whether the host is. Without `direct` in it nothing is fetched from the host. With `direct` alone no index is asked, and the database's word is not enough.
+
+| Setting | Effect |
+| --- | --- |
+| `ALCHEM_PRIVATE=github.com/owner/*` | what matches is fetched from its host; nothing about it is asked of the index or its database |
+| `ALCHEM_FALLBACK=on` | the default: what neither has is fetched from its host, as above |
+| `ALCHEM_FALLBACK=off` | what neither has is an error, also where the package cache has it from before |
+
+With `--json` the line is an object with one field, `{"note": "..."}`, on a line of its own.
 
 ### Documentation of a package
 

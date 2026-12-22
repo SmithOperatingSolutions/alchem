@@ -7,6 +7,11 @@ defmodule AlchemFetch do
   # (spec/alchem-modules.md, Packages). The Go settings are read as Go reads them:
   # from the environment, else from the file `go env -w` writes.
   #
+  # A version that neither the proxies nor the database have, and only one
+  # they both say so of, is fetched from its own host and taken as it is
+  # (package, absent): the program's alchem.lock holds it to that from then
+  # on. ALCHEM_FALLBACK=off refuses it.
+  #
   # A package is looked for in alchem's cache, then in the Go module cache,
   # where Go may have put it; only then is it fetched. A fetched package is
   # kept in alchem's cache whatever the Go settings say.
@@ -106,6 +111,11 @@ defmodule AlchemFetch do
               sumdb: if sumdb == "" do "sum.golang.org" else sumdb end, nosumdb: if nosumdb == "" do private else nosumdb end, private: private}
   end
 
+  # Whether a package that neither the proxies nor the checksum database have
+  # is refused: ALCHEM_FALLBACK=off, or any value that is not on, which
+  # fetching one then names. (Bundler.strict? must agree.)
+  def strict?(): boolean do System.get_env("ALCHEM_FALLBACK", "") not in ["", "on"] end
+
   # path.Match: * and ? match within an element; [...] a set of bytes.
   def glob?(pattern: string, name: string): boolean do
     glob_at(pattern, 0, name, 0)
@@ -185,7 +195,7 @@ defmodule AlchemFetch do
   def cached(path: string, version: string): option[tuple[string, string]] do
     key = escaped(path) <> "@" <> escaped(version)
     root = cache_root()
-    mine = if root == "" do error("") else File.read(root <> "/packages/" <> key <> "/h1") end
+    mine = if root == "" or unchecked?(root <> "/packages/" <> key) do error("") else File.read(root <> "/packages/" <> key <> "/h1") end
     case mine do
       ok(sum) -> some({root <> "/packages/" <> key <> "/files", String.trim(sum)})
       error(_) ->
@@ -204,6 +214,11 @@ defmodule AlchemFetch do
     end
   end
 
+  # Whether a package kept in the cache was taken without the database's
+  # check (keep), where such a one is refused: it is then fetched again, to be
+  # checked.
+  def unchecked?(directory: string): boolean do strict?() and File.exists?(directory <> "/unchecked") end
+
   # ---- Getting files ----
 
   # The body at an address, or {status, message}: 0 for a failure that is
@@ -214,7 +229,8 @@ defmodule AlchemFetch do
       file = if Sys.windows() == 1 and Regex.match?(~r/^\/[A-Za-z]:/, named) do binary_part(named, 1, byte_size(named) - 1) else named end
       case File.read_binary(file) do
         ok(body) -> ok(body)
-        error(reason) -> error({404, "reading " <> address <> ": " <> reason})
+        # (Only a file that is not there says that it is not there.)
+        error(reason) -> error({if File.exists?(file) do 0 else 404 end, "reading " <> address <> ": " <> reason})
       end
     else
       case HTTP.get(address) do
@@ -267,38 +283,33 @@ defmodule AlchemFetch do
   end
 
   # The files of a package, {path@version/name, content}: from the first
-  # proxy that has it, or from its own repository (direct).
-  def download(path: string, version: string, s: Settings): result[list[tuple[string, string]], string] do
+  # proxy that has it, or from its own repository (direct); and what the
+  # proxies said of the version: 0 where none was asked, 1 where each said
+  # plainly (404 or 410) that it does not have it, 2 where one gave another
+  # answer or none, 3 where one has it.
+  def download(path: string, version: string, s: Settings): result[tuple[list[tuple[string, string]], integer], string] do
     named = path <> "@" <> version
-    prefix = named <> "/"
-    if matches?(s.noproxy, path) do direct(path, version) else
-      none_yet: result[list[tuple[string, string]], tuple[integer, string]] = error({404, named <> ": no module proxy in GOPROXY"})
-      tried = Enum.reduce(proxies(s.proxy), none_yet, fn {proxy, any}, sofar ->
+    if matches?(s.noproxy, path) do own(path, version, 0) else
+      none_yet: result[tuple[list[tuple[string, string]], integer], tuple[integer, string]] = error({404, named <> ": no module proxy in GOPROXY"})
+      {tried, _} = Enum.reduce(proxies(s.proxy), {none_yet, 0}, fn {proxy, any}, {sofar, lacked} ->
         case sofar do
-          ok(found) -> ok(found)
+          ok(found) -> {ok(found), lacked}
           error({status, said}) ->
             # Each proxy is asked only while the ones before it lack the
             # package (or, after |, failed in any way).
-            if status != 404 and status != 410 and status != -1 do error({status, said}) else
-              if proxy == "off" do error({1, named <> ": module lookup disabled by GOPROXY=off"}) else
+            if status != 404 and status != 410 and status != -1 do {error({status, said}), lacked} else
+              if proxy == "off" do {error({1, named <> ": module lookup disabled by GOPROXY=off"}), 2} else
                 if proxy == "direct" do
-                  case direct(path, version) do
-                    ok(files) -> ok(files)
-                    error(why) -> error({1, why})
+                  case own(path, version, lacked) do
+                    ok(files) -> {ok(files), lacked}
+                    error(why) -> {error({1, why}), lacked}
                   end
                 else
-                  base = String.trim_trailing(proxy, "/") <> "/" <> escaped(path) <> "/@v/" <> escaped(version)
-                  case get(base <> ".info") do
-                    error({code, why}) -> error({if any do -1 else code end, named <> ": " <> why})
-                    ok(_) ->
-                      case get(base <> ".zip") do
-                        error({code, why}) -> error({if any do -1 else code end, named <> ": " <> why})
-                        ok(archive) ->
-                          case module_files(archive, prefix) do
-                            ok(files) -> ok(files)
-                            error(why) -> error({1, named <> ": " <> why})
-                          end
-                      end
+                  case asked(proxy, path, version) do
+                    ok(files) -> {ok({files, 3}), 3}
+                    error({code, why}) ->
+                      plain = code == 404 or code == 410
+                      {error({if any do -1 else code end, named <> ": " <> why}), if plain and lacked < 2 do 1 else 2 end}
                   end
                 end
               end
@@ -306,9 +317,34 @@ defmodule AlchemFetch do
         end
       end)
       case tried do
-        ok(files) -> ok(files)
+        ok(found) -> ok(found)
         error({_, said}) -> error(said)
       end
+    end
+  end
+
+  def own(path: string, version: string, lacked: integer): result[tuple[list[tuple[string, string]], integer], string] do
+    case direct(path, version) do
+      ok(files) -> ok({files, lacked})
+      error(why) -> error(why)
+    end
+  end
+
+  # The files a proxy has of a package, or its answer, 1 for an archive that
+  # is none.
+  def asked(proxy: string, path: string, version: string): result[list[tuple[string, string]], tuple[integer, string]] do
+    base = String.trim_trailing(proxy, "/") <> "/" <> escaped(path) <> "/@v/" <> escaped(version)
+    case get(base <> ".info") do
+      error(answer) -> error(answer)
+      ok(_) ->
+        case get(base <> ".zip") do
+          error(answer) -> error(answer)
+          ok(archive) ->
+            case module_files(archive, path <> "@" <> version <> "/") do
+              ok(files) -> ok(files)
+              error(why) -> error({1, why})
+            end
+        end
     end
   end
 
@@ -1002,41 +1038,48 @@ defmodule AlchemFetch do
   end
 
   # What the database records for a package: its h1 hash, checked to be in
-  # the signed tree.
-  def recorded(path: string, version: string, db: Database): result[string, string] do
-    address = db.url <> "/lookup/" <> escaped(path) <> "@" <> escaped(version)
-    case get(address) do
-      error({_, why}) -> error(why)
+  # the signed tree; none where it says plainly (404 or 410) that it has no
+  # record of it, with what it said.
+  def recorded(path: string, version: string, db: Database): result[tuple[option[string], string], string] do
+    nothing: option[string] = none
+    case get(db.url <> "/lookup/" <> escaped(path) <> "@" <> escaped(version)) do
+      error({code, why}) -> if code == 404 or code == 410 do ok({nothing, why}) else error(why) end
       ok(body) ->
-        case String.split(body, "\n", [parts: 2]) do
-          [first, rest] ->
-            case {Integer.parse(first), String.split(rest, "\n\n", [parts: 2])} do
-              {ok(id), [lines, note]} ->
-                data = lines <> "\n"
-                case signed_tree(note, db) do
-                  error(why) -> error(why)
-                  ok({size, root}) ->
-                    if id < 0 or id >= size do error("malformed lookup response") else
-                      case against_latest(db, size, root, note) do
-                        error(why) -> error(why)
-                        ok(tiles) ->
-                      case subtree(0, size, id, Crypto.hash(:sha256, "\x00" <> data), size, db, tiles) do
-                        error(why) -> error(why)
-                        ok({top, _}) ->
-                          if top != root do error("verifying tree: the record is not in the signed tree") else
-                            case Enum.filter(String.split(lines, "\n"), fn line -> String.starts_with?(line, path <> " " <> version <> " ") end) do
-                              [line | _] -> ok(List.last(String.split(line, " "), ""))
-                              [] -> error("malformed lookup response: no hash of " <> path <> " " <> version)
-                            end
-                          end
+        case proved(path, version, db, body) do
+          ok(sum) -> ok({some(sum), ""})
+          error(why) -> error(why)
+        end
+    end
+  end
+  def proved(path: string, version: string, db: Database, body: string): result[string, string] do
+    case String.split(body, "\n", [parts: 2]) do
+      [first, rest] ->
+        case {Integer.parse(first), String.split(rest, "\n\n", [parts: 2])} do
+          {ok(id), [lines, note]} ->
+            data = lines <> "\n"
+            case signed_tree(note, db) do
+              error(why) -> error(why)
+              ok({size, root}) ->
+                if id < 0 or id >= size do error("malformed lookup response") else
+                  case against_latest(db, size, root, note) do
+                    error(why) -> error(why)
+                    ok(tiles) ->
+                  case subtree(0, size, id, Crypto.hash(:sha256, "\x00" <> data), size, db, tiles) do
+                    error(why) -> error(why)
+                    ok({top, _}) ->
+                      if top != root do error("verifying tree: the record is not in the signed tree") else
+                        case Enum.filter(String.split(lines, "\n"), fn line -> String.starts_with?(line, path <> " " <> version <> " ") end) do
+                          [line | _] -> ok(List.last(String.split(line, " "), ""))
+                          [] -> error("malformed lookup response: no hash of " <> path <> " " <> version)
+                        end
                       end
-                      end
-                    end
+                  end
+                  end
                 end
-              _ -> error("malformed lookup response")
             end
           _ -> error("malformed lookup response")
         end
+      _ -> error("malformed lookup response")
     end
   end
 
@@ -1044,7 +1087,10 @@ defmodule AlchemFetch do
 
   # Write the files where the cache keeps them, as one rename, so that a
   # build at the same time sees all of them or none.
-  def keep(path: string, version: string, files: list[tuple[string, string]], sum: string, prefix: string): result[string, string] do
+  # (first: whether it was put there now. checked: whether the database, or
+  # the user's own settings, vouch for it.)
+  def keep(path: string, version: string, files: list[tuple[string, string]], sum: string, checked: boolean): result[tuple[string, boolean], string] do
+    prefix = path <> "@" <> version <> "/"
     root = cache_root()
     if root == "" do error("no cache directory: set ALCHEM_CACHE or HOME") else
       packages = root <> "/packages"
@@ -1067,9 +1113,14 @@ defmodule AlchemFetch do
       done = case written do
         error(why) -> error(why)
         ok(_) ->
-          case File.write(work <> "/h1", sum <> "\n") do
+          marked = if checked do ok({}) else File.write(work <> "/unchecked", "") end
+          case marked do
             error(why) -> error(why)
-            ok(_) -> File.mkdir_p(Path.dirname(final))
+            ok(_) ->
+              case File.write(work <> "/h1", sum <> "\n") do
+                error(why) -> error(why)
+                ok(_) -> File.mkdir_p(Path.dirname(final))
+              end
           end
       end
       case done do
@@ -1078,52 +1129,121 @@ defmodule AlchemFetch do
           error(why)
         ok(_) ->
           case File.rename(work, final) do
-            ok(_) -> ok(final <> "/files")
+            ok(_) -> ok({final <> "/files", true})
             error(why) ->
               File.rm_rf(work)
-              # Another build put it there first.
-              if File.exists?(final <> "/h1") do ok(final <> "/files") else error(why) end
+              already(path <> "@" <> version, final, sum, checked, why)
           end
       end
     end
   end
 
+  # A package that is in the cache by now: another build put it there first,
+  # or it was kept before the database had checked it (unchecked?).
+  def already(named: string, final: string, sum: string, checked: boolean, why: string): result[tuple[string, boolean], string] do
+    case File.read(final <> "/h1") do
+      error(_) -> error(why)
+      ok(held) ->
+        if String.trim(held) != sum do error("the package cache holds other content for " <> named <> " (" <> String.trim(held) <> ", fetched " <> sum <> "): delete " <> final) else
+          gone = if checked do File.rm(final <> "/unchecked") else ok({}) end
+          ok({final <> "/files", false})
+        end
+    end
+  end
+
   # ---- A package ----
+
+  # A package that is here: its directory and its hash, and whether it was
+  # now taken from its own host with no check, since neither the proxies nor
+  # the checksum database have it (note).
+  struct Fetched do
+    directory: string
+    sum: string
+    unchecked: boolean
+  end
 
   # The directory of a package at a version and its hash: from a cache, or
   # fetched, checked against the checksum database and kept. The project's
   # lock is checked after, by the bundler, as the pinned compiler does.
-  def package(path: string, version: string): result[tuple[string, string], string] do
+  def package(path: string, version: string): result[Fetched, string] do
+    given = System.get_env("ALCHEM_FALLBACK", "")
     case cached(path, version) do
-      some(found) -> ok(found)
+      some({directory, sum}) -> ok(%Fetched{directory: directory, sum: sum, unchecked: false})
       none ->
-        s = settings()
-        prefix = path <> "@" <> version <> "/"
-        case download(path, version, s) do
-          error(why) -> error(why <> private_hint(path, why))
-          ok(files) ->
-                sum = hash1(files)
-                checked = if matches?(s.nosumdb, path) do ok(sum) else
-                  case database(s.sumdb) do
+        if given not in ["", "on", "off"] do error("ALCHEM_FALLBACK is on or off, not " <> inspect(given)) else
+          s = settings()
+          case download(path, version, s) do
+            error(why) -> error(why <> private_hint(path, why))
+            ok({files, lacked}) ->
+              sum = hash1(files)
+              case checked(path, version, sum, lacked, s) do
+                error(why) -> error(why <> private_hint(path, why))
+                ok(vouched) ->
+                  case keep(path, version, files, sum, vouched) do
+                    ok({directory, first}) -> ok(%Fetched{directory: directory, sum: sum, unchecked: first and not vouched})
                     error(why) -> error(why)
-                    ok(none) -> ok(sum)
-                    ok(some(db)) ->
-                      case recorded(path, version, db) do
-                        error(why) -> error("verifying " <> path <> "@" <> version <> ": " <> why)
-                        ok(known) -> if known == sum do ok(sum) else error("verifying " <> path <> "@" <> version <> ": checksum mismatch\n\tdownloaded: " <> sum <> "\n\t" <> db.name <> ":     " <> known <> "\n\nSECURITY ERROR\nThis download does NOT match the one reported by the checksum server.\nThe bits may have been replaced on the origin server, or an attacker may\nhave intercepted the download attempt.") end
-                      end
                   end
-                end
-                case checked do
-                  error(why) -> error(why <> private_hint(path, why))
-                  ok(_) ->
-                    case keep(path, version, files, sum, prefix) do
-                      ok(directory) -> ok({directory, sum})
-                      error(why) -> error(why)
-                    end
-                end
+              end
+          end
         end
     end
+  end
+
+  # Whether a package with this hash is vouched for: true where the checksum
+  # database has the hash, or the settings ask it nothing, false where the
+  # version is one that neither it nor the proxies have (lacked, 1:
+  # download), which is taken as it is; else why it is not to be taken. The database's word
+  # decides wherever it has one, and its saying that it has none is not
+  # enough: one answer that is not its own must not end the check of a
+  # version that is known.
+  def checked(path: string, version: string, sum: string, lacked: integer, s: Settings): result[boolean, string] do
+    verifying = "verifying " <> path <> "@" <> version <> ": "
+    if matches?(s.nosumdb, path) do ok(true) else
+      case database(s.sumdb) do
+        error(why) -> error(why)
+        ok(none) -> ok(true)
+        ok(some(db)) ->
+          case recorded(path, version, db) do
+            error(why) -> error(verifying <> why)
+            ok({some(known), _}) -> if known == sum do ok(true) else error(verifying <> "checksum mismatch\n\tdownloaded: " <> sum <> "\n\t" <> db.name <> ":     " <> known <> "\n\nSECURITY ERROR\nThis download does NOT match the one reported by the checksum server.\nThe bits may have been replaced on the origin server, or an attacker may\nhave intercepted the download attempt.") end
+            ok({none, why}) ->
+              if lacked == 1 and not strict?() do ok(false) else error(verifying <> why <> "\n" <> untaken(lacked)) end
+          end
+      end
+    end
+  end
+  # Why a version that the checksum database says it does not have is not
+  # taken without its check.
+  def untaken(lacked: integer): string do
+    case lacked do
+      0 -> "It is not taken unchecked: no index was asked for it (GOPROXY), and the database alone is not taken at its word."
+      1 -> "The index does not have this version either, and ALCHEM_FALLBACK=off refuses a package that cannot be checked."
+      2 -> "It is not taken unchecked: the index did not answer whether it has this version."
+      _ -> "It is not taken unchecked: the index has this version and its checksum database does not."
+    end
+  end
+
+  # What is said, once, of a package taken with no check (Fetched.unchecked).
+  # held: "held" where an alchem.lock has its hash now, "unheld" where there
+  # is none for it, "" where the command fails.
+  def note(path: string, version: string, held: string): string do
+    path <> " " <> version <> " is not in the public index. It was fetched from its own host, without the index's check." <>
+      (if held == "held" do " alchem.lock now holds it to this content." else if held == "unheld" do " The alchem.lock of a program that imports it will hold it to this content." else "" end end) <>
+      " If it is private, set ALCHEM_PRIVATE=" <> pattern_of(path) <> ": the index is then not asked about it."
+  end
+
+  # The note on standard error; as JSON where the command's answer is
+  # (ALCHEM_NOTES, which alchem sets for --json).
+  def noted(path: string, version: string, held: string): integer do
+    text = note(path, version, held)
+    IO.puts(:stderr, if System.get_env("ALCHEM_NOTES", "") == "json" do "{\"note\":" <> inspect(text) <> "}" else text end)
+    0
+  end
+
+  # The pattern that names a path's owner.
+  def pattern_of(path: string): string do
+    parts = String.split(path, "/")
+    if length(parts) >= 2 do Enum.at(parts, 0, "") <> "/" <> Enum.at(parts, 1, "") <> "/*" else path end
   end
 
   # What the pinned compiler adds to a failure that looks like a private
@@ -1133,9 +1253,7 @@ defmodule AlchemFetch do
     public = String.contains?(lower, "sum.golang.org") or String.contains?(lower, "proxy.golang.org")
     refused = Enum.any?(["terminal prompts disabled", "could not read username", "404 not found", "410 gone", "authentication"], fn word -> String.contains?(lower, word) end)
     if not public and not refused do "" else
-      parts = String.split(path, "/")
-      pattern = if length(parts) >= 2 do Enum.at(parts, 0, "") <> "/" <> Enum.at(parts, 1, "") <> "/*" else path end
-      "\nIf " <> path <> " is a private repository, set ALCHEM_PRIVATE=" <> pattern <> " (comma-separated patterns): it is then fetched with git from its own host, and nothing about it is sent to the public Go proxy or checksum database. See alchem syntax packages."
+      "\nIf " <> path <> " is a private repository, set ALCHEM_PRIVATE=" <> pattern_of(path) <> " (comma-separated patterns): it is then fetched with git from its own host, and nothing about it is sent to the public Go proxy or checksum database. See alchem syntax packages."
     end
   end
 end

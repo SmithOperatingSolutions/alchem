@@ -261,6 +261,16 @@ The bundlers read the caches and do not download: a package in neither is
   smaller tree's. A tree that is not on the latest one's timeline is the
   database showing different trees to different people: `SECURITY ERROR`,
   `go.sum database server misbehavior detected!`, with both notes.
+- **What neither has.** Where every proxy asked, one at least, answers 404 or
+  410 for the version, the lookup in the checksum database does too, and
+  `GOPROXY` goes on to `direct`, the package is taken from its repository
+  without a check (`AlchemFetch.checked`). The database's word decides
+  wherever it has one; its 404 alone is not enough, since one forged answer
+  would then end the check of a version that is known. Any other answer or
+  failure of either is an error, as before, a proxy that failed and was
+  passed over (`|`) among them. Such a package has a file `unchecked` beside
+  its `h1` in the cache: with `ALCHEM_FALLBACK=off` it is not taken from
+  there but fetched and checked again, and refused where neither has it.
 - **The cache.** The files and the hash are written to a directory of their
   own and renamed into place, so a build at the same time sees the whole
   package or none of it; a package that fails a check is not kept.
