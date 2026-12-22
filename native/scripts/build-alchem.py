@@ -140,6 +140,7 @@ def program(darwin=False, windows=False, version='devel', platform='linux/amd64'
         (work / 'alchem-guide-data.alc').write_text((ROOT / 'tools/alchem-guide-data.alc').read_text())
         (work / 'alchem-sources.alc').write_text((ROOT / 'tools/alchem-sources.alc').read_text())
         (work / 'alchem-library-places.alc').write_text((ROOT / 'tools/alchem-library-places.alc').read_text())
+        (work / 'alchem-turn.alc').write_text((ROOT / 'tools/alchem-turn.alc').read_text())
         (work / 'alchem-alx.alc').write_text((ROOT / 'tools/alchem-alx.alc').read_text())
         (work / 'alchem-fetch.alc').write_text(system_stamped((ROOT / 'tools/alchem-fetch.alc').read_text(), platform))
         for name in FRONT_END:
@@ -163,7 +164,7 @@ def program(darwin=False, windows=False, version='devel', platform='linux/amd64'
                  here + '/alchem-compiler.alc': 'implementations/alchem/native-*.alc',
                  here + '/alchem-guide.alc': 'tools/alchem-guide.alc', here + '/alchem-guide-data.alc': 'tools/alchem-guide-data.alc',
                  here + '/alchem-sources.alc': 'tools/alchem-sources.alc', here + '/alchem-alx.alc': 'tools/alchem-alx.alc',
-                 here + '/alchem-library-places.alc': 'tools/alchem-library-places.alc',
+                 here + '/alchem-library-places.alc': 'tools/alchem-library-places.alc', here + '/alchem-turn.alc': 'tools/alchem-turn.alc',
                  here + '/alchem-fetch.alc': 'tools/alchem-fetch.alc',
                  **{here + '/' + name: 'tools/' + name for name in FRONT_END}}
     head, _, body = text.partition(b'\n')
@@ -271,6 +272,11 @@ def build_tool(compiler, entry, output):
     Path(output).chmod(0o755)
 
 
+def build_bundler(compiler, output):
+    """The bundler alone, tools/alchem-bundle.alc with its main."""
+    build_tool(compiler, ROOT / 'tools/alchem-bundle.alc', output)
+
+
 def build(compiler, output, darwin=False, windows=False, version='devel', arm64=False):
     platform = platform_of(compiler, darwin, windows)
     if arm64 and platform != 'linux/arm64':
@@ -299,9 +305,14 @@ def main():
     parser.add_argument('--darwin', action='store_true', help='the compiler inside makes macOS programs')
     parser.add_argument('--windows', action='store_true', help='the compiler inside makes Windows programs (build with the Windows cross compiler)')
     parser.add_argument('--arm64', action='store_true', help='the compiler inside makes Linux ARM64 programs (build with the compiler of build-arm64.py)')
+    parser.add_argument('--bundler', action='store_true', help='the bundler alone (tools/alchem-bundle.alc)')
     parser.add_argument('--version', default='devel', help='the version `alchem version` prints')
     args = parser.parse_args()
     try:
+        if args.bundler:
+            build_bundler(args.compiler.resolve(), args.output)
+            print(f'Built {args.output}')
+            return 0
         source, image = build(args.compiler.resolve(), args.output, args.darwin, args.windows, args.version, args.arm64)
     except (OSError, ValueError, RuntimeError, subprocess.TimeoutExpired) as error:
         print(f'E_BUILD: {error}', file=sys.stderr)

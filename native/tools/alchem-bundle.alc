@@ -1,4 +1,5 @@
 defmodule Bundler do
+  import "alchem-turn.alc"
   # alchem-bundle ENTRY.alc: bundles an entry file and its imports for the
   # self-hosted compiler, which reads one source and opens no files. Follows
   # import "path.alc" lines (relative to the importing file) and writes every
@@ -488,32 +489,36 @@ defmodule Bundler do
   end
 
   # Entries of a folder may be bundled at once (alchem test runs several
-  # files), and each reads the lock, adds to it and writes it whole: one at a
-  # time, by a file only one of them can make. The file is there for an
-  # instant; what is still there unchanged after five seconds was left by a
-  # program that was ended, and is taken away. "" once it is this
-  # program's turn, else why there is none.
-  def lock_turn(turn: string, mine: string, seen: string, since: integer, absent: integer): string do
-    case File.write(turn, mine, [:exclusive]) do
-      ok(_) -> ""
-      error(reason) ->
-        now = System.monotonic_time(:millisecond)
-        holder = case File.read(turn) do
-          ok(text) -> text
-          error(_) -> ""
+  # files), and each reads the lock, adds to it and puts it in place anew: one
+  # at a time (AlchemTurn). A descriptor, to be given back. A program that has
+  # the turn for longer than lock_wait is not waited for. (refused: how
+  # often in a row it could not be asked for. Windows says so for a moment of
+  # a file that is being deleted; elsewhere it is a folder that takes none.)
+  def lock_taken(place: string, since: integer, refused: integer): result[integer, string] do
+    fd = AlchemTurn.asked(place, directory(place) <> ".alchem-lock-writing")
+    waited = System.monotonic_time(:millisecond) - since
+    if fd >= 0 do ok(fd) else
+      if fd != -11 and (system() != "windows" or refused >= 40) do error(AlchemTurn.why(place, fd)) else
+        if waited > lock_wait() do error("alchem.lock: another program has been writing it for " <> Integer.to_string(div(waited, 1000)) <> " seconds and has not ended: " <> place) else
+          Process.sleep(5)
+          lock_taken(place, since, if fd == -11 do 0 else refused + 1 end)
         end
-        # (Let go between the two, or a folder that takes no file.)
-        gone = not File.exists?(turn)
-        if gone and absent >= 40 do reason else
-          if not gone and holder == seen and now - since > 5000 do File.rm(turn) else Process.sleep(5) end
-          if gone or holder != seen do lock_turn(turn, mine, holder, now, if gone do absent + 1 else 0 end) else lock_turn(turn, mine, seen, since, 0) end
-        end
+      end
     end
   end
-
-  # The lock written, by a rename so that it is read whole.
-  def lock_write(place: string, text: string, unique: string): result[integer, string] do
-    staged = directory(place) <> ".alchem-lock-" <> unique
+  # How long one waits for a program that writes the lock, which takes it a
+  # moment: a minute. (ALCHEM_LOCK_WAIT, milliseconds, is for the tests.)
+  def lock_wait(): integer do
+    case Integer.parse(System.get_env("ALCHEM_LOCK_WAIT", "60000")) do
+      ok(n) -> n
+      error(_) -> 60000
+    end
+  end
+  # The lock written, by a rename so that it is read whole. (One name for
+  # what is put in its place, which only the program that has the lock
+  # writes: what one that ended left there the next writes over.)
+  def lock_write(place: string, text: string): result[integer, string] do
+    staged = directory(place) <> ".alchem-lock-new"
     mode = case File.stat(place) do
       ok(info) -> rem(info.mode, 4096)
       error(_) -> 420
@@ -545,30 +550,36 @@ defmodule Bundler do
     end
   end
 
+  # Where the lock could not be put in place, the empty one that was made to
+  # ask for it (AlchemTurn) is taken away.
+  def lock_unmade(place: string, old: string, outcome: result[integer, string]): result[integer, string] do
+    case outcome do
+      ok(_) -> outcome
+      error(_) ->
+        gone = if old == "" do File.rm(place) else ok({}) end
+        outcome
+    end
+  end
   # The lines packages lack put in the lock, read again now that no other
   # program writes it.
   def lock_update(path: string, packages: map[string, string]): result[integer, string] do
     place = lock_place(path, 16)
-    unique = Integer.to_string(System.os_time(:nanosecond)) <> Integer.to_string(System.monotonic_time(:nanosecond))
-    turn = directory(place) <> ".alchem-lock-writing"
-    problem = lock_turn(turn, unique, "", System.monotonic_time(:millisecond), 0)
-    if problem != "" do error(problem) else
-      written = case lock_text(place, 40) do
-        error(reason) -> error(reason)
-        ok(old) ->
-          case lock_lacks(old, packages, false) do
-            error(reason) -> error(reason)
-            ok(lines) ->
-              start = if old == "" do lock_header() else if String.ends_with?(old, "\n") do old else old <> "\n" end end
-              if Enum.empty?(lines) do ok(0) else lock_write(place, Enum.reduce(lines, start, fn line, text -> lock_added(text, line) end), unique) end
-          end
-      end
-      # (Not one another program took away and made since.)
-      case File.read(turn) do
-        ok(holder) -> if holder == unique do File.rm(turn) else ok({}) end
-        error(_) -> ok({})
-      end
-      written
+    case lock_taken(place, System.monotonic_time(:millisecond), 0) do
+      error(reason) -> error(reason)
+      ok(fd) ->
+        written = case lock_text(place, 40) do
+          error(reason) -> error(reason)
+          ok(old) ->
+            case lock_lacks(old, packages, false) do
+              error(reason) -> error(reason)
+              ok(lines) ->
+                start = if old == "" do lock_header() else if String.ends_with?(old, "\n") do old else old <> "\n" end end
+                outcome = if Enum.empty?(lines) do ok(0) else lock_write(place, Enum.reduce(lines, start, fn line, text -> lock_added(text, line) end)) end
+                lock_unmade(place, old, outcome)
+            end
+        end
+        AlchemTurn.given_back(fd)
+        written
     end
   end
 

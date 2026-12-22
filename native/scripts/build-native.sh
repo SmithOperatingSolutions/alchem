@@ -15,9 +15,8 @@ STAGE="$(mktemp -d "$DESTINATION/.alchem-native-build-XXXXXX")"
 trap 'rm -rf "$STAGE"' EXIT
 python3 scripts/build-self-hosted.py --output-directory "$DESTINATION"
 python3 scripts/build-core-modules.py --compiler "$DESTINATION/alchem-compiler" --output-directory "$DESTINATION/core" --arithmetic-output "$DESTINATION/alchem-arithmetic"
-# The import bundler is an ordinary Alchem program built by the published compiler.
-env -i PATH= "$DESTINATION/alchem-compiler" < tools/alchem-bundle.alc > "$STAGE/alchem-bundle"
-chmod 700 "$STAGE/alchem-bundle"
+# The import bundler is built by the published compiler, as alchem is.
+python3 scripts/build-alchem.py --bundler --compiler "$DESTINATION/alchem-compiler" --output "$STAGE/alchem-bundle"
 mv "$STAGE/alchem-bundle" "$DESTINATION/alchem-bundle"
 # alchem is the test, run, build, check and new commands with the bundler and the
 # compiler in one program (spec/alchem-testing-gen.md), built by the published compiler.

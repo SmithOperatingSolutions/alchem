@@ -12,6 +12,8 @@ import threads
 ROOT=Path(__file__).resolve().parents[1]
 spec=importlib.util.spec_from_file_location('alchem_bundle',ROOT/'scripts/bundle-alchem.py')
 bundler=importlib.util.module_from_spec(spec);spec.loader.exec_module(bundler)
+spec=importlib.util.spec_from_file_location('build_alchem',ROOT/'scripts/build-alchem.py')
+builder=importlib.util.module_from_spec(spec);spec.loader.exec_module(builder)
 
 UTIL='defmodule Util do\n  def twice(n: integer): integer do\n    n * 2\n  end\n\n  defp hidden(n: integer): integer do\n    n\n  end\nend\n'
 MATH='defmodule Math do\n  import "util.alc"\n\n  def double(n: integer): integer do\n    Util.twice(n)\n  end\n\n  defp secret(n: integer): integer do\n    n\n  end\n\n  def helper(n: integer): integer do\n    secret(n) + 1\n  end\nend\n'
@@ -116,9 +118,7 @@ def native_bundler(compiler,base):
     that hold it to the Python bundler: the same bundles for every project
     and path spelling, and its errors. The jobs are independent; the gate
     runs them beside its others and checks them first."""
-    built=threads.run([str(compiler)],input=(ROOT/'tools/alchem-bundle.alc').read_bytes(),capture_output=True,env={'PATH':''},timeout=120)
-    assert (built.returncode,built.stderr)==(0,b''),('bundler build',built.returncode,built.stderr)
-    tool=base/'alchem-bundle';threads.executable(tool,built.stdout)
+    tool=base/'alchem-bundle';builder.build_bundler(compiler,base/'made');threads.executable(tool,(base/'made').read_bytes())
     def project(index,files):
         entry=write(base/f'native{index}',files)
         want=bundler.bundle(entry)

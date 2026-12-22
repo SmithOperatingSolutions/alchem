@@ -181,10 +181,19 @@ compiler's rules:
   hashes for one version, which a merge can leave. `--locked` writes nothing
   and fails when an entry is missing.
 - Entries bundled at once (`alchem test` runs several files) take turns to
-  add their lines: `.alchem-lock-writing`, which only one of them can make,
-  is beside the lock while it is written, and one a killed program left is
-  taken away after five seconds. The lock is replaced by a rename, so it is
-  read whole, and where it is a link the file it names is replaced.
+  add their lines, by a lock the system keeps (`tools/alchem-turn.alc`): on
+  Linux and macOS a `flock` of `alchem.lock` itself, on Windows a file beside
+  it, `.alchem-lock-writing`, that one program alone can have open and that
+  goes when it is closed. The system gives it back when the program that
+  has it ends, however it ends, so a program that is killed leaves nothing to
+  be found old and taken away, and one that is only slow keeps its turn. A
+  program waits for a minute (`ALCHEM_LOCK_WAIT`, in milliseconds, for the
+  tests), then says so and changes nothing. The lock is replaced by a
+  rename, so it is read whole; whoever is then given the `flock` of the file
+  that was there sees that it is no longer the one at that path, and asks
+  again. Where `alchem.lock` is a link the file it names is replaced. On a
+  file system without `flock` the lock is written as by one program alone.
+  (`harness/lock_at_once.py`)
 - `alchem check` of a module with no `main` checks it through a program of
   its own in a temporary folder; the lock it is held to, and adds to, is the
   one beside the module, and it makes none.
