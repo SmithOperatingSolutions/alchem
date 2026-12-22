@@ -3620,8 +3620,13 @@ defmodule AlchemTyping do
       case declared_holding(c, given, scope, f) do
         some(held) -> note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), "value\u{1F}list\u{1F}=list[" <> held <> "]", -54))
         none ->
-          if Enum.filter(shapes, fn shape -> tag_shape?(shape) end) == [] and not all_plain do false else
+          # (Plain values of several types, [1, :+, 2]: a list of such
+          # values, as a function's result of them is, told apart by the
+          # tests and the patterns that take them.)
+          if all_plain do note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), "value\u{1F}list\u{1F}=list[Binary.switch]", -54)) else
+          if Enum.filter(shapes, fn shape -> tag_shape?(shape) end) == [] do false else
             note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), "value\u{1F}list\u{1F}\u{1E}" <> Enum.join(shapes, " | "), -54))
+          end
           end
       end
     end
@@ -15347,6 +15352,13 @@ defmodule AlchemTyping do
             merged = shapes_merged(shapes)
             joined = Enum.reduce(tl(types), hd(types), fn t, sofar -> field_joined(sofar, t) end)
             tagged = Enum.any?(merged, fn sh -> tag_shape?(sh) end) and not atoms_shapes?(merged)
+            # (Values no one type holds, a number here and a list there: of a
+            # union of their types.)
+            apart = joined == "" and Enum.all?(types, fn ty -> nil_joined?(ty) end) and length(Enum.uniq(types)) > 1
+            if apart and not tagged do
+              note(c, Note.named("items:" <> key, [Enum.join(Enum.sort(Enum.uniq(types)), " | ")]))
+              ""
+            else
             if not tagged do (if joined == "" do "" else "list[" <> joined <> "]" end) else
               if alike_tuples?(merged) do "list[tuple[" <> Enum.join(["atom" | shape_fields(hd(merged))], ",") <> "]]" else
                 tags = Enum.map(Enum.filter(merged, fn sh -> tag_shape?(sh) end), fn sh -> shape_tag(sh) <> "/" <> Integer.to_string(length(shape_fields(sh))) end)
@@ -15356,6 +15368,7 @@ defmodule AlchemTyping do
             end
         end
       end
+    end
     end
   end
   # The unions of results and of what is put onto lists, without those that
