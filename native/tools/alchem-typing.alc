@@ -2084,6 +2084,9 @@ defmodule AlchemTyping do
           typed(if want != "" and switch_given(c, e, "Binary.switch", want) != "" do want else "Binary.switch" end, next)
       end
     else
+    # (max and min of a value that may be nil and one of its type.)
+    maybe = if tx(e, "Kind") == "call" and tx(e, "Name") in ["max", "min", "Kernel.max", "Kernel.min"] do maybe_pair(c, its(e, "Args"), scope, f) else "" end
+    if maybe != "" do maybe_picked(c, e, maybe, scope, want, f) else
     if tx(e, "Kind") == "call" and tx(e, "Name") == "Enum.join" and length(its(e, "Args")) in [1, 2] and quietly(c, hd(its(e, "Args")), scope, "", f) == some("list[Binary.switch]") do switches_joined(c, e, scope, f) else
     if tx(e, "Kind") == "call" and tx(e, "Name") in ["Enum.max", "Enum.min"] and length(its(e, "Args")) == 1 and quietly(c, hd(its(e, "Args")), scope, "", f) == some("list[option[Binary.switch]]") do
       case ex(c, hd(its(e, "Args")), scope, "", false, f) do
@@ -2145,8 +2148,43 @@ defmodule AlchemTyping do
     end
     end
     end
+    end
   end
 
+  # The type two values are of, one of which may be nil too: a number's or
+  # a string's; "" where they are not so.
+  def maybe_pair(c: Ctx, args: list[AlchemJson.J], scope: map[string, string], f: Flow): string do
+    if length(args) != 2 or Map.has_key?(c.functions, "max") or Map.has_key?(c.functions, "min") do "" else
+      types = Enum.map(args, fn a ->
+        case quietly(c, a, scope, "", f) do
+          some(t) -> t
+          none -> ""
+        end
+      end)
+      case Enum.find(types, fn t -> String.starts_with?(t, "option[") end) do
+        some(o) ->
+          inner = String.slice(o, 7, String.length(o) - 8)
+          if inner in ["integer", "float", "string"] and Enum.all?(types, fn t -> t == o or t == inner end) do inner else "" end
+        none -> ""
+      end
+    end
+  end
+  # max or min of them, in Elixir's term order, where nil is above every
+  # number and below a string: what gives it, called in its place (-4).
+  def maybe_picked(c: Ctx, e: AlchemJson.J, inner: string, scope: map[string, string], want: string, f: Flow): result[tuple[string, Flow], tuple[string, string]] do
+    held_type = "option[" <> inner <> "]"
+    case each(c, its(e, "Args"), scope, [held_type, held_type], f) do
+      error(s) -> error(s)
+      ok({_, next}) ->
+        name = String.replace_prefix(tx(e, "Name"), "Kernel.", "")
+        both = "some(" <> name <> "(Kernel._present(l0__), Kernel._present(r0__)))"
+        body = if (name == "max") == (inner != "string") do "if Kernel._absent(l0__) or Kernel._absent(r0__) do none else " <> both <> " end" else
+          "if Kernel._absent(l0__) do r0__ else (if Kernel._absent(r0__) do l0__ else " <> both <> " end) end"
+        end
+        note(c, Note.tagged(current_source(c), num(e, "Line"), num(e, "Column"), "(fn(l0__: " <> held_type <> ", r0__: " <> held_type <> "): " <> held_type <> " do " <> body <> " end).", -4))
+        typed(if want == inner and present(c, e, "Kernel._present") do inner else held_type end, next)
+    end
+  end
   # The list or the map (kind) that an option holds, "" for any other type.
   def empty_held(want: string, kind: string): string do
     if not String.starts_with?(want, "option[" <> kind <> "[") do "" else String.slice(want, 7, String.length(want) - 8) end
