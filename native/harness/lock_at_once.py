@@ -126,7 +126,9 @@ def rounds(command, base, env, count, seed):
     alone = folder(base, f'alone{seed}')
     began = time.monotonic()
     for k in range(3):
-        assert start(command, alone, k, env).wait(120) == 0
+        process = start(command, alone, k, env)
+        said = process.communicate(timeout=120)[1]
+        assert (process.returncode, said) == (0, b''), said.decode(errors='replace')
     span = max((time.monotonic() - began) / 3, 0.002)
     at_once = max(1, (os.cpu_count() or 2) // 4)
     with ThreadPoolExecutor(at_once) as pool:
