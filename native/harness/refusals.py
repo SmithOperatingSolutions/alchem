@@ -260,6 +260,11 @@ def verify(compiler):
         elif held[key] and started(text):
             departed += 1
             assert re.match(r'm\.alc:\d+:\d+: ', seen[key]), (text, seen[key])
+        elif held[key].endswith(': no imported module has that name') and ':1:1: doctest ' in held[key]:
+            # A doctest of a module no import gives: the same, at its line.
+            departed += 1
+            line = next(i for i, written in enumerate(text.split('\n'), 1) if written.strip().startswith('doctest '))
+            assert seen[key] == held[key].replace(':1:1: ', f':{line}:3: '), (text, seen[key], held[key])
         elif held[key]:
             assert seen[key] == held[key], (text, seen[key], held[key])
         else:

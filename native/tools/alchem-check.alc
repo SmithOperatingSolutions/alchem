@@ -11,6 +11,7 @@ defmodule AlchemCheck do
   import "alchem-modules.alc"
   import "alchem-tagged.alc"
   import "alchem-placed.alc"
+  import "alchem-doctest.alc"
   # What the pinned compiler says of a program it refuses, as far as this
   # module follows it (spec/alchem-front-end.md): the program an entry file
   # makes with the files it imports, read as the pinned compiler's
@@ -82,9 +83,9 @@ defmodule AlchemCheck do
   end
   # A problem's text with its place as the file has it (written_place).
   def script_placed(text: string): string do
-    case Regex.run(~r/^([^\n]*?\.(?:exs|alc)(?:\/[A-Z][A-Za-z0-9_.]*\.alc)?):([0-9]+):([0-9]+): /, text) do
+    case Regex.run(~r/^([^\n]*?\.(?:exs|alc)(?:[\/\\][A-Z][A-Za-z0-9_.]*\.alc)?):([0-9]+):([0-9]+): /, text) do
       some([whole, file, line, column]) ->
-        {l, c} = written_place(AlchemModules.shown(file), String.to_integer(line), String.to_integer(column))
+        {l, c} = written_place(AlchemModules.shown(kept(file)), String.to_integer(line), String.to_integer(column))
         if l == String.to_integer(line) and c == String.to_integer(column) do text else file <> ":" <> Integer.to_string(l) <> ":" <> Integer.to_string(c) <> ": " <> binary_part(text, byte_size(whole), byte_size(text) - byte_size(whole)) end
       _ -> text
     end
@@ -113,9 +114,12 @@ defmodule AlchemCheck do
     String.starts_with?(path, "/") or Regex.match?(~r/^[A-Za-z]:\//, path)
   end
 
-  # filepath.Clean of a path that starts at a root.
+  # filepath.Clean of a path that starts at a root: / or C:/, or on Windows
+  # the // before the name of a share's machine.
   def clean(path: string): string do
-    {root, rest} = if Regex.match?(~r/^[A-Za-z]:\//, path) do {binary_part(path, 0, 2) <> "/", binary_part(path, 3, byte_size(path) - 3)} else {"/", path} end
+    {root, rest} = if Regex.match?(~r/^[A-Za-z]:\//, path) do {binary_part(path, 0, 2) <> "/", binary_part(path, 3, byte_size(path) - 3)} else
+      if Sys.windows() == 1 and String.starts_with?(path, "//") do {"//", path} else {"/", path} end
+    end
     nothing: list[string] = []
     parts = Enum.reduce(String.split(rest, "/"), nothing, fn part, sofar ->
       if part == "" or part == "." do sofar else
@@ -177,14 +181,23 @@ defmodule AlchemCheck do
     end
   end
   # As source, with what the lexer found of the text on the way
-  # (AlchemModules.read_kept), which the parser takes.
+  # (AlchemModules.read_kept), which the parser takes. A doctest of a module
+  # reads as the tests its examples make (AlchemDoctest).
   def source_kept(path: string, overlay: map[string, string]): result[tuple[string, AlchemLexer.Scanned], string] do
-    AlchemModules.read_kept(path, fn(p: string): result[string, string] do
-      case Map.get(overlay, p) do
-        some(text) -> ok(text)
-        none -> original_file(p)
-      end
-    end)
+    given = fn(p: string): result[string, string] do text_over(p, overlay) end
+    case AlchemModules.read_kept(path, given) do
+      ok({text, kept}) -> ok({AlchemDoctest.doctested(text, path, given), kept})
+      error(why) -> error(why)
+    end
+  end
+  # The text a path has before it is read as a file of the program is: the
+  # overlay's, the file's, or that of the examples of a module.
+  def text_over(given: string, overlay: map[string, string]): result[string, string] do
+    path = if String.contains?(given, "/../") and rooted?(given) do clean(given) else given end
+    case Map.get(overlay, path) do
+      some(text) -> ok(text)
+      none -> if AlchemDoctest.unit?(path) do AlchemDoctest.written(path, fn(p: string): result[string, string] do text_over(p, overlay) end) else original_file(path) end
+    end
   end
 
   # The library function that does what a Go function did, as the message
@@ -226,6 +239,21 @@ defmodule AlchemCheck do
     end
   end
 
+  # require names the release of Alchem a file needs, and nothing else: of
+  # another package it did nothing, and what it was to bring is imported.
+  def require_problem(order: list[Unit]): option[Problem] do
+    found = Enum.flat_map(order, fn u -> Enum.flat_map(its(u.tree, "Requires"), fn req ->
+      name = tx(req, "Path")
+      if name == "alchem" do [] else
+        [diagnostic(u.path, number(req, "Line"), number(req, "Column"), "require " <> inspect(name) <> " brings nothing in: import a file of the package, import " <> inspect(name <> "@" <> tx(req, "Version") <> "/file.alc") <> "; only require \"alchem\" is read, for the release the file needs")]
+      end
+    end) end)
+    case found do
+      [first | _] -> some(first)
+      [] -> none
+    end
+  end
+
   # The problem, and the program as the loader gives it to the checker
   # where there is none and the loader is followed to its end here; with
   # analyzing, the checker's problem too (AlchemAnalyze).
@@ -257,6 +285,33 @@ defmodule AlchemCheck do
     nothing: map[string, string] = %{}
     {found, _, made, written} = program_specced(entry, directory, true, nothing)
     {found, made, written, found != none or map_size(written) > 0}
+  end
+
+  # What is wrong in the modules of a program's files that it does not name:
+  # none of them is part of the program (AlchemModules.unit_of), and each is
+  # checked as Elixir compiles every module of a file. sources holds what the
+  # program was read from, by path.
+  def unnamed_problem(sources: map[string, string]): option[Problem] do
+    files = Enum.sort(Enum.uniq(Enum.map(Map.keys(sources), fn path -> AlchemModules.shown(path) end)))
+    nothing: option[Problem] = none
+    Enum.reduce(files, nothing, fn file, sofar ->
+      raw = if sofar != none do "" else file_text(file, %{}) end
+      script = String.ends_with?(file, ".exs")
+      if length(String.split(raw, "defmodule ")) < (if script do 2 else 3 end) do sofar else
+        {names, first} = AlchemModules.names(raw, script)
+        Enum.reduce(names, sofar, fn name, more ->
+          path = file <> "/" <> name <> ".alc"
+          if more != none or name == first or Map.has_key?(sources, path) do more else
+            # (A type is found by how the program uses a function, which it
+            # does not: that one is not found is no error in it.)
+            case elem(load_typed(path, "/"), 0) do
+              some(problem) -> if Regex.match?(~r/cannot infer|needs a type|no call gives it one/, problem.text) do more else some(problem) end
+              none -> more
+            end
+          end
+        end)
+      end
+    end)
   end
 
   # Wrapping the pattern changes its width. Keep a type conflict in
@@ -307,7 +362,7 @@ defmodule AlchemCheck do
       ok({tokens, _}) ->
         starts = AlchemTagged.line_starts(text)
         scopes = Enum.uniq(AlchemTagged.handler_scopes(text, starts, text, "KeyError"))
-        files = Enum.map(paths, fn path -> {path, file_text(path, overlay)} end)
+        files = Enum.map(paths, fn path -> {path, AlchemModules.marked(file_text(path, overlay))} end)
         modules = Enum.flat_map(files, fn {_, raw} -> Enum.map(AlchemModules.spans(raw), fn {m, _, _} -> m end) end)
         targets = AlchemTagged.lookup_targets(text, starts, tokens, scopes, modules)
         if map_size(targets) != length(paths) do overlay else
@@ -356,7 +411,9 @@ defmodule AlchemCheck do
           file = probe_file(source)
           raw_file = file_text(file, overlay)
           # Match the module in which the first walk checked a script.
-          text = if String.ends_with?(file, ".exs") and AlchemModules.script?(raw_file) do AlchemModules.scripted(raw_file) else raw_file end
+          # (Each module with its line, which what is written in moves:
+          # AlchemModules.marked. So too below.)
+          text = AlchemModules.marked(if String.ends_with?(file, ".exs") and AlchemModules.script?(raw_file) do AlchemModules.scripted(raw_file) else raw_file end)
           typed = AlchemTagged.rescue_values(text, AlchemModules.spans(text), kind)
           # A lookup can live in an imported module. Its checked text
           # must carry the declaration, so the importer sees the same
@@ -371,7 +428,7 @@ defmodule AlchemCheck do
             end))
             case rescue_origins(origins, overlay, text, kind != "") do
               [path] ->
-                raw = file_text(path, overlay)
+                raw = AlchemModules.marked(file_text(path, overlay))
                 origin = AlchemTagged.rescue_values(raw, AlchemModules.spans(raw), if binding do "binding" else "lookup" end)
                 {producer, consumer} = if kind == "" do {origin, text} else
                   AlchemTagged.returned_between(origin, AlchemModules.spans(origin), text, kind)
@@ -417,7 +474,7 @@ defmodule AlchemCheck do
       file = probe_file(unit_path)
       # (As the checker read it: modules nested in others moved out,
       # names of several parts one word, AlchemModules.nested and dotted.)
-      text = AlchemModules.dotted_with(AlchemModules.nested(file_text(file, sofar)), imported_dotted(file, sofar))
+      text = AlchemModules.marked(AlchemModules.dotted_with(AlchemModules.nested(file_text(file, sofar)), imported_dotted(file, sofar)))
       noted = Enum.flat_map(probes, fn {s, _, _, note, _} ->
         case String.split(note, "\u{1E}") do
           [m, key, types] -> if s == unit_path and m == module and key != "probed" do [{key, if types == "" do none_strings() else String.split(types, "\u{1D}") end}] else [] end
@@ -430,7 +487,9 @@ defmodule AlchemCheck do
           case AlchemParse.parse_module(unit) do
             error(_) -> sofar
             ok(tree) ->
-              {params, unions} = AlchemGenServer.probe_types(tree, noted)
+              {learned, unions} = AlchemGenServer.probe_types(tree, noted)
+              # (Its places are the file's, as the unit's are.)
+              params = Enum.map(learned, fn {line, column, typ} -> {AlchemModules.text_line(text, module, line), column, typ} end)
               typed = AlchemTagged.probe_typed(text, params, unions, module_last(text, module))
               if typed == text do sofar else Map.put(sofar, file, typed) end
           end
@@ -456,19 +515,22 @@ defmodule AlchemCheck do
       # is written into the text read so, which is read as it is again.)
       dotted = imported_dotted(file, sofar)
       raw = AlchemLexer.outside_texts(file_text(file, sofar), fn(t: string): string do AlchemModules.dotted_with(AlchemModules.nested(t), dotted) end)
-      text = if not String.ends_with?(file, ".exs") or AlchemModules.expanded(raw) != raw do raw else
+      text = AlchemModules.marked(if not String.ends_with?(file, ".exs") or AlchemModules.expanded(raw) != raw do raw else
         if AlchemModules.script?(raw) do AlchemModules.scripted(raw) else AlchemModules.tailed(raw) end
-      end
+      end)
+      # (The line of the text the note's is, in the module it is of.)
+      named_unit = elem(AlchemModules.within(kept(unit_path)), 1)
+      at_line = AlchemModules.text_line(text, if named_unit == "" do AlchemModules.primary(text) else named_unit end, line)
       case String.split(note, "\u{1F}") do
         [kind, base, union0] ->
           spans = AlchemModules.spans(text)
-          last = case Enum.find(spans, fn {_, a, b} -> line >= a and line <= b end) do
+          last = case Enum.find(spans, fn {_, a, b} -> at_line >= a and at_line <= b end) do
             some({_, _, b}) -> b
             none -> 0
           end
           name = fresh_type(base <> (if kind == "result" do "_result" else (if kind == "value" do "_value" else (if kind == "param" do "_arg" else "_item" end) end) end), text, named)
           # (A union that holds itself, @self: by the name it is given.)
-          owned = file <> "\u{1F}" <> (case Enum.find(spans, fn {_, a, b} -> line >= a and line <= b end) do
+          owned = file <> "\u{1F}" <> (case Enum.find(spans, fn {_, a, b} -> at_line >= a and at_line <= b end) do
             some({m, _, _}) -> m
             none -> ""
           end) <> "\u{1F}" <> union0
@@ -477,18 +539,18 @@ defmodule AlchemCheck do
           # (In a file of several modules the union of a list or a map is
           # kept in a module of its own, after the others: a module the
           # list's calls may take it too, which could not name the list's.)
-          owner = case Enum.find(spans, fn {_, a, b} -> line >= a and line <= b end) do
+          owner = case Enum.find(spans, fn {_, a, b} -> at_line >= a and at_line <= b end) do
             some({m, _, _}) -> m
             none -> ""
           end
           apart = kind != "result" and kind != "param" and length(spans) > 1 and owner != "" and not String.starts_with?(union, "=") and AlchemModules.clean?(text)
           holder = owner <> "Shapes"
-          shifted = column - header_shift(text, unit_path, line, sofar)
-          typed = if not apart do AlchemTagged.shape_typed(text, line, shifted, kind, name, union, last) else
+          shifted = column - header_shift(text, unit_path, at_line, line, sofar)
+          typed = if not apart do AlchemTagged.shape_typed(text, at_line, shifted, kind, name, union, last) else
             whole = if kind != "value" do "=" <> holder <> "." <> name else
               (if base == "map" do "=map[" <> hd(String.split(union, "\u{1E}")) <> ", " <> holder <> "." <> name <> "]" else "=list[" <> holder <> "." <> name <> "]" end)
             end
-            placed = AlchemTagged.shape_typed(text, line, shifted, kind, name, whole, last)
+            placed = AlchemTagged.shape_typed(text, at_line, shifted, kind, name, whole, last)
             declared = "  @type " <> name <> " :: " <> List.last(String.split(union, "\u{1E}"), "") <> "\n"
             if placed == text do text else
               if String.contains?(placed, "\ndefmodule " <> holder <> " do\n") do String.replace(placed, "\ndefmodule " <> holder <> " do\n", "\ndefmodule " <> holder <> " do\n" <> declared) else
@@ -505,8 +567,9 @@ defmodule AlchemCheck do
   # How far right of the text's the checker's columns are on the line a
   # script's Main starts on: the unit read names the modules it imports
   # there, before def main() do.
-  def header_shift(text: string, unit_path: string, line: integer, overlay: map[string, string]): integer do
-    here = Enum.at(String.split(text, "\n"), line - 1, "")
+  # (at_line is the line's place in the text, line in the file and the unit.)
+  def header_shift(text: string, unit_path: string, at_line: integer, line: integer, overlay: map[string, string]): integer do
+    here = Enum.at(String.split(text, "\n"), at_line - 1, "")
     if not String.starts_with?(here, "defmodule ") or not String.contains?(here, " def main() do ") do 0 else
       case source(unit_path, overlay) do
         error(_) -> 0
@@ -527,14 +590,17 @@ defmodule AlchemCheck do
       some(text) ->
         AlchemJson.mark("reuse")
         ok(text)
-      none -> AlchemModules.read(path, fn(q: string): result[string, string] do File.read(q) end)
+      none ->
+        nothing: map[string, string] = %{}
+        source(absolute, nothing)
     end
   end
   # The file a unit is read from: dir/file.alc/Name.alc is within
   # dir/file.alc (AlchemModules).
   def probe_file(source: string): string do
     {file, _} = AlchemModules.within(kept(source))
-    if file == "" do kept(source) else file end
+    # (The examples of a module are a text of their own.)
+    if file == "" or AlchemDoctest.unit?(kept(source)) do kept(source) else file end
   end
   # The modules of several parts the files file imports define, as
   # AlchemModules.read named them when the checker read it.
@@ -553,13 +619,9 @@ defmodule AlchemCheck do
     end
   end
   def file_text(file: string, overlay: map[string, string]): string do
-    case Map.get(overlay, file) do
-      some(text) -> text
-      none ->
-        case original_file(file) do
-          ok(text) -> text
-          error(_) -> ""
-        end
+    case text_over(file, overlay) do
+      ok(text) -> text
+      error(_) -> ""
     end
   end
   # The line of the end of a module of a file.
@@ -637,13 +699,51 @@ defmodule AlchemCheck do
     end
   end
 
+  # What the walk over the bodies says. A file's functions are walked before
+  # those of the files that import it, so where a call is wrong the function
+  # it was to give a type to is refused first, for want of a call. The
+  # program is then walked again with that file last, and what is said of
+  # those that call it stands. (files: how many more may be put last.)
+  def callers_first(made: AlchemJson.J, files: integer): tuple[option[string], list[AlchemTyping.Note]] do
+    {said, notes} = AlchemTyping.problem_tagged(made)
+    refused = case said do
+      some(message) -> uncalled_in(message)
+      none -> ""
+    end
+    functions = its(made, "Functions")
+    {own, others} = Enum.split_with(functions, fn f -> tx(f, "Source") == refused end)
+    if refused == "" or files < 1 or own == [] or others == [] do {said, notes} else
+      {again, noted} = callers_first(AlchemJson.put(made, "Functions", AlchemJson.J.list(others ++ own)), files - 1)
+      case again do
+        # (Another type not found may be for want of the same call.)
+        some(message) when uncalled_in(message) == "" and not String.contains?(message, "cannot infer") -> {again, noted}
+        _ -> {said, notes}
+      end
+    end
+  end
+  # The file of a function refused because nothing calls it, "" for any
+  # other message.
+  def uncalled_in(message: string): string do
+    if not String.ends_with?(message, ": no call gives it one; write it, name: type") do "" else
+      case Regex.run(~r/^(.*):[0-9]+:[0-9]+: cannot infer the type of parameter /, message) do
+        some([_, file]) -> file
+        _ -> ""
+      end
+    end
+  end
+
   def made_of(loaded: Loaded, path: string, analyzing: boolean): tuple[option[Problem], option[AlchemJson.J], list[tuple[string, integer, integer, string, integer]]] do
     nothing_made: option[AlchemJson.J] = none
     none_tagged: list[tuple[string, integer, integer, string, integer]] = []
     case merged(loaded, path) do
       some(problem) -> {some(problem), nothing_made, none_tagged}
       none ->
-        outside = if analyzing do extern_problem(loaded.order) else none end
+        outside = if not analyzing do none else
+          case extern_problem(loaded.order) do
+            some(problem) -> some(problem)
+            none -> require_problem(loaded.order)
+          end
+        end
         if outside != none do {outside, nothing_made, none_tagged} else
           assembled_first = assembled(loaded, path)
           made = if Map.has_key?(loaded.overlay, specs_first()) do AlchemTyping.with_field(assembled_first, "SpecsFirst", AlchemJson.bool(true)) else assembled_first end
@@ -652,7 +752,7 @@ defmodule AlchemCheck do
             first = AlchemAnalyze.problem(Enum.map(renamed, fn {u, functions} -> {shown(u.path), u.tree, functions} end), shown(path))
             # Then the walk over the bodies (AlchemTyping).
             {analyzed, noted} = if first != "" do {first, none_tagged} else
-              {said, notes} = AlchemTyping.problem_tagged(made)
+              {said, notes} = callers_first(made, 8)
               places = Enum.flat_map(notes, fn n ->
                 case n do
                   AlchemTyping.Note.tagged(source, line, column, constructor, fields) -> [{source, line, column, constructor, fields}]
@@ -908,11 +1008,12 @@ defmodule AlchemCheck do
             case visit(target, given) do
               # A module of the same file (AlchemModules) was not imported
               # by its text: its problem is said as it is.
-              error(inner) when AlchemModules.shown(target) == AlchemModules.shown(path) -> error(inner)
+              # (Nor were the examples of a module.)
+              error(inner) when AlchemModules.shown(target) == AlchemModules.shown(path) or AlchemDoctest.unit?(target) -> error(inner)
               error(inner) ->
                 # wrapImport: the place of the import, and inside it the
                 # diagnostic of the file, or this place where there is none.
-                outer = diagnostic(path, line, column, "import " <> AlchemLexer.go_quote(imp) <> ": " <> inner.text)
+                outer = diagnostic(path, line, column, "import " <> AlchemLexer.go_quote(AlchemModules.import_written(path, imp)) <> ": " <> inner.text)
                 error(if inner.file == "" do outer else %Problem{outer | file: inner.file, line: inner.line, column: inner.column, message: inner.message} end)
               ok(next) -> imported(path, rest, placed, next)
             end
@@ -940,8 +1041,9 @@ defmodule AlchemCheck do
   end
   def fetched_in(found: option[tuple[string, string]], file: string): string do
     case found do
-      # (The cache's folder with the system's separators, C:\Users\...)
-      some(pair) -> clean(kept(elem(pair, 0) <> "/" <> file))
+      # (The cache's folder with the system's separators, C:\Users\..., and
+      # named from where the command is run where ALCHEM_CACHE is.)
+      some(pair) -> clean(kept(Path.expand(elem(pair, 0) <> "/" <> file)))
       none -> ""
     end
   end
@@ -979,7 +1081,14 @@ defmodule AlchemCheck do
     others = Enum.flat_map(loaded.order, fn u -> if u.path == entry do [] else [tx(u.tree, "Module")] end end)
     wanted = Enum.flat_map(mine, fn u -> Enum.map(its(u.tree, "Doctests"), fn d -> AlchemJson.text_of(d) end) end)
     case if macros do [] else Enum.filter(wanted, fn name -> not (name in others) end) end do
-      [name | _] -> some(diagnostic(entry, 1, 1, "doctest " <> name <> ": no imported module has that name"))
+      [name | _] ->
+        lines = Enum.with_index(String.split(file_text(entry, loaded.overlay), "\n"))
+        shown_name = String.replace(name, "__dot__", ".")
+        {line, column} = case Enum.find(lines, fn {text, _} -> String.starts_with?(String.trim_leading(text) <> " ", "doctest " <> shown_name <> " ") end) do
+          some({text, i}) -> {i + 1, String.length(text) - String.length(String.trim_leading(text)) + 1}
+          none -> {1, 1}
+        end
+        some(diagnostic(entry, line, column, "doctest " <> shown_name <> ": no imported module has that name"))
       [] -> none
     end
   end

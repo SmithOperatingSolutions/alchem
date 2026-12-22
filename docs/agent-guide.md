@@ -6,12 +6,12 @@ Alchem is Elixir's syntax and library compiled to native executables, with types
 
 ## Commands
 
-- `alchem build [options] <entry.alc>`: Compile a program to a native executable, named after the entry file unless -o names it.
-- `alchem run [options] <entry.alc> [-- arguments]`: Build a program and run it with the arguments that follow.
+- `alchem build [options] <entry.alc>`: Compile a program to a native executable, named after the entry file unless -o names it. The entry may be a file of a package, as host/owner/repo@v1.2.3/tools/name.alc.
+- `alchem run [options] <entry.alc> [-- arguments]`: Build a program and run it with the arguments that follow. The entry may be a file of a package, as host/owner/repo@v1.2.3/tools/name.alc.
 - `alchem alx`: alx, the Alchem Language Executor: an interactive shell where each input is compiled and run with the definitions and statements before it.
 - `alchem lsp`: A language server over standard input and output: diagnostics, hover documentation, completion, definitions, symbols and formatting.
 - `alchem new <directory>`: Create a project: a library module, its test and a main program.
-- `alchem check [options] <entry.alc>`: Report compile errors without building. A module without main is checked too.
+- `alchem check [options] <entry.alc | directory>`: Report compile errors without building. A module without main is checked too, a directory stands for the .alc files under it, and the entry may be a file of a package, as host/owner/repo@v1.2.3/lib/name.alc.
 - `alchem fmt [--check] <path>...`: Format .alc files in place, and Elixir scripts (.exs) named on the command line. A directory stands for the .alc files under it.
 - `alchem test [options] <path>...`: Run the tests of *_test.alc files, with seeds, tags and coverage. A directory stands for the test files under it; one that holds programs with the output each is to print, and no test file, is run as fixtures.
 - `alchem syntax [--all] [--group name] [--json] [topic]`: Explain a language construct, with a working example; without a topic, list them.

@@ -179,7 +179,27 @@ end
 
 Comments are not documentation: an `alx>` line in a `#` comment is not run. `alchem doc calc.alc` prints a file's documentation, and the examples the compiler shows for its own library (`alchem doc Enum.map`) are checked the same way.
 
-Each documented function becomes one test, `test doctest Calc.double/1`, in which the examples run in order and share their bindings. An example with no result line is simply run. Calls must be qualified, as from any other module, and the module must be imported by the test file. The expected value is compared with `==`, so it must be of a type that supports equality.
+Each documented function becomes one test, `test doctest Calc.double/1`, in which the examples run in order and share their bindings. An example with no result line is simply run. Calls must be qualified, as from any other module, and the module must be imported by the test file, as any other an example names.
+
+The examples are checked as the program is. An error in one, and one that gives another value than it says, is reported at its line of the documented file. With `9` written for `8` above:
+
+```
+  1) test doctest Calc.double/1 (CalcTest)
+     calc_test.alc:4
+     calc.alc:5:4: assertion failed
+          code:  Calc.double(4) == 9
+          left:  8
+          right: 9
+       at Calc_doctests.example_0 (calc.alc:5)
+       at test doctest Calc.double/1 (calc_test.alc:4)
+```
+
+The expected value is an expression, compared with `===`, or one of ExUnit's two other forms:
+
+- `** (ArgumentError) no such name`: the exception the example fails with, and its message. A message ending in `...` gives only its start.
+- `#Name<...>`: what `inspect` writes for the value.
+
+An example that binds may have a value too: that of `n = Calc.double(1)`, or of what a pattern such as `{:ok, n} = ...` is matched to.
 
 ## Assertions
 

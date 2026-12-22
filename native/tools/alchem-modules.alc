@@ -118,6 +118,68 @@ defmodule AlchemModules do
     end
   end
 
+  # The line of the file each module of a text stands on. Reading a file
+  # moves its modules: one within another is given after it (nested), a for
+  # that makes modules gives them one after another (expanded), and the
+  # types the checker writes into a module push those after it down. So
+  # before a text is changed in such a way each module's first line is given
+  # its line in the file at its end, in blanks and tabs, which nothing that
+  # reads the text sees; unit_of puts the module back there and takes the
+  # mark off. A module with none, in a text that has some, was made here.
+  def line_mark(line: integer): string do "\t \t\t" <> mark_bits(line, 24) end
+  def mark_bits(n: integer, left: integer): string do
+    if left == 0 do "" else mark_bits(div(n, 2), left - 1) <> (if rem(n, 2) == 1 do "\t" else " " end) end
+  end
+  # The mark of a line, "" where it has none, and the line it says.
+  def mark_in(line: string): string do
+    if not String.contains?(line, "\t \t\t") do "" else
+      case Regex.run(~r/\t \t\t[ \t]{24}/, line) do
+        some([found]) -> found
+        _ -> ""
+      end
+    end
+  end
+  def marked_line(line: string): integer do
+    Enum.reduce(String.graphemes(String.slice(mark_in(line), 4, 24)), 0, fn c, n -> n * 2 + (if c == "\t" do 1 else 0 end) end)
+  end
+  def unmarked(line: string): string do
+    found = mark_in(line)
+    if found == "" do line else String.replace(line, found, "") end
+  end
+  # A text whose modules each say where they stand, before it is changed: as
+  # it is where they say so already, or where one module is all it has.
+  def marked(text: string): string do
+    all = spans(text)
+    if length(all) < 2 do text else marked_all(all, String.split(text, "\n")) end
+  end
+  def marked_all(all: list[tuple[string, integer, integer]], lines: list[string]): string do
+    said = Enum.any?(all, fn {_, a, _} -> mark_in(Enum.at(lines, a - 1, "")) != "" end)
+    if said do Enum.join(lines, "\n") else
+      firsts = Map.new(Enum.map(all, fn {_, a, _} -> {a, true} end))
+      Enum.join(Enum.map(Enum.with_index(lines), fn {line, i} -> if Map.has_key?(firsts, i + 1) do line <> line_mark(i + 1) else line end end), "\n")
+    end
+  end
+  # The line of the file a module's first line stands on, that line given,
+  # which is line first of the text.
+  def origin(line: string, first: integer): integer do
+    if mark_in(line) == "" do first else marked_line(line) end
+  end
+  # The line of a text that a line of its file is, in the module named.
+  def text_line(text: string, module: string, line: integer): integer do
+    case Enum.find(spans(text), fn {name, _, _} -> name == module end) do
+      some({_, first, _}) -> line - origin(Enum.at(String.split(text, "\n"), first - 1, ""), first) + first
+      none -> line
+    end
+  end
+  # How many lines modules moved into the text before line stand on.
+  def moved_before(text: string, line: integer): integer do
+    lines = String.split(text, "\n")
+    Enum.reduce(spans(text), 0, fn {_, first, last}, moved ->
+      header = Enum.at(lines, first - 1, "")
+      if first < line and mark_in(header) != "" and marked_line(header) != first - moved do moved + last - first + 1 else moved end
+    end)
+  end
+
   # The module a top-level defprotocol P (P__protocol) or defimpl P, for: T
   # (P__for__T) stands in.
   def wrapped_name(line: string): string do
@@ -227,7 +289,7 @@ defmodule AlchemModules do
   end
   # A line that starts a test or a group of them, or takes ExUnit's.
   def test_line?(trimmed: string): boolean do
-    Regex.match?(~r/^(test|describe)\s+"/, trimmed) or String.starts_with?(trimmed, "use ExUnit.Case")
+    Regex.match?(~r/^((test|describe)\s+"|doctest\s+[A-Z])/, trimmed) or String.starts_with?(trimmed, "use ExUnit.Case")
   end
 
   # The text of module name of a file of several, at path (the file's own,
@@ -240,7 +302,7 @@ defmodule AlchemModules do
     case Enum.find(all, fn {n, _, _} -> n == name end) do
       none -> none
       some({_, first, last}) ->
-        lines = String.split(text, "\n")
+        lines = Enum.map(Enum.with_index(String.split(text, "\n")), fn {line, i} -> if own or i + 1 < first or i + 1 > last do line else import_outwards(line) end end)
         mine = Enum.slice(lines, first - 1, last - first + 1)
         # (A wrapped unit's first line names the protocol and the type.)
         # (A script's statements start on their module's first line: tailed.)
@@ -312,8 +374,30 @@ defmodule AlchemModules do
           end
           end
         end)
-        some(Enum.join(kept, "\n"))
+        header = Enum.at(lines, first - 1, "")
+        if mark_in(header) == "" do some(Enum.join(kept, "\n")) else
+          # (Back on its line of the file, with the line before it, where a
+          # wrapped unit opens.)
+          at = marked_line(header)
+          above = if at < 2 do [] else String.split(String.duplicate("\n", at - 2), "\n") end
+          led = if at < 2 do [] else [if first < 2 do "" else Enum.at(kept, first - 2, "") end] end
+          mine_kept = Enum.slice(kept, first - 1, last - first + 1)
+          some(Enum.join(Enum.drop(above, 1) ++ led ++ [unmarked(hd(mine_kept))] ++ tl(mine_kept) ++ [""], "\n"))
+        end
     end
+  end
+
+  # A line of a module within dir/file.alc with what it imports named from
+  # there: beside the file, not within it. (A package's file is named whole.)
+  def import_outwards(line: string): string do
+    if not Regex.match?(~r/(^|\s)import\s+"/, line) or not Regex.match?(~r/^\s*(import|defmodule)\s/, line) do line else
+      Regex.replace(~r/((?:^|\s)import\s+")([^"\/@][^"@]*")/, line, fn(found: list[string]): string do Enum.at(found, 1, "") <> "../" <> Enum.at(found, 2, "") end)
+    end
+  end
+
+  # An import of the file at path as its text has it (import_outwards).
+  def import_written(path: string, target: string): string do
+    if String.starts_with?(target, "../") and elem(within(path), 0) != "" do String.slice(target, 3, String.length(target)) else target end
   end
 
   # The line (from 0) of the end that closes def main ... do, the first
@@ -688,7 +772,7 @@ defmodule AlchemModules do
   end
   def expanded_code(text: string): string do
     if not String.contains?(text, "\nfor ") and not String.starts_with?(text, "for ") do text else
-      lines = String.split(text, "\n")
+      lines = String.split(marked_all(spans(text), String.split(text, "\n")), "\n")
       case Enum.find(Enum.with_index(lines), fn {line, i} -> module_for(lines, line, i) != none end) do
         none -> text
         some({line, i}) ->
@@ -698,10 +782,10 @@ defmodule AlchemModules do
               body = Enum.slice(lines, opened + 1, closed - opened - 1)
               first = Enum.map(Enum.with_index(lines), fn {l, k} ->
                 if k == i or k == ended do "" else
-                  if k == opened do "defmodule " <> hd(names) <> " do" else (if k == closed do "end" else l end) end
+                  if k == opened do "defmodule " <> hd(names) <> " do" <> line_mark(k + 1) else (if k == closed do "end" else l end) end
                 end
               end)
-              others = Enum.flat_map(tl(names), fn n -> ["defmodule " <> n <> " do"] ++ body ++ ["end"] end)
+              others = Enum.flat_map(tl(names), fn n -> ["defmodule " <> n <> " do" <> line_mark(opened + 1)] ++ body ++ ["end"] end)
               expanded(Enum.join(first ++ others, "\n") <> "\n")
           end
       end
@@ -812,10 +896,11 @@ defmodule AlchemModules do
       if String.starts_with?(word, "defmodule ") or String.starts_with?(word, "import ") do line else "" end
     end)
   end
-  # The modules of several parts a file's lines define.
+  # The modules of several parts a file's lines define. (A text the checker
+  # has written types into has their names as one word already.)
   def defined_dotted(lines: list[string]): list[string] do
     Enum.flat_map(lines, fn line ->
-      case Regex.run(~r/^defmodule ([A-Z][A-Za-z0-9_]*(\.[A-Z][A-Za-z0-9_]*)+) do/, line) do
+      case Regex.run(~r/^defmodule ([A-Z][A-Za-z0-9_]*(\.[A-Z][A-Za-z0-9_]*)+) do/, String.replace(line, "__dot__", ".")) do
         some([_, name | _]) -> [name]
         _ -> []
       end
@@ -867,6 +952,14 @@ defmodule AlchemModules do
       some([_, target | _]) -> siblings_read(target, beside(dir, target), text, read)
       _ -> ""
     end
+  end
+  # The modules of a file, those within another among them, by the names
+  # they are given, and the one its own path reads as: of a script with
+  # statements after its modules, the one those are made (tailed).
+  def names(text: string, script: boolean): tuple[list[string], string] do
+    held = dotted(nested(expanded(native_text(text))))
+    made = if script do tailed(mains_renamed(held)) else held end
+    {Enum.flat_map(spans(made), fn {n, _, _} -> if wrapped?(n) do [] else [n] end end), primary(made)}
   end
   # An import written from the root: / or a Windows drive (C:/).
   def rooted_import?(target: string): boolean do
@@ -1003,8 +1096,9 @@ defmodule AlchemModules do
   end
   def nested_code(text: string): string do
     if not String.contains?(text, "  defmodule ") do text else
-      lines = String.split(text, "\n")
-      tops = Enum.filter(spans(text), fn {name, _, _} -> not wrapped?(name) end)
+      all = spans(text)
+      lines = String.split(if Regex.match?(~r/(^|\n)[ \t]+defmodule [A-Z][A-Za-z0-9_.]* do[ \t]*(\r?\n|$)/, text) do marked_all(all, String.split(text, "\n")) else text end, "\n")
+      tops = Enum.filter(all, fn {name, _, _} -> not wrapped?(name) end)
       Enum.reduce(Enum.reverse(tops), lines, fn {outer, first, last}, sofar -> nested_in(sofar, outer, first, last, 0) end) |> Enum.join("\n")
     end
   end
@@ -1019,6 +1113,7 @@ defmodule AlchemModules do
         header = Enum.at(lines, start, "")
         indent = byte_size(header) - byte_size(String.trim_leading(header))
         pad = String.duplicate(" ", indent)
+        stands = origin(Enum.at(lines, first - 1, ""), first) + start + 1 - first
         short = String.trim(String.replace(String.replace(String.trim(header), "defmodule ", ""), " do", ""))
         stop = case Enum.find_index(Enum.drop(lines, start + 1), fn line -> line == pad <> "end" end) do
           some(j) -> start + 1 + j
@@ -1026,8 +1121,9 @@ defmodule AlchemModules do
         end
         if stop < 0 or stop >= last - 1 do lines else
           full = outer <> "." <> short
-          body = Enum.map(Enum.slice(lines, start + 1, stop - start - 1), fn line -> if String.starts_with?(line, pad) do String.slice(line, indent, String.length(line)) else line end end)
-          moved = ["defmodule " <> full <> " do"] ++ Enum.map(body, fn line -> module_replaced(line, short, full) end) ++ ["end"]
+          # (As far in as it was: a place in it is said where it is.)
+          body = Enum.slice(lines, start + 1, stop - start - 1)
+          moved = ["defmodule " <> full <> " do" <> line_mark(stands)] ++ Enum.map(body, fn line -> module_replaced(line, short, full) end) ++ ["end"]
           kept = Enum.with_index(lines) |> Enum.map(fn {line, i} ->
             if i >= start and i <= stop do "" else
               if i > first - 1 and i < last + moved_count do module_replaced(line, short, full) else line end
@@ -1787,7 +1883,8 @@ defmodule AlchemModules do
       end)
       single = Enum.all?(early, fn line -> scripted?(String.trim(line)) end)
       first = if early == [] do "" else (if single do Enum.join(Enum.map(early, fn line -> String.trim(line) end), "; ") <> "; " else Enum.join(early, "\n") <> "\n" end) end
-      head = "defmodule " <> name <> " do def main() do " <> first
+      moved = moved_before(text, ended + 1)
+      head = "defmodule " <> name <> " do def main() do " <> (if moved > 0 do line_mark(ended + 1 - moved) else "" end) <> first
       kept = Enum.map(Enum.with_index(lines), fn {line, i} ->
         inside = Enum.any?(all, fn {_, a, b} -> i + 1 >= a and i + 1 <= b end)
         if i + 1 <= ended do (if inside or required?(String.trim(line)) do line else "" end) else (if required?(String.trim(line)) do "" else line end) end
@@ -1937,8 +2034,9 @@ defmodule AlchemModules do
     # as it is: within.)
     # (Only a text with .alc/ or .exs/ in it has one: the pattern, which
     # starts with a lazy run, is tried at every character of the others.)
-    placed = if not String.contains?(text, ".alc/") and not String.contains?(text, ".exs/") do text else
-      Regex.replace(~r/([^\n]*?\.(?:alc|exs))\/[A-Z][A-Za-z0-9_.]*\.alc:/, text, fn(found: list[string]): string do
+    # (What the checker says names a file with the system's separators.)
+    placed = if not Regex.match?(~r/\.(alc|exs)[\/\\]/, text) do text else
+      Regex.replace(~r/([^\n]*?\.(?:alc|exs))[\/\\][A-Z][A-Za-z0-9_.]*\.alc:/, text, fn(found: list[string]): string do
         [whole, file] = found
         if File.dir?(String.trim_leading(file)) do whole else file <> ":" end
       end)

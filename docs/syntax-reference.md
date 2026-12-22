@@ -1370,11 +1370,12 @@ See also: alchem syntax program, alchem syntax packages, alchem syntax functions
 A package is a tagged repository of .alc files, imported by host path and version.
 
 - import "github.com/owner/repo@v1.2.0/lib/math.alc" names the repository, an exact tag, and a file inside it. Files of a package import each other with relative paths, which cannot leave the package.
-- alchem doc takes the same path: alchem doc github.com/owner/repo@v1.2.0/lib/math.alc shows a file's documentation. alchem run, build and check take a file of the project, not a package path.
+- alchem doc takes the same path: alchem doc github.com/owner/repo@v1.2.0/lib/math.alc shows a file's documentation.
 - Inside a project, alchem doc Module, alchem doc Module.function and alchem doc --search text also cover the project's own files and the packages they import, once those have been fetched by a check or a build.
 - alchem.lock beside the entry file records the content of each package; commit it, and pass --locked in CI.
 - For a private repository set ALCHEM_PRIVATE to comma-separated patterns such as github.com/owner/*: matching packages are fetched with git from their own host, using the credentials git already has, and nothing about them is sent to the public Go proxy or checksum database.
 - require "alchem" "v0.4.0" in a file names the oldest Alchem release it works with; an older compiler reports that instead of an error about something it does not know. Releases before v0.3.8 do not know the line itself.
+- require names no other package: what one of another package was to bring in is imported.
 - One program uses one version of a package; two are the compile error conflicting versions.
 - What a package builds a protocol or a service on is in the library: HTTP.take_over gives a handler its request's connection as a TCP socket, TCP.connect_tls opens an encrypted one, and a function may be defined for arguments of several types, as library functions are.
 - Module names are shared by the whole program, so a package's module and one of the program's cannot have the same name, and neither can take a library module's name. The exception is a library module that is moving to a package (DiskStore, WebSocket, Version, OptionParser): a program that imports a module of that name uses it, and one that does not uses the builtin until it is dropped.
@@ -1881,6 +1882,7 @@ doctest Module runs the alx> examples in a module's @doc strings.
 - In @doc, a line alx> expression is run; the lines after it, up to a blank line, are the expected value.
 - ...> continues the expression on the next line; an example without an expected value is only run.
 - Examples in one @doc share bindings, top to bottom.
+- ** (ArgumentError) no such name, as an expected value, is the exception the expression fails with and its message; a message ending in ... is only its start.
 - The test file imports the module and says doctest Module.
 
 Example: documented examples as tests

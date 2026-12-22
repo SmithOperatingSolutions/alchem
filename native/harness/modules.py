@@ -198,6 +198,13 @@ def verify(compiler):
             # An unused import of an absent module is harmless; same names coexist.
             done=run(('defmodule App do\nimport "module:Nope"\nimport "module:Util"\n def twice(n: integer): integer do n end def main() do System.halt(twice(1)+Util.twice(20)+1) end end '+ONE).encode(),'names')
             assert done.returncode==42,('same names in two modules',done.returncode)
+        def documented():
+            # A module of 3,000 documents with no function between them, as
+            # a library's whose functions a program does not call is given:
+            # more than 1,023 in a row were refused.
+            documents='  @doc "Words."\n'*3000
+            done=run(('defmodule App do\n import "module:Lib"\n def main() do System.halt(Lib.one()) end end\ndefmodule Lib do\n'+documents+' def one(): integer do 42 end end\n').encode(),'documents in a row')
+            assert done.returncode==42,('documents in a row',done.returncode)
         def chained():
             # 200 modules in a chain: each imports and calls the next, one frame per module.
             chain=['defmodule App do\nimport "module:M0"\n def main() do System.halt(M0.next(0)-157) end end\n']
@@ -255,14 +262,14 @@ def verify(compiler):
         jobs+=[(lambda i=i,f=f,l=l:rejected(i,f,l)) for i,(f,l) in enumerate(REJECTED)]
         jobs+=[(lambda i=i,f=f,m=m:unbundled(i,f,m)) for i,(f,m) in enumerate(UNBUNDLED)]
         jobs+=[(lambda s=s:invalid(s)) for s in INVALID]
-        jobs+=[names,chained,wide,five,lambda:filled(0,'65472 functions in 64 modules'),lambda:filled(1,'65473 functions in 64 modules')]
+        jobs+=[names,documented,chained,wide,five,lambda:filled(0,'65472 functions in 64 modules'),lambda:filled(1,'65473 functions in 64 modules')]
         # The longest start first: the five megabytes, the two tables at their
         # limit, and the largest projects through both bundlers.
         projects=len(native)
         longest=[len(jobs)-3,len(jobs)-2,len(jobs)-1]+[projects+2*i+k for i in sorted(range(len(PROJECTS)),key=lambda i:-sum(len(v) if isinstance(v,str) else v[1] for v in PROJECTS[i][0].values()))[:3] for k in (0,1)]
         with ThreadPoolExecutor(threads.count()) as pool:
             threads.ordered(pool,jobs,first=longest)
-    print(f'PASS modules: {len(PROJECTS)} bundled projects, {bundles} bundles by the Alchem-written bundler identical to the Python one and its {len(NATIVE_ERRORS)} errors, {len(REJECTED)} visibility rejections, {len(UNBUNDLED)} bundler errors, {len(INVALID)} invalid bundles, 300-module programs, a 5 MB program of five 1 MB files, 65472/65473 functions across 64 modules (65536/65537 table records)')
+    print(f'PASS modules: {len(PROJECTS)} bundled projects, {bundles} bundles by the Alchem-written bundler identical to the Python one and its {len(NATIVE_ERRORS)} errors, {len(REJECTED)} visibility rejections, {len(UNBUNDLED)} bundler errors, {len(INVALID)} invalid bundles, 300-module programs, 3,000 documents in a row, a 5 MB program of five 1 MB files, 65472/65473 functions across 64 modules (65536/65537 table records)')
 
 
 if __name__=='__main__':verify(Path(sys.argv[1]).resolve())

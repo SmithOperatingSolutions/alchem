@@ -14,6 +14,7 @@ compiler/syntax/builtins.go) needs neither its arity nor an expected type.
 from concurrent.futures import ThreadPoolExecutor
 from importlib.util import module_from_spec, spec_from_file_location
 from pathlib import Path
+import json
 import os
 import re
 import shutil
@@ -774,6 +775,157 @@ FLUNK_MARK = '''defmodule FlunkMarkTest do
   end
 end
 '''
+
+
+# A module whose documentation holds examples of each kind, the tests doctest
+# makes of it and of the module within it, and what is said of an example
+# changed: at LINE, the changed one's.
+DOCUMENTED = '''defmodule M do
+  @moduledoc """
+  Examples.
+  """
+
+  @doc """
+  Doubles a number.
+
+      alx> M.double(4)
+      8
+      alx> n = M.double(1)
+      alx> M.double(n) # twice
+      4
+      alx> n = n + 1
+      3
+  """
+  def double(n), do: n * 2
+
+  @doc ~S"""
+  Reads what a text starts with.
+
+      alx> M.parsed("12x")
+      {12, "x"}
+
+      alx> M.parsed("\\\\")
+      :error
+  """
+  @spec parsed(String.t()) :: {integer, String.t()} | :error
+  def parsed(text), do: Integer.parse(text)
+
+  @doc """
+  A date.
+
+      alx> M.day("a")
+      {:error, :invalid_format}
+      alx> {:ok, day} = M.day("2026-12-22")
+      {:ok, ~D[2026-12-22]}
+      alx> day.year
+      2026
+  """
+  def day(text), do: Date.from_iso8601(text)
+
+  @doc """
+  A number or nothing.
+
+      alx> M.small(1)
+      1
+
+      alx> M.small(9)
+      nil
+      alx> M.small(9) == nil
+      true
+  """
+  def small(n), do: if(n < 5, do: n)
+
+  @doc """
+  Past 64 bits.
+
+      alx> M.power(100)
+      1267650600228229401496703205376
+      alx> M.power(3)
+      8
+      alx> [M.power(70), M.power(65)]
+      [1180591620717411303424, 36893488147419103232]
+  """
+  def power(n), do: Integer.pow(BigInt.new(2), n)
+
+  @doc """
+  Fails.
+
+      alx> M.failed(1)
+      ** (ArgumentError) no 1
+
+      alx> M.failed(12)
+      ** (ArgumentError) no ...
+      alx> 1 + 1
+      2
+  """
+  def failed(n), do: if(n > 0, do: raise(ArgumentError, "no #{n}"), else: n)
+
+  @doc "On one line.\\n\\n    alx> M.shown(:a)\\n    \\"a\\"\\n    alx> M.shown(:b)\\n    \\"b\\""
+  def shown(name), do: Atom.to_string(name)
+
+  @doc """
+  Over several lines, with another module's struct.
+
+      alx> prices =
+      ...>   Enum.map([1, 2], fn n ->
+      ...>     Price.of(n * 100)
+      ...>   end)
+      alx> M.total(prices)
+      %{
+        cents: 300,
+        tax: 60
+      }
+      alx> Price.Tax.rate()
+      20
+  """
+  def total(prices) do
+    cents = Enum.sum(Enum.map(prices, fn p -> p.cents end))
+    %{cents: cents, tax: div(cents * 20, 100)}
+  end
+
+  @doc """
+  No example of what it gives, which only runs.
+
+      alx> M.run()
+  """
+  def run(), do: :ok
+
+  @doc """
+  No example at all.
+  """
+  def plain(), do: 1
+
+  defmodule Inner do
+    @doc """
+    Within a module.
+
+        alx> M.Inner.one()
+        1
+    """
+    def one(), do: 1
+  end
+end
+'''
+DOCUMENTED_TESTS = ['M.double/1', 'M.parsed/1', 'M.day/1', 'M.small/1', 'M.power/1', 'M.failed/1', 'M.shown/1', 'M.total/1', 'M.run/0', 'M.Inner.one/0', 'after']
+DOC_PLACES = [
+    # What gives another value than the example says.
+    ('M.double(4)\n      8', 'M.double(4)\n      9', 'm.alc:9:4: assertion failed'),
+    ('M.parsed("12x")', 'M.parsed("13x")', 'm.alc:LINE:4: assertion failed'),
+    ('M.Inner.one()\n        1', 'M.Inner.one() + 1 - 1 + 1\n        1', 'm.alc:120:6: assertion failed'),
+    ('alx> M.shown(:b)', 'alx> M.shown(:c)', 'm.alc:LINE:'),
+    # A value inspect writes, which is compared as inspect writes it.
+    ('alx> M.run()', 'alx> M.run()\n      #Run<ok>', 'left:  ":ok"\n          right: "#Run<ok>"'),
+    # What the checker refuses, in what is asked and in what is expected.
+    ('M.small(1)', 'M.smaller(1)', 'm.alc:LINE:12: undefined function M.smaller'),
+    ('M.day("a")', 'M.day(five)', 'm.alc:LINE:18: undefined binding five'),
+    ('...>     Price.of(n * 100)', '...>     Price.of(n * many)', 'm.alc:LINE:29: undefined binding many'),
+    ('        cents: 300,', '        cents: three,', 'm.alc:LINE:16: undefined binding three'),
+    ('alx> M.run()', 'alx> M.run(', 'm.alc:'),
+    # An exception that is another, has another message, or does not come.
+    ('(ArgumentError) no 1', '(ArgumentError) no 2', 'Wrong message for ArgumentError'),
+    ('(ArgumentError) no 1', '(RuntimeError) no 1', 'Expected exception RuntimeError but got ArgumentError (no 1)'),
+    ('(ArgumentError) no ...', '(ArgumentError) yes ...', 'Wrong message for ArgumentError'),
+]
 
 
 def verify(compiler, part=None):
@@ -1703,6 +1855,264 @@ def verify(compiler, part=None):
                     done = subprocess.run([str(alchem), command, 'm_test.alc'], capture_output=True, text=True, cwd=work, env=env, timeout=600)
                     assert done.returncode == 1 and place in done.stdout + done.stderr and 'E_COMPILE' not in done.stdout + done.stderr, (command, place, done)
 
+        def refused_unnamed():
+            # Every module of a file is checked, as Elixir compiles every one,
+            # whether the program names it or not: in the file run, checked or
+            # built, in a script and in a file imported.
+            work = base / 'work' / 'refused_unnamed'
+            work.mkdir(parents=True)
+            unnamed = 'defmodule Unnamed do\n  def f(), do: nope(1)\n  def g(x), do: x\nend\n'
+            named = 'defmodule Main do\n  def main() do\n    IO.puts("ran")\n  end\nend\n\n'
+            (work / 'm.alc').write_text(named + unnamed)
+            (work / 'm.exs').write_text(unnamed + '\nIO.puts("ran")\n')
+            (work / 'lib.alc').write_text('defmodule Lib do\n  def one(), do: 1\nend\n\n' + unnamed)
+            (work / 'over.alc').write_text('defmodule Over do\n  import "lib.alc"\n\n  def main() do\n    IO.inspect(Lib.one())\n  end\nend\n')
+            (work / 'over_test.alc').write_text('defmodule OverTest do\n  import "lib.alc"\n\n  test "one" do\n    assert Lib.one() == 1\n  end\nend\n')
+
+            def ran(*arguments):
+                done = subprocess.run([str(alchem), *arguments], capture_output=True, text=True, cwd=work, env=env, timeout=600)
+                return done.returncode, done.stdout + done.stderr
+            for arguments, place in [(('check', 'm.alc'), 'm.alc:8:16'), (('run', 'm.alc'), 'm.alc:8:16'), (('build', '-o', 'made', 'm.alc'), 'm.alc:8:16'), (('m.exs',), 'm.exs:2:16'),
+                                     (('check', 'over.alc'), 'lib.alc:6:16'), (('check', 'lib.alc'), 'lib.alc:6:16'), (('test', 'over_test.alc'), 'lib.alc:6:16')]:
+                status, said = ran(*arguments)
+                assert status == 1 and f'{place}: undefined function nope' in said, (arguments, place, status, said)
+            # What nothing calls has types nothing says: a server the program
+            # does not start is no error, as Elixir runs the file.
+            (work / 'server.exs').write_text('defmodule Unstarted do\n  use GenServer\n\n  def init(items), do: {:ok, items}\n  def handle_call(:pop, _from, [top | rest]), do: {:reply, top, rest}\nend\n\nIO.puts("ran")\n')
+            assert ran('server.exs') == (0, 'ran\n'), ran('server.exs')
+            # Put right, they are taken, and one put wrong again is refused
+            # though the program itself, kept from the run before, is the same.
+            for name in ('m.alc', 'm.exs', 'lib.alc'):
+                (work / name).write_text((work / name).read_text().replace('nope(1)', 'g(1)'))
+            assert ran('run', 'm.alc') == (0, 'ran\n') and ran('m.exs') == (0, 'ran\n') and ran('run', 'over.alc') == (0, '1\n') and ran('check', 'lib.alc') == (0, '')
+            (work / 'm.alc').write_text(named + unnamed)
+            assert ran('run', 'm.alc')[0] == 1
+
+        def imports_within():
+            # Any module of a file imports what is beside the file, as its
+            # first does: named by the program or not, from a file of several
+            # modules, in one that is imported, and what is wrong there is
+            # said with the import as it is written.
+            work = base / 'work' / 'imports_within'
+            (work / 'sub').mkdir(parents=True)
+            for path, text in {'sub/c.alc': 'defmodule C do\n  def c(), do: "c"\nend\n', 'sub/several.alc': 'defmodule S.One do\n  def s(), do: "s1"\nend\n\ndefmodule S.Two do\n  def s(), do: "s2"\nend\n',
+                               'top.alc': 'defmodule Top do\n  def t(), do: "t"\nend\n',
+                               'sub/ab.alc': 'defmodule A do\n  def main() do\n    IO.puts(B.b())\n  end\nend\n\ndefmodule B do\n  import "c.alc"\n  import "several.alc"\n  import "../top.alc"\n\n  def b(), do: C.c() <> S.One.s() <> S.Two.s() <> Top.t()\nend\n\n'
+                                             'defmodule Unnamed do\n  import "c.alc"\n\n  def u(), do: C.c()\nend\n',
+                               'over.alc': 'defmodule Over do\n  import "sub/ab2.alc"\n\n  def main() do\n    IO.puts(B.b())\n  end\nend\n'}.items():
+                (work / path).write_text(text)
+            (work / 'sub/ab2.alc').write_text((work / 'sub/ab.alc').read_text().replace('main()', 'first()'))
+            for name in ('sub/ab.alc', 'over.alc'):
+                done = subprocess.run([str(alchem), 'run', name], capture_output=True, text=True, cwd=work, env=env, timeout=600)
+                assert (done.returncode, done.stdout, done.stderr) == (0, 'cs1s2t\n', ''), (name, done)
+            (work / 'sub/ab.alc').write_text((work / 'sub/ab.alc').read_text().replace('  import "c.alc"\n\n', '  import "nowhere.alc"\n\n'))
+            done = subprocess.run([str(alchem), 'check', 'sub/ab.alc'], capture_output=True, text=True, cwd=work, env=env, timeout=600)
+            assert done.returncode == 1 and f'ab.alc:16:3: import "nowhere.alc": {work}/sub/nowhere.alc: read source: ' in done.stderr, done
+
+        def refused_requires():
+            # require "alchem" names the release a file needs. One of any other
+            # package did nothing: it is refused, with the import to write.
+            work = base / 'work' / 'refused_requires'
+            work.mkdir(parents=True)
+            source = 'defmodule M do\n  require "alchem" "v0.4.0"\n  require "github.com/x/y" "v1.0.0"\n\n  def main() do\n    IO.puts("ran")\n  end\nend\n'
+            (work / 'm.alc').write_text(source)
+            for command in ('check', 'run', 'build'):
+                done = subprocess.run([str(alchem), command, 'm.alc'], capture_output=True, text=True, cwd=work, env=env, timeout=600)
+                assert done.returncode == 1 and done.stdout == '' and 'm.alc:3:3: require "github.com/x/y" brings nothing in: import a file of the package, import "github.com/x/y@v1.0.0/file.alc"; only require "alchem" is read, for the release the file needs' in done.stderr, done
+            (work / 'm.alc').write_text(source.replace('  require "github.com/x/y" "v1.0.0"\n', ''))
+            done = subprocess.run([str(alchem), 'run', 'm.alc'], capture_output=True, text=True, cwd=work, env=env, timeout=600)
+            assert (done.returncode, done.stdout, done.stderr) == (0, 'ran\n', ''), done
+
+        def said_as_json():
+            # build --json says what is wrong as check --json does, for each
+            # of the ways a program is refused.
+            work = base / 'work' / 'said_as_json'
+            work.mkdir(parents=True)
+            good = 'defmodule M do\n  def main() do\n    IO.puts("x")\n  end\nend\n'
+            (work / 'inner.alc').write_text('defmodule Inner do\n  def one(): string do\n    1\n  end\nend\n')
+            for name, text, file, line, column, message in [
+                    ('type', good.replace('IO.puts("x")', 'x: string = 5'), 'type.alc', 3, 17, 'expected string, found integer'),
+                    ('syntax', good.replace('main()', 'main('), 'syntax.alc', 3, 5, None),
+                    ('within', good.replace('  def main', '  import "inner.alc"\n  def main'), 'inner.alc', 3, 5, 'expected string, found integer'),
+                    ('absent', good.replace('  def main', '  import "nowhere.alc"\n  def main'), 'absent.alc', 2, 3, None)]:
+                (work / f'{name}.alc').write_text(text)
+                said = {}
+                for command in ('check', 'build'):
+                    done = subprocess.run([str(alchem), command, '--json', f'{name}.alc'], capture_output=True, text=True, cwd=work, env=env, timeout=600)
+                    assert done.returncode == 1 and done.stdout == '', done
+                    said[command] = json.loads(done.stderr)
+                got = said['build']
+                assert said['check'] == got and (got['file'], got['line'], got['column']) == (str(work / file), line, column) and message in (None, got['message']), (name, said)
+            (work / 'mainless.alc').write_text('defmodule M do\n  def one(), do: 1\nend\n')
+            done = subprocess.run([str(alchem), 'build', '--json', 'mainless.alc'], capture_output=True, text=True, cwd=work, env=env, timeout=600)
+            assert json.loads(done.stderr) == {'file': str(work / 'mainless.alc'), 'line': 1, 'column': 1, 'message': 'missing main/0'}, done
+
+        def checked_directories():
+            # check of a directory checks the .alc files under it, those fmt
+            # formats, and says each thing wrong once, where it is; build and
+            # run make one program and say which file to name.
+            work = base / 'work' / 'checked_directories'
+            for path, text in {'app/main.alc': 'defmodule Main do\n  import "lib/a.alc"\n\n  def main() do\n    IO.inspect(A.one())\n  end\nend\n',
+                               'app/lib/a.alc': 'defmodule A do\n  def one(), do: 1\nend\n', 'app/test/a_test.alc': 'defmodule ATest do\n  import "../lib/a.alc"\n\n  test "one" do\n    assert A.one() == 1\n  end\nend\n',
+                               'app/artifacts/x.alc': 'not a program', 'app/.git/y.alc': 'not a program', 'app/notes.txt': 'x', 'none/notes.txt': 'x'}.items():
+                (work / path).parent.mkdir(parents=True, exist_ok=True)
+                (work / path).write_text(text)
+
+            def ran(*arguments):
+                done = subprocess.run([str(alchem), *arguments], capture_output=True, text=True, cwd=work, env=env, timeout=600)
+                return done.returncode, done.stdout, done.stderr.replace(str(work) + '/', '')
+            assert ran('check', 'app') == (0, '', '') and ran('check', 'app/') == (0, '', ''), ran('check', 'app')
+            assert ran('check', 'none') == (1, '', 'no .alc files found\n'), ran('check', 'none')
+            (work / 'app/lib/a.alc').write_text('defmodule A do\n  def one(), do: two\nend\n')
+            (work / 'app/test/a_test.alc').write_text((work / 'app/test/a_test.alc').read_text().replace('A.one() == 1', 'three == 1'))
+            lines = ['app/lib/a.alc:2:18: undefined binding two', 'app/test/a_test.alc:5:12: undefined binding three']
+            assert ran('check', 'app') == (1, '', lines[0] + '\n'), ran('check', 'app')
+            (work / 'app/lib/a.alc').write_text('defmodule A do\n  def one(), do: 1\nend\n')
+            (work / 'app/lib/b.alc').write_text('defmodule B do\n  def one(), do: two\nend\n')
+            assert ran('check', 'app') == (1, '', 'app/lib/b.alc:2:18: undefined binding two\n' + lines[1] + '\n'), ran('check', 'app')
+            status, out, said = ran('check', '--json', 'app')
+            assert status == 1 and [(j['file'], j['line'], j['column']) for j in map(json.loads, said.splitlines())] == [('app/lib/b.alc', 2, 18), ('app/test/a_test.alc', 5, 12)], said
+            # The repository's benchmarks, none of which a gate builds, and
+            # the example whose layout had fallen behind the formatter's.
+            for arguments in (['check', 'benchmarks'], ['fmt', '--check', 'examples/system']):
+                done = subprocess.run([str(alchem), *arguments], capture_output=True, text=True, cwd=REPOSITORY, env=env, timeout=600)
+                assert (done.returncode, done.stdout, done.stderr) == (0, '', ''), (arguments, done)
+            for command in ('build', 'run'):
+                assert ran(command, 'app') == (1, '', f'app is a directory: {command} takes the file of the program, as in alchem {command} app/main.alc\n'), ran(command, 'app')
+                assert ran(command, 'none') == (1, '', f'none is a directory: {command} takes the file of the program, the one whose module has main\n'), ran(command, 'none')
+
+        def refused_callers():
+            # What is wrong in a file that calls another is said before what
+            # it leaves unknown there: the file called is walked first, and
+            # had said that no call gives its parameter a type.
+            work = base / 'work' / 'refused_callers'
+            work.mkdir(parents=True)
+            (work / 'under.alc').write_text('defmodule Under do\n  def small(n), do: if(n < 5, do: n)\nend\n')
+            (work / 'over_test.alc').write_text('defmodule OverTest do\n  import "over.alc"\n\n  test "over" do\n    Over.go()\n  end\nend\n')
+            for body, place in [('assert Under.smaller(1) == 1\n    assert Under.small(9) == nil', 'over.alc:5:12: undefined function Under.smaller'),
+                                ('x = five\n    IO.inspect(Under.small(9))', 'over.alc:5:9: undefined binding five'),
+                                ('IO.inspect(&Under.small/1)', 'under.alc:2:13: cannot infer the type of parameter 1 of small: no call gives it one; write it, name: type')]:
+                (work / 'over.alc').write_text('defmodule Over do\n  import "under.alc"\n\n  def go() do\n    ' + body + '\n    :ok\n  end\nend\n')
+                done = subprocess.run([str(alchem), 'check', 'over_test.alc'], capture_output=True, text=True, cwd=work, env=env, timeout=600)
+                assert done.returncode == 1 and place in done.stderr, (body, place, done)
+
+        def doctests():
+            # The examples of a module's documentation are checked and
+            # compiled as code is, each at its line and column of the file
+            # they document (#606): values of any type, what is bound, an
+            # exception, a value inspect writes; and what is wrong in one, or
+            # is not what it says, is said there.
+            work = base / 'work' / 'doctests'
+            work.mkdir(parents=True)
+            (work / 'm.alc').write_text(DOCUMENTED)
+            (work / 'price.alc').write_text('defmodule Price do\n  defstruct cents: 0\n\n  defmodule Tax do\n    def rate(), do: 20\n  end\n\n  def of(n), do: %Price{cents: n}\nend\n')
+            (work / 'm_test.alc').write_text('defmodule MTest do\n  import "m.alc"\n  import "price.alc"\n\n  doctest M\n  doctest M.Inner\n\n  test "after" do\n    assert M.double(1) == 2\n  end\nend\n')
+
+            def ran(name, *arguments):
+                done = subprocess.run([str(alchem), 'test', *arguments, name], capture_output=True, text=True, cwd=work, env=env, timeout=600)
+                assert 'E_COMPILE' not in done.stdout + done.stderr, (name, done)
+                return done.returncode, (done.stdout + done.stderr).replace(str(work.resolve()) + '/', '')
+            status, out = ran('m_test.alc', '-trace')
+            names = [line.strip()[5:].split(' (')[0].rstrip(' .') for line in out.split('\n') if line.strip().startswith('test ')]
+            assert status == 0 and f'{len(DOCUMENTED_TESTS)} tests, 0 failures' in out, out
+            assert all(f'doctest {name}' in out for name in DOCUMENTED_TESTS if name != 'after'), out
+            # In the file of the tests, and named in a folder below.
+            (work / 'own_test.alc').write_text(DOCUMENTED + '\ndefmodule OwnTest do\n  import "price.alc"\n\n  doctest M\nend\n')
+            (work / 'below').mkdir()
+            (work / 'below/far_test.alc').write_text('defmodule FarTest do\n  import "../m.alc"\n  import "../price.alc"\n  import "near.alc"\n\n  doctest M\n\n  test "near" do\n    assert Near.one() == 1\n  end\nend\n')
+            (work / 'below/near.alc').write_text('defmodule Near do\n  def one(), do: 1\nend\n')
+            for name in ('own_test.alc', 'below/far_test.alc'):
+                status, out = ran(name)
+                assert status == 0 and f' {len(DOCUMENTED_TESTS) - 2 + (name != "own_test.alc")} tests, 0 failures'.strip() in out, (name, out)
+            # The lines of the examples are not lines of the module's code.
+            status, out = ran('m_test.alc', '-cover')
+            unrun = next(i for i, line in enumerate(DOCUMENTED.split('\n'), 1) if 'def plain()' in line)
+            assert status == 0 and f'm.alc: lines not run: {unrun}\n' in out and '100.0% | price.alc' in out, out
+            # What is wrong is said where it is.
+            for before, after, place in DOC_PLACES:
+                assert DOCUMENTED.count(before) == 1, before
+                changed = DOCUMENTED.replace(before, after)
+                (work / 'm.alc').write_text(changed)
+                line, text = next((i, text) for i, text in enumerate(changed.split('\n'), 1) if after.split('\n')[-1] in text)
+                status, out = ran('m_test.alc')
+                want = place.replace('LINE', str(line))
+                assert status == 1 and want in out, (before, after, want, out)
+            (work / 'm.alc').write_text(DOCUMENTED)
+            # A module no import brings in, at the line that names it.
+            (work / 'none_test.alc').write_text('defmodule NoneTest do\n  import "m.alc"\n\n  doctest Missing\nend\n')
+            for command in ('test', 'check'):
+                done = subprocess.run([str(alchem), command, 'none_test.alc'], capture_output=True, text=True, cwd=work, env=env, timeout=600)
+                assert done.returncode == 1 and 'none_test.alc:4:3: doctest Missing: no imported module has that name' in done.stdout + done.stderr, done
+
+        def placed_modules():
+            # What is said of a module stands where it is in its file,
+            # whatever stands before it there: a module within another (read
+            # as one of its own after it), a function that gives values of
+            # several shapes (whose union is written into its module), a
+            # rescued struct, and a for that makes modules. Each line that
+            # is to be named says so, # HERE, in the file of the tests and in
+            # one they import, in a failing test and in what is refused.
+            work = base / 'work' / 'placed_modules'
+            work.mkdir(parents=True)
+            before = {
+                'within': 'defmodule Shop do\n  def one(), do: 1\n\n  defmodule Item do\n    def two() do\n      2\n    end\n\n    def held(x) do\n      assert x == 7 # INNER\n    end\n  end\n\n  def last() do\n    3\n  end\nend\n\n',
+                'two_within': 'defmodule Shop do\n  defmodule Item do\n    def two(), do: 2\n  end\n\n  def one(), do: Item.two() - 1\n\n  defmodule Box do\n    def held(x) do\n      assert x == 7 # INNER\n    end\n  end\nend\n\n',
+                'shapes': 'defmodule Shop do\n  def pick(n) do\n    if n > 1 do\n      {:big, n}\n    else\n      if n > 0, do: :one, else: {:neg, "x", n}\n    end\n  end\n\n  def one(), do: (if pick(1) == :one, do: 1, else: 0)\nend\n\n',
+                'list': 'defmodule Shop do\n  def all(), do: [{:a, 1}, :b, {:c, "x"}]\n  def one(), do: length(all()) - 2\nend\n\n',
+                'both': 'defmodule Shop do\n  defmodule Item do\n    def all(), do: [{:a, 1}, :b, {:c, "x"}]\n\n    def held(x) do\n      assert x == 7 # INNER\n    end\n  end\n\n  def pick(n) do\n    if n > 1, do: {:big, n}, else: :one\n  end\n\n  def one(), do: (if pick(1) == :one, do: 1, else: 0)\nend\n\n',
+                'made': 'for name <- [First, Second] do\n  defmodule name do\n    def held(x) do\n      assert x == 7 # INNER\n    end\n  end\nend\n\ndefmodule Shop do\n  def one(), do: 1\nend\n\n'}
+            # (A server whose callbacks have no types: the checker writes them in.)
+            before['server'] = before['within'] + 'defmodule Count do\n  use GenServer\n\n  def start(), do: GenServer.start_link(__MODULE__, 0, name: __MODULE__)\n  def init(n), do: {:ok, n}\n  def handle_call(:get, _from, n), do: {:reply, n, n}\n  def handle_cast({:add, k}, n), do: {:noreply, n + k}\n\n  def held(x) do\n    {:ok, _} = start()\n    GenServer.cast(__MODULE__, {:add, x})\n    assert GenServer.call(__MODULE__, :get) == x + 1 # SERVED\n  end\nend\n\n'
+            inner = {'within': 'Shop.Item', 'two_within': 'Shop.Box', 'both': 'Shop.Item', 'made': 'Second', 'server': 'Shop.Item'}
+            tests = 'defmodule {name}Test do\n{imported}  test "one" do\n    assert Shop.one() == 2 # HERE\n  end\n{held}end\n'
+
+            def line_of(text, mark):
+                return next(i for i, line in enumerate(text.split('\n'), 1) if mark in line)
+
+            def said(name, command, *files):
+                done = subprocess.run([str(alchem), command, name], capture_output=True, text=True, cwd=work, env=env, timeout=600)
+                assert 'E_COMPILE' not in done.stdout + done.stderr and done.returncode == 1, (name, command, done)
+                return (done.stdout + done.stderr).replace(str(work.resolve()) + '/', '')
+
+            def one(kind):
+                held = f'  test "held" do\n    {inner[kind]}.held(1) # CALLED\n  end\n' if kind in inner else ''
+                module = tests.format(name=kind.capitalize().replace('_', ''), imported='', held=held)
+                # In one file, then with the modules imported.
+                own = f'{kind}_test.alc'
+                (work / own).write_text(before[kind] + module)
+                (work / f'{kind}.alc').write_text(before[kind])
+                apart = f'{kind}_apart_test.alc'
+                (work / apart).write_text(tests.format(name='Apart', imported=f'  import "{kind}.alc"\n\n', held=held))
+                for name, library in ((own, own), (apart, f'{kind}.alc')):
+                    text = (work / name).read_text()
+                    out = said(name, 'test')
+                    here = line_of(text, '# HERE')
+                    assert f'{name}:{here - 1}\n     {name}:{here}:5: assertion failed' in out and f'at test one ({name}:{here})' in out, (name, out)
+                    if held:
+                        within, called = line_of((work / library).read_text(), '# INNER'), line_of(text, '# CALLED')
+                        assert f'     {library}:{within}:7: assertion failed' in out and f'({library}:{within})' in out and f'at test held ({name}:{called})' in out, (name, out)
+                    # What the checker refuses, in the test and in the module within.
+                    (work / name).write_text(text.replace('Shop.one() == 2', 'Shop.one() == two'))
+                    assert f'{name}:{here}:26: undefined binding two' in said(name, 'check'), (name, said(name, 'check'))
+                    (work / name).write_text(text)
+                    if held:
+                        whole = (work / library).read_text()
+                        (work / library).write_text(whole.replace('assert x == 7', 'assert x == six'))
+                        assert f'{library}:{within}:19: undefined binding six' in said(name, 'test'), (name, said(name, 'test'))
+                        (work / library).write_text(whole)
+            with ThreadPoolExecutor(threads.count()) as pool:
+                list(pool.map(one, before))
+            # A failure in the server's own module, after one within another.
+            for name, library, imported in (('served_test.alc', 'served_test.alc', ''), ('served_apart_test.alc', 'server.alc', '  import "server.alc"\n\n')):
+                (work / name).write_text((before['server'] if name == library else '') + f'defmodule ServedTest do\n{imported}  test "served" do\n    Count.held(1)\n  end\nend\n')
+                place = f'{library}:{line_of(before["server"], "# SERVED")}'
+                assert f'     {place}:5: assertion failed' in said(name, 'test'), (name, said(name, 'test'))
+            # A script's statements after its modules, as Elixir says them.
+            (work / 'placed.exs').write_text(before['both'] + 'IO.inspect(Shop.one())\nraise "here" # HERE\n')
+            done = subprocess.run([str(alchem), 'placed.exs'], capture_output=True, text=True, cwd=work, env=env, timeout=600)
+            here = line_of((work / 'placed.exs').read_text(), '# HERE')
+            assert (done.returncode, done.stdout) == (1, '1\n') and f'placed.exs:{here}:1: here\n' in done.stderr and f'placed.exs:{here})' in done.stderr, done
+
         def written_keys():
             # A record's key that is no name is written by inspect and
             # JSON.encode! as Elixir writes it ("a b": 1, Ab: 2.5, do: "d",
@@ -1805,7 +2215,7 @@ def verify(compiler, part=None):
         checked += [references, held, kept, kept_guards, kept_fitting, kept_functions, kept_forms, kept_docs, kept_texts, kept_spelled, kept_typed, kept_with, settled, kept_keyword_blocks, refused_logic, refused_keys, refused_tested, refused_dotted, refused_silent, refused_not_lists, refused_indexed, refused_big, kept_nil, refused_atom_names, refused_builtins, refused_raised, refused_fetch_mixed, refused_fetch_apart, together, regexes, flunk_marks, fetched, kv, written_keys]
         checked += [refused_tuples]
         checked += [refused_apart, refused_defaults, refused_calendar]
-        checked += [refused_unwritten, refused_signed, refused_asked, refused_scripts, refused_doctested]
+        checked += [refused_unwritten, refused_signed, refused_asked, refused_scripts, refused_doctested, refused_unnamed, imports_within, refused_requires, said_as_json, checked_directories, refused_callers, doctests, placed_modules]
 
         # alchem fmt over the repository's own programs
         # (harness/formatted.py): each formatted in one pass that --check
