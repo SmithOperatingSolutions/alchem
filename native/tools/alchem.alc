@@ -1426,8 +1426,10 @@ defmodule AlchemCommand do
   def run_file(entry: string, given: list[string], locked: boolean): integer do
     work = fresh("alchem-run-")
     made = work <> "/" <> Path.basename(entry, ".alc") <> exe()
-    problem = if unread(entry, false) != "" do unread(entry, false) else if mainless?(entry) do AlchemGuide.shown(Path.expand(entry)) <> ":1:1: missing main/0" else "" end end
-    place = if problem != "" do "" else cached_program(entry, locked) end
+    unrun = if unread(entry, false) != "" do unread(entry, false) else if mainless?(entry) do AlchemGuide.shown(Path.expand(entry)) <> ":1:1: missing main/0" else "" end end
+    {place, unfetched} = if unrun != "" do {"", ""} else cached_program(entry, locked) end
+    # (A package that could not be fetched is not asked for again to build.)
+    problem = if unrun != "" do unrun else unfetched end
     hit = place != "" and File.regular?(place)
     built = if problem != "" or hit do problem else build(entry, made, locked) end
     keep_program(built == "" and not hit and place != "", made, place, work)
@@ -1450,11 +1452,12 @@ defmodule AlchemCommand do
   # Where the cache keeps the program of entry as it is bundled now: one
   # program for each file, named by a digest of the bundle, of this alchem
   # (its version, its target and its build) and of the system it runs on; ""
-  # when there is no cache or the file does not bundle.
-  def cached_program(entry: string, locked: boolean): string do
+  # when there is no cache or the file does not bundle; and why, where that
+  # is a package that could not be fetched.
+  def cached_program(entry: string, locked: boolean): tuple[string, string] do
     root = Bundler.cache_root()
     bundled = if root == "" do {1, ""} else fetched_bundle(entry, locked, 0) end
-    if elem(bundled, 0) != 0 do "" else
+    if elem(bundled, 0) != 0 do {"", if Regex.match?(~r/: fetch [^@ ]+@[^ :]+: /, elem(bundled, 1)) do elem(bundled, 1) else "" end} else
       # (With the file's own text, which may hold modules the program does
       # not name: they are in no bundle, and are checked with it.)
       own = case File.read(entry) do
@@ -1463,7 +1466,7 @@ defmodule AlchemCommand do
       end
       key = String.downcase(Base.encode16(Crypto.hash(:sha256, Enum.join([AlchemGuide.version(), AlchemGuide.platform(), AlchemGuide.build(), own, elem(bundled, 1)], "\n"))))
       file = String.downcase(Base.encode16(Crypto.hash(:sha256, Path.expand(entry))))
-      root <> "/programs/" <> String.slice(file, 0, 32) <> "/" <> key <> exe()
+      {root <> "/programs/" <> String.slice(file, 0, 32) <> "/" <> key <> exe(), ""}
     end
   end
 
