@@ -6563,6 +6563,12 @@ defmodule AlchemTagged do
       # An arm that takes any message (a name or _ with no guard) leaves no
       # other arm to reach.
       any = Enum.any?(arms, fn arm -> (text(AlchemJson.get(arm, "Pattern"), "Kind") == "name" or text(AlchemJson.get(arm, "Pattern"), "Kind") == "wildcard") and AlchemJson.null?(AlchemJson.get(arm, "Guard")) end)
+      # (A message only an arm before one that takes any would take, of the
+      # other type: it fails, and is not left to that one, untaken_tests.)
+      takes_any = fn(arm: AlchemJson.J): boolean do (text(AlchemJson.get(arm, "Pattern"), "Kind") == "name" or text(AlchemJson.get(arm, "Pattern"), "Kind") == "wildcard") and AlchemJson.null?(AlchemJson.get(arm, "Guard")) end
+      paired = Enum.zip(arms, tests)
+      specific = Enum.map(Enum.take_while(paired, fn {arm, _} -> not takes_any.(arm) end), fn {_, t} -> t end)
+      whole = Enum.drop(tests, length(specific))
       timeout = AlchemJson.get(r, "Expr")
       waited = if AlchemJson.null?(timeout) do {"-1", []} else
         from = offset(text, starts, number(timeout, "Line"), number(timeout, "Column"))
@@ -6577,7 +6583,7 @@ defmodule AlchemTagged do
         {String.replace(AlchemLexer.part(text, from, to), "\n", " "), blanked ++ [%Edit{start: from, stop: to, text: if any do "_" else timed end}]}
       end
       {limit, rest} = waited
-      header = "case Kernel._receive(fn(m__: " <> message <> "): boolean do case m__ do " <> Enum.join(tests, " ") <> (if any do "" else untaken_tests(arms, tests, alone, message) <> " _ -> false" end) <> " end end, " <> limit <> ", " <> timed <> ") do"
+      header = "case Kernel._receive(fn(m__: " <> message <> "): boolean do case m__ do " <> Enum.join(specific, " ") <> untaken_tests(arms, tests, alone, message) <> " " <> Enum.join(whole, " ") <> (if any do "" else " _ -> false" end) <> " end end, " <> limit <> ", " <> timed <> ") do"
       [%Edit{start: at, stop: opened, text: header} | rest] ++ untimed(text, starts, arms, limit, timed) ++ [%Edit{start: closed, stop: closed + 3, text: if any do "end" else "_ -> raise(\"receive: no arm took the message\") end" end}]
     end
   end

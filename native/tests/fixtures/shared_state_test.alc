@@ -40,26 +40,33 @@ defmodule SharedStateTest do
     Enum.map(found, fn {_, value} -> value end)
   end
 
-  # Each of Registry's functions, taking the values as strings.
-  def as_texts(registry: atom, what: atom): integer do
+  # Each of Registry's functions, taking the value under key as a string.
+  def as_texts(registry: atom, key: string, what: atom): integer do
     case what do
-      :lookup -> length(held(registry, "a"))
+      :lookup -> length(held(registry, key))
       :register ->
-        Registry.register(registry, "b", "text")
+        Registry.register(registry, key, "text")
         1
-      :count_match -> Registry.count_match(registry, "a", fn(v: string): boolean do v == "x" end)
-      :match -> length(Registry.match(registry, "a", fn(v: string): boolean do v == "x" end))
+      :count_match -> Registry.count_match(registry, key, fn(v: string): boolean do v == "x" end)
+      :match -> length(Registry.match(registry, key, fn(v: string): boolean do v == "x" end))
       :unregister_match ->
-        Registry.unregister_match(registry, "a", fn(v: string): boolean do v == "x" end)
+        Registry.unregister_match(registry, key, fn(v: string): boolean do v == "x" end)
         1
       :update_value ->
-        Registry.update_value(registry, "a", fn(v: string): string do v <> "x" end)
+        Registry.update_value(registry, key, fn(v: string): string do v <> "x" end)
         1
-      :count_select -> Registry.count_select(registry, fn(k: string, _: pid[tuple[]], v: string): boolean do k == v end)
-      _ ->
-        Registry.unregister(registry, 5)
-        1
+      _ -> Registry.count_select(registry, fn(k: string, _: pid[tuple[]], v: string): boolean do k == v end)
     end
+  end
+
+  def seats_of(registry: atom, key: string): list[integer] do
+    found: list[tuple[pid[tuple[]], integer]] = Registry.lookup(registry, key)
+    Enum.map(found, fn {_, value} -> value end)
+  end
+
+  def numbers_of(registry: atom): list[integer] do
+    keys: list[integer] = Registry.keys(registry, self())
+    keys
   end
 
   def seats(registry: atom): atom do
@@ -147,24 +154,49 @@ defmodule SharedStateTest do
       assert(Registry.count_match(:shared_seats, "a", fn(v: integer): boolean do v > 41 end) == 1)
     end
 
-    test "a function that takes them as others fails, and names them" do
+    test "a function that takes a value as another type fails, and names both" do
       seats(:shared_others)
       seat(:shared_others, "a", 42)
-      wrong = "the registry holds keys of type string and values of type integer, and this call takes them as keys of type string and values of type string"
-      Enum.each([:lookup, :register, :count_match, :match, :unregister_match, :update_value, :count_select], fn what ->
-        assert_raise(wrong, fn -> as_texts(:shared_others, what) end)
+      wrong = "the registry holds a value of type integer under that key, and this call takes it as one of type string"
+      Enum.each([:lookup, :count_match, :match, :count_select], fn what ->
+        assert_raise(wrong, fn -> as_texts(:shared_others, "a", what) end)
       end)
-      assert_raise("this call takes them as keys of type integer", fn -> as_texts(:shared_others, :unregister) end)
+      # (Those that take the caller's own entries alone, in the process
+      # assert_raise runs its function in.)
+      seats(:shared_own)
+      Enum.each([:unregister_match, :update_value], fn what ->
+        assert_raise(wrong, fn ->
+          seat(:shared_own, "mine", 42)
+          as_texts(:shared_own, "mine", what)
+        end)
+      end)
       assert(Registry.count(:shared_others) == 1)
     end
 
-    test "a registry that holds nothing is of the types it is then given" do
-      seats(:shared_empty)
-      assert(held(:shared_empty, "a") == [])
-      seat(:shared_empty, "a", 1)
-      Registry.unregister(:shared_empty, "a")
-      as_texts(:shared_empty, :register)
-      assert(held(:shared_empty, "b") == ["text"])
+    test "a key that is not there has no value to take" do
+      seats(:shared_absent)
+      seat(:shared_absent, "a", 42)
+      Enum.each([:lookup, :count_match, :match], fn what -> assert(as_texts(:shared_absent, "b", what) == 0) end)
+      assert(Registry.unregister(:shared_absent, 5) == :ok)
+      assert(Registry.count(:shared_absent) == 1)
+    end
+
+    test "values of two types stand under keys of their own" do
+      seats(:shared_both)
+      seat(:shared_both, "a", 1)
+      as_texts(:shared_both, "b", :register)
+      assert(held(:shared_both, "b") == ["text"])
+      entries: list[tuple[pid[tuple[]], integer]] = Registry.lookup(:shared_both, "a")
+      assert(Enum.map(entries, fn {_, value} -> value end) == [1])
+      assert_raise("holds a value of type string under that key", fn -> seats_of(:shared_both, "b") end)
+    end
+
+    test "keys given back as another type fail" do
+      seats(:shared_keys)
+      assert_raise("the registry holds a key of type string, and this call takes it as one of type integer", fn ->
+        seat(:shared_keys, "a", 1)
+        numbers_of(:shared_keys)
+      end)
     end
 
     test "metadata is of the type it was put with" do
@@ -195,6 +227,21 @@ defmodule SharedStateTest do
       assert(String.starts_with?(said, "a message {:shared_value, integer} came to an arm that takes {:shared_value, string} alone"))
       receive do
         {:shared_value, n} when is_integer(n) -> assert(n == 5)
+      end
+      # (Nor is it left to an arm that takes any message, which stands after
+      # the one Elixir gives it to.)
+      send(me, {:shared_value, 6})
+      left = try do
+        receive do
+          {:shared_value, text} -> text <> "!"
+          _ -> "another"
+        end
+      rescue
+        e -> Exception.message(e)
+      end
+      assert(String.starts_with?(left, "a message {:shared_value, integer} came to an arm"))
+      receive do
+        {:shared_value, n} when is_integer(n) -> assert(n == 6)
       end
       send(me, {:shared_value, "text"})
       got = receive do

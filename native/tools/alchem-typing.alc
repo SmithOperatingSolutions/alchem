@@ -13360,7 +13360,10 @@ defmodule AlchemTyping do
         none -> b
         some(types) ->
           wanted = if String.starts_with?(name, "registry:") do ["k", "v"] else ["s"] end
-          Enum.reduce(Enum.zip(wanted, types), b, fn {v, typ}, sofar -> if v in entry.vars and not Map.has_key?(sofar, v) do Map.put(sofar, v, typ) else sofar end end)
+          # (A key asked for is of its own type: one of another type than the
+          # registry's is a key it has not, as in Elixir.)
+          asked = entry.name in ["Registry.lookup", "Registry.match", "Registry.count_match", "Registry.values", "Registry.unregister", "Registry.unregister_match", "Registry.dispatch", "Registry.update_value"]
+          Enum.reduce(Enum.zip(wanted, types), b, fn {v, typ}, sofar -> if v in entry.vars and not Map.has_key?(sofar, v) and not (asked and v == "k") do Map.put(sofar, v, typ) else sofar end end)
       end
     end
   end
@@ -18943,7 +18946,9 @@ defmodule AlchemTyping do
               # do not fit: a message of the other that comes to it, which
               # Elixir's takes, fails there, -114, and is not left waiting.)
               unfit = Enum.filter(ordered, fn o -> not (o in fitting) end)
-              plain_values = Enum.all?(rest, fn p -> tx(p, "Kind") == "wildcard" or tx(p, "Kind") == "name" end)
+              # (Not one that compares what it takes, {:pair, x, x}.)
+              taken_names = Enum.flat_map(rest, fn p -> if tx(p, "Kind") == "name" do [tx(p, "Name")] else [] end end)
+              plain_values = Enum.all?(rest, fn p -> tx(p, "Kind") == "wildcard" or tx(p, "Kind") == "name" end) and length(Enum.uniq(taken_names)) == length(taken_names)
               if unfit != [] and plain_values and AlchemJson.null?(g(arm, "Guard")) and not c.gathering do
                 shown = fn(o: integer): string do "{:" <> tag <> ", " <> held_shown(c, typ, o) <> "}" end
                 note(c, Note.tagged(current_source(c), num(pj, "Line"), num(pj, "Column"), Enum.join(Enum.map(unfit, fn o -> variant_at(c, typ, o) <> "(" <> Enum.join(List.duplicate("_", length(rest)), ", ") <> ")\u{1F}a message " <> shown.(o) <> " came to an arm that takes " <> shown.(k) <> " alone; tell the two apart with a guard, when is_integer(x), or give each a tag of its own" end), "\u{1E}"), -114))

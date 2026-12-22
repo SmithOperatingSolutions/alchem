@@ -157,8 +157,10 @@ compares such strings and builds zero values from them (`Process._zero`).
 found by a name, and what they hold is then of the type the reader says.
 Before the calls listed in `ac_agent_rows` and `ac_registry_rows` the same
 word gets the type as text (`ac_worded`: `map[string,integer]`, a registry's
-keys and values on a line each), which the library keeps with the state and
-compares at each use (`Agent._used`, `Registry._typed`). An agent started
+keys and values on a line each), which the library keeps with the state, or
+with each entry of a registry, and compares at each use (`Agent._used`,
+`Registry._value_as`; a registry's key of another type than the caller's is
+one it has not, `Registry._keyed`). An agent started
 with `[]` or `%{}` holds a value of many types: the first function that
 takes it settles which (`Process._fits` looks at the value). A type that is
 the calling function's variable is told by nothing at run time, so the
