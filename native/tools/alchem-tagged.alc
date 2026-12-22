@@ -6582,9 +6582,20 @@ defmodule AlchemTagged do
   # the lexer reads as the brace (AlchemLexer.char_code): each column stands
   # as it was.
   def coded(text: string): string do
-    if not Enum.any?(["?\"", "?(", "?)", "?[", "?]", "?{", "?}", "?\\"], fn w -> String.contains?(text, w) end) or not Regex.match?(~r/(^|[^A-Za-z0-9_?!])\?\\?["()\[\]{}]/, text) do text else
-      AlchemLexer.outside_texts(text, fn(code: string): string do code_numbered(code) end)
+    if not coded_from?(text, 0) do text else AlchemLexer.outside_texts(text, fn(code: string): string do code_numbered(code) end) end
+  end
+  # Whether such a character is written from at on, in the code or a text.
+  def coded_from?(text: string, at: integer): boolean do
+    found = AlchemLexer.index_of(text, at, 63)
+    if found < 0 do false else
+      next = AlchemLexer.byte(text, found + 1)
+      b = if next == 92 do AlchemLexer.byte(text, found + 2) else next end
+      if b in [34, 40, 41, 91, 93, 123, 125] and not name_byte?(AlchemLexer.byte(text, found - 1)) do true else coded_from?(text, found + 1) end
     end
+  end
+  # A byte a name may end in, so that a ? after it is the name's.
+  def name_byte?(b: integer): boolean do
+    (b >= 48 and b <= 57) or (b >= 65 and b <= 90) or (b >= 97 and b <= 122) or b == 95 or b == 63 or b == 33 or b >= 128
   end
   def uncoded(text: string): string do
     if not String.contains?(text, "?\u{E07B}") and not String.contains?(text, "?\u{E07D}") do text else String.replace(String.replace(text, "?\u{E07B}", "123"), "?\u{E07D}", "125") end
@@ -6592,9 +6603,8 @@ defmodule AlchemTagged do
   def code_numbered(code: string): string do
     parts = String.split(code, "?")
     {pieces, _} = Enum.reduce(tl(parts), {[hd(parts)], hd(parts)}, fn piece, {done, before} ->
-      last = AlchemLexer.byte(before, byte_size(before) - 1)
       # (No end of a name, empty?(x).)
-      named = (last >= 48 and last <= 57) or (last >= 65 and last <= 90) or (last >= 97 and last <= 122) or last == 95 or last == 63 or last == 33 or last >= 128
+      named = name_byte?(AlchemLexer.byte(before, byte_size(before) - 1))
       at = if String.starts_with?(piece, "\\") do 1 else 0 end
       b = AlchemLexer.byte(piece, at)
       made = if named or not (b in [34, 40, 41, 91, 93, 123, 125]) do "?" <> piece else
