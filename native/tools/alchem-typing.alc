@@ -2301,6 +2301,46 @@ defmodule AlchemTyping do
     end
   end
 
+  # A tuple or a list a call or a name gives, parts of which are of another
+  # type than wanted and may be made it, {[v], rest} where {v, rest} is
+  # wanted and v a union that holds [v]: taken apart and put together so
+  # (-2). Not one written there, whose parts are typed as they are wanted.
+  def parts_made(c: Ctx, e: AlchemJson.J, t: string, want: string): boolean do
+    if tx(e, "Kind") in ["tuple", "list", "map", "literal"] or not same_built?(t, want) or String.starts_with?(t, "map[") or not concrete?(t) or not concrete?(want) do false else
+      made = part_made(c, t, want, "t__", 0)
+      made != "" and present(c, e, "\u{1C}(fn(t__: \u{18}" <> t <> "\u{18}): \u{18}" <> want <> "\u{18} do " <> made <> " end).\u{1D}")
+    end
+  end
+  # What makes x, of type t, one of type want, as the compiler is given it;
+  # "" where nothing does.
+  def part_made(c: Ctx, t: string, want: string, x: string, deep: integer): string do
+    {head, parts} = split(t)
+    {_, wants} = split(want)
+    level = Integer.to_string(deep)
+    if t == want do x else
+      if String.starts_with?(want, "option[") and not String.starts_with?(t, "option[") do
+        inner = part_made(c, t, hd(wants), x, deep)
+        if inner == "" do "" else "some(" <> inner <> ")" end
+      else
+        if want == "Binary.switch" and t in ["string", "integer", "float", "boolean", "atom"] do "Binary.Switch__tagged.__" <> t <> "__1(" <> x <> ")" else
+          case plain_variant(c, want, t) do
+            some({d, index}) -> written_constructor(c, d, index) <> "(" <> x <> ")"
+            none ->
+              if not same_built?(t, want) or head == "map" or deep > 3 do "" else
+                if head == "list" do
+                  inner = part_made(c, hd(parts), hd(wants), "l" <> level <> "__", deep + 1)
+                  if inner == "" do "" else "Enum.map(" <> x <> ", fn(l" <> level <> "__: \u{18}" <> hd(parts) <> "\u{18}): \u{18}" <> hd(wants) <> "\u{18} do " <> inner <> " end)" end
+                else
+                  names = Enum.map(Enum.with_index(parts), fn {_, i} -> "p" <> level <> "_" <> Integer.to_string(i) <> "__" end)
+                  inner = Enum.map(Enum.zip(names, Enum.zip(parts, wants)), fn {n, {from, to}} -> part_made(c, from, to, n, deep + 1) end)
+                  if "" in inner do "" else "case " <> x <> " do {" <> Enum.join(names, ", ") <> "} -> {" <> Enum.join(inner, ", ") <> "} end" end
+                end
+              end
+          end
+        end
+      end
+    end
+  end
   # The type an option holds, where the values max, min or abs is given are
   # each of it; "" for any other call.
   def plain_compared(c: Ctx, e: AlchemJson.J, want: string, scope: map[string, string], f: Flow): string do
@@ -2368,7 +2408,7 @@ defmodule AlchemTyping do
               some({d, index}) ->
                 note_plain(c, e, d, index, tx(e, "Kind"))
                 ok({want, next})
-              none -> if message_taken(c, e, t, want, none_strings(), none_map(), tx(e, "Kind") == "name") != none do ok({want, next}) else fail(e, mismatch(c, shaped_given(c, e, want, t), want, t)) end
+              none -> if parts_made(c, e, t, want) or message_taken(c, e, t, want, none_strings(), none_map(), tx(e, "Kind") == "name") != none do ok({want, next}) else fail(e, mismatch(c, shaped_given(c, e, want, t), want, t)) end
             end
             end
             end
