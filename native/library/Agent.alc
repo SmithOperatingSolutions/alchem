@@ -2,17 +2,22 @@
 # time (compiler/actor/task.go). An operation is a cell: its kind (0 get, 1
 # update, 2 get and update, 3 cast; 9 once it is answered), the function
 # (then the answer) and the process that waits for it (0 when none does).
+# The process keeps the type of its state as text at 144 and, at 304, a
+# cell: the state at 8; at 16 whether it is made (1) and a function has
+# taken it by its type (2); at 24, 1 when the agent was given a name. An
+# agent with a name is found by any function that says what its state is,
+# so each looks whether it is that (_used).
 #: struct agent also Process Agent Task Server Supervisor Registry Port _receive _self _send _spawn
   struct agent[s] do
     at: integer
     k: option[fn[s, s]] = none
   end
-#: _run/1 needs Process._check/1 Process._ended/0 Process._g/0 Process._note/1 _serve/1
-  def _run(f: fn[s]): integer do
+#: _run/2 needs Process._check/1 Process._ended/0 Process._g/0 Process._note/1 _serve/2
+  def _run(f: fn[s], x: integer): integer do
     try do
       Process._check(Process._g())
       Process.__depth(1)
-      Agent._serve(Process.__word(f()))
+      Agent._serve(x, Process.__word(f()))
     rescue
       m when Process._note(m) -> 0
     after
@@ -20,9 +25,10 @@
     end
   end
 # The agent's turns, from the state w on, until it is stopped.
-#: _serve/1 needs Process._cell/4 Process._g/0 _step/1
-  def _serve(w: integer): integer do
-    x = Process._cell(Process._g(), w, 0, 0)
+#: _serve/2 needs _step/1
+  def _serve(x: integer, w: integer): integer do
+    Sys.poke(x + 8, w)
+    Sys.poke(x + 16, 1)
     st: fn[integer, integer] = fn(a: integer): integer do Agent._step(a) end
     Process.__until(st, x)
   end
@@ -57,6 +63,57 @@
     if k != 2 do raise("no agent named :" <> Atom.to_string(n) <> " with this state type is running") end
     Sys.peek(x + 24)
   end
+# The same, for a function that takes its state as the type t says.
+#: _found/2 needs _find/1 _misused/2 _used/2
+  def _found(n: atom, t: integer): integer do
+    q = Agent._find(n)
+    if t == 0 do Agent._misused(q, t) end
+    Agent._used(q, t)
+  end
+# The agent q, whose state the caller takes as the type t says: one with a
+# name is looked at. (One without is reached by what start gave alone, which
+# has its type; t is 0 where that is all a call says of it.)
+#: _used/2 needs _taken_as/3 Process._alike/2
+  def _used(q: integer, t: integer): integer do
+    x = Sys.peek(q + 304)
+    if t == 0 or Sys.peek(x + 24) == 0 or Sys.peek(x + 16) == 2 and Process._alike(Sys.peek(q + 144), t) == 1 do q else Agent._taken_as(q, x, t) end
+  end
+# The first function that takes the state by its type settles what the start
+# left open: an agent started with [] or %{} holds what it is then said to.
+#: _taken_as/3 needs _ask/4 _misused/2 Process._fits/6 Process._type_open/2
+  def _taken_as(q: integer, x: integer, t: integer): integer do
+    if Sys.peek(x + 16) == 2 or Sys.byte(t + 8) == 1 or Sys.byte(Sys.peek(q + 144) + 8) == 1 do Agent._misused(q, t) end
+    if Sys.peek(x + 16) == 0 do
+      same: fn[integer, integer] = fn(w: integer): integer do w end
+      Agent._ask(q, 0, Process.__word(same), -1)
+    end
+    said: string = Process.__any(Sys.peek(q + 144))
+    given: string = Process.__any(t)
+    if not Process._fits(said, 0, given, 0, Sys.peek(x + 8), true) do Agent._misused(q, t) end
+    if not Process._type_open(t, 0) do
+      Sys.poke(q + 144, t)
+      Sys.poke(x + 16, 2)
+    end
+    q
+  end
+#: _misused/2 needs _named_as/1 Process._type_said/2
+  def _misused(q: integer, t: integer): integer do
+    raise("the agent " <> Agent._named_as(q) <> " holds a state " <> Process._type_said(Sys.peek(q + 144), 0) <> ", and this call takes it as one " <> Process._type_said(t, 0))
+  end
+# The name of the agent q, as a message says it.
+#: _named_as/1 needs Process._g/0 _name_of/2
+  def _named_as(q: integer): string do
+    Agent._name_of(Sys.peek(Process._g() + 136), q)
+  end
+#: _name_of/2
+  def _name_of(x: integer, q: integer): string do
+    if x == 0 do "" else
+      if Sys.peek(x + 16) == q do
+        n: string = Process.__any(Sys.peek(x + 8))
+        if String.starts_with?(n, "Elixir.") do String.replace(Sys.text(Sys.addr(n) + 7, byte_size(n) - 7), "__dot__", ".") else ":" <> n end
+      else Agent._name_of(Sys.peek(x), q) end
+    end
+  end
 #: _some/1
   def _some(q: integer): option[agent[s]] do
     r: agent[s] = %agent{at: q}
@@ -72,13 +129,16 @@
       Process._ready(g, c)
     end
   end
-# The agent q takes the name n, its state of type t: 0, or, when a living
+# The agent q takes the name n: 0, or, when a living
 # process has the name, q is stopped and the agent that has it is given
 # (-1 for a process of another kind).
-#: _take/3 needs Process._g/0 Process._halt/1 Process._lookup/2 Process._name/6
-  def _take(q: integer, n: string, t: integer): integer do
+#: _take/2 needs Process._g/0 Process._halt/1 Process._lookup/2 Process._name/6
+  def _take(q: integer, n: string): integer do
     if n == "" do 0 else
-      if Process._name(Process._g(), n, q, 2, t, q) == 1 do 0 else
+      if Process._name(Process._g(), n, q, 2, 0, q) == 1 do
+        Sys.poke(Sys.peek(q + 304) + 24, 1)
+        0
+      else
         Process._halt(q)
         x = Process._lookup(Process._g(), n)
         if x == 0 do -1 else if Sys.peek(x + 8) != 2 do -1 else Sys.peek(x + 24) end end
@@ -87,9 +147,9 @@
   end
 # What starting the agent a with the name the options give gives, as
 # Elixir's {:ok, pid} or {:error, {:already_started, pid}}.
-#: _started/3 needs _take/3
-  def _started(a: agent[s], n: string, t: integer): GenServer.On_start__tagged[agent[s]] do
-    k = Agent._take(a.at, n, t)
+#: _started/2 needs _take/2
+  def _started(a: agent[s], n: string): GenServer.On_start__tagged[agent[s]] do
+    k = Agent._take(a.at, n)
     if k == 0 do GenServer.On_start__tagged.ok__1(a) else
       if k < 0 do GenServer.On_start__tagged.error__1(GenServer.Start_error__tagged.__atom__1(:already_started)) else
         other: agent[s] = %agent{at: k}
@@ -130,12 +190,14 @@
       end
     end
   end
-#: _start/1 needs Process._fresh/2 Process._g/0 Process._start/3 _run/1
-  def _start(f: fn[s]): agent[s] do
+#: _start/2 needs Process._cell/4 Process._fresh/2 Process._g/0 Process._start/3 _run/2
+  def _start(f: fn[s], t: integer): agent[s] do
     g = Process._g()
     p = Process._fresh(g, 1024)
-    Sys.poke(p + 144, Process.__word("agent"))
-    w: fn[integer] = fn(): integer do Agent._run(f) end
+    Sys.poke(p + 144, if t == 0 do Process.__word("?") else t end)
+    x = Process._cell(g, 0, 0, 0)
+    Sys.poke(p + 304, x)
+    w: fn[integer] = fn(): integer do Agent._run(f, x) end
     Process._start(g, p, Process.__word(w))
     r: agent[s] = %agent{at: p}
     r
@@ -147,13 +209,15 @@
     Process._link(g, Sys.peek(g), a.at)
     a
   end
-#: start/1 needs _start/1
+#: start/1 needs _start/2
   def start(f: fn[s]): GenServer.On_start__tagged[agent[s]] do
-    GenServer.On_start__tagged.ok__1(Agent._start(f))
+    t = Sys.peek(Sys.stack() - 48)
+    GenServer.On_start__tagged.ok__1(Agent._start(f, t))
   end
-#: start_link/1 needs _start/1 _linked/1
+#: start_link/1 needs _start/2 _linked/1
   def start_link(f: fn[s]): GenServer.On_start__tagged[agent[s]] do
-    GenServer.On_start__tagged.ok__1(Agent._linked(Agent._start(f)))
+    t = Sys.peek(Sys.stack() - 48)
+    GenServer.On_start__tagged.ok__1(Agent._linked(Agent._start(f, t)))
   end
 # The name the options give, "" for none.
 #: _option/2 needs Atom.to_string/1
@@ -171,92 +235,114 @@
     Process._check(g)
     Process._send(g, q, Process._cell(g, 3, w, 0), 0) == 1
   end
-#: start/2 needs _option/2 _start/1 _started/3
+#: start/2 needs _option/2 _start/2 _started/2
   def start(f: fn[s], o: list[tuple[atom, atom]]): GenServer.On_start__tagged[agent[s]] do
     t = Sys.peek(Sys.stack() - 48)
     n = Agent._option(o, "")
-    Agent._started(Agent._start(f), n, t)
+    Agent._started(Agent._start(f, t), n)
   end
-#: start_link/2 needs _option/2 _start/1 _started/3 _linked/1
+#: start_link/2 needs _option/2 _start/2 _started/2 _linked/1
   def start_link(f: fn[s], o: list[tuple[atom, atom]]): GenServer.On_start__tagged[agent[s]] do
     t = Sys.peek(Sys.stack() - 48)
     n = Agent._option(o, "")
-    case Agent._started(Agent._start(f), n, t) do
+    case Agent._started(Agent._start(f, t), n) do
       GenServer.On_start__tagged.ok__1(a) -> GenServer.On_start__tagged.ok__1(Agent._linked(a))
       taken -> taken
     end
   end
-#: whereis/1 needs Atom.to_string/1 Process._g/0 Process._lookup/2 Process._same/2 _some/1
+#: whereis/1 needs Atom.to_string/1 Process._g/0 Process._lookup/2 _of_type/2 _some/1
   def whereis(n: atom): option[agent[s]] do
     t = Sys.peek(Sys.stack() - 48)
     x = Process._lookup(Process._g(), Atom.to_string(n))
     if x == 0 do none else
       if Sys.peek(x + 8) != 2 do none else
-        if Process._same(Sys.peek(x + 16), t) == 0 do none else Agent._some(Sys.peek(x + 24)) end
+        if Agent._of_type(Sys.peek(x + 24), t) do Agent._some(Sys.peek(x + 24)) else none end
       end
     end
   end
-#: get/3 needs _ask/4
+# Whether the state of the agent q may be of the type t says.
+#: _of_type/2 needs Process._alike/2 Process._fits/6
+  def _of_type(q: integer, t: integer): boolean do
+    x = Sys.peek(q + 304)
+    said: string = Process.__any(Sys.peek(q + 144))
+    given: string = if t == 0 do "?" else Process.__any(t) end
+    Process._alike(Sys.peek(q + 144), t) == 1 or Sys.peek(x + 16) < 2 and Process._fits(said, 0, given, 0, Sys.peek(x + 8), Sys.peek(x + 16) == 1)
+  end
+#: get/3 needs _ask/4 _used/2
   def get(a: agent[s], f: fn[s, r], ms: integer): r do
-    Process.__any(Agent._ask(a.at, 0, Process.__word(f), ms))
+    t = Sys.peek(Sys.stack() - 48)
+    Process.__any(Agent._ask(Agent._used(a.at, t), 0, Process.__word(f), ms))
   end
-#: get/2 needs _ask/4
+#: get/2 needs _ask/4 _used/2
   def get(a: agent[s], f: fn[s, r]): r do
-    Process.__any(Agent._ask(a.at, 0, Process.__word(f), 5000))
+    t = Sys.peek(Sys.stack() - 48)
+    Process.__any(Agent._ask(Agent._used(a.at, t), 0, Process.__word(f), 5000))
   end
-#: get/2 form 2 needs _ask/4 _find/1
+#: get/2 form 2 needs _ask/4 _found/2
   def get(n: atom, f: fn[s, r]): r do
-    Process.__any(Agent._ask(Agent._find(n), 0, Process.__word(f), 5000))
+    t = Sys.peek(Sys.stack() - 48)
+    Process.__any(Agent._ask(Agent._found(n, t), 0, Process.__word(f), 5000))
   end
-#: get_named/3 needs _ask/4 _find/1
+#: get_named/3 needs _ask/4 _found/2
   def get_named(n: atom, f: fn[s, r], ms: integer): r do
-    Process.__any(Agent._ask(Agent._find(n), 0, Process.__word(f), ms))
+    t = Sys.peek(Sys.stack() - 48)
+    Process.__any(Agent._ask(Agent._found(n, t), 0, Process.__word(f), ms))
   end
-#: update_named/3 needs _ask/4 _find/1
+#: update_named/3 needs _ask/4 _found/2
   def update_named(n: atom, f: fn[s, s], ms: integer): atom do
-    Agent._ask(Agent._find(n), 1, Process.__word(f), ms)
+    t = Sys.peek(Sys.stack() - 48)
+    Agent._ask(Agent._found(n, t), 1, Process.__word(f), ms)
     :ok
   end
-#: get_and_update_named/3 needs _ask/4 _find/1
+#: get_and_update_named/3 needs _ask/4 _found/2
   def get_and_update_named(n: atom, f: fn[s, tuple[r, s]], ms: integer): r do
-    Process.__any(Agent._ask(Agent._find(n), 2, Process.__word(f), ms))
+    t = Sys.peek(Sys.stack() - 48)
+    Process.__any(Agent._ask(Agent._found(n, t), 2, Process.__word(f), ms))
   end
-#: update/3 needs _ask/4
+#: update/3 needs _ask/4 _used/2
   def update(a: agent[s], f: fn[s, s], ms: integer): atom do
-    Agent._ask(a.at, 1, Process.__word(f), ms)
+    t = Sys.peek(Sys.stack() - 48)
+    Agent._ask(Agent._used(a.at, t), 1, Process.__word(f), ms)
     :ok
   end
-#: update/2 needs _ask/4
+#: update/2 needs _ask/4 _used/2
   def update(a: agent[s], f: fn[s, s]): atom do
-    Agent._ask(a.at, 1, Process.__word(f), 5000)
+    t = Sys.peek(Sys.stack() - 48)
+    Agent._ask(Agent._used(a.at, t), 1, Process.__word(f), 5000)
     :ok
   end
-#: update/2 form 2 needs _ask/4 _find/1
+#: update/2 form 2 needs _ask/4 _found/2
   def update(n: atom, f: fn[s, s]): atom do
-    Agent._ask(Agent._find(n), 1, Process.__word(f), 5000)
+    t = Sys.peek(Sys.stack() - 48)
+    Agent._ask(Agent._found(n, t), 1, Process.__word(f), 5000)
     :ok
   end
-#: get_and_update/3 needs _ask/4
+#: get_and_update/3 needs _ask/4 _used/2
   def get_and_update(a: agent[s], f: fn[s, tuple[r, s]], ms: integer): r do
-    Process.__any(Agent._ask(a.at, 2, Process.__word(f), ms))
+    t = Sys.peek(Sys.stack() - 48)
+    Process.__any(Agent._ask(Agent._used(a.at, t), 2, Process.__word(f), ms))
   end
-#: get_and_update/2 needs _ask/4
+#: get_and_update/2 needs _ask/4 _used/2
   def get_and_update(a: agent[s], f: fn[s, tuple[r, s]]): r do
-    Process.__any(Agent._ask(a.at, 2, Process.__word(f), 5000))
+    t = Sys.peek(Sys.stack() - 48)
+    Process.__any(Agent._ask(Agent._used(a.at, t), 2, Process.__word(f), 5000))
   end
-#: get_and_update/2 form 2 needs _ask/4 _find/1
+#: get_and_update/2 form 2 needs _ask/4 _found/2
   def get_and_update(n: atom, f: fn[s, tuple[r, s]]): r do
-    Process.__any(Agent._ask(Agent._find(n), 2, Process.__word(f), 5000))
+    t = Sys.peek(Sys.stack() - 48)
+    Process.__any(Agent._ask(Agent._found(n, t), 2, Process.__word(f), 5000))
   end
 # :ok, as Elixir's, whether or not the agent is still there to take it.
-#: cast/2 needs _cast/2
+#: cast/2 needs _cast/2 _used/2
   def cast(a: agent[s], f: fn[s, s]): atom do
-    Agent._cast(a.at, Process.__word(f))
+    t = Sys.peek(Sys.stack() - 48)
+    Agent._cast(Agent._used(a.at, t), Process.__word(f))
     :ok
   end
-#: cast/2 form 2 needs _cast/2 _find/1
+#: cast/2 form 2 needs _cast/2 _found/2
   def cast(n: atom, f: fn[s, s]): atom do
-    Agent._cast(Agent._find(n), Process.__word(f))
+    t = Sys.peek(Sys.stack() - 48)
+    Agent._cast(Agent._found(n, t), Process.__word(f))
     :ok
   end
 # :ok, as Elixir's; an agent that is no longer running cannot be stopped.
@@ -312,10 +398,11 @@
   end
 # The child spec of {Agent, fun} in a supervisor's children, as Elixir's:
 # an agent whose state the function gives, linked to the supervisor.
-#: child_spec/1 needs _start/1 Supervisor.sup_child/3 Supervisor._sup_pid/1
+#: child_spec/1 needs _start/2 Supervisor.sup_child/3 Supervisor._sup_pid/1
   def child_spec(f: fn[s]): Supervisor.child_spec do
+    t = Sys.peek(Sys.stack() - 48)
     start: fn[GenServer.On_start__tagged[pid[tuple[]]]] = fn(): GenServer.On_start__tagged[pid[tuple[]]] do
-      a = Agent._start(f)
+      a = Agent._start(f, t)
       GenServer.On_start__tagged.ok__1(Supervisor._sup_pid(a.at))
     end
     Supervisor.sup_child(:"Elixir.Agent", start, :worker)

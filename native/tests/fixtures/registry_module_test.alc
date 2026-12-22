@@ -17,6 +17,23 @@ defmodule RegistryModuleTest do
       assert(Registry.lookup(RegistryModuleTest.Split, "attic") == [])
     end
 
+    test "each function takes the registry start_link gives as it takes its name" do
+      started: GenServer.on_start[registry[string, integer]] = Registry.start_link(keys: :duplicate, name: RegistryModuleTest.Desk)
+      {:ok, desk} = started
+      Registry.register(desk, "lobby", 1)
+      Registry.register(desk, "lobby", 2)
+      Registry.register(desk, "attic", 3)
+      assert(Registry.keys(desk, self()) == ["lobby", "lobby", "attic"])
+      assert(Registry.count_select(desk, fn _, _, value -> value > 1 end) == 2)
+      me = self()
+      Registry.dispatch(desk, "lobby", fn entries -> Enum.each(entries, fn {_, value} -> send(me, {:desk_value, value}) end) end)
+      assert_receive({:desk_value, 1})
+      assert_receive({:desk_value, 2})
+      assert(Registry.unregister_match(desk, "lobby", fn value -> value == 1 end) == :ok)
+      assert(held(Registry.lookup(desk, "lobby")) == [2])
+      assert(held(Registry.lookup(RegistryModuleTest.Desk, "lobby")) == [2])
+    end
+
     test "a name a registry has already is not taken again" do
       {:ok, _} = Registry.start_link(keys: :unique, name: RegistryModuleTest.Twice)
       again = case Registry.start_link(keys: :unique, name: RegistryModuleTest.Twice) do

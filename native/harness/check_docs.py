@@ -449,6 +449,7 @@ UNDOCUMENTED = {
     'List.zip_lists': 'what List.zip is compiled to where lists are asked for',
     'Registry.via_register': 'what a {:via, Registry, {registry, key}} name is compiled to',
     'Registry.via_server': 'what a {:via, Registry, {registry, key}} name is compiled to',
+    'Server.absent': 'what a server that is not under the name it is called by fails with',
 }
 # Functions with no example that are not called with no argument to see
 # that the compiler knows them: the program that shows it does, and a part

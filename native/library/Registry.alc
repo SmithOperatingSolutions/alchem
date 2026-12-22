@@ -7,8 +7,12 @@
 # type, value}), 24 the last serial, 32 its partitions, 40 the servers
 # named in it with :via, 48 the locks Registry.lock holds, 56 the names of
 # its listeners, 64 and 72 the functions that send them {:register, ...}
-# and {:unregister, ...} (0 when it has none), 80 its name. An entry goes
-# when its process ends.
+# and {:unregister, ...} (0 when it has none), 80 its name, 88 its process,
+# 96 the types of its keys and values, as text, a line each (0 while it
+# never held one). An entry goes when its process ends.
+#   A registry is found by its name, and its keys and values are then of
+# the types the caller says: each function that puts or reads one looks
+# whether they are (_typed).
 #: struct registry also Process Agent Task Server Supervisor Registry Port _receive _self _send _spawn
   struct registry[k, v] do
     at: integer
@@ -50,7 +54,7 @@
   end
 #: _new/2 needs Process._g/0 Process._take/2
   def _new(u: integer, n: integer): integer do
-    b = Process._take(Process._g(), 96)
+    b = Process._take(Process._g(), 104)
     e: list[integer] = []
     Sys.poke(b, Process.__word(e))
     Sys.poke(b + 8, u)
@@ -62,6 +66,7 @@
     Sys.poke(b + 64, 0)
     Sys.poke(b + 72, 0)
     Sys.poke(b + 80, 0)
+    Sys.poke(b + 96, 0)
     b
   end
 #: _set/2
@@ -76,6 +81,34 @@
     if Sys.peek(x + 8) != 3 do raise("no registry is registered as " <> Atom.to_string(n)) end
     r: registry[k, v] = %registry{at: Sys.peek(x + 24)}
     r
+  end
+# The registry at b, whose keys and values the caller takes as the types t
+# says: 0. It fails where what the registry holds is of others. (t is 0
+# where a call says of what start_link gave only that it is of its types.)
+#: _typed/2 needs _retyped/3 Process._alike/2
+  def _typed(b: integer, t: integer): integer do
+    h = Sys.peek(b + 96)
+    if t == 0 or h != 0 and Process._alike(h, t) == 1 do 0 else Registry._retyped(b, h, t) end
+  end
+# What a registry holds that is of both types, as [] is, or nothing, is of
+# the types it is then said to hold.
+#: _retyped/3 needs Enum.all?/2 Process._fits/6 Process._line/2 Process._type_open/2 _mistyped/3
+  def _retyped(b: integer, h: integer, t: integer): integer do
+    if Sys.byte(t + 8) == 1 do Registry._mistyped(b, h, t) end
+    given: string = Process.__any(t)
+    all: list[integer] = Process.__any(Sys.peek(b))
+    if h != 0 and all != [] do
+      said: string = Process.__any(h)
+      i = Process._line(said, 0)
+      j = Process._line(given, 0)
+      if not Enum.all?(all, fn e -> Process._fits(said, 0, given, 0, Sys.peek(e + 8), true) and Process._fits(said, i, given, j, Sys.peek(e + 24), true) end) do Registry._mistyped(b, h, t) end
+    end
+    if not Process._type_open(t, 0) do Sys.poke(b + 96, t) end
+    0
+  end
+#: _mistyped/3 needs Process._type_said/2
+  def _mistyped(b: integer, h: integer, t: integer): integer do
+    raise("the registry holds keys " <> Process._type_said(h, 0) <> " and values " <> Process._type_said(h, 1) <> ", and this call takes them as keys " <> Process._type_said(t, 0) <> " and values " <> Process._type_said(t, 1))
   end
 # The process at p as a pid of no particular messages.
 #: _pid/1
@@ -135,18 +168,20 @@
     %Supervisor.child_spec{id: spec.id, start: spec.start, restart: spec.restart, shutdown: spec.shutdown, type: spec.type, modules: [:"Elixir.Registry"]}
   end
 # The servers started with name: {:via, Registry, {registry, key}}, at 40
-# of the block: {key, the server's block, its process}.
+# of the block: {key, the server's block, its process, the key's type and
+# the server's module}. A key is one of a call only where its type is.
 #: _vias/1
-  def _vias(r: registry[k, v]): list[tuple[k, integer, integer]] do
+  def _vias(r: registry[k, v]): list[tuple[k, integer, integer, string, string]] do
     Process.__any(Sys.peek(r.at + 40))
   end
 # The server registered in the registry n under key by a via name, while
-# its process runs.
-#: via_server/2 needs Enum.find/2 _living/1 _named/1 _vias/1
-  def via_server(n: atom, key: k): option[server[m, r]] do
+# its process runs, as one of the module's.
+#: via_server/4 needs Enum.find/2 String.replace_prefix/3 Atom.to_string/1 _living/1 _named/1 _vias/1
+  def via_server(n: atom, key: k, kind: string, module: string): option[server[m, r]] do
     reg: registry[k, atom] = Registry._named(n)
-    case Enum.find(Registry._vias(reg), fn e -> elem(e, 0) == key and Registry._living(elem(e, 2)) end) do
+    case Enum.find(Registry._vias(reg), fn e -> elem(e, 3) == kind and elem(e, 0) == key and Registry._living(elem(e, 2)) end) do
       some(e) ->
+        if elem(e, 4) != module do raise("the server registered under that key in " <> String.replace_prefix(Atom.to_string(n), "Elixir.", "") <> " is one of " <> String.replace(elem(e, 4), "__dot__", ".") <> ", and is taken here as one of " <> String.replace(module, "__dot__", ".")) end
         s: server[m, r] = %server{at: elem(e, 1)}
         some(s)
       none -> none
@@ -155,17 +190,12 @@
 # The server s, started with {:via, Registry, {n, key}}: under key among
 # the registry's via servers, and its process registered under key with
 # nil, until it ends.
-# GenServer.whereis of a {:via, Registry, {registry, key}} name.
-#: via_found/1 needs via_server/2
-  def via_found(via: tuple[atom, atom, tuple[atom, k]]): option[server[q, r]] do
-    {_, _, {registry, key}} = via
-    Registry.via_server(registry, key)
-  end
-#: via_register/3 needs Enum.filter/2 Process._g/0 Process._onend/3 Server._life/1 _all/1 _living/1 _named/1 _set/2 _vias/1
-  def via_register(n: atom, key: k, s: server[m, q]): integer do
+#: via_register/5 needs Enum.filter/2 Process._g/0 Process._onend/3 Server._life/1 _all/1 _living/1 _named/1 _set/2 _typed/2 _vias/1
+  def via_register(n: atom, key: k, s: server[m, q], kind: string, module: string): integer do
     p = Server._life(s.at)
     reg: registry[k, atom] = Registry._named(n)
-    Sys.poke(reg.at + 40, Process.__word(Enum.filter(Registry._vias(reg), fn e -> Registry._living(elem(e, 2))  end) ++ [{key, s.at, p}]))
+    Registry._typed(reg.at, Process.__word(kind <> "\natom"))
+    Sys.poke(reg.at + 40, Process.__word(Enum.filter(Registry._vias(reg), fn e -> Registry._living(elem(e, 2)) end) ++ [{key, s.at, p, kind, module}]))
     serial = Sys.peek(reg.at + 24) + 1
     Sys.poke(reg.at + 24, serial)
     Registry._set(reg, Registry._all(reg) ++ [{key, p, :nil, serial}])
@@ -181,8 +211,14 @@
   def _living(p: integer): boolean do
     Sys.peek(p + 56) + Sys.peek(p + 376) == 0
   end
-#: register/3 needs Enum.any?/2 Enum.filter/2 Enum.find/2 Process._check/1 Process._g/0 Process._link/3 Process._onend/3 _all/1 _living/1 _pid/1 _set/2 _told/4
+#: register/3 needs _register/3 _typed/2
   def register(r: registry[k, v], key: k, value: v): Registry.Registered__tagged do
+    t = Sys.peek(Sys.stack() - 48)
+    Registry._typed(r.at, t)
+    Registry._register(r, key, value)
+  end
+#: _register/3 needs Enum.any?/2 Enum.filter/2 Enum.find/2 Process._check/1 Process._g/0 Process._link/3 Process._onend/3 _all/1 _living/1 _pid/1 _set/2 _told/4
+  def _register(r: registry[k, v], key: k, value: v): Registry.Registered__tagged do
     g = Process._g()
     Process._check(g)
     c = Sys.peek(g)
@@ -260,14 +296,22 @@
       true
     end
   end
-#: register/3 form 2 needs _named/1 register/3
+#: register/3 form 2 needs _register/3 _named/1 _typed/2
   def register(n: atom, key: k, value: v): Registry.Registered__tagged do
+    t = Sys.peek(Sys.stack() - 48)
     r: registry[k, v] = Registry._named(n)
-    Registry.register(r, key, value)
+    Registry._typed(r.at, t)
+    Registry._register(r, key, value)
   end
 # The caller's entries under key whose value f takes are removed: :ok.
-#: unregister_match/3 needs Enum.any?/2 Enum.filter/2 Enum.map/2 Process._g/0 _all/1 _set/2 _dropped/3 _apart/2
+#: unregister_match/3 needs _unregister_match/3 _typed/2
   def unregister_match(r: registry[k, v], key: k, f: fn[v, boolean]): atom do
+    t = Sys.peek(Sys.stack() - 48)
+    Registry._typed(r.at, t)
+    Registry._unregister_match(r, key, f)
+  end
+#: _unregister_match/3 needs Enum.any?/2 Enum.filter/2 Enum.map/2 Process._g/0 _all/1 _set/2 _dropped/3 _apart/2
+  def _unregister_match(r: registry[k, v], key: k, f: fn[v, boolean]): atom do
     c = Sys.peek(Process._g())
     all = Registry._all(r)
     gone = Enum.filter(all, fn e -> elem(e, 0) == key and elem(e, 1) == c and f(elem(e, 2)) end)
@@ -289,70 +333,116 @@
       Process._lcut(g, x)
     end
   end
-#: unregister_match/3 form 2 needs _named/1 unregister_match/3
+#: unregister_match/3 form 2 needs _unregister_match/3 _named/1 _typed/2
   def unregister_match(n: atom, key: k, f: fn[v, boolean]): atom do
+    t = Sys.peek(Sys.stack() - 48)
     r: registry[k, v] = Registry._named(n)
-    Registry.unregister_match(r, key, f)
+    Registry._typed(r.at, t)
+    Registry._unregister_match(r, key, f)
   end
-#: unregister/2 needs unregister_match/3
+#: unregister/2 needs _typed/2 _unregister_match/3
   def unregister(r: registry[k, v], key: k): atom do
-    Registry.unregister_match(r, key, fn x -> true end)
+    t = Sys.peek(Sys.stack() - 48)
+    Registry._typed(r.at, t)
+    Registry._unregister_match(r, key, fn x -> true end)
   end
-#: unregister/2 form 2 needs _named/1 unregister/2
+#: unregister/2 form 2 needs _named/1 _typed/2 _unregister_match/3
   def unregister(n: atom, key: k): atom do
+    t = Sys.peek(Sys.stack() - 48)
     r: registry[k, integer] = Registry._named(n)
-    Registry.unregister(r, key)
+    Registry._typed(r.at, t)
+    Registry._unregister_match(r, key, fn x -> true end)
   end
 # The processes registered under key, each with its value, as Elixir's
 # lookup gives them.
-#: lookup/2 needs Enum.filter/2 Enum.map/2 _all/1 _living/1 _pid/1
+#: lookup/2 needs _lookup/2 _typed/2
   def lookup(r: registry[k, v], key: k): list[tuple[pid[tuple[]], v]] do
+    t = Sys.peek(Sys.stack() - 48)
+    Registry._typed(r.at, t)
+    Registry._lookup(r, key)
+  end
+#: _lookup/2 needs Enum.filter/2 Enum.map/2 _all/1 _living/1 _pid/1
+  def _lookup(r: registry[k, v], key: k): list[tuple[pid[tuple[]], v]] do
     Enum.map(Enum.filter(Registry._all(r), fn e -> elem(e, 0) == key and Registry._living(elem(e, 1)) end), fn e -> {Registry._pid(elem(e, 1)), elem(e, 2)} end)
   end
-#: lookup/2 form 2 needs _named/1 lookup/2
+#: lookup/2 form 2 needs _lookup/2 _named/1 _typed/2
   def lookup(n: atom, key: k): list[tuple[pid[tuple[]], v]] do
+    t = Sys.peek(Sys.stack() - 48)
     r: registry[k, v] = Registry._named(n)
-    Registry.lookup(r, key)
+    Registry._typed(r.at, t)
+    Registry._lookup(r, key)
   end
-#: match/3 needs Enum.filter/2 lookup/2
+#: match/3 needs _match/3 _typed/2
   def match(r: registry[k, v], key: k, f: fn[v, boolean]): list[tuple[pid[tuple[]], v]] do
-    Enum.filter(Registry.lookup(r, key), fn e -> f(elem(e, 1)) end)
+    t = Sys.peek(Sys.stack() - 48)
+    Registry._typed(r.at, t)
+    Registry._match(r, key, f)
   end
-#: match/3 form 2 needs _named/1 match/3
+#: _match/3 needs Enum.filter/2 _lookup/2
+  def _match(r: registry[k, v], key: k, f: fn[v, boolean]): list[tuple[pid[tuple[]], v]] do
+    Enum.filter(Registry._lookup(r, key), fn e -> f(elem(e, 1)) end)
+  end
+#: match/3 form 2 needs _match/3 _named/1 _typed/2
   def match(n: atom, key: k, f: fn[v, boolean]): list[tuple[pid[tuple[]], v]] do
+    t = Sys.peek(Sys.stack() - 48)
     r: registry[k, v] = Registry._named(n)
-    Registry.match(r, key, f)
+    Registry._typed(r.at, t)
+    Registry._match(r, key, f)
   end
-#: count_match/3 needs match/3
+#: count_match/3 needs _count_match/3 _typed/2
   def count_match(r: registry[k, v], key: k, f: fn[v, boolean]): integer do
-    length(Registry.match(r, key, f))
+    t = Sys.peek(Sys.stack() - 48)
+    Registry._typed(r.at, t)
+    Registry._count_match(r, key, f)
   end
-#: count_match/3 form 2 needs _named/1 count_match/3
+#: _count_match/3 needs _match/3
+  def _count_match(r: registry[k, v], key: k, f: fn[v, boolean]): integer do
+    length(Registry._match(r, key, f))
+  end
+#: count_match/3 form 2 needs _count_match/3 _named/1 _typed/2
   def count_match(n: atom, key: k, f: fn[v, boolean]): integer do
+    t = Sys.peek(Sys.stack() - 48)
     r: registry[k, v] = Registry._named(n)
-    Registry.count_match(r, key, f)
+    Registry._typed(r.at, t)
+    Registry._count_match(r, key, f)
   end
-#: values/3 needs Enum.filter/2 Enum.map/2 _all/1 _living/1
+#: values/3 needs _values/3 _typed/2
   def values(r: registry[k, v], key: k, p: pid[a]): list[v] do
+    t = Sys.peek(Sys.stack() - 48)
+    Registry._typed(r.at, t)
+    Registry._values(r, key, p)
+  end
+#: _values/3 needs Enum.filter/2 Enum.map/2 _all/1 _living/1
+  def _values(r: registry[k, v], key: k, p: pid[a]): list[v] do
     o = p.at
     Enum.map(Enum.filter(Registry._all(r), fn e -> elem(e, 0) == key and elem(e, 1) == o and Registry._living(o) end), fn e -> elem(e, 2) end)
   end
-#: values/3 form 2 needs _named/1 values/3
+#: values/3 form 2 needs _values/3 _named/1 _typed/2
   def values(n: atom, key: k, p: pid[a]): list[v] do
+    t = Sys.peek(Sys.stack() - 48)
     r: registry[k, v] = Registry._named(n)
-    Registry.values(r, key, p)
+    Registry._typed(r.at, t)
+    Registry._values(r, key, p)
   end
 # A key for each of the process's entries, as Elixir's: a key of a
 # duplicate registry the process registered under twice comes twice.
-#: keys/2 needs Enum.filter/2 Enum.map/2 _all/1
+#: keys/2 needs _keys/2 _typed/2
   def keys(r: registry[k, v], p: pid[a]): list[k] do
+    t = Sys.peek(Sys.stack() - 48)
+    Registry._typed(r.at, t)
+    Registry._keys(r, p)
+  end
+#: _keys/2 needs Enum.filter/2 Enum.map/2 _all/1
+  def _keys(r: registry[k, v], p: pid[a]): list[k] do
     o = p.at
     Enum.map(Enum.filter(Registry._all(r), fn e -> elem(e, 1) == o end), fn e -> elem(e, 0) end)
   end
-#: keys/2 form 2 needs _named/1 keys/2
+#: keys/2 form 2 needs _keys/2 _named/1 _typed/2
   def keys(n: atom, p: pid[a]): list[k] do
+    t = Sys.peek(Sys.stack() - 48)
     r: registry[k, integer] = Registry._named(n)
-    Registry.keys(r, p)
+    Registry._typed(r.at, t)
+    Registry._keys(r, p)
   end
 # lock(registry, key, fun): fun, run by the calling process while no other
 # runs under the same key, as Elixir's. The lock keys are apart from the
@@ -406,42 +496,72 @@
     c: registry[integer, integer] = Registry._named(n)
     Registry.count(c)
   end
-#: dispatch/3 needs lookup/2
+#: dispatch/3 needs _dispatch/3 _typed/2
   def dispatch(r: registry[k, v], key: k, f: fn[list[tuple[pid[tuple[]], v]], b]): atom do
-    es = Registry.lookup(r, key)
+    t = Sys.peek(Sys.stack() - 48)
+    Registry._typed(r.at, t)
+    Registry._dispatch(r, key, f)
+  end
+#: _dispatch/3 needs _lookup/2
+  def _dispatch(r: registry[k, v], key: k, f: fn[list[tuple[pid[tuple[]], v]], b]): atom do
+    es = Registry._lookup(r, key)
     if length(es) > 0 do
       x = f(es)
     end
     :ok
   end
-#: dispatch/3 form 2 needs _named/1 dispatch/3
+#: dispatch/3 form 2 needs _dispatch/3 _named/1 _typed/2
   def dispatch(n: atom, key: k, f: fn[list[tuple[pid[tuple[]], v]], b]): atom do
+    t = Sys.peek(Sys.stack() - 48)
     r: registry[k, v] = Registry._named(n)
-    Registry.dispatch(r, key, f)
+    Registry._typed(r.at, t)
+    Registry._dispatch(r, key, f)
   end
-#: select/2 needs Enum.filter/2 Enum.map/2 _all/1 _living/1 _pid/1
+#: select/2 needs _select/2 _typed/2
   def select(r: registry[k, v], f: fn[k, pid[tuple[]], v, boolean]): list[tuple[k, pid[tuple[]], v]] do
+    t = Sys.peek(Sys.stack() - 48)
+    Registry._typed(r.at, t)
+    Registry._select(r, f)
+  end
+#: _select/2 needs Enum.filter/2 Enum.map/2 _all/1 _living/1 _pid/1
+  def _select(r: registry[k, v], f: fn[k, pid[tuple[]], v, boolean]): list[tuple[k, pid[tuple[]], v]] do
     live = Enum.filter(Registry._all(r), fn e -> Registry._living(elem(e, 1)) end)
     Enum.filter(Enum.map(live, fn e -> {elem(e, 0), Registry._pid(elem(e, 1)), elem(e, 2)} end), fn e -> f(elem(e, 0), elem(e, 1), elem(e, 2)) end)
   end
-#: select/2 form 2 needs _named/1 select/2
+#: select/2 form 2 needs _select/2 _named/1 _typed/2
   def select(n: atom, f: fn[k, pid[tuple[]], v, boolean]): list[tuple[k, pid[tuple[]], v]] do
+    t = Sys.peek(Sys.stack() - 48)
     r: registry[k, v] = Registry._named(n)
-    Registry.select(r, f)
+    Registry._typed(r.at, t)
+    Registry._select(r, f)
   end
-#: count_select/2 needs select/2
+#: count_select/2 needs _count_select/2 _typed/2
   def count_select(r: registry[k, v], f: fn[k, pid[tuple[]], v, boolean]): integer do
-    length(Registry.select(r, f))
+    t = Sys.peek(Sys.stack() - 48)
+    Registry._typed(r.at, t)
+    Registry._count_select(r, f)
   end
-#: count_select/2 form 2 needs _named/1 count_select/2
+#: _count_select/2 needs _select/2
+  def _count_select(r: registry[k, v], f: fn[k, pid[tuple[]], v, boolean]): integer do
+    length(Registry._select(r, f))
+  end
+#: count_select/2 form 2 needs _count_select/2 _named/1 _typed/2
   def count_select(n: atom, f: fn[k, pid[tuple[]], v, boolean]): integer do
+    t = Sys.peek(Sys.stack() - 48)
     r: registry[k, v] = Registry._named(n)
-    Registry.count_select(r, f)
+    Registry._typed(r.at, t)
+    Registry._count_select(r, f)
   end
 # The caller's value under key given to f, and replaced by what it gives:
 # {new, old}, or :error when the caller has no entry under key.
-#: update_value/3 needs Enum.any?/2 Enum.find/2 Enum.map/2 Process._g/0 _all/1 _set/2
+#: update_value/3 needs _update_value/3 _typed/2
   def update_value(r: registry[k, v], key: k, f: fn[v, v]): Registry.Updated__tagged[v] do
+    t = Sys.peek(Sys.stack() - 48)
+    Registry._typed(r.at, t)
+    Registry._update_value(r, key, f)
+  end
+#: _update_value/3 needs Enum.any?/2 Enum.find/2 Enum.map/2 Process._g/0 _all/1 _set/2
+  def _update_value(r: registry[k, v], key: k, f: fn[v, v]): Registry.Updated__tagged[v] do
     c = Sys.peek(Process._g())
     case Enum.find(Registry._all(r), fn e -> elem(e, 0) == key and elem(e, 1) == c end) do
       none -> Registry.Updated__tagged.error__0
@@ -454,10 +574,12 @@
         else Registry.Updated__tagged.error__0 end
     end
   end
-#: update_value/3 form 2 needs _named/1 update_value/3
+#: update_value/3 form 2 needs _update_value/3 _named/1 _typed/2
   def update_value(n: atom, key: k, f: fn[v, v]): Registry.Updated__tagged[v] do
+    t = Sys.peek(Sys.stack() - 48)
     r: registry[k, v] = Registry._named(n)
-    Registry.update_value(r, key, f)
+    Registry._typed(r.at, t)
+    Registry._update_value(r, key, f)
   end
 #: partitions/1
   def partitions(r: registry[k, v]): integer do
@@ -497,17 +619,27 @@
     r: registry[integer, integer] = Registry._named(reg)
     Registry.delete_meta(r, n)
   end
-#: meta/2 needs Atom.to_string/1 Enum.find/2 Process._same/2
+# Whether the value w under the key name is one of the type the caller
+# takes it as: it fails where it is not.
+#: _meta_typed/4 needs Process._alike/2 Process._fits/6 Process._type_said/2
+  def _meta_typed(name: string, h: integer, w: integer, t: integer): boolean do
+    said: string = if h == 0 do "?" else Process.__any(h) end
+    given: string = if t == 0 do "?" else Process.__any(t) end
+    known = h != 0 and t != 0 and Sys.byte(h + 8) != 1 and Sys.byte(t + 8) != 1
+    if Process._alike(h, t) == 0 and not (known and Process._fits(said, 0, given, 0, w, true)) do raise("the registry's metadata under :" <> name <> " is " <> Process._type_said(h, 0) <> ", and this call takes it as " <> Process._type_said(t, 0)) end
+    true
+  end
+#: meta/2 needs Atom.to_string/1 Enum.find/2 _meta_typed/4
   def meta(r: registry[k, v], n: atom): Registry.Found__tagged[m] do
     t = Sys.peek(Sys.stack() - 48)
     name = Atom.to_string(n)
     all: list[tuple[string, integer, integer]] = Process.__any(Sys.peek(r.at + 16))
     case Enum.find(all, fn e -> elem(e, 0) == name end) do
       none -> Registry.Found__tagged.error__0
-      some(e) -> if Process._same(elem(e, 1), t) == 1 do Registry.Found__tagged.ok__1(Process.__any(elem(e, 2))) else Registry.Found__tagged.error__0 end
+      some(e) -> if Registry._meta_typed(name, elem(e, 1), elem(e, 2), t) do Registry.Found__tagged.ok__1(Process.__any(elem(e, 2))) else Registry.Found__tagged.error__0 end
     end
   end
-#: meta/2 form 2 needs Atom.to_string/1 Enum.find/2 Process._same/2 _named/1
+#: meta/2 form 2 needs Atom.to_string/1 Enum.find/2 _meta_typed/4 _named/1
   def meta(reg: atom, n: atom): Registry.Found__tagged[m] do
     t = Sys.peek(Sys.stack() - 48)
     r: registry[integer, integer] = Registry._named(reg)
@@ -515,6 +647,6 @@
     all: list[tuple[string, integer, integer]] = Process.__any(Sys.peek(r.at + 16))
     case Enum.find(all, fn e -> elem(e, 0) == name end) do
       none -> Registry.Found__tagged.error__0
-      some(e) -> if Process._same(elem(e, 1), t) == 1 do Registry.Found__tagged.ok__1(Process.__any(elem(e, 2))) else Registry.Found__tagged.error__0 end
+      some(e) -> if Registry._meta_typed(name, elem(e, 1), elem(e, 2), t) do Registry.Found__tagged.ok__1(Process.__any(elem(e, 2))) else Registry.Found__tagged.error__0 end
     end
   end

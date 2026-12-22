@@ -1385,6 +1385,20 @@ def verify(compiler, part=None):
             _, done = program('field-dotted', 'defmodule M do\n  def main() do\n    v = %{run: fn x -> x + 1 end}\n    IO.inspect(v.run.(3))\n  end\nend\n', ['run'], None)
             assert (done.returncode, done.stdout) == (0, '4\n'), ('field-dotted', done.stdout, done.stderr)
 
+        def refused_shared():
+            # What an agent or a registry holds is found by its name, whoever
+            # asks: of one type, never of the type each call gives. One
+            # started in two places with states of two types is told by the
+            # function that reads it.
+            told = 'found the type each call gives; write the type of the parameter it is given, name: type'
+            held = 'defmodule M do\n  def start(name, v), do: Agent.start_link(fn -> v end, name: name)\n  def main() do\n    start(:a, 1)\n    start(:b, "x")\n'
+            cases = [('shared_agent', held + '  end\nend\n', f'm.alc:2:27: Agent.start_link: what an agent with a name holds is of one type, {told}'),
+                     ('shared_meta', 'defmodule M do\n  def note(k, v), do: Registry.put_meta(R, k, v)\n  def main() do\n    Registry.start_link(keys: :unique, name: R)\n    note(:a, 1)\n    note(:b, "x")\n  end\nend\n', f'm.alc:2:23: Registry.put_meta: what a registry holds is of one type, {told}'),
+                     ('shared_two', 'defmodule M do\n  def one(), do: Agent.start_link(fn -> 1 end, name: :t)\n  def two(), do: Agent.start_link(fn -> "x" end, name: :t)\n  def main() do\n    one()\n    two()\n    IO.inspect(Agent.get(:t, fn s -> s end))\n  end\nend\n', 'm.alc:7:30: cannot infer the type of parameter 1 of this function; write fn(name: type): type do ... end')]
+            for name, body, text in cases:
+                _, done = program('refused-' + name, body, ['check'], None)
+                assert done.returncode != 0 and text in done.stdout + done.stderr, (name, done.stdout, done.stderr)
+
         def refused_builtins():
             # The first language's bare built-ins are no functions of Elixir
             # (undefined function when compiled): each is refused where it
@@ -2212,7 +2226,7 @@ def verify(compiler, part=None):
         ran += [(lambda i=i: tests(i, True)) for i in range(len(parts) if counts and every else 0)]
         ran += [lambda: elixir(True)] if compares and counts and every else []
         checked = [(lambda path=path: check(path)) for path in alone]
-        checked += [references, held, kept, kept_guards, kept_fitting, kept_functions, kept_forms, kept_docs, kept_texts, kept_spelled, kept_typed, kept_with, settled, kept_keyword_blocks, refused_logic, refused_keys, refused_tested, refused_dotted, refused_silent, refused_not_lists, refused_indexed, refused_big, kept_nil, refused_atom_names, refused_builtins, refused_raised, refused_fetch_mixed, refused_fetch_apart, together, regexes, flunk_marks, fetched, kv, written_keys]
+        checked += [references, held, kept, kept_guards, kept_fitting, kept_functions, kept_forms, kept_docs, kept_texts, kept_spelled, kept_typed, kept_with, settled, kept_keyword_blocks, refused_logic, refused_keys, refused_tested, refused_dotted, refused_silent, refused_not_lists, refused_indexed, refused_big, kept_nil, refused_atom_names, refused_shared, refused_builtins, refused_raised, refused_fetch_mixed, refused_fetch_apart, together, regexes, flunk_marks, fetched, kv, written_keys]
         checked += [refused_tuples]
         checked += [refused_apart, refused_defaults, refused_calendar]
         checked += [refused_unwritten, refused_signed, refused_asked, refused_scripts, refused_doctested, refused_unnamed, imports_within, refused_requires, said_as_json, checked_directories, refused_callers, doctests, placed_modules]
