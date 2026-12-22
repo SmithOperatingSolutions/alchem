@@ -80,7 +80,7 @@ RUNS=[('defmodule M do\n'
   'end\n',
   2,
   b'',
-  b'<stdin>:3:5: no case branch matched\n  at M.main <closure> (<stdin>:3)\n  at M.main (<stdin>:3)\n'),
+  b'<stdin>:3:5: no with clause matching:\n\n    [1, 2, 3]\n\n  at M.main <closure> (<stdin>:3)\n  at M.main (<stdin>:3)\n'),
  ('defmodule M do\n'
   '  def main() do\n'
   'with ok(a) <- Integer.parse("7") do\n'
@@ -773,7 +773,7 @@ RUNS=[('defmodule M do\n'
   'end\n',
   2,
   b'',
-  b'<stdin>:3:5: no case branch matched\n  at M.main <closure> (<stdin>:3)\n  at M.main (<stdin>:3)\n'),
+  b'<stdin>:3:5: no with clause matching:\n\n    [1, 2]\n\n  at M.main <closure> (<stdin>:3)\n  at M.main (<stdin>:3)\n'),
  ('defmodule M do\n'
   '  def find(m: map[string, integer], k: string): option[integer] do\n'
   '    Map.get(m, k)\n'
@@ -847,7 +847,7 @@ RUNS=[('defmodule M do\n'
   'end\n',
   2,
   b'3\n',
-  b'<stdin>:9:6: no case branch matched\n  at M.main <closure> (<stdin>:9)\n  at M.main (<stdin>:9)\n'),
+  b'<stdin>:9:6: no with clause matching:\n\n    {:error, "\\"zz\\" is not an integer"}\n\n  at M.main <closure> (<stdin>:9)\n  at M.main (<stdin>:9)\n'),
  ('defmodule M do\n'
   '  def go(t: string): integer do\n'
   '    with ok(a) <- Integer.parse(t) do\n'
@@ -863,7 +863,7 @@ RUNS=[('defmodule M do\n'
   'end\n',
   2,
   b'5\n',
-  b'<stdin>:3:5: no case branch matched\n  at M.go (<stdin>:3)\n  at M.main (<stdin>:11)\n'),
+  b'<stdin>:3:5: no with clause matching:\n\n    {:error, "\\"q\\" is not an integer"}\n\n  at M.go (<stdin>:3)\n  at M.main (<stdin>:11)\n'),
  ('defmodule M do\n'
   '  def main() do\n'
   'with ok(a) <- Integer.parse("5") do\n'
@@ -2234,7 +2234,7 @@ RUNS=[('defmodule M do\n'
   'end\n',
   2,
   b'[1, 3]\n',
-  b'<stdin>:11:9: no case branch matched\n  at M.main <closure> (<stdin>:11)\n  at M.main (<stdin>:11)\n'),
+  b'<stdin>:11:9: no with clause matching:\n\n    Shape.circle(1)\n\n  at M.main <closure> (<stdin>:11)\n  at M.main (<stdin>:11)\n'),
  ('defmodule M do\n  def main() do\nr = Enum.map(["a"], fn x -> IO.puts(x) end)\nIO.puts(inspect(r))\n  end\nend\n',
   0,
   b'a\n[{}]\n',
