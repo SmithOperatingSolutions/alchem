@@ -10,7 +10,14 @@ import tempfile
 from elixir_forms import ended
 
 # (program, status, standard output, standard error) as the pinned compiler runs it
-RUNS=[('defmodule T do\n'
+RUNS=[# A failure of two texts (Kernel._unclaused): who rescues it reads the
+ # message, and where nobody does, after an after too, the arguments are
+ # printed behind it.
+ ('defmodule T do\n  def g(n: integer, s: string): integer do\n    if n == 1 do 1 else raise(Kernel._unclaused("T.g/2", [inspect(n), inspect(s)])) end\n  end\n  def main() do\n    try do IO.puts(inspect(g(2, "a"))) rescue e when true -> IO.puts(e) end\n    try do IO.puts(inspect(g(3, "b"))) after IO.puts("after") end\n  end\nend\n',
+  2,
+  b'no function clause matching in T.g/2\nafter\n',
+  b'<stdin>:3:31: no function clause matching in T.g/2\n\n    The following arguments were given to T.g/2:\n\n        # 1\n        3\n\n        # 2\n        "b"\n\n  at T.g (<stdin>:3)\n  at T.main <closure> (<stdin>:7)\n  at T.main (<stdin>:7)\n'),
+ ('defmodule T do\n'
   '  defexception NotFound do\n'
   '    message: string\n'
   '    id: integer\n'
